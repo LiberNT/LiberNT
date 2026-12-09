@@ -631,6 +631,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   BOOL d_dd_formatted = FALSE; /* previous formatted part was for d or dd */
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
+  BOOL defer_time_overrun = dwKind == TIME_TIMEVARSONLY && cchOut > 0 &&
+      (dwFlags & (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER));
   WCHAR builtin_format[80];
 #ifdef __REACTOS__
   LCID calendar_lcid = dwKind == DATE_DATEVARSONLY ? ConvertDefaultLocale(lcid) : lcid;
@@ -924,13 +926,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
             break; /* Terminating literal marker */
         }
 
-        if (!cchOut)
-          cchWritten++;   /* Count size only */
-        else if (cchWritten >= cchOut)
-          goto overrun;
-        else if (!bSkipping)
+        if (!bSkipping)
         {
-          lpStr[cchWritten] = *lpFormat;
+          if (cchOut && cchWritten < cchOut)
+            lpStr[cchWritten] = *lpFormat;
+          else if (cchOut && !defer_time_overrun)
+            goto overrun;
           cchWritten++;
         }
         lpFormat++;
@@ -1257,13 +1258,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       if (cchOut && dwLen)
       {
-        if (cchWritten + dwLen < cchOut)
-          memcpy(lpStr + cchWritten, szAdd, dwLen * sizeof(WCHAR));
-        else
-        {
-          memcpy(lpStr + cchWritten, szAdd, (cchOut - cchWritten) * sizeof(WCHAR));
+        INT available = cchWritten < cchOut ? cchOut - cchWritten : 0;
+
+        if (available)
+          memcpy(lpStr + cchWritten, szAdd, min(dwLen, available) * sizeof(WCHAR));
+        if (dwLen >= available && !defer_time_overrun)
           goto overrun;
-        }
       }
       cchWritten += dwLen;
       lastFormatPos = cchWritten; /* Save position of last output format text */
@@ -1271,13 +1271,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     else
     {
       /* Literal character */
-      if (!cchOut)
-        cchWritten++;   /* Count size only */
-      else if (cchWritten >= cchOut)
-        goto overrun;
-      else if (!bSkipping || *lpFormat == ' ')
+      if (!bSkipping || *lpFormat == ' ')
       {
-        lpStr[cchWritten] = *lpFormat;
+        if (cchOut && cchWritten < cchOut)
+          lpStr[cchWritten] = *lpFormat;
+        else if (cchOut && !defer_time_overrun)
+          goto overrun;
         cchWritten++;
       }
       lpFormat++;
