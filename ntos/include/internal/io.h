@@ -1373,6 +1373,24 @@ NTSTATUS
 PiIrpStartDevice(
     _In_ PDEVICE_NODE DeviceNode);
 
+CODE_SEG("INIT")
+VOID
+PiInitDeviceCompletionQueue(VOID);
+
+BOOLEAN
+PiDispatchStartDevice(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ BOOLEAN Walk,
+    _Out_ PNTSTATUS StartStatus);
+
+BOOLEAN
+PiHasDispatchedStarts(VOID);
+
+PDEVICE_NODE
+PiWaitForCompletedStart(
+    _Out_ PNTSTATUS StartStatus,
+    _Out_ PBOOLEAN Walk);
+
 NTSTATUS
 PiIrpStopDevice(
     _In_ PDEVICE_NODE DeviceNode);
