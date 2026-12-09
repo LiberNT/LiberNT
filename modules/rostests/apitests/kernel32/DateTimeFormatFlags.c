@@ -5207,6 +5207,13 @@ static void TestRegionalGregorianYearMonth(void)
         const WCHAR *Pictures[4];
     } Cases[] =
     {
+        {L"arn", 1, {L"MMMM' de 'yyyy"}},
+        {L"as", 2, {L"MMMM,yy", L"MMMM,yyyy"}},
+        {L"bg", 1, {L"\x004d\x004d\x004d\x004d\x0020\x0079\x0079\x0079\x0079\x0020\x0027\x0433\x002e\x0027"}},
+        {L"chr", 1, {L"MMMM, yyyy"}},
+        {L"co", 1, {L"MMMM' di u 'yyyy"}},
+        {L"iu", 1, {L"MMMM, yyyy"}},
+        {L"gu", 1, {L"MMMM, yyyy"}},
         {L"es-MX", 1, {L"MMMM' de 'yyyy"}},
         {L"iu-Latn-CA", 1, {L"MMMM, yyyy"}},
         {L"hr-HR", 1, {L"MMMM, yyyy"}},
