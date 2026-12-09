@@ -61,6 +61,7 @@ list(APPEND SOURCE
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
     ConsoleDbcsCells.c
+    ConsoleEchoAfterOutput.c
     ConsoleEchoWide.c
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
