@@ -2615,7 +2615,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_copy(parms_start);
         break;
     case WCMD_DATE:
+#ifdef __REACTOS__
+        return_code = WCMD_setshow_date(parms_start);
+#else
         return_code = WCMD_setshow_date();
+#endif
 	break;
     case WCMD_DEL:
     case WCMD_ERASE:

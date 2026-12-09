@@ -2507,7 +2507,118 @@ RETURN_CODE WCMD_setshow_default(const WCHAR *args)
  * FIXME: Can't change date yet
  */
 
+#ifdef __REACTOS__
+static void enable_system_time_privilege(void)
+{
+    TOKEN_PRIVILEGES privileges = { 1 };
+    HANDLE token;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
+        return;
+    if (LookupPrivilegeValueW(NULL, SE_SYSTEMTIME_NAME, &privileges.Privileges[0].Luid))
+    {
+        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL);
+    }
+    CloseHandle(token);
+}
+
+static BOOL parse_date(const WCHAR *text, SYSTEMTIME *st)
+{
+    static const WORD month_days[12] = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    WCHAR format[80], order[3];
+    WORD value[3] = { 0, 0, 0 }, year = 0, month = 0, day = 0;
+    int digits[3], count = 0, field;
+    const WCHAR *p;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, format, ARRAY_SIZE(format)))
+        return FALSE;
+    for (p = format; *p && count < 3; p++)
+    {
+        if ((*p == L'y' || *p == L'M' || *p == L'd') && (p == format || p[-1] != *p))
+            order[count++] = *p;
+    }
+    if (count != 3)
+        return FALSE;
+
+    text = WCMD_skip_leading_spaces((WCHAR *)text);
+    for (field = 0; field < 3; field++)
+    {
+        for (digits[field] = 0; digits[field] < 5 && iswdigit(*text); digits[field]++, text++)
+            value[field] = value[field] * 10 + (*text - L'0');
+        if (!digits[field])
+            return FALSE;
+        if (field < 2)
+        {
+            if (*text != L'/' && *text != L'-' && *text != L'.')
+                return FALSE;
+            text++;
+        }
+    }
+    if (*text && *text != L' ' && *text != L'\t' && *text != L'/' && *text != L'-' && *text != L'.')
+        return FALSE;
+
+    for (field = 0; field < 3; field++)
+    {
+        if (order[field] == L'y')
+        {
+            if (digits[field] == 2)
+                year = value[field] + (value[field] < 80 ? 2000 : 1900);
+            else if (digits[field] == 4)
+                year = value[field];
+            else
+                return FALSE;
+        }
+        else if (digits[field] > 2)
+            return FALSE;
+        else if (order[field] == L'M')
+            month = value[field];
+        else
+            day = value[field];
+    }
+    if (year < 1980 || month < 1 || month > 12 || day < 1 || day > month_days[month - 1])
+        return FALSE;
+    if (month == 2 && day == 29 && !((year % 4 == 0 && year % 100 != 0) || year % 400 == 0))
+        return FALSE;
+
+    GetLocalTime(st);
+    st->wYear = year;
+    st->wMonth = month;
+    st->wDay = day;
+    st->wDayOfWeek = 0;
+    return TRUE;
+}
+
+static RETURN_CODE set_date(const WCHAR *text)
+{
+    WCHAR buffer[64];
+    SYSTEMTIME st;
+
+    for (;;)
+    {
+        if (parse_date(text, &st))
+        {
+            enable_system_time_privilege();
+            if (SetLocalTime(&st))
+                return NO_ERROR;
+            WCMD_print_error();
+            return ERROR_INVALID_FUNCTION;
+        }
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_BADDATE));
+        WCMD_output(WCMD_LoadMessage(WCMD_NEWDATE));
+        WCMD_output_flush();
+        if (!WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
+            return ERROR_INVALID_FUNCTION;
+        if (!*WCMD_skip_leading_spaces(buffer))
+            return NO_ERROR;
+        text = buffer;
+    }
+}
+
+RETURN_CODE WCMD_setshow_date(const WCHAR *args)
+#else
 RETURN_CODE WCMD_setshow_date(void)
+#endif
 {
     RETURN_CODE return_code = NO_ERROR;
     WCHAR curdate[64], buffer[64];
@@ -2521,16 +2632,26 @@ RETURN_CODE WCMD_setshow_date(void)
             {
                 WCMD_output(WCMD_LoadMessage(WCMD_NEWDATE));
                 WCMD_output_flush();
+#ifdef __REACTOS__
+                if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)) &&
+                    *WCMD_skip_leading_spaces(buffer))
+                    return_code = set_date(buffer);
+#else
                 if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
                     WCMD_output_stderr(WCMD_LoadMessage(WCMD_NYI));
+#endif
             }
         }
         else WCMD_print_error();
     }
     else
     {
+#ifdef __REACTOS__
+        return_code = set_date(args);
+#else
         return_code = ERROR_INVALID_FUNCTION;
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_NYI));
+#endif
     }
     return errorlevel = return_code;
 }
@@ -3385,21 +3506,6 @@ static BOOL parse_time(const WCHAR *text, SYSTEMTIME *st)
     st->wSecond = value[2];
     st->wMilliseconds = value[3] * 10;
     return TRUE;
-}
-
-static void enable_system_time_privilege(void)
-{
-    TOKEN_PRIVILEGES privileges = { 1 };
-    HANDLE token;
-
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
-        return;
-    if (LookupPrivilegeValueW(NULL, SE_SYSTEMTIME_NAME, &privileges.Privileges[0].Luid))
-    {
-        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-        AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL);
-    }
-    CloseHandle(token);
 }
 
 static RETURN_CODE set_time(const WCHAR *text)

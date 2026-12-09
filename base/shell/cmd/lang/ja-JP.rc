@@ -297,6 +297,7 @@ EXIT\t\tCMD を終了\n\
     WCMD_VOLUMENOLABEL, "ドライブ %1!c! のボリューム ラベルがありません。\n"
     WCMD_DIRFILENOTFOUND, "ファイルが見つかりません\n"
     WCMD_BADTIME, "入力された時刻は受け付けられません。\n"
+    WCMD_BADDATE, "入力された日付は受け付けられません。\n"
     WCMD_YESNO, " (Yes|No)"
     WCMD_YESNOALL, " (Yes|No|All)"
     WCMD_NO_COMMAND_FOUND, "%1 を内部または外部コマンド、バッチ スクリプトとして認識できません。\n"
