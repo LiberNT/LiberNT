@@ -49,6 +49,7 @@ extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_thread_locale_config(void);
+extern void func_thread_locale_lock(void);
 extern void func_thread_locale_current(void);
 extern void func_thread_locale_wide(void);
 extern void func_string_casecmp(void);
@@ -402,6 +403,7 @@ const struct test winetest_testlist[] =
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
     { "thread_locale_config", func_thread_locale_config },
+    { "thread_locale_lock", func_thread_locale_lock },
     { "thread_locale_current", func_thread_locale_current },
     { "thread_locale_wide", func_thread_locale_wide },
     { "string_casecmp", func_string_casecmp },
