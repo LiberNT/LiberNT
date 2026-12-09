@@ -212,6 +212,8 @@ static HRESULT WINAPI CommonEncoderFrame_Initialize(IWICBitmapFrameEncode *iface
 
     TRACE("(%p,%p)\n", iface, pIEncoderOptions);
 
+    options.image_quality = 0.9f;
+
     if (pIEncoderOptions)
     {
         for (i=0; This->parent->encoder_info.encoder_options[i] != ENCODER_OPTION_END; i++)
@@ -248,6 +250,10 @@ static HRESULT WINAPI CommonEncoderFrame_Initialize(IWICBitmapFrameEncode *iface
                 break;
             case ENCODER_OPTION_SUPPRESS_APP0:
                 suppress_app0 = V_VT(val) == VT_BOOL && V_BOOL(val) != VARIANT_FALSE;
+                break;
+            case ENCODER_OPTION_IMAGE_QUALITY:
+                if (V_VT(val) == VT_R4 && V_R4(val) >= 0.0f && V_R4(val) <= 1.0f)
+                    options.image_quality = V_R4(val);
                 break;
             default:
                 break;

@@ -223,6 +223,9 @@ static HRESULT CDECL jpeg_decoder_initialize(struct decoder* iface, IStream *str
         return E_FAIL;
     }
 
+    /* Subsampled chroma is replicated, not upsampled through scaled inverse DCTs. */
+    This->cinfo.do_fancy_upsampling = FALSE;
+
     if (!jpeg_start_decompress(&This->cinfo))
     {
         ERR("jpeg_start_decompress failed\n");
@@ -666,6 +669,10 @@ static HRESULT CDECL jpeg_encoder_create_frame(struct encoder* iface, const stru
     This->cinfo.in_color_space = This->format->color_space;
 
     jpeg_set_defaults(&This->cinfo);
+    /* FIXME: the scale mapping ImageQuality to quantization tables is approximated by the IJG one. */
+    jpeg_set_quality(&This->cinfo, (int)(frame->image_quality * 100.0f + 0.5f), TRUE);
+    /* Subsampled chroma is averaged, not downsampled through scaled DCTs. */
+    This->cinfo.do_fancy_downsampling = FALSE;
 
     if (frame->dpix != 0.0 && frame->dpiy != 0.0)
     {

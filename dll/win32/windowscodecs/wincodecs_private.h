@@ -468,6 +468,7 @@ struct encoder_frame
     BOOL lossless;
     BOOL interlace;
     DWORD filter;
+    float image_quality;
 };
 
 struct encoder
