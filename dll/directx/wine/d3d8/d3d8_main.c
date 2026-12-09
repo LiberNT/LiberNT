@@ -74,7 +74,7 @@ static BOOL d3d8_declaration_has_input(const DWORD *declaration, DWORD reg)
     return FALSE;
 }
 
-static const char *d3d8_validate_vs_registers(const DWORD *vs_code, const DWORD *declaration, const D3DCAPS8 *caps)
+const char *d3d8_validate_vs_registers(const DWORD *vs_code, const DWORD *declaration, const D3DCAPS8 *caps)
 {
     const DWORD *token = vs_code + 1;
 
