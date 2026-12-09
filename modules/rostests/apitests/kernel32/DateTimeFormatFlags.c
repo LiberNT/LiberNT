@@ -6564,6 +6564,34 @@ static void TestNeutralThaiDatePictures(void)
        "Neutral Thai long picture counts were %u, %u, %u.\n", LongCounts[0], LongCounts[1], LongCounts[2]);
 }
 
+static void TestArabicGregorianEraAbbreviations(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Era;
+    } Cases[] =
+    {
+        {L"ar", L"AD"},
+        {L"ar-EH", L"AD"},
+        {L"ar-SA", L"AD"},
+        {L"ar-AE", L"\x0645"},
+    };
+    WCHAR Text[48];
+    unsigned int Index;
+    INT Length;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Length = GetCalendarInfoEx(Cases[Index].Locale, CAL_GREGORIAN, NULL,
+                                   CAL_SABBREVERASTRING | CAL_NOUSEROVERRIDE,
+                                   Text, ARRAYSIZE(Text), NULL);
+        ok(Length == wcslen(Cases[Index].Era) + 1 && !wcscmp(Text, Cases[Index].Era),
+           "Gregorian era abbreviation for %ls returned %d and %s.\n",
+           Cases[Index].Locale, Length, Length > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6626,6 +6654,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicGregorianEraAbbreviations();
     TestNeutralThaiDatePictures();
     TestRegionalPersianCalendarProfiles();
     TestRegionalIslamicRelativeDatePictures();
