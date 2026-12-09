@@ -3451,6 +3451,38 @@ static void TestFulaHijriMetadata(void)
     ok(Size == 2 && Calendar == CAL_HIJRI, "Senegal Fula alternate returned %d and %lu.\n", Size, Calendar);
 }
 
+static void TestUmAlQuraCalendarMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"tr-TR", CAL_SCALNAME, L"Arap Takvimi"},
+        {L"aa-DJ", CAL_SCALNAME, L"Islamic Calendar (tabular, civil epoch)"},
+        {L"az-Latn-AZ", CAL_SCALNAME, L"Ivrit t\x0259qvimi"},
+        {L"ms-MY", CAL_SCALNAME, L"Kalendar Sivil Islam"},
+        {L"ar-SA", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"ar-AE", CAL_SSHORTESTDAYNAME7, L"\x062d"},
+        {L"tr-TR", CAL_SSHORTESTDAYNAME6, L"\x0633"},
+        {L"ms-MY", CAL_SSHORTESTDAYNAME2, L"\x062b"},
+    };
+    WCHAR Text[80];
+    INT Size;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_UMALQURA, NULL, Cases[i].Type,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Um Al Qura metadata case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3513,6 +3545,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUmAlQuraCalendarMetadata();
     TestFulaHijriMetadata();
     TestAdlamDateReadingDirection();
     TestGregorianEraWithoutAlternate();
