@@ -67,7 +67,7 @@ static inline void
 DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
                        const DWM_WIN *Windows, ULONG Count,
                        LONG OriginX, LONG OriginY, ULONG BlurRadius,
-                       BOOL SuppressBlurPolicy, const BOOL *CachedCapture)
+                       const BOOL *CachedCapture)
 {
     BOOL Changed;
     ULONG Index;
@@ -91,7 +91,7 @@ DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
              * frame, so drawing it does not sample the composition buffer. */
             if (CachedCapture != NULL && CachedCapture[Index])
                 continue;
-            if (!DwmBackdropPlanNeedsLowerSceneCapture(Window, SuppressBlurPolicy, BlurRadius, &CaptureRadius) ||
+            if (!DwmBackdropPlanNeedsLowerSceneCapture(Window, BlurRadius, &CaptureRadius) ||
                 !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
                 continue;
             Radius = (LONG)CaptureRadius;

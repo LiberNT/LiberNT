@@ -38,8 +38,6 @@ struct BackdropCacheState
     ULONG WallpaperGen;
     ULONG BuiltGen;
     ULONG DesktopColor;
-    BOOL ForceSwBlurLoaded;
-    BOOL ForceSwBlur;
     DwmGpuBlurResult PendingCapture;
     ULONG PendingSurfaceId;
     BOOL PendingValid;
@@ -324,59 +322,6 @@ ComputeLowerSceneCaptureBounds(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *P
 } // namespace
 
 extern "C" void
-DwmBackdropReloadSettings(void)
-{
-    BOOL Force = FALSE;
-    WCHAR EnvBuf[16] = {};
-    DWORD Len = GetEnvironmentVariableW(L"DWM_FORCE_SW_BLUR", EnvBuf, ARRAYSIZE(EnvBuf));
-    if (Len > 0)
-    {
-        Force = (EnvBuf[0] == L'1');
-    }
-    else
-    {
-        HKEY Key = NULL;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, DWM_SETTINGS_KEY, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
-        {
-            DWORD Value = 0, Type = 0, Size = sizeof(Value);
-            if (RegQueryValueExW(Key, L"ForceSoftwareBlur", NULL, &Type,
-                                 (BYTE *)&Value, &Size) == ERROR_SUCCESS &&
-                Type == REG_DWORD)
-            {
-                Force = (Value != 0);
-            }
-            RegCloseKey(Key);
-        }
-    }
-    g_Backdrop.ForceSwBlur = Force;
-    g_Backdrop.ForceSwBlurLoaded = TRUE;
-}
-
-extern "C" BOOL
-DwmBackdropForceSoftwareBlur(void)
-{
-    if (!g_Backdrop.ForceSwBlurLoaded)
-        DwmBackdropReloadSettings();
-    return g_Backdrop.ForceSwBlur;
-}
-
-extern "C" void
-DwmBackdropBuildPlan(const DWM_WIN *Window, BOOL SoftwareAdapter,
-                     ULONG ExplicitBlurRadius, DWM_BACKDROP_PLAN *Plan)
-{
-    BOOL SwSuppress = SoftwareAdapter && !DwmBackdropForceSoftwareBlur();
-    DwmBackdropEvaluatePlan(Window, SwSuppress, ExplicitBlurRadius, Plan);
-}
-
-extern "C" BOOL
-DwmBackdropNeedsLowerSceneCapture(const DWM_WIN *Window, BOOL SoftwareAdapter,
-                                  ULONG ExplicitBlurRadius, ULONG *OutRadius)
-{
-    BOOL SwSuppress = SoftwareAdapter && !DwmBackdropForceSoftwareBlur();
-    return DwmBackdropPlanNeedsLowerSceneCapture(Window, SwSuppress, ExplicitBlurRadius, OutRadius);
-}
-
-extern "C" void
 DwmBackdropResetResources(void)
 {
     g_Backdrop.WallpaperHoriz.Reset();
@@ -403,7 +348,7 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         return TRUE;
 
     DWM_BACKDROP_PLAN Plan;
-    DwmBackdropBuildPlan(Window, DwmGpuInternalIsSoftware(), ExplicitBlurRadius, &Plan);
+    DwmBackdropEvaluatePlan(Window, ExplicitBlurRadius, &Plan);
     if (Plan.Policy != DwmBackdropPolicyFullBlur ||
         Plan.Source != DwmBackdropSourceLowerScene ||
         Plan.BlurRadius == 0)
@@ -434,7 +379,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         return FALSE;
 
     DWM_BACKDROP_PLAN Plan;
-    DwmBackdropBuildPlan(Window, DwmGpuInternalIsSoftware(), ExplicitBlurRadius, &Plan);
+    DwmBackdropEvaluatePlan(Window, ExplicitBlurRadius, &Plan);
     if (Plan.Policy == DwmBackdropPolicyDisabled)
         return TRUE;
 
