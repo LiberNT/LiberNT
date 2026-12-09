@@ -2134,12 +2134,63 @@ static HRESULT WINAPI dinput_device_Poll( IDirectInputDevice8W *iface )
     return hr;
 }
 
+#ifdef __REACTOS__
+/* The device object an application data format offset designates, or -1 when there is none. */
+static int dinput_device_object_index_from_user_offset( struct dinput_device *impl, DWORD offset )
+{
+    DIOBJECTDATAFORMAT *user_objs = impl->user_format.rgodf;
+    DWORD i;
+
+    if (!user_objs) return -1;
+    for (i = 0; i < impl->device_format.dwNumObjs; i++)
+    {
+        if (!user_objs[i].dwType) continue;
+        if (user_objs[i].dwOfs == offset) return i;
+    }
+    return -1;
+}
+
+static HRESULT WINAPI dinput_device_SendDeviceData( IDirectInputDevice8W *iface, DWORD size,
+                                                    const DIDEVICEOBJECTDATA *data, DWORD *count, DWORD flags )
+{
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    DWORD i, record_size = impl->dinput->dwVersion < 0x0800 ? sizeof(DIDEVICEOBJECTDATA_DX3) : sizeof(DIDEVICEOBJECTDATA);
+    HRESULT hr = DI_OK;
+    int index;
+
+    TRACE( "iface %p, size %lu, data %p, count %p, flags %#lx.\n", iface, size, data, count, flags );
+
+    if (flags & ~DISDD_CONTINUE) return DIERR_INVALIDPARAM;
+    if (size != record_size) return DI_OK;
+
+    EnterCriticalSection( &impl->crit );
+    if (impl->status == STATUS_UNPLUGGED) hr = DIERR_INPUTLOST;
+    else if (impl->status != STATUS_ACQUIRED) hr = DIERR_NOTACQUIRED;
+    for (i = 0; hr == DI_OK && i < *count; i++)
+    {
+        const DIDEVICEOBJECTDATA *object_data = (const DIDEVICEOBJECTDATA *)((const BYTE *)data + i * size);
+
+        index = dinput_device_object_index_from_user_offset( impl, object_data->dwOfs );
+        if (index < 0 || !(impl->device_format.rgodf[index].dwType & DIDFT_OUTPUT))
+        {
+            *count = 0;
+            hr = DIERR_INVALIDPARAM;
+        }
+    }
+    LeaveCriticalSection( &impl->crit );
+
+    /* TODO: write the data of output objects to the output and feature reports and send them */
+    if (hr == DI_OK) FIXME( "iface %p, size %lu, data %p, count %p, flags %#lx stub!\n", iface, size, data, count, flags );
+    return hr;
+}
+#else
 static HRESULT WINAPI dinput_device_SendDeviceData( IDirectInputDevice8W *iface, DWORD size,
                                                     const DIDEVICEOBJECTDATA *data, DWORD *count, DWORD flags )
 {
     FIXME( "iface %p, size %lu, data %p, count %p, flags %#lx stub!\n", iface, size, data, count, flags );
     return DI_OK;
 }
+#endif
 
 static HRESULT WINAPI dinput_device_EnumEffectsInFile( IDirectInputDevice8W *iface, const WCHAR *filename,
                                                        LPDIENUMEFFECTSINFILECALLBACK callback,
