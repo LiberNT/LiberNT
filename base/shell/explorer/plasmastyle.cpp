@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <dwmapi.h>
 #include <libernt/dwmframe.h>
 
 const SHELL_THEME_ENGINE *
@@ -32,22 +33,24 @@ ShellThemeEngine(VOID)
             Engine.DrawElement = (PFN_LNT_DRAW_ELEMENT)GetProcAddress(Module, "LntThemeDrawElement");
             Engine.StyleColors = (PFN_LNT_STYLE_COLORS)GetProcAddress(Module, "LntThemeGetStyleColors");
             Engine.SchemeColor = (PFN_LNT_SCHEME_COLOR)GetProcAddress(Module, "LntThemeGetSchemeColor");
+            Engine.StyleBlurBehind = (PFN_LNT_STYLE_BLUR_BEHIND)GetProcAddress(Module, "LntThemeGetStyleBlurBehind");
         }
     }
     if (!Engine.OpenActiveStyle || !Engine.CloseStyle || !Engine.HasFrame || !Engine.DrawFrame ||
         !Engine.FrameMargins || !Engine.FrameInsets || !Engine.RenderFrame || !Engine.ElementSize ||
-        !Engine.DrawElement || !Engine.StyleColors || !Engine.SchemeColor)
+        !Engine.DrawElement || !Engine.StyleColors || !Engine.SchemeColor || !Engine.StyleBlurBehind)
         return NULL;
     return &Engine;
 }
 
 HLNTSTYLE
-ShellOpenPlasmaDialogStyle(VOID)
+ShellOpenPlasmaDialogStyle(DWORD Flags)
 {
     const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
     HLNTSTYLE Style = NULL;
 
-    if (!Engine || !IsAppThemed() || Engine->OpenActiveStyle(0, &Style) != S_OK || !Style)
+    if (!Engine || !IsAppThemed() ||
+        Engine->OpenActiveStyle(ShellPlasmaComposited() ? Flags & LNT_STYLE_TRANSLUCENT : 0, &Style) != S_OK || !Style)
         return NULL;
     if (Engine->HasFrame(Style, L"dialogs/background", NULL) != S_OK)
     {
@@ -55,6 +58,191 @@ ShellOpenPlasmaDialogStyle(VOID)
         return NULL;
     }
     return Style;
+}
+
+BOOL
+ShellPlasmaComposited(VOID)
+{
+    BOOL bEnabled = FALSE;
+
+    return SUCCEEDED(DwmIsCompositionEnabled(&bEnabled)) && bEnabled;
+}
+
+static HRGN
+ShellRegionFromAlpha(HBITMAP hbm, INT Width, INT Height)
+{
+    DIBSECTION Section;
+    const ULONG *Bits;
+    HRGN hrgn = CreateRectRgn(0, 0, 0, 0), hrgnRow;
+
+    if (!hrgn || GetObjectW(hbm, sizeof(Section), &Section) != sizeof(Section) || !Section.dsBm.bmBits ||
+        Section.dsBm.bmBitsPixel != 32 || Section.dsBm.bmWidth < Width || Section.dsBm.bmHeight < Height)
+    {
+        return hrgn;
+    }
+    Bits = (const ULONG *)Section.dsBm.bmBits;
+    for (INT y = 0; y < Height; y++)
+    {
+        const ULONG *Row = Bits + (SIZE_T)y * Section.dsBm.bmWidth;
+
+        for (INT x = 0; x < Width;)
+        {
+            INT Start;
+
+            while (x < Width && (Row[x] >> 24) < 128)
+                x++;
+            Start = x;
+            while (x < Width && (Row[x] >> 24) >= 128)
+                x++;
+            if (x > Start && (hrgnRow = CreateRectRgn(Start, y, x, y + 1)) != NULL)
+            {
+                CombineRgn(hrgn, hrgn, hrgnRow, RGN_OR);
+                DeleteObject(hrgnRow);
+            }
+        }
+    }
+    return hrgn;
+}
+
+VOID
+ShellPlasmaBlurBehind(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    DWM_BLURBEHIND Blur = { DWM_BB_ENABLE, FALSE, NULL, FALSE };
+    HBITMAP hbmMask = NULL;
+
+    if (Engine && Style && ShellPlasmaComposited() && Engine->StyleBlurBehind(Style) == S_OK &&
+        (SUCCEEDED(Engine->RenderFrame(Style, L"dialogs/background", L"mask", Borders, Width, Height, Dpi,
+                                       LntColorSetWindow, LntSvgStatusNormal, &hbmMask)) ||
+         SUCCEEDED(Engine->RenderFrame(Style, L"dialogs/background", NULL, Borders, Width, Height, Dpi,
+                                       LntColorSetWindow, LntSvgStatusNormal, &hbmMask))))
+    {
+        Blur.dwFlags |= DWM_BB_BLURREGION;
+        Blur.fEnable = TRUE;
+        Blur.hRgnBlur = ShellRegionFromAlpha(hbmMask, Width, Height);
+        DeleteObject(hbmMask);
+        SetPropW(hwnd, DWM_PROP_BACKGROUND_EFFECT, (HANDLE)(ULONG_PTR)DWM_BACKGROUND_EFFECT_BLUR);
+    }
+    else
+    {
+        RemovePropW(hwnd, DWM_PROP_BACKGROUND_EFFECT);
+    }
+    DwmEnableBlurBehindWindow(hwnd, &Blur);
+    if (Blur.hRgnBlur)
+        DeleteObject(Blur.hRgnBlur);
+}
+
+static HBITMAP
+ShellCreateArgb(INT Width, INT Height, ULONG **ppBits)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+
+    *ppBits = NULL;
+    return CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)ppBits, NULL, 0);
+}
+
+static BOOL
+ShellRenderContent(HBITMAP hbm, INT Width, INT Height, COLORREF Back, PFN_SHELL_PLASMA_CONTENT pfnContent,
+                   PVOID Context)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    HGDIOBJ hOld;
+    RECT rc = { 0, 0, Width, Height };
+    HBRUSH hbr = CreateSolidBrush(Back);
+
+    if (!hdc || !hbr)
+    {
+        if (hdc)
+            DeleteDC(hdc);
+        if (hbr)
+            DeleteObject(hbr);
+        return FALSE;
+    }
+    hOld = SelectObject(hdc, hbm);
+    FillRect(hdc, &rc, hbr);
+    DeleteObject(hbr);
+    SetBkMode(hdc, TRANSPARENT);
+    pfnContent(Context, hdc);
+    GdiFlush();
+    SelectObject(hdc, hOld);
+    DeleteDC(hdc);
+    return TRUE;
+}
+
+HBITMAP
+ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders,
+                         PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    HBITMAP hbmFrame = NULL, hbmBlack, hbmWhite, hbmResult;
+    ULONG *Black, *White, *Result;
+    const ULONG *Frame = NULL;
+    DIBSECTION Section;
+    SIZE_T Count = (SIZE_T)Width * Height;
+
+    if (!Engine || !Style || Width <= 0 || Height <= 0)
+        return NULL;
+    hbmBlack = ShellCreateArgb(Width, Height, &Black);
+    hbmWhite = ShellCreateArgb(Width, Height, &White);
+    hbmResult = ShellCreateArgb(Width, Height, &Result);
+    if (SUCCEEDED(Engine->RenderFrame(Style, L"dialogs/background", NULL, Borders, Width, Height, Dpi,
+                                      LntColorSetWindow, LntSvgStatusNormal, &hbmFrame)) &&
+        GetObjectW(hbmFrame, sizeof(Section), &Section) == sizeof(Section) && Section.dsBm.bmBits &&
+        Section.dsBm.bmBitsPixel == 32 && Section.dsBm.bmWidth == Width && Section.dsBm.bmHeight == Height)
+    {
+        Frame = (const ULONG *)Section.dsBm.bmBits;
+    }
+    if (!hbmBlack || !hbmWhite || !hbmResult || !Frame ||
+        !ShellRenderContent(hbmBlack, Width, Height, RGB(0, 0, 0), pfnContent, Context) ||
+        !ShellRenderContent(hbmWhite, Width, Height, RGB(255, 255, 255), pfnContent, Context))
+    {
+        if (hbmResult)
+            DeleteObject(hbmResult);
+        hbmResult = NULL;
+    }
+    else
+    {
+        for (SIZE_T i = 0; i < Count; i++)
+        {
+            ULONG Pixel = 0, Coverage = 0, Under = Frame[i] >> 24;
+
+            for (INT Shift = 0; Shift < 24; Shift += 8)
+            {
+                ULONG b = (Black[i] >> Shift) & 0xFF, w = (White[i] >> Shift) & 0xFF;
+                ULONG a = w > b ? 255 - (w - b) : 255, f = (Frame[i] >> Shift) & 0xFF;
+
+                Coverage = max(Coverage, a);
+                Pixel |= min(255UL, b + (f * (255 - a) + 127) / 255) << Shift;
+            }
+            Result[i] = Pixel | ((Coverage + (Under * (255 - Coverage) + 127) / 255) << 24);
+        }
+    }
+    if (hbmFrame)
+        DeleteObject(hbmFrame);
+    if (hbmBlack)
+        DeleteObject(hbmBlack);
+    if (hbmWhite)
+        DeleteObject(hbmWhite);
+    return hbmResult;
+}
+
+BOOL
+ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height)
+{
+    HDC hdcMem = CreateCompatibleDC(NULL);
+    HGDIOBJ hOld;
+    POINT ptSrc = { 0, 0 };
+    SIZE Size = { Width, Height };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    BOOL bResult;
+
+    if (!hdcMem)
+        return FALSE;
+    hOld = SelectObject(hdcMem, hbm);
+    bResult = UpdateLayeredWindow(hwnd, NULL, NULL, &Size, hdcMem, &ptSrc, 0, &Blend, ULW_ALPHA);
+    SelectObject(hdcMem, hOld);
+    DeleteDC(hdcMem);
+    return bResult;
 }
 
 BOOL

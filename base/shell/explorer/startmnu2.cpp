@@ -170,7 +170,7 @@ VOID StartMenu2_GetFlyoutPalette(OUT SM2_FLYOUT_PALETTE *pPal)
 {
     const SM2PALETTE *pBase;
     COLORREF crTaskbar, crText;
-    HLNTSTYLE Plasma = ShellOpenPlasmaDialogStyle();
+    HLNTSTYLE Plasma = ShellOpenPlasmaDialogStyle(0);
     BOOL bDark, bPlasma;
 
     SM2SelectPalette();
@@ -1296,7 +1296,7 @@ public:
             CloseThemeData(m_hLiquidTheme);
         m_hLiquidTheme = NULL;
         ShellClosePlasmaStyle(&m_PlasmaStyle);
-        m_PlasmaStyle = ShellOpenPlasmaDialogStyle();
+        m_PlasmaStyle = ShellOpenPlasmaDialogStyle(0);
         if (m_PlasmaStyle)
             ShellClearBackdrop(m_hWnd);
         else
