@@ -14,9 +14,12 @@
 #undef _iswcsym_l
 #undef _iswcsymf_l
 #undef _iswctype_l
+#undef __iswcsym
+#undef __iswcsymf
 
 typedef int (__cdecl *ISWCTYPE_L)(wint_t, wctype_t, _locale_t);
 typedef int (__cdecl *ISW_L)(wint_t, _locale_t);
+typedef int (__cdecl *ISW)(wint_t);
 
 static void CheckMask(ISWCTYPE_L Function, wint_t Input, wctype_t Mask, int Expected, const char *Name, _locale_t Locale)
 {
@@ -30,6 +33,20 @@ static void CheckMask(ISWCTYPE_L Function, wint_t Input, wctype_t Mask, int Expe
        Name, (unsigned int)Input, (unsigned int)Mask, Result, Expected);
     ok(Error == 7, "%s U+%04X mask 0x%x errno %d expected 7\n",
        Name, (unsigned int)Input, (unsigned int)Mask, Error);
+}
+
+static void CheckDirectSymbol(ISW Function, wint_t Input, int Expected, const char *Name)
+{
+    int Result;
+    int Error;
+
+    errno = 7;
+    Result = Function(Input);
+    Error = errno;
+    ok(Result == Expected, "%s U+%04X result %d expected %d\n",
+       Name, (unsigned int)Input, Result, Expected);
+    ok(Error == 7, "%s U+%04X errno %d expected 7\n",
+       Name, (unsigned int)Input, Error);
 }
 
 static void CheckSymbol(ISW_L Function, wint_t Input, int Expected, const char *Name, _locale_t Locale)
@@ -51,6 +68,8 @@ START_TEST(wctype_mask_symbol_l)
     ISWCTYPE_L IswctypeL = _iswctype_l;
     ISW_L IswcsymL = _iswcsym_l;
     ISW_L IswcsymfL = _iswcsymf_l;
+    ISW Iswcsym = __iswcsym;
+    ISW Iswcsymf = __iswcsymf;
     _locale_t Latin1 = _create_locale(LC_CTYPE, ".1252");
 
     ok(Latin1 != NULL, "Latin-1 locale creation failed\n");
@@ -86,6 +105,20 @@ START_TEST(wctype_mask_symbol_l)
     CheckSymbol(IswcsymL, 0x00e4, 1, "iswcsym", NULL);
     CheckSymbol(IswcsymL, 0x03b1, 1, "iswcsym-latin1", Latin1);
     CheckSymbol(IswcsymL, WEOF, 0, "iswcsym", NULL);
+
+    CheckDirectSymbol(Iswcsymf, L'A', 1, "direct-iswcsymf");
+    CheckDirectSymbol(Iswcsymf, L'z', 1, "direct-iswcsymf");
+    CheckDirectSymbol(Iswcsymf, L'_', 1, "direct-iswcsymf");
+    CheckDirectSymbol(Iswcsymf, L'0', 0, "direct-iswcsymf");
+    CheckDirectSymbol(Iswcsymf, L'!', 0, "direct-iswcsymf");
+    CheckDirectSymbol(Iswcsymf, WEOF, 0, "direct-iswcsymf");
+
+    CheckDirectSymbol(Iswcsym, L'A', 1, "direct-iswcsym");
+    CheckDirectSymbol(Iswcsym, L'9', 1, "direct-iswcsym");
+    CheckDirectSymbol(Iswcsym, L'_', 1, "direct-iswcsym");
+    CheckDirectSymbol(Iswcsym, L'!', 0, "direct-iswcsym");
+    CheckDirectSymbol(Iswcsym, L' ', 0, "direct-iswcsym");
+    CheckDirectSymbol(Iswcsym, WEOF, 0, "direct-iswcsym");
 
     if (Latin1)
         _free_locale(Latin1);
