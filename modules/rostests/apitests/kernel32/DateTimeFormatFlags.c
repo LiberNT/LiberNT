@@ -3892,6 +3892,42 @@ static void TestJapaneseGregorianAbbreviatedMonths(void)
     }
 }
 
+static void TestEraCalendarAbbreviatedMonths(void)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        CALID Calendar;
+        const WCHAR *FullMonth;
+    } Cases[] =
+    {
+        {L"ja-JP", CAL_JAPAN, L"1\x6708"},
+        {L"ja-Jpan-JP-x-lab", CAL_JAPAN, L"1\x6708"},
+        {L"ko-KR", CAL_KOREA, L"1\xc6d4"},
+        {L"ko-Hang-KR-x-lab", CAL_KOREA, L"1\xc6d4"},
+    };
+    WCHAR Value[32];
+    INT Size;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Name, Cases[i].Calendar, NULL, CAL_SABBREVMONTHNAME1,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 2 && !wcscmp(Value, L"1"), "Era calendar %u abbreviated January returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetCalendarInfoEx(Cases[i].Name, Cases[i].Calendar, NULL,
+                                 CAL_SABBREVMONTHNAME12 | CAL_RETURN_GENITIVE_NAMES,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 3 && !wcscmp(Value, L"12"), "Era calendar %u abbreviated December returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetCalendarInfoEx(Cases[i].Name, Cases[i].Calendar, NULL, CAL_SMONTHNAME1,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 3 && !wcscmp(Value, Cases[i].FullMonth), "Era calendar %u full January returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3954,6 +3990,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEraCalendarAbbreviatedMonths();
     TestJapaneseGregorianAbbreviatedMonths();
     TestKoreanGregorianAbbreviatedMonths();
     TestChineseGregorianMetadata();
