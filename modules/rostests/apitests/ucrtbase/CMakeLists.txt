@@ -32,6 +32,7 @@ list(APPEND SOURCE
     fpclass_helpers_sign.c
     fpclass_float_sign.c
     legacy_dll_load.c
+    legacy_dll_proc.c
     mbstring_collate.c
     mbstring_ncollate.c
     mbstring_nbcollate.c
