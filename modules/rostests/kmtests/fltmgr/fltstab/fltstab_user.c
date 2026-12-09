@@ -270,7 +270,7 @@ START_TEST(FltStab)
     trace("FltStab stats: nested=%lu maxdepth=%lu atlimit=%lu\n",
           Stats.NestedQueries, Stats.MaxDepth, Stats.DepthAtLimit);
 
-    ok(Stats.PostCreateHits >= 3, "PostCreateHits = %lu\n", Stats.PostCreateHits);
+    ok_eq_ulong(Stats.PostCreateHits, 4ul);
     ok_eq_ulong(Stats.RefDerefPairs, Stats.PostCreateHits);
     ok(Stats.RefDerefPairs >= QueriesIssued, "RefDerefPairs = %lu, queries issued = %lu\n",
        Stats.RefDerefPairs, QueriesIssued);

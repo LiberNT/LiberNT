@@ -78,9 +78,29 @@ ShimPreCreate(
     return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }
 
+static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+ShimPreNetworkQueryOpen(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Outptr_result_maybenull_ PVOID *CompletionContext)
+{
+    UNREFERENCED_PARAMETER(FltObjects);
+    UNREFERENCED_PARAMETER(CompletionContext);
+
+    if (!ShimIsTestName(Data->Iopb->TargetFileObject))
+    {
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+
+    return FLT_PREOP_DISALLOW_FASTIO;
+}
+
 static CONST FLT_OPERATION_REGISTRATION ShimOperations[] =
 {
     { IRP_MJ_CREATE, 0, ShimPreCreate, NULL },
+    { IRP_MJ_NETWORK_QUERY_OPEN, 0, ShimPreNetworkQueryOpen, NULL },
     { IRP_MJ_OPERATION_END }
 };
 
