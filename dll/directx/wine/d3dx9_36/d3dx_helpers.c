@@ -4180,6 +4180,121 @@ static HRESULT resample_argb_pixels(const BYTE *src, UINT src_row_pitch, UINT sr
     return hr;
 }
 
+/* Source DXT blocks are decoded to float: endpoints are not rounded to 8 bits first. */
+static void d3dx_decode_dxt_color_block(const uint8_t *block, BOOL four_colors, uint8_t *dst, int row_pitch)
+{
+    struct vec4 colors[4];
+    uint32_t indices;
+    uint16_t c[2];
+    unsigned int i, x, y;
+
+    memcpy(c, block, sizeof(c));
+    memcpy(&indices, block + 4, sizeof(indices));
+    for (i = 0; i < 2; ++i)
+    {
+        colors[i].x = ((c[i] >> 11) & 0x1f) / 31.0f;
+        colors[i].y = ((c[i] >> 5) & 0x3f) / 63.0f;
+        colors[i].z = (c[i] & 0x1f) / 31.0f;
+        colors[i].w = 1.0f;
+    }
+    if (four_colors || c[0] > c[1])
+    {
+        colors[2].x = (2.0f * colors[0].x + colors[1].x) / 3.0f;
+        colors[2].y = (2.0f * colors[0].y + colors[1].y) / 3.0f;
+        colors[2].z = (2.0f * colors[0].z + colors[1].z) / 3.0f;
+        colors[2].w = 1.0f;
+        colors[3].x = (colors[0].x + 2.0f * colors[1].x) / 3.0f;
+        colors[3].y = (colors[0].y + 2.0f * colors[1].y) / 3.0f;
+        colors[3].z = (colors[0].z + 2.0f * colors[1].z) / 3.0f;
+        colors[3].w = 1.0f;
+    }
+    else
+    {
+        colors[2].x = (colors[0].x + colors[1].x) / 2.0f;
+        colors[2].y = (colors[0].y + colors[1].y) / 2.0f;
+        colors[2].z = (colors[0].z + colors[1].z) / 2.0f;
+        colors[2].w = 1.0f;
+        memset(&colors[3], 0, sizeof(colors[3]));
+    }
+
+    for (y = 0; y < 4; ++y)
+    {
+        for (x = 0; x < 4; ++x)
+        {
+            memcpy(dst + y * row_pitch + x * sizeof(struct vec4), &colors[indices & 0x3], sizeof(struct vec4));
+            indices >>= 2;
+        }
+    }
+}
+
+static void d3dx_decode_dxt_explicit_alpha_block(const uint8_t *block, uint8_t *dst, int row_pitch)
+{
+    unsigned int x, y;
+    uint64_t alpha;
+    float value;
+
+    memcpy(&alpha, block, sizeof(alpha));
+    for (y = 0; y < 4; ++y)
+    {
+        for (x = 0; x < 4; ++x)
+        {
+            value = (alpha & 0xf) / 15.0f;
+            memcpy(dst + y * row_pitch + x * sizeof(struct vec4) + offsetof(struct vec4, w), &value, sizeof(value));
+            alpha >>= 4;
+        }
+    }
+}
+
+static void d3dx_decode_dxt_interpolated_alpha_block(const uint8_t *block, uint8_t *dst, int row_pitch)
+{
+    uint64_t indices = 0;
+    float alpha[8], value;
+    unsigned int i, x, y;
+
+    alpha[0] = block[0];
+    alpha[1] = block[1];
+    if (block[0] > block[1])
+    {
+        for (i = 1; i < 7; ++i)
+            alpha[i + 1] = ((7 - i) * alpha[0] + i * alpha[1]) / 7.0f;
+    }
+    else
+    {
+        for (i = 1; i < 5; ++i)
+            alpha[i + 1] = ((5 - i) * alpha[0] + i * alpha[1]) / 5.0f;
+        alpha[6] = 0.0f;
+        alpha[7] = 255.0f;
+    }
+    memcpy(&indices, block + 2, 6);
+
+    for (y = 0; y < 4; ++y)
+    {
+        for (x = 0; x < 4; ++x)
+        {
+            value = alpha[indices & 0x7] / 255.0f;
+            memcpy(dst + y * row_pitch + x * sizeof(struct vec4) + offsetof(struct vec4, w), &value, sizeof(value));
+            indices >>= 3;
+        }
+    }
+}
+
+static void d3dx_decode_dxt1_block(const void *src, void *dst, int row_pitch)
+{
+    d3dx_decode_dxt_color_block(src, FALSE, dst, row_pitch);
+}
+
+static void d3dx_decode_dxt3_block(const void *src, void *dst, int row_pitch)
+{
+    d3dx_decode_dxt_color_block((const uint8_t *)src + 8, TRUE, dst, row_pitch);
+    d3dx_decode_dxt_explicit_alpha_block(src, dst, row_pitch);
+}
+
+static void d3dx_decode_dxt5_block(const void *src, void *dst, int row_pitch)
+{
+    d3dx_decode_dxt_color_block((const uint8_t *)src + 8, TRUE, dst, row_pitch);
+    d3dx_decode_dxt_interpolated_alpha_block(src, dst, row_pitch);
+}
+
 static HRESULT d3dx_pixels_decompress(struct d3dx_pixels *pixels, const struct pixel_format_desc *desc,
         BOOL is_dst, void **out_memory, uint32_t *out_row_pitch, uint32_t *out_slice_pitch,
         const struct pixel_format_desc **out_desc)
@@ -4188,28 +4303,33 @@ static HRESULT d3dx_pixels_decompress(struct d3dx_pixels *pixels, const struct p
     void (*decompress_bcn_block)(const void *src, void *dst, int dst_row_pitch);
     const struct pixel_format_desc *uncompressed_desc = NULL;
     const struct volume *size = &pixels->size;
+    struct vec4 block_storage[16];
+    uint8_t *block_buf = (uint8_t *)block_storage;
     BYTE *uncompressed_mem;
-    uint8_t block_buf[64];
     unsigned int x, y, z;
     RECT aligned_rect;
 
+    /* Destination blocks are recompressed from 8-bit pixels. */
     switch (desc->format)
     {
         case D3DX_PIXEL_FORMAT_DXT1_UNORM:
-            uncompressed_desc = get_d3dx_pixel_format_info(D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM);
-            decompress_bcn_block = bcdec_bc1;
+            uncompressed_desc = get_d3dx_pixel_format_info(is_dst ? D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM
+                    : D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT);
+            decompress_bcn_block = is_dst ? bcdec_bc1 : d3dx_decode_dxt1_block;
             break;
 
         case D3DX_PIXEL_FORMAT_DXT2_UNORM:
         case D3DX_PIXEL_FORMAT_DXT3_UNORM:
-            uncompressed_desc = get_d3dx_pixel_format_info(D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM);
-            decompress_bcn_block = bcdec_bc2;
+            uncompressed_desc = get_d3dx_pixel_format_info(is_dst ? D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM
+                    : D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT);
+            decompress_bcn_block = is_dst ? bcdec_bc2 : d3dx_decode_dxt3_block;
             break;
 
         case D3DX_PIXEL_FORMAT_DXT4_UNORM:
         case D3DX_PIXEL_FORMAT_DXT5_UNORM:
-            uncompressed_desc = get_d3dx_pixel_format_info(D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM);
-            decompress_bcn_block = bcdec_bc3;
+            uncompressed_desc = get_d3dx_pixel_format_info(is_dst ? D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM
+                    : D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT);
+            decompress_bcn_block = is_dst ? bcdec_bc3 : d3dx_decode_dxt5_block;
             break;
 
         case D3DX_PIXEL_FORMAT_BC4_UNORM:
