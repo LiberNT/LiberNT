@@ -473,6 +473,7 @@ static void TestOwnCalendarConversions(void)
         st.wYear = Tests[i].Year;
         st.wMonth = Tests[i].Month;
         st.wDay = Tests[i].Day;
+        st.wDayOfWeek = Tests[i].DayOfWeek;
         st.wHour = 6;
         memset(&Cal, 0xcc, sizeof(Cal));
         Ret = pConvertSystemTimeToCalDateTime(&st, Tests[i].CalId, &Cal);
@@ -482,6 +483,7 @@ static void TestOwnCalendarConversions(void)
            i, Cal.Hour, Cal.Minute, Cal.Second, Cal.Tick);
 
         Cal = MakeCal(Tests[i].CalId, 1, Tests[i].CalYear, Tests[i].CalMonth, Tests[i].CalDay);
+        Cal.DayOfWeek = Tests[i].DayOfWeek;
         memset(&Back, 0xcc, sizeof(Back));
         Ret = pConvertCalDateTimeToSystemTime(&Cal, &Back);
         ok(Ret, "%lu: ConvertCalDateTimeToSystemTime failed, error %lu\n", i, GetLastError());
@@ -489,6 +491,7 @@ static void TestOwnCalendarConversions(void)
            Back.wDayOfWeek == Tests[i].DayOfWeek && Back.wHour == 0,
            "%lu: Got %u-%u-%u dow %u hour %u\n", i, Back.wYear, Back.wMonth, Back.wDay, Back.wDayOfWeek, Back.wHour);
 
+        Cal.DayOfWeek = 0xdeadbeef;
         Ret = pUpdateCalendarDayOfWeek(&Cal);
         ok(Ret && Cal.DayOfWeek == Tests[i].DayOfWeek, "%lu: UpdateCalendarDayOfWeek got %d dow %u\n", i, Ret, Cal.DayOfWeek);
     }
@@ -508,9 +511,11 @@ static void TestOwnCalendarConversions(void)
     SetLastError(0xdeadbeef);
     ok_error(pConvertCalDateTimeToSystemTime(&Cal, &st), ERROR_INVALID_PARAMETER);
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 13, 29);
+    Cal.DayOfWeek = 3;
     ok(pConvertCalDateTimeToSystemTime(&Cal, &st) && st.wYear == 2024 && st.wMonth == 10 && st.wDay == 2,
        "Hebrew 5784-13-29 got %u-%u-%u\n", st.wYear, st.wMonth, st.wDay);
     Cal = MakeCal(CAL_HIJRI, 1, 1445, 12, 30);
+    Cal.DayOfWeek = 6;
     ok(pConvertCalDateTimeToSystemTime(&Cal, &st) && st.wYear == 2024 && st.wMonth == 7 && st.wDay == 6,
        "Hijri 1445-12-30 got %u-%u-%u\n", st.wYear, st.wMonth, st.wDay);
     Cal = MakeCal(CAL_HIJRI, 1, 1446, 12, 30);
@@ -523,6 +528,7 @@ static void TestOwnCalendarConversions(void)
     SetLastError(0xdeadbeef);
     ok_error(pConvertCalDateTimeToSystemTime(&Cal, &st), ERROR_INVALID_PARAMETER);
     Cal = MakeCal(CAL_UMALQURA, 1, 1445, 9, 30);
+    Cal.DayOfWeek = 2;
     ok(pConvertCalDateTimeToSystemTime(&Cal, &st) && st.wYear == 2024 && st.wMonth == 4 && st.wDay == 9,
        "UmAlQura 1445-09-30 got %u-%u-%u\n", st.wYear, st.wMonth, st.wDay);
     Cal = MakeCal(CAL_UMALQURA, 1, 1445, 10, 30);
@@ -555,6 +561,7 @@ static void TestOwnCalendarAdjust(void)
     BOOL Ret;
 
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 5, 30);
+    Cal.DayOfWeek = 5;
     Cal.Hour = 9;
     Ret = pAdjustCalendarDate(&Cal, MonthUnit, 1);
     ok(Ret, "Hebrew MonthUnit failed, error %lu\n", GetLastError());
@@ -565,31 +572,37 @@ static void TestOwnCalendarAdjust(void)
     ok_cal(Cal, CAL_HEBREW, 1, 5784, 7, 29, 1);
 
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 13, 29);
+    Cal.DayOfWeek = 3;
     Ret = pAdjustCalendarDate(&Cal, YearUnit, 1);
     ok(Ret, "Hebrew YearUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_HEBREW, 1, 5785, 12, 29, 1);
 
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 12, 1);
+    Cal.DayOfWeek = 1;
     Ret = pAdjustCalendarDate(&Cal, MonthUnit, 2);
     ok(Ret, "Hebrew MonthUnit 2 failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_HEBREW, 1, 5785, 1, 1, 4);
 
     Cal = MakeCal(CAL_HIJRI, 1, 1445, 12, 30);
+    Cal.DayOfWeek = 6;
     Ret = pAdjustCalendarDate(&Cal, YearUnit, 1);
     ok(Ret, "Hijri YearUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_HIJRI, 1, 1446, 12, 29, 3);
 
     Cal = MakeCal(CAL_HIJRI, 1, 1445, 11, 15);
+    Cal.DayOfWeek = 3;
     Ret = pAdjustCalendarDate(&Cal, MonthUnit, 2);
     ok(Ret, "Hijri MonthUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_HIJRI, 1, 1446, 1, 15, 0);
 
     Cal = MakeCal(CAL_PERSIAN, 1, 1403, 12, 30);
+    Cal.DayOfWeek = 4;
     Ret = pAdjustCalendarDate(&Cal, YearUnit, 1);
     ok(Ret, "Persian YearUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_PERSIAN, 1, 1404, 12, 29, 5);
 
     Cal = MakeCal(CAL_UMALQURA, 1, 1445, 9, 1);
+    Cal.DayOfWeek = 1;
     Ret = pAdjustCalendarDate(&Cal, DayUnit, 30);
     ok(Ret, "UmAlQura DayUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_UMALQURA, 1, 1445, 10, 1, 3);
