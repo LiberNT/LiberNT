@@ -705,11 +705,10 @@ if(DEFINED EFI_PLATFORM_ID)
     endif()
 endif()
 
-add_custom_target(preinstall_partition
+# TODO: budget the profiler symbols of liberntvhd for its own partition; the fixed system partition leaves none once the payload outgrows it
+add_custom_target(preinstall_boot_partition
     COMMAND ${_preinstall_list_command}
-    COMMAND ${CMAKE_COMMAND} -E rm -f
-        ${_preinstall_boot_partition_file}
-        ${_preinstall_system_partition_file}
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_boot_partition_file}
     COMMAND ${CMAKE_COMMAND}
         -DOUTPUT_DIR=${_rosprofiler_image_symbol_dir}
         -DPREINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -724,6 +723,12 @@ add_custom_target(preinstall_partition
         -format ${_preinstall_boot_partition_sectors} ${_preinstall_boot_partition_fs} LIBERNTBOOT
         ${_preinstall_boot_partition_options}
         ${_preinstall_boot_partition_files}
+    DEPENDS ${_preinstall_partition_deps}
+    VERBATIM)
+add_dependencies(preinstall_boot_partition preinstall_files)
+
+add_custom_target(preinstall_partition
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_system_partition_file}
     COMMAND native-ntfsimg
         --format
         ${_preinstall_system_partition_file}
@@ -740,9 +745,9 @@ add_custom_target(preinstall_partition
         --apply-security
         ${_preinstall_system_partition_file}
         ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
-    DEPENDS ${_preinstall_partition_deps}
+    DEPENDS native-ntfsimg
     VERBATIM)
-add_dependencies(preinstall_partition preinstall_files)
+add_dependencies(preinstall_partition preinstall_boot_partition)
 
 add_custom_target(liberntimg
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_image_file}
@@ -802,7 +807,7 @@ add_custom_target(liberntramimg
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_ram_partition_file}
     DEPENDS ${_liberntimg_deps} native-ntfsimg native-mkdiskimg
     VERBATIM)
-add_dependencies(liberntramimg preinstall_partition)
+add_dependencies(liberntramimg preinstall_boot_partition)
 
 set(_ntfstest_image_file ${REACTOS_BINARY_DIR}/ntfstest.img)
 set(_ntfstest_partition_file ${CMAKE_CURRENT_BINARY_DIR}/ntfstest.ntfs)
@@ -923,7 +928,7 @@ add_custom_target(liberntvhd
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}
     DEPENDS ${_liberntimg_deps} native-ntfsimg
     VERBATIM)
-add_dependencies(liberntvhd preinstall_partition)
+add_dependencies(liberntvhd preinstall_boot_partition)
 
 
 if(DEFINED EFI_PLATFORM_ID)
