@@ -1252,7 +1252,7 @@ ConvertSystemTimeToCalDateTime(
     return TRUE;
 }
 
-BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar)
+BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar, WORD *MonthName)
 {
     CALDATETIME Converted;
 
@@ -1262,6 +1262,7 @@ BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar)
     Date->wYear = Converted.Year;
     Date->wMonth = Converted.Month;
     Date->wDay = Converted.Day;
+    *MonthName = (WORD)CAL_MonthNameIndex(&Converted);
     return TRUE;
 }
 
