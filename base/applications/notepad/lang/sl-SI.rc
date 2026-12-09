@@ -106,18 +106,6 @@ BEGIN
     PUSHBUTTON "&Tiskalnik...", psh3, 310, 170, 50, 14
 END
 
-/* Dialog 'Encoding' */
-DIALOG_ENCODING DIALOGEX 0, 0, 256, 44
-STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Kodiranje" /* Kodiranje??? this technically means coding but windows notepad has that*/
-BEGIN
-    COMBOBOX ID_ENCODING, 124, 0, 125, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Kodiranje:", 0x155, 65, 2, 41, 12
-    COMBOBOX ID_EOLN, 124, 18, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Konec vrstic:", 0x156, 65, 20, 41, 12
-END
-
 /* Dialog 'Go To' */
 DIALOG_GOTO DIALOGEX 0, 0, 165, 50
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
@@ -172,6 +160,8 @@ operacijo.\nČe ga želite sprostiti, končajte enega ali več programov in posk
     STRING_CRLF "Windows (CR + LF)"
     STRING_LF "Unix (LF)"
     STRING_CR "Mac (CR)"
+    STRING_ENCODING_LABEL "Kodiranje:"
+    STRING_EOLN_LABEL "Konec vrstic:"
     STRING_LINE_COLUMN "Vrstica %d, stolpec %d"
     STRING_PRINTERROR "Tiskanje strani '%s' ni mogoče.\n\nPrepričajte se, da je tiskalnik prižgan in pravilno nastavljen."
     STRING_DEFAULTFONT "Lucida Console"
