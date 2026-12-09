@@ -9,7 +9,7 @@
 #include <strsafe.h>
 
 static DWORD
-RunDate(HANDLE Token, PCSTR Arguments, PSTR Output, DWORD cbOutput)
+RunCommand(HANDLE Token, PCSTR Command, PCSTR Arguments, PSTR Output, DWORD cbOutput)
 {
     CHAR CommandLine[MAX_PATH];
     SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, TRUE };
@@ -19,7 +19,7 @@ RunDate(HANDLE Token, PCSTR Arguments, PSTR Output, DWORD cbOutput)
     DWORD Length = 0, Chunk, ExitCode = 0xdeadbeef;
 
     Output[0] = ANSI_NULL;
-    StringCchPrintfA(CommandLine, _countof(CommandLine), "cmd.exe /c date %s", Arguments);
+    StringCchPrintfA(CommandLine, _countof(CommandLine), "cmd.exe /c %s %s", Command, Arguments);
     if (!CreatePipe(&Read, &Write, &Attributes, 0))
         return ExitCode;
     SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
@@ -42,11 +42,17 @@ RunDate(HANDLE Token, PCSTR Arguments, PSTR Output, DWORD cbOutput)
         Length += Chunk;
     Output[Length] = ANSI_NULL;
     CloseHandle(Read);
-    ok(WaitForSingleObject(Process.hProcess, 10000) == WAIT_OBJECT_0, "date %s did not exit\n", Arguments);
+    ok(WaitForSingleObject(Process.hProcess, 10000) == WAIT_OBJECT_0, "%s %s did not exit\n", Command, Arguments);
     GetExitCodeProcess(Process.hProcess, &ExitCode);
     CloseHandle(Process.hProcess);
     CloseHandle(Process.hThread);
     return ExitCode;
+}
+
+static DWORD
+RunDate(HANDLE Token, PCSTR Arguments, PSTR Output, DWORD cbOutput)
+{
+    return RunCommand(Token, "date", Arguments, Output, cbOutput);
 }
 
 static BOOL
@@ -133,6 +139,144 @@ CheckRejected(PCSTR Year, PCSTR Month, PCSTR Day, CHAR Sep1, CHAR Sep2, PCSTR Ta
     CheckRejectedText(NULL, Arguments);
 }
 
+typedef enum _DISPLAY_LANGUAGE
+{
+    DisplayOther,
+    DisplayEnglish,
+    DisplayJapanese
+} DISPLAY_LANGUAGE;
+
+static DISPLAY_LANGUAGE
+GetDisplayLanguage(VOID)
+{
+    switch (PRIMARYLANGID(GetUserDefaultUILanguage()))
+    {
+        case LANG_ENGLISH:
+            return DisplayEnglish;
+        case LANG_JAPANESE:
+            return DisplayJapanese;
+        default:
+            return DisplayOther;
+    }
+}
+
+static VOID
+ToConsoleText(PCWSTR Text, PSTR Buffer, int cbBuffer)
+{
+    UINT CodePage = GetConsoleOutputCP();
+
+    if (!WideCharToMultiByte(CodePage ? CodePage : CP_OEMCP, 0, Text, -1, Buffer, cbBuffer, NULL, NULL))
+        Buffer[0] = ANSI_NULL;
+}
+
+static VOID
+CheckDisplay(PCWSTR Format, PCSTR Date, BOOL Weekday, PCSTR Order)
+{
+    static const PCWSTR EnglishParts[] = { L"yy", L"mm", L"dd" };
+    static const PCWSTR JapaneseParts[] = { L"\x5e74", L"\x6708", L"\x65e5" };
+    DISPLAY_LANGUAGE Language = GetDisplayLanguage();
+    SYSTEMTIME Now;
+    CHAR Day[32], Shown[128], Alternate[128], Expected[512], Output[512];
+    WCHAR Prompt[256];
+    PCWSTR const *Parts;
+    int Field;
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Format), "SetLocaleInfoW(%ls) failed with %lu\n", Format, GetLastError());
+    GetLocalTime(&Now);
+    GetDateFormatA(LOCALE_USER_DEFAULT, 0, &Now, "ddd", Day, sizeof(Day));
+
+    StringCchCopyA(Shown, _countof(Shown), Date);
+    Alternate[0] = ANSI_NULL;
+    if (Weekday)
+    {
+        if (Language == DisplayJapanese)
+            StringCchPrintfA(Shown, _countof(Shown), "%s %s", Date, Day);
+        else
+            StringCchPrintfA(Shown, _countof(Shown), "%s %s", Day, Date);
+        if (Language == DisplayOther)
+            StringCchPrintfA(Alternate, _countof(Alternate), "%s %s", Date, Day);
+    }
+
+    RunCommand(NULL, "date", "/t", Output, sizeof(Output));
+    StringCchPrintfA(Expected, _countof(Expected), "%s \r\n", Shown);
+    if (Alternate[0] && strcmp(Output, Expected))
+        StringCchPrintfA(Expected, _countof(Expected), "%s \r\n", Alternate);
+    ok(!strcmp(Output, Expected), "%ls: date /t printed '%s', expected '%s'\n", Format, Output, Expected);
+
+    RunCommand(NULL, "echo", "[%date%]", Output, sizeof(Output));
+    StringCchPrintfA(Expected, _countof(Expected), "[%s]\r\n", Shown);
+    if (Alternate[0] && strcmp(Output, Expected))
+        StringCchPrintfA(Expected, _countof(Expected), "[%s]\r\n", Alternate);
+    ok(!strcmp(Output, Expected), "%ls: %%date%% is '%s', expected '%s'\n", Format, Output, Expected);
+
+    RunCommand(NULL, "date", "", Output, sizeof(Output));
+    if (Language == DisplayOther)
+    {
+        StringCchPrintfA(Expected, _countof(Expected), "%s \r\n", Shown);
+        ok(strstr(Output, Expected) != NULL || (Alternate[0] && strstr(Output, Alternate)),
+           "%ls: date printed '%s'\n", Format, Output);
+        return;
+    }
+
+    Parts = (Language == DisplayJapanese) ? JapaneseParts : EnglishParts;
+    StringCchCopyW(Prompt, _countof(Prompt), (Language == DisplayJapanese) ? L"\x73fe\x5728\x306e\x65e5\x4ed8: " : L"The current date is: ");
+    ToConsoleText(Prompt, Expected, sizeof(Expected));
+    StringCchCatA(Expected, _countof(Expected), Shown);
+    StringCchCopyW(Prompt, _countof(Prompt), (Language == DisplayJapanese) ?
+                   L" \r\n\x65b0\x3057\x3044\x65e5\x4ed8\x3092\x5165\x529b\x3057\x3066\x304f\x3060\x3055\x3044: (" :
+                   L" \r\nEnter the new date: (");
+    for (Field = 0; Field < 3; Field++)
+    {
+        int Index = (Order[Field] == 'y') ? 0 : (Order[Field] == 'M') ? 1 : 2;
+
+        if (Field)
+            StringCchCatW(Prompt, _countof(Prompt), L"-");
+        StringCchCatW(Prompt, _countof(Prompt), Parts[Index]);
+    }
+    StringCchCatW(Prompt, _countof(Prompt), L") ");
+    ToConsoleText(Prompt, Expected + strlen(Expected), (int)(sizeof(Expected) - strlen(Expected)));
+    ok(!strcmp(Output, Expected), "%ls: date printed '%s', expected '%s'\n", Format, Output, Expected);
+}
+
+static VOID
+Test_Display(VOID)
+{
+    WCHAR Saved[80];
+    CHAR Month[32], Day[32], Date[64];
+    SYSTEMTIME Now;
+
+    ok(GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved, _countof(Saved)) != 0,
+       "GetLocaleInfoW failed with %lu\n", GetLastError());
+    GetLocalTime(&Now);
+    Now.wYear = 2027;
+    Now.wMonth = 3;
+    Now.wDay = 4;
+    ok(SetLocalTime(&Now), "SetLocalTime failed with %lu\n", GetLastError());
+    GetLocalTime(&Now);
+    ok(Now.wDayOfWeek == 4, "2027-03-04 is day %u\n", Now.wDayOfWeek);
+    GetDateFormatA(LOCALE_USER_DEFAULT, 0, &Now, "MMM", Month, sizeof(Month));
+    GetDateFormatA(LOCALE_USER_DEFAULT, 0, &Now, "ddd", Day, sizeof(Day));
+
+    CheckDisplay(L"M/d/yyyy", "03/04/2027", TRUE, "Mdy");
+    CheckDisplay(L"dd/MM/yyyy", "04/03/2027", FALSE, "dMy");
+    CheckDisplay(L"d.M.yy", "04.03.27", TRUE, "dMy");
+    CheckDisplay(L"yyyy/M/d", "2027/03/04", TRUE, "yMd");
+    CheckDisplay(L"dd/M/yyyy", "04/03/2027", FALSE, "dMy");
+    CheckDisplay(L"yyyy-MM-dd", "2027-03-04", FALSE, "yMd");
+    CheckDisplay(L"d/MM/yyyy", "04/03/2027", TRUE, "dMy");
+    CheckDisplay(L"yyyy'x'M'y'd", "2027x03y04", TRUE, "yMd");
+    StringCchPrintfA(Date, _countof(Date), "%s, 04 %s 2027", Day, Month);
+    CheckDisplay(L"dddd, d MMMM yyyy", Date, FALSE, "dMy");
+    StringCchPrintfA(Date, _countof(Date), "04 %s 2027", Month);
+    CheckDisplay(L"d MMMM yyyy", Date, TRUE, "dMy");
+    StringCchPrintfA(Date, _countof(Date), "%s 04/03/2027", Day);
+    CheckDisplay(L"ddd dd/MM/yyyy", Date, FALSE, "dMy");
+    StringCchPrintfA(Date, _countof(Date), "04-%s-27", Month);
+    CheckDisplay(L"dd-MMM-yy", Date, FALSE, "dMy");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved), "SetLocaleInfoW failed with %lu\n", GetLastError());
+}
+
 START_TEST(date)
 {
     SYSTEMTIME Saved, Now;
@@ -187,6 +331,7 @@ START_TEST(date)
     }
     CheckRejectedText(NULL, Arguments);
     CheckSet("2038", "5", "6", '/', '/', "  ", 2038, 5, 6);
+    Test_Display();
 
     {
         HANDLE Token, Restricted = NULL;
