@@ -5976,6 +5976,51 @@ static void TestRegionalSecondaryHijriRegistration(void)
     }
 }
 
+static void TestSpanishAndQuechuaGregorianRegistration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Label;
+    } Cases[] =
+    {
+        {L"es-US", L"\x0063\x0061\x006c\x0065\x006e\x0064\x0061\x0072\x0069\x006f\x0020\x0067\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x006f\x0020\x0065\x006e\x0020\x0069\x006e\x0067\x006c\x00e9\x0073"},
+        {L"quz-EC", L"\x0047\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x0020\x0043\x0061\x006c\x0065\x006e\x0064\x0061\x0072\x0020\x0028\x0055\x0053\x0029"},
+    };
+    static const SYSTEMTIME Date = {2026, 4, 0, 3};
+    WCHAR Text[80];
+    DWORD Number;
+    unsigned int Index;
+    INT Size;
+    BOOL Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        struct regional_calendar_ids Ids = {{0}, 0};
+        const WCHAR *Locale = Cases[Index].Locale;
+
+        Result = EnumCalendarInfoExEx(CaptureRegionalCalendarId, Locale, ENUM_ALL_CALENDARS, NULL,
+                                       CAL_ICALINTVALUE, (LPARAM)&Ids);
+        ok(Result && Ids.Count == 2 && Ids.Values[0] == CAL_GREGORIAN && Ids.Values[1] == CAL_GREGORIAN_US,
+           "%s returned %u calendars, first %lu and second %lu.\n",
+           wine_dbgstr_w(Locale), Ids.Count, Ids.Values[0], Ids.Values[1]);
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == 2 && Number == CAL_GREGORIAN_US, "%s optional calendar returned %lu (%d).\n",
+           wine_dbgstr_w(Locale), Number, Size);
+        Size = GetCalendarInfoEx(Locale, CAL_GREGORIAN_US, NULL, CAL_SCALNAME | CAL_NOUSEROVERRIDE,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Label) + 1 && !wcscmp(Text, Cases[Index].Label),
+           "%s calendar name returned %s (%d).\n", wine_dbgstr_w(Locale),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetDateFormatEx(Locale, DATE_SHORTDATE | DATE_USE_ALT_CALENDAR,
+                               &Date, NULL, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == 9 && !wcscmp(Text, L"4/3/2026"), "%s alternate short date returned %s (%d).\n",
+           wine_dbgstr_w(Locale), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6038,6 +6083,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestSpanishAndQuechuaGregorianRegistration();
     TestRegionalSecondaryHijriRegistration();
     TestRegionalGregorianOnlyRegistration();
     TestEnglishGregorianAlternateRegistration();
