@@ -4407,6 +4407,64 @@ static void TestRegionalShortestMarkers(void)
     }
 }
 
+static void TestTimeComponentBounds(void)
+{
+    static const struct
+    {
+        SYSTEMTIME Time;
+        DWORD Flags;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {{2024, 4, 0, 8,  0,  0,  0,    0}, 0, L"00:00:00"},
+        {{2024, 4, 0, 8, 23, 59, 59,  999}, 0, L"23:59:59"},
+        {{2024, 4, 0, 8, 24,  0,  0,    0}, 0, NULL},
+        {{2024, 4, 0, 8, 24, 59, 59,  999}, 0, NULL},
+        {{2024, 4, 0, 8, 25,  0,  0,    0}, 0, NULL},
+        {{2024, 4, 0, 8, 12, 60,  0,    0}, TIME_NOMINUTESORSECONDS, NULL},
+        {{2024, 4, 0, 8, 12,  0, 60,    0}, 0, L"12:00:60"},
+        {{2024, 4, 0, 8, 12,  0, 60,    0}, TIME_NOSECONDS, L"12:00"},
+        {{2024, 4, 0, 8, 12,  0, 61,    0}, TIME_NOSECONDS, NULL},
+        {{2024, 4, 0, 8, 12,  0,  0, 1000}, 0, NULL},
+        {{   0, 0, 9, 0, 12,  7,  3,    0}, 0, L"12:07:03"},
+    };
+    static const SYSTEMTIME LeapSecond = {2024, 4, 0, 8, 23, 59, 60, 999};
+    WCHAR Wide[9];
+    CHAR Ansi[9];
+    DWORD Error;
+    unsigned int i;
+    INT Result, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = Cases[i].Expected ? wcslen(Cases[i].Expected) + 1 : 0;
+        SetLastError(0xdeadbeef);
+        Result = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Cases[i].Time, L"HH:mm:ss", NULL, 0);
+        Error = GetLastError();
+        ok(Result == Expected && Error == (Expected ? 0xdeadbeef : ERROR_INVALID_PARAMETER),
+           "Time component case %u returned size %d (error %lu), expected %d.\n",
+           i, Result, Error, Expected);
+
+        SetLastError(0xdeadbeef);
+        Result = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Cases[i].Time, L"HH:mm:ss",
+                                 Wide, Expected ? Expected : ARRAYSIZE(Wide));
+        Error = GetLastError();
+        ok(Result == Expected && (Expected ? !wcscmp(Wide, Cases[i].Expected) :
+                                             Error == ERROR_INVALID_PARAMETER),
+           "Time component case %u returned %d and %s (error %lu).\n",
+           i, Result, Result > 0 ? wine_dbgstr_w(Wide) : "(none)", Error);
+    }
+
+    Result = GetTimeFormatW(0x0409, 0, &LeapSecond, L"HH:mm:ss", Wide, ARRAYSIZE(Wide));
+    ok(Result == ARRAYSIZE(Wide) && !wcscmp(Wide, L"23:59:60"),
+       "GetTimeFormatW returned %d and %s for second 60.\n",
+       Result, Result > 0 ? wine_dbgstr_w(Wide) : "(none)");
+    Result = GetTimeFormatA(0x0409, 0, &LeapSecond, "HH:mm:ss", Ansi, ARRAYSIZE(Ansi));
+    ok(Result == ARRAYSIZE(Ansi) && !strcmp(Ansi, "23:59:60"),
+       "GetTimeFormatA returned %d and %s for second 60.\n",
+       Result, Result > 0 ? wine_dbgstr_a(Ansi) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4469,6 +4527,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestTimeComponentBounds();
     TestRegionalShortestMarkers();
     TestThreeLetterTimeMarker();
     TestShortestTimeMetadata();

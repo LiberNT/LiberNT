@@ -888,7 +888,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     if (dwFlags & TIME_TIMEVARSONLY)
     {
       /* Verify the time */
-      if (lpTime->wHour > 24 || lpTime->wMinute > 59 || lpTime->wSecond > 59)
+      if (lpTime->wHour > 23 || lpTime->wMinute > 59 ||
+          lpTime->wSecond > 60 || lpTime->wMilliseconds > 999)
         goto invalid_parameter;
     }
   }
