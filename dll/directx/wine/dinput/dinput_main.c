@@ -254,7 +254,12 @@ static void input_thread_update_device_list( struct input_thread_state *state )
 
         if (rawinput_device)
         {
+#ifdef __REACTOS__
+            /* Non exclusive devices receive their input whatever window has the focus. */
+            if (!(device->dwCoopLevel & DISCL_EXCLUSIVE)) rawinput_device->dwFlags |= RIDEV_INPUTSINK;
+#else
             if (device->dwCoopLevel & DISCL_BACKGROUND) rawinput_device->dwFlags |= RIDEV_INPUTSINK;
+#endif
             if (device->dwCoopLevel & DISCL_EXCLUSIVE) rawinput_device->dwFlags |= RIDEV_NOLEGACY;
             rawinput_device->dwFlags &= ~RIDEV_REMOVE;
             rawinput_device->hwndTarget = di_em_win;
