@@ -129,6 +129,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Edit/SVG/ic_fluent_edit_16_regular.svg
 - assets/Edit/SVG/ic_fluent_edit_20_regular.svg
 - assets/Eraser/SVG/ic_fluent_eraser_20_regular.svg
+- assets/Error Circle/SVG/ic_fluent_error_circle_48_regular.svg
 - assets/Eye/SVG/ic_fluent_eye_16_regular.svg
 - assets/Eye/SVG/ic_fluent_eye_20_regular.svg
 - assets/Eye Off/SVG/ic_fluent_eye_off_16_regular.svg
@@ -165,6 +166,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Image Multiple/SVG/ic_fluent_image_multiple_20_regular.svg
 - assets/Info/SVG/ic_fluent_info_16_regular.svg
 - assets/Info/SVG/ic_fluent_info_20_regular.svg
+- assets/Info/SVG/ic_fluent_info_48_regular.svg
 - assets/Key/SVG/ic_fluent_key_20_regular.svg
 - assets/Keyboard/SVG/ic_fluent_keyboard_20_regular.svg
 - assets/Keyboard/SVG/ic_fluent_keyboard_24_regular.svg
@@ -293,6 +295,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Trophy/SVG/ic_fluent_trophy_16_regular.svg
 - assets/Video/SVG/ic_fluent_video_20_regular.svg
 - assets/Warning/SVG/ic_fluent_warning_16_regular.svg
+- assets/Warning/SVG/ic_fluent_warning_48_regular.svg
 - assets/Weather Moon/SVG/ic_fluent_weather_moon_16_regular.svg
 - assets/Weather Moon/SVG/ic_fluent_weather_moon_20_regular.svg
 - assets/Weather Moon/SVG/ic_fluent_weather_moon_32_regular.svg

@@ -323,6 +323,9 @@ private:
 
     int IndexOf(InternalIconData * pdata);
     void SetTimer(int length);
+    void BalloonApp(InternalIconData * notifyItem, PWSTR szApp, int cchApp);
+    bool ShowPlasma(InternalIconData * notifyItem);
+    static VOID ToastClosed(PVOID Context, PVOID Key, UINT uReason);
     void Show(Info& info);
     void Close(IN OUT InternalIconData * notifyItem, IN UINT uReason);
 };
@@ -880,6 +883,9 @@ void CBalloonQueue::UpdateInfo(InternalIconData * notifyItem)
 {
     if (notifyItem->szInfo[0])
     {
+        if (ShowPlasma(notifyItem))
+            return;
+
         Info info(notifyItem);
 
         // If m_current == notifyItem, we want to replace the previous balloon even if there is a queue.
@@ -894,12 +900,16 @@ void CBalloonQueue::UpdateInfo(InternalIconData * notifyItem)
     }
     else
     {
+        if (PlasmaToast_Close(notifyItem) && ::IsWindow(notifyItem->hWnd))
+            m_toolbar->SendNotifyCallback(notifyItem, NIN_BALLOONHIDE);
         Close(notifyItem, NIN_BALLOONHIDE);
     }
 }
 
 void CBalloonQueue::RemoveInfo(InternalIconData * notifyItem)
 {
+    if (PlasmaToast_Close(notifyItem) && ::IsWindow(notifyItem->hWnd))
+        m_toolbar->SendNotifyCallback(notifyItem, NIN_BALLOONHIDE);
     Close(notifyItem, NIN_BALLOONHIDE);
 
     for (POSITION next = m_queue.GetHeadPosition(); next;)
@@ -936,6 +946,54 @@ int CBalloonQueue::IndexOf(InternalIconData * pdata)
 void CBalloonQueue::SetTimer(int length)
 {
     m_timer = ::SetTimer(m_hwndParent, BalloonsTimerId, length, NULL);
+}
+
+void CBalloonQueue::BalloonApp(InternalIconData * notifyItem, PWSTR szApp, int cchApp)
+{
+    WCHAR szPath[MAX_PATH];
+
+    szApp[0] = UNICODE_NULL;
+    if (TrayGetIconOwnerPath(notifyItem->hWnd, szPath, _countof(szPath)) &&
+        (!GetVersionInfoString(szPath, L"FileDescription", szApp, cchApp * sizeof(WCHAR)) || !szApp[0]))
+    {
+        StringCchCopyW(szApp, cchApp, PathFindFileNameW(szPath));
+        PathRemoveExtensionW(szApp);
+    }
+}
+
+VOID CBalloonQueue::ToastClosed(PVOID Context, PVOID Key, UINT uReason)
+{
+    CBalloonQueue *pThis = static_cast<CBalloonQueue *>(Context);
+
+    pThis->m_toolbar->SendNotifyCallback(static_cast<InternalIconData *>(Key), uReason);
+}
+
+bool CBalloonQueue::ShowPlasma(InternalIconData * notifyItem)
+{
+    WCHAR szApp[128];
+
+    if (!PlasmaToast_Available())
+        return false;
+    BalloonApp(notifyItem, szApp, _countof(szApp));
+    if (TrayNotifications_IsHidden())
+    {
+        if (m_toolbar->IsModern())
+            TrayNotifications_Add(notifyItem->hWnd, notifyItem->uID, szApp, notifyItem->szInfoTitle,
+                                  notifyItem->szInfo, notifyItem->hIcon);
+        PlasmaToast_Close(notifyItem);
+        m_toolbar->SendNotifyCallback(notifyItem, NIN_BALLOONTIMEOUT);
+        return true;
+    }
+    if (!PlasmaToast_Show(ToastClosed, this, notifyItem, szApp[0] ? szApp : notifyItem->szTip, notifyItem->hIcon,
+                          notifyItem->szInfoTitle, notifyItem->szInfo, notifyItem->dwInfoFlags))
+    {
+        return false;
+    }
+    if (m_toolbar->IsModern())
+        TrayNotifications_Add(notifyItem->hWnd, notifyItem->uID, szApp, notifyItem->szInfoTitle, notifyItem->szInfo,
+                              notifyItem->hIcon);
+    m_toolbar->SendNotifyCallback(notifyItem, NIN_BALLOONSHOW);
+    return true;
 }
 
 void CBalloonQueue::Show(Info& info)
