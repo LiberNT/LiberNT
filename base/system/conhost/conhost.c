@@ -3050,6 +3050,30 @@ static NTSTATUS set_output_info( struct screen_buffer *screen_buffer,
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+static void follow_output_cursor( struct screen_buffer *screen_buffer )
+{
+    struct console *console = screen_buffer->console;
+    struct edit_line *ctx = &console->edit_line;
+    unsigned int offset, position, expected;
+
+    if (screen_buffer != console->active || !is_pending_line_read( console ) || !screen_buffer->width) return;
+    offset = edit_line_offset( console, ctx->cursor );
+    position = screen_buffer->cursor_y * screen_buffer->width + get_bounded_cursor_x( screen_buffer );
+    expected = ctx->home_y * screen_buffer->width + ctx->home_x + offset;
+    if (position == expected) return;
+    /* FIXME: the offset keeps the padding of wide characters computed for the previous home */
+    if (offset > position)
+    {
+        FIXME("Support for negative ordinates is missing\n");
+        offset = position;
+    }
+    ctx->home_x = (position - offset) % screen_buffer->width;
+    ctx->home_y = (position - offset) / screen_buffer->width;
+    assert( ctx->home_y < screen_buffer->height );
+}
+#endif
+
 static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR *buffer, size_t len )
 {
     RECT update_rect;
@@ -3064,6 +3088,7 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
         (ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
     {
         vt_write( screen_buffer, buffer, len, &update_rect );
+        follow_output_cursor( screen_buffer );
         scroll_to_cursor( screen_buffer );
         update_output( screen_buffer, &update_rect );
         tty_sync( screen_buffer->console );
@@ -3141,6 +3166,9 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
         else screen_buffer->cursor_x = update_rect.left;
     }
 
+#ifdef __REACTOS__
+    follow_output_cursor( screen_buffer );
+#endif
     scroll_to_cursor( screen_buffer );
     update_output( screen_buffer, &update_rect );
     tty_sync( screen_buffer->console );
