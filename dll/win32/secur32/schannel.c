@@ -934,6 +934,7 @@ static SECURITY_STATUS SEC_ENTRY schan_FreeCredentialsHandle(
     creds = schan_free_handle(phCredential->dwLower, SCHAN_HANDLE_CRED);
     if (!creds) return SEC_E_INVALID_HANDLE;
 
+    /* FIXME: inbound credentials keep their certificate and private key allocated. */
     if (creds->credential_use == SECPKG_CRED_OUTBOUND)
     {
         struct free_certificate_credentials_params params = { creds };

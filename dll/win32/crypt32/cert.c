@@ -119,6 +119,7 @@ static void Cert_free(context_t *context)
 {
     cert_t *cert = (cert_t*)context;
 
+    /* FIXME: the CERT_KEY_CONTEXT_PROP_ID provider or NCrypt key handle is not released on the final free. */
     CryptMemFree(cert->ctx.pbCertEncoded);
     LocalFree(cert->ctx.pCertInfo);
 }
