@@ -5369,7 +5369,7 @@ int hlsl_compile_effect(const struct vkd3d_shader_compile_info *compile_info,
     {
         vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_HLSL_INVALID_PROFILE,
                 "Unknown target profile '%s'.", hlsl_source_info->profile);
-        return VKD3D_ERROR_NOT_IMPLEMENTED;
+        return VKD3D_ERROR_INVALID_ARGUMENT;
     }
 
     vkd3d_shader_source_list_init(&source_list);
@@ -5410,7 +5410,7 @@ int hlsl_parse(const struct vkd3d_shader_compile_info *compile_info,
     {
         vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_HLSL_INVALID_PROFILE,
                 "Unknown target profile '%s'.", hlsl_source_info->profile);
-        return VKD3D_ERROR_NOT_IMPLEMENTED;
+        return VKD3D_ERROR_INVALID_ARGUMENT;
     }
 
     version = (struct vkd3d_shader_version)

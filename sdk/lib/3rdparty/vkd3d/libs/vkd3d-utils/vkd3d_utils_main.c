@@ -498,6 +498,8 @@ HRESULT WINAPI D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *
         }
     }
 
+    if (ret == VKD3D_ERROR_INVALID_ARGUMENT)
+        return D3DERR_INVALIDCALL;
     return hresult_from_vkd3d_result(ret);
 }
 
