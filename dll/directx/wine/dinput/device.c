@@ -989,21 +989,30 @@ static DWORD legacy_object_usage( const GUID *type )
     return 0;
 }
 
-static BOOL find_legacy_usage_object( struct dinput_device *impl, UINT index, struct hid_value_caps *caps,
-                                      const DIDEVICEOBJECTINSTANCEW *instance, void *data )
+static BOOL find_usage_object( struct dinput_device *impl, UINT index, struct hid_value_caps *caps,
+                               const DIDEVICEOBJECTINSTANCEW *instance, void *data )
 {
     DIPROPHEADER *filter = data;
 
     if (instance->dwType & DIDFT_NODATA) return DIENUM_CONTINUE;
-    if (legacy_object_usage( &instance->guidType ) != filter->dwObj) return DIENUM_CONTINUE;
+    if (impl->dinput->dwVersion < 0x0800)
+    {
+        if (legacy_object_usage( &instance->guidType ) != filter->dwObj) return DIENUM_CONTINUE;
+    }
+    else
+    {
+        /* Only the input values of the device are found by usage, not its buttons. */
+        if (!(instance->dwType & (DIDFT_AXIS | DIDFT_POV)) || (instance->dwType & DIDFT_OUTPUT)) return DIENUM_CONTINUE;
+        if (MAKELONG( instance->wUsage, instance->wUsagePage ) != filter->dwObj) return DIENUM_CONTINUE;
+    }
 
     filter->dwHow = DIPH_BYID;
     filter->dwObj = instance->dwType;
     return DIENUM_STOP;
 }
 
-/* Turns a usage of an interface before version 8 into the identifier of the object it designates. */
-static HRESULT enum_object_filter_init_legacy_usage( struct dinput_device *impl, DIPROPHEADER *filter )
+/* Turns a usage into the identifier of the object it designates. */
+static HRESULT enum_object_filter_init_usage( struct dinput_device *impl, DIPROPHEADER *filter )
 {
     DIPROPHEADER device_filter =
     {
@@ -1015,7 +1024,7 @@ static HRESULT enum_object_filter_init_legacy_usage( struct dinput_device *impl,
 
     assert( filter->dwHow == DIPH_BYUSAGE );
     hr = impl->vtbl->enum_objects( &impl->IDirectInputDevice8W_iface, &device_filter, DIDFT_ALL,
-                                   find_legacy_usage_object, filter );
+                                   find_usage_object, filter );
     if (FAILED(hr)) return hr;
     if (hr == DIENUM_CONTINUE) return DIERR_NOTFOUND;
 
@@ -1032,8 +1041,7 @@ static HRESULT enum_object_filter_init( struct dinput_device *impl, DIPROPHEADER
     if (filter->dwHow > DIPH_BYUSAGE) return DIERR_INVALIDPARAM;
     if (filter->dwHow == DIPH_BYUSAGE && !(impl->instance.dwDevType & DIDEVTYPE_HID)) return DIERR_UNSUPPORTED;
 #ifdef __REACTOS__
-    if (filter->dwHow == DIPH_BYUSAGE && impl->dinput->dwVersion < 0x0800)
-        return enum_object_filter_init_legacy_usage( impl, filter );
+    if (filter->dwHow == DIPH_BYUSAGE) return enum_object_filter_init_usage( impl, filter );
 #endif
     if (filter->dwHow != DIPH_BYOFFSET) return DI_OK;
 
