@@ -2330,8 +2330,8 @@ static HRESULT ddraw_surface_delete_attached_surface(struct ddraw_surface *surfa
         }
         attachment->surface_desc.ddsCaps.dwCaps = attachment->attach_saved_caps;
         attachment->complex_array[0] = NULL;
-        IUnknown_Release(detach_iface);
         attachment->attached_iface = NULL;
+        IUnknown_Release(detach_iface);
 
         wined3d_mutex_unlock();
         return DD_OK;
