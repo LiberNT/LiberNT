@@ -1743,6 +1743,72 @@ TestCalendarTranslucent(HWND Tray)
 }
 
 static VOID
+TestPlasmaTrayTranslucent(HWND Tray)
+{
+    HWND Button = NULL, Popup, Edit;
+    RECT Rect, Field;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    UINT Translucent, Opaque = 0, Area = 0, FieldOpaque = 0;
+
+    EnumChildWindows(Tray, FindQuickSettingsButton, (LPARAM)&Button);
+    if (!Button)
+    {
+        skip("The taskbar has no quick settings button\n");
+        return;
+    }
+    InstallTranslucentDialog();
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    Popup = FindWindowW(L"PlasmaSystemTray", NULL);
+    ok(Popup && IsWindowVisible(Popup), "The Plasma system tray did not open under the translucent style\n");
+    if (Popup && IsWindowVisible(Popup))
+    {
+        ok(GetPropW(Popup, L"LiberNT.Dwm.BackgroundEffect") == (HANDLE)1,
+           "The system tray does not ask the compositor to blur behind it\n");
+        GetClientRect(Popup, &Rect);
+        Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+        Translucent = CountTranslucentBackground(Bits, Rect.right, Rect.bottom);
+        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
+            Opaque += (Bits[i] >> 24) == 255;
+        ok(Translucent > (UINT)Rect.right,
+           "%u pixels of the %ldx%ld system tray show the half transparent premultiplied dialog centre 80281860\n",
+           Translucent, Rect.right, Rect.bottom);
+        ok(Opaque > 0, "Nothing is drawn opaque over the translucent system tray\n");
+        if (Bitmap)
+            DeleteObject(Bitmap);
+
+        SendMessageW(Tray, WM_USER + 271, 0, 0);
+        Edit = FindWindowExW(Popup, NULL, L"Edit", NULL);
+        ok(Edit && IsWindowVisible(Edit), "The Networks page of the translucent system tray has no search field\n");
+        if (Edit && IsWindowVisible(Edit))
+        {
+            GetWindowRect(Edit, &Field);
+            MapWindowPoints(NULL, Popup, (LPPOINT)&Field, 2);
+            Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+            for (LONG Y = max(Field.top, 0); Bits && Y < min(Field.bottom, Rect.bottom); Y++)
+            {
+                for (LONG X = max(Field.left, 0); X < min(Field.right, Rect.right); X++)
+                {
+                    Area++;
+                    FieldOpaque += (Bits[Y * Rect.right + X] >> 24) == 255;
+                }
+            }
+            ok(Area > 0 && FieldOpaque == Area,
+               "%u of the %u pixels of the search field are drawn opaque into the translucent system tray\n",
+               FieldOpaque, Area);
+            if (Bitmap)
+                DeleteObject(Bitmap);
+        }
+        SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        ok(!IsWindowVisible(Popup), "The button did not close the translucent system tray\n");
+    }
+    RemoveTranslucentDialog();
+}
+
+static VOID
 TestPlasmaToast(VOID)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -1984,6 +2050,7 @@ TestTaskbar(VOID)
     TestPlasmaTray(Tray);
     TestCalendarReopen(Tray);
     TestCalendarTranslucent(Tray);
+    TestPlasmaTrayTranslucent(Tray);
     TestPlasmaToast();
     TestPlasmaToastTranslucent();
     TestLightPanelText(Tray, Key);
