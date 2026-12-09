@@ -1813,10 +1813,11 @@ static HRESULT d3dx_initialize_image_from_dds(const void *src_data, uint32_t src
     }
 
     TRACE("Pixel format is %#x.\n", image->format);
+    if (is_unknown_format(get_d3dx_pixel_format_info(image->format)))
+        return D3DXERR_INVALIDDATA;
+    /* The size wraps in 32 bits, and a wrapped size is accepted. */
     image->layer_pitch = d3dx_calculate_layer_pixels_size(image->format, image->size.width, image->size.height,
             image->size.depth, image->mip_levels);
-    if (!image->layer_pitch)
-        return D3DXERR_INVALIDDATA;
     expected_src_data_size = (image->layer_pitch * image->layer_count) + header_size;
     if (src_data_size < expected_src_data_size)
     {
