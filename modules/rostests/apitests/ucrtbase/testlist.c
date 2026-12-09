@@ -52,6 +52,7 @@ extern void func_runtime_error_mode(void);
 extern void func_runtime_abort_behavior(void);
 extern void func_runtime_controlfp_secure(void);
 extern void func_runtime_handler_state(void);
+extern void func_runtime_terminate(void);
 extern void func_runtime_handlers(void);
 extern void func_runtime_onexit_table(void);
 extern void func_runtime_exit_modes(void);
@@ -413,6 +414,7 @@ const struct test winetest_testlist[] =
     { "runtime_abort_behavior", func_runtime_abort_behavior },
     { "runtime_controlfp_secure", func_runtime_controlfp_secure },
     { "runtime_handler_state", func_runtime_handler_state },
+    { "runtime_terminate", func_runtime_terminate },
     { "runtime_handlers", func_runtime_handlers },
     { "runtime_onexit_table", func_runtime_onexit_table },
     { "runtime_exit_modes", func_runtime_exit_modes },
