@@ -5368,6 +5368,57 @@ static void TestRegionalGregorianFullWeekdays(void)
            Cases[Index].Day, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
     }
 }
+static void TestGregorianGenitiveMonthContext(void)
+{
+    static const struct
+    {
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"MMM", L"\x043c\x0430\x0439"},
+        {L"d MMM", L"\x0031\x0037\x0020\x043c\x0430\x044f"},
+        {L"dd MMM", L"\x0031\x0037\x0020\x043c\x0430\x044f"},
+        {L"MMM d", L"\x043c\x0430\x044f\x0020\x0031\x0037"},
+        {L"MMM dd", L"\x043c\x0430\x044f\x0020\x0031\x0037"},
+        {L"MMM, d", L"\x043c\x0430\x044f\x002c\x0020\x0031\x0037"},
+        {L"MMM/d", L"\x043c\x0430\x044f\x002f\x0031\x0037"},
+        {L"MMM' a '' b 'd", L"\x043c\x0430\x044f\x0020\x0061\x0020\x0027\x0020\x0062\x0020\x0031\x0037"},
+        {L"MMM 'd' yyyy", L"\x043c\x0430\x0439\x0020\x0064\x0020\x0032\x0030\x0032\x0036"},
+        {L"'d' MMM", L"\x0064\x0020\x043c\x0430\x0439"},
+        {L"MMM y d", L"\x043c\x0430\x0439\x0020\x0032\x0036\x0020\x0031\x0037"},
+        {L"d, MMM", L"\x0031\x0037\x002c\x0020\x043c\x0430\x044f"},
+        {L"MMM M dd", L"\x043c\x0430\x044f\x0020\x0035\x0020\x0031\x0037"},
+        {L"\x004d\x004d\x004d\x0009\x0064", L"\x043c\x0430\x044f\x0009\x0031\x0037"},
+        {L"MMMd", L"\x043c\x0430\x044f\x0031\x0037"},
+        {L"dMMM", L"\x0031\x0037\x043c\x0430\x044f"},
+        {L"d MMM 'dangling", L"\x0031\x0037\x0020\x043c\x0430\x044f\x0020\x0064\x0061\x006e\x0067\x006c\x0069\x006e\x0067"},
+        {L"MMMM, d", L"\x043c\x0430\x044f\x002c\x0020\x0031\x0037"},
+        {L"MMMM/d", L"\x043c\x0430\x044f\x002f\x0031\x0037"},
+        {L"MMM MMM d", L"\x043c\x0430\x044f\x0020\x043c\x0430\x044f\x0020\x0031\x0037"},
+        {L"d MMM MMM", L"\x0031\x0037\x0020\x043c\x0430\x044f\x0020\x043c\x0430\x0439"},
+        {L"d MMMM MMM", L"\x0031\x0037\x0020\x043c\x0430\x044f\x0020\x043c\x0430\x0439"},
+        {L"d M MMM", L"\x0031\x0037\x0020\x0035\x0020\x043c\x0430\x0439"},
+        {L"d 'x' MMM", L"\x0031\x0037\x0020\x0078\x0020\x043c\x0430\x044f"},
+        {L"MMM 'y' d", L"\x043c\x0430\x044f\x0020\x0079\x0020\x0031\x0037"},
+        {L"MMM''d", L"\x043c\x0430\x044f\x0031\x0037"},
+        {L"MMM dd 'x' MMM", L"\x043c\x0430\x044f\x0020\x0031\x0037\x0020\x0078\x0020\x043c\x0430\x044f"},
+        {L"MMMM MM d", L"\x043c\x0430\x044f\x0020\x0030\x0035\x0020\x0031\x0037"},
+    };
+    const SYSTEMTIME Date = {2026, 5, 0, 17};
+    WCHAR Text[80];
+    unsigned int Index;
+    int Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetDateFormatEx(L"ru-RU", 0, &Date, Cases[Index].Picture,
+                               Text, ARRAYSIZE(Text), NULL);
+        ok(Size > 0 && !lstrcmpW(Text, Cases[Index].Expected),
+           "%s: got %s (%d), expected %s\n", wine_dbgstr_w(Cases[Index].Picture),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size, wine_dbgstr_w(Cases[Index].Expected));
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5430,6 +5481,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestGregorianGenitiveMonthContext();
     TestRegionalGregorianFullWeekdays();
     TestRegionalGregorianMonthDay();
     TestRegionalGregorianYearMonth();
