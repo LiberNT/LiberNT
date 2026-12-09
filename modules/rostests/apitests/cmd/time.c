@@ -95,10 +95,32 @@ CheckRejected(HANDLE Token, PCSTR Arguments)
     ok(After.wHour == Before.wHour || After.wMinute == 0, "time %s changed the hour to %u\n", Arguments, After.wHour);
 }
 
+static VOID
+TestShowTime(WORD Hour, WORD Minute, PCSTR Clock24, PCSTR Clock12)
+{
+    CHAR Output[512];
+    SYSTEMTIME Now;
+    DWORD ExitCode;
+    size_t Length;
+
+    GetLocalTime(&Now);
+    Now.wHour = Hour;
+    Now.wMinute = Minute;
+    Now.wSecond = 30;
+    ok(SetLocalTime(&Now), "SetLocalTime failed with %lu\n", GetLastError());
+    ExitCode = RunTime(NULL, "/t", Output, sizeof(Output));
+    Length = strlen(Output);
+    ok(ExitCode == 0, "time /t: exit code %lu\n", ExitCode);
+    ok(strstr(Output, Clock24) || strstr(Output, Clock12), "time /t at %s: '%s'\n", Clock24, Output);
+    ok(Length >= 7 && Length <= 16 && !strcmp(Output + Length - 2, "\r\n"), "time /t at %s: '%s'\n", Clock24, Output);
+    ok(!strstr(Output, ":30"), "time /t at %s shows the seconds: '%s'\n", Clock24, Output);
+}
+
 START_TEST(time)
 {
     SYSTEMTIME Saved, Now;
     ULONGLONG Start;
+
 
     if (!CanSetTime())
     {
@@ -109,6 +131,8 @@ START_TEST(time)
     GetLocalTime(&Saved);
     Start = GetTickCount64();
 
+    TestShowTime(9, 5, "09:05", "09:05");
+    TestShowTime(21, 7, "21:07", "09:07");
     CheckSet("03:04:05", 3, 4, 5);
     CheckSet("13:14", 13, 14, 0);
     CheckSet("7", 7, 0, 0);
