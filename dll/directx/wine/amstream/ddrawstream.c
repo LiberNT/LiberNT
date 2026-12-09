@@ -1513,6 +1513,15 @@ static ULONG WINAPI ddraw_mem_allocator_Release(IMemAllocator *iface)
     return IAMMediaStream_Release(&stream->IAMMediaStream_iface);
 }
 
+static LONG ddraw_stream_buffer_size(const struct ddraw_stream *stream)
+{
+    DWORD bit_count = 8;
+
+    if (stream->peer || (stream->format.flags & DDSD_PIXELFORMAT))
+        bit_count = stream->format.pf.dwRGBBitCount;
+    return stream->format.width * stream->format.height * bit_count / 8;
+}
+
 static HRESULT WINAPI ddraw_mem_allocator_SetProperties(IMemAllocator *iface,
         ALLOCATOR_PROPERTIES *req_props, ALLOCATOR_PROPERTIES *ret_props)
 {
@@ -1537,7 +1546,7 @@ static HRESULT WINAPI ddraw_mem_allocator_SetProperties(IMemAllocator *iface,
     stream->buffer_count = max(req_props->cBuffers, 1);
 
     ret_props->cBuffers = stream->buffer_count;
-    ret_props->cbBuffer = stream->format.width * stream->format.height * stream->format.pf.dwRGBBitCount / 8;
+    ret_props->cbBuffer = ddraw_stream_buffer_size(stream);
     ret_props->cbAlign = 1;
     ret_props->cbPrefix = 0;
 
@@ -1554,7 +1563,7 @@ static HRESULT WINAPI ddraw_mem_allocator_GetProperties(IMemAllocator *iface, AL
 
     EnterCriticalSection(&stream->cs);
     props->cBuffers = stream->buffer_count;
-    props->cbBuffer = stream->format.width * stream->format.height * stream->format.pf.dwRGBBitCount / 8;
+    props->cbBuffer = ddraw_stream_buffer_size(stream);
     props->cbAlign = 1;
     props->cbPrefix = 0;
     LeaveCriticalSection(&stream->cs);
