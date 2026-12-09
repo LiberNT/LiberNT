@@ -125,8 +125,82 @@ TestLayeredAlpha(
     DestroyWindow(Window);
 }
 
+static void
+TestBlendWithoutSource(void)
+{
+    WNDCLASSW Class = {0};
+    BITMAPINFO Info = {0};
+    BLENDFUNCTION Blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    POINT Position = {LAYER_X, LAYER_Y}, Source = {0, 0};
+    POINT Inside = {LAYER_X + LAYER_WIDTH / 2, LAYER_Y + LAYER_HEIGHT / 2};
+    SIZE Size = {LAYER_WIDTH, LAYER_HEIGHT};
+    PULONG Bits = NULL;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    HDC Memory;
+    HWND Window;
+    LONG i;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LayeredBlendTest";
+    RegisterClassW(&Class);
+    Window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"LayeredBlendTest", NULL, WS_POPUP,
+                             LAYER_X, LAYER_Y, LAYER_WIDTH, LAYER_HEIGHT, NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = LAYER_WIDTH;
+    Info.bmiHeader.biHeight = -LAYER_HEIGHT;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Memory = CreateCompatibleDC(NULL);
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    ok(Bitmap != NULL && Bits != NULL, "CreateDIBSection failed\n");
+    if (!Bitmap || !Bits)
+    {
+        DeleteDC(Memory);
+        DestroyWindow(Window);
+        return;
+    }
+    for (i = 0; i < LAYER_WIDTH * LAYER_HEIGHT; i++)
+        Bits[i] = 0xFFFF0000;
+    Old = SelectObject(Memory, Bitmap);
+
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Source, 0, &Blend, ULW_ALPHA),
+       "UpdateLayeredWindow with content failed, error %lu\n", GetLastError());
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    ok(WindowFromPoint(Inside) == Window, "An opaque layered window is not hit at its centre, %p is\n",
+       WindowFromPoint(Inside));
+
+    Blend.SourceConstantAlpha = 0;
+    ok(UpdateLayeredWindow(Window, NULL, NULL, NULL, NULL, NULL, 0, &Blend, ULW_ALPHA),
+       "UpdateLayeredWindow without content failed, error %lu\n", GetLastError());
+    ok(WindowFromPoint(Inside) != Window, "A layered window updated to constant alpha 0 is still hit\n");
+
+    Blend.SourceConstantAlpha = 255;
+    ok(UpdateLayeredWindow(Window, NULL, NULL, NULL, NULL, NULL, 0, &Blend, ULW_ALPHA),
+       "UpdateLayeredWindow without content failed, error %lu\n", GetLastError());
+    ok(WindowFromPoint(Inside) == Window, "A layered window updated back to constant alpha 255 is not hit, %p is\n",
+       WindowFromPoint(Inside));
+
+    Blend.SourceConstantAlpha = 0;
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Source, 0, &Blend, ULW_ALPHA),
+       "UpdateLayeredWindow with content failed, error %lu\n", GetLastError());
+    ok(WindowFromPoint(Inside) != Window, "A layered window drawn with constant alpha 0 is still hit\n");
+
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    DestroyWindow(Window);
+    UnregisterClassW(L"LayeredBlendTest", Class.hInstance);
+}
+
 START_TEST(LayeredWindowAlpha)
 {
+    TestBlendWithoutSource();
     TestLayeredAlpha(FALSE);
     TestLayeredAlpha(TRUE);
 }
