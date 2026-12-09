@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ctrlc.c
     dir.c
     fc.c
+    more.c
     script.c
     tree.c
     where.c
