@@ -36,6 +36,7 @@ extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
 extern void func_stdio_descriptor(void);
 extern void func_stdio_reopen_secure(void);
+extern void func_stdio_temp_helpers(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_memset(void);
@@ -368,6 +369,7 @@ const struct test winetest_testlist[] =
     { "memory_casecmp", func_memory_casecmp },
     { "stdio_descriptor", func_stdio_descriptor },
     { "stdio_reopen_secure", func_stdio_reopen_secure },
+    { "stdio_temp_helpers", func_stdio_temp_helpers },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "memset", func_memset },

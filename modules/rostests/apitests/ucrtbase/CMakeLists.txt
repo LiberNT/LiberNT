@@ -19,6 +19,7 @@ list(APPEND SOURCE
     memory_casecmp.c
     stdio_descriptor.c
     stdio_reopen_secure.c
+    stdio_temp_helpers.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
