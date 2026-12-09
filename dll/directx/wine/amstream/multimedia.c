@@ -467,8 +467,7 @@ static HRESULT WINAPI multimedia_stream_OpenFile(IAMMultiMediaStream *iface,
             DWORD renderflags = (flags & AMMSF_RENDERALLSTREAMS) ? 0 : AM_RENDEREX_RENDERTOEXISTINGRENDERERS;
 
             ret = IFilterGraph2_RenderEx(graph, ipin, renderflags, NULL);
-            if (ret == VFW_E_CANNOT_RENDER) ret = VFW_E_CANNOT_CONNECT;
-            else if (ret == VFW_S_PARTIAL_RENDER) ret = S_OK;
+            ret = SUCCEEDED(ret) ? S_OK : VFW_E_CANNOT_CONNECT;
 
             IFilterGraph2_Release(graph);
         }
