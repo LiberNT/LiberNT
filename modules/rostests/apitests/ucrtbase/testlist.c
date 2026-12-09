@@ -162,6 +162,8 @@ extern void func_bsearch_s(void);
 extern void func_lfind_s(void);
 extern void func_lsearch_s(void);
 extern void func_fpclassf_classify(void);
+extern void func_search_lfind(void);
+extern void func_search_lsearch(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func__strncoll_l(void);
@@ -541,7 +543,9 @@ const struct test winetest_testlist[] =
     { "bsearch_s", func_bsearch_s },
     { "lfind_s", func_lfind_s },
     { "lsearch_s", func_lsearch_s },
-    { "fpclassf_classify", func_fpclassf_classify },
+{ "fpclassf_classify", func_fpclassf_classify },
+{ "search_lfind", func_search_lfind },
+    { "search_lsearch", func_search_lsearch },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "_strncoll_l", func__strncoll_l },
