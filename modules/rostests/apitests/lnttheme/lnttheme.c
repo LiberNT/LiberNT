@@ -763,7 +763,7 @@ TestKickoff(HWND Tray)
     ok(Slider == (UINT)MulDiv(6, Dpi, 96), "All Applications overflows but %u rows show the scroll bar handle\n", Slider);
     DeleteObject(Bitmap);
 
-    ok(GetPropW(Menu, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Menu, L"ReactOS.Dwm.BackdropRegion") == NULL,
+    ok(GetPropW(Menu, L"LiberNT.Dwm.SystemBackdropType") == NULL && GetPropW(Menu, L"LiberNT.Dwm.BackdropRegion") == NULL,
        "The launcher keeps the compositor material of the default theme over its Plasma dialog background\n");
     SendMessageW(Tray, WM_USER + 260, 0, 0);
     ok(!IsWindowVisible(Menu), "The Start button did not close the launcher\n");
@@ -865,8 +865,8 @@ TestCalendarFrame(HWND Tray)
     ok(Bits && (Bits[(Rect.bottom - 1) * Rect.right + Rect.right / 2] & 0xFFFFFF) == 0xE01010,
        "The calendar has no separator line on the panel side\n");
     DeleteObject(Bitmap);
-    ok(GetPropW(Calendar, L"ReactOS.Dwm.SystemBackdropType") == NULL &&
-           GetPropW(Calendar, L"ReactOS.Dwm.BackdropRegion") == NULL,
+    ok(GetPropW(Calendar, L"LiberNT.Dwm.SystemBackdropType") == NULL &&
+           GetPropW(Calendar, L"LiberNT.Dwm.BackdropRegion") == NULL,
        "The calendar keeps the compositor material of the default theme over its Plasma dialog background\n");
     SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
@@ -1347,7 +1347,7 @@ TestPlasmaTray(HWND Tray)
     ok(Bits && (Bits[(GridTop + CellH + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) == 0x5030C0,
        "The grid rows are not %d pixels high\n", CellH);
     DeleteObject(Bitmap);
-    ok(GetPropW(Popup, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Popup, L"ReactOS.Dwm.BackdropRegion") == NULL,
+    ok(GetPropW(Popup, L"LiberNT.Dwm.SystemBackdropType") == NULL && GetPropW(Popup, L"LiberNT.Dwm.BackdropRegion") == NULL,
        "The system tray keeps the compositor material of the default theme over its Plasma dialog background\n");
     TestPlasmaNotifications(Popup, DL, DT, RowH, DB, GridTop, CellW);
     TestPlasmaAudio(Popup, DL, DT, RowH, DB, GridTop, CellW, H);
