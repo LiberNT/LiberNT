@@ -24,6 +24,7 @@ extern void func_stdio_buffering(void);
 extern void func_stdio_file_reopen(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
+extern void func_float_rounds(void);
 extern void func_stdio_stream_state(void);
 extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
@@ -398,6 +399,7 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "float_rounds", func_float_rounds },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
