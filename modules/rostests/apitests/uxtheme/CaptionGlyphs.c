@@ -8,7 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <uxtheme.h>
-#include <dwmapi.h>
+#include <vssym32.h>
 
 typedef DPI_AWARENESS_CONTEXT (WINAPI *PSETTHREADDPIAWARENESSCONTEXT)(DPI_AWARENESS_CONTEXT);
 typedef UINT (WINAPI *PGETDPIFORSYSTEM)(void);
@@ -181,18 +181,28 @@ static void CheckGlyph(const char *Name, const RECT *Button, UINT Dpi, BOOL Line
            Name, Scan.Strongest, Scan.Background);
 }
 
-static void CheckButtonCells(const TITLEBARINFOEX *Info)
+static void CheckThemeButton(const char *Name, HTHEME Theme, int Part, const RECT *Button)
 {
-    int Base = MulDiv(GetSystemMetrics(SM_CYSIZE), 21, 22);
-    int Inner = MulDiv(Base, 48, 22), Outer = MulDiv(Base, 49, 22);
-    const RECT *Min = &Info->rgrect[2], *Max = &Info->rgrect[3], *Close = &Info->rgrect[5];
+    int Width = Button->right - Button->left, Height = Button->bottom - Button->top;
+    SIZE Size;
 
-    ok(Close->right - Close->left == Outer, "close button width %ld, expected %d\n", Close->right - Close->left,
-       Outer);
-    ok(Max->right - Max->left == Inner, "max button width %ld, expected %d\n", Max->right - Max->left, Inner);
-    ok(Min->right - Min->left == Outer, "min button width %ld, expected %d\n", Min->right - Min->left, Outer);
-    ok(Max->right == Close->left, "max button ends at %ld, close button starts at %ld\n", Max->right, Close->left);
-    ok(Min->right == Max->left, "min button ends at %ld, max button starts at %ld\n", Min->right, Max->left);
+    ok(SUCCEEDED(GetThemePartSize(Theme, NULL, Part, 1, NULL, TS_MIN, &Size)), "%s: no part size\n", Name);
+    ok(Width == Size.cx && Height == Size.cy, "%s: button %dx%d, expected the %ldx%ld part at 96 DPI\n", Name,
+       Width, Height, Size.cx, Size.cy);
+}
+
+static void CheckRedClose(const RECT *Close)
+{
+    GLYPH_SCAN Scan;
+
+    if (!ScanButton(Close, 1, &Scan))
+    {
+        ok(0, "close button: cannot read the button pixels\n");
+        return;
+    }
+    ok(GetRValue(Scan.Background) > GetGValue(Scan.Background) + 64 &&
+       GetRValue(Scan.Background) > GetBValue(Scan.Background) + 64,
+       "close button: normal background %06lx is not the red theme part\n", Scan.Background);
 }
 
 static void CheckHover(const RECT *Max, const RECT *Close, UINT Dpi)
@@ -241,7 +251,6 @@ START_TEST(CaptionGlyphs)
     DPI_AWARENESS_CONTEXT OldContext;
     WNDCLASSW Class = {0};
     HWND Wnd;
-    BOOL Composited = FALSE;
     UINT Dpi;
 
     if (!IsThemeActive())
@@ -275,17 +284,26 @@ START_TEST(CaptionGlyphs)
     SetCursorPos(MulDiv(220, Dpi, 96), MulDiv(180, Dpi, 96));
     Pump(800);
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
-    if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+    if (Dpi <= 96)
     {
-        CheckButtonCells(&Info);
+        HTHEME Theme = OpenThemeData(Wnd, L"WINDOW");
+
+        ok(Theme != NULL, "OpenThemeData failed\n");
+        if (Theme)
+        {
+            CheckThemeButton("min button", Theme, WP_MINBUTTON, &Info.rgrect[2]);
+            CheckThemeButton("max button", Theme, WP_MAXBUTTON, &Info.rgrect[3]);
+            CheckThemeButton("close button", Theme, WP_CLOSEBUTTON, &Info.rgrect[5]);
+            CheckRedClose(&Info.rgrect[5]);
+            CloseThemeData(Theme);
+        }
+    }
+    else
+    {
         CheckGlyph("min button", &Info.rgrect[2], Dpi, TRUE);
         CheckGlyph("max button", &Info.rgrect[3], Dpi, FALSE);
         CheckGlyph("close button", &Info.rgrect[5], Dpi, FALSE);
         CheckHover(&Info.rgrect[3], &Info.rgrect[5], Dpi);
-    }
-    else
-    {
-        skip("Desktop composition is off\n");
     }
     DestroyWindow(Wnd);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
