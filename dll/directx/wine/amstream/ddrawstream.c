@@ -581,8 +581,12 @@ static void subtype_from_pf(GUID *subtype, const DDPIXELFORMAT *pf)
         FIXME("Unknown flags %#lx, bit count %lu.\n", pf->dwFlags, pf->dwRGBBitCount);
 }
 
-static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, unsigned int pitch)
+static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, unsigned int pitch,
+        IDirectDrawPalette *palette)
 {
+    PALETTEENTRY entries[256];
+    unsigned int i;
+
     VIDEOINFO *videoinfo = CoTaskMemAlloc(sizeof(VIDEOINFO));
 
     memset(mt, 0, sizeof(*mt));
@@ -617,7 +621,15 @@ static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, uns
     else if (format->ddpfPixelFormat.dwRGBBitCount == 8 && (format->ddpfPixelFormat.dwFlags & DDPF_PALETTEINDEXED8))
     {
         videoinfo->bmiHeader.biClrUsed = 256;
-        /* FIXME: Translate the palette. */
+        if (palette && SUCCEEDED(IDirectDrawPalette_GetEntries(palette, 0, 0, ARRAY_SIZE(entries), entries)))
+        {
+            for (i = 0; i < ARRAY_SIZE(entries); ++i)
+            {
+                videoinfo->bmiColors[i].rgbRed = entries[i].peRed;
+                videoinfo->bmiColors[i].rgbGreen = entries[i].peGreen;
+                videoinfo->bmiColors[i].rgbBlue = entries[i].peBlue;
+            }
+        }
     }
 }
 
@@ -732,7 +744,7 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
     TRACE("stream %p, format %p, palette %p.\n", stream, format, palette);
 
     if (palette)
-        FIXME("Setting palette is not yet supported.\n");
+        FIXME("Retaining the palette is not yet supported.\n");
 
     if (FAILED(hr = ddrawstream_check_pixel_format(format)))
         return hr;
@@ -761,7 +773,7 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
             return MS_E_SAMPLEALLOC;
         }
 
-        set_mt_from_desc(&new_mt, format, format->dwWidth * format->ddpfPixelFormat.dwRGBBitCount / 8);
+        set_mt_from_desc(&new_mt, format, format->dwWidth * format->ddpfPixelFormat.dwRGBBitCount / 8, palette);
 
         if (!stream->using_private_allocator || IPin_QueryAccept(stream->peer, &new_mt) != S_OK)
         {
@@ -2402,7 +2414,7 @@ static HRESULT WINAPI media_sample_GetMediaType(IMediaSample *iface, AM_MEDIA_TY
      * surface for everything except rcSource/rcTarget. */
     if (!(*ret_mt = CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE))))
         return E_OUTOFMEMORY;
-    set_mt_from_desc(*ret_mt, &sample->surface_desc, sample->surface_desc.lPitch);
+    set_mt_from_desc(*ret_mt, &sample->surface_desc, sample->surface_desc.lPitch, NULL);
     video_info = (VIDEOINFOHEADER *)(*ret_mt)->pbFormat;
     SetRect(&video_info->rcSource, 0, 0, sample->rect.right - sample->rect.left,
             sample->rect.bottom - sample->rect.top);
@@ -2424,7 +2436,7 @@ static HRESULT WINAPI media_sample_SetMediaType(IMediaSample *iface, AM_MEDIA_TY
         return E_POINTER;
 
     /* FIXME: Only the types and the bitmap header are compared with the surface format. */
-    set_mt_from_desc(&surface_mt, &sample->surface_desc, sample->surface_desc.lPitch);
+    set_mt_from_desc(&surface_mt, &sample->surface_desc, sample->surface_desc.lPitch, NULL);
     video_info = (const VIDEOINFOHEADER *)mt->pbFormat;
     surface_info = (const VIDEOINFOHEADER *)surface_mt.pbFormat;
     match = IsEqualGUID(&mt->majortype, &surface_mt.majortype)
