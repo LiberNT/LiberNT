@@ -5182,6 +5182,13 @@ static void TestRegionalGregorianLongDateOrder(void)
         const WCHAR *Pictures[4];
     } Cases[] =
     {
+        {L"az-Cyrl", 3, {L"d MMMM yyyy", L"dd MMMM yyyy", L"d MMMM yyyy, dddd"}},
+        {L"bo", 4, {L"\x0079\x0079\x0079\x0079\x0027\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0027\x0020\x004d\x0027\x0f5a\x0f7a\x0f66\x0027\x0020\x0064", L"\x0079\x0079\x0079\x0079\x0027\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0027\x0020\x004d\x0027\x0f5a\x0f7a\x0f66\x0027\x0020\x0064\x0020\x0064\x0064\x0064\x0064", L"\x0079\x0079\x0079\x0079\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0020\x004d\x004d\x004d\x0020\x0064", L"\x0079\x0079\x0079\x0079\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0020\x004d\x004d\x004d\x0020\x0064\x0020\x0064\x0064\x0064\x0064"}},
+        {L"ckb", 1, {L"dddd, dd MMMM, yyyy"}},
+        {L"dv", 2, {L"ddd, yyyy MMMM dd", L"dddd, yyyy MMMM dd"}},
+        {L"jv", 2, {L"dd MMMM yyyy", L"dddd, dd MMMM yyyy"}},
+        {L"km", 3, {L"d MMMM yyyy", L"ddd d MMMM yyyy", L"dddd d MMMM yyyy"}},
+        {L"sd", 2, {L"dddd, dd MMMM, yyyy", L"dd MMMM yyyy"}},
         {L"ar-DZ", 2, {L"dd MMMM, yyyy", L"dddd, dd MMMM, yyyy"}},
         {L"az-Cyrl-AZ", 3, {L"d MMMM yyyy", L"dd MMMM yyyy", L"d MMMM yyyy, dddd"}},
         {L"bo-CN", 4, {L"\x0079\x0079\x0079\x0079\x0027\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0027\x0020\x004d\x0027\x0f5a\x0f7a\x0f66\x0027\x0020\x0064", L"\x0079\x0079\x0079\x0079\x0027\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0027\x0020\x004d\x0027\x0f5a\x0f7a\x0f66\x0027\x0020\x0064\x0020\x0064\x0064\x0064\x0064", L"\x0079\x0079\x0079\x0079\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0020\x004d\x004d\x004d\x0020\x0064", L"\x0079\x0079\x0079\x0079\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0020\x004d\x004d\x004d\x0020\x0064\x0020\x0064\x0064\x0064\x0064"}},
