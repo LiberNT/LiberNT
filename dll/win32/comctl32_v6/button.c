@@ -1491,7 +1491,18 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
         BUTTON_GetLabelIdealSize(infoPtr, maxWidth, &labelSize);
 
     size->cx = labelSize.cx + checkboxWidth + textOffset;
+#ifdef __REACTOS__
+    size->cy = labelSize.cy;
+    /* Without a theme the label is measured inside edge margins */
+    if (!GetWindowTheme(infoPtr->hwnd))
+    {
+        size->cx += 2 * GetSystemMetrics(SM_CXEDGE) + 1;
+        size->cy += 3 * GetSystemMetrics(SM_CYEDGE) + 1;
+    }
+    size->cy = max(size->cy, checkboxHeight);
+#else
     size->cy = max(labelSize.cy, checkboxHeight);
+#endif
 
     return TRUE;
 }
