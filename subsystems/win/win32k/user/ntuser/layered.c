@@ -261,6 +261,8 @@ IntUpdateLayeredWindowI( PWND pWnd,
       flags &= ~SWP_NOSIZE;
    }
 
+   co_WinPosSetWindowPosSilent(pWnd, Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, flags);
+
    if (info->hdcSrc)
    {
       HDC hdc, hdcBuffer, hdcBlend;
@@ -407,7 +409,6 @@ IntUpdateLayeredWindowI( PWND pWnd,
       }
    }
 
-   co_WinPosSetWindowPosSilent(pWnd, Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, flags);
    return ret;
 }
 
