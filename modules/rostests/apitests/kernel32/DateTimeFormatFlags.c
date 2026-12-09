@@ -3205,6 +3205,47 @@ static void TestHijriAlternateMetadata(void)
     }
 }
 
+static void TestHijriAlternateDates(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 0, 8};
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Value;
+    } Cases[] =
+    {
+        {L"az-Cyrl-AZ-x-lab", DATE_LONGDATE, NULL, L"\x0033\x0030\x0020\x0420\x0430\x043c\x0430\x0437\x0430\x043d\x0020\x0031\x0034\x0034\x0035"},
+        {L"dv-MV", DATE_SHORTDATE, NULL, L"30/09/45"},
+        {L"ku-Latn-TR", 0, L"dddd, d MMMM yyyy", L"\x062f\x0648\x0648\x0634\x06d5\x0645\x0645\x06d5\x002c\x0020\x0033\x0030\x0020\x0695\x06d5\x0645\x06d5\x0632\x0627\x0646\x0020\x0031\x0034\x0034\x0035"},
+        {L"tg-Cyrl-TJ", DATE_LONGDATE, NULL, L"\x0033\x0030\x0020\x0420\x0430\x043c\x0430\x0437\x043e\x043d\x0031\x0034\x0034\x0035"},
+        {L"ckb-IQ", 0, L"g yyyy/MM/dd ddd", L"\x0628\x0639\x062f\x0020\x0627\x0644\x0647\x062c\x0631\x0629\x0020\x0031\x0034\x0034\x0035\x002f\x0030\x0039\x002f\x0033\x0030\x0020\x062f\x0648\x0648\x0634\x06d5\x0645\x0645\x06d5"},
+        {L"fr-DZ", DATE_YEARMONTH, NULL, L"\x0631\x0645\x0636\x0627\x0646\x002c\x0020\x0031\x0034\x0034\x0035"},
+    };
+    WCHAR Text[128];
+    CHAR AnsiText[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_USE_ALT_CALENDAR | Cases[i].Flags, &Date,
+                               Cases[i].Picture, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Value) + 1 && !lstrcmpW(Text, Cases[i].Value),
+           "Alternate Hijri date case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+    Size = GetDateFormatW(LocaleNameToLCID(L"az-Cyrl-AZ", 0), DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                          &Date, NULL, Text, ARRAYSIZE(Text));
+    ok(Size == 11 && !lstrcmpW(Text, L"30.09.1445"),
+       "Azerbaijani Hijri LCID date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    Size = GetDateFormatA(LocaleNameToLCID(L"tg-Cyrl-TJ", 0), DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                          &Date, NULL, AnsiText, ARRAYSIZE(AnsiText));
+    ok(Size == 9 && !lstrcmpA(AnsiText, "30.09.45"),
+       "Tajik Hijri ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3267,6 +3308,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestHijriAlternateDates();
     TestHijriAlternateMetadata();
     TestPersianDefaultDates();
     TestBakhtiariGregorianDates();
