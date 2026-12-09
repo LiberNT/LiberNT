@@ -63,6 +63,7 @@ ATOM AtomDwmTextColor;
 ATOM AtomDwmTransition;
 ATOM AtomDwmTransitionFromLT;
 ATOM AtomDwmTransitionFromRB;
+ATOM AtomDwmBackgroundEffect;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -164,6 +165,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_TRANSITION,
     DWM_PROP_TRANSITION_FROM_LT,
     DWM_PROP_TRANSITION_FROM_RB,
+    DWM_PROP_BACKGROUND_EFFECT,
     DWM_PROP_GPU_OUTPUT,
 };
 
@@ -260,6 +262,7 @@ InitUserAtoms(VOID)
     AtomDwmTransition = IntAddUserPropertyAtom(DWM_PROP_TRANSITION);
     AtomDwmTransitionFromLT = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_LT);
     AtomDwmTransitionFromRB = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_RB);
+    AtomDwmBackgroundEffect = IntAddUserPropertyAtom(DWM_PROP_BACKGROUND_EFFECT);
 
     for (i = 0; i < RTL_NUMBER_OF(PrivatePropertyNames); i++)
         PrivatePropertyAtoms[i] = IntAddUserPropertyAtom(PrivatePropertyNames[i]);
