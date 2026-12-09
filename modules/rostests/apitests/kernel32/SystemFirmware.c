@@ -586,6 +586,39 @@ test_RawSMBios(VOID)
             break;
     }
     ok(Seen == 3, "SMBIOS structures of type 0 and 1 seen: 0x%x\n", Seen);
+
+    {
+        HKEY Key;
+        DWORD Type = 0, RegistrySize = 0;
+        LONG Error;
+
+        Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                              L"SYSTEM\\CurrentControlSet\\Services\\mssmbios\\Data",
+                              0,
+                              KEY_READ,
+                              &Key);
+        ok(Error == ERROR_SUCCESS, "mssmbios data key error %ld\n", Error);
+        if (Error == ERROR_SUCCESS)
+        {
+            Error = RegQueryValueExW(Key, L"SMBiosData", NULL, &Type, NULL, &RegistrySize);
+            ok(Error == ERROR_SUCCESS, "SMBiosData query error %ld\n", Error);
+            ok(Type == REG_BINARY, "SMBiosData type %lu\n", Type);
+            ok(RegistrySize == Size, "SMBiosData size %lu, %u expected\n", RegistrySize, Size);
+            if (Error == ERROR_SUCCESS && Type == REG_BINARY && RegistrySize == Size)
+            {
+                UCHAR *RegistryData = HeapAlloc(GetProcessHeap(), 0, RegistrySize);
+
+                if (RegistryData)
+                {
+                    Error = RegQueryValueExW(Key, L"SMBiosData", NULL, NULL, RegistryData, &RegistrySize);
+                    ok(Error == ERROR_SUCCESS, "SMBiosData read error %ld\n", Error);
+                    ok(!memcmp(RegistryData, Raw, Size), "SMBiosData differs from GetSystemFirmwareTable\n");
+                    HeapFree(GetProcessHeap(), 0, RegistryData);
+                }
+            }
+            RegCloseKey(Key);
+        }
+    }
 }
 
 static
