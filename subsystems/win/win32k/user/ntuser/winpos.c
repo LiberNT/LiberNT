@@ -2669,12 +2669,16 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
        * class need to be completely repainted on (horizontal/vertical) size
        * change.
        */
+      /* Bits kept at the old window offset no longer line up with a client that moved */
       if (VisBefore != NULL &&
           VisAfter != NULL &&
           !(WvrFlags & WVR_REDRAW) &&
           !(WinPos.flags & SWP_NOCOPYBITS) &&
           !(Window->ExStyle & WS_EX_TRANSPARENT) &&
-          !bExComposited)
+          !bExComposited &&
+          !WinPosClientMovedInWindow(&OldWindowRect, &OldClientRect,
+                                     &NewWindowRect, &NewClientRect,
+                                     (Window->ExStyle & WS_EX_LAYOUTRTL) != 0))
       {
 
          /*
@@ -2712,11 +2716,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
           * there's nothing to copy. Also, it's no use copying bits onto
           * themselves.
           */
-         /* Bits kept at the old window offset no longer line up with a client that moved */
-         if (WinPosClientMovedInWindow(&OldWindowRect, &OldClientRect,
-                                       &NewWindowRect, &NewClientRect,
-                                       (Window->ExStyle & WS_EX_LAYOUTRTL) != 0) ||
-             REGION_GetRgnBox(CopyRgn, &CopyRect) == NULLREGION)
+         if (REGION_GetRgnBox(CopyRgn, &CopyRect) == NULLREGION)
          {
             /* Nothing to copy, clean up */
             REGION_Delete(CopyRgn);
