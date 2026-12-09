@@ -18,8 +18,6 @@
 /* Shared with DwmSetWindowAttribute in dwmapi.dll. */
 static const WCHAR immersive_dark_mode_propW[] = L"ReactOS.Dwm.ImmersiveDarkMode";
 
-#define CAPTION_BUTTON_WIDTH_UNITS  46
-#define CAPTION_BUTTON_HEIGHT_UNITS 32
 #define CAPTION_BUTTON_HOT_ALPHA_DARK      15
 #define CAPTION_BUTTON_HOT_ALPHA_LIGHT     10
 #define CAPTION_BUTTON_PRESSED_ALPHA_DARK  11
@@ -464,6 +462,22 @@ ThemeCaptionButtonIsLeft(INT OffsetType, const RECT *ButtonRect, const RECT *Win
     }
 }
 
+static INT
+ThemeCompositedCaptionButtonWidth(DWORD ExStyle, INT Button, BOOL HasMinMax, BOOL HasHelp)
+{
+    INT base;
+
+    ASSERT(Button >= CLOSEBUTTON && Button <= HELPBUTTON);
+    if (ExStyle & WS_EX_TOOLWINDOW)
+        return MulDiv(GetSystemMetrics(SM_CYSMSIZE), 21, 22);
+    base = MulDiv(GetSystemMetrics(SM_CYSIZE), 21, 22);
+    if (Button == MAXBUTTON || (Button == MINBUTTON && HasHelp))
+        return MulDiv(base, 48, 22);
+    if (Button == CLOSEBUTTON && !HasMinMax && !HasHelp)
+        return MulDiv(base, 36, 22);
+    return MulDiv(base, 49, 22);
+}
+
 static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME htheme, INT buttonHeight)
 {
     PWND_DATA pwndData;
@@ -548,19 +562,13 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
 
         captionBtnWidth = MulDiv(ButtonSize.cx, captionBtnHeight, ButtonSize.cy);
 
-        hasPlacement = ThemeGetCaptionButtonPlacement(htheme, iPartId, &offset, &offsetType);
-        if (composited && !hasPlacement)
-            captionBtnWidth = MulDiv(captionBtnHeight, CAPTION_BUTTON_WIDTH_UNITS,
-                                     CAPTION_BUTTON_HEIGHT_UNITS);
+        hasPlacement = !composited && ThemeGetCaptionButtonPlacement(htheme, iPartId, &offset, &offsetType);
+        if (composited)
+            captionBtnWidth = ThemeCompositedCaptionButtonWidth(wi->dwExStyle, i, hasMinMax, hasHelp);
         if (hasPlacement)
         {
             offset.x = MulDiv(offset.x, dpi, 96);
             offset.y = MulDiv(offset.y, dpi, 96);
-            if (composited)
-            {
-                captionBtnHeight = MulDiv(ButtonSize.cy, dpi, 96);
-                captionBtnWidth = MulDiv(ButtonSize.cx, dpi, 96);
-            }
         }
 
         if (!hasPlacement ||
