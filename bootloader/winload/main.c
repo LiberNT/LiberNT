@@ -86,6 +86,48 @@ UiMessageBox(
 
 static
 VOID
+OslPrintGuid(
+    _In_reads_bytes_(16) const UCHAR* Guid)
+{
+    FwPrint(L"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+            Guid[3], Guid[2], Guid[1], Guid[0],
+            Guid[5], Guid[4], Guid[7], Guid[6],
+            Guid[8], Guid[9], Guid[10], Guid[11], Guid[12], Guid[13], Guid[14], Guid[15]);
+}
+
+static
+VOID
+OslPrintDeviceIdentity(
+    _In_ PBCD_DEVICE BcdDevice)
+{
+    switch (BcdDevice->Type)
+    {
+        case BcdDeviceMbrPartition:
+            FwPrint(L"The boot entry expects the system on the disk with signature 0x%08lx, "
+                    L"in the partition starting at byte 0x%I64x.\r\n",
+                    BcdDevice->Signature, BcdDevice->PartitionOffset);
+            break;
+
+        case BcdDeviceGptPartition:
+            FwPrint(L"The boot entry expects the system in partition ");
+            OslPrintGuid(BcdDevice->Partition);
+            FwPrint(L" of disk ");
+            OslPrintGuid(BcdDevice->Disk);
+            FwPrint(L".\r\n");
+            break;
+
+        case BcdDeviceLocate:
+            FwPrint(L"The boot entry expects the system on any disk containing %s.\r\n",
+                    BcdDevice->LocatePath);
+            break;
+
+        default:
+            break;
+    }
+}
+
+static
+VOID
 OslParseStartup(
     _In_reads_(Chars) PCWSTR Text,
     _In_ ULONG Chars)
@@ -503,7 +545,9 @@ OslMain(VOID)
     }
     else if (!DkOpenBcdDevice(&OslParameters.OsDevice, &OsDevice))
     {
-        FwPrint(L"The operating system device was not found.\r\n");
+        FwPrint(L"The operating system could not be loaded because the disk or partition it is on could not be found.\r\n");
+        OslPrintDeviceIdentity(&OslParameters.OsDevice);
+        FwPrint(L"Status: 0xc000000e\r\nInfo: The operating system could not be loaded because a required device is inaccessible.\r\n");
         return;
     }
     else
