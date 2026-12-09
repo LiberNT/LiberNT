@@ -1319,6 +1319,7 @@ GreDeleteObject(HGDIOBJ hobj)
         return FALSE;
     }
 
+    /* TODO: a brush still held by a DC stays valid until the DC releases it; it is invalidated here */
     /* Delete the object */
     GDIOBJ_vDeleteObject(pentry->einfo.pobj);
     return TRUE;
