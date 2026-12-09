@@ -22,6 +22,9 @@ list(APPEND SOURCE
     mbstring_search.c
     memset.c
     runtime_fma3.c
+    fpclass_helpers_classify.c
+    fpclass_helpers_sign.c
+    fpclass_float_sign.c
     mbstring_collate.c
     mbstring_ncollate.c
     mbstring_nbcollate.c
