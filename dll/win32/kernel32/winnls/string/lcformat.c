@@ -162,7 +162,8 @@ static INT NLS_QueryCalendarField(LCID lcid, LPCWSTR name, CALID calendar, CALTY
     DWORD error = GetLastError();
     INT length = GetCalendarInfoEx(name, calendar, NULL, type, value, size, number);
 
-    if (!length && (calendar == CAL_PERSIAN || calendar == CAL_HIJRI || calendar == CAL_GREGORIAN) &&
+    if (!length && (calendar == CAL_GREGORIAN || calendar == CAL_HIJRI ||
+                    calendar == CAL_PERSIAN || calendar == CAL_UMALQURA) &&
         lcid == LOCALE_CUSTOM_UNSPECIFIED &&
         GetLastError() == ERROR_INVALID_PARAMETER)
     {
@@ -639,8 +640,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
           gregorian_alternate = TRUE;
         }
       }
-      else if (optional_calendar == CAL_HIJRI ||
-               (arabic_locale && optional_calendar == CAL_UMALQURA))
+      else if (optional_calendar == CAL_HIJRI || optional_calendar == CAL_UMALQURA)
         calendar = optional_calendar;
       else if (!optional_calendar)
       {
@@ -692,7 +692,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
   lunar_date = (calendar == CAL_HIJRI &&
                 ((dwFlags & DATE_USE_ALT_CALENDAR) || malaysian_hijri_locale || arabic_locale)) ||
-               (arabic_locale && calendar == CAL_UMALQURA);
+               (calendar == CAL_UMALQURA && (arabic_locale || (dwFlags & DATE_USE_ALT_CALENDAR)));
 
   persian_date = calendar == CAL_PERSIAN;
 
