@@ -268,6 +268,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
     ntos_io/IoPciBusFdo.c
+    ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
     ntos_io/IoPciDeviceReset.c
     ntos_io/IoPciExpressInterfaces.c
@@ -763,6 +764,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoInterfaceOrder_user.c
     ntos_etw/EtwWriteIrql_user.c
     ntos_io/IoMessageRestart_user.c
+    ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c
