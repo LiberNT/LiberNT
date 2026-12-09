@@ -874,6 +874,7 @@ endfunction()
 function(export_sdk_libraries _target _directory)
     cmake_parse_arguments(_export "" "FROM" "LIBRARIES;FILES;DEPENDS" ${ARGN})
     set(_commands)
+    set(_inputs ${_export_FILES} ${_export_DEPENDS})
     foreach(_file IN LISTS _export_FILES)
         get_filename_component(_name "${_file}" NAME)
         list(APPEND _commands
@@ -886,16 +887,20 @@ function(export_sdk_libraries _target _directory)
             set(_source "${_export_FROM}/$<PATH:RELATIVE_PATH,$<TARGET_FILE:${_library}>,${REACTOS_BINARY_DIR}>")
         endif()
         set(_archive "${_directory}/$<TARGET_FILE_NAME:${_library}>")
+        list(APPEND _inputs ${_library} "${_source}")
         list(APPEND _commands
             COMMAND ${CMAKE_COMMAND} -E rm -f "${_archive}"
             COMMAND ${CMAKE_AR} qcL "${_archive}" "${_source}")
     endforeach()
-    add_custom_target(${_target}
+    set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_target}.stamp")
+    add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
         ${_commands}
-        DEPENDS ${_export_DEPENDS}
+        COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
+        DEPENDS ${_inputs}
         COMMENT "Exporting SDK libraries to ${_directory}"
         VERBATIM)
+    add_custom_target(${_target} DEPENDS "${_stamp}")
 endfunction()
 
 # Wine marks a small number of sources with `#pragma makedep arm64ec_x64`.
