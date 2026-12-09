@@ -7312,6 +7312,7 @@ static void test_exif_transcode(const GUID *container, HRESULT (*add_exif)(IWICB
 static void test_jpeg_table_writers(void)
 {
     static const GUID *formats[] = {&GUID_MetadataFormatJpegChrominance, &GUID_MetadataFormatJpegLuminance};
+    static const CLSID *clsids[] = {&CLSID_WICJpegChrominanceMetadataWriter, &CLSID_WICJpegLuminanceMetadataWriter};
     IWICComponentFactory *component_factory = NULL;
     IWICMetadataBlockWriter *block;
     IWICBitmapFrameEncode *frame;
@@ -7332,6 +7333,16 @@ static void test_jpeg_table_writers(void)
     for (i = 0; component_factory && i < ARRAY_SIZE(formats); ++i)
     {
         winetest_push_context("table %u", i);
+        hr = CoCreateInstance(clsids[i], NULL, CLSCTX_INPROC_SERVER, &IID_IWICMetadataWriter, (void **)&writer);
+        ok(hr == S_OK, "Create writer failed %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IWICMetadataWriter_GetMetadataFormat(writer, &format);
+            ok(hr == S_OK && IsEqualGUID(&format, formats[i]), "Got format %s, hr %#lx.\n",
+                    wine_dbgstr_guid(&format), hr);
+            check_persist_classid(writer, clsids[i]);
+            IWICMetadataWriter_Release(writer);
+        }
         hr = create_exif_frame(factory, &GUID_ContainerFormatJpeg, &stream, &encoder, &frame);
         ok(hr == S_OK, "Create frame failed %#lx.\n", hr);
         if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&block);
