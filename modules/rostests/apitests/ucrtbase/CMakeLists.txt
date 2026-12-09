@@ -125,6 +125,7 @@ list(APPEND SOURCE
     mbsconv_to_wide.c
     mbsconv_wctomb.c
     iswxdigit.c
+    ../crt/fmod.c
     fmod_special.c
     float_legacy.c
     _wctomb_l.c
