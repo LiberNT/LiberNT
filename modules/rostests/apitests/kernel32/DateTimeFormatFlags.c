@@ -3658,6 +3658,57 @@ static void TestHebrewAlternateMetadata(void)
     }
 }
 
+static void TestHebrewAlternateDates(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        SYSTEMTIME Date;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"he-IL", {2024, 4, 0, 8}, DATE_SHORTDATE, NULL,
+         L"\x05db" L"\"" L"\x05d8" L" " L"\x05d0\x05d3\x05e8" L" " L"\x05d1" L" " L"\x05ea\x05e9\x05e4" L"\"" L"\x05d3"},
+        {L"he", {2025, 3, 0, 21}, 0, L"M MM MMM MMMM",
+         L"\x05d5" L"' " L"\x05d5" L"' " L"\x05d0\x05d3\x05e8" L" " L"\x05d0\x05d3\x05e8"},
+        {L"he-IL-x-lab", {2024, 4, 0, 9}, 0, L"g yyyy/MM/dd ddd",
+         L"C.E. " L"\x05ea\x05e9\x05e4" L"\"" L"\x05d3" L"/" L"\x05d7" L"'/" L"\x05d0" L"' " L"\x05d2"},
+        {L"he-Latn-IL", {2024, 4, 0, 8}, DATE_AUTOLAYOUT, L"g yyyy/MM/dd ddd",
+         L"\x200f" L"C.E. " L"\x200f\x05ea\x05e9\x05e4" L"\"" L"\x05d3" L"/" L"\x200f\x05d6" L"'/" L"\x200f\x05db" L"\"" L"\x05d8" L" " L"\x200f\x05d1"},
+        {L"en-IL", {2024, 4, 0, 23}, 0, L"d dd ddd dddd",
+         L"\x05d8" L"\"" L"\x05d5" L" " L"\x05d8" L"\"" L"\x05d5" L" " L"\x05d2" L" " L"\x05d9\x05d5\x05dd\x00a0\x05e9\x05dc\x05d9\x05e9\x05d9"},
+        {L"ar-IL-x-lab", {2024, 4, 0, 24}, DATE_SHORTDATE, NULL,
+         L"\x05d8" L"\"" L"\x05d6" L" " L"\x05e0\x05d9\x05e1\x05df" L" " L"\x05ea\x05e9\x05e4" L"\"" L"\x05d3"},
+        {L"he-IL", {1601, 1, 0, 1}, 0, L"y yy yyy yyyy yyyyy",
+         L"\x05e9\x05e1" L"\"" L"\x05d0" L" " L"\x05e9\x05e1" L"\"" L"\x05d0" L" " L"\x05e9\x05e1" L"\"" L"\x05d0" L" " L"\x05e9\x05e1" L"\"" L"\x05d0" L" " L"\x05e9\x05e1" L"\"" L"\x05d0"},
+        {L"he-IL", {2239, 9, 0, 29}, DATE_SHORTDATE, NULL,
+         L"\x05db" L"\"" L"\x05d8" L" " L"\x05d0\x05dc\x05d5\x05dc" L" " L"\x05ea\x05ea\x05e7\x05e6" L"\"" L"\x05d8"},
+        {L"he-IL", {2239, 9, 0, 30}, DATE_SHORTDATE, NULL,
+         NULL},
+        {L"en-IL-x-lab", {2239, 9, 0, 29}, DATE_AUTOLAYOUT, L"g yyyy/MM/dd ddd",
+         L"\x200f" L"C.E. " L"\x200f\x05ea\x05ea\x05e7\x05e6" L"\"" L"\x05d8" L"/" L"\x200f\x05d9" L"\"" L"\x05d2" L"/" L"\x200f\x05db" L"\"" L"\x05d8" L" " L"\x200f\x05d0"},
+    };
+    WCHAR Text[96];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_USE_ALT_CALENDAR | Cases[i].Flags,
+                               &Cases[i].Date, Cases[i].Picture, Text, ARRAYSIZE(Text), NULL);
+        if (Cases[i].Expected)
+            ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+               "Hebrew alternate date case %u returned %d and %s.\n",
+               i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+        else
+            ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+               "Hebrew alternate date case %u returned %d, error %lu.\n", i, Size, GetLastError());
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3720,6 +3771,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestHebrewAlternateDates();
     TestHebrewAlternateMetadata();
     TestSyntheticCalendarMetadata();
     TestUmAlQuraAlternateDates();
