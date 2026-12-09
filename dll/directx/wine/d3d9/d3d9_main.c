@@ -150,6 +150,22 @@ struct IDirect3DShaderValidator9
     const struct IDirect3DShaderValidator9Vtbl *vtbl;
 };
 
+struct d3d9_shader_validator
+{
+    IDirect3DShaderValidator9 IDirect3DShaderValidator9_iface;
+    LONG refcount;
+    shader_validator_cb callback;
+    void *context;
+    DWORD version;
+    BOOL failed;
+    BOOL aborted;
+};
+
+static struct d3d9_shader_validator *impl_from_IDirect3DShaderValidator9(IDirect3DShaderValidator9 *iface)
+{
+    return CONTAINING_RECORD(iface, struct d3d9_shader_validator, IDirect3DShaderValidator9_iface);
+}
+
 static HRESULT WINAPI shader_validator_QueryInterface(IDirect3DShaderValidator9 *iface, REFIID iid, void **out)
 {
     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
@@ -162,16 +178,34 @@ static HRESULT WINAPI shader_validator_QueryInterface(IDirect3DShaderValidator9 
 
 static ULONG WINAPI shader_validator_AddRef(IDirect3DShaderValidator9 *iface)
 {
-    TRACE("iface %p.\n", iface);
+    struct d3d9_shader_validator *validator = impl_from_IDirect3DShaderValidator9(iface);
+    ULONG refcount = InterlockedIncrement(&validator->refcount);
 
-    return 2;
+    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+    assert(refcount > 1);
+
+    return refcount;
 }
 
 static ULONG WINAPI shader_validator_Release(IDirect3DShaderValidator9 *iface)
 {
-    TRACE("iface %p.\n", iface);
+    struct d3d9_shader_validator *validator = impl_from_IDirect3DShaderValidator9(iface);
+    ULONG refcount = InterlockedDecrement(&validator->refcount);
 
-    return 1;
+    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+    assert(refcount != ~0u);
+
+    if (!refcount)
+        free(validator);
+
+    return refcount;
+}
+
+static void shader_validator_report(struct d3d9_shader_validator *validator,
+        const char *file, int line, DWORD_PTR message_id, const char *message)
+{
+    if (validator->callback)
+        validator->callback(file, line, 0, message_id, message, validator->context);
 }
 
 /* The size and type of the third argument is not known. The Sims 2 passes 0;
@@ -179,9 +213,72 @@ static ULONG WINAPI shader_validator_Release(IDirect3DShaderValidator9 *iface)
 static HRESULT WINAPI shader_validator_Begin(IDirect3DShaderValidator9 *iface,
         shader_validator_cb callback, void *context, DWORD_PTR arg3)
 {
-    WARN("iface %p, callback %p, context %p, arg3 %#Ix, stub!\n", iface, callback, context, arg3);
+    struct d3d9_shader_validator *validator = impl_from_IDirect3DShaderValidator9(iface);
+
+    TRACE("iface %p, callback %p, context %p, arg3 %#Ix.\n", iface, callback, context, arg3);
+
+    if (validator->aborted)
+    {
+        if (callback)
+            callback(NULL, 0, 0, 0xeb, "The validator cannot be reused after an aborted validation.\n", context);
+        return E_FAIL;
+    }
+
+    validator->callback = callback;
+    validator->context = context;
+    validator->version = 0;
+    validator->failed = FALSE;
 
     return S_OK;
+}
+
+static DWORD shader_validator_register_type(DWORD token)
+{
+    return ((token & D3DSP_REGTYPE_MASK) >> D3DSP_REGTYPE_SHIFT)
+            | ((token & D3DSP_REGTYPE_MASK2) >> D3DSP_REGTYPE_SHIFT2);
+}
+
+static BOOL shader_validator_input_out_of_range(DWORD token)
+{
+    /* ps_3_0 has the input registers v0 to v9. */
+    return shader_validator_register_type(token) == D3DSPR_INPUT && (token & D3DSP_REGNUM_MASK) >= 10;
+}
+
+/* TODO: validate the remaining instruction, register and declaration rules of every shader version */
+static void shader_validator_check_instruction(struct d3d9_shader_validator *validator,
+        const char *file, int line, const DWORD *tokens, unsigned int token_count)
+{
+    DWORD opcode = tokens[0] & D3DSI_OPCODE_MASK;
+    unsigned int i, length;
+
+    if (validator->version != D3DPS_VERSION(3, 0))
+        return;
+    if (opcode == D3DSIO_COMMENT || opcode == D3DSIO_END || opcode == D3DSIO_DEF
+            || opcode == D3DSIO_DEFI || opcode == D3DSIO_DEFB)
+        return;
+
+    length = (tokens[0] & D3DSI_INSTLENGTH_MASK) >> D3DSI_INSTLENGTH_SHIFT;
+    if (length > token_count - 1)
+        length = token_count - 1;
+
+    if (opcode == D3DSIO_DCL)
+    {
+        if (length >= 2 && shader_validator_input_out_of_range(tokens[2]))
+        {
+            shader_validator_report(validator, file, line, 0x12c, "Invalid input register number in declaration.\n");
+            validator->failed = TRUE;
+        }
+        return;
+    }
+
+    for (i = 1; i <= length; ++i)
+    {
+        if ((tokens[i] & 0x80000000) && shader_validator_input_out_of_range(tokens[i]))
+        {
+            shader_validator_report(validator, file, line, 0x167, "Invalid input register number.\n");
+            validator->failed = TRUE;
+        }
+    }
 }
 
 /* - "file" and "line" are passed directly through to the callback.
@@ -191,15 +288,41 @@ static HRESULT WINAPI shader_validator_Begin(IDirect3DShaderValidator9 *iface,
 static HRESULT WINAPI shader_validator_Instruction(IDirect3DShaderValidator9 *iface,
         const char *file, int line, const DWORD *tokens, unsigned int token_count)
 {
-    WARN("iface %p, file %s, line %u, tokens %p, token_count %u, stub!\n",
+    struct d3d9_shader_validator *validator = impl_from_IDirect3DShaderValidator9(iface);
+
+    TRACE("iface %p, file %s, line %u, tokens %p, token_count %u.\n",
             iface, debugstr_a(file), line, tokens, token_count);
+
+    if (validator->aborted)
+        return E_FAIL;
+
+    if (!validator->version)
+    {
+        if (!token_count || (tokens[0] & 0xfffe0000) != 0xfffe0000)
+        {
+            shader_validator_report(validator, NULL, -1, 0xef, "The shader does not start with a version token.\n");
+            shader_validator_report(validator, NULL, 0, 0xf0, "Validation aborted.\n");
+            validator->aborted = TRUE;
+            return E_FAIL;
+        }
+        validator->version = tokens[0];
+        return S_OK;
+    }
+
+    if (token_count)
+        shader_validator_check_instruction(validator, file, line, tokens, token_count);
 
     return S_OK;
 }
 
 static HRESULT WINAPI shader_validator_End(IDirect3DShaderValidator9 *iface)
 {
-    WARN("iface %p, stub!\n", iface);
+    struct d3d9_shader_validator *validator = impl_from_IDirect3DShaderValidator9(iface);
+
+    TRACE("iface %p.\n", iface);
+
+    if (validator->aborted || validator->failed)
+        return E_FAIL;
 
     return S_OK;
 }
@@ -214,18 +337,21 @@ static const struct IDirect3DShaderValidator9Vtbl shader_validator_vtbl =
     shader_validator_End,
 };
 
-static IDirect3DShaderValidator9 shader_validator = {&shader_validator_vtbl};
-
 IDirect3DShaderValidator9 * WINAPI Direct3DShaderValidatorCreate9(void)
 {
-#ifdef __REACTOS__
-    static LONG once;
+    struct d3d9_shader_validator *validator;
 
-    if (!InterlockedExchange(&once, 1))
-#endif
-    FIXME("Returning stub validator %p.\n", &shader_validator);
+    TRACE("\n");
 
-    return &shader_validator;
+    if (!(validator = calloc(1, sizeof(*validator))))
+        return NULL;
+
+    validator->IDirect3DShaderValidator9_iface.vtbl = &shader_validator_vtbl;
+    validator->refcount = 1;
+
+    TRACE("Created shader validator %p.\n", validator);
+
+    return &validator->IDirect3DShaderValidator9_iface;
 }
 
 /***********************************************************************
