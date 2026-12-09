@@ -568,8 +568,8 @@ START_TEST(IoInterfaceOrderCheck)
     }
     if (NT_SUCCESS(Status))
     {
-        /* A second registration of an instance gives its name and says it existed */
-        ok_once(IoRegisterDeviceInterface(Pdo, &TestInterface, &ReferenceA, &Again), STATUS_OBJECT_NAME_EXISTS);
+        /* A second registration of an instance succeeds and gives its name */
+        ok_once(IoRegisterDeviceInterface(Pdo, &TestInterface, &ReferenceA, &Again), STATUS_SUCCESS);
         ok(RtlEqualUnicodeString(&Again, &First, TRUE), "registered again as %wZ, expected %wZ\n", &Again, &First);
         RtlFreeUnicodeString(&Again);
     }
@@ -638,8 +638,7 @@ START_TEST(IoInterfaceOrderCheck)
         }
 
         Status = IoGetDeviceInterfaceAlias(&Second, &AliasInterface, &Alias);
-        ok(Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND,
-           "IoGetDeviceInterfaceAlias for reference string B returned 0x%lx\n", Status);
+        ok(Status == STATUS_NOINTERFACE, "IoGetDeviceInterfaceAlias for reference string B returned 0x%lx\n", Status);
         if (NT_SUCCESS(Status)) RtlFreeUnicodeString(&Alias);
     }
 

@@ -574,7 +574,6 @@ IoRegisterDeviceInterface(
     UNICODE_STRING LinkName;
     UNICODE_STRING ValueName;
     PDEVICE_NODE DeviceNode;
-    ULONG Disposition = 0;
     NTSTATUS Status;
     HANDLE ClassKey;
     HANDLE InstanceKey;
@@ -656,7 +655,7 @@ IoRegisterDeviceInterface(
                                         &ValueName,
                                         KEY_ALL_ACCESS,
                                         REG_OPTION_NON_VOLATILE,
-                                        &Disposition);
+                                        NULL);
         ExFreePoolWithTag(ValueName.Buffer, TAG_IO_NAME);
     }
 
@@ -733,8 +732,7 @@ IoRegisterDeviceInterface(
     SymbolicLinkName->Length = LinkName.Length;
     SymbolicLinkName->MaximumLength = LinkName.Length + sizeof(WCHAR);
 
-    /* Registrations persist across boots: one the registry already holds is reported (IoRegisterDeviceInterface documentation) */
-    return (Disposition == REG_OPENED_EXISTING_KEY) ? STATUS_OBJECT_NAME_EXISTS : STATUS_SUCCESS;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -1025,7 +1023,7 @@ IoGetDeviceInterfaceAlias(
     if (NT_SUCCESS(Status) && IopFindInterface(&AliasName) == NULL)
     {
         ExFreePoolWithTag(AliasName.Buffer, TAG_IO_NAME);
-        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+        Status = STATUS_NOINTERFACE;
     }
 
     KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
