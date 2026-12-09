@@ -659,6 +659,15 @@ static HRESULT WINAPI dinput_device_SetCooperativeLevel( IDirectInputDevice8W *i
 
     if (!IsWindow(hwnd)) return E_HANDLE;
 
+#ifdef __REACTOS__
+    /* Before version 7 DISCL_NOWINKEY is unknown and keyboards cannot be acquired exclusively. */
+    if (This->dinput->dwVersion < 0x0700)
+    {
+        if (flags & DISCL_NOWINKEY) return DIERR_INVALIDPARAM;
+        if ((flags & DISCL_EXCLUSIVE) && GET_DIDEVICE_TYPE( This->instance.dwDevType ) == DIDEVTYPE_KEYBOARD)
+            return DIERR_INVALIDPARAM;
+    }
+#endif
     /* For security reasons native does not allow exclusive background level
        for mouse and keyboard only */
     if (flags & DISCL_EXCLUSIVE && flags & DISCL_BACKGROUND &&
