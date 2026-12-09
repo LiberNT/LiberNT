@@ -813,11 +813,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
   if (!lpFormat)
   {
+    LCTYPE type;
+
     /* Use the appropriate default format */
     if (dwFlags & DATE_DATEVARSONLY)
     {
-      LCTYPE type;
-
       if (dwFlags & DATE_YEARMONTH)
       {
         type = LOCALE_SYEARMONTH;
@@ -834,17 +834,33 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         lpFormat = GetShortDate(node);
       }
 
-      if (!(dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE)))
-      {
-        DWORD error = GetLastError();
-
-        if (NLS_QueryFormatField(lcid, name, type, builtin_format, ARRAY_SIZE(builtin_format)))
-          lpFormat = builtin_format;
-        SetLastError(error);
-      }
+      if (dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE))
+        type = 0;
     }
     else
+    {
+      type = (dwFlags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS)) ? LOCALE_SSHORTTIME : LOCALE_STIMEFORMAT;
+      type |= dwFlags & LOCALE_NOUSEROVERRIDE;
+      if (name[0] && !(type & LOCALE_NOUSEROVERRIDE))
+      {
+        WCHAR user_name[LOCALE_NAME_MAX_LENGTH];
+        DWORD error = GetLastError();
+
+        if (!GetUserDefaultLocaleName(user_name, ARRAY_SIZE(user_name)) || strcmpiW(name, user_name))
+          type |= LOCALE_NOUSEROVERRIDE;
+        SetLastError(error);
+      }
       lpFormat = GetTime(node);
+    }
+
+    if (type)
+    {
+      DWORD error = GetLastError();
+
+      if (NLS_QueryFormatField(lcid, name, type, builtin_format, ARRAY_SIZE(builtin_format)))
+        lpFormat = builtin_format;
+      SetLastError(error);
+    }
   }
 
   if (!lpTime)
