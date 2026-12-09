@@ -2127,6 +2127,13 @@ static HRESULT WINAPI dinput_device_GetForceFeedbackState( IDirectInputDevice8W 
 
     EnterCriticalSection( &impl->crit );
     if (!is_exclusively_acquired( impl )) hr = DIERR_NOTEXCLUSIVEACQUIRED;
+#ifdef __REACTOS__
+    else if (impl->vtbl->get_force_feedback_state)
+    {
+        DWORD state, load;
+        if (SUCCEEDED(hr = impl->vtbl->get_force_feedback_state( iface, &state, &load ))) *out = state;
+    }
+#endif
     else *out = impl->force_feedback_state;
     LeaveCriticalSection( &impl->crit );
 

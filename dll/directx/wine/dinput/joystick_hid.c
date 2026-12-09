@@ -1058,6 +1058,9 @@ static void hid_joystick_destroy( IDirectInputDevice8W *iface )
     CloseHandle( impl->device );
 }
 
+#ifdef __REACTOS__
+static HRESULT hid_joystick_get_force_feedback_state( IDirectInputDevice8W *iface, DWORD *state, DWORD *load );
+#endif
 static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD property,
                                           DIPROPHEADER *header, const DIDEVICEOBJECTINSTANCEW *instance )
 {
@@ -1111,8 +1114,20 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
         DIPROPDWORD *value = (DIPROPDWORD *)header;
         if (!(impl->base.caps.dwFlags & DIDC_FORCEFEEDBACK)) return DIERR_UNSUPPORTED;
         if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
+#ifdef __REACTOS__
+        {
+            DWORD state, load;
+            HRESULT hr;
+
+            EnterCriticalSection( &impl->base.crit );
+            if (SUCCEEDED(hr = hid_joystick_get_force_feedback_state( iface, &state, &load ))) value->dwData = load;
+            LeaveCriticalSection( &impl->base.crit );
+            return hr;
+        }
+#else
         value->dwData = 0;
         return DI_OK;
+#endif
     }
     }
 
@@ -1396,6 +1411,33 @@ static HRESULT hid_joystick_send_force_feedback_command( IDirectInputDevice8W *i
 
     return DI_OK;
 }
+
+#ifdef __REACTOS__
+static HRESULT hid_joystick_get_force_feedback_state( IDirectInputDevice8W *iface, DWORD *state, DWORD *load )
+{
+    struct hid_joystick *impl = impl_from_IDirectInputDevice8W( iface );
+    struct pid_device_pool *device_pool = &impl->pid_device_pool;
+    ULONG report_len = impl->caps.FeatureReportByteLength, pool_size = 0;
+    NTSTATUS status;
+
+    if (!device_pool->collection) return DIERR_DRIVERFIRST + 1;
+
+    status = HidP_InitializeReportForID( HidP_Feature, device_pool->id, impl->preparsed,
+                                         impl->feature_report_buf, report_len );
+    if (status != HIDP_STATUS_SUCCESS) return status;
+    if (!HidD_GetFeature( impl->device, impl->feature_report_buf, report_len )) return DIERR_DRIVERFIRST + 1;
+
+    status = HidP_GetUsageValue( HidP_Feature, HID_USAGE_PAGE_PID, 0, PID_USAGE_RAM_POOL_SIZE, &pool_size,
+                                 impl->preparsed, impl->feature_report_buf, report_len );
+    if (status != HIDP_STATUS_SUCCESS) pool_size = 0;
+
+    *state = impl->base.force_feedback_state;
+    if (!pool_size) return E_FAIL;
+    /* FIXME: the load is not computed from the pool memory the downloaded effects use */
+    *load = 0;
+    return DI_OK;
+}
+#endif
 
 static HRESULT hid_joystick_enum_created_effect_objects( IDirectInputDevice8W *iface,
                                                          LPDIENUMCREATEDEFFECTOBJECTSCALLBACK callback,
@@ -1690,6 +1732,9 @@ static const struct dinput_device_vtbl hid_joystick_vtbl =
     hid_joystick_send_force_feedback_command,
     hid_joystick_send_device_gain,
     hid_joystick_enum_created_effect_objects,
+#ifdef __REACTOS__
+    hid_joystick_get_force_feedback_state,
+#endif
 };
 
 #ifdef __REACTOS__
