@@ -29,6 +29,7 @@ option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
+option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
@@ -138,6 +139,10 @@ if(BUILD_TESTING AND HOST_TEST_I8042)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_KE)
+if(BUILD_TESTING AND HOST_TEST_MBEDTLS)
+    add_subdirectory(mbedtls)
+endif()
+
     add_subdirectory(ke)
 endif()
 
