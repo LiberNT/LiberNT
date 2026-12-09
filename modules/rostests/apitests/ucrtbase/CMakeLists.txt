@@ -30,6 +30,7 @@ list(APPEND SOURCE
     runtime_signal.c
     runtime_drive.c
     runtime_popen.c
+    runtime_spawn.c
     runtime_onexit.c
     runtime_initterm.c
     runtime_initterm_e.c
