@@ -1492,27 +1492,12 @@ PiProcessQueryDeviceState(
 
 static
 VOID
-PiProcessStartDevice(
-    _In_ PDEVICE_NODE DeviceNode)
+PiCompleteStartDevice(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ NTSTATUS Status)
 {
-    NTSTATUS Status;
-
     PAGED_CODE();
-
-    Status = IopAssignDeviceResources(DeviceNode);
-    if (!NT_SUCCESS(Status))
-    {
-        PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
-        IopDeviceNodeSetUserFlag(DeviceNode, DNUF_NEED_RESTART);
-        PiRemoveFailedStack(DeviceNode);
-        return;
-    }
-
-    PiSetDevNodeState(DeviceNode, DeviceNodeResourcesAssigned);
-
-    PiSetDevNodeState(DeviceNode, DeviceNodeStartPending);
-
-    Status = PiIrpStartDevice(DeviceNode);
+    ASSERT(DeviceNode->State == DeviceNodeStartPending);
 
     PiSetDevNodeState(DeviceNode, DeviceNodeStartCompletion);
 
@@ -1547,6 +1532,55 @@ PiProcessStartDevice(
 
     IopQueueDeviceInstallEvent(&GUID_DEVICE_ARRIVAL,
                                &DeviceNode->InstancePath);
+}
+
+/* A start the stack holds pending is finished once it completes; the walk goes on with the other devices */
+static
+VOID
+PiProcessStartDevice(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ BOOLEAN Walk)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeDriversAdded);
+
+    Status = IopAssignDeviceResources(DeviceNode);
+    if (!NT_SUCCESS(Status))
+    {
+        PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
+        IopDeviceNodeSetUserFlag(DeviceNode, DNUF_NEED_RESTART);
+        PiRemoveFailedStack(DeviceNode);
+        return;
+    }
+
+    PiSetDevNodeState(DeviceNode, DeviceNodeResourcesAssigned);
+
+    PiSetDevNodeState(DeviceNode, DeviceNodeStartPending);
+
+    if (PiDispatchStartDevice(DeviceNode, Walk, &Status)) PiCompleteStartDevice(DeviceNode, Status);
+}
+
+/* Every start dispatched while an action ran is finished before the action completes */
+static
+VOID
+PiProcessCompletedStarts(VOID)
+{
+    PDEVICE_NODE DeviceNode;
+    NTSTATUS Status;
+    BOOLEAN Walk;
+
+    PAGED_CODE();
+
+    while (PiHasDispatchedStarts())
+    {
+        DeviceNode = PiWaitForCompletedStart(&Status, &Walk);
+
+        PiCompleteStartDevice(DeviceNode, Status);
+
+        if (Walk) PiDevNodeStateMachine(DeviceNode);
+    }
 }
 
 static
@@ -2024,6 +2058,7 @@ PiProcessRemoval(
         Child = Next;
     }
     ASSERT(DeviceNode->State != DeviceNodeDeleted);
+    ASSERT(DeviceNode->State != DeviceNodeStartPending);
 
     Gone = ParentRemoved || (DeviceNode->Flags & DNF_DEVICE_GONE);
     WasRemoved = (DeviceNode->State == DeviceNodeRemoved);
@@ -2104,8 +2139,11 @@ PiDevNodeStateMachine(
             case DeviceNodeDriversAdded:
                 if (Node->Flags & DNF_HAS_PROBLEM) break;
 
-                PiProcessStartDevice(Node);
+                PiProcessStartDevice(Node, TRUE);
                 Progress = (Node->State == DeviceNodeStarted);
+                break;
+
+            case DeviceNodeStartPending:
                 break;
 
             case DeviceNodeStarted:
@@ -2133,7 +2171,8 @@ PiDevNodeStateMachine(
         if (Progress) continue;
 
         /* Children whose subtrees were walked in parallel are done; the walk goes on with the next sibling */
-        if (Node->Child != NULL && !(PnpEnableParallelEnum && PiProcessChildrenParallel(Node)))
+        if (Node->Child != NULL && Node->State != DeviceNodeStartPending &&
+            !(PnpEnableParallelEnum && PiProcessChildrenParallel(Node)))
         {
             Node = Node->Child;
             continue;
@@ -2194,7 +2233,7 @@ PiRunDeviceAction(
             case PiActionStartDevice:
                 if (DeviceNode->State == DeviceNodeDriversAdded)
                 {
-                    PiProcessStartDevice(DeviceNode);
+                    PiProcessStartDevice(DeviceNode, FALSE);
                 }
                 break;
 
@@ -2266,6 +2305,9 @@ PiRunDeviceAction(
                 break;
         }
     }
+
+    PiProcessCompletedStarts();
+    ASSERT(!PiHasDispatchedStarts());
 
     if (Request->CompletionStatus != NULL)
     {
