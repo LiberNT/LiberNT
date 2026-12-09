@@ -419,6 +419,7 @@ search_lfind.c
     environment.c
     stdio_position.c
     stdio_block_transfer.c
+    stdio_char_narrow.c
     stdio_character_transfer.c
     stdio_wide_transfer.c
     stdio_buffering.c
