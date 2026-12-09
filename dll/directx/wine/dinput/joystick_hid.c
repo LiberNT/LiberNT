@@ -1698,6 +1698,17 @@ static BOOL preparsed_has_rudder( PHIDP_PREPARSED_DATA preparsed )
     return status == HIDP_STATUS_SUCCESS && count;
 }
 
+/* A usage with several value caps is still present when only one fits the buffer. */
+static BOOL preparsed_has_value( PHIDP_PREPARSED_DATA preparsed, USAGE page, USAGE usage )
+{
+    HIDP_VALUE_CAPS value;
+    USHORT count = 1;
+    NTSTATUS status;
+
+    status = HidP_GetSpecificValueCaps( HidP_Input, page, 0, usage, &value, &count, preparsed );
+    return (status == HIDP_STATUS_SUCCESS || status == HIDP_STATUS_BUFFER_TOO_SMALL) && count;
+}
+
 static BOOL device_path_has_rudder( const WCHAR *path )
 {
     PHIDP_PREPARSED_DATA preparsed;
@@ -1873,6 +1884,17 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
         else button_count += buttons[count].Range.UsageMax - buttons[count].Range.UsageMin + 1;
     }
 
+#ifdef __REACTOS__
+    if (!preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_X )) type = DI8DEVTYPE_SUPPLEMENTAL;
+    if (!preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_Y )) type = DI8DEVTYPE_SUPPLEMENTAL;
+    /* A joystick or gamepad with all six axes is a first person controller with six degrees of freedom. */
+    if ((type == DI8DEVTYPE_JOYSTICK || type == DI8DEVTYPE_GAMEPAD) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_Z ) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_RX ) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_RY ) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_RZ ))
+        type = DI8DEVTYPE_1STPERSON;
+#else
     count = 1;
     status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_X,
                                         &value, &count, preparsed_data );
@@ -1882,6 +1904,7 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
     status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_Y,
                                         &value, &count, preparsed_data );
     if (status != HIDP_STATUS_SUCCESS || !count) type = DI8DEVTYPE_SUPPLEMENTAL;
+#endif
 
     count = 1;
     status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_SIMULATION, 0, HID_USAGE_SIMULATION_STEERING,
@@ -1941,6 +1964,12 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
     case DI8DEVTYPE_FLIGHT:
         type |= (DI8DEVTYPEFLIGHT_STICK << 8);
         break;
+#ifdef __REACTOS__
+    case DI8DEVTYPE_1STPERSON:
+        if (button_count < 4) type |= (DI8DEVTYPE1STPERSON_LIMITED << 8);
+        else type |= (DI8DEVTYPE1STPERSON_SIXDOF << 8);
+        break;
+#endif
     }
 
 #ifdef __REACTOS__
