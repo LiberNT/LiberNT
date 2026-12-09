@@ -5712,6 +5712,58 @@ static void TestRegionalWeekSettings(void)
            Cases[Index].Type, Number, Size, Cases[Index].Number);
     }
 }
+static void TestArabicGregorianDatePictures(void)
+{
+    static const WCHAR *const Locales[] = {L"ar", L"ar-EH", L"ar-SA"};
+    static const struct
+    {
+        LCTYPE LocaleType;
+        CALTYPE CalendarType;
+        const WCHAR *Value;
+    } Pictures[] =
+    {
+        {LOCALE_SSHORTDATE, CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {LOCALE_SLONGDATE, CAL_SLONGDATE, L"dd MMMM, yyyy"},
+        {LOCALE_SYEARMONTH, CAL_SYEARMONTH, L"MMMM, yyyy"}
+    };
+    static const LCTYPE Numeric[] = {LOCALE_ICALENDARTYPE, LOCALE_IDAYLZERO, LOCALE_IMONLZERO};
+    static const DWORD Expected[] = {CAL_UMALQURA, 1, 1};
+    WCHAR Text[80];
+    unsigned int Locale, Field;
+    DWORD Number;
+    INT Size;
+
+    for (Locale = 0; Locale < ARRAYSIZE(Locales); ++Locale)
+    {
+        for (Field = 0; Field < ARRAYSIZE(Pictures); ++Field)
+        {
+            Size = GetLocaleInfoEx(Locales[Locale], Pictures[Field].LocaleType | LOCALE_NOUSEROVERRIDE,
+                                   Text, ARRAYSIZE(Text));
+            ok(Size == lstrlenW(Pictures[Field].Value) + 1 && !wcscmp(Text, Pictures[Field].Value),
+               "%s field %#lx returned %s (%d).\n", wine_dbgstr_w(Locales[Locale]), Pictures[Field].LocaleType,
+               wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+            Size = GetCalendarInfoEx(Locales[Locale], CAL_GREGORIAN, NULL,
+                                     Pictures[Field].CalendarType | CAL_NOUSEROVERRIDE, Text, ARRAYSIZE(Text), NULL);
+            ok(Size == lstrlenW(Pictures[Field].Value) + 1 && !wcscmp(Text, Pictures[Field].Value),
+               "%s Gregorian field %#lx returned %s (%d).\n", wine_dbgstr_w(Locales[Locale]),
+               Pictures[Field].CalendarType, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        }
+
+        Size = GetLocaleInfoEx(Locales[Locale], LOCALE_SDATE | LOCALE_NOUSEROVERRIDE, Text, ARRAYSIZE(Text));
+        ok(Size == 2 && !wcscmp(Text, L"/"), "%s date separator returned %s (%d).\n",
+           wine_dbgstr_w(Locales[Locale]), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        for (Field = 0; Field < ARRAYSIZE(Numeric); ++Field)
+        {
+            Number = 0xdeadbeef;
+            Size = GetLocaleInfoEx(Locales[Locale], Numeric[Field] | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                                   (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+            ok(Size == sizeof(Number) / sizeof(WCHAR) && Number == Expected[Field],
+               "%s field %#lx returned %lu (%d), expected %lu.\n", wine_dbgstr_w(Locales[Locale]),
+               Numeric[Field], Number, Size, Expected[Field]);
+        }
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5774,6 +5826,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicGregorianDatePictures();
     TestRegionalWeekSettings();
     TestRegionalGregorianMonthMetadata();
     TestRegionalGregorianWeekdayMetadata();
