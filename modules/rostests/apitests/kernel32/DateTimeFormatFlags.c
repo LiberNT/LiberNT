@@ -6021,6 +6021,65 @@ static void TestSpanishAndQuechuaGregorianRegistration(void)
     }
 }
 
+static void TestRegionalFirstChoiceHijriRegistration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Label;
+        const WCHAR *ShortDate;
+        const WCHAR *RenderedDate;
+    } Cases[] =
+    {
+        {L"kk-Arab-CN", L"\x0418\x0441\x043b\x0430\x043c\x0020\x043a\x04af\x043d\x0442\x0456\x0437\x0431\x0435\x0441\x0456", L"dd.MM.yyyy", L"\x0031\x0036\x0020\x049a\x0430\x0437\x0430\x043d\x0020\x0031\x0034\x0034\x0037\x0020\x0436\x002e"},
+        {L"kk-KZ", L"\x0418\x0441\x043b\x0430\x043c\x0020\x043a\x04af\x043d\x0442\x0456\x0437\x0431\x0435\x0441\x0456", L"dd.MM.yyyy", L"\x0031\x0036\x0020\x049a\x0430\x0437\x0430\x043d\x0020\x0031\x0034\x0034\x0037\x0020\x0436\x002e"},
+        {L"ky-KG", L"\x0418\x0441\x043b\x0430\x043c\x0020\x0436\x044b\x043b\x043d\x0430\x0430\x043c\x0430\x0441\x044b", L"dd.MM.yy", L"\x0031\x0036\x002d\x0442\x043e\x0433\x0443\x0437\x0434\x0443\x043d\x0020\x0430\x0439\x044b\x0020\x0031\x0034\x0034\x0037\x002d\x0436\x002e"},
+        {L"ms-BN", L"Kalendar Islam", L"dd/MM/yyyy", L"16 Syawal 1447"},
+        {L"nqo-GN", L"\x07dd\x07ce\x07f2\x07d8\x07cc\x0020\x07db\x07ca\x07ec\x07f2\x07de\x07ce\x07f2", L"dd/MM/yyyy", L"\x07db\x07cc\x07ec\x07e3\x07cc\x07ec\x07f2\x07df\x07cf\x07f2\x002c\x0020\x07e1\x07cc\x07ec\x07f2\x07de\x07ca\x07d9\x07cf\x0020\x0031\x0036\x002c\x0020\x0031\x0034\x0034\x0037"},
+        {L"tt-RU", L"\x04ba\x0438\x0497\x0440\x0438\x0020\x043a\x0430\x043b\x0435\x043d\x0434\x0430\x0440\x044c", L"dd.MM.yyyy", L"\x0031\x0036\x0020\x0428\x04d9\x04af\x0432\x04d9\x043b\x0020\x0031\x0034\x0034\x0037"},
+        {L"ug-CN", L"\x06be\x0649\x062c\x0631\x0649\x064a\x06d5\x0020\x0643\x0627\x0644\x06d0\x0646\x062f\x0627\x0631\x0649", L"yyyy-M-d", L"\x0031\x0034\x0034\x0037\x002d\x064a\x0649\x0644\x0020\x0031\x0036\x002d\x0634\x06d5\x06cb\x06cb\x0627\x0644"},
+        {L"ur-IN", L"\x06c1\x062c\x0631\x06cc\x00a0\x062a\x0642\x0648\x06cc\x0645", L"dd/MM/yyyy", L"\x0031\x0036\x0020\x0634\x0648\x0627\x0644\x002c\x0020\x0031\x0034\x0034\x0037"},
+        {L"wo-SN", L"Islamic Calendar", L"dd/MM/yyyy", L"\x00c0\x006a\x006a\x0075\x006d\x0061\x0020\x0031\x0036\x0020\x004b\x006f\x0072\x0069\x0020\x0031\x0034\x0034\x0037"},
+        {L"yo-NG", L"\x004b\x00e0\x006c\x1eb9\x0301\x0144\x0064\x00e0\x0020\x004c\x00e1\x0072\x00fa\x0062\x00e1\x0077\x00e1", L"d/M/yyyy", L"\x1eb8\x0074\x00ec\x002c\x0020\x0031\x0036\x0020\x004f\x1e63\x0075\x0020\x0053\x0068\x0061\x0077\x0077\x0061\x006c\x002c\x0020\x0031\x0034\x0034\x0037"},
+    };
+    const SYSTEMTIME Date = {2026, 4, 0, 3};
+    WCHAR Text[160];
+    DWORD Number;
+    unsigned int Index;
+    INT Size;
+    BOOL Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        struct regional_calendar_ids Ids = {{0}, 0};
+        const WCHAR *Locale = Cases[Index].Locale;
+
+        Result = EnumCalendarInfoExEx(CaptureRegionalCalendarId, Locale, ENUM_ALL_CALENDARS, NULL,
+                                       CAL_ICALINTVALUE, (LPARAM)&Ids);
+        ok(Result && Ids.Count == 2 && Ids.Values[0] == CAL_GREGORIAN && Ids.Values[1] == CAL_HIJRI,
+           "%s returned %u calendars, first %lu and second %lu.\n",
+           wine_dbgstr_w(Locale), Ids.Count, Ids.Values[0], Ids.Values[1]);
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == 2 && Number == CAL_HIJRI, "%s optional calendar returned %lu (%d).\n",
+           wine_dbgstr_w(Locale), Number, Size);
+        Size = GetCalendarInfoEx(Locale, CAL_HIJRI, NULL, CAL_SCALNAME, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Label) + 1 && !wcscmp(Text, Cases[Index].Label),
+           "%s Hijri label returned %s (%d).\n", wine_dbgstr_w(Locale),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetCalendarInfoEx(Locale, CAL_HIJRI, NULL, CAL_SSHORTDATE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].ShortDate) + 1 && !wcscmp(Text, Cases[Index].ShortDate),
+           "%s Hijri short picture returned %s (%d).\n", wine_dbgstr_w(Locale),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetDateFormatEx(Locale, DATE_LONGDATE | DATE_USE_ALT_CALENDAR, &Date,
+                               NULL, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].RenderedDate) + 1 && !wcscmp(Text, Cases[Index].RenderedDate),
+           "%s Hijri date returned %s (%d).\n",
+           wine_dbgstr_w(Locale), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6083,6 +6142,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalFirstChoiceHijriRegistration();
     TestSpanishAndQuechuaGregorianRegistration();
     TestRegionalSecondaryHijriRegistration();
     TestRegionalGregorianOnlyRegistration();
