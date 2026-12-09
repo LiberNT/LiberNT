@@ -248,6 +248,7 @@ enum conversion_flag
     CONV_FLAG_PM_ALPHA_OUT = 0x02,
     CONV_FLAG_SRGB_IN  = 0x04,
     CONV_FLAG_SRGB_OUT = 0x08,
+    CONV_FLAG_ROUND_EVEN = 0x10,
 };
 
 enum component_type

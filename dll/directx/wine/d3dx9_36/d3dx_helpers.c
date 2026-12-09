@@ -3162,7 +3162,7 @@ void format_to_d3dx_color(const struct pixel_format_desc *format, const BYTE *sr
 
             case CTYPE_LUMA:
             case CTYPE_UNORM:
-                *dst_component = (float)tmp / mask;
+                *dst_component = tmp * (1.0f / mask);
                 break;
 
             case CTYPE_SHILO:
@@ -3210,7 +3210,21 @@ void format_to_d3dx_color(const struct pixel_format_desc *format, const BYTE *sr
 }
 
 /* It doesn't work for components bigger than 32 bits. */
-void format_from_d3dx_color(const struct pixel_format_desc *format, const struct d3dx_color *src, BYTE *dst)
+static uint32_t d3dx_round_unorm(float value, BOOL round_even)
+{
+    uint32_t v = value;
+    const float frac = value - v;
+
+    assert(value >= 0.0f);
+    if (!round_even)
+        return value + 0.5f;
+    if (frac > 0.5f || (frac == 0.5f && (v & 1)))
+        ++v;
+    return v;
+}
+
+static void format_from_d3dx_color_rounded(const struct pixel_format_desc *format, const struct d3dx_color *src,
+        BYTE *dst, BOOL round_even)
 {
     DWORD v = 0, mask32;
     unsigned int c, i;
@@ -3256,7 +3270,7 @@ void format_from_d3dx_color(const struct pixel_format_desc *format, const struct
             if (src_range == RANGE_SNORM)
                 val = (val + 1.0f) / 2.0f;
 
-            v = d3dx_clamp(val, 0.0f, 1.0f) * ((1u << format->bits[c]) - 1) + 0.5f;
+            v = d3dx_round_unorm(d3dx_clamp(val, 0.0f, 1.0f) * ((1u << format->bits[c]) - 1), round_even);
             break;
         }
 
@@ -3300,6 +3314,11 @@ void format_from_d3dx_color(const struct pixel_format_desc *format, const struct
             dst[i / 8] |= byte;
         }
     }
+}
+
+void format_from_d3dx_color(const struct pixel_format_desc *format, const struct d3dx_color *src, BYTE *dst)
+{
+    format_from_d3dx_color_rounded(format, src, dst, FALSE);
 }
 
 struct d3dx_color_key
@@ -3490,7 +3509,7 @@ static void format_from_linear_color(const struct pixel_format_desc *format, con
         srgb_from_linear_rgb(&color.value);
     if (conv_flags & CONV_FLAG_PM_ALPHA_OUT)
         premultiplied_alpha_from_straight_alpha(&color.value);
-    format_from_d3dx_color(format, &color, dst);
+    format_from_d3dx_color_rounded(format, &color, dst, !!(conv_flags & CONV_FLAG_ROUND_EVEN));
 }
 
 static void convert_argb_pixel(const uint8_t *src_ptr, const struct pixel_format_desc *src_fmt,
@@ -3751,11 +3770,6 @@ struct d3dx_filter_axis
     uint32_t *tap_count;
 };
 
-struct d3dx_dvec4
-{
-    double x, y, z, w;
-};
-
 static void d3dx_filter_axis_cleanup(struct d3dx_filter_axis *axis)
 {
     free(axis->taps);
@@ -3779,25 +3793,26 @@ static uint32_t d3dx_filter_address(int64_t index, uint32_t size, BOOL mirror)
     return index < 0 ? index + n : index;
 }
 
+/* Keeps the taps of each destination pixel sorted by source index. */
 static void d3dx_filter_axis_add(struct d3dx_filter_axis *axis, uint32_t dst, uint32_t index, double weight)
 {
     struct d3dx_filter_tap *taps = &axis->taps[(size_t)dst * axis->taps_per_dst];
-    uint32_t i;
+    uint32_t i, count = axis->tap_count[dst];
 
     if (weight <= 0.0)
         return;
-    for (i = 0; i < axis->tap_count[dst]; ++i)
+    for (i = 0; i < count && taps[i].index < index; ++i)
+        ;
+    if (i < count && taps[i].index == index)
     {
-        if (taps[i].index == index)
-        {
-            taps[i].weight += weight;
-            return;
-        }
+        taps[i].weight += weight;
+        return;
     }
-    assert(axis->tap_count[dst] < axis->taps_per_dst);
-    taps[axis->tap_count[dst]].index = index;
-    taps[axis->tap_count[dst]].weight = weight;
-    ++axis->tap_count[dst];
+    assert(count < axis->taps_per_dst);
+    memmove(&taps[i + 1], &taps[i], (count - i) * sizeof(*taps));
+    taps[i].index = index;
+    taps[i].weight = weight;
+    axis->tap_count[dst] = count + 1;
 }
 
 /* Antiderivative of the tent rising from lo to 1 at apex and falling back to 0 at hi. */
@@ -3821,7 +3836,8 @@ static double d3dx_tent_integral(double a, double b, double lo, double apex, dou
 
 /* Linear: two taps around (dst + 0.5) * src / dst - 0.5. Triangle: every source
  * pixel is a tent one source pixel wide on each side of its center, integrated
- * over each destination pixel. Off-edge pixels wrap unless mirrored. */
+ * over each destination pixel. Off-edge pixels wrap unless mirrored. An axis
+ * that keeps its size passes each pixel through. */
 static HRESULT d3dx_filter_axis_init(struct d3dx_filter_axis *axis, uint32_t src, uint32_t dst,
         uint32_t filter, BOOL mirror)
 {
@@ -3829,7 +3845,10 @@ static HRESULT d3dx_filter_axis_init(struct d3dx_filter_axis *axis, uint32_t src
     uint32_t k;
 
     assert(src && dst);
-    axis->taps_per_dst = filter == D3DX_FILTER_LINEAR ? 2 : (uint32_t)(1.0 / scale) + 5;
+    if (src == dst)
+        axis->taps_per_dst = 1;
+    else
+        axis->taps_per_dst = filter == D3DX_FILTER_LINEAR ? 2 : (uint32_t)(1.0 / scale) + 5;
     axis->taps = malloc((size_t)dst * axis->taps_per_dst * sizeof(*axis->taps));
     axis->tap_count = calloc(dst, sizeof(*axis->tap_count));
     if (!axis->taps || !axis->tap_count)
@@ -3840,7 +3859,11 @@ static HRESULT d3dx_filter_axis_init(struct d3dx_filter_axis *axis, uint32_t src
 
     for (k = 0; k < dst; ++k)
     {
-        if (filter == D3DX_FILTER_LINEAR)
+        if (src == dst)
+        {
+            d3dx_filter_axis_add(axis, k, k, 1.0);
+        }
+        else if (filter == D3DX_FILTER_LINEAR)
         {
             const double u = (k + 0.5) / scale - 0.5;
             const double i = floor(u);
@@ -3866,15 +3889,22 @@ struct d3dx_filter_row
 {
     int64_t key;
     uint32_t stamp;
-    struct d3dx_dvec4 *values;
+    struct vec4 *values;
 };
 
+/* Linear filters each source row horizontally into a cached row, then weights
+ * the cached rows by row and by slice. Triangle sums every source pixel once,
+ * weighted by the product of its three tap weights, in source order; the rows
+ * cache the converted source pixels. Both accumulate in single precision. */
 struct d3dx_resampler
 {
+    uint32_t filter;
     struct d3dx_filter_axis axes[3];
     struct d3dx_filter_row *rows;
     uint32_t row_count;
-    struct d3dx_dvec4 *accum;
+    uint32_t row_width;
+    struct vec4 *accum;
+    struct vec4 *slice_accum;
 };
 
 static void d3dx_resampler_cleanup(struct d3dx_resampler *r)
@@ -3888,6 +3918,7 @@ static void d3dx_resampler_cleanup(struct d3dx_resampler *r)
     }
     free(r->rows);
     free(r->accum);
+    free(r->slice_accum);
     for (i = 0; i < ARRAY_SIZE(r->axes); ++i)
         d3dx_filter_axis_cleanup(&r->axes[i]);
 }
@@ -3895,40 +3926,52 @@ static void d3dx_resampler_cleanup(struct d3dx_resampler *r)
 static HRESULT d3dx_resampler_init(struct d3dx_resampler *r, const struct volume *src_size,
         const struct volume *dst_size, uint32_t filter_flags)
 {
-    const uint32_t filter = filter_flags & 0xf;
     uint32_t i;
     HRESULT hr;
 
     memset(r, 0, sizeof(*r));
-    if (FAILED(hr = d3dx_filter_axis_init(&r->axes[0], src_size->width, dst_size->width, filter,
+    r->filter = filter_flags & 0xf;
+    assert(r->filter == D3DX_FILTER_LINEAR || r->filter == D3DX_FILTER_TRIANGLE);
+    if (FAILED(hr = d3dx_filter_axis_init(&r->axes[0], src_size->width, dst_size->width, r->filter,
             !!(filter_flags & D3DX_FILTER_MIRROR_U))))
         return hr;
-    if (FAILED(hr = d3dx_filter_axis_init(&r->axes[1], src_size->height, dst_size->height, filter,
+    if (FAILED(hr = d3dx_filter_axis_init(&r->axes[1], src_size->height, dst_size->height, r->filter,
             !!(filter_flags & D3DX_FILTER_MIRROR_V))))
         return hr;
-    if (FAILED(hr = d3dx_filter_axis_init(&r->axes[2], src_size->depth, dst_size->depth, filter,
+    if (FAILED(hr = d3dx_filter_axis_init(&r->axes[2], src_size->depth, dst_size->depth, r->filter,
             !!(filter_flags & D3DX_FILTER_MIRROR_W))))
         return hr;
 
     r->row_count = r->axes[1].taps_per_dst * r->axes[2].taps_per_dst;
+    r->row_width = r->filter == D3DX_FILTER_LINEAR ? dst_size->width : src_size->width;
     if (!(r->rows = calloc(r->row_count, sizeof(*r->rows))))
         return E_OUTOFMEMORY;
     if (!(r->accum = malloc(dst_size->width * sizeof(*r->accum))))
         return E_OUTOFMEMORY;
+    if (!(r->slice_accum = malloc(dst_size->width * sizeof(*r->slice_accum))))
+        return E_OUTOFMEMORY;
     for (i = 0; i < r->row_count; ++i)
     {
         r->rows[i].key = -1;
-        if (!(r->rows[i].values = malloc(dst_size->width * sizeof(*r->rows[i].values))))
+        if (!(r->rows[i].values = malloc(r->row_width * sizeof(*r->rows[i].values))))
             return E_OUTOFMEMORY;
     }
     return S_OK;
 }
 
-/* Returns the horizontally filtered source row, computing it into a slot no tap
- * of the current destination row uses when it is not cached. */
-static const struct d3dx_dvec4 *d3dx_resampler_row(struct d3dx_resampler *r, uint32_t src_z, uint32_t src_y,
+static void d3dx_vec4_add_scaled(struct vec4 *dst, float weight, const struct vec4 *src)
+{
+    dst->x += weight * src->x;
+    dst->y += weight * src->y;
+    dst->z += weight * src->z;
+    dst->w += weight * src->w;
+}
+
+/* Returns the cached row of source row src_y of slice src_z, filling a slot no
+ * tap of the current destination row uses when it is not cached. */
+static const struct vec4 *d3dx_resampler_row(struct d3dx_resampler *r, uint32_t src_z, uint32_t src_y,
         const BYTE *src, UINT src_row_pitch, UINT src_slice_pitch, const struct volume *src_size,
-        const struct pixel_format_desc *src_format, uint32_t dst_width, const struct d3dx_color_key *color_key,
+        const struct pixel_format_desc *src_format, const struct d3dx_color_key *color_key,
         const PALETTEENTRY *palette, uint32_t conv_flags, uint32_t stamp)
 {
     const int64_t key = (int64_t)src_z * src_size->height + src_y;
@@ -3959,10 +4002,22 @@ static const struct d3dx_dvec4 *d3dx_resampler_row(struct d3dx_resampler *r, uin
 
     color.rgb_range = get_range_for_component_type(src_format->rgb_type);
     color.a_range = get_range_for_component_type(src_format->a_type);
-    for (x = 0; x < dst_width; ++x)
+    if (r->filter != D3DX_FILTER_LINEAR)
+    {
+        assert(r->row_width == src_size->width);
+        for (x = 0; x < src_size->width; ++x)
+        {
+            linear_color_from_format(src_format, src_row + x * src_format->bytes_per_pixel,
+                    palette, color_key, conv_flags, &color);
+            row->values[x] = color.value;
+        }
+        return row->values;
+    }
+
+    for (x = 0; x < r->row_width; ++x)
     {
         const struct d3dx_filter_tap *taps = &r->axes[0].taps[(size_t)x * r->axes[0].taps_per_dst];
-        struct d3dx_dvec4 *v = &row->values[x];
+        struct vec4 *v = &row->values[x];
 
         memset(v, 0, sizeof(*v));
         for (i = 0; i < r->axes[0].tap_count[x]; ++i)
@@ -3970,10 +4025,7 @@ static const struct d3dx_dvec4 *d3dx_resampler_row(struct d3dx_resampler *r, uin
             assert(taps[i].index < src_size->width);
             linear_color_from_format(src_format, src_row + taps[i].index * src_format->bytes_per_pixel,
                     palette, color_key, conv_flags, &color);
-            v->x += taps[i].weight * color.value.x;
-            v->y += taps[i].weight * color.value.y;
-            v->z += taps[i].weight * color.value.z;
-            v->w += taps[i].weight * color.value.w;
+            d3dx_vec4_add_scaled(v, taps[i].weight, &color.value);
         }
     }
     return row->values;
@@ -3985,7 +4037,7 @@ static void d3dx_resampler_run(struct d3dx_resampler *r, const BYTE *src, UINT s
         const struct pixel_format_desc *dst_format, const struct d3dx_color_key *color_key,
         const PALETTEENTRY *palette, uint32_t conv_flags)
 {
-    uint32_t stamp = 0, x, y, z, i, j;
+    uint32_t stamp = 0, x, y, z, i, j, k;
     struct d3dx_color color;
 
     color.rgb_range = get_range_for_component_type(src_format->rgb_type);
@@ -4002,31 +4054,44 @@ static void d3dx_resampler_run(struct d3dx_resampler *r, const BYTE *src, UINT s
             {
                 const struct d3dx_filter_tap *tap_z = &r->axes[2].taps[(size_t)z * r->axes[2].taps_per_dst + i];
 
+                assert(tap_z->index < src_size->depth);
+                memset(r->slice_accum, 0, dst_size->width * sizeof(*r->slice_accum));
                 for (j = 0; j < r->axes[1].tap_count[y]; ++j)
                 {
                     const struct d3dx_filter_tap *tap_y = &r->axes[1].taps[(size_t)y * r->axes[1].taps_per_dst + j];
-                    const double weight = tap_z->weight * tap_y->weight;
-                    const struct d3dx_dvec4 *row;
+                    const struct vec4 *row;
 
-                    assert(tap_z->index < src_size->depth);
                     assert(tap_y->index < src_size->height);
                     row = d3dx_resampler_row(r, tap_z->index, tap_y->index, src, src_row_pitch, src_slice_pitch,
-                            src_size, src_format, dst_size->width, color_key, palette, conv_flags, stamp);
+                            src_size, src_format, color_key, palette, conv_flags, stamp);
+                    if (r->filter == D3DX_FILTER_LINEAR)
+                    {
+                        for (x = 0; x < dst_size->width; ++x)
+                            d3dx_vec4_add_scaled(&r->slice_accum[x], tap_y->weight, &row[x]);
+                        continue;
+                    }
                     for (x = 0; x < dst_size->width; ++x)
                     {
-                        r->accum[x].x += weight * row[x].x;
-                        r->accum[x].y += weight * row[x].y;
-                        r->accum[x].z += weight * row[x].z;
-                        r->accum[x].w += weight * row[x].w;
+                        const struct d3dx_filter_tap *taps = &r->axes[0].taps[(size_t)x * r->axes[0].taps_per_dst];
+                        const float weight_zy = (float)tap_z->weight * (float)tap_y->weight;
+
+                        for (k = 0; k < r->axes[0].tap_count[x]; ++k)
+                        {
+                            assert(taps[k].index < src_size->width);
+                            d3dx_vec4_add_scaled(&r->accum[x], weight_zy * (float)taps[k].weight,
+                                    &row[taps[k].index]);
+                        }
                     }
+                }
+                if (r->filter == D3DX_FILTER_LINEAR)
+                {
+                    for (x = 0; x < dst_size->width; ++x)
+                        d3dx_vec4_add_scaled(&r->accum[x], tap_z->weight, &r->slice_accum[x]);
                 }
             }
             for (x = 0; x < dst_size->width; ++x)
             {
-                color.value.x = r->accum[x].x;
-                color.value.y = r->accum[x].y;
-                color.value.z = r->accum[x].z;
-                color.value.w = r->accum[x].w;
+                color.value = r->accum[x];
                 format_from_linear_color(dst_format, &color, conv_flags, dst_ptr);
                 dst_ptr += dst_format->bytes_per_pixel;
             }
@@ -4042,7 +4107,9 @@ static HRESULT resample_argb_pixels(const BYTE *src, UINT src_row_pitch, UINT sr
     struct d3dx_resampler resampler;
     HRESULT hr;
 
-    assert((filter_flags & 0xf) == D3DX_FILTER_LINEAR || (filter_flags & 0xf) == D3DX_FILTER_TRIANGLE);
+#if defined(D3DX10_SDK_VERSION) || defined(D3DX11_SDK_VERSION)
+    conv_flags |= CONV_FLAG_ROUND_EVEN;
+#endif
     if (SUCCEEDED(hr = d3dx_resampler_init(&resampler, src_size, dst_size, filter_flags)))
         d3dx_resampler_run(&resampler, src, src_row_pitch, src_slice_pitch, src_size, src_format, dst,
                 dst_row_pitch, dst_slice_pitch, dst_size, dst_format, color_key, palette, conv_flags);
