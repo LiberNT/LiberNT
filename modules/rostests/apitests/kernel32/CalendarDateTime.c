@@ -1212,6 +1212,41 @@ static void TestHebrewCalendarNumerals(void)
     }
 }
 
+static void TestCalendarDefaultPictures(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        LPCWSTR Locale;
+        DWORD Flags;
+        LPCWSTR Picture;
+        LPCWSTR Expected;
+    } Cases[] =
+    {
+        {{CAL_UMALQURA, 1, 1445, 9, 29, 1}, L"ar-SA", 0, NULL, L"29/09/45"},
+        {{CAL_UMALQURA, 1, 1445, 9, 29, 1}, L"ar", DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, NULL, L"29/09/45"},
+        {{CAL_UMALQURA, 1, 1445, 9, 29, 1}, L"ar-SA", DATE_LONGDATE, NULL, L"29/\x0631\x0645\x0636\x0627\x0646/1445"},
+        {{CAL_THAI, 1, 2567, 4, 8, 1}, L"th-TH", DATE_LONGDATE, NULL, L"8 \x0e40\x0e21\x0e29\x0e32\x0e22\x0e19 2567"},
+        {{CAL_UMALQURA, 1, 1445, 9, 29, 1}, L"ar-SA", 0, L"yyyy/MM/dd", L"1445/09/29"},
+        {{CAL_THAI, 1, 2567, 4, 8, 1}, L"th-TH", DATE_SHORTDATE, NULL, L"8/4/2567"},
+        {{CAL_GREGORIAN, 1, 2024, 4, 8, 1}, L"en-US", 0, L"yyyy/MM/dd", L"2024/04/08"},
+    };
+    WCHAR Buffer[80];
+    UINT Index;
+    int Ret;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        CALDATETIME Date = Cases[Index].Date;
+
+        Ret = pGetCalendarDateFormatEx(Cases[Index].Locale, Cases[Index].Flags, &Date,
+                                      Cases[Index].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret > 0 && !wcscmp(Buffer, Cases[Index].Expected),
+           "Case %u: got %d %s, expected %s.\n", Index, Ret,
+           wine_dbgstr_w(Ret > 0 ? Buffer : NULL), wine_dbgstr_w(Cases[Index].Expected));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1246,6 +1281,7 @@ START_TEST(CalendarDateTime)
     TestOwnCalendarRanges();
     TestHijriAdjustment();
     TestOtherCalendarFormat();
+    TestCalendarDefaultPictures();
     TestHebrewCalendarNumerals();
 }
 

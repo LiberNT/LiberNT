@@ -1068,15 +1068,30 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
 
     if (!Format)
     {
-        if ((CurrentCalendar &&
-             !GetLocaleInfoEx(Locale, ((Flags & DATE_LONGDATE) ? LOCALE_SLONGDATE :
-                                       (Flags & DATE_YEARMONTH) ? LOCALE_SYEARMONTH : LOCALE_SSHORTDATE) |
-                                      (Flags & LOCALE_NOUSEROVERRIDE),
-                              Picture, ARRAYSIZE(Picture))) ||
-            (!CurrentCalendar &&
-             !GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL,
-                                (Flags & DATE_LONGDATE) ? CAL_SLONGDATE : (Flags & DATE_YEARMONTH) ? CAL_SYEARMONTH : CAL_SSHORTDATE,
-                                Picture, ARRAYSIZE(Picture), NULL)))
+        DWORD Error = GetLastError();
+        BOOL UseUserPicture = CurrentCalendar && !(Flags & LOCALE_NOUSEROVERRIDE) &&
+                              LocaleNameToLCID(Locale, 0) == GetUserDefaultLCID();
+        int Length;
+
+        SetLastError(Error);
+        if (UseUserPicture)
+        {
+            LCTYPE Type = (Flags & DATE_LONGDATE) ? LOCALE_SLONGDATE :
+                          (Flags & DATE_YEARMONTH) ? LOCALE_SYEARMONTH : LOCALE_SSHORTDATE;
+
+            Length = GetLocaleInfoEx(Locale, Type, Picture, ARRAYSIZE(Picture));
+        }
+        else
+        {
+            CALTYPE Type = (Flags & DATE_LONGDATE) ? CAL_SLONGDATE :
+                           (Flags & DATE_YEARMONTH) ? CAL_SYEARMONTH : CAL_SSHORTDATE;
+
+            if (Flags & LOCALE_NOUSEROVERRIDE)
+                Type |= CAL_NOUSEROVERRIDE;
+            Length = GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL, Type, Picture, ARRAYSIZE(Picture), NULL);
+        }
+
+        if (!Length)
         {
             SetLastError(ERROR_INVALID_PARAMETER);
             return 0;
