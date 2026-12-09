@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <intrin.h>
 #include <errno.h>
+#include <fenv.h>
 #include <float.h>
 #include <limits.h>
 #include <malloc.h>
@@ -92,6 +93,12 @@ float __cdecl ucrt_scalbnf(float value, int scale)
     return result;
 }
 
+static void RaiseIntegerRoundingDomain(void)
+{
+    (void)feraiseexcept(FE_INVALID);
+    *_errno() = EDOM;
+}
+
 // The following stubs cannot be implemented as stubs by spec2def, because they are intrinsics
 
 #ifdef _MSC_VER
@@ -109,58 +116,69 @@ float __cdecl ucrt_scalbnf(float value, int scale)
 
 long int lrint(double x)
 {
-    double d;
+    double d = rint(x);
 
-    d = rint(x);
-    if ((d < 0 && d != (double)(long int)d) ||
-        (d >= 0 && d != (double)(unsigned long int)d))
+    if (isnan(d) || isinf(d) || d < (double)LONG_MIN || d > (double)LONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
     }
-    return d;
+
+    return (long int)d;
 }
 
 long int lrintf(float x)
 {
-    float f;
+    float f = rintf(x);
 
-    f = rintf(x);
-    if ((f < 0 && f != (float)(long int)f) ||
-        (f >= 0 && f != (float)(unsigned long int)f))
+    if (isnan(f) || isinf(f) || f < (float)LONG_MIN || f > (float)LONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
     }
-    return f;
+    if (f == (float)LONG_MAX)
+    {
+        (void)feraiseexcept(FE_INVALID);
+        return LONG_MIN;
+    }
+
+    return (long int)f;
 }
 
 long long int llrint(double x)
 {
-    double d;
+    double d = rint(x);
 
-    d = rint(x);
-    if ((d < 0 && d != (double)(long long int)d) ||
-        (d >= 0 && d != (double)(unsigned long long int)d))
+    if (isnan(d) || isinf(d) || d < (double)LLONG_MIN || d > (double)LLONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
     }
-    return d;
+    if (d == (double)LLONG_MAX)
+    {
+        (void)feraiseexcept(FE_INVALID);
+        return LLONG_MIN;
+    }
+
+    return (long long int)d;
 }
 
 long long int llrintf(float x)
 {
-    float f;
+    float f = rintf(x);
 
-    f = rintf(x);
-    if ((f < 0 && f != (float)(long long int)f) ||
-        (f >= 0 && f != (float)(unsigned long long int)f))
+    if (isnan(f) || isinf(f) || f < (float)LLONG_MIN || f > (float)LLONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
     }
-    return f;
+    if (f == (float)LLONG_MAX)
+    {
+        (void)feraiseexcept(FE_INVALID);
+        return LLONG_MIN;
+    }
+
+    return (long long int)f;
 }
 
 int __cdecl ilogb(double value)
@@ -195,10 +213,15 @@ long long int llround(double x)
 {
     double rounded = round(x);
 
-    if (isnan(rounded) || rounded < (double)LLONG_MIN || rounded >= -(double)LLONG_MIN)
+    if (isnan(rounded) || isinf(rounded) || rounded < (double)LLONG_MIN || rounded > (double)LLONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
+    }
+    if (rounded == (double)LLONG_MAX)
+    {
+        (void)feraiseexcept(FE_INVALID);
+        return LLONG_MIN;
     }
 
     return (long long int)rounded;
@@ -208,10 +231,15 @@ long long int llroundf(float x)
 {
     float rounded = roundf(x);
 
-    if (isnan(rounded) || rounded < (float)LLONG_MIN || rounded >= -(float)LLONG_MIN)
+    if (isnan(rounded) || isinf(rounded) || rounded < (float)LLONG_MIN || rounded > (float)LLONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
+    }
+    if (rounded == (float)LLONG_MAX)
+    {
+        (void)feraiseexcept(FE_INVALID);
+        return LLONG_MIN;
     }
 
     return (long long int)rounded;
@@ -221,9 +249,9 @@ long int lround(double x)
 {
     double rounded = round(x);
 
-    if (isnan(rounded) || rounded < (double)LONG_MIN || rounded > (double)LONG_MAX)
+    if (isnan(rounded) || isinf(rounded) || rounded < (double)LONG_MIN || rounded > (double)LONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
     }
 
@@ -234,10 +262,15 @@ long int lroundf(float x)
 {
     float rounded = roundf(x);
 
-    if (isnan(rounded) || rounded < (float)LONG_MIN || rounded >= -(float)LONG_MIN)
+    if (isnan(rounded) || isinf(rounded) || rounded < (float)LONG_MIN || rounded > (float)LONG_MAX)
     {
-        *_errno() = EDOM;
+        RaiseIntegerRoundingDomain();
         return 0;
+    }
+    if (rounded == (float)LONG_MAX)
+    {
+        (void)feraiseexcept(FE_INVALID);
+        return LONG_MIN;
     }
 
     return (long int)rounded;
