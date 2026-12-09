@@ -2558,7 +2558,6 @@ static DWORD WINAPI uia_server_thread_proc(void *arg)
     FreeLibraryAndExitThread(huia_module, 0);
 }
 
-/* Never stopped: every apartment keeps its own RPC endpoint until the process exits. */
 static BOOL CALLBACK uia_start_server_thread(INIT_ONCE *once, void *param, void **ctx)
 {
     struct uia_server_thread_start start = { 0 };
