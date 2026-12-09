@@ -83,6 +83,7 @@ list(APPEND SOURCE
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
+    ServiceControlDuringStart.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c

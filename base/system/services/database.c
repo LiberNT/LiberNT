@@ -36,6 +36,8 @@ static DWORD ServiceTag = 0;
 
 /* The critical section synchronizes service control requests */
 static CRITICAL_SECTION ControlServiceCriticalSection;
+/* Serializes service starts; a start waiting for its process does not hold back controls to other services. */
+static CRITICAL_SECTION StartServiceCriticalSection;
 static DWORD PipeTimeout = 30000; /* 30 Seconds */
 
 
@@ -2764,13 +2766,13 @@ ScmStartService(PSERVICE Service,
     DPRINT("ScmStartService() called\n");
     DPRINT("Start Service %p (%S)\n", Service, Service->lpServiceName);
 
-    /* Acquire the service control critical section, to synchronize starts */
-    EnterCriticalSection(&ControlServiceCriticalSection);
+    /* Acquire the service start critical section, to synchronize starts */
+    EnterCriticalSection(&StartServiceCriticalSection);
 
     /* Really start the service */
     dwError = ScmLoadService(Service, argc, argv);
 
-    LeaveCriticalSection(&ControlServiceCriticalSection);
+    LeaveCriticalSection(&StartServiceCriticalSection);
 
     DPRINT("ScmStartService() done (Error %lu)\n", dwError);
 
@@ -2831,8 +2833,8 @@ ScmAutoStartServices(VOID)
             DPRINT1("WARNING: Could not open the associated Safe Boot key\n");
     }
 
-    /* Acquire the service control critical section, to synchronize starts */
-    EnterCriticalSection(&ControlServiceCriticalSection);
+    /* Acquire the service start critical section, to synchronize starts */
+    EnterCriticalSection(&StartServiceCriticalSection);
 
     /* Clear 'ServiceVisited' flag (or set if not to start in Safe Mode) */
     ServiceEntry = ServiceListHead.Flink;
@@ -2964,7 +2966,7 @@ ScmAutoStartServices(VOID)
     }
 
     /* Release the critical section */
-    LeaveCriticalSection(&ControlServiceCriticalSection);
+    LeaveCriticalSection(&StartServiceCriticalSection);
 }
 
 
@@ -3045,6 +3047,7 @@ ScmInitNamedPipeCriticalSection(VOID)
     DWORD dwError;
 
     InitializeCriticalSection(&ControlServiceCriticalSection);
+    InitializeCriticalSection(&StartServiceCriticalSection);
 
     dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
                             L"SYSTEM\\CurrentControlSet\\Control",
@@ -3068,6 +3071,7 @@ ScmInitNamedPipeCriticalSection(VOID)
 VOID
 ScmDeleteNamedPipeCriticalSection(VOID)
 {
+    DeleteCriticalSection(&StartServiceCriticalSection);
     DeleteCriticalSection(&ControlServiceCriticalSection);
 }
 
