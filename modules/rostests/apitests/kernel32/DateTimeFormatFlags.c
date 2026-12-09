@@ -7005,6 +7005,55 @@ static void TestCalendarYearEnumerationAvailability(void)
     }
 }
 
+static void TestEraCalendarYearOverrides(void)
+{
+    static const struct
+    {
+        LCID Locale;
+        CALID Calendar;
+    } Cases[] =
+    {
+        {LOCALE_USER_DEFAULT, CAL_JAPAN},
+        {LOCALE_USER_DEFAULT, CAL_TAIWAN},
+        {0x0411, CAL_JAPAN},
+        {0x0404, CAL_TAIWAN},
+    };
+    const CALTYPE Type = CAL_ITWODIGITYEARMAX;
+    WCHAR Original[16], Current[16];
+    unsigned int Index, Mode;
+    int Length, Readback, Result;
+    DWORD Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        LCID Locale = Cases[Index].Locale;
+        CALID Calendar = Cases[Index].Calendar;
+        Length = GetCalendarInfoW(Locale, Calendar, Type, Original, ARRAYSIZE(Original), NULL);
+        if (!Length)
+        {
+            skip("Calendar %lu year limit unavailable for locale %#lx.\n", Calendar, Locale);
+            continue;
+        }
+        for (Mode = 0; Mode < 2; ++Mode)
+        {
+            BOOL OriginalIs2049 = !wcscmp(Original, L"2049");
+            SetLastError(0xdeadbeef);
+            Result = Mode ? SetCalendarInfoA(Locale, Calendar, Type, OriginalIs2049 ? "2050" : "2049")
+                          : SetCalendarInfoW(Locale, Calendar, Type, OriginalIs2049 ? L"2050" : L"2049");
+            Error = GetLastError();
+            Readback = GetCalendarInfoW(Locale, Calendar, Type, Current, ARRAYSIZE(Current), NULL);
+            if (Result && !SetCalendarInfoW(Locale, Calendar, Type, Original))
+                trace("Could not restore calendar %lu year limit for locale %#lx.\n", Calendar, Locale);
+            ok(!Result && Error == ERROR_INVALID_PARAMETER,
+               "Calendar %lu year write for locale %#lx mode %u returned %d with error %lu.\n",
+               Calendar, Locale, Mode, Result, Error);
+            ok(Readback == Length && !wcscmp(Current, Original),
+               "Calendar %lu year limit for locale %#lx mode %u changed after a write.\n",
+               Calendar, Locale, Mode);
+        }
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -7067,6 +7116,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEraCalendarYearOverrides();
     TestCalendarYearEnumerationAvailability();
     TestJapaneseEnglishEraEnumeration();
     TestAnsiCalendarWideFields();
