@@ -963,6 +963,40 @@ TermView::SendBytes(const std::string &bytes)
     m_Tab->Term->Write(bytes);
 }
 
+static UINT
+Win32KeyState(LPARAM lParam)
+{
+    UINT state = 0;
+
+    if (KeyDown(VK_RMENU))
+        state |= RIGHT_ALT_PRESSED;
+    if (KeyDown(VK_LMENU))
+        state |= LEFT_ALT_PRESSED;
+    if (KeyDown(VK_RCONTROL))
+        state |= RIGHT_CTRL_PRESSED;
+    if (KeyDown(VK_LCONTROL))
+        state |= LEFT_CTRL_PRESSED;
+    if (KeyDown(VK_SHIFT))
+        state |= SHIFT_PRESSED;
+    if (GetKeyState(VK_NUMLOCK) & 1)
+        state |= NUMLOCK_ON;
+    if (GetKeyState(VK_SCROLL) & 1)
+        state |= SCROLLLOCK_ON;
+    if (GetKeyState(VK_CAPITAL) & 1)
+        state |= CAPSLOCK_ON;
+    if (lParam & (1 << 24))
+        state |= ENHANCED_KEY;
+    return state;
+}
+
+void
+TermView::SendWin32Key(UINT key, UINT scan, WCHAR ch, bool down, UINT state, UINT repeat)
+{
+    if (!m_Tab || !m_Tab->Term || m_Tab->Term->Exited())
+        return;
+    SendBytes(m_Tab->Term->Screen().Win32KeyReport(key, scan, ch, down, state, repeat));
+}
+
 bool
 TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -974,7 +1008,6 @@ TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
     char sequence[32];
     int modifier;
 
-    UNREFERENCED_PARAMETER(lParam);
     if (!m_Tab || !m_Tab->Term)
         return false;
 
@@ -1003,6 +1036,16 @@ TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
     {
         Paste();
         return true;
+    }
+
+    if (m_Tab->Term->Screen().Win32InputMode())
+    {
+        m_Win32KeyPending = true;
+        m_Win32Key = key & 0xff;
+        m_Win32Scan = (UINT)(lParam >> 16) & 0xff;
+        m_Win32State = Win32KeyState(lParam);
+        m_Win32Repeat = (UINT)lParam & 0xffff;
+        return false;
     }
 
     modifier = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
@@ -1174,6 +1217,47 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             return 0;
 
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (m_Win32KeyPending)
+            {
+                MSG next;
+
+                if (!PeekMessageW(&next, m_hwnd, WM_CHAR, WM_DEADCHAR, PM_NOREMOVE) &&
+                    !PeekMessageW(&next, m_hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_NOREMOVE))
+                {
+                    m_Win32KeyPending = false;
+                    m_Win32Chars[m_Win32Key] = 0;
+                    SendWin32Key(m_Win32Key, m_Win32Scan, 0, true, m_Win32State, m_Win32Repeat);
+                }
+                else if (next.message == WM_DEADCHAR || next.message == WM_SYSDEADCHAR)
+                {
+                    m_Win32KeyPending = false;
+                }
+                if (msg == WM_KEYDOWN)
+                    return 0;
+            }
+            break;
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().Win32InputMode())
+            {
+                UINT key = (UINT)wParam & 0xff;
+
+                SendWin32Key(key, (UINT)(lParam >> 16) & 0xff, m_Win32Chars[key], false, Win32KeyState(lParam), 1);
+                m_Win32Chars[key] = 0;
+            }
+            if (msg == WM_SYSKEYUP && (wParam == VK_MENU || wParam == VK_F10))
+                return 0;
+            break;
+
+        case WM_DEADCHAR:
+        case WM_SYSDEADCHAR:
+            if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().Win32InputMode())
+                return 0;
+            break;
+
         case WM_CHAR:
         case WM_SYSCHAR:
         {
@@ -1183,7 +1267,25 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (!m_Tab || !m_Tab->Term)
                 return 0;
             if (msg == WM_SYSCHAR && ch == L' ')
+            {
+                m_Win32KeyPending = false;
                 break;
+            }
+            if (m_Tab->Term->Screen().Win32InputMode())
+            {
+                if (m_Win32KeyPending)
+                {
+                    m_Win32KeyPending = false;
+                    m_Win32Chars[m_Win32Key] = ch;
+                    SendWin32Key(m_Win32Key, m_Win32Scan, ch, true, m_Win32State, m_Win32Repeat);
+                }
+                else
+                {
+                    SendWin32Key(0, 0, ch, true, Win32KeyState(lParam), 1);
+                    SendWin32Key(0, 0, ch, false, Win32KeyState(lParam), 1);
+                }
+                return 0;
+            }
             if (ch >= 0xD800 && ch <= 0xDBFF)
             {
                 m_HighSurrogate = ch;
@@ -1202,11 +1304,6 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             SendText(text);
             return 0;
         }
-
-        case WM_SYSKEYUP:
-            if (wParam == VK_MENU || wParam == VK_F10)
-                return 0;
-            break;
 
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:
