@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CallerDC.c
+    CharFormatUndo.c
     ClipboardLifetime.c
     ContextMenu.c
     EditStyle.c
