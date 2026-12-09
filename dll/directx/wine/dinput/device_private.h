@@ -142,6 +142,9 @@ extern BOOL get_app_key(HKEY*, HKEY*);
 extern DWORD get_config_key( HKEY, HKEY, const WCHAR *, WCHAR *, DWORD );
 extern BOOL device_instance_is_disabled( const WCHAR *instance, BOOL *override );
 extern void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time, DWORD seq );
+#ifdef __REACTOS__
+extern BOOL dinput_device_has_mapped_objects( struct dinput_device *impl );
+#endif
 
 extern const GUID dinput_pidvid_guid;
 

@@ -1582,6 +1582,12 @@ static HRESULT hid_joystick_read( IDirectInputDevice8W *iface )
                                    impl->preparsed, report_buf, report_len );
         if (status != HIDP_STATUS_SUCCESS) WARN( "HidP_GetUsagesEx returned %#lx\n", status );
 
+#ifdef __REACTOS__
+        /* A data format without objects leaves the state and the notification alone. */
+        if (report_buf[0] == impl->base.device_state_report_id && !dinput_device_has_mapped_objects( &impl->base ))
+            TRACE( "no object in the data format, ignoring the state report\n" );
+        else
+#endif
         if (report_buf[0] == impl->base.device_state_report_id)
         {
             params.time = GetCurrentTime();

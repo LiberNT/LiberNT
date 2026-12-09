@@ -1790,6 +1790,16 @@ static void copy_device_state_block( struct dinput_device *impl, BYTE *user_stat
     memcpy( user_state + first + shift, impl->device_state + first, end - first );
 }
 
+BOOL dinput_device_has_mapped_objects( struct dinput_device *impl )
+{
+    DWORD i;
+
+    if (!impl->user_format.rgodf) return FALSE;
+    for (i = 0; i < impl->device_format.dwNumObjs; i++)
+        if (impl->user_format.rgodf[i].dwType) return TRUE;
+    return FALSE;
+}
+
 #endif
 static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface, DWORD size, void *data )
 {
