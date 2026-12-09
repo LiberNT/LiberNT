@@ -20,6 +20,8 @@
 
 #include "d3dx9_private.h"
 
+#include <assert.h>
+#include <wctype.h>
 #include "usp10.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3dx);
@@ -538,92 +540,221 @@ static INT WINAPI ID3DXFontImpl_DrawTextA(ID3DXFont *iface, ID3DXSprite *sprite,
     return ret;
 }
 
-static void word_break(HDC hdc, const WCHAR *str, unsigned int *str_len,
-        unsigned int chars_fit, unsigned int *chars_used, SIZE *size)
+enum line_end
 {
+    LINE_END_TEXT,
+    LINE_END_NEWLINE,
+    LINE_END_WRAP,
+    LINE_END_WRAP_SPACE,
+};
+
+struct text_buffers
+{
+    WCHAR *line;
+    BOOL *tab_before;
+    unsigned int *src_pos;
+    int *ends;
     SCRIPT_LOGATTR *sla;
+    int *caret_pos;
+    WCHAR *glyphs;
+};
+
+static void free_text_buffers(struct text_buffers *buffers)
+{
+    free(buffers->line);
+    free(buffers->tab_before);
+    free(buffers->src_pos);
+    free(buffers->ends);
+    free(buffers->sla);
+    free(buffers->caret_pos);
+    free(buffers->glyphs);
+}
+
+static BOOL alloc_text_buffers(struct text_buffers *buffers, unsigned int count)
+{
+    buffers->line = malloc(count * sizeof(*buffers->line));
+    buffers->tab_before = malloc(count * sizeof(*buffers->tab_before));
+    buffers->src_pos = malloc(count * sizeof(*buffers->src_pos));
+    buffers->ends = malloc(count * sizeof(*buffers->ends));
+    buffers->sla = malloc(count * sizeof(*buffers->sla));
+    buffers->caret_pos = malloc(count * sizeof(*buffers->caret_pos));
+    buffers->glyphs = malloc(count * sizeof(*buffers->glyphs));
+    if (buffers->line && buffers->tab_before && buffers->src_pos && buffers->ends && buffers->sla
+            && buffers->caret_pos && buffers->glyphs)
+        return TRUE;
+    free_text_buffers(buffers);
+    return FALSE;
+}
+
+static BOOL is_text_space(WCHAR c)
+{
+    return c == '\t' || iswspace(c);
+}
+
+static void get_line_extents(struct d3dx_font *font, const WCHAR *str, unsigned int len, int *ends)
+{
+    int x = 0, tab_width = 8 * font->metrics.tmAveCharWidth;
+    unsigned int i = 0, start, j;
+    SIZE size;
+
+    while (i < len)
+    {
+        if (str[i] == '\t')
+        {
+            if (tab_width > 0)
+                x = (x / tab_width + 1) * tab_width;
+            ends[i++] = x;
+            continue;
+        }
+
+        start = i;
+        while (i < len && str[i] != '\t')
+            ++i;
+        if (!GetTextExtentExPointW(font->hdc, str + start, i - start, 0, NULL, ends + start, &size))
+            memset(ends + start, 0, (i - start) * sizeof(*ends));
+        for (j = start; j < i; ++j)
+            ends[j] += x;
+        x = ends[i - 1];
+    }
+}
+
+static unsigned int get_fit_count(const WCHAR *str, unsigned int len, const int *ends, int width)
+{
+    unsigned int fit = 0;
+    int start;
+
+    while (fit < len)
+    {
+        start = fit ? ends[fit - 1] : 0;
+        if (str[fit] == '\t' ? start >= width : ends[fit] > width)
+            break;
+        ++fit;
+    }
+
+    return fit;
+}
+
+static unsigned int get_wrap_position(const WCHAR *str, unsigned int len, const BOOL *tab_before,
+        SCRIPT_LOGATTR *sla, unsigned int fit, BOOL *soft_break)
+{
     SCRIPT_ANALYSIS sa;
     unsigned int i;
 
-    *chars_used = 0;
-
-    sla = malloc(*str_len * sizeof(*sla));
-    if (!sla)
-        return;
+    assert(fit < len);
 
     memset(&sa, 0, sizeof(sa));
     sa.eScript = SCRIPT_UNDEFINED;
+    ScriptBreak(str, len, &sa, sla);
 
-    ScriptBreak(str, *str_len, &sa, sla);
-
-    /* Work back from the last character that did fit to a place where we can break */
-    i = chars_fit;
-    while (i > 0 && !sla[i].fSoftBreak) /* chars_fit < *str_len so this is valid */
+    /* Work back from the first character that does not fit to a place where we can break. */
+    i = fit;
+    while (i > 0 && (is_text_space(str[i]) || !(sla[i].fSoftBreak || tab_before[i])))
         --i;
 
-    /* If the there is no word that fits put in all characters that do fit */
-    if (!sla[i].fSoftBreak)
-        i = chars_fit;
+    /* Without a word that fits, put in all characters that do fit. */
+    if (!i)
+        i = fit ? fit : 1;
 
-    *chars_used = i;
-    if (sla[i].fWhiteSpace)
-        ++(*chars_used);
-
-    /* Remove extra spaces */
-    while (i > 0 && sla[i-1].fWhiteSpace)
-        --i;
-    *str_len = i;
-
-    /* Remeasure the string */
-    GetTextExtentExPointW(hdc, str, *str_len, 0, NULL, NULL, size);
-    free(sla);
+    assert(i > 0 && i <= len);
+    if (i < len)
+        *soft_break = sla[i].fSoftBreak || tab_before[i];
+    return i;
 }
 
-static const WCHAR *read_line(HDC hdc, const WCHAR *str, unsigned int *count,
-        WCHAR *dest, unsigned int *dest_len, int width, DWORD format, SIZE *size)
+static const WCHAR *read_line(struct d3dx_font *font, const WCHAR *str, unsigned int *count,
+        struct text_buffers *buffers, unsigned int *dest_len, int width, DWORD format,
+        int *line_width, enum line_end *end, BOOL *word_start)
 {
     unsigned int orig_count = *count;
-    unsigned int i = 0;
-    int num_fit;
+    BOOL tab_pending = FALSE;
+    unsigned int i = 0, n, fit;
 
     *dest_len = 0;
     while (*count && (str[i] != '\n' || (format & DT_SINGLELINE)))
     {
         --(*count);
-        if (str[i] != '\r' && str[i] != '\n')
-            dest[(*dest_len)++] = str[i];
+        if (str[i] == '\t' && !(format & DT_EXPANDTABS))
+        {
+            tab_pending = *dest_len != 0;
+        }
+        else if (str[i] != '\r' && str[i] != '\n')
+        {
+            buffers->line[*dest_len] = str[i];
+            buffers->tab_before[*dest_len] = tab_pending;
+            buffers->src_pos[*dest_len] = i;
+            ++(*dest_len);
+            tab_pending = FALSE;
+        }
         ++i;
     }
 
-    num_fit = 0;
-    GetTextExtentExPointW(hdc, dest, *dest_len, width, &num_fit, NULL, size);
+    get_line_extents(font, buffers->line, *dest_len, buffers->ends);
 
-    if (num_fit < *dest_len && (format & DT_WORDBREAK))
-    {
-        unsigned int chars_used;
-
-        word_break(hdc, dest, dest_len, num_fit, &chars_used, size);
-        *count = orig_count - chars_used;
-        i = chars_used;
-    }
-
+    *end = LINE_END_TEXT;
     if (*count && str[i] == '\n')
     {
         --(*count);
         ++i;
+        *end = LINE_END_NEWLINE;
     }
 
+    if ((format & DT_WORDBREAK) && *dest_len && width > 0)
+    {
+        fit = get_fit_count(buffers->line, *dest_len, buffers->ends, width);
+        if (!fit && *word_start)
+        {
+            /* A word whose first character does not fit gets an empty line before it. */
+            *dest_len = 0;
+            *line_width = 0;
+            *count = orig_count;
+            *end = LINE_END_WRAP;
+            *word_start = FALSE;
+            return str;
+        }
+        n = fit < *dest_len
+                ? get_wrap_position(buffers->line, *dest_len, buffers->tab_before, buffers->sla, fit, word_start)
+                : *dest_len;
+        if (n < *dest_len)
+        {
+            i = buffers->src_pos[n];
+            *count = orig_count - i;
+            *end = is_text_space(buffers->line[n - 1]) ? LINE_END_WRAP_SPACE : LINE_END_WRAP;
+            *dest_len = n;
+        }
+    }
+
+    if (*end == LINE_END_TEXT || *end == LINE_END_NEWLINE)
+        *word_start = TRUE;
+
+    n = *dest_len;
+    while (n && is_text_space(buffers->line[n - 1]))
+        --n;
+    *line_width = n ? buffers->ends[n - 1] : 0;
+
+    assert(*count < orig_count);
     if (*count)
         return str + i;
     return NULL;
 }
 
+static BOOL is_line_clipped(DWORD format, enum line_end end, int y, int lh, const RECT *rect)
+{
+    if (format & DT_NOCLIP)
+        return FALSE;
+    if (end == LINE_END_NEWLINE)
+        return y > rect->bottom;
+    if (end == LINE_END_WRAP_SPACE)
+        return y - lh > rect->bottom;
+    return FALSE;
+}
+
 static int compute_rect(struct d3dx_font *font, const WCHAR *string, unsigned int count,
-        WCHAR *line, RECT *rect, DWORD format)
+        struct text_buffers *buffers, RECT *rect, DWORD format)
 {
     int y, lh, width, top = rect->top;
-    int max_width = 0;
-    SIZE size;
+    int max_width = 0, line_width;
+    BOOL word_start = TRUE;
+    enum line_end end;
 
     y = rect->top;
     lh = font->metrics.tmHeight;
@@ -633,13 +764,15 @@ static int compute_rect(struct d3dx_font *font, const WCHAR *string, unsigned in
     {
         unsigned int line_len;
 
-        string = read_line(font->hdc, string, &count, line, &line_len, width, format, &size);
+        string = read_line(font, string, &count, buffers, &line_len, width, format, &line_width, &end, &word_start);
+        if (end == LINE_END_TEXT && !line_len)
+            break;
 
-        if (size.cx > max_width)
-            max_width = size.cx;
+        if (line_width > max_width)
+            max_width = line_width;
 
         y += lh;
-        if (!(format & DT_NOCLIP) && (y > rect->bottom))
+        if (is_line_clipped(format, end, y, lh, rect))
             break;
     }
 
@@ -674,17 +807,73 @@ static int compute_rect(struct d3dx_font *font, const WCHAR *string, unsigned in
     return rect->bottom - top;
 }
 
+static HRESULT draw_text_run(ID3DXFont *iface, ID3DXSprite *target, struct text_buffers *buffers,
+        const WCHAR *run, unsigned int run_len, int x, int y, const RECT *rect, DWORD format, D3DCOLOR color)
+{
+    struct d3dx_font *font = impl_from_ID3DXFont(iface);
+    GCP_RESULTSW results;
+    unsigned int i;
+    HRESULT hr;
+
+    memset(&results, 0, sizeof(results));
+    results.nGlyphs = run_len;
+    results.lpCaretPos = buffers->caret_pos;
+    results.lpGlyphs = buffers->glyphs;
+
+    GetCharacterPlacementW(font->hdc, run, run_len, 0, &results, 0);
+
+    for (i = 0; i < results.nGlyphs; ++i)
+    {
+        IDirect3DTexture9 *texture;
+        D3DXVECTOR3 pos;
+        POINT cell_inc;
+        RECT black_box;
+
+        ID3DXFont_GetGlyphData(iface, results.lpGlyphs[i], &texture, &black_box, &cell_inc);
+
+        if (!texture)
+            continue;
+
+        pos.x = cell_inc.x + x + results.lpCaretPos[i];
+        pos.y = cell_inc.y + y;
+        pos.z = 0;
+
+        if (!(format & DT_NOCLIP))
+        {
+            if (pos.x > rect->right)
+            {
+                IDirect3DTexture9_Release(texture);
+                continue;
+            }
+
+            if (pos.x + black_box.right - black_box.left > rect->right)
+                black_box.right = black_box.left + rect->right - pos.x;
+
+            if (pos.y + black_box.bottom - black_box.top > rect->bottom)
+                black_box.bottom = black_box.top + rect->bottom - pos.y;
+        }
+
+        hr = ID3DXSprite_Draw(target, texture, &black_box, NULL, &pos, color);
+        IDirect3DTexture9_Release(texture);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    return S_OK;
+}
+
 static INT WINAPI ID3DXFontImpl_DrawTextW(ID3DXFont *iface, ID3DXSprite *sprite,
         const WCHAR *string, INT in_count, RECT *rect, DWORD format, D3DCOLOR color)
 {
     struct d3dx_font *font = impl_from_ID3DXFont(iface);
-    int lh, x, y, width, top, ret = 0;
+    int lh, x, y, width, top, line_width, ret = 0;
+    struct text_buffers buffers;
     ID3DXSprite *target = sprite;
+    BOOL word_start = TRUE;
+    enum line_end end;
     unsigned int count;
+    BOOL failed = FALSE;
     RECT r = {0};
-    WCHAR *line;
-    HRESULT hr;
-    SIZE size;
 
     TRACE("iface %p, sprite %p, string %s, in_count %d, rect %s, format %#lx, color 0x%08lx.\n",
           iface,  sprite, debugstr_wn(string, in_count), in_count, wine_dbgstr_rect(rect), format, color);
@@ -703,8 +892,7 @@ static INT WINAPI ID3DXFontImpl_DrawTextW(ID3DXFont *iface, ID3DXSprite *sprite,
     if (format & DT_SINGLELINE)
         format &= ~DT_WORDBREAK;
 
-    line = malloc(count * sizeof(*line));
-    if (!line)
+    if (!alloc_text_buffers(&buffers, count))
         return 0;
 
     if (!rect || format & (DT_CALCRECT | DT_VCENTER | DT_BOTTOM))
@@ -722,10 +910,13 @@ static INT WINAPI ID3DXFontImpl_DrawTextW(ID3DXFont *iface, ID3DXSprite *sprite,
 
         top = rect->top;
 
-        ret = compute_rect(font, string, count, line, rect, format);
+        ret = compute_rect(font, string, count, &buffers, rect, format);
 
         if (format & DT_CALCRECT)
-            goto cleanup;
+        {
+            free_text_buffers(&buffers);
+            return ret;
+        }
     }
     else
     {
@@ -742,95 +933,50 @@ static INT WINAPI ID3DXFontImpl_DrawTextW(ID3DXFont *iface, ID3DXSprite *sprite,
         ID3DXSprite_Begin(target, 0);
     }
 
-    while (string)
+    while (string && !failed)
     {
-        unsigned int line_len, i;
-        GCP_RESULTSW results;
+        unsigned int line_len, start, run_end;
 
-        string = read_line(font->hdc, string, &count, line, &line_len, width, format, &size);
+        string = read_line(font, string, &count, &buffers, &line_len, width, format, &line_width, &end, &word_start);
+        if (end == LINE_END_TEXT && !line_len)
+            break;
 
         if (format & DT_CENTER)
-            x = (rect->left + rect->right - size.cx) / 2;
+            x = (rect->left + rect->right - line_width) / 2;
         else if (format & DT_RIGHT)
-            x = rect->right - size.cx;
+            x = rect->right - line_width;
         else
             x = rect->left;
 
-        memset(&results, 0, sizeof(results));
-        results.nGlyphs = line_len;
-
-        results.lpCaretPos = malloc(line_len * sizeof(*results.lpCaretPos));
-        if (!results.lpCaretPos)
-            goto cleanup;
-
-        results.lpGlyphs = malloc(line_len * sizeof(*results.lpGlyphs));
-        if (!results.lpGlyphs)
+        for (start = 0; start < line_len && !failed; start = run_end)
         {
-            free(results.lpCaretPos);
-            goto cleanup;
-        }
-
-        GetCharacterPlacementW(font->hdc, line, line_len, 0, &results, 0);
-
-        for (i = 0; i < results.nGlyphs; ++i)
-        {
-            IDirect3DTexture9 *texture;
-            D3DXVECTOR3 pos;
-            POINT cell_inc;
-            RECT black_box;
-
-            ID3DXFont_GetGlyphData(iface, results.lpGlyphs[i], &texture, &black_box, &cell_inc);
-
-            if (!texture)
+            if (buffers.line[start] == '\t')
+            {
+                run_end = start + 1;
                 continue;
-
-            pos.x = cell_inc.x + x + results.lpCaretPos[i];
-            pos.y = cell_inc.y + y;
-            pos.z = 0;
-
-            if (!(format & DT_NOCLIP))
-            {
-                if (pos.x > rect->right)
-                {
-                    IDirect3DTexture9_Release(texture);
-                    continue;
-                }
-
-                if (pos.x + black_box.right - black_box.left > rect->right)
-                    black_box.right = black_box.left + rect->right - pos.x;
-
-                if (pos.y + black_box.bottom - black_box.top > rect->bottom)
-                    black_box.bottom = black_box.top + rect->bottom - pos.y;
             }
-
-            hr = ID3DXSprite_Draw(target, texture, &black_box, NULL, &pos, color);
-            IDirect3DTexture9_Release(texture);
-            if (FAILED(hr))
-            {
-                free(results.lpCaretPos);
-                free(results.lpGlyphs);
-                goto cleanup;
-            }
+            run_end = start;
+            while (run_end < line_len && buffers.line[run_end] != '\t')
+                ++run_end;
+            failed = FAILED(draw_text_run(iface, target, &buffers, buffers.line + start, run_end - start,
+                    x + (start ? buffers.ends[start - 1] : 0), y, rect, format, color));
         }
-
-        free(results.lpCaretPos);
-        free(results.lpGlyphs);
 
         y += lh;
-        if (!(DT_NOCLIP & format) && (y > rect->bottom))
+        if (is_line_clipped(format, end, y, lh, rect))
             break;
     }
 
-    ret = y - top;
+    if (!failed)
+        ret = y - top;
 
-cleanup:
     if (target != sprite)
     {
         ID3DXSprite_End(target);
         ID3DXSprite_Release(target);
     }
 
-    free(line);
+    free_text_buffers(&buffers);
 
     return ret;
 }

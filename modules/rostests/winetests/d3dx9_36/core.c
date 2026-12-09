@@ -339,6 +339,195 @@ static void test_ID3DXSprite(IDirect3DDevice9 *device)
     check_release((IUnknown*)tex1, 0);
 }
 
+
+#ifdef __REACTOS__
+struct layout_calc_test
+{
+    const WCHAR *text;
+    DWORD format;
+    int width;
+    int height;
+    RECT rect;
+};
+
+struct layout_draw_test
+{
+    const WCHAR *text;
+    DWORD format;
+    int bottom;
+    int height;
+};
+
+static void test_ID3DXFont_layout(ID3DXFont *font)
+{
+    static const struct layout_calc_test calc_tests[] =
+    {
+        {L"\t", 0, 40, 0, {10, 10, 10, 10}},
+        {L"\t", DT_EXPANDTABS, 40, 12, {10, 10, 10, 22}},
+        {L"\t\t", 0, 40, 0, {10, 10, 10, 10}},
+        {L"\t\t\t\t\t\t\t\t\t\t", DT_WORDBREAK, 40, 0, {10, 10, 10, 10}},
+        {L"\t\t\t\t\t\t\t\t\t\t", DT_EXPANDTABS | DT_WORDBREAK, 40, 60, {10, 10, 10, 70}},
+        {L"\t \t", 0, 40, 12, {10, 10, 10, 22}},
+        {L" ", 0, 40, 12, {10, 10, 10, 22}},
+        {L"a ", 0, 40, 12, {10, 10, 15, 22}},
+        {L" a", 0, 40, 12, {10, 10, 18, 22}},
+        {L" \t", 0, 40, 12, {10, 10, 10, 22}},
+        {L"\t ", 0, 40, 12, {10, 10, 10, 22}},
+        {L"\ta", 0, 40, 12, {10, 10, 15, 22}},
+        {L"\ta", DT_EXPANDTABS, 40, 12, {10, 10, 47, 22}},
+        {L"aaaaaaa\ta", DT_EXPANDTABS, 40, 12, {10, 10, 79, 22}},
+        {L"aaaaaaa\ta", DT_EXPANDTABS | DT_WORDBREAK, 40, 24, {10, 10, 45, 34}},
+        {L"a\ta\ta", DT_EXPANDTABS, 40, 12, {10, 10, 79, 22}},
+        {L"\taaa\taaa\taaa", DT_WORDBREAK, 40, 24, {10, 10, 40, 34}},
+        {L"\taaa\taaa\taaa", DT_EXPANDTABS, 40, 12, {10, 10, 121, 22}},
+        {L"\taaa\taaa\taaa", DT_EXPANDTABS | DT_WORDBREAK, 40, 48, {10, 10, 25, 58}},
+        {L"a\t\ta", DT_WORDBREAK, 40, 12, {10, 10, 20, 22}},
+        {L"a\t\ta", DT_EXPANDTABS | DT_WORDBREAK, 40, 24, {10, 10, 15, 34}},
+        {L"\t\t\t\t\t\t\t\t\t\ta", DT_EXPANDTABS, 40, 12, {10, 10, 335, 22}},
+        {L"\t\t\t\t\t\t\t\t\t\ta", DT_WORDBREAK, 40, 12, {10, 10, 15, 22}},
+        {L"\t\n", 0, 40, 12, {10, 10, 10, 22}},
+        {L"\n\t", 0, 40, 12, {10, 10, 10, 22}},
+        {L"\n\t", DT_EXPANDTABS, 40, 24, {10, 10, 10, 34}},
+        {L"a\n\t", 0, 40, 12, {10, 10, 15, 22}},
+        {L"a\n\t", DT_EXPANDTABS, 40, 24, {10, 10, 15, 34}},
+        {L"\t\na", 0, 40, 24, {10, 10, 15, 34}},
+        {L"\t\n\t", DT_EXPANDTABS, 40, 24, {10, 10, 10, 34}},
+        {L"\r", 0, 40, 0, {10, 10, 10, 10}},
+        {L"\t\r", 0, 40, 0, {10, 10, 10, 10}},
+        {L"\t\r\n", 0, 40, 12, {10, 10, 10, 22}},
+        {L"Example text to test clipping and other related things", DT_WORDBREAK, 40, 96, {10, 10, 47, 106}},
+        {L"aaa aaa aaa aaa\n1\n2\n3\n4", DT_EXPANDTABS, 40, 60, {10, 10, 79, 70}},
+        {L"a  a  a  a  a  a  a  a  a  a  a", DT_WORDBREAK, 40, 48, {10, 10, 37, 58}},
+        {L"\t\t\t\t\t\t\t\t\t\t\n1\n2\n3\n4\n5", 0, 40, 72, {10, 10, 15, 82}},
+        {L"a", DT_WORDBREAK, 1, 24, {10, 10, 15, 34}},
+        {L"aaaa", DT_WORDBREAK, 1, 60, {10, 10, 15, 70}},
+        {L" a", DT_WORDBREAK, 1, 48, {10, 10, 15, 58}},
+        {L" a", DT_WORDBREAK, 3, 36, {10, 10, 15, 46}},
+        {L"  ", DT_WORDBREAK, 1, 36, {10, 10, 10, 46}},
+        {L"a a", DT_WORDBREAK, 6, 36, {10, 10, 15, 46}},
+        {L"a ", DT_WORDBREAK, 6, 24, {10, 10, 15, 34}},
+        {L"a\ta", DT_WORDBREAK, 1, 48, {10, 10, 15, 58}},
+        {L"a\ta", DT_EXPANDTABS | DT_WORDBREAK, 1, 60, {10, 10, 15, 70}},
+        {L"a\ta", DT_EXPANDTABS | DT_WORDBREAK, 5, 36, {10, 10, 15, 46}},
+        {L"a\ta", DT_EXPANDTABS | DT_WORDBREAK, 6, 24, {10, 10, 15, 34}},
+        {L"aa aa", DT_WORDBREAK, 1, 84, {10, 10, 15, 94}},
+        {L"aaaa aaaa", DT_WORDBREAK, 0, 12, {10, 10, 53, 22}},
+    };
+    static const struct layout_draw_test draw_tests[] =
+    {
+        {L"1\n2\n3\n4\n5\n6\n7\n8", 0, 10, 12},
+        {L"1\n2\n3\n4\n5\n6\n7\n8", 0, 21, 12},
+        {L"1\n2\n3\n4\n5\n6\n7\n8", 0, 22, 24},
+        {L"1\n2\n3\n4\n5\n6\n7\n8", 0, 33, 24},
+        {L"aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa", DT_WORDBREAK, 10, 24},
+        {L"aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa", DT_WORDBREAK, 22, 36},
+        {L"aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa", DT_WORDBREAK, 23, 36},
+        {L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", DT_WORDBREAK, 10, 84},
+        {L"\taaaaaaaaaa", DT_EXPANDTABS | DT_WORDBREAK, 10, 36},
+        {L"aaaaaaaaaaaaaaaaaaaa\n1\n2\n3\n4\n5", DT_WORDBREAK, 10, 36},
+        {L"aaaaaaaaaaaaaaaaaaaa\n1\n2\n3\n4\n5", DT_WORDBREAK, 46, 48},
+        {L"aaa aaa aaaaaaaaaaaaaaaaaaaa aaa aaa aaa aaa", DT_WORDBREAK, 10, 48},
+        {L"aaa aaa aaaaaaaaaaaaaaaaaaaa aaa aaa aaa aaa", DT_WORDBREAK, 46, 60},
+        {L"1\n2\naaa aaa aaa aaa aaa", DT_WORDBREAK, 10, 12},
+        {L"1\n2\naaa aaa aaa aaa aaa", DT_WORDBREAK, 22, 24},
+        {L"1\n2\n3\naaaaaaaaaaaaaaaaaaaaaaaa", DT_WORDBREAK, 10, 12},
+        {L"1\n2\n3\naaaaaaaaaaaaaaaaaaaaaaaa", DT_WORDBREAK, 46, 72},
+        {L"aaaaaaaaaaaa aaaaaaaaaaaa aaaaaaaaaaaa", DT_WORDBREAK, 10, 24},
+        {L"aaaaaaaaaaaa aaaaaaaaaaaa aaaaaaaaaaaa", DT_WORDBREAK, 34, 48},
+        {L"aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa", DT_WORDBREAK, 46, 72},
+        {L"a  a  a  a  a  a  a  a  a  a  a", DT_WORDBREAK, 22, 36},
+        {L"\t\t\t\t\t\t\t\t\t\t\n1\n2\n3\n4\n5", 0, 10, 12},
+        {L"\t\t\t\t\t\t\t\t\t\t\n1\n2\n3\n4\n5", DT_EXPANDTABS | DT_WORDBREAK, 10, 24},
+        {L"\t\t\t\t\t\t\t\t\t\t\n1\n2\n3\n4\n5", DT_EXPANDTABS | DT_WORDBREAK, 47, 60},
+        {L"Example text to test clipping and other related things", DT_WORDBREAK, 10, 24},
+        {L"Example text to test clipping and other related things", DT_WORDBREAK, 22, 36},
+        {L"Example text to test clipping and other related things", DT_WORDBREAK, 23, 36},
+        {L"aaa aaa\naaa aaa\naaa aaa\naaa aaa", DT_WORDBREAK, 22, 24},
+        {L"aaa aaa\naaa aaa\naaa aaa\naaa aaa", 0, 22, 24},
+        {L"aaa aaa aaa aaa\n1\n2\n3\n4", DT_WORDBREAK, 23, 24},
+    };
+    static const struct
+    {
+        int height;
+        const WCHAR *face;
+    }
+    fonts[] =
+    {
+        {12, L"Tahoma"},
+        {20, L"Tahoma"},
+        {16, L"Courier New"},
+        {40, L"Arial"},
+    };
+    IDirect3DDevice9 *device;
+    ID3DXFont *tab_font;
+    TEXTMETRICW tm;
+    unsigned int i;
+    int height, x;
+    RECT rect;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(calc_tests); ++i)
+    {
+        winetest_push_context("Test %u", i);
+        SetRect(&rect, 10, 10, 10 + calc_tests[i].width, 50);
+        height = ID3DXFont_DrawTextW(font, NULL, calc_tests[i].text, -1, &rect, calc_tests[i].format | DT_CALCRECT, 0xff00ff);
+        ok(height == calc_tests[i].height, "Got unexpected height %d.\n", height);
+        ok(EqualRect(&rect, &calc_tests[i].rect), "Got unexpected rect %s.\n", wine_dbgstr_rect(&rect));
+        winetest_pop_context();
+    }
+
+    for (i = 0; i < ARRAY_SIZE(draw_tests); ++i)
+    {
+        winetest_push_context("Test %u", i);
+        SetRect(&rect, 10, 10, 50, draw_tests[i].bottom);
+        height = ID3DXFont_DrawTextW(font, NULL, draw_tests[i].text, -1, &rect, draw_tests[i].format, 0xff00ff);
+        ok(height == draw_tests[i].height, "Got unexpected height %d.\n", height);
+        winetest_pop_context();
+    }
+
+    hr = ID3DXFont_GetDevice(font, &device);
+    ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+    for (i = 0; i < ARRAY_SIZE(fonts); ++i)
+    {
+        winetest_push_context("Font %u", i);
+        hr = D3DXCreateFontW(device, fonts[i].height, 0, FW_DONTCARE, 0, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                DEFAULT_QUALITY, DEFAULT_PITCH, fonts[i].face, &tab_font);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ID3DXFont_GetTextMetricsW(tab_font, &tm);
+        ok(tm.tmAveCharWidth > 0, "Got unexpected average width %ld.\n", tm.tmAveCharWidth);
+
+        SetRect(&rect, 0, 0, 2000, 2000);
+        ID3DXFont_DrawTextW(tab_font, NULL, L"x", -1, &rect, DT_CALCRECT, 0xff00ff);
+        x = rect.right;
+        ok(x > 0 && x < 8 * tm.tmAveCharWidth, "Got unexpected width %d.\n", x);
+
+        SetRect(&rect, 0, 0, 2000, 2000);
+        ID3DXFont_DrawTextW(tab_font, NULL, L"\tx", -1, &rect, DT_CALCRECT | DT_EXPANDTABS, 0xff00ff);
+        ok(rect.right == 8 * tm.tmAveCharWidth + x, "Got unexpected right %ld.\n", rect.right);
+
+        SetRect(&rect, 0, 0, 2000, 2000);
+        ID3DXFont_DrawTextW(tab_font, NULL, L"x\tx", -1, &rect, DT_CALCRECT | DT_EXPANDTABS, 0xff00ff);
+        ok(rect.right == 8 * tm.tmAveCharWidth + x, "Got unexpected right %ld.\n", rect.right);
+
+        SetRect(&rect, 0, 0, 2000, 2000);
+        ID3DXFont_DrawTextW(tab_font, NULL, L"\t\tx", -1, &rect, DT_CALCRECT | DT_EXPANDTABS, 0xff00ff);
+        ok(rect.right == 16 * tm.tmAveCharWidth + x, "Got unexpected right %ld.\n", rect.right);
+
+        SetRect(&rect, 0, 0, 2000, 2000);
+        ID3DXFont_DrawTextW(tab_font, NULL, L"\tx", -1, &rect, DT_CALCRECT, 0xff00ff);
+        ok(rect.right == x, "Got unexpected right %ld.\n", rect.right);
+
+        SetRect(&rect, 0, 0, 2000, 2000);
+        ID3DXFont_DrawTextW(tab_font, NULL, L"x\tx", -1, &rect, DT_CALCRECT, 0xff00ff);
+        ok(rect.right == 2 * x, "Got unexpected right %ld.\n", rect.right);
+
+        ID3DXFont_Release(tab_font);
+        winetest_pop_context();
+    }
+    IDirect3DDevice9_Release(device);
+}
+#endif
+
 static void test_ID3DXFont(IDirect3DDevice9 *device)
 {
     static const WCHAR testW[] = L"test";
@@ -861,6 +1050,9 @@ static void test_ID3DXFont(IDirect3DDevice9 *device)
     height = ID3DXFont_DrawTextW(font, NULL, L"a\ta\ta", -1, &rect, DT_EXPANDTABS | DT_WORDBREAK, 0xff00ff);
     todo_wine ok(height == 24, "Got unexpected height %d.\n", height);
 
+#ifdef __REACTOS__
+    test_ID3DXFont_layout(font);
+#endif
     height = ID3DXFont_DrawTextW(font, NULL, L"aaaaaaaaaaaaaaaaaaaa", -1, &rect, DT_WORDBREAK, 0xff00ff);
     ok(height == 36, "Got unexpected height %d.\n", height);
 
