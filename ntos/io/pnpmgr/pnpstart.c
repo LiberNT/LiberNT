@@ -93,6 +93,7 @@ PiInitPhase0(VOID)
 
     KeInitializeSpinLock(&IopDeviceActionLock);
     InitializeListHead(&IopDeviceActionRequestList);
+    PiInitDeviceCompletionQueue();
 
     ExInitializeFastMutex(&PnpBusTypeGuidList.Lock);
     PnpBusTypeGuidList.AllocatedCount = 0;

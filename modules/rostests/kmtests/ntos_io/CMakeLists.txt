@@ -78,6 +78,14 @@ add_importlibs(iostartstate_drv ntoskrnl hal)
 add_rostests_file(TARGET iostartstate_drv)
 
 #
+# IoAsyncStart
+#
+add_library(ioasyncstart_drv MODULE IoAsyncStart_drv.c)
+set_module_type(ioasyncstart_drv kernelmodedriver)
+add_importlibs(ioasyncstart_drv ntoskrnl hal)
+add_rostests_file(TARGET ioasyncstart_drv)
+
+#
 # IoFilterRequirements
 #
 add_library(iofilterrequirements_drv MODULE IoFilterRequirements_drv.c)
