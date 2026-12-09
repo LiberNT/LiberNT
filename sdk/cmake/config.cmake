@@ -260,7 +260,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
 endif()
 cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "Build the Mesa Gallium OpenGL ICD from source" ON
-                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT CMAKE_BUILD_TYPE STREQUAL Release" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
 if(MESA_GALLIUM_FROM_SOURCE)
     set(ENABLE_MESA_LLVMPIPE ON CACHE BOOL
