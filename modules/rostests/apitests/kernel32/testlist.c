@@ -229,6 +229,7 @@ extern void func_LocaleNameAliasToLCID(void);
 extern void func_LocaleIdToNameBuffer(void);
 extern void func_LocaleIdToNameFlags(void);
 extern void func_LocaleNameToLCID(void);
+extern void func_RegionalNumberFormatting(void);
 extern void func_lstrcpynW(void);
 extern void func_lstrlen(void);
 extern void func_MaximumProcessorCount(void);
@@ -596,6 +597,7 @@ const struct test winetest_testlist[] =
     { "LocaleIdToNameBuffer",       func_LocaleIdToNameBuffer },
     { "LocaleIdToNameFlags",        func_LocaleIdToNameFlags },
     { "LocaleNameToLCID",            func_LocaleNameToLCID },
+    { "RegionalNumberFormatting",   func_RegionalNumberFormatting },
     { "lstrcpynW",                   func_lstrcpynW },
     { "lstrlen",                     func_lstrlen },
     { "MaximumProcessorCount",       func_MaximumProcessorCount },
