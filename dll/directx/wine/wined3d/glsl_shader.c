@@ -6977,6 +6977,37 @@ static void shader_glsl_dp2add(const struct wined3d_shader_instruction *ins)
     }
 }
 
+#ifdef __REACTOS__
+/* With flat shading, SM3 COLOR inputs take the provoking vertex's value. The
+ * packed link array carries one interpolation qualifier for all registers, so
+ * these registers are also passed through a flat varying of their own. */
+static BOOL shader_glsl_sm3_flat_color_input(const struct wined3d_shader_signature_element *input,
+        const struct wined3d_shader_reg_maps *reg_maps, const unsigned int *map, unsigned int in_count)
+{
+    return (reg_maps->input_registers & (1u << input->register_idx)) && !input->sysval_semantic
+            && shader_match_semantic(input->semantic_name, WINED3D_DECL_USAGE_COLOR)
+            && map[input->register_idx] < in_count;
+}
+
+static void shader_glsl_declare_sm3_flat_color_inputs(const struct wined3d_gl_info *gl_info,
+        struct wined3d_string_buffer *buffer, const struct wined3d_shader *ps, unsigned int in_count, BOOL output)
+{
+    unsigned int i;
+
+    for (i = 0; i < ps->input_signature.element_count; ++i)
+    {
+        const struct wined3d_shader_signature_element *input = &ps->input_signature.elements[i];
+
+        if (!shader_glsl_sm3_flat_color_input(input, &ps->reg_maps, ps->u.ps.input_reg_map, in_count))
+            continue;
+        if (output)
+            declare_out_varying(gl_info, buffer, TRUE, "vec4 ps_flat_link%u;\n", ps->u.ps.input_reg_map[input->register_idx]);
+        else
+            declare_in_varying(gl_info, buffer, TRUE, "vec4 ps_flat_link%u;\n", ps->u.ps.input_reg_map[input->register_idx]);
+    }
+}
+#endif
+
 static void shader_glsl_input_pack(const struct wined3d_shader *shader, struct wined3d_string_buffer *buffer,
         const struct wined3d_shader_signature *input_signature,
         const struct wined3d_shader_reg_maps *reg_maps,
@@ -7039,6 +7070,16 @@ static void shader_glsl_input_pack(const struct wined3d_shader *shader, struct w
                 else
                     FIXME("ARB_viewport_array is not supported.\n");
             }
+#ifdef __REACTOS__
+            else if (args->flatshading && reg_maps->shader_version.major == 3
+                    && shader_glsl_sm3_flat_color_input(input, reg_maps, shader->u.ps.input_reg_map,
+                    min(vec4_varyings(3, gl_info), shader->limits->packed_input)))
+            {
+                shader_addline(buffer, "ps_in[%u]%s = ps_flat_link%u%s;\n",
+                        shader->u.ps.input_reg_map[input->register_idx], reg_mask,
+                        shader->u.ps.input_reg_map[input->register_idx], reg_mask);
+            }
+#endif
             else
             {
                 if (input->sysval_semantic)
@@ -7501,9 +7542,26 @@ static GLuint shader_glsl_generate_vs3_rasterizer_input_setup(struct shader_glsl
         unsigned int in_count = min(vec4_varyings(ps_major, gl_info), ps->limits->packed_input);
 
         shader_glsl_declare_shader_outputs(gl_info, buffer, in_count, FALSE, NULL, 0);
+#ifdef __REACTOS__
+        if (flatshading && ps_major == 3)
+            shader_glsl_declare_sm3_flat_color_inputs(gl_info, buffer, ps, in_count, TRUE);
+#endif
         shader_addline(buffer, "void setup_vs_output(in vec4 outputs[%u])\n{\n", vs->limits->packed_output);
         shader_glsl_setup_sm3_rasterizer_input(priv, gl_info, ps->u.ps.input_reg_map, &ps->input_signature,
                 &ps->reg_maps, 0, &vs->output_signature, &vs->reg_maps, per_vertex_point_size, 0);
+#ifdef __REACTOS__
+        if (flatshading && ps_major == 3)
+        {
+            for (i = 0; i < ps->input_signature.element_count; ++i)
+            {
+                const struct wined3d_shader_signature_element *input = &ps->input_signature.elements[i];
+
+                if (shader_glsl_sm3_flat_color_input(input, &ps->reg_maps, ps->u.ps.input_reg_map, in_count))
+                    shader_addline(buffer, "ps_flat_link%u = %s[%u];\n", ps->u.ps.input_reg_map[input->register_idx],
+                            shader_glsl_shader_output_name(gl_info), ps->u.ps.input_reg_map[input->register_idx]);
+            }
+        }
+#endif
     }
 
     shader_addline(buffer, "}\n");
@@ -7991,6 +8049,10 @@ static GLuint shader_glsl_generate_fragment_shader(const struct wined3d_context_
                 && (version->major < 4 || args->rasterizer_input_mask))
             shader_glsl_declare_shader_inputs(gl_info, buffer, in_count,
                     shader->u.ps.interpolation_mode, version->major >= 4, args->rasterizer_input_mask);
+#ifdef __REACTOS__
+        if (args->vp_mode == WINED3D_VP_MODE_SHADER && version->major == 3 && args->flatshading)
+            shader_glsl_declare_sm3_flat_color_inputs(gl_info, buffer, shader, in_count, FALSE);
+#endif
         /* Local D3D input registers include built-ins and sparse high indices;
          * they are independent of the generic GLSL interface's component limit. */
         if (version->major >= 4)
