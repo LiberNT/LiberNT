@@ -3388,12 +3388,16 @@ static const char *debug_d3dx_color_key(const struct d3dx_color_key *color_key)
 static void d3dx_init_color_key(const struct pixel_format_desc *src_fmt, uint32_t color_key,
         struct d3dx_color_key *color_key_out)
 {
+    /* DXT color endpoints are R5G6B5. */
+    static const uint8_t dxt_channel_bits[4] = { 8, 5, 6, 5 };
+    const BOOL is_dxt = is_compressed_format(src_fmt) && !(src_fmt->flags & FMT_FLAG_DXGI);
     unsigned int i;
 
     for (i = 0; i < 4; ++i)
     {
         const enum component_type src_ctype = !i ? src_fmt->a_type : src_fmt->rgb_type;
-        const uint8_t channel_bits = (src_ctype == CTYPE_LUMA) ? src_fmt->bits[1] : src_fmt->bits[i];
+        const uint8_t channel_bits = is_dxt ? dxt_channel_bits[i]
+                : (src_ctype == CTYPE_LUMA) ? src_fmt->bits[1] : src_fmt->bits[i];
         const uint8_t ck_channel = (color_key >> (24 - (i * 8))) & 0xff;
         float slop, channel_conv, unique_values;
 
@@ -4710,9 +4714,10 @@ static const char *debug_d3dx_pixels(struct d3dx_pixels *pixels)
             pixels->size.width, pixels->size.height, pixels->size.depth, wine_dbgstr_rect(&pixels->unaligned_rect));
 }
 
-HRESULT d3dx_load_pixels_from_pixels(struct d3dx_pixels *dst_pixels,
-       const struct pixel_format_desc *dst_desc, struct d3dx_pixels *src_pixels,
-       const struct pixel_format_desc *src_desc, uint32_t filter_flags, uint32_t color_key)
+/* ck_desc is the format whose precision the color key is matched with. */
+static HRESULT d3dx_load_pixels(struct d3dx_pixels *dst_pixels, const struct pixel_format_desc *dst_desc,
+        struct d3dx_pixels *src_pixels, const struct pixel_format_desc *src_desc, uint32_t filter_flags,
+        uint32_t color_key, const struct pixel_format_desc *ck_desc)
 {
     struct volume src_size, dst_size, dst_size_aligned;
     const struct d3dx_color_key *d3dx_ck = NULL;
@@ -4804,8 +4809,8 @@ HRESULT d3dx_load_pixels_from_pixels(struct d3dx_pixels *dst_pixels,
                     unpacked_desc->format, 0, 0, src_pixels->size.width, src_pixels->size.height,
                     0, src_pixels->size.depth, &unpacked_pixels);
 
-            hr = d3dx_load_pixels_from_pixels(dst_pixels, dst_desc, &unpacked_pixels, unpacked_desc,
-                    filter_flags, color_key);
+            hr = d3dx_load_pixels(dst_pixels, dst_desc, &unpacked_pixels, unpacked_desc,
+                    filter_flags, color_key, unpacked_desc);
         }
         free(unpacked_mem);
         goto exit;
@@ -4836,8 +4841,8 @@ HRESULT d3dx_load_pixels_from_pixels(struct d3dx_pixels *dst_pixels,
                 TRACE("Clearing color key value on compressed source pixels.\n");
                 color_key = 0;
             }
-            hr = d3dx_load_pixels_from_pixels(dst_pixels, dst_desc, &uncompressed_pixels, uncompressed_desc,
-                    filter_flags, color_key);
+            hr = d3dx_load_pixels(dst_pixels, dst_desc, &uncompressed_pixels, uncompressed_desc,
+                    filter_flags, color_key, src_desc);
         }
         free(uncompressed_mem);
         goto exit;
@@ -4861,8 +4866,8 @@ HRESULT d3dx_load_pixels_from_pixels(struct d3dx_pixels *dst_pixels,
                 dst_pixels->unaligned_rect.right, dst_pixels->unaligned_rect.bottom, 0, dst_pixels->size.depth,
                 &uncompressed_pixels);
 
-        hr = d3dx_load_pixels_from_pixels(&uncompressed_pixels, uncompressed_desc, src_pixels, src_desc, filter_flags,
-                color_key);
+        hr = d3dx_load_pixels(&uncompressed_pixels, uncompressed_desc, src_pixels, src_desc, filter_flags,
+                color_key, ck_desc);
         if (SUCCEEDED(hr))
         {
             d3dx_pixels_init(uncompressed_mem, uncompressed_row_pitch, uncompressed_slice_pitch, NULL,
@@ -4879,7 +4884,7 @@ HRESULT d3dx_load_pixels_from_pixels(struct d3dx_pixels *dst_pixels,
 
     if (color_key)
     {
-        d3dx_init_color_key(src_desc, color_key, &d3dx_color_key);
+        d3dx_init_color_key(ck_desc, color_key, &d3dx_color_key);
         d3dx_ck = &d3dx_color_key;
     }
 
@@ -4921,6 +4926,13 @@ exit:
     if (FAILED(hr))
         WARN("Failed to load pixels, hr %#lx.\n", hr);
     return hr;
+}
+
+HRESULT d3dx_load_pixels_from_pixels(struct d3dx_pixels *dst_pixels,
+       const struct pixel_format_desc *dst_desc, struct d3dx_pixels *src_pixels,
+       const struct pixel_format_desc *src_desc, uint32_t filter_flags, uint32_t color_key)
+{
+    return d3dx_load_pixels(dst_pixels, dst_desc, src_pixels, src_desc, filter_flags, color_key, src_desc);
 }
 
 void get_aligned_rect(uint32_t left, uint32_t top, uint32_t right, uint32_t bottom, uint32_t width, uint32_t height,
