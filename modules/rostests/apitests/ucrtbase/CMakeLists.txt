@@ -186,6 +186,7 @@ list(APPEND SOURCE
     numeric_imax.c
     numeric_simple.c
     lround_boundary.c
+    lrint_modes.c
     _ismbbpunct_l.c
     mbrtoc32split.c
     ../crt/round.c
