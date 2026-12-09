@@ -157,17 +157,20 @@ CdfsLookup(
     return Found;
 }
 
-PVOID
-CdfsReadFile(
+static
+BOOLEAN
+CdfsWalkPath(
     _In_ PCSTR Path,
-    _Out_ PULONG Size)
+    _Out_ PULONG Block,
+    _Out_ PULONG Length,
+    _Out_ PBOOLEAN IsDirectory)
 {
     CHAR Component[CDFS_NAME_CHARS];
-    ULONG Block = CdfsRootBlock, Length = CdfsRootLength, i;
-    BOOLEAN IsDirectory = TRUE;
-    PVOID Data;
+    ULONG i;
 
-    *Size = 0;
+    *Block = CdfsRootBlock;
+    *Length = CdfsRootLength;
+    *IsDirectory = TRUE;
 
     while (*Path != ANSI_NULL)
     {
@@ -177,7 +180,7 @@ CdfsReadFile(
         for (i = 0; Path[i] != ANSI_NULL && Path[i] != '\\' && Path[i] != '/'; i++)
         {
             if (i >= RTL_NUMBER_OF(Component) - 1)
-                return NULL;
+                return FALSE;
             Component[i] = Path[i];
         }
 
@@ -186,11 +189,35 @@ CdfsReadFile(
         if (i == 0)
             break;
 
-        if (!IsDirectory || !CdfsLookup(Block, Length, Component, &Block, &Length, &IsDirectory))
-            return NULL;
+        if (!*IsDirectory || !CdfsLookup(*Block, *Length, Component, Block, Length, IsDirectory))
+            return FALSE;
     }
 
-    if (IsDirectory || Length == 0)
+    return TRUE;
+}
+
+BOOLEAN
+CdfsPathExists(
+    _In_ PCSTR Path)
+{
+    ULONG Block, Length;
+    BOOLEAN IsDirectory;
+
+    return CdfsWalkPath(Path, &Block, &Length, &IsDirectory);
+}
+
+PVOID
+CdfsReadFile(
+    _In_ PCSTR Path,
+    _Out_ PULONG Size)
+{
+    ULONG Block, Length;
+    BOOLEAN IsDirectory;
+    PVOID Data;
+
+    *Size = 0;
+
+    if (!CdfsWalkPath(Path, &Block, &Length, &IsDirectory) || IsDirectory || Length == 0)
         return NULL;
 
     Data = FwAllocatePages(Length);

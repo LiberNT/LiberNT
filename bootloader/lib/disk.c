@@ -320,13 +320,106 @@ DkMatchBcdPartition(
            DkFindMbrPartition(Disk, BcdDevice->Signature, BcdDevice->PartitionOffset, Device);
 }
 
+#define DK_GPT_PROTECTIVE_TYPE 0xEE
+
+typedef struct _DK_LOCATE_SCAN
+{
+    PCWSTR Path;
+    PDK_DEVICE Device;
+} DK_LOCATE_SCAN, *PDK_LOCATE_SCAN;
+
+static
+BOOLEAN
+DkLocateTest(
+    _In_ PDK_DEVICE Partition,
+    _In_ PVOID Context)
+{
+    PDK_LOCATE_SCAN Scan = Context;
+
+    if (!FsPathExists(Partition, Scan->Path))
+        return FALSE;
+
+    *Scan->Device = *Partition;
+    return TRUE;
+}
+
+static
+BOOLEAN
+DkScanMbrPartitions(
+    _In_ PDK_DEVICE Disk,
+    _In_ DK_PARTITION_CALLBACK Callback,
+    _In_ PVOID Context)
+{
+    UCHAR Sector[512];
+    DK_DEVICE Partition;
+    PUCHAR Entry;
+    ULONG Index, Number;
+    ULONGLONG Offset, Length;
+
+    if (!DkRead(Disk, 0, sizeof(Sector), Sector) ||
+        Sector[DK_MBR_MAGIC_OFFSET] != 0x55 ||
+        Sector[DK_MBR_MAGIC_OFFSET + 1] != 0xAA)
+    {
+        return FALSE;
+    }
+
+    for (Index = 0, Number = 0; Index < DK_MBR_PARTITIONS; Index++)
+    {
+        Entry = Sector + DK_MBR_TABLE_OFFSET + Index * DK_MBR_ENTRY_SIZE;
+        if (Entry[DK_MBR_TYPE_OFFSET] == 0 || Entry[DK_MBR_TYPE_OFFSET] == DK_GPT_PROTECTIVE_TYPE)
+            continue;
+
+        Number++;
+        Offset = (ULONGLONG)LeUlong(Entry + DK_MBR_START_OFFSET) * Disk->BlockSize;
+        Length = (ULONGLONG)LeUlong(Entry + DK_MBR_LENGTH_OFFSET) * Disk->BlockSize;
+        if (Length == 0 || Offset > Disk->Length || Length > Disk->Length - Offset)
+            continue;
+
+        Partition = *Disk;
+        Partition.Offset = Offset;
+        Partition.Length = Length;
+        Partition.PartitionNumber = Number;
+        if (Callback(&Partition, Context))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static
+BOOLEAN
+DkScanDiskPath(
+    _Inout_ PDK_DEVICE Disk,
+    _In_ PCWSTR Path,
+    _Out_ PDK_DEVICE Device)
+{
+    DK_LOCATE_SCAN Scan;
+
+    Scan.Path = Path;
+    Scan.Device = Device;
+    if (GptScanPartitions(Disk, DkLocateTest, &Scan) ||
+        DkScanMbrPartitions(Disk, DkLocateTest, &Scan))
+    {
+        return TRUE;
+    }
+
+    if (FsPathExists(Disk, Path))
+    {
+        *Device = *Disk;
+        Device->PartitionNumber = 0;
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
 BOOLEAN
 DkOpenBcdDevice(
     _In_ PBCD_DEVICE BcdDevice,
     _Out_ PDK_DEVICE Device)
 {
     DK_DEVICE Disk;
-    ULONG Index;
+    ULONG Index, BootIndex;
 
     switch (BcdDevice->Type)
     {
@@ -347,6 +440,30 @@ DkOpenBcdDevice(
                 for (Index = 0; FwGetDisk(Index, &Disk); Index++)
                 {
                     if (DkMatchBcdPartition(BcdDevice, Index, &Disk, Device))
+                        return TRUE;
+                }
+            } while (FwRescanDisks());
+            break;
+
+        case BcdDeviceLocate:
+            BootIndex = MAXULONG;
+            if (FwGetBootDiskIndex(&Index) && FwGetDisk(Index, &Disk))
+            {
+                BootIndex = Index;
+                Disk.DiskIndex = Index;
+                if (DkScanDiskPath(&Disk, BcdDevice->LocatePath, Device))
+                    return TRUE;
+            }
+
+            do
+            {
+                for (Index = 0; FwGetDisk(Index, &Disk); Index++)
+                {
+                    if (Index == BootIndex)
+                        continue;
+
+                    Disk.DiskIndex = Index;
+                    if (DkScanDiskPath(&Disk, BcdDevice->LocatePath, Device))
                         return TRUE;
                 }
             } while (FwRescanDisks());
