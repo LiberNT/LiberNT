@@ -102,7 +102,7 @@ static void TestIsCalendarLeapYear(void)
 
 static void TestConvertSystemTimeToCalDateTime(void)
 {
-    SYSTEMTIME st = { 2008, 3, 0, 14, 13, 45, 30, 250 };
+    SYSTEMTIME st = { 2008, 3, 5, 14, 13, 45, 30, 250 };
     CALDATETIME Cal;
     BOOL Ret;
 
@@ -123,16 +123,16 @@ static void TestConvertSystemTimeToCalDateTime(void)
     ok(Ret, "CAL_KOREA failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_KOREA, 1, 4341, 3, 14, 5);
 
-    st.wYear = 2019; st.wMonth = 4; st.wDay = 30;
+    st.wYear = 2019; st.wMonth = 4; st.wDay = 30; st.wDayOfWeek = 2;
     Ret = pConvertSystemTimeToCalDateTime(&st, CAL_JAPAN, &Cal);
     ok(Ret, "CAL_JAPAN failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_JAPAN, 4, 31, 4, 30, 2);
-    st.wMonth = 5; st.wDay = 1;
+    st.wMonth = 5; st.wDay = 1; st.wDayOfWeek = 3;
     Ret = pConvertSystemTimeToCalDateTime(&st, CAL_JAPAN, &Cal);
     ok(Ret, "CAL_JAPAN failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_JAPAN, 5, 1, 5, 1, 3);
 
-    st.wYear = 1601; st.wMonth = 1; st.wDay = 1; st.wMilliseconds = 0;
+    st.wYear = 1601; st.wMonth = 1; st.wDay = 1; st.wDayOfWeek = 1; st.wMilliseconds = 0;
     Ret = pConvertSystemTimeToCalDateTime(&st, CAL_GREGORIAN, &Cal);
     ok(Ret, "1601-01-01 failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_GREGORIAN, 1, 1601, 1, 1, 1);
@@ -171,6 +171,7 @@ static void TestConvertCalDateTimeToSystemTime(void)
     CALDATETIME Bad;
     BOOL Ret;
 
+    Cal.DayOfWeek = 5;
     Cal.Hour = 13; Cal.Minute = 45; Cal.Second = 30; Cal.Tick = 2500000;
     memset(&st, 0xcc, sizeof(st));
     Ret = pConvertCalDateTimeToSystemTime(&Cal, &st);
@@ -186,12 +187,14 @@ static void TestConvertCalDateTimeToSystemTime(void)
     ok(Ret && memcmp(&st, &Back, sizeof(st)) == 0, "Round trip changed the time\n");
 
     Cal = MakeCal(CAL_JAPAN, 5, 1, 5, 1);
+    Cal.DayOfWeek = 3;
     Ret = pConvertCalDateTimeToSystemTime(&Cal, &st);
     ok(Ret, "CAL_JAPAN failed, error %lu\n", GetLastError());
     ok(st.wYear == 2019 && st.wMonth == 5 && st.wDay == 1 && st.wDayOfWeek == 3,
        "Got %u-%u-%u dow %u\n", st.wYear, st.wMonth, st.wDay, st.wDayOfWeek);
 
     Cal = MakeCal(CAL_TAIWAN, 1, 97, 3, 14);
+    Cal.DayOfWeek = 5;
     Ret = pConvertCalDateTimeToSystemTime(&Cal, &st);
     ok(Ret && st.wYear == 2008, "CAL_TAIWAN got %u, error %lu\n", st.wYear, GetLastError());
 
@@ -255,6 +258,7 @@ static void TestAdjustCalendarDate(void)
     BOOL Ret;
 
     Cal = MakeCal(CAL_GREGORIAN, 1, 2008, 2, 28);
+    Cal.DayOfWeek = 4;
     Cal.Hour = 10; Cal.Minute = 20; Cal.Second = 30; Cal.Tick = 40;
     Ret = pAdjustCalendarDate(&Cal, DayUnit, 1);
     ok(Ret, "DayUnit failed, error %lu\n", GetLastError());
@@ -266,21 +270,25 @@ static void TestAdjustCalendarDate(void)
     ok_cal(Cal, CAL_GREGORIAN, 1, 2008, 2, 22, 5);
 
     Cal = MakeCal(CAL_GREGORIAN, 1, 2008, 1, 31);
+    Cal.DayOfWeek = 4;
     Ret = pAdjustCalendarDate(&Cal, MonthUnit, 1);
     ok(Ret, "MonthUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_GREGORIAN, 1, 2008, 2, 29, 5);
 
     Cal = MakeCal(CAL_GREGORIAN, 1, 2008, 3, 15);
+    Cal.DayOfWeek = 6;
     Ret = pAdjustCalendarDate(&Cal, MonthUnit, -13);
     ok(Ret, "MonthUnit -13 failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_GREGORIAN, 1, 2007, 2, 15, 4);
 
     Cal = MakeCal(CAL_GREGORIAN, 1, 2008, 2, 29);
+    Cal.DayOfWeek = 5;
     Ret = pAdjustCalendarDate(&Cal, YearUnit, 1);
     ok(Ret, "YearUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_GREGORIAN, 1, 2009, 2, 28, 6);
 
     Cal = MakeCal(CAL_JAPAN, 4, 31, 4, 30);
+    Cal.DayOfWeek = 2;
     Ret = pAdjustCalendarDate(&Cal, DayUnit, 1);
     ok(Ret, "CAL_JAPAN DayUnit failed, error %lu\n", GetLastError());
     ok_cal(Cal, CAL_JAPAN, 5, 1, 5, 1, 3);
