@@ -5661,6 +5661,13 @@ static void TestRegionalWeekSettings(void)
         const WCHAR *Text;
     } Cases[] =
     {
+        {L"arn", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"blo", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"bqi", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"bua", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"ckb", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"cop", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"dv", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
         {L"ar-AE", LOCALE_IFIRSTDAYOFWEEK, 5, L"5"},
         {L"arn-CL", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
         {L"blo-BJ", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
