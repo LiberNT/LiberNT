@@ -202,7 +202,9 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     Y = (Window.top + Window.bottom) / 2;
     ReadScreenColor(Window.left + 2, Y, Border);
     ReadScreenColor((Window.left + Window.right) / 2, Y, Material);
-    ok(abs(Border[0] - Material[0]) > 16 || abs(Border[1] - Material[1]) > 16 || abs(Border[2] - Material[2]) > 16,
+    ok(max(Border[0], max(Border[1], Border[2])) - min(Border[0], min(Border[1], Border[2])) <= 2,
+       "resize border is not the solid frame color: %u, %u, %u\n", Border[0], Border[1], Border[2]);
+    ok(abs(Border[0] - Material[0]) > 4 || abs(Border[1] - Material[1]) > 4 || abs(Border[2] - Material[2]) > 4,
        "resize border shows the backdrop material: %u, %u, %u inside %u, %u, %u\n",
        Border[0], Border[1], Border[2], Material[0], Material[1], Material[2]);
 }
@@ -290,6 +292,46 @@ CheckMaterialTransparencyOff(HWND Framed)
 }
 
 static void
+CheckDarkMicaTint(HWND Framed)
+{
+    static const MARGINS SheetOfGlass = {-1, -1, -1, -1};
+    DWORD Backdrop = DWMSBT_MAINWINDOW;
+    BOOL Dark = TRUE;
+    RECT Window;
+    BYTE Mica[3];
+    LONG Luma;
+
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_USE_IMMERSIVE_DARK_MODE, &Dark, sizeof(Dark)), S_OK);
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    Compose();
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    ReadScreenColor((Window.left + Window.right) / 2, (Window.top + Window.bottom) / 2, Mica);
+    Luma = (30 * Mica[0] + 59 * Mica[1] + 11 * Mica[2] + 50) / 100;
+    ok(Mica[0] >= 25 && Mica[1] >= 25 && Mica[2] >= 25,
+       "dark Mica lets more than a fifth of the wallpaper through: %u, %u, %u\n", Mica[0], Mica[1], Mica[2]);
+    ok(Luma >= 29 && Luma <= 35, "dark Mica luminosity is %ld: %u, %u, %u\n", Luma, Mica[0], Mica[1], Mica[2]);
+}
+
+static void
+TestDarkMicaTint(PCWSTR FramedClassName)
+{
+    HWND Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                      PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+
+    if (Framed)
+    {
+        CheckDarkMicaTint(Framed);
+        DestroyWindow(Framed);
+    }
+    Compose();
+}
+
+static void
 TestMaterialTransparencyOff(PCWSTR FramedClassName)
 {
     HWND Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
@@ -372,6 +414,7 @@ START_TEST(composition_effects)
     ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
     TestMaterialResizeBorder(ClassName, FramedClassName);
     TestMaterialTransparencyOff(FramedClassName);
+    TestDarkMicaTint(FramedClassName);
     UnregisterClassW(FramedClassName, Class.hInstance);
 
     UnregisterClassW(ClassName, Class.hInstance);

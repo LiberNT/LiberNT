@@ -445,14 +445,14 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             LONG CanvasW = max(1L, DwmGpuInternalCanvasWidth());
             LONG CanvasH = max(1L, DwmGpuInternalCanvasHeight());
             BOOL Dark = IsBackdropDark(Window);
-            BOOL Alt = Plan.Effect == DwmBackdropEffectMicaAlt;
             COLORREF Tint = ResolveSolidFallbackColor(Window);
-            FLOAT TintAlpha = Alt ? (Dark ? 0.72f : 0.76f) : (Dark ? 0.68f : 0.74f);
+            /* FIXME: Mica Alt reuses the Mica tint opacities; its own defaults are not pinned. */
+            FLOAT TintAlpha = Dark ? 0.8f : 0.5f;
             Data.CaptureRect[0] = 0.0f;
             Data.CaptureRect[1] = 0.0f;
             Data.CaptureRect[2] = 1.0f / (FLOAT)CanvasW;
             Data.CaptureRect[3] = 1.0f / (FLOAT)CanvasH;
-            Data.Extra[1] = Alt ? 1.50f : 1.38f;
+            Data.Extra[0] = 1.0f;
             SetBrushColor(Data.Brush, Tint, TintAlpha);
             DwmGpuInternalSetSampleExtent(Data, g_Backdrop.WallpaperBlurred,
                                           g_Backdrop.WallpaperBlurred.Width,
