@@ -12,6 +12,7 @@ extern void func_fc(void);
 extern void func_more(void);
 extern void func_pushd(void);
 extern void func_script(void);
+extern void func_time(void);
 extern void func_title(void);
 extern void func_tree(void);
 extern void func_where(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "more", func_more },
     { "pushd", func_pushd },
     { "script", func_script },
+    { "time", func_time },
     { "title", func_title },
     { "tree", func_tree },
     { "where", func_where },
