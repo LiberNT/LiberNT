@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <exdisp.h>
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -54,6 +55,9 @@ struct CabinetTab
     int HistoryIndex;
     WCHAR Title[MAX_PATH];
     int IconIndex;
+    IWebBrowser2 *Automation;
+    IShellWindows *ShellWindows;
+    LONG ShellWindowsCookie;
 };
 
 enum class CabinetCommand
@@ -83,6 +87,10 @@ enum class CabinetCommand
 
 HINSTANCE CabinetModule();
 HRESULT CabinetSite_Create(CCabinetWindow *window, IExplorerBrowser *browser, IUnknown **site);
+HRESULT CabinetAutomation_Register(CCabinetWindow *window, IExplorerBrowser *browser, IWebBrowser2 **automation,
+                                   IShellWindows **windows, LONG *cookie);
+void CabinetAutomation_OnNavigate(IShellWindows *windows, LONG cookie, PCIDLIST_ABSOLUTE pidl);
+void CabinetAutomation_Revoke(IWebBrowser2 *automation, IShellWindows *windows, LONG cookie);
 
 class CCabinetWindow : public ICabinetBandHost
 {
@@ -92,6 +100,9 @@ public:
 
     HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
     BOOL TranslateAcceleratorMessage(MSG *msg);
+    HWND Hwnd() const { return m_hwnd; }
+    PCIDLIST_ABSOLUTE TabLocation(IExplorerBrowser *browser);
+    HRESULT NavigateBrowser(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
 
     BOOL IsReuseState(PCIDLIST_ABSOLUTE pidl);
     BOOL IsReuseTarget(PCIDLIST_ABSOLUTE pidl);
@@ -130,6 +141,12 @@ private:
     void PlaceBrowsers();
     void Navigate(PCIDLIST_ABSOLUTE pidl);
     HRESULT BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
+    void BeginShellCall();
+    void EndShellCall();
+    void RegisterTab(IExplorerBrowser *browser);
+    void NotifyTabLocation(IExplorerBrowser *browser);
+    void NotifyTabActivated(IExplorerBrowser *browser);
+    void RevokeTab(CabinetTab *tab);
     void NavigateHistory(int delta);
     void NavigateUp();
     void SaveViewState(CabinetTab *tab);
