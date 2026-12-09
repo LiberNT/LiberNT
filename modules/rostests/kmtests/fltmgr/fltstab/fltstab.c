@@ -112,6 +112,76 @@ GenerateTrivialName(
     return STATUS_SUCCESS;
 }
 
+/* The test provider never rewrites components; registration only requires these entry points. */
+static
+NTSTATUS
+StabCopyNormalizedComponent(
+    _In_ PCUNICODE_STRING Component,
+    _Out_writes_bytes_(ExpandComponentNameLength) PFILE_NAMES_INFORMATION ExpandComponentName,
+    _In_ ULONG ExpandComponentNameLength)
+{
+    ULONG Needed = (ULONG)FIELD_OFFSET(FILE_NAMES_INFORMATION, FileName) + Component->Length;
+
+    if (ExpandComponentNameLength < Needed)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    ExpandComponentName->NextEntryOffset = 0;
+    ExpandComponentName->FileIndex = 0;
+    ExpandComponentName->FileNameLength = Component->Length;
+    RtlCopyMemory(ExpandComponentName->FileName, Component->Buffer, Component->Length);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+FLTAPI
+StabNormalizeNameComponent(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PCUNICODE_STRING ParentDirectory,
+    _In_ USHORT VolumeNameLength,
+    _In_ PCUNICODE_STRING Component,
+    _Out_writes_bytes_(ExpandComponentNameLength) PFILE_NAMES_INFORMATION ExpandComponentName,
+    _In_ ULONG ExpandComponentNameLength,
+    _In_ FLT_NORMALIZE_NAME_FLAGS Flags,
+    _Inout_ PVOID *NormalizationContext)
+{
+    UNREFERENCED_PARAMETER(Instance);
+    UNREFERENCED_PARAMETER(ParentDirectory);
+    UNREFERENCED_PARAMETER(VolumeNameLength);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(NormalizationContext);
+
+    return StabCopyNormalizedComponent(Component, ExpandComponentName, ExpandComponentNameLength);
+}
+
+#if FLT_MGR_LONGHORN
+static
+NTSTATUS
+FLTAPI
+StabNormalizeNameComponentEx(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCUNICODE_STRING ParentDirectory,
+    _In_ USHORT VolumeNameLength,
+    _In_ PCUNICODE_STRING Component,
+    _Out_writes_bytes_(ExpandComponentNameLength) PFILE_NAMES_INFORMATION ExpandComponentName,
+    _In_ ULONG ExpandComponentNameLength,
+    _In_ FLT_NORMALIZE_NAME_FLAGS Flags,
+    _Inout_ PVOID *NormalizationContext)
+{
+    UNREFERENCED_PARAMETER(Instance);
+    UNREFERENCED_PARAMETER(FileObject);
+    UNREFERENCED_PARAMETER(ParentDirectory);
+    UNREFERENCED_PARAMETER(VolumeNameLength);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(NormalizationContext);
+
+    return StabCopyNormalizedComponent(Component, ExpandComponentName, ExpandComponentNameLength);
+}
+#endif
+
 /*
  * Name-provider callback. The companion higher-altitude filter issues a name
  * query for the test file in its pre-create, which arrives here because this
@@ -282,11 +352,11 @@ static CONST FLT_REGISTRATION Registration =
     NULL,
     NULL,
     StabGenerateFileName,
-    NULL,
+    StabNormalizeNameComponent,
     NULL,
 #if FLT_MGR_LONGHORN
     NULL,
-    NULL,
+    StabNormalizeNameComponentEx,
 #endif
 #if FLT_MGR_WIN8
     NULL,
