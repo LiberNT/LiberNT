@@ -15,6 +15,7 @@ extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
 extern void func_ListViewLabelEdit(void);
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "ImageListStatistics", func_ImageListStatistics },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
     { "ListViewLabelEdit", func_ListViewLabelEdit },

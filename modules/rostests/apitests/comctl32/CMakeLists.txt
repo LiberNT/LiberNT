@@ -12,6 +12,7 @@ list(APPEND SOURCE
     imagelist.c
     ListViewActivate.c
     ListViewGroups.c
+    ListViewHeaderSync.c
     ListViewHover.c
     ListViewIconLabel.c
     ListViewLabelEdit.c
