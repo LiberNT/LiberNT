@@ -652,3 +652,73 @@ START_TEST(CustomLocaleThreadContext)
     ok(SetThreadLocale(Original), "Could not restore the selected thread locale\n");
     ok_eq_hex(GetThreadLocale(), Original);
 }
+
+START_TEST(RegionalNumberFormatting)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Field;
+        const WCHAR *Expected;
+    } Fields[] =
+    {
+        {L"ar-DZ", LOCALE_SDECIMAL, L"."},
+        {L"ar-DZ", LOCALE_STHOUSAND, L","},
+        {L"fr-FR", LOCALE_STHOUSAND, L"\x202f"},
+        {L"fr-CA", LOCALE_STHOUSAND, L"\x00a0"},
+        {L"gsw-CH", LOCALE_STHOUSAND, L"\x2019"},
+        {L"az-Cyrl-AZ", LOCALE_STHOUSAND, L"\x00a0"},
+        {L"dv-MV", LOCALE_SGROUPING, L"3;0"},
+        {L"kok-Deva-IN", LOCALE_SGROUPING, L"3;0"},
+        {L"dz-BT", LOCALE_SGROUPING, L"3;2;0"},
+        {L"nqo-GN", LOCALE_IDIGITS, L"2"},
+        {L"hr-HR", LOCALE_INEGNUMBER, L"1"},
+        {L"prs-AF", LOCALE_INEGNUMBER, L"1"},
+    };
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Input;
+        const WCHAR *Expected;
+    } Formats[] =
+    {
+        {L"ar-DZ", L"1234.5", L"1,234.50"},
+        {L"ar-DZ", L".056", L"0.06"},
+        {L"fr-FR", L"1234.5", L"1\x202f" L"234,50"},
+        {L"fr-CA", L"1234.5", L"1\x00a0" L"234,50"},
+        {L"gsw-CH", L"1234.5", L"1\x2019" L"234.50"},
+        {L"az-Cyrl-AZ", L"1234.5", L"1\x00a0" L"234,50"},
+        {L"dv-MV", L"-1234567.125", L"-1,234,567.13"},
+        {L"kok-Deva-IN", L"-1234567.125", L"-1,234,567.13"},
+        {L"dz-BT", L"-1234567.125", L"-12,34,567.13"},
+        {L"nqo-GN", L"1234.5", L"1,234.50"},
+        {L"hr-HR", L"-1234567.125", L"-1.234.567,13"},
+        {L"prs-AF", L"-1234567.125", L"-1,234,567.13"},
+    };
+    WCHAR Value[48];
+    unsigned int i;
+    INT Length, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Fields); ++i)
+    {
+        Expected = lstrlenW(Fields[i].Expected) + 1;
+        Length = GetLocaleInfoEx(Fields[i].Locale, Fields[i].Field | LOCALE_NOUSEROVERRIDE, NULL, 0);
+        ok_eq_int(Length, Expected);
+        Length = GetLocaleInfoEx(Fields[i].Locale, Fields[i].Field | LOCALE_NOUSEROVERRIDE, Value, ARRAYSIZE(Value));
+        ok(Length == Expected && !lstrcmpW(Value, Fields[i].Expected),
+           "%ls field %#lx returned %d and %ls, expected %ls\n",
+           Fields[i].Locale, Fields[i].Field, Length, Length > 0 ? Value : L"", Fields[i].Expected);
+    }
+
+    for (i = 0; i < ARRAYSIZE(Formats); ++i)
+    {
+        Expected = lstrlenW(Formats[i].Expected) + 1;
+        Length = GetNumberFormatEx(Formats[i].Locale, LOCALE_NOUSEROVERRIDE, Formats[i].Input, NULL, NULL, 0);
+        ok_eq_int(Length, Expected);
+        Length = GetNumberFormatEx(Formats[i].Locale, LOCALE_NOUSEROVERRIDE,
+                                   Formats[i].Input, NULL, Value, ARRAYSIZE(Value));
+        ok(Length == Expected && !lstrcmpW(Value, Formats[i].Expected),
+           "%ls number %ls returned %d and %ls, expected %ls\n",
+           Formats[i].Locale, Formats[i].Input, Length, Length > 0 ? Value : L"", Formats[i].Expected);
+    }
+}
