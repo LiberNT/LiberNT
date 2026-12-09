@@ -468,6 +468,54 @@ static void BUTTON_SetHot( BUTTON_INFO *infoPtr, BOOL hot )
     if (GetWindowTheme( infoPtr->hwnd ))
         InvalidateRect( infoPtr->hwnd, NULL, TRUE );
 }
+
+static void BUTTON_Repaint( BUTTON_INFO *infoPtr, UINT btn_type )
+{
+    LONG style = GetWindowLongW( infoPtr->hwnd, GWL_STYLE );
+    HWND parent;
+    UINT message;
+    HTHEME theme;
+    HDC hdc;
+
+    if (!IsWindowVisible( infoPtr->hwnd ))
+        return;
+
+    hdc = GetDC( infoPtr->hwnd );
+    if (!hdc)
+        return;
+
+    switch (btn_type)
+    {
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_RADIOBUTTON:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+    case BS_GROUPBOX:
+    case BS_AUTORADIOBUTTON:
+    case BS_PUSHBOX:
+        message = (style & BS_PUSHLIKE) ? WM_CTLCOLORBTN : WM_CTLCOLORSTATIC;
+        break;
+    default:
+        message = WM_CTLCOLORBTN;
+        break;
+    }
+
+    parent = GetParent( infoPtr->hwnd );
+    if (!parent) parent = infoPtr->hwnd;
+    SetBkMode( hdc, OPAQUE );
+    SendMessageW( parent, message, (WPARAM)hdc, (LPARAM)infoPtr->hwnd );
+
+    theme = GetWindowTheme( infoPtr->hwnd );
+    if (is_themed_paint_supported( theme, btn_type ))
+        btnThemedPaintFunc[btn_type]( theme, infoPtr, hdc, get_draw_state( infoPtr ),
+                                      BUTTON_BStoDT( style, GetWindowLongW( infoPtr->hwnd, GWL_EXSTYLE ) ),
+                                      infoPtr->state & BST_FOCUS );
+    else if (btnPaintFunc[btn_type])
+        btnPaintFunc[btn_type]( infoPtr, hdc, ODA_DRAWENTIRE );
+
+    ReleaseDC( infoPtr->hwnd, hdc );
+}
 #endif
 
 static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -508,11 +556,15 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
 
     case WM_ENABLE:
+#ifdef __REACTOS__
+        BUTTON_Repaint( infoPtr, btn_type );
+#else
         theme = GetWindowTheme( hWnd );
         if (theme)
             RedrawWindow( hWnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW );
         else
             paint_button( infoPtr, btn_type, ODA_DRAWENTIRE );
+#endif
         break;
 
     case WM_NCCREATE:
