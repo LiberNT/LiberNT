@@ -414,7 +414,7 @@
 @ cdecl _fwrite_nolock(ptr long long ptr)
 @ cdecl _gcvt(double long str)
 @ cdecl _gcvt_s(ptr long double long)
-@ cdecl -stub -arch=win64 _get_FMA3_enable()
+@ cdecl -arch=win64 _get_FMA3_enable()
 @ cdecl _get_current_locale()
 @ cdecl _get_daylight(ptr)
 @ cdecl _get_doserrno(ptr)
