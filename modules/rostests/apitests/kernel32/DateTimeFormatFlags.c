@@ -5050,6 +5050,73 @@ static void TestRegionalShortTimeSequences(void)
     }
 }
 
+struct gregorian_short_date_sequence
+{
+    const WCHAR *const *Pictures;
+    unsigned int Count;
+    unsigned int Index;
+    BOOL Match;
+};
+
+static BOOL CALLBACK CaptureRegionalShortDatePicture(WCHAR *Picture, CALID Calendar, LPARAM Parameter)
+{
+    struct gregorian_short_date_sequence *Sequence = (struct gregorian_short_date_sequence *)Parameter;
+
+    if (Calendar != CAL_GREGORIAN)
+        return TRUE;
+    if (Sequence->Index >= Sequence->Count || wcscmp(Picture, Sequence->Pictures[Sequence->Index]))
+        Sequence->Match = FALSE;
+    ++Sequence->Index;
+    return TRUE;
+}
+
+static void TestRegionalGregorianShortDates(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *ExpectedDate;
+        unsigned int Count;
+        const WCHAR *Pictures[7];
+    } Cases[] =
+    {
+        {L"ak-GH", L"2026/04/17", 3, {L"yyyy/MM/dd", L"yy/MM/dd", L"yyyy MMM d"}},
+        {L"am-ET", L"17/04/2026", 2, {L"dd/MM/yyyy", L"d MMM yyyy"}},
+        {L"ba-RU", L"17.04.26", 2, {L"dd.MM.yy", L"yyyy-MM-dd"}},
+        {L"it-CH", L"17.04.2026", 3, {L"dd.MM.yyyy", L"dd.MM.yy", L"d MMM yyyy"}},
+        {L"wa-BE", L"04/17/2026", 2, {L"MM/dd/yyyy", L"yyyy-MM-dd"}},
+        {L"bem-ZM", L"17/04/2026", 2, {L"dd/MM/yyyy", L"d MMM yyyy"}},
+        {L"de-DE", L"17.04.2026", 4, {L"dd.MM.yyyy", L"dd.MM.yy", L"yyyy-MM-dd", L"dd. MMM. yyyy"}},
+        {L"en-US", L"4/17/2026", 7, {L"M/d/yyyy", L"M/d/yy", L"MM/dd/yy", L"MM/dd/yyyy", L"yy/MM/dd", L"yyyy-MM-dd", L"dd-MMM-yy"}},
+    };
+    const SYSTEMTIME Date = {2026, 4, 0, 17};
+    WCHAR Output[80];
+    unsigned int i;
+    INT Size;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct gregorian_short_date_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
+
+        Size = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SSHORTDATE | LOCALE_NOUSEROVERRIDE,
+                               Output, ARRAYSIZE(Output));
+        ok(Size == wcslen(Cases[i].Pictures[0]) + 1 && !wcscmp(Output, Cases[i].Pictures[0]),
+           "Locale %ls returned short date picture %s.\n",
+           Cases[i].Locale, Size > 0 ? wine_dbgstr_w(Output) : "(none)");
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE,
+                               &Date, NULL, Output, ARRAYSIZE(Output), NULL);
+        ok(Size == wcslen(Cases[i].ExpectedDate) + 1 && !wcscmp(Output, Cases[i].ExpectedDate),
+           "Locale %ls formatted short date as %s.\n",
+           Cases[i].Locale, Size > 0 ? wine_dbgstr_w(Output) : "(none)");
+        Result = EnumDateFormatsExEx(CaptureRegionalShortDatePicture, Cases[i].Locale,
+                                     DATE_SHORTDATE, (LPARAM)&Sequence);
+        ok(Result && Sequence.Match && Sequence.Index == Sequence.Count,
+           "Locale %ls returned %d with %u Gregorian short date pictures and match %d.\n",
+           Cases[i].Locale, Result, Sequence.Index, Sequence.Match);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5112,6 +5179,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianShortDates();
     TestRegionalShortTimeSequences();
     TestRegionalLongTimeSequences();
     TestRegionalRegularLabelsWide();
