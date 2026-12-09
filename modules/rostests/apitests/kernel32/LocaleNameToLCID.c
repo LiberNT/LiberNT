@@ -653,6 +653,47 @@ START_TEST(CustomLocaleThreadContext)
     ok_eq_hex(GetThreadLocale(), Original);
 }
 
+static void CheckRegionalNativeDigits(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Digits;
+        DWORD Mode;
+    } Cases[] =
+    {
+        {L"bn-BD", L"\x09e6\x09e7\x09e8\x09e9\x09ea\x09eb\x09ec\x09ed\x09ee\x09ef", 2},
+        {L"kok-Latn-IN", L"\x0966\x0967\x0968\x0969\x096a\x096b\x096c\x096d\x096e\x096f", 1},
+        {L"ks-Deva-IN", L"\x0966\x0967\x0968\x0969\x096a\x096b\x096c\x096d\x096e\x096f", 1},
+        {L"ku-Arab-IQ", L"\x0660\x0661\x0662\x0663\x0664\x0665\x0666\x0667\x0668\x0669", 0},
+        {L"nqo-GN", L"\x07c0\x07c1\x07c2\x07c3\x07c4\x07c5\x07c6\x07c7\x07c8\x07c9", 2},
+        {L"prs-AF", L"\x06f0\x06f1\x06f2\x06f3\x06f4\x06f5\x06f6\x06f7\x06f8\x06f9", 2},
+        {L"my-MM", L"\x1040\x1041\x1042\x1043\x1044\x1045\x1046\x1047\x1048\x1049", 2},
+        {L"ar-SA", L"\x0660\x0661\x0662\x0663\x0664\x0665\x0666\x0667\x0668\x0669", 0},
+        {L"en-US", L"0123456789", 1},
+    };
+    WCHAR Digits[24];
+    DWORD Mode;
+    unsigned int i;
+    INT Length;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Length = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SNATIVEDIGITS | LOCALE_NOUSEROVERRIDE,
+                                 Digits, ARRAYSIZE(Digits));
+        ok(Length == lstrlenW(Cases[i].Digits) + 1 && !lstrcmpW(Digits, Cases[i].Digits),
+           "%ls native digits returned %d and %ls, expected %ls\n",
+           Cases[i].Locale, Length, Length > 0 ? Digits : L"", Cases[i].Digits);
+        Mode = 0xdeadbeef;
+        Length = GetLocaleInfoEx(Cases[i].Locale,
+                                 LOCALE_IDIGITSUBSTITUTION | LOCALE_NOUSEROVERRIDE | LOCALE_RETURN_NUMBER,
+                                 (WCHAR *)&Mode, sizeof(Mode) / sizeof(WCHAR));
+        ok(Length == sizeof(Mode) / sizeof(WCHAR) && Mode == Cases[i].Mode,
+           "%ls digit substitution returned %d and %lu, expected %lu\n",
+           Cases[i].Locale, Length, Mode, Cases[i].Mode);
+    }
+}
+
 START_TEST(RegionalNumberFormatting)
 {
     static const struct
@@ -721,4 +762,6 @@ START_TEST(RegionalNumberFormatting)
            "%ls number %ls returned %d and %ls, expected %ls\n",
            Formats[i].Locale, Formats[i].Input, Length, Length > 0 ? Value : L"", Formats[i].Expected);
     }
+
+    CheckRegionalNativeDigits();
 }
