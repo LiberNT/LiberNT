@@ -5897,6 +5897,36 @@ static void TestEnglishGregorianAlternateRegistration(void)
     }
 }
 
+static void TestRegionalGregorianOnlyRegistration(void)
+{
+    static const WCHAR *const Locales[] = {L"bo", L"ii-CN", L"mn-Mong-CN", L"pt-MO", L"ta-SG", L"za-CN"};
+    unsigned int Index;
+    DWORD Number;
+    INT Size;
+    BOOL Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Locales); ++Index)
+    {
+        struct regional_calendar_ids Ids = {{0}, 0};
+        const WCHAR *Locale = Locales[Index];
+
+        Result = EnumCalendarInfoExEx(CaptureRegionalCalendarId, Locale, ENUM_ALL_CALENDARS, NULL,
+                                       CAL_ICALINTVALUE, (LPARAM)&Ids);
+        ok(Result && Ids.Count == 1 && Ids.Values[0] == CAL_GREGORIAN,
+           "%s returned %u calendars, first %lu.\n", wine_dbgstr_w(Locale), Ids.Count, Ids.Values[0]);
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == 2 && Number == 0, "%s optional calendar returned %lu (%d).\n",
+           wine_dbgstr_w(Locale), Number, Size);
+        SetLastError(0xdeadbeef);
+        Size = GetCalendarInfoEx(Locale, CAL_TAIWAN, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER | CAL_NOUSEROVERRIDE,
+                                 NULL, 0, &Number);
+        ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER, "%s Taiwan calendar returned %d, error %lu.\n",
+           wine_dbgstr_w(Locale), Size, GetLastError());
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5959,6 +5989,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianOnlyRegistration();
     TestEnglishGregorianAlternateRegistration();
     TestQuotedLocaleSeparators();
     TestArabicGregorianDatePictures();
