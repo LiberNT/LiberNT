@@ -1117,7 +1117,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         else if (calendar == CAL_KOREA)
           dwVal += korean_year_offset;
 #endif
-        if (count >= 4)
+        if (count >= 3)
         {
 #ifdef __REACTOS__
           count = persian_date ? 1 : 4;

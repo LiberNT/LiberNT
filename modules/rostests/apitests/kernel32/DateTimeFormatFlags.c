@@ -4139,6 +4139,36 @@ static void TestEmptyTimeMarker(void)
     }
 }
 
+static void TestThreeLetterDateYear(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Flags;
+        SYSTEMTIME Date;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ja-JP", DATE_USE_ALT_CALENDAR, {1601, 1, 0, 1}, L"\x660e\x6cbb 1601 \x660e\x6cbb 1 1"},
+        {L"ja-Jpan-JP-x-lab", 0, {2024, 4, 0, 8}, L"\x897f\x66a6 2024 \x897f\x66a6 4 8"},
+        {L"en-US", 0, {2024, 4, 0, 8}, L"A.D. 2024 A.D. Apr 8"},
+        {L"ja-JP-x-lab", DATE_USE_ALT_CALENDAR, {2024, 4, 0, 8}, L"\x4ee4\x548c 06 \x4ee4\x548c 4 8"},
+    };
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Cases[i].Date,
+                               L"g yyy ggg MMM d", Value, ARRAYSIZE(Value), NULL);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Three-letter date year %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4201,6 +4231,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestThreeLetterDateYear();
     TestEmptyTimeMarker();
     TestTimeSuppressionWhitespace();
     TestTimeSuppressionBufferSizes();
