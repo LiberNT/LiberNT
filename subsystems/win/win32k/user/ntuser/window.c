@@ -4456,7 +4456,13 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
                SetLayeredStatus(Window, 0);
             }
 
-            Window->ExStyle = (DWORD)Style.styleNew;
+            {
+               BOOL LayeredChanged = ((Window->ExStyle ^ (DWORD)Style.styleNew) & WS_EX_LAYERED) != 0;
+
+               Window->ExStyle = (DWORD)Style.styleNew;
+               if (LayeredChanged)
+                  IntCompositionDamageWindowMetadata(Window);
+            }
 
             co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM) &Style);
             break;

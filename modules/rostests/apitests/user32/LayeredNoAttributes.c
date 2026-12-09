@@ -104,8 +104,31 @@ START_TEST(LayeredNoAttributes)
     PumpFor(700);
     Color = ScreenPixel(x, y);
     ok(IsBlack(Color), "The layered window with alpha 255 was not drawn (pixel %06lx)\n", Color);
-
     DestroyWindow(Layer);
+
+    Layer = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                            LN_LAYER_CLASS, L"", WS_POPUP | WS_VISIBLE, 120, 120, 100, 100,
+                            NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Layer != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (Layer)
+    {
+        UpdateWindow(Layer);
+        PumpFor(700);
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The plain window was not drawn (pixel %06lx)\n", Color);
+
+        SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) | WS_EX_LAYERED);
+        PumpFor(700);
+        Color = ScreenPixel(x, y);
+        ok(IsWhite(Color), "The window that became layered without attributes is still drawn (pixel %06lx)\n", Color);
+
+        SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) & ~WS_EX_LAYERED);
+        PumpFor(700);
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The window is not drawn again after it stopped being layered (pixel %06lx)\n", Color);
+        DestroyWindow(Layer);
+    }
+
     DestroyWindow(Back);
     UnregisterClassW(LN_BACK_CLASS, GetModuleHandleW(NULL));
     UnregisterClassW(LN_LAYER_CLASS, GetModuleHandleW(NULL));
