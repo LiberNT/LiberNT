@@ -308,6 +308,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_SHEET_OF_GLASS       L"LiberNT.Dwm.SheetOfGlass"
 #define DWM_PROP_FRAME_EXTEND_TOP     L"LiberNT.Dwm.FrameExtendTop"
 #define DWM_PROP_CORNER_RADIUS        L"LiberNT.Dwm.CornerRadius"
+#define DWM_PROP_BACKGROUND_EFFECT    L"LiberNT.Dwm.BackgroundEffect"
+#define DWM_BACKGROUND_EFFECT_BLUR    1u
 #define DWM_PROP_WINDOW_CORNER_PREFERENCE L"LiberNT.Dwm.WindowCornerPreference"
 #define DWM_PROP_THEMED_FRAME         L"LiberNT.Dwm.ThemedFrame"
 #define DWM_PROP_RESIZE_ONLY_FRAME    L"LiberNT.Dwm.ResizeOnlyFrame"
@@ -382,6 +384,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BLUR_TRANSITION_ON_MAXIMIZED 0x00000004u
 /* Compositor-local preference; does not change application pixel alpha. */
 #define DWM_BLUR_DISABLE_FILTER          0x00000008u
+#define DWM_BLUR_BACKGROUND_EFFECT       0x00000010u
 #define DWM_BLUR_REQUEST_ENABLE          0x00000001u
 #define DWM_BLUR_REQUEST_REGION          0x00000002u
 #define DWM_BLUR_REQUEST_TRANSITION      0x00000004u

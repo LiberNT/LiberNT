@@ -75,6 +75,7 @@ extern ATOM AtomDwmTextColor;
 extern ATOM AtomDwmTransition;
 extern ATOM AtomDwmTransitionFromLT;
 extern ATOM AtomDwmTransitionFromRB;
+extern ATOM AtomDwmBackgroundEffect;
 BOOLEAN FASTCALL IntIsPrivatePropertyAtom(_In_ ATOM Atom);
 typedef struct _USER_CRIT
 {

@@ -9,6 +9,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_background_effect(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_caption_cache(void);
@@ -38,6 +39,7 @@ extern void func_scene_cache(void);
 
 const struct test winetest_testlist[] =
 {
+    { "background_effect", func_background_effect },
     { "dwmstack", func_dwmstack },
     { "caption_cache", func_caption_cache },
     { "client_format", func_client_format },

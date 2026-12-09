@@ -4214,6 +4214,11 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].BaseFormat =
             NoRedirection ? 0 : DWM_DX_FORMAT_B8G8R8A8_UNORM;
         g_DwmFrameWindows[count].BlurFlags = e->BlurFlags;
+        if ((e->BlurFlags & DWM_BLUR_ENABLE) && AtomDwmBackgroundEffect != 0 &&
+            (ULONG_PTR)UserGetProp(w, AtomDwmBackgroundEffect, FALSE) == DWM_BACKGROUND_EFFECT_BLUR)
+        {
+            g_DwmFrameWindows[count].BlurFlags |= DWM_BLUR_BACKGROUND_EFFECT;
+        }
         g_DwmFrameWindows[count].BlurRectBase = blurRectCount;
         g_DwmFrameWindows[count].BlurRectCount = 0;
         g_DwmFrameWindows[count].BackdropType = 0;
