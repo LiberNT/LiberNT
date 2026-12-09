@@ -211,6 +211,7 @@ extern void func_numeric_float(void);
 extern void func_numeric_imax(void);
 extern void func_numeric_simple(void);
 extern void func_lround_boundary(void);
+extern void func_lrint_modes(void);
 extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
@@ -541,6 +542,7 @@ const struct test winetest_testlist[] =
     { "numeric_imax", func_numeric_imax },
     { "numeric_simple", func_numeric_simple },
     { "lround_boundary", func_lround_boundary },
+    { "lrint_modes", func_lrint_modes },
     { "_ismbbpunct_l", func__ismbbpunct_l },
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
