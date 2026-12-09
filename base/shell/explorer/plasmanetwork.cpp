@@ -161,6 +161,7 @@ public:
         {
             SendMessageW(hwnd, WM_SETFONT, (WPARAM)m_F->Normal, FALSE);
             SetWindowSubclass(hwnd, PwEditProc, Id, 0);
+            ShellPlasmaAttachChild(hwnd, m_Host->AppletWindow());
         }
         return hwnd;
     }

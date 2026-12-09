@@ -245,6 +245,147 @@ ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height)
     return bResult;
 }
 
+#define SHELL_PLASMA_CHILD_SUBCLASS 0x504C4348
+#define SHELL_PLASMA_CARET_TIMER 0x504C
+
+struct SHELL_PLASMA_CHILD
+{
+    HWND hwndHost;
+    BOOL bCaret;
+};
+
+static VOID
+ShellPlasmaChildChanged(HWND hwnd, SHELL_PLASMA_CHILD *Child, BOOL bCaretMoved)
+{
+    if (bCaretMoved && GetFocus() == hwnd)
+    {
+        Child->bCaret = TRUE;
+        SetTimer(hwnd, SHELL_PLASMA_CARET_TIMER, GetCaretBlinkTime(), NULL);
+    }
+    InvalidateRect(Child->hwndHost, NULL, FALSE);
+}
+
+static LRESULT CALLBACK
+ShellPlasmaChildProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR Id, DWORD_PTR RefData)
+{
+    SHELL_PLASMA_CHILD *Child = (SHELL_PLASMA_CHILD *)RefData;
+    PAINTSTRUCT ps;
+    LRESULT Result;
+
+    switch (uMsg)
+    {
+        case WM_PAINT:
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            InvalidateRect(Child->hwndHost, NULL, FALSE);
+            return 0;
+        case WM_TIMER:
+            if (wParam != SHELL_PLASMA_CARET_TIMER)
+                break;
+            Child->bCaret = !Child->bCaret;
+            InvalidateRect(Child->hwndHost, NULL, FALSE);
+            return 0;
+        case WM_NCDESTROY:
+            KillTimer(hwnd, SHELL_PLASMA_CARET_TIMER);
+            RemoveWindowSubclass(hwnd, ShellPlasmaChildProc, Id);
+            delete Child;
+            return DefSubclassProc(hwnd, uMsg, wParam, lParam);
+    }
+    Result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
+    switch (uMsg)
+    {
+        case WM_SETFOCUS:
+            HideCaret(hwnd);
+            ShellPlasmaChildChanged(hwnd, Child, TRUE);
+            break;
+        case WM_KILLFOCUS:
+            KillTimer(hwnd, SHELL_PLASMA_CARET_TIMER);
+            Child->bCaret = FALSE;
+            InvalidateRect(Child->hwndHost, NULL, FALSE);
+            break;
+        case WM_MOUSEMOVE:
+            if (wParam & MK_LBUTTON)
+                ShellPlasmaChildChanged(hwnd, Child, TRUE);
+            break;
+        case WM_KEYDOWN:
+        case WM_CHAR:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+        case WM_CUT:
+        case WM_PASTE:
+        case WM_CLEAR:
+        case WM_UNDO:
+        case WM_SETTEXT:
+        case WM_IME_COMPOSITION:
+        case EM_SETSEL:
+        case EM_REPLACESEL:
+            ShellPlasmaChildChanged(hwnd, Child, TRUE);
+            break;
+        case WM_SETFONT:
+        case WM_ENABLE:
+        case EM_SETPASSWORDCHAR:
+        case EM_SETCUEBANNER:
+            ShellPlasmaChildChanged(hwnd, Child, FALSE);
+            break;
+    }
+    return Result;
+}
+
+BOOL
+ShellPlasmaAttachChild(HWND hwndChild, HWND hwndHost)
+{
+    SHELL_PLASMA_CHILD *Child = new SHELL_PLASMA_CHILD;
+
+    if (!Child)
+        return FALSE;
+    Child->hwndHost = hwndHost;
+    Child->bCaret = FALSE;
+    if (!SetWindowSubclass(hwndChild, ShellPlasmaChildProc, SHELL_PLASMA_CHILD_SUBCLASS, (DWORD_PTR)Child))
+    {
+        delete Child;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+VOID
+ShellPlasmaPrintChildren(HWND hwndHost, HDC hdc, COLORREF Caret)
+{
+    GUITHREADINFO Gui = { sizeof(Gui) };
+    BOOL bGui = GetGUIThreadInfo(GetCurrentThreadId(), &Gui);
+    HWND hwnd = GetWindow(hwndHost, GW_CHILD);
+
+    for (hwnd = hwnd ? GetWindow(hwnd, GW_HWNDLAST) : NULL; hwnd; hwnd = GetWindow(hwnd, GW_HWNDPREV))
+    {
+        POINT ptOrigin = { 0, 0 };
+        RECT rcClient;
+        DWORD_PTR RefData = 0;
+        INT Saved;
+
+        if (!(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) || !GetClientRect(hwnd, &rcClient))
+            continue;
+        MapWindowPoints(hwnd, hwndHost, &ptOrigin, 1);
+        Saved = SaveDC(hdc);
+        OffsetViewportOrgEx(hdc, ptOrigin.x, ptOrigin.y, NULL);
+        IntersectClipRect(hdc, 0, 0, rcClient.right, rcClient.bottom);
+        SendMessageW(hwnd, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+        if (bGui && Gui.hwndCaret == hwnd &&
+            GetWindowSubclass(hwnd, ShellPlasmaChildProc, SHELL_PLASMA_CHILD_SUBCLASS, &RefData) && RefData &&
+            ((SHELL_PLASMA_CHILD *)RefData)->bCaret)
+        {
+            HBRUSH hbr = CreateSolidBrush(Caret);
+
+            if (hbr)
+            {
+                FillRect(hdc, &Gui.rcCaret, hbr);
+                DeleteObject(hbr);
+            }
+        }
+        RestoreDC(hdc, Saved);
+    }
+}
+
 BOOL
 ShellPlasmaDialogColors(HLNTSTYLE Style, COLORREF *Background, COLORREF *Text)
 {
