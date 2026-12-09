@@ -13,6 +13,7 @@
 
 typedef errno_t (__cdecl *PFN_GET_ERRNO)(int *);
 typedef errno_t (__cdecl *PFN_SET_ERRNO)(int);
+typedef int *(__cdecl *PFN_ERRNO)(void);
 
 static unsigned HandlerCalls;
 
@@ -51,9 +52,12 @@ START_TEST(errno_access)
     HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
     PFN_GET_ERRNO GetErrno;
     PFN_SET_ERRNO SetErrno;
+    PFN_ERRNO ErrnoPointer;
     _invalid_parameter_handler OldHandler;
     errno_t Status;
     size_t Index;
+    int *Pointer;
+    int ReadBack;
 
     ok(Ucrtbase != NULL, "ucrtbase.dll is not loaded\n");
     if (Ucrtbase == NULL)
@@ -61,10 +65,27 @@ START_TEST(errno_access)
 
     GetErrno = (PFN_GET_ERRNO)GetProcAddress(Ucrtbase, "_get_errno");
     SetErrno = (PFN_SET_ERRNO)GetProcAddress(Ucrtbase, "_set_errno");
+    ErrnoPointer = (PFN_ERRNO)GetProcAddress(Ucrtbase, "_errno");
     ok(GetErrno != NULL, "_get_errno is not exported\n");
     ok(SetErrno != NULL, "_set_errno is not exported\n");
-    if (GetErrno == NULL || SetErrno == NULL)
+    ok(ErrnoPointer != NULL, "_errno is not exported\n");
+    if (GetErrno == NULL || SetErrno == NULL || ErrnoPointer == NULL)
         return;
+
+    Pointer = ErrnoPointer();
+    ok(Pointer != NULL, "_errno returned NULL\n");
+    ok(ErrnoPointer() == Pointer, "_errno pointer is not stable\n");
+    if (Pointer != NULL)
+    {
+        *Pointer = 77;
+        ReadBack = 0;
+        Status = GetErrno(&ReadBack);
+        ok(Status == 0 && ReadBack == 77,
+           "_errno direct write: expected 0/77, got %d/%d\n", Status, ReadBack);
+        Status = SetErrno(44);
+        ok(Status == 0 && *Pointer == 44,
+           "_errno after _set_errno: expected 0/44, got %d/%d\n", Status, *Pointer);
+    }
 
     for (Index = 0; Index < ARRAYSIZE(Values); ++Index)
         CheckSetGet(SetErrno, GetErrno, Values[Index]);
