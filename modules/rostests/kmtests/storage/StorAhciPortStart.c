@@ -25,6 +25,7 @@
 
 #define TEST_PORTS 6
 #define TEST_PRESENT_PORTS ((1u << 0) | (1u << 5))
+#define TEST_NO_COMM_PORTS (1u << 3)
 #define TEST_ABAR_SIZE (AHCI_PORT_REGISTERS_OFFSET + TEST_PORTS * AHCI_PORT_REGISTERS_SIZE)
 #define TEST_TIMERS AHCI_MAX_PORTS
 
@@ -55,6 +56,7 @@ static LONG TestLockDepth;
 static ULONG TestRequestsWhileLocked;
 static PSCSI_REQUEST_BLOCK TestCompletedSrb;
 static UCHAR TestCompletedStatus;
+static ULONG TestEmptyPortsDoneRound;
 
 static
 BOOLEAN
@@ -62,6 +64,14 @@ TestPortPresent(
     _In_ ULONG Index)
 {
     return (TEST_PRESENT_PORTS & (1u << Index)) != 0;
+}
+
+static
+BOOLEAN
+TestPortNoComm(
+    _In_ ULONG Index)
+{
+    return (TEST_NO_COMM_PORTS & (1u << Index)) != 0;
 }
 
 static
@@ -141,7 +151,7 @@ TestReadRegister(
                 Value |= AHCI_PX_CMD_FR;
             return Value;
         case AHCI_PX_SSTS:
-            return TestPortPresent(Index) ? 0x113 : 0;
+            return TestPortPresent(Index) ? 0x113 : (TestPortNoComm(Index) ? 0x1 : 0);
         case AHCI_PX_TFD:
             return TestPortPresent(Index) ? 0x50 : 0x7F;
         case AHCI_PX_SIG:
@@ -540,6 +550,18 @@ TestRunTimers(VOID)
             ok(TestLargestStall <= 1000, "a timer callback stalled %lu microseconds\n", TestLargestStall);
             ok_eq_long(TestLockDepth, 0);
         }
+        if (TestEmptyPortsDoneRound == 0)
+        {
+            BOOLEAN Done = TRUE;
+
+            for (i = 0; i < TEST_PORTS; i++)
+            {
+                if (!TestPortPresent(i) && !TestPortNoComm(i) && TestAdapter.Ports[i].StartState != AhciStartIdle)
+                    Done = FALSE;
+            }
+            if (Done)
+                TestEmptyPortsDoneRound = Rounds;
+        }
     }
     return Rounds;
 }
@@ -569,14 +591,15 @@ TestStartAdapter(VOID)
     for (i = 1; i < 5; i++)
         ok_eq_hex(TestInquiry((UCHAR)i), SRB_STATUS_BUSY);
 
-    /* An empty port is given 20 ms for its link, one COMRESET and 100 ms more: twelve 10 ms ticks */
+    /* An empty port is given 30 ms without a reset; one whose phy sees a device without talking to it gets a COMRESET and 100 ms more */
     Rounds = TestRunTimers();
-    ok_eq_ulong(Rounds, 12);
+    ok_eq_ulong(Rounds, AHCI_START_LINK_TICKS + AHCI_START_RESET_TICKS);
+    ok_eq_ulong(TestEmptyPortsDoneRound, AHCI_START_LINK_TICKS);
     ok_eq_ulong(TestArmedTimers(), 0);
     ok_eq_ulong(TestRequestsWhileLocked, 0);
     for (i = 0; i < TEST_PORTS; i++)
     {
-        ok_eq_ulong(TestPorts[i].ComResets, TestPortPresent(i) ? 0 : 1);
+        ok_eq_ulong(TestPorts[i].ComResets, TestPortNoComm(i) ? 1 : 0);
         ok_eq_int(TestAdapter.Ports[i].DeviceType, TestPortPresent(i) ? AhciDeviceAta : AhciDeviceNone);
     }
     ok_eq_str(TestAdapter.Ports[0].Model, "LIBERNT TEST DISK");
@@ -605,6 +628,7 @@ START_TEST(StorAhciPortStart)
     TestPassiveRoutine = NULL;
     TestLockDepth = 0;
     TestRequestsWhileLocked = 0;
+    TestEmptyPortsDoneRound = 0;
 
     RtlZeroMemory(&ConfigInfo, sizeof(ConfigInfo));
     RtlZeroMemory(&Range, sizeof(Range));
