@@ -1029,7 +1029,7 @@ static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, i
 
 static ULONG CAL_MonthNameIndex(const CALDATETIME *CalDateTime)
 {
-    if (CalDateTime->CalId == CAL_HEBREW && !CAL_HebrewIsLeapYear((LONG)CalDateTime->Year) && CalDateTime->Month >= 6)
+    if (CalDateTime->CalId == CAL_HEBREW && !CAL_HebrewIsLeapYear((LONG)CalDateTime->Year) && CalDateTime->Month > 6)
         return CalDateTime->Month + 1;
     return CalDateTime->Month;
 }
