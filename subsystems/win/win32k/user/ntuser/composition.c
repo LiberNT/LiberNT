@@ -3932,6 +3932,16 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         }
         if (e == NULL)
             continue;
+        /* A layered window has no picture until its attributes are set or it is updated */
+        if (w->ExStyle & WS_EX_LAYERED)
+        {
+            BYTE LayerAlpha;
+            COLORREF LayerKey;
+            DWORD LayerFlags;
+
+            if (!IntCompositionGetLayered(w, &LayerAlpha, &LayerKey, &LayerFlags))
+                continue;
+        }
         NoRedirection = IntCompositionHasNoRedirectionBitmap(w);
         ASSERT(!NoRedirection || IntCompositionFrontStateAbsent(&e->Redirect));
         if (NoRedirection)

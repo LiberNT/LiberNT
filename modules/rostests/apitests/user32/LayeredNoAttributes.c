@@ -1,0 +1,112 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests that a shown layered window is not drawn before SetLayeredWindowAttributes
+ *              or UpdateLayeredWindow gives it a picture
+ * COPYRIGHT:   Copyright 2026 Sabaoon <sabaoongfx@gmail.com>
+ */
+
+#include "precomp.h"
+
+#define LN_BACK_CLASS  L"LayeredNoAttributesBack"
+#define LN_LAYER_CLASS L"LayeredNoAttributesLayer"
+
+static void PumpFor(DWORD Ms)
+{
+    DWORD End = GetTickCount() + Ms;
+    MSG Msg;
+
+    for (;;)
+    {
+        DWORD Now = GetTickCount();
+        if ((LONG)(End - Now) <= 0)
+            break;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, End - Now, QS_ALLINPUT);
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Msg);
+    }
+}
+
+static COLORREF ScreenPixel(int x, int y)
+{
+    HDC hdc = GetDC(NULL);
+    COLORREF Color = GetPixel(hdc, x, y);
+    ReleaseDC(NULL, hdc);
+    return Color;
+}
+
+static BOOL IsWhite(COLORREF Color)
+{
+    return Color != CLR_INVALID && GetRValue(Color) > 200 && GetGValue(Color) > 200 && GetBValue(Color) > 200;
+}
+
+static BOOL IsBlack(COLORREF Color)
+{
+    return Color != CLR_INVALID && GetRValue(Color) < 40 && GetGValue(Color) < 40 && GetBValue(Color) < 40;
+}
+
+START_TEST(LayeredNoAttributes)
+{
+    WNDCLASSW Class;
+    HWND Back, Layer;
+    COLORREF Color, Key = 0;
+    BYTE Alpha = 0;
+    DWORD Flags = 0;
+    int x = 150, y = 150;
+
+    ZeroMemory(&Class, sizeof(Class));
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    Class.lpszClassName = LN_BACK_CLASS;
+    RegisterClassW(&Class);
+    Class.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    Class.lpszClassName = LN_LAYER_CLASS;
+    RegisterClassW(&Class);
+
+    Back = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, LN_BACK_CLASS, L"", WS_POPUP | WS_VISIBLE,
+                           100, 100, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Back != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Back)
+        return;
+    UpdateWindow(Back);
+    PumpFor(700);
+
+    Color = ScreenPixel(x, y);
+    if (!IsWhite(Color))
+    {
+        skip("The screen cannot be read back here (pixel %06lx over a white window)\n", Color);
+        DestroyWindow(Back);
+        return;
+    }
+
+    Layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                            LN_LAYER_CLASS, L"", WS_POPUP, 120, 120, 100, 100,
+                            NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Layer != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Layer)
+    {
+        DestroyWindow(Back);
+        return;
+    }
+
+    ShowWindow(Layer, SW_SHOWNA);
+    UpdateWindow(Layer);
+    PumpFor(700);
+    ok(IsWindowVisible(Layer), "The layered window is not visible\n");
+    ok(!GetLayeredWindowAttributes(Layer, &Key, &Alpha, &Flags),
+       "GetLayeredWindowAttributes succeeded before any attributes were set\n");
+    Color = ScreenPixel(x, y);
+    ok(IsWhite(Color), "The layered window without attributes was drawn (pixel %06lx)\n", Color);
+
+    ok(SetLayeredWindowAttributes(Layer, 0, 255, LWA_ALPHA), "SetLayeredWindowAttributes failed with %lu\n",
+       GetLastError());
+    PumpFor(700);
+    Color = ScreenPixel(x, y);
+    ok(IsBlack(Color), "The layered window with alpha 255 was not drawn (pixel %06lx)\n", Color);
+
+    DestroyWindow(Layer);
+    DestroyWindow(Back);
+    UnregisterClassW(LN_BACK_CLASS, GetModuleHandleW(NULL));
+    UnregisterClassW(LN_LAYER_CLASS, GetModuleHandleW(NULL));
+}
