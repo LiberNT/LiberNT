@@ -2282,6 +2282,9 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
     NTSTATUS Status;
     ULONG Value = 0;
     SIZE_T i;
+    const BOOL UseBoundedYear = (Calendar >= CAL_GREGORIAN && Calendar <= CAL_GREGORIAN_US) ||
+                                (Calendar >= CAL_KOREA && Calendar <= CAL_GREGORIAN_XLIT_FRENCH) ||
+                                Calendar == CAL_PERSIAN || Calendar == CAL_UMALQURA;
 
     if ((CalType & ~CAL_USE_CP_ACP) != CAL_ITWODIGITYEARMAX)
     {
@@ -2296,7 +2299,7 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         return 0;
     }
 
-    if (Calendar == CAL_GREGORIAN)
+    if (UseBoundedYear)
     {
         if (!NT_SUCCESS(RtlStringCchCopyW(YearText, ARRAYSIZE(YearText), lpCalData)))
         {
@@ -2317,7 +2320,7 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         Value = Value * 10 + (ULONG)(lpCalData[i] - L'0');
     }
 
-    if (Calendar == CAL_GREGORIAN && Value < 99)
+    if (UseBoundedYear && Value < 99)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
@@ -2328,7 +2331,7 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
     Status = RtlIntegerToUnicodeString(Calendar, 10, &ValueName);
     if (NT_SUCCESS(Status))
     {
-        if (Calendar == CAL_GREGORIAN)
+        if (UseBoundedYear)
             RtlInitUnicodeString(&Data, YearText);
         else
             Status = RtlIntegerToUnicodeString(Value, 10, &Data);

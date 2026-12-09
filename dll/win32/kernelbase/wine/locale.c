@@ -2136,11 +2136,14 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     case CAL_ITWODIGITYEARMAX:
 #ifdef __REACTOS__
     {
+        const BOOL use_bounded_year = (id >= CAL_GREGORIAN && id <= CAL_GREGORIAN_US) ||
+                                      (id >= CAL_KOREA && id <= CAL_GREGORIAN_XLIT_FRENCH) ||
+                                      id == CAL_PERSIAN || id == CAL_UMALQURA;
         WCHAR override[11];
         if (!(type & CAL_NOUSEROVERRIDE) &&
             get_two_digit_year_max_override( id, &val, override, ARRAY_SIZE(override) ))
         {
-            if (id == CAL_GREGORIAN && !(type & CAL_RETURN_NUMBER))
+            if (use_bounded_year && !(type & CAL_RETURN_NUMBER))
                 return locale_return_data( override, wcslen(override) + 1, type, buffer, len );
             return cal_return_number( val, type, buffer, len, value );
         }
