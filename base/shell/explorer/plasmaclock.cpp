@@ -135,13 +135,15 @@ public:
     INT m_SlideLen;
     ULONGLONG m_AnimT0;
     ULONGLONG m_LastDismiss;
+    HBITMAP m_hbmFrame;
+    double m_SlideValue;
 
     CPlasmaClockWnd() :
         m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL), m_hWeekday(NULL), m_hDay(NULL), m_hMonth(NULL), m_FontH(0),
         m_TitleH(0), m_ToolHover(NULL), m_ToolPressed(NULL), m_Borders(LNT_FRAME_BORDER_ALL), m_uEdge(ABE_BOTTOM),
         m_ToolW(0), m_ToolH(0), m_View(PCV_DAYS), m_Year(0), m_Month(1), m_FirstDay(0), m_HotKind(PCH_NONE),
         m_HotIndex(-1), m_PressKind(PCH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bTracking(FALSE), m_WheelRest(0),
-        m_SlideLen(0), m_AnimT0(0), m_LastDismiss(0)
+        m_SlideLen(0), m_AnimT0(0), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0)
     {
         ZeroMemory(&m_rcAnchor, sizeof(m_rcAnchor));
         ZeroMemory(&m_Dialog, sizeof(m_Dialog));
@@ -169,6 +171,8 @@ public:
     ~CPlasmaClockWnd()
     {
         DeleteFonts();
+        if (m_hbmFrame)
+            DeleteObject(m_hbmFrame);
     }
 
     VOID DeleteFonts()
@@ -464,7 +468,7 @@ public:
         else
             m_Year += Direction * (m_View == PCV_YEARS ? 10 : 1);
         /* TODO: slide the grid like the Plasma calendar when the month, year or decade changes */
-        InvalidateRect(NULL, FALSE);
+        Redraw();
     }
 
     VOID MonthName(INT Month, PWSTR Text, INT Length)
@@ -503,18 +507,12 @@ public:
     VOID Paint(HDC hdc)
     {
         static const UINT Tabs[3] = { IDS_PC_DAYS, IDS_PC_MONTHS, IDS_PC_YEARS };
-        RECT rcAll = { 0, 0, m_Size.cx, m_Size.cy };
         COLORREF Back = Color(LntColorSetWindow, LntBackgroundNormal), Ink = Color(LntColorSetWindow, LntForegroundNormal);
         COLORREF Inactive = Color(LntColorSetWindow, LntForegroundInactive);
-        HBRUSH hbr = CreateSolidBrush(Back);
         WCHAR szText[64];
         HRGN hClip;
 
-        FillRect(hdc, &rcAll, hbr);
-        DeleteObject(hbr);
         SetBkMode(hdc, TRANSPARENT);
-        m_Engine->DrawFrame(m_Style, hdc, &rcAll, L"dialogs/background", NULL, m_Borders, m_Dpi, LntColorSetWindow,
-                            LntSvgStatusNormal);
         if (m_Engine->HasFrame(m_Style, L"widgets/plasmoidheading", L"header") == S_OK)
         {
             DrawFrame(hdc, m_rcHeading, L"widgets/plasmoidheading", L"header", LntColorSetHeader, 255,
@@ -605,39 +603,37 @@ public:
         }
     }
 
-    LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    static VOID PaintContent(PVOID Context, HDC hdc)
     {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(&ps), hdcMem;
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), m_Size.cx, -m_Size.cy, 1, 32, BI_RGB } };
-        PVOID Bits = NULL;
-        HBITMAP hbm;
-        HGDIOBJ hOld;
+        ((CPlasmaClockWnd *)Context)->Paint(hdc);
+    }
 
-        if (m_Size.cx > 0 && m_Size.cy > 0 && m_Style && m_Engine)
-        {
-            hbm = CreateDIBSection(hdc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
-            hdcMem = CreateCompatibleDC(hdc);
-            if (hbm && hdcMem)
-            {
-                hOld = SelectObject(hdcMem, hbm);
-                Paint(hdcMem);
-                BitBlt(hdc, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
-                SelectObject(hdcMem, hOld);
-            }
-            if (hdcMem)
-                DeleteDC(hdcMem);
-            if (hbm)
-                DeleteObject(hbm);
-        }
-        EndPaint(&ps);
-        return 0;
+    VOID Redraw()
+    {
+        if (m_hbmFrame)
+            DeleteObject(m_hbmFrame);
+        m_hbmFrame = m_Style && m_Engine ? ShellComposePlasmaDialog(m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders,
+                                                                    PaintContent, this)
+                                         : NULL;
+        if (m_hbmFrame)
+            ShellPlasmaSlideLayered(m_hWnd, m_hbmFrame, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
+                                    m_SlideValue);
     }
 
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (m_Style && m_Engine)
-            Paint((HDC)wParam);
+        HDC hdcMem;
+        HGDIOBJ hOld;
+
+        if (!m_hbmFrame)
+            return 0;
+        hdcMem = CreateCompatibleDC((HDC)wParam);
+        if (!hdcMem)
+            return 0;
+        hOld = SelectObject(hdcMem, m_hbmFrame);
+        BitBlt((HDC)wParam, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
+        SelectObject(hdcMem, hOld);
+        DeleteDC(hdcMem);
         return 0;
     }
 
@@ -737,7 +733,7 @@ public:
             default:
                 return;
         }
-        InvalidateRect(NULL, FALSE);
+        Redraw();
     }
 
     LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -757,7 +753,7 @@ public:
         {
             m_HotKind = Kind;
             m_HotIndex = Index;
-            InvalidateRect(NULL, FALSE);
+            Redraw();
         }
         return 0;
     }
@@ -767,7 +763,7 @@ public:
         m_bTracking = FALSE;
         m_HotKind = PCH_NONE;
         m_HotIndex = -1;
-        InvalidateRect(NULL, FALSE);
+        Redraw();
         return 0;
     }
 
@@ -780,7 +776,7 @@ public:
         m_HotIndex = m_PressIndex;
         if (m_PressKind != PCH_NONE)
             SetCapture();
-        InvalidateRect(NULL, FALSE);
+        Redraw();
         return 0;
     }
 
@@ -795,7 +791,7 @@ public:
         HitTest(pt, &Kind, &Index);
         m_PressKind = PCH_NONE;
         m_PressIndex = -1;
-        InvalidateRect(NULL, FALSE);
+        Redraw();
         if (Kind != PCH_NONE && Kind == Pressed && Index == PressedIndex)
             Trigger(Kind, Index);
         return 0;
@@ -842,8 +838,8 @@ public:
 
         if (wParam != PC_TIMER_ANIM)
             return 0;
-        ShellPlasmaSlideFrame(m_hWnd, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
-                              ShellPlasmaSlideValue(Elapsed, FALSE));
+        m_SlideValue = ShellPlasmaSlideValue(Elapsed, FALSE);
+        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
         if (Elapsed >= SHELL_PLASMA_SLIDE_MS)
             KillTimer(PC_TIMER_ANIM);
         return 0;
@@ -923,45 +919,30 @@ public:
         m_AnimT0 = GetTickCount64();
         ShellClearBackdrop(m_hWnd);
         SetWindowPos(HWND_TOPMOST, m_ptFinal.x, m_ptFinal.y, m_Size.cx, m_Size.cy, SWP_NOACTIVATE);
-        ShellPlasmaSlideFrame(m_hWnd, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen, 0.0);
+        m_SlideValue = 0.0;
+        Redraw();
+        ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hWnd);
-        InvalidateRect(NULL, FALSE);
-        UpdateWindow();
         SetTimer(PC_TIMER_ANIM, 10, NULL);
     }
 
     VOID Hide()
     {
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), m_Size.cx, -m_Size.cy, 1, 32, BI_RGB } };
-        PVOID Bits = NULL;
-        HBITMAP hbm;
-        HDC hdcMem;
-
         if (!IsWindow() || !IsWindowVisible())
             return;
         KillTimer(PC_TIMER_ANIM);
-        hbm = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
-        hdcMem = CreateCompatibleDC(NULL);
-        if (hbm && hdcMem)
+        if (m_hbmFrame)
         {
-            HGDIOBJ hOld = SelectObject(hdcMem, hbm);
-
-            Paint(hdcMem);
-            SelectObject(hdcMem, hOld);
-            ShellPlasmaSlideOut(hbm, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen);
-            hbm = NULL;
+            ShellPlasmaSlideOutLayered(m_hbmFrame, m_Style, m_Dpi, m_Borders, m_hwndPanel, m_uEdge, m_ptFinal, m_Size,
+                                       m_SlideLen);
+            m_hbmFrame = NULL;
         }
-        if (hdcMem)
-            DeleteDC(hdcMem);
-        if (hbm)
-            DeleteObject(hbm);
         ShowWindow(SW_HIDE);
     }
 
     BEGIN_MSG_MAP(CPlasmaClockWnd)
-        MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_PRINTCLIENT, OnPrintClient)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
         MESSAGE_HANDLER(WM_MOUSEMOVE, OnMouseMove)
@@ -980,7 +961,7 @@ static CPlasmaClockWnd *g_pPlasmaClock;
 
 BOOL PlasmaClock_Toggle(IN const RECT *prcAnchor)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(0);
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
 
     if (!Style)
         return FALSE;
