@@ -195,6 +195,7 @@ extern void func_fpcontrol_set(void);
 extern void func_fpcontrol_reset(void);
 extern void func_fpcontrol_native(void);
 extern void func_fmod(void);
+extern void func__cabs(void);
 extern void func_fmod_special(void);
 extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
@@ -649,6 +650,7 @@ const struct test winetest_testlist[] =
     { "fpcontrol_reset", func_fpcontrol_reset },
     { "fpcontrol_native", func_fpcontrol_native },
     { "fmod", func_fmod },
+    { "_cabs", func__cabs },
     { "fmod_special", func_fmod_special },
     { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
