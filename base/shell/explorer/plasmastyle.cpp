@@ -536,10 +536,359 @@ ShellPlasmaSlidePoint(UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen, double
     return SlideLen < Extent ? (BYTE)(Value * 255.0 + 0.5) : 255;
 }
 
+#define SHELL_PLASMA_SHADOW_SUBCLASS 0x504C5344
+
+typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT>
+    CPlasmaShadowTraits;
+
+class CPlasmaShadow : public CWindowImpl<CPlasmaShadow, CWindow, CPlasmaShadowTraits>
+{
+public:
+    DECLARE_WND_CLASS_EX(L"PlasmaShadow", 0, COLOR_WINDOW)
+
+    RECT m_rcOffset;
+    ULONG_PTR m_Transition;
+    BYTE m_Alpha;
+    HBITMAP m_hbm;
+    SIZE m_Size;
+
+    CPlasmaShadow() : m_Transition(0), m_Alpha(255), m_hbm(NULL)
+    {
+        SetRectEmpty(&m_rcOffset);
+        ZeroMemory(&m_Size, sizeof(m_Size));
+    }
+
+    ~CPlasmaShadow()
+    {
+        if (m_hbm)
+            DeleteObject(m_hbm);
+    }
+
+    LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        PAINTSTRUCT ps;
+
+        BeginPaint(&ps);
+        EndPaint(&ps);
+        return 0;
+    }
+
+    LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        HDC hdcMem;
+        HGDIOBJ hOld;
+
+        if (!m_hbm)
+            return 0;
+        hdcMem = CreateCompatibleDC((HDC)wParam);
+        if (!hdcMem)
+            return 0;
+        hOld = SelectObject(hdcMem, m_hbm);
+        BitBlt((HDC)wParam, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
+        SelectObject(hdcMem, hOld);
+        DeleteDC(hdcMem);
+        return 0;
+    }
+
+    LRESULT OnEraseBkgnd(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        return 1;
+    }
+
+    VOID OnFinalMessage(HWND) override
+    {
+        delete this;
+    }
+
+    BEGIN_MSG_MAP(CPlasmaShadow)
+        MESSAGE_HANDLER(WM_PAINT, OnPaint)
+        MESSAGE_HANDLER(WM_PRINTCLIENT, OnPrintClient)
+        MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
+    END_MSG_MAP()
+};
+
+static VOID
+ShellPlasmaUnpackPoint(ULONG_PTR Packed, LONG *x, LONG *y)
+{
+    *x = (LONG)(Packed & 0xFFFF) - 0x8000;
+    *y = (LONG)((Packed >> 16) & 0xFFFF) - 0x8000;
+}
+
+static VOID
+ShellPlasmaShadowMirrorTransition(HWND hwnd, CPlasmaShadow *pShadow)
+{
+    ULONG_PTR Transition = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION);
+    ULONG_PTR FromLT = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION_FROM_LT);
+    ULONG_PTR FromRB = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION_FROM_RB);
+    RECT rcFrom;
+
+    if (Transition == pShadow->m_Transition)
+        return;
+    pShadow->m_Transition = Transition;
+    if (FromLT && FromRB)
+    {
+        ShellPlasmaUnpackPoint(FromLT, &rcFrom.left, &rcFrom.top);
+        ShellPlasmaUnpackPoint(FromRB, &rcFrom.right, &rcFrom.bottom);
+        SetPropW(pShadow->m_hWnd, DWM_PROP_TRANSITION_FROM_LT,
+                 (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(rcFrom.left + pShadow->m_rcOffset.left,
+                                                         rcFrom.top + pShadow->m_rcOffset.top));
+        SetPropW(pShadow->m_hWnd, DWM_PROP_TRANSITION_FROM_RB,
+                 (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(rcFrom.right + pShadow->m_rcOffset.right,
+                                                         rcFrom.bottom + pShadow->m_rcOffset.bottom));
+    }
+    else
+    {
+        RemovePropW(pShadow->m_hWnd, DWM_PROP_TRANSITION_FROM_LT);
+        RemovePropW(pShadow->m_hWnd, DWM_PROP_TRANSITION_FROM_RB);
+    }
+    SetPropW(pShadow->m_hWnd, DWM_PROP_TRANSITION, (HANDLE)Transition);
+}
+
+static VOID
+ShellPlasmaShadowSync(HWND hwnd, CPlasmaShadow *pShadow)
+{
+    RECT rc;
+
+    if (!GetWindowRect(hwnd, &rc))
+        return;
+    ShellPlasmaShadowMirrorTransition(hwnd, pShadow);
+    pShadow->SetWindowPos(hwnd, rc.left + pShadow->m_rcOffset.left, rc.top + pShadow->m_rcOffset.top, 0, 0,
+                          SWP_NOSIZE | SWP_NOACTIVATE | (::IsWindowVisible(hwnd) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+}
+
+static LRESULT CALLBACK
+ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR Id, DWORD_PTR RefData)
+{
+    CPlasmaShadow *pShadow = (CPlasmaShadow *)RefData;
+    LRESULT Result;
+
+    if (uMsg == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id);
+        pShadow->DestroyWindow();
+        return DefSubclassProc(hwnd, uMsg, wParam, lParam);
+    }
+    Result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
+    if (uMsg == WM_WINDOWPOSCHANGED)
+        ShellPlasmaShadowSync(hwnd, pShadow);
+    return Result;
+}
+
+static CPlasmaShadow *
+ShellPlasmaShadowOf(HWND hwnd)
+{
+    DWORD_PTR RefData = 0;
+
+    if (!GetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, &RefData))
+        return NULL;
+    return (CPlasmaShadow *)RefData;
+}
+
+static VOID
+ShellPlasmaShadowRemove(HWND hwnd)
+{
+    CPlasmaShadow *pShadow = ShellPlasmaShadowOf(hwnd);
+
+    if (!pShadow)
+        return;
+    RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS);
+    pShadow->DestroyWindow();
+}
+
+static VOID
+ShellPlasmaSplit(LONG *pFirstEnd, LONG *pSecondStart, LONG FirstStart, LONG SecondEnd)
+{
+    LONG End, Start, Half;
+
+    if (*pFirstEnd <= *pSecondStart)
+        return;
+    End = min(*pFirstEnd, SecondEnd);
+    Start = max(FirstStart, *pSecondStart);
+    Half = (End - Start) / 2;
+    *pFirstEnd = End - Half;
+    *pSecondStart = Start + Half;
+}
+
+static VOID
+ShellPlasmaCorner(RECT *prc, SIZE Tile, LONG x, LONG y, BOOL bRight, BOOL bBottom, LONG xEmpty, LONG yEmpty)
+{
+    if (Tile.cx > 0 && Tile.cy > 0)
+        SetRect(prc, bRight ? x - Tile.cx : x, bBottom ? y - Tile.cy : y, bRight ? x : x + Tile.cx,
+                bBottom ? y : y + Tile.cy);
+    else
+        SetRect(prc, xEmpty, yEmpty, xEmpty, yEmpty);
+}
+
+VOID
+ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders)
+{
+    enum
+    {
+        TL,
+        T,
+        TR,
+        R,
+        BR,
+        B,
+        BL,
+        L,
+        TILES
+    };
+    static const PCWSTR Tiles[TILES] = { L"shadow-topleft",     L"shadow-top",    L"shadow-topright",
+                                         L"shadow-right",       L"shadow-bottomright", L"shadow-bottom",
+                                         L"shadow-bottomleft",  L"shadow-left" };
+    static const DWORD Needs[TILES] = { LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_LEFT,     LNT_FRAME_BORDER_TOP,
+                                        LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_RIGHT,    LNT_FRAME_BORDER_RIGHT,
+                                        LNT_FRAME_BORDER_BOTTOM | LNT_FRAME_BORDER_RIGHT, LNT_FRAME_BORDER_BOTTOM,
+                                        LNT_FRAME_BORDER_BOTTOM | LNT_FRAME_BORDER_LEFT,  LNT_FRAME_BORDER_LEFT };
+    static const PCWSTR Hints[4] = { L"shadow-hint-left-margin", L"shadow-hint-top-margin",
+                                     L"shadow-hint-right-margin", L"shadow-hint-bottom-margin" };
+    static const DWORD HintSides[4] = { LNT_FRAME_BORDER_LEFT, LNT_FRAME_BORDER_TOP, LNT_FRAME_BORDER_RIGHT,
+                                        LNT_FRAME_BORDER_BOTTOM };
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    CPlasmaShadow *pShadow = ShellPlasmaShadowOf(hwnd);
+    SIZE Size[TILES] = {}, Hint;
+    LONG Pad[4] = {}, Edge[4], Left, Top, Right, Bottom;
+    RECT rc[TILES], rcWindow;
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
+    PVOID Bits = NULL;
+    HBITMAP hbm = NULL;
+    HDC hdcMem = NULL;
+    HGDIOBJ hOld = NULL;
+    POINT ptDst, ptSrc = { 0, 0 };
+    SIZE Extent;
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    BOOL bAny = FALSE;
+
+    if (!Engine || !Style || !ShellPlasmaComposited() || Width < 5 || Height < 5)
+    {
+        ShellPlasmaShadowRemove(hwnd);
+        return;
+    }
+    for (UINT i = 0; i < TILES; i++)
+    {
+        if ((Borders & Needs[i]) == Needs[i] &&
+            Engine->ElementSize(Style, L"dialogs/background", Tiles[i], Dpi, &Size[i]) != S_OK)
+            ZeroMemory(&Size[i], sizeof(Size[i]));
+        if ((Borders & Needs[i]) != Needs[i] || Size[i].cx <= 0 || Size[i].cy <= 0)
+            ZeroMemory(&Size[i], sizeof(Size[i]));
+        bAny |= Size[i].cx > 0;
+    }
+    for (UINT i = 0; i < 4; i++)
+    {
+        if (!(Borders & HintSides[i]))
+            continue;
+        if (Engine->ElementSize(Style, L"dialogs/background", Hints[i], Dpi, &Hint) == S_OK)
+            Pad[i] = i & 1 ? Hint.cy : Hint.cx;
+        else
+            Pad[i] = i == 0 ? Size[L].cx : i == 1 ? Size[T].cy : i == 2 ? Size[R].cx : Size[B].cy;
+    }
+    if (!bAny)
+    {
+        ShellPlasmaShadowRemove(hwnd);
+        return;
+    }
+    Left = -Pad[0];
+    Top = -Pad[1];
+    Right = Width + Pad[2];
+    Bottom = Height + Pad[3];
+    Edge[0] = max(Size[TL].cx, max(Size[L].cx, Size[BL].cx));
+    Edge[1] = max(Size[TL].cy, max(Size[T].cy, Size[TR].cy));
+    Edge[2] = max(Size[TR].cx, max(Size[R].cx, Size[BR].cx));
+    Edge[3] = max(Size[BR].cy, max(Size[B].cy, Size[BL].cy));
+    ShellPlasmaCorner(&rc[TL], Size[TL], Left, Top, FALSE, FALSE, Left + Edge[0], Top + Edge[1]);
+    ShellPlasmaCorner(&rc[TR], Size[TR], Right, Top, TRUE, FALSE, Right - Edge[2], Top + Edge[1]);
+    ShellPlasmaCorner(&rc[BR], Size[BR], Right, Bottom, TRUE, TRUE, Right - Edge[2], Bottom - Edge[3]);
+    ShellPlasmaCorner(&rc[BL], Size[BL], Left, Bottom, FALSE, TRUE, Left + Edge[0], Bottom - Edge[3]);
+    ShellPlasmaSplit(&rc[TL].right, &rc[TR].left, rc[TL].left, rc[TR].right);
+    ShellPlasmaSplit(&rc[BL].right, &rc[BR].left, rc[BL].left, rc[BR].right);
+    ShellPlasmaSplit(&rc[TL].bottom, &rc[BL].top, rc[TL].top, rc[BL].bottom);
+    ShellPlasmaSplit(&rc[TR].bottom, &rc[BR].top, rc[TR].top, rc[BR].bottom);
+    SetRect(&rc[T], rc[TL].right, Top, rc[TR].left, Top + Size[T].cy);
+    SetRect(&rc[R], Right - Size[R].cx, rc[TR].bottom, Right, rc[BR].top);
+    SetRect(&rc[B], rc[BL].right, Bottom - Size[B].cy, rc[BR].left, Bottom);
+    SetRect(&rc[L], Left, rc[TL].bottom, Left + Size[L].cx, rc[BL].top);
+    ShellPlasmaSplit(&rc[L].right, &rc[R].left, rc[L].left, rc[R].right);
+    ShellPlasmaSplit(&rc[T].bottom, &rc[B].top, rc[T].top, rc[B].bottom);
+
+    Extent.cx = Right - Left;
+    Extent.cy = Bottom - Top;
+    Info.bmiHeader.biWidth = Extent.cx;
+    Info.bmiHeader.biHeight = -Extent.cy;
+    hbm = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    hdcMem = hbm ? CreateCompatibleDC(NULL) : NULL;
+    if (!hdcMem)
+    {
+        if (hbm)
+            DeleteObject(hbm);
+        ShellPlasmaShadowRemove(hwnd);
+        return;
+    }
+    hOld = SelectObject(hdcMem, hbm);
+    for (UINT i = 0; i < TILES; i++)
+    {
+        RECT rcTile = rc[i];
+        INT Saved;
+
+        if (Size[i].cx <= 0 || rc[i].right <= rc[i].left || rc[i].bottom <= rc[i].top)
+            continue;
+        if (i == TL || i == TR || i == BR || i == BL)
+        {
+            rcTile.left = i == TR || i == BR ? Right - Size[i].cx : Left;
+            rcTile.top = i == BL || i == BR ? Bottom - Size[i].cy : Top;
+            rcTile.right = rcTile.left + Size[i].cx;
+            rcTile.bottom = rcTile.top + Size[i].cy;
+        }
+        OffsetRect(&rcTile, -Left, -Top);
+        Saved = SaveDC(hdcMem);
+        IntersectClipRect(hdcMem, rc[i].left - Left, rc[i].top - Top, rc[i].right - Left, rc[i].bottom - Top);
+        Engine->DrawElement(Style, hdcMem, &rcTile, L"dialogs/background", Tiles[i], LntColorSetWindow,
+                            LntSvgStatusNormal);
+        RestoreDC(hdcMem, Saved);
+    }
+    if (!pShadow)
+    {
+        pShadow = new CPlasmaShadow();
+        if (pShadow && !pShadow->Create(NULL, CWindow::rcDefault, NULL))
+        {
+            delete pShadow;
+            pShadow = NULL;
+        }
+        if (pShadow)
+        {
+            pShadow->m_Transition = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION);
+            if (!SetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, (DWORD_PTR)pShadow))
+            {
+                pShadow->DestroyWindow();
+                pShadow = NULL;
+            }
+        }
+    }
+    if (pShadow && GetWindowRect(hwnd, &rcWindow))
+    {
+        SetRect(&pShadow->m_rcOffset, Left, Top, Right - Width, Bottom - Height);
+        ptDst.x = rcWindow.left + Left;
+        ptDst.y = rcWindow.top + Top;
+        Blend.SourceConstantAlpha = pShadow->m_Alpha;
+        UpdateLayeredWindow(pShadow->m_hWnd, NULL, &ptDst, &Extent, hdcMem, &ptSrc, 0, &Blend, ULW_ALPHA);
+        if (pShadow->m_hbm)
+            DeleteObject(pShadow->m_hbm);
+        pShadow->m_hbm = hbm;
+        pShadow->m_Size = Extent;
+        hbm = NULL;
+        ShellPlasmaShadowSync(hwnd, pShadow);
+    }
+    SelectObject(hdcMem, hOld);
+    DeleteDC(hdcMem);
+    if (hbm)
+        DeleteObject(hbm);
+}
+
 VOID
 ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen,
                         double Value)
 {
+    CPlasmaShadow *pShadow = ShellPlasmaShadowOf(hwnd);
     POINT pt, ptSrc = { 0, 0 };
     BLENDFUNCTION Blend = { AC_SRC_OVER, 0, ShellPlasmaSlidePoint(uEdge, ptFinal, Size, SlideLen, Value, &pt),
                             AC_SRC_ALPHA };
@@ -555,7 +904,14 @@ ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge, POIN
         SelectObject(hdcMem, hOld);
         DeleteDC(hdcMem);
     }
+    if (pShadow && pShadow->m_Alpha != Blend.SourceConstantAlpha)
+    {
+        pShadow->m_Alpha = Blend.SourceConstantAlpha;
+        UpdateLayeredWindow(pShadow->m_hWnd, NULL, NULL, NULL, NULL, NULL, 0, &Blend, ULW_ALPHA);
+    }
     SetWindowPos(hwnd, hwndPanel ? hwndPanel : HWND_TOPMOST, pt.x, pt.y, 0, 0, Flags);
+    if (pShadow)
+        ShellPlasmaShadowSync(hwnd, pShadow);
 }
 
 typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT>
@@ -650,6 +1006,7 @@ ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD
         delete pGhost;
         return;
     }
+    ShellPlasmaShadow(pGhost->m_hWnd, Style, Size.cx, Size.cy, Dpi, Borders);
     ShellPlasmaSlideLayered(pGhost->m_hWnd, hbmComposed, hwndPanel, uEdge, ptFinal, Size, SlideLen, 1.0);
     ShellPlasmaBlurBehind(pGhost->m_hWnd, Style, Size.cx, Size.cy, Dpi, Borders);
     pGhost->ShowWindow(SW_SHOWNOACTIVATE);
