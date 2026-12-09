@@ -32,7 +32,7 @@ static const UI64TOA_CASE Cases[] =
 
 START_TEST(_ui64toa)
 {
-    HMODULE Msvcrt = GetModuleHandleA("msvcrt.dll");
+    HMODULE Msvcrt = GetModuleHandleA(TEST_DLL_NAME);
     PFN_UI64TOA p_ui64toa = (PFN_UI64TOA)GetProcAddress(Msvcrt, "_ui64toa");
     PFN_UI64TOW p_ui64tow = (PFN_UI64TOW)GetProcAddress(Msvcrt, "_ui64tow");
 
