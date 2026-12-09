@@ -107,6 +107,7 @@ list(APPEND SOURCE
     _mbsnextc_l.c
     iswprint.c
     ../crt/ceil.c
+    ../crt/floor.c
     strstr.c
     iswupper.c
     nearbyint.c

@@ -132,6 +132,7 @@ extern void func_expm1(void);
 extern void func__mbsnextc_l(void);
 extern void func_iswprint(void);
 extern void func_ceil(void);
+extern void func_floor(void);
 extern void func_strstr(void);
 extern void func_iswupper(void);
 extern void func_nearbyint(void);
@@ -462,6 +463,7 @@ const struct test winetest_testlist[] =
     { "_mbsnextc_l", func__mbsnextc_l },
     { "iswprint", func_iswprint },
     { "ceil", func_ceil },
+    { "floor", func_floor },
     { "strstr", func_strstr },
     { "iswupper", func_iswupper },
     { "nearbyint", func_nearbyint },
