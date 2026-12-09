@@ -6443,6 +6443,34 @@ static void wined3d_resource_desc_from_ddraw(struct ddraw *ddraw,
         wined3d_desc->usage |= WINED3DUSAGE_LEGACY_CUBEMAP;
 }
 
+static unsigned int ddraw_surface_sysmem_pitch(struct ddraw *ddraw, const DDSURFACEDESC2 *desc,
+        const struct wined3d_resource_desc *wined3d_desc)
+{
+    unsigned int packed_pitch, pitch, bytes_per_pixel;
+
+    if (sizeof(void *) == sizeof(DWORD))
+        return 0;
+    if ((desc->ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN))
+            != (DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN))
+        return 0;
+    if (desc->ddsCaps.dwCaps & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER))
+        return 0;
+    if (desc->ddpfPixelFormat.dwFlags & DDPF_FOURCC)
+        return 0;
+    if (!desc->ddpfPixelFormat.dwRGBBitCount || (desc->ddpfPixelFormat.dwRGBBitCount & 7))
+        return 0;
+
+    bytes_per_pixel = desc->ddpfPixelFormat.dwRGBBitCount / 8;
+    packed_pitch = wined3d_calculate_format_pitch(ddraw->wined3d_adapter, wined3d_desc->format, wined3d_desc->width);
+    pitch = (packed_pitch + 3) & ~3u;
+    if (pitch == ((packed_pitch + DDRAW_STRIDE_ALIGNMENT - 1) & ~(DDRAW_STRIDE_ALIGNMENT - 1)))
+        return 0;
+    /* FIXME: A DWORD aligned pitch that is not a multiple of the pixel size keeps the default alignment. */
+    if (pitch % bytes_per_pixel)
+        return 0;
+    return pitch;
+}
+
 static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *ddraw,
         unsigned int layers, unsigned int levels, bool sysmem_fallback, bool reserve_memory)
 {
@@ -6489,6 +6517,10 @@ static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *d
 
             pitch = desc->lPitch;
         }
+    }
+    else if (layers == 1 && levels == 1)
+    {
+        pitch = ddraw_surface_sysmem_pitch(ddraw, desc, &wined3d_desc);
     }
 
     draw_bind_flags = wined3d_desc.bind_flags;
@@ -6556,8 +6588,8 @@ static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *d
         }
     }
 
-    if ((desc->dwFlags & DDSD_LPSURFACE)
-            && FAILED(hr = wined3d_texture_update_desc(wined3d_texture, 0, desc->lpSurface, pitch)))
+    if (((desc->dwFlags & DDSD_LPSURFACE) || pitch) && FAILED(hr = wined3d_texture_update_desc(wined3d_texture,
+            0, (desc->dwFlags & DDSD_LPSURFACE) ? desc->lpSurface : NULL, pitch)))
     {
         ERR("Failed to set surface memory, hr %#lx.\n", hr);
         goto fail;
