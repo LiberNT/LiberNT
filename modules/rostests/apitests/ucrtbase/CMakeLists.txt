@@ -28,6 +28,7 @@ list(APPEND SOURCE
     stdio_nolock_narrow.c
     stdio_nolock_wide.c
     stdio_nolock_fileops.c
+    stdio_lock_file.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
