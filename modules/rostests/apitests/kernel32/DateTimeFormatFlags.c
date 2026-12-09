@@ -5651,6 +5651,46 @@ static void TestRegionalGregorianMonthMetadata(void)
            Cases[Index].Month, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
     }
 }
+static void TestRegionalWeekSettings(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Type;
+        DWORD Number;
+        const WCHAR *Text;
+    } Cases[] =
+    {
+        {L"ar-AE", LOCALE_IFIRSTDAYOFWEEK, 5, L"5"},
+        {L"arn-CL", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"blo-BJ", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"bqi-IR", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"bua-RU", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"ckb-IQ", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+        {L"cop-EG", LOCALE_IFIRSTDAYOFWEEK, 6, L"6"},
+    };
+    WCHAR Text[8];
+    DWORD Number;
+    unsigned int Index;
+    int Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetLocaleInfoEx(Cases[Index].Locale, Cases[Index].Type | LOCALE_NOUSEROVERRIDE,
+                               Text, ARRAYSIZE(Text));
+        ok(Size == 2 && !lstrcmpW(Text, Cases[Index].Text),
+           "%s field %#lx returned %s (%d), expected %s\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Type, wine_dbgstr_w(Size > 0 ? Text : NULL), Size, wine_dbgstr_w(Cases[Index].Text));
+
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Cases[Index].Locale,
+                               Cases[Index].Type | LOCALE_NOUSEROVERRIDE | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == sizeof(Number) / sizeof(WCHAR) && Number == Cases[Index].Number,
+           "%s field %#lx returned %lu (%d), expected %lu\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Type, Number, Size, Cases[Index].Number);
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5713,6 +5753,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalWeekSettings();
     TestRegionalGregorianMonthMetadata();
     TestRegionalGregorianWeekdayMetadata();
     TestGregorianGenitiveMonthContext();
