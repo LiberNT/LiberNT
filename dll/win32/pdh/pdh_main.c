@@ -383,7 +383,6 @@ static const WCHAR processor_countersW[] = L"% Processor Time\0";
 static const WCHAR processor_information_countersW[] =
     L"% Processor Time\0Processor Frequency\0% of Maximum Frequency\0% Processor Utility\0";
 static const WCHAR system_countersW[] = L"System Up Time\0";
-static const WCHAR empty_multiszW[] = L"\0";
 
 static BOOL is_local_machine( const WCHAR *name, DWORD len )
 {
@@ -417,6 +416,11 @@ static BOOL pdh_match_path( LPCWSTR fullpath, LPCWSTR path )
 static PDH_STATUS write_multiszW( const WCHAR *source, DWORD required, WCHAR *buffer, DWORD *size )
 {
     if (!size) return PDH_INVALID_ARGUMENT;
+    if (!required)
+    {
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
     if (!buffer || *size < required)
     {
         if (buffer && *size) buffer[0] = 0;
@@ -2591,6 +2595,61 @@ PDH_STATUS WINAPI PdhMakeCounterPathW( PDH_COUNTER_PATH_ELEMENTS_W *e, LPWSTR bu
     return ret;
 }
 
+static DWORD multisz_wa_length( const WCHAR *source, DWORD length )
+{
+    if (!length) return 0;
+    return WideCharToMultiByte( CP_ACP, 0, source, length, NULL, 0, NULL, NULL );
+}
+
+static PDH_STATUS enum_object_items_aw( const WCHAR *sourceW, const WCHAR *machineW, const WCHAR *objectW,
+                                        char *counters, DWORD *counters_length, char *instances,
+                                        DWORD *instances_length, DWORD detail, DWORD flags )
+{
+    WCHAR *countersW, *instancesW;
+    DWORD counters_lengthW = 0, instances_lengthW = 0, counters_needed, instances_needed;
+    PDH_STATUS ret;
+
+    ret = PdhEnumObjectItemsW( sourceW, machineW, objectW, NULL, &counters_lengthW, NULL, &instances_lengthW,
+                               detail, flags );
+    if (ret != PDH_MORE_DATA) return ret;
+
+    countersW = malloc( max( counters_lengthW, 1 ) * sizeof(WCHAR) );
+    instancesW = malloc( max( instances_lengthW, 1 ) * sizeof(WCHAR) );
+    if (!countersW || !instancesW)
+    {
+        free( countersW );
+        free( instancesW );
+        return PDH_MEMORY_ALLOCATION_FAILURE;
+    }
+
+    ret = PdhEnumObjectItemsW( sourceW, machineW, objectW, countersW, &counters_lengthW, instancesW,
+                               &instances_lengthW, detail, flags );
+    if (ret == ERROR_SUCCESS)
+    {
+        counters_needed = multisz_wa_length( countersW, counters_lengthW );
+        instances_needed = multisz_wa_length( instancesW, instances_lengthW );
+        if (*counters_length < counters_needed || (counters_needed && !counters) ||
+            *instances_length < instances_needed || (instances_needed && !instances))
+        {
+            if (counters && *counters_length) counters[0] = 0;
+            if (instances && *instances_length) instances[0] = 0;
+            ret = PDH_MORE_DATA;
+        }
+        else
+        {
+            if (counters_needed)
+                WideCharToMultiByte( CP_ACP, 0, countersW, counters_lengthW, counters, counters_needed, NULL, NULL );
+            if (instances_needed)
+                WideCharToMultiByte( CP_ACP, 0, instancesW, instances_lengthW, instances, instances_needed, NULL, NULL );
+        }
+        *counters_length = counters_needed;
+        *instances_length = instances_needed;
+    }
+    free( countersW );
+    free( instancesW );
+    return ret;
+}
+
 /***********************************************************************
  *              PdhEnumObjectItemsA   (PDH.@)
  */
@@ -2598,11 +2657,29 @@ PDH_STATUS WINAPI PdhEnumObjectItemsA(LPCSTR szDataSource, LPCSTR szMachineName,
                                       LPSTR mszCounterList, LPDWORD pcchCounterListLength, LPSTR mszInstanceList,
                                       LPDWORD pcchInstanceListLength, DWORD dwDetailLevel, DWORD dwFlags)
 {
-    FIXME("%s, %s, %s, %p, %p, %p, %p, %ld, 0x%lx: stub\n", debugstr_a(szDataSource), debugstr_a(szMachineName),
-         debugstr_a(szObjectName), mszCounterList, pcchCounterListLength, mszInstanceList,
-         pcchInstanceListLength, dwDetailLevel, dwFlags);
+    WCHAR *sourceW = NULL, *machineW = NULL, *objectW = NULL;
+    PDH_STATUS ret;
 
-    return PDH_NOT_IMPLEMENTED;
+    TRACE("%s, %s, %s, %p, %p, %p, %p, %ld, 0x%lx\n", debugstr_a(szDataSource), debugstr_a(szMachineName),
+          debugstr_a(szObjectName), mszCounterList, pcchCounterListLength, mszInstanceList,
+          pcchInstanceListLength, dwDetailLevel, dwFlags);
+
+    if (!szObjectName || !pcchCounterListLength || !pcchInstanceListLength) return PDH_INVALID_ARGUMENT;
+    if ((szDataSource && !(sourceW = pdh_strdup_aw( szDataSource ))) ||
+        (szMachineName && !(machineW = pdh_strdup_aw( szMachineName ))) ||
+        !(objectW = pdh_strdup_aw( szObjectName )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+    }
+    else
+    {
+        ret = enum_object_items_aw( sourceW, machineW, objectW, mszCounterList, pcchCounterListLength,
+                                    mszInstanceList, pcchInstanceListLength, dwDetailLevel, dwFlags );
+    }
+    free( sourceW );
+    free( machineW );
+    free( objectW );
+    return ret;
 }
 
 /***********************************************************************
@@ -2649,8 +2726,8 @@ PDH_STATUS WINAPI PdhEnumObjectItemsW(LPCWSTR szDataSource, LPCWSTR szMachineNam
     {
         counter_source = system_countersW;
         counter_required = ARRAY_SIZE(system_countersW);
-        instance_source = empty_multiszW;
-        instance_required = ARRAY_SIZE(empty_multiszW);
+        instance_source = NULL;
+        instance_required = 0;
     }
     else return PDH_CSTATUS_NO_OBJECT;
 
