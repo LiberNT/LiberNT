@@ -12,6 +12,7 @@
 #include <d3d11.h>
 #include <dwmframe.h>
 #include <libernt/dxgi_dcomp.h>
+#include <libernt/dxgi_frames.h>
 #include <math.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
@@ -198,6 +199,7 @@ public:
     UINT record_order[NATIVE12_SWAPCHAIN_RECORDS] = {};
     bool record_busy[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_head = 0, record_count = 0;
+    LONG frames_completed = 0, frames_dropped = 0;
     SRWLOCK record_lock = SRWLOCK_INIT;
     HANDLE worker = NULL, worker_wake = NULL, worker_space = NULL, worker_idle = NULL, worker_stop = NULL;
     HANDLE worker_copy = NULL;
@@ -330,6 +332,21 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT *size, void *data) override
     {
+        if (IsEqualGUID(guid, GUID_LiberNTSwapChainFrames))
+        {
+            if (!size) return E_INVALIDARG;
+            if (*size < sizeof(LIBERNT_SWAPCHAIN_FRAMES) || !data)
+            {
+                *size = sizeof(LIBERNT_SWAPCHAIN_FRAMES);
+                return data ? DXGI_ERROR_MORE_DATA : S_OK;
+            }
+            LIBERNT_SWAPCHAIN_FRAMES frames;
+            frames.Completed = static_cast<ULONG>(InterlockedCompareExchange(&frames_completed, 0, 0));
+            frames.Dropped = static_cast<ULONG>(InterlockedCompareExchange(&frames_dropped, 0, 0));
+            memcpy(data, &frames, sizeof(frames));
+            *size = sizeof(frames);
+            return S_OK;
+        }
         if (IsEqualGUID(guid, GUID_LiberNTDCompSurfaceToken))
         {
             if (!composition) return DXGI_ERROR_NOT_FOUND;
@@ -1735,6 +1752,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     if (record.foreign && FAILED(copy_fence->SetEventOnCompletion(record.copy_value, worker_copy))) done = NULL;
     HANDLE handles[2] = {worker_stop, done};
     bool completed = done && WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+    InterlockedIncrement(completed ? &frames_completed : &frames_dropped);
     if (record.foreign)
     {
         HRESULT hr = completed ? PublishForeign(slot) : S_OK;
