@@ -233,8 +233,7 @@ table_info[] =
     {sizeof(float),  PRES_VT_FLOAT }, /* PRES_REGTAB_OCONST */
     {sizeof(BOOL),   PRES_VT_BOOL  }, /* PRES_REGTAB_OBCONST */
     {sizeof(int),    PRES_VT_INT,  }, /* PRES_REGTAB_OICONST */
-    /* TODO: use double precision for 64 bit */
-    {sizeof(float),  PRES_VT_FLOAT }  /* PRES_REGTAB_TEMP */
+    {sizeof(double), PRES_VT_DOUBLE}  /* PRES_REGTAB_TEMP */
 };
 
 static const char *table_symbol[] =
