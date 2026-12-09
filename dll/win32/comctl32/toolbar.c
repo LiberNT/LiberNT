@@ -1548,6 +1548,18 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
     btnPtr = infoPtr->buttons;
     x  = infoPtr->nIndent;
     width = infoPtr->client_rect.right - infoPtr->client_rect.left;
+#ifdef __REACTOS__
+    if (infoPtr->dwStyle & CCS_VERT)
+    {
+        HWND hwndWidth = GetParent(infoPtr->hwndSelf);
+        RECT rcWidth;
+
+        if (!hwndWidth || (infoPtr->dwStyle & (CCS_NORESIZE | CCS_NOPARENTALIGN)))
+            hwndWidth = infoPtr->hwndSelf;
+        if (GetWindowRect(hwndWidth, &rcWidth))
+            width = rcWidth.right - rcWidth.left;
+    }
+#endif
 
     bButtonWrap = FALSE;
 
@@ -1561,6 +1573,20 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
 
 	if (btnPtr[i].fsState & TBSTATE_HIDDEN)
 	    continue;
+
+#ifdef __REACTOS__
+        if ((infoPtr->dwStyle & CCS_VERT) && (btnPtr[i].fsStyle & BTNS_SEP))
+        {
+            for (j = i - 1; j >= 0 && (btnPtr[j].fsState & TBSTATE_HIDDEN); j--)
+                ;
+            if (j >= 0)
+                btnPtr[j].fsState |= TBSTATE_WRAP;
+            btnPtr[i].fsState |= TBSTATE_WRAP;
+            x = infoPtr->nIndent;
+            bButtonWrap = FALSE;
+            continue;
+        }
+#endif
 
         if (btnPtr[i].cx > 0)
             cx = btnPtr[i].cx;
@@ -1816,10 +1842,15 @@ static inline SIZE TOOLBAR_MeasureButton(const TOOLBAR_INFO *infoPtr, SIZE sizeS
             sizeButton.cy += infoPtr->szPadding.cy;
 
         /* calculate button width */
+#ifdef __REACTOS__
+        sizeButton.cx = max(sizeString.cx, infoPtr->nBitmapWidth) + infoPtr->iListGap +
+            infoPtr->nBitmapWidth + infoPtr->szPadding.cx;
+#else
         sizeButton.cx = 2*GetSystemMetrics(SM_CXEDGE) +
             infoPtr->nBitmapWidth + infoPtr->iListGap;
         if (sizeString.cx > 0)
             sizeButton.cx += sizeString.cx + infoPtr->szPadding.cx;
+#endif
 
     }
     else
@@ -1861,6 +1892,26 @@ TOOLBAR_AutoSizeButtonWidth(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btn
 #ifdef __REACTOS__
     if (!(infoPtr->dwStyle & TBSTYLE_LIST))
         return infoPtr->szPadding.cx + max(2 * GetSystemMetrics(SM_CXEDGE) + sz.cx, infoPtr->nBitmapWidth);
+    else
+    {
+        BOOL noText = (infoPtr->nMaxTextRows == 0) ||
+                      ((infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS) && !(btnPtr->fsStyle & BTNS_SHOWTEXT));
+        INT cx = 0;
+
+        if (!noText)
+        {
+            cx = infoPtr->szPadding.cx + sz.cx;
+            if (sz.cx > 0)
+                cx += 2 * GetSystemMetrics(SM_CXEDGE);
+        }
+        if (btnPtr->iBitmap != I_IMAGENONE)
+        {
+            cx += infoPtr->iListGap + infoPtr->nBitmapWidth;
+            if (noText)
+                cx += 2 * GetSystemMetrics(SM_CXEDGE);
+        }
+        return cx;
+    }
 #endif
     sizeButton = TOOLBAR_MeasureButton(infoPtr, sz, validBitmapIndex, validImageList);
 
@@ -1902,6 +1953,31 @@ TOOLBAR_CalcToolbar (TOOLBAR_INFO *infoPtr)
     TOOLBAR_LayoutToolbar(infoPtr);
 }
 
+#ifdef __REACTOS__
+static INT
+TOOLBAR_GetWindowWidth(const TOOLBAR_INFO *infoPtr)
+{
+    RECT rc;
+
+    if (!GetWindowRect(infoPtr->hwndSelf, &rc))
+        return 0;
+    return rc.right - rc.left;
+}
+
+static INT
+TOOLBAR_CountRows(const TOOLBAR_INFO *infoPtr)
+{
+    INT i, rows = 1;
+
+    for (i = 0; i < infoPtr->nNumButtons; i++)
+    {
+        if (infoPtr->buttons[i].fsState & TBSTATE_WRAP)
+            rows += (infoPtr->buttons[i].fsStyle & BTNS_SEP) ? 2 : 1;
+    }
+    return rows;
+}
+#endif
+
 static void
 TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 {
@@ -1942,8 +2018,14 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 
 	if (btnPtr->fsStyle & BTNS_SEP) {
 	    if (infoPtr->dwStyle & CCS_VERT) {
+#ifdef __REACTOS__
+                if (btnPtr->fsState & TBSTATE_WRAP)
+                    cy = (btnPtr->iBitmap > 0) ? btnPtr->iBitmap : SEPARATOR_WIDTH;
+                cx = (btnPtr->cx > 0) ? btnPtr->cx : TOOLBAR_GetWindowWidth(infoPtr);
+#else
                 cy = (btnPtr->iBitmap > 0) ? btnPtr->iBitmap : SEPARATOR_WIDTH;
                 cx = (btnPtr->cx > 0) ? btnPtr->cx : infoPtr->nButtonWidth;
+#endif
 	    }
 	    else
                 cx = (btnPtr->cx > 0) ? btnPtr->cx :
@@ -1967,10 +2049,11 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 		    bWrap = TRUE;
 
 #ifdef __REACTOS__
-	if (bWrap && (btnPtr->fsStyle & BTNS_SEP) && !(infoPtr->dwStyle & CCS_VERT))
+	if (bWrap && (btnPtr->fsStyle & BTNS_SEP))
 	{
 	    x = infoPtr->nIndent;
-	    cy += ((btnPtr->cx > 0) ? btnPtr->cx : SEPARATOR_WIDTH) * 2 / 3;
+	    if (!(infoPtr->dwStyle & CCS_VERT))
+	        cy += ((btnPtr->cx > 0) ? btnPtr->cx : SEPARATOR_WIDTH) * 2 / 3;
 	}
 #endif
 	SetRect (&btnPtr->rect, x, y, x + cx, y + cy);
@@ -2011,11 +2094,7 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
                                 btnPtr->cx : SEPARATOR_WIDTH) * 2 /3;
 #endif
 		else
-#ifdef __REACTOS__
-		    y += cy + infoPtr->szSpacing.cy;
-#else
 		    y += cy;
-#endif
 
 		/* nSepRows is used to calculate the extra height following  */
 		/* the last row.					     */
@@ -3481,6 +3560,38 @@ TOOLBAR_AutoSize (TOOLBAR_INFO *infoPtr)
         x = parent_rect.left;
         y = parent_rect.top;
 
+#ifdef __REACTOS__
+        if (infoPtr->dwStyle & CCS_VERT)
+        {
+            cx = TOOLBAR_CountRows(infoPtr) * (infoPtr->nButtonHeight + infoPtr->szSpacing.cy) +
+                 2 * GetSystemMetrics(SM_CXEDGE) - infoPtr->szSpacing.cy;
+            cy = parent_rect.bottom - parent_rect.top;
+
+            if ((infoPtr->dwStyle & CCS_BOTTOM) == CCS_NOMOVEY)
+            {
+                MapWindowPoints(0, parent, (POINT *)&window_rect, 2);
+                x = window_rect.left;
+            }
+            if ((infoPtr->dwStyle & CCS_BOTTOM) == CCS_BOTTOM)
+                x = parent_rect.right - cx;
+
+            if (infoPtr->dwStyle & CCS_NOPARENTALIGN)
+                uPosFlags |= SWP_NOMOVE;
+
+            if (!(infoPtr->dwStyle & CCS_NOMOVEY) && !(infoPtr->dwStyle & CCS_NODIVIDER))
+                x += GetSystemMetrics(SM_CXEDGE);
+
+            x += border.left;
+            /* a vertical toolbar is offset up by its right border, not its top one */
+            y -= border.right + border.left;
+            cx += border.right;
+            cy += border.bottom;
+
+            SetWindowPos(infoPtr->hwndSelf, NULL, x, y, cx, cy, uPosFlags);
+        }
+        else
+        {
+#endif
         cy = TOP_BORDER + infoPtr->nRows * infoPtr->nButtonHeight + BOTTOM_BORDER;
         cx = parent_rect.right - parent_rect.left;
 
@@ -3504,6 +3615,9 @@ TOOLBAR_AutoSize (TOOLBAR_INFO *infoPtr)
         cy += border.bottom;
 
         SetWindowPos(infoPtr->hwndSelf, NULL, x, y, cx, cy, uPosFlags);
+#ifdef __REACTOS__
+        }
+#endif
     }
 
     if ((infoPtr->dwStyle & TBSTYLE_WRAPABLE) || (infoPtr->dwExStyle & TBSTYLE_EX_VERTICAL))
@@ -7055,6 +7169,10 @@ TOOLBAR_Size (TOOLBAR_INFO *infoPtr)
                 InvalidateRect(infoPtr->hwndSelf, &btnPtr->rect, TRUE);
     }
     GetClientRect(infoPtr->hwndSelf, &infoPtr->client_rect);
+#ifdef __REACTOS__
+    if (infoPtr->dwStyle & CCS_VERT)
+        TOOLBAR_LayoutToolbar(infoPtr);
+#endif
     TOOLBAR_AutoSize(infoPtr);
     return 0;
 }

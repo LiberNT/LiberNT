@@ -39,6 +39,7 @@ list(APPEND SOURCE
     themestate.c
     toolbar.c
     ToolbarExtras.c
+    ToolbarLayout.c
     tooltip.c)
 
 add_executable(comctl32_apitest
