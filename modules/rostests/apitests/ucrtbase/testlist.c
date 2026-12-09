@@ -51,6 +51,7 @@ extern void func_startup_environment(void);
 extern void func_lowio_get_osfhandle(void);
 extern void func_lowio_open_osfhandle(void);
 extern void func_lowio_read(void);
+extern void func_lowio_state(void);
 extern void func_lowio_write(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
@@ -405,6 +406,7 @@ const struct test winetest_testlist[] =
     { "lowio_get_osfhandle", func_lowio_get_osfhandle },
     { "lowio_open_osfhandle", func_lowio_open_osfhandle },
     { "lowio_read", func_lowio_read },
+    { "lowio_state", func_lowio_state },
     { "lowio_write", func_lowio_write },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
