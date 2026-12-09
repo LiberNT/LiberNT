@@ -66,12 +66,15 @@ else()
 endif()
 string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
 
-set(_mesa_llvmpipe_from_source ON)
+set(_mesa_llvmpipe_from_source OFF)
+if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
+    set(_mesa_llvmpipe_from_source ON)
+endif()
 set(_mesa_lavapipe_enabled OFF)
 set(_mesa_zink_enabled OFF)
 if(ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME)
-    set(_mesa_lavapipe_enabled ON)
-    set(_mesa_zink_enabled ON)
+    set(_mesa_lavapipe_enabled ${_mesa_llvmpipe_from_source})
+    set(_mesa_zink_enabled ${_mesa_llvmpipe_from_source})
 endif()
 set(_mesa_d3d12_enabled OFF)
 if(NOT ARCH STREQUAL "i386" AND NOT ARM64EC_RUNTIME AND NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86))
@@ -88,7 +91,7 @@ else()
     set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
 endif()
 list(APPEND _mesa_features
-    -DMESA_LLVMPIPE:BOOL=ON
+    -DMESA_LLVMPIPE:BOOL=${_mesa_llvmpipe_from_source}
     -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
     -DMESA_ZINK:BOOL=${_mesa_zink_enabled}
     -DMESA_DOZEN:BOOL=${_mesa_dozen_enabled}
