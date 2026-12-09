@@ -226,6 +226,111 @@ ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD
     return hbmResult;
 }
 
+VOID
+ShellFreePlasmaLayer(SHELL_PLASMA_LAYER *Layer)
+{
+    if (Layer->hbmBlack)
+        DeleteObject(Layer->hbmBlack);
+    if (Layer->hbmWhite)
+        DeleteObject(Layer->hbmWhite);
+    Layer->hbmBlack = Layer->hbmWhite = NULL;
+}
+
+BOOL
+ShellRenderPlasmaLayer(INT Width, INT Height, PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context,
+                       SHELL_PLASMA_LAYER *Layer)
+{
+    ULONG *Black, *White;
+
+    Layer->hbmBlack = Layer->hbmWhite = NULL;
+    if (Width <= 0 || Height <= 0)
+        return FALSE;
+    Layer->hbmBlack = ShellCreateArgb(Width, Height, &Black);
+    Layer->hbmWhite = ShellCreateArgb(Width, Height, &White);
+    if (!Layer->hbmBlack || !Layer->hbmWhite ||
+        !ShellRenderContent(Layer->hbmBlack, Width, Height, RGB(0, 0, 0), pfnContent, Context) ||
+        !ShellRenderContent(Layer->hbmWhite, Width, Height, RGB(255, 255, 255), pfnContent, Context))
+    {
+        ShellFreePlasmaLayer(Layer);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+ShellLayerBits(HBITMAP hbm, DIBSECTION *Section)
+{
+    return hbm && GetObjectW(hbm, sizeof(*Section), Section) == sizeof(*Section) && Section->dsBm.bmBits &&
+           Section->dsBm.bmBitsPixel == 32;
+}
+
+VOID
+ShellBlendPlasmaLayer(HBITMAP hbmDst, const SHELL_PLASMA_LAYER *Layer, LONG dx, BYTE Alpha)
+{
+    DIBSECTION Dst, Black, White;
+    LONG Width, Height, First, Last;
+
+    if (!Alpha || !ShellLayerBits(hbmDst, &Dst) || !ShellLayerBits(Layer->hbmBlack, &Black) ||
+        !ShellLayerBits(Layer->hbmWhite, &White) || Black.dsBm.bmWidth != White.dsBm.bmWidth ||
+        Black.dsBm.bmHeight != White.dsBm.bmHeight)
+    {
+        return;
+    }
+    Width = Black.dsBm.bmWidth;
+    Height = min(Dst.dsBm.bmHeight, Black.dsBm.bmHeight);
+    First = max(0L, dx);
+    Last = min(Dst.dsBm.bmWidth, Width + dx);
+    for (LONG y = 0; y < Height; y++)
+    {
+        const ULONG *pBlack = (const ULONG *)Black.dsBm.bmBits + (SIZE_T)y * Width;
+        const ULONG *pWhite = (const ULONG *)White.dsBm.bmBits + (SIZE_T)y * Width;
+        ULONG *pDst = (ULONG *)Dst.dsBm.bmBits + (SIZE_T)y * Dst.dsBm.bmWidth;
+
+        for (LONG x = First; x < Last; x++)
+        {
+            ULONG Pixel = 0, Coverage = 0, Under = pDst[x] >> 24;
+
+            for (INT Shift = 0; Shift < 24; Shift += 8)
+            {
+                ULONG b = (pBlack[x - dx] >> Shift) & 0xFF, w = (pWhite[x - dx] >> Shift) & 0xFF;
+                ULONG a = w > b ? 255 - (w - b) : 255, f = (pDst[x] >> Shift) & 0xFF;
+
+                if (Alpha != 255)
+                {
+                    b = (b * Alpha + 127) / 255;
+                    a = (a * Alpha + 127) / 255;
+                }
+                Coverage = max(Coverage, a);
+                Pixel |= min(255UL, b + (f * (255 - a) + 127) / 255) << Shift;
+            }
+            pDst[x] = Pixel | ((Coverage + (Under * (255 - Coverage) + 127) / 255) << 24);
+        }
+    }
+}
+
+static LONG
+ShellPlasmaRound(double Value)
+{
+    return Value < 0 ? -(LONG)(-Value + 0.5) : (LONG)(Value + 0.5);
+}
+
+VOID
+ShellPlasmaPageFrame(ULONGLONG Elapsed, BOOL bPush, LONG Width, LONG HeadingFrom, LONG HeadingTo,
+                     SHELL_PLASMA_PAGE_FRAME *Frame)
+{
+    double t = Elapsed >= SHELL_PLASMA_PAGE_MS ? 1.0 : (double)Elapsed / SHELL_PLASMA_PAGE_MS;
+    double h = Elapsed >= SHELL_PLASMA_HEADING_MS ? 1.0 : (double)Elapsed / SHELL_PLASMA_HEADING_MS;
+    double In = 1.0 - (1.0 - t) * (1.0 - t), Out = t * t;
+    double Leading = Width - Width / 4.0, Trailing = -Width / 4.0;
+
+    h = h < 0.5 ? 2.0 * h * h : 1.0 - 2.0 * (1.0 - h) * (1.0 - h);
+    Frame->NewX = ShellPlasmaRound((bPush ? Trailing : Leading) * (1.0 - In));
+    Frame->OldX = ShellPlasmaRound((bPush ? Leading : Trailing) * Out);
+    Frame->NewAlpha = (BYTE)ShellPlasmaRound(255.0 * In);
+    Frame->OldAlpha = (BYTE)ShellPlasmaRound(255.0 * (1.0 - Out));
+    Frame->Heading = HeadingFrom + ShellPlasmaRound((HeadingTo - HeadingFrom) * h);
+}
+
 BOOL
 ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height)
 {
