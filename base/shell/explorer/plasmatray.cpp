@@ -887,7 +887,7 @@ static CPlasmaTrayWnd *g_pPlasmaTray;
 static BOOL
 PtShow(const RECT *prcAnchor, INT Page)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle();
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(0);
 
     if (!Style)
         return FALSE;

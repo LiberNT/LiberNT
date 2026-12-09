@@ -44,7 +44,8 @@ PtsTransition(HWND hWnd, const RECT &rcFrom, BYTE FromAlpha, BYTE ToAlpha)
              (HANDLE)(ULONG_PTR)DWM_TRANSITION_PACK(Seq, FromAlpha, ToAlpha, PTS_SLIDE_MS));
 }
 
-typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT> CPlasmaToastGhostTraits;
+typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED>
+    CPlasmaToastGhostTraits;
 
 class CPlasmaToastGhost : public CWindowImpl<CPlasmaToastGhost, CWindow, CPlasmaToastGhostTraits>
 {
@@ -62,19 +63,6 @@ public:
     {
         if (m_hbm)
             DeleteObject(m_hbm);
-    }
-
-    LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
-    {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(&ps), hdcMem = CreateCompatibleDC(hdc);
-        HGDIOBJ hOld = SelectObject(hdcMem, m_hbm);
-
-        BitBlt(hdc, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
-        SelectObject(hdcMem, hOld);
-        DeleteDC(hdcMem);
-        EndPaint(&ps);
-        return 0;
     }
 
     LRESULT OnEraseBkgnd(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -95,7 +83,6 @@ public:
     }
 
     BEGIN_MSG_MAP(CPlasmaToastGhost)
-        MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
         MESSAGE_HANDLER(WM_TIMER, OnTimer)
     END_MSG_MAP()
@@ -108,7 +95,7 @@ static CAtlArray<CPlasmaToastWnd *> g_PtsToasts;
 static VOID PtsReposition(VOID);
 static VOID PtsRetire(CPlasmaToastWnd *pToast, UINT uReason);
 
-typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE> CPlasmaToastTraits;
+typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED> CPlasmaToastTraits;
 
 class CPlasmaToastWnd : public CWindowImpl<CPlasmaToastWnd, CWindow, CPlasmaToastTraits>, public CPlasmaPainter
 {
@@ -136,6 +123,7 @@ public:
     RECT m_rcClose;
     BOOL m_bPlaced;
     BOOL m_bHover;
+    BOOL m_bTracking;
     BOOL m_bRunning;
     BOOL m_bHotClose;
     PTSHIT m_Press;
@@ -146,7 +134,7 @@ public:
     CPlasmaToastWnd()
         : m_pfnClosed(NULL), m_Context(NULL), m_Key(NULL), m_hAppIcon(NULL), m_ImageGlyph(NULL), m_hNormal(NULL),
           m_hSummary(NULL), m_NormalH(0), m_SummaryLineH(0), m_GridTop(0), m_ColW(0), m_SummaryH(0), m_BodyH(0),
-          m_bPlaced(FALSE), m_bHover(FALSE), m_bRunning(FALSE), m_bHotClose(FALSE), m_Press(PTSH_NONE),
+          m_bPlaced(FALSE), m_bHover(FALSE), m_bTracking(FALSE), m_bRunning(FALSE), m_bHotClose(FALSE), m_Press(PTSH_NONE),
           m_Total(PTS_TIMEOUT_MS), m_T0(0)
     {
         m_szApp[0] = m_szTitle[0] = m_szText[0] = UNICODE_NULL;
@@ -235,9 +223,10 @@ public:
         CreateFonts();
         Measure();
         SetWindowPos(NULL, 0, 0, m_Size.cx, m_Size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL);
         if (m_bRunning)
             StartTimer();
-        InvalidateRect(NULL, FALSE);
+        Present();
     }
 
     INT BarWidth() const
@@ -252,9 +241,7 @@ public:
 
     VOID InvalidateBar()
     {
-        RECT rc = { 0, m_GridTop + Sc(28), m_Size.cx, m_GridTop + Sc(30) };
-
-        InvalidateRect(&rc, FALSE);
+        Present();
     }
 
     VOID StartTimer()
@@ -276,19 +263,19 @@ public:
         InvalidateBar();
     }
 
+    static VOID PaintContent(PVOID Context, HDC hdc)
+    {
+        static_cast<CPlasmaToastWnd *>(Context)->Paint(hdc);
+    }
+
     VOID Paint(HDC hdc)
     {
-        RECT rcAll = { 0, 0, m_Size.cx, m_Size.cy }, rc;
-        COLORREF Back = Color(LntColorSetWindow, LntBackgroundNormal), Ink = Color(LntColorSetWindow, LntForegroundNormal);
+        RECT rc;
+        COLORREF Ink = Color(LntColorSetWindow, LntForegroundNormal);
         COLORREF HeaderInk = Color(LntColorSetHeader, LntForegroundNormal);
-        HBRUSH hbr = CreateSolidBrush(Back);
+        HBRUSH hbr;
         INT X = m_Dialog.Left, SummaryTop = m_GridTop + Sc(30), Bar;
 
-        FillRect(hdc, &rcAll, hbr);
-        DeleteObject(hbr);
-        SetBkMode(hdc, TRANSPARENT);
-        m_Engine->DrawFrame(m_Style, hdc, &rcAll, L"dialogs/background", NULL, LNT_FRAME_BORDER_ALL, m_Dpi,
-                            LntColorSetWindow, LntSvgStatusNormal);
         SetRect(&rc, 0, m_GridTop, m_Size.cx, m_GridTop + Sc(30));
         if (HasPrefix(L"widgets/plasmoidheading", L"header"))
             DrawFrame(hdc, rc, L"widgets/plasmoidheading", L"header", LntColorSetHeader, 255, LNT_FRAME_BORDER_ALL);
@@ -333,45 +320,33 @@ public:
 
     HBITMAP Snapshot()
     {
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), m_Size.cx, -m_Size.cy, 1, 32, BI_RGB } };
-        PVOID Bits = NULL;
-        HBITMAP hbm = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
-        HDC hdcMem = hbm ? CreateCompatibleDC(NULL) : NULL;
-
-        if (!hdcMem)
-        {
-            if (hbm)
-                DeleteObject(hbm);
+        if (!m_Style || !m_Engine)
             return NULL;
-        }
-        SelectObject(hdcMem, hbm);
-        Paint(hdcMem);
-        DeleteDC(hdcMem);
-        return hbm;
+        return ShellComposePlasmaDialog(m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL, PaintContent, this);
     }
 
-    LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    VOID Present()
     {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(&ps), hdcMem;
-        HBITMAP hbm = (m_Style && m_Engine) ? Snapshot() : NULL;
+        HBITMAP hbm = Snapshot();
 
-        if (hbm)
-        {
-            hdcMem = CreateCompatibleDC(hdc);
-            SelectObject(hdcMem, hbm);
-            BitBlt(hdc, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
-            DeleteDC(hdcMem);
-            DeleteObject(hbm);
-        }
-        EndPaint(&ps);
-        return 0;
+        if (!hbm)
+            return;
+        ShellPresentLayered(m_hWnd, hbm, m_Size.cx, m_Size.cy);
+        DeleteObject(hbm);
     }
 
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (m_Style && m_Engine)
-            Paint((HDC)wParam);
+        HBITMAP hbm = Snapshot();
+        HDC hdcMem;
+
+        if (!hbm)
+            return 0;
+        hdcMem = CreateCompatibleDC((HDC)wParam);
+        SelectObject(hdcMem, hbm);
+        BitBlt((HDC)wParam, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
+        DeleteDC(hdcMem);
+        DeleteObject(hbm);
         return 0;
     }
 
@@ -387,36 +362,50 @@ public:
         return PTSH_BODY;
     }
 
+    BOOL PointerInside()
+    {
+        POINT pt;
+
+        return GetCursorPos(&pt) && WindowFromPoint(pt) == m_hWnd;
+    }
+
     LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         BOOL bHot = HitTest(pt) == PTSH_CLOSE;
 
-        if (!m_bHover)
+        if (PointerInside())
         {
-            TRACKMOUSEEVENT Track = { sizeof(Track), TME_LEAVE, m_hWnd, 0 };
+            if (!m_bTracking)
+            {
+                TRACKMOUSEEVENT Track = { sizeof(Track), TME_LEAVE, m_hWnd, 0 };
 
-            TrackMouseEvent(&Track);
-            m_bHover = TRUE;
-            StopTimer();
+                m_bTracking = TrackMouseEvent(&Track);
+            }
+            if (!m_bHover)
+            {
+                m_bHover = TRUE;
+                StopTimer();
+            }
         }
         if (bHot != m_bHotClose)
         {
             m_bHotClose = bHot;
-            InvalidateRect(&m_rcClose, FALSE);
+            Present();
         }
         return 0;
     }
 
     LRESULT OnMouseLeave(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (!m_bHover)
+        m_bTracking = FALSE;
+        if (!m_bHover || PointerInside())
             return 0;
         m_bHover = FALSE;
         m_bHotClose = FALSE;
         m_Press = PTSH_NONE;
-        InvalidateRect(&m_rcClose, FALSE);
         StartTimer();
+        Present();
         return 0;
     }
 
@@ -426,7 +415,7 @@ public:
 
         m_Press = HitTest(pt);
         m_bHotClose = m_Press == PTSH_CLOSE;
-        InvalidateRect(&m_rcClose, FALSE);
+        Present();
         return 0;
     }
 
@@ -438,7 +427,7 @@ public:
         m_Press = PTSH_NONE;
         if (Press == PTSH_NONE || HitTest(pt) != Press)
         {
-            InvalidateRect(&m_rcClose, FALSE);
+            Present();
             return 0;
         }
         PtsRetire(this, Press == PTSH_CLOSE ? NIN_BALLOONTIMEOUT : NIN_BALLOONUSERCLICK);
@@ -519,6 +508,8 @@ public:
             pGhost = new CPlasmaToastGhost(hbm, m_Size);
             if (pGhost && pGhost->Create(NULL, rcWindow, NULL))
             {
+                ShellPresentLayered(pGhost->m_hWnd, hbm, m_Size.cx, m_Size.cy);
+                ShellPlasmaBlurBehind(pGhost->m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL);
                 PtsTransition(pGhost->m_hWnd, rcWindow, 255, 0);
                 pGhost->SetWindowPos(HWND_TOPMOST, m_rcSlide.left, m_rcSlide.top, 0, 0,
                                      SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -533,7 +524,6 @@ public:
     }
 
     BEGIN_MSG_MAP(CPlasmaToastWnd)
-        MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_PRINTCLIENT, OnPrintClient)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
         MESSAGE_HANDLER(WM_MOUSEMOVE, OnMouseMove)
@@ -723,7 +713,7 @@ PtsReposition(VOID)
 BOOL
 PlasmaToast_Available(VOID)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle();
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
 
     if (!Style)
         return FALSE;
@@ -735,7 +725,7 @@ BOOL
 PlasmaToast_Show(IN PFN_PLASMA_TOAST_CLOSED pfnClosed, IN PVOID Context, IN PVOID Key, IN LPCWSTR pszApp,
                  IN HICON hAppIcon, IN LPCWSTR pszTitle, IN LPCWSTR pszText, IN DWORD dwInfoFlags)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle();
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
     CPlasmaToastWnd *pToast;
 
     if (!Style)
