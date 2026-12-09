@@ -106,18 +106,6 @@ BEGIN
     PUSHBUTTON "I&nprimatzaile...", psh3, 310, 170, 50, 14
 END
 
-/* Dialog 'Encoding' */
-DIALOG_ENCODING DIALOGEX 0, 0, 256, 44
-STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Kodifikazioa"
-BEGIN
-    COMBOBOX ID_ENCODING, 124, 0, 125, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Kodifikazioa:", 0x155, 65, 2, 41, 12
-    COMBOBOX ID_EOLN, 124, 18, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Lerro amaiera:", 0x156, 65, 20, 48, 12
-END
-
 /* Dialog 'Go To' */
 DIALOG_GOTO DIALOGEX 0, 0, 165, 50
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
@@ -173,6 +161,8 @@ memoria librearen\nkopurua handitzeko."
     STRING_CRLF "Windows (CR + LF)"
     STRING_LF "Unix (LF)"
     STRING_CR "Mac (CR)"
+    STRING_ENCODING_LABEL "Kodifikazioa:"
+    STRING_EOLN_LABEL "Lerro amaiera:"
     STRING_LINE_COLUMN "%d linea, %d columna"
     STRING_PRINTERROR "'%s' fitxategia inprimatu ez ahal du.\n\nZihurtatu behar duzu inmprimagailua pistuta eta ongi konfiguratuta dago."
     STRING_DEFAULTFONT "Lucida Console"
