@@ -396,6 +396,13 @@ static const ID2D1ImageVtbl d2d_effect_image_vtbl =
     d2d_effect_image_GetFactory,
 };
 
+struct d2d_effect *d2d_effect_from_image(ID2D1Image *image)
+{
+    if (!image || image->lpVtbl != &d2d_effect_image_vtbl)
+        return NULL;
+    return impl_from_ID2D1Image(image);
+}
+
 static inline struct d2d_effect_properties *impl_from_ID2D1Properties(ID2D1Properties *iface)
 {
     return CONTAINING_RECORD(iface, struct d2d_effect_properties, ID2D1Properties_iface);

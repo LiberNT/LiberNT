@@ -5,6 +5,7 @@ extern void func_BitmapCost(void);
 extern void func_BitmapSourceEffect(void);
 extern void func_BuiltinEffects(void);
 extern void func_ColorContext(void);
+extern void func_EffectDraw(void);
 extern void func_EffectGraph(void);
 extern void func_GradientStops(void);
 extern void func_EffectImpl(void);
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "BitmapSourceEffect", func_BitmapSourceEffect },
     { "BuiltinEffects", func_BuiltinEffects },
     { "ColorContext", func_ColorContext },
+    { "EffectDraw", func_EffectDraw },
     { "EffectGraph", func_EffectGraph },
     { "GradientStops", func_GradientStops },
     { "EffectImpl", func_EffectImpl },

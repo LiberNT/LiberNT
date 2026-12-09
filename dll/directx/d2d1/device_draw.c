@@ -1579,6 +1579,64 @@ HRESULT d2d_device_context_create_blend_states(struct d2d_device_context *contex
     return S_OK;
 }
 
+static void d2d_device_context_draw_effect(struct d2d_device_context *context, ID2D1Image *image,
+        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode)
+{
+    D2D1_POINT_2F shift = {0.0f, 0.0f}, point;
+    D2D1_RECT_F region, visible, dst;
+    D2D1_MATRIX_3X2_F inverse;
+    struct d2d_bitmap *bitmap;
+    float dpi_x, dpi_y, width, height;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_effect_image_get_bounds(context, image, &region)))
+    {
+        d2d_device_context_set_error(context, hr);
+        return;
+    }
+    if (target_offset)
+        shift = *target_offset;
+    if (image_rect)
+    {
+        d2d_rect_intersect(&region, image_rect);
+        shift.x -= image_rect->left;
+        shift.y -= image_rect->top;
+    }
+
+    /* An image point p is drawn at p + shift under the world transform: keep what reaches the target. */
+    if (!d2d_matrix_invert(&inverse, &context->drawing_state.transform))
+        return;
+    dpi_x = context->desc.dpiX > 0.0f ? context->desc.dpiX : 96.0f;
+    dpi_y = context->desc.dpiY > 0.0f ? context->desc.dpiY : 96.0f;
+    width = context->pixel_size.width * 96.0f / dpi_x;
+    height = context->pixel_size.height * 96.0f / dpi_y;
+    d2d_point_transform(&point, &inverse, 0.0f, 0.0f);
+    d2d_rect_set(&visible, point.x, point.y, point.x, point.y);
+    d2d_point_transform(&point, &inverse, width, 0.0f);
+    d2d_rect_expand(&visible, &point);
+    d2d_point_transform(&point, &inverse, 0.0f, height);
+    d2d_rect_expand(&visible, &point);
+    d2d_point_transform(&point, &inverse, width, height);
+    d2d_rect_expand(&visible, &point);
+    d2d_rect_set(&visible, visible.left - shift.x - 1.0f, visible.top - shift.y - 1.0f,
+            visible.right - shift.x + 1.0f, visible.bottom - shift.y + 1.0f);
+    d2d_rect_intersect(&region, &visible);
+    if (!(region.left < region.right && region.top < region.bottom))
+        return;
+
+    if (FAILED(hr = d2d_effect_image_render(context, image, &region, &bitmap)))
+    {
+        d2d_device_context_set_error(context, hr);
+        return;
+    }
+    if (!bitmap)
+        return;
+    d2d_rect_set(&dst, region.left + shift.x, region.top + shift.y, region.right + shift.x, region.bottom + shift.y);
+    d2d_device_context_draw_bitmap(context, (ID2D1Bitmap *)&bitmap->ID2D1Bitmap1_iface, &dst, 1.0f,
+            interpolation_mode, NULL, NULL, NULL);
+    ID2D1Bitmap1_Release(&bitmap->ID2D1Bitmap1_iface);
+}
+
 void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
         const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode,
         D2D1_COMPOSITE_MODE composite_mode)
@@ -1614,6 +1672,12 @@ void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, 
         d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f, interpolation_mode, image_rect, target_offset, NULL);
 
         ID2D1Bitmap_Release(bitmap);
+        return;
+    }
+
+    if (d2d_effect_from_image(image))
+    {
+        d2d_device_context_draw_effect(context, image, target_offset, image_rect, interpolation_mode);
         return;
     }
 
