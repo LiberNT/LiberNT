@@ -5428,6 +5428,10 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     ProcessInfo = PsGetCurrentProcessWin32Process();
     if (SourceWnd == NULL && Request.Action == DWM_DX_SURFACE_UNREGISTER)
         return STATUS_NOT_FOUND;
+    /* The desktop window is the composition backdrop: it has no surface to
+     * publish into, whichever process presents to it. */
+    if (SourceWnd != NULL && SourceWnd == co_GetDesktopWindow(SourceWnd))
+        return STATUS_NOT_FOUND;
     if (SourceWnd == NULL || TopWnd == NULL || SourceWnd->head.pti == NULL ||
         ProcessInfo == NULL || SourceWnd->head.pti->ppi != ProcessInfo)
     {
