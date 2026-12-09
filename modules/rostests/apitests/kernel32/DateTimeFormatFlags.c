@@ -3960,6 +3960,81 @@ static void TestSyntheticJapaneseAlternateDates(void)
     }
 }
 
+struct time_picture_sequence
+{
+    const WCHAR *const *Pictures;
+    unsigned int Count, Index;
+    BOOL Match;
+};
+
+static BOOL CALLBACK CaptureTimePicture(LPWSTR Picture, LPARAM Parameter)
+{
+    struct time_picture_sequence *Sequence = (void *)Parameter;
+
+    if (Sequence->Index >= Sequence->Count || wcscmp(Picture, Sequence->Pictures[Sequence->Index]))
+        Sequence->Match = FALSE;
+    ++Sequence->Index;
+    return TRUE;
+}
+
+static void TestLocaleTimeMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Type;
+        const WCHAR *Expected;
+    } Fields[] =
+    {
+        {L"en-GB", LOCALE_S2359, L"PM"},
+        {L"fr-FR", LOCALE_S1159, L""},
+        {L"ko-KR", LOCALE_S2359, L"\xc624\xd6c4"},
+        {L"zh-TW", LOCALE_STIMEFORMAT, L"tt hh:mm:ss"},
+        {L"he-IL", LOCALE_STIMEFORMAT, L"HH:mm:ss"},
+        {L"ar-SA", LOCALE_SSHORTTIME, L"hh:mm tt"},
+        {L"fa-IR", LOCALE_S2359, L"\x0628.\x0638"},
+    };
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Expected;
+    } Defaults[] =
+    {
+        {L"ko-KR", L"\xc624\xd6c4 2:07:03"},
+        {L"zh-TW", L"\x4e0b\x5348 02:07:03"},
+        {L"fa-IR", L"02:07:03 \x0628.\x0638"},
+    };
+    static const WCHAR *const LongPictures[] = {L"h:mm:ss tt", L"hh:mm:ss tt", L"H:mm:ss", L"HH:mm:ss"};
+    static const WCHAR *const ShortPictures[] = {L"H:mm", L"HH:mm", L"tt h:mm", L"tt hh:mm"};
+    static const SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    struct time_picture_sequence Long = {LongPictures, ARRAYSIZE(LongPictures), 0, TRUE};
+    struct time_picture_sequence Short = {ShortPictures, ARRAYSIZE(ShortPictures), 0, TRUE};
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Fields); ++i)
+    {
+        Size = GetLocaleInfoEx(Fields[i].Locale, Fields[i].Type | LOCALE_NOUSEROVERRIDE,
+                               Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Fields[i].Expected) + 1 && !wcscmp(Value, Fields[i].Expected),
+           "Locale time field %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    for (i = 0; i < ARRAYSIZE(Defaults); ++i)
+    {
+        Size = GetTimeFormatEx(Defaults[i].Locale, 0, &Time, NULL, Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Defaults[i].Expected) + 1 && !wcscmp(Value, Defaults[i].Expected),
+           "Default time %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    Result = EnumTimeFormatsEx(CaptureTimePicture, L"en-US", 0, (LPARAM)&Long);
+    ok(Result && Long.Match && Long.Index == Long.Count, "English long time enumeration returned %d, %u, %d.\n",
+       Result, Long.Index, Long.Match);
+    Result = EnumTimeFormatsEx(CaptureTimePicture, L"ja-JP", TIME_NOSECONDS, (LPARAM)&Short);
+    ok(Result && Short.Match && Short.Index == Short.Count, "Japanese short time enumeration returned %d, %u, %d.\n",
+       Result, Short.Index, Short.Match);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4022,6 +4097,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestLocaleTimeMetadata();
     TestSyntheticJapaneseAlternateDates();
     TestEraCalendarAbbreviatedMonths();
     TestJapaneseGregorianAbbreviatedMonths();
