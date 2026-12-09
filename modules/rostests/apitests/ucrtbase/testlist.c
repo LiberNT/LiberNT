@@ -26,6 +26,7 @@ extern void func_stdio_word_read(void);
 extern void func_stdio_word_validate(void);
 extern void func_stdio_block_transfer(void);
 extern void func_stdio_char_narrow(void);
+extern void func_stdio_char_wide(void);
 extern void func_stdio_character_transfer(void);
 extern void func_stdio_wide_transfer(void);
 extern void func_stdio_buffering(void);
@@ -1099,6 +1100,7 @@ const struct test winetest_testlist[] =
     { "stdio_word_validate", func_stdio_word_validate },
     { "stdio_block_transfer", func_stdio_block_transfer },
     { "stdio_char_narrow", func_stdio_char_narrow },
+    { "stdio_char_wide", func_stdio_char_wide },
     { "stdio_character_transfer", func_stdio_character_transfer },
     { "stdio_wide_transfer", func_stdio_wide_transfer },
     { "stdio_buffering", func_stdio_buffering },
