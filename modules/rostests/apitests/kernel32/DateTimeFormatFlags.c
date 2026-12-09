@@ -5244,6 +5244,45 @@ static void TestRegionalGregorianYearMonth(void)
     }
 }
 
+static void TestRegionalGregorianMonthDay(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        unsigned int Count;
+        const WCHAR *Pictures[4];
+    } Cases[] =
+    {
+        {L"am", 3, {L"MMMM d", L"M/d", L"MMM d"}},
+        {L"ar-001", 3, {L"d MMMM", L"d/M", L"d MMM"}},
+        {L"as", 4, {L"d MMMM", L"MMMM d", L"MM-dd", L"MMM d"}},
+        {L"ba", 1, {L"d MMMM"}},
+        {L"bs", 3, {L"d. MMMM", L"d.M.", L"d. MMM"}},
+        {L"cs", 2, {L"d. MMMM", L"d. M."}},
+        {L"da", 4, {L"d. MMMM", L"dd/MMMM", L"d/M", L"d. MMM"}},
+    };
+    WCHAR Output[80];
+    unsigned int i;
+    INT Size;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct gregorian_date_picture_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
+
+        Size = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SMONTHDAY | LOCALE_NOUSEROVERRIDE,
+                               Output, ARRAYSIZE(Output));
+        ok(Size == wcslen(Cases[i].Pictures[0]) + 1 && !wcscmp(Output, Cases[i].Pictures[0]),
+           "Locale %ls returned month-day picture %s.\n",
+           Cases[i].Locale, Size > 0 ? wine_dbgstr_w(Output) : "(none)");
+        Result = EnumDateFormatsExEx(CaptureRegionalDatePicture, Cases[i].Locale,
+                                     DATE_MONTHDAY, (LPARAM)&Sequence);
+        ok(Result && Sequence.Match && Sequence.Index == Sequence.Count,
+           "Locale %ls returned %d with %u Gregorian month-day pictures and match %d.\n",
+           Cases[i].Locale, Result, Sequence.Index, Sequence.Match);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5306,6 +5345,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianMonthDay();
     TestRegionalGregorianYearMonth();
     TestRegionalGregorianLongDateOrder();
     TestRegionalGregorianShortDates();
