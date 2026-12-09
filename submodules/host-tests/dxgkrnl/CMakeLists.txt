@@ -3,6 +3,16 @@
 # PURPOSE:     DirectX graphics kernel host regression tests
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
+add_executable(v3d42_ct1_test v3d42-ct1-test.c)
+add_test(NAME dxgkrnl.v3d42_ct1 COMMAND v3d42_ct1_test)
+add_executable(v3d42_phase_test v3d42-phase-test.c)
+add_test(NAME dxgkrnl.v3d42_phase COMMAND v3d42_phase_test)
+add_executable(v3d42_tfu_test v3d42-tfu-test.c)
+add_test(NAME dxgkrnl.v3d42_tfu COMMAND v3d42_tfu_test)
+add_executable(v3d42_scanout_test v3d42-scanout-test.c)
+add_test(NAME dxgkrnl.v3d42_scanout COMMAND v3d42_scanout_test)
+add_executable(v3d42_vidpn_test v3d42-vidpn-test.c)
+add_test(NAME dxgkrnl.v3d42_vidpn COMMAND v3d42_vidpn_test)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME dxgkrnl.boot_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dxgkrnl-boot-window-test.py
@@ -11,6 +21,31 @@ if(Python3_Interpreter_FOUND)
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME dxgkrnl.desktop_settings COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dxgkrnl-desktop-settings-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_context COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-context-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_map COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-map-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_power COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-power-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    find_program(V3D42_LLVM_READOBJ NAMES llvm-readobj)
+    set(V3D42_MINIPORT "${REACTOS_HOST_SOURCE_ROOT}/output-Clang-arm64-debug/drivers/directx/rpi4v3d/rpi4v3d.sys")
+    if(V3D42_LLVM_READOBJ AND EXISTS "${V3D42_MINIPORT}")
+        add_test(NAME dxgkrnl.v3d42_mailbox_load COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-mailbox-load-test.py --root ${REACTOS_HOST_SOURCE_ROOT}
+            --cc ${CMAKE_C_COMPILER} --readobj ${V3D42_LLVM_READOBJ} --binary ${V3D42_MINIPORT}
+            --provider "${REACTOS_HOST_SOURCE_ROOT}/output-Clang-arm64-debug/drivers/platform/rpi3winsync/drivers/mailbox/bcm2836/rpimbox.sys"
+            --rpiq "${REACTOS_HOST_SOURCE_ROOT}/output-Clang-arm64-debug/drivers/platform/rpi3winsync/drivers/mailbox/bcm2836/rpiq.sys")
+    endif()
+    add_test(NAME dxgkrnl.v3d42_resources COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-resources-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_fault COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-fault-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_virtual COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-virtual-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_present COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-present-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.v3d42_package COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-package-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT})
     add_test(NAME dxgkrnl.detached_desktop COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dxgkrnl-detached-desktop-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME dxgkrnl.detached_ownership COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dxgkrnl-detached-ownership-test.py
