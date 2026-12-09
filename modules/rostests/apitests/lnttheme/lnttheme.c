@@ -1616,6 +1616,86 @@ CountTranslucentBackground(const ULONG *Bits, LONG Width, LONG Height)
     return Count;
 }
 
+static BOOL
+PopupOnPanel(HWND Popup, HWND Tray)
+{
+    RECT Window, Panel;
+
+    return GetWindowRect(Popup, &Window) && GetWindowRect(Tray, &Panel) && Window.bottom == Panel.top;
+}
+
+static BOOL
+SetPopupAnimations(BOOL Animate)
+{
+    BOOL Previous = TRUE;
+
+    ok(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Previous, 0),
+       "The client area animation setting could not be read, error %lu\n", GetLastError());
+    ok(SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)Animate, 0),
+       "The client area animation setting could not be changed, error %lu\n", GetLastError());
+    return Previous;
+}
+
+typedef struct _SLIDE_GHOSTS
+{
+    HWND List[32];
+    UINT Count;
+    UINT New;
+} SLIDE_GHOSTS;
+
+static BOOL CALLBACK
+CollectSlideGhost(HWND hwnd, LPARAM lParam)
+{
+    SLIDE_GHOSTS *Ghosts = (SLIDE_GHOSTS *)lParam;
+    WCHAR Class[32];
+    UINT i;
+
+    if (!IsWindowVisible(hwnd) || !GetClassNameW(hwnd, Class, _countof(Class)) || wcscmp(Class, L"PlasmaSlideOut"))
+        return TRUE;
+    for (i = 0; i < Ghosts->Count && Ghosts->List[i] != hwnd; i++)
+        ;
+    if (i == Ghosts->Count)
+    {
+        Ghosts->New++;
+        if (Ghosts->Count < _countof(Ghosts->List))
+            Ghosts->List[Ghosts->Count++] = hwnd;
+    }
+    return TRUE;
+}
+
+static VOID
+TestPopupWithoutAnimations(HWND Tray)
+{
+    HWND Button = NULL, Popup;
+    SLIDE_GHOSTS Ghosts = { { NULL }, 0, 0 };
+    BOOL Animate;
+
+    EnumChildWindows(Tray, FindQuickSettingsButton, (LPARAM)&Button);
+    if (!Button)
+    {
+        skip("The taskbar has no quick settings button\n");
+        return;
+    }
+    Animate = SetPopupAnimations(FALSE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    Popup = FindWindowW(L"PlasmaSystemTray", NULL);
+    ok(Popup && IsWindowVisible(Popup), "The Plasma system tray did not open with the animations turned off\n");
+    if (Popup && IsWindowVisible(Popup))
+    {
+        ok(PopupOnPanel(Popup, Tray), "The system tray did not open on the panel with the animations turned off\n");
+        EnumWindows(CollectSlideGhost, (LPARAM)&Ghosts);
+        Ghosts.New = 0;
+        SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
+        EnumWindows(CollectSlideGhost, (LPARAM)&Ghosts);
+        ok(Ghosts.New == 0, "The system tray slid out with the animations turned off\n");
+    }
+    SetPopupAnimations(Animate);
+}
+
 static VOID
 TestPlasmaToastTranslucent(VOID)
 {
@@ -2104,6 +2184,7 @@ TestTaskbar(VOID)
     TestCalendarFrame(Tray);
     TestPlasmaTray(Tray);
     TestCalendarReopen(Tray);
+    TestPopupWithoutAnimations(Tray);
     TestCalendarTranslucent(Tray);
     TestPlasmaTrayTranslucent(Tray);
     TestKickoffTranslucent(Tray);

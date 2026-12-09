@@ -2373,14 +2373,15 @@ public:
 
         ShellClearBackdrop(m_hWnd);
         SetWindowPos(HWND_TOPMOST, x, y, m_Size.cx, m_Size.cy, SWP_NOACTIVATE);
-        m_SlideValue = 0.0;
+        m_SlideValue = ShellPlasmaAnimations() ? 0.0 : 1.0;
         Redraw();
         ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hwndEdit);
         UpdateWindow();
-        SetTimer(KO_TIMER_ANIM, 10, NULL);
+        if (m_SlideValue < 1.0)
+            SetTimer(KO_TIMER_ANIM, 10, NULL);
         return S_OK;
     }
 

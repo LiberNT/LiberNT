@@ -99,6 +99,7 @@ HBITMAP ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dp
 BOOL ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height);
 #define SHELL_PLASMA_SLIDE_MS 200
 UINT ShellPlasmaPanelEdge(HWND hwndPanel);
+BOOL ShellPlasmaAnimations(VOID);
 double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
 BOOL ShellPlasmaAttachChild(HWND hwndChild, HWND hwndHost);
 VOID ShellPlasmaPrintChildren(HWND hwndHost, HDC hdc, COLORREF Caret);
