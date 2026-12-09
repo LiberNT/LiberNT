@@ -20,11 +20,12 @@ static double MakeDouble(unsigned long long Bits)
  */
 double _j1(double num)
 {
+  if (_isnan(num))
+    return num + num;
   if (!_finite(num))
   {
     *_errno() = EDOM;
-    if (!_isnan(num))
-      return MakeDouble(0xFFF8000000000000ULL);
+    return MakeDouble(0xFFF8000000000000ULL);
   }
   if (fabs(num) >= BESSEL_LARGE)
   {
@@ -44,9 +45,8 @@ double _y1(double num)
 
   if (fpclass == _FPCLASS_NZ || fpclass == _FPCLASS_PZ)
   {
-    volatile double Zero = 0.0;
     *_errno() = ERANGE;
-    return Zero / Zero;
+    return MakeDouble(0xFFF0000000000000ULL);
   }
   if (fpclass == _FPCLASS_NINF || fpclass == _FPCLASS_NN ||
       fpclass == _FPCLASS_ND || fpclass == _FPCLASS_PINF)
@@ -55,7 +55,7 @@ double _y1(double num)
     return MakeDouble(0xFFF8000000000000ULL);
   }
   if (_isnan(num))
-    *_errno() = EDOM;
+    return num + num;
   if (num >= BESSEL_LARGE)
     return sqrt(2.0 / (BESSEL_PI * num)) * sin(num - BESSEL_3PI_4);
   return __ieee754_y1(num);
