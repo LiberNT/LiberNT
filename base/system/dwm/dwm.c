@@ -129,13 +129,13 @@ static void
 DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
 {
     LONG Left = Window->ResizeBorderLeft, Right = Window->ResizeBorderRight;
-    LONG Bottom = Window->ResizeBorderBottom;
+    LONG Bottom = Window->ResizeBorderBottom, Top = Window->ResizeBorderTop;
     ULONG Button;
 
-    Window->ResizeBorderLeft = Window->ResizeBorderRight = Window->ResizeBorderBottom = 0;
+    Window->ResizeBorderLeft = Window->ResizeBorderRight = Window->ResizeBorderBottom = Window->ResizeBorderTop = 0;
     Window->SourceX = Window->SourceY = 0;
-    if (Left < 0 || Right < 0 || Bottom < 0 || (Left == 0 && Right == 0 && Bottom == 0) ||
-        Window->cx <= Left + Right || Window->cy <= Bottom)
+    if (Left < 0 || Right < 0 || Bottom < 0 || Top < 0 || (Left == 0 && Right == 0 && Bottom == 0 && Top == 0) ||
+        Window->cx <= Left + Right || Window->cy <= Top + Bottom)
         return;
     if (Window->ChromeFlags & DWM_CHROME_KEEP_RESIZE_BORDERS)
     {
@@ -148,23 +148,33 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
     {
         LONG AnimLeft = (LONG)((LONGLONG)Left * Window->AnimCx / Window->cx);
         LONG AnimRight = (LONG)((LONGLONG)Right * Window->AnimCx / Window->cx);
+        LONG AnimTop = (LONG)((LONGLONG)Top * Window->AnimCy / Window->cy);
 
         Window->AnimX += AnimLeft;
+        Window->AnimY += AnimTop;
         Window->AnimCx -= AnimLeft + AnimRight;
-        Window->AnimCy -= (LONG)((LONGLONG)Bottom * Window->AnimCy / Window->cy);
+        Window->AnimCy -= AnimTop + (LONG)((LONGLONG)Bottom * Window->AnimCy / Window->cy);
     }
     Window->x += Left;
+    Window->y += Top;
     Window->cx -= Left + Right;
-    Window->cy -= Bottom;
+    Window->cy -= Top + Bottom;
     Window->SourceX = Left;
+    Window->SourceY = Top;
     Window->ClientX -= Left;
+    Window->ClientY -= Top;
     Window->DxClientX -= Left;
+    Window->DxClientY -= Top;
     Window->DxClip.left -= Left;
     Window->DxClip.right -= Left;
+    Window->DxClip.top -= Top;
+    Window->DxClip.bottom -= Top;
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
     {
         Window->CaptionButtons[Button].left -= Left;
         Window->CaptionButtons[Button].right -= Left;
+        Window->CaptionButtons[Button].top -= Top;
+        Window->CaptionButtons[Button].bottom -= Top;
     }
     if (Window->BlurRectBase <= BlurRectTotal && Window->BlurRectCount <= BlurRectTotal - Window->BlurRectBase)
     {
@@ -174,6 +184,8 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
         {
             BlurRects[Window->BlurRectBase + Index].left -= Left;
             BlurRects[Window->BlurRectBase + Index].right -= Left;
+            BlurRects[Window->BlurRectBase + Index].top -= Top;
+            BlurRects[Window->BlurRectBase + Index].bottom -= Top;
         }
     }
 }
