@@ -1287,6 +1287,33 @@ static WCHAR *find_format( WCHAR *str, const WCHAR *accept )
 }
 
 
+/* Return the literal text between the first two date or time fields. */
+static int locale_return_separator( WCHAR *format, const WCHAR *fields, LCTYPE type,
+                                    WCHAR *buffer, int len )
+{
+    WCHAR *start = find_format( format, fields ), *end, *out, *p;
+    BOOL quoted = FALSE;
+
+    if (!start) goto invalid;
+    while (start[1] == *start) start++;
+    start++;
+    if (!(end = find_format( start, fields ))) goto invalid;
+
+    for (p = out = start; p < end; p++)
+    {
+        if (*p != '\'') *out++ = *p;
+        else if (quoted && p[1] == '\'') *out++ = *p++;
+        else quoted = !quoted;
+    }
+    *out++ = 0;
+    return locale_return_data( start, out - start, type, buffer, len );
+
+invalid:
+    SetLastError( ERROR_INVALID_FLAGS );
+    return 0;
+}
+
+
 /* replace the separator in a date/time format string */
 static WCHAR *locale_replace_separator( WCHAR *buffer, const WCHAR *sep )
 {
@@ -1396,7 +1423,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
     static const BYTE inegsignposn[]    = { 0, 3, 4, 2, 0, 1, 3, 4, 1, 3, 4, 2, 4, 3, 0, 0 };
     static const BYTE inegsymprecedes[] = { 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, };
     const WCHAR *sort;
-    WCHAR *str, *end, tmp[80];
+    WCHAR *str, tmp[80];
     UINT val;
     int ret;
 
@@ -1511,20 +1538,12 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
     case LOCALE_SDATE:
         if (!get_locale_info( locale, lcid, LOCALE_SSHORTDATE | (type & LOCALE_NOUSEROVERRIDE),
                               tmp, ARRAY_SIZE( tmp ))) break;
-        if (!(str = find_format( tmp, L"dMy" ))) break;
-        while (str[1] == str[0]) str++;  /* skip repeated chars */
-        if (!(end = find_format( ++str, L"dMy" ))) break;
-        *end++ = 0;
-        return locale_return_data( str, end - str, type, buffer, len );
+        return locale_return_separator( tmp, L"dMy", type, buffer, len );
 
     case LOCALE_STIME:
         if (!get_locale_info( locale, lcid, LOCALE_STIMEFORMAT | (type & LOCALE_NOUSEROVERRIDE),
                               tmp, ARRAY_SIZE( tmp ))) break;
-        if (!(str = find_format( tmp, L"Hhms" ))) break;
-        while (str[1] == str[0]) str++;  /* skip repeated chars */
-        if (!(end = find_format( ++str, L"Hhms" ))) break;
-        *end++ = 0;
-        return locale_return_data( str, end - str, type, buffer, len );
+        return locale_return_separator( tmp, L"Hhms", type, buffer, len );
 
     case LOCALE_SSHORTDATE:
         if ((ret = locale_return_reg_string( &entry_sshortdate, type, buffer, len )) != -1) return ret;

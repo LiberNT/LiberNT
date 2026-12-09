@@ -5764,6 +5764,63 @@ static void TestArabicGregorianDatePictures(void)
     }
 }
 
+static void TestQuotedLocaleSeparators(void)
+{
+    static const struct
+    {
+        LCTYPE PictureType;
+        LCTYPE SeparatorType;
+        const WCHAR *Picture;
+        const WCHAR *Separator;
+    } Cases[] =
+    {
+        {LOCALE_STIMEFORMAT, LOCALE_STIME, L"HH':'mm':'ss", L":"},
+        {LOCALE_STIMEFORMAT, LOCALE_STIME, L"HH 'h' mm:ss", L" h "},
+        {LOCALE_STIMEFORMAT, LOCALE_STIME, L"HH'one''two'mm:ss", L"one'two"},
+        {LOCALE_STIMEFORMAT, LOCALE_STIME, L"HH''mm:ss", L""},
+        {LOCALE_SSHORTDATE, LOCALE_SDATE, L"MM'/'dd'/'yyyy", L"/"},
+        {LOCALE_SSHORTDATE, LOCALE_SDATE, L"MM 'd' dd/yyyy", L" d "},
+        {LOCALE_SSHORTDATE, LOCALE_SDATE, L"MM'one''two'dd/yyyy", L"one'two"},
+        {LOCALE_SSHORTDATE, LOCALE_SDATE, L"MM''dd/yyyy", L""}
+    };
+    static const WCHAR *const Occitan[] = {L"oc", L"oc-FR"};
+    WCHAR SavedTime[80], SavedDate[80], Value[80];
+    unsigned int Index;
+    INT Size, TimeSize, DateSize;
+    BOOL Set;
+
+    for (Index = 0; Index < ARRAYSIZE(Occitan); ++Index)
+    {
+        Size = GetLocaleInfoEx(Occitan[Index], LOCALE_STIME | LOCALE_NOUSEROVERRIDE, Value, ARRAYSIZE(Value));
+        ok(Size == 2 && !wcscmp(Value, L"h"), "%s: unexpected time separator %s (%d).\n",
+           wine_dbgstr_w(Occitan[Index]), wine_dbgstr_w(Size > 0 ? Value : NULL), Size);
+    }
+
+    TimeSize = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, SavedTime, ARRAYSIZE(SavedTime));
+    DateSize = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, SavedDate, ARRAYSIZE(SavedDate));
+    ok(TimeSize > 0 && DateSize > 0, "Could not read the user date and time pictures.\n");
+    if (!TimeSize || !DateSize)
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[Index].PictureType, Cases[Index].Picture);
+        ok(Set, "Could not set picture %s.\n", wine_dbgstr_w(Cases[Index].Picture));
+        if (!Set)
+            continue;
+        Size = GetLocaleInfoEx(NULL, Cases[Index].SeparatorType, Value, ARRAYSIZE(Value));
+        ok(Size == lstrlenW(Cases[Index].Separator) + 1 && !wcscmp(Value, Cases[Index].Separator),
+           "%s: expected separator %s, got %s (%d).\n", wine_dbgstr_w(Cases[Index].Picture),
+           wine_dbgstr_w(Cases[Index].Separator), wine_dbgstr_w(Size > 0 ? Value : NULL), Size);
+        Size = GetLocaleInfoEx(NULL, Cases[Index].SeparatorType, NULL, 0);
+        ok(Size == lstrlenW(Cases[Index].Separator) + 1,
+           "%s: unexpected separator size %d.\n", wine_dbgstr_w(Cases[Index].Picture), Size);
+    }
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, SavedTime), "Could not restore the user time picture.\n");
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, SavedDate), "Could not restore the user date picture.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5826,6 +5883,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestQuotedLocaleSeparators();
     TestArabicGregorianDatePictures();
     TestRegionalWeekSettings();
     TestRegionalGregorianMonthMetadata();
