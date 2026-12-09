@@ -4885,7 +4885,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
 #ifdef __REACTOS__
     if (!unicode && ((type & CAL_RETURN_GENITIVE_NAMES) ||
                      LOWORD(type) == CAL_SMONTHDAY || LOWORD(type) == CAL_SABBREVERASTRING ||
-                     LOWORD(type) == CAL_SRELATIVELONGDATE))
+                     LOWORD(type) == CAL_SRELATIVELONGDATE ||
+                     LOWORD(type) == CAL_SENGLISHERANAME ||
+                     LOWORD(type) == CAL_SENGLISHABBREVERANAME))
     {
         SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;

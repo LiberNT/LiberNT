@@ -305,7 +305,9 @@ int WINAPI GetCalendarInfoA(LCID lcid, CALID Calendar, CALTYPE CalType,
         return 0;
     }
     if (LOWORD(CalType) == CAL_SMONTHDAY || LOWORD(CalType) == CAL_SABBREVERASTRING ||
-        LOWORD(CalType) == CAL_SRELATIVELONGDATE)
+        LOWORD(CalType) == CAL_SRELATIVELONGDATE ||
+        LOWORD(CalType) == CAL_SENGLISHERANAME ||
+        LOWORD(CalType) == CAL_SENGLISHABBREVERANAME)
     {
         SetLastError(ERROR_INVALID_FLAGS);
         return 0;
