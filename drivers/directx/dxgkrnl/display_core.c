@@ -311,6 +311,16 @@ DxgkVidPnCoreDesktopSurfaceFormat(
     return PinnedFormat == D3DDDIFMT_X8R8G8B8 ? D3DDDIFMT_X8R8G8B8 : D3DDDIFMT_A8R8G8B8;
 }
 
+DXGK_SHARED_SHADOW_ACTION
+DxgkVidPnCoreSharedShadowAction(
+    _In_ BOOLEAN Exists,
+    _In_ BOOLEAN SizeMatches,
+    _In_ BOOLEAN Resident)
+{
+    UNREFERENCED_PARAMETER(Resident);
+    return Exists && SizeMatches ? DxgkSharedShadowReuse : DxgkSharedShadowCreate;
+}
+
 D3DKMDT_VIDPN_PRESENT_PATH_ROTATION
 DxgkVidPnCoreSelectRotation(
     _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support)
