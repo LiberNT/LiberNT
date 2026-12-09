@@ -37,6 +37,7 @@ option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
 option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
 option(HOST_TEST_WIN32K "Run native window manager message queue tests" ON)
+option(HOST_TEST_SETUP "Build native Setup helper tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_STORPORT "Build native Storport tests" ON)
@@ -68,6 +69,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIN32K)
     add_subdirectory(win32k)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SETUP)
+    add_subdirectory(setup)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXT4)
@@ -134,15 +139,15 @@ if(BUILD_TESTING AND HOST_TEST_CRT)
     add_subdirectory(crt)
 endif()
 
+if(BUILD_TESTING AND HOST_TEST_MBEDTLS)
+    add_subdirectory(mbedtls)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_I8042)
     add_subdirectory(i8042)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_KE)
-if(BUILD_TESTING AND HOST_TEST_MBEDTLS)
-    add_subdirectory(mbedtls)
-endif()
-
     add_subdirectory(ke)
 endif()
 
