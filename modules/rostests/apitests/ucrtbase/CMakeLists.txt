@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     stdio_puts.c
     stdio_putws.c
+    stdio_puts_text.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
