@@ -3483,6 +3483,44 @@ static void TestUmAlQuraCalendarMetadata(void)
     }
 }
 
+static void TestUmAlQuraAlternateDates(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        SYSTEMTIME Date;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"tr-TR", {2024, 4, 0, 8}, DATE_SHORTDATE, NULL, L"29/09/45"},
+        {L"tr-TR", {2024, 4, 0, 8}, DATE_LONGDATE, NULL, L"29/\x0631\x0645\x0636\x0627\x0646/1445"},
+        {L"az-Latn-AZ-x-lab", {1900, 4, 0, 30}, 0, L"g yyyy/MM/dd ddd", L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629 1318/01/01 \x0627\x0644\x0625\x062b\x0646\x064a\x0646"},
+        {L"sq-XK", {2077, 11, 0, 16}, DATE_SHORTDATE, NULL, L"30/12/00"},
+        {L"uz-Cyrl-UZ", {2025, 3, 0, 21}, 0, L"g yyyy/MM/dd ddd", L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629 1446/09/21 \x0627\x0644\x062c\x0645\x0639\x0629"},
+        {L"tk-TM", {1900, 4, 0, 29}, DATE_SHORTDATE, NULL, NULL},
+        {L"tk-TM-x-lab", {2077, 11, 0, 17}, DATE_SHORTDATE, NULL, NULL},
+        {L"tr", {1601, 1, 0, 1}, DATE_SHORTDATE, NULL, NULL},
+    };
+    WCHAR Text[128];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_USE_ALT_CALENDAR | Cases[i].Flags,
+                               &Cases[i].Date, Cases[i].Picture, Text, ARRAYSIZE(Text), NULL);
+        if (Cases[i].Expected)
+            ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+               "Um Al Qura date case %u returned %d and %s.\n",
+               i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+        else
+            ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+               "Um Al Qura range case %u returned %d, error %lu.\n", i, Size, GetLastError());
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3545,6 +3583,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUmAlQuraAlternateDates();
     TestUmAlQuraCalendarMetadata();
     TestFulaHijriMetadata();
     TestAdlamDateReadingDirection();
