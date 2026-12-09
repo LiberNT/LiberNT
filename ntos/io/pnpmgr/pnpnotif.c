@@ -33,12 +33,18 @@ typedef struct _PI_NOTIFY_CALL
 
 typedef struct _IOP_ASYNC_TARGET_CHANGE
 {
-    WORK_QUEUE_ITEM Item;
+    LIST_ENTRY ListEntry;
     PDEVICE_OBJECT DeviceObject;
     PDEVICE_CHANGE_COMPLETE_CALLBACK Callback;
     PVOID Context;
     TARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
 } IOP_ASYNC_TARGET_CHANGE, *PIOP_ASYNC_TARGET_CHANGE;
+
+/* Asynchronous reports are delivered one at a time, in the order they were made */
+static LIST_ENTRY IopAsyncTargetChangeList = { &IopAsyncTargetChangeList, &IopAsyncTargetChangeList };
+static KSPIN_LOCK IopAsyncTargetChangeLock;
+static BOOLEAN IopAsyncTargetChangeRunning;
+static WORK_QUEUE_ITEM IopAsyncTargetChangeItem;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -434,12 +440,11 @@ PiNotifyTargetDeviceQueryRemove(
     return PiRunTargetNotify(&GUID_TARGET_DEVICE_QUERY_REMOVE, DeviceObject, NULL, TRUE, VetoDriver);
 }
 
+static
 VOID
-NTAPI
-IopReportTargetDeviceChangeAsyncWorker(
-    _In_ PVOID Context)
+IopDeliverAsyncTargetChange(
+    _In_ PIOP_ASYNC_TARGET_CHANGE Async)
 {
-    PIOP_ASYNC_TARGET_CHANGE Async = Context;
     PDEVICE_NODE DeviceNode;
 
     PAGED_CODE();
@@ -462,6 +467,36 @@ IopReportTargetDeviceChangeAsyncWorker(
 
     ObDereferenceObject(Async->DeviceObject);
     ExFreePoolWithTag(Async, TAG_PNP_NOTIFY);
+}
+
+VOID
+NTAPI
+IopReportTargetDeviceChangeAsyncWorker(
+    _In_ PVOID Context)
+{
+    PIOP_ASYNC_TARGET_CHANGE Async;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Context);
+
+    for (;;)
+    {
+        KeAcquireSpinLock(&IopAsyncTargetChangeLock, &OldIrql);
+        ASSERT(IopAsyncTargetChangeRunning);
+        if (IsListEmpty(&IopAsyncTargetChangeList))
+        {
+            IopAsyncTargetChangeRunning = FALSE;
+            KeReleaseSpinLock(&IopAsyncTargetChangeLock, OldIrql);
+            return;
+        }
+        Entry = RemoveHeadList(&IopAsyncTargetChangeList);
+        KeReleaseSpinLock(&IopAsyncTargetChangeLock, OldIrql);
+
+        Async = CONTAINING_RECORD(Entry, IOP_ASYNC_TARGET_CHANGE, ListEntry);
+        IopDeliverAsyncTargetChange(Async);
+    }
 }
 
 NTSTATUS
@@ -736,6 +771,8 @@ IoReportTargetDeviceChangeAsynchronous(
     PTARGET_DEVICE_CUSTOM_NOTIFICATION Source = NotificationStructure;
     PIOP_ASYNC_TARGET_CHANGE Async;
     ULONG Size;
+    KIRQL OldIrql;
+    BOOLEAN Start;
     KIRQL Irql = KeGetCurrentIrql();
 
     ASSERT(Irql <= DISPATCH_LEVEL);
@@ -759,10 +796,17 @@ IoReportTargetDeviceChangeAsynchronous(
     Async->Callback = Callback;
     Async->Context = Context;
 
-    ExInitializeWorkItem(&Async->Item,
-                         IopReportTargetDeviceChangeAsyncWorker,
-                         Async);
-    ExQueueWorkItem(&Async->Item, DelayedWorkQueue);
+    KeAcquireSpinLock(&IopAsyncTargetChangeLock, &OldIrql);
+    InsertTailList(&IopAsyncTargetChangeList, &Async->ListEntry);
+    Start = !IopAsyncTargetChangeRunning;
+    IopAsyncTargetChangeRunning = TRUE;
+    KeReleaseSpinLock(&IopAsyncTargetChangeLock, OldIrql);
+
+    if (Start)
+    {
+        ExInitializeWorkItem(&IopAsyncTargetChangeItem, IopReportTargetDeviceChangeAsyncWorker, NULL);
+        ExQueueWorkItem(&IopAsyncTargetChangeItem, DelayedWorkQueue);
+    }
 
     return Irql == DISPATCH_LEVEL ? STATUS_PENDING : STATUS_SUCCESS;
 }
