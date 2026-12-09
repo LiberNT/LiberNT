@@ -5454,6 +5454,45 @@ static void TestGregorianGenitiveMonthContext(void)
            wine_dbgstr_w(Size > 0 ? Text : NULL), Size, wine_dbgstr_w(Cases[Index].Expected));
     }
 }
+static void TestRegionalGregorianWeekdayMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE LocaleType;
+        CALTYPE CalendarType;
+        WORD Day;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"arn", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"Epu Ante"},
+        {L"as", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 4, L"\x09b6\x09c1\x0995\x09cd\x09b0\x09ac\x09be\x09f0"},
+        {L"gn", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0061\x0072\x0061\x006b\x00f5\x0069"},
+        {L"iu", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"Naggajjau"},
+        {L"kok-Latn", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0938\x094b\x092e\x093e\x0930"},
+        {L"moh", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0041\x0077\x0065\x006e\x0074\x0061\x0074\x0061\x00f3\x006e\x0027\x006b\x0065"},
+        {L"or", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0b38\x0b47\x0b3e\x0b2e\x0b2c\x0b3e\x0b30"},
+    };
+    WCHAR Text[80];
+    unsigned int Index;
+    int Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetLocaleInfoEx(Cases[Index].Locale, Cases[Index].LocaleType + Cases[Index].Day,
+                               Text, ARRAYSIZE(Text));
+        ok(Size > 0 && !lstrcmpW(Text, Cases[Index].Expected),
+           "%s locale weekday %u: got %s (%d)\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Day, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+
+        Size = GetCalendarInfoEx(Cases[Index].Locale, CAL_GREGORIAN, NULL,
+                                 Cases[Index].CalendarType + Cases[Index].Day,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size > 0 && !lstrcmpW(Text, Cases[Index].Expected),
+           "%s calendar weekday %u: got %s (%d)\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Day, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5516,6 +5555,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianWeekdayMetadata();
     TestGregorianGenitiveMonthContext();
     TestRegionalGregorianFullWeekdays();
     TestRegionalGregorianMonthDay();
