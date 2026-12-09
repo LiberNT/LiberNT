@@ -60,7 +60,6 @@ struct d3dx10_sprite
     ID3D10SamplerState *sampler;
     ID3D10Buffer *ib;
     ID3D10Buffer *vb;
-    ID3D10Buffer *vs_cb;
     unsigned int flags;
 };
 
@@ -122,8 +121,6 @@ static void d3dx10_sprite_cleanup(struct d3dx10_sprite *sprite)
         ID3D10Buffer_Release(sprite->ib);
     if (sprite->vb)
         ID3D10Buffer_Release(sprite->vb);
-    if (sprite->vs_cb)
-        ID3D10Buffer_Release(sprite->vs_cb);
     d3dx10_sprite_clear_batch(sprite);
     free(sprite->buffer.sprites);
     free(sprite->vertex_data);
@@ -136,7 +133,7 @@ static D3DX10_SPRITE * d3dx10_get_sprite_ptr(D3DX10_SPRITE *sprites, unsigned in
 }
 
 static D3DX10_SPRITE * d3dx10_sprite_draw_batch(struct d3dx10_sprite *sprite,
-        D3DX10_SPRITE *sprites, unsigned int count, unsigned int stride)
+        D3DX10_SPRITE *sprites, unsigned int count, unsigned int stride, const D3DXMATRIX *view_projection)
 {
     struct vertex *v = sprite->vertex_data;
     static const D3DXVECTOR4 quad[] =
@@ -148,6 +145,7 @@ static D3DX10_SPRITE * d3dx10_sprite_draw_batch(struct d3dx10_sprite *sprite,
     };
     D3DX10_SPRITE *ptr, *start_sprite;
     unsigned int i, start;
+    D3DXMATRIX m;
 
     for (i = 0; i < count; ++i, v += 4)
     {
@@ -156,7 +154,8 @@ static D3DX10_SPRITE * d3dx10_sprite_draw_batch(struct d3dx10_sprite *sprite,
         memcpy(&v->color, &ptr->ColorModulate, sizeof(v->color));
         v[0].texcoord.z = ptr->TextureIndex;
         v[1] = v[2] = v[3] = *v;
-        D3DXVec4TransformArray(&v->pos, sizeof(*v), quad, sizeof(*quad), &ptr->matWorld, 4);
+        D3DXMatrixMultiply(&m, &ptr->matWorld, view_projection);
+        D3DXVec4TransformArray(&v->pos, sizeof(*v), quad, sizeof(*quad), &m, 4);
         v[0].texcoord.x = ptr->TexCoord.x;
         v[0].texcoord.y = ptr->TexCoord.y + ptr->TexSize.y;
         v[1].texcoord.x = ptr->TexCoord.x;
@@ -208,20 +207,17 @@ static void d3dx10_sprite_draw(struct d3dx10_sprite *sprite, D3DX10_SPRITE *spri
     ID3D10Device_IASetVertexBuffers(sprite->device, 0, 1, &sprite->vb, &vb_stride, &offset);
     ID3D10Device_IASetIndexBuffer(sprite->device, sprite->ib, DXGI_FORMAT_R16_UINT, 0);
     ID3D10Device_VSSetShader(sprite->device, sprite->vertex_shader);
-    ID3D10Device_VSSetConstantBuffers(sprite->device, 0, 1, &sprite->vs_cb);
     ID3D10Device_GSSetShader(sprite->device, NULL);
     ID3D10Device_PSSetShader(sprite->device, sprite->pixel_shader);
     ID3D10Device_PSSetConstantBuffers(sprite->device, 0, 0, NULL);
     ID3D10Device_PSSetSamplers(sprite->device, 0, 1, &sprite->sampler);
 
     D3DXMatrixMultiply(&m, &sprite->view, &sprite->projection);
-    ID3D10Device_UpdateSubresource(sprite->device, (ID3D10Resource *)sprite->vs_cb, 0, NULL,
-            &m, 0, 0);
 
     for (i = 0; i < count / sprite->batch_size; ++i)
-        sprites = d3dx10_sprite_draw_batch(sprite, sprites, sprite->batch_size, stride);
+        sprites = d3dx10_sprite_draw_batch(sprite, sprites, sprite->batch_size, stride, &m);
 
-    d3dx10_sprite_draw_batch(sprite, sprites, count % sprite->batch_size, stride);
+    d3dx10_sprite_draw_batch(sprite, sprites, count % sprite->batch_size, stride, &m);
 }
 
 static void d3dx10_sprite_flush(struct d3dx10_sprite *sprite)
@@ -513,7 +509,6 @@ static HRESULT d3dx10_sprite_init(struct d3dx10_sprite *sprite, ID3D10Device *de
     };
 
     static const char vs_code[] =
-        "float4x4 transform;\n"
         "\n"
         "struct vertex\n"
         "{\n"
@@ -524,7 +519,7 @@ static HRESULT d3dx10_sprite_init(struct d3dx10_sprite *sprite, ID3D10Device *de
         "\n"
         "void main(float4 p : POSITION, float4 t : TEXCOORD, float4 c : COLOR, out struct vertex o)\n"
         "{\n"
-        "    o.p = mul(transform, p);\n"
+        "    o.p = p;\n"
         "    o.t = t;\n"
         "    o.color = c;\n"
         "}";
@@ -569,8 +564,6 @@ static HRESULT d3dx10_sprite_init(struct d3dx10_sprite *sprite, ID3D10Device *de
     D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_IA_VERTEX_BUFFERS, 0, 1);
     D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_IA_INDEX_BUFFER, 0, 1);
     D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_VS, 0, 1);
-    /* FIXME: the transform buffer is bound to VS slot 0, so that slot is restored; native binds it to the GS. */
-    D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_VS_CONSTANT_BUFFERS, 0, 1);
     D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_GS, 0, 1);
     D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_GS_CONSTANT_BUFFERS, 0, 1);
     D3D10StateBlockMaskEnableCapture(&mask, D3D10_DST_PS, 0, 1);
@@ -647,17 +640,6 @@ static HRESULT d3dx10_sprite_init(struct d3dx10_sprite *sprite, ID3D10Device *de
     if (FAILED(hr = d3dx10_sprite_create_index_buffer(device, sprite->batch_size, &sprite->ib)))
     {
         WARN("Failed to create an index buffer, hr %#lx.\n", hr);
-        goto err;
-    }
-
-    buffer_desc.ByteWidth = sizeof(D3DXMATRIX);
-    buffer_desc.Usage = D3D10_USAGE_DYNAMIC;
-    buffer_desc.BindFlags = D3D10_BIND_CONSTANT_BUFFER;
-    buffer_desc.CPUAccessFlags = D3D10_CPU_ACCESS_WRITE;
-
-    if (FAILED(hr = ID3D10Device_CreateBuffer(device, &buffer_desc, NULL, &sprite->vs_cb)))
-    {
-        WARN("Failed to create a constant buffer, hr %#lx.\n", hr);
         goto err;
     }
 
