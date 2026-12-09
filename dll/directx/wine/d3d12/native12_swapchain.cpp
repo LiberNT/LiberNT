@@ -1753,6 +1753,13 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     HANDLE handles[2] = {worker_stop, done};
     bool completed = done && WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
     InterlockedIncrement(completed ? &frames_completed : &frames_dropped);
+    if (done && !completed)
+    {
+        /* The dropped frame's signal can still arrive and must not complete the next frame waiting on this event. */
+        HANDLE &pending = record.foreign ? worker_copy : record_events[slot];
+        CloseHandle(pending);
+        pending = NULL;
+    }
     if (record.foreign)
     {
         HRESULT hr = completed ? PublishForeign(slot) : S_OK;
