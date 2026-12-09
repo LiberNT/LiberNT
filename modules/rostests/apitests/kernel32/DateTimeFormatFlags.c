@@ -5821,6 +5821,82 @@ static void TestQuotedLocaleSeparators(void)
     ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, SavedDate), "Could not restore the user date picture.\n");
 }
 
+struct regional_calendar_ids
+{
+    CALID Values[4];
+    unsigned int Count;
+};
+
+static BOOL CALLBACK CaptureRegionalCalendarId(WCHAR *Value, CALID Calendar, WCHAR *Unused, LPARAM Param)
+{
+    struct regional_calendar_ids *Ids = (void *)Param;
+
+    if (Ids->Count == ARRAYSIZE(Ids->Values))
+        return FALSE;
+    Ids->Values[Ids->Count++] = Calendar;
+    return TRUE;
+}
+
+static void TestEnglishGregorianAlternateRegistration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Label;
+    } Cases[] =
+    {
+        {L"en", L"Gregorian Calendar"},
+        {L"en-001", L"Gregorian Calendar (English)"},
+        {L"en-AU", L"Gregorian Calendar"},
+        {L"en-HK", L"Gregorian Calendar (English)"},
+        {L"en-IE", L"Gregorian Calendar (English)"},
+        {L"en-NZ", L"Gregorian Calendar (English)"},
+        {L"en-SG", L"Gregorian Calendar (English)"},
+    };
+    static const WCHAR *const TaiwanControls[] = {L"en-HK", L"en-SG"};
+    static const SYSTEMTIME Date = {2026, 4, 0, 3};
+    WCHAR Text[80];
+    DWORD Number;
+    unsigned int Index;
+    INT Size;
+    BOOL Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        struct regional_calendar_ids Ids = {{0}, 0};
+        const WCHAR *Locale = Cases[Index].Locale;
+
+        Result = EnumCalendarInfoExEx(CaptureRegionalCalendarId, Locale, ENUM_ALL_CALENDARS, NULL,
+                                       CAL_ICALINTVALUE, (LPARAM)&Ids);
+        ok(Result && Ids.Count == 2 && Ids.Values[0] == CAL_GREGORIAN && Ids.Values[1] == CAL_GREGORIAN_US,
+           "%s returned %u calendars, first %lu and second %lu.\n",
+           wine_dbgstr_w(Locale), Ids.Count, Ids.Values[0], Ids.Values[1]);
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == 2 && Number == CAL_GREGORIAN_US, "%s optional calendar returned %lu (%d).\n",
+           wine_dbgstr_w(Locale), Number, Size);
+        Size = GetCalendarInfoEx(Locale, CAL_GREGORIAN_US, NULL, CAL_SCALNAME | CAL_NOUSEROVERRIDE,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Label) + 1 && !wcscmp(Text, Cases[Index].Label),
+           "%s calendar name returned %s (%d).\n", wine_dbgstr_w(Locale),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetDateFormatEx(Locale, DATE_SHORTDATE | DATE_USE_ALT_CALENDAR,
+                               &Date, NULL, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == 9 && !wcscmp(Text, L"4/3/2026"), "%s alternate short date returned %s (%d).\n",
+           wine_dbgstr_w(Locale), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(TaiwanControls); ++Index)
+    {
+        SetLastError(0xdeadbeef);
+        Size = GetCalendarInfoEx(TaiwanControls[Index], CAL_TAIWAN, NULL, CAL_ICALINTVALUE | CAL_NOUSEROVERRIDE,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER, "%s Taiwan calendar returned %d, error %lu.\n",
+           wine_dbgstr_w(TaiwanControls[Index]), Size, GetLastError());
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5883,6 +5959,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEnglishGregorianAlternateRegistration();
     TestQuotedLocaleSeparators();
     TestArabicGregorianDatePictures();
     TestRegionalWeekSettings();
