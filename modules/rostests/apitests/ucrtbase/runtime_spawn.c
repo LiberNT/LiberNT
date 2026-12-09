@@ -251,6 +251,14 @@ static void CheckSpawnlVariants(const char *Command, const wchar_t *WideCommand)
     ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
        "wide spawnlpe: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
        errno, DosError(), HandlerCalls);
+
+    ResetState();
+    Result = _spawnlpe(_P_WAIT, "cmd.exe", "cmd.exe", "/c", "exit", "%SPAWN_PROBE%", NULL, Environment);
+    ok(Result == 9,
+       "spawnlpe: expected status 9, got %Id\n", Result);
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "spawnlpe: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
 }
 
 static void CheckNowaitoAndDetach(const char *Command, const char *const *Arguments)
@@ -404,6 +412,19 @@ START_TEST(runtime_spawn)
            errno, DosError(), HandlerCalls);
     }
     WideSpawnArguments[3] = L"7";
+
+    WideArguments[3] = "%SPAWN_PROBE%";
+    {
+        const char *Environment[] = { "SPAWN_PROBE=9", NULL };
+
+        ResetState();
+        Result = _spawnvpe(_P_WAIT, "cmd.exe", WideArguments, Environment);
+        ok(Result == 9,
+           "spawnvpe: expected status 9, got %Id\n", Result);
+        ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+           "spawnvpe: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+           errno, DosError(), HandlerCalls);
+    }
 
     CheckSpawnlVariants(Command, WideCommand);
     CheckNowaitoAndDetach(Command, Arguments);
