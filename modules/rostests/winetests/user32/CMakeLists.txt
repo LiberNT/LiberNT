@@ -58,7 +58,13 @@ if(NOT MSVC)
 endif()
 
 target_compile_definitions(user32_winetest PRIVATE wcsicmp=_wcsicmp)
-set_module_type(user32_winetest win32cui)
+if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
+    # win.c's window frame expectations need the metrics Windows gives an image marked older than 6.0, as Wine's test builds are
+    set_module_type(user32_winetest win32cui SUBSYSTEM_VERSION 5.02)
+else()
+    # TODO: win.c's window frame expectations do not hold where the image cannot be marked older than 6.0
+    set_module_type(user32_winetest win32cui)
+endif()
 add_importlibs(user32_winetest user32 gdi32 advapi32 imm32 hid msvcrt kernel32 ntdll)
 add_pch(user32_winetest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_winetest)

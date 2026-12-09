@@ -300,7 +300,11 @@ endfunction()
 
 function(set_subsystem MODULE SUBSYSTEM)
     string(TOUPPER ${SUBSYSTEM} _subsystem)
-    target_link_options(${MODULE} PRIVATE "/SUBSYSTEM:${_subsystem},10.00")
+    set(_version 10.00)
+    if(ARGC GREATER 2 AND NOT "${ARGV2}" STREQUAL "")
+        set(_version ${ARGV2})
+    endif()
+    target_link_options(${MODULE} PRIVATE "/SUBSYSTEM:${_subsystem},${_version}")
 endfunction()
 
 function(set_image_base MODULE IMAGE_BASE)
