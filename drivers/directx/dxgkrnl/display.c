@@ -6771,6 +6771,92 @@ DxgkpDisplayCreateSettingsKey(
     return ZwCreateKey(KeyHandle, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_VOLATILE, Disposition);
 }
 
+/* A display is published under Control\\Video\\{VideoID}\\NNNN, a volatile link to its settings key */
+static NTSTATUS
+DxgkpDisplayPublishVideoKey(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG Index,
+    _In_ PCWSTR SettingsKey,
+    _Out_writes_(Count) PWCHAR Path,
+    _In_ SIZE_T Count)
+{
+    static const WCHAR VideoRoot[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\";
+    UNICODE_STRING KeyName, ValueName;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    WCHAR Property[128];
+    ULONG Length;
+    PCWSTR Service;
+    HANDLE Key, Link;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(SettingsKey != NULL);
+    ASSERT(Path != NULL && Count != 0);
+    if (Adapter->VideoId[0] == UNICODE_NULL)
+        return STATUS_NOT_FOUND;
+
+    Status = RtlStringCchPrintfW(Path, Count, L"%ls%ls", VideoRoot, Adapter->VideoId);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateKey(&Key, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ZwClose(Key);
+
+    Status = RtlStringCchPrintfW(Path, Count, L"%ls%ls\\Video", VideoRoot, Adapter->VideoId);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&KeyName, Path);
+        Status = ZwCreateKey(&Key, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->RegistryPath.Buffer != NULL)
+    {
+        Service = wcsrchr(Adapter->MiniportContext->RegistryPath.Buffer, L'\\');
+        (VOID)DxgkpRegWriteString(Key, L"Service", Service != NULL ? Service + 1 : Adapter->MiniportContext->RegistryPath.Buffer);
+    }
+    if (Adapter->PhysicalDeviceObject != NULL &&
+        NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject, DevicePropertyDriverKeyName,
+                                       sizeof(Property) - sizeof(WCHAR), Property, &Length)))
+    {
+        Property[Length / sizeof(WCHAR)] = UNICODE_NULL;
+        (VOID)DxgkpRegWriteString(Key, L"Driver", Property);
+    }
+    if (Adapter->PhysicalDeviceObject != NULL &&
+        NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject, DevicePropertyDeviceDescription,
+                                       sizeof(Property) - sizeof(WCHAR), Property, &Length)))
+    {
+        Property[Length / sizeof(WCHAR)] = UNICODE_NULL;
+        (VOID)DxgkpRegWriteString(Key, L"DeviceDesc", Property);
+    }
+    /* TODO: FeatureScore, which Windows takes from the driver package */
+    ZwClose(Key);
+
+    Status = RtlStringCchPrintfW(Path, Count, L"%ls%ls\\%04lu", VideoRoot, Adapter->VideoId, Index);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE | OBJ_OPENLINK, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&Link, DELETE, &ObjectAttributes)))
+    {
+        (VOID)ZwDeleteKey(Link);
+        ZwClose(Link);
+    }
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateKey(&Link, KEY_ALL_ACCESS | KEY_CREATE_LINK, &ObjectAttributes, 0, NULL,
+                         REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    /* FIXME: Windows links the adapter's driver key; LiberNT keeps each display's settings in a key below it */
+    RtlInitUnicodeString(&ValueName, L"SymbolicLinkValue");
+    Status = ZwSetValueKey(Link, &ValueName, 0, REG_LINK, (PVOID)SettingsKey, (ULONG)(wcslen(SettingsKey) * sizeof(WCHAR)));
+    ZwClose(Link);
+    return Status;
+}
+
 static NTSTATUS
 DxgkpSourceDisplayPublish(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -6778,6 +6864,7 @@ DxgkpSourceDisplayPublish(
     _In_ ULONG DeviceNumber)
 {
     WCHAR DriverKey[256];
+    WCHAR VideoKey[160];
     WCHAR SourceName[12];
     WCHAR DeviceValueName[24];
     WCHAR Description[128] = { 0 };
@@ -6823,9 +6910,15 @@ DxgkpSourceDisplayPublish(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    Status = DxgkpDisplayPublishVideoKey(Adapter, SourceId, DriverKey, VideoKey, RTL_NUMBER_OF(VideoKey));
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_WARN("DxgkpSourceDisplayPublish: adapter %p source %u has no video key 0x%08lX\n", Adapter, SourceId, Status);
+        RtlStringCchCopyW(VideoKey, RTL_NUMBER_OF(VideoKey), DriverKey);
+    }
     RtlStringCchPrintfW(DeviceValueName, RTL_NUMBER_OF(DeviceValueName), L"\\Device\\Video%lu", DeviceNumber);
     Status = RtlWriteRegistryValue(RTL_REGISTRY_DEVICEMAP, L"VIDEO", DeviceValueName, REG_SZ,
-                                   DriverKey, (ULONG)((wcslen(DriverKey) + 1) * sizeof(WCHAR)));
+                                   VideoKey, (ULONG)((wcslen(VideoKey) + 1) * sizeof(WCHAR)));
     if (!NT_SUCCESS(Status))
         return Status;
     MaxObjectNumber = DxgkpReadMaxObjectNumber();
@@ -7194,6 +7287,7 @@ DxgkDisplayRegister(
     BOOLEAN         DeviceMapEntryWritten = FALSE;
     WCHAR           DeviceBuffer[24];     /* L"\\Device\\Video%lu" */
     WCHAR           DeviceValueName[24];  /* L"\\Device\\Video%lu" */
+    WCHAR           VideoKeyBuf[160];
     WCHAR           DriverKeyBuf[256];
     PDEVICE_OBJECT  DeviceObject = NULL;
     PDXGKP_DISPLAY_BRIDGE Bridge = NULL;
@@ -7400,9 +7494,15 @@ DxgkDisplayRegister(
         }
 
         /* Publish the object only after IoCreateDevice has succeeded. */
+        Status = DxgkpDisplayPublishVideoKey(Adapter, 0, DriverKeyBuf, VideoKeyBuf, RTL_NUMBER_OF(VideoKeyBuf));
+        if (!NT_SUCCESS(Status))
+        {
+            DXGKRNL_WARN("DxgkDisplayRegister: adapter %p has no video key 0x%08lX\n", Adapter, Status);
+            RtlStringCchCopyW(VideoKeyBuf, RTL_NUMBER_OF(VideoKeyBuf), DriverKeyBuf);
+        }
         Status = DxgkpRegWriteString(hVideoMap,
                                      DeviceValueName,
-                                     DriverKeyBuf);
+                                     VideoKeyBuf);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         DeviceMapEntryWritten = TRUE;
@@ -7425,7 +7525,7 @@ DxgkDisplayRegister(
         }
 
         DXGKRNL_TRACE("DxgkDisplayRegister: DEVICEMAP\\VIDEO\\%ls -> %ls\n",
-                      DeviceValueName, DriverKeyBuf);
+                      DeviceValueName, VideoKeyBuf);
     }
 
     DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p desktop ready %lux%lu (%s)\n",
