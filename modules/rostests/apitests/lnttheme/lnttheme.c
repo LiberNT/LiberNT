@@ -113,6 +113,7 @@ CreateFixture(VOID)
            WriteFixtureFile(L"widgets\\frame.svg", FixtureFrame, sizeof(FixtureFrame) - 1) &&
            WriteFixtureFile(L"widgets\\stretch.svg", FixtureStretch, sizeof(FixtureStretch) - 1) &&
            WriteFixtureFile(L"widgets\\rules.svg", FixtureRules, sizeof(FixtureRules) - 1) &&
+           WriteFixtureFile(L"widgets\\fidelity.svg", FixtureFidelity, sizeof(FixtureFidelity) - 1) &&
            WriteFixtureFile(L"widgets\\packed.svgz", FixturePacked, sizeof(FixturePacked));
 }
 

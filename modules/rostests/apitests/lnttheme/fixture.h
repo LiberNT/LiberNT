@@ -121,6 +121,30 @@ static const char FixtureRules[] =
     "<rect id=\"mask-bottom\" x=\"44\" y=\"26\" width=\"22\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
     "</svg>\n";
 
+static const char FixtureFidelity[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\">\n"
+    "<rect id=\"square-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" rx=\"0\" ry=\"4\" fill=\"#ff0000\"/>\n"
+    "<path id=\"curve-topleft\" d=\"M 20,21 C 20,20.447715 20.447715,20 21,20 L 21,21 Z\" fill=\"#000000\"/>\n"
+    "<rect id=\"curve-top\" x=\"21\" y=\"20\" width=\"8\" height=\"1\" fill=\"#000000\"/>\n"
+    "<path id=\"curve-topright\" d=\"M 30,21 C 30,20.447715 29.552285,20 29,20 L 29,21 Z\" fill=\"#000000\"/>\n"
+    "<rect id=\"curve-left\" x=\"20\" y=\"21\" width=\"1\" height=\"8\" fill=\"#000000\"/>\n"
+    "<rect id=\"curve-center\" x=\"21\" y=\"21\" width=\"8\" height=\"8\" fill=\"#808080\"/>\n"
+    "<rect id=\"curve-right\" x=\"29\" y=\"21\" width=\"1\" height=\"8\" fill=\"#000000\"/>\n"
+    "<path id=\"curve-bottomleft\" d=\"M 20,29 C 20,29.552285 20.447715,30 21,30 L 21,29 Z\" fill=\"#000000\"/>\n"
+    "<rect id=\"curve-bottom\" x=\"21\" y=\"29\" width=\"8\" height=\"1\" fill=\"#000000\"/>\n"
+    "<path id=\"curve-bottomright\" d=\"M 30,29 C 30,29.552285 29.552285,30 29,30 L 29,29 Z\" fill=\"#000000\"/>\n"
+    "<rect id=\"seam-topleft\" x=\"40\" y=\"0\" width=\"3\" height=\"3\" fill=\"#ff0000\"/>\n"
+    "<rect id=\"seam-top\" x=\"43\" y=\"0\" width=\"10\" height=\"3\" fill=\"#00ff00\"/>\n"
+    "<rect id=\"seam-topright\" x=\"53\" y=\"0\" width=\"3\" height=\"3\" fill=\"#0000ff\"/>\n"
+    "<rect id=\"seam-left\" x=\"40\" y=\"3\" width=\"3\" height=\"10\" fill=\"#ffff00\"/>\n"
+    "<rect id=\"seam-center\" x=\"43\" y=\"3\" width=\"10\" height=\"10\" fill=\"#808080\"/>\n"
+    "<rect id=\"seam-right\" x=\"53\" y=\"3\" width=\"3\" height=\"10\" fill=\"#00ffff\"/>\n"
+    "<rect id=\"seam-bottomleft\" x=\"40\" y=\"13\" width=\"3\" height=\"3\" fill=\"#800000\"/>\n"
+    "<rect id=\"seam-bottom\" x=\"43\" y=\"13\" width=\"10\" height=\"3\" fill=\"#008000\"/>\n"
+    "<rect id=\"seam-bottomright\" x=\"53\" y=\"13\" width=\"3\" height=\"3\" fill=\"#000080\"/>\n"
+    "<g id=\"image-center\"><image x=\"70\" y=\"0\" width=\"3\" height=\"4\" xlink:href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=\"/><rect x=\"73\" y=\"0\" width=\"1\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/></g>\n"
+    "</svg>\n";
+
 static const unsigned char FixturePacked[] = {
     0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x6d, 0x8c,
     0x41, 0x0e, 0xc2, 0x30, 0x0c, 0x04, 0xbf, 0x62, 0x2d, 0xf7, 0xda, 0x2a,
