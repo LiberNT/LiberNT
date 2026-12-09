@@ -77,6 +77,8 @@ typedef struct _SPIVALUES
 
     /* Mouse */
     CURSORACCELERATION_INFO caiMouse;
+    LONGLONG SmoothMouseXCurve[5];
+    LONGLONG SmoothMouseYCurve[5];
     MOUSEKEYS mousekeys;
     BOOL bMouseClickLock;
     BOOL bMouseCursorShadow;

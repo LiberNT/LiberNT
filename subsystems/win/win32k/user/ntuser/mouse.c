@@ -25,28 +25,80 @@ IntAddMouseMoveHistory(LONG x, LONG y, DWORD Time, ULONG_PTR ExtraInfo)
        gcMouseHistoryOfMoves = 0;
 }
 
-static LONG FASTCALL
-IntApplyMouseAcceleration(LONG Delta)
+#define MOUSE_CURVE_POINTS 5
+
+static ULONG gMouseAccelSegment;
+static LONGLONG gMouseAccelRemainder[2];
+
+static LONG
+IntMouseAccelApplyGain(LONG Delta, LONGLONG Gain, LONGLONG *Remainder)
 {
-    LONGLONG AcceleratedDelta;
-    LONGLONG Magnitude;
-    ULONG Multiplier = 1;
+    LONGLONG Value, Whole;
 
+    Value = ((((LONGLONG)Delta << 16) * Gain) >> 16) + *Remainder;
+    Whole = (Value < 0) ? -((-Value) & ~0xFFFFLL) : (Value & ~0xFFFFLL);
+    *Remainder = Value - Whole;
+    ASSERT(*Remainder > -0x10000 && *Remainder < 0x10000);
+    return (LONG)(Whole / 0x10000);
+}
+
+static VOID FASTCALL
+IntApplyMouseAcceleration(LONG *pdx, LONG *pdy)
+{
+    LONGLONG Points[MOUSE_CURVE_POINTS], Gains[MOUSE_CURVE_POINTS];
+    LONGLONG Slope[MOUSE_CURVE_POINTS - 1], Intercept[MOUSE_CURVE_POINTS - 1];
+    LONGLONG AbsX, AbsY, Magnitude, DpiScale, SensitivityScale, Gain;
+    ULONG Dpi, Sensitivity, Index, Segment;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    /* TODO: scale by the mouse sensitivity when acceleration is off */
     if (!gspv.caiMouse.Acceleration)
-        return Delta;
+        return;
 
-    Magnitude = (Delta < 0) ? -(LONGLONG)Delta : Delta;
-    if (Magnitude > gspv.caiMouse.FirstThreshold)
-        Multiplier = 2;
-    if ((gspv.caiMouse.Acceleration == 2) && (Magnitude > gspv.caiMouse.SecondThreshold))
-        Multiplier *= 2;
+    AbsX = (*pdx < 0) ? -((LONGLONG)*pdx << 16) : ((LONGLONG)*pdx << 16);
+    AbsY = (*pdy < 0) ? -((LONGLONG)*pdy << 16) : ((LONGLONG)*pdy << 16);
+    Magnitude = max(AbsX, AbsY) + min(AbsX, AbsY) / 2;
+    if (!Magnitude)
+        return;
 
-    AcceleratedDelta = (LONGLONG)Delta * Multiplier;
-    if (AcceleratedDelta > MAXLONG)
-        return MAXLONG;
-    if (AcceleratedDelta < -(LONGLONG)MAXLONG - 1)
-        return (LONG)MINLONG;
-    return (LONG)AcceleratedDelta;
+    /* FIXME: the DPI of the monitor under the cursor is not used, only the system DPI */
+    Dpi = max(gspv.uiSystemDpi, 96);
+    Sensitivity = gspv.iMouseSpeed;
+    if (Sensitivity < 1 || Sensitivity > 20)
+        Sensitivity = 10;
+    DpiScale = ((LONGLONG)Dpi << 16) / 120;
+    SensitivityScale = ((LONGLONG)Sensitivity << 16) / 10;
+
+    for (Index = 0; Index < MOUSE_CURVE_POINTS; Index++)
+    {
+        Points[Index] = (gspv.SmoothMouseXCurve[Index] * 0x38000) >> 16;
+        Gains[Index] = (((DpiScale * gspv.SmoothMouseYCurve[Index]) >> 16) * SensitivityScale) >> 16;
+    }
+    for (Index = 1; Index < MOUSE_CURVE_POINTS; Index++)
+    {
+        LONGLONG Run = Points[Index] - Points[Index - 1];
+
+        Slope[Index - 1] = Run ? ((Gains[Index] - Gains[Index - 1]) * 0x10000) / Run : 0;
+        Intercept[Index - 1] = Run ? Gains[Index - 1] - ((Slope[Index - 1] * Points[Index - 1]) >> 16) : 0;
+    }
+
+    for (Index = 0; Index < MOUSE_CURVE_POINTS - 1; Index++)
+    {
+        if (Magnitude <= Points[Index])
+            break;
+    }
+    Segment = Index ? Index - 1 : 0;
+    ASSERT(Segment < MOUSE_CURVE_POINTS - 1);
+    ASSERT(gMouseAccelSegment < MOUSE_CURVE_POINTS - 1);
+
+    Gain = (Intercept[Segment] << 16) / Magnitude + Slope[Segment];
+    if (gMouseAccelSegment < Segment)
+        Gain = (Gain + (Intercept[gMouseAccelSegment] << 16) / Magnitude + Slope[gMouseAccelSegment]) >> 1;
+    gMouseAccelSegment = Segment;
+
+    *pdx = IntMouseAccelApplyGain(*pdx, Gain, &gMouseAccelRemainder[0]);
+    *pdy = IntMouseAccelApplyGain(*pdy, Gain, &gMouseAccelRemainder[1]);
 }
 
 /*
@@ -237,9 +289,12 @@ UserSendMouseInputWorker(MOUSEINPUT *pmi, BOOL bInjected)
         /* Mouse has changes position */
         if (!(pmi->dwFlags & MOUSEEVENTF_ABSOLUTE))
         {
+            LONG dx = pmi->dx, dy = pmi->dy;
+
             /* Relative move */
-            ptCursor.x += IntApplyMouseAcceleration(pmi->dx);
-            ptCursor.y += IntApplyMouseAcceleration(pmi->dy);
+            IntApplyMouseAcceleration(&dx, &dy);
+            ptCursor.x += dx;
+            ptCursor.y += dy;
         }
         else if (pmi->dwFlags & MOUSEEVENTF_VIRTUALDESK)
         {
