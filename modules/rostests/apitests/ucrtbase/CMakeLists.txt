@@ -161,6 +161,7 @@ list(APPEND SOURCE
     bsearch.c
     ../crt/fma.c
     ../crt/fpcontrol.c
+    fpcontrol_set.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
