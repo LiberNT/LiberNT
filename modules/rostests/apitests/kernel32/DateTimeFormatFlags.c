@@ -3784,6 +3784,34 @@ static void TestTaiwanUsGregorianCalendar(void)
     }
 }
 
+static void TestChineseGregorianOnlyCalendarList(void)
+{
+    static const WCHAR *const Locales[] = {L"zh-CN", L"zh-Hant", L"zh-HK-x-lab", L"yue-Hant-HK"};
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        struct calendar_picture_count Context = {0};
+        DWORD Calendar = ~0u;
+        INT Size;
+        BOOL Result;
+
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == 0, "Chinese locale %u returned %d and optional calendar %lu.\n",
+           i, Size, Calendar);
+        Result = EnumCalendarInfoExEx(CountCalendarPicture, Locales[i], ENUM_ALL_CALENDARS,
+                                      NULL, CAL_ICALINTVALUE, (LPARAM)&Context);
+        ok(Result && Context.Total == 1, "Chinese locale %u enumerated %u calendars, status %d.\n",
+           i, Context.Total, Result);
+        Size = GetCalendarInfoEx(Locales[i], CAL_TAIWAN, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+           "Chinese locale %u returned %d for Taiwan calendar metadata, error %lu.\n",
+           i, Size, GetLastError());
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3846,6 +3874,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestChineseGregorianOnlyCalendarList();
     TestTaiwanUsGregorianCalendar();
     TestVietnameseGregorianMetadata();
     TestHebrewAlternateDates();
