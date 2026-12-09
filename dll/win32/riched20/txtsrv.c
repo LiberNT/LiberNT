@@ -83,6 +83,8 @@ static ULONG WINAPI ITextServicesImpl_Release(IUnknown *iface)
     if (!ref)
     {
         richole_release_children( services );
+        /* Text the editor copied stays on the clipboard once the editor is gone */
+        OleFlushClipboard();
         ME_DestroyEditor( services->editor );
         if (services->file != INVALID_HANDLE_VALUE) CloseHandle( services->file );
         free( services );
