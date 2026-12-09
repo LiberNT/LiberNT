@@ -3246,6 +3246,34 @@ static void TestHijriAlternateDates(void)
        "Tajik Hijri ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
 }
 
+static void TestPersianGregorianCalendarMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"fa-IR", CAL_SERASTRING, L"\x0628\x0639\x062f \x0627\x0632 \x0645\x06cc\x0644\x0627\x062f \x0645\x0633\x06cc\x062d"},
+        {L"fa-IR", CAL_SMONTHNAME1, L"\x0698\x0627\x0646\x0648\x064a\x0647"},
+        {L"fa-IR", CAL_SCALNAME, L"\x0645\x06cc\x0644\x0627\x062f\x06cc (\x0645\x062d\x0644\x06cc \x0634\x062f\x0647)\x200f"},
+        {L"ckb-IR", CAL_SSHORTDATE, L"yyyy-MM-dd"},
+        {L"ps-AF", CAL_SABBREVMONTHNAME2, L"\x0641\x0628\x0631\x0648\x0631\x064a"},
+        {L"uz-Arab-AF", CAL_SSHORTDATE, L"yyyy/M/d"},
+    };
+    WCHAR Text[96];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_GREGORIAN, NULL, Cases[i].Type,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Gregorian metadata case %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3308,6 +3336,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestPersianGregorianCalendarMetadata();
     TestHijriAlternateDates();
     TestHijriAlternateMetadata();
     TestPersianDefaultDates();
