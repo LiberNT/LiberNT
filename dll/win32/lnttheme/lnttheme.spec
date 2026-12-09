@@ -11,6 +11,7 @@
 @ stdcall LntThemeGetActiveStyleColor(long long ptr)
 @ stdcall LntThemeCloseStyle(ptr)
 @ stdcall LntThemeGetStyleColors(ptr)
+@ stdcall LntThemeGetStyleBlurBehind(ptr)
 @ stdcall LntThemeHasFrame(ptr wstr wstr)
 @ stdcall LntThemeGetFrameMargins(ptr wstr wstr long long ptr)
 @ stdcall LntThemeRenderFrame(ptr wstr wstr long long long long long long ptr)
