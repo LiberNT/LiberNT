@@ -5418,6 +5418,21 @@ static void shader_glsl_tex(const struct wined3d_shader_instruction *ins)
         }
     }
 
+#ifdef __REACTOS__
+    if (shader_version < WINED3D_SHADER_VERSION(1,4) && (sample_flags & WINED3D_GLSL_SAMPLE_PROJECTED))
+    {
+        char coord_mask[6];
+
+        shader_glsl_get_sample_function(ins->ctx, resource_idx, resource_idx,
+                sample_flags & ~WINED3D_GLSL_SAMPLE_PROJECTED, &sample_function);
+        shader_glsl_write_mask_to_str(sample_function.coord_mask, coord_mask);
+        shader_glsl_gen_sample_code(ins, resource_idx, &sample_function, WINED3DSP_NOSWIZZLE, NULL, NULL, NULL, NULL,
+                "(T%u.w != 0.0 ? T%u%s / T%u.w : vec4(0.0)%s)", resource_idx, resource_idx, coord_mask,
+                resource_idx, coord_mask);
+        shader_glsl_release_sample_function(ins->ctx, &sample_function);
+        return;
+    }
+#endif
     shader_glsl_get_sample_function(ins->ctx, resource_idx, resource_idx, sample_flags, &sample_function);
     mask |= sample_function.coord_mask;
     sample_function.coord_mask = mask;
@@ -10164,6 +10179,13 @@ static GLuint shader_glsl_generate_ffp_fragment_shader(struct shader_glsl_priv *
                     shader_addline(buffer, "tex%u = vec4(texture%s(ps_sampler%u, ffp_texcoord[%u].xyz%s));\n",
                             stage, proj ? "Proj" : "", stage, stage, proj ? "w" : "");
             }
+            else
+#endif
+#ifdef __REACTOS__
+            if (proj)
+                shader_addline(buffer, "tex%u = %s(ps_sampler%u, ffp_texcoord[%u].w != 0.0"
+                        " ? ffp_texcoord[%u].%s / ffp_texcoord[%u].w : vec4(0.0).%s);\n",
+                        stage, texture_function, stage, stage, stage, coord_mask, stage, coord_mask);
             else
 #endif
             shader_addline(buffer, "tex%u = %s%s(ps_sampler%u, ffp_texcoord[%u].%s%s);\n",
