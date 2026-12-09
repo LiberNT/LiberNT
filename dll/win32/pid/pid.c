@@ -228,10 +228,12 @@ static inline struct pid_driver *impl_from_IDirectInputEffectDriver( IDirectInpu
     return CONTAINING_RECORD( iface, struct pid_driver, IDirectInputEffectDriver_iface );
 }
 
+#ifndef NDEBUG
 static inline BOOL pid_driver_is_locked( struct pid_driver *impl )
 {
     return impl->cs.OwningThread == ULongToHandle( GetCurrentThreadId() );
 }
+#endif
 
 static void pid_init_collection( struct pid_driver *impl, UINT index, struct hid_collection_node *node )
 {

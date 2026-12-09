@@ -820,7 +820,8 @@ static HRESULT motor_load_effect( struct motor *impl, struct effect *effect )
 
     if (effect->handle) IDirectInputEffectDriver_DestroyEffect( effect->driver, 0, effect->handle );
     if (effect->driver) IDirectInputEffectDriver_Release( effect->driver );
-    IDirectInputEffectDriver_AddRef( (effect->driver = impl->driver) );
+    effect->driver = impl->driver;
+    IDirectInputEffectDriver_AddRef( effect->driver );
     effect->handle = handle;
     effect_save_loaded( effect );
     return hr;

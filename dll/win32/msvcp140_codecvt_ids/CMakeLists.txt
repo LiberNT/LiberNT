@@ -15,7 +15,8 @@ list(APPEND SOURCE
 
 add_library(msvcp140_codecvt_ids MODULE
     ${SOURCE}
-    ${CMAKE_CURRENT_BINARY_DIR}/msvcp140_codecvt_ids.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/msvcp140_codecvt_ids.def
+    version.rc)
 
 set_module_type(msvcp140_codecvt_ids win32dll ENTRYPOINT 0)
 target_link_libraries(msvcp140_codecvt_ids wine)
