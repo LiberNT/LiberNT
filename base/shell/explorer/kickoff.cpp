@@ -294,6 +294,8 @@ public:
     BOOL m_bTracking;
     BOOL m_bInMenu;
     ULONGLONG m_LastDismiss;
+    HBITMAP m_hbmFrame;
+    double m_SlideValue;
     CAtlArray<SM2ITEM *> m_Favorites;
     CAtlArray<SM2ITEM *> m_Owned;
     DWORD m_Borders;
@@ -319,7 +321,8 @@ public:
         m_ToolH(0), m_SearchH(0), m_LeaveH(0), m_TabW(0), m_SideW(0), m_Columns(4), m_HeaderH(0), m_ContentH(0),
         m_FooterH(0), m_bCollapseButtons(FALSE), m_bCollapseOverflow(FALSE), m_Page(0), m_Category(0),
         m_Current(-1), m_Scroll(0), m_HotKind(KOH_NONE), m_HotIndex(-1), m_PressKind(KOH_NONE), m_PressIndex(-1),
-        m_bPinned(FALSE), m_bTracking(FALSE), m_bInMenu(FALSE), m_LastDismiss(0), m_Borders(LNT_FRAME_BORDER_ALL),
+        m_bPinned(FALSE), m_bTracking(FALSE), m_bInMenu(FALSE), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0),
+        m_Borders(LNT_FRAME_BORDER_ALL),
         m_SideScroll(0), m_BarW(0), m_bBar(FALSE), m_bDragBar(FALSE), m_DragOffset(0), m_Focus(KOF_SEARCH),
         m_FocusIndex(0), m_AnimT0(0), m_SlideLen(0), m_uEdge(ABE_BOTTOM)
     {
@@ -359,6 +362,8 @@ public:
         ClearPlaces();
         ClearOwned();
         DeleteFonts();
+        if (m_hbmFrame)
+            DeleteObject(m_hbmFrame);
     }
 
     VOID DeleteFonts()
@@ -1331,17 +1336,12 @@ public:
 
     VOID Paint(HDC hdc)
     {
-        RECT rcAll = { 0, 0, m_Size.cx, m_Size.cy };
         COLORREF Back = Color(LntColorSetWindow, LntBackgroundNormal), Ink = Color(LntColorSetWindow, LntForegroundNormal);
-        HBRUSH hbr = CreateSolidBrush(Back);
         HRGN hClip;
 
-        FillRect(hdc, &rcAll, hbr);
-        DeleteObject(hbr);
         SetBkMode(hdc, TRANSPARENT);
-        m_Engine->DrawFrame(m_Style, hdc, &rcAll, L"dialogs/background", NULL, m_Borders, m_Dpi, LntColorSetWindow,
-                            LntSvgStatusNormal);
         DrawHeader(hdc);
+        ShellPlasmaPrintChildren(m_hWnd, hdc, Color(LntColorSetView, LntForegroundNormal));
         if (m_Query.IsEmpty())
         {
             hClip = CreateRectRgnIndirect(&m_rcSide);
@@ -1372,39 +1372,47 @@ public:
             DrawFooter(hdc);
     }
 
+    static VOID PaintContent(PVOID Context, HDC hdc)
+    {
+        ((CKickoffWnd *)Context)->Paint(hdc);
+    }
+
+    VOID Redraw()
+    {
+        if (m_hbmFrame)
+            DeleteObject(m_hbmFrame);
+        m_hbmFrame = m_Style && m_Engine ? ShellComposePlasmaDialog(m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders,
+                                                                    PaintContent, this)
+                                         : NULL;
+        if (m_hbmFrame)
+            ShellPlasmaSlideLayered(m_hWnd, m_hbmFrame, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
+                                    m_SlideValue);
+    }
+
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(&ps), hdcMem;
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), m_Size.cx, -m_Size.cy, 1, 32, BI_RGB } };
-        PVOID Bits = NULL;
-        HBITMAP hbm;
-        HGDIOBJ hOld;
 
-        if (m_Size.cx > 0 && m_Size.cy > 0 && m_Style && m_Engine)
-        {
-            hbm = CreateDIBSection(hdc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
-            hdcMem = CreateCompatibleDC(hdc);
-            if (hbm && hdcMem)
-            {
-                hOld = SelectObject(hdcMem, hbm);
-                Paint(hdcMem);
-                BitBlt(hdc, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
-                SelectObject(hdcMem, hOld);
-            }
-            if (hdcMem)
-                DeleteDC(hdcMem);
-            if (hbm)
-                DeleteObject(hbm);
-        }
+        BeginPaint(&ps);
         EndPaint(&ps);
+        Redraw();
         return 0;
     }
 
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (m_Style && m_Engine)
-            Paint((HDC)wParam);
+        HDC hdcMem;
+        HGDIOBJ hOld;
+
+        if (!m_hbmFrame)
+            return 0;
+        hdcMem = CreateCompatibleDC((HDC)wParam);
+        if (!hdcMem)
+            return 0;
+        hOld = SelectObject(hdcMem, m_hbmFrame);
+        BitBlt((HDC)wParam, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
+        SelectObject(hdcMem, hOld);
+        DeleteDC(hdcMem);
         return 0;
     }
 
@@ -2157,27 +2165,22 @@ public:
             case WM_KILLFOCUS:
                 ::InvalidateRect(pThis->m_hWnd, NULL, FALSE);
                 break;
-            case WM_PAINT:
+            case WM_PRINTCLIENT:
             {
                 LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
 
                 if (::GetWindowTextLengthW(hWnd) == 0)
                 {
-                    HDC hdc = ::GetDC(hWnd);
+                    HDC hdc = (HDC)wParam;
                     WCHAR szText[64];
+                    RECT rc;
 
-                    if (hdc)
-                    {
-                        RECT rc;
-
-                        ::GetClientRect(hWnd, &rc);
-                        LoadStringW(hExplorerInstance, IDS_KO_SEARCH, szText, _countof(szText));
-                        SetBkMode(hdc, TRANSPARENT);
-                        pThis->DrawText2(hdc, szText, rc,
-                                         pThis->Color(LntColorSetView, LntForegroundNormal, LntColorStateDisabled),
-                                         pThis->m_hFont, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                        ::ReleaseDC(hWnd, hdc);
-                    }
+                    ::GetClientRect(hWnd, &rc);
+                    LoadStringW(hExplorerInstance, IDS_KO_SEARCH, szText, _countof(szText));
+                    SetBkMode(hdc, TRANSPARENT);
+                    pThis->DrawText2(hdc, szText, rc,
+                                     pThis->Color(LntColorSetView, LntForegroundNormal, LntColorStateDisabled),
+                                     pThis->m_hFont, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
                 return lr;
             }
@@ -2269,7 +2272,10 @@ public:
         m_hwndEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_LEFT, 0, 0, 10, 10,
                                      m_hWnd, (HMENU)(INT_PTR)KO_IDC_SEARCH, hExplorerInstance, NULL);
         if (m_hwndEdit)
+        {
             SetWindowSubclass(m_hwndEdit, EditSubclassProc, 1, (DWORD_PTR)this);
+            ShellPlasmaAttachChild(m_hwndEdit, m_hWnd);
+        }
         return 0;
     }
 
@@ -2288,7 +2294,8 @@ public:
 
         if (wParam != KO_TIMER_ANIM)
             return 0;
-        ShellPlasmaSlideFrame(m_hWnd, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen, ShellPlasmaSlideValue(Elapsed, FALSE));
+        m_SlideValue = ShellPlasmaSlideValue(Elapsed, FALSE);
+        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
         if (Elapsed >= SHELL_PLASMA_SLIDE_MS)
             KillTimer(KO_TIMER_ANIM);
         return 0;
@@ -2366,24 +2373,28 @@ public:
 
         ShellClearBackdrop(m_hWnd);
         SetWindowPos(HWND_TOPMOST, x, y, m_Size.cx, m_Size.cy, SWP_NOACTIVATE);
-        ShellPlasmaSlideFrame(m_hWnd, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen, 0.0);
+        m_SlideValue = 0.0;
+        Redraw();
+        ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hwndEdit);
-        InvalidateRect(NULL, FALSE);
         UpdateWindow();
         SetTimer(KO_TIMER_ANIM, 10, NULL);
         return S_OK;
     }
-
-    VOID SlideOut();
 
     VOID Hide()
     {
         if (!IsWindow() || !IsWindowVisible())
             return;
         KillTimer(KO_TIMER_ANIM);
-        SlideOut();
+        if (m_hbmFrame)
+        {
+            ShellPlasmaSlideOutLayered(m_hbmFrame, m_Style, m_Dpi, m_Borders, m_hwndTray, m_uEdge, m_ptFinal, m_Size,
+                                       m_SlideLen);
+            m_hbmFrame = NULL;
+        }
         ShowWindow(SW_HIDE);
         if (m_hwndEdit)
             ::SetWindowTextW(m_hwndEdit, L"");
@@ -2416,37 +2427,11 @@ public:
     END_MSG_MAP()
 };
 
-VOID CKickoffWnd::SlideOut()
-{
-    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), m_Size.cx, -m_Size.cy, 1, 32, BI_RGB } };
-    PVOID Bits = NULL;
-    HBITMAP hbm;
-    HDC hdcMem;
-    HGDIOBJ hOld;
-
-    if (m_Size.cx <= 0 || m_Size.cy <= 0 || !m_Style || !m_Engine)
-        return;
-    hbm = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
-    hdcMem = CreateCompatibleDC(NULL);
-    if (hbm && hdcMem)
-    {
-        hOld = SelectObject(hdcMem, hbm);
-        Paint(hdcMem);
-        SelectObject(hdcMem, hOld);
-        ShellPlasmaSlideOut(hbm, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen);
-        hbm = NULL;
-    }
-    if (hdcMem)
-        DeleteDC(hdcMem);
-    if (hbm)
-        DeleteObject(hbm);
-}
-
 static CKickoffWnd *g_pKickoff;
 
 HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(0);
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
 
     if (!Style)
         return E_NOTIMPL;

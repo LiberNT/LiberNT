@@ -1809,6 +1809,61 @@ TestPlasmaTrayTranslucent(HWND Tray)
 }
 
 static VOID
+TestKickoffTranslucent(HWND Tray)
+{
+    HWND Menu, Edit;
+    RECT Rect, Field;
+    HBITMAP Bitmap;
+    ULONG *Bits, Back;
+    UINT Translucent, Area = 0, FieldOpaque = 0, Ink = 0;
+
+    InstallTranslucentDialog();
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Menu = FindWindowW(L"PlasmaKickoff", NULL);
+    ok(Menu && IsWindowVisible(Menu), "The Kickoff launcher did not open under the translucent style\n");
+    if (Menu && IsWindowVisible(Menu))
+    {
+        ok(GetPropW(Menu, L"LiberNT.Dwm.BackgroundEffect") == (HANDLE)1,
+           "The launcher does not ask the compositor to blur behind it\n");
+        GetClientRect(Menu, &Rect);
+        Bits = PrintLauncher(Menu, &Rect, &Bitmap);
+        Translucent = CountTranslucentBackground(Bits, Rect.right, Rect.bottom);
+        ok(Translucent > (UINT)Rect.right,
+           "%u pixels of the %ldx%ld launcher show the half transparent premultiplied dialog centre 80281860\n",
+           Translucent, Rect.right, Rect.bottom);
+        Edit = FindWindowExW(Menu, NULL, L"Edit", NULL);
+        ok(Edit && IsWindowVisible(Edit), "The translucent launcher has no search field\n");
+        if (Bits && Edit && IsWindowVisible(Edit))
+        {
+            GetWindowRect(Edit, &Field);
+            MapWindowPoints(NULL, Menu, (LPPOINT)&Field, 2);
+            IntersectRect(&Field, &Field, &Rect);
+            Back = Bits[(Field.bottom - 1) * Rect.right + Field.right - 1];
+            for (LONG Y = Field.top; Y < Field.bottom; Y++)
+            {
+                for (LONG X = Field.left; X < Field.right; X++)
+                {
+                    Area++;
+                    FieldOpaque += (Bits[Y * Rect.right + X] >> 24) == 255;
+                    Ink += Bits[Y * Rect.right + X] != Back;
+                }
+            }
+            ok(Area > 0 && FieldOpaque == Area,
+               "%u of the %u pixels of the search field are drawn opaque into the translucent launcher\n",
+               FieldOpaque, Area);
+            ok(Ink > 2 * (UINT)(Field.bottom - Field.top),
+               "Only %u pixels of the empty search field of the translucent launcher differ from its background\n", Ink);
+        }
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        SendMessageW(Tray, WM_USER + 260, 0, 0);
+        ok(!IsWindowVisible(Menu), "The Start button did not close the translucent launcher\n");
+    }
+    RemoveTranslucentDialog();
+}
+
+static VOID
 TestPlasmaToast(VOID)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -2051,6 +2106,7 @@ TestTaskbar(VOID)
     TestCalendarReopen(Tray);
     TestCalendarTranslucent(Tray);
     TestPlasmaTrayTranslucent(Tray);
+    TestKickoffTranslucent(Tray);
     TestPlasmaToast();
     TestPlasmaToastTranslucent();
     TestLightPanelText(Tray, Key);
