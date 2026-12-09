@@ -270,6 +270,26 @@ START_TEST(runtime_handler_state)
     ok(ChildCalls == 1, "final child count is %u, expected 1\n", ChildCalls);
 
     ResetState();
+    _invalid_parameter_noinfo();
+    CheckPreservedState("direct no-info thread-local dispatch");
+    ok(GlobalCalls == 2, "direct thread global count is %u, expected 2\n", GlobalCalls);
+    ok(ThreadCalls == 2, "direct thread count is %u, expected 2\n", ThreadCalls);
+    ok(ChildCalls == 1, "direct thread child count is %u, expected 1\n", ChildCalls);
+    ok(ThreadNoInfo == 2, "direct thread no-info count is %u, expected 2\n", ThreadNoInfo);
+
+    Old = _set_thread_local_invalid_parameter_handler(NULL);
+    ok(Old == ThreadHandler, "direct-test clear did not return the thread handler\n");
+    ResetState();
+    _invalid_parameter_noinfo();
+    CheckPreservedState("direct no-info global dispatch");
+    ok(GlobalCalls == 3, "direct global count is %u, expected 3\n", GlobalCalls);
+    ok(ThreadCalls == 2, "direct global thread count is %u, expected 2\n", ThreadCalls);
+    ok(ChildCalls == 1, "direct global child count is %u, expected 1\n", ChildCalls);
+    ok(GlobalNoInfo == 3, "direct global no-info count is %u, expected 3\n", GlobalNoInfo);
+    Old = _set_thread_local_invalid_parameter_handler(ThreadHandler);
+    ok(Old == NULL, "direct-test reinstall did not return null\n");
+
+    ResetState();
     Old = _set_invalid_parameter_handler(NULL);
     ok(Old == GlobalHandler,
        "clearing the global handler did not return the old handler\n");
