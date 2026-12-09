@@ -35,6 +35,7 @@ extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
 extern void func_fenv_flags(void);
+extern void func_fenv_update(void);
 extern void func_math_edge(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
@@ -367,6 +368,7 @@ const struct test winetest_testlist[] =
     { "C99Math", func_C99Math },
     { "memory_casecmp", func_memory_casecmp },
     { "fenv_flags", func_fenv_flags },
+    { "fenv_update", func_fenv_update },
     { "math_edge", func_math_edge },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
