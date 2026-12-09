@@ -950,6 +950,56 @@ static HRESULT WINAPI dinput_device_EnumObjects( IDirectInputDevice8W *iface, LP
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+/* Before version 8, an object is found by the usage its object type stands for, not by its own usage. */
+static DWORD legacy_object_usage( const GUID *type )
+{
+    if (IsEqualGUID( type, &GUID_XAxis )) return MAKELONG( HID_USAGE_GENERIC_X, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_YAxis )) return MAKELONG( HID_USAGE_GENERIC_Y, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_ZAxis )) return MAKELONG( HID_USAGE_GENERIC_Z, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_RxAxis )) return MAKELONG( HID_USAGE_GENERIC_RX, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_RyAxis )) return MAKELONG( HID_USAGE_GENERIC_RY, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_RzAxis )) return MAKELONG( HID_USAGE_GENERIC_RZ, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_POV )) return MAKELONG( HID_USAGE_GENERIC_HATSWITCH, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_Slider )) return MAKELONG( HID_USAGE_GENERIC_SLIDER, HID_USAGE_PAGE_GENERIC );
+    return 0;
+}
+
+static BOOL find_legacy_usage_object( struct dinput_device *impl, UINT index, struct hid_value_caps *caps,
+                                      const DIDEVICEOBJECTINSTANCEW *instance, void *data )
+{
+    DIPROPHEADER *filter = data;
+
+    if (instance->dwType & DIDFT_NODATA) return DIENUM_CONTINUE;
+    if (legacy_object_usage( &instance->guidType ) != filter->dwObj) return DIENUM_CONTINUE;
+
+    filter->dwHow = DIPH_BYID;
+    filter->dwObj = instance->dwType;
+    return DIENUM_STOP;
+}
+
+/* Turns a usage of an interface before version 8 into the identifier of the object it designates. */
+static HRESULT enum_object_filter_init_legacy_usage( struct dinput_device *impl, DIPROPHEADER *filter )
+{
+    DIPROPHEADER device_filter =
+    {
+        .dwSize = sizeof(device_filter),
+        .dwHeaderSize = sizeof(device_filter),
+        .dwHow = DIPH_DEVICE,
+    };
+    HRESULT hr;
+
+    assert( filter->dwHow == DIPH_BYUSAGE );
+    hr = impl->vtbl->enum_objects( &impl->IDirectInputDevice8W_iface, &device_filter, DIDFT_ALL,
+                                   find_legacy_usage_object, filter );
+    if (FAILED(hr)) return hr;
+    if (hr == DIENUM_CONTINUE) return DIERR_NOTFOUND;
+
+    assert( filter->dwHow == DIPH_BYID );
+    return DI_OK;
+}
+
+#endif
 static HRESULT enum_object_filter_init( struct dinput_device *impl, DIPROPHEADER *filter )
 {
     DIOBJECTDATAFORMAT *user_objs = impl->user_format.rgodf;
@@ -957,6 +1007,10 @@ static HRESULT enum_object_filter_init( struct dinput_device *impl, DIPROPHEADER
 
     if (filter->dwHow > DIPH_BYUSAGE) return DIERR_INVALIDPARAM;
     if (filter->dwHow == DIPH_BYUSAGE && !(impl->instance.dwDevType & DIDEVTYPE_HID)) return DIERR_UNSUPPORTED;
+#ifdef __REACTOS__
+    if (filter->dwHow == DIPH_BYUSAGE && impl->dinput->dwVersion < 0x0800)
+        return enum_object_filter_init_legacy_usage( impl, filter );
+#endif
     if (filter->dwHow != DIPH_BYOFFSET) return DI_OK;
 
     if (!user_objs) return DIERR_NOTFOUND;
