@@ -102,8 +102,6 @@ typedef struct _NLS_FORMAT_NODE
   NUMBERFMTW   fmt;   /* Default format for numbers */
   CURRENCYFMTW cyfmt; /* Default format for currencies */
   LPWSTR lppszStrings[NLS_NUM_CACHED_STRINGS]; /* Default formats,day/month names */
-  WCHAR szShortAM[2]; /* Short 'AM' marker */
-  WCHAR szShortPM[2]; /* Short 'PM' marker */
   struct _NLS_FORMAT_NODE *next;
 } NLS_FORMAT_NODE;
 
@@ -442,9 +440,6 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags, LPCWSTR n
       }
     }
 
-    new_node->szShortAM[0] = GetAM(new_node)[0]; new_node->szShortAM[1] = '\0';
-    new_node->szShortPM[0] = GetPM(new_node)[0]; new_node->szShortPM[1] = '\0';
-
     /* Now add the computed format to the cache */
     RtlEnterCriticalSection(&NLS_FormatsCS);
 
@@ -625,6 +620,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 {
   const NLS_FORMAT_NODE *node;
   LPCWSTR time_marker = NULL;
+  WCHAR time_marker_buffer[80];
+  DWORD time_locale_flags = dwFlags & LOCALE_NOUSEROVERRIDE;
   SYSTEMTIME st;
   INT cchWritten = 0;
   INT lastFormatPos = 0;
@@ -662,6 +659,16 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
   if (!NLS_IsValidDateTimeFlags(dwFlags, dwKind, lpFormat != NULL))
     goto invalid_flags;
+
+  if (dwKind == TIME_TIMEVARSONLY && name[0] && !time_locale_flags)
+  {
+    WCHAR user_name[LOCALE_NAME_MAX_LENGTH];
+    DWORD error = GetLastError();
+
+    if (!GetUserDefaultLocaleName(user_name, ARRAY_SIZE(user_name)) || strcmpiW(name, user_name))
+      time_locale_flags = LOCALE_NOUSEROVERRIDE;
+    SetLastError(error);
+  }
 
 #ifdef __REACTOS__
   if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR))
@@ -840,16 +847,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     else
     {
       type = (dwFlags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS)) ? LOCALE_SSHORTTIME : LOCALE_STIMEFORMAT;
-      type |= dwFlags & LOCALE_NOUSEROVERRIDE;
-      if (name[0] && !(type & LOCALE_NOUSEROVERRIDE))
-      {
-        WCHAR user_name[LOCALE_NAME_MAX_LENGTH];
-        DWORD error = GetLastError();
-
-        if (!GetUserDefaultLocaleName(user_name, ARRAY_SIZE(user_name)) || strcmpiW(name, user_name))
-          type |= LOCALE_NOUSEROVERRIDE;
-        SetLastError(error);
-      }
+      type |= time_locale_flags;
       lpFormat = GetTime(node);
     }
 
@@ -917,7 +915,19 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
   if (dwKind == TIME_TIMEVARSONLY)
   {
-    time_marker = lpTime->wHour < 12 ? GetAM(node) : GetPM(node);
+    BOOL morning = lpTime->wHour < 12;
+
+    time_marker = morning ? GetAM(node) : GetPM(node);
+    if (!(dwFlags & TIME_NOTIMEMARKER))
+    {
+      DWORD error = GetLastError();
+      LCTYPE type = (morning ? LOCALE_S1159 : LOCALE_S2359) | time_locale_flags;
+
+      if ((name[0] || (!time_locale_flags && ConvertDefaultLocale(lcid) == GetUserDefaultLCID())) &&
+          NLS_QueryFormatField(lcid, name, type, time_marker_buffer, ARRAY_SIZE(time_marker_buffer)))
+        time_marker = time_marker_buffer;
+      SetLastError(error);
+    }
     if (cchOut > 0 && !*time_marker && !(dwFlags & TIME_NOTIMEMARKER))
       defer_time_overrun = TRUE;
   }
@@ -1261,10 +1271,16 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
           cchWritten = lastFormatPos; /* Skip */
           skipped_time_field = fmtChar;
         }
-        else if (!*time_marker && count != 3)
+        else if (count == 3)
+          szAdd = lpTime->wHour < 12 ? GetAM(node) : GetPM(node);
+        else if (!*time_marker)
           cchWritten = lastFormatPos;
         else if (count == 1)
-          szAdd = lpTime->wHour < 12 ? node->szShortAM : node->szShortPM;
+        {
+          buff[0] = *time_marker;
+          buff[1] = 0;
+          szAdd = buff;
+        }
         else
           szAdd = time_marker;
         break;

@@ -4262,6 +4262,52 @@ static void TestUserTimePicture(void)
     ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTTIME, SavedShort), "Could not restore the short time picture.\n");
 }
 
+static void TestUserTimeMarkers(void)
+{
+    static const SYSTEMTIME Morning = {2024, 4, 0, 8, 2, 7, 3};
+    static const SYSTEMTIME Afternoon = {2024, 4, 0, 8, 14, 7, 3};
+    static const WCHAR *const AM[] = {L"early", L"sun"};
+    static const WCHAR *const PM[] = {L"late", L"eve"};
+    WCHAR SavedAM[80], SavedPM[80], Default[80], Value[80];
+    INT Size, SavedAMSize, SavedPMSize, DefaultSize;
+    BOOL SetAM, SetPM;
+    unsigned int i;
+
+    SavedAMSize = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S1159, SavedAM, ARRAYSIZE(SavedAM));
+    SavedPMSize = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S2359, SavedPM, ARRAYSIZE(SavedPM));
+    ok(SavedAMSize > 0 && SavedPMSize > 0, "Could not read the user time markers.\n");
+    if (!SavedAMSize || !SavedPMSize) return;
+
+    DefaultSize = GetTimeFormatEx(NULL, LOCALE_NOUSEROVERRIDE, &Afternoon,
+                                  NULL, Default, ARRAYSIZE(Default));
+    ok(DefaultSize > 0, "Could not read the time without user overrides.\n");
+    Size = GetTimeFormatEx(NULL, 0, &Afternoon, L"tt", Value, ARRAYSIZE(Value));
+    ok(Size > 0, "Could not read the original PM marker.\n");
+
+    for (i = 0; i < ARRAYSIZE(AM); ++i)
+    {
+        SetAM = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S1159, AM[i]);
+        SetPM = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S2359, PM[i]);
+        ok(SetAM && SetPM, "Could not set the user time markers for step %u.\n", i);
+        if (!SetAM || !SetPM) break;
+
+        Size = GetTimeFormatEx(NULL, 0, &Morning, L"t", Value, ARRAYSIZE(Value));
+        ok(Size == 2 && Value[0] == AM[i][0] && Value[1] == 0,
+           "User AM marker %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetTimeFormatEx(NULL, 0, &Afternoon, L"tt", Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(PM[i]) + 1 && !wcscmp(Value, PM[i]),
+           "User PM marker %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetTimeFormatEx(NULL, LOCALE_NOUSEROVERRIDE, &Afternoon, NULL, Value, ARRAYSIZE(Value));
+        ok(Size > 0 && Size == DefaultSize && !wcscmp(Value, Default),
+           "Time without user overrides changed at step %u.\n", i);
+    }
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S1159, SavedAM), "Could not restore the AM marker.\n");
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S2359, SavedPM), "Could not restore the PM marker.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4324,6 +4370,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUserTimeMarkers();
     TestUserTimePicture();
     TestRegionalTimeMetadata();
     TestThreeLetterDateYear();
