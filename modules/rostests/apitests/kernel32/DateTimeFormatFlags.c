@@ -3323,6 +3323,38 @@ static void TestPersianGregorianAlternateDates(void)
     ok(Size == 11 && !lstrcmpA(AnsiText, "21/03/2025"),
        "Gregorian ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
 }
+static void TestGregorianEraWithoutAlternate(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"bqi", DATE_USE_ALT_CALENDAR, L"g yyyy/MM/dd ddd", L"A.D. 2024/04/08 Mon"},
+        {L"bqi-IR-x-lab", 0, L"g yyyy/MM/dd ddd", L"A.D. 2024/04/08 Mon"},
+        {L"bqi-IR-x-lab", DATE_USE_ALT_CALENDAR, L"g yyyy/MM/dd ddd", L"A.D. 2024/04/08 Mon"},
+        {L"fr-FR", DATE_USE_ALT_CALENDAR, L"g yyyy/MM/dd ddd", L"ap. J.-C. 2024/04/08 lun."},
+        {L"de-DE", DATE_USE_ALT_CALENDAR, L"gg yyyy", L"n. Chr. 2024"},
+        {L"ru-RU", DATE_USE_ALT_CALENDAR, L"ggg yyyy", L"\x043d\x0430\x0448\x0430 \x044d\x0440\x0430 2024"},
+        {L"am-ET", DATE_USE_ALT_CALENDAR, L"g yyyy/MM/dd ddd", L"\x12d3/\x121d 2024/04/08 \x1230\x129e"},
+        {L"en-US-x-lab", 0, L"g yyyy/MM/dd ddd", L"A.D. 2024/04/08 Mon"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 8};
+    WCHAR Text[96];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Date, Cases[i].Picture,
+                               Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Gregorian fallback case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3385,6 +3417,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestGregorianEraWithoutAlternate();
     TestPersianGregorianAlternateDates();
     TestPersianGregorianCalendarMetadata();
     TestHijriAlternateDates();
