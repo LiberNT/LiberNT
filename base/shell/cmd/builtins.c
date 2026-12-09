@@ -3428,6 +3428,27 @@ static RETURN_CODE set_time(const WCHAR *text)
     }
 }
 
+static BOOL format_short_time(const SYSTEMTIME *st, WCHAR *out, int size)
+{
+    WCHAR format[80], padded[160];
+    const WCHAR *p;
+    WCHAR *q = padded;
+    BOOL quoted = FALSE;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, format, ARRAY_SIZE(format)))
+        return FALSE;
+    for (p = format; *p; p++)
+    {
+        if (*p == L'\'')
+            quoted = !quoted;
+        *q++ = *p;
+        if (!quoted && (*p == L'h' || *p == L'H') && p[1] != *p && (p == format || p[-1] != *p))
+            *q++ = *p;
+    }
+    *q = L'\0';
+    return GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, st, padded, out, size) != 0;
+}
+
 RETURN_CODE WCMD_setshow_time(const WCHAR *args)
 #else
 RETURN_CODE WCMD_setshow_time(void)
@@ -3440,6 +3461,16 @@ RETURN_CODE WCMD_setshow_time(void)
     if (!*param1)
     {
         GetLocalTime(&st);
+#ifdef __REACTOS__
+        if (wcsstr(quals, L"/T"))
+        {
+            if (format_short_time(&st, curtime, ARRAY_SIZE(curtime)))
+                WCMD_output(L"%1\r\n", curtime);
+            else
+                WCMD_print_error();
+            return errorlevel = NO_ERROR;
+        }
+#endif
         if (GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &st, NULL, curtime, ARRAY_SIZE(curtime)))
         {
             WCMD_output(WCMD_LoadMessage(WCMD_CURRENTTIME), curtime);
