@@ -297,6 +297,12 @@ static HRESULT WINAPI d3d9_CheckDeviceFormat(IDirect3D9Ex *iface, UINT adapter, 
         return adapter_format ? D3DERR_NOTAVAILABLE : D3DERR_INVALIDCALL;
     }
 
+    if (format == MAKEFOURCC('A','T','I','2') && resource_type == D3DRTYPE_SURFACE)
+    {
+        WARN("ATI2 has no surface support.\n");
+        return D3DERR_NOTAVAILABLE;
+    }
+
     bind_flags = wined3d_bind_flags_from_d3d9_usage(usage);
     usage = usage & (WINED3DUSAGE_MASK | WINED3DUSAGE_QUERY_MASK);
     switch (resource_type)
