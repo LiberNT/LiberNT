@@ -295,6 +295,11 @@ int WINAPI GetCalendarInfoA(LCID lcid, CALID Calendar, CALTYPE CalType,
                             (LPWSTR)&cp, sizeof(cp) / sizeof(WCHAR)))
             return 0;
     }
+    if (CalType & CAL_RETURN_GENITIVE_NAMES)
+    {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return 0;
+    }
     if ((CalType & 0xFFFF) == CAL_SABBREVERASTRING)
     {
         /* NOTE: CAL_SABBREVERASTRING is not supported in GetCalendarInfoA */
