@@ -4103,6 +4103,42 @@ static void TestTimeSuppressionWhitespace(void)
     }
 }
 
+static void TestEmptyTimeMarker(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+        WORD Hour;
+    } Cases[] =
+    {
+        {L"fr-FR", L"HH:mm:ss tt", L"14:07:03", 14},
+        {L"fr-FR", L"'prefix 'tt' after 'HH:mm:ss' suffix'", L" after 14:07:03 suffix", 14},
+        {L"fr-FR-x-lab", L"HH 'before' tt 'after' mm", L"14 after 07", 14},
+        {L"fr-FR", L"HH:mm:ss 'left' t 'right'", L"02:07:03 right", 2},
+    };
+    SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    WCHAR Value[40];
+    unsigned int i;
+    INT Size, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Time.wHour = Cases[i].Hour;
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetTimeFormatEx(Cases[i].Locale, 0, &Time, Cases[i].Picture, NULL, 0);
+        ok(Size == Expected, "Empty time marker %u returned size %d, expected %d.\n",
+           i, Size, Expected);
+        Value[Expected] = 0xa5a5;
+        Size = GetTimeFormatEx(Cases[i].Locale, 0, &Time, Cases[i].Picture, Value, Expected);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Empty time marker %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        ok(Value[Expected] == 0xa5a5, "Empty time marker %u wrote past the terminator.\n", i);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4165,6 +4201,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEmptyTimeMarker();
     TestTimeSuppressionWhitespace();
     TestTimeSuppressionBufferSizes();
     TestLocaleTimeMetadata();
