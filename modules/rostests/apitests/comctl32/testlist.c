@@ -32,6 +32,7 @@ extern void func_OwnerDrawButtonCues(void);
 extern void func_propsheetv6(void);
 extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
+extern void func_PropSheetWizardInit(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
@@ -78,6 +79,7 @@ const struct test winetest_testlist[] =
     { "propsheetv6", func_propsheetv6 },
     { "PropSheetRecalc", func_PropSheetRecalc },
     { "PropSheetTitle", func_PropSheetTitle },
+    { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },

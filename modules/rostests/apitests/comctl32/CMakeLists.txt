@@ -25,6 +25,7 @@ list(APPEND SOURCE
     propsheet.c
     PropSheetRecalc.c
     PropSheetTitle.c
+    PropSheetWizardInit.c
     ScrollBarControl.c
     TabControlKeys.c
     StatusBarResize.c
