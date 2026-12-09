@@ -112,7 +112,6 @@ GenerateTrivialName(
     return STATUS_SUCCESS;
 }
 
-/* The test provider never rewrites components; registration only requires these entry points. */
 static
 NTSTATUS
 StabCopyNormalizedComponent(
