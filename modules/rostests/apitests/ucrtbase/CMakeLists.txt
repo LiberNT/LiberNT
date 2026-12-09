@@ -21,6 +21,7 @@ list(APPEND SOURCE
     string_ncasecmp.c
     mbstring_search.c
     memset.c
+    runtime_fma3.c
     mbstring_collate.c
     mbstring_ncollate.c
     mbstring_nbcollate.c
