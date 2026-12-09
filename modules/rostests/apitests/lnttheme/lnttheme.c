@@ -1838,6 +1838,139 @@ TestTraySearchRepaint(HWND Tray)
     FreeLibrary(Hold);
 }
 
+#define TNWM_GETPANELROW (WM_USER + 0x7607)
+#define TRAYICON_APP 0
+#define TRAYICON_VOLUME 2
+
+static HWND g_TrayEventPopup, g_TrayEventSearch;
+static BOOL g_TrayPopupHidden, g_TraySearchGone;
+
+static VOID CALLBACK
+TrayPageEvent(HWINEVENTHOOK Hook, DWORD Event, HWND hwnd, LONG idObject, LONG idChild, DWORD Thread, DWORD Time)
+{
+    if (idObject != OBJID_WINDOW)
+        return;
+    if (Event == EVENT_OBJECT_HIDE && hwnd == g_TrayEventPopup)
+        g_TrayPopupHidden = TRUE;
+    if ((Event == EVENT_OBJECT_DESTROY || Event == EVENT_OBJECT_HIDE) && hwnd == g_TrayEventSearch)
+        g_TraySearchGone = TRUE;
+}
+
+static BOOL
+GetVolumeIconRect(RECT *Rect)
+{
+    NOTIFYICONIDENTIFIER Icon = { sizeof(Icon) };
+
+    Icon.hWnd = FindWindowW(L"SystemTray_Main", NULL);
+    Icon.uID = WM_APP + 0x4CB;
+    return Icon.hWnd && SUCCEEDED(Shell_NotifyIconGetRect(&Icon, Rect));
+}
+
+static VOID
+TestTrayIconClickSwitchesPage(HWND Tray)
+{
+    INPUT Input[2];
+    HWINEVENTHOOK Hook;
+    DWORD Pid = 0;
+    UINT_PTR Guard;
+    BOOL Animate;
+    RECT Rect;
+    MSG Msg;
+
+    if (!GetVolumeIconRect(&Rect))
+    {
+        skip("The volume icon is not on the panel\n");
+        return;
+    }
+    Animate = SetPopupAnimations(FALSE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 271, 0, 0);
+    g_TrayEventPopup = FindWindowW(L"PlasmaSystemTray", NULL);
+    g_TrayEventSearch = g_TrayEventPopup ? FindWindowExW(g_TrayEventPopup, NULL, L"Edit", NULL) : NULL;
+    ok(g_TrayEventPopup && IsWindowVisible(g_TrayEventPopup), "The Plasma system tray did not open on its networks page\n");
+    ok(g_TrayEventSearch != NULL, "The networks page of the system tray has no search field\n");
+    if (g_TrayEventSearch)
+    {
+        g_TrayPopupHidden = g_TraySearchGone = FALSE;
+        GetWindowThreadProcessId(Tray, &Pid);
+        Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, NULL, TrayPageEvent, Pid, 0,
+                               WINEVENT_OUTOFCONTEXT);
+        ok(Hook != NULL, "The window events of explorer could not be watched, error %lu\n", GetLastError());
+        ZeroMemory(Input, sizeof(Input));
+        Input[0].type = Input[1].type = INPUT_MOUSE;
+        Input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        Input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SetCursorPos((Rect.left + Rect.right) / 2, (Rect.top + Rect.bottom) / 2);
+        ok(SendInput(2, Input, sizeof(INPUT)) == 2, "The click on the volume icon could not be sent\n");
+        Guard = SetTimer(NULL, 0, 10000, NULL);
+        while (Hook && !g_TrayPopupHidden && !g_TraySearchGone && GetMessageW(&Msg, NULL, 0, 0))
+        {
+            if (Msg.message == WM_TIMER && Msg.wParam == Guard)
+                break;
+            DispatchMessageW(&Msg);
+        }
+        KillTimer(NULL, Guard);
+        if (Hook)
+            UnhookWinEvent(Hook);
+        SetCursorPos(0, 0);
+        ok(!g_TrayPopupHidden && IsWindowVisible(g_TrayEventPopup),
+           "Clicking the volume icon closed the system tray instead of switching it to its audio page\n");
+        ok(g_TraySearchGone, "The system tray stayed on its networks page when the volume icon was clicked\n");
+    }
+    if (g_TrayEventPopup && IsWindowVisible(g_TrayEventPopup))
+    {
+        SendMessageW(Tray, WM_USER + 270, 0, 0);
+        ok(!IsWindowVisible(g_TrayEventPopup), "The volume icon did not close the system tray on its audio page\n");
+    }
+    SetPopupAnimations(Animate);
+}
+
+static VOID
+TestTrayPanelRows(HWND Tray)
+{
+    NOTIFYICONDATAW Data = { sizeof(Data) };
+    NOTIFYICONIDENTIFIER Icon = { sizeof(Icon) };
+    HWND Notify = FindWindowExW(Tray, NULL, L"TrayNotifyWnd", NULL);
+    HWND Pager = Notify ? FindWindowExW(Notify, NULL, L"SysPager", NULL) : NULL;
+    HWND Owner;
+    LONG Before, After, Expected;
+    RECT Volume, Rect, Panel;
+    BOOL bShown, bHorizontal;
+
+    ok(Pager != NULL, "The taskbar has no notification icons\n");
+    if (!Pager || !GetVolumeIconRect(&Volume))
+    {
+        skip("The volume icon is not on the panel\n");
+        return;
+    }
+    GetWindowRect(Tray, &Panel);
+    bHorizontal = Panel.right - Panel.left >= Panel.bottom - Panel.top;
+    ok(SendMessageW(Pager, TNWM_GETPANELROW, TRAYICON_APP, 0) == -1,
+       "Application icons report a row of the system tray applets\n");
+    Before = (LONG)SendMessageW(Pager, TNWM_GETPANELROW, TRAYICON_VOLUME, 0);
+    ok(Before >= 0, "The volume icon on the panel has no row, got %ld\n", Before);
+    Owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    Data.hWnd = Owner;
+    Data.uID = 1;
+    Data.uFlags = NIF_ICON | NIF_TIP;
+    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    lstrcpyW(Data.szTip, L"Row test");
+    ok(Shell_NotifyIconW(NIM_ADD, &Data), "The test icon could not be added\n");
+    Icon.hWnd = Owner;
+    Icon.uID = 1;
+    bShown = SUCCEEDED(Shell_NotifyIconGetRect(&Icon, &Rect));
+    GetVolumeIconRect(&Volume);
+    Expected = Before + (bShown && (bHorizontal ? Rect.left < Volume.left : Rect.top < Volume.top));
+    After = (LONG)SendMessageW(Pager, TNWM_GETPANELROW, TRAYICON_VOLUME, 0);
+    ok(After == Expected, "The volume icon is on row %ld with a test icon %s it, expected %ld\n", After,
+       !bShown ? "hidden from the panel next to" : (bHorizontal ? Rect.left < Volume.left : Rect.top < Volume.top) ? "before" : "after",
+       Expected);
+    Shell_NotifyIconW(NIM_DELETE, &Data);
+    ok(SendMessageW(Pager, TNWM_GETPANELROW, TRAYICON_VOLUME, 0) == Before,
+       "The volume icon did not go back to row %ld once the test icon was removed\n", Before);
+    DestroyWindow(Owner);
+}
+
 static VOID
 TestToastShadow(HWND Toast, LONG Dpi)
 {
@@ -2442,6 +2575,8 @@ TestTaskbar(VOID)
     TestPopupWithoutAnimations(Tray);
     TestTrayPageTransition(Tray);
     TestTraySearchRepaint(Tray);
+    TestTrayIconClickSwitchesPage(Tray);
+    TestTrayPanelRows(Tray);
     TestCalendarTranslucent(Tray);
     TestPlasmaTrayTranslucent(Tray);
     TestKickoffTranslucent(Tray);

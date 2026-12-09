@@ -343,11 +343,18 @@ public:
         ShellFreePlasmaLayer(&m_PageNew);
     }
 
-    LONG AnchorIndex(const RECT *prcAnchor)
+    LONG VisualIndex(INT Page)
     {
-        UINT uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
+        static const INT Kinds[] = { TRAYICON_APP, TRAYICON_VOLUME, TRAYICON_BLUETOOTH, TRAYICON_NETWORK, TRAYICON_POWER };
+        HWND hwndNotify = m_hwndPanel ? FindWindowExW(m_hwndPanel, NULL, L"TrayNotifyWnd", NULL) : NULL;
+        HWND hwndPager = hwndNotify ? FindWindowExW(hwndNotify, NULL, L"SysPager", NULL) : NULL;
+        LONG Row;
 
-        return uEdge == ABE_LEFT || uEdge == ABE_RIGHT ? prcAnchor->top : prcAnchor->left;
+        C_ASSERT(_countof(Kinds) == _countof(g_PtItems));
+        if (Page < 0 || Page >= (INT)_countof(Kinds) || !hwndPager)
+            return Page;
+        Row = (LONG)::SendMessageW(hwndPager, TNWM_GETPANELROW, Kinds[Page], 0);
+        return Row >= 0 ? Row : Page;
     }
 
     VOID EnterPage(INT Page, LONG VisualIndex)
@@ -912,7 +919,7 @@ public:
         {
             ShellClosePlasmaStyle(&Style);
             if (Page >= 0 && Page != m_Page)
-                EnterPage(Page, AnchorIndex(prcAnchor));
+                EnterPage(Page, VisualIndex(Page));
             else
                 Hide();
             return S_FALSE;
@@ -932,7 +939,7 @@ public:
         m_VisualIndex = -1;
         Layout();
         if (Page >= 0)
-            EnterPage(Page, AnchorIndex(prcAnchor));
+            EnterPage(Page, VisualIndex(Page));
         m_uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
         Place();
         m_Current = 0;
