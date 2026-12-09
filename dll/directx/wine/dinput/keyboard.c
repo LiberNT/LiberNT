@@ -22,6 +22,9 @@
 
 #include <stdarg.h>
 #include <string.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 #include "windef.h"
 #include "winbase.h"
 #include "winuser.h"
@@ -189,6 +192,33 @@ HRESULT keyboard_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instan
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+/* DIK code ranges of the keys of an enhanced keyboard. */
+static const BYTE enhanced_keyboard_keys[][2] =
+{
+    {0x01, 0x53}, {0x56, 0x58}, {0x73, 0x73}, {0x7e, 0x7e}, {0x90, 0x90}, {0x99, 0x99}, {0x9c, 0x9d},
+    {0xa0, 0xa2}, {0xa4, 0xa4}, {0xae, 0xae}, {0xb0, 0xb0}, {0xb2, 0xb2}, {0xb5, 0xb5}, {0xb7, 0xb8},
+    {0xc5, 0xc5}, {0xc7, 0xc9}, {0xcb, 0xcb}, {0xcd, 0xcd}, {0xcf, 0xd3}, {0xdb, 0xdf}, {0xe3, 0xe3},
+    {0xe5, 0xed},
+};
+
+static BOOL enhanced_keyboard_has_key( DWORD dik )
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(enhanced_keyboard_keys); ++i)
+        if (dik >= enhanced_keyboard_keys[i][0] && dik <= enhanced_keyboard_keys[i][1]) return TRUE;
+    return FALSE;
+}
+
+static DWORD enhanced_keyboard_key_scan_code( DWORD dik )
+{
+    assert( dik < 0x100 );
+    if (dik < 0x80) return dik;
+    return (dik & 0x7f) | 0x100;
+}
+
+#endif
 HRESULT keyboard_create_device( struct dinput *dinput, const GUID *guid, IDirectInputDevice8W **out )
 {
     DIDEVICEOBJECTINSTANCEW instance;
@@ -216,6 +246,24 @@ HRESULT keyboard_create_device( struct dinput *dinput, const GUID *guid, IDirect
 
     if (FAILED(hr = dinput_device_init_device_format( &impl->base.IDirectInputDevice8W_iface ))) goto failed;
 
+#ifdef __REACTOS__
+    /* TODO: the key sets of the other keyboard types; they keep the keys that have a name */
+    if (subtype == DIDEVTYPEKEYBOARD_PCENH)
+    {
+        for (dik = 0, index = 0; dik < 0x100; ++dik)
+        {
+            if (!enhanced_keyboard_has_key( dik )) continue;
+
+            if (dik == DIK_NUMLOCK) impl->base.object_properties[index++].scan_code = 0x451de1;
+            else if (dik == DIK_PAUSE) impl->base.object_properties[index++].scan_code = 0x45;
+            else if (dik < 0x80) impl->base.object_properties[index++].scan_code = dik;
+            else impl->base.object_properties[index++].scan_code = (dik - 0x80) << 8 | 0x00e0;
+        }
+        assert( index == impl->base.device_format.dwNumObjs );
+        *out = &impl->base.IDirectInputDevice8W_iface;
+        return DI_OK;
+    }
+#endif
     for (i = 0, index = 0; i < 512; ++i)
     {
         if (!GetKeyNameTextW( i << 16, instance.tszName, ARRAY_SIZE(instance.tszName) )) continue;
@@ -288,6 +336,23 @@ static HRESULT keyboard_enum_objects( IDirectInputDevice8W *iface, const DIPROPH
     DWORD index, i, dik;
     BOOL ret;
 
+#ifdef __REACTOS__
+    if (subtype == DIDEVTYPEKEYBOARD_PCENH)
+    {
+        for (dik = 0, index = 0; dik < 0x100; ++dik)
+        {
+            if (!enhanced_keyboard_has_key( dik )) continue;
+            if (!GetKeyNameTextW( enhanced_keyboard_key_scan_code( dik ) << 16, instance.tszName,
+                                  ARRAY_SIZE(instance.tszName) ))
+                instance.tszName[0] = 0;
+            instance.dwOfs = dik;
+            instance.dwType = DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE( dik );
+            ret = try_enum_object( &impl->base, filter, flags, callback, index++, &instance, context );
+            if (ret != DIENUM_CONTINUE) return DIENUM_STOP;
+        }
+        return DIENUM_CONTINUE;
+    }
+#endif
     for (i = 0, index = 0; i < 512; ++i)
     {
         if (!GetKeyNameTextW( i << 16, instance.tszName, ARRAY_SIZE(instance.tszName) )) continue;
