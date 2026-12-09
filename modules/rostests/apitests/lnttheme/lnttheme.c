@@ -13,6 +13,7 @@
 #include <winreg.h>
 #include <winnls.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <dwmapi.h>
@@ -1361,6 +1362,233 @@ TestPlasmaTray(HWND Tray)
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
 }
 
+static UINT g_ToastEvents[16][2];
+static UINT g_cToastEvents;
+
+static LRESULT CALLBACK
+ToastOwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_APP + 7)
+    {
+        if (g_cToastEvents < _countof(g_ToastEvents))
+        {
+            g_ToastEvents[g_cToastEvents][0] = (UINT)wParam;
+            g_ToastEvents[g_cToastEvents][1] = (UINT)lParam;
+            g_cToastEvents++;
+        }
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static BOOL
+ToastSaw(UINT Id, UINT Event)
+{
+    for (UINT i = 0; i < g_cToastEvents; i++)
+    {
+        if (g_ToastEvents[i][0] == Id && g_ToastEvents[i][1] == Event)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static HWND
+FindToast(HWND Other)
+{
+    HWND Window = NULL;
+
+    while ((Window = FindWindowExW(NULL, Window, L"PlasmaNotificationPopup", NULL)) != NULL)
+    {
+        if (Window != Other && IsWindowVisible(Window))
+            return Window;
+    }
+    return NULL;
+}
+
+static BOOL CALLBACK
+FindVisibleBalloon(HWND Window, LPARAM Param)
+{
+    WCHAR Class[64];
+    DWORD Process = 0;
+
+    GetWindowThreadProcessId(Window, &Process);
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, _countof(Class)) &&
+        !lstrcmpW(Class, L"tooltips_class32") && (GetWindowLongW(Window, GWL_STYLE) & TTS_BALLOON))
+    {
+        *(HWND *)Param = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static UINT
+ToastHeaderRows(HWND Toast, LONG Height)
+{
+    RECT Rect;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    UINT Rows = 0;
+
+    GetClientRect(Toast, &Rect);
+    Bits = PrintLauncher(Toast, &Rect, &Bitmap);
+    for (LONG Y = 0; Bits && Y < min(Height, Rect.bottom); Y++)
+        Rows += (Bits[Y * Rect.right] & 0xFFFFFF) == 0x20C060;
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    return Rows;
+}
+
+static VOID
+TestPlasmaToast(VOID)
+{
+    static const INT DL = 2, DT = 4, DR = 0, DB = 4;
+    WNDCLASSW Class = { 0 };
+    NOTIFYICONDATAW First = { sizeof(First) }, Second;
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    HWND Owner, ToastA, ToastB, Balloon = NULL;
+    RECT Work, RectA, RectB, Rect;
+    HDC Screen;
+    HFONT Font;
+    HGDIOBJ OldFont;
+    TEXTMETRICW Text;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    INT Dpi, NormalH, SummaryH, W, HA, HB, Grid;
+
+    Screen = GetDC(NULL);
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    NormalH = Text.tmAscent + Text.tmDescent;
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    Metrics.lfMessageFont.lfHeight = MulDiv(Metrics.lfMessageFont.lfHeight, 110, 100);
+    Metrics.lfMessageFont.lfWeight = FW_SEMIBOLD;
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    SummaryH = Text.tmAscent + Text.tmDescent;
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Screen);
+    Grid = MulDiv(18, Dpi, 96);
+    W = 18 * Grid + DL + DR;
+    HA = MulDiv(30, Dpi, 96) + MulDiv(4, Dpi, 96) + SummaryH + NormalH + DT + DB;
+    HB = MulDiv(30, Dpi, 96) + max(MulDiv(4, Dpi, 96) + SummaryH + NormalH, MulDiv(52, Dpi, 96)) + DT + DB;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+
+    Class.lpfnWndProc = ToastOwnerProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LntToastOwner";
+    RegisterClassW(&Class);
+    Owner = CreateWindowExW(0, L"LntToastOwner", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    ok(Owner != NULL, "The notification owner could not be created\n");
+    if (!Owner)
+        return;
+    g_cToastEvents = 0;
+    First.hWnd = Owner;
+    First.uID = 11;
+    First.uFlags = NIF_ICON | NIF_TIP | NIF_INFO | NIF_MESSAGE;
+    First.uCallbackMessage = WM_APP + 7;
+    First.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    lstrcpyW(First.szTip, L"lnttheme");
+    lstrcpyW(First.szInfoTitle, L"Backup finished");
+    lstrcpyW(First.szInfo, L"All files were copied.");
+    First.dwInfoFlags = NIIF_NONE;
+    Second = First;
+    Second.uID = 12;
+    lstrcpyW(Second.szInfoTitle, L"Update ready");
+    lstrcpyW(Second.szInfo, L"Restart to finish.");
+    Second.dwInfoFlags = NIIF_INFO;
+
+    ok(Shell_NotifyIconW(NIM_ADD, &First), "The first notification could not be sent\n");
+    ToastA = FindToast(NULL);
+    ok(ToastA != NULL, "Under a Plasma style a balloon does not open a Plasma notification pop-up\n");
+    EnumWindows(FindVisibleBalloon, (LPARAM)&Balloon);
+    ok(Balloon == NULL, "Under a Plasma style a balloon still shows the tooltip balloon\n");
+    ok(ToastSaw(11, NIN_BALLOONSHOW), "The owner was not told that its balloon is shown\n");
+    if (!ToastA)
+        goto Cleanup;
+    GetWindowRect(ToastA, &RectA);
+    ok(RectA.right - RectA.left == W && RectA.bottom - RectA.top == HA,
+       "The pop-up is %ldx%ld, expected 18 grid units plus the dialog margins by the header, summary and body, %dx%d\n",
+       RectA.right - RectA.left, RectA.bottom - RectA.top, W, HA);
+    ok(RectA.right == Work.right - 2 * Grid && RectA.bottom == Work.bottom - 2 * Grid,
+       "The pop-up ends at (%ld, %ld), expected two grid units inside the work area, (%ld, %ld)\n", RectA.right,
+       RectA.bottom, Work.right - 2 * Grid, Work.bottom - 2 * Grid);
+    ok(ToastHeaderRows(ToastA, HA) == (UINT)MulDiv(28, Dpi, 96),
+       "%u rows of the left column show the heading, expected the 30 pixel header less the 2 pixel countdown bar\n",
+       ToastHeaderRows(ToastA, HA));
+    GetClientRect(ToastA, &Rect);
+    Bits = PrintLauncher(ToastA, &Rect, &Bitmap);
+    ok(CountInk(Bits, Rect.right, DL, MulDiv(34, Dpi, 96), DL + 18 * Grid, MulDiv(34, Dpi, 96) + SummaryH, 0x5030C0) > 0,
+       "The summary is not drawn under the header\n");
+    ok(CountInk(Bits, Rect.right, DL, MulDiv(34, Dpi, 96) + SummaryH, DL + 18 * Grid - Grid,
+                MulDiv(34, Dpi, 96) + SummaryH + NormalH, 0x5030C0) > 0,
+       "The body is not drawn under the summary\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+    ok(Shell_NotifyIconW(NIM_ADD, &Second), "The second notification could not be sent\n");
+    ToastB = FindToast(ToastA);
+    ok(ToastB != NULL && IsWindowVisible(ToastA), "A second balloon does not open a second pop-up next to the first\n");
+    if (!ToastB)
+        goto Cleanup;
+    GetWindowRect(ToastB, &RectB);
+    ok(RectB.bottom - RectB.top == HB && RectB.right == RectA.right && RectB.bottom == RectA.top - Grid,
+       "The second pop-up is at (%ld, %ld)-(%ld, %ld), expected %d high and one grid unit above the first\n",
+       RectB.left, RectB.top, RectB.right, RectB.bottom, HB);
+    GetClientRect(ToastB, &Rect);
+    Bits = PrintLauncher(ToastB, &Rect, &Bitmap);
+    ok(CountInk(Bits, Rect.right, DL + 18 * Grid - MulDiv(48, Dpi, 96), MulDiv(34, Dpi, 96), DL + 18 * Grid,
+                MulDiv(82, Dpi, 96), 0x5030C0) > 0,
+       "An information balloon shows no 48 pixel icon in the pop-up\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+    SetCursorPos((RectB.left + RectB.right) / 2, (RectB.top + RectB.bottom) / 2);
+    SendMessageW(ToastB, WM_MOUSEMOVE, 0, MAKELPARAM(W / 2, HB / 2));
+    ok(ToastHeaderRows(ToastB, HB) == (UINT)MulDiv(30, Dpi, 96),
+       "The countdown bar is still drawn while the pointer is over the pop-up\n");
+    SetCursorPos(0, 0);
+    SendMessageW(ToastB, WM_MOUSELEAVE, 0, 0);
+    ok(ToastHeaderRows(ToastB, HB) == (UINT)MulDiv(28, Dpi, 96),
+       "The countdown bar does not come back when the pointer leaves the pop-up\n");
+
+    SendMessageW(ToastA, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(DL + 18 * Grid + MulDiv(4, Dpi, 96) - MulDiv(15, Dpi, 96), MulDiv(15, Dpi, 96)));
+    SendMessageW(ToastA, WM_LBUTTONUP, 0,
+                 MAKELPARAM(DL + 18 * Grid + MulDiv(4, Dpi, 96) - MulDiv(15, Dpi, 96), MulDiv(15, Dpi, 96)));
+    ok(!IsWindow(ToastA) || !IsWindowVisible(ToastA), "The close button does not close the pop-up\n");
+    ok(ToastSaw(11, NIN_BALLOONTIMEOUT), "Closing the pop-up does not tell the owner that the balloon was dismissed\n");
+    ok(!ToastSaw(11, NIN_BALLOONUSERCLICK), "The close button reports a click on the balloon\n");
+    SendMessageW(ToastB, WM_TIMER, 3, 0);
+    GetWindowRect(ToastB, &RectB);
+    ok(RectB.right == Work.right - 2 * Grid && RectB.bottom == Work.bottom - 2 * Grid,
+       "After the first pop-up closed the second ends at (%ld, %ld), expected the first position (%ld, %ld)\n",
+       RectB.right, RectB.bottom, Work.right - 2 * Grid, Work.bottom - 2 * Grid);
+
+    SendMessageW(ToastB, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(W / 2, HB - MulDiv(10, Dpi, 96)));
+    SendMessageW(ToastB, WM_LBUTTONUP, 0, MAKELPARAM(W / 2, HB - MulDiv(10, Dpi, 96)));
+    ok(!IsWindow(ToastB) || !IsWindowVisible(ToastB), "A click on the pop-up does not close it\n");
+    ok(ToastSaw(12, NIN_BALLOONUSERCLICK), "A click on the pop-up is not reported to the owner\n");
+
+    ok(Shell_NotifyIconW(NIM_MODIFY, &First), "The first notification could not be sent again\n");
+    ToastA = FindToast(NULL);
+    ok(ToastA != NULL, "A new balloon on the same icon does not open a pop-up\n");
+    Shell_NotifyIconW(NIM_DELETE, &First);
+    ok(!ToastA || !IsWindow(ToastA) || !IsWindowVisible(ToastA), "Removing the icon leaves its pop-up open\n");
+    ok(ToastSaw(11, NIN_BALLOONHIDE), "Removing the icon does not tell the owner that its balloon is hidden\n");
+
+Cleanup:
+    Shell_NotifyIconW(NIM_DELETE, &First);
+    Shell_NotifyIconW(NIM_DELETE, &Second);
+    DestroyWindow(Owner);
+    UnregisterClassW(L"LntToastOwner", GetModuleHandleW(NULL));
+}
+
 static VOID
 TestTaskbar(VOID)
 {
@@ -1449,6 +1677,7 @@ TestTaskbar(VOID)
     TestKickoff(Tray);
     TestCalendarFrame(Tray);
     TestPlasmaTray(Tray);
+    TestPlasmaToast();
     TestLightPanelText(Tray, Key);
 
     if (HadPrevious)
