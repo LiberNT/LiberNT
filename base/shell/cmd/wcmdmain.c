@@ -2193,6 +2193,33 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
     return errorlevel;
 }
 
+#ifdef __REACTOS__
+static BOOL prompt_mode;
+
+static RETURN_CODE run_external_with_title(const WCHAR *file, WCHAR *full_cmdline)
+{
+    WCHAR title[1024], *running, *start = NULL;
+    const WCHAR *program, *args;
+    RETURN_CODE return_code;
+    size_t len;
+
+    if (context || !prompt_mode || !GetConsoleTitleW(title, ARRAY_SIZE(title)))
+        return run_external_full_path(file, full_cmdline);
+
+    program = WCMD_parameter(full_cmdline, 0, &start, TRUE, TRUE);
+    args = start ? start + wcslen(program) : L"";
+    len = wcslen(title) + wcslen(program) + wcslen(args) + 5;
+    running = xalloc(len * sizeof(WCHAR));
+    swprintf(running, len, L"%s - %s %s", title, program, args);
+    SetConsoleTitleW(running);
+    free(running);
+
+    return_code = run_external_full_path(file, full_cmdline);
+    SetConsoleTitleW(title);
+    return return_code;
+}
+#endif
+
 static RETURN_CODE run_command_file(const WCHAR *file, WCHAR *full_cmdline)
 {
     RETURN_CODE return_code;
@@ -2796,7 +2823,11 @@ static RETURN_CODE execute_single_command(const WCHAR *command)
                 }
             }
             else
+#ifdef __REACTOS__
+                return_code = run_external_with_title(sc.path, cmd);
+#else
                 return_code = run_external_full_path(sc.path, cmd);
+#endif
         }
 
     }
@@ -5638,6 +5669,9 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
 #endif
 
     /* Loop forever getting commands and executing them. */
+#ifdef __REACTOS__
+    prompt_mode = TRUE;
+#endif
     if (echo_mode) WCMD_output_asis(L"\r\n");
     /* Read until EOF (which for std input is never, but if redirect in place, may occur */
     while ((rpl_status = WCMD_ReadAndParseLine(&toExecute)) != RPL_EOF)
