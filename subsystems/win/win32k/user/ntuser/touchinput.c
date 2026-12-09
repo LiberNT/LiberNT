@@ -30,6 +30,14 @@ typedef struct _TOUCHINPUT_ARRIVAL
     UNICODE_STRING Path;
 } TOUCHINPUT_ARRIVAL, *PTOUCHINPUT_ARRIVAL;
 
+typedef struct _TOUCHINPUT_QUEUED_REPORT
+{
+    LIST_ENTRY ListEntry;
+    ULONGLONG Time;
+    ULONG Length;
+    UCHAR Data[ANYSIZE_ARRAY];
+} TOUCHINPUT_QUEUED_REPORT, *PTOUCHINPUT_QUEUED_REPORT;
+
 typedef struct _TOUCHINPUT_RAW_TARGET
 {
     UNICODE_STRING Path;
@@ -44,6 +52,7 @@ typedef struct _TOUCHINPUT_DEVICE
     PHIDP_PREPARSED_DATA PreparsedData;
     HIDP_CAPS Caps;
     PCHAR Report;
+    PCHAR Parse;
     ULONG ReportLength;
     IO_STATUS_BLOCK Iosb;
     NTSTATUS Status;
@@ -252,6 +261,8 @@ TouchInputClose(
         ExFreePoolWithTag(Device->PreparsedData, USERTAG_HIDDESC);
     if (Device->Report)
         ExFreePoolWithTag(Device->Report, USERTAG_HIDDATA);
+    if (Device->Parse)
+        ExFreePoolWithTag(Device->Parse, USERTAG_HIDDATA);
     if (Device->UsageList)
         ExFreePoolWithTag(Device->UsageList, USERTAG_HIDDATA);
     if (Device->FingerCollections)
@@ -385,8 +396,9 @@ TouchInputAttach(
 
     Device->ReportLength = Device->Caps.InputReportByteLength;
     Device->Report = ExAllocatePoolWithTag(NonPagedPool, Device->ReportLength, USERTAG_HIDDATA);
+    Device->Parse = ExAllocatePoolWithTag(NonPagedPool, Device->ReportLength, USERTAG_HIDDATA);
     Device->Path.Buffer = ExAllocatePoolWithTag(PagedPool, Path->Length, USERTAG_HIDDESC);
-    if (!Device->Report || !Device->Path.Buffer)
+    if (!Device->Report || !Device->Parse || !Device->Path.Buffer)
     {
         TouchInputClose(Device);
         return;
@@ -508,13 +520,13 @@ TouchInputReadContact(
         return;
 
     if (HidP_GetUsages(HidP_Input, HID_USAGE_PAGE_DIGITIZER, LinkCollection, Device->UsageList, &Length,
-                       Device->PreparsedData, Device->Report, Device->ReportLength) != HIDP_STATUS_SUCCESS ||
+                       Device->PreparsedData, Device->Parse, Device->ReportLength) != HIDP_STATUS_SUCCESS ||
         HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_DIGITIZER, LinkCollection, HID_USAGE_DIGITIZER_CONTACT_IDENTIFIER,
-                           &Id, Device->PreparsedData, Device->Report, Device->ReportLength) != HIDP_STATUS_SUCCESS ||
+                           &Id, Device->PreparsedData, Device->Parse, Device->ReportLength) != HIDP_STATUS_SUCCESS ||
         HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, LinkCollection, HID_USAGE_GENERIC_X,
-                           &X, Device->PreparsedData, Device->Report, Device->ReportLength) != HIDP_STATUS_SUCCESS ||
+                           &X, Device->PreparsedData, Device->Parse, Device->ReportLength) != HIDP_STATUS_SUCCESS ||
         HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_GENERIC, LinkCollection, HID_USAGE_GENERIC_Y,
-                           &Y, Device->PreparsedData, Device->Report, Device->ReportLength) != HIDP_STATUS_SUCCESS)
+                           &Y, Device->PreparsedData, Device->Parse, Device->ReportLength) != HIDP_STATUS_SUCCESS)
     {
         return;
     }
@@ -554,18 +566,22 @@ TouchInputArmStaleTimer(
 static
 BOOLEAN
 TouchInputDispatchReport(
-    _Inout_ PTOUCHINPUT_DEVICE Device)
+    _Inout_ PTOUCHINPUT_DEVICE Device,
+    _In_reads_bytes_(Length) const UCHAR *Report,
+    _In_ ULONG Length)
 {
     ULONG Count = Device->FingerCount;
     ULONG Take, Index;
     ULONGLONG Age;
 
-    if (!Device->Iosb.Information)
+    if (!Length)
         return FALSE;
+    RtlCopyMemory(Device->Parse, Report, Length);
+    RtlZeroMemory(Device->Parse + Length, Device->ReportLength - Length);
 
     if (Device->HasContactCount &&
         HidP_GetUsageValue(HidP_Input, HID_USAGE_PAGE_DIGITIZER, 0, HID_USAGE_DIGITIZER_CONTACT_COUNT, &Count,
-                           Device->PreparsedData, Device->Report, Device->ReportLength) != HIDP_STATUS_SUCCESS)
+                           Device->PreparsedData, Device->Parse, Device->ReportLength) != HIDP_STATUS_SUCCESS)
     {
         return FALSE;
     }
@@ -839,12 +855,14 @@ static
 VOID
 TouchInputForwardRawReport(
     _In_ PTOUCHINPUT_STATE State,
-    _In_ PTOUCHINPUT_DEVICE Device)
+    _In_ PTOUCHINPUT_DEVICE Device,
+    _In_reads_bytes_(Length) const UCHAR *Report,
+    _In_ ULONG Length)
 {
     HANDLE hDevice = NULL;
     ULONG Index;
 
-    if (!Device->Iosb.Information)
+    if (!Length)
         return;
 
     ExAcquireFastMutex(&State->DeviceLock);
@@ -861,8 +879,59 @@ TouchInputForwardRawReport(
         return;
 
     UserEnterExclusive();
-    RawInputProcessHidReport(hDevice, (const UCHAR *)Device->Report, (ULONG)min(Device->Iosb.Information, Device->ReportLength));
+    RawInputProcessHidReport(hDevice, Report, Length);
     UserLeave();
+}
+
+/* Every report the collection already queued is taken in one pass: all of them reach raw input before their frames */
+static
+BOOLEAN
+TouchInputDrainReports(
+    _In_ PTOUCHINPUT_STATE State,
+    _Inout_ PTOUCHINPUT_DEVICE Device)
+{
+    PTOUCHINPUT_QUEUED_REPORT Queued;
+    LIST_ENTRY Reports;
+    PLIST_ENTRY Entry;
+    BOOLEAN Dispatched = FALSE;
+
+    InitializeListHead(&Reports);
+    while (NT_SUCCESS(Device->Status) && Device->Status != STATUS_PENDING)
+    {
+        ASSERT(Device->Iosb.Information <= Device->ReportLength);
+        Queued = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(TOUCHINPUT_QUEUED_REPORT, Data[Device->ReportLength]),
+                                       USERTAG_HIDDATA);
+        if (Queued)
+        {
+            Queued->Time = Device->ReportTime;
+            Queued->Length = (ULONG)Device->Iosb.Information;
+            RtlCopyMemory(Queued->Data, Device->Report, Queued->Length);
+            InsertTailList(&Reports, &Queued->ListEntry);
+        }
+        Device->Iosb.Information = 0;
+
+        Device->Status = InputHoldRead(&State->Hold, &Device->File, &Device->Iosb, Device->Report, Device->ReportLength);
+        if (Device->Status != STATUS_PENDING && NT_SUCCESS(Device->Status))
+            Device->Status = Device->Iosb.Status;
+        if (Device->Status != STATUS_PENDING)
+            Device->ReportTime = KeQueryInterruptTime();
+    }
+
+    for (Entry = Reports.Flink; Entry != &Reports; Entry = Entry->Flink)
+    {
+        Queued = CONTAINING_RECORD(Entry, TOUCHINPUT_QUEUED_REPORT, ListEntry);
+        TouchInputForwardRawReport(State, Device, Queued->Data, Queued->Length);
+    }
+
+    while (!IsListEmpty(&Reports))
+    {
+        Queued = CONTAINING_RECORD(RemoveHeadList(&Reports), TOUCHINPUT_QUEUED_REPORT, ListEntry);
+        Device->ReportTime = Queued->Time;
+        if (Device->Attached && TouchInputDispatchReport(Device, Queued->Data, Queued->Length))
+            Dispatched = TRUE;
+        ExFreePoolWithTag(Queued, USERTAG_HIDDATA);
+    }
+    return Dispatched;
 }
 
 NTSTATUS
@@ -1009,12 +1078,10 @@ TouchInputProcess(VOID)
 
         if (NT_SUCCESS(Device->Status))
         {
-            TouchInputForwardRawReport(State, Device);
-            if (TouchInputDispatchReport(Device))
+            if (TouchInputDrainReports(State, Device))
                 Dispatched = TRUE;
-            Device->Iosb.Information = 0;
         }
-        else
+        if (Device->File.Handle && !NT_SUCCESS(Device->Status))
         {
             TRACE("Touch screen %wZ closed: 0x%08lx\n", &Device->Path, Device->Status);
             TouchInputClose(Device);
