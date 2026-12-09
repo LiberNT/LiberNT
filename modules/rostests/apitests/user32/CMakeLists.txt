@@ -4,6 +4,7 @@ list(APPEND SOURCE
     FrameChangeUpdateRegion.c
     LayeredHitTest.c
     LayeredWindowAlpha.c
+    NoActivateWindowPos.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
