@@ -116,7 +116,9 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
-    fpclassf_classify.c
+fpclassf_classify.c
+search_lfind.c
+    search_lsearch.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
