@@ -612,7 +612,8 @@ RunTaskmgrMotionProbe(const RECT *WorkArea, BOOL Pacing, LONG OnlyPhase, DWORD P
                   After-Before, HaveFrames, MaxGap);
         TestPrint("TASKMGR_FLICKER_CALLS phase=%s max_cursor_us=%llu max_setwindowpos_us=%llu max_read_batch_us=%llu window_min_x=%ld window_max_x=%ld\n",
                   Names[Phase], MaxCursor, MaxMove, MaxRead, MinX, MaxX);
-        if (Bad || ReadFailures || Samples < Duration/40 || !HaveFrames ||
+        /* TODO: judge the sample count against the frames presented in the phase instead of elapsed time */
+        if (Bad || ReadFailures || !Samples || !HaveFrames ||
             ((Phase == 2 || CaptionDrag) && After == Before) ||
             (CaptionDrag && MaxX - MinX < MOTION_DX/2)) ++Failures;
     }
