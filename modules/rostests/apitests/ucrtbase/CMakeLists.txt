@@ -46,6 +46,7 @@ list(APPEND SOURCE
     memory_memmove.c
     memory_memmove_overlap.c
     memory_swab.c
+    runtime_app_type.c
     runtime_fmode.c
     runtime_maxstdio.c
     runtime_printf_count.c
