@@ -63,6 +63,127 @@ not the Raspberry Pi 3 Ethernet driver. Pi 4-only `bcm2711` sources are also
 outside this profile's parity scope even though they remain in the exact
 upstream snapshot.
 
+## Pi 4 audio
+
+Pi 4 Model B HDMI0 audio reuses `drivers/wdm/audio/drivers/rpi5hdmi`;
+it is not a second HDMI driver. HDMI0 is the micro-HDMI connector nearest
+USB-C power. The backend obtains HDMI, DVP and DMA40 resources from the
+firmware device tree, uses DMA12/DREQ10 and translates peripheral addresses
+through the BCM2711 DMA window. The supported native format is stereo
+48 kHz, 16-bit PCM.
+
+On ACPI boots, `rpiq` exposes the `RPIQ\RPI4HDMI` PnP child when the native
+HDMI0 node is enabled, or when that node is explicitly disabled and the
+Pi 4 firmware-KMS node is enabled. Ancestors must be enabled in both cases.
+The image selects the public
+[Pi 4 FKMS overlay](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm/boot/dts/overlays/vc4-fkms-v3d-pi4-overlay.dts);
+the captured firmware DT confirms native HDMI0 is disabled while
+`raspberrypi,rpi-firmware-kms-2711` is enabled. The shared HDMI INF binds the
+child automatically; no root-device installation command is required.
+On DT-only boots the HAL enumerates enabled native HDMI0 and the same INF
+binds `FDT\brcm_bcm2711-hdmi0` instead. The mailbox driver does not create an
+additional child on that path.
+
+Check that a fresh image exposes both Pi 4 audio endpoints with:
+
+```cmd
+rpiaudiotest --require-pi4
+```
+
+The unchanged read-only regression failed on the unfixed Pi with one headphone
+endpoint and no HDMI endpoint, then passed after rebooting with the corrected
+drivers: one HDMI endpoint, one headphone endpoint, the new PnP child present
+and `rpi5hdmi` running. An initial enabled-native-node-only attempt failed on
+the same board. Host coverage now includes firmware-KMS ownership, disabled
+ancestors, faulted and missing nodes, DT-only enumeration and child-creation
+cleanup. The hardware run used reversible driver staging and a separate lab
+INF, not a fresh-image boot; no manual root-device installer was invoked.
+The rebuilt image's driver, INF and regression payloads match the build
+artifacts. The operator subsequently reflashed that image, booted it and
+confirmed that both audio outputs work on the fresh image.
+
+After automatic binding, one-second HDMI playback at 48 kHz completed with
+192000 bytes and headphone playback at 44.1 kHz completed with 176400 bytes.
+Open, prepare, write, reset, unprepare and close all returned success on both
+outputs. The operator confirmed both outputs audibly. Original next-boot
+driver paths were restored and the separate lab INF was removed after the
+staged run, before the subsequent reflash.
+
+An earlier manual root-device installation reached the desktop after a cold
+boot; one-second playback completed with 192000 bytes and audible HDMI output.
+That does not validate automatic installation. The first hot installation
+stopped during critical-process termination; its cause remains unresolved.
+Test with HDMI0 connected and firmware video
+active: headless/unpowered HDMI initialization and Pi 4 jack-change
+notifications remain unverified or unimplemented.
+
+The headphone backend reuses the synchronized PWM and WaveRT drivers,
+`bcm2836pwm` and `rpiwav`. Its BCM2711 adapter selects PWM1, legacy DMA0
+and DREQ1 from firmware resources rather than the Pi 3 DMA11/PWM0 setup.
+It requires firmware to permit DMA0, route DREQ1 to PWM1 and configure
+GPIO40/41 for PWM1. Unsuitable or active resources fail initialization
+without changing pin functions or taking over a busy DMA channel.
+The shared mailbox transport requests the Pi 4 PWM clock at 125 MHz with a
+range of 2835 and restores its previous state after playback, including
+rollback on partial failure. This preserves the sample interval of the Pi 3
+100 MHz/range-2268 setup. PCM conversion uses the negotiated range.
+This firmware reports a disabled PWM clock with both requested and measured
+rates zero. A bounded set/measure/restore test confirmed that this is a valid
+initial state; a 100 MHz request actually measured approximately 107.143 MHz.
+Playback with the 125 MHz request measured approximately 125 MHz.
+Native headphone PCM is stereo 44.1 kHz, 16-bit; integer clock-configuration
+IOCTLs are unsupported on this firmware-managed backend.
+
+Resource, pin and DMA facts come from the
+[BCM2711 peripheral specification](https://datasheets.raspberrypi.com/bcm2711/bcm2711-peripherals.pdf)
+and the public Raspberry Pi firmware device-tree bindings. Clock messages use
+the documented
+[mailbox property interface](https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface).
+No Linux implementation is copied.
+
+Enumerate wave outputs before selecting an index:
+
+```cmd
+C:\rpiaudiotest.exe
+C:\rpiaudiotest.exe --play 0 48000
+C:\rpiaudiotest.exe --play 1 44100
+C:\rpiaudiotest.exe --play headphones 44100
+C:\rpiaudiotest.exe --play-trace headphones 44100
+C:\rpiaudiotest.exe --pwm-clock
+```
+
+Indices can change between runs. The `headphones` selector requires a unique
+Raspberry Pi Speaker endpoint. `--play-trace` temporarily enables the debug
+filter and debug privilege, measures the active PWM clock during playback,
+then restores the filter and privilege. `--pwm-clock` is read-only.
+The utility checks bounded playback, completion, position and cleanup.
+API completion alone establishes neither audibility nor complete hardware
+playback. Production-source host tests cover HDMI platform/resource logic
+and PWM clock messages, errors, clamping, rollback and repeated ownership.
+The clock regression fails without rollback and passes with the fix.
+Buffer-validation regressions also pin the shared wave client's two-packet
+request and a nonzero priming threshold. Real Pi 4 boots enumerate both
+endpoints, and repeated headphone open/play/reset/close operations now return
+success. Clear headphone playback additionally depends on a separate common
+Core Audio WaveRT packet-feeder fix; the driver-only change does not contain
+it. Without that fix, the feeder inserts silence before waking its producer
+and headphone playback stutters. With the separate Core Audio fix installed,
+two normal WinMM headphone replays remained clear after a cold boot, HDMI
+playback remained audible, and the PWM clock returned to its original
+disabled state with requested and measured rates zero.
+
+The headphone endpoint has no hardware volume control. Software endpoint
+master-volume and mute support belongs in Core Audio and remains separate
+work; working application/session volume does not establish working master
+volume. Initialization failures retain their status and log the actual
+buffer parameters instead of invoking a debug breakpoint.
+A frozen software shutdown remains unresolved; use a cold boot
+when loading another driver candidate rather than treating shutdown as fixed.
+ARM64 audio targets and the amd64/i386 utility build; all three driver audio
+host tests pass.
+Headphone teardown stress, Pi 3 regression testing and a Windows 11 API
+baseline are not yet established.
+
 ## Pi 4 networking
 
 Generic ARM64 images now include `bcmgenet` for `ACPI\BCM6E4E`, plus the
