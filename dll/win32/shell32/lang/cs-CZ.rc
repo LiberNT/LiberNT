@@ -966,6 +966,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Výchozí alokační velikost"
     IDS_COPY_OF "Kopie "
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Pro otevření tohoto souboru není nakonfigurován žádný program."
 
