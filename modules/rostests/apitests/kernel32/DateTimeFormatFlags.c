@@ -3812,6 +3812,44 @@ static void TestChineseGregorianOnlyCalendarList(void)
     }
 }
 
+static void TestChineseGregorianMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Month;
+    } Cases[] =
+    {
+        {L"zh-CN", L"1\x6708"},
+        {L"zh-HK", L"\x4e00\x6708"},
+        {L"zh-SG", L"\x4e00\x6708"},
+        {L"zh-TW", L"\x4e00\x6708"},
+    };
+    static const WCHAR Picture[] = L"yyyy'\x5e74'M'\x6708'd'\x65e5'";
+    static const WCHAR LongDate[] = L"2024\x5e74" L"4\x6708" L"8\x65e5";
+    static const SYSTEMTIME Date = {2024, 4, 0, 8};
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_GREGORIAN, NULL, CAL_SLONGDATE,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(Picture) && !wcscmp(Value, Picture),
+           "Chinese Gregorian picture %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_GREGORIAN, NULL, CAL_SABBREVMONTHNAME1,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Month) + 1 && !wcscmp(Value, Cases[i].Month),
+           "Chinese Gregorian month %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_LONGDATE, &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(LongDate) && !wcscmp(Value, LongDate), "Chinese Gregorian date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3874,6 +3912,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestChineseGregorianMetadata();
     TestChineseGregorianOnlyCalendarList();
     TestTaiwanUsGregorianCalendar();
     TestVietnameseGregorianMetadata();
