@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     stdio_char_narrow.c
     stdio_char_wide.c
+    stdio_char_text.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
