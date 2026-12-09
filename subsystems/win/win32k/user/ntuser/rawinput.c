@@ -978,13 +978,14 @@ NtUserGetRegisteredRawInputDevices(
         }
 
         Count = ppi->cRawInputDevices;
-        *puiNumDevices = Count;
         if (!pRawInputDevices)
         {
+            *puiNumDevices = Count;
             Ret = 0;
         }
         else if (Capacity < Count)
         {
+            *puiNumDevices = Count;
             EngSetLastError(ERROR_INSUFFICIENT_BUFFER);
         }
         else
@@ -1140,7 +1141,8 @@ NtUserGetRawInputDeviceInfo(
             ProbeForWrite(pData, cbCopy, 1);
             RtlCopyMemory(pData, pSource, cbCopy);
         }
-        *pcbSize = Len;
+        if (!pData || cbData < Len)
+            *pcbSize = Len;
 
         if (!pData)
             Ret = 0;
