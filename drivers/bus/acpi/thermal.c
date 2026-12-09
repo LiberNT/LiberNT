@@ -188,7 +188,7 @@ static VOID AcpiThermalFillLegacy(PTHERMAL_INFORMATION Legacy, PACPI_THERMAL_INF
     RtlCopyMemory(Legacy->ActiveTripPoint, Extended->ActiveTripPoint, sizeof(Legacy->ActiveTripPoint));
 }
 
-static NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_THERMAL_INFORMATION_EX Information)
+NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_THERMAL_INFORMATION_EX Information)
 {
     struct acpi_handle_list PassiveDevices;
     ACPI_STATUS Status;

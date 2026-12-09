@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include <acpi.h>
+#include <wmilib.h>
 
 // ACPI_BIOS_ERROR was defined in acoutput.h, but is
 // redefined in bugcodes.h included from the DDK.

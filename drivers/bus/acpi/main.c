@@ -825,6 +825,27 @@ ACPIDispatchDeviceControl(
     return status;
 }
 
+NTSTATUS
+NTAPI
+ACPIDispatchSystemControl(
+    PDEVICE_OBJECT DeviceObject,
+    PIRP Irp)
+{
+    PCOMMON_DEVICE_DATA CommonData = DeviceObject->DeviceExtension;
+    NTSTATUS Status;
+
+    if (CommonData->IsFDO)
+    {
+        PFDO_DEVICE_DATA FdoData = (PFDO_DEVICE_DATA)CommonData;
+
+        IoSkipCurrentIrpStackLocation(Irp);
+        return IoCallDriver(FdoData->NextLowerDriver, Irp);
+    }
+
+    Status = AcpiThermalWmi((PPDO_DEVICE_DATA)CommonData, Irp);
+    return Status;
+}
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
@@ -860,6 +881,7 @@ DriverEntry (
     DriverObject->MajorFunction [IRP_MJ_POWER] = Bus_Power;
     DriverObject->MajorFunction [IRP_MJ_CREATE] = ACPIDispatchCreateClose;
     DriverObject->MajorFunction [IRP_MJ_CLOSE] = ACPIDispatchCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = ACPIDispatchSystemControl;
 
     DriverObject->DriverExtension->AddDevice = Bus_AddDevice;
 
