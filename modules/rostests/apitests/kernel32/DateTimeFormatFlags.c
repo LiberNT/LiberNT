@@ -7054,6 +7054,40 @@ static void TestEraCalendarYearOverrides(void)
     }
 }
 
+static void TestAnsiEnglishEraValidation(void)
+{
+    static const CALTYPE Fields[] = {CAL_SENGLISHERANAME, CAL_SENGLISHABBREVERANAME};
+    CHAR Ansi[80];
+    unsigned int Index;
+    INT Result;
+    DWORD Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Fields); ++Index)
+    {
+        Result = GetCalendarInfoA(0x0404, CAL_TAIWAN, Fields[Index], Ansi, ARRAYSIZE(Ansi), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI English era field %#lx returned %d, error %lu.\n", Fields[Index], Result, Error);
+
+        Result = GetCalendarInfoA(0x0411, 0, Fields[Index] | CAL_USE_CP_ACP, Ansi, ARRAYSIZE(Ansi), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI English era field %#lx with calendar zero returned %d, error %lu.\n",
+           Fields[Index], Result, Error);
+
+        Result = EnumCalendarInfoExA(StopCalendarPictureExA, 0x0404, CAL_TAIWAN, Fields[Index]);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI English era enumeration %#lx returned %d, error %lu.\n", Fields[Index], Result, Error);
+
+        Result = EnumCalendarInfoA(StopCalendarPictureA, 0x0411, ENUM_ALL_CALENDARS, Fields[Index]);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI all-calendar English era enumeration %#lx returned %d, error %lu.\n",
+           Fields[Index], Result, Error);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -7116,6 +7150,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestAnsiEnglishEraValidation();
     TestEraCalendarYearOverrides();
     TestCalendarYearEnumerationAvailability();
     TestJapaneseEnglishEraEnumeration();
