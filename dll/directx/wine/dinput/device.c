@@ -1684,6 +1684,20 @@ static void dinput_device_set_username( struct dinput_device *impl, const DIPROP
         lstrcpynW( device_player->username, value->wsz, ARRAY_SIZE(device_player->username) );
 }
 
+#ifdef __REACTOS__
+static BOOL dinput_device_is_new_username( struct dinput_device *impl, const WCHAR *username )
+{
+    struct DevicePlayer *device_player;
+
+    LIST_FOR_EACH_ENTRY( device_player, &impl->dinput->device_players, struct DevicePlayer, entry )
+    {
+        if (IsEqualGUID( &device_player->instance_guid, &impl->guid ))
+            return wcscmp( device_player->username, username ) != 0;
+    }
+    return TRUE;
+}
+
+#endif
 static BOOL get_object_info( struct dinput_device *device, UINT index, struct hid_value_caps *caps,
                              const DIDEVICEOBJECTINSTANCEW *instance, void *data )
 {
@@ -2479,7 +2493,7 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
     int i, index;
     HRESULT hr;
 #ifdef __REACTOS__
-    BOOL axis_mode_set = FALSE;
+    BOOL axis_mode_set = FALSE, save_settings = FALSE;
 #endif
 
     TRACE( "iface %p, format %p, username %s, flags %#lx\n", iface, format,
@@ -2487,6 +2501,17 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
 
     if (!format) return DIERR_INVALIDPARAM;
     if (flags != DIDSAM_DEFAULT && flags != DIDSAM_FORCESAVE && flags != DIDSAM_NOUSER) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    /* DIDSAM_NOUSER only clears the user of the device. */
+    if (flags == DIDSAM_NOUSER)
+    {
+        prop_username.wsz[0] = 0;
+        EnterCriticalSection( &impl->crit );
+        dinput_device_set_username( impl, &prop_username );
+        LeaveCriticalSection( &impl->crit );
+        return DI_OK;
+    }
+#endif
 
     TRACE( "format guid %s, genre %#lx, name %s\n", debugstr_guid(&format->guidActionMap),
            format->dwGenre, debugstr_w(format->tszActionMap) );
@@ -2545,6 +2570,11 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
 
         if (flags & DIDSAM_NOUSER) prop_username.wsz[0] = '\0';
         else lstrcpynW( prop_username.wsz, username_buf, ARRAY_SIZE(prop_username.wsz) );
+#ifdef __REACTOS__
+        /* A changed map, a new user of the device or DIDSAM_FORCESAVE save the settings. */
+        save_settings = (flags & DIDSAM_FORCESAVE) || format->dwCRC != action_map_crc( format, &impl->guid ) ||
+                        dinput_device_is_new_username( impl, prop_username.wsz );
+#endif
         dinput_device_set_username( impl, &prop_username );
 
 #ifndef __REACTOS__
@@ -2557,7 +2587,12 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
     free( data_format.rgodf );
 
     if (FAILED(hr)) return hr;
+#ifdef __REACTOS__
+    /* FIXME: action map settings are never saved, so every save reports DI_SETTINGSNOTSAVED */
+    if (save_settings) return DI_SETTINGSNOTSAVED;
+#else
     if (flags == DIDSAM_FORCESAVE) return DI_SETTINGSNOTSAVED;
+#endif
     if (!data_format.dwNumObjs) return DI_NOEFFECT;
     return hr;
 }
