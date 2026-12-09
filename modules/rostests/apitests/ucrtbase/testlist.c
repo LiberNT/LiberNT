@@ -48,6 +48,7 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_runtime_app_type(void);
 extern void func_runtime_fmode(void);
 extern void func_runtime_maxstdio(void);
 extern void func_runtime_printf_count(void);
@@ -402,6 +403,7 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "runtime_app_type", func_runtime_app_type },
     { "runtime_fmode", func_runtime_fmode },
     { "runtime_maxstdio", func_runtime_maxstdio },
     { "runtime_printf_count", func_runtime_printf_count },

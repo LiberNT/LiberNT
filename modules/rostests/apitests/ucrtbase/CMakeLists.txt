@@ -25,6 +25,7 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    runtime_app_type.c
     runtime_fmode.c
     runtime_maxstdio.c
     runtime_printf_count.c
