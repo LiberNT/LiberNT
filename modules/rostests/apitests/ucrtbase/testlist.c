@@ -51,6 +51,7 @@ extern void func_startup_environment(void);
 extern void func_stdio_gets(void);
 extern void func_stdio_gets_secure(void);
 extern void func_stdio_getws(void);
+extern void func_stdio_getws_secure(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -404,6 +405,7 @@ const struct test winetest_testlist[] =
     { "stdio_gets", func_stdio_gets },
     { "stdio_gets_secure", func_stdio_gets_secure },
     { "stdio_getws", func_stdio_getws },
+    { "stdio_getws_secure", func_stdio_getws_secure },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
