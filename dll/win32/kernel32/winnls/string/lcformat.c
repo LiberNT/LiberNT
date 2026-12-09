@@ -518,6 +518,20 @@ BOOL NLS_IsUnicodeOnlyLcid(LCID lcid)
 #define TIME_PUBLIC_FLAGS  (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER | \
                             TIME_FORCE24HOURFORMAT | LOCALE_USE_CP_ACP | LOCALE_NOUSEROVERRIDE)
 
+static LPCWSTR NLS_NextDayContext(LPCWSTR format)
+{
+  BOOL literal = FALSE;
+
+  for (; *format; ++format)
+  {
+    if (IsLiteralMarker(*format))
+      literal = !literal;
+    else if (!literal && *format != 'M' && IsDateFmtChar(*format))
+      break;
+  }
+  return format;
+}
+
 static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD dwKind,
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
                                   LPWSTR lpStr, INT cchOut);
@@ -656,6 +670,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   const NLS_FORMAT_NODE *node;
   LPCWSTR time_marker = NULL, shortest_time_marker = NULL, terminal_time_literal = NULL;
   WCHAR time_marker_buffer[80], shortest_time_marker_buffer[80];
+  WCHAR genitive_month_buffer[80];
+  LPCWSTR next_day_context = NULL;
   DWORD time_locale_flags = dwFlags & LOCALE_NOUSEROVERRIDE;
   SYSTEMTIME st;
   INT cchWritten = 0;
@@ -1090,6 +1106,10 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         break;
 
       case 'M':
+      {
+        BOOL previous_numeric_day = d_dd_formatted;
+
+        d_dd_formatted = FALSE;
 #ifdef __REACTOS__
         if (hebrew_date && count < 3)
         {
@@ -1109,63 +1129,47 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
           break;
         }
 #endif
-        if (count >= 4)
+        if (count >= 3)
         {
-          LPCWSTR genitive = GetGenitiveMonth(node, lpTime->wMonth - 1);
-          if (genitive)
+          unsigned int month = lpTime->wMonth - 1;
+          BOOL use_genitive = previous_numeric_day;
+
+          szAdd = count >= 4 ? GetLongMonth(node, month) : GetShortMonth(node, month);
+          if (!use_genitive)
           {
-            if (d_dd_formatted)
+            if (!next_day_context || next_day_context < lpFormat)
+              next_day_context = NLS_NextDayContext(lpFormat);
+            use_genitive = *next_day_context == 'd' &&
+                           (next_day_context[1] != 'd' || next_day_context[2] != 'd');
+          }
+          if (use_genitive)
+          {
+            if (count >= 4)
             {
-              szAdd = genitive;
-              break;
+              LPCWSTR genitive = GetGenitiveMonth(node, month);
+
+              if (genitive && *genitive) szAdd = genitive;
             }
             else
             {
-              LPCWSTR format = lpFormat;
-              /* Look forward now, if next format pattern is for day genitive
-                 name should be used */
-              while (*format)
-              {
-                /* Skip parts within markers */
-                if (IsLiteralMarker(*format))
-                {
-                  ++format;
-                  while (*format)
-                  {
-                    if (IsLiteralMarker(*format))
-                    {
-                      ++format;
-                      if (!IsLiteralMarker(*format)) break;
-                    }
-                    ++format;
-                  }
-                }
-                if (*format != ' ') break;
-                ++format;
-              }
-              /* Only numeric day form matters */
-              if (*format == 'd')
-              {
-                INT dcount = 1;
-                while (*++format == 'd') dcount++;
-                if (dcount < 3)
-                {
-                  szAdd = genitive;
-                  break;
-                }
-              }
+              DWORD error = GetLastError();
+              LCTYPE type = (LOCALE_SABBREVMONTHNAME1 + month) | LOCALE_RETURN_GENITIVE_NAMES |
+                            (dwFlags & LOCALE_NOUSEROVERRIDE);
+
+              if (NLS_QueryFormatField(lcid, name, type, genitive_month_buffer,
+                                       ARRAY_SIZE(genitive_month_buffer)) && *genitive_month_buffer)
+                szAdd = genitive_month_buffer;
+              SetLastError(error);
             }
           }
-          szAdd = GetLongMonth(node, lpTime->wMonth - 1);
         }
-        else if (count == 3)
-          szAdd = GetShortMonth(node, lpTime->wMonth - 1);
         else
         {
           dwVal = lpTime->wMonth;
           szAdd = buff;
         }
         break;
+      }
 
       case 'y':
 #ifdef __REACTOS__
