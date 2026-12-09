@@ -295,6 +295,7 @@ search_lfind.c
     mbstring_context_class.c
     mbstring_locale_search.c
     mbstring_span_dup.c
+    mbstring_direct.c
     mbstring_length.c
     mbstring_span.c
     mbstring_fill.c

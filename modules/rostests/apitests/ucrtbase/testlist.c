@@ -358,6 +358,7 @@ extern void func_wstring_set(void);
 extern void func_mbstring_context_class(void);
 extern void func_mbstring_locale_search(void);
 extern void func_mbstring_span_dup(void);
+extern void func_mbstring_direct(void);
 extern void func_mbstring_length(void);
 extern void func_mbstring_span(void);
 extern void func_mbstring_fill(void);
@@ -809,6 +810,7 @@ const struct test winetest_testlist[] =
     { "mbstring_context_class", func_mbstring_context_class },
     { "mbstring_locale_search", func_mbstring_locale_search },
     { "mbstring_span_dup", func_mbstring_span_dup },
+    { "mbstring_direct", func_mbstring_direct },
     { "mbstring_length", func_mbstring_length },
     { "mbstring_span", func_mbstring_span },
     { "mbstring_fill", func_mbstring_fill },
