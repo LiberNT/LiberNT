@@ -5927,6 +5927,55 @@ static void TestRegionalGregorianOnlyRegistration(void)
     }
 }
 
+static void TestRegionalSecondaryHijriRegistration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Label;
+        const WCHAR *ShortDate;
+    } Cases[] =
+    {
+        {L"az-Latn-AZ", L"\x0130\x0073\x006c\x0061\x006d\x0020\x0074\x0259\x0071\x0076\x0069\x006d\x0069", L"dd.MM.yyyy"},
+        {L"sq-AL", L"kalendar islamik", L"d.M.yyyy"},
+        {L"tk-TM", L"Hijri-kamary senenamasy", L"dd.MM.yy"},
+        {L"tr-TR", L"Hicri Takvim", L"dd.MM.yyyy"},
+        {L"uz-Latn-UZ", L"islomiy taqvim", L"dd/MM yyyy"},
+        {L"uz-Cyrl-UZ", L"Islamic Calendar", L"dd.MM.yyyy"},
+    };
+    WCHAR Text[96];
+    DWORD Number;
+    unsigned int Index;
+    INT Size;
+    BOOL Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        struct regional_calendar_ids Ids = {{0}, 0};
+        const WCHAR *Locale = Cases[Index].Locale;
+
+        Result = EnumCalendarInfoExEx(CaptureRegionalCalendarId, Locale, ENUM_ALL_CALENDARS, NULL,
+                                       CAL_ICALINTVALUE, (LPARAM)&Ids);
+        ok(Result && Ids.Count == 3 && Ids.Values[0] == CAL_GREGORIAN &&
+           Ids.Values[1] == CAL_UMALQURA && Ids.Values[2] == CAL_HIJRI,
+           "%s returned %u calendars, first %lu, second %lu and third %lu.\n",
+           wine_dbgstr_w(Locale), Ids.Count, Ids.Values[0], Ids.Values[1], Ids.Values[2]);
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == 2 && Number == CAL_UMALQURA, "%s optional calendar returned %lu (%d).\n",
+           wine_dbgstr_w(Locale), Number, Size);
+        Size = GetCalendarInfoEx(Locale, CAL_HIJRI, NULL, CAL_SCALNAME, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Label) + 1 && !wcscmp(Text, Cases[Index].Label),
+           "%s Hijri label returned %s (%d).\n", wine_dbgstr_w(Locale),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetCalendarInfoEx(Locale, CAL_HIJRI, NULL, CAL_SSHORTDATE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].ShortDate) + 1 && !wcscmp(Text, Cases[Index].ShortDate),
+           "%s Hijri short picture returned %s (%d).\n", wine_dbgstr_w(Locale),
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5989,6 +6038,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalSecondaryHijriRegistration();
     TestRegionalGregorianOnlyRegistration();
     TestEnglishGregorianAlternateRegistration();
     TestQuotedLocaleSeparators();
