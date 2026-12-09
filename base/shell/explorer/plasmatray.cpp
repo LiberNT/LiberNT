@@ -24,8 +24,16 @@ enum PTHIT
 enum
 {
     PT_TIMER_ANIM = 1,
+    PT_TIMER_PAGE = 2,
     PT_MAX_ACTIONS = 4,
     PT_WM_REFRESH = WM_APP + 0x61
+};
+
+enum PTPART
+{
+    PT_PART_ALL,
+    PT_PART_CHROME,
+    PT_PART_PAGE
 };
 
 typedef CPlasmaApplet *(*PFN_PT_CREATE)(VOID);
@@ -103,15 +111,27 @@ public:
     ULONGLONG m_LastDismiss;
     HBITMAP m_hbmFrame;
     double m_SlideValue;
+    PTPART m_Part;
+    LONG m_VisualIndex;
+    SHELL_PLASMA_LAYER m_PageOld;
+    SHELL_PLASMA_LAYER m_PageNew;
+    BOOL m_bPagePush;
+    LONG m_HeadingFrom;
+    ULONGLONG m_PageT0;
+    ULONGLONG m_PageElapsed;
 
     CPlasmaTrayWnd() :
         m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL),
         m_FontH(0), m_TitleH(0), m_ToolHover(NULL), m_ToolPressed(NULL), m_Borders(LNT_FRAME_BORDER_ALL), m_RowH(0),
         m_ToolW(0), m_ToolH(0), m_CellW(0), m_CellH(0), m_Current(0), m_HotKind(PTH_NONE), m_HotIndex(-1),
         m_PressKind(PTH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bTracking(FALSE), m_uEdge(ABE_BOTTOM),
-        m_SlideLen(0), m_AnimT0(0), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0)
+        m_SlideLen(0), m_AnimT0(0), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0), m_Part(PT_PART_ALL),
+        m_VisualIndex(-1), m_bPagePush(TRUE), m_HeadingFrom(0), m_PageT0(0),
+        m_PageElapsed(0)
     {
         ZeroMemory(&m_rcAnchor, sizeof(m_rcAnchor));
+        ZeroMemory(&m_PageOld, sizeof(m_PageOld));
+        ZeroMemory(&m_PageNew, sizeof(m_PageNew));
         ZeroMemory(&m_Dialog, sizeof(m_Dialog));
         ZeroMemory(&m_Tool, sizeof(m_Tool));
         ZeroMemory(&m_Size, sizeof(m_Size));
@@ -143,6 +163,8 @@ public:
         DeleteFonts();
         if (m_hbmFrame)
             DeleteObject(m_hbmFrame);
+        ShellFreePlasmaLayer(&m_PageOld);
+        ShellFreePlasmaLayer(&m_PageNew);
     }
 
     HWND AppletWindow() override
@@ -287,8 +309,58 @@ public:
         ReleaseDC(hdc);
     }
 
-    VOID EnterPage(INT Page)
+    LONG PageWidth()
     {
+        return m_Size.cx - m_Dialog.Left - m_Dialog.Right;
+    }
+
+    LONG HeadingBottom()
+    {
+        SHELL_PLASMA_PAGE_FRAME Frame;
+
+        if (!m_PageNew.hbmBlack)
+            return m_rcHeading.bottom;
+        ShellPlasmaPageFrame(m_PageElapsed, m_bPagePush, PageWidth(), m_HeadingFrom, m_rcHeading.bottom, &Frame);
+        return Frame.Heading;
+    }
+
+    BOOL RenderPart(PTPART Part, SHELL_PLASMA_LAYER *Layer)
+    {
+        PTPART Saved = m_Part;
+        BOOL bRendered;
+
+        m_Part = Part;
+        bRendered = ShellRenderPlasmaLayer(m_Size.cx, m_Size.cy, PaintContent, this, Layer);
+        m_Part = Saved;
+        return bRendered;
+    }
+
+    VOID EndPageTransition()
+    {
+        if (IsWindow())
+            KillTimer(PT_TIMER_PAGE);
+        ShellFreePlasmaLayer(&m_PageOld);
+        ShellFreePlasmaLayer(&m_PageNew);
+    }
+
+    LONG AnchorIndex(const RECT *prcAnchor)
+    {
+        UINT uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
+
+        return uEdge == ABE_LEFT || uEdge == ABE_RIGHT ? prcAnchor->top : prcAnchor->left;
+    }
+
+    VOID EnterPage(INT Page, LONG VisualIndex)
+    {
+        BOOL bAnimate = Page >= 0 && IsWindowVisible() && m_Style && m_Engine && ShellPlasmaAnimations();
+        SHELL_PLASMA_LAYER Old = {};
+        LONG HeadingFrom = HeadingBottom();
+        /* TODO: reverse the page direction for right-to-left layouts */
+        BOOL bPush = m_VisualIndex < VisualIndex;
+
+        if (bAnimate && Applet())
+            RenderPart(PT_PART_PAGE, &Old);
+        EndPageTransition();
         if (m_Page >= 0 && m_Applets[m_Page])
             m_Applets[m_Page]->Close();
         m_Page = Page;
@@ -305,9 +377,21 @@ public:
             else
                 m_Applets[Page]->Open();
         }
+        m_VisualIndex = m_Page >= 0 ? VisualIndex : -1;
         m_HotKind = m_PressKind = PTH_NONE;
         m_HotIndex = m_PressIndex = -1;
         Layout();
+        if (bAnimate && m_Page >= 0 && RenderPart(PT_PART_PAGE, &m_PageNew))
+        {
+            m_PageOld = Old;
+            ZeroMemory(&Old, sizeof(Old));
+            m_bPagePush = bPush;
+            m_HeadingFrom = HeadingFrom;
+            m_PageElapsed = 0;
+            m_PageT0 = GetTickCount64();
+            SetTimer(PT_TIMER_PAGE, 10, NULL);
+        }
+        ShellFreePlasmaLayer(&Old);
         InvalidateRect(NULL, FALSE);
         UpdateWindow();
         if (Applet())
@@ -347,33 +431,41 @@ public:
         INT Icon = Sc(32), Inner = Sc(4);
 
         SetBkMode(hdc, TRANSPARENT);
-        if (m_Engine->HasFrame(m_Style, L"widgets/plasmoidheading", L"header") == S_OK)
+        if (m_Part != PT_PART_PAGE)
         {
-            DrawFrame(hdc, m_rcHeading, L"widgets/plasmoidheading", L"header", LntColorSetHeader, 255,
-                      LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM |
-                          (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT)));
-        }
-        LoadStringW(hExplorerInstance, Applet() ? Applet()->TitleId() : IDS_KO_STATUS, szText, _countof(szText));
-        DrawText2(hdc, szText, m_rcTitle, Ink, m_hTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        if (Applet())
-            DrawToolButton(hdc, m_rcBack, PTH_BACK, L"arrow_left", FALSE, Ink);
-        for (UINT i = 0; i < m_cActions; i++)
-        {
-            DrawToolIcon(hdc, m_rcActions[i], m_Actions[i].Icon, m_HotKind == PTH_ACTION && m_HotIndex == (INT)i,
-                         m_PressKind == PTH_ACTION && m_PressIndex == (INT)i && m_HotKind == PTH_ACTION &&
-                             m_HotIndex == (INT)i,
-                         m_Actions[i].bChecked, Sc(22));
-        }
-        DrawToolButton(hdc, m_rcConfigure, PTH_CONFIGURE, L"settings", FALSE, Ink);
-        DrawToolButton(hdc, m_rcPin, PTH_PIN, L"pin", m_bPinned, Ink);
-        if (Applet())
-        {
-            if (!IsRectEmpty(&m_rcFooter) && HasPrefix(L"widgets/plasmoidheading", L"footer"))
+            RECT rcHeading = m_rcHeading;
+
+            rcHeading.bottom = HeadingBottom();
+            if (m_Engine->HasFrame(m_Style, L"widgets/plasmoidheading", L"header") == S_OK)
+            {
+                DrawFrame(hdc, rcHeading, L"widgets/plasmoidheading", L"header", LntColorSetHeader, 255,
+                          LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM |
+                              (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT)));
+            }
+            LoadStringW(hExplorerInstance, Applet() ? Applet()->TitleId() : IDS_KO_STATUS, szText, _countof(szText));
+            DrawText2(hdc, szText, m_rcTitle, Ink, m_hTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (Applet())
+                DrawToolButton(hdc, m_rcBack, PTH_BACK, L"arrow_left", FALSE, Ink);
+            for (UINT i = 0; i < m_cActions; i++)
+            {
+                DrawToolIcon(hdc, m_rcActions[i], m_Actions[i].Icon, m_HotKind == PTH_ACTION && m_HotIndex == (INT)i,
+                             m_PressKind == PTH_ACTION && m_PressIndex == (INT)i && m_HotKind == PTH_ACTION &&
+                                 m_HotIndex == (INT)i,
+                             m_Actions[i].bChecked, Sc(22));
+            }
+            DrawToolButton(hdc, m_rcConfigure, PTH_CONFIGURE, L"settings", FALSE, Ink);
+            DrawToolButton(hdc, m_rcPin, PTH_PIN, L"pin", m_bPinned, Ink);
+            if (Applet() && !IsRectEmpty(&m_rcFooter) && HasPrefix(L"widgets/plasmoidheading", L"footer"))
             {
                 DrawFrame(hdc, m_rcFooter, L"widgets/plasmoidheading", L"footer", LntColorSetWindow, 255,
                           LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM |
                               (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT)));
             }
+        }
+        if (m_Part == PT_PART_CHROME)
+            return;
+        if (Applet())
+        {
             Applet()->Paint(hdc);
             ShellPlasmaPrintChildren(m_hWnd, hdc, Color(LntColorSetView, LntForegroundNormal));
             return;
@@ -410,11 +502,23 @@ public:
 
     VOID Redraw()
     {
+        SHELL_PLASMA_PAGE_FRAME Frame;
+
         if (m_hbmFrame)
             DeleteObject(m_hbmFrame);
-        m_hbmFrame = m_Style && m_Engine ? ShellComposePlasmaDialog(m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders,
-                                                                    PaintContent, this)
-                                         : NULL;
+        m_hbmFrame = NULL;
+        if (m_Style && m_Engine)
+        {
+            m_Part = m_PageNew.hbmBlack ? PT_PART_CHROME : PT_PART_ALL;
+            m_hbmFrame = ShellComposePlasmaDialog(m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders, PaintContent, this);
+            m_Part = PT_PART_ALL;
+            if (m_hbmFrame && m_PageNew.hbmBlack)
+            {
+                ShellPlasmaPageFrame(m_PageElapsed, m_bPagePush, PageWidth(), m_HeadingFrom, m_rcHeading.bottom, &Frame);
+                ShellBlendPlasmaLayer(m_hbmFrame, &m_PageOld, Frame.OldX, Frame.OldAlpha);
+                ShellBlendPlasmaLayer(m_hbmFrame, &m_PageNew, Frame.NewX, Frame.NewAlpha);
+            }
+        }
         if (m_hbmFrame)
             ShellPlasmaSlideLayered(m_hWnd, m_hbmFrame, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
                                     m_SlideValue);
@@ -509,7 +613,7 @@ public:
                 break;
             case PTH_BACK:
                 if (!Applet() || !Applet()->Back())
-                    EnterPage(-1);
+                    EnterPage(-1, -1);
                 break;
             case PTH_ACTION:
                 if (Applet() && Index >= 0 && Index < (INT)m_cActions)
@@ -520,7 +624,7 @@ public:
                 }
                 break;
             case PTH_ITEM:
-                EnterPage(Index);
+                EnterPage(Index, Index);
                 break;
             default:
                 break;
@@ -738,6 +842,14 @@ public:
     {
         ULONGLONG Elapsed = GetTickCount64() - m_AnimT0;
 
+        if (wParam == PT_TIMER_PAGE)
+        {
+            m_PageElapsed = GetTickCount64() - m_PageT0;
+            if (m_PageElapsed >= SHELL_PLASMA_PAGE_MS)
+                EndPageTransition();
+            Redraw();
+            return 0;
+        }
         if (wParam != PT_TIMER_ANIM)
         {
             if (Applet())
@@ -754,6 +866,7 @@ public:
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         KillTimer(PT_TIMER_ANIM);
+        EndPageTransition();
         return 0;
     }
 
@@ -799,7 +912,7 @@ public:
         {
             ShellClosePlasmaStyle(&Style);
             if (Page >= 0 && Page != m_Page)
-                EnterPage(Page);
+                EnterPage(Page, AnchorIndex(prcAnchor));
             else
                 Hide();
             return S_FALSE;
@@ -816,9 +929,10 @@ public:
         if (m_Page >= 0 && m_Applets[m_Page])
             m_Applets[m_Page]->Close();
         m_Page = -1;
+        m_VisualIndex = -1;
         Layout();
         if (Page >= 0)
-            EnterPage(Page);
+            EnterPage(Page, AnchorIndex(prcAnchor));
         m_uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
         Place();
         m_Current = 0;
@@ -846,6 +960,7 @@ public:
         if (!IsWindow() || !IsWindowVisible())
             return;
         KillTimer(PT_TIMER_ANIM);
+        EndPageTransition();
         if (m_hbmFrame)
         {
             ShellPlasmaSlideOutLayered(m_hbmFrame, m_Style, m_Dpi, m_Borders, m_hwndPanel, m_uEdge, m_ptFinal, m_Size,

@@ -8,4 +8,6 @@ find_program(HOST_TEST_CXX NAMES c++ g++ clang++)
 if(Python3_Interpreter_FOUND AND HOST_TEST_CXX)
     add_test(NAME explorer.tray_endsession COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tray-endsession-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cxx ${HOST_TEST_CXX})
+    add_test(NAME explorer.plasma_page_frame COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/plasma-page-frame-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cxx ${HOST_TEST_CXX})
 endif()

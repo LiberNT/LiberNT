@@ -96,8 +96,32 @@ BOOL ShellPlasmaComposited(VOID);
 VOID ShellPlasmaBlurBehind(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
 HBITMAP ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders,
                                  PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context);
+typedef struct _SHELL_PLASMA_LAYER
+{
+    HBITMAP hbmBlack;
+    HBITMAP hbmWhite;
+} SHELL_PLASMA_LAYER;
+
+BOOL ShellRenderPlasmaLayer(INT Width, INT Height, PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context,
+                            SHELL_PLASMA_LAYER *Layer);
+VOID ShellFreePlasmaLayer(SHELL_PLASMA_LAYER *Layer);
+VOID ShellBlendPlasmaLayer(HBITMAP hbmDst, const SHELL_PLASMA_LAYER *Layer, LONG dx, BYTE Alpha);
 BOOL ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height);
 #define SHELL_PLASMA_SLIDE_MS 200
+#define SHELL_PLASMA_PAGE_MS 200
+#define SHELL_PLASMA_HEADING_MS 50
+
+typedef struct _SHELL_PLASMA_PAGE_FRAME
+{
+    LONG OldX;
+    LONG NewX;
+    BYTE OldAlpha;
+    BYTE NewAlpha;
+    LONG Heading;
+} SHELL_PLASMA_PAGE_FRAME;
+
+VOID ShellPlasmaPageFrame(ULONGLONG Elapsed, BOOL bPush, LONG Width, LONG HeadingFrom, LONG HeadingTo,
+                          SHELL_PLASMA_PAGE_FRAME *Frame);
 UINT ShellPlasmaPanelEdge(HWND hwndPanel);
 BOOL ShellPlasmaAnimations(VOID);
 double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
