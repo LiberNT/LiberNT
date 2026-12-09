@@ -140,5 +140,21 @@ START_TEST(fphelpers_classify)
         Error = errno;
         ok(Result == Floats[i].Expected, "_fdtest %s returned %d expected %d\n", Floats[i].Name, Result, Floats[i].Expected);
         ok(Error == 7, "_fdtest %s errno %d\n", Floats[i].Name, Error);
+
+#ifndef _M_IX86
+        errno = 7;
+        Result = _finitef(Input);
+        Error = errno;
+        ok(Result == (((Floats[i].Bits >> 23) & 0xff) != 0xff), "_finitef %s returned %d\n", Floats[i].Name, Result);
+        ok(Error == 7, "_finitef %s errno %d\n", Floats[i].Name, Error);
+#endif
+
+#ifdef _M_X64
+        errno = 7;
+        Result = _isnanf(Input);
+        Error = errno;
+        ok(Result == ((((Floats[i].Bits >> 23) & 0xff) == 0xff) && (Floats[i].Bits & 0x007fffffu)), "_isnanf %s returned %d\n", Floats[i].Name, Result);
+        ok(Error == 7, "_isnanf %s errno %d\n", Floats[i].Name, Error);
+#endif
     }
 }
