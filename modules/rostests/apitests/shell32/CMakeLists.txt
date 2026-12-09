@@ -40,6 +40,7 @@ list(APPEND SOURCE
     ImageAssociations.cpp
     LockServer.cpp
     Int64ToString.cpp
+    FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
