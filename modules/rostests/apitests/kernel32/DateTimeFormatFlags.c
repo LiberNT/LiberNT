@@ -4035,6 +4035,42 @@ static void TestLocaleTimeMetadata(void)
        Result, Short.Index, Short.Match);
 }
 
+static void TestTimeSuppressionBufferSizes(void)
+{
+    static const struct
+    {
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {TIME_NOSECONDS | TIME_NOTIMEMARKER, L"'prefix 'tt' after 'HH:mm:ss' suffix'", L"14:07"},
+        {TIME_NOSECONDS, L"tt-mm-ss-HH", L"PM-0714"},
+        {TIME_NOTIMEMARKER, L"HH:mm:ss 'a''b' tt", L"14:07:03"},
+    };
+    static const SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    WCHAR Value[48];
+    unsigned int i;
+    INT Expected, Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, NULL, 0);
+        ok(Size == Expected, "Suppressed time %u returned size %d, expected %d.\n", i, Size, Expected);
+        Value[Expected] = 0xa5a5;
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, Value, Expected);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Suppressed time %u returned %d and %s in the exact buffer.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        ok(Value[Expected] == 0xa5a5, "Suppressed time %u overwrote the buffer sentinel.\n", i);
+        SetLastError(0xdeadbeef);
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, Value, Expected - 1);
+        ok(!Size && GetLastError() == ERROR_INSUFFICIENT_BUFFER,
+           "Suppressed time %u returned %d and error %lu for a short buffer.\n", i, Size, GetLastError());
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4097,6 +4133,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestTimeSuppressionBufferSizes();
     TestLocaleTimeMetadata();
     TestSyntheticJapaneseAlternateDates();
     TestEraCalendarAbbreviatedMonths();
