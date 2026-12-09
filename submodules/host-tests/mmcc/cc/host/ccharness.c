@@ -10,6 +10,7 @@
 #include "ccharness.h"
 
 _Thread_local ULONG CcHostProcessor;
+_Thread_local SIZE_T CcHostFailAllocationSize;
 int TestFailures;
 int TestChecks;
 
