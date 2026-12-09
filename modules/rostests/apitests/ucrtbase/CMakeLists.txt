@@ -162,6 +162,7 @@ list(APPEND SOURCE
     bsearch.c
     ../crt/fma.c
     ../crt/fmod.c
+    ../crt/_cabs.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
