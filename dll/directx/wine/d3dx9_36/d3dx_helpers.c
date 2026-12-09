@@ -3507,13 +3507,17 @@ static void straight_alpha_from_premultiplied_alpha(struct vec4 *vec)
  *
  * Native d3dx interpolates linearly between the entries of two 256-entry
  * lookup tables, an encode table indexed by sqrtf(x) * 254 directly followed
- * by a decode table indexed by x * x * 254, without clamping the index.
+ * by a decode table indexed by x * x * 254, without clamping the index. The
+ * last entry of each table is 1.0. D3DX10/D3DX11 round the index to the
+ * nearest entry and extrapolate from it.
  */
 static float d3dx_srgb_table_entry(unsigned int i)
 {
     float x = (float)(i % 256) / 254.0f;
     float x2 = x * x;
 
+    if (i % 256 == 255)
+        return 1.0f;
     if (i < 256)
         return (float)pow(x2, 1.0f / 2.2f);
     return (float)pow(sqrtf(x), 2.2f);
@@ -3526,13 +3530,21 @@ static float d3dx_srgb_lookup(unsigned int base, float index, float value, float
 
     if (isnan(index))
         return index;
-    if (index >= 511.0f - base)
+    i = index < 512.0f ? (unsigned int)index : 512;
+    t = index - (float)i;
+#if defined(D3DX10_SDK_VERSION) || defined(D3DX11_SDK_VERSION)
+    /* FIXME: native also has a truncating table path; which conversions take it is not established. */
+    if (t > 0.5f || (t == 0.5f && (i & 1)))
+    {
+        ++i;
+        t -= 1.0f;
+    }
+#endif
+    if (base + i >= 511)
     {
         /* FIXME: native reads past the end of its tables here; the gamma curve is used instead. */
         return powf(value, gamma);
     }
-    i = (unsigned int)index;
-    t = index - (float)i;
     entry = d3dx_srgb_table_entry(base + i);
     return entry + t * (d3dx_srgb_table_entry(base + i + 1) - entry);
 }

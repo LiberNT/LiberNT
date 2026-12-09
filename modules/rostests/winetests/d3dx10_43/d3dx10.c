@@ -6233,6 +6233,21 @@ static void test_srgb_filter_flags(void)
         7.92793512e-001, 8.50336075e-001, 9.03545797e-001, 3.00000000e+000,
         9.53237832e-001, 1.86132386e-001, -INFINITY,       4.00000000e+000,
     };
+    /* Encode indices at the end of the table read its last entry, 1.0, and the first decode entry. */
+    static const float test_float4_srgb_out_last[] =
+    {
+        1.002f, 1.006f, 0.996f, 1.0f,
+        0.250f, 0.35f,  0.45f,  2.0f,
+        0.550f, 0.65f,  0.75f,  3.0f,
+        0.850f, 0.95f,  0.05f,  4.0f,
+    };
+    static const float test_float4_srgb_out_last_expected[] =
+    {
+        1.00000000e+000, 1.23915100e+000, 9.98179674e-001, 1.00000000e+000,
+        5.32520533e-001, 6.20523274e-001, 6.95615351e-001, 2.00000000e+000,
+        7.62049019e-001, 8.22168291e-001, 8.77424300e-001, 3.00000000e+000,
+        9.28790271e-001, 9.76954937e-001, 2.56226540e-001, 4.00000000e+000,
+    };
     static const uint32_t test_a8r8g8b8[] = { 0x00102030, 0x40506070, 0x8090a0b0, 0xc0d0e0ff };
     static const uint32_t test_a8r8g8b8_srgb_in_expected[] = { 0x00010306, 0x40141e2a, 0x80495b71, 0xc0a3c0ff };
     static const uint32_t test_a8r8g8b8_srgb_out_expected[] = { 0x00486377, 0x4097a4af, 0x80c5ced7, 0xc0e8f0ff };
@@ -6281,6 +6296,11 @@ static void test_srgb_filter_flags(void)
             2, 2, test_float4_srgb_out, test_float4_srgb_out_32, DXGI_FORMAT_R32G32B32A32_FLOAT,
             D3DX10_FILTER_NONE | D3DX10_FILTER_SRGB_OUT, test_float4_srgb_out_expected, test_float4_srgb_out_expected_32,
             DXGI_FORMAT_R32G32B32A32_FLOAT, .todo = TRUE
+        },
+        {
+            2, 2, test_float4_srgb_out_last, NULL, DXGI_FORMAT_R32G32B32A32_FLOAT,
+            D3DX10_FILTER_NONE | D3DX10_FILTER_SRGB_OUT, test_float4_srgb_out_last_expected, NULL,
+            DXGI_FORMAT_R32G32B32A32_FLOAT
         },
     };
     struct
