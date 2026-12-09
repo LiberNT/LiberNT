@@ -463,6 +463,7 @@ search_lfind.c
     stdio_format_in.c
     printfa.c
     stdio_wformat_out.c
+    stdio_wprintf.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
