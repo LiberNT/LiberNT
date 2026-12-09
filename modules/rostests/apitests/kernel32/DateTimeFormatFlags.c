@@ -6300,6 +6300,46 @@ static void TestCommonRegionalHijriCalendarProfiles(void)
     }
 }
 
+static void TestLocalizedRegionalHijriCalendarProfiles(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"en-IL", CAL_SLONGDATE, L"dd MMMM yyyy"},
+        {L"en-IL", CAL_SSHORTESTDAYNAME1, L"M"},
+        {L"fa-IR", CAL_SLONGDATE, L"dddd, dd MMMM yyyy"},
+        {L"fa-IR", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"prs", CAL_SLONGDATE, L"dddd, dd MMMM yyyy"},
+        {L"prs", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"prs-AF", CAL_SLONGDATE, L"yyyy, dd, MMMM, dddd"},
+        {L"prs-AF", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"sd-Arab-PK", CAL_SLONGDATE, L"dddd, dd MMMM, yyyy"},
+        {L"sd-Arab-PK", CAL_SSHORTESTDAYNAME1, L"\x0627\x06b1"},
+        {L"ps-AF", CAL_SLONGDATE, L"yyyy, dd, MMMM, dddd"},
+        {L"ps-AF", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"ur-PK", CAL_SLONGDATE, L"dd MMMM, yyyy"},
+        {L"ur-PK", CAL_SSHORTESTDAYNAME1, L"\x067e"},
+        {L"uz-Arab-AF", CAL_SLONGDATE, L"d MMMM yyyy"},
+        {L"uz-Arab-AF", CAL_SSHORTESTDAYNAME1, L"\x062f\x0648\x0634"},
+    };
+    unsigned int Index;
+    WCHAR Text[128];
+    INT Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetCalendarInfoEx(Cases[Index].Locale, CAL_HIJRI, NULL,
+                                 Cases[Index].Type | CAL_NOUSEROVERRIDE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Expected) + 1 && !wcscmp(Text, Cases[Index].Expected),
+           "%s Hijri field %lu returned %s (%d).\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Type, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6362,6 +6402,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestLocalizedRegionalHijriCalendarProfiles();
     TestCommonRegionalHijriCalendarProfiles();
     TestArabicHijriCalendarProfiles();
     TestRegionalLegacyGregorianRegistration();
