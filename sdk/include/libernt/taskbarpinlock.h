@@ -32,7 +32,7 @@ public:
         DWORD hash = 2166136261u;
         for (PCWSTR p = szFolder; *p; ++p)
             hash = (hash ^ *p) * 16777619u;
-        HRESULT hr = StringCchPrintfW(szName, _countof(szName), L"Local\\ReactOS.TaskbarPins.%08lx", hash);
+        HRESULT hr = StringCchPrintfW(szName, _countof(szName), L"Local\\LiberNT.TaskbarPins.%08lx", hash);
         if (FAILED(hr))
             return hr;
         m_Mutex = CreateMutexW(NULL, FALSE, szName);

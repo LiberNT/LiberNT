@@ -120,23 +120,23 @@ static const PCWSTR PredefinedUserAtoms[] =
 
 static const PCWSTR PrivatePropertyNames[] =
 {
-    L"ReactOS.Dwm.ImmersiveDarkMode",
-    L"ReactOS.Dwm.NcRenderingPolicy",
-    L"ReactOS.Dwm.TransitionsDisabled",
-    L"ReactOS.Dwm.AllowNcPaint",
-    L"ReactOS.Dwm.NcRtlLayout",
-    L"ReactOS.Dwm.ForceIconicRepresentation",
-    L"ReactOS.Dwm.HasIconicBitmap",
-    L"ReactOS.Dwm.DisallowPeek",
-    L"ReactOS.Dwm.ExcludedFromPeek",
-    L"ReactOS.Dwm.Cloak",
-    L"ReactOS.Dwm.FreezeRepresentation",
-    L"ReactOS.Dwm.PassiveUpdateMode",
-    L"ReactOS.Dwm.UseHostBackdropBrush",
-    L"ReactOS.Dwm.BorderColor",
-    L"ReactOS.Dwm.CaptionColor",
-    L"ReactOS.Dwm.TextColor",
-    L"ReactOS.Dwm.MicaEffect",
+    L"LiberNT.Dwm.ImmersiveDarkMode",
+    L"LiberNT.Dwm.NcRenderingPolicy",
+    L"LiberNT.Dwm.TransitionsDisabled",
+    L"LiberNT.Dwm.AllowNcPaint",
+    L"LiberNT.Dwm.NcRtlLayout",
+    L"LiberNT.Dwm.ForceIconicRepresentation",
+    L"LiberNT.Dwm.HasIconicBitmap",
+    L"LiberNT.Dwm.DisallowPeek",
+    L"LiberNT.Dwm.ExcludedFromPeek",
+    L"LiberNT.Dwm.Cloak",
+    L"LiberNT.Dwm.FreezeRepresentation",
+    L"LiberNT.Dwm.PassiveUpdateMode",
+    L"LiberNT.Dwm.UseHostBackdropBrush",
+    L"LiberNT.Dwm.BorderColor",
+    L"LiberNT.Dwm.CaptionColor",
+    L"LiberNT.Dwm.TextColor",
+    L"LiberNT.Dwm.MicaEffect",
     DWM_PROP_SYSTEM_BACKDROP_TYPE,
     DWM_PROP_UXTHEME_BACKDROP_TYPE,
     DWM_PROP_BACKDROP_OPACITY,
@@ -222,8 +222,8 @@ InitUserAtoms(VOID)
     AtomDDETrack = IntAddGlobalAtom(L"SysDT", TRUE);
     AtomQOS      = IntAddGlobalAtom(L"SysQOS", TRUE);
     AtomImeLevel = IntAddGlobalAtom(L"SysIMEL", TRUE);
-    AtomTouchWindow = IntAddGlobalAtom(L"ReactOS.TouchWindow", TRUE);
-    AtomDwmDarkMode = IntAddUserPropertyAtom(L"ReactOS.Dwm.ImmersiveDarkMode");
+    AtomTouchWindow = IntAddGlobalAtom(L"LiberNT.TouchWindow", TRUE);
+    AtomDwmDarkMode = IntAddUserPropertyAtom(L"LiberNT.Dwm.ImmersiveDarkMode");
     AtomDwmSystemBackdropType = IntAddUserPropertyAtom(DWM_PROP_SYSTEM_BACKDROP_TYPE);
     AtomDwmUxthemeBackdropType = IntAddUserPropertyAtom(DWM_PROP_UXTHEME_BACKDROP_TYPE);
     AtomDwmMicaEffect = IntAddUserPropertyAtom(DWM_PROP_MICA_EFFECT);

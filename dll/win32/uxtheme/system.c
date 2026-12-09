@@ -770,7 +770,7 @@ enum
 BOOLEAN WINAPI ShouldAppsUseDarkMode(void);
 
 static LONG g_PreferredAppMode = PreferredAppModeDefault;
-static const WCHAR szAllowDarkModeProp[] = L"ReactOS.UxTheme.AllowDarkMode";
+static const WCHAR szAllowDarkModeProp[] = L"LiberNT.UxTheme.AllowDarkMode";
 
 static BOOL UXTHEME_AppUsesDarkContent(HWND hwnd)
 {
