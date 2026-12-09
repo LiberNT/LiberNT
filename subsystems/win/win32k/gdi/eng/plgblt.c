@@ -558,12 +558,14 @@ IntEngPlgBlt(
     _In_ ULONG iMode)
 {
     SURFACE *psurfDest;
+    SURFACE *psurfSource;
     BOOL Result = FALSE;
 
     if (psoDest == NULL || psoSource == NULL)
         return FALSE;
 
     psurfDest = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
+    psurfSource = CONTAINING_RECORD(psoSource, SURFACE, SurfObj);
     if ((psurfDest->flags & HOOK_PLGBLT) &&
         GDIDEVFUNCS(psoDest).PlgBlt != NULL)
     {
@@ -578,6 +580,21 @@ IntEngPlgBlt(
                                              prclSource,
                                              pptlMask,
                                              iMode);
+    }
+    else if ((psurfSource->flags & HOOK_PLGBLT) &&
+             GDIDEVFUNCS(psoSource).PlgBlt != NULL)
+    {
+        Result = GDIDEVFUNCS(psoSource).PlgBlt(psoDest,
+                                               psoSource,
+                                               psoMask,
+                                               pco,
+                                               pxlo,
+                                               pca,
+                                               pptlBrushOrg,
+                                               pptfx,
+                                               prclSource,
+                                               pptlMask,
+                                               iMode);
     }
 
     if (!Result)
