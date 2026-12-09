@@ -2292,7 +2292,7 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         return 0;
     }
 
-    if (!lpCalData || !lpCalData[0] ||
+    if (Calendar == CAL_JAPAN || Calendar == CAL_TAIWAN || !lpCalData || !lpCalData[0] ||
         !GetCalendarInfoW(Locale, Calendar, CAL_ITWODIGITYEARMAX, NULL, 0, NULL))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
