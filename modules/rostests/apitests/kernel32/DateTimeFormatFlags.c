@@ -6727,6 +6727,52 @@ static void TestGregorianYearOverrideBounds(void)
     ok(Restored, "Restoring the original Gregorian year override failed.\n");
 }
 
+static BOOL CALLBACK CountCalendarInfoForUnknownFlags(LPWSTR Text, CALID Calendar,
+                                                    LPWSTR Reserved, LPARAM Parameter)
+{
+    ++*(unsigned int *)Parameter;
+    return FALSE;
+}
+
+static void TestUnknownCalendarInformationFlags(void)
+{
+    static const CALTYPE Flags[] = {0x00010000, 0x02000000, 0x08000000};
+    WCHAR Wide[48];
+    CHAR Ansi[48];
+    unsigned int Index, Count;
+    DWORD Error;
+    CALTYPE Type;
+    INT Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Flags); ++Index)
+    {
+        Type = CAL_SSHORTDATE | Flags[Index];
+        Result = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL, Type,
+                                   Wide, ARRAYSIZE(Wide), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "GetCalendarInfoEx unknown flag %#lx returned %d, error %lu.\n", Flags[Index], Result, Error);
+
+        Result = GetCalendarInfoW(0x0409, CAL_GREGORIAN, Type, Wide, ARRAYSIZE(Wide), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "GetCalendarInfoW unknown flag %#lx returned %d, error %lu.\n", Flags[Index], Result, Error);
+
+        Result = GetCalendarInfoA(0x0409, CAL_GREGORIAN, Type, Ansi, ARRAYSIZE(Ansi), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "GetCalendarInfoA unknown flag %#lx returned %d, error %lu.\n", Flags[Index], Result, Error);
+
+        Count = 0;
+        Result = EnumCalendarInfoExEx(CountCalendarInfoForUnknownFlags, L"en-US",
+                                     CAL_GREGORIAN, NULL, Type, (LPARAM)&Count);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS && !Count,
+           "EnumCalendarInfoExEx unknown flag %#lx returned %d, error %lu and %u callbacks.\n",
+           Flags[Index], Result, Error, Count);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6789,6 +6835,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUnknownCalendarInformationFlags();
     TestGregorianYearOverrideBounds();
     TestRegionalCalendarDisplayNames();
     TestArabicGregorianFullEraNames();

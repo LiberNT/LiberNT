@@ -2028,6 +2028,14 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     }
     if (!(cal = get_calendar_data( locale, id ))) goto invalid;
 
+#ifdef __REACTOS__
+    if (type & ~(0xffffu | CAL_NOUSEROVERRIDE | CAL_USE_CP_ACP | CAL_RETURN_NUMBER | CAL_RETURN_GENITIVE_NAMES))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return 0;
+    }
+#endif
+
     switch (LOWORD(type))
     {
     case CAL_ICALINTVALUE:
