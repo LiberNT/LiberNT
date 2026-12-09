@@ -120,6 +120,9 @@ struct dinput_device
     LONG device_gain;
     DWORD force_feedback_state;
     struct object_properties *object_properties;
+#ifdef __REACTOS__
+    DWORD *legacy_ofs; /* joystick state offset of each object, -1 when the object has none */
+#endif
 };
 
 extern void dinput_device_init( struct dinput_device *device, const struct dinput_device_vtbl *vtbl,

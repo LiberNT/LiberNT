@@ -22,6 +22,9 @@
 #include <stdarg.h>
 #include <string.h>
 #include <math.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 
 #include "windef.h"
 #include "winbase.h"
@@ -307,6 +310,66 @@ failed:
     return DIERR_INVALIDPARAM;
 }
 
+#ifdef __REACTOS__
+static BOOL dinput_device_has_legacy_view( struct dinput_device *impl )
+{
+    DWORD version = impl->dinput->dwVersion;
+
+    return version < 0x0700 && version != 0x05b2 && GET_DIDEVICE_TYPE( impl->instance.dwDevType ) == DIDEVTYPE_JOYSTICK;
+}
+
+/* Joysticks of the first interface versions present their objects through the joystick state layout. */
+static HRESULT dinput_device_init_legacy_view( struct dinput_device *impl )
+{
+    DIDATAFORMAT *device_format = &impl->device_format, match_format = *device_format;
+    BOOL identical = TRUE;
+    DWORD i;
+
+    if (!dinput_device_has_legacy_view( impl ) || !device_format->dwNumObjs) return DI_OK;
+
+    assert( !impl->legacy_ofs );
+    if (!(match_format.rgodf = calloc( device_format->dwNumObjs, sizeof(*match_format.rgodf) ))) return DIERR_OUTOFMEMORY;
+    if (!(impl->legacy_ofs = calloc( device_format->dwNumObjs, sizeof(*impl->legacy_ofs) )))
+    {
+        free( match_format.rgodf );
+        return DIERR_OUTOFMEMORY;
+    }
+
+    for (i = 0; i < device_format->dwNumObjs; i++) match_format.rgodf[i].dwType = DIDFT_OPTIONAL;
+    for (i = 0; i < c_dfDIJoystick.dwNumObjs; i++)
+        match_device_object( device_format, &match_format, c_dfDIJoystick.rgodf + i, impl->dinput->dwVersion, &identical );
+    for (i = 0; i < device_format->dwNumObjs; i++)
+    {
+        if (match_format.rgodf[i].dwType & DIDFT_OPTIONAL) impl->legacy_ofs[i] = -1;
+        else impl->legacy_ofs[i] = match_format.rgodf[i].dwOfs;
+        assert( impl->legacy_ofs[i] == -1 || impl->legacy_ofs[i] < c_dfDIJoystick.dwDataSize );
+    }
+
+    free( match_format.rgodf );
+    return DI_OK;
+}
+
+/* The offset reported for an object: the application format offset, else the joystick state offset. */
+static DWORD dinput_device_reported_offset( struct dinput_device *impl, UINT index, const DIDEVICEOBJECTINSTANCEW *instance )
+{
+    DWORD ofs = instance->dwOfs;
+
+    if (impl->dinput->dwVersion >= 0x0800) return ofs;
+    if (index >= impl->device_format.dwNumObjs) return ofs;
+    if (instance->dwType & DIDFT_NODATA) return ofs;
+    if (instance->wUsagePage == HID_USAGE_PAGE_PID) return ofs;
+
+    EnterCriticalSection( &impl->crit );
+    if (impl->user_format.rgodf)
+        ofs = impl->user_format.rgodf[index].dwType ? impl->user_format.rgodf[index].dwOfs : -1;
+    else if (impl->legacy_ofs)
+        ofs = impl->legacy_ofs[index];
+    LeaveCriticalSection( &impl->crit );
+
+    return ofs;
+}
+
+#endif
 int dinput_device_object_index_from_id( IDirectInputDevice8W *iface, DWORD id )
 {
     struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
@@ -653,6 +716,9 @@ void dinput_device_internal_release( struct dinput_device *impl )
 
         free( impl->device_format.rgodf );
         dinput_device_release_user_format( impl );
+#ifdef __REACTOS__
+        free( impl->legacy_ofs );
+#endif
 
         dinput_internal_release( impl->dinput );
         impl->crit.DebugInfo->Spare[0] = 0;
@@ -769,12 +835,69 @@ static BOOL enum_objects_callback( struct dinput_device *impl, UINT index, struc
                                    const DIDEVICEOBJECTINSTANCEW *instance, void *data )
 {
     struct enum_objects_params *params = data;
+#ifdef __REACTOS__
+    DIDEVICEOBJECTINSTANCEW reported;
+#endif
     if (instance->wUsagePage == HID_USAGE_PAGE_PID && !(instance->dwType & DIDFT_NODATA))
         return DIENUM_CONTINUE;
 
+#ifdef __REACTOS__
+    reported = *instance;
+    reported.dwOfs = dinput_device_reported_offset( impl, index, instance );
+    return params->callback( &reported, params->context ) ? DIENUM_CONTINUE : DIENUM_STOP;
+#else
     /* Applications may return non-zero values instead of DIENUM_CONTINUE. */
     return params->callback( instance, params->context ) ? DIENUM_CONTINUE : DIENUM_STOP;
+#endif
 }
+
+#ifdef __REACTOS__
+static BOOL copy_object_instance( struct dinput_device *impl, UINT index, struct hid_value_caps *caps,
+                                  const DIDEVICEOBJECTINSTANCEW *instance, void *data )
+{
+    *(DIDEVICEOBJECTINSTANCEW *)data = *instance;
+    return DIENUM_STOP;
+}
+
+/* Objects of the joystick state layout only, in the order of their state offsets. */
+static HRESULT dinput_device_enum_legacy_objects( IDirectInputDevice8W *iface, DWORD flags,
+                                                  struct enum_objects_params *params )
+{
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    DIPROPHEADER filter =
+    {
+        .dwSize = sizeof(filter),
+        .dwHeaderSize = sizeof(filter),
+        .dwHow = DIPH_BYID,
+    };
+    DWORD i, index, count = impl->device_format.dwNumObjs, ofs = 0, next;
+    DIDEVICEOBJECTINSTANCEW instance;
+    HRESULT hr;
+
+    assert( impl->legacy_ofs );
+    for (;;)
+    {
+        index = count;
+        next = -1;
+        for (i = 0; i < count; i++)
+        {
+            if (impl->legacy_ofs[i] == -1 || impl->legacy_ofs[i] < ofs || impl->legacy_ofs[i] >= next) continue;
+            next = impl->legacy_ofs[i];
+            index = i;
+        }
+        if (index == count) return DI_OK;
+        ofs = next + 1;
+
+        filter.dwObj = impl->device_format.rgodf[index].dwType;
+        hr = impl->vtbl->enum_objects( iface, &filter, DIDFT_ALL, copy_object_instance, &instance );
+        if (FAILED(hr)) return hr;
+        if (hr == DIENUM_CONTINUE) continue;
+        if (flags != DIDFT_ALL && !(flags & DIDFT_GETTYPE( instance.dwType ))) continue;
+        if (enum_objects_callback( impl, index, NULL, &instance, params ) != DIENUM_CONTINUE) return DI_OK;
+    }
+}
+
+#endif
 
 static HRESULT WINAPI dinput_device_EnumObjects( IDirectInputDevice8W *iface, LPDIENUMDEVICEOBJECTSCALLBACKW callback,
                                                  void *context, DWORD flags )
@@ -795,6 +918,10 @@ static HRESULT WINAPI dinput_device_EnumObjects( IDirectInputDevice8W *iface, LP
     if (flags & ~(DIDFT_AXIS | DIDFT_POV | DIDFT_BUTTON | DIDFT_NODATA | DIDFT_COLLECTION))
         return DIERR_INVALIDPARAM;
 
+#ifdef __REACTOS__
+    if (impl->legacy_ofs) return dinput_device_enum_legacy_objects( iface, flags, &params );
+
+#endif
     if (flags == DIDFT_ALL || (flags & DIDFT_AXIS))
     {
         hr = impl->vtbl->enum_objects( iface, &filter, DIDFT_AXIS, enum_objects_callback, &params );
@@ -1479,6 +1606,9 @@ static BOOL get_object_info( struct dinput_device *device, UINT index, struct hi
 
     memcpy( dest, instance, size );
     dest->dwSize = size;
+#ifdef __REACTOS__
+    dest->dwOfs = dinput_device_reported_offset( device, index, instance );
+#endif
 
     return DIENUM_STOP;
 }
@@ -2403,5 +2533,9 @@ HRESULT dinput_device_init_device_format( IDirectInputDevice8W *iface )
         for (i = 0; i < format->dwNumObjs; ++i) TRACE( "  %lu: object %s\n", i, debugstr_diobjectdataformat( format->rgodf + i ) );
     }
 
+#ifdef __REACTOS__
+    return dinput_device_init_legacy_view( impl );
+#else
     return DI_OK;
+#endif
 }
