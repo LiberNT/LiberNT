@@ -29,6 +29,7 @@ extern void func_stdio_char_narrow(void);
 extern void func_stdio_char_wide(void);
 extern void func_stdio_char_text(void);
 extern void func_stdio_character_transfer(void);
+extern void func_stdio_gets(void);
 extern void func_stdio_wide_transfer(void);
 extern void func_stdio_buffering(void);
 extern void func_stdio_file_reopen(void);
@@ -1129,6 +1130,7 @@ const struct test winetest_testlist[] =
     { "stdio_char_wide", func_stdio_char_wide },
     { "stdio_char_text", func_stdio_char_text },
     { "stdio_character_transfer", func_stdio_character_transfer },
+    { "stdio_gets", func_stdio_gets },
     { "stdio_wide_transfer", func_stdio_wide_transfer },
     { "stdio_buffering", func_stdio_buffering },
     { "stdio_file_reopen", func_stdio_file_reopen },
