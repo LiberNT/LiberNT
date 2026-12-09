@@ -6853,6 +6853,86 @@ static void TestAnsiCalendarWideFields(void)
     ok(Result > 0, "ANSI shortest weekday field failed, error %lu.\n", GetLastError());
 }
 
+struct english_era_sequence
+{
+    const WCHAR *const *Names;
+    unsigned int Count;
+    BOOL Match;
+};
+
+static struct english_era_sequence *ActiveEnglishEraSequence;
+
+static BOOL CALLBACK CaptureEnglishJapaneseEra(WCHAR *Text, CALID Calendar, LPWSTR Reserved, LPARAM Data)
+{
+    struct english_era_sequence *Sequence = (struct english_era_sequence *)Data;
+    if (Calendar != CAL_JAPAN || Reserved || Sequence->Count >= 5 ||
+        wcscmp(Text, Sequence->Names[Sequence->Count]))
+        Sequence->Match = FALSE;
+    ++Sequence->Count;
+    return TRUE;
+}
+
+static BOOL CALLBACK CaptureLegacyEnglishJapaneseEra(WCHAR *Text)
+{
+    return CaptureEnglishJapaneseEra(Text, CAL_JAPAN, NULL, (LPARAM)ActiveEnglishEraSequence);
+}
+
+static BOOL CALLBACK CaptureLegacyEnglishJapaneseEraEx(WCHAR *Text, CALID Calendar)
+{
+    return CaptureEnglishJapaneseEra(Text, Calendar, NULL, (LPARAM)ActiveEnglishEraSequence);
+}
+
+static void TestJapaneseEnglishEraEnumeration(void)
+{
+    static const WCHAR *const Locales[] = {L"ja", L"ja-JP", L"ja-Latn-JP"};
+    static const WCHAR *const Names[] = {L"Reiwa", L"Heisei", L"Showa", L"Taisho", L"Meiji"};
+    static const WCHAR *const Abbreviations[] = {L"R", L"H", L"S", L"T", L"M"};
+    static const CALTYPE Fields[] = {CAL_SENGLISHERANAME, CAL_SENGLISHABBREVERANAME};
+    WCHAR Text[64];
+    unsigned int Locale, Field;
+    DWORD Error;
+    INT Length;
+    BOOL Result;
+
+    for (Field = 0; Field < ARRAYSIZE(Fields); ++Field)
+    {
+        const WCHAR *const *Expected = Field ? Abbreviations : Names;
+        struct english_era_sequence Sequence = {Expected, 0, TRUE};
+
+        for (Locale = 0; Locale < ARRAYSIZE(Locales); ++Locale)
+        {
+            Sequence.Count = 0;
+            Sequence.Match = TRUE;
+            Result = EnumCalendarInfoExEx(CaptureEnglishJapaneseEra, Locales[Locale], CAL_JAPAN,
+                                         NULL, Fields[Field], (LPARAM)&Sequence);
+            ok(Result && Sequence.Match && Sequence.Count == ARRAYSIZE(Names),
+               "English Japanese era field %#lx for %ls returned %d and %u callbacks.\n",
+               Fields[Field], Locales[Locale], Result, Sequence.Count);
+            Length = GetCalendarInfoEx(Locales[Locale], CAL_JAPAN, NULL, Fields[Field],
+                                       Text, ARRAYSIZE(Text), NULL);
+            Error = GetLastError();
+            ok(!Length && Error == ERROR_INVALID_FLAGS,
+               "English Japanese era query %#lx for %ls returned %d and error %lu.\n",
+               Fields[Field], Locales[Locale], Length, Error);
+        }
+
+        ActiveEnglishEraSequence = &Sequence;
+        Sequence.Count = 0;
+        Sequence.Match = TRUE;
+        Result = EnumCalendarInfoW(CaptureLegacyEnglishJapaneseEra, 0x0411, CAL_JAPAN, Fields[Field]);
+        ok(Result && Sequence.Match && Sequence.Count == ARRAYSIZE(Names),
+           "Legacy English Japanese era field %#lx returned %d and %u callbacks.\n",
+           Fields[Field], Result, Sequence.Count);
+        Sequence.Count = 0;
+        Sequence.Match = TRUE;
+        Result = EnumCalendarInfoExW(CaptureLegacyEnglishJapaneseEraEx, 0x0411, CAL_JAPAN, Fields[Field]);
+        ok(Result && Sequence.Match && Sequence.Count == ARRAYSIZE(Names),
+           "Legacy Ex English Japanese era field %#lx returned %d and %u callbacks.\n",
+           Fields[Field], Result, Sequence.Count);
+        ActiveEnglishEraSequence = NULL;
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6915,6 +6995,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestJapaneseEnglishEraEnumeration();
     TestAnsiCalendarWideFields();
     TestAnsiCalendarGenitiveOption();
     TestUnknownCalendarInformationFlags();
