@@ -9,17 +9,23 @@
 #include <apitest.h>
 
 extern void func_CallerDC(void);
+extern void func_ClipboardLifetime(void);
 extern void func_ContextMenu(void);
 extern void func_EditStyle(void);
 extern void func_ExtendedClasses(void);
+extern void func_SelectionLimit(void);
+extern void func_SelectionScroll(void);
 extern void func_Zoom(void);
 
 const struct test winetest_testlist[] =
 {
     { "CallerDC", func_CallerDC },
+    { "ClipboardLifetime", func_ClipboardLifetime },
     { "ContextMenu", func_ContextMenu },
     { "EditStyle", func_EditStyle },
     { "ExtendedClasses", func_ExtendedClasses },
+    { "SelectionLimit", func_SelectionLimit },
+    { "SelectionScroll", func_SelectionScroll },
     { "Zoom", func_Zoom },
 
     { 0, 0 }

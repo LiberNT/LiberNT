@@ -1,9 +1,12 @@
 
 list(APPEND SOURCE
     CallerDC.c
+    ClipboardLifetime.c
     ContextMenu.c
     EditStyle.c
     ExtendedClasses.c
+    SelectionLimit.c
+    SelectionScroll.c
     Zoom.c
     testlist.c)
 

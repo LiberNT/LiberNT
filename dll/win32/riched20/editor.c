@@ -2298,6 +2298,9 @@ int set_selection( ME_TextEditor *editor, int to, int from )
 
     if (!editor->bHideSelection) ME_InvalidateSelection( editor );
     end = set_selection_cursors( editor, to, from );
+#ifdef __REACTOS__
+    if (editor->bHaveFocus || !(editor->props & TXTBIT_HIDESELECTION))
+#endif
     editor_ensure_visible( editor, &editor->pCursors[0] );
     if (!editor->bHideSelection) ME_InvalidateSelection( editor );
     update_caret( editor );
@@ -2464,6 +2467,9 @@ static BOOL paste_special(ME_TextEditor *editor, UINT cf, REPASTESPECIAL *ps, BO
     for (format = paste_formats; format->fmt.cfFormat; format++)
     {
         if (cf && cf != format->fmt.cfFormat) continue;
+#ifdef __REACTOS__
+        if (!cf && (editor->mode & TM_PLAINTEXT) && format->fmt.cfFormat != CF_UNICODETEXT) continue;
+#endif
         hr = IDataObject_QueryGetData( data, &format->fmt );
         if (hr == S_OK)
         {
@@ -3379,7 +3385,14 @@ static void ME_SetText(ME_TextEditor *editor, void *text, BOOL unicode)
   int textLen;
 
   LPWSTR wszText = ME_ToUnicode(codepage, text, &textLen);
+#ifdef __REACTOS__
+  ME_Cursor start;
+
+  ME_SetCursorToStart(editor, &start);
+  ME_InsertTextFromCursor(editor, 0, wszText, textLen, start.run->style);
+#else
   ME_InsertTextFromCursor(editor, 0, wszText, textLen, editor->pBuffer->pDefaultStyle);
+#endif
   ME_EndToUnicode(codepage, wszText);
 }
 

@@ -181,6 +181,9 @@ void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now)
     ME_UpdateScrollBar(editor);
 
   /* Ensure that the cursor is visible */
+#ifdef __REACTOS__
+  if (editor->bHaveFocus || !(editor->props & TXTBIT_HIDESELECTION))
+#endif
   editor_ensure_visible( editor, &editor->pCursors[0] );
 
   update_caret( editor );
