@@ -182,24 +182,57 @@ KiTrapExitStub KiTrapReturnNoSegments,    (KI_RESTORE_VOLATILES OR KI_EXIT_IRET)
 KiTrapExitStub KiTrapReturnNoSegmentsRet8,(KI_RESTORE_VOLATILES OR KI_RESTORE_EFLAGS OR KI_EXIT_RET8)
 
 EXTERN _PsConvertToGuiThread@0:PROC
+EXTERN @KiSystemServiceDispatch@8:PROC
+EXTERN @KiConvertToGuiThreadFailure@4:PROC
 EXTERN _KiFastSystemCallReturnAddress:DWORD
 
-PUBLIC _KiConvertToGuiThread@0
-_KiConvertToGuiThread@0:
+PUBLIC @KiConvertToGuiThread@4
+@KiConvertToGuiThread@4:
 
-    push ebx
-
-    mov ebx, ebp
-    sub ebx, esp
+    mov ebx, ecx
+    mov esi, fs:[KPCR_CURRENT_THREAD]
+    mov edi, [esi + KTHREAD_STACK_BASE]
+    push dword ptr [esi + KTHREAD_STACK_LIMIT]
 
     call _PsConvertToGuiThread@0
 
-    mov ebp, esp
-    add ebp, ebx
+    pop ebp
 
-    pop ebx
+    mov ecx, [esi + KTHREAD_TRAP_FRAME]
+    mov esp, ecx
 
-    ret
+    mov edx, [esi + KTHREAD_STACK_BASE]
+    sub edx, edi
+
+    cmp ebx, ebp
+    jb ArgumentsRebased
+    cmp ebx, edi
+    jae ArgumentsRebased
+    add ebx, edx
+ArgumentsRebased:
+
+    push eax
+    mov eax, [ecx + KTRAP_FRAME_EDX]
+    cmp eax, ebp
+    jb PreviousFrameRebased
+    cmp eax, edi
+    jae PreviousFrameRebased
+    add eax, edx
+    mov [ecx + KTRAP_FRAME_EDX], eax
+PreviousFrameRebased:
+    pop eax
+
+    mov ebp, ecx
+    mov edx, ebx
+
+    test eax, eax
+    js ConvertToGuiThreadFailed
+
+    call @KiSystemServiceDispatch@8
+
+ConvertToGuiThreadFailed:
+
+    call @KiConvertToGuiThreadFailure@4
 
 PUBLIC _KiSystemCallTrampoline@12
 _KiSystemCallTrampoline@12:

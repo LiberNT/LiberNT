@@ -1448,11 +1448,6 @@ KiSystemServiceHandler(
     _In_ PVOID Arguments)
 {
     PKTHREAD Thread;
-    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
-    ULONG Id, Offset, StackBytes;
-    NTSTATUS Status;
-    PVOID Handler;
-    ULONG SystemCallNumber = TrapFrame->Eax;
 
     Thread = KeGetCurrentThread();
 
@@ -1486,8 +1481,43 @@ KiSystemServiceHandler(
 
     _enable();
 
-    Offset = (SystemCallNumber >> SERVICE_TABLE_SHIFT) & SERVICE_TABLE_MASK;
-    Id = SystemCallNumber & SERVICE_NUMBER_MASK;
+    KiSystemServiceDispatch(TrapFrame, Arguments);
+}
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiConvertToGuiThreadFailure(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+
+    ASSERT(Thread->TrapFrame == TrapFrame);
+    ASSERT(((ULONG_PTR)TrapFrame >= (ULONG_PTR)Thread->StackLimit) &&
+           ((ULONG_PTR)TrapFrame < (ULONG_PTR)Thread->StackBase));
+    ASSERT(!Thread->GuiThread);
+
+    Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->Edx;
+    KiServiceExit(TrapFrame, KiGetGuiServiceFailureStatus(TrapFrame->Eax & SERVICE_NUMBER_MASK));
+}
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiSystemServiceDispatch(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PVOID Arguments)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
+    ULONG Id, Offset, StackBytes;
+    NTSTATUS Status;
+    PVOID Handler;
+    ULONG SystemCallNumber = TrapFrame->Eax;
+
+    ASSERT(Thread->TrapFrame == TrapFrame);
+    ASSERT(((ULONG_PTR)TrapFrame >= (ULONG_PTR)Thread->StackLimit) &&
+           ((ULONG_PTR)TrapFrame < (ULONG_PTR)Thread->StackBase));
 
     Thread->SystemCallNumber = SystemCallNumber;
     Thread->FirstArgument = NULL;
@@ -1507,6 +1537,9 @@ KiSystemServiceHandler(
         _SEH2_END;
     }
 
+    Offset = (SystemCallNumber >> SERVICE_TABLE_SHIFT) & SERVICE_TABLE_MASK;
+    Id = SystemCallNumber & SERVICE_NUMBER_MASK;
+
     DescriptorTable = (PVOID)((ULONG_PTR)Thread->ServiceTable + Offset);
 
     if ((Offset & SERVICE_TABLE_TEST) &&
@@ -1518,28 +1551,12 @@ KiSystemServiceHandler(
 
     if (__builtin_expect(Id >= DescriptorTable->Limit, 0))
     {
-        if (!(Offset & SERVICE_TABLE_TEST))
-        {
-            Status = STATUS_INVALID_SYSTEM_SERVICE;
-            goto ExitCall;
-        }
+        /* The conversion moves the thread to a large stack and restarts the dispatch on it */
+        if ((Offset & SERVICE_TABLE_TEST) && !Thread->GuiThread)
+            KiConvertToGuiThread(Arguments);
 
-        Status = KiConvertToGuiThread();
-
-        TrapFrame = *(volatile PVOID*)&Thread->TrapFrame;
-        DescriptorTable = (PVOID)(*(volatile ULONG_PTR*)&Thread->ServiceTable + Offset);
-
-        if (!NT_SUCCESS(Status))
-        {
-            Status = KiGetGuiServiceFailureStatus(Id);
-            goto ExitCall;
-        }
-
-        if (Id >= DescriptorTable->Limit)
-        {
-            Status = STATUS_INVALID_SYSTEM_SERVICE;
-            goto ExitCall;
-        }
+        Status = STATUS_INVALID_SYSTEM_SERVICE;
+        goto ExitCall;
     }
 
     if (__builtin_expect(Offset & SERVICE_TABLE_TEST, 0))

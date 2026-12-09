@@ -448,8 +448,10 @@ FORCEINLINE
 VOID
 KiLeaveServiceException(
     _In_ PKTHREAD Thread,
-    _In_ PKTRAP_FRAME TrapFrame)
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PKI_SERVICE_EXCEPTION_STATE State)
 {
+    UNREFERENCED_PARAMETER(State);
     Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
 }
 
