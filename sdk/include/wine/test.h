@@ -107,6 +107,7 @@ extern LONG winetest_todo_failures;   /* number of failures inside todo block */
 extern LONG winetest_muted_traces;    /* number of silenced traces */
 extern LONG winetest_muted_skipped;   /* same as skipped but silent */
 extern LONG winetest_muted_todo_successes; /* same as todo_successes but silent */
+extern LONG winetest_line_counters[16384];
 
 /* The following data must be kept track of on a per-thread basis */
 struct winetest_thread_data
@@ -310,8 +311,6 @@ static inline int broken( int condition )
 static LONG winetest_add_line( void )
 {
     /* counts how many times a given line printed a message */
-    static LONG line_counters[16384];
-
     struct winetest_thread_data *data;
     int index, count;
 
@@ -319,8 +318,8 @@ static LONG winetest_add_line( void )
         return 0;
 
     data = winetest_get_thread_data();
-    index = data->current_line % ARRAY_SIZE(line_counters);
-    count = InterlockedIncrement(line_counters + index) - 1;
+    index = data->current_line % ARRAY_SIZE(winetest_line_counters);
+    count = InterlockedIncrement(winetest_line_counters + index) - 1;
     if (count == winetest_mute_threshold)
     {
         winetest_print_lock();
@@ -710,6 +709,7 @@ LONG winetest_todo_failures = 0;   /* number of failures inside todo block */
 LONG winetest_muted_traces = 0;    /* number of silenced traces */
 LONG winetest_muted_skipped = 0;   /* same as skipped but silent */
 LONG winetest_muted_todo_successes = 0; /* same as todo_successes but silent */
+LONG winetest_line_counters[16384];
 
 static DWORD tls_index;
 
