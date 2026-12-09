@@ -37,6 +37,7 @@ typedef HRESULT(WINAPI *PFN_HASFRAME)(HLNTSTYLE, PCWSTR, PCWSTR);
 typedef HRESULT(WINAPI *PFN_MARGINS)(HLNTSTYLE, PCWSTR, PCWSTR, DWORD, UINT, PLNT_FRAME_MARGINS);
 typedef HRESULT(WINAPI *PFN_RENDER)(HLNTSTYLE, PCWSTR, PCWSTR, DWORD, INT, INT, UINT, LNT_COLOR_SET, LNT_SVG_STATUS,
                                     HBITMAP *);
+typedef HRESULT(WINAPI *PFN_BLURBEHIND)(HLNTSTYLE);
 
 static PFN_LOAD pLoad;
 static PFN_CLOSE pClose;
@@ -49,6 +50,7 @@ static PFN_CLOSESTYLE pCloseStyle;
 static PFN_HASFRAME pHasFrame;
 static PFN_MARGINS pMargins;
 static PFN_RENDER pRender;
+static PFN_BLURBEHIND pBlurBehind;
 static WCHAR FixtureRoot[MAX_PATH];
 
 static BOOL
@@ -70,11 +72,12 @@ LoadEngine(VOID)
     pHasFrame = (PFN_HASFRAME)GetProcAddress(Engine, "LntThemeHasFrame");
     pMargins = (PFN_MARGINS)GetProcAddress(Engine, "LntThemeGetFrameMargins");
     pRender = (PFN_RENDER)GetProcAddress(Engine, "LntThemeRenderFrame");
+    pBlurBehind = (PFN_BLURBEHIND)GetProcAddress(Engine, "LntThemeGetStyleBlurBehind");
     ok(pLoad && pClose && pColor && pShade && pSysColors && pName && pOpenStyle && pCloseStyle && pHasFrame &&
-           pMargins && pRender,
+           pMargins && pRender && pBlurBehind,
        "lnttheme.dll misses exports\n");
     return pLoad && pClose && pColor && pShade && pSysColors && pName && pOpenStyle && pCloseStyle && pHasFrame &&
-           pMargins && pRender;
+           pMargins && pRender && pBlurBehind;
 }
 
 static BOOL
@@ -216,6 +219,49 @@ ReferencePixel(const ULONG *Runs, SIZE_T Count, SIZE_T Index)
         Index -= Runs[i];
     }
     return 0xDEADBEEF;
+}
+
+static HRESULT
+StyleBlurBehind(VOID)
+{
+    HLNTSTYLE Style = NULL;
+    HRESULT Result;
+
+    if (pOpenStyle(FixtureRoot, NULL, 0, &Style) != S_OK || !Style)
+        return E_FAIL;
+    Result = pBlurBehind(Style);
+    pCloseStyle(Style);
+    return Result;
+}
+
+static VOID
+TestStyleBlurBehind(VOID)
+{
+    static const char Off[] = "[BlurBehindEffect]\nenabled=false\n";
+    static const char On[] = "[Wallpaper]\ndefaultWidth=1920\n[BlurBehindEffect]\nenabled=true\n";
+    static const char Other[] = "[AdaptiveTransparency]\nenabled=true\n";
+    WCHAR Path[MAX_PATH];
+    HRESULT Result;
+
+    ok(pBlurBehind(NULL) == E_INVALIDARG, "A missing style did not fail\n");
+    Result = StyleBlurBehind();
+    ok(Result == S_OK, "A style without settings does not blur behind its dialogs: 0x%lx\n", Result);
+    ok(WriteFixtureFile(L"metadata.desktop", Off, sizeof(Off) - 1), "metadata.desktop could not be written\n");
+    Result = StyleBlurBehind();
+    ok(Result == S_FALSE, "metadata.desktop did not turn the blur off: 0x%lx\n", Result);
+    ok(WriteFixtureFile(L"plasmarc", On, sizeof(On) - 1), "plasmarc could not be written\n");
+    Result = StyleBlurBehind();
+    ok(Result == S_OK, "plasmarc did not take precedence over metadata.desktop: 0x%lx\n", Result);
+    ok(WriteFixtureFile(L"plasmarc", Other, sizeof(Other) - 1), "plasmarc could not be written\n");
+    Result = StyleBlurBehind();
+    ok(Result == S_OK, "A plasmarc without the group did not keep the blur on: 0x%lx\n", Result);
+    ok(WriteFixtureFile(L"plasmarc", Off, sizeof(Off) - 1), "plasmarc could not be written\n");
+    Result = StyleBlurBehind();
+    ok(Result == S_FALSE, "plasmarc did not turn the blur off: 0x%lx\n", Result);
+    wsprintfW(Path, L"%s\\plasmarc", FixtureRoot);
+    DeleteFileW(Path);
+    wsprintfW(Path, L"%s\\metadata.desktop", FixtureRoot);
+    DeleteFileW(Path);
 }
 
 static VOID
@@ -3531,6 +3577,7 @@ START_TEST(lnttheme)
     }
     TestColorScheme();
     TestFrames();
+    TestStyleBlurBehind();
     TestWidgets();
     TestUxthemeButton();
     TestDefaultStyleFidelity();

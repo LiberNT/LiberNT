@@ -187,6 +187,18 @@ LntThemeGetStyleColors(HLNTSTYLE Style)
     return Style ? Style->Colors : NULL;
 }
 
+extern "C" HRESULT WINAPI
+LntThemeGetStyleBlurBehind(HLNTSTYLE Style)
+{
+    Config Settings;
+
+    if (!Style)
+        return E_INVALIDARG;
+    if (!Settings.LoadFile(Style->Root + L"\\plasmarc"))
+        Settings.LoadFile(Style->Root + L"\\metadata.desktop");
+    return Settings.Boolean("BlurBehindEffect", "enabled", true) ? S_OK : S_FALSE;
+}
+
 static HRESULT
 CheckFrameArgs(HLNTSTYLE Style, PCWSTR Image, LNT_COLOR_SET Set, LNT_SVG_STATUS Status)
 {
