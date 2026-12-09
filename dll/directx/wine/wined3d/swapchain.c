@@ -3001,9 +3001,6 @@ static LONG fullscreen_style(LONG style, uint32_t flags)
         return style & ~(WS_POPUP | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_THICKFRAME
                 | WS_SYSMENU | WS_DLGFRAME | WS_BORDER);
 
-    style |= WS_POPUP | WS_SYSMENU;
-    style &= ~(WS_CAPTION | WS_THICKFRAME);
-
     return style;
 }
 
@@ -3012,8 +3009,6 @@ static LONG fullscreen_exstyle(LONG exstyle, uint32_t flags)
     if (flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE)
         return exstyle & ~(WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE
                 | WS_EX_CLIENTEDGE | WS_EX_CONTEXTHELP);
-
-    exstyle &= ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
 
     return exstyle;
 }
