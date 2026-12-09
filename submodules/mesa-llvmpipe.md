@@ -3,18 +3,18 @@
 
 # Modern Mesa in the ReactOS build
 
-The vendored `submodules/mesa` source comes from
-https://github.com/LiberNT/libernt-mesa.git at commit
-`44504d1036b6f2355445404f63c4248bc01249d6`. Its upstream base is Mesa
+Fetch the vendored `submodules/mesa` source with `scripts/feeds update mesa`,
+using the entry in `feeds.conf` or `feeds.conf.default`. The Pi 4 patch is
+validated against feed commit `c95baaa17cdbeedfa35beecb6f0c7d55f477f7a8`.
+Its upstream base is Mesa
 **26.2.2**, commit `3281a69a8bfd9f997e91c15ed0e6290cae12dd32`, released
 2026-09-02.
 The original upstream is https://gitlab.freedesktop.org/mesa/mesa.git.
 Mesa's licenses and authorship are unchanged. This integration note's GPL
 notice does not relicense Mesa or LLVM.
 
-The GitHub repository's `main` mirrors upstream development. The imported
-`ros-dev` snapshot contains the ReactOS WGL, RPi3 D3DKMT and ARM64EC port
-changes. A normal ReactOS checkout contains all source needed for the build.
+The source feed contains the Windows WGL, Raspberry Pi VC4/V3D D3DKMT and
+ARM64EC port changes. Fetch it before enabling a source build.
 
 ## Enable and build
 
@@ -102,8 +102,12 @@ Compiler caches are disabled for the external builds. LLVM, the Vulkan loader,
 and their downloaded dependencies live under the selected build tree's
 `submodules/mesa-llvmpipe/`. WGL and Lavapipe are compiled together under
 `dll/opengl/mesa_gallium/mesa-source/cmake-build`, sharing generated sources and
-common static libraries. The vendored Mesa source is not copied, patched, or
-updated by CMake, and dependency fallbacks are disabled.
+common static libraries. Before configuring Mesa, CMake applies the tracked
+`submodules/mesa-pi4.patch` for V3D 4.2 registration, command-list arena
+addressing and scanout capability checks. Application is serialized across
+build directories and accepts an already-applied patch. Conflicting feed edits
+stop configuration without replacing them. The vendored source is not copied,
+and dependency fallbacks are disabled.
 
 ## Outputs and boundaries
 

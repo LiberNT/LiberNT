@@ -28,6 +28,36 @@ if(NOT _mesa_interface)
             "Run scripts/feeds update mesa. It leaves a feed with local changes untouched: move those onto the feed's branch first.")
     endif()
 endif()
+set(_mesa_patch "${CMAKE_CURRENT_LIST_DIR}/mesa-pi4.patch")
+find_program(MESA_GIT_EXECUTABLE git REQUIRED)
+execute_process(
+    COMMAND "${MESA_GIT_EXECUTABLE}" rev-parse --absolute-git-dir
+    WORKING_DIRECTORY "${REACTOS_SOURCE_DIR}/submodules/mesa"
+    RESULT_VARIABLE _mesa_git_status
+    OUTPUT_VARIABLE _mesa_git_dir
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_VARIABLE _mesa_git_error)
+if(NOT _mesa_git_status EQUAL 0)
+    message(FATAL_ERROR "Cannot locate the Mesa feed's Git directory: ${_mesa_git_error}")
+endif()
+file(LOCK "${_mesa_git_dir}/libernt-pi4-patch.lock" TIMEOUT 1800)
+execute_process(
+    COMMAND "${MESA_GIT_EXECUTABLE}" apply --reverse --check "${_mesa_patch}"
+    WORKING_DIRECTORY "${REACTOS_SOURCE_DIR}/submodules/mesa"
+    RESULT_VARIABLE _mesa_patch_applied
+    OUTPUT_QUIET ERROR_QUIET)
+if(NOT _mesa_patch_applied EQUAL 0)
+    execute_process(
+        COMMAND "${MESA_GIT_EXECUTABLE}" apply "${_mesa_patch}"
+        WORKING_DIRECTORY "${REACTOS_SOURCE_DIR}/submodules/mesa"
+        RESULT_VARIABLE _mesa_patch_status
+        ERROR_VARIABLE _mesa_patch_error)
+    if(NOT _mesa_patch_status EQUAL 0)
+        message(FATAL_ERROR "Failed to apply ${_mesa_patch}; resolve the Mesa feed changes first: ${_mesa_patch_error}")
+    endif()
+endif()
+file(LOCK "${_mesa_git_dir}/libernt-pi4-patch.lock" RELEASE)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_mesa_patch}")
 find_program(MESA_BISON NAMES bison HINTS ${_mesa_bison_hints} REQUIRED)
 find_program(MESA_FLEX NAMES flex REQUIRED)
 find_program(MESA_NINJA NAMES ninja REQUIRED)
