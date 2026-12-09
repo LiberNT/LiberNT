@@ -301,7 +301,11 @@ static HRESULT WINAPI effect_get_State( IForceFeedbackEffect *iface, ForceFeedba
 static HRESULT WINAPI effect_Start( IForceFeedbackEffect *iface )
 {
     struct effect *impl = impl_from_IForceFeedbackEffect( iface );
+#ifdef __REACTOS__
+    HRESULT hr = 0x86854003;
+#else
     HRESULT hr = E_UNEXPECTED;
+#endif
     DWORD flags = 0;
 
     TRACE( "iface %p.\n", iface );
@@ -316,7 +320,11 @@ static HRESULT WINAPI effect_Start( IForceFeedbackEffect *iface )
 static HRESULT WINAPI effect_Stop( IForceFeedbackEffect *iface )
 {
     struct effect *impl = impl_from_IForceFeedbackEffect( iface );
+#ifdef __REACTOS__
+    HRESULT hr = 0x86854003;
+#else
     HRESULT hr = E_UNEXPECTED;
+#endif
 
     TRACE( "iface %p.\n", iface );
 
@@ -684,6 +692,9 @@ static HRESULT motor_load_effect_async( IUnknown *invoker, IUnknown *param, PROP
     if (SUCCEEDED(hr)) result->ulVal = ForceFeedbackLoadEffectResult_Succeeded;
     else if (hr == DIERR_DEVICEFULL) result->ulVal = ForceFeedbackLoadEffectResult_EffectStorageFull;
     else result->ulVal = ForceFeedbackLoadEffectResult_EffectNotSupported;
+#ifdef __REACTOS__
+    if (FAILED(hr)) hr = 0x86854008;
+#endif
 
     return hr;
 }
@@ -879,7 +890,11 @@ static HRESULT WINAPI motor_TryUnloadEffectAsync( IForceFeedbackMotor *iface, IF
     TRACE( "iface %p, effect %p, async_op %p.\n", iface, effect, async_op );
 
     EnterCriticalSection( &impl->cs );
+#ifdef __REACTOS__
+    if (!impl->effect) hr = 0x86854003;
+#else
     if (!impl->effect) hr = E_FAIL;
+#endif
     LeaveCriticalSection( &impl->cs );
     if (FAILED(hr)) return hr;
 
