@@ -236,6 +236,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args);
 #ifdef __REACTOS__
 RETURN_CODE WCMD_setshow_date(const WCHAR *args);
 BOOL WCMD_format_date(WCHAR *out, int len);
+BOOL WCMD_format_time(WCHAR *out, int len);
 #else
 RETURN_CODE WCMD_setshow_date(void);
 #endif

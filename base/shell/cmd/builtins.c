@@ -2570,6 +2570,19 @@ static void output_new_date_prompt(void)
     WCMD_output(WCMD_LoadMessage(WCMD_NEWDATE), part[0], part[1], part[2]);
 }
 
+BOOL WCMD_format_time(WCHAR *out, int len)
+{
+    WCHAR separator[8], decimal[8];
+    SYSTEMTIME st;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIME, separator, ARRAY_SIZE(separator)) ||
+        !GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, decimal, ARRAY_SIZE(decimal)))
+        return FALSE;
+    GetLocalTime(&st);
+    return SUCCEEDED(StringCchPrintfW(out, len, L"%2u%s%02u%s%02u%s%02u", st.wHour, separator, st.wMinute,
+                                      separator, st.wSecond, decimal, st.wMilliseconds / 10));
+}
+
 BOOL WCMD_format_date(WCHAR *out, int len)
 {
     WCHAR format[80], picture[160], date[128], day[32];
@@ -3702,7 +3715,11 @@ RETURN_CODE WCMD_setshow_time(void)
             return errorlevel = NO_ERROR;
         }
 #endif
+#ifdef __REACTOS__
+        if (WCMD_format_time(curtime, ARRAY_SIZE(curtime)))
+#else
         if (GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &st, NULL, curtime, ARRAY_SIZE(curtime)))
+#endif
         {
             WCMD_output(WCMD_LoadMessage(WCMD_CURRENTTIME), curtime);
             if (wcsstr(quals, L"/T") == NULL)
