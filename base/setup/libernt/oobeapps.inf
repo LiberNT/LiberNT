@@ -38,6 +38,7 @@ Type = "exe"
 Space = 62
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64", "Installed"
 
 [VCRedist.x86]
 Name = "Microsoft Visual C++ Redistributable (x86)"
@@ -47,6 +48,7 @@ Type = "exe"
 Space = 20
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86", "Installed"
 
 [FFmpeg.arm64]
 Name = "FFmpeg codecs for H.264 and AAC (ARM64)"
@@ -92,6 +94,7 @@ Type = "exe"
 Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64", "Installed"
 
 [Chrome.x64]
 Name = "Google Chrome"
