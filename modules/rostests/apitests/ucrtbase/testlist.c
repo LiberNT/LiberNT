@@ -360,6 +360,7 @@ extern void func_mbstring_locale_search(void);
 extern void func_mbstring_span_dup(void);
 extern void func_mbstring_direct(void);
 extern void func_mbstring_direct_ops(void);
+extern void func_mbstring_plainjis(void);
 extern void func_mbstring_length(void);
 extern void func_mbstring_span(void);
 extern void func_mbstring_fill(void);
@@ -813,6 +814,7 @@ const struct test winetest_testlist[] =
     { "mbstring_span_dup", func_mbstring_span_dup },
     { "mbstring_direct", func_mbstring_direct },
     { "mbstring_direct_ops", func_mbstring_direct_ops },
+    { "mbstring_plainjis", func_mbstring_plainjis },
     { "mbstring_length", func_mbstring_length },
     { "mbstring_span", func_mbstring_span },
     { "mbstring_fill", func_mbstring_fill },
