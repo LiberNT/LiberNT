@@ -5465,6 +5465,13 @@ static void TestRegionalGregorianWeekdayMetadata(void)
         const WCHAR *Expected;
     } Cases[] =
     {
+        {L"ak-GH", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"Dwowda"},
+        {L"az-Cyrl-AZ", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0431\x0430\x0437\x0430\x0440\x00a0\x0435\x0440\x0442\x04d9\x0441\x0438"},
+        {L"ba-RU", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0414\x04af\x0448\x04d9\x043c\x0431\x0435"},
+        {L"bo-CN", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0f42\x0f5f\x0f60\x0f0b\x0f5f\x0fb3\x0f0b\x0f56\x0f0d"},
+        {L"dsb-DE", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0070\x006f\x006e\x006a\x0065\x017a\x0065\x006c\x0065"},
+        {L"dv-MV", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"\x0780\x07af\x0789\x07a6"},
+        {L"ff-Latn-SN", LOCALE_SDAYNAME1, CAL_SDAYNAME1, 0, L"altine"},
         {L"de-DE", LOCALE_SSHORTESTDAYNAME1, CAL_SSHORTESTDAYNAME1, 0, L"Mo"},
         {L"ru-RU", LOCALE_SSHORTESTDAYNAME1, CAL_SSHORTESTDAYNAME1, 0, L"\x041f\x043d"},
         {L"uk-UA", LOCALE_SSHORTESTDAYNAME1, CAL_SSHORTESTDAYNAME1, 0, L"\x041f\x043d"},
