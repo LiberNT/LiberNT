@@ -4,6 +4,7 @@ Signature = "$Windows NT$"
 [Apps.amd64]
 ICU.amd64
 ICU.x86
+PowerShell.x64
 VCRedist.x64
 VCRedist.x86
 Chrome.x64
@@ -15,6 +16,7 @@ GJI.x64
 FFmpeg.arm64
 ICU.arm64
 ICU.x86
+PowerShell.arm64
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
@@ -26,6 +28,7 @@ GJI.x64
 
 [Apps.x86]
 ICU.x86
+PowerShell.x86
 VCRedist.x86
 Chrome.x86
 Firefox.x86
@@ -83,6 +86,42 @@ Type = "msi"
 Space = 36
 Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
+
+[PowerShell.x64]
+Name = "PowerShell 7 (x64)"
+Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi"
+File = "PowerShell-7.6.11-win-x64.msi"
+Type = "msi"
+Space = 245
+Sha256 = "630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87"
+; PowerShell refuses to install without the WinRM plugin of Windows PowerShell, which LiberNT lacks
+Arguments = "PWRSHPLUGIN_VERSION=6.3.9600.16383"
+Requires = "ICU.amd64"
+Detect = "%16422%\PowerShell\7\pwsh.exe"
+
+[PowerShell.arm64]
+Name = "PowerShell 7 (ARM64)"
+Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-arm64.msi"
+File = "PowerShell-7.6.11-win-arm64.msi"
+Type = "msi"
+Space = 269
+Sha256 = "acb5b9c62d4ee060a62421e6fb1e862707a34ae1e850f989691f0fc3477aa72b"
+; PowerShell refuses to install without the WinRM plugin of Windows PowerShell, which LiberNT lacks
+Arguments = "PWRSHPLUGIN_VERSION=6.3.9600.16383"
+Requires = "ICU.arm64"
+Detect = "%16422%\PowerShell\7\pwsh.exe"
+
+[PowerShell.x86]
+Name = "PowerShell 7"
+Url = "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x86.msi"
+File = "PowerShell-7.6.11-win-x86.msi"
+Type = "msi"
+Space = 231
+Sha256 = "adcc6560d7367c7c09880d1e41856859785edffcf3f9f5cd39985bfda74401d6"
+; PowerShell refuses to install without the WinRM plugin of Windows PowerShell, which LiberNT lacks
+Arguments = "PWRSHPLUGIN_VERSION=6.3.9600.16383"
+Requires = "ICU.x86"
+Detect = "%16422%\PowerShell\7\pwsh.exe"
 
 [VCRedist.arm64]
 Name = "Microsoft Visual C++ Redistributable (ARM64)"

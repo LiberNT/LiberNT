@@ -139,6 +139,8 @@ LoadOobeApps(
                 DPRINT1("Component %S in %S is incomplete\n", AppSection, Path);
                 continue;
             }
+            StringCchCopyW(App->Section, ARRAYSIZE(App->Section), AppSection);
+            GetInfString(hInf, AppSection, L"Requires", App->Requires, ARRAYSIZE(App->Requires));
             GetInfString(hInf, AppSection, L"Arguments", App->Arguments, ARRAYSIZE(App->Arguments));
             GetInfString(hInf, AppSection, L"Signer", App->Signer, ARRAYSIZE(App->Signer));
             GetInfString(hInf, AppSection, L"Sha256", App->Sha256, ARRAYSIZE(App->Sha256));
@@ -316,6 +318,35 @@ GetSelectedSpace(
 }
 
 static VOID
+CheckAppRequirements(
+    _In_ HWND hList)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount)
+            OobeApps[Item.lParam].Selected = ListView_GetCheckState(hList, iItem);
+    }
+    SelectOobeAppRequirements(OobeApps, OobeAppCount);
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount &&
+            OobeApps[Item.lParam].Selected && !ListView_GetCheckState(hList, iItem))
+        {
+            ListView_SetCheckState(hList, iItem, TRUE);
+        }
+    }
+}
+
+static VOID
 ShowAppSpace(
     _In_ HWND hwndDlg)
 {
@@ -357,7 +388,11 @@ AppsPageProc(
 
         case WM_NOTIFY:
             if (((LPNMHDR)lParam)->idFrom == IDC_APPLIST && ((LPNMHDR)lParam)->code == LVN_ITEMCHANGED)
+            {
+                if (((LPNMLISTVIEW)lParam)->uChanged & LVIF_STATE)
+                    CheckAppRequirements(hList);
                 ShowAppSpace(hwndDlg);
+            }
             break;
 
         case SPN_SETACTIVE:
@@ -369,11 +404,13 @@ AppsPageProc(
         case SPN_WIZNEXT:
         {
             INT iItem, Items = ListView_GetItemCount(hList);
-            ULONG SpaceMb = GetSelectedSpace(hList);
+            ULONG SpaceMb;
             ULONGLONG FreeMb;
             WCHAR Text[512];
             LVITEMW Item;
 
+            CheckAppRequirements(hList);
+            SpaceMb = GetSelectedSpace(hList);
             if (GetSystemDriveSpace(NULL, &FreeMb) && SpaceMb > FreeMb)
             {
                 LoadPrintfW(Text, ARRAYSIZE(Text), IDS_OOBE_APPS_NOSPACE_TEXT, SpaceMb, FreeMb);
@@ -703,9 +740,15 @@ RunPackage(
 
     if (App->Msi)
     {
+        if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"%s %s",
+                                    App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
+                                                 : L"REBOOT=ReallySuppress",
+                                    App->Arguments)))
+        {
+            return ERROR_BUFFER_OVERFLOW;
+        }
         MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-        return MsiInstallProductW(Path, App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
-                                                     : L"REBOOT=ReallySuppress");
+        return MsiInstallProductW(Path, CommandLine);
     }
 
     if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" %s", Path, App->Arguments)))
@@ -906,9 +949,15 @@ InstallOobeApps(
     Context.Map = HeapAlloc(ProcessHeap, 0, (Count ? Count : 1) * sizeof(*Context.Map));
     if (!Context.Map)
         return ERROR_NOT_ENOUGH_MEMORY;
+    if (UnattendedOnly)
+    {
+        for (Index = 0; Index < Count; Index++)
+            Apps[Index].Selected = Apps[Index].Unattended;
+    }
+    SelectOobeAppRequirements(Apps, Count);
     for (Index = 0; Index < Count; Index++)
     {
-        if (UnattendedOnly ? Apps[Index].Unattended : Apps[Index].Selected)
+        if (Apps[Index].Selected)
             Context.Map[Chosen++] = Index;
     }
 
