@@ -26,6 +26,7 @@ option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
+option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
@@ -117,6 +118,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_OOBEAPPS)
     add_subdirectory(oobeapps)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSGINA)
+    add_subdirectory(msgina)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRT)

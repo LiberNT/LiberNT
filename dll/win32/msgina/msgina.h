@@ -133,6 +133,10 @@ BOOL
 IsUserPasswordBlank(
     IN PCWSTR UserName);
 
+BOOL
+IsLogonUserPasswordBlank(
+    _In_ PCWSTR UserName);
+
 NTSTATUS
 DoLoginTasks(
     IN OUT PGINA_CONTEXT pgContext,
