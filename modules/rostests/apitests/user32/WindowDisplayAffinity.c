@@ -282,14 +282,20 @@ CheckExcludedReads(COLORREF Expected)
 }
 
 static void
-TestCapture(HWND hWnd, HWND hOther, HWND hUnder)
+TestUnprotected(HWND hWnd)
 {
-    const COLORREF Green = RGB(0, 200, 0), Red = RGB(200, 0, 0), Blue = RGB(0, 0, 200);
-    DWORD Affinity;
+    const COLORREF Green = RGB(0, 200, 0);
 
     ok(ScreenBlt(150, 150, FALSE) == Green, "Unprotected window reads 0x%06lx\n", ScreenBlt(150, 150, FALSE));
     CheckScreenReads(Green, "the unprotected window");
     ok(PrintedPixel(hWnd) == Green, "Unprotected window prints 0x%06lx\n", PrintedPixel(hWnd));
+}
+
+static void
+TestCapture(HWND hWnd, HWND hOther, HWND hUnder)
+{
+    const COLORREF Green = RGB(0, 200, 0), Red = RGB(200, 0, 0), Blue = RGB(0, 0, 200);
+    DWORD Affinity;
 
     ok(SetWindowDisplayAffinity(hWnd, WDA_MONITOR), "WDA_MONITOR failed: %lu\n", GetLastError());
     Affinity = 0xdeadbeef;
@@ -416,6 +422,7 @@ START_TEST(WindowDisplayAffinity)
     PumpMessages();
 
     TestValidation(hWnd, hChild);
+    TestUnprotected(hWnd);
     if (Composition)
         TestCapture(hWnd, hOther, hUnder);
     else
