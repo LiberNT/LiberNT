@@ -5080,6 +5080,13 @@ static void TestRegionalGregorianShortDates(void)
         const WCHAR *Pictures[7];
     } Cases[] =
     {
+        {L"az", L"17.04.2026", 3, {L"dd.MM.yyyy", L"dd.MM.yy", L"d MMM yyyy"}},
+        {L"bn", L"17/4/2026", 3, {L"d/M/yyyy", L"d/M/yy", L"d MMM, yyyy"}},
+        {L"ccp", L"17/4/2026", 3, {L"d/M/yyyy", L"d/M/yy", L"d MMM, yyyy"}},
+        {L"dje", L"17/4/2026", 2, {L"d/M/yyyy", L"d MMM, yyyy"}},
+        {L"en", L"4/17/2026", 7, {L"M/d/yyyy", L"M/d/yy", L"MM/dd/yy", L"MM/dd/yyyy", L"yy/MM/dd", L"yyyy-MM-dd", L"dd-MMM-yy"}},
+        {L"kk", L"17.04.2026", 3, {L"dd.MM.yyyy", L"dd.MM.yy", L"\x0079\x0079\x0079\x0079\x202f\x0027\x0436\x0027\x002e\x0020\x0064\x0064\x0020\x004d\x004d\x004d"}},
+        {L"pt-MO", L"17/04/2026", 2, {L"dd/MM/yyyy", L"dd/MM/yy"}},
         {L"ak-GH", L"2026/04/17", 3, {L"yyyy/MM/dd", L"yy/MM/dd", L"yyyy MMM d"}},
         {L"am-ET", L"17/04/2026", 2, {L"dd/MM/yyyy", L"d MMM yyyy"}},
         {L"ba-RU", L"17.04.26", 2, {L"dd.MM.yy", L"yyyy-MM-dd"}},
