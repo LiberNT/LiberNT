@@ -1716,6 +1716,73 @@ TestPopupWithoutAnimations(HWND Tray)
 }
 
 static VOID
+TestTrayPageTransition(HWND Tray)
+{
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC HoldProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "HoldMessagesHook") : NULL;
+    HBITMAP Audio = NULL, Networks = NULL, Start = NULL;
+    ULONG *AudioBits, *NetworksBits, *StartBits;
+    LONG Same = 0, Changed = 0, Total = 0;
+    HHOOK Hook = NULL;
+    HWND Popup;
+    BOOL Animate;
+    RECT Rect;
+
+    if (!HoldProc)
+    {
+        skip("The message hold hook lnttheme_hold.dll is missing\n");
+        if (Hold)
+            FreeLibrary(Hold);
+        return;
+    }
+    Animate = SetPopupAnimations(FALSE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 270, 0, 0);
+    Popup = FindWindowW(L"PlasmaSystemTray", NULL);
+    ok(Popup && IsWindowVisible(Popup), "The Plasma system tray did not open on its audio page\n");
+    if (Popup && IsWindowVisible(Popup))
+    {
+        SetPropW(Popup, L"LiberNT.Test.HoldTimers", (HANDLE)1);
+        Hook = SetWindowsHookExW(WH_GETMESSAGE, HoldProc, Hold, GetWindowThreadProcessId(Popup, NULL));
+        ok(Hook != NULL, "The timers of the system tray could not be held, error %lu\n", GetLastError());
+        GetClientRect(Popup, &Rect);
+        SendMessageW(Tray, WM_USER + 271, 0, 0);
+        NetworksBits = PrintLauncher(Popup, &Rect, &Networks);
+        SendMessageW(Tray, WM_USER + 270, 0, 0);
+        AudioBits = PrintLauncher(Popup, &Rect, &Audio);
+        SetPopupAnimations(TRUE);
+        SendMessageW(Tray, WM_USER + 271, 0, 0);
+        StartBits = PrintLauncher(Popup, &Rect, &Start);
+        ok(AudioBits && NetworksBits && StartBits, "The system tray pages could not be printed\n");
+        for (LONG y = Rect.bottom / 4; AudioBits && NetworksBits && StartBits && y < Rect.bottom * 3 / 4; y++)
+        {
+            for (LONG x = 0; x < Rect.right; x++)
+            {
+                Total++;
+                Same += StartBits[y * Rect.right + x] == AudioBits[y * Rect.right + x];
+                Changed += NetworksBits[y * Rect.right + x] != AudioBits[y * Rect.right + x];
+            }
+        }
+        ok(Changed > 0, "The networks page draws the same as the audio page\n");
+        ok(Same == Total, "%ld of %ld pixels show the audio page when the networks page starts to come in\n", Same,
+           Total);
+        if (Hook)
+            UnhookWindowsHookEx(Hook);
+        RemovePropW(Popup, L"LiberNT.Test.HoldTimers");
+        SendMessageW(Tray, WM_USER + 271, 0, 0);
+        ok(!IsWindowVisible(Popup), "The networks icon did not close the system tray on its networks page\n");
+    }
+    if (Audio)
+        DeleteObject(Audio);
+    if (Networks)
+        DeleteObject(Networks);
+    if (Start)
+        DeleteObject(Start);
+    SetPopupAnimations(Animate);
+    FreeLibrary(Hold);
+}
+
+static VOID
 TestToastShadow(HWND Toast, LONG Dpi)
 {
     LONG Margin = MulDiv(6, Dpi, 96), Tile = MulDiv(8, Dpi, 96), W, H;
@@ -2230,7 +2297,7 @@ TestTaskbar(VOID)
 {
     WCHAR Root[MAX_PATH], Path[MAX_PATH], Previous[MAX_PATH] = L"";
     DWORD PreviousSize = sizeof(Previous);
-    BOOL HadPrevious;
+    BOOL HadPrevious, Animate;
     HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
     RECT Rect;
     HDC Screen;
@@ -2312,9 +2379,12 @@ TestTaskbar(VOID)
     TestTaskFrames(Tray);
     TestKickoff(Tray);
     TestCalendarFrame(Tray);
+    Animate = SetPopupAnimations(FALSE);
     TestPlasmaTray(Tray);
+    SetPopupAnimations(Animate);
     TestCalendarReopen(Tray);
     TestPopupWithoutAnimations(Tray);
+    TestTrayPageTransition(Tray);
     TestCalendarTranslucent(Tray);
     TestPlasmaTrayTranslucent(Tray);
     TestKickoffTranslucent(Tray);
