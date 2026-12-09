@@ -182,24 +182,51 @@ KiTrapExitStub KiTrapReturnNoSegments,    (KI_RESTORE_VOLATILES OR KI_EXIT_IRET)
 KiTrapExitStub KiTrapReturnNoSegmentsRet8,(KI_RESTORE_VOLATILES OR KI_RESTORE_EFLAGS OR KI_EXIT_RET8)
 
 EXTERN _PsConvertToGuiThread@0:PROC
+EXTERN @KiSystemServiceDispatch@8:PROC
+EXTERN @KiGuiConversionFailure@4:PROC
 EXTERN _KiFastSystemCallReturnAddress:DWORD
 
-PUBLIC _KiConvertToGuiThread@0
-_KiConvertToGuiThread@0:
+PUBLIC @KiConvertToGuiThread@8
+@KiConvertToGuiThread@8:
 
-    push ebx
+    /* The stack switch moves the stack, so no C frame may stay on it */
+    mov esp, ecx
+    mov ebp, ecx
 
-    mov ebx, ebp
-    sub ebx, esp
+    mov eax, fs:[KPCR_CURRENT_THREAD]
+    push dword ptr [eax + KTHREAD_STACK_BASE]
+    push edx
+    push ecx
 
     call _PsConvertToGuiThread@0
 
-    mov ebp, esp
-    add ebp, ebx
+    pop edi
+    pop edx
+    pop esi
 
-    pop ebx
+    mov ecx, fs:[KPCR_CURRENT_THREAD]
+    mov ecx, [ecx + KTHREAD_TRAP_FRAME]
 
-    ret
+    cmp edx, edi
+    jb ArgumentsInPlace
+    cmp edx, esi
+    jae ArgumentsInPlace
+    sub edx, edi
+    add edx, ecx
+
+ArgumentsInPlace:
+
+    mov esp, ecx
+    mov ebp, ecx
+
+    test eax, eax
+    js GuiConversionFailed
+
+    KiCallHandler @KiSystemServiceDispatch@8
+
+GuiConversionFailed:
+
+    KiCallHandler @KiGuiConversionFailure@4
 
 PUBLIC _KiSystemCallTrampoline@12
 _KiSystemCallTrampoline@12:

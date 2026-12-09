@@ -726,10 +726,27 @@ KiDispatchExceptionFromTrapFrame(
     IN PKTRAP_FRAME TrapFrame
 );
 
-NTSTATUS
-NTAPI
+DECLSPEC_NORETURN
+VOID
+FASTCALL
 KiConvertToGuiThread(
-    VOID
+    IN PKTRAP_FRAME TrapFrame,
+    IN PVOID Arguments
+);
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiSystemServiceDispatch(
+    IN PKTRAP_FRAME TrapFrame,
+    IN PVOID Arguments
+);
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiGuiConversionFailure(
+    IN PKTRAP_FRAME TrapFrame
 );
 
 DECLSPEC_NORETURN
