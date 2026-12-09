@@ -23,6 +23,7 @@
 #include "ddk/hidsdi.h"
 #include "dinput.h"
 #include "provider.h"
+#include "weakref.h"
 #include "hidusage.h"
 
 #include "wine/debug.h"
@@ -46,7 +47,8 @@ struct provider
 {
     IWineGameControllerProvider IWineGameControllerProvider_iface;
     IGameControllerProvider IGameControllerProvider_iface;
-    LONG ref;
+    IHidGameControllerProvider IHidGameControllerProvider_iface;
+    struct weak_reference_source weak_reference_source;
 
     IDirectInputDevice8W *dinput_device;
     WCHAR device_path[MAX_PATH];
@@ -91,6 +93,18 @@ static HRESULT WINAPI wine_provider_QueryInterface( IWineGameControllerProvider 
         return S_OK;
     }
 
+    if (IsEqualGUID( iid, &IID_IHidGameControllerProvider ))
+    {
+        IInspectable_AddRef( (*out = &impl->IHidGameControllerProvider_iface) );
+        return S_OK;
+    }
+
+    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+    {
+        IWeakReferenceSource_AddRef( (*out = &impl->weak_reference_source.IWeakReferenceSource_iface) );
+        return S_OK;
+    }
+
     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
     *out = NULL;
     return E_NOINTERFACE;
@@ -99,7 +113,7 @@ static HRESULT WINAPI wine_provider_QueryInterface( IWineGameControllerProvider 
 static ULONG WINAPI wine_provider_AddRef( IWineGameControllerProvider *iface )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    ULONG ref = InterlockedIncrement( &impl->ref );
+    ULONG ref = weak_reference_strong_add_ref( &impl->weak_reference_source );
     TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
     return ref;
 }
@@ -107,7 +121,7 @@ static ULONG WINAPI wine_provider_AddRef( IWineGameControllerProvider *iface )
 static ULONG WINAPI wine_provider_Release( IWineGameControllerProvider *iface )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    ULONG ref = InterlockedDecrement( &impl->ref );
+    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
@@ -447,6 +461,66 @@ static const struct IGameControllerProviderVtbl game_provider_vtbl =
     game_provider_get_HardwareVendorId,
     game_provider_get_HardwareVersionInfo,
     game_provider_get_IsConnected,
+};
+
+DEFINE_IINSPECTABLE( hid_provider, IHidGameControllerProvider, struct provider, IWineGameControllerProvider_iface )
+
+static HRESULT WINAPI hid_provider_get_UsageId( IHidGameControllerProvider *iface, UINT16 *value )
+{
+    struct provider *impl = impl_from_IHidGameControllerProvider( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    *value = impl->caps.Usage;
+    return S_OK;
+}
+
+static HRESULT WINAPI hid_provider_get_UsagePage( IHidGameControllerProvider *iface, UINT16 *value )
+{
+    struct provider *impl = impl_from_IHidGameControllerProvider( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    *value = impl->caps.UsagePage;
+    return S_OK;
+}
+
+static HRESULT WINAPI hid_provider_GetFeatureReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: read the feature report from the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI hid_provider_SendFeatureReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: write the feature report to the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI hid_provider_SendOutputReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: write the output report to the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static const struct IHidGameControllerProviderVtbl hid_provider_vtbl =
+{
+    hid_provider_QueryInterface,
+    hid_provider_AddRef,
+    hid_provider_Release,
+    /* IInspectable methods */
+    hid_provider_GetIids,
+    hid_provider_GetRuntimeClassName,
+    hid_provider_GetTrustLevel,
+    /* IHidGameControllerProvider methods */
+    hid_provider_get_UsageId,
+    hid_provider_get_UsagePage,
+    hid_provider_GetFeatureReport,
+    hid_provider_SendFeatureReport,
+    hid_provider_SendOutputReport,
 };
 
 static void check_haptics_caps( struct provider *provider, HANDLE device, PHIDP_PREPARSED_DATA preparsed,
@@ -789,9 +863,15 @@ void provider_create( const WCHAR *device_path )
     if (!(impl = calloc( 1, sizeof(*impl) ))) goto done;
     impl->IWineGameControllerProvider_iface.lpVtbl = &wine_provider_vtbl;
     impl->IGameControllerProvider_iface.lpVtbl = &game_provider_vtbl;
+    impl->IHidGameControllerProvider_iface.lpVtbl = &hid_provider_vtbl;
+    if (FAILED(weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->IWineGameControllerProvider_iface )))
+    {
+        free( impl );
+        IDirectInputDevice_Release( dinput_device );
+        return;
+    }
     IDirectInputDevice_AddRef( dinput_device );
     impl->dinput_device = dinput_device;
-    impl->ref = 1;
 
     wcscpy( impl->device_path, device_path );
     list_init( &impl->entry );

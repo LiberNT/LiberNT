@@ -15,7 +15,8 @@ list(APPEND SOURCE
     provider.c
     racing_wheel.c
     ramp_effect.c
-    vector.c)
+    vector.c
+    weakref.c)
 
 add_library(windows_gaming_input MODULE ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/windows.gaming.input.def ${CMAKE_CURRENT_BINARY_DIR}/windows.gaming.input_stubs.c)
 set_target_properties(windows_gaming_input PROPERTIES OUTPUT_NAME "windows.gaming.input")

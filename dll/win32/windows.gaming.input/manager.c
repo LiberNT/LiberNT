@@ -18,6 +18,7 @@
  */
 
 #include "private.h"
+#include "weakref.h"
 #include "provider.h"
 
 #include "wine/debug.h"
@@ -40,12 +41,23 @@ struct controller
     IGameController IGameController_iface;
     IGameControllerBatteryInfo IGameControllerBatteryInfo_iface;
     IInspectable *IInspectable_inner;
-    LONG ref;
+    struct weak_reference_source weak_reference_source;
 
     struct list entry;
     IGameControllerProvider *provider;
     ICustomGameControllerFactory *factory;
+    BOOL custom;
 };
+
+struct hardware_id_factory
+{
+    struct list entry;
+    ICustomGameControllerFactory *factory;
+    UINT16 vendor_id;
+    UINT16 product_id;
+};
+
+static struct list hardware_id_factory_list = LIST_INIT( hardware_id_factory_list );
 
 static inline struct controller *impl_from_IGameController( IGameController *iface )
 {
@@ -73,13 +85,25 @@ static HRESULT WINAPI controller_QueryInterface( IGameController *iface, REFIID 
         return S_OK;
     }
 
+    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+    {
+        IWeakReferenceSource_AddRef( (*out = &impl->weak_reference_source.IWeakReferenceSource_iface) );
+        return S_OK;
+    }
+
+    if (IsEqualGUID( iid, &IID_IGameControllerProvider ))
+    {
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+
     return IInspectable_QueryInterface( impl->IInspectable_inner, iid, out );
 }
 
 static ULONG WINAPI controller_AddRef( IGameController *iface )
 {
     struct controller *impl = impl_from_IGameController( iface );
-    ULONG ref = InterlockedIncrement( &impl->ref );
+    ULONG ref = weak_reference_strong_add_ref( &impl->weak_reference_source );
     TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
     return ref;
 }
@@ -87,14 +111,12 @@ static ULONG WINAPI controller_AddRef( IGameController *iface )
 static ULONG WINAPI controller_Release( IGameController *iface )
 {
     struct controller *impl = impl_from_IGameController( iface );
-    ULONG ref = InterlockedDecrement( &impl->ref );
+    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
     if (!ref)
     {
-        /* guard against re-entry if inner releases an outer iface */
-        InterlockedIncrement( &impl->ref );
         IInspectable_Release( impl->IInspectable_inner );
         ICustomGameControllerFactory_Release( impl->factory );
         IGameControllerProvider_Release( impl->provider );
@@ -336,8 +358,22 @@ statics_RegisterCustomFactoryForHardwareId( IGameControllerFactoryManagerStatics
                                             ICustomGameControllerFactory *factory,
                                             UINT16 vendor_id, UINT16 product_id )
 {
-    FIXME( "iface %p, factory %p, vendor_id %u, product_id %u stub!\n", iface, factory, vendor_id, product_id );
-    return E_NOTIMPL;
+    struct hardware_id_factory *registration;
+
+    TRACE( "iface %p, factory %p, vendor_id %u, product_id %u.\n", iface, factory, vendor_id, product_id );
+
+    if (!factory) return E_INVALIDARG;
+    if (!(registration = malloc( sizeof(*registration) ))) return E_OUTOFMEMORY;
+    ICustomGameControllerFactory_AddRef( (registration->factory = factory) );
+    registration->vendor_id = vendor_id;
+    registration->product_id = product_id;
+
+    /* TODO: create controllers for the matching providers that are already connected */
+    EnterCriticalSection( &manager_cs );
+    list_add_tail( &hardware_id_factory_list, &registration->entry );
+    LeaveCriticalSection( &manager_cs );
+
+    return S_OK;
 }
 
 static HRESULT WINAPI
@@ -436,7 +472,12 @@ static HRESULT controller_create( ICustomGameControllerFactory *factory, IGameCo
     if (!(impl = malloc(sizeof(*impl)))) return E_OUTOFMEMORY;
     impl->IGameController_iface.lpVtbl = &controller_vtbl;
     impl->IGameControllerBatteryInfo_iface.lpVtbl = &battery_vtbl;
-    impl->ref = 1;
+    impl->IInspectable_inner = NULL;
+    if (FAILED(hr = weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->IGameController_iface )))
+    {
+        free( impl );
+        return hr;
+    }
 
     if (FAILED(hr = ICustomGameControllerFactory_CreateGameController( factory, provider, &impl->IInspectable_inner )))
         WARN( "Failed to create game controller, hr %#lx\n", hr );
@@ -452,15 +493,48 @@ static HRESULT controller_create( ICustomGameControllerFactory *factory, IGameCo
     if (FAILED(hr))
     {
         if (impl->IInspectable_inner) IInspectable_Release( impl->IInspectable_inner );
+        weak_reference_strong_release( &impl->weak_reference_source );
         free( impl );
         return hr;
     }
 
     ICustomGameControllerFactory_AddRef( (impl->factory = factory) );
     IGameControllerProvider_AddRef( (impl->provider = provider) );
+    impl->custom = FALSE;
 
     *out = impl;
     return S_OK;
+}
+
+static void controller_notify_input_sink( struct controller *controller, BOOL resumed )
+{
+    IGameControllerInputSink *sink;
+    HRESULT hr;
+
+    if (FAILED(IInspectable_QueryInterface( controller->IInspectable_inner, &IID_IGameControllerInputSink, (void **)&sink ))) return;
+    if (resumed) hr = IGameControllerInputSink_OnInputResumed( sink, GetTickCount64() );
+    else hr = IGameControllerInputSink_OnInputSuspended( sink, GetTickCount64() );
+    if (FAILED(hr)) WARN( "Failed to notify input sink, hr %#lx\n", hr );
+    IGameControllerInputSink_Release( sink );
+}
+
+static void create_hardware_id_controllers( IGameControllerProvider *provider )
+{
+    struct hardware_id_factory *registration;
+    struct controller *controller;
+    UINT16 vendor_id, product_id;
+
+    if (FAILED(IGameControllerProvider_get_HardwareVendorId( provider, &vendor_id ))) return;
+    if (FAILED(IGameControllerProvider_get_HardwareProductId( provider, &product_id ))) return;
+
+    LIST_FOR_EACH_ENTRY( registration, &hardware_id_factory_list, struct hardware_id_factory, entry )
+    {
+        if (registration->vendor_id != vendor_id || registration->product_id != product_id) continue;
+        if (FAILED(controller_create( registration->factory, provider, &controller ))) continue;
+        controller->custom = TRUE;
+        list_add_tail( &controller_list, &controller->entry );
+        controller_notify_input_sink( controller, TRUE );
+    }
 }
 
 void manager_on_provider_created( IGameControllerProvider *provider )
@@ -507,6 +581,8 @@ void manager_on_provider_created( IGameControllerProvider *provider )
         break;
     }
 
+    create_hardware_id_controllers( provider );
+
     LIST_FOR_EACH_SAFE( entry, next, list )
     {
         controller = LIST_ENTRY( entry, struct controller, entry );
@@ -526,6 +602,12 @@ void manager_on_provider_removed( IGameControllerProvider *provider )
     TRACE( "provider %p\n", provider );
 
     EnterCriticalSection( &manager_cs );
+
+    LIST_FOR_EACH_ENTRY( controller, &controller_list, struct controller, entry )
+    {
+        if (controller->provider != provider || !controller->custom) continue;
+        controller_notify_input_sink( controller, FALSE );
+    }
 
     LIST_FOR_EACH_ENTRY( controller, &controller_list, struct controller, entry )
     {
