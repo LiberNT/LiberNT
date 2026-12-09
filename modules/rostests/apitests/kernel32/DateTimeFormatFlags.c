@@ -6264,6 +6264,42 @@ static void TestArabicHijriCalendarProfiles(void)
     }
 }
 
+static void TestCommonRegionalHijriCalendarProfiles(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ar-DJ", CAL_SLONGDATE, L"dd/MM/yyyy"},
+        {L"ar-DJ", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"ar-PS", CAL_SLONGDATE, L"dd/MM/yyyy"},
+        {L"ar-PS", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"ckb-IR", CAL_SLONGDATE, L"dd/MM/yyyy"},
+        {L"ckb-IR", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"ku-Arab-IR", CAL_SLONGDATE, L"dd/MM/yyyy"},
+        {L"ku-Arab-IR", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"lrc-IR", CAL_SLONGDATE, L"dd/MM/yyyy"},
+        {L"lrc-IR", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"mzn-IR", CAL_SLONGDATE, L"dd/MM/yyyy"},
+        {L"mzn-IR", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+    };
+    unsigned int Index;
+    WCHAR Text[128];
+    INT Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetCalendarInfoEx(Cases[Index].Locale, CAL_HIJRI, NULL,
+                                 Cases[Index].Type | CAL_NOUSEROVERRIDE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Expected) + 1 && !wcscmp(Text, Cases[Index].Expected),
+           "%s Hijri field %lu returned %s (%d).\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Type, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6326,6 +6362,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestCommonRegionalHijriCalendarProfiles();
     TestArabicHijriCalendarProfiles();
     TestRegionalLegacyGregorianRegistration();
     TestRegionalFirstChoiceHijriRegistration();
