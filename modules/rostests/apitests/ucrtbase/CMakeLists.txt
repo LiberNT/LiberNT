@@ -19,6 +19,7 @@ list(APPEND SOURCE
     bessel.c
     memory_casecmp.c
     fenv_flags.c
+    fenv_update.c
     math_edge.c
     string_casecmp.c
     string_ncasecmp.c
