@@ -6714,7 +6714,8 @@ static int get_duration_pattern_len( const WCHAR *format )
         return i;
     }
     if (get_duration_field( *format ) < 0) return 1;
-    for (i = 1; format[i] == format[0]; i++) if (format[0] == 'f' && i == 9) break;
+    i = 1;
+    while (format[i] == format[0]) i++;
     return i;
 }
 
@@ -6729,7 +6730,7 @@ INT WINAPI GetDurationFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME
     struct duration_output out = { buffer, len, 0 };
     const NLS_LOCALE_DATA *locale;
     BOOL present[5] = { FALSE };
-    int i, count, field, top, larger;
+    int i, count, field, top, width, precision;
     ULONGLONG value;
     WCHAR fmt[80];
     const WCHAR *p;
@@ -6783,22 +6784,15 @@ INT WINAPI GetDurationFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME
         if (field < ARRAY_SIZE(units))
         {
             value = duration / units[field];
-            if (field != top)
-            {
-                larger = field - 1;
-                while (!present[larger]) larger--;
-                value %= units[larger] / units[field];
-            }
-            duration_put_number( &out, value, count > 1 ? 2 : 0 );
+            if (field > top) value %= units[field - 1] / units[field];
+            duration_put_number( &out, value, count );
             continue;
         }
-        if (field == top)
-            duration_put_number( &out, count < 7 ? duration / powers[7 - count] : duration, 0 );
-        else if (count < 7)
-            duration_put_number( &out, duration % powers[7] / powers[7 - count], count );
-        else
-            duration_put_number( &out, duration % powers[7], 7 );
-        for (i = 7; i < count; i++) duration_put_char( &out, '0' );
+        width = min( count, 9 );
+        precision = min( width, 7 );
+        value = field == top ? duration : duration % powers[7];
+        duration_put_number( &out, value / powers[7 - precision], precision );
+        for (i = 7; i < width; i++) duration_put_char( &out, '0' );
     }
 
     if (!len) return out.pos + 1;
