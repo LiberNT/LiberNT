@@ -736,6 +736,7 @@ function(preinstall_payload_depfile _output _depfile _var)
         COMMAND ${CMAKE_COMMAND} -DMODE=depfile
             -DOPTIONAL=${_preinstall_list_file}
             -DTARGET=${_target}
+            -DBINARY_DIR=${REACTOS_BINARY_DIR}
             -DOUTPUT=${_depfile}
             -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake
         PARENT_SCOPE)
