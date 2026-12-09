@@ -36,6 +36,8 @@ KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
+KMT_TESTFUNC Test_IoStartStateOrder;
+KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_IoFilterMessages;
 KMT_TESTFUNC Test_IoFilterRequirements;
 KMT_TESTFUNC Test_IoFilterReregister;
@@ -52,6 +54,7 @@ KMT_TESTFUNC Test_IoErrorLogRecord;
 KMT_TESTFUNC Test_EtwWriteIrql;
 KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
+KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoMessageRestartBlock;
 KMT_TESTFUNC Test_IoRemovalPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicy;
@@ -160,6 +163,8 @@ const KMT_TEST TestList[] =
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
+    { "IoStartStateOrder",            Test_IoStartStateOrder },
+    { "DxgkAsyncStart",               Test_DxgkAsyncStart },
     { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
     { "IoFilterReregister",           Test_IoFilterReregister },
@@ -176,6 +181,7 @@ const KMT_TEST TestList[] =
     { "EtwWriteIrql",                 Test_EtwWriteIrql },
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },
     { "-IoMessageRestart",            Test_IoMessageRestart },
+    { "IoPciOrphanPdo",               Test_IoPciOrphanPdo },
     { "-IoMessageRestartBlock",       Test_IoMessageRestartBlock },
     { "-IoRemovalPolicy",             Test_IoRemovalPolicy },
     { "-IoAffinityPolicy",            Test_IoAffinityPolicy },

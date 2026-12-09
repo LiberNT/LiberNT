@@ -14,6 +14,7 @@
 #define PATTERN_WIDTH 512
 #define PATTERN_HEIGHT 256
 #define EDGE_X (PATTERN_LEFT + PATTERN_WIDTH / 2)
+#define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 static LRESULT CALLBACK
 EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
@@ -38,6 +39,13 @@ EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             FillRect(Dc, &Rect, GetStockObject(WHITE_BRUSH));
         }
+        else if (Mode == 3)
+        {
+            HBRUSH Brush = CreateSolidBrush(RGB(255, 0, 0));
+
+            FillRect(Dc, &Rect, Brush);
+            DeleteObject(Brush);
+        }
         else
         {
             FillRect(Dc, &Rect, GetStockObject(BLACK_BRUSH));
@@ -46,6 +54,21 @@ EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         return 0;
     }
     return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static LRESULT CALLBACK
+OwnCaptionWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_NCCALCSIZE && WParam)
+    {
+        NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)LParam;
+        LONG Top = Params->rgrc[0].top;
+        LRESULT Result = DefWindowProcW(Window, Message, WParam, LParam);
+
+        Params->rgrc[0].top = Top;
+        return Result;
+    }
+    return EffectsWindowProc(Window, Message, WParam, LParam);
 }
 
 static void
@@ -139,6 +162,190 @@ TestTransientBackdropBlur(PCWSTR ClassName)
 }
 
 static void
+ReadScreenColor(LONG X, LONG Y, BYTE Rgb[3])
+{
+    HDC Screen = GetDC(NULL);
+    COLORREF Color = Screen ? GetPixel(Screen, X, Y) : CLR_INVALID;
+
+    if (Screen)
+        ReleaseDC(NULL, Screen);
+    ok(Color != CLR_INVALID, "screen pixel (%ld, %ld) cannot be read\n", X, Y);
+    Rgb[0] = GetRValue(Color);
+    Rgb[1] = GetGValue(Color);
+    Rgb[2] = GetBValue(Color);
+}
+
+static void
+CheckMaterialResizeBorder(HWND Lower, HWND Framed)
+{
+    static const MARGINS SheetOfGlass = {-1, -1, -1, -1};
+    DWORD Backdrop = DWMSBT_MAINWINDOW;
+    RECT Window;
+    POINT Origin = {0, 0};
+    LONG Y;
+    BYTE Border[3], Material[3];
+
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    SetWindowPos(Framed, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    ShowWindow(Lower, SW_SHOWNOACTIVATE);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    Compose();
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    ClientToScreen(Framed, &Origin);
+    ok(Origin.y == Window.top, "client starts at %ld, window at %ld\n", Origin.y, Window.top);
+    ok(Origin.x - Window.left >= 4, "window has a %ld pixel left frame\n", Origin.x - Window.left);
+    Y = (Window.top + Window.bottom) / 2;
+    ReadScreenColor(Window.left + 2, Y, Border);
+    ReadScreenColor((Window.left + Window.right) / 2, Y, Material);
+    ok(max(Border[0], max(Border[1], Border[2])) - min(Border[0], min(Border[1], Border[2])) <= 2,
+       "resize border is not the solid frame color: %u, %u, %u\n", Border[0], Border[1], Border[2]);
+    ok(abs(Border[0] - Material[0]) > 4 || abs(Border[1] - Material[1]) > 4 || abs(Border[2] - Material[2]) > 4,
+       "resize border shows the backdrop material: %u, %u, %u inside %u, %u, %u\n",
+       Border[0], Border[1], Border[2], Material[0], Material[1], Material[2]);
+}
+
+static void
+TestMaterialResizeBorder(PCWSTR ClassName, PCWSTR FramedClassName)
+{
+    HWND Lower, Framed = NULL;
+
+    Lower = CreateEffectsWindow(ClassName, WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP,
+                                PATTERN_LEFT, PATTERN_TOP, PATTERN_WIDTH, PATTERN_HEIGHT, NULL, 3);
+    if (Lower)
+        Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                     PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+    if (Framed)
+    {
+        CheckMaterialResizeBorder(Lower, Framed);
+        DestroyWindow(Framed);
+    }
+    if (Lower)
+        DestroyWindow(Lower);
+    Compose();
+}
+
+static BOOL
+ReadTransparency(DWORD *Value)
+{
+    DWORD Size = sizeof(*Value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
+                        RRF_RT_REG_DWORD, NULL, Value, &Size) == ERROR_SUCCESS;
+}
+
+static void
+WriteTransparency(BOOL Present, DWORD Value)
+{
+    DWORD_PTR Reply;
+
+    if (Present)
+        ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
+                                REG_DWORD, &Value, sizeof(Value)), ERROR_SUCCESS);
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency");
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
+                        SMTO_ABORTIFHUNG, 5000, &Reply);
+    Compose();
+}
+
+static BOOL
+NeutralColor(const BYTE Rgb[3])
+{
+    return abs(Rgb[0] - Rgb[2]) <= 4 && abs(Rgb[1] - Rgb[2]) <= 4;
+}
+
+static void
+CheckMaterialTransparencyOff(HWND Framed)
+{
+    static const MARGINS SheetOfGlass = {-1, -1, -1, -1};
+    DWORD Backdrop = DWMSBT_MAINWINDOW, Saved = 1;
+    BOOL Present = ReadTransparency(&Saved);
+    RECT Window;
+    LONG X, Y;
+    BYTE On[3], Off[3];
+
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    WriteTransparency(TRUE, 1);
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    X = (Window.left + Window.right) / 2;
+    Y = (Window.top + Window.bottom) / 2;
+    ReadScreenColor(X, Y, On);
+    ok(!NeutralColor(On), "material with transparency effects on shows the solid %u, %u, %u\n",
+       On[0], On[1], On[2]);
+
+    WriteTransparency(TRUE, 0);
+    ReadScreenColor(X, Y, Off);
+    ok(NeutralColor(Off), "material with transparency effects off shows %u, %u, %u\n",
+       Off[0], Off[1], Off[2]);
+
+    WriteTransparency(Present, Saved);
+}
+
+static void
+CheckDarkMicaTint(HWND Framed)
+{
+    static const MARGINS SheetOfGlass = {-1, -1, -1, -1};
+    DWORD Backdrop = DWMSBT_MAINWINDOW;
+    BOOL Dark = TRUE;
+    RECT Window;
+    BYTE Mica[3];
+    LONG Luma;
+
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_USE_IMMERSIVE_DARK_MODE, &Dark, sizeof(Dark)), S_OK);
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    Compose();
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    ReadScreenColor((Window.left + Window.right) / 2, (Window.top + Window.bottom) / 2, Mica);
+    Luma = (30 * Mica[0] + 59 * Mica[1] + 11 * Mica[2] + 50) / 100;
+    ok(Mica[0] >= 25 && Mica[1] >= 25 && Mica[2] >= 25,
+       "dark Mica lets more than a fifth of the wallpaper through: %u, %u, %u\n", Mica[0], Mica[1], Mica[2]);
+    ok(Luma >= 29 && Luma <= 35, "dark Mica luminosity is %ld: %u, %u, %u\n", Luma, Mica[0], Mica[1], Mica[2]);
+}
+
+static void
+TestDarkMicaTint(PCWSTR FramedClassName)
+{
+    HWND Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                      PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+
+    if (Framed)
+    {
+        CheckDarkMicaTint(Framed);
+        DestroyWindow(Framed);
+    }
+    Compose();
+}
+
+static void
+TestMaterialTransparencyOff(PCWSTR FramedClassName)
+{
+    HWND Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                      PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+
+    if (Framed)
+    {
+        CheckMaterialTransparencyOff(Framed);
+        DestroyWindow(Framed);
+    }
+    Compose();
+}
+
+static void
 CheckActiveWindowShadow(HWND Background, HWND Framed)
 {
     RECT Rect;
@@ -183,6 +390,7 @@ TestActiveWindowShadow(PCWSTR ClassName)
 START_TEST(composition_effects)
 {
     static const WCHAR ClassName[] = L"DwmStackCompositionEffects";
+    static const WCHAR FramedClassName[] = L"DwmStackCompositionOwnCaption";
     WNDCLASSW Class = {0};
     BOOL Enabled = FALSE;
 
@@ -200,6 +408,14 @@ START_TEST(composition_effects)
 
     TestTransientBackdropBlur(ClassName);
     TestActiveWindowShadow(ClassName);
+
+    Class.lpfnWndProc = OwnCaptionWindowProc;
+    Class.lpszClassName = FramedClassName;
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
+    TestMaterialResizeBorder(ClassName, FramedClassName);
+    TestMaterialTransparencyOff(FramedClassName);
+    TestDarkMicaTint(FramedClassName);
+    UnregisterClassW(FramedClassName, Class.hInstance);
 
     UnregisterClassW(ClassName, Class.hInstance);
 }

@@ -1,17 +1,16 @@
-# ReactOS WINE porting/syncing reference file
-# Update this file when you port/sync a dll/program from WINE.
+# LiberNT Wine porting/syncing reference file
+# Update this file when you port/sync a dll/program from Wine.
 
-The ReactOS Project shares quite a bit of code with the WINE project.
+LiberNT shares quite a bit of code with the Wine project.
 This document should provide a complete reference for all of the
-locations in the ReactOS source tree where code is shared between the
+locations in the LiberNT source tree where code is shared between the
 two projects. If you find something is missing from this documentation
 please add it.
 
-If you find that a function in ReactOS that is not implemented properly
-and is based on WINE sources, check the latest Winehq CVS and see if
-it has been fixed there. If so, please submit a patch to
-ros-dev@reactos.org. Otherwise please send a patch to both
-wine-patches@winehq.com and ros-dev@reactos.org
+If you find that a function in LiberNT is not implemented properly
+and is based on Wine sources, check the latest Wine sources and see if
+it has been fixed there. If so, sync the fix into LiberNT and record
+the new Wine version here.
 
 The following build tools are shared with Wine.
 
@@ -87,7 +86,7 @@ dll/directx/wine/d3dx11_42      # Synced to Wine-11.14
 dll/directx/wine/d3dx11_43      # Synced to Wine-11.14
 dll/directx/wine/d3dx9_24 => 43 # Synced to Wine-11.23
 dll/directx/wine/d3dxof         # Synced to Wine-11.14
-dll/directx/wine/dcomp          # Synced to Wine-11.14 (ReactOS composition backend)
+dll/directx/wine/dcomp          # Synced to Wine-11.14 (LiberNT composition backend)
 dll/directx/wine/ddraw          # Synced to Wine-11.14
 dll/directx/wine/ddrawex        # Synced to Wine-11.23
 dll/directx/wine/devenum        # Synced to Wine-11.14
@@ -123,7 +122,7 @@ dll/directx/wine/qcap           # Synced to Wine-11.14
 dll/directx/wine/qedit          # Synced to Wine-11.14
 dll/directx/wine/quartz         # Synced to Wine-11.14
 dll/directx/wine/wined3d        # Synced to Wine-11.14 (LiberNT GLSL fixes under __REACTOS__)
-dll/directx/wine/winegstreamer  # Synced to Wine-11.14 (ReactOS native parser backend)
+dll/directx/wine/winegstreamer  # Synced to Wine-11.14 (LiberNT native parser backend)
 dll/directx/wine/x3daudio1_0    # Synced to Wine-11.14
 dll/directx/wine/x3daudio1_1    # Synced to Wine-11.14
 dll/directx/wine/x3daudio1_2    # Synced to Wine-11.14
@@ -171,11 +170,11 @@ dll/win32/avifil32            # Synced to Wine-11.14
 dll/win32/concrt140             # Synced to Wine-11.14
 dll/win32/gameinput             # Synced to Wine-11.23
 dll/win32/gamingtcui            # Synced to Wine-11.23
-dll/win32/iyuv_32             # Synced to Wine-11.14 (ReactOS native colorspace backend)
+dll/win32/iyuv_32             # Synced to Wine-11.14 (LiberNT native colorspace backend)
 dll/win32/bcrypt              # Synced to Wine-11.14
 dll/win32/bcryptprimitives    # Synced to Wine-11.14
 dll/win32/bluetoothapis       # Synced to Wine-11.14
-dll/win32/explorerframe       # Synced to Wine-11.14 browseui (ReactOS shell extensions retained)
+dll/win32/explorerframe       # Synced to Wine-11.14 browseui (LiberNT shell extensions retained)
 dll/win32/cabinet             # Synced to Wine-11.14
 dll/win32/cfgmgr32            # Synced to Wine-11.14
 dll/win32/clusapi             # Synced to Wine-11.14
@@ -379,7 +378,7 @@ dll/win32/updspapi            # Synced to Wine-11.14
 dll/win32/url                 # Synced to Wine-11.14
 dll/win32/urlmon              # Synced to Wine-11.14
 dll/win32/usp10               # Synced to Wine-11.14
-dll/win32/uxtheme             # Synced to Wine-11.14 (ReactOS native theme hooks and rendering retained)
+dll/win32/uxtheme             # Synced to Wine-11.14 (LiberNT native theme hooks and rendering retained)
 dll/win32/vbscript            # Synced to Wine-11.14
 dll/win32/vcomp                 # Synced to Wine-11.14
 dll/win32/vcomp100              # Synced to Wine-11.14
@@ -436,7 +435,7 @@ dll/win32/winscard            # Synced to Wine-11.14
 dll/win32/wintrust            # Synced to Wine-11.14
 dll/win32/winusb              # Synced to Wine-11.14
 dll/win32/wintypes            # Synced to Wine-11.14
-dll/win32/winedmo             # Synced to Wine-11.23 (ReactOS native FFmpeg backend)
+dll/win32/winedmo             # Synced to Wine-11.23 (LiberNT native FFmpeg backend)
 dll/win32/wldap32             # Synced to Wine-11.14
 dll/win32/wmi                 # Synced to Wine-11.14
 dll/win32/wmiutils            # Synced to Wine-11.14
@@ -466,7 +465,7 @@ dll/cpl/joy                   # Synced to Wine-11.14
 win32ss/printing/monitors/localmon/ui/  # Synced to Wine-11.14 (known there as /dlls/localui)
 drivers/network/http                    # Forked from Wine-11.14 (known there as /dlls/http.sys)
 
-ReactOS shares the following programs with Winehq.
+LiberNT shares the following programs with Wine.
 
 base/applications/cmdutils/cscript  # Synced to Wine-11.14
 base/applications/cmdutils/reg      # Synced to Wine-11.14

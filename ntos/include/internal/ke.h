@@ -1112,6 +1112,14 @@ VOID
 NTAPI
 KiInitializeBugCheck(VOID);
 
+#define KE_BOOT_CRASH_DRIVER_CHARS 64
+
+BOOLEAN
+NTAPI
+KeTakeBootCrashDriver(
+    _Out_writes_z_(KE_BOOT_CRASH_DRIVER_CHARS) PWSTR Driver,
+    _Out_ PULONG BugCheckCode);
+
 BOOLEAN
 KiIsBugCheckEntryOwner(
     PKPRCB Prcb);

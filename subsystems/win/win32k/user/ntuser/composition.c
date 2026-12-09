@@ -4317,12 +4317,17 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 }
             }
         }
-        if (!(w->style & (WS_CHILD | WS_MINIMIZE)) && g_DwmFrameWindows[count].ClientY == 0 &&
-            !(IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID) &&
+        if (!(w->style & (WS_CHILD | WS_MINIMIZE)) &&
             ((w->style & WS_THICKFRAME) || (w->style & WS_CAPTION) == WS_CAPTION))
         {
             PDWM_WIN Frame = &g_DwmFrameWindows[count];
             SIZE Border;
+
+            if (Frame->ClientY != 0 ||
+                (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID))
+            {
+                Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
+            }
 
             UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
             Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - UserGetSystemMetrics(SM_CXBORDER));

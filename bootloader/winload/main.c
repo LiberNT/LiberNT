@@ -143,6 +143,9 @@ OslSelectEntry(VOID)
         else if (i - Start == RTL_NUMBER_OF(BM_UNDO_UPDATE_OPTION) - 1 &&
                  _wcsnicmp(&Options[Start], BM_UNDO_UPDATE_OPTION, i - Start) == 0)
             OslStartup.UndoUpdate = TRUE;
+        else if (i - Start == RTL_NUMBER_OF(BM_LAST_START_FAILED_OPTION) - 1 &&
+                 _wcsnicmp(&Options[Start], BM_LAST_START_FAILED_OPTION, i - Start) == 0)
+            OslStartup.LastStartFailed = TRUE;
     }
 
     if (StorePath[0] != UNICODE_NULL)

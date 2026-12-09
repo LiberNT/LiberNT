@@ -51,12 +51,23 @@ KdpFileIoNetAttached(VOID)
 
 static
 BOOLEAN
+KdpFileIoSerialHost(VOID)
+{
+    if (!KdpDebugMode.Serial)
+        return FALSE;
+
+    /* A line nobody has sent a byte on is read by a person: a packet would land in the middle of the log */
+    return !KdpFileIoHostUnknown || KdpTerminalHasAnswered();
+}
+
+static
+BOOLEAN
 KdpFileIoTransportReady(VOID)
 {
     if (KdpFileIoHostAbsent)
         return FALSE;
 
-    return KdpDebugMode.Serial || KdpFileIoNetAttached();
+    return KdpFileIoSerialHost() || KdpFileIoNetAttached();
 }
 
 static
@@ -65,7 +76,7 @@ KdpFileIoPut(
     _In_reads_bytes_(Length) PCCH Buffer,
     _In_ ULONG Length)
 {
-    if (KdpDebugMode.Serial)
+    if (KdpFileIoSerialHost())
         KdPortPutBufferEx(&SerialPortInfo, Buffer, Length);
 
     if (KdpFileIoNetAttached())
@@ -91,7 +102,7 @@ KdpFileIoGetByte(
 
     for (;;)
     {
-        if (KdpDebugMode.Serial && KdPortGetByteEx(&SerialPortInfo, Byte))
+        if (KdpFileIoSerialHost() && KdPortGetByteEx(&SerialPortInfo, Byte))
             return TRUE;
 
         if (Net && KdpNetGetByte(Byte))
