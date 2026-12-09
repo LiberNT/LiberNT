@@ -754,6 +754,7 @@ list(APPEND KMTEST_SOURCE
     directx/DxgkAsyncStart_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
+    ntos_io/IoAsyncEnum_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
     ntos_io/IoRemoveChild_user.c
@@ -841,6 +842,8 @@ configure_file(directx/kmtest_dispclass.inf kmtest_dispclass.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dispclass.inf")
 configure_file(ntos_io/kmtest_asyncstart.inf kmtest_asyncstart.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncstart.inf")
+configure_file(ntos_io/kmtest_asyncenum.inf kmtest_asyncenum.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncenum.inf")
 configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
