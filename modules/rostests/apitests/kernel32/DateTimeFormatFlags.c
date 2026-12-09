@@ -3709,6 +3709,45 @@ static void TestHebrewAlternateDates(void)
     }
 }
 
+static void TestVietnameseGregorianMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"vi", CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {L"vi-VN", CAL_SLONGDATE, L"dd MMMM yyyy"},
+        {L"vi-VN", CAL_SCALNAME, L"D\x01b0\x01a1" L"ng\x00a0" L"Li\x0323" L"ch"},
+        {L"vi-VN", CAL_SDAYNAME1, L"Th\x01b0\x0301 Hai"},
+        {L"vi-VN", CAL_SABBREVDAYNAME1, L"T2"},
+        {L"vi-VN-x-lab", CAL_SMONTHNAME1 | CAL_RETURN_GENITIVE_NAMES, L"Tha\x0301ng Gi\x00ea" L"ng"},
+    };
+    static const SYSTEMTIME Date = {2024, 1, 0, 15};
+    static const WCHAR LongDate[] = L"15 Tha\x0301ng Gi\x00ea" L"ng 2024";
+    static const WCHAR YearMonth[] = L"Tha\x0301ng Gi\x00ea" L"ng 2024";
+    WCHAR Text[96];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_GREGORIAN, NULL, Cases[i].Type,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Vietnamese calendar metadata case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+    Size = GetDateFormatEx(L"vi-VN-x-lab", DATE_LONGDATE, &Date, NULL, Text, ARRAYSIZE(Text), NULL);
+    ok(Size == ARRAYSIZE(LongDate) && !lstrcmpW(Text, LongDate),
+       "Vietnamese long date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    Size = GetDateFormatEx(L"vi", DATE_YEARMONTH, &Date, NULL, Text, ARRAYSIZE(Text), NULL);
+    ok(Size == ARRAYSIZE(YearMonth) && !lstrcmpW(Text, YearMonth),
+       "Vietnamese year-month returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3771,6 +3810,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestVietnameseGregorianMetadata();
     TestHebrewAlternateDates();
     TestHebrewAlternateMetadata();
     TestSyntheticCalendarMetadata();
