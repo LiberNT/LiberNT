@@ -310,6 +310,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_CORNER_RADIUS        L"LiberNT.Dwm.CornerRadius"
 #define DWM_PROP_WINDOW_CORNER_PREFERENCE L"LiberNT.Dwm.WindowCornerPreference"
 #define DWM_PROP_THEMED_FRAME         L"LiberNT.Dwm.ThemedFrame"
+#define DWM_PROP_RESIZE_ONLY_FRAME    L"LiberNT.Dwm.ResizeOnlyFrame"
 #define DWM_PROP_NC_RENDERING_POLICY  L"LiberNT.Dwm.NcRenderingPolicy"
 #define DWM_PROP_TRANSITION           L"LiberNT.Dwm.Transition"
 #define DWM_PROP_TRANSITION_FROM_LT   L"LiberNT.Dwm.TransitionFromLT"
@@ -455,6 +456,7 @@ typedef struct _DWM_WIN
     LONG  ResizeBorderLeft;
     LONG  ResizeBorderRight;
     LONG  ResizeBorderBottom;
+    LONG  ResizeBorderTop;
     LONG  SourceX;
     LONG  SourceY;
     ULONGLONG WindowHandle;

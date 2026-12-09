@@ -57,6 +57,7 @@ typedef struct _WND_DATA
     RECT rcCaptionButtons[4];
     BOOL CaptionButtonLeft[4];
     ULONG DwmCaption[DWM_CAPTION_BUTTONS + 2];
+    BOOL ResizeOnlyFrame;
     UINT lastHitTest;
     BOOL HasAppDefinedRgn;
     BOOL HasThemeRgn;
