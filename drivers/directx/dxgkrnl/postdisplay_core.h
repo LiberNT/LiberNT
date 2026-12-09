@@ -153,6 +153,18 @@ DxgkPostDisplayCoreReportsPostDevice(
     return AdapterOwnsBootDisplay && Role == DxgkPostDisplayRoleMiniport;
 }
 
+/* A stop that hands the boot display over removes the adapter's client devices, whose allocations stay retained until the miniport stops */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreStopsMiniportFirst(
+    _In_ BOOLEAN TdrOwnershipUncertain,
+    _In_ BOOLEAN ScanoutPinned,
+    _In_ BOOLEAN ReleasesPostDisplay,
+    _In_ BOOLEAN HasClientDevices)
+{
+    return TdrOwnershipUncertain || ScanoutPinned || (ReleasesPostDisplay && HasClientDevices);
+}
+
 typedef enum _DXGK_BOOT_SCREEN_ACTION
 {
     DxgkBootScreenKeep = 0,
