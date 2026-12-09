@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Message hook that holds back the timers of the windows a test marks
+ * PURPOSE:     Message hook that holds back the timers and paints of the windows a test marks
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -14,8 +14,9 @@ HoldMessagesHook(INT Code, WPARAM wParam, LPARAM lParam)
 {
     MSG *Msg = (MSG *)lParam;
 
-    if (Code == HC_ACTION && wParam == PM_REMOVE && Msg->message == WM_TIMER && Msg->hwnd &&
-        GetPropW(Msg->hwnd, L"LiberNT.Test.HoldTimers"))
+    if (Code == HC_ACTION && wParam == PM_REMOVE && Msg->hwnd &&
+        ((Msg->message == WM_TIMER && GetPropW(Msg->hwnd, L"LiberNT.Test.HoldTimers")) ||
+         (Msg->message == WM_PAINT && GetPropW(Msg->hwnd, L"LiberNT.Test.HoldPaint"))))
     {
         Msg->message = WM_NULL;
     }
