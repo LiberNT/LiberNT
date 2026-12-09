@@ -409,6 +409,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ob/ObTypes.cpp
     ntos_ob/ObWait.c
     smclib/SmcLib.c
+    storage/StorAhciPortStart.c
     ntos_po/PoDisplayState.c
     ntos_po/PoExtras.c
     ntos_po/PoPepVersions.c
