@@ -16,6 +16,7 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    bessel.c
     memory_casecmp.c
     string_casecmp.c
     string_ncasecmp.c
