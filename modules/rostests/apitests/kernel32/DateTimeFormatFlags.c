@@ -4658,6 +4658,47 @@ static void TestDurationParentPictures(void)
     }
 }
 
+static void TestSyntheticDurationLocales(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"en-US-x-lab", NULL, L"0:05:45"},
+        {L"id-ID-x-lab", NULL, L"0.05.45"},
+        {L"prs-AF-x-lab", NULL, L"0:05:45"},
+        {L"zz-ZZ", NULL, L"00:05:45"},
+        {L"fr-FR-x-demo", L"ss", L"345"},
+        {L"xx-invalid", L"hh:mm:ss", NULL},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size, Expected;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = Cases[i].Expected ? wcslen(Cases[i].Expected) + 1 : 0;
+        SetLastError(0xdeadbeef);
+        Size = GetDurationFormatEx(Cases[i].Locale, 0, NULL, 3450000000ULL, Cases[i].Picture, NULL, 0);
+        Error = GetLastError();
+        ok(Size == Expected && Error == (Expected ? 0xdeadbeef : ERROR_INVALID_PARAMETER),
+           "Synthetic duration case %u returned size %d (error %lu), expected %d.\n",
+           i, Size, Error, Expected);
+
+        SetLastError(0xdeadbeef);
+        Size = GetDurationFormatEx(Cases[i].Locale, 0, NULL, 3450000000ULL, Cases[i].Picture,
+                                   Value, Expected ? Expected : ARRAYSIZE(Value));
+        Error = GetLastError();
+        ok(Size == Expected && (Expected ? !wcscmp(Value, Cases[i].Expected) : Error == ERROR_INVALID_PARAMETER),
+           "Synthetic duration case %u returned %d and %s (error %lu).\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)", Error);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4720,6 +4761,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestSyntheticDurationLocales();
     TestDurationParentPictures();
     TestRegionalDurationPictures();
     TestDurationFieldFormatting();
