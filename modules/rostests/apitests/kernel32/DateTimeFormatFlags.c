@@ -4340,6 +4340,41 @@ static void TestShortestTimeMetadata(void)
     }
 }
 
+static void TestThreeLetterTimeMarker(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+        DWORD Flags;
+    } Cases[] =
+    {
+        {L"en-US", L"HH:mm ttt", L"14:07 p", 0},
+        {L"fr-FR", L"HH:mm ttt", L"14:07 PM", 0},
+        {L"es-ES", L"ttt", L"p", 0},
+        {L"fa-IR", L"ttt", L"\x0628", 0},
+        {L"en-US", L"tttt", L"PM", 0},
+        {L"en-US", L"HH:mm ttt", L"14:07", TIME_NOTIMEMARKER},
+    };
+    static const SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    WCHAR Value[24];
+    unsigned int i;
+    INT Size, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetTimeFormatEx(Cases[i].Locale, Cases[i].Flags, &Time, Cases[i].Picture, NULL, 0);
+        ok(Size == Expected, "Time marker picture %u returned size %d, expected %d.\n",
+           i, Size, Expected);
+        Size = GetTimeFormatEx(Cases[i].Locale, Cases[i].Flags, &Time, Cases[i].Picture, Value, Expected);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Time marker picture %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4402,6 +4437,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestThreeLetterTimeMarker();
     TestShortestTimeMetadata();
     TestUserTimeMarkers();
     TestUserTimePicture();
