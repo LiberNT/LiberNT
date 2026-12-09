@@ -624,6 +624,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                                   LPWSTR lpStr, INT cchOut)
 {
   const NLS_FORMAT_NODE *node;
+  LPCWSTR time_marker = NULL;
   SYSTEMTIME st;
   INT cchWritten = 0;
   INT lastFormatPos = 0;
@@ -897,6 +898,13 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     SetLastError(error);
   }
 #endif
+
+  if (dwKind == TIME_TIMEVARSONLY)
+  {
+    time_marker = lpTime->wHour < 12 ? GetAM(node) : GetPM(node);
+    if (cchOut > 0 && !*time_marker && !(dwFlags & TIME_NOTIMEMARKER))
+      defer_time_overrun = TRUE;
+  }
 
   /* Format the output */
   while (*lpFormat)
@@ -1237,13 +1245,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
           cchWritten = lastFormatPos; /* Skip */
           skipped_time_field = fmtChar;
         }
+        else if (!*time_marker && count != 3)
+          cchWritten = lastFormatPos;
+        else if (count == 1)
+          szAdd = lpTime->wHour < 12 ? node->szShortAM : node->szShortPM;
         else
-        {
-          if (count == 1)
-            szAdd = lpTime->wHour < 12 ? node->szShortAM : node->szShortPM;
-          else
-            szAdd = lpTime->wHour < 12 ? GetAM(node) : GetPM(node);
-        }
+          szAdd = time_marker;
         break;
       }
 
