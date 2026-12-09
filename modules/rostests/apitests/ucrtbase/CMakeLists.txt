@@ -74,6 +74,7 @@ list(APPEND SOURCE
     runtime_controlfp_secure.c
     runtime_handler_state.c
     runtime_terminate.c
+    runtime_se_translator.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
