@@ -189,6 +189,77 @@ static void CheckCwaitErrors(void)
        "cwait zero: expected no invalid-parameter event, got %u\n", HandlerCalls);
 }
 
+
+static void CheckSpawnlVariants(const char *Command, const wchar_t *WideCommand)
+{
+    const char *Environment[] = { "SPAWN_PROBE=9", NULL };
+    intptr_t Result;
+
+    ResetState();
+    Result = _spawnl(_P_WAIT, Command, Command, "/c", "exit", "5", NULL);
+    ok(Result == 5,
+       "spawnl: expected status 5, got %Id\n", Result);
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "spawnl: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
+
+    ResetState();
+    Result = _spawnlp(_P_WAIT, "cmd.exe", "cmd.exe", "/c", "exit", "5", NULL);
+    ok(Result == 5,
+       "spawnlp: expected status 5, got %Id\n", Result);
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "spawnlp: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
+
+    ResetState();
+    Result = _spawnle(_P_WAIT, Command, Command, "/c", "exit", "%SPAWN_PROBE%", NULL, Environment);
+    ok(Result == 9,
+       "spawnle: expected status 9, got %Id\n", Result);
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "spawnle: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
+
+    ResetState();
+    Result = _wspawnl(_P_WAIT, WideCommand, WideCommand, L"/c", L"exit", L"5", NULL);
+    ok(Result == 5,
+       "wide spawnl: expected status 5, got %Id\n", Result);
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "wide spawnl: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
+}
+
+static void CheckNowaitoAndDetach(const char *Command, const char *const *Arguments)
+{
+    intptr_t Handle;
+    intptr_t Result;
+
+    ResetState();
+    Handle = _spawnv(_P_NOWAITO, Command, Arguments);
+    ok(Handle != -1,
+       "nowaito: expected a process handle\n");
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "nowaito: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
+    if (Handle != -1)
+    {
+        errno = 7;
+        _set_doserrno(7);
+        Result = _cwait(NULL, Handle, _WAIT_CHILD);
+        ok(Result == Handle,
+           "nowaito: expected cwait with NULL status to return the process handle\n");
+        ok(errno == 7 && DosError() == 7,
+           "nowaito: expected cwait errno/doserrno 7, got %d/%lu\n", errno, DosError());
+    }
+
+    ResetState();
+    Result = _spawnv(_P_DETACH, Command, Arguments);
+    ok(Result == 0,
+       "detach: expected result 0, got %Id\n", Result);
+    ok(errno == 7 && DosError() == 0 && HandlerCalls == 0,
+       "detach: expected errno 7/doserrno 0/no handler, got %d/%lu/%u\n",
+       errno, DosError(), HandlerCalls);
+}
+
 static void CheckMissing(const char *Label, const char *File, const char *const *Arguments, unsigned long ExpectedDosError)
 {
     intptr_t Result;
@@ -277,4 +348,6 @@ START_TEST(runtime_spawn)
     WideSpawnArguments[3] = L"7";
     WideSpawnArguments[4] = NULL;
     CheckWideSpawn(WideCommand, WideSpawnArguments);
+    CheckSpawnlVariants(Command, WideCommand);
+    CheckNowaitoAndDetach(Command, Arguments);
 }
