@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     IoGetDeviceInterfaces lists the present interfaces of a class in the order they were enabled, an unchanged state is reported, the instances of a device share the link named without their reference strings, an alias keeps the reference string, the Linked value is written with APCs enabled, and IoUnregisterPlugPlayNotificationEx waits for a running notification
+ * PURPOSE:     IoGetDeviceInterfaces lists the present interfaces of a class in the order they were registered, an unchanged state is reported, the instances of a device share the link named without their reference strings, an alias keeps the reference string, the Linked value is written with APCs enabled, and IoUnregisterPlugPlayNotificationEx waits for a running notification
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -20,6 +20,7 @@ static const DEVPROPKEY TestProperty = {{0x6a1d3c58, 0x2e4f, 0x4b91, {0x8c, 0x07
 static const GUID NotifyInterface = {0x9c4e1b27, 0x5d83, 0x4a6f, {0xb1, 0x2e, 0x7f, 0x05, 0xc9, 0x3a, 0x68, 0xd4}};
 static const GUID UnregisterInterface = {0x2d7f4a90, 0x13b6, 0x4c5e, {0xa8, 0x41, 0x6e, 0x2c, 0x9b, 0x07, 0xf3, 0x5d}};
 static const GUID DisableInterface = {0x5e81c3a6, 0x0f27, 0x4d94, {0xb6, 0x1a, 0x93, 0x4c, 0x2d, 0x7e, 0x58, 0x0b}};
+static const GUID OrderInterface = {0x6c2f9b14, 0x8e3a, 0x4d71, {0x95, 0x0b, 0x3f, 0x7a, 0x1d, 0x62, 0xc8, 0x4e}};
 
 typedef struct _NOTIFY_STATE
 {
@@ -446,6 +447,78 @@ CheckParametersKey(
     ok(RtlEqualUnicodeString(&Name, &Expected, TRUE), "the parameters key of %wZ ends with %wZ\n", Interface, &Name);
 }
 
+static
+VOID
+CheckListedOrder(
+    _In_ const GUID *Class,
+    _In_reads_(Count) PUNICODE_STRING *Expected,
+    _In_ ULONG Count)
+{
+    UNICODE_STRING Entry;
+    PZZWSTR List;
+    PWSTR Next;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = IoGetDeviceInterfaces(Class, NULL, 0, &List);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    Next = List;
+    for (Index = 0; Index < Count; Index++)
+    {
+        RtlInitUnicodeString(&Entry, Next);
+        ok(RtlEqualUnicodeString(&Entry, Expected[Index], TRUE), "listed %wZ at %lu, expected %wZ\n", &Entry, Index, Expected[Index]);
+        if (Entry.Length == 0) break;
+        Next += Entry.Length / sizeof(WCHAR) + 1;
+    }
+    if (Index == Count)
+    {
+        RtlInitUnicodeString(&Entry, Next);
+        ok(Entry.Length == 0, "listed %wZ past the expected entries\n", &Entry);
+    }
+    ExFreePool(List);
+}
+
+static
+VOID
+CheckOrderOfThree(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    UNICODE_STRING ReferenceA = RTL_CONSTANT_STRING(L"A");
+    UNICODE_STRING ReferenceB = RTL_CONSTANT_STRING(L"B");
+    UNICODE_STRING ReferenceC = RTL_CONSTANT_STRING(L"{C}");
+    UNICODE_STRING OrderA = { 0 };
+    UNICODE_STRING OrderB = { 0 };
+    UNICODE_STRING OrderC = { 0 };
+    PUNICODE_STRING Expected[] = { &OrderB, &OrderC, &OrderA };
+    NTSTATUS Status;
+
+    /* Registered B, {C}, A and enabled {C}, A, B: the names, the registrations and the enables each give another order */
+    Status = IoRegisterDeviceInterface(Pdo, &OrderInterface, &ReferenceB, &OrderB);
+    if (NT_SUCCESS(Status)) Status = IoRegisterDeviceInterface(Pdo, &OrderInterface, &ReferenceC, &OrderC);
+    if (NT_SUCCESS(Status)) Status = IoRegisterDeviceInterface(Pdo, &OrderInterface, &ReferenceA, &OrderA);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_once(IoSetDeviceInterfaceState(&OrderC, TRUE), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&OrderA, TRUE), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&OrderB, TRUE), STATUS_SUCCESS);
+        CheckListedOrder(&OrderInterface, Expected, RTL_NUMBER_OF(Expected));
+
+        ok_once(IoSetDeviceInterfaceState(&OrderB, FALSE), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&OrderB, TRUE), STATUS_SUCCESS);
+        CheckListedOrder(&OrderInterface, Expected, RTL_NUMBER_OF(Expected));
+
+        ok_once(IoSetDeviceInterfaceState(&OrderA, FALSE), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&OrderB, FALSE), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&OrderC, FALSE), STATUS_SUCCESS);
+    }
+    RtlFreeUnicodeString(&OrderA);
+    RtlFreeUnicodeString(&OrderB);
+    RtlFreeUnicodeString(&OrderC);
+}
+
 START_TEST(IoInterfaceOrderCheck)
 {
     UNICODE_STRING ReferenceA = RTL_CONSTANT_STRING(L"A");
@@ -522,11 +595,11 @@ START_TEST(IoInterfaceOrderCheck)
         if (NT_SUCCESS(Status))
         {
             RtlInitUnicodeString(&Entry, List);
-            ok(RtlEqualUnicodeString(&Entry, &Second, TRUE), "first listed %wZ, expected %wZ\n", &Entry, &Second);
+            ok(RtlEqualUnicodeString(&Entry, &First, TRUE), "first listed %wZ, expected %wZ\n", &Entry, &First);
             if (Entry.Length != 0)
             {
                 RtlInitUnicodeString(&Entry, List + Entry.Length / sizeof(WCHAR) + 1);
-                ok(RtlEqualUnicodeString(&Entry, &First, TRUE), "second listed %wZ, expected %wZ\n", &Entry, &First);
+                ok(RtlEqualUnicodeString(&Entry, &Second, TRUE), "second listed %wZ, expected %wZ\n", &Entry, &Second);
             }
             ExFreePool(List);
         }
@@ -537,6 +610,8 @@ START_TEST(IoInterfaceOrderCheck)
         ok_once(IoSetDeviceInterfaceState(&Second, FALSE), STATUS_SUCCESS);
         ok_once(LinkStatus(&Second, &ReferenceB, &DeviceName), STATUS_OBJECT_NAME_NOT_FOUND);
     }
+
+    CheckOrderOfThree(Pdo);
 
     Status = IoRegisterDeviceInterface(Pdo, &TestInterface, &ReferenceC, &Third);
     ok_eq_hex(Status, STATUS_SUCCESS);

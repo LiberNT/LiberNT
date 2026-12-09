@@ -846,10 +846,6 @@ IopSetInterfaceState(
             KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
             return Status;
         }
-
-        /* Present interfaces are listed in the order they were enabled, as on Windows 11 */
-        RemoveEntryList(&Interface->ListEntry);
-        InsertTailList(&IopDeviceInterfaceListHead, &Interface->ListEntry);
     }
 
     Interface->Enabled = Enable;
