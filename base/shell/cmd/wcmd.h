@@ -238,7 +238,11 @@ RETURN_CODE WCMD_setshow_default(const WCHAR *args);
 RETURN_CODE WCMD_setshow_env(WCHAR *command);
 RETURN_CODE WCMD_setshow_path(const WCHAR *args);
 RETURN_CODE WCMD_setshow_prompt(void);
+#ifdef __REACTOS__
+RETURN_CODE WCMD_setshow_time(const WCHAR *args);
+#else
 RETURN_CODE WCMD_setshow_time(void);
+#endif
 RETURN_CODE WCMD_shift(const WCHAR *args);
 RETURN_CODE WCMD_start(WCHAR *args);
 RETURN_CODE WCMD_title(const WCHAR *);
@@ -534,4 +538,5 @@ extern WCHAR version_string[];
 #define WCMD_NOCOPYTOSELF     1051
 #ifdef __REACTOS__
 #define WCMD_DIRFILENOTFOUND  1120
+#define WCMD_BADTIME          1121
 #endif

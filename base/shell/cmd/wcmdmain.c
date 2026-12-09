@@ -2684,7 +2684,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_start(parms_start);
         break;
     case WCMD_TIME:
+#ifdef __REACTOS__
+        return_code = WCMD_setshow_time(parms_start);
+#else
         return_code = WCMD_setshow_time();
+#endif
         break;
     case WCMD_TITLE:
         return_code = WCMD_title(parms_start);
