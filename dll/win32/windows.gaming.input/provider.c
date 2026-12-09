@@ -25,6 +25,7 @@
 #include "provider.h"
 #include "weakref.h"
 #include "hidusage.h"
+#include "setupapi.h"
 
 #include "wine/debug.h"
 
@@ -164,13 +165,26 @@ static HRESULT WINAPI wine_provider_get_NonRoamableId( IWineGameControllerProvid
 static HRESULT WINAPI wine_provider_get_DisplayName( IWineGameControllerProvider *iface, HSTRING *value )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    DIDEVICEINSTANCEW instance = {.dwSize = sizeof(DIDEVICEINSTANCEW)};
-    HRESULT hr;
+    SP_DEVICE_INTERFACE_DATA iface_data = {.cbSize = sizeof(iface_data)};
+    SP_DEVINFO_DATA device_data = {.cbSize = sizeof(device_data)};
+    WCHAR description[MAX_PATH];
+    HDEVINFO set;
+    DWORD error;
+    BOOL ret;
 
     TRACE( "iface %p, value %p\n", iface, value );
 
-    if (FAILED(hr = IDirectInputDevice8_GetDeviceInfo( impl->dinput_device, &instance ))) return hr;
-    return WindowsCreateString( instance.tszProductName, wcslen( instance.tszProductName ), value );
+    set = SetupDiCreateDeviceInfoList( NULL, NULL );
+    if (set == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32( GetLastError() );
+    ret = SetupDiOpenDeviceInterfaceW( set, impl->device_path, 0, &iface_data ) &&
+          SetupDiEnumDeviceInfo( set, 0, &device_data ) &&
+          SetupDiGetDeviceRegistryPropertyW( set, &device_data, SPDRP_DEVICEDESC, NULL, (BYTE *)description,
+                                             sizeof(description), NULL );
+    error = GetLastError();
+    SetupDiDestroyDeviceInfoList( set );
+    if (!ret) return HRESULT_FROM_WIN32( error );
+
+    return WindowsCreateString( description, wcslen( description ), value );
 }
 
 static BOOL CALLBACK count_ffb_axes( const DIDEVICEOBJECTINSTANCEW *obj, void *args )
