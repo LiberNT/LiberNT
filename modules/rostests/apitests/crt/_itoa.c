@@ -34,7 +34,7 @@ static const ITOA_CASE Cases[] =
 
 START_TEST(_itoa)
 {
-    HMODULE Msvcrt = GetModuleHandleA("msvcrt.dll");
+    HMODULE Msvcrt = GetModuleHandleA(TEST_DLL_NAME);
     PFN_ITOA p_itoa = (PFN_ITOA)GetProcAddress(Msvcrt, "_itoa");
     PFN_ITOW p_itow = (PFN_ITOW)GetProcAddress(Msvcrt, "_itow");
 
