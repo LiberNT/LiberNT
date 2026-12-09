@@ -4998,6 +4998,58 @@ static void TestRegionalLongTimeSequences(void)
     }
 }
 
+static void TestRegionalShortTimeSequences(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Am;
+        const WCHAR *Pm;
+        unsigned int Count;
+        const WCHAR *Pictures[6];
+    } Cases[] =
+    {
+        {L"aa", L"\x0031\x003a\x0030\x0034\x202f\x0073\x0061\x0061\x006b\x0075", L"\x0035\x003a\x0030\x0034\x202f\x0063\x0061\x0072\x0072\x0061", 2, {L"\x0068\x003a\x006d\x006d\x202f\x0074\x0074", L"HH:mm"}},
+        {L"cop-EG", L"01:04", L"17:04", 4, {L"HH:mm", L"hh:mm tt", L"H:mm", L"h:mm tt"}},
+        {L"fr-TD", L"\x0031\x003a\x0030\x0034\x202f\x0041\x004d", L"\x0035\x003a\x0030\x0034\x202f\x0050\x004d", 2, {L"\x0068\x003a\x006d\x006d\x202f\x0074\x0074", L"HH:mm"}},
+        {L"ku-Latn-IQ", L"\x0030\x0031\x003a\x0030\x0034\x0020\x067e\x002e\x0646", L"\x0030\x0035\x003a\x0030\x0034\x0020\x062f\x002e\x0646", 2, {L"hh:mm tt", L"HH:mm"}},
+        {L"pa-IN", L"\x0a38\x0a35\x0a47\x0a30\x0020\x0030\x0031\x003a\x0030\x0034", L"\x0a36\x0a3e\x0a2e\x0020\x0030\x0035\x003a\x0030\x0034", 4, {L"tt hh:mm", L"tt h:mm", L"H:mm", L"HH:mm"}},
+        {L"sv-AX", L"01:04", L"17:04", 2, {L"HH:mm", L"HH.mm"}},
+        {L"en-US", L"1:04 AM", L"5:04 PM", 4, {L"h:mm tt", L"hh:mm tt", L"H:mm", L"HH:mm"}},
+    };
+    SYSTEMTIME Time = {2026, 1, 0, 1, 1, 4, 59, 0};
+    WCHAR Value[160];
+    unsigned int i, j;
+    INT Size;
+    BOOL Result;
+    const WCHAR *Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct time_picture_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
+
+        Expected = Cases[i].Pictures[0];
+        Size = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SSHORTTIME | LOCALE_NOUSEROVERRIDE,
+                               Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+           "Time picture case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        for (j = 0; j < 2; ++j)
+        {
+            Time.wHour = j ? 17 : 1;
+            Expected = j ? Cases[i].Pm : Cases[i].Am;
+            Size = GetTimeFormatEx(Cases[i].Locale, TIME_NOSECONDS, &Time, NULL, Value, ARRAYSIZE(Value));
+            ok(Size == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+               "Default time case %u,%u returned %d and %s.\n",
+               i, j, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        }
+        Result = EnumTimeFormatsEx(CaptureTimePicture, Cases[i].Locale, TIME_NOSECONDS, (LPARAM)&Sequence);
+        ok(Result && Sequence.Match && Sequence.Index == Sequence.Count,
+           "Time picture sequence %u returned %d, %u entries and match %d.\n",
+           i, Result, Sequence.Index, Sequence.Match);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5060,6 +5112,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalShortTimeSequences();
     TestRegionalLongTimeSequences();
     TestRegionalRegularLabelsWide();
     TestRegionalShortestLabelsWide();
