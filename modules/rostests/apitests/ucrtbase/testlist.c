@@ -120,6 +120,7 @@ extern void func_runtime_exit_child(void);
 extern void func_runtime_controlfp_secure(void);
 extern void func_runtime_handler_state(void);
 extern void func_runtime_terminate(void);
+extern void func_runtime_se_translator(void);
 extern void func_runtime_fma3(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
@@ -572,6 +573,7 @@ const struct test winetest_testlist[] =
     { "runtime_controlfp_secure", func_runtime_controlfp_secure },
     { "runtime_handler_state", func_runtime_handler_state },
     { "runtime_terminate", func_runtime_terminate },
+    { "runtime_se_translator", func_runtime_se_translator },
     { "runtime_fma3", func_runtime_fma3 },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
