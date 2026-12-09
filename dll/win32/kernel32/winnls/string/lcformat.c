@@ -605,6 +605,41 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
   return bRtlText ? DATE_RTLREADING : DATE_LTRREADING;
 }
 
+static LPCWSTR NLS_FindTerminalTimeLiteral(LPCWSTR format, DWORD flags)
+{
+  LPCWSTR gap = format, suffix = NULL;
+  BOOL quoted = FALSE, has_quote = FALSE;
+
+  while (*format)
+  {
+    WCHAR field = *format++;
+
+    if (IsLiteralMarker(field))
+    {
+      quoted = !quoted;
+      has_quote = TRUE;
+    }
+    else if (!quoted && IsTimeFmtChar(field))
+    {
+      if (suffix || (field == 't' && (flags & TIME_NOTIMEMARKER)))
+        return NULL;
+
+      if ((field == 'm' && (flags & TIME_NOMINUTESORSECONDS)) ||
+          (field == 's' && (flags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS))))
+      {
+        if (!has_quote)
+          return NULL;
+        suffix = gap;
+      }
+      while (*format == field)
+        format++;
+      gap = format;
+      has_quote = FALSE;
+    }
+  }
+  return suffix;
+}
+
 /******************************************************************************
  * NLS_GetDateTimeFormatW <internal>
  *
@@ -619,7 +654,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                                   LPWSTR lpStr, INT cchOut)
 {
   const NLS_FORMAT_NODE *node;
-  LPCWSTR time_marker = NULL, shortest_time_marker = NULL;
+  LPCWSTR time_marker = NULL, shortest_time_marker = NULL, terminal_time_literal = NULL;
   WCHAR time_marker_buffer[80], shortest_time_marker_buffer[80];
   DWORD time_locale_flags = dwFlags & LOCALE_NOUSEROVERRIDE;
   SYSTEMTIME st;
@@ -918,6 +953,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   {
     BOOL morning = lpTime->wHour < 12;
 
+    if ((dwFlags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS)) && wcschr(lpFormat, '\''))
+      terminal_time_literal = NLS_FindTerminalTimeLiteral(lpFormat, dwFlags);
+
     time_marker = morning ? GetAM(node) : GetPM(node);
     if (!(dwFlags & TIME_NOTIMEMARKER))
     {
@@ -946,6 +984,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   /* Format the output */
   while (*lpFormat)
   {
+    BOOL terminal_literal = terminal_time_literal && lpFormat >= terminal_time_literal;
+
+    if (terminal_literal && IsTimeFmtChar(*lpFormat))
+      break;
+
     if (IsLiteralMarker(*lpFormat))
     {
       if (wcMark)
@@ -971,7 +1014,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
             break; /* Terminating literal marker */
         }
 
-        if (!skipped_time_field)
+        if (!skipped_time_field && (!terminal_literal || !IsLiteralMarker(*lpFormat)))
         {
           if (cchOut && cchWritten < cchOut)
             lpStr[cchWritten] = *lpFormat;
@@ -1321,7 +1364,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     else
     {
       /* Literal character */
-      if (!skipped_time_field || (skipped_time_field != 't' && *lpFormat == ' '))
+      if (!terminal_literal && (!skipped_time_field || (skipped_time_field != 't' && *lpFormat == ' ')))
       {
         if (cchOut && cchWritten < cchOut)
           lpStr[cchWritten] = *lpFormat;

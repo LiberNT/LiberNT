@@ -4465,6 +4465,42 @@ static void TestTimeComponentBounds(void)
        Result, Result > 0 ? wine_dbgstr_a(Ansi) : "(none)");
 }
 
+static void TestQuotedTerminalTimeField(void)
+{
+    static const struct
+    {
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+        DWORD Flags;
+    } Cases[] =
+    {
+        {L"HH ':' mm", L"14:", TIME_NOMINUTESORSECONDS},
+        {L"HH:mm':'ss'!'", L"14:07:", TIME_NOSECONDS},
+        {L"'prefix 'mm", L"prefix ", TIME_NOMINUTESORSECONDS},
+        {L"HH'foo''bar'mm", L"14foobar", TIME_NOMINUTESORSECONDS},
+        {L"H'\x6642' m'\x5206's", L"14\x6642 7\x5206", TIME_NOSECONDS},
+        {L"HH'foo'...mm", L"14foo", TIME_NOMINUTESORSECONDS},
+        {L"HH'foo''bar'mm", L"14foo'bar07", 0},
+        {L"HH mm", L"14", TIME_NOMINUTESORSECONDS},
+    };
+    static const SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    WCHAR Value[24];
+    unsigned int i;
+    INT Size, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, NULL, 0);
+        ok(Size == Expected, "Quoted time case %u returned size %d, expected %d.\n",
+           i, Size, Expected);
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, Value, Expected);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Quoted time case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4527,6 +4563,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestQuotedTerminalTimeField();
     TestTimeComponentBounds();
     TestRegionalShortestMarkers();
     TestThreeLetterTimeMarker();
