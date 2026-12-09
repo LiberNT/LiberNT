@@ -585,7 +585,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   LANGID calendar_language = LANGIDFROMLCID(calendar_lcid);
   BOOL malaysian_hijri_locale = calendar_language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
                                calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
-  BOOL lunar_date, persian_date, us_gregorian_alternate = FALSE;
+  LPCWSTR calendar_name = name;
+  WCHAR resolved_calendar_name[LOCALE_NAME_MAX_LENGTH];
+  BOOL lunar_date, persian_date, gregorian_alternate = FALSE, us_gregorian_alternate = FALSE;
   BOOL japanese_era;
   PCJAPANESE_ERA era = NULL;
   DWORD calendar = 0, korean_year_offset = 0;
@@ -616,6 +618,24 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       }
       else if (korean_locale)
         calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
+      else if (optional_calendar == CAL_GREGORIAN && !thai_locale)
+      {
+        DWORD default_calendar;
+
+        if (NLS_QueryFormatField(lcid, name, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                                 (LPWSTR)&default_calendar, sizeof(default_calendar) / sizeof(WCHAR)) &&
+            default_calendar == CAL_PERSIAN)
+        {
+          DWORD id;
+
+          calendar = CAL_GREGORIAN;
+          gregorian_alternate = TRUE;
+          if (name[0] && lcid == LOCALE_CUSTOM_UNSPECIFIED &&
+              !GetCalendarInfoEx(name, calendar, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER, NULL, 0, &id) &&
+              ResolveLocaleName(name, resolved_calendar_name, ARRAY_SIZE(resolved_calendar_name)) > 1)
+            calendar_name = resolved_calendar_name;
+        }
+      }
       else if (optional_calendar == CAL_HIJRI ||
                (arabic_locale && optional_calendar == CAL_UMALQURA))
         calendar = optional_calendar;
@@ -697,6 +717,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       else if (calendar == CAL_THAI && ((dwFlags & LOCALE_NOUSEROVERRIDE) || calendar_lcid != GetUserDefaultLCID()))
         picture_calendar = CAL_THAI;
     }
+    else if (gregorian_alternate)
+      picture_calendar = CAL_GREGORIAN;
     else if (us_gregorian_alternate)
       picture_calendar = CAL_GREGORIAN_US;
 
@@ -709,7 +731,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         type = CAL_SYEARMONTH;
       else if (dwFlags & DATE_LONGDATE)
         type = CAL_SLONGDATE;
-      if (NLS_QueryCalendarField(lcid, name, picture_calendar, type | CAL_NOUSEROVERRIDE,
+      if (NLS_QueryCalendarField(lcid, calendar_name, picture_calendar, type | CAL_NOUSEROVERRIDE,
                                  builtin_format, ARRAY_SIZE(builtin_format), NULL) > 1)
         lpFormat = builtin_format;
       SetLastError(error);
@@ -1024,7 +1046,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
           DWORD error = GetLastError();
           CALID era_calendar = calendar ? calendar : CAL_GREGORIAN;
           CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
-          INT size = NLS_QueryCalendarField(lcid, name, era_calendar, type, buff, ARRAY_SIZE(buff), NULL);
+          INT size = NLS_QueryCalendarField(lcid, calendar_name, era_calendar, type, buff, ARRAY_SIZE(buff), NULL);
           SetLastError(error);
           if (size > 1)
           {
@@ -1371,19 +1393,16 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
   if (localename)
   {
     LANGID language = PRIMARYLANGID(LANGIDFROMLCID(lcid));
+    DWORD error = GetLastError();
+    DWORD active_calendar = 0;
+    INT size = GetLocaleInfoEx(localename, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER |
+                               (flags & LOCALE_NOUSEROVERRIDE), (LPWSTR)&active_calendar,
+                               sizeof(active_calendar) / sizeof(WCHAR));
 
-    if (!(flags & DATE_USE_ALT_CALENDAR))
-    {
-      DWORD error = GetLastError();
-      DWORD active_calendar = 0;
-      INT size = GetLocaleInfoEx(localename, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER |
-                                 (flags & LOCALE_NOUSEROVERRIDE), (LPWSTR)&active_calendar,
-                                 sizeof(active_calendar) / sizeof(WCHAR));
-      SetLastError(error);
-      if (size && active_calendar == CAL_PERSIAN)
-        return NLS_GetDateTimeFormatW(lcid, localename, flags, DATE_DATEVARSONLY, date,
-                                      format, outbuf, bufsize);
-    }
+    SetLastError(error);
+    if (size && active_calendar == CAL_PERSIAN)
+      return NLS_GetDateTimeFormatW(lcid, localename, flags, DATE_DATEVARSONLY, date,
+                                    format, outbuf, bufsize);
 
     if ((language == LANG_JAPANESE || language == LANG_KOREAN) &&
         LocaleNameToLCID(localename, LOCALE_ALLOW_NEUTRAL_NAMES) ==

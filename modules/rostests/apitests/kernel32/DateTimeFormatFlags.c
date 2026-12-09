@@ -3274,6 +3274,55 @@ static void TestPersianGregorianCalendarMetadata(void)
            "Gregorian metadata case %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
     }
 }
+static void TestPersianGregorianAlternateDates(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        SYSTEMTIME Date;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"fa-IR", {1601, 1, 0, 1}, DATE_SHORTDATE, NULL,
+         L"01/01/1601"},
+        {L"fa-IR", {1601, 1, 0, 1}, DATE_LONGDATE, NULL,
+         L"\x062f\x0648\x0634\x0646\x0628\x0647, 01 \x0698\x0627\x0646\x0648\x064a\x0647 1601"},
+        {L"fa-IR", {1601, 1, 0, 1}, DATE_YEARMONTH, NULL,
+         L"\x0698\x0627\x0646\x0648\x064a\x0647, 1601"},
+        {L"fa-IR-x-lab", {1601, 1, 0, 1}, 0, L"g yyyy/MM/dd ddd",
+         L"\x0628\x0639\x062f \x0627\x0632 \x0645\x06cc\x0644\x0627\x062f \x0645\x0633\x06cc\x062d 1601/01/01 \x062f\x0648\x0634\x0646\x0628\x0647"},
+        {L"prs", {2025, 3, 0, 21}, 0, L"g yyyy/MM/dd ddd",
+         L"\x0628\x0639\x062f \x0627\x0632 \x0645\x06cc\x0644\x0627\x062f \x0645\x0633\x06cc\x062d 2025/03/21 \x062c\x0645\x0639\x0647"},
+        {L"ckb-IR", {2025, 3, 0, 21}, DATE_SHORTDATE, NULL,
+         L"2025-03-21"},
+        {L"ps-AF", {2025, 3, 0, 21}, 0, L"g yyyy/MM/dd ddd",
+         L"\x0645. 2025/03/21 \x062c\x0645\x0639\x0647"},
+        {L"uz-Arab-AF", {2025, 3, 0, 21}, DATE_SHORTDATE, NULL,
+         L"2025/3/21"},
+    };
+    static const SYSTEMTIME Date = {2025, 3, 0, 21};
+    const LCID Locale = LocaleNameToLCID(L"fa-IR", 0);
+    WCHAR Text[128];
+    CHAR AnsiText[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, Cases[i].Flags | DATE_USE_ALT_CALENDAR, &Cases[i].Date,
+                               Cases[i].Picture, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Gregorian date case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+    Size = GetDateFormatW(Locale, DATE_USE_ALT_CALENDAR, &Date, NULL, Text, ARRAYSIZE(Text));
+    ok(Size == 11 && !lstrcmpW(Text, L"21/03/2025"),
+       "Gregorian LCID date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    Size = GetDateFormatA(Locale, DATE_USE_ALT_CALENDAR, &Date, NULL, AnsiText, ARRAYSIZE(AnsiText));
+    ok(Size == 11 && !lstrcmpA(AnsiText, "21/03/2025"),
+       "Gregorian ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3336,6 +3385,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestPersianGregorianAlternateDates();
     TestPersianGregorianCalendarMetadata();
     TestHijriAlternateDates();
     TestHijriAlternateMetadata();
