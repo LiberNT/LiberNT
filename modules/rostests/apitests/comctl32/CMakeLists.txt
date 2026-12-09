@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ButtonClickPoint.c
     ButtonImeContext.c
     ClassModule.c
+    ComboCloseSelect.c
     ControlBackground.c
     DllGetVersion.c
     EditCreateNotify.c

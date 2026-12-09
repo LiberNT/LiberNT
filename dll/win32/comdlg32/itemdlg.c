@@ -83,6 +83,9 @@ typedef struct {
     struct list sub_cctrls;
     struct list sub_cctrls_entry;
     struct list sub_items;
+#ifdef __REACTOS__
+    LPWSTR label;
+#endif
 } customctrl;
 
 typedef struct {
@@ -1036,6 +1039,59 @@ static inline customctrl *get_cctrl(FileDialogImpl *This, DWORD ctlid)
     return NULL;
 }
 
+#ifdef __REACTOS__
+static void ctrl_resize_text(HWND hctrl, LPCWSTR text, UINT min_width, UINT max_width, BOOL multiline)
+{
+    UINT final_width;
+    UINT lines, final_height;
+    SIZE size;
+    RECT rc;
+    HDC hdc;
+    const WCHAR *c;
+    HFONT font;
+
+    hdc = GetDC(hctrl);
+    font = (HFONT)SendMessageW(hctrl, WM_GETFONT, 0, 0);
+    font = SelectObject(hdc, font);
+    GetTextExtentPoint32W(hdc, text, lstrlenW(text), &size);
+    SelectObject(hdc, font);
+    ReleaseDC(hctrl, hdc);
+
+    if(text[0] && multiline)
+    {
+        /* FIXME: line-wrap */
+        for(lines = 1, c = text; *c != '\0'; c++)
+            if(*c == '\n') lines++;
+
+        final_height = size.cy*lines + 2*4;
+    }
+    else
+    {
+        GetWindowRect(hctrl, &rc);
+        final_height = rc.bottom - rc.top;
+    }
+
+    final_width = min(max(size.cx, min_width) + 4, max_width);
+    SetWindowPos(hctrl, NULL, 0, 0, final_width, final_height,
+                 SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+}
+
+static void ctrl_resize(HWND hctrl, UINT min_width, UINT max_width, BOOL multiline)
+{
+    LPWSTR text;
+    UINT len;
+
+    TRACE("\n");
+
+    len = SendMessageW(hctrl, WM_GETTEXTLENGTH, 0, 0);
+    text = malloc(sizeof(WCHAR)*(len+1));
+    if(!text) return;
+    SendMessageW(hctrl, WM_GETTEXT, len+1, (LPARAM)text);
+    text[len] = 0;
+    ctrl_resize_text(hctrl, text, min_width, max_width, multiline);
+    free(text);
+}
+#else
 static void ctrl_resize(HWND hctrl, UINT min_width, UINT max_width, BOOL multiline)
 {
     LPWSTR text;
@@ -1081,6 +1137,7 @@ static void ctrl_resize(HWND hctrl, UINT min_width, UINT max_width, BOOL multili
 
     free(text);
 }
+#endif
 
 static UINT ctrl_get_height(customctrl *ctrl) {
     RECT rc;
@@ -1114,6 +1171,9 @@ static void ctrl_free(customctrl *ctrl)
     }
 
     DestroyWindow(ctrl->hwnd);
+#ifdef __REACTOS__
+    free(ctrl->label);
+#endif
     free(ctrl);
 }
 
@@ -1138,7 +1198,11 @@ static void customctrl_resize(FileDialogImpl *This, customctrl *ctrl)
         break;
     case IDLG_CCTRL_VISUALGROUP:
         total_height = 0;
+#ifdef __REACTOS__
+        ctrl_resize_text(ctrl->hwnd, ctrl->label ? ctrl->label : L"", 0, This->cctrl_indent, TRUE);
+#else
         ctrl_resize(ctrl->hwnd, 0, This->cctrl_indent, TRUE);
+#endif
 
         LIST_FOR_EACH_ENTRY(sub_ctrl, &ctrl->sub_cctrls, customctrl, sub_cctrls_entry)
         {
@@ -1304,6 +1368,22 @@ static LRESULT CALLBACK notifysink_proc(HWND hwnd, UINT message, WPARAM wparam, 
     case WM_NCCREATE:         return notifysink_on_create(hwnd, (CREATESTRUCTW*)lparam);
     case WM_COMMAND:          return notifysink_on_wm_command(This, hwnd, wparam, lparam);
     case WM_NOTIFY:           return notifysink_on_wm_notify(This, hwnd, wparam, lparam);
+#ifdef __REACTOS__
+    case WM_DRAWITEM:
+    {
+        const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lparam;
+        RECT text_rc;
+
+        ctrl = (customctrl*)GetWindowLongPtrW(dis->hwndItem, GWLP_USERDATA);
+        if(!ctrl || ctrl->type != IDLG_CCTRL_VISUALGROUP)
+            break;
+        text_rc = dis->rcItem;
+        FillRect(dis->hDC, &text_rc, GetSysColorBrush(COLOR_3DFACE));
+        if(ctrl->label)
+            DrawTextW(dis->hDC, ctrl->label, -1, &text_rc, DT_LEFT | DT_WORDBREAK);
+        return TRUE;
+    }
+#endif
     case WM_SIZE:
         hwnd_child = GetPropW(hwnd, L"nfs_child");
         ctrl = (customctrl*)GetWindowLongPtrW(hwnd_child, GWLP_USERDATA);
@@ -2376,7 +2456,11 @@ static LRESULT on_browse_forward(FileDialogImpl *This)
 
 static LRESULT on_command_filetype(FileDialogImpl *This, WPARAM wparam, LPARAM lparam)
 {
+#ifdef __REACTOS__
+    if(HIWORD(wparam) == CBN_SELCHANGE || HIWORD(wparam) == CBN_SELENDOK)
+#else
     if(HIWORD(wparam) == CBN_SELCHANGE)
+#endif
     {
         LPWSTR filename = NULL;
         UINT prev_index = This->filetypeindex;
@@ -4264,11 +4348,26 @@ static HRESULT WINAPI IFileDialogCustomize_fnSetControlLabel(IFileDialogCustomiz
 
     switch(ctrl->type)
     {
+#ifdef __REACTOS__
+    case IDLG_CCTRL_VISUALGROUP:
+    {
+        LPWSTR label = NULL;
+
+        if(pszLabel && !(label = wcsdup(pszLabel)))
+            return E_OUTOFMEMORY;
+        free(ctrl->label);
+        ctrl->label = label;
+        InvalidateRect(ctrl->hwnd, NULL, TRUE);
+        break;
+    }
+#endif
     case IDLG_CCTRL_MENU:
     case IDLG_CCTRL_PUSHBUTTON:
     case IDLG_CCTRL_CHECKBUTTON:
     case IDLG_CCTRL_TEXT:
+#ifndef __REACTOS__
     case IDLG_CCTRL_VISUALGROUP:
+#endif
         SendMessageW(ctrl->hwnd, WM_SETTEXT, 0, (LPARAM)pszLabel);
         break;
     case IDLG_CCTRL_OPENDROPDOWN:
@@ -4872,6 +4971,17 @@ static HRESULT WINAPI IFileDialogCustomize_fnStartVisualGroup(IFileDialogCustomi
     if(This->cctrl_active_vg)
         return E_UNEXPECTED;
 
+#ifdef __REACTOS__
+    hr = cctrl_create_new(This, dwIDCtl, NULL, WC_STATICW, SS_OWNERDRAW, 0,
+                          This->cctrl_def_height, &vg);
+    if(SUCCEEDED(hr))
+    {
+        vg->type = IDLG_CCTRL_VISUALGROUP;
+        if(pszLabel)
+            vg->label = wcsdup(pszLabel);
+        This->cctrl_active_vg = vg;
+    }
+#else
     hr = cctrl_create_new(This, dwIDCtl, pszLabel, WC_STATICW, 0, 0,
                           This->cctrl_def_height, &vg);
     if(SUCCEEDED(hr))
@@ -4879,6 +4989,7 @@ static HRESULT WINAPI IFileDialogCustomize_fnStartVisualGroup(IFileDialogCustomi
         vg->type = IDLG_CCTRL_VISUALGROUP;
         This->cctrl_active_vg = vg;
     }
+#endif
 
     return hr;
 }
