@@ -595,7 +595,7 @@ NdisSgQueueMessageDpcs(
     {
         InterlockedExchange(&NdisSgDpcMessages, 0);
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-        Processor = KeGetCurrentProcessorNumber();
+        Processor = KeGetCurrentProcessorIndex();
         First = NdisMQueueDpc(InterruptHandle, 0, 1UL << Processor, NULL);
         Second = NdisMQueueDpc(InterruptHandle, 1, 1UL << Processor, NULL);
         KeLowerIrql(OldIrql);
