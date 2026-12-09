@@ -6933,6 +6933,78 @@ static void TestJapaneseEnglishEraEnumeration(void)
     }
 }
 
+static unsigned int CalendarYearEnumerationCount;
+
+static BOOL CALLBACK CountCalendarYearExEx(WCHAR *Text, CALID Calendar, LPWSTR Reserved, LPARAM Data)
+{
+    ++CalendarYearEnumerationCount;
+    return TRUE;
+}
+
+static BOOL CALLBACK CountCalendarYearW(WCHAR *Text)
+{
+    ++CalendarYearEnumerationCount;
+    return TRUE;
+}
+
+static BOOL CALLBACK CountCalendarYearA(char *Text)
+{
+    ++CalendarYearEnumerationCount;
+    return TRUE;
+}
+
+static void TestCalendarYearEnumerationAvailability(void)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        LCID Locale;
+        CALID Calendar;
+        BOOL Registered;
+    } Cases[] =
+    {
+        {L"en-US", 0x0409, CAL_JAPAN, FALSE},
+        {L"ja-JP", 0x0411, CAL_JAPAN, TRUE},
+        {L"th-TH", 0x041e, CAL_GREGORIAN_US, FALSE},
+        {L"ar-SA", 0x0401, CAL_HIJRI, TRUE},
+    };
+    const CALTYPE Type = CAL_ITWODIGITYEARMAX | CAL_NOUSEROVERRIDE;
+    WCHAR Text[16];
+    unsigned int Index, Api;
+    BOOL Result;
+    DWORD Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Result = GetCalendarInfoEx(Cases[Index].Name, Cases[Index].Calendar, NULL,
+                                   Type, Text, ARRAYSIZE(Text), NULL);
+        ok(Result > 1, "Calendar year query %u returned %d.\n", Index, Result);
+
+        for (Api = 0; Api < 3; ++Api)
+        {
+            CalendarYearEnumerationCount = 0;
+            if (Api == 0)
+                Result = EnumCalendarInfoExEx(CountCalendarYearExEx, Cases[Index].Name,
+                                             Cases[Index].Calendar, NULL, Type, 0);
+            else if (Api == 1)
+                Result = EnumCalendarInfoW(CountCalendarYearW, Cases[Index].Locale,
+                                           Cases[Index].Calendar, Type);
+            else
+                Result = EnumCalendarInfoA(CountCalendarYearA, Cases[Index].Locale,
+                                           Cases[Index].Calendar, Type);
+            Error = GetLastError();
+            if (Cases[Index].Registered)
+                ok(Result && CalendarYearEnumerationCount == 1,
+                   "Registered calendar %u API %u returned %d with %u callbacks.\n",
+                   Index, Api, Result, CalendarYearEnumerationCount);
+            else
+                ok(!Result && Error == ERROR_INVALID_PARAMETER && !CalendarYearEnumerationCount,
+                   "Unregistered calendar %u API %u returned %d, error %lu and %u callbacks.\n",
+                   Index, Api, Result, Error, CalendarYearEnumerationCount);
+        }
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6995,6 +7067,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestCalendarYearEnumerationAvailability();
     TestJapaneseEnglishEraEnumeration();
     TestAnsiCalendarWideFields();
     TestAnsiCalendarGenitiveOption();
