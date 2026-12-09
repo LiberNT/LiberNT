@@ -3,6 +3,7 @@ list(APPEND SOURCE
     cmd.c
     confirm.c
     ctrlc.c
+    date.c
     dir.c
     fc.c
     more.c
