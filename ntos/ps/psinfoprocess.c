@@ -1134,7 +1134,7 @@ NtQueryInformationProcess(
             break;
 
         case ProcessPriorityBoost:
-            Value = Process->Pcb.DisableBoost ? 0 : 1;
+            Value = Process->Pcb.DisableBoost ? 1 : 0;
 
             Status = PspReturnInformation(ProcessInformation,
                                           ProcessInformationLength,

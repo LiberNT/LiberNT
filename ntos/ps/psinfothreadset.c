@@ -601,7 +601,7 @@ NtSetInformationThread(
                                                     sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
-            KeSetDisableBoostThread(&Thread->Tcb, (BOOLEAN)(Value == 0));
+            KeSetDisableBoostThread(&Thread->Tcb, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 
