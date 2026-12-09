@@ -197,6 +197,7 @@ search_lfind.c
     ../crt/ceil.c
     strstr.c
     iswupper.c
+    ../crt/floor.c
     nearbyint.c
     _mblen_l.c
     iswalpha.c

@@ -287,6 +287,7 @@ extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_strstr(void);
 extern void func_iswupper(void);
+extern void func_floor(void);
 extern void func_nearbyint(void);
 extern void func__mblen_l(void);
 extern void func_iswalpha(void);
@@ -785,6 +786,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "strstr", func_strstr },
     { "iswupper", func_iswupper },
+    { "floor", func_floor },
     { "nearbyint", func_nearbyint },
     { "_mblen_l", func__mblen_l },
     { "iswalpha", func_iswalpha },
