@@ -56,6 +56,59 @@ IDirect3D8 * WINAPI DECLSPEC_HOTPATCH Direct3DCreate8(UINT sdk_version)
 }
 
 /* FIXME: We should probably use libvkd3d-shader for validation. */
+static BOOL d3d8_declaration_has_input(const DWORD *declaration, DWORD reg)
+{
+    const DWORD *token;
+
+    for (token = declaration; *token != D3DVSD_END(); token += parse_token(token))
+    {
+        DWORD type = (*token & D3DVSD_TOKENTYPEMASK) >> D3DVSD_TOKENTYPESHIFT;
+
+        if ((type == D3DVSD_TOKEN_STREAMDATA && !(*token & D3DVSD_DATALOADTYPEMASK))
+                || type == D3DVSD_TOKEN_TESSELLATOR)
+        {
+            if (((*token & D3DVSD_VERTEXREGMASK) >> D3DVSD_VERTEXREGSHIFT) == reg)
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static const char *d3d8_validate_vs_registers(const DWORD *vs_code, const DWORD *declaration, const D3DCAPS8 *caps)
+{
+    const DWORD *token = vs_code + 1;
+
+    while (*token != D3DVS_END())
+    {
+        DWORD opcode = *token & D3DSI_OPCODE_MASK;
+
+        if (opcode == D3DSIO_COMMENT)
+        {
+            token += 1 + ((*token & D3DSI_COMMENTSIZE_MASK) >> D3DSI_COMMENTSIZE_SHIFT);
+            continue;
+        }
+        ++token;
+        if (opcode == D3DSIO_DEF)
+        {
+            token += 5;
+            continue;
+        }
+        for (; *token & 0x80000000; ++token)
+        {
+            DWORD type = *token & D3DSP_REGTYPE_MASK;
+            DWORD reg = *token & 0x000007ff;
+
+            if (type == D3DSPR_INPUT && declaration && !d3d8_declaration_has_input(declaration, reg))
+                return "Input register not declared.\n";
+            /* TODO: range of relatively addressed constants. */
+            if (type == D3DSPR_CONST && caps && !(*token & D3DVS_ADDRESSMODE_MASK)
+                    && reg >= caps->MaxVertexShaderConst)
+                return "Constant register out of range.\n";
+        }
+    }
+    return NULL;
+}
+
 HRESULT WINAPI ValidateVertexShader(const DWORD *vs_code, const DWORD *declaration,
         const D3DCAPS8 *caps, BOOL return_error, char **errors)
 {
@@ -88,6 +141,10 @@ HRESULT WINAPI ValidateVertexShader(const DWORD *vs_code, const DWORD *declarati
         message = "Shader version not supported by caps.\n";
         goto done;
     }
+
+    if ((message = d3d8_validate_vs_registers(vs_code, declaration, caps)))
+        goto done;
+    message = "";
 
     hr = S_OK;
 
