@@ -140,6 +140,13 @@ FileFlush(PVOID Context, ULONG64 Offset, ULONG Length)
     TEST_FILE *File = Context;
     ULONG64 Page;
 
+    if (__sync_bool_compare_and_swap(&File->PauseNextFlush, 1, 0))
+    {
+        __atomic_store_n(&File->FlushPaused, 1, __ATOMIC_RELEASE);
+        while (!__atomic_load_n(&File->FlushResume, __ATOMIC_ACQUIRE))
+            sched_yield();
+    }
+
     if (__atomic_load_n(&File->FlushFailuresLeft, __ATOMIC_SEQ_CST) > 0)
     {
         __sync_fetch_and_add(&File->FlushFailuresLeft, -1);
