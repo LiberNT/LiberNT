@@ -3823,6 +3823,430 @@ err:
     return hr;
 }
 
+struct animation_keys
+{
+    D3DXKEY_VECTOR3 *scale;
+    D3DXKEY_QUATERNION *rotation;
+    D3DXKEY_VECTOR3 *translation;
+    UINT scale_count;
+    UINT rotation_count;
+    UINT translation_count;
+};
+
+static void free_animation_keys(struct animation_keys *keys)
+{
+    free(keys->scale);
+    free(keys->rotation);
+    free(keys->translation);
+}
+
+static void *grow_animation_keys(void *keys, UINT count, UINT added, size_t size)
+{
+    if (added > (UINT_MAX - count) || count + added > SIZE_MAX / size)
+        return NULL;
+    return realloc(keys, (count + added) * size);
+}
+
+static HRESULT append_animation_keys(struct animation_keys *keys, DWORD key_type, DWORD key_count)
+{
+    void *grown;
+
+    if (key_type == 0 || key_type == 4)
+    {
+        if (!(grown = grow_animation_keys(keys->rotation, keys->rotation_count, key_count, sizeof(*keys->rotation))))
+            return E_OUTOFMEMORY;
+        keys->rotation = grown;
+    }
+    if (key_type == 1 || key_type == 4)
+    {
+        if (!(grown = grow_animation_keys(keys->scale, keys->scale_count, key_count, sizeof(*keys->scale))))
+            return E_OUTOFMEMORY;
+        keys->scale = grown;
+    }
+    if (key_type == 2 || key_type == 4)
+    {
+        if (!(grown = grow_animation_keys(keys->translation, keys->translation_count, key_count,
+                sizeof(*keys->translation))))
+            return E_OUTOFMEMORY;
+        keys->translation = grown;
+    }
+    return D3D_OK;
+}
+
+static void store_animation_key(struct animation_keys *keys, DWORD key_type, float time, const float *values)
+{
+    D3DXKEY_QUATERNION *rotation;
+    D3DXKEY_VECTOR3 *vector;
+    D3DXMATRIX matrix;
+
+    switch (key_type)
+    {
+        case 0:
+            rotation = &keys->rotation[keys->rotation_count++];
+            rotation->Time = time;
+            /* FIXME: the sign convention of the stored quaternion is not established. */
+            rotation->Value.w = values[0];
+            rotation->Value.x = values[1];
+            rotation->Value.y = values[2];
+            rotation->Value.z = values[3];
+            break;
+        case 1:
+        case 2:
+            vector = key_type == 1 ? &keys->scale[keys->scale_count++] : &keys->translation[keys->translation_count++];
+            vector->Time = time;
+            vector->Value.x = values[0];
+            vector->Value.y = values[1];
+            vector->Value.z = values[2];
+            break;
+        case 4:
+            /* FIXME: matrix keys are decomposed into SRT keys; the exact conversion is not established. */
+            memcpy(&matrix, values, sizeof(matrix));
+            keys->scale[keys->scale_count].Time = time;
+            keys->rotation[keys->rotation_count].Time = time;
+            keys->translation[keys->translation_count].Time = time;
+            D3DXMatrixDecompose(&keys->scale[keys->scale_count++].Value, &keys->rotation[keys->rotation_count++].Value,
+                    &keys->translation[keys->translation_count++].Value, &matrix);
+            break;
+    }
+}
+
+static HRESULT parse_animation_key_data(const BYTE *data, SIZE_T data_size, struct animation_keys *keys)
+{
+    static const DWORD value_counts[] = {4, 3, 3, 0, 16};
+    DWORD key_type, key_count, value_count, i;
+    const DWORD *time_and_count;
+    HRESULT hr;
+
+    /* template AnimationKey {
+     *     DWORD keyType;
+     *     DWORD nKeys;
+     *     array TimedFloatKeys keys[nKeys];
+     * }
+     * template TimedFloatKeys {
+     *     DWORD time;
+     *     FloatKeys tfkeys;
+     * }
+     * template FloatKeys {
+     *     DWORD nValues;
+     *     array FLOAT values[nValues];
+     * }
+     */
+    if (data_size < 2 * sizeof(DWORD))
+        return E_FAIL;
+    key_type = ((const DWORD *)data)[0];
+    key_count = ((const DWORD *)data)[1];
+    data += 2 * sizeof(DWORD);
+    data_size -= 2 * sizeof(DWORD);
+
+    if (key_type >= ARRAY_SIZE(value_counts) || !value_counts[key_type])
+    {
+        WARN("Unknown animation key type %lu.\n", key_type);
+        return E_FAIL;
+    }
+    if (key_count > data_size / (2 * sizeof(DWORD)))
+        return E_FAIL;
+    if (FAILED(hr = append_animation_keys(keys, key_type, key_count)))
+        return hr;
+
+    for (i = 0; i < key_count; ++i)
+    {
+        if (data_size < 2 * sizeof(DWORD))
+            return E_FAIL;
+        time_and_count = (const DWORD *)data;
+        value_count = time_and_count[1];
+        data += 2 * sizeof(DWORD);
+        data_size -= 2 * sizeof(DWORD);
+        if (value_count != value_counts[key_type] || data_size < value_count * sizeof(float))
+        {
+            WARN("Unexpected value count %lu for key type %lu.\n", value_count, key_type);
+            return E_FAIL;
+        }
+        store_animation_key(keys, key_type, time_and_count[0], (const float *)data);
+        data += value_count * sizeof(float);
+        data_size -= value_count * sizeof(float);
+    }
+    return D3D_OK;
+}
+
+static HRESULT parse_animation_key(ID3DXFileData *filedata, struct animation_keys *keys)
+{
+    SIZE_T data_size;
+    const BYTE *data;
+    HRESULT hr;
+
+    if (FAILED(hr = filedata->lpVtbl->Lock(filedata, &data_size, (const void **)&data)))
+        return hr;
+    hr = parse_animation_key_data(data, data_size, keys);
+    filedata->lpVtbl->Unlock(filedata);
+    return hr;
+}
+
+static HRESULT parse_animation_child(ID3DXFileData *child, char **target_name, struct animation_keys *keys)
+{
+    GUID type;
+    HRESULT hr;
+
+    if (FAILED(hr = child->lpVtbl->GetType(child, &type)))
+        return hr;
+
+    if (IsEqualGUID(&type, &TID_D3DRMFrame))
+    {
+        if (!child->lpVtbl->IsReference(child))
+            WARN("Animation target is not a reference.\n");
+        free(*target_name);
+        *target_name = NULL;
+        return filedata_get_name(child, target_name);
+    }
+    if (IsEqualGUID(&type, &TID_D3DRMAnimationKey))
+        return parse_animation_key(child, keys);
+    /* TODO: AnimationOptions are not applied. */
+    TRACE("Ignoring animation child %s.\n", debugstr_guid(&type));
+    return D3D_OK;
+}
+
+static HRESULT parse_animation(ID3DXFileData *filedata, ID3DXKeyframedAnimationSet *set)
+{
+    struct animation_keys keys = {0};
+    char *target_name = NULL;
+    SIZE_T i, child_count;
+    ID3DXFileData *child;
+    HRESULT hr;
+
+    /* template Animation {
+     *     [...]
+     * }
+     */
+    if (FAILED(hr = filedata->lpVtbl->GetChildren(filedata, &child_count)))
+        return hr;
+
+    for (i = 0; i < child_count && SUCCEEDED(hr); ++i)
+    {
+        if (FAILED(hr = filedata->lpVtbl->GetChild(filedata, i, &child)))
+            break;
+        hr = parse_animation_child(child, &target_name, &keys);
+        child->lpVtbl->Release(child);
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        /* FIXME: an animation without a target frame is registered under an empty name. */
+        hr = set->lpVtbl->RegisterAnimationSRTKeys(set, target_name ? target_name : "", keys.scale_count,
+                keys.rotation_count, keys.translation_count, keys.scale, keys.rotation, keys.translation, NULL);
+    }
+
+    free(target_name);
+    free_animation_keys(&keys);
+    return hr;
+}
+
+static HRESULT count_children_of_type(ID3DXFileData *filedata, const GUID *type, UINT *count)
+{
+    SIZE_T i, child_count;
+    ID3DXFileData *child;
+    GUID child_type;
+    HRESULT hr;
+
+    *count = 0;
+    if (FAILED(hr = filedata->lpVtbl->GetChildren(filedata, &child_count)))
+        return hr;
+    for (i = 0; i < child_count; ++i)
+    {
+        if (FAILED(hr = filedata->lpVtbl->GetChild(filedata, i, &child)))
+            return hr;
+        hr = child->lpVtbl->GetType(child, &child_type);
+        child->lpVtbl->Release(child);
+        if (FAILED(hr))
+            return hr;
+        if (IsEqualGUID(&child_type, type))
+            ++*count;
+    }
+    return D3D_OK;
+}
+
+static HRESULT parse_animation_set(ID3DXFileData *filedata, double ticks_per_second, ID3DXAnimationSet **set_out)
+{
+    ID3DXKeyframedAnimationSet *set;
+    SIZE_T i, child_count;
+    UINT animation_count;
+    ID3DXFileData *child;
+    char *name = NULL;
+    GUID type;
+    HRESULT hr;
+
+    /* template AnimationSet {
+     *     [Animation <3D82AB4F-62DA-11cf-AB39-0020AF71E433>]
+     * }
+     */
+    *set_out = NULL;
+    if (FAILED(hr = count_children_of_type(filedata, &TID_D3DRMAnimation, &animation_count)))
+        return hr;
+    if (!animation_count)
+    {
+        /* TODO: an animation set without animations is not registered. */
+        WARN("Ignoring an animation set without animations.\n");
+        return D3D_OK;
+    }
+    if (FAILED(hr = filedata_get_name(filedata, &name)))
+        return hr;
+    hr = D3DXCreateKeyframedAnimationSet(name, ticks_per_second, D3DXPLAY_LOOP, animation_count, 0, NULL, &set);
+    free(name);
+    if (FAILED(hr))
+        return hr;
+
+    if (FAILED(hr = filedata->lpVtbl->GetChildren(filedata, &child_count)))
+        child_count = 0;
+    for (i = 0; i < child_count && SUCCEEDED(hr); ++i)
+    {
+        if (FAILED(hr = filedata->lpVtbl->GetChild(filedata, i, &child)))
+            break;
+        if (SUCCEEDED(hr = child->lpVtbl->GetType(child, &type)) && IsEqualGUID(&type, &TID_D3DRMAnimation))
+            hr = parse_animation(child, set);
+        child->lpVtbl->Release(child);
+    }
+
+    if (FAILED(hr))
+    {
+        set->lpVtbl->Release(set);
+        return hr;
+    }
+    *set_out = (ID3DXAnimationSet *)set;
+    return D3D_OK;
+}
+
+static HRESULT parse_anim_ticks_per_second(ID3DXFileData *filedata, double *ticks_per_second)
+{
+    SIZE_T data_size;
+    const BYTE *data;
+    HRESULT hr;
+
+    /* template AnimTicksPerSecond {
+     *     DWORD AnimTicksPerSecond;
+     * }
+     */
+    if (FAILED(hr = filedata->lpVtbl->Lock(filedata, &data_size, (const void **)&data)))
+        return hr;
+    if (data_size == sizeof(DWORD))
+        *ticks_per_second = *(const DWORD *)data;
+    else
+        hr = E_FAIL;
+    filedata->lpVtbl->Unlock(filedata);
+    return hr;
+}
+
+static UINT count_named_frames(const D3DXFRAME *frame)
+{
+    UINT count = 0;
+
+    for (; frame; frame = frame->pFrameSibling)
+    {
+        if (frame->Name)
+            ++count;
+        count += count_named_frames(frame->pFrameFirstChild);
+    }
+    return count;
+}
+
+static HRESULT register_named_frames(ID3DXAnimationController *controller, D3DXFRAME *frame)
+{
+    HRESULT hr;
+
+    for (; frame; frame = frame->pFrameSibling)
+    {
+        if (frame->Name && FAILED(hr = controller->lpVtbl->RegisterAnimationOutput(controller, frame->Name,
+                &frame->TransformationMatrix, NULL, NULL, NULL)))
+            return hr;
+        if (FAILED(hr = register_named_frames(controller, frame->pFrameFirstChild)))
+            return hr;
+    }
+    return D3D_OK;
+}
+
+struct animation_set_data
+{
+    ID3DXFileData **objects;
+    UINT count;
+    UINT size;
+    double ticks_per_second;
+};
+
+static HRESULT add_animation_set_data(struct animation_set_data *sets, ID3DXFileData *filedata)
+{
+    ID3DXFileData **objects;
+    UINT size;
+
+    if (sets->count == sets->size)
+    {
+        size = sets->size ? sets->size * 2 : 4;
+        if (!(objects = realloc(sets->objects, size * sizeof(*objects))))
+            return E_OUTOFMEMORY;
+        sets->objects = objects;
+        sets->size = size;
+    }
+    filedata->lpVtbl->AddRef(filedata);
+    sets->objects[sets->count++] = filedata;
+    return D3D_OK;
+}
+
+static void free_animation_set_data(struct animation_set_data *sets)
+{
+    UINT i;
+
+    for (i = 0; i < sets->count; ++i)
+        sets->objects[i]->lpVtbl->Release(sets->objects[i]);
+    free(sets->objects);
+}
+
+static HRESULT register_animation_sets(ID3DXAnimationController *controller, const struct animation_set_data *sets)
+{
+    ID3DXAnimationSet *set;
+    BOOL first = TRUE;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < sets->count; ++i)
+    {
+        if (FAILED(hr = parse_animation_set(sets->objects[i], sets->ticks_per_second, &set)))
+            return hr;
+        if (!set)
+            continue;
+        hr = controller->lpVtbl->RegisterAnimationSet(controller, set);
+        if (SUCCEEDED(hr) && first)
+            hr = controller->lpVtbl->SetTrackAnimationSet(controller, 0, set);
+        set->lpVtbl->Release(set);
+        if (FAILED(hr))
+            return hr;
+        first = FALSE;
+    }
+    return D3D_OK;
+}
+
+static HRESULT create_animation_controller(D3DXFRAME *frame_hierarchy, const struct animation_set_data *sets,
+        ID3DXAnimationController **controller_out)
+{
+    ID3DXAnimationController *controller = NULL;
+    HRESULT hr;
+
+    *controller_out = NULL;
+    if (!sets->count)
+        return D3D_OK;
+
+    /* FIXME: the controller limits are taken from the named frames and the sets, with 2 tracks and 30 events. */
+    hr = D3DXCreateAnimationController(count_named_frames(frame_hierarchy), sets->count, 2, 30, &controller);
+    if (FAILED(hr))
+        return hr;
+    if (!controller)
+        return D3D_OK;
+
+    if (FAILED(hr = register_named_frames(controller, frame_hierarchy))
+            || FAILED(hr = register_animation_sets(controller, sets)))
+    {
+        controller->lpVtbl->Release(controller);
+        return hr;
+    }
+    *controller_out = controller;
+    return D3D_OK;
+}
+
 HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memory_size, DWORD options,
         struct IDirect3DDevice9 *device, struct ID3DXAllocateHierarchy *alloc_hier,
         struct ID3DXLoadUserData *load_user_data, D3DXFRAME **frame_hierarchy,
@@ -3835,6 +4259,7 @@ HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memo
     D3DXF_FILELOADMEMORY source;
     D3DXFRAME *first_frame = NULL;
     D3DXFRAME **next_frame = &first_frame;
+    struct animation_set_data anim_sets = {.ticks_per_second = 4800.0};
     SIZE_T i, nb_children;
     GUID guid;
 
@@ -3883,6 +4308,11 @@ HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memo
             } else if (IsEqualGUID(&guid, &TID_D3DRMFrame)) {
                 hr = load_frame(filedata, options, device, alloc_hier, next_frame, load_user_data);
                 if (FAILED(hr)) goto cleanup;
+            } else if (IsEqualGUID(&guid, &TID_D3DRMAnimationSet)) {
+                if (anim_controller)
+                    hr = add_animation_set_data(&anim_sets, filedata);
+            } else if (IsEqualGUID(&guid, &DXFILEOBJ_AnimTicksPerSecond)) {
+                hr = parse_anim_ticks_per_second(filedata, &anim_sets.ticks_per_second);
             } else if (load_user_data) {
                 TRACE("Loading %s as user data.\n", debugstr_guid(&guid));
                 hr = load_user_data->lpVtbl->LoadTopLevelData(load_user_data, filedata);
@@ -3915,13 +4345,22 @@ HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memo
         hr = D3D_OK;
     }
 
-    if (anim_controller)
+    if (SUCCEEDED(hr) && anim_controller)
     {
-        *anim_controller = NULL;
-        FIXME("Animation controller creation not implemented.\n");
+        hr = create_animation_controller(*frame_hierarchy, &anim_sets, anim_controller);
+        if (FAILED(hr))
+        {
+            if (*frame_hierarchy != first_frame)
+            {
+                (*frame_hierarchy)->pFrameFirstChild = NULL;
+                D3DXFrameDestroy(*frame_hierarchy, alloc_hier);
+            }
+            *frame_hierarchy = NULL;
+        }
     }
 
 cleanup:
+    free_animation_set_data(&anim_sets);
     if (FAILED(hr) && first_frame) D3DXFrameDestroy(first_frame, alloc_hier);
     if (filedata) filedata->lpVtbl->Release(filedata);
     if (enumobj) enumobj->lpVtbl->Release(enumobj);

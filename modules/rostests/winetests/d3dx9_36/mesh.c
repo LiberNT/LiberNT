@@ -2181,6 +2181,88 @@ static void check_user_data(struct test_load_user_data *user_data, unsigned int 
 
 DEFINE_GUID(TID_TestDataGuid, 0x12345678, 0x1234, 0x1234, 0x12, 0x34, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11);
 
+static void check_box_anim_controller(ID3DXAnimationController *controller)
+{
+    static const float expected_x[] = {-100.0f, -75.0f, -50.0f, -25.5f, 0.0f, 25.5f, 50.0f, 75.5f, 100.0f};
+    ID3DXKeyframedAnimationSet *keyframed_set;
+    D3DXKEY_VECTOR3 translation_keys[9];
+    ID3DXAnimationSet *set, *set2;
+    const char *name;
+    unsigned int i;
+    UINT index;
+    HRESULT hr;
+
+    ok(controller->lpVtbl->GetMaxNumAnimationOutputs(controller) == 1, "Got %u outputs.\n",
+            controller->lpVtbl->GetMaxNumAnimationOutputs(controller));
+    ok(controller->lpVtbl->GetMaxNumAnimationSets(controller) == 1, "Got %u sets.\n",
+            controller->lpVtbl->GetMaxNumAnimationSets(controller));
+    ok(controller->lpVtbl->GetMaxNumTracks(controller) == 2, "Got %u tracks.\n",
+            controller->lpVtbl->GetMaxNumTracks(controller));
+    ok(controller->lpVtbl->GetMaxNumEvents(controller) == 30, "Got %u events.\n",
+            controller->lpVtbl->GetMaxNumEvents(controller));
+    ok(controller->lpVtbl->GetNumAnimationSets(controller) == 1, "Got %u animation sets.\n",
+            controller->lpVtbl->GetNumAnimationSets(controller));
+
+    hr = controller->lpVtbl->GetAnimationSet(controller, 0, &set);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    name = set->lpVtbl->GetName(set);
+    ok(!strcmp(name, "AnimationSet0"), "Got name %s.\n", debugstr_a(name));
+    hr = controller->lpVtbl->GetAnimationSetByName(controller, "AnimationSet0", &set2);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    ok(set2 == set, "Got set %p, expected %p.\n", set2, set);
+    if (SUCCEEDED(hr))
+        set2->lpVtbl->Release(set2);
+    set2 = NULL;
+    hr = controller->lpVtbl->GetTrackAnimationSet(controller, 0, &set2);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    ok(set2 == set, "Got track set %p, expected %p.\n", set2, set);
+    if (SUCCEEDED(hr) && set2)
+        set2->lpVtbl->Release(set2);
+
+    hr = set->lpVtbl->QueryInterface(set, &IID_ID3DXKeyframedAnimationSet, (void **)&keyframed_set);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    set->lpVtbl->Release(set);
+    if (FAILED(hr))
+        return;
+
+    ok(keyframed_set->lpVtbl->GetSourceTicksPerSecond(keyframed_set) == 4800.0, "Got %.8e ticks per second.\n",
+            keyframed_set->lpVtbl->GetSourceTicksPerSecond(keyframed_set));
+    ok(keyframed_set->lpVtbl->GetPlaybackType(keyframed_set) == D3DXPLAY_LOOP, "Got playback type %u.\n",
+            keyframed_set->lpVtbl->GetPlaybackType(keyframed_set));
+    ok(keyframed_set->lpVtbl->GetNumAnimations(keyframed_set) == 1, "Got %u animations.\n",
+            keyframed_set->lpVtbl->GetNumAnimations(keyframed_set));
+    hr = keyframed_set->lpVtbl->GetAnimationNameByIndex(keyframed_set, 0, &name);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+        ok(!strcmp(name, "CubeFrame"), "Got name %s.\n", debugstr_a(name));
+    index = 0xdeadbeef;
+    hr = keyframed_set->lpVtbl->GetAnimationIndexByName(keyframed_set, "CubeFrame", &index);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!index, "Got index %u.\n", index);
+    ok(!keyframed_set->lpVtbl->GetNumScaleKeys(keyframed_set, 0), "Got %u scale keys.\n",
+            keyframed_set->lpVtbl->GetNumScaleKeys(keyframed_set, 0));
+    ok(!keyframed_set->lpVtbl->GetNumRotationKeys(keyframed_set, 0), "Got %u rotation keys.\n",
+            keyframed_set->lpVtbl->GetNumRotationKeys(keyframed_set, 0));
+    ok(keyframed_set->lpVtbl->GetNumTranslationKeys(keyframed_set, 0) == ARRAY_SIZE(expected_x),
+            "Got %u translation keys.\n", keyframed_set->lpVtbl->GetNumTranslationKeys(keyframed_set, 0));
+    memset(translation_keys, 0, sizeof(translation_keys));
+    hr = keyframed_set->lpVtbl->GetTranslationKeys(keyframed_set, 0, translation_keys);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    for (i = 0; i < ARRAY_SIZE(expected_x); ++i)
+    {
+        ok(translation_keys[i].Time == (i + 1) * 10.0f, "Key %u: got time %.8e.\n", i, translation_keys[i].Time);
+        ok(translation_keys[i].Value.x == expected_x[i] && !translation_keys[i].Value.y
+                && !translation_keys[i].Value.z, "Key %u: got value %.8e, %.8e, %.8e.\n", i,
+                translation_keys[i].Value.x, translation_keys[i].Value.y, translation_keys[i].Value.z);
+    }
+    ok(keyframed_set->lpVtbl->GetPeriod(keyframed_set) == 90.0 / 4800.0, "Got period %.16e.\n",
+            keyframed_set->lpVtbl->GetPeriod(keyframed_set));
+
+    keyframed_set->lpVtbl->Release(keyframed_set);
+}
+
 static void D3DXLoadMeshTest(void)
 {
     static const char empty_xfile[] = "xof 0303txt 0032";
@@ -2661,6 +2743,8 @@ static void D3DXLoadMeshTest(void)
     if (SUCCEEDED(hr))
     {
         ok(controller != NULL, "Animation Controller NULL.\n");
+        if (controller)
+            check_box_anim_controller(controller);
 
         hr = D3DXFrameDestroy(frame_hier, &alloc_hier);
         ok(hr == D3D_OK, "Expected D3D_OK, got %#lx.\n", hr);
