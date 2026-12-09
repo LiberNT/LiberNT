@@ -96,6 +96,7 @@ extern void func__mbstowcs_l(void);
 extern void func_iswxdigit(void);
 extern void func__itoa(void);
 extern void func__ltoa(void);
+extern void func__ultoa(void);
 extern void func_fmod_special(void);
 extern void func__wctomb_l(void);
 extern void func_mbstowcs_s(void);
@@ -428,6 +429,7 @@ const struct test winetest_testlist[] =
     { "iswxdigit", func_iswxdigit },
     { "_itoa", func__itoa },
     { "_ltoa", func__ltoa },
+    { "_ultoa", func__ultoa },
     { "fmod_special", func_fmod_special },
     { "_wctomb_l", func__wctomb_l },
     { "mbstowcs_s", func_mbstowcs_s },
