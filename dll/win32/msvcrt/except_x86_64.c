@@ -183,7 +183,7 @@ static unsigned highest_bit64( ULONG64 value )
 }
 
 static ULONG64 multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
-                                int exponent_reduction )
+                               int exponent_reduction )
 {
     const ULONG64 significand_mask = (1ULL << 52) - 1;
     ULONG64 left_significand = (1ULL << 52) | (left_bits & significand_mask);
@@ -252,7 +252,8 @@ static void decompose_fp64( ULONG64 bits, ULONG64 *significand, int *exponent )
     }
 }
 
-static ULONG64 scaled_add_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding )
+static ULONG64 add_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
+                            int exponent_reduction )
 {
     ULONG64 left_significand;
     ULONG64 right_significand;
@@ -345,7 +346,7 @@ static ULONG64 scaled_add_result( ULONG64 left_bits, ULONG64 right_bits, ULONG r
         }
     }
 
-    result_exponent -= 1536;
+    result_exponent -= exponent_reduction;
     return ((ULONG64)sign << 63) |
            ((ULONG64)(result_exponent + 1023) << 52) |
            (significand & ((1ULL << 52) - 1));
@@ -622,9 +623,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         (cause_flags & 4))
     {
         if (operation == _FpCodeAdd)
-            result = scaled_add_result(operand1, operand2, rounding);
+            result = add_result(operand1, operand2, rounding, 1536);
         else if (operation == _FpCodeSubtract)
-            result = scaled_add_result(operand1, operand2 ^ (1ULL << 63), rounding);
+            result = add_result(operand1, operand2 ^ (1ULL << 63), rounding, 1536);
         else if (operation == _FpCodeDivide)
             result = scaled_divide_result(operand1, operand2, rounding);
         else
@@ -634,6 +635,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     else if (operation == _FpCodeMultiply && (cause_flags & 1))
     {
         result = multiply_result(operand1, operand2, rounding, 0);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+    }
+    else if (operation == _FpCodeAdd && (cause_flags & 1))
+    {
+        result = add_result(operand1, operand2, rounding, 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
 
