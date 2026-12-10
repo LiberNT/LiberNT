@@ -19,6 +19,7 @@
 static const char TraceName[] = "ucrtbase-quick-exit.trace";
 typedef void (__stdcall *TLS_CALLBACK_FN)(void *, unsigned long, void *);
 typedef void (__cdecl *REGISTER_THREAD_LOCAL_EXIT_FN)(TLS_CALLBACK_FN);
+typedef unsigned int (__cdecl *SET_ABORT_BEHAVIOR_FN)(unsigned int, unsigned int);
 
 static unsigned CallbackCount;
 static char CallbackOrder[16];
@@ -172,6 +173,15 @@ START_TEST(runtime_quick_exit_child)
     WriteTrace("returned;");
 }
 
+static REGISTER_THREAD_LOCAL_EXIT_FN ResolveThreadLocalExitRegistration(void)
+{
+    HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+
+    if (Ucrtbase == NULL)
+        return NULL;
+    return (REGISTER_THREAD_LOCAL_EXIT_FN)GetProcAddress(Ucrtbase, "_register_thread_local_exe_atexit_callback");
+}
+
 START_TEST(runtime_exit_child)
 {
     char Registration[64];
@@ -209,12 +219,9 @@ START_TEST(runtime_exit_child)
     }
     if (!strcmp(Mode, "cexit_tls"))
     {
-        HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
-        REGISTER_THREAD_LOCAL_EXIT_FN RegisterThreadLocalExit = NULL;
+        REGISTER_THREAD_LOCAL_EXIT_FN RegisterThreadLocalExit = ResolveThreadLocalExitRegistration();
         char Result[80];
 
-        if (Ucrtbase != NULL)
-            RegisterThreadLocalExit = (REGISTER_THREAD_LOCAL_EXIT_FN)GetProcAddress(Ucrtbase, "_register_thread_local_exe_atexit_callback");
         if (RegisterThreadLocalExit == NULL)
         {
             WriteTrace("noexport;");
@@ -233,6 +240,50 @@ START_TEST(runtime_exit_child)
         sprintf(Result, "ret%d;", errno);
         WriteTrace(Result);
         _exit(78);
+    }
+    if (!strcmp(Mode, "cexit_tls_exit"))
+    {
+        REGISTER_THREAD_LOCAL_EXIT_FN RegisterThreadLocalExit = ResolveThreadLocalExitRegistration();
+        char Result[80];
+
+        if (RegisterThreadLocalExit == NULL)
+        {
+            WriteTrace("noexport;");
+            _exit(79);
+        }
+
+        RegisterThreadLocalExit(NULL);
+        RegisterThreadLocalExit(ThreadLocalExitCallback);
+        WriteTrace("reg;");
+        errno = 17;
+        _cexit();
+        sprintf(Result, "ret%d;", errno);
+        WriteTrace(Result);
+        exit(79);
+        WriteTrace("returned;");
+        _exit(79);
+    }
+    if (!strcmp(Mode, "register_twice"))
+    {
+        HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+        REGISTER_THREAD_LOCAL_EXIT_FN RegisterThreadLocalExit = ResolveThreadLocalExitRegistration();
+        SET_ABORT_BEHAVIOR_FN SetAbortBehavior = NULL;
+
+        if (Ucrtbase != NULL)
+            SetAbortBehavior = (SET_ABORT_BEHAVIOR_FN)GetProcAddress(Ucrtbase, "_set_abort_behavior");
+        if (RegisterThreadLocalExit == NULL || SetAbortBehavior == NULL)
+        {
+            WriteTrace("noexport;");
+            _exit(80);
+        }
+
+        SetAbortBehavior(0, _CALL_REPORTFAULT);
+        RegisterThreadLocalExit(NULL);
+        RegisterThreadLocalExit(ThreadLocalExitCallback);
+        WriteTrace("reg;");
+        RegisterThreadLocalExit(ThreadLocalExitCallback);
+        WriteTrace("returned;");
+        _exit(80);
     }
     WriteTrace("badmode;");
     _exit(2);
@@ -298,6 +349,8 @@ START_TEST(runtime_exit_modes)
     RunExitCase(ExePath, "cexit", 76, "r000;n2;n1;ret;ret2;");
     RunExitCase(ExePath, "c_exit", 77, "r000;ret;ret2;");
     RunExitCase(ExePath, "cexit_tls", 78, "r000;reg;tls:1:0:1;n2;n1;ret17;tls:1:0:1;ret18;");
+    RunExitCase(ExePath, "cexit_tls_exit", 79, "r000;reg;tls:1:0:1;n2;n1;ret17;tls:1:0:1;");
+    RunExitCase(ExePath, "register_twice", 3, "r000;reg;");
 }
 
 START_TEST(runtime_quick_exit)
