@@ -72,6 +72,22 @@ static CALDATETIME MakeCal(CALID CalId, UINT Era, UINT Year, UINT Month, UINT Da
 
 static void TestIsCalendarLeapYear(void)
 {
+    static const struct
+    {
+        CALID Calendar;
+        UINT Year;
+    } Cases[] =
+    {
+        {CAL_GREGORIAN_US, 0},
+        {CAL_GREGORIAN_ME_FRENCH, 10000},
+        {CAL_GREGORIAN_ARABIC, 0},
+        {CAL_GREGORIAN_XLIT_ENGLISH, 10000},
+        {CAL_GREGORIAN_XLIT_FRENCH, 0},
+        {CAL_TAIWAN, 8089},
+        {CAL_KOREA, 12333},
+        {CAL_THAI, 10543},
+    };
+    UINT i;
     BOOL Ret;
 
     ok(pIsCalendarLeapYear(CAL_GREGORIAN, 2000, 1) == TRUE, "2000 is a leap year\n");
@@ -97,7 +113,14 @@ static void TestIsCalendarLeapYear(void)
     ok_error(Ret, ERROR_INVALID_PARAMETER);
     SetLastError(0xdeadbeef);
     Ret = pIsCalendarLeapYear(CAL_GREGORIAN, 10000, 1);
-    ok_error(Ret, ERROR_INVALID_PARAMETER);
+    ok_error(Ret, ERROR_NOT_OWNER);
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Ret = pIsCalendarLeapYear(Cases[i].Calendar, Cases[i].Year, 1);
+        ok_error(Ret, ERROR_NOT_OWNER);
+    }
 }
 
 static void TestConvertSystemTimeToCalDateTime(void)
