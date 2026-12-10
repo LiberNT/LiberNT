@@ -1764,6 +1764,59 @@ static void TestCalendarAdjustmentRangeErrors(void)
     }
 }
 
+static void TestEarlyGregorianAdjustments(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        UINT Year, Month, Day, Weekday;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 1, 1, 1, 1}, DayUnit, 1, 1, 1, 2, 2},
+        {{CAL_GREGORIAN, 1, 1, 1, 1, 1}, WeekUnit, -1, 0},
+        {{CAL_GREGORIAN, 1, 100, 3, 1, 1}, DayUnit, -1, 100, 2, 28, 0},
+        {{CAL_GREGORIAN, 1, 400, 2, 29, 2}, YearUnit, 1, 401, 2, 28, 3},
+        {{CAL_GREGORIAN, 1, 1500, 3, 1, 4}, DayUnit, -1, 1500, 2, 28, 3},
+        {{CAL_GREGORIAN, 1, 1600, 12, 31, 0}, DayUnit, 1, 1601, 1, 1, 1},
+        {{CAL_GREGORIAN, 1, 1601, 1, 1, 1}, YearUnit, -1, 1600, 1, 1, 6},
+        {{CAL_GREGORIAN_US, 1, 1601, 1, 1, 1}, DayUnit, -1, 1600, 12, 31, 0},
+        {{CAL_GREGORIAN_ARABIC, 1, 1601, 1, 1, 1}, DayUnit, -1, 1600, 12, 31, 0},
+        {{CAL_GREGORIAN_XLIT_FRENCH, 1, 1601, 1, 1, 1}, DayUnit, -1, 1600, 12, 31, 0},
+        {{CAL_KOREA, 1, 2334, 1, 1, 1}, DayUnit, -1, 0},
+        {{CAL_KOREA, 1, 3934, 1, 1, 1}, DayUnit, -1, 3933, 12, 31, 0},
+        {{CAL_THAI, 1, 544, 1, 1, 1}, DayUnit, -1, 0},
+        {{CAL_THAI, 1, 2144, 1, 1, 1}, DayUnit, -1, 2143, 12, 31, 0},
+        {{CAL_GREGORIAN, 1, 1600, 2, 29, 2}, YearUnit, 1, 1601, 2, 28, 3},
+        {{CAL_GREGORIAN, 1, 1700, 3, 1, 1}, DayUnit, -1, 1700, 2, 28, 0},
+    };
+    UINT i;
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        Date.Hour = 4;
+        Date.Tick = 440000;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        if (Cases[i].Year)
+        {
+            ok(Ret && Error == ERROR_SUCCESS && Date.Year == Cases[i].Year && Date.Month == Cases[i].Month &&
+               Date.Day == Cases[i].Day && Date.DayOfWeek == Cases[i].Weekday && Date.CalId == Cases[i].Date.CalId &&
+               Date.Era == 1 && Date.Hour == 4 && Date.Tick == 440000,
+               "Case %u: adjustment returned %d, error %lu, date %u/%u/%u weekday %u\n",
+               i, Ret, Error, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+        }
+        else
+            ok(!Ret && Error == ERROR_NOT_OWNER, "Case %u: adjustment returned %d, error %lu\n", i, Ret, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1790,6 +1843,7 @@ START_TEST(CalendarDateTime)
     TestCalendarLeapYearLastError();
     TestCalendarDateSuccessErrors();
     TestCalendarAdjustmentRangeErrors();
+    TestEarlyGregorianAdjustments();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();

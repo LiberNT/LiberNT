@@ -140,38 +140,6 @@ static ULONG CAL_DaysInMonth(ULONG Year, ULONG Month)
     return Days[Month - 1];
 }
 
-static LONG CAL_DaysFromDate(ULONG Year, ULONG Month, ULONG Day)
-{
-    ULONG Years = Year - CAL_FIRST_YEAR;
-    ULONG i;
-    LONG Days;
-
-    Days = (LONG)(Years * 365 + Years / 4 - Years / 100 + Years / 400);
-    for (i = 1; i < Month; i++)
-        Days += (LONG)CAL_DaysInMonth(Year, i);
-    return Days + (LONG)Day - 1;
-}
-
-static VOID CAL_DateFromDays(LONG Days, PULONG Year, PULONG Month, PULONG Day)
-{
-    ULONG Remaining = (ULONG)Days;
-    ULONG Cycles400, Cycles100, Cycles4, Years;
-
-    Cycles400 = Remaining / 146097;
-    Remaining %= 146097;
-    Cycles100 = min(Remaining / 36524, 3);
-    Remaining -= Cycles100 * 36524;
-    Cycles4 = Remaining / 1461;
-    Remaining %= 1461;
-    Years = min(Remaining / 365, 3);
-    Remaining -= Years * 365;
-
-    *Year = CAL_FIRST_YEAR + Cycles400 * 400 + Cycles100 * 100 + Cycles4 * 4 + Years;
-    for (*Month = 1; Remaining >= CAL_DaysInMonth(*Year, *Month); (*Month)++)
-        Remaining -= CAL_DaysInMonth(*Year, *Month);
-    *Day = Remaining + 1;
-}
-
 static LONG CAL_RdFromGregorian(LONG Year, ULONG Month, ULONG Day)
 {
     LONG PriorYears = Year - 1;
@@ -183,9 +151,34 @@ static LONG CAL_RdFromGregorian(LONG Year, ULONG Month, ULONG Day)
     return Rd + (LONG)Day;
 }
 
+static LONG CAL_DaysFromDate(ULONG Year, ULONG Month, ULONG Day)
+{
+    return CAL_RdFromGregorian((LONG)Year, Month, Day) - CAL_RD_FIRST_DAY;
+}
+
+static VOID CAL_DateFromDays(LONG Days, PULONG Year, PULONG Month, PULONG Day)
+{
+    ULONG Remaining = (ULONG)(Days + CAL_RD_FIRST_DAY - 1);
+    ULONG Cycles400, Cycles100, Cycles4, Years;
+
+    Cycles400 = Remaining / 146097;
+    Remaining %= 146097;
+    Cycles100 = min(Remaining / 36524, 3);
+    Remaining -= Cycles100 * 36524;
+    Cycles4 = Remaining / 1461;
+    Remaining %= 1461;
+    Years = min(Remaining / 365, 3);
+    Remaining -= Years * 365;
+
+    *Year = 1 + Cycles400 * 400 + Cycles100 * 100 + Cycles4 * 4 + Years;
+    for (*Month = 1; Remaining >= CAL_DaysInMonth(*Year, *Month); (*Month)++)
+        Remaining -= CAL_DaysInMonth(*Year, *Month);
+    *Day = Remaining + 1;
+}
+
 static UINT CAL_DayOfWeek(LONG Days)
 {
-    return (UINT)((Days + 1) % 7);
+    return (UINT)((Days + CAL_RD_FIRST_DAY) % 7);
 }
 
 static BOOL CAL_IsGregorianFamily(CALID CalId)
@@ -694,15 +687,15 @@ static BOOL CAL_OwnFromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
     return TRUE;
 }
 
-static ULONG CAL_GetEras(CALID CalId, CAL_ERA_RANGE *Eras, ULONG MaxEras)
+static ULONG CAL_GetEras(CALID CalId, ULONG MinimumYear, CAL_ERA_RANGE *Eras, ULONG MaxEras)
 {
     PCJAPANESE_ERA Table;
     DWORD Count = 0, i;
 
     if (CAL_IsGregorianFamily(CalId) || CalId == CAL_KOREA || CalId == CAL_THAI)
     {
-        Eras[0].FirstDay = 0;
-        Eras[0].FirstYear = CAL_FIRST_YEAR;
+        Eras[0].FirstDay = CAL_DaysFromDate(MinimumYear, 1, 1);
+        Eras[0].FirstYear = MinimumYear;
         return 1;
     }
 
@@ -747,13 +740,12 @@ static LONG CAL_YearOffset(CALID CalId)
 }
 
 static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
-                                          BOOL DateConversion, PULONG GregorianYear)
+                                          ULONG MinimumYear, BOOL DateConversion, PULONG GregorianYear)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG Count, LastYear;
-    ULONG MinimumYear = DateConversion ? CAL_FIRST_YEAR : 1;
 
-    Count = CAL_GetEras(CalId, Eras, ARRAYSIZE(Eras));
+    Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count || Era < 1 || Era > Count)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -794,7 +786,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
     return TRUE;
 }
 
-static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
+static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG GregorianYear;
@@ -810,7 +802,7 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
         return CAL_OwnToDays(CalDateTime, Days);
 
     if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year,
-                                         TRUE, &GregorianYear))
+                                         MinimumYear, TRUE, &GregorianYear))
         return FALSE;
 
     if (CalDateTime->Month < 1 || CalDateTime->Month > 12 ||
@@ -823,7 +815,7 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     }
 
     Result = CAL_DaysFromDate(GregorianYear, CalDateTime->Month, CalDateTime->Day);
-    if (CAL_GetEras(CalDateTime->CalId, Eras, ARRAYSIZE(Eras)) && Result < Eras[0].FirstDay)
+    if (CAL_GetEras(CalDateTime->CalId, MinimumYear, Eras, ARRAYSIZE(Eras)) && Result < Eras[0].FirstDay)
     {
         SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
@@ -843,7 +835,7 @@ static BOOL CAL_ValidateWeekday(const CALDATETIME *CalDateTime, LONG Days)
     return FALSE;
 }
 
-static BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
+static BOOL CAL_FromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG Count, Era, Year, Month, Day;
@@ -851,7 +843,7 @@ static BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
     if (CAL_HasOwnMonths(CalId))
         return CAL_OwnFromDays(CalId, Days, CalDateTime);
 
-    Count = CAL_GetEras(CalId, Eras, ARRAYSIZE(Eras));
+    Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -888,7 +880,7 @@ static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME System
     ULONG Year, Month, Day;
     LONG Days;
 
-    if (!CAL_ToDays(CalDateTime, &Days))
+    if (!CAL_ToDays(CalDateTime, CAL_FIRST_YEAR, &Days))
         return FALSE;
 
     CAL_DateFromDays(Days, &Year, &Month, &Day);
@@ -1227,7 +1219,7 @@ IsCalendarLeapYear(
         return CAL_OwnIsLeapYear(&Context, (LONG)year);
     }
 
-    if (!CAL_GregorianYearFromCalendar(calId, era, year, FALSE, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(calId, era, year, 1, FALSE, &GregorianYear))
     {
         if (calId == CAL_JAPAN)
             SetLastError(ERROR_NOT_OWNER);
@@ -1245,7 +1237,7 @@ UpdateCalendarDayOfWeek(
 {
     LONG Days;
 
-    if (!CAL_ToDays(lpCalDateTime, &Days))
+    if (!CAL_ToDays(lpCalDateTime, CAL_FIRST_YEAR, &Days))
         return FALSE;
 
     lpCalDateTime->DayOfWeek = CAL_DayOfWeek(Days);
@@ -1300,7 +1292,7 @@ static BOOL CAL_FromSystemTime(const SYSTEMTIME *lpSysTime, CALID calId, LPCALDA
     }
 
     Days = CAL_DaysFromDate(lpSysTime->wYear, lpSysTime->wMonth, lpSysTime->wDay);
-    if (!CAL_FromDays(calId, Days, &CalDateTime))
+    if (!CAL_FromDays(calId, CAL_FIRST_YEAR, Days, &CalDateTime))
     {
         BOOL RestrictedRange = calId == CAL_JAPAN || calId == CAL_TAIWAN ||
                                calId == CAL_HEBREW || calId == CAL_UMALQURA;
@@ -1365,9 +1357,9 @@ AdjustCalendarDate(
     CALDATETIME Result;
     ULONG Year, Month, Day;
     LONGLONG NewDays, NewYear, Months;
-    LONG Days, OwnDays, FirstDay = 0;
+    LONG Days, OwnDays, FirstDay = 1 - CAL_RD_FIRST_DAY;
 
-    if (!CAL_ToDays(lpCalDateTime, &Days))
+    if (!CAL_ToDays(lpCalDateTime, 1, &Days))
         return FALSE;
 
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
@@ -1379,7 +1371,7 @@ AdjustCalendarDate(
             return FALSE;
 
         Result = *lpCalDateTime;
-        if (!CAL_FromDays(lpCalDateTime->CalId, OwnDays, &Result))
+        if (!CAL_FromDays(lpCalDateTime->CalId, 1, OwnDays, &Result))
             return FALSE;
 
         *lpCalDateTime = Result;
@@ -1405,9 +1397,9 @@ AdjustCalendarDate(
         CAL_DateFromDays(Days, &Year, &Month, &Day);
         Months = (LONGLONG)Year * 12 + (Month - 1) + ((calUnit == YearUnit) ? (LONGLONG)amount * 12 : amount);
         NewYear = Months / 12;
-        if (Months < 0 || NewYear < CAL_FIRST_YEAR || NewYear > CAL_LAST_YEAR)
+        if (NewYear < 1 || NewYear > CAL_LAST_YEAR)
         {
-            SetLastError(NewYear > CAL_LAST_YEAR ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
+            SetLastError(ERROR_NOT_OWNER);
             return FALSE;
         }
         Year = (ULONG)NewYear;
@@ -1431,12 +1423,12 @@ AdjustCalendarDate(
 
     if (NewDays < FirstDay || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
     {
-        SetLastError(NewDays < 0 ? ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
+        SetLastError(ERROR_NOT_OWNER);
         return FALSE;
     }
 
     Result = *lpCalDateTime;
-    if (!CAL_FromDays(lpCalDateTime->CalId, (LONG)NewDays, &Result))
+    if (!CAL_FromDays(lpCalDateTime->CalId, 1, (LONG)NewDays, &Result))
     {
         SetLastError(ERROR_NOT_OWNER);
         return FALSE;
@@ -1470,7 +1462,7 @@ GetCalendarSupportedDateRange(
         CAL_InitContext(&Context, Calendar);
         CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
     }
-    else if (CAL_GetEras(Calendar, Eras, ARRAYSIZE(Eras)))
+    else if (CAL_GetEras(Calendar, CAL_FIRST_YEAR, Eras, ARRAYSIZE(Eras)))
     {
         MinDays = Eras[0].FirstDay;
         MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
@@ -1481,8 +1473,8 @@ GetCalendarSupportedDateRange(
         return FALSE;
     }
 
-    if (!CAL_FromDays(Calendar, MinDays, &MinDateTime) ||
-        !CAL_FromDays(Calendar, MaxDays, &MaxDateTime))
+    if (!CAL_FromDays(Calendar, CAL_FIRST_YEAR, MinDays, &MinDateTime) ||
+        !CAL_FromDays(Calendar, CAL_FIRST_YEAR, MaxDays, &MaxDateTime))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -1540,7 +1532,7 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if (!CAL_ToDays(lpCalDateTime, &Days))
+    if (!CAL_ToDays(lpCalDateTime, CAL_FIRST_YEAR, &Days))
         return FALSE;
 
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
@@ -1567,7 +1559,7 @@ GetCalendarDateFormatEx(
     }
 
     CalDateTime = *lpCalDateTime;
-    if (!CAL_FromDays(lpCalDateTime->CalId, Days, &CalDateTime))
+    if (!CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
         return FALSE;
 
     return CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
