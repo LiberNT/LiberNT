@@ -1063,7 +1063,7 @@ static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, i
     }
 
     if (Count >= 3)
-        CAL_AppendNumber(Output, CalDateTime->Year, CalDateTime->CalId == CAL_PERSIAN ? 1 : 4);
+        CAL_AppendNumber(Output, CalDateTime->Year, 2);
     else
         CAL_AppendNumber(Output, CalDateTime->Year % 100, (Count >= 2) ? 2 : 1);
 }
@@ -1549,7 +1549,15 @@ GetCalendarDateFormatEx(
     }
 
     if (!CAL_ToDays(lpCalDateTime, CAL_FIRST_YEAR, &Days))
-        return FALSE;
+    {
+        DWORD DateError = GetLastError();
+
+        if (!CAL_ToDays(lpCalDateTime, 1, &Days))
+        {
+            SetLastError(DateError);
+            return FALSE;
+        }
+    }
 
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
         return FALSE;
@@ -1567,7 +1575,7 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    Gregorian = CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType);
+    Gregorian = Days >= 0 && CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType);
     if (!Gregorian &&
         !GetCalendarInfoEx(lpszLocale, lpCalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
                            NULL, 0, &CalendarValue))
@@ -1601,7 +1609,7 @@ GetCalendarDateFormatEx(
     {
         CalDateTime = *lpCalDateTime;
         if (lpCalDateTime->CalId != CAL_JAPAN &&
-            !CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
+            !CAL_FromDays(lpCalDateTime->CalId, 1, Days, &CalDateTime))
             return FALSE;
 
         Length = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
