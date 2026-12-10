@@ -449,6 +449,27 @@ static ULONG64 evaluate_addsub_result( ULONG64 left_bits, ULONG64 right_bits, BO
     return result.bits;
 }
 
+static ULONG64 evaluate_sqrt_result( ULONG64 operand_bits )
+{
+    FP64_BITS operand;
+    FP64_BITS result;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+
+    operand.bits = operand_bits;
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = saved_mxcsr | 0x1f80;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
+                         "sqrtsd %%xmm0, %%xmm0\n\t"
+                         "movsd %%xmm0, %[out]"
+                         : [out] "=m" (result.value)
+                         : [in] "m" (operand.value)
+                         : "xmm0", "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    return result.bits;
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -532,7 +553,9 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
 
     opcode = ip[pos + 1];
-    if (opcode == 0x58)
+    if (opcode == 0x51)
+        *operation = _FpCodeSquareRoot;
+    else if (opcode == 0x58)
         *operation = _FpCodeAdd;
     else if (opcode == 0x59)
         *operation = _FpCodeMultiply;
@@ -652,7 +675,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     write_record32(rec.Bytes, 8, enable_flags);
     write_record32(rec.Bytes, 12, status_flags);
     write_fpieee_value(rec.Bytes, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp64);
-    write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET, operand2, TRUE, _FpFormatFp64);
+    write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET,
+                       operation == _FpCodeSquareRoot ? 0 : operand2,
+                       operation != _FpCodeSquareRoot,
+                       operation == _FpCodeSquareRoot ? 0 : _FpFormatFp64);
 
     result = operand1;
     write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
@@ -668,6 +694,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             result = divide_result(operand1, operand2, rounding, 1536);
         else
             result = multiply_result(operand1, operand2, rounding, 1536);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+    }
+    else if (operation == _FpCodeSquareRoot && (cause_flags & 1))
+    {
+        result = evaluate_sqrt_result(operand2);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
     else if (operation == _FpCodeMultiply && (cause_flags & 3))
