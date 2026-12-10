@@ -53,6 +53,7 @@ static int create_unknownsid(WELL_KNOWN_SID_TYPE type, PSID *sid,
                              DWORD *sid_len)
 {
     int status;
+    DWORD error;
     *sid_len = 0;
     *sid = NULL;
 
@@ -67,14 +68,15 @@ static int create_unknownsid(WELL_KNOWN_SID_TYPE type, PSID *sid,
         return status;
     *sid = malloc(*sid_len);
     if (*sid == NULL) 
-        return ERROR_INSUFFICIENT_BUFFER;
+        return ERROR_OUTOFMEMORY;
     status = CreateWellKnownSid(type, NULL, *sid, sid_len);
     if (status) 
         return ERROR_SUCCESS;
+    error = GetLastError();
     free(*sid);
-    status = GetLastError();
-    eprintf("create_unknownsid: CreateWellKnownSid failed with %d\n", status);
-    return status;
+    *sid = NULL;
+    eprintf("create_unknownsid: CreateWellKnownSid failed with %d\n", error);
+    return error;
 }
 
 static void convert_nfs4name_2_user_domain(LPSTR nfs4name, 
@@ -97,6 +99,7 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
     LPSTR tmp_buf = NULL;
     DWORD tmp = 0;
 
+    *sid = NULL;
     status = LookupAccountName(NULL, name, NULL, sid_len, NULL, &tmp, &sid_type);
     dprintf(ACLLVL, "map_name_2_sid: LookupAccountName for %s returned %d "
             "GetLastError %d name len %d domain len %d\n", name, status, 
@@ -109,18 +112,21 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
     case ERROR_INSUFFICIENT_BUFFER:
         *sid = malloc(*sid_len);
         if (*sid == NULL) {
-            status = GetLastError();
+            status = ERROR_OUTOFMEMORY;
             goto out;
         }
         tmp_buf = (LPSTR) malloc(tmp);
-        if (tmp_buf == NULL)
+        if (tmp_buf == NULL) {
+            status = ERROR_OUTOFMEMORY;
             goto out_free_sid;
+        }
         status = LookupAccountName(NULL, name, *sid, sid_len, tmp_buf, 
                                     &tmp, &sid_type);
         free(tmp_buf);
         if (!status) {
+            status = GetLastError();
             eprintf("map_name_2_sid: LookupAccountName for %s failed "
-                    "with %d\n", name, GetLastError());
+                    "with %d\n", name, status);
             goto out_free_sid;
         } else {
 #ifdef DEBUG_ACLS
@@ -141,14 +147,13 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
         break;
     case ERROR_NONE_MAPPED:
         status = create_unknownsid(WinNullSid, sid, sid_len);
-        if (status)
-            goto out_free_sid;
+        break;
     }
 out:
     return status;
 out_free_sid:
-    status = GetLastError();
     free(*sid);
+    *sid = NULL;
     goto out;
 }
 
