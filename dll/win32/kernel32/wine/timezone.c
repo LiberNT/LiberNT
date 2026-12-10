@@ -19,6 +19,7 @@
 /* TYPES *********************************************************************/
 
 #define TICKSPERMIN 600000000
+#define TICKSPERMILLISECOND 10000
 
 #define LL2FILETIME( ll, pft )\
     (pft)->dwLowDateTime = (UINT)(ll); \
@@ -479,6 +480,109 @@ TIME_GetTimeZoneInformationForYear(CONST DYNAMIC_TIME_ZONE_INFORMATION *pDynamic
     return TRUE;
 }
 
+static
+BOOL
+TIME_IsTransition(const TIME_ZONE_INFORMATION *Zone, const SYSTEMTIME *Date)
+{
+    return Zone->StandardDate.wMonth && Zone->DaylightDate.wMonth &&
+           (!TIME_DayLightCompareDate(Date, &Zone->StandardDate) ||
+            !TIME_DayLightCompareDate(Date, &Zone->DaylightDate));
+}
+
+static
+BOOL
+TIME_GetAnnualBias(const DYNAMIC_TIME_ZONE_INFORMATION *Zone,
+                   const SYSTEMTIME *Input,
+                   LONGLONG Time,
+                   BOOL IsLocal,
+                   LONG *Bias)
+{
+    SYSTEMTIME First = {0, 1, 0, 1};
+    SYSTEMTIME Last;
+    FILETIME FirstFileTime, PreviousFileTime;
+    TIME_ZONE_INFORMATION Previous, Current;
+    LONGLONG Boundary, Offset, Earliest, Latest;
+    LONGLONG PreviousStandard, PreviousDaylight, CurrentStandard, CurrentDaylight;
+    LONGLONG Skipped = 0, Opening;
+    LONG PreviousBias, CurrentBias;
+    BOOL ClosingTransition, Success;
+    DWORD LastError;
+
+    if (!Zone->TimeZoneKeyName[0] || Zone->DynamicDaylightTimeDisabled)
+        return FALSE;
+
+    if (Input->wMonth == 12 && Input->wDay == 31)
+        First.wYear = Input->wYear + 1;
+    else if (Input->wMonth == 1 && Input->wDay <= (IsLocal ? 2 : 1))
+        First.wYear = Input->wYear;
+    else
+        return FALSE;
+
+    if (First.wYear <= 1601)
+        return FALSE;
+
+    LastError = GetLastError();
+    Success = GetTimeZoneInformationForYear(First.wYear - 1, (PDYNAMIC_TIME_ZONE_INFORMATION)Zone, &Previous) &&
+              GetTimeZoneInformationForYear(First.wYear, (PDYNAMIC_TIME_ZONE_INFORMATION)Zone, &Current) &&
+              SystemTimeToFileTime(&First, &FirstFileTime) &&
+              FileTimeToSystemTime(&FirstFileTime, &First);
+    if (!Success)
+    {
+        SetLastError(LastError);
+        return FALSE;
+    }
+
+    FILETIME2LL(&FirstFileTime, Boundary)
+    Last = (SYSTEMTIME){ First.wYear - 1, 12, (First.wDayOfWeek + 6) % 7, 31, 23, 59, 59, 999 };
+    ClosingTransition = TIME_IsTransition(&Previous, &Last);
+    if (ClosingTransition)
+        Boundary -= TICKSPERMILLISECOND;
+
+    LL2FILETIME(Boundary - TICKSPERMILLISECOND, &PreviousFileTime)
+    Success = TIME_GetTimezoneBias(&Previous, &PreviousFileTime, TRUE, &PreviousBias) &&
+              TIME_GetTimezoneBias(&Current, &FirstFileTime, TRUE, &CurrentBias);
+    SetLastError(LastError);
+    if (!Success || (PreviousBias == CurrentBias && !ClosingTransition && !TIME_IsTransition(&Current, &First)))
+        return FALSE;
+
+    Offset = Time - Boundary;
+    if (IsLocal)
+    {
+        if (Previous.Bias != Current.Bias)
+            Skipped = max(0, (LONGLONG)PreviousBias - CurrentBias) * TICKSPERMIN;
+        Opening = Current.DaylightDate.wMonth ?
+                  max(0, (LONGLONG)Current.StandardBias - Current.DaylightBias) * TICKSPERMIN : 0;
+        if (Offset < 0 || Offset > max(Opening, Skipped))
+            return FALSE;
+
+        *Bias = Offset < Skipped ? PreviousBias : CurrentBias;
+        return TRUE;
+    }
+
+    PreviousStandard = Previous.Bias;
+    PreviousDaylight = Previous.Bias;
+    if (Previous.DaylightDate.wMonth)
+    {
+        PreviousStandard += Previous.StandardBias;
+        PreviousDaylight += Previous.DaylightBias;
+    }
+    CurrentStandard = Current.Bias;
+    CurrentDaylight = Current.Bias;
+    if (Current.DaylightDate.wMonth)
+    {
+        CurrentStandard += Current.StandardBias;
+        CurrentDaylight += Current.DaylightBias;
+    }
+
+    Earliest = min(min(PreviousStandard, PreviousDaylight), min(CurrentStandard, CurrentDaylight));
+    Latest = max(max(PreviousStandard, PreviousDaylight), max(CurrentStandard, CurrentDaylight));
+    if (Offset < Earliest * TICKSPERMIN || Offset > Latest * TICKSPERMIN)
+        return FALSE;
+
+    *Bias = Offset < (LONGLONG)PreviousBias * TICKSPERMIN ? PreviousBias : CurrentBias;
+    return TRUE;
+}
+
 BOOL
 WINAPI
 SystemTimeToTzSpecificLocalTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZoneInformation,
@@ -511,6 +615,13 @@ SystemTimeToTzSpecificLocalTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
     if (!SystemTimeToFileTime(lpUniversalTime, &FileTime))
         return FALSE;
     FILETIME2LL(&FileTime, llTime)
+
+    if (ExplicitZone && TIME_GetAnnualBias(lpTimeZoneInformation, lpUniversalTime, llTime, FALSE, &lBias))
+    {
+        llLocal = llTime - (LONGLONG)lBias * TICKSPERMIN;
+        LL2FILETIME(llLocal, &LocalFileTime)
+        return FileTimeToSystemTime(&LocalFileTime, lpLocalTime);
+    }
 
     wYear = lpUniversalTime->wYear;
     for (Pass = 0; Pass < 2; Pass++)
@@ -566,21 +677,24 @@ TzSpecificLocalTimeToSystemTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
         return FALSE;
     FILETIME2LL(&FileTime, llTime)
 
-    if (!TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, lpLocalTime->wYear, ExplicitZone, &TzInfo))
-        return FALSE;
+    if (!ExplicitZone || !TIME_GetAnnualBias(lpTimeZoneInformation, lpLocalTime, llTime, TRUE, &lBias))
+    {
+        if (!TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, lpLocalTime->wYear, ExplicitZone, &TzInfo))
+            return FALSE;
 
-    /* Probing under the daylight bias makes a repeated local time daylight and a skipped one standard */
-    llProbe = llTime + (LONGLONG)(TzInfo.Bias + TzInfo.DaylightBias) * TICKSPERMIN;
-    LL2FILETIME(llProbe, &ProbeFileTime)
-    ZoneId = TIME_CompTimeZoneID(&TzInfo, &ProbeFileTime, FALSE);
-    if (ZoneId == TIME_ZONE_ID_INVALID)
-        return FALSE;
+        /* Probing under the daylight bias makes a repeated local time daylight and a skipped one standard */
+        llProbe = llTime + (LONGLONG)(TzInfo.Bias + TzInfo.DaylightBias) * TICKSPERMIN;
+        LL2FILETIME(llProbe, &ProbeFileTime)
+        ZoneId = TIME_CompTimeZoneID(&TzInfo, &ProbeFileTime, FALSE);
+        if (ZoneId == TIME_ZONE_ID_INVALID)
+            return FALSE;
 
-    lBias = TzInfo.Bias;
-    if (ZoneId == TIME_ZONE_ID_DAYLIGHT)
-        lBias += TzInfo.DaylightBias;
-    else if (ZoneId == TIME_ZONE_ID_STANDARD)
-        lBias += TzInfo.StandardBias;
+        lBias = TzInfo.Bias;
+        if (ZoneId == TIME_ZONE_ID_DAYLIGHT)
+            lBias += TzInfo.DaylightBias;
+        else if (ZoneId == TIME_ZONE_ID_STANDARD)
+            lBias += TzInfo.StandardBias;
+    }
 
     llTime += (LONGLONG)lBias * TICKSPERMIN;
     LL2FILETIME(llTime, &FileTime)

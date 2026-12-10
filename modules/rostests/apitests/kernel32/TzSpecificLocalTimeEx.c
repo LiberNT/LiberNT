@@ -288,6 +288,53 @@ static void TestFractionalTransitions(void)
     CheckConversions(Cases, ARRAY_SIZE(Cases));
 }
 
+static void TestAnnualTransitions(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Russian Standard Time", FALSE,
+          { 2011, 1, 6, 1, 0, 0, 0, 0 }, { 2010, 12, 5, 31, 21, 0, 0, 0 } },
+        { L"Russian Standard Time", FALSE,
+          { 2011, 1, 6, 1, 0, 30, 0, 0 }, { 2010, 12, 5, 31, 21, 30, 0, 0 } },
+        { L"Russian Standard Time", TRUE,
+          { 2013, 12, 2, 31, 20, 0, 0, 0 }, { 2014, 1, 3, 1, 0, 0, 0, 0 } },
+        { L"Russian Standard Time", FALSE,
+          { 2014, 1, 3, 1, 0, 30, 0, 0 }, { 2013, 12, 2, 31, 20, 30, 0, 0 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 0, 0, 0, 0 }, { 2011, 12, 6, 31, 14, 0, 0, 0 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 9, 59, 0, 0 }, { 2011, 12, 6, 31, 23, 59, 0, 0 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 0, 1, 0, 0, 0, 0 }, { 2012, 1, 0, 1, 10, 0, 0, 0 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 0, 1, 14, 1, 0, 0 }, { 2012, 1, 1, 2, 0, 1, 0, 0 } },
+        { L"Bangladesh Standard Time", TRUE,
+          { 2009, 12, 4, 31, 16, 59, 59, 999 }, { 2009, 12, 4, 31, 22, 59, 59, 999 } },
+        { L"Bangladesh Standard Time", FALSE,
+          { 2009, 12, 4, 31, 23, 59, 59, 998 }, { 2009, 12, 4, 31, 16, 59, 59, 998 } },
+        { L"Bangladesh Standard Time", FALSE,
+          { 2009, 12, 4, 31, 23, 59, 59, 999 }, { 2009, 12, 4, 31, 17, 59, 59, 999 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 9, 59, 59, 999 }, { 2011, 12, 6, 31, 23, 59, 59, 999 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 10, 0, 0, 0 }, { 2012, 1, 1, 2, 0, 0, 0, 0 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 0, 1, 23, 59, 59, 999 }, { 2012, 1, 1, 2, 9, 59, 59, 999 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 1, 2, 0, 0, 0, 0 }, { 2012, 1, 0, 1, 10, 0, 0, 0 } },
+        { L"Turks And Caicos Standard Time", TRUE,
+          { 2018, 1, 1, 1, 4, 0, 0, 0 }, { 2017, 12, 0, 31, 23, 0, 0, 0 } },
+        { L"Volgograd Standard Time", FALSE,
+          { 2019, 12, 2, 31, 23, 59, 59, 999 }, { 2019, 12, 2, 31, 19, 59, 59, 999 } },
+        { L"Volgograd Standard Time", FALSE,
+          { 2020, 1, 3, 1, 0, 0, 0, 0 }, { 2019, 12, 2, 31, 19, 0, 0, 0 } },
+        { L"Volgograd Standard Time", TRUE,
+          { 2020, 12, 4, 31, 20, 0, 0, 0 }, { 2020, 12, 4, 31, 23, 0, 0, 0 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -355,6 +402,7 @@ START_TEST(GetTimeZoneInformationForYear)
     }
     TestNamedConversions();
     TestFractionalTransitions();
+    TestAnnualTransitions();
 }
 
 static void TestCurrentZone(void)
