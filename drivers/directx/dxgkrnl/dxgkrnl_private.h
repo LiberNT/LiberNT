@@ -791,6 +791,7 @@ struct _DXGKRNL_ADAPTER
     PDXGKRNL_ADAPTER           PostDisplayFallbackAdapter;
     PDEVICE_OBJECT             PostDisplayFallbackDeviceObject;
     BOOLEAN                    PostDisplayFallbackRemoveRundownHeld;
+    volatile LONG              PostDisplayTakeOverDeferred;
 
     /*
      * Native dxgkrnl disables its Basic Display fallback while a real
@@ -4171,6 +4172,10 @@ DxgkDisplayInitializeGlobals(VOID);
 
 VOID
 DxgkDisplayRegisterSourceDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkDisplayUnregisterSourceDisplays(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS

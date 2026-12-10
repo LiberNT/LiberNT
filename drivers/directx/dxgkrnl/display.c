@@ -7142,6 +7142,16 @@ DxgkDisplayRegisterSourceDisplays(
     DxgkpSourceDisplayRegisterAll(Adapter);
 }
 
+VOID
+DxgkDisplayUnregisterSourceDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(!DxgkIsDisplayAdapter(Adapter));
+    DxgkpSourceDisplayUnregisterAll(Adapter);
+}
+
 static
 BOOLEAN
 DxgkpDisplayBridgeDetached(

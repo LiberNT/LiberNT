@@ -1179,6 +1179,53 @@ DxgkpShouldRegisterDisplayBridge(
     return RegisterDisplayBridge;
 }
 
+static VOID
+DxgkpCompletePostDisplayHandoff(
+    _In_ PDXGKRNL_ADAPTER Claimant,
+    _In_ NTSTATUS StartStatus,
+    _In_ BOOLEAN Restartable);
+
+static VOID
+DxgkpCompleteDeferredTakeOver(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    DXGK_DISPLAY_INFORMATION DisplayInformation;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->MiniportContext != NULL);
+    ASSERT(!Adapter->IsBasicDisplayFallback);
+
+    if (Adapter->State != DxgkAdapterStateStarted ||
+        DxgkIsDisplayAdapter(Adapter) ||
+        !DxgkPnpHasConnectedMonitor(Adapter) ||
+        InterlockedExchange(&Adapter->PostDisplayTakeOverDeferred, 0) == 0)
+    {
+        return;
+    }
+
+    RtlZeroMemory(&DisplayInformation, sizeof(DisplayInformation));
+    Status = DxgkpAcquirePostDisplayOwnership((HANDLE)Adapter, &DisplayInformation, NULL);
+    if (NT_SUCCESS(Status) && !DxgkpIsPostDisplayOwner(Adapter))
+        Status = STATUS_DEVICE_BUSY;
+    if (NT_SUCCESS(Status))
+    {
+        DxgkDisplayUnregisterSourceDisplays(Adapter);
+        Status = DxgkDisplayRegister(Adapter);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpClearPostDisplayOwner(Adapter);
+            DxgkDisplayRegisterSourceDisplays(Adapter);
+        }
+    }
+    DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p took the desktop once its monitor connected -> 0x%08lX\n",
+                 Adapter,
+                 Status);
+    DxgkpCompletePostDisplayHandoff(Adapter, Status, TRUE);
+    if (NT_SUCCESS(Status))
+        (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+}
+
 /* A Basic Display fallback that starts after another adapter took the boot
  * display stays retired, as it would have been had it started first */
 static BOOLEAN
@@ -13316,6 +13363,20 @@ DxgkpAcquirePostDisplayOwnership(
         if (OwnerDeviceObject != NULL)
             ObDereferenceObject(OwnerDeviceObject);
     }
+    if (Claim == DxgkPostDisplayClaimTakeOver)
+    {
+        InterlockedExchange(&Claimant->PostDisplayTakeOverDeferred, 1);
+        if (DxgkPostDisplayCoreTakeOverReady(Claim, DxgkPnpHasConnectedMonitor(Claimant)))
+        {
+            InterlockedExchange(&Claimant->PostDisplayTakeOverDeferred, 0);
+        }
+        else
+        {
+            DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p has no monitor yet; the boot display keeps the desktop\n",
+                         Claimant);
+            Claim = DxgkPostDisplayClaimEmpty;
+        }
+    }
     if (Claim == DxgkPostDisplayClaimEmpty)
     {
         DXGKRNL_INFO("DxgkCbAcquirePostDisplayOwnership: adapter %p is not the "
@@ -15976,6 +16037,8 @@ DxgkAdapterStart(
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
     if (InterlockedCompareExchange(&Adapter->ConnectorChangePending, 0, 0) != 0)
         (VOID)DxgkVidPnQueueConnectionChangeDrain(Adapter);
+    if (InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0)
+        IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
     return Status;
 
 StartRollback:
@@ -17531,6 +17594,11 @@ DxgkpMiniportPnpDispatch(
                 Irp->IoStatus.Status = STATUS_SUCCESS;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
                 return STATUS_SUCCESS;
+            }
+            if (Adapter->MiniportContext != NULL &&
+                InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0)
+            {
+                DxgkpCompleteDeferredTakeOver(Adapter);
             }
             if (InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0 ||
                 InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
