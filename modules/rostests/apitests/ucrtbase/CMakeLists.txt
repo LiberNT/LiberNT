@@ -70,6 +70,7 @@ list(APPEND SOURCE
     runtime_fpieee.c
     runtime_watson.c
     runtime_terminate_invoke.c
+    runtime_purecall.c
     runtime_fma3.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
