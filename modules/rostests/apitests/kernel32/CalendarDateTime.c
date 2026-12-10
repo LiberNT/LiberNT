@@ -1423,6 +1423,52 @@ static void TestCalendarWeekdayValidation(void)
     }
 }
 
+static void TestSystemTimeCalendarWeekday(void)
+{
+    static const CALID Calendars[] = {
+        CAL_GREGORIAN, CAL_GREGORIAN_US, CAL_JAPAN, CAL_TAIWAN, CAL_KOREA,
+        CAL_HIJRI, CAL_THAI, CAL_HEBREW, CAL_PERSIAN, CAL_UMALQURA
+    };
+    static const WORD Weekdays[] = {2, 7, 0xffff};
+    SYSTEMTIME Input = {2024, 4, 1, 8, 6, 0, 0, 0};
+    CALDATETIME Result, Expected, Untouched;
+    UINT i, j;
+    BOOL Ret;
+    DWORD Error;
+
+    memset(&Untouched, 0xcc, sizeof(Untouched));
+    for (i = 0; i < ARRAYSIZE(Calendars); ++i)
+    {
+        Input.wDayOfWeek = 1;
+        Ret = pConvertSystemTimeToCalDateTime(&Input, Calendars[i], &Expected);
+        ok(Ret && Expected.DayOfWeek == 1, "Calendar %lu could not convert Monday.\n", Calendars[i]);
+        if (!Ret)
+            continue;
+
+        for (j = 0; j < ARRAYSIZE(Weekdays); ++j)
+        {
+            Input.wDayOfWeek = Weekdays[j];
+            Result = Untouched;
+            SetLastError(0xdeadbeef);
+            Ret = pConvertSystemTimeToCalDateTime(&Input, Calendars[i], &Result);
+            Error = GetLastError();
+
+            if (Calendars[i] == CAL_HIJRI || Calendars[i] == CAL_PERSIAN)
+            {
+                Expected.DayOfWeek = Calendars[i] == CAL_HIJRI ? Weekdays[j] : 1;
+                ok(Ret && !memcmp(&Result, &Expected, sizeof(Result)),
+                   "Calendar %lu, weekday %u: got %d, weekday %u.\n",
+                   Calendars[i], Weekdays[j], Ret, Result.DayOfWeek);
+            }
+            else
+            {
+                ok(!Ret && Error == ERROR_INVALID_PARAMETER,
+                   "Calendar %lu, weekday %u: got %d, error %lu.\n", Calendars[i], Weekdays[j], Ret, Error);
+            }
+        }
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1445,6 +1491,7 @@ START_TEST(CalendarDateTime)
 
     TestIsCalendarLeapYear();
     TestConvertSystemTimeToCalDateTime();
+    TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
     TestUpdateCalendarDayOfWeek();
     TestAdjustCalendarDate();
