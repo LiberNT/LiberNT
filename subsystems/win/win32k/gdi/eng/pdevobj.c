@@ -1161,6 +1161,7 @@ PDEVOBJ_bDetachDisplay(
             pmdevNew->dev[0].ppdev = ppdevGlobal;
             pmdevNew->ppdevGlobal = ppdevGlobal;
             *pppdevRemaining = ppdevSwap;
+            MultiDetachDisplays(ppdevSwap->dhpdev);
             /* The old MDEV still references the PDEV that now holds the multi-display internals */
             PDEVOBJ_vRelease(ppdevSwap);
         }

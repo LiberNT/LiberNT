@@ -56,4 +56,9 @@ PPDEVOBJ
 MultiPrimaryDisplay(
     _In_ PMDEVOBJ pmdev);
 
+VOID
+NTAPI
+MultiDetachDisplays(
+    _In_ DHPDEV dhpdev);
+
 #endif /* !__WIN32K_MDEVOBJ_H */

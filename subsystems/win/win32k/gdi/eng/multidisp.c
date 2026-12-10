@@ -38,6 +38,8 @@ typedef struct _MULTIDEV
     BOOL bAsyncMove;
 } MULTIDEV, *PMULTIDEV;
 
+static MDEVOBJ gmdevNoDisplays;
+
 static ULONG
 MultiBitsPerPixel(
     _In_ ULONG iBitmapFormat)
@@ -290,6 +292,19 @@ MultiEnableSurface(
     }
     pmultidev->hsurf = hsurf;
     return pmultidev->hsurf;
+}
+
+VOID
+NTAPI
+MultiDetachDisplays(
+    _In_ DHPDEV dhpdev)
+{
+    PMULTIDEV pmultidev = (PMULTIDEV)dhpdev;
+
+    ASSERT(pmultidev->pmdev->cDev > 1);
+    MultiReleaseDisplaySurfaces(pmultidev);
+    InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)MAXULONG);
+    pmultidev->pmdev = &gmdevNoDisplays;
 }
 
 VOID
@@ -903,6 +918,8 @@ MultiEscape(
         return MultiEscapeDisplays(pmultidev, iEsc, cjIn, pvIn, cjOut, pvOut);
 
     /* The compositor's other channels belong to the primary display's driver */
+    if (pmultidev->pmdev->cDev == 0)
+        return 0;
     ppdevPrimary = MultiPrimaryDisplay(pmultidev->pmdev);
     if (ppdevPrimary->DriverFunctions.Escape == NULL)
         return 0;

@@ -696,6 +696,84 @@ TestDetachedDisplay(void)
         TestInactiveTarget(Device.DeviceName, TargetAdapter, TargetId);
 }
 
+static void
+TestDisplayDcAfterDetach(void)
+{
+    DISPLAY_DEVICEW Device, Primary, Detached;
+    DEVMODEW Mode;
+    DWORD Index;
+    LONG Result;
+    HDC Dc;
+    BOOL HavePrimary = FALSE, HaveDetached = FALSE;
+
+    if (GetSystemMetrics(SM_CMONITORS) != 1)
+    {
+        skip("%d monitors: the desktop does not shrink to one display\n", GetSystemMetrics(SM_CMONITORS));
+        return;
+    }
+    for (Index = 0; !HavePrimary || !HaveDetached; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        if (!HavePrimary && (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+        {
+            Primary = Device;
+            HavePrimary = TRUE;
+        }
+        else if (!HaveDetached && !(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+        {
+            Detached = Device;
+            HaveDetached = TRUE;
+        }
+    }
+    if (!HavePrimary || !HaveDetached)
+    {
+        skip("no display outside the desktop\n");
+        return;
+    }
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    Mode.dmPosition.x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    Mode.dmPelsWidth = 1024;
+    Mode.dmPelsHeight = 768;
+    Mode.dmBitsPerPel = 32;
+    Result = ApplyStored(Detached.DeviceName, &Mode);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+    {
+        skip("%ls does not join the desktop: %ld\n", Detached.DeviceName, Result);
+        return;
+    }
+    ok(GetSystemMetrics(SM_CMONITORS) == 2, "%d monitors after attaching %ls\n", GetSystemMetrics(SM_CMONITORS),
+       Detached.DeviceName);
+
+    Dc = CreateDCW(NULL, Primary.DeviceName, NULL, NULL);
+    ok(Dc != NULL, "CreateDCW(%ls) failed with %lu\n", Primary.DeviceName, GetLastError());
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Result = ApplyStored(Detached.DeviceName, &Mode);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Detached.DeviceName, Result);
+    ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors after detaching %ls\n", GetSystemMetrics(SM_CMONITORS),
+       Detached.DeviceName);
+
+    if (Dc != NULL)
+        ok(DeleteDC(Dc), "DeleteDC failed with %lu\n", GetLastError());
+    Dc = CreateDCW(NULL, Primary.DeviceName, NULL, NULL);
+    ok(Dc != NULL, "CreateDCW(%ls) failed after the detach with %lu\n", Primary.DeviceName, GetLastError());
+    if (Dc != NULL)
+    {
+        ok(GetDeviceCaps(Dc, HORZRES) == GetSystemMetrics(SM_CXSCREEN), "%ls is %d pixels wide, the screen %d\n",
+           Primary.DeviceName, GetDeviceCaps(Dc, HORZRES), GetSystemMetrics(SM_CXSCREEN));
+        DeleteDC(Dc);
+    }
+}
+
 static BOOL
 SameLuid(LUID A, LUID B)
 {
@@ -917,6 +995,7 @@ START_TEST(MultiMonitor)
     TestModeChange();
     TestAttachDetach();
     TestDetachedDisplay();
+    TestDisplayDcAfterDetach();
     TestSetDisplayConfigExtend(FALSE);
     TestSetDisplayConfigExtend(TRUE);
 
