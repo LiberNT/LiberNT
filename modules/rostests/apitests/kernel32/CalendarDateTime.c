@@ -96,7 +96,7 @@ static void TestIsCalendarLeapYear(void)
     Ret = pIsCalendarLeapYear(0, 2000, 1);
     ok_error(Ret, ERROR_INVALID_PARAMETER);
     SetLastError(0xdeadbeef);
-    Ret = pIsCalendarLeapYear(CAL_GREGORIAN, 1600, 1);
+    Ret = pIsCalendarLeapYear(CAL_GREGORIAN, 10000, 1);
     ok_error(Ret, ERROR_INVALID_PARAMETER);
 }
 
@@ -1510,6 +1510,43 @@ static void TestJapaneseCalendarFormatStart(void)
     }
 }
 
+static void TestEarlyCalendarLeapYears(void)
+{
+    static const struct
+    {
+        CALID Calendar;
+        UINT Year;
+        BOOL Leap;
+    } Cases[] =
+    {
+        {CAL_GREGORIAN, 1, FALSE},
+        {CAL_GREGORIAN, 4, TRUE},
+        {CAL_GREGORIAN, 1600, TRUE},
+        {CAL_GREGORIAN_US, 400, TRUE},
+        {CAL_KOREA, 2337, TRUE},
+        {CAL_KOREA, 3933, TRUE},
+        {CAL_THAI, 544, FALSE},
+        {CAL_THAI, 2143, TRUE},
+        {CAL_HIJRI, 1, FALSE},
+        {CAL_HIJRI, 2, TRUE},
+        {CAL_HEBREW, 5343, FALSE},
+        {CAL_HEBREW, 5344, FALSE},
+        {CAL_PERSIAN, 978, TRUE},
+    };
+    UINT i;
+    BOOL Result;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(ERROR_SUCCESS);
+        Result = pIsCalendarLeapYear(Cases[i].Calendar, Cases[i].Year, 1);
+        Error = GetLastError();
+        ok(Result == Cases[i].Leap && Error == ERROR_SUCCESS,
+           "Calendar %lu, year %u: got %d, error %lu.\n", Cases[i].Calendar, Cases[i].Year, Result, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1531,6 +1568,7 @@ START_TEST(CalendarDateTime)
     }
 
     TestIsCalendarLeapYear();
+    TestEarlyCalendarLeapYears();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
