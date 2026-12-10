@@ -6,6 +6,7 @@
 #include <wingdi.h>
 #include <winuser.h>
 #include <winbase.h>
+#include <winreg.h>
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkadvcolor.h>
 #include <libernt/rddm/rxgktarget.h>
@@ -40,6 +41,7 @@ NtUserSetDisplayConfig(
  */
 
 #define DISPLAYCONFIG_MAX_PATHS 16
+#define DISPLAYCONFIG_MAX_ALL_PATHS 64
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
@@ -57,6 +59,7 @@ typedef struct _DISPLAYCONFIG_LOCAL_PATH
     UINT32 TargetFlags;
     BYTE Edid[128];
     DEVMODEW Mode;
+    BOOL Active;
 } DISPLAYCONFIG_LOCAL_PATH;
 
 static BOOL
@@ -135,9 +138,156 @@ DisplayConfigCollectPaths(
             continue;
         if (!DisplayConfigResolveAdapter(Path))
             return -1;
+        Path->Active = TRUE;
         Count++;
     }
     return (int)Count;
+}
+
+static BOOL
+DisplayConfigTargetIsActive(
+    const DISPLAYCONFIG_LOCAL_PATH *Paths,
+    UINT32 ActiveCount,
+    LUID AdapterId,
+    UINT32 TargetId)
+{
+    UINT32 Index;
+
+    for (Index = 0; Index < ActiveCount; Index++)
+    {
+        if (Paths[Index].AdapterId.LowPart == AdapterId.LowPart &&
+            Paths[Index].AdapterId.HighPart == AdapterId.HighPart && Paths[Index].TargetId == TargetId)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static VOID
+DisplayConfigFindSourceDevice(
+    DISPLAYCONFIG_LOCAL_PATH *Path,
+    D3DKMT_HANDLE Adapter)
+{
+    RXGK_SOURCE_DEVICE_PACKET Source;
+    D3DKMT_ESCAPE Escape;
+    DISPLAY_DEVICEW Device;
+    WCHAR ValueName[24], DeviceKey[ARRAY_SIZE(Device.DeviceKey)];
+    DWORD Index, Size;
+    HKEY Key;
+    LONG Error;
+
+    memset(&Source, 0, sizeof(Source));
+    Source.Size = sizeof(Source);
+    Source.Version = RXGK_SOURCE_DEVICE_VERSION_1;
+    Source.VidPnSourceId = Path->SourceId;
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hAdapter = Adapter;
+    Escape.Type = (D3DKMT_ESCAPETYPE)RXGK_ESCAPE_SOURCE_DEVICE;
+    Escape.pPrivateDriverData = &Source;
+    Escape.PrivateDriverDataSize = sizeof(Source);
+    if (!NT_SUCCESS(D3DKMTEscape(&Escape)))
+        return;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DEVICEMAP\\VIDEO", 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return;
+    wsprintfW(ValueName, L"\\Device\\Video%u", Source.DeviceNumber);
+    Size = sizeof(DeviceKey) - sizeof(WCHAR);
+    memset(DeviceKey, 0, sizeof(DeviceKey));
+    Error = RegQueryValueExW(Key, ValueName, NULL, NULL, (BYTE *)DeviceKey, &Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS)
+        return;
+
+    for (Index = 0; ; Index++)
+    {
+        memset(&Device, 0, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            return;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) && lstrcmpiW(Device.DeviceKey, DeviceKey) == 0)
+        {
+            lstrcpynW(Path->GdiDeviceName, Device.DeviceName, ARRAY_SIZE(Path->GdiDeviceName));
+            lstrcpynW(Path->AdapterDeviceId, Device.DeviceID, ARRAY_SIZE(Path->AdapterDeviceId));
+            return;
+        }
+    }
+}
+
+static UINT32
+DisplayConfigCollectInactivePaths(
+    DISPLAYCONFIG_LOCAL_PATH *Paths,
+    UINT32 ActiveCount,
+    UINT32 Capacity)
+{
+    D3DKMT_ENUMADAPTERS2 Enum;
+    D3DKMT_ADAPTERINFO *Adapters;
+    D3DKMT_CLOSEADAPTER Close;
+    D3DKMT_ESCAPE Escape;
+    RXGK_TARGET_ENUM_PACKET Target;
+    UINT32 Count = ActiveCount;
+    ULONG Adapter;
+    UINT32 Output, Source;
+
+    memset(&Enum, 0, sizeof(Enum));
+    if (!NT_SUCCESS(D3DKMTEnumAdapters2(&Enum)) || Enum.NumAdapters == 0)
+        return Count;
+    Adapters = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Enum.NumAdapters * sizeof(*Adapters));
+    if (Adapters == NULL)
+        return Count;
+    Enum.pAdapters = Adapters;
+    if (!NT_SUCCESS(D3DKMTEnumAdapters2(&Enum)))
+        Enum.NumAdapters = 0;
+
+    for (Adapter = 0; Adapter < Enum.NumAdapters; Adapter++)
+    {
+        for (Output = 0; ; Output++)
+        {
+            memset(&Target, 0, sizeof(Target));
+            Target.Size = sizeof(Target);
+            Target.Version = RXGK_TARGET_ENUM_VERSION_1;
+            Target.Index = Output;
+            memset(&Escape, 0, sizeof(Escape));
+            Escape.hAdapter = Adapters[Adapter].hAdapter;
+            Escape.Type = (D3DKMT_ESCAPETYPE)RXGK_ESCAPE_TARGET_ENUM;
+            Escape.pPrivateDriverData = &Target;
+            Escape.PrivateDriverDataSize = sizeof(Target);
+            if (!NT_SUCCESS(D3DKMTEscape(&Escape)))
+                break;
+            if (DisplayConfigTargetIsActive(Paths, ActiveCount, Adapters[Adapter].AdapterLuid, Target.VidPnTargetId))
+                continue;
+            for (Source = 0; Source < Adapters[Adapter].NumOfSources && Count < Capacity; Source++)
+            {
+                DISPLAYCONFIG_LOCAL_PATH *Path = &Paths[Count++];
+
+                memset(Path, 0, sizeof(*Path));
+                Path->AdapterId = Adapters[Adapter].AdapterLuid;
+                Path->SourceId = Source;
+                Path->TargetId = Target.VidPnTargetId;
+                Path->OutputTechnology = (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY)Target.OutputTechnology;
+                Path->ConnectorInstance = Target.ConnectorInstance;
+                Path->TargetFlags = Target.Flags;
+                memcpy(Path->Edid, Target.Edid, sizeof(Path->Edid));
+                DisplayConfigFindSourceDevice(Path, Adapters[Adapter].hAdapter);
+            }
+        }
+        Close.hAdapter = Adapters[Adapter].hAdapter;
+        D3DKMTCloseAdapter(&Close);
+    }
+    HeapFree(GetProcessHeap(), 0, Adapters);
+    return Count;
+}
+
+static DISPLAYCONFIG_LOCAL_PATH *
+DisplayConfigAllocatePaths(VOID)
+{
+    return HeapAlloc(GetProcessHeap(), 0, DISPLAYCONFIG_MAX_ALL_PATHS * sizeof(DISPLAYCONFIG_LOCAL_PATH));
+}
+
+static VOID
+DisplayConfigFreePaths(
+    DISPLAYCONFIG_LOCAL_PATH *Paths)
+{
+    HeapFree(GetProcessHeap(), 0, Paths);
 }
 
 static BOOL
@@ -193,7 +343,8 @@ GetDisplayConfigBufferSizes(
     UINT32 *numPathArrayElements,
     UINT32 *numModeInfoArrayElements)
 {
-    DISPLAYCONFIG_LOCAL_PATH Paths[DISPLAYCONFIG_MAX_PATHS];
+    DISPLAYCONFIG_LOCAL_PATH *Paths;
+    UINT32 Total;
     int Count;
 
     if (numPathArrayElements == NULL || numModeInfoArrayElements == NULL)
@@ -202,10 +353,18 @@ GetDisplayConfigBufferSizes(
     if (!DisplayConfigValidQueryFlags(flags))
         return ERROR_INVALID_PARAMETER;
 
-    Count = DisplayConfigCollectPaths(Paths, ARRAY_SIZE(Paths));
+    Paths = DisplayConfigAllocatePaths();
+    if (Paths == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Count = DisplayConfigCollectPaths(Paths, DISPLAYCONFIG_MAX_ALL_PATHS);
     if (Count < 0)
+    {
+        DisplayConfigFreePaths(Paths);
         return ERROR_GEN_FAILURE;
-    *numPathArrayElements = Count;
+    }
+    Total = (flags & QDC_ALL_PATHS) ? DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS) : (UINT32)Count;
+    DisplayConfigFreePaths(Paths);
+    *numPathArrayElements = Total;
     *numModeInfoArrayElements = Count * ((flags & QDC_VIRTUAL_MODE_AWARE) ? 3 : 2);
     return ERROR_SUCCESS;
 }
@@ -220,8 +379,10 @@ QueryDisplayConfig(
     DISPLAYCONFIG_MODE_INFO   *modeInfoArray,
     DISPLAYCONFIG_TOPOLOGY_ID *currentTopologyId)
 {
-    DISPLAYCONFIG_LOCAL_PATH Paths[DISPLAYCONFIG_MAX_PATHS];
+    DISPLAYCONFIG_LOCAL_PATH *Paths;
     UINT32 ModesPerPath = (flags & QDC_VIRTUAL_MODE_AWARE) ? 3 : 2;
+    UINT32 Total;
+    LONG Result;
     int Count;
     int Index;
 
@@ -237,11 +398,21 @@ QueryDisplayConfig(
     if ((flags & QDC_DATABASE_CURRENT) ? currentTopologyId == NULL : currentTopologyId != NULL)
         return ERROR_INVALID_PARAMETER;
 
-    Count = DisplayConfigCollectPaths(Paths, ARRAY_SIZE(Paths));
+    Paths = DisplayConfigAllocatePaths();
+    if (Paths == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Count = DisplayConfigCollectPaths(Paths, DISPLAYCONFIG_MAX_ALL_PATHS);
     if (Count < 0)
-        return ERROR_GEN_FAILURE;
-    if (*numPathArrayElements < (UINT32)Count || *numModeInfoArrayElements < (UINT32)Count * ModesPerPath)
-        return ERROR_INSUFFICIENT_BUFFER;
+    {
+        Result = ERROR_GEN_FAILURE;
+        goto Done;
+    }
+    Total = (flags & QDC_ALL_PATHS) ? DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS) : (UINT32)Count;
+    if (*numPathArrayElements < Total || *numModeInfoArrayElements < (UINT32)Count * ModesPerPath)
+    {
+        Result = ERROR_INSUFFICIENT_BUFFER;
+        goto Done;
+    }
 
     for (Index = 0; Index < Count; Index++)
     {
@@ -325,11 +496,42 @@ QueryDisplayConfig(
         }
     }
 
-    *numPathArrayElements = Count;
+    for (Index = Count; (UINT32)Index < Total; Index++)
+    {
+        const DISPLAYCONFIG_LOCAL_PATH *Local = &Paths[Index];
+        DISPLAYCONFIG_PATH_INFO *Path = &pathArray[Index];
+
+        memset(Path, 0, sizeof(*Path));
+        Path->sourceInfo.adapterId = Local->AdapterId;
+        Path->sourceInfo.id = Local->SourceId;
+        Path->targetInfo.adapterId = Local->AdapterId;
+        Path->targetInfo.id = Local->TargetId;
+        if (flags & QDC_VIRTUAL_MODE_AWARE)
+        {
+            Path->sourceInfo.sourceModeInfoIdx = DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID;
+            Path->sourceInfo.cloneGroupId = DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID;
+            Path->targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
+            Path->targetInfo.desktopModeInfoIdx = DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+            Path->flags = DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
+        }
+        else
+        {
+            Path->sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+            Path->targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        }
+        Path->targetInfo.outputTechnology = Local->OutputTechnology;
+        Path->targetInfo.targetAvailable = (Local->TargetFlags & RXGK_TARGET_INFO_CONNECTED) != 0;
+    }
+
+    *numPathArrayElements = Total;
     *numModeInfoArrayElements = Count * ModesPerPath;
     if (currentTopologyId != NULL)
         *currentTopologyId = Count > 1 ? DISPLAYCONFIG_TOPOLOGY_EXTEND : DISPLAYCONFIG_TOPOLOGY_INTERNAL;
-    return ERROR_SUCCESS;
+    Result = ERROR_SUCCESS;
+
+Done:
+    DisplayConfigFreePaths(Paths);
+    return Result;
 }
 
 /* The advanced colour state of the output a path's source drives, from
@@ -411,17 +613,16 @@ DisplayConfigStatusToError(
 /***********************************************************************
  *              DisplayConfigGetDeviceInfo (USER32.@)
  */
-LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
+static LONG
+DisplayConfigAnswerDeviceInfo(
+    DISPLAYCONFIG_DEVICE_INFO_HEADER *packet,
+    const DISPLAYCONFIG_LOCAL_PATH *Paths,
+    int Count)
 {
-    DISPLAYCONFIG_LOCAL_PATH Paths[DISPLAYCONFIG_MAX_PATHS];
     const DISPLAYCONFIG_LOCAL_PATH *Local = NULL;
     BOOL AdapterFound = FALSE;
     UINT32 ExpectedSize;
-    int Count;
     int Index;
-
-    if (packet == NULL || packet->size < sizeof(*packet))
-        return ERROR_GEN_FAILURE;
 
     if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE)
         ExpectedSize = sizeof(DISPLAYCONFIG_GET_SOURCE_DPI_SCALE);
@@ -455,9 +656,6 @@ LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
     if (packet->size != ExpectedSize)
         return ERROR_INVALID_PARAMETER;
 
-    Count = DisplayConfigCollectPaths(Paths, ARRAY_SIZE(Paths));
-    if (Count < 0)
-        return ERROR_GEN_FAILURE;
     for (Index = 0; Index < Count; Index++)
     {
         UINT32 Id = (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME ||
@@ -527,7 +725,8 @@ LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
             }
             memset(&Monitor, 0, sizeof(Monitor));
             Monitor.cb = sizeof(Monitor);
-            if (EnumDisplayDevicesW(Local->GdiDeviceName, 0, &Monitor, EDD_GET_DEVICE_INTERFACE_NAME))
+            /* TODO: the monitor device path of a target no source drives */
+            if (Local->Active && EnumDisplayDevicesW(Local->GdiDeviceName, 0, &Monitor, EDD_GET_DEVICE_INTERFACE_NAME))
                 lstrcpynW(Name->monitorDevicePath, Monitor.DeviceID, ARRAY_SIZE(Name->monitorDevicePath));
             return ERROR_SUCCESS;
         }
@@ -535,6 +734,9 @@ LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
         {
             DISPLAYCONFIG_TARGET_PREFERRED_MODE *Preferred = (DISPLAYCONFIG_TARGET_PREFERRED_MODE *)packet;
 
+            /* TODO: the preferred mode of a target no source drives, from its monitor */
+            if (!Local->Active)
+                return ERROR_NOT_SUPPORTED;
             Preferred->width = Local->Mode.dmPelsWidth;
             Preferred->height = Local->Mode.dmPelsHeight;
             DisplayConfigFillSignal(&Local->Mode, &Preferred->targetMode.targetVideoSignalInfo);
@@ -590,6 +792,31 @@ LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
         default:
             return ERROR_INVALID_PARAMETER;
     }
+}
+
+LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
+{
+    DISPLAYCONFIG_LOCAL_PATH *Paths;
+    UINT32 Total;
+    LONG Result;
+    int Count;
+
+    if (packet == NULL || packet->size < sizeof(*packet))
+        return ERROR_GEN_FAILURE;
+
+    Paths = DisplayConfigAllocatePaths();
+    if (Paths == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Count = DisplayConfigCollectPaths(Paths, DISPLAYCONFIG_MAX_ALL_PATHS);
+    if (Count < 0)
+    {
+        DisplayConfigFreePaths(Paths);
+        return ERROR_GEN_FAILURE;
+    }
+    Total = DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS);
+    Result = DisplayConfigAnswerDeviceInfo(packet, Paths, (int)Total);
+    DisplayConfigFreePaths(Paths);
+    return Result;
 }
 
 /***********************************************************************

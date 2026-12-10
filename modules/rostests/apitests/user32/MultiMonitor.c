@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <d3dkmthk.h>
+#include <winreg.h>
 
 #define MAX_MONITORS 16
 #define PROBE_COLOR RGB(0x12, 0x9A, 0x56)
@@ -428,6 +429,127 @@ ApplyStored(PCWSTR Device, DEVMODEW *Mode)
     return ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
 }
 
+static BOOL
+QueryPaths(UINT32 Flags, DISPLAYCONFIG_PATH_INFO **Paths, UINT32 *PathCount, DISPLAYCONFIG_MODE_INFO **Modes,
+           UINT32 *ModeCount)
+{
+    LONG Result;
+
+    *Paths = NULL;
+    *Modes = NULL;
+    Result = pGetDisplayConfigBufferSizes(Flags, PathCount, ModeCount);
+    ok(Result == ERROR_SUCCESS, "GetDisplayConfigBufferSizes(%#x) returned %ld\n", Flags, Result);
+    if (Result != ERROR_SUCCESS || *PathCount == 0 || *ModeCount == 0)
+        return FALSE;
+    *Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, *PathCount * sizeof(**Paths));
+    *Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, *ModeCount * sizeof(**Modes));
+    if (*Paths == NULL || *Modes == NULL)
+        return FALSE;
+    Result = pQueryDisplayConfig(Flags, PathCount, *Paths, ModeCount, *Modes, NULL);
+    ok(Result == ERROR_SUCCESS, "QueryDisplayConfig(%#x) returned %ld\n", Flags, Result);
+    return Result == ERROR_SUCCESS;
+}
+
+static void
+FreePaths(DISPLAYCONFIG_PATH_INFO *Paths, DISPLAYCONFIG_MODE_INFO *Modes)
+{
+    HeapFree(GetProcessHeap(), 0, Paths);
+    HeapFree(GetProcessHeap(), 0, Modes);
+}
+
+static BOOL
+FindActiveTarget(PCWSTR Device, LUID *AdapterId, UINT32 *TargetId)
+{
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName;
+    DISPLAYCONFIG_PATH_INFO *Paths = NULL;
+    DISPLAYCONFIG_MODE_INFO *Modes = NULL;
+    UINT32 PathCount, ModeCount, Path;
+    BOOL Found = FALSE;
+
+    if (pQueryDisplayConfig == NULL || !QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+    {
+        FreePaths(Paths, Modes);
+        return FALSE;
+    }
+    for (Path = 0; Path < PathCount && !Found; Path++)
+    {
+        ZeroMemory(&SourceName, sizeof(SourceName));
+        SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        SourceName.header.size = sizeof(SourceName);
+        SourceName.header.adapterId = Paths[Path].sourceInfo.adapterId;
+        SourceName.header.id = Paths[Path].sourceInfo.id;
+        if (pDisplayConfigGetDeviceInfo(&SourceName.header) != ERROR_SUCCESS || wcscmp(SourceName.viewGdiDeviceName, Device))
+            continue;
+        *AdapterId = Paths[Path].targetInfo.adapterId;
+        *TargetId = Paths[Path].targetInfo.id;
+        Found = TRUE;
+    }
+    FreePaths(Paths, Modes);
+    return Found;
+}
+
+/* A monitor taken off the desktop stays connected, so the query of all paths still offers its target */
+static void
+TestInactiveTarget(PCWSTR Device, LUID AdapterId, UINT32 TargetId)
+{
+    DISPLAYCONFIG_TARGET_DEVICE_NAME TargetName;
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount, Path, Offered = 0, Active = 0;
+    LONG Result;
+
+    if (QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+    {
+        for (Path = 0; Path < PathCount; Path++)
+        {
+            if (Paths[Path].targetInfo.adapterId.LowPart == AdapterId.LowPart &&
+                Paths[Path].targetInfo.adapterId.HighPart == AdapterId.HighPart && Paths[Path].targetInfo.id == TargetId)
+            {
+                Active++;
+            }
+        }
+        ok(Active == 0, "the target %u of %ls has %u active paths after the detach\n", TargetId, Device, Active);
+    }
+    FreePaths(Paths, Modes);
+
+    if (!QueryPaths(QDC_ALL_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+    {
+        FreePaths(Paths, Modes);
+        return;
+    }
+    for (Path = 0; Path < PathCount; Path++)
+    {
+        const DISPLAYCONFIG_PATH_INFO *Info = &Paths[Path];
+
+        if (Info->targetInfo.adapterId.LowPart != AdapterId.LowPart ||
+            Info->targetInfo.adapterId.HighPart != AdapterId.HighPart || Info->targetInfo.id != TargetId)
+        {
+            continue;
+        }
+        Offered++;
+        ok(!(Info->flags & DISPLAYCONFIG_PATH_ACTIVE), "path %u to the detached target %u is active\n", Path, TargetId);
+        ok(Info->targetInfo.targetAvailable, "path %u: the detached target %u is not available\n", Path, TargetId);
+        ok(Info->sourceInfo.adapterId.LowPart == AdapterId.LowPart && Info->sourceInfo.adapterId.HighPart == AdapterId.HighPart,
+           "path %u: the source is on another adapter than the target %u\n", Path, TargetId);
+        ok(Info->sourceInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID, "path %u: source mode %u\n", Path,
+           Info->sourceInfo.modeInfoIdx);
+        ok(Info->targetInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID, "path %u: target mode %u\n", Path,
+           Info->targetInfo.modeInfoIdx);
+    }
+    ok(Offered != 0, "none of %u paths offers the target %u that %ls drove\n", PathCount, TargetId, Device);
+    FreePaths(Paths, Modes);
+
+    ZeroMemory(&TargetName, sizeof(TargetName));
+    TargetName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+    TargetName.header.size = sizeof(TargetName);
+    TargetName.header.adapterId = AdapterId;
+    TargetName.header.id = TargetId;
+    Result = pDisplayConfigGetDeviceInfo(&TargetName.header);
+    ok(Result == ERROR_SUCCESS, "the name of the detached target %u returned %ld\n", TargetId, Result);
+    if (Result == ERROR_SUCCESS)
+        ok(!TargetName.flags.friendlyNameForced, "the detached target %u has no monitor\n", TargetId);
+}
+
 static void
 TestAttachDetach(void)
 {
@@ -486,6 +608,120 @@ TestAttachDetach(void)
     }
 }
 
+static void
+TestDetachedAdapterTargets(PCWSTR Device)
+{
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName;
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount, Path, Offered = 0;
+
+    if (!QueryPaths(QDC_ALL_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+        return;
+    for (Path = 0; Path < PathCount; Path++)
+    {
+        const DISPLAYCONFIG_PATH_INFO *Info = &Paths[Path];
+
+        if ((Info->flags & DISPLAYCONFIG_PATH_ACTIVE) || !Info->targetInfo.targetAvailable)
+            continue;
+        ZeroMemory(&SourceName, sizeof(SourceName));
+        SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        SourceName.header.size = sizeof(SourceName);
+        SourceName.header.adapterId = Info->sourceInfo.adapterId;
+        SourceName.header.id = Info->sourceInfo.id;
+        if (pDisplayConfigGetDeviceInfo(&SourceName.header) != ERROR_SUCCESS || lstrcmpiW(SourceName.viewGdiDeviceName, Device) != 0)
+            continue;
+        Offered++;
+        ok(Info->targetInfo.adapterId.LowPart == Info->sourceInfo.adapterId.LowPart &&
+           Info->targetInfo.adapterId.HighPart == Info->sourceInfo.adapterId.HighPart,
+           "path %u: the source is on another adapter than target %u\n", Path, Info->targetInfo.id);
+        ok(Info->sourceInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID, "path %u: source mode %u\n", Path,
+           Info->sourceInfo.modeInfoIdx);
+        ok(Info->targetInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID, "path %u: target mode %u\n", Path,
+           Info->targetInfo.modeInfoIdx);
+    }
+    ok(Offered != 0, "none of %u paths offers a connected monitor to %ls\n", PathCount, Device);
+    FreePaths(Paths, Modes);
+}
+
+static void
+TestDetachedDisplay(void)
+{
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Mode;
+    DWORD Index;
+    LONG Result;
+    LUID TargetAdapter;
+    UINT32 TargetId;
+    BOOL HaveTarget, Found = FALSE;
+
+    if (pQueryDisplayConfig == NULL)
+        return;
+    for (Index = 0; !Found; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        Found = !(Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_MIRRORING_DRIVER));
+    }
+    if (!Found)
+    {
+        skip("no display outside the desktop\n");
+        return;
+    }
+    TestDetachedAdapterTargets(Device.DeviceName);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    Mode.dmPosition.x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    Mode.dmPelsWidth = 1024;
+    Mode.dmPelsHeight = 768;
+    Mode.dmBitsPerPel = 32;
+    Result = ApplyStored(Device.DeviceName, &Mode);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+    {
+        skip("%ls does not join the desktop: %ld\n", Device.DeviceName, Result);
+        return;
+    }
+    HaveTarget = FindActiveTarget(Device.DeviceName, &TargetAdapter, &TargetId);
+    ok(HaveTarget, "no active path for %ls\n", Device.DeviceName);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Result = ApplyStored(Device.DeviceName, &Mode);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Device.DeviceName, Result);
+    if (HaveTarget && Result == DISP_CHANGE_SUCCESSFUL)
+        TestInactiveTarget(Device.DeviceName, TargetAdapter, TargetId);
+}
+
+static void
+TestDeviceMap(void)
+{
+    WCHAR Name[64];
+    DWORD NameLength, Type, Max, Size, Number, Index;
+    HKEY Key;
+    LONG Error;
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DEVICEMAP\\VIDEO", 0, KEY_QUERY_VALUE, &Key);
+    ok(Error == ERROR_SUCCESS, "opening DEVICEMAP\\VIDEO failed with %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    Size = sizeof(Max);
+    Error = RegQueryValueExW(Key, L"MaxObjectNumber", NULL, &Type, (BYTE *)&Max, &Size);
+    ok(Error == ERROR_SUCCESS && Type == REG_DWORD, "MaxObjectNumber: error %ld, type %lu\n", Error, Type);
+    for (Index = 0; Error == ERROR_SUCCESS; Index++)
+    {
+        NameLength = ARRAYSIZE(Name);
+        if (RegEnumValueW(Key, Index, Name, &NameLength, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (swscanf(Name, L"\\Device\\Video%lu", &Number) == 1)
+            ok(Number <= Max, "%ls is above MaxObjectNumber %lu\n", Name, Max);
+    }
+    RegCloseKey(Key);
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
@@ -500,6 +736,8 @@ START_TEST(MultiMonitor)
     ok(List.Count != 0 && List.Count <= MAX_MONITORS, "%lu monitors\n", List.Count);
     if (List.Count == 0 || List.Count > MAX_MONITORS)
         return;
+
+    TestDeviceMap();
 
     ok(GetSystemMetrics(SM_CMONITORS) == (int)List.Count, "SM_CMONITORS %d, %lu monitors enumerated\n",
        GetSystemMetrics(SM_CMONITORS), List.Count);
@@ -529,6 +767,7 @@ START_TEST(MultiMonitor)
     TestModeLists();
     TestModeChange();
     TestAttachDetach();
+    TestDetachedDisplay();
 
     if (List.Count < 2)
     {
