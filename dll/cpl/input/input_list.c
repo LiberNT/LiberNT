@@ -299,6 +299,7 @@ BOOL
 InputList_Process(VOID)
 {
     INPUT_LIST_NODE *pCurrent;
+    INPUT_LIST_NODE *pNext;
     DWORD dwNumber;
     BOOL bRet = FALSE;
     HKEY hPreloadKey, hSubstKey;
@@ -329,8 +330,10 @@ InputList_Process(VOID)
     }
 
     /* Process DELETED and EDITED entries */
-    for (pCurrent = _InputList; pCurrent != NULL; pCurrent = pCurrent->pNext)
+    for (pCurrent = _InputList; pCurrent != NULL; pCurrent = pNext)
     {
+        pNext = pCurrent->pNext;
+
         if (pCurrent->pLayout->bTip)
             continue;
 
@@ -406,8 +409,10 @@ InputList_Process(VOID)
     }
 
     /* Retry to delete (in case of failure to delete the default keyboard) */
-    for (pCurrent = _InputList; pCurrent != NULL; pCurrent = pCurrent->pNext)
+    for (pCurrent = _InputList; pCurrent != NULL; pCurrent = pNext)
     {
+        pNext = pCurrent->pNext;
+
         if (pCurrent->wFlags & INPUT_LIST_NODE_FLAG_DELETED)
         {
             UnloadKeyboardLayout(pCurrent->hkl);
