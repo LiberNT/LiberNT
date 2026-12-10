@@ -1299,7 +1299,8 @@ UpdateCalendarDayOfWeek(
     }
 
     lpCalDateTime->DayOfWeek = CAL_DayOfWeek(Days);
-    if (lpCalDateTime->CalId != CAL_HIJRI && lpCalDateTime->CalId != CAL_PERSIAN)
+    if (lpCalDateTime->CalId != CAL_PERSIAN &&
+        (lpCalDateTime->CalId != CAL_HIJRI || lpCalDateTime->Month == 12))
         SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
