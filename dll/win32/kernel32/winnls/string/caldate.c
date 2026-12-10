@@ -1555,15 +1555,6 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if ((lpFormat && dwFlags) ||
-        (dwFlags & ~(FormatFlags | ReadingFlags | LOCALE_NOUSEROVERRIDE)) ||
-        ((dwFlags & FormatFlags) & ((dwFlags & FormatFlags) - 1)) ||
-        (dwFlags & ReadingFlags) == ReadingFlags)
-    {
-        SetLastError(ERROR_INVALID_FLAGS);
-        return FALSE;
-    }
-
     if (!CAL_ToDays(lpCalDateTime, CAL_FIRST_YEAR, &Days))
         return FALSE;
 
@@ -1573,6 +1564,15 @@ GetCalendarDateFormatEx(
     if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
     {
         SetLastError(ERROR_NOT_OWNER);
+        return FALSE;
+    }
+
+    if ((lpFormat && dwFlags) ||
+        (dwFlags & ~(FormatFlags | ReadingFlags | LOCALE_NOUSEROVERRIDE)) ||
+        ((dwFlags & FormatFlags) & ((dwFlags & FormatFlags) - 1)) ||
+        (dwFlags & ReadingFlags) == ReadingFlags)
+    {
+        SetLastError(ERROR_INVALID_FLAGS);
         return FALSE;
     }
 
