@@ -2455,6 +2455,51 @@ static void TestCalendarFormatLocaleValidationOrder(void)
     }
 }
 
+static void TestCalendarFormatAcpFlag(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2008, 3, 14, 5}},
+        {L"ja-JP", {CAL_JAPAN, 5, 6, 4, 8, 1}},
+        {L"ar-SA", {CAL_HIJRI, 1, 1421, 10, 6, 1}},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 8, 15, 2}},
+    };
+    static const struct
+    {
+        DWORD Flags;
+        LPCWSTR Picture;
+    } Modes[] =
+    {
+        {0, L"yyyy/MM/dd"},
+        {DATE_LONGDATE | DATE_RTLREADING, NULL},
+    };
+    WCHAR Reference[64] = {0}, Buffer[64] = {0};
+    int Plain, Ret;
+    DWORD PlainError, Error;
+    UINT i, j;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    for (j = 0; j < ARRAYSIZE(Modes); ++j)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        SetLastError(0xdeadbeef);
+        Plain = pGetCalendarDateFormatEx(Cases[i].Locale, Modes[j].Flags, &Date, Modes[j].Picture,
+                                        Reference, ARRAYSIZE(Reference));
+        PlainError = GetLastError();
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, Modes[j].Flags | LOCALE_USE_CP_ACP, &Date,
+                                      Modes[j].Picture, Buffer, ARRAYSIZE(Buffer));
+        Error = GetLastError();
+        ok(Plain == TRUE && Ret == Plain && Error == PlainError && !wcscmp(Buffer, Reference),
+           "Case %u, mode %u returned %d/%d and errors %lu/%lu\n", i, j, Plain, Ret, PlainError, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2495,6 +2540,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatShortBuffer();
     TestCalendarFormatValidationOrder();
     TestCalendarFormatLocaleValidationOrder();
+    TestCalendarFormatAcpFlag();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
