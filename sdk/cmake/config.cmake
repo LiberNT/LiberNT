@@ -206,6 +206,20 @@ cmake_dependent_option(ISAPNP_ENABLE "Whether to enable the ISA PnP support." ON
 set(GENERATE_DEPENDENCY_GRAPH FALSE CACHE BOOL
 "Whether to create a GraphML dependency graph of DLLs.")
 
+option(ENABLE_CLANG_STATIC_ANALYZER "Add manually started Clang static analyzer targets; normal compilation is unchanged." OFF)
+set(CLANG_STATIC_ANALYZER_INCLUDE_ROOTS "" CACHE STRING
+    "Source directories included in Clang static analyzer runs; empty means the whole source tree.")
+set(CLANG_STATIC_ANALYZER_EXCLUDE_ROOTS "" CACHE STRING
+    "Source directories excluded from Clang static analyzer runs.")
+set(CLANG_STATIC_ANALYZER_TARGETS "" CACHE STRING
+    "Exact CMake targets included in Clang static analyzer runs; empty means no target filter.")
+set(CLANG_STATIC_ANALYZER_REPORT_DIR "" CACHE PATH
+    "Clang static analyzer report directory; the default is clang-csa in the build directory.")
+set(CLANG_STATIC_ANALYZER_JOBS "4" CACHE STRING
+    "Parallel Clang static analyzer jobs used by the manual clang-csa target.")
+set(CLANG_STATIC_ANALYZER_TIMEOUT "120" CACHE STRING
+    "Per-translation-unit Clang static analyzer timeout in seconds; zero disables the timeout.")
+
 cmake_dependent_option(ENABLE_ROSTESTS "Whether to build the ReactOS test suite." OFF
                        "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
 
