@@ -3195,6 +3195,62 @@ static void TestJapaneseZeroDayAdjustmentLowerResult(void)
     }
 }
 
+static void TestCalendarConversionRejectionOutput(void)
+{
+    static const struct
+    {
+        CALID Calendar;
+        SYSTEMTIME Input;
+        DWORD Error;
+        BOOL RecordDate;
+    } Cases[] =
+    {
+        {CAL_GREGORIAN, {1601, 1, 2, 1, 4, 20, 9, 44}, ERROR_INVALID_PARAMETER, FALSE},
+        {CAL_GREGORIAN_ARABIC, {1601, 1, 2, 1, 4, 20, 9, 44}, ERROR_INVALID_PARAMETER, FALSE},
+        {CAL_THAI, {2000, 2, 3, 29, 4, 20, 9, 44}, ERROR_INVALID_PARAMETER, FALSE},
+        {CAL_JAPAN, {2000, 2, 3, 29, 4, 20, 9, 44}, ERROR_INVALID_PARAMETER, FALSE},
+        {CAL_JAPAN, {1867, 12, 2, 31, 4, 20, 9, 44}, ERROR_NOT_OWNER, TRUE},
+        {CAL_JAPAN, {1867, 12, 3, 31, 4, 20, 9, 44}, ERROR_INVALID_PARAMETER, FALSE},
+        {CAL_TAIWAN, {1911, 12, 0, 31, 4, 20, 9, 44}, ERROR_NOT_OWNER, TRUE},
+        {CAL_TAIWAN, {1900, 4, 1, 30, 4, 20, 9, 44}, ERROR_NOT_OWNER, TRUE},
+        {CAL_HEBREW, {2239, 9, 1, 30, 4, 20, 9, 44}, ERROR_NOT_OWNER, FALSE},
+        {CAL_UMALQURA, {2077, 11, 3, 17, 4, 20, 9, 44}, ERROR_NOT_OWNER, FALSE},
+        {CAL_KOREA, {9999, 12, 6, 31, 4, 20, 9, 44}, ERROR_INVALID_PARAMETER, FALSE},
+    };
+    CALDATETIME Result, Expected;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        const SYSTEMTIME *Input = &Cases[i].Input;
+
+        memset(&Result, 0xcc, sizeof(Result));
+        Expected = Result;
+        Expected.CalId = Cases[i].Calendar;
+        if (Cases[i].RecordDate)
+        {
+            Expected.Era = 1;
+            Expected.Year = Input->wYear;
+            Expected.Month = Input->wMonth;
+            Expected.Day = Input->wDay;
+            Expected.DayOfWeek = Input->wDayOfWeek;
+            Expected.Hour = Input->wHour;
+            Expected.Minute = Input->wMinute;
+            Expected.Second = Input->wSecond;
+            Expected.Tick = Input->wMilliseconds * 10000;
+        }
+
+        SetLastError(0xdeadbeef);
+        Ret = pConvertSystemTimeToCalDateTime(Input, Cases[i].Calendar, &Result);
+        Error = GetLastError();
+        ok(!Ret && Error == Cases[i].Error && !memcmp(&Result, &Expected, sizeof(Result)),
+           "Case %u returned %d, error %lu, calendar %lu era %u date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Result.CalId, Result.Era, Result.Year, Result.Month, Result.Day, Result.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3252,6 +3308,7 @@ START_TEST(CalendarDateTime)
     TestHijriFormatLastError();
     TestCalendarCustomPictureDirection();
     TestJapaneseZeroDayAdjustmentLowerResult();
+    TestCalendarConversionRejectionOutput();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();

@@ -1338,6 +1338,7 @@ static BOOL CAL_FromSystemTime(const SYSTEMTIME *lpSysTime, CALID calId, LPCALDA
 {
     CALDATETIME CalDateTime;
     LONG Days;
+    BOOL Converted;
 
     if (!lpSysTime || !lpCalDateTime ||
         lpSysTime->wYear < CAL_FIRST_YEAR || lpSysTime->wYear > CAL_LAST_YEAR ||
@@ -1351,20 +1352,35 @@ static BOOL CAL_FromSystemTime(const SYSTEMTIME *lpSysTime, CALID calId, LPCALDA
     }
 
     Days = CAL_DaysFromDate(lpSysTime->wYear, lpSysTime->wMonth, lpSysTime->wDay);
-    if (!CAL_FromDays(calId, CAL_FIRST_YEAR, Days, &CalDateTime))
+    Converted = CAL_FromDays(calId, CAL_FIRST_YEAR, Days, &CalDateTime);
+    if (!Converted)
     {
         BOOL RestrictedRange = calId == CAL_JAPAN || calId == CAL_TAIWAN ||
                                calId == CAL_HEBREW || calId == CAL_UMALQURA;
 
-        SetLastError(RestrictedRange && lpSysTime->wDayOfWeek == CAL_DayOfWeek(Days) ?
-                     ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
-        return FALSE;
+        BOOL ValidWeekday = lpSysTime->wDayOfWeek == CAL_DayOfWeek(Days);
+
+        if (!ValidWeekday || (calId != CAL_JAPAN && calId != CAL_TAIWAN))
+        {
+            if (RestrictedRange)
+                lpCalDateTime->CalId = calId;
+            SetLastError(RestrictedRange && ValidWeekday ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+
+        CalDateTime.CalId = calId;
+        CalDateTime.Era = 1;
+        CalDateTime.Year = lpSysTime->wYear;
+        CalDateTime.Month = lpSysTime->wMonth;
+        CalDateTime.Day = lpSysTime->wDay;
+        CalDateTime.DayOfWeek = lpSysTime->wDayOfWeek;
     }
 
     if (calId == CAL_HIJRI)
         CalDateTime.DayOfWeek = lpSysTime->wDayOfWeek;
     else if (calId != CAL_PERSIAN && CalDateTime.DayOfWeek != lpSysTime->wDayOfWeek)
     {
+        lpCalDateTime->CalId = calId;
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -1374,7 +1390,9 @@ static BOOL CAL_FromSystemTime(const SYSTEMTIME *lpSysTime, CALID calId, LPCALDA
     CalDateTime.Second = lpSysTime->wSecond;
     CalDateTime.Tick = (ULONG)lpSysTime->wMilliseconds * CAL_TICKS_PER_MS;
     *lpCalDateTime = CalDateTime;
-    return TRUE;
+    if (!Converted)
+        SetLastError(ERROR_NOT_OWNER);
+    return Converted;
 }
 
 BOOL
