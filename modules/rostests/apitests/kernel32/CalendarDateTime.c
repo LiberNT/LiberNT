@@ -2134,6 +2134,58 @@ static void TestExtendedJapaneseEraDates(void)
     }
 }
 
+static void TestCalendarYearRangeStatus(void)
+{
+    static const struct
+    {
+        CALID Calendar;
+        UINT Era, Year;
+    } Cases[] =
+    {
+        {CAL_GREGORIAN, 1, 0},
+        {CAL_GREGORIAN, 1, 10000},
+        {CAL_GREGORIAN_XLIT_FRENCH, 1, 10000},
+        {CAL_JAPAN, 5, 7982},
+        {CAL_TAIWAN, 1, 0},
+        {CAL_KOREA, 1, 2333},
+        {CAL_THAI, 1, 10543},
+        {CAL_HIJRI, 1, 0},
+        {CAL_HEBREW, 1, 6000},
+        {CAL_PERSIAN, 1, 9379},
+        {CAL_UMALQURA, 1, 1317},
+    };
+    UINT i;
+    CALDATETIME Input, Date;
+    SYSTEMTIME Time = {0};
+    DWORD Error, ExpectedError;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Input = MakeCal(Cases[i].Calendar, Cases[i].Era, Cases[i].Year, 1, 1);
+        Input.DayOfWeek = 1;
+        ExpectedError = Cases[i].Calendar == CAL_PERSIAN ? ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER;
+        Date = Input;
+        SetLastError(0xdeadbeef);
+        Ret = pUpdateCalendarDayOfWeek(&Date);
+        Error = GetLastError();
+        ok(!Ret && Error == ExpectedError, "Case %u: weekday update returned %d, error %lu, expected %lu\n",
+           i, Ret, Error, ExpectedError);
+
+        Date = Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, DayUnit, 0);
+        Error = GetLastError();
+        ok(!Ret && Error == ExpectedError, "Case %u: adjustment returned %d, error %lu, expected %lu\n",
+           i, Ret, Error, ExpectedError);
+
+        SetLastError(0xdeadbeef);
+        Ret = pConvertCalDateTimeToSystemTime(&Input, &Time);
+        Error = GetLastError();
+        ok(!Ret && Error == ERROR_INVALID_PARAMETER, "Case %u: conversion returned %d, error %lu\n", i, Ret, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2166,6 +2218,7 @@ START_TEST(CalendarDateTime)
     TestCalendarReverseConversionRange();
     TestEarlyHebrewCalendarDates();
     TestExtendedJapaneseEraDates();
+    TestCalendarYearRangeStatus();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
