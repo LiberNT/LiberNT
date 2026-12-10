@@ -398,6 +398,34 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
     return hr;
 }
 
+#ifdef __REACTOS__
+HRESULT uia_get_supported_patterns(IWineUiaNode *node, ULONGLONG *patterns)
+{
+    IWineUiaProvider *provider;
+    ULONGLONG supported;
+    HRESULT hr;
+    int i;
+
+    *patterns = 0;
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_get_supported_patterns(provider, &supported);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr))
+            return hr;
+
+        *patterns |= supported;
+    }
+    return S_OK;
+}
+#endif
+
 static HRESULT attach_event_to_node_provider(IWineUiaNode *node, int idx, HUIAEVENT huiaevent)
 {
     IWineUiaProvider *prov;
@@ -2170,6 +2198,29 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
     return get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_provider_get_supported_patterns(IWineUiaProvider *iface, ULONGLONG *patterns)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    PATTERNID id;
+
+    *patterns = 0;
+    for (id = UIA_InvokePatternId; uia_pattern_programmatic_name(id); id++)
+    {
+        IUnknown *pattern = NULL;
+        HRESULT hr = IRawElementProviderSimple_GetPatternProvider(provider->elprov, id, &pattern);
+
+        if (pattern)
+        {
+            if (SUCCEEDED(hr))
+                *patterns |= (ULONGLONG)1 << (id - UIA_InvokePatternId);
+            IUnknown_Release(pattern);
+        }
+    }
+    return S_OK;
+}
+#endif
+
 static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_QueryInterface,
     uia_provider_AddRef,
@@ -2182,6 +2233,9 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_provider_get_supported_patterns,
+#endif
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -2701,6 +2755,15 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_nested_node_provider_get_supported_patterns(IWineUiaProvider *iface, ULONGLONG *patterns)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_get_supported_patterns(provider->nested_node, patterns);
+}
+#endif
+
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_QueryInterface,
     uia_nested_node_provider_AddRef,
@@ -2713,6 +2776,9 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_nested_node_provider_get_supported_patterns,
+#endif
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)

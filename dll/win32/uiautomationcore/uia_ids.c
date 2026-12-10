@@ -931,4 +931,139 @@ const WCHAR *uia_pattern_programmatic_name(PATTERNID id)
     return pattern_programmatic_names[id - PATTERN_ID_MIN];
 }
 
+C_ASSERT(ARRAY_SIZE(pattern_programmatic_names) <= 64);
+
+enum { selection_pattern2_id = 10034 };
+static const struct
+{
+    PATTERNID pattern;
+    PROPERTYID first, last;
+} poll_property_groups[] =
+{
+    {UIA_ValuePatternId,
+            UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId},
+    {UIA_RangeValuePatternId,
+            UIA_RangeValueValuePropertyId, UIA_RangeValueSmallChangePropertyId},
+    {UIA_ScrollPatternId,
+            UIA_ScrollHorizontalScrollPercentPropertyId, UIA_ScrollVerticallyScrollablePropertyId},
+    {UIA_SelectionPatternId,
+            UIA_SelectionSelectionPropertyId, UIA_SelectionIsSelectionRequiredPropertyId},
+    {UIA_GridPatternId,
+            UIA_GridRowCountPropertyId, UIA_GridColumnCountPropertyId},
+    {UIA_GridItemPatternId,
+            UIA_GridItemRowPropertyId, UIA_GridItemContainingGridPropertyId},
+    {UIA_DockPatternId,
+            UIA_DockDockPositionPropertyId, UIA_DockDockPositionPropertyId},
+    {UIA_ExpandCollapsePatternId,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId},
+    {UIA_MultipleViewPatternId,
+            UIA_MultipleViewCurrentViewPropertyId, UIA_MultipleViewSupportedViewsPropertyId},
+    {UIA_WindowPatternId,
+            UIA_WindowCanMaximizePropertyId, UIA_WindowIsTopmostPropertyId},
+    {UIA_SelectionItemPatternId,
+            UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemSelectionContainerPropertyId},
+    {UIA_TablePatternId,
+            UIA_TableRowHeadersPropertyId, UIA_TableRowOrColumnMajorPropertyId},
+    {UIA_TableItemPatternId,
+            UIA_TableItemRowHeaderItemsPropertyId, UIA_TableItemColumnHeaderItemsPropertyId},
+    {UIA_TogglePatternId,
+            UIA_ToggleToggleStatePropertyId, UIA_ToggleToggleStatePropertyId},
+    {UIA_TransformPatternId,
+            UIA_TransformCanMovePropertyId, UIA_TransformCanRotatePropertyId},
+    {UIA_LegacyIAccessiblePatternId,
+            UIA_LegacyIAccessibleChildIdPropertyId, UIA_LegacyIAccessibleDefaultActionPropertyId},
+    {UIA_AnnotationPatternId,
+            UIA_AnnotationAnnotationTypeIdPropertyId, UIA_AnnotationTargetPropertyId},
+    {UIA_StylesPatternId,
+            UIA_StylesStyleIdPropertyId, UIA_StylesExtendedPropertiesPropertyId},
+    {UIA_SpreadsheetItemPatternId,
+            UIA_SpreadsheetItemFormulaPropertyId, UIA_SpreadsheetItemAnnotationTypesPropertyId},
+    {UIA_TransformPattern2Id,
+            UIA_Transform2CanZoomPropertyId, UIA_Transform2CanZoomPropertyId},
+    {UIA_DragPatternId,
+            UIA_DragIsGrabbedPropertyId, UIA_DragDropEffectsPropertyId},
+    {UIA_DropTargetPatternId,
+            UIA_DropTargetDropTargetEffectPropertyId, UIA_DropTargetDropTargetEffectsPropertyId},
+    {UIA_DragPatternId,
+            UIA_DragGrabbedItemsPropertyId, UIA_DragGrabbedItemsPropertyId},
+    {UIA_TransformPattern2Id,
+            UIA_Transform2ZoomLevelPropertyId, UIA_Transform2ZoomMaximumPropertyId},
+    {selection_pattern2_id,
+            UIA_Selection2FirstSelectedItemPropertyId, UIA_Selection2ItemCountPropertyId},
+};
+
+static LONG collect_poll_properties(ULONGLONG patterns, LONG *ids)
+{
+    PROPERTYID id = PROP_ID_MIN;
+    LONG count = 0;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(poll_property_groups); i++)
+    {
+        for (; id < poll_property_groups[i].first; id++)
+            ids[count++] = id;
+        id = poll_property_groups[i].last + 1;
+    }
+    for (; uia_property_programmatic_name(id); id++)
+        ids[count++] = id;
+
+    for (i = 0; i < ARRAY_SIZE(poll_property_groups); i++)
+    {
+        if (patterns & ((ULONGLONG)1 << (poll_property_groups[i].pattern - PATTERN_ID_MIN)))
+            for (id = poll_property_groups[i].first; id <= poll_property_groups[i].last; id++)
+                ids[count++] = id;
+    }
+    return count;
+}
+
+HRESULT uia_create_poll_result(ULONGLONG patterns, BOOL properties, SAFEARRAY **out_ids, SAFEARRAY **out_names)
+{
+    LONG ids[ARRAY_SIZE(property_programmatic_names)];
+    SAFEARRAY *id_array, *name_array;
+    LONG count = 0, i;
+    HRESULT hr = E_OUTOFMEMORY;
+
+    if (properties)
+        count = collect_poll_properties(patterns, ids);
+    else
+    {
+        for (i = 0; i < ARRAY_SIZE(pattern_programmatic_names); i++)
+            if (patterns & ((ULONGLONG)1 << i))
+                ids[count++] = PATTERN_ID_MIN + i;
+    }
+
+    id_array = SafeArrayCreateVector(VT_I4, 0, count);
+    name_array = SafeArrayCreateVector(VT_BSTR, 0, count);
+    if (!id_array || !name_array)
+        goto failed;
+
+    for (i = 0; i < count; i++)
+    {
+        const WCHAR *label = properties ? uia_property_programmatic_name(ids[i]) : uia_pattern_programmatic_name(ids[i]);
+        BSTR name = SysAllocString(label);
+
+        if (!name)
+        {
+            hr = E_OUTOFMEMORY;
+            goto failed;
+        }
+        hr = SafeArrayPutElement(name_array, &i, name);
+        SysFreeString(name);
+        if (FAILED(hr))
+            goto failed;
+        hr = SafeArrayPutElement(id_array, &i, &ids[i]);
+        if (FAILED(hr))
+            goto failed;
+    }
+
+    *out_ids = id_array;
+    *out_names = name_array;
+    return S_OK;
+
+failed:
+    SafeArrayDestroy(name_array);
+    SafeArrayDestroy(id_array);
+    return hr;
+}
+
 #endif

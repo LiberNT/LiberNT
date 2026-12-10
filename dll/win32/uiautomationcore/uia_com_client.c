@@ -5060,18 +5060,52 @@ static HRESULT WINAPI uia_iface_GetPatternProgrammaticName(IUIAutomation6 *iface
 #endif
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_poll_supported(IUIAutomationElement *elem, BOOL properties, SAFEARRAY **ids, SAFEARRAY **names)
+{
+    struct uia_element *element;
+    ULONGLONG patterns;
+    HRESULT hr;
+
+    if (!ids || !names || ids == names)
+        return E_POINTER;
+    *ids = *names = NULL;
+    if (!elem || elem->lpVtbl != (const IUIAutomationElementVtbl *)&uia_element_vtbl)
+        return E_POINTER;
+
+    element = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)elem);
+    if (!element->node)
+        return E_POINTER;
+
+    hr = uia_get_supported_patterns((IWineUiaNode *)element->node, &patterns);
+    if (FAILED(hr))
+        return hr;
+    return uia_create_poll_result(patterns, properties, ids, names);
+}
+#endif
+
 static HRESULT WINAPI uia_iface_PollForPotentialSupportedPatterns(IUIAutomation6 *iface, IUIAutomationElement *elem,
         SAFEARRAY **out_pattern_ids, SAFEARRAY **out_pattern_names)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %p, %p, %p\n", iface, elem, out_pattern_ids, out_pattern_names);
+    return uia_poll_supported(elem, FALSE, out_pattern_ids, out_pattern_names);
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, elem, out_pattern_ids, out_pattern_names);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_PollForPotentialSupportedProperties(IUIAutomation6 *iface, IUIAutomationElement *elem,
         SAFEARRAY **out_prop_ids, SAFEARRAY **out_prop_names)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %p, %p, %p\n", iface, elem, out_prop_ids, out_prop_names);
+    return uia_poll_supported(elem, TRUE, out_prop_ids, out_prop_names);
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, elem, out_prop_ids, out_prop_names);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_CheckNotSupported(IUIAutomation6 *iface, VARIANT in_val, BOOL *match)

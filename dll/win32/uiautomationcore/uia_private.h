@@ -267,6 +267,8 @@ const struct uia_prop_info *uia_prop_info_from_id(PROPERTYID prop_id);
 const struct uia_event_info *uia_event_info_from_id(EVENTID event_id);
 const struct uia_pattern_info *uia_pattern_info_from_id(PATTERNID pattern_id);
 #ifdef __REACTOS__
+HRESULT uia_get_supported_patterns(IWineUiaNode *node, ULONGLONG *patterns);
+HRESULT uia_create_poll_result(ULONGLONG patterns, BOOL properties, SAFEARRAY **ids, SAFEARRAY **names);
 const WCHAR *uia_property_programmatic_name(PROPERTYID id);
 const WCHAR *uia_pattern_programmatic_name(PATTERNID id);
 #endif

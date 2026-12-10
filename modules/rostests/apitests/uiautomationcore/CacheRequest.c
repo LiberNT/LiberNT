@@ -21,6 +21,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
+    BOOL support_value;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -86,10 +87,67 @@ static HRESULT WINAPI Simple_get_ProviderOptions(IRawElementProviderSimple *ifac
     return S_OK;
 }
 
+static LONG poll_property_calls, poll_pattern_calls, poll_pattern_ref = 1;
+
+static HRESULT WINAPI PollValue_QueryInterface(IValueProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IValueProvider) && !IsEqualIID(iid, &IID_IUnknown))
+        return E_NOINTERFACE;
+    *out = iface;
+    IValueProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI PollValue_AddRef(IValueProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI PollValue_Release(IValueProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI PollValue_SetValue(IValueProvider *iface, LPCWSTR value)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI PollValue_get_Value(IValueProvider *iface, BSTR *out)
+{
+    *out = SysAllocString(L"diagnostic value");
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI PollValue_get_IsReadOnly(IValueProvider *iface, BOOL *out)
+{
+    *out = TRUE;
+    return S_OK;
+}
+
+static IValueProviderVtbl poll_value_vtbl =
+{
+    PollValue_QueryInterface,
+    PollValue_AddRef,
+    PollValue_Release,
+    PollValue_SetValue,
+    PollValue_get_Value,
+    PollValue_get_IsReadOnly,
+};
+
+static IValueProvider poll_value = {&poll_value_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
+    InterlockedIncrement(&poll_pattern_calls);
     *ret_val = NULL;
+    if (pattern_id == UIA_ValuePatternId && impl_from_simple(iface)->support_value)
+    {
+        *ret_val = (IUnknown *)&poll_value;
+        IValueProvider_AddRef(&poll_value);
+    }
     return S_OK;
 }
 
@@ -136,6 +194,7 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
 
     const WCHAR *string = This->provide_strings ? get_test_string(prop_id) : NULL;
 
+    InterlockedIncrement(&poll_property_calls);
     VariantInit(ret_val);
     if (localize_test_control && prop_id == UIA_ControlTypePropertyId)
     {
@@ -868,6 +927,116 @@ done:
     IUnknown_Release(not_supported);
 }
 
+static void check_poll_result(IUIAutomation *uia, IUIAutomationElement *element, BOOL patterns,
+        HRESULT expected_hr, LONG expected_count, const LONG *suffix, LONG suffix_count)
+{
+    SAFEARRAY *ids = NULL, *names = NULL;
+    VARTYPE type;
+    LONG lower, upper, index, id, previous_id = 0;
+    HRESULT hr;
+
+    InterlockedExchange(&poll_property_calls, 0);
+    InterlockedExchange(&poll_pattern_calls, 0);
+    if (patterns)
+        hr = IUIAutomation_PollForPotentialSupportedPatterns(uia, element, &ids, &names);
+    else
+        hr = IUIAutomation_PollForPotentialSupportedProperties(uia, element, &ids, &names);
+
+    ok(hr == expected_hr, "Poll returned %#lx, expected %#lx\n", hr, expected_hr);
+    ok(poll_property_calls == 0, "Poll requested %ld property values\n", poll_property_calls);
+    ok(poll_pattern_calls == (expected_hr == S_OK ? 36 : 0), "Poll queried %ld pattern providers\n",
+            poll_pattern_calls);
+    if (FAILED(expected_hr))
+        ok(!ids && !names, "Poll returned arrays on failure: %p, %p\n", ids, names);
+    else
+        ok(ids && names, "Poll did not return both arrays: %p, %p\n", ids, names);
+
+    if (ids && names)
+    {
+        ok(SafeArrayGetDim(ids) == 1 && SafeArrayGetDim(names) == 1, "Expected one-dimensional arrays\n");
+        hr = SafeArrayGetVartype(ids, &type);
+        ok(hr == S_OK && type == VT_I4, "ID array type is %u (%#lx)\n", type, hr);
+        hr = SafeArrayGetVartype(names, &type);
+        ok(hr == S_OK && type == VT_BSTR, "Name array type is %u (%#lx)\n", type, hr);
+        hr = SafeArrayGetLBound(ids, 1, &lower);
+        ok(hr == S_OK && lower == 0, "ID array lower bound is %ld (%#lx)\n", lower, hr);
+        hr = SafeArrayGetUBound(ids, 1, &upper);
+        ok(hr == S_OK && upper == expected_count - 1, "ID array upper bound is %ld (%#lx)\n", upper, hr);
+        hr = SafeArrayGetLBound(names, 1, &lower);
+        ok(hr == S_OK && lower == 0, "Name array lower bound is %ld (%#lx)\n", lower, hr);
+        hr = SafeArrayGetUBound(names, 1, &upper);
+        ok(hr == S_OK && upper == expected_count - 1, "Name array upper bound is %ld (%#lx)\n", upper, hr);
+
+        for (index = 0; index < expected_count; index++)
+        {
+            BSTR name = NULL, expected_name = NULL;
+
+            hr = SafeArrayGetElement(ids, &index, &id);
+            ok(hr == S_OK, "Reading ID %ld returned %#lx\n", index, hr);
+            if (FAILED(hr))
+                break;
+            if (index >= expected_count - suffix_count)
+                ok(id == suffix[index - (expected_count - suffix_count)], "ID %ld was %ld\n", index, id);
+            else
+                ok(id > previous_id, "Generic ID %ld followed %ld\n", id, previous_id);
+            previous_id = id;
+
+            hr = SafeArrayGetElement(names, &index, &name);
+            ok(hr == S_OK && name, "Reading name %ld returned %#lx, %p\n", index, hr, name);
+            if (patterns)
+                hr = IUIAutomation_GetPatternProgrammaticName(uia, id, &expected_name);
+            else
+                hr = IUIAutomation_GetPropertyProgrammaticName(uia, id, &expected_name);
+            ok(hr == S_OK && expected_name, "Getting name for %ld returned %#lx, %p\n", id, hr, expected_name);
+            ok(name && expected_name && !lstrcmpW(name, expected_name), "ID %ld has name %s, expected %s\n",
+                    id, wine_dbgstr_w(name), wine_dbgstr_w(expected_name));
+            SysFreeString(expected_name);
+            SysFreeString(name);
+        }
+    }
+    SafeArrayDestroy(names);
+    SafeArrayDestroy(ids);
+}
+
+static void test_poll_supported(IUIAutomation *uia, HWND hwnd)
+{
+    static const LONG general_suffix[] = {UIA_HeadingLevelPropertyId, UIA_IsDialogPropertyId, 30175};
+    static const LONG value_suffix[] = {30175, UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId};
+    static const LONG value_pattern[] = {UIA_ValuePatternId};
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element to poll returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    check_poll_result(uia, element, TRUE, S_OK, 0, NULL, 0);
+    check_poll_result(uia, element, FALSE, S_OK, 92, general_suffix, ARRAY_SIZE(general_suffix));
+
+    Root.support_value = TRUE;
+    check_poll_result(uia, element, TRUE, S_OK, 1, value_pattern, ARRAY_SIZE(value_pattern));
+    check_poll_result(uia, element, FALSE, S_OK, 94, value_suffix, ARRAY_SIZE(value_suffix));
+    ok(poll_pattern_ref == 1, "The value pattern retained %ld references\n", poll_pattern_ref);
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Building the cache-only element returned %#lx, %p\n", hr, cached);
+        if (cached)
+        {
+            check_poll_result(uia, cached, TRUE, E_POINTER, 0, NULL, 0);
+            check_poll_result(uia, cached, FALSE, E_POINTER, 0, NULL, 0);
+            IUIAutomationElement_Release(cached);
+        }
+        IUIAutomationCacheRequest_Release(request);
+    }
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -896,6 +1065,8 @@ START_TEST(CacheRequest)
     test_cached_children(uia, hwnd);
     test_element_mode_none(uia, hwnd);
     test_property_getters(uia, hwnd);
+
+    test_poll_supported(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
