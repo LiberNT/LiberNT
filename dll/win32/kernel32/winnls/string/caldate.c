@@ -1432,9 +1432,12 @@ AdjustCalendarDate(
         if (!CAL_FromDays(lpCalDateTime->CalId, 1, OwnDays, &Result))
             return FALSE;
 
-        *lpCalDateTime = Result;
-        if (lpCalDateTime->CalId != CAL_PERSIAN)
+        if (lpCalDateTime->CalId != CAL_PERSIAN &&
+            (lpCalDateTime->CalId != CAL_HIJRI || lpCalDateTime->Month == 12 ||
+             calUnit == DayUnit || calUnit == WeekUnit))
             SetLastError(ERROR_SUCCESS);
+
+        *lpCalDateTime = Result;
         return TRUE;
     }
 

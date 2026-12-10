@@ -2881,6 +2881,60 @@ static void TestPersianWeekdayTimeFields(void)
     }
 }
 
+static void TestHijriAdjustmentLastError(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        CALDATETIME Expected;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_HIJRI, 1, 1, 1, 1, 4, 17, 25, 33, 1234567}, YearUnit, 1,
+         {CAL_HIJRI, 1, 2, 1, 1, 1, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_HIJRI, 1, 1, 2, 1, 6, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1, 11, 1, 5, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_HIJRI, 1, 1, 12, 1, 0, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1444, 1, 1, 5, 17, 25, 33, 1234567}, MonthUnit, -1,
+         {CAL_HIJRI, 1, 1443, 12, 1, 4, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1444, 11, 1, 6, 17, 25, 33, 1234567}, YearUnit, 1,
+         {CAL_HIJRI, 1, 1445, 11, 1, 3, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1445, 11, 1, 3, 17, 25, 33, 1234567}, MonthUnit, 13,
+         {CAL_HIJRI, 1, 1446, 12, 1, 3, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1, 4, 1, 2, 17, 25, 33, 1234567}, MonthUnit, 0,
+         {CAL_HIJRI, 1, 1, 4, 1, 2, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1445, 9, 1, 0, 17, 25, 33, 1234567}, YearUnit, 0,
+         {CAL_HIJRI, 1, 1445, 9, 1, 0, 17, 25, 33, 1234567}, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1, 12, 1, 0, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_HIJRI, 1, 2, 1, 1, 1, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1444, 12, 1, 1, 17, 25, 33, 1234567}, YearUnit, 1,
+         {CAL_HIJRI, 1, 1445, 12, 1, 5, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4, 17, 25, 33, 1234567}, WeekUnit, 1,
+         {CAL_HIJRI, 1, 1, 1, 8, 4, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4, 17, 25, 33, 1234567}, DayUnit, 1,
+         {CAL_HIJRI, 1, 1, 1, 2, 5, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(Ret && Error == Cases[i].Error &&
+           !memcmp(&Date, &Cases[i].Expected, sizeof(Date)),
+           "Case %u returned %d, error %lu, calendar %lu era %u date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Date.CalId, Date.Era, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2931,6 +2985,7 @@ START_TEST(CalendarDateTime)
     TestCalendarAdjustZeroDayMonth();
     TestCalendarAdjustZeroDayUnit();
     TestPersianWeekdayTimeFields();
+    TestHijriAdjustmentLastError();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
