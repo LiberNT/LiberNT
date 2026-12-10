@@ -1036,6 +1036,114 @@ TestDeviceMap(void)
     RegCloseKey(Key);
 }
 
+static BOOL
+HasSavedAttachment(PCWSTR DeviceKey)
+{
+    static const WCHAR Machine[] = L"\\Registry\\Machine\\";
+    DWORD Value, Size = sizeof(Value);
+    HKEY Key;
+    LONG Error;
+
+    if (_wcsnicmp(DeviceKey, Machine, ARRAYSIZE(Machine) - 1) ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, DeviceKey + ARRAYSIZE(Machine) - 1, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return TRUE;
+    Error = RegQueryValueExW(Key, L"Attach.ToDesktop", NULL, NULL, (BYTE *)&Value, &Size);
+    RegCloseKey(Key);
+    return Error == ERROR_SUCCESS;
+}
+
+/* Every monitor joins the desktop at start, next to the others, unless a display was arranged before; the new ones leave again afterwards */
+static void
+TestNewDisplayExtends(void)
+{
+    WCHAR Names[MAX_MONITORS][32];
+    RECT Rects[MAX_MONITORS], Overlap;
+    BOOL New[MAX_MONITORS];
+    DISPLAY_DEVICEW Device;
+    DISPLAYCONFIG_PATH_INFO *Paths = NULL, *Active = NULL;
+    DISPLAYCONFIG_MODE_INFO *Modes = NULL, *ActiveModes = NULL;
+    UINT32 PathCount, ModeCount, ActiveCount, ActiveModeCount, Path, Other;
+    DEVMODEW Mode;
+    ULONG Count = 0, NewCount = 0, Index;
+    DWORD DeviceIndex;
+
+    pGetDisplayConfigBufferSizes = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDisplayConfigBufferSizes");
+    pQueryDisplayConfig = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "QueryDisplayConfig");
+    if (!pGetDisplayConfigBufferSizes || !pQueryDisplayConfig)
+    {
+        skip("no display configuration API\n");
+        return;
+    }
+    for (DeviceIndex = 0; Count < MAX_MONITORS; DeviceIndex++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, DeviceIndex, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && HasSavedAttachment(Device.DeviceKey))
+        {
+            skip("%ls was arranged before\n", Device.DeviceName);
+            return;
+        }
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        ok(EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Mode), "%ls has no current settings\n", Device.DeviceName);
+        lstrcpynW(Names[Count], Device.DeviceName, ARRAYSIZE(Names[Count]));
+        SetRect(&Rects[Count], Mode.dmPosition.x, Mode.dmPosition.y, Mode.dmPosition.x + Mode.dmPelsWidth,
+                Mode.dmPosition.y + Mode.dmPelsHeight);
+        New[Count] = !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+        NewCount += New[Count];
+        Count++;
+    }
+
+    if (QueryPaths(QDC_ALL_PATHS, &Paths, &PathCount, &Modes, &ModeCount) &&
+        QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Active, &ActiveCount, &ActiveModes, &ActiveModeCount))
+    {
+        for (Path = 0; Path < PathCount; Path++)
+        {
+            const DISPLAYCONFIG_PATH_TARGET_INFO *Target = &Paths[Path].targetInfo;
+
+            if (!Target->targetAvailable)
+                continue;
+            for (Other = 0; Other < ActiveCount; Other++)
+            {
+                if (Active[Other].targetInfo.id == Target->id &&
+                    Active[Other].targetInfo.adapterId.LowPart == Target->adapterId.LowPart &&
+                    Active[Other].targetInfo.adapterId.HighPart == Target->adapterId.HighPart)
+                    break;
+            }
+            ok(Other < ActiveCount, "the monitor on target %u of adapter %08lx:%08lx is not on the desktop\n", Target->id,
+               Target->adapterId.HighPart, Target->adapterId.LowPart);
+        }
+    }
+    FreePaths(Paths, Modes);
+    FreePaths(Active, ActiveModes);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        for (Other = 0; Other < Index; Other++)
+            ok(!IntersectRect(&Overlap, &Rects[Index], &Rects[Other]), "%ls at %s overlaps %ls at %s\n", Names[Index],
+               wine_dbgstr_rect(&Rects[Index]), Names[Other], wine_dbgstr_rect(&Rects[Other]));
+    }
+    if (NewCount == 0)
+        return;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!New[Index])
+            continue;
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+        ok(ChangeDisplaySettingsExW(Names[Index], &Mode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL) == DISP_CHANGE_SUCCESSFUL,
+           "detaching %ls failed\n", Names[Index]);
+    }
+    ok(ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL, "applying the detach failed\n");
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
@@ -1045,6 +1153,7 @@ START_TEST(MultiMonitor)
     POINT Saved, Origin;
     HDC Dc;
 
+    TestNewDisplayExtends();
     ZeroMemory(&List, sizeof(List));
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());
     ok(List.Count != 0 && List.Count <= MAX_MONITORS, "%lu monitors\n", List.Count);

@@ -10,6 +10,7 @@
 #include <win32k.h>
 #include <ntddvdeo.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include <libernt/dwmframe.h>
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
@@ -922,11 +923,13 @@ EngpSetPrimaryGraphicsDevice(
     EngReleaseSemaphore(ghsemGraphicsDeviceList);
 }
 
+static
 BOOL
-EngpIsDisplayAttached(
-    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+EngpQuerySavedDisplayAttach(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDWORD pdwAttached)
 {
-    DWORD dwAttached = (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? 1 : 0;
+    DWORD dwAttached = MAXULONG;
     RTL_QUERY_REGISTRY_TABLE AttachTable[] =
     {
         { NULL, RTL_QUERY_REGISTRY_DIRECT, L"Attach.ToDesktop", &dwAttached, REG_NONE, NULL, 0 },
@@ -940,8 +943,44 @@ EngpIsDisplayAttached(
         RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)hKey, AttachTable, NULL, NULL);
         ZwClose(hKey);
     }
+    *pdwAttached = dwAttached;
+    return dwAttached != MAXULONG;
+}
+
+BOOL
+EngpIsNewDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+    ULONG ulFreeMonitor = 0;
+    ULONG cbReturned;
+
+    if ((pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_MIRRORING_DRIVER)) ||
+        EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) ||
+        EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) ||
+        EngpHasVgaDriver(pGraphicsDevice))
+    {
+        return FALSE;
+    }
+    if (ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)
+        return TRUE;
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              &ulFreeMonitor, sizeof(ulFreeMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(ulFreeMonitor) && ulFreeMonitor != 0;
+}
+
+BOOL
+EngpIsDisplayAttached(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
     /* The primary device always holds the desktop */
-    return dwAttached != 0 || (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        return TRUE;
+    if (EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached))
+        return dwAttached != 0;
+    return EngpIsNewDisplay(pGraphicsDevice);
 }
 
 DWORD

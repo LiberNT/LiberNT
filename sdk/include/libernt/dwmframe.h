@@ -139,6 +139,10 @@ typedef struct _CDD_PRESENT_SOURCE
     CTL_CODE(FILE_DEVICE_VIDEO, 0x929, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92b, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, nonzero when a monitor is connected to an output the source drives, or to an output
+ * no source drives that pairs with this source by order among the sources the committed VidPN does not use */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92c, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,
