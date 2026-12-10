@@ -436,6 +436,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation = _FpCodeAdd;
     else if (opcode == 0x59)
         *operation = _FpCodeMultiply;
+    else if (opcode == 0x5c)
+        *operation = _FpCodeSubtract;
     else if (opcode == 0x5e)
         *operation = _FpCodeDivide;
     else
@@ -550,10 +552,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
     result = operand1;
     write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
-    if ((operation == _FpCodeAdd || operation == _FpCodeMultiply) && (cause_flags & 4))
+    if ((operation == _FpCodeAdd || operation == _FpCodeSubtract || operation == _FpCodeMultiply) &&
+        (cause_flags & 4))
     {
         if (operation == _FpCodeAdd)
             result = scaled_add_result(operand1, operand2, rounding);
+        else if (operation == _FpCodeSubtract)
+            result = scaled_add_result(operand1, operand2 ^ (1ULL << 63), rounding);
         else
             result = scaled_multiply_result(operand1, operand2, rounding);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);

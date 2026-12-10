@@ -47,6 +47,7 @@ static int ResumeMode;
 static int MemoryMode;
 static int MultiplyMode;
 static int AddMode;
+static int SubtractMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -304,6 +305,127 @@ static void TriggerMemoryAddRoundOverflow(void)
 #endif
 }
 
+
+DECLSPEC_NOINLINE
+static void TriggerSubtractOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[negative], %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [negative] "m" (NegativeLarge)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double NegativeLarge = -DBL_MAX;
+
+    DivideSink = Large - NegativeLarge;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemorySubtractOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "subsd %[negative], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [negative] "m" (NegativeLarge)
+                         : "xmm0", "memory");
+#else
+    TriggerSubtractOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSubtractTieOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double NegativeHalfUlp = -0x1p971;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[half], %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [half] "m" (NegativeHalfUlp)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double NegativeHalfUlp = -0x1p971;
+
+    DivideSink = Large - NegativeHalfUlp;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemorySubtractTieOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double NegativeHalfUlp = -0x1p971;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "subsd %[half], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [half] "m" (NegativeHalfUlp)
+                         : "xmm0", "memory");
+#else
+    TriggerSubtractTieOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSubtractRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double NegativeRoundUlp = -0x1.4p972;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[round], %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [round] "m" (NegativeRoundUlp)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double NegativeRoundUlp = -0x1.4p972;
+
+    DivideSink = Large - NegativeRoundUlp;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemorySubtractRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double NegativeRoundUlp = -0x1.4p972;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "subsd %[round], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [round] "m" (NegativeRoundUlp)
+                         : "xmm0", "memory");
+#else
+    TriggerSubtractRoundOverflow();
+#endif
+}
+
 START_TEST(runtime_fpieee_child)
 {
     const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
@@ -316,6 +438,7 @@ START_TEST(runtime_fpieee_child)
     MemoryMode = Mode != NULL && strstr(Mode, "mem") != NULL;
     MultiplyMode = Mode != NULL && !strncmp(Mode, "mul", 3);
     AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
+    SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -326,7 +449,7 @@ START_TEST(runtime_fpieee_child)
 
     _clearfp();
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
-    if (MultiplyMode || AddMode)
+    if (MultiplyMode || AddMode || SubtractMode)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
 
     __try
@@ -361,6 +484,31 @@ START_TEST(runtime_fpieee_child)
             else
             {
                 TriggerAddOverflow();
+            }
+        }
+        else if (SubtractMode)
+        {
+            if (strstr(Mode, "tie") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemorySubtractTieOverflow();
+                else
+                    TriggerSubtractTieOverflow();
+            }
+            else if (strstr(Mode, "round") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemorySubtractRoundOverflow();
+                else
+                    TriggerSubtractRoundOverflow();
+            }
+            else if (MemoryMode)
+            {
+                TriggerMemorySubtractOverflow();
+            }
+            else
+            {
+                TriggerSubtractOverflow();
             }
         }
         else if (MemoryMode)
@@ -467,4 +615,16 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "addroundresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
     RunFpieeeCase(ExePath, "addroundmemexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
     RunFpieeeCase(ExePath, "addroundmemresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "subresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "submemexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "submemresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "subtieexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subtieresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subtiememexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subtiememresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subroundexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "subroundresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subroundmemexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "subroundmemresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
 }
