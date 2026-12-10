@@ -958,12 +958,6 @@ static void test_get_default_provider(void)
 	    return;
 	}
 	
-	if(!FindDfltProvRegVals(dwProvType, dwFlags, &pszProvName, &cbProvName))
-	{
-	    skip("Could not find default provider in registry\n");
-	    return;
-	}
-	
 	/* check pdwReserved for NULL */
 	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, &notNull, flags, provName, &provNameSize);
@@ -990,6 +984,12 @@ static void test_get_default_provider(void)
 		result, GetLastError());
 	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	provType = PROV_RSA_FULL;
+	
+	if(!FindDfltProvRegVals(dwProvType, dwFlags, &pszProvName, &cbProvName))
+	{
+	    skip("Could not find default provider in registry\n");
+	    return;
+	}
 	
 	SetLastError(0);
 	
