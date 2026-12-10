@@ -1682,7 +1682,7 @@ struct _DXGKRNL_DEVICE
 
     /* SetQueuedLimit and every queued-present admission/release use this one
      * lock-backed state so limit changes cannot race a reservation. */
-    DXGK_PRESENT_LIMIT_CORE      PresentLimit;
+    DXGK_DEVICE_PRESENT_LIMIT    PresentLimit;
 
     /*
      * Vista-era contextless presents use the obsolete pInfo output from
