@@ -1295,6 +1295,14 @@ ConvertSystemTimeToCalDateTime(
         return FALSE;
     }
 
+    if (calId == CAL_HIJRI)
+        CalDateTime.DayOfWeek = lpSysTime->wDayOfWeek;
+    else if (calId != CAL_PERSIAN && CalDateTime.DayOfWeek != lpSysTime->wDayOfWeek)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     CalDateTime.Hour = lpSysTime->wHour;
     CalDateTime.Minute = lpSysTime->wMinute;
     CalDateTime.Second = lpSysTime->wSecond;
