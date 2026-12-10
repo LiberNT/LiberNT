@@ -60,6 +60,7 @@ list(APPEND SOURCE
     ConsoleInputSignal.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
+    ConsoleServerProtocol.c
     ConsoleDbcsCells.c
     ConsoleEchoAfterOutput.c
     ConsoleEchoWide.c
