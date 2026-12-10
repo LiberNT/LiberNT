@@ -296,7 +296,7 @@ static void check_children_(unsigned int line, ID3DXFileData *data, SIZE_T expec
 
     hr = data->lpVtbl->GetChildren(data, &count);
     ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-    ok_(__FILE__, line)(count == expected, "Unexpected child count %Iu.\n", count);
+    ok_(__FILE__, line)(count == expected, "Unexpected child count %Iu.\n", (size_t)count);
 }
 
 #define check_value(a, b) check_value_(__LINE__, a, b)
@@ -308,7 +308,7 @@ static void check_value_(unsigned int line, ID3DXFileData *data, DWORD expected)
 
     hr = data->lpVtbl->Lock(data, &size, (const void **)&value);
     ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-    ok_(__FILE__, line)(size == sizeof(DWORD), "Unexpected size %Iu.\n", size);
+    ok_(__FILE__, line)(size == sizeof(DWORD), "Unexpected size %Iu.\n", (size_t)size);
     ok_(__FILE__, line)(*value == expected, "Unexpected value %lu.\n", *value);
     data->lpVtbl->Unlock(data);
 }
