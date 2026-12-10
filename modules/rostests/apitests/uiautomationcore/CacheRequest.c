@@ -630,3 +630,146 @@ START_TEST(CacheRequest)
     IUIAutomation_Release(uia);
     CoUninitialize();
 }
+
+static void check_runtime_id_match(IUIAutomation *automation, SAFEARRAY *left, SAFEARRAY *right,
+        HRESULT expected_status, BOOL expected_match)
+{
+    BOOL match = 42;
+    HRESULT hr = IUIAutomation_CompareRuntimeIds(automation, left, right, &match);
+
+    ok(hr == expected_status, "CompareRuntimeIds returned %#lx, expected %#lx\n", hr, expected_status);
+    ok(match == expected_match, "CompareRuntimeIds returned match %d, expected %d\n", match, expected_match);
+}
+
+static void check_element_match(IUIAutomation *automation, IUIAutomationElement *left,
+        IUIAutomationElement *right, HRESULT expected_status, BOOL expected_match)
+{
+    BOOL match = 42;
+    HRESULT hr = IUIAutomation_CompareElements(automation, left, right, &match);
+
+    ok(hr == expected_status, "CompareElements returned %#lx, expected %#lx\n", hr, expected_status);
+    ok(match == expected_match, "CompareElements returned match %d, expected %d\n", match, expected_match);
+}
+
+static SAFEARRAY *make_runtime_id(VARTYPE type, LONG bound, LONG count)
+{
+    SAFEARRAY *array = SafeArrayCreateVector(type, bound, count);
+    LONG i, value;
+    HRESULT hr;
+
+    ok(!!array, "Creating a runtime ID failed\n");
+    if (!array)
+        return NULL;
+
+    for (i = 0; i < count; i++)
+    {
+        LONG index = bound + i;
+
+        value = i - 2;
+        hr = SafeArrayPutElement(array, &index, &value);
+        ok(hr == S_OK, "Writing runtime ID entry %ld returned %#lx\n", index, hr);
+    }
+    return array;
+}
+
+START_TEST(RuntimeId)
+{
+    IUIAutomation *automation = NULL;
+    IUIAutomationElement *first = NULL, *alias = NULL, *second = NULL;
+    SAFEARRAY *first_id = NULL, *alias_id = NULL, *second_id = NULL;
+    SAFEARRAY *base, *shifted, *shorter, *wrong_type, *empty;
+    HWND first_window = NULL, second_window = NULL;
+    HRESULT hr;
+    VARTYPE type;
+    LONG first_index = 7, changed_value = 9;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "CoInitializeEx returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IUIAutomation, (void **)&automation);
+    ok(hr == S_OK, "Creating UI Automation returned %#lx\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    base = make_runtime_id(VT_I4, 0, 3);
+    shifted = make_runtime_id(VT_I4, 7, 3);
+    shorter = make_runtime_id(VT_I4, 0, 2);
+    wrong_type = make_runtime_id(VT_UI4, 0, 3);
+    empty = make_runtime_id(VT_I4, 0, 0);
+    if (base && shifted && shorter && wrong_type && empty)
+    {
+        check_runtime_id_match(automation, base, shifted, S_OK, TRUE);
+        hr = SafeArrayPutElement(shifted, &first_index, &changed_value);
+        ok(hr == S_OK, "Changing a runtime ID returned %#lx\n", hr);
+        check_runtime_id_match(automation, base, shifted, S_OK, FALSE);
+        check_runtime_id_match(automation, base, shorter, S_OK, FALSE);
+        check_runtime_id_match(automation, empty, empty, S_OK, TRUE);
+        check_runtime_id_match(automation, base, wrong_type, E_INVALIDARG, FALSE);
+        check_runtime_id_match(automation, NULL, base, E_POINTER, 42);
+        hr = IUIAutomation_CompareRuntimeIds(automation, base, base, NULL);
+        ok(hr == E_POINTER, "CompareRuntimeIds with no output returned %#lx\n", hr);
+    }
+    SafeArrayDestroy(empty);
+    SafeArrayDestroy(wrong_type);
+    SafeArrayDestroy(shorter);
+    SafeArrayDestroy(shifted);
+    SafeArrayDestroy(base);
+
+    first_window = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"Runtime ID first", WS_POPUP | WS_VISIBLE,
+            20, 30, 240, 60, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    second_window = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"Runtime ID second", WS_POPUP | WS_VISIBLE,
+            20, 120, 240, 60, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(first_window && second_window, "Creating UI Automation test windows failed with %lu\n", GetLastError());
+    if (!first_window || !second_window)
+        goto done;
+
+    hr = IUIAutomation_ElementFromHandle(automation, first_window, &first);
+    ok(hr == S_OK && first, "Getting the first element returned %#lx\n", hr);
+    hr = IUIAutomation_ElementFromHandle(automation, first_window, &alias);
+    ok(hr == S_OK && alias, "Getting the first element again returned %#lx\n", hr);
+    hr = IUIAutomation_ElementFromHandle(automation, second_window, &second);
+    ok(hr == S_OK && second, "Getting the second element returned %#lx\n", hr);
+    if (!first || !alias || !second)
+        goto done;
+
+    hr = IUIAutomationElement_GetRuntimeId(first, &first_id);
+    ok(hr == S_OK && first_id, "Getting the first runtime ID returned %#lx\n", hr);
+    hr = IUIAutomationElement_GetRuntimeId(alias, &alias_id);
+    ok(hr == S_OK && alias_id, "Getting the first runtime ID again returned %#lx\n", hr);
+    hr = IUIAutomationElement_GetRuntimeId(second, &second_id);
+    ok(hr == S_OK && second_id, "Getting the second runtime ID returned %#lx\n", hr);
+    hr = IUIAutomationElement_GetRuntimeId(first, NULL);
+    ok(hr == E_POINTER, "GetRuntimeId with no output returned %#lx\n", hr);
+    if (first_id && alias_id && second_id)
+    {
+        hr = SafeArrayGetVartype(first_id, &type);
+        ok(hr == S_OK && type == VT_I4 && SafeArrayGetDim(first_id) == 1, "Unexpected runtime ID format\n");
+        check_runtime_id_match(automation, first_id, alias_id, S_OK, TRUE);
+        check_runtime_id_match(automation, first_id, second_id, S_OK, FALSE);
+    }
+
+    check_element_match(automation, first, alias, S_OK, TRUE);
+    check_element_match(automation, first, second, S_OK, FALSE);
+    check_element_match(automation, NULL, first, E_POINTER, 42);
+
+done:
+    SafeArrayDestroy(second_id);
+    SafeArrayDestroy(alias_id);
+    SafeArrayDestroy(first_id);
+    if (second)
+        IUIAutomationElement_Release(second);
+    if (alias)
+        IUIAutomationElement_Release(alias);
+    if (first)
+        IUIAutomationElement_Release(first);
+    if (second_window)
+        DestroyWindow(second_window);
+    if (first_window)
+        DestroyWindow(first_window);
+    if (automation)
+        IUIAutomation_Release(automation);
+    CoUninitialize();
+}

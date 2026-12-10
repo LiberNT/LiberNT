@@ -1710,10 +1710,39 @@ static HRESULT WINAPI uia_element_SetFocus(IUIAutomationElement9 *iface)
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static int __cdecl uia_cached_property_id_compare(const void *a, const void *b);
+#endif
+
 static HRESULT WINAPI uia_element_GetRuntimeId(IUIAutomationElement9 *iface, SAFEARRAY **runtime_id)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    const PROPERTYID property = UIA_RuntimeIdPropertyId;
+    const struct uia_cache_property *cached;
+
+    TRACE("%p, %p\n", iface, runtime_id);
+
+    if (!runtime_id)
+        return E_POINTER;
+
+    *runtime_id = NULL;
+    if (element->node)
+        return UiaGetRuntimeId(element->node, runtime_id);
+
+    if (!element->cached_props)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    cached = bsearch(&property, element->cached_props, element->cached_props_count,
+            sizeof(*cached), uia_cached_property_id_compare);
+    if (!cached || V_VT(&cached->prop_val) != (VT_I4 | VT_ARRAY) || !V_ARRAY(&cached->prop_val))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    return SafeArrayCopy(V_ARRAY(&cached->prop_val), runtime_id);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_FindFirst(IUIAutomationElement9 *iface, enum TreeScope scope,
@@ -3706,15 +3735,53 @@ static ULONG WINAPI uia_iface_Release(IUIAutomation6 *iface)
 static HRESULT WINAPI uia_iface_CompareElements(IUIAutomation6 *iface, IUIAutomationElement *elem1,
         IUIAutomationElement *elem2, BOOL *match)
 {
+#ifdef __REACTOS__
+    SAFEARRAY *id1 = NULL, *id2 = NULL;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %p\n", iface, elem1, elem2, match);
+
+    if (!elem1 || !elem2 || !match)
+        return E_POINTER;
+
+    *match = FALSE;
+    hr = IUIAutomationElement_GetRuntimeId(elem1, &id1);
+    if (SUCCEEDED(hr))
+        hr = IUIAutomationElement_GetRuntimeId(elem2, &id2);
+    if (SUCCEEDED(hr))
+        hr = IUIAutomation6_CompareRuntimeIds(iface, id1, id2, match);
+    SafeArrayDestroy(id2);
+    SafeArrayDestroy(id1);
+    return hr;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, elem1, elem2, match);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_CompareRuntimeIds(IUIAutomation6 *iface, SAFEARRAY *rt_id1, SAFEARRAY *rt_id2,
         BOOL *match)
 {
+#ifdef __REACTOS__
+    VARTYPE type1, type2;
+
+    TRACE("%p, %p, %p, %p\n", iface, rt_id1, rt_id2, match);
+
+    if (!rt_id1 || !rt_id2 || !match)
+        return E_POINTER;
+
+    *match = FALSE;
+    if (FAILED(SafeArrayGetVartype(rt_id1, &type1)) || type1 != VT_I4 ||
+        FAILED(SafeArrayGetVartype(rt_id2, &type2)) || type2 != VT_I4 ||
+        SafeArrayGetDim(rt_id1) != 1 || SafeArrayGetDim(rt_id2) != 1)
+        return E_INVALIDARG;
+
+    *match = !uia_compare_safearrays(rt_id1, rt_id2, UIAutomationType_IntArray);
+    return S_OK;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, rt_id1, rt_id2, match);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_GetRootElement(IUIAutomation6 *iface, IUIAutomationElement **root)
