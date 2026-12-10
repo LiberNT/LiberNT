@@ -13,7 +13,7 @@
 
 typedef struct DRAG_CAPTURE_STATE
 {
-    BOOL ButtonDown;
+    BOOL ButtonDown, Retry;
     UINT16 X, Y;
     ULONGLONG LastMove, BoostUntil;
 } DRAG_CAPTURE_STATE;
@@ -25,6 +25,7 @@ static inline void DragCaptureButton(DRAG_CAPTURE_STATE *state, BOOL down, UINT1
     state->Y = y;
     state->LastMove = 0;
     state->BoostUntil = 0;
+    state->Retry = FALSE;
 }
 
 static inline void DragCaptureMotion(DRAG_CAPTURE_STATE *state, UINT16 x, UINT16 y,
@@ -40,10 +41,13 @@ static inline void DragCaptureMotion(DRAG_CAPTURE_STATE *state, UINT16 x, UINT16
 }
 
 static inline DWORD DragCaptureInterval(const DRAG_CAPTURE_STATE *state, ULONGLONG now,
-                                        DWORD normal, BOOL suppressed)
+                                        DWORD normal, BOOL suppressed, BOOL gfx)
 {
     if (suppressed) return normal;
     if (now < state->BoostUntil)
+        return min(normal, DRAG_CAPTURE_INTERVAL);
+    if (state->Retry && gfx && state->ButtonDown && state->LastMove &&
+        now - state->LastMove < 3 * (ULONGLONG)normal)
         return min(normal, DRAG_CAPTURE_INTERVAL);
     return normal;
 }

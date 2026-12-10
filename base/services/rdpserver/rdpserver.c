@@ -190,7 +190,7 @@ static BOOL UnicodeKeyboard(rdpInput *input, UINT16 flags, UINT16 code)
 
 static DWORD DesktopFrameInterval(const DESKTOP_CONTEXT *ctx, ULONGLONG now)
 {
-    return DragCaptureInterval(&ctx->DragCapture, now, FrameInterval, ctx->Suppressed);
+    return DragCaptureInterval(&ctx->DragCapture, now, FrameInterval, ctx->Suppressed, GfxActive(ctx->Gfx));
 }
 
 static BOOL Mouse(rdpInput *input, UINT16 flags, UINT16 x, UINT16 y)
@@ -1165,8 +1165,12 @@ static DWORD WINAPI ClientThread(void *arg)
         if (capture) lastFrame = now;
         if (ctx->Agent && (capture || Milliseconds() - lastStatus >= AGENT_STATUS_INTERVAL))
         {
+            BOOL frame = capture && !ctx->Suppressed;
+            ULONGLONG updates = ctx->Updates;
             lastStatus = Milliseconds();
-            if (!CaptureAgent(ctx, capture && !ctx->Suppressed)) break;
+            if (!CaptureAgent(ctx, frame)) break;
+            if (frame)
+                ctx->DragCapture.Retry = ctx->Updates == updates;
         }
         if (ctx->Asking && ctx->Agent && !AnswerBusySession(ctx)) break;
         SendLogonNotice(ctx);
