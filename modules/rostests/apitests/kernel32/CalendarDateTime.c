@@ -2590,6 +2590,45 @@ static void TestCalendarFormatYearRangeStatus(void)
     }
 }
 
+static void TestCalendarZeroDayWeekday(void)
+{
+    static const struct
+    {
+        CALID Calendar;
+        UINT Era, Year, Month, Weekday;
+        BOOL Ret;
+        DWORD Error;
+    } Cases[] =
+    {
+        {CAL_GREGORIAN, 1, 2024, 4, 0, TRUE, ERROR_SUCCESS},
+        {CAL_GREGORIAN, 1, 1, 1, 0, TRUE, ERROR_SUCCESS},
+        {CAL_GREGORIAN, 1, 1601, 1, 0, TRUE, ERROR_SUCCESS},
+        {CAL_GREGORIAN_US, 1, 2024, 1, 0, TRUE, ERROR_SUCCESS},
+        {CAL_JAPAN, 5, 6, 4, 0, TRUE, ERROR_SUCCESS},
+        {CAL_JAPAN, 1, 1, 9, 7, FALSE, ERROR_NOT_OWNER},
+        {CAL_KOREA, 1, 4357, 1, 0, TRUE, ERROR_SUCCESS},
+        {CAL_HIJRI, 1, 1445, 9, 7, FALSE, ERROR_INVALID_PARAMETER},
+        {CAL_PERSIAN, 1, 1403, 1, 7, FALSE, ERROR_INVALID_PARAMETER},
+    };
+    DWORD Error;
+    UINT i;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = MakeCal(Cases[i].Calendar, Cases[i].Era, Cases[i].Year, Cases[i].Month, 0);
+
+        Date.DayOfWeek = 7;
+        SetLastError(0xdeadbeef);
+        Ret = pUpdateCalendarDayOfWeek(&Date);
+        Error = GetLastError();
+        ok(Ret == Cases[i].Ret && Error == Cases[i].Error && Date.DayOfWeek == Cases[i].Weekday &&
+           Date.Day == 0 && Date.Month == Cases[i].Month && Date.Year == Cases[i].Year && Date.Era == Cases[i].Era,
+           "Case %u returned %d, error %lu, era %u year %u month %u day %u weekday %u\n",
+           i, Ret, Error, Date.Era, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2633,6 +2672,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatAcpFlag();
     TestCalendarFormatEarlyDates();
     TestCalendarFormatYearRangeStatus();
+    TestCalendarZeroDayWeekday();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
