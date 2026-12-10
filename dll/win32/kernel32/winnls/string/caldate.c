@@ -1645,7 +1645,7 @@ GetCalendarDateFormatEx(
     }
 
     dwFlags &= ~LOCALE_USE_CP_ACP;
-    if ((lpFormat && dwFlags) ||
+    if ((lpFormat && (dwFlags & ~ReadingFlags)) ||
         (dwFlags & ~(FormatFlags | ReadingFlags | LOCALE_NOUSEROVERRIDE)) ||
         ((dwFlags & FormatFlags) & ((dwFlags & FormatFlags) - 1)) ||
         (dwFlags & ReadingFlags) == ReadingFlags)
