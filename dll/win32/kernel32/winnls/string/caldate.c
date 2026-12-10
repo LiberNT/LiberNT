@@ -882,8 +882,21 @@ static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME System
     ULONG Year, Month, Day;
     LONG Days;
 
-    if (!CAL_ToDays(CalDateTime, CAL_FIRST_YEAR, &Days))
+    if (!CAL_ToDays(CalDateTime, 1, &Days))
         return FALSE;
+
+    if (Days < 0)
+    {
+        SetLastError(CalDateTime->CalId != CAL_PERSIAN && CalDateTime->DayOfWeek == CAL_DayOfWeek(Days) ?
+                     ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (CalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
     CAL_DateFromDays(Days, &Year, &Month, &Day);
     SystemTime->wYear = (WORD)Year;

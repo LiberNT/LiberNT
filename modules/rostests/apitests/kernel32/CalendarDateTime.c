@@ -1950,6 +1950,49 @@ static void TestEarlyOwnCalendarAdjustments(void)
        "Persian weekday update returned %d, error %lu, weekday %u\n", Ret, Error, Date.DayOfWeek);
 }
 
+static void TestCalendarReverseConversionRange(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 1, 1, 1, 1}, ERROR_NOT_OWNER},
+        {{CAL_GREGORIAN, 1, 1600, 2, 29, 2}, ERROR_NOT_OWNER},
+        {{CAL_GREGORIAN, 1, 1600, 2, 29, 3}, ERROR_INVALID_PARAMETER},
+        {{CAL_KOREA, 1, 2334, 1, 1, 1}, ERROR_NOT_OWNER},
+        {{CAL_THAI, 1, 544, 1, 1, 1}, ERROR_NOT_OWNER},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4}, ERROR_NOT_OWNER},
+        {{CAL_HIJRI, 1, 1, 1, 1, 5}, ERROR_INVALID_PARAMETER},
+        {{CAL_PERSIAN, 1, 1, 1, 1, 5}, ERROR_INVALID_PARAMETER},
+        {{CAL_JAPAN, 1, 1, 1, 1, 3}, ERROR_INVALID_PARAMETER},
+        {{CAL_JAPAN, 1, 1, 9, 7, 1}, ERROR_INVALID_PARAMETER},
+    };
+    UINT i;
+    BOOL Ret;
+    DWORD Error;
+    SYSTEMTIME Time = {0};
+    CALDATETIME Date;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        SetLastError(0xdeadbeef);
+        Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+        Error = GetLastError();
+        ok(!Ret && Error == Cases[i].Error, "Case %u: conversion returned %d, error %lu, expected %lu\n",
+           i, Ret, Error, Cases[i].Error);
+    }
+
+    Date = MakeCal(CAL_JAPAN, 1, 1, 9, 8);
+    Date.DayOfWeek = 2;
+    Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+    ok(Ret && Time.wYear == 1868 && Time.wMonth == 9 && Time.wDay == 8 && Time.wDayOfWeek == 2,
+       "Conversion returned %d, date %u/%u/%u weekday %u\n",
+       Ret, Time.wYear, Time.wMonth, Time.wDay, Time.wDayOfWeek);
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1979,6 +2022,7 @@ START_TEST(CalendarDateTime)
     TestEarlyGregorianAdjustments();
     TestEarlyCalendarWeekdays();
     TestEarlyOwnCalendarAdjustments();
+    TestCalendarReverseConversionRange();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
