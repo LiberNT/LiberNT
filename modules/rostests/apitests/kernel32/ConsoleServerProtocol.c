@@ -1102,6 +1102,40 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
     return Complete(State->Server, State->Event, &Descriptor->Identifier, STATUS_SUCCESS, Information, Api, ApiSize);
 }
 
+static VOID
+TestServerHandleSignal(VOID)
+{
+    CD_IO_SERVER_INFORMATION Information;
+    OVERLAPPED Read = { 0 };
+    UCHAR Message[sizeof(CD_IO_DESCRIPTOR) + 64];
+    HANDLE Server, InputEvent;
+    DWORD Returned;
+    BOOL Ok;
+
+    Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
+    if (!Server)
+        return;
+    InputEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Information.InputAvailableEvent = InputEvent;
+    Ok = DeviceIoControl(Server, IOCTL_CONDRV_SET_SERVER_INFORMATION, &Information, sizeof(Information), NULL, 0,
+                         &Returned, NULL);
+    ok(Ok, "SET_SERVER_INFORMATION failed %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(Server, 0), WAIT_OBJECT_0);
+
+    SetLastError(0xdeadbeef);
+    Ok = DeviceIoControl(Server, IOCTL_CONDRV_READ_IO, NULL, 0, Message, sizeof(Message), NULL, &Read);
+    ok(!Ok && GetLastError() == ERROR_IO_PENDING, "READ_IO %d error %lu\n", Ok, GetLastError());
+    ok_long(WaitForSingleObject(Server, 0), WAIT_TIMEOUT);
+
+    ok(CancelIoEx(Server, &Read), "CancelIoEx failed %lu\n", GetLastError());
+    ok(!GetOverlappedResult(Server, &Read, &Returned, FALSE) && GetLastError() == ERROR_OPERATION_ABORTED,
+       "the cancelled READ_IO ended with %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(Server, 0), WAIT_OBJECT_0);
+
+    CloseHandle(Server);
+    CloseHandle(InputEvent);
+}
+
 START_TEST(ConsoleServerProtocol)
 {
     union
@@ -1124,6 +1158,8 @@ START_TEST(ConsoleServerProtocol)
         ExitProcess(RunChildSteps());
         return;
     }
+
+    TestServerHandleSignal();
 
     ZeroMemory(&State, sizeof(State));
     State.Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);

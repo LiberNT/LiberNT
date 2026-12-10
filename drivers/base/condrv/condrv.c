@@ -750,7 +750,9 @@ CdUpdateServerEvent(
 {
     if (!Server->FileObject)
         return;
-    if (!Server->Console || !IsListEmpty(&Server->Queue))
+    if (Server->Windows)
+        ASSERT(!(Server->FileObject->Flags & FO_SKIP_SET_EVENT));
+    else if (!Server->Console || !IsListEmpty(&Server->Queue))
         KeSetEvent(&Server->FileObject->Event, IO_NO_INCREMENT, FALSE);
     else
         KeClearEvent(&Server->FileObject->Event);
@@ -3445,6 +3447,9 @@ CdWinSetInformation(
         }
         PKEVENT Old = Server->InputAvailable;
 
+        ASSERT(!Server->FileObject || Server->FileObject == Stack->FileObject);
+        if (!Server->Windows)
+            InterlockedAnd((PLONG)&Stack->FileObject->Flags, ~(LONG)FO_SKIP_SET_EVENT);
         Server->Windows = TRUE;
         /* TODO: reflect the input available event in the waits of the console input handles */
         Server->InputAvailable = Event;
