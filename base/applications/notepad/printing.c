@@ -265,6 +265,7 @@ static BOOL DoPrintBody(PPRINT_DATA pData, DWORD PageCount, BOOL bSkipPage)
                 /* Go to the next tab stop */
                 xLeft += nStepWidth;
                 xStart = xLeft;
+                charMetrics.cx = nStepWidth;
             }
             else /* Normal char */
             {
