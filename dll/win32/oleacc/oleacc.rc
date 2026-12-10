@@ -121,5 +121,6 @@ STRINGTABLE
     IDS_ACTION_CHECK             "Check"
     IDS_ACTION_UNCHECK           "Uncheck"
     IDS_ACTION_TOGGLE            "Toggle"
+    IDS_ACTION_OPEN              "Open"
 }
 #endif

@@ -70,4 +70,5 @@
 #define IDS_ACTION_CHECK             0x2011
 #define IDS_ACTION_UNCHECK           0x2012
 #define IDS_ACTION_TOGGLE            0x2013
+#define IDS_ACTION_OPEN              0x2014
 #endif

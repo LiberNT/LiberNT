@@ -81,15 +81,20 @@ static BOOL client_is_split_child(const Client *client, const VARIANT *id)
     return V_VT(id) == VT_I4 && V_I4(id) == SPLIT_BUTTON_DROPDOWN_ID && client_has_split_child(client);
 }
 
+static BOOL client_get_split_info(const Client *client, BUTTON_SPLITINFO *info)
+{
+    DWORD process_id;
+
+    return GetWindowThreadProcessId(client->hwnd, &process_id) && process_id == GetCurrentProcessId() &&
+            SendMessageW(client->hwnd, BCM_GETSPLITINFO, 0, (LPARAM)info);
+}
+
 static BOOL client_get_split_child_rect(const Client *client, RECT *rect)
 {
     BUTTON_SPLITINFO info = {BCSIF_SIZE};
     HWND hwnd = client->hwnd;
-    DWORD process_id;
 
-    if (!GetWindowThreadProcessId(hwnd, &process_id) || process_id != GetCurrentProcessId())
-        return FALSE;
-    if (!SendMessageW(hwnd, BCM_GETSPLITINFO, 0, (LPARAM)&info) || info.size.cx <= 0 || !GetClientRect(hwnd, rect))
+    if (!client_get_split_info(client, &info) || info.size.cx <= 0 || !GetClientRect(hwnd, rect))
         return FALSE;
 
     MapWindowPoints(hwnd, NULL, (POINT *)rect, 2);
@@ -479,6 +484,10 @@ static HRESULT WINAPI Client_get_accDefaultAction(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDefaultAction);
 
     *pszDefaultAction = NULL;
+#ifdef __REACTOS__
+    if (client_is_split_child(This, &varID))
+        return acc_load_string(IDS_ACTION_OPEN, pszDefaultAction);
+#endif
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
     if (This->vtbl && This->vtbl->get_default_action)
@@ -585,6 +594,19 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 static HRESULT WINAPI Client_accDoDefaultAction(IAccessible *iface, VARIANT varID)
 {
     Client *This = impl_from_Client(iface);
+
+#ifdef __REACTOS__
+    if (client_is_split_child(This, &varID))
+    {
+        BUTTON_SPLITINFO info = {BCSIF_STYLE};
+
+        if (!client_get_split_info(This, &info))
+            return E_FAIL;
+        if ((info.uSplitStyle & BCSS_NOSPLIT) || PostMessageW(This->hwnd, WM_KEYDOWN, VK_DOWN, 1))
+            return S_OK;
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+#endif
     if (This->vtbl && This->vtbl->do_default_action)
     {
         TRACE("(%p)->(%s)\n", This, debugstr_variant(&varID));

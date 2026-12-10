@@ -2613,6 +2613,67 @@ static void test_split_button_children(void)
     }
 }
 
+static unsigned int dropdown_notifications;
+
+static LRESULT WINAPI dropdown_parent_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_NOTIFY && ((NMHDR *)lparam)->code == BCN_DROPDOWN)
+        dropdown_notifications++;
+    if (msg == WM_COMMAND && HIWORD(wparam) == BN_CLICKED)
+        action_notifications++;
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static void test_split_dropdown_action(IAccessible *accessible, HWND parent, HWND button)
+{
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    unsigned int mode;
+    VARIANT child;
+    BSTR label;
+    HRESULT hr;
+    MSG msg;
+    BOOL reached_marker;
+
+    V_VT(&child) = VT_I4;
+    V_I4(&child) = 1;
+    for (mode = 0; mode < 3; mode++)
+    {
+        winetest_push_context("dropdown default action state %u", mode);
+        EnableWindow(button, mode != 1);
+        ShowWindow(button, mode == 2 ? SW_HIDE : SW_SHOWNA);
+
+        label = NULL;
+        hr = IAccessible_get_accDefaultAction(accessible, child, &label);
+        ok(hr == S_OK && label && SysStringLen(label), "Getting the dropdown action returned %#lx, %p\n", hr, label);
+        if (label && english)
+            ok(!lstrcmpW(label, L"Open"), "Unexpected dropdown action %S\n", label);
+        SysFreeString(label);
+
+        dropdown_notifications = action_notifications = 0;
+        hr = IAccessible_accDoDefaultAction(accessible, child);
+        ok(hr == S_OK, "Invoking the dropdown returned %#lx\n", hr);
+        ok(!dropdown_notifications && !action_notifications, "Dropdown notification arrived before the call returned\n");
+
+        reached_marker = FALSE;
+        ok(PostMessageW(parent, WM_APP, 0, 0), "Could not post the queue marker\n");
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            if (msg.hwnd == parent && msg.message == WM_APP)
+            {
+                reached_marker = TRUE;
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+        ok(reached_marker, "The queue marker was not dispatched\n");
+        ok(dropdown_notifications == 1 && !action_notifications, "Got %u dropdown and %u click notifications\n",
+                dropdown_notifications, action_notifications);
+        winetest_pop_context();
+    }
+    EnableWindow(button, TRUE);
+    ShowWindow(button, SW_SHOWNA);
+}
+
 static void test_split_button_bounds(void)
 {
     static const UINT split_styles[] = {BCSS_STRETCH, BCSS_STRETCH | BCSS_ALIGNLEFT, BCSS_NOSPLIT};
@@ -2620,6 +2681,7 @@ static void test_split_button_bounds(void)
     BOOL (WINAPI *init_controls)(const INITCOMMONCONTROLSEX *);
     char original_dir[MAX_PATH], temp_dir[MAX_PATH];
     HWND parent, button;
+    WNDCLASSW wc = {0};
     HANDLE context;
     ULONG_PTR cookie;
     HMODULE library;
@@ -2642,8 +2704,12 @@ static void test_split_button_bounds(void)
     library = LoadLibraryW(L"comctl32.dll");
     init_controls = library ? (void *)GetProcAddress(library, "InitCommonControlsEx") : NULL;
     ok(init_controls && init_controls(&controls), "Could not initialize the standard controls\n");
-    parent = CreateWindowW(L"Static", L"Split control", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            20, 40, 300, 180, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    wc.lpfnWndProc = dropdown_parent_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"OleaccSplitDropDown";
+    ok(RegisterClassW(&wc), "Could not register the dropdown parent class\n");
+    parent = CreateWindowW(wc.lpszClassName, L"Split control", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 40, 300, 180, NULL, NULL, wc.hInstance, NULL);
     ok(parent != NULL, "Creating the parent returned an error\n");
     if (!parent)
         goto done;
@@ -2700,6 +2766,13 @@ static void test_split_button_bounds(void)
             VariantClear(&hit);
             winetest_pop_context();
         }
+        {
+            BUTTON_SPLITINFO info = {BCSIF_STYLE};
+
+            info.uSplitStyle = BCSS_STRETCH;
+            ok(SendMessageW(button, BCM_SETSPLITINFO, 0, (LPARAM)&info), "Resetting split style failed\n");
+            test_split_dropdown_action(accessible, parent, button);
+        }
         IAccessible_Release(accessible);
     }
     DestroyWindow(button);
@@ -2707,6 +2780,7 @@ static void test_split_button_bounds(void)
 destroy_parent:
     DestroyWindow(parent);
 done:
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
     if (library)
         FreeLibrary(library);
     unload_v6_module(cookie, context);
