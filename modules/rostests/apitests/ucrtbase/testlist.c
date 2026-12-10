@@ -54,6 +54,7 @@ extern void func_runtime_signal(void);
 extern void func_runtime_drive(void);
 extern void func_runtime_systime(void);
 extern void func_runtime_exec(void);
+extern void func_runtime_sleep(void);
 extern void func_runtime_popen(void);
 extern void func_runtime_spawn(void);
 extern void func_runtime_onexit(void);
@@ -415,6 +416,7 @@ const struct test winetest_testlist[] =
     { "runtime_drive", func_runtime_drive },
     { "runtime_systime", func_runtime_systime },
     { "runtime_exec", func_runtime_exec },
+    { "runtime_sleep", func_runtime_sleep },
     { "runtime_popen", func_runtime_popen },
     { "runtime_spawn", func_runtime_spawn },
     { "runtime_onexit", func_runtime_onexit },
