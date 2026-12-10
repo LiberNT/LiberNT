@@ -267,6 +267,41 @@ HalppDumpInterruptRouting(
              InterruptLine, Gsi, Bus);
 }
 
+CODE_SEG("INIT")
+static
+BOOLEAN
+HalppIsOnDebugPath(
+    _In_ PBUS_HANDLER BusHandler,
+    _In_ PCI_SLOT_NUMBER PciSlot,
+    _In_ PPCI_COMMON_CONFIG PciData)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(HalpPciDebuggingDevice); i++)
+    {
+        PPCI_TYPE1_CFG_CYCLE_BITS Debug = &HalpPciDebuggingDevice[i];
+
+        if (!Debug->InUse)
+            continue;
+
+        if (Debug->BusNumber == BusHandler->BusNumber &&
+            Debug->DeviceNumber == PciSlot.u.bits.DeviceNumber &&
+            Debug->FunctionNumber == PciSlot.u.bits.FunctionNumber)
+        {
+            return TRUE;
+        }
+
+        if (PCI_CONFIGURATION_TYPE(PciData) == PCI_BRIDGE_TYPE &&
+            Debug->BusNumber >= PciData->u.type1.SecondaryBus &&
+            Debug->BusNumber <= PciData->u.type1.SubordinateBus)
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 /* With decoding on, the function would claim the all-ones address until the original value is back */
 CODE_SEG("INIT")
 static
@@ -282,6 +317,10 @@ HalppProbeBarRegister(
     USHORT Command = PciData->Command;
     USHORT QuietCommand = Command & ~Decode;
     ULONG Probe = 0xFFFFFFFF;
+
+    /* The debugger keeps using this device, or a bridge above it, from every processor: report no size */
+    if (HalppIsOnDebugPath(BusHandler, PciSlot, PciData))
+        return 0;
 
     /* A host bridge carries the processor's own accesses and keeps decoding */
     if (PciData->BaseClass == PCI_CLASS_BRIDGE_DEV && PciData->SubClass == PCI_SUBCLASS_BR_HOST)
