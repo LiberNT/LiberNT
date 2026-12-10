@@ -3147,6 +3147,54 @@ static void TestCalendarCustomPictureDirection(void)
     }
 }
 
+static void TestJapaneseZeroDayAdjustmentLowerResult(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        CALDATETIME Expected;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_JAPAN, 1, 1, 10, 0, 3, 17, 25, 33, 1234567}, WeekUnit, -13,
+         {CAL_JAPAN, 1, 1, 7, 1, 3, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 10, 0, 3, 17, 25, 33, 1234567}, DayUnit, -26,
+         {CAL_JAPAN, 1, 1, 9, 4, 5, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 2, 1, 0, 4, 17, 25, 33, 1234567}, WeekUnit, -26,
+         {CAL_JAPAN, 1, 1, 7, 2, 4, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 2, 2, 0, 0, 17, 25, 33, 1234567}, WeekUnit, -26,
+         {CAL_JAPAN, 1, 1, 8, 2, 0, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 12, 0, 1, 17, 25, 33, 1234567}, WeekUnit, -13,
+         {CAL_JAPAN, 1, 1, 8, 31, 1, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 9, 0, 7, 17, 25, 33, 1234567}, WeekUnit, -26,
+         {CAL_JAPAN, 1, 1, 9, 0, 7, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 10, 0, 4, 17, 25, 33, 1234567}, WeekUnit, -13,
+         {CAL_JAPAN, 1, 1, 10, 0, 4, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 10, 0, 3, 17, 25, 33, 1234567}, DayUnit, 0,
+         {CAL_JAPAN, 1, 1, 9, 30, 3, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 1, 1, 10, 0, 3, 17, 25, 33, 1234567}, MonthUnit, -1,
+         {CAL_JAPAN, 1, 1, 9, 0, 1, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Error == ERROR_SUCCESS) && Error == Cases[i].Error &&
+           !memcmp(&Date, &Cases[i].Expected, sizeof(Date)),
+           "Case %u returned %d, error %lu, era %u date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Date.Era, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3203,6 +3251,7 @@ START_TEST(CalendarDateTime)
     TestHijriWeekdayLastError();
     TestHijriFormatLastError();
     TestCalendarCustomPictureDirection();
+    TestJapaneseZeroDayAdjustmentLowerResult();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
