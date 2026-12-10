@@ -8,6 +8,7 @@
 #include "k32_api.h"
 #include <ndk/cmfuncs.h>
 #include <ntstrsafe.h>
+#include <winreg.h>
 
 #ifndef REG_SZ
 #define REG_SZ     1
@@ -153,12 +154,33 @@ GetDynamicTimeZoneInformation(
     return Result;
 }
 
+static
+VOID
+K32QueryTimeZoneName(
+    HANDLE Key,
+    PCWSTR MuiValue,
+    PCWSTR Value,
+    PCWSTR SystemDirectory,
+    PWSTR Name,
+    ULONG Size,
+    PCWSTR Fallback)
+{
+    DWORD Required;
+
+    if (SystemDirectory &&
+        RegLoadMUIStringW((HKEY)Key, MuiValue, Name, Size, &Required, 0, SystemDirectory) == ERROR_SUCCESS)
+        return;
+
+    if (!NT_SUCCESS(K32QueryValue(Key, Value, REG_SZ, Name, Size)))
+        RtlCopyMemory(Name, Fallback, Size);
+}
+
 BOOL
-WINAPI
-GetTimeZoneInformationForYear(
+BaseGetTimeZoneInformationForYear(
     _In_ USHORT wYear,
-    _In_opt_ PDYNAMIC_TIME_ZONE_INFORMATION pdtzi,
-    _Out_ LPTIME_ZONE_INFORMATION ptzi)
+    _In_opt_ CONST DYNAMIC_TIME_ZONE_INFORMATION *pdtzi,
+    _Out_ LPTIME_ZONE_INFORMATION ptzi,
+    _In_ BOOL IncludeNames)
 {
     DYNAMIC_TIME_ZONE_INFORMATION DynamicTimeZoneInformation;
     K32_REG_TZI_FORMAT Data;
@@ -190,10 +212,19 @@ GetTimeZoneInformationForYear(
     }
 
     RtlZeroMemory(ptzi, sizeof(*ptzi));
-    if (!NT_SUCCESS(K32QueryValue(Key, L"Std", REG_SZ, ptzi->StandardName, sizeof(ptzi->StandardName))))
-        RtlCopyMemory(ptzi->StandardName, pdtzi->StandardName, sizeof(ptzi->StandardName));
-    if (!NT_SUCCESS(K32QueryValue(Key, L"Dlt", REG_SZ, ptzi->DaylightName, sizeof(ptzi->DaylightName))))
-        RtlCopyMemory(ptzi->DaylightName, pdtzi->DaylightName, sizeof(ptzi->DaylightName));
+    if (IncludeNames)
+    {
+        WCHAR Directory[MAX_PATH];
+        DWORD LastError = GetLastError();
+        UINT Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
+        PCWSTR SystemDirectory = Length && Length < ARRAYSIZE(Directory) ? Directory : NULL;
+
+        K32QueryTimeZoneName(Key, L"MUI_Std", L"Std", SystemDirectory, ptzi->StandardName,
+                             sizeof(ptzi->StandardName), pdtzi->StandardName);
+        K32QueryTimeZoneName(Key, L"MUI_Dlt", L"Dlt", SystemDirectory, ptzi->DaylightName,
+                             sizeof(ptzi->DaylightName), pdtzi->DaylightName);
+        SetLastError(LastError);
+    }
 
     Status = STATUS_OBJECT_NAME_NOT_FOUND;
     if (!pdtzi->DynamicDaylightTimeDisabled)
@@ -234,6 +265,16 @@ GetTimeZoneInformationForYear(
     ptzi->StandardDate = Data.StandardDate;
     ptzi->DaylightDate = Data.DaylightDate;
     return TRUE;
+}
+
+BOOL
+WINAPI
+GetTimeZoneInformationForYear(
+    _In_ USHORT wYear,
+    _In_opt_ PDYNAMIC_TIME_ZONE_INFORMATION pdtzi,
+    _Out_ LPTIME_ZONE_INFORMATION ptzi)
+{
+    return BaseGetTimeZoneInformationForYear(wYear, pdtzi, ptzi, TRUE);
 }
 
 DWORD

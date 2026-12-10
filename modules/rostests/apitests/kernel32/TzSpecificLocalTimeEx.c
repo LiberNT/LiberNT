@@ -400,12 +400,20 @@ static void TestYearRuleLimits(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE
     }
 }
 
-static void TestMountainTimeZoneNames(void)
+static void TestTimeZoneNames(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION,
+                                                     LPTIME_ZONE_INFORMATION))
 {
+    static const LPCWSTR Keys[] =
+    {
+        L"US Mountain Standard Time", L"UTC-11", L"Russian Standard Time",
+        L"Yakutsk Standard Time", L"Pacific Standard Time",
+    };
     DWORD (WINAPI *EnumZone)(DWORD, PDYNAMIC_TIME_ZONE_INFORMATION);
-    DYNAMIC_TIME_ZONE_INFORMATION Info, Mountain = { 0 }, UtcMinus11 = { 0 };
+    DYNAMIC_TIME_ZONE_INFORMATION Info, Zones[ARRAY_SIZE(Keys)] = { { 0 } };
+    TIME_ZONE_INFORMATION Rule;
     HMODULE Advapi32 = LoadLibraryW(L"advapi32.dll");
-    DWORD Index;
+    DWORD Index, Found = 0, i;
+    BOOL Ret;
 
     EnumZone = Advapi32 ? (PVOID)GetProcAddress(Advapi32, "EnumDynamicTimeZoneInformation") : NULL;
     if (!EnumZone)
@@ -418,21 +426,35 @@ static void TestMountainTimeZoneNames(void)
 
     for (Index = 0; EnumZone(Index, &Info) == ERROR_SUCCESS; Index++)
     {
-        if (!lstrcmpW(Info.TimeZoneKeyName, L"US Mountain Standard Time"))
-            Mountain = Info;
-        else if (!lstrcmpW(Info.TimeZoneKeyName, L"UTC-11"))
-            UtcMinus11 = Info;
-
-        if (Mountain.TimeZoneKeyName[0] && UtcMinus11.TimeZoneKeyName[0])
+        for (i = 0; i < ARRAY_SIZE(Keys); i++)
+        {
+            if (!lstrcmpW(Info.TimeZoneKeyName, Keys[i]))
+            {
+                Zones[i] = Info;
+                Found++;
+                break;
+            }
+        }
+        if (Found == ARRAY_SIZE(Keys))
             break;
     }
 
-    ok(Mountain.TimeZoneKeyName[0] != 0, "US Mountain time is missing\n");
-    ok(UtcMinus11.TimeZoneKeyName[0] != 0, "UTC-11 is missing\n");
-    ok(Mountain.StandardName[0] && lstrcmpW(Mountain.StandardName, UtcMinus11.StandardName),
+    ok(Zones[0].TimeZoneKeyName[0] != 0, "US Mountain time is missing\n");
+    ok(Zones[1].TimeZoneKeyName[0] != 0, "UTC-11 is missing\n");
+    ok(Zones[0].StandardName[0] && lstrcmpW(Zones[0].StandardName, Zones[1].StandardName),
        "US Mountain and UTC-11 standard names did not differ\n");
-    ok(Mountain.DaylightName[0] && lstrcmpW(Mountain.DaylightName, UtcMinus11.DaylightName),
+    ok(Zones[0].DaylightName[0] && lstrcmpW(Zones[0].DaylightName, Zones[1].DaylightName),
        "US Mountain and UTC-11 daylight names did not differ\n");
+    for (i = 0; i < ARRAY_SIZE(Keys); i++)
+    {
+        memset(&Rule, 0, sizeof(Rule));
+        Ret = GetYear(2024, &Zones[i], &Rule);
+        ok(Ret, "Zone %lu year lookup failed with error %lu\n", i, GetLastError());
+        ok(Rule.StandardName[0] && !lstrcmpW(Rule.StandardName, Zones[i].StandardName),
+           "Zone %lu standard names differ\n", i);
+        ok(Rule.DaylightName[0] && !lstrcmpW(Rule.DaylightName, Zones[i].DaylightName),
+           "Zone %lu daylight names differ\n", i);
+    }
     FreeLibrary(Advapi32);
 }
 
@@ -502,7 +524,7 @@ START_TEST(GetTimeZoneInformationForYear)
            i, Back.wHour, Utc.wHour);
     }
     TestYearRuleLimits(pGetTimeZoneInformationForYear);
-    TestMountainTimeZoneNames();
+    TestTimeZoneNames(pGetTimeZoneInformationForYear);
     TestMissingYearRules(pGetTimeZoneInformationForYear);
     TestNamedConversions();
     TestFractionalTransitions();
