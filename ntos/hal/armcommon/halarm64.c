@@ -4545,8 +4545,8 @@ HalpArm64AllocateCommonBufferVector(
         return STATUS_NOT_SUPPORTED;
     }
 
-    if (!NT_SUCCESS(RtlSizeTMult(NumberOfElements, sizeof(Buffers->Elements[0]), &Size)) ||
-        !NT_SUCCESS(RtlSizeTAdd(Size, FIELD_OFFSET(HAL_ARM64_COMMON_BUFFER_VECTOR, Elements), &Size)))
+    if (!NT_SUCCESS(RtlSIZETMult(NumberOfElements, sizeof(Buffers->Elements[0]), &Size)) ||
+        !NT_SUCCESS(RtlSIZETAdd(Size, FIELD_OFFSET(HAL_ARM64_COMMON_BUFFER_VECTOR, Elements), &Size)))
     {
         DPRINT1("DMA vector: allocation size overflow\n");
         return STATUS_INVALID_PARAMETER;
