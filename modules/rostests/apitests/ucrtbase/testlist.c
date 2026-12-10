@@ -51,6 +51,7 @@ extern void func_startup_environment(void);
 extern void func_misc_getpid(void);
 extern void func_misc_perror(void);
 extern void func_runtime_signal(void);
+extern void func_runtime_fpecode(void);
 extern void func_runtime_drive(void);
 extern void func_runtime_systime(void);
 extern void func_runtime_exec(void);
@@ -413,6 +414,7 @@ const struct test winetest_testlist[] =
     { "misc_getpid", func_misc_getpid },
     { "misc_perror", func_misc_perror },
     { "runtime_signal", func_runtime_signal },
+    { "runtime_fpecode", func_runtime_fpecode },
     { "runtime_drive", func_runtime_drive },
     { "runtime_systime", func_runtime_systime },
     { "runtime_exec", func_runtime_exec },
