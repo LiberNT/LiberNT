@@ -188,16 +188,18 @@ static unsigned highest_bit64( ULONG64 value )
     return bit;
 }
 
+static void decompose_fp64( ULONG64 bits, ULONG64 *significand, int *exponent );
+
 static ULONG64 multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
                                 int exponent_reduction )
 {
     const ULONG64 significand_mask = (1ULL << 52) - 1;
-    ULONG64 left_significand = (1ULL << 52) | (left_bits & significand_mask);
-    ULONG64 right_significand = (1ULL << 52) | (right_bits & significand_mask);
-    ULONG left_exponent = (left_bits >> 52) & 0x7ff;
-    ULONG right_exponent = (right_bits >> 52) & 0x7ff;
+    ULONG64 left_significand;
+    ULONG64 right_significand;
+    int left_exponent;
+    int right_exponent;
     ULONG sign = ((left_bits ^ right_bits) >> 63) & 1;
-    unsigned __int128 product = (unsigned __int128)left_significand * right_significand;
+    unsigned __int128 product;
     unsigned __int128 remainder;
     unsigned highest;
     int unbiased_exponent;
@@ -206,12 +208,16 @@ static ULONG64 multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rou
     ULONG64 halfway;
     BOOL round_up = FALSE;
 
+    decompose_fp64(left_bits, &left_significand, &left_exponent);
+    decompose_fp64(right_bits, &right_significand, &right_exponent);
+    product = (unsigned __int128)left_significand * right_significand;
+
     if ((ULONG64)(product >> 64))
         highest = 64 + highest_bit64((ULONG64)(product >> 64));
     else
         highest = highest_bit64((ULONG64)product);
 
-    unbiased_exponent = (int)left_exponent + (int)right_exponent - 2150 + (int)highest -
+    unbiased_exponent = left_exponent + right_exponent + (int)highest - 104 -
                         exponent_reduction;
     shift = (int)highest - 52;
     significand = (ULONG64)(product >> shift);
@@ -664,7 +670,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             result = multiply_result(operand1, operand2, rounding, 1536);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
-    else if (operation == _FpCodeMultiply && (cause_flags & 1))
+    else if (operation == _FpCodeMultiply && (cause_flags & 3))
     {
         result = multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
