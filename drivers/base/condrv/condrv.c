@@ -3459,6 +3459,7 @@ CdWinSetInformation(
         if (!Server->Windows)
             InterlockedAnd((PLONG)&Stack->FileObject->Flags, ~(LONG)FO_SKIP_SET_EVENT);
         Server->Windows = TRUE;
+        Server->Process = PsGetCurrentProcess();
         /* TODO: reflect the input available event in the waits of the console input handles */
         Server->InputAvailable = Event;
         Event = Old;
