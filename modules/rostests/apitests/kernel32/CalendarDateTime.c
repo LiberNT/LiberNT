@@ -2807,6 +2807,43 @@ static void TestCalendarAdjustZeroDayMonth(void)
     }
 }
 
+static void TestCalendarAdjustZeroDayUnit(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 1, 1, 0, 0}, EraUnit, 0, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4}, HourUnit, 1, ERROR_SUCCESS},
+        {{CAL_TAIWAN, 1, 1, 1, 0, 0}, (CALDATETIME_DATEUNIT)99, 0, ERROR_SUCCESS},
+        {{CAL_JAPAN, 1, 1, 9, 0, 7}, EraUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 5, 1, 5, 0, 2}, HourUnit, 1, ERROR_SUCCESS},
+        {{CAL_THAI, 1, 2567, 3, 0, 5}, EraUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 5}, HourUnit, 1, ERROR_INVALID_PARAMETER},
+        {{CAL_HIJRI, 1, 1445, 9, 0, 7}, EraUnit, 0, ERROR_INVALID_PARAMETER},
+        {{CAL_PERSIAN, 1, 1403, 1, 0, 7}, HourUnit, 0, ERROR_INVALID_PARAMETER},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(!Ret && Error == Cases[i].Error && !memcmp(&Date, &Cases[i].Input, sizeof(Date)),
+           "Case %u returned %d, error %lu, expected %lu\n",
+           i, Ret, Error, Cases[i].Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2855,6 +2892,7 @@ START_TEST(CalendarDateTime)
     TestCalendarReverseZeroDay();
     TestCalendarAdjustZeroDayWeek();
     TestCalendarAdjustZeroDayMonth();
+    TestCalendarAdjustZeroDayUnit();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
