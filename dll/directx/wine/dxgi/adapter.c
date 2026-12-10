@@ -462,6 +462,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_RegisterVideoMemoryBudgetChangeNot
         static LONG next_budget_cookie;
         (void)adapter;
         *cookie = (DWORD)InterlockedIncrement(&next_budget_cookie);
+        /* FIXME: only the budget current at registration is reported; later budget changes are not signaled */
+        SetEvent(event);
         return S_OK;
     }
 #else
