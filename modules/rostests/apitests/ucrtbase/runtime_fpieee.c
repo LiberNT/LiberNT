@@ -270,14 +270,9 @@ static void TriggerMemoryMultiplyNegativeOverflow(void)
 #endif
 }
 
-DECLSPEC_NOINLINE
-static void TriggerMultiplyDirectedOverflow(unsigned int RoundingMode, int Negative)
-{
 #if defined(_M_AMD64)
-    static volatile double PositiveLarge = DBL_MAX;
-    static volatile double NegativeLarge = -DBL_MAX;
-    static volatile double Factor = 1.1;
-    const volatile double *Large = Negative ? &NegativeLarge : &PositiveLarge;
+static void SetMxcsrRoundingMode(unsigned int RoundingMode)
+{
     unsigned int Mxcsr = 0;
 
     __asm__ __volatile__("stmxcsr %[mxcsr]\n\t"
@@ -287,6 +282,19 @@ static void TriggerMultiplyDirectedOverflow(unsigned int RoundingMode, int Negat
                          : [mxcsr] "+m" (Mxcsr)
                          : [roundbits] "r" ((RoundingMode & 3) << 13)
                          : "memory");
+}
+#endif
+
+DECLSPEC_NOINLINE
+static void TriggerMultiplyDirectedOverflow(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLarge = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double Factor = 1.1;
+    const volatile double *Large = Negative ? &NegativeLarge : &PositiveLarge;
+
+    SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movsd (%[large]), %%xmm0\n\t"
                          "movsd %[factor], %%xmm1\n\t"
                          "mulsd %%xmm1, %%xmm0\n\t"
@@ -425,6 +433,39 @@ static void TriggerMemoryAddRoundOverflow(void)
 #endif
 }
 
+
+DECLSPEC_NOINLINE
+static void TriggerAddDirectedOverflow(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLarge = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double PositiveRoundUlp = 0x1.4p972;
+    static volatile double NegativeRoundUlp = -0x1.4p972;
+    const volatile double *Large = Negative ? &NegativeLarge : &PositiveLarge;
+    const volatile double *RoundUlp = Negative ? &NegativeRoundUlp : &PositiveRoundUlp;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movsd (%[large]), %%xmm0\n\t"
+                         "movsd (%[round]), %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "r" (Large), [round] "r" (RoundUlp)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = Negative ? -DBL_MAX : DBL_MAX;
+    volatile double RoundUlp = Negative ? -0x1.4p972 : 0x1.4p972;
+    unsigned int Control = _RC_CHOP;
+
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    _controlfp_s(NULL, Control, _MCW_RC);
+    DivideSink = Large + RoundUlp;
+#endif
+}
 
 DECLSPEC_NOINLINE
 static void TriggerSubtractOverflow(void)
@@ -694,7 +735,18 @@ START_TEST(runtime_fpieee_child)
         }
         else if (AddMode)
         {
-            if (strstr(Mode, "tie") != NULL)
+            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                strstr(Mode, "chop") != NULL)
+            {
+                unsigned int RoundingMode = 3;
+
+                if (strstr(Mode, "down") != NULL)
+                    RoundingMode = 1;
+                else if (strstr(Mode, "up") != NULL)
+                    RoundingMode = 2;
+                TriggerAddDirectedOverflow(RoundingMode, strstr(Mode, "neg") != NULL);
+            }
+            else if (strstr(Mode, "tie") != NULL)
             {
                 if (MemoryMode)
                     TriggerMemoryAddTieOverflow();
@@ -884,6 +936,18 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "addroundresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
     RunFpieeeCase(ExePath, "addroundmemexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
     RunFpieeeCase(ExePath, "addroundmemresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "adddownexecute", "fp:c0000091:0:0:1:1:1:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "adddownresume", "fp:c0000091:0:0:-1:1:1:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addupexecute", "fp:c0000091:0:0:1:1:2:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "addupresume", "fp:c0000091:0:0:-1:1:2:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addchopexecute", "fp:c0000091:0:0:1:1:3:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addchopresume", "fp:c0000091:0:0:-1:1:3:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addnegdownexecute", "fp:c0000091:0:0:1:1:1:0:1:4:c:5:1:1:ffefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "addnegdownresume", "fp:c0000091:0:0:-1:1:1:0:1:4:c:5:1:1:ffefffffffffffff:0:0:0:1:0:3:9ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addnegupexecute", "fp:c0000091:0:0:1:1:2:0:1:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addnegupresume", "fp:c0000091:0:0:-1:1:2:0:1:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addnegchopexecute", "fp:c0000091:0:0:1:1:3:0:1:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addnegchopresume", "fp:c0000091:0:0:-1:1:3:0:1:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
     RunFpieeeCase(ExePath, "subexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "subresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "submemexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
