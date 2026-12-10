@@ -189,6 +189,87 @@ static void TriggerMemoryMultiplyOverflow(void)
 #endif
 }
 
+
+DECLSPEC_NOINLINE
+static void TriggerMultiplyRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Factor = 1.1;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[factor], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [factor] "m" (Factor)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double Factor = 1.1;
+
+    DivideSink = Large * Factor;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryMultiplyRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Factor = 1.1;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "mulsd %[factor], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [factor] "m" (Factor)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplyRoundOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMultiplyNegativeOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[two], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (NegativeLarge), [two] "m" (Two)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double NegativeLarge = -DBL_MAX;
+    volatile double Two = 2.0;
+
+    DivideSink = NegativeLarge * Two;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryMultiplyNegativeOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "mulsd %[two], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (NegativeLarge), [two] "m" (Two)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplyNegativeOverflow();
+#endif
+}
+
 DECLSPEC_NOINLINE
 static void TriggerAddOverflow(void)
 {
@@ -539,10 +620,28 @@ START_TEST(runtime_fpieee_child)
     {
         if (MultiplyMode)
         {
-            if (MemoryMode)
+            if (strstr(Mode, "round") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemoryMultiplyRoundOverflow();
+                else
+                    TriggerMultiplyRoundOverflow();
+            }
+            else if (strstr(Mode, "neg") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemoryMultiplyNegativeOverflow();
+                else
+                    TriggerMultiplyNegativeOverflow();
+            }
+            else if (MemoryMode)
+            {
                 TriggerMemoryMultiplyOverflow();
+            }
             else
+            {
                 TriggerMultiplyOverflow();
+            }
         }
         else if (AddMode)
         {
@@ -704,6 +803,14 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "mulroundexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:0:1;");
+    RunFpieeeCase(ExePath, "mulroundresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:1ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulroundmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:0:1;");
+    RunFpieeeCase(ExePath, "mulroundmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:1ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulnegexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "mulnegresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:9fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "mulnegmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "mulnegmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:9fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "addexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "addresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "addmemexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
