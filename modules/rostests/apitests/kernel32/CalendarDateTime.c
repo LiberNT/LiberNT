@@ -1673,6 +1673,55 @@ static void TestCalendarLeapYearLastError(void)
     }
 }
 
+static void TestCalendarDateSuccessErrors(void)
+{
+    static const SYSTEMTIME Time = {2024, 4, 1, 8, 12, 34, 56, 789};
+    static const CALID Calendars[] =
+    {
+        CAL_GREGORIAN, CAL_GREGORIAN_US, CAL_JAPAN, CAL_HIJRI,
+        CAL_HEBREW, CAL_PERSIAN, CAL_UMALQURA,
+    };
+    CALDATETIME Cal = {0}, Adjusted;
+    SYSTEMTIME Back = {0};
+    DWORD ExpectedError, ExpectedWeekdayError, Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Calendars); ++i)
+    {
+        ExpectedError = Calendars[i] == CAL_PERSIAN ? 0xdeadbeef : ERROR_SUCCESS;
+        ExpectedWeekdayError = Calendars[i] == CAL_HIJRI ? 0xdeadbeef : ExpectedError;
+        SetLastError(0xdeadbeef);
+        Ret = pConvertSystemTimeToCalDateTime(&Time, Calendars[i], &Cal);
+        Error = GetLastError();
+        ok(Ret && Error == ExpectedError, "Calendar %lu: conversion returned %d, error %lu\n",
+           Calendars[i], Ret, Error);
+        if (!Ret)
+            continue;
+
+        SetLastError(0xdeadbeef);
+        Ret = pConvertCalDateTimeToSystemTime(&Cal, &Back);
+        Error = GetLastError();
+        ok(Ret && Error == ExpectedError, "Calendar %lu: reverse conversion returned %d, error %lu\n",
+           Calendars[i], Ret, Error);
+
+        Adjusted = Cal;
+        Adjusted.DayOfWeek = 0;
+        SetLastError(0xdeadbeef);
+        Ret = pUpdateCalendarDayOfWeek(&Adjusted);
+        Error = GetLastError();
+        ok(Ret && Error == ExpectedWeekdayError, "Calendar %lu: weekday update returned %d, error %lu\n",
+           Calendars[i], Ret, Error);
+
+        Adjusted = Cal;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Adjusted, DayUnit, 1);
+        Error = GetLastError();
+        ok(Ret && Error == ExpectedError, "Calendar %lu: adjustment returned %d, error %lu\n",
+           Calendars[i], Ret, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1697,6 +1746,7 @@ START_TEST(CalendarDateTime)
     TestEarlyCalendarLeapYears();
     TestJapaneseEraLeapYears();
     TestCalendarLeapYearLastError();
+    TestCalendarDateSuccessErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
