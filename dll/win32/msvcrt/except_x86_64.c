@@ -119,6 +119,117 @@ void __cdecl _local_unwind( void *frame, void *target )
     RtlUnwind( frame, target, NULL, 0 );
 }
 
+#define FPIEEE_RECORD64_SIZE 112
+#define FPIEEE_OPERAND1_OFFSET 16
+#define FPIEEE_OPERAND2_OFFSET 48
+#define FPIEEE_RESULT_OFFSET 80
+
+typedef union DECLSPEC_ALIGN(16) _FPIEEE_RECORD64_BYTES
+{
+    ULONG64 Alignment;
+    unsigned char Bytes[FPIEEE_RECORD64_SIZE];
+} FPIEEE_RECORD64_BYTES;
+
+static void write_record32( unsigned char *record, ULONG offset, ULONG value )
+{
+    memcpy(record + offset, &value, sizeof(value));
+}
+
+static void write_record64( unsigned char *record, ULONG offset, ULONG64 value )
+{
+    memcpy(record + offset, &value, sizeof(value));
+}
+
+static ULONG read_record32( const unsigned char *record, ULONG offset )
+{
+    ULONG value;
+
+    memcpy(&value, record + offset, sizeof(value));
+    return value;
+}
+
+static void write_fpieee_value( unsigned char *record, ULONG offset, ULONG64 bits,
+                                BOOL valid, ULONG format )
+{
+    write_record64(record, offset, bits);
+    write_record32(record, offset + 16, (valid ? 1 : 0) | (format << 1));
+}
+
+static ULONG fpieee_status_flags( ULONG mxcsr )
+{
+    return ((mxcsr & 0x0020) ? 1 : 0) |
+           ((mxcsr & 0x0010) ? 2 : 0) |
+           ((mxcsr & 0x0008) ? 4 : 0) |
+           ((mxcsr & 0x0004) ? 8 : 0) |
+           ((mxcsr & 0x0001) ? 16 : 0);
+}
+
+static ULONG fpieee_enable_flags( ULONG mxcsr )
+{
+    return ((mxcsr & 0x1000) ? 0 : 1) |
+           ((mxcsr & 0x0800) ? 0 : 2) |
+           ((mxcsr & 0x0400) ? 0 : 4) |
+           ((mxcsr & 0x0200) ? 0 : 8) |
+           ((mxcsr & 0x0080) ? 0 : 16);
+}
+
+static unsigned highest_bit64( ULONG64 value )
+{
+    unsigned bit = 0;
+
+    while (value >>= 1)
+        bit++;
+    return bit;
+}
+
+static ULONG64 scaled_multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding )
+{
+    const ULONG64 significand_mask = (1ULL << 52) - 1;
+    ULONG64 left_significand = (1ULL << 52) | (left_bits & significand_mask);
+    ULONG64 right_significand = (1ULL << 52) | (right_bits & significand_mask);
+    ULONG left_exponent = (left_bits >> 52) & 0x7ff;
+    ULONG right_exponent = (right_bits >> 52) & 0x7ff;
+    ULONG sign = ((left_bits ^ right_bits) >> 63) & 1;
+    unsigned __int128 product = (unsigned __int128)left_significand * right_significand;
+    unsigned __int128 remainder;
+    unsigned highest;
+    int unbiased_exponent;
+    int shift;
+    ULONG64 significand;
+    ULONG64 halfway;
+    BOOL round_up = FALSE;
+
+    if ((ULONG64)(product >> 64))
+        highest = 64 + highest_bit64((ULONG64)(product >> 64));
+    else
+        highest = highest_bit64((ULONG64)product);
+
+    unbiased_exponent = (int)left_exponent + (int)right_exponent - 2150 + (int)highest - 1536;
+    shift = (int)highest - 52;
+    significand = (ULONG64)(product >> shift);
+    remainder = product - ((unsigned __int128)significand << shift);
+    halfway = 1ULL << (shift - 1);
+
+    if (rounding == _FpRoundNearest)
+        round_up = remainder > halfway || (remainder == halfway && (significand & 1));
+    else if (rounding == _FpRoundMinusInfinity)
+        round_up = sign && remainder != 0;
+    else if (rounding == _FpRoundPlusInfinity)
+        round_up = !sign && remainder != 0;
+
+    if (round_up)
+        significand++;
+    if (significand == (1ULL << 53))
+    {
+        significand >>= 1;
+        unbiased_exponent++;
+    }
+
+    return ((ULONG64)sign << 63) |
+           ((ULONG64)(unbiased_exponent + 1023) << 52) |
+           (significand & significand_mask);
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -146,13 +257,40 @@ static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, UL
     return length + 4;
 }
 
-static BOOL decode_scalar_divsd( CONTEXT *context, ULONG *destination, ULONG *instruction_length )
+static ULONG64 context_gp_register( const CONTEXT *context, ULONG index )
+{
+    switch (index & 15)
+    {
+    case 0: return context->Rax;
+    case 1: return context->Rcx;
+    case 2: return context->Rdx;
+    case 3: return context->Rbx;
+    case 4: return context->Rsp;
+    case 5: return context->Rbp;
+    case 6: return context->Rsi;
+    case 7: return context->Rdi;
+    case 8: return context->R8;
+    case 9: return context->R9;
+    case 10: return context->R10;
+    case 11: return context->R11;
+    case 12: return context->R12;
+    case 13: return context->R13;
+    case 14: return context->R14;
+    default: return context->R15;
+    }
+}
+
+static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *destination,
+                                  ULONG64 *operand2, ULONG *instruction_length )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
     unsigned int rex = 0;
     BOOL have_f2_prefix = FALSE;
     unsigned int modrm;
+    unsigned int mode;
+    unsigned int rm;
+    unsigned int opcode;
 
     for (;;)
     {
@@ -171,12 +309,85 @@ static BOOL decode_scalar_divsd( CONTEXT *context, ULONG *destination, ULONG *in
         break;
     }
 
-    if (!have_f2_prefix || ip[pos] != 0x0f || ip[pos + 1] != 0x5e)
+    if (!have_f2_prefix || ip[pos] != 0x0f)
+        return FALSE;
+
+    opcode = ip[pos + 1];
+    if (opcode == 0x59)
+        *operation = _FpCodeMultiply;
+    else if (opcode == 0x5e)
+        *operation = _FpCodeDivide;
+    else
         return FALSE;
 
     modrm = ip[pos + 2];
+    mode = modrm >> 6;
+    rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
     *instruction_length = decode_modrm_operand_length(ip, pos, modrm);
+
+    if (mode == 3)
+    {
+        ULONG source = rm | ((rex & 1) ? 8 : 0);
+
+        memcpy(operand2, &context->FltSave.XmmRegisters[source].Low, sizeof(*operand2));
+        return TRUE;
+    }
+
+    {
+        ULONG displacement_pos = pos + 3;
+        ULONG64 address = 0;
+        LONG displacement = 0;
+        BOOL rip_relative = FALSE;
+
+        if (rm == 4)
+        {
+            ULONG sib = ip[pos + 3];
+            ULONG scale = sib >> 6;
+            ULONG index = (sib >> 3) & 7;
+            ULONG base = sib & 7;
+
+            displacement_pos++;
+            if (index != 4 || (rex & 2))
+                address += context_gp_register(context, index | ((rex & 2) ? 8 : 0)) << scale;
+            if (mode == 0 && base == 5)
+            {
+                memcpy(&displacement, ip + displacement_pos, sizeof(displacement));
+                address += displacement;
+            }
+            else
+            {
+                address += context_gp_register(context, base | ((rex & 1) ? 8 : 0));
+            }
+        }
+        else if (mode == 0 && rm == 5)
+        {
+            memcpy(&displacement, ip + displacement_pos, sizeof(displacement));
+            rip_relative = TRUE;
+        }
+        else
+        {
+            address += context_gp_register(context, rm | ((rex & 1) ? 8 : 0));
+        }
+
+        if (mode == 1)
+        {
+            signed char displacement8;
+
+            memcpy(&displacement8, ip + displacement_pos, sizeof(displacement8));
+            address += displacement8;
+        }
+        else if (mode == 2)
+        {
+            memcpy(&displacement, ip + displacement_pos, sizeof(displacement));
+            address += displacement;
+        }
+
+        if (rip_relative)
+            address = context->Rip + *instruction_length + displacement;
+
+        memcpy(operand2, (const void *)(ULONG_PTR)address, sizeof(*operand2));
+    }
     return TRUE;
 }
 
@@ -188,46 +399,54 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 {
     CONTEXT *context = ep->ContextRecord;
     ULONG mxcsr = context->FltSave.MxCsr;
+    ULONG operation;
     ULONG destination;
     ULONG instruction_length;
-    _FPIEEE_RECORD rec;
+    ULONG64 operand1;
+    ULONG64 operand2;
+    ULONG64 result;
+    ULONG status_flags = fpieee_status_flags(mxcsr);
+    ULONG enable_flags = fpieee_enable_flags(mxcsr);
+    ULONG cause_flags = status_flags & enable_flags;
+    ULONG rounding = (mxcsr >> 13) & 3;
+    FPIEEE_RECORD64_BYTES rec;
     int ret;
 
-    memset(&rec, 0, sizeof(rec));
-    rec.RoundingMode = (mxcsr >> 13) & 3;
-    rec.Precision = _FpPrecisionFull;
-    rec.Status.InvalidOperation = ((mxcsr & 0x0001) != 0);
-    rec.Status.ZeroDivide = ((mxcsr & 0x0004) != 0);
-    rec.Status.Overflow = ((mxcsr & 0x0008) != 0);
-    rec.Status.Underflow = ((mxcsr & 0x0010) != 0);
-    rec.Status.Inexact = ((mxcsr & 0x0020) != 0);
-    rec.Enable.InvalidOperation = ((mxcsr & 0x0080) == 0);
-    rec.Enable.ZeroDivide = ((mxcsr & 0x0200) == 0);
-    rec.Enable.Overflow = ((mxcsr & 0x0400) == 0);
-    rec.Enable.Underflow = ((mxcsr & 0x0800) == 0);
-    rec.Enable.Inexact = ((mxcsr & 0x1000) == 0);
-    rec.Cause.InvalidOperation = rec.Enable.InvalidOperation & rec.Status.InvalidOperation;
-    rec.Cause.ZeroDivide = rec.Enable.ZeroDivide & rec.Status.ZeroDivide;
-    rec.Cause.Overflow = rec.Enable.Overflow & rec.Status.Overflow;
-    rec.Cause.Underflow = rec.Enable.Underflow & rec.Status.Underflow;
-    rec.Cause.Inexact = rec.Enable.Inexact & rec.Status.Inexact;
-
-    /* TODO: decode the remaining SSE floating-point instructions. */
-    if (!decode_scalar_divsd(context, &destination, &instruction_length))
+    if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
-    rec.Operation = _FpCodeDivide;
-    rec.Operand1.OperandValid = 1;
-    rec.Operand1.Format = _FpFormatFp64;
-    memcpy(&rec.Operand1.Value.Fp64Value, &context->FltSave.XmmRegisters[destination].Low,
-           sizeof(rec.Operand1.Value.Fp64Value));
+    memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
+    memset(&rec, 0, sizeof(rec));
+    write_record32(rec.Bytes, 0, rounding | (_FpPrecisionFull << 2) | (operation << 5));
+    write_record32(rec.Bytes, 4, cause_flags);
+    write_record32(rec.Bytes, 8, enable_flags);
+    write_record32(rec.Bytes, 12, status_flags);
+    write_fpieee_value(rec.Bytes, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp64);
+    write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET, operand2, TRUE, _FpFormatFp64);
 
-    ret = handler(&rec);
+    result = operand1;
+    write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
+    if (operation == _FpCodeMultiply && (cause_flags & 4))
+    {
+        result = scaled_multiply_result(operand1, operand2, rounding);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+    }
+
+    ret = handler((_FPIEEE_RECORD *)rec.Bytes);
     if (ret == EXCEPTION_CONTINUE_EXECUTION)
+    {
+        ULONG result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
+
+        if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp64)
+        {
+            memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+            memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
+        }
         context->Rip += instruction_length;
+    }
     return ret;
 }
 

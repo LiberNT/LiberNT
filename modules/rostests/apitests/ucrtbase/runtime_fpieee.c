@@ -45,6 +45,7 @@ static int FloatResult;
 static unsigned long FilterExceptionCode;
 static int ResumeMode;
 static int MemoryMode;
+static int MultiplyMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -145,6 +146,46 @@ static void TriggerMemoryDivideByZero(void)
 #endif
 }
 
+DECLSPEC_NOINLINE
+static void TriggerMultiplyOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[two], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [two] "m" (Two)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double Two = 2.0;
+
+    DivideSink = Large * Two;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryMultiplyOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "mulsd %[two], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [two] "m" (Two)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplyOverflow();
+#endif
+}
+
 START_TEST(runtime_fpieee_child)
 {
     const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
@@ -153,8 +194,9 @@ START_TEST(runtime_fpieee_child)
     unsigned long long SinkBits = 0;
     char Result[512];
 
-    ResumeMode = Mode != NULL && (!strcmp(Mode, "resume") || !strcmp(Mode, "memresume"));
-    MemoryMode = Mode != NULL && !strncmp(Mode, "mem", 3);
+    ResumeMode = Mode != NULL && strstr(Mode, "resume") != NULL;
+    MemoryMode = Mode != NULL && strstr(Mode, "mem") != NULL;
+    MultiplyMode = Mode != NULL && !strncmp(Mode, "mul", 3);
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -165,13 +207,26 @@ START_TEST(runtime_fpieee_child)
 
     _clearfp();
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
+    if (MultiplyMode)
+        _controlfp_s(NULL, 0, _EM_OVERFLOW);
 
     __try
     {
-        if (MemoryMode)
+        if (MultiplyMode)
+        {
+            if (MemoryMode)
+                TriggerMemoryMultiplyOverflow();
+            else
+                TriggerMultiplyOverflow();
+        }
+        else if (MemoryMode)
+        {
             TriggerMemoryDivideByZero();
+        }
         else
+        {
             TriggerDivideByZero();
+        }
     }
     __except(FpieeeFilter(FpieeeFlt, GetExceptionCode(), GetExceptionInformation()))
     {
@@ -252,4 +307,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "resume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
     RunFpieeeCase(ExePath, "memexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
+    RunFpieeeCase(ExePath, "mulexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "mulmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
 }
