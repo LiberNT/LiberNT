@@ -87,17 +87,13 @@ jobs:
     - name: Prepare code signing
       if: ${{ matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       env:
-        CODESIGN_KEY: ${{ secrets.LIBERNT_CODESIGN_KEY }}
-        CODESIGN_CERT: ${{ secrets.LIBERNT_CODESIGN_CERT }}
+        SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
       run: |
-        if [ -z "$CODESIGN_KEY" ] || [ -z "$CODESIGN_CERT" ]; then
-          echo "No code-signing secrets: images stay unsigned."
+        if [ -z "$SIGNPATH_API_TOKEN" ]; then
+          echo "No SignPath token: images stay unsigned."
           exit 0
         fi
-        sudo apt-get install -y osslsigncode
-        DIR="$RUNNER_TEMP/codesign"
-        (umask 077 && mkdir -p "$DIR" && printf '%s\n' "$CODESIGN_KEY" > "$DIR/libernt-codesign.key" && printf '%s\n' "$CODESIGN_CERT" > "$DIR/libernt-codesign.crt")
-        echo "CODESIGN_FLAGS=-DLIBERNT_CODESIGN_CERT=$DIR/libernt-codesign.crt -DLIBERNT_CODESIGN_KEY=$DIR/libernt-codesign.key" >> "$GITHUB_ENV"
+        echo "SIGNPATH=true" >> "$GITHUB_ENV"
 
     - name: Compute RosBE bootstrap SHA
       id: rosbe_spec
@@ -171,7 +167,7 @@ jobs:
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
           -DREACTOS_TARGET_NT=0xA00 \
-          -DENABLE_CCACHE=1 $CODESIGN_FLAGS
+          -DENABLE_CCACHE=1
         ENV_NAME=$([ "${{matrix.compiler}}" = "clang" ] && echo Clang || echo GCC)
         echo "outdir=output-$ENV_NAME-${{matrix.arch}}-$BUILD_TYPE" >> "$GITHUB_OUTPUT"
 
@@ -186,7 +182,45 @@ jobs:
         TARGETS=liberntimg
         [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
         [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
+        echo "IMAGE_TARGETS=$TARGETS" >> "$GITHUB_ENV"
         ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
+
+    - name: Collect the files to sign
+      if: ${{ env.SIGNPATH == 'true' }}
+      run: find ${{steps.configure.outputs.outdir}} -name '*.effective.lst' -print0 | xargs -0 python3 sdk/tools/codesign_image.py --export "$RUNNER_TEMP/unsigned" --root ${{steps.configure.outputs.outdir}}
+
+    - name: Upload the files to sign
+      id: unsigned
+      if: ${{ env.SIGNPATH == 'true' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: unsigned-${{matrix.compiler}}-${{matrix.arch}}-${{env.BUILD_TYPE}}
+        path: ${{runner.temp}}/unsigned
+        if-no-files-found: error
+        retention-days: 1
+
+    - name: Sign the files with SignPath
+      if: ${{ env.SIGNPATH == 'true' }}
+      uses: signpath/github-action-submit-signing-request@v2
+      with:
+        api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+        organization-id: f185561b-ee66-4213-8c8b-b9501e59785f
+        project-slug: LiberNT
+        signing-policy-slug: test-signing
+        artifact-configuration-slug: initial
+        github-artifact-id: ${{steps.unsigned.outputs.artifact-id}}
+        wait-for-completion-timeout-in-seconds: 3600
+        output-artifact-directory: ${{runner.temp}}/signed
+
+    - name: Put the signed files in the build tree
+      if: ${{ env.SIGNPATH == 'true' }}
+      run: find ${{steps.configure.outputs.outdir}} -name '*.effective.lst' -print0 | xargs -0 python3 sdk/tools/codesign_image.py --import "$RUNNER_TEMP/signed" --root ${{steps.configure.outputs.outdir}}
+
+    - name: Rebuild the images with the signed files
+      if: ${{ env.SIGNPATH == 'true' }}
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        ninja -C ${{steps.configure.outputs.outdir}} $IMAGE_TARGETS -k0
 
     - name: Print ccache statistics
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
@@ -250,10 +284,6 @@ jobs:
 
     - name: Check build dependencies
       run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
-
-    - name: Remove the code-signing key
-      if: ${{ always() && matrix.arch == 'amd64' }}
-      run: rm -rf "$RUNNER_TEMP/codesign"
 
   build-msvc:
     if: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}

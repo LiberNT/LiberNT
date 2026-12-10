@@ -1333,13 +1333,13 @@ UserNotifyDisplayChange(
     UserRedrawDesktop();
 }
 
+static
 LONG
-APIENTRY
-UserChangeDisplaySettings(
+IntChangeDisplaySettings(
    PUNICODE_STRING pustrDevice,
    LPDEVMODEW pdm,
    DWORD flags,
-   LPVOID lParam)
+   BOOL bReenableSurface)
 {
     DEVMODEW dm;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
@@ -1456,7 +1456,7 @@ UserChangeDisplaySettings(
         goto leave;
     }
 
-    if (!(flags & CDS_NORESET) && bSameMode)
+    if (!(flags & CDS_NORESET) && bSameMode && !bReenableSurface)
     {
         /* The active mode already matches: the reset keeps the PDEV and the window surfaces */
         ASSERT(flags & CDS_RESET);
@@ -1532,6 +1532,18 @@ leave:
     PDEVOBJ_vRelease(ppdev);
 
     return lResult;
+}
+
+LONG
+APIENTRY
+UserChangeDisplaySettings(
+   PUNICODE_STRING pustrDevice,
+   LPDEVMODEW pdm,
+   DWORD flags,
+   LPVOID lParam)
+{
+    UNREFERENCED_PARAMETER(lParam);
+    return IntChangeDisplaySettings(pustrDevice, pdm, flags, FALSE);
 }
 
 static
@@ -1933,7 +1945,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         PDEVOBJ_vRefreshModeList(ppdev);
         PDEVOBJ_vRelease(ppdev);
 
-        lResult = UserChangeDisplaySettings(&ustrDevice, &dm, CDS_RESET, NULL);
+        /* The driver moved the surface it maps for the device, so even the active mode is set again */
+        lResult = IntChangeDisplaySettings(&ustrDevice, &dm, CDS_RESET, bEventDevice);
         if (lResult != DISP_CHANGE_SUCCESSFUL)
         {
             ERR("Display %wZ: monitor change to %lux%lu failed (%ld)\n",
