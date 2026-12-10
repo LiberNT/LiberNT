@@ -241,7 +241,6 @@ struct dxgi_adapter
     BOOL wddm_foreign;
     BOOL wddm_warp_view;
     LONG wddm_memory_adapter;
-    HMODULE software_module;
 #endif
 };
 
