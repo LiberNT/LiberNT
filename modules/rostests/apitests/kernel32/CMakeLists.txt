@@ -208,6 +208,7 @@ list(APPEND SOURCE
     ProcessIdReuse.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleDuplexPipe.c
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c

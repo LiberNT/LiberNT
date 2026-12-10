@@ -66,6 +66,7 @@ list(APPEND SOURCE
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
+    ConDrvRelativeOpen.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
