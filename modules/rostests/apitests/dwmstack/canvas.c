@@ -1,0 +1,20 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests when the compositor rebuilds its canvas for a new desktop layout
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ */
+#include <apitest.h>
+#include <windows.h>
+#include "../../../../base/system/dwm/canvas.h"
+
+START_TEST(canvas)
+{
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, 0, 0), FALSE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, -640, 0), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, -640, 0, 4480, 2160, 0, 0), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, 0, -1080), TRUE);
+    ok_int(DwmCanvasMoved(640, 480, 0, 0, 4480, 2160, 0, 0), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 3840, 2160, 0, 0), TRUE);
+    ok_int(DwmCanvasMoved(3840, 2160, 0, 0, 3840, 2400, 0, 0), TRUE);
+}

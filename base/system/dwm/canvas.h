@@ -1,0 +1,14 @@
+/*
+ * PROJECT:     LiberNT Desktop Window Manager
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Decides when the composition canvas must follow the virtual desktop
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ */
+#pragma once
+
+static __inline BOOL
+DwmCanvasMoved(LONG CanvasW, LONG CanvasH, LONG OriginX, LONG OriginY,
+               LONG DesktopW, LONG DesktopH, LONG DesktopX, LONG DesktopY)
+{
+    return CanvasW != DesktopW || CanvasH != DesktopH || OriginX != DesktopX || OriginY != DesktopY;
+}
