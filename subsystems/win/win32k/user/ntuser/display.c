@@ -1229,7 +1229,7 @@ UserHasNewDetachedDisplay(VOID)
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
         else
-            bNew = EngpIsNewDisplay(pGraphicsDevice);
+            bNew = EngpIsDisplayAttached(pGraphicsDevice);
     }
     return bNew;
 }
