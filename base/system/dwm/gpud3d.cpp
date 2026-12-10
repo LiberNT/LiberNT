@@ -2669,7 +2669,8 @@ PinCachedCaptures(void)
     }
 }
 
-/* Pick the largest opaque client inside this frame's damage. Layers drawn
+/* Pick the opaque client inside this frame's damage that hides the most
+ * lower-layer drawing; the bottom window hides none. Layers drawn
  * beneath it within its rectangle would be overwritten, so they are skipped.
  * Those pixels stay stale on the canvas, so no capture drawn before the
  * client may read them: a lower window's capture must miss the rectangle,
@@ -2715,7 +2716,7 @@ SelectOccluder(void)
                 DwmGpuDamageIntersects(&Capture, &Visible))
                 Clear = FALSE;
         }
-        LONGLONG Area = (LONGLONG)(Visible.right - Visible.left) * (Visible.bottom - Visible.top);
+        LONGLONG Area = DwmGpuOccluderHiddenArea(State.Scene.Windows, Index, &State.Scene.Space, &Visible);
         if (Clear && Area > Best)
         {
             Best = Area;
