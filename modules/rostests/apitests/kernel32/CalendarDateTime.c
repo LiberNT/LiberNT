@@ -2500,6 +2500,53 @@ static void TestCalendarFormatAcpFlag(void)
     }
 }
 
+static void TestCalendarFormatEarlyDates(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+        LPCWSTR Text;
+        DWORD Error;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 1, 1, 1, 1}, L"01/01/01", ERROR_SUCCESS},
+        {L"en-US", {CAL_GREGORIAN_US, 1, 1582, 1, 1, 5}, L"1582/01/01", ERROR_SUCCESS},
+        {L"ko-KR", {CAL_KOREA, 1, 2334, 1, 1, 1}, L"2334/01/01", ERROR_SUCCESS},
+        {L"th-TH", {CAL_THAI, 1, 544, 1, 1, 1}, L"544/01/01", ERROR_SUCCESS},
+        {L"ar-SA", {CAL_HIJRI, 1, 1, 1, 1, 4}, L"01/01/01", 0xdeadbeef},
+        {L"fa-IR", {CAL_PERSIAN, 1, 1, 1, 1, 5}, L"01/01/01", 0xdeadbeef},
+        {L"he-IL", {CAL_HEBREW, 1, 5343, 4, 6, 5}, L"\x05e9\x05de\"\x05d2/\x05d3'/\x05d5'", ERROR_SUCCESS},
+        {L"en-US", {CAL_GREGORIAN, 1, 1601, 1, 1, 1}, L"1601/01/01", ERROR_SUCCESS},
+    };
+    static const WCHAR Picture[] = L"yyyy/MM/dd";
+    WCHAR Buffer[64] = {0};
+    CALDATETIME Date;
+    DWORD Error;
+    UINT i;
+    int Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, Picture, Buffer, ARRAYSIZE(Buffer));
+        Error = GetLastError();
+        ok(Ret == TRUE && Error == Cases[i].Error && !wcscmp(Buffer, Cases[i].Text),
+           "Case %u returned %d, error %lu, text %s\n", i, Ret, Error, wine_dbgstr_w(Buffer));
+    }
+
+    Date = Cases[0].Date;
+    SetLastError(0xdeadbeef);
+    Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Date, Picture, NULL, 0);
+    Error = GetLastError();
+    ok(!Ret && Error == ERROR_INSUFFICIENT_BUFFER, "Early size query returned %d, error %lu\n", Ret, Error);
+    SetLastError(0xdeadbeef);
+    Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Date, Picture, Buffer, 1);
+    Error = GetLastError();
+    ok(!Ret && Error == ERROR_INSUFFICIENT_BUFFER, "Early short buffer returned %d, error %lu\n", Ret, Error);
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2541,6 +2588,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatValidationOrder();
     TestCalendarFormatLocaleValidationOrder();
     TestCalendarFormatAcpFlag();
+    TestCalendarFormatEarlyDates();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
