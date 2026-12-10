@@ -49,7 +49,7 @@ static int MultiplyMode;
 static int AddMode;
 static int SubtractMode;
 static int DivideOverflowMode;
-static int DivideInvalidMode;
+static int InvalidMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -226,6 +226,30 @@ static void TriggerRexMemoryMultiplyOverflow(void)
                          : "r8", "xmm8", "memory");
 #else
     TriggerMultiplyOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMultiplyInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Zero = 0.0;
+    static volatile unsigned long long PositiveInfinityBits = 0x7ff0000000000000ULL;
+
+    __asm__ __volatile__("movsd %[zero], %%xmm0\n\t"
+                         "movsd %[infinity], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [zero] "m" (Zero), [infinity] "m" (PositiveInfinityBits)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Zero = 0.0;
+    unsigned long long InfinityBits = 0x7ff0000000000000ULL;
+    double Infinity;
+
+    memcpy(&Infinity, &InfinityBits, sizeof(Infinity));
+    DivideSink = Zero * Infinity;
 #endif
 }
 
@@ -429,6 +453,32 @@ static void TriggerMultiplyDirectedOverflow(unsigned int RoundingMode, int Negat
 }
 
 DECLSPEC_NOINLINE
+static void TriggerAddInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long PositiveInfinityBits = 0x7ff0000000000000ULL;
+    static volatile unsigned long long NegativeInfinityBits = 0xfff0000000000000ULL;
+
+    __asm__ __volatile__("movsd %[positive], %%xmm0\n\t"
+                         "movsd %[negative], %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [positive] "m" (PositiveInfinityBits), [negative] "m" (NegativeInfinityBits)
+                         : "xmm0", "xmm1", "memory");
+#else
+    unsigned long long PositiveInfinityBits = 0x7ff0000000000000ULL;
+    unsigned long long NegativeInfinityBits = 0xfff0000000000000ULL;
+    double PositiveInfinity;
+    double NegativeInfinity;
+
+    memcpy(&PositiveInfinity, &PositiveInfinityBits, sizeof(PositiveInfinity));
+    memcpy(&NegativeInfinity, &NegativeInfinityBits, sizeof(NegativeInfinity));
+    DivideSink = PositiveInfinity + NegativeInfinity;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerAddOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -576,6 +626,28 @@ static void TriggerAddDirectedOverflow(unsigned int RoundingMode, int Negative)
         Control = _RC_UP;
     _controlfp_s(NULL, Control, _MCW_RC);
     DivideSink = Large + RoundUlp;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSubtractInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long PositiveInfinityBits = 0x7ff0000000000000ULL;
+
+    __asm__ __volatile__("movsd %[positive], %%xmm0\n\t"
+                         "movsd %[positive], %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [positive] "m" (PositiveInfinityBits)
+                         : "xmm0", "xmm1", "memory");
+#else
+    unsigned long long PositiveInfinityBits = 0x7ff0000000000000ULL;
+    double PositiveInfinity;
+
+    memcpy(&PositiveInfinity, &PositiveInfinityBits, sizeof(PositiveInfinity));
+    DivideSink = PositiveInfinity - PositiveInfinity;
 #endif
 }
 
@@ -895,7 +967,7 @@ START_TEST(runtime_fpieee_child)
     AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
     SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
     DivideOverflowMode = Mode != NULL && strstr(Mode, "divovf") != NULL;
-    DivideInvalidMode = Mode != NULL && strstr(Mode, "divinvalid") != NULL;
+    InvalidMode = Mode != NULL && strstr(Mode, "invalid") != NULL;
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -908,14 +980,16 @@ START_TEST(runtime_fpieee_child)
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
     if (MultiplyMode || AddMode || SubtractMode || DivideOverflowMode)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
-    if (DivideInvalidMode)
+    if (InvalidMode)
         _controlfp_s(NULL, 0, _EM_INVALID);
 
     __try
     {
         if (MultiplyMode)
         {
-            if (strstr(Mode, "rexreg") != NULL)
+            if (InvalidMode)
+                TriggerMultiplyInvalid();
+            else if (strstr(Mode, "rexreg") != NULL)
                 TriggerRexRegisterMultiplyOverflow();
             else if (strstr(Mode, "rexmem") != NULL)
                 TriggerRexMemoryMultiplyOverflow();
@@ -963,7 +1037,9 @@ START_TEST(runtime_fpieee_child)
         }
         else if (AddMode)
         {
-            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+            if (InvalidMode)
+                TriggerAddInvalid();
+            else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                 strstr(Mode, "chop") != NULL)
             {
                 unsigned int RoundingMode = 3;
@@ -999,7 +1075,9 @@ START_TEST(runtime_fpieee_child)
         }
         else if (SubtractMode)
         {
-            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+            if (InvalidMode)
+                TriggerSubtractInvalid();
+            else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                 strstr(Mode, "chop") != NULL)
             {
                 unsigned int RoundingMode = 3;
@@ -1033,7 +1111,7 @@ START_TEST(runtime_fpieee_child)
                 TriggerSubtractOverflow();
             }
         }
-        else if (DivideInvalidMode)
+        else if (InvalidMode)
         {
             if (MemoryMode)
                 TriggerMemoryDivideInvalid();
@@ -1241,6 +1319,12 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subnegupresume", "fp:c0000091:0:0:-1:1:2:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
     RunFpieeeCase(ExePath, "subnegchopexecute", "fp:c0000091:0:0:1:1:3:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "subnegchopresume", "fp:c0000091:0:0:-1:1:3:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "mulinvalidexecute", "fp:c0000090:0:0:1:1:0:0:3:10:1c:10:1:1:0:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "mulinvalidresume", "fp:c0000090:0:0:-1:1:0:0:3:10:1c:10:1:1:0:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "addinvalidexecute", "fp:c0000090:0:0:1:1:0:0:1:10:1c:10:1:1:7ff0000000000000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addinvalidresume", "fp:c0000090:0:0:-1:1:0:0:1:10:1c:10:1:1:7ff0000000000000:0:0:0:0:0:0:7ff0000000000000:0;");
+    RunFpieeeCase(ExePath, "subinvalidexecute", "fp:c0000090:0:0:1:1:0:0:2:10:1c:10:1:1:7ff0000000000000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subinvalidresume", "fp:c0000090:0:0:-1:1:0:0:2:10:1c:10:1:1:7ff0000000000000:0:0:0:0:0:0:7ff0000000000000:0;");
     RunFpieeeCase(ExePath, "divinvalidexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "divinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:0;");
     RunFpieeeCase(ExePath, "divinvalidmemexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:1;");
