@@ -61,6 +61,7 @@ extern void func_frame_content(void);
 extern void func_frame_buttons(void);
 extern void func_frame_outline(void);
 extern void func_canvas(void);
+extern void func_gpu_layout(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_idle_update(void);
@@ -140,6 +141,7 @@ const struct test winetest_testlist[] =
     { "frame_buttons", func_frame_buttons },
     { "frame_outline", func_frame_outline },
     { "canvas", func_canvas },
+    { "gpu_layout", func_gpu_layout },
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },
     { "idle_update", func_idle_update },
