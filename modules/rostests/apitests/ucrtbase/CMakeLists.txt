@@ -79,6 +79,7 @@ list(APPEND SOURCE
     runtime_resetstkoflw.c
     runtime_fpieee.c
     runtime_watson.c
+    runtime_terminate_invoke.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
