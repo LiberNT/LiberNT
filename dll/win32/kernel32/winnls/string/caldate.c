@@ -830,6 +830,16 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     return TRUE;
 }
 
+static BOOL CAL_ValidateWeekday(const CALDATETIME *CalDateTime, LONG Days)
+{
+    if (CalDateTime->DayOfWeek == CAL_DayOfWeek(Days))
+        return TRUE;
+
+    SetLastError(CAL_IsGregorianFamily(CalDateTime->CalId) || CAL_HasOwnMonths(CalDateTime->CalId) ?
+                 ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
+    return FALSE;
+}
+
 static BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_ERA_RANGE Eras[16];
@@ -1247,6 +1257,12 @@ ConvertCalDateTimeToSystemTime(
     if (!CAL_ToSystemTime(lpCalDateTime, &SystemTime))
         return FALSE;
 
+    if (lpCalDateTime->DayOfWeek != SystemTime.wDayOfWeek)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     *lpSysTime = SystemTime;
     return TRUE;
 }
@@ -1314,6 +1330,9 @@ AdjustCalendarDate(
     LONG Days, OwnDays;
 
     if (!CAL_ToDays(lpCalDateTime, &Days))
+        return FALSE;
+
+    if (!CAL_ValidateWeekday(lpCalDateTime, Days))
         return FALSE;
 
     if (CAL_HasOwnMonths(lpCalDateTime->CalId))
@@ -1470,12 +1489,8 @@ GetCalendarDateFormatEx(
     if (!CAL_ToDays(lpCalDateTime, &Days))
         return FALSE;
 
-    if (lpCalDateTime->DayOfWeek != CAL_DayOfWeek(Days))
-    {
-        SetLastError(CAL_IsGregorianFamily(lpCalDateTime->CalId) || CAL_HasOwnMonths(lpCalDateTime->CalId) ?
-                     ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
+    if (!CAL_ValidateWeekday(lpCalDateTime, Days))
         return FALSE;
-    }
 
     if (!GetLocaleInfoEx(lpszLocale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
                          (LPWSTR)&CalendarType, sizeof(CalendarType) / sizeof(WCHAR)))
