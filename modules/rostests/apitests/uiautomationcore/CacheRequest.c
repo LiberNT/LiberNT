@@ -24,6 +24,7 @@ struct TestProvider
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
+    BOOL provide_annotations;
     unsigned int boolean_mode;
     int id;
     HWND hwnd;
@@ -140,6 +141,28 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
         V_VT(ret_val) = VT_BSTR;
         return S_OK;
     }
+    if (This->provide_annotations && prop_id == UIA_AnnotationTypesPropertyId)
+    {
+        static const LONG ids[] = {AnnotationType_Comment, AnnotationType_SpellingError};
+        SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, ARRAY_SIZE(ids));
+        HRESULT hr;
+        LONG i;
+
+        if (!array)
+            return E_OUTOFMEMORY;
+        for (i = 0; i < ARRAY_SIZE(ids); i++)
+        {
+            hr = SafeArrayPutElement(array, &i, (void *)&ids[i]);
+            if (FAILED(hr))
+            {
+                SafeArrayDestroy(array);
+                return hr;
+            }
+        }
+        V_VT(ret_val) = VT_I4 | VT_ARRAY;
+        V_ARRAY(ret_val) = array;
+        return S_OK;
+    }
     if (This->provide_structure)
     {
         int integer = 0;
@@ -161,7 +184,7 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
             return S_OK;
         }
     }
-    if (This->provide_relations)
+    if (This->provide_relations || (This->provide_annotations && prop_id == UIA_AnnotationObjectsPropertyId))
     {
         if (prop_id == UIA_LabeledByPropertyId)
         {
@@ -171,7 +194,8 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
             return S_OK;
         }
         if (prop_id == UIA_ControllerForPropertyId || prop_id == UIA_DescribedByPropertyId ||
-                prop_id == UIA_FlowsToPropertyId || prop_id == UIA_FlowsFromPropertyId)
+                prop_id == UIA_FlowsToPropertyId || prop_id == UIA_FlowsFromPropertyId ||
+                prop_id == UIA_AnnotationObjectsPropertyId)
         {
             SAFEARRAY *array = SafeArrayCreateVector(VT_UNKNOWN, 0, 2);
             LONG idx = 0;
@@ -1765,6 +1789,135 @@ done:
     IUIAutomationElement_Release(element);
 }
 
+static void check_annotation_types(SAFEARRAY *types, BOOL supplied)
+{
+    static const LONG ids[] = {AnnotationType_Comment, AnnotationType_SpellingError};
+    LONG first = -1, last = -2, i, id;
+    VARTYPE type = VT_EMPTY;
+    HRESULT hr;
+
+    hr = SafeArrayGetVartype(types, &type);
+    ok(hr == S_OK && type == VT_I4, "Getting annotation type information returned %#lx, %u\n", hr, type);
+    hr = SafeArrayGetLBound(types, 1, &first);
+    ok(hr == S_OK && !first, "Getting the first annotation type returned %#lx, %ld\n", hr, first);
+    hr = SafeArrayGetUBound(types, 1, &last);
+    ok(hr == S_OK && last == (supplied ? (LONG)ARRAY_SIZE(ids) - 1 : -1),
+            "Getting the last annotation type returned %#lx, %ld\n", hr, last);
+    for (i = 0; SUCCEEDED(hr) && i <= last && i < ARRAY_SIZE(ids); i++)
+    {
+        id = -1;
+        hr = SafeArrayGetElement(types, &i, &id);
+        ok(hr == S_OK && id == ids[i], "Getting annotation type %ld returned %#lx, %ld\n", i, hr, id);
+    }
+}
+
+static void test_annotation_properties(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL, *snapshot = NULL;
+    IUIAutomationElement9 *live = NULL, *cached = NULL, *target;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElementArray *objects;
+    IUnknown *reserved;
+    SAFEARRAY *types;
+    unsigned int mode, cache;
+    HRESULT hr;
+    VARIANT generic;
+
+    set_tree(hwnd, TRUE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the annotation provider returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement9, (void **)&live);
+    ok(hr == S_OK && live, "Getting annotation element 9 returned %#lx, %p\n", hr, live);
+    if (!live)
+        goto done;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_AnnotationTypesPropertyId);
+    ok(hr == S_OK, "Adding annotation types returned %#lx\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_AnnotationObjectsPropertyId);
+    ok(hr == S_OK, "Adding annotation objects returned %#lx\n", hr);
+    UiaGetReservedNotSupportedValue(&reserved);
+
+    hr = IUIAutomationElement9_get_CurrentAnnotationTypes(live, NULL);
+    ok(hr == E_POINTER, "Getting annotation types without an output returned %#lx\n", hr);
+    hr = IUIAutomationElement9_get_CurrentAnnotationObjects(live, NULL);
+    ok(hr == E_POINTER, "Getting annotation objects without an output returned %#lx\n", hr);
+    types = (void *)0xdeadbeef;
+    hr = IUIAutomationElement9_get_CachedAnnotationTypes(live, &types);
+    ok(hr == E_INVALIDARG && types == (void *)0xdeadbeef, "Getting uncached annotation types returned %#lx, %p\n", hr, types);
+    objects = (void *)0xdeadbeef;
+    hr = IUIAutomationElement9_get_CachedAnnotationObjects(live, &objects);
+    ok(hr == E_INVALIDARG && objects == (void *)0xdeadbeef, "Getting uncached annotation objects returned %#lx, %p\n",
+            hr, objects);
+
+    for (mode = 0; mode < 2; mode++)
+    {
+        Root.provide_annotations = mode != 0;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &snapshot);
+        ok(hr == S_OK && snapshot, "Caching annotation properties returned %#lx, %p\n", hr, snapshot);
+        if (!snapshot)
+            continue;
+        hr = IUIAutomationElement_QueryInterface(snapshot, &IID_IUIAutomationElement9, (void **)&cached);
+        ok(hr == S_OK && cached, "Getting cached annotation element 9 returned %#lx, %p\n", hr, cached);
+        IUIAutomationElement_Release(snapshot);
+        snapshot = NULL;
+        if (!cached)
+            continue;
+        for (cache = 0; cache < 2; cache++)
+        {
+            target = cache ? cached : live;
+            winetest_push_context("annotations supplied %u cached %u", mode, cache);
+            types = NULL;
+            hr = cache ? IUIAutomationElement9_get_CachedAnnotationTypes(target, &types)
+                       : IUIAutomationElement9_get_CurrentAnnotationTypes(target, &types);
+            ok(hr == S_OK && types, "Getting annotation types returned %#lx, %p\n", hr, types);
+            if (types)
+            {
+                check_annotation_types(types, mode);
+                SafeArrayDestroy(types);
+            }
+            objects = NULL;
+            hr = cache ? IUIAutomationElement9_get_CachedAnnotationObjects(target, &objects)
+                       : IUIAutomationElement9_get_CurrentAnnotationObjects(target, &objects);
+            check_relation_array(hr, objects, mode);
+            if (objects)
+                IUIAutomationElementArray_Release(objects);
+            VariantInit(&generic);
+            hr = cache ? IUIAutomationElement9_GetCachedPropertyValue(target, UIA_AnnotationTypesPropertyId, &generic)
+                       : IUIAutomationElement9_GetCurrentPropertyValue(target, UIA_AnnotationTypesPropertyId, &generic);
+            ok(hr == S_OK && V_VT(&generic) == (VT_I4 | VT_ARRAY) && V_ARRAY(&generic),
+                    "Getting the annotation types variant returned %#lx, type %u\n", hr, V_VT(&generic));
+            if (V_VT(&generic) == (VT_I4 | VT_ARRAY) && V_ARRAY(&generic))
+                check_annotation_types(V_ARRAY(&generic), mode);
+            VariantClear(&generic);
+            hr = cache ? IUIAutomationElement9_GetCachedPropertyValueEx(target, UIA_AnnotationTypesPropertyId, TRUE, &generic)
+                       : IUIAutomationElement9_GetCurrentPropertyValueEx(target, UIA_AnnotationTypesPropertyId, TRUE, &generic);
+            if (mode)
+                ok(hr == S_OK && V_VT(&generic) == (VT_I4 | VT_ARRAY),
+                        "Getting explicit annotation types returned %#lx, type %u\n", hr, V_VT(&generic));
+            else
+                ok(hr == S_OK && V_VT(&generic) == VT_UNKNOWN && V_UNKNOWN(&generic) == reserved,
+                        "Suppressing annotation type defaults returned %#lx, type %u\n", hr, V_VT(&generic));
+            VariantClear(&generic);
+            check_relation_variant(target, UIA_AnnotationObjectsPropertyId, cache, mode);
+            winetest_pop_context();
+        }
+        IUIAutomationElement9_Release(cached);
+        cached = NULL;
+    }
+
+done:
+    Root.provide_annotations = FALSE;
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (live)
+        IUIAutomationElement9_Release(live);
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1796,6 +1949,7 @@ START_TEST(StringProperties)
         test_extended_boolean_properties(uia, hwnd);
         test_relation_properties(uia, hwnd);
         test_structured_integers(uia, hwnd);
+        test_annotation_properties(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);

@@ -2105,6 +2105,20 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         V_UNKNOWN(value) = NULL;
         return status;
 
+    case UIA_AnnotationTypesPropertyId:
+    {
+        SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 0);
+
+        if (!array)
+            return E_OUTOFMEMORY;
+
+        VariantClear(value);
+        V_VT(value) = VT_I4 | VT_ARRAY;
+        V_ARRAY(value) = array;
+        return status;
+    }
+
+    case UIA_AnnotationObjectsPropertyId:
     case UIA_ControllerForPropertyId:
     case UIA_DescribedByPropertyId:
     case UIA_FlowsToPropertyId:
@@ -2264,6 +2278,34 @@ static HRESULT uia_element_get_interface_property(IUIAutomationElement9 *iface, 
             hr = IUnknown_QueryInterface(V_UNKNOWN(&value), iid, &result);
         if (SUCCEEDED(hr))
             *ret_val = result;
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_element_get_integer_array_property(IUIAutomationElement9 *iface, PROPERTYID prop_id,
+        BOOL cached, SAFEARRAY **ret_val)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement9_GetCachedPropertyValue(iface, prop_id, &value);
+    else
+        hr = IUIAutomationElement9_GetCurrentPropertyValue(iface, prop_id, &value);
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&value) == (VT_I4 | VT_ARRAY))
+        {
+            *ret_val = V_ARRAY(&value);
+            V_VT(&value) = VT_EMPTY;
+        }
+        else
+            hr = E_FAIL;
     }
     VariantClear(&value);
     return hr;
@@ -3379,15 +3421,24 @@ static HRESULT WINAPI uia_element_get_CurrentLevel(IUIAutomationElement9 *iface,
 
 static HRESULT WINAPI uia_element_get_CurrentAnnotationTypes(IUIAutomationElement9 *iface, SAFEARRAY **ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_array_property(iface, UIA_AnnotationTypesPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentAnnotationObjects(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_interface_property(iface, UIA_AnnotationObjectsPropertyId, FALSE,
+            &IID_IUIAutomationElementArray, (void **)ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedPositionInSet(IUIAutomationElement9 *iface, int *ret_val)
@@ -3422,15 +3473,24 @@ static HRESULT WINAPI uia_element_get_CachedLevel(IUIAutomationElement9 *iface, 
 
 static HRESULT WINAPI uia_element_get_CachedAnnotationTypes(IUIAutomationElement9 *iface, SAFEARRAY **ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_array_property(iface, UIA_AnnotationTypesPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedAnnotationObjects(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_interface_property(iface, UIA_AnnotationObjectsPropertyId, TRUE,
+            &IID_IUIAutomationElementArray, (void **)ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentLandmarkType(IUIAutomationElement9 *iface, LANDMARKTYPEID *ret_val)
