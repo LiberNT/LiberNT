@@ -685,7 +685,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         result = evaluate_addsub_result(operand1, operand2, FALSE);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
-    else if (operation == _FpCodeDivide && (cause_flags & 1))
+    else if (operation == _FpCodeDivide && (cause_flags & 3))
     {
         result = divide_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
