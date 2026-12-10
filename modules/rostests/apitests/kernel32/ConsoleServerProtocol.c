@@ -15,6 +15,20 @@
 #define IOCTL_CONDRV_WRITE_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 4, METHOD_NEITHER, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_SET_SERVER_INFORMATION CTL_CODE(FILE_DEVICE_CONSOLE, 7, METHOD_NEITHER, FILE_ANY_ACCESS)
 
+#define CONSOLE_CONTROL_END_TASK 7
+#define CONSOLE_CTRL_BREAK_FLAG  0x00000002
+
+typedef struct _CONSOLE_END_TASK
+{
+    HANDLE ProcessId;
+    HWND Window;
+    ULONG ConsoleEventCode;
+    ULONG ConsoleFlags;
+} CONSOLE_END_TASK;
+
+typedef NTSTATUS (WINAPI *PFN_CONSOLE_CONTROL)(ULONG, PVOID, DWORD);
+static PFN_CONSOLE_CONTROL pConsoleControl;
+
 #define CONSOLE_IO_CONNECT        1
 #define CONSOLE_IO_DISCONNECT     2
 #define CONSOLE_IO_CREATE_OBJECT  3
@@ -447,6 +461,17 @@ RunChildOutputSteps(HANDLE Output)
     return RunChildBufferSteps(Output);
 }
 
+static HANDLE CtrlSeen;
+static DWORD CtrlType = 0xffffffff;
+
+static BOOL WINAPI
+CtrlHandler(DWORD Type)
+{
+    CtrlType = Type;
+    SetEvent(CtrlSeen);
+    return TRUE;
+}
+
 static UINT
 RunChildSteps(VOID)
 {
@@ -526,6 +551,15 @@ RunChildSteps(VOID)
         return 30;
     if (!SetConsoleWindowInfo(Output, TRUE, &Window))
         return 31;
+    CtrlSeen = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!SetConsoleCtrlHandler(CtrlHandler, TRUE))
+        return 37;
+    if (!SetConsoleTitleW(L"ctrl-break"))
+        return 38;
+    if (WaitForSingleObject(CtrlSeen, INFINITE) != WAIT_OBJECT_0)
+        return 39;
+    if (CtrlType != CTRL_BREAK_EVENT)
+        return 40;
     if (!SetConsoleTitleW(L"title-x"))
         return 32;
     if (GetConsoleTitleW(Buffer, ARRAYSIZE(Buffer)) != 9 || wcscmp(Buffer, L"srv-title"))
@@ -602,6 +636,8 @@ typedef struct _SERVER_STATE
     ULONG ObjectTypes[16];
     ULONG Seen;
     BOOL Wrote;
+    HANDLE Child;
+    BOOL EndTaskSent;
 } SERVER_STATE, *PSERVER_STATE;
 
 static NTSTATUS
@@ -879,6 +915,19 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
             Status = Transfer(State, IOCTL_CONDRV_READ_INPUT, Descriptor, sizeof(*Header) + ApiSize, Title,
                               min(Payload, sizeof(Title) - sizeof(WCHAR)));
             ok_ntstatus(Status, STATUS_SUCCESS);
+            if (!wcscmp(Title, L"ctrl-break"))
+            {
+                CONSOLE_END_TASK EndTask = { UlongToHandle(GetProcessId(State->Child)), NULL, CTRL_BREAK_EVENT,
+                                             CONSOLE_CTRL_BREAK_FLAG };
+                NTSTATUS EndStatus;
+
+                EndStatus = pConsoleControl(CONSOLE_CONTROL_END_TASK, &EndTask, sizeof(EndTask));
+                ok_ntstatus(EndStatus, STATUS_SUCCESS);
+                if (EndStatus != STATUS_SUCCESS)
+                    TerminateProcess(State->Child, 0xdead);
+                State->EndTaskSent = TRUE;
+                break;
+            }
             ok(!wcscmp(Title, L"title-x"), "SetConsoleTitleW sent \"%ls\"\n", Title);
             State->Seen |= SEEN_SETTITLE;
             break;
@@ -1161,6 +1210,7 @@ START_TEST(ConsoleServerProtocol)
 
     TestServerHandleSignal();
 
+    pConsoleControl = (PFN_CONSOLE_CONTROL)GetProcAddress(LoadLibraryW(L"user32.dll"), "ConsoleControl");
     ZeroMemory(&State, sizeof(State));
     State.Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
     if (!State.Server)
@@ -1173,6 +1223,7 @@ START_TEST(ConsoleServerProtocol)
 
     Reference = OpenConDrv(L"\\Reference", State.Server, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT);
     Child = Reference ? StartChild(Reference) : NULL;
+    State.Child = Child;
     if (Reference)
         NtClose(Reference);
 
@@ -1305,6 +1356,7 @@ START_TEST(ConsoleServerProtocol)
     ok(Connected, "The client never connected\n");
     ok(State.Objects != 0, "The client created no console objects\n");
     ok(State.Wrote, "WriteConsoleW never reached the server\n");
+    ok(State.EndTaskSent, "The client never asked for its control event\n");
     ok(Disconnected, "The client never disconnected\n");
     ok((State.Seen & SEEN_ALL) == SEEN_ALL, "Messages never seen: 0x%08lx\n", ~State.Seen & SEEN_ALL);
     if (Child)

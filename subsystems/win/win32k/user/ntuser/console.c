@@ -57,6 +57,35 @@ NtUserConsoleControl(
             break;
         }
 
+        case ConsoleNotifyConsoleApplication:
+        {
+            CONSOLE_PROCESS_INFO Info;
+            PEPROCESS Process;
+
+            if (ConsoleCtrlInfoLength != sizeof(Info) || !ConsoleCtrlInfo)
+                return STATUS_INVALID_PARAMETER;
+
+            _SEH2_TRY
+            {
+                ProbeForRead(ConsoleCtrlInfo, ConsoleCtrlInfoLength, sizeof(DWORD));
+                Info = *(PCONSOLE_PROCESS_INFO)ConsoleCtrlInfo;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                _SEH2_YIELD(return _SEH2_GetExceptionCode());
+            }
+            _SEH2_END;
+
+            if (!Info.dwProcessID)
+                return STATUS_INVALID_CID;
+            Status = PsLookupProcessByProcessId(UlongToHandle(Info.dwProcessID), &Process);
+            if (!NT_SUCCESS(Status))
+                return STATUS_INVALID_CID;
+            /* TODO: give CPI_NEWPROCESSWINDOW its startup feedback effect for the console application */
+            ObDereferenceObject(Process);
+            break;
+        }
+
         case ConsoleSetWindowOwner:
         {
             CONSOLEWINDOWOWNER Owner;
