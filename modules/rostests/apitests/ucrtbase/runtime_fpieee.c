@@ -1,0 +1,230 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Validate IEEE floating-point exception filtering
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
+#include <apitest.h>
+#include <winternl.h>
+#include <ntstatus.h>
+#include <excpt.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <float.h>
+#include <fpieee.h>
+#include <io.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+typedef int (__cdecl *FPIEEE_FLT_FN)(unsigned long, EXCEPTION_POINTERS *, _FpieeFltHandlerType);
+
+static const char TraceName[] = "ucrtbase-fpieee.trace";
+static volatile double DivideSink;
+static unsigned int HandlerCount;
+static unsigned int HandlerRounding;
+static unsigned int HandlerPrecision;
+static unsigned int HandlerOperation;
+static unsigned int HandlerCause;
+static unsigned int HandlerEnable;
+static unsigned int HandlerStatus;
+static unsigned int HandlerOperand1Valid;
+static unsigned int HandlerOperand1Format;
+static unsigned long long HandlerOperand1Bits;
+static unsigned int HandlerOperand2Valid;
+static unsigned int HandlerOperand2Format;
+static unsigned long long HandlerOperand2Bits;
+static unsigned int HandlerResultValid;
+static unsigned int HandlerResultFormat;
+static unsigned long long HandlerResultBits;
+static unsigned int NonfloatCount;
+static int NonfloatResult;
+static int FloatResult;
+static unsigned long FilterExceptionCode;
+static int ResumeMode;
+
+static void WriteTrace(const char *Text)
+{
+    int fd = _open(TraceName, _O_WRONLY | _O_CREAT | _O_APPEND, _S_IREAD | _S_IWRITE);
+    if (fd >= 0)
+    {
+        _write(fd, Text, (unsigned int)strlen(Text));
+        _close(fd);
+    }
+}
+
+static FPIEEE_FLT_FN ResolveFpieeeFlt(void)
+{
+    HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+
+    if (Ucrtbase == NULL)
+        return NULL;
+    return (FPIEEE_FLT_FN)GetProcAddress(Ucrtbase, "_fpieee_flt");
+}
+
+static unsigned int ExceptionFlags(_FPIEEE_EXCEPTION_FLAGS Flags)
+{
+    return (Flags.Inexact ? 1u : 0u) |
+           (Flags.Underflow ? 2u : 0u) |
+           (Flags.Overflow ? 4u : 0u) |
+           (Flags.ZeroDivide ? 8u : 0u) |
+           (Flags.InvalidOperation ? 16u : 0u);
+}
+
+static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
+{
+    HandlerCount++;
+    if (Record == NULL)
+        return EXCEPTION_EXECUTE_HANDLER;
+
+    HandlerRounding = Record->RoundingMode;
+    HandlerPrecision = Record->Precision;
+    HandlerOperation = Record->Operation;
+    HandlerCause = ExceptionFlags(Record->Cause);
+    HandlerEnable = ExceptionFlags(Record->Enable);
+    HandlerStatus = ExceptionFlags(Record->Status);
+    HandlerOperand1Valid = Record->Operand1.OperandValid;
+    HandlerOperand1Format = Record->Operand1.Format;
+    HandlerOperand1Bits = Record->Operand1.OperandValid ? (unsigned long long)Record->Operand1.Value.Q64Value : 0;
+    HandlerOperand2Valid = Record->Operand2.OperandValid;
+    HandlerOperand2Format = Record->Operand2.Format;
+    HandlerOperand2Bits = Record->Operand2.OperandValid ? (unsigned long long)Record->Operand2.Value.Q64Value : 0;
+    HandlerResultValid = Record->Result.OperandValid;
+    HandlerResultFormat = Record->Result.Format;
+    HandlerResultBits = Record->Result.OperandValid ? (unsigned long long)Record->Result.Value.Q64Value : 0;
+    if (ResumeMode)
+    {
+        Record->Result.OperandValid = 1;
+        Record->Result.Format = _FpFormatFp64;
+        Record->Result.Value.Fp64Value = 2.5;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static int FpieeeFilter(FPIEEE_FLT_FN FpieeeFlt, unsigned long ExceptionCode, EXCEPTION_POINTERS *ExceptionInfo)
+{
+    FilterExceptionCode = ExceptionCode;
+    HandlerCount = 0;
+    NonfloatResult = FpieeeFlt(STATUS_ACCESS_VIOLATION, ExceptionInfo, FpieeeHandler);
+    NonfloatCount = HandlerCount;
+    HandlerCount = 0;
+    FloatResult = FpieeeFlt(ExceptionCode, ExceptionInfo, FpieeeHandler);
+    if (ResumeMode && FloatResult != EXCEPTION_CONTINUE_SEARCH)
+        return FloatResult;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDivideByZero(void)
+{
+    volatile double One = 1.0;
+    volatile double Zero = 0.0;
+
+    DivideSink = One / Zero;
+}
+
+START_TEST(runtime_fpieee_child)
+{
+    const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
+    FPIEEE_FLT_FN FpieeeFlt = ResolveFpieeeFlt();
+    int Caught = 0;
+    unsigned long long SinkBits = 0;
+    char Result[512];
+
+    ResumeMode = Mode != NULL && !strcmp(Mode, "resume");
+    if (Mode == NULL)
+        _exit(2);
+    if (FpieeeFlt == NULL)
+    {
+        WriteTrace("noexport;");
+        _exit(2);
+    }
+
+    _clearfp();
+    _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
+
+    __try
+    {
+        TriggerDivideByZero();
+    }
+    __except(FpieeeFilter(FpieeeFlt, GetExceptionCode(), GetExceptionInformation()))
+    {
+        Caught = 1;
+    }
+    __endtry
+
+    {
+        double Sink = DivideSink;
+        memcpy(&SinkBits, &Sink, sizeof(SinkBits));
+    }
+    sprintf(Result, "fp:%lx:%d:%u:%d:%u:%u:%u:%u:%x:%x:%x:%u:%u:%I64x:%u:%u:%I64x:%u:%u:%I64x:%I64x:%d;",
+            FilterExceptionCode, NonfloatResult, NonfloatCount, FloatResult, HandlerCount,
+            HandlerRounding, HandlerPrecision, HandlerOperation, HandlerCause, HandlerEnable, HandlerStatus,
+            HandlerOperand1Valid, HandlerOperand1Format, HandlerOperand1Bits,
+            HandlerOperand2Valid, HandlerOperand2Format, HandlerOperand2Bits,
+            HandlerResultValid, HandlerResultFormat, HandlerResultBits, SinkBits, Caught);
+    WriteTrace(Result);
+    _exit(84);
+}
+
+static void RunFpieeeCase(const char *ExePath, const char *Mode, const char *ExpectedTrace)
+{
+    char CommandLine[MAX_PATH + 80];
+    STARTUPINFOA StartupInfo;
+    PROCESS_INFORMATION ProcessInfo;
+    DWORD WaitResult;
+    DWORD ExitCode = 0;
+    int fd;
+    char Trace[512];
+    int TraceLength;
+    BOOL Created;
+
+    remove(TraceName);
+    ok_bool_true(SetEnvironmentVariableA("UCRTBASE_FPIEEE_MODE", Mode), "SetEnvironmentVariableA");
+    sprintf(CommandLine, "\"%s\" runtime_fpieee_child", ExePath);
+    memset(&StartupInfo, 0, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    memset(&ProcessInfo, 0, sizeof(ProcessInfo));
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo);
+    SetEnvironmentVariableA("UCRTBASE_FPIEEE_MODE", NULL);
+    ok_bool_true(Created, "CreateProcessA");
+    if (!Created)
+        return;
+
+    WaitResult = WaitForSingleObject(ProcessInfo.hProcess, 10000);
+    ok_int(WaitResult, WAIT_OBJECT_0);
+    ok_bool_true(GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode), "GetExitCodeProcess");
+    ok_int(ExitCode, 84);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+
+    fd = _open(TraceName, _O_RDONLY | _O_BINARY);
+    ok(fd >= 0, "trace open returned %d, errno %d\n", fd, errno);
+    if (fd < 0)
+    {
+        remove(TraceName);
+        return;
+    }
+    memset(Trace, 0, sizeof(Trace));
+    TraceLength = _read(fd, Trace, sizeof(Trace) - 1);
+    ok_int(TraceLength, (int)strlen(ExpectedTrace));
+    ok_str(Trace, ExpectedTrace);
+    _close(fd);
+    ok_int(remove(TraceName), 0);
+}
+
+START_TEST(runtime_fpieee)
+{
+    char ExePath[MAX_PATH];
+    DWORD Length = GetModuleFileNameA(NULL, ExePath, ARRAYSIZE(ExePath));
+
+    ok(Length != 0 && Length < ARRAYSIZE(ExePath), "GetModuleFileNameA returned %lu\n", Length);
+    if (Length == 0 || Length >= ARRAYSIZE(ExePath))
+        return;
+
+    RunFpieeeCase(ExePath, "execute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "resume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
+}
