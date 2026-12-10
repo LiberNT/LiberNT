@@ -2065,6 +2065,75 @@ static void TestEarlyHebrewCalendarDates(void)
        Ret, Time.wYear, Time.wMonth, Time.wDay, Time.wDayOfWeek);
 }
 
+static void TestExtendedJapaneseEraDates(void)
+{
+    static const struct
+    {
+        CALDATETIME CalendarDate;
+        SYSTEMTIME Time;
+    } Conversions[] =
+    {
+        {{CAL_JAPAN, 4, 32, 2, 29, 6}, {2020, 2, 6, 29}},
+        {{CAL_JAPAN, 3, 75, 2, 29, 2}, {2000, 2, 2, 29}},
+        {{CAL_JAPAN, 1, 133, 2, 29, 2}, {2000, 2, 2, 29}},
+        {{CAL_JAPAN, 1, 8132, 12, 31, 5}, {9999, 12, 5, 31}},
+    };
+    static const struct
+    {
+        CALDATETIME CalendarDate;
+        LPCWSTR Picture, Text;
+    } Formats[] =
+    {
+        {{CAL_JAPAN, 4, 32, 2, 29, 6}, L"yyyy-MM-dd", L"32-02-29"},
+        {{CAL_JAPAN, 4, 32, 2, 29, 6}, L"gg y/M/d", L"\x5e73\x6210 32/2/29"},
+        {{CAL_JAPAN, 1, 133, 2, 29, 2}, L"yyyy-MM-dd", L"133-02-29"},
+        {{CAL_JAPAN, 5, 7981, 12, 31, 5}, L"y|yy|yyyy", L"81|81|7981"},
+        {{CAL_JAPAN, 4, 31, 5, 1, 3}, L"gg y/M/d", L"\x5e73\x6210 31/5/1"},
+    };
+    CALDATETIME Date;
+    SYSTEMTIME Time = {0};
+    WCHAR Buffer[64] = {0};
+    BOOL Ret;
+    int Length;
+    UINT i;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Conversions); ++i)
+    {
+        Date = Conversions[i].CalendarDate;
+        Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+        ok(Ret && Time.wYear == Conversions[i].Time.wYear && Time.wMonth == Conversions[i].Time.wMonth &&
+           Time.wDay == Conversions[i].Time.wDay && Time.wDayOfWeek == Conversions[i].Time.wDayOfWeek,
+           "Conversion %u returned %d, date %u/%u/%u weekday %u\n",
+           i, Ret, Time.wYear, Time.wMonth, Time.wDay, Time.wDayOfWeek);
+    }
+
+    Date = Conversions[0].CalendarDate;
+    Date.DayOfWeek = 0;
+    SetLastError(0xdeadbeef);
+    Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+    Error = GetLastError();
+    ok(!Ret && Error == ERROR_INVALID_PARAMETER, "Conversion returned %d, error %lu\n", Ret, Error);
+
+    Ret = pUpdateCalendarDayOfWeek(&Date);
+    ok(Ret && Date.Era == 4 && Date.Year == 32 && Date.DayOfWeek == 6,
+       "Update returned %d, era %u year %u weekday %u\n", Ret, Date.Era, Date.Year, Date.DayOfWeek);
+    Date = Conversions[0].CalendarDate;
+    Ret = pAdjustCalendarDate(&Date, DayUnit, 0);
+    ok(Ret && Date.Era == 5 && Date.Year == 2 && Date.Month == 2 && Date.Day == 29 && Date.DayOfWeek == 6,
+       "Adjustment returned %d, era %u date %u/%u/%u weekday %u\n",
+       Ret, Date.Era, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+
+    for (i = 0; i < ARRAYSIZE(Formats); ++i)
+    {
+        Date = Formats[i].CalendarDate;
+        memset(Buffer, 0, sizeof(Buffer));
+        Length = pGetCalendarDateFormatEx(L"ja-JP", 0, &Date, Formats[i].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Length && !wcscmp(Buffer, Formats[i].Text), "Format %u returned %d, text %s\n",
+           i, Length, wine_dbgstr_w(Buffer));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2096,6 +2165,7 @@ START_TEST(CalendarDateTime)
     TestEarlyOwnCalendarAdjustments();
     TestCalendarReverseConversionRange();
     TestEarlyHebrewCalendarDates();
+    TestExtendedJapaneseEraDates();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();

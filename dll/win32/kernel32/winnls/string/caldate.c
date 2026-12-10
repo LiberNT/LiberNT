@@ -749,7 +749,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
                                           ULONG MinimumYear, BOOL DateConversion, PULONG GregorianYear)
 {
     CAL_ERA_RANGE Eras[16];
-    ULONG Count, LastYear;
+    ULONG Count;
 
     Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count || Era < 1 || Era > Count)
@@ -758,7 +758,6 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
         return FALSE;
     }
 
-    LastYear = (DateConversion && Era < Count) ? Eras[Era].FirstYear : CAL_LAST_YEAR;
     if (CalId == CAL_KOREA || CalId == CAL_THAI)
     {
         if (Year <= (ULONG)CAL_YearOffset(CalId) ||
@@ -783,7 +782,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
         return TRUE;
     }
 
-    if (Year < 1 || Year > LastYear - Eras[Era - 1].FirstYear + 1)
+    if (Year < 1 || Year > CAL_LAST_YEAR - Eras[Era - 1].FirstYear + 1)
     {
         SetLastError(DateConversion ? CAL_ERROR_DATE_OUT_OF_RANGE : ERROR_NOT_OWNER);
         return FALSE;
@@ -1059,12 +1058,14 @@ static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, i
 
     if (CalDateTime->CalId == CAL_JAPAN || CalDateTime->CalId == CAL_TAIWAN)
     {
+        ULONG Year = CalDateTime->CalId == CAL_JAPAN && Count < 3 ? CalDateTime->Year % 100 : CalDateTime->Year;
+
         if (CalDateTime->CalId == CAL_JAPAN && CalDateTime->Year == 1 &&
             (*Suffix == 0x5e74 || (*Suffix == L'\'' && Suffix[1] == 0x5e74)) &&
             JapaneseEra_IsFirstYearGannen())
             CAL_Append(Output, Gannen, ARRAYSIZE(Gannen));
         else
-            CAL_AppendNumber(Output, CalDateTime->Year, (Count >= 2) ? 2 : 1);
+            CAL_AppendNumber(Output, Year, (Count >= 2) ? 2 : 1);
         return;
     }
 
@@ -1590,7 +1591,8 @@ GetCalendarDateFormatEx(
     }
 
     CalDateTime = *lpCalDateTime;
-    if (!CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
+    if (lpCalDateTime->CalId != CAL_JAPAN &&
+        !CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
         return FALSE;
 
     return CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
