@@ -841,6 +841,7 @@ CountActiveTarget(LUID AdapterId, UINT32 TargetId)
 #define LAYOUT_PRIMARY 1
 #define LAYOUT_CLONE   2
 #define LAYOUT_SAVED   3
+#define LAYOUT_ONLY    4
 
 /* The supplied paths are the whole new topology: a connected monitor joins the desktop, and leaves it when its path is left out.
  * The display at the origin is the primary one; sources with the same mode and position show the same image. */
@@ -923,6 +924,42 @@ TestSetDisplayConfigExtend(ULONG Layout)
                 }
             }
             Modes[ActiveModeCount].sourceMode.position.x = 0;
+        }
+        if (Layout == LAYOUT_ONLY)
+        {
+            Paths[0] = Paths[ActiveCount];
+            Paths[0].sourceInfo.modeInfoIdx = 0;
+            Modes[0] = Modes[ActiveModeCount];
+            Modes[0].sourceMode.position.x = 0;
+            Result = pSetDisplayConfig(1, Paths, 1, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+            ok(Result == ERROR_SUCCESS, "showing the desktop only on target %u returned %ld\n", All[Chosen].targetInfo.id, Result);
+            ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors when only one display is chosen\n", GetSystemMetrics(SM_CMONITORS));
+            ok(CountActiveTarget(All[Chosen].targetInfo.adapterId, All[Chosen].targetInfo.id) == 1,
+               "the chosen target %u is not active\n", All[Chosen].targetInfo.id);
+            ZeroMemory(&SourceName, sizeof(SourceName));
+            SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            SourceName.header.size = sizeof(SourceName);
+            SourceName.header.adapterId = All[Chosen].sourceInfo.adapterId;
+            SourceName.header.id = All[Chosen].sourceInfo.id;
+            ok(pDisplayConfigGetDeviceInfo(&SourceName.header) == ERROR_SUCCESS, "the chosen source has no name\n");
+            ok(DeviceState(SourceName.viewGdiDeviceName) & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls is not the primary device\n",
+               SourceName.viewGdiDeviceName);
+            ok(CountAttachedDevices() == 1, "%lu display devices on the desktop, expected only the chosen one\n", CountAttachedDevices());
+            ok(GetSystemMetrics(SM_CXSCREEN) == 1024 && GetSystemMetrics(SM_CYSCREEN) == 768, "the screen is %dx%d, expected 1024x768\n",
+               GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+
+            Result = pSetDisplayConfig(ActiveCount, Active, ActiveModeCount, ActiveModes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+            ok(Result == ERROR_SUCCESS, "restoring the topology after showing only one display returned %ld\n", Result);
+            ok(GetSystemMetrics(SM_CMONITORS) == Monitors, "%d monitors after restoring, expected %d\n",
+               GetSystemMetrics(SM_CMONITORS), Monitors);
+            ok(CountActiveTarget(All[Chosen].targetInfo.adapterId, All[Chosen].targetInfo.id) == 0,
+               "the target %u left out of the topology is still active\n", All[Chosen].targetInfo.id);
+            ok(GetSystemMetrics(SM_CXSCREEN) == Width, "SM_CXSCREEN is %d after restoring, expected %d\n", GetSystemMetrics(SM_CXSCREEN), Width);
+            HeapFree(GetProcessHeap(), 0, Paths);
+            HeapFree(GetProcessHeap(), 0, Modes);
+            FreePaths(All, AllModes);
+            FreePaths(Active, ActiveModes);
+            return;
         }
         if (Layout == LAYOUT_PRIMARY)
         {
@@ -1285,6 +1322,7 @@ START_TEST(MultiMonitor)
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
     TestSetDisplayConfigExtend(LAYOUT_CLONE);
     TestSetDisplayConfigExtend(LAYOUT_SAVED);
+    TestSetDisplayConfigExtend(LAYOUT_ONLY);
 
     if (List.Count < 2)
     {

@@ -978,6 +978,10 @@ UserDisplayTopologyChanged(VOID)
 static VOID
 UserDisplayChangeDone(VOID);
 
+static BOOL
+UserDetachDisplaysRearranged(
+    _In_opt_ PPDEVOBJ ppdevLeaving);
+
 static VOID
 UserNotifyDisplayChange(
     _In_ WORD OrigBC,
@@ -1141,8 +1145,8 @@ UserChangeDisplayTopology(
 
     if (bDetach)
     {
-        /* TODO: make another display primary when the primary display is detached */
-        if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) &&
+            (!bOnDesktop || gpmdev->cDev < 2 || (flags & CDS_NORESET)))
         {
             if (ppdev != NULL)
                 PDEVOBJ_vRelease(ppdev);
@@ -1153,7 +1157,8 @@ UserChangeDisplayTopology(
         if (!(flags & CDS_TEST) && (flags & CDS_UPDATEREGISTRY))
             lResult = UserStoreDisplayTopology(pustrDevice, NULL, FALSE, flags);
         if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && bOnDesktop &&
-            (gpmdev->cDev < 2 || !UserDetachDisplay(ppdev)))
+            (gpmdev->cDev < 2 || !((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? UserDetachDisplaysRearranged(ppdev)
+                                                                                                  : UserDetachDisplay(ppdev))))
         {
             lResult = DISP_CHANGE_RESTART;
         }
@@ -1983,9 +1988,10 @@ UserQueueDisplayDetach(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
-/* A display whose monitor went away leaves the desktop, as on Windows; its saved settings bring it back with the monitor */
-static VOID
-UserDetachMonitorlessDisplays(VOID)
+/* The display given, or each display whose monitor went away, leaves the desktop and the others close the gap */
+static BOOL
+UserDetachDisplaysRearranged(
+    _In_opt_ PPDEVOBJ ppdevLeaving)
 {
     PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
     RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
@@ -1994,19 +2000,20 @@ UserDetachMonitorlessDisplays(VOID)
     DEVMODEW dm;
     LONG lResult;
     ULONG cDev, cStay, i;
-    BOOL bLeaving = FALSE;
+    BOOL bLeaving = FALSE, bDetached = FALSE;
 
     ASSERT(gpmdev != NULL);
     cDev = gpmdev->cDev;
     if (cDev < 2 || cDev > MULTI_LAYOUT_MAX_DISPLAYS)
-        return;
+        return FALSE;
     for (i = 0; i < cDev; i++)
     {
         appdev[i] = gpmdev->dev[i].ppdev;
         ASSERT(appdev[i] != gpmdev->ppdevGlobal);
         PDEVOBJ_vReference(appdev[i]);
         MultiDisplayRect(appdev[i], &arcl[i]);
-        abLeaving[i] = appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice);
+        abLeaving[i] = ppdevLeaving != NULL ? appdev[i] == ppdevLeaving
+                                            : appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice);
         bLeaving |= abLeaving[i];
     }
     cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
@@ -2014,8 +2021,12 @@ UserDetachMonitorlessDisplays(VOID)
     {
         for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
         {
-            if (abLeaving[i] && !UserDetachDisplay(appdev[i]))
-                ERR("Could not take display %lu off the desktop after its monitor went away\n", i);
+            if (!abLeaving[i])
+                continue;
+            if (UserDetachDisplay(appdev[i]))
+                bDetached = TRUE;
+            else
+                ERR("Could not take display %lu off the desktop\n", i);
         }
         for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
         {
@@ -2036,11 +2047,12 @@ UserDetachMonitorlessDisplays(VOID)
             dm.dmPosition.y = arcl[i].top;
             RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
             if (UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) && lResult != DISP_CHANGE_SUCCESSFUL)
-                ERR("Could not move display %wZ after a monitor went away: %ld\n", &ustrName, lResult);
+                ERR("Could not move display %wZ after another left the desktop: %ld\n", &ustrName, lResult);
         }
     }
     for (i = 0; i < cDev; i++)
         PDEVOBJ_vRelease(appdev[i]);
+    return bDetached;
 }
 
 VOID
@@ -2127,7 +2139,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     }
 
     if (gpmdev != NULL && gpmdev->cDev > 1)
-        UserDetachMonitorlessDisplays();
+        UserDetachDisplaysRearranged(NULL);
 
     /* A display that appears or gets a monitor after the start extends the desktop */
     if (gpmdev != NULL && UserHasNewDetachedDisplay())
