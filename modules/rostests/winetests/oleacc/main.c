@@ -28,6 +28,7 @@
 #include <commctrl.h>
 #include <oleacc.h>
 #include <servprov.h>
+#include "../comctl32/v6util.h"
 
 #define DEFINE_EXPECT(func) \
     static BOOL expect_ ## func = FALSE, called_ ## func = FALSE
@@ -2612,6 +2613,106 @@ static void test_split_button_children(void)
     }
 }
 
+static void test_split_button_bounds(void)
+{
+    static const UINT split_styles[] = {BCSS_STRETCH, BCSS_STRETCH | BCSS_ALIGNLEFT, BCSS_NOSPLIT};
+    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_STANDARD_CLASSES};
+    BOOL (WINAPI *init_controls)(const INITCOMMONCONTROLSEX *);
+    char original_dir[MAX_PATH], temp_dir[MAX_PATH];
+    HWND parent, button;
+    HANDLE context;
+    ULONG_PTR cookie;
+    HMODULE library;
+    unsigned int i, named;
+    BOOL active;
+
+    if (!GetCurrentDirectoryA(ARRAY_SIZE(original_dir), original_dir) ||
+            !GetTempPathA(ARRAY_SIZE(temp_dir), temp_dir) || !SetCurrentDirectoryA(temp_dir))
+    {
+        skip("Could not select a writable directory for Common Controls activation\n");
+        return;
+    }
+
+    active = load_v6_module(&cookie, &context);
+    if (!active)
+    {
+        SetCurrentDirectoryA(original_dir);
+        return;
+    }
+    library = LoadLibraryW(L"comctl32.dll");
+    init_controls = library ? (void *)GetProcAddress(library, "InitCommonControlsEx") : NULL;
+    ok(init_controls && init_controls(&controls), "Could not initialize the standard controls\n");
+    parent = CreateWindowW(L"Static", L"Split control", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 40, 300, 180, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(parent != NULL, "Creating the parent returned an error\n");
+    if (!parent)
+        goto done;
+    button = CreateWindowW(L"Button", L"Split", WS_CHILD | WS_VISIBLE | BS_SPLITBUTTON,
+            10, 15, 180, 45, parent, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Creating the split button returned an error\n");
+    if (!button)
+        goto destroy_parent;
+
+    for (named = 0; named < 2; named++)
+    {
+        IAccessible *accessible = NULL;
+        VARIANT child, hit;
+        RECT rect;
+        POINT origin = {0};
+        HRESULT hr;
+
+        if (named)
+            hr = CreateStdAccessibleProxyW(button, L"Button", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        else
+            hr = CreateStdAccessibleObject(button, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating the accessible button returned %#lx\n", hr);
+        if (!accessible)
+            continue;
+        V_VT(&child) = VT_I4;
+        V_I4(&child) = 1;
+        GetClientRect(button, &rect);
+        ClientToScreen(button, &origin);
+
+        for (i = 0; i < ARRAY_SIZE(split_styles); i++)
+        {
+            BUTTON_SPLITINFO info = {BCSIF_SIZE | BCSIF_STYLE};
+            LONG left, top, width, height;
+
+            winetest_push_context("split style %#x, named %u", split_styles[i], named);
+            info.uSplitStyle = split_styles[i];
+            info.size.cx = 24 + i;
+            ok(SendMessageW(button, BCM_SETSPLITINFO, 0, (LPARAM)&info), "Setting split information failed\n");
+
+            hr = IAccessible_accLocation(accessible, &left, &top, &width, &height, child);
+            ok(hr == S_OK && width == info.size.cx && height == rect.bottom &&
+                    left == origin.x + rect.right - width && top == origin.y,
+                    "Dropdown bounds returned %#lx, %ld x %ld at (%ld,%ld)\n", hr, width, height,
+                    left - origin.x, top - origin.y);
+
+            VariantInit(&hit);
+            hr = IAccessible_accHitTest(accessible, origin.x + rect.right - 3, origin.y + 3, &hit);
+            ok(hr == S_OK && V_VT(&hit) == VT_I4 && V_I4(&hit) == 1,
+                    "Right-hand hit returned %#lx, type %u, ID %ld\n", hr, V_VT(&hit), V_I4(&hit));
+            VariantClear(&hit);
+            hr = IAccessible_accHitTest(accessible, origin.x + 3, origin.y + 3, &hit);
+            ok(hr == S_OK && V_VT(&hit) == VT_I4 && V_I4(&hit) == CHILDID_SELF,
+                    "Left-hand hit returned %#lx, type %u, ID %ld\n", hr, V_VT(&hit), V_I4(&hit));
+            VariantClear(&hit);
+            winetest_pop_context();
+        }
+        IAccessible_Release(accessible);
+    }
+    DestroyWindow(button);
+
+destroy_parent:
+    DestroyWindow(parent);
+done:
+    if (library)
+        FreeLibrary(library);
+    unload_v6_module(cookie, context);
+    SetCurrentDirectoryA(original_dir);
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2657,6 +2758,7 @@ START_TEST(main)
     test_standard_control_states();
     test_button_default_actions();
     test_split_button_children();
+    test_split_button_bounds();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();

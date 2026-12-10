@@ -81,6 +81,22 @@ static BOOL client_is_split_child(const Client *client, const VARIANT *id)
     return V_VT(id) == VT_I4 && V_I4(id) == SPLIT_BUTTON_DROPDOWN_ID && client_has_split_child(client);
 }
 
+static BOOL client_get_split_child_rect(const Client *client, RECT *rect)
+{
+    BUTTON_SPLITINFO info = {BCSIF_SIZE};
+    HWND hwnd = client->hwnd;
+    DWORD process_id;
+
+    if (!GetWindowThreadProcessId(hwnd, &process_id) || process_id != GetCurrentProcessId())
+        return FALSE;
+    if (!SendMessageW(hwnd, BCM_GETSPLITINFO, 0, (LPARAM)&info) || info.size.cx <= 0 || !GetClientRect(hwnd, rect))
+        return FALSE;
+
+    MapWindowPoints(hwnd, NULL, (POINT *)rect, 2);
+    rect->left = rect->right - min(info.size.cx, rect->right - rect->left);
+    return TRUE;
+}
+
 static HRESULT win_get_name(HWND hwnd, BSTR *name)
 {
     WCHAR buf[1024];
@@ -489,7 +505,15 @@ static HRESULT WINAPI Client_accLocation(IAccessible *iface, LONG *pxLeft,
 
     *pxLeft = *pyTop = *pcxWidth = *pcyHeight = 0;
     if (client_is_split_child(This, &varID))
-        return E_FAIL;
+    {
+        if (!client_get_split_child_rect(This, &rect))
+            return E_FAIL;
+        *pxLeft = rect.left;
+        *pyTop = rect.top;
+        *pcxWidth = rect.right - rect.left;
+        *pcyHeight = rect.bottom - rect.top;
+        return S_OK;
+    }
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
 
@@ -529,6 +553,7 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 {
     Client *This = impl_from_Client(iface);
     HWND child;
+    RECT rect;
     POINT pt;
 
     TRACE("(%p)->(%ld %ld %p)\n", This, xLeft, yTop, pvarID);
@@ -538,7 +563,14 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 
     pt.x = xLeft;
     pt.y = yTop;
-    if(!IsWindowVisible(This->hwnd) || !ScreenToClient(This->hwnd, &pt))
+    if(!IsWindowVisible(This->hwnd))
+        return S_OK;
+    if (client_has_split_child(This) && client_get_split_child_rect(This, &rect) && PtInRect(&rect, pt))
+    {
+        V_I4(pvarID) = SPLIT_BUTTON_DROPDOWN_ID;
+        return S_OK;
+    }
+    if(!ScreenToClient(This->hwnd, &pt))
         return S_OK;
 
     child = ChildWindowFromPointEx(This->hwnd, pt, CWP_SKIPINVISIBLE);
