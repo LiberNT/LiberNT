@@ -46,6 +46,7 @@ static unsigned long FilterExceptionCode;
 static int ResumeMode;
 static int MemoryMode;
 static int MultiplyMode;
+static int AddMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -186,6 +187,123 @@ static void TriggerMemoryMultiplyOverflow(void)
 #endif
 }
 
+DECLSPEC_NOINLINE
+static void TriggerAddOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[large], %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+
+    DivideSink = Large + Large;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryAddOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "addsd %[large], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large)
+                         : "xmm0", "memory");
+#else
+    TriggerAddOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerAddTieOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double HalfUlp = 0x1p971;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[half], %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [half] "m" (HalfUlp)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double HalfUlp = 0x1p971;
+
+    DivideSink = Large + HalfUlp;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryAddTieOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double HalfUlp = 0x1p971;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "addsd %[half], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [half] "m" (HalfUlp)
+                         : "xmm0", "memory");
+#else
+    TriggerAddTieOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerAddRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double RoundUlp = 0x1.4p972;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[round], %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [round] "m" (RoundUlp)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double RoundUlp = 0x1.4p972;
+
+    DivideSink = Large + RoundUlp;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryAddRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double RoundUlp = 0x1.4p972;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "addsd %[round], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [round] "m" (RoundUlp)
+                         : "xmm0", "memory");
+#else
+    TriggerAddRoundOverflow();
+#endif
+}
+
 START_TEST(runtime_fpieee_child)
 {
     const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
@@ -197,6 +315,7 @@ START_TEST(runtime_fpieee_child)
     ResumeMode = Mode != NULL && strstr(Mode, "resume") != NULL;
     MemoryMode = Mode != NULL && strstr(Mode, "mem") != NULL;
     MultiplyMode = Mode != NULL && !strncmp(Mode, "mul", 3);
+    AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -207,7 +326,7 @@ START_TEST(runtime_fpieee_child)
 
     _clearfp();
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
-    if (MultiplyMode)
+    if (MultiplyMode || AddMode)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
 
     __try
@@ -218,6 +337,31 @@ START_TEST(runtime_fpieee_child)
                 TriggerMemoryMultiplyOverflow();
             else
                 TriggerMultiplyOverflow();
+        }
+        else if (AddMode)
+        {
+            if (strstr(Mode, "tie") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemoryAddTieOverflow();
+                else
+                    TriggerAddTieOverflow();
+            }
+            else if (strstr(Mode, "round") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemoryAddRoundOverflow();
+                else
+                    TriggerAddRoundOverflow();
+            }
+            else if (MemoryMode)
+            {
+                TriggerMemoryAddOverflow();
+            }
+            else
+            {
+                TriggerAddOverflow();
+            }
         }
         else if (MemoryMode)
         {
@@ -311,4 +455,16 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "addexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "addresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "addmemexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "addmemresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "addtieexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addtieresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addtiememexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addtiememresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addroundexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "addroundresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "addroundmemexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "addroundmemresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
 }
