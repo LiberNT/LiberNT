@@ -1692,7 +1692,7 @@ static void test_point_standard_hwnd(IUIAutomation *uia)
     HRESULT hr;
     POINT point = {165, 155};
     unsigned int i;
-    BOOL positioned;
+    BOOL positioned, same;
 
     parent = CreateWindowW(L"Static", L"Point Parent", WS_POPUP, 120, 120, 240, 120, NULL, NULL,
             GetModuleHandleW(NULL), NULL);
@@ -1727,6 +1727,36 @@ static void test_point_standard_hwnd(IUIAutomation *uia)
             check_point_element(hr, element, L"Point Button", i ? E_FAIL : S_OK, S_OK);
             IUIAutomationCacheRequest_Release(request);
         }
+    }
+    EnableWindow(button, FALSE);
+    element = NULL;
+    hr = IUIAutomation_ElementFromPoint(uia, point, &element);
+    if (from_handle && element)
+        check_point_matches(uia, from_handle, element);
+    check_point_element(hr, element, L"Point Button", S_OK, E_INVALIDARG);
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        element = NULL;
+        hr = IUIAutomation_ElementFromPointBuildCache(uia, point, request, &element);
+        check_point_element(hr, element, L"Point Button", E_FAIL, S_OK);
+        IUIAutomationCacheRequest_Release(request);
+    }
+
+    ShowWindow(button, SW_HIDE);
+    element = NULL;
+    hr = IUIAutomation_ElementFromPoint(uia, point, &element);
+    ok(hr == S_OK && element, "Lookup after hiding the button returned %#lx, %p\n", hr, element);
+    if (element)
+    {
+        if (from_handle)
+        {
+            same = TRUE;
+            hr = IUIAutomation_CompareElements(uia, from_handle, element, &same);
+            ok(hr == S_OK && !same, "Comparing the hidden button returned %#lx, %d\n", hr, same);
+        }
+        IUIAutomationElement_Release(element);
     }
     if (from_handle)
         IUIAutomationElement_Release(from_handle);

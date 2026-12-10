@@ -3140,9 +3140,30 @@ HRESULT WINAPI UiaGetRootNode(HUIANODE *huianode)
 }
 
 #ifdef __REACTOS__
+static HWND uia_hwnd_from_point(POINT pt)
+{
+    HWND desktop = GetDesktopWindow(), parent = desktop, child;
+    POINT relative;
+
+    for (;;)
+    {
+        relative = pt;
+        if (parent != desktop && !ScreenToClient(parent, &relative))
+            break;
+        child = ChildWindowFromPointEx(parent, relative, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+        if (!child || child == parent)
+            break;
+        parent = child;
+    }
+
+    if (parent != desktop && !IsWindowEnabled(parent))
+        return parent;
+    return WindowFromPhysicalPoint(pt);
+}
+
 HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node)
 {
-    HWND hwnd = WindowFromPhysicalPoint(pt);
+    HWND hwnd = uia_hwnd_from_point(pt);
     struct uia_node *node;
     HUIANODE hwnd_node;
     HRESULT hr;
