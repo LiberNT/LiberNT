@@ -305,6 +305,26 @@ tail(char *filename)
 	return (filename);
 }
 */
+char *ftp_gets(char *buffer, int size)
+{
+	size_t len;
+	int ch;
+
+	if (size <= 0)
+		return NULL;
+	if (!fgets(buffer, size, stdin))
+		return NULL;
+
+	len = strlen(buffer);
+	if (len && buffer[len - 1] == '\n')
+		buffer[len - 1] = '\0';
+	else
+		while ((ch = getchar()) != EOF && ch != '\n')
+			;
+
+	return buffer;
+}
+
 /*
  * Command parser.
  */
@@ -320,7 +340,7 @@ void cmdscanner(int top)
 			printf("ftp> ");
 			(void) fflush(stdout);
 		}
-		if (gets(line) == 0) {
+		if (ftp_gets(line, sizeof(line)) == 0) {
 			if (feof(stdin) || ferror(stdin))
 				quit(0, NULL);
 			break;
