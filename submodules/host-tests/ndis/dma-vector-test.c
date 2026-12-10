@@ -81,13 +81,13 @@ static void *ExAllocatePoolWithTag(int pool, size_t size, int tag)
     return fail_metadata || size > 1048576 ? NULL : malloc(size);
 }
 static void ExFreePoolWithTag(void *p, int tag) { (void)tag; free(p); }
-static NTSTATUS RtlSizeTMult(size_t a, size_t b, size_t *out)
+static NTSTATUS RtlSIZETMult(size_t a, size_t b, size_t *out)
 {
     if (b && a > SIZE_MAX / b) return -4;
     *out = a * b;
     return 0;
 }
-static NTSTATUS RtlSizeTAdd(size_t a, size_t b, size_t *out)
+static NTSTATUS RtlSIZETAdd(size_t a, size_t b, size_t *out)
 {
     if (a > SIZE_MAX - b) return -4;
     *out = a + b;
