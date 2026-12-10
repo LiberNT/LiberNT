@@ -1015,6 +1015,11 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib","Last Help",0x000100
 ; Auto-Execute (AE) Debugger
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug","UserDebuggerHotKey",0x00010001,0x00000000
 
+; Windows Error Reporting: crashing applications leave a minidump in %SystemDrive%\CrashDumps
+HKLM,"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps","DumpFolder",0x00020000,"%SystemDrive%\CrashDumps"
+HKLM,"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps","DumpCount",0x00010001,10
+HKLM,"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps","DumpType",0x00010001,1
+
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Accessibility",,0x00000012
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Compatibility",,0x00000012
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Compatibility32",,0x00000012
