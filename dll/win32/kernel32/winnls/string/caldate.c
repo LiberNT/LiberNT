@@ -1255,7 +1255,22 @@ UpdateCalendarDayOfWeek(
 {
     LONG Days;
 
-    if (!CAL_ToDays(lpCalDateTime, 1, &Days))
+    if (!lpCalDateTime)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (!lpCalDateTime->Day && !CAL_HasOwnMonths(lpCalDateTime->CalId))
+    {
+        CALDATETIME First = *lpCalDateTime;
+
+        First.Day = 1;
+        if (!CAL_ToDays(&First, 1, &Days))
+            return FALSE;
+        --Days;
+    }
+    else if (!CAL_ToDays(lpCalDateTime, 1, &Days))
         return FALSE;
 
     if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
