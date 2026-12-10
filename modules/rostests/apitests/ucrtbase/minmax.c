@@ -56,6 +56,8 @@ START_TEST(minmax)
         double Maximum = fmax(Cases[Index].First, Cases[Index].Second);
         float MinimumF = fminf(Cases[Index].FirstF, Cases[Index].SecondF);
         float MaximumF = fmaxf(Cases[Index].FirstF, Cases[Index].SecondF);
+        long double MinimumL = fminl(Cases[Index].First, Cases[Index].Second);
+        long double MaximumL = fmaxl(Cases[Index].First, Cases[Index].Second);
 
         ok(Minimum == Cases[Index].Minimum && !!signbit(Minimum) == !!signbit(Cases[Index].Minimum),
            "fmin case %u returned %.17g, expected %.17g with the same sign\n", Index, Minimum, Cases[Index].Minimum);
@@ -65,12 +67,18 @@ START_TEST(minmax)
            "fminf case %u returned %.9g, expected %.9g with the same sign\n", Index, MinimumF, Cases[Index].MinimumF);
         ok(MaximumF == Cases[Index].MaximumF && !!signbit(MaximumF) == !!signbit(Cases[Index].MaximumF),
            "fmaxf case %u returned %.9g, expected %.9g with the same sign\n", Index, MaximumF, Cases[Index].MaximumF);
+        ok(MinimumL == Cases[Index].Minimum && !!signbit(MinimumL) == !!signbit(Cases[Index].Minimum),
+           "fminl case %u returned %.17g, expected %.17g with the same sign\n", Index, (double)MinimumL, Cases[Index].Minimum);
+        ok(MaximumL == Cases[Index].Maximum && !!signbit(MaximumL) == !!signbit(Cases[Index].Maximum),
+           "fmaxl case %u returned %.17g, expected %.17g with the same sign\n", Index, (double)MaximumL, Cases[Index].Maximum);
     }
 
     ok(isnan(fmin(NAN, NAN)), "fmin did not return NaN for two NaN operands\n");
     ok(isnan(fmax(NAN, NAN)), "fmax did not return NaN for two NaN operands\n");
     ok(isnan(fminf(NAN, NAN)), "fminf did not return NaN for two NaN operands\n");
     ok(isnan(fmaxf(NAN, NAN)), "fmaxf did not return NaN for two NaN operands\n");
+    ok(isnan(fminl(NAN, NAN)), "fminl did not return NaN for two NaN operands\n");
+    ok(isnan(fmaxl(NAN, NAN)), "fmaxl did not return NaN for two NaN operands\n");
 
     {
         static const struct
@@ -103,6 +111,7 @@ START_TEST(minmax)
             double X = double_from_bits(BitCases[Index].X);
             double Y = double_from_bits(BitCases[Index].Y);
             double Result;
+            long double ResultL;
             unsigned int Status;
 
             errno = 0;
@@ -114,6 +123,16 @@ START_TEST(minmax)
                bits_from_double(Result), BitCases[Index].Expected);
             ok(errno == 0, "%s errno=%d\n", BitCases[Index].Name, errno);
             ok(Status == 0, "%s status=%x\n", BitCases[Index].Name, Status);
+
+            errno = 0;
+            _clearfp();
+            ResultL = BitCases[Index].UseMax ? fmaxl(X, Y) : fminl(X, Y);
+            Status = _statusfp();
+            ok(bits_from_double((double)ResultL) == BitCases[Index].Expected,
+               "%sl bits=%I64x expected=%I64x\n", BitCases[Index].Name,
+               bits_from_double((double)ResultL), BitCases[Index].Expected);
+            ok(errno == 0, "%sl errno=%d\n", BitCases[Index].Name, errno);
+            ok(Status == 0, "%sl status=%x\n", BitCases[Index].Name, Status);
         }
 
         for (Index = 0; Index < ARRAYSIZE(BitCasesF); Index++)
