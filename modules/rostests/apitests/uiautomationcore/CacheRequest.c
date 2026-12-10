@@ -672,6 +672,67 @@ static SAFEARRAY *make_runtime_id(VARTYPE type, LONG bound, LONG count)
     return array;
 }
 
+static void test_root_cache(IUIAutomation *automation)
+{
+    IUIAutomationElement *root = NULL, *cached, *sentinel = (void *)0xdeadbeef;
+    IUIAutomationCacheRequest *request = NULL;
+    BSTR name = NULL, current;
+    SAFEARRAY *id;
+    HRESULT hr;
+    unsigned int i;
+
+    hr = IUIAutomation_GetRootElement(automation, &root);
+    ok(hr == S_OK && root, "Getting the desktop root returned %#lx\n", hr);
+    if (!root)
+        return;
+
+    hr = IUIAutomationElement_get_CurrentName(root, &name);
+    ok(hr == S_OK && name, "Getting the live root name returned %#lx\n", hr);
+    hr = IUIAutomation_CreateCacheRequest(automation, &request);
+    ok(hr == S_OK && request, "Creating a cache request returned %#lx\n", hr);
+    if (!request)
+        goto done;
+
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_NamePropertyId);
+    ok(hr == S_OK, "Adding the name property returned %#lx\n", hr);
+    hr = IUIAutomation_GetRootElementBuildCache(automation, request, NULL);
+    ok(hr == E_POINTER, "Getting the cached root without an output returned %#lx\n", hr);
+    cached = sentinel;
+    hr = IUIAutomation_GetRootElementBuildCache(automation, NULL, &cached);
+    ok(hr == E_POINTER && !cached, "Getting the cached root without a request returned %#lx, %p\n", hr, cached);
+
+    for (i = 0; i < 2; i++)
+    {
+        hr = IUIAutomationCacheRequest_put_AutomationElementMode(request,
+                i ? AutomationElementMode_None : AutomationElementMode_Full);
+        ok(hr == S_OK, "Setting automation element mode %u returned %#lx\n", i, hr);
+
+        cached = NULL;
+        hr = IUIAutomation_GetRootElementBuildCache(automation, request, &cached);
+        ok(hr == S_OK && cached, "Getting the root with cache mode %u returned %#lx\n", i, hr);
+        if (!cached)
+            continue;
+
+        check_element_match(automation, root, cached, S_OK, TRUE);
+        if (name)
+            check_cached_name(cached, name);
+        id = NULL;
+        hr = IUIAutomationElement_GetRuntimeId(cached, &id);
+        ok(hr == S_OK && id, "Getting the cached root runtime ID returned %#lx\n", hr);
+        SafeArrayDestroy(id);
+        current = NULL;
+        hr = IUIAutomationElement_get_CurrentName(cached, &current);
+        ok(hr == (i ? E_FAIL : S_OK), "Getting the current root name in mode %u returned %#lx\n", i, hr);
+        SysFreeString(current);
+        IUIAutomationElement_Release(cached);
+    }
+
+    IUIAutomationCacheRequest_Release(request);
+done:
+    SysFreeString(name);
+    IUIAutomationElement_Release(root);
+}
+
 START_TEST(RuntimeId)
 {
     IUIAutomation *automation = NULL;
@@ -694,6 +755,8 @@ START_TEST(RuntimeId)
     ok(hr == S_OK, "Creating UI Automation returned %#lx\n", hr);
     if (FAILED(hr))
         goto done;
+
+    test_root_cache(automation);
 
     base = make_runtime_id(VT_I4, 0, 3);
     shifted = make_runtime_id(VT_I4, 7, 3);

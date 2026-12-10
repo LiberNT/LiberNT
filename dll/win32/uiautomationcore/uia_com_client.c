@@ -3888,8 +3888,25 @@ static HRESULT WINAPI uia_iface_GetFocusedElement(IUIAutomation6 *iface, IUIAuto
 static HRESULT WINAPI uia_iface_GetRootElementBuildCache(IUIAutomation6 *iface, IUIAutomationCacheRequest *cache_req,
         IUIAutomationElement **out_root)
 {
-    FIXME("%p, %p, %p: stub\n", iface, cache_req, out_root);
-    return E_NOTIMPL;
+    IUIAutomationElement *root;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p\n", iface, cache_req, out_root);
+
+    if (!out_root)
+        return E_POINTER;
+
+    *out_root = NULL;
+    if (!cache_req)
+        return E_POINTER;
+
+    hr = uia_iface_GetRootElement(iface, &root);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(root, cache_req, out_root);
+    IUIAutomationElement_Release(root);
+    return hr;
 }
 
 static HRESULT WINAPI uia_iface_ElementFromHandleBuildCache(IUIAutomation6 *iface, UIA_HWND hwnd,
