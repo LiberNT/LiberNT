@@ -2081,6 +2081,14 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
 
     switch (property->prop_id)
     {
+    case UIA_ProcessIdPropertyId:
+    case UIA_CulturePropertyId:
+    case UIA_OrientationPropertyId:
+    case UIA_NativeWindowHandlePropertyId:
+        VariantClear(value);
+        variant_init_i4(value, 0);
+        return status;
+
     case UIA_IsControlElementPropertyId:
     case UIA_IsContentElementPropertyId:
         bool_value = VARIANT_TRUE;
@@ -2242,6 +2250,29 @@ static HRESULT uia_element_get_boolean_property(IUIAutomationElement9 *iface, PR
     VariantClear(&value);
     return hr;
 }
+
+static HRESULT uia_element_get_integer_property(IUIAutomationElement9 *iface, PROPERTYID prop_id, BOOL cached,
+        int *ret_val)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    if (cached)
+        hr = uia_element_GetCachedPropertyValueEx(iface, prop_id, FALSE, &value);
+    else
+        hr = uia_element_GetCurrentPropertyValueEx(iface, prop_id, FALSE, &value);
+
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_I4)
+        *ret_val = V_I4(&value);
+    else if (SUCCEEDED(hr))
+        hr = E_UNEXPECTED;
+
+    VariantClear(&value);
+    return hr;
+}
 #endif
 
 static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
@@ -2322,8 +2353,12 @@ static HRESULT WINAPI uia_element_GetCachedChildren(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CurrentProcessId(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_ProcessIdPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static void uia_elem_get_control_type(VARIANT *v, CONTROLTYPEID *ret_val)
@@ -2473,8 +2508,12 @@ static HRESULT WINAPI uia_element_get_CurrentHelpText(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CurrentCulture(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_CulturePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsControlElement(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2509,8 +2548,22 @@ static HRESULT WINAPI uia_element_get_CurrentIsPassword(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CurrentNativeWindowHandle(IUIAutomationElement9 *iface, UIA_HWND *ret_val)
 {
+#ifdef __REACTOS__
+    int value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    *ret_val = NULL;
+    hr = uia_element_get_integer_property(iface, UIA_NativeWindowHandlePropertyId, FALSE, &value);
+    if (SUCCEEDED(hr))
+        *ret_val = UlongToHandle(value);
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentItemType(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2535,8 +2588,21 @@ static HRESULT WINAPI uia_element_get_CurrentIsOffscreen(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentOrientation(IUIAutomationElement9 *iface, enum OrientationType *ret_val)
 {
+#ifdef __REACTOS__
+    int value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    hr = uia_element_get_integer_property(iface, UIA_OrientationPropertyId, FALSE, &value);
+    if (SUCCEEDED(hr))
+        *ret_val = (enum OrientationType)value;
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentFrameworkId(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2664,8 +2730,12 @@ static HRESULT WINAPI uia_element_get_CurrentProviderDescription(IUIAutomationEl
 
 static HRESULT WINAPI uia_element_get_CachedProcessId(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_ProcessIdPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedControlType(IUIAutomationElement9 *iface, CONTROLTYPEID *ret_val)
@@ -2824,8 +2894,12 @@ static HRESULT WINAPI uia_element_get_CachedHelpText(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CachedCulture(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_CulturePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsControlElement(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2860,8 +2934,22 @@ static HRESULT WINAPI uia_element_get_CachedIsPassword(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CachedNativeWindowHandle(IUIAutomationElement9 *iface, UIA_HWND *ret_val)
 {
+#ifdef __REACTOS__
+    int value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    *ret_val = NULL;
+    hr = uia_element_get_integer_property(iface, UIA_NativeWindowHandlePropertyId, TRUE, &value);
+    if (SUCCEEDED(hr))
+        *ret_val = UlongToHandle(value);
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedItemType(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2887,8 +2975,21 @@ static HRESULT WINAPI uia_element_get_CachedIsOffscreen(IUIAutomationElement9 *i
 static HRESULT WINAPI uia_element_get_CachedOrientation(IUIAutomationElement9 *iface,
         enum OrientationType *ret_val)
 {
+#ifdef __REACTOS__
+    int value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    hr = uia_element_get_integer_property(iface, UIA_OrientationPropertyId, TRUE, &value);
+    if (SUCCEEDED(hr))
+        *ret_val = (enum OrientationType)value;
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedFrameworkId(IUIAutomationElement9 *iface, BSTR *ret_val)

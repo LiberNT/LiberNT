@@ -21,6 +21,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
+    BOOL provide_integers;
     unsigned int boolean_mode;
     int id;
     HWND hwnd;
@@ -129,6 +130,12 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
         if (!V_BSTR(ret_val))
             return E_OUTOFMEMORY;
         V_VT(ret_val) = VT_BSTR;
+        return S_OK;
+    }
+    if (This->provide_integers && (prop_id == UIA_CulturePropertyId || prop_id == UIA_OrientationPropertyId))
+    {
+        V_VT(ret_val) = VT_I4;
+        V_I4(ret_val) = prop_id == UIA_CulturePropertyId ? 0x0411 : OrientationType_Vertical;
         return S_OK;
     }
     if (This->boolean_mode)
@@ -1155,6 +1162,100 @@ done:
     IUIAutomationElement_Release(live);
 }
 
+static void test_integer_properties(IUIAutomation *automation, HWND hwnd)
+{
+    static const PROPERTYID props[] =
+    {
+        UIA_ProcessIdPropertyId, UIA_NativeWindowHandlePropertyId, UIA_CulturePropertyId, UIA_OrientationPropertyId,
+    };
+    IUIAutomationElement *live = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    unsigned int i, mode;
+    const DWORD pid = GetCurrentProcessId();
+    VARIANT value;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(automation, hwnd, &live);
+    ok(hr == S_OK && live, "Getting the integer property provider returned %#lx %p\n", hr, live);
+    if (!live)
+        return;
+    request = create_cache_request(automation, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(props); i++)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, props[i]);
+        ok(hr == S_OK, "Adding integer property %d to the cache returned %#lx\n", props[i], hr);
+    }
+
+    for (mode = 0; mode < 2; mode++)
+    {
+        INT expected[] = {pid, HandleToUlong(hwnd), mode ? 0x0411 : 0,
+                          mode ? OrientationType_Vertical : OrientationType_None};
+
+        winetest_push_context("integer provider mode %u", mode);
+        Root.provide_integers = mode != 0;
+        hr = IUIAutomationElement_BuildUpdatedCache(live, request, &cached);
+        ok(hr == S_OK && cached, "Building the integer cache returned %#lx %p\n", hr, cached);
+
+#define CHECK_INTEGER_PROPERTY(name, type, want, failure_value) do { \
+        type result = (type)(ULONG_PTR)0x12345678; \
+        hr = IUIAutomationElement_get_Current##name(live, &result); \
+        ok(hr == S_OK && result == (want), "Current " #name " returned %#lx and %p\n", hr, (void *)(ULONG_PTR)result); \
+        hr = IUIAutomationElement_get_Current##name(live, NULL); \
+        ok(hr == E_POINTER, "Current " #name " with null output returned %#lx\n", hr); \
+        result = (type)(ULONG_PTR)0x12345678; \
+        hr = IUIAutomationElement_get_Cached##name(live, &result); \
+        ok(hr == E_INVALIDARG && result == (type)(ULONG_PTR)(failure_value), \
+                "Uncached " #name " returned %#lx and %p\n", hr, (void *)(ULONG_PTR)result); \
+        if (cached) \
+        { \
+            hr = IUIAutomationElement_get_Cached##name(cached, &result); \
+            ok(hr == S_OK && result == (want), "Cached " #name " returned %#lx and %p\n", hr, (void *)(ULONG_PTR)result); \
+            result = (type)(ULONG_PTR)0x12345678; \
+            hr = IUIAutomationElement_get_Current##name(cached, &result); \
+            ok(hr == E_FAIL && result == (type)(ULONG_PTR)(failure_value), \
+                    "Cache-only " #name " returned %#lx and %p\n", hr, (void *)(ULONG_PTR)result); \
+        } \
+    } while (0)
+        CHECK_INTEGER_PROPERTY(ProcessId, int, (INT)pid, 0x12345678);
+        CHECK_INTEGER_PROPERTY(NativeWindowHandle, UIA_HWND, hwnd, 0);
+        CHECK_INTEGER_PROPERTY(Culture, int, expected[2], 0x12345678);
+        CHECK_INTEGER_PROPERTY(Orientation, enum OrientationType, (enum OrientationType)expected[3], 0x12345678);
+#undef CHECK_INTEGER_PROPERTY
+
+        for (i = 0; i < ARRAYSIZE(props); i++)
+        {
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(live, props[i], &value);
+            ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == expected[i],
+                    "Current integer type %d returned %#lx, type %u, value %ld\n", props[i], hr, V_VT(&value),
+                    V_I4(&value));
+            VariantClear(&value);
+            if (cached)
+            {
+                hr = IUIAutomationElement_GetCachedPropertyValue(cached, props[i], &value);
+                ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == expected[i],
+                        "Cached integer type %d returned %#lx, type %u, value %ld\n", props[i], hr, V_VT(&value),
+                        V_I4(&value));
+                VariantClear(&value);
+            }
+        }
+        if (cached)
+            IUIAutomationElement_Release(cached);
+        cached = NULL;
+        winetest_pop_context();
+    }
+
+done:
+    Root.provide_integers = FALSE;
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    IUIAutomationElement_Release(live);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1182,6 +1283,7 @@ START_TEST(StringProperties)
         test_boolean_properties(uia, hwnd, 1);
         test_boolean_properties(uia, hwnd, 2);
         test_hwnd_boolean_properties(uia, hwnd);
+        test_integer_properties(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);
