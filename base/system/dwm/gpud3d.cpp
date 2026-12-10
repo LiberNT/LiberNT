@@ -170,7 +170,7 @@ struct LayerFrame
  * redraw everything between it. */
 struct RepairSet
 {
-    RECT Parts[16];
+    RECT Parts[8];
     ULONG Count;
 };
 

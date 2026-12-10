@@ -1006,11 +1006,9 @@ DxgkpRetainAndStopBasicDisplayFallback(
     if (OwnerInUse)
     {
         DXGKRNL_WARN("POSTDISPLAY_HANDOFF: BasicDisplay adapter %p has client "
-                     "devices; claimant %p cannot take ownership\n",
+                     "devices; claimant %p takes ownership, clients are removed\n",
                      Owner,
                      Claimant);
-        ExReleaseRundownProtection(&Owner->RemoveRundownRef);
-        return STATUS_DEVICE_BUSY;
     }
 
     if (DxgkDisplayMapsDesktop(Owner))
@@ -16592,6 +16590,7 @@ DxgkpAdapterStopInternal(
     BOOLEAN SchedulerAlreadyPrepared;
     BOOLEAN StopDeviceEstablishedBoundary = FALSE;
     BOOLEAN StopChangedState = FALSE;
+    BOOLEAN ClientsHeld = FALSE;
     ULONG StopGeneration = 0;
 
     PAGED_CODE();
@@ -16755,10 +16754,18 @@ DxgkpAdapterStopInternal(
     KeRemoveQueueDpc(&Adapter->DpcObject);
     KeRemoveQueueDpc(&Adapter->NotifyDpcObject);
     KeFlushQueuedDpcs();
-    if (InterlockedCompareExchange(&Adapter->TdrOwnershipUncertain, 0, 0) != 0 ||
-        DxgkPresentHasScanoutPins(Adapter))
+    if (ReleasePostDisplayOwnership)
     {
-        if (ReleasePostDisplayOwnership && DxgkPresentHasScanoutPins(Adapter))
+        (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+        ClientsHeld = !IsListEmpty(&Adapter->DeviceListHead);
+        KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+    }
+    if (DxgkPostDisplayCoreStopsMiniportFirst(InterlockedCompareExchange(&Adapter->TdrOwnershipUncertain, 0, 0) != 0,
+                                              DxgkPresentHasScanoutPins(Adapter),
+                                              ReleasePostDisplayOwnership,
+                                              ClientsHeld))
+    {
+        if (ReleasePostDisplayOwnership && (DxgkPresentHasScanoutPins(Adapter) || ClientsHeld))
             DxgkpStopMiniportPostDisplayOwner(Adapter, ReleasedPostDisplayInformation, ReleasedByDriver);
         Status = DxgkpStopMiniportForTeardown(Adapter);
         if (!NT_SUCCESS(Status))

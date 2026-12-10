@@ -179,8 +179,6 @@ public:
     bool fullscreen_mode = false;
     bool foreign = false;
     bool foreign_known = false;
-    bool software_adapter = false;
-    bool software_adapter_known = false;
     D3DKMT_HANDLE foreign_share = 0;
     D3DKMT_HANDLE foreign_resource = 0;
     D3DKMT_HANDLE foreign_allocation = 0;
@@ -247,7 +245,6 @@ public:
     void RestoreMode();
     HRESULT SetupFullscreenWindow(int x, int y, int width, int height);
     void RestoreWindow(const RECT *rect);
-    bool SoftwareAdapter();
     bool ForeignAdapter();
     HRESULT OpenForeignSurface(D3DKMT_HANDLE share);
     void CloseForeignSurface();
@@ -1036,32 +1033,6 @@ void Native12SwapChain::RestoreMode()
     fullscreen_mode = false;
 }
 
-bool Native12SwapChain::SoftwareAdapter()
-{
-    if (software_adapter_known) return software_adapter;
-    software_adapter_known = true;
-    software_adapter = false;
-    DXGI_ADAPTER_DESC adapter_desc;
-    if (FAILED(device->adapter->GetDesc(&adapter_desc))) return false;
-    D3DKMT_OPENADAPTERFROMLUID open_self = {};
-    open_self.AdapterLuid = adapter_desc.AdapterLuid;
-    if (D3DKMTOpenAdapterFromLuid(&open_self) >= 0)
-    {
-        D3DKMT_ADAPTERTYPE self_type = {};
-        D3DKMT_QUERYADAPTERINFO self_query = {};
-        self_query.hAdapter = open_self.hAdapter;
-        self_query.Type = KMTQAITYPE_ADAPTERTYPE;
-        self_query.pPrivateDriverData = &self_type;
-        self_query.PrivateDriverDataSize = sizeof(self_type);
-        software_adapter = D3DKMTQueryAdapterInfo(&self_query) >= 0 &&
-                           self_type.SoftwareDevice != 0;
-        D3DKMT_CLOSEADAPTER close_self = {};
-        close_self.hAdapter = open_self.hAdapter;
-        D3DKMTCloseAdapter(&close_self);
-    }
-    return software_adapter;
-}
-
 bool Native12SwapChain::ForeignAdapter()
 {
     if (foreign_known) return foreign;
@@ -1090,11 +1061,29 @@ bool Native12SwapChain::ForeignAdapter()
     if (open.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
             && open.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart)
         return false;
-    /* BasicRender (SoftwareDevice) backs its swapchain with shareable
-     * system-memory KMT allocations that DWM's ImportForeign reads on
-     * composition cadence (~60 Hz), avoiding per-frame client readback. */
-    if (SoftwareAdapter())
-        return false;
+    {
+        /* BasicRender (SoftwareDevice) backs its swapchain with shareable
+         * system-memory KMT allocations that DWM's ImportForeign reads on
+         * composition cadence (~60 Hz), avoiding per-frame client readback. */
+        D3DKMT_OPENADAPTERFROMLUID open_self = {};
+        open_self.AdapterLuid = adapter_desc.AdapterLuid;
+        if (D3DKMTOpenAdapterFromLuid(&open_self) >= 0)
+        {
+            D3DKMT_ADAPTERTYPE self_type = {};
+            D3DKMT_QUERYADAPTERINFO self_query = {};
+            self_query.hAdapter = open_self.hAdapter;
+            self_query.Type = KMTQAITYPE_ADAPTERTYPE;
+            self_query.pPrivateDriverData = &self_type;
+            self_query.PrivateDriverDataSize = sizeof(self_type);
+            bool is_software = D3DKMTQueryAdapterInfo(&self_query) >= 0 &&
+                               self_type.SoftwareDevice != 0;
+            D3DKMT_CLOSEADAPTER close_self = {};
+            close_self.hAdapter = open_self.hAdapter;
+            D3DKMTCloseAdapter(&close_self);
+            if (is_software)
+                return false;
+        }
+    }
     if (!display_renders && factory)
     {
         IDXGIAdapter *first_adapter = NULL;
@@ -1769,7 +1758,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed && !record.composition && !record.exchange.Window) SetEvent(release);
+        if (completed && !record.exchange.Window) SetEvent(release);
         else if (completed)
         {
             ResetEvent(release);

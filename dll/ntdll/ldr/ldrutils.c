@@ -2124,6 +2124,13 @@ lookinhash:
     {
         /* FIXME: if we get redirected dll it means that we also get a full path so we need to find its filename for the hash lookup */
 
+        if (LdrpNtDllDataTableEntry &&
+            RtlEqualUnicodeString(DllName, &LdrpNtDllDataTableEntry->BaseDllName, TRUE))
+        {
+            *LdrEntry = LdrpNtDllDataTableEntry;
+            return TRUE;
+        }
+
         /* Get hash index */
         RtlHashUnicodeString(DllName, TRUE, HASH_STRING_ALGORITHM_X65599, &HashIndex);
         HashIndex &= (LDR_HASH_TABLE_ENTRIES - 1);
