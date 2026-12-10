@@ -481,7 +481,7 @@ static void TriggerMultiplyDirectedInexact(unsigned int RoundingMode, int Negati
 }
 
 DECLSPEC_NOINLINE
-static void TriggerMultiplyUnderflowInexact(int Negative)
+static void TriggerMultiplyUnderflowInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
     static volatile double PositiveLeft = 1e-300;
@@ -489,6 +489,7 @@ static void TriggerMultiplyUnderflowInexact(int Negative)
     static volatile double Right = 1e-10;
     const volatile double *Left = Negative ? &NegativeLeft : &PositiveLeft;
 
+    SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
                          "movsd %[right], %%xmm1\n\t"
                          "mulsd %%xmm1, %%xmm0\n\t"
@@ -499,7 +500,15 @@ static void TriggerMultiplyUnderflowInexact(int Negative)
 #else
     volatile double Left = Negative ? -1e-300 : 1e-300;
     volatile double Right = 1e-10;
+    unsigned int Control = _RC_NEAR;
 
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    else if (RoundingMode == 3)
+        Control = _RC_CHOP;
+    _controlfp_s(NULL, Control, _MCW_RC);
     DivideSink = Left * Right;
 #endif
 }
@@ -1153,7 +1162,7 @@ static void TriggerDivideInexact(void)
 }
 
 DECLSPEC_NOINLINE
-static void TriggerDivideUnderflowInexact(int Negative)
+static void TriggerDivideUnderflowInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
     static volatile double PositiveLeft = 1e-300;
@@ -1161,6 +1170,7 @@ static void TriggerDivideUnderflowInexact(int Negative)
     static volatile double Right = 1e20;
     const volatile double *Left = Negative ? &NegativeLeft : &PositiveLeft;
 
+    SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
                          "movsd %[right], %%xmm1\n\t"
                          "divsd %%xmm1, %%xmm0\n\t"
@@ -1171,7 +1181,15 @@ static void TriggerDivideUnderflowInexact(int Negative)
 #else
     volatile double Left = Negative ? -1e-300 : 1e-300;
     volatile double Right = 1e20;
+    unsigned int Control = _RC_NEAR;
 
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    else if (RoundingMode == 3)
+        Control = _RC_CHOP;
+    _controlfp_s(NULL, Control, _MCW_RC);
     DivideSink = Left / Right;
 #endif
 }
@@ -1318,7 +1336,19 @@ START_TEST(runtime_fpieee_child)
         {
             if (InexactMode)
             {
-                if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                if (strstr(Mode, "underflow") != NULL)
+                {
+                    unsigned int RoundingMode = 0;
+
+                    if (strstr(Mode, "down") != NULL)
+                        RoundingMode = 1;
+                    else if (strstr(Mode, "up") != NULL)
+                        RoundingMode = 2;
+                    else if (strstr(Mode, "chop") != NULL)
+                        RoundingMode = 3;
+                    TriggerMultiplyUnderflowInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+                }
+                else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                     strstr(Mode, "chop") != NULL)
                 {
                     unsigned int RoundingMode = 3;
@@ -1328,10 +1358,6 @@ START_TEST(runtime_fpieee_child)
                     else if (strstr(Mode, "up") != NULL)
                         RoundingMode = 2;
                     TriggerMultiplyDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
-                }
-                else if (strstr(Mode, "underflow") != NULL)
-                {
-                    TriggerMultiplyUnderflowInexact(strstr(Mode, "neg") != NULL);
                 }
                 else
                 {
@@ -1508,7 +1534,19 @@ START_TEST(runtime_fpieee_child)
         }
         else if (InexactMode)
         {
-            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+            if (strstr(Mode, "underflow") != NULL)
+            {
+                unsigned int RoundingMode = 0;
+
+                if (strstr(Mode, "down") != NULL)
+                    RoundingMode = 1;
+                else if (strstr(Mode, "up") != NULL)
+                    RoundingMode = 2;
+                else if (strstr(Mode, "chop") != NULL)
+                    RoundingMode = 3;
+                TriggerDivideUnderflowInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+            }
+            else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                 strstr(Mode, "chop") != NULL)
             {
                 unsigned int RoundingMode = 3;
@@ -1518,10 +1556,6 @@ START_TEST(runtime_fpieee_child)
                 else if (strstr(Mode, "up") != NULL)
                     RoundingMode = 2;
                 TriggerDivideDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
-            }
-            else if (strstr(Mode, "underflow") != NULL)
-            {
-                TriggerDivideUnderflowInexact(strstr(Mode, "neg") != NULL);
             }
             else
             {
@@ -1688,6 +1722,30 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "divunderflowinexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:5d7fa01712e8f047:0;");
     RunFpieeeCase(ExePath, "divunderflowneginexactexecute", "fp:c0000093:0:0:1:1:0:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
     RunFpieeeCase(ExePath, "divunderflowneginexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:dd7fa01712e8f047:0;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactdownexecute", "fp:c0000093:0:0:1:1:1:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:8:0:0:1;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactdownkeepresume", "fp:c0000093:0:0:-1:1:1:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:8:0:5f92688b70e62b10:0;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactupexecute", "fp:c0000093:0:0:1:1:2:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:8:3:0:1;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactupkeepresume", "fp:c0000093:0:0:-1:1:2:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:8:3:5f92688b70e62b11:0;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactchopexecute", "fp:c0000093:0:0:1:1:3:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:8:0:0:1;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactchopkeepresume", "fp:c0000093:0:0:-1:1:3:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:8:0:5f92688b70e62b10:0;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactnegdownexecute", "fp:c0000093:0:0:1:1:1:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:8:3:0:1;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactnegdownkeepresume", "fp:c0000093:0:0:-1:1:1:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:8:3:df92688b70e62b11:0;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactnegupexecute", "fp:c0000093:0:0:1:1:2:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:8:0:0:1;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactnegupkeepresume", "fp:c0000093:0:0:-1:1:2:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:8:0:df92688b70e62b10:0;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactnegchopexecute", "fp:c0000093:0:0:1:1:3:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:8:0:0:1;");
+    RunFpieeeCase(ExePath, "muldirunderflowinexactnegchopkeepresume", "fp:c0000093:0:0:-1:1:3:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:8:0:df92688b70e62b10:0;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactdownexecute", "fp:c0000093:0:0:1:1:1:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactdownkeepresume", "fp:c0000093:0:0:-1:1:1:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:5d7fa01712e8f047:0;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactupexecute", "fp:c0000093:0:0:1:1:2:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactupkeepresume", "fp:c0000093:0:0:-1:1:2:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:4:0:5d7fa01712e8f048:0;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactchopexecute", "fp:c0000093:0:0:1:1:3:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactchopkeepresume", "fp:c0000093:0:0:-1:1:3:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:5d7fa01712e8f047:0;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactnegdownexecute", "fp:c0000093:0:0:1:1:1:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactnegdownkeepresume", "fp:c0000093:0:0:-1:1:1:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:4:0:dd7fa01712e8f048:0;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactnegupexecute", "fp:c0000093:0:0:1:1:2:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactnegupkeepresume", "fp:c0000093:0:0:-1:1:2:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:dd7fa01712e8f047:0;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactnegchopexecute", "fp:c0000093:0:0:1:1:3:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
+    RunFpieeeCase(ExePath, "divdirunderflowinexactnegchopkeepresume", "fp:c0000093:0:0:-1:1:3:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:dd7fa01712e8f047:0;");
     RunFpieeeCase(ExePath, "muldirinexactdownexecute", "fp:c000008f:0:0:1:1:1:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:0:1;");
     RunFpieeeCase(ExePath, "muldirinexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "muldirinexactupexecute", "fp:c000008f:0:0:1:1:2:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:0:15:0:0:1;");
