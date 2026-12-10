@@ -14,15 +14,26 @@
 
 #define CD_TAG 'vDdC'
 
+#define IOCTL_CONDRV_GET_MODE              CTL_CODE(FILE_DEVICE_CONSOLE,  0, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_SET_MODE              CTL_CODE(FILE_DEVICE_CONSOLE,  1, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_READ_CONSOLE          CTL_CODE(FILE_DEVICE_CONSOLE, 10, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_READ_FILE             CTL_CODE(FILE_DEVICE_CONSOLE, 11, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_READ_INPUT            CTL_CODE(FILE_DEVICE_CONSOLE, 12, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_WRITE_INPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 13, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_CONDRV_PEEK                  CTL_CODE(FILE_DEVICE_CONSOLE, 14, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_GET_INPUT_INFO        CTL_CODE(FILE_DEVICE_CONSOLE, 15, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_SET_INPUT_INFO        CTL_CODE(FILE_DEVICE_CONSOLE, 16, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_CONDRV_GET_TITLE             CTL_CODE(FILE_DEVICE_CONSOLE, 17, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_SET_TITLE             CTL_CODE(FILE_DEVICE_CONSOLE, 18, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_CTRL_EVENT            CTL_CODE(FILE_DEVICE_CONSOLE, 19, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_FLUSH                 CTL_CODE(FILE_DEVICE_CONSOLE, 21, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_GET_PROCESS_LIST      CTL_CODE(FILE_DEVICE_CONSOLE, 23, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_READ_CONSOLE_CONTROL  CTL_CODE(FILE_DEVICE_CONSOLE, 24, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_GET_INPUT_COUNT       CTL_CODE(FILE_DEVICE_CONSOLE, 25, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_WRITE_CONSOLE         CTL_CODE(FILE_DEVICE_CONSOLE, 30, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_WRITE_FILE            CTL_CODE(FILE_DEVICE_CONSOLE, 31, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_CONDRV_GET_OUTPUT_INFO       CTL_CODE(FILE_DEVICE_CONSOLE, 34, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_SET_OUTPUT_INFO       CTL_CODE(FILE_DEVICE_CONSOLE, 35, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_ACTIVATE              CTL_CODE(FILE_DEVICE_CONSOLE, 36, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_BIND_PID              CTL_CODE(FILE_DEVICE_CONSOLE, 51, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_SETUP_INPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 60, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -45,14 +56,48 @@
 #define CD_IO_DISCONNECT    2
 #define CD_IO_CREATE_OBJECT 3
 #define CD_IO_CLOSE_OBJECT  4
+#define CD_IO_RAW_WRITE     5
+#define CD_IO_RAW_READ      6
 #define CD_IO_USER_DEFINED  7
 
 #define CD_IO_OBJECT_CURRENT_INPUT  1
 #define CD_IO_OBJECT_CURRENT_OUTPUT 2
 
-#define CD_API_WRITE_CONSOLE 0x01000006
+#define CD_API_GET_CP                     0x01000000
+#define CD_API_GET_MODE                   0x01000001
+#define CD_API_SET_MODE                   0x01000002
+#define CD_API_GET_NUMBER_OF_INPUT_EVENTS 0x01000003
+#define CD_API_GET_CONSOLE_INPUT          0x01000004
+#define CD_API_READ_CONSOLE               0x01000005
+#define CD_API_WRITE_CONSOLE              0x01000006
+#define CD_API_FLUSH_INPUT_BUFFER         0x02000003
+#define CD_API_SET_CP                     0x02000004
+#define CD_API_GET_CURSOR_INFO            0x02000005
+#define CD_API_SET_CURSOR_INFO            0x02000006
+#define CD_API_GET_SCREEN_BUFFER_INFO     0x02000007
+#define CD_API_SET_SCREEN_BUFFER_SIZE     0x02000009
+#define CD_API_SET_CURSOR_POSITION        0x0200000A
+#define CD_API_SET_TEXT_ATTRIBUTE         0x0200000D
+#define CD_API_SET_WINDOW_INFO            0x0200000E
+#define CD_API_WRITE_CONSOLE_INPUT        0x02000010
+#define CD_API_GET_TITLE                  0x02000014
+#define CD_API_SET_TITLE                  0x02000015
+
+#define CD_READ_NOREMOVE 0x0001
+#define CD_READ_NOWAIT   0x0002
+
+#define CD_WINE_SET_INPUT_CP              0x0001
+#define CD_WINE_SET_OUTPUT_CP             0x0002
+#define CD_WINE_SET_OUTPUT_CURSOR_GEOM    0x0001
+#define CD_WINE_SET_OUTPUT_CURSOR_POS     0x0002
+#define CD_WINE_SET_OUTPUT_SIZE           0x0004
+#define CD_WINE_SET_OUTPUT_ATTR           0x0008
+#define CD_WINE_SET_OUTPUT_DISPLAY_WINDOW 0x0010
+#define CD_WINE_SET_OUTPUT_SUPPORTED      0x001f
+
+#define CD_INPUT_RECORD_SIZE 20
 #define CD_IO_TRANSFER_LIMIT (MAXUSHORT * 0x100)
-#define CD_IO_PREFIX_MAX     32
+#define CD_IO_MSG_MAX        128
 
 typedef struct _CD_IO_DESCRIPTOR
 {
@@ -110,13 +155,163 @@ typedef struct _CD_MSG_HEADER
     ULONG ApiDescriptorSize;
 } CD_MSG_HEADER, *PCD_MSG_HEADER;
 
+typedef struct _CD_COORD
+{
+    SHORT X;
+    SHORT Y;
+} CD_COORD, *PCD_COORD;
+
+typedef struct _CD_SMALL_RECT
+{
+    SHORT Left;
+    SHORT Top;
+    SHORT Right;
+    SHORT Bottom;
+} CD_SMALL_RECT, *PCD_SMALL_RECT;
+
 typedef struct _CD_WRITECONSOLE_MSG
 {
     ULONG NumBytes;
     BOOLEAN Unicode;
 } CD_WRITECONSOLE_MSG, *PCD_WRITECONSOLE_MSG;
 
-C_ASSERT(sizeof(CD_MSG_HEADER) + sizeof(CD_WRITECONSOLE_MSG) <= CD_IO_PREFIX_MAX);
+typedef struct _CD_CP_MSG
+{
+    ULONG CodePage;
+    BOOLEAN Output;
+} CD_CP_MSG, *PCD_CP_MSG;
+
+typedef struct _CD_MODE_MSG
+{
+    ULONG Mode;
+} CD_MODE_MSG, *PCD_MODE_MSG;
+
+typedef struct _CD_GETCONSOLEINPUT_MSG
+{
+    ULONG NumRecords;
+    USHORT Flags;
+    BOOLEAN Unicode;
+} CD_GETCONSOLEINPUT_MSG, *PCD_GETCONSOLEINPUT_MSG;
+
+typedef struct _CD_READCONSOLE_MSG
+{
+    BOOLEAN Unicode;
+    BOOLEAN ProcessControlZ;
+    USHORT ExeNameLength;
+    ULONG InitialNumBytes;
+    ULONG CtrlWakeupMask;
+    ULONG ControlKeyState;
+    ULONG NumBytes;
+} CD_READCONSOLE_MSG, *PCD_READCONSOLE_MSG;
+
+typedef struct _CD_CURSORINFO_MSG
+{
+    ULONG CursorSize;
+    BOOLEAN Visible;
+} CD_CURSORINFO_MSG, *PCD_CURSORINFO_MSG;
+
+typedef struct _CD_SCREENBUFFERINFO_MSG
+{
+    CD_COORD Size;
+    CD_COORD CursorPosition;
+    CD_COORD ScrollPosition;
+    USHORT Attributes;
+    CD_COORD CurrentWindowSize;
+    CD_COORD MaximumWindowSize;
+    USHORT PopupAttributes;
+    BOOLEAN FullscreenSupported;
+    ULONG ColorTable[16];
+} CD_SCREENBUFFERINFO_MSG, *PCD_SCREENBUFFERINFO_MSG;
+
+typedef struct _CD_SETWINDOWINFO_MSG
+{
+    BOOLEAN Absolute;
+    CD_SMALL_RECT Window;
+} CD_SETWINDOWINFO_MSG, *PCD_SETWINDOWINFO_MSG;
+
+typedef struct _CD_WRITECONSOLEINPUT_MSG
+{
+    ULONG NumRecords;
+    BOOLEAN Unicode;
+    BOOLEAN Append;
+} CD_WRITECONSOLEINPUT_MSG, *PCD_WRITECONSOLEINPUT_MSG;
+
+typedef struct _CD_GETTITLE_MSG
+{
+    ULONG TitleLength;
+    BOOLEAN Unicode;
+    BOOLEAN Original;
+} CD_GETTITLE_MSG, *PCD_GETTITLE_MSG;
+
+typedef struct _CD_SETTITLE_MSG
+{
+    BOOLEAN Unicode;
+} CD_SETTITLE_MSG, *PCD_SETTITLE_MSG;
+
+C_ASSERT(sizeof(CD_MSG_HEADER) + sizeof(CD_SCREENBUFFERINFO_MSG) <= CD_IO_MSG_MAX);
+
+typedef struct _CD_WINE_INPUT_INFO
+{
+    ULONG InputCp;
+    ULONG OutputCp;
+} CD_WINE_INPUT_INFO, *PCD_WINE_INPUT_INFO;
+
+typedef struct _CD_WINE_INPUT_INFO_PARAMS
+{
+    ULONG Mask;
+    CD_WINE_INPUT_INFO Info;
+} CD_WINE_INPUT_INFO_PARAMS, *PCD_WINE_INPUT_INFO_PARAMS;
+
+typedef struct _CD_WINE_OUTPUT_INFO
+{
+    SHORT CursorSize;
+    SHORT CursorVisible;
+    SHORT CursorX;
+    SHORT CursorY;
+    SHORT Width;
+    SHORT Height;
+    SHORT Attr;
+    SHORT PopupAttr;
+    SHORT WinLeft;
+    SHORT WinTop;
+    SHORT WinRight;
+    SHORT WinBottom;
+    SHORT MaxWidth;
+    SHORT MaxHeight;
+    SHORT FontWidth;
+    SHORT FontHeight;
+    SHORT FontWeight;
+    SHORT FontPitchFamily;
+    ULONG ColorMap[16];
+} CD_WINE_OUTPUT_INFO, *PCD_WINE_OUTPUT_INFO;
+
+typedef struct _CD_WINE_OUTPUT_INFO_PARAMS
+{
+    ULONG Mask;
+    CD_WINE_OUTPUT_INFO Info;
+} CD_WINE_OUTPUT_INFO_PARAMS, *PCD_WINE_OUTPUT_INFO_PARAMS;
+
+typedef struct _CD_WINE_TITLE_PARAMS
+{
+    ULONG TitleLength;
+    WCHAR Buffer[1];
+} CD_WINE_TITLE_PARAMS, *PCD_WINE_TITLE_PARAMS;
+
+typedef struct _CD_WIN_STATE
+{
+    ULONG Step;
+    ULONG Function;
+    ULONG MsgSize;
+    ULONG ApiSize;
+    ULONG InOffset;
+    ULONG InSize;
+    ULONG OutPayload;
+    ULONG Room;
+    ULONG ReplySize;
+    PUCHAR Out;
+    PUCHAR Reply;
+    UCHAR Msg[CD_IO_MSG_MAX];
+} CD_WIN_STATE, *PCD_WIN_STATE;
 
 NTSYSAPI
 NTSTATUS
@@ -233,6 +428,7 @@ typedef struct _CD_REQUEST
     ULONGLONG Identifier;
     ULONG_PTR WinProcess;
     ULONG_PTR WinObject;
+    PCD_WIN_STATE Win;
 } CD_REQUEST, *PCD_REQUEST;
 
 typedef struct _CD_PROCESS
@@ -478,12 +674,37 @@ CdWinSupported(
         case CD_IO_DISCONNECT:
         case CD_IO_CREATE_OBJECT:
         case CD_IO_CLOSE_OBJECT:
+        case IOCTL_CONDRV_GET_MODE:
+        case IOCTL_CONDRV_SET_MODE:
+        case IOCTL_CONDRV_GET_INPUT_INFO:
+        case IOCTL_CONDRV_SET_INPUT_INFO:
+        case IOCTL_CONDRV_GET_INPUT_COUNT:
+        case IOCTL_CONDRV_READ_INPUT:
+        case IOCTL_CONDRV_PEEK:
+        case IOCTL_CONDRV_WRITE_INPUT:
+        case IOCTL_CONDRV_FLUSH:
+        case IOCTL_CONDRV_READ_FILE:
+        case IOCTL_CONDRV_WRITE_FILE:
+        case IOCTL_CONDRV_READ_CONSOLE:
+        case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
         case IOCTL_CONDRV_WRITE_CONSOLE:
+        case IOCTL_CONDRV_GET_TITLE:
+        case IOCTL_CONDRV_SET_TITLE:
+        case IOCTL_CONDRV_GET_OUTPUT_INFO:
+        case IOCTL_CONDRV_SET_OUTPUT_INFO:
             return TRUE;
         default:
-            /* TODO: translate the remaining client requests into Windows console API messages */
+            /* TODO: translate the screen buffer contents, window, alias, history and mouse requests */
             return FALSE;
     }
+}
+
+static
+BOOLEAN
+CdWinTranslated(
+    _In_ ULONG Code)
+{
+    return Code > CD_IO_CLOSE_OBJECT;
 }
 
 static
@@ -501,6 +722,473 @@ CdWinSetTarget(
     else if (Attached)
         Request->WinObject = (File->Type == CdFileScreen || File->Type == CdFileOutput) ?
                              Attached->OutputCookie : Attached->InputCookie;
+}
+
+static
+NTSTATUS
+CdWinApi(
+    _Inout_ PCD_WIN_STATE Win,
+    _In_ ULONG ApiNumber,
+    _In_reads_bytes_opt_(Size) const VOID *Api,
+    _In_ ULONG Size)
+{
+    PCD_MSG_HEADER Header = (PCD_MSG_HEADER)Win->Msg;
+
+    ASSERT(sizeof(*Header) + Size <= sizeof(Win->Msg));
+    Win->Function = CD_IO_USER_DEFINED;
+    Header->ApiNumber = ApiNumber;
+    Header->ApiDescriptorSize = Size;
+    if (Size)
+        RtlCopyMemory(Header + 1, Api, Size);
+    Win->ApiSize = Size;
+    Win->MsgSize = sizeof(*Header) + Size;
+    return STATUS_SUCCESS;
+}
+
+static
+ULONG
+CdWinSteps(
+    _In_ ULONG Code)
+{
+    switch (Code)
+    {
+        case IOCTL_CONDRV_GET_INPUT_INFO:
+        case IOCTL_CONDRV_SET_INPUT_INFO:
+        case IOCTL_CONDRV_GET_OUTPUT_INFO:
+            return 2;
+        case IOCTL_CONDRV_SET_OUTPUT_INFO:
+            return 5;
+        default:
+            return 1;
+    }
+}
+
+static
+NTSTATUS
+CdWinBuild(
+    _In_ PCD_REQUEST Request,
+    _Inout_ PCD_WIN_STATE Win)
+{
+    PUCHAR In = Request->InData;
+    ULONG InSize = Request->InSize;
+    ULONG OutSize = Win->Room;
+
+    if (InSize && !In)
+        return STATUS_CANCELLED;
+    Win->Function = 0;
+    Win->MsgSize = 0;
+    Win->ApiSize = 0;
+    Win->InOffset = 0;
+    Win->InSize = 0;
+    Win->OutPayload = 0;
+
+    switch (Request->Code)
+    {
+        case IOCTL_CONDRV_GET_MODE:
+        {
+            CD_MODE_MSG Message = { 0 };
+
+            if (OutSize < sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            return CdWinApi(Win, CD_API_GET_MODE, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_SET_MODE:
+        {
+            CD_MODE_MSG Message;
+
+            if (InSize != sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            Message.Mode = *(PULONG)In;
+            return CdWinApi(Win, CD_API_SET_MODE, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_GET_INPUT_INFO:
+        {
+            CD_CP_MSG Message = { 0 };
+
+            if (OutSize < sizeof(CD_WINE_INPUT_INFO))
+                return STATUS_INVALID_PARAMETER;
+            Message.Output = (Win->Step == 1);
+            return CdWinApi(Win, CD_API_GET_CP, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_SET_INPUT_INFO:
+        {
+            PCD_WINE_INPUT_INFO_PARAMS Params = (PCD_WINE_INPUT_INFO_PARAMS)In;
+            CD_CP_MSG Message = { 0 };
+
+            if (InSize < sizeof(*Params))
+                return STATUS_INVALID_PARAMETER;
+            if (Win->Step == 0)
+            {
+                if (!(Params->Mask & CD_WINE_SET_INPUT_CP))
+                    return STATUS_NO_MORE_ENTRIES;
+                Message.CodePage = Params->Info.InputCp;
+            }
+            else
+            {
+                if (!(Params->Mask & CD_WINE_SET_OUTPUT_CP))
+                    return STATUS_NO_MORE_ENTRIES;
+                Message.CodePage = Params->Info.OutputCp;
+                Message.Output = TRUE;
+            }
+            return CdWinApi(Win, CD_API_SET_CP, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_GET_INPUT_COUNT:
+        {
+            ULONG Count = 0;
+
+            if (OutSize < sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            return CdWinApi(Win, CD_API_GET_NUMBER_OF_INPUT_EVENTS, &Count, sizeof(Count));
+        }
+
+        case IOCTL_CONDRV_READ_INPUT:
+        case IOCTL_CONDRV_PEEK:
+        {
+            CD_GETCONSOLEINPUT_MSG Message = { 0 };
+
+            Message.Flags = (Request->Code == IOCTL_CONDRV_PEEK) ? (CD_READ_NOREMOVE | CD_READ_NOWAIT) : 0;
+            Message.Unicode = TRUE;
+            Win->OutPayload = OutSize - OutSize % CD_INPUT_RECORD_SIZE;
+            return CdWinApi(Win, CD_API_GET_CONSOLE_INPUT, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_WRITE_INPUT:
+        {
+            CD_WRITECONSOLEINPUT_MSG Message = { 0 };
+
+            if (InSize % CD_INPUT_RECORD_SIZE)
+                return STATUS_INVALID_PARAMETER;
+            Message.Unicode = TRUE;
+            Message.Append = TRUE;
+
+            Win->InSize = InSize;
+            return CdWinApi(Win, CD_API_WRITE_CONSOLE_INPUT, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_FLUSH:
+            return CdWinApi(Win, CD_API_FLUSH_INPUT_BUFFER, NULL, 0);
+
+        case IOCTL_CONDRV_READ_FILE:
+            Win->Function = CD_IO_RAW_READ;
+            Win->OutPayload = OutSize;
+            return STATUS_SUCCESS;
+
+        case IOCTL_CONDRV_WRITE_FILE:
+            Win->Function = CD_IO_RAW_WRITE;
+
+            Win->InSize = InSize;
+            return STATUS_SUCCESS;
+
+        case IOCTL_CONDRV_WRITE_CONSOLE:
+        {
+            CD_WRITECONSOLE_MSG Message = { 0 };
+
+            Message.NumBytes = InSize;
+            Message.Unicode = TRUE;
+
+            Win->InSize = InSize;
+            return CdWinApi(Win, CD_API_WRITE_CONSOLE, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_READ_CONSOLE:
+        case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
+        {
+            CD_READCONSOLE_MSG Message = { 0 };
+
+            Message.Unicode = TRUE;
+            Win->OutPayload = OutSize;
+            if (Request->Code == IOCTL_CONDRV_READ_CONSOLE_CONTROL)
+            {
+                if (InSize < sizeof(ULONG) || OutSize < sizeof(ULONG))
+                    return STATUS_INVALID_PARAMETER;
+                Message.CtrlWakeupMask = *(PULONG)In;
+                Message.InitialNumBytes = InSize - sizeof(ULONG);
+                Win->InOffset = sizeof(ULONG);
+                Win->InSize = InSize - sizeof(ULONG);
+                Win->OutPayload = OutSize - sizeof(ULONG);
+            }
+            /* TODO: send the executable name the server keys command history and aliases on */
+            return CdWinApi(Win, CD_API_READ_CONSOLE, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_GET_TITLE:
+        {
+            CD_GETTITLE_MSG Message = { 0 };
+
+            if (InSize != sizeof(ULONG) || OutSize < sizeof(CD_WINE_TITLE_PARAMS))
+                return STATUS_INVALID_PARAMETER;
+            Message.Unicode = TRUE;
+            Message.Original = !*(PULONG)In;
+            Win->OutPayload = (OutSize - sizeof(CD_WINE_TITLE_PARAMS)) & ~(sizeof(WCHAR) - 1);
+            return CdWinApi(Win, CD_API_GET_TITLE, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_SET_TITLE:
+        {
+            CD_SETTITLE_MSG Message = { 0 };
+
+            if (InSize % sizeof(WCHAR))
+                return STATUS_INVALID_PARAMETER;
+            Message.Unicode = TRUE;
+
+            Win->InSize = InSize;
+            return CdWinApi(Win, CD_API_SET_TITLE, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_GET_OUTPUT_INFO:
+            if (OutSize < sizeof(CD_WINE_OUTPUT_INFO))
+                return STATUS_INVALID_PARAMETER;
+            if (Win->Step == 0)
+            {
+                CD_SCREENBUFFERINFO_MSG Message = { 0 };
+
+                return CdWinApi(Win, CD_API_GET_SCREEN_BUFFER_INFO, &Message, sizeof(Message));
+            }
+            else
+            {
+                CD_CURSORINFO_MSG Message = { 0 };
+
+                return CdWinApi(Win, CD_API_GET_CURSOR_INFO, &Message, sizeof(Message));
+            }
+
+        case IOCTL_CONDRV_SET_OUTPUT_INFO:
+        {
+            PCD_WINE_OUTPUT_INFO_PARAMS Params = (PCD_WINE_OUTPUT_INFO_PARAMS)In;
+
+            if (InSize < sizeof(*Params))
+                return STATUS_INVALID_PARAMETER;
+            /* TODO: send SetScreenBufferInfo for the pop-up colors and maximum size, and the font */
+            if (Params->Mask & ~CD_WINE_SET_OUTPUT_SUPPORTED)
+                return STATUS_NOT_SUPPORTED;
+            switch (Win->Step)
+            {
+                case 0:
+                {
+                    CD_CURSORINFO_MSG Message = { 0 };
+
+                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_CURSOR_GEOM))
+                        return STATUS_NO_MORE_ENTRIES;
+                    Message.CursorSize = Params->Info.CursorSize;
+                    Message.Visible = (Params->Info.CursorVisible != 0);
+                    return CdWinApi(Win, CD_API_SET_CURSOR_INFO, &Message, sizeof(Message));
+                }
+
+                case 1:
+                {
+                    CD_COORD Position;
+
+                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_CURSOR_POS))
+                        return STATUS_NO_MORE_ENTRIES;
+                    Position.X = Params->Info.CursorX;
+                    Position.Y = Params->Info.CursorY;
+                    return CdWinApi(Win, CD_API_SET_CURSOR_POSITION, &Position, sizeof(Position));
+                }
+
+                case 2:
+                {
+                    CD_COORD Size;
+
+                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_SIZE))
+                        return STATUS_NO_MORE_ENTRIES;
+                    Size.X = Params->Info.Width;
+                    Size.Y = Params->Info.Height;
+                    return CdWinApi(Win, CD_API_SET_SCREEN_BUFFER_SIZE, &Size, sizeof(Size));
+                }
+
+                case 3:
+                {
+                    USHORT Attributes;
+
+                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_ATTR))
+                        return STATUS_NO_MORE_ENTRIES;
+                    Attributes = (USHORT)Params->Info.Attr;
+                    return CdWinApi(Win, CD_API_SET_TEXT_ATTRIBUTE, &Attributes, sizeof(Attributes));
+                }
+
+                default:
+                {
+                    CD_SETWINDOWINFO_MSG Message = { 0 };
+
+                    ASSERT(Win->Step == 4);
+                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_DISPLAY_WINDOW))
+                        return STATUS_NO_MORE_ENTRIES;
+                    Message.Absolute = TRUE;
+                    Message.Window.Left = Params->Info.WinLeft;
+                    Message.Window.Top = Params->Info.WinTop;
+                    Message.Window.Right = Params->Info.WinRight;
+                    Message.Window.Bottom = Params->Info.WinBottom;
+                    return CdWinApi(Win, CD_API_SET_WINDOW_INFO, &Message, sizeof(Message));
+                }
+            }
+        }
+
+        default:
+            ASSERT(FALSE);
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
+static
+VOID
+CdWinParse(
+    _In_ PCD_REQUEST Request,
+    _Inout_ PCD_WIN_STATE Win,
+    _In_ ULONG_PTR Information)
+{
+    PUCHAR Api = Win->Out;
+    PUCHAR Payload = Win->Out + Win->ApiSize;
+    ULONG Size = (ULONG)min(Information, (ULONG_PTR)Win->OutPayload);
+
+    switch (Request->Code)
+    {
+        case IOCTL_CONDRV_GET_MODE:
+            RtlCopyMemory(Win->Reply, &((PCD_MODE_MSG)Api)->Mode, sizeof(ULONG));
+            Win->ReplySize = sizeof(ULONG);
+            break;
+
+        case IOCTL_CONDRV_GET_INPUT_INFO:
+        {
+            PCD_WINE_INPUT_INFO Info = (PCD_WINE_INPUT_INFO)Win->Reply;
+
+            if (Win->Step == 0)
+                Info->InputCp = ((PCD_CP_MSG)Api)->CodePage;
+            else
+                Info->OutputCp = ((PCD_CP_MSG)Api)->CodePage;
+            Win->ReplySize = sizeof(*Info);
+            break;
+        }
+
+        case IOCTL_CONDRV_GET_INPUT_COUNT:
+            RtlCopyMemory(Win->Reply, Api, sizeof(ULONG));
+            Win->ReplySize = sizeof(ULONG);
+            break;
+
+        case IOCTL_CONDRV_READ_INPUT:
+        case IOCTL_CONDRV_PEEK:
+        {
+            ULONG Records = ((PCD_GETCONSOLEINPUT_MSG)Api)->NumRecords;
+
+            Size = min(Size, min(Records, Win->OutPayload / CD_INPUT_RECORD_SIZE) * CD_INPUT_RECORD_SIZE);
+            RtlCopyMemory(Win->Reply, Payload, Size);
+            Win->ReplySize = Size;
+            break;
+        }
+
+        case IOCTL_CONDRV_READ_FILE:
+            RtlCopyMemory(Win->Reply, Win->Out, Size);
+            Win->ReplySize = Size;
+            break;
+
+        case IOCTL_CONDRV_READ_CONSOLE:
+            Size = min(Size, ((PCD_READCONSOLE_MSG)Api)->NumBytes);
+            RtlCopyMemory(Win->Reply, Payload, Size);
+            Win->ReplySize = Size;
+            break;
+
+        case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
+            Size = min(Size, ((PCD_READCONSOLE_MSG)Api)->NumBytes);
+            RtlCopyMemory(Win->Reply, &((PCD_READCONSOLE_MSG)Api)->ControlKeyState, sizeof(ULONG));
+            RtlCopyMemory(Win->Reply + sizeof(ULONG), Payload, Size);
+            Win->ReplySize = sizeof(ULONG) + Size;
+            break;
+
+        case IOCTL_CONDRV_GET_TITLE:
+        {
+            PCD_WINE_TITLE_PARAMS Title = (PCD_WINE_TITLE_PARAMS)Win->Reply;
+
+            Size &= ~(sizeof(WCHAR) - 1);
+            Title->TitleLength = ((PCD_GETTITLE_MSG)Api)->TitleLength;
+            RtlCopyMemory(Title->Buffer, Payload, Size);
+            Win->ReplySize = sizeof(*Title) + Size;
+            break;
+        }
+
+        case IOCTL_CONDRV_GET_OUTPUT_INFO:
+        {
+            PCD_WINE_OUTPUT_INFO Info = (PCD_WINE_OUTPUT_INFO)Win->Reply;
+
+            if (Win->Step == 0)
+            {
+                PCD_SCREENBUFFERINFO_MSG Message = (PCD_SCREENBUFFERINFO_MSG)Api;
+
+                /* TODO: report the font from GetCurrentConsoleFont */
+                Info->CursorX = Message->CursorPosition.X;
+                Info->CursorY = Message->CursorPosition.Y;
+                Info->Width = Message->Size.X;
+                Info->Height = Message->Size.Y;
+                Info->Attr = Message->Attributes;
+                Info->PopupAttr = Message->PopupAttributes;
+                Info->WinLeft = Message->ScrollPosition.X;
+                Info->WinTop = Message->ScrollPosition.Y;
+                Info->WinRight = (SHORT)(Message->ScrollPosition.X + Message->CurrentWindowSize.X - 1);
+                Info->WinBottom = (SHORT)(Message->ScrollPosition.Y + Message->CurrentWindowSize.Y - 1);
+                Info->MaxWidth = Message->MaximumWindowSize.X;
+                Info->MaxHeight = Message->MaximumWindowSize.Y;
+                RtlCopyMemory(Info->ColorMap, Message->ColorTable, sizeof(Info->ColorMap));
+            }
+            else
+            {
+                PCD_CURSORINFO_MSG Message = (PCD_CURSORINFO_MSG)Api;
+
+                Info->CursorSize = (SHORT)Message->CursorSize;
+                Info->CursorVisible = Message->Visible;
+            }
+            Win->ReplySize = sizeof(*Info);
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+static
+NTSTATUS
+CdWinPrepare(
+    _Inout_ PCD_REQUEST Request)
+{
+    PCD_WIN_STATE Win = Request->Win;
+    ULONG Steps = CdWinSteps(Request->Code);
+    NTSTATUS Status;
+
+    ASSERT(CdWinTranslated(Request->Code));
+    if (!Win)
+    {
+        ULONG Room = min(Request->OutSize, CD_IO_TRANSFER_LIMIT);
+
+        Win = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Win) + CD_IO_MSG_MAX + 2 * Room, CD_TAG);
+        if (!Win)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        RtlZeroMemory(Win, sizeof(*Win) + CD_IO_MSG_MAX + 2 * Room);
+        Win->Room = Room;
+        Win->Out = (PUCHAR)(Win + 1);
+        Win->Reply = Win->Out + CD_IO_MSG_MAX + Room;
+        Request->Win = Win;
+    }
+
+    for (;;)
+    {
+        if (Win->Step >= Steps)
+            return STATUS_SUCCESS;
+        Status = CdWinBuild(Request, Win);
+        if (Status != STATUS_NO_MORE_ENTRIES)
+            break;
+        Win->Step++;
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Win->Function);
+    ASSERT(Win->MsgSize <= CD_IO_MSG_MAX);
+    ASSERT(Win->ApiSize + Win->OutPayload <= CD_IO_MSG_MAX + Win->Room);
+    ASSERT(Win->InOffset + Win->InSize <= Request->InSize);
+    RtlZeroMemory(Win->Out, Win->ApiSize + Win->OutPayload);
+    if (Win->ApiSize)
+        RtlCopyMemory(Win->Out, Win->Msg + sizeof(CD_MSG_HEADER), Win->ApiSize);
+    return STATUS_PENDING;
 }
 
 static
@@ -609,6 +1297,8 @@ VOID
 CdFreeRequest(
     _In_ PCD_REQUEST Request)
 {
+    if (Request->Win)
+        ExFreePoolWithTag(Request->Win, CD_TAG);
     ExFreePoolWithTag(Request, CD_TAG);
 }
 
@@ -1073,6 +1763,16 @@ CdQueueIrp(
     Request->InSize = InSize;
     Request->OutSize = OutSize;
     Request->ProcessId = PsGetCurrentProcessId();
+    if (Server->Windows && CdWinTranslated(Code))
+    {
+        NTSTATUS Status = CdWinPrepare(Request);
+
+        if (Status != STATUS_PENDING)
+        {
+            CdFreeRequest(Request);
+            return Status;
+        }
+    }
 
     Irp->Tail.Overlay.DriverContext[0] = Request;
     Irp->Tail.Overlay.DriverContext[1] = NULL;
@@ -1081,7 +1781,7 @@ CdQueueIrp(
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
     {
         Irp->Tail.Overlay.DriverContext[0] = NULL;
-        ExFreePoolWithTag(Request, CD_TAG);
+        CdFreeRequest(Request);
         return STATUS_CANCELLED;
     }
 
@@ -1761,34 +2461,6 @@ CdWinCreateObject(
 }
 
 static
-ULONG
-CdWinPrefix(
-    _In_ PCD_REQUEST Request,
-    _Out_writes_bytes_(CD_IO_PREFIX_MAX) PUCHAR Prefix)
-{
-    PCD_MSG_HEADER Header = (PCD_MSG_HEADER)Prefix;
-
-    switch (Request->Code)
-    {
-        case IOCTL_CONDRV_WRITE_CONSOLE:
-        {
-            PCD_WRITECONSOLE_MSG Write = (PCD_WRITECONSOLE_MSG)(Header + 1);
-
-            RtlZeroMemory(Prefix, sizeof(*Header) + sizeof(*Write));
-            Header->ApiNumber = CD_API_WRITE_CONSOLE;
-            Header->ApiDescriptorSize = sizeof(*Write);
-            Write->NumBytes = Request->InSize;
-            Write->Unicode = TRUE;
-            return sizeof(*Header) + sizeof(*Write);
-        }
-
-        default:
-            ASSERT(Request->Code <= CD_IO_CLOSE_OBJECT);
-            return 0;
-    }
-}
-
-static
 PCD_REQUEST
 CdWinFindPending(
     _In_ PCD_SERVER Server,
@@ -1818,17 +2490,17 @@ CdWinDeliver(
 {
     PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
     PCD_IO_DESCRIPTOR Descriptor = (PCD_IO_DESCRIPTOR)Buffer;
-    UCHAR Prefix[CD_IO_PREFIX_MAX];
-    ULONG PrefixSize, Body;
+    PCD_WIN_STATE Win = Request->Win;
+    ULONG Body;
 
     ASSERT(Server->Windows);
     ASSERT(!IsListEmpty(&Server->Queue));
     ASSERT(!Request->Delivered);
     ASSERT(CdWinSupported(Request->Code));
+    ASSERT(!Win == !CdWinTranslated(Request->Code));
 
     *Information = 0;
-    PrefixSize = CdWinPrefix(Request, Prefix);
-    Body = (Request->Code == CD_IO_CREATE_OBJECT) ? Request->InSize : PrefixSize;
+    Body = Win ? Win->MsgSize : ((Request->Code == CD_IO_CREATE_OBJECT) ? Request->InSize : 0);
     if (Length < sizeof(*Descriptor) + Body)
         return STATUS_BUFFER_TOO_SMALL;
 
@@ -1842,11 +2514,20 @@ CdWinDeliver(
     Descriptor->Identifier.HighPart = (LONG)(Request->Identifier >> 32);
     Descriptor->Process = Request->WinProcess;
     Descriptor->Object = Request->WinObject;
-    Descriptor->Function = (Request->Code <= CD_IO_CLOSE_OBJECT) ? Request->Code : CD_IO_USER_DEFINED;
-    Descriptor->InputSize = PrefixSize + Request->InSize;
-    Descriptor->OutputSize = (PrefixSize ? PrefixSize - sizeof(CD_MSG_HEADER) : 0) + Request->OutSize;
+    if (Win)
+    {
+        Descriptor->Function = Win->Function;
+        Descriptor->InputSize = Win->MsgSize + Win->InSize;
+        Descriptor->OutputSize = Win->ApiSize + Win->OutPayload;
+    }
+    else
+    {
+        Descriptor->Function = Request->Code;
+        Descriptor->InputSize = Request->InSize;
+        Descriptor->OutputSize = Request->OutSize;
+    }
     if (Body)
-        RtlCopyMemory(Descriptor + 1, (Request->Code == CD_IO_CREATE_OBJECT) ? Request->InData : Prefix, Body);
+        RtlCopyMemory(Descriptor + 1, Win ? (PVOID)Win->Msg : Request->InData, Body);
     *Information = sizeof(*Descriptor) + Body;
 
     if (Request->Code == CD_IO_DISCONNECT)
@@ -1858,7 +2539,49 @@ CdWinDeliver(
 
 static
 VOID
+CdWinFinishTranslated(
+    _In_ PCD_SERVER Server,
+    _In_ PCD_REQUEST Request,
+    _In_ const CD_IO_COMPLETE *Complete,
+    _In_reads_bytes_opt_(Size) PVOID Data,
+    _In_ ULONG Size,
+    _Inout_ PCD_DEFERRED Deferred)
+{
+    PCD_WIN_STATE Win = Request->Win;
+    NTSTATUS Status = Complete->IoStatus.Status;
+    ULONG Offset = Complete->Write.Offset;
+    ULONG Capacity = Win->ApiSize + Win->OutPayload;
+
+    ASSERT(Request->Delivered);
+    ASSERT(CdWinTranslated(Request->Code));
+    if (Request->Abandoned || (!Request->Fast && !Request->Irp))
+    {
+        CdReplyRequest(Request, STATUS_CANCELLED, NULL, 0, Deferred);
+        return;
+    }
+    if (NT_ERROR(Status) || Status == STATUS_PENDING)
+    {
+        CdReplyRequest(Request, Status, NULL, 0, Deferred);
+        return;
+    }
+    if (Data && Offset < Capacity)
+        RtlCopyMemory(Win->Out + Offset, Data, min(Size, Capacity - Offset));
+    CdWinParse(Request, Win, Complete->IoStatus.Information);
+    Win->Step++;
+    Status = CdWinPrepare(Request);
+    if (Status == STATUS_PENDING)
+    {
+        Request->Delivered = FALSE;
+        InsertHeadList(&Server->Queue, &Request->Entry);
+        return;
+    }
+    CdReplyRequest(Request, Status, Win->Reply, Win->ReplySize, Deferred);
+}
+
+static
+VOID
 CdWinFinish(
+    _In_ PCD_SERVER Server,
     _In_ PCD_REQUEST Request,
     _In_ const CD_IO_COMPLETE *Complete,
     _In_reads_bytes_opt_(Size) PVOID Data,
@@ -1869,6 +2592,11 @@ CdWinFinish(
     ULONG Offset = Complete->Write.Offset;
 
     ASSERT(Request->Delivered);
+    if (Request->Win)
+    {
+        CdWinFinishTranslated(Server, Request, Complete, Data, Size, Deferred);
+        return;
+    }
     switch (Request->Code)
     {
         case CD_IO_CONNECT:
@@ -1886,6 +2614,7 @@ CdWinFinish(
             break;
 
         default:
+            ASSERT(FALSE);
             CdReplyRequest(Request, Status, NULL, 0, Deferred);
             break;
     }
@@ -1949,7 +2678,7 @@ CdWinComplete(
         else
         {
             RemoveEntryList(&Request->Entry);
-            CdWinFinish(Request, Complete, Data, Size, &Deferred);
+            CdWinFinish(Server, Request, Complete, Data, Size, &Deferred);
         }
         CdUpdateServerEvent(Server);
         KeReleaseSpinLockFromDpcLevel(&Console->Lock);
@@ -2126,13 +2855,39 @@ CdWinPump(
 }
 
 static
+VOID
+CdWinCopyInput(
+    _In_ PCD_REQUEST Request,
+    _In_ ULONG Position,
+    _Out_writes_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG Length)
+{
+    PCD_WIN_STATE Win = Request->Win;
+    ULONG Header = Win ? Win->MsgSize : 0;
+    PUCHAR Payload = (PUCHAR)Request->InData + (Win ? Win->InOffset : 0);
+
+    ASSERT(Position + Length <= Header + (Win ? Win->InSize : Request->InSize));
+    if (Position < Header)
+    {
+        ULONG Part = min(Length, Header - Position);
+
+        RtlCopyMemory(Buffer, Win->Msg + Position, Part);
+        Buffer += Part;
+        Length -= Part;
+        Position = Header;
+    }
+    if (Length)
+        RtlCopyMemory(Buffer, Payload + (Position - Header), Length);
+}
+
+static
 NTSTATUS
-CdWinReadInput(
+CdWinTransfer(
     _In_ PCD_SERVER Server,
     _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION Stack)
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_ BOOLEAN ToClient)
 {
-    UCHAR Prefix[CD_IO_PREFIX_MAX];
     CD_IO_OPERATION Operation;
     PUCHAR Temp = NULL;
     PCD_REQUEST Request;
@@ -2163,6 +2918,25 @@ CdWinReadInput(
         Temp = ExAllocatePoolWithTag(NonPagedPool, Operation.Buffer.Size, CD_TAG);
         if (!Temp)
             return STATUS_NO_MEMORY;
+        if (ToClient)
+        {
+            _SEH2_TRY
+            {
+                if (Irp->RequestorMode != KernelMode)
+                    ProbeForRead(Operation.Buffer.Data, Operation.Buffer.Size, sizeof(UCHAR));
+                RtlCopyMemory(Temp, Operation.Buffer.Data, Operation.Buffer.Size);
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status))
+            {
+                ExFreePoolWithTag(Temp, CD_TAG);
+                return Status;
+            }
+        }
     }
 
     OldIrql = ExAcquireSpinLockShared(&CdLock);
@@ -2179,10 +2953,26 @@ CdWinReadInput(
         {
             Status = STATUS_CANCELLED;
         }
+        else if (ToClient)
+        {
+            PCD_WIN_STATE Win = Request->Win;
+            ULONG Capacity = Win ? Win->ApiSize + Win->OutPayload : 0;
+
+            if (Operation.Buffer.Offset > Capacity || Operation.Buffer.Size > Capacity - Operation.Buffer.Offset)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+            }
+            else
+            {
+                Copied = Operation.Buffer.Size;
+                if (Copied)
+                    RtlCopyMemory(Win->Out + Operation.Buffer.Offset, Temp, Copied);
+            }
+        }
         else
         {
-            ULONG PrefixSize = CdWinPrefix(Request, Prefix);
-            ULONG Total = PrefixSize + Request->InSize;
+            PCD_WIN_STATE Win = Request->Win;
+            ULONG Total = Win ? Win->MsgSize + Win->InSize : Request->InSize;
             ULONG Position = Operation.Buffer.Offset;
 
             if (Position > Total)
@@ -2192,25 +2982,15 @@ CdWinReadInput(
             else
             {
                 Copied = min(Operation.Buffer.Size, Total - Position);
-                if (Position < PrefixSize)
-                {
-                    ULONG Part = min(Copied, PrefixSize - Position);
-
-                    RtlCopyMemory(Temp, Prefix + Position, Part);
-                    if (Copied > Part)
-                        RtlCopyMemory(Temp + Part, Request->InData, Copied - Part);
-                }
-                else if (Copied)
-                {
-                    RtlCopyMemory(Temp, (PUCHAR)Request->InData + (Position - PrefixSize), Copied);
-                }
+                if (Copied)
+                    CdWinCopyInput(Request, Position, Temp, Copied);
             }
         }
         KeReleaseSpinLockFromDpcLevel(&Console->Lock);
     }
     ExReleaseSpinLockShared(&CdLock, OldIrql);
 
-    if (NT_SUCCESS(Status) && Copied)
+    if (NT_SUCCESS(Status) && Copied && !ToClient)
     {
         _SEH2_TRY
         {
@@ -2339,11 +3119,10 @@ CdServerIoctl(
             return Server->Windows ? CdWinCompleteIo(Server, Irp, Stack) : STATUS_INVALID_DEVICE_REQUEST;
 
         case IOCTL_CONDRV_SERVER_READ_INPUT:
-            return Server->Windows ? CdWinReadInput(Server, Irp, Stack) : STATUS_INVALID_DEVICE_REQUEST;
+            return Server->Windows ? CdWinTransfer(Server, Irp, Stack, FALSE) : STATUS_INVALID_DEVICE_REQUEST;
 
         case IOCTL_CONDRV_SERVER_WRITE_OUTPUT:
-            /* TODO: write into the output stream of a pending request */
-            return STATUS_NOT_SUPPORTED;
+            return Server->Windows ? CdWinTransfer(Server, Irp, Stack, TRUE) : STATUS_INVALID_DEVICE_REQUEST;
 
         case IOCTL_CONDRV_GET_NEXT_REQUEST:
             if (Server->Windows)
@@ -3655,13 +4434,18 @@ CdFastIoDeviceControl(
                 Request->Output = Output;
                 Request->InSize = InputBufferLength;
                 Request->OutSize = OutputBufferLength;
-                if ((IoControlCode == IOCTL_CONDRV_WRITE_CONSOLE || IoControlCode == IOCTL_CONDRV_WRITE_FILE) &&
-                    InputBufferLength && !OutputBufferLength && CdQueueWriteBehind(Server, Request))
+                if (Server->Windows && (Status = CdWinPrepare(Request)) != STATUS_PENDING)
+                {
+                    NOTHING;
+                }
+                else if ((IoControlCode == IOCTL_CONDRV_WRITE_CONSOLE || IoControlCode == IOCTL_CONDRV_WRITE_FILE) &&
+                         InputBufferLength && !OutputBufferLength && CdQueueWriteBehind(Server, Request))
                 {
                     Request = NULL;
                 }
                 else
                 {
+                    Status = STATUS_SUCCESS;
                     Request->Fast = TRUE;
                     KeInitializeEvent(&Request->Done, NotificationEvent, FALSE);
                     InsertTailList(&Server->Queue, &Request->Entry);
