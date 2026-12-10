@@ -46,6 +46,19 @@ static VOID ReleaseReassemblyData(
   InterlockedExchangeAdd(&ReassemblyDataSize, -(LONG)Size);
 }
 
+static UINT ReassemblyFragmentCost(
+  PIP_PACKET IPPacket)
+{
+  UINT AllocationSize = PacketAllocationSize(IPPacket->NdisPacket);
+
+  ASSERT(AllocationSize != 0);
+  if (AllocationSize == 0 ||
+      AllocationSize > IP_REASSEMBLY_LIMIT_BYTES - IP_REASSEMBLY_FRAGMENT_OVERHEAD_BYTES)
+    return IP_REASSEMBLY_LIMIT_BYTES + 1;
+
+  return AllocationSize + IP_REASSEMBLY_FRAGMENT_OVERHEAD_BYTES;
+}
+
 PIPDATAGRAM_HOLE CreateHoleDescriptor(
   ULONG First,
   ULONG Last)
@@ -119,7 +132,8 @@ VOID FreeIPDR(
 
     TI_DbgPrint(DEBUG_IP, ("Freeing fragment packet at (0x%X).\n", CurrentF->Packet));
 
-    ReleaseReassemblyData(CurrentF->Size);
+    ASSERT(CurrentF->ChargeSize != 0);
+    ReleaseReassemblyData(CurrentF->ChargeSize);
 
     /* Free the fragment data buffer */
     FreeNdisPacket(CurrentF->Packet);
@@ -136,6 +150,9 @@ VOID FreeIPDR(
       TI_DbgPrint(DEBUG_IP, ("Freeing IPDR header at (0x%X).\n", IPDR->IPv4Header));
       ExFreePoolWithTag(IPDR->IPv4Header, PACKET_BUFFER_TAG);
   }
+
+  if (IPDR->ChargeSize)
+    ReleaseReassemblyData(IPDR->ChargeSize);
 
   TI_DbgPrint(DEBUG_IP, ("Freeing IPDR data at (0x%X).\n", IPDR));
 
@@ -351,6 +368,8 @@ VOID ProcessFragment(
   BOOLEAN Overlap;
   BOOLEAN Contained;
   BOOLEAN DataReserved = FALSE;
+  UINT FragmentChargeSize = 0;
+  BOOLEAN NewDatagram = FALSE;
   PIPv4_HEADER IPv4Header;
   IP_PACKET Datagram;
   PIP_FRAGMENT Fragment;
@@ -426,8 +445,17 @@ VOID ProcessFragment(
         return;
       }
 
+      if (!TryReserveReassemblyData(IP_REASSEMBLY_DATAGRAM_OVERHEAD_BYTES))
+      {
+        TcpipReleaseSpinLock(&ReassemblyListLock, OldIrql);
+        FreeIPDR(NewIPDR);
+        return;
+      }
+
       IPDR = NewIPDR;
+      IPDR->ChargeSize = IP_REASSEMBLY_DATAGRAM_OVERHEAD_BYTES;
       IPDR->RefCount = 2;
+      NewDatagram = TRUE;
       TcpipAcquireSpinLockAtDpcLevel(&IPDR->Lock);
       InsertTailList(&ReassemblyListHead, &IPDR->ListEntry);
       ReassemblyDatagramCount++;
@@ -470,9 +498,17 @@ VOID ProcessFragment(
     goto Discard;
 
   if (Overlap && FragSize != 0) {
-    if (!TryReserveReassemblyData(FragSize)) {
-      TcpipReleaseSpinLock(&IPDR->Lock, OldIrql);
-      DereferenceIPDR(IPDR);
+    FragmentChargeSize = ReassemblyFragmentCost(IPPacket);
+    if (!TryReserveReassemblyData(FragmentChargeSize)) {
+      if (NewDatagram)
+      {
+        Cleanup(&IPDR->Lock, OldIrql, IPDR);
+      }
+      else
+      {
+        TcpipReleaseSpinLock(&IPDR->Lock, OldIrql);
+        DereferenceIPDR(IPDR);
+      }
       return;
     }
     DataReserved = TRUE;
@@ -513,7 +549,7 @@ VOID ProcessFragment(
         /* We don't have the resources to process this packet, discard it */
         ExFreeToNPagedLookasideList(&IPHoleList, Hole);
         if (DataReserved)
-          ReleaseReassemblyData(FragSize);
+          ReleaseReassemblyData(FragmentChargeSize);
         Cleanup(&IPDR->Lock, OldIrql, IPDR);
         return;
       }
@@ -528,7 +564,7 @@ VOID ProcessFragment(
         /* We don't have the resources to process this packet, discard it */
         ExFreeToNPagedLookasideList(&IPHoleList, Hole);
         if (DataReserved)
-          ReleaseReassemblyData(FragSize);
+          ReleaseReassemblyData(FragmentChargeSize);
         Cleanup(&IPDR->Lock, OldIrql, IPDR);
         return;
       }
@@ -541,6 +577,13 @@ VOID ProcessFragment(
     CurrentEntry = NextEntry;
   }
 
+  if (DataReserved && !Overlap)
+  {
+    ReleaseReassemblyData(FragmentChargeSize);
+    DataReserved = FALSE;
+    FragmentChargeSize = 0;
+  }
+
   /* If this is the first fragment, save the IP header */
   if (FragFirst == 0 && !IPDR->IPv4Header) {
     IPDR->IPv4Header = ExAllocatePoolWithTag(NonPagedPool,
@@ -549,7 +592,7 @@ VOID ProcessFragment(
     if (!IPDR->IPv4Header)
     {
       if (DataReserved)
-        ReleaseReassemblyData(FragSize);
+        ReleaseReassemblyData(FragmentChargeSize);
       Cleanup(&IPDR->Lock, OldIrql, IPDR);
       return;
     }
@@ -569,7 +612,7 @@ VOID ProcessFragment(
     if (!Fragment) {
       /* We don't have the resources to process this packet, discard it */
       if (DataReserved)
-        ReleaseReassemblyData(FragSize);
+        ReleaseReassemblyData(FragmentChargeSize);
       Cleanup(&IPDR->Lock, OldIrql, IPDR);
       return;
     }
@@ -577,6 +620,7 @@ VOID ProcessFragment(
     TI_DbgPrint(DEBUG_IP, ("Fragment descriptor allocated at (0x%X).\n", Fragment));
 
     Fragment->Size = FragSize;
+    Fragment->ChargeSize = FragmentChargeSize;
     Fragment->Packet = IPPacket->NdisPacket;
     Fragment->PacketOffset = IPPacket->Position + IPPacket->HeaderSize;
     Fragment->Offset = FragFirst;

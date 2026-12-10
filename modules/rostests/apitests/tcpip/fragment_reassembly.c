@@ -125,6 +125,118 @@ WaitForUdp(
     return select(0, &ReadSet, NULL, NULL, &Timeout);
 }
 
+#define SYNC_UDP_DATA_SIZE 4
+#define SYNC_UDP_SIZE (8 + SYNC_UDP_DATA_SIZE)
+
+static
+VOID
+BuildSyncUdpDatagram(
+    UCHAR *Datagram,
+    const SOCKADDR_IN *Address)
+{
+    USHORT Value;
+    UINT Index;
+
+    ZeroMemory(Datagram, SYNC_UDP_SIZE);
+    Value = htons(40000);
+    memcpy(Datagram, &Value, sizeof(Value));
+    memcpy(Datagram + 2, &Address->sin_port, sizeof(Address->sin_port));
+    Value = htons(SYNC_UDP_SIZE);
+    memcpy(Datagram + 4, &Value, sizeof(Value));
+    for (Index = 0; Index < SYNC_UDP_DATA_SIZE; Index++)
+        Datagram[8 + Index] = (UCHAR)(0xc0 + Index);
+}
+
+static
+BOOL
+SendSyncUdpDatagram(
+    SOCKET Sender,
+    const SOCKADDR_IN *Address,
+    USHORT Identification)
+{
+    UCHAR Datagram[SYNC_UDP_SIZE];
+
+    BuildSyncUdpDatagram(Datagram, Address);
+    return SendIPv4Fragment(Sender, Address, Identification, 0, Datagram, sizeof(Datagram));
+}
+
+static
+BOOL
+ReceiveSyncUdpDatagram(
+    SOCKET Receiver,
+    PCSTR Name)
+{
+    UCHAR Buffer[SYNC_UDP_DATA_SIZE];
+    UCHAR Expected[SYNC_UDP_DATA_SIZE];
+    UINT Index;
+    INT Result;
+
+    for (Index = 0; Index < SYNC_UDP_DATA_SIZE; Index++)
+        Expected[Index] = (UCHAR)(0xc0 + Index);
+
+    Result = WaitForUdp(Receiver, 1);
+    ok(Result == 1, "%s: synchronization select returned %d, error %d\n",
+       Name, Result, WSAGetLastError());
+    if (Result != 1)
+        return FALSE;
+
+    Result = recv(Receiver, (CHAR *)Buffer, sizeof(Buffer), 0);
+    ok(Result == SYNC_UDP_DATA_SIZE, "%s: unexpected synchronization UDP payload length %d\n",
+       Name, Result);
+    if (Result == SYNC_UDP_DATA_SIZE)
+        ok(memcmp(Buffer, Expected, sizeof(Expected)) == 0,
+           "%s: unexpected synchronization UDP payload\n", Name);
+    return Result == SYNC_UDP_DATA_SIZE && memcmp(Buffer, Expected, sizeof(Expected)) == 0;
+}
+
+/* Receive either the reassembled target or the unfragmented synchronization
+   datagram sent after its last fragment. Loopback preserves their ordering:
+   both are either delivered inline in send order or queued to the single FIFO
+   Chew worker in send order. Thus the synchronization datagram also proves
+   that all preceding fragments have been processed. */
+static
+BOOL
+ReceiveTargetOrSyncUdpDatagram(
+    SOCKET Receiver,
+    UCHAR *Buffer,
+    UINT BufferSize,
+    const UCHAR *TargetPayload,
+    UINT TargetPayloadSize,
+    PCSTR Name)
+{
+    INT Result;
+    INT Length;
+
+    Result = WaitForUdp(Receiver, 1);
+    ok(Result == 1, "%s: result select returned %d, error %d\n",
+       Name, Result, WSAGetLastError());
+    if (Result != 1)
+        return FALSE;
+
+    Length = recv(Receiver, (CHAR *)Buffer, BufferSize, 0);
+    if (Length == SYNC_UDP_DATA_SIZE)
+    {
+        UCHAR Expected[SYNC_UDP_DATA_SIZE];
+        UINT Index;
+
+        for (Index = 0; Index < SYNC_UDP_DATA_SIZE; Index++)
+            Expected[Index] = (UCHAR)(0xc0 + Index);
+        ok(memcmp(Buffer, Expected, sizeof(Expected)) == 0,
+           "%s: unexpected synchronization UDP payload\n", Name);
+        return FALSE;
+    }
+
+    ok(Length == (INT)TargetPayloadSize, "%s: unexpected UDP payload length %d\n", Name, Length);
+    if (Length == (INT)TargetPayloadSize)
+        ok(memcmp(Buffer, TargetPayload, TargetPayloadSize) == 0,
+           "%s: unexpected reassembled UDP payload\n", Name);
+
+    if (!ReceiveSyncUdpDatagram(Receiver, Name))
+        ok(FALSE, "%s: synchronization datagram was not received after the target\n", Name);
+
+    return Length == (INT)TargetPayloadSize;
+}
+
 static
 VOID
 BuildUdpDatagram(
@@ -192,11 +304,112 @@ RunReassemblyTest(
            "%s: unexpected reassembled UDP payload\n", Test->Name);
 }
 
-#define PRESSURE_DATAGRAM_COUNT 400
-#define PRESSURE_FIRST_FRAGMENT_LENGTH 12288
+/* 255 datagrams of 16,320 payload bytes contain less than 4 MiB of
+   fragment payload, but charging the retained packet allocations and
+   bookkeeping makes the set exceed LiberNT's 4 MiB memory budget. The
+   first fragment remains below the 16,384 byte loopback MTU, so it is
+   not split again before reassembly. */
+#define PRESSURE_DATAGRAM_COUNT 255
+#define PRESSURE_FIRST_FRAGMENT_LENGTH 16320
 #define PRESSURE_FINAL_FRAGMENT_LENGTH 8
 #define PRESSURE_UDP_SIZE (PRESSURE_FIRST_FRAGMENT_LENGTH + PRESSURE_FINAL_FRAGMENT_LENGTH)
 #define PRESSURE_UDP_DATA_SIZE (PRESSURE_UDP_SIZE - 8)
+
+#define TINY_PRESSURE_FRAGMENT_COUNT 2048
+#define TINY_PRESSURE_FRAGMENT_LENGTH 8
+#define TINY_PRESSURE_UDP_SIZE ((TINY_PRESSURE_FRAGMENT_COUNT + 1) * 8)
+#define TINY_PRESSURE_UDP_DATA_SIZE (TINY_PRESSURE_UDP_SIZE - 8)
+
+static
+VOID
+BuildTinyPressureUdpDatagram(
+    UCHAR *Datagram,
+    const SOCKADDR_IN *Address,
+    USHORT Identification)
+{
+    USHORT Value;
+    UINT Index;
+
+    ZeroMemory(Datagram, TINY_PRESSURE_UDP_SIZE);
+    Value = htons(40000);
+    memcpy(Datagram, &Value, sizeof(Value));
+    memcpy(Datagram + 2, &Address->sin_port, sizeof(Address->sin_port));
+    Value = htons((USHORT)TINY_PRESSURE_UDP_SIZE);
+    memcpy(Datagram + 4, &Value, sizeof(Value));
+    for (Index = 0; Index < TINY_PRESSURE_UDP_DATA_SIZE; Index++)
+        Datagram[8 + Index] = (UCHAR)(Identification + Index);
+}
+
+static
+VOID
+RunTinyFragmentPressureTest(
+    SOCKET Sender,
+    SOCKET Receiver,
+    const SOCKADDR_IN *Address,
+    USHORT Identification)
+{
+    UCHAR Datagram[TINY_PRESSURE_UDP_SIZE];
+    UCHAR Buffer[TINY_PRESSURE_UDP_SIZE];
+    UINT Index;
+    INT Result;
+    BOOL Delivered;
+
+    BuildTinyPressureUdpDatagram(Datagram, Address, Identification);
+
+    for (Index = 0; Index < TINY_PRESSURE_FRAGMENT_COUNT; Index++)
+    {
+        Result = SendIPv4Fragment(Sender, Address, Identification,
+                                  0x2000 | Index,
+                                  Datagram + Index * TINY_PRESSURE_FRAGMENT_LENGTH,
+                                  TINY_PRESSURE_FRAGMENT_LENGTH);
+        ok(Result, "tiny pressure: fragment %u send failed with %d\n", Index, WSAGetLastError());
+        if (!Result)
+            return;
+    }
+
+    Result = SendIPv4Fragment(Sender, Address, Identification,
+                              TINY_PRESSURE_FRAGMENT_COUNT,
+                              Datagram + TINY_PRESSURE_FRAGMENT_COUNT * TINY_PRESSURE_FRAGMENT_LENGTH,
+                              TINY_PRESSURE_FRAGMENT_LENGTH);
+    ok(Result, "tiny pressure: final fragment send failed with %d\n", WSAGetLastError());
+    if (!Result)
+        return;
+
+    Result = SendSyncUdpDatagram(Sender, Address, Identification);
+    ok(Result, "tiny pressure: synchronization send failed with %d\n", WSAGetLastError());
+    if (!Result)
+        return;
+
+    Delivered = ReceiveTargetOrSyncUdpDatagram(Receiver, Buffer, sizeof(Buffer),
+                                               Datagram + 8, TINY_PRESSURE_UDP_DATA_SIZE,
+                                               "tiny pressure");
+    if (is_reactos())
+    {
+        /* Payload bytes alone stay far below the reassembly budget here, but
+           the retained packet allocations and bookkeeping do not. LiberNT
+           must account for them instead of accepting the whole datagram. */
+        ok(!Delivered, "tiny pressure: a datagram beyond the reassembly memory budget was delivered\n");
+    }
+    if (Delivered)
+        return;
+
+    /* Remove the incomplete datagram instead of letting its timeout affect
+       the rest of the test. The final size mismatch makes the reassembler
+       discard it. The trailing synchronization datagram is ordered after the
+       cleanup fragment, so receiving it proves that cleanup was processed. */
+    Result = SendIPv4Fragment(Sender, Address, Identification,
+                              TINY_PRESSURE_FRAGMENT_LENGTH / 8,
+                              Datagram + TINY_PRESSURE_FRAGMENT_LENGTH,
+                              TINY_PRESSURE_FRAGMENT_LENGTH);
+    ok(Result, "tiny pressure: cleanup fragment send failed with %d\n", WSAGetLastError());
+    if (!Result)
+        return;
+
+    Result = SendSyncUdpDatagram(Sender, Address, Identification);
+    ok(Result, "tiny pressure: cleanup synchronization send failed with %d\n", WSAGetLastError());
+    if (Result)
+        ReceiveSyncUdpDatagram(Receiver, "tiny pressure cleanup");
+}
 
 static
 VOID
@@ -232,6 +445,7 @@ RunReassemblyPressureTest(
     USHORT NewestIdentification = Identification + PRESSURE_DATAGRAM_COUNT - 1;
     UINT Index;
     INT Result;
+    BOOL Delivered;
 
     for (Index = 0; Index < PRESSURE_DATAGRAM_COUNT; Index++)
     {
@@ -252,13 +466,27 @@ RunReassemblyPressureTest(
     if (!Result)
         return;
 
-    Result = WaitForUdp(Receiver, 1);
-    ok(Result == 0, "pressure: completing a datagram beyond the reassembly limit returned %d, error %d\n",
-       Result, WSAGetLastError());
-    if (Result == 1)
+    Result = SendSyncUdpDatagram(Sender, Address, NewestIdentification);
+    ok(Result, "pressure: newest synchronization send failed with %d\n", WSAGetLastError());
+    if (!Result)
+        return;
+
+    Delivered = ReceiveTargetOrSyncUdpDatagram(Receiver, Buffer, sizeof(Buffer),
+                                               Datagram + 8, PRESSURE_UDP_DATA_SIZE,
+                                               "pressure newest");
+    if (is_reactos())
     {
-        Result = recv(Receiver, (CHAR *)Buffer, sizeof(Buffer), 0);
-        ok(Result == SOCKET_ERROR, "pressure: over-limit datagram consumed, length %d\n", Result);
+        /* LiberNT deliberately bounds reassembly memory below the default
+           Windows 11 reassembly buffer. The pressure set exceeds that
+           hardening bound, so the newest datagram must not be retained. */
+        ok(!Delivered, "pressure: a datagram beyond the reassembly limit was delivered\n");
+    }
+    else
+    {
+        /* The reassembly limit is implementation-specific and configurable.
+           In the default Windows 11 reference configuration it is larger
+           than this pressure set, so Windows completes the datagram. */
+        ok(Delivered, "pressure: a datagram within the Windows reassembly limit was not delivered\n");
     }
 
     BuildPressureUdpDatagram(Datagram, Address, OldestIdentification);
@@ -270,17 +498,15 @@ RunReassemblyPressureTest(
     if (!Result)
         return;
 
-    Result = WaitForUdp(Receiver, 1);
-    ok(Result == 1, "pressure: completing the retained oldest datagram returned %d, error %d\n",
-       Result, WSAGetLastError());
-    if (Result != 1)
+    Result = SendSyncUdpDatagram(Sender, Address, OldestIdentification);
+    ok(Result, "pressure: oldest synchronization send failed with %d\n", WSAGetLastError());
+    if (!Result)
         return;
 
-    Result = recv(Receiver, (CHAR *)Buffer, sizeof(Buffer), 0);
-    ok(Result == PRESSURE_UDP_DATA_SIZE, "pressure: unexpected UDP payload length %d\n", Result);
-    if (Result == PRESSURE_UDP_DATA_SIZE)
-        ok(memcmp(Buffer, Datagram + 8, PRESSURE_UDP_DATA_SIZE) == 0,
-           "pressure: unexpected reassembled UDP payload\n");
+    Delivered = ReceiveTargetOrSyncUdpDatagram(Receiver, Buffer, sizeof(Buffer),
+                                               Datagram + 8, PRESSURE_UDP_DATA_SIZE,
+                                               "pressure oldest");
+    ok(Delivered, "pressure: the retained oldest datagram was not delivered\n");
 }
 
 START_TEST(fragment_reassembly)
@@ -332,7 +558,8 @@ START_TEST(fragment_reassembly)
     for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
         RunReassemblyTest(Sender, Receiver, &Address, Identification + Index, &Tests[Index]);
 
-    RunReassemblyPressureTest(Sender, Receiver, &Address, Identification + ARRAYSIZE(Tests));
+    RunTinyFragmentPressureTest(Sender, Receiver, &Address, Identification + ARRAYSIZE(Tests));
+    RunReassemblyPressureTest(Sender, Receiver, &Address, Identification + ARRAYSIZE(Tests) + 1);
 
 Cleanup:
     if (Sender != INVALID_SOCKET)

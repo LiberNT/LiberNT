@@ -61,6 +61,10 @@ VOID PacketDataInitialize(VOID);
 
 VOID PacketDataShutdown(VOID);
 
+UINT PacketDataAllocationSize(UINT Length);
+
+UINT PacketAllocationSize(PNDIS_PACKET Packet);
+
 void GetDataPtr( PNDIS_PACKET Packet,
 		 UINT Offset,
 		 PCHAR *DataOut,

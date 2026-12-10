@@ -15,8 +15,12 @@
 /* Maximum number of incomplete IPv4 datagrams held for reassembly */
 #define IP_MAX_REASSEMBLY_DATAGRAMS 4096
 
-/* Maximum payload bytes held for IPv4 reassembly */
+/* Maximum memory charge held for IPv4 reassembly */
 #define IP_REASSEMBLY_LIMIT_BYTES (4 * 1024 * 1024)
+
+/* Conservative accounting allowances for bookkeeping and pool rounding */
+#define IP_REASSEMBLY_DATAGRAM_OVERHEAD_BYTES 512
+#define IP_REASSEMBLY_FRAGMENT_OVERHEAD_BYTES 256
 
 /* IP datagram fragment descriptor. Used to store IP datagram fragments */
 typedef struct IP_FRAGMENT {
@@ -25,6 +29,7 @@ typedef struct IP_FRAGMENT {
     UINT PacketOffset;    /* Offset into NDIS packet where data is */
     UINT Offset;          /* Offset into datagram where this fragment is */
     UINT Size;            /* Size of this fragment */
+    UINT ChargeSize;      /* Memory charged to the reassembly budget */
 } IP_FRAGMENT, *PIP_FRAGMENT;
 
 /* IP datagram hole descriptor. Used to reassemble IP datagrams */
@@ -50,6 +55,7 @@ typedef struct IPDATAGRAM_REASSEMBLY {
     LIST_ENTRY FragmentListHead; /* IP fragment list */
     LIST_ENTRY HoleListHead;     /* IP datagram hole list */
     UINT TimeoutCount;           /* Timeout counter */
+    UINT ChargeSize;             /* Memory charged to the reassembly budget */
 } IPDATAGRAM_REASSEMBLY, *PIPDATAGRAM_REASSEMBLY;
 
 
