@@ -2762,14 +2762,22 @@ static HRESULT WINAPI uia_element_get_CurrentLabeledBy(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentAriaRole(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AriaRolePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentAriaProperties(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AriaPropertiesPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsDataValidForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2819,8 +2827,12 @@ static HRESULT WINAPI uia_element_get_CurrentFlowsTo(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CurrentProviderDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ProviderDescriptionPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedProcessId(IUIAutomationElement9 *iface, int *ret_val)
@@ -3149,14 +3161,22 @@ static HRESULT WINAPI uia_element_get_CachedLabeledBy(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedAriaRole(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AriaRolePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedAriaProperties(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AriaPropertiesPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsDataValidForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -3206,8 +3226,12 @@ static HRESULT WINAPI uia_element_get_CachedFlowsTo(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CachedProviderDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ProviderDescriptionPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_GetClickablePoint(IUIAutomationElement9 *iface, POINT *clickable, BOOL *got_clickable)
@@ -3421,8 +3445,12 @@ static HRESULT WINAPI uia_element_get_CurrentLandmarkType(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CurrentLocalizedLandmarkType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_LocalizedLandmarkTypePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedLandmarkType(IUIAutomationElement9 *iface, LANDMARKTYPEID *ret_val)
@@ -3437,8 +3465,12 @@ static HRESULT WINAPI uia_element_get_CachedLandmarkType(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CachedLocalizedLandmarkType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_LocalizedLandmarkTypePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentFullDescription(IUIAutomationElement9 *iface, BSTR *ret_val)

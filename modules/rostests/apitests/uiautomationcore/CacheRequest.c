@@ -114,6 +114,12 @@ static const WCHAR *get_test_string(PROPERTYID prop_id)
         return L"LiberNT ItemStatus";
     case UIA_FullDescriptionPropertyId:
         return L"LiberNT FullDescription";
+    case UIA_AriaRolePropertyId:
+        return L"heading";
+    case UIA_AriaPropertiesPropertyId:
+        return L"level=3";
+    case UIA_LocalizedLandmarkTypePropertyId:
+        return L"search tools";
     default:
         return NULL;
     }
@@ -915,6 +921,10 @@ static void test_string_properties(IUIAutomation *uia, HWND hwnd, BOOL explicit_
         STRING_PROPERTY(FrameworkId),
         STRING_PROPERTY(ItemStatus),
         STRING_PROPERTY(FullDescription),
+        STRING_PROPERTY(AriaRole),
+        STRING_PROPERTY(AriaProperties),
+        STRING_PROPERTY(LocalizedLandmarkType),
+        STRING_PROPERTY(ProviderDescription),
 #undef STRING_PROPERTY
         };
 
@@ -937,8 +947,18 @@ static void test_string_properties(IUIAutomation *uia, HWND hwnd, BOOL explicit_
         for (i = 0; i < ARRAY_SIZE(properties); i++)
         {
             const WCHAR *expected = L"";
+            VARIANT description;
 
-            if (explicit_values)
+            VariantInit(&description);
+            if (properties[i].id == UIA_ProviderDescriptionPropertyId)
+            {
+                hr = IUIAutomationElement9_GetCurrentPropertyValue(live, properties[i].id, &description);
+                ok(hr == S_OK && V_VT(&description) == VT_BSTR && SysStringLen(V_BSTR(&description)),
+                        "Getting the provider description returned %#lx, type %u\n", hr, V_VT(&description));
+                if (V_VT(&description) == VT_BSTR && V_BSTR(&description))
+                    expected = V_BSTR(&description);
+            }
+            else if (explicit_values)
                 expected = get_test_string(properties[i].id);
             else if (properties[i].id == UIA_ClassNamePropertyId)
                 expected = L"StringPropertiesTest";
@@ -948,6 +968,7 @@ static void test_string_properties(IUIAutomation *uia, HWND hwnd, BOOL explicit_
             check_string(live, properties[i].current, "current", properties[i].name, S_OK, expected);
             if (cached)
                 check_string(cached, properties[i].cached, "cached", properties[i].name, S_OK, expected);
+            VariantClear(&description);
             if (!explicit_values)
                 continue;
 
