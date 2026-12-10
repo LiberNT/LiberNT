@@ -900,15 +900,16 @@ static BOOL CAL_FromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIM
 static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME SystemTime)
 {
     ULONG Year, Month, Day;
-    LONG Days;
+    LONG Days, DateDays;
 
-    if (!CAL_ToDays(CalDateTime, 1, &Days))
+    if (!CAL_ToDaysAllowDayZero(CalDateTime, &Days))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    if (Days < 0)
+    DateDays = Days + !CalDateTime->Day;
+    if (DateDays < 0)
     {
         SetLastError(CalDateTime->CalId != CAL_PERSIAN && CalDateTime->DayOfWeek == CAL_DayOfWeek(Days) ?
                      ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
@@ -921,11 +922,11 @@ static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME System
         return FALSE;
     }
 
-    CAL_DateFromDays(Days, &Year, &Month, &Day);
+    CAL_DateFromDays(DateDays, &Year, &Month, &Day);
     SystemTime->wYear = (WORD)Year;
     SystemTime->wMonth = (WORD)Month;
     SystemTime->wDayOfWeek = (WORD)CAL_DayOfWeek(Days);
-    SystemTime->wDay = (WORD)Day;
+    SystemTime->wDay = CalDateTime->Day ? (WORD)Day : 0;
     SystemTime->wHour = (WORD)CalDateTime->Hour;
     SystemTime->wMinute = (WORD)CalDateTime->Minute;
     SystemTime->wSecond = (WORD)CalDateTime->Second;

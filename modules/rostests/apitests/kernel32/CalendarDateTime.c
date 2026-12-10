@@ -2668,6 +2668,44 @@ static void TestCalendarFormatZeroDay(void)
     }
 }
 
+static void TestCalendarReverseZeroDay(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        WORD Year;
+        BOOL Ret;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 2024, 4, 0, 0}, 2024, TRUE, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1601, 1, 0, 0}, 1601, TRUE, ERROR_SUCCESS},
+        {{CAL_JAPAN, 5, 1, 5, 0, 2}, 2019, TRUE, ERROR_SUCCESS},
+        {{CAL_KOREA, 1, 4357, 1, 0, 0}, 2024, TRUE, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1, 1, 0, 0}, 0, FALSE, ERROR_NOT_OWNER},
+        {{CAL_PERSIAN, 1, 1403, 1, 0, 0}, 0, FALSE, ERROR_INVALID_PARAMETER},
+        {{CAL_GREGORIAN, 1, 2024, 4, 0, 7}, 0, FALSE, ERROR_INVALID_PARAMETER},
+    };
+    SYSTEMTIME Time = {0};
+    BOOL Ret;
+    UINT i;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        SetLastError(0xdeadbeef);
+        Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+        Error = GetLastError();
+        ok(Ret == Cases[i].Ret && Error == Cases[i].Error &&
+           (!Ret || (Time.wYear == Cases[i].Year && Time.wMonth == Date.Month &&
+                     Time.wDay == 0 && Time.wDayOfWeek == Date.DayOfWeek)),
+           "Case %u returned %d, error %lu, date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Time.wYear, Time.wMonth, Time.wDay, Time.wDayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2713,6 +2751,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatYearRangeStatus();
     TestCalendarZeroDayWeekday();
     TestCalendarFormatZeroDay();
+    TestCalendarReverseZeroDay();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
