@@ -1248,6 +1248,8 @@ UpdateCalendarDayOfWeek(
         return FALSE;
 
     lpCalDateTime->DayOfWeek = CAL_DayOfWeek(Days);
+    if (lpCalDateTime->CalId != CAL_HIJRI && lpCalDateTime->CalId != CAL_PERSIAN)
+        SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 
@@ -1275,15 +1277,12 @@ ConvertCalDateTimeToSystemTime(
     }
 
     *lpSysTime = SystemTime;
+    if (lpCalDateTime->CalId != CAL_PERSIAN)
+        SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 
-BOOL
-WINAPI
-ConvertSystemTimeToCalDateTime(
-    _In_ const SYSTEMTIME *lpSysTime,
-    _In_ CALID calId,
-    _Out_ LPCALDATETIME lpCalDateTime)
+static BOOL CAL_FromSystemTime(const SYSTEMTIME *lpSysTime, CALID calId, LPCALDATETIME lpCalDateTime)
 {
     CALDATETIME CalDateTime;
     LONG Days;
@@ -1326,11 +1325,26 @@ ConvertSystemTimeToCalDateTime(
     return TRUE;
 }
 
+BOOL
+WINAPI
+ConvertSystemTimeToCalDateTime(
+    _In_ const SYSTEMTIME *lpSysTime,
+    _In_ CALID calId,
+    _Out_ LPCALDATETIME lpCalDateTime)
+{
+    if (!CAL_FromSystemTime(lpSysTime, calId, lpCalDateTime))
+        return FALSE;
+
+    if (calId != CAL_PERSIAN)
+        SetLastError(ERROR_SUCCESS);
+    return TRUE;
+}
+
 BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar, WORD *MonthName)
 {
     CALDATETIME Converted;
 
-    if (!ConvertSystemTimeToCalDateTime(Date, Calendar, &Converted))
+    if (!CAL_FromSystemTime(Date, Calendar, &Converted))
         return FALSE;
 
     Date->wYear = Converted.Year;
@@ -1368,6 +1382,8 @@ AdjustCalendarDate(
             return FALSE;
 
         *lpCalDateTime = Result;
+        if (lpCalDateTime->CalId != CAL_PERSIAN)
+            SetLastError(ERROR_SUCCESS);
         return TRUE;
     }
 
@@ -1413,6 +1429,7 @@ AdjustCalendarDate(
         return FALSE;
 
     *lpCalDateTime = Result;
+    SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 
