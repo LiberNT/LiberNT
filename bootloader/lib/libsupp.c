@@ -127,7 +127,71 @@ CHECK_PAGED_CODE_RTL(
 #endif
 
 BOOLEAN FwDebugScreen;
+BOOLEAN FwBootmarkScreen = DBG;
+BOOLEAN FwBootMenuScreen;
 BOOLEAN FwDebugEnabled = DBG;
+
+#define FW_BOOTMARK_STALL_SECONDS 5
+#define FW_BOOTMARK_DAY_SECONDS   86400
+
+#if DBG
+static ULONG FwBootmarkSecond;
+static BOOLEAN FwBootmarkTimed;
+#endif
+
+VOID
+FwBootmarkReset(VOID)
+{
+#if DBG
+    FwBootmarkTimed = FALSE;
+#endif
+}
+
+VOID
+FwBootmarkPrint(
+    _In_z_ _Printf_format_string_ PCSTR Format,
+    ...)
+{
+    CHAR Text[512];
+    va_list Arguments;
+    SIZE_T Length;
+#if DBG
+    TIME_FIELDS Time;
+    ULONG Second, Elapsed;
+#endif
+
+    va_start(Arguments, Format);
+    RtlStringCbVPrintfA(Text, sizeof(Text) - 1, Format, Arguments);
+    va_end(Arguments);
+
+#if DBG
+    if (FwGetTime(&Time))
+    {
+        Second = ((ULONG)Time.Hour * 60 + Time.Minute) * 60 + Time.Second;
+        if (FwBootmarkTimed)
+        {
+            Elapsed = (Second + FW_BOOTMARK_DAY_SECONDS - FwBootmarkSecond) % FW_BOOTMARK_DAY_SECONDS;
+            if (Elapsed >= FW_BOOTMARK_STALL_SECONDS)
+            {
+                CHAR Warning[96];
+
+                RtlStringCbPrintfA(Warning,
+                                   sizeof(Warning),
+                                   "Bootmark: the previous stage took %lu seconds\n",
+                                   Elapsed);
+                FwDebugPrint(Warning);
+            }
+        }
+        FwBootmarkSecond = Second;
+        FwBootmarkTimed = TRUE;
+    }
+#endif
+
+    Length = strlen(Text);
+    if (Length == 0 || Text[Length - 1] != '\n')
+        RtlStringCbCatA(Text, sizeof(Text), "\n");
+    FwDebugPrint(Text);
+}
 
 ULONG
 __cdecl
