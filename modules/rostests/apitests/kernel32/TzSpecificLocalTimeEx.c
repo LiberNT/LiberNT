@@ -523,6 +523,27 @@ static void TestRecordedOpeningDate(void)
     CheckConversions(Cases, ARRAY_SIZE(Cases));
 }
 
+static void TestParaguayStandardTime(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Paraguay Standard Time", TRUE,
+          { 2024, 7, 1, 1, 12, 0, 0, 0 }, { 2024, 7, 1, 1, 8, 0, 0, 0 } },
+        { L"Paraguay Standard Time", FALSE,
+          { 2024, 7, 1, 1, 12, 0, 0, 0 }, { 2024, 7, 1, 1, 16, 0, 0, 0 } },
+        { L"Paraguay Standard Time", TRUE,
+          { 2025, 7, 2, 1, 12, 0, 0, 0 }, { 2025, 7, 2, 1, 9, 0, 0, 0 } },
+        { L"Paraguay Standard Time", FALSE,
+          { 2025, 7, 2, 1, 12, 0, 0, 0 }, { 2025, 7, 2, 1, 15, 0, 0, 0 } },
+        { L"Paraguay Standard Time", TRUE,
+          { 2050, 7, 5, 1, 12, 0, 0, 0 }, { 2050, 7, 5, 1, 9, 0, 0, 0 } },
+        { L"Paraguay Standard Time", FALSE,
+          { 2050, 7, 5, 1, 12, 0, 0, 0 }, { 2050, 7, 5, 1, 15, 0, 0, 0 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -598,6 +619,7 @@ START_TEST(GetTimeZoneInformationForYear)
     TestSameMonthTransitions();
     TestCurrentYearBoundary();
     TestRecordedOpeningDate();
+    TestParaguayStandardTime();
 }
 
 static void TestCurrentZone(void)
