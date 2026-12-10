@@ -65,6 +65,9 @@ MDEVOBJ_Create(
     PDEVMODEW localPdm;
     ULONG iDevNum = 0;
     ULONG dwAccelerationLevel = 0;
+    ULONG iPass = 0;
+    BOOL bNewDisplay = FALSE;
+    LONG lRight = 0;
 
     TRACE("MDEVOBJ_Create('%wZ' '%dx%dx%d (%d Hz)')\n",
         pustrDeviceName,
@@ -94,11 +97,20 @@ MDEVOBJ_Create(
         if (!pGraphicsDevice)
         {
             TRACE("Done enumeration of graphic devices (DeviceName '%wZ' iDevNum %d)\n", pustrDeviceName, iDevNum);
-            break;
+            if (pustrDeviceName || ++iPass > 1)
+                break;
+            iDevNum = 0;
+            continue;
         }
 
-        if (!pustrDeviceName && !EngpIsDisplayAttached(pGraphicsDevice))
-            continue;
+        if (!pustrDeviceName)
+        {
+            if (!EngpIsDisplayAttached(pGraphicsDevice))
+                continue;
+            bNewDisplay = EngpIsNewDisplay(pGraphicsDevice);
+            if (bNewDisplay != (iPass == 1))
+                continue;
+        }
 
         if (!pdm)
         {
@@ -113,6 +125,12 @@ MDEVOBJ_Create(
         /* Get or create a PDEV for these settings */
         if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm ? pdm : &dmDefault, &localPdm, !pdm))
         {
+            if (bNewDisplay)
+            {
+                localPdm->dmPosition.x = lRight;
+                localPdm->dmPosition.y = 0;
+                localPdm->dmFields |= DM_POSITION;
+            }
             ppdev = PDEVOBJ_Create(pGraphicsDevice, localPdm, dwAccelerationLevel, LDEV_DEVICE_DISPLAY);
             ExFreePoolWithTag(localPdm, GDITAG_DEVMODE);
         }
@@ -146,6 +164,7 @@ MDEVOBJ_Create(
             TRACE("Adding '%S' to MDEV %p\n", pGraphicsDevice->szWinDeviceName, pmdev);
             pmdev->dev[pmdev->cDev].ppdev = ppdev;
             pmdev->cDev++;
+            lRight = max(lRight, ppdev->pdmwDev->dmPosition.x + (LONG)ppdev->pdmwDev->dmPelsWidth);
         }
         else
         {

@@ -98,6 +98,11 @@ BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
+/* A display with a monitor and no saved arrangement extends the desktop, as Windows does for a new display */
+BOOL
+EngpIsNewDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
 /* Read acceleration level of a graphics card from registry
  * - pGraphicsDevice: instance of the graphics card
  * - Return value: acceleration level stored in registry */

@@ -3986,6 +3986,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: %Iu-path topology refused 0x%08lX; "
                      "driving the desktop output alone\n", CandidateObject->NumPaths, Status);
         CandidateObject->NumPaths = 1;
+        (VOID)DxgkpUnpinHotPlugCandidateModes(CandidateObject);
         Status = DxgkpDisplayCommitVidPnCandidate(Adapter, Candidate, &CommitResult);
     }
     if (Status == STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY &&
@@ -8440,18 +8441,15 @@ DxgkpIsRefreshRateSpecified(
            Rate->Numerator >= Rate->Denominator;
 }
 
-BOOLEAN
-DxgkVidPnQueryTargetMonitorPreferredSize(
+CONST D3DKMDT_VIDEO_SIGNAL_INFO *
+DxgkVidPnQueryTargetMonitorPreferredTiming(
     _In_ PDXGKP_VIDPN VidPn,
-    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
-    _Out_ PUINT Width,
-    _Out_ PUINT Height)
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId)
 {
     PDXGKP_MONITOR_SOURCE_MODESET MonitorSet;
     ULONG TargetIndex;
     SIZE_T Index;
 
-    *Width = *Height = 0;
     ASSERT(VidPn != NULL);
     ASSERT(VidPn->Signature == DXGKP_VIDPN_SIGNATURE);
     TargetIndex = DxgkVidPnTargetIndexFromId(VidPn, TargetId);
@@ -8460,16 +8458,29 @@ DxgkVidPnQueryTargetMonitorPreferredSize(
     {
         CONST D3DKMDT_MONITOR_SOURCE_MODE *Mode = &MonitorSet->Modes[Index];
 
-        if (Mode->Preference != D3DKMDT_MP_PREFERRED ||
-            Mode->Origin != D3DKMDT_MCO_MONITORDESCRIPTOR ||
-            Mode->VideoSignalInfo.ActiveSize.cx == 0 ||
-            Mode->VideoSignalInfo.ActiveSize.cy == 0)
-            continue;
-        *Width = Mode->VideoSignalInfo.ActiveSize.cx;
-        *Height = Mode->VideoSignalInfo.ActiveSize.cy;
-        return TRUE;
+        if (Mode->Preference == D3DKMDT_MP_PREFERRED &&
+            Mode->Origin == D3DKMDT_MCO_MONITORDESCRIPTOR &&
+            Mode->VideoSignalInfo.ActiveSize.cx != 0 &&
+            Mode->VideoSignalInfo.ActiveSize.cy != 0)
+        {
+            return &Mode->VideoSignalInfo;
+        }
     }
-    return FALSE;
+    return NULL;
+}
+
+BOOLEAN
+DxgkVidPnQueryTargetMonitorPreferredSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height)
+{
+    CONST D3DKMDT_VIDEO_SIGNAL_INFO *Timing = DxgkVidPnQueryTargetMonitorPreferredTiming(VidPn, TargetId);
+
+    *Width = Timing != NULL ? Timing->ActiveSize.cx : 0;
+    *Height = Timing != NULL ? Timing->ActiveSize.cy : 0;
+    return Timing != NULL;
 }
 
 BOOLEAN
@@ -8971,6 +8982,14 @@ DxgkpEnsureDisplayModeCacheLocked(
         Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
+        /* A driver may list nothing for several outputs at once; the desktop output then lists its modes as the only path */
+        if (Candidate->NumPaths > 1 && Candidate->SourceModeSets[SourceId]->NumModes == 0)
+        {
+            Candidate->NumPaths = 1;
+            Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE);
+            if (!NT_SUCCESS(Status))
+                goto Cleanup;
+        }
         RotationSupport = Candidate->Paths[0].ContentTransformation.RotationSupport;
         for (EntryIndex = 0; EntryIndex < Cache->Count; ++EntryIndex)
             Cache->Entries[EntryIndex].Rotate180 = RotationSupport.Rotate180 != 0;

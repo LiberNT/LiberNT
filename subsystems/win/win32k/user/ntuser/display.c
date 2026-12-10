@@ -1213,6 +1213,61 @@ UserChangeDisplayTopology(
     return TRUE;
 }
 
+static BOOL
+UserHasNewDetachedDisplay(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    ULONG iDevNum;
+    BOOL bNew = FALSE;
+
+    for (iDevNum = 0; !bNew && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
+    {
+        RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+        else
+            bNew = EngpIsNewDisplay(pGraphicsDevice);
+    }
+    return bNew;
+}
+
+static BOOL
+UserNewDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDEVMODEW pdm)
+{
+    PDEVMODEW pdmDefault = NULL;
+    DEVMODEW dmEmpty;
+    PPDEVOBJ ppdevDisplay;
+    LONG lRight = 0;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    if (!EngpIsNewDisplay(pGraphicsDevice))
+        return FALSE;
+    RtlZeroMemory(&dmEmpty, sizeof(dmEmpty));
+    dmEmpty.dmSize = sizeof(dmEmpty);
+    if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmEmpty, &pdmDefault, TRUE))
+        return FALSE;
+    ASSERT(pdmDefault->dmSize >= sizeof(DEVMODEW));
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        ppdevDisplay = gpmdev->dev[i].ppdev;
+        lRight = max(lRight, ppdevDisplay->pdmwDev->dmPosition.x + (LONG)ppdevDisplay->pdmwDev->dmPelsWidth);
+    }
+    RtlCopyMemory(pdm, pdmDefault, sizeof(*pdm));
+    ExFreePoolWithTag(pdmDefault, GDITAG_DEVMODE);
+    pdm->dmSize = sizeof(*pdm);
+    pdm->dmDriverExtra = 0;
+    pdm->dmPosition.x = lRight;
+    pdm->dmPosition.y = 0;
+    pdm->dmFields |= DM_POSITION;
+    return (pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT);
+}
+
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
 static LONG
 UserApplyStoredDisplaySettings(
@@ -1252,7 +1307,8 @@ UserApplyStoredDisplaySettings(
         if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &dm)) ||
             (dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
         {
-            continue;
+            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, &dm))
+                continue;
         }
         if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
             lResult = lDisplay;
@@ -2022,6 +2078,14 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             if (bEventDevice)
                 UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
         }
+    }
+
+    /* A display that appears or gets a monitor after the start extends the desktop */
+    if (gpmdev != NULL && UserHasNewDetachedDisplay())
+    {
+        lResult = UserApplyStoredDisplaySettings(0);
+        if (lResult != DISP_CHANGE_SUCCESSFUL)
+            ERR("Could not extend the desktop to a new display: %ld\n", lResult);
     }
 }
 

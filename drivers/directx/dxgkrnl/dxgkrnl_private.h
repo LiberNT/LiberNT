@@ -2477,6 +2477,10 @@ BOOLEAN
 DxgkpIsPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+/* Display devices of another adapter were published: win32k extends the desktop to the ones with a monitor */
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID);
+
 DXGK_POST_DISPLAY_ROLE
 DxgkpPostDisplayRole(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4378,6 +4382,10 @@ DxgkpDisplayPublishInitialMode(
 VOID
 DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkDisplayNotifyDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER DesktopAdapter);
 
 VOID
 DxgkDisplayWin32kProcessCleanup(
