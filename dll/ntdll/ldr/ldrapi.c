@@ -1832,6 +1832,9 @@ LdrGetDllHandleByName(
             continue;
         if (FullDllName && !RtlEqualUnicodeString(FullDllName, &LdrEntry->FullDllName, TRUE))
             continue;
+        if (!FullDllName && LdrpNtDllDataTableEntry && LdrEntry != LdrpNtDllDataTableEntry &&
+            RtlEqualUnicodeString(BaseDllName, &LdrpNtDllDataTableEntry->BaseDllName, TRUE))
+            continue;
 
         if (!LdrpReferenceModule(LdrEntry, FALSE)) continue;
 
