@@ -49,6 +49,7 @@ static int MultiplyMode;
 static int AddMode;
 static int SubtractMode;
 static int DivideOverflowMode;
+static int DivideInvalidMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -702,6 +703,43 @@ static void TriggerMemoryDivideRoundOverflow(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerDivideInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Zero = 0.0;
+
+    __asm__ __volatile__("movsd %[zero], %%xmm0\n\t"
+                         "movsd %[zero], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [zero] "m" (Zero)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Zero = 0.0;
+
+    DivideSink = Zero / Zero;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryDivideInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Zero = 0.0;
+
+    __asm__ __volatile__("movsd %[zero], %%xmm0\n\t"
+                         "divsd %[zero], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [zero] "m" (Zero)
+                         : "xmm0", "memory");
+#else
+    TriggerDivideInvalid();
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerDivideDirectedOverflow(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
@@ -746,6 +784,7 @@ START_TEST(runtime_fpieee_child)
     AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
     SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
     DivideOverflowMode = Mode != NULL && strstr(Mode, "divovf") != NULL;
+    DivideInvalidMode = Mode != NULL && strstr(Mode, "divinvalid") != NULL;
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -758,6 +797,8 @@ START_TEST(runtime_fpieee_child)
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
     if (MultiplyMode || AddMode || SubtractMode || DivideOverflowMode)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
+    if (DivideInvalidMode)
+        _controlfp_s(NULL, 0, _EM_INVALID);
 
     __try
     {
@@ -868,6 +909,13 @@ START_TEST(runtime_fpieee_child)
             {
                 TriggerSubtractOverflow();
             }
+        }
+        else if (DivideInvalidMode)
+        {
+            if (MemoryMode)
+                TriggerMemoryDivideInvalid();
+            else
+                TriggerDivideInvalid();
         }
         else if (DivideOverflowMode)
         {
@@ -1058,6 +1106,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subnegupresume", "fp:c0000091:0:0:-1:1:2:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
     RunFpieeeCase(ExePath, "subnegchopexecute", "fp:c0000091:0:0:1:1:3:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "subnegchopresume", "fp:c0000091:0:0:-1:1:3:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "divinvalidexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "divinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "divinvalidmemexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "divinvalidmemresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:0;");
     RunFpieeeCase(ExePath, "divovfexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "divovfresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "divovfmemexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
