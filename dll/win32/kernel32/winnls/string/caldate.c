@@ -1080,16 +1080,9 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
 {
     WCHAR Picture[CAL_MAX_STRING];
     CAL_OUTPUT Output = { Buffer, Size, 0, FALSE };
-    DWORD Value;
     ULONG DayIndex;
     WCHAR Character, ReadingMark = 0;
     int Count;
-
-    if (!GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER, NULL, 0, &Value))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
 
     if (!Size)
     {
@@ -1541,7 +1534,7 @@ GetCalendarDateFormatEx(
     static const DWORD ReadingFlags = DATE_LTRREADING | DATE_RTLREADING;
     CALDATETIME CalDateTime;
     SYSTEMTIME SystemTime;
-    DWORD CalendarType;
+    DWORD CalendarType, CalendarValue;
     LONG Days;
     BOOL Gregorian;
     WCHAR StackBuffer[CAL_MAX_STRING];
@@ -1567,6 +1560,22 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
+    if (!GetLocaleInfoEx(lpszLocale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
+                         (LPWSTR)&CalendarType, sizeof(CalendarType) / sizeof(WCHAR)))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    Gregorian = CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType);
+    if (!Gregorian &&
+        !GetCalendarInfoEx(lpszLocale, lpCalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                           NULL, 0, &CalendarValue))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     if ((lpFormat && dwFlags) ||
         (dwFlags & ~(FormatFlags | ReadingFlags | LOCALE_NOUSEROVERRIDE)) ||
         ((dwFlags & FormatFlags) & ((dwFlags & FormatFlags) - 1)) ||
@@ -1576,14 +1585,6 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if (!GetLocaleInfoEx(lpszLocale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
-                         (LPWSTR)&CalendarType, sizeof(CalendarType) / sizeof(WCHAR)))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    Gregorian = CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType);
     if (Gregorian)
     {
         if (!CAL_ToSystemTime(lpCalDateTime, &SystemTime))
