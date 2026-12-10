@@ -207,6 +207,60 @@ CheckRegisteredRuleLookups(VOID)
     }
 }
 
+static VOID
+CheckRegisteredSetter(VOID)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Zone = {0}, Current;
+    TIME_ZONE_INFORMATION Annual, Legacy;
+    SYSTEMTIME Now;
+    FILETIME Before;
+    ULONGLONG InterruptBefore;
+    DWORD Id;
+    BOOL Result;
+
+    lstrcpyW(Zone.TimeZoneKeyName, L"Pacific Standard Time");
+    GetLocalTime(&Now);
+    Result = GetTimeZoneInformationForYear(Now.wYear, &Zone, &Annual);
+    ok(Result, "Pacific time-zone rule for %u failed: %lu\n", Now.wYear, GetLastError());
+    if (!Result)
+        return;
+
+    Zone.Bias = 37;
+    lstrcpyW(Zone.StandardName, L"LiberNT Test Current Standard");
+    lstrcpyW(Zone.DaylightName, L"LiberNT Test Current Daylight");
+    QueryUnbiasedInterruptTime(&InterruptBefore);
+    GetSystemTimeAsFileTime(&Before);
+    Result = SetDynamicTimeZoneInformation(&Zone);
+    ok(Result, "Setting automatic Pacific time failed: %lu\n", GetLastError());
+    if (!Result)
+        return;
+
+    Id = GetTimeZoneInformation(&Legacy);
+    ok(Id != TIME_ZONE_ID_INVALID, "Getting Pacific time failed: %lu\n", GetLastError());
+    if (Id == TIME_ZONE_ID_INVALID)
+        return;
+
+    ok(Legacy.Bias == Annual.Bias && Legacy.StandardBias == Annual.StandardBias &&
+       Legacy.DaylightBias == Annual.DaylightBias,
+       "Pacific time biases were %ld / %ld / %ld\n", Legacy.Bias, Legacy.StandardBias, Legacy.DaylightBias);
+    ok(!memcmp(&Legacy.StandardDate, &Annual.StandardDate, sizeof(Legacy.StandardDate)) &&
+       !memcmp(&Legacy.DaylightDate, &Annual.DaylightDate, sizeof(Legacy.DaylightDate)),
+       "Pacific time transition dates differ from the annual rule\n");
+    CheckTimeAfterZone(Annual.Bias + (Id == TIME_ZONE_ID_DAYLIGHT ? Annual.DaylightBias : Annual.StandardBias),
+                       FileTimeValue(&Before), InterruptBefore);
+
+    Id = GetDynamicTimeZoneInformation(&Current);
+    ok(Id != TIME_ZONE_ID_INVALID, "Getting dynamic Pacific time failed: %lu\n", GetLastError());
+    if (Id == TIME_ZONE_ID_INVALID)
+        return;
+
+    ok(Current.Bias == Annual.Bias, "Dynamic Pacific bias was %ld, expected %ld\n", Current.Bias, Annual.Bias);
+    ok(!lstrcmpW(Current.TimeZoneKeyName, Zone.TimeZoneKeyName), "Dynamic Pacific zone key changed\n");
+    ok(!lstrcmpW(Current.StandardName, Zone.StandardName) &&
+       !lstrcmpW(Current.DaylightName, Zone.DaylightName), "Dynamic Pacific zone names changed\n");
+    ok(!Current.DynamicDaylightTimeDisabled, "Dynamic daylight adjustments were disabled\n");
+}
+
 START_TEST(TimeZoneKeepsTime)
 {
     DYNAMIC_TIME_ZONE_INFORMATION Original, Current;
@@ -254,6 +308,7 @@ START_TEST(TimeZoneKeepsTime)
     FullKey[Index] = L'\0';
     CheckDynamicZone(FullKey, Bias + 60, FALSE);
     CheckRegisteredRuleLookups();
+    CheckRegisteredSetter();
 
     QueryUnbiasedInterruptTime(&InterruptBefore);
     GetSystemTimeAsFileTime(&Before);

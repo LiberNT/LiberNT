@@ -124,6 +124,116 @@ ExpQueryProcessorBrandString(
     (VOID)RtlUnicodeStringToAnsiString(&Ansi, &Name, FALSE);
 }
 
+typedef struct _EXP_TIME_ZONE_TRANSITION
+{
+    USHORT Year;
+    USHORT Month;
+    USHORT DayOfWeek;
+    USHORT Day;
+    USHORT Hour;
+    USHORT Minute;
+    USHORT Second;
+    USHORT Milliseconds;
+} EXP_TIME_ZONE_TRANSITION;
+
+typedef struct _EXP_TIME_ZONE_RULE
+{
+    LONG Bias;
+    LONG StandardBias;
+    LONG DaylightBias;
+    EXP_TIME_ZONE_TRANSITION StandardDate;
+    EXP_TIME_ZONE_TRANSITION DaylightDate;
+} EXP_TIME_ZONE_RULE;
+
+static
+BOOLEAN
+ExpReadTimeZoneValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR Name,
+    _In_ ULONG Type,
+    _Out_writes_bytes_(Size) PVOID Output,
+    _In_ ULONG Size)
+{
+    ULONG Buffer[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(EXP_TIME_ZONE_RULE)) / sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    UNICODE_STRING ValueName;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlInitUnicodeString(&ValueName, Name);
+    Status = ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Information, sizeof(Buffer), &Length);
+    if (!NT_SUCCESS(Status) || Information->Type != Type || Information->DataLength != Size)
+        return FALSE;
+
+    RtlCopyMemory(Output, Information->Data, Size);
+    return TRUE;
+}
+
+static
+VOID
+ExpUseCurrentDynamicTimeZoneRule(
+    _In_ PCWSTR KeyName,
+    _Inout_ PRTL_TIME_ZONE_INFORMATION Zone)
+{
+    WCHAR Path[256], YearName[16];
+    UNICODE_STRING KeyPath;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
+    ULONG First, Last, Year;
+    LARGE_INTEGER SystemTime, LocalTime;
+    TIME_FIELDS Date;
+    EXP_TIME_ZONE_RULE Rule;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+
+    if (!*KeyName ||
+        !NT_SUCCESS(RtlStringCchPrintfW(Path, RTL_NUMBER_OF(Path),
+                                        L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones\\%s\\Dynamic DST",
+                                        KeyName)))
+    {
+        return;
+    }
+
+    RtlInitUnicodeString(&KeyPath, Path);
+    InitializeObjectAttributes(&Attributes, &KeyPath, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&Key, KEY_QUERY_VALUE, &Attributes)))
+        return;
+
+    KeQuerySystemTime(&SystemTime);
+    ExSystemTimeToLocalTime(&SystemTime, &LocalTime);
+    RtlTimeToTimeFields(&LocalTime, &Date);
+    Year = Date.Year;
+    if (ExpReadTimeZoneValue(Key, L"FirstEntry", REG_DWORD, &First, sizeof(First)) &&
+        ExpReadTimeZoneValue(Key, L"LastEntry", REG_DWORD, &Last, sizeof(Last)) &&
+        First && First <= Last && Last <= MAXUSHORT)
+    {
+        Year = min(max(Year, First), Last);
+    }
+
+    Found = NT_SUCCESS(RtlStringCchPrintfW(YearName, RTL_NUMBER_OF(YearName), L"%lu", Year)) &&
+            ExpReadTimeZoneValue(Key, YearName, REG_BINARY, &Rule, sizeof(Rule));
+    ZwClose(Key);
+    if (!Found)
+        return;
+
+    Zone->Bias = Rule.Bias;
+    Zone->StandardBias = Rule.StandardBias;
+    Zone->DaylightBias = Rule.DaylightBias;
+    Zone->StandardDate = (TIME_FIELDS){
+        Rule.StandardDate.Year, Rule.StandardDate.Month, Rule.StandardDate.Day,
+        Rule.StandardDate.Hour, Rule.StandardDate.Minute, Rule.StandardDate.Second,
+        Rule.StandardDate.Milliseconds, Rule.StandardDate.DayOfWeek
+    };
+    Zone->DaylightDate = (TIME_FIELDS){
+        Rule.DaylightDate.Year, Rule.DaylightDate.Month, Rule.DaylightDate.Day,
+        Rule.DaylightDate.Hour, Rule.DaylightDate.Minute, Rule.DaylightDate.Second,
+        Rule.DaylightDate.Milliseconds, Rule.DaylightDate.DayOfWeek
+    };
+}
+
 static
 NTSTATUS
 ExpSetDynamicTimeZone(
@@ -165,6 +275,9 @@ ExpSetDynamicTimeZone(
 
     if (!ExAcquireTimeRefreshLock(TRUE))
         return STATUS_UNSUCCESSFUL;
+
+    if (!Disabled)
+        ExpUseCurrentDynamicTimeZoneRule(Dynamic->TimeZoneKeyName, &Zone);
 
     InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwCreateTransaction(&Transaction, TRANSACTION_COMMIT | TRANSACTION_ROLLBACK,
