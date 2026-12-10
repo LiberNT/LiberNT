@@ -69,7 +69,7 @@ GetShortPathNameA(IN LPCSTR lpszLongPath,
     if (!NT_SUCCESS(Status))
     {
         BaseSetLastNTError(Status);
-        goto Quickie;
+        Result = 0;
     }
 
     Result = ShortPathAnsi.Length;
