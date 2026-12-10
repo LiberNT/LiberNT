@@ -2385,6 +2385,41 @@ static void TestCalendarFormatShortBuffer(void)
     }
 }
 
+static void TestCalendarFormatValidationOrder(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+        DWORD DateError;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2008, 3, 14, 5}, ERROR_INVALID_PARAMETER},
+        {L"ja-JP", {CAL_JAPAN, 5, 6, 4, 8, 1}, ERROR_NOT_OWNER},
+    };
+    static const DWORD Flags[] = {DATE_SHORTDATE | DATE_LONGDATE, DATE_LTRREADING | DATE_RTLREADING};
+    WCHAR Buffer[64];
+    DWORD Error, Expected;
+    int Ret;
+    UINT i, j, k;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    for (j = 0; j < ARRAYSIZE(Flags); ++j)
+    for (k = 0; k < 2; ++k)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        if (k)
+            Date.DayOfWeek = 7;
+        Expected = k ? Cases[i].DateError : ERROR_INVALID_FLAGS;
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, Flags[j], &Date, NULL, Buffer, ARRAYSIZE(Buffer));
+        Error = GetLastError();
+        ok(!Ret && Error == Expected, "Case %u, flags %lu, weekday %u returned %d, error %lu\n",
+           i, Flags[j], Date.DayOfWeek, Ret, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2423,6 +2458,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatSuccessResult();
     TestCalendarFormatNullBuffer();
     TestCalendarFormatShortBuffer();
+    TestCalendarFormatValidationOrder();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
