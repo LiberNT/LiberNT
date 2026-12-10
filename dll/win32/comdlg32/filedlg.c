@@ -744,6 +744,11 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
     if (!valid)
         dlg_type = 0;
 #endif
+#ifdef __REACTOS__
+    if ((dlg_type == OPEN_DIALOG || dlg_type == SAVE_DIALOG) && FILEDLG_UseItemDialog(info->ofnInfos))
+        ret = FILEDLG_ItemDialog(info, dlg_type == SAVE_DIALOG);
+    else
+#endif
     switch (dlg_type)
     {
     case OPEN_DIALOG:

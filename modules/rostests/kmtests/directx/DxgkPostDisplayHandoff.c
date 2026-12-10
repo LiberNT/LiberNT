@@ -419,6 +419,18 @@ DxgkPostDisplayTestResetTakesDisplay(VOID)
     ok(DxgkPostDisplayCoreResetTakesDisplay(HIGH_LEVEL), "A stop at HIGH_LEVEL must take the display\n");
 }
 
+static
+VOID
+DxgkPostDisplayTestStopsMiniportFirst(VOID)
+{
+    ok(!DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, FALSE, FALSE), "An idle stop must clean the devices before the miniport stops\n");
+    ok(!DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, TRUE, FALSE), "A handoff with no client devices must clean before the miniport stops\n");
+    ok(!DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, FALSE, TRUE), "A PnP stop with client devices must clean before the miniport stops\n");
+    ok(DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, TRUE, TRUE), "A handoff with client devices must stop the miniport before removing them\n");
+    ok(DxgkPostDisplayCoreStopsMiniportFirst(TRUE, FALSE, FALSE, FALSE), "An uncertain TDR ownership must stop the miniport first\n");
+    ok(DxgkPostDisplayCoreStopsMiniportFirst(FALSE, TRUE, FALSE, FALSE), "A pinned scanout must stop the miniport first\n");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
@@ -437,4 +449,5 @@ START_TEST(DxgkPostDisplayHandoff)
     DxgkPostDisplayTestUefiRangeSegment();
     DxgkPostDisplayTestFirmwareRequest();
     DxgkPostDisplayTestFirmwareWireFormat();
+    DxgkPostDisplayTestStopsMiniportFirst();
 }

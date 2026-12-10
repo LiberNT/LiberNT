@@ -520,7 +520,8 @@ static void Test_UmdDriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE 
 {
     D3DKMT_UMD_DRIVER_VERSION uv;
     D3DKMT_UMDFILENAMEINFO name;
-    NTSTATUS st, name_st;
+    D3DKMT_ADAPTERTYPE type;
+    NTSTATUS st, name_st, type_st;
 
     memset(&name, 0, sizeof(name));
     name.Version = KMTUMDVERSION_DX9;
@@ -532,7 +533,13 @@ static void Test_UmdDriverVersion(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE 
               (unsigned long long)uv.DriverVersion.QuadPart);
     else
         trace("UMD_DRIVER_VERSION not available (0x%08lX)\n", (long)st);
-    if (NT_SUCCESS(name_st) && name.UmdFileName[0])
+    memset(&type, 0, sizeof(type));
+    type_st = QueryAI(pfn, h, KMTQAITYPE_ADAPTERTYPE, &type, sizeof(type));
+    if (NT_SUCCESS(type_st) && type.SoftwareDevice)
+    {
+        ok(st == STATUS_OBJECT_NAME_NOT_FOUND, "UMD_DRIVER_VERSION of a software adapter: 0x%08lX\n", (long)st);
+    }
+    else if (NT_SUCCESS(name_st) && name.UmdFileName[0])
     {
         ok(NT_SUCCESS(st), "UMD_DRIVER_VERSION failed (0x%08lX) for a published UMD\n", (long)st);
         ok(!NT_SUCCESS(st) || uv.DriverVersion.QuadPart != 0, "UMD_DRIVER_VERSION is zero\n");

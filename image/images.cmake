@@ -706,12 +706,16 @@ if(DEFINED EFI_PLATFORM_ID)
 endif()
 
 # TODO: budget the profiler symbols of liberntvhd for its own partition; the fixed system partition leaves none once the payload outgrows it
-add_custom_target(preinstall_boot_partition
+set(_preinstall_list_file ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst)
+set(_preinstall_list_always ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.always)
+add_custom_command(
+    OUTPUT ${_preinstall_list_always}
+    BYPRODUCTS ${_preinstall_list_file} ${CMAKE_CURRENT_BINARY_DIR}/preinstall.files
+        ${_rosprofiler_image_symbol_dir}/rosprofiler-symbols.txt
     COMMAND ${_preinstall_list_command}
-    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_boot_partition_file}
     COMMAND ${CMAKE_COMMAND}
         -DOUTPUT_DIR=${_rosprofiler_image_symbol_dir}
-        -DPREINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        -DPREINSTALL_LIST=${_preinstall_list_file}
         -DIMAGE_SIZE_MB=${_preinstall_system_partition_size_mb}
         -DRESERVE_MB=${ROSPROFILER_IMAGE_FREE_RESERVE_MB}
         -DFS_OVERHEAD_MB=${ROSPROFILER_IMAGE_FS_OVERHEAD_MB}
@@ -719,16 +723,93 @@ add_custom_target(preinstall_boot_partition
         -DPDB_DIR=${_rosprofiler_pdb_dir}
         -DPACKAGE_PDBS=${ROSPROFILER_PACKAGE_IMAGE_PDBS}
         -P ${REACTOS_SOURCE_DIR}/sdk/cmake/pack_rosprofiler_symbols.cmake
+    VERBATIM)
+set_source_files_properties(${_preinstall_list_always} PROPERTIES SYMBOLIC TRUE)
+add_custom_target(preinstall_list DEPENDS ${_preinstall_list_always})
+add_dependencies(preinstall_list preinstall_files)
+
+# Commands that build a disk image from the payload list read the payload files
+# it names; this depfile makes them depend on every one of those files.
+function(preinstall_payload_depfile _output _depfile _var)
+    file(RELATIVE_PATH _target ${REACTOS_BINARY_DIR} ${_output})
+    set(${_var}
+        COMMAND ${CMAKE_COMMAND} -DMODE=depfile
+            -DOPTIONAL=${_preinstall_list_file}
+            -DTARGET=${_target}
+            -DBINARY_DIR=${REACTOS_BINARY_DIR}
+            -DOUTPUT=${_depfile}
+            -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        PARENT_SCOPE)
+endfunction()
+
+# A virtual machine that boots an image in place changes it; rebuild an image
+# that no longer matches the state recorded when it was built.
+function(preinstall_image_freshness _name _images _fresh_var _record_var)
+    string(REPLACE ";" "|" _image_arg "${_images}")
+    set(_record ${CMAKE_CURRENT_BINARY_DIR}/${_name}.built)
+    set(_fresh ${CMAKE_CURRENT_BINARY_DIR}/${_name}.fresh)
+    set(_always ${CMAKE_CURRENT_BINARY_DIR}/${_name}.fresh.always)
+    add_custom_command(
+        OUTPUT ${_always}
+        BYPRODUCTS ${_fresh}
+        COMMAND ${CMAKE_COMMAND} -DMODE=fresh
+            -DIMAGES=${_image_arg}
+            -DRECORD=${_record}
+            -DOUTPUT=${_fresh}
+            -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        VERBATIM)
+    set_source_files_properties(${_always} PROPERTIES SYMBOLIC TRUE)
+    set(${_fresh_var} ${_fresh} PARENT_SCOPE)
+    set(${_fresh_var}_check ${_always} PARENT_SCOPE)
+    set(${_record_var}
+        COMMAND ${CMAKE_COMMAND} -DMODE=record
+            -DIMAGES=${_image_arg}
+            -DRECORD=${_record}
+            -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        PARENT_SCOPE)
+endfunction()
+
+set(_preinstall_boot_partition_inputs)
+set(_preinstall_boot_partition_source OFF)
+foreach(_argument IN LISTS _preinstall_boot_partition_options _preinstall_boot_partition_files)
+    if(_preinstall_boot_partition_source)
+        list(APPEND _preinstall_boot_partition_inputs "${_argument}")
+        set(_preinstall_boot_partition_source OFF)
+    elseif(_argument STREQUAL "-add" OR _argument STREQUAL "-boot")
+        set(_preinstall_boot_partition_source ON)
+    endif()
+endforeach()
+
+set(_liberntimg_inputs)
+set(_liberntimg_source OFF)
+foreach(_argument IN LISTS _liberntimg_mbr_args _liberntimg_leading_args)
+    if(_liberntimg_source)
+        list(APPEND _liberntimg_inputs "${_argument}")
+        set(_liberntimg_source OFF)
+    elseif(_argument STREQUAL "-mbr" OR _argument STREQUAL "-data" OR _argument STREQUAL "-raw")
+        set(_liberntimg_source ON)
+    endif()
+endforeach()
+
+# TODO: budget the profiler symbols of liberntvhd for its own partition; the fixed system partition leaves none once the payload outgrows it
+add_custom_command(
+    OUTPUT ${_preinstall_boot_partition_file}
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_boot_partition_file}
     COMMAND native-fatten ${_preinstall_boot_partition_file}
         -format ${_preinstall_boot_partition_sectors} ${_preinstall_boot_partition_fs} LIBERNTBOOT
         ${_preinstall_boot_partition_options}
         ${_preinstall_boot_partition_files}
-    DEPENDS ${_preinstall_partition_deps}
+    DEPENDS ${_preinstall_partition_deps} ${_preinstall_boot_partition_inputs}
     VERBATIM)
-add_dependencies(preinstall_boot_partition preinstall_files)
+add_custom_target(preinstall_boot_partition DEPENDS ${_preinstall_boot_partition_file})
+add_dependencies(preinstall_boot_partition preinstall_files preinstall_list)
 
-add_custom_target(preinstall_partition
+preinstall_payload_depfile(${_preinstall_system_partition_file}
+    ${CMAKE_CURRENT_BINARY_DIR}/partition.ntfs.d _preinstall_partition_depfile_command)
+add_custom_command(
+    OUTPUT ${_preinstall_system_partition_file}
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_system_partition_file}
+    ${_preinstall_partition_depfile_command}
     COMMAND native-ntfsimg
         --format
         ${_preinstall_system_partition_file}
@@ -740,16 +821,20 @@ add_custom_target(preinstall_partition
         --short-names
         --addfiles
         ${_preinstall_system_partition_file}
-        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        ${_preinstall_list_file}
     COMMAND native-ntfsimg
         --apply-security
         ${_preinstall_system_partition_file}
         ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
-    DEPENDS native-ntfsimg
+    DEPENDS native-ntfsimg ${_preinstall_list_file} ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+    DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/partition.ntfs.d
     VERBATIM)
+add_custom_target(preinstall_partition DEPENDS ${_preinstall_system_partition_file})
 add_dependencies(preinstall_partition preinstall_boot_partition)
 
-add_custom_target(liberntimg
+preinstall_image_freshness(liberntimg "${_preinstall_image_file}" _liberntimg_fresh _liberntimg_record_command)
+add_custom_command(
+    OUTPUT ${_preinstall_image_file}
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_image_file}
     COMMAND native-mkdiskimg
         -o ${_preinstall_image_file}
@@ -763,8 +848,11 @@ add_custom_target(liberntimg
         -start ${_preinstall_system_partition_start}
         -type 07
         ${_liberntimg_system_partition_args}
-    DEPENDS ${_liberntimg_deps}
+    ${_liberntimg_record_command}
+    DEPENDS ${_liberntimg_deps} ${_liberntimg_inputs} ${_liberntimg_fresh}
+        ${_preinstall_boot_partition_file} ${_preinstall_system_partition_file}
     VERBATIM)
+add_custom_target(liberntimg DEPENDS ${_preinstall_image_file} ${_liberntimg_fresh_check})
 add_dependencies(liberntimg preinstall_partition)
 
 set(LIBERNT_RAM_IMAGE_FREE_MB 512 CACHE STRING
@@ -905,8 +993,13 @@ set(_liberntvhd_layout_args
     -start ${_preinstall_system_partition_start}
     -type 07
     ${_liberntimg_system_partition_args})
-add_custom_target(liberntvhd
+preinstall_payload_depfile(${_preinstall_vhd_file}
+    ${CMAKE_CURRENT_BINARY_DIR}/liberntvhd.d _liberntvhd_depfile_command)
+preinstall_image_freshness(liberntvhd "${_preinstall_vhd_file};${_preinstall_vhdx_file}" _liberntvhd_fresh _liberntvhd_record_command)
+add_custom_command(
+    OUTPUT ${_preinstall_vhd_file} ${_preinstall_vhdx_file}
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_file} ${_preinstall_vhdx_file} ${_preinstall_vhd_partition_file}
+    ${_liberntvhd_depfile_command}
     COMMAND native-ntfsimg
         --format
         ${_preinstall_vhd_partition_file}
@@ -918,7 +1011,7 @@ add_custom_target(liberntvhd
         --short-names
         --addfiles
         ${_preinstall_vhd_partition_file}
-        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        ${_preinstall_list_file}
     COMMAND native-ntfsimg
         --apply-security
         ${_preinstall_vhd_partition_file}
@@ -926,8 +1019,13 @@ add_custom_target(liberntvhd
     COMMAND native-mkdiskimg -o ${_preinstall_vhd_file} ${_liberntvhd_layout_args} -vhd
     COMMAND native-mkdiskimg -o ${_preinstall_vhdx_file} ${_liberntvhd_layout_args} -vhdx
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}
-    DEPENDS ${_liberntimg_deps} native-ntfsimg
+    ${_liberntvhd_record_command}
+    DEPENDS ${_liberntimg_deps} ${_liberntimg_inputs} ${_liberntvhd_fresh} native-ntfsimg
+        ${_preinstall_boot_partition_file} ${_preinstall_list_file}
+        ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+    DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/liberntvhd.d
     VERBATIM)
+add_custom_target(liberntvhd DEPENDS ${_preinstall_vhd_file} ${_preinstall_vhdx_file} ${_liberntvhd_fresh_check})
 add_dependencies(liberntvhd preinstall_boot_partition)
 
 

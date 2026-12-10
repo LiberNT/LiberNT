@@ -639,6 +639,46 @@ static LPWSTR get_first_ext_from_spec(LPWSTR buf, LPCWSTR spec)
     return ext;
 }
 
+#ifdef __REACTOS__
+static BOOL spec_has_ext(LPCWSTR spec, LPCWSTR ext)
+{
+    WCHAR pattern[MAX_PATH];
+    LPCWSTR end;
+    INT len;
+
+    while(*spec)
+    {
+        while(*spec == ' ')
+            spec++;
+        end = StrChrW(spec, ';');
+        len = end ? end - spec : lstrlenW(spec);
+        if(len < ARRAY_SIZE(pattern))
+        {
+            lstrcpynW(pattern, spec, len + 1);
+            StrTrimW(pattern, L" ");
+            if(!lstrcmpiW(PathFindExtensionW(pattern), ext))
+                return TRUE;
+        }
+        if(!end)
+            break;
+        spec = end + 1;
+    }
+    return FALSE;
+}
+
+static BOOL is_registered_ext(LPCWSTR ext)
+{
+    HKEY key;
+
+    if(ext[0] != '.' || !ext[1])
+        return FALSE;
+    if(RegOpenKeyExW(HKEY_CLASSES_ROOT, ext, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+#endif
+
 static BOOL shell_item_exists(IShellItem* shellitem)
 {
     LPWSTR filename;
@@ -735,6 +775,22 @@ static HRESULT on_default_action(FileDialogImpl *This)
 
             if(This->dlg_type == ITEMDLG_TYPE_SAVE)
             {
+#ifdef __REACTOS__
+                WCHAR defextbuf[MAX_PATH];
+
+                if(This->default_ext)
+                {
+                    lstrcpynW(defextbuf, L".", ARRAY_SIZE(defextbuf));
+                    StrCatBuffW(defextbuf, This->default_ext, ARRAY_SIZE(defextbuf));
+                    if(This->current_filter && spec_has_ext(This->current_filter, defextbuf))
+                        newext = defextbuf;
+                }
+                else
+                {
+                    newext = NULL;
+                }
+#endif
+
                 if(newext)
                 {
                     WCHAR *ext;
@@ -746,7 +802,11 @@ static HRESULT on_default_action(FileDialogImpl *This)
                         lstrcatW(canon_filename, L".");
 #endif
                     ext = PathFindExtensionW(canon_filename);
+#ifdef __REACTOS__
+                    if(lstrcmpiW(ext, newext) && !is_registered_ext(ext))
+#else
                     if(lstrcmpiW(ext, newext))
+#endif
                         lstrcatW(canon_filename, newext);
                 }
             }
@@ -5088,14 +5148,24 @@ static HRESULT FileDialog_constructor(IUnknown *pUnkOuter, REFIID riid, void **p
     }
     else
     {
+#ifdef __REACTOS__
+        WCHAR buf[64];
+#else
         WCHAR buf[16];
+#endif
         fdimpl->dlg_type = ITEMDLG_TYPE_SAVE;
         fdimpl->u.IFileSaveDialog_iface.lpVtbl = &vt_IFileSaveDialog;
         fdimpl->options = FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
 
         LoadStringW(COMDLG32_hInstance, IDS_SAVE, buf, ARRAY_SIZE(buf));
+#ifdef __REACTOS__
+        fdimpl->custom_okbutton = StrDupW(buf);
+        LoadStringW(COMDLG32_hInstance, IDS_SAVE_AS, buf, ARRAY_SIZE(buf));
+        fdimpl->custom_title = StrDupW(buf);
+#else
         fdimpl->custom_title = StrDupW(buf);
         fdimpl->custom_okbutton = StrDupW(buf);
+#endif
     }
 
     list_init(&fdimpl->events_clients);

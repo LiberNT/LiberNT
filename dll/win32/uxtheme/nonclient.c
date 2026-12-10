@@ -20,10 +20,8 @@ static const WCHAR immersive_dark_mode_propW[] = L"ReactOS.Dwm.ImmersiveDarkMode
 
 #define CAPTION_BUTTON_WIDTH_UNITS  46
 #define CAPTION_BUTTON_HEIGHT_UNITS 32
-#define CAPTION_BUTTON_HOT_ALPHA_DARK      15
-#define CAPTION_BUTTON_HOT_ALPHA_LIGHT     10
-#define CAPTION_BUTTON_PRESSED_ALPHA_DARK  11
-#define CAPTION_BUTTON_PRESSED_ALPHA_LIGHT 6
+#define CAPTION_BUTTON_HOT_LIFT     24
+#define CAPTION_BUTTON_PRESSED_LIFT 14
 #define CAPTION_BUTTON_EDGE_UNITS   4
 
 static BOOL
@@ -614,32 +612,12 @@ ThemeDarkCaptionColor(BOOL active)
     return active ? RGB(28, 32, 40) : RGB(39, 43, 51);
 }
 
-static void
-ThemeBlendSolidRect(HDC hDC, const RECT *rect, COLORREF color, BYTE alpha)
+static COLORREF
+ThemeLiftColor(COLORREF color, INT lift)
 {
-    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB}};
-    BLENDFUNCTION blend = { AC_SRC_OVER, 0, alpha, 0 };
-    DWORD *bits = NULL;
-    HBITMAP bitmap;
-    HGDIOBJ old;
-    HDC hdcMem;
-
-    ASSERT(rect != NULL);
-    hdcMem = CreateCompatibleDC(hDC);
-    if (!hdcMem)
-        return;
-    bitmap = CreateDIBSection(hdcMem, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
-    if (bitmap && bits)
-    {
-        bits[0] = (GetRValue(color) << 16) | (GetGValue(color) << 8) | GetBValue(color);
-        old = SelectObject(hdcMem, bitmap);
-        GdiAlphaBlend(hDC, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top,
-                      hdcMem, 0, 0, 1, 1, blend);
-        SelectObject(hdcMem, old);
-    }
-    if (bitmap)
-        DeleteObject(bitmap);
-    DeleteDC(hdcMem);
+    return RGB(min(255, GetRValue(color) + lift),
+               min(255, GetGValue(color) + lift),
+               min(255, GetBValue(color) + lift));
 }
 
 static void
@@ -702,39 +680,24 @@ ThemeDrawCaptionGlyphButton(PDRAW_CONTEXT pcontext,
     BOOL light = (GetRValue(background) * 299 + GetGValue(background) * 587 +
                   GetBValue(background) * 114) / 1000 >= 128;
     BOOL closeHighlight = FALSE;
-    BYTE overlay = 0;
 
     if (iStateId == BUTTON_HOT || iStateId == BUTTON_INACTIVE_HOT)
     {
-        if (buttonId == CLOSEBUTTON)
-        {
-            background = RGB(196, 43, 28);
-            closeHighlight = TRUE;
-            fill = TRUE;
-        }
-        else
-        {
-            overlay = light ? CAPTION_BUTTON_HOT_ALPHA_LIGHT : CAPTION_BUTTON_HOT_ALPHA_DARK;
-        }
+        background = buttonId == CLOSEBUTTON ? RGB(196, 43, 28)
+                     : light ? RGB(233, 233, 233) : ThemeLiftColor(background, CAPTION_BUTTON_HOT_LIFT);
+        closeHighlight = buttonId == CLOSEBUTTON;
+        fill = TRUE;
     }
     else if (iStateId == BUTTON_PRESSED || iStateId == BUTTON_INACTIVE_PRESSED)
     {
-        if (buttonId == CLOSEBUTTON)
-        {
-            background = light ? RGB(200, 64, 49) : RGB(176, 39, 25);
-            closeHighlight = TRUE;
-            fill = TRUE;
-        }
-        else
-        {
-            overlay = light ? CAPTION_BUTTON_PRESSED_ALPHA_LIGHT : CAPTION_BUTTON_PRESSED_ALPHA_DARK;
-        }
+        background = buttonId == CLOSEBUTTON ? (light ? RGB(200, 64, 49) : RGB(176, 39, 25))
+                     : light ? RGB(237, 237, 237) : ThemeLiftColor(background, CAPTION_BUTTON_PRESSED_LIFT);
+        closeHighlight = buttonId == CLOSEBUTTON;
+        fill = TRUE;
     }
 
     if (fill)
         ThemeFillSolidRect(pcontext->hDC, rect, background);
-    if (overlay)
-        ThemeBlendSolidRect(pcontext->hDC, rect, light ? RGB(0, 0, 0) : RGB(255, 255, 255), overlay);
 
     if (iStateId == BUTTON_DISABLED || iStateId == BUTTON_INACTIVE_DISABLED)
         shade = 2;
@@ -832,6 +795,8 @@ ThemeUseCaptionGlyphs(HTHEME hTheme, INT iPartId, INT iStateId, COLORREF *backgr
     INT selectType = IST_NONE, minDpi, i;
     COLORREF fill;
 
+    if (dpi <= 96)
+        return FALSE;
     if (SUCCEEDED(GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_IMAGESELECTTYPE, &selectType)) &&
         selectType == IST_DPI)
     {
@@ -901,6 +866,8 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
     if (!pwndData)
         return;
+    if (buttonId > HELPBUTTON || IsRectEmpty(&pwndData->rcCaptionButtons[buttonId]))
+        return;
 
     switch(buttonId)
     {
@@ -940,8 +907,6 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
         break;
 
     case HELPBUTTON:
-        if (IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]))
-            return;
         iPartId = WP_HELPBUTTON;
         break;
 

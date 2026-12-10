@@ -130,7 +130,7 @@ TestRichPaste(BOOL PlainRoundTrip)
         SendMessageA(hWnd, WM_SETTEXT, 0, (LPARAM)"wine");
         SendMessageA(hWnd, EM_SETSEL, 4, 4);
         SendMessageA(hWnd, WM_PASTE, 0, 0);
-        ok(SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0) == 8, "plain paste length %Id\n", SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0));
+        ok(SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0) == 8, "plain paste length %Id\n", (INT_PTR)SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0));
         ok(ItalicAt(hWnd, 5) == ItalicAt(hWnd, 2), "plain paste kept the italic format\n");
         SendMessageA(hWnd, WM_SETTEXT, 0, (LPARAM)"");
         ok(SendMessageA(hWnd, EM_SETTEXTMODE, TM_RICHTEXT, 0) == 0, "TM_RICHTEXT failed\n");
@@ -139,7 +139,7 @@ TestRichPaste(BOOL PlainRoundTrip)
     ok(ItalicAt(hWnd, 1) == 0, "new text is italic\n");
     SendMessageA(hWnd, EM_SETSEL, 4, 4);
     SendMessageA(hWnd, WM_PASTE, 0, 0);
-    ok(SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0) == 8, "paste length %Id\n", SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0));
+    ok(SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0) == 8, "paste length %Id\n", (INT_PTR)SendMessageA(hWnd, WM_GETTEXTLENGTH, 0, 0));
     ok(ItalicAt(hWnd, 5) == CFE_ITALIC, "round trip %d: pasted text lost its italic format\n", PlainRoundTrip);
     ok(ItalicAt(hWnd, 2) == 0, "typed text became italic\n");
     DestroyWindow(hWnd);

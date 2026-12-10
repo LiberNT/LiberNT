@@ -86,8 +86,7 @@ DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
 }
 
 static inline void
-DwmBackdropEvaluatePlan(const DWM_WIN *Window, BOOL SuppressBlurPolicy,
-                        ULONG ExplicitBlurRadius, DWM_BACKDROP_PLAN *Plan)
+DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BACKDROP_PLAN *Plan)
 {
     BOOL HasBlurBehind;
     BOOL HasMaterial;
@@ -108,7 +107,7 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, BOOL SuppressBlurPolicy,
     if (!HasBlurBehind && !HasMaterial)
         return;
 
-    FilterDisabled = (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) != 0 || SuppressBlurPolicy;
+    FilterDisabled = (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) != 0;
     Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
 
     if (HasBlurBehind && !HasMaterial)
@@ -160,12 +159,11 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, BOOL SuppressBlurPolicy,
 }
 
 static inline BOOL
-DwmBackdropPlanNeedsLowerSceneCapture(const DWM_WIN *Window, BOOL SuppressBlurPolicy,
-                                      ULONG ExplicitBlurRadius, ULONG *OutRadius)
+DwmBackdropPlanNeedsLowerSceneCapture(const DWM_WIN *Window, ULONG ExplicitBlurRadius, ULONG *OutRadius)
 {
     DWM_BACKDROP_PLAN Plan;
 
-    DwmBackdropEvaluatePlan(Window, SuppressBlurPolicy, ExplicitBlurRadius, &Plan);
+    DwmBackdropEvaluatePlan(Window, ExplicitBlurRadius, &Plan);
     if (Plan.Policy == DwmBackdropPolicyFullBlur &&
         Plan.Source == DwmBackdropSourceLowerScene &&
         Plan.BlurRadius != 0)
@@ -178,13 +176,6 @@ DwmBackdropPlanNeedsLowerSceneCapture(const DWM_WIN *Window, BOOL SuppressBlurPo
         *OutRadius = 0;
     return FALSE;
 }
-
-void DwmBackdropReloadSettings(void);
-BOOL DwmBackdropForceSoftwareBlur(void);
-void DwmBackdropBuildPlan(const DWM_WIN *Window, BOOL SoftwareAdapter,
-                          ULONG ExplicitBlurRadius, DWM_BACKDROP_PLAN *Plan);
-BOOL DwmBackdropNeedsLowerSceneCapture(const DWM_WIN *Window, BOOL SoftwareAdapter,
-                                       ULONG ExplicitBlurRadius, ULONG *OutRadius);
 
 void DwmBackdropResetResources(void);
 void DwmBackdropNotifyWallpaperUpdated(ULONG DesktopColor);

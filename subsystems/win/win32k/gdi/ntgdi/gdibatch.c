@@ -590,6 +590,8 @@ GdiFlushUserBatch(PDC dc, PGDIBATCHHDR pHdr, ULONG cjAvailable)
             {
                 /* Initialize a brush object */
                 EBRUSHOBJ_vInitFromDC(&eboFill, pbrush, dc);
+                if (pRects->hBrush == StockObjects[DC_BRUSH])
+                    EBRUSHOBJ_vSetSolidRGBColor(&eboFill, dc->pdcattr->crBrushClr);
 
                 IntPatBlt(
                     dc,

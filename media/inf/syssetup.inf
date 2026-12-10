@@ -201,6 +201,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,directmanipulation.dll,1
 11,,propsys.dll,1
 11,,photometadatahandler.dll,1
+11,,pid.dll,1
 11,,pstorec.dll,1
 11,,qcap.dll,1
 11,,qedit.dll,1

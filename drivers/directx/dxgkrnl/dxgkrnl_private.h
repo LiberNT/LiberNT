@@ -778,6 +778,8 @@ struct _DXGKRNL_ADAPTER
     ULONG                       AdapterStartGeneration;
     ULONG                       AdapterStartCompletedGeneration;
     NTSTATUS                    AdapterStartStatus;
+    KEVENT                      PnpStartIdleEvent;
+    volatile LONG               PnpStartFailed;
 
     /*
      * A real miniport can stop BasicDisplay while acquiring the firmware
@@ -1740,6 +1742,7 @@ struct _DXGKRNL_CONTEXT
     UINT                        NodeOrdinal;
     UINT                        EngineAffinity;
     volatile LONG               SchedulingPriority;
+    volatile LONG               AbsoluteSchedulingPriority;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     volatile LONG               InProcessSchedulingPriority;
 #endif

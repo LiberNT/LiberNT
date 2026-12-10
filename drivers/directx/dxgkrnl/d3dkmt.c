@@ -7010,27 +7010,55 @@ DxgkGetContextSchedulingPriority(
     return STATUS_SUCCESS;
 }
 
+#define DXGKP_MAX_ABSOLUTE_PRIORITY 30
+
+static NTSTATUS
+DxgkpSetContextPriority(
+    _In_ PDXGKRNL_CONTEXT Context,
+    _In_ LONG Priority)
+{
+    LONG Absolute;
+
+    if (Priority >= 0 && (Priority & D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE) != 0)
+    {
+        Absolute = Priority & ~D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE;
+        if (Absolute > DXGKP_MAX_ABSOLUTE_PRIORITY)
+            return STATUS_INVALID_PARAMETER;
+        if (Absolute == DXGKP_MAX_ABSOLUTE_PRIORITY &&
+            !SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_INC_BASE_PRIORITY_PRIVILEGE), UserMode))
+        {
+            /* TODO: a process whose REALTIME class was granted by a privileged caller may set 30 without the privilege */
+            return STATUS_ACCESS_DENIED;
+        }
+        InterlockedExchange(&Context->AbsoluteSchedulingPriority, Priority);
+        return STATUS_SUCCESS;
+    }
+
+    if (Priority < -7 || Priority > 7)
+        return STATUS_INVALID_PARAMETER;
+    InterlockedExchange(&Context->SchedulingPriority, Priority);
+    InterlockedExchange(&Context->AbsoluteSchedulingPriority, 0);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 NTAPI
 DxgkSetContextSchedulingPriority(
     _In_ CONST D3DKMT_SETCONTEXTSCHEDULINGPRIORITY *pData)
 {
     PDXGKRNL_CONTEXT Context;
+    NTSTATUS Status;
 
     if (pData == NULL)
-        return STATUS_INVALID_PARAMETER;
-
-    /* Documented D3DKMT range: -7 (idle) .. 7 (realtime). */
-    if (pData->Priority < -7 || pData->Priority > 7)
         return STATUS_INVALID_PARAMETER;
 
     Context = DxgkLookupContextByHandle(pData->hContext, NULL, NULL);
     if (Context == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    InterlockedExchange(&Context->SchedulingPriority, pData->Priority);
+    Status = DxgkpSetContextPriority(Context, pData->Priority);
     DxgkDereferenceContext(Context);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
@@ -11072,12 +11100,17 @@ DxgkpLookupProcessPriorityClass(
     return Class;
 }
 
-/*
- * Each process class gets its own band of admission priorities, wide enough
- * for the -7..7 relative priority D3DKMTSetContextSchedulingPriority sets, so
- * a higher class always goes first and NORMAL with no adjustment stays at 0.
- */
-#define DXGKP_PRIORITY_CLASS_BAND 16
+static const UCHAR DxgkpSchedulingPriorityTable[D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME + 1][15] =
+{
+    {  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0 },
+    {  0,  0,  0,  0,  0,  4,  4,  4,  4,  4,  8,  8,  8, 12, 12 },
+    {  0,  0,  4,  4,  4,  8,  8,  8,  8,  8, 12, 12, 12, 15, 15 },
+    {  0,  1,  8,  8,  8, 12, 12, 12, 12, 12, 15, 15, 15, 15, 15 },
+    {  0,  1,  8, 12, 12, 12, 15, 15, 15, 15, 15, 15, 15, 15, 15 },
+    {  0,  1,  8, 15, 16, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 },
+};
+
+C_ASSERT(D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE == 0);
 
 LONG
 DxgkContextSchedulingPriority(
@@ -11086,6 +11119,8 @@ DxgkContextSchedulingPriority(
     PDXGKRNL_DEVICE Device = Context->Device;
     LONG Class = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
     LONG Relative = InterlockedCompareExchange(&Context->SchedulingPriority, 0, 0);
+    LONG Base = DxgkpSchedulingPriorityTable[D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL][7];
+    LONG Absolute;
 
     if (Device != NULL)
     {
@@ -11103,11 +11138,23 @@ DxgkContextSchedulingPriority(
         Class = InterlockedCompareExchange(&Device->PriorityClass, 0, 0);
     }
 
+    Absolute = InterlockedCompareExchange(&Context->AbsoluteSchedulingPriority, 0, 0);
+    if (Absolute != 0)
+    {
+        ASSERT((Absolute & D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE) != 0);
+        Absolute &= ~D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE;
+        ASSERT(Absolute >= 0);
+        ASSERT(Absolute <= DXGKP_MAX_ABSOLUTE_PRIORITY);
+        return Absolute - Base;
+    }
+
+    ASSERT(Class >= D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE);
+    ASSERT(Class <= D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME);
     if (Relative < -7)
         Relative = -7;
     else if (Relative > 7)
         Relative = 7;
-    return (Class - D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL) * DXGKP_PRIORITY_CLASS_BAND + Relative;
+    return DxgkpSchedulingPriorityTable[Class][Relative + 7] - Base;
 }
 
 VOID
