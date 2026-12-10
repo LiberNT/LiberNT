@@ -502,6 +502,32 @@ static void TriggerAddInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerAddOppositeSignInexact(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLeft = 1.1;
+    static volatile double NegativeLeft = -1.1;
+    static volatile double PositiveRight = 0.2;
+    static volatile double NegativeRight = -0.2;
+    const volatile double *Left = Negative ? &NegativeLeft : &PositiveLeft;
+    const volatile double *Right = Negative ? &PositiveRight : &NegativeRight;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movsd (%[right]), %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "r" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = Negative ? -1.1 : 1.1;
+    volatile double Right = Negative ? 0.2 : -0.2;
+
+    DivideSink = Left + Right;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerAddInvalid(void)
 {
 #if defined(_M_AMD64)
@@ -1194,7 +1220,12 @@ START_TEST(runtime_fpieee_child)
         else if (AddMode)
         {
             if (InexactMode)
-                TriggerAddInexact();
+            {
+                if (strstr(Mode, "oppsign") != NULL)
+                    TriggerAddOppositeSignInexact(strstr(Mode, "neg") != NULL);
+                else
+                    TriggerAddInexact();
+            }
             else if (InvalidMode)
                 TriggerAddInvalid();
             else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
@@ -1442,6 +1473,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subsamesigninexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:0:7:0:3fecccccccccccce:0;");
     RunFpieeeCase(ExePath, "subsamesignneginexactexecute", "fp:c000008f:0:0:1:1:0:0:2:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:0:1;");
     RunFpieeeCase(ExePath, "subsamesignneginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:bfecccccccccccce:0;");
+    RunFpieeeCase(ExePath, "addoppsigninexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:0:7:0:0:1;");
+    RunFpieeeCase(ExePath, "addoppsigninexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:0:7:0:3fecccccccccccce:0;");
+    RunFpieeeCase(ExePath, "addoppsignneginexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:0:1;");
+    RunFpieeeCase(ExePath, "addoppsignneginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:bfecccccccccccce:0;");
     RunFpieeeCase(ExePath, "mulexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");

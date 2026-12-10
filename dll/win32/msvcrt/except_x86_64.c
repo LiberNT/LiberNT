@@ -422,7 +422,7 @@ static ULONG64 divide_result( ULONG64 left_bits, ULONG64 right_bits, ULONG round
            (significand & ((1ULL << 52) - 1));
 }
 
-static ULONG64 evaluate_subtract_result( ULONG64 left_bits, ULONG64 right_bits )
+static ULONG64 evaluate_addsub_result( ULONG64 left_bits, ULONG64 right_bits, BOOL add )
 {
     FP64_BITS left;
     FP64_BITS right;
@@ -435,7 +435,10 @@ static ULONG64 evaluate_subtract_result( ULONG64 left_bits, ULONG64 right_bits )
     __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
     masked_mxcsr = saved_mxcsr | 0x1f80;
     __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    result.value = left.value - right.value;
+    if (add)
+        result.value = left.value + right.value;
+    else
+        result.value = left.value - right.value;
     __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
     return result.bits;
 }
@@ -664,12 +667,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeAdd && (cause_flags & 1))
     {
-        result = add_result(operand1, operand2, rounding, 0);
+        result = evaluate_addsub_result(operand1, operand2, TRUE);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
     else if (operation == _FpCodeSubtract && (cause_flags & 1))
     {
-        result = evaluate_subtract_result(operand1, operand2);
+        result = evaluate_addsub_result(operand1, operand2, FALSE);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
     else if (operation == _FpCodeDivide && (cause_flags & 1))
