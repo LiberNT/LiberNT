@@ -350,6 +350,7 @@ static void TestGetCalendarDateFormatEx(void)
     WCHAR Buffer[80], Expected[80];
     int Ret, ExpectedRet;
 
+    Cal.DayOfWeek = st.wDayOfWeek;
     memset(Buffer, 0x55, sizeof(Buffer));
     Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Cal, Format, Buffer, ARRAY_SIZE(Buffer));
     ok(Ret == (int)wcslen(L"Friday, March 14, 2008") + 1, "Got %d, error %lu\n", Ret, GetLastError());
@@ -873,32 +874,40 @@ static void TestOtherCalendarFormat(void)
     }
 
     Cal = MakeCal(CAL_HIJRI, 1, 1421, 10, 6);
+    Cal.DayOfWeek = 1;
     ok_format(L"ar-SA", 0, &Cal, L"yyyy/MM/dd", L"1421/10/06");
     Cal = MakeCal(CAL_UMALQURA, 1, 1445, 9, 1);
+    Cal.DayOfWeek = 1;
     ok_format(L"ar-SA", 0, &Cal, L"d/M/yy y", L"1/9/45 45");
     GetCalString(L"ar-SA", CAL_UMALQURA, CAL_SMONTHNAME9, Name, ARRAY_SIZE(Name));
     StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s %s", Name, L"1445");
     ok_format(L"ar-SA", 0, &Cal, L"MMMM yyyy", Expected);
 
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 8, 15);
+    Cal.DayOfWeek = 2;
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME8, Name, ARRAY_SIZE(Name));
     StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"\x05d8\"\x05d5 %s \x05ea\x05e9\x05e4\"\x05d3 yyyy'", Name);
     ok_format(L"he-IL", 0, &Cal, L"d MMMM yyyy 'yyyy'''", Expected);
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 6, 1);
+    Cal.DayOfWeek = 6;
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME6, Name2, ARRAY_SIZE(Name2));
     ok_format(L"he-IL", 0, &Cal, L"MMMM", Name2);
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 7, 1);
+    Cal.DayOfWeek = 1;
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME7, Name, ARRAY_SIZE(Name));
     ok_format(L"he-IL", 0, &Cal, L"MMMM", Name);
     Cal = MakeCal(CAL_HEBREW, 1, 5785, 6, 14);
+    Cal.DayOfWeek = 5;
     ok_format(L"he-IL", 0, &Cal, L"MMMM", Name2);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SABBREVMONTHNAME6, Name, ARRAY_SIZE(Name));
     ok_format(L"he-IL", 0, &Cal, L"MMM", Name);
     Cal = MakeCal(CAL_HEBREW, 1, 5785, 7, 1);
+    Cal.DayOfWeek = 0;
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME8, Name, ARRAY_SIZE(Name));
     ok_format(L"he-IL", 0, &Cal, L"MMMM", Name);
 
     Cal = MakeCal(CAL_HEBREW, 1, 5785, 1, 1);
+    Cal.DayOfWeek = 4;
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SDAYNAME4, Name, ARRAY_SIZE(Name));
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SABBREVDAYNAME4, Name2, ARRAY_SIZE(Name2));
     StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s|%s|\x05d0'|\x05d0'", Name, Name2);
@@ -918,9 +927,11 @@ static void TestOtherCalendarFormat(void)
     ok_error(Ret, ERROR_INSUFFICIENT_BUFFER);
 
     Cal = MakeCal(CAL_PERSIAN, 1, 1403, 1, 1);
+    Cal.DayOfWeek = 3;
     ok_format(L"fa-IR", 0, &Cal, L"yyyy/MM/dd", L"1403/01/01");
 
     Cal = MakeCal(CAL_THAI, 1, 2551, 3, 14);
+    Cal.DayOfWeek = 5;
     ok_format(L"th-TH", 0, &Cal, L"d/M/yyyy", L"14/3/2551");
     Ret = GetLocaleInfoEx(L"th-TH", LOCALE_SSHORTDATE, Picture, ARRAY_SIZE(Picture));
     ok(Ret > 0, "GetLocaleInfoEx failed, error %lu\n", GetLastError());
@@ -928,11 +939,13 @@ static void TestOtherCalendarFormat(void)
     ok(Ret > 0, "Explicit short date failed, error %lu\n", GetLastError());
     ok_format(L"th-TH", DATE_SHORTDATE, &Cal, NULL, Expected);
     Cal = MakeCal(CAL_GREGORIAN, 1, 2008, 3, 14);
+    Cal.DayOfWeek = 5;
     GetCalString(L"th-TH", CAL_GREGORIAN, CAL_SMONTHNAME3, Name, ARRAY_SIZE(Name));
     StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s 2008", Name);
     ok_format(L"th-TH", 0, &Cal, L"MMMM yyyy", Expected);
 
     Cal = MakeCal(CAL_JAPAN, 5, 2, 1, 1);
+    Cal.DayOfWeek = 3;
     GetCalString(L"ja-JP", CAL_JAPAN, CAL_SERASTRING, Name, ARRAY_SIZE(Name));
     StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s 02 2 02", Name);
     ok_format(L"ja-JP", 0, &Cal, L"gg yy y yyyy", Expected);
