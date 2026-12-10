@@ -1062,6 +1062,99 @@ done:
     IUIAutomationElement_Release(live);
 }
 
+static void test_hwnd_boolean_properties(IUIAutomation *automation, HWND hwnd)
+{
+    IUIAutomationElement *live = NULL, *snapshot = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    static const PROPERTYID props[] = {UIA_HasKeyboardFocusPropertyId, UIA_IsEnabledPropertyId};
+    static const struct
+    {
+        BOOL enabled;
+        unsigned int mode;
+        BOOL value;
+    } cases[] =
+    {
+        {TRUE, 0, TRUE}, {TRUE, 2, FALSE}, {FALSE, 0, FALSE}, {FALSE, 1, TRUE},
+    };
+    HRESULT hr;
+    unsigned int i, j;
+    VARIANT variant;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(automation, hwnd, &live);
+    ok(hr == S_OK && live, "Getting the window provider returned %#lx %p\n", hr, live);
+    if (!live)
+        return;
+    request = create_cache_request(automation, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(props); i++)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, props[i]);
+        ok(hr == S_OK, "Adding property %d returned %#lx\n", props[i], hr);
+    }
+
+    SetActiveWindow(hwnd);
+    for (i = 0; i < ARRAYSIZE(cases); i++)
+    {
+        winetest_push_context("window Boolean properties %u", i);
+        EnableWindow(hwnd, cases[i].enabled);
+        SetFocus(cases[i].enabled ? hwnd : NULL);
+        ok(IsWindowEnabled(hwnd) == cases[i].enabled && (GetFocus() == hwnd) == cases[i].enabled,
+                "Unexpected enabled or focused window state\n");
+        Root.boolean_mode = cases[i].mode;
+
+        hr = IUIAutomationElement_BuildUpdatedCache(live, request, &cached);
+        ok(hr == S_OK && cached, "Building the cache returned %#lx %p\n", hr, cached);
+
+        check_boolean_property(live, live->lpVtbl->get_CurrentHasKeyboardFocus, S_OK, cases[i].value,
+                "HasKeyboardFocus", "current");
+        check_boolean_property(live, live->lpVtbl->get_CurrentIsEnabled, S_OK, cases[i].value,
+                "IsEnabled", "current");
+        if (cached)
+        {
+            check_boolean_property(cached, cached->lpVtbl->get_CachedHasKeyboardFocus, S_OK, cases[i].value,
+                    "HasKeyboardFocus", "cached");
+            check_boolean_property(cached, cached->lpVtbl->get_CachedIsEnabled, S_OK, cases[i].value,
+                    "IsEnabled", "cached");
+        }
+
+        for (j = 0; j < ARRAYSIZE(props); j++)
+        {
+            VariantInit(&variant);
+            hr = IUIAutomationElement_GetCurrentPropertyValueEx(live, props[j], TRUE, &variant);
+            ok(hr == S_OK && V_VT(&variant) == VT_BOOL &&
+                    V_BOOL(&variant) == (cases[i].value ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Current property %d returned %#lx, type %u\n", props[j], hr, V_VT(&variant));
+            VariantClear(&variant);
+        }
+
+        if (!i)
+            snapshot = cached;
+        else if (cached)
+            IUIAutomationElement_Release(cached);
+        cached = NULL;
+        winetest_pop_context();
+    }
+
+    if (snapshot)
+    {
+        check_boolean_property(snapshot, snapshot->lpVtbl->get_CachedHasKeyboardFocus, S_OK, TRUE,
+                "HasKeyboardFocus", "snapshot");
+        check_boolean_property(snapshot, snapshot->lpVtbl->get_CachedIsEnabled, S_OK, TRUE,
+                "IsEnabled", "snapshot");
+        IUIAutomationElement_Release(snapshot);
+    }
+
+done:
+    EnableWindow(hwnd, TRUE);
+    Root.boolean_mode = 0;
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    IUIAutomationElement_Release(live);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1088,6 +1181,7 @@ START_TEST(StringProperties)
         test_boolean_properties(uia, hwnd, 0);
         test_boolean_properties(uia, hwnd, 1);
         test_boolean_properties(uia, hwnd, 2);
+        test_hwnd_boolean_properties(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);

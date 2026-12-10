@@ -1966,6 +1966,22 @@ static HRESULT WINAPI base_hwnd_provider_GetPropertyValue(IRawElementProviderSim
         V_BSTR(ret_val) = SysAllocString(L"Wine: HWND Proxy");
         break;
 
+#ifdef __REACTOS__
+    case UIA_HasKeyboardFocusPropertyId:
+    {
+        DWORD thread_id = GetWindowThreadProcessId(base_hwnd_prov->hwnd, NULL);
+        GUITHREADINFO info = {sizeof(info)};
+
+        variant_init_bool(ret_val, thread_id && GetGUIThreadInfo(thread_id, &info) &&
+                info.hwndFocus == base_hwnd_prov->hwnd);
+        break;
+    }
+
+    case UIA_IsEnabledPropertyId:
+        variant_init_bool(ret_val, IsWindowEnabled(base_hwnd_prov->hwnd));
+        break;
+#endif
+
     case UIA_NativeWindowHandlePropertyId:
         V_VT(ret_val) = VT_I4;
         V_I4(ret_val) = HandleToUlong(base_hwnd_prov->hwnd);
