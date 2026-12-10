@@ -2316,6 +2316,116 @@ static void test_standard_control_states(void)
     DestroyWindow(parent);
 }
 
+static HWND action_button;
+static unsigned int action_notifications;
+
+static LRESULT WINAPI action_parent_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_COMMAND && (HWND)lparam == action_button && HIWORD(wparam) == BN_CLICKED)
+        action_notifications++;
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static void test_button_default_actions(void)
+{
+    static const struct
+    {
+        DWORD style;
+        int check;
+        const WCHAR *action;
+        BOOL changes_check;
+        BOOL named;
+    } tests[] =
+    {
+        { BS_PUSHBUTTON, BST_UNCHECKED, L"Press", FALSE, FALSE },
+        { BS_DEFPUSHBUTTON, BST_UNCHECKED, L"Press", FALSE, TRUE },
+        { BS_AUTOCHECKBOX, BST_UNCHECKED, L"Check", TRUE, FALSE },
+        { BS_AUTOCHECKBOX, BST_CHECKED, L"Uncheck", TRUE, TRUE },
+        { BS_AUTO3STATE, BST_CHECKED, L"Toggle", TRUE, FALSE },
+        { BS_AUTO3STATE, BST_INDETERMINATE, L"Uncheck", TRUE, TRUE },
+        { BS_RADIOBUTTON, BST_CHECKED, L"Check", FALSE, FALSE },
+        { BS_DEFSPLITBUTTON, BST_UNCHECKED, L"Press", FALSE, TRUE },
+    };
+    IAccessible *accessible;
+    HWND parent;
+    WNDCLASSW wc = {0};
+    BSTR action;
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    unsigned int i, attempts;
+    VARIANT self;
+    MSG msg;
+    HRESULT hr;
+
+    wc.lpfnWndProc = action_parent_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"OleaccDefaultActionTest";
+    ok(RegisterClassW(&wc) != 0, "Registering the action test window class failed\n");
+    parent = CreateWindowW(wc.lpszClassName, L"Action controls", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 40, 400, 250, NULL, NULL, wc.hInstance, NULL);
+    ok(parent != NULL, "Creating the action test window failed\n");
+    if (!parent)
+        goto done;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("default action %u", i);
+        action_button = CreateWindowW(L"Button", L"Example", WS_CHILD | WS_VISIBLE | tests[i].style,
+                4, 4, 180, 45, parent, NULL, wc.hInstance, NULL);
+        ok(action_button != NULL, "Creating the button failed\n");
+        if (action_button)
+        {
+            SendMessageW(action_button, BM_SETCHECK, tests[i].check, 0);
+            accessible = NULL;
+            if (tests[i].named)
+                hr = CreateStdAccessibleProxyW(action_button, L"Button", OBJID_CLIENT, &IID_IAccessible,
+                        (void **)&accessible);
+            else
+                hr = CreateStdAccessibleObject(action_button, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+            ok(hr == S_OK && accessible, "Creating the button accessible object returned %#lx\n", hr);
+            if (accessible)
+            {
+                action = NULL;
+                hr = IAccessible_get_accDefaultAction(accessible, self, &action);
+                ok(hr == S_OK && action && SysStringLen(action), "Getting the default action returned %#lx\n", hr);
+                if (action && english)
+                    ok(!lstrcmpW(action, tests[i].action), "Got action %S, expected %S\n", action, tests[i].action);
+                SysFreeString(action);
+
+                action_notifications = 0;
+                hr = IAccessible_accDoDefaultAction(accessible, self);
+                ok(hr == S_OK, "Invoking the default action returned %#lx\n", hr);
+                ok(!action_notifications, "The click was handled before the action returned\n");
+                for (attempts = 0; attempts < 100 && !action_notifications && SUCCEEDED(hr); attempts++)
+                {
+                    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                        DispatchMessageW(&msg);
+                    if (!action_notifications)
+                        Sleep(5);
+                }
+                ok(action_notifications == 1, "Got %u click notifications\n", action_notifications);
+                ok((SendMessageW(action_button, BM_GETCHECK, 0, 0) != tests[i].check) == tests[i].changes_check,
+                        "The check state changed unexpectedly\n");
+                if (tests[i].style == BS_PUSHBUTTON)
+                {
+                    EnableWindow(action_button, FALSE);
+                    action = (BSTR)0xdeadbeef;
+                    hr = IAccessible_get_accDefaultAction(accessible, self, &action);
+                    ok(hr == S_FALSE && !action, "Getting a disabled button's action returned %#lx, %p\n", hr, action);
+                }
+                IAccessible_Release(accessible);
+            }
+            DestroyWindow(action_button);
+            action_button = NULL;
+        }
+        winetest_pop_context();
+    }
+    DestroyWindow(parent);
+done:
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2359,6 +2469,7 @@ START_TEST(main)
     test_default_edit_accessible_object();
     test_std_accessible_proxy();
     test_standard_control_states();
+    test_button_default_actions();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();

@@ -116,5 +116,10 @@ STRINGTABLE
     IDS_CURSOR_APP_START        "App start"
     IDS_CURSOR_HELP             "Help"
     IDS_CURSOR_PEN              "Pen"
+
+    IDS_ACTION_PRESS             "Press"
+    IDS_ACTION_CHECK             "Check"
+    IDS_ACTION_UNCHECK           "Uncheck"
+    IDS_ACTION_TOGGLE            "Toggle"
 }
 #endif

@@ -20,6 +20,7 @@
 
 #include <assert.h>
 #include "oleacc_private.h"
+#include "resource.h"
 #include "commctrl.h"
 
 #include "wine/debug.h"
@@ -53,6 +54,8 @@ struct win_class_vtbl {
     HRESULT (*get_value)(Client*, VARIANT, BSTR*);
     HRESULT (*put_value)(Client*, VARIANT, BSTR);
     INT (*get_role)(Client *);
+    HRESULT (*get_default_action)(Client *, BSTR *);
+    HRESULT (*do_default_action)(Client *);
 };
 
 static HRESULT win_get_name(HWND hwnd, BSTR *name)
@@ -409,6 +412,8 @@ static HRESULT WINAPI Client_get_accDefaultAction(IAccessible *iface,
     *pszDefaultAction = NULL;
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
+    if (This->vtbl && This->vtbl->get_default_action)
+        return This->vtbl->get_default_action(This, pszDefaultAction);
     return S_FALSE;
 }
 
@@ -487,6 +492,14 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 static HRESULT WINAPI Client_accDoDefaultAction(IAccessible *iface, VARIANT varID)
 {
     Client *This = impl_from_Client(iface);
+    if (This->vtbl && This->vtbl->do_default_action)
+    {
+        TRACE("(%p)->(%s)\n", This, debugstr_variant(&varID));
+        if (convert_child_id(&varID) != CHILDID_SELF)
+            return E_NOINTERFACE;
+        return This->vtbl->do_default_action(This);
+    }
+
     FIXME("(%p)->(%s)\n", This, debugstr_variant(&varID));
     return E_NOTIMPL;
 }
@@ -955,8 +968,87 @@ static HRESULT static_proxy_state(Client *client, VARIANT id, VARIANT *state)
     return hr;
 }
 
-static const win_class_vtbl button_proxy_vtbl = { .get_state = button_proxy_state, .get_role = button_proxy_role };
-static const win_class_vtbl static_proxy_vtbl = { .get_state = static_proxy_state, .get_role = static_proxy_role };
+#ifdef __REACTOS__
+static HRESULT button_get_default_action(Client *client, BSTR *action)
+{
+    LONG style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    UINT resource = IDS_ACTION_PRESS;
+    LRESULT checked;
+
+    if (client->hwnd && !IsWindowEnabled(client->hwnd) && style != BS_SPLITBUTTON && style != BS_DEFSPLITBUTTON)
+        return S_FALSE;
+
+    switch (style)
+    {
+    case BS_GROUPBOX:
+        return DISP_E_MEMBERNOTFOUND;
+
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        resource = IDS_ACTION_CHECK;
+        break;
+
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+        checked = SendMessageW(client->hwnd, BM_GETCHECK, 0, 0);
+        resource = checked == BST_CHECKED ? IDS_ACTION_UNCHECK : IDS_ACTION_CHECK;
+        break;
+
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        checked = SendMessageW(client->hwnd, BM_GETCHECK, 0, 0);
+        if (checked == BST_CHECKED)
+            resource = IDS_ACTION_TOGGLE;
+        else if (checked == BST_INDETERMINATE)
+            resource = IDS_ACTION_UNCHECK;
+        else
+            resource = IDS_ACTION_CHECK;
+        break;
+    }
+
+    return acc_load_string(resource, action);
+}
+
+static HRESULT button_do_default_action(Client *client)
+{
+    LONG style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+
+    if (!client->hwnd)
+        return S_OK;
+    if (style == BS_GROUPBOX)
+        return E_NOINTERFACE;
+    if (!IsWindowEnabled(client->hwnd))
+        return style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON ? S_OK : E_NOINTERFACE;
+
+    if (PostMessageW(client->hwnd, BM_CLICK, 0, 0))
+        return S_OK;
+    return HRESULT_FROM_WIN32(GetLastError());
+}
+
+static HRESULT static_do_default_action(Client *client)
+{
+    return E_NOINTERFACE;
+}
+#endif
+
+static const win_class_vtbl button_proxy_vtbl =
+{
+    .get_state = button_proxy_state,
+    .get_role = button_proxy_role,
+#ifdef __REACTOS__
+    .get_default_action = button_get_default_action,
+    .do_default_action = button_do_default_action,
+#endif
+};
+
+static const win_class_vtbl static_proxy_vtbl =
+{
+    .get_state = static_proxy_state,
+    .get_role = static_proxy_role,
+#ifdef __REACTOS__
+    .do_default_action = static_do_default_action,
+#endif
+};
 
 static const struct win_class_data classes[] = {
     {WC_LISTBOXW,           0x10000, TRUE},
