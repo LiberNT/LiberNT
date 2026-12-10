@@ -1098,6 +1098,12 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
         return 0;
     }
 
+    if (!Size)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+
     if (!Format)
     {
         DWORD Error = GetLastError();
@@ -1589,6 +1595,11 @@ GetCalendarDateFormatEx(
     {
         if (!CAL_ToSystemTime(lpCalDateTime, &SystemTime))
             return FALSE;
+        if (!cchDate)
+        {
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return FALSE;
+        }
         return GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, lpDateStr, cchDate, NULL);
     }
 
