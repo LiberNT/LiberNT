@@ -1548,16 +1548,8 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if (!CAL_ToDays(lpCalDateTime, CAL_FIRST_YEAR, &Days))
-    {
-        DWORD DateError = GetLastError();
-
-        if (!CAL_ToDays(lpCalDateTime, 1, &Days))
-        {
-            SetLastError(DateError);
-            return FALSE;
-        }
-    }
+    if (!CAL_ToDays(lpCalDateTime, 1, &Days))
+        return FALSE;
 
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
         return FALSE;

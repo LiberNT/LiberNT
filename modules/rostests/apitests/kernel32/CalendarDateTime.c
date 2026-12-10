@@ -2547,6 +2547,49 @@ static void TestCalendarFormatEarlyDates(void)
     ok(!Ret && Error == ERROR_INSUFFICIENT_BUFFER, "Early short buffer returned %d, error %lu\n", Ret, Error);
 }
 
+static void TestCalendarFormatYearRangeStatus(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALID Calendar;
+        UINT Year;
+        DWORD Error;
+    } Cases[] =
+    {
+        {L"en-US", CAL_GREGORIAN,     0, ERROR_NOT_OWNER},
+        {L"en-US", CAL_GREGORIAN, 10000, ERROR_NOT_OWNER},
+        {L"ko-KR", CAL_KOREA,      2333, ERROR_NOT_OWNER},
+        {L"ko-KR", CAL_KOREA,     12333, ERROR_NOT_OWNER},
+        {L"th-TH", CAL_THAI,        543, ERROR_NOT_OWNER},
+        {L"th-TH", CAL_THAI,      10543, ERROR_NOT_OWNER},
+        {L"ar-SA", CAL_HIJRI,         0, ERROR_NOT_OWNER},
+        {L"ar-SA", CAL_HIJRI,      9667, ERROR_NOT_OWNER},
+        {L"fa-IR", CAL_PERSIAN,       0, ERROR_INVALID_PARAMETER},
+        {L"fa-IR", CAL_PERSIAN,    9379, ERROR_INVALID_PARAMETER},
+        {L"he-IL", CAL_HEBREW,     5342, ERROR_NOT_OWNER},
+        {L"he-IL", CAL_HEBREW,     6000, ERROR_NOT_OWNER},
+        {L"ar-SA", CAL_UMALQURA,   1317, ERROR_NOT_OWNER},
+        {L"ar-SA", CAL_UMALQURA,   1501, ERROR_NOT_OWNER},
+        {L"ja-JP", CAL_JAPAN,         0, ERROR_NOT_OWNER},
+        {L"ja-JP", CAL_JAPAN,      8133, ERROR_NOT_OWNER},
+    };
+    WCHAR Buffer[64];
+    UINT i;
+    DWORD Error;
+    int Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = MakeCal(Cases[i].Calendar, 1, Cases[i].Year, 1, 1);
+
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, L"yyyy/MM/dd", Buffer, ARRAYSIZE(Buffer));
+        Error = GetLastError();
+        ok(!Ret && Error == Cases[i].Error, "Case %u returned %d, error %lu\n", i, Ret, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2589,6 +2632,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatLocaleValidationOrder();
     TestCalendarFormatAcpFlag();
     TestCalendarFormatEarlyDates();
+    TestCalendarFormatYearRangeStatus();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
