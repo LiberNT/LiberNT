@@ -3096,6 +3096,57 @@ static void TestHijriFormatLastError(void)
     }
 }
 
+static void TestCalendarCustomPictureDirection(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        LPCWSTR Locale;
+        DWORD Flags;
+        LPCWSTR Expected;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 2024, 4, 0, 0}, L"en-US", DATE_LTRREADING,
+         L"\u200eSun \u200e0 \u200eApr \u200e24 \u200eA.D.", ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 4, 0, 0}, L"en-US", DATE_RTLREADING,
+         L"\u200fSun \u200f0 \u200fApr \u200f24 \u200fA.D.", ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 4, 8, 1}, L"en-US", DATE_LTRREADING,
+         L"\u200eMon \u200e8 \u200eApr \u200e24 \u200eA.D.", ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 4, 8, 1}, L"en-US", DATE_RTLREADING,
+         L"\u200fMon \u200f8 \u200fApr \u200f24 \u200fA.D.", ERROR_SUCCESS},
+        {{CAL_JAPAN, 5, 6, 4, 0, 0}, L"ja-JP", DATE_LTRREADING,
+         L"\u200e\u65e5 \u200e0 \u200e4 \u200e6 \u200e\u4ee4\u548c", ERROR_SUCCESS},
+        {{CAL_HEBREW, 1, 5784, 7, 29, 1}, L"he-IL", DATE_RTLREADING,
+         L"\u200f\u05d1 \u200f\u05db\"\u05d8 \u200f\u05d0\u05d3\u05e8 \u05d1 \u200f\u05ea\u05e9\u05e4\"\u05d3 \u200fC.E.", ERROR_SUCCESS},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 1}, L"fa-IR", DATE_LTRREADING,
+         L"\u200e\u062f\u0648\u0634\u0646\u0628\u0647 \u200e20 \u200e\u0641\u0631\u0648\u0631\u062f\u06cc\u0646 \u200e3 \u200e\u0647.\u0634", 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1445, 9, 30, 1}, L"ar-SA", DATE_RTLREADING,
+         L"\u200f\u0627\u0644\u0625\u062b\u0646\u064a\u0646 \u200f30 \u200f\u0631\u0645\u0636\u0627\u0646 \u200f45 \u200f\u0628\u0639\u062f \u0627\u0644\u0647\u062c\u0631\u0629", 0xdeadbeef},
+        {{CAL_GREGORIAN, 1, 2024, 4, 0, 1}, L"en-US", DATE_LTRREADING, NULL, ERROR_INVALID_PARAMETER},
+        {{CAL_GREGORIAN, 1, 2024, 4, 8, 1}, L"en-US", DATE_LTRREADING | DATE_RTLREADING,
+         NULL, ERROR_INVALID_FLAGS},
+    };
+    static const WCHAR Picture[] = L"ddd d MMM y g";
+    CALDATETIME Date;
+    WCHAR Text[96] = {0};
+    DWORD Error;
+    int Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        Text[0] = L'X';
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Date, Picture, Text, ARRAYSIZE(Text));
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Expected != NULL) && Error == Cases[i].Error &&
+           (Ret ? Cases[i].Expected && !wcscmp(Text, Cases[i].Expected) : Text[0] == L'X'),
+           "Case %u returned %d, error %lu, text %s\n", i, Ret, Error, wine_dbgstr_w(Text));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3151,6 +3202,7 @@ START_TEST(CalendarDateTime)
     TestHijriUnsupportedAdjustmentMonth();
     TestHijriWeekdayLastError();
     TestHijriFormatLastError();
+    TestCalendarCustomPictureDirection();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
