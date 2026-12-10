@@ -1043,6 +1043,90 @@ static void test_cached_children(IUIAutomation *uia, HWND hwnd)
     IUIAutomationCacheRequest_Release(cache_req);
 }
 
+static void test_cached_parent(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        enum TreeScope scope;
+        enum AutomationElementMode mode;
+    } cases[] =
+    {
+        {TreeScope_Element | TreeScope_Children, AutomationElementMode_Full},
+        {TreeScope_Children, AutomationElementMode_Full},
+        {TreeScope_Element | TreeScope_Children, AutomationElementMode_None},
+    };
+    unsigned int i;
+
+    set_tree(hwnd, TRUE);
+    for (i = 0; i < ARRAYSIZE(cases); i++)
+    {
+        IUIAutomationCacheRequest *request;
+        IUIAutomationElement *root = NULL, *child = NULL, *parent;
+        IUIAutomationElementArray *children = NULL;
+        HRESULT hr;
+
+        winetest_push_context("cached parent scope %d, mode %d", cases[i].scope, cases[i].mode);
+        request = create_cache_request(uia, cases[i].scope, cases[i].mode);
+        if (!request)
+        {
+            winetest_pop_context();
+            continue;
+        }
+
+        hr = get_cached_element(uia, hwnd, request, &root);
+        ok(hr == S_OK && root, "Building the tree cache returned %#lx, %p\n", hr, root);
+        IUIAutomationCacheRequest_Release(request);
+        if (!root)
+        {
+            winetest_pop_context();
+            continue;
+        }
+
+        parent = (void *)0xdeadbeef;
+        hr = IUIAutomationElement_GetCachedParent(root, &parent);
+        ok(hr == S_OK && !parent, "Cached parent of the root returned %#lx, %p\n", hr, parent);
+        if (parent && parent != (void *)0xdeadbeef)
+            IUIAutomationElement_Release(parent);
+        hr = IUIAutomationElement_GetCachedParent(root, NULL);
+        ok(hr == E_POINTER, "Cached parent with no output returned %#lx\n", hr);
+
+        hr = IUIAutomationElement_GetCachedChildren(root, &children);
+        ok(hr == S_OK && children, "Cached children of the root returned %#lx, %p\n", hr, children);
+        if (children)
+        {
+            hr = IUIAutomationElementArray_GetElement(children, 0, &child);
+            ok(hr == S_OK && child, "Getting the first cached child returned %#lx, %p\n", hr, child);
+            IUIAutomationElementArray_Release(children);
+        }
+        IUIAutomationElement_Release(root);
+
+        if (child)
+        {
+            parent = (void *)0xdeadbeef;
+            hr = IUIAutomationElement_GetCachedParent(child, &parent);
+            ok(hr == S_OK && parent && parent != (void *)0xdeadbeef,
+                    "Parent of the retained child returned %#lx, %p\n", hr, parent);
+            if (parent && parent != (void *)0xdeadbeef)
+            {
+                if (cases[i].scope & TreeScope_Element)
+                    check_cached_name(parent, L"Root");
+                else
+                {
+                    BSTR name = NULL;
+
+                    hr = IUIAutomationElement_get_CachedName(parent, &name);
+                    ok(hr == E_INVALIDARG && !name, "Name of an uncached parent returned %#lx, %p\n", hr, name);
+                    SysFreeString(name);
+                }
+                check_cached_children(parent);
+                IUIAutomationElement_Release(parent);
+            }
+            IUIAutomationElement_Release(child);
+        }
+        winetest_pop_context();
+    }
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -1103,6 +1187,7 @@ START_TEST(CacheRequest)
 
     test_tree_scope_values(uia);
     test_cached_children(uia, hwnd);
+    test_cached_parent(uia, hwnd);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

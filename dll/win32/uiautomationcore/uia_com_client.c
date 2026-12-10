@@ -1677,6 +1677,8 @@ struct uia_element {
 #ifdef __REACTOS__
     IUIAutomationElement **cached_children;
     int cached_children_count;
+    IUIAutomationElement *cached_parent;
+    struct uia_element *cache_root;
 #endif
 
     IUnknown *marshal;
@@ -1706,10 +1708,44 @@ static HRESULT WINAPI uia_element_QueryInterface(IUIAutomationElement9 *iface, R
     return S_OK;
 }
 
+static void free_uia_element(struct uia_element *element)
+{
+    int i;
+
+    for (i = 0; i < element->cached_props_count; i++)
+        VariantClear(&element->cached_props[i].prop_val);
+
+#ifdef __REACTOS__
+    for (i = 0; i < element->cached_children_count; i++)
+    {
+        IUIAutomationElement *child = element->cached_children[i];
+
+        if (element->cache_root)
+            free_uia_element(impl_from_IUIAutomationElement9((IUIAutomationElement9 *)child));
+        else
+            IUIAutomationElement_Release(child);
+    }
+    free(element->cached_children);
+#endif
+    IUnknown_Release(element->marshal);
+    free(element->cached_props);
+    UiaNodeRelease(element->node);
+    free(element);
+}
+
+static struct uia_element *uia_element_ref_owner(struct uia_element *element)
+{
+#ifdef __REACTOS__
+    if (element->cache_root)
+        return element->cache_root;
+#endif
+    return element;
+}
+
 static ULONG WINAPI uia_element_AddRef(IUIAutomationElement9 *iface)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
-    ULONG ref = InterlockedIncrement(&element->ref);
+    ULONG ref = InterlockedIncrement(&uia_element_ref_owner(element)->ref);
 
     TRACE("%p, refcount %ld\n", element, ref);
     return ref;
@@ -1718,33 +1754,12 @@ static ULONG WINAPI uia_element_AddRef(IUIAutomationElement9 *iface)
 static ULONG WINAPI uia_element_Release(IUIAutomationElement9 *iface)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
-    ULONG ref = InterlockedDecrement(&element->ref);
+    struct uia_element *owner = uia_element_ref_owner(element);
+    ULONG ref = InterlockedDecrement(&owner->ref);
 
     TRACE("%p, refcount %ld\n", element, ref);
     if (!ref)
-    {
-        if (element->cached_props_count)
-        {
-            int i;
-
-            for (i = 0; i < element->cached_props_count; i++)
-                VariantClear(&element->cached_props[i].prop_val);
-        }
-
-#ifdef __REACTOS__
-        {
-            int i;
-
-            for (i = 0; i < element->cached_children_count; i++)
-                IUIAutomationElement_Release(element->cached_children[i]);
-            free(element->cached_children);
-        }
-#endif
-        IUnknown_Release(element->marshal);
-        free(element->cached_props);
-        UiaNodeRelease(element->node);
-        free(element);
-    }
+        free_uia_element(owner);
 
     return ref;
 }
@@ -2231,8 +2246,20 @@ static HRESULT WINAPI uia_element_GetCachedPattern(IUIAutomationElement9 *iface,
 
 static HRESULT WINAPI uia_element_GetCachedParent(IUIAutomationElement9 *iface, IUIAutomationElement **parent)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+
+    if (!parent)
+        return E_POINTER;
+
+    *parent = element->cached_parent;
+    if (*parent)
+        IUIAutomationElement_AddRef(*parent);
+    return S_OK;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __REACTOS__
@@ -3361,9 +3388,23 @@ static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, 
     return S_OK;
 }
 
+static void attach_uia_cache_tree(IUIAutomationElement *iface, IUIAutomationElement *parent,
+        struct uia_element *root)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)iface);
+    int i;
+
+    /* References to any member keep the whole snapshot alive. Links within it are borrowed. */
+    element->cache_root = root;
+    element->cached_parent = parent;
+    for (i = 0; i < element->cached_children_count; i++)
+        attach_uia_cache_tree(element->cached_children[i], iface, root);
+}
+
 static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct)
 {
+    struct uia_element *root;
     LONG row = start_idx;
     int pos = 0;
     HRESULT hr;
@@ -3375,6 +3416,12 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
         hr = create_uia_element_from_cache_tree(iface, from_cui8, cache_req, req_data, tree_struct, &pos, &row);
 
     SysFreeString(tree_struct);
+    if (SUCCEEDED(hr))
+    {
+        root = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)*iface);
+        if (root->cached_children_count)
+            attach_uia_cache_tree(*iface, NULL, root);
+    }
     return hr;
 }
 #else
