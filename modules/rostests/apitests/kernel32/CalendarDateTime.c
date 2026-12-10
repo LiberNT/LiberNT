@@ -2844,6 +2844,43 @@ static void TestCalendarAdjustZeroDayUnit(void)
     }
 }
 
+static void TestPersianWeekdayTimeFields(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 24}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 12, 60}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 12, 0, 60}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 12, 0, 1, 10000000}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 25, 2, 3, 9999}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 24, 61, 60, 10000000}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 0, 23, 59, 59, 9999999}, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 1, 0, 0, 24}, ERROR_INVALID_PARAMETER},
+        {{CAL_GREGORIAN, 1, 2024, 4, 8, 0, 24}, ERROR_INVALID_PARAMETER},
+    };
+    CALDATETIME Date, Expected;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Expected = Cases[i].Input;
+        if (Cases[i].Error == 0xdeadbeef)
+            Expected.DayOfWeek = 1;
+        SetLastError(0xdeadbeef);
+        Ret = pUpdateCalendarDayOfWeek(&Date);
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Error == 0xdeadbeef) && Error == Cases[i].Error &&
+           !memcmp(&Date, &Expected, sizeof(Date)),
+           "Case %u returned %d, error %lu, weekday %u\n", i, Ret, Error, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2893,6 +2930,7 @@ START_TEST(CalendarDateTime)
     TestCalendarAdjustZeroDayWeek();
     TestCalendarAdjustZeroDayMonth();
     TestCalendarAdjustZeroDayUnit();
+    TestPersianWeekdayTimeFields();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
