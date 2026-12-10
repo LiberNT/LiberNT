@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include <ndk/iofuncs.h>
 #include <ndk/obfuncs.h>
+#include <tlhelp32.h>
 
 #define IOCTL_CONDRV_READ_IO                CTL_CODE(FILE_DEVICE_CONSOLE, 1, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_COMPLETE_IO            CTL_CODE(FILE_DEVICE_CONSOLE, 2, METHOD_NEITHER, FILE_ANY_ACCESS)
@@ -462,11 +463,13 @@ RunChildOutputSteps(HANDLE Output)
 }
 
 static HANDLE CtrlSeen;
+static HANDLE CtrlGo;
 static DWORD CtrlType = 0xffffffff;
 
 static BOOL WINAPI
 CtrlHandler(DWORD Type)
 {
+    WaitForSingleObject(CtrlGo, INFINITE);
     CtrlType = Type;
     SetEvent(CtrlSeen);
     return TRUE;
@@ -557,6 +560,10 @@ RunChildSteps(VOID)
     if (!SetConsoleWindowInfo(Output, TRUE, &Window))
         return 31;
     CtrlSeen = CreateEventW(NULL, TRUE, FALSE, NULL);
+    StringCchPrintfW(Buffer, ARRAYSIZE(Buffer), L"Local\\ConsoleServerProtocolCtrl%lu", GetCurrentProcessId());
+    CtrlGo = OpenEventW(SYNCHRONIZE, FALSE, Buffer);
+    if (!CtrlGo)
+        return 42;
     if (!SetConsoleCtrlHandler(CtrlHandler, TRUE))
         return 37;
     if (!SetConsoleTitleW(L"ctrl-break"))
@@ -644,6 +651,7 @@ typedef struct _SERVER_STATE
     HANDLE Child;
     BOOL EndTaskSent;
     HANDLE Go;
+    HANDLE CtrlGo;
     OVERLAPPED NextRead;
     BOOL NextReadPending;
     UCHAR NextMessage[1024];
@@ -704,6 +712,35 @@ CompleteWithReadPending(PSERVER_STATE State, const CD_IO_DESCRIPTOR *Descriptor,
     ok_long(WaitForSingleObject(State->NextRead.hEvent, 0), WAIT_TIMEOUT);
     SetEvent(State->Go);
     return STATUS_SUCCESS;
+}
+
+static ULONG
+SnapshotThreads(DWORD ProcessId, DWORD *Ids, ULONG Max, const DWORD *Known, ULONG KnownCount)
+{
+    THREADENTRY32 Entry = { sizeof(Entry) };
+    ULONG Count = 0, Index;
+    HANDLE Snapshot;
+
+    Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    ok(Snapshot != INVALID_HANDLE_VALUE, "CreateToolhelp32Snapshot failed %lu\n", GetLastError());
+    if (Snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    if (Thread32First(Snapshot, &Entry))
+    {
+        do
+        {
+            if (Entry.th32OwnerProcessID != ProcessId)
+                continue;
+            for (Index = 0; Index < KnownCount && Known[Index] != Entry.th32ThreadID; Index++);
+            if (Index < KnownCount)
+                continue;
+            if (Count < Max)
+                Ids[Count] = Entry.th32ThreadID;
+            Count++;
+        } while (Thread32Next(Snapshot, &Entry));
+    }
+    CloseHandle(Snapshot);
+    return Count;
 }
 
 static ULONG
@@ -971,9 +1008,17 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
                                              CONSOLE_CTRL_BREAK_FLAG };
                 NTSTATUS EndStatus;
 
+                DWORD Before[64];
+                ULONG BeforeCount, Threads;
+
+                BeforeCount = SnapshotThreads(GetProcessId(State->Child), Before, ARRAYSIZE(Before), NULL, 0);
+                ok(BeforeCount <= ARRAYSIZE(Before), "The client has %lu threads\n", BeforeCount);
                 EndStatus = pConsoleControl(CONSOLE_CONTROL_END_TASK, &EndTask, sizeof(EndTask));
                 ok_ntstatus(EndStatus, STATUS_SUCCESS);
-                if (EndStatus != STATUS_SUCCESS)
+                Threads = SnapshotThreads(GetProcessId(State->Child), NULL, 0, Before, min(BeforeCount, ARRAYSIZE(Before)));
+                ok_long(Threads, 1);
+                SetEvent(State->CtrlGo);
+                if (EndStatus != STATUS_SUCCESS || Threads != 1)
                     TerminateProcess(State->Child, 0xdead);
                 State->EndTaskSent = TRUE;
                 break;
@@ -1235,7 +1280,8 @@ TestServerHandleSignal(VOID)
     CloseHandle(InputEvent);
 }
 
-START_TEST(ConsoleServerProtocol)
+static VOID
+RunServer(HANDLE Server)
 {
     union
     {
@@ -1250,21 +1296,10 @@ START_TEST(ConsoleServerProtocol)
     BOOL Connected = FALSE, Disconnected = FALSE;
     DWORD ExitCode = 0xffffffff;
     NTSTATUS Status;
-    char **Arguments;
-
-    if (winetest_get_mainargs(&Arguments) >= 3 && !strcmp(Arguments[2], "child"))
-    {
-        ExitProcess(RunChildSteps());
-        return;
-    }
-
-    TestServerHandleSignal();
 
     pConsoleControl = (PFN_CONSOLE_CONTROL)GetProcAddress(LoadLibraryW(L"user32.dll"), "ConsoleControl");
     ZeroMemory(&State, sizeof(State));
-    State.Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
-    if (!State.Server)
-        return;
+    State.Server = Server;
     InputEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     State.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
     Information.InputAvailableEvent = InputEvent;
@@ -1282,6 +1317,8 @@ START_TEST(ConsoleServerProtocol)
 
         StringCchPrintfW(Name, ARRAYSIZE(Name), L"Local\\ConsoleServerProtocolGo%lu", GetProcessId(Child));
         State.Go = CreateEventW(NULL, TRUE, FALSE, Name);
+        StringCchPrintfW(Name, ARRAYSIZE(Name), L"Local\\ConsoleServerProtocolCtrl%lu", GetProcessId(Child));
+        State.CtrlGo = CreateEventW(NULL, TRUE, FALSE, Name);
     }
 
     while (Child && NT_SUCCESS(Status) && !Disconnected)
@@ -1440,7 +1477,62 @@ START_TEST(ConsoleServerProtocol)
     }
     if (State.Go)
         CloseHandle(State.Go);
+    if (State.CtrlGo)
+        CloseHandle(State.CtrlGo);
     CloseHandle(State.Event);
     CloseHandle(InputEvent);
     NtClose(State.Server);
+}
+
+static VOID
+TestServedByAnotherProcess(VOID)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
+    DWORD ExitCode = 0xffffffff;
+    HANDLE Server;
+    BOOL Success;
+
+    Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
+    if (!Server)
+        return;
+    ok(SetHandleInformation(Server, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT), "SetHandleInformation failed %lu\n", GetLastError());
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" ConsoleServerProtocol server %Iu", Path, (ULONG_PTR)Server);
+    Success = CreateProcessW(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
+    ok(Success, "CreateProcess failed %lu\n", GetLastError());
+    NtClose(Server);
+    if (!Success)
+        return;
+    CloseHandle(Process.hThread);
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    GetExitCodeProcess(Process.hProcess, &ExitCode);
+    ok_long(ExitCode, 0);
+    CloseHandle(Process.hProcess);
+}
+
+START_TEST(ConsoleServerProtocol)
+{
+    HANDLE Server;
+    char **Arguments;
+    int Count = winetest_get_mainargs(&Arguments);
+
+    if (Count >= 3 && !strcmp(Arguments[2], "child"))
+    {
+        ExitProcess(RunChildSteps());
+        return;
+    }
+    if (Count >= 4 && !strcmp(Arguments[2], "server"))
+    {
+        RunServer((HANDLE)(ULONG_PTR)_strtoui64(Arguments[3], NULL, 10));
+        return;
+    }
+
+    TestServerHandleSignal();
+
+    Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
+    if (Server)
+        RunServer(Server);
+    TestServedByAnotherProcess();
 }
