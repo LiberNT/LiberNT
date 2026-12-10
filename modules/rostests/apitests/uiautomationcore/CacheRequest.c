@@ -126,6 +126,10 @@ static const WCHAR *get_test_string(PROPERTYID prop_id)
     }
 }
 
+static BOOL localize_test_control;
+static int localized_test_type;
+static const WCHAR *localized_test_label;
+
 static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, PROPERTYID prop_id, VARIANT *ret_val)
 {
     struct TestProvider *This = impl_from_simple(iface);
@@ -133,6 +137,17 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
     const WCHAR *string = This->provide_strings ? get_test_string(prop_id) : NULL;
 
     VariantInit(ret_val);
+    if (localize_test_control && prop_id == UIA_ControlTypePropertyId)
+    {
+        if (localized_test_type)
+        {
+            V_VT(ret_val) = VT_I4;
+            V_I4(ret_val) = localized_test_type;
+        }
+        return S_OK;
+    }
+    if (localize_test_control && prop_id == UIA_LocalizedControlTypePropertyId)
+        string = localized_test_label;
     if (string)
     {
         V_BSTR(ret_val) = SysAllocString(string);
@@ -1918,6 +1933,212 @@ done:
     IUIAutomationElement_Release(element);
 }
 
+static void check_localized_control_type(IUIAutomationElement *element, BOOL cached, const WCHAR *expected,
+        BOOL check_english, IUnknown *unsupported)
+{
+    BSTR text = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    if (cached)
+        hr = IUIAutomationElement_get_CachedLocalizedControlType(element, &text);
+    else
+        hr = IUIAutomationElement_get_CurrentLocalizedControlType(element, &text);
+    ok(hr == S_OK && text, "LocalizedControlType returned %#lx, %p\n", hr, text);
+    if (text && (check_english || !expected))
+        ok(!lstrcmpW(text, expected ? expected : L""), "Got localized type %s, expected %s\n",
+                wine_dbgstr_w(text), wine_dbgstr_w(expected ? expected : L""));
+    SysFreeString(text);
+
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPropertyValueEx(element, UIA_LocalizedControlTypePropertyId, TRUE, &value);
+    else
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_LocalizedControlTypePropertyId, TRUE, &value);
+    if (expected)
+    {
+        ok(hr == S_OK && V_VT(&value) == VT_BSTR, "Localized control type property returned %#lx, type %u\n",
+                hr, V_VT(&value));
+        if (V_VT(&value) == VT_BSTR && check_english)
+            ok(V_BSTR(&value) && !lstrcmpW(V_BSTR(&value), expected),
+                    "Got localized property %s, expected %s\n", wine_dbgstr_w(V_BSTR(&value)), wine_dbgstr_w(expected));
+    }
+    else
+        ok(hr == S_OK && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value) == unsupported,
+                "Unavailable localized type returned %#lx, type %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+}
+
+static void test_localized_control_type_case(IUIAutomation *uia, HWND hwnd, IUIAutomationCacheRequest *request,
+        const WCHAR *root_label, const WCHAR *child_label, BOOL check_english, IUnknown *unsupported)
+{
+    IUIAutomationElement *live = NULL, *snapshot = NULL, *child = NULL;
+    IUIAutomationElementArray *children = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_ElementFromHandle(uia, (UIA_HWND)hwnd, &live);
+    ok(hr == S_OK && live, "ElementFromHandle returned %#lx, %p\n", hr, live);
+    if (!live)
+        return;
+    check_localized_control_type(live, FALSE, root_label, check_english, unsupported);
+
+    hr = IUIAutomationElement_BuildUpdatedCache(live, request, &snapshot);
+    ok(hr == S_OK && snapshot, "BuildUpdatedCache returned %#lx, %p\n", hr, snapshot);
+    if (snapshot)
+    {
+        check_localized_control_type(snapshot, TRUE, root_label, check_english, unsupported);
+        hr = IUIAutomationElement_GetCachedChildren(snapshot, &children);
+        ok(hr == S_OK && children, "GetCachedChildren returned %#lx, %p\n", hr, children);
+        if (children)
+        {
+            hr = IUIAutomationElementArray_GetElement(children, 0, &child);
+            ok(hr == S_OK && child, "Getting the windowless child returned %#lx, %p\n", hr, child);
+            if (child)
+            {
+                check_localized_control_type(child, TRUE, child_label, check_english, unsupported);
+                IUIAutomationElement_Release(child);
+            }
+            IUIAutomationElementArray_Release(children);
+        }
+        IUIAutomationElement_Release(snapshot);
+    }
+    IUIAutomationElement_Release(live);
+}
+
+static void test_localized_type_errors(IUIAutomation *uia, HWND hwnd, IUIAutomationCacheRequest *request)
+{
+    IUIAutomationElement *live = NULL, *snapshot = NULL;
+    BSTR name = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_ElementFromHandle(uia, (UIA_HWND)hwnd, &live);
+    ok(hr == S_OK && live, "ElementFromHandle returned %#lx, %p\n", hr, live);
+    if (!live)
+        return;
+
+    hr = IUIAutomationElement_get_CurrentLocalizedControlType(live, NULL);
+    ok(hr == E_POINTER, "Null current property output returned %#lx\n", hr);
+    hr = IUIAutomationElement_get_CachedLocalizedControlType(live, NULL);
+    ok(hr == E_POINTER, "Null cached property output returned %#lx\n", hr);
+    hr = IUIAutomationElement_get_CachedLocalizedControlType(live, &name);
+    ok(hr == E_INVALIDARG, "Uncached localized type returned %#lx\n", hr);
+    SysFreeString(name);
+    name = NULL;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(live, request, &snapshot);
+    ok(hr == S_OK && snapshot, "BuildUpdatedCache returned %#lx, %p\n", hr, snapshot);
+    if (snapshot)
+    {
+        hr = IUIAutomationElement_get_CurrentLocalizedControlType(snapshot, &name);
+        ok(hr == E_FAIL, "Current localized type on a cache-only node returned %#lx\n", hr);
+        SysFreeString(name);
+        IUIAutomationElement_Release(snapshot);
+    }
+    IUIAutomationElement_Release(live);
+}
+
+static void test_localized_control_types(IUIAutomation *uia, HWND hwnd)
+{
+    static const WCHAR *const english_names[] =
+    {
+        L"button",
+        L"calendar",
+        L"check box",
+        L"combo box",
+        L"edit",
+        L"link",
+        L"image",
+        L"list item",
+        L"list",
+        L"menu",
+        L"menu bar",
+        L"menu item",
+        L"progress bar",
+        L"radio button",
+        L"scroll bar",
+        L"slider",
+        L"spinner",
+        L"status bar",
+        L"tab",
+        L"tab item",
+        L"text",
+        L"tool bar",
+        L"tool tip",
+        L"tree",
+        L"tree item",
+        L"custom",
+        L"group",
+        L"thumb",
+        L"data grid",
+        L"item",
+        L"document",
+        L"split button",
+        L"window",
+        L"pane",
+        L"header",
+        L"header item",
+        L"table",
+        L"title bar",
+        L"separator",
+        L"semantic zoom",
+        L"app bar",
+    };
+    static const struct
+    {
+        int type;
+        const WCHAR *provider_label;
+    }
+    edge_cases[] =
+    {
+        {0, NULL},
+        {60000, NULL},
+        {-1, NULL},
+        {UIA_ButtonControlTypeId, L"fixture role"},
+        {UIA_ButtonControlTypeId, L""},
+        {UIA_CustomControlTypeId, L"custom widget"},
+        {60000, L"unknown type label"},
+        {0, L"missing type label"},
+    };
+    BOOL english = GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    IUIAutomationCacheRequest *request;
+    IUnknown *unsupported = NULL;
+    HRESULT hr;
+    unsigned int i;
+
+    set_tree(hwnd, TRUE);
+    request = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_None);
+    if (!request)
+        return;
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_LocalizedControlTypePropertyId);
+    ok(hr == S_OK, "AddProperty returned %#lx\n", hr);
+    UiaGetReservedNotSupportedValue(&unsupported);
+
+    localize_test_control = TRUE;
+    for (i = 0; i < ARRAY_SIZE(english_names); i++)
+    {
+        localized_test_type = UIA_ButtonControlTypeId + i;
+        winetest_push_context("localized type %d", localized_test_type);
+        test_localized_control_type_case(uia, hwnd, request, english_names[i], english_names[i], english, unsupported);
+        winetest_pop_context();
+    }
+    for (i = 0; i < ARRAY_SIZE(edge_cases); i++)
+    {
+        localized_test_type = edge_cases[i].type;
+        localized_test_label = edge_cases[i].provider_label;
+        winetest_push_context("localized type edge %u", i);
+        test_localized_control_type_case(uia, hwnd, request, localized_test_label ? localized_test_label : L"pane",
+                localized_test_label, english || !!localized_test_label, unsupported);
+        winetest_pop_context();
+    }
+
+    test_localized_type_errors(uia, hwnd, request);
+    localize_test_control = FALSE;
+    localized_test_label = NULL;
+    if (unsupported)
+        IUnknown_Release(unsupported);
+    IUIAutomationCacheRequest_Release(request);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1950,6 +2171,7 @@ START_TEST(StringProperties)
         test_relation_properties(uia, hwnd);
         test_structured_integers(uia, hwnd);
         test_annotation_properties(uia, hwnd);
+        test_localized_control_types(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);

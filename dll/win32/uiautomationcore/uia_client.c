@@ -3128,6 +3128,46 @@ static HRESULT get_prop_val_from_node(struct uia_node *node,
     return hr;
 }
 
+#ifdef __REACTOS__
+static HRESULT get_localized_control_type(struct uia_node *node, VARIANT *out_val)
+{
+    const struct uia_prop_info *control_type = uia_prop_info_from_id(UIA_ControlTypePropertyId);
+    const WCHAR *label;
+    HRESULT hr;
+    VARIANT type;
+    int i, length;
+    HMODULE module;
+
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (const WCHAR *)&huia_module, &module))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    for (i = 0; i < node->prov_count; i++)
+    {
+        hr = get_prop_val_from_node_provider(&node->IWineUiaNode_iface, control_type, i, &type);
+        if (FAILED(hr))
+            return hr;
+
+        if (V_VT(&type) != VT_I4 || !uia_control_type_info_from_id(V_I4(&type)))
+        {
+            VariantClear(&type);
+            continue;
+        }
+
+        length = LoadStringW(module, V_I4(&type), (WCHAR *)&label, 0);
+        if (!length)
+            continue;
+
+        V_BSTR(out_val) = SysAllocStringLen(label, length);
+        if (!V_BSTR(out_val))
+            return E_OUTOFMEMORY;
+        V_VT(out_val) = VT_BSTR;
+        break;
+    }
+    return S_OK;
+}
+#endif
+
 /***********************************************************************
  *          UiaGetPropertyValue (uiautomationcore.@)
  */
@@ -3182,6 +3222,14 @@ HRESULT WINAPI UiaGetPropertyValue(HUIANODE huianode, PROPERTYID prop_id, VARIAN
     }
 
     hr = get_prop_val_from_node(node, prop_info, &v);
+#ifdef __REACTOS__
+    if (SUCCEEDED(hr) && V_VT(&v) == VT_EMPTY && prop_id == UIA_LocalizedControlTypePropertyId)
+    {
+        hr = get_localized_control_type(node, &v);
+        if (FAILED(hr))
+            return hr;
+    }
+#endif
     if (SUCCEEDED(hr) && V_VT(&v) != VT_EMPTY)
     {
         /*

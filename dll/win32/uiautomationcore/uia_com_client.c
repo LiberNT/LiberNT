@@ -2507,8 +2507,13 @@ static HRESULT WINAPI uia_element_get_CurrentControlType(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentLocalizedControlType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %p\n", iface, ret_val);
+    return uia_element_get_string_property(iface, UIA_LocalizedControlTypePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentName(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2908,8 +2913,13 @@ static HRESULT WINAPI uia_element_get_CachedControlType(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedLocalizedControlType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %p\n", iface, ret_val);
+    return uia_element_get_string_property(iface, UIA_LocalizedControlTypePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedName(IUIAutomationElement9 *iface, BSTR *ret_val)
