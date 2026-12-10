@@ -1990,7 +1990,11 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
         *updated_elem = cache_elem;
 
     SafeArrayDestroy(sa);
+#ifdef __REACTOS__
+    return hr;
+#else
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI uia_element_GetCurrentPropertyValue(IUIAutomationElement9 *iface, PROPERTYID prop_id,
@@ -3891,8 +3895,32 @@ static HRESULT WINAPI uia_iface_GetRootElementBuildCache(IUIAutomation6 *iface, 
 static HRESULT WINAPI uia_iface_ElementFromHandleBuildCache(IUIAutomation6 *iface, UIA_HWND hwnd,
         IUIAutomationCacheRequest *cache_req, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    IUIAutomationElement *element;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %p\n", iface, hwnd, cache_req, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+
+    *out_elem = NULL;
+    if (!cache_req)
+        return E_POINTER;
+    if (!hwnd)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    hr = uia_iface_ElementFromHandle(iface, hwnd, &element);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, cache_req, out_elem);
+    IUIAutomationElement_Release(element);
+    return hr;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, hwnd, cache_req, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_ElementFromPointBuildCache(IUIAutomation6 *iface, POINT pt,

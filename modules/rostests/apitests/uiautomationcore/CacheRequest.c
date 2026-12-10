@@ -675,8 +675,9 @@ static SAFEARRAY *make_runtime_id(VARTYPE type, LONG bound, LONG count)
 START_TEST(RuntimeId)
 {
     IUIAutomation *automation = NULL;
-    IUIAutomationElement *first = NULL, *alias = NULL, *second = NULL;
-    SAFEARRAY *first_id = NULL, *alias_id = NULL, *second_id = NULL;
+    IUIAutomationElement *first = NULL, *alias = NULL, *second = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    SAFEARRAY *first_id = NULL, *alias_id = NULL, *second_id = NULL, *cached_id = NULL;
     SAFEARRAY *base, *shifted, *shorter, *wrong_type, *empty;
     HWND first_window = NULL, second_window = NULL;
     HRESULT hr;
@@ -755,10 +756,33 @@ START_TEST(RuntimeId)
     check_element_match(automation, first, second, S_OK, FALSE);
     check_element_match(automation, NULL, first, E_POINTER, 42);
 
+    hr = IUIAutomation_CreateCacheRequest(automation, &request);
+    ok(hr == S_OK, "Creating a cache request returned %#lx\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+    ok(hr == S_OK, "Selecting cache-only elements returned %#lx\n", hr);
+    hr = IUIAutomation_ElementFromHandleBuildCache(automation, first_window, request, &cached);
+    ok(hr == S_OK && cached, "Getting a cached element from the window returned %#lx\n", hr);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetRuntimeId(cached, &cached_id);
+        ok(hr == S_OK && cached_id, "Getting the cached runtime ID returned %#lx\n", hr);
+        if (first_id && cached_id)
+            check_runtime_id_match(automation, first_id, cached_id, S_OK, TRUE);
+        check_element_match(automation, first, cached, S_OK, TRUE);
+    }
+
 done:
+    SafeArrayDestroy(cached_id);
     SafeArrayDestroy(second_id);
     SafeArrayDestroy(alias_id);
     SafeArrayDestroy(first_id);
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
     if (second)
         IUIAutomationElement_Release(second);
     if (alias)
