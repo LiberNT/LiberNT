@@ -2706,6 +2706,49 @@ static void TestCalendarReverseZeroDay(void)
     }
 }
 
+static void TestCalendarAdjustZeroDayWeek(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        CALDATETIME Expected;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4}, DayUnit, 1, {CAL_GREGORIAN, 1, 2024, 3, 1, 5}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4}, DayUnit, 0, {CAL_GREGORIAN, 1, 2024, 2, 29, 4}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4}, WeekUnit, 1, {CAL_GREGORIAN, 1, 2024, 3, 7, 4}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1, 1, 0, 0}, DayUnit, 1, {CAL_GREGORIAN, 1, 1, 1, 1, 1}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1601, 1, 0, 0}, DayUnit, 0, {CAL_GREGORIAN, 1, 1600, 12, 31, 0}, ERROR_SUCCESS},
+        {{CAL_TAIWAN, 1, 1, 1, 0, 0}, DayUnit, 0, {CAL_TAIWAN, 1, 1, 1, 0, 0}, ERROR_NOT_OWNER},
+        {{CAL_TAIWAN, 1, 1, 1, 0, 0}, WeekUnit, 1, {CAL_TAIWAN, 1, 1, 1, 7, 0}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 5, 1, 5, 0, 2}, DayUnit, 0, {CAL_JAPAN, 4, 31, 4, 30, 2}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 4, 31, 5, 0, 2}, DayUnit, 1, {CAL_JAPAN, 5, 1, 5, 1, 3}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 1, 1, 9, 0, 7}, DayUnit, 1, {CAL_JAPAN, 1, 1, 9, 0, 7}, ERROR_NOT_OWNER},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 5}, DayUnit, 1, {CAL_GREGORIAN, 1, 2024, 3, 0, 5}, ERROR_INVALID_PARAMETER},
+        {{CAL_THAI, 1, 2567, 3, 0, 5}, WeekUnit, 1, {CAL_THAI, 1, 2567, 3, 0, 5}, ERROR_NOT_OWNER},
+        {{CAL_HIJRI, 1, 1445, 9, 0, 4}, DayUnit, 1, {CAL_HIJRI, 1, 1445, 9, 0, 4}, ERROR_INVALID_PARAMETER},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Error == ERROR_SUCCESS) && Error == Cases[i].Error &&
+           !memcmp(&Date, &Cases[i].Expected, sizeof(Date)),
+           "Case %u returned %d, error %lu, calendar %lu era %u date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Date.CalId, Date.Era, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2752,6 +2795,7 @@ START_TEST(CalendarDateTime)
     TestCalendarZeroDayWeekday();
     TestCalendarFormatZeroDay();
     TestCalendarReverseZeroDay();
+    TestCalendarAdjustZeroDayWeek();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
