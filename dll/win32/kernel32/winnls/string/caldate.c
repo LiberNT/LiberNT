@@ -1302,7 +1302,11 @@ ConvertSystemTimeToCalDateTime(
     Days = CAL_DaysFromDate(lpSysTime->wYear, lpSysTime->wMonth, lpSysTime->wDay);
     if (!CAL_FromDays(calId, Days, &CalDateTime))
     {
-        SetLastError(ERROR_INVALID_PARAMETER);
+        BOOL RestrictedRange = calId == CAL_JAPAN || calId == CAL_TAIWAN ||
+                               calId == CAL_HEBREW || calId == CAL_UMALQURA;
+
+        SetLastError(RestrictedRange && lpSysTime->wDayOfWeek == CAL_DayOfWeek(Days) ?
+                     ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
