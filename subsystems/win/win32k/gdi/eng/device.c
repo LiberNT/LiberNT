@@ -904,6 +904,24 @@ EngpGetDisplayDriverParameters(
     return Status;
 }
 
+/* The display at the origin of the desktop is the primary display */
+VOID
+EngpSetPrimaryGraphicsDevice(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ASSERT(pGraphicsDevice != NULL);
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    if (gpPrimaryGraphicsDevice != pGraphicsDevice)
+    {
+        if (gpPrimaryGraphicsDevice != NULL)
+            gpPrimaryGraphicsDevice->StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+        pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+        gpPrimaryGraphicsDevice = pGraphicsDevice;
+    }
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+}
+
 BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)

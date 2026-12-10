@@ -27,6 +27,7 @@ NTSTATUS NTAPI UserAttachMonitor(IN HDEV hDev);
 NTSTATUS NTAPI UserDetachMonitor(HDEV hDev);
 NTSTATUS NTAPI UserUpdateMonitorSize(IN HDEV hDev);
 NTSTATUS NTAPI UserSetMonitorDevice(IN HDEV hDevOld, IN HDEV hDevNew);
+VOID NTAPI UserSetPrimaryMonitor(IN HDEV hDev);
 PMONITOR NTAPI UserGetMonitorObject(IN HMONITOR);
 PMONITOR NTAPI UserGetPrimaryMonitor(VOID);
 PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev);

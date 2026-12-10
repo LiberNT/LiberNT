@@ -90,6 +90,10 @@ EngpGetDisplayDriverParameters(
 
 /* Whether a graphics device is part of the desktop: its Attach.ToDesktop setting, or by default
  * only the primary device */
+VOID
+EngpSetPrimaryGraphicsDevice(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
 BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);

@@ -943,13 +943,53 @@ DisplayConfigApplySource(
     return ERROR_GEN_FAILURE;
 }
 
+static const DISPLAYCONFIG_LOCAL_PATH *
+DisplayConfigFindLocal(
+    const DISPLAYCONFIG_LOCAL_PATH *Paths,
+    UINT32 Count,
+    LUID AdapterId,
+    UINT32 SourceId,
+    UINT32 TargetId)
+{
+    UINT32 Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Paths[Index].AdapterId.LowPart == AdapterId.LowPart && Paths[Index].AdapterId.HighPart == AdapterId.HighPart &&
+            Paths[Index].SourceId == SourceId && Paths[Index].TargetId == TargetId && Paths[Index].GdiDeviceName[0])
+        {
+            return &Paths[Index];
+        }
+    }
+    return NULL;
+}
+
+static LONG
+DisplayConfigDetach(
+    PCWSTR GdiDeviceName,
+    DWORD ChangeFlags)
+{
+    DEVMODEW Mode;
+    LONG Change;
+
+    memset(&Mode, 0, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+    Change = ChangeDisplaySettingsExW(GdiDeviceName, &Mode, NULL, ChangeFlags, NULL);
+    if (Change == DISP_CHANGE_SUCCESSFUL || Change == DISP_CHANGE_RESTART)
+        return ERROR_SUCCESS;
+    return ERROR_GEN_FAILURE;
+}
+
 LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *path_info, UINT32 mode_info_count,
         DISPLAYCONFIG_MODE_INFO *mode_info, UINT32 flags)
 {
-    DISPLAYCONFIG_LOCAL_PATH Paths[DISPLAYCONFIG_MAX_PATHS];
+    DISPLAYCONFIG_LOCAL_PATH *Paths;
+    const DISPLAYCONFIG_LOCAL_PATH **Chosen = NULL;
+    const DISPLAYCONFIG_MODE_INFO **Sources = NULL;
     DWORD ChangeFlags;
-    UINT32 Index, ModeIndex;
-    LONG Result;
+    UINT32 Index, Other, ModeIndex, Total, Pass;
+    LONG Result = ERROR_SUCCESS;
     int Count, Local;
 
     TRACE("path_info_count %u, path_info %p, mode_info_count %u, mode_info %p, flags %#x\n",
@@ -972,9 +1012,21 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
     if (!path_info_count || !path_info || (mode_info_count && !mode_info))
         return ERROR_INVALID_PARAMETER;
 
-    Count = DisplayConfigCollectPaths(Paths, ARRAY_SIZE(Paths));
+    Paths = DisplayConfigAllocatePaths();
+    Chosen = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, path_info_count * sizeof(*Chosen));
+    Sources = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, path_info_count * sizeof(*Sources));
+    if (Paths == NULL || Chosen == NULL || Sources == NULL)
+    {
+        Result = ERROR_NOT_ENOUGH_MEMORY;
+        goto Done;
+    }
+    Count = DisplayConfigCollectPaths(Paths, DISPLAYCONFIG_MAX_ALL_PATHS);
     if (Count < 0)
-        return ERROR_GEN_FAILURE;
+    {
+        Result = ERROR_GEN_FAILURE;
+        goto Done;
+    }
+    Total = DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS);
 
     if (flags & SDC_VALIDATE)
         ChangeFlags = CDS_TEST;
@@ -984,46 +1036,87 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
     for (Index = 0; Index < path_info_count; Index++)
     {
         const DISPLAYCONFIG_PATH_INFO *Path = &path_info[Index];
-        const DISPLAYCONFIG_MODE_INFO *Source;
 
         if (!(Path->flags & DISPLAYCONFIG_PATH_ACTIVE))
             continue;
-
-        for (Local = 0; Local < Count; Local++)
+        if (Path->sourceInfo.adapterId.LowPart != Path->targetInfo.adapterId.LowPart ||
+            Path->sourceInfo.adapterId.HighPart != Path->targetInfo.adapterId.HighPart)
         {
-            if (Paths[Local].AdapterId.LowPart == Path->sourceInfo.adapterId.LowPart &&
-                Paths[Local].AdapterId.HighPart == Path->sourceInfo.adapterId.HighPart &&
-                Paths[Local].SourceId == Path->sourceInfo.id)
-                break;
+            Result = ERROR_INVALID_PARAMETER;
+            goto Done;
         }
-        if (Local == Count)
-            return ERROR_INVALID_PARAMETER;
-
-        if (flags & SDC_VIRTUAL_MODE_AWARE)
+        Chosen[Index] = DisplayConfigFindLocal(Paths, Total, Path->sourceInfo.adapterId, Path->sourceInfo.id, Path->targetInfo.id);
+        if (Chosen[Index] == NULL)
         {
-            ModeIndex = Path->sourceInfo.sourceModeInfoIdx;
-            if (ModeIndex == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID)
-                continue;
+            /* TODO: a source moved to another output of its adapter */
+            Result = ERROR_INVALID_PARAMETER;
+            goto Done;
         }
-        else
+        for (Other = 0; Other < Index; Other++)
         {
-            ModeIndex = Path->sourceInfo.modeInfoIdx;
-            if (ModeIndex == DISPLAYCONFIG_PATH_MODE_IDX_INVALID)
-                continue;
+            if (Chosen[Other] != NULL && lstrcmpiW(Chosen[Other]->GdiDeviceName, Chosen[Index]->GdiDeviceName) == 0)
+            {
+                /* TODO: a source cloned to several outputs */
+                Result = ERROR_BAD_CONFIGURATION;
+                goto Done;
+            }
+        }
+
+        ModeIndex = (flags & SDC_VIRTUAL_MODE_AWARE) ? Path->sourceInfo.sourceModeInfoIdx : Path->sourceInfo.modeInfoIdx;
+        if (ModeIndex == ((flags & SDC_VIRTUAL_MODE_AWARE) ? DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID : DISPLAYCONFIG_PATH_MODE_IDX_INVALID))
+        {
+            if (!Chosen[Index]->Active)
+            {
+                /* TODO: the best mode and position of a source that joins the desktop without one */
+                Result = ERROR_BAD_CONFIGURATION;
+                goto Done;
+            }
+            continue;
         }
         if (ModeIndex >= mode_info_count)
-            return ERROR_INVALID_PARAMETER;
-
-        Source = &mode_info[ModeIndex];
-        if (Source->infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
-            return ERROR_INVALID_PARAMETER;
-
-        Result = DisplayConfigApplySource(&Paths[Local], &Source->sourceMode, ChangeFlags);
-        if (Result != ERROR_SUCCESS)
-            return Result;
+        {
+            Result = ERROR_INVALID_PARAMETER;
+            goto Done;
+        }
+        Sources[Index] = &mode_info[ModeIndex];
+        if (Sources[Index]->infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+        {
+            Result = ERROR_INVALID_PARAMETER;
+            goto Done;
+        }
     }
 
-    return ERROR_SUCCESS;
+    /* Displays join the desktop before the others move, so that the desktop never runs out of displays */
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        for (Index = 0; Index < path_info_count; Index++)
+        {
+            if (Sources[Index] == NULL || Chosen[Index]->Active != (Pass != 0))
+                continue;
+            Result = DisplayConfigApplySource(Chosen[Index], &Sources[Index]->sourceMode, ChangeFlags);
+            if (Result != ERROR_SUCCESS)
+                goto Done;
+        }
+    }
+
+    for (Local = 0; Local < Count; Local++)
+    {
+        BOOL Kept = FALSE;
+
+        for (Index = 0; Index < path_info_count && !Kept; Index++)
+            Kept = Chosen[Index] != NULL && lstrcmpiW(Chosen[Index]->GdiDeviceName, Paths[Local].GdiDeviceName) == 0;
+        if (Kept)
+            continue;
+        Result = DisplayConfigDetach(Paths[Local].GdiDeviceName, ChangeFlags);
+        if (Result != ERROR_SUCCESS)
+            goto Done;
+    }
+
+Done:
+    HeapFree(GetProcessHeap(), 0, Sources);
+    HeapFree(GetProcessHeap(), 0, Chosen);
+    DisplayConfigFreePaths(Paths);
+    return Result;
 }
 
 /**********************************************************************

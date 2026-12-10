@@ -1016,12 +1016,31 @@ UserDetachDisplay(
 static VOID
 UserDisplayChangeDone(VOID)
 {
+    PPDEVOBJ ppdevPrimary;
+    RECTL rclPrimary;
     PDESKTOP pdesk;
     ULONG i;
 
     ASSERT(gpmdev != NULL);
     for (i = 0; i < gpmdev->cDev; i++)
         UserUpdateMonitorSize((HDEV)gpmdev->dev[i].ppdev);
+    if (gpmdev->cDev == 1)
+    {
+        ASSERT(gpmdev->ppdevGlobal->pGraphicsDevice != NULL);
+        UserSetPrimaryMonitor((HDEV)gpmdev->ppdevGlobal);
+        EngpSetPrimaryGraphicsDevice(gpmdev->ppdevGlobal->pGraphicsDevice);
+    }
+    else
+    {
+        ppdevPrimary = MultiPrimaryDisplay(gpmdev);
+        MultiDisplayRect(ppdevPrimary, &rclPrimary);
+        if (rclPrimary.left == 0 && rclPrimary.top == 0)
+        {
+            ASSERT(ppdevPrimary->pGraphicsDevice != NULL);
+            UserSetPrimaryMonitor((HDEV)ppdevPrimary);
+            EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
+        }
+    }
     InitMetrics();
     pdesk = IntGetActiveDesktop();
     if (pdesk != NULL)
