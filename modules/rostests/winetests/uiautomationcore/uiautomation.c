@@ -561,9 +561,13 @@ static struct Accessible
 #define SET_ACC_METHOD_EXPECT_MULTI(acc, method, num) \
     do { (acc)->called_ ## method = 0; (acc)->expect_ ## method = num; } while(0)
 
+static BOOL allow_unexpected_accessible_lookup_calls;
+static LONG last_lookup_name_child;
+
 #define CHECK_ACC_METHOD_EXPECT2(acc, method) \
     do { \
-        ok((acc)->expect_ ##method, "unexpected call %s_" #method "\n", (acc)->interface_name); \
+        if (!allow_unexpected_accessible_lookup_calls) \
+            ok((acc)->expect_ ##method, "unexpected call %s_" #method "\n", (acc)->interface_name); \
         (acc)->called_ ## method++; \
     }while(0)
 
@@ -746,6 +750,8 @@ static HRESULT WINAPI Accessible_get_accName(IAccessible *iface, VARIANT child_i
 
     CHECK_ACC_METHOD_EXPECT(This, get_accName);
     ACC_METHOD_TRACE2(This, &child_id, get_accName);
+    if (allow_unexpected_accessible_lookup_calls && V_VT(&child_id) == VT_I4)
+        InterlockedExchange(&last_lookup_name_child, V_I4(&child_id));
 
     *out_name = NULL;
     if (This->name)
@@ -18658,6 +18664,189 @@ static void launch_test_process(const char *name, const char *test_name)
 #endif
 }
 
+static LRESULT WINAPI msaa_lookup_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_GETOBJECT && (LONG)lparam == OBJID_CLIENT && acc_client)
+        return LresultFromObject(&IID_IAccessible, wparam, (IUnknown *)acc_client);
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static IUIAutomationElement lookup_sentinel;
+
+static void check_msaa_lookup_name(IUIAutomationElement *element, BOOL cached, HRESULT expected_hr,
+        const WCHAR *expected_name)
+{
+    BSTR name = NULL;
+    HRESULT hr;
+
+    if (cached)
+        hr = IUIAutomationElement_get_CachedName(element, &name);
+    else
+        hr = IUIAutomationElement_get_CurrentName(element, &name);
+    ok(hr == expected_hr, "Getting the %s name returned %#lx, expected %#lx\n",
+            cached ? "cached" : "current", hr, expected_hr);
+    if (expected_name)
+        ok(name && !lstrcmpW(name, expected_name), "Got name %s, expected %s\n",
+                wine_dbgstr_w(name), wine_dbgstr_w(expected_name));
+    SysFreeString(name);
+}
+
+static void check_msaa_lookup_error(HRESULT hr, HRESULT expected_hr, IUIAutomationElement *element)
+{
+    ok(hr == expected_hr && !element, "Lookup returned %#lx, %p, expected %#lx, NULL\n", hr, element, expected_hr);
+    if (element && element != &lookup_sentinel)
+        IUIAutomationElement_Release(element);
+}
+
+static void test_msaa_lookup_child(IUIAutomation *uia, int child_id, IUIAutomationCacheRequest *request,
+        BOOL cache_only, IUIAutomationElement *reference)
+{
+    IUIAutomationElement *element = &lookup_sentinel;
+    BOOL same = FALSE;
+    HRESULT hr;
+
+    if (request)
+        hr = IUIAutomation_ElementFromIAccessibleBuildCache(uia, &Accessible.IAccessible_iface, child_id, request,
+                &element);
+    else
+        hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible.IAccessible_iface, child_id, &element);
+    ok(hr == S_OK && element && element != &lookup_sentinel, "MSAA lookup returned %#lx, %p\n", hr, element);
+    if (!element || element == &lookup_sentinel)
+        return;
+
+    InterlockedExchange(&last_lookup_name_child, 123456);
+    check_msaa_lookup_name(element, FALSE, cache_only ? E_FAIL : S_OK, cache_only ? NULL : L"Native MSAA Root");
+    if (!cache_only)
+        ok(last_lookup_name_child == child_id, "Getting the current name used child %ld, expected %d\n",
+                last_lookup_name_child, child_id);
+    check_msaa_lookup_name(element, TRUE, request ? S_OK : E_INVALIDARG, request ? L"Native MSAA Root" : NULL);
+    if (reference)
+    {
+        hr = IUIAutomation_CompareElements(uia, reference, element, &same);
+        ok(hr == S_OK && same, "Comparing the MSAA window element returned %#lx, %d\n", hr, same);
+    }
+    IUIAutomationElement_Release(element);
+}
+
+static void test_ElementFromIAccessible(void)
+{
+    static const int children[] = {CHILDID_SELF, 1, 2, 99, -1};
+    IUIAutomationCacheRequest *full = NULL, *cache_only = NULL;
+    IUIAutomationElement *element, *by_hwnd = NULL;
+    IUIAutomation *uia = NULL;
+    IAccessible *proxy = NULL;
+    WNDCLASSW cls = {0};
+    HRESULT hr;
+    HWND hwnd;
+    unsigned int i;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "CoCreateInstance returned %#lx, %p\n", hr, uia);
+    if (!uia)
+        goto done;
+    cls.lpfnWndProc = msaa_lookup_wnd_proc;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = L"MsaaLookupTest";
+    RegisterClassW(&cls);
+    hwnd = CreateWindowW(cls.lpszClassName, L"Accessible Fixture", WS_POPUP, 120, 120, 200, 120, NULL, NULL,
+            cls.hInstance, NULL);
+    ok(hwnd != NULL, "Creating the MSAA fixture failed\n");
+    if (!hwnd)
+        goto done;
+
+    allow_unexpected_accessible_lookup_calls = TRUE;
+    hr = CreateStdAccessibleObject(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&proxy);
+    ok(hr == S_OK && proxy, "CreateStdAccessibleObject returned %#lx, %p\n", hr, proxy);
+    if (proxy)
+    {
+        element = &lookup_sentinel;
+        hr = IUIAutomation_ElementFromIAccessible(uia, proxy, CHILDID_SELF, &element);
+        check_msaa_lookup_error(hr, E_INVALIDARG, element);
+        IAccessible_Release(proxy);
+    }
+
+    set_accessible_props(&Accessible, ROLE_SYSTEM_CLIENT, STATE_SYSTEM_FOCUSABLE, 2, L"Native MSAA Root",
+            120, 120, 200, 120);
+    set_accessible_props(&Accessible_child, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_FOCUSABLE, 0, L"Native MSAA Child",
+            155, 155, 50, 25);
+    Accessible.ow_hwnd = hwnd;
+    Accessible_child.ow_hwnd = hwnd;
+    acc_client = &Accessible.IAccessible_iface;
+    hr = IUIAutomation_ElementFromHandle(uia, (UIA_HWND)hwnd, &by_hwnd);
+    ok(hr == S_OK && by_hwnd, "Getting the host element returned %#lx, %p\n", hr, by_hwnd);
+
+    element = &lookup_sentinel;
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible_child.IAccessible_iface, CHILDID_SELF, &element);
+    ok(hr == S_OK && element && element != &lookup_sentinel, "Getting the native child returned %#lx, %p\n", hr, element);
+    if (element && element != &lookup_sentinel)
+    {
+        check_msaa_lookup_name(element, FALSE, S_OK, L"Native MSAA Child");
+        IUIAutomationElement_Release(element);
+    }
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &full);
+    ok(hr == S_OK && full, "Creating the full cache request returned %#lx, %p\n", hr, full);
+    if (full)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(full, UIA_NamePropertyId);
+        ok(hr == S_OK, "Requesting the cached name returned %#lx\n", hr);
+    }
+    hr = IUIAutomation_CreateCacheRequest(uia, &cache_only);
+    ok(hr == S_OK && cache_only, "Creating the cache-only request returned %#lx, %p\n", hr, cache_only);
+    if (cache_only)
+    {
+        hr = IUIAutomationCacheRequest_put_AutomationElementMode(cache_only, AutomationElementMode_None);
+        ok(hr == S_OK, "Setting cache-only mode returned %#lx\n", hr);
+        hr = IUIAutomationCacheRequest_AddProperty(cache_only, UIA_NamePropertyId);
+        ok(hr == S_OK, "Requesting the cache-only name returned %#lx\n", hr);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(children); i++)
+    {
+        IUIAutomationElement *reference = children[i] == CHILDID_SELF ? by_hwnd : NULL;
+
+        winetest_push_context("MSAA child %d", children[i]);
+        test_msaa_lookup_child(uia, children[i], NULL, FALSE, reference);
+        if (full)
+            test_msaa_lookup_child(uia, children[i], full, FALSE, reference);
+        if (cache_only)
+            test_msaa_lookup_child(uia, children[i], cache_only, TRUE, reference);
+        winetest_pop_context();
+    }
+
+    element = &lookup_sentinel;
+    hr = IUIAutomation_ElementFromIAccessible(uia, NULL, CHILDID_SELF, &element);
+    check_msaa_lookup_error(hr, E_POINTER, element);
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible.IAccessible_iface, CHILDID_SELF, NULL);
+    ok(hr == E_POINTER, "Null output returned %#lx\n", hr);
+    element = &lookup_sentinel;
+    hr = IUIAutomation_ElementFromIAccessibleBuildCache(uia, &Accessible.IAccessible_iface, CHILDID_SELF, NULL, &element);
+    check_msaa_lookup_error(hr, E_POINTER, element);
+    element = &lookup_sentinel;
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible2.IAccessible_iface, CHILDID_SELF, &element);
+    check_msaa_lookup_error(hr, E_FAIL, element);
+
+    if (by_hwnd)
+        IUIAutomationElement_Release(by_hwnd);
+    if (full)
+        IUIAutomationCacheRequest_Release(full);
+    if (cache_only)
+        IUIAutomationCacheRequest_Release(cache_only);
+    acc_client = NULL;
+    Accessible.ow_hwnd = NULL;
+    Accessible_child.ow_hwnd = NULL;
+    allow_unexpected_accessible_lookup_calls = FALSE;
+    DestroyWindow(hwnd);
+
+done:
+    if (cls.lpszClassName)
+        UnregisterClassW(cls.lpszClassName, cls.hInstance);
+    if (uia)
+        IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
 START_TEST(uiautomation)
 {
     HMODULE uia_dll = LoadLibraryA("uiautomationcore.dll");
@@ -18682,7 +18871,9 @@ START_TEST(uiautomation)
     argc = winetest_get_mainargs(&argv);
     if (argc == 3)
     {
-        if (!strcmp(argv[2], "UiaNodeFromHandle"))
+        if (!strcmp(argv[2], "ElementFromIAccessible"))
+            test_ElementFromIAccessible();
+        else if (!strcmp(argv[2], "UiaNodeFromHandle"))
             test_UiaNodeFromHandle(argv[0]);
         else if (!strcmp(argv[2], "UiaNodeFromHandle_client_proc"))
             test_UiaNodeFromHandle_client_proc();
@@ -18704,6 +18895,7 @@ START_TEST(uiautomation)
     test_UiaGetRuntimeId();
     test_UiaHUiaNodeFromVariant();
     launch_test_process(argv[0], "UiaNodeFromHandle");
+    launch_test_process(argv[0], "ElementFromIAccessible");
     launch_test_process(argv[0], "UiaRegisterProviderCallback");
     test_UiaGetUpdatedCache();
     test_UiaNavigate();

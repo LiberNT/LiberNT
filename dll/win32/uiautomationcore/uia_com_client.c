@@ -4876,15 +4876,64 @@ static HRESULT WINAPI uia_iface_get_ReservedMixedAttributeValue(IUIAutomation6 *
 static HRESULT WINAPI uia_iface_ElementFromIAccessible(IUIAutomation6 *iface, IAccessible *acc, int cid,
         IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
+    IRawElementProviderSimple *provider;
+    HUIANODE node;
+    HRESULT hr;
+
+    TRACE("%p, %p, %d, %p\n", iface, acc, cid, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+    *out_elem = NULL;
+    if (!acc)
+        return E_POINTER;
+
+    hr = UiaProviderFromIAccessible(acc, cid, UIA_PFIA_DEFAULT, &provider);
+    if (FAILED(hr))
+        return hr;
+    hr = UiaNodeFromProvider(provider, &node);
+    IRawElementProviderSimple_Release(provider);
+    if (FAILED(hr))
+        return hr;
+
+    hr = create_uia_element(out_elem, uia_iface->is_cui8, node);
+    if (FAILED(hr))
+        UiaNodeRelease(node);
+    return hr;
+#else
     FIXME("%p, %p, %d, %p: stub\n", iface, acc, cid, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_ElementFromIAccessibleBuildCache(IUIAutomation6 *iface, IAccessible *acc, int cid,
         IUIAutomationCacheRequest *cache_req, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    IUIAutomationElement *element;
+    HRESULT hr;
+
+    TRACE("%p, %p, %d, %p, %p\n", iface, acc, cid, cache_req, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+    *out_elem = NULL;
+    if (!cache_req)
+        return E_POINTER;
+
+    hr = uia_iface_ElementFromIAccessible(iface, acc, cid, &element);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, cache_req, out_elem);
+    IUIAutomationElement_Release(element);
+    return hr;
+#else
     FIXME("%p, %p, %d, %p, %p: stub\n", iface, acc, cid, cache_req, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 /* IUIAutomation2 methods */
