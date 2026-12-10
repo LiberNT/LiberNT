@@ -906,6 +906,7 @@ static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME System
 static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATEUNIT Unit, INT Amount, PLONG NewDays)
 {
     CAL_CONTEXT Context;
+    DWORD RangeError = CalDateTime->CalId == CAL_PERSIAN ? ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER;
     LONG MinDays, MaxDays, MinYear, MaxYear, Year;
     LONGLONG Index, Target;
     ULONG Month, Day;
@@ -920,7 +921,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         Target = (LONGLONG)CalDateTime->Year + Amount;
         if (Target < MinYear || Target > MaxYear)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(RangeError);
             return FALSE;
         }
         Year = (LONG)Target;
@@ -932,7 +933,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         if (Index < CAL_OwnMonthIndex(&Context, MinYear, 1) ||
             Index > CAL_OwnMonthIndex(&Context, MaxYear, CAL_OwnMonthsInYear(&Context, MaxYear)))
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(RangeError);
             return FALSE;
         }
         CAL_OwnFromMonthIndex(&Context, Index, &Year, &Month);
@@ -943,7 +944,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         Target = (LONGLONG)Days + ((Unit == WeekUnit) ? (LONGLONG)Amount * 7 : Amount);
         if (Target < MinDays || Target > MaxDays)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(RangeError);
             return FALSE;
         }
         *NewDays = (LONG)Target;
@@ -958,7 +959,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
     *NewDays = CAL_OwnDateToDays(&Context, Year, Month, Day);
     if (*NewDays < MinDays || *NewDays > MaxDays)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(RangeError);
         return FALSE;
     }
     return TRUE;
@@ -1364,7 +1365,7 @@ AdjustCalendarDate(
     CALDATETIME Result;
     ULONG Year, Month, Day;
     LONGLONG NewDays, NewYear, Months;
-    LONG Days, OwnDays;
+    LONG Days, OwnDays, FirstDay = 0;
 
     if (!CAL_ToDays(lpCalDateTime, &Days))
         return FALSE;
@@ -1387,6 +1388,16 @@ AdjustCalendarDate(
         return TRUE;
     }
 
+    if (lpCalDateTime->CalId == CAL_JAPAN)
+    {
+        FirstDay = CAL_DaysFromDate(1868, 9, 8);
+        if (Days < FirstDay)
+        {
+            SetLastError(ERROR_NOT_OWNER);
+            return FALSE;
+        }
+    }
+
     switch (calUnit)
     {
     case YearUnit:
@@ -1396,7 +1407,7 @@ AdjustCalendarDate(
         NewYear = Months / 12;
         if (Months < 0 || NewYear < CAL_FIRST_YEAR || NewYear > CAL_LAST_YEAR)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(NewYear > CAL_LAST_YEAR ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
             return FALSE;
         }
         Year = (ULONG)NewYear;
@@ -1418,15 +1429,18 @@ AdjustCalendarDate(
         return FALSE;
     }
 
-    if (NewDays < 0 || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
+    if (NewDays < FirstDay || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(NewDays < 0 ? ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
         return FALSE;
     }
 
     Result = *lpCalDateTime;
     if (!CAL_FromDays(lpCalDateTime->CalId, (LONG)NewDays, &Result))
+    {
+        SetLastError(ERROR_NOT_OWNER);
         return FALSE;
+    }
 
     *lpCalDateTime = Result;
     SetLastError(ERROR_SUCCESS);

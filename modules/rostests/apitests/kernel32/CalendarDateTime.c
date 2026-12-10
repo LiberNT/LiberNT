@@ -1722,6 +1722,48 @@ static void TestCalendarDateSuccessErrors(void)
     }
 }
 
+static void TestCalendarAdjustmentRangeErrors(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 9999, 12, 31, 5}, YearUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_GREGORIAN, 1, 9999, 12, 31, 5}, WeekUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_THAI, 1, 10542, 12, 31, 5}, MonthUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 1, 1, 3}, YearUnit, 0, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 1, 1, 3}, DayUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 9, 8, 2}, MonthUnit, -1, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 9, 8, 2}, DayUnit, -1, ERROR_NOT_OWNER},
+        {{CAL_TAIWAN, 1, 1, 1, 1, 1}, MonthUnit, -1, ERROR_NOT_OWNER},
+        {{CAL_TAIWAN, 1, 1, 1, 1, 1}, DayUnit, -1, ERROR_NOT_OWNER},
+        {{CAL_HEBREW, 1, 5999, 13, 29, 0}, WeekUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_UMALQURA, 1, 1318, 1, 1, 1}, MonthUnit, -1, ERROR_NOT_OWNER},
+        {{CAL_UMALQURA, 1, 1500, 12, 30, 2}, YearUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_HIJRI, 1, 9666, 4, 3, 5}, YearUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_HIJRI, 1, 9666, 4, 3, 5}, DayUnit, 1, ERROR_NOT_OWNER},
+        {{CAL_PERSIAN, 1, 9378, 10, 13, 5}, DayUnit, 1, ERROR_INVALID_PARAMETER},
+    };
+    UINT i;
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(!Ret && Error == Cases[i].Error, "Case %u: adjustment returned %d, error %lu, expected %lu\n",
+           i, Ret, Error, Cases[i].Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1747,6 +1789,7 @@ START_TEST(CalendarDateTime)
     TestJapaneseEraLeapYears();
     TestCalendarLeapYearLastError();
     TestCalendarDateSuccessErrors();
+    TestCalendarAdjustmentRangeErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
