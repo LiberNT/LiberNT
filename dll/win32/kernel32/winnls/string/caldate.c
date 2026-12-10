@@ -1705,7 +1705,8 @@ GetCalendarDateFormatEx(
         memcpy(lpDateStr, Buffer, Result * sizeof(WCHAR));
     if (Buffer != StackBuffer)
         HeapFree(GetProcessHeap(), 0, Buffer);
-    if (Result && lpCalDateTime->CalId != CAL_HIJRI && lpCalDateTime->CalId != CAL_PERSIAN)
+    if (Result && lpCalDateTime->CalId != CAL_PERSIAN &&
+        (lpCalDateTime->CalId != CAL_HIJRI || lpCalDateTime->Month == 12))
         Error = ERROR_SUCCESS;
     SetLastError(Error);
     return Result != 0;
