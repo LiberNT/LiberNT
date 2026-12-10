@@ -31,6 +31,7 @@ list(APPEND SOURCE
     runtime_fpecode.c
     runtime_global_state.c
     runtime_process_state.c
+    runtime_seh_filter.c
     runtime_drive.c
     runtime_systime.c
     runtime_exec.c
