@@ -155,4 +155,12 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(
     return VidPnCommitted && (MonitorArrived || (DesktopSized && (PathsChanged || SizeChanged)));
 }
 
+/* An empty topology, the last output unplugged, has no path to make cofunctional; it is committed as it is. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(
+    _In_ BOOLEAN Negotiates,
+    _In_ BOOLEAN TopologyEmpty)
+{
+    return Negotiates && !TopologyEmpty;
+}
+
 #endif /* _DXGK_HOTPLUG_WORK_CORE_H_ */

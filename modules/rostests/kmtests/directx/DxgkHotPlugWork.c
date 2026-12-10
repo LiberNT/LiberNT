@@ -184,8 +184,16 @@ static VOID DxgkHotPlugWorkTestConnectorChangeBeforeStart(VOID)
     ok_eq_long(Pending, 0L);
 }
 
+static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
+{
+    ok_bool_false(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(TRUE, TRUE), "the last output unplugged is committed without cofunctional modality");
+    ok_bool_true(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(TRUE, FALSE), "a topology with a path is made cofunctional");
+    ok_bool_false(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(FALSE, FALSE), "an adapter that does not negotiate is not asked");
+}
+
 START_TEST(DxgkHotPlugWork)
 {
+    DxgkHotPlugWorkTestEmptyTopologyCommit();
     DxgkHotPlugWorkTestCoalescing();
     DxgkHotPlugWorkTestDrainWithoutRebuild();
     DxgkHotPlugWorkTestRebuildAwaitsEnumeration();
