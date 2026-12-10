@@ -124,6 +124,12 @@ void __cdecl _local_unwind( void *frame, void *target )
 #define FPIEEE_OPERAND2_OFFSET 48
 #define FPIEEE_RESULT_OFFSET 80
 
+typedef union
+{
+    ULONG64 bits;
+    double value;
+} FP64_BITS;
+
 typedef union DECLSPEC_ALIGN(16) _FPIEEE_RECORD64_BYTES
 {
     ULONG64 Alignment;
@@ -416,6 +422,24 @@ static ULONG64 divide_result( ULONG64 left_bits, ULONG64 right_bits, ULONG round
            (significand & ((1ULL << 52) - 1));
 }
 
+static ULONG64 evaluate_subtract_result( ULONG64 left_bits, ULONG64 right_bits )
+{
+    FP64_BITS left;
+    FP64_BITS right;
+    FP64_BITS result;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+
+    left.bits = left_bits;
+    right.bits = right_bits;
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = saved_mxcsr | 0x1f80;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    result.value = left.value - right.value;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    return result.bits;
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -638,14 +662,14 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         result = multiply_result(operand1, operand2, rounding, 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
-    else if ((operation == _FpCodeAdd || operation == _FpCodeSubtract) &&
-             (cause_flags & 1))
+    else if (operation == _FpCodeAdd && (cause_flags & 1))
     {
-        ULONG64 arithmetic_operand = operand2;
-
-        if (operation == _FpCodeSubtract)
-            arithmetic_operand ^= 1ULL << 63;
-        result = add_result(operand1, arithmetic_operand, rounding, 0);
+        result = add_result(operand1, operand2, rounding, 0);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+    }
+    else if (operation == _FpCodeSubtract && (cause_flags & 1))
+    {
+        result = evaluate_subtract_result(operand1, operand2);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
     else if (operation == _FpCodeDivide && (cause_flags & 1))
