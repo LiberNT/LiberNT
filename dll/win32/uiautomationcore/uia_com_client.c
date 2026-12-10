@@ -2085,8 +2085,18 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_CulturePropertyId:
     case UIA_OrientationPropertyId:
     case UIA_NativeWindowHandlePropertyId:
+    case UIA_LiveSettingPropertyId:
+    case UIA_PositionInSetPropertyId:
+    case UIA_SizeOfSetPropertyId:
+    case UIA_LevelPropertyId:
+    case UIA_LandmarkTypePropertyId:
         VariantClear(value);
         variant_init_i4(value, 0);
+        return status;
+
+    case UIA_HeadingLevelPropertyId:
+        VariantClear(value);
+        variant_init_i4(value, HeadingLevel_None);
         return status;
 
     case UIA_LabeledByPropertyId:
@@ -3228,14 +3238,40 @@ static HRESULT WINAPI uia_element_get_CachedOptimizeForVisualContent(IUIAutomati
 
 static HRESULT WINAPI uia_element_get_CurrentLiveSetting(IUIAutomationElement9 *iface, enum LiveSetting *ret_val)
 {
+#ifdef __REACTOS__
+    int value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    hr = uia_element_get_integer_property(iface, UIA_LiveSettingPropertyId, FALSE, &value);
+    if (SUCCEEDED(hr))
+        *ret_val = (enum LiveSetting)value;
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedLiveSetting(IUIAutomationElement9 *iface, enum LiveSetting *ret_val)
 {
+#ifdef __REACTOS__
+    int value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    hr = uia_element_get_integer_property(iface, UIA_LiveSettingPropertyId, TRUE, &value);
+    if (SUCCEEDED(hr))
+        *ret_val = (enum LiveSetting)value;
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentFlowsFrom(IUIAutomationElement9 *iface,
@@ -3289,20 +3325,32 @@ static HRESULT WINAPI uia_element_get_CachedIsPeripheral(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentPositionInSet(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_PositionInSetPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentSizeOfSet(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_SizeOfSetPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentLevel(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_LevelPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentAnnotationTypes(IUIAutomationElement9 *iface, SAFEARRAY **ret_val)
@@ -3320,20 +3368,32 @@ static HRESULT WINAPI uia_element_get_CurrentAnnotationObjects(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CachedPositionInSet(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_PositionInSetPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedSizeOfSet(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_SizeOfSetPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedLevel(IUIAutomationElement9 *iface, int *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_LevelPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedAnnotationTypes(IUIAutomationElement9 *iface, SAFEARRAY **ret_val)
@@ -3351,8 +3411,12 @@ static HRESULT WINAPI uia_element_get_CachedAnnotationObjects(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CurrentLandmarkType(IUIAutomationElement9 *iface, LANDMARKTYPEID *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_LandmarkTypePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentLocalizedLandmarkType(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -3363,8 +3427,12 @@ static HRESULT WINAPI uia_element_get_CurrentLocalizedLandmarkType(IUIAutomation
 
 static HRESULT WINAPI uia_element_get_CachedLandmarkType(IUIAutomationElement9 *iface, LANDMARKTYPEID *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_LandmarkTypePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedLocalizedLandmarkType(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -3434,14 +3502,22 @@ static HRESULT WINAPI uia_element_GetCurrentMetadataValue(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CurrentHeadingLevel(IUIAutomationElement9 *iface, HEADINGLEVELID *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_HeadingLevelPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedHeadingLevel(IUIAutomationElement9 *iface, HEADINGLEVELID *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_integer_property(iface, UIA_HeadingLevelPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsDialog(IUIAutomationElement9 *iface, BOOL *ret_val)

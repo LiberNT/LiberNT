@@ -23,6 +23,7 @@ struct TestProvider
     BOOL provide_strings;
     BOOL provide_integers;
     BOOL provide_relations;
+    BOOL provide_structure;
     unsigned int boolean_mode;
     int id;
     HWND hwnd;
@@ -132,6 +133,27 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
             return E_OUTOFMEMORY;
         V_VT(ret_val) = VT_BSTR;
         return S_OK;
+    }
+    if (This->provide_structure)
+    {
+        int integer = 0;
+
+        switch (prop_id)
+        {
+        case UIA_LiveSettingPropertyId: integer = Assertive; break;
+        case UIA_PositionInSetPropertyId: integer = 3; break;
+        case UIA_SizeOfSetPropertyId: integer = 6; break;
+        case UIA_LevelPropertyId: integer = 2; break;
+        case UIA_LandmarkTypePropertyId: integer = UIA_SearchLandmarkTypeId; break;
+        case UIA_HeadingLevelPropertyId: integer = 80053; break;
+        default: break;
+        }
+        if (integer)
+        {
+            V_VT(ret_val) = VT_I4;
+            V_I4(ret_val) = integer;
+            return S_OK;
+        }
     }
     if (This->provide_relations)
     {
@@ -1585,6 +1607,143 @@ done:
     IUIAutomationElement_Release(element);
 }
 
+static HRESULT WINAPI current_live_setting(IUIAutomationElement9 *element, int *value)
+{
+    enum LiveSetting setting;
+    HRESULT hr;
+
+    if (!value)
+        return IUIAutomationElement9_get_CurrentLiveSetting(element, NULL);
+    setting = (enum LiveSetting)*value;
+    hr = IUIAutomationElement9_get_CurrentLiveSetting(element, &setting);
+    *value = setting;
+    return hr;
+}
+
+static HRESULT WINAPI cached_live_setting(IUIAutomationElement9 *element, int *value)
+{
+    enum LiveSetting setting;
+    HRESULT hr;
+
+    if (!value)
+        return IUIAutomationElement9_get_CachedLiveSetting(element, NULL);
+    setting = (enum LiveSetting)*value;
+    hr = IUIAutomationElement9_get_CachedLiveSetting(element, &setting);
+    *value = setting;
+    return hr;
+}
+
+static void test_structured_integers(IUIAutomation *uia, HWND hwnd)
+{
+    typedef HRESULT (WINAPI *integer_getter)(IUIAutomationElement9 *, int *);
+    IUIAutomationElement *element = NULL, *snapshot = NULL;
+    IUIAutomationElement9 *live = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUnknown *reserved;
+    unsigned int i, mode;
+    VARIANT generic;
+    int value, expected;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the structured provider returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement9, (void **)&live);
+    ok(hr == S_OK && live, "Getting element 9 returned %#lx, %p\n", hr, live);
+    if (!live)
+        goto done;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+    UiaGetReservedNotSupportedValue(&reserved);
+
+    {
+        const struct
+        {
+            PROPERTYID id;
+            int value, default_value;
+            integer_getter current, cached;
+        } props[] =
+        {
+#define INTEGER(name, value, default_value) \
+            {UIA_##name##PropertyId, value, default_value, live->lpVtbl->get_Current##name, live->lpVtbl->get_Cached##name}
+            {UIA_LiveSettingPropertyId, Assertive, Off, current_live_setting, cached_live_setting},
+            INTEGER(PositionInSet, 3, 0), INTEGER(SizeOfSet, 6, 0), INTEGER(Level, 2, 0),
+            INTEGER(LandmarkType, UIA_SearchLandmarkTypeId, 0), INTEGER(HeadingLevel, 80053, 80050)
+#undef INTEGER
+        };
+
+        for (i = 0; i < ARRAYSIZE(props); i++)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, props[i].id);
+            ok(hr == S_OK, "Caching property %d returned %#lx\n", props[i].id, hr);
+        }
+        for (mode = 0; mode < 2; mode++)
+        {
+            Root.provide_structure = mode != 0;
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &snapshot);
+            ok(hr == S_OK && snapshot, "Building the structured cache returned %#lx, %p\n", hr, snapshot);
+            if (!snapshot)
+                continue;
+            hr = IUIAutomationElement_QueryInterface(snapshot, &IID_IUIAutomationElement9, (void **)&cached);
+            ok(hr == S_OK && cached, "Getting cached element 9 returned %#lx, %p\n", hr, cached);
+            IUIAutomationElement_Release(snapshot);
+            snapshot = NULL;
+            if (!cached)
+                continue;
+
+            for (i = 0; i < ARRAYSIZE(props); i++)
+            {
+                winetest_push_context("integer property %d, provider mode %u", props[i].id, mode);
+                expected = mode ? props[i].value : props[i].default_value;
+                value = 0x12345678;
+                hr = props[i].current(live, &value);
+                ok(hr == S_OK && value == expected, "Getting the current integer returned %#lx, %d, expected %d\n",
+                        hr, value, expected);
+                value = 0x12345678;
+                hr = props[i].cached(cached, &value);
+                ok(hr == S_OK && value == expected, "Getting the cached integer returned %#lx, %d, expected %d\n",
+                        hr, value, expected);
+                VariantInit(&generic);
+                hr = IUIAutomationElement9_GetCurrentPropertyValue(live, props[i].id, &generic);
+                ok(hr == S_OK && V_VT(&generic) == VT_I4 && V_I4(&generic) == expected,
+                        "Getting the generic integer returned %#lx, type %u, value %ld\n", hr, V_VT(&generic), V_I4(&generic));
+                VariantClear(&generic);
+                hr = IUIAutomationElement9_GetCachedPropertyValueEx(cached, props[i].id, TRUE, &generic);
+                if (mode)
+                    ok(hr == S_OK && V_VT(&generic) == VT_I4 && V_I4(&generic) == expected,
+                            "Getting the cached variant returned %#lx, type %u, value %ld\n", hr, V_VT(&generic), V_I4(&generic));
+                else
+                    ok(hr == S_OK && V_VT(&generic) == VT_UNKNOWN && V_UNKNOWN(&generic) == reserved,
+                            "Getting the cached variant without defaults returned %#lx, type %u\n", hr, V_VT(&generic));
+                VariantClear(&generic);
+
+                value = 0x12345678;
+                hr = props[i].current(cached, &value);
+                ok(hr == E_FAIL && value == 0x12345678, "Getting a live integer from the cache returned %#lx, %d\n", hr, value);
+                value = 0x12345678;
+                hr = props[i].cached(live, &value);
+                ok(hr == E_INVALIDARG && value == 0x12345678, "Getting an uncached integer returned %#lx, %d\n", hr, value);
+                hr = props[i].current(live, NULL);
+                ok(hr == E_POINTER, "Getting an integer without an output returned %#lx\n", hr);
+                winetest_pop_context();
+            }
+            IUIAutomationElement9_Release(cached);
+            cached = NULL;
+        }
+    }
+
+done:
+    Root.provide_structure = FALSE;
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (live)
+        IUIAutomationElement9_Release(live);
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1615,6 +1774,7 @@ START_TEST(StringProperties)
         test_integer_properties(uia, hwnd);
         test_extended_boolean_properties(uia, hwnd);
         test_relation_properties(uia, hwnd);
+        test_structured_integers(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);
