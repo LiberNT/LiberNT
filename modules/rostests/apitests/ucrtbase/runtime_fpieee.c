@@ -679,6 +679,28 @@ static void TriggerAddDirectedOverflow(unsigned int RoundingMode, int Negative)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerSubtractInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Left = 1.1;
+    static volatile double Right = -0.2;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movsd %[right], %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = 1.1;
+    volatile double Right = -0.2;
+
+    DivideSink = Left - Right;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerSubtractInvalid(void)
 {
 #if defined(_M_AMD64)
@@ -1132,7 +1154,9 @@ START_TEST(runtime_fpieee_child)
         }
         else if (SubtractMode)
         {
-            if (InvalidMode)
+            if (InexactMode)
+                TriggerSubtractInexact();
+            else if (InvalidMode)
                 TriggerSubtractInvalid();
             else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                 strstr(Mode, "chop") != NULL)
@@ -1296,6 +1320,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "addinexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:0:1;");
     RunFpieeeCase(ExePath, "addinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:3ff4cccccccccccd:0;");
+    RunFpieeeCase(ExePath, "subinexactexecute", "fp:c000008f:0:0:1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:0:1;");
+    RunFpieeeCase(ExePath, "subinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:3ff4cccccccccccd:0;");
     RunFpieeeCase(ExePath, "mulexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");

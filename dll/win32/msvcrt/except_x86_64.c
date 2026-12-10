@@ -637,9 +637,14 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         result = multiply_result(operand1, operand2, rounding, 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
-    else if (operation == _FpCodeAdd && (cause_flags & 1))
+    else if ((operation == _FpCodeAdd || operation == _FpCodeSubtract) &&
+             (cause_flags & 1))
     {
-        result = add_result(operand1, operand2, rounding, 0);
+        ULONG64 arithmetic_operand = operand2;
+
+        if (operation == _FpCodeSubtract)
+            arithmetic_operand ^= 1ULL << 63;
+        result = add_result(operand1, arithmetic_operand, rounding, 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
 
