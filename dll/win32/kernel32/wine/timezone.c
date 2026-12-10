@@ -449,18 +449,22 @@ TzSpecificLocalTimeToSystemTime(CONST TIME_ZONE_INFORMATION *lpTimeZoneInformati
 }
 
 static
-VOID
+BOOL
 TIME_GetTimeZoneInformationForYear(CONST DYNAMIC_TIME_ZONE_INFORMATION *pDynamicInfo,
                                    USHORT wYear,
+                                   BOOL ExplicitZone,
                                    LPTIME_ZONE_INFORMATION pInfo)
 {
+    BOOL NamedZone = ExplicitZone && pDynamicInfo->TimeZoneKeyName[0];
     DWORD LastError;
 
-    if (!pDynamicInfo->DynamicDaylightTimeDisabled)
+    if (NamedZone || !pDynamicInfo->DynamicDaylightTimeDisabled)
     {
         LastError = GetLastError();
         if (GetTimeZoneInformationForYear(wYear, (PDYNAMIC_TIME_ZONE_INFORMATION)pDynamicInfo, pInfo))
-            return;
+            return TRUE;
+        if (NamedZone)
+            return FALSE;
         SetLastError(LastError);
     }
 
@@ -471,6 +475,7 @@ TIME_GetTimeZoneInformationForYear(CONST DYNAMIC_TIME_ZONE_INFORMATION *pDynamic
     RtlCopyMemory(pInfo->DaylightName, pDynamicInfo->DaylightName, sizeof(pInfo->DaylightName));
     pInfo->DaylightDate = pDynamicInfo->DaylightDate;
     pInfo->DaylightBias = pDynamicInfo->DaylightBias;
+    return TRUE;
 }
 
 BOOL
@@ -487,6 +492,7 @@ SystemTimeToTzSpecificLocalTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
     LONG lBias;
     USHORT wYear;
     ULONG Pass;
+    BOOL ExplicitZone = lpTimeZoneInformation != NULL;
 
     if (!lpUniversalTime || !lpLocalTime)
     {
@@ -508,7 +514,9 @@ SystemTimeToTzSpecificLocalTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
     wYear = lpUniversalTime->wYear;
     for (Pass = 0; Pass < 2; Pass++)
     {
-        TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, wYear, &TzInfo);
+        if (!TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, wYear, ExplicitZone, &TzInfo))
+            return FALSE;
+
         if (!TIME_GetTimezoneBias(&TzInfo, &FileTime, FALSE, &lBias))
             return FALSE;
 
@@ -538,6 +546,7 @@ TzSpecificLocalTimeToSystemTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
     LONGLONG llTime, llProbe;
     LONG lBias;
     DWORD ZoneId;
+    BOOL ExplicitZone = lpTimeZoneInformation != NULL;
 
     if (!lpLocalTime || !lpUniversalTime)
     {
@@ -556,7 +565,8 @@ TzSpecificLocalTimeToSystemTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
         return FALSE;
     FILETIME2LL(&FileTime, llTime)
 
-    TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, lpLocalTime->wYear, &TzInfo);
+    if (!TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, lpLocalTime->wYear, ExplicitZone, &TzInfo))
+        return FALSE;
 
     /* Probing under the daylight bias makes a repeated local time daylight and a skipped one standard */
     llProbe = llTime + (LONGLONG)(TzInfo.Bias + TzInfo.DaylightBias) * TICKSPERMIN;

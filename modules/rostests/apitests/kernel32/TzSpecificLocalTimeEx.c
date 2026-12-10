@@ -173,6 +173,61 @@ static void TestDynamic(void)
     CheckLocalToUtc(&Egypt, 2015, 9);
 }
 
+static void TestNamedConversions(void)
+{
+    static const struct
+    {
+        LPCWSTR Key;
+        BOOL Exists;
+    } Cases[] =
+    {
+        { L"UTC", TRUE },
+        { L"utc", TRUE },
+        { L"LiberNTLab Example Time", FALSE },
+    };
+    BOOL (WINAPI * const Convert[])(const DYNAMIC_TIME_ZONE_INFORMATION *, const SYSTEMTIME *, LPSYSTEMTIME) =
+    {
+        pSystemTimeToTzSpecificLocalTimeEx,
+        pTzSpecificLocalTimeToSystemTimeEx,
+    };
+    const SYSTEMTIME Input = { 2024, 1, 1, 8, 12, 30, 0, 0 };
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    SYSTEMTIME Result, Sentinel;
+    DWORD Error, ExpectedError;
+    ULONG i, Direction;
+    BOOLEAN Disabled;
+    BOOL Ret;
+
+    Info.Bias = 360;
+    Info.DaylightBias = -45;
+    SetRule(&Info.StandardDate, 10, 0, 5, 2);
+    SetRule(&Info.DaylightDate, 4, 0, 1, 2);
+    memset(&Sentinel, 0xcc, sizeof(Sentinel));
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        lstrcpyW(Info.TimeZoneKeyName, Cases[i].Key);
+        ExpectedError = Cases[i].Exists ? 0xdeadbeef : ERROR_FILE_NOT_FOUND;
+        for (Disabled = FALSE; Disabled <= TRUE; Disabled++)
+        {
+            Info.DynamicDaylightTimeDisabled = Disabled;
+            for (Direction = 0; Direction < ARRAY_SIZE(Convert); Direction++)
+            {
+                Result = Sentinel;
+                SetLastError(0xdeadbeef);
+                Ret = Convert[Direction](&Info, &Input, &Result);
+                Error = GetLastError();
+                ok(!!Ret == Cases[i].Exists, "Case %lu, disabled %u, direction %lu returned %d\n",
+                   i, Disabled, Direction, Ret);
+                ok(Error == ExpectedError, "Case %lu, disabled %u, direction %lu got error %lu, expected %lu\n",
+                   i, Disabled, Direction, Error, ExpectedError);
+                ok(!memcmp(&Result, Cases[i].Exists ? &Input : &Sentinel, sizeof(Result)),
+                   "Case %lu, disabled %u, direction %lu got hour %u\n", i, Disabled, Direction, Result.wHour);
+            }
+        }
+    }
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -238,6 +293,7 @@ START_TEST(GetTimeZoneInformationForYear)
         ok(!memcmp(&Utc, &Back, sizeof(Utc)), "Case %lu: local conversion got hour %u, expected %u\n",
            i, Back.wHour, Utc.wHour);
     }
+    TestNamedConversions();
 }
 
 static void TestCurrentZone(void)
