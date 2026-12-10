@@ -773,6 +773,15 @@ TestGdiCommandDdi(VOID)
     }
 }
 
+static VOID
+TestFlipToOtherAdapter(VOID)
+{
+    ok_bool_true(DxgkPresentCoreFlipMayTargetOtherAdapter(TRUE, FALSE, TRUE), "a compositor output flip may belong to another adapter");
+    ok_bool_false(DxgkPresentCoreFlipMayTargetOtherAdapter(TRUE, TRUE, TRUE), "a flip to a destination allocation stays on this adapter");
+    ok_bool_false(DxgkPresentCoreFlipMayTargetOtherAdapter(TRUE, FALSE, FALSE), "a flip without a window stays on this adapter");
+    ok_bool_false(DxgkPresentCoreFlipMayTargetOtherAdapter(FALSE, FALSE, TRUE), "a blt takes the window path");
+}
+
 START_TEST(DxgkPresentQueue)
 {
     PVOID DeviceA = (PVOID)(ULONG_PTR)0x1000;
@@ -792,6 +801,7 @@ START_TEST(DxgkPresentQueue)
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();
     TestSourceFormatRank();
+    TestFlipToOtherAdapter();
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
     DxgkPresentQueueTestRefreshTargets();

@@ -17,6 +17,7 @@
 
 #include "dxgkrnl_private.h"
 #include "present.h"
+#include "present_contract_core.h"
 #include "vidmm.h"
 #include "vidpn.h"
 #include "vidsch.h"
@@ -1806,6 +1807,22 @@ DxgkpPresent(
         Entry.HdrMetadata = HdrMetadata;
         if (HdrMetadata == RXGK_PRESENT_HDR_METADATA_HDR10 && Hdr10 != NULL)
             Entry.Hdr10 = *Hdr10;
+    }
+
+    if (DxgkPresentCoreFlipMayTargetOtherAdapter(Entry.Type == DxgkPresentTypeFlip, Entry.hDestination != 0, Entry.Window != 0) &&
+        InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 &&
+        InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE &&
+        (Context == NULL || InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0))
+    {
+        BOOLEAN CrossHandled = FALSE;
+
+        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
+        if (CrossHandled)
+        {
+            DxgkpDiagPresent(__LINE__, Status, Adapter, pPresent, &Entry);
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
     }
 
     /* --- Submit to the present queue ----------------------------------- */

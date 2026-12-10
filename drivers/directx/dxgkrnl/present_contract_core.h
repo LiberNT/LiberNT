@@ -27,6 +27,18 @@ typedef enum _DXGK_PRESENT_GDI_COMMAND_DDI
     DxgkPresentGdiCommandDdiRenderGdi,
 } DXGK_PRESENT_GDI_COMMAND_DDI;
 
+/* A flip of a window with no destination allocation may be a compositor output that another adapter scans out;
+ * that adapter receives the frame as a cross-adapter copy instead of a flip on this adapter's sources. */
+FORCEINLINE
+BOOLEAN
+DxgkPresentCoreFlipMayTargetOtherAdapter(
+    _In_ BOOLEAN Flip,
+    _In_ BOOLEAN HasDestination,
+    _In_ BOOLEAN HasWindow)
+{
+    return Flip && !HasDestination && HasWindow;
+}
+
 /* A surface the graphics kernel created without a device gets its creating open from the CDD device that owns it;
  * any other binding opens an allocation that already has its creator. */
 FORCEINLINE
