@@ -943,7 +943,8 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         return TRUE;
 
     default:
-        SetLastError(ERROR_INVALID_PARAMETER);
+        if (CalDateTime->CalId != CAL_HIJRI && CalDateTime->CalId != CAL_PERSIAN)
+            SetLastError(ERROR_SUCCESS);
         return FALSE;
     }
 
@@ -1423,7 +1424,7 @@ AdjustCalendarDate(
         break;
 
     default:
-        SetLastError(ERROR_INVALID_PARAMETER);
+        SetLastError(ERROR_SUCCESS);
         return FALSE;
     }
 
