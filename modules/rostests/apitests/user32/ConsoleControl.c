@@ -7,9 +7,27 @@
 
 #include "precomp.h"
 
+#include <wincon.h>
 #include <ndk/rtlfuncs.h>
 
+#define CONSOLE_NOTIFY_CONSOLE_APPLICATION 1
 #define CONSOLE_SET_WINDOW_OWNER 6
+#define CONSOLE_END_TASK 7
+#define CPI_NEWPROCESSWINDOW 0x00000001
+
+typedef struct _PROCESS_NOTIFY
+{
+    DWORD ProcessId;
+    DWORD Flags;
+} PROCESS_NOTIFY;
+
+typedef struct _END_TASK
+{
+    HANDLE ProcessId;
+    HWND Window;
+    ULONG ConsoleEventCode;
+    ULONG ConsoleFlags;
+} END_TASK;
 
 typedef struct _WINDOW_OWNER
 {
@@ -67,6 +85,33 @@ WaitThread(PVOID Event)
     return WaitForSingleObject(Event, INFINITE);
 }
 
+static VOID
+TestNotifyAndEndTask(VOID)
+{
+    PROCESS_NOTIFY Notify = { GetCurrentProcessId(), CPI_NEWPROCESSWINDOW };
+    END_TASK EndTask = { UlongToHandle(GetCurrentProcessId()), NULL, CTRL_BREAK_EVENT, 2 };
+
+    ok_ntstatus(pConsoleControl(CONSOLE_NOTIFY_CONSOLE_APPLICATION, &Notify, sizeof(Notify)), STATUS_SUCCESS);
+    Notify.Flags = 0;
+    ok_ntstatus(pConsoleControl(CONSOLE_NOTIFY_CONSOLE_APPLICATION, &Notify, sizeof(Notify)), STATUS_SUCCESS);
+    ok_ntstatus(pConsoleControl(CONSOLE_NOTIFY_CONSOLE_APPLICATION, &Notify, sizeof(Notify) - 1), STATUS_INVALID_PARAMETER);
+    ok_ntstatus(pConsoleControl(CONSOLE_NOTIFY_CONSOLE_APPLICATION, &Notify, sizeof(Notify) + 1), STATUS_INVALID_PARAMETER);
+    ok_ntstatus(pConsoleControl(CONSOLE_NOTIFY_CONSOLE_APPLICATION, NULL, sizeof(Notify)), STATUS_INVALID_PARAMETER);
+    Notify.ProcessId = 0;
+    ok_ntstatus(pConsoleControl(CONSOLE_NOTIFY_CONSOLE_APPLICATION, &Notify, sizeof(Notify)), STATUS_INVALID_CID);
+
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, sizeof(EndTask)), STATUS_SUCCESS);
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, sizeof(EndTask) - 1), STATUS_SUCCESS);
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, sizeof(EndTask) + 1), STATUS_SUCCESS);
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, 0), STATUS_SUCCESS);
+    EndTask.Window = (HWND)(ULONG_PTR)0x1234;
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, sizeof(EndTask)), STATUS_SUCCESS);
+    EndTask.ProcessId = NULL;
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, sizeof(EndTask)), STATUS_INVALID_HANDLE);
+    EndTask.ProcessId = UlongToHandle(0x7fffff0);
+    ok_ntstatus(pConsoleControl(CONSOLE_END_TASK, &EndTask, sizeof(EndTask)), STATUS_UNSUCCESSFUL);
+}
+
 static HWND
 CreateTestWindow(PCWSTR ClassName, INT Extra)
 {
@@ -113,6 +158,7 @@ START_TEST(ConsoleControl)
         return;
     }
     GetModuleFileNameA(NULL, TestPath, sizeof(TestPath));
+    TestNotifyAndEndTask();
 
     Window = CreateTestWindow(L"ConsoleControlOwner", 3 * sizeof(DWORD));
     Plain = CreateTestWindow(L"ConsoleControlPlain", 0);

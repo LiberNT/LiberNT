@@ -3620,6 +3620,40 @@ CdConnectionIoctl(
             return Status;
         }
 
+        case IOCTL_CONDRV_END_TASK:
+        {
+            PCONDRV_END_TASK EndTask = Irp->AssociatedIrp.SystemBuffer;
+            ULONGLONG Routine = 0;
+            ULONG Event;
+
+            if (InLength != sizeof(*EndTask))
+                return STATUS_INVALID_PARAMETER;
+            Event = EndTask->Event;
+            if (!EndTask->ProcessId)
+                return STATUS_INVALID_HANDLE;
+            Status = PsLookupProcessByProcessId(ULongToHandle(EndTask->ProcessId), &Process);
+            if (!NT_SUCCESS(Status))
+                return STATUS_UNSUCCESSFUL;
+            if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+            {
+                ObDereferenceObject(Process);
+                return STATUS_UNSUCCESSFUL;
+            }
+            OldIrql = ExAcquireSpinLockShared(&CdLock);
+            Target = CdFindProcess(Process);
+            if (Target && Target->Console->Server && Target->Console->Server->Windows &&
+                Target->Console->Server->Process == PsGetCurrentProcess())
+            {
+                Routine = Target->CtrlRoutine;
+            }
+            ExReleaseSpinLockShared(&CdLock, OldIrql);
+            /* TODO: end the process when its close, logoff or shutdown handlers do not return */
+            if (Routine)
+                CdStartCtrlThread(Process, Routine, Event);
+            ObDereferenceObject(Process);
+            return STATUS_SUCCESS;
+        }
+
         case IOCTL_CONDRV_SET_CTRL_ROUTINE:
         {
             PCONDRV_CTRL_ROUTINE Ctrl = Irp->AssociatedIrp.SystemBuffer;
