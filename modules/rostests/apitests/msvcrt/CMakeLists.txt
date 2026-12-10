@@ -244,11 +244,13 @@ list(APPEND SOURCE
     popen.c
     ProcessHeap.c
     splitpath.c
+    StartupHostCheck.c
     testlist.c)
 
 add_executable(msvcrt_apitest ${SOURCE})
 add_dependencies(msvcrt_apitest asm)
 target_compile_definitions(msvcrt_apitest PRIVATE TEST_MSVCRT TEST_DLL_NAME="msvcrt.dll")
+target_include_directories(msvcrt_apitest PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/startup)
 target_link_libraries(msvcrt_apitest wine ${PSEH_LIB})
 set_module_type(msvcrt_apitest win32cui)
 add_importlibs(msvcrt_apitest msvcrt kernel32 ntdll)
