@@ -27,14 +27,19 @@
 #define IOCTL_CONDRV_SET_TITLE             CTL_CODE(FILE_DEVICE_CONSOLE, 18, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_CTRL_EVENT            CTL_CODE(FILE_DEVICE_CONSOLE, 19, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_FLUSH                 CTL_CODE(FILE_DEVICE_CONSOLE, 21, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_CONDRV_GET_WINDOW            CTL_CODE(FILE_DEVICE_CONSOLE, 22, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_GET_PROCESS_LIST      CTL_CODE(FILE_DEVICE_CONSOLE, 23, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_READ_CONSOLE_CONTROL  CTL_CODE(FILE_DEVICE_CONSOLE, 24, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_GET_INPUT_COUNT       CTL_CODE(FILE_DEVICE_CONSOLE, 25, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_WRITE_CONSOLE         CTL_CODE(FILE_DEVICE_CONSOLE, 30, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_WRITE_FILE            CTL_CODE(FILE_DEVICE_CONSOLE, 31, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_CONDRV_READ_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 32, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_CONDRV_WRITE_OUTPUT          CTL_CODE(FILE_DEVICE_CONSOLE, 33, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_GET_OUTPUT_INFO       CTL_CODE(FILE_DEVICE_CONSOLE, 34, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define IOCTL_CONDRV_SET_OUTPUT_INFO       CTL_CODE(FILE_DEVICE_CONSOLE, 35, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_ACTIVATE              CTL_CODE(FILE_DEVICE_CONSOLE, 36, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_CONDRV_FILL_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 37, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_CONDRV_SCROLL                CTL_CODE(FILE_DEVICE_CONSOLE, 38, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_CONDRV_BIND_PID              CTL_CODE(FILE_DEVICE_CONSOLE, 51, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_SETUP_INPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 60, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_INIT_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 90, METHOD_BUFFERED, 0)
@@ -70,18 +75,34 @@
 #define CD_API_GET_CONSOLE_INPUT          0x01000004
 #define CD_API_READ_CONSOLE               0x01000005
 #define CD_API_WRITE_CONSOLE              0x01000006
+#define CD_API_FILL_CONSOLE_OUTPUT        0x02000000
 #define CD_API_FLUSH_INPUT_BUFFER         0x02000003
 #define CD_API_SET_CP                     0x02000004
 #define CD_API_GET_CURSOR_INFO            0x02000005
 #define CD_API_SET_CURSOR_INFO            0x02000006
 #define CD_API_GET_SCREEN_BUFFER_INFO     0x02000007
+#define CD_API_SET_SCREEN_BUFFER_INFO     0x02000008
 #define CD_API_SET_SCREEN_BUFFER_SIZE     0x02000009
 #define CD_API_SET_CURSOR_POSITION        0x0200000A
+#define CD_API_SCROLL_SCREEN_BUFFER       0x0200000C
 #define CD_API_SET_TEXT_ATTRIBUTE         0x0200000D
 #define CD_API_SET_WINDOW_INFO            0x0200000E
+#define CD_API_READ_OUTPUT_STRING         0x0200000F
 #define CD_API_WRITE_CONSOLE_INPUT        0x02000010
+#define CD_API_WRITE_CONSOLE_OUTPUT       0x02000011
+#define CD_API_WRITE_OUTPUT_STRING        0x02000012
+#define CD_API_READ_CONSOLE_OUTPUT        0x02000013
 #define CD_API_GET_TITLE                  0x02000014
 #define CD_API_SET_TITLE                  0x02000015
+#define CD_API_GET_CONSOLE_WINDOW         0x0300001F
+
+#define CD_STRING_REAL_UNICODE 2
+#define CD_STRING_ATTRIBUTE    3
+
+#define CD_WINE_MODE_TEXT     0
+#define CD_WINE_MODE_ATTR     1
+#define CD_WINE_MODE_TEXTATTR 2
+#define CD_CHAR_INFO_SIZE     4
 
 #define CD_READ_NOREMOVE 0x0001
 #define CD_READ_NOWAIT   0x0002
@@ -93,7 +114,10 @@
 #define CD_WINE_SET_OUTPUT_SIZE           0x0004
 #define CD_WINE_SET_OUTPUT_ATTR           0x0008
 #define CD_WINE_SET_OUTPUT_DISPLAY_WINDOW 0x0010
-#define CD_WINE_SET_OUTPUT_SUPPORTED      0x001f
+#define CD_WINE_SET_OUTPUT_MAX_SIZE       0x0020
+#define CD_WINE_SET_OUTPUT_POPUP_ATTR     0x0040
+#define CD_WINE_SET_OUTPUT_SUPPORTED      0x007f
+#define CD_WINE_SET_OUTPUT_WHOLE          (CD_WINE_SET_OUTPUT_MAX_SIZE | CD_WINE_SET_OUTPUT_POPUP_ATTR)
 
 #define CD_INPUT_RECORD_SIZE 20
 #define CD_IO_TRANSFER_LIMIT (MAXUSHORT * 0x100)
@@ -248,6 +272,50 @@ typedef struct _CD_SETTITLE_MSG
     BOOLEAN Unicode;
 } CD_SETTITLE_MSG, *PCD_SETTITLE_MSG;
 
+typedef struct _CD_CHAR_INFO
+{
+    WCHAR Char;
+    USHORT Attributes;
+} CD_CHAR_INFO, *PCD_CHAR_INFO;
+
+typedef struct _CD_FILLCONSOLEOUTPUT_MSG
+{
+    CD_COORD WriteCoord;
+    ULONG ElementType;
+    USHORT Element;
+    ULONG Length;
+} CD_FILLCONSOLEOUTPUT_MSG, *PCD_FILLCONSOLEOUTPUT_MSG;
+
+typedef struct _CD_SCROLLSCREENBUFFER_MSG
+{
+    CD_SMALL_RECT ScrollRectangle;
+    CD_SMALL_RECT ClipRectangle;
+    BOOLEAN Clip;
+    BOOLEAN Unicode;
+    CD_COORD DestinationOrigin;
+    CD_CHAR_INFO Fill;
+} CD_SCROLLSCREENBUFFER_MSG, *PCD_SCROLLSCREENBUFFER_MSG;
+
+typedef struct _CD_OUTPUTSTRING_MSG
+{
+    CD_COORD Coord;
+    ULONG StringType;
+    ULONG NumRecords;
+} CD_OUTPUTSTRING_MSG, *PCD_OUTPUTSTRING_MSG;
+
+typedef struct _CD_CONSOLEOUTPUT_MSG
+{
+    CD_SMALL_RECT CharRegion;
+    BOOLEAN Unicode;
+} CD_CONSOLEOUTPUT_MSG, *PCD_CONSOLEOUTPUT_MSG;
+
+typedef struct _CD_GETCONSOLEWINDOW_MSG
+{
+    PVOID Window;
+} CD_GETCONSOLEWINDOW_MSG, *PCD_GETCONSOLEWINDOW_MSG;
+
+C_ASSERT(sizeof(CD_CHAR_INFO) == CD_CHAR_INFO_SIZE);
+
 C_ASSERT(sizeof(CD_MSG_HEADER) + sizeof(CD_SCREENBUFFERINFO_MSG) <= CD_IO_MSG_MAX);
 
 typedef struct _CD_WINE_INPUT_INFO
@@ -297,6 +365,33 @@ typedef struct _CD_WINE_TITLE_PARAMS
     WCHAR Buffer[1];
 } CD_WINE_TITLE_PARAMS, *PCD_WINE_TITLE_PARAMS;
 
+typedef struct _CD_WINE_OUTPUT_PARAMS
+{
+    ULONG X;
+    ULONG Y;
+    ULONG Mode;
+    ULONG Width;
+} CD_WINE_OUTPUT_PARAMS, *PCD_WINE_OUTPUT_PARAMS;
+
+typedef struct _CD_WINE_FILL_OUTPUT_PARAMS
+{
+    LONG X;
+    LONG Y;
+    LONG Mode;
+    LONG Count;
+    LONG Wrap;
+    WCHAR Char;
+    USHORT Attr;
+} CD_WINE_FILL_OUTPUT_PARAMS, *PCD_WINE_FILL_OUTPUT_PARAMS;
+
+typedef struct _CD_WINE_SCROLL_PARAMS
+{
+    CD_SMALL_RECT Scroll;
+    CD_COORD Origin;
+    CD_SMALL_RECT Clip;
+    CD_CHAR_INFO Fill;
+} CD_WINE_SCROLL_PARAMS, *PCD_WINE_SCROLL_PARAMS;
+
 typedef struct _CD_WIN_STATE
 {
     ULONG Step;
@@ -310,6 +405,8 @@ typedef struct _CD_WIN_STATE
     ULONG ReplySize;
     PUCHAR Out;
     PUCHAR Reply;
+    CD_SMALL_RECT Region;
+    CD_SCREENBUFFERINFO_MSG Saved;
     UCHAR Msg[CD_IO_MSG_MAX];
 } CD_WIN_STATE, *PCD_WIN_STATE;
 
@@ -692,9 +789,14 @@ CdWinSupported(
         case IOCTL_CONDRV_SET_TITLE:
         case IOCTL_CONDRV_GET_OUTPUT_INFO:
         case IOCTL_CONDRV_SET_OUTPUT_INFO:
+        case IOCTL_CONDRV_FILL_OUTPUT:
+        case IOCTL_CONDRV_SCROLL:
+        case IOCTL_CONDRV_READ_OUTPUT:
+        case IOCTL_CONDRV_WRITE_OUTPUT:
+        case IOCTL_CONDRV_GET_WINDOW:
             return TRUE;
         default:
-            /* TODO: translate the screen buffer contents, window, alias, history and mouse requests */
+            /* TODO: translate the screen buffer activation, font, alias, history and mouse requests */
             return FALSE;
     }
 }
@@ -757,7 +859,7 @@ CdWinSteps(
         case IOCTL_CONDRV_GET_OUTPUT_INFO:
             return 2;
         case IOCTL_CONDRV_SET_OUTPUT_INFO:
-            return 5;
+            return 7;
         default:
             return 1;
     }
@@ -958,12 +1060,14 @@ CdWinBuild(
         case IOCTL_CONDRV_SET_OUTPUT_INFO:
         {
             PCD_WINE_OUTPUT_INFO_PARAMS Params = (PCD_WINE_OUTPUT_INFO_PARAMS)In;
+            BOOLEAN Whole;
 
             if (InSize < sizeof(*Params))
                 return STATUS_INVALID_PARAMETER;
-            /* TODO: send SetScreenBufferInfo for the pop-up colors and maximum size, and the font */
+            /* TODO: send SetCurrentFont for the font */
             if (Params->Mask & ~CD_WINE_SET_OUTPUT_SUPPORTED)
                 return STATUS_NOT_SUPPORTED;
+            Whole = ((Params->Mask & CD_WINE_SET_OUTPUT_WHOLE) != 0);
             switch (Win->Step)
             {
                 case 0:
@@ -979,31 +1083,75 @@ CdWinBuild(
 
                 case 1:
                 {
+                    CD_SCREENBUFFERINFO_MSG Message = { 0 };
+
+                    if (!Whole)
+                        return STATUS_NO_MORE_ENTRIES;
+                    return CdWinApi(Win, CD_API_GET_SCREEN_BUFFER_INFO, &Message, sizeof(Message));
+                }
+
+                case 2:
+                {
+                    CD_SCREENBUFFERINFO_MSG Message = Win->Saved;
+
+                    if (!Whole)
+                        return STATUS_NO_MORE_ENTRIES;
+                    if (Params->Mask & CD_WINE_SET_OUTPUT_CURSOR_POS)
+                    {
+                        Message.CursorPosition.X = Params->Info.CursorX;
+                        Message.CursorPosition.Y = Params->Info.CursorY;
+                    }
+                    if (Params->Mask & CD_WINE_SET_OUTPUT_SIZE)
+                    {
+                        Message.Size.X = Params->Info.Width;
+                        Message.Size.Y = Params->Info.Height;
+                    }
+                    if (Params->Mask & CD_WINE_SET_OUTPUT_ATTR)
+                        Message.Attributes = Params->Info.Attr;
+                    if (Params->Mask & CD_WINE_SET_OUTPUT_POPUP_ATTR)
+                        Message.PopupAttributes = Params->Info.PopupAttr;
+                    if (Params->Mask & CD_WINE_SET_OUTPUT_DISPLAY_WINDOW)
+                    {
+                        Message.ScrollPosition.X = 0;
+                        Message.ScrollPosition.Y = 0;
+                        Message.CurrentWindowSize.X = (SHORT)(Params->Info.WinRight - Params->Info.WinLeft);
+                        Message.CurrentWindowSize.Y = (SHORT)(Params->Info.WinBottom - Params->Info.WinTop);
+                    }
+                    if (Params->Mask & CD_WINE_SET_OUTPUT_MAX_SIZE)
+                    {
+                        Message.MaximumWindowSize.X = Params->Info.MaxWidth;
+                        Message.MaximumWindowSize.Y = Params->Info.MaxHeight;
+                    }
+                    return CdWinApi(Win, CD_API_SET_SCREEN_BUFFER_INFO, &Message, sizeof(Message));
+                }
+
+                case 3:
+                {
                     CD_COORD Position;
 
-                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_CURSOR_POS))
+                    if (Whole || !(Params->Mask & CD_WINE_SET_OUTPUT_CURSOR_POS))
                         return STATUS_NO_MORE_ENTRIES;
                     Position.X = Params->Info.CursorX;
                     Position.Y = Params->Info.CursorY;
                     return CdWinApi(Win, CD_API_SET_CURSOR_POSITION, &Position, sizeof(Position));
                 }
 
-                case 2:
+                case 4:
                 {
                     CD_COORD Size;
 
-                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_SIZE))
+                    if (Whole || !(Params->Mask & CD_WINE_SET_OUTPUT_SIZE))
                         return STATUS_NO_MORE_ENTRIES;
                     Size.X = Params->Info.Width;
                     Size.Y = Params->Info.Height;
                     return CdWinApi(Win, CD_API_SET_SCREEN_BUFFER_SIZE, &Size, sizeof(Size));
                 }
 
-                case 3:
+                case 5:
                 {
                     USHORT Attributes;
 
-                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_ATTR))
+                    if (Whole || !(Params->Mask & CD_WINE_SET_OUTPUT_ATTR))
                         return STATUS_NO_MORE_ENTRIES;
                     Attributes = (USHORT)Params->Info.Attr;
                     return CdWinApi(Win, CD_API_SET_TEXT_ATTRIBUTE, &Attributes, sizeof(Attributes));
@@ -1013,8 +1161,8 @@ CdWinBuild(
                 {
                     CD_SETWINDOWINFO_MSG Message = { 0 };
 
-                    ASSERT(Win->Step == 4);
-                    if (!(Params->Mask & CD_WINE_SET_OUTPUT_DISPLAY_WINDOW))
+                    ASSERT(Win->Step == 6);
+                    if (Whole || !(Params->Mask & CD_WINE_SET_OUTPUT_DISPLAY_WINDOW))
                         return STATUS_NO_MORE_ENTRIES;
                     Message.Absolute = TRUE;
                     Message.Window.Left = Params->Info.WinLeft;
@@ -1024,6 +1172,129 @@ CdWinBuild(
                     return CdWinApi(Win, CD_API_SET_WINDOW_INFO, &Message, sizeof(Message));
                 }
             }
+        }
+
+        case IOCTL_CONDRV_FILL_OUTPUT:
+        {
+            PCD_WINE_FILL_OUTPUT_PARAMS Params = (PCD_WINE_FILL_OUTPUT_PARAMS)In;
+            CD_FILLCONSOLEOUTPUT_MSG Message = { 0 };
+
+            if (InSize != sizeof(*Params) || OutSize < sizeof(ULONG) || Params->Count < 0)
+                return STATUS_INVALID_PARAMETER;
+            /* TODO: fill without wrapping and fill characters with attributes, which kernelbase never asks for */
+            if (!Params->Wrap || (Params->Mode != CD_WINE_MODE_TEXT && Params->Mode != CD_WINE_MODE_ATTR))
+                return STATUS_NOT_SUPPORTED;
+            Message.WriteCoord.X = (SHORT)Params->X;
+            Message.WriteCoord.Y = (SHORT)Params->Y;
+            Message.ElementType = (Params->Mode == CD_WINE_MODE_TEXT) ? CD_STRING_REAL_UNICODE : CD_STRING_ATTRIBUTE;
+            Message.Element = (Params->Mode == CD_WINE_MODE_TEXT) ? Params->Char : Params->Attr;
+            Message.Length = (ULONG)Params->Count;
+            return CdWinApi(Win, CD_API_FILL_CONSOLE_OUTPUT, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_SCROLL:
+        {
+            PCD_WINE_SCROLL_PARAMS Params = (PCD_WINE_SCROLL_PARAMS)In;
+            CD_SCROLLSCREENBUFFER_MSG Message = { 0 };
+
+            if (InSize != sizeof(*Params))
+                return STATUS_INVALID_PARAMETER;
+            Message.ScrollRectangle = Params->Scroll;
+            Message.ClipRectangle = Params->Clip;
+            Message.Clip = !(Params->Clip.Left == 0 && Params->Clip.Top == 0 &&
+                             Params->Clip.Right == MAXSHORT && Params->Clip.Bottom == MAXSHORT);
+            Message.Unicode = TRUE;
+            Message.DestinationOrigin = Params->Origin;
+            Message.Fill = Params->Fill;
+            return CdWinApi(Win, CD_API_SCROLL_SCREEN_BUFFER, &Message, sizeof(Message));
+        }
+
+        case IOCTL_CONDRV_READ_OUTPUT:
+        {
+            PCD_WINE_OUTPUT_PARAMS Params = (PCD_WINE_OUTPUT_PARAMS)In;
+
+            if (InSize != sizeof(*Params))
+                return STATUS_INVALID_PARAMETER;
+            if (!Params->Width)
+            {
+                CD_OUTPUTSTRING_MSG Message = { 0 };
+
+                if (Params->Mode != CD_WINE_MODE_TEXT && Params->Mode != CD_WINE_MODE_ATTR)
+                    return STATUS_INVALID_PARAMETER;
+                Message.Coord.X = (SHORT)Params->X;
+                Message.Coord.Y = (SHORT)Params->Y;
+                Message.StringType = (Params->Mode == CD_WINE_MODE_TEXT) ? CD_STRING_REAL_UNICODE : CD_STRING_ATTRIBUTE;
+                Win->OutPayload = OutSize & ~(sizeof(WCHAR) - 1);
+                return CdWinApi(Win, CD_API_READ_OUTPUT_STRING, &Message, sizeof(Message));
+            }
+            else
+            {
+                CD_CONSOLEOUTPUT_MSG Message = { 0 };
+                ULONG Height;
+
+                if (Params->Mode != CD_WINE_MODE_TEXTATTR || Params->Width > MAXSHORT || OutSize < sizeof(CD_SMALL_RECT))
+                    return STATUS_INVALID_PARAMETER;
+                Height = (OutSize - sizeof(CD_SMALL_RECT)) / (Params->Width * CD_CHAR_INFO_SIZE);
+                if (!Height || Height > MAXSHORT)
+                    return STATUS_INVALID_PARAMETER;
+                Message.CharRegion.Left = (SHORT)Params->X;
+                Message.CharRegion.Top = (SHORT)Params->Y;
+                Message.CharRegion.Right = (SHORT)(Params->X + Params->Width - 1);
+                Message.CharRegion.Bottom = (SHORT)(Params->Y + Height - 1);
+                Message.Unicode = TRUE;
+                Win->Region = Message.CharRegion;
+                Win->OutPayload = Params->Width * Height * CD_CHAR_INFO_SIZE;
+                return CdWinApi(Win, CD_API_READ_CONSOLE_OUTPUT, &Message, sizeof(Message));
+            }
+        }
+
+        case IOCTL_CONDRV_WRITE_OUTPUT:
+        {
+            PCD_WINE_OUTPUT_PARAMS Params = (PCD_WINE_OUTPUT_PARAMS)In;
+
+            if (InSize < sizeof(*Params))
+                return STATUS_INVALID_PARAMETER;
+            Win->InOffset = sizeof(*Params);
+            if (!Params->Width)
+            {
+                CD_OUTPUTSTRING_MSG Message = { 0 };
+
+                if ((Params->Mode != CD_WINE_MODE_TEXT && Params->Mode != CD_WINE_MODE_ATTR) || OutSize < sizeof(ULONG))
+                    return STATUS_INVALID_PARAMETER;
+                Message.Coord.X = (SHORT)Params->X;
+                Message.Coord.Y = (SHORT)Params->Y;
+                Message.StringType = (Params->Mode == CD_WINE_MODE_TEXT) ? CD_STRING_REAL_UNICODE : CD_STRING_ATTRIBUTE;
+                Win->InSize = (InSize - sizeof(*Params)) & ~(sizeof(WCHAR) - 1);
+                return CdWinApi(Win, CD_API_WRITE_OUTPUT_STRING, &Message, sizeof(Message));
+            }
+            else
+            {
+                CD_CONSOLEOUTPUT_MSG Message = { 0 };
+                ULONG Height;
+
+                if (Params->Mode != CD_WINE_MODE_TEXTATTR || Params->Width > MAXSHORT || OutSize < sizeof(CD_SMALL_RECT))
+                    return STATUS_INVALID_PARAMETER;
+                Height = (InSize - sizeof(*Params)) / (Params->Width * CD_CHAR_INFO_SIZE);
+                if (!Height || Height > MAXSHORT)
+                    return STATUS_INVALID_PARAMETER;
+                Message.CharRegion.Left = (SHORT)Params->X;
+                Message.CharRegion.Top = (SHORT)Params->Y;
+                Message.CharRegion.Right = (SHORT)(Params->X + Params->Width - 1);
+                Message.CharRegion.Bottom = (SHORT)(Params->Y + Height - 1);
+                Message.Unicode = TRUE;
+                Win->InSize = Params->Width * Height * CD_CHAR_INFO_SIZE;
+                return CdWinApi(Win, CD_API_WRITE_CONSOLE_OUTPUT, &Message, sizeof(Message));
+            }
+        }
+
+        case IOCTL_CONDRV_GET_WINDOW:
+        {
+            CD_GETCONSOLEWINDOW_MSG Message = { 0 };
+
+            if (OutSize < sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            /* TODO: send the 64-bit message layout for a WoW64 server */
+            return CdWinApi(Win, CD_API_GET_CONSOLE_WINDOW, &Message, sizeof(Message));
         }
 
         default:
@@ -1104,6 +1375,85 @@ CdWinParse(
             Title->TitleLength = ((PCD_GETTITLE_MSG)Api)->TitleLength;
             RtlCopyMemory(Title->Buffer, Payload, Size);
             Win->ReplySize = sizeof(*Title) + Size;
+            break;
+        }
+
+        case IOCTL_CONDRV_SET_OUTPUT_INFO:
+            if (Win->Step == 1)
+                RtlCopyMemory(&Win->Saved, Api, sizeof(Win->Saved));
+            break;
+
+        case IOCTL_CONDRV_FILL_OUTPUT:
+            RtlCopyMemory(Win->Reply, &((PCD_FILLCONSOLEOUTPUT_MSG)Api)->Length, sizeof(ULONG));
+            Win->ReplySize = sizeof(ULONG);
+            break;
+
+        case IOCTL_CONDRV_READ_OUTPUT:
+            if (!((PCD_WINE_OUTPUT_PARAMS)Request->InData)->Width)
+            {
+                PCD_WINE_OUTPUT_PARAMS Params = (PCD_WINE_OUTPUT_PARAMS)Request->InData;
+                ULONG Element = (Params->Mode == CD_WINE_MODE_TEXT) ? sizeof(WCHAR) : sizeof(USHORT);
+                ULONG Records = ((PCD_OUTPUTSTRING_MSG)Api)->NumRecords;
+
+                Size = min(Win->OutPayload / Element, Records) * Element;
+                RtlCopyMemory(Win->Reply, Payload, Size);
+                Win->ReplySize = Size;
+            }
+            else
+            {
+                CD_SMALL_RECT Asked = Win->Region;
+                CD_SMALL_RECT Got = ((PCD_CONSOLEOUTPUT_MSG)Api)->CharRegion;
+                ULONG Stride = Asked.Right - Asked.Left + 1;
+                ULONG Width, Height, Row;
+                PCD_CHAR_INFO Target;
+
+                Got.Left = max(Got.Left, Asked.Left);
+                Got.Top = max(Got.Top, Asked.Top);
+                Got.Right = min(Got.Right, Asked.Right);
+                Got.Bottom = min(Got.Bottom, Asked.Bottom);
+                if (Got.Right < Got.Left || Got.Bottom < Got.Top)
+                {
+                    Got.Right = Got.Left - 1;
+                    Got.Bottom = Got.Top - 1;
+                    Width = Height = 0;
+                }
+                else
+                {
+                    Width = Got.Right - Got.Left + 1;
+                    Height = Got.Bottom - Got.Top + 1;
+                }
+                RtlCopyMemory(Win->Reply, &Got, sizeof(Got));
+                Target = (PCD_CHAR_INFO)(Win->Reply + sizeof(Got));
+                for (Row = 0; Row < Height; Row++)
+                {
+                    ULONG Source = (Got.Top - Asked.Top + Row) * Stride + (Got.Left - Asked.Left);
+
+                    ASSERT((Source + Width) * CD_CHAR_INFO_SIZE <= Win->OutPayload);
+                    RtlCopyMemory(Target + Row * Width, Payload + Source * CD_CHAR_INFO_SIZE, Width * CD_CHAR_INFO_SIZE);
+                }
+                Win->ReplySize = sizeof(Got) + Width * Height * CD_CHAR_INFO_SIZE;
+            }
+            break;
+
+        case IOCTL_CONDRV_WRITE_OUTPUT:
+            if (!((PCD_WINE_OUTPUT_PARAMS)Request->InData)->Width)
+            {
+                RtlCopyMemory(Win->Reply, &((PCD_OUTPUTSTRING_MSG)Api)->NumRecords, sizeof(ULONG));
+                Win->ReplySize = sizeof(ULONG);
+            }
+            else
+            {
+                RtlCopyMemory(Win->Reply, &((PCD_CONSOLEOUTPUT_MSG)Api)->CharRegion, sizeof(CD_SMALL_RECT));
+                Win->ReplySize = sizeof(CD_SMALL_RECT);
+            }
+            break;
+
+        case IOCTL_CONDRV_GET_WINDOW:
+        {
+            ULONG Window = (ULONG)(ULONG_PTR)((PCD_GETCONSOLEWINDOW_MSG)Api)->Window;
+
+            RtlCopyMemory(Win->Reply, &Window, sizeof(Window));
+            Win->ReplySize = sizeof(Window);
             break;
         }
 
