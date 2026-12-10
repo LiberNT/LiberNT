@@ -56,6 +56,7 @@ extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
+extern void func_ConsoleServerProtocol(void);
 extern void func_ConsoleDbcsCells(void);
 extern void func_ConsoleEchoAfterOutput(void);
 extern void func_ConsoleEchoWide(void);
@@ -367,6 +368,7 @@ const struct test winetest_testlist[] =
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
+    { "ConsoleServerProtocol",        func_ConsoleServerProtocol },
     { "ConsoleDbcsCells",            func_ConsoleDbcsCells },
     { "ConsoleEchoAfterOutput",      func_ConsoleEchoAfterOutput },
     { "ConsoleEchoWide",             func_ConsoleEchoWide },
