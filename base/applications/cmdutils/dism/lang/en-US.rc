@@ -238,4 +238,11 @@ For help on a command, specify the command immediately before /?.\n\
     Example:\n\
       DISM.exe /Cleanup-Mountpoints\n\
 \n"
+    IDS_HELP_SERVICING "\n\
+WINDOWS SERVICING SWITCHES (UNAVAILABLE IN LIBERNT):\n\
+\n\
+  /Image:<path>            - Selects an offline Windows installation.\n\
+  /Online                  - Selects the running Windows installation.\n\
+  /Cleanup-Image           - Checks or repairs the Windows component store.\n\
+\n"
 END

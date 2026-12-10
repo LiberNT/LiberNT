@@ -245,4 +245,11 @@ DISM オプション:\n\
     例:\n\
       DISM.exe /Cleanup-Mountpoints\n\
 \n"
+    IDS_HELP_SERVICING "\n\
+WINDOWS のサービス オプション (LIBERNT では使用不可):\n\
+\n\
+  /Image:<path>            - オフラインの Windows インストールを選択します。\n\
+  /Online                  - 実行中の Windows インストールを選択します。\n\
+  /Cleanup-Image           - Windows コンポーネント ストアを確認または修復します。\n\
+\n"
 END

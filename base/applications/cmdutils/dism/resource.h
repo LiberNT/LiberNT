@@ -59,3 +59,4 @@
 #define IDS_HELP_SPLIT_IMAGE        409
 #define IDS_HELP_GET_MOUNTED        410
 #define IDS_HELP_CLEANUP            411
+#define IDS_HELP_SERVICING          412
