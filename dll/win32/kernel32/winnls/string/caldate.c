@@ -1487,12 +1487,17 @@ AdjustCalendarDate(
         --NewDays;
     if (NewDays < FirstDay || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
     {
-        if (KeepZeroDay && lpCalDateTime->CalId == CAL_JAPAN &&
+        if (lpCalDateTime->CalId == CAL_JAPAN && (KeepZeroDay || lpCalDateTime->Day) &&
             NewDays >= CAL_DaysFromDate(1868, 1, 1) && NewDays < FirstDay)
         {
+            if (!KeepZeroDay)
+                CAL_DateFromDays((LONG)NewDays, &Year, &Month, &Day);
+            else
+                Day = 0;
             lpCalDateTime->Era = 1;
             lpCalDateTime->Year = Year - 1868 + 1;
             lpCalDateTime->Month = Month;
+            lpCalDateTime->Day = Day;
             lpCalDateTime->DayOfWeek = CAL_DayOfWeek((LONG)NewDays);
         }
         SetLastError(ERROR_NOT_OWNER);
