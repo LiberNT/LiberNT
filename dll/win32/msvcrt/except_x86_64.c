@@ -470,6 +470,33 @@ static ULONG64 evaluate_sqrt_result( ULONG64 operand_bits )
     return result.bits;
 }
 
+static ULONG64 evaluate_convert_result( ULONG64 operand_bits, BOOL truncate )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = saved_mxcsr | 0x1f80;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    if (truncate)
+        __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
+                             "cvttsd2si %%xmm0, %%eax\n\t"
+                             "movq %%rax, %[out]"
+                             : [out] "=m" (result)
+                             : [in] "m" (operand_bits)
+                             : "rax", "xmm0", "memory");
+    else
+        __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
+                             "cvtsd2si %%xmm0, %%eax\n\t"
+                             "movq %%rax, %[out]"
+                             : [out] "=m" (result)
+                             : [in] "m" (operand_bits)
+                             : "rax", "xmm0", "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    return result;
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -520,8 +547,33 @@ static ULONG64 context_gp_register( const CONTEXT *context, ULONG index )
     }
 }
 
+static void write_context_gp_register( CONTEXT *context, ULONG index, ULONG64 value )
+{
+    value = (ULONG)value;
+    switch (index & 15)
+    {
+    case 0: context->Rax = value; break;
+    case 1: context->Rcx = value; break;
+    case 2: context->Rdx = value; break;
+    case 3: context->Rbx = value; break;
+    case 4: context->Rsp = value; break;
+    case 5: context->Rbp = value; break;
+    case 6: context->Rsi = value; break;
+    case 7: context->Rdi = value; break;
+    case 8: context->R8 = value; break;
+    case 9: context->R9 = value; break;
+    case 10: context->R10 = value; break;
+    case 11: context->R11 = value; break;
+    case 12: context->R12 = value; break;
+    case 13: context->R13 = value; break;
+    case 14: context->R14 = value; break;
+    default: context->R15 = value; break;
+    }
+}
+
 static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *destination,
-                                  ULONG64 *operand2, ULONG *instruction_length )
+                                  ULONG64 *operand2, ULONG *instruction_length,
+                                  BOOL *integer_destination )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -532,6 +584,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     unsigned int rm;
     unsigned int opcode;
 
+    *integer_destination = FALSE;
     for (;;)
     {
         if (ip[pos] == 0xf2)
@@ -553,7 +606,17 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
 
     opcode = ip[pos + 1];
-    if (opcode == 0x51)
+    if (opcode == 0x2c)
+    {
+        *operation = _FpCodeConvertTrunc;
+        *integer_destination = TRUE;
+    }
+    else if (opcode == 0x2d)
+    {
+        *operation = _FpCodeConvert;
+        *integer_destination = TRUE;
+    }
+    else if (opcode == 0x51)
         *operation = _FpCodeSquareRoot;
     else if (opcode == 0x58)
         *operation = _FpCodeAdd;
@@ -648,6 +711,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG operation;
     ULONG destination;
     ULONG instruction_length;
+    BOOL integer_destination;
+    ULONG result_format;
     ULONG64 operand1;
     ULONG64 operand2;
     ULONG64 result;
@@ -659,14 +724,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     FPIEEE_RECORD64_BYTES rec;
     int ret;
 
-    if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length))
+    if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
+                              &integer_destination))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
-    if (operation == _FpCodeSquareRoot)
+    if (operation == _FpCodeSquareRoot || integer_destination)
         operand1 = operand2;
     if (reported_cause_flags & 2)
         reported_cause_flags &= ~1;
@@ -678,12 +744,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     write_record32(rec.Bytes, 12, status_flags);
     write_fpieee_value(rec.Bytes, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp64);
     write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET,
-                       operation == _FpCodeSquareRoot ? 0 : operand2,
-                       operation != _FpCodeSquareRoot,
-                       operation == _FpCodeSquareRoot ? 0 : _FpFormatFp64);
+                       (operation == _FpCodeSquareRoot || integer_destination) ? 0 : operand2,
+                       operation != _FpCodeSquareRoot && !integer_destination,
+                       (operation == _FpCodeSquareRoot || integer_destination) ? 0 : _FpFormatFp64);
 
-    result = operand1;
-    write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
+    result_format = integer_destination ? _FpFormatI32 : _FpFormatFp64;
+    result = integer_destination ? 0 : operand1;
+    write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, result_format);
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
          operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
         (cause_flags & 4))
@@ -702,6 +769,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     {
         result = evaluate_sqrt_result(operand2);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+    }
+    else if (integer_destination && (cause_flags & 1))
+    {
+        result = evaluate_convert_result(operand2, operation == _FpCodeConvertTrunc);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else if (operation == _FpCodeMultiply && (cause_flags & 3))
     {
@@ -729,7 +801,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     {
         ULONG result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
 
-        if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp64)
+        if (integer_destination)
+        {
+            if ((result_flags & 1) && ((result_flags >> 1) & 15) == result_format)
+            {
+                memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+                write_context_gp_register(context, destination, result);
+            }
+        }
+        else if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp64)
         {
             memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
