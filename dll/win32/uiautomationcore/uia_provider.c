@@ -754,6 +754,23 @@ HRESULT WINAPI msaa_provider_GetPropertyValue(IRawElementProviderSimple *iface,
         break;
     }
 
+#ifdef __REACTOS__
+    case UIA_HelpTextPropertyId:
+    {
+        BSTR help = NULL;
+
+        hr = IAccessible_get_accHelp(msaa_prov->acc, msaa_prov->cid, &help);
+        if (hr != S_OK)
+        {
+            SysFreeString(help);
+            help = NULL;
+        }
+        V_VT(ret_val) = VT_BSTR;
+        V_BSTR(ret_val) = help;
+        break;
+    }
+#endif
+
     case UIA_IsOffscreenPropertyId:
     {
         RECT rect[2] = { 0 };
