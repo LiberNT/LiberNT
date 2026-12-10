@@ -192,6 +192,44 @@ static void TriggerMemoryMultiplyOverflow(void)
 
 
 DECLSPEC_NOINLINE
+static void TriggerRexRegisterMultiplyOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[large], %%xmm8\n\t"
+                         "movsd %[two], %%xmm9\n\t"
+                         "mulsd %%xmm9, %%xmm8\n\t"
+                         "movsd %%xmm8, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [two] "m" (Two)
+                         : "xmm8", "xmm9", "memory");
+#else
+    TriggerMultiplyOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRexMemoryMultiplyOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("lea %[two], %%r8\n\t"
+                         "movsd %[large], %%xmm8\n\t"
+                         "mulsd (%%r8), %%xmm8\n\t"
+                         "movsd %%xmm8, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [two] "m" (Two)
+                         : "r8", "xmm8", "memory");
+#else
+    TriggerMultiplyOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerBaseMemoryMultiplyOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -877,7 +915,11 @@ START_TEST(runtime_fpieee_child)
     {
         if (MultiplyMode)
         {
-            if (strstr(Mode, "base") != NULL)
+            if (strstr(Mode, "rexreg") != NULL)
+                TriggerRexRegisterMultiplyOverflow();
+            else if (strstr(Mode, "rexmem") != NULL)
+                TriggerRexMemoryMultiplyOverflow();
+            else if (strstr(Mode, "base") != NULL)
                 TriggerBaseMemoryMultiplyOverflow();
             else if (strstr(Mode, "sib") != NULL)
                 TriggerSibMemoryMultiplyOverflow();
@@ -1127,6 +1169,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "muldisp8resume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "muldisp32execute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "muldisp32resume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "mulrexregexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "mulrexregresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "mulrexmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "mulrexmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulroundexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:0:1;");
     RunFpieeeCase(ExePath, "mulroundresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:1ff1999999999983:0;");
     RunFpieeeCase(ExePath, "mulroundmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:0:1;");
