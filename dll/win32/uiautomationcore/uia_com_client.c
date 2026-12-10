@@ -1788,6 +1788,14 @@ struct uia_cache_property {
 /*
  * IUIAutomationElement interface.
  */
+#ifdef __REACTOS__
+struct uia_msaa_identity {
+    LONG ref;
+    DWORD git_cookie;
+    int child_id;
+};
+#endif
+
 struct uia_element {
     IUIAutomationElement9 IUIAutomationElement9_iface;
     LONG ref;
@@ -1802,6 +1810,8 @@ struct uia_element {
     int cached_children_count;
     IUIAutomationElement *cached_parent;
     struct uia_element *cache_root;
+    struct uia_msaa_identity *msaa_identity;
+    BOOL cache_only_msaa;
 #endif
 
     IUnknown *marshal;
@@ -1849,6 +1859,11 @@ static void free_uia_element(struct uia_element *element)
             IUIAutomationElement_Release(child);
     }
     free(element->cached_children);
+    if (element->msaa_identity && !InterlockedDecrement(&element->msaa_identity->ref))
+    {
+        unregister_interface_in_git(element->msaa_identity->git_cookie);
+        free(element->msaa_identity);
+    }
 #endif
     IUnknown_Release(element->marshal);
     free(element->cached_props);
@@ -1903,6 +1918,7 @@ static HRESULT WINAPI uia_element_GetRuntimeId(IUIAutomationElement9 *iface, SAF
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     const PROPERTYID property = UIA_RuntimeIdPropertyId;
     const struct uia_cache_property *cached;
+    HRESULT hr;
 
     TRACE("%p, %p\n", iface, runtime_id);
 
@@ -1911,7 +1927,19 @@ static HRESULT WINAPI uia_element_GetRuntimeId(IUIAutomationElement9 *iface, SAF
 
     *runtime_id = NULL;
     if (element->node)
-        return UiaGetRuntimeId(element->node, runtime_id);
+    {
+        hr = UiaGetRuntimeId(element->node, runtime_id);
+        if (SUCCEEDED(hr) && !*runtime_id && element->msaa_identity)
+        {
+            *runtime_id = SafeArrayCreateVector(VT_I4, 0, 0);
+            if (!*runtime_id)
+                return E_OUTOFMEMORY;
+        }
+        return hr;
+    }
+
+    if (element->cache_only_msaa)
+        return E_FAIL;
 
     if (!element->cached_props)
         return UIA_E_ELEMENTNOTAVAILABLE;
@@ -2174,7 +2202,23 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
 
     hr = create_uia_element_from_cache_req(&cache_elem, element->from_cui8, cache_req_struct, 0, sa, tree_struct);
     if (SUCCEEDED(hr))
+    {
+#ifdef __REACTOS__
+        struct uia_element *updated = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)cache_elem);
+
+        if (element->msaa_identity)
+        {
+            if (updated->node)
+            {
+                updated->msaa_identity = element->msaa_identity;
+                InterlockedIncrement(&updated->msaa_identity->ref);
+            }
+            else
+                updated->cache_only_msaa = TRUE;
+        }
+#endif
         *updated_elem = cache_elem;
+    }
 
     SafeArrayDestroy(sa);
 #ifdef __REACTOS__
@@ -4085,10 +4129,41 @@ static ULONG WINAPI uia_iface_Release(IUIAutomation6 *iface)
     return ref;
 }
 
+#ifdef __REACTOS__
+static struct uia_msaa_identity *get_msaa_identity(IUIAutomationElement *iface)
+{
+    if (iface->lpVtbl != (IUIAutomationElementVtbl *)&uia_element_vtbl)
+        return NULL;
+    return impl_from_IUIAutomationElement9((IUIAutomationElement9 *)iface)->msaa_identity;
+}
+
+static HRESULT compare_msaa_identities(struct uia_msaa_identity *left, struct uia_msaa_identity *right, BOOL *match)
+{
+    IUnknown *left_object, *right_object;
+    HRESULT hr;
+
+    if (!left || !right || left->child_id != right->child_id)
+        return S_OK;
+
+    hr = get_interface_in_git(&IID_IUnknown, left->git_cookie, &left_object);
+    if (FAILED(hr))
+        return hr;
+    hr = get_interface_in_git(&IID_IUnknown, right->git_cookie, &right_object);
+    if (SUCCEEDED(hr))
+    {
+        *match = left_object == right_object;
+        IUnknown_Release(right_object);
+    }
+    IUnknown_Release(left_object);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI uia_iface_CompareElements(IUIAutomation6 *iface, IUIAutomationElement *elem1,
         IUIAutomationElement *elem2, BOOL *match)
 {
 #ifdef __REACTOS__
+    struct uia_msaa_identity *msaa1, *msaa2;
     SAFEARRAY *id1 = NULL, *id2 = NULL;
     HRESULT hr;
 
@@ -4102,7 +4177,15 @@ static HRESULT WINAPI uia_iface_CompareElements(IUIAutomation6 *iface, IUIAutoma
     if (SUCCEEDED(hr))
         hr = IUIAutomationElement_GetRuntimeId(elem2, &id2);
     if (SUCCEEDED(hr))
-        hr = IUIAutomation6_CompareRuntimeIds(iface, id1, id2, match);
+    {
+        msaa1 = get_msaa_identity(elem1);
+        msaa2 = get_msaa_identity(elem2);
+        if ((msaa1 || msaa2) && id1 && id2 && SafeArrayGetDim(id1) == 1 && SafeArrayGetDim(id2) == 1 &&
+                !id1->rgsabound[0].cElements && !id2->rgsabound[0].cElements)
+            hr = compare_msaa_identities(msaa1, msaa2, match);
+        else
+            hr = IUIAutomation6_CompareRuntimeIds(iface, id1, id2, match);
+    }
     SafeArrayDestroy(id2);
     SafeArrayDestroy(id1);
     return hr;
@@ -4985,8 +5068,11 @@ static HRESULT WINAPI uia_iface_ElementFromIAccessible(IUIAutomation6 *iface, IA
 {
 #ifdef __REACTOS__
     struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
+    struct uia_msaa_identity *identity = NULL;
     IRawElementProviderSimple *provider;
+    IUIAutomationElement *element;
     HUIANODE node;
+    ULONG hwnd;
     HRESULT hr;
 
     TRACE("%p, %p, %d, %p\n", iface, acc, cid, out_elem);
@@ -5005,9 +5091,43 @@ static HRESULT WINAPI uia_iface_ElementFromIAccessible(IUIAutomation6 *iface, IA
     if (FAILED(hr))
         return hr;
 
-    hr = create_uia_element(out_elem, uia_iface->is_cui8, node);
+    hr = IWineUiaNode_get_hwnd((IWineUiaNode *)node, &hwnd);
     if (FAILED(hr))
-        UiaNodeRelease(node);
+        goto failed;
+
+    if (!hwnd)
+    {
+        IUnknown *object;
+
+        if (!(identity = calloc(1, sizeof(*identity))))
+        {
+            hr = E_OUTOFMEMORY;
+            goto failed;
+        }
+        identity->ref = 1;
+        identity->child_id = cid;
+        hr = IAccessible_QueryInterface(acc, &IID_IUnknown, (void **)&object);
+        if (FAILED(hr))
+            goto failed;
+        hr = register_interface_in_git(object, &IID_IUnknown, &identity->git_cookie);
+        IUnknown_Release(object);
+        if (FAILED(hr))
+            goto failed;
+    }
+
+    hr = create_uia_element(&element, uia_iface->is_cui8, node);
+    if (FAILED(hr))
+        goto failed;
+
+    impl_from_IUIAutomationElement9((IUIAutomationElement9 *)element)->msaa_identity = identity;
+    *out_elem = element;
+    return S_OK;
+
+failed:
+    if (identity && identity->git_cookie)
+        unregister_interface_in_git(identity->git_cookie);
+    free(identity);
+    UiaNodeRelease(node);
     return hr;
 #else
     FIXME("%p, %p, %d, %p: stub\n", iface, acc, cid, out_elem);

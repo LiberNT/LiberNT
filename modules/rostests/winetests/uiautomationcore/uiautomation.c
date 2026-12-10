@@ -18698,6 +18698,107 @@ static void check_msaa_lookup_error(HRESULT hr, HRESULT expected_hr, IUIAutomati
         IUIAutomationElement_Release(element);
 }
 
+static void check_msaa_runtime_id(IUIAutomationElement *element, HRESULT expected_hr)
+{
+    SAFEARRAY *id = NULL;
+    VARTYPE type = VT_EMPTY;
+    LONG lower = -1, upper = -2;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetRuntimeId(element, &id);
+    ok(hr == expected_hr && !!id == (expected_hr == S_OK), "Getting native MSAA ID returned %#lx, %p\n", hr, id);
+    if (id)
+    {
+        hr = SafeArrayGetVartype(id, &type);
+        ok(hr == S_OK && type == VT_I4, "Getting native MSAA ID type returned %#lx, %u\n", hr, type);
+        ok(SafeArrayGetDim(id) == 1, "Unexpected number of runtime ID dimensions\n");
+        hr = SafeArrayGetLBound(id, 1, &lower);
+        ok(hr == S_OK && lower == 0, "Getting native MSAA ID lower bound returned %#lx, %ld\n", hr, lower);
+        hr = SafeArrayGetUBound(id, 1, &upper);
+        ok(hr == S_OK && upper == -1, "Getting native MSAA ID upper bound returned %#lx, %ld\n", hr, upper);
+        SafeArrayDestroy(id);
+    }
+}
+
+static void check_msaa_element_match(IUIAutomation *uia, IUIAutomationElement *element,
+        IUIAutomationElement *other, HRESULT expected_hr, BOOL expected_match)
+{
+    BOOL match = 42;
+    HRESULT hr = IUIAutomation_CompareElements(uia, element, other, &match);
+
+    ok(hr == expected_hr && match == expected_match, "Comparing native MSAA elements returned %#lx, %d\n",
+            hr, match);
+}
+
+static void check_msaa_lookup_identity(IUIAutomation *uia, IUIAutomationCacheRequest *full,
+        IUIAutomationCacheRequest *cache_only, IUIAutomationElement *by_hwnd)
+{
+    IUIAutomationElement *element = NULL, *other = NULL, *different = NULL, *child = NULL, *cached = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible.IAccessible_iface, 1, &element);
+    ok(hr == S_OK && element, "Getting the first native MSAA child returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible.IAccessible_iface, 1, &other);
+    ok(hr == S_OK && other, "Getting the same native MSAA child returned %#lx, %p\n", hr, other);
+    if (other)
+    {
+        check_msaa_element_match(uia, element, other, S_OK, TRUE);
+        IUIAutomationElement_Release(other);
+    }
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible.IAccessible_iface, 2, &different);
+    ok(hr == S_OK && different, "Getting another native MSAA child returned %#lx, %p\n", hr, different);
+    if (different)
+    {
+        check_msaa_element_match(uia, element, different, S_OK, FALSE);
+        IUIAutomationElement_Release(different);
+    }
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible_child.IAccessible_iface, CHILDID_SELF, &child);
+    ok(hr == S_OK && child, "Getting another native MSAA object returned %#lx, %p\n", hr, child);
+    if (child)
+    {
+        check_msaa_runtime_id(child, S_OK);
+        check_msaa_element_match(uia, element, child, S_OK, FALSE);
+        IUIAutomationElement_Release(child);
+    }
+    child = NULL;
+    hr = IUIAutomation_ElementFromIAccessible(uia, &Accessible_child.IAccessible_iface, 1, &child);
+    ok(hr == S_OK && child, "Getting the same child ID on another native MSAA object returned %#lx, %p\n", hr, child);
+    if (child)
+    {
+        check_msaa_runtime_id(child, S_OK);
+        check_msaa_element_match(uia, element, child, S_OK, FALSE);
+        IUIAutomationElement_Release(child);
+    }
+    if (by_hwnd)
+        check_msaa_element_match(uia, element, by_hwnd, S_OK, FALSE);
+
+    if (full)
+    {
+        hr = IUIAutomationElement_BuildUpdatedCache(element, full, &cached);
+        ok(hr == S_OK && cached, "Getting a live native MSAA cache returned %#lx, %p\n", hr, cached);
+        if (cached)
+        {
+            check_msaa_element_match(uia, element, cached, S_OK, TRUE);
+            IUIAutomationElement_Release(cached);
+        }
+    }
+    if (cache_only)
+    {
+        cached = NULL;
+        hr = IUIAutomation_ElementFromIAccessibleBuildCache(uia, &Accessible.IAccessible_iface, 1, cache_only, &cached);
+        ok(hr == S_OK && cached, "Getting a cache-only native MSAA child returned %#lx, %p\n", hr, cached);
+        if (cached)
+        {
+            check_msaa_element_match(uia, element, cached, E_FAIL, FALSE);
+            check_msaa_element_match(uia, cached, cached, E_FAIL, FALSE);
+            IUIAutomationElement_Release(cached);
+        }
+    }
+    IUIAutomationElement_Release(element);
+}
+
 static void test_msaa_lookup_child(IUIAutomation *uia, int child_id, IUIAutomationCacheRequest *request,
         BOOL cache_only, IUIAutomationElement *reference)
 {
@@ -18720,6 +18821,8 @@ static void test_msaa_lookup_child(IUIAutomation *uia, int child_id, IUIAutomati
         ok(last_lookup_name_child == child_id, "Getting the current name used child %ld, expected %d\n",
                 last_lookup_name_child, child_id);
     check_msaa_lookup_name(element, TRUE, request ? S_OK : E_INVALIDARG, request ? L"Native MSAA Root" : NULL);
+    if (child_id != CHILDID_SELF)
+        check_msaa_runtime_id(element, cache_only ? E_FAIL : S_OK);
     if (reference)
     {
         hr = IUIAutomation_CompareElements(uia, reference, element, &same);
@@ -18814,6 +18917,8 @@ static void test_ElementFromIAccessible(void)
             test_msaa_lookup_child(uia, children[i], cache_only, TRUE, reference);
         winetest_pop_context();
     }
+
+    check_msaa_lookup_identity(uia, full, cache_only, by_hwnd);
 
     element = &lookup_sentinel;
     hr = IUIAutomation_ElementFromIAccessible(uia, NULL, CHILDID_SELF, &element);
