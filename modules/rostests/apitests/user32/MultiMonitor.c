@@ -835,10 +835,14 @@ CountActiveTarget(LUID AdapterId, UINT32 TargetId)
     return Active;
 }
 
+#define LAYOUT_EXTEND  0
+#define LAYOUT_PRIMARY 1
+#define LAYOUT_CLONE   2
+
 /* The supplied paths are the whole new topology: a connected monitor joins the desktop, and leaves it when its path is left out.
- * The display at the origin is the primary one. */
+ * The display at the origin is the primary one; sources with the same mode and position show the same image. */
 static void
-TestSetDisplayConfigExtend(BOOL MakePrimary)
+TestSetDisplayConfigExtend(ULONG Layout)
 {
     LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT32, DISPLAYCONFIG_MODE_INFO *, UINT32);
     DISPLAYCONFIG_PATH_INFO *All, *Active, *Paths;
@@ -847,6 +851,7 @@ TestSetDisplayConfigExtend(BOOL MakePrimary)
     int Monitors = GetSystemMetrics(SM_CMONITORS), Width = GetSystemMetrics(SM_CXSCREEN);
     DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName;
     MONITORINFOEXW Info;
+    DEVMODEW Current;
     POINT Origin = { 0, 0 };
     LONG Result;
 
@@ -903,7 +908,20 @@ TestSetDisplayConfigExtend(BOOL MakePrimary)
         Modes[ActiveModeCount].sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
         Modes[ActiveModeCount].sourceMode.position.x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
         Modes[ActiveModeCount].sourceMode.position.y = 0;
-        if (MakePrimary)
+        if (Layout == LAYOUT_CLONE)
+        {
+            for (Other = 0; Other < ActiveModeCount; Other++)
+            {
+                if (Modes[Other].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE &&
+                    Modes[Other].sourceMode.position.x == 0 && Modes[Other].sourceMode.position.y == 0)
+                {
+                    Modes[Other].sourceMode.width = 1024;
+                    Modes[Other].sourceMode.height = 768;
+                }
+            }
+            Modes[ActiveModeCount].sourceMode.position.x = 0;
+        }
+        if (Layout == LAYOUT_PRIMARY)
         {
             for (Other = 0; Other < ActiveModeCount; Other++)
             {
@@ -919,18 +937,36 @@ TestSetDisplayConfigExtend(BOOL MakePrimary)
 
         Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
         ok(Result == ERROR_SUCCESS, "extending the desktop to target %u returned %ld\n", All[Chosen].targetInfo.id, Result);
-        ok(GetSystemMetrics(SM_CMONITORS) == Monitors + 1, "%d monitors after extending, expected %d\n",
-           GetSystemMetrics(SM_CMONITORS), Monitors + 1);
+        if (Layout != LAYOUT_CLONE)
+            ok(GetSystemMetrics(SM_CMONITORS) == Monitors + 1, "%d monitors after extending, expected %d\n",
+               GetSystemMetrics(SM_CMONITORS), Monitors + 1);
         ok(CountActiveTarget(All[Chosen].targetInfo.adapterId, All[Chosen].targetInfo.id) == 1,
            "the target %u has no active path after extending\n", All[Chosen].targetInfo.id);
-        if (MakePrimary)
+        ZeroMemory(&SourceName, sizeof(SourceName));
+        SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        SourceName.header.size = sizeof(SourceName);
+        SourceName.header.adapterId = All[Chosen].sourceInfo.adapterId;
+        SourceName.header.id = All[Chosen].sourceInfo.id;
+        ok(pDisplayConfigGetDeviceInfo(&SourceName.header) == ERROR_SUCCESS, "the new source has no name\n");
+        if (Layout == LAYOUT_CLONE)
         {
-            ZeroMemory(&SourceName, sizeof(SourceName));
-            SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-            SourceName.header.size = sizeof(SourceName);
-            SourceName.header.adapterId = All[Chosen].sourceInfo.adapterId;
-            SourceName.header.id = All[Chosen].sourceInfo.id;
-            ok(pDisplayConfigGetDeviceInfo(&SourceName.header) == ERROR_SUCCESS, "the new primary source has no name\n");
+            ZeroMemory(&Current, sizeof(Current));
+            Current.dmSize = sizeof(Current);
+            ok(EnumDisplaySettingsW(SourceName.viewGdiDeviceName, ENUM_CURRENT_SETTINGS, &Current),
+               "%ls has no current settings\n", SourceName.viewGdiDeviceName);
+            ok(Current.dmPosition.x == 0 && Current.dmPosition.y == 0 && Current.dmPelsWidth == 1024 &&
+               Current.dmPelsHeight == 768, "%ls shows %lux%lu at (%ld,%ld), expected the primary's 1024x768 at the origin\n",
+               SourceName.viewGdiDeviceName, Current.dmPelsWidth, Current.dmPelsHeight, Current.dmPosition.x,
+               Current.dmPosition.y);
+            ok(GetSystemMetrics(SM_XVIRTUALSCREEN) == 0 && GetSystemMetrics(SM_YVIRTUALSCREEN) == 0 &&
+               GetSystemMetrics(SM_CXVIRTUALSCREEN) == 1024 && GetSystemMetrics(SM_CYVIRTUALSCREEN) == 768,
+               "the cloned desktop is %dx%d at (%d,%d)\n", GetSystemMetrics(SM_CXVIRTUALSCREEN),
+               GetSystemMetrics(SM_CYVIRTUALSCREEN), GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+            ok(DeviceState(SourceName.viewGdiDeviceName) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, "%ls is not on the desktop\n",
+               SourceName.viewGdiDeviceName);
+        }
+        if (Layout == LAYOUT_PRIMARY)
+        {
             ZeroMemory(&Info, sizeof(Info));
             Info.cbSize = sizeof(Info);
             ok(GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTONULL), (MONITORINFO *)&Info), "no monitor at the origin\n");
@@ -1033,8 +1069,9 @@ START_TEST(MultiMonitor)
     TestAttachDetach();
     TestDetachedDisplay();
     TestDisplayDcAfterDetach();
-    TestSetDisplayConfigExtend(FALSE);
-    TestSetDisplayConfigExtend(TRUE);
+    TestSetDisplayConfigExtend(LAYOUT_EXTEND);
+    TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
+    TestSetDisplayConfigExtend(LAYOUT_CLONE);
 
     if (List.Count < 2)
     {
