@@ -23,4 +23,8 @@ START_TEST(gpu_layout)
     ok_int(DwmGpuLayoutKept(3840, 1080, 3840, 1080, &Output, Extras, 0, Same, 2), FALSE);
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, Extras, 0, Single, 1), TRUE);
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, Extras, 0, Single, 0), FALSE);
+
+    ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, FALSE), TRUE);
+    ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, TRUE), FALSE);
+    ok_int(DwmGpuOutputNeedsSoftwareRenderer(FALSE, FALSE), FALSE);
 }

@@ -955,16 +955,23 @@ BOOL ScansOutOutput(const WCHAR *DeviceName, const LUID &Luid)
     return Open.AdapterLuid.LowPart == Luid.LowPart && Open.AdapterLuid.HighPart == Luid.HighPart;
 }
 
-static BOOL ScansOutWithoutNativeDriver(const WCHAR *DeviceName)
+static BOOL ScansOutWithoutRenderer(const WCHAR *DeviceName)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
     lstrcpynW(Open.DeviceName, DeviceName, ARRAYSIZE(Open.DeviceName));
     if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
         return FALSE;
+    D3DKMT_ADAPTERTYPE Type = {};
+    D3DKMT_QUERYADAPTERINFO Query = {};
+    Query.hAdapter = Open.hAdapter;
+    Query.Type = KMTQAITYPE_ADAPTERTYPE;
+    Query.pPrivateDriverData = &Type;
+    Query.PrivateDriverDataSize = sizeof(Type);
+    NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
     D3DKMT_CLOSEADAPTER Close = {};
     Close.hAdapter = Open.hAdapter;
     D3DKMTCloseAdapter(&Close);
-    return !HasNativeDriver(Open.AdapterLuid);
+    return DwmGpuOutputNeedsSoftwareRenderer(Status >= 0, Type.RenderSupported);
 }
 
 BOOL QueryPrimaryOutputAdapter(LUID *Luid)
@@ -1332,7 +1339,7 @@ static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device 
     if (CreateFactory == NULL || Create == NULL ||
         !Result(CreateFactory(IID_IDXGIFactory1, (void **)&Factory), "CreateDXGIFactory1"))
         return NULL;
-    const BOOL Driverless = ScansOutWithoutNativeDriver(DeviceName);
+    const BOOL Driverless = ScansOutWithoutRenderer(DeviceName);
     for (ULONG Index = 0; Found == NULL; ++Index)
     {
         IDXGIAdapter1 *Adapter = NULL;
@@ -1365,7 +1372,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         IDXGIAdapter1 *OutputAdapter = Adapter;
         if (!ScansOutOutput(Layout.Device[Monitor], State.AdapterLuid) &&
             !ScansOutOutput(Layout.Device[Monitor], State.OutputAdapterLuid) &&
-            !(State.Software && ScansOutWithoutNativeDriver(Layout.Device[Monitor])))
+            !(State.Software && ScansOutWithoutRenderer(Layout.Device[Monitor])))
         {
             OutputAdapter = CreateScanoutDevice(Layout.Device[Monitor], &Output.Device, &Output.Context);
             if (OutputAdapter == NULL)

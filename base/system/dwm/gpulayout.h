@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Desktop Window Manager
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Decides whether the Direct3D compositor's outputs still match the monitor layout
+ * PURPOSE:     Decides how the Direct3D compositor lays out its outputs
  * COPYRIGHT:   Copyright 2026 Eitan Hadar
  */
 #pragma once
@@ -28,4 +28,11 @@ DwmGpuLayoutKept(LONG Width, LONG Height, LONG NewWidth, LONG NewHeight, const R
             return FALSE;
     }
     return TRUE;
+}
+
+/* A monitor of an adapter that cannot render, such as Basic Display, is composed by the software renderer. */
+static __inline BOOL
+DwmGpuOutputNeedsSoftwareRenderer(BOOL AdapterTypeKnown, BOOL RenderSupported)
+{
+    return AdapterTypeKnown && !RenderSupported;
 }
