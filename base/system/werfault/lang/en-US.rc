@@ -14,5 +14,8 @@ STRINGTABLE
 BEGIN
     IDS_RECOVERING "Recovering your information from %s..."
     IDS_CANCELLING "Cancelling the recovery of %s..."
-    IDS_STOPPED_WORKING "%s has stopped working\n\nA problem caused the program to stop working correctly. Windows will close the program.\n\nDo you want to save a crash dump for debugging in %s?"
+    IDS_STOPPED_WORKING "%s has stopped working"
+    IDS_CRASH_REPORT "A problem caused the program to stop working correctly. A crash report was saved."
+    IDS_CRASH_DUMP "A problem caused the program to stop working correctly. A crash dump was saved in %s."
+    IDS_CRASH_GENERIC "A problem caused the program to stop working correctly."
 END
