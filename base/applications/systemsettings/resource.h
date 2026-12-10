@@ -514,6 +514,8 @@
 #define IDS_SET_DEFAULT_APP            924
 #define IDS_APP_DEFAULT_TYPES          925
 #define IDS_OPT_LOOK_GROUP             1011
+#define IDS_DUPLICATE_DISPLAYS         926
+#define IDS_MAKE_MAIN_DISPLAY          927
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
 #define IDS_REQUIRE_SIGNIN_DESC        513

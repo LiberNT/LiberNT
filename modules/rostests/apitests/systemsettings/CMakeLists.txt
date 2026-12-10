@@ -7,6 +7,7 @@ list(APPEND SOURCE
     BootloaderPage.c
     ContentScrollBar.c
     InputPrompt.c
+    DisplayArrangement.c
     RemoteDesktopPage.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c

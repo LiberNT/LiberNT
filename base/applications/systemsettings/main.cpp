@@ -5280,23 +5280,9 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
             failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
             CoUninitialize();
         }
-        else if (!lstrcmpiW(argv[2], L"settings-choose") && argc >= 6)
+        else if (!lstrcmpiW(argv[2], L"display-layout"))
         {
-            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-            failures = ChooseSettingRow(argv[3], argv[4], argv[5]);
-            CoUninitialize();
-        }
-        else if (!lstrcmpiW(argv[2], L"settings-rows") && argc >= 4)
-        {
-            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-            failures = ListSettingRows(argv[3]);
-            CoUninitialize();
-        }
-        else if (!lstrcmpiW(argv[2], L"settings-slide") && argc >= 6)
-        {
-            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-            failures = SlideSettingRow(argv[3], argv[4], argv[5]);
-            CoUninitialize();
+            failures = RunDisplayLayoutSelfTest(argc, argv);
         }
         else
         {
