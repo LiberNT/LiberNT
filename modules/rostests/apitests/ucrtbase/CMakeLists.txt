@@ -63,6 +63,7 @@ list(APPEND SOURCE
     wcsupr_s.c
     complex_math.c
     complex_variants.c
+    math_longdouble.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
