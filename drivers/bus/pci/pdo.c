@@ -2418,6 +2418,10 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
     ULONG Index = (Offset - FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses)) / sizeof(ULONG);
     ULONG Size;
     ULONG AllOnes;
+    USHORT Command;
+    USHORT QuietCommand;
+    BOOLEAN Probed;
+    BOOLEAN Restored;
     USHORT Segment = PciPdoGetSegment(DeviceExtension);
 
     ASSERT(Offset >= FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses));
@@ -2442,37 +2446,51 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
         return TRUE;
     }
 
+    /* With decoding on, the function would claim the all-ones address until the original value is back */
+    if (PciPdoGetBusDataByOffset(DeviceExtension,
+                                 &Command,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(Command)) != sizeof(Command))
+    {
+        DPRINT1("Cannot read the command register (seg %u)\n", Segment);
+        return FALSE;
+    }
+    QuietCommand = Command & ~(PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE);
+    /* A host bridge carries the processor's own accesses and keeps decoding */
+    if (PciDevice->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV &&
+        PciDevice->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST)
+    {
+        QuietCommand = Command;
+    }
+    if (QuietCommand != Command &&
+        PciPdoSetBusDataByOffset(DeviceExtension,
+                                 &QuietCommand,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(QuietCommand)) != sizeof(QuietCommand))
+    {
+        DPRINT1("Cannot stop decoding to size a register (seg %u)\n", Segment);
+        return FALSE;
+    }
+
     /* Write all ones to determine which bits are held to zero */
     AllOnes = MAXULONG;
-    Size = PciPdoSetBusDataByOffset(DeviceExtension,
-                                    &AllOnes,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
+    Probed = PciPdoSetBusDataByOffset(DeviceExtension, &AllOnes, Offset, sizeof(ULONG)) == sizeof(ULONG) &&
+             PciPdoGetBusDataByOffset(DeviceExtension, NewValue, Offset, sizeof(ULONG)) == sizeof(ULONG);
+    Restored = PciPdoSetBusDataByOffset(DeviceExtension, OriginalValue, Offset, sizeof(ULONG)) == sizeof(ULONG);
+
+    if (QuietCommand != Command &&
+        PciPdoSetBusDataByOffset(DeviceExtension,
+                                 &Command,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(Command)) != sizeof(Command))
     {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
+        DPRINT1("Cannot restore decoding after sizing a register (seg %u)\n", Segment);
         return FALSE;
     }
 
-    /* Get the range length */
-    Size = PciPdoGetBusDataByOffset(DeviceExtension,
-                                    NewValue,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
+    if (!Probed || !Restored)
     {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
-        return FALSE;
-    }
-
-    /* Restore original value */
-    Size = PciPdoSetBusDataByOffset(DeviceExtension,
-                                    OriginalValue,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
-    {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
+        DPRINT1("Cannot size the register at offset 0x%lx (seg %u)\n", Offset, Segment);
         return FALSE;
     }
 
