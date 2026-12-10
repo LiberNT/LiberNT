@@ -3274,10 +3274,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * they can proceed using the pre-seeded mode sets plus CommitVidPn /
      * PresentDisplayOnly.
      */
-    if (!ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        !FullMiniportNegotiatesModes &&
-        DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL)
+    if (DxgkHotPlugWorkCoreCommitAsksSupport(!ForceDodPresentOnlyPath &&
+                                                 !SkipDodVidPnNegotiation &&
+                                                 !FullMiniportNegotiatesModes &&
+                                                 DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL,
+                                             TopologyEmpty))
     {
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
@@ -3290,9 +3291,10 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * This lets the miniport prune the mode sets to only modes it supports,
      * and populate any empty source/target mode sets.
      */
-    if (!ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        DXGK_CB(Adapter, DxgkDdiEnumVidPnCofuncModality) != NULL)
+    if (DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(!ForceDodPresentOnlyPath &&
+                                                              !SkipDodVidPnNegotiation &&
+                                                              DXGK_CB(Adapter, DxgkDdiEnumVidPnCofuncModality) != NULL,
+                                                          TopologyEmpty))
     {
         DXGKARG_ENUMVIDPNCOFUNCMODALITY EnumArgs;
         RtlZeroMemory(&EnumArgs, sizeof(EnumArgs));
@@ -4010,10 +4012,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * This is the answer that decides the mode set; a driver that still says
      * no cannot be handed timings.
      */
-    if ((!VidPnAccepted || FullMiniportNegotiatesModes) &&
-        !ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL)
+    if (DxgkHotPlugWorkCoreCommitAsksSupport((!VidPnAccepted || FullMiniportNegotiatesModes) &&
+                                                 !ForceDodPresentOnlyPath &&
+                                                 !SkipDodVidPnNegotiation &&
+                                                 DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL,
+                                             TopologyEmpty))
     {
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
