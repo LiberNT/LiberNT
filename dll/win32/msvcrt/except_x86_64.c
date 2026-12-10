@@ -625,6 +625,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG status_flags = fpieee_status_flags(mxcsr);
     ULONG enable_flags = fpieee_enable_flags(mxcsr);
     ULONG cause_flags = status_flags & enable_flags;
+    ULONG reported_cause_flags = cause_flags;
     ULONG rounding = (mxcsr >> 13) & 3;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
@@ -636,9 +637,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
 
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
+    if (reported_cause_flags & 2)
+        reported_cause_flags &= ~1;
+
     memset(&rec, 0, sizeof(rec));
     write_record32(rec.Bytes, 0, rounding | (_FpPrecisionFull << 2) | (operation << 5));
-    write_record32(rec.Bytes, 4, cause_flags);
+    write_record32(rec.Bytes, 4, reported_cause_flags);
     write_record32(rec.Bytes, 8, enable_flags);
     write_record32(rec.Bytes, 12, status_flags);
     write_fpieee_value(rec.Bytes, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp64);
@@ -662,7 +666,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeMultiply && (cause_flags & 1))
     {
-        result = multiply_result(operand1, operand2, rounding, 0);
+        result = multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
     else if (operation == _FpCodeAdd && (cause_flags & 1))
@@ -677,7 +681,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeDivide && (cause_flags & 1))
     {
-        result = divide_result(operand1, operand2, rounding, 0);
+        result = divide_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
 

@@ -51,6 +51,7 @@ static int SubtractMode;
 static int DivideOverflowMode;
 static int InvalidMode;
 static int InexactMode;
+static int UnderflowMode;
 static int KeepResultMode;
 
 static void WriteTrace(const char *Text)
@@ -475,6 +476,30 @@ static void TriggerMultiplyDirectedInexact(unsigned int RoundingMode, int Negati
     else if (RoundingMode == 2)
         Control = _RC_UP;
     _controlfp_s(NULL, Control, _MCW_RC);
+    DivideSink = Left * Right;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMultiplyUnderflowInexact(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLeft = 1e-300;
+    static volatile double NegativeLeft = -1e-300;
+    static volatile double Right = 1e-10;
+    const volatile double *Left = Negative ? &NegativeLeft : &PositiveLeft;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movsd %[right], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "m" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = Negative ? -1e-300 : 1e-300;
+    volatile double Right = 1e-10;
+
     DivideSink = Left * Right;
 #endif
 }
@@ -1128,6 +1153,30 @@ static void TriggerDivideInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerDivideUnderflowInexact(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLeft = 1e-300;
+    static volatile double NegativeLeft = -1e-300;
+    static volatile double Right = 1e20;
+    const volatile double *Left = Negative ? &NegativeLeft : &PositiveLeft;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movsd %[right], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "m" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = Negative ? -1e-300 : 1e-300;
+    volatile double Right = 1e20;
+
+    DivideSink = Left / Right;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerDivideDirectedInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
@@ -1242,6 +1291,7 @@ START_TEST(runtime_fpieee_child)
     DivideOverflowMode = Mode != NULL && strstr(Mode, "divovf") != NULL;
     InvalidMode = Mode != NULL && strstr(Mode, "invalid") != NULL;
     InexactMode = Mode != NULL && strstr(Mode, "inexact") != NULL;
+    UnderflowMode = Mode != NULL && strstr(Mode, "underflow") != NULL;
     KeepResultMode = Mode != NULL && strstr(Mode, "keep") != NULL;
     if (Mode == NULL)
         _exit(2);
@@ -1257,6 +1307,8 @@ START_TEST(runtime_fpieee_child)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
     if (InexactMode)
         _controlfp_s(NULL, 0, _EM_INEXACT);
+    if (UnderflowMode)
+        _controlfp_s(NULL, 0, _EM_UNDERFLOW);
     if (InvalidMode)
         _controlfp_s(NULL, 0, _EM_INVALID);
 
@@ -1276,6 +1328,10 @@ START_TEST(runtime_fpieee_child)
                     else if (strstr(Mode, "up") != NULL)
                         RoundingMode = 2;
                     TriggerMultiplyDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+                }
+                else if (strstr(Mode, "underflow") != NULL)
+                {
+                    TriggerMultiplyUnderflowInexact(strstr(Mode, "neg") != NULL);
                 }
                 else
                 {
@@ -1463,6 +1519,10 @@ START_TEST(runtime_fpieee_child)
                     RoundingMode = 2;
                 TriggerDivideDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
             }
+            else if (strstr(Mode, "underflow") != NULL)
+            {
+                TriggerDivideUnderflowInexact(strstr(Mode, "neg") != NULL);
+            }
             else
             {
                 TriggerDivideInexact();
@@ -1620,6 +1680,14 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "addoppsigninexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:0:7:0:3fecccccccccccce:0;");
     RunFpieeeCase(ExePath, "addoppsignneginexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:0:1;");
     RunFpieeeCase(ExePath, "addoppsignneginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:bfecccccccccccce:0;");
+    RunFpieeeCase(ExePath, "mulunderflowinexactexecute", "fp:c0000093:0:0:1:1:0:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:8:0:0:1;");
+    RunFpieeeCase(ExePath, "mulunderflowinexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:3:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:0:8:0:5f92688b70e62b10:0;");
+    RunFpieeeCase(ExePath, "mulunderflowneginexactexecute", "fp:c0000093:0:0:1:1:0:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:8:0:0:1;");
+    RunFpieeeCase(ExePath, "mulunderflowneginexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:3:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:0:8:0:df92688b70e62b10:0;");
+    RunFpieeeCase(ExePath, "divunderflowinexactexecute", "fp:c0000093:0:0:1:1:0:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
+    RunFpieeeCase(ExePath, "divunderflowinexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:4:2:b:3:1:1:1a56e1fc2f8f359:0:0:0:1:3:3:5d7fa01712e8f047:0;");
+    RunFpieeeCase(ExePath, "divunderflowneginexactexecute", "fp:c0000093:0:0:1:1:0:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:0:1;");
+    RunFpieeeCase(ExePath, "divunderflowneginexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:4:2:b:3:1:1:81a56e1fc2f8f359:0:0:0:1:3:3:dd7fa01712e8f047:0;");
     RunFpieeeCase(ExePath, "muldirinexactdownexecute", "fp:c000008f:0:0:1:1:1:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:0:1;");
     RunFpieeeCase(ExePath, "muldirinexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "muldirinexactupexecute", "fp:c000008f:0:0:1:1:2:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:0:15:0:0:1;");
