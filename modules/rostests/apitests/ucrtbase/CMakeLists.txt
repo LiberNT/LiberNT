@@ -80,6 +80,7 @@ list(APPEND SOURCE
     runtime_fpieee.c
     runtime_watson.c
     runtime_terminate_invoke.c
+    runtime_purecall.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c

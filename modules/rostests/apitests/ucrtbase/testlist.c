@@ -159,6 +159,8 @@ extern void func_runtime_watson(void);
 extern void func_runtime_watson_child(void);
 extern void func_runtime_terminate_invoke(void);
 extern void func_runtime_terminate_invoke_child(void);
+extern void func_runtime_purecall(void);
+extern void func_runtime_purecall_child(void);
 extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
@@ -679,6 +681,8 @@ const struct test winetest_testlist[] =
     { "runtime_watson_child", func_runtime_watson_child },
     { "runtime_terminate_invoke", func_runtime_terminate_invoke },
     { "runtime_terminate_invoke_child", func_runtime_terminate_invoke_child },
+    { "runtime_purecall", func_runtime_purecall },
+    { "runtime_purecall_child", func_runtime_purecall_child },
     { "runtime_fma3", func_runtime_fma3 },
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },
