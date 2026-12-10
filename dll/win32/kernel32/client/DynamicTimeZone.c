@@ -187,6 +187,44 @@ K32UseRecordedOpeningDate(K32_REG_TZI_FORMAT *Data, USHORT RuleYear, USHORT Year
     }
 }
 
+static
+NTSTATUS
+K32QueryDynamicTimeZoneRule(
+    _In_ HANDLE Key,
+    _In_ USHORT Year,
+    _Out_ PK32_REG_TZI_FORMAT Data,
+    _Out_ PUSHORT RecordedYear)
+{
+    WCHAR YearName[16];
+    UNICODE_STRING DynamicName = RTL_CONSTANT_STRING(L"Dynamic DST");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE DynamicKey;
+    DWORD First, Last, RuleYear = Year;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, &DynamicName, OBJ_CASE_INSENSITIVE, Key, NULL);
+    Status = NtOpenKey(&DynamicKey, KEY_QUERY_VALUE, &ObjectAttributes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (NT_SUCCESS(K32QueryDynamicYears(DynamicKey, &First, &Last)) &&
+        First && First <= Last && Last <= MAXUSHORT)
+    {
+        if (RuleYear > K32_MAX_TIME_ZONE_RULE_YEAR)
+            RuleYear = First;
+        else
+            RuleYear = min(max(RuleYear, First), Last);
+    }
+
+    Status = RtlStringCchPrintfW(YearName, RTL_NUMBER_OF(YearName), L"%lu", RuleYear);
+    if (NT_SUCCESS(Status))
+        Status = K32QueryValue(DynamicKey, YearName, REG_BINARY, Data, sizeof(*Data));
+    NtClose(DynamicKey);
+
+    *RecordedYear = RuleYear;
+    return Status;
+}
+
 BOOL
 BaseGetTimeZoneInformationForYear(
     _In_ USHORT wYear,
@@ -194,15 +232,14 @@ BaseGetTimeZoneInformationForYear(
     _Out_ LPTIME_ZONE_INFORMATION ptzi,
     _In_ BOOL ForConversion)
 {
-    DYNAMIC_TIME_ZONE_INFORMATION DynamicTimeZoneInformation;
-    BOOL UseCurrent = !pdtzi;
+    DYNAMIC_TIME_ZONE_INFORMATION Current;
+    const DYNAMIC_TIME_ZONE_INFORMATION *Active = NULL;
     K32_REG_TZI_FORMAT Data;
-    WCHAR Year[16];
+    USHORT RecordedYear;
     HANDLE Key;
-    HANDLE DynamicKey = NULL;
-    UNICODE_STRING DynamicName = RTL_CONSTANT_STRING(L"Dynamic DST");
-    OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
+
+    C_ASSERT(sizeof(*ptzi) == FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName));
 
     if (!ptzi)
     {
@@ -210,20 +247,24 @@ BaseGetTimeZoneInformationForYear(
         return FALSE;
     }
 
-    if (UseCurrent)
+    if (!pdtzi)
     {
-        if (GetDynamicTimeZoneInformation(&DynamicTimeZoneInformation) == TIME_ZONE_ID_INVALID)
+        if (GetDynamicTimeZoneInformation(&Current) == TIME_ZONE_ID_INVALID)
             return FALSE;
-        pdtzi = &DynamicTimeZoneInformation;
+        Active = pdtzi = &Current;
+        if (Current.DynamicDaylightTimeDisabled)
+        {
+            RtlCopyMemory(ptzi, Active, sizeof(*ptzi));
+            return TRUE;
+        }
     }
 
     Status = K32OpenTimeZoneKey(pdtzi->TimeZoneKeyName, &Key);
     if (!NT_SUCCESS(Status))
     {
-        if (UseCurrent && (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND))
+        if (Active && (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND))
         {
-            C_ASSERT(sizeof(*ptzi) == FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName));
-            RtlCopyMemory(ptzi, pdtzi, sizeof(*ptzi));
+            RtlCopyMemory(ptzi, Active, sizeof(*ptzi));
             return TRUE;
         }
 
@@ -231,54 +272,59 @@ BaseGetTimeZoneInformationForYear(
         return FALSE;
     }
 
-    RtlZeroMemory(ptzi, sizeof(*ptzi));
-    if (!ForConversion)
-    {
-        WCHAR Directory[MAX_PATH];
-        DWORD LastError = GetLastError();
-        UINT Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
-        PCWSTR SystemDirectory = Length && Length < ARRAYSIZE(Directory) ? Directory : NULL;
-
-        K32QueryTimeZoneName(Key, L"MUI_Std", L"Std", SystemDirectory, ptzi->StandardName,
-                             sizeof(ptzi->StandardName), pdtzi->StandardName);
-        K32QueryTimeZoneName(Key, L"MUI_Dlt", L"Dlt", SystemDirectory, ptzi->DaylightName,
-                             sizeof(ptzi->DaylightName), pdtzi->DaylightName);
-        SetLastError(LastError);
-    }
-
     Status = STATUS_OBJECT_NAME_NOT_FOUND;
     if (!pdtzi->DynamicDaylightTimeDisabled)
     {
-        InitializeObjectAttributes(&ObjectAttributes, &DynamicName, OBJ_CASE_INSENSITIVE, Key, NULL);
-        if (NT_SUCCESS(NtOpenKey(&DynamicKey, KEY_QUERY_VALUE, &ObjectAttributes)))
+        Status = K32QueryDynamicTimeZoneRule(Key, wYear, &Data, &RecordedYear);
+        if (NT_SUCCESS(Status) && ForConversion && wYear < RecordedYear)
+            K32UseRecordedOpeningDate(&Data, RecordedYear, wYear);
+
+        if (!Active && (!ForConversion || !NT_SUCCESS(Status)))
         {
-            DWORD First, Last;
-            DWORD RuleYear = wYear;
+            DWORD LastError = GetLastError();
 
-            if (NT_SUCCESS(K32QueryDynamicYears(DynamicKey, &First, &Last)) &&
-                First && First <= Last && Last <= MAXUSHORT)
+            if (GetDynamicTimeZoneInformation(&Current) != TIME_ZONE_ID_INVALID &&
+                (!Current.DynamicDaylightTimeDisabled || !NT_SUCCESS(Status)) &&
+                !wcscmp(Current.TimeZoneKeyName, pdtzi->TimeZoneKeyName))
             {
-                if (RuleYear > K32_MAX_TIME_ZONE_RULE_YEAR)
-                    RuleYear = First;
-                else
-                    RuleYear = min(max(RuleYear, First), Last);
+                Active = &Current;
             }
 
-            if (NT_SUCCESS(RtlStringCchPrintfW(Year, RTL_NUMBER_OF(Year), L"%lu", RuleYear)))
-            {
-                Status = K32QueryValue(DynamicKey, Year, REG_BINARY, &Data, sizeof(Data));
-                if (NT_SUCCESS(Status) && ForConversion && wYear < RuleYear)
-                    K32UseRecordedOpeningDate(&Data, RuleYear, wYear);
-            }
-            NtClose(DynamicKey);
+            SetLastError(LastError);
         }
     }
 
-    if (!NT_SUCCESS(Status))
-        Status = K32QueryValue(Key, L"TZI", REG_BINARY, &Data, sizeof(Data));
+    if (Active)
+    {
+        RtlCopyMemory(ptzi, Active, sizeof(*ptzi));
+    }
+    else
+    {
+        RtlZeroMemory(ptzi, sizeof(*ptzi));
+        if (!ForConversion)
+        {
+            WCHAR Directory[MAX_PATH];
+            DWORD LastError = GetLastError();
+            UINT Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
+            PCWSTR SystemDirectory = Length && Length < ARRAYSIZE(Directory) ? Directory : NULL;
+
+            K32QueryTimeZoneName(Key, L"MUI_Std", L"Std", SystemDirectory, ptzi->StandardName,
+                                 sizeof(ptzi->StandardName), pdtzi->StandardName);
+            K32QueryTimeZoneName(Key, L"MUI_Dlt", L"Dlt", SystemDirectory, ptzi->DaylightName,
+                                 sizeof(ptzi->DaylightName), pdtzi->DaylightName);
+            SetLastError(LastError);
+        }
+
+        if (!NT_SUCCESS(Status))
+            Status = K32QueryValue(Key, L"TZI", REG_BINARY, &Data, sizeof(Data));
+    }
+
     NtClose(Key);
     if (!NT_SUCCESS(Status))
     {
+        if (Active)
+            return TRUE;
+
         BaseSetLastNTError(Status);
         return FALSE;
     }
