@@ -15,6 +15,9 @@
 extern "C" {
 #endif
 
+void DwmGpuLog(const char *Message);
+BOOL DwmD3dPrepare(void);
+BOOL DwmD3dPreparing(void);
 BOOL DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
 const char *DwmD3dRendererName(void);

@@ -18,6 +18,7 @@ extern void func_composition_info(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
 extern void func_event_poll(void);
+extern void func_gpu_prepare(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_motion_cost(void);
@@ -42,6 +43,7 @@ const struct test winetest_testlist[] =
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
     { "event_poll", func_event_poll },
+    { "gpu_prepare", func_gpu_prepare },
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },
     { "motion_cost", func_motion_cost },

@@ -19,6 +19,8 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+BOOL DwmGpuComposePrepare(void);
+BOOL DwmGpuComposePreparing(void);
 BOOL DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);

@@ -14,6 +14,7 @@
 #include <dxgi1_2.h>
 #include <d3dkmthk.h>
 #include <d3dcompiler.h>
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +28,7 @@
 
 #include "gpud3d.h"
 #include "gpud3d_internal.h"
+#include "gpuprepare.h"
 #include "compinfo.h"
 #include "gpud3dshader.h"
 #include "animation.h"
@@ -189,6 +191,8 @@ struct Compositor
 {
     HMODULE Runtime, Dxgi, Compiler, TraceProvider;
     HWND Window;
+    IDXGIAdapter1 *PreparedAdapter;
+    DWM_GPU_PREPARE Prepare;
     /* The primary monitor's part of the canvas, which Window, SwapChain and BackBuffer show. */
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
@@ -271,7 +275,7 @@ BOOL Result(HRESULT Status, const char *Operation)
     char Message[192];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D %s failed 0x%08lx\n", Operation, (ULONG)Status);
     Message[sizeof(Message) - 1] = 0;
-    OutputDebugStringA(Message);
+    DwmGpuLog(Message);
     return FALSE;
 }
 
@@ -815,7 +819,7 @@ BOOL CreateShaders()
             "DwmCompositor", NULL, NULL, Entries[Index], IsVs ? "vs_4_0" : "ps_4_0",
             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &Bytecode, &Errors);
         if (FAILED(Status) && Errors != NULL)
-            OutputDebugStringA((const char *)Errors->GetBufferPointer());
+            DwmGpuLog((const char *)Errors->GetBufferPointer());
         Release(Errors);
         if (SUCCEEDED(Status))
         {
@@ -835,7 +839,7 @@ BOOL CreateShaders()
         HRESULT Status = Compile(DwmD3dShaderSource, sizeof(DwmD3dShaderSource) - 1, "DwmCompositor", NULL, NULL,
                                  "LayerVS", "vs_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &Bytecode, &Errors);
         if (FAILED(Status) && Errors != NULL)
-            OutputDebugStringA((const char *)Errors->GetBufferPointer());
+            DwmGpuLog((const char *)Errors->GetBufferPointer());
         Release(Errors);
         if (SUCCEEDED(Status))
             Status = State.Device->CreateVertexShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL,
@@ -1307,7 +1311,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             char Message[160];
             _snprintf(Message, sizeof(Message), "DWM: %ls is scanned out by another adapter\n", Layout.Device[Monitor]);
             Message[sizeof(Message) - 1] = 0;
-            OutputDebugStringA(Message);
+            DwmGpuLog(Message);
             continue;
         }
         ULONG Index = State.ExtraCount;
@@ -1347,7 +1351,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             _snprintf(Message, sizeof(Message), "DWM: no output for %ls: %s failed, status 0x%08lx\n",
                       Layout.Device[Monitor], Failed, (ULONG)Claim);
             Message[sizeof(Message) - 1] = 0;
-            OutputDebugStringA(Message);
+            DwmGpuLog(Message);
             DestroyExtraOutput(Index);
             continue;
         }
@@ -1356,7 +1360,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         _snprintf(Message, sizeof(Message), "DWM: output %lu composes %ls, %ldx%ld at %ld,%ld\n", Index + 1,
                   Layout.Device[Monitor], Width, Height, Screen.left, Screen.top);
         Message[sizeof(Message) - 1] = 0;
-        OutputDebugStringA(Message);
+        DwmGpuLog(Message);
     }
 }
 
@@ -2075,6 +2079,88 @@ static void PublishCompositionInfo(void)
                               State.AdapterLuid);
 }
 
+static BOOL FinishPrepare(void);
+static BOOL PrepareDevice(void *Context);
+
+BOOL
+DwmD3dPrepare(void)
+{
+    if (DwmGpuPrepareStarted(&State.Prepare))
+        return TRUE;
+    if (State.Device != NULL)
+        return TRUE;
+    LUID PrimaryAdapter;
+    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter))
+        return FALSE;
+    MonitorLayout Layout;
+    ReadMonitorLayout(Layout);
+    const RECT &Primary = Layout.Screen[0];
+    if (State.Window == NULL)
+    {
+        WNDCLASSEXW Class = {};
+        Class.cbSize = sizeof(Class);
+        Class.lpfnWndProc = DefWindowProcW;
+        Class.hInstance = GetModuleHandleW(NULL);
+        Class.lpszClassName = L"DwmD3dCompositor";
+        if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+            return FALSE;
+        State.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
+            Class.lpszClassName, L"", WS_POPUP, Primary.left, Primary.top, Primary.right - Primary.left,
+            Primary.bottom - Primary.top, NULL, NULL, Class.hInstance, NULL);
+        if (State.Window == NULL)
+            return FALSE;
+    }
+    {
+        WCHAR LpThreads[16];
+        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
+            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
+    }
+    DwmGpuLog("DWM: preparing the Direct3D device\n");
+    DwmGpuPrepareStart(&State.Prepare, PrepareDevice, NULL);
+    if (DwmGpuPrepareRunning(&State.Prepare))
+        return TRUE;
+    return FinishPrepare();
+}
+
+BOOL
+DwmD3dPreparing(void)
+{
+    return DwmGpuPrepareRunning(&State.Prepare);
+}
+
+static BOOL
+FinishPrepare(void)
+{
+    if (DwmGpuPrepareFinish(&State.Prepare))
+    {
+        assert(State.Device != NULL && State.PreparedAdapter != NULL);
+        DwmGpuLog("DWM: Direct3D device prepared\n");
+        return TRUE;
+    }
+    DwmD3dShutdown();
+    return FALSE;
+}
+
+static BOOL
+PrepareDevice(void *Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    assert(State.Device == NULL && State.PreparedAdapter == NULL);
+    if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
+    if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
+    if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
+    static const BYTE ZeroPixel[4] = {};
+    IDXGIAdapter1 *Adapter = NULL;
+    if (State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) && CreateShaders() &&
+        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)))
+    {
+        State.PreparedAdapter = Adapter;
+        return TRUE;
+    }
+    Release(Adapter);
+    return FALSE;
+}
+
 BOOL
 DwmD3dInitialize(LONG Width, LONG Height)
 {
@@ -2082,9 +2168,20 @@ DwmD3dInitialize(LONG Width, LONG Height)
         return TRUE;
     if (Width <= 0 || Height <= 0)
         return FALSE;
-    LUID PrimaryAdapter;
-    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter))
+    if (!DwmD3dPrepare() || DwmD3dPreparing())
         return FALSE;
+    if (DwmGpuPrepareStarted(&State.Prepare) && !FinishPrepare())
+        return FALSE;
+    assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
+    LUID PrimaryAdapter;
+    BOOL PrimaryKnown = QueryPrimaryOutputAdapter(&PrimaryAdapter);
+    if (!DwmGpuPreparedForPrimary(PrimaryKnown, PrimaryAdapter, State.OutputAdapterLuid))
+    {
+        DwmGpuLog("DWM: the primary output moved while the Direct3D device was prepared\n");
+        DwmD3dShutdown();
+        DwmD3dPrepare();
+        return FALSE;
+    }
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
@@ -2092,18 +2189,6 @@ DwmD3dInitialize(LONG Width, LONG Height)
     const RECT &Primary = Layout.Screen[0];
     const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
     State.OutputRect = Layout.Canvas[0];
-    WNDCLASSEXW Class = {};
-    Class.cbSize = sizeof(Class);
-    Class.lpfnWndProc = DefWindowProcW;
-    Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"DwmD3dCompositor";
-    if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        return FALSE;
-    State.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-        Class.lpszClassName, L"", WS_POPUP, Primary.left, Primary.top, OutputWidth, OutputHeight, NULL, NULL,
-        Class.hInstance, NULL);
-    if (State.Window == NULL)
-        return FALSE;
     DWM_GPU_OUTPUT Output = {};
     Output.StructSize = sizeof(Output);
     Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
@@ -2122,19 +2207,9 @@ DwmD3dInitialize(LONG Width, LONG Height)
         DwmD3dShutdown();
         return FALSE;
     }
-    {
-        WCHAR LpThreads[16];
-        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
-            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
-    }
-    if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
-    if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
-    if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
-    static const BYTE ZeroPixel[4] = {};
-    IDXGIAdapter1 *Adapter = NULL;
-    BOOL Success = State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) &&
-        CreateSwapChain(Adapter) && CreateShaders() &&
-        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel));
+    IDXGIAdapter1 *Adapter = State.PreparedAdapter;
+    State.PreparedAdapter = NULL;
+    BOOL Success = CreateSwapChain(Adapter);
     if (Success)
     {
         SetNativeTraceProvider(Adapter);
@@ -2158,7 +2233,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     char Message[224];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
-    OutputDebugStringA(Message);
+    DwmGpuLog(Message);
     return TRUE;
 }
 
@@ -2290,6 +2365,7 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
 void
 DwmD3dShutdown(void)
 {
+    (void)DwmGpuPrepareFinish(&State.Prepare);
     if (State.Active)
         DwmRemoveCompositionInfo(HKEY_CURRENT_USER);
     if (State.TraceProvider)
@@ -2334,6 +2410,7 @@ DwmD3dShutdown(void)
     Release(State.SwapChain);
     Release(State.Context);
     Release(State.Device);
+    Release(State.PreparedAdapter);
     if (State.Window != NULL)
     {
         RemovePropW(State.Window, DWM_PROP_GPU_OUTPUT);
