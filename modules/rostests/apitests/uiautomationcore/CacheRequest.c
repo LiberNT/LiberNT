@@ -22,6 +22,7 @@ struct TestProvider
     const WCHAR *name;
     BOOL provide_strings;
     BOOL provide_integers;
+    BOOL provide_relations;
     unsigned int boolean_mode;
     int id;
     HWND hwnd;
@@ -131,6 +132,40 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
             return E_OUTOFMEMORY;
         V_VT(ret_val) = VT_BSTR;
         return S_OK;
+    }
+    if (This->provide_relations)
+    {
+        if (prop_id == UIA_LabeledByPropertyId)
+        {
+            V_VT(ret_val) = VT_UNKNOWN;
+            V_UNKNOWN(ret_val) = (IUnknown *)&Child1.IRawElementProviderSimple_iface;
+            IUnknown_AddRef(V_UNKNOWN(ret_val));
+            return S_OK;
+        }
+        if (prop_id == UIA_ControllerForPropertyId || prop_id == UIA_DescribedByPropertyId ||
+                prop_id == UIA_FlowsToPropertyId || prop_id == UIA_FlowsFromPropertyId)
+        {
+            SAFEARRAY *array = SafeArrayCreateVector(VT_UNKNOWN, 0, 2);
+            LONG idx = 0;
+            HRESULT hr;
+
+            if (!array)
+                return E_OUTOFMEMORY;
+            hr = SafeArrayPutElement(array, &idx, &Child1.IRawElementProviderSimple_iface);
+            if (SUCCEEDED(hr))
+            {
+                idx = 1;
+                hr = SafeArrayPutElement(array, &idx, &Child2.IRawElementProviderSimple_iface);
+            }
+            if (FAILED(hr))
+            {
+                SafeArrayDestroy(array);
+                return hr;
+            }
+            V_VT(ret_val) = VT_ARRAY | VT_UNKNOWN;
+            V_ARRAY(ret_val) = array;
+            return S_OK;
+        }
     }
     if (This->provide_integers && (prop_id == UIA_CulturePropertyId || prop_id == UIA_OrientationPropertyId))
     {
@@ -1358,6 +1393,198 @@ done:
     IUIAutomationElement_Release(element);
 }
 
+static void check_related_name(IUIAutomationElement *element, const WCHAR *expected)
+{
+    BSTR name = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_get_CurrentName(element, &name);
+    ok(hr == S_OK && name && !lstrcmpW(name, expected), "Getting the related name returned %#lx, %S\n", hr, name);
+    SysFreeString(name);
+}
+
+static void check_label_relation(HRESULT hr, IUIAutomationElement *element, BOOL supplied)
+{
+    ok(hr == S_OK && element != (void *)0xdeadbeef && !!element == supplied,
+            "Getting the label returned %#lx, %p\n", hr, element);
+    if (element && element != (void *)0xdeadbeef)
+        check_related_name(element, L"Child1");
+}
+
+static void check_relation_array(HRESULT hr, IUIAutomationElementArray *array, BOOL supplied)
+{
+    static const WCHAR *const names[] = {L"Child1", L"Child2"};
+    IUIAutomationElement *element;
+    int count = -1, i;
+
+    ok(hr == S_OK && array && array != (void *)0xdeadbeef, "Getting the relation array returned %#lx, %p\n", hr, array);
+    if (!array || array == (void *)0xdeadbeef)
+        return;
+
+    hr = IUIAutomationElementArray_get_Length(array, &count);
+    ok(hr == S_OK && count == (supplied ? ARRAY_SIZE(names) : 0), "Getting the relation count returned %#lx, %d\n",
+            hr, count);
+    for (i = 0; i < count && i < ARRAY_SIZE(names); i++)
+    {
+        element = NULL;
+        hr = IUIAutomationElementArray_GetElement(array, i, &element);
+        ok(hr == S_OK && element, "Getting relation %d returned %#lx, %p\n", i, hr, element);
+        if (element)
+        {
+            check_related_name(element, names[i]);
+            IUIAutomationElement_Release(element);
+        }
+    }
+}
+
+static void check_relation_variant(IUIAutomationElement9 *element, PROPERTYID id, BOOL cached, BOOL supplied)
+{
+    IUnknown *reserved;
+    VARIANT value;
+    HRESULT hr;
+
+    UiaGetReservedNotSupportedValue(&reserved);
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement9_GetCachedPropertyValue(element, id, &value);
+    else
+        hr = IUIAutomationElement9_GetCurrentPropertyValue(element, id, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value) != reserved &&
+            !!V_UNKNOWN(&value) == (id != UIA_LabeledByPropertyId || supplied),
+            "Getting property %d returned %#lx, type %u\n", id, hr, V_VT(&value));
+    VariantClear(&value);
+
+    if (cached)
+        hr = IUIAutomationElement9_GetCachedPropertyValueEx(element, id, TRUE, &value);
+    else
+        hr = IUIAutomationElement9_GetCurrentPropertyValueEx(element, id, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_UNKNOWN && (V_UNKNOWN(&value) == reserved) == !supplied,
+            "Getting property %d without defaults returned %#lx, type %u\n", id, hr, V_VT(&value));
+    VariantClear(&value);
+}
+
+static void test_relation_properties(IUIAutomation *automation, HWND hwnd)
+{
+    typedef HRESULT (WINAPI *array_getter)(IUIAutomationElement9 *, IUIAutomationElementArray **);
+    IUIAutomationElement *element = NULL, *stored = NULL, *relation;
+    IUIAutomationElementArray *array;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement9 *live = NULL, *cached = NULL;
+    unsigned int i, mode;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    hr = IUIAutomation_ElementFromHandle(automation, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the relation provider returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement9, (void **)&live);
+    ok(hr == S_OK && live, "Querying UI Automation element 9 returned %#lx, %p\n", hr, live);
+    if (!live)
+        goto done;
+    request = create_cache_request(automation, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+
+    {
+        const struct
+        {
+            PROPERTYID id;
+            array_getter current, cached;
+        } props[] =
+        {
+#define RELATION(name) { UIA_##name##PropertyId, live->lpVtbl->get_Current##name, live->lpVtbl->get_Cached##name }
+            RELATION(ControllerFor), RELATION(DescribedBy), RELATION(FlowsTo), RELATION(FlowsFrom)
+#undef RELATION
+        };
+
+        IUIAutomationCacheRequest_AddProperty(request, UIA_LabeledByPropertyId);
+        for (i = 0; i < ARRAYSIZE(props); i++)
+            IUIAutomationCacheRequest_AddProperty(request, props[i].id);
+
+        for (mode = 0; mode < 2; mode++)
+        {
+            Root.provide_relations = mode != 0;
+            winetest_push_context("relation provider %u", mode);
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &stored);
+            ok(hr == S_OK && stored, "Building the relation cache returned %#lx, %p\n", hr, stored);
+            if (!stored)
+            {
+                winetest_pop_context();
+                continue;
+            }
+            hr = IUIAutomationElement_QueryInterface(stored, &IID_IUIAutomationElement9, (void **)&cached);
+            ok(hr == S_OK && cached, "Querying the cached element 9 returned %#lx, %p\n", hr, cached);
+            if (!cached)
+            {
+                IUIAutomationElement_Release(stored);
+                stored = NULL;
+                winetest_pop_context();
+                continue;
+            }
+
+            relation = (void *)0xdeadbeef;
+            hr = IUIAutomationElement9_get_CachedLabeledBy(live, &relation);
+            ok(hr == E_INVALIDARG && relation == (void *)0xdeadbeef, "Getting an uncached label returned %#lx, %p\n", hr, relation);
+            relation = (void *)0xdeadbeef;
+            hr = IUIAutomationElement9_get_CurrentLabeledBy(cached, &relation);
+            ok(hr == E_FAIL && relation == (void *)0xdeadbeef, "Getting a live label from the cache returned %#lx, %p\n", hr, relation);
+            hr = IUIAutomationElement9_get_CurrentLabeledBy(live, NULL);
+            ok(hr == E_POINTER, "Getting a label without an output returned %#lx\n", hr);
+            relation = (void *)0xdeadbeef;
+            hr = IUIAutomationElement9_get_CurrentLabeledBy(live, &relation);
+            check_label_relation(hr, relation, mode);
+            if (relation && relation != (void *)0xdeadbeef)
+                IUIAutomationElement_Release(relation);
+
+            relation = (void *)0xdeadbeef;
+            hr = IUIAutomationElement9_get_CachedLabeledBy(cached, &relation);
+            check_label_relation(hr, relation, mode);
+            if (relation && relation != (void *)0xdeadbeef)
+                IUIAutomationElement_Release(relation);
+
+            check_relation_variant(live, UIA_LabeledByPropertyId, FALSE, mode);
+            check_relation_variant(cached, UIA_LabeledByPropertyId, TRUE, mode);
+            for (i = 0; i < ARRAYSIZE(props); i++)
+            {
+                array = (void *)0xdeadbeef;
+                hr = props[i].cached(live, &array);
+                ok(hr == E_INVALIDARG && array == (void *)0xdeadbeef, "Getting an uncached relation returned %#lx, %p\n", hr, array);
+                array = (void *)0xdeadbeef;
+                hr = props[i].current(cached, &array);
+                ok(hr == E_FAIL && array == (void *)0xdeadbeef, "Getting a live relation from the cache returned %#lx, %p\n", hr, array);
+                hr = props[i].current(live, NULL);
+                ok(hr == E_POINTER, "Getting a relation without an output returned %#lx\n", hr);
+                array = (void *)0xdeadbeef;
+                hr = props[i].current(live, &array);
+                check_relation_array(hr, array, mode);
+                if (array && array != (void *)0xdeadbeef)
+                    IUIAutomationElementArray_Release(array);
+                array = (void *)0xdeadbeef;
+                hr = props[i].cached(cached, &array);
+                check_relation_array(hr, array, mode);
+                if (array && array != (void *)0xdeadbeef)
+                    IUIAutomationElementArray_Release(array);
+                check_relation_variant(live, props[i].id, FALSE, mode);
+                check_relation_variant(cached, props[i].id, TRUE, mode);
+            }
+            IUIAutomationElement9_Release(cached);
+            IUIAutomationElement_Release(stored);
+            cached = NULL;
+            stored = NULL;
+            winetest_pop_context();
+        }
+    }
+
+done:
+    Root.provide_relations = FALSE;
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (live)
+        IUIAutomationElement9_Release(live);
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1387,6 +1614,7 @@ START_TEST(StringProperties)
         test_hwnd_boolean_properties(uia, hwnd);
         test_integer_properties(uia, hwnd);
         test_extended_boolean_properties(uia, hwnd);
+        test_relation_properties(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);
