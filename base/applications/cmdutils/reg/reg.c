@@ -286,7 +286,9 @@ enum operations {
     REG_DELETE,
     REG_EXPORT,
     REG_IMPORT,
+    REG_LOAD,
     REG_QUERY,
+    REG_UNLOAD,
     REG_INVALID
 };
 
@@ -301,7 +303,9 @@ static enum operations get_operation(const WCHAR *str, int *op_help)
         { L"delete",  REG_DELETE,  STRING_DELETE_USAGE },
         { L"export",  REG_EXPORT,  STRING_EXPORT_USAGE },
         { L"import",  REG_IMPORT,  STRING_IMPORT_USAGE },
+        { L"load",    REG_LOAD,    STRING_LOAD_USAGE },
         { L"query",   REG_QUERY,   STRING_QUERY_USAGE },
+        { L"unload",  REG_UNLOAD,  STRING_UNLOAD_USAGE },
         { NULL,    -1,          0 }
     };
 
@@ -370,6 +374,12 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
 
     if (op == REG_IMPORT)
         return reg_import(argc, argvW);
+
+    if (op == REG_LOAD)
+        return reg_load(argc, argvW);
+
+    if (op == REG_UNLOAD)
+        return reg_unload(argc, argvW);
 
     return reg_query(argc, argvW);
 
