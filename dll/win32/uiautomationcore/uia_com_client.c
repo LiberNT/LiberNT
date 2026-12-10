@@ -1144,7 +1144,6 @@ static int uia_com_event_handler_id_compare(const void *key, const struct rb_ent
 struct uia_com_event {
     DWORD git_cookie;
     HUIAEVENT event;
-    BOOL from_cui8;
 
     struct rb_tree focus_hwnd_map;
     struct list event_handler_map_list_entry;
@@ -1603,7 +1602,7 @@ static void uia_event_handlers_remove_handlers(IUnknown *handler_iface, SAFEARRA
     LeaveCriticalSection(&com_event_handlers_cs);
 }
 
-static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct);
 static HRESULT uia_com_event_callback(struct uia_event *event, struct uia_event_args *args,
         SAFEARRAY *cache_req, BSTR tree_struct)
@@ -1619,7 +1618,7 @@ static HRESULT uia_com_event_callback(struct uia_event *event, struct uia_event_
 
     /* create_uia_element_from_cache_req frees the passed in BSTR. */
     tree_struct2 = SysAllocString(tree_struct);
-    hr = create_uia_element_from_cache_req(&elem, com_event->from_cui8, &event->u.clientside.cache_req, 0, cache_req,
+    hr = create_uia_element_from_cache_req(&elem, &event->u.clientside.cache_req, 0, cache_req,
             tree_struct2);
     if (FAILED(hr))
         return hr;
@@ -1800,7 +1799,6 @@ struct uia_element {
     IUIAutomationElement9 IUIAutomationElement9_iface;
     LONG ref;
 
-    BOOL from_cui8;
     HUIANODE node;
 
     struct uia_cache_property *cached_props;
@@ -1826,16 +1824,19 @@ static HRESULT WINAPI uia_element_QueryInterface(IUIAutomationElement9 *iface, R
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
 
-    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationElement) || (element->from_cui8 &&
-            (IsEqualIID(riid, &IID_IUIAutomationElement2) || IsEqualIID(riid, &IID_IUIAutomationElement3) ||
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationElement) ||
+            IsEqualIID(riid, &IID_IUIAutomationElement2) || IsEqualIID(riid, &IID_IUIAutomationElement3) ||
             IsEqualIID(riid, &IID_IUIAutomationElement4) || IsEqualIID(riid, &IID_IUIAutomationElement5) ||
             IsEqualIID(riid, &IID_IUIAutomationElement6) || IsEqualIID(riid, &IID_IUIAutomationElement7) ||
-            IsEqualIID(riid, &IID_IUIAutomationElement8) || IsEqualIID(riid, &IID_IUIAutomationElement9))))
+            IsEqualIID(riid, &IID_IUIAutomationElement8) || IsEqualIID(riid, &IID_IUIAutomationElement9))
         *ppv = iface;
     else if (IsEqualIID(riid, &IID_IMarshal))
         return IUnknown_QueryInterface(element->marshal, riid, ppv);
     else
+    {
+        *ppv = NULL;
         return E_NOINTERFACE;
+    }
 
     IUIAutomationElement9_AddRef(iface);
     return S_OK;
@@ -2077,7 +2078,7 @@ static HRESULT find_first_with_cache(IUIAutomationElement9 *iface, enum TreeScop
     if (FAILED(hr))
         goto exit;
 
-    hr = create_uia_element_from_cache_req(&elem, element->from_cui8, cache_req_struct, offset_idx, sa, tree_struct_str);
+    hr = create_uia_element_from_cache_req(&elem, cache_req_struct, offset_idx, sa, tree_struct_str);
     if (SUCCEEDED(hr))
         *found = elem;
 
@@ -2160,7 +2161,7 @@ static HRESULT find_all_with_cache(IUIAutomationElement9 *iface, enum TreeScope 
         if (FAILED(hr))
             goto exit;
 
-        hr = create_uia_element_from_cache_req(&element_array_data->elements[i], element->from_cui8,
+        hr = create_uia_element_from_cache_req(&element_array_data->elements[i],
                 cache_req_struct, offset_idx, sa, tree_struct_str);
         if (FAILED(hr))
             goto exit;
@@ -2215,7 +2216,7 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
     if (FAILED(hr))
         return hr;
 
-    hr = create_uia_element_from_cache_req(&cache_elem, element->from_cui8, cache_req_struct, 0, sa, tree_struct);
+    hr = create_uia_element_from_cache_req(&cache_elem, cache_req_struct, 0, sa, tree_struct);
     if (SUCCEEDED(hr))
     {
 #ifdef __REACTOS__
@@ -2250,8 +2251,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValue(IUIAutomationElement9 
     return E_NOTIMPL;
 }
 
-static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, HUIANODE node);
-static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui8, int prop_type)
+static HRESULT create_uia_element(IUIAutomationElement **iface, HUIANODE node);
+static HRESULT get_element_variant_from_node_variant(VARIANT *var, int prop_type)
 {
     HUIANODE node;
     HRESULT hr;
@@ -2288,7 +2289,7 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
             if (FAILED(hr))
                 break;
 
-            hr = create_uia_element(&elem_arr_data->elements[i], from_cui8, node);
+            hr = create_uia_element(&elem_arr_data->elements[i], node);
             if (FAILED(hr))
             {
                 UiaNodeRelease(node);
@@ -2314,7 +2315,7 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
         if (FAILED(hr))
             return hr;
 
-        hr = create_uia_element(&out_elem, from_cui8, node);
+        hr = create_uia_element(&out_elem, node);
         if (SUCCEEDED(hr))
         {
             V_VT(var) = VT_UNKNOWN;
@@ -2356,7 +2357,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
         return hr;
 
     if ((prop_info->type == UIAutomationType_Element) || (prop_info->type == UIAutomationType_ElementArray))
-        hr = get_element_variant_from_node_variant(ret_val, element->from_cui8, prop_info->type);
+        hr = get_element_variant_from_node_variant(ret_val, prop_info->type);
 
     return hr;
 }
@@ -3539,7 +3540,7 @@ static const IUIAutomationElement9Vtbl uia_element_vtbl = {
     uia_element_get_CachedIsDialog,
 };
 
-static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, HUIANODE node)
+static HRESULT create_uia_element(IUIAutomationElement **iface, HUIANODE node)
 {
     struct uia_element *element = calloc(1, sizeof(*element));
     HRESULT hr;
@@ -3550,7 +3551,6 @@ static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, 
 
     element->IUIAutomationElement9_iface.lpVtbl = &uia_element_vtbl;
     element->ref = 1;
-    element->from_cui8 = from_cui8;
     element->node = node;
 
     hr = CoCreateFreeThreadedMarshaler((IUnknown *)&element->IUIAutomationElement9_iface, &element->marshal);
@@ -3573,7 +3573,7 @@ static int __cdecl uia_compare_cache_props(const void *a, const void *b)
 }
 
 #ifdef __REACTOS__
-static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data)
 {
     IUIAutomationElement *element = NULL;
@@ -3601,7 +3601,7 @@ static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, B
         VariantClear(&v);
     }
 
-    hr = create_uia_element(&element, from_cui8, node);
+    hr = create_uia_element(&element, node);
     if (FAILED(hr))
         goto exit;
 
@@ -3632,7 +3632,7 @@ static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, B
 
             if ((prop_info->type == UIAutomationType_Element) || (prop_info->type == UIAutomationType_ElementArray))
             {
-                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val, from_cui8,
+                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val,
                         prop_info->type);
                 if (FAILED(hr))
                     goto exit;
@@ -3677,7 +3677,7 @@ static HRESULT append_cached_child(struct uia_element *elem_data, IUIAutomationE
  * A cached row begins with 'P'. A root with no row begins with '('.
  * The child entries precede the closing ')'.
  */
-static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, SAFEARRAY *req_data, const WCHAR *tree_struct, int *pos, LONG *row)
 {
     IUIAutomationElement *element = NULL;
@@ -3687,12 +3687,12 @@ static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, 
     *iface = NULL;
     if (tree_struct[*pos] == 'P')
     {
-        hr = create_uia_element_from_cache_row(&element, from_cui8, cache_req, *row, req_data);
+        hr = create_uia_element_from_cache_row(&element, cache_req, *row, req_data);
         (*pos)++;
         (*row)++;
     }
     else
-        hr = create_uia_element(&element, from_cui8, NULL);
+        hr = create_uia_element(&element, NULL);
     if (FAILED(hr))
         return hr;
 
@@ -3705,7 +3705,7 @@ static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, 
         {
             IUIAutomationElement *child;
 
-            hr = create_uia_element_from_cache_tree(&child, from_cui8, cache_req, req_data, tree_struct, pos, row);
+            hr = create_uia_element_from_cache_tree(&child, cache_req, req_data, tree_struct, pos, row);
             if (SUCCEEDED(hr))
             {
                 hr = append_cached_child(elem_data, child);
@@ -3746,7 +3746,7 @@ static void attach_uia_cache_tree(IUIAutomationElement *iface, IUIAutomationElem
         attach_uia_cache_tree(element->cached_children[i], iface, root);
 }
 
-static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct)
 {
     struct uia_element *root;
@@ -3756,9 +3756,9 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
 
     *iface = NULL;
     if (!tree_struct)
-        hr = create_uia_element_from_cache_row(iface, from_cui8, cache_req, start_idx, req_data);
+        hr = create_uia_element_from_cache_row(iface, cache_req, start_idx, req_data);
     else
-        hr = create_uia_element_from_cache_tree(iface, from_cui8, cache_req, req_data, tree_struct, &pos, &row);
+        hr = create_uia_element_from_cache_tree(iface, cache_req, req_data, tree_struct, &pos, &row);
 
     SysFreeString(tree_struct);
     if (SUCCEEDED(hr))
@@ -3770,7 +3770,7 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
     return hr;
 }
 #else
-static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct)
 {
     IUIAutomationElement *element = NULL;
@@ -3794,7 +3794,7 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
         goto exit;
     VariantClear(&v);
 
-    hr = create_uia_element(&element, from_cui8, node);
+    hr = create_uia_element(&element, node);
     if (FAILED(hr))
         goto exit;
 
@@ -3825,7 +3825,7 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
 
             if ((prop_info->type == UIAutomationType_Element) || (prop_info->type == UIAutomationType_ElementArray))
             {
-                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val, from_cui8,
+                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val,
                         prop_info->type);
                 if (FAILED(hr))
                     goto exit;
@@ -4006,7 +4006,7 @@ static HRESULT uia_tree_walker_get_element(IUIAutomationTreeWalker *walker, IUIA
         hr = UiaNavigate(element->node, direction, tree_walker->cond_struct, cache_req_struct, &sa, &tree_struct);
     if (SUCCEEDED(hr) && sa)
     {
-        hr = create_uia_element_from_cache_req(out_elem, element->from_cui8, cache_req_struct, 0, sa, tree_struct);
+        hr = create_uia_element_from_cache_req(out_elem, cache_req_struct, 0, sa, tree_struct);
         tree_struct = NULL;
     }
 
@@ -4304,7 +4304,6 @@ static HRESULT WINAPI uia_iface_CompareRuntimeIds(IUIAutomation6 *iface, SAFEARR
 
 static HRESULT WINAPI uia_iface_GetRootElement(IUIAutomation6 *iface, IUIAutomationElement **root)
 {
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     HUIANODE node;
     HRESULT hr;
 
@@ -4318,12 +4317,11 @@ static HRESULT WINAPI uia_iface_GetRootElement(IUIAutomation6 *iface, IUIAutomat
     if (FAILED(hr))
         return hr;
 
-    return create_uia_element(root, uia_iface->is_cui8, node);
+    return create_uia_element(root, node);
 }
 
 static HRESULT WINAPI uia_iface_ElementFromHandle(IUIAutomation6 *iface, UIA_HWND hwnd, IUIAutomationElement **out_elem)
 {
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     HUIANODE node;
     HRESULT hr;
 
@@ -4333,13 +4331,12 @@ static HRESULT WINAPI uia_iface_ElementFromHandle(IUIAutomation6 *iface, UIA_HWN
     if (FAILED(hr))
         return hr;
 
-    return create_uia_element(out_elem, uia_iface->is_cui8, node);
+    return create_uia_element(out_elem, node);
 }
 
 static HRESULT WINAPI uia_iface_ElementFromPoint(IUIAutomation6 *iface, POINT pt, IUIAutomationElement **out_elem)
 {
 #ifdef __REACTOS__
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     HUIANODE node;
     HRESULT hr;
 
@@ -4353,7 +4350,7 @@ static HRESULT WINAPI uia_iface_ElementFromPoint(IUIAutomation6 *iface, POINT pt
     if (FAILED(hr))
         return hr;
 
-    hr = create_uia_element(out_elem, uia_iface->is_cui8, node);
+    hr = create_uia_element(out_elem, node);
     if (FAILED(hr))
         UiaNodeRelease(node);
     return hr;
@@ -4363,10 +4360,9 @@ static HRESULT WINAPI uia_iface_ElementFromPoint(IUIAutomation6 *iface, POINT pt
 #endif
 }
 
-static HRESULT uia_get_focused_element(IUIAutomation6 *iface, IUIAutomationCacheRequest *cache_req,
+static HRESULT uia_get_focused_element(IUIAutomationCacheRequest *cache_req,
         BOOL use_default_cache_req, IUIAutomationElement **out_elem)
 {
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     struct UiaCacheRequest *cache_req_struct;
     BSTR tree_struct;
     SAFEARRAY *sa;
@@ -4402,7 +4398,7 @@ static HRESULT uia_get_focused_element(IUIAutomation6 *iface, IUIAutomationCache
             goto exit;
         }
 
-        hr = create_uia_element_from_cache_req(out_elem, uia_iface->is_cui8, cache_req_struct, 0, sa, tree_struct);
+        hr = create_uia_element_from_cache_req(out_elem, cache_req_struct, 0, sa, tree_struct);
         SafeArrayDestroy(sa);
     }
 
@@ -4417,7 +4413,7 @@ static HRESULT WINAPI uia_iface_GetFocusedElement(IUIAutomation6 *iface, IUIAuto
 {
     TRACE("%p, %p\n", iface, out_elem);
 
-    return uia_get_focused_element(iface, NULL, TRUE, out_elem);
+    return uia_get_focused_element(NULL, TRUE, out_elem);
 }
 
 static HRESULT WINAPI uia_iface_GetRootElementBuildCache(IUIAutomation6 *iface, IUIAutomationCacheRequest *cache_req,
@@ -4509,7 +4505,7 @@ static HRESULT WINAPI uia_iface_GetFocusedElementBuildCache(IUIAutomation6 *ifac
 {
     TRACE("%p, %p, %p\n", iface, cache_req, out_elem);
 
-    return uia_get_focused_element(iface, cache_req, FALSE, out_elem);
+    return uia_get_focused_element(cache_req, FALSE, out_elem);
 }
 
 static HRESULT WINAPI uia_iface_CreateTreeWalker(IUIAutomation6 *iface, IUIAutomationCondition *cond,
@@ -4766,7 +4762,6 @@ static HRESULT uia_add_com_event_handler(IUIAutomation6 *iface, EVENTID event_id
         goto exit;
     }
 
-    com_event->from_cui8 = element->from_cui8;
     list_init(&com_event->event_handler_map_list_entry);
     uia_hwnd_map_init(&com_event->focus_hwnd_map);
 
@@ -5149,7 +5144,6 @@ static HRESULT WINAPI uia_iface_ElementFromIAccessible(IUIAutomation6 *iface, IA
         IUIAutomationElement **out_elem)
 {
 #ifdef __REACTOS__
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     struct uia_msaa_identity *identity = NULL;
     IRawElementProviderSimple *provider;
     IUIAutomationElement *element;
@@ -5197,7 +5191,7 @@ static HRESULT WINAPI uia_iface_ElementFromIAccessible(IUIAutomation6 *iface, IA
             goto failed;
     }
 
-    hr = create_uia_element(&element, uia_iface->is_cui8, node);
+    hr = create_uia_element(&element, node);
     if (FAILED(hr))
         goto failed;
 

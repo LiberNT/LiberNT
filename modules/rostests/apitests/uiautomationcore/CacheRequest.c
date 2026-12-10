@@ -2323,7 +2323,7 @@ static void check_search_options_error(IUIAutomationElement7 *start, IUIAutomati
         IUIAutomationElementArray_Release(all);
 }
 
-static void test_search_options(HWND hwnd)
+static void test_search_options(HWND hwnd, REFCLSID automation_class)
 {
     static const struct
     {
@@ -2379,8 +2379,8 @@ static void test_search_options(HWND hwnd)
     HRESULT hr;
     unsigned int i;
 
-    hr = CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
-    ok(hr == S_OK && uia, "Creating CUIAutomation8 returned %#lx, %p\n", hr, uia);
+    hr = CoCreateInstance(automation_class, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating the automation object returned %#lx, %p\n", hr, uia);
     if (!uia)
         return;
 
@@ -2503,6 +2503,82 @@ done:
     IUIAutomation_Release(uia);
 }
 
+static void check_element_versions(IUIAutomationElement *element)
+{
+    static const IID *const versions[] =
+    {
+        &IID_IUIAutomationElement, &IID_IUIAutomationElement2, &IID_IUIAutomationElement3,
+        &IID_IUIAutomationElement4, &IID_IUIAutomationElement5, &IID_IUIAutomationElement6,
+        &IID_IUIAutomationElement7, &IID_IUIAutomationElement8, &IID_IUIAutomationElement9,
+    };
+    static IUnknown sentinel;
+    IUnknown *identity = NULL, *out, *other;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUnknown, (void **)&identity);
+    ok(hr == S_OK && identity, "Getting the element identity returned %#lx, %p\n", hr, identity);
+    if (!identity)
+        return;
+    for (i = 0; i < ARRAY_SIZE(versions); i++)
+    {
+        out = NULL;
+        hr = IUIAutomationElement_QueryInterface(element, versions[i], (void **)&out);
+        ok(hr == S_OK && out, "Getting Element%u returned %#lx, %p\n", i + 1, hr, out);
+        if (out)
+        {
+            other = NULL;
+            hr = IUnknown_QueryInterface(out, &IID_IUnknown, (void **)&other);
+            ok(hr == S_OK && other == identity, "Element%u identity returned %#lx, %p, expected %p\n",
+                    i + 1, hr, other, identity);
+            if (other)
+                IUnknown_Release(other);
+            IUnknown_Release(out);
+        }
+    }
+    out = &sentinel;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomation, (void **)&out);
+    ok(hr == E_NOINTERFACE && !out, "Querying an unsupported interface returned %#lx, %p\n", hr, out);
+    if (out && out != &sentinel)
+        IUnknown_Release(out);
+    IUnknown_Release(identity);
+}
+
+static void test_element_versions(HWND hwnd, REFCLSID automation_class)
+{
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *cache;
+    IUIAutomation *uia = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(automation_class, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating the automation object returned %#lx, %p\n", hr, uia);
+    if (!uia)
+        return;
+    set_tree(hwnd, TRUE);
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element returned %#lx, %p\n", hr, element);
+    if (element)
+    {
+        check_element_versions(element);
+        cache = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+        if (cache)
+        {
+            hr = IUIAutomationElement_BuildUpdatedCache(element, cache, &cached);
+            ok(hr == S_OK && cached, "Getting the cache-only element returned %#lx, %p\n", hr, cached);
+            if (cached)
+            {
+                check_element_versions(cached);
+                IUIAutomationElement_Release(cached);
+            }
+            IUIAutomationCacheRequest_Release(cache);
+        }
+        IUIAutomationElement_Release(element);
+    }
+    IUIAutomation_Release(uia);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -2573,7 +2649,14 @@ START_TEST(CacheRequest)
     test_fragment_clickable_point(uia, hwnd);
     test_hwnd_clickable_point(uia);
     test_compound_conditions(uia, hwnd);
-    test_search_options(hwnd);
+    winetest_push_context("CUIAutomation");
+    test_element_versions(hwnd, &CLSID_CUIAutomation);
+    test_search_options(hwnd, &CLSID_CUIAutomation);
+    winetest_pop_context();
+    winetest_push_context("CUIAutomation8");
+    test_element_versions(hwnd, &CLSID_CUIAutomation8);
+    test_search_options(hwnd, &CLSID_CUIAutomation8);
+    winetest_pop_context();
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

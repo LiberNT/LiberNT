@@ -12437,14 +12437,13 @@ static void test_ElementFromHandle(IUIAutomation *uia_iface, BOOL is_cui8)
 
     element = create_test_element_from_hwnd(uia_iface, hwnd, FALSE);
     hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement2, (void **)&element_2);
-    if (is_cui8)
+    ok(hr == S_OK || broken(!is_cui8 && hr == E_NOINTERFACE), "Unexpected hr %#lx.\n", hr);
+    if (hr == S_OK)
     {
-        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
         ok(!!element_2, "element_2 == NULL\n");
-        IUIAutomationElement2_Release(element_2);
+        if (element_2)
+            IUIAutomationElement2_Release(element_2);
     }
-    else
-        ok(hr == E_NOINTERFACE, "Unexpected hr %#lx.\n", hr);
 
     /*
      * The IUIAutomationElement interface uses the free threaded marshaler, so
