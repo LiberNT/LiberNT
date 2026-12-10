@@ -1211,6 +1211,107 @@ static void test_pattern_availability(IUIAutomation *uia, HWND hwnd)
     IUIAutomationElement_Release(element);
 }
 
+static SAFEARRAY *rectangle_array(LONG lower, const double *parts, ULONG count)
+{
+    SAFEARRAY *array = SafeArrayCreateVector(VT_R8, lower, count);
+    ULONG i;
+
+    if (!array)
+        return NULL;
+    for (i = 0; i < count; i++, lower++)
+        if (FAILED(SafeArrayPutElement(array, &lower, (void *)&parts[i])))
+        {
+            SafeArrayDestroy(array);
+            return NULL;
+        }
+    return array;
+}
+
+static void test_rectangles(IUIAutomation *uia)
+{
+    static const struct
+    {
+        RECT rect;
+        double values[4];
+    } cases[] =
+    {
+        {{-17, 6, 20, 54}, {-17, 6, 37, 48}},
+        {{192, -21, 192, -21}, {192, -21, 0, 0}},
+        {{11, 12, -20, 5}, {11, 12, -31, -7}},
+        {{-1800000000, -1700000000, 1800000000, 1700000000},
+                {-1800000000, -1700000000, -694967296, -894967296}},
+    };
+    static const double parts[] = {12.75, -10.9, 5.75, 4.8, -44.4, 3.5, -5.4, 9.6};
+    static const RECT expected[] = {{12, -10, 18, -6}, {-44, 3, -49, 13}};
+    static const LONG offsets[] = {0, -3, 7};
+    SAFEARRAY *array;
+    VARIANT value;
+    HRESULT hr;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        LONG lower = -1, upper = -1, j;
+
+        VariantInit(&value);
+        hr = IUIAutomation_RectToVariant(uia, cases[i].rect, &value);
+        ok(hr == S_OK && V_VT(&value) == (VT_R8 | VT_ARRAY), "Encoding rectangle %u returned %#lx and type %u\n",
+                i, hr, V_VT(&value));
+        if (SUCCEEDED(hr) && V_VT(&value) == (VT_R8 | VT_ARRAY) && V_ARRAY(&value))
+        {
+            hr = SafeArrayGetLBound(V_ARRAY(&value), 1, &lower);
+            ok(hr == S_OK && lower == 0, "Encoded rectangle %u has lower bound %ld (%#lx)\n", i, lower, hr);
+            hr = SafeArrayGetUBound(V_ARRAY(&value), 1, &upper);
+            ok(hr == S_OK && upper == 3, "Encoded rectangle %u has upper bound %ld (%#lx)\n", i, upper, hr);
+            for (j = 0; j < 4; j++)
+            {
+                double part = 0;
+
+                hr = SafeArrayGetElement(V_ARRAY(&value), &j, &part);
+                ok(hr == S_OK && part == cases[i].values[j], "Rectangle %u part %ld was %g (%#lx), expected %g\n",
+                        i, j, part, hr, cases[i].values[j]);
+            }
+        }
+        VariantClear(&value);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(offsets); i++)
+    {
+        RECT decoded = {0}, *rectangles = NULL;
+        int count = 0;
+
+        array = rectangle_array(offsets[i], parts, 4);
+        ok(array != NULL, "Could not create a rectangle array\n");
+        if (array)
+        {
+            V_VT(&value) = VT_R8 | VT_ARRAY;
+            V_ARRAY(&value) = array;
+            hr = IUIAutomation_VariantToRect(uia, value, &decoded);
+            ok(hr == S_OK, "Decoding a rectangle with offset %ld returned %#lx\n", offsets[i], hr);
+            ok(EqualRect(&decoded, &expected[0]), "Decoded rectangle was (%ld,%ld)-(%ld,%ld)\n",
+                    decoded.left, decoded.top, decoded.right, decoded.bottom);
+            VariantClear(&value);
+        }
+
+        array = rectangle_array(offsets[i], parts, ARRAY_SIZE(parts));
+        ok(array != NULL, "Could not create an array of rectangles\n");
+        if (array)
+        {
+            hr = IUIAutomation_SafeArrayToRectNativeArray(uia, array, &rectangles, &count);
+            ok(hr == S_OK && rectangles && count == ARRAY_SIZE(expected),
+                    "Decoding rectangular data with offset %ld returned %#lx, %d, %p\n",
+                    offsets[i], hr, count, rectangles);
+            if (SUCCEEDED(hr) && rectangles && count == ARRAY_SIZE(expected))
+            {
+                ok(EqualRect(&rectangles[0], &expected[0]), "Wrong first rectangle for offset %ld\n", offsets[i]);
+                ok(EqualRect(&rectangles[1], &expected[1]), "Wrong second rectangle for offset %ld\n", offsets[i]);
+            }
+            CoTaskMemFree(rectangles);
+            SafeArrayDestroy(array);
+        }
+    }
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -1242,6 +1343,7 @@ START_TEST(CacheRequest)
 
     test_poll_supported(uia, hwnd);
     test_pattern_availability(uia, hwnd);
+    test_rectangles(uia);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

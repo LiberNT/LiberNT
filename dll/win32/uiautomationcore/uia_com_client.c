@@ -4999,23 +4999,179 @@ exit:
     return hr;
 }
 
+#ifdef __REACTOS__
+static double uia_rect_extent(LONG start, LONG end)
+{
+    ULONG extent = (ULONG)end - (ULONG)start;
+
+    return extent <= MAXLONG ? (double)extent : (double)extent - 2 * ((double)MAXLONG + 1);
+}
+
+static HRESULT uia_rect_from_coordinates(const double *values, RECT *rect)
+{
+    const double minimum = -(double)MAXLONG - 2, maximum = (double)MAXLONG + 1;
+    double right = values[0] + values[2], bottom = values[1] + values[3];
+
+    if (!(values[0] > minimum && values[0] < maximum && values[1] > minimum && values[1] < maximum &&
+            right > minimum && right < maximum && bottom > minimum && bottom < maximum))
+        return E_INVALIDARG;
+
+    rect->left = values[0];
+    rect->top = values[1];
+    rect->right = right;
+    rect->bottom = bottom;
+    return S_OK;
+}
+
+static HRESULT uia_get_rect_count(SAFEARRAY *array, ULONG *count)
+{
+    VARTYPE type;
+    ULONG elements;
+    HRESULT hr;
+
+    if (!array || SafeArrayGetDim(array) != 1)
+        return E_INVALIDARG;
+
+    hr = SafeArrayGetVartype(array, &type);
+    if (FAILED(hr))
+        return hr;
+
+    elements = array->rgsabound[0].cElements;
+    if (type != VT_R8 || elements % 4)
+        return E_INVALIDARG;
+
+    *count = elements / 4;
+    return S_OK;
+}
+#endif
+
 static HRESULT WINAPI uia_iface_RectToVariant(IUIAutomation6 *iface, RECT rect, VARIANT *out_var)
 {
+#ifdef __REACTOS__
+    SAFEARRAY *array;
+    double *values;
+    HRESULT hr;
+
+    TRACE("%p, %s, %p\n", iface, wine_dbgstr_rect(&rect), out_var);
+
+    if (!out_var)
+        return E_INVALIDARG;
+    VariantInit(out_var);
+
+    if (!(array = SafeArrayCreateVector(VT_R8, 0, 4)))
+        return E_OUTOFMEMORY;
+    hr = SafeArrayAccessData(array, (void **)&values);
+    if (SUCCEEDED(hr))
+    {
+        values[0] = rect.left;
+        values[1] = rect.top;
+        values[2] = uia_rect_extent(rect.left, rect.right);
+        values[3] = uia_rect_extent(rect.top, rect.bottom);
+        hr = SafeArrayUnaccessData(array);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(array);
+        return hr;
+    }
+
+    V_VT(out_var) = VT_R8 | VT_ARRAY;
+    V_ARRAY(out_var) = array;
+    return S_OK;
+#else
     FIXME("%p, %s, %p: stub\n", iface, wine_dbgstr_rect(&rect), out_var);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_VariantToRect(IUIAutomation6 *iface, VARIANT var, RECT *out_rect)
 {
+#ifdef __REACTOS__
+    double *values;
+    RECT rect;
+    ULONG count;
+    HRESULT hr, unlock;
+
+    TRACE("%p, %s, %p\n", iface, debugstr_variant(&var), out_rect);
+
+    if (!out_rect || V_VT(&var) != (VT_R8 | VT_ARRAY))
+        return E_INVALIDARG;
+
+    hr = uia_get_rect_count(V_ARRAY(&var), &count);
+    if (FAILED(hr))
+        return hr;
+    if (count != 1)
+        return E_INVALIDARG;
+
+    hr = SafeArrayAccessData(V_ARRAY(&var), (void **)&values);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_rect_from_coordinates(values, &rect);
+    unlock = SafeArrayUnaccessData(V_ARRAY(&var));
+    if (FAILED(hr))
+        return hr;
+    if (FAILED(unlock))
+        return unlock;
+
+    *out_rect = rect;
+    return S_OK;
+#else
     FIXME("%p, %s, %p: stub\n", iface, debugstr_variant(&var), out_rect);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_SafeArrayToRectNativeArray(IUIAutomation6 *iface, SAFEARRAY *sa, RECT **out_rect_arr,
         int *out_rect_arr_count)
 {
+#ifdef __REACTOS__
+    double *values;
+    RECT *rects;
+    ULONG count, i;
+    SIZE_T bytes;
+    HRESULT hr, unlock;
+
+    TRACE("%p, %p, %p, %p\n", iface, sa, out_rect_arr, out_rect_arr_count);
+
+    if (!out_rect_arr || !out_rect_arr_count)
+        return E_INVALIDARG;
+    *out_rect_arr = NULL;
+    *out_rect_arr_count = 0;
+
+    hr = uia_get_rect_count(sa, &count);
+    if (FAILED(hr) || !count)
+        return hr;
+
+    bytes = (SIZE_T)count * sizeof(*rects);
+    if (bytes / sizeof(*rects) != count || !(rects = CoTaskMemAlloc(bytes)))
+        return E_OUTOFMEMORY;
+
+    hr = SafeArrayAccessData(sa, (void **)&values);
+    if (SUCCEEDED(hr))
+    {
+        for (i = 0; i < count; i++)
+        {
+            hr = uia_rect_from_coordinates(values + 4 * i, &rects[i]);
+            if (FAILED(hr))
+                break;
+        }
+        unlock = SafeArrayUnaccessData(sa);
+        if (SUCCEEDED(hr))
+            hr = unlock;
+    }
+    if (FAILED(hr))
+    {
+        CoTaskMemFree(rects);
+        return hr;
+    }
+
+    *out_rect_arr = rects;
+    *out_rect_arr_count = count;
+    return S_OK;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, sa, out_rect_arr, out_rect_arr_count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_CreateProxyFactoryEntry(IUIAutomation6 *iface, IUIAutomationProxyFactory *factory,
