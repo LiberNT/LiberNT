@@ -1470,6 +1470,13 @@ GetCalendarDateFormatEx(
     if (!CAL_ToDays(lpCalDateTime, &Days))
         return FALSE;
 
+    if (lpCalDateTime->DayOfWeek != CAL_DayOfWeek(Days))
+    {
+        SetLastError(CAL_IsGregorianFamily(lpCalDateTime->CalId) || CAL_HasOwnMonths(lpCalDateTime->CalId) ?
+                     ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
+        return FALSE;
+    }
+
     if (!GetLocaleInfoEx(lpszLocale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
                          (LPWSTR)&CalendarType, sizeof(CalendarType) / sizeof(WCHAR)))
     {

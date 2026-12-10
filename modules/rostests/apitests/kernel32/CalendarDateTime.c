@@ -959,6 +959,7 @@ static void TestOtherCalendarFormat(void)
     Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Cal, L"yyyy", Buffer, ARRAY_SIZE(Buffer));
     ok_error(Ret, ERROR_INVALID_PARAMETER);
     Cal = MakeCal(CAL_TAIWAN, 1, 97, 3, 14);
+    Cal.DayOfWeek = 5;
     SetLastError(0xdeadbeef);
     Ret = pGetCalendarDateFormatEx(L"ja-JP", 0, &Cal, L"yyyy", Buffer, ARRAY_SIZE(Buffer));
     ok_error(Ret, ERROR_INVALID_PARAMETER);
@@ -1352,6 +1353,50 @@ static void TestThaiCalendarWeekdayAbbreviations(void)
        "Full weekday returned %d %s.\n", Ret, wine_dbgstr_w(Ret > 0 ? Buffer : NULL));
 }
 
+static void TestCalendarDateFormatWeekdayValidation(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+        DWORD Error;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2024, 4, 8, 1}, ERROR_INVALID_PARAMETER},
+        {L"ar-SA", {CAL_HIJRI, 1, 1421, 10, 6, 1}, ERROR_INVALID_PARAMETER},
+        {L"ar-SA", {CAL_UMALQURA, 1, 1445, 9, 1, 1}, ERROR_INVALID_PARAMETER},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 8, 15, 2}, ERROR_INVALID_PARAMETER},
+        {L"fa-IR", {CAL_PERSIAN, 1, 1403, 1, 1, 3}, ERROR_INVALID_PARAMETER},
+        {L"th-TH", {CAL_THAI, 1, 2551, 3, 14, 5}, ERROR_NOT_OWNER},
+        {L"th-TH", {CAL_GREGORIAN, 1, 2024, 4, 8, 1}, ERROR_INVALID_PARAMETER},
+        {L"ja-JP", {CAL_JAPAN, 5, 2, 1, 1, 3}, ERROR_NOT_OWNER},
+    };
+    WCHAR Buffer[128];
+    UINT i, j, k;
+    int Result;
+    DWORD Error;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        for (j = 0; j < 2; ++j)
+        {
+            Date.DayOfWeek = j ? 7 : (Cases[i].Date.DayOfWeek + 1) % 7;
+
+            for (k = 0; k < 2; ++k)
+            {
+                SetLastError(0xdeadbeef);
+                Result = pGetCalendarDateFormatEx(Cases[i].Locale, k ? DATE_LONGDATE : 0, &Date,
+                                                  k ? NULL : L"yyyy/MM/dd", Buffer, ARRAY_SIZE(Buffer));
+                Error = GetLastError();
+                ok(!Result && Error == Cases[i].Error, "Calendar %lu, weekday %u, format %u got %d, error %lu.\n",
+                   Date.CalId, Date.DayOfWeek, k, Result, Error);
+            }
+        }
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1379,6 +1424,7 @@ START_TEST(CalendarDateTime)
     TestAdjustCalendarDate();
     TestGetCalendarSupportedDateRange();
     TestGetCalendarDateFormatEx();
+    TestCalendarDateFormatWeekdayValidation();
     TestJapaneseCalendarFirstYearPictures();
     TestOwnCalendarLeapYears();
     TestOwnCalendarConversions();
