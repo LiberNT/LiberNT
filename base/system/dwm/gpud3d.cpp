@@ -29,6 +29,7 @@
 #include "gpud3d.h"
 #include "gpud3d_internal.h"
 #include "gpuprepare.h"
+#include "gpulayout.h"
 #include "compinfo.h"
 #include "gpud3dshader.h"
 #include "animation.h"
@@ -2502,8 +2503,16 @@ DwmD3dResize(LONG Width, LONG Height)
 {
     if (!State.Active || Width <= 0 || Height <= 0 || !ScansOutPrimaryOutput(State.OutputAdapterLuid))
         return FALSE;
-    if (Width == State.Width && Height == State.Height)
-        return TRUE;
+    {
+        MonitorLayout Current;
+        RECT Extras[ARRAYSIZE(State.Extras)];
+        ReadMonitorLayout(Current);
+        for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
+            Extras[Index] = State.Extras[Index].Rect;
+        if (DwmGpuLayoutKept(State.Width, State.Height, Width, Height, &State.OutputRect, Extras, State.ExtraCount,
+                             Current.Canvas, Current.Count))
+            return TRUE;
+    }
 
     FinishGpuReads();
     DestroyExtraOutputs();
