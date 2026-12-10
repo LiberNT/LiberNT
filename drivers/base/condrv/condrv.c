@@ -3058,19 +3058,22 @@ static
 NTSTATUS
 CdWinCompleteIo(
     _In_ PCD_SERVER Server,
-    _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION Stack)
+    _In_opt_ PVOID InputBuffer,
+    _In_ ULONG InputLength,
+    _In_ KPROCESSOR_MODE Mode)
 {
     CD_IO_COMPLETE Complete;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Complete))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Server->Windows);
+    if (InputLength < sizeof(Complete) || !InputBuffer)
         return STATUS_INVALID_PARAMETER;
     _SEH2_TRY
     {
-        if (Irp->RequestorMode != KernelMode)
-            ProbeForRead(Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Complete), sizeof(UCHAR));
-        RtlCopyMemory(&Complete, Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Complete));
+        if (Mode != KernelMode)
+            ProbeForRead(InputBuffer, sizeof(Complete), sizeof(UCHAR));
+        RtlCopyMemory(&Complete, InputBuffer, sizeof(Complete));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -3079,7 +3082,7 @@ CdWinCompleteIo(
     _SEH2_END;
     if (!NT_SUCCESS(Status))
         return Status;
-    return CdWinComplete(Server, &Complete, Irp->RequestorMode);
+    return CdWinComplete(Server, &Complete, Mode);
 }
 
 static
@@ -3248,9 +3251,11 @@ static
 NTSTATUS
 CdWinTransfer(
     _In_ PCD_SERVER Server,
-    _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION Stack,
-    _In_ BOOLEAN ToClient)
+    _In_opt_ PVOID InputBuffer,
+    _In_ ULONG InputLength,
+    _In_ KPROCESSOR_MODE Mode,
+    _In_ BOOLEAN ToClient,
+    _Out_ PULONG_PTR Information)
 {
     CD_IO_OPERATION Operation;
     PUCHAR Temp = NULL;
@@ -3260,13 +3265,16 @@ CdWinTransfer(
     NTSTATUS Status = STATUS_SUCCESS;
     KIRQL OldIrql;
 
-    if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Operation))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Server->Windows);
+    *Information = 0;
+    if (InputLength < sizeof(Operation) || !InputBuffer)
         return STATUS_INVALID_PARAMETER;
     _SEH2_TRY
     {
-        if (Irp->RequestorMode != KernelMode)
-            ProbeForRead(Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Operation), sizeof(UCHAR));
-        RtlCopyMemory(&Operation, Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Operation));
+        if (Mode != KernelMode)
+            ProbeForRead(InputBuffer, sizeof(Operation), sizeof(UCHAR));
+        RtlCopyMemory(&Operation, InputBuffer, sizeof(Operation));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -3286,7 +3294,7 @@ CdWinTransfer(
         {
             _SEH2_TRY
             {
-                if (Irp->RequestorMode != KernelMode)
+                if (Mode != KernelMode)
                     ProbeForRead(Operation.Buffer.Data, Operation.Buffer.Size, sizeof(UCHAR));
                 RtlCopyMemory(Temp, Operation.Buffer.Data, Operation.Buffer.Size);
             }
@@ -3358,7 +3366,7 @@ CdWinTransfer(
     {
         _SEH2_TRY
         {
-            if (Irp->RequestorMode != KernelMode)
+            if (Mode != KernelMode)
                 ProbeForWrite(Operation.Buffer.Data, Copied, sizeof(UCHAR));
             RtlCopyMemory(Operation.Buffer.Data, Temp, Copied);
         }
@@ -3371,7 +3379,7 @@ CdWinTransfer(
     if (Temp)
         ExFreePoolWithTag(Temp, CD_TAG);
     if (NT_SUCCESS(Status))
-        Irp->IoStatus.Information = Copied;
+        *Information = Copied;
     return Status;
 }
 
@@ -3483,13 +3491,18 @@ CdServerIoctl(
             return Server->Windows ? CdWinReadIo(Server, Irp, Stack) : STATUS_INVALID_DEVICE_REQUEST;
 
         case IOCTL_CONDRV_SERVER_COMPLETE_IO:
-            return Server->Windows ? CdWinCompleteIo(Server, Irp, Stack) : STATUS_INVALID_DEVICE_REQUEST;
+            if (!Server->Windows)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            return CdWinCompleteIo(Server, Stack->Parameters.DeviceIoControl.Type3InputBuffer,
+                                   Stack->Parameters.DeviceIoControl.InputBufferLength, Irp->RequestorMode);
 
         case IOCTL_CONDRV_SERVER_READ_INPUT:
-            return Server->Windows ? CdWinTransfer(Server, Irp, Stack, FALSE) : STATUS_INVALID_DEVICE_REQUEST;
-
         case IOCTL_CONDRV_SERVER_WRITE_OUTPUT:
-            return Server->Windows ? CdWinTransfer(Server, Irp, Stack, TRUE) : STATUS_INVALID_DEVICE_REQUEST;
+            if (!Server->Windows)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            return CdWinTransfer(Server, Stack->Parameters.DeviceIoControl.Type3InputBuffer,
+                                 Stack->Parameters.DeviceIoControl.InputBufferLength, Irp->RequestorMode,
+                                 Code == IOCTL_CONDRV_SERVER_WRITE_OUTPUT, &Irp->IoStatus.Information);
 
         case IOCTL_CONDRV_GET_NEXT_REQUEST:
             if (Server->Windows)
@@ -4638,7 +4651,29 @@ CdFastIoServer(
     PUCHAR Buffer;
     NTSTATUS Status;
 
-    if (IoControlCode != IOCTL_CONDRV_GET_NEXT_REQUEST || !Size || Server->Windows)
+    if (Server->Windows)
+    {
+        switch (IoControlCode)
+        {
+            case IOCTL_CONDRV_SERVER_COMPLETE_IO:
+                Status = CdWinCompleteIo(Server, InputBuffer, InputBufferLength, PreviousMode);
+                break;
+
+            case IOCTL_CONDRV_SERVER_READ_INPUT:
+            case IOCTL_CONDRV_SERVER_WRITE_OUTPUT:
+                Status = CdWinTransfer(Server, InputBuffer, InputBufferLength, PreviousMode,
+                                       IoControlCode == IOCTL_CONDRV_SERVER_WRITE_OUTPUT, &Information);
+                break;
+
+            default:
+                return FALSE;
+        }
+        ASSERT(Status != STATUS_PENDING);
+        IoStatus->Status = Status;
+        IoStatus->Information = NT_ERROR(Status) ? 0 : Information;
+        return TRUE;
+    }
+    if (IoControlCode != IOCTL_CONDRV_GET_NEXT_REQUEST || !Size)
         return FALSE;
 
     if (!InterlockedExchange(&Server->ScratchBusy, 1))

@@ -481,7 +481,7 @@ RunChildSteps(VOID)
     CONSOLE_SCREEN_BUFFER_INFO Info;
     CONSOLE_CURSOR_INFO Cursor;
     INPUT_RECORD Records[4];
-    HANDLE Input, Output;
+    HANDLE Input, Output, Go;
     DWORD Count = 0, Mode = 0;
     WCHAR Buffer[64];
     CHAR Raw[16];
@@ -524,6 +524,11 @@ RunChildSteps(VOID)
         return 20;
     if (!ReadConsoleW(Input, Buffer, ARRAYSIZE(Buffer), &Count, NULL) || Count != 6 || wcsncmp(Buffer, L"line\r\n", 6))
         return 21;
+    StringCchPrintfW(Buffer, ARRAYSIZE(Buffer), L"Local\\ConsoleServerProtocolGo%lu", GetCurrentProcessId());
+    Go = OpenEventW(SYNCHRONIZE, FALSE, Buffer);
+    if (!Go || WaitForSingleObject(Go, INFINITE) != WAIT_OBJECT_0)
+        return 41;
+    CloseHandle(Go);
     if (!ReadFile(Input, Raw, sizeof(Raw), &Count, NULL) || Count != 3 || memcmp(Raw, "raw", 3))
         return 22;
     if (!WriteFile(Output, "abc", 3, &Count, NULL) || Count != 3)
@@ -638,6 +643,10 @@ typedef struct _SERVER_STATE
     BOOL Wrote;
     HANDLE Child;
     BOOL EndTaskSent;
+    HANDLE Go;
+    OVERLAPPED NextRead;
+    BOOL NextReadPending;
+    UCHAR NextMessage[1024];
 } SERVER_STATE, *PSERVER_STATE;
 
 static NTSTATUS
@@ -652,6 +661,49 @@ Transfer(PSERVER_STATE State, ULONG Code, const CD_IO_DESCRIPTOR *Descriptor, UL
     Operation.Buffer.Size = Size;
     Operation.Buffer.Offset = Offset;
     return Ioctl(State->Server, State->Event, Code, &Operation, sizeof(Operation), NULL, 0, &Iosb);
+}
+
+static NTSTATUS
+CompleteWithReadPending(PSERVER_STATE State, const CD_IO_DESCRIPTOR *Descriptor, ULONG Offset, PVOID Data, ULONG Size,
+                        PVOID Api, ULONG ApiSize, ULONG_PTR Information)
+{
+    CD_IO_OPERATION Operation;
+    CD_IO_COMPLETE Reply;
+    DWORD Returned;
+    BOOL Ok;
+
+    ZeroMemory(&State->NextRead, sizeof(State->NextRead));
+    State->NextRead.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    SetLastError(0xdeadbeef);
+    Ok = DeviceIoControl(State->Server, IOCTL_CONDRV_READ_IO, NULL, 0, State->NextMessage, sizeof(State->NextMessage),
+                         NULL, &State->NextRead);
+    ok(!Ok && GetLastError() == ERROR_IO_PENDING, "READ_IO %d error %lu\n", Ok, GetLastError());
+    if (Ok || GetLastError() != ERROR_IO_PENDING)
+        return STATUS_UNSUCCESSFUL;
+    State->NextReadPending = TRUE;
+    ok_long(WaitForSingleObject(State->Server, 0), WAIT_TIMEOUT);
+
+    ZeroMemory(&Operation, sizeof(Operation));
+    Operation.Identifier = Descriptor->Identifier;
+    Operation.Buffer.Data = Data;
+    Operation.Buffer.Size = Size;
+    Operation.Buffer.Offset = Offset;
+    Ok = DeviceIoControl(State->Server, IOCTL_CONDRV_WRITE_OUTPUT, &Operation, sizeof(Operation), NULL, 0, &Returned, NULL);
+    ok(Ok, "WRITE_OUTPUT failed %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(State->Server, 0), WAIT_TIMEOUT);
+
+    ZeroMemory(&Reply, sizeof(Reply));
+    Reply.Identifier = Descriptor->Identifier;
+    Reply.IoStatus.Status = STATUS_SUCCESS;
+    Reply.IoStatus.Information = Information;
+    Reply.Write.Data = Api;
+    Reply.Write.Size = ApiSize;
+    Ok = DeviceIoControl(State->Server, IOCTL_CONDRV_COMPLETE_IO, &Reply, sizeof(Reply), NULL, 0, &Returned, NULL);
+    ok(Ok, "COMPLETE_IO failed %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(State->Server, 0), WAIT_TIMEOUT);
+    ok_long(WaitForSingleObject(State->NextRead.hEvent, 0), WAIT_TIMEOUT);
+    SetEvent(State->Go);
+    return STATUS_SUCCESS;
 }
 
 static ULONG
@@ -749,12 +801,10 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
             ok(Message->Unicode, "ReadConsoleW was sent as ANSI\n");
             ok_long(Message->InitialNumBytes, 0);
             ok_long(Message->CtrlWakeupMask, 0);
-            Status = Transfer(State, IOCTL_CONDRV_WRITE_OUTPUT, Descriptor, ApiSize, (PVOID)Line, sizeof(Line) - sizeof(WCHAR));
-            ok_ntstatus(Status, STATUS_SUCCESS);
             Message->NumBytes = sizeof(Line) - sizeof(WCHAR);
-            Information = Message->NumBytes;
             State->Seen |= SEEN_READCONSOLE;
-            break;
+            return CompleteWithReadPending(State, Descriptor, ApiSize, (PVOID)Line, sizeof(Line) - sizeof(WCHAR), Api, ApiSize,
+                                           Message->NumBytes);
         }
 
         case API_WRITECONSOLE:
@@ -1226,13 +1276,33 @@ START_TEST(ConsoleServerProtocol)
     State.Child = Child;
     if (Reference)
         NtClose(Reference);
+    if (Child)
+    {
+        WCHAR Name[64];
+
+        StringCchPrintfW(Name, ARRAYSIZE(Name), L"Local\\ConsoleServerProtocolGo%lu", GetProcessId(Child));
+        State.Go = CreateEventW(NULL, TRUE, FALSE, Name);
+    }
 
     while (Child && NT_SUCCESS(Status) && !Disconnected)
     {
         PCD_IO_DESCRIPTOR Descriptor = &Message.Descriptor;
 
         ZeroMemory(&Message, sizeof(Message));
-        Status = Ioctl(State.Server, State.Event, IOCTL_CONDRV_READ_IO, NULL, 0, &Message, sizeof(Message), &Iosb);
+        if (State.NextReadPending)
+        {
+            DWORD Returned = 0;
+
+            State.NextReadPending = FALSE;
+            Status = GetOverlappedResult(State.Server, &State.NextRead, &Returned, TRUE) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+            CloseHandle(State.NextRead.hEvent);
+            RtlCopyMemory(&Message, State.NextMessage, min(Returned, sizeof(Message)));
+            Iosb.Information = Returned;
+        }
+        else
+        {
+            Status = Ioctl(State.Server, State.Event, IOCTL_CONDRV_READ_IO, NULL, 0, &Message, sizeof(Message), &Iosb);
+        }
         ok_ntstatus(Status, STATUS_SUCCESS);
         if (!NT_SUCCESS(Status))
             break;
@@ -1368,6 +1438,8 @@ START_TEST(ConsoleServerProtocol)
         ok_long(ExitCode, 0);
         CloseHandle(Child);
     }
+    if (State.Go)
+        CloseHandle(State.Go);
     CloseHandle(State.Event);
     CloseHandle(InputEvent);
     NtClose(State.Server);
