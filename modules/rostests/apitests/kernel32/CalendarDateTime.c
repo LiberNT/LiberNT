@@ -3058,6 +3058,44 @@ static void TestHijriWeekdayLastError(void)
     }
 }
 
+static void TestHijriFormatLastError(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        LPCWSTR Locale, Picture, Expected;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_HIJRI, 1, 1444, 12, 1, 1}, L"ar-SA", L"yyyy/MM/dd", L"1444/12/01", ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1444, 12, 29, 1}, L"ar-SA", NULL, L"29/12/44", ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 12, 30, 6}, L"ar-SA", L"yyyy/MM/dd", L"1445/12/30", ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 12, 29, 0}, L"ar-SA", L"yyyy/MM/dd", L"01/12/29", ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 12, 15, 5}, L"ar-SA", NULL, L"15/12/45", ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 11, 1, 3}, L"ar-SA", L"yyyy/MM/dd", L"1445/11/01", 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1, 12, 30, 7}, L"ar-SA", L"yyyy/MM/dd", NULL, ERROR_INVALID_PARAMETER},
+        {{CAL_PERSIAN, 1, 1403, 12, 1, 3}, L"fa-IR", L"yyyy/MM/dd", L"1403/12/01", 0xdeadbeef},
+    };
+    CALDATETIME Date;
+    WCHAR Text[96];
+    DWORD Error;
+    int Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        Text[0] = L'X';
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, Cases[i].Picture,
+                                      Text, ARRAYSIZE(Text));
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Expected != NULL) && Error == Cases[i].Error &&
+           (Ret ? !wcscmp(Text, Cases[i].Expected) : Text[0] == L'X'),
+           "Case %u returned %d, error %lu, expected %lu\n", i, Ret, Error, Cases[i].Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3112,6 +3150,7 @@ START_TEST(CalendarDateTime)
     TestJapaneseAdjustmentLowerResult();
     TestHijriUnsupportedAdjustmentMonth();
     TestHijriWeekdayLastError();
+    TestHijriFormatLastError();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
