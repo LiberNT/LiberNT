@@ -544,6 +544,43 @@ static void TestParaguayStandardTime(void)
     CheckConversions(Cases, ARRAY_SIZE(Cases));
 }
 
+static void TestMoroccoStandardTime(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Morocco Standard Time", TRUE,
+          { 2025, 4, 0, 6, 12, 0, 0, 0 }, { 2025, 4, 0, 6, 13, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 2, 0, 15, 4, 0, 0, 0 }, { 2026, 2, 0, 15, 4, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 3, 0, 22, 4, 0, 0, 0 }, { 2026, 3, 0, 22, 5, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 9, 0, 20, 0, 59, 59, 999 }, { 2026, 9, 0, 20, 1, 59, 59, 999 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 9, 0, 20, 1, 0, 0, 0 }, { 2026, 9, 0, 20, 1, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 9, 0, 20, 1, 59, 59, 999 }, { 2026, 9, 0, 20, 0, 59, 59, 999 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 9, 0, 20, 2, 0, 0, 0 }, { 2026, 9, 0, 20, 2, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 10, 4, 1, 12, 0, 0, 0 }, { 2026, 10, 4, 1, 12, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2027, 1, 5, 1, 0, 0, 0, 0 }, { 2027, 1, 5, 1, 0, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2027, 1, 5, 1, 0, 0, 0, 0 }, { 2027, 1, 5, 1, 0, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2027, 2, 0, 14, 12, 0, 0, 0 }, { 2027, 2, 0, 14, 12, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2027, 7, 4, 1, 12, 0, 0, 0 }, { 2027, 7, 4, 1, 12, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2050, 7, 5, 1, 12, 0, 0, 0 }, { 2050, 7, 5, 1, 12, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2050, 7, 5, 1, 12, 0, 0, 0 }, { 2050, 7, 5, 1, 12, 0, 0, 0 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -620,6 +657,7 @@ START_TEST(GetTimeZoneInformationForYear)
     TestCurrentYearBoundary();
     TestRecordedOpeningDate();
     TestParaguayStandardTime();
+    TestMoroccoStandardTime();
 }
 
 static void TestCurrentZone(void)
