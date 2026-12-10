@@ -5,7 +5,7 @@ STRINGTABLE
     STRING_USAGE, "Usage:\n\
   REG [operation] [parameters]\n\n\
 Supported operations:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD | QUERY | UNLOAD\n\n\
 For help on a specific operation, type:\n\
   REG [operation] /?\n\n"
 
@@ -125,6 +125,23 @@ For help on a specific operation, type:\n\
     STRING_FILE_NOT_FOUND, "reg: The file '%1' was not found.\n"
     STRING_ESCAPE_SEQUENCE, "reg: Unrecognized escape sequence [\\%1!c!]\n"
 
+    STRING_LOAD_USAGE, "REG LOAD <key> <file>\n\n\
+  Creates a subkey under the given key and loads the registry hive from a file\n\
+  into it.\n\n\
+  <key>\n\
+     The key to load the hive into.\n\n\
+     Format: ROOT\\Subkey\n\n\
+     ROOT: HKEY_LOCAL_MACHINE | HKLM or HKEY_USERS | HKU.\n\n\
+  <file>\n\
+     The name and path of the registry hive file to load.\n\n"
+
+    STRING_UNLOAD_USAGE, "REG UNLOAD <key>\n\n\
+  Removes a key loaded with REG LOAD and the registry hive it holds.\n\n\
+  <key>\n\
+     The key to unload.\n\n\
+     Format: ROOT\\Subkey\n\n\
+     ROOT: HKEY_LOCAL_MACHINE | HKLM or HKEY_USERS | HKU.\n\n"
+
     STRING_EXPORT_USAGE, "REG EXPORT <key> <file> [/y]\n\n\
   Exports a specified registry key (including all subkeys and values)\n\
   to a file.\n\n\
@@ -148,6 +165,8 @@ For help on a specific operation, type:\n\
     STRING_OVERWRITE_FILE, "The file '%1' already exists. Do you want to overwrite it?"
     STRING_KEY_NONEXIST, "reg: Unable to find the specified registry key\n"
     STRING_KEY_IMPORT_FAILED, "reg: Unable to import the registry key '%1'\n"
+    STRING_LOAD_FAILED, "reg: Unable to load the registry hive into '%1'\n"
+    STRING_UNLOAD_FAILED, "reg: Unable to unload the registry key '%1'\n"
 
     STRING_REG_VIEW_USAGE, "  /reg:32\n\
      Access the registry using the 32-bit view.\n\n\
