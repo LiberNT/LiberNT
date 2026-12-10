@@ -263,6 +263,8 @@ static HRESULT WINAPI Client_get_accName(IAccessible *iface, VARIANT id, BSTR *n
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), name);
 
     *name = NULL;
+    if (client_is_split_child(This, &id))
+        return S_FALSE;
     if(This->vtbl && This->vtbl->get_name)
         return This->vtbl->get_name(This, id, name);
 
@@ -279,6 +281,8 @@ static HRESULT WINAPI Client_get_accValue(IAccessible *iface, VARIANT id, BSTR *
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), value);
 
     *value = NULL;
+    if (client_is_split_child(This, &id))
+        return S_FALSE;
     if(This->vtbl && This->vtbl->get_value)
         return This->vtbl->get_value(This, id, value);
 
@@ -295,6 +299,8 @@ static HRESULT WINAPI Client_get_accDescription(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDescription);
 
     *pszDescription = NULL;
+    if (client_is_split_child(This, &varID))
+        return S_FALSE;
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
     return S_FALSE;
@@ -375,6 +381,8 @@ static HRESULT WINAPI Client_get_accHelp(IAccessible *iface, VARIANT varID, BSTR
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszHelp);
 
     *pszHelp = NULL;
+    if (client_is_split_child(This, &varID))
+        return S_FALSE;
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
     return S_FALSE;
@@ -396,6 +404,8 @@ static HRESULT WINAPI Client_get_accKeyboardShortcut(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), shortcut);
 
     *shortcut = NULL;
+    if (client_is_split_child(This, &id))
+        return S_FALSE;
     if(This->vtbl && This->vtbl->get_kbd_shortcut)
         return This->vtbl->get_kbd_shortcut(This, id, shortcut);
 
@@ -478,6 +488,8 @@ static HRESULT WINAPI Client_accLocation(IAccessible *iface, LONG *pxLeft,
             pcxWidth, pcyHeight, debugstr_variant(&varID));
 
     *pxLeft = *pyTop = *pcxWidth = *pcyHeight = 0;
+    if (client_is_split_child(This, &varID))
+        return E_FAIL;
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
 
@@ -502,6 +514,12 @@ static HRESULT WINAPI Client_accNavigate(IAccessible *iface,
         LONG navDir, VARIANT varStart, VARIANT *pvarEnd)
 {
     Client *This = impl_from_Client(iface);
+    if (client_has_split_child(This) && (navDir == NAVDIR_FIRSTCHILD || navDir == NAVDIR_LASTCHILD))
+    {
+        V_VT(pvarEnd) = VT_EMPTY;
+        return convert_child_id(&varStart) == CHILDID_SELF ? S_FALSE : E_INVALIDARG;
+    }
+
     FIXME("(%p)->(%ld %s %p)\n", This, navDir, debugstr_variant(&varStart), pvarEnd);
     return E_NOTIMPL;
 }

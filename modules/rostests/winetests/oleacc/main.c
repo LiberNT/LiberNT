@@ -2480,6 +2480,57 @@ static void test_split_button_enum(IAccessible *accessible)
     IEnumVARIANT_Release(enumerator);
 }
 
+static void test_split_button_metadata(IAccessible *accessible, HWND hwnd, VARIANT child)
+{
+    typedef HRESULT (WINAPI *string_getter)(IAccessible *, VARIANT, BSTR *);
+    const string_getter getters[] =
+    {
+        accessible->lpVtbl->get_accName,
+        accessible->lpVtbl->get_accValue,
+        accessible->lpVtbl->get_accDescription,
+        accessible->lpVtbl->get_accHelp,
+        accessible->lpVtbl->get_accKeyboardShortcut,
+    };
+    VARIANT value;
+    BUTTON_SPLITINFO info = {BCSIF_SIZE};
+    LONG left, top, width, height;
+    unsigned int i;
+    HRESULT hr;
+    BSTR text;
+
+    for (i = 0; i < ARRAY_SIZE(getters); i++)
+    {
+        text = NULL;
+        hr = getters[i](accessible, child, &text);
+        ok(hr == S_FALSE && !text, "Dropdown property %u returned %#lx, %p\n", i, hr, text);
+        SysFreeString(text);
+    }
+
+    for (i = NAVDIR_FIRSTCHILD; i <= NAVDIR_LASTCHILD; i++)
+    {
+        VariantInit(&value);
+        V_I4(&child) = 1;
+        hr = IAccessible_accNavigate(accessible, i, child, &value);
+        ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY,
+                "Navigating %u from the child returned %#lx, type %u\n", i, hr, V_VT(&value));
+        VariantClear(&value);
+        V_I4(&child) = CHILDID_SELF;
+        hr = IAccessible_accNavigate(accessible, i, child, &value);
+        ok(hr == S_FALSE && V_VT(&value) == VT_EMPTY,
+                "Navigating %u from the button returned %#lx, type %u\n", i, hr, V_VT(&value));
+        VariantClear(&value);
+    }
+
+    V_I4(&child) = 1;
+    if (!SendMessageW(hwnd, BCM_GETSPLITINFO, 0, (LPARAM)&info))
+    {
+        left = top = width = height = -1;
+        hr = IAccessible_accLocation(accessible, &left, &top, &width, &height, child);
+        ok(hr == E_FAIL && !left && !top && !width && !height,
+                "Getting unsupported bounds returned %#lx, %ld, %ld, %ld, %ld\n", hr, left, top, width, height);
+    }
+}
+
 static void test_split_button_children(void)
 {
     static const DWORD styles[] = {BS_SPLITBUTTON, BS_DEFSPLITBUTTON, BS_PUSHBUTTON};
@@ -2551,6 +2602,7 @@ static void test_split_button_children(void)
                 VariantClear(&children[1]);
 
                 test_split_button_enum(accessible);
+                test_split_button_metadata(accessible, button, child);
             }
 
             IAccessible_Release(accessible);
