@@ -119,6 +119,33 @@ void __cdecl _local_unwind( void *frame, void *target )
     RtlUnwind( frame, target, NULL, 0 );
 }
 
+static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
+{
+    ULONG length = pos + 3;
+    ULONG mode = modrm >> 6;
+    ULONG rm = modrm & 7;
+
+    if (mode == 3)
+        return length;
+    if (rm == 4)
+    {
+        ULONG sib = ip[length];
+
+        length++;
+        if (mode == 0 && (sib & 7) == 5)
+            return length + 4;
+    }
+    if (mode == 0)
+    {
+        if (rm == 5)
+            return length + 4;
+        return length;
+    }
+    if (mode == 1)
+        return length + 1;
+    return length + 4;
+}
+
 static BOOL decode_scalar_divsd( CONTEXT *context, ULONG *destination, ULONG *instruction_length )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
@@ -148,11 +175,8 @@ static BOOL decode_scalar_divsd( CONTEXT *context, ULONG *destination, ULONG *in
         return FALSE;
 
     modrm = ip[pos + 2];
-    if ((modrm & 0xc0) != 0xc0)
-        return FALSE;
-
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
-    *instruction_length = pos + 3;
+    *instruction_length = decode_modrm_operand_length(ip, pos, modrm);
     return TRUE;
 }
 
@@ -188,7 +212,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     rec.Cause.Underflow = rec.Enable.Underflow & rec.Status.Underflow;
     rec.Cause.Inexact = rec.Enable.Inexact & rec.Status.Inexact;
 
-    /* TODO: decode the remaining SSE floating-point instructions and memory operands. */
+    /* TODO: decode the remaining SSE floating-point instructions. */
     if (!decode_scalar_divsd(context, &destination, &instruction_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
