@@ -35,6 +35,7 @@ list(APPEND SOURCE
     runtime_handlers.c
     runtime_onexit.c
     runtime_resetstkoflw.c
+    runtime_fpieee.c
     runtime_fpreset.c
     string_casecmp.c
     string_ncasecmp.c

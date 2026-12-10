@@ -119,15 +119,92 @@ void __cdecl _local_unwind( void *frame, void *target )
     RtlUnwind( frame, target, NULL, 0 );
 }
 
+static BOOL decode_scalar_divsd( CONTEXT *context, ULONG *destination, ULONG *instruction_length )
+{
+    const unsigned char *ip = (const unsigned char *)context->Rip;
+    unsigned int pos = 0;
+    unsigned int rex = 0;
+    BOOL have_f2_prefix = FALSE;
+    unsigned int modrm;
+
+    for (;;)
+    {
+        if (ip[pos] == 0xf2)
+        {
+            have_f2_prefix = TRUE;
+            pos++;
+            continue;
+        }
+        if (ip[pos] >= 0x40 && ip[pos] <= 0x4f)
+        {
+            rex = ip[pos];
+            pos++;
+            continue;
+        }
+        break;
+    }
+
+    if (!have_f2_prefix || ip[pos] != 0x0f || ip[pos + 1] != 0x5e)
+        return FALSE;
+
+    modrm = ip[pos + 2];
+    if ((modrm & 0xc0) != 0xc0)
+        return FALSE;
+
+    *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
+    *instruction_length = pos + 3;
+    return TRUE;
+}
+
 /*********************************************************************
  *              handle_fpieee_flt
  */
 int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        int (__cdecl *handler)(_FPIEEE_RECORD*) )
 {
-    FIXME("(%lx %p %p) opcode: %#I64x\n", exception_code, ep, handler,
-            *(ULONG64*)ep->ContextRecord->Rip);
-    return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *context = ep->ContextRecord;
+    ULONG mxcsr = context->FltSave.MxCsr;
+    ULONG destination;
+    ULONG instruction_length;
+    _FPIEEE_RECORD rec;
+    int ret;
+
+    memset(&rec, 0, sizeof(rec));
+    rec.RoundingMode = (mxcsr >> 13) & 3;
+    rec.Precision = _FpPrecisionFull;
+    rec.Status.InvalidOperation = ((mxcsr & 0x0001) != 0);
+    rec.Status.ZeroDivide = ((mxcsr & 0x0004) != 0);
+    rec.Status.Overflow = ((mxcsr & 0x0008) != 0);
+    rec.Status.Underflow = ((mxcsr & 0x0010) != 0);
+    rec.Status.Inexact = ((mxcsr & 0x0020) != 0);
+    rec.Enable.InvalidOperation = ((mxcsr & 0x0080) == 0);
+    rec.Enable.ZeroDivide = ((mxcsr & 0x0200) == 0);
+    rec.Enable.Overflow = ((mxcsr & 0x0400) == 0);
+    rec.Enable.Underflow = ((mxcsr & 0x0800) == 0);
+    rec.Enable.Inexact = ((mxcsr & 0x1000) == 0);
+    rec.Cause.InvalidOperation = rec.Enable.InvalidOperation & rec.Status.InvalidOperation;
+    rec.Cause.ZeroDivide = rec.Enable.ZeroDivide & rec.Status.ZeroDivide;
+    rec.Cause.Overflow = rec.Enable.Overflow & rec.Status.Overflow;
+    rec.Cause.Underflow = rec.Enable.Underflow & rec.Status.Underflow;
+    rec.Cause.Inexact = rec.Enable.Inexact & rec.Status.Inexact;
+
+    /* TODO: decode the remaining SSE floating-point instructions and memory operands. */
+    if (!decode_scalar_divsd(context, &destination, &instruction_length))
+    {
+        FIXME("unsupported opcode at %p\n", (void *)context->Rip);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    rec.Operation = _FpCodeDivide;
+    rec.Operand1.OperandValid = 1;
+    rec.Operand1.Format = _FpFormatFp64;
+    memcpy(&rec.Operand1.Value.Fp64Value, &context->FltSave.XmmRegisters[destination].Low,
+           sizeof(rec.Operand1.Value.Fp64Value));
+
+    ret = handler(&rec);
+    if (ret == EXCEPTION_CONTINUE_EXECUTION)
+        context->Rip += instruction_length;
+    return ret;
 }
 
 #if _MSVCR_VER>=110 && _MSVCR_VER<=120
