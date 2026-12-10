@@ -830,6 +830,7 @@ static void TestHijriAdjustment(void)
 
     SetHijriAdjustment(Key, L"AddHijriDate+1");
     Cal = MakeCal(CAL_HIJRI, 1, 1421, 10, 7);
+    Cal.DayOfWeek = 1;
     Ret = pConvertCalDateTimeToSystemTime(&Cal, &st);
     ok(Ret && st.wYear == 2001 && st.wMonth == 1 && st.wDay == 1, "Adjusted Hijri got %u-%u-%u\n", st.wYear, st.wMonth, st.wDay);
     st.wYear = 2024; st.wMonth = 3; st.wDay = 11;
@@ -1353,7 +1354,7 @@ static void TestThaiCalendarWeekdayAbbreviations(void)
        "Full weekday returned %d %s.\n", Ret, wine_dbgstr_w(Ret > 0 ? Buffer : NULL));
 }
 
-static void TestCalendarDateFormatWeekdayValidation(void)
+static void TestCalendarWeekdayValidation(void)
 {
     static const struct
     {
@@ -1372,6 +1373,8 @@ static void TestCalendarDateFormatWeekdayValidation(void)
         {L"ja-JP", {CAL_JAPAN, 5, 2, 1, 1, 3}, ERROR_NOT_OWNER},
     };
     WCHAR Buffer[128];
+    SYSTEMTIME Output, Untouched;
+    CALDATETIME Original;
     UINT i, j, k;
     int Result;
     DWORD Error;
@@ -1383,6 +1386,29 @@ static void TestCalendarDateFormatWeekdayValidation(void)
         for (j = 0; j < 2; ++j)
         {
             Date.DayOfWeek = j ? 7 : (Cases[i].Date.DayOfWeek + 1) % 7;
+
+            Original = Date;
+            memset(&Output, 0xcc, sizeof(Output));
+            Untouched = Output;
+            SetLastError(0xdeadbeef);
+            Result = pConvertCalDateTimeToSystemTime(&Date, &Output);
+            Error = GetLastError();
+            ok(!Result && Error == ERROR_INVALID_PARAMETER && !memcmp(&Output, &Untouched, sizeof(Output)),
+               "Calendar %lu, weekday %u: conversion got %d, error %lu.\n",
+               Date.CalId, Date.DayOfWeek, Result, Error);
+
+            SetLastError(0xdeadbeef);
+            Result = pAdjustCalendarDate(&Date, DayUnit, 1);
+            Error = GetLastError();
+            ok(!Result && Error == Cases[i].Error && !memcmp(&Date, &Original, sizeof(Date)),
+               "Calendar %lu, weekday %u: adjustment got %d, error %lu.\n",
+               Original.CalId, Original.DayOfWeek, Result, Error);
+            Date = Original;
+
+            Result = pUpdateCalendarDayOfWeek(&Date);
+            ok(Result && Date.DayOfWeek == Cases[i].Date.DayOfWeek,
+               "Calendar %lu: weekday update got %d, weekday %u.\n", Date.CalId, Result, Date.DayOfWeek);
+            Date = Original;
 
             for (k = 0; k < 2; ++k)
             {
@@ -1424,7 +1450,7 @@ START_TEST(CalendarDateTime)
     TestAdjustCalendarDate();
     TestGetCalendarSupportedDateRange();
     TestGetCalendarDateFormatEx();
-    TestCalendarDateFormatWeekdayValidation();
+    TestCalendarWeekdayValidation();
     TestJapaneseCalendarFirstYearPictures();
     TestOwnCalendarLeapYears();
     TestOwnCalendarConversions();
