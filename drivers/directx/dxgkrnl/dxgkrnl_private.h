@@ -2776,6 +2776,13 @@ BOOLEAN
 DxgkBeginKmdTransaction(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+NTSTATUS
+DxgkBeginKmdTransactionWithin(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs);
+
+#define DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS 5000
+
 BOOLEAN
 DxgkBeginKmdTransactionAfterReset(
     _In_ PDXGKRNL_ADAPTER Adapter);

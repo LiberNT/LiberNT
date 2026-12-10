@@ -2687,8 +2687,9 @@ DxgkpRefreshHotPlugEdid(
     Descriptor.DescriptorOffset = 0;
     Descriptor.DescriptorLength = sizeof(Snapshot->Edid);
     Descriptor.DescriptorBuffer = Snapshot->Edid;
-    if (!DxgkAcquireKmdCall(Adapter))
+    if (!DxgkBeginKmdTransaction(Adapter))
         return STATUS_DELETE_PENDING;
+    ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
     _SEH2_TRY
     {
         Status = QueryDeviceDescriptor(Adapter->MiniportDeviceContext, Snapshot->ChildUid, &Descriptor);
@@ -2698,7 +2699,7 @@ DxgkpRefreshHotPlugEdid(
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    DxgkReleaseKmdCall(Adapter);
+    DxgkEndKmdTransaction(Adapter);
     if (NT_SUCCESS(Status))
     {
         Snapshot->EdidExtensionCount =
@@ -2755,8 +2756,9 @@ DxgkVidPnRefreshConnectedChildEdids(
         Descriptor.DescriptorOffset = 0;
         Descriptor.DescriptorLength = sizeof(Edid);
         Descriptor.DescriptorBuffer = Edid;
-        if (!DxgkAcquireKmdCall(Adapter))
+        if (DxgkBeginKmdTransactionWithin(Adapter, DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS) != STATUS_SUCCESS)
             return;
+        ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
         _SEH2_TRY
         {
             Status = QueryDeviceDescriptor(Adapter->MiniportDeviceContext, ChildUids[Index], &Descriptor);
@@ -2766,7 +2768,7 @@ DxgkVidPnRefreshConnectedChildEdids(
             Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
-        DxgkReleaseKmdCall(Adapter);
+        DxgkEndKmdTransaction(Adapter);
         if (!NT_SUCCESS(Status))
             continue;
         EdidExtensionCount = DxgkPnpReadEdidExtensions(Adapter, ChildUids[Index],
