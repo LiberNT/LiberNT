@@ -513,6 +513,28 @@ MmAdvanceMdl(
     return STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+MiMdlAllocationFails(
+    _In_ ULONG64 Got,
+    _In_ ULONG64 Wanted,
+    _In_ ULONG64 Chunk,
+    _In_ ULONG64 SkipBytes,
+    _In_ ULONG Flags)
+{
+    ASSERT(Got <= Wanted);
+    return Got == 0 || ((Flags & MM_ALLOCATE_FULLY_REQUIRED) && Got != Wanted) ||
+           (Chunk != 0 && SkipBytes == 0 && Got != Wanted);
+}
+
+static
+BOOLEAN
+MiMdlAllocationMayWait(
+    _In_ ULONG Flags)
+{
+    return !(Flags & MM_ALLOCATE_NO_WAIT) && KeGetCurrentIrql() <= APC_LEVEL && !PsGetCurrentThread()->MemoryMaker;
+}
+
 PMDL
 NTAPI
 MmAllocatePagesForMdlEx(
@@ -524,6 +546,7 @@ MmAllocatePagesForMdlEx(
     _In_ ULONG Flags)
 {
     static ULONG Cursor;
+    ULONG FragmentationPass = 0;
     ULONG64 Skip = (ULONG64)SkipBytes.QuadPart;
     ULONG64 LowFrame = (ULONG64)LowAddress.QuadPart >> PAGE_SHIFT;
     ULONG64 HighFrame = (ULONG64)HighAddress.QuadPart >> PAGE_SHIFT;
@@ -582,27 +605,51 @@ MmAllocatePagesForMdlEx(
 
     Pages = MmGetMdlPfnArray(Mdl);
 
-    while (Chunk != 0 && Got < Wanted && MiChargeCommit(&MiSystem.SystemSpace, (LONG64)Chunk))
+    for (;;)
     {
-        ULONG First = MiPfnAllocateContiguous(&MiSystem.Pfn, (ULONG)Chunk, (ULONG)LowFrame, (ULONG)HighFrame,
-                                              SkipBytes.QuadPart != 0 ? (ULONG)Chunk : 0);
-        ULONG64 Index;
-
-        if (First == MI_FRAME_INVALID)
+        while (Chunk != 0 && Got < Wanted && MiChargeCommit(&MiSystem.SystemSpace, (LONG64)Chunk))
         {
-            MiReturnCommit(&MiSystem.SystemSpace, (LONG64)Chunk);
-            break;
+            ULONG First = MiPfnAllocateContiguous(&MiSystem.Pfn, (ULONG)Chunk, (ULONG)LowFrame, (ULONG)HighFrame,
+                                                  SkipBytes.QuadPart != 0 ? (ULONG)Chunk : 0);
+            ULONG64 Index;
+
+            if (First == MI_FRAME_INVALID)
+            {
+                MiReturnCommit(&MiSystem.SystemSpace, (LONG64)Chunk);
+                break;
+            }
+
+            ASSERT(First >= (ULONG)LowFrame && First <= (ULONG)HighFrame);
+            ASSERT(First < MiSystem.Pfn.DirectFrames);
+            ASSERT(Chunk <= MiSystem.Pfn.DirectFrames - First);
+            ASSERT(Chunk - 1 <= (ULONG)HighFrame - First);
+            ASSERT(Chunk <= Wanted - Got);
+            for (Index = 0; Index < Chunk; Index++)
+            {
+                ULONG Frame = First + (ULONG)Index;
+
+                if (!(Flags & MM_DONT_ZERO_ALLOCATION) && CacheFlags != MI_LEAF_WRITECOMBINE)
+                    MI_ZERO_PAGE(MiArchMapFrame(Frame));
+
+                if (CacheFlags == 0)
+                    MiSystem.Pfn.Pfn[Frame].CacheFlags = 0;
+
+                Pages[Got++] = Frame;
+            }
         }
 
-        ASSERT(First >= (ULONG)LowFrame && First <= (ULONG)HighFrame);
-        ASSERT(First < MiSystem.Pfn.DirectFrames);
-        ASSERT(Chunk <= MiSystem.Pfn.DirectFrames - First);
-        ASSERT(Chunk - 1 <= (ULONG)HighFrame - First);
-        ASSERT(Chunk <= Wanted - Got);
-        for (Index = 0; Index < Chunk; Index++)
+        while (Chunk == 0 && Got < Wanted && MiChargeCommit(&MiSystem.SystemSpace, 1))
         {
-            ULONG Frame = First + (ULONG)Index;
+            ULONG Frame = MiPfnAllocatePageInRange(&MiSystem.Pfn, (ULONG)LowFrame, (ULONG)HighFrame, &Cursor);
 
+            if (Frame == MI_FRAME_INVALID)
+            {
+                MiReturnCommit(&MiSystem.SystemSpace, 1);
+                break;
+            }
+
+            ASSERT(Frame >= (ULONG)LowFrame && Frame <= (ULONG)HighFrame);
+            ASSERT(Frame < MiSystem.Pfn.DirectFrames);
             if (!(Flags & MM_DONT_ZERO_ALLOCATION) && CacheFlags != MI_LEAF_WRITECOMBINE)
                 MI_ZERO_PAGE(MiArchMapFrame(Frame));
 
@@ -611,32 +658,18 @@ MmAllocatePagesForMdlEx(
 
             Pages[Got++] = Frame;
         }
-    }
 
-    while (Chunk == 0 && Got < Wanted && MiChargeCommit(&MiSystem.SystemSpace, 1))
-    {
-        ULONG Frame = MiPfnAllocatePageInRange(&MiSystem.Pfn, (ULONG)LowFrame, (ULONG)HighFrame, &Cursor);
-
-        if (Frame == MI_FRAME_INVALID)
+        ASSERT(Got <= Wanted);
+        if (!MiMdlAllocationFails(Got, Wanted, Chunk, (ULONG64)SkipBytes.QuadPart, Flags) ||
+            !MiMdlAllocationMayWait(Flags) ||
+            !MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
         {
-            MiReturnCommit(&MiSystem.SystemSpace, 1);
             break;
         }
-
-        ASSERT(Frame >= (ULONG)LowFrame && Frame <= (ULONG)HighFrame);
-        ASSERT(Frame < MiSystem.Pfn.DirectFrames);
-        if (!(Flags & MM_DONT_ZERO_ALLOCATION) && CacheFlags != MI_LEAF_WRITECOMBINE)
-            MI_ZERO_PAGE(MiArchMapFrame(Frame));
-
-        if (CacheFlags == 0)
-            MiSystem.Pfn.Pfn[Frame].CacheFlags = 0;
-
-        Pages[Got++] = Frame;
     }
 
     ASSERT(Got <= Wanted);
-    if (Got == 0 || ((Flags & MM_ALLOCATE_FULLY_REQUIRED) && Got != Wanted) ||
-        (Chunk != 0 && SkipBytes.QuadPart == 0 && Got != Wanted) ||
+    if (MiMdlAllocationFails(Got, Wanted, Chunk, (ULONG64)SkipBytes.QuadPart, Flags) ||
         (CacheFlags != 0 && !NT_SUCCESS(MiPfnSetCacheFrames(&MiSystem.Pfn, (const MI_FRAME_NUMBER *)Pages,
                                                             (ULONG)Got, CacheFlags))))
     {
