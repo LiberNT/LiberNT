@@ -50,6 +50,7 @@
 #define API_WRITEOUTPUTSTRING    0x02000012
 #define API_READCONSOLEOUTPUT    0x02000013
 #define API_GETCONSOLEWINDOW     0x0300001F
+#define API_SETACTIVESCREENBUFFER 0x02000002
 
 #define CONSOLE_REAL_UNICODE 2
 #define CONSOLE_ATTRIBUTE    3
@@ -87,7 +88,11 @@
 #define SEEN_READRECT    0x02000000
 #define SEEN_WINDOW      0x04000000
 #define SEEN_INFOEX      0x08000000
-#define SEEN_ALL         0x0fffffff
+#define SEEN_NEWBUFFER   0x10000000
+#define SEEN_ACTIVATENEW 0x20000000
+#define SEEN_ACTIVATEOLD 0x40000000
+#define SEEN_CLOSENEW    0x80000000
+#define SEEN_ALL         0xffffffff
 
 typedef struct _CD_IO_DESCRIPTOR
 {
@@ -323,6 +328,24 @@ SameRect(const SMALL_RECT *Rect, SHORT Left, SHORT Top, SHORT Right, SHORT Botto
 }
 
 static UINT
+RunChildBufferSteps(HANDLE Output)
+{
+    HANDLE Buffer;
+
+    Buffer = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                       CONSOLE_TEXTMODE_BUFFER, NULL);
+    if (Buffer == INVALID_HANDLE_VALUE)
+        return 60;
+    if (!SetConsoleActiveScreenBuffer(Buffer))
+        return 61;
+    if (!SetConsoleActiveScreenBuffer(Output))
+        return 62;
+    if (!CloseHandle(Buffer))
+        return 63;
+    return 0;
+}
+
+static UINT
 RunChildOutputSteps(HANDLE Output)
 {
     static const COORD FillAt = { 1, 2 }, AttrAt = { 3, 4 }, Origin = { 0, 0 };
@@ -398,7 +421,7 @@ RunChildOutputSteps(HANDLE Output)
     InfoEx.wAttributes = 0x4e;
     if (!SetConsoleScreenBufferInfoEx(Output, &InfoEx))
         return 54;
-    return 0;
+    return RunChildBufferSteps(Output);
 }
 
 static UINT
@@ -992,6 +1015,21 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
             break;
         }
 
+        case API_SETACTIVESCREENBUFFER:
+            ok_long(ApiSize, 0);
+            if (Type == 3)
+            {
+                ok(!(State->Seen & SEEN_ACTIVATEOLD), "The new buffer was activated after the old one\n");
+                State->Seen |= SEEN_ACTIVATENEW;
+            }
+            else
+            {
+                ok_long(Type, 2);
+                ok(State->Seen & SEEN_ACTIVATENEW, "The old buffer was activated before the new one\n");
+                State->Seen |= SEEN_ACTIVATEOLD;
+            }
+            break;
+
         case API_GETCONSOLEWINDOW:
             ok_long(ApiSize, sizeof(CONSOLE_GETCONSOLEWINDOW_MSG));
             ((CONSOLE_GETCONSOLEWINDOW_MSG *)Api)->Window = (HWND)FAKE_WINDOW;
@@ -1096,6 +1134,8 @@ START_TEST(ConsoleServerProtocol)
                 CD_CREATE_OBJECT_INFORMATION *Create = (PVOID)(Descriptor + 1);
 
                 ok(Descriptor->Process == COOKIE_PROCESS, "CREATE_OBJECT carries process %I64u\n", (ULONGLONG)Descriptor->Process);
+                if (Create->ObjectType == 3)
+                    State.Seen |= SEEN_NEWBUFFER;
                 if (State.Objects < ARRAYSIZE(State.ObjectTypes))
                     State.ObjectTypes[State.Objects] = Create->ObjectType;
                 State.Objects++;
@@ -1132,6 +1172,16 @@ START_TEST(ConsoleServerProtocol)
                 ok_ntstatus(Status, STATUS_SUCCESS);
                 break;
             }
+
+            case CONSOLE_IO_CLOSE_OBJECT:
+                if (ObjectType(&State, Descriptor->Object) == 3)
+                {
+                    ok(State.Seen & SEEN_ACTIVATEOLD, "The new buffer was closed before the old one was activated\n");
+                    State.Seen |= SEEN_CLOSENEW;
+                }
+                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, STATUS_SUCCESS, 0, NULL, 0);
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                break;
 
             case CONSOLE_IO_DISCONNECT:
                 ok(Descriptor->Process == COOKIE_PROCESS, "DISCONNECT carries process %I64u\n", (ULONGLONG)Descriptor->Process);

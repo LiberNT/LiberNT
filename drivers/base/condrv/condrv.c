@@ -67,6 +67,7 @@
 
 #define CD_IO_OBJECT_CURRENT_INPUT  1
 #define CD_IO_OBJECT_CURRENT_OUTPUT 2
+#define CD_IO_OBJECT_NEW_OUTPUT     3
 
 #define CD_API_GET_CP                     0x01000000
 #define CD_API_GET_MODE                   0x01000001
@@ -76,6 +77,7 @@
 #define CD_API_READ_CONSOLE               0x01000005
 #define CD_API_WRITE_CONSOLE              0x01000006
 #define CD_API_FILL_CONSOLE_OUTPUT        0x02000000
+#define CD_API_SET_ACTIVE_SCREEN_BUFFER   0x02000002
 #define CD_API_FLUSH_INPUT_BUFFER         0x02000003
 #define CD_API_SET_CP                     0x02000004
 #define CD_API_GET_CURSOR_INFO            0x02000005
@@ -794,9 +796,10 @@ CdWinSupported(
         case IOCTL_CONDRV_READ_OUTPUT:
         case IOCTL_CONDRV_WRITE_OUTPUT:
         case IOCTL_CONDRV_GET_WINDOW:
+        case IOCTL_CONDRV_ACTIVATE:
             return TRUE;
         default:
-            /* TODO: translate the screen buffer activation, font, alias, history and mouse requests */
+            /* TODO: translate the font, alias, history and mouse requests */
             return FALSE;
     }
 }
@@ -1286,6 +1289,9 @@ CdWinBuild(
                 return CdWinApi(Win, CD_API_WRITE_CONSOLE_OUTPUT, &Message, sizeof(Message));
             }
         }
+
+        case IOCTL_CONDRV_ACTIVATE:
+            return CdWinApi(Win, CD_API_SET_ACTIVE_SCREEN_BUFFER, NULL, 0);
 
         case IOCTL_CONDRV_GET_WINDOW:
         {
@@ -2675,7 +2681,7 @@ CdCallServer(
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(Code == CD_IO_CONNECT || Code == CD_IO_CREATE_OBJECT);
+    ASSERT(Code == CD_IO_CONNECT || Code == CD_IO_CREATE_OBJECT || Code == IOCTL_CONDRV_ACTIVATE);
     ASSERT(Console->RefCount > 0);
 
     *Information = 0;
@@ -2708,8 +2714,13 @@ CdCallServer(
     {
         Status = STATUS_INVALID_HANDLE;
     }
+    else if (CdWinTranslated(Code) && (Status = CdWinPrepare(Request)) != STATUS_PENDING)
+    {
+        NOTHING;
+    }
     else
     {
+        Status = STATUS_SUCCESS;
         InsertTailList(&Console->Server->Queue, &Request->Entry);
         CdUpdateServerEvent(Console->Server);
         Queued = TRUE;
@@ -3843,17 +3854,13 @@ CdDispatchCreate(
         {
             Status = STATUS_INVALID_HANDLE;
         }
-        else if (Attached->Console->Server && Attached->Console->Server->Windows)
-        {
-            /* TODO: send CREATE_OBJECT for a new output buffer to a Windows protocol server */
-            Status = STATUS_NOT_SUPPORTED;
-        }
         else
         {
             File->Type = CdFileScreen;
             File->Screen = CdCreateScreen(Attached->Console);
             if (!File->Screen)
                 Status = STATUS_NO_MEMORY;
+            WinObjectType = CD_IO_OBJECT_NEW_OUTPUT;
         }
     }
     else if (!Name->Length || CdNameIs(Name, &CdNameRoot) || CdNameIs(Name, &CdNameConsole))
@@ -4223,6 +4230,43 @@ CdActivate(
 
 static
 NTSTATUS
+CdActivateScreen(
+    _In_ PCD_FILE File)
+{
+    ULONG_PTR Process = 0, Object = 0, Information;
+    PCD_CONSOLE Console = NULL;
+    PCD_PROCESS Attached;
+    PCD_SCREEN Screen;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    OldIrql = ExAcquireSpinLockExclusive(&CdLock);
+    if (File->Type == CdFileOutput)
+        CdSetMirror(File, CdCurrentConsole());
+    Screen = CdResolveOutput(File);
+    if (Screen && Screen->Console && Screen->Console->Server && Screen->Console->Server->Windows)
+    {
+        Console = Screen->Console;
+        Console->RefCount++;
+        Attached = CdFindProcess(PsGetCurrentProcess());
+        Process = Attached ? Attached->Cookie : 0;
+        Object = File->Cookie ? File->Cookie : (Attached ? Attached->OutputCookie : 0);
+    }
+    ExReleaseSpinLockExclusive(&CdLock, OldIrql);
+
+    if (Console)
+    {
+        Status = CdCallServer(Console, IOCTL_CONDRV_ACTIVATE, Process, Object, NULL, 0, NULL, 0, &Information);
+        CdReleaseConsole(Console);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    return CdActivate(File);
+}
+
+static
+NTSTATUS
 NTAPI
 CdDispatchDeviceControl(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -4287,7 +4331,7 @@ CdDispatchDeviceControl(
             PCD_SCREEN Screen;
 
             if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_CONDRV_ACTIVATE)
-                return CdCompleteDispatch(Irp, CdActivate(File));
+                return CdCompleteDispatch(Irp, CdActivateScreen(File));
 
             OldIrql = CdAcquireForFile(File);
             Screen = CdResolveOutput(File);
@@ -4693,7 +4737,7 @@ CdFastIoDeviceControl(
     if (IoControlCode == IOCTL_CONDRV_ACTIVATE &&
         (File->Type == CdFileScreen || File->Type == CdFileOutput))
     {
-        Status = CdActivate(File);
+        Status = CdActivateScreen(File);
         OldIrql = ExAcquireSpinLockShared(&CdLock);
         CdUpdateFileEventShared(File, TRUE);
         ExReleaseSpinLockShared(&CdLock, OldIrql);
