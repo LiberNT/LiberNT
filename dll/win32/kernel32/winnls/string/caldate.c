@@ -983,21 +983,14 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
 
 static VOID CAL_Append(CAL_OUTPUT *Output, LPCWSTR String, int Count)
 {
-    int i;
-
-    for (i = 0; i < Count; i++)
+    if (Count > Output->Size - Output->Length)
     {
-        if (Output->Size)
-        {
-            if (Output->Length >= Output->Size)
-            {
-                Output->Overflow = TRUE;
-                return;
-            }
-            Output->Buffer[Output->Length] = String[i];
-        }
-        Output->Length++;
+        Output->Overflow = TRUE;
+        return;
     }
+    if (Output->Buffer)
+        memcpy(Output->Buffer + Output->Length, String, Count * sizeof(WCHAR));
+    Output->Length += Count;
 }
 
 static VOID CAL_AppendNumber(CAL_OUTPUT *Output, ULONG Value, ULONG MinDigits)
@@ -1550,7 +1543,11 @@ GetCalendarDateFormatEx(
     SYSTEMTIME SystemTime;
     DWORD CalendarType;
     LONG Days;
-    BOOL Result;
+    BOOL Gregorian;
+    WCHAR StackBuffer[CAL_MAX_STRING];
+    LPWSTR Buffer = StackBuffer;
+    int Length, Result;
+    DWORD Error = GetLastError();
 
     if (cchDate < 0 || (cchDate && !lpDateStr))
     {
@@ -1586,7 +1583,8 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if (CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType))
+    Gregorian = CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType);
+    if (Gregorian)
     {
         if (!CAL_ToSystemTime(lpCalDateTime, &SystemTime))
             return FALSE;
@@ -1595,7 +1593,7 @@ GetCalendarDateFormatEx(
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
             return FALSE;
         }
-        Result = GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, lpDateStr, cchDate, NULL) != 0;
+        Length = GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, NULL, 0, NULL);
     }
     else
     {
@@ -1604,11 +1602,41 @@ GetCalendarDateFormatEx(
             !CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
             return FALSE;
 
-        Result = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
-                                lpFormat, lpDateStr, cchDate) != 0;
+        Length = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
+                                lpFormat, NULL, cchDate);
     }
 
+    if (!Length)
+        return FALSE;
+    if (Length > cchDate)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (Length > ARRAYSIZE(StackBuffer))
+    {
+        Buffer = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
+        if (!Buffer)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+    }
+
+    SetLastError(Error);
+    if (Gregorian)
+        Result = GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, Buffer, Length, NULL);
+    else
+        Result = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
+                                lpFormat, Buffer, Length);
+
+    Error = GetLastError();
+    if (Result)
+        memcpy(lpDateStr, Buffer, Result * sizeof(WCHAR));
+    if (Buffer != StackBuffer)
+        HeapFree(GetProcessHeap(), 0, Buffer);
     if (Result && lpCalDateTime->CalId != CAL_HIJRI && lpCalDateTime->CalId != CAL_PERSIAN)
-        SetLastError(ERROR_SUCCESS);
-    return Result;
+        Error = ERROR_SUCCESS;
+    SetLastError(Error);
+    return Result != 0;
 }

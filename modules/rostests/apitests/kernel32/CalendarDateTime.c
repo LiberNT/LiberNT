@@ -2333,6 +2333,58 @@ static void TestCalendarFormatNullBuffer(void)
     }
 }
 
+static void TestCalendarFormatShortBuffer(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2008, 3, 14, 5}},
+        {L"ar-SA", {CAL_HIJRI, 1, 1421, 10, 6, 1}},
+        {L"ja-JP", {CAL_JAPAN, 5, 6, 4, 8, 1}},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 8, 15, 2}},
+    };
+    static const WCHAR LongText[] =
+        L"123456789012345678901234567890123456789012345678901234567890"
+        L"123456789012345678901234567890123456789012345678901234567890";
+    WCHAR Buffer[160], Initial[160], Picture[160];
+    int Ret;
+    UINT i;
+    DWORD Error;
+
+    memset(Initial, 0x55, sizeof(Initial));
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        memcpy(Buffer, Initial, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, L"yyyy/MM/dd", Buffer, 2);
+        Error = GetLastError();
+        ok(!Ret && Error == ERROR_INSUFFICIENT_BUFFER && !memcmp(Buffer, Initial, sizeof(Buffer)),
+           "Case %u returned %d, error %lu, buffer starts at %#x\n", i, Ret, Error, Buffer[0]);
+    }
+
+    StringCchPrintfW(Picture, ARRAYSIZE(Picture), L"'%s'", LongText);
+    for (i = 0; i < 2; ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        memcpy(Buffer, Initial, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, Picture, Buffer, ARRAYSIZE(LongText) - 1);
+        Error = GetLastError();
+        ok(!Ret && Error == ERROR_INSUFFICIENT_BUFFER && !memcmp(Buffer, Initial, sizeof(Buffer)),
+           "Case %u returned %d, error %lu, buffer starts at %#x\n", i, Ret, Error, Buffer[0]);
+
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, Picture, Buffer, ARRAYSIZE(LongText));
+        ok(Ret == TRUE && !wcscmp(Buffer, LongText) && Buffer[ARRAYSIZE(LongText)] == 0x5555,
+           "Case %u returned %d on an exact fit\n", i, Ret);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2370,6 +2422,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatZeroCapacity();
     TestCalendarFormatSuccessResult();
     TestCalendarFormatNullBuffer();
+    TestCalendarFormatShortBuffer();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
