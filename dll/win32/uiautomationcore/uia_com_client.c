@@ -1905,8 +1905,20 @@ static ULONG WINAPI uia_element_Release(IUIAutomationElement9 *iface)
 
 static HRESULT WINAPI uia_element_SetFocus(IUIAutomationElement9 *iface)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    if (!element->node)
+        return E_FAIL;
+    hr = UiaSetFocus(element->node);
+    return SUCCEEDED(hr) ? S_OK : hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __REACTOS__

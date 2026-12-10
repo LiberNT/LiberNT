@@ -94,7 +94,7 @@
 @ stdcall UiaRegisterProviderCallback(ptr)
 @ stdcall UiaRemoveEvent(ptr)
 @ stdcall UiaReturnRawElementProvider(long long long ptr)
-@ stub UiaSetFocus
+@ stdcall UiaSetFocus(ptr)
 @ stub UiaTextRangeRelease
 #@ stub UpdateErrorLoggingCallback
 @ stub ValuePattern_SetValue

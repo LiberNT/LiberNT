@@ -13,6 +13,7 @@
 #include <ole2.h>
 #include <uiautomation.h>
 
+
 struct TestProvider
 {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
@@ -373,9 +374,14 @@ static HRESULT WINAPI Fragment_GetEmbeddedFragmentRoots(IRawElementProviderFragm
     return S_OK;
 }
 
+static LONG focus_calls, focus_provider;
+static HRESULT focus_result;
+
 static HRESULT WINAPI Fragment_SetFocus(IRawElementProviderFragment *iface)
 {
-    return S_OK;
+    InterlockedIncrement(&focus_calls);
+    InterlockedExchange(&focus_provider, impl_from_fragment(iface)->id);
+    return focus_result;
 }
 
 static HRESULT WINAPI Fragment_get_FragmentRoot(IRawElementProviderFragment *iface,
@@ -3048,6 +3054,156 @@ static void test_context_menu(IUIAutomation *uia, HWND hwnd)
     IUIAutomationElement_Release(element);
 }
 
+typedef HRESULT (WINAPI *uia_set_focus_func)(HUIANODE);
+
+static HRESULT call_node_set_focus(uia_set_focus_func set_focus, HUIANODE node)
+{
+    HRESULT hr = E_NOTIMPL;
+
+    _SEH2_TRY
+    {
+        hr = set_focus(node);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ?
+            EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        hr = E_NOTIMPL;
+    }
+    _SEH2_END;
+    return hr;
+}
+
+static void test_focus(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT results[] = {S_OK, S_FALSE, E_NOTIMPL, E_ACCESSDENIED, UIA_E_NOTSUPPORTED};
+    IUIAutomationElement *native = NULL, *root = NULL, *child = NULL;
+    IUIAutomationTreeWalker *walker = NULL;
+    HMODULE mod = GetModuleHandleW(L"uiautomationcore.dll");
+    uia_set_focus_func set_focus = (void *)GetProcAddress(mod, "UiaSetFocus");
+    HUIANODE native_node = NULL, child_node = NULL;
+    HINSTANCE instance = GetModuleHandleW(NULL);
+    HWND outside, edit;
+    HRESULT hr;
+    unsigned int i;
+
+    ok(set_focus != NULL, "UiaSetFocus is missing\n");
+    set_tree(hwnd, TRUE);
+    ShowWindow(hwnd, SW_SHOW);
+    outside = CreateWindowW(L"Edit", L"Outside", WS_POPUP | WS_VISIBLE, 400, 200, 75, 20,
+            NULL, NULL, instance, NULL);
+    edit = CreateWindowW(L"Edit", L"Test", WS_CHILD | WS_VISIBLE, 0, 0, 75, 20,
+            hwnd, NULL, instance, NULL);
+    ok(outside && edit, "Creating the focus test windows failed\n");
+    if (!outside || !edit)
+        goto done;
+
+    hr = IUIAutomation_ElementFromHandle(uia, edit, &native);
+    ok(hr == S_OK && native, "Getting the native focus element returned %#lx, %p\n", hr, native);
+    if (native)
+    {
+        SetFocus(outside);
+        hr = IUIAutomationElement_SetFocus(native);
+        ok(hr == S_OK, "Setting focus to an edit control returned %#lx\n", hr);
+        ok(GetFocus() == edit, "The native edit control did not take focus\n");
+
+        SetFocus(outside);
+        EnableWindow(edit, FALSE);
+        hr = IUIAutomationElement_SetFocus(native);
+        ok(hr == S_OK, "Setting focus to a disabled edit control returned %#lx\n", hr);
+        ok(GetFocus() == outside, "A disabled control changed the focus\n");
+        EnableWindow(edit, TRUE);
+    }
+    if (set_focus)
+    {
+        hr = UiaNodeFromHandle(edit, &native_node);
+        ok(hr == S_OK && native_node, "Getting the native focus node returned %#lx, %p\n", hr, native_node);
+        if (native_node)
+        {
+            SetFocus(outside);
+            hr = call_node_set_focus(set_focus, native_node);
+            ok(hr == S_OK, "UiaSetFocus on the edit control returned %#lx\n", hr);
+            ok(GetFocus() == edit, "UiaSetFocus did not focus the edit control\n");
+            UiaNodeRelease(native_node);
+        }
+    }
+    if (native)
+    {
+        IUIAutomationElement_Release(native);
+        native = NULL;
+    }
+    DestroyWindow(edit);
+    edit = NULL;
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the provider's root element returned %#lx, %p\n", hr, root);
+    if (!root)
+        goto done;
+    hr = IUIAutomation_get_RawViewWalker(uia, &walker);
+    ok(hr == S_OK && walker, "Getting the tree walker returned %#lx, %p\n", hr, walker);
+    if (!walker)
+        goto done;
+    hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, root, &child);
+    ok(hr == S_OK && child, "Getting the windowless child returned %#lx, %p\n", hr, child);
+    if (!child)
+        goto done;
+
+    SetFocus(outside);
+    focus_calls = 0;
+    focus_result = E_ACCESSDENIED;
+    hr = IUIAutomationElement_SetFocus(root);
+    ok(hr == S_OK, "Setting focus to the provider's host window returned %#lx\n", hr);
+    ok(!focus_calls && GetFocus() == outside, "The provider's host window moved focus or got a callback\n");
+
+    if (set_focus)
+    {
+        hr = UiaNodeFromProvider(&Child1.IRawElementProviderSimple_iface, &child_node);
+        ok(hr == S_OK && child_node, "Getting the windowless focus node returned %#lx, %p\n", hr, child_node);
+    }
+    for (i = 0; i < ARRAY_SIZE(results); i++)
+    {
+        HRESULT expected = SUCCEEDED(results[i]) ? S_OK : results[i];
+
+        focus_result = results[i];
+        focus_calls = 0;
+        focus_provider = -1;
+        SetFocus(outside);
+        hr = IUIAutomationElement_SetFocus(child);
+        ok(hr == expected, "Setting focus to a windowless child returned %#lx, expected %#lx\n", hr, expected);
+        ok(focus_calls == 1 && focus_provider == Child1.id, "The windowless child got %ld calls on element %ld\n",
+                focus_calls, focus_provider);
+        ok(GetFocus() == outside, "Focusing a windowless child changed the Win32 focus\n");
+
+        if (child_node)
+        {
+            focus_calls = 0;
+            focus_provider = -1;
+            hr = call_node_set_focus(set_focus, child_node);
+            ok(hr == results[i], "UiaSetFocus returned %#lx, expected %#lx\n", hr, results[i]);
+            ok(focus_calls == 1 && focus_provider == Child1.id, "UiaSetFocus made %ld calls on element %ld\n",
+                    focus_calls, focus_provider);
+            ok(GetFocus() == outside, "UiaSetFocus moved the focus for a windowless child\n");
+        }
+    }
+
+done:
+    focus_result = S_OK;
+    if (child_node)
+        UiaNodeRelease(child_node);
+    if (child)
+        IUIAutomationElement_Release(child);
+    if (walker)
+        IUIAutomationTreeWalker_Release(walker);
+    if (root)
+        IUIAutomationElement_Release(root);
+    if (native)
+        IUIAutomationElement_Release(native);
+    if (edit)
+        DestroyWindow(edit);
+    if (outside)
+        DestroyWindow(outside);
+    ShowWindow(hwnd, SW_HIDE);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -3097,6 +3253,7 @@ START_TEST(CacheRequest)
     test_current_metadata(hwnd);
     test_metadata_other_thread(uia);
     test_context_menu(uia, hwnd);
+    test_focus(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

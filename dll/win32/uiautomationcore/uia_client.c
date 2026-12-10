@@ -409,6 +409,29 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
 }
 
 #ifdef __REACTOS__
+static HRESULT uia_set_focus_on_node(IWineUiaNode *node, BOOL *handled)
+{
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    *handled = FALSE;
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_set_focus(provider, handled);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr) || *handled)
+            return hr;
+    }
+    return S_OK;
+}
+
 HRESULT uia_show_context_menu(IWineUiaNode *node)
 {
     IWineUiaProvider *provider;
@@ -2348,6 +2371,62 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
 }
 
 #ifdef __REACTOS__
+static HRESULT uia_set_hwnd_focus(HWND hwnd)
+{
+    DWORD thread_id = GetWindowThreadProcessId(hwnd, NULL);
+    DWORD current_id = GetCurrentThreadId();
+    HRESULT hr;
+
+    if (!thread_id)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return S_OK;
+
+    if (thread_id != current_id && !AttachThreadInput(current_id, thread_id, TRUE))
+        return uia_get_hr_for_last_error();
+
+    SetLastError(ERROR_SUCCESS);
+    SetFocus(hwnd);
+    hr = GetFocus() == hwnd ? S_OK : uia_get_hr_for_last_error();
+
+    if (thread_id != current_id)
+        AttachThreadInput(current_id, thread_id, FALSE);
+    return hr;
+}
+
+static HRESULT WINAPI uia_provider_set_focus(IWineUiaProvider *iface, BOOL *handled)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderFragment *fragment;
+    HRESULT hr;
+
+    *handled = FALSE;
+    if (provider->hwnd)
+    {
+        enum ProviderOptions opts;
+
+        hr = IRawElementProviderSimple_get_ProviderOptions(provider->elprov, &opts);
+        if (FAILED(hr))
+            return hr;
+
+        *handled = TRUE;
+        if ((opts & ProviderOptions_ServerSideProvider) && !is_msaa_provider(provider->elprov))
+            return S_OK;
+        return uia_set_hwnd_focus(provider->hwnd);
+    }
+
+    hr = IRawElementProviderSimple_QueryInterface(provider->elprov, &IID_IRawElementProviderFragment, (void **)&fragment);
+    if (hr == E_NOINTERFACE)
+        return S_OK;
+    if (FAILED(hr))
+        return hr;
+
+    *handled = TRUE;
+    hr = IRawElementProviderFragment_SetFocus(fragment);
+    IRawElementProviderFragment_Release(fragment);
+    return hr;
+}
+
 static HRESULT WINAPI uia_provider_show_context_menu(IWineUiaProvider *iface)
 {
     struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
@@ -2440,6 +2519,7 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_get_element_at_point,
     uia_provider_get_metadata_value,
     uia_provider_show_context_menu,
+    uia_provider_set_focus,
 #endif
 };
 
@@ -2961,6 +3041,13 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
 }
 
 #ifdef __REACTOS__
+static HRESULT WINAPI uia_nested_node_provider_set_focus(IWineUiaProvider *iface, BOOL *handled)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_set_focus_on_node(provider->nested_node, handled);
+}
+
 static HRESULT WINAPI uia_nested_node_provider_show_context_menu(IWineUiaProvider *iface)
 {
     struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
@@ -3012,6 +3099,7 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_get_element_at_point,
     uia_nested_node_provider_get_metadata_value,
     uia_nested_node_provider_show_context_menu,
+    uia_nested_node_provider_set_focus,
 #endif
 };
 
@@ -3472,6 +3560,24 @@ BOOL WINAPI UiaNodeRelease(HUIANODE huianode)
 
     IWineUiaNode_Release(&node->IWineUiaNode_iface);
     return TRUE;
+}
+
+HRESULT WINAPI UiaSetFocus(HUIANODE huianode)
+{
+#ifdef __REACTOS__
+    struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
+    BOOL handled;
+
+    TRACE("%p\n", huianode);
+
+    if (!node)
+        return E_INVALIDARG;
+
+    return uia_set_focus_on_node(&node->IWineUiaNode_iface, &handled);
+#else
+    FIXME("%p: stub\n", huianode);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT get_prop_val_from_node(struct uia_node *node,
