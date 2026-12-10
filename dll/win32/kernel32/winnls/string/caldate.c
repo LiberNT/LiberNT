@@ -244,7 +244,7 @@ static LONG CAL_GetHijriAdjustment(VOID)
     while (Count && !Value.Buffer[Count - 1])
         Count--;
     Value.Length = Value.MaximumLength = (USHORT)(Count * sizeof(WCHAR));
-    if (!RtlPrefixUnicodeString(&Prefix, &Value, TRUE))
+    if (!RtlPrefixUnicodeString(&Prefix, &Value, FALSE))
         return 0;
 
     i = Prefix.Length / sizeof(WCHAR);
