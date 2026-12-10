@@ -1500,6 +1500,12 @@ GetCalendarDateFormatEx(
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
         return FALSE;
 
+    if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
+    {
+        SetLastError(ERROR_NOT_OWNER);
+        return FALSE;
+    }
+
     if (!GetLocaleInfoEx(lpszLocale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
                          (LPWSTR)&CalendarType, sizeof(CalendarType) / sizeof(WCHAR)))
     {
