@@ -147,6 +147,96 @@ ConnectedDisplays()
 }
 
 static bool
+DisplaySettings(const std::wstring &name, bool attached, DEVMODEW &mode)
+{
+    mode = DEVMODEW();
+    mode.dmSize = sizeof(mode);
+    if (attached && EnumDisplaySettingsExW(name.c_str(), ENUM_CURRENT_SETTINGS, &mode, 0))
+        return true;
+    mode = DEVMODEW();
+    mode.dmSize = sizeof(mode);
+    if (EnumDisplaySettingsExW(name.c_str(), ENUM_REGISTRY_SETTINGS, &mode, 0) && mode.dmPelsWidth != 0)
+        return true;
+    mode = DEVMODEW();
+    mode.dmSize = sizeof(mode);
+    return EnumDisplaySettingsExW(name.c_str(), 0, &mode, 0) != FALSE;
+}
+
+struct PlacedDisplay
+{
+    std::wstring Name;
+    RECT Rect;
+};
+
+/* The placed displays become the whole desktop, the one at the origin the main one, and the layout is saved */
+static LONG
+ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
+{
+    std::vector<DISPLAYCONFIG_PATH_INFO> all, paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> allModes, modes;
+    UINT32 pathCount = 0, modeCount = 0;
+    LONG result;
+
+    result = GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &pathCount, &modeCount);
+    if (result != ERROR_SUCCESS)
+        return result;
+    all.resize(pathCount);
+    allModes.resize(modeCount);
+    result = QueryDisplayConfig(QDC_ALL_PATHS, &pathCount, all.data(), &modeCount, allModes.data(), NULL);
+    if (result != ERROR_SUCCESS)
+        return result;
+    all.resize(pathCount);
+    for (const PlacedDisplay &display : layout)
+    {
+        const DISPLAYCONFIG_PATH_INFO *found = NULL;
+        DISPLAYCONFIG_MODE_INFO mode = { };
+
+        for (const DISPLAYCONFIG_PATH_INFO &path : all)
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source = { };
+            bool used = false;
+
+            if (!path.targetInfo.targetAvailable)
+                continue;
+            for (const DISPLAYCONFIG_PATH_INFO &other : paths)
+            {
+                used = used || (other.targetInfo.adapterId.LowPart == path.targetInfo.adapterId.LowPart &&
+                                other.targetInfo.adapterId.HighPart == path.targetInfo.adapterId.HighPart &&
+                                other.targetInfo.id == path.targetInfo.id);
+            }
+            source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size = sizeof(source);
+            source.header.adapterId = path.sourceInfo.adapterId;
+            source.header.id = path.sourceInfo.id;
+            if (used || DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
+                lstrcmpiW(source.viewGdiDeviceName, display.Name.c_str()))
+                continue;
+            if (found == NULL || (path.flags & DISPLAYCONFIG_PATH_ACTIVE))
+                found = &path;
+        }
+        if (found == NULL)
+            return ERROR_NOT_FOUND;
+        paths.push_back(*found);
+        paths.back().flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        paths.back().sourceInfo.modeInfoIdx = (UINT32)modes.size();
+        paths.back().targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        mode.id = found->sourceInfo.id;
+        mode.adapterId = found->sourceInfo.adapterId;
+        mode.sourceMode.width = (UINT32)(display.Rect.right - display.Rect.left);
+        mode.sourceMode.height = (UINT32)(display.Rect.bottom - display.Rect.top);
+        mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        mode.sourceMode.position.x = display.Rect.left;
+        mode.sourceMode.position.y = display.Rect.top;
+        modes.push_back(mode);
+    }
+    if (paths.empty())
+        return ERROR_INVALID_PARAMETER;
+    return SetDisplayConfig((UINT32)paths.size(), paths.data(), (UINT32)modes.size(), modes.data(),
+                            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE);
+}
+
+static bool
 StageDisplay(const std::wstring &name, bool attach, LONG x, LONG y)
 {
     DEVMODEW mode = { };
@@ -183,6 +273,138 @@ ApplyStagedDisplays(HWND owner)
         PromptRestart(owner, Str(IDS_RESTART_DISPLAYS));
     else if (result != DISP_CHANGE_SUCCESSFUL)
         ShowError(owner, ERROR_GEN_FAILURE);
+}
+
+enum class DisplayArrangement
+{
+    Duplicate,
+    Extend,
+    ShowOnly,
+};
+
+static LONG
+ArrangeDisplays(DisplayArrangement arrangement, size_t only)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+    std::vector<PlacedDisplay> layout;
+    DEVMODEW mode;
+
+    if (arrangement == DisplayArrangement::ShowOnly)
+    {
+        if (only >= displays.size() || !DisplaySettings(displays[only].Name, displays[only].Attached, mode))
+            return ERROR_INVALID_PARAMETER;
+        layout.push_back({ displays[only].Name, { 0, 0, (LONG)mode.dmPelsWidth, (LONG)mode.dmPelsHeight } });
+    }
+    else if (arrangement == DisplayArrangement::Duplicate)
+    {
+        DWORD width = 0, height = 0;
+
+        for (DWORD i = 0; !displays.empty(); i++)
+        {
+            DEVMODEW candidate = { };
+            bool shared = true;
+
+            candidate.dmSize = sizeof(candidate);
+            if (!EnumDisplaySettingsExW(displays[0].Name.c_str(), i, &candidate, 0))
+                break;
+            if ((ULONGLONG)candidate.dmPelsWidth * candidate.dmPelsHeight <= (ULONGLONG)width * height)
+                continue;
+            for (size_t j = 1; j < displays.size() && shared; j++)
+            {
+                DEVMODEW other = { };
+                bool found = false;
+
+                other.dmSize = sizeof(other);
+                for (DWORD k = 0; !found && EnumDisplaySettingsExW(displays[j].Name.c_str(), k, &other, 0); k++)
+                    found = other.dmPelsWidth == candidate.dmPelsWidth && other.dmPelsHeight == candidate.dmPelsHeight;
+                shared = found;
+            }
+            if (shared)
+            {
+                width = candidate.dmPelsWidth;
+                height = candidate.dmPelsHeight;
+            }
+        }
+        if (width == 0)
+            return ERROR_BAD_CONFIGURATION;
+        for (const ConnectedDisplay &display : displays)
+            layout.push_back({ display.Name, { 0, 0, (LONG)width, (LONG)height } });
+    }
+    else
+    {
+        LONG right = 0;
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (const ConnectedDisplay &display : displays)
+            {
+                RECT rect, overlap;
+                bool collides = false;
+
+                if ((pass == 0) != display.Primary || !DisplaySettings(display.Name, display.Attached, mode))
+                    continue;
+                SetRect(&rect, 0, 0, (LONG)mode.dmPelsWidth, (LONG)mode.dmPelsHeight);
+                if (display.Attached)
+                    OffsetRect(&rect, mode.dmPosition.x, mode.dmPosition.y);
+                for (const PlacedDisplay &placed : layout)
+                    collides = collides || IntersectRect(&overlap, &rect, &placed.Rect);
+                if (!display.Attached || collides)
+                    OffsetRect(&rect, right - rect.left, -rect.top);
+                right = (std::max)(right, rect.right);
+                layout.push_back({ display.Name, rect });
+            }
+        }
+    }
+    return ApplyDisplayLayout(layout);
+}
+
+static LONG
+MakeMainDisplay(const std::wstring &name)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+    std::vector<PlacedDisplay> layout;
+    POINT origin = { 0, 0 };
+    bool known = false;
+
+    for (const ConnectedDisplay &display : displays)
+    {
+        DEVMODEW mode;
+
+        if (!display.Attached || !DisplaySettings(display.Name, true, mode))
+            continue;
+        layout.push_back({ display.Name, { mode.dmPosition.x, mode.dmPosition.y,
+                                           mode.dmPosition.x + (LONG)mode.dmPelsWidth,
+                                           mode.dmPosition.y + (LONG)mode.dmPelsHeight } });
+        if (display.Name == name)
+        {
+            origin.x = mode.dmPosition.x;
+            origin.y = mode.dmPosition.y;
+            known = true;
+        }
+    }
+    if (!known)
+        return ERROR_INVALID_PARAMETER;
+    for (PlacedDisplay &placed : layout)
+        OffsetRect(&placed.Rect, -origin.x, -origin.y);
+    return ApplyDisplayLayout(layout);
+}
+
+/* systemsettings /selftest display-layout duplicate|extend|only <n>|main <n>, n counted from 1 as the page numbers them */
+int
+RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+    size_t index = argc >= 5 ? (size_t)_wtoi(argv[4]) - 1 : displays.size();
+
+    if (argc >= 4 && !lstrcmpiW(argv[3], L"duplicate"))
+        return (int)ArrangeDisplays(DisplayArrangement::Duplicate, 0);
+    if (argc >= 4 && !lstrcmpiW(argv[3], L"extend"))
+        return (int)ArrangeDisplays(DisplayArrangement::Extend, 0);
+    if (argc >= 5 && !lstrcmpiW(argv[3], L"only"))
+        return (int)ArrangeDisplays(DisplayArrangement::ShowOnly, index);
+    if (argc >= 5 && !lstrcmpiW(argv[3], L"main") && index < displays.size())
+        return (int)MakeMainDisplay(displays[index].Name);
+    return ERROR_INVALID_PARAMETER;
 }
 
 static LRESULT CALLBACK
@@ -347,6 +569,7 @@ BuildDisplay(PageBuilder &page)
         page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", false, nullptr);
         page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
         return;
     }
@@ -400,14 +623,32 @@ BuildDisplay(PageBuilder &page)
 
     {
         std::vector<ConnectedDisplay> displays = ConnectedDisplays();
-        size_t attached = 0, primary = 0;
+        size_t attached = 0, only = 0;
+        bool sameOrigin = true;
+        POINT origin = { 0, 0 };
+        int arrangement = -1;
 
         for (size_t i = 0; i < displays.size(); i++)
         {
-            attached += displays[i].Attached ? 1 : 0;
-            if (displays[i].Primary)
-                primary = i;
+            DEVMODEW mode;
+
+            if (!displays[i].Attached)
+                continue;
+            attached++;
+            only = i;
+            if (!DisplaySettings(displays[i].Name, true, mode))
+                continue;
+            if (attached == 1)
+            {
+                origin.x = mode.dmPosition.x;
+                origin.y = mode.dmPosition.y;
+            }
+            sameOrigin = sameOrigin && mode.dmPosition.x == origin.x && mode.dmPosition.y == origin.y;
         }
+        if (attached == 1)
+            arrangement = 2 + (int)only;
+        else if (attached == displays.size())
+            arrangement = sameOrigin ? 0 : 1;
         if (displays.size() > 1)
         {
             page.Group(Str(IDS_MULTIPLE_DISPLAYS));
@@ -415,48 +656,35 @@ BuildDisplay(PageBuilder &page)
                         Str(IDS_IDENTIFY_BUTTON), [](int) { IdentifyDisplays(); });
 
             options.clear();
+            options.push_back(Str(IDS_DUPLICATE_DISPLAYS));
             options.push_back(Str(IDS_EXTEND_DISPLAYS));
-            options.push_back(Format(IDS_SHOW_ONLY_ON, (int)primary + 1));
-            /* TODO: duplicating displays and showing only on a display other than the main one */
+            for (size_t i = 0; i < displays.size(); i++)
+                options.push_back(Format(IDS_SHOW_ONLY_ON, (int)i + 1));
             page.Choice(Str(IDS_MULTIPLE_DISPLAYS), Str(IDS_MULTIPLE_DISPLAYS_DESC), L"desktop_20_regular",
-                        options, attached == displays.size() ? 0 : attached == 1 ? 1 : -1,
-                        [host, displays](int index)
+                        options, arrangement,
+                        [host](int index)
                         {
-                            LONG x = GetSystemMetrics(SM_CXSCREEN);
-                            bool staged = true;
+                            LONG result = index == 0 ? ArrangeDisplays(DisplayArrangement::Duplicate, 0) :
+                                          index == 1 ? ArrangeDisplays(DisplayArrangement::Extend, 0) :
+                                          ArrangeDisplays(DisplayArrangement::ShowOnly, (size_t)index - 2);
 
-                            for (size_t i = 0; i < displays.size(); i++)
-                            {
-                                DEVMODEW mode = { };
-
-                                if (displays[i].Primary)
-                                    continue;
-                                if (index == 0 && displays[i].Attached)
-                                {
-                                    mode.dmSize = sizeof(mode);
-                                    if (EnumDisplaySettingsExW(displays[i].Name.c_str(), ENUM_CURRENT_SETTINGS, &mode, 0))
-                                        x = (std::max)(x, mode.dmPosition.x + (LONG)mode.dmPelsWidth);
-                                    continue;
-                                }
-                                if (index == 0)
-                                {
-                                    staged = StageDisplay(displays[i].Name, true, x, 0) && staged;
-                                    mode.dmSize = sizeof(mode);
-                                    if (EnumDisplaySettingsExW(displays[i].Name.c_str(), 0, &mode, 0))
-                                        x += (LONG)mode.dmPelsWidth;
-                                }
-                                else if (displays[i].Attached)
-                                {
-                                    staged = StageDisplay(displays[i].Name, false, 0, 0) && staged;
-                                }
-                            }
-                            if (!staged)
-                            {
-                                ShowError(host->Window(), ERROR_GEN_FAILURE);
-                                return;
-                            }
-                            ApplyStagedDisplays(host->Window());
+                            if (result != ERROR_SUCCESS)
+                                ShowError(host->Window(), (DWORD)result);
                         });
+            for (size_t i = 0; i < displays.size(); i++)
+            {
+                if (displays[i].Name != device)
+                    continue;
+                page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", displays[i].Primary,
+                            [host, device](int)
+                            {
+                                LONG result = MakeMainDisplay(device);
+
+                                if (result != ERROR_SUCCESS)
+                                    ShowError(host->Window(), (DWORD)result);
+                                host->Refresh();
+                            }).Enabled = !displays[i].Primary && attached > 1 && arrangement == 1;
+            }
         }
 
         for (size_t i = 0; i < displays.size(); i++)

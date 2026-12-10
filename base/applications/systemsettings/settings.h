@@ -396,6 +396,7 @@ void BuildRecovery(PageBuilder &page);
 void BuildBootLoader(PageBuilder &page);
 void BuildBootEntry(PageBuilder &page);
 int RunBootLoaderSelfTest(LPCWSTR mode, LPCWSTR log);
+int RunDisplayLayoutSelfTest(int argc, LPWSTR *argv);
 void BuildDevices(PageBuilder &page);
 void BuildBluetooth(PageBuilder &page);
 void BuildMouse(PageBuilder &page);

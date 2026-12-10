@@ -2397,6 +2397,10 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
             failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
             CoUninitialize();
         }
+        else if (!lstrcmpiW(argv[2], L"display-layout"))
+        {
+            failures = RunDisplayLayoutSelfTest(argc, argv);
+        }
         else
         {
             failures = RunBootLoaderSelfTest(argv[2], argc >= 4 ? argv[3] : NULL);
