@@ -965,24 +965,30 @@ static void test_get_default_provider(void)
 	}
 	
 	/* check pdwReserved for NULL */
+	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, &notNull, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==ERROR_INVALID_PARAMETER, "expected %i, got %ld\n",
 		ERROR_INVALID_PARAMETER, GetLastError());
+	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	
 	/* check for invalid flag */
 	flags = 0xdeadbeef;
+	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==NTE_BAD_FLAGS, "expected %ld, got %ld\n",
 		NTE_BAD_FLAGS, GetLastError());
+	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	flags = CRYPT_MACHINE_DEFAULT;
 	
 	/* check for invalid prov type */
 	provType = 0xdeadbeef;
+	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(!result && (GetLastError() == NTE_BAD_PROV_TYPE ||
 	               GetLastError() == ERROR_INVALID_PARAMETER),
 		"expected NTE_BAD_PROV_TYPE or ERROR_INVALID_PARAMETER, got %ld/%ld\n",
 		result, GetLastError());
+	ok(provNameSize == 0xdeadbeef, "provNameSize changed to %ld on failure\n", provNameSize);
 	provType = PROV_RSA_FULL;
 	
 	SetLastError(0);
@@ -996,10 +1002,12 @@ static void test_get_default_provider(void)
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==ERROR_MORE_DATA, "expected %i, got %ld\n",
 		ERROR_MORE_DATA, GetLastError());
+	ok(provNameSize == cbProvName, "expected required size %ld, got %ld\n", cbProvName, provNameSize);
 		
 	LocalFree(provName);
 	
 	/* check expected versus actual values returned */
+	provNameSize = 0;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, NULL, &provNameSize);
 	ok(result && provNameSize==cbProvName, "expected %ld, got %ld\n", cbProvName, provNameSize);
 	provNameSize = cbProvName;
@@ -1007,7 +1015,6 @@ static void test_get_default_provider(void)
 	if (!(provName = LocalAlloc(LMEM_ZEROINIT, provNameSize)))
 		return;
 	
-	provNameSize = 0xdeadbeef;
 	result = pCryptGetDefaultProviderA(provType, NULL, flags, provName, &provNameSize);
 	ok(result, "expected TRUE, got %ld\n", result);
 	if(pszProvName)
