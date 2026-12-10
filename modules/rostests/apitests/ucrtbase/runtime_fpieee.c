@@ -957,6 +957,28 @@ static void TriggerMemoryDivideRoundOverflow(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerDivideInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Left = 1.1;
+    static volatile double Right = 0.3;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movsd %[right], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = 1.1;
+    volatile double Right = 0.3;
+
+    DivideSink = Left / Right;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerDivideInvalid(void)
 {
 #if defined(_M_AMD64)
@@ -1192,6 +1214,10 @@ START_TEST(runtime_fpieee_child)
                 TriggerSubtractOverflow();
             }
         }
+        else if (InexactMode)
+        {
+            TriggerDivideInexact();
+        }
         else if (InvalidMode)
         {
             if (MemoryMode)
@@ -1322,6 +1348,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "addinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:3ff4cccccccccccd:0;");
     RunFpieeeCase(ExePath, "subinexactexecute", "fp:c000008f:0:0:1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:0:1;");
     RunFpieeeCase(ExePath, "subinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:3ff4cccccccccccd:0;");
+    RunFpieeeCase(ExePath, "divinexactexecute", "fp:c000008f:0:0:1:1:0:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:400d555555555556:0;");
     RunFpieeeCase(ExePath, "mulexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
