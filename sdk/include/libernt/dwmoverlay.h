@@ -8,6 +8,7 @@
 #pragma once
 
 #include <d3d11.h>
+#include <dwmframe.h>
 
 #define DWM_MAX_OVERLAY_PLANES 2
 
@@ -35,3 +36,14 @@ struct IDwmOverlaySwapChain : public IUnknown
 
 static const IID IID_IDwmOverlaySwapChain =
     {0x6f1c3a52, 0x9d4e, 0x4b7a, {0x8e, 0x2f, 0x5a, 0x0d, 0x9c, 0x3b, 0x7e, 0x14}};
+
+/* Optional move metadata alongside the pixels of a cross-adapter frame. */
+struct IDwmMoveSwapChain : public IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE PresentWithMoves(
+        UINT SyncInterval, const DXGI_PRESENT_PARAMETERS *Parameters,
+        UINT MoveCount, const DWM_MOVE_RECT *Moves) = 0;
+};
+
+static const IID IID_IDwmMoveSwapChain =
+    {0x8c860f84, 0xbe2f, 0x4c47, {0x9d, 0xfd, 0xfc, 0x58, 0xea, 0xe7, 0xed, 0xd2}};

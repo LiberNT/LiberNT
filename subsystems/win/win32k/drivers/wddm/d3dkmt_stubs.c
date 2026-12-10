@@ -29,6 +29,7 @@
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
 #include <libernt/ntdcomp.h>
+#include <libernt/dwmframe.h>
 
 struct _D3DKMT_ISFEATUREENABLED;
 struct _D3DKMT_QUERYFSEBLOCK;
@@ -2139,6 +2140,7 @@ D3DKMTPresent(
     D3DKMT_PRESENT Captured;
     const ULONG PresentSize = RXGK_D3DKMT_PRESENT_WIRE_SIZE;
     CONST RECT *UserSubRects;
+    D3DKMT_PRESENT_RGNS *CallerRegions;
     RECT *CapturedSubRects = NULL;
     SIZE_T SubRectBytes = 0;
     ULONG_PTR Information = 0;
@@ -2153,6 +2155,15 @@ D3DKMTPresent(
         return WddmBridgeRejectBadBuffer(Status);
 
     UserSubRects = Captured.pSrcSubRects;
+    CallerRegions = Captured.pPresentRegions;
+    Captured.pPresentRegions = NULL;
+    /* Only forward the syscall's registered kernel copies of the move hints. */
+    if (CallerRegions != NULL &&
+        WddmBridgeIsTrustedKernelBuffer(CallerRegions, sizeof(*CallerRegions)) &&
+        CallerRegions->MoveRectCount != 0 && CallerRegions->MoveRectCount <= DWM_PRESENT_MAX_MOVES &&
+        WddmBridgeIsTrustedKernelBuffer(CallerRegions->pMoveRects,
+            CallerRegions->MoveRectCount * sizeof(CallerRegions->pMoveRects[0])))
+        Captured.pPresentRegions = CallerRegions;
     Status = WddmBridgeCaptureArray(
                  UserSubRects,
                  Captured.SubRectCnt,
@@ -2186,6 +2197,7 @@ D3DKMTPresent(
     if (NT_SUCCESS(Status))
     {
         Captured.pSrcSubRects = UserSubRects;
+        Captured.pPresentRegions = CallerRegions;
         Status = WddmBridgeSafeCopyTo(pData, &Captured, PresentSize);
     }
 

@@ -4632,6 +4632,8 @@ DxgkDisplayPresentCrossAdapter(
     _In_ SIZE_T SourceSize,
     _In_reads_opt_(RectCount) const RECT *Rects,
     _In_ ULONG RectCount,
+    _In_reads_opt_(MoveCount) const DWM_MOVE_RECT *Moves,
+    _In_ ULONG MoveCount,
     _In_ ULONG64 CompositorGeneration)
 {
     C_ASSERT(sizeof(RECT) == sizeof(RECTL));
@@ -4651,8 +4653,8 @@ DxgkDisplayPresentCrossAdapter(
                                    SourceSize,
                                    (const RECTL *)Rects,
                                    RectCount,
-                                   NULL,
-                                   0,
+                                   Moves,
+                                   MoveCount,
                                    CompositorGeneration,
                                    "cross-adapter");
 }

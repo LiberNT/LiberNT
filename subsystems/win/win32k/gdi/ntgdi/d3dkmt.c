@@ -7,6 +7,7 @@
 
 #include <win32k.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include <libernt/dwmframe.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
 #include <libernt/rddm/rxgkntgdi.h>
@@ -1142,6 +1143,10 @@ NtGdiDdDDIPresent(_In_ D3DKMT_PRESENT* unnamedParam1)
     SIZE_T SubRectBytes = 0;
     WDDM_BRIDGE_TRUSTED_BUFFER TrustedPresent;
     WDDM_BRIDGE_TRUSTED_BUFFER TrustedSubRects;
+    WDDM_BRIDGE_TRUSTED_BUFFER TrustedRegions, TrustedMoves;
+    D3DKMT_PRESENT_RGNS *UserRegions;
+    D3DKMT_PRESENT_RGNS Regions;
+    D3DKMT_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
     NTSTATUS Status;
 
     RtlZeroMemory(&Captured, sizeof(Captured));
@@ -1163,6 +1168,8 @@ NtGdiDdDDIPresent(_In_ D3DKMT_PRESENT* unnamedParam1)
         return STATUS_PROCEDURE_NOT_FOUND;
 
     UserSubRects = Captured.pSrcSubRects;
+    UserRegions = Captured.pPresentRegions;
+    Captured.pPresentRegions = NULL;
     if (Captured.SubRectCnt != 0)
     {
         if (Captured.pSrcSubRects == NULL ||
@@ -1215,6 +1222,33 @@ NtGdiDdDDIPresent(_In_ D3DKMT_PRESENT* unnamedParam1)
                              Captured.hWindow, &Captured.SrcRect,
                              &Captured.DstRect, &OutputSource);
 
+        if (GpuOutput && UserRegions && Captured.SubRectCnt &&
+            Captured.Flags.Blt && Captured.Flags.SrcRectValid && Captured.Flags.DstRectValid)
+        {
+            _SEH2_TRY
+            {
+                if (ExGetPreviousMode() != KernelMode)
+                    ProbeForRead(UserRegions, sizeof(Regions), 1);
+                RtlCopyMemory(&Regions, UserRegions, sizeof(Regions));
+                if (Regions.MoveRectCount && Regions.MoveRectCount <= DWM_PRESENT_MAX_MOVES && Regions.pMoveRects)
+                {
+                    SIZE_T MoveBytes = Regions.MoveRectCount * sizeof(Moves[0]);
+                    if (ExGetPreviousMode() != KernelMode)
+                        ProbeForRead(Regions.pMoveRects, MoveBytes, 1);
+                    RtlCopyMemory(Moves, Regions.pMoveRects, MoveBytes);
+                    Regions.pMoveRects = Moves;
+                    Regions.DirtyRectCount = 0;
+                    Regions.pDirtyRects = NULL;
+                    Captured.pPresentRegions = &Regions;
+                }
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Captured.pPresentRegions = NULL;
+            }
+            _SEH2_END;
+        }
+
         if (Captured.Flags.Blt && !Captured.Flags.Flip &&
             Captured.hSource != 0 && Captured.hDestination == 0 &&
             Captured.SubRectCnt == 0 && Captured.Flags.SrcRectValid &&
@@ -1231,13 +1265,24 @@ NtGdiDdDDIPresent(_In_ D3DKMT_PRESENT* unnamedParam1)
     WddmBridgeTrustKernelBuffer(&TrustedPresent, &Captured, sizeof(Captured));
     if (CapturedSubRects != NULL)
         WddmBridgeTrustKernelBuffer(&TrustedSubRects, CapturedSubRects, SubRectBytes);
+    if (Captured.pPresentRegions != NULL)
+    {
+        WddmBridgeTrustKernelBuffer(&TrustedRegions, &Regions, sizeof(Regions));
+        WddmBridgeTrustKernelBuffer(&TrustedMoves, Moves, Regions.MoveRectCount * sizeof(Moves[0]));
+    }
     Status = DxgAdapterCallbacks.RxgkIntPfnPresent(&Captured);
+    if (Captured.pPresentRegions != NULL)
+    {
+        WddmBridgeDistrustKernelBuffer(&TrustedMoves);
+        WddmBridgeDistrustKernelBuffer(&TrustedRegions);
+    }
     if (CapturedSubRects != NULL)
         WddmBridgeDistrustKernelBuffer(&TrustedSubRects);
     WddmBridgeDistrustKernelBuffer(&TrustedPresent);
     if (NT_SUCCESS(Status))
     {
         Captured.pSrcSubRects = UserSubRects;
+        Captured.pPresentRegions = UserRegions;
         _SEH2_TRY
         {
             if (ExGetPreviousMode() != KernelMode)
