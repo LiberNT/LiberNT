@@ -239,7 +239,35 @@ DxgkpPublishChildConnection(
     KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
     if (Found != NULL)
         *Found = ChildFound;
+    if (Changed && NewConnected &&
+        InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0)
+    {
+        IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
+    }
     return Changed;
+}
+
+BOOLEAN
+DxgkPnpHasConnectedMonitor(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Index;
+    BOOLEAN Connected = FALSE;
+
+    ASSERT(Adapter != NULL);
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead && !Connected; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        Connected = Child->Present && Child->Connected && Child->Descriptor.ChildDeviceType == TypeVideoOutput;
+    }
+    for (Index = 0; Index < Adapter->ChildConnectionRecordCount && !Connected; Index++)
+        Connected = Adapter->ChildConnectionRecords[Index].Observed && Adapter->ChildConnectionRecords[Index].Connected;
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    return Connected;
 }
 
 NTSTATUS
@@ -2049,6 +2077,11 @@ DxgkpQueryBusRelations(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
 
         *Relations = Rel;
+        if (InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0 &&
+            DxgkPnpHasConnectedMonitor(Adapter))
+        {
+            IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
+        }
     }
 
     return STATUS_SUCCESS;
