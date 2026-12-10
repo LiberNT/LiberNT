@@ -2052,6 +2052,31 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
     return hr;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_apply_string_default(HRESULT status, const struct uia_prop_info *property,
+        BOOL ignore_default, VARIANT *value)
+{
+    IUnknown *not_supported;
+    BSTR empty;
+
+    if (FAILED(status) || ignore_default || property->type != UIAutomationType_String || V_VT(value) != VT_UNKNOWN)
+        return status;
+
+    UiaGetReservedNotSupportedValue(&not_supported);
+    if (V_UNKNOWN(value) != not_supported)
+        return status;
+
+    empty = SysAllocString(L"");
+    if (!empty)
+        return E_OUTOFMEMORY;
+
+    VariantClear(value);
+    V_VT(value) = VT_BSTR;
+    V_BSTR(value) = empty;
+    return status;
+}
+#endif
+
 static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement9 *iface, PROPERTYID prop_id,
         BOOL ignore_default, VARIANT *ret_val)
 {
@@ -2071,12 +2096,15 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 #ifdef __REACTOS__
     if (!element->node)
         return E_FAIL;
-#endif
-
+#else
     if (!ignore_default)
         FIXME("Default values currently unimplemented\n");
+#endif
 
     hr = UiaGetPropertyValue(element->node, prop_id, ret_val);
+#ifdef __REACTOS__
+    hr = uia_apply_string_default(hr, prop_info, ignore_default, ret_val);
+#endif
     if (FAILED(hr))
         return hr;
 
@@ -2108,8 +2136,10 @@ static int __cdecl uia_cached_property_id_compare(const void *a, const void *b)
 static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9 *iface, PROPERTYID prop_id,
         BOOL ignore_default, VARIANT *ret_val)
 {
+    const struct uia_prop_info *prop_info = uia_prop_info_from_id(prop_id);
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
-    struct uia_cache_property *cache_prop = NULL;
+    struct uia_cache_property *cache_prop;
+    HRESULT hr;
 
     TRACE("%p, %d, %d, %p\n", iface, prop_id, ignore_default, ret_val);
 
@@ -2117,18 +2147,22 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
         return E_POINTER;
 
     VariantInit(ret_val);
-    if (!uia_prop_info_from_id(prop_id) || !element->cached_props)
+    if (!prop_info || !element->cached_props)
         return E_INVALIDARG;
-
+#ifndef __REACTOS__
     if (!ignore_default)
         FIXME("Default values currently unimplemented\n");
+#endif
 
     if (!(cache_prop = bsearch(&prop_id, element->cached_props, element->cached_props_count, sizeof(*cache_prop),
             uia_cached_property_id_compare)))
         return E_INVALIDARG;
 
-    VariantCopy(ret_val, &cache_prop->prop_val);
-    return S_OK;
+    hr = VariantCopy(ret_val, &cache_prop->prop_val);
+#ifdef __REACTOS__
+    hr = uia_apply_string_default(hr, prop_info, ignore_default, ret_val);
+#endif
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,

@@ -597,6 +597,108 @@ static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
     IUIAutomationCacheRequest_Release(cache_req);
 }
 
+static void check_string_property(HRESULT hr, VARIANT *value, const WCHAR *expected, const char *what)
+{
+    ok(hr == S_OK, "%s returned %#lx\n", what, hr);
+    ok(V_VT(value) == VT_BSTR, "%s returned variant type %u\n", what, V_VT(value));
+    if (V_VT(value) == VT_BSTR)
+        ok(V_BSTR(value) && !lstrcmpW(V_BSTR(value), expected), "%s returned %s\n", what,
+                wine_dbgstr_w(V_BSTR(value)));
+    VariantClear(value);
+}
+
+static void check_unsupported_property(HRESULT hr, VARIANT *value, IUnknown *expected, const char *what)
+{
+    ok(hr == S_OK, "%s returned %#lx\n", what, hr);
+    ok(V_VT(value) == VT_UNKNOWN && V_UNKNOWN(value) == expected,
+            "%s returned type %u, expected the unsupported value\n", what, V_VT(value));
+    VariantClear(value);
+}
+
+static void test_property_getters(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUnknown *not_supported = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_get_ReservedNotSupportedValue(uia, &not_supported);
+    ok(hr == S_OK && not_supported, "Getting the unsupported value returned %#lx, %p\n", hr, not_supported);
+    if (!not_supported)
+        return;
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "ElementFromHandle returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    VariantInit(&value);
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_NamePropertyId, &value);
+    check_string_property(hr, &value, L"Root", "current name");
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_FullDescriptionPropertyId, &value);
+    check_string_property(hr, &value, L"", "current description");
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_FullDescriptionPropertyId, FALSE, &value);
+    check_string_property(hr, &value, L"", "current description with defaults");
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_FullDescriptionPropertyId, TRUE, &value);
+    check_unsupported_property(hr, &value, not_supported, "current description without defaults");
+
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_NamePropertyId, NULL);
+    ok(hr == E_POINTER, "Current property with null output returned %#lx\n", hr);
+    V_VT(&value) = VT_I4;
+    hr = IUIAutomationElement_GetCachedPropertyValue(element, UIA_NamePropertyId, &value);
+    ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY,
+            "Uncached name returned %#lx with variant type %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_FullDescriptionPropertyId);
+    ok(hr == S_OK, "Adding the description returned %#lx\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+    ok(hr == S_OK && cached, "BuildUpdatedCache returned %#lx, %p\n", hr, cached);
+    if (!cached)
+        goto done;
+
+    hr = IUIAutomationElement_GetCachedPropertyValue(cached, UIA_NamePropertyId, &value);
+    check_string_property(hr, &value, L"Root", "cached name");
+    hr = IUIAutomationElement_GetCachedPropertyValueEx(cached, UIA_FullDescriptionPropertyId, TRUE, &value);
+    check_unsupported_property(hr, &value, not_supported, "cached description without defaults");
+    hr = IUIAutomationElement_GetCachedPropertyValue(cached, UIA_FullDescriptionPropertyId, &value);
+    check_string_property(hr, &value, L"", "cached description");
+    hr = IUIAutomationElement_GetCachedPropertyValueEx(cached, UIA_FullDescriptionPropertyId, FALSE, &value);
+    check_string_property(hr, &value, L"", "cached description with defaults");
+
+    hr = IUIAutomationElement_GetCachedPropertyValue(cached, UIA_NamePropertyId, NULL);
+    ok(hr == E_POINTER, "Cached property with null output returned %#lx\n", hr);
+    V_VT(&value) = VT_I4;
+    hr = IUIAutomationElement_GetCachedPropertyValue(cached, UIA_ItemStatusPropertyId, &value);
+    ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY,
+            "Unrequested property returned %#lx with variant type %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+    V_VT(&value) = VT_I4;
+    hr = IUIAutomationElement_GetCurrentPropertyValue(cached, UIA_NamePropertyId, &value);
+    ok(hr == E_FAIL && V_VT(&value) == VT_EMPTY,
+            "Cache-only current name returned %#lx with variant type %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+    V_VT(&value) = VT_I4;
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(cached, 39999, TRUE, &value);
+    ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY,
+            "Invalid cache-only current property returned %#lx with variant type %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+
+done:
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (element)
+        IUIAutomationElement_Release(element);
+    IUnknown_Release(not_supported);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -624,6 +726,7 @@ START_TEST(CacheRequest)
     test_tree_scope_values(uia);
     test_cached_children(uia, hwnd);
     test_element_mode_none(uia, hwnd);
+    test_property_getters(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
