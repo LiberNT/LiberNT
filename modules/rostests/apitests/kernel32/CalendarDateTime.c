@@ -500,13 +500,15 @@ static void TestOwnCalendarConversions(void)
     };
     static const struct
     {
-        WORD Year, Month, Day;
+        WORD Year, Month, Day, DayOfWeek;
         CALID CalId;
     } OutOfRange[] =
     {
-        { 2239,  9, 30, CAL_HEBREW },
-        { 1900,  4, 29, CAL_UMALQURA },
-        { 2077, 11, 17, CAL_UMALQURA },
+        { 1867, 12, 31, 2, CAL_JAPAN },
+        { 1911, 12, 31, 0, CAL_TAIWAN },
+        { 2239,  9, 30, 1, CAL_HEBREW },
+        { 1900,  4, 29, 0, CAL_UMALQURA },
+        { 2077, 11, 17, 3, CAL_UMALQURA },
     };
     SYSTEMTIME st, Back;
     CALDATETIME Cal;
@@ -548,6 +550,12 @@ static void TestOwnCalendarConversions(void)
         st.wYear = OutOfRange[i].Year;
         st.wMonth = OutOfRange[i].Month;
         st.wDay = OutOfRange[i].Day;
+        st.wDayOfWeek = OutOfRange[i].DayOfWeek;
+        SetLastError(0xdeadbeef);
+        Ret = pConvertSystemTimeToCalDateTime(&st, OutOfRange[i].CalId, &Cal);
+        ok_error(Ret, ERROR_NOT_OWNER);
+
+        st.wDayOfWeek = (st.wDayOfWeek + 1) % 7;
         SetLastError(0xdeadbeef);
         Ret = pConvertSystemTimeToCalDateTime(&st, OutOfRange[i].CalId, &Cal);
         ok_error(Ret, ERROR_INVALID_PARAMETER);
