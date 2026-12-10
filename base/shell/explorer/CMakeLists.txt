@@ -16,6 +16,8 @@ list(APPEND SOURCE
     startctxmnu.cpp
     startmnu.cpp
     startmnu2.cpp
+    startmnusearch.cpp
+    startmnusearchengine.cpp
     startmnucust.cpp
     startmnusite.cpp
     startup.cpp
