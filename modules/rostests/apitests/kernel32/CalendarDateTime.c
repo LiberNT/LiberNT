@@ -1569,6 +1569,40 @@ static void TestEarlyCalendarLeapYears(void)
     }
 }
 
+static void TestJapaneseEraLeapYears(void)
+{
+    static const struct
+    {
+        UINT Era, Year;
+        BOOL Leap;
+        DWORD Error;
+    } Cases[] =
+    {
+        {1, 133, TRUE, ERROR_SUCCESS},
+        {2, 89, TRUE, ERROR_SUCCESS},
+        {3, 75, TRUE, ERROR_SUCCESS},
+        {4, 40, TRUE, ERROR_SUCCESS},
+        {5, 86, TRUE, ERROR_SUCCESS},
+        {1, 8132, FALSE, ERROR_SUCCESS},
+        {5, 7981, FALSE, ERROR_SUCCESS},
+        {4, 8012, FALSE, ERROR_NOT_OWNER},
+        {0, 1, FALSE, ERROR_NOT_OWNER},
+        {6, 1, FALSE, ERROR_NOT_OWNER},
+    };
+    UINT i;
+    BOOL Result;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(ERROR_SUCCESS);
+        Result = pIsCalendarLeapYear(CAL_JAPAN, Cases[i].Year, Cases[i].Era);
+        Error = GetLastError();
+        ok(Result == Cases[i].Leap && Error == Cases[i].Error,
+           "Era %u, year %u: got %d, error %lu.\n", Cases[i].Era, Cases[i].Year, Result, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1591,6 +1625,7 @@ START_TEST(CalendarDateTime)
 
     TestIsCalendarLeapYear();
     TestEarlyCalendarLeapYears();
+    TestJapaneseEraLeapYears();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
