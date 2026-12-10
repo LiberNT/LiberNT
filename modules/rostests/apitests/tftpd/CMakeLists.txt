@@ -1,0 +1,6 @@
+add_executable(tftpd_apitest CleanReq.cpp testlist.c)
+target_include_directories(tftpd_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/services/tftpd)
+target_compile_definitions(tftpd_apitest PRIVATE strcasecmp=_stricmp)
+set_module_type(tftpd_apitest win32cui)
+add_importlibs(tftpd_apitest advapi32 ws2_32 iphlpapi msvcrt kernel32)
+add_rostests_file(TARGET tftpd_apitest)
