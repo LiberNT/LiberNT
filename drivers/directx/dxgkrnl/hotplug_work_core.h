@@ -163,4 +163,12 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(
     return Negotiates && !TopologyEmpty;
 }
 
+/* An empty topology is supported on every adapter (WDK, DXGKDDI_ISSUPPORTEDVIDPN); the miniport is not asked. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitAsksSupport(
+    _In_ BOOLEAN Asks,
+    _In_ BOOLEAN TopologyEmpty)
+{
+    return Asks && !TopologyEmpty;
+}
+
 #endif /* _DXGK_HOTPLUG_WORK_CORE_H_ */

@@ -189,6 +189,9 @@ static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(TRUE, TRUE), "the last output unplugged is committed without cofunctional modality");
     ok_bool_true(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(TRUE, FALSE), "a topology with a path is made cofunctional");
     ok_bool_false(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(FALSE, FALSE), "an adapter that does not negotiate is not asked");
+    ok_bool_false(DxgkHotPlugWorkCoreCommitAsksSupport(TRUE, TRUE), "an empty topology is supported without asking the miniport");
+    ok_bool_true(DxgkHotPlugWorkCoreCommitAsksSupport(TRUE, FALSE), "a topology with a path is checked by the miniport");
+    ok_bool_false(DxgkHotPlugWorkCoreCommitAsksSupport(FALSE, FALSE), "an adapter that is not asked stays unasked");
 }
 
 START_TEST(DxgkHotPlugWork)

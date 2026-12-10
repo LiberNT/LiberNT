@@ -2957,10 +2957,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * they can proceed using the pre-seeded mode sets plus CommitVidPn /
      * PresentDisplayOnly.
      */
-    if (!ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        !FullMiniportNegotiatesModes &&
-        DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL)
+    if (DxgkHotPlugWorkCoreCommitAsksSupport(!ForceDodPresentOnlyPath &&
+                                                 !SkipDodVidPnNegotiation &&
+                                                 !FullMiniportNegotiatesModes &&
+                                                 DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL,
+                                             TopologyEmpty))
     {
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
@@ -3659,10 +3660,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * This is the answer that decides the mode set; a driver that still says
      * no cannot be handed timings.
      */
-    if ((!VidPnAccepted || FullMiniportNegotiatesModes) &&
-        !ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL)
+    if (DxgkHotPlugWorkCoreCommitAsksSupport((!VidPnAccepted || FullMiniportNegotiatesModes) &&
+                                                 !ForceDodPresentOnlyPath &&
+                                                 !SkipDodVidPnNegotiation &&
+                                                 DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL,
+                                             TopologyEmpty))
     {
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
