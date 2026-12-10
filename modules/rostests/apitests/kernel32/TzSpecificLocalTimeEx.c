@@ -309,6 +309,36 @@ static void TestAnnualTransitions(void)
     CheckConversions(Cases, ARRAY_SIZE(Cases));
 }
 
+static void TestMissingYearRules(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION,
+                                                      LPTIME_ZONE_INFORMATION))
+{
+    static const LPCWSTR Keys[] = { L"", L"LiberNTLab Example Time" };
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    TIME_ZONE_INFORMATION Result, Sentinel;
+    DWORD Error;
+    ULONG i;
+    BOOLEAN Disabled;
+    BOOL Ret;
+
+    memset(&Sentinel, 0xcc, sizeof(Sentinel));
+    for (i = 0; i < ARRAY_SIZE(Keys); i++)
+    {
+        lstrcpyW(Info.TimeZoneKeyName, Keys[i]);
+        for (Disabled = FALSE; Disabled <= TRUE; Disabled++)
+        {
+            Info.DynamicDaylightTimeDisabled = Disabled;
+            Result = Sentinel;
+            SetLastError(0xdeadbeef);
+            Ret = GetYear(2024, &Info, &Result);
+            Error = GetLastError();
+            ok(!Ret, "Missing zone %lu, disabled %u succeeded\n", i, Disabled);
+            ok(Error == ERROR_FILE_NOT_FOUND, "Missing zone %lu, disabled %u got error %lu\n", i, Disabled, Error);
+            ok(!memcmp(&Result, &Sentinel, sizeof(Result)),
+               "Missing zone %lu, disabled %u changed the year rule\n", i, Disabled);
+        }
+    }
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -374,6 +404,7 @@ START_TEST(GetTimeZoneInformationForYear)
         ok(!memcmp(&Utc, &Back, sizeof(Utc)), "Case %lu: local conversion got hour %u, expected %u\n",
            i, Back.wHour, Utc.wHour);
     }
+    TestMissingYearRules(pGetTimeZoneInformationForYear);
     TestNamedConversions();
     TestFractionalTransitions();
     TestAnnualTransitions();

@@ -78,6 +78,9 @@ K32OpenTimeZoneKey(
     OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
 
+    if (!KeyName[0])
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
     Status = RtlStringCchPrintfW(KeyPath, RTL_NUMBER_OF(KeyPath), L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones\\%s", KeyName);
     if (!NT_SUCCESS(Status))
         return Status;

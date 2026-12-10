@@ -460,14 +460,7 @@ TIME_GetTimeZoneInformationForYear(CONST DYNAMIC_TIME_ZONE_INFORMATION *pDynamic
     DWORD LastError;
 
     if (ExplicitZone)
-    {
-        if (!pDynamicInfo->TimeZoneKeyName[0])
-        {
-            SetLastError(ERROR_FILE_NOT_FOUND);
-            return FALSE;
-        }
         return GetTimeZoneInformationForYear(wYear, (PDYNAMIC_TIME_ZONE_INFORMATION)pDynamicInfo, pInfo);
-    }
 
     if (!pDynamicInfo->DynamicDaylightTimeDisabled)
     {
