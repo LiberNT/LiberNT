@@ -573,7 +573,8 @@ static void write_context_gp_register( CONTEXT *context, ULONG index, ULONG64 va
 
 static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *destination,
                                   ULONG64 *operand2, ULONG *instruction_length,
-                                  BOOL *integer_destination )
+                                  BOOL *integer_destination, BOOL *integer_source,
+                                  ULONG *prefix_length )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -585,6 +586,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     unsigned int opcode;
 
     *integer_destination = FALSE;
+    *integer_source = FALSE;
     for (;;)
     {
         if (ip[pos] == 0xf2)
@@ -605,8 +607,14 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     if (!have_f2_prefix || ip[pos] != 0x0f)
         return FALSE;
 
+    *prefix_length = pos;
     opcode = ip[pos + 1];
-    if (opcode == 0x2c)
+    if (opcode == 0x2a)
+    {
+        *operation = _FpCodeConvert;
+        *integer_source = TRUE;
+    }
+    else if (opcode == 0x2c)
     {
         *operation = _FpCodeConvertTrunc;
         *integer_destination = TRUE;
@@ -712,6 +720,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG destination;
     ULONG instruction_length;
     BOOL integer_destination;
+    BOOL integer_source;
+    ULONG prefix_length;
     ULONG result_format;
     ULONG64 operand1;
     ULONG64 operand2;
@@ -725,10 +735,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     int ret;
 
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
-                              &integer_destination))
+                              &integer_destination, &integer_source, &prefix_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if (integer_source) /* Windows resumes cvtsi2sd after its prefixes. */
+    {
+        context->Rip += prefix_length;
+        return EXCEPTION_CONTINUE_EXECUTION;
     }
 
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
