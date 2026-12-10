@@ -450,22 +450,6 @@ static ULONG CAL_UmAlQuraYearLength(LONG Year)
     return Length;
 }
 
-static VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, PLONG MinDays, PLONG MaxDays)
-{
-    *MinDays = 0;
-    *MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
-
-    if (Context->CalId == CAL_HEBREW)
-    {
-        *MaxDays = CAL_DaysFromDate(2239, 9, 29);
-    }
-    else if (Context->CalId == CAL_UMALQURA)
-    {
-        *MinDays = CAL_DaysFromDate(1900, 4, 30);
-        *MaxDays = CAL_DaysFromDate(2077, 11, 16);
-    }
-}
-
 static LONG CAL_OwnYearStart(const CAL_CONTEXT *Context, LONG Year)
 {
     LONG Days, i;
@@ -487,6 +471,24 @@ static LONG CAL_OwnYearStart(const CAL_CONTEXT *Context, LONG Year)
             Days += (LONG)CAL_UmAlQuraYearLength(i);
         return Days;
     }
+}
+
+static VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinDays, PLONG MaxDays)
+{
+    *MinDays = 0;
+    *MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
+
+    if (Context->CalId == CAL_HEBREW)
+    {
+        *MaxDays = CAL_DaysFromDate(2239, 9, 29);
+    }
+    else if (Context->CalId == CAL_UMALQURA)
+    {
+        *MinDays = CAL_DaysFromDate(1900, 4, 30);
+        *MaxDays = CAL_DaysFromDate(2077, 11, 16);
+    }
+    else if (MinimumYear == 1)
+        *MinDays = CAL_OwnYearStart(Context, 1);
 }
 
 static ULONG CAL_OwnMonthsInYear(const CAL_CONTEXT *Context, LONG Year)
@@ -585,11 +587,11 @@ static LONG CAL_OwnDateToDays(const CAL_CONTEXT *Context, LONG Year, ULONG Month
     return Days + (LONG)Day - 1;
 }
 
-static VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, PLONG MinYear, PLONG MaxYear)
+static VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinYear, PLONG MaxYear)
 {
     LONG MinDays, MaxDays;
 
-    CAL_OwnDayRange(Context, &MinDays, &MaxDays);
+    CAL_OwnDayRange(Context, MinimumYear, &MinDays, &MaxDays);
     *MinYear = CAL_OwnYearOf(Context, MinDays);
     *MaxYear = CAL_OwnYearOf(Context, MaxDays);
 }
@@ -618,14 +620,14 @@ static VOID CAL_OwnFromMonthIndex(const CAL_CONTEXT *Context, LONGLONG Index, PL
     *Month = (ULONG)(Index - CAL_HebrewMonthsBefore(*Year)) + 1;
 }
 
-static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
+static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days)
 {
     CAL_CONTEXT Context;
     LONG MinDays, MaxDays, MinYear, MaxYear, Result;
 
     CAL_InitContext(&Context, CalDateTime->CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
-    CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+    CAL_OwnDayRange(&Context, MinimumYear, &MinDays, &MaxDays);
+    CAL_OwnYearRange(&Context, MinimumYear, &MinYear, &MaxYear);
 
     if (CalDateTime->Era != 1)
     {
@@ -659,14 +661,14 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
     return TRUE;
 }
 
-static BOOL CAL_OwnFromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
+static BOOL CAL_OwnFromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_CONTEXT Context;
     LONG MinDays, MaxDays, Year, Remaining;
     ULONG Month;
 
     CAL_InitContext(&Context, CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
+    CAL_OwnDayRange(&Context, MinimumYear, &MinDays, &MaxDays);
     if (Days < MinDays || Days > MaxDays)
     {
         SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
@@ -799,7 +801,7 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG 
     }
 
     if (CAL_HasOwnMonths(CalDateTime->CalId))
-        return CAL_OwnToDays(CalDateTime, Days);
+        return CAL_OwnToDays(CalDateTime, MinimumYear, Days);
 
     if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year,
                                          MinimumYear, TRUE, &GregorianYear))
@@ -841,7 +843,7 @@ static BOOL CAL_FromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIM
     ULONG Count, Era, Year, Month, Day;
 
     if (CAL_HasOwnMonths(CalId))
-        return CAL_OwnFromDays(CalId, Days, CalDateTime);
+        return CAL_OwnFromDays(CalId, MinimumYear, Days, CalDateTime);
 
     Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count)
@@ -904,8 +906,8 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
     ULONG Month, Day;
 
     CAL_InitContext(&Context, CalDateTime->CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
-    CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+    CAL_OwnDayRange(&Context, 1, &MinDays, &MaxDays);
+    CAL_OwnYearRange(&Context, 1, &MinYear, &MaxYear);
 
     switch (Unit)
     {
@@ -1205,7 +1207,7 @@ IsCalendarLeapYear(
     if (CAL_HasOwnMonths(calId))
     {
         CAL_InitContext(&Context, calId);
-        CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+        CAL_OwnYearRange(&Context, CAL_FIRST_YEAR, &MinYear, &MaxYear);
         if (calId == CAL_HEBREW)
             MinYear = 5343;
         else if (calId == CAL_HIJRI || calId == CAL_PERSIAN)
@@ -1467,7 +1469,7 @@ GetCalendarSupportedDateRange(
     if (CAL_HasOwnMonths(Calendar))
     {
         CAL_InitContext(&Context, Calendar);
-        CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
+        CAL_OwnDayRange(&Context, CAL_FIRST_YEAR, &MinDays, &MaxDays);
     }
     else if (CAL_GetEras(Calendar, CAL_FIRST_YEAR, Eras, ARRAYSIZE(Eras)))
     {

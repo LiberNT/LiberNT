@@ -1893,6 +1893,63 @@ static void TestCalendarAdjustmentUnitErrors(void)
     }
 }
 
+static void TestEarlyOwnCalendarAdjustments(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        UINT Year, Month, Day, Weekday;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_HIJRI, 1, 1, 1, 1, 4}, DayUnit, 1, 1, 1, 2, 5, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4}, MonthUnit, 1, 1, 2, 1, 6, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4}, YearUnit, 1, 2, 1, 1, 1, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 1, 1, 4}, DayUnit, -1, 0, 0, 0, 0, ERROR_NOT_OWNER},
+        {{CAL_PERSIAN, 1, 1, 1, 1, 5}, DayUnit, 1, 1, 1, 2, 6, ERROR_SUCCESS},
+        {{CAL_PERSIAN, 1, 1, 1, 1, 5}, MonthUnit, 1, 1, 2, 1, 1, ERROR_SUCCESS},
+        {{CAL_PERSIAN, 1, 1, 1, 1, 5}, YearUnit, 1, 2, 1, 1, 6, ERROR_SUCCESS},
+        {{CAL_PERSIAN, 1, 1, 1, 1, 5}, DayUnit, -1, 0, 0, 0, 0, ERROR_INVALID_PARAMETER},
+        {{CAL_HIJRI, 1, 1009, 6, 26, 1}, DayUnit, -1, 1009, 6, 25, 0, ERROR_SUCCESS},
+        {{CAL_PERSIAN, 1, 979, 10, 11, 1}, DayUnit, -1, 979, 10, 10, 0, ERROR_SUCCESS},
+    };
+    UINT i;
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        SetLastError(ERROR_SUCCESS);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Error == ERROR_SUCCESS) && Error == Cases[i].Error &&
+           (!Ret || (Date.Year == Cases[i].Year && Date.Month == Cases[i].Month &&
+                     Date.Day == Cases[i].Day && Date.DayOfWeek == Cases[i].Weekday)),
+           "Case %u: adjustment returned %d, error %lu, date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+    }
+
+    Date = MakeCal(CAL_HIJRI, 1, 1, 1, 1);
+    Date.DayOfWeek = 0;
+    SetLastError(0xdeadbeef);
+    Ret = pUpdateCalendarDayOfWeek(&Date);
+    Error = GetLastError();
+    ok(Ret && Error == 0xdeadbeef && Date.DayOfWeek == 4,
+       "Hijri weekday update returned %d, error %lu, weekday %u\n", Ret, Error, Date.DayOfWeek);
+
+    Date = MakeCal(CAL_PERSIAN, 1, 1, 1, 1);
+    Date.DayOfWeek = 0;
+    SetLastError(0xdeadbeef);
+    Ret = pUpdateCalendarDayOfWeek(&Date);
+    Error = GetLastError();
+    ok(Ret && Error == 0xdeadbeef && Date.DayOfWeek == 5,
+       "Persian weekday update returned %d, error %lu, weekday %u\n", Ret, Error, Date.DayOfWeek);
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1921,6 +1978,7 @@ START_TEST(CalendarDateTime)
     TestCalendarAdjustmentRangeErrors();
     TestEarlyGregorianAdjustments();
     TestEarlyCalendarWeekdays();
+    TestEarlyOwnCalendarAdjustments();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
