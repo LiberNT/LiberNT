@@ -31,6 +31,8 @@ struct TestProvider
 };
 
 static struct TestProvider Root, Child1, Child2, Child3;
+static unsigned int clickable_mode;
+static BOOL clickable_fixture;
 
 static struct TestProvider *impl_from_simple(IRawElementProviderSimple *iface)
 {
@@ -98,6 +100,25 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
     case UIA_NamePropertyId:
         V_VT(ret_val) = VT_BSTR;
         V_BSTR(ret_val) = SysAllocString(This->name);
+        break;
+
+    case UIA_ClickablePointPropertyId:
+        if (clickable_mode)
+        {
+            LONG index = 4;
+            double x = clickable_mode == 2 ? -90.7 : 160.9;
+            double y = clickable_mode == 2 ? -33.3 : 158.6;
+            SAFEARRAY *array = SafeArrayCreateVector(VT_R8, 4, clickable_mode == 3 ? 1 : 2);
+
+            if (!array)
+                return E_OUTOFMEMORY;
+            SafeArrayPutElement(array, &index, &x);
+            index++;
+            if (clickable_mode != 3)
+                SafeArrayPutElement(array, &index, &y);
+            V_VT(ret_val) = VT_R8 | VT_ARRAY;
+            V_ARRAY(ret_val) = array;
+        }
         break;
 
     case UIA_ControlTypePropertyId:
@@ -227,6 +248,13 @@ static HRESULT WINAPI Fragment_GetRuntimeId(IRawElementProviderFragment *iface, 
 static HRESULT WINAPI Fragment_get_BoundingRectangle(IRawElementProviderFragment *iface, struct UiaRect *ret_val)
 {
     memset(ret_val, 0, sizeof(*ret_val));
+    if (clickable_fixture && impl_from_fragment(iface) == &Child1)
+    {
+        ret_val->left = 140;
+        ret_val->top = 140;
+        ret_val->width = 80;
+        ret_val->height = 50;
+    }
     return S_OK;
 }
 
@@ -287,7 +315,8 @@ static HRESULT WINAPI FragmentRoot_ElementProviderFromPoint(IRawElementProviderF
 
     *ret_val = NULL;
     InterlockedIncrement(&point_callbacks);
-    ok(x == provider_point.x && y == provider_point.y, "Provider got (%g, %g)\n", x, y);
+    if (!clickable_fixture)
+        ok(x == provider_point.x && y == provider_point.y, "Provider got (%g, %g)\n", x, y);
     if (mode == 1)
         *ret_val = &Child1.IRawElementProviderFragment_iface;
     else if (mode == 2)
@@ -1765,6 +1794,201 @@ done:
     DestroyWindow(parent);
 }
 
+static POINT check_clickable_point(IUIAutomationElement *element, HRESULT expected_hr, BOOL expected_found)
+{
+    POINT point = {987, 654};
+    BOOL found = 42;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetClickablePoint(element, &point, &found);
+    ok(hr == expected_hr && found == expected_found,
+            "GetClickablePoint returned %#lx, %d, (%ld, %ld)\n", hr, found, point.x, point.y);
+    if (!expected_found)
+        ok(!point.x && !point.y, "Expected an empty point, got (%ld, %ld)\n", point.x, point.y);
+    return point;
+}
+
+static void check_clickable_coordinates(POINT point, LONG x, LONG y)
+{
+    ok(point.x == x && point.y == y, "Got (%ld, %ld), expected (%ld, %ld)\n", point.x, point.y, x, y);
+}
+
+static void check_clickable_property(HUIANODE node, BOOL present, double x, double y)
+{
+    VARIANT value;
+    double coordinates[2];
+    LONG lower, upper, second;
+    HRESULT hr;
+
+    VariantInit(&value);
+    hr = UiaGetPropertyValue(node, UIA_ClickablePointPropertyId, &value);
+    ok(hr == S_OK, "Getting the native clickable point property returned %#lx\n", hr);
+    if (present)
+    {
+        ok(V_VT(&value) == (VT_ARRAY | VT_R8), "Got clickable property type %u\n", V_VT(&value));
+        if (V_VT(&value) == (VT_ARRAY | VT_R8))
+        {
+            hr = SafeArrayGetLBound(V_ARRAY(&value), 1, &lower);
+            ok(hr == S_OK, "Getting the first point coordinate index returned %#lx\n", hr);
+            hr = SafeArrayGetUBound(V_ARRAY(&value), 1, &upper);
+            ok(hr == S_OK && upper == lower + 1, "Getting the second coordinate index returned %#lx, %ld\n", hr, upper);
+            second = lower + 1;
+            if (SUCCEEDED(SafeArrayGetElement(V_ARRAY(&value), &lower, &coordinates[0])) &&
+                SUCCEEDED(SafeArrayGetElement(V_ARRAY(&value), &second, &coordinates[1])))
+                ok(coordinates[0] == x && coordinates[1] == y, "Got (%g, %g), expected (%g, %g)\n",
+                        coordinates[0], coordinates[1], x, y);
+        }
+    }
+    else
+        ok(V_VT(&value) == VT_UNKNOWN, "Missing clickable point property used type %u\n", V_VT(&value));
+    VariantClear(&value);
+}
+
+static void test_fragment_clickable_point(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL, *child = NULL, *snapshot = NULL;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationTreeWalker *walker = NULL;
+    HUIANODE node = NULL;
+    BOOL found;
+    POINT point;
+    HRESULT hr;
+    unsigned int i;
+    static const struct
+    {
+        LONG x, y;
+        double property_x, property_y;
+    }
+    positions[] =
+    {
+        {220, 180, 0, 0},
+        {160, 158, 160, 158},
+        {220, 180, -90, -33},
+        {220, 180, 160, 0},
+    };
+
+    set_tree(hwnd, TRUE);
+    clickable_fixture = TRUE;
+    SetWindowPos(hwnd, HWND_TOPMOST, 120, 120, 200, 120, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    hr = IUIAutomation_ElementFromHandle(uia, (UIA_HWND)hwnd, &element);
+    ok(hr == S_OK && element, "Getting the clickable provider returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+    hr = UiaNodeFromHandle(hwnd, &node);
+    ok(hr == S_OK && node, "Getting the clickable provider node returned %#lx, %p\n", hr, node);
+
+    for (i = 0; i < ARRAY_SIZE(positions); i++)
+    {
+        winetest_push_context("clickable point provider mode %u", i);
+        clickable_mode = i;
+        point = check_clickable_point(element, S_OK, TRUE);
+        check_clickable_coordinates(point, positions[i].x, positions[i].y);
+        if (node)
+            check_clickable_property(node, i != 0, positions[i].property_x, positions[i].property_y);
+        winetest_pop_context();
+    }
+    clickable_mode = 0;
+
+    InterlockedExchange(&point_mode, 1);
+    check_clickable_point(element, S_OK, FALSE);
+    hr = IUIAutomation_get_RawViewWalker(uia, &walker);
+    ok(hr == S_OK && walker, "Getting the raw view walker returned %#lx, %p\n", hr, walker);
+    if (walker)
+    {
+        hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, element, &child);
+        ok(hr == S_OK && child, "Getting the clickable child returned %#lx, %p\n", hr, child);
+        if (child)
+        {
+            point = check_clickable_point(child, S_OK, TRUE);
+            check_clickable_coordinates(point, 180, 165);
+            IUIAutomationElement_Release(child);
+        }
+        IUIAutomationTreeWalker_Release(walker);
+    }
+    InterlockedExchange(&point_mode, 3);
+    check_clickable_point(element, E_FAIL, FALSE);
+    InterlockedExchange(&point_mode, 0);
+
+    found = 42;
+    hr = IUIAutomationElement_GetClickablePoint(element, NULL, &found);
+    ok(hr == E_POINTER && !found, "Null point returned %#lx, %d\n", hr, found);
+    point.x = 987;
+    point.y = 654;
+    hr = IUIAutomationElement_GetClickablePoint(element, &point, NULL);
+    ok(hr == E_POINTER, "Null found flag returned %#lx\n", hr);
+    check_clickable_coordinates(point, 987, 654);
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &snapshot);
+        ok(hr == S_OK && snapshot, "Building the cache-only element returned %#lx, %p\n", hr, snapshot);
+        if (snapshot)
+        {
+            check_clickable_point(snapshot, E_FAIL, FALSE);
+            IUIAutomationElement_Release(snapshot);
+        }
+        IUIAutomationCacheRequest_Release(request);
+    }
+    if (node)
+        UiaNodeRelease(node);
+    IUIAutomationElement_Release(element);
+
+done:
+    ShowWindow(hwnd, SW_HIDE);
+    clickable_fixture = FALSE;
+}
+
+static void test_hwnd_clickable_point(IUIAutomation *uia)
+{
+    IUIAutomationElement *element = NULL;
+    HWND button, blocker;
+    HRESULT hr;
+    POINT point;
+
+    button = CreateWindowExW(WS_EX_TOPMOST, L"Button", L"Clickable Button", WS_POPUP | WS_VISIBLE,
+            120, 120, 160, 80, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Creating the clickable button failed\n");
+    if (!button)
+        return;
+    hr = IUIAutomation_ElementFromHandle(uia, (UIA_HWND)button, &element);
+    ok(hr == S_OK && element, "Getting the clickable button returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    point = check_clickable_point(element, S_OK, TRUE);
+    check_clickable_coordinates(point, 200, 160);
+    EnableWindow(button, FALSE);
+    point = check_clickable_point(element, S_OK, TRUE);
+    check_clickable_coordinates(point, 200, 160);
+    EnableWindow(button, TRUE);
+
+    blocker = CreateWindowExW(WS_EX_TOPMOST, L"Button", L"Blocking Window", WS_POPUP | WS_VISIBLE,
+            120, 120, 160, 80, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(blocker != NULL, "Creating the blocking window failed\n");
+    if (blocker)
+    {
+        SetWindowPos(blocker, HWND_TOPMOST, 120, 120, 160, 80, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        check_clickable_point(element, S_OK, FALSE);
+        SetWindowPos(blocker, HWND_TOPMOST, 120, 120, 120, 80, SWP_NOACTIVATE);
+        point = check_clickable_point(element, S_OK, TRUE);
+        ok(point.x >= 240 && point.x < 280 && point.y >= 120 && point.y < 200,
+                "The alternate point (%ld, %ld) is outside the visible portion\n", point.x, point.y);
+        SetWindowPos(blocker, HWND_TOPMOST, 120, 120, 157, 80, SWP_NOACTIVATE);
+        point = check_clickable_point(element, S_OK, TRUE);
+        ok(point.x >= 277 && point.x < 280 && point.y >= 120 && point.y < 200,
+                "The point (%ld, %ld) is outside the narrow visible portion\n", point.x, point.y);
+        DestroyWindow(blocker);
+    }
+
+    ShowWindow(button, SW_HIDE);
+    check_clickable_point(element, S_OK, FALSE);
+    IUIAutomationElement_Release(element);
+
+done:
+    DestroyWindow(button);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -1832,6 +2056,8 @@ START_TEST(CacheRequest)
     test_point_lookup(uia, hwnd);
     test_point_lookup_other_thread(uia);
     test_point_standard_hwnd(uia);
+    test_fragment_clickable_point(uia, hwnd);
+    test_hwnd_clickable_point(uia);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

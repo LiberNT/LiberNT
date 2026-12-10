@@ -19,6 +19,7 @@
 #include "uia_private.h"
 #ifdef __REACTOS__
 #include "libloaderapi.h"
+#include <limits.h>
 #endif
 
 #include "wine/debug.h"
@@ -1740,6 +1741,56 @@ exit:
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_get_clickable_point_property(IRawElementProviderSimple *provider, VARIANT *out_val)
+{
+    double coordinates[2] = {0};
+    LONG index, count, lower;
+    HRESULT hr;
+    VARIANT value;
+    SAFEARRAY *array;
+    unsigned int i;
+
+    VariantInit(&value);
+    hr = IRawElementProviderSimple_GetPropertyValue(provider, UIA_ClickablePointPropertyId, &value);
+    if (FAILED(hr) || V_VT(&value) != (VT_R8 | VT_ARRAY) || !V_ARRAY(&value) ||
+        FAILED(get_safearray_bounds(V_ARRAY(&value), &lower, &count)) || count <= 0)
+    {
+        VariantClear(&value);
+        return S_OK;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(coordinates) && i < count; i++)
+    {
+        index = lower + i;
+        hr = SafeArrayGetElement(V_ARRAY(&value), &index, &coordinates[i]);
+        if (FAILED(hr) || !(coordinates[i] >= LONG_MIN && coordinates[i] <= LONG_MAX))
+        {
+            VariantClear(&value);
+            return S_OK;
+        }
+        coordinates[i] = (LONG)coordinates[i];
+    }
+    VariantClear(&value);
+
+    array = SafeArrayCreateVector(VT_R8, 0, ARRAY_SIZE(coordinates));
+    if (!array)
+        return E_OUTOFMEMORY;
+    for (index = 0; index < ARRAY_SIZE(coordinates); index++)
+    {
+        hr = SafeArrayPutElement(array, &index, &coordinates[index]);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(array);
+            return hr;
+        }
+    }
+    V_VT(out_val) = VT_R8 | VT_ARRAY;
+    V_ARRAY(out_val) = array;
+    return S_OK;
+}
+#endif
+
 static SAFEARRAY *append_uia_runtime_id(SAFEARRAY *sa, HWND hwnd, enum ProviderOptions root_opts);
 static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
@@ -1748,6 +1799,11 @@ static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
 
     switch (prop_info->prop_id)
     {
+#ifdef __REACTOS__
+    case UIA_ClickablePointPropertyId:
+        return uia_get_clickable_point_property(prov->elprov, ret_val);
+#endif
+
     case UIA_RuntimeIdPropertyId:
     {
         IRawElementProviderFragment *elfrag;

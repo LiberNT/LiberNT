@@ -2872,10 +2872,102 @@ static HRESULT WINAPI uia_element_get_CachedProviderDescription(IUIAutomationEle
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_point_matches_element(POINT point, SAFEARRAY *runtime_id, BOOL *match)
+{
+    HUIANODE target;
+    SAFEARRAY *target_id = NULL;
+    HRESULT hr;
+
+    *match = FALSE;
+    hr = uia_node_from_point(point, &target);
+    if (FAILED(hr))
+        return hr;
+    hr = UiaGetRuntimeId(target, &target_id);
+    UiaNodeRelease(target);
+    if (SUCCEEDED(hr) && target_id)
+        *match = !uia_compare_safearrays(runtime_id, target_id, UIAutomationType_IntArray);
+    SafeArrayDestroy(target_id);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI uia_element_GetClickablePoint(IUIAutomationElement9 *iface, POINT *clickable, BOOL *got_clickable)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    SAFEARRAY *runtime_id = NULL;
+    POINT point = {0};
+    LONGLONG width, height;
+    LONG x[3], y[3], first = 0, second = 1;
+    double coordinates[2];
+    RECT bounds;
+    VARIANT value;
+    HRESULT hr;
+    unsigned int i, j;
+
+    TRACE("%p, %p, %p\n", iface, clickable, got_clickable);
+
+    if (!got_clickable)
+        return E_POINTER;
+    *got_clickable = FALSE;
+    if (!clickable)
+        return E_POINTER;
+    *clickable = point;
+    if (!element->node)
+        return E_FAIL;
+
+    hr = UiaGetRuntimeId(element->node, &runtime_id);
+    if (FAILED(hr) || !runtime_id)
+        goto done;
+
+    VariantInit(&value);
+    hr = UiaGetPropertyValue(element->node, UIA_ClickablePointPropertyId, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == (VT_R8 | VT_ARRAY) &&
+        SUCCEEDED(SafeArrayGetElement(V_ARRAY(&value), &first, &coordinates[0])) &&
+        SUCCEEDED(SafeArrayGetElement(V_ARRAY(&value), &second, &coordinates[1])))
+    {
+        point.x = coordinates[0];
+        point.y = coordinates[1];
+        hr = uia_point_matches_element(point, runtime_id, got_clickable);
+    }
+    VariantClear(&value);
+    if (FAILED(hr) || *got_clickable)
+        goto done;
+
+    hr = uia_element_get_CurrentBoundingRectangle(iface, &bounds);
+    if (FAILED(hr) || IsRectEmpty(&bounds))
+        goto done;
+
+    width = (LONGLONG)bounds.right - bounds.left;
+    height = (LONGLONG)bounds.bottom - bounds.top;
+    x[0] = bounds.left + width / 2;
+    x[1] = bounds.left + (width > 2);
+    x[2] = bounds.right - 1 - (width > 2);
+    y[0] = bounds.top + height / 2;
+    y[1] = bounds.top + (height > 2);
+    y[2] = bounds.bottom - 1 - (height > 2);
+    for (i = 0; i < ARRAY_SIZE(y); i++)
+    {
+        for (j = 0; j < ARRAY_SIZE(x); j++)
+        {
+            point.x = x[j];
+            point.y = y[i];
+            hr = uia_point_matches_element(point, runtime_id, got_clickable);
+            if (FAILED(hr) || *got_clickable)
+                goto done;
+        }
+    }
+
+done:
+    if (*got_clickable)
+        *clickable = point;
+    SafeArrayDestroy(runtime_id);
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentOptimizeForVisualContent(IUIAutomationElement9 *iface, BOOL *ret_val)
