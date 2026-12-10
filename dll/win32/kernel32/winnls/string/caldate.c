@@ -746,7 +746,8 @@ static LONG CAL_YearOffset(CALID CalId)
     }
 }
 
-static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULONG GregorianYear)
+static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
+                                          ULONG MinimumYear, PULONG GregorianYear)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG Count, LastYear;
@@ -762,7 +763,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULO
     if (CalId == CAL_KOREA || CalId == CAL_THAI)
     {
         if (Year <= (ULONG)CAL_YearOffset(CalId) ||
-            Year - (ULONG)CAL_YearOffset(CalId) < CAL_FIRST_YEAR ||
+            Year - (ULONG)CAL_YearOffset(CalId) < MinimumYear ||
             Year - (ULONG)CAL_YearOffset(CalId) > CAL_LAST_YEAR)
         {
             SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
@@ -774,7 +775,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULO
 
     if (CAL_IsGregorianFamily(CalId))
     {
-        if (Year < CAL_FIRST_YEAR || Year > CAL_LAST_YEAR)
+        if (Year < MinimumYear || Year > CAL_LAST_YEAR)
         {
             SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
@@ -807,7 +808,7 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     if (CAL_HasOwnMonths(CalDateTime->CalId))
         return CAL_OwnToDays(CalDateTime, Days);
 
-    if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year, CAL_FIRST_YEAR, &GregorianYear))
         return FALSE;
 
     if (CalDateTime->Month < 1 || CalDateTime->Month > 12 ||
@@ -1209,6 +1210,10 @@ IsCalendarLeapYear(
     {
         CAL_InitContext(&Context, calId);
         CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+        if (calId == CAL_HEBREW)
+            MinYear = 5343;
+        else if (calId == CAL_HIJRI || calId == CAL_PERSIAN)
+            MinYear = 1;
         if (era != 1 || (LONGLONG)year < MinYear || (LONGLONG)year > MaxYear)
         {
             SetLastError(ERROR_INVALID_PARAMETER);
@@ -1217,7 +1222,7 @@ IsCalendarLeapYear(
         return CAL_OwnIsLeapYear(&Context, (LONG)year);
     }
 
-    if (!CAL_GregorianYearFromCalendar(calId, era, year, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(calId, era, year, 1, &GregorianYear))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
