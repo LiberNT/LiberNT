@@ -11,7 +11,7 @@
 #include <io.h>
 #include <stdio.h>
 
-static int CaptureOutput(const int *Chars, size_t Count, int *Results, int *Errnos, unsigned char *Output, size_t Capacity, int *EndFlags)
+static int CaptureOutput(const int *Chars, size_t Count, int UsePublic, int *Results, int *Errnos, unsigned char *Output, size_t Capacity, int *EndFlags)
 {
     const char *Path = "ucrtbase-char-out.bin";
     int Capture = -1;
@@ -34,7 +34,7 @@ static int CaptureOutput(const int *Chars, size_t Count, int *Results, int *Errn
             for (Index = 0; Index < Count; ++Index)
             {
                 errno = 7;
-                Results[Index] = _fputchar(Chars[Index]);
+                Results[Index] = UsePublic ? putchar(Chars[Index]) : _fputchar(Chars[Index]);
                 Errnos[Index] = errno;
             }
             fflush(stdout);
@@ -64,7 +64,7 @@ static int CaptureOutput(const int *Chars, size_t Count, int *Results, int *Errn
     return Setup ? ReadCount : -100;
 }
 
-static int FeedInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, int *Results, int *Errnos, int *EndFlags)
+static int FeedInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, int UsePublic, int *Results, int *Errnos, int *EndFlags)
 {
     const char *Path = "ucrtbase-char-in.bin";
     int Input = -1;
@@ -99,7 +99,7 @@ static int FeedInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCo
             for (Index = 0; Index < ReadCount; ++Index)
             {
                 errno = 7;
-                Results[Index] = _fgetchar();
+                Results[Index] = UsePublic ? getchar() : _fgetchar();
                 Errnos[Index] = errno;
             }
             *EndFlags = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
@@ -132,26 +132,37 @@ START_TEST(stdio_char_narrow)
     int Count;
     unsigned int Index;
 
-    Count = CaptureOutput(OutChars, ARRAYSIZE(OutChars), Results, Errnos, Output, sizeof(Output), &EndFlags);
-    ok(Count == sizeof(ExpectedOut), "narrow output count %d expected %u\n", Count, (unsigned)sizeof(ExpectedOut));
-    if (Count == sizeof(ExpectedOut))
-        ok(memcmp(Output, ExpectedOut, sizeof(ExpectedOut)) == 0, "narrow output bytes differ\n");
-    for (Index = 0; Index < ARRAYSIZE(OutChars); ++Index)
+    for (Index = 0; Index < 2; ++Index)
     {
-        ok(Results[Index] == ExpectedOutResults[Index], "narrow output %u result %d expected %d\n", Index, Results[Index], ExpectedOutResults[Index]);
-        ok(Errnos[Index] == 7, "narrow output %u errno %d\n", Index, Errnos[Index]);
-    }
-    ok(EndFlags == 0, "narrow output flags %d expected 0\n", EndFlags);
+        const char *OutName = Index ? "putchar" : "_fputchar";
+        const char *InName = Index ? "getchar" : "_fgetchar";
+        unsigned int Case;
 
-    memset(Results, -99, sizeof(Results));
-    memset(Errnos, -99, sizeof(Errnos));
-    EndFlags = -1;
-    Count = FeedInput(InBytes, sizeof(InBytes), ARRAYSIZE(ExpectedInResults), Results, Errnos, &EndFlags);
-    ok(Count == 1, "narrow input setup %d expected 1\n", Count);
-    for (Index = 0; Index < ARRAYSIZE(ExpectedInResults); ++Index)
-    {
-        ok(Results[Index] == ExpectedInResults[Index], "narrow input %u result %d expected %d\n", Index, Results[Index], ExpectedInResults[Index]);
-        ok(Errnos[Index] == 7, "narrow input %u errno %d\n", Index, Errnos[Index]);
+        memset(Results, -99, sizeof(Results));
+        memset(Errnos, -99, sizeof(Errnos));
+        memset(Output, 1, sizeof(Output));
+        EndFlags = -1;
+        Count = CaptureOutput(OutChars, ARRAYSIZE(OutChars), (int)Index, Results, Errnos, Output, sizeof(Output), &EndFlags);
+        ok(Count == sizeof(ExpectedOut), "%s output count %d expected %u\n", OutName, Count, (unsigned)sizeof(ExpectedOut));
+        if (Count == sizeof(ExpectedOut))
+            ok(memcmp(Output, ExpectedOut, sizeof(ExpectedOut)) == 0, "%s output bytes differ\n", OutName);
+        for (Case = 0; Case < ARRAYSIZE(OutChars); ++Case)
+        {
+            ok(Results[Case] == ExpectedOutResults[Case], "%s output %u result %d expected %d\n", OutName, Case, Results[Case], ExpectedOutResults[Case]);
+            ok(Errnos[Case] == 7, "%s output %u errno %d\n", OutName, Case, Errnos[Case]);
+        }
+        ok(EndFlags == 0, "%s output flags %d expected 0\n", OutName, EndFlags);
+
+        memset(Results, -99, sizeof(Results));
+        memset(Errnos, -99, sizeof(Errnos));
+        EndFlags = -1;
+        Count = FeedInput(InBytes, sizeof(InBytes), ARRAYSIZE(ExpectedInResults), (int)Index, Results, Errnos, &EndFlags);
+        ok(Count == 1, "%s input setup %d expected 1\n", InName, Count);
+        for (Case = 0; Case < ARRAYSIZE(ExpectedInResults); ++Case)
+        {
+            ok(Results[Case] == ExpectedInResults[Case], "%s input %u result %d expected %d\n", InName, Case, Results[Case], ExpectedInResults[Case]);
+            ok(Errnos[Case] == 7, "%s input %u errno %d\n", InName, Case, Errnos[Case]);
+        }
+        ok(EndFlags == 1, "%s input flags %d expected eof only\n", InName, EndFlags);
     }
-    ok(EndFlags == 1, "narrow input flags %d expected eof only\n", EndFlags);
 }

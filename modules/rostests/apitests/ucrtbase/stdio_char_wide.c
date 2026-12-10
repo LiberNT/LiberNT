@@ -19,7 +19,7 @@ typedef struct
     int EndFlags;
 } WSTATE;
 
-static int CaptureWideOutput(const wchar_t *Chars, size_t Count, WSTATE *State, unsigned char *Output, size_t Capacity)
+static int CaptureWideOutput(const wchar_t *Chars, size_t Count, int UsePublic, WSTATE *State, unsigned char *Output, size_t Capacity)
 {
     const char *Path = "ucrtbase-wchar-out.bin";
     int Capture = -1;
@@ -42,7 +42,7 @@ static int CaptureWideOutput(const wchar_t *Chars, size_t Count, WSTATE *State, 
             for (Index = 0; Index < Count; ++Index)
             {
                 errno = 7;
-                State->Results[Index] = _fputwchar(Chars[Index]);
+                State->Results[Index] = UsePublic ? putwchar(Chars[Index]) : _fputwchar(Chars[Index]);
                 State->Errnos[Index] = errno;
             }
             fflush(stdout);
@@ -72,7 +72,7 @@ static int CaptureWideOutput(const wchar_t *Chars, size_t Count, WSTATE *State, 
     return Setup ? ReadCount : -100;
 }
 
-static int FeedWideInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, WSTATE *State)
+static int FeedWideInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, int UsePublic, WSTATE *State)
 {
     const char *Path = "ucrtbase-wchar-in.bin";
     int Input = -1;
@@ -107,7 +107,7 @@ static int FeedWideInput(const unsigned char *Bytes, size_t ByteCount, size_t Re
             for (Index = 0; Index < ReadCount; ++Index)
             {
                 errno = 7;
-                State->Results[Index] = _fgetwchar();
+                State->Results[Index] = UsePublic ? getwchar() : _fgetwchar();
                 State->Errnos[Index] = errno;
             }
             State->EndFlags = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
@@ -137,25 +137,33 @@ START_TEST(stdio_char_wide)
     int Count;
     unsigned int Index;
 
-    memset(&State, 0, sizeof(State));
-    Count = CaptureWideOutput(OutChars, ARRAYSIZE(OutChars), &State, Output, sizeof(Output));
-    ok(Count == sizeof(ExpectedOut), "wide output count %d expected %u\n", Count, (unsigned)sizeof(ExpectedOut));
-    if (Count == sizeof(ExpectedOut))
-        ok(memcmp(Output, ExpectedOut, sizeof(ExpectedOut)) == 0, "wide output bytes differ\n");
-    for (Index = 0; Index < ARRAYSIZE(OutChars); ++Index)
+    for (Index = 0; Index < 2; ++Index)
     {
-        ok(State.Results[Index] == OutChars[Index], "wide output %u result %u expected %u\n", Index, (unsigned)State.Results[Index], (unsigned)OutChars[Index]);
-        ok(State.Errnos[Index] == 7, "wide output %u errno %d\n", Index, State.Errnos[Index]);
-    }
-    ok(State.EndFlags == 0, "wide output flags %d expected 0\n", State.EndFlags);
+        const char *OutName = Index ? "putwchar" : "_fputwchar";
+        const char *InName = Index ? "getwchar" : "_fgetwchar";
+        unsigned int Case;
 
-    memset(&State, 0, sizeof(State));
-    Count = FeedWideInput(InBytes, sizeof(InBytes), ARRAYSIZE(ExpectedIn), &State);
-    ok(Count == 1, "wide input setup %d expected 1\n", Count);
-    for (Index = 0; Index < ARRAYSIZE(ExpectedIn); ++Index)
-    {
-        ok(State.Results[Index] == ExpectedIn[Index], "wide input %u result %u expected %u\n", Index, (unsigned)State.Results[Index], (unsigned)ExpectedIn[Index]);
-        ok(State.Errnos[Index] == 7, "wide input %u errno %d\n", Index, State.Errnos[Index]);
+        memset(&State, 0, sizeof(State));
+        memset(Output, 1, sizeof(Output));
+        Count = CaptureWideOutput(OutChars, ARRAYSIZE(OutChars), (int)Index, &State, Output, sizeof(Output));
+        ok(Count == sizeof(ExpectedOut), "%s output count %d expected %u\n", OutName, Count, (unsigned)sizeof(ExpectedOut));
+        if (Count == sizeof(ExpectedOut))
+            ok(memcmp(Output, ExpectedOut, sizeof(ExpectedOut)) == 0, "%s output bytes differ\n", OutName);
+        for (Case = 0; Case < ARRAYSIZE(OutChars); ++Case)
+        {
+            ok(State.Results[Case] == OutChars[Case], "%s output %u result %u expected %u\n", OutName, Case, (unsigned)State.Results[Case], (unsigned)OutChars[Case]);
+            ok(State.Errnos[Case] == 7, "%s output %u errno %d\n", OutName, Case, State.Errnos[Case]);
+        }
+        ok(State.EndFlags == 0, "%s output flags %d expected 0\n", OutName, State.EndFlags);
+
+        memset(&State, 0, sizeof(State));
+        Count = FeedWideInput(InBytes, sizeof(InBytes), ARRAYSIZE(ExpectedIn), (int)Index, &State);
+        ok(Count == 1, "%s input setup %d expected 1\n", InName, Count);
+        for (Case = 0; Case < ARRAYSIZE(ExpectedIn); ++Case)
+        {
+            ok(State.Results[Case] == ExpectedIn[Case], "%s input %u result %u expected %u\n", InName, Case, (unsigned)State.Results[Case], (unsigned)ExpectedIn[Case]);
+            ok(State.Errnos[Case] == 7, "%s input %u errno %d\n", InName, Case, State.Errnos[Case]);
+        }
+        ok(State.EndFlags == 1, "%s input flags %d expected eof only\n", InName, State.EndFlags);
     }
-    ok(State.EndFlags == 1, "wide input flags %d expected eof only\n", State.EndFlags);
 }
