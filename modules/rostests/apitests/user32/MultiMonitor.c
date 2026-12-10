@@ -838,6 +838,7 @@ CountActiveTarget(LUID AdapterId, UINT32 TargetId)
 #define LAYOUT_EXTEND  0
 #define LAYOUT_PRIMARY 1
 #define LAYOUT_CLONE   2
+#define LAYOUT_SAVED   3
 
 /* The supplied paths are the whole new topology: a connected monitor joins the desktop, and leaves it when its path is left out.
  * The display at the origin is the primary one; sources with the same mode and position show the same image. */
@@ -935,7 +936,8 @@ TestSetDisplayConfigExtend(ULONG Layout)
         ok(Result == ERROR_SUCCESS, "validating the extended topology returned %ld\n", Result);
         ok(GetSystemMetrics(SM_CMONITORS) == Monitors, "the validation changed the monitors to %d\n", GetSystemMetrics(SM_CMONITORS));
 
-        Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG |
+                                   (Layout == LAYOUT_SAVED ? SDC_SAVE_TO_DATABASE : 0));
         ok(Result == ERROR_SUCCESS, "extending the desktop to target %u returned %ld\n", All[Chosen].targetInfo.id, Result);
         if (Layout != LAYOUT_CLONE)
             ok(GetSystemMetrics(SM_CMONITORS) == Monitors + 1, "%d monitors after extending, expected %d\n",
@@ -948,6 +950,18 @@ TestSetDisplayConfigExtend(ULONG Layout)
         SourceName.header.adapterId = All[Chosen].sourceInfo.adapterId;
         SourceName.header.id = All[Chosen].sourceInfo.id;
         ok(pDisplayConfigGetDeviceInfo(&SourceName.header) == ERROR_SUCCESS, "the new source has no name\n");
+        if (Layout == LAYOUT_SAVED)
+        {
+            ZeroMemory(&Current, sizeof(Current));
+            Current.dmSize = sizeof(Current);
+            ok(EnumDisplaySettingsW(SourceName.viewGdiDeviceName, ENUM_REGISTRY_SETTINGS, &Current),
+               "%ls has no saved settings\n", SourceName.viewGdiDeviceName);
+            ok(Current.dmPelsWidth == 1024 && Current.dmPelsHeight == 768 &&
+               Current.dmPosition.x == Modes[ActiveModeCount].sourceMode.position.x && Current.dmPosition.y == 0,
+               "%ls saved %lux%lu at (%ld,%ld), expected 1024x768 at (%ld,0)\n", SourceName.viewGdiDeviceName,
+               Current.dmPelsWidth, Current.dmPelsHeight, Current.dmPosition.x, Current.dmPosition.y,
+               Modes[ActiveModeCount].sourceMode.position.x);
+        }
         if (Layout == LAYOUT_CLONE)
         {
             ZeroMemory(&Current, sizeof(Current));
@@ -981,7 +995,8 @@ TestSetDisplayConfigExtend(ULONG Layout)
                SourceName.viewGdiDeviceName);
         }
 
-        Result = pSetDisplayConfig(ActiveCount, Active, ActiveModeCount, ActiveModes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        Result = pSetDisplayConfig(ActiveCount, Active, ActiveModeCount, ActiveModes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG |
+                                   (Layout == LAYOUT_SAVED ? SDC_SAVE_TO_DATABASE : 0));
         ok(Result == ERROR_SUCCESS, "restoring the topology returned %ld\n", Result);
         ok(GetSystemMetrics(SM_CMONITORS) == Monitors, "%d monitors after restoring, expected %d\n",
            GetSystemMetrics(SM_CMONITORS), Monitors);
@@ -1072,6 +1087,7 @@ START_TEST(MultiMonitor)
     TestSetDisplayConfigExtend(LAYOUT_EXTEND);
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
     TestSetDisplayConfigExtend(LAYOUT_CLONE);
+    TestSetDisplayConfigExtend(LAYOUT_SAVED);
 
     if (List.Count < 2)
     {
