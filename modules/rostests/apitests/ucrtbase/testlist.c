@@ -155,6 +155,8 @@ extern void func_runtime_resetstkoflw(void);
 extern void func_runtime_resetstkoflw_child(void);
 extern void func_runtime_fpieee(void);
 extern void func_runtime_fpieee_child(void);
+extern void func_runtime_watson(void);
+extern void func_runtime_watson_child(void);
 extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
@@ -671,6 +673,8 @@ const struct test winetest_testlist[] =
     { "runtime_resetstkoflw_child", func_runtime_resetstkoflw_child },
     { "runtime_fpieee", func_runtime_fpieee },
     { "runtime_fpieee_child", func_runtime_fpieee_child },
+    { "runtime_watson", func_runtime_watson },
+    { "runtime_watson_child", func_runtime_watson_child },
     { "runtime_fma3", func_runtime_fma3 },
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },
