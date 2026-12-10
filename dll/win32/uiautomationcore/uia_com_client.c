@@ -3329,9 +3329,8 @@ static HRESULT append_cached_child(struct uia_element *elem_data, IUIAutomationE
 }
 
 /*
- * Each entry of the tree structure is an optional 'P' for a row of the
- * cache, an optional '(' followed by the entries of its children, and a
- * closing ')'.
+ * A cached row begins with 'P'. A root with no row begins with '('.
+ * The child entries precede the closing ')'.
  */
 static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, BOOL from_cui8,
         struct UiaCacheRequest *cache_req, SAFEARRAY *req_data, const WCHAR *tree_struct, int *pos, LONG *row)
@@ -3354,9 +3353,10 @@ static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, 
 
     elem_data = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)element);
     if (tree_struct[*pos] == '(')
-    {
         (*pos)++;
-        while (SUCCEEDED(hr) && tree_struct[*pos] && tree_struct[*pos] != ')')
+    if (tree_struct[*pos] == 'P')
+    {
+        while (SUCCEEDED(hr) && tree_struct[*pos] == 'P')
         {
             IUIAutomationElement *child;
 

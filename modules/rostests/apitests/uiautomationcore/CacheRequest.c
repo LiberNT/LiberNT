@@ -1127,6 +1127,153 @@ static void test_cached_parent(IUIAutomation *uia, HWND hwnd)
     }
 }
 
+struct cached_tree_node
+{
+    const WCHAR *name;
+    const struct cached_tree_node *children;
+    int count;
+};
+
+static void check_cached_tree(IUIAutomationElement *element, const struct cached_tree_node *expected)
+{
+    IUIAutomationElementArray *children = NULL;
+    IUIAutomationElement *child;
+    int count = -1, i;
+    HRESULT hr;
+
+    if (expected->name)
+        check_cached_name(element, expected->name);
+    else
+    {
+        BSTR name = NULL;
+
+        hr = IUIAutomationElement_get_CachedName(element, &name);
+        ok(hr == E_INVALIDARG && !name, "Getting an uncached name returned %#lx, %p\n", hr, name);
+        SysFreeString(name);
+    }
+
+    hr = IUIAutomationElement_GetCachedChildren(element, &children);
+    ok(hr == S_OK && !!children == !!expected->count, "Getting cached descendants returned %#lx, %p\n", hr, children);
+    if (!children)
+        return;
+
+    hr = IUIAutomationElementArray_get_Length(children, &count);
+    ok(hr == S_OK && count == expected->count, "Getting the cached child count returned %#lx, %d\n", hr, count);
+    for (i = 0; i < count && i < expected->count; i++)
+    {
+        child = NULL;
+        hr = IUIAutomationElementArray_GetElement(children, i, &child);
+        ok(hr == S_OK && child, "Getting cached child %d returned %#lx, %p\n", i, hr, child);
+        if (child)
+        {
+            check_cached_tree(child, &expected->children[i]);
+            IUIAutomationElement_Release(child);
+        }
+    }
+    IUIAutomationElementArray_Release(children);
+}
+
+static void test_cache_subtrees(IUIAutomation *uia, HWND hwnd)
+{
+    static const enum TreeScope scopes[] =
+    {
+        TreeScope_Descendants, TreeScope_Element | TreeScope_Descendants,
+        TreeScope_Children | TreeScope_Descendants, TreeScope_Subtree
+    };
+    static const struct cached_tree_node great_grandchild[] = {{L"GreatGrandchild"}};
+    static const struct cached_tree_node grandchild[] =
+    {
+        {L"Grandchild", great_grandchild, ARRAY_SIZE(great_grandchild)}
+    };
+    static const struct cached_tree_node branches[] =
+    {
+        {L"Child1", grandchild, ARRAY_SIZE(grandchild)},
+        {L"Child2"}
+    };
+    static const struct cached_tree_node filtered_branches[] =
+    {
+        {L"Grandchild", great_grandchild, ARRAY_SIZE(great_grandchild)},
+        {L"Child2"}
+    };
+    static struct TestProvider grand_provider, great_provider;
+    IUIAutomationCondition *excluded = NULL, *filter = NULL;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationElement *element;
+    struct cached_tree_node root;
+    unsigned int i, filtered;
+    HRESULT hr;
+    VARIANT value;
+
+    set_tree(hwnd, TRUE);
+    init_provider(&grand_provider, L"Grandchild", 3);
+    init_provider(&great_provider, L"GreatGrandchild", 4);
+    Child1.first_child = Child1.last_child = &grand_provider;
+    grand_provider.parent = &Child1;
+    grand_provider.first_child = grand_provider.last_child = &great_provider;
+    great_provider.parent = &grand_provider;
+    Child1.exclude_control = TRUE;
+
+    V_VT(&value) = VT_BOOL;
+    V_BOOL(&value) = VARIANT_FALSE;
+    hr = IUIAutomation_CreatePropertyCondition(uia, UIA_IsControlElementPropertyId, value, &excluded);
+    ok(hr == S_OK && excluded, "Getting the exclusion condition returned %#lx, %p\n", hr, excluded);
+    if (excluded)
+    {
+        hr = IUIAutomation_CreateNotCondition(uia, excluded, &filter);
+        ok(hr == S_OK && filter, "Getting the tree filter returned %#lx, %p\n", hr, filter);
+        IUIAutomationCondition_Release(excluded);
+    }
+    for (filtered = 0; filtered <= !!filter; filtered++)
+    {
+        for (i = 0; i < ARRAY_SIZE(scopes); i++)
+        {
+            winetest_push_context("tree scope %u, filtered %u", scopes[i], filtered);
+            request = create_cache_request(uia, scopes[i], filtered ? AutomationElementMode_None : AutomationElementMode_Full);
+            if (request)
+            {
+                if (filtered)
+                {
+                    hr = IUIAutomationCacheRequest_put_TreeFilter(request, filter);
+                    ok(hr == S_OK, "Setting the tree filter returned %#lx\n", hr);
+                }
+                hr = get_cached_element(uia, hwnd, request, &element);
+                ok(hr == S_OK && element, "Building the descendant cache returned %#lx, %p\n", hr, element);
+                if (element)
+                {
+                    root.name = (scopes[i] & TreeScope_Element) ? L"Root" : NULL;
+                    root.children = filtered ? filtered_branches : branches;
+                    root.count = ARRAY_SIZE(branches);
+                    check_cached_tree(element, &root);
+                    IUIAutomationElement_Release(element);
+                }
+                IUIAutomationCacheRequest_Release(request);
+            }
+            winetest_pop_context();
+        }
+    }
+    if (filter)
+        IUIAutomationCondition_Release(filter);
+
+    set_tree(hwnd, FALSE);
+    for (i = 0; i < ARRAY_SIZE(scopes); i++)
+    {
+        request = create_cache_request(uia, scopes[i], AutomationElementMode_None);
+        if (!request)
+            continue;
+        hr = get_cached_element(uia, hwnd, request, &element);
+        ok(hr == S_OK && element, "Caching a leaf with scope %u returned %#lx, %p\n", scopes[i], hr, element);
+        if (element)
+        {
+            root.name = (scopes[i] & TreeScope_Element) ? L"Root" : NULL;
+            root.children = NULL;
+            root.count = 0;
+            check_cached_tree(element, &root);
+            IUIAutomationElement_Release(element);
+        }
+        IUIAutomationCacheRequest_Release(request);
+    }
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -1188,6 +1335,7 @@ START_TEST(CacheRequest)
     test_tree_scope_values(uia);
     test_cached_children(uia, hwnd);
     test_cached_parent(uia, hwnd);
+    test_cache_subtrees(uia, hwnd);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);
