@@ -1398,10 +1398,11 @@ AdjustCalendarDate(
 {
     CALDATETIME Result;
     ULONG Year, Month, Day;
+    BOOL KeepZeroDay = FALSE;
     LONGLONG NewDays, NewYear, Months;
     LONG Days, OwnDays, FirstDay = 1 - CAL_RD_FIRST_DAY;
 
-    if (calUnit == DayUnit || calUnit == WeekUnit)
+    if (calUnit >= YearUnit && calUnit <= DayUnit)
     {
         if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
             return FALSE;
@@ -1441,7 +1442,8 @@ AdjustCalendarDate(
     {
     case YearUnit:
     case MonthUnit:
-        CAL_DateFromDays(Days, &Year, &Month, &Day);
+        KeepZeroDay = !lpCalDateTime->Day;
+        CAL_DateFromDays(Days + KeepZeroDay, &Year, &Month, &Day);
         Months = (LONGLONG)Year * 12 + (Month - 1) + ((calUnit == YearUnit) ? (LONGLONG)amount * 12 : amount);
         NewYear = Months / 12;
         if (NewYear < 1 || NewYear > CAL_LAST_YEAR)
@@ -1468,8 +1470,18 @@ AdjustCalendarDate(
         return FALSE;
     }
 
+    if (KeepZeroDay && (lpCalDateTime->CalId == CAL_JAPAN || lpCalDateTime->CalId == CAL_TAIWAN))
+        --NewDays;
     if (NewDays < FirstDay || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
     {
+        if (KeepZeroDay && lpCalDateTime->CalId == CAL_JAPAN &&
+            NewDays >= CAL_DaysFromDate(1868, 1, 1) && NewDays < FirstDay)
+        {
+            lpCalDateTime->Era = 1;
+            lpCalDateTime->Year = Year - 1868 + 1;
+            lpCalDateTime->Month = Month;
+            lpCalDateTime->DayOfWeek = CAL_DayOfWeek((LONG)NewDays);
+        }
         SetLastError(ERROR_NOT_OWNER);
         return FALSE;
     }
@@ -1481,6 +1493,18 @@ AdjustCalendarDate(
         return FALSE;
     }
 
+    if (KeepZeroDay)
+    {
+        if (lpCalDateTime->CalId == CAL_JAPAN || lpCalDateTime->CalId == CAL_TAIWAN)
+        {
+            if (Month == 1)
+                Result.Year++;
+            Result.Month = Month;
+        }
+        else
+            Result.DayOfWeek = CAL_DayOfWeek((LONG)NewDays - 1);
+        Result.Day = 0;
+    }
     *lpCalDateTime = Result;
     SetLastError(ERROR_SUCCESS);
     return TRUE;
