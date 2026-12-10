@@ -696,6 +696,155 @@ TestDetachedDisplay(void)
         TestInactiveTarget(Device.DeviceName, TargetAdapter, TargetId);
 }
 
+static BOOL
+SameLuid(LUID A, LUID B)
+{
+    return A.LowPart == B.LowPart && A.HighPart == B.HighPart;
+}
+
+static UINT32
+CountActiveTarget(LUID AdapterId, UINT32 TargetId)
+{
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount, Path, Active = 0;
+
+    if (QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+    {
+        for (Path = 0; Path < PathCount; Path++)
+        {
+            if (SameLuid(Paths[Path].targetInfo.adapterId, AdapterId) && Paths[Path].targetInfo.id == TargetId)
+                Active++;
+        }
+    }
+    FreePaths(Paths, Modes);
+    return Active;
+}
+
+/* The supplied paths are the whole new topology: a connected monitor joins the desktop, and leaves it when its path is left out.
+ * The display at the origin is the primary one. */
+static void
+TestSetDisplayConfigExtend(BOOL MakePrimary)
+{
+    LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT32, DISPLAYCONFIG_MODE_INFO *, UINT32);
+    DISPLAYCONFIG_PATH_INFO *All, *Active, *Paths;
+    DISPLAYCONFIG_MODE_INFO *AllModes, *ActiveModes, *Modes;
+    UINT32 AllCount, AllModeCount, ActiveCount, ActiveModeCount, Path, Other, Chosen = MAXUINT32;
+    int Monitors = GetSystemMetrics(SM_CMONITORS), Width = GetSystemMetrics(SM_CXSCREEN);
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName;
+    MONITORINFOEXW Info;
+    POINT Origin = { 0, 0 };
+    LONG Result;
+
+    pSetDisplayConfig = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetDisplayConfig");
+    if (pSetDisplayConfig == NULL || pQueryDisplayConfig == NULL)
+    {
+        skip("no SetDisplayConfig\n");
+        return;
+    }
+    if (!QueryPaths(QDC_ALL_PATHS, &All, &AllCount, &AllModes, &AllModeCount) ||
+        !QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Active, &ActiveCount, &ActiveModes, &ActiveModeCount))
+    {
+        FreePaths(All, AllModes);
+        return;
+    }
+    for (Path = 0; Path < AllCount && Chosen == MAXUINT32; Path++)
+    {
+        BOOL Busy = (All[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) || !All[Path].targetInfo.targetAvailable;
+
+        for (Other = 0; Other < ActiveCount && !Busy; Other++)
+        {
+            Busy = (SameLuid(Active[Other].sourceInfo.adapterId, All[Path].sourceInfo.adapterId) &&
+                    Active[Other].sourceInfo.id == All[Path].sourceInfo.id) ||
+                   (SameLuid(Active[Other].targetInfo.adapterId, All[Path].targetInfo.adapterId) &&
+                    Active[Other].targetInfo.id == All[Path].targetInfo.id);
+        }
+        if (!Busy)
+            Chosen = Path;
+    }
+    if (Chosen == MAXUINT32)
+    {
+        skip("no connected monitor outside the desktop\n");
+        FreePaths(All, AllModes);
+        FreePaths(Active, ActiveModes);
+        return;
+    }
+
+    Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (ActiveCount + 1) * sizeof(*Paths));
+    Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (ActiveModeCount + 1) * sizeof(*Modes));
+    ok(Paths != NULL && Modes != NULL, "out of memory\n");
+    if (Paths != NULL && Modes != NULL)
+    {
+        memcpy(Paths, Active, ActiveCount * sizeof(*Paths));
+        memcpy(Modes, ActiveModes, ActiveModeCount * sizeof(*Modes));
+        Paths[ActiveCount] = All[Chosen];
+        Paths[ActiveCount].flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        Paths[ActiveCount].sourceInfo.modeInfoIdx = ActiveModeCount;
+        Paths[ActiveCount].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        Modes[ActiveModeCount].infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        Modes[ActiveModeCount].id = All[Chosen].sourceInfo.id;
+        Modes[ActiveModeCount].adapterId = All[Chosen].sourceInfo.adapterId;
+        Modes[ActiveModeCount].sourceMode.width = 1024;
+        Modes[ActiveModeCount].sourceMode.height = 768;
+        Modes[ActiveModeCount].sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        Modes[ActiveModeCount].sourceMode.position.x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        Modes[ActiveModeCount].sourceMode.position.y = 0;
+        if (MakePrimary)
+        {
+            for (Other = 0; Other < ActiveModeCount; Other++)
+            {
+                if (Modes[Other].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+                    Modes[Other].sourceMode.position.x -= GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            }
+            Modes[ActiveModeCount].sourceMode.position.x = 0;
+        }
+
+        Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        ok(Result == ERROR_SUCCESS, "validating the extended topology returned %ld\n", Result);
+        ok(GetSystemMetrics(SM_CMONITORS) == Monitors, "the validation changed the monitors to %d\n", GetSystemMetrics(SM_CMONITORS));
+
+        Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        ok(Result == ERROR_SUCCESS, "extending the desktop to target %u returned %ld\n", All[Chosen].targetInfo.id, Result);
+        ok(GetSystemMetrics(SM_CMONITORS) == Monitors + 1, "%d monitors after extending, expected %d\n",
+           GetSystemMetrics(SM_CMONITORS), Monitors + 1);
+        ok(CountActiveTarget(All[Chosen].targetInfo.adapterId, All[Chosen].targetInfo.id) == 1,
+           "the target %u has no active path after extending\n", All[Chosen].targetInfo.id);
+        if (MakePrimary)
+        {
+            ZeroMemory(&SourceName, sizeof(SourceName));
+            SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            SourceName.header.size = sizeof(SourceName);
+            SourceName.header.adapterId = All[Chosen].sourceInfo.adapterId;
+            SourceName.header.id = All[Chosen].sourceInfo.id;
+            ok(pDisplayConfigGetDeviceInfo(&SourceName.header) == ERROR_SUCCESS, "the new primary source has no name\n");
+            ZeroMemory(&Info, sizeof(Info));
+            Info.cbSize = sizeof(Info);
+            ok(GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTONULL), (MONITORINFO *)&Info), "no monitor at the origin\n");
+            ok(!wcscmp(Info.szDevice, SourceName.viewGdiDeviceName), "the monitor at the origin is %ls, expected %ls\n",
+               Info.szDevice, SourceName.viewGdiDeviceName);
+            ok(Info.dwFlags & MONITORINFOF_PRIMARY, "the monitor of %ls at the origin is not primary\n", Info.szDevice);
+            ok(MonitorFromPoint(Origin, MONITOR_DEFAULTTONULL) == MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY),
+               "the primary monitor is not the one at the origin\n");
+            ok(DeviceState(SourceName.viewGdiDeviceName) & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls is not the primary device\n",
+               SourceName.viewGdiDeviceName);
+            ok(GetSystemMetrics(SM_CXSCREEN) == 1024, "SM_CXSCREEN is %d with %ls primary\n", GetSystemMetrics(SM_CXSCREEN),
+               SourceName.viewGdiDeviceName);
+        }
+
+        Result = pSetDisplayConfig(ActiveCount, Active, ActiveModeCount, ActiveModes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        ok(Result == ERROR_SUCCESS, "restoring the topology returned %ld\n", Result);
+        ok(GetSystemMetrics(SM_CMONITORS) == Monitors, "%d monitors after restoring, expected %d\n",
+           GetSystemMetrics(SM_CMONITORS), Monitors);
+        ok(CountActiveTarget(All[Chosen].targetInfo.adapterId, All[Chosen].targetInfo.id) == 0,
+           "the target %u left out of the topology is still active\n", All[Chosen].targetInfo.id);
+        ok(GetSystemMetrics(SM_CXSCREEN) == Width, "SM_CXSCREEN is %d after restoring, expected %d\n", GetSystemMetrics(SM_CXSCREEN), Width);
+    }
+    HeapFree(GetProcessHeap(), 0, Paths);
+    HeapFree(GetProcessHeap(), 0, Modes);
+    FreePaths(All, AllModes);
+    FreePaths(Active, ActiveModes);
+}
+
 static void
 TestDeviceMap(void)
 {
@@ -768,6 +917,8 @@ START_TEST(MultiMonitor)
     TestModeChange();
     TestAttachDetach();
     TestDetachedDisplay();
+    TestSetDisplayConfigExtend(FALSE);
+    TestSetDisplayConfigExtend(TRUE);
 
     if (List.Count < 2)
     {

@@ -241,6 +241,23 @@ UserSetMonitorDevice(IN HDEV hDevOld, IN HDEV hDevNew)
     return STATUS_INVALID_PARAMETER;
 }
 
+VOID NTAPI
+UserSetPrimaryMonitor(IN HDEV hDev)
+{
+    PMONITOR pMonitor;
+    ULONG cPrimary = 0;
+
+    if (UserGetMonitorFromHDev(hDev) == NULL)
+        return;
+    for (pMonitor = gMonitorList; pMonitor != NULL; pMonitor = pMonitor->pMonitorNext)
+    {
+        pMonitor->IsPrimary = pMonitor->hDev == hDev;
+        if (pMonitor->IsPrimary)
+            cPrimary++;
+    }
+    ASSERT(cPrimary == 1);
+}
+
 /* UserUpdateMonitorSize
  *
  * Reset size of the monitor using atached device
