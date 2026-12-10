@@ -68,6 +68,7 @@ list(APPEND SOURCE
     runtime_assert.c
     runtime_resetstkoflw.c
     runtime_fpieee.c
+    runtime_watson.c
     runtime_fma3.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
