@@ -21,7 +21,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
-    BOOL support_value;
+    BOOL support_value, support_invoke;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -138,15 +138,68 @@ static IValueProviderVtbl poll_value_vtbl =
 
 static IValueProvider poll_value = {&poll_value_vtbl};
 
+static HRESULT WINAPI PollInvoke_QueryInterface(IInvokeProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IInvokeProvider) && !IsEqualIID(iid, &IID_IUnknown))
+        return E_NOINTERFACE;
+    *out = iface;
+    IInvokeProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI PollInvoke_AddRef(IInvokeProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI PollInvoke_Release(IInvokeProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI PollInvoke_Invoke(IInvokeProvider *iface)
+{
+    return S_OK;
+}
+
+static IInvokeProviderVtbl poll_invoke_vtbl =
+{
+    PollInvoke_QueryInterface,
+    PollInvoke_AddRef,
+    PollInvoke_Release,
+    PollInvoke_Invoke,
+};
+
+static IInvokeProvider poll_invoke = {&poll_invoke_vtbl};
+static HRESULT pattern_result;
+static BOOL wrong_pattern_interface;
+static int explicit_value_availability;
+static PATTERNID queried_pattern;
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
+    struct TestProvider *provider = impl_from_simple(iface);
+
     InterlockedIncrement(&poll_pattern_calls);
+    queried_pattern = pattern_id;
     *ret_val = NULL;
-    if (pattern_id == UIA_ValuePatternId && impl_from_simple(iface)->support_value)
+    if (pattern_id == UIA_ValuePatternId && provider->support_value)
     {
+        if (FAILED(pattern_result))
+            return pattern_result;
         *ret_val = (IUnknown *)&poll_value;
         IValueProvider_AddRef(&poll_value);
+        return pattern_result;
+    }
+    if (pattern_id == UIA_InvokePatternId && provider->support_invoke)
+    {
+        if (wrong_pattern_interface)
+            *ret_val = (IUnknown *)&poll_value;
+        else
+            *ret_val = (IUnknown *)&poll_invoke;
+        IUnknown_AddRef(*ret_val);
     }
     return S_OK;
 }
@@ -195,6 +248,13 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
     const WCHAR *string = This->provide_strings ? get_test_string(prop_id) : NULL;
 
     InterlockedIncrement(&poll_property_calls);
+    if (explicit_value_availability && prop_id == UIA_IsValuePatternAvailablePropertyId)
+    {
+        V_VT(ret_val) = VT_BOOL;
+        V_BOOL(ret_val) = explicit_value_availability > 0 ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+
     VariantInit(ret_val);
     if (localize_test_control && prop_id == UIA_ControlTypePropertyId)
     {
@@ -1037,6 +1097,120 @@ static void test_poll_supported(IUIAutomation *uia, HWND hwnd)
     IUIAutomationElement_Release(element);
 }
 
+static void check_pattern_availability(IUIAutomationElement *element, PROPERTYID property, PATTERNID pattern,
+        BOOL cached, BOOL ignore_default, BOOL supported, IUnknown *not_supported)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    InterlockedExchange(&poll_property_calls, 0);
+    InterlockedExchange(&poll_pattern_calls, 0);
+    queried_pattern = 0;
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPropertyValueEx(element, property, ignore_default, &value);
+    else
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, property, ignore_default, &value);
+    ok(hr == S_OK, "Reading availability for %d returned %#lx\n", property, hr);
+    ok(!poll_property_calls, "Availability queried the raw property %ld times\n", poll_property_calls);
+    ok(poll_pattern_calls == !cached, "Availability queried %ld pattern providers\n", poll_pattern_calls);
+    ok(!poll_pattern_calls || queried_pattern == pattern, "Requested pattern %d, expected %d\n",
+            queried_pattern, pattern);
+    if (!supported && ignore_default)
+        ok(V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value) == not_supported,
+                "Availability for %d did not return the reserved value, type %u\n", property, V_VT(&value));
+    else
+        ok(V_VT(&value) == VT_BOOL && V_BOOL(&value) == (supported ? VARIANT_TRUE : VARIANT_FALSE),
+                "Availability for %d returned type %u and value %d\n", property, V_VT(&value),
+                V_VT(&value) == VT_BOOL ? V_BOOL(&value) : 0);
+    VariantClear(&value);
+}
+
+static void test_pattern_availability(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        BOOL provided;
+        HRESULT result;
+        int raw_value;
+        BOOL available;
+    } cases[] =
+    {
+        {FALSE, S_OK, 0, FALSE},
+        {TRUE, S_OK, 0, TRUE},
+        {TRUE, S_FALSE, 0, TRUE},
+        {TRUE, E_ACCESSDENIED, 0, FALSE},
+        {FALSE, S_OK, 1, FALSE},
+        {TRUE, S_OK, -1, TRUE},
+    };
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    IUnknown *not_supported = NULL;
+    unsigned int i;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element to query returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomation_get_ReservedNotSupportedValue(uia, &not_supported);
+    ok(hr == S_OK && not_supported, "Getting the reserved value returned %#lx, %p\n", hr, not_supported);
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        Root.support_value = cases[i].provided;
+        pattern_result = cases[i].result;
+        explicit_value_availability = cases[i].raw_value;
+        check_pattern_availability(element, UIA_IsValuePatternAvailablePropertyId, UIA_ValuePatternId,
+                FALSE, FALSE, cases[i].available, not_supported);
+        check_pattern_availability(element, UIA_IsValuePatternAvailablePropertyId, UIA_ValuePatternId,
+                FALSE, TRUE, cases[i].available, not_supported);
+    }
+
+    Root.support_invoke = TRUE;
+    wrong_pattern_interface = TRUE;
+    check_pattern_availability(element, UIA_IsInvokePatternAvailablePropertyId, UIA_InvokePatternId,
+            FALSE, TRUE, FALSE, not_supported);
+    wrong_pattern_interface = FALSE;
+    check_pattern_availability(element, UIA_IsInvokePatternAvailablePropertyId, UIA_InvokePatternId,
+            FALSE, TRUE, TRUE, not_supported);
+
+    explicit_value_availability = 0;
+    pattern_result = S_OK;
+    Root.support_invoke = FALSE;
+    Root.support_value = TRUE;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, UIA_IsValuePatternAvailablePropertyId);
+        ok(hr == S_OK, "Adding value availability to the cache returned %#lx\n", hr);
+        hr = IUIAutomationCacheRequest_AddProperty(request, UIA_IsInvokePatternAvailablePropertyId);
+        ok(hr == S_OK, "Adding invoke availability to the cache returned %#lx\n", hr);
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Caching availability returned %#lx, %p\n", hr, cached);
+        if (cached)
+        {
+            Root.support_invoke = TRUE;
+            Root.support_value = FALSE;
+            check_pattern_availability(cached, UIA_IsValuePatternAvailablePropertyId, UIA_ValuePatternId,
+                    TRUE, TRUE, TRUE, not_supported);
+            check_pattern_availability(cached, UIA_IsInvokePatternAvailablePropertyId, UIA_InvokePatternId,
+                    TRUE, TRUE, FALSE, not_supported);
+            check_pattern_availability(element, UIA_IsValuePatternAvailablePropertyId, UIA_ValuePatternId,
+                    FALSE, TRUE, FALSE, not_supported);
+            check_pattern_availability(element, UIA_IsInvokePatternAvailablePropertyId, UIA_InvokePatternId,
+                    FALSE, TRUE, TRUE, not_supported);
+            IUIAutomationElement_Release(cached);
+        }
+        IUIAutomationCacheRequest_Release(request);
+    }
+    ok(poll_pattern_ref == 1, "Pattern providers retained %ld references\n", poll_pattern_ref);
+    if (not_supported)
+        IUnknown_Release(not_supported);
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -1067,6 +1241,7 @@ START_TEST(CacheRequest)
     test_property_getters(uia, hwnd);
 
     test_poll_supported(uia, hwnd);
+    test_pattern_availability(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

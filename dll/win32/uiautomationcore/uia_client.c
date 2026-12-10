@@ -1865,7 +1865,10 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, prop_info->pattern_id, &unk);
     if (FAILED(hr) || !unk)
     {
-        if (prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
+        if (unk)
+            IUnknown_Release(unk);
+        if (prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
+                prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
             uia_provider_query_fragment_root(prov);
         return S_OK;
     }
@@ -1875,6 +1878,13 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     if (FAILED(hr) || !pattern_prov)
     {
         WARN("Failed to get pattern interface from object\n");
+        return S_OK;
+    }
+
+    if (prop_info->prop_type == PROP_TYPE_PATTERN_AVAILABILITY)
+    {
+        variant_init_bool(ret_val, TRUE);
+        IUnknown_Release(pattern_prov);
         return S_OK;
     }
 
@@ -1935,6 +1945,7 @@ static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,
         return uia_provider_get_special_prop_val(prov, prop_info, ret_val);
 
     case PROP_TYPE_PATTERN_PROP:
+    case PROP_TYPE_PATTERN_AVAILABILITY:
         return uia_provider_get_pattern_prop_val(prov, prop_info, ret_val);
 
     default:

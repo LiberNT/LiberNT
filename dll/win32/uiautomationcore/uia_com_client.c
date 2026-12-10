@@ -2067,6 +2067,13 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     if (V_UNKNOWN(value) != not_supported)
         return status;
 
+    if (property->prop_type == PROP_TYPE_PATTERN_AVAILABILITY)
+    {
+        VariantClear(value);
+        variant_init_bool(value, FALSE);
+        return status;
+    }
+
     if (property->type == UIAutomationType_String)
     {
         empty = SysAllocString(L"");

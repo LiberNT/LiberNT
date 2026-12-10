@@ -113,6 +113,7 @@ library UIAutomationClient {
         const long UIA_DropTargetPatternId       = 10031;
         const long UIA_TextEditPatternId         = 10032;
         const long UIA_CustomNavigationPatternId = 10033;
+        const long UIA_SelectionPattern2Id = 10034;
     }
 
     [dllname("<no entry points>")]
