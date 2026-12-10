@@ -1102,6 +1102,7 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
     ULONG DayIndex;
     WCHAR Character, ReadingMark = 0;
     int Count;
+    BOOL ExplicitPicture = Format != NULL;
 
     if (!Size)
     {
@@ -1173,7 +1174,7 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
 
         if (Character != L'd' && Character != L'M' && Character != L'y' && Character != L'g')
         {
-            if (!ReadingMark || (Character != 0x200e && Character != 0x200f))
+            if (ExplicitPicture || !ReadingMark || (Character != 0x200e && Character != 0x200f))
                 CAL_Append(&Output, Format, 1);
             Format++;
             continue;

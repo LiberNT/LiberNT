@@ -3251,6 +3251,53 @@ static void TestCalendarConversionRejectionOutput(void)
     }
 }
 
+static void TestCalendarExplicitDirectionMarks(void)
+{
+    static const WCHAR Picture[] = L"\x200f" L"dddd\x200e" L" MMMM 'x\x200f' y";
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+        DWORD Flags;
+        LPCWSTR Format;
+        LPCWSTR Expected;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN_US, 1, 2024, 4, 8, 1}, DATE_LTRREADING, Picture,
+         L"\x200f\x200eMonday\x200e \x200e" L"April \x200ex\x200f \x200e" L"24"},
+        {L"en-US", {CAL_GREGORIAN_US, 1, 2024, 4, 8, 1}, DATE_RTLREADING, Picture,
+         L"\x200f\x200fMonday\x200e \x200f" L"April \x200fx\x200f \x200f" L"24"},
+        {L"ja-JP", {CAL_JAPAN, 5, 1, 5, 1, 3}, DATE_LTRREADING, Picture,
+         L"\x200f\x200e\x6c34\x66dc\x65e5\x200e \x200e" L"5\x6708 \x200ex\x200f \x200e" L"1"},
+        {L"th-TH", {CAL_THAI, 1, 2567, 4, 8, 1}, DATE_RTLREADING, Picture,
+         L"\x200f\x200f\x0e08\x0e31\x0e19\x0e17\x0e23\x0e4c\x200e "
+         L"\x200f\x0e40\x0e21\x0e29\x0e32\x0e22\x0e19 \x200fx\x200f \x200f" L"67"},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 7, 29, 1}, DATE_LTRREADING, Picture,
+         L"\x200f\x200e\x05d9\x05d5\x05dd\x00a0\x05e9\x05e0\x05d9\x200e "
+         L"\x200e\x05d0\x05d3\x05e8 \x05d1 \x200ex\x200f \x200e\x05ea\x05e9\x05e4\"\x05d3"},
+        {L"en-US", {CAL_GREGORIAN, 1, 2024, 4, 8, 1}, DATE_LTRREADING, Picture,
+         L"\x200f\x200eMonday\x200e \x200e" L"April \x200ex\x200f \x200e" L"24"},
+        {L"ja-JP", {CAL_JAPAN, 5, 1, 5, 1, 3}, 0, L"'d' dd", L"d 01"},
+        {L"en-US", {CAL_GREGORIAN_US, 1, 2024, 4, 8, 1}, DATE_RTLREADING, L"dd '' MM",
+         L"\x200f" L"08 \x200f \x200f" L"04"},
+    };
+    CALDATETIME Date;
+    WCHAR Buffer[96];
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        Buffer[0] = 0;
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Date,
+                                      Cases[i].Format, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret && !wcscmp(Buffer, Cases[i].Expected),
+           "Case %u returned %d and %s, expected %s.\n",
+           i, Ret, wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Expected));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3309,6 +3356,7 @@ START_TEST(CalendarDateTime)
     TestCalendarCustomPictureDirection();
     TestJapaneseZeroDayAdjustmentLowerResult();
     TestCalendarConversionRejectionOutput();
+    TestCalendarExplicitDirectionMarks();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
