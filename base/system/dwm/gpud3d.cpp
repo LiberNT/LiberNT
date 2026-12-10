@@ -14,6 +14,7 @@
 #include <dxgi1_2.h>
 #include <d3dkmthk.h>
 #include <d3dcompiler.h>
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
