@@ -979,6 +979,37 @@ static void TriggerDivideInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerDivideDirectedInexact(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLeft = 1.1;
+    static volatile double NegativeLeft = -1.1;
+    static volatile double Right = 0.3;
+    const volatile double *Left = Negative ? &NegativeLeft : &PositiveLeft;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movsd %[right], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "m" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = Negative ? -1.1 : 1.1;
+    volatile double Right = 0.3;
+    unsigned int Control = _RC_CHOP;
+
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    _controlfp_s(NULL, Control, _MCW_RC);
+    DivideSink = Left / Right;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerDivideInvalid(void)
 {
 #if defined(_M_AMD64)
@@ -1216,7 +1247,21 @@ START_TEST(runtime_fpieee_child)
         }
         else if (InexactMode)
         {
-            TriggerDivideInexact();
+            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                strstr(Mode, "chop") != NULL)
+            {
+                unsigned int RoundingMode = 3;
+
+                if (strstr(Mode, "down") != NULL)
+                    RoundingMode = 1;
+                else if (strstr(Mode, "up") != NULL)
+                    RoundingMode = 2;
+                TriggerDivideDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+            }
+            else
+            {
+                TriggerDivideInexact();
+            }
         }
         else if (InvalidMode)
         {
@@ -1350,6 +1395,18 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:3ff4cccccccccccd:0;");
     RunFpieeeCase(ExePath, "divinexactexecute", "fp:c000008f:0:0:1:1:0:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:0:1;");
     RunFpieeeCase(ExePath, "divinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:400d555555555556:0;");
+    RunFpieeeCase(ExePath, "divinexactdownexecute", "fp:c000008f:0:0:1:1:1:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divinexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:400d555555555556:0;");
+    RunFpieeeCase(ExePath, "divinexactupexecute", "fp:c000008f:0:0:1:1:2:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:1:11:3:0:1;");
+    RunFpieeeCase(ExePath, "divinexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:1:11:3:400d555555555557:0;");
+    RunFpieeeCase(ExePath, "divinexactchopexecute", "fp:c000008f:0:0:1:1:3:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divinexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:400d555555555556:0;");
+    RunFpieeeCase(ExePath, "divinexactnegdownexecute", "fp:c000008f:0:0:1:1:1:0:4:1:9:1:1:1:bff199999999999a:0:0:0:1:11:3:0:1;");
+    RunFpieeeCase(ExePath, "divinexactnegdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:4:1:9:1:1:1:bff199999999999a:0:0:0:1:11:3:c00d555555555557:0;");
+    RunFpieeeCase(ExePath, "divinexactnegupexecute", "fp:c000008f:0:0:1:1:2:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divinexactnegupkeepresume", "fp:c000008f:0:0:-1:1:2:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:c00d555555555556:0;");
+    RunFpieeeCase(ExePath, "divinexactnegchopexecute", "fp:c000008f:0:0:1:1:3:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divinexactnegchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:c00d555555555556:0;");
     RunFpieeeCase(ExePath, "mulexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
