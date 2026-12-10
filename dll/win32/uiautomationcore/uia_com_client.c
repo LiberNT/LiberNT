@@ -1665,7 +1665,7 @@ static HRESULT create_uia_element_array_iface(IUIAutomationElementArray **iface,
     element_arr->IUIAutomationElementArray_iface.lpVtbl = &uia_element_array_vtbl;
     element_arr->ref = 1;
     element_arr->elements_count = elements_count;
-    if (!(element_arr->elements = calloc(elements_count, sizeof(*element_arr->elements))))
+    if (elements_count && !(element_arr->elements = calloc(elements_count, sizeof(*element_arr->elements))))
     {
         free(element_arr);
         return E_OUTOFMEMORY;
@@ -1983,6 +1983,10 @@ static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface
 
     sa = offsets = tree_structs = NULL;
     hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
+#ifdef __REACTOS__
+    if (SUCCEEDED(hr) && !sa)
+        hr = create_uia_element_array_iface(found, 0);
+#endif
     if (FAILED(hr) || !sa)
         goto exit;
 

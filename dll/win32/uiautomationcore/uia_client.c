@@ -3748,9 +3748,41 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
         return E_NOTIMPL;
     }
 
-    hr = UiaGetPropertyValue(node, prop_info->prop_id, &v);
-    if (FAILED(hr) || V_VT(&v) == VT_UNKNOWN)
+#ifdef __REACTOS__
+    if ((prop_cond->Flags & PropertyConditionFlags_MatchSubstring) && prop_info->type != UIAutomationType_String)
         return S_FALSE;
+#endif
+
+    hr = UiaGetPropertyValue(node, prop_info->prop_id, &v);
+    if (FAILED(hr))
+        return S_FALSE;
+#ifdef __REACTOS__
+    if (V_VT(&v) == VT_UNKNOWN)
+    {
+        if (prop_info->type == UIAutomationType_String)
+        {
+            VariantClear(&v);
+            V_VT(&v) = VT_BSTR;
+            V_BSTR(&v) = NULL;
+        }
+        else if (prop_info->type == UIAutomationType_Int && prop_info->prop_type == PROP_TYPE_ELEM_PROP)
+        {
+            LONG default_value = 0;
+
+            if (prop_info->prop_id == UIA_HeadingLevelPropertyId)
+                default_value = HeadingLevel_None;
+            else if (prop_info->prop_id == UIA_ControlTypePropertyId)
+                default_value = UIA_CustomControlTypeId;
+            VariantClear(&v);
+            variant_init_i4(&v, default_value);
+        }
+    }
+#endif
+    if (V_VT(&v) == VT_UNKNOWN)
+    {
+        VariantClear(&v);
+        return S_FALSE;
+    }
 
     if (V_VT(&v) == V_VT(&prop_cond->Value))
     {
@@ -3765,8 +3797,7 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
 
 #ifdef __REACTOS__
         case UIAutomationType_Int:
-            hr = !(prop_cond->Flags & PropertyConditionFlags_MatchSubstring) &&
-                    V_I4(&v) == V_I4(&prop_cond->Value) ? S_OK : S_FALSE;
+            hr = V_I4(&v) == V_I4(&prop_cond->Value) ? S_OK : S_FALSE;
             break;
 
         case UIAutomationType_String:
