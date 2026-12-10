@@ -1207,6 +1207,7 @@ BOOL WINAPI CredReadA(LPCSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALA *
     if (!*Credential)
     {
         SetLastError(ERROR_OUTOFMEMORY);
+        CredFree(CredentialW);
         return FALSE;
     }
     convert_PCREDENTIALW_to_PCREDENTIALA(CredentialW, *Credential, len);
@@ -1376,6 +1377,7 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
         return FALSE;
     }
 
+    *Credential = NULL;
     len = sizeof(**Credential);
     ret = registry_read_credential(hkeyCred, NULL, key_data, NULL, &len);
     if (ret == ERROR_SUCCESS)
@@ -1396,6 +1398,8 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
 
     if (ret != ERROR_SUCCESS)
     {
+        free(*Credential);
+        *Credential = NULL;
         SetLastError(ret);
         return FALSE;
     }
