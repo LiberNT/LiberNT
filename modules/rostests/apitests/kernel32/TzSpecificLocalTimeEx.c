@@ -364,6 +364,42 @@ static void TestMissingYearRules(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZO
     }
 }
 
+static void TestYearRuleLimits(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION,
+                                                     LPTIME_ZONE_INFORMATION))
+{
+    static const struct
+    {
+        USHORT Year;
+        WORD DaylightMonth;
+        WORD StandardMonth;
+    } Cases[] =
+    {
+        { 0,     4, 10 },
+        { 64535, 3, 11 },
+        { 64536, 3, 11 },
+        { 64537, 4, 10 },
+        { 65535, 4, 10 },
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    TIME_ZONE_INFORMATION Rule;
+    ULONG i;
+    BOOL Ret;
+
+    lstrcpyW(Info.TimeZoneKeyName, L"Pacific Standard Time");
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        memset(&Rule, 0xcc, sizeof(Rule));
+        Ret = GetYear(Cases[i].Year, &Info, &Rule);
+        ok(Ret, "Year %u rule failed with error %lu\n", Cases[i].Year, GetLastError());
+        ok(Rule.DaylightDate.wMonth == Cases[i].DaylightMonth,
+           "Year %u got daylight month %u, expected %u\n",
+           Cases[i].Year, Rule.DaylightDate.wMonth, Cases[i].DaylightMonth);
+        ok(Rule.StandardDate.wMonth == Cases[i].StandardMonth,
+           "Year %u got standard month %u, expected %u\n",
+           Cases[i].Year, Rule.StandardDate.wMonth, Cases[i].StandardMonth);
+    }
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -429,6 +465,7 @@ START_TEST(GetTimeZoneInformationForYear)
         ok(!memcmp(&Utc, &Back, sizeof(Utc)), "Case %lu: local conversion got hour %u, expected %u\n",
            i, Back.wHour, Utc.wHour);
     }
+    TestYearRuleLimits(pGetTimeZoneInformationForYear);
     TestMissingYearRules(pGetTimeZoneInformationForYear);
     TestNamedConversions();
     TestFractionalTransitions();

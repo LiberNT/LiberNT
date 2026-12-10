@@ -15,6 +15,8 @@
 #define REG_DWORD  4
 #endif
 
+#define K32_MAX_TIME_ZONE_RULE_YEAR 64536
+
 typedef struct _K32_REG_TZI_FORMAT
 {
     LONG Bias;
@@ -205,7 +207,10 @@ GetTimeZoneInformationForYear(
             if (NT_SUCCESS(K32QueryDynamicYears(DynamicKey, &First, &Last)) &&
                 First && First <= Last && Last <= MAXUSHORT)
             {
-                RuleYear = min(max(RuleYear, First), Last);
+                if (RuleYear > K32_MAX_TIME_ZONE_RULE_YEAR)
+                    RuleYear = First;
+                else
+                    RuleYear = min(max(RuleYear, First), Last);
             }
 
             if (NT_SUCCESS(RtlStringCchPrintfW(Year, RTL_NUMBER_OF(Year), L"%lu", RuleYear)))
