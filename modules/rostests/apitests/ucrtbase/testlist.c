@@ -62,6 +62,8 @@ extern void func_runtime_exit_child(void);
 extern void func_runtime_quick_exit(void);
 extern void func_runtime_quick_exit_child(void);
 extern void func_runtime_fpreset(void);
+extern void func_runtime_resetstkoflw(void);
+extern void func_runtime_resetstkoflw_child(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -426,6 +428,8 @@ const struct test winetest_testlist[] =
     { "runtime_quick_exit", func_runtime_quick_exit },
     { "runtime_quick_exit_child", func_runtime_quick_exit_child },
     { "runtime_fpreset", func_runtime_fpreset },
+    { "runtime_resetstkoflw", func_runtime_resetstkoflw },
+    { "runtime_resetstkoflw_child", func_runtime_resetstkoflw_child },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
