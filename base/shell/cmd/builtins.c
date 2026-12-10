@@ -2507,6 +2507,264 @@ RETURN_CODE WCMD_setshow_default(const WCHAR *args)
  * FIXME: Can't change date yet
  */
 
+#ifdef __REACTOS__
+static void enable_system_time_privilege(void)
+{
+    TOKEN_PRIVILEGES privileges = { 1 };
+    HANDLE token;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
+        return;
+    if (LookupPrivilegeValueW(NULL, SE_SYSTEMTIME_NAME, &privileges.Privileges[0].Luid))
+    {
+        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL);
+    }
+    CloseHandle(token);
+}
+
+static void get_date_order(WCHAR order[3])
+{
+    WCHAR format[80];
+    const WCHAR *p;
+    int count = 0;
+
+    order[0] = L'y';
+    order[1] = L'M';
+    order[2] = L'd';
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, format, ARRAY_SIZE(format)))
+        return;
+    for (p = format; *p && count < 3; p++)
+    {
+        if (*p == L'\'')
+        {
+            while (p[1] && p[1] != L'\'')
+                p++;
+            if (p[1])
+                p++;
+            continue;
+        }
+        if ((*p == L'y' || *p == L'M' || *p == L'd') && !wmemchr(order, *p, count))
+            order[count++] = *p;
+    }
+    if (count != 3)
+    {
+        order[0] = L'y';
+        order[1] = L'M';
+        order[2] = L'd';
+    }
+}
+
+static void output_new_date_prompt(void)
+{
+    WCHAR order[3], part[3][16];
+    int field;
+
+    get_date_order(order);
+    for (field = 0; field < 3; field++)
+    {
+        UINT id = (order[field] == L'y') ? WCMD_DATEYEAR : (order[field] == L'M') ? WCMD_DATEMONTH : WCMD_DATEDAY;
+
+        lstrcpynW(part[field], WCMD_LoadMessage(id), ARRAY_SIZE(part[field]));
+    }
+    WCMD_output(WCMD_LoadMessage(WCMD_NEWDATE), part[0], part[1], part[2]);
+}
+
+BOOL WCMD_format_time(WCHAR *out, int len)
+{
+    WCHAR separator[8], decimal[8];
+    SYSTEMTIME st;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIME, separator, ARRAY_SIZE(separator)) ||
+        !GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, decimal, ARRAY_SIZE(decimal)))
+        return FALSE;
+    GetLocalTime(&st);
+    return SUCCEEDED(StringCchPrintfW(out, len, L"%2u%s%02u%s%02u%s%02u", st.wHour, separator, st.wMinute,
+                                      separator, st.wSecond, decimal, st.wMilliseconds / 10));
+}
+
+BOOL WCMD_format_date(WCHAR *out, int len)
+{
+    WCHAR format[80], picture[160], date[128], day[32];
+    BOOL single_day = FALSE, day_name = FALSE;
+    const WCHAR *p;
+    WCHAR *weekday;
+    int used = 0, count;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, format, ARRAY_SIZE(format)))
+        return FALSE;
+    for (p = format; *p && used < ARRAY_SIZE(picture) - 4; p += count)
+    {
+        for (count = 1; p[count] == *p; count++)
+            ;
+        if (*p == L'\'')
+        {
+            for (count = 1; p[count] && p[count] != L'\''; count++)
+                ;
+            if (p[count])
+                count++;
+            if (used + count >= ARRAY_SIZE(picture))
+                return FALSE;
+            memcpy(picture + used, p, count * sizeof(WCHAR));
+            used += count;
+        }
+        else if (*p == L'd')
+        {
+            if (count == 1)
+                single_day = TRUE;
+            if (count >= 3)
+                day_name = TRUE;
+            picture[used++] = L'd';
+            picture[used++] = L'd';
+            if (count >= 3)
+                picture[used++] = L'd';
+        }
+        else if (*p == L'M')
+        {
+            picture[used++] = L'M';
+            picture[used++] = L'M';
+            if (count >= 3)
+                picture[used++] = L'M';
+        }
+        else
+        {
+            count = 1;
+            picture[used++] = *p;
+        }
+    }
+    picture[used] = 0;
+
+    if (!GetDateFormatW(LOCALE_USER_DEFAULT, 0, NULL, picture, date, ARRAY_SIZE(date)))
+        return FALSE;
+    if (!single_day || day_name || !GetDateFormatW(LOCALE_USER_DEFAULT, 0, NULL, L"ddd", day, ARRAY_SIZE(day)))
+    {
+        lstrcpynW(out, date, len);
+        return TRUE;
+    }
+    weekday = WCMD_format_string(WCMD_LoadMessage(WCMD_DATEWEEKDAY), date, day);
+    lstrcpynW(out, weekday, len);
+    LocalFree(weekday);
+    return TRUE;
+}
+
+static BOOL parse_date(const WCHAR *text, SYSTEMTIME *st)
+{
+    static const WORD month_days[12] = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    WCHAR format[80], order[3];
+    WORD value[3] = { 0, 0, 0 }, year = 0, month = 0, day = 0;
+    int digits[3], count = 0, field;
+    const WCHAR *p;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, format, ARRAY_SIZE(format)))
+        return FALSE;
+    for (p = format; *p && count < 3; p++)
+    {
+        if ((*p == L'y' || *p == L'M' || *p == L'd') && (p == format || p[-1] != *p))
+            order[count++] = *p;
+    }
+    if (count != 3)
+        return FALSE;
+
+    text = WCMD_skip_leading_spaces((WCHAR *)text);
+    for (field = 0; field < 3; field++)
+    {
+        for (digits[field] = 0; digits[field] < 5 && iswdigit(*text); digits[field]++, text++)
+            value[field] = value[field] * 10 + (*text - L'0');
+        if (!digits[field])
+            return FALSE;
+        if (field < 2)
+        {
+            if (*text != L'/' && *text != L'-' && *text != L'.')
+                return FALSE;
+            text++;
+        }
+    }
+    if (*text && *text != L' ' && *text != L'\t' && *text != L'/' && *text != L'-' && *text != L'.')
+        return FALSE;
+
+    for (field = 0; field < 3; field++)
+    {
+        if (order[field] == L'y')
+        {
+            if (digits[field] == 2)
+                year = value[field] + (value[field] < 80 ? 2000 : 1900);
+            else if (digits[field] == 4)
+                year = value[field];
+            else
+                return FALSE;
+        }
+        else if (digits[field] > 2)
+            return FALSE;
+        else if (order[field] == L'M')
+            month = value[field];
+        else
+            day = value[field];
+    }
+    if (year < 1980 || month < 1 || month > 12 || day < 1 || day > month_days[month - 1])
+        return FALSE;
+    if (month == 2 && day == 29 && !((year % 4 == 0 && year % 100 != 0) || year % 400 == 0))
+        return FALSE;
+
+    GetLocalTime(st);
+    st->wYear = year;
+    st->wMonth = month;
+    st->wDay = day;
+    st->wDayOfWeek = 0;
+    return TRUE;
+}
+
+static RETURN_CODE set_date(const WCHAR *text)
+{
+    WCHAR buffer[64];
+    SYSTEMTIME st;
+
+    for (;;)
+    {
+        if (parse_date(text, &st))
+        {
+            enable_system_time_privilege();
+            if (SetLocalTime(&st))
+                return NO_ERROR;
+            WCMD_print_error();
+            return ERROR_INVALID_FUNCTION;
+        }
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_BADDATE));
+        output_new_date_prompt();
+        WCMD_output_flush();
+        if (!WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
+            return ERROR_INVALID_FUNCTION;
+        if (!*WCMD_skip_leading_spaces(buffer))
+            return NO_ERROR;
+        text = buffer;
+    }
+}
+
+RETURN_CODE WCMD_setshow_date(const WCHAR *args)
+{
+    RETURN_CODE return_code = NO_ERROR;
+    WCHAR curdate[64], buffer[64];
+
+    if (*param1)
+        return errorlevel = set_date(args);
+    if (!WCMD_format_date(curdate, ARRAY_SIZE(curdate)))
+    {
+        WCMD_print_error();
+        return errorlevel = return_code;
+    }
+    if (wcsstr(quals, L"/T") != NULL)
+    {
+        WCMD_output(L"%1 \n", curdate);
+        return errorlevel = return_code;
+    }
+    WCMD_output(WCMD_LoadMessage(WCMD_CURRENTDATE), curdate);
+    output_new_date_prompt();
+    WCMD_output_flush();
+    if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)) &&
+        *WCMD_skip_leading_spaces(buffer))
+        return_code = set_date(buffer);
+    return errorlevel = return_code;
+}
+#else
 RETURN_CODE WCMD_setshow_date(void)
 {
     RETURN_CODE return_code = NO_ERROR;
@@ -2534,6 +2792,7 @@ RETURN_CODE WCMD_setshow_date(void)
     }
     return errorlevel = return_code;
 }
+#endif
 
 /****************************************************************************
  * WCMD_compare
@@ -3331,7 +3590,113 @@ RETURN_CODE WCMD_setshow_prompt(void)
  * FIXME: Can't change time yet
  */
 
+#ifdef __REACTOS__
+static BOOL parse_time(const WCHAR *text, SYSTEMTIME *st)
+{
+    WCHAR separator[8], decimal[8];
+    WORD value[4] = { 0, 0, 0, 0 };
+    int field = 0, digits;
+    BOOL am = FALSE, pm = FALSE;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIME, separator, ARRAY_SIZE(separator)))
+        lstrcpyW(separator, L":");
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, decimal, ARRAY_SIZE(decimal)))
+        lstrcpyW(decimal, L".");
+
+    text = WCMD_skip_leading_spaces((WCHAR *)text);
+    for (;;)
+    {
+        for (digits = 0; digits < 2 && iswdigit(*text); digits++, text++)
+            value[field] = value[field] * 10 + (*text - L'0');
+        if (!digits)
+            return FALSE;
+        if (field < 2 && !wcsncmp(text, separator, wcslen(separator)))
+            text += wcslen(separator);
+        else if (field == 2 && !wcsncmp(text, decimal, wcslen(decimal)))
+            text += wcslen(decimal);
+        else
+            break;
+        field++;
+    }
+
+    text = WCMD_skip_leading_spaces((WCHAR *)text);
+    if (!_wcsnicmp(text, L"am", 2))
+        am = TRUE;
+    else if (!_wcsnicmp(text, L"pm", 2))
+        pm = TRUE;
+    if (am || pm)
+        text = WCMD_skip_leading_spaces((WCHAR *)text + 2);
+    if (*text)
+        return FALSE;
+
+    if (am || pm)
+    {
+        if (value[0] < 1 || value[0] > 12)
+            return FALSE;
+        value[0] = (value[0] % 12) + (pm ? 12 : 0);
+    }
+    if (value[0] > 23 || value[1] > 59 || value[2] > 59)
+        return FALSE;
+
+    GetLocalTime(st);
+    st->wHour = value[0];
+    st->wMinute = value[1];
+    st->wSecond = value[2];
+    st->wMilliseconds = value[3] * 10;
+    return TRUE;
+}
+
+static RETURN_CODE set_time(const WCHAR *text)
+{
+    WCHAR buffer[64];
+    SYSTEMTIME st;
+
+    for (;;)
+    {
+        if (parse_time(text, &st))
+        {
+            enable_system_time_privilege();
+            if (SetLocalTime(&st))
+                return NO_ERROR;
+            WCMD_print_error();
+            return ERROR_INVALID_FUNCTION;
+        }
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_BADTIME));
+        WCMD_output(WCMD_LoadMessage(WCMD_NEWTIME));
+        WCMD_output_flush();
+        if (!WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
+            return ERROR_INVALID_FUNCTION;
+        if (!*WCMD_skip_leading_spaces(buffer))
+            return NO_ERROR;
+        text = buffer;
+    }
+}
+
+static BOOL format_short_time(const SYSTEMTIME *st, WCHAR *out, int size)
+{
+    WCHAR format[80], padded[160];
+    const WCHAR *p;
+    WCHAR *q = padded;
+    BOOL quoted = FALSE;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, format, ARRAY_SIZE(format)))
+        return FALSE;
+    for (p = format; *p; p++)
+    {
+        if (*p == L'\'')
+            quoted = !quoted;
+        *q++ = *p;
+        if (!quoted && (*p == L'h' || *p == L'H') && p[1] != *p && (p == format || p[-1] != *p))
+            *q++ = *p;
+    }
+    *q = L'\0';
+    return GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, st, padded, out, size) != 0;
+}
+
+RETURN_CODE WCMD_setshow_time(const WCHAR *args)
+#else
 RETURN_CODE WCMD_setshow_time(void)
+#endif
 {
     RETURN_CODE return_code = NO_ERROR;
     WCHAR curtime[64], buffer[64];
@@ -3340,23 +3705,47 @@ RETURN_CODE WCMD_setshow_time(void)
     if (!*param1)
     {
         GetLocalTime(&st);
+#ifdef __REACTOS__
+        if (wcsstr(quals, L"/T"))
+        {
+            if (format_short_time(&st, curtime, ARRAY_SIZE(curtime)))
+                WCMD_output(L"%1\r\n", curtime);
+            else
+                WCMD_print_error();
+            return errorlevel = NO_ERROR;
+        }
+#endif
+#ifdef __REACTOS__
+        if (WCMD_format_time(curtime, ARRAY_SIZE(curtime)))
+#else
         if (GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &st, NULL, curtime, ARRAY_SIZE(curtime)))
+#endif
         {
             WCMD_output(WCMD_LoadMessage(WCMD_CURRENTTIME), curtime);
             if (wcsstr(quals, L"/T") == NULL)
             {
                 WCMD_output(WCMD_LoadMessage(WCMD_NEWTIME));
                 WCMD_output_flush();
+#ifdef __REACTOS__
+                if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)) &&
+                    *WCMD_skip_leading_spaces(buffer))
+                    return_code = set_time(buffer);
+#else
                 if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
                     WCMD_output_stderr(WCMD_LoadMessage(WCMD_NYI));
+#endif
             }
         }
         else WCMD_print_error();
     }
     else
     {
+#ifdef __REACTOS__
+        return_code = set_time(args);
+#else
         return_code = ERROR_INVALID_FUNCTION;
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_NYI));
+#endif
     }
     return errorlevel = return_code;
 }

@@ -22,15 +22,10 @@ static LRESULT CALLBACK ZOrderProc(HWND Window, UINT Message, WPARAM wParam, LPA
 
 static void ZPump(void)
 {
-    DWORD Start = GetTickCount();
     MSG Msg;
 
-    while (GetTickCount() - Start < 250)
-    {
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Msg);
-        Sleep(5);
-    }
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
 }
 
 static char ZName(HWND Window)

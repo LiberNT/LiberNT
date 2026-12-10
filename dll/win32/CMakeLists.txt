@@ -1,6 +1,3 @@
-
-include(${REACTOS_SOURCE_DIR}/submodules/ffmpeg.cmake)
-
 add_subdirectory(acledit)
 add_subdirectory(aclui)
 add_subdirectory(activeds)
@@ -263,6 +260,7 @@ add_subdirectory(opcservices)
 add_subdirectory(pdh)
 add_subdirectory(perfos)
 add_subdirectory(photometadatahandler)
+add_subdirectory(pid)
 add_subdirectory(pidgen)
 add_subdirectory(powrprof)
 add_subdirectory(portabledeviceapi)

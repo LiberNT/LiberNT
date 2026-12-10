@@ -44,6 +44,7 @@ struct wave_sink
     IMFPresentationClock *clock;
 
     WAVEFORMATEX *fmt;
+    IMFMediaType *media_type;
     IMFByteStream *bytestream;
     QWORD data_size_offset;
     QWORD riff_size_offset;
@@ -134,6 +135,8 @@ static ULONG WINAPI wave_sink_Release(IMFFinalizableMediaSink *iface)
             IMFMediaEventQueue_Release(sink->stream_event_queue);
         IMFByteStream_Release(sink->bytestream);
         CoTaskMemFree(sink->fmt);
+        if (sink->media_type)
+            IMFMediaType_Release(sink->media_type);
         DeleteCriticalSection(&sink->cs);
         free(sink);
     }
@@ -843,12 +846,42 @@ static ULONG WINAPI wave_sink_type_handler_Release(IMFMediaTypeHandler *iface)
     return IMFStreamSink_Release(&sink->IMFStreamSink_iface);
 }
 
+static HRESULT wave_sink_is_media_type_supported(struct wave_sink *sink, IMFMediaType *media_type)
+{
+    GUID major, subtype, current_subtype;
+
+    if (FAILED(IMFMediaType_GetGUID(media_type, &MF_MT_MAJOR_TYPE, &major))
+            || FAILED(IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype))
+            || FAILED(IMFMediaType_GetGUID(sink->media_type, &MF_MT_SUBTYPE, &current_subtype)))
+        return MF_E_INVALIDMEDIATYPE;
+
+    if (!IsEqualGUID(&major, &MFMediaType_Audio) || !IsEqualGUID(&subtype, &current_subtype))
+        return MF_E_INVALIDMEDIATYPE;
+
+    return S_OK;
+}
+
 static HRESULT WINAPI wave_sink_type_handler_IsMediaTypeSupported(IMFMediaTypeHandler *iface,
         IMFMediaType *in_type, IMFMediaType **out_type)
 {
-    FIXME("%p, %p, %p.\n", iface, in_type, out_type);
+    struct wave_sink *sink = impl_from_IMFMediaTypeHandler(iface);
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p.\n", iface, in_type, out_type);
+
+    if (out_type)
+        *out_type = NULL;
+    if (!in_type)
+        return E_POINTER;
+
+    EnterCriticalSection(&sink->cs);
+    if (sink->flags & SINK_SHUT_DOWN)
+        hr = MF_E_STREAMSINK_REMOVED;
+    else
+        hr = wave_sink_is_media_type_supported(sink, in_type);
+    LeaveCriticalSection(&sink->cs);
+
+    return hr;
 }
 
 static HRESULT WINAPI wave_sink_type_handler_GetMediaTypeCount(IMFMediaTypeHandler *iface, DWORD *count)
@@ -860,28 +893,96 @@ static HRESULT WINAPI wave_sink_type_handler_GetMediaTypeCount(IMFMediaTypeHandl
     return S_OK;
 }
 
+static HRESULT wave_sink_get_media_type(struct wave_sink *sink, IMFMediaType **media_type)
+{
+    HRESULT hr = S_OK;
+
+    if (!media_type)
+        return E_POINTER;
+
+    EnterCriticalSection(&sink->cs);
+    if (sink->flags & SINK_SHUT_DOWN)
+        hr = MF_E_STREAMSINK_REMOVED;
+    else
+        IMFMediaType_AddRef((*media_type = sink->media_type));
+    LeaveCriticalSection(&sink->cs);
+
+    return hr;
+}
+
 static HRESULT WINAPI wave_sink_type_handler_GetMediaTypeByIndex(IMFMediaTypeHandler *iface, DWORD index,
         IMFMediaType **media_type)
 {
-    FIXME("%p, %lu, %p.\n", iface, index, media_type);
+    struct wave_sink *sink = impl_from_IMFMediaTypeHandler(iface);
 
-    return E_NOTIMPL;
+    TRACE("%p, %lu, %p.\n", iface, index, media_type);
+
+    if (!media_type)
+        return E_POINTER;
+    if (index > 0)
+        return MF_E_NO_MORE_TYPES;
+
+    return wave_sink_get_media_type(sink, media_type);
+}
+
+static HRESULT wave_sink_set_format(struct wave_sink *sink, IMFMediaType *media_type)
+{
+    WAVEFORMATEX *fmt;
+    UINT32 size;
+    HRESULT hr;
+
+    if (FAILED(hr = MFCreateWaveFormatExFromMFMediaType(media_type, &fmt, &size, 0)))
+    {
+        WARN("Failed to produce WAVEFORMATEX representation, hr %#lx.\n", hr);
+        return hr;
+    }
+
+    fmt->nAvgBytesPerSec = fmt->nSamplesPerSec * fmt->nChannels * fmt->wBitsPerSample / 8;
+    fmt->nBlockAlign = fmt->nChannels * fmt->wBitsPerSample / 8;
+
+    CoTaskMemFree(sink->fmt);
+    sink->fmt = fmt;
+    if (sink->media_type != media_type)
+    {
+        if (sink->media_type)
+            IMFMediaType_Release(sink->media_type);
+        IMFMediaType_AddRef((sink->media_type = media_type));
+    }
+
+    return S_OK;
 }
 
 static HRESULT WINAPI wave_sink_type_handler_SetCurrentMediaType(IMFMediaTypeHandler *iface,
         IMFMediaType *media_type)
 {
-    FIXME("%p, %p.\n", iface, media_type);
+    struct wave_sink *sink = impl_from_IMFMediaTypeHandler(iface);
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, media_type);
+
+    if (!media_type)
+        return E_POINTER;
+
+    EnterCriticalSection(&sink->cs);
+    if (sink->flags & SINK_SHUT_DOWN)
+        hr = MF_E_STREAMSINK_REMOVED;
+    else if (sink->flags & SINK_HEADER_WRITTEN)
+        hr = MF_E_INVALIDREQUEST;
+    else if (SUCCEEDED(hr = wave_sink_is_media_type_supported(sink, media_type)))
+        hr = wave_sink_set_format(sink, media_type);
+    LeaveCriticalSection(&sink->cs);
+
+    return hr;
 }
 
 static HRESULT WINAPI wave_sink_type_handler_GetCurrentMediaType(IMFMediaTypeHandler *iface,
         IMFMediaType **media_type)
 {
-    FIXME("%p, %p.\n", iface, media_type);
+    struct wave_sink *sink = impl_from_IMFMediaTypeHandler(iface);
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, media_type);
+
+    return wave_sink_get_media_type(sink, media_type);
 }
 
 static HRESULT WINAPI wave_sink_type_handler_GetMajorType(IMFMediaTypeHandler *iface, GUID *type)
@@ -921,7 +1022,6 @@ HRESULT WINAPI MFCreateWAVEMediaSink(IMFByteStream *bytestream, IMFMediaType *me
 {
     struct wave_sink *object;
     DWORD flags = 0;
-    UINT32 size;
     HRESULT hr;
 
     TRACE("%p, %p, %p.\n", bytestream, media_type, sink);
@@ -937,16 +1037,6 @@ HRESULT WINAPI MFCreateWAVEMediaSink(IMFByteStream *bytestream, IMFMediaType *me
 
     /* FIXME: do basic media type validation */
 
-    if (FAILED(hr = MFCreateWaveFormatExFromMFMediaType(media_type, &object->fmt, &size, 0)))
-    {
-        WARN("Failed to produce WAVEFORMATEX representation, hr %#lx.\n", hr);
-        goto failed;
-    }
-
-    /* Update derived fields. */
-    object->fmt->nAvgBytesPerSec = object->fmt->nSamplesPerSec * object->fmt->nChannels * object->fmt->wBitsPerSample / 8;
-    object->fmt->nBlockAlign = object->fmt->nChannels * object->fmt->wBitsPerSample / 8;
-
     object->IMFFinalizableMediaSink_iface.lpVtbl = &wave_sink_vtbl;
     object->IMFMediaEventGenerator_iface.lpVtbl = &wave_sink_events_vtbl;
     object->IMFStreamSink_iface.lpVtbl = &wave_stream_sink_vtbl;
@@ -956,21 +1046,19 @@ HRESULT WINAPI MFCreateWAVEMediaSink(IMFByteStream *bytestream, IMFMediaType *me
     IMFByteStream_AddRef((object->bytestream = bytestream));
     InitializeCriticalSection(&object->cs);
 
-    if (FAILED(hr = MFCreateEventQueue(&object->event_queue)))
-        goto failed;
-
-    if (FAILED(hr = MFCreateEventQueue(&object->stream_event_queue)))
-        goto failed;
+    if (FAILED(hr = MFCreateMediaType(&object->media_type))
+            || FAILED(hr = IMFMediaType_CopyAllItems(media_type, (IMFAttributes *)object->media_type))
+            || FAILED(hr = wave_sink_set_format(object, object->media_type))
+            || FAILED(hr = MFCreateEventQueue(&object->event_queue))
+            || FAILED(hr = MFCreateEventQueue(&object->stream_event_queue)))
+    {
+        IMFFinalizableMediaSink_Release(&object->IMFFinalizableMediaSink_iface);
+        return hr;
+    }
 
     *sink = (IMFMediaSink *)&object->IMFFinalizableMediaSink_iface;
 
     return S_OK;
-
-failed:
-
-    IMFFinalizableMediaSink_Release(&object->IMFFinalizableMediaSink_iface);
-
-    return hr;
 }
 
 static HRESULT WINAPI sink_class_factory_CreateMediaSink(IMFSinkClassFactory *iface, IMFByteStream *stream,

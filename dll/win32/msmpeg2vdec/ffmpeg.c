@@ -109,6 +109,15 @@ static BOOL is_h264_subtype(const GUID *subtype)
     return IsEqualGUID(subtype, &MFVideoFormat_H264) || IsEqualGUID(subtype, &MFVideoFormat_H264_ES);
 }
 
+static enum AVCodecID get_video_codec_id(const GUID *subtype)
+{
+    if (is_h264_subtype(subtype))
+        return AV_CODEC_ID_H264;
+    if (IsEqualGUID(subtype, &MFVideoFormat_VP90))
+        return AV_CODEC_ID_VP9;
+    return AV_CODEC_ID_NONE;
+}
+
 static void clear_queue(struct transform *transform)
 {
     while (transform->queue_count)
@@ -314,6 +323,7 @@ static HRESULT init_hw_device(struct transform *transform, AVCodecContext *conte
 
 static HRESULT create_video(struct transform *transform, IMFMediaType *input_type, IMFMediaType *output_type)
 {
+    enum AVCodecID codec_id;
     AVCodecContext *context;
     const AVCodec *codec;
     UINT32 header_size;
@@ -325,7 +335,7 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
 
     if (FAILED(hr = IMFMediaType_GetGUID(input_type, &MF_MT_SUBTYPE, &subtype)))
         return hr;
-    if (!is_h264_subtype(&subtype))
+    if ((codec_id = get_video_codec_id(&subtype)) == AV_CODEC_ID_NONE)
     {
         FIXME("Unsupported input subtype %s.\n", debugstr_guid(&subtype));
         return MF_E_INVALIDMEDIATYPE;
@@ -344,7 +354,7 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
         transform->frame_rate.Denominator = (UINT32)ratio;
     }
 
-    if (!(codec = avcodec_find_decoder(AV_CODEC_ID_H264)))
+    if (!(codec = avcodec_find_decoder(codec_id)))
         return MF_E_TOPO_CODEC_NOT_FOUND;
     if (!(transform->context = context = avcodec_alloc_context3(codec)))
         return E_OUTOFMEMORY;
@@ -362,7 +372,8 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
     else if (hr == S_OK)
         context->thread_count = 1;
 
-    if (SUCCEEDED(IMFMediaType_GetAllocatedBlob(input_type, &MF_MT_MPEG_SEQUENCE_HEADER, &header, &header_size)))
+    if (codec_id == AV_CODEC_ID_H264
+            && SUCCEEDED(IMFMediaType_GetAllocatedBlob(input_type, &MF_MT_MPEG_SEQUENCE_HEADER, &header, &header_size)))
     {
         hr = set_h264_extradata(context, header, header_size);
         CoTaskMemFree(header);
@@ -372,11 +383,11 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
 
     if ((ret = avcodec_open2(context, codec, NULL)) < 0)
     {
-        ERR("Failed to open the H.264 decoder, error %d.\n", ret);
+        ERR("Failed to open the %s decoder, error %d.\n", codec->name, ret);
         return E_FAIL;
     }
 
-    TRACE("Created H.264 decoder %p, output %s %ux%u, %d threads, type %#x.\n", transform,
+    TRACE("Created %s decoder %p, output %s %ux%u, %d threads, type %#x.\n", codec->name, transform,
             debugstr_guid(&transform->output_subtype), transform->stream_width, transform->stream_height,
             context->thread_count, context->active_thread_type);
     return S_OK;
@@ -1177,9 +1188,11 @@ void wg_transform_notify_qos(wg_transform_t handle,
 
 HRESULT check_video_transform_support(const MFVIDEOFORMAT *input, const MFVIDEOFORMAT *output)
 {
-    if (!is_h264_subtype(&input->guidFormat) || !is_video_output_subtype(&output->guidFormat))
+    enum AVCodecID codec_id = get_video_codec_id(&input->guidFormat);
+
+    if (codec_id == AV_CODEC_ID_NONE || !is_video_output_subtype(&output->guidFormat))
         return MF_E_INVALIDMEDIATYPE;
-    return avcodec_find_decoder(AV_CODEC_ID_H264) ? S_OK : MF_E_TOPO_CODEC_NOT_FOUND;
+    return avcodec_find_decoder(codec_id) ? S_OK : MF_E_TOPO_CODEC_NOT_FOUND;
 }
 
 HRESULT check_audio_transform_support(const WAVEFORMATEX *input, const WAVEFORMATEX *output)

@@ -500,11 +500,13 @@ KeSetDisableBoostProcess(
     PLIST_ENTRY Entry;
 
     ASSERT_PROCESS(Process);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
     Previous = (BOOLEAN)Process->DisableBoost;
     Process->DisableBoost = Disable;
+    ASSERT((BOOLEAN)Process->DisableBoost == Disable);
 
     for (Entry = Process->ThreadListHead.Flink;
          Entry != &Process->ThreadListHead;

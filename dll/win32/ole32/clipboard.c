@@ -2029,6 +2029,10 @@ static HRESULT set_src_dataobject(ole_clipbrd *clipbrd, IDataObject *data)
  * clipbrd_uninitialize()
  * Un-Initializes the OLE clipboard
  */
+#ifdef __REACTOS__
+static HRESULT set_dataobject_format(HWND hwnd);
+
+#endif
 void clipbrd_uninitialize(void)
 {
     ole_clipbrd *clipbrd = theOleClipboard;
@@ -2042,6 +2046,17 @@ void clipbrd_uninitialize(void)
         if (clipbrd->src_data)
         {
             IDataObject_AddRef(clipbrd->src_data);
+#ifdef __REACTOS__
+            if (clipbrd->window && OpenClipboard(clipbrd->window))
+            {
+                SendMessageW(clipbrd->window, WM_RENDERALLFORMATS, 0, 0);
+                set_dataobject_format(NULL);
+                expose_marshalled_dataobject(clipbrd, NULL);
+                set_src_dataobject(clipbrd, NULL);
+                CloseClipboard();
+            }
+            else
+#endif
             set_src_dataobject(clipbrd, NULL);
         }
 

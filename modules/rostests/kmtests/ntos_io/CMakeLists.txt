@@ -70,6 +70,14 @@ add_importlibs(ioadddeviceunload_drv ntoskrnl hal)
 add_rostests_file(TARGET ioadddeviceunload_drv)
 
 #
+# IoStartStateOrder
+#
+add_library(iostartstate_drv MODULE IoStartStateOrder_drv.c)
+set_module_type(iostartstate_drv kernelmodedriver)
+add_importlibs(iostartstate_drv ntoskrnl hal)
+add_rostests_file(TARGET iostartstate_drv)
+
+#
 # IoFilterRequirements
 #
 add_library(iofilterrequirements_drv MODULE IoFilterRequirements_drv.c)

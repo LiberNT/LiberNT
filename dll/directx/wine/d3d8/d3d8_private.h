@@ -283,6 +283,7 @@ struct d3d8_vertex_shader
 };
 
 void d3d8_vertex_shader_destroy(struct d3d8_vertex_shader *shader);
+const char *d3d8_validate_vs_registers(const DWORD *vs_code, const DWORD *declaration, const D3DCAPS8 *caps);
 HRESULT d3d8_vertex_shader_init(struct d3d8_vertex_shader *shader, struct d3d8_device *device,
         const DWORD *declaration, const DWORD *byte_code, DWORD shader_handle, DWORD usage);
 

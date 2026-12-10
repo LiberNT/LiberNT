@@ -965,15 +965,9 @@ BOOL StepAnimations(ULONGLONG NowQpc)
                     SampleSec = EndSec;
                     Anim->AnimActive = FALSE;
                 }
-                else
-                {
-                    AnyRunning = TRUE;
-                }
             }
-            else
-            {
-                AnyRunning = TRUE;
-            }
+            /* The step that reaches the end value still has to be composed. */
+            AnyRunning = TRUE;
 
             Val = EvaluateAnimation(Anim, SampleSec);
             switch (Anim->AnimTargetProp)

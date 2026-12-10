@@ -487,9 +487,17 @@ static HRESULT topology_branch_connect_with_type(IMFTopology *topology, struct t
         return hr;
     }
 
-    if (topology_node_get_type(branch->down.node) == MF_TOPOLOGY_OUTPUT_NODE
-            && FAILED(hr = IMFTopologyNode_SetInputPrefType(branch->down.node, branch->down.stream, type)))
-        return hr;
+    if (topology_node_get_type(branch->down.node) == MF_TOPOLOGY_OUTPUT_NODE)
+    {
+        IMFMediaType *current;
+
+        if (FAILED(media_type_handler_get_current(branch->up.handler, &current)))
+            IMFMediaType_AddRef((current = type));
+        hr = IMFTopologyNode_SetInputPrefType(branch->down.node, branch->down.stream, current);
+        IMFMediaType_Release(current);
+        if (FAILED(hr))
+            return hr;
+    }
 
     TRACE("Connecting branch %s with type %s.\n", debugstr_topology_branch(branch), debugstr_media_type(type));
     return IMFTopologyNode_ConnectOutput(branch->up.node, branch->up.stream, branch->down.node, branch->down.stream);
@@ -660,7 +668,7 @@ static HRESULT topology_branch_connect_direct(IMFTopology *topology, struct topo
 
     IMFMediaType_AddRef((type = up_type));
 
-    if (hr == MF_E_NOT_INITIALIZED)
+    if (hr == MF_E_NOT_INITIALIZED && FAILED(IMFMediaTypeHandler_IsMediaTypeSupported(branch->down.handler, up_type, NULL)))
     {
         for (UINT i = 0; SUCCEEDED(hr = IMFMediaTypeHandler_GetMediaTypeByIndex(branch->down.handler, i, &down_type)); i++)
         {

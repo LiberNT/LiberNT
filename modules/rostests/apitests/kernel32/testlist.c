@@ -57,6 +57,7 @@ extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
 extern void func_ConsoleDbcsCells(void);
+extern void func_ConsoleEchoAfterOutput(void);
 extern void func_ConsoleEchoWide(void);
 extern void func_ConsoleInsertMode(void);
 extern void func_ConsoleCtrlCRead(void);
@@ -116,6 +117,7 @@ extern void func_GetCurrentThreadStackLimits(void);
 extern void func_GetDriveType(void);
 extern void func_GetEnvironmentVariable(void);
 extern void func_GetFinalPathNameByHandle(void);
+extern void func_GetLocaleDateFormats(void);
 extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
 extern void func_GetModuleFileName(void);
@@ -364,6 +366,7 @@ const struct test winetest_testlist[] =
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
     { "ConsoleDbcsCells",            func_ConsoleDbcsCells },
+    { "ConsoleEchoAfterOutput",      func_ConsoleEchoAfterOutput },
     { "ConsoleEchoWide",             func_ConsoleEchoWide },
     { "ConsoleInsertMode",           func_ConsoleInsertMode },
     { "ConsoleCtrlCRead",            func_ConsoleCtrlCRead },
@@ -423,6 +426,7 @@ const struct test winetest_testlist[] =
     { "GetDriveType",                func_GetDriveType },
     { "GetEnvironmentVariable",      func_GetEnvironmentVariable },
     { "GetFinalPathNameByHandle",    func_GetFinalPathNameByHandle },
+    { "GetLocaleDateFormats",        func_GetLocaleDateFormats },
     { "GetLocaleInfo",               func_GetLocaleInfo },
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
     { "GetModuleFileName",           func_GetModuleFileName },

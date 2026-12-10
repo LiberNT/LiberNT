@@ -22,7 +22,7 @@ extern "C"
 static void
 NotifyCompositor()
 {
-    HWND compositor = FindWindowExW(HWND_MESSAGE, NULL, DWM_SETTINGS_CLASS, NULL);
+    HWND compositor = FindWindowW(DWM_SETTINGS_CLASS, NULL);
     DWORD_PTR reply = 0;
 
     if (compositor)

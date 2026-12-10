@@ -5,6 +5,8 @@ extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
+extern void func_ComboCloseSelect(void);
+extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
 extern void func_EditImeContext(void);
@@ -14,6 +16,7 @@ extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
 extern void func_ListViewLabelEdit(void);
@@ -30,6 +33,8 @@ extern void func_OwnerDrawButtonCues(void);
 extern void func_propsheetv6(void);
 extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
+extern void func_PropSheetWizardInit(void);
+extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
@@ -40,6 +45,7 @@ extern void func_TreeViewLabelEdit(void);
 extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
+extern void func_ToolbarLayout(void);
 extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
@@ -48,6 +54,8 @@ const struct test winetest_testlist[] =
     { "DllGetVersion", func_DllGetVersion },
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
+    { "ComboCloseSelect", func_ComboCloseSelect },
+    { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
     { "ButtonImeContext", func_ButtonImeContext },
     { "EditImeContext", func_EditImeContext },
@@ -57,6 +65,7 @@ const struct test winetest_testlist[] =
     { "ImageListStatistics", func_ImageListStatistics },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
     { "ListViewLabelEdit", func_ListViewLabelEdit },
@@ -73,6 +82,8 @@ const struct test winetest_testlist[] =
     { "propsheetv6", func_propsheetv6 },
     { "PropSheetRecalc", func_PropSheetRecalc },
     { "PropSheetTitle", func_PropSheetTitle },
+    { "PropSheetWizardInit", func_PropSheetWizardInit },
+    { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
@@ -83,6 +94,7 @@ const struct test winetest_testlist[] =
     { "themestate", func_themestate },
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },
+    { "ToolbarLayout", func_ToolbarLayout },
     { "tooltipv6", func_tooltipv6 },
     { 0, 0 }
 };

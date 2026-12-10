@@ -35,6 +35,7 @@ extern void func_DisplayChangeDesktops(void);
 extern void func_DisplayChangeMaximized(void);
 extern void func_DisplayDeviceAttach(void);
 extern void func_DisplayDeviceRemoval(void);
+extern void func_DisplayOrientation(void);
 extern void func_DisplayTopology(void);
 extern void func_ForegroundLastInput(void);
 extern void func_RemoteDisplayAdapter(void);
@@ -91,6 +92,8 @@ extern void func_WindowRegionDC(void);
 extern void func_GetIconInfo(void);
 extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
+extern void func_MouseLLNoMotion(void);
+extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
 extern void func_GetPointerDevices(void);
@@ -100,6 +103,7 @@ extern void func_GetTitleBarInfo(void);
 extern void func_GetTitleBarInfoEx(void);
 extern void func_GetUserObjectInformation(void);
 extern void func_GetWindowPlacement(void);
+extern void func_GuiThreadConversion(void);
 extern void func_GhostWindow(void);
 extern void func_GW_ENABLEDPOPUP(void);
 extern void func_HiddenChildWindowPos(void);
@@ -243,6 +247,7 @@ const struct test winetest_testlist[] =
     { "DisplayChangeMaximized", func_DisplayChangeMaximized },
     { "DisplayDeviceAttach", func_DisplayDeviceAttach },
     { "DisplayDeviceRemoval", func_DisplayDeviceRemoval },
+    { "DisplayOrientation", func_DisplayOrientation },
     { "DisplayTopology", func_DisplayTopology },
     { "ForegroundLastInput", func_ForegroundLastInput },
     { "RemoteDisplayAdapter", func_RemoteDisplayAdapter },
@@ -299,6 +304,8 @@ const struct test winetest_testlist[] =
     { "GetIconInfo", func_GetIconInfo },
     { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
+    { "MouseLLNoMotion", func_MouseLLNoMotion },
+    { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },
     { "GetPointerDevices", func_GetPointerDevices },
@@ -308,6 +315,7 @@ const struct test winetest_testlist[] =
     { "GetTitleBarInfoEx", func_GetTitleBarInfoEx },
     { "GetUserObjectInformation", func_GetUserObjectInformation },
     { "GetWindowPlacement", func_GetWindowPlacement },
+    { "GuiThreadConversion", func_GuiThreadConversion },
     { "GhostWindow", func_GhostWindow },
     { "GW_ENABLEDPOPUP", func_GW_ENABLEDPOPUP },
     { "HiddenChildWindowPos", func_HiddenChildWindowPos },

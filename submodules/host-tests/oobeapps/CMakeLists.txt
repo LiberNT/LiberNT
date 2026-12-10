@@ -6,3 +6,7 @@
 add_executable(oobeapps_language test.c ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/applang.c)
 target_compile_options(oobeapps_language PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim.h -Wall -Wextra -Werror)
 add_test(NAME oobeapps.language COMMAND oobeapps_language)
+
+add_executable(oobeapps_detect detect.c)
+target_compile_options(oobeapps_detect PRIVATE -Wall -Wextra -Werror)
+add_test(NAME oobeapps.detect COMMAND oobeapps_detect ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/oobeapps.inf)

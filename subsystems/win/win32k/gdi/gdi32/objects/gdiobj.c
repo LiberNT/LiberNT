@@ -93,9 +93,11 @@ GetObjectType(
             break;
 
         case GDILoObjType_LO_ALTDC_TYPE:
-            // FIXME: could be something else?
-            Ret = OBJ_ENHMETADC;
+        {
+            PLDC pldc = GdiGetLDC(h);
+            Ret = (pldc && pldc->iType != LDC_EMFLDC) ? OBJ_DC : OBJ_ENHMETADC;
             break;
+        }
 
         default:
             DPRINT1("GetObjectType: Magic 0x%08x not implemented\n", Type);

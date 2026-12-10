@@ -523,6 +523,7 @@ co_PointerRouteMessage(
     }
 
     pti->MessageQueue->ExtraInfo = ExtraInfo;
+    pti->MessageQueue->PointerExtraInfo = ExtraInfo;
 }
 
 static
@@ -751,7 +752,7 @@ PointerGetTouchInfoList(
     CopySize = (PointerType == PT_TOUCH || PointerType == PT_TOUCHPAD) ? sizeof(POINTER_TOUCH_INFO) : sizeof(POINTER_INFO);
     CopySize = min(CopySize, EntrySize);
 
-    Frame = (pti && pti->MessageQueue) ? PointerFindFrame(pti->MessageQueue->ExtraInfo) : NULL;
+    Frame = (pti && pti->MessageQueue) ? PointerFindFrame(pti->MessageQueue->PointerExtraInfo) : NULL;
     if (!Frame || !PointerFindInFrame(Frame, PointerId))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);

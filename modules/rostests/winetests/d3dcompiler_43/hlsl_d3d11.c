@@ -24,6 +24,8 @@
 #include "d3d11.h"
 #include "wine/test.h"
 
+#define D3DERR_INVALIDCALL 0x8876086c
+
 static HRESULT (WINAPI *pD3D11CreateDevice)(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver_type,
         HMODULE swrast, UINT flags, const D3D_FEATURE_LEVEL *feature_levels, UINT levels,
         UINT sdk_version, ID3D11Device **device_out, D3D_FEATURE_LEVEL *obtained_feature_level,
@@ -1232,10 +1234,55 @@ static void test_D3DCreateFunctionLinkingGraph(void)
 
 #endif /* D3D_COMPILER_VERSION >= 47 */
 
+static void test_invalid_target(void)
+{
+    static const char source[] =
+        "cbuffer cb : register(b1)\n"
+        "{\n"
+        "    float f1 : SV_POSITION;\n"
+        "    float f2 : COLOR0;\n"
+        "}\n";
+    static const struct
+    {
+        const char *entry_point;
+        const char *target;
+    }
+    tests[] =
+    {
+        {"", ""},
+        {"main", ""},
+        {"", "fx_9_9"},
+        {"main", "ps_9_9"},
+        {"main", "xx_4_0"},
+    };
+    ID3D10Blob *blob, *errors;
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        winetest_push_context("Entry \"%s\", target \"%s\"", tests[i].entry_point, tests[i].target);
+
+        blob = errors = (ID3D10Blob *)0xdeadbeef;
+        hr = D3DCompile(source, sizeof(source), NULL, NULL, NULL, tests[i].entry_point, tests[i].target,
+                0, 0, &blob, &errors);
+        ok(hr == D3DERR_INVALIDCALL, "Got hr %#lx.\n", hr);
+        ok(!blob, "Got blob %p.\n", blob);
+        ok(errors && errors != (ID3D10Blob *)0xdeadbeef, "Got errors %p.\n", errors);
+        if (errors && errors != (ID3D10Blob *)0xdeadbeef)
+            ID3D10Blob_Release(errors);
+        if (blob && blob != (ID3D10Blob *)0xdeadbeef)
+            ID3D10Blob_Release(blob);
+
+        winetest_pop_context();
+    }
+}
+
 START_TEST(hlsl_d3d11)
 {
     HMODULE mod;
 
+    test_invalid_target();
     test_reflection();
     test_semantic_reflection();
 #if D3D_COMPILER_VERSION >= 47

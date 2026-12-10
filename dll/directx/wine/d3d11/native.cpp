@@ -3233,11 +3233,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::SetExceptionMode(UINT mode) { if (mode &
 UINT STDMETHODCALLTYPE NativeDevice::GetExceptionMode() { return exception_mode; }
 HRESULT STDMETHODCALLTYPE NativeDevice::SetGPUThreadPriority(INT priority)
 {
-    if (priority < -7 || priority > 7) return E_INVALIDARG;
     if (!set_context_priority) return E_NOTIMPL;
     NativeLock guard(this);
     HRESULT hr = set_context_priority(runtime_device, priority);
-    if (SUCCEEDED(hr)) gpu_thread_priority = priority;
+    if (SUCCEEDED(hr) && (priority < 0 || !(priority & D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE)))
+        gpu_thread_priority = priority;
     return hr;
 }
 HRESULT STDMETHODCALLTYPE NativeDevice::GetGPUThreadPriority(INT *out)

@@ -38,6 +38,7 @@ list(APPEND SOURCE
     DisplayChangeMaximized.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    DisplayOrientation.c
     DisplayTopology.c
     ForegroundLastInput.c
     RemoteDisplayAdapter.c
@@ -90,6 +91,9 @@ list(APPEND SOURCE
     GetIconInfo.c
     GetKeyboardLayoutName.c
     GetKeyState.c
+    MouseLLNoMotion.c
+    GuiThreadConversion.c
+    KeyboardTypeAhead.c
     GetMessageTime.c
     GetPeekMessage.c
     GetPointerDevices.c

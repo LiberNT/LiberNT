@@ -168,6 +168,7 @@ ConStreamInitEx(
 
     Stream->hHandle   = (HANDLE)Handle;
     Stream->IsConsole = IsConsoleHandle(Stream->hHandle);
+    Stream->PendingCR = FALSE;
 
 #endif /* defined(USE_CRT) */
 

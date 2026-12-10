@@ -40,6 +40,7 @@ list(APPEND SOURCE
     ImageAssociations.cpp
     LockServer.cpp
     Int64ToString.cpp
+    FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
@@ -89,9 +90,11 @@ list(APPEND SOURCE
     ShellItemProperties.cpp
     Shell_NotifyIconGetRect.cpp
     ShellState.cpp
+    ShellStateDefaults.cpp
     SHGetAttributesFromDataObject.cpp
     SHGetUserDisplayName.cpp
     SHLimitInputEdit.cpp
+    SHFileOperationRename.cpp
     SHOpenFolderAndSelectItems.cpp
     SHSetUnreadMailCountW.cpp
     StrRStr.cpp

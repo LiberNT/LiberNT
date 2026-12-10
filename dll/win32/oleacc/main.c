@@ -95,6 +95,16 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     TRACE("%p %ld %s %p\n", hwnd, idObject,
           debugstr_guid( riidInterface ), ppvObject );
 
+#ifdef __REACTOS__
+    if(!ppvObject)
+        return E_INVALIDARG;
+    *ppvObject = NULL;
+
+    /* Only the cursor object exists without a window. */
+    if(!hwnd)
+        return idObject == OBJID_CURSOR ? create_cursor_object(riidInterface, ppvObject) : E_FAIL;
+
+#endif
     switch(idObject) {
     case OBJID_CLIENT:
         return create_client_object(hwnd, riidInterface, ppvObject);
@@ -276,6 +286,40 @@ LRESULT WINAPI LresultFromObject( REFIID riid, WPARAM wParam, LPUNKNOWN pAcc )
     return atom;
 }
 
+#ifdef __REACTOS__
+HRESULT acc_load_string(UINT id, BSTR *out)
+{
+    WCHAR buf[256];
+    int len;
+
+    *out = NULL;
+    len = LoadStringW(oleacc_handle, id, buf, ARRAY_SIZE(buf));
+    if(!len)
+        return E_OUTOFMEMORY;
+
+    *out = SysAllocStringLen(buf, len);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+HRESULT acc_compose_hwnd_identity(HWND hwnd, LONG object_id, DWORD child_id, BYTE **str, DWORD *len)
+{
+    DWORD *key;
+
+    *str = NULL;
+    *len = 0;
+    if(!(key = CoTaskMemAlloc(4 * sizeof(DWORD))))
+        return E_OUTOFMEMORY;
+
+    key[0] = ACC_HWND_IDENTITY_MARKER;
+    key[1] = HandleToUlong(hwnd);
+    key[2] = object_id;
+    key[3] = child_id;
+    *str = (BYTE *)key;
+    *len = 4 * sizeof(DWORD);
+    return S_OK;
+}
+
+#endif
 static void variant_init_i4( VARIANT *v, int val )
 {
     V_VT(v) = VT_I4;
@@ -398,6 +442,35 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
         return E_INVALIDARG;
     *ppvObject = NULL;
 
+#ifdef __REACTOS__
+    {
+        HRESULT hr;
+
+        hr = S_FALSE;
+        if(IsWindow(hwnd)) {
+            LRESULT lres;
+
+            lres = SendMessageW(hwnd, WM_GETOBJECT, 0xffffffff, dwObjectID);
+            if(FAILED(lres))
+                return lres;
+            else if(lres)
+                hr = ObjectFromLresult(lres, riid, 0, ppvObject);
+        }
+
+        if(hr == S_FALSE)
+            hr = CreateStdAccessibleObject(hwnd, dwObjectID, riid, ppvObject);
+        if(hr != S_OK || !*ppvObject)
+            return hr;
+
+        hr = da_wrap_object(hwnd, riid, ppvObject);
+        if(FAILED(hr))
+        {
+            IUnknown_Release((IUnknown *)*ppvObject);
+            *ppvObject = NULL;
+        }
+        return hr;
+    }
+#else
     if(IsWindow(hwnd)) {
         LRESULT lres;
 
@@ -409,6 +482,7 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
     }
 
     return CreateStdAccessibleObject(hwnd, dwObjectID, riid, ppvObject);
+#endif
 }
 
 HRESULT WINAPI WindowFromAccessibleObject(IAccessible *acc, HWND *phwnd)

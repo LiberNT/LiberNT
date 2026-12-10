@@ -5,7 +5,6 @@ list(APPEND SOURCE
     dir.c
     environ.c
     file.c
-    headers.c
     heap.c
     locale.c
     misc.c

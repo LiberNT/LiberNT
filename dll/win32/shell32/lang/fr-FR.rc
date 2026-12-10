@@ -959,6 +959,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Taille d'allocation par défaut"
     IDS_COPY_OF "Copie de"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Aucun programme LiberNT n'est configuré pour ouvrir ce type de fichier."
 

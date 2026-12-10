@@ -119,6 +119,43 @@ WaitForVolume(
 }
 
 static
+BOOL
+DiskVolumesInUse(
+    _In_ DWORD Disk)
+{
+    WCHAR Name[MAX_PATH];
+    HANDLE Find, Handle;
+    SIZE_T Length;
+    DWORD Bytes;
+    BOOL InUse = FALSE;
+
+    Find = FindFirstVolumeW(Name, RTL_NUMBER_OF(Name));
+    if (Find == INVALID_HANDLE_VALUE)
+        return FALSE;
+    do
+    {
+        Length = wcslen(Name);
+        if (Length != 0 && Name[Length - 1] == L'\\')
+            Name[Length - 1] = UNICODE_NULL;
+        if (VolumeDisk(Name) != Disk)
+            continue;
+        Handle = CreateFileW(Name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (Handle == INVALID_HANDLE_VALUE)
+        {
+            InUse = TRUE;
+            continue;
+        }
+        if (DeviceIoControl(Handle, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &Bytes, NULL))
+            DeviceIoControl(Handle, FSCTL_UNLOCK_VOLUME, NULL, 0, NULL, 0, &Bytes, NULL);
+        else
+            InUse = TRUE;
+        CloseHandle(Handle);
+    } while (!InUse && FindNextVolumeW(Find, Name, RTL_NUMBER_OF(Name)));
+    FindVolumeClose(Find);
+    return InUse;
+}
+
+static
 HANDLE
 OpenDisk(
     _In_ DWORD Disk,
@@ -348,7 +385,7 @@ TestOfflineAndBack(
 
     for (Disk = 0; Disk < MAX_DISKS; Disk++)
     {
-        if (Disk == SystemDisk || Disk == TestDisk || !DiskHasVolume(Disk))
+        if (Disk == SystemDisk || Disk == TestDisk || !DiskHasVolume(Disk) || DiskVolumesInUse(Disk))
             continue;
         Handle = OpenDisk(Disk, GENERIC_READ | GENERIC_WRITE);
         if (Handle != INVALID_HANDLE_VALUE)

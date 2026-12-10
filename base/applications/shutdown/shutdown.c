@@ -179,9 +179,6 @@ EnablePrivilege(LPCWSTR lpszPrivilegeName, BOOL bEnablePrivilege)
         dwRet = GetLastError();
     }
 
-    /* Display the error description if any */
-    if (dwRet != ERROR_SUCCESS) DisplayError(dwRet);
-
     return dwRet;
 }
 
@@ -220,9 +217,9 @@ int wmain(int argc, WCHAR *argv[])
         /* Abort the delayed system shutdown specified. */
         if (!AbortSystemShutdownW(opts.remote_system))
         {
-            ConResPuts(StdErr, IDS_ERROR_ABORT);
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            error = GetLastError();
+            DisplayError(error);
+            return error;
         }
         else
         {
@@ -249,9 +246,9 @@ int wmain(int argc, WCHAR *argv[])
 
             if (!SetSuspendState(TRUE, FALSE, FALSE))
             {
-                ConResPuts(StdErr, IDS_ERROR_HIBERNATE);
-                DisplayError(GetLastError());
-                return EXIT_FAILURE;
+                error = GetLastError();
+                DisplayError(error);
+                return error;
             }
             else
             {
@@ -306,9 +303,9 @@ int wmain(int argc, WCHAR *argv[])
             }
             else
             {
-                ConResPuts(StdErr, IDS_ERROR_LOGOFF);
-                DisplayError(GetLastError());
-                return EXIT_FAILURE;
+                error = GetLastError();
+                DisplayError(error);
+                return error;
             }
         }
     }
@@ -325,9 +322,9 @@ int wmain(int argc, WCHAR *argv[])
 
         if (!ExitWindowsEx(EWX_POWEROFF | (opts.force ? EWX_FORCE : 0), opts.reason))
         {
-            ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            error = GetLastError();
+            DisplayError(error);
+            return error;
         }
 
         return EXIT_SUCCESS;
@@ -366,13 +363,9 @@ int wmain(int argc, WCHAR *argv[])
              * If there is an error, give the proper output depending
              * on whether the user wanted to shutdown or restart.
              */
-            if (opts.restart)
-                ConResPuts(StdErr, IDS_ERROR_RESTART);
-            else
-                ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
-
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            error = GetLastError();
+            DisplayError(error);
+            return error;
         }
         else
         {

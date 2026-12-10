@@ -658,6 +658,10 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
     {
        // Look at the end of the list,
        Message = CONTAINING_RECORD(ListHead->Blink, USER_MESSAGE, ListEntry);
+       while (Message->dwQEvent == POSTEVENT_CMT && Message->ListEntry.Blink != ListHead)
+       {
+          Message = CONTAINING_RECORD(Message->ListEntry.Blink, USER_MESSAGE, ListEntry);
+       }
 
        // If the mouse move message is existing on the list,
        if (Message->Msg.message == WM_MOUSEMOVE)
@@ -707,6 +711,39 @@ IntCoalesceMouseMove(PTHREADINFO pti)
     pti->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
 }
 
+static VOID FASTCALL
+MsqCancelMouseTrackingForMove(PDESKTOP pDesk, PUSER_MESSAGE_QUEUE MessageQueue)
+{
+   PWND pwndTrack = pDesk->spwndTrack;
+   PTHREADINFO ptiTrack;
+   MSG Msg;
+
+   if (!pwndTrack || !(pDesk->dwDTFlags & (DF_TME_LEAVE|DF_TME_HOVER)))
+      return;
+
+   ptiTrack = pwndTrack->head.pti;
+   ASSERT(ptiTrack != NULL);
+   if (ptiTrack->MessageQueue == MessageQueue)
+      return;
+
+   if (pDesk->dwDTFlags & DF_TME_LEAVE)
+   {
+      Msg.hwnd = UserHMGetHandle(pwndTrack);
+      Msg.message = (pDesk->htEx != HTCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE;
+      Msg.wParam = 0;
+      Msg.lParam = 0;
+      Msg.time = EngGetTickCount32();
+      Msg.pt = gpsi->ptCursor;
+      MsqPostMessage(ptiTrack, &Msg, TRUE, QS_EVENT, POSTEVENT_CMT, 0);
+   }
+
+   if (pDesk->dwDTFlags & DF_TME_HOVER)
+      IntKillTimer(pwndTrack, ID_EVENT_SYSTIMER_MOUSEHOVER, TRUE);
+
+   pDesk->dwDTFlags &= ~(DF_TME_LEAVE|DF_TME_HOVER);
+   pDesk->spwndTrack = NULL;
+}
+
 BOOL FASTCALL
 co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook)
 {
@@ -720,8 +757,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
 
    Msg->time = EngGetTickCount32();
 
-   MouseHookData.pt.x = LOWORD(Msg->lParam);
-   MouseHookData.pt.y = HIWORD(Msg->lParam);
+   MouseHookData.pt.x = (SHORT)LOWORD(Msg->lParam);
+   MouseHookData.pt.y = (SHORT)HIWORD(Msg->lParam);
    switch (Msg->message)
    {
       case WM_MOUSEWHEEL:
@@ -813,6 +850,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            CurInfo->ShowingCursor = MessageQueue->iCursorLevel;
            IntSetCurrentCursorObject(IntGetPhysicalCursor(MessageQueue->CursorObject));
            gpqCursor = MessageQueue;
+
+           MsqCancelMouseTrackingForMove(pwndDesktop->head.rpdesk, MessageQueue);
 
            /* Mouse move is a special case */
            if (!RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
@@ -1402,9 +1441,6 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          ERR("Bk Receiving Thread woken up dead!\n");
          Message->flags |= SMF_RECEIVERDIED;
       }
-
-      while (co_MsqDispatchOneSentMessage(pti))
-         ;
    }
    else
    {
@@ -2268,10 +2304,35 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
       ListHead = ListHead->Flink;
 
+      if (CurrentMessage->dwQEvent == POSTEVENT_CMT)
+      {
+         if (CurrentMessage->pti != pti)
+            continue;
+
+         msg = CurrentMessage->Msg;
+         QS_Flags = CurrentMessage->QS_Flags;
+         ASSERT(pti->MessageQueue == MessageQueue);
+         ASSERT(QS_Flags == QS_EVENT);
+         ASSERT(msg.message == WM_MOUSELEAVE || msg.message == WM_NCMOUSELEAVE);
+         MsqDestroyMessage(CurrentMessage);
+         ClearMsgBitsMask(pti, QS_Flags);
+         UserPostMessage(msg.hwnd, msg.message, 0, 0);
+         continue;
+      }
+
       if (MessageQueue->idSysPeek == (ULONG_PTR)CurrentMessage)
       {
          TRACE("Skip this message due to it is in play!\n");
          continue;
+      }
+
+      if (IS_KBD_MESSAGE(CurrentMessage->Msg.message))
+      {
+         /* A queued key goes to the window that has the focus when it is retrieved, not when it was queued */
+         PWND pwndKeyTarget = MessageQueue->spwndFocus ? MessageQueue->spwndFocus : MessageQueue->spwndActive;
+
+         ASSERT(MessageQueue->ptiSysLock == pti);
+         CurrentMessage->Msg.hwnd = pwndKeyTarget ? UserHMGetHandle(pwndKeyTarget) : NULL;
       }
 /*
  MSDN:

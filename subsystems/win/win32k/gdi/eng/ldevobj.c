@@ -821,6 +821,37 @@ LDEVOBJ_bGetClosestMode(
     return pdmBest != NULL;
 }
 
+static
+PDEVMODEW
+LDEVOBJ_pdmFindExactMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdmSearch,
+    _In_ BOOL bMatchOrientation)
+{
+    PDEVMODEW pdmCurrent;
+    ULONG i;
+
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
+
+        /* For now, we only need those */
+        if (pdmCurrent->dmBitsPerPel != pdmSearch->dmBitsPerPel)
+            continue;
+        if (pdmCurrent->dmPelsWidth != pdmSearch->dmPelsWidth)
+            continue;
+        if (pdmCurrent->dmPelsHeight != pdmSearch->dmPelsHeight)
+            continue;
+        if (pdmCurrent->dmDisplayFrequency != pdmSearch->dmDisplayFrequency)
+            continue;
+        if (bMatchOrientation && pdmCurrent->dmDisplayOrientation != pdmSearch->dmDisplayOrientation)
+            continue;
+
+        return pdmCurrent;
+    }
+    return NULL;
+}
+
 BOOL
 LDEVOBJ_bProbeAndCaptureDevmode(
     _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
@@ -829,10 +860,10 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     _In_ BOOL bSearchClosestMode)
 {
     DEVMODEW dmSearch;
-    PDEVMODEW pdmCurrent, pdm, pdmSelected = NULL;
-    ULONG i;
+    PDEVMODEW pdm, pdmSelected = NULL;
     ULONG ulVirtualWidth = 0, ulVirtualHeight = 0;
     BOOL bResult = TRUE;
+    BOOL bOrientation = FALSE;
     NTSTATUS Status;
 
     if (!LDEVOBJ_bBuildDevmodeList(pGraphicsDevice))
@@ -864,6 +895,11 @@ LDEVOBJ_bProbeAndCaptureDevmode(
             dmSearch.dmDisplayFrequency = RequestedMode->dmDisplayFrequency;
         if (RequestedMode->dmFields & DM_POSITION)
             dmSearch.dmPosition = RequestedMode->dmPosition;
+        if (RequestedMode->dmFields & DM_DISPLAYORIENTATION)
+        {
+            dmSearch.dmDisplayOrientation = RequestedMode->dmDisplayOrientation;
+            bOrientation = TRUE;
+        }
 
         if ((RequestedMode->dmFields & (DM_PANNINGWIDTH | DM_PANNINGHEIGHT)) == (DM_PANNINGWIDTH | DM_PANNINGHEIGHT) &&
             RequestedMode->dmPanningWidth != 0 && RequestedMode->dmPanningHeight != 0 &&
@@ -932,24 +968,9 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     }
 
     /* Now, search the exact mode to return to caller */
-    pdmSelected = NULL;
-    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
-    {
-        pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
-
-        /* For now, we only need those */
-        if (pdmCurrent->dmBitsPerPel != dmSearch.dmBitsPerPel)
-            continue;
-        if (pdmCurrent->dmPelsWidth != dmSearch.dmPelsWidth)
-            continue;
-        if (pdmCurrent->dmPelsHeight != dmSearch.dmPelsHeight)
-            continue;
-        if (pdmCurrent->dmDisplayFrequency != dmSearch.dmDisplayFrequency)
-            continue;
-
-        pdmSelected = pdmCurrent;
-        break;
-    }
+    pdmSelected = LDEVOBJ_pdmFindExactMode(pGraphicsDevice, &dmSearch, TRUE);
+    if (!pdmSelected && !bOrientation)
+        pdmSelected = LDEVOBJ_pdmFindExactMode(pGraphicsDevice, &dmSearch, FALSE);
 
     if (!pdmSelected)
     {

@@ -54,6 +54,8 @@ extern "C" {
 #define WM_CBLOSTTEXTFOCUS  0x00000167
 #define LB_CARETON          0x000001a3
 #define LB_CARETOFF         0x000001a4
+#define LBCB_STARTTRACK     0x000001ae
+#define LBCB_ENDTRACK       0x000001af
 #define MN_SETHMENU         0x000001e0
 #define WM_DROPOBJECT       0x0000022A
 #define WM_QUERYDROPOBJECT  0x0000022B

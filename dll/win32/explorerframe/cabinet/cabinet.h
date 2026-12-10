@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <exdisp.h>
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -47,6 +48,7 @@ struct CabinetTab
     DWORD ViewEventsCookie;
     PIDLIST_ABSOLUTE Pidl;
     UINT NavigationPending;
+    BOOL Enumerated;
     PIDLIST_ABSOLUTE History[CABINET_MAX_HISTORY];
     CabinetViewState HistoryView[CABINET_MAX_HISTORY];
     CabinetViewState PendingView;
@@ -54,6 +56,9 @@ struct CabinetTab
     int HistoryIndex;
     WCHAR Title[MAX_PATH];
     int IconIndex;
+    IWebBrowser2 *Automation;
+    IShellWindows *ShellWindows;
+    LONG ShellWindowsCookie;
 };
 
 enum class CabinetCommand
@@ -83,6 +88,10 @@ enum class CabinetCommand
 
 HINSTANCE CabinetModule();
 HRESULT CabinetSite_Create(CCabinetWindow *window, IExplorerBrowser *browser, IUnknown **site);
+HRESULT CabinetAutomation_Register(CCabinetWindow *window, IExplorerBrowser *browser, IWebBrowser2 **automation,
+                                   IShellWindows **windows, LONG *cookie);
+void CabinetAutomation_OnNavigate(IShellWindows *windows, LONG cookie, PCIDLIST_ABSOLUTE pidl);
+void CabinetAutomation_Revoke(IWebBrowser2 *automation, IShellWindows *windows, LONG cookie);
 
 class CCabinetWindow : public ICabinetBandHost
 {
@@ -90,8 +99,11 @@ public:
     CCabinetWindow();
     ~CCabinetWindow();
 
-    HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
+    HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
     BOOL TranslateAcceleratorMessage(MSG *msg);
+    HWND Hwnd() const { return m_hwnd; }
+    PCIDLIST_ABSOLUTE TabLocation(IExplorerBrowser *browser);
+    HRESULT NavigateBrowser(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
 
     BOOL IsReuseState(PCIDLIST_ABSOLUTE pidl);
     BOOL IsReuseTarget(PCIDLIST_ABSOLUTE pidl);
@@ -130,10 +142,17 @@ private:
     void PlaceBrowsers();
     void Navigate(PCIDLIST_ABSOLUTE pidl);
     HRESULT BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
+    void BeginShellCall();
+    void EndShellCall();
+    void RegisterTab(IExplorerBrowser *browser);
+    void NotifyTabLocation(IExplorerBrowser *browser);
+    void NotifyTabActivated(IExplorerBrowser *browser);
+    void RevokeTab(CabinetTab *tab);
     void NavigateHistory(int delta);
     void NavigateUp();
     void SaveViewState(CabinetTab *tab);
     BOOL RestoreViewState(CabinetTab *tab);
+    void SignalReady();
     void Refresh();
     void UpdateTitle(CabinetTab *tab);
     void UpdateAddress();
@@ -260,11 +279,12 @@ private:
     WCHAR m_SearchPaths[26][MAX_PATH];
     int m_SearchPathCount;
     BOOL m_SearchActive;
+    WCHAR m_ReadyEvent[32];
 };
 
 HRESULT CabinetNavigation_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT CabinetViewEvents_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT Cabinet_GetDefaultFolder(PIDLIST_ABSOLUTE *pidl);
 HRESULT ShellFind_StartSearch(HWND hwndView, PCWSTR *rgszPaths, SIZE_T cPaths, PCWSTR pszQuery);
-HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
+HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
 HRESULT Cabinet_OpenWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);

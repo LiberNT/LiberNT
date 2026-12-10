@@ -38,6 +38,7 @@ AddReg=HIDClass.NT.AddReg
 %HID.DeviceDesc% = HID_Inst,GENERIC_HID_DEVICE
 %HID.DeviceDesc% = HID_Inst,USB\Class_03&SubClass_01
 %HID.DeviceDesc% = HID_Inst,USB\Class_03
+%HID_DEVICE_SYSTEM_GAME%=HID_Raw_Inst,, HID_DEVICE_SYSTEM_GAME
 %HID_DEVICE%=HID_Raw_Inst,, HID_DEVICE
 
 ;---------------------------- HID RAW DEVICE ----------------------------
@@ -89,6 +90,7 @@ HID.ClassName="Human Interface Devices"
 StdMfg="(Standard Human Interface Devices)"
 HID.DeviceDesc="USB Human Interface Device"
 HID_DEVICE="HID-compatible Device"
+HID_DEVICE_SYSTEM_GAME="HID-compliant game controller"
 
 USB\VID_045E&PID_0009.DeviceDesc="Microsoft IntelliMouse (USB)"
 USB\VID_045E&PID_001E.DeviceDesc="Microsoft IntelliMouse Explorer (USB)"

@@ -35,6 +35,8 @@
 #include <libernt/dwmframe.h>
 #include <libernt/colorscheme.h>
 #include <dwmapi.h>
+#include <stdlib.h>
+#include "immersive.h"
 #endif
 
 #include "uxthemedll.h"
@@ -1882,10 +1884,29 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
  *      GetImmersiveColorTypeFromName                      (UXTHEME.96)
  *
  */
+#ifdef __REACTOS__
+static int __cdecl compare_immersive_color_type(const void *key, const void *entry)
+{
+    return _wcsicmp(key, ((const IMMERSIVE_COLOR_TYPE *)entry)->Name);
+}
+#endif
+
 UINT WINAPI GetImmersiveColorTypeFromName(const WCHAR *name)
 {
+#ifdef __REACTOS__
+    const IMMERSIVE_COLOR_TYPE *type;
+
+    TRACE("%s\n", debugstr_w(name));
+
+    if (wcslen(name) <= 9)
+        return ~0u;
+    type = bsearch(name + 9, ImmersiveColorTypes, ARRAY_SIZE(ImmersiveColorTypes),
+                   sizeof(ImmersiveColorTypes[0]), compare_immersive_color_type);
+    return type ? type->Type : ~0u;
+#else
     FIXME("%s: stub\n", debugstr_w(name));
     return ~0u;
+#endif
 }
 
 /**********************************************************************
@@ -1906,8 +1927,18 @@ int WINAPI GetImmersiveUserColorSetPreference(BOOL force_check_registry, BOOL sk
  */
 const WCHAR ** WINAPI GetImmersiveColorNamedTypeByIndex(UINT index)
 {
+#ifdef __REACTOS__
+    C_ASSERT(FIELD_OFFSET(IMMERSIVE_COLOR_TYPE, Name) == 0);
+
+    TRACE("%u\n", index);
+
+    if (index >= ARRAY_SIZE(ImmersiveColorTypes))
+        return NULL;
+    return (const WCHAR **)&ImmersiveColorTypes[index].Name;
+#else
     FIXME("%u: stub\n", index);
     return NULL;
+#endif
 }
 
 /***********************************************************************

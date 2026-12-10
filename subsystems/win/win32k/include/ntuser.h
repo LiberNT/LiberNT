@@ -154,7 +154,7 @@ typedef struct _DESKTOPINFO
         UINT Dummy;
         struct
         {
-            UINT LastInputWasKbd:1;
+            UINT LastInputWasMouse:1;
         };
     };
 

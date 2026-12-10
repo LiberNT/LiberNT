@@ -978,7 +978,8 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
 {
     static ULONGLONG s_MirroredFrame = MAXULONGLONG;
     LARGE_INTEGER Timeout;
-    ULONG Attempt;
+    NTSTATUS Status;
+    PKEVENT Event;
     LONG Target;
     PDC pdc;
     BOOL Screen;
@@ -1000,19 +1001,27 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
         (s_MirroredFrame == g_DwmFrameIssued && InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Event = g_ScreenReadEvent;
+    ASSERT(Event != NULL);
     Target = InterlockedIncrement(&g_ScreenReadRequest);
     IntCompositionDwmWake();
     Timeout.QuadPart = -100 * 10000LL;
-    for (Attempt = 0; Attempt < 3; ++Attempt)
+    for (;;)
     {
-        KeClearEvent(g_ScreenReadEvent);
+        ASSERT(g_ScreenReadEvent == Event);
+        KeClearEvent(Event);
         if ((LONG)(g_ScreenReadServed - Target) >= 0)
         {
             s_MirroredFrame = g_DwmFrameIssued;
             return;
         }
-        if (KeWaitForSingleObject(g_ScreenReadEvent, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+        if (!g_DwmAttached || !g_DwmScreenMirror)
             return;
+        /* The timeout only recovers a wakeup another reader's clear consumed. */
+        Status = KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, &Timeout);
+        ASSERT(Status == STATUS_SUCCESS || Status == STATUS_TIMEOUT);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
     }
 }
 
@@ -4308,12 +4317,17 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 }
             }
         }
-        if (!(w->style & (WS_CHILD | WS_MINIMIZE)) && g_DwmFrameWindows[count].ClientY == 0 &&
-            !(IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID) &&
+        if (!(w->style & (WS_CHILD | WS_MINIMIZE)) &&
             ((w->style & WS_THICKFRAME) || (w->style & WS_CAPTION) == WS_CAPTION))
         {
             PDWM_WIN Frame = &g_DwmFrameWindows[count];
             SIZE Border;
+
+            if (Frame->ClientY != 0 ||
+                (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID))
+            {
+                Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
+            }
 
             UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
             Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - UserGetSystemMetrics(SM_CXBORDER));
@@ -4748,6 +4762,9 @@ IntCompositionDwmTeardown(VOID)
     g_DwmOutputOccluded = FALSE;
     IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;
+    ASSERT(!g_DwmAttached);
+    if (g_ScreenReadEvent != NULL)
+        KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
     IntCompositionWakeFlushWaiters();
     IntCompositionReleaseFrameSurfaces();
     (VOID)IntCompositionReleaseGpuOutputs(TRUE);
@@ -5415,6 +5432,10 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     TopWnd = IntCompositionTopLevel(SourceWnd);
     ProcessInfo = PsGetCurrentProcessWin32Process();
     if (SourceWnd == NULL && Request.Action == DWM_DX_SURFACE_UNREGISTER)
+        return STATUS_NOT_FOUND;
+    /* The desktop window is the composition backdrop: it has no surface to
+     * publish into, whichever process presents to it. */
+    if (SourceWnd != NULL && SourceWnd == co_GetDesktopWindow(SourceWnd))
         return STATUS_NOT_FOUND;
     if (SourceWnd == NULL || TopWnd == NULL || SourceWnd->head.pti == NULL ||
         ProcessInfo == NULL || SourceWnd->head.pti->ppi != ProcessInfo)

@@ -1700,6 +1700,7 @@ KeSetDisableBoostThread(
     _In_ BOOLEAN Disable)
 {
     ASSERT_THREAD(Thread);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     if (Disable)
     {

@@ -134,7 +134,8 @@ int set_selection_cursors(ME_TextEditor *editor, int from, int to)
   int selectionEnd = 0;
   const int len = ME_GetTextLength(editor);
 #ifdef __REACTOS__
-  const int end_len = len + (editor->bEmulateVersion10 ? 2 : 1);
+  const BOOL eop_selectable = editor->bEmulateVersion10 || !(editor->mode & TM_PLAINTEXT);
+  const int end_len = eop_selectable ? len + (editor->bEmulateVersion10 ? 2 : 1) : len;
 #endif
 
   /* all negative values are effectively the same */
@@ -147,10 +148,11 @@ int set_selection_cursors(ME_TextEditor *editor, int from, int to)
   if (from == 0 && to == -1)
   {
     ME_SetCursorToStart(editor, &editor->pCursors[1]);
-    ME_SetCursorToEnd(editor, &editor->pCursors[0], TRUE);
 #ifdef __REACTOS__
+    ME_SetCursorToEnd(editor, &editor->pCursors[0], eop_selectable);
     return end_len;
 #else
+    ME_SetCursorToEnd(editor, &editor->pCursors[0], TRUE);
     return len + 1;
 #endif
   }
@@ -234,7 +236,7 @@ int set_selection_cursors(ME_TextEditor *editor, int from, int to)
   if (editor->pCursors[0].run->nFlags & MERF_ENDPARA)
   {
 #ifdef __REACTOS__
-    if (to >= end_len)
+    if (eop_selectable && to >= end_len)
 #else
     if (to > len)
 #endif

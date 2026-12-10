@@ -26,6 +26,53 @@ static void CheckState_(int Line, HWND Wnd, LRESULT Expected)
 }
 #define CheckState(Wnd, Expected) CheckState_(__LINE__, Wnd, Expected)
 
+static void SendMouseInput(void)
+{
+    INPUT Input[2] = { { INPUT_MOUSE }, { INPUT_MOUSE } };
+
+    Input[0].mi.dx = 1;
+    Input[0].mi.dwFlags = MOUSEEVENTF_MOVE;
+    Input[1].mi.dx = -1;
+    Input[1].mi.dwFlags = MOUSEEVENTF_MOVE;
+    ok(SendInput(2, Input, sizeof(INPUT)) == 2, "SendInput failed, error %lu\n", GetLastError());
+}
+
+static void SendKeyboardInput(void)
+{
+    INPUT Input[2] = { { INPUT_KEYBOARD }, { INPUT_KEYBOARD } };
+
+    Input[0].ki.wVk = VK_SHIFT;
+    Input[1].ki.wVk = VK_SHIFT;
+    Input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    ok(SendInput(2, Input, sizeof(INPUT)) == 2, "SendInput failed, error %lu\n", GetLastError());
+}
+
+static void FlushInput(void)
+{
+    MSG Msg;
+
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+}
+
+static void CheckDialogAfterInput_(int Line, const DLGTEMPLATE *Template, BOOL Keyboard, LRESULT Expected)
+{
+    HWND Dlg;
+
+    if (Keyboard)
+        SendKeyboardInput();
+    else
+        SendMouseInput();
+    FlushInput();
+    Dlg = CreateDialogIndirectParamW(GetModuleHandleW(NULL), Template, NULL, DialogProc, 0);
+    ok_(__FILE__, Line)(Dlg != NULL, "CreateDialogIndirectParamW failed, error %lu\n", GetLastError());
+    if (!Dlg)
+        return;
+    CheckState_(Line, Dlg, Expected);
+    DestroyWindow(Dlg);
+}
+#define CheckDialogAfterInput(Template, Keyboard, Expected) CheckDialogAfterInput_(__LINE__, Template, Keyboard, Expected)
+
 START_TEST(UiStateDefault)
 {
     struct
@@ -69,6 +116,11 @@ START_TEST(UiStateDefault)
 
     if (Dlg)
         DestroyWindow(Dlg);
+
+    CheckDialogAfterInput(&Dialog.Template, FALSE, HIDDEN);
+    CheckDialogAfterInput(&Dialog.Template, TRUE, 0);
+    CheckDialogAfterInput(&Dialog.Template, FALSE, HIDDEN);
+
     DestroyWindow(Message);
     DestroyWindow(Owned);
     DestroyWindow(Popup);
