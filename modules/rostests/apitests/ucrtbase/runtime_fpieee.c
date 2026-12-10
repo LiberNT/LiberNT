@@ -50,6 +50,8 @@ static int AddMode;
 static int SubtractMode;
 static int DivideOverflowMode;
 static int InvalidMode;
+static int InexactMode;
+static int KeepResultMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -102,9 +104,12 @@ static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
     HandlerResultBits = Record->Result.OperandValid ? (unsigned long long)Record->Result.Value.Q64Value : 0;
     if (ResumeMode)
     {
-        Record->Result.OperandValid = 1;
-        Record->Result.Format = _FpFormatFp64;
-        Record->Result.Value.Fp64Value = 2.5;
+        if (!KeepResultMode)
+        {
+            Record->Result.OperandValid = 1;
+            Record->Result.Format = _FpFormatFp64;
+            Record->Result.Value.Fp64Value = 2.5;
+        }
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     return EXCEPTION_EXECUTE_HANDLER;
@@ -226,6 +231,28 @@ static void TriggerRexMemoryMultiplyOverflow(void)
                          : "r8", "xmm8", "memory");
 #else
     TriggerMultiplyOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMultiplyInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Left = 1.1;
+    static volatile double Right = 1.1;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movsd %[right], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Left = 1.1;
+    volatile double Right = 1.1;
+
+    DivideSink = Left * Right;
 #endif
 }
 
@@ -968,6 +995,8 @@ START_TEST(runtime_fpieee_child)
     SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
     DivideOverflowMode = Mode != NULL && strstr(Mode, "divovf") != NULL;
     InvalidMode = Mode != NULL && strstr(Mode, "invalid") != NULL;
+    InexactMode = Mode != NULL && strstr(Mode, "inexact") != NULL;
+    KeepResultMode = Mode != NULL && strstr(Mode, "keep") != NULL;
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -978,8 +1007,10 @@ START_TEST(runtime_fpieee_child)
 
     _clearfp();
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
-    if (MultiplyMode || AddMode || SubtractMode || DivideOverflowMode)
+    if ((MultiplyMode || AddMode || SubtractMode || DivideOverflowMode) && !InexactMode)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
+    if (InexactMode)
+        _controlfp_s(NULL, 0, _EM_INEXACT);
     if (InvalidMode)
         _controlfp_s(NULL, 0, _EM_INVALID);
 
@@ -987,7 +1018,9 @@ START_TEST(runtime_fpieee_child)
     {
         if (MultiplyMode)
         {
-            if (InvalidMode)
+            if (InexactMode)
+                TriggerMultiplyInexact();
+            else if (InvalidMode)
                 TriggerMultiplyInvalid();
             else if (strstr(Mode, "rexreg") != NULL)
                 TriggerRexRegisterMultiplyOverflow();
@@ -1235,6 +1268,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "resume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
     RunFpieeeCase(ExePath, "memexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
+    RunFpieeeCase(ExePath, "mulinexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:0:1;");
+    RunFpieeeCase(ExePath, "mulinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "mulexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");

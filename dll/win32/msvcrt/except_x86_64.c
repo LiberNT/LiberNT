@@ -182,7 +182,8 @@ static unsigned highest_bit64( ULONG64 value )
     return bit;
 }
 
-static ULONG64 scaled_multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding )
+static ULONG64 multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
+                                int exponent_reduction )
 {
     const ULONG64 significand_mask = (1ULL << 52) - 1;
     ULONG64 left_significand = (1ULL << 52) | (left_bits & significand_mask);
@@ -204,7 +205,8 @@ static ULONG64 scaled_multiply_result( ULONG64 left_bits, ULONG64 right_bits, UL
     else
         highest = highest_bit64((ULONG64)product);
 
-    unbiased_exponent = (int)left_exponent + (int)right_exponent - 2150 + (int)highest - 1536;
+    unbiased_exponent = (int)left_exponent + (int)right_exponent - 2150 + (int)highest -
+                        exponent_reduction;
     shift = (int)highest - 52;
     significand = (ULONG64)(product >> shift);
     remainder = product - ((unsigned __int128)significand << shift);
@@ -626,7 +628,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (operation == _FpCodeDivide)
             result = scaled_divide_result(operand1, operand2, rounding);
         else
-            result = scaled_multiply_result(operand1, operand2, rounding);
+            result = multiply_result(operand1, operand2, rounding, 1536);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+    }
+    else if (operation == _FpCodeMultiply && (cause_flags & 1))
+    {
+        result = multiply_result(operand1, operand2, rounding, 0);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
 
