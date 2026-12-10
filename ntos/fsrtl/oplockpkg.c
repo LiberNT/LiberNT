@@ -1581,8 +1581,12 @@ FsRtlpCreateLostFlags(
 
     if (FlagOn(Desired,
                FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES |
-                   FILE_WRITE_EA) ||
-        (Disposition == FILE_SUPERSEDE) || (Disposition == FILE_OVERWRITE) ||
+                   FILE_WRITE_EA))
+    {
+        Lost |= OPLOCK_LEVEL_CACHE_WRITE;
+    }
+
+    if ((Disposition == FILE_SUPERSEDE) || (Disposition == FILE_OVERWRITE) ||
         (Disposition == FILE_OVERWRITE_IF))
     {
         Lost |= OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE;
@@ -1768,6 +1772,14 @@ FsRtlpCheckOplockInternal(
     HasKey = FsRtlpOplockKeyFromIrp(Irp, &Key);
 
     ExAcquireFastMutex(&State->Mutex);
+
+    if ((ForcedLoss == 0) && (Stack->MajorFunction != IRP_MJ_CREATE) &&
+        (((State->ExclusiveGrant != NULL) && (State->ExclusiveGrant->FileObject == Stack->FileObject)) ||
+         (FsRtlpFindBreakingGrant(State, Stack->FileObject) != NULL)))
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        return STATUS_SUCCESS;
+    }
 
     LegacyLost = FsRtlpLegacyExclusiveLoss(State, Stack, ForcedLoss);
     if (((Lost == 0) ||
