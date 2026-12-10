@@ -53,6 +53,22 @@ K32QueryValue(
 
 static
 NTSTATUS
+K32QueryDynamicYears(
+    _In_ HANDLE Key,
+    _Out_ LPDWORD First,
+    _Out_ LPDWORD Last)
+{
+    NTSTATUS Status;
+
+    Status = K32QueryValue(Key, L"FirstEntry", REG_DWORD, First, sizeof(*First));
+    if (NT_SUCCESS(Status))
+        Status = K32QueryValue(Key, L"LastEntry", REG_DWORD, Last, sizeof(*Last));
+
+    return Status;
+}
+
+static
+NTSTATUS
 K32OpenTimeZoneKey(
     _In_ PCWSTR KeyName,
     _Out_ PHANDLE Key)
@@ -180,7 +196,16 @@ GetTimeZoneInformationForYear(
         InitializeObjectAttributes(&ObjectAttributes, &DynamicName, OBJ_CASE_INSENSITIVE, Key, NULL);
         if (NT_SUCCESS(NtOpenKey(&DynamicKey, KEY_QUERY_VALUE, &ObjectAttributes)))
         {
-            if (NT_SUCCESS(RtlStringCchPrintfW(Year, RTL_NUMBER_OF(Year), L"%u", wYear)))
+            DWORD First, Last;
+            DWORD RuleYear = wYear;
+
+            if (NT_SUCCESS(K32QueryDynamicYears(DynamicKey, &First, &Last)) &&
+                First && First <= Last && Last <= MAXUSHORT)
+            {
+                RuleYear = min(max(RuleYear, First), Last);
+            }
+
+            if (NT_SUCCESS(RtlStringCchPrintfW(Year, RTL_NUMBER_OF(Year), L"%lu", RuleYear)))
                 Status = K32QueryValue(DynamicKey, Year, REG_BINARY, &Data, sizeof(Data));
             NtClose(DynamicKey);
         }
@@ -231,9 +256,7 @@ GetDynamicTimeZoneInformationEffectiveYears(
     if (!NT_SUCCESS(Status))
         return ERROR_FILE_NOT_FOUND;
 
-    Status = K32QueryValue(DynamicKey, L"FirstEntry", REG_DWORD, &First, sizeof(First));
-    if (NT_SUCCESS(Status))
-        Status = K32QueryValue(DynamicKey, L"LastEntry", REG_DWORD, &Last, sizeof(Last));
+    Status = K32QueryDynamicYears(DynamicKey, &First, &Last);
     NtClose(DynamicKey);
     if (!NT_SUCCESS(Status))
         return ERROR_FILE_NOT_FOUND;

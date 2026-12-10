@@ -173,6 +173,73 @@ static void TestDynamic(void)
     CheckLocalToUtc(&Egypt, 2015, 9);
 }
 
+START_TEST(GetTimeZoneInformationForYear)
+{
+    static const struct
+    {
+        WORD Year;
+        BOOLEAN DynamicDisabled;
+        WORD DaylightMonth;
+        WORD StandardMonth;
+        WORD LocalHour;
+    } Cases[] =
+    {
+        { 2005, FALSE, 4, 10, 4 },
+        { 2006, FALSE, 4, 10, 4 },
+        { 2007, FALSE, 3, 11, 5 },
+        { 2050, FALSE, 3, 11, 5 },
+        { 2005, TRUE,  3, 11, 5 },
+    };
+    BOOL (WINAPI *pGetTimeZoneInformationForYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION, LPTIME_ZONE_INFORMATION);
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    TIME_ZONE_INFORMATION Rule;
+    SYSTEMTIME Utc, Local, Back;
+    BOOL Ret;
+    ULONG i;
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+
+    pGetTimeZoneInformationForYear = (PVOID)GetProcAddress(Kernel32, "GetTimeZoneInformationForYear");
+    pSystemTimeToTzSpecificLocalTimeEx = (PVOID)GetProcAddress(Kernel32, "SystemTimeToTzSpecificLocalTimeEx");
+    pTzSpecificLocalTimeToSystemTimeEx = (PVOID)GetProcAddress(Kernel32, "TzSpecificLocalTimeToSystemTimeEx");
+    if (!pGetTimeZoneInformationForYear || !pSystemTimeToTzSpecificLocalTimeEx || !pTzSpecificLocalTimeToSystemTimeEx)
+    {
+        skip("The time-zone rule or conversion APIs are unavailable\n");
+        return;
+    }
+
+    lstrcpyW(Info.TimeZoneKeyName, L"Pacific Standard Time");
+    Info.Bias = 480;
+    Info.DaylightBias = -60;
+    SetRule(&Info.StandardDate, 11, 0, 1, 2);
+    SetRule(&Info.DaylightDate, 3, 0, 2, 2);
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        Info.DynamicDaylightTimeDisabled = Cases[i].DynamicDisabled;
+        memset(&Rule, 0xcc, sizeof(Rule));
+        Ret = pGetTimeZoneInformationForYear(Cases[i].Year, &Info, &Rule);
+        ok(Ret, "Case %lu: year rule failed, error %lu\n", i, GetLastError());
+        ok(Rule.DaylightDate.wMonth == Cases[i].DaylightMonth && Rule.StandardDate.wMonth == Cases[i].StandardMonth,
+           "Case %lu: got daylight/standard months %u/%u, expected %u/%u\n", i, Rule.DaylightDate.wMonth,
+           Rule.StandardDate.wMonth, Cases[i].DaylightMonth, Cases[i].StandardMonth);
+
+        Utc = (SYSTEMTIME){ Cases[i].Year, 3, 0, 20, 12, 30, 0, 0 };
+        Local = (SYSTEMTIME){ Cases[i].Year, 3, 0, 20, Cases[i].LocalHour, 30, 0, 0 };
+        memset(&Back, 0xcc, sizeof(Back));
+        Ret = pSystemTimeToTzSpecificLocalTimeEx(&Info, &Utc, &Back);
+        ok(Ret, "Case %lu: UTC conversion failed, error %lu\n", i, GetLastError());
+        Back.wDayOfWeek = 0;
+        ok(!memcmp(&Local, &Back, sizeof(Local)), "Case %lu: UTC conversion got hour %u, expected %u\n",
+           i, Back.wHour, Local.wHour);
+        memset(&Back, 0xcc, sizeof(Back));
+        Ret = pTzSpecificLocalTimeToSystemTimeEx(&Info, &Local, &Back);
+        ok(Ret, "Case %lu: local conversion failed, error %lu\n", i, GetLastError());
+        Back.wDayOfWeek = 0;
+        ok(!memcmp(&Utc, &Back, sizeof(Utc)), "Case %lu: local conversion got hour %u, expected %u\n",
+           i, Back.wHour, Utc.wHour);
+    }
+}
+
 static void TestCurrentZone(void)
 {
     SYSTEMTIME Utc, LocalEx, Local, Back;
