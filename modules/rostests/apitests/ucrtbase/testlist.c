@@ -50,6 +50,7 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_runtime_error_mode(void);
 extern void func_runtime_abort_behavior(void);
+extern void func_runtime_assert(void);
 extern void func_runtime_controlfp_secure(void);
 extern void func_runtime_handler_state(void);
 extern void func_runtime_terminate(void);
@@ -413,6 +414,7 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "runtime_error_mode", func_runtime_error_mode },
     { "runtime_abort_behavior", func_runtime_abort_behavior },
+    { "runtime_assert", func_runtime_assert },
     { "runtime_controlfp_secure", func_runtime_controlfp_secure },
     { "runtime_handler_state", func_runtime_handler_state },
     { "runtime_terminate", func_runtime_terminate },

@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     runtime_error_mode.c
     runtime_abort_behavior.c
+    runtime_assert.c
     runtime_controlfp_secure.c
     runtime_handler_state.c
     runtime_terminate.c
