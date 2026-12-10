@@ -765,8 +765,11 @@ HRESULT WINAPI AccessibleChildren(IAccessible *container,
         hr = IEnumVARIANT_Reset(ev);
         if(SUCCEEDED(hr))
             hr = IEnumVARIANT_Skip(ev, start);
-        if(SUCCEEDED(hr))
+        if(SUCCEEDED(hr)) {
             hr = IEnumVARIANT_Next(ev, count, children, (ULONG*)children_cnt);
+            if(hr == S_OK && *children_cnt < count)
+                hr = S_FALSE;
+        }
         IEnumVARIANT_Release(ev);
         return hr;
     }

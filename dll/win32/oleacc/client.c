@@ -41,6 +41,7 @@ typedef struct {
 
     HWND hwnd;
     HWND enum_pos;
+    BOOL split_child_enumerated;
     INT role;
 
     const win_class_vtbl *vtbl;
@@ -57,6 +58,28 @@ struct win_class_vtbl {
     HRESULT (*get_default_action)(Client *, BSTR *);
     HRESULT (*do_default_action)(Client *);
 };
+
+#define SPLIT_BUTTON_DROPDOWN_ID 1
+
+static const win_class_vtbl button_proxy_vtbl;
+
+static HRESULT create_client_accessible(HWND, const win_class_vtbl *, const IID *, void **);
+
+static BOOL client_has_split_child(const Client *client)
+{
+    LONG style;
+
+    if (client->vtbl != &button_proxy_vtbl)
+        return FALSE;
+
+    style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    return style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON;
+}
+
+static BOOL client_is_split_child(const Client *client, const VARIANT *id)
+{
+    return V_VT(id) == VT_I4 && V_I4(id) == SPLIT_BUTTON_DROPDOWN_ID && client_has_split_child(client);
+}
 
 static HRESULT win_get_name(HWND hwnd, BSTR *name)
 {
@@ -209,6 +232,12 @@ static HRESULT WINAPI Client_get_accChildCount(IAccessible *iface, LONG *pcountC
 
     TRACE("(%p)->(%p)\n", This, pcountChildren);
 
+    if (client_has_split_child(This))
+    {
+        *pcountChildren = 1;
+        return S_OK;
+    }
+
     *pcountChildren = 0;
     for(cur = GetWindow(This->hwnd, GW_CHILD); cur; cur = GetWindow(cur, GW_HWNDNEXT))
         (*pcountChildren)++;
@@ -224,7 +253,7 @@ static HRESULT WINAPI Client_get_accChild(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varChildID), ppdispChild);
 
     *ppdispChild = NULL;
-    return E_INVALIDARG;
+    return client_is_split_child(This, &varChildID) ? S_FALSE : E_INVALIDARG;
 }
 
 static HRESULT WINAPI Client_get_accName(IAccessible *iface, VARIANT id, BSTR *name)
@@ -277,6 +306,13 @@ static HRESULT WINAPI Client_get_accRole(IAccessible *iface, VARIANT varID, VARI
 
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
 
+    if (client_is_split_child(This, &varID))
+    {
+        V_VT(pvarRole) = VT_I4;
+        V_I4(pvarRole) = ROLE_SYSTEM_BUTTONDROPDOWN;
+        return S_OK;
+    }
+
     if(convert_child_id(&varID) != CHILDID_SELF) {
         V_VT(pvarRole) = VT_EMPTY;
         return E_INVALIDARG;
@@ -319,6 +355,13 @@ static HRESULT WINAPI Client_get_accState(IAccessible *iface, VARIANT id, VARIAN
     Client *This = impl_from_Client(iface);
 
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), state);
+
+    if (client_is_split_child(This, &id))
+    {
+        V_VT(state) = VT_I4;
+        V_I4(state) = 0;
+        return S_OK;
+    }
 
     if(This->vtbl && This->vtbl->get_state)
         return This->vtbl->get_state(This, id, state);
@@ -643,6 +686,22 @@ static HRESULT WINAPI Client_EnumVARIANT_Next(IEnumVARIANT *iface,
         return S_OK;
     }
 
+    if (client_has_split_child(This))
+    {
+        if (pCeltFetched)
+            *pCeltFetched = 0;
+        if (This->split_child_enumerated)
+            return S_FALSE;
+        if (!rgVar)
+            return E_POINTER;
+        V_VT(rgVar) = VT_I4;
+        V_I4(rgVar) = SPLIT_BUTTON_DROPDOWN_ID;
+        This->split_child_enumerated = TRUE;
+        if (pCeltFetched)
+            *pCeltFetched = 1;
+        return S_OK;
+    }
+
     if(!This->enum_pos)
         next = GetWindow(This->hwnd, GW_CHILD);
     else
@@ -684,6 +743,16 @@ static HRESULT WINAPI Client_EnumVARIANT_Skip(IEnumVARIANT *iface, ULONG celt)
 
     TRACE("(%p)->(%lu)\n", This, celt);
 
+    if (client_has_split_child(This))
+    {
+        BOOL available = !This->split_child_enumerated;
+
+        if (!celt)
+            return S_OK;
+        This->split_child_enumerated = TRUE;
+        return available && celt == 1 ? S_OK : S_FALSE;
+    }
+
     while(celt) {
         if(!This->enum_pos)
             next = GetWindow(This->hwnd, GW_CHILD);
@@ -706,14 +775,27 @@ static HRESULT WINAPI Client_EnumVARIANT_Reset(IEnumVARIANT *iface)
     TRACE("(%p)\n", This);
 
     This->enum_pos = 0;
+    This->split_child_enumerated = FALSE;
     return S_OK;
 }
 
 static HRESULT WINAPI Client_EnumVARIANT_Clone(IEnumVARIANT *iface, IEnumVARIANT **ppEnum)
 {
     Client *This = impl_from_Client_EnumVARIANT(iface);
-    FIXME("(%p)->(%p)\n", This, ppEnum);
-    return E_NOTIMPL;
+    HRESULT hr;
+
+    TRACE("(%p)->(%p)\n", This, ppEnum);
+
+    if (!client_has_split_child(This))
+        return E_NOTIMPL;
+    if (!ppEnum)
+        return E_POINTER;
+
+    *ppEnum = NULL;
+    hr = create_client_accessible(This->hwnd, This->vtbl, &IID_IEnumVARIANT, (void **)ppEnum);
+    if (SUCCEEDED(hr))
+        impl_from_Client_EnumVARIANT(*ppEnum)->split_child_enumerated = This->split_child_enumerated;
+    return hr;
 }
 
 static const IEnumVARIANTVtbl ClientEnumVARIANTVtbl = {

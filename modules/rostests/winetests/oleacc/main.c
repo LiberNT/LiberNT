@@ -2426,6 +2426,140 @@ done:
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
 }
 
+static void test_split_button_enum(IAccessible *accessible)
+{
+    IEnumVARIANT *enumerator = NULL, *clone = NULL;
+    VARIANT values[2];
+    ULONG fetched;
+    HRESULT hr;
+
+    hr = IAccessible_QueryInterface(accessible, &IID_IEnumVARIANT, (void **)&enumerator);
+    ok(hr == S_OK && enumerator, "Querying the enumerator returned %#lx\n", hr);
+    if (!enumerator)
+        return;
+
+    hr = IEnumVARIANT_Reset(enumerator);
+    ok(hr == S_OK, "Reset returned %#lx\n", hr);
+    hr = IEnumVARIANT_Clone(enumerator, &clone);
+    ok(hr == S_OK && clone, "Clone returned %#lx, %p\n", hr, clone);
+
+    VariantInit(&values[0]);
+    VariantInit(&values[1]);
+    fetched = 0;
+    hr = IEnumVARIANT_Next(enumerator, ARRAY_SIZE(values), values, &fetched);
+    ok(hr == S_OK && fetched == 1 && V_VT(&values[0]) == VT_I4 && V_I4(&values[0]) == 1,
+            "Fetching dropdown returned %#lx, count %lu, type %u\n", hr, fetched, V_VT(&values[0]));
+    VariantClear(&values[0]);
+    VariantClear(&values[1]);
+    fetched = 2;
+    hr = IEnumVARIANT_Next(enumerator, 1, values, &fetched);
+    ok(hr == S_FALSE && !fetched, "Fetching past dropdown returned %#lx, count %lu\n", hr, fetched);
+    VariantClear(&values[0]);
+
+    if (clone)
+    {
+        fetched = 0;
+        hr = IEnumVARIANT_Next(clone, 1, values, &fetched);
+        ok(hr == S_OK && fetched == 1 && V_VT(&values[0]) == VT_I4 && V_I4(&values[0]) == 1,
+                "Fetching from clone returned %#lx, count %lu\n", hr, fetched);
+        VariantClear(&values[0]);
+        IEnumVARIANT_Release(clone);
+    }
+
+    IEnumVARIANT_Reset(enumerator);
+    hr = IEnumVARIANT_Skip(enumerator, 1);
+    ok(hr == S_OK, "Skipping one returned %#lx\n", hr);
+    fetched = 2;
+    hr = IEnumVARIANT_Next(enumerator, 1, values, &fetched);
+    ok(hr == S_FALSE && !fetched, "Fetching after Skip returned %#lx, count %lu\n", hr, fetched);
+    VariantClear(&values[0]);
+    IEnumVARIANT_Reset(enumerator);
+    hr = IEnumVARIANT_Skip(enumerator, 2);
+    ok(hr == S_FALSE, "Skipping two returned %#lx\n", hr);
+
+    IEnumVARIANT_Release(enumerator);
+}
+
+static void test_split_button_children(void)
+{
+    static const DWORD styles[] = {BS_SPLITBUTTON, BS_DEFSPLITBUTTON, BS_PUSHBUTTON};
+    unsigned int i, named;
+    HWND button;
+
+    for (i = 0; i < ARRAY_SIZE(styles); i++)
+    {
+        BOOL split = styles[i] != BS_PUSHBUTTON;
+
+        button = CreateWindowW(L"Button", L"Split", WS_POPUP | styles[i],
+                20, 40, 180, 45, NULL, NULL, GetModuleHandleW(NULL), NULL);
+        ok(button != NULL, "Could not create button style %#lx\n", styles[i]);
+        if (!button)
+            continue;
+
+        for (named = 0; named < 2; named++)
+        {
+            IAccessible *accessible = NULL;
+            IDispatch *dispatch = NULL;
+            VARIANT child, children[2], value;
+            LONG count = -1;
+            HRESULT hr;
+
+            winetest_push_context("button style %#lx, named %u", styles[i], named);
+            if (named)
+                hr = CreateStdAccessibleProxyW(button, L"Button", OBJID_CLIENT, &IID_IAccessible,
+                        (void **)&accessible);
+            else
+                hr = CreateStdAccessibleObject(button, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+            ok(hr == S_OK && accessible, "Creating the accessible object returned %#lx\n", hr);
+            if (!accessible)
+            {
+                winetest_pop_context();
+                continue;
+            }
+
+            hr = IAccessible_get_accChildCount(accessible, &count);
+            ok(hr == S_OK && count == split, "Child count returned %#lx, %ld\n", hr, count);
+            V_VT(&child) = VT_I4;
+            V_I4(&child) = 1;
+            hr = IAccessible_get_accChild(accessible, child, &dispatch);
+            ok(hr == (split ? S_FALSE : E_INVALIDARG) && !dispatch, "Child object returned %#lx, %p\n", hr, dispatch);
+            if (dispatch)
+                IDispatch_Release(dispatch);
+
+            VariantInit(&value);
+            hr = IAccessible_get_accRole(accessible, child, &value);
+            if (split)
+                ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ROLE_SYSTEM_BUTTONDROPDOWN,
+                        "Dropdown role returned %#lx, type %u, value %#lx\n", hr, V_VT(&value), V_I4(&value));
+            else
+                ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY, "Push button child role returned %#lx, type %u\n",
+                        hr, V_VT(&value));
+            VariantClear(&value);
+
+            if (split)
+            {
+                hr = IAccessible_get_accState(accessible, child, &value);
+                ok(hr == S_OK && V_VT(&value) == VT_I4 && !(V_I4(&value) & ~STATE_SYSTEM_HOTTRACKED),
+                        "Dropdown state returned %#lx, type %u, value %#lx\n", hr, V_VT(&value), V_I4(&value));
+                VariantClear(&value);
+
+                hr = AccessibleChildren(accessible, 0, ARRAY_SIZE(children), children, &count);
+                ok(hr == S_FALSE && count == 1, "AccessibleChildren returned %#lx, %ld\n", hr, count);
+                ok(V_VT(&children[0]) == VT_I4 && V_I4(&children[0]) == 1 && V_VT(&children[1]) == VT_EMPTY,
+                        "Unexpected accessible children types %u, %u\n", V_VT(&children[0]), V_VT(&children[1]));
+                VariantClear(&children[0]);
+                VariantClear(&children[1]);
+
+                test_split_button_enum(accessible);
+            }
+
+            IAccessible_Release(accessible);
+            winetest_pop_context();
+        }
+        DestroyWindow(button);
+    }
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2470,6 +2604,7 @@ START_TEST(main)
     test_std_accessible_proxy();
     test_standard_control_states();
     test_button_default_actions();
+    test_split_button_children();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();
