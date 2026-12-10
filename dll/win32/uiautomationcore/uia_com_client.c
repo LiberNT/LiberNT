@@ -3976,8 +3976,29 @@ static HRESULT WINAPI uia_iface_ElementFromHandle(IUIAutomation6 *iface, UIA_HWN
 
 static HRESULT WINAPI uia_iface_ElementFromPoint(IUIAutomation6 *iface, POINT pt, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
+    HUIANODE node;
+    HRESULT hr;
+
+    TRACE("%p, %s, %p\n", iface, wine_dbgstr_point(&pt), out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+
+    *out_elem = NULL;
+    hr = uia_node_from_point(pt, &node);
+    if (FAILED(hr))
+        return hr;
+
+    hr = create_uia_element(out_elem, uia_iface->is_cui8, node);
+    if (FAILED(hr))
+        UiaNodeRelease(node);
+    return hr;
+#else
     FIXME("%p, %s, %p: stub\n", iface, wine_dbgstr_point(&pt), out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT uia_get_focused_element(IUIAutomation6 *iface, IUIAutomationCacheRequest *cache_req,
@@ -4095,8 +4116,30 @@ static HRESULT WINAPI uia_iface_ElementFromHandleBuildCache(IUIAutomation6 *ifac
 static HRESULT WINAPI uia_iface_ElementFromPointBuildCache(IUIAutomation6 *iface, POINT pt,
         IUIAutomationCacheRequest *cache_req, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    IUIAutomationElement *element;
+    HRESULT hr;
+
+    TRACE("%p, %s, %p, %p\n", iface, wine_dbgstr_point(&pt), cache_req, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+
+    *out_elem = NULL;
+    if (!cache_req)
+        return E_POINTER;
+
+    hr = uia_iface_ElementFromPoint(iface, pt, &element);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, cache_req, out_elem);
+    IUIAutomationElement_Release(element);
+    return hr;
+#else
     FIXME("%p, %s, %p, %p: stub\n", iface, wine_dbgstr_point(&pt), cache_req, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_GetFocusedElementBuildCache(IUIAutomation6 *iface,

@@ -277,10 +277,27 @@ static ULONG WINAPI FragmentRoot_Release(IRawElementProviderFragmentRoot *iface)
     return InterlockedDecrement(&impl_from_root(iface)->ref);
 }
 
+static const POINT provider_point = {180, 170};
+static LONG point_mode, point_callbacks;
+
 static HRESULT WINAPI FragmentRoot_ElementProviderFromPoint(IRawElementProviderFragmentRoot *iface, double x, double y,
         IRawElementProviderFragment **ret_val)
 {
+    LONG mode = InterlockedCompareExchange(&point_mode, 0, 0);
+
     *ret_val = NULL;
+    InterlockedIncrement(&point_callbacks);
+    ok(x == provider_point.x && y == provider_point.y, "Provider got (%g, %g)\n", x, y);
+    if (mode == 1)
+        *ret_val = &Child1.IRawElementProviderFragment_iface;
+    else if (mode == 2)
+        *ret_val = &Root.IRawElementProviderFragment_iface;
+    else if (mode == 3)
+        return E_FAIL;
+    else if (mode == 4)
+        return E_NOTIMPL;
+    if (*ret_val)
+        IRawElementProviderFragment_AddRef(*ret_val);
     return S_OK;
 }
 
@@ -1443,6 +1460,281 @@ static void test_property_filters(IUIAutomation *uia, HWND hwnd)
     IUIAutomationElement_Release(root);
 }
 
+static IUIAutomationElement point_sentinel;
+
+static void check_point_element(HRESULT hr, IUIAutomationElement *element, const WCHAR *name,
+        HRESULT current_hr, HRESULT cached_hr)
+{
+    BSTR value = NULL;
+
+    ok(hr == S_OK && element && element != &point_sentinel,
+            "Point lookup returned %#lx, %p\n", hr, element);
+    if (!element || element == &point_sentinel)
+        return;
+
+    hr = IUIAutomationElement_get_CurrentName(element, &value);
+    ok(hr == current_hr, "CurrentName returned %#lx, expected %#lx\n", hr, current_hr);
+    if (current_hr == S_OK)
+        ok(value && !lstrcmpW(value, name), "CurrentName returned %s, expected %s\n",
+                wine_dbgstr_w(value), wine_dbgstr_w(name));
+    SysFreeString(value);
+
+    value = NULL;
+    hr = IUIAutomationElement_get_CachedName(element, &value);
+    ok(hr == cached_hr, "CachedName returned %#lx, expected %#lx\n", hr, cached_hr);
+    if (cached_hr == S_OK)
+        ok(value && !lstrcmpW(value, name), "CachedName returned %s, expected %s\n",
+                wine_dbgstr_w(value), wine_dbgstr_w(name));
+    SysFreeString(value);
+    IUIAutomationElement_Release(element);
+}
+
+static void check_point_matches(IUIAutomation *uia, IUIAutomationElement *expected, IUIAutomationElement *actual)
+{
+    BOOL same = FALSE;
+    HRESULT hr;
+
+    hr = IUIAutomation_CompareElements(uia, expected, actual, &same);
+    ok(hr == S_OK && same, "CompareElements returned %#lx, %d\n", hr, same);
+}
+
+static void test_point_fragment(IUIAutomation *uia)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        HRESULT hr;
+    }
+    hits[] =
+    {
+        {L"Root", S_OK}, {L"Child1", S_OK}, {L"Root", S_OK}, {NULL, E_FAIL}, {NULL, E_NOTIMPL},
+    };
+    IUIAutomationCacheRequest *full, *cache_only;
+    IUIAutomationElement *element;
+    unsigned int mode, kind;
+    HRESULT hr;
+
+    full = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
+    cache_only = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    for (mode = 0; mode < ARRAY_SIZE(hits); mode++)
+    {
+        InterlockedExchange(&point_mode, mode);
+        for (kind = 0; kind < 3; kind++)
+        {
+            IUIAutomationCacheRequest *request = kind == 1 ? full : cache_only;
+
+            if (kind && !request)
+                continue;
+            winetest_push_context("fragment hit %u, cache mode %u", mode, kind);
+            InterlockedExchange(&point_callbacks, 0);
+            element = &point_sentinel;
+            if (kind)
+                hr = IUIAutomation_ElementFromPointBuildCache(uia, provider_point, request, &element);
+            else
+                hr = IUIAutomation_ElementFromPoint(uia, provider_point, &element);
+            ok(point_callbacks == 1, "Expected one provider call, got %ld\n", point_callbacks);
+            if (FAILED(hits[mode].hr))
+            {
+                ok(hr == hits[mode].hr, "Point lookup returned %#lx, expected %#lx\n", hr, hits[mode].hr);
+                ok(!element, "Point lookup returned %p\n", element);
+                if (element && element != &point_sentinel)
+                    IUIAutomationElement_Release(element);
+            }
+            else
+                check_point_element(hr, element, hits[mode].name, kind == 2 ? E_FAIL : S_OK,
+                        kind ? S_OK : E_INVALIDARG);
+            winetest_pop_context();
+        }
+    }
+
+    if (full)
+        IUIAutomationCacheRequest_Release(full);
+    if (cache_only)
+        IUIAutomationCacheRequest_Release(cache_only);
+    InterlockedExchange(&point_mode, 0);
+}
+
+static void test_point_lookup(IUIAutomation *uia, HWND hwnd)
+{
+    static const POINT outside = {-100000, -100000};
+    IUIAutomationCacheRequest *full;
+    IUIAutomationElement *element, *desktop = NULL;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    if (!SetWindowPos(hwnd, HWND_TOPMOST, 120, 120, 200, 120, SWP_NOACTIVATE | SWP_SHOWWINDOW))
+    {
+        ok(0, "Could not show the point lookup provider\n");
+        return;
+    }
+    ok(WindowFromPoint(provider_point) == hwnd, "The point is outside the provider window\n");
+
+    test_point_fragment(uia);
+
+    element = NULL;
+    hr = IUIAutomation_ElementFromPoint(uia, outside, &element);
+    ok(hr == S_OK && element, "Outside point returned %#lx, %p\n", hr, element);
+    hr = IUIAutomation_GetRootElement(uia, &desktop);
+    ok(hr == S_OK && desktop, "GetRootElement returned %#lx, %p\n", hr, desktop);
+    if (element && desktop)
+        check_point_matches(uia, desktop, element);
+    if (desktop)
+        IUIAutomationElement_Release(desktop);
+    if (element)
+        IUIAutomationElement_Release(element);
+
+    element = &point_sentinel;
+    hr = IUIAutomation_ElementFromPointBuildCache(uia, provider_point, NULL, &element);
+    ok(hr == E_POINTER, "Null cache request returned %#lx\n", hr);
+    ok(!element, "Null cache request returned %p\n", element);
+    if (element && element != &point_sentinel)
+        IUIAutomationElement_Release(element);
+    hr = IUIAutomation_ElementFromPoint(uia, provider_point, NULL);
+    ok(hr == E_POINTER, "Null element output returned %#lx\n", hr);
+    full = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
+    if (full)
+    {
+        hr = IUIAutomation_ElementFromPointBuildCache(uia, provider_point, full, NULL);
+        ok(hr == E_POINTER, "Null cached element output returned %#lx\n", hr);
+        IUIAutomationCacheRequest_Release(full);
+    }
+
+    ShowWindow(hwnd, SW_HIDE);
+}
+
+
+struct point_thread
+{
+    HANDLE ready, stop;
+    HWND hwnd;
+};
+
+static DWORD WINAPI point_window_thread(void *arg)
+{
+    struct point_thread *thread = arg;
+    MSG msg;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr))
+    {
+        SetEvent(thread->ready);
+        return 1;
+    }
+
+    thread->hwnd = CreateWindowW(L"CacheRequestTest", L"Root", WS_POPUP, 120, 120, 200, 120, NULL, NULL,
+            GetModuleHandleW(NULL), NULL);
+    if (thread->hwnd)
+    {
+        set_tree(thread->hwnd, TRUE);
+        SetWindowPos(thread->hwnd, HWND_TOPMOST, 120, 120, 200, 120, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    SetEvent(thread->ready);
+    while (MsgWaitForMultipleObjects(1, &thread->stop, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+
+    if (thread->hwnd)
+        DestroyWindow(thread->hwnd);
+    CoUninitialize();
+    return 0;
+}
+
+static void test_point_lookup_other_thread(IUIAutomation *uia)
+{
+    struct point_thread data = {0};
+    HANDLE thread = NULL;
+    DWORD wait;
+
+    data.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    data.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(data.ready && data.stop, "Could not create point lookup events\n");
+    if (!data.ready || !data.stop)
+        goto done;
+
+    thread = CreateThread(NULL, 0, point_window_thread, &data, 0, NULL);
+    ok(thread != NULL, "Could not create the provider thread\n");
+    if (!thread)
+        goto done;
+
+    wait = WaitForSingleObject(data.ready, 5000);
+    ok(wait == WAIT_OBJECT_0, "Waiting for the provider returned %#lx\n", wait);
+    if (wait == WAIT_OBJECT_0)
+    {
+        ok(data.hwnd && WindowFromPoint(provider_point) == data.hwnd, "The provider window did not cover the point\n");
+        if (data.hwnd)
+        {
+            winetest_push_context("provider on another thread");
+            test_point_fragment(uia);
+            winetest_pop_context();
+        }
+    }
+    SetEvent(data.stop);
+    WaitForSingleObject(thread, INFINITE);
+
+done:
+    if (thread)
+        CloseHandle(thread);
+    if (data.stop)
+        CloseHandle(data.stop);
+    if (data.ready)
+        CloseHandle(data.ready);
+}
+
+static void test_point_standard_hwnd(IUIAutomation *uia)
+{
+    static const enum AutomationElementMode modes[] = {AutomationElementMode_Full, AutomationElementMode_None};
+    IUIAutomationElement *element, *from_handle = NULL;
+    IUIAutomationCacheRequest *request;
+    HWND parent, button;
+    HRESULT hr;
+    POINT point = {165, 155};
+    unsigned int i;
+    BOOL positioned;
+
+    parent = CreateWindowW(L"Static", L"Point Parent", WS_POPUP, 120, 120, 240, 120, NULL, NULL,
+            GetModuleHandleW(NULL), NULL);
+    ok(parent != NULL, "Could not create the point lookup parent\n");
+    if (!parent)
+        return;
+    button = CreateWindowW(L"Button", L"Point Button", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 20, 20, 120, 45,
+            parent, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Could not create the point lookup button\n");
+    if (!button)
+        goto done;
+    positioned = SetWindowPos(parent, HWND_TOPMOST, 120, 120, 240, 120, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ok(positioned && WindowFromPoint(point) == button, "The point is outside the button\n");
+    if (!positioned)
+        goto done;
+
+    hr = IUIAutomation_ElementFromHandle(uia, (UIA_HWND)button, &from_handle);
+    ok(hr == S_OK && from_handle, "Getting the target by HWND returned %#lx, %p\n", hr, from_handle);
+    element = NULL;
+    hr = IUIAutomation_ElementFromPoint(uia, point, &element);
+    if (from_handle && element)
+        check_point_matches(uia, from_handle, element);
+    check_point_element(hr, element, L"Point Button", S_OK, E_INVALIDARG);
+
+    for (i = 0; i < ARRAY_SIZE(modes); i++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, modes[i]);
+        if (request)
+        {
+            element = NULL;
+            hr = IUIAutomation_ElementFromPointBuildCache(uia, point, request, &element);
+            check_point_element(hr, element, L"Point Button", i ? E_FAIL : S_OK, S_OK);
+            IUIAutomationCacheRequest_Release(request);
+        }
+    }
+    if (from_handle)
+        IUIAutomationElement_Release(from_handle);
+
+done:
+    DestroyWindow(parent);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -1507,6 +1799,9 @@ START_TEST(CacheRequest)
     test_cache_subtrees(uia, hwnd);
     test_scalar_cache_mode(hwnd);
     test_property_filters(uia, hwnd);
+    test_point_lookup(uia, hwnd);
+    test_point_lookup_other_thread(uia);
+    test_point_standard_hwnd(uia);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

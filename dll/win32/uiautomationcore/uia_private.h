@@ -235,6 +235,9 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
 HRESULT uia_node_from_lresult(LRESULT lr, HUIANODE *huianode, int node_flags);
 void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
+#ifdef __REACTOS__
+HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node);
+#endif
 HRESULT uia_condition_check(HUIANODE node, struct UiaCondition *condition);
 BOOL uia_condition_matched(HRESULT hr);
 
@@ -276,6 +279,9 @@ HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
 void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
+#ifdef __REACTOS__
+BOOL is_msaa_fragment_root(IRawElementProviderFragmentRoot *root);
+#endif
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
 #ifdef __REACTOS__

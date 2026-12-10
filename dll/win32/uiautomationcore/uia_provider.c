@@ -1238,6 +1238,13 @@ static const IRawElementProviderFragmentRootVtbl msaa_fragment_root_vtbl = {
     msaa_fragment_root_ElementProviderFromPoint,
     msaa_fragment_root_GetFocus,
 };
+#ifdef __REACTOS__
+BOOL is_msaa_fragment_root(IRawElementProviderFragmentRoot *root)
+{
+    return root->lpVtbl == &msaa_fragment_root_vtbl;
+}
+#endif
+
 
 /*
  * ILegacyIAccessibleProvider interface for UiaProviderFromIAccessible

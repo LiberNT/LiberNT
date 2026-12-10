@@ -407,6 +407,23 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
     return hr;
 }
 
+#ifdef __REACTOS__
+static HRESULT get_point_from_node_provider(IWineUiaNode *node, int idx, LONG x, LONG y, VARIANT *ret_val)
+{
+    IWineUiaProvider *prov;
+    HRESULT hr;
+
+    VariantInit(ret_val);
+    hr = IWineUiaNode_get_provider(node, idx, &prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IWineUiaProvider_get_element_at_point(prov, x, y, ret_val);
+    IWineUiaProvider_Release(prov);
+    return hr;
+}
+#endif
+
 static HRESULT attach_event_to_node_provider(IWineUiaNode *node, int idx, HUIAEVENT huiaevent)
 {
     IWineUiaProvider *prov;
@@ -2224,6 +2241,47 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
     return get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_provider_get_element_at_point(IWineUiaProvider *iface, LONG x, LONG y, VARIANT *out_val)
+{
+    struct uia_provider *prov = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderFragmentRoot *root;
+    IRawElementProviderFragment *fragment = NULL;
+    IRawElementProviderSimple *elprov;
+    HRESULT hr;
+
+    VariantInit(out_val);
+    hr = IRawElementProviderSimple_QueryInterface(prov->elprov, &IID_IRawElementProviderFragmentRoot, (void **)&root);
+    if (hr == E_NOINTERFACE)
+        return S_OK;
+    if (FAILED(hr))
+        return hr;
+
+    hr = IRawElementProviderFragmentRoot_ElementProviderFromPoint(root, x, y, &fragment);
+    if (hr == E_NOTIMPL && is_msaa_fragment_root(root))
+        hr = S_OK;
+    IRawElementProviderFragmentRoot_Release(root);
+    if (FAILED(hr))
+    {
+        if (fragment)
+            IRawElementProviderFragment_Release(fragment);
+        return hr;
+    }
+    if (!fragment)
+        return S_OK;
+
+    hr = IRawElementProviderFragment_QueryInterface(fragment, &IID_IRawElementProviderSimple, (void **)&elprov);
+    IRawElementProviderFragment_Release(fragment);
+    if (FAILED(hr))
+        return hr;
+
+    hr = get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, out_val);
+    if (SUCCEEDED(hr) && V_VT(out_val) == VT_EMPTY)
+        return E_FAIL;
+    return hr;
+}
+#endif
+
 static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_QueryInterface,
     uia_provider_AddRef,
@@ -2236,6 +2294,9 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_provider_get_element_at_point,
+#endif
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -2755,6 +2816,27 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_nested_node_provider_get_element_at_point(IWineUiaProvider *iface, LONG x, LONG y,
+        VARIANT *out_val)
+{
+    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+    HUIANODE node;
+    HRESULT hr;
+    VARIANT v;
+
+    VariantInit(out_val);
+    hr = get_point_from_node_provider(prov->nested_node, 0, x, y, &v);
+    if (FAILED(hr) || V_VT(&v) == VT_EMPTY)
+        return hr;
+
+    hr = uia_node_from_lresult((LRESULT)V_I4(&v), &node, 0);
+    if (SUCCEEDED(hr))
+        get_variant_for_node(node, out_val);
+    return hr;
+}
+#endif
+
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_QueryInterface,
     uia_nested_node_provider_AddRef,
@@ -2767,6 +2849,9 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_nested_node_provider_get_element_at_point,
+#endif
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)
@@ -3053,6 +3138,48 @@ HRESULT WINAPI UiaGetRootNode(HUIANODE *huianode)
 
     return UiaNodeFromHandle(GetDesktopWindow(), huianode);
 }
+
+#ifdef __REACTOS__
+HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node)
+{
+    HWND hwnd = WindowFromPhysicalPoint(pt);
+    struct uia_node *node;
+    HUIANODE hwnd_node;
+    HRESULT hr;
+    int i;
+
+    *out_node = NULL;
+    if (!hwnd || hwnd == GetDesktopWindow())
+        return UiaGetRootNode(out_node);
+
+    hr = UiaNodeFromHandle(hwnd, &hwnd_node);
+    if (FAILED(hr))
+        return hr;
+
+    node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)hwnd_node);
+    for (i = 0; i < node->prov_count; i++)
+    {
+        int type = get_node_provider_type_at_idx(node, i);
+        VARIANT hit;
+
+        if (type != PROV_TYPE_OVERRIDE && type != PROV_TYPE_MAIN)
+            continue;
+
+        hr = get_point_from_node_provider(&node->IWineUiaNode_iface, i, pt.x, pt.y, &hit);
+        if (FAILED(hr) || V_VT(&hit) != VT_EMPTY)
+        {
+            if (SUCCEEDED(hr))
+                hr = UiaHUiaNodeFromVariant(&hit, out_node);
+            VariantClear(&hit);
+            UiaNodeRelease(hwnd_node);
+            return hr;
+        }
+    }
+
+    *out_node = hwnd_node;
+    return S_OK;
+}
+#endif
 
 /***********************************************************************
  *          UiaHasServerSideProvider (uiautomationcore.@)
