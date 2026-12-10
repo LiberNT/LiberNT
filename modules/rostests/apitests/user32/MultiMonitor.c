@@ -1202,6 +1202,33 @@ TestBootLayoutRepair(void)
     ok_int(MultiLayoutValid(Overlap, 2), TRUE);
 }
 
+static void
+TestMonitorLeaves(void)
+{
+    RECTL PrimaryGone[2] = { { 0, 0, 1920, 1080 }, { -1920, 0, 0, 1080 } };
+    BOOL FirstLeaves[3] = { TRUE, FALSE, FALSE };
+    RECTL MiddleGone[3] = { { 0, 0, 1920, 1080 }, { -1280, 0, 0, 1024 }, { 1920, 0, 3840, 1080 } };
+    BOOL SecondLeaves[3] = { FALSE, TRUE, FALSE };
+    RECTL SideGone[3] = { { 0, 0, 1920, 1080 }, { -1280, 0, 0, 1024 }, { 1920, 0, 3840, 1080 } };
+    BOOL AllLeave[2] = { TRUE, TRUE };
+    RECTL Both[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } };
+
+    ok_int(MultiLayoutWithout(PrimaryGone, 2, FirstLeaves), 1);
+    ok(PrimaryGone[1].left == -1920 && PrimaryGone[1].right == 0, "the last display keeps its rect: %ld\n", PrimaryGone[1].left);
+
+    ok_int(MultiLayoutWithout(MiddleGone, 3, FirstLeaves), 2);
+    ok(MiddleGone[1].left == 0 && MiddleGone[1].right == 1280, "display nearest the origin becomes primary: %ld\n", MiddleGone[1].left);
+    ok(MiddleGone[2].left == 1280 && MiddleGone[2].right == 3200, "the other display closes the gap: %ld\n", MiddleGone[2].left);
+    ok(MiddleGone[0].left == 0 && MiddleGone[0].right == 1920, "a leaving display is left as it was: %ld\n", MiddleGone[0].left);
+    ok_int(MultiLayoutValid(&MiddleGone[1], 2), TRUE);
+
+    ok_int(MultiLayoutWithout(SideGone, 3, SecondLeaves), 2);
+    ok(SideGone[0].left == 0 && SideGone[2].left == 1920, "a valid layout is kept: %ld %ld\n", SideGone[0].left, SideGone[2].left);
+
+    ok_int(MultiLayoutWithout(Both, 2, AllLeave), 0);
+    ok(Both[0].left == 0 && Both[1].left == 1920, "nothing moves when every monitor went away\n");
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
@@ -1213,6 +1240,7 @@ START_TEST(MultiMonitor)
 
     TestSavedDisplayWithoutMonitor();
     TestBootLayoutRepair();
+    TestMonitorLeaves();
     TestNewDisplayExtends();
     ZeroMemory(&List, sizeof(List));
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());

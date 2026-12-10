@@ -160,3 +160,29 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
     for (i = 0; i < Count; i++)
         Displays[i] = Displays[Clone[i]];
 }
+
+/* Displays whose monitor went away leave the desktop; the others keep or get a valid layout. Returns how many stay. */
+static __inline ULONG
+MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)
+{
+    RECTL Remaining[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG Index[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i, Stay = 0;
+
+    if (Count > MULTI_LAYOUT_MAX_DISPLAYS)
+        return Count;
+    for (i = 0; i < Count; i++)
+    {
+        if (Leaving[i])
+            continue;
+        Index[Stay] = i;
+        Remaining[Stay++] = Displays[i];
+    }
+    if (Stay == 0 || Stay == Count)
+        return Stay;
+    if (Stay > 1 && !MultiLayoutValid(Remaining, Stay))
+        MultiLayoutRow(Remaining, Stay);
+    for (i = 0; i < Stay; i++)
+        Displays[Index[i]] = Remaining[i];
+    return Stay;
+}

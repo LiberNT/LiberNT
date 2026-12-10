@@ -1983,6 +1983,66 @@ UserQueueDisplayDetach(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
+/* A display whose monitor went away leaves the desktop, as on Windows; its saved settings bring it back with the monitor */
+static VOID
+UserDetachMonitorlessDisplays(VOID)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    BOOL abLeaving[MULTI_LAYOUT_MAX_DISPLAYS];
+    UNICODE_STRING ustrName;
+    DEVMODEW dm;
+    LONG lResult;
+    ULONG cDev, cStay, i;
+    BOOL bLeaving = FALSE;
+
+    ASSERT(gpmdev != NULL);
+    cDev = gpmdev->cDev;
+    if (cDev < 2 || cDev > MULTI_LAYOUT_MAX_DISPLAYS)
+        return;
+    for (i = 0; i < cDev; i++)
+    {
+        appdev[i] = gpmdev->dev[i].ppdev;
+        ASSERT(appdev[i] != gpmdev->ppdevGlobal);
+        PDEVOBJ_vReference(appdev[i]);
+        MultiDisplayRect(appdev[i], &arcl[i]);
+        abLeaving[i] = appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice);
+        bLeaving |= abLeaving[i];
+    }
+    cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
+    if (cStay != 0 && cStay != cDev)
+    {
+        for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
+        {
+            if (abLeaving[i] && !UserDetachDisplay(appdev[i]))
+                ERR("Could not take display %lu off the desktop after its monitor went away\n", i);
+        }
+        for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
+        {
+            if (abLeaving[i] || appdev[i]->pGraphicsDevice == NULL || appdev[i]->pdmwDev == NULL ||
+                ((appdev[i]->pdmwDev->dmFields & DM_POSITION) &&
+                 appdev[i]->pdmwDev->dmPosition.x == arcl[i].left && appdev[i]->pdmwDev->dmPosition.y == arcl[i].top))
+            {
+                continue;
+            }
+            RtlZeroMemory(&dm, sizeof(dm));
+            dm.dmSize = sizeof(dm);
+            dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_POSITION;
+            dm.dmPelsWidth = appdev[i]->pdmwDev->dmPelsWidth;
+            dm.dmPelsHeight = appdev[i]->pdmwDev->dmPelsHeight;
+            dm.dmBitsPerPel = appdev[i]->pdmwDev->dmBitsPerPel;
+            dm.dmDisplayFrequency = appdev[i]->pdmwDev->dmDisplayFrequency;
+            dm.dmPosition.x = arcl[i].left;
+            dm.dmPosition.y = arcl[i].top;
+            RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
+            if (UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) && lResult != DISP_CHANGE_SUCCESSFUL)
+                ERR("Could not move display %wZ after a monitor went away: %ld\n", &ustrName, lResult);
+        }
+    }
+    for (i = 0; i < cDev; i++)
+        PDEVOBJ_vRelease(appdev[i]);
+}
+
 VOID
 NTAPI
 co_UserProcessDisplayConfigurationUpdate(VOID)
@@ -2065,6 +2125,9 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
                 &ustrDevice, dm.dmPelsWidth, dm.dmPelsHeight, lResult);
         }
     }
+
+    if (gpmdev != NULL && gpmdev->cDev > 1)
+        UserDetachMonitorlessDisplays();
 
     /* A display that appears or gets a monitor after the start extends the desktop */
     if (gpmdev != NULL && UserHasNewDetachedDisplay())

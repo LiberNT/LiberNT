@@ -989,6 +989,21 @@ EngpHasNoMonitor(
 }
 
 BOOL
+EngpDisplayLostMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor = 1;
+    ULONG cbReturned;
+
+    /* The monitor device of an unplugged monitor can outlive the cable, so only the source's path is asked */
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice))
+        return FALSE;
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(ulMonitor) && ulMonitor == 0;
+}
+
+BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
