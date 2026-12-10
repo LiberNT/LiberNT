@@ -701,6 +701,37 @@ static void TriggerMemoryDivideRoundOverflow(void)
 #endif
 }
 
+DECLSPEC_NOINLINE
+static void TriggerDivideDirectedOverflow(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLarge = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double ThreeQuarters = 0.75;
+    const volatile double *Large = Negative ? &NegativeLarge : &PositiveLarge;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movsd (%[large]), %%xmm0\n\t"
+                         "movsd %[divisor], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "r" (Large), [divisor] "m" (ThreeQuarters)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = Negative ? -DBL_MAX : DBL_MAX;
+    volatile double ThreeQuarters = 0.75;
+    unsigned int Control = _RC_CHOP;
+
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    _controlfp_s(NULL, Control, _MCW_RC);
+    DivideSink = Large / ThreeQuarters;
+#endif
+}
+
 START_TEST(runtime_fpieee_child)
 {
     const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
@@ -840,7 +871,18 @@ START_TEST(runtime_fpieee_child)
         }
         else if (DivideOverflowMode)
         {
-            if (strstr(Mode, "round") != NULL)
+            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                strstr(Mode, "chop") != NULL)
+            {
+                unsigned int RoundingMode = 3;
+
+                if (strstr(Mode, "down") != NULL)
+                    RoundingMode = 1;
+                else if (strstr(Mode, "up") != NULL)
+                    RoundingMode = 2;
+                TriggerDivideDirectedOverflow(RoundingMode, strstr(Mode, "neg") != NULL);
+            }
+            else if (strstr(Mode, "round") != NULL)
             {
                 if (MemoryMode)
                     TriggerMemoryDivideRoundOverflow();
@@ -1024,4 +1066,16 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "divovfroundresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:1ff5555555555543:0;");
     RunFpieeeCase(ExePath, "divovfroundmemexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:0:1;");
     RunFpieeeCase(ExePath, "divovfroundmemresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:1ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfdownexecute", "fp:c0000091:0:0:1:1:1:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:0:10:0:0:1;");
+    RunFpieeeCase(ExePath, "divovfdownresume", "fp:c0000091:0:0:-1:1:1:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:0:10:0:1ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfupexecute", "fp:c0000091:0:0:1:1:2:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:0:1;");
+    RunFpieeeCase(ExePath, "divovfupresume", "fp:c0000091:0:0:-1:1:2:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:1ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfchopexecute", "fp:c0000091:0:0:1:1:3:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:0:10:0:0:1;");
+    RunFpieeeCase(ExePath, "divovfchopresume", "fp:c0000091:0:0:-1:1:3:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:0:10:0:1ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfnegdownexecute", "fp:c0000091:0:0:1:1:1:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:1:10:3:0:1;");
+    RunFpieeeCase(ExePath, "divovfnegdownresume", "fp:c0000091:0:0:-1:1:1:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:1:10:3:9ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfnegupexecute", "fp:c0000091:0:0:1:1:2:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:0:1;");
+    RunFpieeeCase(ExePath, "divovfnegupresume", "fp:c0000091:0:0:-1:1:2:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:9ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfnegchopexecute", "fp:c0000091:0:0:1:1:3:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:0:1;");
+    RunFpieeeCase(ExePath, "divovfnegchopresume", "fp:c0000091:0:0:-1:1:3:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:9ff5555555555543:0;");
 }
