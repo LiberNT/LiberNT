@@ -228,6 +228,66 @@ static void TestNamedConversions(void)
     }
 }
 
+typedef struct
+{
+    LPCWSTR Key;
+    BOOL ToLocal;
+    SYSTEMTIME Input;
+    SYSTEMTIME Expected;
+} TZ_CONVERSION_CASE;
+
+static void CheckConversions(const TZ_CONVERSION_CASE *Cases, ULONG Count)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    SYSTEMTIME Result;
+    DWORD Error;
+    BOOL Ret;
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+    {
+        lstrcpyW(Info.TimeZoneKeyName, Cases[i].Key);
+        memset(&Result, 0xcc, sizeof(Result));
+        SetLastError(0xdeadbeef);
+        if (Cases[i].ToLocal)
+            Ret = pSystemTimeToTzSpecificLocalTimeEx(&Info, &Cases[i].Input, &Result);
+        else
+            Ret = pTzSpecificLocalTimeToSystemTimeEx(&Info, &Cases[i].Input, &Result);
+        Error = GetLastError();
+        ok(Ret, "Conversion %lu failed with error %lu\n", i, Error);
+        ok(Error == 0xdeadbeef, "Conversion %lu changed last error to %lu\n", i, Error);
+        ok(!memcmp(&Result, &Cases[i].Expected, sizeof(Result)),
+           "Conversion %lu returned %04u-%02u-%02u %02u:%02u:%02u.%03u\n", i,
+           Result.wYear, Result.wMonth, Result.wDay, Result.wHour, Result.wMinute,
+           Result.wSecond, Result.wMilliseconds);
+    }
+}
+
+static void TestFractionalTransitions(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Argentina Standard Time", TRUE,
+          { 2009, 3, 0, 15, 1, 59, 59, 998 }, { 2009, 3, 6, 14, 23, 59, 59, 998 } },
+        { L"Argentina Standard Time", TRUE,
+          { 2009, 3, 0, 15, 1, 59, 59, 999 }, { 2009, 3, 6, 14, 22, 59, 59, 999 } },
+        { L"Argentina Standard Time", FALSE,
+          { 2009, 3, 6, 14, 23, 59, 59, 998 }, { 2009, 3, 0, 15, 1, 59, 59, 998 } },
+        { L"Argentina Standard Time", FALSE,
+          { 2009, 3, 6, 14, 23, 59, 59, 999 }, { 2009, 3, 0, 15, 2, 59, 59, 999 } },
+        { L"Central Brazilian Standard Time", TRUE,
+          { 2009, 10, 0, 18, 3, 59, 59, 998 }, { 2009, 10, 6, 17, 23, 59, 59, 998 } },
+        { L"Central Brazilian Standard Time", TRUE,
+          { 2009, 10, 0, 18, 3, 59, 59, 999 }, { 2009, 10, 0, 18, 0, 59, 59, 999 } },
+        { L"Egypt Standard Time", FALSE,
+          { 2007, 9, 4, 6, 23, 59, 59, 998 }, { 2007, 9, 4, 6, 20, 59, 59, 998 } },
+        { L"Egypt Standard Time", FALSE,
+          { 2007, 9, 4, 6, 23, 59, 59, 999 }, { 2007, 9, 4, 6, 21, 59, 59, 999 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -294,6 +354,7 @@ START_TEST(GetTimeZoneInformationForYear)
            i, Back.wHour, Utc.wHour);
     }
     TestNamedConversions();
+    TestFractionalTransitions();
 }
 
 static void TestCurrentZone(void)
