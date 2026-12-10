@@ -1967,8 +1967,12 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
 static HRESULT WINAPI uia_element_GetCurrentPropertyValue(IUIAutomationElement9 *iface, PROPERTYID prop_id,
         VARIANT *ret_val)
 {
+#ifdef __REACTOS__
+    return IUIAutomationElement9_GetCurrentPropertyValueEx(iface, prop_id, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, HUIANODE node);
@@ -2060,14 +2064,14 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
     if (!ret_val)
         return E_POINTER;
 
+    VariantInit(ret_val);
+    if (!prop_info)
+        return E_INVALIDARG;
+
 #ifdef __REACTOS__
     if (!element->node)
         return E_FAIL;
 #endif
-
-    VariantInit(ret_val);
-    if (!prop_info)
-        return E_INVALIDARG;
 
     if (!ignore_default)
         FIXME("Default values currently unimplemented\n");
@@ -2085,8 +2089,12 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 static HRESULT WINAPI uia_element_GetCachedPropertyValue(IUIAutomationElement9 *iface, PROPERTYID prop_id,
         VARIANT *ret_val)
 {
+#ifdef __REACTOS__
+    return IUIAutomationElement9_GetCachedPropertyValueEx(iface, prop_id, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static int __cdecl uia_cached_property_id_compare(const void *a, const void *b)
