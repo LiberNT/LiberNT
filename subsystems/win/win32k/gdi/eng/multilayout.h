@@ -1,0 +1,141 @@
+/*
+ * PROJECT:     LiberNT Win32k subsystem
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Keeps the displays of the desktop touching, without gaps or overlaps, with the primary at the origin
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ */
+#pragma once
+
+#define MULTI_LAYOUT_MAX_DISPLAYS 16
+
+static __inline LONG
+MultiLayoutOverlap(LONG a0, LONG a1, LONG b0, LONG b1)
+{
+    return min(a1, b1) - max(a0, b0);
+}
+
+static __inline LONGLONG
+MultiLayoutDistance(const RECTL *Display)
+{
+    return (Display->left < 0 ? -(LONGLONG)Display->left : Display->left) +
+           (Display->top < 0 ? -(LONGLONG)Display->top : Display->top);
+}
+
+static __inline BOOL
+MultiLayoutTouch(const RECTL *a, const RECTL *b)
+{
+    return ((a->right == b->left || b->right == a->left) && MultiLayoutOverlap(a->top, a->bottom, b->top, b->bottom) > 0) ||
+           ((a->bottom == b->top || b->bottom == a->top) && MultiLayoutOverlap(a->left, a->right, b->left, b->right) > 0);
+}
+
+static __inline BOOL
+MultiLayoutValid(const RECTL *Displays, ULONG Count)
+{
+    BOOL Reached[MULTI_LAYOUT_MAX_DISPLAYS] = { FALSE };
+    BOOL Origin = FALSE, Grew = TRUE;
+    ULONG i, j;
+
+    if (Count == 0 || Count > MULTI_LAYOUT_MAX_DISPLAYS)
+        return TRUE;
+    for (i = 0; i < Count; i++)
+    {
+        if (Displays[i].left == 0 && Displays[i].top == 0)
+        {
+            Origin = TRUE;
+            Reached[i] = TRUE;
+        }
+        for (j = i + 1; j < Count; j++)
+        {
+            if (MultiLayoutOverlap(Displays[i].left, Displays[i].right, Displays[j].left, Displays[j].right) > 0 &&
+                MultiLayoutOverlap(Displays[i].top, Displays[i].bottom, Displays[j].top, Displays[j].bottom) > 0)
+                return FALSE;
+        }
+    }
+    if (!Origin)
+        return FALSE;
+    while (Grew)
+    {
+        Grew = FALSE;
+        for (i = 0; i < Count; i++)
+        {
+            for (j = 0; !Reached[i] && j < Count; j++)
+            {
+                if (Reached[j] && MultiLayoutTouch(&Displays[i], &Displays[j]))
+                {
+                    Reached[i] = TRUE;
+                    Grew = TRUE;
+                }
+            }
+        }
+    }
+    for (i = 0; i < Count; i++)
+    {
+        if (!Reached[i])
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* The primary stays first at the origin; the others keep their left-to-right order in one row beside it. */
+static __inline VOID
+MultiLayoutRow(RECTL *Displays, ULONG Count)
+{
+    ULONG Order[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG Primary = 0, i, j, Placed = 0;
+    LONG Left, Right, Width, Height, Base;
+
+    if (Count == 0 || Count > MULTI_LAYOUT_MAX_DISPLAYS)
+        return;
+    for (i = 1; i < Count; i++)
+    {
+        if (MultiLayoutDistance(&Displays[i]) < MultiLayoutDistance(&Displays[Primary]))
+            Primary = i;
+    }
+    for (i = 0; i < Count; i++)
+        Order[i] = i;
+    for (i = 1; i < Count; i++)
+    {
+        for (j = i; j > 0 && Displays[Order[j - 1]].left > Displays[Order[j]].left; j--)
+        {
+            ULONG Swap = Order[j];
+            Order[j] = Order[j - 1];
+            Order[j - 1] = Swap;
+        }
+    }
+    for (i = 0; Order[i] != Primary; i++)
+        ;
+    Placed = i;
+    Base = Displays[Primary].left;
+    Width = Displays[Primary].right - Base;
+    Height = Displays[Primary].bottom - Displays[Primary].top;
+    Displays[Primary].left = 0;
+    Displays[Primary].top = 0;
+    Displays[Primary].right = Width;
+    Displays[Primary].bottom = Height;
+    Left = 0;
+    for (j = Placed; j-- > 0;)
+    {
+        RECTL *Display = &Displays[Order[j]];
+
+        Width = Display->right - Display->left;
+        Height = Display->bottom - Display->top;
+        Left -= Width;
+        Display->left = Left;
+        Display->top = 0;
+        Display->right = Left + Width;
+        Display->bottom = Height;
+    }
+    Right = Displays[Primary].right;
+    for (j = Placed + 1; j < Count; j++)
+    {
+        RECTL *Display = &Displays[Order[j]];
+
+        Width = Display->right - Display->left;
+        Height = Display->bottom - Display->top;
+        Display->left = Right;
+        Display->top = 0;
+        Display->right = Right + Width;
+        Display->bottom = Height;
+        Right += Width;
+    }
+}

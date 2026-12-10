@@ -9,6 +9,7 @@
 #include <d3dkmthk.h>
 #include <winreg.h>
 #include "../../../../subsystems/win/win32k/gdi/eng/displayattach.h"
+#include "../../../../subsystems/win/win32k/gdi/eng/multilayout.h"
 
 #define MAX_MONITORS 16
 #define PROBE_COLOR RGB(0x12, 0x9A, 0x56)
@@ -1154,6 +1155,37 @@ TestSavedDisplayWithoutMonitor(void)
     ok_int(EngpSavedDisplayJoinsDesktop(0, TRUE), FALSE);
 }
 
+static void
+TestBootLayoutRepair(void)
+{
+    RECTL Valid[2] = { { 0, 0, 3840, 2160 }, { 3840, 0, 5760, 1080 } };
+    RECTL Stacked[2] = { { 0, 0, 1920, 1080 }, { 0, 1080, 1920, 2160 } };
+    RECTL Gap[2] = { { 0, 0, 1920, 1080 }, { 3840, 0, 5760, 1080 } };
+    RECTL Overlap[2] = { { 0, 0, 1920, 1080 }, { 1000, 0, 2920, 1080 } };
+    RECTL NoOrigin[3] = { { -640, 0, 0, 480 }, { 3840, 0, 5760, 1080 }, { -2560, 0, -640, 1080 } };
+
+    ok_int(MultiLayoutValid(Valid, 2), TRUE);
+    ok_int(MultiLayoutValid(Stacked, 2), TRUE);
+    ok_int(MultiLayoutValid(Gap, 2), FALSE);
+    ok_int(MultiLayoutValid(Overlap, 2), FALSE);
+    ok_int(MultiLayoutValid(NoOrigin, 3), FALSE);
+
+    MultiLayoutRow(Gap, 2);
+    ok(Gap[0].left == 0 && Gap[0].top == 0 && Gap[0].right == 1920 && Gap[0].bottom == 1080, "primary moved\n");
+    ok(Gap[1].left == 1920 && Gap[1].top == 0 && Gap[1].right == 3840 && Gap[1].bottom == 1080, "second at %ld,%ld\n", Gap[1].left, Gap[1].top);
+    ok_int(MultiLayoutValid(Gap, 2), TRUE);
+
+    MultiLayoutRow(NoOrigin, 3);
+    ok(NoOrigin[0].left == 0 && NoOrigin[0].right == 640, "nearest display is the primary: %ld-%ld\n", NoOrigin[0].left, NoOrigin[0].right);
+    ok(NoOrigin[2].left == -1920 && NoOrigin[2].right == 0, "left display at %ld-%ld\n", NoOrigin[2].left, NoOrigin[2].right);
+    ok(NoOrigin[1].left == 640 && NoOrigin[1].right == 2560, "right display at %ld-%ld\n", NoOrigin[1].left, NoOrigin[1].right);
+    ok_int(MultiLayoutValid(NoOrigin, 3), TRUE);
+
+    MultiLayoutRow(Overlap, 2);
+    ok(Overlap[1].left == 1920, "overlapping display at %ld\n", Overlap[1].left);
+    ok_int(MultiLayoutValid(Overlap, 2), TRUE);
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
@@ -1164,6 +1196,7 @@ START_TEST(MultiMonitor)
     HDC Dc;
 
     TestSavedDisplayWithoutMonitor();
+    TestBootLayoutRepair();
     TestNewDisplayExtends();
     ZeroMemory(&List, sizeof(List));
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());

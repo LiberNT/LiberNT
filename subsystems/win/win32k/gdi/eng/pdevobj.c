@@ -8,9 +8,44 @@
  */
 
 #include <win32k.h>
+#include "multilayout.h"
 #define NDEBUG
 #include <debug.h>
 DBG_DEFAULT_CHANNEL(EngPDev);
+
+/* Displays saved for other monitors can leave a gap, an overlap or no primary at the origin; lay them in a row */
+static VOID
+PDEVOBJ_vRepairBootLayout(
+    _Inout_ PMDEVOBJ pmdev)
+{
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i;
+
+    ASSERT(pmdev->cDev > 1);
+    if (pmdev->cDev > MULTI_LAYOUT_MAX_DISPLAYS)
+        return;
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        if (pmdev->dev[i].ppdev->pdmwDev == NULL)
+            return;
+        MultiDisplayRect(pmdev->dev[i].ppdev, &arcl[i]);
+        if (arcl[i].right <= arcl[i].left || arcl[i].bottom <= arcl[i].top)
+            return;
+    }
+    if (MultiLayoutValid(arcl, pmdev->cDev))
+        return;
+    MultiLayoutRow(arcl, pmdev->cDev);
+    ASSERT(MultiLayoutValid(arcl, pmdev->cDev));
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        PDEVMODEW pdm = pmdev->dev[i].ppdev->pdmwDev;
+
+        pdm->dmPosition.x = arcl[i].left;
+        pdm->dmPosition.y = arcl[i].top;
+        pdm->dmFields |= DM_POSITION;
+    }
+    WARN("The saved display layout had gaps or no primary at the origin; the displays now stand in a row\n");
+}
 
 static PPDEVOBJ gppdevList = NULL;
 PPDEVOBJ gppdevDetached = NULL;
@@ -1636,6 +1671,8 @@ PDEVOBJ_lChangeDisplaySettings(
         }
         else
         {
+            if (pmdevOld == NULL)
+                PDEVOBJ_vRepairBootLayout(pmdev);
             /* Enable MultiDriver */
             pmdev->ppdevGlobal = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdev, 0, LDEV_DEVICE_META);
             if (!pmdev->ppdevGlobal)
