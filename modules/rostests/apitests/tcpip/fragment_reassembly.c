@@ -77,9 +77,15 @@ SendIPv4Fragment(
     const UCHAR *Payload,
     USHORT PayloadSize)
 {
-    UCHAR Packet[20 + 64] = {0};
+    UCHAR *Packet;
     USHORT Value;
     INT Result;
+    BOOL Sent;
+
+    Packet = malloc(20 + PayloadSize);
+    if (!Packet)
+        return FALSE;
+    ZeroMemory(Packet, 20 + PayloadSize);
 
     Packet[0] = 0x45;
     Value = htons(20 + PayloadSize);
@@ -98,7 +104,9 @@ SendIPv4Fragment(
 
     Result = sendto(Socket, (const CHAR *)Packet, 20 + PayloadSize, 0,
                     (const SOCKADDR *)Destination, sizeof(*Destination));
-    return Result == 20 + PayloadSize;
+    Sent = Result == 20 + PayloadSize;
+    free(Packet);
+    return Sent;
 }
 
 static
@@ -119,20 +127,15 @@ WaitForUdp(
 
 static
 VOID
-RunReassemblyTest(
-    SOCKET Sender,
-    SOCKET Receiver,
+BuildUdpDatagram(
+    UCHAR *Datagram,
     const SOCKADDR_IN *Address,
-    USHORT Identification,
-    const REASSEMBLY_TEST *Test)
+    USHORT Identification)
 {
-    UCHAR Datagram[64] = {0};
-    UCHAR Fragmented[64];
-    UCHAR Buffer[64];
     USHORT Value;
     UINT Index;
-    INT Result;
 
+    ZeroMemory(Datagram, UDP_SIZE);
     Value = htons(40000);
     memcpy(Datagram, &Value, sizeof(Value));
     memcpy(Datagram + 2, &Address->sin_port, sizeof(Address->sin_port));
@@ -140,6 +143,24 @@ RunReassemblyTest(
     memcpy(Datagram + 4, &Value, sizeof(Value));
     for (Index = 0; Index < UDP_DATA_SIZE; Index++)
         Datagram[8 + Index] = (UCHAR)(Identification + Index);
+}
+
+static
+VOID
+RunReassemblyTest(
+    SOCKET Sender,
+    SOCKET Receiver,
+    const SOCKADDR_IN *Address,
+    USHORT Identification,
+    const REASSEMBLY_TEST *Test)
+{
+    UCHAR Datagram[64];
+    UCHAR Fragmented[64];
+    UCHAR Buffer[64];
+    UINT Index;
+    INT Result;
+
+    BuildUdpDatagram(Datagram, Address, Identification);
 
     for (Index = 0; Index < Test->Count; Index++)
     {
@@ -169,6 +190,97 @@ RunReassemblyTest(
     if (Result == UDP_DATA_SIZE)
         ok(memcmp(Buffer, Datagram + 8, UDP_DATA_SIZE) == 0,
            "%s: unexpected reassembled UDP payload\n", Test->Name);
+}
+
+#define PRESSURE_DATAGRAM_COUNT 400
+#define PRESSURE_FIRST_FRAGMENT_LENGTH 12288
+#define PRESSURE_FINAL_FRAGMENT_LENGTH 8
+#define PRESSURE_UDP_SIZE (PRESSURE_FIRST_FRAGMENT_LENGTH + PRESSURE_FINAL_FRAGMENT_LENGTH)
+#define PRESSURE_UDP_DATA_SIZE (PRESSURE_UDP_SIZE - 8)
+
+static
+VOID
+BuildPressureUdpDatagram(
+    UCHAR *Datagram,
+    const SOCKADDR_IN *Address,
+    USHORT Identification)
+{
+    USHORT Value;
+    UINT Index;
+
+    ZeroMemory(Datagram, PRESSURE_UDP_SIZE);
+    Value = htons(40000);
+    memcpy(Datagram, &Value, sizeof(Value));
+    memcpy(Datagram + 2, &Address->sin_port, sizeof(Address->sin_port));
+    Value = htons((USHORT)PRESSURE_UDP_SIZE);
+    memcpy(Datagram + 4, &Value, sizeof(Value));
+    for (Index = 0; Index < PRESSURE_UDP_DATA_SIZE; Index++)
+        Datagram[8 + Index] = (UCHAR)(Identification + Index);
+}
+
+static
+VOID
+RunReassemblyPressureTest(
+    SOCKET Sender,
+    SOCKET Receiver,
+    const SOCKADDR_IN *Address,
+    USHORT Identification)
+{
+    UCHAR Datagram[PRESSURE_UDP_SIZE];
+    UCHAR Buffer[PRESSURE_UDP_SIZE];
+    USHORT OldestIdentification = Identification;
+    USHORT NewestIdentification = Identification + PRESSURE_DATAGRAM_COUNT - 1;
+    UINT Index;
+    INT Result;
+
+    for (Index = 0; Index < PRESSURE_DATAGRAM_COUNT; Index++)
+    {
+        BuildPressureUdpDatagram(Datagram, Address, Identification + Index);
+        Result = SendIPv4Fragment(Sender, Address, Identification + Index,
+                                  0x2000, Datagram, PRESSURE_FIRST_FRAGMENT_LENGTH);
+        ok(Result, "pressure: fragment %u send failed with %d\n", Index, WSAGetLastError());
+        if (!Result)
+            return;
+    }
+
+    BuildPressureUdpDatagram(Datagram, Address, NewestIdentification);
+    Result = SendIPv4Fragment(Sender, Address, NewestIdentification,
+                              PRESSURE_FIRST_FRAGMENT_LENGTH / 8,
+                              Datagram + PRESSURE_FIRST_FRAGMENT_LENGTH,
+                              PRESSURE_FINAL_FRAGMENT_LENGTH);
+    ok(Result, "pressure: over-limit completion send failed with %d\n", WSAGetLastError());
+    if (!Result)
+        return;
+
+    Result = WaitForUdp(Receiver, 1);
+    ok(Result == 0, "pressure: completing a datagram beyond the reassembly limit returned %d, error %d\n",
+       Result, WSAGetLastError());
+    if (Result == 1)
+    {
+        Result = recv(Receiver, (CHAR *)Buffer, sizeof(Buffer), 0);
+        ok(Result == SOCKET_ERROR, "pressure: over-limit datagram consumed, length %d\n", Result);
+    }
+
+    BuildPressureUdpDatagram(Datagram, Address, OldestIdentification);
+    Result = SendIPv4Fragment(Sender, Address, OldestIdentification,
+                              PRESSURE_FIRST_FRAGMENT_LENGTH / 8,
+                              Datagram + PRESSURE_FIRST_FRAGMENT_LENGTH,
+                              PRESSURE_FINAL_FRAGMENT_LENGTH);
+    ok(Result, "pressure: oldest completion send failed with %d\n", WSAGetLastError());
+    if (!Result)
+        return;
+
+    Result = WaitForUdp(Receiver, 1);
+    ok(Result == 1, "pressure: completing the retained oldest datagram returned %d, error %d\n",
+       Result, WSAGetLastError());
+    if (Result != 1)
+        return;
+
+    Result = recv(Receiver, (CHAR *)Buffer, sizeof(Buffer), 0);
+    ok(Result == PRESSURE_UDP_DATA_SIZE, "pressure: unexpected UDP payload length %d\n", Result);
+    if (Result == PRESSURE_UDP_DATA_SIZE)
+        ok(memcmp(Buffer, Datagram + 8, PRESSURE_UDP_DATA_SIZE) == 0,
+           "pressure: unexpected reassembled UDP payload\n");
 }
 
 START_TEST(fragment_reassembly)
@@ -219,6 +331,8 @@ START_TEST(fragment_reassembly)
     Identification = (USHORT)GetTickCount();
     for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
         RunReassemblyTest(Sender, Receiver, &Address, Identification + Index, &Tests[Index]);
+
+    RunReassemblyPressureTest(Sender, Receiver, &Address, Identification + ARRAYSIZE(Tests));
 
 Cleanup:
     if (Sender != INVALID_SOCKET)

@@ -12,6 +12,12 @@
 /* Number of seconds before destroying the IPDR */
 #define MAX_TIMEOUT_COUNT 3
 
+/* Maximum number of incomplete IPv4 datagrams held for reassembly */
+#define IP_MAX_REASSEMBLY_DATAGRAMS 4096
+
+/* Maximum payload bytes held for IPv4 reassembly */
+#define IP_REASSEMBLY_LIMIT_BYTES (4 * 1024 * 1024)
+
 /* IP datagram fragment descriptor. Used to store IP datagram fragments */
 typedef struct IP_FRAGMENT {
     LIST_ENTRY ListEntry; /* Entry on list */

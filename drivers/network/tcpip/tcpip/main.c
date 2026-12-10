@@ -1192,6 +1192,8 @@ VOID NTAPI TiUnload(
     /* Shutdown network level protocol subsystem */
     IPShutdown();
 
+    TcpipRandomShutdown();
+
     /* Free NDIS buffer descriptors */
     if (GlobalBufferPool)
         NdisFreeBufferPool(GlobalBufferPool);

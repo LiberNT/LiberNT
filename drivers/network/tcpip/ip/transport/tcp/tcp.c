@@ -231,6 +231,10 @@ NTSTATUS TCPStartup(VOID)
 {
     NTSTATUS Status;
 
+    Status = TcpipRandomInitialize();
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     Status = PortsStartup(&TCPPorts, 1, 0xffff);
     if (NT_SUCCESS(Status))
     {

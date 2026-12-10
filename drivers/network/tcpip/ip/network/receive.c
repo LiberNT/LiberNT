@@ -20,6 +20,32 @@ NPAGED_LOOKASIDE_LIST IPDRList;
 NPAGED_LOOKASIDE_LIST IPFragmentList;
 NPAGED_LOOKASIDE_LIST IPHoleList;
 
+static ULONG ReassemblyDatagramCount;
+static volatile LONG ReassemblyDataSize;
+
+static BOOLEAN TryReserveReassemblyData(
+  UINT Size)
+{
+  LONG Current;
+
+  if (Size > IP_REASSEMBLY_LIMIT_BYTES)
+    return FALSE;
+
+  for (;;) {
+    Current = InterlockedCompareExchange(&ReassemblyDataSize, 0, 0);
+    if ((ULONG)Current > IP_REASSEMBLY_LIMIT_BYTES - Size)
+      return FALSE;
+    if (InterlockedCompareExchange(&ReassemblyDataSize, Current + (LONG)Size, Current) == Current)
+      return TRUE;
+  }
+}
+
+static VOID ReleaseReassemblyData(
+  UINT Size)
+{
+  InterlockedExchangeAdd(&ReassemblyDataSize, -(LONG)Size);
+}
+
 PIPDATAGRAM_HOLE CreateHoleDescriptor(
   ULONG First,
   ULONG Last)
@@ -93,6 +119,8 @@ VOID FreeIPDR(
 
     TI_DbgPrint(DEBUG_IP, ("Freeing fragment packet at (0x%X).\n", CurrentF->Packet));
 
+    ReleaseReassemblyData(CurrentF->Size);
+
     /* Free the fragment data buffer */
     FreeNdisPacket(CurrentF->Packet);
 
@@ -138,6 +166,7 @@ BOOLEAN RemoveIPDR(
   {
     RemoveEntryList(&IPDR->ListEntry);
     IPDR->Removed = TRUE;
+    ReassemblyDatagramCount--;
     Removed = TRUE;
   }
 
@@ -321,6 +350,7 @@ VOID ProcessFragment(
   BOOLEAN MoreFragments;
   BOOLEAN Overlap;
   BOOLEAN Contained;
+  BOOLEAN DataReserved = FALSE;
   PIPv4_HEADER IPv4Header;
   IP_PACKET Datagram;
   PIP_FRAGMENT Fragment;
@@ -389,10 +419,18 @@ VOID ProcessFragment(
     }
     else
     {
+      if (ReassemblyDatagramCount >= IP_MAX_REASSEMBLY_DATAGRAMS)
+      {
+        TcpipReleaseSpinLock(&ReassemblyListLock, OldIrql);
+        FreeIPDR(NewIPDR);
+        return;
+      }
+
       IPDR = NewIPDR;
       IPDR->RefCount = 2;
       TcpipAcquireSpinLockAtDpcLevel(&IPDR->Lock);
       InsertTailList(&ReassemblyListHead, &IPDR->ListEntry);
+      ReassemblyDatagramCount++;
       TcpipReleaseSpinLockFromDpcLevel(&ReassemblyListLock);
     }
   }
@@ -419,6 +457,8 @@ VOID ProcessFragment(
        CurrentEntry != &IPDR->HoleListHead;
        CurrentEntry = CurrentEntry->Flink) {
     Hole = CONTAINING_RECORD(CurrentEntry, IPDATAGRAM_HOLE, ListEntry);
+    if (!MoreFragments && Hole->First >= FragEnd)
+      continue;
     if (FragFirst <= Hole->Last && FragEnd > Hole->First) {
       Overlap = TRUE;
       if (FragFirst >= Hole->First && FragEnd <= Hole->Last + 1)
@@ -428,6 +468,15 @@ VOID ProcessFragment(
 
   if (Overlap && !Contained)
     goto Discard;
+
+  if (Overlap && FragSize != 0) {
+    if (!TryReserveReassemblyData(FragSize)) {
+      TcpipReleaseSpinLock(&IPDR->Lock, OldIrql);
+      DereferenceIPDR(IPDR);
+      return;
+    }
+    DataReserved = TRUE;
+  }
 
   Overlap = FALSE;
   CurrentEntry = IPDR->HoleListHead.Flink;
@@ -463,6 +512,8 @@ VOID ProcessFragment(
       if (!NewHole) {
         /* We don't have the resources to process this packet, discard it */
         ExFreeToNPagedLookasideList(&IPHoleList, Hole);
+        if (DataReserved)
+          ReleaseReassemblyData(FragSize);
         Cleanup(&IPDR->Lock, OldIrql, IPDR);
         return;
       }
@@ -476,6 +527,8 @@ VOID ProcessFragment(
       if (!NewHole) {
         /* We don't have the resources to process this packet, discard it */
         ExFreeToNPagedLookasideList(&IPHoleList, Hole);
+        if (DataReserved)
+          ReleaseReassemblyData(FragSize);
         Cleanup(&IPDR->Lock, OldIrql, IPDR);
         return;
       }
@@ -495,6 +548,8 @@ VOID ProcessFragment(
                                              PACKET_BUFFER_TAG);
     if (!IPDR->IPv4Header)
     {
+      if (DataReserved)
+        ReleaseReassemblyData(FragSize);
       Cleanup(&IPDR->Lock, OldIrql, IPDR);
       return;
     }
@@ -513,6 +568,8 @@ VOID ProcessFragment(
     Fragment = ExAllocateFromNPagedLookasideList(&IPFragmentList);
     if (!Fragment) {
       /* We don't have the resources to process this packet, discard it */
+      if (DataReserved)
+        ReleaseReassemblyData(FragSize);
       Cleanup(&IPDR->Lock, OldIrql, IPDR);
       return;
     }
@@ -607,6 +664,7 @@ VOID IPFreeReassemblyList(
 
     TcpipAcquireSpinLockAtDpcLevel(&Current->Lock);
     Current->Removed = TRUE;
+    ReassemblyDatagramCount--;
     TcpipReleaseSpinLockFromDpcLevel(&Current->Lock);
     InsertTailList(&RemovedList, CurrentEntry);
   }
@@ -650,6 +708,7 @@ VOID IPDatagramReassemblyTimeout(
        {
            RemoveEntryList(CurrentEntry);
            CurrentIPDR->Removed = TRUE;
+           ReassemblyDatagramCount--;
            TcpipReleaseSpinLockFromDpcLevel(&CurrentIPDR->Lock);
            InsertTailList(&RemovedList, CurrentEntry);
        }

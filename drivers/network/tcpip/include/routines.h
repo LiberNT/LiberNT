@@ -7,6 +7,10 @@
 
 #pragma once
 
+NTSTATUS TcpipRandomInitialize(VOID);
+
+VOID TcpipRandomShutdown(VOID);
+
 UINT Random(VOID);
 
 UINT CopyBufferToBufferChain(
