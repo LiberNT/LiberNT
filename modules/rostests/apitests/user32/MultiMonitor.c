@@ -1163,6 +1163,7 @@ TestBootLayoutRepair(void)
     RECTL Gap[2] = { { 0, 0, 1920, 1080 }, { 3840, 0, 5760, 1080 } };
     RECTL Overlap[2] = { { 0, 0, 1920, 1080 }, { 1000, 0, 2920, 1080 } };
     RECTL NoOrigin[3] = { { -640, 0, 0, 480 }, { 3840, 0, 5760, 1080 }, { -2560, 0, -640, 1080 } };
+    RECTL LateJoin[2] = { { -640, 0, 1280, 1080 }, { 0, 0, 1920, 1080 } };
     RECTL Duplicate[3] = { { 0, 0, 1920, 1200 }, { 0, 0, 1920, 1200 }, { 0, 0, 1920, 1200 } };
     RECTL ClonedGap[3] = { { 0, 0, 1920, 1080 }, { 3840, 0, 5760, 1080 }, { 0, 0, 1920, 1080 } };
 
@@ -1189,6 +1190,12 @@ TestBootLayoutRepair(void)
     ok(ClonedGap[0].left == 0 && ClonedGap[2].left == 0 && ClonedGap[2].right == 1920, "duplicate moved to %ld\n", ClonedGap[2].left);
     ok(ClonedGap[1].left == 1920 && ClonedGap[1].right == 3840, "extended display at %ld\n", ClonedGap[1].left);
     ok_int(MultiLayoutValid(ClonedGap, 3), TRUE);
+
+    ok_int(MultiLayoutValid(LateJoin, 2), FALSE);
+    MultiLayoutRow(LateJoin, 2);
+    ok(LateJoin[1].left == 0 && LateJoin[1].right == 1920, "display at the origin stays the primary: %ld\n", LateJoin[1].left);
+    ok(LateJoin[0].left == -1920 && LateJoin[0].right == 0, "joining display at %ld\n", LateJoin[0].left);
+    ok_int(MultiLayoutValid(LateJoin, 2), TRUE);
 
     MultiLayoutRow(Overlap, 2);
     ok(Overlap[1].left == 1920, "overlapping display at %ld\n", Overlap[1].left);

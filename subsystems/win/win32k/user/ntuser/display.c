@@ -8,6 +8,7 @@
 
 #include <win32k.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include "../../gdi/eng/multilayout.h"
 DBG_DEFAULT_CHANNEL(UserDisplay);
 
 BOOL gbBaseVideo = FALSE;
@@ -1253,46 +1254,82 @@ static LONG
 UserApplyStoredDisplaySettings(
     _In_ DWORD flags)
 {
+    typedef struct _STORED_DISPLAY
+    {
+        PGRAPHICS_DEVICE pGraphicsDevice;
+        BOOL bAttach;
+        DEVMODEW dm;
+    } STORED_DISPLAY;
+    STORED_DISPLAY *aStored;
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG aiAttached[MULTI_LAYOUT_MAX_DISPLAYS];
     PGRAPHICS_DEVICE pGraphicsDevice;
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
-    DEVMODEW dm;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     LONG lDisplay;
-    ULONG i;
+    ULONG i, cStored = 0, cAttached = 0;
 
     ASSERT(gpmdev != NULL);
-    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+        return DISP_CHANGE_FAILED;
+    for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
+        STORED_DISPLAY *pStored = &aStored[cStored];
+
         if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
             continue;
         RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
         ppdev = EngpGetPDEV(&ustrName);
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
+        pStored->pGraphicsDevice = pGraphicsDevice;
+        pStored->dm.dmSize = sizeof(pStored->dm);
         if (!EngpIsDisplayAttached(pGraphicsDevice))
         {
-            if (ppdev != NULL)
-            {
-                RtlZeroMemory(&dm, sizeof(dm));
-                dm.dmSize = sizeof(dm);
-                dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-                if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
-                    lResult = lDisplay;
-            }
+            if (ppdev == NULL)
+                continue;
+            pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            cStored++;
             continue;
         }
-        RtlZeroMemory(&dm, sizeof(dm));
-        dm.dmSize = sizeof(dm);
-        if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &dm)) ||
-            (dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
+        if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &pStored->dm)) ||
+            (pStored->dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
         {
-            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, &dm))
+            RtlZeroMemory(&pStored->dm, sizeof(pStored->dm));
+            pStored->dm.dmSize = sizeof(pStored->dm);
+            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, &pStored->dm))
                 continue;
         }
-        if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
+        pStored->bAttach = TRUE;
+        arcl[cAttached].left = (pStored->dm.dmFields & DM_POSITION) ? pStored->dm.dmPosition.x : 0;
+        arcl[cAttached].top = (pStored->dm.dmFields & DM_POSITION) ? pStored->dm.dmPosition.y : 0;
+        arcl[cAttached].right = arcl[cAttached].left + (LONG)pStored->dm.dmPelsWidth;
+        arcl[cAttached].bottom = arcl[cAttached].top + (LONG)pStored->dm.dmPelsHeight;
+        aiAttached[cAttached++] = cStored++;
+    }
+
+    /* Settings saved for other monitors can leave a gap, an overlap or no primary at the origin */
+    if (cAttached > 1 && !MultiLayoutValid(arcl, cAttached))
+    {
+        MultiLayoutRow(arcl, cAttached);
+        ASSERT(MultiLayoutValid(arcl, cAttached));
+        for (i = 0; i < cAttached; i++)
+        {
+            aStored[aiAttached[i]].dm.dmPosition.x = arcl[i].left;
+            aStored[aiAttached[i]].dm.dmPosition.y = arcl[i].top;
+            aStored[aiAttached[i]].dm.dmFields |= DM_POSITION;
+        }
+    }
+
+    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+    {
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        if (UserChangeDisplayTopology(&ustrName, &aStored[i].dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
             lResult = lDisplay;
     }
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
 }
 
