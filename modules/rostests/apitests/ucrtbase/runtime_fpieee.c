@@ -201,6 +201,25 @@ static void TriggerSignedMemoryDivideByZero(int Negative)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerSqrtInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[two], %%xmm0\n\t"
+                         "sqrtsd %%xmm0, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [two] "m" (Two)
+                         : "xmm0", "memory");
+#else
+    volatile double Two = 2.0;
+
+    DivideSink = __builtin_sqrt(Two);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerMultiplyOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -1534,7 +1553,11 @@ START_TEST(runtime_fpieee_child)
 
     __try
     {
-        if (MultiplyMode)
+        if (strstr(Mode, "sqrt") != NULL)
+        {
+            TriggerSqrtInexact();
+        }
+        else if (MultiplyMode)
         {
             if (InexactMode)
             {
@@ -1922,6 +1945,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "negresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:bff0000000000000:0;");
     RunFpieeeCase(ExePath, "memnegexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memnegresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:bff0000000000000:0;");
+    RunFpieeeCase(ExePath, "sqrtinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "mulinexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:0:1;");
     RunFpieeeCase(ExePath, "mulinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "addinexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:0:1;");
