@@ -376,7 +376,7 @@ static void TestGetCalendarDateFormatEx(void)
     Cal.DayOfWeek = st.wDayOfWeek;
     memset(Buffer, 0x55, sizeof(Buffer));
     Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Cal, Format, Buffer, ARRAY_SIZE(Buffer));
-    ok(Ret == (int)wcslen(L"Friday, March 14, 2008") + 1, "Got %d, error %lu\n", Ret, GetLastError());
+    ok(Ret == TRUE, "Got %d, error %lu\n", Ret, GetLastError());
     ok(wcscmp(Buffer, L"Friday, March 14, 2008") == 0, "Got %S\n", Buffer);
 
     SetLastError(0xdeadbeef);
@@ -387,7 +387,7 @@ static void TestGetCalendarDateFormatEx(void)
     ok(ExpectedRet > 0, "GetDateFormatEx failed, error %lu\n", GetLastError());
     memset(Buffer, 0x55, sizeof(Buffer));
     Ret = pGetCalendarDateFormatEx(L"en-US", DATE_LONGDATE, &Cal, NULL, Buffer, ARRAY_SIZE(Buffer));
-    ok(Ret == ExpectedRet && wcscmp(Buffer, Expected) == 0, "Got %d %S, expected %d %S\n", Ret, Buffer, ExpectedRet, Expected);
+    ok(Ret == TRUE && wcscmp(Buffer, Expected) == 0, "Got %d %S, expected %S\n", Ret, Buffer, Expected);
 
     SetLastError(0xdeadbeef);
     Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Cal, Format, Buffer, 5);
@@ -915,7 +915,7 @@ static void ok_format(LPCWSTR Locale, DWORD Flags, CALDATETIME *Cal, LPCWSTR For
 
     memset(Buffer, 0x55, sizeof(Buffer));
     Ret = pGetCalendarDateFormatEx(Locale, Flags, Cal, Format, Buffer, ARRAY_SIZE(Buffer));
-    ok(Ret == (int)wcslen(Expected) + 1 && wcscmp(Buffer, Expected) == 0,
+    ok(Ret == TRUE && wcscmp(Buffer, Expected) == 0,
        "%S %lu %S: got %d %S, expected %S\n", Locale, Cal->CalId, Format ? Format : L"(null)", Ret,
        Ret ? Buffer : L"", Expected);
 }
@@ -2269,6 +2269,40 @@ static void TestCalendarFormatZeroCapacity(void)
     }
 }
 
+static void TestCalendarFormatSuccessResult(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+        DWORD Error;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2008, 3, 14, 5}, ERROR_SUCCESS},
+        {L"en-US", {CAL_GREGORIAN_US, 1, 2008, 3, 14, 5}, ERROR_SUCCESS},
+        {L"ja-JP", {CAL_JAPAN, 5, 6, 4, 8, 1}, ERROR_SUCCESS},
+        {L"ar-SA", {CAL_HIJRI, 1, 1421, 10, 6, 1}, 0xdeadbeef},
+        {L"ar-SA", {CAL_UMALQURA, 1, 1445, 9, 1, 1}, ERROR_SUCCESS},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 8, 15, 2}, ERROR_SUCCESS},
+        {L"fa-IR", {CAL_PERSIAN, 1, 1403, 1, 1, 3}, 0xdeadbeef},
+        {L"th-TH", {CAL_THAI, 1, 2551, 3, 14, 5}, ERROR_SUCCESS},
+    };
+    WCHAR Buffer[64] = {0};
+    int Ret;
+    UINT i;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, L"yyyy/MM/dd", Buffer, ARRAYSIZE(Buffer));
+        Error = GetLastError();
+        ok(Ret == TRUE && Error == Cases[i].Error, "Case %u returned %d, error %lu\n", i, Ret, Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2304,6 +2338,7 @@ START_TEST(CalendarDateTime)
     TestCalendarYearRangeStatus();
     TestCalendarSupportedRangeLowerBounds();
     TestCalendarFormatZeroCapacity();
+    TestCalendarFormatSuccessResult();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();

@@ -1550,6 +1550,7 @@ GetCalendarDateFormatEx(
     SYSTEMTIME SystemTime;
     DWORD CalendarType;
     LONG Days;
+    BOOL Result;
 
     if (cchDate < 0)
     {
@@ -1600,14 +1601,20 @@ GetCalendarDateFormatEx(
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
             return FALSE;
         }
-        return GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, lpDateStr, cchDate, NULL);
+        Result = GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, lpDateStr, cchDate, NULL) != 0;
+    }
+    else
+    {
+        CalDateTime = *lpCalDateTime;
+        if (lpCalDateTime->CalId != CAL_JAPAN &&
+            !CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
+            return FALSE;
+
+        Result = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
+                                lpFormat, lpDateStr, cchDate) != 0;
     }
 
-    CalDateTime = *lpCalDateTime;
-    if (lpCalDateTime->CalId != CAL_JAPAN &&
-        !CAL_FromDays(lpCalDateTime->CalId, CAL_FIRST_YEAR, Days, &CalDateTime))
-        return FALSE;
-
-    return CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
-                          lpFormat, lpDateStr, cchDate);
+    if (Result && lpCalDateTime->CalId != CAL_HIJRI && lpCalDateTime->CalId != CAL_PERSIAN)
+        SetLastError(ERROR_SUCCESS);
+    return Result;
 }
