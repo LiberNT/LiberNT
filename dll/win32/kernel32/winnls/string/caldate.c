@@ -984,7 +984,8 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         return TRUE;
 
     default:
-        if (CalDateTime->CalId != CAL_HIJRI && CalDateTime->CalId != CAL_PERSIAN)
+        if (CalDateTime->CalId != CAL_PERSIAN &&
+            (CalDateTime->CalId != CAL_HIJRI || CalDateTime->Month == 12))
             SetLastError(ERROR_SUCCESS);
         return FALSE;
     }

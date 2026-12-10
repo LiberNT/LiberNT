@@ -2985,6 +2985,44 @@ static void TestJapaneseAdjustmentLowerResult(void)
     }
 }
 
+static void TestHijriUnsupportedAdjustmentMonth(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_HIJRI, 1, 1, 12, 1, 0}, EraUnit, 0, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 12, 1, 0}, HourUnit, 1, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1444, 12, 1, 1}, (CALDATETIME_DATEUNIT)99, 13, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1444, 12, 1, 1}, EraUnit, -1, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 12, 1, 5}, HourUnit, -13, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 12, 1, 5}, (CALDATETIME_DATEUNIT)99, 0, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 11, 1, 5}, EraUnit, 0, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1445, 11, 1, 3}, HourUnit, 1, 0xdeadbeef},
+        {{CAL_PERSIAN, 1, 1403, 12, 1, 3}, EraUnit, 1, 0xdeadbeef},
+        {{CAL_GREGORIAN, 1, 2024, 12, 1, 0}, HourUnit, 1, ERROR_SUCCESS},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(!Ret && Error == Cases[i].Error && !memcmp(&Date, &Cases[i].Input, sizeof(Date)),
+           "Case %u returned %d, error %lu, expected %lu\n",
+           i, Ret, Error, Cases[i].Error);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3037,6 +3075,7 @@ START_TEST(CalendarDateTime)
     TestPersianWeekdayTimeFields();
     TestHijriAdjustmentLastError();
     TestJapaneseAdjustmentLowerResult();
+    TestHijriUnsupportedAdjustmentMonth();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
