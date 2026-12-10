@@ -53,6 +53,7 @@ int WINAPI GetCalendarInfoEx(LPCWSTR lpLocaleName, CALID Calendar, LPCWSTR lpRes
 #define CAL_SECONDS_PER_DAY 86400.0
 #define CAL_PERSIAN_MERIDIAN 52.5
 #define CAL_HEBREW_EPOCH_RD (-1373427)
+#define CAL_HEBREW_FIRST_YEAR 5343
 #define CAL_UMALQURA_FIRST_YEAR 1318
 
 /* FIXME: the documented ERROR_DATE_OUT_OF_RANGE has no published value; out-of-range dates report ERROR_INVALID_PARAMETER */
@@ -480,6 +481,8 @@ static VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG
 
     if (Context->CalId == CAL_HEBREW)
     {
+        if (MinimumYear == 1)
+            *MinDays = CAL_OwnYearStart(Context, CAL_HEBREW_FIRST_YEAR);
         *MaxDays = CAL_DaysFromDate(2239, 9, 29);
     }
     else if (Context->CalId == CAL_UMALQURA)
@@ -637,7 +640,8 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLO
 
     if ((LONGLONG)CalDateTime->Year < MinYear || (LONGLONG)CalDateTime->Year > MaxYear)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(MinimumYear == 1 && CalDateTime->CalId == CAL_HEBREW && (LONGLONG)CalDateTime->Year < MinYear ?
+                     ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
 
@@ -883,7 +887,10 @@ static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME System
     LONG Days;
 
     if (!CAL_ToDays(CalDateTime, 1, &Days))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
 
     if (Days < 0)
     {
@@ -948,6 +955,8 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
 
     case WeekUnit:
     case DayUnit:
+        if (CalDateTime->CalId == CAL_HEBREW)
+            MinDays = CAL_DaysFromDate(1583, 1, 1);
         Target = (LONGLONG)Days + ((Unit == WeekUnit) ? (LONGLONG)Amount * 7 : Amount);
         if (Target < MinDays || Target > MaxDays)
         {
@@ -1222,7 +1231,7 @@ IsCalendarLeapYear(
         CAL_InitContext(&Context, calId);
         CAL_OwnYearRange(&Context, CAL_FIRST_YEAR, &MinYear, &MaxYear);
         if (calId == CAL_HEBREW)
-            MinYear = 5343;
+            MinYear = CAL_HEBREW_FIRST_YEAR;
         else if (calId == CAL_HIJRI || calId == CAL_PERSIAN)
             MinYear = 1;
         if (era != 1 || (LONGLONG)year < MinYear || (LONGLONG)year > MaxYear)
