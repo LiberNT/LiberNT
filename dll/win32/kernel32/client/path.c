@@ -1849,7 +1849,7 @@ GetLongPathNameA(IN LPCSTR lpszShortPath,
     if (!NT_SUCCESS(Status))
     {
         BaseSetLastNTError(Status);
-        Result = 0;
+        goto Quickie;
     }
 
     Result = LongPathAnsi.Length;
