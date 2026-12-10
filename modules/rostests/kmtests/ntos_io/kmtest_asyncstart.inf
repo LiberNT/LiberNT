@@ -15,28 +15,38 @@ PnpLockdown=1
 [Models.NTx86]
 %Device%=Fixture,ROOT\KMTESTASYNCSTART
 %Device%=Fixture,ROOT\KMTESTASYNCSTARTBLOCK
+%Child%=Child,KMTEST\ASYNCSTART
 
 [Models.NTamd64]
 %Device%=Fixture,ROOT\KMTESTASYNCSTART
 %Device%=Fixture,ROOT\KMTESTASYNCSTARTBLOCK
+%Child%=Child,KMTEST\ASYNCSTART
 
 [Models.NTarm]
 %Device%=Fixture,ROOT\KMTESTASYNCSTART
 %Device%=Fixture,ROOT\KMTESTASYNCSTARTBLOCK
+%Child%=Child,KMTEST\ASYNCSTART
 
 [Models.NTarm64]
 %Device%=Fixture,ROOT\KMTESTASYNCSTART
 %Device%=Fixture,ROOT\KMTESTASYNCSTARTBLOCK
+%Child%=Child,KMTEST\ASYNCSTART
 
 [Models.NTriscv64]
 %Device%=Fixture,ROOT\KMTESTASYNCSTART
 %Device%=Fixture,ROOT\KMTESTASYNCSTARTBLOCK
+%Child%=Child,KMTEST\ASYNCSTART
 
 [Fixture.NT]
 CopyFiles=DriverCopy
 
 [Fixture.NT.Services]
 AddService=KmtestAsyncStart,0x2,FixtureService
+
+[Child.NT]
+
+[Child.NT.Services]
+AddService=,0x2
 
 [FixtureService]
 DisplayName=%Device%
@@ -60,4 +70,5 @@ ioasyncstart_drv.sys=1
 [Strings]
 Provider="LiberNT kernel tests"
 Device="Kmtest async start fixture"
+Child="Kmtest async start child"
 Disk="Kmtest driver package"
