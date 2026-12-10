@@ -22,9 +22,17 @@ MultiLayoutDistance(const RECTL *Display)
 }
 
 static __inline BOOL
+MultiLayoutSame(const RECTL *a, const RECTL *b)
+{
+    return a->left == b->left && a->top == b->top && a->right == b->right && a->bottom == b->bottom;
+}
+
+/* Duplicated displays share one rect; they count as one display of the layout. */
+static __inline BOOL
 MultiLayoutTouch(const RECTL *a, const RECTL *b)
 {
-    return ((a->right == b->left || b->right == a->left) && MultiLayoutOverlap(a->top, a->bottom, b->top, b->bottom) > 0) ||
+    return MultiLayoutSame(a, b) ||
+           ((a->right == b->left || b->right == a->left) && MultiLayoutOverlap(a->top, a->bottom, b->top, b->bottom) > 0) ||
            ((a->bottom == b->top || b->bottom == a->top) && MultiLayoutOverlap(a->left, a->right, b->left, b->right) > 0);
 }
 
@@ -46,7 +54,8 @@ MultiLayoutValid(const RECTL *Displays, ULONG Count)
         }
         for (j = i + 1; j < Count; j++)
         {
-            if (MultiLayoutOverlap(Displays[i].left, Displays[i].right, Displays[j].left, Displays[j].right) > 0 &&
+            if (!MultiLayoutSame(&Displays[i], &Displays[j]) &&
+                MultiLayoutOverlap(Displays[i].left, Displays[i].right, Displays[j].left, Displays[j].right) > 0 &&
                 MultiLayoutOverlap(Displays[i].top, Displays[i].bottom, Displays[j].top, Displays[j].bottom) > 0)
                 return FALSE;
         }
@@ -80,7 +89,7 @@ MultiLayoutValid(const RECTL *Displays, ULONG Count)
 static __inline VOID
 MultiLayoutRow(RECTL *Displays, ULONG Count)
 {
-    ULONG Order[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG Order[MULTI_LAYOUT_MAX_DISPLAYS], Clone[MULTI_LAYOUT_MAX_DISPLAYS];
     ULONG Primary = 0, i, j, Placed = 0;
     LONG Left, Right, Width, Height, Base;
 
@@ -92,7 +101,13 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
             Primary = i;
     }
     for (i = 0; i < Count; i++)
+    {
         Order[i] = i;
+        for (Clone[i] = 0; !MultiLayoutSame(&Displays[Clone[i]], &Displays[i]); Clone[i]++)
+            ;
+        if (MultiLayoutSame(&Displays[i], &Displays[Primary]))
+            Clone[i] = Primary;
+    }
     for (i = 1; i < Count; i++)
     {
         for (j = i; j > 0 && Displays[Order[j - 1]].left > Displays[Order[j]].left; j--)
@@ -117,6 +132,8 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
     {
         RECTL *Display = &Displays[Order[j]];
 
+        if (Clone[Order[j]] != Order[j])
+            continue;
         Width = Display->right - Display->left;
         Height = Display->bottom - Display->top;
         Left -= Width;
@@ -130,6 +147,8 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
     {
         RECTL *Display = &Displays[Order[j]];
 
+        if (Clone[Order[j]] != Order[j])
+            continue;
         Width = Display->right - Display->left;
         Height = Display->bottom - Display->top;
         Display->left = Right;
@@ -138,4 +157,6 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
         Display->bottom = Height;
         Right += Width;
     }
+    for (i = 0; i < Count; i++)
+        Displays[i] = Displays[Clone[i]];
 }

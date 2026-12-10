@@ -1163,12 +1163,16 @@ TestBootLayoutRepair(void)
     RECTL Gap[2] = { { 0, 0, 1920, 1080 }, { 3840, 0, 5760, 1080 } };
     RECTL Overlap[2] = { { 0, 0, 1920, 1080 }, { 1000, 0, 2920, 1080 } };
     RECTL NoOrigin[3] = { { -640, 0, 0, 480 }, { 3840, 0, 5760, 1080 }, { -2560, 0, -640, 1080 } };
+    RECTL Duplicate[3] = { { 0, 0, 1920, 1200 }, { 0, 0, 1920, 1200 }, { 0, 0, 1920, 1200 } };
+    RECTL ClonedGap[3] = { { 0, 0, 1920, 1080 }, { 3840, 0, 5760, 1080 }, { 0, 0, 1920, 1080 } };
 
     ok_int(MultiLayoutValid(Valid, 2), TRUE);
     ok_int(MultiLayoutValid(Stacked, 2), TRUE);
     ok_int(MultiLayoutValid(Gap, 2), FALSE);
     ok_int(MultiLayoutValid(Overlap, 2), FALSE);
     ok_int(MultiLayoutValid(NoOrigin, 3), FALSE);
+    ok_int(MultiLayoutValid(Duplicate, 3), TRUE);
+    ok_int(MultiLayoutValid(ClonedGap, 3), FALSE);
 
     MultiLayoutRow(Gap, 2);
     ok(Gap[0].left == 0 && Gap[0].top == 0 && Gap[0].right == 1920 && Gap[0].bottom == 1080, "primary moved\n");
@@ -1180,6 +1184,11 @@ TestBootLayoutRepair(void)
     ok(NoOrigin[2].left == -1920 && NoOrigin[2].right == 0, "left display at %ld-%ld\n", NoOrigin[2].left, NoOrigin[2].right);
     ok(NoOrigin[1].left == 640 && NoOrigin[1].right == 2560, "right display at %ld-%ld\n", NoOrigin[1].left, NoOrigin[1].right);
     ok_int(MultiLayoutValid(NoOrigin, 3), TRUE);
+
+    MultiLayoutRow(ClonedGap, 3);
+    ok(ClonedGap[0].left == 0 && ClonedGap[2].left == 0 && ClonedGap[2].right == 1920, "duplicate moved to %ld\n", ClonedGap[2].left);
+    ok(ClonedGap[1].left == 1920 && ClonedGap[1].right == 3840, "extended display at %ld\n", ClonedGap[1].left);
+    ok_int(MultiLayoutValid(ClonedGap, 3), TRUE);
 
     MultiLayoutRow(Overlap, 2);
     ok(Overlap[1].left == 1920, "overlapping display at %ld\n", Overlap[1].left);
