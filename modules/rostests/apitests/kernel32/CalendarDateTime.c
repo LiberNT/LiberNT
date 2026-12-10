@@ -1993,6 +1993,78 @@ static void TestCalendarReverseConversionRange(void)
        Ret, Time.wYear, Time.wMonth, Time.wDay, Time.wDayOfWeek);
 }
 
+static void TestEarlyHebrewCalendarDates(void)
+{
+    static const struct
+    {
+        UINT Year, Month, Day, Weekday;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        UINT ResultYear, ResultMonth, ResultDay, ResultWeekday;
+    } Cases[] =
+    {
+        {5342, 12, 1, 5, YearUnit, 1, 0},
+        {5343, 1, 1, 1, YearUnit, 1, 5344, 1, 1, 6},
+        {5343, 1, 1, 1, MonthUnit, 1, 5343, 2, 1, 3},
+        {5343, 1, 1, 1, DayUnit, 0, 0},
+        {5343, 4, 6, 5, DayUnit, 1, 5343, 4, 7, 6},
+        {5343, 4, 7, 6, MonthUnit, -1, 5343, 3, 7, 4},
+        {5343, 4, 7, 6, WeekUnit, -1, 0},
+        {5343, 4, 7, 6, DayUnit, 1, 5343, 4, 8, 0},
+    };
+    CALDATETIME Date;
+    SYSTEMTIME Time = {0};
+    UINT i;
+    DWORD Error;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = MakeCal(CAL_HEBREW, 1, Cases[i].Year, Cases[i].Month, Cases[i].Day);
+        Date.DayOfWeek = Cases[i].Weekday;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        if (Cases[i].ResultYear)
+            ok(Ret && Error == ERROR_SUCCESS && Date.Year == Cases[i].ResultYear &&
+               Date.Month == Cases[i].ResultMonth && Date.Day == Cases[i].ResultDay &&
+               Date.DayOfWeek == Cases[i].ResultWeekday,
+               "Case %u: adjustment returned %d, error %lu, date %u/%u/%u weekday %u\n",
+               i, Ret, Error, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+        else
+            ok(!Ret && Error == ERROR_NOT_OWNER, "Case %u: adjustment returned %d, error %lu\n", i, Ret, Error);
+    }
+
+    Date = MakeCal(CAL_HEBREW, 1, 5342, 12, 1);
+    Date.DayOfWeek = 5;
+    SetLastError(0xdeadbeef);
+    Ret = pUpdateCalendarDayOfWeek(&Date);
+    Error = GetLastError();
+    ok(!Ret && Error == ERROR_NOT_OWNER, "Weekday update returned %d, error %lu\n", Ret, Error);
+    Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+    Error = GetLastError();
+    ok(!Ret && Error == ERROR_INVALID_PARAMETER, "Conversion returned %d, error %lu\n", Ret, Error);
+
+    Date = MakeCal(CAL_HEBREW, 1, 5343, 1, 1);
+    Date.DayOfWeek = 0;
+    SetLastError(0xdeadbeef);
+    Ret = pUpdateCalendarDayOfWeek(&Date);
+    Error = GetLastError();
+    ok(Ret && Error == ERROR_SUCCESS && Date.DayOfWeek == 1,
+       "Weekday update returned %d, error %lu, weekday %u\n", Ret, Error, Date.DayOfWeek);
+    Date.DayOfWeek = 1;
+    Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+    Error = GetLastError();
+    ok(!Ret && Error == ERROR_NOT_OWNER, "Conversion returned %d, error %lu\n", Ret, Error);
+
+    Date = MakeCal(CAL_HEBREW, 1, 5361, 4, 27);
+    Date.DayOfWeek = 1;
+    Ret = pConvertCalDateTimeToSystemTime(&Date, &Time);
+    ok(Ret && Time.wYear == 1601 && Time.wMonth == 1 && Time.wDay == 1 && Time.wDayOfWeek == 1,
+       "Conversion returned %d, date %u/%u/%u weekday %u\n",
+       Ret, Time.wYear, Time.wMonth, Time.wDay, Time.wDayOfWeek);
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2023,6 +2095,7 @@ START_TEST(CalendarDateTime)
     TestEarlyCalendarWeekdays();
     TestEarlyOwnCalendarAdjustments();
     TestCalendarReverseConversionRange();
+    TestEarlyHebrewCalendarDates();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
