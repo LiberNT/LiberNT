@@ -230,6 +230,125 @@ static ULONG64 scaled_multiply_result( ULONG64 left_bits, ULONG64 right_bits, UL
            (significand & significand_mask);
 }
 
+static void decompose_fp64( ULONG64 bits, ULONG64 *significand, int *exponent )
+{
+    const ULONG64 significand_mask = (1ULL << 52) - 1;
+    ULONG64 fraction = bits & significand_mask;
+    ULONG field = (bits >> 52) & 0x7ff;
+
+    if (field == 0)
+    {
+        unsigned highest = highest_bit64(fraction);
+
+        *significand = fraction << (52 - highest);
+        *exponent = (int)highest - 1074;
+    }
+    else
+    {
+        *significand = (1ULL << 52) | fraction;
+        *exponent = (int)field - 1023;
+    }
+}
+
+static ULONG64 scaled_add_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding )
+{
+    ULONG64 left_significand;
+    ULONG64 right_significand;
+    ULONG64 ordered_significand;
+    ULONG64 whole;
+    ULONG64 integer_part;
+    ULONG64 remainder;
+    ULONG64 significand;
+    ULONG sign = (left_bits >> 63) & 1;
+    int left_exponent;
+    int right_exponent;
+    int ordered_exponent;
+    int result_exponent;
+    int diff;
+    BOOL round_up = FALSE;
+    BOOL round_direction = (rounding == _FpRoundMinusInfinity && sign) ||
+                           (rounding == _FpRoundPlusInfinity && !sign);
+
+    decompose_fp64(left_bits, &left_significand, &left_exponent);
+    decompose_fp64(right_bits, &right_significand, &right_exponent);
+    if (left_exponent < right_exponent)
+    {
+        ordered_significand = left_significand;
+        ordered_exponent = left_exponent;
+        left_significand = right_significand;
+        left_exponent = right_exponent;
+        right_significand = ordered_significand;
+        right_exponent = ordered_exponent;
+    }
+
+    diff = left_exponent - right_exponent;
+    if (diff == 0)
+    {
+        integer_part = right_significand;
+        remainder = 0;
+    }
+    else if (diff < 53)
+    {
+        integer_part = right_significand >> diff;
+        remainder = right_significand & ((1ULL << diff) - 1);
+    }
+    else
+    {
+        integer_part = 0;
+        remainder = right_significand;
+    }
+    whole = left_significand + integer_part;
+
+    if (whole < (1ULL << 53))
+    {
+        int fraction_compare = -1;
+
+        result_exponent = left_exponent;
+        significand = whole;
+        if (remainder != 0 && diff > 0 && diff < 54)
+        {
+            ULONG64 halfway = 1ULL << (diff - 1);
+
+            fraction_compare = remainder > halfway ? 1 : remainder == halfway ? 0 : -1;
+        }
+        if (rounding == _FpRoundNearest)
+            round_up = fraction_compare > 0 || (fraction_compare == 0 && (significand & 1));
+        else if (round_direction)
+            round_up = remainder != 0;
+        if (round_up)
+            significand++;
+        if (significand == (1ULL << 53))
+        {
+            significand >>= 1;
+            result_exponent++;
+        }
+    }
+    else
+    {
+        ULONG64 low_bit;
+
+        result_exponent = left_exponent + 1;
+        significand = whole >> 1;
+        low_bit = whole & 1;
+        if (rounding == _FpRoundNearest)
+            round_up = low_bit && (remainder != 0 || (significand & 1));
+        else if (round_direction)
+            round_up = (low_bit || remainder != 0);
+        if (round_up)
+            significand++;
+        if (significand == (1ULL << 53))
+        {
+            significand >>= 1;
+            result_exponent++;
+        }
+    }
+
+    result_exponent -= 1536;
+    return ((ULONG64)sign << 63) |
+           ((ULONG64)(result_exponent + 1023) << 52) |
+           (significand & ((1ULL << 52) - 1));
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -313,7 +432,9 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
 
     opcode = ip[pos + 1];
-    if (opcode == 0x59)
+    if (opcode == 0x58)
+        *operation = _FpCodeAdd;
+    else if (opcode == 0x59)
         *operation = _FpCodeMultiply;
     else if (opcode == 0x5e)
         *operation = _FpCodeDivide;
@@ -429,9 +550,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
     result = operand1;
     write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
-    if (operation == _FpCodeMultiply && (cause_flags & 4))
+    if ((operation == _FpCodeAdd || operation == _FpCodeMultiply) && (cause_flags & 4))
     {
-        result = scaled_multiply_result(operand1, operand2, rounding);
+        if (operation == _FpCodeAdd)
+            result = scaled_add_result(operand1, operand2, rounding);
+        else
+            result = scaled_multiply_result(operand1, operand2, rounding);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
 
