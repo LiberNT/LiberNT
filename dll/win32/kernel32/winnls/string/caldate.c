@@ -1489,7 +1489,7 @@ AdjustCalendarDate(
         --NewDays;
     if (NewDays < FirstDay || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
     {
-        if (lpCalDateTime->CalId == CAL_JAPAN && (KeepZeroDay || lpCalDateTime->Day) &&
+        if (lpCalDateTime->CalId == CAL_JAPAN &&
             NewDays >= CAL_DaysFromDate(1868, 1, 1) && NewDays < FirstDay)
         {
             if (!KeepZeroDay)
