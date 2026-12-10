@@ -2749,6 +2749,64 @@ static void TestCalendarAdjustZeroDayWeek(void)
     }
 }
 
+static void TestCalendarAdjustZeroDayMonth(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        CALDATETIME_DATEUNIT Unit;
+        INT Amount;
+        CALDATETIME Expected;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 1, 1, 0, 0, 17, 25, 33, 1234567}, YearUnit, 0,
+         {CAL_GREGORIAN, 1, 1, 1, 0, 0, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1, 1, 0, 0, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_GREGORIAN, 1, 1, 2, 0, 3, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_GREGORIAN, 1, 2024, 4, 0, 0, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4, 17, 25, 33, 1234567}, MonthUnit, -1,
+         {CAL_GREGORIAN, 1, 2024, 2, 0, 3, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 2024, 3, 0, 4, 17, 25, 33, 1234567}, YearUnit, 1,
+         {CAL_GREGORIAN, 1, 2025, 3, 0, 5, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_TAIWAN, 1, 1, 1, 0, 0, 17, 25, 33, 1234567}, MonthUnit, 0,
+         {CAL_TAIWAN, 1, 1, 1, 0, 0, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_TAIWAN, 1, 1, 1, 0, 0, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_TAIWAN, 1, 1, 2, 0, 3, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 4, 1, 1, 0, 6, 17, 25, 33, 1234567}, YearUnit, 0,
+         {CAL_JAPAN, 3, 64, 1, 0, 6, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 4, 31, 5, 0, 2, 17, 25, 33, 1234567}, MonthUnit, 1,
+         {CAL_JAPAN, 5, 1, 6, 0, 5, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 5, 1, 5, 0, 2, 17, 25, 33, 1234567}, MonthUnit, 0,
+         {CAL_JAPAN, 4, 31, 5, 0, 2, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 5, 1, 6, 0, 5, 17, 25, 33, 1234567}, MonthUnit, -1,
+         {CAL_JAPAN, 4, 31, 5, 0, 2, 17, 25, 33, 1234567}, ERROR_SUCCESS},
+        {{CAL_THAI, 1, 2567, 3, 0, 5, 17, 25, 33, 1234567}, YearUnit, 1,
+         {CAL_THAI, 1, 2567, 3, 0, 5, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+        {{CAL_HIJRI, 1, 1445, 9, 0, 7, 17, 25, 33, 1234567}, YearUnit, 1,
+         {CAL_HIJRI, 1, 1445, 9, 0, 7, 17, 25, 33, 1234567}, ERROR_INVALID_PARAMETER},
+        {{CAL_JAPAN, 1, 1, 10, 0, 3, 17, 25, 33, 1234567}, MonthUnit, -1,
+         {CAL_JAPAN, 1, 1, 9, 0, 1, 17, 25, 33, 1234567}, ERROR_NOT_OWNER},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pAdjustCalendarDate(&Date, Cases[i].Unit, Cases[i].Amount);
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Error == ERROR_SUCCESS) && Error == Cases[i].Error &&
+           !memcmp(&Date, &Cases[i].Expected, sizeof(Date)),
+           "Case %u returned %d, error %lu, calendar %lu era %u date %u/%u/%u weekday %u\n",
+           i, Ret, Error, Date.CalId, Date.Era, Date.Year, Date.Month, Date.Day, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2796,6 +2854,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatZeroDay();
     TestCalendarReverseZeroDay();
     TestCalendarAdjustZeroDayWeek();
+    TestCalendarAdjustZeroDayMonth();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
