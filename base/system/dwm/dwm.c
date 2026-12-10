@@ -1421,7 +1421,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                     pl = 0; pt = 0; pr = g_W; pb = g_H;
                     gpuDamage[0] = fullBackdrop;
                     gpuDamageCount = 1;
-                    if (!PaintDesktop(g_hdcBackdrop) &&
+                    POINT backdropViewport = DwmCanvasViewportOrigin(g_originX, g_originY);
+                    BOOL backdropPainted;
+
+                    SetViewportOrgEx(g_hdcBackdrop, backdropViewport.x, backdropViewport.y, NULL);
+                    backdropPainted = PaintDesktop(g_hdcBackdrop);
+                    SetViewportOrgEx(g_hdcBackdrop, 0, 0, NULL);
+                    if (!backdropPainted &&
                         !FillRect(g_hdcBackdrop, &fullBackdrop,
                                   GetSysColorBrush(COLOR_DESKTOP)))
                     {

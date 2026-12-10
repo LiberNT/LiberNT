@@ -12,3 +12,14 @@ DwmCanvasMoved(LONG CanvasW, LONG CanvasH, LONG OriginX, LONG OriginY,
 {
     return CanvasW != DesktopW || CanvasH != DesktopH || OriginX != DesktopX || OriginY != DesktopY;
 }
+
+/* The canvas starts at the virtual desktop's origin, which is left of or above the primary when a display sits there. */
+static __inline POINT
+DwmCanvasViewportOrigin(LONG OriginX, LONG OriginY)
+{
+    POINT Viewport;
+
+    Viewport.x = -OriginX;
+    Viewport.y = -OriginY;
+    return Viewport;
+}
