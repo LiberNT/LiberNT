@@ -36,6 +36,7 @@ START_TEST(complex_variants)
     _Fcomplex OneF = _FCbuild(1.0f, 0.0f);
     _Lcomplex ZeroL = _LCbuild(0.0, 0.0);
     _Lcomplex OneL = _LCbuild(1.0, 0.0);
+    _Fcomplex ValueF;
     _Lcomplex Value;
 
     CheckFloat("cacosf(1)", cacosf(OneF), 0.0f, 0.0f, 0.0f);
@@ -94,6 +95,22 @@ START_TEST(complex_variants)
     CheckLong("ctanhl(1)", ctanhl(OneL), 0.7615941559557649, 0.0, 1.0e-13);
     CheckLong("cexpl(1)", cexpl(_LCbuild(1.0, 0.0)), 2.718281828459045, 0.0, 1.0e-13);
     CheckLong("clogl(-1)", clogl(_LCbuild(-1.0, 0.0)), 0.0, 3.141592653589793, 1.0e-13);
+
+    ValueF = cprojf(_FCbuild(1.0f, 2.0f));
+    ok(crealf(ValueF) == 1.0f && cimagf(ValueF) == 2.0f,
+       "cprojf(1+2i): got (%g, %g)\n", crealf(ValueF), cimagf(ValueF));
+    ValueF = cprojf(_FCbuild(INFINITY, -5.0f));
+    ok(crealf(ValueF) == INFINITY && cimagf(ValueF) == 0.0f && signbit(cimagf(ValueF)),
+       "cprojf(inf-5i): got (%g, %g) sign %d\n", crealf(ValueF), cimagf(ValueF), !!signbit(cimagf(ValueF)));
+    ValueF = cprojf(_FCbuild(1.0f, -INFINITY));
+    ok(crealf(ValueF) == INFINITY && cimagf(ValueF) == 0.0f && signbit(cimagf(ValueF)),
+       "cprojf(1-i inf): got (%g, %g) sign %d\n", crealf(ValueF), cimagf(ValueF), !!signbit(cimagf(ValueF)));
+    ValueF = cprojf(_FCbuild(3.0f, INFINITY));
+    ok(crealf(ValueF) == INFINITY && cimagf(ValueF) == 0.0f && !signbit(cimagf(ValueF)),
+       "cprojf(3+i inf): got (%g, %g) sign %d\n", crealf(ValueF), cimagf(ValueF), !!signbit(cimagf(ValueF)));
+    ValueF = cprojf(_FCbuild(NAN, -1.0f));
+    ok(isnan(crealf(ValueF)) && cimagf(ValueF) == -1.0f,
+       "cprojf(NaN-i): got (%g, %g)\n", crealf(ValueF), cimagf(ValueF));
 
     Value = conjl(_LCbuild(3.0, 4.0));
     ok(creall(Value) == 3.0 && cimagl(Value) == -4.0,
