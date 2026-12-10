@@ -17,6 +17,9 @@
 #include <sys/stat.h>
 
 static const char TraceName[] = "ucrtbase-quick-exit.trace";
+typedef void (__stdcall *TLS_CALLBACK_FN)(void *, unsigned long, void *);
+typedef void (__cdecl *REGISTER_THREAD_LOCAL_EXIT_FN)(TLS_CALLBACK_FN);
+
 static unsigned CallbackCount;
 static char CallbackOrder[16];
 
@@ -93,6 +96,14 @@ static void __cdecl NormalExitFirst(void)
 static void __cdecl NormalExitSecond(void)
 {
     WriteTrace("n2;");
+}
+
+static void __stdcall ThreadLocalExitCallback(void *Handle, unsigned long Reason, void *Reserved)
+{
+    char Text[80];
+
+    sprintf(Text, "tls:%d:%lu:%d;", Handle == NULL, Reason, Reserved == NULL);
+    WriteTrace(Text);
 }
 
 START_TEST(runtime_onexit_table)
@@ -196,6 +207,33 @@ START_TEST(runtime_exit_child)
         WriteTrace("ret2;");
         _exit(77);
     }
+    if (!strcmp(Mode, "cexit_tls"))
+    {
+        HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+        REGISTER_THREAD_LOCAL_EXIT_FN RegisterThreadLocalExit = NULL;
+        char Result[80];
+
+        if (Ucrtbase != NULL)
+            RegisterThreadLocalExit = (REGISTER_THREAD_LOCAL_EXIT_FN)GetProcAddress(Ucrtbase, "_register_thread_local_exe_atexit_callback");
+        if (RegisterThreadLocalExit == NULL)
+        {
+            WriteTrace("noexport;");
+            _exit(78);
+        }
+
+        RegisterThreadLocalExit(NULL);
+        RegisterThreadLocalExit(ThreadLocalExitCallback);
+        WriteTrace("reg;");
+        errno = 17;
+        _cexit();
+        sprintf(Result, "ret%d;", errno);
+        WriteTrace(Result);
+        errno = 18;
+        _cexit();
+        sprintf(Result, "ret%d;", errno);
+        WriteTrace(Result);
+        _exit(78);
+    }
     WriteTrace("badmode;");
     _exit(2);
 }
@@ -259,6 +297,7 @@ START_TEST(runtime_exit_modes)
     RunExitCase(ExePath, "Exit", 75, "r000;");
     RunExitCase(ExePath, "cexit", 76, "r000;n2;n1;ret;ret2;");
     RunExitCase(ExePath, "c_exit", 77, "r000;ret;ret2;");
+    RunExitCase(ExePath, "cexit_tls", 78, "r000;reg;tls:1:0:1;n2;n1;ret17;tls:1:0:1;ret18;");
 }
 
 START_TEST(runtime_quick_exit)
