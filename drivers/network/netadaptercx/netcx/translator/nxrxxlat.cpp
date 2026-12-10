@@ -424,7 +424,10 @@ NxRxXlat::EcReturnDriverAllocatedBuffers(
 
         netMemoryReturnContextOut->Handle = mdlEx->MdlContext.RxBufferReturnContext;
 
-        mdlEx->NetMemoryMdl->OsOwnedReferenceCount--;
+        if (mdlEx->NetMemoryMdl != nullptr)
+        {
+            mdlEx->NetMemoryMdl->OsOwnedReferenceCount--;
+        }
         MmPrepareMdlForReuse(mdlToReturn);
         m_MdlPool.PushToReturn(mdlEx);
 
@@ -1517,7 +1520,10 @@ NxRxXlat::ValidateFragmentAndInitializeMdl(
 
         mdlEx->MdlContext.RxBufferReturnContext = ReturnContext->Handle;
         mdlEx->NetMemoryMdl = nxMemoryMdl;
-        nxMemoryMdl->OsOwnedReferenceCount++;
+        if (nxMemoryMdl != nullptr)
+        {
+            nxMemoryMdl->OsOwnedReferenceCount++;
+        }
     }
 #if !NETCX_REDIRECTOR    
     else if (!m_MdlPool.IsPreBuilt()) // i.e m_rxBufferAllocationMode == NET_CLIENT_MEMORY_MANAGEMENT_MODE_DRIVER, which only exists in KMDF
