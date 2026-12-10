@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include <d3dkmthk.h>
 #include <winreg.h>
+#include "../../../../subsystems/win/win32k/gdi/eng/displayattach.h"
 
 #define MAX_MONITORS 16
 #define PROBE_COLOR RGB(0x12, 0x9A, 0x56)
@@ -1144,6 +1145,15 @@ TestNewDisplayExtends(void)
     ok(ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL, "applying the detach failed\n");
 }
 
+static void
+TestSavedDisplayWithoutMonitor(void)
+{
+    ok_int(EngpSavedDisplayJoinsDesktop(1, FALSE), TRUE);
+    ok_int(EngpSavedDisplayJoinsDesktop(1, TRUE), FALSE);
+    ok_int(EngpSavedDisplayJoinsDesktop(0, FALSE), FALSE);
+    ok_int(EngpSavedDisplayJoinsDesktop(0, TRUE), FALSE);
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
@@ -1153,6 +1163,7 @@ START_TEST(MultiMonitor)
     POINT Saved, Origin;
     HDC Dc;
 
+    TestSavedDisplayWithoutMonitor();
     TestNewDisplayExtends();
     ZeroMemory(&List, sizeof(List));
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());

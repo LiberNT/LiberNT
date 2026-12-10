@@ -11,6 +11,7 @@
 #include <ntddvdeo.h>
 #include "drivers/wddm/wddm_bridge.h"
 #include <libernt/dwmframe.h>
+#include "displayattach.h"
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
@@ -969,6 +970,24 @@ EngpIsNewDisplay(
            cbReturned == sizeof(ulFreeMonitor) && ulFreeMonitor != 0;
 }
 
+static
+BOOL
+EngpHasNoMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor = 0;
+    ULONG cbReturned;
+
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice) ||
+        ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)
+    {
+        return FALSE;
+    }
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(ulMonitor) && ulMonitor == 0;
+}
+
 BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
@@ -979,7 +998,7 @@ EngpIsDisplayAttached(
     if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
         return TRUE;
     if (EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached))
-        return dwAttached != 0;
+        return EngpSavedDisplayJoinsDesktop(dwAttached, dwAttached != 0 && EngpHasNoMonitor(pGraphicsDevice));
     return EngpIsNewDisplay(pGraphicsDevice);
 }
 
