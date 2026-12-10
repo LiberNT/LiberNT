@@ -42,6 +42,19 @@
 #define API_WRITECONSOLEINPUT    0x02000010
 #define API_GETTITLE             0x02000014
 #define API_SETTITLE             0x02000015
+#define API_FILLCONSOLEOUTPUT    0x02000000
+#define API_SETSCREENBUFFERINFO  0x02000008
+#define API_SCROLLSCREENBUFFER   0x0200000C
+#define API_READOUTPUTSTRING     0x0200000F
+#define API_WRITECONSOLEOUTPUT   0x02000011
+#define API_WRITEOUTPUTSTRING    0x02000012
+#define API_READCONSOLEOUTPUT    0x02000013
+#define API_GETCONSOLEWINDOW     0x0300001F
+
+#define CONSOLE_REAL_UNICODE 2
+#define CONSOLE_ATTRIBUTE    3
+
+#define FAKE_WINDOW ((ULONG_PTR)0x12340)
 
 #define CONSOLE_READ_NOREMOVE 0x0001
 #define CONSOLE_READ_NOWAIT   0x0002
@@ -62,7 +75,19 @@
 #define SEEN_WINDOWINFO  0x00002000
 #define SEEN_SETTITLE    0x00004000
 #define SEEN_FLUSH       0x00008000
-#define SEEN_ALL         0x0000ffff
+#define SEEN_FILLCHAR    0x00010000
+#define SEEN_FILLATTR    0x00020000
+#define SEEN_SCROLL      0x00040000
+#define SEEN_SCROLLCLIP  0x00080000
+#define SEEN_WRITECHARS  0x00100000
+#define SEEN_WRITEATTRS  0x00200000
+#define SEEN_READCHARS   0x00400000
+#define SEEN_READATTRS   0x00800000
+#define SEEN_WRITERECT   0x01000000
+#define SEEN_READRECT    0x02000000
+#define SEEN_WINDOW      0x04000000
+#define SEEN_INFOEX      0x08000000
+#define SEEN_ALL         0x0fffffff
 
 typedef struct _CD_IO_DESCRIPTOR
 {
@@ -199,6 +224,42 @@ typedef struct _CONSOLE_SETTITLE_MSG
     BOOLEAN Unicode;
 } CONSOLE_SETTITLE_MSG;
 
+typedef struct _CONSOLE_FILLCONSOLEOUTPUT_MSG
+{
+    COORD WriteCoord;
+    ULONG ElementType;
+    USHORT Element;
+    ULONG Length;
+} CONSOLE_FILLCONSOLEOUTPUT_MSG;
+
+typedef struct _CONSOLE_SCROLLSCREENBUFFER_MSG
+{
+    SMALL_RECT ScrollRectangle;
+    SMALL_RECT ClipRectangle;
+    BOOLEAN Clip;
+    BOOLEAN Unicode;
+    COORD DestinationOrigin;
+    CHAR_INFO Fill;
+} CONSOLE_SCROLLSCREENBUFFER_MSG;
+
+typedef struct _CONSOLE_OUTPUTSTRING_MSG
+{
+    COORD Coord;
+    ULONG StringType;
+    ULONG NumRecords;
+} CONSOLE_OUTPUTSTRING_MSG;
+
+typedef struct _CONSOLE_CONSOLEOUTPUT_MSG
+{
+    SMALL_RECT CharRegion;
+    BOOLEAN Unicode;
+} CONSOLE_CONSOLEOUTPUT_MSG;
+
+typedef struct _CONSOLE_GETCONSOLEWINDOW_MSG
+{
+    HWND Window;
+} CONSOLE_GETCONSOLEWINDOW_MSG;
+
 typedef struct _BASE_PSEUDO_CONSOLE
 {
     HANDLE Signal;
@@ -253,6 +314,91 @@ KeyRecord(WCHAR Char)
     Record.Event.KeyEvent.wRepeatCount = 1;
     Record.Event.KeyEvent.uChar.UnicodeChar = Char;
     return Record;
+}
+
+static BOOL
+SameRect(const SMALL_RECT *Rect, SHORT Left, SHORT Top, SHORT Right, SHORT Bottom)
+{
+    return Rect->Left == Left && Rect->Top == Top && Rect->Right == Right && Rect->Bottom == Bottom;
+}
+
+static UINT
+RunChildOutputSteps(HANDLE Output)
+{
+    static const COORD FillAt = { 1, 2 }, AttrAt = { 3, 4 }, Origin = { 0, 0 };
+    static const COORD WriteAt = { 2, 3 }, WriteAttrAt = { 4, 5 }, ReadAt = { 1, 1 }, Grid = { 3, 2 };
+    static const SMALL_RECT Scroll = { 1, 1, 10, 5 }, Clip = { 0, 0, 20, 20 };
+    static const WORD Attributes[2] = { 0x21, 0x43 };
+    CONSOLE_SCREEN_BUFFER_INFOEX InfoEx;
+    CHAR_INFO Cells[6], Fill;
+    SMALL_RECT Region;
+    WCHAR Chars[8];
+    WORD Attrs[4];
+    DWORD Count = 0;
+    UINT i;
+
+    if (!FillConsoleOutputCharacterW(Output, L'z', 5, FillAt, &Count) || Count != 4)
+        return 40;
+    if (!FillConsoleOutputAttribute(Output, 0x17, 6, AttrAt, &Count) || Count != 6)
+        return 41;
+    Fill.Char.UnicodeChar = L'f';
+    Fill.Attributes = 0x1f;
+    if (!ScrollConsoleScreenBufferW(Output, &Scroll, NULL, Origin, &Fill))
+        return 42;
+    if (!ScrollConsoleScreenBufferW(Output, &Scroll, &Clip, Origin, &Fill))
+        return 43;
+    if (!WriteConsoleOutputCharacterW(Output, L"abc", 3, WriteAt, &Count) || Count != 3)
+        return 44;
+    if (!WriteConsoleOutputAttribute(Output, Attributes, 2, WriteAttrAt, &Count) || Count != 2)
+        return 45;
+    ZeroMemory(Chars, sizeof(Chars));
+    if (!ReadConsoleOutputCharacterW(Output, Chars, 4, ReadAt, &Count) || Count != 4 || memcmp(Chars, L"wxyz", 4 * sizeof(WCHAR)))
+        return 46;
+    ZeroMemory(Attrs, sizeof(Attrs));
+    if (!ReadConsoleOutputAttribute(Output, Attrs, 3, ReadAt, &Count) || Count != 3 ||
+        Attrs[0] != 0x71 || Attrs[1] != 0x72 || Attrs[2] != 0x73)
+        return 47;
+    for (i = 0; i < ARRAYSIZE(Cells); i++)
+    {
+        Cells[i].Char.UnicodeChar = (WCHAR)(L'A' + i);
+        Cells[i].Attributes = (WORD)(0x10 + i);
+    }
+    Region.Left = 5;
+    Region.Top = 6;
+    Region.Right = 7;
+    Region.Bottom = 7;
+    if (!WriteConsoleOutputW(Output, Cells, Grid, Origin, &Region) || !SameRect(&Region, 5, 6, 6, 7))
+        return 48;
+    ZeroMemory(Cells, sizeof(Cells));
+    Region.Left = 1;
+    Region.Top = 1;
+    Region.Right = 3;
+    Region.Bottom = 2;
+    if (!ReadConsoleOutputW(Output, Cells, Grid, Origin, &Region) || !SameRect(&Region, 1, 1, 2, 2))
+        return 49;
+    if (Cells[0].Char.UnicodeChar != L'p' || Cells[1].Char.UnicodeChar != L'q' ||
+        Cells[3].Char.UnicodeChar != L's' || Cells[4].Char.UnicodeChar != L't' ||
+        Cells[0].Attributes != 0x51 || Cells[4].Attributes != 0x55)
+        return 50;
+    if (GetConsoleWindow() != (HWND)FAKE_WINDOW)
+        return 51;
+    ZeroMemory(&InfoEx, sizeof(InfoEx));
+    InfoEx.cbSize = sizeof(InfoEx);
+    if (!GetConsoleScreenBufferInfoEx(Output, &InfoEx))
+        return 52;
+    if (InfoEx.wPopupAttributes != 0xf5 || InfoEx.ColorTable[3] != 0x030303)
+        return 53;
+    InfoEx.wPopupAttributes = 0x3c;
+    InfoEx.dwMaximumWindowSize.X = 60;
+    InfoEx.dwMaximumWindowSize.Y = 40;
+    InfoEx.srWindow.Left = 2;
+    InfoEx.srWindow.Top = 3;
+    InfoEx.srWindow.Right = 41;
+    InfoEx.srWindow.Bottom = 22;
+    InfoEx.wAttributes = 0x4e;
+    if (!SetConsoleScreenBufferInfoEx(Output, &InfoEx))
+        return 54;
+    return 0;
 }
 
 static UINT
@@ -340,7 +486,7 @@ RunChildSteps(VOID)
         return 33;
     if (!FlushConsoleInputBuffer(Input))
         return 34;
-    return 0;
+    return RunChildOutputSteps(Output);
 }
 
 static HANDLE
@@ -433,7 +579,7 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
     ULONG ApiSize = Header->ApiDescriptorSize;
     ULONG Type = ObjectType(State, Descriptor->Object);
     ULONG_PTR Information = 0;
-    ULONG Payload = 0;
+    ULONG Payload = 0, Index;
     NTSTATUS Status;
 
     ok(Descriptor->Process == COOKIE_PROCESS, "API 0x%08lx carries process %I64u\n", Header->ApiNumber, (ULONGLONG)Descriptor->Process);
@@ -588,6 +734,8 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
             Message->MaximumWindowSize.X = 80;
             Message->MaximumWindowSize.Y = 50;
             Message->PopupAttributes = 0xf5;
+            for (Index = 0; Index < ARRAYSIZE(Message->ColorTable); Index++)
+                Message->ColorTable[Index] = Index * 0x010101;
             break;
         }
 
@@ -674,6 +822,203 @@ HandleApi(PSERVER_STATE State, PCD_IO_DESCRIPTOR Descriptor, ULONG MessageSize)
             ok_ntstatus(Status, STATUS_SUCCESS);
             ok(!wcscmp(Title, L"title-x"), "SetConsoleTitleW sent \"%ls\"\n", Title);
             State->Seen |= SEEN_SETTITLE;
+            break;
+        }
+
+        case API_FILLCONSOLEOUTPUT:
+        {
+            CONSOLE_FILLCONSOLEOUTPUT_MSG *Message = (PVOID)Api;
+
+            ok_long(Type, 2);
+            if (Message->ElementType == CONSOLE_ATTRIBUTE)
+            {
+                ok(Message->WriteCoord.X == 3 && Message->WriteCoord.Y == 4, "FillConsoleOutputAttribute at %d, %d\n",
+                   Message->WriteCoord.X, Message->WriteCoord.Y);
+                ok_long(Message->Element, 0x17);
+                ok_long(Message->Length, 6);
+                State->Seen |= SEEN_FILLATTR;
+            }
+            else
+            {
+                ok_long(Message->ElementType, CONSOLE_REAL_UNICODE);
+                ok(Message->WriteCoord.X == 1 && Message->WriteCoord.Y == 2, "FillConsoleOutputCharacterW at %d, %d\n",
+                   Message->WriteCoord.X, Message->WriteCoord.Y);
+                ok_long(Message->Element, L'z');
+                ok_long(Message->Length, 5);
+                Message->Length = 4;
+                State->Seen |= SEEN_FILLCHAR;
+            }
+            break;
+        }
+
+        case API_SCROLLSCREENBUFFER:
+        {
+            CONSOLE_SCROLLSCREENBUFFER_MSG *Message = (PVOID)Api;
+
+            ok_long(Type, 2);
+            ok(Message->Unicode, "ScrollConsoleScreenBufferW was sent as ANSI\n");
+            ok(Message->ScrollRectangle.Left == 1 && Message->ScrollRectangle.Top == 1 &&
+               Message->ScrollRectangle.Right == 10 && Message->ScrollRectangle.Bottom == 5,
+               "ScrollConsoleScreenBufferW scrolled %d,%d-%d,%d\n", Message->ScrollRectangle.Left,
+               Message->ScrollRectangle.Top, Message->ScrollRectangle.Right, Message->ScrollRectangle.Bottom);
+            ok(Message->DestinationOrigin.X == 0 && Message->DestinationOrigin.Y == 0, "ScrollConsoleScreenBufferW to %d, %d\n",
+               Message->DestinationOrigin.X, Message->DestinationOrigin.Y);
+            ok(Message->Fill.Char.UnicodeChar == L'f' && Message->Fill.Attributes == 0x1f,
+               "ScrollConsoleScreenBufferW filled with %#x %#x\n", Message->Fill.Char.UnicodeChar, Message->Fill.Attributes);
+            if (Message->Clip)
+            {
+                ok(Message->ClipRectangle.Left == 0 && Message->ClipRectangle.Top == 0 &&
+                   Message->ClipRectangle.Right == 20 && Message->ClipRectangle.Bottom == 20,
+                   "ScrollConsoleScreenBufferW clipped to %d,%d-%d,%d\n", Message->ClipRectangle.Left,
+                   Message->ClipRectangle.Top, Message->ClipRectangle.Right, Message->ClipRectangle.Bottom);
+                State->Seen |= SEEN_SCROLLCLIP;
+            }
+            else
+            {
+                State->Seen |= SEEN_SCROLL;
+            }
+            break;
+        }
+
+        case API_WRITEOUTPUTSTRING:
+        {
+            CONSOLE_OUTPUTSTRING_MSG *Message = (PVOID)Api;
+            WCHAR Data[8] = { 0 };
+
+            ok_long(Type, 2);
+            Status = Transfer(State, IOCTL_CONDRV_READ_INPUT, Descriptor, sizeof(*Header) + ApiSize, Data,
+                              min(Payload, sizeof(Data) - sizeof(WCHAR)));
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            if (Message->StringType == CONSOLE_ATTRIBUTE)
+            {
+                ok(Message->Coord.X == 4 && Message->Coord.Y == 5, "WriteConsoleOutputAttribute at %d, %d\n",
+                   Message->Coord.X, Message->Coord.Y);
+                ok_long(Payload, 2 * sizeof(WORD));
+                ok(Data[0] == 0x21 && Data[1] == 0x43, "WriteConsoleOutputAttribute sent %#x %#x\n", Data[0], Data[1]);
+                Message->NumRecords = 2;
+                State->Seen |= SEEN_WRITEATTRS;
+            }
+            else
+            {
+                ok_long(Message->StringType, CONSOLE_REAL_UNICODE);
+                ok(Message->Coord.X == 2 && Message->Coord.Y == 3, "WriteConsoleOutputCharacterW at %d, %d\n",
+                   Message->Coord.X, Message->Coord.Y);
+                ok_long(Payload, 3 * sizeof(WCHAR));
+                ok(!wcscmp(Data, L"abc"), "WriteConsoleOutputCharacterW sent \"%ls\"\n", Data);
+                Message->NumRecords = 3;
+                State->Seen |= SEEN_WRITECHARS;
+            }
+            break;
+        }
+
+        case API_READOUTPUTSTRING:
+        {
+            CONSOLE_OUTPUTSTRING_MSG *Message = (PVOID)Api;
+            static const WCHAR Chars[] = L"wxyz";
+            static const WORD Attrs[] = { 0x71, 0x72, 0x73 };
+
+            ok_long(Type, 2);
+            ok(Message->Coord.X == 1 && Message->Coord.Y == 1, "ReadConsoleOutputString at %d, %d\n",
+               Message->Coord.X, Message->Coord.Y);
+            if (Message->StringType == CONSOLE_ATTRIBUTE)
+            {
+                ok(Descriptor->OutputSize >= ApiSize + sizeof(Attrs), "ReadConsoleOutputAttribute has %lu output bytes\n",
+                   Descriptor->OutputSize);
+                Status = Transfer(State, IOCTL_CONDRV_WRITE_OUTPUT, Descriptor, ApiSize, (PVOID)Attrs, sizeof(Attrs));
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                Message->NumRecords = ARRAYSIZE(Attrs);
+                Information = sizeof(Attrs);
+                State->Seen |= SEEN_READATTRS;
+            }
+            else
+            {
+                ok_long(Message->StringType, CONSOLE_REAL_UNICODE);
+                ok(Descriptor->OutputSize >= ApiSize + 4 * sizeof(WCHAR), "ReadConsoleOutputCharacterW has %lu output bytes\n",
+                   Descriptor->OutputSize);
+                Status = Transfer(State, IOCTL_CONDRV_WRITE_OUTPUT, Descriptor, ApiSize, (PVOID)Chars, 4 * sizeof(WCHAR));
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                Message->NumRecords = 4;
+                Information = 4 * sizeof(WCHAR);
+                State->Seen |= SEEN_READCHARS;
+            }
+            break;
+        }
+
+        case API_WRITECONSOLEOUTPUT:
+        {
+            CONSOLE_CONSOLEOUTPUT_MSG *Message = (PVOID)Api;
+            CHAR_INFO Cells[6];
+
+            ok_long(Type, 2);
+            ok(Message->Unicode, "WriteConsoleOutputW was sent as ANSI\n");
+            ok(Message->CharRegion.Left == 5 && Message->CharRegion.Top == 6 && Message->CharRegion.Right == 7 &&
+               Message->CharRegion.Bottom == 7, "WriteConsoleOutputW sent %d,%d-%d,%d\n", Message->CharRegion.Left,
+               Message->CharRegion.Top, Message->CharRegion.Right, Message->CharRegion.Bottom);
+            ok_long(Payload, sizeof(Cells));
+            ZeroMemory(Cells, sizeof(Cells));
+            Status = Transfer(State, IOCTL_CONDRV_READ_INPUT, Descriptor, sizeof(*Header) + ApiSize, Cells,
+                              min(Payload, sizeof(Cells)));
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            ok(Cells[0].Char.UnicodeChar == L'A' && Cells[5].Char.UnicodeChar == L'F' && Cells[5].Attributes == 0x15,
+               "WriteConsoleOutputW sent %#x %#x %#x\n", Cells[0].Char.UnicodeChar, Cells[5].Char.UnicodeChar,
+               Cells[5].Attributes);
+            Message->CharRegion.Right = 6;
+            State->Seen |= SEEN_WRITERECT;
+            break;
+        }
+
+        case API_READCONSOLEOUTPUT:
+        {
+            CONSOLE_CONSOLEOUTPUT_MSG *Message = (PVOID)Api;
+            CHAR_INFO Cells[6];
+
+            ok_long(Type, 2);
+            ok(Message->Unicode, "ReadConsoleOutputW was sent as ANSI\n");
+            ok(Message->CharRegion.Left == 1 && Message->CharRegion.Top == 1 && Message->CharRegion.Right == 3 &&
+               Message->CharRegion.Bottom == 2, "ReadConsoleOutputW asked for %d,%d-%d,%d\n", Message->CharRegion.Left,
+               Message->CharRegion.Top, Message->CharRegion.Right, Message->CharRegion.Bottom);
+            ok(Descriptor->OutputSize >= ApiSize + sizeof(Cells), "ReadConsoleOutputW has %lu output bytes\n",
+               Descriptor->OutputSize);
+            for (Index = 0; Index < ARRAYSIZE(Cells); Index++)
+            {
+                Cells[Index].Char.UnicodeChar = (WCHAR)(L'p' + Index);
+                Cells[Index].Attributes = (WORD)(0x51 + Index);
+            }
+            Status = Transfer(State, IOCTL_CONDRV_WRITE_OUTPUT, Descriptor, ApiSize, Cells, sizeof(Cells));
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            Message->CharRegion.Right = 2;
+            Information = sizeof(Cells);
+            State->Seen |= SEEN_READRECT;
+            break;
+        }
+
+        case API_GETCONSOLEWINDOW:
+            ok_long(ApiSize, sizeof(CONSOLE_GETCONSOLEWINDOW_MSG));
+            ((CONSOLE_GETCONSOLEWINDOW_MSG *)Api)->Window = (HWND)FAKE_WINDOW;
+            State->Seen |= SEEN_WINDOW;
+            break;
+
+        case API_SETSCREENBUFFERINFO:
+        {
+            CONSOLE_SCREENBUFFERINFO_MSG *Message = (PVOID)Api;
+
+            ok_long(Type, 2);
+            ok_long(ApiSize, sizeof(*Message));
+            ok(Message->Size.X == 80 && Message->Size.Y == 300, "SetConsoleScreenBufferInfoEx sized %d x %d\n",
+               Message->Size.X, Message->Size.Y);
+            ok(Message->CursorPosition.X == 5 && Message->CursorPosition.Y == 6, "SetConsoleScreenBufferInfoEx cursor %d, %d\n",
+               Message->CursorPosition.X, Message->CursorPosition.Y);
+            ok(Message->ScrollPosition.X == 0 && Message->ScrollPosition.Y == 0, "SetConsoleScreenBufferInfoEx window at %d, %d\n",
+               Message->ScrollPosition.X, Message->ScrollPosition.Y);
+            ok(Message->CurrentWindowSize.X == 39 && Message->CurrentWindowSize.Y == 19,
+               "SetConsoleScreenBufferInfoEx window size %d x %d\n", Message->CurrentWindowSize.X, Message->CurrentWindowSize.Y);
+            ok(Message->MaximumWindowSize.X == 60 && Message->MaximumWindowSize.Y == 40,
+               "SetConsoleScreenBufferInfoEx maximum %d x %d\n", Message->MaximumWindowSize.X, Message->MaximumWindowSize.Y);
+            ok_long(Message->Attributes, 0x4e);
+            ok_long(Message->PopupAttributes, 0x3c);
+            ok_long(Message->ColorTable[3], 0x030303);
+            ok_long(Message->ColorTable[15], 0x0f0f0f);
+            State->Seen |= SEEN_INFOEX;
             break;
         }
 
@@ -804,7 +1149,7 @@ START_TEST(ConsoleServerProtocol)
     ok(State.Objects != 0, "The client created no console objects\n");
     ok(State.Wrote, "WriteConsoleW never reached the server\n");
     ok(Disconnected, "The client never disconnected\n");
-    ok((State.Seen & SEEN_ALL) == SEEN_ALL, "Messages never seen: 0x%04lx\n", ~State.Seen & SEEN_ALL);
+    ok((State.Seen & SEEN_ALL) == SEEN_ALL, "Messages never seen: 0x%08lx\n", ~State.Seen & SEEN_ALL);
     if (Child)
     {
         if (!Disconnected)
