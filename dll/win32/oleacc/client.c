@@ -843,6 +843,9 @@ static HRESULT edit_get_value(Client *client, VARIANT id, BSTR *value_out)
     if(convert_child_id(&id) != CHILDID_SELF)
         return E_INVALIDARG;
 
+    if (!IsWindow(client->hwnd))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+
     if(GetWindowLongW(client->hwnd, GWL_STYLE) & ES_PASSWORD)
         return E_ACCESSDENIED;
 
@@ -947,20 +950,14 @@ static const IAccIdentityVtbl ClientAccIdentityVtbl = {
 };
 
 #endif
-HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
+static HRESULT create_client_accessible(HWND hwnd, const win_class_vtbl *vtbl, const IID *iid, void **obj)
 {
-    const struct win_class_data *data;
     Client *client;
-    HRESULT hres = S_OK;
-
-    if(!IsWindow(hwnd))
-        return E_FAIL;
+    HRESULT hres;
 
     client = calloc(1, sizeof(Client));
-    if(!client)
+    if (!client)
         return E_OUTOFMEMORY;
-
-    data = find_class_data(hwnd, classes);
 
     client->IAccessible_iface.lpVtbl = &ClientVtbl;
     client->IOleWindow_iface.lpVtbl = &ClientOleWindowVtbl;
@@ -974,12 +971,29 @@ HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
     client->enum_pos = 0;
     client->role = ROLE_SYSTEM_CLIENT;
 
-    if(data)
-        client->vtbl = data->vtbl;
+    client->vtbl = vtbl;
     if(client->vtbl && client->vtbl->init)
         client->vtbl->init(client);
 
     hres = IAccessible_QueryInterface(&client->IAccessible_iface, iid, obj);
     IAccessible_Release(&client->IAccessible_iface);
     return hres;
+}
+
+HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
+{
+    const struct win_class_data *data;
+
+    if (!IsWindow(hwnd))
+        return E_FAIL;
+
+    data = find_class_data(hwnd, classes);
+    return create_client_accessible(hwnd, data ? data->vtbl : NULL, iid, obj);
+}
+
+HRESULT create_client_proxy(HWND hwnd, const WCHAR *name, const IID *iid, void **obj)
+{
+    if (!wcsicmp(name, WC_EDITW))
+        return create_client_accessible(hwnd, &edit_vtbl, iid, obj);
+    return E_FAIL;
 }
