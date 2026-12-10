@@ -839,6 +839,8 @@ typedef struct _WND
     ULONG DpiHostingBehavior; /* DPI_HOSTING_BEHAVIOR of the creating thread. */
     ULONG DialogDpiChangeBehavior;
     ULONG DialogControlDpiChangeBehavior;
+    ULONG ConsoleOwnerProcessId;
+    ULONG ConsoleOwnerThreadId;
 } WND, *PWND;
 
 #define PWND_BOTTOM ((PWND)1)
@@ -1948,6 +1950,13 @@ typedef struct _CONSOLESETFOREGROUND
     HANDLE hProcess;
     BOOL bForeground;
 } CONSOLESETFOREGROUND, *PCONSOLESETFOREGROUND;
+
+typedef struct _CONSOLEWINDOWOWNER
+{
+    HWND hwnd;
+    ULONG ProcessId;
+    ULONG ThreadId;
+} CONSOLEWINDOWOWNER, *PCONSOLEWINDOWOWNER;
 
 NTSTATUS
 APIENTRY

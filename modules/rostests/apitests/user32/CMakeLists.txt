@@ -20,6 +20,7 @@ list(APPEND SOURCE
     CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
+    ConsoleControl.c
     ClipboardAccess.c
     ClipboardData.c
     DeleteItemMessage.c
