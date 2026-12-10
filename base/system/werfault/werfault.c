@@ -12,6 +12,7 @@
 #include <winreg.h>
 #include <winuser.h>
 #include <winver.h>
+#include <shellapi.h>
 #include <dbghelp.h>
 #define PSAPI_VERSION 1
 #include <psapi.h>
@@ -434,7 +435,7 @@ WerpPruneLocalDumps(
 }
 
 static
-VOID
+BOOL
 WerpWriteLocalDump(
     _In_ PWER_TARGET Target,
     _In_ PWER_LOCAL_DUMPS Settings,
@@ -473,12 +474,12 @@ WerpWriteLocalDump(
     if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s.%lu.dmp", Settings->Folder,
                                 WerpFileName(Target->ImagePath), Target->ProcessId)))
     {
-        return;
+        return FALSE;
     }
 
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (File == INVALID_HANDLE_VALUE)
-        return;
+        return FALSE;
 
     Exception.ThreadId = Target->ThreadId;
     Exception.ExceptionPointers = (PEXCEPTION_POINTERS)(ULONG_PTR)PointersAddress;
@@ -487,7 +488,12 @@ WerpWriteLocalDump(
                                 NULL, NULL);
     CloseHandle(File);
     if (!Success)
+    {
         DeleteFileW(Path);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 static
@@ -529,9 +535,25 @@ WerpDisplayName(
     HeapFree(GetProcessHeap(), 0, Data);
 }
 
+/*
+ * Crash notification. Windows 11 shows no UI for an unsuppressed crash; LiberNT deliberately
+ * posts a non-blocking tray balloon instead, because the project is in active development and
+ * a crash the user never hears about is a bug report that never happens. The balloon is fully
+ * owned by the shell once posted: the crash-reporting flow never waits for it, and the short
+ * lived -notify instance below only keeps the tray icon alive while the balloon is displayed.
+ */
+#define WER_NOTIFY_ICON_ID      1
+#define WER_NOTIFY_TIMER        1
+#define WER_NOTIFY_CAP_MS       30000
+#define WER_NOTIFY_TIMEOUT_MS   10000
+#define WM_WER_TRAYNOTIFY       (WM_USER + 140)
+
+#define WER_NOTIFY_OUTCOME_REPORT   1
+#define WER_NOTIFY_OUTCOME_DUMP     2
+
 static
 BOOL
-WerpCanPrompt(
+WerpCanNotify(
     _In_ PWER_TARGET Target)
 {
     USEROBJECTFLAGS Flags;
@@ -552,22 +574,221 @@ WerpCanPrompt(
 }
 
 static
-BOOL
-WerpPromptCrash(
+VOID
+WerpLaunchCrashNotifier(
     _In_ PWER_TARGET Target,
+    _In_ DWORD Outcome,
     _In_ PCWSTR DumpFolder)
 {
-    WCHAR Name[MAX_PATH], Format[512], Text[MAX_PATH * 2 + 512];
+    WCHAR Name[256], Module[MAX_PATH], CommandLine[MAX_PATH * 3];
+    STARTUPINFOW StartupInfo;
+    PROCESS_INFORMATION ProcessInfo;
+    PWSTR Sanitize;
+
+    if (!WerpCanNotify(Target))
+        return;
 
     WerpDisplayName(Target->ImagePath, Name, ARRAYSIZE(Name));
-    if (!LoadStringW(GetModuleHandleW(NULL), IDS_STOPPED_WORKING, Format, ARRAYSIZE(Format)) ||
-        FAILED(StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Name, DumpFolder)))
+    for (Sanitize = Name; *Sanitize; Sanitize++)
     {
-        return FALSE;
+        if (*Sanitize == L'"')
+            *Sanitize = L'\'';
     }
 
-    return MessageBoxW(NULL, Text, Name,
-                       MB_YESNO | MB_ICONERROR | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST) == IDYES;
+    if (!GetModuleFileNameW(NULL, Module, ARRAYSIZE(Module)) ||
+        FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" -notify \"%s\" %lu \"%s\"",
+                                Module, Name, Outcome, DumpFolder ? DumpFolder : L"")))
+    {
+        return;
+    }
+
+    RtlZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    if (CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        CloseHandle(ProcessInfo.hThread);
+        CloseHandle(ProcessInfo.hProcess);
+    }
+}
+
+static
+LRESULT
+CALLBACK
+WerpNotifyWndProc(
+    _In_ HWND Window,
+    _In_ UINT Message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    switch (Message)
+    {
+        case WM_WER_TRAYNOTIFY:
+            if (lParam == NIN_BALLOONTIMEOUT || lParam == NIN_BALLOONUSERCLICK || lParam == NIN_BALLOONHIDE ||
+                lParam == WM_LBUTTONDOWN || lParam == WM_RBUTTONDOWN || lParam == WM_MBUTTONDOWN)
+            {
+                PostQuitMessage(0);
+            }
+            return 0;
+
+        case WM_TIMER:
+            if (wParam == WER_NOTIFY_TIMER)
+                PostQuitMessage(0);
+            return 0;
+
+        case WM_QUERYENDSESSION:
+            return TRUE;
+
+        case WM_ENDSESSION:
+            if (wParam)
+                PostQuitMessage(0);
+            return 0;
+    }
+
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static
+BOOL
+WerpNotifyToken(
+    _Inout_ PCWSTR *Cursor,
+    _Out_writes_(Size) PWSTR Token,
+    _In_ DWORD Size)
+{
+    PCWSTR Position = *Cursor;
+    DWORD Length = 0;
+
+    while (*Position == L' ')
+        Position++;
+
+    if (*Position == L'"')
+    {
+        Position++;
+        while (*Position && *Position != L'"')
+        {
+            if (Length + 1 < Size)
+                Token[Length++] = *Position;
+            Position++;
+        }
+        if (*Position == L'"')
+            Position++;
+    }
+    else
+    {
+        while (*Position && *Position != L' ')
+        {
+            if (Length + 1 < Size)
+                Token[Length++] = *Position;
+            Position++;
+        }
+    }
+
+    Token[Length] = UNICODE_NULL;
+    *Cursor = Position;
+    return Length > 0;
+}
+
+static
+INT
+WerpNotifyMain(VOID)
+{
+    static const WCHAR ClassName[] = L"WerFaultNotifyWindow";
+    WCHAR Token[512], App[256], Title[384], Format[512], Body[640], Folder[MAX_PATH];
+    NOTIFYICONDATAW IconData;
+    WNDCLASSW Class;
+    PCWSTR Cursor;
+    DWORD Outcome;
+    HWND Window;
+    HICON Icon;
+    ATOM Atom;
+    MSG Message;
+    INT BodyId;
+
+    /* Parse: "<exe>" -notify "<application>" <outcome> "<dump folder>" */
+    Cursor = GetCommandLineW();
+    if (!WerpNotifyToken(&Cursor, Token, ARRAYSIZE(Token)) ||
+        !WerpNotifyToken(&Cursor, Token, ARRAYSIZE(Token)) || wcscmp(Token, L"-notify") ||
+        !WerpNotifyToken(&Cursor, App, ARRAYSIZE(App)))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    if (!WerpNotifyToken(&Cursor, Token, ARRAYSIZE(Token)))
+        return ERROR_INVALID_PARAMETER;
+    Outcome = wcstoul(Token, NULL, 10);
+    if (!WerpNotifyToken(&Cursor, Folder, ARRAYSIZE(Folder)))
+        Folder[0] = UNICODE_NULL;
+
+    if (!LoadStringW(GetModuleHandleW(NULL), IDS_STOPPED_WORKING, Format, ARRAYSIZE(Format)) ||
+        FAILED(StringCchPrintfW(Title, ARRAYSIZE(Title), Format, App)))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    BodyId = (Outcome & WER_NOTIFY_OUTCOME_DUMP) ? IDS_CRASH_DUMP :
+             (Outcome & WER_NOTIFY_OUTCOME_REPORT) ? IDS_CRASH_REPORT : IDS_CRASH_GENERIC;
+    if (!LoadStringW(GetModuleHandleW(NULL), BodyId, Format, ARRAYSIZE(Format)))
+        return ERROR_INVALID_PARAMETER;
+    if (BodyId == IDS_CRASH_DUMP)
+        StringCchPrintfW(Body, ARRAYSIZE(Body), Format, Folder);
+    else
+        StringCchCopyW(Body, ARRAYSIZE(Body), Format);
+
+    RtlZeroMemory(&Class, sizeof(Class));
+    Class.lpfnWndProc = WerpNotifyWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = ClassName;
+    Atom = RegisterClassW(&Class);
+    if (!Atom && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return ERROR_INVALID_PARAMETER;
+
+    Window = CreateWindowExW(0, ClassName, ClassName, WS_OVERLAPPED, 0, 0, 0, 0,
+                             NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!Window)
+        return ERROR_INVALID_PARAMETER;
+
+    Icon = LoadIconW(NULL, IDI_ERROR);
+    RtlZeroMemory(&IconData, sizeof(IconData));
+    IconData.cbSize = NOTIFYICONDATAW_V3_SIZE;
+    IconData.hWnd = Window;
+    IconData.uID = WER_NOTIFY_ICON_ID;
+    IconData.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
+    IconData.uCallbackMessage = WM_WER_TRAYNOTIFY;
+    IconData.hIcon = Icon;
+    IconData.uTimeout = WER_NOTIFY_TIMEOUT_MS;
+    IconData.dwInfoFlags = NIIF_ERROR;
+    StringCchCopyW(IconData.szTip, ARRAYSIZE(IconData.szTip), Title);
+    StringCchCopyW(IconData.szInfoTitle, ARRAYSIZE(IconData.szInfoTitle), Title);
+    StringCchCopyW(IconData.szInfo, ARRAYSIZE(IconData.szInfo), Body);
+
+    if (!Shell_NotifyIconW(NIM_ADD, &IconData))
+    {
+        /* No shell tray in this session: fail silently, the report and the event log cover the crash */
+        DestroyWindow(Window);
+        return ERROR_SUCCESS;
+    }
+
+    SetTimer(Window, WER_NOTIFY_TIMER, WER_NOTIFY_CAP_MS, NULL);
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+
+    Shell_NotifyIconW(NIM_DELETE, &IconData);
+    DestroyWindow(Window);
+    return ERROR_SUCCESS;
+}
+
+static
+BOOL
+WerpIsNotifyMode(VOID)
+{
+    PCWSTR Cursor = GetCommandLineW();
+    WCHAR Token[16];
+
+    return WerpNotifyToken(&Cursor, Token, ARRAYSIZE(Token)) &&
+           WerpNotifyToken(&Cursor, Token, ARRAYSIZE(Token)) &&
+           !wcscmp(Token, L"-notify");
 }
 
 static
@@ -891,8 +1112,8 @@ WerpReportCrash(
     WER_LOCAL_DUMPS Dumps;
     WER_TARGET Target;
     HREPORT Report;
-    DWORD Verdict = frrvErr, Index, Length;
-    BOOL HaveException, Queued = FALSE, DumpConfigured, DumpRequested;
+    DWORD Verdict = frrvErr, Index;
+    BOOL HaveException, Queued = FALSE, DumpWritten = FALSE;
     UUID Uuid;
 
     if (!WerpOpenTarget(ProcessId, ThreadId, &Target))
@@ -904,19 +1125,13 @@ WerpReportCrash(
     Information.hProcess = Target.Process;
     Information.hThread = Target.Thread;
     HaveException = WerpReadException(&Target, PointersAddress, &Information.exceptionRecord, &Information.context);
-    DumpConfigured = WerpReadLocalDumpSettings(WerpFileName(Target.ImagePath), &Dumps);
-    if (!DumpConfigured)
-    {
-        Length = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps.Folder, ARRAYSIZE(Dumps.Folder));
-        if (!Length || Length > ARRAYSIZE(Dumps.Folder))
-            Dumps.Folder[0] = UNICODE_NULL;
-    }
-    DumpRequested = Dumps.Folder[0] && WerpCanPrompt(&Target) && WerpPromptCrash(&Target, Dumps.Folder);
-    if ((DumpConfigured || DumpRequested) && !WerpIsAutoDebugging())
-        WerpWriteLocalDump(&Target, &Dumps, PointersAddress, HaveException);
+    if (WerpReadLocalDumpSettings(WerpFileName(Target.ImagePath), &Dumps) && !WerpIsAutoDebugging())
+        DumpWritten = WerpWriteLocalDump(&Target, &Dumps, PointersAddress, HaveException);
 
     if (!WerpIsReportingEnabled(&Target))
     {
+        WerpLaunchCrashNotifier(&Target, DumpWritten ? WER_NOTIFY_OUTCOME_DUMP : 0,
+                                DumpWritten ? Dumps.Folder : NULL);
         WerpCloseTarget(&Target);
         return frrvErrNoDW;
     }
@@ -972,6 +1187,9 @@ WerpReportCrash(
     {
         Verdict = frrvLaunchDebugger;
     }
+
+    WerpLaunchCrashNotifier(&Target, (Queued ? WER_NOTIFY_OUTCOME_REPORT : 0) | (DumpWritten ? WER_NOTIFY_OUTCOME_DUMP : 0),
+                            DumpWritten ? Dumps.Folder : NULL);
 
     if (ClaimingModule)
         FreeLibrary(ClaimingModule);
@@ -1162,6 +1380,9 @@ wWinMain(
     UNREFERENCED_PARAMETER(ShowCommand);
 
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (WerpIsNotifyMode())
+        return WerpNotifyMain();
+
     if (!WerpParseArguments(&Mode, &ProcessId, &ThreadId, &Extra) || ProcessId > MAXDWORD || ThreadId > MAXDWORD)
         return ERROR_INVALID_PARAMETER;
 

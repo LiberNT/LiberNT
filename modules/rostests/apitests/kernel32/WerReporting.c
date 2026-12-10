@@ -16,6 +16,7 @@
 #define CHILD_EXIT_RETURNED     0x600D
 #define CHILD_SAFETY_MS         10000
 #define CHILD_WAIT_MS           120000
+#define CRASH_UI_WAIT_MS        60000
 #define HANG_EXIT_STATUS        0xCFFFFFFF
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
@@ -1639,13 +1640,12 @@ FindCrashPrompt(
     _In_ LPARAM Parameter)
 {
     PPROMPT_SEARCH Search = (PPROMPT_SEARCH)Parameter;
-    WCHAR Class[16], Path[MAX_PATH], Text[512];
+    WCHAR Path[MAX_PATH];
     DWORD ProcessId = 0, Size = ARRAYSIZE(Path);
     HANDLE Process;
-    HWND Child;
     BOOL IsWerFault = FALSE;
 
-    if (!GetClassNameW(Window, Class, ARRAYSIZE(Class)) || wcscmp(Class, L"#32770") || !IsWindowVisible(Window))
+    if (!IsWindowVisible(Window))
         return TRUE;
 
     GetWindowThreadProcessId(Window, &ProcessId);
@@ -1659,17 +1659,9 @@ FindCrashPrompt(
     if (!IsWerFault)
         return TRUE;
 
-    for (Child = GetWindow(Window, GW_CHILD); Child; Child = GetWindow(Child, GW_HWNDNEXT))
-    {
-        if (GetWindowTextW(Child, Text, ARRAYSIZE(Text)) && wcsstr(Text, L"has stopped working"))
-        {
-            Search->WerFaultId = ProcessId;
-            Search->Dialog = Window;
-            return FALSE;
-        }
-    }
-
-    return TRUE;
+    Search->WerFaultId = ProcessId;
+    Search->Dialog = Window;
+    return FALSE;
 }
 
 START_TEST(WerCrashPrompt)
@@ -1679,9 +1671,11 @@ START_TEST(WerCrashPrompt)
     PROCESS_INFORMATION ProcessInfo;
     WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH];
     PROMPT_SEARCH Search = { 0 };
-    DWORD Start, ExitCode;
+    DWORD Start, ExitCode = 0xDEADBEEF;
+    BOOL Exited = FALSE, LocalDumpsKey;
     char **Arguments;
     int ArgumentCount;
+    HKEY Key;
 
     ArgumentCount = winetest_get_mainargs(&Arguments);
     if (ArgumentCount >= 3 && !strcmp(Arguments[2], "child"))
@@ -1699,6 +1693,10 @@ START_TEST(WerCrashPrompt)
         return;
     }
 
+    LocalDumpsKey = RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS;
+    if (LocalDumpsKey)
+        RegCloseKey(Key);
+
     StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
     if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
                         &StartupInfo, &ProcessInfo))
@@ -1708,21 +1706,29 @@ START_TEST(WerCrashPrompt)
     }
     CloseHandle(ProcessInfo.hThread);
 
-    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_WAIT_MS;)
+    for (Start = GetTickCount(); GetTickCount() - Start < CRASH_UI_WAIT_MS;)
     {
         if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
+        {
+            Exited = TRUE;
             break;
+        }
         EnumWindows(FindCrashPrompt, (LPARAM)&Search);
     }
 
-    ok(Search.Dialog != NULL, "no crash prompt from werfault\n");
-    if (Search.Dialog)
-        PostMessageW(Search.Dialog, WM_COMMAND, IDYES, 0);
+    if (Exited)
+        GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    else
+        TerminateProcess(ProcessInfo.hProcess, 0xDEAD);
 
-    ExitCode = WaitChild(ProcessInfo.hProcess, NULL);
+    ok(Exited, "unattended crash child did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
     ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
+    ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
     StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Dumps, ProcessInfo.dwProcessId);
-    ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES, "no crash dump at %S after Yes\n", DumpPath);
+    if (!LocalDumpsKey)
+        ok(GetFileAttributesW(DumpPath) == INVALID_FILE_ATTRIBUTES, "local dump at %S without a LocalDumps key\n", DumpPath);
+    else
+        skip("LocalDumps key exists, the absence of a local dump cannot be checked\n");
     DeleteFileW(DumpPath);
     CloseHandle(ProcessInfo.hProcess);
 }
