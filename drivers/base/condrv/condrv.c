@@ -190,6 +190,7 @@ static const UNICODE_STRING CdNameCurrentOut = RTL_CONSTANT_STRING(L"\\CurrentOu
 static const UNICODE_STRING CdNameScreenBuffer = RTL_CONSTANT_STRING(L"\\ScreenBuffer");
 static const UNICODE_STRING CdNameConsole = RTL_CONSTANT_STRING(L"\\Console");
 static const UNICODE_STRING CdNameRoot = RTL_CONSTANT_STRING(L"\\");
+static const UNICODE_STRING CdNameReference = RTL_CONSTANT_STRING(L"\\Reference");
 static const UNICODE_STRING CdNameRelReference = RTL_CONSTANT_STRING(L"Reference");
 static const UNICODE_STRING CdNameRelConnection = RTL_CONSTANT_STRING(L"Connection");
 
@@ -1594,11 +1595,14 @@ CdDispatchCreate(
     }
     else if (Related)
     {
-        if (Related->Type == CdFileServer && CdNameIs(Name, &CdNameRelReference))
+        if (Related->Type == CdFileServer &&
+            (CdNameIs(Name, &CdNameRelReference) || CdNameIs(Name, &CdNameReference)))
         {
             if (Related->Server->Console)
             {
-                Status = STATUS_INVALID_HANDLE;
+                File->Type = CdFileConsole;
+                File->Console = Related->Server->Console;
+                File->Console->RefCount++;
             }
             else
             {
@@ -1628,7 +1632,7 @@ CdDispatchCreate(
         }
         else
         {
-            Status = STATUS_OBJECT_NAME_NOT_FOUND;
+            Status = STATUS_NOT_FOUND;
         }
     }
     else if (Server)

@@ -199,6 +199,7 @@ extern void func_PixeloramaCompat(void);
 extern void func_ProcessAffinityUpdateMode(void);
 extern void func_ProcessPreferredUILanguages(void);
 extern void func_PseudoConsoleCtrlC(void);
+extern void func_PseudoConsoleDuplexPipe(void);
 extern void func_PseudoConsoleNamedPipe(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
@@ -508,6 +509,7 @@ const struct test winetest_testlist[] =
     { "ProcessAffinityUpdateMode",   func_ProcessAffinityUpdateMode },
     { "ProcessPreferredUILanguages", func_ProcessPreferredUILanguages },
     { "PseudoConsoleCtrlC",          func_PseudoConsoleCtrlC },
+    { "PseudoConsoleDuplexPipe",     func_PseudoConsoleDuplexPipe },
     { "PseudoConsoleNamedPipe",      func_PseudoConsoleNamedPipe },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
