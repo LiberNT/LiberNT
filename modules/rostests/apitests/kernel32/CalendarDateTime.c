@@ -1469,6 +1469,47 @@ static void TestSystemTimeCalendarWeekday(void)
     }
 }
 
+static void TestJapaneseCalendarFormatStart(void)
+{
+    static const CALDATETIME Before[] =
+    {
+        {CAL_JAPAN, 1, 1, 1, 1, 3},
+        {CAL_JAPAN, 1, 1, 2, 29, 6},
+        {CAL_JAPAN, 1, 1, 9, 7, 1},
+    };
+    static const WCHAR Picture[] = L"yyyy/MM/dd";
+    static const WCHAR *const Expected[] = {L"01/09/08", L"01/09/09"};
+    CALDATETIME Cal;
+    WCHAR Buffer[32] = {0};
+    UINT i, j;
+    int Result;
+    DWORD Error;
+
+    for (i = 0; i < ARRAYSIZE(Before); ++i)
+    {
+        Cal = Before[i];
+        for (j = 0; j < 2; ++j)
+        {
+            SetLastError(0xdeadbeef);
+            Result = pGetCalendarDateFormatEx(L"ja-JP", 0, &Cal, Picture,
+                                              j ? NULL : Buffer, j ? 0 : ARRAY_SIZE(Buffer));
+            Error = GetLastError();
+            ok(!Result && Error == ERROR_NOT_OWNER, "Day %u/%u, mode %u: got %d, error %lu.\n",
+               Cal.Month, Cal.Day, j, Result, Error);
+        }
+    }
+
+    Cal = MakeCal(CAL_JAPAN, 1, 1, 9, 8);
+    for (i = 0; i < ARRAYSIZE(Expected); ++i)
+    {
+        Cal.Day = 8 + i;
+        Cal.DayOfWeek = 2 + i;
+        Result = pGetCalendarDateFormatEx(L"ja-JP", 0, &Cal, Picture, Buffer, ARRAY_SIZE(Buffer));
+        ok(Result > 0 && !wcscmp(Buffer, Expected[i]), "Day %u: got %d, output %s.\n",
+           Cal.Day, Result, wine_dbgstr_w(Result > 0 ? Buffer : NULL));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1499,6 +1540,7 @@ START_TEST(CalendarDateTime)
     TestGetCalendarDateFormatEx();
     TestCalendarWeekdayValidation();
     TestJapaneseCalendarFirstYearPictures();
+    TestJapaneseCalendarFormatStart();
     TestOwnCalendarLeapYears();
     TestOwnCalendarConversions();
     TestOwnCalendarAdjust();
