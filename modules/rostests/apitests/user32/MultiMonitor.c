@@ -696,6 +696,42 @@ TestDetachedDisplay(void)
         TestInactiveTarget(Device.DeviceName, TargetAdapter, TargetId);
 }
 
+static BOOL
+HasCompositorOutput(const RECT *Monitor)
+{
+    HWND Window = NULL;
+    RECT Rect;
+
+    while ((Window = FindWindowExW(NULL, Window, L"DwmD3dCompositor", NULL)) != NULL)
+    {
+        if (IsWindowVisible(Window) && GetWindowRect(Window, &Rect) && EqualRect(&Rect, Monitor))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void
+TestCompositorOutputs(const MONITOR_LIST *List)
+{
+    MONITORINFOEXW Info;
+    ULONG Index;
+
+    if (List->Count < 2 || FindWindowExW(NULL, NULL, L"DwmD3dCompositor", NULL) == NULL)
+    {
+        skip("no Direct3D compositor composing several monitors\n");
+        return;
+    }
+    for (Index = 0; Index < List->Count; Index++)
+    {
+        ZeroMemory(&Info, sizeof(Info));
+        Info.cbSize = sizeof(Info);
+        ok(GetMonitorInfoW(List->Handles[Index], (MONITORINFO *)&Info), "GetMonitorInfoW failed with %lu\n",
+           GetLastError());
+        ok(HasCompositorOutput(&Info.rcMonitor), "no compositor output shows %ls at %s\n", Info.szDevice,
+           wine_dbgstr_rect(&Info.rcMonitor));
+    }
+}
+
 static void
 TestDisplayDcAfterDetach(void)
 {
@@ -965,6 +1001,7 @@ START_TEST(MultiMonitor)
         return;
 
     TestDeviceMap();
+    TestCompositorOutputs(&List);
 
     ok(GetSystemMetrics(SM_CMONITORS) == (int)List.Count, "SM_CMONITORS %d, %lu monitors enumerated\n",
        GetSystemMetrics(SM_CMONITORS), List.Count);

@@ -180,6 +180,10 @@ struct RepairSet
 struct ExtraOutput
 {
     HWND Window;
+    /* A monitor of another adapter: a device of that adapter presents it, from a copy in system memory */
+    ID3D11Device *Device;
+    ID3D11DeviceContext *Context;
+    ID3D11Texture2D *Staging;
     IDXGISwapChain1 *SwapChain;
     ID3D11Texture2D *BackBuffer;
     RECT Rect;
@@ -1175,7 +1179,8 @@ BOOL BindOutput()
     return CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
 }
 
-BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, HWND Window, LONG Width, LONG Height, IDXGISwapChain1 **SwapChain)
+BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, ID3D11Device *Device, HWND Window, LONG Width, LONG Height,
+                           IDXGISwapChain1 **SwapChain)
 {
     IDXGIFactory2 *Factory = NULL;
     if (!Result(Adapter->GetParent(IID_IDXGIFactory2, (void **)&Factory), "GetFactory2"))
@@ -1190,7 +1195,7 @@ BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, HWND Window, LONG Width, LONG
     Desc.Scaling = DXGI_SCALING_STRETCH;
     Desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     Desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    HRESULT Status = Factory->CreateSwapChainForHwnd(State.Device, Window, &Desc, NULL, NULL, SwapChain);
+    HRESULT Status = Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, SwapChain);
     if (SUCCEEDED(Status))
         Factory->MakeWindowAssociation(Window, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
     Release(Factory);
@@ -1199,7 +1204,7 @@ BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, HWND Window, LONG Width, LONG
 
 BOOL CreateSwapChain(IDXGIAdapter1 *Adapter)
 {
-    return CreateOutputSwapChain(Adapter, State.Window, State.OutputRect.right - State.OutputRect.left,
+    return CreateOutputSwapChain(Adapter, State.Device, State.Window, State.OutputRect.right - State.OutputRect.left,
                                  State.OutputRect.bottom - State.OutputRect.top, &State.SwapChain);
 }
 
@@ -1284,6 +1289,9 @@ static void DestroyExtraOutput(ULONG Index)
     }
     Release(Output.BackBuffer);
     Release(Output.SwapChain);
+    Release(Output.Staging);
+    Release(Output.Context);
+    Release(Output.Device);
     if (Output.Window != NULL)
     {
         RemovePropW(Output.Window, DWM_PROP_GPU_OUTPUT);
@@ -1299,25 +1307,62 @@ static void DestroyExtraOutputs()
     State.ExtraCount = 0;
 }
 
-/* Every further monitor this adapter scans out gets its own output. */
+static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device **Device, ID3D11DeviceContext **Context)
+{
+    typedef HRESULT (WINAPI *CreateFactoryProc)(REFIID, void **);
+    typedef HRESULT (WINAPI *CreateDeviceProc)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT,
+        const D3D_FEATURE_LEVEL *, UINT, UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
+    CreateFactoryProc CreateFactory = (CreateFactoryProc)GetProcAddress(State.Dxgi, "CreateDXGIFactory1");
+    CreateDeviceProc Create = (CreateDeviceProc)GetProcAddress(State.Runtime, "D3D11CreateDevice");
+    IDXGIFactory1 *Factory = NULL;
+    IDXGIAdapter1 *Found = NULL;
+    if (CreateFactory == NULL || Create == NULL ||
+        !Result(CreateFactory(IID_IDXGIFactory1, (void **)&Factory), "CreateDXGIFactory1"))
+        return NULL;
+    for (ULONG Index = 0; Found == NULL; ++Index)
+    {
+        IDXGIAdapter1 *Adapter = NULL;
+        if (Factory->EnumAdapters1(Index, &Adapter) != S_OK)
+            break;
+        DXGI_ADAPTER_DESC1 Desc = {};
+        const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
+        D3D_FEATURE_LEVEL Obtained;
+        if (SUCCEEDED(Adapter->GetDesc1(&Desc)) && ScansOutOutput(DeviceName, Desc.AdapterLuid) &&
+            Result(Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, Levels,
+                          ARRAYSIZE(Levels), D3D11_SDK_VERSION, Device, &Obtained, Context), "D3D11CreateDevice(output)"))
+            Found = Adapter;
+        else
+            Release(Adapter);
+    }
+    Release(Factory);
+    return Found;
+}
+
+/* Every further monitor gets its own output, on the adapter that scans it out. */
 static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layout)
 {
     for (ULONG Monitor = 1; Monitor < Layout.Count && State.ExtraCount < ARRAYSIZE(State.Extras); ++Monitor)
     {
-        /* TODO: a monitor on another adapter needs a device of that adapter */
-        if (!ScansOutOutput(Layout.Device[Monitor], State.AdapterLuid) &&
-            !ScansOutOutput(Layout.Device[Monitor], State.OutputAdapterLuid))
-        {
-            char Message[160];
-            _snprintf(Message, sizeof(Message), "DWM: %ls is scanned out by another adapter\n", Layout.Device[Monitor]);
-            Message[sizeof(Message) - 1] = 0;
-            DwmGpuLog(Message);
-            continue;
-        }
         ULONG Index = State.ExtraCount;
         ExtraOutput &Output = State.Extras[Index];
         const RECT &Screen = Layout.Screen[Monitor];
         LONG Width = Screen.right - Screen.left, Height = Screen.bottom - Screen.top;
+        IDXGIAdapter1 *OutputAdapter = Adapter;
+        if (!ScansOutOutput(Layout.Device[Monitor], State.AdapterLuid) &&
+            !ScansOutOutput(Layout.Device[Monitor], State.OutputAdapterLuid))
+        {
+            OutputAdapter = CreateScanoutDevice(Layout.Device[Monitor], &Output.Device, &Output.Context);
+            if (OutputAdapter == NULL)
+            {
+                char Message[160];
+                _snprintf(Message, sizeof(Message), "DWM: no device of the adapter that scans out %ls\n",
+                          Layout.Device[Monitor]);
+                Message[sizeof(Message) - 1] = 0;
+                OutputDebugStringA(Message);
+                DestroyExtraOutput(Index);
+                continue;
+            }
+        }
         Output.Rect = Layout.Canvas[Monitor];
         Output.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
             L"DwmD3dCompositor", L"", WS_POPUP, Screen.left, Screen.top, Width, Height, NULL, NULL,
@@ -1340,11 +1385,28 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             if (!SetWindowPos(Output.Window, HWND_TOPMOST, Screen.left, Screen.top, Width, Height,
                               SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW))
                 Failed = "position";
-            else if (!CreateOutputSwapChain(Adapter, Output.Window, Width, Height, &Output.SwapChain) ||
+            else if (!CreateOutputSwapChain(OutputAdapter, Output.Device != NULL ? Output.Device : State.Device,
+                                            Output.Window, Width, Height, &Output.SwapChain) ||
                      !Result(Output.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Output.BackBuffer),
                              "GetBuffer"))
                 Failed = "swapchain";
+            else if (Output.Device != NULL)
+            {
+                D3D11_TEXTURE2D_DESC Desc = {};
+                Desc.Width = Width;
+                Desc.Height = Height;
+                Desc.MipLevels = 1;
+                Desc.ArraySize = 1;
+                Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                Desc.SampleDesc.Count = 1;
+                Desc.Usage = D3D11_USAGE_STAGING;
+                Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (!Result(State.Device->CreateTexture2D(&Desc, NULL, &Output.Staging), "CreateTexture2D(output copy)"))
+                    Failed = "copy";
+            }
         }
+        if (OutputAdapter != Adapter)
+            Release(OutputAdapter);
         if (Failed != NULL)
         {
             char Message[160];
@@ -3898,10 +3960,10 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
  * filled whole once. The canvas holds the complete frame, so copying whole
  * 64-pixel blocks is exact and lets tiled GPUs store whole tiles without
  * shading or loading the destination. */
-static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers)
+static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, RepairSet &Copy)
 {
-    RepairSet Copy = {};
     RECT Block;
+    Copy.Count = 0;
     if (PresentedBuffers < 2)
     {
         SetRect(&Block, 0, 0, Output.right - Output.left, Output.bottom - Output.top);
@@ -3914,8 +3976,38 @@ static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG Presen
         if (OutputBlock(Output, Part, &Block))
             AddRepair(Copy, Block);
     }
+}
+
+static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers)
+{
+    RepairSet Copy;
+    OutputBlocks(Output, PresentedBuffers, Copy);
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
         CopyBlock(Target, Output, Copy.Parts[Index]);
+}
+
+static BOOL CopyForeignOutput(ExtraOutput &Output)
+{
+    RepairSet Copy;
+    OutputBlocks(Output.Rect, Output.PresentedBuffers, Copy);
+    if (Copy.Count == 0)
+        return TRUE;
+    for (ULONG Index = 0; Index < Copy.Count; ++Index)
+        CopyBlock(Output.Staging, Output.Rect, Copy.Parts[Index]);
+    D3D11_MAPPED_SUBRESOURCE Mapped;
+    if (!Result(State.Context->Map(Output.Staging, 0, D3D11_MAP_READ, 0, &Mapped), "Map(output copy)"))
+        return FALSE;
+    for (ULONG Index = 0; Index < Copy.Count; ++Index)
+    {
+        const RECT &Block = Copy.Parts[Index];
+        D3D11_BOX Box = {(UINT)Block.left, (UINT)Block.top, 0, (UINT)Block.right, (UINT)Block.bottom, 1};
+        Output.Context->UpdateSubresource(Output.BackBuffer, 0, &Box,
+                                          (const BYTE *)Mapped.pData + (SIZE_T)Block.top * Mapped.RowPitch +
+                                              (SIZE_T)Block.left * 4,
+                                          Mapped.RowPitch, 0);
+    }
+    State.Context->Unmap(Output.Staging, 0);
+    return TRUE;
 }
 
 /* This frame's repair in an output's coordinates. */
@@ -3959,7 +4051,13 @@ DwmD3dEnd(void)
     UnbindTextures();
     CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
-        CopyOutput(State.Extras[Index].BackBuffer, State.Extras[Index].Rect, State.Extras[Index].PresentedBuffers);
+    {
+        ExtraOutput &Output = State.Extras[Index];
+        if (Output.Device == NULL)
+            CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
+        else if (!CopyForeignOutput(Output))
+            return DWM_GPU_FAILED;
+    }
     State.WorkPending = TRUE;
     RepairSet Damage;
     OutputDamage(State.OutputRect, Damage);
