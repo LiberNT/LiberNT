@@ -28,6 +28,7 @@
 
 #include "gpud3d.h"
 #include "gpud3d_internal.h"
+#include "gpuprepare.h"
 #include "compinfo.h"
 #include "gpud3dshader.h"
 #include "animation.h"
@@ -2195,6 +2196,15 @@ DwmD3dInitialize(LONG Width, LONG Height)
     if (State.PrepareThread != NULL && !FinishPrepare())
         return FALSE;
     assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
+    LUID PrimaryAdapter;
+    BOOL PrimaryKnown = QueryPrimaryOutputAdapter(&PrimaryAdapter);
+    if (!DwmGpuPreparedForPrimary(PrimaryKnown, PrimaryAdapter, State.OutputAdapterLuid))
+    {
+        DwmGpuLog("DWM: the primary output moved while the Direct3D device was prepared\n");
+        DwmD3dShutdown();
+        DwmD3dPrepare();
+        return FALSE;
+    }
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
