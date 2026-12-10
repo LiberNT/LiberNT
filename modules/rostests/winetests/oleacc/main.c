@@ -2032,6 +2032,177 @@ static void test_WindowFromAccessibleObject(void)
     ok(Accessible_child.ref == 1, "Accessible.ref = %ld\n", Accessible_child.ref);
 }
 
+static void check_std_proxy_role(IAccessible *accessible, LONG expected)
+{
+    VARIANT self, role;
+    HRESULT hr;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    VariantInit(&role);
+    hr = IAccessible_get_accRole(accessible, self, &role);
+    ok(hr == S_OK && V_VT(&role) == VT_I4 && V_I4(&role) == expected,
+            "get_accRole returned %#lx, type %u, role %ld, expected %ld\n", hr, V_VT(&role), V_I4(&role), expected);
+    VariantClear(&role);
+}
+
+static void check_std_proxy_value(IAccessible *accessible, HRESULT expected_status, const WCHAR *expected)
+{
+    VARIANT self;
+    BSTR value = NULL;
+    HRESULT hr;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accValue(accessible, self, &value);
+    ok(hr == expected_status, "get_accValue returned %#lx, expected %#lx\n", hr, expected_status);
+    if (expected)
+        ok(value && !lstrcmpW(value, expected), "get_accValue returned %s\n", wine_dbgstr_w(value));
+    else
+        ok(!value, "get_accValue unexpectedly returned %p\n", value);
+    SysFreeString(value);
+}
+
+static void test_std_accessible_proxy(void)
+{
+    static const struct
+    {
+        const WCHAR *class_name;
+        LONG style;
+        LONG role;
+    }
+    cases[] =
+    {
+        { L"Button", BS_PUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON },
+        { L"Button", BS_AUTOCHECKBOX, ROLE_SYSTEM_CHECKBUTTON },
+        { L"Button", BS_AUTO3STATE, ROLE_SYSTEM_CHECKBUTTON },
+        { L"Button", BS_AUTORADIOBUTTON, ROLE_SYSTEM_RADIOBUTTON },
+        { L"Button", BS_GROUPBOX, ROLE_SYSTEM_GROUPING },
+        { L"Button", BS_SPLITBUTTON, ROLE_SYSTEM_SPLITBUTTON },
+        { L"Button", BS_COMMANDLINK, ROLE_SYSTEM_PUSHBUTTON },
+        { L"Static", SS_LEFT, ROLE_SYSTEM_STATICTEXT },
+        { L"Static", SS_SIMPLE, ROLE_SYSTEM_STATICTEXT },
+        { L"Static", SS_LEFTNOWORDWRAP, ROLE_SYSTEM_STATICTEXT },
+        { L"Static", SS_ICON, ROLE_SYSTEM_GRAPHIC },
+        { L"Static", SS_BITMAP, ROLE_SYSTEM_GRAPHIC },
+        { L"Static", SS_ETCHEDFRAME, ROLE_SYSTEM_GRAPHIC },
+    };
+    IAccessible *accessible, *sentinel = (void *)0xdeadbeef;
+    WNDCLASSW wc = { 0 };
+    HWND custom, edit;
+    HRESULT hr;
+    unsigned int i;
+
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"StdAccessibleProxyTest";
+    RegisterClassW(&wc);
+    custom = CreateWindowW(wc.lpszClassName, L"Proxy text", WS_POPUP | WS_VISIBLE,
+                           40, 40, 180, 50, NULL, NULL, wc.hInstance, NULL);
+    ok(custom != NULL, "Creating a custom control failed\n");
+    if (!custom)
+        goto done;
+
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyW(custom, L"Edit", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating the Unicode Edit proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+        check_std_proxy_value(accessible, S_OK, L"Proxy text");
+        IAccessible_Release(accessible);
+    }
+
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyA(custom, "eDiT", OBJID_WINDOW, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating the ANSI Edit proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+        check_std_proxy_value(accessible, S_OK, L"Proxy text");
+        IAccessible_Release(accessible);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        SetWindowLongW(custom, GWL_STYLE, WS_POPUP | WS_VISIBLE | cases[i].style);
+        accessible = NULL;
+        hr = CreateStdAccessibleProxyW(custom, cases[i].class_name, OBJID_CLIENT, &IID_IAccessible,
+                                       (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating proxy %u returned %#lx, %p\n", i, hr, accessible);
+        if (accessible)
+        {
+            check_std_proxy_role(accessible, cases[i].role);
+            check_std_proxy_value(accessible, S_FALSE, NULL);
+            IAccessible_Release(accessible);
+        }
+    }
+
+    SetWindowLongW(custom, GWL_STYLE, WS_POPUP | WS_VISIBLE | BS_CHECKBOX);
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyW(custom, L"Button", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating the style-change proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_CHECKBUTTON);
+        SetWindowLongW(custom, GWL_STYLE, WS_POPUP | WS_VISIBLE | BS_RADIOBUTTON);
+        check_std_proxy_role(accessible, ROLE_SYSTEM_RADIOBUTTON);
+        IAccessible_Release(accessible);
+    }
+
+    hr = CreateStdAccessibleProxyW(custom, L"Edit", OBJID_CLIENT, &IID_IAccessible, NULL);
+    ok(hr == E_INVALIDARG, "A null output returned %#lx\n", hr);
+    accessible = sentinel;
+    hr = CreateStdAccessibleProxyW(custom, NULL, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == E_INVALIDARG && accessible == sentinel, "A null class returned %#lx, %p\n", hr, accessible);
+    accessible = sentinel;
+    hr = CreateStdAccessibleProxyA(custom, "ProxyTestUnknown", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == E_FAIL && !accessible, "An unknown class returned %#lx, %p\n", hr, accessible);
+    accessible = sentinel;
+    hr = CreateStdAccessibleProxyW(custom, L"Edit", OBJID_CLIENT, &IID_IStream, (void **)&accessible);
+    ok(hr == E_NOINTERFACE && !accessible, "An unsupported interface returned %#lx, %p\n", hr, accessible);
+
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyW(NULL, L"Edit", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating an unbound Edit proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+        check_std_proxy_value(accessible, HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), NULL);
+        IAccessible_Release(accessible);
+    }
+
+    edit = CreateWindowW(L"Edit", L"Example", WS_POPUP | WS_VISIBLE | ES_PASSWORD, 40, 100, 180, 50,
+                         NULL, NULL, wc.hInstance, NULL);
+    ok(edit != NULL, "Creating the password-style Edit control failed\n");
+    if (edit)
+    {
+        accessible = NULL;
+        hr = CreateStdAccessibleObject(edit, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating the existing Edit object returned %#lx, %p\n", hr, accessible);
+        if (accessible)
+        {
+            check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+            check_std_proxy_value(accessible, E_ACCESSDENIED, NULL);
+            IAccessible_Release(accessible);
+        }
+        accessible = NULL;
+        hr = CreateStdAccessibleProxyW(edit, L"Edit", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating the password-style Edit proxy returned %#lx, %p\n", hr, accessible);
+        if (accessible)
+        {
+            check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+            check_std_proxy_value(accessible, E_ACCESSDENIED, NULL);
+            IAccessible_Release(accessible);
+        }
+        DestroyWindow(edit);
+    }
+    DestroyWindow(custom);
+
+done:
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2073,6 +2244,7 @@ START_TEST(main)
     test_AccessibleObjectFromPoint();
     test_CreateStdAccessibleObject_classes();
     test_default_edit_accessible_object();
+    test_std_accessible_proxy();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();

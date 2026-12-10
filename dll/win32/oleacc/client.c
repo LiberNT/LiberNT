@@ -52,6 +52,7 @@ struct win_class_vtbl {
     HRESULT (*get_kbd_shortcut)(Client*, VARIANT, BSTR*);
     HRESULT (*get_value)(Client*, VARIANT, BSTR*);
     HRESULT (*put_value)(Client*, VARIANT, BSTR);
+    INT (*get_role)(Client *);
 };
 
 static HRESULT win_get_name(HWND hwnd, BSTR *name)
@@ -279,7 +280,7 @@ static HRESULT WINAPI Client_get_accRole(IAccessible *iface, VARIANT varID, VARI
     }
 
     V_VT(pvarRole) = VT_I4;
-    V_I4(pvarRole) = This->role;
+    V_I4(pvarRole) = This->vtbl && This->vtbl->get_role ? This->vtbl->get_role(This) : This->role;
     return S_OK;
 }
 
@@ -991,9 +992,58 @@ HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
     return create_client_accessible(hwnd, data ? data->vtbl : NULL, iid, obj);
 }
 
+static INT button_proxy_role(Client *client)
+{
+    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK)
+    {
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        return ROLE_SYSTEM_CHECKBUTTON;
+
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        return ROLE_SYSTEM_RADIOBUTTON;
+
+    case BS_GROUPBOX:
+        return ROLE_SYSTEM_GROUPING;
+
+    case BS_SPLITBUTTON:
+    case BS_DEFSPLITBUTTON:
+        return ROLE_SYSTEM_SPLITBUTTON;
+
+    default:
+        return ROLE_SYSTEM_PUSHBUTTON;
+    }
+}
+
+static INT static_proxy_role(Client *client)
+{
+    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & SS_TYPEMASK)
+    {
+    case SS_LEFT:
+    case SS_CENTER:
+    case SS_RIGHT:
+    case SS_SIMPLE:
+    case SS_LEFTNOWORDWRAP:
+        return ROLE_SYSTEM_STATICTEXT;
+
+    default:
+        return ROLE_SYSTEM_GRAPHIC;
+    }
+}
+
+static const win_class_vtbl button_proxy_vtbl = { .get_role = button_proxy_role };
+static const win_class_vtbl static_proxy_vtbl = { .get_role = static_proxy_role };
+
 HRESULT create_client_proxy(HWND hwnd, const WCHAR *name, const IID *iid, void **obj)
 {
     if (!wcsicmp(name, WC_EDITW))
         return create_client_accessible(hwnd, &edit_vtbl, iid, obj);
+    if (!wcsicmp(name, WC_BUTTONW))
+        return create_client_accessible(hwnd, &button_proxy_vtbl, iid, obj);
+    if (!wcsicmp(name, WC_STATICW))
+        return create_client_accessible(hwnd, &static_proxy_vtbl, iid, obj);
     return E_FAIL;
 }
