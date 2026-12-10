@@ -9,11 +9,11 @@
 #include "dragcapture.h"
 
 static void CheckInterval(const DRAG_CAPTURE_STATE *state, ULONGLONG now, BOOL suppressed,
-                          BOOL gfx, DWORD expected)
+                          DWORD expected)
 {
-    DWORD interval = DragCaptureInterval(state, now, 33, suppressed, gfx);
-    ok(interval == expected, "Interval at %llu with suppressed=%d, gfx=%d is %lu, expected %lu\n",
-       now, suppressed, gfx, interval, expected);
+    DWORD interval = DragCaptureInterval(state, now, 33, suppressed);
+    ok(interval == expected, "Interval at %llu with suppressed=%d is %lu, expected %lu\n",
+       now, suppressed, interval, expected);
 }
 
 START_TEST(DragCapture)
@@ -21,30 +21,29 @@ START_TEST(DragCapture)
     DRAG_CAPTURE_STATE state = {0};
 
     DragCaptureMotion(&state, 50, 50, 99, 33);
-    CheckInterval(&state, 99, FALSE, TRUE, 33);
+    CheckInterval(&state, 99, FALSE, 33);
     DragCaptureButton(&state, TRUE, 50, 50);
     DragCaptureMotion(&state, 50, 50, 101, 33);
-    CheckInterval(&state, 101, FALSE, TRUE, 33);
+    CheckInterval(&state, 101, FALSE, 33);
 
     DragCaptureMotion(&state, 51, 52, 102, 33);
-    CheckInterval(&state, 102, FALSE, TRUE, 8);
-    CheckInterval(&state, 134, FALSE, FALSE, 8);
-    CheckInterval(&state, 135, FALSE, FALSE, 33);
-    CheckInterval(&state, 135, TRUE, TRUE, 33);
-    CheckInterval(&state, 200, FALSE, TRUE, 8);
-    CheckInterval(&state, 201, FALSE, TRUE, 33);
+    CheckInterval(&state, 102, FALSE, 8);
+    CheckInterval(&state, 103, TRUE, 33);
+    CheckInterval(&state, 134, FALSE, 8);
+    CheckInterval(&state, 135, FALSE, 33);
+    CheckInterval(&state, 200, FALSE, 33);
+    CheckInterval(&state, 201, FALSE, 33);
 
     DragCaptureMotion(&state, 51, 52, 210, 33);
-    CheckInterval(&state, 210, FALSE, TRUE, 33);
+    CheckInterval(&state, 210, FALSE, 33);
     DragCaptureMotion(&state, 52, 54, 211, 33);
-    CheckInterval(&state, 211, FALSE, FALSE, 8);
+    CheckInterval(&state, 211, FALSE, 8);
     DragCaptureMotion(&state, 53, 56, 240, 33);
-    CheckInterval(&state, 244, FALSE, FALSE, 33);
-    CheckInterval(&state, 244, FALSE, TRUE, 8);
+    CheckInterval(&state, 244, FALSE, 33);
 
     DragCaptureButton(&state, FALSE, 53, 56);
-    CheckInterval(&state, 245, FALSE, TRUE, 33);
+    CheckInterval(&state, 245, FALSE, 33);
     DragCaptureButton(&state, TRUE, 53, 56);
     DragCaptureMotion(&state, 54, 57, 256, 5);
-    ok(DragCaptureInterval(&state, 256, 5, FALSE, TRUE) == 5, "Increased an already faster cadence\n");
+    ok(DragCaptureInterval(&state, 256, 5, FALSE) == 5, "Increased an already faster cadence\n");
 }

@@ -40,11 +40,10 @@ static inline void DragCaptureMotion(DRAG_CAPTURE_STATE *state, UINT16 x, UINT16
 }
 
 static inline DWORD DragCaptureInterval(const DRAG_CAPTURE_STATE *state, ULONGLONG now,
-                                        DWORD normal, BOOL suppressed, BOOL gfx)
+                                        DWORD normal, BOOL suppressed)
 {
     if (suppressed) return normal;
-    if (now < state->BoostUntil ||
-        (gfx && state->ButtonDown && state->LastMove && now - state->LastMove < 3 * (ULONGLONG)normal))
+    if (now < state->BoostUntil)
         return min(normal, DRAG_CAPTURE_INTERVAL);
     return normal;
 }

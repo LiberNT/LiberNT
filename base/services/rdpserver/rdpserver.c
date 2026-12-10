@@ -190,7 +190,7 @@ static BOOL UnicodeKeyboard(rdpInput *input, UINT16 flags, UINT16 code)
 
 static DWORD DesktopFrameInterval(const DESKTOP_CONTEXT *ctx, ULONGLONG now)
 {
-    return DragCaptureInterval(&ctx->DragCapture, now, FrameInterval, ctx->Suppressed, GfxActive(ctx->Gfx));
+    return DragCaptureInterval(&ctx->DragCapture, now, FrameInterval, ctx->Suppressed);
 }
 
 static BOOL Mouse(rdpInput *input, UINT16 flags, UINT16 x, UINT16 y)
