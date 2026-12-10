@@ -469,12 +469,12 @@ TIME_GetTimeZoneInformationForYear(CONST DYNAMIC_TIME_ZONE_INFORMATION *pDynamic
     DWORD LastError;
 
     if (ExplicitZone)
-        return BaseGetTimeZoneInformationForYear(wYear, pDynamicInfo, pInfo, FALSE);
+        return BaseGetTimeZoneInformationForYear(wYear, pDynamicInfo, pInfo, TRUE);
 
     if (!pDynamicInfo->DynamicDaylightTimeDisabled)
     {
         LastError = GetLastError();
-        if (BaseGetTimeZoneInformationForYear(wYear, pDynamicInfo, pInfo, FALSE))
+        if (BaseGetTimeZoneInformationForYear(wYear, pDynamicInfo, pInfo, TRUE))
             return TRUE;
         SetLastError(LastError);
     }
@@ -531,8 +531,8 @@ TIME_GetAnnualBias(const DYNAMIC_TIME_ZONE_INFORMATION *Zone,
         return FALSE;
 
     LastError = GetLastError();
-    Success = BaseGetTimeZoneInformationForYear(First.wYear - 1, Zone, &Previous, FALSE) &&
-              BaseGetTimeZoneInformationForYear(First.wYear, Zone, &Current, FALSE) &&
+    Success = BaseGetTimeZoneInformationForYear(First.wYear - 1, Zone, &Previous, TRUE) &&
+              BaseGetTimeZoneInformationForYear(First.wYear, Zone, &Current, TRUE) &&
               SystemTimeToFileTime(&First, &FirstFileTime) &&
               FileTimeToSystemTime(&FirstFileTime, &First);
     if (!Success)

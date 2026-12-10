@@ -425,7 +425,7 @@ BaseGetTimeZoneInformationForYear(
     _In_ USHORT wYear,
     _In_opt_ CONST DYNAMIC_TIME_ZONE_INFORMATION *pdtzi,
     _Out_ LPTIME_ZONE_INFORMATION ptzi,
-    _In_ BOOL IncludeNames);
+    _In_ BOOL ForConversion);
 
 #ifndef PAGE_ENCLAVE_UNVALIDATED
 #define PAGE_ENCLAVE_UNVALIDATED 0x20000000

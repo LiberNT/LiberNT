@@ -502,6 +502,27 @@ static void TestCurrentYearBoundary(void)
     }
 }
 
+static void TestRecordedOpeningDate(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Central Brazilian Standard Time", TRUE,
+          { 1900, 1, 1, 1, 2, 0, 0, 0 }, { 1899, 12, 0, 31, 23, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", TRUE,
+          { 1900, 1, 1, 1, 3, 0, 0, 0 }, { 1899, 12, 0, 31, 23, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 1, 1, 0, 0, 0, 0 }, { 1900, 1, 1, 1, 4, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 1, 1, 0, 0, 0, 1 }, { 1900, 1, 1, 1, 4, 0, 0, 1 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 2, 2, 0, 0, 0, 0 }, { 1900, 1, 2, 2, 4, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 4, 4, 0, 0, 0, 0 }, { 1900, 1, 4, 4, 4, 0, 0, 0 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -576,6 +597,7 @@ START_TEST(GetTimeZoneInformationForYear)
     TestSeasonalTransitions();
     TestSameMonthTransitions();
     TestCurrentYearBoundary();
+    TestRecordedOpeningDate();
 }
 
 static void TestCurrentZone(void)

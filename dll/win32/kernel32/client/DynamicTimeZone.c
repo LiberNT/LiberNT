@@ -175,12 +175,41 @@ K32QueryTimeZoneName(
         RtlCopyMemory(Name, Fallback, Size);
 }
 
+static
+VOID
+K32UseRecordedOpeningDate(K32_REG_TZI_FORMAT *Data, USHORT RuleYear, USHORT Year)
+{
+    TIME_FIELDS First = { RuleYear, 1, 1 };
+    LARGE_INTEGER Time;
+    SYSTEMTIME *Dates[] = { &Data->StandardDate, &Data->DaylightDate };
+    ULONG i;
+
+    if (Data->StandardDate.wMonth != 1 && Data->DaylightDate.wMonth != 1)
+        return;
+
+    if (!RtlTimeFieldsToTime(&First, &Time))
+        return;
+    RtlTimeToTimeFields(&Time, &First);
+
+    for (i = 0; i < ARRAYSIZE(Dates); i++)
+    {
+        SYSTEMTIME *Date = Dates[i];
+
+        if (!Date->wYear && Date->wMonth == 1 && Date->wDay == 1 &&
+            Date->wDayOfWeek == First.Weekday && !Date->wHour && !Date->wMinute &&
+            !Date->wSecond && !Date->wMilliseconds)
+        {
+            Date->wYear = Year;
+        }
+    }
+}
+
 BOOL
 BaseGetTimeZoneInformationForYear(
     _In_ USHORT wYear,
     _In_opt_ CONST DYNAMIC_TIME_ZONE_INFORMATION *pdtzi,
     _Out_ LPTIME_ZONE_INFORMATION ptzi,
-    _In_ BOOL IncludeNames)
+    _In_ BOOL ForConversion)
 {
     DYNAMIC_TIME_ZONE_INFORMATION DynamicTimeZoneInformation;
     K32_REG_TZI_FORMAT Data;
@@ -212,7 +241,7 @@ BaseGetTimeZoneInformationForYear(
     }
 
     RtlZeroMemory(ptzi, sizeof(*ptzi));
-    if (IncludeNames)
+    if (!ForConversion)
     {
         WCHAR Directory[MAX_PATH];
         DWORD LastError = GetLastError();
@@ -245,7 +274,11 @@ BaseGetTimeZoneInformationForYear(
             }
 
             if (NT_SUCCESS(RtlStringCchPrintfW(Year, RTL_NUMBER_OF(Year), L"%lu", RuleYear)))
+            {
                 Status = K32QueryValue(DynamicKey, Year, REG_BINARY, &Data, sizeof(Data));
+                if (NT_SUCCESS(Status) && ForConversion && wYear < RuleYear)
+                    K32UseRecordedOpeningDate(&Data, RuleYear, wYear);
+            }
             NtClose(DynamicKey);
         }
     }
@@ -274,7 +307,7 @@ GetTimeZoneInformationForYear(
     _In_opt_ PDYNAMIC_TIME_ZONE_INFORMATION pdtzi,
     _Out_ LPTIME_ZONE_INFORMATION ptzi)
 {
-    return BaseGetTimeZoneInformationForYear(wYear, pdtzi, ptzi, TRUE);
+    return BaseGetTimeZoneInformationForYear(wYear, pdtzi, ptzi, FALSE);
 }
 
 DWORD
