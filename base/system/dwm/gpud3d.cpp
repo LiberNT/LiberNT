@@ -189,6 +189,11 @@ struct Compositor
 {
     HMODULE Runtime, Dxgi, Compiler, TraceProvider;
     HWND Window;
+    IDXGIAdapter1 *PreparedAdapter;
+    HANDLE PrepareThread;
+    DWORD PrepareOwner;
+    BOOL PrepareOk;
+    LONG PrepareFinished;
     /* The primary monitor's part of the canvas, which Window, SwapChain and BackBuffer show. */
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
@@ -2075,6 +2080,108 @@ static void PublishCompositionInfo(void)
                               State.AdapterLuid);
 }
 
+static BOOL FinishPrepare(void);
+static void PrepareDevice(void);
+static DWORD WINAPI PrepareDeviceThread(LPVOID Parameter);
+
+BOOL
+DwmD3dPrepare(void)
+{
+    if (State.PrepareThread != NULL)
+        return TRUE;
+    if (State.Device != NULL)
+        return TRUE;
+    LUID PrimaryAdapter;
+    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter))
+        return FALSE;
+    MonitorLayout Layout;
+    ReadMonitorLayout(Layout);
+    const RECT &Primary = Layout.Screen[0];
+    if (State.Window == NULL)
+    {
+        WNDCLASSEXW Class = {};
+        Class.cbSize = sizeof(Class);
+        Class.lpfnWndProc = DefWindowProcW;
+        Class.hInstance = GetModuleHandleW(NULL);
+        Class.lpszClassName = L"DwmD3dCompositor";
+        if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+            return FALSE;
+        State.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
+            Class.lpszClassName, L"", WS_POPUP, Primary.left, Primary.top, Primary.right - Primary.left,
+            Primary.bottom - Primary.top, NULL, NULL, Class.hInstance, NULL);
+        if (State.Window == NULL)
+            return FALSE;
+    }
+    {
+        WCHAR LpThreads[16];
+        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
+            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
+    }
+    DwmGpuLog("DWM: preparing the Direct3D device\n");
+    State.PrepareOk = FALSE;
+    State.PrepareFinished = 0;
+    State.PrepareOwner = GetCurrentThreadId();
+    State.PrepareThread = CreateThread(NULL, 0, PrepareDeviceThread, NULL, 0, NULL);
+    if (State.PrepareThread != NULL)
+        return TRUE;
+    PrepareDevice();
+    return FinishPrepare();
+}
+
+BOOL
+DwmD3dPreparing(void)
+{
+    return State.PrepareThread != NULL && InterlockedCompareExchange(&State.PrepareFinished, 0, 0) == 0;
+}
+
+static BOOL
+FinishPrepare(void)
+{
+    if (State.PrepareThread != NULL)
+    {
+        WaitForSingleObject(State.PrepareThread, INFINITE);
+        CloseHandle(State.PrepareThread);
+        State.PrepareThread = NULL;
+    }
+    if (State.PrepareOk)
+    {
+        assert(State.Device != NULL && State.PreparedAdapter != NULL);
+        DwmGpuLog("DWM: Direct3D device prepared\n");
+        return TRUE;
+    }
+    DwmD3dShutdown();
+    return FALSE;
+}
+
+static void
+PrepareDevice(void)
+{
+    assert(State.Device == NULL && State.PreparedAdapter == NULL && !State.PrepareOk);
+    if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
+    if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
+    if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
+    static const BYTE ZeroPixel[4] = {};
+    IDXGIAdapter1 *Adapter = NULL;
+    if (State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) && CreateShaders() &&
+        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)))
+    {
+        State.PreparedAdapter = Adapter;
+        State.PrepareOk = TRUE;
+        return;
+    }
+    Release(Adapter);
+}
+
+static DWORD WINAPI
+PrepareDeviceThread(LPVOID Parameter)
+{
+    UNREFERENCED_PARAMETER(Parameter);
+    PrepareDevice();
+    InterlockedExchange(&State.PrepareFinished, 1);
+    PostThreadMessageW(State.PrepareOwner, WM_NULL, 0, 0);
+    return 0;
+}
+
 BOOL
 DwmD3dInitialize(LONG Width, LONG Height)
 {
@@ -2082,9 +2189,11 @@ DwmD3dInitialize(LONG Width, LONG Height)
         return TRUE;
     if (Width <= 0 || Height <= 0)
         return FALSE;
-    LUID PrimaryAdapter;
-    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter))
+    if (!DwmD3dPrepare() || DwmD3dPreparing())
         return FALSE;
+    if (State.PrepareThread != NULL && !FinishPrepare())
+        return FALSE;
+    assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
@@ -2092,18 +2201,6 @@ DwmD3dInitialize(LONG Width, LONG Height)
     const RECT &Primary = Layout.Screen[0];
     const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
     State.OutputRect = Layout.Canvas[0];
-    WNDCLASSEXW Class = {};
-    Class.cbSize = sizeof(Class);
-    Class.lpfnWndProc = DefWindowProcW;
-    Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"DwmD3dCompositor";
-    if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        return FALSE;
-    State.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-        Class.lpszClassName, L"", WS_POPUP, Primary.left, Primary.top, OutputWidth, OutputHeight, NULL, NULL,
-        Class.hInstance, NULL);
-    if (State.Window == NULL)
-        return FALSE;
     DWM_GPU_OUTPUT Output = {};
     Output.StructSize = sizeof(Output);
     Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
@@ -2122,19 +2219,9 @@ DwmD3dInitialize(LONG Width, LONG Height)
         DwmD3dShutdown();
         return FALSE;
     }
-    {
-        WCHAR LpThreads[16];
-        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
-            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
-    }
-    if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
-    if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
-    if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
-    static const BYTE ZeroPixel[4] = {};
-    IDXGIAdapter1 *Adapter = NULL;
-    BOOL Success = State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) &&
-        CreateSwapChain(Adapter) && CreateShaders() &&
-        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel));
+    IDXGIAdapter1 *Adapter = State.PreparedAdapter;
+    State.PreparedAdapter = NULL;
+    BOOL Success = CreateSwapChain(Adapter);
     if (Success)
     {
         SetNativeTraceProvider(Adapter);
@@ -2290,6 +2377,13 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
 void
 DwmD3dShutdown(void)
 {
+    if (State.PrepareThread != NULL)
+    {
+        WaitForSingleObject(State.PrepareThread, INFINITE);
+        CloseHandle(State.PrepareThread);
+        State.PrepareThread = NULL;
+    }
+    State.PrepareOk = FALSE;
     if (State.Active)
         DwmRemoveCompositionInfo(HKEY_CURRENT_USER);
     if (State.TraceProvider)
@@ -2334,6 +2428,7 @@ DwmD3dShutdown(void)
     Release(State.SwapChain);
     Release(State.Context);
     Release(State.Device);
+    Release(State.PreparedAdapter);
     if (State.Window != NULL)
     {
         RemovePropW(State.Window, DWM_PROP_GPU_OUTPUT);
