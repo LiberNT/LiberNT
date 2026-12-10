@@ -432,222 +432,6 @@ static HRESULT get_cached_element(IUIAutomation *uia, HWND hwnd, IUIAutomationCa
     return hr;
 }
 
-static void test_tree_scope_values(IUIAutomation *uia)
-{
-    static const struct
-    {
-        enum TreeScope scope;
-        HRESULT hr;
-    } tests[] =
-    {
-        { TreeScope_Element, S_OK },
-        { TreeScope_Children, S_OK },
-        { TreeScope_Element | TreeScope_Children, S_OK },
-        { TreeScope_Descendants, S_OK },
-        { TreeScope_Subtree, S_OK },
-        { TreeScope_Parent, E_INVALIDARG },
-        { TreeScope_Ancestors, E_INVALIDARG },
-    };
-    IUIAutomationCacheRequest *cache_req;
-    enum AutomationElementMode mode;
-    enum TreeScope scope;
-    unsigned int i;
-    HRESULT hr;
-
-    hr = IUIAutomation_CreateCacheRequest(uia, &cache_req);
-    ok(hr == S_OK, "CreateCacheRequest returned 0x%lx\n", hr);
-    if (FAILED(hr))
-        return;
-
-    for (i = 0; i < ARRAYSIZE(tests); i++)
-    {
-        hr = IUIAutomationCacheRequest_put_TreeScope(cache_req, TreeScope_Element);
-        ok(hr == S_OK, "put_TreeScope returned 0x%lx\n", hr);
-        hr = IUIAutomationCacheRequest_put_TreeScope(cache_req, tests[i].scope);
-        ok(hr == tests[i].hr, "%u: put_TreeScope(0x%x) returned 0x%lx\n", i, tests[i].scope, hr);
-        scope = 0;
-        hr = IUIAutomationCacheRequest_get_TreeScope(cache_req, &scope);
-        ok(hr == S_OK, "get_TreeScope returned 0x%lx\n", hr);
-        ok(scope == (SUCCEEDED(tests[i].hr) ? tests[i].scope : TreeScope_Element),
-           "%u: Unexpected scope 0x%x\n", i, scope);
-    }
-
-    hr = IUIAutomationCacheRequest_put_AutomationElementMode(cache_req, AutomationElementMode_None);
-    ok(hr == S_OK, "put_AutomationElementMode returned 0x%lx\n", hr);
-    mode = -1;
-    hr = IUIAutomationCacheRequest_get_AutomationElementMode(cache_req, &mode);
-    ok(hr == S_OK, "get_AutomationElementMode returned 0x%lx\n", hr);
-    ok(mode == AutomationElementMode_None, "Unexpected mode %d\n", mode);
-
-    IUIAutomationCacheRequest_Release(cache_req);
-}
-
-static void test_cached_children(IUIAutomation *uia, HWND hwnd)
-{
-    IUIAutomationElementArray *children;
-    IUIAutomationCacheRequest *cache_req;
-    IUIAutomationElement *elem, *elem2;
-    BSTR str;
-    HRESULT hr;
-
-    /* Element and its children. */
-    set_tree(hwnd, TRUE);
-    cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
-    elem = NULL;
-    hr = get_cached_element(uia, hwnd, cache_req, &elem);
-    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
-    ok(elem != NULL, "No element\n");
-    if (elem)
-    {
-        check_cached_name(elem, L"Root");
-        check_cached_children(elem);
-        IUIAutomationElement_Release(elem);
-    }
-    IUIAutomationCacheRequest_Release(cache_req);
-
-    /* Children only: the element itself has neither cached values nor a live reference. */
-    cache_req = create_cache_request(uia, TreeScope_Children, AutomationElementMode_Full);
-    elem = NULL;
-    hr = get_cached_element(uia, hwnd, cache_req, &elem);
-    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
-    ok(elem != NULL, "No element\n");
-    if (elem)
-    {
-        str = (BSTR)0xdeadbeef;
-        hr = IUIAutomationElement_get_CachedName(elem, &str);
-        ok(hr == E_INVALIDARG, "get_CachedName returned 0x%lx\n", hr);
-        check_cached_children(elem);
-
-        str = (BSTR)0xdeadbeef;
-        hr = IUIAutomationElement_get_CurrentName(elem, &str);
-        ok(hr == E_FAIL, "get_CurrentName returned 0x%lx\n", hr);
-        ok(str == (BSTR)0xdeadbeef, "Unexpected name %p\n", str);
-        IUIAutomationElement_Release(elem);
-    }
-    IUIAutomationCacheRequest_Release(cache_req);
-
-    /* Children were not requested. */
-    cache_req = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
-    elem = NULL;
-    hr = get_cached_element(uia, hwnd, cache_req, &elem);
-    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
-    if (elem)
-    {
-        children = (void *)0xdeadbeef;
-        hr = IUIAutomationElement_GetCachedChildren(elem, &children);
-        ok(hr == S_OK, "GetCachedChildren returned 0x%lx\n", hr);
-        ok(children == NULL, "Unexpected children %p\n", children);
-
-        /* Updating the cache with a children scope. */
-        IUIAutomationCacheRequest_Release(cache_req);
-        cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
-        elem2 = NULL;
-        hr = IUIAutomationElement_BuildUpdatedCache(elem, cache_req, &elem2);
-        ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
-        if (elem2)
-        {
-            check_cached_name(elem2, L"Root");
-            check_cached_children(elem2);
-            IUIAutomationElement_Release(elem2);
-        }
-        IUIAutomationElement_Release(elem);
-    }
-    IUIAutomationCacheRequest_Release(cache_req);
-
-    /* Children requested, but there are none. */
-    set_tree(hwnd, FALSE);
-    cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
-    elem = NULL;
-    hr = get_cached_element(uia, hwnd, cache_req, &elem);
-    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
-    if (elem)
-    {
-        children = (void *)0xdeadbeef;
-        hr = IUIAutomationElement_GetCachedChildren(elem, &children);
-        ok(hr == S_OK, "GetCachedChildren returned 0x%lx\n", hr);
-        ok(children == NULL, "Unexpected children %p\n", children);
-        if (children && children != (void *)0xdeadbeef)
-        {
-            int length = -1;
-
-            hr = IUIAutomationElementArray_get_Length(children, &length);
-            ok(hr == S_OK, "get_Length returned 0x%lx\n", hr);
-            ok(length == 0, "Unexpected length %d\n", length);
-            IUIAutomationElementArray_Release(children);
-        }
-        IUIAutomationElement_Release(elem);
-    }
-    IUIAutomationCacheRequest_Release(cache_req);
-}
-
-static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
-{
-    IUIAutomationCacheRequest *cache_req;
-    IUIAutomationElement *elem, *elem2;
-    BSTR str;
-    HRESULT hr;
-
-    set_tree(hwnd, TRUE);
-    cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_None);
-    elem = NULL;
-    hr = get_cached_element(uia, hwnd, cache_req, &elem);
-    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
-    ok(elem != NULL, "No element\n");
-    if (elem)
-    {
-        check_cached_name(elem, L"Root");
-        check_cached_children(elem);
-
-        str = (BSTR)0xdeadbeef;
-        hr = IUIAutomationElement_get_CurrentName(elem, &str);
-        ok(hr == E_FAIL, "get_CurrentName returned 0x%lx\n", hr);
-        ok(str == (BSTR)0xdeadbeef, "Unexpected name %p\n", str);
-
-        elem2 = (void *)0xdeadbeef;
-        hr = IUIAutomationElement_BuildUpdatedCache(elem, cache_req, &elem2);
-        ok(hr == E_FAIL, "BuildUpdatedCache returned 0x%lx\n", hr);
-        ok(elem2 == NULL, "Unexpected element %p\n", elem2);
-        if (elem2 && elem2 != (void *)0xdeadbeef)
-            IUIAutomationElement_Release(elem2);
-        IUIAutomationElement_Release(elem);
-    }
-    IUIAutomationCacheRequest_Release(cache_req);
-}
-
-START_TEST(CacheRequest)
-{
-    IUIAutomation *uia = NULL;
-    WNDCLASSW wc = { 0 };
-    HWND hwnd;
-    HRESULT hr;
-
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
-    ok(hr == S_OK, "CoCreateInstance returned 0x%lx\n", hr);
-    if (FAILED(hr))
-    {
-        CoUninitialize();
-        return;
-    }
-
-    wc.lpfnWndProc = TestWndProc;
-    wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"CacheRequestTest";
-    RegisterClassW(&wc);
-    hwnd = CreateWindowW(L"CacheRequestTest", L"Root", WS_POPUP, 0, 0, 100, 100, NULL, NULL,
-                         wc.hInstance, NULL);
-    ok(hwnd != NULL, "CreateWindow failed\n");
-
-    test_tree_scope_values(uia);
-    test_cached_children(uia, hwnd);
-    test_element_mode_none(uia, hwnd);
-
-    DestroyWindow(hwnd);
-    UnregisterClassW(L"CacheRequestTest", wc.hInstance);
-    IUIAutomation_Release(uia);
-    CoUninitialize();
-}
-
 static void check_runtime_id_match(IUIAutomation *automation, SAFEARRAY *left, SAFEARRAY *right,
         HRESULT expected_status, BOOL expected_match)
 {
@@ -1108,5 +892,221 @@ done:
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         IUIAutomation_Release(automation);
     }
+    CoUninitialize();
+}
+
+static void test_tree_scope_values(IUIAutomation *uia)
+{
+    static const struct
+    {
+        enum TreeScope scope;
+        HRESULT hr;
+    } tests[] =
+    {
+        { TreeScope_Element, S_OK },
+        { TreeScope_Children, S_OK },
+        { TreeScope_Element | TreeScope_Children, S_OK },
+        { TreeScope_Descendants, S_OK },
+        { TreeScope_Subtree, S_OK },
+        { TreeScope_Parent, E_INVALIDARG },
+        { TreeScope_Ancestors, E_INVALIDARG },
+    };
+    IUIAutomationCacheRequest *cache_req;
+    enum AutomationElementMode mode;
+    enum TreeScope scope;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &cache_req);
+    ok(hr == S_OK, "CreateCacheRequest returned 0x%lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        hr = IUIAutomationCacheRequest_put_TreeScope(cache_req, TreeScope_Element);
+        ok(hr == S_OK, "put_TreeScope returned 0x%lx\n", hr);
+        hr = IUIAutomationCacheRequest_put_TreeScope(cache_req, tests[i].scope);
+        ok(hr == tests[i].hr, "%u: put_TreeScope(0x%x) returned 0x%lx\n", i, tests[i].scope, hr);
+        scope = 0;
+        hr = IUIAutomationCacheRequest_get_TreeScope(cache_req, &scope);
+        ok(hr == S_OK, "get_TreeScope returned 0x%lx\n", hr);
+        ok(scope == (SUCCEEDED(tests[i].hr) ? tests[i].scope : TreeScope_Element),
+           "%u: Unexpected scope 0x%x\n", i, scope);
+    }
+
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(cache_req, AutomationElementMode_None);
+    ok(hr == S_OK, "put_AutomationElementMode returned 0x%lx\n", hr);
+    mode = -1;
+    hr = IUIAutomationCacheRequest_get_AutomationElementMode(cache_req, &mode);
+    ok(hr == S_OK, "get_AutomationElementMode returned 0x%lx\n", hr);
+    ok(mode == AutomationElementMode_None, "Unexpected mode %d\n", mode);
+
+    IUIAutomationCacheRequest_Release(cache_req);
+}
+
+static void test_cached_children(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElementArray *children;
+    IUIAutomationCacheRequest *cache_req;
+    IUIAutomationElement *elem, *elem2;
+    BSTR str;
+    HRESULT hr;
+
+    /* Element and its children. */
+    set_tree(hwnd, TRUE);
+    cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
+    elem = NULL;
+    hr = get_cached_element(uia, hwnd, cache_req, &elem);
+    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
+    ok(elem != NULL, "No element\n");
+    if (elem)
+    {
+        check_cached_name(elem, L"Root");
+        check_cached_children(elem);
+        IUIAutomationElement_Release(elem);
+    }
+    IUIAutomationCacheRequest_Release(cache_req);
+
+    /* Children only: the element itself has neither cached values nor a live reference. */
+    cache_req = create_cache_request(uia, TreeScope_Children, AutomationElementMode_Full);
+    elem = NULL;
+    hr = get_cached_element(uia, hwnd, cache_req, &elem);
+    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
+    ok(elem != NULL, "No element\n");
+    if (elem)
+    {
+        str = (BSTR)0xdeadbeef;
+        hr = IUIAutomationElement_get_CachedName(elem, &str);
+        ok(hr == E_INVALIDARG, "get_CachedName returned 0x%lx\n", hr);
+        check_cached_children(elem);
+
+        str = (BSTR)0xdeadbeef;
+        hr = IUIAutomationElement_get_CurrentName(elem, &str);
+        ok(hr == E_FAIL, "get_CurrentName returned 0x%lx\n", hr);
+        ok(str == (BSTR)0xdeadbeef, "Unexpected name %p\n", str);
+        IUIAutomationElement_Release(elem);
+    }
+    IUIAutomationCacheRequest_Release(cache_req);
+
+    /* Children were not requested. */
+    cache_req = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
+    elem = NULL;
+    hr = get_cached_element(uia, hwnd, cache_req, &elem);
+    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
+    if (elem)
+    {
+        children = (void *)0xdeadbeef;
+        hr = IUIAutomationElement_GetCachedChildren(elem, &children);
+        ok(hr == S_OK, "GetCachedChildren returned 0x%lx\n", hr);
+        ok(children == NULL, "Unexpected children %p\n", children);
+
+        /* Updating the cache with a children scope. */
+        IUIAutomationCacheRequest_Release(cache_req);
+        cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
+        elem2 = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(elem, cache_req, &elem2);
+        ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
+        if (elem2)
+        {
+            check_cached_name(elem2, L"Root");
+            check_cached_children(elem2);
+            IUIAutomationElement_Release(elem2);
+        }
+        IUIAutomationElement_Release(elem);
+    }
+    IUIAutomationCacheRequest_Release(cache_req);
+
+    /* Children requested, but there are none. */
+    set_tree(hwnd, FALSE);
+    cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
+    elem = NULL;
+    hr = get_cached_element(uia, hwnd, cache_req, &elem);
+    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
+    if (elem)
+    {
+        children = (void *)0xdeadbeef;
+        hr = IUIAutomationElement_GetCachedChildren(elem, &children);
+        ok(hr == S_OK, "GetCachedChildren returned 0x%lx\n", hr);
+        ok(children == NULL, "Unexpected children %p\n", children);
+        if (children && children != (void *)0xdeadbeef)
+        {
+            int length = -1;
+
+            hr = IUIAutomationElementArray_get_Length(children, &length);
+            ok(hr == S_OK, "get_Length returned 0x%lx\n", hr);
+            ok(length == 0, "Unexpected length %d\n", length);
+            IUIAutomationElementArray_Release(children);
+        }
+        IUIAutomationElement_Release(elem);
+    }
+    IUIAutomationCacheRequest_Release(cache_req);
+}
+
+static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationCacheRequest *cache_req;
+    IUIAutomationElement *elem, *elem2;
+    BSTR str;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    cache_req = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_None);
+    elem = NULL;
+    hr = get_cached_element(uia, hwnd, cache_req, &elem);
+    ok(hr == S_OK, "BuildUpdatedCache returned 0x%lx\n", hr);
+    ok(elem != NULL, "No element\n");
+    if (elem)
+    {
+        check_cached_name(elem, L"Root");
+        check_cached_children(elem);
+
+        str = (BSTR)0xdeadbeef;
+        hr = IUIAutomationElement_get_CurrentName(elem, &str);
+        ok(hr == E_FAIL, "get_CurrentName returned 0x%lx\n", hr);
+        ok(str == (BSTR)0xdeadbeef, "Unexpected name %p\n", str);
+
+        elem2 = (void *)0xdeadbeef;
+        hr = IUIAutomationElement_BuildUpdatedCache(elem, cache_req, &elem2);
+        ok(hr == E_FAIL, "BuildUpdatedCache returned 0x%lx\n", hr);
+        ok(elem2 == NULL, "Unexpected element %p\n", elem2);
+        if (elem2 && elem2 != (void *)0xdeadbeef)
+            IUIAutomationElement_Release(elem2);
+        IUIAutomationElement_Release(elem);
+    }
+    IUIAutomationCacheRequest_Release(cache_req);
+}
+
+START_TEST(CacheRequest)
+{
+    IUIAutomation *uia = NULL;
+    WNDCLASSW wc = { 0 };
+    HWND hwnd;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK, "CoCreateInstance returned 0x%lx\n", hr);
+    if (FAILED(hr))
+    {
+        CoUninitialize();
+        return;
+    }
+
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"CacheRequestTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(L"CacheRequestTest", L"Root", WS_POPUP, 0, 0, 100, 100, NULL, NULL,
+                         wc.hInstance, NULL);
+    ok(hwnd != NULL, "CreateWindow failed\n");
+
+    test_tree_scope_values(uia);
+    test_cached_children(uia, hwnd);
+    test_element_mode_none(uia, hwnd);
+
+    DestroyWindow(hwnd);
+    UnregisterClassW(L"CacheRequestTest", wc.hInstance);
+    IUIAutomation_Release(uia);
     CoUninitialize();
 }
