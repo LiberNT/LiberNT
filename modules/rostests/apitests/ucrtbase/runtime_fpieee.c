@@ -589,6 +589,39 @@ static void TriggerMemorySubtractRoundOverflow(void)
 
 
 DECLSPEC_NOINLINE
+static void TriggerSubtractDirectedOverflow(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLarge = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double PositiveRoundUlp = 0x1.4p972;
+    static volatile double NegativeRoundUlp = -0x1.4p972;
+    const volatile double *Large = Negative ? &NegativeLarge : &PositiveLarge;
+    const volatile double *RoundUlp = Negative ? &PositiveRoundUlp : &NegativeRoundUlp;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movsd (%[large]), %%xmm0\n\t"
+                         "movsd (%[round]), %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "r" (Large), [round] "r" (RoundUlp)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = Negative ? -DBL_MAX : DBL_MAX;
+    volatile double RoundUlp = Negative ? 0x1.4p972 : -0x1.4p972;
+    unsigned int Control = _RC_CHOP;
+
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    _controlfp_s(NULL, Control, _MCW_RC);
+    DivideSink = Large - RoundUlp;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerDivideOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -771,7 +804,18 @@ START_TEST(runtime_fpieee_child)
         }
         else if (SubtractMode)
         {
-            if (strstr(Mode, "tie") != NULL)
+            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                strstr(Mode, "chop") != NULL)
+            {
+                unsigned int RoundingMode = 3;
+
+                if (strstr(Mode, "down") != NULL)
+                    RoundingMode = 1;
+                else if (strstr(Mode, "up") != NULL)
+                    RoundingMode = 2;
+                TriggerSubtractDirectedOverflow(RoundingMode, strstr(Mode, "neg") != NULL);
+            }
+            else if (strstr(Mode, "tie") != NULL)
             {
                 if (MemoryMode)
                     TriggerMemorySubtractTieOverflow();
@@ -960,6 +1004,18 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subroundresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
     RunFpieeeCase(ExePath, "subroundmemexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
     RunFpieeeCase(ExePath, "subroundmemresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subdownexecute", "fp:c0000091:0:0:1:1:1:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subdownresume", "fp:c0000091:0:0:-1:1:1:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subupexecute", "fp:c0000091:0:0:1:1:2:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "subupresume", "fp:c0000091:0:0:-1:1:2:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subchopexecute", "fp:c0000091:0:0:1:1:3:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subchopresume", "fp:c0000091:0:0:-1:1:3:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:0:0:0:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subnegdownexecute", "fp:c0000091:0:0:1:1:1:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:1:0:3:0:1;");
+    RunFpieeeCase(ExePath, "subnegdownresume", "fp:c0000091:0:0:-1:1:1:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:1:0:3:9ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subnegupexecute", "fp:c0000091:0:0:1:1:2:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subnegupresume", "fp:c0000091:0:0:-1:1:2:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "subnegchopexecute", "fp:c0000091:0:0:1:1:3:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subnegchopresume", "fp:c0000091:0:0:-1:1:3:0:2:4:c:5:1:1:ffefffffffffffff:0:0:0:0:0:0:9ff0000000000003:0;");
     RunFpieeeCase(ExePath, "divovfexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "divovfresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "divovfmemexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
