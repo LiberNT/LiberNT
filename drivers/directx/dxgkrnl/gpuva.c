@@ -904,6 +904,15 @@ GpuVaProtectionValid(
     return !UnmapProtection || Protection.Zero || Protection.NoAccess;
 }
 
+/* A kernel-mode driver may keep its mapping for system use; the user-mode entry refuses that bit itself */
+static
+BOOLEAN
+GpuVaKernelMapProtectionValid(
+    _In_ D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection)
+{
+    return Protection.Reserved == 0 && DxgkGpuVaCoreProtectionValid((ULONG)Protection.Value);
+}
+
 static NTSTATUS
 GpuVaApplyMapOperation(
     _Inout_ PLIST_ENTRY ListHead,
@@ -4886,7 +4895,7 @@ DxgkGpuVaMap(
         (SizeInBytes & GPUVA_PAGE_MASK) != 0 ||
         (BaseAddress & GPUVA_PAGE_MASK) != 0 ||
         (AllocationOffset & GPUVA_PAGE_MASK) != 0 ||
-        !GpuVaProtectionValid(Protection, FALSE))
+        !GpuVaKernelMapProtectionValid(Protection))
         return STATUS_INVALID_PARAMETER;
     if ((Protection.Zero || Protection.NoAccess) != (Allocation == NULL))
         return STATUS_INVALID_PARAMETER;
@@ -5425,7 +5434,7 @@ DxgkGpuVaInvalidateAllocation(
     {
         PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
 
-        if (Range->State != GpuVaStateMapped || Range->Protection.SystemUseOnly || Range->Binding == NULL || Range->Binding->LogicalAllocation != LogicalAllocation)
+        if (Range->State != GpuVaStateMapped || Range->Binding == NULL || Range->Binding->LogicalAllocation != LogicalAllocation)
             continue;
         GpuVaClearPteSpan(Process, Range->GpuVirtualAddress, Range->SizeInBytes);
         Process->GpuVaTotalMapped -= min(Range->SizeInBytes, Process->GpuVaTotalMapped);
