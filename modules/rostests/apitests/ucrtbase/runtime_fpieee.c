@@ -44,6 +44,7 @@ static int NonfloatResult;
 static int FloatResult;
 static unsigned long FilterExceptionCode;
 static int ResumeMode;
+static int MemoryMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -126,6 +127,24 @@ static void TriggerDivideByZero(void)
     DivideSink = One / Zero;
 }
 
+DECLSPEC_NOINLINE
+static void TriggerMemoryDivideByZero(void)
+{
+#if defined(_M_AMD64)
+    static volatile double One = 1.0;
+    static volatile double Zero = 0.0;
+
+    __asm__ __volatile__("movsd %[one], %%xmm0\n\t"
+                         "divsd %[zero], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "m" (One), [zero] "m" (Zero)
+                         : "xmm0", "memory");
+#else
+    TriggerDivideByZero();
+#endif
+}
+
 START_TEST(runtime_fpieee_child)
 {
     const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
@@ -134,7 +153,8 @@ START_TEST(runtime_fpieee_child)
     unsigned long long SinkBits = 0;
     char Result[512];
 
-    ResumeMode = Mode != NULL && !strcmp(Mode, "resume");
+    ResumeMode = Mode != NULL && (!strcmp(Mode, "resume") || !strcmp(Mode, "memresume"));
+    MemoryMode = Mode != NULL && !strncmp(Mode, "mem", 3);
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -148,7 +168,10 @@ START_TEST(runtime_fpieee_child)
 
     __try
     {
-        TriggerDivideByZero();
+        if (MemoryMode)
+            TriggerMemoryDivideByZero();
+        else
+            TriggerDivideByZero();
     }
     __except(FpieeeFilter(FpieeeFlt, GetExceptionCode(), GetExceptionInformation()))
     {
@@ -227,4 +250,6 @@ START_TEST(runtime_fpieee)
 
     RunFpieeeCase(ExePath, "execute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "resume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
+    RunFpieeeCase(ExePath, "memexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "memresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
 }
