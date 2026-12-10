@@ -116,6 +116,7 @@ list(APPEND SOURCE
     math_trig_internal.c
     math_dint.c
     complex_variants.c
+    math_longdouble.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c

@@ -518,6 +518,7 @@ extern void func_math_poly_log(void);
 extern void func_math_trig_internal(void);
 extern void func_math_dint(void);
 extern void func_complex_variants(void);
+extern void func_math_longdouble(void);
 extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
@@ -979,6 +980,7 @@ const struct test winetest_testlist[] =
     { "math_trig_internal", func_math_trig_internal },
     { "math_dint", func_math_dint },
     { "complex_variants", func_complex_variants },
+    { "math_longdouble", func_math_longdouble },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },
