@@ -22,6 +22,7 @@ struct TestProvider
     const WCHAR *name;
     int id;
     HWND hwnd;
+    BOOL exclude_control, exclude_content;
     struct TestProvider *parent;
     struct TestProvider *first_child;
     struct TestProvider *last_child;
@@ -29,7 +30,7 @@ struct TestProvider
     struct TestProvider *prev;
 };
 
-static struct TestProvider Root, Child1, Child2;
+static struct TestProvider Root, Child1, Child2, Child3;
 
 static struct TestProvider *impl_from_simple(IRawElementProviderSimple *iface)
 {
@@ -102,6 +103,22 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
     case UIA_ControlTypePropertyId:
         V_VT(ret_val) = VT_I4;
         V_I4(ret_val) = UIA_ButtonControlTypeId;
+        break;
+
+    case UIA_IsControlElementPropertyId:
+        if (This->exclude_control)
+        {
+            V_VT(ret_val) = VT_BOOL;
+            V_BOOL(ret_val) = VARIANT_FALSE;
+        }
+        break;
+
+    case UIA_IsContentElementPropertyId:
+        if (This->exclude_content)
+        {
+            V_VT(ret_val) = VT_BOOL;
+            V_BOOL(ret_val) = VARIANT_FALSE;
+        }
         break;
 
     default:
@@ -733,6 +750,221 @@ done:
     IUIAutomationElement_Release(root);
 }
 
+static void test_content_condition(IUIAutomationCondition *condition)
+{
+    IUIAutomationNotCondition *not_condition = NULL;
+    IUIAutomationOrCondition *or_condition = NULL;
+    IUIAutomationCondition *child = NULL;
+    SAFEARRAY *children = NULL;
+    VARTYPE type;
+    LONG i, lower, upper;
+    HRESULT hr;
+
+    hr = IUIAutomationCondition_QueryInterface(condition, &IID_IUIAutomationNotCondition, (void **)&not_condition);
+    ok(hr == S_OK && not_condition, "Querying the content Not condition returned %#lx\n", hr);
+    if (!not_condition)
+        return;
+
+    hr = IUIAutomationNotCondition_GetChild(not_condition, &child);
+    ok(hr == S_OK && child, "Getting the content Not child returned %#lx\n", hr);
+    if (child)
+    {
+        hr = IUIAutomationCondition_QueryInterface(child, &IID_IUIAutomationOrCondition, (void **)&or_condition);
+        ok(hr == S_OK && or_condition, "Querying the content Or condition returned %#lx\n", hr);
+        IUIAutomationCondition_Release(child);
+    }
+    IUIAutomationNotCondition_Release(not_condition);
+    if (!or_condition)
+        return;
+
+    hr = IUIAutomationOrCondition_GetChildren(or_condition, &children);
+    ok(hr == S_OK && children, "Getting the Or children array returned %#lx\n", hr);
+    IUIAutomationOrCondition_Release(or_condition);
+    if (!children)
+        return;
+
+    type = VT_EMPTY;
+    hr = SafeArrayGetVartype(children, &type);
+    ok(hr == S_OK && type == VT_UNKNOWN && SafeArrayGetDim(children) == 1, "Unexpected condition array type\n");
+    lower = 0;
+    upper = -1;
+    SafeArrayGetLBound(children, 1, &lower);
+    SafeArrayGetUBound(children, 1, &upper);
+    ok(lower == 0 && upper == 1, "Unexpected condition array bounds %ld, %ld\n", lower, upper);
+
+    if (type == VT_UNKNOWN && lower == 0 && upper == 1)
+    {
+        for (i = lower; i <= upper; i++)
+        {
+            IUIAutomationPropertyCondition *property = NULL;
+            IUnknown *unknown = NULL;
+            PROPERTYID id = 0;
+
+            hr = SafeArrayGetElement(children, &i, &unknown);
+            ok(hr == S_OK && unknown, "Reading condition %ld from the array returned %#lx\n", i, hr);
+            if (!unknown)
+                continue;
+
+            hr = IUnknown_QueryInterface(unknown, &IID_IUIAutomationPropertyCondition, (void **)&property);
+            ok(hr == S_OK && property, "Querying property condition %ld returned %#lx\n", i, hr);
+            if (property)
+            {
+                hr = IUIAutomationPropertyCondition_get_PropertyId(property, &id);
+                ok(hr == S_OK && id == (i ? UIA_IsContentElementPropertyId : UIA_IsControlElementPropertyId),
+                        "Getting property condition %ld returned %#lx, ID %d\n", i, hr, id);
+                IUIAutomationPropertyCondition_Release(property);
+            }
+            IUnknown_Release(unknown);
+        }
+    }
+    SafeArrayDestroy(children);
+}
+
+static void test_filtered_siblings(IUIAutomationTreeWalker *walker, IUIAutomationElement *root,
+        IUIAutomationElement *first)
+{
+    IUIAutomationElement *last = NULL, *sibling = NULL;
+    BSTR name = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationTreeWalker_GetLastChildElement(walker, root, &last);
+    ok(hr == S_OK && last, "Getting the last content child returned %#lx\n", hr);
+    if (!last)
+        return;
+
+    hr = IUIAutomationElement_get_CurrentName(last, &name);
+    ok(hr == S_OK && name && !wcscmp(name, L"Child3"), "Last content child is %S, hr %#lx\n",
+            name ? name : L"(null)", hr);
+    SysFreeString(name);
+
+    hr = IUIAutomationTreeWalker_GetNextSiblingElement(walker, first, &sibling);
+    ok(hr == S_OK && !sibling, "Getting the next content sibling returned %#lx, %p\n", hr, sibling);
+    if (sibling)
+        IUIAutomationElement_Release(sibling);
+
+    sibling = NULL;
+    hr = IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, last, &sibling);
+    ok(hr == S_OK && !sibling, "Getting the previous content sibling returned %#lx, %p\n", hr, sibling);
+    if (sibling)
+        IUIAutomationElement_Release(sibling);
+    IUIAutomationElement_Release(last);
+}
+
+static void test_standard_views(IUIAutomation *automation, HWND hwnd)
+{
+    static const WCHAR *const first_names[] = { L"Child1", L"Child2", L"Child3" };
+    IUIAutomationCondition *condition, *again;
+    IUIAutomationTreeWalker *walker;
+    IUIAutomationElement *root = NULL, *child, *normalized, *raw_child = NULL;
+    IUIAutomationCacheRequest *request;
+    BSTR name;
+    HRESULT hr;
+    unsigned int i;
+
+    set_tree(hwnd, TRUE);
+    Child1.exclude_control = TRUE;
+    Child2.exclude_content = TRUE;
+    init_provider(&Child3, L"Child3", 3);
+    Child3.parent = &Child2;
+    Child2.first_child = Child2.last_child = &Child3;
+    hr = IUIAutomation_ElementFromHandle(automation, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the provider root returned %#lx\n", hr);
+    if (!root)
+        return;
+
+    request = create_cache_request(automation, TreeScope_Element, AutomationElementMode_None);
+    for (i = 0; i < ARRAYSIZE(first_names); i++)
+    {
+        HRESULT (WINAPI *get_condition)(IUIAutomation *, IUIAutomationCondition **) =
+            i == 0 ? automation->lpVtbl->get_RawViewCondition :
+            i == 1 ? automation->lpVtbl->get_ControlViewCondition : automation->lpVtbl->get_ContentViewCondition;
+        HRESULT (WINAPI *get_walker)(IUIAutomation *, IUIAutomationTreeWalker **) =
+            i == 0 ? automation->lpVtbl->get_RawViewWalker :
+            i == 1 ? automation->lpVtbl->get_ControlViewWalker : automation->lpVtbl->get_ContentViewWalker;
+
+        hr = get_condition(automation, NULL);
+        ok(hr == E_POINTER, "Getting condition %u with no output returned %#lx\n", i, hr);
+        condition = again = NULL;
+        hr = get_condition(automation, &condition);
+        ok(hr == S_OK && condition, "Getting condition %u returned %#lx\n", i, hr);
+        hr = get_condition(automation, &again);
+        ok(hr == S_OK && again && again == condition, "Getting condition %u again returned %#lx, %p\n", i, hr, again);
+        if (again)
+            IUIAutomationCondition_Release(again);
+
+        hr = get_walker(automation, NULL);
+        ok(hr == E_POINTER, "Getting walker %u with no output returned %#lx\n", i, hr);
+        walker = NULL;
+        hr = get_walker(automation, &walker);
+        ok(hr == S_OK && walker, "Getting walker %u returned %#lx\n", i, hr);
+        if (condition)
+            IUIAutomationCondition_Release(condition);
+        if (!walker)
+            continue;
+
+        again = NULL;
+        hr = IUIAutomationTreeWalker_get_Condition(walker, &again);
+        ok(hr == S_OK && again, "Getting the condition from walker %u returned %#lx\n", i, hr);
+        if (again)
+        {
+            if (i == 2)
+                test_content_condition(again);
+            IUIAutomationCondition_Release(again);
+        }
+
+        child = NULL;
+        hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, root, &child);
+        ok(hr == S_OK && (!!child == !!first_names[i]), "Getting child in view %u returned %#lx, %p\n",
+                i, hr, child);
+        if (child)
+        {
+            name = NULL;
+            hr = IUIAutomationElement_get_CurrentName(child, &name);
+            ok(hr == S_OK && name && first_names[i] && !wcscmp(name, first_names[i]),
+                    "Getting child name in view %u returned %#lx, %S\n", i, hr, name ? name : L"(null)");
+            SysFreeString(name);
+            if (!i)
+            {
+                IUIAutomationElement_AddRef(child);
+                raw_child = child;
+            }
+            if (i == 2)
+                test_filtered_siblings(walker, root, child);
+            IUIAutomationElement_Release(child);
+        }
+
+        if (raw_child)
+        {
+            normalized = NULL;
+            hr = IUIAutomationTreeWalker_NormalizeElement(walker, raw_child, &normalized);
+            ok(hr == S_OK && normalized, "Normalizing a child in view %u returned %#lx\n", i, hr);
+            if (normalized)
+            {
+                check_element_match(automation, i ? root : raw_child, normalized, S_OK, TRUE);
+                IUIAutomationElement_Release(normalized);
+            }
+            if (request)
+            {
+                normalized = NULL;
+                hr = IUIAutomationTreeWalker_NormalizeElementBuildCache(walker, raw_child, request, &normalized);
+                ok(hr == S_OK && normalized, "Normalizing with a cache in view %u returned %#lx\n", i, hr);
+                if (normalized)
+                {
+                    check_cached_name(normalized, i ? L"Root" : L"Child1");
+                    IUIAutomationElement_Release(normalized);
+                }
+            }
+        }
+        IUIAutomationTreeWalker_Release(walker);
+    }
+
+    if (raw_child)
+        IUIAutomationElement_Release(raw_child);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    IUIAutomationElement_Release(root);
+}
+
 START_TEST(RuntimeId)
 {
     IUIAutomation *automation = NULL;
@@ -857,6 +1089,24 @@ done:
     if (first_window)
         DestroyWindow(first_window);
     if (automation)
+    {
+        WNDCLASSW wc = { 0 };
+        HWND provider_window;
+
+        wc.lpfnWndProc = TestWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"StandardViewTest";
+        RegisterClassW(&wc);
+        provider_window = CreateWindowW(wc.lpszClassName, L"Root", WS_POPUP, 0, 0, 100, 100, NULL, NULL,
+                wc.hInstance, NULL);
+        ok(provider_window != NULL, "Creating the provider window failed\n");
+        if (provider_window)
+        {
+            test_standard_views(automation, provider_window);
+            DestroyWindow(provider_window);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
         IUIAutomation_Release(automation);
+    }
     CoUninitialize();
 }

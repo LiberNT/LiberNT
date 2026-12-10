@@ -1125,6 +1125,11 @@ HRESULT navigate_uia_node(struct uia_node *node, int nav_dir, HUIANODE *out_node
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT navigate_uia_node_in_view(struct uia_node *node, int direction, struct UiaCondition *condition,
+        HUIANODE *out_node);
+#endif
+
 static HRESULT conditional_navigate_uia_node(struct uia_node *node, int nav_dir, struct UiaCondition *cond,
         HUIANODE *out_node)
 {
@@ -1171,8 +1176,12 @@ static HRESULT conditional_navigate_uia_node(struct uia_node *node, int nav_dir,
     case NavigateDirection_LastChild:
         if (cond->ConditionType != ConditionType_True)
         {
+#ifdef __REACTOS__
+            return navigate_uia_node_in_view(node, nav_dir, cond, out_node);
+#else
             FIXME("ConditionType %d based navigation for dir %d is not implemented.\n", cond->ConditionType, nav_dir);
             return E_NOTIMPL;
+#endif
         }
 
         hr = navigate_uia_node(node, nav_dir, out_node);
@@ -1371,6 +1380,42 @@ static HRESULT traverse_uia_node_tree(HUIANODE huianode, struct UiaCondition *vi
 
     return hr;
 }
+
+#ifdef __REACTOS__
+static HRESULT navigate_uia_node_in_view(struct uia_node *node, int direction, struct UiaCondition *condition,
+        HUIANODE *out_node)
+{
+    BOOL siblings = direction == NavigateDirection_NextSibling || direction == NavigateDirection_PreviousSibling;
+    BOOL reverse = direction == NavigateDirection_LastChild || direction == NavigateDirection_PreviousSibling;
+    struct uia_node_array matches = { 0 };
+    HUIANODE start = NULL;
+    BOOL root_found = TRUE;
+    int depth = 0;
+    HRESULT hr;
+
+    if (condition->ConditionType == ConditionType_False)
+        return S_OK;
+
+    if (siblings)
+        hr = traverse_uia_node_tree_siblings((HUIANODE)&node->IWineUiaNode_iface, condition, direction, TRUE, &start);
+    else
+        hr = navigate_uia_node(node, direction, &start);
+    if (FAILED(hr) || !start)
+        return hr;
+
+    hr = traverse_uia_node_tree(start, condition, (struct UiaCondition *)&UiaTrueCondition,
+            (struct UiaCondition *)&UiaFalseCondition, condition,
+            reverse ? TreeTraversalOptions_LastToFirstOrder : TreeTraversalOptions_Default,
+            siblings, TRUE, &root_found, 0, &depth, &matches);
+    if (SUCCEEDED(hr) && matches.node_count)
+    {
+        *out_node = matches.nodes[0];
+        matches.node_count = 0;
+    }
+    clear_node_array(&matches);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+#endif
 
 static HRESULT bstrcat_realloc(BSTR *bstr, const WCHAR *cat_str)
 {
