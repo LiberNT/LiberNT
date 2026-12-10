@@ -879,11 +879,90 @@ static const win_class_vtbl edit_vtbl = {
     edit_put_value,
 };
 
+static INT button_proxy_role(Client *client)
+{
+    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK)
+    {
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        return ROLE_SYSTEM_CHECKBUTTON;
+
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        return ROLE_SYSTEM_RADIOBUTTON;
+
+    case BS_GROUPBOX:
+        return ROLE_SYSTEM_GROUPING;
+
+    case BS_SPLITBUTTON:
+    case BS_DEFSPLITBUTTON:
+        return ROLE_SYSTEM_SPLITBUTTON;
+
+    default:
+        return ROLE_SYSTEM_PUSHBUTTON;
+    }
+}
+
+static INT static_proxy_role(Client *client)
+{
+    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & SS_TYPEMASK)
+    {
+    case SS_LEFT:
+    case SS_CENTER:
+    case SS_RIGHT:
+    case SS_SIMPLE:
+    case SS_LEFTNOWORDWRAP:
+        return ROLE_SYSTEM_STATICTEXT;
+
+    default:
+        return ROLE_SYSTEM_GRAPHIC;
+    }
+}
+
+static HRESULT button_proxy_state(Client *client, VARIANT id, VARIANT *state)
+{
+    HRESULT hr = client_get_state(client, id, state);
+    LONG style;
+    LRESULT button_state;
+
+    if (FAILED(hr) || !IsWindow(client->hwnd))
+        return hr;
+
+    style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    button_state = SendMessageW(client->hwnd, BM_GETSTATE, 0, 0);
+    V_I4(state) |= STATE_SYSTEM_FOCUSABLE;
+    if (button_state & BST_PUSHED)
+        V_I4(state) |= STATE_SYSTEM_PRESSED;
+    if (button_state & BST_CHECKED)
+        V_I4(state) |= STATE_SYSTEM_CHECKED;
+    if (button_state & BST_INDETERMINATE)
+        V_I4(state) |= STATE_SYSTEM_MIXED;
+    if (style == BS_DEFPUSHBUTTON || style == BS_DEFCOMMANDLINK)
+        V_I4(state) |= STATE_SYSTEM_DEFAULT;
+    if (style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON)
+        V_I4(state) |= STATE_SYSTEM_HASPOPUP;
+    return S_OK;
+}
+
+static HRESULT static_proxy_state(Client *client, VARIANT id, VARIANT *state)
+{
+    HRESULT hr = client_get_state(client, id, state);
+
+    if (SUCCEEDED(hr) && IsWindow(client->hwnd))
+        V_I4(state) = STATE_SYSTEM_READONLY | (V_I4(state) & STATE_SYSTEM_INVISIBLE);
+    return hr;
+}
+
+static const win_class_vtbl button_proxy_vtbl = { .get_state = button_proxy_state, .get_role = button_proxy_role };
+static const win_class_vtbl static_proxy_vtbl = { .get_state = static_proxy_state, .get_role = static_proxy_role };
+
 static const struct win_class_data classes[] = {
     {WC_LISTBOXW,           0x10000, TRUE},
     {L"#32768",             0x10001, TRUE}, /* menu */
-    {WC_BUTTONW,            0x10002, TRUE},
-    {WC_STATICW,            0x10003, TRUE},
+    {WC_BUTTONW,            0x10002, FALSE, &button_proxy_vtbl},
+    {WC_STATICW,            0x10003, FALSE, &static_proxy_vtbl},
     {WC_EDITW,              0x10004, FALSE, &edit_vtbl},
     {WC_COMBOBOXW,          0x10005, TRUE},
     {L"#32770",             0x10006, TRUE}, /* dialog */
@@ -991,51 +1070,6 @@ HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
     data = find_class_data(hwnd, classes);
     return create_client_accessible(hwnd, data ? data->vtbl : NULL, iid, obj);
 }
-
-static INT button_proxy_role(Client *client)
-{
-    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK)
-    {
-    case BS_CHECKBOX:
-    case BS_AUTOCHECKBOX:
-    case BS_3STATE:
-    case BS_AUTO3STATE:
-        return ROLE_SYSTEM_CHECKBUTTON;
-
-    case BS_RADIOBUTTON:
-    case BS_AUTORADIOBUTTON:
-        return ROLE_SYSTEM_RADIOBUTTON;
-
-    case BS_GROUPBOX:
-        return ROLE_SYSTEM_GROUPING;
-
-    case BS_SPLITBUTTON:
-    case BS_DEFSPLITBUTTON:
-        return ROLE_SYSTEM_SPLITBUTTON;
-
-    default:
-        return ROLE_SYSTEM_PUSHBUTTON;
-    }
-}
-
-static INT static_proxy_role(Client *client)
-{
-    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & SS_TYPEMASK)
-    {
-    case SS_LEFT:
-    case SS_CENTER:
-    case SS_RIGHT:
-    case SS_SIMPLE:
-    case SS_LEFTNOWORDWRAP:
-        return ROLE_SYSTEM_STATICTEXT;
-
-    default:
-        return ROLE_SYSTEM_GRAPHIC;
-    }
-}
-
-static const win_class_vtbl button_proxy_vtbl = { .get_role = button_proxy_role };
-static const win_class_vtbl static_proxy_vtbl = { .get_role = static_proxy_role };
 
 HRESULT create_client_proxy(HWND hwnd, const WCHAR *name, const IID *iid, void **obj)
 {

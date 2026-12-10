@@ -2203,6 +2203,119 @@ done:
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
 }
 
+static void check_control_state(IAccessible *accessible, LONG expected)
+{
+    VARIANT self, state;
+    HRESULT hr;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    VariantInit(&state);
+    hr = IAccessible_get_accState(accessible, self, &state);
+    ok(hr == S_OK && V_VT(&state) == VT_I4, "Getting the control state returned %#lx, type %u\n", hr, V_VT(&state));
+    if (V_VT(&state) == VT_I4)
+        ok((V_I4(&state) & ~(STATE_SYSTEM_FOCUSED | STATE_SYSTEM_HOTTRACKED)) == expected,
+                "Control state is %#lx, expected %#lx apart from focus and hot tracking\n", V_I4(&state), expected);
+    VariantClear(&state);
+}
+
+static void test_standard_control_states(void)
+{
+    static const struct
+    {
+        const WCHAR *class;
+        DWORD style;
+        LONG role;
+        LONG state;
+        LONG checked;
+        LONG mixed;
+        BOOL button;
+    } controls[] =
+    {
+        { L"Button", BS_PUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON, 0, 0, 0, TRUE },
+        { L"Button", BS_DEFPUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_DEFAULT, 0, 0, TRUE },
+        { L"Button", BS_CHECKBOX, ROLE_SYSTEM_CHECKBUTTON, 0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_CHECKED, TRUE },
+        { L"Button", BS_AUTO3STATE, ROLE_SYSTEM_CHECKBUTTON, 0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_MIXED, TRUE },
+        { L"Button", BS_AUTORADIOBUTTON, ROLE_SYSTEM_RADIOBUTTON, 0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_CHECKED, TRUE },
+        { L"Button", BS_GROUPBOX, ROLE_SYSTEM_GROUPING, 0, 0, 0, TRUE },
+        { L"Button", BS_DEFSPLITBUTTON, ROLE_SYSTEM_SPLITBUTTON, STATE_SYSTEM_HASPOPUP, 0, 0, TRUE },
+        { L"Button", BS_DEFCOMMANDLINK, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_DEFAULT, 0, 0, TRUE },
+        { L"Static", SS_LEFT, ROLE_SYSTEM_STATICTEXT, STATE_SYSTEM_READONLY, 0, 0, FALSE },
+        { L"Static", SS_BITMAP, ROLE_SYSTEM_GRAPHIC, STATE_SYSTEM_READONLY, 0, 0, FALSE }
+    };
+    unsigned int i, j;
+    HWND parent, hwnd;
+    IAccessible *accessible[3];
+    LONG state;
+    HRESULT hr;
+
+    parent = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"Accessible controls", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 100, 400, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(parent != NULL, "Creating the test window failed\n");
+    if (!parent)
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(controls); i++)
+    {
+        winetest_push_context("control %u", i);
+        hwnd = CreateWindowW(controls[i].class, L"Sample label", WS_CHILD | WS_VISIBLE | controls[i].style,
+                4, 4, 220, 48, parent, NULL, GetModuleHandleW(NULL), NULL);
+        ok(hwnd != NULL, "Creating the control window failed\n");
+        if (!hwnd)
+        {
+            winetest_pop_context();
+            continue;
+        }
+
+        memset(accessible, 0, sizeof(accessible));
+        hr = CreateStdAccessibleObject(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible[0]);
+        ok(hr == S_OK && accessible[0], "CreateStdAccessibleObject returned %#lx\n", hr);
+        hr = CreateStdAccessibleProxyW(hwnd, controls[i].class, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible[1]);
+        ok(hr == S_OK && accessible[1], "CreateStdAccessibleProxyW returned %#lx\n", hr);
+        hr = AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible[2]);
+        ok(hr == S_OK && accessible[2], "AccessibleObjectFromWindow returned %#lx\n", hr);
+
+        for (j = 0; j < ARRAY_SIZE(accessible); j++)
+        {
+            if (!accessible[j])
+                continue;
+
+            winetest_push_context("constructor %u", j);
+            check_std_proxy_role(accessible[j], controls[i].role);
+            state = controls[i].state;
+            if (controls[i].button)
+                state |= STATE_SYSTEM_FOCUSABLE;
+            check_control_state(accessible[j], state);
+
+            if (controls[i].button)
+            {
+                SendMessageW(hwnd, BM_SETCHECK, BST_CHECKED, 0);
+                check_control_state(accessible[j], state | controls[i].checked);
+                SendMessageW(hwnd, BM_SETCHECK, BST_INDETERMINATE, 0);
+                check_control_state(accessible[j], state | controls[i].mixed);
+                SendMessageW(hwnd, BM_SETCHECK, BST_UNCHECKED, 0);
+                SendMessageW(hwnd, BM_SETSTATE, TRUE, 0);
+                check_control_state(accessible[j], state | STATE_SYSTEM_PRESSED);
+                SendMessageW(hwnd, BM_SETSTATE, FALSE, 0);
+            }
+
+            EnableWindow(hwnd, FALSE);
+            check_control_state(accessible[j], state | (controls[i].button ? STATE_SYSTEM_UNAVAILABLE : 0));
+            EnableWindow(hwnd, TRUE);
+            ShowWindow(hwnd, SW_HIDE);
+            check_control_state(accessible[j], state | STATE_SYSTEM_INVISIBLE);
+            ShowWindow(hwnd, SW_SHOWNA);
+
+            IAccessible_Release(accessible[j]);
+            winetest_pop_context();
+        }
+
+        DestroyWindow(hwnd);
+        winetest_pop_context();
+    }
+    DestroyWindow(parent);
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2245,6 +2358,7 @@ START_TEST(main)
     test_CreateStdAccessibleObject_classes();
     test_default_edit_accessible_object();
     test_std_accessible_proxy();
+    test_standard_control_states();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();
