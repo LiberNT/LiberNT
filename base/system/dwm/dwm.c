@@ -9,6 +9,7 @@
 #define WIN32_NO_STATUS
 #include <windows.h>
 #include <stdio.h>
+#include <dpfilter.h>
 #include <libernt/dwmcore.h>
 #include <libernt/dwmframe.h>
 #include <libernt/ntdcomp.h>
@@ -23,7 +24,9 @@
 #include "visualtree.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
-static void DwmLog(const char *s) { OutputDebugStringA(s); }
+ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
+static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
+void DwmGpuLog(const char *Message) { DwmLog(Message); }
 
 static BOOL g_frameStats;
 static LONG g_originX, g_originY;
@@ -904,7 +907,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DwmCreateSessionShutdownEvent();
 
     if (DwmGpuComposeInitialize(g_W, g_H))
-        OutputDebugStringA("DWM: Direct3D composition enabled; GPU copy to scanout\n");
+        DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");

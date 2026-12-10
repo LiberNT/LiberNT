@@ -271,7 +271,7 @@ BOOL Result(HRESULT Status, const char *Operation)
     char Message[192];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D %s failed 0x%08lx\n", Operation, (ULONG)Status);
     Message[sizeof(Message) - 1] = 0;
-    OutputDebugStringA(Message);
+    DwmGpuLog(Message);
     return FALSE;
 }
 
@@ -815,7 +815,7 @@ BOOL CreateShaders()
             "DwmCompositor", NULL, NULL, Entries[Index], IsVs ? "vs_4_0" : "ps_4_0",
             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &Bytecode, &Errors);
         if (FAILED(Status) && Errors != NULL)
-            OutputDebugStringA((const char *)Errors->GetBufferPointer());
+            DwmGpuLog((const char *)Errors->GetBufferPointer());
         Release(Errors);
         if (SUCCEEDED(Status))
         {
@@ -835,7 +835,7 @@ BOOL CreateShaders()
         HRESULT Status = Compile(DwmD3dShaderSource, sizeof(DwmD3dShaderSource) - 1, "DwmCompositor", NULL, NULL,
                                  "LayerVS", "vs_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &Bytecode, &Errors);
         if (FAILED(Status) && Errors != NULL)
-            OutputDebugStringA((const char *)Errors->GetBufferPointer());
+            DwmGpuLog((const char *)Errors->GetBufferPointer());
         Release(Errors);
         if (SUCCEEDED(Status))
             Status = State.Device->CreateVertexShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL,
@@ -1307,7 +1307,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             char Message[160];
             _snprintf(Message, sizeof(Message), "DWM: %ls is scanned out by another adapter\n", Layout.Device[Monitor]);
             Message[sizeof(Message) - 1] = 0;
-            OutputDebugStringA(Message);
+            DwmGpuLog(Message);
             continue;
         }
         ULONG Index = State.ExtraCount;
@@ -1347,7 +1347,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             _snprintf(Message, sizeof(Message), "DWM: no output for %ls: %s failed, status 0x%08lx\n",
                       Layout.Device[Monitor], Failed, (ULONG)Claim);
             Message[sizeof(Message) - 1] = 0;
-            OutputDebugStringA(Message);
+            DwmGpuLog(Message);
             DestroyExtraOutput(Index);
             continue;
         }
@@ -1356,7 +1356,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         _snprintf(Message, sizeof(Message), "DWM: output %lu composes %ls, %ldx%ld at %ld,%ld\n", Index + 1,
                   Layout.Device[Monitor], Width, Height, Screen.left, Screen.top);
         Message[sizeof(Message) - 1] = 0;
-        OutputDebugStringA(Message);
+        DwmGpuLog(Message);
     }
 }
 
@@ -2158,7 +2158,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     char Message[224];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
-    OutputDebugStringA(Message);
+    DwmGpuLog(Message);
     return TRUE;
 }
 
