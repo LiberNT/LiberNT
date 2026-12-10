@@ -300,6 +300,79 @@ static void TriggerRexMemorySqrtInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerBaseMemorySqrtInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double One = 1.0;
+    static volatile double Two = 2.0;
+
+    __asm__ __volatile__("movsd %[one], %%xmm0\n\t"
+                         "sqrtsd (%[base]), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "m" (One), [base] "a" (&Two)
+                         : "xmm0", "memory");
+#else
+    TriggerSqrtInexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSibMemorySqrtInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double One = 1.0;
+    static volatile double Operands[2] = { 0.0, 2.0 };
+    size_t Index = 1;
+
+    __asm__ __volatile__("movsd %[one], %%xmm0\n\t"
+                         "sqrtsd (%[base],%[index],8), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "m" (One), [base] "a" (Operands), [index] "c" (Index)
+                         : "xmm0", "memory");
+#else
+    TriggerSqrtInexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDisp8MemorySqrtInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double One = 1.0;
+    static volatile double Operands[2] = { 0.0, 2.0 };
+
+    __asm__ __volatile__("movsd %[one], %%xmm0\n\t"
+                         "sqrtsd 8(%[base]), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "m" (One), [base] "a" (Operands)
+                         : "xmm0", "memory");
+#else
+    TriggerSqrtInexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDisp32MemorySqrtInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile double One = 1.0;
+    static volatile double Operands[257] = { [256] = 2.0 };
+
+    __asm__ __volatile__("movsd %[one], %%xmm0\n\t"
+                         "sqrtsd 2048(%[base]), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "m" (One), [base] "a" (Operands)
+                         : "xmm0", "memory");
+#else
+    TriggerSqrtInexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerConvertInexact(void)
 {
 #if defined(_M_AMD64)
@@ -2084,6 +2157,14 @@ START_TEST(runtime_fpieee_child)
                 TriggerRexRegisterSqrtInexact();
             else if (strstr(Mode, "rexmem") != NULL)
                 TriggerRexMemorySqrtInexact();
+            else if (strstr(Mode, "base") != NULL)
+                TriggerBaseMemorySqrtInexact();
+            else if (strstr(Mode, "sib") != NULL)
+                TriggerSibMemorySqrtInexact();
+            else if (strstr(Mode, "disp8") != NULL)
+                TriggerDisp8MemorySqrtInexact();
+            else if (strstr(Mode, "disp32") != NULL)
+                TriggerDisp32MemorySqrtInexact();
             else if (MemoryMode)
                 TriggerMemorySqrtInexact();
             else
@@ -2558,6 +2639,14 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "sqrtrexreginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "sqrtrexmeminexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtrexmeminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
+    RunFpieeeCase(ExePath, "sqrtbaseinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtbaseinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
+    RunFpieeeCase(ExePath, "sqrtsibinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtsibinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
+    RunFpieeeCase(ExePath, "sqrtdisp8inexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtdisp8inexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
+    RunFpieeeCase(ExePath, "sqrtdisp32inexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtdisp32inexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "sqrtinvalidexecute", "fp:c0000090:0:0:1:1:0:0:5:10:18:10:1:1:c000000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtinvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:1:c000000000000000:0:0:0:0:0:0:c000000000000000:0;");
     RunFpieeeCase(ExePath, "sqrtdirinexactdownexecute", "fp:c000008f:0:0:1:1:1:0:5:1:9:1:1:1:4000000000000000:0:0:0:0:6:0:0:1;");
