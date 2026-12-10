@@ -40,3 +40,36 @@ typedef struct _CONDRV_NEXT_REQUEST_REPLY
     ULONG Output;
     ULONG OutSize;
 } CONDRV_NEXT_REQUEST_REPLY, *PCONDRV_NEXT_REQUEST_REPLY;
+
+#define CONDRV_CONNECT_EA_NAME "CONDRVCONNECT"
+#define CONDRV_CONNECT_PATH    261
+#define CONDRV_CONNECT_APP     128
+
+typedef struct _CONDRV_CONNECT_COORD
+{
+    SHORT X;
+    SHORT Y;
+} CONDRV_CONNECT_COORD;
+
+typedef struct _CONDRV_CONNECT_MESSAGE
+{
+    ULONG IconId;
+    ULONG HotKey;
+    ULONG StartupFlags;
+    USHORT FillAttribute;
+    USHORT ShowWindow;
+    CONDRV_CONNECT_COORD ScreenBufferSize;
+    CONDRV_CONNECT_COORD WindowSize;
+    CONDRV_CONNECT_COORD WindowOrigin;
+    ULONG ProcessGroupId;
+    BOOLEAN ConsoleApp;
+    BOOLEAN WindowVisible;
+    USHORT TitleLength;
+    WCHAR Title[CONDRV_CONNECT_PATH];
+    USHORT ApplicationNameLength;
+    WCHAR ApplicationName[CONDRV_CONNECT_APP];
+    USHORT CurrentDirectoryLength;
+    WCHAR CurrentDirectory[CONDRV_CONNECT_PATH];
+} CONDRV_CONNECT_MESSAGE, *PCONDRV_CONNECT_MESSAGE;
+
+C_ASSERT(sizeof(CONDRV_CONNECT_MESSAGE) == 1340);

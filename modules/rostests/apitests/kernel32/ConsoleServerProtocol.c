@@ -229,6 +229,29 @@ typedef struct _CONSOLE_SETTITLE_MSG
     BOOLEAN Unicode;
 } CONSOLE_SETTITLE_MSG;
 
+typedef struct _CONSOLE_SERVER_MSG
+{
+    ULONG IconId;
+    ULONG HotKey;
+    ULONG StartupFlags;
+    USHORT FillAttribute;
+    USHORT ShowWindow;
+    COORD ScreenBufferSize;
+    COORD WindowSize;
+    COORD WindowOrigin;
+    ULONG ProcessGroupId;
+    BOOLEAN ConsoleApp;
+    BOOLEAN WindowVisible;
+    USHORT TitleLength;
+    WCHAR Title[MAX_PATH + 1];
+    USHORT ApplicationNameLength;
+    WCHAR ApplicationName[128];
+    USHORT CurrentDirectoryLength;
+    WCHAR CurrentDirectory[MAX_PATH + 1];
+} CONSOLE_SERVER_MSG;
+
+C_ASSERT(sizeof(CONSOLE_SERVER_MSG) == 1340);
+
 typedef struct _CONSOLE_FILLCONSOLEOUTPUT_MSG
 {
     COORD WriteCoord;
@@ -534,7 +557,7 @@ StartChild(HANDLE Reference)
     STARTUPINFOEXW Startup = { { sizeof(Startup) } };
     PROCESS_INFORMATION Process;
     BASE_PSEUDO_CONSOLE *PseudoConsole;
-    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64], Directory[MAX_PATH];
     SIZE_T Size = 0;
     BOOL Success;
 
@@ -547,7 +570,20 @@ StartChild(HANDLE Reference)
     ok(InitializeProcThreadAttributeList(Startup.lpAttributeList, 1, 0, &Size), "InitializeProcThreadAttributeList failed: %lu\n", GetLastError());
     ok(UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PseudoConsole, sizeof(HPCON), NULL, NULL),
        "UpdateProcThreadAttribute failed: %lu\n", GetLastError());
-    Success = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &Startup.StartupInfo, &Process);
+    GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
+    Startup.StartupInfo.lpTitle = (LPWSTR)L"srv-start-title";
+    Startup.StartupInfo.dwFlags = STARTF_USEFILLATTRIBUTE | STARTF_USESHOWWINDOW | STARTF_USECOUNTCHARS |
+                                  STARTF_USESIZE | STARTF_USEPOSITION;
+    Startup.StartupInfo.dwFillAttribute = 0x1e;
+    Startup.StartupInfo.wShowWindow = 7;
+    Startup.StartupInfo.dwXCountChars = 90;
+    Startup.StartupInfo.dwYCountChars = 250;
+    Startup.StartupInfo.dwXSize = 640;
+    Startup.StartupInfo.dwYSize = 480;
+    Startup.StartupInfo.dwX = 11;
+    Startup.StartupInfo.dwY = 22;
+    Success = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, Directory,
+                             &Startup.StartupInfo, &Process);
     ok(Success, "CreateProcessW failed: %lu\n", GetLastError());
     DeleteProcThreadAttributeList(Startup.lpAttributeList);
     HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
@@ -1121,6 +1157,41 @@ START_TEST(ConsoleServerProtocol)
                 ok(Descriptor->Process == GetProcessId(Child), "CONNECT is from process %I64u, the child is %lu\n",
                    (ULONGLONG)Descriptor->Process, GetProcessId(Child));
                 Connected = TRUE;
+                {
+                    CONSOLE_SERVER_MSG Connect;
+                    WCHAR Directory[MAX_PATH + 1];
+
+                    ok_long(Descriptor->InputSize, sizeof(Connect));
+                    ok_long(Descriptor->OutputSize, sizeof(Connection));
+                    ZeroMemory(&Connect, sizeof(Connect));
+                    Status = Transfer(&State, IOCTL_CONDRV_READ_INPUT, Descriptor, 0, &Connect,
+                                      min(Descriptor->InputSize, sizeof(Connect)));
+                    ok_ntstatus(Status, STATUS_SUCCESS);
+                    ok_long(Connect.IconId, 0);
+                    ok_long(Connect.HotKey, 0);
+                    ok_long(Connect.StartupFlags, STARTF_USEFILLATTRIBUTE | STARTF_USESHOWWINDOW | STARTF_USECOUNTCHARS |
+                                                  STARTF_USESIZE | STARTF_USEPOSITION);
+                    ok_long(Connect.FillAttribute, 0x1e);
+                    ok_long(Connect.ShowWindow, 7);
+                    ok(Connect.ScreenBufferSize.X == 90 && Connect.ScreenBufferSize.Y == 250, "CONNECT buffer size %d x %d\n",
+                       Connect.ScreenBufferSize.X, Connect.ScreenBufferSize.Y);
+                    ok(Connect.WindowSize.X == 640 && Connect.WindowSize.Y == 480, "CONNECT window size %d x %d\n",
+                       Connect.WindowSize.X, Connect.WindowSize.Y);
+                    ok(Connect.WindowOrigin.X == 11 && Connect.WindowOrigin.Y == 22, "CONNECT window origin %d, %d\n",
+                       Connect.WindowOrigin.X, Connect.WindowOrigin.Y);
+                    ok_long(Connect.ProcessGroupId, NtCurrentPeb()->ProcessParameters->ProcessGroupId);
+                    ok_long(Connect.ConsoleApp, TRUE);
+                    ok_long(Connect.WindowVisible, TRUE);
+                    ok(!wcscmp(Connect.Title, L"srv-start-title"), "CONNECT title \"%ls\"\n", Connect.Title);
+                    ok_long(Connect.TitleLength, wcslen(Connect.Title) * sizeof(WCHAR));
+                    ok(!_wcsicmp(Connect.ApplicationName, L"k32.exe") || !_wcsicmp(Connect.ApplicationName, L"kernel32_apitest.exe"),
+                       "CONNECT application \"%ls\"\n", Connect.ApplicationName);
+                    ok_long(Connect.ApplicationNameLength, wcslen(Connect.ApplicationName) * sizeof(WCHAR));
+                    GetSystemDirectoryW(Directory, MAX_PATH);
+                    StringCchCatW(Directory, ARRAYSIZE(Directory), L"\\");
+                    ok(!_wcsicmp(Connect.CurrentDirectory, Directory), "CONNECT directory \"%ls\"\n", Connect.CurrentDirectory);
+                    ok_long(Connect.CurrentDirectoryLength, wcslen(Connect.CurrentDirectory) * sizeof(WCHAR));
+                }
                 Connection.Process = COOKIE_PROCESS;
                 Connection.Input = COOKIE_INPUT;
                 Connection.Output = COOKIE_OUTPUT;

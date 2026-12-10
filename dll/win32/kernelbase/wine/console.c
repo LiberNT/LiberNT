@@ -388,22 +388,92 @@ static void register_ctrl_routine( void )
 }
 #endif
 
-static BOOL create_console_connection( HANDLE root )
+#ifdef __REACTOS__
+static USHORT copy_connect_string( WCHAR *dst, size_t count, const WCHAR *src, size_t len )
+{
+    len = min( len, count - 1 );
+    memcpy( dst, src, len * sizeof(WCHAR) );
+    dst[len] = 0;
+    return len * sizeof(WCHAR);
+}
+
+static void fill_connect_message( CONDRV_CONNECT_MESSAGE *msg, BOOL visible )
+{
+    RTL_USER_PROCESS_PARAMETERS *params = RtlGetCurrentPeb()->ProcessParameters;
+    const WCHAR *image = params->ImagePathName.Buffer;
+    size_t image_len = params->ImagePathName.Length / sizeof(WCHAR), start = image_len;
+    IMAGE_NT_HEADERS *nt = RtlImageNtHeader( GetModuleHandleW( NULL ) );
+
+    memset( msg, 0, sizeof(*msg) );
+    /* TODO: send the hot key and the icon the process was started with */
+    msg->StartupFlags          = params->dwFlags;
+    msg->FillAttribute         = params->dwFillAttribute;
+    msg->ShowWindow            = params->wShowWindow;
+    msg->ScreenBufferSize.X    = params->dwXCountChars;
+    msg->ScreenBufferSize.Y    = params->dwYCountChars;
+    msg->WindowSize.X          = params->dwXSize;
+    msg->WindowSize.Y          = params->dwYSize;
+    msg->WindowOrigin.X        = params->dwX;
+    msg->WindowOrigin.Y        = params->dwY;
+    msg->ProcessGroupId        = params->ProcessGroupId;
+    msg->ConsoleApp            = nt && nt->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
+    msg->WindowVisible         = visible;
+    msg->TitleLength = copy_connect_string( msg->Title, ARRAY_SIZE(msg->Title), params->WindowTitle.Buffer,
+                                            params->WindowTitle.Length / sizeof(WCHAR) );
+    while (start && image[start - 1] != '\\' && image[start - 1] != '/') start--;
+    msg->ApplicationNameLength = copy_connect_string( msg->ApplicationName, ARRAY_SIZE(msg->ApplicationName),
+                                                      image + start, image_len - start );
+    msg->CurrentDirectoryLength = copy_connect_string( msg->CurrentDirectory, ARRAY_SIZE(msg->CurrentDirectory),
+                                                       params->CurrentDirectory.DosPath.Buffer,
+                                                       params->CurrentDirectory.DosPath.Length / sizeof(WCHAR) );
+}
+#endif
+
+static BOOL create_console_connection_ex( HANDLE root, BOOL visible )
 {
     OBJECT_ATTRIBUTES attr = {sizeof(attr)};
     UNICODE_STRING string;
     IO_STATUS_BLOCK iosb;
     NTSTATUS status;
+#ifdef __REACTOS__
+    static const char ea_name[] = CONDRV_CONNECT_EA_NAME;
+    struct connect_ea
+    {
+        ULONG next;
+        UCHAR flags;
+        UCHAR name_length;
+        USHORT value_length;
+        char name[sizeof(ea_name)];
+        CONDRV_CONNECT_MESSAGE value;
+    } *ea;
+    ULONG ea_length = FIELD_OFFSET( struct connect_ea, name ) + sizeof(ea_name) + sizeof(CONDRV_CONNECT_MESSAGE);
+
+    if (!(ea = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ea) )))
+        return set_ntstatus( STATUS_NO_MEMORY );
+    ea->name_length = sizeof(ea_name) - 1;
+    ea->value_length = sizeof(CONDRV_CONNECT_MESSAGE);
+    memcpy( ea->name, ea_name, sizeof(ea_name) );
+    fill_connect_message( (CONDRV_CONNECT_MESSAGE *)(ea->name + sizeof(ea_name)), visible );
+#endif
 
     RtlInitUnicodeString( &string, root ? L"Connection" : L"\\Device\\ConDrv\\Connection" );
     attr.RootDirectory = root;
     attr.ObjectName = &string;
+#ifdef __REACTOS__
+    status = NtCreateFile( &console_connection, FILE_WRITE_PROPERTIES | FILE_READ_PROPERTIES | SYNCHRONIZE, &attr,
+                           &iosb, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN, FILE_NON_DIRECTORY_FILE, ea, ea_length );
+    HeapFree( GetProcessHeap(), 0, ea );
+    if (!status && root) register_ctrl_routine();
+#else
     status = NtCreateFile( &console_connection, FILE_WRITE_PROPERTIES | FILE_READ_PROPERTIES | SYNCHRONIZE, &attr,
                            &iosb, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0 );
-#ifdef __REACTOS__
-    if (!status && root) register_ctrl_routine();
 #endif
     return set_ntstatus( status );
+}
+
+static BOOL create_console_connection( HANDLE root )
+{
+    return create_console_connection_ex( root, TRUE );
 }
 
 static BOOL init_console_std_handles( BOOL override_all )
@@ -877,7 +947,7 @@ static BOOL alloc_console( BOOL headless )
     }
 #endif
 
-    if (!ret || !create_console_connection( console)) goto error;
+    if (!ret || !create_console_connection_ex( console, !headless )) goto error;
     if (!init_console_std_handles( !(app_si.dwFlags & STARTF_USESTDHANDLES) )) goto error;
 
     RtlGetCurrentPeb()->ProcessParameters->ConsoleHandle = console;
