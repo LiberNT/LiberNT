@@ -40,6 +40,21 @@ static inline int IsLeapYear(int Year)
     return Year % 4 == 0 && (Year % 100 != 0 || Year % 400 == 0) ? 1 : 0;
 }
 
+static int
+TIME_TransitionDay(const SYSTEMTIME *Date, const SYSTEMTIME *Rule)
+{
+    int Day;
+
+    if (Rule->wYear)
+        return Rule->wDay;
+
+    Day = (6 + Rule->wDayOfWeek - Date->wDayOfWeek + Date->wDay) % 7 + 1;
+    Day += 7 * (Rule->wDay - 1);
+    if (Day > MonthLengths[Date->wMonth == 2 && IsLeapYear(Date->wYear)][Date->wMonth - 1])
+        Day -= 7;
+    return Day;
+}
+
 /***********************************************************************
  *  TIME_DayLightCompareDate
  *
@@ -67,28 +82,7 @@ TIME_DayLightCompareDate(const SYSTEMTIME *date, const SYSTEMTIME *compareDate)
     if (date->wMonth > compareDate->wMonth)
         return 1; /* We are in a month after the date limit. */
 
-    /* if year is 0 then date is in day-of-week format, otherwise
-     * it's absolute date.
-     */
-    if (compareDate->wYear == 0)
-    {
-        WORD First;
-        /* compareDate->wDay is interpreted as number of the week in the month
-         * 5 means: the last week in the month */
-        int weekofmonth = compareDate->wDay;
-          /* calculate the day of the first DayOfWeek in the month */
-        First = ( 6 + compareDate->wDayOfWeek - date->wDayOfWeek + date->wDay 
-               ) % 7 + 1;
-        limit_day = First + 7 * (weekofmonth - 1);
-        /* check needed for the 5th weekday of the month */
-        if(limit_day > MonthLengths[date->wMonth==2 && IsLeapYear(date->wYear)]
-                [date->wMonth - 1])
-            limit_day -= 7;
-    }
-    else
-    {
-       limit_day = compareDate->wDay;
-    }
+    limit_day = TIME_TransitionDay(date, compareDate);
 
     /* convert to seconds */
     limit_day = ((limit_day * 24 + compareDate->wHour) * 60 +
@@ -100,6 +94,25 @@ TIME_DayLightCompareDate(const SYSTEMTIME *date, const SYSTEMTIME *compareDate)
 
     return date->wMilliseconds < compareDate->wMilliseconds ? -1 :
            date->wMilliseconds > compareDate->wMilliseconds ? 1 : 0;
+}
+
+static BOOL
+TIME_DaylightTransitionFirst(const TIME_ZONE_INFORMATION *Zone, WORD Year)
+{
+    SYSTEMTIME Daylight = Zone->DaylightDate;
+    SYSTEMTIME FirstDay = { Year, Daylight.wMonth, 0, 1 };
+    FILETIME FileTime;
+
+    if (Daylight.wMonth != Zone->StandardDate.wMonth)
+        return Daylight.wMonth < Zone->StandardDate.wMonth;
+
+    if (!SystemTimeToFileTime(&FirstDay, &FileTime) || !FileTimeToSystemTime(&FileTime, &FirstDay))
+        return FALSE;
+
+    Daylight.wDay = TIME_TransitionDay(&FirstDay, &Daylight);
+    Daylight.wDayOfWeek = (FirstDay.wDayOfWeek + Daylight.wDay - 1) % 7;
+    Daylight.wYear = Year;
+    return TIME_DayLightCompareDate(&Daylight, &Zone->StandardDate) < 0;
 }
 
 /***********************************************************************
@@ -188,12 +201,8 @@ TIME_CompTimeZoneID( const TIME_ZONE_INFORMATION *pTZinfo, FILETIME *lpFileTime,
             afterDaylightDate = SysTime.wYear > year;
 
         retval = TIME_ZONE_ID_STANDARD;
-        if( pTZinfo->DaylightDate.wMonth <  pTZinfo->StandardDate.wMonth ) {
-            /* Northern hemisphere */
-            if( beforeStandardDate && afterDaylightDate )
-                retval = TIME_ZONE_ID_DAYLIGHT;
-        } else    /* Down south */
-            if( beforeStandardDate || afterDaylightDate )
+        if (TIME_DaylightTransitionFirst(pTZinfo, year) ?
+            beforeStandardDate && afterDaylightDate : beforeStandardDate || afterDaylightDate)
             retval = TIME_ZONE_ID_DAYLIGHT;
     } else 
         /* No transition date */

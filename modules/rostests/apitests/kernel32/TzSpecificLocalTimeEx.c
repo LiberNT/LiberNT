@@ -309,6 +309,31 @@ static void TestAnnualTransitions(void)
     CheckConversions(Cases, ARRAY_SIZE(Cases));
 }
 
+static void TestSameMonthTransitions(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Fiji Standard Time", TRUE,
+          { 2021, 1, 6, 16, 13, 59, 0, 0 }, { 2021, 1, 0, 17, 2, 59, 0, 0 } },
+        { L"Fiji Standard Time", TRUE,
+          { 2021, 1, 6, 16, 14, 0, 0, 0 }, { 2021, 1, 0, 17, 2, 0, 0, 0 } },
+        { L"Fiji Standard Time", TRUE,
+          { 2021, 7, 4, 1, 0, 0, 0, 0 }, { 2021, 7, 4, 1, 12, 0, 0, 0 } },
+        { L"Fiji Standard Time", FALSE,
+          { 2021, 7, 4, 1, 12, 0, 0, 0 }, { 2021, 7, 4, 1, 0, 0, 0, 0 } },
+        { L"Tonga Standard Time", TRUE,
+          { 2017, 1, 6, 14, 12, 59, 0, 0 }, { 2017, 1, 0, 15, 2, 59, 0, 0 } },
+        { L"Tonga Standard Time", TRUE,
+          { 2017, 1, 6, 14, 13, 0, 0, 0 }, { 2017, 1, 0, 15, 2, 0, 0, 0 } },
+        { L"Tonga Standard Time", TRUE,
+          { 2017, 7, 6, 1, 0, 0, 0, 0 }, { 2017, 7, 6, 1, 13, 0, 0, 0 } },
+        { L"Tonga Standard Time", FALSE,
+          { 2017, 7, 6, 1, 12, 0, 0, 0 }, { 2017, 6, 5, 30, 23, 0, 0, 0 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
+}
+
 static void TestMissingYearRules(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION,
                                                       LPTIME_ZONE_INFORMATION))
 {
@@ -409,6 +434,7 @@ START_TEST(GetTimeZoneInformationForYear)
     TestFractionalTransitions();
     TestAnnualTransitions();
     TestSeasonalTransitions();
+    TestSameMonthTransitions();
 }
 
 static void TestCurrentZone(void)
