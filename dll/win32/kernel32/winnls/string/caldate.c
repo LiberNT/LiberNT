@@ -1237,8 +1237,14 @@ UpdateCalendarDayOfWeek(
 {
     LONG Days;
 
-    if (!CAL_ToDays(lpCalDateTime, CAL_FIRST_YEAR, &Days))
+    if (!CAL_ToDays(lpCalDateTime, 1, &Days))
         return FALSE;
+
+    if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
+    {
+        SetLastError(ERROR_NOT_OWNER);
+        return FALSE;
+    }
 
     lpCalDateTime->DayOfWeek = CAL_DayOfWeek(Days);
     if (lpCalDateTime->CalId != CAL_HIJRI && lpCalDateTime->CalId != CAL_PERSIAN)
