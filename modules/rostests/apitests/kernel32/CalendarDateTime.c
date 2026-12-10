@@ -3023,6 +3023,41 @@ static void TestHijriUnsupportedAdjustmentMonth(void)
     }
 }
 
+static void TestHijriWeekdayLastError(void)
+{
+    static const struct
+    {
+        CALDATETIME Input;
+        UINT Weekday;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_HIJRI, 1, 1444, 12, 1, 7}, 1, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1444, 12, 29, 7}, 1, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 12, 30, 7}, 6, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1, 12, 29, 7}, 0, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 11, 1, 7}, 3, 0xdeadbeef},
+        {{CAL_HIJRI, 1, 1, 12, 30, 7}, 7, ERROR_INVALID_PARAMETER},
+        {{CAL_PERSIAN, 1, 1403, 12, 1, 7}, 3, 0xdeadbeef},
+        {{CAL_GREGORIAN, 1, 2024, 12, 1, 7}, 0, ERROR_SUCCESS},
+    };
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Input;
+        SetLastError(0xdeadbeef);
+        Ret = pUpdateCalendarDayOfWeek(&Date);
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Error != ERROR_INVALID_PARAMETER) && Error == Cases[i].Error &&
+           Date.DayOfWeek == Cases[i].Weekday,
+           "Case %u returned %d, error %lu, weekday %u\n", i, Ret, Error, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -3076,6 +3111,7 @@ START_TEST(CalendarDateTime)
     TestHijriAdjustmentLastError();
     TestJapaneseAdjustmentLowerResult();
     TestHijriUnsupportedAdjustmentMonth();
+    TestHijriWeekdayLastError();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
