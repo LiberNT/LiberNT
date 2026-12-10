@@ -192,10 +192,7 @@ struct Compositor
     HMODULE Runtime, Dxgi, Compiler, TraceProvider;
     HWND Window;
     IDXGIAdapter1 *PreparedAdapter;
-    HANDLE PrepareThread;
-    DWORD PrepareOwner;
-    BOOL PrepareOk;
-    LONG PrepareFinished;
+    DWM_GPU_PREPARE Prepare;
     /* The primary monitor's part of the canvas, which Window, SwapChain and BackBuffer show. */
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
@@ -2083,13 +2080,12 @@ static void PublishCompositionInfo(void)
 }
 
 static BOOL FinishPrepare(void);
-static void PrepareDevice(void);
-static DWORD WINAPI PrepareDeviceThread(LPVOID Parameter);
+static BOOL PrepareDevice(void *Context);
 
 BOOL
 DwmD3dPrepare(void)
 {
-    if (State.PrepareThread != NULL)
+    if (DwmGpuPrepareStarted(&State.Prepare))
         return TRUE;
     if (State.Device != NULL)
         return TRUE;
@@ -2120,32 +2116,22 @@ DwmD3dPrepare(void)
             SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
     }
     DwmGpuLog("DWM: preparing the Direct3D device\n");
-    State.PrepareOk = FALSE;
-    State.PrepareFinished = 0;
-    State.PrepareOwner = GetCurrentThreadId();
-    State.PrepareThread = CreateThread(NULL, 0, PrepareDeviceThread, NULL, 0, NULL);
-    if (State.PrepareThread != NULL)
+    DwmGpuPrepareStart(&State.Prepare, PrepareDevice, NULL);
+    if (DwmGpuPrepareRunning(&State.Prepare))
         return TRUE;
-    PrepareDevice();
     return FinishPrepare();
 }
 
 BOOL
 DwmD3dPreparing(void)
 {
-    return State.PrepareThread != NULL && InterlockedCompareExchange(&State.PrepareFinished, 0, 0) == 0;
+    return DwmGpuPrepareRunning(&State.Prepare);
 }
 
 static BOOL
 FinishPrepare(void)
 {
-    if (State.PrepareThread != NULL)
-    {
-        WaitForSingleObject(State.PrepareThread, INFINITE);
-        CloseHandle(State.PrepareThread);
-        State.PrepareThread = NULL;
-    }
-    if (State.PrepareOk)
+    if (DwmGpuPrepareFinish(&State.Prepare))
     {
         assert(State.Device != NULL && State.PreparedAdapter != NULL);
         DwmGpuLog("DWM: Direct3D device prepared\n");
@@ -2155,10 +2141,11 @@ FinishPrepare(void)
     return FALSE;
 }
 
-static void
-PrepareDevice(void)
+static BOOL
+PrepareDevice(void *Context)
 {
-    assert(State.Device == NULL && State.PreparedAdapter == NULL && !State.PrepareOk);
+    UNREFERENCED_PARAMETER(Context);
+    assert(State.Device == NULL && State.PreparedAdapter == NULL);
     if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
     if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
@@ -2168,20 +2155,10 @@ PrepareDevice(void)
         CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)))
     {
         State.PreparedAdapter = Adapter;
-        State.PrepareOk = TRUE;
-        return;
+        return TRUE;
     }
     Release(Adapter);
-}
-
-static DWORD WINAPI
-PrepareDeviceThread(LPVOID Parameter)
-{
-    UNREFERENCED_PARAMETER(Parameter);
-    PrepareDevice();
-    InterlockedExchange(&State.PrepareFinished, 1);
-    PostThreadMessageW(State.PrepareOwner, WM_NULL, 0, 0);
-    return 0;
+    return FALSE;
 }
 
 BOOL
@@ -2193,7 +2170,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
         return FALSE;
     if (!DwmD3dPrepare() || DwmD3dPreparing())
         return FALSE;
-    if (State.PrepareThread != NULL && !FinishPrepare())
+    if (DwmGpuPrepareStarted(&State.Prepare) && !FinishPrepare())
         return FALSE;
     assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
     LUID PrimaryAdapter;
@@ -2388,13 +2365,7 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
 void
 DwmD3dShutdown(void)
 {
-    if (State.PrepareThread != NULL)
-    {
-        WaitForSingleObject(State.PrepareThread, INFINITE);
-        CloseHandle(State.PrepareThread);
-        State.PrepareThread = NULL;
-    }
-    State.PrepareOk = FALSE;
+    (void)DwmGpuPrepareFinish(&State.Prepare);
     if (State.Active)
         DwmRemoveCompositionInfo(HKEY_CURRENT_USER);
     if (State.TraceProvider)
