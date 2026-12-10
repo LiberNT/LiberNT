@@ -2139,6 +2139,80 @@ static void test_localized_control_types(IUIAutomation *uia, HWND hwnd)
     IUIAutomationCacheRequest_Release(request);
 }
 
+static OLECHAR programmatic_sentinel;
+
+static void test_programmatic_names(IUIAutomation *uia)
+{
+    static const struct
+    {
+        BOOL pattern;
+        int identifier;
+        const WCHAR *name;
+    }
+    names[] =
+    {
+        {FALSE, UIA_RuntimeIdPropertyId, L"RuntimeId"},
+        {FALSE, UIA_NamePropertyId, L"Name"},
+        {FALSE, UIA_LocalizedControlTypePropertyId, L"LocalizedControlType"},
+        {FALSE, UIA_ValueValuePropertyId, L"ValuePattern.Value"},
+        {FALSE, UIA_Selection2LastSelectedItemPropertyId, L"Selection2.LastSelectedItem"},
+        {FALSE, UIA_IsDialogPropertyId, L"IsDialog"},
+        {FALSE, 30175, L"IsStructuredMarkupPatternAvailable"},
+        {FALSE, INT_MIN, NULL},
+        {FALSE, 29999, NULL},
+        {FALSE, 30176, NULL},
+        {FALSE, INT_MAX, NULL},
+        {TRUE, UIA_InvokePatternId, L"InvokePattern"},
+        {TRUE, UIA_LegacyIAccessiblePatternId, L"LegacyIAccessiblePattern"},
+        {TRUE, UIA_TextPattern2Id, L"TextPattern2"},
+        {TRUE, UIA_TransformPattern2Id, L"TransformPattern2"},
+        {TRUE, 10034, L"SelectionPattern2"},
+        {TRUE, 10035, L"StructuredMarkupPattern"},
+        {TRUE, INT_MIN, NULL},
+        {TRUE, 9999, NULL},
+        {TRUE, 10036, NULL},
+        {TRUE, INT_MAX, NULL},
+    };
+    BSTR name, first = NULL, next = NULL;
+    HRESULT hr;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+    {
+        winetest_push_context("%s %d", names[i].pattern ? "pattern" : "property", names[i].identifier);
+        name = &programmatic_sentinel;
+        if (names[i].pattern)
+            hr = IUIAutomation_GetPatternProgrammaticName(uia, names[i].identifier, &name);
+        else
+            hr = IUIAutomation_GetPropertyProgrammaticName(uia, names[i].identifier, &name);
+        if (names[i].name)
+        {
+            ok(hr == S_OK && name && name != &programmatic_sentinel, "Getting the name returned %#lx, %p\n", hr, name);
+            if (name && name != &programmatic_sentinel)
+                ok(!lstrcmpW(name, names[i].name), "Got %s, expected %s\n",
+                        wine_dbgstr_w(name), wine_dbgstr_w(names[i].name));
+        }
+        else
+            ok(hr == E_INVALIDARG && !name, "Getting an unknown name returned %#lx, %p\n", hr, name);
+        if (name != &programmatic_sentinel)
+            SysFreeString(name);
+        winetest_pop_context();
+    }
+
+    hr = IUIAutomation_GetPropertyProgrammaticName(uia, UIA_NamePropertyId, NULL);
+    ok(hr == E_POINTER, "Null property name output returned %#lx\n", hr);
+    hr = IUIAutomation_GetPatternProgrammaticName(uia, UIA_InvokePatternId, NULL);
+    ok(hr == E_POINTER, "Null pattern name output returned %#lx\n", hr);
+
+    hr = IUIAutomation_GetPropertyProgrammaticName(uia, UIA_NamePropertyId, &first);
+    ok(hr == S_OK && first, "Getting the first BSTR returned %#lx, %p\n", hr, first);
+    hr = IUIAutomation_GetPropertyProgrammaticName(uia, UIA_NamePropertyId, &next);
+    ok(hr == S_OK && next && first != next, "Getting another BSTR returned %#lx, %p\n", hr, next);
+    if (next != first)
+        SysFreeString(next);
+    SysFreeString(first);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -2172,6 +2246,7 @@ START_TEST(StringProperties)
         test_structured_integers(uia, hwnd);
         test_annotation_properties(uia, hwnd);
         test_localized_control_types(uia, hwnd);
+        test_programmatic_names(uia);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);

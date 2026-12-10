@@ -5025,16 +5025,39 @@ static HRESULT WINAPI uia_iface_get_ProxyFactoryMapping(IUIAutomation6 *iface,
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_make_programmatic_name(const WCHAR *value, BSTR *name)
+{
+    if (!name)
+        return E_POINTER;
+    *name = NULL;
+    if (!value)
+        return E_INVALIDARG;
+    *name = SysAllocString(value);
+    return *name ? S_OK : E_OUTOFMEMORY;
+}
+#endif
+
 static HRESULT WINAPI uia_iface_GetPropertyProgrammaticName(IUIAutomation6 *iface, PROPERTYID prop_id, BSTR *out_name)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %d, %p\n", iface, prop_id, out_name);
+    return uia_make_programmatic_name(uia_property_programmatic_name(prop_id), out_name);
+#else
     FIXME("%p, %d, %p: stub\n", iface, prop_id, out_name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_GetPatternProgrammaticName(IUIAutomation6 *iface, PATTERNID pattern_id, BSTR *out_name)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %d, %p\n", iface, pattern_id, out_name);
+    return uia_make_programmatic_name(uia_pattern_programmatic_name(pattern_id), out_name);
+#else
     FIXME("%p, %d, %p: stub\n", iface, pattern_id, out_name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_PollForPotentialSupportedPatterns(IUIAutomation6 *iface, IUIAutomationElement *elem,
