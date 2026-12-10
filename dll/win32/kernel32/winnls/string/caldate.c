@@ -830,6 +830,23 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG 
     return TRUE;
 }
 
+static BOOL CAL_ToDaysAllowDayZero(const CALDATETIME *CalDateTime, PLONG Days)
+{
+    CALDATETIME First;
+    BOOL DayZero = CalDateTime && !CalDateTime->Day && !CAL_HasOwnMonths(CalDateTime->CalId);
+
+    if (DayZero)
+    {
+        First = *CalDateTime;
+        First.Day = 1;
+        CalDateTime = &First;
+    }
+    if (!CAL_ToDays(CalDateTime, 1, Days))
+        return FALSE;
+    *Days -= DayZero;
+    return TRUE;
+}
+
 static BOOL CAL_ValidateWeekday(const CALDATETIME *CalDateTime, LONG Days)
 {
     if (CalDateTime->DayOfWeek == CAL_DayOfWeek(Days))
@@ -1255,22 +1272,7 @@ UpdateCalendarDayOfWeek(
 {
     LONG Days;
 
-    if (!lpCalDateTime)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    if (!lpCalDateTime->Day && !CAL_HasOwnMonths(lpCalDateTime->CalId))
-    {
-        CALDATETIME First = *lpCalDateTime;
-
-        First.Day = 1;
-        if (!CAL_ToDays(&First, 1, &Days))
-            return FALSE;
-        --Days;
-    }
-    else if (!CAL_ToDays(lpCalDateTime, 1, &Days))
+    if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
         return FALSE;
 
     if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
@@ -1563,7 +1565,7 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if (!CAL_ToDays(lpCalDateTime, 1, &Days))
+    if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
         return FALSE;
 
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
@@ -1582,7 +1584,8 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    Gregorian = Days >= 0 && CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType);
+    Gregorian = Days >= 0 && lpCalDateTime->Day && CalendarType == lpCalDateTime->CalId &&
+                CAL_IsGregorianFamily(CalendarType);
     if (!Gregorian &&
         !GetCalendarInfoEx(lpszLocale, lpCalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
                            NULL, 0, &CalendarValue))
@@ -1615,7 +1618,7 @@ GetCalendarDateFormatEx(
     else
     {
         CalDateTime = *lpCalDateTime;
-        if (lpCalDateTime->CalId != CAL_JAPAN &&
+        if (lpCalDateTime->Day && lpCalDateTime->CalId != CAL_JAPAN &&
             !CAL_FromDays(lpCalDateTime->CalId, 1, Days, &CalDateTime))
             return FALSE;
 

@@ -2629,6 +2629,45 @@ static void TestCalendarZeroDayWeekday(void)
     }
 }
 
+static void TestCalendarFormatZeroDay(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+        DWORD Flags;
+        LPCWSTR Picture, Text;
+        DWORD Error;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2024, 4, 0, 0}, 0, L"yyyy/MM/dd", L"2024/04/00", ERROR_SUCCESS},
+        {L"en-US", {CAL_GREGORIAN, 1, 2024, 2, 0, 3}, DATE_LONGDATE, NULL, L"Wednesday, February 0, 2024", ERROR_SUCCESS},
+        {L"en-US", {CAL_GREGORIAN, 1, 1, 1, 0, 0}, 0, L"yyyy/MM/dd", L"01/01/00", ERROR_SUCCESS},
+        {L"ja-JP", {CAL_JAPAN, 5, 1, 5, 0, 2}, 0, L"yyyy/MM/dd", L"01/05/00", ERROR_SUCCESS},
+        {L"ko-KR", {CAL_KOREA, 1, 4357, 1, 0, 0}, 0, L"yyyy/MM/dd", L"4357/01/00", ERROR_SUCCESS},
+        {L"th-TH", {CAL_THAI, 1, 2567, 1, 0, 0}, 0, L"yyyy/MM/dd", L"2567/01/00", ERROR_SUCCESS},
+        {L"ja-JP", {CAL_JAPAN, 5, 6, 4, 0, 7}, 0, L"yyyy/MM/dd", NULL, ERROR_NOT_OWNER},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 8, 0, 7}, 0, L"yyyy/MM/dd", NULL, ERROR_INVALID_PARAMETER},
+    };
+    WCHAR Buffer[64] = {0};
+    DWORD Error;
+    UINT i;
+    int Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Date, Cases[i].Picture,
+                                      Buffer, ARRAYSIZE(Buffer));
+        Error = GetLastError();
+        ok(Ret == (Cases[i].Text != NULL) && Error == Cases[i].Error &&
+           (!Ret || !wcscmp(Buffer, Cases[i].Text)),
+           "Case %u returned %d, error %lu, text %s\n", i, Ret, Error, wine_dbgstr_w(Ret ? Buffer : L""));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2673,6 +2712,7 @@ START_TEST(CalendarDateTime)
     TestCalendarFormatEarlyDates();
     TestCalendarFormatYearRangeStatus();
     TestCalendarZeroDayWeekday();
+    TestCalendarFormatZeroDay();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
