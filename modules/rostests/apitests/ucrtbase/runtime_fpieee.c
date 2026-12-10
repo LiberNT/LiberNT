@@ -271,6 +271,44 @@ static void TriggerMemoryMultiplyNegativeOverflow(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerMultiplyDirectedOverflow(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveLarge = DBL_MAX;
+    static volatile double NegativeLarge = -DBL_MAX;
+    static volatile double Factor = 1.1;
+    const volatile double *Large = Negative ? &NegativeLarge : &PositiveLarge;
+    unsigned int Mxcsr = 0;
+
+    __asm__ __volatile__("stmxcsr %[mxcsr]\n\t"
+                         "andl $0xffff9fff, %[mxcsr]\n\t"
+                         "orl %[roundbits], %[mxcsr]\n\t"
+                         "ldmxcsr %[mxcsr]"
+                         : [mxcsr] "+m" (Mxcsr)
+                         : [roundbits] "r" ((RoundingMode & 3) << 13)
+                         : "memory");
+    __asm__ __volatile__("movsd (%[large]), %%xmm0\n\t"
+                         "movsd %[factor], %%xmm1\n\t"
+                         "mulsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "r" (Large), [factor] "m" (Factor)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = Negative ? -DBL_MAX : DBL_MAX;
+    volatile double Factor = 1.1;
+    unsigned int Control = _RC_CHOP;
+
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    _controlfp_s(NULL, Control, _MCW_RC);
+    DivideSink = Large * Factor;
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerAddOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -620,7 +658,18 @@ START_TEST(runtime_fpieee_child)
     {
         if (MultiplyMode)
         {
-            if (strstr(Mode, "round") != NULL)
+            if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                strstr(Mode, "chop") != NULL)
+            {
+                unsigned int RoundingMode = 3;
+
+                if (strstr(Mode, "down") != NULL)
+                    RoundingMode = 1;
+                else if (strstr(Mode, "up") != NULL)
+                    RoundingMode = 2;
+                TriggerMultiplyDirectedOverflow(RoundingMode, strstr(Mode, "neg") != NULL);
+            }
+            else if (strstr(Mode, "round") != NULL)
             {
                 if (MemoryMode)
                     TriggerMemoryMultiplyRoundOverflow();
@@ -811,6 +860,18 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulnegresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:9fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "mulnegmemexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "mulnegmemresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:4:1:1:ffefffffffffffff:0:0:0:1:15:3:9fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "muldownexecute", "fp:c0000091:0:0:1:1:1:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:0:1;");
+    RunFpieeeCase(ExePath, "muldownresume", "fp:c0000091:0:0:-1:1:1:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:1ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulupexecute", "fp:c0000091:0:0:1:1:2:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:0:13:0:0:1;");
+    RunFpieeeCase(ExePath, "mulupresume", "fp:c0000091:0:0:-1:1:2:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:0:13:0:1ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulchopexecute", "fp:c0000091:0:0:1:1:3:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:0:1;");
+    RunFpieeeCase(ExePath, "mulchopresume", "fp:c0000091:0:0:-1:1:3:0:3:4:c:5:1:1:7fefffffffffffff:0:0:0:1:12:3:1ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulnegdownexecute", "fp:c0000091:0:0:1:1:1:0:3:4:c:5:1:1:ffefffffffffffff:0:0:0:0:13:0:0:1;");
+    RunFpieeeCase(ExePath, "mulnegdownresume", "fp:c0000091:0:0:-1:1:1:0:3:4:c:5:1:1:ffefffffffffffff:0:0:0:0:13:0:9ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulnegupexecute", "fp:c0000091:0:0:1:1:2:0:3:4:c:5:1:1:ffefffffffffffff:0:0:0:1:12:3:0:1;");
+    RunFpieeeCase(ExePath, "mulnegupresume", "fp:c0000091:0:0:-1:1:2:0:3:4:c:5:1:1:ffefffffffffffff:0:0:0:1:12:3:9ff1999999999983:0;");
+    RunFpieeeCase(ExePath, "mulnegchopexecute", "fp:c0000091:0:0:1:1:3:0:3:4:c:5:1:1:ffefffffffffffff:0:0:0:1:12:3:0:1;");
+    RunFpieeeCase(ExePath, "mulnegchopresume", "fp:c0000091:0:0:-1:1:3:0:3:4:c:5:1:1:ffefffffffffffff:0:0:0:1:12:3:9ff1999999999983:0;");
     RunFpieeeCase(ExePath, "addexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
     RunFpieeeCase(ExePath, "addresume", "fp:c0000091:0:0:-1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
     RunFpieeeCase(ExePath, "addmemexecute", "fp:c0000091:0:0:1:1:0:0:1:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
