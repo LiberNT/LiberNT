@@ -1271,9 +1271,24 @@ WINAPI
 UpdateCalendarDayOfWeek(
     _Inout_ LPCALDATETIME lpCalDateTime)
 {
+    const CALDATETIME *Input = lpCalDateTime;
+    CALDATETIME Date;
     LONG Days;
 
-    if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
+    if (!lpCalDateTime)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (lpCalDateTime->CalId == CAL_PERSIAN)
+    {
+        Date = *lpCalDateTime;
+        Date.Hour = Date.Minute = Date.Second = Date.Tick = 0;
+        Input = &Date;
+    }
+
+    if (!CAL_ToDaysAllowDayZero(Input, &Days))
         return FALSE;
 
     if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
