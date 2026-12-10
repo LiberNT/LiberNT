@@ -81,6 +81,11 @@ static u32_t seqno, ackno;
 static tcpwnd_size_t recv_acked;
 static u16_t tcplen;
 static u8_t flags;
+#if LWIP_TCP_TIMESTAMPS
+static u32_t tcp_tsval;
+static u8_t tcp_tsval_valid;
+#define TCP_TS_RECENT_IDLE_MAX ((24U * 24U * 60U * 60U * 1000U) / TCP_SLOW_INTERVAL)
+#endif
 
 static u8_t recv_flags;
 static struct pbuf *recv_data;
@@ -102,6 +107,11 @@ tcp_unmatched_syn_option(void)
 static err_t tcp_process(struct tcp_pcb *pcb);
 static void tcp_receive(struct tcp_pcb *pcb);
 static void tcp_parseopt(struct tcp_pcb *pcb);
+#if LWIP_TCP_TIMESTAMPS
+static void tcp_scan_tsopt(void);
+static void tcp_update_ts_recent(struct tcp_pcb *pcb);
+static u8_t tcp_paws_process(struct tcp_pcb *pcb);
+#endif
 
 static void tcp_listen_input(struct tcp_pcb_listen *pcb);
 static void tcp_timewait_input(struct tcp_pcb *pcb);
@@ -256,6 +266,9 @@ tcp_input(struct pbuf *p, struct netif *inp)
       goto dropped;
     }
   }
+#if LWIP_TCP_TIMESTAMPS
+  tcp_scan_tsopt();
+#endif
 
   /* Demultiplex an incoming segment. First, we check if it is destined
      for an active connection. */
@@ -804,6 +817,12 @@ subflow:
 
     /* Parse any options in the SYN. */
     tcp_parseopt(npcb);
+#if LWIP_TCP_TIMESTAMPS
+    if (tcp_tsval_valid) {
+      tcp_update_ts_recent(npcb);
+      tcp_set_flags(npcb, TF_TIMESTAMP);
+    }
+#endif
 #ifdef LWIP_HOOK_TCP_PASSIVE
     if (!reason) {
       LWIP_HOOK_TCP_PASSIVE(pcb, npcb, tcphdr, tcphdr_opt1len, tcphdr_opt2, tcphdr_optlen);
@@ -861,6 +880,14 @@ tcp_timewait_input(struct tcp_pcb *pcb)
   }
 
   LWIP_ASSERT("tcp_timewait_input: invalid pcb", pcb != NULL);
+
+#if LWIP_TCP_TIMESTAMPS
+  if (tcp_paws_process(pcb)) {
+    tcp_ack_now(pcb);
+    tcp_output(pcb);
+    return;
+  }
+#endif
 
   /* - fourth, check the SYN bit, */
   if (flags & TCP_SYN) {
@@ -963,6 +990,13 @@ tcp_process(struct tcp_pcb *pcb)
       return ERR_OK;
     }
   }
+
+#if LWIP_TCP_TIMESTAMPS
+  if (tcp_paws_process(pcb)) {
+    tcp_ack_now(pcb);
+    return ERR_OK;
+  }
+#endif
 
   if ((flags & TCP_SYN) && (pcb->state != SYN_SENT && pcb->state != SYN_RCVD)) {
     /* Cope with new connection attempt after remote end crashed */
@@ -2072,6 +2106,10 @@ static u8_t
 tcp_get_next_optbyte(void)
 {
   u16_t optidx = tcp_optidx++;
+  if (optidx >= tcphdr_optlen) {
+    /* Return 0 for any excess reads (like length fields) */
+    return LWIP_TCP_OPT_EOL;
+  }
   if ((tcphdr_opt2 == NULL) || (optidx < tcphdr_opt1len)) {
     u8_t *opts = (u8_t *)tcphdr + TCP_HLEN;
     return opts[optidx];
@@ -2080,6 +2118,79 @@ tcp_get_next_optbyte(void)
     return tcphdr_opt2[idx];
   }
 }
+
+#if LWIP_TCP_TIMESTAMPS
+static void
+tcp_scan_tsopt(void)
+{
+  tcp_tsval_valid = 0;
+  if (tcphdr_optlen == 0) {
+    return;
+  }
+
+  for (tcp_optidx = 0; tcp_optidx < tcphdr_optlen; ) {
+    u8_t opt = tcp_get_next_optbyte();
+    u8_t len;
+    if (opt == LWIP_TCP_OPT_EOL) {
+      return;
+    }
+    if (opt == LWIP_TCP_OPT_NOP) {
+      continue;
+    }
+    len = tcp_get_next_optbyte();
+    if ((len < 2) || (tcp_optidx - 2 + len) > tcphdr_optlen) {
+      return;
+    }
+    if (opt == LWIP_TCP_OPT_TS) {
+      if (len != LWIP_TCP_OPT_LEN_TS) {
+        return;
+      }
+      tcp_tsval = ((u32_t)tcp_get_next_optbyte() << 24);
+      tcp_tsval |= ((u32_t)tcp_get_next_optbyte() << 16);
+      tcp_tsval |= ((u32_t)tcp_get_next_optbyte() << 8);
+      tcp_tsval |= tcp_get_next_optbyte();
+      tcp_tsval_valid = 1;
+      return;
+    }
+    tcp_optidx = (u16_t)(tcp_optidx + len - 2);
+  }
+}
+
+static void
+tcp_update_ts_recent(struct tcp_pcb *pcb)
+{
+  LWIP_ASSERT("tcp_update_ts_recent: invalid pcb", pcb != NULL);
+
+  pcb->ts_recent = tcp_tsval;
+  pcb->ts_recent_tmr = tcp_ticks;
+}
+
+static u8_t
+tcp_paws_process(struct tcp_pcb *pcb)
+{
+  u8_t ts_recent_expired;
+
+  LWIP_ASSERT("tcp_paws_process: invalid pcb", pcb != NULL);
+
+  if (((pcb->flags & TF_TIMESTAMP) == 0) || !tcp_tsval_valid) {
+    return 0;
+  }
+
+  ts_recent_expired = ((u32_t)(tcp_ticks - pcb->ts_recent_tmr) >= TCP_TS_RECENT_IDLE_MAX);
+  if (TCP_SEQ_LT(tcp_tsval, pcb->ts_recent)) {
+    if (!ts_recent_expired) {
+      return 1;
+    }
+    tcp_update_ts_recent(pcb);
+    return 0;
+  }
+  if (TCP_SEQ_GEQ(tcp_tsval, pcb->ts_recent) &&
+      TCP_SEQ_LEQ(seqno, pcb->ts_lastacksent)) {
+    tcp_update_ts_recent(pcb);
+  }
+  return 0;
+}
+#endif /* LWIP_TCP_TIMESTAMPS */
 
 /**
  * Parses the options contained in the incoming segment.
@@ -2094,9 +2205,6 @@ tcp_parseopt(struct tcp_pcb *pcb)
 {
   u8_t data;
   u16_t mss;
-#if LWIP_TCP_TIMESTAMPS
-  u32_t tsval;
-#endif
 
   LWIP_ASSERT("tcp_parseopt: invalid pcb", pcb != NULL);
 
@@ -2159,21 +2267,7 @@ tcp_parseopt(struct tcp_pcb *pcb)
             LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_parseopt: bad length\n"));
             return;
           }
-          /* TCP timestamp option with valid length */
-          tsval = tcp_get_next_optbyte();
-          tsval |= (tcp_get_next_optbyte() << 8);
-          tsval |= (tcp_get_next_optbyte() << 16);
-          tsval |= ((u32_t)tcp_get_next_optbyte() << 24);
-          if (flags & TCP_SYN) {
-            pcb->ts_recent = lwip_ntohl(tsval);
-            /* Enable sending timestamps in every segment now that we know
-               the remote host supports it. */
-            tcp_set_flags(pcb, TF_TIMESTAMP);
-          } else if (TCP_SEQ_BETWEEN(pcb->ts_lastacksent, seqno, seqno + tcplen)) {
-            pcb->ts_recent = lwip_ntohl(tsval);
-          }
-          /* Advance to next option (6 bytes already read) */
-          tcp_optidx += LWIP_TCP_OPT_LEN_TS - 6;
+          tcp_optidx += LWIP_TCP_OPT_LEN_TS - 2;
           break;
 #endif /* LWIP_TCP_TIMESTAMPS */
 #if LWIP_TCP_SACK_OUT
