@@ -40,6 +40,13 @@ FwArchDebugPutChar(
     return FALSE;
 }
 
+BOOLEAN
+FwArchHasDirectSerial(VOID)
+{
+    /* No direct port write mechanism exists here; the firmware serial port is the only output */
+    return FALSE;
+}
+
 static
 BOOLEAN
 FwArmWritable(
