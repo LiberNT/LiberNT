@@ -640,7 +640,7 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLO
 
     if ((LONGLONG)CalDateTime->Year < MinYear || (LONGLONG)CalDateTime->Year > MaxYear)
     {
-        SetLastError(MinimumYear == 1 && CalDateTime->CalId == CAL_HEBREW && (LONGLONG)CalDateTime->Year < MinYear ?
+        SetLastError(MinimumYear == 1 && CalDateTime->CalId != CAL_PERSIAN ?
                      ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
@@ -746,7 +746,7 @@ static LONG CAL_YearOffset(CALID CalId)
 }
 
 static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
-                                          ULONG MinimumYear, BOOL DateConversion, PULONG GregorianYear)
+                                          ULONG MinimumYear, PULONG GregorianYear)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG Count;
@@ -764,7 +764,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
             Year - (ULONG)CAL_YearOffset(CalId) < MinimumYear ||
             Year - (ULONG)CAL_YearOffset(CalId) > CAL_LAST_YEAR)
         {
-            SetLastError(DateConversion ? CAL_ERROR_DATE_OUT_OF_RANGE : ERROR_NOT_OWNER);
+            SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
         }
         *GregorianYear = Year - (ULONG)CAL_YearOffset(CalId);
@@ -775,7 +775,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
     {
         if (Year < MinimumYear || Year > CAL_LAST_YEAR)
         {
-            SetLastError(DateConversion ? CAL_ERROR_DATE_OUT_OF_RANGE : ERROR_NOT_OWNER);
+            SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
         }
         *GregorianYear = Year;
@@ -784,7 +784,7 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
 
     if (Year < 1 || Year > CAL_LAST_YEAR - Eras[Era - 1].FirstYear + 1)
     {
-        SetLastError(DateConversion ? CAL_ERROR_DATE_OUT_OF_RANGE : ERROR_NOT_OWNER);
+        SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
     *GregorianYear = Eras[Era - 1].FirstYear + Year - 1;
@@ -807,7 +807,7 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG 
         return CAL_OwnToDays(CalDateTime, MinimumYear, Days);
 
     if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year,
-                                         MinimumYear, TRUE, &GregorianYear))
+                                         MinimumYear, &GregorianYear))
         return FALSE;
 
     if (CalDateTime->Month < 1 || CalDateTime->Month > 12 ||
@@ -1245,7 +1245,7 @@ IsCalendarLeapYear(
         return CAL_OwnIsLeapYear(&Context, (LONG)year);
     }
 
-    if (!CAL_GregorianYearFromCalendar(calId, era, year, 1, FALSE, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(calId, era, year, 1, &GregorianYear))
     {
         if (calId == CAL_JAPAN)
             SetLastError(ERROR_NOT_OWNER);
