@@ -153,6 +153,8 @@ extern void func_runtime_se_translator(void);
 extern void func_runtime_assert(void);
 extern void func_runtime_resetstkoflw(void);
 extern void func_runtime_resetstkoflw_child(void);
+extern void func_runtime_fpieee(void);
+extern void func_runtime_fpieee_child(void);
 extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
@@ -667,6 +669,8 @@ const struct test winetest_testlist[] =
     { "runtime_assert", func_runtime_assert },
     { "runtime_resetstkoflw", func_runtime_resetstkoflw },
     { "runtime_resetstkoflw_child", func_runtime_resetstkoflw_child },
+    { "runtime_fpieee", func_runtime_fpieee },
+    { "runtime_fpieee_child", func_runtime_fpieee_child },
     { "runtime_fma3", func_runtime_fma3 },
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },

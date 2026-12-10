@@ -77,6 +77,7 @@ list(APPEND SOURCE
     runtime_se_translator.c
     runtime_assert.c
     runtime_resetstkoflw.c
+    runtime_fpieee.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
