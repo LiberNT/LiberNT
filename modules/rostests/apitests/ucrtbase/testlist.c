@@ -54,6 +54,8 @@ extern void func_runtime_assert(void);
 extern void func_runtime_controlfp_secure(void);
 extern void func_runtime_handler_state(void);
 extern void func_runtime_terminate(void);
+extern void func_runtime_watson(void);
+extern void func_runtime_watson_child(void);
 extern void func_runtime_se_translator(void);
 extern void func_runtime_handlers(void);
 extern void func_runtime_onexit_table(void);
@@ -422,6 +424,8 @@ const struct test winetest_testlist[] =
     { "runtime_controlfp_secure", func_runtime_controlfp_secure },
     { "runtime_handler_state", func_runtime_handler_state },
     { "runtime_terminate", func_runtime_terminate },
+    { "runtime_watson", func_runtime_watson },
+    { "runtime_watson_child", func_runtime_watson_child },
     { "runtime_se_translator", func_runtime_se_translator },
     { "runtime_handlers", func_runtime_handlers },
     { "runtime_onexit_table", func_runtime_onexit_table },
