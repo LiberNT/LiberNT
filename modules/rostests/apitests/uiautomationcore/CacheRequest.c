@@ -1989,6 +1989,234 @@ done:
     DestroyWindow(button);
 }
 
+static IUIAutomationCondition condition_sentinel;
+
+static void check_compound_condition(IUIAutomationCondition *condition, IUIAutomationCondition **children,
+        int count, BOOL is_or, IUIAutomationElement *root)
+{
+    IUIAutomationOrCondition *or_condition = NULL;
+    IUIAutomationAndCondition *and_condition = NULL;
+    IUIAutomationCondition **native = NULL;
+    IUIAutomationElementArray *matches = NULL;
+    SAFEARRAY *array = NULL;
+    HRESULT hr, count_hr, native_hr, array_hr;
+    int reported_count = -1, native_count = -1, length = -1, expected_length;
+    LONG lower = -1, upper = -2, i;
+    VARTYPE type = VT_EMPTY;
+
+    hr = IUIAutomationCondition_QueryInterface(condition, &IID_IUIAutomationAndCondition, (void **)&and_condition);
+    ok(hr == (is_or ? E_NOINTERFACE : S_OK) && !!and_condition == !is_or,
+            "Querying AND returned %#lx, %p\n", hr, and_condition);
+    hr = IUIAutomationCondition_QueryInterface(condition, &IID_IUIAutomationOrCondition, (void **)&or_condition);
+    ok(hr == (is_or ? S_OK : E_NOINTERFACE) && !!or_condition == is_or,
+            "Querying OR returned %#lx, %p\n", hr, or_condition);
+    if (and_condition)
+    {
+        count_hr = IUIAutomationAndCondition_get_ChildCount(and_condition, &reported_count);
+        native_hr = IUIAutomationAndCondition_GetChildrenAsNativeArray(and_condition, &native, &native_count);
+        array_hr = IUIAutomationAndCondition_GetChildren(and_condition, &array);
+        IUIAutomationAndCondition_Release(and_condition);
+    }
+    else if (or_condition)
+    {
+        count_hr = IUIAutomationOrCondition_get_ChildCount(or_condition, &reported_count);
+        native_hr = IUIAutomationOrCondition_GetChildrenAsNativeArray(or_condition, &native, &native_count);
+        array_hr = IUIAutomationOrCondition_GetChildren(or_condition, &array);
+    }
+    if (or_condition)
+        IUIAutomationOrCondition_Release(or_condition);
+    if (!and_condition && !or_condition)
+        return;
+
+    ok(count_hr == S_OK && reported_count == count, "Getting child count returned %#lx, %d\n",
+            count_hr, reported_count);
+    ok(native_hr == S_OK && native_count == count && (native || !count),
+            "Getting native children returned %#lx, %d, %p\n", native_hr, native_count, native);
+    if (native)
+    {
+        for (i = 0; i < native_count; i++)
+        {
+            ok(i < count && native[i] == children[i], "Wrong child %ld: %p\n", i, native[i]);
+            if (native[i])
+                IUIAutomationCondition_Release(native[i]);
+        }
+        CoTaskMemFree(native);
+    }
+    ok(array_hr == S_OK && array, "Getting child SAFEARRAY returned %#lx, %p\n", array_hr, array);
+    if (array)
+    {
+        ok(SafeArrayGetDim(array) == 1, "Wrong number of dimensions\n");
+        hr = SafeArrayGetVartype(array, &type);
+        ok(hr == S_OK && type == VT_UNKNOWN, "Getting child array type returned %#lx, %u\n", hr, type);
+        hr = SafeArrayGetLBound(array, 1, &lower);
+        ok(hr == S_OK && lower == 0, "Getting the lower bound returned %#lx, %ld\n", hr, lower);
+        hr = SafeArrayGetUBound(array, 1, &upper);
+        ok(hr == S_OK && upper == count - 1, "Getting the upper bound returned %#lx, %ld\n", hr, upper);
+        for (i = 0; i < count && type == VT_UNKNOWN; i++)
+        {
+            IUnknown *child = NULL;
+
+            hr = SafeArrayGetElement(array, &i, &child);
+            ok(hr == S_OK && child == (IUnknown *)children[i], "Getting child %ld returned %#lx, %p\n", i, hr, child);
+            if (child)
+                IUnknown_Release(child);
+        }
+        SafeArrayDestroy(array);
+    }
+
+    expected_length = (is_or ? count != 0 : count < 2) ? 2 : 0;
+    hr = IUIAutomationElement_FindAll(root, TreeScope_Children, condition, &matches);
+    ok(hr == S_OK && matches, "Applying compound condition returned %#lx, %p\n", hr, matches);
+    if (matches)
+    {
+        hr = IUIAutomationElementArray_get_Length(matches, &length);
+        ok(hr == S_OK && length == expected_length, "Getting the match count returned %#lx, %d\n", hr, length);
+        IUIAutomationElementArray_Release(matches);
+    }
+}
+
+static void check_compound_error(HRESULT hr, IUIAutomationCondition *condition, HRESULT expected)
+{
+    ok(hr == expected && !condition, "Creating bad condition returned %#lx, %p, expected %#lx\n",
+            hr, condition, expected);
+    if (condition && condition != &condition_sentinel)
+        IUIAutomationCondition_Release(condition);
+}
+
+static void test_compound_conditions(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationCondition *children[2] = {NULL}, *condition;
+    IUIAutomationElement *root = NULL;
+    SAFEARRAY *array;
+    HRESULT hr;
+    LONG index;
+    int count, mode;
+
+    set_tree(hwnd, TRUE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting compound condition root returned %#lx, %p\n", hr, root);
+    if (!root)
+        return;
+    hr = IUIAutomation_CreateTrueCondition(uia, &children[0]);
+    ok(hr == S_OK && children[0], "Creating true condition returned %#lx, %p\n", hr, children[0]);
+    hr = IUIAutomation_CreateFalseCondition(uia, &children[1]);
+    ok(hr == S_OK && children[1], "Creating false condition returned %#lx, %p\n", hr, children[1]);
+    if (!children[0] || !children[1])
+        goto done;
+
+    for (mode = 0; mode < 2; mode++)
+    {
+        HRESULT (WINAPI *create_pair)(IUIAutomation *, IUIAutomationCondition *, IUIAutomationCondition *,
+                IUIAutomationCondition **);
+        HRESULT (WINAPI *create_array)(IUIAutomation *, SAFEARRAY *, IUIAutomationCondition **);
+        HRESULT (WINAPI *create_native)(IUIAutomation *, IUIAutomationCondition **, int, IUIAutomationCondition **);
+
+        create_pair = mode ? uia->lpVtbl->CreateOrCondition : uia->lpVtbl->CreateAndCondition;
+        create_array = mode ? uia->lpVtbl->CreateOrConditionFromArray : uia->lpVtbl->CreateAndConditionFromArray;
+        create_native = mode ? uia->lpVtbl->CreateOrConditionFromNativeArray : uia->lpVtbl->CreateAndConditionFromNativeArray;
+        winetest_push_context("%s", mode ? "OR" : "AND");
+        condition = NULL;
+        hr = create_pair(uia, children[0], children[1], &condition);
+        ok(hr == S_OK && condition, "Creating pair returned %#lx, %p\n", hr, condition);
+        if (condition)
+        {
+            check_compound_condition(condition, children, 2, mode, root);
+            IUIAutomationCondition_Release(condition);
+        }
+
+        for (count = 0; count <= 2; count++)
+        {
+            winetest_push_context("count %d", count);
+            condition = NULL;
+            hr = create_native(uia, children, count, &condition);
+            ok(hr == S_OK && condition, "Creating from native array returned %#lx, %p\n", hr, condition);
+            if (condition)
+            {
+                check_compound_condition(condition, children, count, mode, root);
+                IUIAutomationCondition_Release(condition);
+            }
+
+            array = SafeArrayCreateVector(VT_UNKNOWN, 4, count);
+            ok(array != NULL, "Cannot allocate input array\n");
+            if (array)
+            {
+                for (index = 0; index < count; index++)
+                {
+                    LONG entry = index + 4;
+
+                    hr = SafeArrayPutElement(array, &entry, children[index]);
+                    ok(hr == S_OK, "Setting condition %ld returned %#lx\n", index, hr);
+                }
+                condition = NULL;
+                hr = create_array(uia, array, &condition);
+                ok(hr == S_OK && condition, "Creating from SAFEARRAY returned %#lx, %p\n", hr, condition);
+                SafeArrayDestroy(array);
+                if (condition)
+                {
+                    check_compound_condition(condition, children, count, mode, root);
+                    IUIAutomationCondition_Release(condition);
+                }
+            }
+            winetest_pop_context();
+        }
+
+        winetest_push_context("invalid arguments");
+        condition = &condition_sentinel;
+        hr = create_pair(uia, children[0], NULL, &condition);
+        check_compound_error(hr, condition, E_POINTER);
+        condition = &condition_sentinel;
+        hr = create_native(uia, NULL, 0, &condition);
+        check_compound_error(hr, condition, E_POINTER);
+        condition = &condition_sentinel;
+        hr = create_native(uia, NULL, 1, &condition);
+        check_compound_error(hr, condition, E_POINTER);
+        condition = &condition_sentinel;
+        hr = create_native(uia, children, -1, &condition);
+        check_compound_error(hr, condition, E_INVALIDARG);
+        condition = &condition_sentinel;
+        hr = create_array(uia, NULL, &condition);
+        check_compound_error(hr, condition, E_POINTER);
+
+        array = SafeArrayCreateVector(VT_UNKNOWN, -1, 2);
+        ok(array != NULL, "Cannot allocate input array\n");
+        if (array)
+        {
+            index = -1;
+            hr = SafeArrayPutElement(array, &index, children[0]);
+            ok(hr == S_OK, "Setting the first condition returned %#lx\n", hr);
+            condition = &condition_sentinel;
+            hr = create_array(uia, array, &condition);
+            check_compound_error(hr, condition, E_INVALIDARG);
+            index = 0;
+            hr = SafeArrayPutElement(array, &index, uia);
+            ok(hr == S_OK, "Setting the invalid condition returned %#lx\n", hr);
+            condition = &condition_sentinel;
+            hr = create_array(uia, array, &condition);
+            check_compound_error(hr, condition, E_INVALIDARG);
+            SafeArrayDestroy(array);
+        }
+
+        array = SafeArrayCreateVector(VT_VARIANT, 0, 2);
+        ok(array != NULL, "Cannot allocate variant array\n");
+        if (array)
+        {
+            condition = &condition_sentinel;
+            hr = create_array(uia, array, &condition);
+            check_compound_error(hr, condition, E_INVALIDARG);
+            SafeArrayDestroy(array);
+        }
+        winetest_pop_context();
+        winetest_pop_context();
+    }
+
+done:
+    if (children[1])
+        IUIAutomationCondition_Release(children[1]);
+    if (children[0])
+        IUIAutomationCondition_Release(children[0]);
+    IUIAutomationElement_Release(root);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -2058,6 +2286,7 @@ START_TEST(CacheRequest)
     test_point_standard_hwnd(uia);
     test_fragment_clickable_point(uia, hwnd);
     test_hwnd_clickable_point(uia);
+    test_compound_conditions(uia, hwnd);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

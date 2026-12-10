@@ -27,146 +27,184 @@ static HRESULT get_uia_condition_struct_from_iface(IUIAutomationCondition *condi
 /*
  * IUIAutomationOrCondition interface.
  */
-struct uia_or_condition {
-    IUIAutomationOrCondition IUIAutomationOrCondition_iface;
+struct uia_and_or_condition {
+    union {
+        IUIAutomationAndCondition and_iface;
+        IUIAutomationOrCondition or_iface;
+    } u;
     LONG ref;
 
     IUIAutomationCondition **child_ifaces;
-    int child_count;
-
     struct UiaAndOrCondition condition;
 };
 
-static inline struct uia_or_condition *impl_from_IUIAutomationOrCondition(IUIAutomationOrCondition *iface)
+static HRESULT and_or_condition_query_interface(struct uia_and_or_condition *condition, REFIID interface_id,
+        REFIID riid, void **out)
 {
-    return CONTAINING_RECORD(iface, struct uia_or_condition, IUIAutomationOrCondition_iface);
-}
-
-static HRESULT WINAPI uia_or_condition_QueryInterface(IUIAutomationOrCondition *iface, REFIID riid, void **ppv)
-{
-    *ppv = NULL;
-    if (IsEqualIID(riid, &IID_IUIAutomationOrCondition) || IsEqualIID(riid, &IID_IUIAutomationCondition) ||
-            IsEqualIID(riid, &IID_IUnknown))
-        *ppv = iface;
-    else
+    *out = NULL;
+    if (!IsEqualIID(riid, interface_id) && !IsEqualIID(riid, &IID_IUIAutomationCondition) &&
+            !IsEqualIID(riid, &IID_IUnknown))
         return E_NOINTERFACE;
 
-    IUIAutomationOrCondition_AddRef(iface);
+    *out = &condition->u;
+    InterlockedIncrement(&condition->ref);
     return S_OK;
+}
+
+static ULONG and_or_condition_release(struct uia_and_or_condition *condition)
+{
+    ULONG ref = InterlockedDecrement(&condition->ref);
+    int i;
+
+    if (!ref)
+    {
+        for (i = 0; i < condition->condition.cConditions; i++)
+            IUIAutomationCondition_Release(condition->child_ifaces[i]);
+        free(condition->child_ifaces);
+        free(condition->condition.ppConditions);
+        free(condition);
+    }
+    return ref;
+}
+
+static HRESULT and_or_condition_get_count(struct uia_and_or_condition *condition, int *count)
+{
+    if (!count)
+        return E_POINTER;
+
+    *count = condition->condition.cConditions;
+    return S_OK;
+}
+
+static HRESULT and_or_condition_get_native_array(struct uia_and_or_condition *condition,
+        IUIAutomationCondition ***out, int *count)
+{
+    IUIAutomationCondition **children;
+    int i;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!count)
+        return E_POINTER;
+
+    if (!(children = CoTaskMemAlloc(condition->condition.cConditions * sizeof(*children))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < condition->condition.cConditions; i++)
+    {
+        children[i] = condition->child_ifaces[i];
+        IUIAutomationCondition_AddRef(children[i]);
+    }
+    *out = children;
+    *count = condition->condition.cConditions;
+    return S_OK;
+}
+
+static HRESULT and_or_condition_get_array(struct uia_and_or_condition *condition, SAFEARRAY **out)
+{
+    SAFEARRAY *array;
+    HRESULT hr;
+    LONG i;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!(array = SafeArrayCreateVector(VT_UNKNOWN, 0, condition->condition.cConditions)))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < condition->condition.cConditions; i++)
+    {
+        hr = SafeArrayPutElement(array, &i, condition->child_ifaces[i]);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(array);
+            return hr;
+        }
+    }
+    *out = array;
+    return S_OK;
+}
+
+static inline struct uia_and_or_condition *impl_from_IUIAutomationAndCondition(IUIAutomationAndCondition *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_and_or_condition, u.and_iface);
+}
+
+static HRESULT WINAPI uia_and_condition_QueryInterface(IUIAutomationAndCondition *iface, REFIID riid, void **out)
+{
+    return and_or_condition_query_interface(impl_from_IUIAutomationAndCondition(iface), &IID_IUIAutomationAndCondition, riid, out);
+}
+
+static ULONG WINAPI uia_and_condition_AddRef(IUIAutomationAndCondition *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationAndCondition(iface)->ref);
+}
+
+static ULONG WINAPI uia_and_condition_Release(IUIAutomationAndCondition *iface)
+{
+    return and_or_condition_release(impl_from_IUIAutomationAndCondition(iface));
+}
+
+static HRESULT WINAPI uia_and_condition_get_ChildCount(IUIAutomationAndCondition *iface, int *count)
+{
+    return and_or_condition_get_count(impl_from_IUIAutomationAndCondition(iface), count);
+}
+
+static HRESULT WINAPI uia_and_condition_GetChildrenAsNativeArray(IUIAutomationAndCondition *iface,
+        IUIAutomationCondition ***out, int *count)
+{
+    return and_or_condition_get_native_array(impl_from_IUIAutomationAndCondition(iface), out, count);
+}
+
+static HRESULT WINAPI uia_and_condition_GetChildren(IUIAutomationAndCondition *iface, SAFEARRAY **out)
+{
+    return and_or_condition_get_array(impl_from_IUIAutomationAndCondition(iface), out);
+}
+
+static const IUIAutomationAndConditionVtbl uia_and_condition_vtbl = {
+    uia_and_condition_QueryInterface,
+    uia_and_condition_AddRef,
+    uia_and_condition_Release,
+    uia_and_condition_get_ChildCount,
+    uia_and_condition_GetChildrenAsNativeArray,
+    uia_and_condition_GetChildren,
+};
+
+static inline struct uia_and_or_condition *impl_from_IUIAutomationOrCondition(IUIAutomationOrCondition *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_and_or_condition, u.or_iface);
+}
+
+static HRESULT WINAPI uia_or_condition_QueryInterface(IUIAutomationOrCondition *iface, REFIID riid, void **out)
+{
+    return and_or_condition_query_interface(impl_from_IUIAutomationOrCondition(iface), &IID_IUIAutomationOrCondition, riid, out);
 }
 
 static ULONG WINAPI uia_or_condition_AddRef(IUIAutomationOrCondition *iface)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-    ULONG ref = InterlockedIncrement(&uia_or_condition->ref);
-
-    TRACE("%p, refcount %ld\n", uia_or_condition, ref);
-    return ref;
+    return InterlockedIncrement(&impl_from_IUIAutomationOrCondition(iface)->ref);
 }
 
 static ULONG WINAPI uia_or_condition_Release(IUIAutomationOrCondition *iface)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-    ULONG ref = InterlockedDecrement(&uia_or_condition->ref);
-
-    TRACE("%p, refcount %ld\n", uia_or_condition, ref);
-
-    if (!ref)
-    {
-        if (uia_or_condition->child_ifaces)
-        {
-            int i;
-
-            for (i = 0; i < uia_or_condition->child_count; i++)
-            {
-                if (uia_or_condition->child_ifaces[i])
-                    IUIAutomationCondition_Release(uia_or_condition->child_ifaces[i]);
-            }
-        }
-
-        free(uia_or_condition->child_ifaces);
-        free(uia_or_condition->condition.ppConditions);
-        free(uia_or_condition);
-    }
-
-    return ref;
+    return and_or_condition_release(impl_from_IUIAutomationOrCondition(iface));
 }
 
-static HRESULT WINAPI uia_or_condition_get_ChildCount(IUIAutomationOrCondition *iface, int *child_count)
+static HRESULT WINAPI uia_or_condition_get_ChildCount(IUIAutomationOrCondition *iface, int *count)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-
-    TRACE("%p, %p\n", iface, child_count);
-
-    if (!child_count)
-        return E_POINTER;
-
-    *child_count = uia_or_condition->child_count;
-
-    return S_OK;
+    return and_or_condition_get_count(impl_from_IUIAutomationOrCondition(iface), count);
 }
 
 static HRESULT WINAPI uia_or_condition_GetChildrenAsNativeArray(IUIAutomationOrCondition *iface,
-        IUIAutomationCondition ***out_children, int *out_children_count)
+        IUIAutomationCondition ***out, int *count)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-    IUIAutomationCondition **children;
-    int i;
-
-    TRACE("%p, %p, %p\n", iface, out_children, out_children_count);
-
-    if (!out_children)
-        return E_POINTER;
-
-    *out_children = NULL;
-
-    if (!out_children_count)
-        return E_POINTER;
-
-    if (!(children = CoTaskMemAlloc(uia_or_condition->child_count * sizeof(*children))))
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < uia_or_condition->child_count; i++)
-    {
-        children[i] = uia_or_condition->child_ifaces[i];
-        IUIAutomationCondition_AddRef(uia_or_condition->child_ifaces[i]);
-    }
-
-    *out_children = children;
-    *out_children_count = uia_or_condition->child_count;
-
-    return S_OK;
+    return and_or_condition_get_native_array(impl_from_IUIAutomationOrCondition(iface), out, count);
 }
 
-static HRESULT WINAPI uia_or_condition_GetChildren(IUIAutomationOrCondition *iface, SAFEARRAY **out_children)
+static HRESULT WINAPI uia_or_condition_GetChildren(IUIAutomationOrCondition *iface, SAFEARRAY **out)
 {
-    struct uia_or_condition *condition = impl_from_IUIAutomationOrCondition(iface);
-    SAFEARRAY *children;
-    HRESULT hr;
-    LONG i;
-
-    TRACE("%p, %p\n", iface, out_children);
-
-    if (!out_children)
-        return E_POINTER;
-
-    *out_children = NULL;
-    children = SafeArrayCreateVector(VT_UNKNOWN, 0, condition->child_count);
-    if (!children)
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < condition->child_count; i++)
-    {
-        hr = SafeArrayPutElement(children, &i, condition->child_ifaces[i]);
-        if (FAILED(hr))
-        {
-            SafeArrayDestroy(children);
-            return hr;
-        }
-    }
-
-    *out_children = children;
-    return S_OK;
+    return and_or_condition_get_array(impl_from_IUIAutomationOrCondition(iface), out);
 }
 
 static const IUIAutomationOrConditionVtbl uia_or_condition_vtbl = {
@@ -178,57 +216,117 @@ static const IUIAutomationOrConditionVtbl uia_or_condition_vtbl = {
     uia_or_condition_GetChildren,
 };
 
-static HRESULT create_uia_or_condition_iface(IUIAutomationCondition **out_cond, IUIAutomationCondition **in_conds,
-        int in_cond_count)
+static HRESULT create_uia_and_or_condition(IUIAutomationCondition **children, int count, enum ConditionType type,
+        IUIAutomationCondition **out)
 {
-    struct uia_or_condition *uia_or_condition;
+    struct uia_and_or_condition *condition;
+    HRESULT hr;
     int i;
 
-    if (!out_cond)
+    if (!out)
         return E_POINTER;
+    *out = NULL;
+    if (count < 0)
+        return E_INVALIDARG;
 
-    *out_cond = NULL;
-
-    uia_or_condition = calloc(1, sizeof(*uia_or_condition));
-    if (!uia_or_condition)
+    if (!(condition = calloc(1, sizeof(*condition))))
         return E_OUTOFMEMORY;
 
-    uia_or_condition->IUIAutomationOrCondition_iface.lpVtbl = &uia_or_condition_vtbl;
-    uia_or_condition->ref = 1;
-
-    uia_or_condition->child_ifaces = calloc(in_cond_count, sizeof(*in_conds));
-    if (!uia_or_condition->child_ifaces)
+    condition->ref = 1;
+    condition->condition.ConditionType = type;
+    if (count)
     {
-        IUIAutomationOrCondition_Release(&uia_or_condition->IUIAutomationOrCondition_iface);
-        return E_OUTOFMEMORY;
+        condition->child_ifaces = calloc(count, sizeof(*condition->child_ifaces));
+        condition->condition.ppConditions = calloc(count, sizeof(*condition->condition.ppConditions));
+        if (!condition->child_ifaces || !condition->condition.ppConditions)
+        {
+            and_or_condition_release(condition);
+            return E_OUTOFMEMORY;
+        }
     }
 
-    uia_or_condition->condition.ppConditions = calloc(in_cond_count, sizeof(*uia_or_condition->condition.ppConditions));
-    if (!uia_or_condition->condition.ppConditions)
+    for (i = 0; i < count; i++)
     {
-        IUIAutomationOrCondition_Release(&uia_or_condition->IUIAutomationOrCondition_iface);
-        return E_OUTOFMEMORY;
-    }
-
-    uia_or_condition->condition.ConditionType = ConditionType_Or;
-    uia_or_condition->child_count = uia_or_condition->condition.cConditions = in_cond_count;
-    for (i = 0; i < in_cond_count; i++)
-    {
-        HRESULT hr;
-
-        hr = get_uia_condition_struct_from_iface(in_conds[i], &uia_or_condition->condition.ppConditions[i]);
+        hr = get_uia_condition_struct_from_iface(children[i], &condition->condition.ppConditions[i]);
         if (FAILED(hr))
         {
-            IUIAutomationOrCondition_Release(&uia_or_condition->IUIAutomationOrCondition_iface);
+            and_or_condition_release(condition);
             return hr;
         }
 
-        uia_or_condition->child_ifaces[i] = in_conds[i];
-        IUIAutomationCondition_AddRef(in_conds[i]);
+        condition->child_ifaces[i] = children[i];
+        IUIAutomationCondition_AddRef(children[i]);
+        condition->condition.cConditions++;
     }
 
-    *out_cond = (IUIAutomationCondition *)&uia_or_condition->IUIAutomationOrCondition_iface;
+    if (type == ConditionType_And)
+        condition->u.and_iface.lpVtbl = &uia_and_condition_vtbl;
+    else
+        condition->u.or_iface.lpVtbl = &uia_or_condition_vtbl;
+    *out = (IUIAutomationCondition *)&condition->u;
     return S_OK;
+}
+
+static HRESULT create_uia_and_or_condition_from_native_array(IUIAutomationCondition **children, int count,
+        enum ConditionType type, IUIAutomationCondition **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (!children)
+    {
+        *out = NULL;
+        return E_POINTER;
+    }
+
+    return create_uia_and_or_condition(children, count, type, out);
+}
+
+static HRESULT create_uia_and_or_condition_from_array(SAFEARRAY *array, enum ConditionType type,
+        IUIAutomationCondition **out)
+{
+    IUIAutomationCondition **children;
+    LONG lower, count, i;
+    VARTYPE vartype;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!array)
+        return E_POINTER;
+    if (FAILED(SafeArrayGetVartype(array, &vartype)) || vartype != VT_UNKNOWN ||
+            FAILED(get_safearray_bounds(array, &lower, &count)) || count < 0)
+        return E_INVALIDARG;
+
+    if (!count)
+        return create_uia_and_or_condition(NULL, 0, type, out);
+    if (!(children = calloc(count, sizeof(*children))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < count; i++)
+    {
+        LONG index = lower + i;
+        IUnknown *child;
+
+        hr = SafeArrayGetElement(array, &index, &child);
+        if (FAILED(hr))
+            break;
+        if (!child)
+        {
+            hr = E_INVALIDARG;
+            break;
+        }
+        hr = IUnknown_QueryInterface(child, &IID_IUIAutomationCondition, (void **)&children[i]);
+        IUnknown_Release(child);
+        if (FAILED(hr))
+            break;
+    }
+    if (i == count)
+        hr = create_uia_and_or_condition(children, count, type, out);
+    while (i)
+        IUIAutomationCondition_Release(children[--i]);
+    free(children);
+    return hr == E_NOINTERFACE ? E_INVALIDARG : hr;
 }
 
 /*
@@ -622,9 +720,16 @@ static HRESULT get_uia_condition_struct_from_iface(IUIAutomationCondition *condi
         cond = impl_from_IUIAutomationNotCondition((IUIAutomationNotCondition *)condition);
         *cond_struct = (struct UiaCondition *)&cond->condition;
     }
+    else if (condition->lpVtbl == (IUIAutomationConditionVtbl *)&uia_and_condition_vtbl)
+    {
+        struct uia_and_or_condition *cond;
+
+        cond = impl_from_IUIAutomationAndCondition((IUIAutomationAndCondition *)condition);
+        *cond_struct = (struct UiaCondition *)&cond->condition;
+    }
     else if (condition->lpVtbl == (IUIAutomationConditionVtbl *)&uia_or_condition_vtbl)
     {
-        struct uia_or_condition *cond;
+        struct uia_and_or_condition *cond;
 
         cond = impl_from_IUIAutomationOrCondition((IUIAutomationOrCondition *)condition);
         *cond_struct = (struct UiaCondition *)&cond->condition;
@@ -673,7 +778,7 @@ static HRESULT create_content_view_condition_iface(IUIAutomationCondition **out_
     hr = create_uia_property_condition_iface(&props[1], UIA_IsContentElementPropertyId, v, PropertyConditionFlags_None);
     if (SUCCEEDED(hr))
     {
-        hr = create_uia_or_condition_iface(&excluded, props, ARRAY_SIZE(props));
+        hr = create_uia_and_or_condition(props, ARRAY_SIZE(props), ConditionType_Or, &excluded);
         IUIAutomationCondition_Release(props[1]);
         if (SUCCEEDED(hr))
         {
@@ -4410,22 +4515,24 @@ static HRESULT WINAPI uia_iface_CreatePropertyConditionEx(IUIAutomation6 *iface,
 static HRESULT WINAPI uia_iface_CreateAndCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond1,
         IUIAutomationCondition *cond2, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %p, %p: stub\n", iface, cond1, cond2, out_condition);
-    return E_NOTIMPL;
+    IUIAutomationCondition *children[] = {cond1, cond2};
+
+    TRACE("%p, %p, %p, %p\n", iface, cond1, cond2, out_condition);
+    return create_uia_and_or_condition(children, ARRAY_SIZE(children), ConditionType_And, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateAndConditionFromArray(IUIAutomation6 *iface, SAFEARRAY *conds,
         IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %p: stub\n", iface, conds, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p\n", iface, conds, out_condition);
+    return create_uia_and_or_condition_from_array(conds, ConditionType_And, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateAndConditionFromNativeArray(IUIAutomation6 *iface, IUIAutomationCondition **conds,
         int conds_count, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %d, %p: stub\n", iface, conds, conds_count, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %d, %p\n", iface, conds, conds_count, out_condition);
+    return create_uia_and_or_condition_from_native_array(conds, conds_count, ConditionType_And, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateOrCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond1,
@@ -4435,21 +4542,21 @@ static HRESULT WINAPI uia_iface_CreateOrCondition(IUIAutomation6 *iface, IUIAuto
 
     TRACE("%p, %p, %p, %p\n", iface, cond1, cond2, out_condition);
 
-    return create_uia_or_condition_iface(out_condition, cond_arr, ARRAY_SIZE(cond_arr));
+    return create_uia_and_or_condition(cond_arr, ARRAY_SIZE(cond_arr), ConditionType_Or, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateOrConditionFromArray(IUIAutomation6 *iface, SAFEARRAY *conds,
         IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %p: stub\n", iface, conds, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p\n", iface, conds, out_condition);
+    return create_uia_and_or_condition_from_array(conds, ConditionType_Or, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateOrConditionFromNativeArray(IUIAutomation6 *iface, IUIAutomationCondition **conds,
         int conds_count, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %d, %p: stub\n", iface, conds, conds_count, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %d, %p\n", iface, conds, conds_count, out_condition);
+    return create_uia_and_or_condition_from_native_array(conds, conds_count, ConditionType_Or, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateNotCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond,
