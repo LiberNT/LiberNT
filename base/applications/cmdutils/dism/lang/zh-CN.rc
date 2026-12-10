@@ -241,4 +241,11 @@ DISM 选项:\n\
     示例:\n\
       DISM.exe /Cleanup-Mountpoints\n\
 \n"
+    IDS_HELP_SERVICING "\n\
+WINDOWS 服务选项（在 LIBERNT 中不可用）：\n\
+\n\
+  /Image:<path>            - 选择脱机 Windows 安装。\n\
+  /Online                  - 选择正在运行的 Windows 安装。\n\
+  /Cleanup-Image           - 检查或修复 Windows 组件存储。\n\
+\n"
 END
