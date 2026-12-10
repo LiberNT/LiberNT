@@ -2053,26 +2053,54 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
 }
 
 #ifdef __REACTOS__
-static HRESULT uia_apply_string_default(HRESULT status, const struct uia_prop_info *property,
+static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_info *property,
         BOOL ignore_default, VARIANT *value)
 {
     IUnknown *not_supported;
+    VARIANT_BOOL bool_value;
     BSTR empty;
 
-    if (FAILED(status) || ignore_default || property->type != UIAutomationType_String || V_VT(value) != VT_UNKNOWN)
+    if (FAILED(status) || ignore_default || V_VT(value) != VT_UNKNOWN)
         return status;
 
     UiaGetReservedNotSupportedValue(&not_supported);
     if (V_UNKNOWN(value) != not_supported)
         return status;
 
-    empty = SysAllocString(L"");
-    if (!empty)
-        return E_OUTOFMEMORY;
+    if (property->type == UIAutomationType_String)
+    {
+        empty = SysAllocString(L"");
+        if (!empty)
+            return E_OUTOFMEMORY;
+
+        VariantClear(value);
+        V_VT(value) = VT_BSTR;
+        V_BSTR(value) = empty;
+        return status;
+    }
+
+    switch (property->prop_id)
+    {
+    case UIA_IsControlElementPropertyId:
+    case UIA_IsContentElementPropertyId:
+        bool_value = VARIANT_TRUE;
+        break;
+
+    case UIA_HasKeyboardFocusPropertyId:
+    case UIA_IsKeyboardFocusablePropertyId:
+    case UIA_IsEnabledPropertyId:
+    case UIA_IsPasswordPropertyId:
+    case UIA_IsOffscreenPropertyId:
+        bool_value = VARIANT_FALSE;
+        break;
+
+    default:
+        return status;
+    }
 
     VariantClear(value);
-    V_VT(value) = VT_BSTR;
-    V_BSTR(value) = empty;
+    V_VT(value) = VT_BOOL;
+    V_BOOL(value) = bool_value;
     return status;
 }
 #endif
@@ -2103,7 +2131,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 
     hr = UiaGetPropertyValue(element->node, prop_id, ret_val);
 #ifdef __REACTOS__
-    hr = uia_apply_string_default(hr, prop_info, ignore_default, ret_val);
+    hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
     if (FAILED(hr))
         return hr;
@@ -2160,7 +2188,7 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
 
     hr = VariantCopy(ret_val, &cache_prop->prop_val);
 #ifdef __REACTOS__
-    hr = uia_apply_string_default(hr, prop_info, ignore_default, ret_val);
+    hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
     return hr;
 }
@@ -2189,6 +2217,30 @@ static HRESULT uia_element_get_string_property(IUIAutomationElement9 *iface, PRO
 
     VariantClear(&value);
     return FAILED(hr) ? hr : E_UNEXPECTED;
+}
+
+static HRESULT uia_element_get_boolean_property(IUIAutomationElement9 *iface, PROPERTYID prop_id, BOOL cached,
+        BOOL *ret_val)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    VariantInit(&value);
+    if (cached)
+        hr = uia_element_GetCachedPropertyValueEx(iface, prop_id, FALSE, &value);
+    else
+        hr = uia_element_GetCurrentPropertyValueEx(iface, prop_id, FALSE, &value);
+
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_BOOL)
+        *ret_val = V_BOOL(&value) == VARIANT_TRUE;
+    else if (SUCCEEDED(hr))
+        hr = E_UNEXPECTED;
+
+    VariantClear(&value);
+    return hr;
 }
 #endif
 
@@ -2361,20 +2413,32 @@ static HRESULT WINAPI uia_element_get_CurrentAccessKey(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentHasKeyboardFocus(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_HasKeyboardFocusPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsKeyboardFocusable(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsKeyboardFocusablePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsEnabled(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsEnabledPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentAutomationId(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2415,20 +2479,32 @@ static HRESULT WINAPI uia_element_get_CurrentCulture(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CurrentIsControlElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsControlElementPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsContentElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsContentElementPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsPassword(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsPasswordPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentNativeWindowHandle(IUIAutomationElement9 *iface, UIA_HWND *ret_val)
@@ -2449,8 +2525,12 @@ static HRESULT WINAPI uia_element_get_CurrentItemType(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CurrentIsOffscreen(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsOffscreenPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentOrientation(IUIAutomationElement9 *iface, enum OrientationType *ret_val)
@@ -2658,6 +2738,9 @@ static HRESULT WINAPI uia_element_get_CachedAccessKey(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedHasKeyboardFocus(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_HasKeyboardFocusPropertyId, TRUE, ret_val);
+#else
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     const int prop_id = UIA_HasKeyboardFocusPropertyId;
     struct uia_cache_property *cache_prop = NULL;
@@ -2673,10 +2756,14 @@ static HRESULT WINAPI uia_element_get_CachedHasKeyboardFocus(IUIAutomationElemen
 
     *ret_val = ((V_VT(&cache_prop->prop_val) == VT_BOOL) && (V_BOOL(&cache_prop->prop_val) == VARIANT_TRUE));
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsKeyboardFocusable(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsKeyboardFocusablePropertyId, TRUE, ret_val);
+#else
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     const int prop_id = UIA_IsKeyboardFocusablePropertyId;
     struct uia_cache_property *cache_prop = NULL;
@@ -2692,12 +2779,17 @@ static HRESULT WINAPI uia_element_get_CachedIsKeyboardFocusable(IUIAutomationEle
 
     *ret_val = ((V_VT(&cache_prop->prop_val) == VT_BOOL) && (V_BOOL(&cache_prop->prop_val) == VARIANT_TRUE));
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsEnabled(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsEnabledPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedAutomationId(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2738,20 +2830,32 @@ static HRESULT WINAPI uia_element_get_CachedCulture(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CachedIsControlElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsControlElementPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsContentElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsContentElementPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsPassword(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsPasswordPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedNativeWindowHandle(IUIAutomationElement9 *iface, UIA_HWND *ret_val)
@@ -2772,8 +2876,12 @@ static HRESULT WINAPI uia_element_get_CachedItemType(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CachedIsOffscreen(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsOffscreenPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedOrientation(IUIAutomationElement9 *iface,

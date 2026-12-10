@@ -21,6 +21,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
+    unsigned int boolean_mode;
     int id;
     HWND hwnd;
     struct TestProvider *parent;
@@ -129,6 +130,22 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
             return E_OUTOFMEMORY;
         V_VT(ret_val) = VT_BSTR;
         return S_OK;
+    }
+    if (This->boolean_mode)
+    {
+        switch (prop_id)
+        {
+        case UIA_HasKeyboardFocusPropertyId:
+        case UIA_IsKeyboardFocusablePropertyId:
+        case UIA_IsEnabledPropertyId:
+        case UIA_IsControlElementPropertyId:
+        case UIA_IsContentElementPropertyId:
+        case UIA_IsPasswordPropertyId:
+        case UIA_IsOffscreenPropertyId:
+            V_VT(ret_val) = VT_BOOL;
+            V_BOOL(ret_val) = This->boolean_mode == 1 ? VARIANT_TRUE : VARIANT_FALSE;
+            return S_OK;
+        }
     }
     switch (prop_id)
     {
@@ -945,6 +962,106 @@ done:
     DestroyWindow(hwnd);
 }
 
+typedef HRESULT (WINAPI *test_bool_getter)(IUIAutomationElement *, BOOL *);
+
+static void check_boolean_property(IUIAutomationElement *element, test_bool_getter getter,
+        HRESULT expected_hr, BOOL expected, const char *name, const char *context)
+{
+    BOOL value = 0x12345678;
+    HRESULT hr = getter(element, &value);
+
+    ok(hr == expected_hr, "%s %s returned %#lx, expected %#lx\n", context, name, hr, expected_hr);
+    ok(value == expected, "%s %s returned %d, expected %d\n", context, name, value, expected);
+}
+
+static void test_boolean_properties(IUIAutomation *automation, HWND hwnd, unsigned int mode)
+{
+    IUIAutomationElement *live = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    HRESULT hr;
+    unsigned int i;
+    BOOL expected;
+    VARIANT value;
+
+    set_tree(hwnd, FALSE);
+    Root.boolean_mode = mode;
+    hr = IUIAutomation_ElementFromHandle(automation, hwnd, &live);
+    ok(hr == S_OK && live, "Getting the Boolean property provider returned %#lx\n", hr);
+    if (!live)
+        return;
+
+    request = create_cache_request(automation, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+
+    {
+        const struct
+        {
+            PROPERTYID id;
+            const char *name;
+            test_bool_getter current, cached;
+            BOOL has_stable_default, default_value;
+        } properties[] =
+        {
+#define BOOLEAN_PROPERTY(name, stable, value) \
+            { UIA_##name##PropertyId, #name, live->lpVtbl->get_Current##name, live->lpVtbl->get_Cached##name, stable, value }
+            BOOLEAN_PROPERTY(HasKeyboardFocus, FALSE, FALSE),
+            BOOLEAN_PROPERTY(IsKeyboardFocusable, FALSE, FALSE),
+            BOOLEAN_PROPERTY(IsEnabled, FALSE, FALSE),
+            BOOLEAN_PROPERTY(IsControlElement, TRUE, TRUE),
+            BOOLEAN_PROPERTY(IsContentElement, TRUE, TRUE),
+            BOOLEAN_PROPERTY(IsPassword, TRUE, FALSE),
+            BOOLEAN_PROPERTY(IsOffscreen, FALSE, FALSE),
+#undef BOOLEAN_PROPERTY
+        };
+
+        for (i = 0; i < ARRAYSIZE(properties); i++)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, properties[i].id);
+            ok(hr == S_OK, "Adding %s to the cache returned %#lx\n", properties[i].name, hr);
+        }
+
+        hr = IUIAutomationElement_BuildUpdatedCache(live, request, &cached);
+        ok(hr == S_OK && cached, "Building the Boolean cache returned %#lx\n", hr);
+        if (!cached)
+            goto done;
+
+        for (i = 0; i < ARRAYSIZE(properties); i++)
+        {
+            if (!mode && !properties[i].has_stable_default)
+                continue;
+            expected = mode ? (mode == 1) : properties[i].default_value;
+            check_boolean_property(live, properties[i].current, S_OK, expected, properties[i].name, "current");
+            check_boolean_property(cached, properties[i].cached, S_OK, expected, properties[i].name, "cached");
+            check_boolean_property(live, properties[i].cached, E_INVALIDARG, 0x12345678,
+                    properties[i].name, "without a cache");
+            check_boolean_property(cached, properties[i].current, E_FAIL, 0x12345678,
+                    properties[i].name, "current from a cache-only element");
+            hr = properties[i].current(live, NULL);
+            ok(hr == E_POINTER, "Current %s with no output returned %#lx\n", properties[i].name, hr);
+            hr = properties[i].cached(cached, NULL);
+            ok(hr == E_POINTER, "Cached %s with no output returned %#lx\n", properties[i].name, hr);
+
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(live, properties[i].id, &value);
+            ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == (expected ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Current variant for %s returned %#lx, type %u\n", properties[i].name, hr, V_VT(&value));
+            VariantClear(&value);
+            hr = IUIAutomationElement_GetCachedPropertyValue(cached, properties[i].id, &value);
+            ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == (expected ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Cached variant for %s returned %#lx, type %u\n", properties[i].name, hr, V_VT(&value));
+            VariantClear(&value);
+        }
+    }
+
+done:
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    IUIAutomationElement_Release(live);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -968,6 +1085,9 @@ START_TEST(StringProperties)
     {
         test_string_properties(uia, hwnd, TRUE);
         test_string_properties(uia, hwnd, FALSE);
+        test_boolean_properties(uia, hwnd, 0);
+        test_boolean_properties(uia, hwnd, 1);
+        test_boolean_properties(uia, hwnd, 2);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);
