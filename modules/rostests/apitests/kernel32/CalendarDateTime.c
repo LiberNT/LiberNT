@@ -1817,6 +1817,44 @@ static void TestEarlyGregorianAdjustments(void)
     }
 }
 
+static void TestEarlyCalendarWeekdays(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 1, 1, 1, 1}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 100, 3, 1, 1}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 400, 2, 29, 2}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1600, 12, 31, 0}, ERROR_SUCCESS},
+        {{CAL_KOREA, 1, 2334, 1, 1, 1}, ERROR_SUCCESS},
+        {{CAL_THAI, 1, 544, 1, 1, 1}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 1, 1, 1, 1, 3}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 9, 7, 1}, ERROR_NOT_OWNER},
+        {{CAL_JAPAN, 1, 1, 9, 8, 2}, ERROR_SUCCESS},
+        {{CAL_TAIWAN, 1, 1, 1, 1, 1}, ERROR_SUCCESS},
+        {{CAL_GREGORIAN, 1, 1700, 3, 1, 1}, ERROR_SUCCESS},
+    };
+    UINT i;
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Date = Cases[i].Date;
+        Date.DayOfWeek = (Date.DayOfWeek + 1) % 7;
+        SetLastError(0xdeadbeef);
+        Ret = pUpdateCalendarDayOfWeek(&Date);
+        Error = GetLastError();
+        ok(Error == Cases[i].Error && Ret == (Cases[i].Error == ERROR_SUCCESS) &&
+           (!Ret || Date.DayOfWeek == Cases[i].Date.DayOfWeek),
+           "Case %u: update returned %d, error %lu, weekday %u\n", i, Ret, Error, Date.DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1844,6 +1882,7 @@ START_TEST(CalendarDateTime)
     TestCalendarDateSuccessErrors();
     TestCalendarAdjustmentRangeErrors();
     TestEarlyGregorianAdjustments();
+    TestEarlyCalendarWeekdays();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
