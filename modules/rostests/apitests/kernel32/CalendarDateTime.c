@@ -1855,6 +1855,44 @@ static void TestEarlyCalendarWeekdays(void)
     }
 }
 
+static void TestCalendarAdjustmentUnitErrors(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        DWORD Error;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN, 1, 2024, 4, 8, 1}, ERROR_SUCCESS},
+        {{CAL_JAPAN, 4, 31, 4, 30, 2}, ERROR_SUCCESS},
+        {{CAL_TAIWAN, 1, 113, 4, 8, 1}, ERROR_SUCCESS},
+        {{CAL_KOREA, 1, 4357, 4, 8, 1}, ERROR_SUCCESS},
+        {{CAL_HIJRI, 1, 1445, 9, 30, 1}, 0xdeadbeef},
+        {{CAL_HEBREW, 1, 5784, 7, 29, 1}, ERROR_SUCCESS},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 1}, 0xdeadbeef},
+        {{CAL_UMALQURA, 1, 1445, 9, 29, 1}, ERROR_SUCCESS},
+    };
+    static const CALDATETIME_DATEUNIT Units[] = {EraUnit, HourUnit, MinuteUnit, SecondUnit, TickUnit};
+    UINT i, j;
+    CALDATETIME Date;
+    DWORD Error;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        for (j = 0; j < ARRAYSIZE(Units); ++j)
+        {
+            Date = Cases[i].Date;
+            SetLastError(0xdeadbeef);
+            Ret = pAdjustCalendarDate(&Date, Units[j], 1);
+            Error = GetLastError();
+            ok(!Ret && Error == Cases[i].Error,
+               "Calendar %lu, unit %d: adjustment returned %d, error %lu, expected %lu\n",
+               Date.CalId, Units[j], Ret, Error, Cases[i].Error);
+        }
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1883,6 +1921,7 @@ START_TEST(CalendarDateTime)
     TestCalendarAdjustmentRangeErrors();
     TestEarlyGregorianAdjustments();
     TestEarlyCalendarWeekdays();
+    TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
     TestConvertCalDateTimeToSystemTime();
