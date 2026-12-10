@@ -400,6 +400,42 @@ static void TestYearRuleLimits(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE
     }
 }
 
+static void TestMountainTimeZoneNames(void)
+{
+    DWORD (WINAPI *EnumZone)(DWORD, PDYNAMIC_TIME_ZONE_INFORMATION);
+    DYNAMIC_TIME_ZONE_INFORMATION Info, Mountain = { 0 }, UtcMinus11 = { 0 };
+    HMODULE Advapi32 = LoadLibraryW(L"advapi32.dll");
+    DWORD Index;
+
+    EnumZone = Advapi32 ? (PVOID)GetProcAddress(Advapi32, "EnumDynamicTimeZoneInformation") : NULL;
+    if (!EnumZone)
+    {
+        skip("EnumDynamicTimeZoneInformation is unavailable\n");
+        if (Advapi32)
+            FreeLibrary(Advapi32);
+        return;
+    }
+
+    for (Index = 0; EnumZone(Index, &Info) == ERROR_SUCCESS; Index++)
+    {
+        if (!lstrcmpW(Info.TimeZoneKeyName, L"US Mountain Standard Time"))
+            Mountain = Info;
+        else if (!lstrcmpW(Info.TimeZoneKeyName, L"UTC-11"))
+            UtcMinus11 = Info;
+
+        if (Mountain.TimeZoneKeyName[0] && UtcMinus11.TimeZoneKeyName[0])
+            break;
+    }
+
+    ok(Mountain.TimeZoneKeyName[0] != 0, "US Mountain time is missing\n");
+    ok(UtcMinus11.TimeZoneKeyName[0] != 0, "UTC-11 is missing\n");
+    ok(Mountain.StandardName[0] && lstrcmpW(Mountain.StandardName, UtcMinus11.StandardName),
+       "US Mountain and UTC-11 standard names did not differ\n");
+    ok(Mountain.DaylightName[0] && lstrcmpW(Mountain.DaylightName, UtcMinus11.DaylightName),
+       "US Mountain and UTC-11 daylight names did not differ\n");
+    FreeLibrary(Advapi32);
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -466,6 +502,7 @@ START_TEST(GetTimeZoneInformationForYear)
            i, Back.wHour, Utc.wHour);
     }
     TestYearRuleLimits(pGetTimeZoneInformationForYear);
+    TestMountainTimeZoneNames();
     TestMissingYearRules(pGetTimeZoneInformationForYear);
     TestNamedConversions();
     TestFractionalTransitions();
