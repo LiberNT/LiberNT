@@ -157,6 +157,50 @@ static void TriggerMemoryDivideByZero(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerSignedDivideByZero(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveOne = 1.0;
+    static volatile double NegativeOne = -1.0;
+    static volatile double Zero = 0.0;
+    const volatile double *One = Negative ? &NegativeOne : &PositiveOne;
+
+    __asm__ __volatile__("movsd (%[one]), %%xmm0\n\t"
+                         "movsd %[zero], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "r" (One), [zero] "m" (Zero)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double One = Negative ? -1.0 : 1.0;
+    volatile double Zero = 0.0;
+
+    DivideSink = One / Zero;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSignedMemoryDivideByZero(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile double PositiveOne = 1.0;
+    static volatile double NegativeOne = -1.0;
+    static volatile double Zero = 0.0;
+    const volatile double *One = Negative ? &NegativeOne : &PositiveOne;
+
+    __asm__ __volatile__("movsd (%[one]), %%xmm0\n\t"
+                         "divsd %[zero], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [one] "r" (One), [zero] "m" (Zero)
+                         : "xmm0", "memory");
+#else
+    TriggerSignedDivideByZero(Negative);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerMultiplyOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -1685,11 +1729,17 @@ START_TEST(runtime_fpieee_child)
         }
         else if (MemoryMode)
         {
-            TriggerMemoryDivideByZero();
+            if (strstr(Mode, "neg") != NULL)
+                TriggerSignedMemoryDivideByZero(1);
+            else
+                TriggerMemoryDivideByZero();
         }
         else
         {
-            TriggerDivideByZero();
+            if (strstr(Mode, "neg") != NULL)
+                TriggerSignedDivideByZero(1);
+            else
+                TriggerDivideByZero();
         }
     }
     __except(FpieeeFilter(FpieeeFlt, GetExceptionCode(), GetExceptionInformation()))
@@ -1771,6 +1821,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "resume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
     RunFpieeeCase(ExePath, "memexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:3ff0000000000000:0:0:0:0:0:0:3ff0000000000000:0;");
+    RunFpieeeCase(ExePath, "negexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "negresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:bff0000000000000:0;");
+    RunFpieeeCase(ExePath, "memnegexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "memnegresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:bff0000000000000:0;");
     RunFpieeeCase(ExePath, "mulinexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:0:1;");
     RunFpieeeCase(ExePath, "mulinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "addinexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:0:1;");
