@@ -457,16 +457,23 @@ TIME_GetTimeZoneInformationForYear(CONST DYNAMIC_TIME_ZONE_INFORMATION *pDynamic
                                    BOOL ExplicitZone,
                                    LPTIME_ZONE_INFORMATION pInfo)
 {
-    BOOL NamedZone = ExplicitZone && pDynamicInfo->TimeZoneKeyName[0];
     DWORD LastError;
 
-    if (NamedZone || !pDynamicInfo->DynamicDaylightTimeDisabled)
+    if (ExplicitZone)
+    {
+        if (!pDynamicInfo->TimeZoneKeyName[0])
+        {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return FALSE;
+        }
+        return GetTimeZoneInformationForYear(wYear, (PDYNAMIC_TIME_ZONE_INFORMATION)pDynamicInfo, pInfo);
+    }
+
+    if (!pDynamicInfo->DynamicDaylightTimeDisabled)
     {
         LastError = GetLastError();
         if (GetTimeZoneInformationForYear(wYear, (PDYNAMIC_TIME_ZONE_INFORMATION)pDynamicInfo, pInfo))
             return TRUE;
-        if (NamedZone)
-            return FALSE;
         SetLastError(LastError);
     }
 

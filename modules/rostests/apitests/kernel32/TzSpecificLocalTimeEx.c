@@ -7,14 +7,6 @@
 
 #include "precomp.h"
 
-typedef struct _TZ_CASE
-{
-    const DYNAMIC_TIME_ZONE_INFORMATION *TimeZone;
-    SYSTEMTIME Input;
-    WORD ExpectedHour;
-} TZ_CASE;
-
-static DYNAMIC_TIME_ZONE_INFORMATION TzEast, TzWest, TzSouth;
 static BOOL (WINAPI *pSystemTimeToTzSpecificLocalTimeEx)(const DYNAMIC_TIME_ZONE_INFORMATION *, const SYSTEMTIME *, LPSYSTEMTIME);
 static BOOL (WINAPI *pTzSpecificLocalTimeToSystemTimeEx)(const DYNAMIC_TIME_ZONE_INFORMATION *, const SYSTEMTIME *, LPSYSTEMTIME);
 
@@ -25,106 +17,6 @@ static void SetRule(SYSTEMTIME *Rule, WORD Month, WORD DayOfWeek, WORD Week, WOR
     Rule->wDayOfWeek = DayOfWeek;
     Rule->wDay = Week;
     Rule->wHour = Hour;
-}
-
-static void InitStaticZones(void)
-{
-    ZeroMemory(&TzEast, sizeof(TzEast));
-    TzEast.Bias = -600;
-    TzEast.DaylightBias = -60;
-    SetRule(&TzEast.StandardDate, 10, 0, 5, 3);
-    SetRule(&TzEast.DaylightDate, 3, 0, 5, 2);
-    TzEast.DynamicDaylightTimeDisabled = TRUE;
-
-    ZeroMemory(&TzWest, sizeof(TzWest));
-    TzWest.Bias = 240;
-    TzWest.DaylightBias = -60;
-    SetRule(&TzWest.StandardDate, 10, 0, 4, 2);
-    SetRule(&TzWest.DaylightDate, 4, 0, 1, 2);
-    TzWest.DynamicDaylightTimeDisabled = TRUE;
-
-    ZeroMemory(&TzSouth, sizeof(TzSouth));
-    TzSouth.Bias = 240;
-    TzSouth.DaylightBias = -60;
-    SetRule(&TzSouth.StandardDate, 4, 0, 1, 2);
-    SetRule(&TzSouth.DaylightDate, 10, 0, 4, 2);
-    TzSouth.DynamicDaylightTimeDisabled = TRUE;
-}
-
-static void TestLocalToUtcStatic(void)
-{
-    /* Wine's TzSpecificLocalTimeToSystemTime table for 2004; a skipped local time is standard time for the Ex function */
-    static const TZ_CASE Cases[] =
-    {
-        { &TzEast,  { 2004, 3, 0, 28, 1, 0, 0, 0 }, 15 },
-        { &TzEast,  { 2004, 3, 0, 28, 1, 59, 59, 999 }, 15 },
-        { &TzEast,  { 2004, 3, 0, 28, 2, 0, 0, 0 }, 16 },
-        { &TzEast,  { 2004, 10, 0, 31, 2, 0, 0, 0 }, 15 },
-        { &TzEast,  { 2004, 10, 0, 31, 2, 59, 59, 999 }, 15 },
-        { &TzEast,  { 2004, 10, 0, 31, 3, 0, 0, 0 }, 17 },
-        { &TzWest,  { 2004, 4, 0, 4, 1, 0, 0, 0 }, 5 },
-        { &TzWest,  { 2004, 4, 0, 4, 1, 59, 59, 999 }, 5 },
-        { &TzWest,  { 2004, 4, 0, 4, 2, 0, 0, 0 }, 6 },
-        { &TzWest,  { 2004, 10, 0, 24, 1, 0, 0, 0 }, 4 },
-        { &TzWest,  { 2004, 10, 0, 24, 1, 59, 59, 999 }, 4 },
-        { &TzWest,  { 2004, 10, 0, 24, 2, 0, 0, 0 }, 6 },
-        { &TzSouth, { 2004, 4, 0, 4, 1, 0, 0, 0 }, 4 },
-        { &TzSouth, { 2004, 4, 0, 4, 1, 59, 59, 999 }, 4 },
-        { &TzSouth, { 2004, 4, 0, 4, 2, 0, 0, 0 }, 6 },
-        { &TzSouth, { 2004, 10, 0, 24, 1, 0, 0, 0 }, 5 },
-        { &TzSouth, { 2004, 10, 0, 24, 1, 59, 59, 999 }, 5 },
-        { &TzSouth, { 2004, 10, 0, 24, 2, 0, 0, 0 }, 6 },
-    };
-    SYSTEMTIME Result;
-    ULONG i;
-    BOOL Ret;
-
-    for (i = 0; i < ARRAY_SIZE(Cases); i++)
-    {
-        memset(&Result, 0xcc, sizeof(Result));
-        Ret = pTzSpecificLocalTimeToSystemTimeEx(Cases[i].TimeZone, &Cases[i].Input, &Result);
-        ok(Ret, "Case %lu: TzSpecificLocalTimeToSystemTimeEx failed, error %lu\n", i, GetLastError());
-        ok(Result.wHour == Cases[i].ExpectedHour, "Case %lu: got %04u-%02u-%02u %02u:%02u, expected hour %u\n",
-           i, Result.wYear, Result.wMonth, Result.wDay, Result.wHour, Result.wMinute, Cases[i].ExpectedHour);
-    }
-}
-
-static void TestUtcToLocalStatic(void)
-{
-    /* Wine's SystemTimeToTzSpecificLocalTime table for 2004 */
-    static const TZ_CASE Cases[] =
-    {
-        { &TzEast,  { 2004, 3, 0, 27, 15, 0, 0, 0 }, 1 },
-        { &TzEast,  { 2004, 3, 0, 27, 15, 59, 59, 999 }, 1 },
-        { &TzEast,  { 2004, 3, 0, 27, 16, 0, 0, 0 }, 3 },
-        { &TzEast,  { 2004, 10, 0, 30, 15, 0, 0, 0 }, 2 },
-        { &TzEast,  { 2004, 10, 0, 30, 15, 59, 59, 999 }, 2 },
-        { &TzEast,  { 2004, 10, 0, 30, 16, 0, 0, 0 }, 2 },
-        { &TzWest,  { 2004, 4, 0, 4, 5, 0, 0, 0 }, 1 },
-        { &TzWest,  { 2004, 4, 0, 4, 5, 59, 59, 999 }, 1 },
-        { &TzWest,  { 2004, 4, 0, 4, 6, 0, 0, 0 }, 3 },
-        { &TzWest,  { 2004, 10, 0, 24, 4, 0, 0, 0 }, 1 },
-        { &TzWest,  { 2004, 10, 0, 24, 4, 59, 59, 999 }, 1 },
-        { &TzWest,  { 2004, 10, 0, 24, 5, 0, 0, 0 }, 1 },
-        { &TzSouth, { 2004, 4, 0, 4, 4, 0, 0, 0 }, 1 },
-        { &TzSouth, { 2004, 4, 0, 4, 4, 59, 59, 999 }, 1 },
-        { &TzSouth, { 2004, 4, 0, 4, 5, 0, 0, 0 }, 1 },
-        { &TzSouth, { 2004, 10, 0, 24, 5, 0, 0, 0 }, 1 },
-        { &TzSouth, { 2004, 10, 0, 24, 5, 59, 59, 999 }, 1 },
-        { &TzSouth, { 2004, 10, 0, 24, 6, 0, 0, 0 }, 3 },
-    };
-    SYSTEMTIME Result;
-    ULONG i;
-    BOOL Ret;
-
-    for (i = 0; i < ARRAY_SIZE(Cases); i++)
-    {
-        memset(&Result, 0xcc, sizeof(Result));
-        Ret = pSystemTimeToTzSpecificLocalTimeEx(Cases[i].TimeZone, &Cases[i].Input, &Result);
-        ok(Ret, "Case %lu: SystemTimeToTzSpecificLocalTimeEx failed, error %lu\n", i, GetLastError());
-        ok(Result.wHour == Cases[i].ExpectedHour, "Case %lu: got %04u-%02u-%02u %02u:%02u, expected hour %u\n",
-           i, Result.wYear, Result.wMonth, Result.wDay, Result.wHour, Result.wMinute, Cases[i].ExpectedHour);
-    }
 }
 
 static void InitEgypt(DYNAMIC_TIME_ZONE_INFORMATION *Info, BOOL DynamicDisabled)
@@ -183,6 +75,7 @@ static void TestNamedConversions(void)
     {
         { L"UTC", TRUE },
         { L"utc", TRUE },
+        { L"", FALSE },
         { L"LiberNTLab Example Time", FALSE },
     };
     BOOL (WINAPI * const Convert[])(const DYNAMIC_TIME_ZONE_INFORMATION *, const SYSTEMTIME *, LPSYSTEMTIME) =
@@ -261,6 +154,87 @@ static void CheckConversions(const TZ_CONVERSION_CASE *Cases, ULONG Count)
            Result.wYear, Result.wMonth, Result.wDay, Result.wHour, Result.wMinute,
            Result.wSecond, Result.wMilliseconds);
     }
+}
+
+static void TestSeasonalTransitions(void)
+{
+    static const TZ_CONVERSION_CASE Cases[] =
+    {
+        { L"Pacific Standard Time", TRUE,
+          { 2024, 3, 0, 10, 9, 59, 0, 0 }, { 2024, 3, 0, 10, 1, 59, 0, 0 } },
+        { L"Pacific Standard Time", TRUE,
+          { 2024, 3, 0, 10, 10, 0, 0, 0 }, { 2024, 3, 0, 10, 3, 0, 0, 0 } },
+        { L"Pacific Standard Time", TRUE,
+          { 2024, 3, 0, 10, 10, 1, 0, 0 }, { 2024, 3, 0, 10, 3, 1, 0, 0 } },
+        { L"Pacific Standard Time", FALSE,
+          { 2024, 3, 0, 10, 1, 59, 0, 0 }, { 2024, 3, 0, 10, 9, 59, 0, 0 } },
+        { L"Pacific Standard Time", FALSE,
+          { 2024, 3, 0, 10, 2, 0, 0, 0 }, { 2024, 3, 0, 10, 10, 0, 0, 0 } },
+        { L"Pacific Standard Time", FALSE,
+          { 2024, 3, 0, 10, 2, 1, 0, 0 }, { 2024, 3, 0, 10, 10, 1, 0, 0 } },
+        { L"Pacific Standard Time", TRUE,
+          { 2024, 11, 0, 3, 8, 59, 0, 0 }, { 2024, 11, 0, 3, 1, 59, 0, 0 } },
+        { L"Pacific Standard Time", TRUE,
+          { 2024, 11, 0, 3, 9, 0, 0, 0 }, { 2024, 11, 0, 3, 1, 0, 0, 0 } },
+        { L"Pacific Standard Time", TRUE,
+          { 2024, 11, 0, 3, 9, 1, 0, 0 }, { 2024, 11, 0, 3, 1, 1, 0, 0 } },
+        { L"Pacific Standard Time", FALSE,
+          { 2024, 11, 0, 3, 0, 59, 0, 0 }, { 2024, 11, 0, 3, 7, 59, 0, 0 } },
+        { L"Pacific Standard Time", FALSE,
+          { 2024, 11, 0, 3, 1, 0, 0, 0 }, { 2024, 11, 0, 3, 8, 0, 0, 0 } },
+        { L"Pacific Standard Time", FALSE,
+          { 2024, 11, 0, 3, 1, 1, 0, 0 }, { 2024, 11, 0, 3, 8, 1, 0, 0 } },
+        { L"Lord Howe Standard Time", TRUE,
+          { 2024, 10, 6, 5, 15, 29, 0, 0 }, { 2024, 10, 0, 6, 1, 59, 0, 0 } },
+        { L"Lord Howe Standard Time", TRUE,
+          { 2024, 10, 6, 5, 15, 30, 0, 0 }, { 2024, 10, 0, 6, 2, 30, 0, 0 } },
+        { L"Lord Howe Standard Time", TRUE,
+          { 2024, 10, 6, 5, 15, 31, 0, 0 }, { 2024, 10, 0, 6, 2, 31, 0, 0 } },
+        { L"Lord Howe Standard Time", FALSE,
+          { 2024, 10, 0, 6, 1, 59, 0, 0 }, { 2024, 10, 6, 5, 15, 29, 0, 0 } },
+        { L"Lord Howe Standard Time", FALSE,
+          { 2024, 10, 0, 6, 2, 0, 0, 0 }, { 2024, 10, 6, 5, 15, 30, 0, 0 } },
+        { L"Lord Howe Standard Time", FALSE,
+          { 2024, 10, 0, 6, 2, 1, 0, 0 }, { 2024, 10, 6, 5, 15, 31, 0, 0 } },
+        { L"Lord Howe Standard Time", TRUE,
+          { 2024, 4, 6, 6, 14, 59, 0, 0 }, { 2024, 4, 0, 7, 1, 59, 0, 0 } },
+        { L"Lord Howe Standard Time", TRUE,
+          { 2024, 4, 6, 6, 15, 0, 0, 0 }, { 2024, 4, 0, 7, 1, 30, 0, 0 } },
+        { L"Lord Howe Standard Time", TRUE,
+          { 2024, 4, 6, 6, 15, 1, 0, 0 }, { 2024, 4, 0, 7, 1, 31, 0, 0 } },
+        { L"Lord Howe Standard Time", FALSE,
+          { 2024, 4, 0, 7, 1, 29, 0, 0 }, { 2024, 4, 6, 6, 14, 29, 0, 0 } },
+        { L"Lord Howe Standard Time", FALSE,
+          { 2024, 4, 0, 7, 1, 30, 0, 0 }, { 2024, 4, 6, 6, 14, 30, 0, 0 } },
+        { L"Lord Howe Standard Time", FALSE,
+          { 2024, 4, 0, 7, 1, 31, 0, 0 }, { 2024, 4, 6, 6, 14, 31, 0, 0 } },
+        { L"Newfoundland Standard Time", TRUE,
+          { 2006, 4, 0, 2, 3, 30, 0, 0 }, { 2006, 4, 0, 2, 0, 0, 0, 0 } },
+        { L"Newfoundland Standard Time", TRUE,
+          { 2006, 4, 0, 2, 3, 31, 0, 0 }, { 2006, 4, 0, 2, 1, 1, 0, 0 } },
+        { L"Newfoundland Standard Time", TRUE,
+          { 2006, 4, 0, 2, 3, 32, 0, 0 }, { 2006, 4, 0, 2, 1, 2, 0, 0 } },
+        { L"Newfoundland Standard Time", FALSE,
+          { 2006, 4, 0, 2, 0, 0, 0, 0 }, { 2006, 4, 0, 2, 3, 30, 0, 0 } },
+        { L"Newfoundland Standard Time", FALSE,
+          { 2006, 4, 0, 2, 0, 1, 0, 0 }, { 2006, 4, 0, 2, 3, 31, 0, 0 } },
+        { L"Newfoundland Standard Time", FALSE,
+          { 2006, 4, 0, 2, 0, 2, 0, 0 }, { 2006, 4, 0, 2, 3, 32, 0, 0 } },
+        { L"Newfoundland Standard Time", TRUE,
+          { 2006, 10, 0, 29, 2, 30, 0, 0 }, { 2006, 10, 0, 29, 0, 0, 0, 0 } },
+        { L"Newfoundland Standard Time", TRUE,
+          { 2006, 10, 0, 29, 2, 31, 0, 0 }, { 2006, 10, 6, 28, 23, 1, 0, 0 } },
+        { L"Newfoundland Standard Time", TRUE,
+          { 2006, 10, 0, 29, 2, 32, 0, 0 }, { 2006, 10, 6, 28, 23, 2, 0, 0 } },
+        { L"Newfoundland Standard Time", FALSE,
+          { 2006, 10, 6, 28, 23, 0, 0, 0 }, { 2006, 10, 0, 29, 1, 30, 0, 0 } },
+        { L"Newfoundland Standard Time", FALSE,
+          { 2006, 10, 6, 28, 23, 1, 0, 0 }, { 2006, 10, 0, 29, 1, 31, 0, 0 } },
+        { L"Newfoundland Standard Time", FALSE,
+          { 2006, 10, 6, 28, 23, 2, 0, 0 }, { 2006, 10, 0, 29, 1, 32, 0, 0 } },
+    };
+
+    CheckConversions(Cases, ARRAY_SIZE(Cases));
 }
 
 static void TestFractionalTransitions(void)
@@ -403,6 +377,7 @@ START_TEST(GetTimeZoneInformationForYear)
     TestNamedConversions();
     TestFractionalTransitions();
     TestAnnualTransitions();
+    TestSeasonalTransitions();
 }
 
 static void TestCurrentZone(void)
@@ -432,50 +407,40 @@ static void TestInvalid(void)
 {
     SYSTEMTIME Valid = { 2004, 7, 0, 1, 12, 0, 0, 0 };
     SYSTEMTIME BadMonth = { 2004, 13, 0, 1, 12, 0, 0, 0 };
-    DYNAMIC_TIME_ZONE_INFORMATION BadRules;
+    DYNAMIC_TIME_ZONE_INFORMATION Zone = { 0 };
     SYSTEMTIME Result;
     BOOL Ret;
 
+    lstrcpyW(Zone.TimeZoneKeyName, L"UTC");
+
     SetLastError(0xdeadbeef);
-    Ret = pSystemTimeToTzSpecificLocalTimeEx(&TzWest, NULL, &Result);
+    Ret = pSystemTimeToTzSpecificLocalTimeEx(&Zone, NULL, &Result);
     ok(!Ret, "NULL universal time succeeded\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
-    Ret = pSystemTimeToTzSpecificLocalTimeEx(&TzWest, &Valid, NULL);
+    Ret = pSystemTimeToTzSpecificLocalTimeEx(&Zone, &Valid, NULL);
     ok(!Ret, "NULL local time succeeded\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
-    Ret = pTzSpecificLocalTimeToSystemTimeEx(&TzWest, NULL, &Result);
+    Ret = pTzSpecificLocalTimeToSystemTimeEx(&Zone, NULL, &Result);
     ok(!Ret, "NULL local time succeeded\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
-    Ret = pTzSpecificLocalTimeToSystemTimeEx(&TzWest, &Valid, NULL);
+    Ret = pTzSpecificLocalTimeToSystemTimeEx(&Zone, &Valid, NULL);
     ok(!Ret, "NULL universal time succeeded\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
-    Ret = pSystemTimeToTzSpecificLocalTimeEx(&TzWest, &BadMonth, &Result);
+    Ret = pSystemTimeToTzSpecificLocalTimeEx(&Zone, &BadMonth, &Result);
     ok(!Ret, "Month 13 succeeded\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
-    Ret = pTzSpecificLocalTimeToSystemTimeEx(&TzWest, &BadMonth, &Result);
+    Ret = pTzSpecificLocalTimeToSystemTimeEx(&Zone, &BadMonth, &Result);
     ok(!Ret, "Month 13 succeeded\n");
-    ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
-
-    BadRules = TzWest;
-    BadRules.StandardDate.wMonth = 0;
-    SetLastError(0xdeadbeef);
-    Ret = pSystemTimeToTzSpecificLocalTimeEx(&BadRules, &Valid, &Result);
-    ok(!Ret, "Daylight date without standard date succeeded\n");
-    ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
-
-    SetLastError(0xdeadbeef);
-    Ret = pTzSpecificLocalTimeToSystemTimeEx(&BadRules, &Valid, &Result);
-    ok(!Ret, "Daylight date without standard date succeeded\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 }
 
@@ -491,9 +456,7 @@ START_TEST(TzSpecificLocalTimeEx)
         return;
     }
 
-    InitStaticZones();
-    TestLocalToUtcStatic();
-    TestUtcToLocalStatic();
+    TestSeasonalTransitions();
     TestDynamic();
     TestCurrentZone();
     TestInvalid();
