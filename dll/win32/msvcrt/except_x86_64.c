@@ -666,6 +666,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
 
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
+    if (operation == _FpCodeSquareRoot)
+        operand1 = operand2;
     if (reported_cause_flags & 2)
         reported_cause_flags &= ~1;
 
