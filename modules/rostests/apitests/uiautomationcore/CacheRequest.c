@@ -149,6 +149,11 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
         case UIA_IsContentElementPropertyId:
         case UIA_IsPasswordPropertyId:
         case UIA_IsOffscreenPropertyId:
+        case UIA_IsRequiredForFormPropertyId:
+        case UIA_IsDataValidForFormPropertyId:
+        case UIA_OptimizeForVisualContentPropertyId:
+        case UIA_IsPeripheralPropertyId:
+        case UIA_IsDialogPropertyId:
             V_VT(ret_val) = VT_BOOL;
             V_BOOL(ret_val) = This->boolean_mode == 1 ? VARIANT_TRUE : VARIANT_FALSE;
             return S_OK;
@@ -1256,6 +1261,103 @@ done:
     IUIAutomationElement_Release(live);
 }
 
+static void test_extended_boolean_properties(IUIAutomation *automation, HWND hwnd)
+{
+    typedef HRESULT (WINAPI *getter)(IUIAutomationElement9 *, BOOL *);
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *element = NULL, *stored = NULL;
+    IUIAutomationElement9 *live = NULL, *cached = NULL;
+    BOOL expected, value;
+    VARIANT variant;
+    unsigned int i, mode;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(automation, hwnd, &element);
+    ok(hr == S_OK && element, "Finding the element returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement9, (void **)&live);
+    ok(hr == S_OK && live, "Querying element version 9 returned %#lx, %p\n", hr, live);
+    if (!live)
+        goto done;
+    request = create_cache_request(automation, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+
+    {
+        const struct
+        {
+            PROPERTYID id;
+            const char *name;
+            getter current, cached;
+        } props[] =
+        {
+#define PROPERTY_PAIR(name) {UIA_##name##PropertyId, #name, live->lpVtbl->get_Current##name, live->lpVtbl->get_Cached##name}
+            PROPERTY_PAIR(IsRequiredForForm),
+            PROPERTY_PAIR(IsDataValidForForm),
+            PROPERTY_PAIR(OptimizeForVisualContent),
+            PROPERTY_PAIR(IsPeripheral),
+            PROPERTY_PAIR(IsDialog),
+#undef PROPERTY_PAIR
+        };
+
+        for (i = 0; i < ARRAYSIZE(props); i++)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, props[i].id);
+            ok(hr == S_OK, "Adding %s to the cache returned %#lx\n", props[i].name, hr);
+        }
+        for (mode = 0; mode < 3; mode++)
+        {
+            expected = mode == 1;
+            Root.boolean_mode = mode;
+            winetest_push_context("extended Boolean properties mode %u", mode);
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &stored);
+            ok(hr == S_OK && stored, "Building the extended Boolean cache returned %#lx, %p\n", hr, stored);
+            if (stored)
+            {
+                hr = IUIAutomationElement_QueryInterface(stored, &IID_IUIAutomationElement9, (void **)&cached);
+                ok(hr == S_OK && cached, "Querying cache-only element version 9 returned %#lx, %p\n", hr, cached);
+            }
+
+            for (i = 0; i < ARRAYSIZE(props); i++)
+            {
+                value = 0x12345678;
+                hr = props[i].current(live, &value);
+                ok(hr == S_OK && value == expected, "Current %s returned %#lx, %d\n", props[i].name, hr, value);
+                if (cached)
+                {
+                    value = 0x12345678;
+                    hr = props[i].cached(cached, &value);
+                    ok(hr == S_OK && value == expected, "Cached %s returned %#lx, %d\n", props[i].name, hr, value);
+                }
+
+                VariantInit(&variant);
+                hr = IUIAutomationElement9_GetCurrentPropertyValue(live, props[i].id, &variant);
+                ok(hr == S_OK && V_VT(&variant) == VT_BOOL &&
+                        V_BOOL(&variant) == (expected ? VARIANT_TRUE : VARIANT_FALSE),
+                        "Generic %s returned %#lx, type %u, value %d\n", props[i].name, hr, V_VT(&variant), V_BOOL(&variant));
+                VariantClear(&variant);
+            }
+            if (cached)
+                IUIAutomationElement9_Release(cached);
+            if (stored)
+                IUIAutomationElement_Release(stored);
+            cached = NULL;
+            stored = NULL;
+            winetest_pop_context();
+        }
+    }
+
+done:
+    Root.boolean_mode = 0;
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (live)
+        IUIAutomationElement9_Release(live);
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(StringProperties)
 {
     IUIAutomation *uia = NULL;
@@ -1284,6 +1386,7 @@ START_TEST(StringProperties)
         test_boolean_properties(uia, hwnd, 2);
         test_hwnd_boolean_properties(uia, hwnd);
         test_integer_properties(uia, hwnd);
+        test_extended_boolean_properties(uia, hwnd);
         DestroyWindow(hwnd);
     }
     test_msaa_help_text(uia, wc.hInstance);

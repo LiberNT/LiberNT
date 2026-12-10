@@ -2099,6 +2099,11 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_IsEnabledPropertyId:
     case UIA_IsPasswordPropertyId:
     case UIA_IsOffscreenPropertyId:
+    case UIA_IsRequiredForFormPropertyId:
+    case UIA_IsDataValidForFormPropertyId:
+    case UIA_OptimizeForVisualContentPropertyId:
+    case UIA_IsPeripheralPropertyId:
+    case UIA_IsDialogPropertyId:
         bool_value = VARIANT_FALSE;
         break;
 
@@ -2617,8 +2622,12 @@ static HRESULT WINAPI uia_element_get_CurrentFrameworkId(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentIsRequiredForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsRequiredForFormPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentItemStatus(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -2698,8 +2707,12 @@ static HRESULT WINAPI uia_element_get_CurrentAriaProperties(IUIAutomationElement
 
 static HRESULT WINAPI uia_element_get_CurrentIsDataValidForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsDataValidForFormPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentControllerFor(IUIAutomationElement9 *iface,
@@ -3004,8 +3017,12 @@ static HRESULT WINAPI uia_element_get_CachedFrameworkId(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedIsRequiredForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsRequiredForFormPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedItemStatus(IUIAutomationElement9 *iface, BSTR *ret_val)
@@ -3057,8 +3074,12 @@ static HRESULT WINAPI uia_element_get_CachedAriaProperties(IUIAutomationElement9
 
 static HRESULT WINAPI uia_element_get_CachedIsDataValidForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsDataValidForFormPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedControllerFor(IUIAutomationElement9 *iface,
@@ -3095,14 +3116,22 @@ static HRESULT WINAPI uia_element_GetClickablePoint(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CurrentOptimizeForVisualContent(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_OptimizeForVisualContentPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedOptimizeForVisualContent(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_OptimizeForVisualContentPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentLiveSetting(IUIAutomationElement9 *iface, enum LiveSetting *ret_val)
@@ -3138,14 +3167,22 @@ static HRESULT WINAPI uia_element_ShowContextMenu(IUIAutomationElement9 *iface)
 
 static HRESULT WINAPI uia_element_get_CurrentIsPeripheral(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsPeripheralPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsPeripheral(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsPeripheralPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentPositionInSet(IUIAutomationElement9 *iface, int *ret_val)
@@ -3307,14 +3344,22 @@ static HRESULT WINAPI uia_element_get_CachedHeadingLevel(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentIsDialog(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsDialogPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsDialog(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_boolean_property(iface, UIA_IsDialogPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static const IUIAutomationElement9Vtbl uia_element_vtbl = {
