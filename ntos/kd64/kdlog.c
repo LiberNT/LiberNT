@@ -32,6 +32,7 @@ static CHAR KdpBootLogName[128];
 CHAR KdpBootLogPath[128];
 static BOOLEAN KdpBootLogThreadStarted;
 static CHAR KdpBootLogFallbackName[128];
+static CHAR KdpBootLogDirectory[128];
 static NTSTATUS KdpBootLogLastStatus;
 static ULONG KdpBootLogWaitPolls;
 static BOOLEAN KdpBootLogListed;
@@ -626,6 +627,45 @@ static NTSTATUS KdpBootLogOpen(VOID)
     return STATUS_SUCCESS;
 }
 
+static VOID KdpBootLogCreateDirectory(VOID)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    ANSI_STRING AnsiName;
+    UNICODE_STRING DirectoryName;
+    IO_STATUS_BLOCK IoStatus;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    RtlInitAnsiString(&AnsiName, KdpBootLogDirectory);
+    Status = RtlAnsiStringToUnicodeString(&DirectoryName, &AnsiName, TRUE);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes, &DirectoryName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(&Handle, FILE_LIST_DIRECTORY | SYNCHRONIZE, &ObjectAttributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN_IF, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (NT_SUCCESS(Status))
+        ZwClose(Handle);
+    RtlFreeUnicodeString(&DirectoryName);
+}
+
+static NTSTATUS KdpBootLogOpenDefault(VOID)
+{
+    NTSTATUS Status;
+
+    Status = KdpBootLogOpen();
+    if (NT_SUCCESS(Status))
+        return Status;
+
+    KdpBootLogCreateDirectory();
+    Status = KdpBootLogOpen();
+    if (NT_SUCCESS(Status))
+        return Status;
+
+    DPRINT1("KD: Boot log %s not opened (0x%08lx), using %s\n", KdpBootLogName, Status, KdpBootLogFallbackName);
+    RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogFallbackName);
+    return KdpBootLogOpen();
+}
+
 VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     HANDLE ThreadHandle;
@@ -634,12 +674,17 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
     PAGED_CODE();
 
     RtlStringCbPrintfA(KdpBootLogFallbackName, sizeof(KdpBootLogFallbackName), "\\ArcName\\%s\\lastboot.log", LoaderBlock->ArcBootDeviceName);
+    RtlStringCbPrintfA(KdpBootLogDirectory, sizeof(KdpBootLogDirectory), "\\ArcName\\%s\\Windows\\Logs", LoaderBlock->ArcBootDeviceName);
     if (KdpBootLogPath[0])
+    {
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
+        Status = KdpBootLogOpen();
+    }
     else
-        RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogFallbackName);
-
-    Status = KdpBootLogOpen();
+    {
+        RtlStringCbPrintfA(KdpBootLogName, sizeof(KdpBootLogName), "%s\\lastboot.log", KdpBootLogDirectory);
+        Status = KdpBootLogOpenDefault();
+    }
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("KD: Boot log %s not opened (0x%08lx)%s\n", KdpBootLogName, Status,

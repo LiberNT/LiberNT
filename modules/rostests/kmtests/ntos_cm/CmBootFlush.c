@@ -51,7 +51,7 @@ GetBootLogName(
     }
 
     Name->Length = Index * sizeof(WCHAR);
-    return RtlAppendUnicodeToString(Name, L"lastboot.log");
+    return RtlAppendUnicodeToString(Name, L"Windows\\Logs\\lastboot.log");
 }
 
 static

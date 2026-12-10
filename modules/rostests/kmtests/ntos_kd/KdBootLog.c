@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log at the boot volume root, and a shutdown leaves it at its exact length
+ * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log under Windows\Logs on the boot volume, and a shutdown leaves it at its exact length
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -55,7 +55,7 @@ GetBootLogName(
     }
 
     Name->Length = Index * sizeof(WCHAR);
-    return RtlAppendUnicodeToString(Name, L"lastboot.log");
+    return RtlAppendUnicodeToString(Name, L"Windows\\Logs\\lastboot.log");
 }
 
 static
