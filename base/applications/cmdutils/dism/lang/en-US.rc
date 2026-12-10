@@ -13,6 +13,7 @@ BEGIN
     IDS_OPTION_REQUIRED "A required option is missing from the command-line.\nEnsure that %s or %s is specified.\n"
     IDS_IMAGE_NOT_FOUND "The specified image does not exist in the specified image container.\nCheck the image container first for existing images.\n"
     IDS_INVALID_ARGUMENTS "An error occurred while processing the command.\nEnsure that the command-line arguments are valid. For more information, review the log file.\n"
+    IDS_UNSUPPORTED_COMMAND "The /%s command is unavailable in LiberNT DISM.\n"
 END
 
 STRINGTABLE

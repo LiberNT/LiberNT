@@ -20,6 +20,7 @@ BEGIN
     IDS_OPTION_REQUIRED "コマンド ラインに必須のオプションがありません。\n%s または %s が指定されていることを確認してください。\n"
     IDS_IMAGE_NOT_FOUND "指定されたイメージは、指定されたイメージ コンテナーに存在しません。\n最初にイメージ コンテナー内の既存のイメージを確認してください。\n"
     IDS_INVALID_ARGUMENTS "コマンドの処理中にエラーが発生しました。\nコマンド ライン引数が有効であることを確認してください。詳細については、ログ ファイルを確認してください。\n"
+    IDS_UNSUPPORTED_COMMAND "LiberNT DISM では /%s コマンドを使用できません。\n"
 END
 
 STRINGTABLE
