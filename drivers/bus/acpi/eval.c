@@ -398,7 +398,15 @@ EvalConvertParameterObjects(
             NTSTATUS Status;
             PACPI_METHOD_ARGUMENT PackageArgument;
 
-            /* An extended package always holds method arguments, as the Qualcomm WCN785x driver's _DSM Arg3 does */
+            /* An extended package is a list of method arguments at every depth, never raw bytes */
+            if (Argument->Type == ACPI_METHOD_ARGUMENT_PACKAGE_EX &&
+                Argument->DataLength != 0 &&
+                Argument->DataLength < ACPI_METHOD_ARGUMENT_LENGTH(0))
+            {
+                DPRINT1("Extended package of %u bytes cannot hold an argument\n", Argument->DataLength);
+                return STATUS_INVALID_PARAMETER;
+            }
+
             if (Argument->Type == ACPI_METHOD_ARGUMENT_PACKAGE &&
                 Depth == 0 && !EvalPackageHoldsArgumentList(Argument))
             {

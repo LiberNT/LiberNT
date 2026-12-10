@@ -83,6 +83,7 @@ typedef struct _EVAL_TEST_ENTRY
 #define DSM_TEST_FLAG_RAW_PAYLOAD_4                (1 << 2)
 #define DSM_TEST_FLAG_RAW_PAYLOAD_8                (1 << 3)
 #define DSM_TEST_FLAG_PACKAGE_EX_BUFFER            (1 << 4)
+#define DSM_TEST_FLAG_PACKAGE_EX_SHORT             (1 << 5)
 #define DSM_TEST_RAW_PAYLOAD                       0x80000001UL
 
     NTSTATUS Status;
@@ -941,6 +942,7 @@ static const EVAL_TEST_ENTRY DrvpDsmTests[] =
     { __LINE__, DSM_TEST_FLAG_RAW_PAYLOAD_4, STATUS_SUCCESS },
     { __LINE__, DSM_TEST_FLAG_RAW_PAYLOAD_8, STATUS_SUCCESS },
     { __LINE__, DSM_TEST_FLAG_PACKAGE_EX_BUFFER, STATUS_SUCCESS },
+    { __LINE__, DSM_TEST_FLAG_PACKAGE_EX_SHORT, STATUS_INVALID_PARAMETER },
 };
 
 /* FUNCTIONS ******************************************************************/
@@ -1464,10 +1466,10 @@ DrvEvaluateDsmObject(
         InputSize -= ACPI_METHOD_ARGUMENT_LENGTH(MY_DSM_PACKAGE_ENTRY_SIZE);
         InputSize += ACPI_METHOD_ARGUMENT_LENGTH(ACPI_METHOD_ARGUMENT_LENGTH(0));
     }
-    else if (TestEntry->Flags & (DSM_TEST_FLAG_RAW_PAYLOAD_4 | DSM_TEST_FLAG_RAW_PAYLOAD_8))
+    else if (TestEntry->Flags & (DSM_TEST_FLAG_RAW_PAYLOAD_4 | DSM_TEST_FLAG_RAW_PAYLOAD_8 | DSM_TEST_FLAG_PACKAGE_EX_SHORT))
     {
         InputSize -= ACPI_METHOD_ARGUMENT_LENGTH(MY_DSM_PACKAGE_ENTRY_SIZE);
-        InputSize += ACPI_METHOD_ARGUMENT_LENGTH((TestEntry->Flags & DSM_TEST_FLAG_RAW_PAYLOAD_4) ? 4 : 8);
+        InputSize += ACPI_METHOD_ARGUMENT_LENGTH((TestEntry->Flags & DSM_TEST_FLAG_RAW_PAYLOAD_8) ? 8 : 4);
     }
     else if (TestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_BUFFER)
     {
@@ -1509,13 +1511,20 @@ DrvEvaluateDsmObject(
     }
     else if (TestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_BUFFER)
     {
-        /* The layout the Qualcomm WCN785x Wi-Fi driver sends: 02 00 04 00 00 00 00 00 */
+        /* One four-byte buffer argument: 02 00 04 00 00 00 00 00 */
         Argument->Type = ACPI_METHOD_ARGUMENT_PACKAGE_EX;
         Argument->DataLength = ACPI_METHOD_ARGUMENT_LENGTH(sizeof(ULONG));
         PackageArgument = (PACPI_METHOD_ARGUMENT)Argument->Data;
         PackageArgument->Type = ACPI_METHOD_ARGUMENT_BUFFER;
         PackageArgument->DataLength = sizeof(ULONG);
         PackageArgument->Argument = 0;
+    }
+    else if (TestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_SHORT)
+    {
+        /* Four bytes cannot hold the header of a single argument */
+        Argument->Type = ACPI_METHOD_ARGUMENT_PACKAGE_EX;
+        Argument->DataLength = 4;
+        Argument->Argument = DSM_TEST_RAW_PAYLOAD;
     }
     else
     {
