@@ -237,6 +237,7 @@ void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
 #ifdef __REACTOS__
 HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node);
+HRESULT uia_show_context_menu(IWineUiaNode *node);
 HRESULT uia_get_metadata_value(IWineUiaNode *node, int target_id, METADATAID metadata_id, VARIANT *out_val);
 #endif
 HRESULT uia_condition_check(HUIANODE node, struct UiaCondition *condition);

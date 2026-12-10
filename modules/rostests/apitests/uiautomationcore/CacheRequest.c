@@ -220,9 +220,15 @@ static HRESULT WINAPI Metadata_get_HostRawElementProvider(IRawElementProviderSim
     return Simple_get_HostRawElementProvider(&impl_from_metadata(iface)->IRawElementProviderSimple_iface, out);
 }
 
+static LONG menu_calls, menu_provider, menu_owner;
+static LONG menu_result = E_NOTIMPL;
+
 static HRESULT WINAPI Metadata_ShowContextMenu(IRawElementProviderSimple3 *iface)
 {
-    return E_NOTIMPL;
+    InterlockedIncrement(&menu_calls);
+    InterlockedExchange(&menu_provider, impl_from_metadata(iface)->id);
+    InterlockedExchange(&menu_owner, GetCurrentThreadId());
+    return InterlockedCompareExchange(&menu_result, 0, 0);
 }
 
 static LONG metadata_mode, metadata_calls, metadata_target, metadata_id, metadata_owner;
@@ -2898,6 +2904,9 @@ static void configure_thread_metadata(void)
     Root.IRawElementProviderSimple3_iface.lpVtbl = &MetadataVtbl;
 }
 
+static void check_context_menu(IUIAutomationElement *element, HRESULT provider_result, HRESULT expected,
+        LONG provider_id, DWORD thread_id);
+
 static void test_metadata_other_thread(IUIAutomation *uia)
 {
     struct point_thread data = {0};
@@ -2942,6 +2951,9 @@ static void test_metadata_other_thread(IUIAutomation *uia)
     check_metadata_value(metadata, UIA_NamePropertyId, UIA_SayAsInterpretAsMetadataId, S_OK, VT_BSTR, TRUE, 0, NULL);
     ok(metadata_owner == owner_id, "The string callback ran on thread %ld, expected %lu\n", metadata_owner, owner_id);
 
+    check_context_menu(element, S_OK, S_OK, Root.id, owner_id);
+    check_context_menu(element, E_ACCESSDENIED, E_ACCESSDENIED, Root.id, owner_id);
+
 done:
     if (metadata)
         IUIAutomationElement7_Release(metadata);
@@ -2957,6 +2969,83 @@ done:
         CloseHandle(data.stop);
     if (data.ready)
         CloseHandle(data.ready);
+}
+
+static void check_context_menu(IUIAutomationElement *element, HRESULT provider_result, HRESULT expected,
+        LONG provider_id, DWORD thread_id)
+{
+    IUIAutomationElement3 *context = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement3, (void **)&context);
+    ok(hr == S_OK && context, "Getting Element3 returned %#lx, %p\n", hr, context);
+    if (!context)
+        return;
+
+    InterlockedExchange(&menu_result, provider_result);
+    InterlockedExchange(&menu_calls, 0);
+    InterlockedExchange(&menu_provider, -1);
+    InterlockedExchange(&menu_owner, 0);
+    hr = IUIAutomationElement3_ShowContextMenu(context);
+    ok(hr == expected, "Showing the context menu returned %#lx, expected %#lx\n", hr, expected);
+    ok(menu_calls == (provider_id >= 0), "The provider got %ld menu callbacks\n", menu_calls);
+    ok(menu_provider == provider_id, "Menu callback went to %ld, expected %ld\n", menu_provider, provider_id);
+    if (thread_id)
+        ok(menu_owner == thread_id, "Menu callback ran on thread %ld, expected %lu\n", menu_owner, thread_id);
+    IUIAutomationElement3_Release(context);
+}
+
+static void test_context_menu(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        HRESULT provider_result, expected;
+    } cases[] =
+    {
+        {S_OK, S_OK},
+        {E_NOTIMPL, S_OK},
+        {S_FALSE, S_OK},
+        {E_ACCESSDENIED, E_ACCESSDENIED},
+        {UIA_E_NOTSUPPORTED, UIA_E_NOTSUPPORTED},
+    };
+    IUIAutomationElement *element = NULL, *first = NULL, *second = NULL;
+    IUIAutomationTreeWalker *walker = NULL;
+    HRESULT hr;
+    unsigned int i;
+
+    set_tree(hwnd, TRUE);
+    Root.provide_metadata = Child2.provide_metadata = TRUE;
+    Root.IRawElementProviderSimple3_iface.lpVtbl = Child2.IRawElementProviderSimple3_iface.lpVtbl = &MetadataVtbl;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the menu element returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+        check_context_menu(element, cases[i].provider_result, cases[i].expected, Root.id, 0);
+
+    hr = IUIAutomation_get_RawViewWalker(uia, &walker);
+    ok(hr == S_OK && walker, "Getting the raw tree walker returned %#lx, %p\n", hr, walker);
+    if (walker)
+    {
+        hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, element, &first);
+        ok(hr == S_OK && first, "Getting the first child returned %#lx, %p\n", hr, first);
+        if (first)
+        {
+            check_context_menu(first, E_ACCESSDENIED, S_OK, -1, 0);
+            hr = IUIAutomationTreeWalker_GetNextSiblingElement(walker, first, &second);
+            ok(hr == S_OK && second, "Getting the second child returned %#lx, %p\n", hr, second);
+            if (second)
+            {
+                for (i = 0; i < ARRAY_SIZE(cases); i++)
+                    check_context_menu(second, cases[i].provider_result, cases[i].expected, Child2.id, 0);
+                IUIAutomationElement_Release(second);
+            }
+            IUIAutomationElement_Release(first);
+        }
+        IUIAutomationTreeWalker_Release(walker);
+    }
+    IUIAutomationElement_Release(element);
 }
 
 START_TEST(CacheRequest)
@@ -3007,6 +3096,7 @@ START_TEST(CacheRequest)
 
     test_current_metadata(hwnd);
     test_metadata_other_thread(uia);
+    test_context_menu(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

@@ -99,6 +99,7 @@ library UIA_wine_private
 #ifdef __REACTOS__
         HRESULT get_element_at_point([in]long x, [in]long y, [out, retval]VARIANT *ret_val);
         HRESULT get_metadata_value([in]int target_id, [in]int metadata_id, [out, retval]VARIANT *ret_val);
+        HRESULT show_context_menu();
 #endif
     }
 

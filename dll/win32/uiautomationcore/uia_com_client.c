@@ -3174,8 +3174,21 @@ static HRESULT WINAPI uia_element_get_CachedFlowsFrom(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_ShowContextMenu(IUIAutomationElement9 *iface)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    if (!element->node)
+        return E_FAIL;
+
+    hr = uia_show_context_menu((IWineUiaNode *)element->node);
+    return hr == S_FALSE ? S_OK : hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsPeripheral(IUIAutomationElement9 *iface, BOOL *ret_val)
