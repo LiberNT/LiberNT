@@ -12074,7 +12074,7 @@ DxgkpFeatureQueryInterface(
  *
  * A miniport wraps its hardware polls during start, reset and power
  * transitions in a timed operation so the OS can bound them.  The deadline
- * runs from TimedOperationStart on the interrupt-time clock and is capped at
+ * runs from TimedOperationStart on the tick count and is capped at
  * DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS.  Windows escalates an OsHandled
  * expiry into a TDR; ReactOS reports it once, marks the operation and
  * returns STATUS_TIMEOUT so the miniport's own fallback runs.
@@ -12243,6 +12243,7 @@ DxgkpTimedOperationStartTagged(
     _In_ BOOLEAN OsHandled,
     _In_ ULONG_PTR OwnerTag)
 {
+    ULONG TimeIncrement = KeQueryTimeIncrement();
     LONGLONG Limit;
 
     if (Op == NULL || Timeout == NULL)
@@ -12258,8 +12259,9 @@ DxgkpTimedOperationStartTagged(
     Op->Size = sizeof(*Op);
     Op->OwnerTag = OwnerTag;
     Op->OsHandled = OsHandled;
-    Op->Timeout.QuadPart = Limit;
-    Op->StartTick.QuadPart = (LONGLONG)KeQueryInterruptTime();
+    /* nvlddmkm reads Timeout and StartTick as clock ticks */
+    Op->Timeout.QuadPart = (Limit + TimeIncrement - 1) / TimeIncrement;
+    KeQueryTickCount(&Op->StartTick);
     return STATUS_SUCCESS;
 }
 
@@ -12268,12 +12270,14 @@ static LONGLONG
 DxgkpTimedOperationRemaining(
     _In_ const DXGK_TIMED_OPERATION *Op)
 {
+    LARGE_INTEGER Now;
     LONGLONG Elapsed;
 
-    Elapsed = (LONGLONG)KeQueryInterruptTime() - Op->StartTick.QuadPart;
+    KeQueryTickCount(&Now);
+    Elapsed = Now.QuadPart - Op->StartTick.QuadPart;
     if (Elapsed < 0)
         Elapsed = 0;
-    return Elapsed < Op->Timeout.QuadPart ? Op->Timeout.QuadPart - Elapsed : 0;
+    return Elapsed < Op->Timeout.QuadPart ? (Op->Timeout.QuadPart - Elapsed) * KeQueryTimeIncrement() : 0;
 }
 
 static NTSTATUS
@@ -12288,7 +12292,7 @@ DxgkpTimedOperationExpire(
         DXGKRNL_ERR("DxgkServicesTimedOperation: thread %p exceeded its "
                     "%I64u ms deadline (OsHandled=%u)\n",
                     PsGetCurrentThread(),
-                    Op->Timeout.QuadPart / 10000,
+                    Op->Timeout.QuadPart * KeQueryTimeIncrement() / 10000,
                     Op->OsHandled);
 
         /* The miniport has no way to handle this one and left it to the OS:
