@@ -958,12 +958,6 @@ static void test_get_default_provider(void)
 	    return;
 	}
 	
-	if(!FindDfltProvRegVals(dwProvType, dwFlags, &pszProvName, &cbProvName))
-	{
-	    skip("Could not find default provider in registry\n");
-	    return;
-	}
-	
 	/* check pdwReserved for NULL */
 	result = pCryptGetDefaultProviderA(provType, &notNull, flags, provName, &provNameSize);
 	ok(!result && GetLastError()==ERROR_INVALID_PARAMETER, "expected %i, got %ld\n",
@@ -984,6 +978,12 @@ static void test_get_default_provider(void)
 		"expected NTE_BAD_PROV_TYPE or ERROR_INVALID_PARAMETER, got %ld/%ld\n",
 		result, GetLastError());
 	provType = PROV_RSA_FULL;
+	
+	if(!FindDfltProvRegVals(dwProvType, dwFlags, &pszProvName, &cbProvName))
+	{
+	    skip("Could not find default provider in registry\n");
+	    return;
+	}
 	
 	SetLastError(0);
 	
