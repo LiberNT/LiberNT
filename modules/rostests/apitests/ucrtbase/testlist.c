@@ -128,6 +128,8 @@ extern void func_runtime_fpieee(void);
 extern void func_runtime_fpieee_child(void);
 extern void func_runtime_watson(void);
 extern void func_runtime_watson_child(void);
+extern void func_runtime_terminate_invoke(void);
+extern void func_runtime_terminate_invoke_child(void);
 extern void func_runtime_fma3(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
@@ -588,6 +590,8 @@ const struct test winetest_testlist[] =
     { "runtime_fpieee_child", func_runtime_fpieee_child },
     { "runtime_watson", func_runtime_watson },
     { "runtime_watson_child", func_runtime_watson_child },
+    { "runtime_terminate_invoke", func_runtime_terminate_invoke },
+    { "runtime_terminate_invoke_child", func_runtime_terminate_invoke_child },
     { "runtime_fma3", func_runtime_fma3 },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
