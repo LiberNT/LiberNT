@@ -9,6 +9,7 @@
 
 #define COBJMACROS
 #include <windows.h>
+#include <commctrl.h>
 #include <initguid.h>
 #include <ole2.h>
 #include <uiautomation.h>
@@ -158,9 +159,13 @@ static ULONG WINAPI PollInvoke_Release(IInvokeProvider *iface)
     return InterlockedDecrement(&poll_pattern_ref);
 }
 
+static LONG invoke_calls;
+static HRESULT invoke_result;
+
 static HRESULT WINAPI PollInvoke_Invoke(IInvokeProvider *iface)
 {
-    return S_OK;
+    InterlockedIncrement(&invoke_calls);
+    return invoke_result;
 }
 
 static IInvokeProviderVtbl poll_invoke_vtbl =
@@ -598,10 +603,18 @@ static void set_tree(HWND hwnd, BOOL with_children)
     Child2.prev = &Child1;
 }
 
+static unsigned int clicked_count, clicked_id;
+
 static LRESULT WINAPI TestWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     if (msg == WM_GETOBJECT && (LONG)lparam == UiaRootObjectId)
         return UiaReturnRawElementProvider(hwnd, wparam, lparam, &Root.IRawElementProviderSimple_iface);
+
+    if (msg == WM_COMMAND && HIWORD(wparam) == BN_CLICKED && lparam)
+    {
+        clicked_count++;
+        clicked_id = LOWORD(wparam);
+    }
 
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -1312,6 +1325,210 @@ static void test_rectangles(IUIAutomation *uia)
     }
 }
 
+static void test_provider_invoke(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT results[] = { S_OK, S_FALSE, E_NOTIMPL, E_ACCESSDENIED, UIA_E_ELEMENTNOTENABLED };
+    IUIAutomationInvokePattern *pattern = NULL;
+    IUIAutomationElement *element = NULL;
+    IUnknown *object = NULL;
+    unsigned int i;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the raw element returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &object);
+    ok(hr == S_OK && !object, "Getting the absent Invoke pattern returned %#lx, %p\n", hr, object);
+    if (object)
+        IUnknown_Release(object);
+
+    Root.support_invoke = TRUE;
+    hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &object);
+    ok(hr == S_OK && object, "Getting the Invoke pattern returned %#lx, %p\n", hr, object);
+    if (object)
+    {
+        hr = IUnknown_QueryInterface(object, &IID_IUIAutomationInvokePattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Querying for IUIAutomationInvokePattern returned %#lx, %p\n", hr, pattern);
+        if (pattern)
+            IUIAutomationInvokePattern_Release(pattern);
+        IUnknown_Release(object);
+        pattern = NULL;
+    }
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_InvokePatternId, &IID_IValueProvider, (void **)&object);
+    ok(hr == E_NOINTERFACE && !object, "Getting the wrong Invoke interface returned %#lx, %p\n", hr, object);
+    if (object)
+        IUnknown_Release(object);
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_InvokePatternId,
+            &IID_IUIAutomationInvokePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the typed Invoke pattern returned %#lx, %p\n", hr, pattern);
+    IUIAutomationElement_Release(element);
+    if (pattern)
+    {
+        for (i = 0; i < ARRAY_SIZE(results); i++)
+        {
+            HRESULT expected = SUCCEEDED(results[i]) ? S_OK : results[i];
+
+            invoke_result = results[i];
+            InterlockedExchange(&invoke_calls, 0);
+            hr = IUIAutomationInvokePattern_Invoke(pattern);
+            ok(hr == expected, "Provider result %#lx returned %#lx, expected %#lx\n", results[i], hr, expected);
+            ok(invoke_calls == 1, "The Invoke provider was called %ld times\n", invoke_calls);
+        }
+        IUIAutomationInvokePattern_Release(pattern);
+    }
+    invoke_result = S_OK;
+    Root.support_invoke = FALSE;
+}
+
+static void test_native_invoke(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        DWORD style;
+        BOOL supported;
+        unsigned int clicks;
+    } cases[] =
+    {
+        {BS_PUSHBUTTON, TRUE, 1},
+        {BS_DEFPUSHBUTTON, TRUE, 1},
+        {BS_AUTOCHECKBOX, TRUE, 1},
+        {BS_AUTORADIOBUTTON, TRUE, 2},
+        {BS_GROUPBOX, FALSE, 0},
+        {BS_PUSHBUTTON | WS_DISABLED, TRUE, 0},
+        {BS_CHECKBOX, TRUE, 1},
+        {BS_RADIOBUTTON, TRUE, 2},
+        {BS_3STATE, TRUE, 1},
+        {BS_AUTO3STATE, TRUE, 1},
+        {BS_USERBUTTON, TRUE, 1},
+        {BS_OWNERDRAW, TRUE, 1},
+        {BS_SPLITBUTTON, TRUE, 1},
+        {BS_DEFSPLITBUTTON, TRUE, 1},
+        {BS_COMMANDLINK, TRUE, 1},
+        {BS_DEFCOMMANDLINK, TRUE, 1},
+        {BS_AUTOCHECKBOX | BS_PUSHLIKE, TRUE, 1},
+        {BS_PUSHBOX, TRUE, 1},
+    };
+    unsigned int i;
+
+    ShowWindow(hwnd, SW_SHOW);
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        IRawElementProviderSimple *host = NULL;
+        IUIAutomationInvokePattern *pattern = NULL;
+        IUIAutomationElement *element = NULL;
+        DWORD style = cases[i].style, timeout;
+        IUnknown *provider = NULL;
+        HWND button;
+        VARIANT available;
+        HRESULT hr, expected;
+        MSG msg;
+
+        button = CreateWindowW(L"Button", L"Control", WS_CHILD | WS_VISIBLE | style,
+                0, 0, 90, 50, hwnd, (HMENU)(ULONG_PTR)(500 + i), GetModuleHandleW(NULL), NULL);
+        ok(button != NULL, "Creating button style %#lx failed\n", style);
+        if (!button)
+            continue;
+
+        hr = UiaHostProviderFromHwnd(button, &host);
+        ok(hr == S_OK && host, "Getting the host provider for style %#lx returned %#lx, %p\n", style, hr, host);
+        if (host)
+        {
+            hr = IRawElementProviderSimple_GetPatternProvider(host, UIA_InvokePatternId, &provider);
+            ok(hr == S_OK && !provider, "The host for style %#lx returned %#lx, %p\n", style, hr, provider);
+            if (provider)
+                IUnknown_Release(provider);
+            IRawElementProviderSimple_Release(host);
+        }
+
+        hr = IUIAutomation_ElementFromHandle(uia, button, &element);
+        ok(hr == S_OK && element, "Getting the element for style %#lx returned %#lx, %p\n", style, hr, element);
+        if (element)
+        {
+            VariantInit(&available);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(element,
+                    UIA_IsInvokePatternAvailablePropertyId, &available);
+            ok(hr == S_OK && V_VT(&available) == VT_BOOL &&
+                    V_BOOL(&available) == (cases[i].supported ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Invoke availability for style %#lx returned %#lx, type %u\n", style, hr, V_VT(&available));
+            VariantClear(&available);
+            hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_InvokePatternId,
+                    &IID_IUIAutomationInvokePattern, (void **)&pattern);
+            ok(hr == S_OK && !!pattern == cases[i].supported, "Invoke pattern for style %#lx returned %#lx, %p\n",
+                    style, hr, pattern);
+            IUIAutomationElement_Release(element);
+        }
+        if (pattern)
+        {
+            clicked_count = clicked_id = 0;
+            expected = style & WS_DISABLED ? UIA_E_ELEMENTNOTENABLED : S_OK;
+            hr = IUIAutomationInvokePattern_Invoke(pattern);
+            ok(hr == expected, "Invoking style %#lx returned %#lx, expected %#lx\n", style, hr, expected);
+            timeout = GetTickCount() + 1000;
+            do
+            {
+                while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                    DispatchMessageW(&msg);
+                if (clicked_count >= cases[i].clicks)
+                    break;
+                MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
+            }
+            while ((LONG)(GetTickCount() - timeout) < 0);
+            ok(clicked_count == cases[i].clicks && (!clicked_count || clicked_id == 500 + i),
+                    "Invoking style %#lx delivered %u clicks to button %u\n", style, clicked_count, clicked_id);
+            IUIAutomationInvokePattern_Release(pattern);
+        }
+        DestroyWindow(button);
+    }
+    ShowWindow(hwnd, SW_HIDE);
+}
+
+static WNDPROC original_button_proc;
+
+static LRESULT WINAPI RawButtonProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_GETOBJECT && (LONG)lparam == UiaRootObjectId)
+        return UiaReturnRawElementProvider(hwnd, wparam, lparam, &Root.IRawElementProviderSimple_iface);
+
+    return CallWindowProcW(original_button_proc, hwnd, msg, wparam, lparam);
+}
+
+static void test_native_button_with_raw_provider(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL;
+    IUnknown *pattern = NULL;
+    HWND button;
+    HRESULT hr;
+
+    button = CreateWindowW(L"Button", L"Control", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, 90, 50, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Creating the button with a raw provider failed\n");
+    if (!button)
+        return;
+
+    set_tree(button, FALSE);
+    original_button_proc = (WNDPROC)SetWindowLongPtrW(button, GWLP_WNDPROC, (LONG_PTR)RawButtonProc);
+    ok(original_button_proc != NULL, "Subclassing the button failed\n");
+    if (original_button_proc)
+    {
+        hr = IUIAutomation_ElementFromHandle(uia, button, &element);
+        ok(hr == S_OK && element, "Getting the button with a raw provider returned %#lx, %p\n", hr, element);
+        if (element)
+        {
+            hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &pattern);
+            ok(hr == S_OK && !pattern, "The button's raw provider returned Invoke %#lx, %p\n", hr, pattern);
+            if (pattern)
+                IUnknown_Release(pattern);
+            IUIAutomationElement_Release(element);
+        }
+    }
+    DestroyWindow(button);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -1344,6 +1561,9 @@ START_TEST(CacheRequest)
     test_poll_supported(uia, hwnd);
     test_pattern_availability(uia, hwnd);
     test_rectangles(uia);
+    test_provider_invoke(uia, hwnd);
+    test_native_invoke(uia, hwnd);
+    test_native_button_with_raw_provider(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

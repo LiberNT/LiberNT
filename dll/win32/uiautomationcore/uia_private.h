@@ -283,6 +283,7 @@ HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
 void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
+HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider);
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
 #ifdef __REACTOS__

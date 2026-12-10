@@ -673,6 +673,32 @@ static HRESULT WINAPI uia_node_attach_event(IWineUiaNode *iface, LONG proc_id, L
     return hr;
 }
 
+static HRESULT WINAPI uia_node_get_pattern_provider(IWineUiaNode *iface, LONG pattern_id, IUnknown **out)
+{
+    struct uia_node *node = impl_from_IWineUiaNode(iface);
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    *out = NULL;
+    if (node->disconnected)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    for (i = 0; i < node->prov_count; i++)
+    {
+        hr = IWineUiaNode_get_provider(iface, i, &provider);
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_get_pattern_provider(provider, pattern_id, out);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr) || *out)
+            return hr;
+    }
+
+    return S_OK;
+}
+
 static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_QueryInterface,
     uia_node_AddRef,
@@ -682,6 +708,7 @@ static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_disconnect,
     uia_node_get_hwnd,
     uia_node_attach_event,
+    uia_node_get_pattern_provider,
 };
 
 static struct uia_node *unsafe_impl_from_IWineUiaNode(IWineUiaNode *iface)
@@ -1854,32 +1881,47 @@ static void uia_provider_query_fragment_root(struct uia_provider *prov)
     IRawElementProviderFragment_Release(elfrag);
 }
 
+static void get_provider_pattern(struct uia_provider *prov, PATTERNID pattern_id, BOOL query_fragment_root,
+        IUnknown **out)
+{
+    const struct uia_pattern_info *pattern_info = uia_pattern_info_from_id(pattern_id);
+    IUnknown *pattern = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    if (!pattern_info)
+        return;
+
+    hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, pattern_id, &pattern);
+    if (SUCCEEDED(hr) && pattern)
+    {
+        hr = IUnknown_QueryInterface(pattern, pattern_info->pattern_iid, (void **)out);
+        if (FAILED(hr))
+            WARN("Failed to get pattern interface from object\n");
+    }
+    else if (query_fragment_root)
+        uia_provider_query_fragment_root(prov);
+
+    if (pattern)
+        IUnknown_Release(pattern);
+}
+
+static HRESULT WINAPI uia_provider_get_pattern_provider(IWineUiaProvider *iface, LONG pattern_id, IUnknown **out)
+{
+    get_provider_pattern(impl_from_IWineUiaProvider(iface), pattern_id, FALSE, out);
+    return S_OK;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
-    const struct uia_pattern_info *pattern_info = uia_pattern_info_from_id(prop_info->pattern_id);
-    IUnknown *unk, *pattern_prov;
+    IUnknown *pattern_prov;
     HRESULT hr;
 
-    unk = pattern_prov = NULL;
-    hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, prop_info->pattern_id, &unk);
-    if (FAILED(hr) || !unk)
-    {
-        if (unk)
-            IUnknown_Release(unk);
-        if (prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
-                prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
-            uia_provider_query_fragment_root(prov);
+    get_provider_pattern(prov, prop_info->pattern_id, prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
+            prop_info->pattern_id == UIA_LegacyIAccessiblePatternId, &pattern_prov);
+    if (!pattern_prov)
         return S_OK;
-    }
-
-    hr = IUnknown_QueryInterface(unk, pattern_info->pattern_iid, (void **)&pattern_prov);
-    IUnknown_Release(unk);
-    if (FAILED(hr) || !pattern_prov)
-    {
-        WARN("Failed to get pattern interface from object\n");
-        return S_OK;
-    }
 
     if (prop_info->prop_type == PROP_TYPE_PATTERN_AVAILABILITY)
     {
@@ -2247,6 +2289,7 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
 #ifdef __REACTOS__
     uia_provider_get_supported_patterns,
 #endif
+    uia_provider_get_pattern_provider,
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -2775,6 +2818,14 @@ static HRESULT WINAPI uia_nested_node_provider_get_supported_patterns(IWineUiaPr
 }
 #endif
 
+static HRESULT WINAPI uia_nested_node_provider_get_pattern_provider(IWineUiaProvider *iface, LONG pattern_id,
+        IUnknown **out)
+{
+    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return IWineUiaNode_get_pattern_provider(prov->nested_node, pattern_id, out);
+}
+
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_QueryInterface,
     uia_nested_node_provider_AddRef,
@@ -2790,6 +2841,7 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
 #ifdef __REACTOS__
     uia_nested_node_provider_get_supported_patterns,
 #endif
+    uia_nested_node_provider_get_pattern_provider,
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)
@@ -3494,20 +3546,10 @@ static SAFEARRAY WINAPI *default_uia_provider_callback(HWND hwnd, enum ProviderT
     switch (prov_type)
     {
     case ProviderType_Proxy:
-    {
-        IAccessible *acc;
-
-        hr = AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&acc);
-        if (FAILED(hr) || !acc)
-            break;
-
-        hr = create_msaa_provider(acc, CHILDID_SELF, hwnd, TRUE, TRUE, &elprov);
+        hr = create_default_msaa_provider(hwnd, &elprov);
         if (FAILED(hr))
             WARN("Failed to create MSAA proxy provider with hr %#lx\n", hr);
-
-        IAccessible_Release(acc);
         break;
-    }
 
     case ProviderType_NonClientArea:
 #ifdef __REACTOS__

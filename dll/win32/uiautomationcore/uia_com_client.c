@@ -2391,22 +2391,140 @@ static HRESULT uia_element_get_integer_property(IUIAutomationElement9 *iface, PR
 }
 #endif
 
+struct uia_invoke_pattern
+{
+    IUIAutomationInvokePattern IUIAutomationInvokePattern_iface;
+    LONG ref;
+    IInvokeProvider *provider;
+};
+
+static struct uia_invoke_pattern *impl_from_IUIAutomationInvokePattern(IUIAutomationInvokePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_invoke_pattern, IUIAutomationInvokePattern_iface);
+}
+
+static HRESULT WINAPI uia_invoke_pattern_QueryInterface(IUIAutomationInvokePattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationInvokePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationInvokePattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_invoke_pattern_AddRef(IUIAutomationInvokePattern *iface)
+{
+    struct uia_invoke_pattern *pattern = impl_from_IUIAutomationInvokePattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_invoke_pattern_Release(IUIAutomationInvokePattern *iface)
+{
+    struct uia_invoke_pattern *pattern = impl_from_IUIAutomationInvokePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IInvokeProvider_Release(pattern->provider);
+        free(pattern);
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI uia_invoke_pattern_Invoke(IUIAutomationInvokePattern *iface)
+{
+    struct uia_invoke_pattern *pattern = impl_from_IUIAutomationInvokePattern(iface);
+    HRESULT hr = IInvokeProvider_Invoke(pattern->provider);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static const IUIAutomationInvokePatternVtbl uia_invoke_pattern_vtbl =
+{
+    uia_invoke_pattern_QueryInterface,
+    uia_invoke_pattern_AddRef,
+    uia_invoke_pattern_Release,
+    uia_invoke_pattern_Invoke,
+};
+
+static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
+        IUnknown **out_pattern)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    struct uia_invoke_pattern *pattern;
+    IUnknown *provider;
+    HRESULT hr;
+
+    TRACE("%p, %d, %p\n", iface, pattern_id, out_pattern);
+
+    if (pattern_id != UIA_InvokePatternId)
+    {
+        FIXME("%p: pattern %d stub\n", iface, pattern_id);
+        return E_NOTIMPL;
+    }
+
+    if (!out_pattern)
+        return E_POINTER;
+
+    *out_pattern = NULL;
+    if (!element->node)
+        return E_FAIL;
+
+    hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)element->node, pattern_id, &provider);
+    if (FAILED(hr) || !provider)
+        return hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+    {
+        IUnknown_Release(provider);
+        return E_OUTOFMEMORY;
+    }
+
+    hr = IUnknown_QueryInterface(provider, &IID_IInvokeProvider, (void **)&pattern->provider);
+    IUnknown_Release(provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationInvokePattern_iface.lpVtbl = &uia_invoke_pattern_vtbl;
+    pattern->ref = 1;
+    *out_pattern = (IUnknown *)&pattern->IUIAutomationInvokePattern_iface;
+    return S_OK;
+}
+
 static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         REFIID riid, void **out_pattern)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    IUnknown *pattern = NULL;
+    HRESULT hr;
+
+    if (pattern_id != UIA_InvokePatternId)
+    {
+        FIXME("%p: pattern %d stub\n", iface, pattern_id);
+        return E_NOTIMPL;
+    }
+
+    if (!out_pattern || !riid)
+        return E_POINTER;
+
+    *out_pattern = NULL;
+    hr = uia_element_GetCurrentPattern(iface, pattern_id, &pattern);
+    if (FAILED(hr) || !pattern)
+        return hr;
+
+    hr = IUnknown_QueryInterface(pattern, riid, out_pattern);
+    IUnknown_Release(pattern);
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_GetCachedPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         REFIID riid, void **out_pattern)
-{
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
-        IUnknown **out_pattern)
 {
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;

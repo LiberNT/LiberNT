@@ -548,6 +548,7 @@ struct msaa_provider {
     IRawElementProviderFragment IRawElementProviderFragment_iface;
     IRawElementProviderFragmentRoot IRawElementProviderFragmentRoot_iface;
     ILegacyIAccessibleProvider ILegacyIAccessibleProvider_iface;
+    IInvokeProvider IInvokeProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
 #ifdef __REACTOS__
     IAccIdentity IAccIdentity_iface;
@@ -606,6 +607,8 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->IRawElementProviderFragment_iface;
     else if (IsEqualIID(riid, &IID_IRawElementProviderFragmentRoot))
         *ppv = &msaa_prov->IRawElementProviderFragmentRoot_iface;
+    else if (IsEqualIID(riid, &IID_IInvokeProvider) && msaa_prov->IInvokeProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->IInvokeProvider_iface;
     else if (IsEqualIID(riid, &IID_ILegacyIAccessibleProvider))
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
@@ -659,14 +662,105 @@ HRESULT WINAPI msaa_provider_get_ProviderOptions(IRawElementProviderSimple *ifac
     return S_OK;
 }
 
+static struct msaa_provider *impl_from_hwnd_invoke_provider(IInvokeProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IInvokeProvider_iface);
+}
+
+static HRESULT WINAPI hwnd_invoke_provider_QueryInterface(IInvokeProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_invoke_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI hwnd_invoke_provider_AddRef(IInvokeProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_invoke_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI hwnd_invoke_provider_Release(IInvokeProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_invoke_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static void CALLBACK invoke_hwnd_button(PTP_CALLBACK_INSTANCE instance, void *context)
+{
+    HWND hwnd = context;
+    DWORD target_thread = GetWindowThreadProcessId(hwnd, NULL);
+    DWORD current_thread = GetCurrentThreadId();
+    GUITHREADINFO gui_info = {sizeof(gui_info)};
+    MSG message;
+
+    FreeLibraryWhenCallbackReturns(instance, huia_module);
+    if (!target_thread || !IsWindowEnabled(hwnd))
+        return;
+
+    if (!GetGUIThreadInfo(target_thread, &gui_info) || gui_info.hwndFocus != hwnd)
+    {
+        CallbackMayRunLong(instance);
+        PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
+        if (AttachThreadInput(current_thread, target_thread, TRUE))
+        {
+            SetFocus(hwnd);
+            AttachThreadInput(current_thread, target_thread, FALSE);
+        }
+    }
+
+    if (IsWindowEnabled(hwnd))
+        PostMessageW(hwnd, BM_CLICK, 0, 0);
+}
+
+static HRESULT WINAPI hwnd_invoke_provider_Invoke(IInvokeProvider *iface)
+{
+    HWND hwnd = impl_from_hwnd_invoke_provider(iface)->hwnd;
+    HMODULE module;
+    HRESULT hr;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)&huia_module, &module))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (!TrySubmitThreadpoolCallback(invoke_hwnd_button, hwnd, NULL))
+    {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        FreeLibrary(module);
+        return hr;
+    }
+
+    return S_OK;
+}
+
+static const IInvokeProviderVtbl hwnd_invoke_provider_vtbl =
+{
+    hwnd_invoke_provider_QueryInterface,
+    hwnd_invoke_provider_AddRef,
+    hwnd_invoke_provider_Release,
+    hwnd_invoke_provider_Invoke,
+};
+
 HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface,
         PATTERNID pattern_id, IUnknown **ret_val)
 {
+    struct msaa_provider *provider = impl_from_msaa_provider(iface);
+
     TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
 
     *ret_val = NULL;
     switch (pattern_id)
     {
+    case UIA_InvokePatternId:
+        if (provider->IInvokeProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
     case UIA_LegacyIAccessiblePatternId:
         return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
 
@@ -1773,6 +1867,29 @@ HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL ro
     *elprov = &msaa_prov->IRawElementProviderSimple_iface;
 
     return S_OK;
+}
+
+HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider)
+{
+    WCHAR name[16];
+    IAccessible *acc = NULL;
+    HRESULT hr;
+
+    *provider = NULL;
+    hr = AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&acc);
+    if (FAILED(hr) || !acc)
+        return hr;
+
+    hr = create_msaa_provider(acc, CHILDID_SELF, hwnd, TRUE, TRUE, provider);
+    if (SUCCEEDED(hr) && RealGetWindowClassW(hwnd, name, ARRAY_SIZE(name)) && !lstrcmpiW(name, L"Button") &&
+            (GetWindowLongW(hwnd, GWL_STYLE) & BS_TYPEMASK) != BS_GROUPBOX && msaa_acc_is_oleacc_proxy(acc))
+    {
+        struct msaa_provider *msaa = impl_from_msaa_provider(*provider);
+
+        msaa->IInvokeProvider_iface.lpVtbl = &hwnd_invoke_provider_vtbl;
+    }
+    IAccessible_Release(acc);
+    return hr;
 }
 
 /***********************************************************************
