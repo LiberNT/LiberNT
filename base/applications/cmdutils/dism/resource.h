@@ -11,6 +11,7 @@
 #define IDS_OPTION_REQUIRED         108
 #define IDS_IMAGE_NOT_FOUND         109
 #define IDS_INVALID_ARGUMENTS       110
+#define IDS_UNSUPPORTED_COMMAND     111
 
 #define IDS_DETAILS                 200
 #define IDS_INDEX                   201

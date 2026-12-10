@@ -292,6 +292,7 @@ DismPrintErrorText(DWORD Error)
         case IDS_MISSING_OPTION:
         case IDS_UNKNOWN_OPTION:
         case IDS_UNRECOGNIZED_TOKEN:
+        case IDS_UNSUPPORTED_COMMAND:
             ConResPrintf(StdOut, DismErrorTextId, DismErrorArg1);
             break;
 
@@ -1413,7 +1414,8 @@ DismCleanupMountpoints(VOID)
 static DWORD
 DismNotSupported(VOID)
 {
-    return ERROR_NOT_SUPPORTED;
+    StringCchCopyW(DismErrorArg1, ARRAYSIZE(DismErrorArg1), DismCommand->Name);
+    return DismFail(ERROR_NOT_SUPPORTED, IDS_UNSUPPORTED_COMMAND);
 }
 
 static DWORD
