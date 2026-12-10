@@ -1216,7 +1216,7 @@ IsCalendarLeapYear(
             MinYear = 1;
         if (era != 1 || (LONGLONG)year < MinYear || (LONGLONG)year > MaxYear)
         {
-            SetLastError(ERROR_INVALID_PARAMETER);
+            SetLastError(era == 1 && calId != CAL_PERSIAN ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
             return FALSE;
         }
         return CAL_OwnIsLeapYear(&Context, (LONG)year);

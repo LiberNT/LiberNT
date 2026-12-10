@@ -396,6 +396,21 @@ static void TestGetCalendarDateFormatEx(void)
 
 static void TestOwnCalendarLeapYears(void)
 {
+    static const struct
+    {
+        CALID Calendar;
+        UINT Year, Era;
+        DWORD Error;
+    } Tests[] =
+    {
+        {CAL_HIJRI, 0, 1, ERROR_NOT_OWNER},
+        {CAL_HIJRI, 9667, 1, ERROR_NOT_OWNER},
+        {CAL_HEBREW, 5342, 1, ERROR_NOT_OWNER},
+        {CAL_UMALQURA, 1, 1, ERROR_NOT_OWNER},
+        {CAL_PERSIAN, 9379, 1, ERROR_INVALID_PARAMETER},
+        {CAL_HIJRI, 1445, 6, ERROR_INVALID_PARAMETER},
+    };
+    UINT i;
     BOOL Ret;
 
     ok(pIsCalendarLeapYear(CAL_HIJRI, 1445, 1) == TRUE, "Hijri 1445 is a leap year\n");
@@ -416,13 +431,20 @@ static void TestOwnCalendarLeapYears(void)
     ok_error(Ret, ERROR_INVALID_PARAMETER);
     SetLastError(0xdeadbeef);
     Ret = pIsCalendarLeapYear(CAL_HEBREW, 6000, 1);
-    ok_error(Ret, ERROR_INVALID_PARAMETER);
+    ok_error(Ret, ERROR_NOT_OWNER);
     SetLastError(0xdeadbeef);
     Ret = pIsCalendarLeapYear(CAL_UMALQURA, 1501, 1);
-    ok_error(Ret, ERROR_INVALID_PARAMETER);
+    ok_error(Ret, ERROR_NOT_OWNER);
     SetLastError(0xdeadbeef);
     Ret = pIsCalendarLeapYear(CAL_UMALQURA, 1317, 1);
-    ok_error(Ret, ERROR_INVALID_PARAMETER);
+    ok_error(Ret, ERROR_NOT_OWNER);
+
+    for (i = 0; i < ARRAYSIZE(Tests); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Ret = pIsCalendarLeapYear(Tests[i].Calendar, Tests[i].Year, Tests[i].Era);
+        ok_error(Ret, Tests[i].Error);
+    }
 }
 
 static void TestOwnCalendarConversions(void)
