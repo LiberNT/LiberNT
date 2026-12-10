@@ -48,6 +48,7 @@ static int MemoryMode;
 static int MultiplyMode;
 static int AddMode;
 static int SubtractMode;
+static int DivideOverflowMode;
 
 static void WriteTrace(const char *Text)
 {
@@ -426,6 +427,87 @@ static void TriggerMemorySubtractRoundOverflow(void)
 #endif
 }
 
+
+DECLSPEC_NOINLINE
+static void TriggerDivideOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Half = 0.5;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[half], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [half] "m" (Half)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double Half = 0.5;
+
+    DivideSink = Large / Half;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryDivideOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double Half = 0.5;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "divsd %[half], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [half] "m" (Half)
+                         : "xmm0", "memory");
+#else
+    TriggerDivideOverflow();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDivideRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double ThreeQuarters = 0.75;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "movsd %[divisor], %%xmm1\n\t"
+                         "divsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [divisor] "m" (ThreeQuarters)
+                         : "xmm0", "xmm1", "memory");
+#else
+    volatile double Large = DBL_MAX;
+    volatile double ThreeQuarters = 0.75;
+
+    DivideSink = Large / ThreeQuarters;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryDivideRoundOverflow(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Large = DBL_MAX;
+    static volatile double ThreeQuarters = 0.75;
+
+    __asm__ __volatile__("movsd %[large], %%xmm0\n\t"
+                         "divsd %[divisor], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [large] "m" (Large), [divisor] "m" (ThreeQuarters)
+                         : "xmm0", "memory");
+#else
+    TriggerDivideRoundOverflow();
+#endif
+}
+
 START_TEST(runtime_fpieee_child)
 {
     const char *Mode = getenv("UCRTBASE_FPIEEE_MODE");
@@ -439,6 +521,7 @@ START_TEST(runtime_fpieee_child)
     MultiplyMode = Mode != NULL && !strncmp(Mode, "mul", 3);
     AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
     SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
+    DivideOverflowMode = Mode != NULL && strstr(Mode, "divovf") != NULL;
     if (Mode == NULL)
         _exit(2);
     if (FpieeeFlt == NULL)
@@ -449,7 +532,7 @@ START_TEST(runtime_fpieee_child)
 
     _clearfp();
     _controlfp_s(NULL, _EM_UNDERFLOW | _EM_OVERFLOW | _EM_INVALID | _EM_INEXACT, _MCW_EM);
-    if (MultiplyMode || AddMode || SubtractMode)
+    if (MultiplyMode || AddMode || SubtractMode || DivideOverflowMode)
         _controlfp_s(NULL, 0, _EM_OVERFLOW);
 
     __try
@@ -509,6 +592,24 @@ START_TEST(runtime_fpieee_child)
             else
             {
                 TriggerSubtractOverflow();
+            }
+        }
+        else if (DivideOverflowMode)
+        {
+            if (strstr(Mode, "round") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemoryDivideRoundOverflow();
+                else
+                    TriggerDivideRoundOverflow();
+            }
+            else if (MemoryMode)
+            {
+                TriggerMemoryDivideOverflow();
+            }
+            else
+            {
+                TriggerDivideOverflow();
             }
         }
         else if (MemoryMode)
@@ -627,4 +728,12 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subroundresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
     RunFpieeeCase(ExePath, "subroundmemexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:0:1;");
     RunFpieeeCase(ExePath, "subroundmemresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:5:1:1:7fefffffffffffff:0:0:0:1:0:3:1ff0000000000003:0;");
+    RunFpieeeCase(ExePath, "divovfexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "divovfresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "divovfmemexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:0:1;");
+    RunFpieeeCase(ExePath, "divovfmemresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:4:1:1:7fefffffffffffff:0:0:0:1:15:3:1fffffffffffffe3:0;");
+    RunFpieeeCase(ExePath, "divovfroundexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:0:1;");
+    RunFpieeeCase(ExePath, "divovfroundresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:1ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "divovfroundmemexecute", "fp:c0000091:0:0:1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:0:1;");
+    RunFpieeeCase(ExePath, "divovfroundmemresume", "fp:c0000091:0:0:-1:1:0:0:4:4:c:5:1:1:7fefffffffffffff:0:0:0:1:10:3:1ff5555555555543:0;");
 }

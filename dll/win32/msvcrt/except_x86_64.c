@@ -349,6 +349,69 @@ static ULONG64 scaled_add_result( ULONG64 left_bits, ULONG64 right_bits, ULONG r
            (significand & ((1ULL << 52) - 1));
 }
 
+static ULONG64 scaled_divide_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding )
+{
+    ULONG64 left_significand;
+    ULONG64 right_significand;
+    ULONG64 numerator;
+    ULONG64 significand;
+    ULONG64 remainder;
+    ULONG sign = ((left_bits ^ right_bits) >> 63) & 1;
+    int left_exponent;
+    int right_exponent;
+    int result_exponent;
+    int bit;
+    BOOL round_up = FALSE;
+    BOOL round_direction = (rounding == _FpRoundMinusInfinity && sign) ||
+                           (rounding == _FpRoundPlusInfinity && !sign);
+
+    decompose_fp64(left_bits, &left_significand, &left_exponent);
+    decompose_fp64(right_bits, &right_significand, &right_exponent);
+    numerator = left_significand;
+    result_exponent = left_exponent - right_exponent;
+    if (numerator < right_significand)
+    {
+        numerator <<= 1;
+        result_exponent--;
+    }
+
+    significand = 1ULL << 52;
+    remainder = numerator - right_significand;
+    for (bit = 51; bit >= 0; bit--)
+    {
+        remainder <<= 1;
+        if (remainder >= right_significand)
+        {
+            remainder -= right_significand;
+            significand |= 1ULL << bit;
+        }
+    }
+
+    if (rounding == _FpRoundNearest)
+    {
+        ULONG64 twice_remainder = remainder << 1;
+
+        round_up = twice_remainder > right_significand ||
+                   (twice_remainder == right_significand && (significand & 1));
+    }
+    else if (round_direction)
+    {
+        round_up = remainder != 0;
+    }
+    if (round_up)
+        significand++;
+    if (significand == (1ULL << 53))
+    {
+        significand >>= 1;
+        result_exponent++;
+    }
+
+    result_exponent -= 1536;
+    return ((ULONG64)sign << 63) |
+           ((ULONG64)(result_exponent + 1023) << 52) |
+           (significand & ((1ULL << 52) - 1));
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -552,13 +615,16 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
     result = operand1;
     write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
-    if ((operation == _FpCodeAdd || operation == _FpCodeSubtract || operation == _FpCodeMultiply) &&
+    if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
+         operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
         (cause_flags & 4))
     {
         if (operation == _FpCodeAdd)
             result = scaled_add_result(operand1, operand2, rounding);
         else if (operation == _FpCodeSubtract)
             result = scaled_add_result(operand1, operand2 ^ (1ULL << 63), rounding);
+        else if (operation == _FpCodeDivide)
+            result = scaled_divide_result(operand1, operand2, rounding);
         else
             result = scaled_multiply_result(operand1, operand2, rounding);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
