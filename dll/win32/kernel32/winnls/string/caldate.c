@@ -1552,15 +1552,9 @@ GetCalendarDateFormatEx(
     LONG Days;
     BOOL Result;
 
-    if (cchDate < 0)
+    if (cchDate < 0 || (cchDate && !lpDateStr))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    if (cchDate && !lpDateStr)
-    {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return FALSE;
     }
 

@@ -394,7 +394,7 @@ static void TestGetCalendarDateFormatEx(void)
     ok_error(Ret, ERROR_INSUFFICIENT_BUFFER);
     SetLastError(0xdeadbeef);
     Ret = pGetCalendarDateFormatEx(L"en-US", 0, &Cal, Format, NULL, 10);
-    ok_error(Ret, ERROR_INSUFFICIENT_BUFFER);
+    ok_error(Ret, ERROR_INVALID_PARAMETER);
     SetLastError(0xdeadbeef);
     Ret = pGetCalendarDateFormatEx(L"en-US", DATE_LONGDATE, &Cal, Format, Buffer, ARRAY_SIZE(Buffer));
     ok_error(Ret, ERROR_INVALID_FLAGS);
@@ -2303,6 +2303,36 @@ static void TestCalendarFormatSuccessResult(void)
     }
 }
 
+static void TestCalendarFormatNullBuffer(void)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALDATETIME Date;
+    } Cases[] =
+    {
+        {L"en-US", {CAL_GREGORIAN, 1, 2008, 3, 14, 5}},
+        {L"ja-JP", {CAL_JAPAN, 5, 6, 4, 8, 1}},
+        {L"ar-SA", {CAL_HIJRI, 1, 1421, 10, 6, 1}},
+        {L"he-IL", {CAL_HEBREW, 1, 5784, 8, 15, 2}},
+    };
+    int Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALDATETIME Date = Cases[i].Date;
+
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, L"yyyy/MM/dd", NULL, 64);
+        ok_error(Ret, ERROR_INVALID_PARAMETER);
+
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarDateFormatEx(Cases[i].Locale, 0, &Date, L"yyyy/MM/dd", NULL, 0);
+        ok_error(Ret, ERROR_INSUFFICIENT_BUFFER);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2339,6 +2369,7 @@ START_TEST(CalendarDateTime)
     TestCalendarSupportedRangeLowerBounds();
     TestCalendarFormatZeroCapacity();
     TestCalendarFormatSuccessResult();
+    TestCalendarFormatNullBuffer();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
