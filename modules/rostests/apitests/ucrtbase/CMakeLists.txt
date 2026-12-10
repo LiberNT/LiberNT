@@ -29,6 +29,7 @@ list(APPEND SOURCE
     misc_perror.c
     runtime_signal.c
     runtime_fpecode.c
+    runtime_global_state.c
     runtime_drive.c
     runtime_systime.c
     runtime_exec.c
