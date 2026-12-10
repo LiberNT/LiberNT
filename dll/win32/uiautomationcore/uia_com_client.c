@@ -2165,6 +2165,33 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
     return hr;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_element_get_string_property(IUIAutomationElement9 *iface, PROPERTYID prop_id, BOOL cached,
+        BSTR *ret_val)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!ret_val)
+        return E_POINTER;
+
+    VariantInit(&value);
+    if (cached)
+        hr = uia_element_GetCachedPropertyValueEx(iface, prop_id, FALSE, &value);
+    else
+        hr = uia_element_GetCurrentPropertyValueEx(iface, prop_id, FALSE, &value);
+
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_BSTR)
+    {
+        *ret_val = V_BSTR(&value);
+        return hr;
+    }
+
+    VariantClear(&value);
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+}
+#endif
+
 static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         REFIID riid, void **out_pattern)
 {
@@ -2314,14 +2341,22 @@ static HRESULT WINAPI uia_element_get_CurrentName(IUIAutomationElement9 *iface, 
 
 static HRESULT WINAPI uia_element_get_CurrentAcceleratorKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AcceleratorKeyPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentAccessKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AccessKeyPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentHasKeyboardFocus(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2344,20 +2379,32 @@ static HRESULT WINAPI uia_element_get_CurrentIsEnabled(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentAutomationId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AutomationIdPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentClassName(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ClassNamePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentHelpText(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_HelpTextPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentCulture(IUIAutomationElement9 *iface, int *ret_val)
@@ -2392,8 +2439,12 @@ static HRESULT WINAPI uia_element_get_CurrentNativeWindowHandle(IUIAutomationEle
 
 static HRESULT WINAPI uia_element_get_CurrentItemType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ItemTypePropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsOffscreen(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2410,8 +2461,12 @@ static HRESULT WINAPI uia_element_get_CurrentOrientation(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentFrameworkId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_FrameworkIdPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsRequiredForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2422,8 +2477,12 @@ static HRESULT WINAPI uia_element_get_CurrentIsRequiredForForm(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CurrentItemStatus(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ItemStatusPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static void uia_variant_rect_to_rect(VARIANT *v, RECT *ret_val)
@@ -2579,14 +2638,22 @@ static HRESULT WINAPI uia_element_get_CachedName(IUIAutomationElement9 *iface, B
 
 static HRESULT WINAPI uia_element_get_CachedAcceleratorKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AcceleratorKeyPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedAccessKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AccessKeyPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedHasKeyboardFocus(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2635,20 +2702,32 @@ static HRESULT WINAPI uia_element_get_CachedIsEnabled(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedAutomationId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_AutomationIdPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedClassName(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ClassNamePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedHelpText(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_HelpTextPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedCulture(IUIAutomationElement9 *iface, int *ret_val)
@@ -2683,8 +2762,12 @@ static HRESULT WINAPI uia_element_get_CachedNativeWindowHandle(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CachedItemType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ItemTypePropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsOffscreen(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2702,8 +2785,12 @@ static HRESULT WINAPI uia_element_get_CachedOrientation(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedFrameworkId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_FrameworkIdPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedIsRequiredForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2714,8 +2801,12 @@ static HRESULT WINAPI uia_element_get_CachedIsRequiredForForm(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CachedItemStatus(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_ItemStatusPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedBoundingRectangle(IUIAutomationElement9 *iface, RECT *ret_val)
@@ -2936,14 +3027,22 @@ static HRESULT WINAPI uia_element_get_CachedLocalizedLandmarkType(IUIAutomationE
 
 static HRESULT WINAPI uia_element_get_CurrentFullDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_FullDescriptionPropertyId, FALSE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CachedFullDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
+#ifdef __REACTOS__
+    return uia_element_get_string_property(iface, UIA_FullDescriptionPropertyId, TRUE, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_FindFirstWithOptions(IUIAutomationElement9 *iface, enum TreeScope scope,

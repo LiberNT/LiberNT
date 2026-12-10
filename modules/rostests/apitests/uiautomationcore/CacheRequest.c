@@ -20,6 +20,7 @@ struct TestProvider
     IRawElementProviderFragmentRoot IRawElementProviderFragmentRoot_iface;
     LONG ref;
     const WCHAR *name;
+    BOOL provide_strings;
     int id;
     HWND hwnd;
     struct TestProvider *parent;
@@ -87,11 +88,48 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     return S_OK;
 }
 
+static const WCHAR *get_test_string(PROPERTYID prop_id)
+{
+    switch (prop_id)
+    {
+    case UIA_AcceleratorKeyPropertyId:
+        return L"LiberNT AcceleratorKey";
+    case UIA_AccessKeyPropertyId:
+        return L"LiberNT AccessKey";
+    case UIA_AutomationIdPropertyId:
+        return L"LiberNT AutomationId";
+    case UIA_ClassNamePropertyId:
+        return L"LiberNT ClassName";
+    case UIA_HelpTextPropertyId:
+        return L"LiberNT HelpText";
+    case UIA_ItemTypePropertyId:
+        return L"LiberNT ItemType";
+    case UIA_FrameworkIdPropertyId:
+        return L"LiberNT FrameworkId";
+    case UIA_ItemStatusPropertyId:
+        return L"LiberNT ItemStatus";
+    case UIA_FullDescriptionPropertyId:
+        return L"LiberNT FullDescription";
+    default:
+        return NULL;
+    }
+}
+
 static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, PROPERTYID prop_id, VARIANT *ret_val)
 {
     struct TestProvider *This = impl_from_simple(iface);
 
+    const WCHAR *string = This->provide_strings ? get_test_string(prop_id) : NULL;
+
     VariantInit(ret_val);
+    if (string)
+    {
+        V_BSTR(ret_val) = SysAllocString(string);
+        if (!V_BSTR(ret_val))
+            return E_OUTOFMEMORY;
+        V_VT(ret_val) = VT_BSTR;
+        return S_OK;
+    }
     switch (prop_id)
     {
     case UIA_NamePropertyId:
@@ -731,5 +769,211 @@ START_TEST(CacheRequest)
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
     IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
+typedef HRESULT (WINAPI *test_string_getter)(IUIAutomationElement9 *, BSTR *);
+
+static void check_string(IUIAutomationElement9 *element, test_string_getter getter, const char *context,
+        const char *name, HRESULT expected_status, const WCHAR *expected)
+{
+    BSTR sentinel = (BSTR)(ULONG_PTR)1, value = sentinel;
+    HRESULT hr = getter(element, &value);
+
+    ok(hr == expected_status, "%s %s returned %#lx, expected %#lx\n", context, name, hr, expected_status);
+    if (FAILED(expected_status))
+        ok(value == sentinel, "%s %s modified the output on failure\n", context, name);
+    else
+        ok(value != sentinel && value && !lstrcmpW(value, expected), "%s %s returned %s, expected %s\n",
+                context, name, value == sentinel ? "(unset)" : wine_dbgstr_w(value), wine_dbgstr_w(expected));
+
+    if (value != sentinel)
+        SysFreeString(value);
+}
+
+static void test_string_properties(IUIAutomation *uia, HWND hwnd, BOOL explicit_values)
+{
+    IUIAutomationElement *element = NULL, *stored = NULL;
+    IUIAutomationElement9 *live = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    HRESULT hr;
+    unsigned int i;
+
+    set_tree(hwnd, FALSE);
+    Root.provide_strings = explicit_values;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "ElementFromHandle returned %#lx %p\n", hr, element);
+    if (!element)
+        return;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement9, (void **)&live);
+    ok(hr == S_OK && live, "Live element v9 returned %#lx %p\n", hr, live);
+    if (!live)
+        goto done;
+
+    {
+        const struct
+        {
+            PROPERTYID id;
+            const char *name;
+            test_string_getter current, cached;
+        }
+        properties[] =
+        {
+#define STRING_PROPERTY(name) { UIA_##name##PropertyId, #name, live->lpVtbl->get_Current##name, live->lpVtbl->get_Cached##name }
+        STRING_PROPERTY(AcceleratorKey),
+        STRING_PROPERTY(AccessKey),
+        STRING_PROPERTY(AutomationId),
+        STRING_PROPERTY(ClassName),
+        STRING_PROPERTY(HelpText),
+        STRING_PROPERTY(ItemType),
+        STRING_PROPERTY(FrameworkId),
+        STRING_PROPERTY(ItemStatus),
+        STRING_PROPERTY(FullDescription),
+#undef STRING_PROPERTY
+        };
+
+        request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+        if (!request)
+            goto done;
+        for (i = 0; i < ARRAY_SIZE(properties); i++)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, properties[i].id);
+            ok(hr == S_OK, "AddProperty for %s returned %#lx\n", properties[i].name, hr);
+        }
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &stored);
+        ok(hr == S_OK && stored, "BuildUpdatedCache returned %#lx %p\n", hr, stored);
+        if (stored)
+        {
+            hr = IUIAutomationElement_QueryInterface(stored, &IID_IUIAutomationElement9, (void **)&cached);
+            ok(hr == S_OK && cached, "Cache-only element v9 returned %#lx %p\n", hr, cached);
+        }
+
+        for (i = 0; i < ARRAY_SIZE(properties); i++)
+        {
+            const WCHAR *expected = L"";
+
+            if (explicit_values)
+                expected = get_test_string(properties[i].id);
+            else if (properties[i].id == UIA_ClassNamePropertyId)
+                expected = L"StringPropertiesTest";
+            else if (properties[i].id == UIA_FrameworkIdPropertyId)
+                expected = L"Win32";
+
+            check_string(live, properties[i].current, "current", properties[i].name, S_OK, expected);
+            if (cached)
+                check_string(cached, properties[i].cached, "cached", properties[i].name, S_OK, expected);
+            if (!explicit_values)
+                continue;
+
+            check_string(live, properties[i].cached, "without cache", properties[i].name, E_INVALIDARG, NULL);
+            if (cached)
+                check_string(cached, properties[i].current, "cache-only current", properties[i].name, E_FAIL, NULL);
+            hr = properties[i].current(live, NULL);
+            ok(hr == E_POINTER, "Current %s with null output returned %#lx\n", properties[i].name, hr);
+            hr = properties[i].cached(cached ? cached : live, NULL);
+            ok(hr == E_POINTER, "Cached %s with null output returned %#lx\n", properties[i].name, hr);
+        }
+    }
+
+done:
+    if (cached)
+        IUIAutomationElement9_Release(cached);
+    if (stored)
+        IUIAutomationElement_Release(stored);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (live)
+        IUIAutomationElement9_Release(live);
+    IUIAutomationElement_Release(element);
+}
+
+static void test_msaa_help_text(IUIAutomation *uia, HINSTANCE instance)
+{
+    IUIAutomationElement *live = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    HWND hwnd;
+    BSTR help = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    hwnd = CreateWindowW(L"Static", L"MSAA HelpText", WS_POPUP | WS_VISIBLE, 50, 130, 180, 55,
+                         NULL, NULL, instance, NULL);
+    ok(hwnd != NULL, "CreateWindow failed\n");
+    if (!hwnd)
+        return;
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &live);
+    ok(hr == S_OK && live, "ElementFromHandle returned %#lx %p\n", hr, live);
+    if (!live)
+        goto done;
+
+    VariantInit(&value);
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(live, UIA_HelpTextPropertyId, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_BSTR && !V_BSTR(&value),
+            "Current MSAA HelpText returned %#lx, variant type %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+    hr = IUIAutomationElement_get_CurrentHelpText(live, &help);
+    ok(hr == S_OK && !help, "CurrentHelpText returned %#lx, %p\n", hr, help);
+    SysFreeString(help);
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_HelpTextPropertyId);
+    ok(hr == S_OK, "AddProperty for HelpText returned %#lx\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(live, request, &cached);
+    ok(hr == S_OK && cached, "BuildUpdatedCache returned %#lx %p\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPropertyValueEx(cached, UIA_HelpTextPropertyId, TRUE, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_BSTR && V_BSTR(&value) && !SysStringLen(V_BSTR(&value)),
+                "Cached MSAA HelpText returned %#lx, variant type %u\n", hr, V_VT(&value));
+        VariantClear(&value);
+        help = NULL;
+        hr = IUIAutomationElement_get_CachedHelpText(cached, &help);
+        ok(hr == S_OK && help && !SysStringLen(help), "CachedHelpText returned %#lx, %p\n", hr, help);
+        SysFreeString(help);
+    }
+
+done:
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (live)
+        IUIAutomationElement_Release(live);
+    DestroyWindow(hwnd);
+}
+
+START_TEST(StringProperties)
+{
+    IUIAutomation *uia = NULL;
+    WNDCLASSW wc = { 0 };
+    HWND hwnd;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "CoCreateInstance returned %#lx %p\n", hr, uia);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"StringPropertiesTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"Provider", WS_POPUP | WS_VISIBLE, 50, 50, 180, 55,
+                         NULL, NULL, wc.hInstance, NULL);
+    ok(hwnd != NULL, "CreateWindow failed\n");
+    if (hwnd)
+    {
+        test_string_properties(uia, hwnd, TRUE);
+        test_string_properties(uia, hwnd, FALSE);
+        DestroyWindow(hwnd);
+    }
+    test_msaa_help_text(uia, wc.hInstance);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    IUIAutomation_Release(uia);
+
+done:
     CoUninitialize();
 }
