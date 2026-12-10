@@ -98,6 +98,10 @@ BOOL
 EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
+BOOL
+EngpDisplayLostMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
 /* A display with a monitor and no saved arrangement extends the desktop, as Windows does for a new display */
 BOOL
 EngpIsNewDisplay(
