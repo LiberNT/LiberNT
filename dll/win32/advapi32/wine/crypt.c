@@ -1534,12 +1534,14 @@ BOOL WINAPI CryptGetDefaultProviderA (DWORD dwProvType, DWORD *pdwReserved,
 		DWORD dwFlags, LPSTR pszProvName, DWORD *pcbProvName)
 {
 	PWSTR str = NULL;
-	DWORD bufsize;
+	DWORD bufsize = 0;
 	BOOL ret;
 
 	TRACE("(%ld, %p, %08lx, %p, %p)\n", dwProvType, pdwReserved, dwFlags, pszProvName, pcbProvName);
 
-	CryptGetDefaultProviderW(dwProvType, pdwReserved, dwFlags, NULL, &bufsize);
+	if (!CryptGetDefaultProviderW(dwProvType, pdwReserved, dwFlags, NULL, &bufsize) &&
+	    GetLastError() != ERROR_MORE_DATA)
+		return FALSE;
 	if ( pszProvName && !(str = CRYPT_Alloc(bufsize)) )
 	{
 		SetLastError(ERROR_NOT_ENOUGH_MEMORY);
