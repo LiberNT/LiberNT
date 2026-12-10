@@ -109,6 +109,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkVidPnModeSet.c
     directx/DxgkFlipQueue.c
     directx/DxgkPointerShape.c
+    directx/DxgkDeviceMap.c
     directx/DxgkHandleTable.c
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c

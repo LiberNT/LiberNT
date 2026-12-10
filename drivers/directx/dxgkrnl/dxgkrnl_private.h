@@ -2676,6 +2676,18 @@ DxgkTargetInfoEscape(
     _In_ ULONG Size);
 
 NTSTATUS
+DxgkTargetEnumEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkSourceDeviceEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
 DxgkCollectAdapterDiagnosticInfo(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGK_DIAGNOSTICINFO_TYPE Type);

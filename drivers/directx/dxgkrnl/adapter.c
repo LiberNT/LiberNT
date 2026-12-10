@@ -755,6 +755,8 @@ DxgkStartDeferredAdapters(VOID)
             ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
         {
             Status = DxgkpStartAdapterOnOwnThread(Adapter, Resources, Translated);
+            if (NT_SUCCESS(Status))
+                IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkStartDeferredAdapters: adapter %p did not start (0x%08lX)\n", Adapter, Status);
