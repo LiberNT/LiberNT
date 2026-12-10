@@ -1220,6 +1220,8 @@ IsCalendarLeapYear(
             SetLastError(era == 1 && calId != CAL_PERSIAN ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
             return FALSE;
         }
+        if (calId != CAL_PERSIAN)
+            SetLastError(ERROR_SUCCESS);
         return CAL_OwnIsLeapYear(&Context, (LONG)year);
     }
 
@@ -1229,6 +1231,7 @@ IsCalendarLeapYear(
         return FALSE;
     }
 
+    SetLastError(ERROR_SUCCESS);
     return CAL_IsLeapYear(GregorianYear);
 }
 
