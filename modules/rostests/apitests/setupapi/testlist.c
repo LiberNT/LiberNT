@@ -19,6 +19,7 @@ extern void func_KmdfServiceSection(void);
 extern void func_PackageRootDevice(void);
 extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
+extern void func_DriverFilesNeedsSection(void);
 extern void func_DriverInfoDetailIds(void);
 extern void func_DriverPackageSignerScore(void);
 extern void func_DriverStoreDestination(void);
@@ -81,6 +82,7 @@ const struct test winetest_testlist[] =
     { "PackageRootDevice", func_PackageRootDevice },
     { "DriverFeatureScore", func_DriverFeatureScore },
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
+    { "DriverFilesNeedsSection", func_DriverFilesNeedsSection },
     { "DriverInfoDetailIds", func_DriverInfoDetailIds },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
     { "DriverStoreDestination", func_DriverStoreDestination },
