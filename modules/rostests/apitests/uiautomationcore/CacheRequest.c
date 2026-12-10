@@ -2217,6 +2217,292 @@ done:
     IUIAutomationElement_Release(root);
 }
 
+enum search_fixture_node
+{
+    SEARCH_ROOT, SEARCH_CHILD1, SEARCH_GRANDCHILD, SEARCH_CHILD2, SEARCH_UNBOUNDED
+};
+
+static const WCHAR *const search_fixture_names[] =
+{
+    L"TraversalFixture Root", L"TraversalFixture Child1", L"TraversalFixture Grandchild",
+    L"TraversalFixture Child2",
+};
+
+static void check_search_name(IUIAutomationElement *element, enum search_fixture_node expected, BOOL cached)
+{
+    BSTR name = NULL;
+    HRESULT hr;
+
+    if (cached)
+        hr = IUIAutomationElement_get_CachedName(element, &name);
+    else
+        hr = IUIAutomationElement_get_CurrentName(element, &name);
+    ok(hr == S_OK && name && !lstrcmpW(name, search_fixture_names[expected]),
+            "Reading the %s name returned %#lx, %s, expected %s\n",
+            cached ? "cached" : "current", hr, wine_dbgstr_w(name), wine_dbgstr_w(search_fixture_names[expected]));
+    SysFreeString(name);
+}
+
+static void check_search_options(IUIAutomationElement7 *start, enum TreeScope scope, enum TreeTraversalOptions order,
+        IUIAutomationCondition *condition, IUIAutomationElement *boundary, IUIAutomationCacheRequest *request,
+        BOOL cache_only, const enum search_fixture_node *expected, int expected_count)
+{
+    IUIAutomationElementArray *matches = NULL;
+    IUIAutomationElement *element = NULL;
+    int count = -1, i;
+    HRESULT hr;
+
+    if (request)
+        hr = IUIAutomationElement7_FindFirstWithOptionsBuildCache(start, scope, condition, request, order, boundary,
+                &element);
+    else
+        hr = IUIAutomationElement7_FindFirstWithOptions(start, scope, condition, order, boundary, &element);
+    ok(hr == S_OK && !!element == !!expected_count, "FindFirst returned %#lx, %p for %d matches\n",
+            hr, element, expected_count);
+    if (element)
+    {
+        if (expected_count)
+        {
+            if (request)
+                check_search_name(element, expected[0], TRUE);
+            if (!cache_only)
+                check_search_name(element, expected[0], FALSE);
+        }
+        IUIAutomationElement_Release(element);
+    }
+
+    if (request)
+        hr = IUIAutomationElement7_FindAllWithOptionsBuildCache(start, scope, condition, request, order, boundary,
+                &matches);
+    else
+        hr = IUIAutomationElement7_FindAllWithOptions(start, scope, condition, order, boundary, &matches);
+    ok(hr == S_OK && matches, "FindAll returned %#lx, %p\n", hr, matches);
+    if (!matches)
+        return;
+    hr = IUIAutomationElementArray_get_Length(matches, &count);
+    ok(hr == S_OK && count == expected_count, "Getting the match count returned %#lx, %d, expected %d\n",
+            hr, count, expected_count);
+    for (i = 0; i < count && i < expected_count; i++)
+    {
+        element = NULL;
+        hr = IUIAutomationElementArray_GetElement(matches, i, &element);
+        ok(hr == S_OK && element, "Getting match %d returned %#lx, %p\n", i, hr, element);
+        if (element)
+        {
+            if (request)
+                check_search_name(element, expected[i], TRUE);
+            if (!cache_only)
+                check_search_name(element, expected[i], FALSE);
+            IUIAutomationElement_Release(element);
+        }
+    }
+    IUIAutomationElementArray_Release(matches);
+}
+
+static void check_search_options_error(IUIAutomationElement7 *start, IUIAutomationCondition *condition,
+        IUIAutomationElement *boundary, IUIAutomationCacheRequest *request, HRESULT expected)
+{
+    static IUIAutomationElement element_sentinel;
+    static IUIAutomationElementArray array_sentinel;
+    IUIAutomationElement *first = &element_sentinel;
+    IUIAutomationElementArray *all = &array_sentinel;
+    HRESULT hr;
+
+    hr = IUIAutomationElement7_FindFirstWithOptionsBuildCache(start, TreeScope_Subtree, condition, request,
+            TreeTraversalOptions_Default, boundary, &first);
+    ok(hr == expected && !first, "FindFirstWithOptionsBuildCache returned %#lx, %p, expected %#lx\n",
+            hr, first, expected);
+    if (first && first != &element_sentinel)
+        IUIAutomationElement_Release(first);
+
+    hr = IUIAutomationElement7_FindAllWithOptionsBuildCache(start, TreeScope_Subtree, condition, request,
+            TreeTraversalOptions_Default, boundary, &all);
+    ok(hr == expected && !all, "FindAllWithOptionsBuildCache returned %#lx, %p, expected %#lx\n",
+            hr, all, expected);
+    if (all && all != &array_sentinel)
+        IUIAutomationElementArray_Release(all);
+}
+
+static void test_search_options(HWND hwnd)
+{
+    static const struct
+    {
+        enum TreeScope scope;
+        enum TreeTraversalOptions order;
+        enum search_fixture_node start, boundary;
+        int count;
+        enum search_fixture_node matches[4];
+    } cases[] =
+    {
+        {TreeScope_Subtree, TreeTraversalOptions_Default, SEARCH_ROOT, SEARCH_ROOT, 4,
+            {SEARCH_ROOT, SEARCH_CHILD1, SEARCH_GRANDCHILD, SEARCH_CHILD2}},
+        {TreeScope_Subtree, TreeTraversalOptions_PostOrder, SEARCH_ROOT, SEARCH_ROOT, 4,
+            {SEARCH_GRANDCHILD, SEARCH_CHILD1, SEARCH_CHILD2, SEARCH_ROOT}},
+        {TreeScope_Subtree, TreeTraversalOptions_LastToFirstOrder, SEARCH_ROOT, SEARCH_ROOT, 4,
+            {SEARCH_ROOT, SEARCH_CHILD2, SEARCH_CHILD1, SEARCH_GRANDCHILD}},
+        {TreeScope_Subtree, TreeTraversalOptions_PostOrder | TreeTraversalOptions_LastToFirstOrder,
+            SEARCH_ROOT, SEARCH_ROOT, 4, {SEARCH_CHILD2, SEARCH_GRANDCHILD, SEARCH_CHILD1, SEARCH_ROOT}},
+        {TreeScope_Subtree, TreeTraversalOptions_Default, SEARCH_ROOT, SEARCH_CHILD1, 3,
+            {SEARCH_ROOT, SEARCH_CHILD1, SEARCH_GRANDCHILD}},
+        {TreeScope_Subtree, TreeTraversalOptions_PostOrder, SEARCH_ROOT, SEARCH_CHILD1, 2,
+            {SEARCH_GRANDCHILD, SEARCH_CHILD1}},
+        {TreeScope_Subtree, TreeTraversalOptions_LastToFirstOrder, SEARCH_ROOT, SEARCH_CHILD2, 2,
+            {SEARCH_ROOT, SEARCH_CHILD2}},
+        {TreeScope_Children, TreeTraversalOptions_LastToFirstOrder, SEARCH_ROOT, SEARCH_ROOT, 2,
+            {SEARCH_CHILD2, SEARCH_CHILD1}},
+        {TreeScope_Descendants, TreeTraversalOptions_PostOrder, SEARCH_ROOT, SEARCH_ROOT, 3,
+            {SEARCH_GRANDCHILD, SEARCH_CHILD1, SEARCH_CHILD2}},
+        {TreeScope_Element, TreeTraversalOptions_Default, SEARCH_CHILD1, SEARCH_ROOT, 2,
+            {SEARCH_CHILD1, SEARCH_CHILD2}},
+        {TreeScope_Children, TreeTraversalOptions_PostOrder, SEARCH_CHILD1, SEARCH_ROOT, 3,
+            {SEARCH_GRANDCHILD, SEARCH_CHILD2, SEARCH_ROOT}},
+        {TreeScope_Subtree, TreeTraversalOptions_PostOrder, SEARCH_CHILD1, SEARCH_CHILD2, 3,
+            {SEARCH_GRANDCHILD, SEARCH_CHILD1, SEARCH_CHILD2}},
+        {TreeScope_Subtree, TreeTraversalOptions_Default, SEARCH_ROOT, SEARCH_UNBOUNDED, 4,
+            {SEARCH_ROOT, SEARCH_CHILD1, SEARCH_GRANDCHILD, SEARCH_CHILD2}},
+        {TreeScope_Subtree, (enum TreeTraversalOptions)0x40, SEARCH_ROOT, SEARCH_ROOT, 4,
+            {SEARCH_ROOT, SEARCH_CHILD1, SEARCH_GRANDCHILD, SEARCH_CHILD2}},
+        {TreeScope_None, TreeTraversalOptions_Default, SEARCH_ROOT, SEARCH_ROOT, 0},
+        {TreeScope_Parent, TreeTraversalOptions_Default, SEARCH_ROOT, SEARCH_ROOT, 0},
+        {(enum TreeScope)0x40, TreeTraversalOptions_Default, SEARCH_ROOT, SEARCH_ROOT, 0},
+    };
+    static const enum search_fixture_node control_children[] = {SEARCH_GRANDCHILD, SEARCH_CHILD2};
+    static const enum search_fixture_node raw_children[] = {SEARCH_CHILD1, SEARCH_CHILD2};
+    static struct TestProvider grandchild_provider;
+    IUIAutomationElement *elements[SEARCH_UNBOUNDED + 1] = {NULL}, *cached = NULL;
+    IUIAutomationElement7 *root = NULL, *child = NULL, *cached_start = NULL;
+    IUIAutomationCondition *condition = NULL, *no_match = NULL, *control = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElementArray *children = NULL;
+    IUIAutomation *uia = NULL;
+    VARIANT name;
+    HRESULT hr;
+    unsigned int i;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating CUIAutomation8 returned %#lx, %p\n", hr, uia);
+    if (!uia)
+        return;
+
+    set_tree(hwnd, TRUE);
+    Root.name = search_fixture_names[SEARCH_ROOT];
+    Child1.name = search_fixture_names[SEARCH_CHILD1];
+    Child2.name = search_fixture_names[SEARCH_CHILD2];
+    init_provider(&grandchild_provider, search_fixture_names[SEARCH_GRANDCHILD], 3);
+    Child1.first_child = Child1.last_child = &grandchild_provider;
+    grandchild_provider.parent = &Child1;
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &elements[SEARCH_ROOT]);
+    ok(hr == S_OK && elements[SEARCH_ROOT], "Getting the fixture root returned %#lx, %p\n", hr, elements[SEARCH_ROOT]);
+    if (!elements[SEARCH_ROOT])
+        goto done;
+    hr = IUIAutomationElement_QueryInterface(elements[SEARCH_ROOT], &IID_IUIAutomationElement7, (void **)&root);
+    ok(hr == S_OK && root, "Getting the Element7 root returned %#lx, %p\n", hr, root);
+    if (!root)
+        goto done;
+
+    V_VT(&name) = VT_BSTR;
+    V_BSTR(&name) = SysAllocString(L"TraversalFixture");
+    hr = IUIAutomation_CreatePropertyConditionEx(uia, UIA_NamePropertyId, name,
+            (enum PropertyConditionFlags)0x02, &condition);
+    VariantClear(&name);
+    ok(hr == S_OK && condition, "Creating fixture search condition returned %#lx, %p\n", hr, condition);
+    if (!condition)
+        goto done;
+    hr = IUIAutomationElement_FindAll(elements[SEARCH_ROOT], TreeScope_Children, condition, &children);
+    ok(hr == S_OK && children, "Getting fixture children returned %#lx, %p\n", hr, children);
+    if (!children)
+        goto done;
+    hr = IUIAutomationElementArray_GetElement(children, 0, &elements[SEARCH_CHILD1]);
+    ok(hr == S_OK && elements[SEARCH_CHILD1], "Getting the first child returned %#lx\n", hr);
+    hr = IUIAutomationElementArray_GetElement(children, 1, &elements[SEARCH_CHILD2]);
+    ok(hr == S_OK && elements[SEARCH_CHILD2], "Getting the second child returned %#lx\n", hr);
+    if (!elements[SEARCH_CHILD1] || !elements[SEARCH_CHILD2])
+        goto done;
+    hr = IUIAutomationElement_QueryInterface(elements[SEARCH_CHILD1], &IID_IUIAutomationElement7, (void **)&child);
+    ok(hr == S_OK && child, "Getting the Element7 child returned %#lx, %p\n", hr, child);
+    if (!child)
+        goto done;
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        IUIAutomationElement7 *start = cases[i].start == SEARCH_ROOT ? root : child;
+        IUIAutomationElement *boundary = elements[cases[i].boundary];
+
+        winetest_push_context("search options %u", i);
+        check_search_options(start, cases[i].scope, cases[i].order, condition, boundary, NULL, FALSE,
+                cases[i].matches, cases[i].count);
+        check_search_options(start, cases[i].scope, cases[i].order, condition, boundary, request, TRUE,
+                cases[i].matches, cases[i].count);
+        winetest_pop_context();
+    }
+
+    winetest_push_context("search arguments");
+    hr = IUIAutomation_CreateFalseCondition(uia, &no_match);
+    ok(hr == S_OK && no_match, "Creating a false condition returned %#lx, %p\n", hr, no_match);
+    if (no_match)
+        check_search_options(root, TreeScope_Subtree, TreeTraversalOptions_Default, no_match, elements[SEARCH_ROOT],
+                request, TRUE, NULL, 0);
+    check_search_options_error(root, NULL, elements[SEARCH_ROOT], request, E_POINTER);
+    check_search_options_error(root, condition, elements[SEARCH_ROOT], NULL, E_POINTER);
+    hr = IUIAutomationElement_BuildUpdatedCache(elements[SEARCH_CHILD1], request, &cached);
+    ok(hr == S_OK && cached, "Getting a cache-only boundary returned %#lx, %p\n", hr, cached);
+    if (cached)
+    {
+        check_search_options_error(root, condition, cached, request, E_POINTER);
+        hr = IUIAutomationElement_QueryInterface(cached, &IID_IUIAutomationElement7, (void **)&cached_start);
+        ok(hr == S_OK && cached_start, "Getting the cache-only Element7 returned %#lx, %p\n", hr, cached_start);
+        if (cached_start)
+            check_search_options_error(cached_start, condition, elements[SEARCH_ROOT], request, E_FAIL);
+    }
+    winetest_pop_context();
+
+    winetest_push_context("search view");
+    Child1.exclude_control = TRUE;
+    check_search_options(root, TreeScope_Children, TreeTraversalOptions_Default, condition, elements[SEARCH_ROOT], NULL,
+            FALSE, control_children, ARRAY_SIZE(control_children));
+    check_search_options(root, TreeScope_Children, TreeTraversalOptions_Default, condition, elements[SEARCH_ROOT],
+            request, TRUE, raw_children, ARRAY_SIZE(raw_children));
+
+    hr = IUIAutomation_get_ControlViewCondition(uia, &control);
+    ok(hr == S_OK && control, "Getting control view condition returned %#lx, %p\n", hr, control);
+    if (control)
+    {
+        hr = IUIAutomationCacheRequest_put_TreeFilter(request, control);
+        ok(hr == S_OK, "Setting control view filter returned %#lx\n", hr);
+        hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_Full);
+        ok(hr == S_OK, "Setting full cache mode returned %#lx\n", hr);
+        check_search_options(root, TreeScope_Children, TreeTraversalOptions_Default, condition, elements[SEARCH_ROOT],
+                request, FALSE, control_children, ARRAY_SIZE(control_children));
+    }
+    winetest_pop_context();
+
+done:
+    if (control)
+        IUIAutomationCondition_Release(control);
+    if (cached_start)
+        IUIAutomationElement7_Release(cached_start);
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (no_match)
+        IUIAutomationCondition_Release(no_match);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (child)
+        IUIAutomationElement7_Release(child);
+    if (children)
+        IUIAutomationElementArray_Release(children);
+    if (root)
+        IUIAutomationElement7_Release(root);
+    for (i = 0; i < ARRAY_SIZE(elements); i++)
+        if (elements[i])
+            IUIAutomationElement_Release(elements[i]);
+    IUIAutomation_Release(uia);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -2287,6 +2573,7 @@ START_TEST(CacheRequest)
     test_fragment_clickable_point(uia, hwnd);
     test_hwnd_clickable_point(uia);
     test_compound_conditions(uia, hwnd);
+    test_search_options(hwnd);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

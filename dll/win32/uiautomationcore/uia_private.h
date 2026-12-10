@@ -297,6 +297,14 @@ HRESULT write_runtime_id_base(SAFEARRAY *sa, HWND hwnd);
 void uia_cache_request_destroy(struct UiaCacheRequest *cache_req);
 HRESULT uia_cache_request_clone(struct UiaCacheRequest *dst, struct UiaCacheRequest *src);
 HRESULT get_safearray_dim_bounds(SAFEARRAY *sa, UINT dim, LONG *lbound, LONG *elems);
+struct uia_search_options {
+    HUIANODE boundary;
+    enum TreeTraversalOptions order;
+};
+
+HRESULT uia_find(HUIANODE node, struct UiaFindParams *params, struct UiaCacheRequest *cache_req,
+        const struct uia_search_options *options, SAFEARRAY **result, SAFEARRAY **offsets, SAFEARRAY **tree_structs);
+
 HRESULT get_safearray_bounds(SAFEARRAY *sa, LONG *lbound, LONG *elems);
 int uia_compare_safearrays(SAFEARRAY *sa1, SAFEARRAY *sa2, int prop_type);
 BOOL uia_hwnd_is_visible(HWND hwnd);

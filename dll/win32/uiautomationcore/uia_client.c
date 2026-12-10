@@ -4404,6 +4404,168 @@ HRESULT WINAPI UiaNavigate(HUIANODE huianode, enum NavigateDirection dir, struct
     return hr;
 }
 
+struct uia_ordered_search {
+    HUIANODE boundary;
+    struct UiaPropertyCondition boundary_id;
+    struct UiaCondition *view, *condition;
+    struct uia_node_array *matches;
+    BOOL find_first, postorder;
+    enum NavigateDirection child_direction, sibling_direction;
+};
+
+static HRESULT add_ordered_match(const struct uia_ordered_search *search, HUIANODE node, int depth)
+{
+    HRESULT hr;
+
+    hr = uia_condition_check(node, search->condition);
+    if (FAILED(hr))
+        return hr;
+    if (!uia_condition_matched(hr))
+        return S_OK;
+
+    hr = add_node_to_node_array(search->matches, node, depth);
+    if (SUCCEEDED(hr) && search->find_first)
+        return S_FALSE;
+    return hr;
+}
+
+static BOOL is_search_boundary(const struct uia_ordered_search *search, HUIANODE node)
+{
+    return node == search->boundary || (V_ARRAY(&search->boundary_id.Value) &&
+            uia_condition_check(node, (struct UiaCondition *)&search->boundary_id) == S_OK);
+}
+
+static HRESULT find_ordered_subtree(const struct uia_ordered_search *search, HUIANODE node, int depth,
+        int max_depth, BOOL include_root)
+{
+    struct uia_node *data = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)node);
+    BOOL in_view, match_here;
+    HUIANODE child;
+    HRESULT hr;
+
+    hr = uia_condition_check(node, search->view);
+    if (FAILED(hr))
+        return hr;
+
+    in_view = uia_condition_matched(hr);
+    match_here = in_view && include_root;
+    if (match_here && !search->postorder)
+    {
+        hr = add_ordered_match(search, node, depth);
+        if (hr != S_OK)
+            return hr;
+    }
+
+    if (max_depth < 0 || depth + in_view <= max_depth)
+    {
+        hr = navigate_uia_node(data, search->child_direction, &child);
+        while (SUCCEEDED(hr) && child)
+        {
+            HUIANODE next = NULL;
+
+            hr = find_ordered_subtree(search, child, depth + in_view, max_depth, TRUE);
+            if (hr == S_OK)
+                hr = navigate_uia_node(unsafe_impl_from_IWineUiaNode((IWineUiaNode *)child),
+                        search->sibling_direction, &next);
+            UiaNodeRelease(child);
+            if (hr != S_OK)
+                return hr;
+            child = next;
+        }
+        if (FAILED(hr))
+            return hr;
+    }
+
+    if (match_here && search->postorder)
+    {
+        hr = add_ordered_match(search, node, depth);
+        if (hr != S_OK)
+            return hr;
+    }
+
+    return is_search_boundary(search, node) ? S_FALSE : S_OK;
+}
+
+static HRESULT find_ordered_nodes(HUIANODE start, const struct UiaFindParams *params, struct UiaCondition *view,
+        const struct uia_search_options *options, struct uia_node_array *matches)
+{
+    struct uia_ordered_search search = {0};
+    HUIANODE node = start, next;
+    HRESULT hr;
+
+    search.boundary = options->boundary;
+    search.view = view;
+    search.condition = params->pFindCondition;
+    search.matches = matches;
+    search.find_first = params->FindFirst;
+    search.postorder = !!(options->order & TreeTraversalOptions_PostOrder);
+    if (options->order & TreeTraversalOptions_LastToFirstOrder)
+    {
+        search.child_direction = NavigateDirection_LastChild;
+        search.sibling_direction = NavigateDirection_PreviousSibling;
+    }
+    else
+    {
+        search.child_direction = NavigateDirection_FirstChild;
+        search.sibling_direction = NavigateDirection_NextSibling;
+    }
+
+    if (search.boundary)
+    {
+        search.boundary_id.ConditionType = ConditionType_Property;
+        search.boundary_id.PropertyId = UIA_RuntimeIdPropertyId;
+        V_VT(&search.boundary_id.Value) = VT_I4 | VT_ARRAY;
+        hr = UiaGetRuntimeId(search.boundary, &V_ARRAY(&search.boundary_id.Value));
+        if (FAILED(hr))
+        {
+            VariantClear(&search.boundary_id.Value);
+            return hr;
+        }
+    }
+
+    IWineUiaNode_AddRef((IWineUiaNode *)node);
+    hr = find_ordered_subtree(&search, node, 0, params->MaxDepth, !params->ExcludeRoot);
+    while (hr == S_OK)
+    {
+        struct uia_node *data = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)node);
+        BOOL sibling;
+
+        hr = navigate_uia_node(data, search.sibling_direction, &next);
+        if (FAILED(hr))
+            break;
+        sibling = !!next;
+        if (!sibling)
+        {
+            hr = navigate_uia_node(data, NavigateDirection_Parent, &next);
+            if (FAILED(hr) || !next)
+                break;
+        }
+
+        UiaNodeRelease(node);
+        node = next;
+        if (sibling)
+            hr = find_ordered_subtree(&search, node, 0, -1, TRUE);
+        else
+        {
+            if (search.postorder)
+            {
+                hr = uia_condition_check(node, search.view);
+                if (FAILED(hr))
+                    break;
+                if (uia_condition_matched(hr))
+                    hr = add_ordered_match(&search, node, 0);
+                else
+                    hr = S_OK;
+            }
+            if (hr == S_OK && is_search_boundary(&search, node))
+                hr = S_FALSE;
+        }
+    }
+    UiaNodeRelease(node);
+    VariantClear(&search.boundary_id.Value);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
 /* Combine multiple cache requests into a single SAFEARRAY. */
 static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEARRAY *out_req)
 {
@@ -4451,22 +4613,50 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
     return S_OK;
 }
 
+static HRESULT find_default_nodes(HUIANODE node, const struct UiaFindParams *params, struct UiaCondition *view,
+        struct uia_node_array *nodes)
+{
+    struct UiaPropertyCondition property = {ConditionType_Property, UIA_RuntimeIdPropertyId};
+    struct UiaCondition *stop = (struct UiaCondition *)&UiaFalseCondition;
+    BOOL include_root = !params->ExcludeRoot;
+    SAFEARRAY *runtime_id;
+    int depth = 0;
+    HRESULT hr;
+
+    hr = UiaGetRuntimeId(node, &runtime_id);
+    if (SUCCEEDED(hr) && runtime_id)
+    {
+        V_VT(&property.Value) = VT_I4 | VT_ARRAY;
+        V_ARRAY(&property.Value) = runtime_id;
+        stop = (struct UiaCondition *)&property;
+    }
+
+    IWineUiaNode_AddRef((IWineUiaNode *)node);
+    hr = traverse_uia_node_tree(node, view, params->pFindCondition, stop, view, TreeTraversalOptions_Default, TRUE,
+            params->FindFirst, &include_root, params->MaxDepth, &depth, nodes);
+    VariantClear(&property.Value);
+    return hr;
+}
+
 /***********************************************************************
  *          UiaFind (uiautomationcore.@)
  */
 HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
         SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
 {
-    struct UiaPropertyCondition prop_cond = { ConditionType_Property, UIA_RuntimeIdPropertyId };
+    return uia_find(huianode, find_params, cache_req, NULL, out_req, out_offsets, out_tree_structs);
+}
+
+HRESULT uia_find(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+        const struct uia_search_options *options, SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
+{
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
-    SAFEARRAY *runtime_id, *req, *offsets, *tree_structs, **tmp_reqs;
-    struct UiaCondition *sibling_stop_cond;
+    SAFEARRAY *req, *offsets, *tree_structs, **tmp_reqs;
     struct uia_node_array nodes = { 0 };
     LONG idx, lbound, elems, cur_offset;
     SAFEARRAYBOUND sabound[2];
-    int i, cur_depth = 0;
     BSTR tree_struct;
-    BOOL root_found;
+    int i;
     HRESULT hr;
 
     TRACE("(%p, %p, %p, %p, %p, %p)\n", huianode, find_params, cache_req, out_req, out_offsets, out_tree_structs);
@@ -4477,29 +4667,10 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
     *out_tree_structs = *out_offsets = *out_req = tree_structs = offsets = req = NULL;
     tmp_reqs = NULL;
 
-    /*
-     * If the initial node has a runtime ID, we'll use it as a stop
-     * condition.
-     */
-    hr = UiaGetRuntimeId(huianode, &runtime_id);
-    if (SUCCEEDED(hr) && runtime_id)
-    {
-        V_VT(&prop_cond.Value) = VT_I4 | VT_ARRAY;
-        V_ARRAY(&prop_cond.Value) = runtime_id;
-        sibling_stop_cond = (struct UiaCondition *)&prop_cond;
-    }
+    if (options)
+        hr = find_ordered_nodes(huianode, find_params, cache_req->pViewCondition, options, &nodes);
     else
-        sibling_stop_cond =  (struct UiaCondition *)&UiaFalseCondition;
-
-    if (find_params->ExcludeRoot)
-        root_found = FALSE;
-    else
-        root_found = TRUE;
-
-    IWineUiaNode_AddRef(&node->IWineUiaNode_iface);
-    hr = traverse_uia_node_tree(huianode, cache_req->pViewCondition, find_params->pFindCondition, sibling_stop_cond,
-            cache_req->pViewCondition, TreeTraversalOptions_Default, TRUE, find_params->FindFirst, &root_found,
-            find_params->MaxDepth, &cur_depth, &nodes);
+        hr = find_default_nodes(huianode, find_params, cache_req->pViewCondition, &nodes);
     if (FAILED(hr) || !nodes.node_count)
         goto exit;
 
@@ -4579,15 +4750,13 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
     *out_req = req;
 
 exit:
-    VariantClear(&prop_cond.Value);
-    clear_node_array(&nodes);
-
     if (tmp_reqs)
     {
         for (i = 0; i < nodes.node_count; i++)
             SafeArrayDestroy(tmp_reqs[i]);
         free(tmp_reqs);
     }
+    clear_node_array(&nodes);
 
     if (FAILED(hr))
     {

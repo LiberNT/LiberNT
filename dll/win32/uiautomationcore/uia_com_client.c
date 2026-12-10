@@ -2001,7 +2001,7 @@ static HRESULT WINAPI uia_element_FindAll(IUIAutomationElement9 *iface, enum Tre
 }
 
 static HRESULT set_find_params_struct(struct UiaFindParams *params, IUIAutomationCondition *cond, int scope,
-        BOOL find_first)
+        BOOL find_first, const struct uia_search_options *options)
 {
     HRESULT hr;
 
@@ -2009,10 +2009,11 @@ static HRESULT set_find_params_struct(struct UiaFindParams *params, IUIAutomatio
     if (FAILED(hr))
         return hr;
 
-    if (!scope || (scope & (~TreeScope_Subtree)))
+    if (!options && (!scope || (scope & ~TreeScope_Subtree)))
         return E_INVALIDARG;
 
     params->FindFirst = find_first;
+
     if (scope & TreeScope_Element)
         params->ExcludeRoot = FALSE;
     else
@@ -2028,8 +2029,9 @@ static HRESULT set_find_params_struct(struct UiaFindParams *params, IUIAutomatio
     return S_OK;
 }
 
-static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
-        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElement **found)
+static HRESULT find_first_with_cache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
+        const struct uia_search_options *options, IUIAutomationElement **found)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     LONG lbound_offsets, lbound_tree_structs, elems_count, offset_idx;
@@ -2050,12 +2052,12 @@ static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *ifa
     if (FAILED(hr))
         return hr;
 
-    hr = set_find_params_struct(&find_params, condition, scope, TRUE);
+    hr = set_find_params_struct(&find_params, condition, scope, TRUE, options);
     if (FAILED(hr))
         return hr;
 
     sa = offsets = tree_structs = NULL;
-    hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
+    hr = uia_find(element->node, &find_params, cache_req_struct, options, &sa, &offsets, &tree_structs);
     if (FAILED(hr) || !sa)
         goto exit;
 
@@ -2087,8 +2089,15 @@ exit:
     return hr;
 }
 
-static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
-        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElementArray **found)
+static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElement **found)
+{
+    return find_first_with_cache(iface, scope, condition, cache_req, NULL, found);
+}
+
+static HRESULT find_all_with_cache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
+        const struct uia_search_options *options, IUIAutomationElementArray **found)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     LONG lbound_offsets, lbound_tree_structs, elems_count;
@@ -2110,12 +2119,12 @@ static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface
     if (FAILED(hr))
         return hr;
 
-    hr = set_find_params_struct(&find_params, condition, scope, FALSE);
+    hr = set_find_params_struct(&find_params, condition, scope, FALSE, options);
     if (FAILED(hr))
         return hr;
 
     sa = offsets = tree_structs = NULL;
-    hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
+    hr = uia_find(element->node, &find_params, cache_req_struct, options, &sa, &offsets, &tree_structs);
 #ifdef __REACTOS__
     if (SUCCEEDED(hr) && !sa)
         hr = create_uia_element_array_iface(found, 0);
@@ -2168,6 +2177,12 @@ exit:
     SafeArrayDestroy(sa);
 
     return hr;
+}
+
+static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElementArray **found)
+{
+    return find_all_with_cache(iface, scope, condition, cache_req, NULL, found);
 }
 
 static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface, IUIAutomationCacheRequest *cache_req,
@@ -3272,36 +3287,103 @@ static HRESULT WINAPI uia_element_get_CachedFullDescription(IUIAutomationElement
     return E_NOTIMPL;
 }
 
+static const IUIAutomationElement9Vtbl uia_element_vtbl;
+
+static HRESULT init_search_options(IUIAutomationElement9 *iface, enum TreeTraversalOptions order,
+        IUIAutomationElement *root, struct uia_search_options *options)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+
+    if (!element->node)
+        return E_FAIL;
+
+    options->boundary = NULL;
+    options->order = order;
+    if (root)
+    {
+        if (root->lpVtbl != (IUIAutomationElementVtbl *)&uia_element_vtbl)
+            return E_INVALIDARG;
+        options->boundary = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)root)->node;
+        if (!options->boundary)
+            return E_POINTER;
+    }
+    return S_OK;
+}
+
 static HRESULT WINAPI uia_element_FindFirstWithOptions(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root,
         IUIAutomationElement **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    IUIAutomationCacheRequest *cache_req;
+    HRESULT hr;
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = create_uia_cache_request_iface(&cache_req);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement9_FindFirstWithOptionsBuildCache(iface, scope, condition, cache_req, traversal_opts, root, found);
+    IUIAutomationCacheRequest_Release(cache_req);
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_FindAllWithOptions(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root,
         IUIAutomationElementArray **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    IUIAutomationCacheRequest *cache_req;
+    HRESULT hr;
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = create_uia_cache_request_iface(&cache_req);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement9_FindAllWithOptionsBuildCache(iface, scope, condition, cache_req, traversal_opts, root, found);
+    IUIAutomationCacheRequest_Release(cache_req);
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_FindFirstWithOptionsBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
         enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root, IUIAutomationElement **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_search_options options;
+    HRESULT hr;
+
+    TRACE("%p, %#x, %p, %p, %#x, %p, %p\n", iface, scope, condition, cache_req, traversal_opts, root, found);
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = init_search_options(iface, traversal_opts, root, &options);
+    if (FAILED(hr))
+        return hr;
+
+    return find_first_with_cache(iface, scope, condition, cache_req, &options, found);
 }
 
 static HRESULT WINAPI uia_element_FindAllWithOptionsBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
         enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root, IUIAutomationElementArray **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_search_options options;
+    HRESULT hr;
+
+    TRACE("%p, %#x, %p, %p, %#x, %p, %p\n", iface, scope, condition, cache_req, traversal_opts, root, found);
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = init_search_options(iface, traversal_opts, root, &options);
+    if (FAILED(hr))
+        return hr;
+
+    return find_all_with_cache(iface, scope, condition, cache_req, &options, found);
 }
 
 static HRESULT WINAPI uia_element_GetCurrentMetadataValue(IUIAutomationElement9 *iface, int target_id,
