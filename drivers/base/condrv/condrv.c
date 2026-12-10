@@ -504,6 +504,7 @@ typedef struct _CD_FILE
     KEVENT WaitEvent;
     ULONG_PTR Cookie;
     ULONG_PTR ProcessCookie;
+    PCONDRV_CONNECT_MESSAGE ConnectMessage;
 } CD_FILE, *PCD_FILE;
 
 typedef struct _CD_REQUEST
@@ -2767,7 +2768,8 @@ static
 NTSTATUS
 CdWinConnect(
     _In_ PCD_CONSOLE Console,
-    _In_ PFILE_OBJECT Connection)
+    _In_ PFILE_OBJECT Connection,
+    _In_opt_ PCONDRV_CONNECT_MESSAGE Message)
 {
     CD_CONNECTION_INFORMATION Information;
     PCD_PROCESS Attached;
@@ -2775,9 +2777,8 @@ CdWinConnect(
     NTSTATUS Status;
     KIRQL OldIrql;
 
-    /* TODO: send the CONSOLE_SERVER_MSG connection payload the client builds on Windows */
     Status = CdCallServer(Console, CD_IO_CONNECT, (ULONG_PTR)PsGetCurrentProcessId(),
-                          (ULONG_PTR)PsGetCurrentThreadId(), NULL, 0,
+                          (ULONG_PTR)PsGetCurrentThreadId(), Message, Message ? sizeof(*Message) : 0,
                           &Information, sizeof(Information), &Size);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -3598,7 +3599,7 @@ CdConnectionIoctl(
             ObDereferenceObject(Process);
             if (WinConsole)
             {
-                Status = CdWinConnect(WinConsole, FileObject);
+                Status = CdWinConnect(WinConsole, FileObject, ((PCD_FILE)FileObject->FsContext)->ConnectMessage);
                 CdReleaseConsole(WinConsole);
                 if (!NT_SUCCESS(Status))
                 {
@@ -3698,6 +3699,54 @@ CdReleaseFile(
     _Inout_ PCD_DEFERRED Deferred);
 
 static
+VOID
+CdFreeFile(
+    _In_ PCD_FILE File)
+{
+    if (File->ConnectMessage)
+        ExFreePoolWithTag(File->ConnectMessage, CD_TAG);
+    ExFreePoolWithTag(File, CD_TAG);
+}
+
+static
+NTSTATUS
+CdCaptureConnectMessage(
+    _In_reads_bytes_(Length) PFILE_FULL_EA_INFORMATION Ea,
+    _In_ ULONG Length,
+    _Outptr_result_maybenull_ PCONDRV_CONNECT_MESSAGE *Message)
+{
+    static const CHAR Name[] = CONDRV_CONNECT_EA_NAME;
+    ULONG Offset = 0;
+
+    *Message = NULL;
+    for (;;)
+    {
+        PFILE_FULL_EA_INFORMATION Entry = (PFILE_FULL_EA_INFORMATION)((PUCHAR)Ea + Offset);
+        ULONG Size;
+
+        if (Length - Offset < FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName))
+            return STATUS_INVALID_PARAMETER;
+        Size = FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName) + Entry->EaNameLength + 1 + Entry->EaValueLength;
+        if (Size > Length - Offset)
+            return STATUS_INVALID_PARAMETER;
+        if (Entry->EaNameLength == sizeof(Name) - 1 && RtlEqualMemory(Entry->EaName, Name, sizeof(Name) - 1))
+        {
+            if (Entry->EaValueLength != sizeof(CONDRV_CONNECT_MESSAGE) || *Message)
+                return STATUS_INVALID_PARAMETER;
+            *Message = ExAllocatePoolWithTag(NonPagedPool, sizeof(CONDRV_CONNECT_MESSAGE), CD_TAG);
+            if (!*Message)
+                return STATUS_NO_MEMORY;
+            RtlCopyMemory(*Message, Entry->EaName + Entry->EaNameLength + 1, sizeof(CONDRV_CONNECT_MESSAGE));
+        }
+        if (!Entry->NextEntryOffset)
+            return STATUS_SUCCESS;
+        if (Entry->NextEntryOffset > Length - Offset)
+            return STATUS_INVALID_PARAMETER;
+        Offset += Entry->NextEntryOffset;
+    }
+}
+
+static
 NTSTATUS
 NTAPI
 CdDispatchCreate(
@@ -3728,13 +3777,23 @@ CdDispatchCreate(
     RtlZeroMemory(File, sizeof(*File));
     File->FileObject = FileObject;
     InitializeListHead(&File->MirrorEntry);
+    if (Stack->Parameters.Create.EaLength)
+    {
+        Status = CdCaptureConnectMessage(Irp->AssociatedIrp.SystemBuffer, Stack->Parameters.Create.EaLength,
+                                         &File->ConnectMessage);
+        if (!NT_SUCCESS(Status))
+        {
+            CdFreeFile(File);
+            return CdCompleteDispatch(Irp, Status);
+        }
+    }
 
     if (!Related && CdNameIs(Name, &CdNameServer))
     {
         Server = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Server), CD_TAG);
         if (!Server)
         {
-            ExFreePoolWithTag(File, CD_TAG);
+            CdFreeFile(File);
             return CdCompleteDispatch(Irp, STATUS_NO_MEMORY);
         }
         RtlZeroMemory(Server, sizeof(*Server));
@@ -3954,7 +4013,7 @@ CdDispatchCreate(
     if (WinConsole)
     {
         if (File->Type == CdFileConnection)
-            Status = CdWinConnect(WinConsole, FileObject);
+            Status = CdWinConnect(WinConsole, FileObject, File->ConnectMessage);
         else
             Status = CdWinCreateObject(WinConsole, File, WinObjectType, WinProcess, Stack);
         CdReleaseConsole(WinConsole);
@@ -3970,7 +4029,7 @@ CdDispatchCreate(
                 FileObject->FsContext2 = NULL;
                 FileObject->Flags &= ~FO_INDIRECT_WAIT_OBJECT;
             }
-            ExFreePoolWithTag(File, CD_TAG);
+            CdFreeFile(File);
             return CdCompleteDispatch(Irp, Status);
         }
     }
@@ -3979,7 +4038,7 @@ CdDispatchCreate(
     {
         if (Server)
             ExFreePoolWithTag(Server, CD_TAG);
-        ExFreePoolWithTag(File, CD_TAG);
+        CdFreeFile(File);
         return CdCompleteDispatch(Irp, Status);
     }
 
@@ -4121,7 +4180,7 @@ CdDispatchClose(
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
     CdRunDeferred(&Deferred);
 
-    ExFreePoolWithTag(File, CD_TAG);
+    CdFreeFile(File);
     return CdCompleteDispatch(Irp, STATUS_SUCCESS);
 }
 
