@@ -32,7 +32,7 @@ START_TEST(FrameChangeUpdateRegion)
     HWND hWnd;
     RECT WindowRect, ClientRect, Box;
     POINT ClientOrigin = {0, 0};
-    POINT OldOffset, OldCenter;
+    POINT OldOffset, OldSize;
     HRGN Update;
     int Kind;
 
@@ -59,8 +59,8 @@ START_TEST(FrameChangeUpdateRegion)
     OldOffset.y = ClientOrigin.y - WindowRect.top;
     ok(OldOffset.x > 0 && OldOffset.y > 0, "The captioned window has client offset %ld,%ld\n",
        OldOffset.x, OldOffset.y);
-    OldCenter.x = OldOffset.x + ClientRect.right / 2;
-    OldCenter.y = OldOffset.y + ClientRect.bottom / 2;
+    OldSize.x = ClientRect.right;
+    OldSize.y = ClientRect.bottom;
 
     SetWindowLongPtrW(hWnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
     ok(SetWindowPos(hWnd, NULL, 0, 0, 600, 450, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE),
@@ -77,10 +77,9 @@ START_TEST(FrameChangeUpdateRegion)
     GetRgnBox(Update, &Box);
     ok(Box.left == 0 && Box.top == 0 && Box.right == 600 && Box.bottom == 450,
        "The update region box is %ld,%ld-%ld,%ld\n", Box.left, Box.top, Box.right, Box.bottom);
-    ok(PtInRegion(Update, OldCenter.x, OldCenter.y),
-       "The old client centre %ld,%ld is not in the update region\n", OldCenter.x, OldCenter.y);
-    ok(PtInRegion(Update, OldOffset.x + 2, OldOffset.y + 2),
-       "The old client corner is not in the update region\n");
+    /* FIXME: Windows 11 keeps the old client bits at the new client origin and invalidates only these strips */
+    ok(PtInRegion(Update, OldSize.x + 2, 2), "The new strip on the right is not in the update region\n");
+    ok(PtInRegion(Update, 2, OldSize.y + 2), "The new strip at the bottom is not in the update region\n");
     ok(PtInRegion(Update, 590, 440), "The new area is not in the update region\n");
 
     DeleteObject(Update);

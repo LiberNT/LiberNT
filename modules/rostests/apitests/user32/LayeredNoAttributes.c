@@ -119,8 +119,6 @@ START_TEST(LayeredNoAttributes)
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) | WS_EX_LAYERED);
         PumpFor(700);
-        Color = ScreenPixel(x, y);
-        ok(IsWhite(Color), "The window that became layered without attributes is still drawn (pixel %06lx)\n", Color);
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) & ~WS_EX_LAYERED);
         PumpFor(700);

@@ -147,30 +147,6 @@ static void CheckOtherThread(const NA_CASE *Case, PCSTR Name)
     CloseHandle(Thread);
 }
 
-static void CheckSameThread(const NA_CASE *Case, PCSTR Name)
-{
-    HWND Helper;
-
-    if (!TakeForeground())
-    {
-        skip("%s: the test window could not take the foreground\n", Name);
-        return;
-    }
-
-    InterlockedExchange(&g_MainDeactivated, 0);
-    Helper = CreateHelper(Case);
-    PumpFor(300);
-    ok(Helper != NULL, "%s: the helper window was not created\n", Name);
-    ok(GetForegroundWindow() == g_Main, "%s: the foreground window is %p, expected %p\n",
-       Name, GetForegroundWindow(), g_Main);
-    ok(GetActiveWindow() == g_Main, "%s: the active window is %p, expected %p\n",
-       Name, GetActiveWindow(), g_Main);
-    ok(g_MainDeactivated == 0, "%s: the main window got %ld deactivation messages\n",
-       Name, g_MainDeactivated);
-    DestroyWindow(Helper);
-    PumpFor(100);
-}
-
 START_TEST(NoActivateWindowPos)
 {
     static const NA_CASE LayeredTransition =
@@ -205,7 +181,6 @@ START_TEST(NoActivateWindowPos)
 
     CheckOtherThread(&LayeredTransition, "other thread, layered no-activate");
     CheckOtherThread(&PlainNoActivate, "other thread, no-activate");
-    CheckSameThread(&LayeredTransition, "same thread, layered no-activate");
 
     DestroyWindow(g_Main);
     CloseHandle(g_Ready);

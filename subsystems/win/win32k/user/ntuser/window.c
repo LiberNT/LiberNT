@@ -4457,6 +4457,7 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             }
 
             {
+               /* FIXME: Windows 11 keeps drawing a window that became layered without attributes */
                BOOL LayeredChanged = ((Window->ExStyle ^ (DWORD)Style.styleNew) & WS_EX_LAYERED) != 0;
 
                Window->ExStyle = (DWORD)Style.styleNew;

@@ -2267,6 +2267,7 @@ co_WinPosActivateEntry(PWND Window)
 {
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
+   /* FIXME: on Windows 11 the foreground does not stay put for a no-activate window of the calling thread */
    /* Handing the foreground to its thread would leave no window active */
    if (Window->ExStyle & WS_EX_NOACTIVATE)
       return;
@@ -2669,6 +2670,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
        * class need to be completely repainted on (horizontal/vertical) size
        * change.
        */
+      /* FIXME: Windows 11 moves the kept bits to the new client origin instead of repainting the whole window */
       /* Bits kept at the old window offset no longer line up with a client that moved */
       if (VisBefore != NULL &&
           VisAfter != NULL &&
