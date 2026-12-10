@@ -55,6 +55,8 @@ extern void func_runtime_fpecode(void);
 extern void func_runtime_global_state(void);
 extern void func_runtime_process_state(void);
 extern void func_runtime_seh_filter(void);
+extern void func_runtime_os_environment(void);
+extern void func_runtime_lconv_init(void);
 extern void func_runtime_drive(void);
 extern void func_runtime_systime(void);
 extern void func_runtime_exec(void);
@@ -421,6 +423,8 @@ const struct test winetest_testlist[] =
     { "runtime_global_state", func_runtime_global_state },
     { "runtime_process_state", func_runtime_process_state },
     { "runtime_seh_filter", func_runtime_seh_filter },
+    { "runtime_os_environment", func_runtime_os_environment },
+    { "runtime_lconv_init", func_runtime_lconv_init },
     { "runtime_drive", func_runtime_drive },
     { "runtime_systime", func_runtime_systime },
     { "runtime_exec", func_runtime_exec },

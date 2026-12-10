@@ -32,6 +32,8 @@ list(APPEND SOURCE
     runtime_global_state.c
     runtime_process_state.c
     runtime_seh_filter.c
+    runtime_os_environment.c
+    runtime_lconv_init.c
     runtime_drive.c
     runtime_systime.c
     runtime_exec.c
