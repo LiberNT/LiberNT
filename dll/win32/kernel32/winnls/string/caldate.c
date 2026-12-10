@@ -1401,7 +1401,12 @@ AdjustCalendarDate(
     LONGLONG NewDays, NewYear, Months;
     LONG Days, OwnDays, FirstDay = 1 - CAL_RD_FIRST_DAY;
 
-    if (!CAL_ToDays(lpCalDateTime, 1, &Days))
+    if (calUnit == DayUnit || calUnit == WeekUnit)
+    {
+        if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
+            return FALSE;
+    }
+    else if (!CAL_ToDays(lpCalDateTime, 1, &Days))
         return FALSE;
 
     if (!CAL_ValidateWeekday(lpCalDateTime, Days))
