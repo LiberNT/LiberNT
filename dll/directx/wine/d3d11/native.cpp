@@ -9625,6 +9625,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, 
                     swapchain->primary_adapter_luid.LowPart != adapter_luid.LowPart
                     || swapchain->primary_adapter_luid.HighPart != adapter_luid.HighPart;
         }
+        /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+        if (swapchain->primary)
+            ERR("DIAG primary swapchain hwnd %p source %u output luid %lx device luid %lx cross %u\n", window,
+                swapchain->primary_source, swapchain->primary_adapter_luid.LowPart, adapter_luid.LowPart,
+                swapchain->cross_adapter_primary);
         DXGI_SWAP_CHAIN_DESC1 desc = *requested;
         RECT client = {};
         hr = !window || GetClientRect(window, &client) ? S_OK : DXGI_ERROR_INVALID_CALL;

@@ -3020,6 +3020,13 @@ DxgkpHotPlugRebuildWorker(
         AwaitsEnumeration = DxgkHotPlugWorkCoreAwaitsEnumerationLocked(&Adapter->ChildRelationsEnumerated);
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration);
+        /* DIAG(multimon): temporary, remove with the 3090 replug fix */
+        (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
+        DXGKRNL_WARN("DIAG hot-plug rebuild adapter %p generation %I64d awaits %u -> 0x%08lX paths %lu committed %u headless %u\n",
+                     Adapter, ObservedGeneration, AwaitsEnumeration, Status,
+                     Adapter->VidPn != NULL ? (ULONG)((PDXGKP_VIDPN)Adapter->VidPn)->NumPaths : MAXULONG,
+                     Adapter->VidPnCommitted, Adapter->HeadlessDesktop);
+        KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
         KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
         if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         {

@@ -742,6 +742,11 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
 
     RtlZeroMemory(&Owner, sizeof(Owner));
     Status = IntCompositionQueryOutputSource(Window, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+    ERR("DIAG claim output %lu hwnd %p rect %ld,%ld-%ld,%ld size %lux%lu -> 0x%08lx luid %lx src %lu\n",
+        (ULONG)Request->Output, (PVOID)(ULONG_PTR)Request->Window, Window->rcWindow.left, Window->rcWindow.top,
+        Window->rcWindow.right, Window->rcWindow.bottom, (ULONG)Request->Width, (ULONG)Request->Height, Status,
+        Owner.AdapterLuid.LowPart, Owner.VidPnSourceId);
     if (!NT_SUCCESS(Status))
         return Status;
     Owner.ProcessId = PsGetProcessId(g_DwmProcess);
@@ -752,7 +757,11 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
                  Owner.Window, Owner.Generation,
                  Request->Width, Request->Height, TRUE);
     if (!NT_SUCCESS(Status))
+    {
+        /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+        ERR("DIAG claim output %lu refused 0x%08lx\n", (ULONG)Request->Output, Status);
         return Status;
+    }
 
     Slot->Owner = Owner;
     InterlockedExchange(&Slot->X, Window->rcWindow.left);
@@ -3345,7 +3354,16 @@ IntCompositionIsGpuOutputPresent(_In_opt_ HWND Window,
             SourceRect->right != Width || SourceRect->bottom != Height ||
             DestinationRect->left != X || DestinationRect->top != Y ||
             DestinationRect->right - X != Width || DestinationRect->bottom - Y != Height)
+        {
+            /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+            static LONG DiagCount;
+            if (InterlockedIncrement(&DiagCount) <= 32)
+                ERR("DIAG output %lu mismatch: slot %ld,%ld %ldx%ld src %ld; present src %ld,%ld-%ld,%ld dst %ld,%ld-%ld,%ld\n",
+                    Index, X, Y, Width, Height, Source, SourceRect->left, SourceRect->top, SourceRect->right,
+                    SourceRect->bottom, DestinationRect->left, DestinationRect->top, DestinationRect->right,
+                    DestinationRect->bottom);
             return FALSE;
+        }
         if (VidPnSourceId != NULL)
             *VidPnSourceId = (ULONG)Source;
         return TRUE;
