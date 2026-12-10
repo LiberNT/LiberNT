@@ -1966,6 +1966,15 @@ static HRESULT WINAPI base_hwnd_provider_GetPropertyValue(IRawElementProviderSim
         break;
     }
 
+#ifdef __REACTOS__
+    case UIA_FrameworkIdPropertyId:
+        V_BSTR(ret_val) = SysAllocString(L"Win32");
+        if (!V_BSTR(ret_val))
+            return E_OUTOFMEMORY;
+        V_VT(ret_val) = VT_BSTR;
+        break;
+#endif
+
     case UIA_ClassNamePropertyId:
     {
         WCHAR buf[256] = { 0 };
