@@ -1274,6 +1274,74 @@ static void test_cache_subtrees(IUIAutomation *uia, HWND hwnd)
     }
 }
 
+static void test_scalar_cache_mode(HWND hwnd)
+{
+    static const enum AutomationElementMode modes[] = {AutomationElementMode_Full, AutomationElementMode_None};
+    PROPERTYID prop_id = UIA_NamePropertyId;
+    struct UiaCacheRequest request = {NULL, TreeScope_Element, &prop_id, 1};
+    HUIANODE node, cached_node;
+    SAFEARRAY *data;
+    VARIANT value;
+    BSTR tree;
+    LONG index[2], upper;
+    unsigned int i;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = UiaNodeFromHandle(hwnd, &node);
+    ok(hr == S_OK && node, "Getting the root node returned %#lx, %p\n", hr, node);
+    if (FAILED(hr) || !node)
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(modes); i++)
+    {
+        winetest_push_context("scalar cache mode %u", modes[i]);
+        data = NULL;
+        tree = NULL;
+        request.automationElementMode = modes[i];
+        hr = UiaGetUpdatedCache(node, &request, NormalizeState_None, NULL, &data, &tree);
+        ok(hr == S_OK && data && tree && !lstrcmpW(tree, L"P)"), "Getting the scalar cache returned %#lx, %p, %S\n",
+                hr, data, tree);
+        SysFreeString(tree);
+        if (!data)
+        {
+            winetest_pop_context();
+            continue;
+        }
+        upper = -1;
+        hr = SafeArrayGetUBound(data, 1, &upper);
+        ok(hr == S_OK && !upper, "Getting the row bound returned %#lx, %ld\n", hr, upper);
+        upper = -1;
+        hr = SafeArrayGetUBound(data, 2, &upper);
+        ok(hr == S_OK && upper == 1, "Getting the column bound returned %#lx, %ld\n", hr, upper);
+
+        index[0] = index[1] = 0;
+        VariantInit(&value);
+        hr = SafeArrayGetElement(data, index, &value);
+        ok(hr == S_OK, "Getting the cached node variant returned %#lx\n", hr);
+        if (modes[i] == AutomationElementMode_None)
+            ok(V_VT(&value) == VT_EMPTY, "The cache-only node column had type %u\n", V_VT(&value));
+        else
+        {
+            cached_node = NULL;
+            hr = UiaHUiaNodeFromVariant(&value, &cached_node);
+            ok(hr == S_OK && cached_node, "Getting the cached node returned %#lx, %p\n", hr, cached_node);
+            if (cached_node)
+                UiaNodeRelease(cached_node);
+        }
+        VariantClear(&value);
+        index[1] = 1;
+        hr = SafeArrayGetElement(data, index, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_BSTR && !lstrcmpW(V_BSTR(&value), L"Root"),
+                "Getting the property column returned %#lx, type %u\n", hr, V_VT(&value));
+        VariantClear(&value);
+        SafeArrayDestroy(data);
+        winetest_pop_context();
+    }
+
+    UiaNodeRelease(node);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -1336,6 +1404,7 @@ START_TEST(CacheRequest)
     test_cached_children(uia, hwnd);
     test_cached_parent(uia, hwnd);
     test_cache_subtrees(uia, hwnd);
+    test_scalar_cache_mode(hwnd);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);

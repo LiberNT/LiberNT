@@ -3864,15 +3864,15 @@ static HRESULT uia_node_normalize(HUIANODE huianode, struct UiaCondition *cond, 
     return S_OK;
 }
 
-#ifdef __REACTOS__
-static HRESULT uia_write_cache_row(HUIANODE node, struct UiaCacheRequest *request, SAFEARRAY *data, LONG row)
+static HRESULT uia_write_cache_row(HUIANODE node, struct UiaCacheRequest *request, BOOL include_node,
+        SAFEARRAY *data, LONG row)
 {
     LONG index[2] = {row, 0};
     VARIANT value;
     HRESULT hr;
     int i;
 
-    if (request->automationElementMode == AutomationElementMode_Full)
+    if (include_node)
     {
         get_variant_for_node(node, &value);
         hr = SafeArrayPutElement(data, index, &value);
@@ -3897,11 +3897,13 @@ static HRESULT uia_write_cache_row(HUIANODE node, struct UiaCacheRequest *reques
     return S_OK;
 }
 
+#ifdef __REACTOS__
 static HRESULT uia_get_tree_cache(HUIANODE root, struct UiaCacheRequest *request, SAFEARRAY **out_req,
         BSTR *tree_struct)
 {
     struct uia_node *root_node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)root);
     BOOL include_root = !!(request->Scope & TreeScope_Element), root_found = TRUE;
+    BOOL include_node = (request->automationElementMode == AutomationElementMode_Full);
     struct UiaCondition *true_condition = (struct UiaCondition *)&UiaTrueCondition;
     struct UiaCondition *false_condition = (struct UiaCondition *)&UiaFalseCondition;
     struct UiaCondition *view = request->pViewCondition ? request->pViewCondition : true_condition;
@@ -3963,7 +3965,7 @@ static HRESULT uia_get_tree_cache(HUIANODE root, struct UiaCacheRequest *request
         }
         *cursor++ = 'P';
         depth++;
-        hr = uia_write_cache_row(nodes.nodes[i].node, request, data, i);
+        hr = uia_write_cache_row(nodes.nodes[i].node, request, include_node, data, i);
         if (FAILED(hr))
             goto done;
     }
@@ -3972,7 +3974,7 @@ static HRESULT uia_get_tree_cache(HUIANODE root, struct UiaCacheRequest *request
     *cursor = 0;
 
     /* Full mode transfers the node references stored in the completed rows. */
-    if (request->automationElementMode == AutomationElementMode_Full)
+    if (include_node)
         for (i = 0; i < nodes.node_count; i++)
             IWineUiaNode_AddRef((IWineUiaNode *)nodes.nodes[i].node);
 
@@ -3999,10 +4001,10 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     struct UiaCondition *cond;
     SAFEARRAYBOUND sabound[2];
     HUIANODE ret_node;
+    BOOL include_node = TRUE;
     SAFEARRAY *sa;
-    LONG idx[2];
+    BSTR tree = NULL;
     HRESULT hr;
-    VARIANT v;
     int i;
 
     TRACE("(%p, %p, %u, %p, %p, %p)\n", huianode, cache_req, normalize_state, normalize_cond, out_req, tree_struct);
@@ -4061,7 +4063,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     if (!ret_node)
     {
         *tree_struct = SysAllocString(L"");
-        return S_OK;
+        return *tree_struct ? S_OK : E_OUTOFMEMORY;
     }
 
 #ifdef __REACTOS__
@@ -4071,51 +4073,34 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
         UiaNodeRelease(ret_node);
         return hr;
     }
+    include_node = (cache_req->automationElementMode == AutomationElementMode_Full);
 #endif
 
     sabound[0].cElements = 1;
     sabound[1].cElements = 1 + cache_req->cProperties;
     sabound[0].lLbound = sabound[1].lLbound = 0;
-    if (!(sa = SafeArrayCreate(VT_VARIANT, 2, sabound)))
+    sa = SafeArrayCreate(VT_VARIANT, 2, sabound);
+    tree = SysAllocString(L"P)");
+    if (!sa || !tree)
     {
-        WARN("Failed to create safearray\n");
-        hr = E_FAIL;
-        goto exit;
+        hr = E_OUTOFMEMORY;
+        goto failed;
     }
 
-    get_variant_for_node(ret_node, &v);
-    idx[0] = idx[1] = 0;
-
-    hr = SafeArrayPutElement(sa, idx, &v);
+    hr = uia_write_cache_row(ret_node, cache_req, include_node, sa, 0);
     if (FAILED(hr))
-        goto exit;
-
-    idx[0] = 0;
-    VariantClear(&v);
-    for (i = 0; i < cache_req->cProperties; i++)
-    {
-        hr = UiaGetPropertyValue(ret_node, cache_req->pProperties[i], &v);
-        /* Don't fail on unimplemented properties. */
-        if (FAILED(hr) && hr != E_NOTIMPL)
-            goto exit;
-
-        idx[1] = 1 + i;
-        hr = SafeArrayPutElement(sa, idx, &v);
-        VariantClear(&v);
-        if (FAILED(hr))
-            goto exit;
-    }
+        goto failed;
 
     *out_req = sa;
-    *tree_struct = SysAllocString(L"P)");
-
-exit:
-    if (FAILED(hr))
-    {
-        SafeArrayDestroy(sa);
+    *tree_struct = tree;
+    if (!include_node)
         UiaNodeRelease(ret_node);
-    }
+    return S_OK;
 
+failed:
+    SysFreeString(tree);
+    SafeArrayDestroy(sa);
+    UiaNodeRelease(ret_node);
     return hr;
 }
 
