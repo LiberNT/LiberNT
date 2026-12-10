@@ -409,6 +409,34 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
 }
 
 #ifdef __REACTOS__
+HRESULT uia_get_metadata_value(IWineUiaNode *node, int target_id, METADATAID metadata_id, VARIANT *out_val)
+{
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    VariantInit(out_val);
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_get_metadata_value(provider, target_id, metadata_id, out_val);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr))
+        {
+            VariantClear(out_val);
+            return hr;
+        }
+        if (V_VT(out_val) != VT_EMPTY)
+            break;
+    }
+    return S_OK;
+}
+
 static HRESULT get_point_from_node_provider(IWineUiaNode *node, int idx, LONG x, LONG y, VARIANT *ret_val)
 {
     IWineUiaProvider *prov;
@@ -2298,6 +2326,25 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
 }
 
 #ifdef __REACTOS__
+static HRESULT WINAPI uia_provider_get_metadata_value(IWineUiaProvider *iface, int target_id,
+        METADATAID metadata_id, VARIANT *out_val)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderSimple3 *simple;
+    HRESULT hr;
+
+    VariantInit(out_val);
+    hr = IRawElementProviderSimple_QueryInterface(provider->elprov, &IID_IRawElementProviderSimple3, (void **)&simple);
+    if (hr == E_NOINTERFACE)
+        return S_OK;
+    if (FAILED(hr))
+        return hr;
+
+    hr = IRawElementProviderSimple3_GetMetadataValue(simple, target_id, metadata_id, out_val);
+    IRawElementProviderSimple3_Release(simple);
+    return hr;
+}
+
 static HRESULT WINAPI uia_provider_get_element_at_point(IWineUiaProvider *iface, LONG x, LONG y, VARIANT *out_val)
 {
     struct uia_provider *prov = impl_from_IWineUiaProvider(iface);
@@ -2352,6 +2399,7 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_create_node_from_prov,
 #ifdef __REACTOS__
     uia_provider_get_element_at_point,
+    uia_provider_get_metadata_value,
 #endif
 };
 
@@ -2873,6 +2921,14 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
 }
 
 #ifdef __REACTOS__
+static HRESULT WINAPI uia_nested_node_provider_get_metadata_value(IWineUiaProvider *iface, int target_id,
+        METADATAID metadata_id, VARIANT *out_val)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_get_metadata_value(provider->nested_node, target_id, metadata_id, out_val);
+}
+
 static HRESULT WINAPI uia_nested_node_provider_get_element_at_point(IWineUiaProvider *iface, LONG x, LONG y,
         VARIANT *out_val)
 {
@@ -2907,6 +2963,7 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_create_node_from_prov,
 #ifdef __REACTOS__
     uia_nested_node_provider_get_element_at_point,
+    uia_nested_node_provider_get_metadata_value,
 #endif
 };
 

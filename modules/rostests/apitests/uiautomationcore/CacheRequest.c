@@ -16,6 +16,7 @@
 struct TestProvider
 {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
+    IRawElementProviderSimple3 IRawElementProviderSimple3_iface;
     IRawElementProviderFragment IRawElementProviderFragment_iface;
     IRawElementProviderFragmentRoot IRawElementProviderFragmentRoot_iface;
     LONG ref;
@@ -28,6 +29,7 @@ struct TestProvider
     struct TestProvider *last_child;
     struct TestProvider *next;
     struct TestProvider *prev;
+    BOOL provide_metadata, metadata_on_owner;
 };
 
 static struct TestProvider Root, Child1, Child2, Child3;
@@ -60,6 +62,9 @@ static HRESULT WINAPI Simple_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &This->IRawElementProviderFragment_iface;
     else if (IsEqualIID(riid, &IID_IRawElementProviderFragmentRoot) && This == &Root)
         *ppv = &This->IRawElementProviderFragmentRoot_iface;
+    else if (This->provide_metadata && (IsEqualIID(riid, &IID_IRawElementProviderSimple2) ||
+            IsEqualIID(riid, &IID_IRawElementProviderSimple3)))
+        *ppv = &This->IRawElementProviderSimple3_iface;
     else
         return E_NOINTERFACE;
 
@@ -80,6 +85,8 @@ static ULONG WINAPI Simple_Release(IRawElementProviderSimple *iface)
 static HRESULT WINAPI Simple_get_ProviderOptions(IRawElementProviderSimple *iface, enum ProviderOptions *ret_val)
 {
     *ret_val = ProviderOptions_ServerSideProvider;
+    if (impl_from_simple(iface)->metadata_on_owner)
+        *ret_val |= ProviderOptions_UseComThreading;
     return S_OK;
 }
 
@@ -169,6 +176,102 @@ static IRawElementProviderSimpleVtbl SimpleVtbl =
     Simple_GetPatternProvider,
     Simple_GetPropertyValue,
     Simple_get_HostRawElementProvider,
+};
+
+static struct TestProvider *impl_from_metadata(IRawElementProviderSimple3 *iface)
+{
+    return CONTAINING_RECORD(iface, struct TestProvider, IRawElementProviderSimple3_iface);
+}
+
+static HRESULT WINAPI Metadata_QueryInterface(IRawElementProviderSimple3 *iface, REFIID iid, void **out)
+{
+    return Simple_QueryInterface(&impl_from_metadata(iface)->IRawElementProviderSimple_iface, iid, out);
+}
+
+static ULONG WINAPI Metadata_AddRef(IRawElementProviderSimple3 *iface)
+{
+    return Simple_AddRef(&impl_from_metadata(iface)->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI Metadata_Release(IRawElementProviderSimple3 *iface)
+{
+    return Simple_Release(&impl_from_metadata(iface)->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI Metadata_get_ProviderOptions(IRawElementProviderSimple3 *iface, enum ProviderOptions *out)
+{
+    return Simple_get_ProviderOptions(&impl_from_metadata(iface)->IRawElementProviderSimple_iface, out);
+}
+
+static HRESULT WINAPI Metadata_GetPatternProvider(IRawElementProviderSimple3 *iface, PATTERNID pattern,
+        IUnknown **out)
+{
+    return Simple_GetPatternProvider(&impl_from_metadata(iface)->IRawElementProviderSimple_iface, pattern, out);
+}
+
+static HRESULT WINAPI Metadata_GetPropertyValue(IRawElementProviderSimple3 *iface, PROPERTYID property, VARIANT *out)
+{
+    return Simple_GetPropertyValue(&impl_from_metadata(iface)->IRawElementProviderSimple_iface, property, out);
+}
+
+static HRESULT WINAPI Metadata_get_HostRawElementProvider(IRawElementProviderSimple3 *iface,
+        IRawElementProviderSimple **out)
+{
+    return Simple_get_HostRawElementProvider(&impl_from_metadata(iface)->IRawElementProviderSimple_iface, out);
+}
+
+static HRESULT WINAPI Metadata_ShowContextMenu(IRawElementProviderSimple3 *iface)
+{
+    return E_NOTIMPL;
+}
+
+static LONG metadata_mode, metadata_calls, metadata_target, metadata_id, metadata_owner;
+
+static HRESULT WINAPI Metadata_GetMetadataValue(IRawElementProviderSimple3 *iface, int target, METADATAID metadata,
+        VARIANT *out)
+{
+    InterlockedIncrement(&metadata_calls);
+    InterlockedExchange(&metadata_owner, GetCurrentThreadId());
+    InterlockedExchange(&metadata_target, target);
+    InterlockedExchange(&metadata_id, metadata);
+    VariantInit(out);
+    switch (InterlockedCompareExchange(&metadata_mode, 0, 0))
+    {
+    case 1:
+        V_VT(out) = VT_I4;
+        V_I4(out) = SayAsInterpretAs_Date;
+        return S_OK;
+    case 2:
+        return S_OK;
+    case 3:
+        return E_ACCESSDENIED;
+    case 4:
+        V_VT(out) = VT_I4;
+        V_I4(out) = SayAsInterpretAs_Number;
+        return S_FALSE;
+    case 5:
+        V_VT(out) = VT_BSTR;
+        V_BSTR(out) = SysAllocString(L"sample metadata");
+        return S_OK;
+    case 6:
+        return E_NOTIMPL;
+    default:
+        V_VT(out) = VT_UNKNOWN;
+        return UiaGetReservedNotSupportedValue(&V_UNKNOWN(out));
+    }
+}
+
+static IRawElementProviderSimple3Vtbl MetadataVtbl =
+{
+    Metadata_QueryInterface,
+    Metadata_AddRef,
+    Metadata_Release,
+    Metadata_get_ProviderOptions,
+    Metadata_GetPatternProvider,
+    Metadata_GetPropertyValue,
+    Metadata_get_HostRawElementProvider,
+    Metadata_ShowContextMenu,
+    Metadata_GetMetadataValue,
 };
 
 static HRESULT WINAPI Fragment_QueryInterface(IRawElementProviderFragment *iface, REFIID riid, void **ppv)
@@ -1636,6 +1739,7 @@ struct point_thread
 {
     HANDLE ready, stop;
     HWND hwnd;
+    void (*configure)(void);
 };
 
 static DWORD WINAPI point_window_thread(void *arg)
@@ -1656,6 +1760,8 @@ static DWORD WINAPI point_window_thread(void *arg)
     if (thread->hwnd)
     {
         set_tree(thread->hwnd, TRUE);
+        if (thread->configure)
+            thread->configure();
         SetWindowPos(thread->hwnd, HWND_TOPMOST, 120, 120, 200, 120, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     SetEvent(thread->ready);
@@ -2613,6 +2719,246 @@ static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
     IUIAutomationCacheRequest_Release(cache_req);
 }
 
+static void check_metadata_value(IUIAutomationElement7 *element, int target, METADATAID metadata,
+        HRESULT expected_hr, VARTYPE expected_type, BOOL callback, LONG expected_number,
+        IUnknown *expected_object)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    V_VT(&value) = VT_I4;
+    V_I4(&value) = 12345;
+    InterlockedExchange(&metadata_calls, 0);
+    InterlockedExchange(&metadata_target, -1);
+    InterlockedExchange(&metadata_id, -1);
+    hr = IUIAutomationElement7_GetCurrentMetadataValue(element, target, metadata, &value);
+    ok(hr == expected_hr && V_VT(&value) == expected_type,
+            "Getting metadata returned %#lx, type %u, expected %#lx, type %u\n",
+            hr, V_VT(&value), expected_hr, expected_type);
+    ok(metadata_calls == callback, "Metadata provider was called %ld times, expected %d\n", metadata_calls, callback);
+    if (metadata_calls)
+        ok(metadata_target == target && metadata_id == metadata, "Provider got %ld and %ld, expected %d and %d\n",
+                metadata_target, metadata_id, target, metadata);
+
+    if (V_VT(&value) == expected_type)
+    {
+        if (expected_type == VT_I4)
+            ok(V_I4(&value) == expected_number, "Metadata number was %ld, expected %ld\n", V_I4(&value), expected_number);
+        else if (expected_type == VT_BSTR)
+            ok(V_BSTR(&value) && !lstrcmpW(V_BSTR(&value), L"sample metadata"),
+                    "Metadata string was %s\n", wine_dbgstr_w(V_BSTR(&value)));
+        else if (expected_type == VT_UNKNOWN)
+            ok(V_UNKNOWN(&value) == expected_object, "Metadata object was %p, expected %p\n",
+                    V_UNKNOWN(&value), expected_object);
+    }
+    VariantClear(&value);
+}
+
+static void test_current_metadata(HWND hwnd)
+{
+    static const struct
+    {
+        unsigned int mode;
+        HRESULT hr;
+        VARTYPE type;
+        LONG number;
+    } cases[] =
+    {
+        {1, S_OK, VT_I4, SayAsInterpretAs_Date},
+        {2, S_OK, VT_EMPTY},
+        {3, E_ACCESSDENIED, VT_EMPTY},
+        {4, S_OK, VT_I4, SayAsInterpretAs_Number},
+        {5, S_OK, VT_BSTR},
+        {6, E_NOTIMPL, VT_EMPTY},
+        {7, S_OK, VT_UNKNOWN},
+    };
+    static const int supported_targets[] =
+    {
+        UIA_NamePropertyId, UIA_HelpTextPropertyId, UIA_NativeWindowHandlePropertyId,
+        UIA_ValueValuePropertyId, UIA_FullDescriptionPropertyId, 30175,
+    };
+    static const int invalid_targets[] = {29999, 30176, UIA_SayAsInterpretAsAttributeId, 0, -1};
+    static const METADATAID invalid_metadata[] = {0, -1, 100001};
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *element = NULL, *child = NULL, *cached = NULL;
+    IUIAutomationElement7 *live = NULL, *other = NULL, *cache_only = NULL;
+    IUIAutomationCondition *condition = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUnknown *reserved = NULL;
+    HRESULT hr;
+    unsigned int i;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating an automation object returned %#lx, %p\n", hr, uia);
+    if (!uia)
+        return;
+
+    set_tree(hwnd, TRUE);
+    Root.provide_metadata = TRUE;
+    Root.IRawElementProviderSimple3_iface.lpVtbl = &MetadataVtbl;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the metadata element returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement7, (void **)&live);
+    ok(hr == S_OK && live, "Getting Element7 returned %#lx, %p\n", hr, live);
+    if (!live)
+        goto done;
+
+    hr = IUIAutomation_get_ReservedNotSupportedValue(uia, &reserved);
+    ok(hr == S_OK && reserved, "Getting the reserved value returned %#lx, %p\n", hr, reserved);
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        winetest_push_context("provider result %u", cases[i].mode);
+        InterlockedExchange(&metadata_mode, cases[i].mode);
+        check_metadata_value(live, UIA_NamePropertyId, UIA_SayAsInterpretAsMetadataId, cases[i].hr, cases[i].type,
+                TRUE, cases[i].number, reserved);
+        winetest_pop_context();
+    }
+
+    InterlockedExchange(&metadata_mode, 1);
+    for (i = 0; i < ARRAY_SIZE(supported_targets); i++)
+    {
+        winetest_push_context("valid target %d", supported_targets[i]);
+        check_metadata_value(live, supported_targets[i], UIA_SayAsInterpretAsMetadataId, S_OK, VT_I4,
+                TRUE, SayAsInterpretAs_Date, NULL);
+        winetest_pop_context();
+    }
+    for (i = 0; i < ARRAY_SIZE(invalid_targets); i++)
+    {
+        winetest_push_context("invalid target %d", invalid_targets[i]);
+        check_metadata_value(live, invalid_targets[i], UIA_SayAsInterpretAsMetadataId, E_INVALIDARG, VT_EMPTY,
+                FALSE, 0, NULL);
+        winetest_pop_context();
+    }
+    for (i = 0; i < ARRAY_SIZE(invalid_metadata); i++)
+    {
+        winetest_push_context("invalid metadata ID %d", invalid_metadata[i]);
+        check_metadata_value(live, UIA_NamePropertyId, invalid_metadata[i], E_INVALIDARG, VT_EMPTY, FALSE, 0, NULL);
+        winetest_pop_context();
+    }
+
+    hr = IUIAutomation_CreateTrueCondition(uia, &condition);
+    ok(hr == S_OK && condition, "Creating the search condition returned %#lx, %p\n", hr, condition);
+    if (condition)
+    {
+        hr = IUIAutomationElement_FindFirst(element, TreeScope_Children, condition, &child);
+        ok(hr == S_OK && child, "Getting the child returned %#lx, %p\n", hr, child);
+        if (child)
+        {
+            hr = IUIAutomationElement_QueryInterface(child, &IID_IUIAutomationElement7, (void **)&other);
+            ok(hr == S_OK && other, "Getting Element7 for the child returned %#lx, %p\n", hr, other);
+            if (other)
+                check_metadata_value(other, UIA_NamePropertyId, UIA_SayAsInterpretAsMetadataId, S_OK, VT_EMPTY,
+                        FALSE, 0, NULL);
+        }
+    }
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Getting the cache-only element returned %#lx, %p\n", hr, cached);
+        if (cached)
+        {
+            hr = IUIAutomationElement_QueryInterface(cached, &IID_IUIAutomationElement7, (void **)&cache_only);
+            ok(hr == S_OK && cache_only, "Getting cache-only Element7 returned %#lx, %p\n", hr, cache_only);
+            if (cache_only)
+                check_metadata_value(cache_only, UIA_NamePropertyId, UIA_SayAsInterpretAsMetadataId, E_FAIL, VT_EMPTY,
+                        FALSE, 0, NULL);
+        }
+    }
+
+done:
+    if (reserved)
+        IUnknown_Release(reserved);
+    if (cache_only)
+        IUIAutomationElement7_Release(cache_only);
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (other)
+        IUIAutomationElement7_Release(other);
+    if (child)
+        IUIAutomationElement_Release(child);
+    if (condition)
+        IUIAutomationCondition_Release(condition);
+    if (live)
+        IUIAutomationElement7_Release(live);
+    if (element)
+        IUIAutomationElement_Release(element);
+    IUIAutomation_Release(uia);
+}
+
+static void configure_thread_metadata(void)
+{
+    Root.provide_metadata = TRUE;
+    Root.metadata_on_owner = TRUE;
+    Root.IRawElementProviderSimple3_iface.lpVtbl = &MetadataVtbl;
+}
+
+static void test_metadata_other_thread(IUIAutomation *uia)
+{
+    struct point_thread data = {0};
+    IUIAutomationElement *element = NULL;
+    IUIAutomationElement7 *metadata = NULL;
+    HANDLE thread = NULL;
+    HRESULT hr;
+    DWORD owner_id;
+
+    data.configure = configure_thread_metadata;
+    data.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    data.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(data.ready && data.stop, "Could not create metadata provider events\n");
+    if (!data.ready || !data.stop)
+        goto done;
+    thread = CreateThread(NULL, 0, point_window_thread, &data, 0, &owner_id);
+    ok(thread != NULL, "Could not create the metadata provider thread\n");
+    if (!thread)
+        goto done;
+    ok(WaitForSingleObject(data.ready, 5000) == WAIT_OBJECT_0, "The metadata provider did not start\n");
+    ok(data.hwnd != NULL, "Could not create the metadata provider window\n");
+    if (!data.hwnd)
+        goto done;
+
+    hr = IUIAutomation_ElementFromHandle(uia, data.hwnd, &element);
+    ok(hr == S_OK && element, "Getting the metadata window returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+    hr = IUIAutomationElement_QueryInterface(element, &IID_IUIAutomationElement7, (void **)&metadata);
+    ok(hr == S_OK && metadata, "Getting the metadata interface returned %#lx, %p\n", hr, metadata);
+    if (!metadata)
+        goto done;
+
+    InterlockedExchange(&metadata_mode, 1);
+    InterlockedExchange(&metadata_owner, 0);
+    check_metadata_value(metadata, UIA_NamePropertyId, UIA_SayAsInterpretAsMetadataId, S_OK, VT_I4, TRUE,
+            SayAsInterpretAs_Date, NULL);
+    ok(metadata_owner == owner_id, "The value callback ran on thread %ld, expected %lu\n", metadata_owner, owner_id);
+
+    InterlockedExchange(&metadata_mode, 5);
+    InterlockedExchange(&metadata_owner, 0);
+    check_metadata_value(metadata, UIA_NamePropertyId, UIA_SayAsInterpretAsMetadataId, S_OK, VT_BSTR, TRUE, 0, NULL);
+    ok(metadata_owner == owner_id, "The string callback ran on thread %ld, expected %lu\n", metadata_owner, owner_id);
+
+done:
+    if (metadata)
+        IUIAutomationElement7_Release(metadata);
+    if (element)
+        IUIAutomationElement_Release(element);
+    if (thread)
+    {
+        SetEvent(data.stop);
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+    if (data.stop)
+        CloseHandle(data.stop);
+    if (data.ready)
+        CloseHandle(data.ready);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2658,6 +3004,9 @@ START_TEST(CacheRequest)
     test_search_options(hwnd, &CLSID_CUIAutomation8);
     winetest_pop_context();
     test_element_mode_none(uia, hwnd);
+
+    test_current_metadata(hwnd);
+    test_metadata_other_thread(uia);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

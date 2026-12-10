@@ -487,6 +487,12 @@ library UIAutomationClient {
         const long HeadingLevel9 = 80059;
     }
 
+    [dllname("<no entry points>")]
+    module UIA_MetadataIds
+    {
+        const long UIA_SayAsInterpretAsMetadataId = 100000;
+    }
+
     interface IUIAutomationElement;
     interface IUIAutomationElementArray;
 

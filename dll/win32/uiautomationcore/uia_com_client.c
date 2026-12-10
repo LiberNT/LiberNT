@@ -3390,8 +3390,26 @@ static HRESULT WINAPI uia_element_FindAllWithOptionsBuildCache(IUIAutomationElem
 static HRESULT WINAPI uia_element_GetCurrentMetadataValue(IUIAutomationElement9 *iface, int target_id,
         METADATAID metadata_id, VARIANT *ret_val)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    static const PROPERTYID last_standard_property = 30175;
+
+    TRACE("%p, %d, %d, %p\n", iface, target_id, metadata_id, ret_val);
+
+    if (!ret_val)
+        return E_POINTER;
+    VariantInit(ret_val);
+    if (!element->node)
+        return E_FAIL;
+    if (target_id < UIA_RuntimeIdPropertyId || target_id > last_standard_property ||
+            metadata_id != UIA_SayAsInterpretAsMetadataId)
+        return E_INVALIDARG;
+
+    return uia_get_metadata_value((IWineUiaNode *)element->node, target_id, metadata_id, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentHeadingLevel(IUIAutomationElement9 *iface, HEADINGLEVELID *ret_val)
