@@ -225,7 +225,8 @@ TIME_CompTimeZoneID( const TIME_ZONE_INFORMATION *pTZinfo, FILETIME *lpFileTime,
  *      TIME_ZONE_ID_STANDARD   Current time is standard time
  *      TIME_ZONE_ID_DAYLIGHT   Current time is daylight savings time
  */
-static DWORD TIME_ZoneID( const TIME_ZONE_INFORMATION *pTzi )
+DWORD
+BaseTimeZoneId(const TIME_ZONE_INFORMATION *pTzi)
 {
     FILETIME ftTime;
     GetSystemTimeAsFileTime( &ftTime);
@@ -315,7 +316,7 @@ GetTimeZoneInformation(LPTIME_ZONE_INFORMATION lpTimeZoneInformation)
     lpTimeZoneInformation->DaylightDate.wDayOfWeek = TimeZoneInformation.DaylightDate.Weekday;
     lpTimeZoneInformation->DaylightBias = TimeZoneInformation.DaylightBias;
 
-    return TIME_ZoneID(lpTimeZoneInformation);
+    return BaseTimeZoneId(lpTimeZoneInformation);
 }
 
 
@@ -326,58 +327,18 @@ BOOL
 WINAPI
 SetTimeZoneInformation(CONST TIME_ZONE_INFORMATION *lpTimeZoneInformation)
 {
-    RTL_TIME_ZONE_INFORMATION TimeZoneInformation;
-    NTSTATUS Status;
+    DYNAMIC_TIME_ZONE_INFORMATION Dynamic = {0};
 
-    DPRINT("SetTimeZoneInformation()\n");
-
-    TimeZoneInformation.Bias = lpTimeZoneInformation->Bias;
-
-    wcsncpy(TimeZoneInformation.StandardName,
-            lpTimeZoneInformation->StandardName,
-            ARRAYSIZE(TimeZoneInformation.StandardName));
-    TimeZoneInformation.StandardDate.Year = lpTimeZoneInformation->StandardDate.wYear;
-    TimeZoneInformation.StandardDate.Month = lpTimeZoneInformation->StandardDate.wMonth;
-    TimeZoneInformation.StandardDate.Day = lpTimeZoneInformation->StandardDate.wDay;
-    TimeZoneInformation.StandardDate.Hour = lpTimeZoneInformation->StandardDate.wHour;
-    TimeZoneInformation.StandardDate.Minute = lpTimeZoneInformation->StandardDate.wMinute;
-    TimeZoneInformation.StandardDate.Second = lpTimeZoneInformation->StandardDate.wSecond;
-    TimeZoneInformation.StandardDate.Milliseconds = lpTimeZoneInformation->StandardDate.wMilliseconds;
-    TimeZoneInformation.StandardDate.Weekday = lpTimeZoneInformation->StandardDate.wDayOfWeek;
-    TimeZoneInformation.StandardBias = lpTimeZoneInformation->StandardBias;
-
-    wcsncpy(TimeZoneInformation.DaylightName,
-            lpTimeZoneInformation->DaylightName,
-            ARRAYSIZE(TimeZoneInformation.DaylightName));
-    TimeZoneInformation.DaylightDate.Year = lpTimeZoneInformation->DaylightDate.wYear;
-    TimeZoneInformation.DaylightDate.Month = lpTimeZoneInformation->DaylightDate.wMonth;
-    TimeZoneInformation.DaylightDate.Day = lpTimeZoneInformation->DaylightDate.wDay;
-    TimeZoneInformation.DaylightDate.Hour = lpTimeZoneInformation->DaylightDate.wHour;
-    TimeZoneInformation.DaylightDate.Minute = lpTimeZoneInformation->DaylightDate.wMinute;
-    TimeZoneInformation.DaylightDate.Second = lpTimeZoneInformation->DaylightDate.wSecond;
-    TimeZoneInformation.DaylightDate.Milliseconds = lpTimeZoneInformation->DaylightDate.wMilliseconds;
-    TimeZoneInformation.DaylightDate.Weekday = lpTimeZoneInformation->DaylightDate.wDayOfWeek;
-    TimeZoneInformation.DaylightBias = lpTimeZoneInformation->DaylightBias;
-
-    Status = RtlSetTimeZoneInformation(&TimeZoneInformation);
-    if (!NT_SUCCESS(Status))
+    if (!lpTimeZoneInformation)
     {
-        DPRINT1("RtlSetTimeZoneInformation() failed (Status %lx)\n", Status);
-        BaseSetLastNTError(Status);
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    Status = NtSetSystemInformation(SystemCurrentTimeZoneInformation,
-                                    (PVOID)&TimeZoneInformation,
-                                    sizeof(RTL_TIME_ZONE_INFORMATION));
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtSetSystemInformation() failed (Status %lx)\n", Status);
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    return TRUE;
+    C_ASSERT(FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName) == sizeof(TIME_ZONE_INFORMATION));
+    RtlCopyMemory(&Dynamic, lpTimeZoneInformation, sizeof(*lpTimeZoneInformation));
+    Dynamic.DynamicDaylightTimeDisabled = TRUE;
+    return SetDynamicTimeZoneInformation(&Dynamic);
 }
 
 /*

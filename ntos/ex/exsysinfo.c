@@ -125,6 +125,88 @@ ExpQueryProcessorBrandString(
 }
 
 static
+NTSTATUS
+ExpSetDynamicTimeZone(
+    _In_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION Dynamic)
+{
+    RTL_TIME_ZONE_INFORMATION Zone;
+    UNICODE_STRING KeyPath = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation");
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Transaction, Key;
+    ULONG Disabled = Dynamic->DynamicDaylightTimeDisabled != FALSE;
+    ULONG Index;
+    NTSTATUS Status;
+    const struct
+    {
+        UNICODE_STRING Name;
+        ULONG Type;
+        PVOID Data;
+        ULONG Size;
+    } Values[] =
+    {
+        { RTL_CONSTANT_STRING(L"Bias"), REG_DWORD, &Zone.Bias, sizeof(Zone.Bias) },
+        { RTL_CONSTANT_STRING(L"StandardName"), REG_SZ, Zone.StandardName, sizeof(Zone.StandardName) },
+        { RTL_CONSTANT_STRING(L"StandardBias"), REG_DWORD, &Zone.StandardBias, sizeof(Zone.StandardBias) },
+        { RTL_CONSTANT_STRING(L"StandardStart"), REG_BINARY, &Zone.StandardDate, sizeof(Zone.StandardDate) },
+        { RTL_CONSTANT_STRING(L"DaylightName"), REG_SZ, Zone.DaylightName, sizeof(Zone.DaylightName) },
+        { RTL_CONSTANT_STRING(L"DaylightBias"), REG_DWORD, &Zone.DaylightBias, sizeof(Zone.DaylightBias) },
+        { RTL_CONSTANT_STRING(L"DaylightStart"), REG_BINARY, &Zone.DaylightDate, sizeof(Zone.DaylightDate) },
+        { RTL_CONSTANT_STRING(L"TimeZoneKeyName"), REG_SZ, Dynamic->TimeZoneKeyName, sizeof(Dynamic->TimeZoneKeyName) },
+        { RTL_CONSTANT_STRING(L"DynamicDaylightTimeDisabled"), REG_DWORD, &Disabled, sizeof(Disabled) },
+    };
+
+    PAGED_CODE();
+    C_ASSERT(FIELD_OFFSET(RTL_DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName) == sizeof(Zone));
+
+    RtlCopyMemory(&Zone, Dynamic, sizeof(Zone));
+    Zone.StandardName[RTL_NUMBER_OF(Zone.StandardName) - 1] = UNICODE_NULL;
+    Zone.DaylightName[RTL_NUMBER_OF(Zone.DaylightName) - 1] = UNICODE_NULL;
+    Dynamic->TimeZoneKeyName[RTL_NUMBER_OF(Dynamic->TimeZoneKeyName) - 1] = UNICODE_NULL;
+
+    if (!ExAcquireTimeRefreshLock(TRUE))
+        return STATUS_UNSUCCESSFUL;
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateTransaction(&Transaction, TRANSACTION_COMMIT | TRANSACTION_ROLLBACK,
+                                 &Attributes, NULL, NULL, 0, 0, 0, NULL, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&Attributes, &KeyPath, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = ZwOpenKeyTransacted(&Key, KEY_SET_VALUE, &Attributes, Transaction);
+        if (NT_SUCCESS(Status))
+        {
+            for (Index = 0; Index < RTL_NUMBER_OF(Values); ++Index)
+            {
+                UNICODE_STRING Name = Values[Index].Name;
+                ULONG Size = Values[Index].Size;
+
+                if (Values[Index].Type == REG_SZ)
+                    Size = (ULONG)((wcslen(Values[Index].Data) + 1) * sizeof(WCHAR));
+
+                Status = ZwSetValueKey(Key, &Name, 0, Values[Index].Type, Values[Index].Data, Size);
+                if (!NT_SUCCESS(Status))
+                    break;
+            }
+
+            ZwClose(Key);
+        }
+
+        if (NT_SUCCESS(Status))
+            Status = ZwCommitTransaction(Transaction, TRUE);
+        if (!NT_SUCCESS(Status))
+            ZwRollbackTransaction(Transaction, TRUE);
+
+        ZwClose(Transaction);
+    }
+
+    if (NT_SUCCESS(Status))
+        Status = ExpSetTimeZoneInformation(&Zone);
+
+    ExReleaseTimeRefreshLock();
+    return Status;
+}
+
+static
 VOID
 ExpQueryDynamicTimeZone(
     _Out_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION Dynamic)
@@ -136,6 +218,9 @@ ExpQueryDynamicTimeZone(
     PAGED_CODE();
 
     RtlZeroMemory(Dynamic, sizeof(*Dynamic));
+    if (!ExAcquireTimeRefreshLock(TRUE))
+        return;
+
     RtlCopyMemory(Dynamic, &ExpTimeZoneInfo, sizeof(RTL_TIME_ZONE_INFORMATION));
 
     RtlInitEmptyUnicodeString(&KeyName,
@@ -157,6 +242,7 @@ ExpQueryDynamicTimeZone(
                                  NULL);
 
     Dynamic->DynamicDaylightTimeDisabled = (Disabled != 0);
+    ExReleaseTimeRefreshLock();
 }
 
 static
@@ -2116,6 +2202,27 @@ NtSetSystemInformation(
 
                 TimeZone = *(PRTL_TIME_ZONE_INFORMATION)SystemInformation;
                 Status = ExpSetTimeZoneInformation(&TimeZone);
+                break;
+            }
+
+            case SystemDynamicTimeZoneInformation:
+            {
+                RTL_DYNAMIC_TIME_ZONE_INFORMATION Dynamic;
+
+                if (Length != sizeof(Dynamic))
+                {
+                    Status = STATUS_INFO_LENGTH_MISMATCH;
+                    break;
+                }
+
+                if (!SeSinglePrivilegeCheck(SeTimeZonePrivilege, PreviousMode))
+                {
+                    Status = STATUS_PRIVILEGE_NOT_HELD;
+                    break;
+                }
+
+                Dynamic = *(PRTL_DYNAMIC_TIME_ZONE_INFORMATION)SystemInformation;
+                Status = ExpSetDynamicTimeZone(&Dynamic);
                 break;
             }
 

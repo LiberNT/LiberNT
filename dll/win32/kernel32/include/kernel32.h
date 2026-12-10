@@ -420,6 +420,10 @@ DWORD
 WINAPI
 BaseSetLastNTError(IN NTSTATUS Status);
 
+DWORD
+BaseTimeZoneId(
+    _In_ const TIME_ZONE_INFORMATION *Zone);
+
 BOOL
 BaseGetTimeZoneInformationForYear(
     _In_ USHORT wYear,

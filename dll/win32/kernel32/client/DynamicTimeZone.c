@@ -7,6 +7,7 @@
 
 #include "k32_api.h"
 #include <ndk/cmfuncs.h>
+#include <ndk/exfuncs.h>
 #include <ntstrsafe.h>
 #include <winreg.h>
 
@@ -93,38 +94,14 @@ K32OpenTimeZoneKey(
     return NtOpenKey(Key, KEY_QUERY_VALUE, &ObjectAttributes);
 }
 
-static
-VOID
-K32QueryDynamicSettings(
-    _Out_writes_z_(Length) LPWSTR KeyName,
-    _In_ DWORD Length,
-    _Out_ PBOOLEAN Disabled)
-{
-    UNICODE_STRING KeyPath = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation");
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    HANDLE Key;
-    ULONG Value = 0;
-
-    KeyName[0] = UNICODE_NULL;
-    *Disabled = FALSE;
-    InitializeObjectAttributes(&ObjectAttributes, &KeyPath, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(NtOpenKey(&Key, KEY_QUERY_VALUE, &ObjectAttributes)))
-        return;
-
-    (VOID)K32QueryValue(Key, L"TimeZoneKeyName", REG_SZ, KeyName, Length * sizeof(WCHAR));
-    if (NT_SUCCESS(K32QueryValue(Key, L"DynamicDaylightTimeDisabled", REG_DWORD, &Value, sizeof(Value))))
-        *Disabled = Value != 0;
-
-    NtClose(Key);
-}
-
 DWORD
 WINAPI
 GetDynamicTimeZoneInformation(
     _Out_ PDYNAMIC_TIME_ZONE_INFORMATION pTimeZoneInformation)
 {
-    TIME_ZONE_INFORMATION TimeZoneInformation;
-    DWORD Result;
+    RTL_DYNAMIC_TIME_ZONE_INFORMATION Native;
+    TIME_ZONE_INFORMATION Zone;
+    NTSTATUS Status;
 
     if (!pTimeZoneInformation)
     {
@@ -132,26 +109,32 @@ GetDynamicTimeZoneInformation(
         return TIME_ZONE_ID_INVALID;
     }
 
-    Result = GetTimeZoneInformation(&TimeZoneInformation);
-    if (Result == TIME_ZONE_ID_INVALID)
-        return Result;
-
-    RtlZeroMemory(pTimeZoneInformation, sizeof(*pTimeZoneInformation));
-    pTimeZoneInformation->Bias = TimeZoneInformation.Bias;
-    RtlCopyMemory(pTimeZoneInformation->StandardName, TimeZoneInformation.StandardName, sizeof(TimeZoneInformation.StandardName));
-    pTimeZoneInformation->StandardDate = TimeZoneInformation.StandardDate;
-    pTimeZoneInformation->StandardBias = TimeZoneInformation.StandardBias;
-    RtlCopyMemory(pTimeZoneInformation->DaylightName, TimeZoneInformation.DaylightName, sizeof(TimeZoneInformation.DaylightName));
-    pTimeZoneInformation->DaylightDate = TimeZoneInformation.DaylightDate;
-    pTimeZoneInformation->DaylightBias = TimeZoneInformation.DaylightBias;
-
-    K32QueryDynamicSettings(pTimeZoneInformation->TimeZoneKeyName, RTL_NUMBER_OF(pTimeZoneInformation->TimeZoneKeyName), &pTimeZoneInformation->DynamicDaylightTimeDisabled);
-    if (pTimeZoneInformation->TimeZoneKeyName[0] == UNICODE_NULL)
+    Status = RtlQueryDynamicTimeZoneInformation(&Native);
+    if (!NT_SUCCESS(Status))
     {
-        RtlCopyMemory(pTimeZoneInformation->TimeZoneKeyName, TimeZoneInformation.StandardName, sizeof(TimeZoneInformation.StandardName));
+        BaseSetLastNTError(Status);
+        return TIME_ZONE_ID_INVALID;
     }
 
-    return Result;
+    C_ASSERT(sizeof(Native) == sizeof(*pTimeZoneInformation));
+    C_ASSERT(FIELD_OFFSET(RTL_DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName) ==
+             FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName));
+    C_ASSERT(sizeof(Zone) == FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName));
+
+    RtlCopyMemory(pTimeZoneInformation, &Native, sizeof(Native));
+    pTimeZoneInformation->StandardDate = (SYSTEMTIME){
+        Native.StandardDate.Year, Native.StandardDate.Month, Native.StandardDate.Weekday,
+        Native.StandardDate.Day, Native.StandardDate.Hour, Native.StandardDate.Minute,
+        Native.StandardDate.Second, Native.StandardDate.Milliseconds
+    };
+    pTimeZoneInformation->DaylightDate = (SYSTEMTIME){
+        Native.DaylightDate.Year, Native.DaylightDate.Month, Native.DaylightDate.Weekday,
+        Native.DaylightDate.Day, Native.DaylightDate.Hour, Native.DaylightDate.Minute,
+        Native.DaylightDate.Second, Native.DaylightDate.Milliseconds
+    };
+
+    RtlCopyMemory(&Zone, pTimeZoneInformation, sizeof(Zone));
+    return BaseTimeZoneId(&Zone);
 }
 
 static
@@ -353,11 +336,8 @@ WINAPI
 SetDynamicTimeZoneInformation(
     _In_ CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZoneInformation)
 {
-    TIME_ZONE_INFORMATION TimeZoneInformation;
-    HANDLE Key;
+    RTL_DYNAMIC_TIME_ZONE_INFORMATION Native;
     NTSTATUS Status;
-    ULONG Disabled;
-    SIZE_T KeyNameLength;
 
     if (!lpTimeZoneInformation)
     {
@@ -365,42 +345,21 @@ SetDynamicTimeZoneInformation(
         return FALSE;
     }
 
-    if (!lpTimeZoneInformation->TimeZoneKeyName[0])
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    RtlCopyMemory(&Native, lpTimeZoneInformation, sizeof(Native));
+    Native.StandardDate = (TIME_FIELDS){
+        lpTimeZoneInformation->StandardDate.wYear, lpTimeZoneInformation->StandardDate.wMonth,
+        lpTimeZoneInformation->StandardDate.wDay, lpTimeZoneInformation->StandardDate.wHour,
+        lpTimeZoneInformation->StandardDate.wMinute, lpTimeZoneInformation->StandardDate.wSecond,
+        lpTimeZoneInformation->StandardDate.wMilliseconds, lpTimeZoneInformation->StandardDate.wDayOfWeek
+    };
+    Native.DaylightDate = (TIME_FIELDS){
+        lpTimeZoneInformation->DaylightDate.wYear, lpTimeZoneInformation->DaylightDate.wMonth,
+        lpTimeZoneInformation->DaylightDate.wDay, lpTimeZoneInformation->DaylightDate.wHour,
+        lpTimeZoneInformation->DaylightDate.wMinute, lpTimeZoneInformation->DaylightDate.wSecond,
+        lpTimeZoneInformation->DaylightDate.wMilliseconds, lpTimeZoneInformation->DaylightDate.wDayOfWeek
+    };
 
-    Status = K32OpenTimeZoneKey(lpTimeZoneInformation->TimeZoneKeyName, &Key);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    NtClose(Key);
-
-    RtlZeroMemory(&TimeZoneInformation, sizeof(TimeZoneInformation));
-    TimeZoneInformation.Bias = lpTimeZoneInformation->Bias;
-    RtlCopyMemory(TimeZoneInformation.StandardName, lpTimeZoneInformation->StandardName, sizeof(TimeZoneInformation.StandardName));
-    TimeZoneInformation.StandardDate = lpTimeZoneInformation->StandardDate;
-    TimeZoneInformation.StandardBias = lpTimeZoneInformation->StandardBias;
-    RtlCopyMemory(TimeZoneInformation.DaylightName, lpTimeZoneInformation->DaylightName, sizeof(TimeZoneInformation.DaylightName));
-    TimeZoneInformation.DaylightDate = lpTimeZoneInformation->DaylightDate;
-    TimeZoneInformation.DaylightBias = lpTimeZoneInformation->DaylightBias;
-
-    if (!SetTimeZoneInformation(&TimeZoneInformation))
-        return FALSE;
-
-    KeyNameLength = (wcslen(lpTimeZoneInformation->TimeZoneKeyName) + 1) * sizeof(WCHAR);
-    Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"TimeZoneInformation", L"TimeZoneKeyName", REG_SZ, (PVOID)lpTimeZoneInformation->TimeZoneKeyName, (ULONG)KeyNameLength);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    Disabled = lpTimeZoneInformation->DynamicDaylightTimeDisabled != FALSE;
-    Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"TimeZoneInformation", L"DynamicDaylightTimeDisabled", REG_DWORD, &Disabled, sizeof(Disabled));
+    Status = NtSetSystemInformation(SystemDynamicTimeZoneInformation, &Native, sizeof(Native));
     if (!NT_SUCCESS(Status))
     {
         BaseSetLastNTError(Status);

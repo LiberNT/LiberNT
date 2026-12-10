@@ -79,9 +79,46 @@ CheckTimeAfterZone(
        SystemTimeValue(&Universal1) / SECOND_100NS, SystemTimeValue(&Universal2) / SECOND_100NS, ExpectedBias);
 }
 
+static VOID
+CheckDynamicZone(
+    _In_ PCWSTR KeyName,
+    _In_ LONG Bias,
+    _In_ BOOLEAN Disabled)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Zone = {0}, Current;
+    FILETIME Before;
+    ULONGLONG InterruptBefore;
+    DWORD Id;
+
+    Zone.Bias = Bias;
+    Zone.DynamicDaylightTimeDisabled = Disabled;
+    lstrcpyW(Zone.StandardName, L"LiberNT Test Standard Time");
+    lstrcpyW(Zone.DaylightName, L"LiberNT Test Daylight Time");
+    lstrcpyW(Zone.TimeZoneKeyName, KeyName);
+
+    QueryUnbiasedInterruptTime(&InterruptBefore);
+    GetSystemTimeAsFileTime(&Before);
+    SetLastError(0xdeadbeef);
+    ok(SetDynamicTimeZoneInformation(&Zone), "SetDynamicTimeZoneInformation(%s) failed: %lu\n",
+       wine_dbgstr_w(KeyName), GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "SetDynamicTimeZoneInformation changed last error to %lu\n", GetLastError());
+    CheckTimeAfterZone(Bias, FileTimeValue(&Before), InterruptBefore);
+
+    Id = GetDynamicTimeZoneInformation(&Current);
+    ok(Id == TIME_ZONE_ID_UNKNOWN, "Dynamic zone ID is %lu\n", Id);
+    if (Id == TIME_ZONE_ID_INVALID)
+        return;
+
+    ok(Current.Bias == Bias, "Dynamic zone bias is %ld, expected %ld\n", Current.Bias, Bias);
+    ok(!lstrcmpW(Current.TimeZoneKeyName, KeyName), "Dynamic zone key is %s, expected %s\n",
+       wine_dbgstr_w(Current.TimeZoneKeyName), wine_dbgstr_w(KeyName));
+    ok(Current.DynamicDaylightTimeDisabled == Disabled, "Dynamic daylight disabled is %u, expected %u\n",
+       Current.DynamicDaylightTimeDisabled, Disabled);
+}
+
 START_TEST(TimeZoneKeepsTime)
 {
-    DYNAMIC_TIME_ZONE_INFORMATION Original;
+    DYNAMIC_TIME_ZONE_INFORMATION Original, Current;
     TIME_ZONE_INFORMATION Zone;
     FILETIME Before;
     ULONGLONG InterruptBefore;
@@ -109,6 +146,16 @@ START_TEST(TimeZoneKeepsTime)
     GetSystemTimeAsFileTime(&Before);
     ok(SetTimeZoneInformation(&Zone), "SetTimeZoneInformation failed: %lu\n", GetLastError());
     CheckTimeAfterZone(Bias, FileTimeValue(&Before), InterruptBefore);
+    Id = GetDynamicTimeZoneInformation(&Current);
+    ok(Id == TIME_ZONE_ID_UNKNOWN, "Legacy zone ID is %lu\n", Id);
+    if (Id != TIME_ZONE_ID_INVALID)
+    {
+        ok(!Current.TimeZoneKeyName[0], "Legacy zone key is %s\n", wine_dbgstr_w(Current.TimeZoneKeyName));
+        ok(Current.DynamicDaylightTimeDisabled, "Legacy zone left dynamic daylight enabled\n");
+    }
+
+    CheckDynamicZone(L"LiberNT Test Zone Missing", Bias - 30, FALSE);
+    CheckDynamicZone(L"", Bias + 30, TRUE);
 
     QueryUnbiasedInterruptTime(&InterruptBefore);
     GetSystemTimeAsFileTime(&Before);
