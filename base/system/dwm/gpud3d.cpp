@@ -960,6 +960,25 @@ BOOL ScansOutOutput(const WCHAR *DeviceName, const LUID &Luid)
     return Open.AdapterLuid.LowPart == Luid.LowPart && Open.AdapterLuid.HighPart == Luid.HighPart;
 }
 
+static BOOL ScansOutWithoutRenderer(const WCHAR *DeviceName)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
+    lstrcpynW(Open.DeviceName, DeviceName, ARRAYSIZE(Open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
+        return FALSE;
+    D3DKMT_ADAPTERTYPE Type = {};
+    D3DKMT_QUERYADAPTERINFO Query = {};
+    Query.hAdapter = Open.hAdapter;
+    Query.Type = KMTQAITYPE_ADAPTERTYPE;
+    Query.pPrivateDriverData = &Type;
+    Query.PrivateDriverDataSize = sizeof(Type);
+    NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+    D3DKMT_CLOSEADAPTER Close = {};
+    Close.hAdapter = Open.hAdapter;
+    D3DKMTCloseAdapter(&Close);
+    return DwmGpuOutputNeedsSoftwareRenderer(Status >= 0, Type.RenderSupported);
+}
+
 BOOL QueryPrimaryOutputAdapter(LUID *Luid)
 {
     MONITORINFOEXW Info = {};
@@ -1340,6 +1359,7 @@ static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device 
     if (CreateFactory == NULL || Create == NULL ||
         !Result(CreateFactory(IID_IDXGIFactory1, (void **)&Factory), "CreateDXGIFactory1"))
         return NULL;
+    const BOOL Driverless = ScansOutWithoutRenderer(DeviceName);
     for (ULONG Index = 0; Found == NULL; ++Index)
     {
         IDXGIAdapter1 *Adapter = NULL;
@@ -1348,7 +1368,8 @@ static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device 
         DXGI_ADAPTER_DESC1 Desc = {};
         const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
         D3D_FEATURE_LEVEL Obtained;
-        if (SUCCEEDED(Adapter->GetDesc1(&Desc)) && ScansOutOutput(DeviceName, Desc.AdapterLuid) &&
+        if (SUCCEEDED(Adapter->GetDesc1(&Desc)) &&
+            (Driverless ? IsSoftwareAdapter(Desc.AdapterLuid, Desc) : ScansOutOutput(DeviceName, Desc.AdapterLuid)) &&
             Result(Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, Levels,
                           ARRAYSIZE(Levels), D3D11_SDK_VERSION, Device, &Obtained, Context), "D3D11CreateDevice(output)"))
             Found = Adapter;
@@ -1370,7 +1391,8 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         LONG Width = Screen.right - Screen.left, Height = Screen.bottom - Screen.top;
         IDXGIAdapter1 *OutputAdapter = Adapter;
         if (!ScansOutOutput(Layout.Device[Monitor], State.AdapterLuid) &&
-            !ScansOutOutput(Layout.Device[Monitor], State.OutputAdapterLuid))
+            !ScansOutOutput(Layout.Device[Monitor], State.OutputAdapterLuid) &&
+            !(State.Software && ScansOutWithoutRenderer(Layout.Device[Monitor])))
         {
             OutputAdapter = CreateScanoutDevice(Layout.Device[Monitor], &Output.Device, &Output.Context);
             if (OutputAdapter == NULL)
@@ -1379,7 +1401,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
                 _snprintf(Message, sizeof(Message), "DWM: no device of the adapter that scans out %ls\n",
                           Layout.Device[Monitor]);
                 Message[sizeof(Message) - 1] = 0;
-                OutputDebugStringA(Message);
+                DwmGpuLog(Message);
                 DestroyExtraOutput(Index);
                 continue;
             }
