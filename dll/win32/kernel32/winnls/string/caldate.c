@@ -1492,11 +1492,13 @@ GetCalendarSupportedDateRange(
     if (CAL_HasOwnMonths(Calendar))
     {
         CAL_InitContext(&Context, Calendar);
-        CAL_OwnDayRange(&Context, CAL_FIRST_YEAR, &MinDays, &MaxDays);
+        CAL_OwnDayRange(&Context, 1, &MinDays, &MaxDays);
+        if (Calendar == CAL_HEBREW)
+            MinDays = CAL_DaysFromDate(1583, 1, 1);
     }
-    else if (CAL_GetEras(Calendar, CAL_FIRST_YEAR, Eras, ARRAYSIZE(Eras)))
+    else if (CAL_GetEras(Calendar, 1, Eras, ARRAYSIZE(Eras)))
     {
-        MinDays = Eras[0].FirstDay;
+        MinDays = (Calendar == CAL_JAPAN) ? CAL_DaysFromDate(1868, 9, 8) : Eras[0].FirstDay;
         MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
     }
     else
@@ -1505,8 +1507,8 @@ GetCalendarSupportedDateRange(
         return FALSE;
     }
 
-    if (!CAL_FromDays(Calendar, CAL_FIRST_YEAR, MinDays, &MinDateTime) ||
-        !CAL_FromDays(Calendar, CAL_FIRST_YEAR, MaxDays, &MaxDateTime))
+    if (!CAL_FromDays(Calendar, 1, MinDays, &MinDateTime) ||
+        !CAL_FromDays(Calendar, 1, MaxDays, &MaxDateTime))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;

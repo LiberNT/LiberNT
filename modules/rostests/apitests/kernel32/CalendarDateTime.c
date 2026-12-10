@@ -346,7 +346,7 @@ static void TestGetCalendarSupportedDateRange(void)
     memset(&Max, 0xcc, sizeof(Max));
     Ret = pGetCalendarSupportedDateRange(CAL_GREGORIAN, &Min, &Max);
     ok(Ret, "GetCalendarSupportedDateRange failed, error %lu\n", GetLastError());
-    ok_cal(Min, CAL_GREGORIAN, 1, 1601, 1, 1, 1);
+    ok_cal(Min, CAL_GREGORIAN, 1, 1, 1, 1, 1);
     ok(Min.Hour == 0 && Min.Minute == 0 && Min.Second == 0 && Min.Tick == 0, "Min time %u:%u:%u.%lu\n",
        Min.Hour, Min.Minute, Min.Second, Min.Tick);
     ok_cal(Max, CAL_GREGORIAN, 1, 9999, 12, 31, 5);
@@ -803,9 +803,9 @@ static void TestOwnCalendarRanges(void)
         UINT MaxYear, MaxMonth, MaxDay, MaxDow;
     } Tests[] =
     {
-        { CAL_HIJRI,    1009,  6, 26, 1, 9666,  4,  3, 5 },
-        { CAL_HEBREW,   5361,  4, 27, 1, 5999, 13, 29, 0 },
-        { CAL_PERSIAN,   979, 10, 11, 1, 9378, 10, 13, 5 },
+        { CAL_HIJRI,       1,  1,  1, 4, 9666,  4,  3, 5 },
+        { CAL_HEBREW,   5343,  4,  7, 6, 5999, 13, 29, 0 },
+        { CAL_PERSIAN,     1,  1,  1, 5, 9378, 10, 13, 5 },
         { CAL_UMALQURA, 1318,  1,  1, 1, 1500, 12, 30, 2 },
     };
     CALDATETIME Min, Max;
@@ -2186,6 +2186,48 @@ static void TestCalendarYearRangeStatus(void)
     }
 }
 
+static void TestCalendarSupportedRangeLowerBounds(void)
+{
+    static const struct
+    {
+        CALID Calendar;
+        UINT Year, Month, Day, DayOfWeek;
+        DWORD LastError;
+    } Cases[] =
+    {
+        {CAL_GREGORIAN,                1, 1, 1, 1, 0xdeadbeef},
+        {CAL_GREGORIAN_US,             1, 1, 1, 1, 0xdeadbeef},
+        {CAL_JAPAN,                    1, 9, 8, 2, 0xdeadbeef},
+        {CAL_TAIWAN,                   1, 1, 1, 1, 0xdeadbeef},
+        {CAL_KOREA,                 2334, 1, 1, 1, 0xdeadbeef},
+        {CAL_HIJRI,                    1, 1, 1, 4, 0xdeadbeef},
+        {CAL_THAI,                   544, 1, 1, 1, 0xdeadbeef},
+        {CAL_HEBREW,                5343, 4, 7, 6, 0xdeadbeef},
+        {CAL_GREGORIAN_ME_FRENCH,      1, 1, 1, 1, 0xdeadbeef},
+        {CAL_GREGORIAN_ARABIC,         1, 1, 1, 1, 0xdeadbeef},
+        {CAL_GREGORIAN_XLIT_ENGLISH,   1, 1, 1, 1, 0xdeadbeef},
+        {CAL_GREGORIAN_XLIT_FRENCH,    1, 1, 1, 1, 0xdeadbeef},
+        {CAL_PERSIAN,                  1, 1, 1, 5, 0xdeadbeef},
+        {CAL_UMALQURA,              1318, 1, 1, 1, 0xdeadbeef},
+    };
+    CALDATETIME Min, Max;
+    DWORD Error;
+    BOOL Ret;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        memset(&Min, 0xcc, sizeof(Min));
+        memset(&Max, 0xcc, sizeof(Max));
+        SetLastError(0xdeadbeef);
+        Ret = pGetCalendarSupportedDateRange(Cases[i].Calendar, &Min, &Max);
+        Error = GetLastError();
+        ok(Ret && Error == Cases[i].LastError, "Calendar %lu returned %d, error %lu\n",
+           Cases[i].Calendar, Ret, Error);
+        ok_cal(Min, Cases[i].Calendar, 1, Cases[i].Year, Cases[i].Month, Cases[i].Day, Cases[i].DayOfWeek);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -2219,6 +2261,7 @@ START_TEST(CalendarDateTime)
     TestEarlyHebrewCalendarDates();
     TestExtendedJapaneseEraDates();
     TestCalendarYearRangeStatus();
+    TestCalendarSupportedRangeLowerBounds();
     TestCalendarAdjustmentUnitErrors();
     TestConvertSystemTimeToCalDateTime();
     TestSystemTimeCalendarWeekday();
