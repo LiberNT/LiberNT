@@ -78,6 +78,26 @@ static const WCHAR OpenProfileXml[] =
     L"<encryption>none</encryption><useOneX>false</useOneX></authEncryption></security></MSM>"
     L"</WLANProfile>";
 
+static const WCHAR KickProfileXml[] =
+    L"<?xml version=\"1.0\"?>"
+    L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+    L"<name>ReactOS-Kick</name>"
+    L"<SSIDConfig><SSID><name>ReactOS-Kick</name></SSID></SSIDConfig>"
+    L"<connectionType>ESS</connectionType><connectionMode>manual</connectionMode>"
+    L"<MSM><security><authEncryption><authentication>open</authentication>"
+    L"<encryption>none</encryption><useOneX>false</useOneX></authEncryption></security></MSM>"
+    L"</WLANProfile>";
+
+static const WCHAR DropProfileXml[] =
+    L"<?xml version=\"1.0\"?>"
+    L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+    L"<name>ReactOS-Drop</name>"
+    L"<SSIDConfig><SSID><name>ReactOS-Drop</name></SSID></SSIDConfig>"
+    L"<connectionType>ESS</connectionType><connectionMode>manual</connectionMode>"
+    L"<MSM><security><authEncryption><authentication>open</authentication>"
+    L"<encryption>none</encryption><useOneX>false</useOneX></authEncryption></security></MSM>"
+    L"</WLANProfile>";
+
 typedef VOID (*VWIFI_TEST)(HANDLE Client, const GUID *Interface);
 
 static CRITICAL_SECTION EventLock;
@@ -395,6 +415,94 @@ TestReconnectAfterLostRoam(HANDLE Client, const GUID *Interface)
 }
 
 static VOID
+TestReconnectAfterPeerKick(HANDLE Client, const GUID *Interface)
+{
+    WLAN_REASON_CODE Reason = WLAN_REASON_CODE_UNKNOWN;
+    BOOLEAN Connected;
+    LONG Mark;
+
+    Mark = EventMark();
+    if (ConnectProfile(Client, Interface, KickProfileXml, L"ReactOS-Kick") != ERROR_SUCCESS)
+        return;
+
+    ok(WaitEvent(Mark, WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_connection_complete, 5000, &Reason),
+       "ReactOS-Kick did not connect\n");
+    ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
+    ok(WaitEvent(Mark, WLAN_NOTIFICATION_SOURCE_MSM, wlan_notification_msm_roaming_end, 5000, NULL),
+       "No roaming end notification\n");
+    ok(WaitState(Client, Interface, wlan_interface_state_disconnected, 3000),
+       "Interface state is %d after the AP kicked the station, expected disconnected\n",
+       QueryState(Client, Interface));
+
+    Mark = EventMark();
+    Reason = WLAN_REASON_CODE_UNKNOWN;
+    if (ConnectProfile(Client, Interface, OpenProfileXml, L"ReactOS-Open") == ERROR_SUCCESS)
+    {
+        Connected = WaitConnectionOutcome(Mark, 5000, &Reason);
+        ok(Connected, "ReactOS-Open did not connect after the AP kicked the station, reason 0x%lx\n", Reason);
+        ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
+        ok(!FindEvent(Mark, WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_connection_attempt_fail, NULL),
+           "The connection after the AP kicked the station failed\n");
+    }
+    else
+    {
+        Connected = FALSE;
+    }
+
+    if (Connected)
+    {
+        ok(WaitState(Client, Interface, wlan_interface_state_connected, 3000),
+           "Interface state is %d, expected connected\n", QueryState(Client, Interface));
+        WlanDisconnect(Client, Interface, NULL);
+    }
+
+    WlanDeleteProfile(Client, Interface, L"ReactOS-Open", NULL);
+    WlanDeleteProfile(Client, Interface, L"ReactOS-Kick", NULL);
+}
+
+static VOID
+TestReconnectAfterIncompleteRoam(HANDLE Client, const GUID *Interface)
+{
+    WLAN_REASON_CODE Reason = WLAN_REASON_CODE_UNKNOWN;
+    BOOLEAN Connected;
+    LONG Mark;
+
+    Mark = EventMark();
+    if (ConnectProfile(Client, Interface, DropProfileXml, L"ReactOS-Drop") != ERROR_SUCCESS)
+        return;
+
+    ok(WaitEvent(Mark, WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_connection_complete, 5000, &Reason),
+       "ReactOS-Drop did not connect\n");
+    ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
+    ok(WaitEvent(Mark, WLAN_NOTIFICATION_SOURCE_MSM, wlan_notification_msm_roaming_start, 5000, NULL),
+       "No roaming start notification\n");
+    ok(WlanDisconnect(Client, Interface, NULL) == ERROR_SUCCESS, "WlanDisconnect failed\n");
+
+    Mark = EventMark();
+    Reason = WLAN_REASON_CODE_UNKNOWN;
+    if (ConnectProfile(Client, Interface, OpenProfileXml, L"ReactOS-Open") == ERROR_SUCCESS)
+    {
+        Connected = WaitConnectionOutcome(Mark, 5000, &Reason);
+        ok(Connected, "ReactOS-Open did not connect after an incomplete roam, reason 0x%lx\n", Reason);
+        ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
+    }
+    else
+    {
+        Connected = FALSE;
+    }
+
+    if (Connected)
+    {
+        ok(WaitState(Client, Interface, wlan_interface_state_connected, 3000),
+           "Interface state is %d, expected connected\n", QueryState(Client, Interface));
+        WlanDisconnect(Client, Interface, NULL);
+    }
+
+    WlanDeleteProfile(Client, Interface, L"ReactOS-Open", NULL);
+    WlanDeleteProfile(Client, Interface, L"ReactOS-Drop", NULL);
+}
+
+static VOID
 TestRoamAndRejoin(HANDLE Client, const GUID *Interface)
 {
     TestRoamAfterFailedAttempt(Client, Interface);
@@ -461,6 +569,16 @@ START_TEST(WlanConnectionRecovery)
 START_TEST(WlanReconnectAfterLostRoam)
 {
     RunOnVwifi(TestReconnectAfterLostRoam);
+}
+
+START_TEST(WlanReconnectAfterPeerKick)
+{
+    RunOnVwifi(TestReconnectAfterPeerKick);
+}
+
+START_TEST(WlanReconnectAfterIncompleteRoam)
+{
+    RunOnVwifi(TestReconnectAfterIncompleteRoam);
 }
 
 START_TEST(WlanStalledHandshake)

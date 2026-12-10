@@ -136,6 +136,43 @@ VWifiInitFakeBssList(
     Bss->RoamAfterConnect = TRUE;
     Bss->RoamFails = TRUE;
 
+    /* "ReactOS-Kick": the AP disassociates the station during the roam with
+     * reason 2, every association attempt fails, and connects are answered
+     * with candidate list exhausted until a reset. */
+    Bss = &Adapter->Bss[Adapter->BssCount++];
+    Bss->Bssid[0] = 0x02; Bss->Bssid[1] = 0x11; Bss->Bssid[2] = 0x22;
+    Bss->Bssid[3] = 0x33; Bss->Bssid[4] = 0x44; Bss->Bssid[5] = 0xcc;
+    Bss->BssType = dot11_BSS_type_infrastructure;
+    RtlCopyMemory(Bss->Ssid, "ReactOS-Kick", sizeof("ReactOS-Kick") - 1);
+    Bss->SsidLength = sizeof("ReactOS-Kick") - 1;
+    Bss->ChannelNumber = 1;
+    Bss->ChCenterFrequency = VWifiChannelToFrequency(1);
+    Bss->Rssi = -40;
+    Bss->LinkQuality = 90;
+    Bss->CapabilityInformation = VWIFI_CAP_ESS | VWIFI_CAP_SHORT_PREAMBLE;
+    Bss->AuthAlgorithm = DOT11_AUTH_ALGO_80211_OPEN;
+    Bss->RoamAfterConnect = TRUE;
+    Bss->RoamFails = TRUE;
+    Bss->RoamPeerKick = TRUE;
+
+    /* "ReactOS-Drop": the AP kicks the station during the roam and the roam
+     * never completes; connects exhaust until a reset. */
+    Bss = &Adapter->Bss[Adapter->BssCount++];
+    Bss->Bssid[0] = 0x02; Bss->Bssid[1] = 0x11; Bss->Bssid[2] = 0x22;
+    Bss->Bssid[3] = 0x33; Bss->Bssid[4] = 0x44; Bss->Bssid[5] = 0xdd;
+    Bss->BssType = dot11_BSS_type_infrastructure;
+    RtlCopyMemory(Bss->Ssid, "ReactOS-Drop", sizeof("ReactOS-Drop") - 1);
+    Bss->SsidLength = sizeof("ReactOS-Drop") - 1;
+    Bss->ChannelNumber = 1;
+    Bss->ChCenterFrequency = VWifiChannelToFrequency(1);
+    Bss->Rssi = -40;
+    Bss->LinkQuality = 90;
+    Bss->CapabilityInformation = VWIFI_CAP_ESS | VWIFI_CAP_SHORT_PREAMBLE;
+    Bss->AuthAlgorithm = DOT11_AUTH_ALGO_80211_OPEN;
+    Bss->RoamAfterConnect = TRUE;
+    Bss->RoamFails = TRUE;
+    Bss->RoamIncomplete = TRUE;
+
     ASSERT(Adapter->BssCount <= VWIFI_MAX_BSS);
 }
 
@@ -669,7 +706,27 @@ VWifiEngineWorker(
 
         case VWifiJobConnect:
         {
-            LONG BssIndex = VWifiFindDesiredBss(Adapter);
+            LONG BssIndex;
+
+            {
+                BOOLEAN Exhausts;
+
+                NdisAcquireSpinLock(&Adapter->Lock);
+                Exhausts = Adapter->ExhaustConnects;
+                if (Exhausts)
+                    Adapter->ConnState = VWifiDisconnected;
+                NdisReleaseSpinLock(&Adapter->Lock);
+
+                if (Exhausts)
+                {
+                    DPRINT1("VWIFI: connect exhausted, a reset is needed first\n");
+                    VWifiIndicateConnectComplete(Adapter,
+                                                 DOT11_ASSOC_STATUS_CANDIDATE_LIST_EXHAUSTED);
+                    break;
+                }
+            }
+
+            BssIndex = VWifiFindDesiredBss(Adapter);
 
             if (BssIndex < 0)
             {
@@ -754,9 +811,51 @@ VWifiEngineWorker(
 
             if (Bss->RoamFails)
             {
-                DPRINT1("VWIFI: AP dropped the station -> roam, every attempt fails\n");
                 VWifiAuthStop(Adapter);
                 VWifiIndicateRoamingStart(Adapter, DOT11_ASSOC_STATUS_ROAMING_ASSOCIATION_LOST);
+
+                if (Bss->RoamPeerKick)
+                {
+                    DPRINT1("VWIFI: AP kicked the station during the roam -> connects exhaust until a reset\n");
+                    VWifiIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_PEER_DISASSOCIATED | 0x0002);
+                    VWifiIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_PEER_DISASSOCIATED | 0x0002);
+
+                    NdisAcquireSpinLock(&Adapter->Lock);
+                    Adapter->ConnState = VWifiAssociating;
+                    NdisReleaseSpinLock(&Adapter->Lock);
+
+                    VWifiIndicateAssocStart(Adapter, Bss);
+                    VWifiIndicateAssocComplete(Adapter, Bss, DOT11_ASSOC_STATUS_FAILURE);
+                    VWifiIndicateAssocStart(Adapter, Bss);
+                    VWifiIndicateAssocComplete(Adapter, Bss, DOT11_ASSOC_STATUS_FAILURE);
+
+                    NdisAcquireSpinLock(&Adapter->Lock);
+                    Adapter->ConnState = VWifiDisconnected;
+                    Adapter->ExhaustConnects = TRUE;
+                    ASSERT(Adapter->Operating);
+                    NdisReleaseSpinLock(&Adapter->Lock);
+
+                    VWifiIndicateLinkState(Adapter, FALSE);
+                    VWifiIndicateRoamingComplete(Adapter, DOT11_ASSOC_STATUS_ROAMING_ASSOCIATION_LOST);
+                    break;
+                }
+
+                if (Bss->RoamIncomplete)
+                {
+                    DPRINT1("VWIFI: AP kicked the station, the roam never completes\n");
+                    VWifiIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_PEER_DISASSOCIATED | 0x0002);
+
+                    NdisAcquireSpinLock(&Adapter->Lock);
+                    Adapter->ConnState = VWifiAssociating;
+                    Adapter->ExhaustConnects = TRUE;
+                    NdisReleaseSpinLock(&Adapter->Lock);
+
+                    VWifiIndicateAssocStart(Adapter, Bss);
+                    VWifiIndicateAssocComplete(Adapter, Bss, DOT11_ASSOC_STATUS_FAILURE);
+                    break;
+                }
+
+                DPRINT1("VWIFI: AP dropped the station -> roam, every attempt fails\n");
                 VWifiIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_PEER_DISASSOCIATED_START);
 
                 NdisAcquireSpinLock(&Adapter->Lock);
