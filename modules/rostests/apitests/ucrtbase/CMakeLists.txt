@@ -20,6 +20,7 @@ list(APPEND SOURCE
     memory_casecmp.c
     fenv_flags.c
     fenv_update.c
+    fenv_rounding.c
     math_edge.c
     string_casecmp.c
     string_ncasecmp.c
