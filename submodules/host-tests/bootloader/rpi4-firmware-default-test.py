@@ -53,6 +53,7 @@ expected = {
     "XhciPci": (7, b"\x01\x00\x00\x00"),
     "SystemTableMode": (7, b"\x01\x00\x00\x00"),
     "RamLimitTo3GB": (7, b"\x00\x00\x00\x00"),
+    "MmcEnableDma": (7, b"\x01\x00\x00\x00"),
 }
-assert values == expected, "Pi 4 firmware must preselect PCIe, ACPI + Devicetree and no 3 GB limit: " + repr(values)
-print("Pi 4 firmware: XhciPci=1, SystemTableMode=1, RamLimitTo3GB=0 (UINT32, NV|BS|RT)")
+assert values == expected, "Pi 4 firmware must preselect PCIe, ACPI + Devicetree, no 3 GB limit and eMMC DMA: " + repr(values)
+print("Pi 4 firmware: XhciPci=1, SystemTableMode=1, RamLimitTo3GB=0, MmcEnableDma=1 (UINT32, NV|BS|RT)")
