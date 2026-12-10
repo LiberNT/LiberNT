@@ -17,6 +17,9 @@
  */
 
 #include "uia_private.h"
+#ifdef __REACTOS__
+#include "libloaderapi.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -3705,6 +3708,22 @@ BOOL uia_condition_matched(HRESULT hr)
         return TRUE;
 }
 
+#ifdef __REACTOS__
+static BOOL uia_string_condition_matches(BSTR text, BSTR value, enum PropertyConditionFlags flags)
+{
+    UINT text_length = SysStringLen(text), value_length = SysStringLen(value);
+    BOOL ignore_case = !!(flags & PropertyConditionFlags_IgnoreCase);
+
+    if (!value_length)
+        return !text_length || (flags & PropertyConditionFlags_MatchSubstring);
+    if (text_length < value_length)
+        return FALSE;
+    if (flags & PropertyConditionFlags_MatchSubstring)
+        return FindStringOrdinal(FIND_FROMSTART, text, text_length, value, value_length, ignore_case) >= 0;
+    return CompareStringOrdinal(text, text_length, value, value_length, ignore_case) == CSTR_EQUAL;
+}
+#endif
+
 static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCondition *prop_cond)
 {
     const struct uia_prop_info *prop_info = uia_prop_info_from_id(prop_cond->PropertyId);
@@ -3717,6 +3736,10 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
     switch (prop_info->type)
     {
     case UIAutomationType_Bool:
+#ifdef __REACTOS__
+    case UIAutomationType_Int:
+    case UIAutomationType_String:
+#endif
     case UIAutomationType_IntArray:
         break;
 
@@ -3739,6 +3762,17 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
             else
                 hr = S_FALSE;
             break;
+
+#ifdef __REACTOS__
+        case UIAutomationType_Int:
+            hr = !(prop_cond->Flags & PropertyConditionFlags_MatchSubstring) &&
+                    V_I4(&v) == V_I4(&prop_cond->Value) ? S_OK : S_FALSE;
+            break;
+
+        case UIAutomationType_String:
+            hr = uia_string_condition_matches(V_BSTR(&v), V_BSTR(&prop_cond->Value), prop_cond->Flags) ? S_OK : S_FALSE;
+            break;
+#endif
 
         case UIAutomationType_IntArray:
             if (!uia_compare_safearrays(V_ARRAY(&v), V_ARRAY(&prop_cond->Value), prop_info->type))

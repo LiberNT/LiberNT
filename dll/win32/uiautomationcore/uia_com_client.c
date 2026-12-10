@@ -445,6 +445,7 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
 {
     const struct uia_prop_info *prop_info = uia_prop_info_from_id(prop_id);
     struct uia_property_condition *uia_property_condition;
+    HRESULT hr;
 
     if (!out_cond)
         return E_POINTER;
@@ -459,6 +460,18 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
         if (V_VT(&val) != VT_BOOL)
             return E_INVALIDARG;
         break;
+
+#ifdef __REACTOS__
+    case UIAutomationType_Int:
+        if (V_VT(&val) != VT_I4)
+            return E_INVALIDARG;
+        break;
+
+    case UIAutomationType_String:
+        if (V_VT(&val) != VT_BSTR)
+            return E_INVALIDARG;
+        break;
+#endif
 
     case UIAutomationType_IntArray:
         if (V_VT(&val) != (VT_I4 | VT_ARRAY))
@@ -477,7 +490,12 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
     uia_property_condition->IUIAutomationPropertyCondition_iface.lpVtbl = &uia_property_condition_vtbl;
     uia_property_condition->condition.ConditionType = ConditionType_Property;
     uia_property_condition->condition.PropertyId = prop_id;
-    VariantCopy(&uia_property_condition->condition.Value, &val);
+    hr = VariantCopy(&uia_property_condition->condition.Value, &val);
+    if (FAILED(hr))
+    {
+        free(uia_property_condition);
+        return hr;
+    }
     uia_property_condition->condition.Flags = prop_flags;
     uia_property_condition->ref = 1;
 
@@ -4241,8 +4259,13 @@ static HRESULT WINAPI uia_iface_CreatePropertyCondition(IUIAutomation6 *iface, P
 static HRESULT WINAPI uia_iface_CreatePropertyConditionEx(IUIAutomation6 *iface, PROPERTYID prop_id, VARIANT val,
         enum PropertyConditionFlags flags, IUIAutomationCondition **out_condition)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %d, %s, %#x, %p\n", iface, prop_id, debugstr_variant(&val), flags, out_condition);
+    return create_uia_property_condition_iface(out_condition, prop_id, val, flags);
+#else
     FIXME("%p, %d, %s, %#x, %p: stub\n", iface, prop_id, debugstr_variant(&val), flags, out_condition);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_CreateAndCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond1,

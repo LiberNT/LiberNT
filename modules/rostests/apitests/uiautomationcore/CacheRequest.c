@@ -1342,6 +1342,107 @@ static void test_scalar_cache_mode(HWND hwnd)
     UiaNodeRelease(node);
 }
 
+static void test_property_filters(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        PROPERTYID property;
+        const WCHAR *text;
+        LONG integer;
+        enum PropertyConditionFlags flags;
+        int expected_count;
+    } cases[] =
+    {
+        {UIA_NamePropertyId, L"Child1", 0, PropertyConditionFlags_None, 1},
+        {UIA_NamePropertyId, L"child1", 0, PropertyConditionFlags_None, 0},
+        {UIA_NamePropertyId, L"cHiLd1", 0, PropertyConditionFlags_IgnoreCase, 1},
+        {UIA_NamePropertyId, L"ild", 0, (enum PropertyConditionFlags)0x02, 2},
+        {UIA_NamePropertyId, L"ILD", 0, (enum PropertyConditionFlags)0x02, 0},
+        {UIA_NamePropertyId, L"ILD", 0, (enum PropertyConditionFlags)0x02 | PropertyConditionFlags_IgnoreCase, 2},
+        {UIA_NamePropertyId, L"", 0, (enum PropertyConditionFlags)0x02, 2},
+        {UIA_NamePropertyId, L"", 0, PropertyConditionFlags_None, 0},
+        {UIA_NamePropertyId, L"Child1", 0, (enum PropertyConditionFlags)0x40, 1},
+        {UIA_ControlTypePropertyId, NULL, UIA_ButtonControlTypeId, PropertyConditionFlags_None, 2},
+        {UIA_ControlTypePropertyId, NULL, UIA_EditControlTypeId, PropertyConditionFlags_None, 0},
+        {UIA_ControlTypePropertyId, NULL, UIA_ButtonControlTypeId, PropertyConditionFlags_IgnoreCase, 2},
+        {UIA_ControlTypePropertyId, NULL, UIA_ButtonControlTypeId, (enum PropertyConditionFlags)0x02, 0},
+        {UIA_NamePropertyId, NULL, 0, PropertyConditionFlags_None, -1},
+        {UIA_ControlTypePropertyId, L"button", 0, PropertyConditionFlags_None, -1},
+    };
+    IUIAutomationElement *root = NULL, *child;
+    IUIAutomationCondition *condition;
+    IUIAutomationElementArray *matches;
+    VARIANT value;
+    HRESULT hr, expected_hr;
+    int length, index;
+    unsigned int i;
+
+    set_tree(hwnd, TRUE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the condition provider returned %#lx, %p\n", hr, root);
+    if (!root)
+        return;
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        VariantInit(&value);
+        if (cases[i].text)
+        {
+            V_VT(&value) = VT_BSTR;
+            V_BSTR(&value) = SysAllocString(cases[i].text);
+        }
+        else
+        {
+            V_VT(&value) = VT_I4;
+            V_I4(&value) = cases[i].integer;
+        }
+
+        winetest_push_context("property filter %u", i);
+        condition = (void *)0xdeadbeef;
+        expected_hr = cases[i].expected_count < 0 ? E_INVALIDARG : S_OK;
+        if (cases[i].flags == PropertyConditionFlags_None)
+            hr = IUIAutomation_CreatePropertyCondition(uia, cases[i].property, value, &condition);
+        else
+            hr = IUIAutomation_CreatePropertyConditionEx(uia, cases[i].property, value, cases[i].flags, &condition);
+
+        ok(hr == expected_hr && condition != (void *)0xdeadbeef && !!condition == !!SUCCEEDED(expected_hr),
+                "Creating the condition returned %#lx, %p\n", hr, condition);
+        if (condition && condition != (void *)0xdeadbeef)
+        {
+            matches = NULL;
+            hr = IUIAutomationElement_FindAll(root, TreeScope_Children, condition, &matches);
+            ok(hr == S_OK && matches, "Finding matching children returned %#lx, %p\n", hr, matches);
+            if (matches)
+            {
+                length = -1;
+                hr = IUIAutomationElementArray_get_Length(matches, &length);
+                ok(hr == S_OK && length == cases[i].expected_count, "Getting the matching count returned %#lx, %d\n",
+                        hr, length);
+                for (index = 0; index < length && index < cases[i].expected_count; index++)
+                {
+                    BSTR name = NULL;
+
+                    child = NULL;
+                    hr = IUIAutomationElementArray_GetElement(matches, index, &child);
+                    ok(hr == S_OK && child, "Getting matching child %d returned %#lx, %p\n", index, hr, child);
+                    if (child)
+                    {
+                        hr = IUIAutomationElement_get_CurrentName(child, &name);
+                        ok(hr == S_OK && name && !lstrcmpW(name, index ? L"Child2" : L"Child1"),
+                                "Getting the matching name returned %#lx, %S\n", hr, name);
+                        SysFreeString(name);
+                        IUIAutomationElement_Release(child);
+                    }
+                }
+                IUIAutomationElementArray_Release(matches);
+            }
+            IUIAutomationCondition_Release(condition);
+        }
+        winetest_pop_context();
+        VariantClear(&value);
+    }
+    IUIAutomationElement_Release(root);
+}
+
 static void test_element_mode_none(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationCacheRequest *cache_req;
@@ -1405,6 +1506,7 @@ START_TEST(CacheRequest)
     test_cached_parent(uia, hwnd);
     test_cache_subtrees(uia, hwnd);
     test_scalar_cache_mode(hwnd);
+    test_property_filters(uia, hwnd);
     test_element_mode_none(uia, hwnd);
 
     DestroyWindow(hwnd);
