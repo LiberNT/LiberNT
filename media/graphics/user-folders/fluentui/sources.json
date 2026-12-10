@@ -1,0 +1,38 @@
+[
+ {
+  "name": "settings",
+  "size": 16,
+  "file": "assets/Settings/SVG/ic_fluent_settings_16_color.svg",
+  "sha256": "0c4c53a82f6b72657374b5571448ed353777da0bed1ab6a18489344088c2128d"
+ },
+ {
+  "name": "settings",
+  "size": 20,
+  "file": "assets/Settings/SVG/ic_fluent_settings_20_color.svg",
+  "sha256": "a9c1b1a47405eb8f0c02fca0fb275999993b77a61c26fd08bf123d6a4b9be1ad"
+ },
+ {
+  "name": "settings",
+  "size": 24,
+  "file": "assets/Settings/SVG/ic_fluent_settings_24_color.svg",
+  "sha256": "5703399b75763538275f16f22b4156894b97cc8aacb0141baaeac891e46b1d1e"
+ },
+ {
+  "name": "settings",
+  "size": 28,
+  "file": "assets/Settings/SVG/ic_fluent_settings_28_color.svg",
+  "sha256": "575762e993f32914dd35869c39b9cc0dc3ffbfd64420e162e59bc950fb1e1e70"
+ },
+ {
+  "name": "settings",
+  "size": 32,
+  "file": "assets/Settings/SVG/ic_fluent_settings_32_color.svg",
+  "sha256": "d3b74787b6e01aa3020fddc4b5a579dbba31d40835a263f4b97dcb66a444bea3"
+ },
+ {
+  "name": "settings",
+  "size": 48,
+  "file": "assets/Settings/SVG/ic_fluent_settings_48_color.svg",
+  "sha256": "6b57cd87eda688c801011999a435c596d0e2263316d87e8792dd1d124d520f9b"
+ }
+]

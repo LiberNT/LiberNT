@@ -641,7 +641,7 @@ double CDECL _wcstod_l(const wchar_t* str, wchar_t** end,
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE);
+    fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE, FALSE);
     if (end) *end = (p == beg ? (wchar_t*)str : (wchar_t*)p);
 
     err = fpnum_double(&fp, &ret);
@@ -1115,7 +1115,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
         size_t count, const char *format,
         _locale_t locale, va_list valist )
 {
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1124,7 +1124,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
 int CDECL _vsprintf_s_l( char *str, size_t count, const char *format,
                                _locale_t locale, va_list valist )
 {
-    return _vsnprintf_s_l(str, INT_MAX, count, format, locale, valist);
+    return _vsnprintf_s_l(str, count, INT_MAX, format, locale, valist);
 }
 
 /*********************************************************************
@@ -1136,7 +1136,7 @@ int WINAPIV _sprintf_s_l( char *str, size_t count, const char *format,
     int retval;
     va_list valist;
     va_start(valist, locale);
-    retval = _vsnprintf_s_l(str, INT_MAX, count, format, locale, valist);
+    retval = _vsprintf_s_l(str, count, format, locale, valist);
     va_end(valist);
     return retval;
 }
@@ -1179,7 +1179,7 @@ int CDECL __stdio_common_vsnprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1191,7 +1191,7 @@ int CDECL __stdio_common_vsnwprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1201,7 +1201,7 @@ int CDECL __stdio_common_vswprintf_s( unsigned __int64 options,
         wchar_t *str, size_t count, const wchar_t *format,
         _locale_t locale, va_list valist )
 {
-    return __stdio_common_vsnwprintf_s(options, str, INT_MAX, count, format, locale, valist);
+    return secure_vsnprintf_w(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1213,7 +1213,7 @@ int CDECL __stdio_common_vsprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, INT_MAX, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_a(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 #endif /* _MSVCR_VER>=140 */
@@ -1231,7 +1231,7 @@ int CDECL vsprintf( char *str, const char *format, va_list valist)
  */
 int CDECL vsprintf_s( char *str, size_t num, const char *format, va_list valist)
 {
-    return vsnprintf(str, num, format, valist);
+    return _vsprintf_s_l(str, num, format, NULL, valist);
 }
 
 /*********************************************************************
@@ -1540,7 +1540,7 @@ int CDECL _vsnwprintf_s_l( wchar_t *str, size_t sizeOfBuffer,
         size_t count, const wchar_t *format,
         _locale_t locale, va_list valist)
 {
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1684,7 +1684,7 @@ int WINAPIV sprintf_s( char *str, size_t num, const char *format, ... )
     int r;
 
     va_start( ap, format );
-    r = vsnprintf( str, num, format, ap );
+    r = _vsprintf_s_l( str, num, format, NULL, ap );
     va_end( ap );
     return r;
 }
@@ -2271,25 +2271,37 @@ INT CDECL wctob( wint_t wchar )
 INT CDECL wcrtomb_s(size_t *len, char *mbchar,
         size_t size, wchar_t wch, mbstate_t *s)
 {
-    char tmp[MB_LEN_MAX];
-    int ilen, ret;
+    pthreadlocinfo locinfo;
+    BOOL error = FALSE;
+    int mblen;
 
-    if (s) *s = 0;
     if (!MSVCRT_CHECK_PMT(mbchar || !size))
         return EINVAL;
 
-    if (!mbchar) {
-        mbchar = tmp;
-        size = sizeof(tmp);
-        wch = 0;
-    } else if (!MSVCRT_CHECK_PMT_ERR(size != 0, ERANGE)) {
-        if (len) *len = (size_t)-1;
-        return ERANGE;
+    if (s) *s = 0;
+
+    locinfo = get_locinfo();
+    if (!locinfo->lc_codepage) {
+        if (wch > 0xff) {
+            if (len) *len = -1;
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+        if (mbchar) *mbchar = wch;
+        if (len) *len = 1;
+        return 0;
     }
 
-    ret = wctomb_s(&ilen, mbchar, min(size, (size_t)MB_LEN_MAX), wch);
-    if (len) *len = ilen;
-    return ret;
+    mblen = WideCharToMultiByte(locinfo->lc_codepage, 0, &wch, 1, mbchar, (int)size, NULL,
+            locinfo->lc_codepage != CP_UTF8 ? &error : NULL);
+    if (!mblen || error) {
+        if (len) *len = -1;
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    if (len) *len = mblen;
+    return 0;
 }
 
 /*********************************************************************
@@ -2297,19 +2309,10 @@ INT CDECL wcrtomb_s(size_t *len, char *mbchar,
  */
 size_t CDECL wcrtomb( char *dst, wchar_t ch, mbstate_t *s)
 {
-#ifdef __REACTOS__
-    int len;
-#endif
-    if(s)
-        *s = 0;
-#ifdef __REACTOS__
-    if(!dst)
-    {
-        _wctomb_s_l(&len, NULL, 0, ch, NULL);
-        return len;
-    }
-#endif
-    return wctomb(dst, ch);
+    size_t len;
+
+    wcrtomb_s(&len, dst, dst ? get_locinfo()->mb_cur_max : 0, ch, s);
+    return len;
 }
 
 /*********************************************************************
@@ -2593,7 +2596,10 @@ INT CDECL wcsncpy_s( wchar_t *dst, size_t elem, const wchar_t *src, size_t count
 
     if (!count)
     {
-        if (dst && elem) *dst = 0;
+        if (!dst && !MSVCRT_CHECK_PMT(elem == 0)) return EINVAL;
+        if (!dst) return 0;
+        if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
+        *dst = 0;
         return 0;
     }
 
@@ -2634,8 +2640,9 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
 {
     wchar_t* ptr = dst;
 
-    if (!dst || elem == 0) return EINVAL;
-    if (!src)
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(src != NULL))
     {
         dst[0] = '\0';
         return EINVAL;
@@ -2643,6 +2650,12 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
 
     /* seek to end of dst string (or elem if no end of string is found */
     while (ptr < dst + elem && *ptr != '\0') ptr++;
+    if (ptr == dst + elem)
+    {
+        MSVCRT_INVALID_PMT("dst[elem] is not NULL terminated", EINVAL);
+        dst[0] = '\0';
+        return EINVAL;
+    }
     while (ptr < dst + elem)
     {
         if ((*ptr++ = *src++) == '\0') return 0;
@@ -2671,12 +2684,6 @@ errno_t CDECL wcsncat_s(wchar_t *dst, size_t elem, const wchar_t *src, size_t co
 
     if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(elem > 0)) return EINVAL;
-    if (count == 0) return 0;
-    if (!MSVCRT_CHECK_PMT(src != NULL))
-    {
-        *dst = 0;
-        return EINVAL;
-    }
 
     for (i = 0; i < elem; i++) if (!dst[i]) break;
 
@@ -2687,12 +2694,19 @@ errno_t CDECL wcsncat_s(wchar_t *dst, size_t elem, const wchar_t *src, size_t co
         return EINVAL;
     }
 
+    if (count == 0) return 0;
+    if (!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = 0;
+        return EINVAL;
+    }
+
     for (j = 0; (j + i) < elem; j++)
     {
         if(count == _TRUNCATE && j + i == elem - 1)
         {
             dst[j + i] = '\0';
-            return STRUNCATE;
+            return src[j] == '\0' ? 0 : STRUNCATE;
         }
         if(j == count || (dst[j + i] = src[j]) == '\0')
         {

@@ -219,7 +219,7 @@ KiDpcThreadRoutine(
 
     for (;;)
     {
-        KeWaitForSingleObject(&Prcb->DpcEvent,
+        KeWaitForSingleObject(&Prcb->DpcGate,
                               WrDispatchInt,
                               KernelMode,
                               FALSE,
@@ -279,7 +279,7 @@ KiDpcThreadWakeRoutine(
 
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-    KeSetEvent(&Prcb->DpcEvent, 0, FALSE);
+    KeSetEvent(&Prcb->DpcGate, 0, FALSE);
 }
 
 /* Says whether a thread is the one working through this processor's threaded DPCs right now */

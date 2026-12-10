@@ -1270,7 +1270,12 @@ static void test_timer_queue(void)
     d2.num_calls = 0;
     d2.max_calls = 3;
     d2.q = q;
+#ifdef __REACTOS__
+    /* Callbacks in the timer thread run one at a time, so no expiry can start before the callback has deleted the timer */
+    ret = CreateTimerQueueTimer(&t2, q, timer_queue_cb2, &d2, 10, 10, WT_EXECUTEINTIMERTHREAD);
+#else
     ret = CreateTimerQueueTimer(&t2, q, timer_queue_cb2, &d2, 10, 10, 0);
+#endif
     d2.t = t2;
     ok(ret, "CreateTimerQueueTimer\n");
     ok(t2 != NULL, "CreateTimerQueueTimer\n");
@@ -1279,7 +1284,12 @@ static void test_timer_queue(void)
     d3.num_calls = 0;
     d3.max_calls = 4;
     d3.q = q;
+#ifdef __REACTOS__
+    /* Callbacks in the timer thread run one at a time, so no expiry can start before the callback has pushed the timer out */
+    ret = CreateTimerQueueTimer(&t3, q, timer_queue_cb3, &d3, 10, 10, WT_EXECUTEINTIMERTHREAD);
+#else
     ret = CreateTimerQueueTimer(&t3, q, timer_queue_cb3, &d3, 10, 10, 0);
+#endif
     d3.t = t3;
     ok(ret, "CreateTimerQueueTimer\n");
     ok(t3 != NULL, "CreateTimerQueueTimer\n");
@@ -1296,8 +1306,10 @@ static void test_timer_queue(void)
     while ((n1 < 1 || d2.num_calls < d2.max_calls || d3.num_calls < d3.max_calls || d4.num_calls < 1)
            && GetTickCount() - start < 5000)
         Sleep(1);
+#ifndef __REACTOS__
     /* Long enough for a timer that should be done to run once more, including the 50 ms one.  */
     Sleep(50);
+#endif
 
     ret = DeleteTimerQueueEx(q, INVALID_HANDLE_VALUE);
     ok(ret, "DeleteTimerQueueEx\n");

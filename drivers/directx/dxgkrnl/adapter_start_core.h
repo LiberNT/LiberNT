@@ -45,10 +45,12 @@ typedef enum _DXGK_VSYNC_CONTROL_DDI
 
 DXGK_VSYNC_CONTROL_DDI
 DxgkAdapterStartVsyncControlDdi(
-    _In_ BOOLEAN IndependentVidPnVSyncControl,
     _In_ BOOLEAN HasControlInterrupt3,
     _In_ BOOLEAN HasControlInterrupt2,
     _In_ BOOLEAN HasControlInterrupt);
+
+ULONG
+DxgkAdapterStartVsyncControlSourceId(VOID);
 
 NTSTATUS
 DxgkAdapterStartVsyncControlStatus(

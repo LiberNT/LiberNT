@@ -77,8 +77,7 @@ RtlFirstEntrySList(
     /* ARM64 has no legacy 8-byte SLIST-header form. */
     return RTL_SLIST_DECODE_NEXT16((*SListHead));
 #else
-    /* Check if the header is initialized as 16 byte header */
-    if (SListHead->Header16.HeaderType)
+    if (RtlpUse16ByteSLists)
     {
         return RTL_SLIST_DECODE_NEXT16((*SListHead));
     }
@@ -160,8 +159,6 @@ RtlInterlockedPushListSList(
             NewSListHead.Header16.Depth += Count;
             NewSListHead.Header16.Sequence++;
             NewSListHead.Header16.NextEntry = RTL_SLIST_ENCODE_NEXT16(List);
-            NewSListHead.Header16.HeaderType = 1;
-            NewSListHead.Header16.Init = 1;
 
             /* Atomically exchange the SlistHead with the new one */
             exchanged = _InterlockedCompareExchange128((PLONG64)SListHead,

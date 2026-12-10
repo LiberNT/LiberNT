@@ -119,6 +119,7 @@ DxgkPostDisplayCoreOutranks(
            Claimant > Owner;
 }
 
+/* TODO: INFO_NEEDED: whether Basic Display bound to the POST controller keeps the desktop from a full adapter that lights no output */
 FORCEINLINE
 DXGK_POST_DISPLAY_CLAIM
 DxgkPostDisplayCoreClaim(
@@ -150,6 +151,18 @@ DxgkPostDisplayCoreReportsPostDevice(
     _In_ DXGK_POST_DISPLAY_ROLE Role)
 {
     return AdapterOwnsBootDisplay && Role == DxgkPostDisplayRoleMiniport;
+}
+
+/* A stop that hands the boot display over removes the adapter's client devices, whose allocations stay retained until the miniport stops */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreStopsMiniportFirst(
+    _In_ BOOLEAN TdrOwnershipUncertain,
+    _In_ BOOLEAN ScanoutPinned,
+    _In_ BOOLEAN ReleasesPostDisplay,
+    _In_ BOOLEAN HasClientDevices)
+{
+    return TdrOwnershipUncertain || ScanoutPinned || (ReleasesPostDisplay && HasClientDevices);
 }
 
 typedef enum _DXGK_BOOT_SCREEN_ACTION
@@ -293,6 +306,52 @@ DxgkPostDisplayCoreFirmwareRequest(
     Args->pPrivateDriverData = Data;
     Args->PrivateDriverDataSize = sizeof(*Data);
     ASSERT(Args->pPrivateDriverData != NULL);
+}
+
+/* A monitor's desktop starts at its preferred timing; the POST size stands in only for a monitor without one. */
+FORCEINLINE
+VOID
+DxgkPostDisplayCoreDesktopSourceSize(
+    _In_ UINT MonitorWidth,
+    _In_ UINT MonitorHeight,
+    _In_ BOOLEAN Rotated,
+    _In_ UINT PostWidth,
+    _In_ UINT PostHeight,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height)
+{
+    if (MonitorWidth == 0 || MonitorHeight == 0)
+    {
+        *Width = PostWidth;
+        *Height = PostHeight;
+        return;
+    }
+    *Width = Rotated ? MonitorHeight : MonitorWidth;
+    *Height = Rotated ? MonitorWidth : MonitorHeight;
+    ASSERT(*Width != 0);
+    ASSERT(*Height != 0);
+}
+
+/* The firmware's timing is kept at the hand-off only when it is the monitor's preferred raster. */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreKeepsFirmwareTiming(
+    _In_ UINT TimingWidth,
+    _In_ UINT TimingHeight,
+    _In_ UINT MonitorWidth,
+    _In_ UINT MonitorHeight)
+{
+    if (MonitorWidth == 0 || MonitorHeight == 0)
+        return TRUE;
+    return TimingWidth == MonitorWidth && TimingHeight == MonitorHeight;
+}
+
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreResetTakesDisplay(
+    _In_ KIRQL Irql)
+{
+    return Irql > DISPATCH_LEVEL;
 }
 
 FORCEINLINE

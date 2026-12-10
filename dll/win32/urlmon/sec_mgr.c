@@ -568,6 +568,55 @@ static HRESULT get_zone_from_domains(IUri *uri, DWORD *zone)
     return hres;
 }
 
+#ifdef __REACTOS__
+static BOOL zone_map_flag(const WCHAR *name)
+{
+    DWORD value, size = sizeof(value);
+
+    if(RegGetValueW(HKEY_CURRENT_USER, zone_map_keyW, name, RRF_RT_REG_DWORD, NULL, &value, &size)) {
+        size = sizeof(value);
+        if(RegGetValueW(HKEY_LOCAL_MACHINE, zone_map_keyW, name, RRF_RT_REG_DWORD, NULL, &value, &size))
+            value = 1;
+    }
+    return value != 0;
+}
+
+static BOOL is_intranet_name(IUri *uri)
+{
+    DWORD host_type, scheme_type;
+    const WCHAR *server, *end;
+    BSTR host, path = NULL;
+    BOOL ret;
+
+    if(FAILED(IUri_GetScheme(uri, &scheme_type)) || scheme_type == URL_SCHEME_UNKNOWN)
+        return FALSE;
+    if(FAILED(IUri_GetHost(uri, &host)))
+        return FALSE;
+
+    if(scheme_type == URL_SCHEME_FILE) {
+        server = host;
+        if(!*host && SUCCEEDED(IUri_GetPath(uri, &path)) && path[0] == '/' && path[1] == '/') {
+            for(server = path; *server == '/'; server++)
+                ;
+        }
+        ret = *server && *server != '/' && *server != '\\';
+        for(end = server; *end && *end != '/' && *end != '\\'; end++) {
+            if(*end == '.')
+                ret = FALSE;
+        }
+        ret = ret && zone_map_flag(L"UNCAsIntranet");
+        SysFreeString(path);
+        SysFreeString(host);
+        return ret;
+    }
+
+    ret = is_hierarchical_scheme(scheme_type) && SUCCEEDED(IUri_GetHostType(uri, &host_type)) &&
+          host_type == Uri_HOST_DNS && *host && !wcschr(host, '.') && zone_map_flag(L"IntranetName");
+    SysFreeString(host);
+    return ret;
+}
+
+#endif
 static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
 {
     HRESULT hres;
@@ -621,11 +670,31 @@ static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
                 FIXME("unsupported drive type %d\n", type);
             }
         }
+#ifdef __REACTOS__
+        else if(path[0] == '/' && path[1] != '/') {
+            BSTR raw;
+
+            /* TODO: file:/path with a single slash maps to URLZONE_INVALID */
+            if(SUCCEEDED(IUri_GetRawUri(uri, &raw))) {
+                if(!wcsnicmp(raw, L"file:///", 8)) {
+                    *zone = URLZONE_LOCAL_MACHINE;
+                    hres = S_OK;
+                }
+                SysFreeString(raw);
+            }
+        }
+#endif
         SysFreeString(path);
     }
 
     if(*zone == URLZONE_INVALID) {
         hres = get_zone_from_domains(uri, zone);
+#ifdef __REACTOS__
+        if(hres == S_FALSE && is_intranet_name(uri)) {
+            *zone = URLZONE_INTRANET;
+            hres = S_OK;
+        }
+#endif
         if(hres == S_FALSE)
             hres = get_zone_from_reg(scheme, zone);
     }
@@ -708,7 +777,7 @@ static HRESULT map_url_to_zone(LPCWSTR url, DWORD *zone, LPWSTR *ret_url)
     hres = CoInternetGetSecurityUrl(url, &secur_url, PSU_SECURITY_URL_ONLY, 0);
 #endif
     if(hres != S_OK) {
-        DWORD size = lstrlenW(url)*sizeof(WCHAR);
+        DWORD size = (lstrlenW(url)+1)*sizeof(WCHAR);
 
         secur_url = CoTaskMemAlloc(size);
         if(!secur_url)

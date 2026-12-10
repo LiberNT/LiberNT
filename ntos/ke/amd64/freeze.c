@@ -183,12 +183,83 @@ KiProcessorFreezeHandler(
     return TRUE;
 }
 
-/* Frozen wait shared by the NMI path and the deferred path: spin until the
+/* 0 until probed, 1 when a write to the monitored line wakes MWAIT here, 2 when it does not */
+static volatile LONG KiFreezeMwaitState;
+
+static BOOLEAN
+KiFreezeCanMwait(VOID)
+{
+    INT Registers[4];
+    ULONG Family, Model;
+    BOOLEAN Intel;
+    LONG State = InterlockedCompareExchange(&KiFreezeMwaitState, 0, 0);
+
+    if (State != 0)
+        return State == 1;
+
+    __cpuid(Registers, 0);
+    Intel = (Registers[1] == 0x756E6547 && Registers[3] == 0x49656E69 && Registers[2] == 0x6C65746E);
+    __cpuid(Registers, 1);
+    Family = (Registers[0] >> 8) & 0xF;
+    Model = (Registers[0] >> 4) & 0xF;
+    if (Family == 0x6 || Family == 0xF)
+        Model |= ((Registers[0] >> 16) & 0xF) << 4;
+
+    /* Goldmont does not leave MWAIT when the monitored line is written */
+    State = ((Registers[2] & (1 << 3)) && !(Intel && Family == 0x6 && Model == 0x5C)) ? 1 : 2;
+    InterlockedExchange(&KiFreezeMwaitState, State);
+    return State == 1;
+}
+
+static VOID
+KiFreezeArmMonitor(
+    _In_ volatile ULONG *Address)
+{
+    /* Some processors arm the monitor only for a line that is not cached */
+#if defined(__GNUC__)
+    __asm__ __volatile__("mfence\n\tclflush (%0)\n\tmfence" :: "r"(Address) : "memory");
+    __asm__ __volatile__("monitor" :: "a"(Address), "c"(0), "d"(0) : "memory");
+#else
+    _mm_mfence();
+    _mm_clflush((const void *)Address);
+    _mm_mfence();
+    _mm_monitor((const void *)Address, 0, 0);
+#endif
+}
+
+static VOID
+KiFreezeMwait(VOID)
+{
+#if defined(__GNUC__)
+    __asm__ __volatile__("mwait" :: "a"(0), "c"(0) : "memory");
+#else
+    _mm_mwait(0, 0);
+#endif
+}
+
+/* A frozen processor sleeps until its IpiFrozen line is written: write it without changing it */
+VOID
+KiWakeFrozenProcessor(
+    _In_ PKPRCB Prcb)
+{
+    ASSERT(Prcb != NULL);
+
+    if (*(volatile PKPRCB *)&KiFreezeOwner == NULL)
+        return;
+    if (Prcb->IpiFrozen == IPI_FROZEN_STATE_RUNNING)
+        return;
+
+    InterlockedOr((PLONG)&Prcb->IpiFrozen, 0);
+}
+
+/* Frozen wait shared by the NMI path and the deferred path: wait until the
  * owner thaws us, servicing a Kd processor switch while frozen. */
 static VOID
 KiFreezeWaitForThaw(
     _In_ PKPRCB CurrentPrcb)
 {
+    BOOLEAN Mwait = KiFreezeCanMwait();
+
     while (CurrentPrcb->IpiFrozen != IPI_FROZEN_STATE_THAW)
     {
         if (KiFreezeFailureRequiresReturn(CurrentPrcb))
@@ -208,6 +279,10 @@ KiFreezeWaitForThaw(
             }
         }
 
+        /* Armed before the mailboxes are read: a request posted after the read writes this line */
+        if (Mwait)
+            KiFreezeArmMonitor(&CurrentPrcb->IpiFrozen);
+
         for (ULONG Source = 0; Source < KeProcessorCount; Source++)
         {
             if (Source != CurrentPrcb->Number)
@@ -216,6 +291,9 @@ KiFreezeWaitForThaw(
 
         YieldProcessor();
         KeMemoryBarrier();
+
+        if (Mwait && CurrentPrcb->IpiFrozen == IPI_FROZEN_STATE_FROZEN)
+            KiFreezeMwait();
     }
 }
 

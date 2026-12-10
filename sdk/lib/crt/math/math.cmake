@@ -25,8 +25,6 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/nextafter.c
     math/nextafterf.c
     math/nexttowardf.c
-    math/round.c
-    math/roundf.c
     math/scalbn.c
     math/scalbnf.c
     math/sincos.c
@@ -35,7 +33,9 @@ list(APPEND LIBCNTPR_MATH_SOURCE
 if(ARCH STREQUAL "i386")
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/fabs.c
-        math/fabsf.c
+        math/i386/fabsf.c
+        math/round.c
+        math/roundf.c
         math/i386/ci.c
         math/i386/cicos.c
         math/i386/cilog.c
@@ -104,11 +104,11 @@ if(ARCH STREQUAL "i386")
     list(APPEND CRT_MATH_ASM_SOURCE
         math/i386/ceilf.S
         math/i386/floorf.S
-        math/i386/fmod_asm.s
-        math/i386/fmodf_asm.s
     )
     list(APPEND CRT_MATH_SOURCE
         math/_hypotf.c
+        math/fmod.c
+        math/fmodf.c
         math/i386/libm_crt.c
         math/ldexp.c
         math/logb.c
@@ -123,6 +123,8 @@ if(ARCH STREQUAL "i386")
 elseif(ARCH STREQUAL "amd64")
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/amd64/_set_statfp.c
+        math/amd64/round.c
+        math/amd64/roundf.c
         math/amd64/trunc.c
         math/amd64/truncf.c
         # math/libm_sse2/_chgsign.c
@@ -224,6 +226,8 @@ else()
         math/log10.c
         math/pow.c
         math/libm_sse2/remainder_piby2.c
+        math/round.c
+        math/roundf.c
         math/sqrt.c
         math/trig.c
         math/trunc.c

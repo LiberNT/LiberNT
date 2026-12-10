@@ -757,6 +757,8 @@ LRESULT co_UserFreeWindow(PWND Window,
          pDeskInfo->spwndShell = NULL;
          pDeskInfo->hShellWindow = NULL;
       }
+      if (pDeskInfo->hTaskManWindow == UserHMGetHandle(Window))
+         pDeskInfo->hTaskManWindow = NULL;
       if (pDeskInfo->spwndBkGnd == Window)
          pDeskInfo->spwndBkGnd = NULL;
    }
@@ -1752,17 +1754,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bChildren && !bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else if (!Parent)
    {
@@ -1786,17 +1778,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else
    {
@@ -2202,7 +2184,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    pWnd->cbwndExtra = pWnd->pcls->cbwndExtra;
    pWnd->pActCtx = acbiBuffer;
 
-   if (pti->spDefaultImc && Class->atomClassName != gpsi->atomSysClass[ICLS_BUTTON])
+   if (pti->spDefaultImc && Class->atomNVClassName != gpsi->atomSysClass[ICLS_BUTTON])
       pWnd->hImc = UserHMGetHandle(pti->spDefaultImc);
 
    pWnd->InternalPos.MaxPos.x  = pWnd->InternalPos.MaxPos.y  = -1;
@@ -2221,6 +2203,8 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    }
 
    InitializeListHead(&pWnd->ThreadListEntry);
+   InitializeListHead(&pWnd->PropListHead);
+   pWnd->PropListItems = 0;
    pWnd->head.pti->cWindows++;
 
    if (Class->spicn && !Class->spicnSm)
@@ -2345,9 +2329,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
          UserAddCallProcToClass(pWnd->pcls, CallProc);
       }
    }
-
-   InitializeListHead(&pWnd->PropListHead);
-   pWnd->PropListItems = 0;
 
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
@@ -2890,17 +2871,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    IntSendParentNotify(Window, WM_CREATE);
 
    /* Notify the shell that a new window was created */
-   if (Window->spwndOwner == NULL ||
-       !(Window->spwndOwner->style & WS_VISIBLE) ||
-       (Window->spwndOwner->ExStyle & WS_EX_TOOLWINDOW))
+   if ((Window->style & WS_VISIBLE) && IntIsTrayWindow(Window))
    {
-      if (UserIsDesktopWindow(Window->spwndParent) &&
-          (Window->style & WS_VISIBLE) &&
-          (!(Window->ExStyle & WS_EX_TOOLWINDOW) ||
-           (Window->ExStyle & WS_EX_APPWINDOW)))
-      {
-         co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)hWnd, 0);
-      }
+      co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)hWnd, 0);
    }
 
    /* Initialize and show the window's scrollbars */
@@ -3205,6 +3178,60 @@ cleanup:
    return hwnd;
 }
 
+BOOL FASTCALL
+IntIsTrayWindow(PWND Window)
+{
+   ASSERT(Window != NULL);
+   ASSERT(UserIsEntered());
+
+   if (!(gspv.mm.iArrange & ARW_HIDE))
+      return FALSE;
+   /* TODO: a calling thread exempt from the taskman window test is still told without one */
+   if (Window->head.rpdesk == NULL ||
+       Window->head.rpdesk->pDeskInfo == NULL ||
+       Window->head.rpdesk->pDeskInfo->hTaskManWindow == NULL)
+   {
+      return FALSE;
+   }
+   if (!UserIsDesktopWindow(Window->spwndParent))
+      return FALSE;
+   if (Window->ExStyle & WS_EX_APPWINDOW)
+      return TRUE;
+   if (Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))
+      return FALSE;
+   /* TODO: a window or owner without WNDS2_WIN40COMPAT takes the 3.1 path (WNDS2_FULLSCREEN, minimize box or system menu, caption or WS_MINIMIZE, owner tool window and style) instead of the owner test */
+   return Window->spwndOwner == NULL;
+}
+
+static VOID
+IntPostShellHookDestroyed(PWND Window)
+{
+    PDESKTOP Desktop = Window->head.rpdesk;
+    PLIST_ENTRY Entry;
+    PSHELL_HOOK_WINDOW Current;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!(Window->style & WS_VISIBLE));
+
+    if (Desktop == NULL || IsListEmpty(&Desktop->ShellHookWindows))
+        return;
+
+    if (!gpsi->uiShellMsg)
+    {
+        gpsi->uiShellMsg = IntAddAtom(L"SHELLHOOK");
+        if (!gpsi->uiShellMsg)
+            return;
+    }
+
+    for (Entry = Desktop->ShellHookWindows.Flink; Entry != &Desktop->ShellHookWindows; Entry = Entry->Flink)
+    {
+        Current = CONTAINING_RECORD(Entry, SHELL_HOOK_WINDOW, ListEntry);
+        ASSERT(Current->hWnd != NULL);
+        UserPostMessage(Current->hWnd, gpsi->uiShellMsg, HSHELL_WINDOWDESTROYED,
+                        (LPARAM)UserHMGetHandle(Window));
+    }
+}
+
 VOID FASTCALL IntDestroyOwnedWindows(PWND Window)
 {
     HWND* List;
@@ -3323,6 +3350,11 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
       {
          co_WinPosSetWindowPos(Window, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW );
       }
+   }
+   else if (!(Window->style & WS_CHILD) && IntIsTrayWindow(Window))
+   {
+      /* FIXME: Windows 11 also reports a window that got its owner after it was created */
+      IntPostShellHookDestroyed(Window);
    }
 
    if (IntIsWindow(hWnd) && Window->head.pti == ti && ti->MessageQueue->spwndActive == Window)
@@ -4318,7 +4350,8 @@ NtUserSetShellWindowEx(HWND hwndShell, HWND hwndListView)
 
    UserRegisterHotKey(WndShell, SC_TASKLIST, MOD_CONTROL, VK_ESCAPE);
 
-   UserReleaseBootDisplay();
+   if (WinStaObject == UserGetDisplayInputWindowStation())
+      UserReleaseBootDisplay();
 
    UserDerefObjectCo(WndShell);
 
@@ -5009,6 +5042,9 @@ DefSetText(PWND Wnd, PCWSTR WindowText)
           Wnd->strName.Buffer[0] = L'\0';
    }
 
+   if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      IntCompositionDamageWindowMetadata(Wnd);
+
    // FIXME: HAX! Windows does not do this in here!
    // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than
    // RepaintButton, StaticRepaint, NtUserCallHwndLock HWNDLOCK_ROUTINE_REDRAWFRAMEANDHOOK, etc.
@@ -5141,6 +5177,9 @@ NtUserDefSetText(HWND hWnd, PLARGE_STRING WindowText)
       if (Wnd->strName.Buffer != NULL)
           Wnd->strName.Buffer[0] = L'\0';
    }
+
+   if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      IntCompositionDamageWindowMetadata(Wnd);
 
    // FIXME: HAX! Windows does not do this in here!
    // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than
@@ -5403,7 +5442,7 @@ UserCaptureForeignWindowRegion(
     hwnd = IntWindowFromDC(hdcSrc);
     pwnd = (hwnd != NULL) ? ValidateHwndNoErr(hwnd) : NULL;
     pwndRoot = (pwnd != NULL) ? UserGetAncestor(pwnd, GA_ROOT) : NULL;
-    if (pwndRoot != NULL && pwndRoot != UserGetDesktopWindow() && pwndRoot->head.pti != NULL &&
+    if (pwndRoot != NULL && pwndRoot != UserGetInputDesktopWindow() && pwndRoot->head.pti != NULL &&
         pwndRoot->head.pti->ppi->peProcess != PsGetCurrentProcess() &&
         IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE)
     {
@@ -5439,7 +5478,7 @@ UserCaptureAffinityRegion(
         return (Direct && !ExcludeFromCaptureOnly) ? UserCaptureForeignWindowRegion(hdcSrc) : NULL;
 
     UserEnterShared();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
         if (IntGetWindowDisplayAffinity(pwnd) == WDA_NONE ||
@@ -5502,14 +5541,15 @@ UserCaptureRestoreExcluded(
         return;
 
     UserEnterExclusive();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL && pwnd->spwndNext != NULL; pwnd = pwnd->spwndNext)
         ;
 
     /* FIXME: windows under an excluded one are copied as rectangles, without their window region or DWM effects */
     for (; pwnd != NULL; pwnd = pwnd->spwndPrev)
     {
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE))
+        /* The compositor's GPU output window carries the composed desktop; it is no part of it */
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
             continue;
         Affinity = IntGetWindowDisplayAffinity(pwnd);
         if (Affinity == WDA_EXCLUDEFROMCAPTURE)
@@ -5563,10 +5603,10 @@ UserCaptureExcludedPixel(
         return Color;
 
     UserEnterExclusive();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
             continue;
         if (x < pwnd->rcWindow.left || x >= pwnd->rcWindow.right || y < pwnd->rcWindow.top || y >= pwnd->rcWindow.bottom)
             continue;

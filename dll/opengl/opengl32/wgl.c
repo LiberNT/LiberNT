@@ -59,6 +59,7 @@ get_dc_data_ex(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr)
     struct wgl_dc_data* existing;
     PVOID previous_initializing;
     volatile BOOL initialized = FALSE;
+    volatile BOOL software_icd = FALSE;
     DWORD objType = GetObjectType(hdc);
     ULONG flags = 0;
     union
@@ -129,6 +130,9 @@ get_dc_data_ex(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr)
         data->sw_data = NULL;
         data->AdapterLuidValid = FALSE;
         /* Load the driver */
+        software_icd = IntIsSoftwareIcdDc(hdc);
+        if (software_icd)
+            IntBeginSoftwareIcdDc();
         data->icd_data = IntGetIcdData(hdc, &data->AdapterLuid,
                                        &data->AdapterLuidValid);
         /* Get the number of available formats for this DC once and for all */
@@ -136,6 +140,11 @@ get_dc_data_ex(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr)
             data->nb_icd_formats = data->icd_data->DrvDescribePixelFormat(hdc, format, size, descr);
         else
             data->nb_icd_formats = 0;
+        if (software_icd)
+        {
+            software_icd = FALSE;
+            IntEndSoftwareIcdDc();
+        }
         TRACE("ICD %S has %u formats for HDC %x.\n", data->icd_data ? data->icd_data->DriverName : NULL, data->nb_icd_formats, hdc);
         data->nb_sw_formats = sw_DescribePixelFormat(hdc, 0, 0, NULL);
         /* The ICD/software split is decided here once per DC; a loaded ICD
@@ -170,6 +179,8 @@ get_dc_data_ex(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr)
     }
     _SEH2_FINALLY
     {
+        if (software_icd)
+            IntEndSoftwareIcdDc();
         TlsSetValue(PixelFormatInitTlsIndex, previous_initializing);
         if (!initialized)
             HeapFree(GetProcessHeap(), 0, data);

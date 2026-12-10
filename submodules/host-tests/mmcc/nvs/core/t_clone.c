@@ -261,7 +261,7 @@ CloneSectionsAndRollback(void)
     while ((Frame = MiPfnAllocatePage(&World.System.Pfn, TEST_ANY_FRAME)) != MI_FRAME_INVALID)
         Held[Count++] = Frame;
     CHECK(Count > 2);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < MiArchDescribe()->PagingLevels - 2U; i++)
         MiPfnShareDecrement(&World.System.Pfn, Held[--Count], TRUE);
     CHECK(MiCloneAddressSpace(&Parent, &Child) == STATUS_NO_MEMORY);
     CHECK(Child.VadRoot.NodeCount == 0 && Child.PageTablePages == 0 && Child.CommittedPages == 0);

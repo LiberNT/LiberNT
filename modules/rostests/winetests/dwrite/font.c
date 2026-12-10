@@ -7002,6 +7002,94 @@ static const struct recommendedmode_test recmode_tests1[] = {
     { DWRITE_MEASURING_MODE_GDI_NATURAL, DWRITE_OUTLINE_THRESHOLD_ALIASED },
 };
 
+static UINT32 truncated_font_size;
+
+static HRESULT WINAPI truncatedfontfileloader_CreateStreamFromKey(IDWriteFontFileLoader *iface, const void *ref_key,
+    UINT32 key_size, IDWriteFontFileStream **stream)
+{
+    HGLOBAL mem = LoadResource(GetModuleHandleA(NULL), *(HRSRC *)ref_key);
+
+    ok(mem != NULL, "Failed to load font resource.\n");
+    if (!mem)
+        return E_FAIL;
+    return create_fontdatastream(LockResource(mem), truncated_font_size, stream);
+}
+
+static const struct IDWriteFontFileLoaderVtbl truncatedfontfileloadervtbl =
+{
+    resourcefontfileloader_QueryInterface,
+    resourcefontfileloader_AddRef,
+    resourcefontfileloader_Release,
+    truncatedfontfileloader_CreateStreamFromKey
+};
+
+static IDWriteFontFileLoader truncatedloader = { &truncatedfontfileloadervtbl };
+
+static void test_unreadable_font_table(void)
+{
+    IDWriteRenderingParams *params;
+    DWRITE_RENDERING_MODE mode;
+    IDWriteFontFace *fontface;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    const BYTE *font_data;
+    const void *data;
+    UINT32 size, i;
+    void *context;
+    BOOL exists;
+    HRSRC font;
+    HRESULT hr;
+
+    font = FindResourceA(GetModuleHandleA(NULL), (LPCSTR)MAKEINTRESOURCE(1), (LPCSTR)RT_RCDATA);
+    ok(font != NULL, "Failed to find font resource.\n");
+    font_data = LockResource(LoadResource(GetModuleHandleA(NULL), font));
+
+    truncated_font_size = 0;
+    for (i = 0; i < GET_BE_WORD(*(const WORD *)(font_data + 4)); ++i)
+    {
+        const BYTE *record = font_data + 12 + 16 * i;
+
+        if (*(const DWORD *)record == MS_GASP_TAG)
+            truncated_font_size = GET_BE_DWORD(*(const DWORD *)(record + 8)) + GET_BE_DWORD(*(const DWORD *)(record + 12)) - 1;
+    }
+    ok(truncated_font_size != 0, "Test font has no gasp table.\n");
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &truncatedloader);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &font, sizeof(font), &truncatedloader, &file);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+        DWRITE_FONT_SIMULATIONS_NONE, &fontface);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    exists = TRUE;
+    size = 1;
+    data = (void *)0xdeadbeef;
+    hr = IDWriteFontFace_TryGetFontTable(fontface, MS_GASP_TAG, &data, &size, &context, &exists);
+    ok(hr == DWRITE_E_FILEFORMAT, "Unexpected hr %#lx.\n", hr);
+    ok(!exists, "Unexpected table presence.\n");
+    ok(size == 0, "Unexpected table size %u.\n", size);
+    ok(data == NULL, "Unexpected table data %p.\n", data);
+    if (SUCCEEDED(hr) && exists)
+        IDWriteFontFace_ReleaseFontTable(fontface, context);
+
+    hr = IDWriteFactory_CreateCustomRenderingParams(factory, 2.2f, 1.0f, 0.0f, DWRITE_PIXEL_GEOMETRY_FLAT,
+        DWRITE_RENDERING_MODE_DEFAULT, &params);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    mode = 10;
+    hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, 10.0f, 1.0f, DWRITE_MEASURING_MODE_NATURAL, params, &mode);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(mode != 10, "Rendering mode was not set.\n");
+
+    IDWriteRenderingParams_Release(params);
+    IDWriteFontFace_Release(fontface);
+    IDWriteFontFile_Release(file);
+    hr = IDWriteFactory_UnregisterFontFileLoader(factory, &truncatedloader);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetRecommendedRenderingMode(void)
 {
     IDWriteRenderingParams *params;
@@ -10756,6 +10844,7 @@ START_TEST(font)
     test_GetPanose();
     test_GetGdiCompatibleGlyphAdvances();
     test_GetRecommendedRenderingMode();
+    test_unreadable_font_table();
     test_GetAlphaBlendParams();
     test_CreateAlphaTexture();
     test_IsSymbolFont();

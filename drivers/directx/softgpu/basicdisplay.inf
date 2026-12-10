@@ -27,8 +27,6 @@ AddReg=BasicDisplay_SoftwareSettings
 [BasicDisplay_SoftwareSettings]
 HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
 HKR,,VgaCompatible,%REG_DWORD%,0
-HKR,,UserModeDriverName,%REG_MULTI_SZ%,softgpuum.dll
-HKR,,UserModeDriverNameWow,%REG_MULTI_SZ%,softgpuum.dll
 HKR,,"Device Description",%REG_SZ%,"%BasicDisplay.DeviceDesc%"
 
 [BasicDisplay_Install.Services]

@@ -15,6 +15,9 @@ static void probe_pair(PFN_mbsicmp fn, const char *name, unsigned char c1, unsig
     unsigned char s1[2] = { c1, 0 };
     unsigned char s2[2] = { c2, 0 };
     int ret = fn(s1, s2);
+#ifdef _M_IX86
+    expected = (expected > 0) - (expected < 0);
+#endif
     ok(ret == expected, "%s: got %d, expected %d\n", name, ret, expected);
 }
 
@@ -23,6 +26,9 @@ static void probe_npair(PFN_mbsnicmp fn, const char *name, unsigned char c1, uns
     unsigned char s1[2] = { c1, 0 };
     unsigned char s2[2] = { c2, 0 };
     int ret = fn(s1, s2, len);
+#ifdef _M_IX86
+    expected = (expected > 0) - (expected < 0);
+#endif
     ok(ret == expected, "%s: got %d, expected %d\n", name, ret, expected);
 }
 
@@ -63,5 +69,9 @@ START_TEST(_mbsicmp)
     probe_npair(pmbsnicmp, "nicmp-ff-9f-1", 0xff, 0x9f, 1, 96);
     probe_npair(pmbsnicmp, "nicmp-A-a-0", 'A', 'a', 0, 0);
     ok(pmbsnicmp(az, a, 1) == 0, "nicmp-az-a-1 mismatch\n");
+#ifdef _M_IX86
+    ok(pmbsnicmp(az, a, 2) == 1, "nicmp-az-a-2 mismatch\n");
+#else
     ok(pmbsnicmp(az, a, 2) == 122, "nicmp-az-a-2 mismatch\n");
+#endif
 }

@@ -4,8 +4,59 @@
 #define MIN_COORD (INT_MIN / 16)
 #define MAX_COORD (INT_MAX / 16)
 
-/* Windows 11 fails a stretch whose extent reaches 128,000,000 */
+/* A stretch extent above this fails when its span reaches the surface */
 #define MAX_STRETCH_EXTENT 127999999
+
+/* Stretch spans are added with 32-bit wraparound and ordered after the add */
+FORCEINLINE
+VOID
+IntWrapStretchSpan(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _Out_ PLONG plFirst,
+    _Out_ PLONG plLast)
+{
+    LONG lLast = (LONG)((ULONG)lStart + (ULONG)lExtent);
+
+    if (lLast < lStart)
+    {
+        *plFirst = (LONG)((ULONG)lLast + 1);
+        *plLast = (LONG)((ULONG)lStart + 1);
+    }
+    else
+    {
+        *plFirst = lStart;
+        *plLast = lLast;
+    }
+}
+
+FORCEINLINE
+BOOL
+IntStretchSpanOverlaps(
+    _In_ LONG lFirst,
+    _In_ LONG lLast,
+    _In_ LONG lStart,
+    _In_ LONG lEnd)
+{
+    return (lFirst < lLast) && (lFirst < lEnd) && (lLast > lStart);
+}
+
+BOOL
+IntClipStretchSourceSpan(
+    _Inout_ LONG *plDst0,
+    _Inout_ LONG *plDst1,
+    _Inout_ LONG *plSrc0,
+    _Inout_ LONG *plSrc1,
+    _In_ LONG lSize);
+
+FORCEINLINE
+LONG
+IntStretchSpanWidth(
+    _In_ LONG lFirst,
+    _In_ LONG lLast)
+{
+    return (LONG)((ULONG)lLast - (ULONG)lFirst);
+}
 
 /*
  * Applies matrix (which is made of FLOATOBJs) to the points array, which are made of integers.
@@ -13,7 +64,7 @@
 static
 inline
 BOOLEAN
-INTERNAL_APPLY_MATRIX(PMATRIX matrix, LPPOINT points, UINT count)
+INTERNAL_APPLY_MATRIX_EX(PMATRIX matrix, LPPOINT points, UINT count, BOOLEAN bRound)
 {
     while (count--)
     {
@@ -36,12 +87,29 @@ INTERNAL_APPLY_MATRIX(PMATRIX matrix, LPPOINT points, UINT count)
         FLOATOBJ_Add(&y, &tmp);
         FLOATOBJ_Add(&y, &matrix->efDy);
 
-        if (!FLOATOBJ_bConvertToLong(&x, &points[count].x))
+        if (bRound ? !FLOATOBJ_bRoundToLong(&x, &points[count].x) : !FLOATOBJ_bConvertToLong(&x, &points[count].x))
             return FALSE;
-        if (!FLOATOBJ_bConvertToLong(&y, &points[count].y))
+        if (bRound ? !FLOATOBJ_bRoundToLong(&y, &points[count].y) : !FLOATOBJ_bConvertToLong(&y, &points[count].y))
             return FALSE;
     }
     return TRUE;
+}
+
+#define INTERNAL_APPLY_MATRIX(matrix, points, count) INTERNAL_APPLY_MATRIX_EX(matrix, points, count, TRUE)
+
+/* A scaled device coordinate is a 28.4 value: past 32 bits it becomes 0, past 2^27 pixels it wraps */
+static
+inline
+LONG
+INTERNAL_WRAP_DEVICE_COORD(LONG lValue)
+{
+    if (lValue >= (1L << 28) || lValue <= -(1L << 28))
+        return 0;
+    if (lValue >= (1L << 27))
+        return lValue - (1L << 28);
+    if (lValue < -(1L << 27))
+        return lValue + (1L << 28);
+    return lValue;
 }
 
 static
@@ -49,7 +117,40 @@ inline
 BOOLEAN
 INTERNAL_LPTODP(DC *dc, LPPOINT points, UINT count)
 {
-    return INTERNAL_APPLY_MATRIX(&dc->pdcattr->mxWorldToDevice, points, count);
+    PMATRIX pmx = &dc->pdcattr->mxWorldToDevice;
+
+    /* Only translation keeps the logical coordinates as they are */
+    if ((pmx->flAccel & (XFORM_SCALE | XFORM_UNITY)) == (XFORM_SCALE | XFORM_UNITY))
+        return INTERNAL_APPLY_MATRIX(pmx, points, count);
+
+    while (count--)
+    {
+        FLOATOBJ x, y, tmp;
+        LONG lx, ly;
+
+        FLOATOBJ_SetLong(&x, points[count].x);
+        FLOATOBJ_Mul(&x, &pmx->efM11);
+        tmp = pmx->efM21;
+        FLOATOBJ_MulLong(&tmp, points[count].y);
+        FLOATOBJ_Add(&x, &tmp);
+        FLOATOBJ_Add(&x, &pmx->efDx);
+
+        FLOATOBJ_SetLong(&y, points[count].y);
+        FLOATOBJ_Mul(&y, &pmx->efM22);
+        tmp = pmx->efM12;
+        FLOATOBJ_MulLong(&tmp, points[count].x);
+        FLOATOBJ_Add(&y, &tmp);
+        FLOATOBJ_Add(&y, &pmx->efDy);
+
+        /* Past the LONG range the fixed point value cannot fit 32 bits either */
+        if (!FLOATOBJ_bRoundToLong(&x, &lx))
+            lx = 0;
+        if (!FLOATOBJ_bRoundToLong(&y, &ly))
+            ly = 0;
+        points[count].x = INTERNAL_WRAP_DEVICE_COORD(lx);
+        points[count].y = INTERNAL_WRAP_DEVICE_COORD(ly);
+    }
+    return TRUE;
 }
 
 static

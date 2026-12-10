@@ -16,6 +16,7 @@
 #include <pseh/pseh2.h>
 #include <tcpip_undoc.h>
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 
 C_ASSERT(TCP_SOCKET_QOS_DSCP == AO_OPTION_QOS_DSCP);
 
@@ -1786,7 +1787,7 @@ NTSTATUS DispTdiSetInformationEx(
     Request.RequestContext      = NULL;
 
     if (Irp->RequestorMode != KernelMode && Info->ID.toi_class == INFO_CLASS_PROTOCOL &&
-        Info->ID.toi_id == AO_OPTION_QOS_DSCP &&
+        (Info->ID.toi_id == AO_OPTION_QOS_DSCP || Info->ID.toi_id == AO_OPTION_UDP_RECEIVE_WINDOW) &&
         (Info->ID.toi_type == INFO_TYPE_ADDRESS_OBJECT || Info->ID.toi_type == INFO_TYPE_CONNECTION))
     {
         return STATUS_ACCESS_DENIED;

@@ -48,16 +48,28 @@ MmMapIoSpaceEx(
     _In_ ULONG Protect)
 {
     MI_CACHE_TYPE CacheType;
+    ULONG WaitAttempts = 0;
     ULONG Protection;
+    NTSTATUS Status;
     ULONG64 Va;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     if (!MiIoSpaceProtection(Protect, &Protection, &CacheType))
         return NULL;
 
-    if (!NT_SUCCESS(MiMapIoSpace(&MiSystem, (ULONG64)PhysicalAddress.QuadPart, NumberOfBytes, CacheType,
-                                 Protection, &Va)))
+    /* TODO: at DISPATCH_LEVEL a mapping that needs a new page table gets only spare tables and free pages */
+    do
+    {
+        Status = MiMapIoSpace(&MiSystem, (ULONG64)PhysicalAddress.QuadPart, NumberOfBytes, CacheType, Protection,
+                              &Va);
+    } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &WaitAttempts)));
+
+    if (!NT_SUCCESS(Status))
         return NULL;
 
+    ASSERT(Va != 0);
+    ASSERT(BYTE_OFFSET(Va) == BYTE_OFFSET(PhysicalAddress.QuadPart));
     return (PVOID)(ULONG_PTR)Va;
 }
 
@@ -122,6 +134,7 @@ MmAllocateContiguousNodeMemory(
                                                                                          : MiCacheFull);
     ULONG Attempts = 0;
     ULONG WaitAttempts = 0;
+    ULONG FragmentationPass = 0;
     ULONG Protection;
     NTSTATUS Status;
     ULONG64 Va;
@@ -149,7 +162,10 @@ MmAllocateContiguousNodeMemory(
                                             (ULONG64)BoundaryAddressMultiple.QuadPart, CacheType, Protection, &Va);
     } while ((Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &WaitAttempts))) ||
              (Status == STATUS_INSUFFICIENT_RESOURCES && Attempts++ < 2 &&
-              MiBalanceMemory(&MiSystem, &MiProcessManager) != 0));
+              MiBalanceMemory(&MiSystem, &MiProcessManager) != 0) ||
+             (Status == STATUS_INSUFFICIENT_RESOURCES && KeGetCurrentIrql() <= APC_LEVEL &&
+              !PsGetCurrentThread()->MemoryMaker &&
+              MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass)));
 
     return NT_SUCCESS(Status) ? (PVOID)(ULONG_PTR)Va : NULL;
 }

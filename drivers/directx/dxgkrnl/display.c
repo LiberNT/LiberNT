@@ -51,16 +51,9 @@
 #include <libernt/rddm/rxgkpresent.h>
 #include <libernt/rddm/rxgkadvcolor.h>
 #include <libernt/rddm/rxgktarget.h>
+#include <libernt/drivers/directx/dxgkdispbridge.h>
 
 /* TAG_DXGK_DISPLAY is now in dxgkrnl_private.h */
-
-/*
- * DriverSpecificAttributeFlags bit that tells framebuf.dll:
- * "The framebuffer returned by MAP_VIDEO_MEMORY is already a system-memory
- *  shadow managed by dxgkrnl.  Do NOT allocate a second shadow on top."
- * This ensures GDI draws directly to the buffer PresentDisplayOnly reads.
- */
-#define DXGK_DISP_DRIVERSPEC_SYSMEM_FB  0x0001
 
 /* DXGK_CB is now in dxgkrnl_private.h */
 
@@ -347,6 +340,59 @@ DxgkpDisplaySeedDesktopSettings(
 }
 
 
+static BOOLEAN
+DxgkpCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_(128) UCHAR *Edid,
+    _Out_writes_(DXGKP_EDID_MAX_EXTENSIONS) UCHAR (*Extensions)[128],
+    _Out_ UCHAR *ExtensionCount);
+
+/* EDID vendor and product identification: manufacturer, product code, serial number and date of manufacture. */
+#define DXGKP_MONITOR_ID_OFFSET 8
+#define DXGKP_MONITOR_ID_LENGTH 10
+
+static const WCHAR DxgkpMonitorIdValueName[] = L"MonitorId";
+
+static BOOLEAN
+DxgkpDisplayTargetMonitorId(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_(DXGKP_MONITOR_ID_LENGTH) UCHAR *MonitorId)
+{
+    UCHAR Edid[128];
+    UCHAR Extensions[DXGKP_EDID_MAX_EXTENSIONS][128];
+    UCHAR ExtensionCount;
+
+    PAGED_CODE();
+
+    if (!DxgkpCopyTargetEdid(Adapter, TargetId, Edid, Extensions, &ExtensionCount))
+        return FALSE;
+    RtlCopyMemory(MonitorId, &Edid[DXGKP_MONITOR_ID_OFFSET], DXGKP_MONITOR_ID_LENGTH);
+    return TRUE;
+}
+
+static BOOLEAN
+DxgkpDisplaySettingsSavedForMonitor(
+    _In_ HANDLE Key,
+    _In_reads_bytes_(DXGKP_MONITOR_ID_LENGTH) CONST UCHAR *MonitorId)
+{
+    UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + DXGKP_MONITOR_ID_LENGTH];
+    PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    UNICODE_STRING Name;
+    ULONG Size;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlInitUnicodeString(&Name, DxgkpMonitorIdValueName);
+    Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, Info, sizeof(Buffer), &Size);
+    return NT_SUCCESS(Status) &&
+           Info->Type == REG_BINARY &&
+           Info->DataLength == DXGKP_MONITOR_ID_LENGTH &&
+           RtlEqualMemory(Info->Data, MonitorId, DXGKP_MONITOR_ID_LENGTH);
+}
+
 static
 VOID
 DxgkpDisplayWriteInitialMode(
@@ -355,6 +401,8 @@ DxgkpDisplayWriteInitialMode(
     _In_ BOOLEAN RequestedMode)
 {
     D3DKMT_CURRENTDISPLAYMODE Current;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId = D3DDDI_ID_UNINITIALIZED;
+    UCHAR MonitorId[DXGKP_MONITOR_ID_LENGTH];
     WCHAR KeyBuffer[256];
     UNICODE_STRING KeyName;
     OBJECT_ATTRIBUTES Attributes;
@@ -365,11 +413,17 @@ DxgkpDisplayWriteInitialMode(
                       L"DefaultSettings.VRefresh"};
     ULONG Values[RTL_NUMBER_OF(Names)];
     BOOLEAN Preferred;
+    BOOLEAN HaveMonitorId;
+
+    PAGED_CODE();
 
     RtlZeroMemory(&Current, sizeof(Current));
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
     if (Adapter->VidPn != NULL && ((PDXGKP_VIDPN)Adapter->VidPn)->NumPaths != 0)
+    {
         Current.VidPnSourceId = ((PDXGKP_VIDPN)Adapter->VidPn)->Paths[0].VidPnSourceId;
+        TargetId = ((PDXGKP_VIDPN)Adapter->VidPn)->Paths[0].VidPnTargetId;
+    }
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
     Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current);
     if (!NT_SUCCESS(Status))
@@ -378,6 +432,11 @@ DxgkpDisplayWriteInitialMode(
     /* A mode set through ChangeDisplaySettingsEx is dynamic unless the caller saves it */
     if (!Preferred && RequestedMode)
         return;
+    HaveMonitorId = Preferred && TargetId != D3DDDI_ID_UNINITIALIZED &&
+                    DxgkpDisplayTargetMonitorId(Adapter, TargetId, MonitorId);
+    /* Saved settings belong to the monitor they were saved for; another monitor starts at its preferred mode */
+    if (!Bridge->InitialModePending && (!Bridge->PersistentSettings || !HaveMonitorId))
+        return;
     Status = DxgkpDisplayFormatSettingsPath(Adapter,
                                            Bridge->PersistentSettings ? DxgkpDesktopSettingsName : NULL,
                                            Bridge->DeviceNumber, KeyBuffer, RTL_NUMBER_OF(KeyBuffer));
@@ -385,9 +444,17 @@ DxgkpDisplayWriteInitialMode(
         return;
     RtlInitUnicodeString(&KeyName, KeyBuffer);
     InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwOpenKey(&Key, KEY_SET_VALUE, &Attributes);
+    Status = ZwOpenKey(&Key, KEY_QUERY_VALUE | KEY_SET_VALUE, &Attributes);
     if (!NT_SUCCESS(Status))
         return;
+    if (HaveMonitorId && DxgkpDisplaySettingsSavedForMonitor(Key, MonitorId))
+    {
+        ZwClose(Key);
+        if (Adapter->VidPnCommitted)
+            Bridge->InitialModePending = FALSE;
+        return;
+    }
+    /* FIXME: one saved desktop mode per adapter; Windows keeps one configuration per connected monitor set */
     if (!Preferred)
     {
         Values[0] = Current.DisplayMode.Width;
@@ -399,6 +466,13 @@ DxgkpDisplayWriteInitialMode(
         Status = DxgkpRegWriteDword(Key, Names[Index], Values[Index]);
         if (!NT_SUCCESS(Status))
             break;
+    }
+    if (NT_SUCCESS(Status) && HaveMonitorId && Bridge->PersistentSettings)
+    {
+        UNICODE_STRING ValueName;
+
+        RtlInitUnicodeString(&ValueName, DxgkpMonitorIdValueName);
+        Status = ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, MonitorId, DXGKP_MONITOR_ID_LENGTH);
     }
     ZwClose(Key);
     if (NT_SUCCESS(Status) && Adapter->VidPnCommitted && Preferred)
@@ -421,8 +495,7 @@ DxgkpDisplayPublishInitialMode(
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
     if (Bridge == NULL)
         return;
-    if (Bridge->InitialModePending)
-        DxgkpDisplayWriteInitialMode(Adapter, Bridge, RequestedMode);
+    DxgkpDisplayWriteInitialMode(Adapter, Bridge, RequestedMode);
     ExReleaseRundownProtection(&Bridge->Rundown);
 }
 
@@ -510,32 +583,20 @@ DxgkpBindWin32kSession(
     return Status;
 }
 
-/* A remote display adapter serves the session its instance names, or the next session started off the console (NewSession or NewSession_N); any other adapter serves the console */
 static
-BOOLEAN
-DxgkpSessionMayUseAdapter(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG SessionId,
-    _Out_ PBOOLEAN ForNewSession)
+PWSTR
+DxgkpAdapterInstanceId(
+    _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
-    static const WCHAR SessionPrefix[] = L"SessionId_";
-    static const WCHAR NewSession[] = L"NewSession";
-    ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
-    ULONG Required = 0, Length, Index, Owner;
+    ULONG Required = 0;
     PWSTR InstanceId = NULL;
-    PCWSTR Tail = NULL;
-    UNICODE_STRING Number;
     DEVPROPTYPE Type;
-    BOOLEAN May;
     NTSTATUS Status;
 
     PAGED_CODE();
-    ASSERT(SessionId != 0);
 
-    *ForNewSession = FALSE;
     if (Adapter->PhysicalDeviceObject == NULL)
-        return Console == 0 || Console == SessionId;
+        return NULL;
     Status = IoGetDevicePropertyData(Adapter->PhysicalDeviceObject, &DEVPKEY_Device_InstanceId, LOCALE_NEUTRAL, 0, 0,
                                      NULL, &Required, &Type);
     if (Status == STATUS_BUFFER_TOO_SMALL && Required >= sizeof(WCHAR))
@@ -550,18 +611,70 @@ DxgkpSessionMayUseAdapter(
     {
         if (InstanceId != NULL)
             ExFreePoolWithTag(InstanceId, TAG_DXGK_DISPLAY);
-        return Console == 0 || Console == SessionId;
+        return NULL;
     }
+    return InstanceId;
+}
 
-    Length = (ULONG)wcslen(InstanceId);
+static
+PCWSTR
+DxgkpRemoteDisplayTail(
+    _In_ PCWSTR InstanceId)
+{
+    static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
+    ULONG Length = (ULONG)wcslen(InstanceId), Index;
+
     for (Index = 0; Index + RTL_NUMBER_OF(Remote) - 1 <= Length; Index++)
     {
         if (_wcsnicmp(&InstanceId[Index], Remote, RTL_NUMBER_OF(Remote) - 1) == 0)
-        {
-            Tail = &InstanceId[Index + RTL_NUMBER_OF(Remote) - 1];
-            break;
-        }
+            return &InstanceId[Index + RTL_NUMBER_OF(Remote) - 1];
     }
+    return NULL;
+}
+
+BOOLEAN
+DxgkpIsRemoteDisplayAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PWSTR InstanceId;
+    BOOLEAN Remote;
+
+    PAGED_CODE();
+
+    InstanceId = DxgkpAdapterInstanceId(Adapter);
+    if (InstanceId == NULL)
+        return FALSE;
+    Remote = DxgkpRemoteDisplayTail(InstanceId) != NULL;
+    ExFreePoolWithTag(InstanceId, TAG_DXGK_DISPLAY);
+    return Remote;
+}
+
+/* A remote display adapter serves the session its instance names, or the next session started off the console (NewSession or NewSession_N); any other adapter serves the console */
+static
+BOOLEAN
+DxgkpSessionMayUseAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SessionId,
+    _Out_ PBOOLEAN ForNewSession)
+{
+    static const WCHAR SessionPrefix[] = L"SessionId_";
+    static const WCHAR NewSession[] = L"NewSession";
+    ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
+    ULONG Owner;
+    PWSTR InstanceId;
+    PCWSTR Tail;
+    UNICODE_STRING Number;
+    BOOLEAN May;
+
+    PAGED_CODE();
+    ASSERT(SessionId != 0);
+
+    *ForNewSession = FALSE;
+    InstanceId = DxgkpAdapterInstanceId(Adapter);
+    if (InstanceId == NULL)
+        return Console == 0 || Console == SessionId;
+
+    Tail = DxgkpRemoteDisplayTail(InstanceId);
     if (Tail == NULL)
         May = Console == 0 || Console == SessionId;
     else if (_wcsnicmp(Tail, NewSession, RTL_NUMBER_OF(NewSession) - 1) == 0 &&
@@ -1340,6 +1453,20 @@ DxgkpPinPathScalingForPinnedModes(
  * source, the monitor's preferred timing, else the first offered.  FALSE
  * when the output offers no timing at all.
  */
+static BOOLEAN
+DxgkpFirmwareTimingIsPreferred(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId)
+{
+    UINT MonitorWidth, MonitorHeight;
+
+    (VOID)DxgkVidPnQueryTargetMonitorPreferredSize(VidPn, TargetId, &MonitorWidth, &MonitorHeight);
+    return DxgkPostDisplayCoreKeepsFirmwareTiming((UINT)Adapter->FirmwareTargetTiming.ActiveSize.cx,
+                                                  (UINT)Adapter->FirmwareTargetTiming.ActiveSize.cy,
+                                                  MonitorWidth, MonitorHeight);
+}
+
 static BOOLEAN
 DxgkpPinExtraPathTargetMode(
     _Inout_ PDXGKP_VIDPN VidPn,
@@ -2782,12 +2909,27 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                     TransformationsPinned = FALSE;
                 }
             }
-            SourcePinned =
-                TransformationsPinned &&
-                DxgkVidPnEnsurePinnedSourceMode(VidPn,
-                                                ActiveSourceId,
-                                                Adapter->PostDisplayWidth,
-                                                Adapter->PostDisplayHeight);
+            {
+                D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation =
+                    VidPn->Paths[0].ContentTransformation.Rotation;
+                UINT MonitorWidth, MonitorHeight, DesktopWidth, DesktopHeight;
+
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM1_3_PATH_INDEPENDENT_ROTATION)
+                Rotation = D3DKMDT_VPPR_GET_CONTENT_ROTATION(Rotation);
+#endif
+                (VOID)DxgkVidPnQueryTargetMonitorPreferredSize(VidPn, ActiveTargetId,
+                                                               &MonitorWidth, &MonitorHeight);
+                DxgkPostDisplayCoreDesktopSourceSize(MonitorWidth, MonitorHeight,
+                                                     Rotation == D3DKMDT_VPPR_ROTATE90 ||
+                                                         Rotation == D3DKMDT_VPPR_ROTATE270,
+                                                     Adapter->PostDisplayWidth,
+                                                     Adapter->PostDisplayHeight,
+                                                     &DesktopWidth, &DesktopHeight);
+                SourcePinned =
+                    TransformationsPinned &&
+                    DxgkVidPnEnsurePinnedSourceMode(VidPn, ActiveSourceId,
+                                                    DesktopWidth, DesktopHeight);
+            }
 
             DXGKRNL_TRACE("DxgkpCommitVidPnToMiniport: clearing %Iu synthetic target "
                           "modes so the miniport enumerates its own\n", TgtSet->NumModes);
@@ -2955,7 +3097,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
              */
             if (RequestedTarget == NULL && !Adapter->VidPnCommitted &&
                 Adapter->FirmwareTimingValid &&
-                ActiveTargetId == Adapter->FirmwareTargetId)
+                ActiveTargetId == Adapter->FirmwareTargetId &&
+                DxgkpFirmwareTimingIsPreferred(Adapter, VidPn, ActiveTargetId))
             {
                 for (i = 0; i < TgtSet->NumModes; i++)
                 {
@@ -4177,6 +4320,7 @@ DxgkpClipMove(
 static NTSTATUS
 DxgkpPresentSourceRects(
     _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _In_opt_ PVOID Source,
     _In_ ULONG SourcePitch,
     _In_ SIZE_T SourceSize,
@@ -4184,6 +4328,7 @@ DxgkpPresentSourceRects(
     _In_ ULONG Count,
     _In_reads_opt_(MoveCount) const DWM_MOVE_RECT *Moves,
     _In_ ULONG MoveCount,
+    _In_ ULONG64 CompositorGeneration,
     _In_ PCSTR TraceReason)
 {
     DXGKARG_PRESENT_DISPLAYONLY PresentArgs;
@@ -4204,6 +4349,15 @@ DxgkpPresentSourceRects(
         return STATUS_INVALID_PARAMETER;
     if (DxgkpBootLogHoldsDisplay())
         return STATUS_SUCCESS;
+    if (CompositorGeneration == 0)
+    {
+        if (DxgkVidPnGetCompositorGeneration(Adapter, VidPnSourceId) != 0)
+            return STATUS_SUCCESS;
+    }
+    else if (DxgkVidPnGetCompositorGeneration(Adapter, VidPnSourceId) != CompositorGeneration)
+    {
+        return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+    }
     Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &SharedSurface);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -4315,7 +4469,7 @@ DxgkpPresentSourceRects(
     }
 
     RtlZeroMemory(&PresentArgs, sizeof(PresentArgs));
-    PresentArgs.VidPnSourceId = 0;
+    PresentArgs.VidPnSourceId = VidPnSourceId;
     PresentArgs.pSource       = SharedSurface.ShadowFb;
     PresentArgs.BytesPerPixel = 4;
     PresentArgs.Pitch         = ShadowPitch;
@@ -4344,7 +4498,8 @@ DxgkpPresentSourceRects(
         Status = DxgkpPresentDisplayOnlyToSharedPrimary(
                      Adapter,
                      &SharedSurface,
-                     &PresentArgs);
+                     &PresentArgs,
+                     CompositorGeneration);
         if (Status != STATUS_NOT_SUPPORTED)
         {
             Handled = TRUE;
@@ -4442,7 +4597,7 @@ DxgkDisplayPresentBootScreen(
     Rect.top = 0;
     Rect.right = (LONG)Adapter->CommittedWidth;
     Rect.bottom = (LONG)Adapter->CommittedHeight;
-    Status = DxgkpPresentSourceRects(Adapter, Pixels, Pitch, Size, &Rect, 1, NULL, 0, "boot");
+    Status = DxgkpPresentSourceRects(Adapter, 0, Pixels, Pitch, Size, &Rect, 1, NULL, 0, 0, "boot");
     DXGKRNL_TRACE("DxgkDisplayPresentBootScreen: adapter %p %lux%lu status 0x%08lX\n",
                   Adapter, Adapter->CommittedWidth, Adapter->CommittedHeight, Status);
     ExFreePoolWithTag(Pixels, TAG_DXGK_PRESENT);
@@ -4456,6 +4611,7 @@ DxgkpPresentShadowFbRects(
     _In_ PCSTR TraceReason)
 {
     return DxgkpPresentSourceRects(Adapter,
+                                   0,
                                    NULL,
                                    0,
                                    0,
@@ -4463,7 +4619,42 @@ DxgkpPresentShadowFbRects(
                                    Count,
                                    NULL,
                                    0,
+                                   0,
                                    TraceReason);
+}
+
+NTSTATUS
+DxgkDisplayPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ PVOID Source,
+    _In_ ULONG SourcePitch,
+    _In_ SIZE_T SourceSize,
+    _In_reads_opt_(RectCount) const RECT *Rects,
+    _In_ ULONG RectCount,
+    _In_ ULONG64 CompositorGeneration)
+{
+    C_ASSERT(sizeof(RECT) == sizeof(RECTL));
+    C_ASSERT(FIELD_OFFSET(RECT, left) == FIELD_OFFSET(RECTL, left));
+    C_ASSERT(FIELD_OFFSET(RECT, top) == FIELD_OFFSET(RECTL, top));
+    C_ASSERT(FIELD_OFFSET(RECT, right) == FIELD_OFFSET(RECTL, right));
+    C_ASSERT(FIELD_OFFSET(RECT, bottom) == FIELD_OFFSET(RECTL, bottom));
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Source != NULL);
+    ASSERT(CompositorGeneration != 0);
+
+    return DxgkpPresentSourceRects(Adapter,
+                                   VidPnSourceId,
+                                   Source,
+                                   SourcePitch,
+                                   SourceSize,
+                                   (const RECTL *)Rects,
+                                   RectCount,
+                                   NULL,
+                                   0,
+                                   CompositorGeneration,
+                                   "cross-adapter");
 }
 
 static NTSTATUS
@@ -5157,10 +5348,7 @@ DxgkpDisplayDispatch(
                 Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(VIDEO_NUM_MODES))
             {
                 Status = STATUS_NOT_SUPPORTED;
-                if (Adapter != NULL &&
-                    Adapter->MiniportContext != NULL &&
-                    (!Adapter->MiniportContext->IsBasicDisplayFallback ||
-                     Adapter->MiniportContext->BasicDisplayNegotiatesModes))
+                if (Adapter != NULL && Adapter->MiniportContext != NULL)
                 {
                     DxgkVidPnDestroyDisplayModeCache(Adapter);
                     Status = DxgkVidPnQueryVideoModes(Adapter, D3DDDI_ID_ALL, NULL, 0, &NumModes->NumModes, FALSE);
@@ -5196,10 +5384,7 @@ DxgkpDisplayDispatch(
             if (ModeInfo != NULL &&
                 Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(VIDEO_MODE_INFORMATION))
             {
-                if (Adapter != NULL &&
-                    Adapter->MiniportContext != NULL &&
-                    (!Adapter->MiniportContext->IsBasicDisplayFallback ||
-                     Adapter->MiniportContext->BasicDisplayNegotiatesModes))
+                if (Adapter != NULL && Adapter->MiniportContext != NULL)
                 {
                     ULONG ModeCount;
 
@@ -5600,6 +5785,7 @@ DxgkpDisplayDispatch(
             if (Flags & DXGK_PRESENT_DIRTY_FLUSH)
             {
                 Status = DxgkpPresentSourceRects(Adapter,
+                                                 0,
                                                  Source,
                                                  SourcePitch,
                                                  SourceSize,
@@ -5607,6 +5793,7 @@ DxgkpDisplayDispatch(
                                                  RectCount,
                                                  Moves,
                                                  MoveCount,
+                                                 0,
                                                  "cdd");
                 if (!NT_SUCCESS(Status))
                 {
@@ -6379,8 +6566,8 @@ DxgkpSourceDisplayControl(
             {
                 if ((Input->Flags & DXGK_PRESENT_DIRTY_FLUSH) == 0)
                     return STATUS_SUCCESS;
-                return DxgkpPresentSourceRects(Adapter, (PVOID)Input->Source, Input->SourcePitch, Input->SourceSize,
-                                               Input->Rects, Input->RectCount, NULL, 0, "source");
+                return DxgkpPresentSourceRects(Adapter, Display->VidPnSourceId, (PVOID)Input->Source, Input->SourcePitch, Input->SourceSize,
+                                               Input->Rects, Input->RectCount, NULL, 0, 0, "source");
             }
             /* FIXME: GDI drawing on a further source reaches its screen only through the compositor */
             return STATUS_SUCCESS;
@@ -6584,6 +6771,92 @@ DxgkpDisplayCreateSettingsKey(
     return ZwCreateKey(KeyHandle, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_VOLATILE, Disposition);
 }
 
+/* A display is published under Control\\Video\\{VideoID}\\NNNN, a volatile link to its settings key */
+static NTSTATUS
+DxgkpDisplayPublishVideoKey(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG Index,
+    _In_ PCWSTR SettingsKey,
+    _Out_writes_(Count) PWCHAR Path,
+    _In_ SIZE_T Count)
+{
+    static const WCHAR VideoRoot[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\";
+    UNICODE_STRING KeyName, ValueName;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    WCHAR Property[128];
+    ULONG Length;
+    PCWSTR Service;
+    HANDLE Key, Link;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(SettingsKey != NULL);
+    ASSERT(Path != NULL && Count != 0);
+    if (Adapter->VideoId[0] == UNICODE_NULL)
+        return STATUS_NOT_FOUND;
+
+    Status = RtlStringCchPrintfW(Path, Count, L"%ls%ls", VideoRoot, Adapter->VideoId);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateKey(&Key, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ZwClose(Key);
+
+    Status = RtlStringCchPrintfW(Path, Count, L"%ls%ls\\Video", VideoRoot, Adapter->VideoId);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&KeyName, Path);
+        Status = ZwCreateKey(&Key, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->RegistryPath.Buffer != NULL)
+    {
+        Service = wcsrchr(Adapter->MiniportContext->RegistryPath.Buffer, L'\\');
+        (VOID)DxgkpRegWriteString(Key, L"Service", Service != NULL ? Service + 1 : Adapter->MiniportContext->RegistryPath.Buffer);
+    }
+    if (Adapter->PhysicalDeviceObject != NULL &&
+        NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject, DevicePropertyDriverKeyName,
+                                       sizeof(Property) - sizeof(WCHAR), Property, &Length)))
+    {
+        Property[Length / sizeof(WCHAR)] = UNICODE_NULL;
+        (VOID)DxgkpRegWriteString(Key, L"Driver", Property);
+    }
+    if (Adapter->PhysicalDeviceObject != NULL &&
+        NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject, DevicePropertyDeviceDescription,
+                                       sizeof(Property) - sizeof(WCHAR), Property, &Length)))
+    {
+        Property[Length / sizeof(WCHAR)] = UNICODE_NULL;
+        (VOID)DxgkpRegWriteString(Key, L"DeviceDesc", Property);
+    }
+    /* TODO: FeatureScore, which Windows takes from the driver package */
+    ZwClose(Key);
+
+    Status = RtlStringCchPrintfW(Path, Count, L"%ls%ls\\%04lu", VideoRoot, Adapter->VideoId, Index);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE | OBJ_OPENLINK, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&Link, DELETE, &ObjectAttributes)))
+    {
+        (VOID)ZwDeleteKey(Link);
+        ZwClose(Link);
+    }
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateKey(&Link, KEY_ALL_ACCESS | KEY_CREATE_LINK, &ObjectAttributes, 0, NULL,
+                         REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    /* FIXME: Windows links the adapter's driver key; LiberNT keeps each display's settings in a key below it */
+    RtlInitUnicodeString(&ValueName, L"SymbolicLinkValue");
+    Status = ZwSetValueKey(Link, &ValueName, 0, REG_LINK, (PVOID)SettingsKey, (ULONG)(wcslen(SettingsKey) * sizeof(WCHAR)));
+    ZwClose(Link);
+    return Status;
+}
+
 static NTSTATUS
 DxgkpSourceDisplayPublish(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -6591,6 +6864,7 @@ DxgkpSourceDisplayPublish(
     _In_ ULONG DeviceNumber)
 {
     WCHAR DriverKey[256];
+    WCHAR VideoKey[160];
     WCHAR SourceName[12];
     WCHAR DeviceValueName[24];
     WCHAR Description[128] = { 0 };
@@ -6636,9 +6910,15 @@ DxgkpSourceDisplayPublish(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    Status = DxgkpDisplayPublishVideoKey(Adapter, SourceId, DriverKey, VideoKey, RTL_NUMBER_OF(VideoKey));
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_WARN("DxgkpSourceDisplayPublish: adapter %p source %u has no video key 0x%08lX\n", Adapter, SourceId, Status);
+        RtlStringCchCopyW(VideoKey, RTL_NUMBER_OF(VideoKey), DriverKey);
+    }
     RtlStringCchPrintfW(DeviceValueName, RTL_NUMBER_OF(DeviceValueName), L"\\Device\\Video%lu", DeviceNumber);
     Status = RtlWriteRegistryValue(RTL_REGISTRY_DEVICEMAP, L"VIDEO", DeviceValueName, REG_SZ,
-                                   DriverKey, (ULONG)((wcslen(DriverKey) + 1) * sizeof(WCHAR)));
+                                   VideoKey, (ULONG)((wcslen(VideoKey) + 1) * sizeof(WCHAR)));
     if (!NT_SUCCESS(Status))
         return Status;
     MaxObjectNumber = DxgkpReadMaxObjectNumber();
@@ -7007,6 +7287,7 @@ DxgkDisplayRegister(
     BOOLEAN         DeviceMapEntryWritten = FALSE;
     WCHAR           DeviceBuffer[24];     /* L"\\Device\\Video%lu" */
     WCHAR           DeviceValueName[24];  /* L"\\Device\\Video%lu" */
+    WCHAR           VideoKeyBuf[160];
     WCHAR           DriverKeyBuf[256];
     PDEVICE_OBJECT  DeviceObject = NULL;
     PDXGKP_DISPLAY_BRIDGE Bridge = NULL;
@@ -7213,9 +7494,15 @@ DxgkDisplayRegister(
         }
 
         /* Publish the object only after IoCreateDevice has succeeded. */
+        Status = DxgkpDisplayPublishVideoKey(Adapter, 0, DriverKeyBuf, VideoKeyBuf, RTL_NUMBER_OF(VideoKeyBuf));
+        if (!NT_SUCCESS(Status))
+        {
+            DXGKRNL_WARN("DxgkDisplayRegister: adapter %p has no video key 0x%08lX\n", Adapter, Status);
+            RtlStringCchCopyW(VideoKeyBuf, RTL_NUMBER_OF(VideoKeyBuf), DriverKeyBuf);
+        }
         Status = DxgkpRegWriteString(hVideoMap,
                                      DeviceValueName,
-                                     DriverKeyBuf);
+                                     VideoKeyBuf);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         DeviceMapEntryWritten = TRUE;
@@ -7238,7 +7525,7 @@ DxgkDisplayRegister(
         }
 
         DXGKRNL_TRACE("DxgkDisplayRegister: DEVICEMAP\\VIDEO\\%ls -> %ls\n",
-                      DeviceValueName, DriverKeyBuf);
+                      DeviceValueName, VideoKeyBuf);
     }
 
     DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p desktop ready %lux%lu (%s)\n",

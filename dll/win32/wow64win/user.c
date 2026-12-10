@@ -4211,7 +4211,7 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
             NTSTATUS status;
 
             status = message_call_32to64( hwnd, msg, wparam, lparam, &result, type, ansi );
-            if (result_info) *(LONG *)result_info = result;
+            if (status && result_info) *(LONG *)result_info = result;
             return status;
         }
 #endif
@@ -5513,6 +5513,8 @@ NTSTATUS WINAPI wow64_NtUserSetWindowLong( UINT *args )
     case GWLP_HINSTANCE:
     case GWLP_WNDPROC:
         return NtUserSetWindowLongPtr( hwnd, offset, (ULONG)newval, ansi );
+    case GWLP_HWNDPARENT:
+        return NtUserSetWindowLongPtr( hwnd, offset, (LONG_PTR)newval, ansi );
     }
 
     return NtUserSetWindowLong( hwnd, offset, newval, ansi );

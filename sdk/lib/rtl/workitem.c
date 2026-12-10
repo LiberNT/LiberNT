@@ -217,18 +217,10 @@ RtlpExecuteWorkItem(IN OUT PVOID NormalContext,
         }
     }
 
-    _SEH2_TRY
-    {
-        DPRINT("RtlpExecuteWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
+    DPRINT("RtlpExecuteWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
 
-        /* Execute the function */
-        RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        DPRINT1("Exception 0x%x while executing IO work item 0x%p\n", _SEH2_GetExceptionCode(), WorkItem.Function);
-    }
-    _SEH2_END;
+    /* Execute the function */
+    RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
 
     if (Impersonated)
     {
@@ -334,18 +326,10 @@ RtlpExecuteIoWorkItem(IN OUT PVOID NormalContext,
         }
     }
 
-    _SEH2_TRY
-    {
-        DPRINT("RtlpExecuteIoWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
+    DPRINT("RtlpExecuteIoWorkItem: Function: 0x%p Context: 0x%p ImpersonationToken: 0x%p\n", WorkItem.Function, WorkItem.Context, WorkItem.TokenHandle);
 
-        /* Execute the function */
-        RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        DPRINT1("Exception 0x%x while executing IO work item 0x%p\n", _SEH2_GetExceptionCode(), WorkItem.Function);
-    }
-    _SEH2_END;
+    /* Execute the function */
+    RtlpCallWorkItemCallback(WorkItem.Function, WorkItem.Context);
 
     if (Impersonated)
     {
@@ -718,18 +702,10 @@ RtlpWorkerThreadProc(IN PVOID Parameter)
         {
             TimeoutCount = 0;
 
-            _SEH2_TRY
-            {
-                /* Call the APC routine */
-                ApcRoutine((PVOID)(ULONG_PTR)RtlNtStatusToDosError(IoStatusBlock.Status),
-                           (PVOID)IoStatusBlock.Information,
-                           SystemArgument2);
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                (void)0;
-            }
-            _SEH2_END;
+            /* Call the APC routine */
+            ApcRoutine((PVOID)(ULONG_PTR)RtlNtStatusToDosError(IoStatusBlock.Status),
+                       (PVOID)IoStatusBlock.Information,
+                       SystemArgument2);
         }
         else
         {

@@ -252,6 +252,27 @@ HalSetEnvironmentVariable(IN PCH Name,
     return ESUCCESS;
 }
 
+/* An update cycle holds UIP for under 2.3 ms; a port read takes about a microsecond */
+#define HALP_RTC_UPDATE_POLLS 20000
+
+static
+BOOLEAN
+HalpWaitForRtcUpdate(VOID)
+{
+    ULONG Poll;
+
+    if (!HalpIsCmosRtcPresent())
+        return FALSE;
+
+    for (Poll = 0; Poll < HALP_RTC_UPDATE_POLLS; Poll++)
+    {
+        if (!(HalpReadCmos(RTC_REGISTER_A) & RTC_REG_A_UIP))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 /*
  * @implemented
  */
@@ -262,8 +283,11 @@ HalQueryRealTimeClock(OUT PTIME_FIELDS Time)
     /* Acquire CMOS Lock */
     HalpAcquireCmosSpinLock();
 
-    /* Loop while update is in progress */
-    while ((HalpReadCmos(RTC_REGISTER_A)) & RTC_REG_A_UIP);
+    if (!HalpWaitForRtcUpdate())
+    {
+        HalpReleaseCmosSpinLock();
+        return FALSE;
+    }
 
     /* Set the time data */
     Time->Second = BCD_INT(HalpReadCmos(0));
@@ -283,7 +307,6 @@ HalQueryRealTimeClock(OUT PTIME_FIELDS Time)
     /* Release CMOS lock */
     HalpReleaseCmosSpinLock();
 
-    /* Always return TRUE */
     return TRUE;
 }
 
@@ -297,8 +320,11 @@ HalSetRealTimeClock(IN PTIME_FIELDS Time)
     /* Acquire CMOS Lock */
     HalpAcquireCmosSpinLock();
 
-    /* Loop while update is in progress */
-    while ((HalpReadCmos(RTC_REGISTER_A)) & RTC_REG_A_UIP);
+    if (!HalpWaitForRtcUpdate())
+    {
+        HalpReleaseCmosSpinLock();
+        return FALSE;
+    }
 
     /* Write time fields to CMOS RTC */
     HalpWriteCmos(0, INT_BCD(Time->Second));
@@ -314,6 +340,5 @@ HalSetRealTimeClock(IN PTIME_FIELDS Time)
     /* Release CMOS lock */
     HalpReleaseCmosSpinLock();
 
-    /* Always return TRUE */
     return TRUE;
 }

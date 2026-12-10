@@ -51,6 +51,9 @@ struct dinput_device_vtbl
     HRESULT (*send_device_gain)( IDirectInputDevice8W *iface, LONG device_gain );
     HRESULT (*enum_created_effect_objects)( IDirectInputDevice8W *iface, LPDIENUMCREATEDEFFECTOBJECTSCALLBACK callback,
                                             void *context, DWORD flags );
+#ifdef __REACTOS__
+    HRESULT (*get_force_feedback_state)( IDirectInputDevice8W *iface, DWORD *state, DWORD *load );
+#endif
 };
 
 #define DEVICE_STATE_MAX_SIZE 1024
@@ -115,11 +118,17 @@ struct dinput_device
 
     BYTE device_state_report_id;
     BYTE device_state[DEVICE_STATE_MAX_SIZE];
+#ifdef __REACTOS__
+    BYTE rel_axis_state[DEVICE_STATE_MAX_SIZE]; /* absolute axis values at the last relative state read */
+#endif
 
     BOOL autocenter;
     LONG device_gain;
     DWORD force_feedback_state;
     struct object_properties *object_properties;
+#ifdef __REACTOS__
+    DWORD *legacy_ofs; /* joystick state offset of each object, -1 when the object has none */
+#endif
 };
 
 extern void dinput_device_init( struct dinput_device *device, const struct dinput_device_vtbl *vtbl,
@@ -136,6 +145,9 @@ extern BOOL get_app_key(HKEY*, HKEY*);
 extern DWORD get_config_key( HKEY, HKEY, const WCHAR *, WCHAR *, DWORD );
 extern BOOL device_instance_is_disabled( const WCHAR *instance, BOOL *override );
 extern void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time, DWORD seq );
+#ifdef __REACTOS__
+extern BOOL dinput_device_has_mapped_objects( struct dinput_device *impl );
+#endif
 
 extern const GUID dinput_pidvid_guid;
 

@@ -29,6 +29,7 @@
 #define _EOF_ WEOF
 #define _EOF_RET (short)WEOF
 #define _ISSPACE_(c) iswspace(c)
+#define _ISSTRSPACE_(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
 #define _WIDE2SUPPORTED_(c) c /* No conversion needed (wide to wide) */
 #define _CHAR2SUPPORTED_(c) c /* FIXME: convert char to wide char */
 #define _CHAR2DIGIT_(c, base) wchar2digit((c), (base))
@@ -39,17 +40,30 @@
 #define _EOF_ EOF
 #define _EOF_RET EOF
 #define _ISSPACE_(c) isspace(c)
+#define _ISSTRSPACE_(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
 #define _WIDE2SUPPORTED_(c) c /* FIXME: convert wide char to char */
 #define _CHAR2SUPPORTED_(c) c /* No conversion needed (char to char) */
 #define _CHAR2DIGIT_(c, base) char2digit((c), (base))
 #define _BITMAPSIZE_ 256
 #endif /* WIDE_SCANF */
 
+#if defined(WIDE_SCANF) && !defined(CONSOLE)
+#define _EOF_INPUT_RET 0
+#else
+#define _EOF_INPUT_RET _EOF_RET
+#endif
+
 #ifdef CONSOLE
+#ifdef WIDE_SCANF
+#define _GETC_FUNC_(file) _getwch()
+#define _GETC_(file) (consumed++, _getwch())
+#define _UNGETC_(nch, file) do { _ungetwch(nch); consumed--; } while(0)
+#else
 #define _GETC_FUNC_(file) _getch()
-#define _STRTOD_NAME_(func) console_ ## func
 #define _GETC_(file) (consumed++, _getch())
 #define _UNGETC_(nch, file) do { _ungetch(nch); consumed--; } while(0)
+#endif
+#define _STRTOD_NAME_(func) console_ ## func
 #define _LOCK_FILE_(file) _lock_file(stdin)
 #define _UNLOCK_FILE_(file) _unlock_file(stdin)
 #ifdef WIDE_SCANF
@@ -70,16 +84,27 @@
 #undef _EOF_
 #define _EOF_ 0
 #define _GETC_FUNC_(file) (*file++)
+#ifdef STRING_LEN
+#ifdef WIDE_SCANF
+#define _STRTOD_NAME_(func) wstrn_ ## func
+#else
+#define _STRTOD_NAME_(func) strn_ ## func
+#endif
+#else
 #ifdef WIDE_SCANF
 #define _STRTOD_NAME_(func) wstr_ ## func
 #else
 #define _STRTOD_NAME_(func) str_ ## func
 #endif
+#endif
 #ifdef STRING_LEN
+#undef _EOF_
 #ifdef WIDE_SCANF
-#define _GETC_(file) (consumed++, consumed>length ? '\0' : *file++)
+#define _EOF_ WEOF
+#define _GETC_(file) (consumed++, consumed>length ? _EOF_ : *file++)
 #else /* WIDE_SCANF */
-#define _GETC_(file) (consumed++, consumed>length ? '\0' : (unsigned char)*file++)
+#define _EOF_ EOF
+#define _GETC_(file) (consumed++, consumed>length ? _EOF_ : (unsigned char)*file++)
 #endif /* WIDE_SCANF */
 #define _UNGETC_(nch, file) do { file--; consumed--; } while(0)
 #define _LOCK_FILE_(file) do {} while(0)
@@ -149,7 +174,7 @@
 #endif /* STRING */
 #endif /* CONSOLE */
 
-#if (!defined(SECURE) && !defined(STRING_LEN) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
+#if (!defined(SECURE) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
 struct _STRTOD_NAME_(strtod_scanf_ctx) {
     pthreadlocinfo locinfo;
 #ifdef STRING
@@ -158,10 +183,16 @@ struct _STRTOD_NAME_(strtod_scanf_ctx) {
     FILE *file;
 #endif
     int length;
+    int input_length;
     int read;
+    int fetched;
     int cur;
-    int unget;
+    int back;
+    unsigned int stored;
+    wchar_t pushback[16];
     BOOL err;
+    BOOL eof;
+    BOOL input_end;
 };
 
 static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
@@ -169,16 +200,26 @@ static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
     struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
 
     context->cur = _EOF_;
-    if (!context->length) return WEOF;
-    if (context->unget != _EOF_) {
-        context->cur = context->unget;
-        context->unget = _EOF_;
+    if (!context->length) {
+        if (context->input_length == 0) context->input_end = TRUE;
+        return WEOF;
+    }
+    if (context->back) {
+        context->cur = context->pushback[(context->stored - context->back) % 16];
+        context->back--;
     } else {
         context->cur = _GETC_FUNC_(context->file);
-        if (context->cur == _EOF_) return WEOF;
+        context->fetched++;
+        if (context->cur == _EOF_) {
+            context->eof = TRUE;
+            return WEOF;
+        }
+        context->pushback[context->stored % 16] = context->cur;
+        context->stored++;
     }
 
     if (context->length > 0) context->length--;
+    if (context->input_length > 0) context->input_length--;
     context->read++;
     return context->cur;
 }
@@ -187,21 +228,27 @@ static void _STRTOD_NAME_(strtod_scanf_unget)(void *ctx)
 {
     struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
 
-    if (context->length >= 0) context->length++;
-    context->read--;
-    if (context->unget != _EOF_ || context->cur == _EOF_) {
+    if (context->read <= 0 || context->back >= 16) {
         context->err = TRUE;
         return;
     }
-    context->unget = context->cur;
+    if (context->length >= 0) context->length++;
+    if (context->input_length >= 0) context->input_length++;
+    context->read--;
+    context->back++;
+    context->cur = context->pushback[(context->stored - context->back) % 16];
 }
 #endif
 
 _FUNCTION_ {
     pthreadlocinfo locinfo;
-    int rd = 0, consumed = 0;
+    int rd = 0, consumed = 0, conversion_done = 0;
     int nch;
+    int input_eof_at_start;
 #ifdef __REACTOS__
+#if defined(SECURE) && !defined(STRING) && !defined(CONSOLE)
+    if (!MSVCRT_CHECK_PMT(file != NULL)) return EOF;
+#endif
     if (!MSVCRT_CHECK_PMT(format != NULL)) return EOF;
 #endif
     if (!*format) return 0;
@@ -219,10 +266,7 @@ _FUNCTION_ {
     _LOCK_FILE_(file);
 
     nch = _GETC_(file);
-    if (nch == _EOF_) {
-        _UNLOCK_FILE_(file);
-        return _EOF_RET;
-    }
+    input_eof_at_start = nch == _EOF_;
 
     if(!locale)
         locinfo = get_locinfo();
@@ -246,13 +290,16 @@ _FUNCTION_ {
 	 * the form %[*][width][{h | l | I64 | L}]type */
         else if (*format == '%') {
             int st = 0; int suppress = 0; int width = 0;
+            int width_specified = 0;
+            int zero_width = 0;
 	    int base;
-	    int h_prefix = 0;
 	    int l_prefix = 0;
 	    int L_prefix = 0;
 	    int w_prefix = 0;
 	    int prefix_finished = 0;
 	    int I64_prefix = 0;
+	    int width_score = 0;
+	    int output_width;
             format++;
 	    /* look for leading asterisk, which means 'suppress assignment of
 	     * this field'. */
@@ -264,24 +311,40 @@ _FUNCTION_ {
 	    while (!prefix_finished) {
                 /* look for width specification */
                 while (*format >= '0' && *format <= '9') {
+                    width_specified = 1;
                     width *= 10;
                     width += *format++ - '0';
                 }
 
 		switch(*format) {
-		case 'h': h_prefix++; break;
+		case 'h': width_score--; break;
 		case 'l':
                     if(*(format+1) == 'l') {
                         I64_prefix = 1;
                         format++;
-                    }
+                    } else
+                        width_score++;
                     l_prefix = 1;
                     break;
 		case 'j':
 		    I64_prefix = 1;
 		    break;
-		case 'w': w_prefix = 1; break;
-		case 'L': L_prefix = 1; break;
+		case 't':
+		    switch (*(format + 1)) {
+		    case 'd':
+		    case 'i':
+		    case 'o':
+		    case 'u':
+		    case 'x':
+		    case 'X':
+			if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+			break;
+		    default:
+			prefix_finished = 1;
+		    }
+		    break;
+		case 'w': w_prefix++; width_score++; break;
+		case 'L': L_prefix++; break;
 		case 'I':
 		    if (*(format + 1) == '6' &&
 			*(format + 2) == '4') {
@@ -298,13 +361,37 @@ _FUNCTION_ {
 #if _MSVCR_VER == 0 || _MSVCR_VER >= 140
                 case 'z':
 #endif
-                    if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+                    switch (*(format + 1)) {
+                    case 'd':
+                    case 'i':
+                    case 'o':
+                    case 'u':
+                    case 'x':
+                    case 'X':
+                        if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+                        break;
+                    default:
+                        prefix_finished = 1;
+                    }
                     break;
 		default:
 		    prefix_finished = 1;
 		}
 		if (!prefix_finished) format++;
 	    }
+            zero_width = width_specified && width == 0;
+            if (zero_width) {
+                if (*format != 'c' && *format != 'C' && *format != '[' &&
+                    *format != 'n') {
+                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+                        nch = _GETC_(file);
+                }
+                if (*format != 'n' && nch==_EOF_ && !rd && !conversion_done) {
+                    _UNLOCK_FILE_(file);
+                    return _EOF_INPUT_RET;
+                }
+                break;
+            }
 	    if (width==0) width=-1; /* no width spec seen */
 	    /* read type */
             switch(*format) {
@@ -317,13 +404,20 @@ _FUNCTION_ {
 		base = 16;
 		goto number;
 	    case 'o': /* octal integer */
+	    case 'O':
 		base = 8;
 		goto number;
 	    case 'u': /* unsigned decimal integer */
+	    case 'U':
 		base = 10;
 		goto number;
 	    case 'd': /* signed decimal integer */
+	    case 'D':
 		base = 10;
+		goto number;
+	    case 'I':
+                if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+		base = 0;
 		goto number;
 	    case 'i': /* generic integer */
 		base = 0;
@@ -332,21 +426,24 @@ _FUNCTION_ {
 		    ULONGLONG cur = 0;
 		    int negative = 0;
 		    int seendigit=0;
+                    int signonly = 0;
                     /* skip initial whitespace */
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                     /* get sign */
                     if (nch == '-' || nch == '+') {
 			negative = (nch=='-');
+                        signonly = 1;
                         nch = _GETC_(file);
 			if (width>0) width--;
                     }
 		    /* look for leading indication of base */
 		    if (width!=0 && nch == '0' && *format != 'p' && *format != 'P') {
+                        signonly = 0;
                         nch = _GETC_(file);
 			if (width>0) width--;
 			seendigit=1;
-			if (width!=0 && (nch=='x' || nch=='X')) {
+			if (nch=='x' || nch=='X') {
 			    if (base==0)
 				base=16;
 			    if (base==16) {
@@ -354,8 +451,11 @@ _FUNCTION_ {
 				if (width>0) width--;
 				seendigit=0;
 			    }
-			} else if (base==0)
+			} else if (base==0) {
 			    base = 8;
+			    if (width==0)
+				nch = _GETC_(file);
+			}
 		    }
 		    /* format %i without indication of base */
 		    if (base==0)
@@ -380,16 +480,19 @@ _FUNCTION_ {
 			seendigit=1;
                     }
 		    /* okay, done! */
-		    if (!seendigit) break; /* not a valid number */
+		    if (!seendigit) {
+                        if (!rd && !conversion_done && (width != 0 || !signonly) && nch == _EOF_) {
+                            _UNLOCK_FILE_(file);
+                            return _EOF_INPUT_RET;
+                        }
+                        break; /* not a valid number */
+                    }
                     st = 1;
                     if (!suppress) {
 #define _SET_NUMBER_(type) *va_arg(ap, type*) = negative ? -cur : cur
 			if (I64_prefix) _SET_NUMBER_(LONGLONG);
+			else if (width_score - w_prefix + L_prefix == -1) _SET_NUMBER_(short int);
 			else if (l_prefix) _SET_NUMBER_(LONG);
-			else if (h_prefix == 1) _SET_NUMBER_(short int);
-#if _MSVCR_VER >= 140
-                        else if (h_prefix == 2) _SET_NUMBER_(char);
-#endif
 			else _SET_NUMBER_(int);
 		    }
                 }
@@ -405,40 +508,65 @@ _FUNCTION_ {
                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
 #endif
                     int negative = 0;
+                    ctx.input_length = -1;
+                    int float_width_score = width_score - w_prefix + L_prefix;
                     struct fpnum fp;
                     double cur;
 
                     /* skip initial whitespace */
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
-                    if (nch == _EOF_)
+                    if (nch == _EOF_) {
+                        if (!rd && !conversion_done) {
+                            _UNLOCK_FILE_(file);
+                            return _EOF_INPUT_RET;
+                        }
                         break;
-                    ctx.unget = nch;
+                    }
+                    ctx.pushback[0] = nch;
+                    ctx.stored = 1;
+                    ctx.back = 1;
 #ifdef STRING
                     ctx.file = file;
 #endif
 #ifdef STRING_LEN
-                    if(ctx.length > length-consumed+1) ctx.length = length-consumed+1;
+                    size_t remaining = length - (consumed - 1);
+                    if (remaining <= INT_MAX && (ctx.length < 0 || (size_t)ctx.length > remaining))
+                        ctx.length = (int)remaining;
+                    ctx.input_length = (int)remaining;
 #endif
 
                     fp = fpnum_parse(_STRTOD_NAME_(strtod_scanf_get),
-                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE);
+                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE, TRUE);
                     fpnum_double(&fp, &cur);
                     if(!rd && ctx.err) {
                         _UNLOCK_FILE_(file);
                         return _EOF_RET;
                     }
-                    if(ctx.err || !ctx.read)
+                    if(ctx.err || !ctx.read) {
+                        if(!ctx.err && !rd && (ctx.eof || ctx.input_end)) {
+                            _UNLOCK_FILE_(file);
+                            return _EOF_INPUT_RET;
+                        }
                         break;
-                    consumed += ctx.read;
+                    }
+#ifdef STRING_LEN
+                    consumed += ctx.read - 1;
+                    file += ctx.read - 1;
+                    nch = _GETC_(file);
+#else
+                    consumed += ctx.fetched;
 #ifdef STRING
                     file = ctx.file;
 #endif
                     nch = ctx.cur;
+                    if (width > 0 && !ctx.length && nch == _EOF_)
+                        nch = _GETC_(file);
+#endif
 
                     st = 1;
                     if (!suppress) {
-                        if (L_prefix || l_prefix) _SET_NUMBER_(double);
+                        if (float_width_score) _SET_NUMBER_(double);
                         else _SET_NUMBER_(float);
                     }
                 }
@@ -450,16 +578,18 @@ _FUNCTION_ {
 		 * this behaviour. 'h' forces reading char * but 'l' and 'w'
 		 * force reading WCHAR. */
 	    case 's':
-		    if (w_prefix || l_prefix) goto widecharstring;
-		    else if (h_prefix) goto charstring;
+                    output_width = scanf_output_width(width_score);
+		    if (output_width > 0) goto widecharstring;
+		    else if (output_width < 0) goto charstring;
 #ifdef WIDE_SCANF
 		    else goto widecharstring;
 #else /* WIDE_SCANF */
 		    else goto charstring;
 #endif /* WIDE_SCANF */
 	    case 'S':
-		    if (w_prefix || l_prefix) goto widecharstring;
-		    else if (h_prefix) goto charstring;
+                    output_width = scanf_output_width(width_score);
+		    if (output_width > 0) goto widecharstring;
+		    else if (output_width < 0) goto charstring;
 #ifdef WIDE_SCANF
 		    else goto charstring;
 #else /* WIDE_SCANF */
@@ -468,6 +598,8 @@ _FUNCTION_ {
 	    charstring: { /* read a word into a char */
 		    char *sptr = suppress ? NULL : va_arg(ap, char*);
                     char *sptr_beg = sptr;
+                    char outbuf[MB_LEN_MAX];
+                    int outlen, outi, input_consumed = 0;
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -477,22 +609,43 @@ _FUNCTION_ {
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                     /* read until whitespace */
-                    while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                    while (width!=0 && (nch!=_EOF_) && !_ISSTRSPACE_(nch)) {
+                        input_consumed = 1;
                         if (!suppress) {
-                            *sptr++ = _CHAR2SUPPORTED_(nch);
-                            if(size>1) size--;
-                            else {
-                                _UNLOCK_FILE_(file);
-                                *sptr_beg = 0;
-                                return rd;
+#ifdef WIDE_SCANF
+                            outlen = _wctomb_l(outbuf, nch, locale);
+#else
+                            outlen = 1;
+                            outbuf[0] = nch;
+#endif
+                            if (outlen < 0) {
+                                if(size<=locinfo->mb_cur_max) {
+                                    _UNLOCK_FILE_(file);
+                                    *sptr_beg = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
+                                *sptr = outbuf[0];
+                            } else {
+                                if(size>outlen) {
+                                    for (outi=0; outi<outlen; outi++)
+                                        *sptr++ = outbuf[outi];
+                                    size -= outlen;
+                                    st++;
+                                } else {
+                                    _UNLOCK_FILE_(file);
+                                    *sptr_beg = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
                             }
-                        }
+                        } else
 			st++;
                         nch = _GETC_(file);
 			if (width>0) width--;
                     }
                     /* if we have reached the EOF and output nothing then report EOF */
-                    if (nch==_EOF_ && rd==0 && st==0) {
+                    if (nch==_EOF_ && rd==0 && !conversion_done && !input_consumed) {
                         _UNLOCK_FILE_(file);
                         return _EOF_RET;
                     }
@@ -503,6 +656,11 @@ _FUNCTION_ {
 	    widecharstring: { /* read a word into a wchar_t* */
 		    wchar_t *sptr = suppress ? NULL : va_arg(ap, wchar_t*);
                     wchar_t *sptr_beg = sptr;
+                    wchar_t outch;
+#ifndef WIDE_SCANF
+                    char inbuf[MB_LEN_MAX];
+                    int inlen, mb_lead, mb_trail;
+#endif
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -512,13 +670,37 @@ _FUNCTION_ {
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                     /* read until whitespace */
-                    while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                    while (width!=0 && (nch!=_EOF_) && !_ISSTRSPACE_(nch)) {
+#ifndef WIDE_SCANF
+                        inbuf[0] = nch;
+                        inlen = 1;
+                        mb_lead = _isleadbyte_l((unsigned char)nch, locale);
+                        if (mb_lead) {
+                            mb_trail = _GETC_(file);
+                            if (mb_trail != _EOF_) {
+                                inbuf[1] = mb_trail;
+                                inlen = 2;
+                            }
+                        }
+#endif
                         if (!suppress) {
-                            *sptr++ = _WIDE2SUPPORTED_(nch);
-                            if(size>1) size--;
-                            else {
+                            if(size>1) {
+#ifndef WIDE_SCANF
+                                if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
+                                    outch = '?';
+                                    *_errno() = EILSEQ;
+                                } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
+                                    *_errno() = EILSEQ;
+                                }
+#else
+                                outch = nch;
+#endif
+                                *sptr++ = outch;
+                                size--;
+                            } else {
                                 _UNLOCK_FILE_(file);
                                 *sptr_beg = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                         }
@@ -540,16 +722,18 @@ _FUNCTION_ {
             /* 'c' and 'C work analogously to 's' and 'S' as described
 	     * above */
 	    case 'c':
-		    if (w_prefix || l_prefix) goto widecharacter;
-		    else if (h_prefix) goto character;
+                    output_width = scanf_output_width(width_score);
+		    if (output_width > 0) goto widecharacter;
+		    else if (output_width < 0) goto character;
 #ifdef WIDE_SCANF
 		    else goto widecharacter;
 #else /* WIDE_SCANF */
 		    else goto character;
 #endif /* WIDE_SCANF */
 	    case 'C':
-		    if (w_prefix || l_prefix) goto widecharacter;
-		    else if (h_prefix) goto character;
+                    output_width = scanf_output_width(width_score);
+		    if (output_width > 0) goto widecharacter;
+		    else if (output_width < 0) goto character;
 #ifdef WIDE_SCANF
 		    else goto character;
 #else /* WIDE_SCANF */
@@ -558,6 +742,8 @@ _FUNCTION_ {
 	  character: { /* read single character into char */
                     char *str = suppress ? NULL : va_arg(ap, char*);
                     char *pstr = str;
+                    char outbuf[MB_LEN_MAX];
+                    int outlen, outi;
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -567,23 +753,52 @@ _FUNCTION_ {
                     while (width && (nch != _EOF_))
                     {
                         if (!suppress) {
-                            if(size) size--;
-                            else {
-                                _UNLOCK_FILE_(file);
-                                *pstr = 0;
-                                return rd;
+#ifdef WIDE_SCANF
+                            outlen = _wctomb_l(outbuf, nch, locale);
+#else
+                            outlen = 1;
+                            outbuf[0] = nch;
+#endif
+                            if (outlen < 0) {
+                                if(size<locinfo->mb_cur_max) {
+                                    _UNLOCK_FILE_(file);
+                                    *pstr = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
+                                *str = outbuf[0];
+                            } else {
+                                if(size >= outlen) {
+                                    for (outi=0; outi<outlen; outi++)
+                                        *str++ = outbuf[outi];
+                                    size -= outlen;
+                                    st++;
+                                } else {
+                                    _UNLOCK_FILE_(file);
+                                    *pstr = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
                             }
-                            *str++ = _CHAR2SUPPORTED_(nch);
-                        }
+                        } else
                         st++;
                         width--;
                         nch = _GETC_(file);
+                    }
+                    if (nch == _EOF_ && !st && input_eof_at_start && !rd && !conversion_done) {
+                        _UNLOCK_FILE_(file);
+                        return _EOF_INPUT_RET;
                     }
                 }
 		break;
 	  widecharacter: { /* read single character into a wchar_t */
                     wchar_t *str = suppress ? NULL : va_arg(ap, wchar_t*);
                     wchar_t *pstr = str;
+                    wchar_t outch;
+#ifndef WIDE_SCANF
+                    char inbuf[MB_LEN_MAX];
+                    int inlen, mb_lead, mb_trail;
+#endif
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -592,25 +807,65 @@ _FUNCTION_ {
                     if (width == -1) width = 1;
                     while (width && (nch != _EOF_))
                     {
+#ifndef WIDE_SCANF
+                        inbuf[0] = nch;
+                        inlen = 1;
+                        mb_lead = _isleadbyte_l((unsigned char)nch, locale);
+                        if (mb_lead) {
+                            mb_trail = _GETC_(file);
+                            if (mb_trail != _EOF_) {
+                                inbuf[1] = mb_trail;
+                                inlen = 2;
+                            }
+                        }
+#endif
                         if (!suppress) {
                             if(size) size--;
                             else {
                                 _UNLOCK_FILE_(file);
                                 *pstr = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
-                            *str++ = _WIDE2SUPPORTED_(nch);
+#ifndef WIDE_SCANF
+                            if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
+                                outch = '?';
+                                *_errno() = EILSEQ;
+                            } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
+                                *_errno() = EILSEQ;
+                            }
+#else
+                            outch = nch;
+#endif
+                            *str++ = outch;
                         }
                         st++;
                         width--;
                         nch = _GETC_(file);
                     }
+                    if (nch == _EOF_ && !st && input_eof_at_start && !rd && !conversion_done) {
+                        _UNLOCK_FILE_(file);
+                        return _EOF_INPUT_RET;
+                    }
 	        }
 		break;
 	    case 'n': {
+		    int count_width_score = width_score - w_prefix + L_prefix;
+
  		    if (!suppress) {
-			int*n = va_arg(ap, int*);
-			*n = consumed - 1;
+			if (I64_prefix) {
+			    long long *n = va_arg(ap, long long*);
+			    *n = 0;
+			} else if (count_width_score == -1) {
+			    short *n = va_arg(ap, short*);
+			    *n = consumed - 1;
+			} else if (l_prefix) {
+			    long *n = va_arg(ap, long*);
+			    *n = consumed - 1;
+			} else {
+			    int *n = va_arg(ap, int*);
+			    *n = consumed - 1;
+			}
 		    }
 		    /* This is an odd one: according to the standard,
 		     * "Execution of a %n directive does not increment the
@@ -628,15 +883,44 @@ _FUNCTION_ {
 	        }
 		break;
 	    case '[': {
-                    _CHAR_ *str = suppress ? NULL : va_arg(ap, _CHAR_*);
-                    _CHAR_ *sptr = str;
 		    RTL_BITMAP bitMask;
                     ULONG *Mask;
 		    int invert = 0; /* Set if we are NOT to find the chars */
+                    int unterminated;
+                    int wide_output;
+                    char *nstr = NULL, *nptr = NULL;
+                    wchar_t *wstr = NULL, *wptr = NULL;
+                    wchar_t outch;
+                    char outbuf[MB_LEN_MAX];
+                    int outlen, outi;
+#ifndef WIDE_SCANF
+                    char inbuf[MB_LEN_MAX];
+                    int inlen, mb_lead, mb_trail, mb_eof;
+#endif
 #ifdef SECURE
-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+                    unsigned size;
 #else
                     unsigned size = UINT_MAX;
+#endif
+
+                    output_width = scanf_output_width(width_score);
+                    if (output_width)
+                        wide_output = output_width > 0;
+                    else {
+#ifdef WIDE_SCANF
+                        wide_output = 1;
+#else
+                        wide_output = 0;
+#endif
+                    }
+                    if (!suppress) {
+                        if (wide_output)
+                            wstr = wptr = va_arg(ap, wchar_t*);
+                        else
+                            nstr = nptr = va_arg(ap, char*);
+                    }
+#ifdef SECURE
+                    size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #endif
 
 		    /* Init our bitmap */
@@ -666,34 +950,125 @@ _FUNCTION_ {
 			    RtlSetBits(&bitMask, (_UCHAR_)*format, 1);
 			format++;
 		    }
+                    unterminated = !*format;
                     /* read until char is not suitable */
                     while ((width != 0) && (nch != _EOF_)) {
-			if(!invert) {
-			    if(RtlAreBitsSet(&bitMask, nch, 1)) {
-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
-			    } else
-				break;
-			} else {
-			    if(RtlAreBitsClear(&bitMask, nch, 1)) {
-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
-			    } else
-				break;
-			}
-                        st++;
-                        nch = _GETC_(file);
-                        if (width>0) width--;
-                        if(size>1) size--;
-                        else {
-                            _UNLOCK_FILE_(file);
-                            *str = 0;
-                            HeapFree(GetProcessHeap(), 0, Mask);
-                            return rd;
+                        int fits;
+                        if (unterminated)
+                            fits = !invert;
+			else if(!invert)
+			    fits = RtlAreBitsSet(&bitMask, nch, 1);
+			else
+			    fits = RtlAreBitsClear(&bitMask, nch, 1);
+                        if (!fits)
+                            break;
+#ifndef WIDE_SCANF
+                        mb_lead = 0;
+                        mb_eof = 0;
+                        if (wide_output) {
+                            inbuf[0] = nch;
+                            inlen = 1;
+                            mb_lead = _isleadbyte_l((unsigned char)nch, locale);
+                            if (mb_lead) {
+                                mb_trail = _GETC_(file);
+                                if (mb_trail != _EOF_) {
+                                    inbuf[1] = mb_trail;
+                                    inlen = 2;
+                                } else {
+                                    mb_eof = 1;
+                                }
+                            }
                         }
+#endif
+			if (!suppress) {
+                            if (wide_output) {
+                                if(size>1) {
+#ifndef WIDE_SCANF
+                                    if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
+                                        outch = '?';
+                                        *_errno() = EILSEQ;
+                                    } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
+                                        *_errno() = EILSEQ;
+                                    }
+#else
+                                    outch = nch;
+#endif
+                                    *wptr++ = outch;
+                                    size--;
+                                    st++;
+                                } else {
+                                    _UNLOCK_FILE_(file);
+                                    *wstr = 0;
+                                    *_errno() = ENOMEM;
+                                    HeapFree(GetProcessHeap(), 0, Mask);
+                                    return rd;
+                                }
+                            } else {
+#ifdef WIDE_SCANF
+                                outlen = _wctomb_l(outbuf, nch, locale);
+#else
+                                outlen = 1;
+                                outbuf[0] = nch;
+#endif
+                                if (outlen < 0) {
+                                    if(size>locinfo->mb_cur_max) {
+                                        *nptr = outbuf[0];
+                                    } else {
+                                        _UNLOCK_FILE_(file);
+                                        *nstr = 0;
+                                        *_errno() = ENOMEM;
+                                        HeapFree(GetProcessHeap(), 0, Mask);
+                                        return rd;
+                                    }
+                                } else {
+                                    if(size>outlen) {
+                                        for (outi=0; outi<outlen; outi++)
+                                            *nptr++ = outbuf[outi];
+                                        size -= outlen;
+                                        st++;
+                                    } else {
+                                        _UNLOCK_FILE_(file);
+                                        *nstr = 0;
+                                        *_errno() = ENOMEM;
+                                        HeapFree(GetProcessHeap(), 0, Mask);
+                                        return rd;
+                                    }
+                                }
+                            }
+                        } else
+                            st++;
+                        nch = _GETC_(file);
+#ifndef WIDE_SCANF
+                        if (mb_eof)
+                            nch = _EOF_;
+#endif
+                        if (width>0) width--;
+                    }
+                    if (nch==_EOF_ && !conversion_done && st==0) {
+                        _UNLOCK_FILE_(file);
+                        HeapFree(GetProcessHeap(), 0, Mask);
+                        return _EOF_INPUT_RET;
                     }
                     /* terminate */
-                    if (!suppress) *sptr = 0;
+                    if (st && !suppress) {
+                        if (wide_output)
+                            *wptr = 0;
+                        else
+                            *nptr = 0;
+                    }
 		    HeapFree(GetProcessHeap(), 0, Mask);
                 }
+                break;
+            case 'F':
+                while ((nch!=_EOF_) && _ISSPACE_(nch))
+                    nch = _GETC_(file);
+                if (nch == _EOF_) {
+                    if (!rd) {
+                        _UNLOCK_FILE_(file);
+                        return _EOF_INPUT_RET;
+                    }
+                } else
+                    *_errno() = EINVAL;
                 break;
             default:
 		/* From spec: "if a percent sign is followed by a character
@@ -703,15 +1078,25 @@ _FUNCTION_ {
 		 * of characters that must match the input.  For example,
 		 * to specify that a percent-sign character is to be input,
 		 * use %%." */
-                while ((nch!=_EOF_) && _ISSPACE_(nch))
-                    nch = _GETC_(file);
+                if (*format != '%' || width_specified) {
+                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+                        nch = _GETC_(file);
+                }
                 if ((_CHAR_)nch == *format) {
                     suppress = 1; /* whoops no field to be read */
                     st = 1; /* but we got what we expected */
                     nch = _GETC_(file);
+                } else if (nch == _EOF_) {
+                    if ((*format != '%' || width_specified || input_eof_at_start) && !rd && !conversion_done) {
+                        _UNLOCK_FILE_(file);
+                        return _EOF_INPUT_RET;
+                    }
+                } else if (*format != '%' || width_specified) {
+                    *_errno() = EINVAL;
                 }
                 break;
             }
+            if (st) conversion_done = 1;
             if (st && !suppress) rd++;
             else if (!st) break;
         }
@@ -721,9 +1106,15 @@ _FUNCTION_ {
             /* check for character match */
             if ((_CHAR_)nch == *format) {
 		nch = _GETC_(file);
-            } else break;
+            } else {
+                if (nch == _EOF_ && input_eof_at_start && !rd && !conversion_done) {
+                    _UNLOCK_FILE_(file);
+                    return _EOF_INPUT_RET;
+                }
+                break;
+            }
         }
-        format++;
+        if (*format) format++;
     }
     if (nch!=_EOF_) {
 	_UNGETC_(nch, file);
@@ -738,7 +1129,9 @@ _FUNCTION_ {
 #undef _UCHAR_
 #undef _EOF_
 #undef _EOF_RET
+#undef _EOF_INPUT_RET
 #undef _ISSPACE_
+#undef _ISSTRSPACE_
 #undef _CHAR2SUPPORTED_
 #undef _WIDE2SUPPORTED_
 #undef _CHAR2DIGIT_

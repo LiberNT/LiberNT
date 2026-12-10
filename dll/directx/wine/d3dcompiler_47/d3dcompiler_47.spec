@@ -27,3 +27,4 @@
 @ stdcall D3DStripShader(ptr long long ptr)
 @ stdcall D3DWriteBlobToFile(ptr wstr long)
 @ stub DebugSetMute
+@ stdcall vkd3d_D3DCompile2VKD3D(ptr long ptr ptr ptr ptr ptr long long long ptr long ptr ptr long)

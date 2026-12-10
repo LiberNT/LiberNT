@@ -489,6 +489,7 @@ struct ICD_Data
     const GLCLTPROCTABLE* ProcTable;
     /* WGL_ARB_make_current_read binding entry, from DrvGetProcAddress. */
     PFN_WGL_MAKE_CONTEXT_CURRENT_ARB MakeContextCurrentARB;
+    volatile LONG PreferGpuSurface;
 
     /* Make this a linked list */
     struct ICD_Data* next;

@@ -53,6 +53,148 @@ static int narrow_is_ascii(const char *narrow, const char *ascii)
     return narrow[i] == 0;
 }
 
+
+static int wide8(const wchar_t *out, const wchar_t *expect)
+{
+    return !memcmp(out, expect, 8 * sizeof(*out));
+}
+
+static int narrow8(const char *out, const char *expect)
+{
+    return !memcmp(out, expect, 8);
+}
+
+static void check_mbs_boundary(const char *name, const char *input, size_t size, size_t count,
+                               int expect_ret, int expect_errno, size_t expect_conv,
+                               const wchar_t *expect)
+{
+    wchar_t out[10];
+    size_t conv = 777;
+    int ret, err;
+
+    memset(out, 0x55, sizeof(out));
+    errno = 7;
+    ret = pmbstowcs_s(&conv, out, size, input, count);
+    err = errno;
+    ok(ret == expect_ret, "%s ret=%d expected=%d\n", name, ret, expect_ret);
+    ok(err == expect_errno, "%s errno=%d expected=%d\n", name, err, expect_errno);
+    ok(conv == expect_conv, "%s conv=%u expected=%u\n", name, (unsigned)conv, (unsigned)expect_conv);
+    ok(wide8(out, expect), "%s words=%x %x %x %x %x %x %x %x\n", name,
+       (unsigned int)out[0], (unsigned int)out[1], (unsigned int)out[2], (unsigned int)out[3],
+       (unsigned int)out[4], (unsigned int)out[5], (unsigned int)out[6], (unsigned int)out[7]);
+}
+
+static void check_wcs_boundary(const char *name, const wchar_t *input, size_t size, size_t count,
+                               int expect_ret, int expect_errno, size_t expect_conv,
+                               const char *expect)
+{
+    char out[12];
+    size_t conv = 777;
+    int ret, err;
+
+    memset(out, 0x55, sizeof(out));
+    errno = 7;
+    ret = pwcstombs_s(&conv, out, size, input, count);
+    err = errno;
+    ok(ret == expect_ret, "%s ret=%d expected=%d\n", name, ret, expect_ret);
+    ok(err == expect_errno, "%s errno=%d expected=%d\n", name, err, expect_errno);
+    ok(conv == expect_conv, "%s conv=%u expected=%u\n", name, (unsigned)conv, (unsigned)expect_conv);
+    ok(narrow8(out, expect), "%s bytes=%02x %02x %02x %02x %02x %02x %02x %02x\n", name,
+       (unsigned char)out[0], (unsigned char)out[1], (unsigned char)out[2], (unsigned char)out[3],
+       (unsigned char)out[4], (unsigned char)out[5], (unsigned char)out[6], (unsigned char)out[7]);
+}
+
+static void check_mbsr_boundary(const char *name, const char *input, size_t len, size_t count,
+                                int expect_ret, int expect_errno, size_t expect_conv,
+                                int expect_pos, const wchar_t *expect)
+{
+    wchar_t out[10];
+    mbstate_t state = 12345;
+    const char *p = input;
+    size_t conv = 777;
+    int ret, err;
+
+    memset(out, 0x55, sizeof(out));
+    errno = 7;
+    ret = pmbsrtowcs_s(&conv, out, len, &p, count, &state);
+    err = errno;
+    ok(ret == expect_ret, "%s ret=%d expected=%d\n", name, ret, expect_ret);
+    ok(err == expect_errno, "%s errno=%d expected=%d\n", name, err, expect_errno);
+    ok(conv == expect_conv, "%s conv=%u expected=%u\n", name, (unsigned)conv, (unsigned)expect_conv);
+    if (expect_pos == -1)
+        ok(p == NULL, "%s pos not null\n", name);
+    else
+        ok(p == input + expect_pos, "%s pos=%d expected=%d\n", name, (int)(p ? p - input : -99), expect_pos);
+    ok(state == 12345, "%s state=%d\n", name, state);
+    ok(wide8(out, expect), "%s words=%x %x %x %x %x %x %x %x\n", name,
+       (unsigned int)out[0], (unsigned int)out[1], (unsigned int)out[2], (unsigned int)out[3],
+       (unsigned int)out[4], (unsigned int)out[5], (unsigned int)out[6], (unsigned int)out[7]);
+}
+
+static void test_boundary_residue(void)
+{
+    static const wchar_t mbs_success[]={L'a',L'b',L'c',0,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbs_trunc[]={L'h',L'a',L'l',L'l',0,0x5555,0x5555,0x5555};
+    static const wchar_t mbs_exacterr[]={0,L'a',L'l',L'l',0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbs_short[]={0,L'a',L'l',0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbs_firstzero[]={0,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t unchangedw[]={0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbsr_count2[]={L'a',L'b',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbsr_count0[]={0,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbsr_short[]={0,L'a',L'l',0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t mbsr_trunc[]={0,L'a',L'l',L'l',L'o',0x5555,0x5555,0x5555};
+    static const char wcs_success[]={'a','b','c',0,0x55,0x55,0x55,0x55};
+    static const char wcs_trunc[]={'h','a','l','l',0,0x55,0x55,0x55};
+    static const char wcs_exacterr[]={0,'a','l','l',0x55,0x55,0x55,0x55};
+    static const char wcs_short[]={0,'a','l',0x55,0x55,0x55,0x55,0x55};
+    static const char firstzero8[]={0,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
+    static const char unchanged8[]={0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
+    wchar_t out[10];
+    mbstate_t state;
+    const char *p;
+    const char *input;
+    size_t conv;
+    int ret, err;
+
+    check_mbs_boundary("mbs-success-residue","abc",6,6,0,7,4,mbs_success);
+    check_mbs_boundary("mbs-trunc-residue","hallo",5,(size_t)-1,STRUNCATE,7,5,mbs_trunc);
+    check_mbs_boundary("mbs-exacterr-residue","hallo",4,4,ERANGE,ERANGE,0,mbs_exacterr);
+    check_mbs_boundary("mbs-short-residue","hallo",3,5,ERANGE,ERANGE,0,mbs_short);
+    check_mbs_boundary("mbs-nullsrc-residue",NULL,6,6,EINVAL,EINVAL,0,mbs_firstzero);
+    check_mbs_boundary("mbs-size0-residue","abc",0,6,EINVAL,EINVAL,777,unchangedw);
+
+    check_wcs_boundary("wcs-success-residue",L"abc",16,16,0,7,4,wcs_success);
+    check_wcs_boundary("wcs-trunc-residue",L"hallo",5,(size_t)-1,STRUNCATE,7,5,wcs_trunc);
+    check_wcs_boundary("wcs-exacterr-residue",L"hallo",4,4,ERANGE,ERANGE,0,wcs_exacterr);
+    check_wcs_boundary("wcs-short-residue",L"hallo",3,5,ERANGE,ERANGE,0,wcs_short);
+    check_wcs_boundary("wcs-nullsrc-residue",NULL,16,16,EINVAL,EINVAL,0,firstzero8);
+    check_wcs_boundary("wcs-size0-residue",L"abc",0,6,EINVAL,EINVAL,777,unchanged8);
+    check_wcs_boundary("wcs-eilseq-residue",L"a\x100x",8,8,EILSEQ,EILSEQ,0,firstzero8);
+
+    check_mbsr_boundary("mbsr-success-residue","abc",6,6,0,7,4,-1,mbs_success);
+    check_mbsr_boundary("mbsr-count2-residue","abc",10,2,0,7,3,2,mbsr_count2);
+    check_mbsr_boundary("mbsr-count0-residue","abc",10,0,0,7,1,0,mbsr_count0);
+    check_mbsr_boundary("mbsr-short-residue","hallo",3,5,0,7,4,3,mbsr_short);
+    check_mbsr_boundary("mbsr-trunc-residue","hallo",5,(size_t)-1,0,7,6,5,mbsr_trunc);
+    check_mbsr_boundary("mbsr-nullsize-residue","abc",0,7,EINVAL,EINVAL,(size_t)-1,0,unchangedw);
+
+    memset(out, 0x55, sizeof(out));
+    conv = 777;
+    state = 12345;
+    input = "abc";
+    p = input;
+    errno = 7;
+    ret = pmbsrtowcs_s(&conv, NULL, 5, &p, 7, &state);
+    err = errno;
+    ok(ret == EINVAL, "mbsr-nullout-residue ret=%d\n", ret);
+    ok(err == EINVAL, "mbsr-nullout-residue errno=%d\n", err);
+    ok(conv == (size_t)-1, "mbsr-nullout-residue conv=%u\n", (unsigned)conv);
+    ok(p == input, "mbsr-nullout-residue pos=%d expected=0\n", (int)(p ? p - input : -99));
+    ok(state == 12345, "mbsr-nullout-residue state=%d\n", state);
+    ok(wide8(out, unchangedw), "mbsr-nullout-residue words=%x %x %x %x\n",
+       (unsigned int)out[0], (unsigned int)out[1], (unsigned int)out[2], (unsigned int)out[3]);
+}
+
 static void probe_mbsrtowcs(const char *name, const char *input, size_t len, size_t count,
                             int expect_ret, int expect_errno, size_t expect_conv,
                             int expect_pos, const char *expect_out)
@@ -225,6 +367,7 @@ START_TEST(secure_mbstring)
         return;
     }
 
+    test_boundary_residue();
     test_mbsrtowcs();
     test_bulk_secure_conversion();
 }

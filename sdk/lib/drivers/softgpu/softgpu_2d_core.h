@@ -499,6 +499,109 @@ SoftGpu2dCopyRect(
     return STATUS_SUCCESS;
 }
 
+FORCEINLINE BOOLEAN
+SoftGpu2dRotateRect180(
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_ const RECT *Rect,
+    _Out_ RECT *Rotated)
+{
+    if (Rect == NULL || Rotated == NULL ||
+        Width > MAXLONG || Height > MAXLONG ||
+        Rect->left < 0 || Rect->top < 0 ||
+        Rect->left >= Rect->right || Rect->top >= Rect->bottom ||
+        Rect->right > (LONG)Width || Rect->bottom > (LONG)Height)
+    {
+        return FALSE;
+    }
+
+    Rotated->left = (LONG)Width - Rect->right;
+    Rotated->top = (LONG)Height - Rect->bottom;
+    Rotated->right = (LONG)Width - Rect->left;
+    Rotated->bottom = (LONG)Height - Rect->top;
+    return TRUE;
+}
+
+FORCEINLINE NTSTATUS
+SoftGpu2dCopyRectRotate180(
+    _In_reads_bytes_(SourceSize) const VOID *Source,
+    _In_ SIZE_T SourceSize,
+    _In_ ULONG SourcePitch,
+    _In_ const RECT *SourceRect,
+    _Out_writes_bytes_(DestinationSize) VOID *Destination,
+    _In_ SIZE_T DestinationSize,
+    _In_ ULONG DestinationPitch,
+    _In_ const RECT *DestinationRect)
+{
+    SIZE_T SourceOffset;
+    SIZE_T DestinationOffset;
+    SIZE_T SourceRowBytes;
+    SIZE_T DestinationRowBytes;
+    SIZE_T SourceSpan;
+    SIZE_T DestinationSpan;
+    const UCHAR *SourceBytes;
+    PUCHAR DestinationBytes;
+    LONG Width;
+    LONG Height;
+    LONG Row;
+    LONG Column;
+    NTSTATUS Status;
+
+    if (Source == NULL || Destination == NULL ||
+        SourceRect == NULL || DestinationRect == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Width = DestinationRect->right - DestinationRect->left;
+    Height = DestinationRect->bottom - DestinationRect->top;
+    if (Width != SourceRect->right - SourceRect->left ||
+        Height != SourceRect->bottom - SourceRect->top)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Status = SoftGpu2dRectRange(SourceSize,
+                                SourcePitch,
+                                SourceRect,
+                                &SourceOffset,
+                                &SourceRowBytes,
+                                &SourceSpan);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = SoftGpu2dRectRange(DestinationSize,
+                                DestinationPitch,
+                                DestinationRect,
+                                &DestinationOffset,
+                                &DestinationRowBytes,
+                                &DestinationSpan);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (SourceRowBytes != DestinationRowBytes)
+        return STATUS_INVALID_BUFFER_SIZE;
+
+    SourceBytes = (const UCHAR *)Source + SourceOffset;
+    DestinationBytes = (PUCHAR)Destination + DestinationOffset;
+    if ((ULONG_PTR)DestinationBytes < (ULONG_PTR)SourceBytes + SourceSpan &&
+        (ULONG_PTR)SourceBytes < (ULONG_PTR)DestinationBytes + DestinationSpan)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    for (Row = 0; Row < Height; ++Row)
+    {
+        const ULONG *SourceRow =
+            (const ULONG *)(SourceBytes + (SIZE_T)Row * SourcePitch);
+        PULONG DestinationRow =
+            (PULONG)(DestinationBytes + (SIZE_T)(Height - 1 - Row) * DestinationPitch);
+
+        for (Column = 0; Column < Width; ++Column)
+            DestinationRow[Width - 1 - Column] = SourceRow[Column];
+    }
+
+    return STATUS_SUCCESS;
+}
+
 FORCEINLINE NTSTATUS
 SoftGpu2dFillRect(
     _Out_writes_bytes_(DestinationSize) VOID *Destination,

@@ -94,6 +94,106 @@ TestShutdown(enum shutdown_case Scenario)
     if (listener != INVALID_SOCKET) closesocket(listener);
 }
 
+/* Data the stack accepted before a send shutdown still reaches the peer ahead of its end */
+static void
+TestShutdownBehindBufferedSends(void)
+{
+    static char buffer[65536];
+    SOCKET listener, client, server;
+    DWORD timeout = 5000;
+    u_long nonblocking = 1;
+    int result, sent = 0, received = 0;
+
+    if (!ConnectLoopback(&listener, &client, &server))
+    {
+        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
+    }
+    else
+    {
+        result = ioctlsocket(client, FIONBIO, &nonblocking);
+        ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+        while ((result = send(client, buffer, sizeof(buffer), 0)) > 0)
+            sent += result;
+        ok(result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK,
+           "send returned %d, error %d\n", result, WSAGetLastError());
+        ok(sent > 0, "No data accepted\n");
+        result = shutdown(client, SD_SEND);
+        ok(!result, "shutdown returned %d, error %d\n", result, WSAGetLastError());
+
+        result = setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+        ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
+        while ((result = recv(server, buffer, sizeof(buffer), 0)) > 0)
+            received += result;
+        ok(result == 0, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
+        ok(received == sent, "Received %d of %d bytes\n", received, sent);
+    }
+
+    if (server != INVALID_SOCKET) closesocket(server);
+    if (client != INVALID_SOCKET) closesocket(client);
+    if (listener != INVALID_SOCKET) closesocket(listener);
+}
+
+/* A send shutdown while another send still waits keeps the data accepted before it */
+static void
+TestShutdownBehindBlockedSend(void)
+{
+    static char buffer[65536];
+    static char pending_buffer[65536];
+    SOCKET listener, client, server;
+    WSAOVERLAPPED overlapped = { 0 };
+    WSABUF pending_send = { sizeof(pending_buffer), pending_buffer };
+    DWORD timeout = 5000, bytes = 0, flags = 0;
+    u_long mode = 1;
+    BOOL pending;
+    int result, sent = 0, received = 0;
+
+    if (!ConnectLoopback(&listener, &client, &server))
+    {
+        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
+        return;
+    }
+
+    result = ioctlsocket(client, FIONBIO, &mode);
+    ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+    while ((result = send(client, buffer, sizeof(buffer), 0)) > 0)
+        sent += result;
+    ok(result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK,
+       "send returned %d, error %d\n", result, WSAGetLastError());
+    mode = 0;
+    result = ioctlsocket(client, FIONBIO, &mode);
+    ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+
+    overlapped.hEvent = WSACreateEvent();
+    ok(overlapped.hEvent != WSA_INVALID_EVENT, "WSACreateEvent failed: %d\n", WSAGetLastError());
+    result = WSASend(client, &pending_send, 1, &bytes, 0, &overlapped, NULL);
+    pending = (result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING);
+    ok(pending, "The send did not wait: returned %d, error %d\n", result, WSAGetLastError());
+
+    result = shutdown(client, SD_SEND);
+    ok(!result, "shutdown returned %d, error %d\n", result, WSAGetLastError());
+
+    result = setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+    ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
+    while ((result = recv(server, buffer, sizeof(buffer), 0)) > 0)
+        received += result;
+    ok(result == 0, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
+    ok(received >= sent, "Received %d of the %d bytes accepted before the shutdown\n", received, sent);
+
+    if (pending)
+    {
+        ok(WSAWaitForMultipleEvents(1, &overlapped.hEvent, TRUE, 5000, FALSE) == WSA_WAIT_EVENT_0, "The send did not end\n");
+        ok(WSAGetOverlappedResult(client, &overlapped, &bytes, FALSE, &flags) && bytes == sizeof(pending_buffer),
+           "The waiting send returned %lu bytes, error %d\n", bytes, WSAGetLastError());
+        ok(received == sent + (int)sizeof(pending_buffer), "Received %d of %d bytes\n", received, sent + (int)sizeof(pending_buffer));
+    }
+
+    if (overlapped.hEvent != WSA_INVALID_EVENT)
+        WSACloseEvent(overlapped.hEvent);
+    closesocket(server);
+    closesocket(client);
+    closesocket(listener);
+}
+
 START_TEST(gracefulclose)
 {
     WSADATA data;
@@ -103,5 +203,7 @@ START_TEST(gracefulclose)
     TestShutdown(PeerReadsEof);
     TestShutdown(PeerCloses);
     TestShutdown(PeerCloseObserved);
+    TestShutdownBehindBufferedSends();
+    TestShutdownBehindBlockedSend();
     WSACleanup();
 }

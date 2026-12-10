@@ -352,10 +352,12 @@ LargeSectionFailures(void)
     MI_ADDRESS_SPACE Space, Child;
     PMI_SEGMENT Segment = NULL;
     MI_FILE_OPS Ops = { .Release = LargeSectionReleased };
-    ULONG Releases = 0, Held[TEST_FRAMES(2048)], Count, Keep;
+    ULONG Releases = 0, Held[TEST_FRAMES(4096)], Count, Keep;
+    ULONG Frames = TEST_FRAMES(4 * (ULONG)(MiArchDescribe()->LargePageSize >> PAGE_SHIFT));
+    BOOLEAN LargeNeedsTables = MiArchDescribe()->LargePageLevel + 1 < MiArchDescribe()->PagingLevels;
     ULONG64 Large, Available, Base, Size, Before;
 
-    WorldCreate(&World, TEST_FRAMES(2048), 1, 8192);
+    WorldCreate(&World, Frames, 1, 8192);
     ProcessCreate(&World, &Space);
     ProcessCreate(&World, &Child);
     Large = World.System.Arch->LargePageSize;
@@ -384,7 +386,7 @@ LargeSectionFailures(void)
         CHECK(Space.VadRoot.NodeCount == 0 && Space.PageTablePages == 0 && Segment->ReferenceCount == 1);
     }
     Before = MiPfnAvailablePages(&World.System.Pfn);
-    for (Keep = 0; Keep < 3; Keep++)
+    for (Keep = 0; LargeNeedsTables && Keep < 3; Keep++)
     {
         ULONG Frame;
 
@@ -404,11 +406,11 @@ LargeSectionFailures(void)
             MiPfnShareDecrement(&World.System.Pfn, Held[--Count], TRUE);
         CHECK(MiPfnAvailablePages(&World.System.Pfn) == Before);
     }
-    Base = Large * (PAGE_SIZE / sizeof(MI_PTE)) - Large;
+    Base = LargeNeedsTables ? Large * (PAGE_SIZE / sizeof(MI_PTE)) - Large : USER_BASE;
     Size = 2 * Large;
     CHECK(NT_SUCCESS(MiMapView(&Space, Segment, &Base, 0, &Size, MI_PROT_READWRITE, MI_MEM_LARGE_PAGES)));
     Before = MiPfnAvailablePages(&World.System.Pfn);
-    for (Keep = 0; Keep < 3; Keep++)
+    for (Keep = 0; LargeNeedsTables && Keep < 3; Keep++)
     {
         ULONG Frame;
 
@@ -437,7 +439,7 @@ LargeSectionFailures(void)
 Finish:
     ProcessDestroy(&World, &Space);
     ProcessDestroy(&World, &Child);
-    WorldExpectClean(&World, TEST_FRAMES(2048));
+    WorldExpectClean(&World, Frames);
     WorldDestroy(&World);
 }
 

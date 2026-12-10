@@ -21,6 +21,14 @@ InstallBootManagerAndBootEntries(
 
 NTSTATUS
 NTAPI
+InstallEfiLoaderFiles(
+    _In_ PCUNICODE_STRING SystemRootPath,
+    _In_ PCUNICODE_STRING SourceRootPath,
+    _In_ BOOLEAN KeepForeignFiles,
+    _Out_opt_ PBOOLEAN ForeignFilesKept);
+
+NTSTATUS
+NTAPI
 RemoveHostSetupBoot(
     _In_ PCUNICODE_STRING SystemRootPath);
 

@@ -280,6 +280,10 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
 
     swapchain->win_handle = window;
 
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    if (swapchain->device->adapter->software_rasterizer && window != GetDesktopWindow())
+        wined3d_gl_use_software_icd(window);
+#endif
     if (!(swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE)))
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
 }
@@ -582,13 +586,18 @@ static BOOL swapchain_composition_publish_pixels(struct wined3d_swapchain *swapc
     RECT source_rect, draw_rect;
     const RECT *present_source = NULL, *present_draw = NULL;
     const BYTE *bits;
+    BYTE *swizzled = NULL;
+    unsigned int publish_pitch = pitch;
+    BOOL rgba;
     HRESULT hr;
     unsigned int i;
 
     InitOnceExecuteOnce(&swapchain_dwmapi_once, swapchain_init_dwmapi, NULL, NULL);
     if (!dwmp_publish_window_pixels || !memory)
         return FALSE;
-    if (format_id != WINED3DFMT_B8G8R8A8_UNORM && format_id != WINED3DFMT_B8G8R8X8_UNORM)
+    rgba = format_id == WINED3DFMT_R8G8B8A8_UNORM || format_id == WINED3DFMT_R8G8B8X8_UNORM;
+    /* FIXME: R16G16B16A16_FLOAT and R10G10B10A2_UNORM composition chains still go through the GDI path */
+    if (format_id != WINED3DFMT_B8G8R8A8_UNORM && format_id != WINED3DFMT_B8G8R8X8_UNORM && !rgba)
         return FALSE;
 
     for (i = 0; src_rects && i < rect_count; ++i)
@@ -622,8 +631,34 @@ static BOOL swapchain_composition_publish_pixels(struct wined3d_swapchain *swapc
         return FALSE;
 
     bits = (const BYTE *)memory + source_rect.top * pitch + source_rect.left * 4;
-    hr = dwmp_publish_window_pixels(swapchain->win_handle, &draw_rect, bits, pitch,
+    if (rgba)
+    {
+        unsigned int copy_width = source_rect.right - source_rect.left;
+        unsigned int copy_height = source_rect.bottom - source_rect.top;
+        unsigned int x, y;
+
+        assert(copy_width && copy_height);
+        if (!(swizzled = malloc((size_t)copy_width * copy_height * 4)))
+            return FALSE;
+        for (y = 0; y < copy_height; ++y)
+        {
+            const BYTE *src = bits + (size_t)y * pitch;
+            BYTE *dst = swizzled + (size_t)y * copy_width * 4;
+
+            for (x = 0; x < copy_width; ++x)
+            {
+                dst[x * 4 + 0] = src[x * 4 + 2];
+                dst[x * 4 + 1] = src[x * 4 + 1];
+                dst[x * 4 + 2] = src[x * 4 + 0];
+                dst[x * 4 + 3] = src[x * 4 + 3];
+            }
+        }
+        bits = swizzled;
+        publish_pitch = copy_width * 4;
+    }
+    hr = dwmp_publish_window_pixels(swapchain->win_handle, &draw_rect, bits, publish_pitch,
             swapchain->premultiplied_alpha ? DWM_DX_PUBLISH_PREMULTIPLIED : 0);
+    free(swizzled);
     if (hr == S_OK || hr == S_FALSE)
         return TRUE;
     WARN("Composition pixel publication failed, hr %#lx; falling back to GDI.\n", hr);
@@ -720,6 +755,16 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
         FIXME("Using GDI present.\n");
 
     format = back_buffer->resource.format;
+#ifdef __REACTOS__
+    if (swapchain->composition)
+    {
+        wined3d_texture_load_location(back_buffer, 0, context, WINED3D_LOCATION_SYSMEM);
+        wined3d_texture_get_pitch(back_buffer, 0, &row_pitch, &slice_pitch);
+        if (swapchain_composition_publish_pixels(swapchain, back_buffer, back_buffer->resource.heap_memory,
+                row_pitch, src_rects, dst_rects, rect_count))
+            return;
+    }
+#endif
     if (!format->ddi_format)
     {
         WARN("Cannot create a DC for format %s.\n", debug_d3dformat(format->id));
@@ -750,12 +795,6 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
 
     TRACE("Created source DC %p, bitmap %p for backbuffer %p.\n", src_dc, bitmap, back_buffer);
 
-#ifdef __REACTOS__
-    if (swapchain->composition
-            && swapchain_composition_publish_pixels(swapchain, back_buffer,
-                    create_desc.pMemory, row_pitch, src_rects, dst_rects, rect_count))
-        goto destroy_dc;
-#endif
     if (scroll_rect && !BitBlt(swapchain->dc, scroll_rect->left, scroll_rect->top,
             scroll_rect->right - scroll_rect->left, scroll_rect->bottom - scroll_rect->top,
             swapchain->dc, scroll_rect->left - scroll_offset->x, scroll_rect->top - scroll_offset->y, SRCCOPY))
@@ -793,9 +832,6 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
             ERR("Failed to blit.\n");
     }
 
-#ifdef __REACTOS__
-destroy_dc:
-#endif
     destroy_desc.hDc = src_dc;
     destroy_desc.hBitmap = bitmap;
     if ((status = D3DKMTDestroyDCFromMemory(&destroy_desc)))
@@ -2286,6 +2322,10 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    if (device->adapter->software_rasterizer && window != GetDesktopWindow())
+        wined3d_gl_use_software_icd(window);
+#endif
     if (!(swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE)))
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
 
@@ -2676,13 +2716,51 @@ void wined3d_swapchain_activate(struct wined3d_swapchain *swapchain, BOOL activa
         wined3d_filter_messages(window, filter);
 }
 
+static HRESULT swapchain_recreate_back_buffers(struct wined3d_swapchain *swapchain, unsigned int count)
+{
+    struct wined3d_swapchain_desc *desc = &swapchain->state.desc;
+    struct wined3d_texture **back_buffers;
+    unsigned int i;
+    HRESULT hr;
+
+    if (!(back_buffers = calloc(count, sizeof(*back_buffers))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < count; ++i)
+    {
+        if (FAILED(hr = swapchain_create_texture(swapchain, false, false, &back_buffers[i])))
+        {
+            while (i--)
+            {
+                wined3d_texture_set_swapchain(back_buffers[i], NULL);
+                wined3d_texture_decref(back_buffers[i]);
+            }
+            free(back_buffers);
+            return hr;
+        }
+    }
+
+    for (i = 0; i < desc->backbuffer_count; ++i)
+    {
+        wined3d_texture_set_swapchain(swapchain->back_buffers[i], NULL);
+        if (wined3d_texture_decref(swapchain->back_buffers[i]))
+            ERR("Something's still holding back buffer %u (%p).\n", i, swapchain->back_buffers[i]);
+    }
+    free(swapchain->back_buffers);
+    swapchain->back_buffers = back_buffers;
+    desc->backbuffer_count = count;
+
+    return WINED3D_OK;
+}
+
 HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapchain, unsigned int buffer_count,
         unsigned int width, unsigned int height, enum wined3d_format_id format_id,
         enum wined3d_multisample_type multisample_type, unsigned int multisample_quality,
         unsigned int flags)
 {
     struct wined3d_swapchain_desc *desc = &swapchain->state.desc;
-    bool recreate = false;
+    bool recreate = false, recreate_back_buffers = false;
+    HRESULT hr;
 
     TRACE("swapchain %p, buffer_count %u, width %u, height %u, format %s, "
             "multisample_type %#x, multisample_quality %#x.\n",
@@ -2692,7 +2770,9 @@ HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapcha
     wined3d_swapchain_apply_sample_count_override(swapchain, format_id, &multisample_type, &multisample_quality);
 
     if (buffer_count && buffer_count != desc->backbuffer_count)
-        FIXME("Cannot change the back buffer count yet.\n");
+        recreate_back_buffers = true;
+    else
+        buffer_count = desc->backbuffer_count;
 
     wined3d_cs_finish(swapchain->device->cs, WINED3D_CS_QUEUE_DEFAULT);
 
@@ -2755,8 +2835,6 @@ HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapcha
     if (recreate)
     {
         struct wined3d_texture *new_texture;
-        HRESULT hr;
-        UINT i;
 
         TRACE("Recreating swapchain textures.\n");
 
@@ -2772,17 +2850,11 @@ HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapcha
             wined3d_texture_validate_location(swapchain->front_buffer, 0, WINED3D_LOCATION_DRAWABLE);
             wined3d_texture_invalidate_location(swapchain->front_buffer, 0, ~WINED3D_LOCATION_DRAWABLE);
         }
-
-        for (i = 0; i < desc->backbuffer_count; ++i)
-        {
-            if (FAILED(hr = swapchain_create_texture(swapchain, false, false, &new_texture)))
-                return hr;
-            wined3d_texture_set_swapchain(swapchain->back_buffers[i], NULL);
-            if (wined3d_texture_decref(swapchain->back_buffers[i]))
-                ERR("Something's still holding back buffer %u (%p).\n", i, swapchain->back_buffers[i]);
-            swapchain->back_buffers[i] = new_texture;
-        }
     }
+
+    if ((recreate || recreate_back_buffers)
+            && FAILED(hr = swapchain_recreate_back_buffers(swapchain, buffer_count)))
+        return hr;
 
     swapchain_update_draw_bindings(swapchain);
 
@@ -2929,9 +3001,6 @@ static LONG fullscreen_style(LONG style, uint32_t flags)
         return style & ~(WS_POPUP | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_THICKFRAME
                 | WS_SYSMENU | WS_DLGFRAME | WS_BORDER);
 
-    style |= WS_POPUP | WS_SYSMENU;
-    style &= ~(WS_CAPTION | WS_THICKFRAME);
-
     return style;
 }
 
@@ -2940,8 +3009,6 @@ static LONG fullscreen_exstyle(LONG exstyle, uint32_t flags)
     if (flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE)
         return exstyle & ~(WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE
                 | WS_EX_CLIENTEDGE | WS_EX_CONTEXTHELP);
-
-    exstyle &= ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
 
     return exstyle;
 }
@@ -3126,6 +3193,11 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
     s->exstyle = fullscreen_exstyle(state->exstyle);
 #endif
     s->set_style = true;
+    if (state->desc.flags & WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES)
+    {
+        s->set_style = false;
+        s->flags |= SWP_NOMOVE | SWP_NOSIZE;
+    }
     s->register_topmost_timer = !!(state->desc.flags & WINED3D_SWAPCHAIN_REGISTER_TOPMOST_TIMER);
     s->set_topmost_timer = true;
 

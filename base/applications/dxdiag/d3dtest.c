@@ -10,6 +10,7 @@
 
 #define WIDTH   800
 #define HEIGHT  600
+#define CLICK_POLL_MS 10
 
 typedef BOOL (*PD3DTEST_ROUTINE)(GUID *lpDevice, HWND hWnd, BOOL BootMode, PD3DTEST_RESULT Result);
 
@@ -32,6 +33,9 @@ static const struct
     { "DDRAW_FULLSCREEN", DDFullscreenTest, IDS_DDTEST_FULLSCREEN },
 };
 
+static D3DTEST_CLICK D3DTestClick;
+static DWORD D3DTestClickPolled;
+
 const CHAR D3DTestShaderSource[] =
     "struct VertexIn { float4 Position : POSITION; float4 Color : COLOR; };\n"
     "struct VertexOut { float4 Position : SV_Position; float4 Color : COLOR; };\n"
@@ -53,13 +57,26 @@ static BOOL D3DTestPumpMessages(VOID)
     return TRUE;
 }
 
+static BOOL D3DTestMouseDown(VOID)
+{
+    return ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) != 0;
+}
+
 BOOL D3DTestContinue(PD3DTEST_RESULT Result, DWORD Start, DWORD *Elapsed)
 {
+    POINT Cursor;
+
     *Elapsed = GetTickCount() - Start;
     Result->Elapsed = *Elapsed;
     D3DTestStatsSample(&Result->Stats, *Elapsed, Result->Frames);
     if (*Elapsed >= D3DTEST_DURATION_MS)
         return FALSE;
+    if (*Elapsed - D3DTestClickPolled >= CLICK_POLL_MS && GetCursorPos(&Cursor))
+    {
+        D3DTestClickPolled = *Elapsed;
+        if (D3DTestClickOutside(&D3DTestClick, D3DTestMouseDown(), Cursor))
+            return FALSE;
+    }
     if (D3DTestPumpMessages())
         return TRUE;
     Result->Stage = "message-pump";
@@ -91,10 +108,12 @@ static LRESULT CALLBACK D3DTestWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LP
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-static HWND D3DTestCreateWindow(BOOL BootMode)
+static HWND D3DTestCreateWindow(BOOL BootMode, BOOL FullScreen)
 {
     WNDCLASSEXW Class = { sizeof(Class) };
     HINSTANCE hInstance = GetModuleHandleW(NULL);
+    INT ScreenWidth = GetSystemMetrics(SM_CXSCREEN);
+    INT ScreenHeight = GetSystemMetrics(SM_CYSCREEN);
 
     Class.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
     Class.lpfnWndProc = D3DTestWindowProc;
@@ -104,25 +123,32 @@ static HWND D3DTestCreateWindow(BOOL BootMode)
     if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return NULL;
 
+    if (FullScreen)
+        return CreateWindowExW(BootMode ? WS_EX_TOPMOST : 0, Class.lpszClassName, NULL, WS_POPUP,
+                               0, 0, ScreenWidth, ScreenHeight, NULL, NULL, hInstance, NULL);
     return CreateWindowExW(BootMode ? WS_EX_TOPMOST : 0, Class.lpszClassName, NULL, WS_POPUP,
-                           (GetSystemMetrics(SM_CXSCREEN) - WIDTH) / 2, (GetSystemMetrics(SM_CYSCREEN) - HEIGHT) / 2,
+                           (ScreenWidth - WIDTH) / 2, (ScreenHeight - HEIGHT) / 2,
                            WIDTH, HEIGHT, NULL, NULL, hInstance, NULL);
 }
 
 static BOOL D3DRunTest(GUID *lpDevice, D3DTEST_API Api, BOOL BootMode, PD3DTEST_RESULT Result)
 {
     CHAR Message[96];
+    RECT Window;
     HWND hWnd;
     BOOL Passed;
 
     ZeroMemory(Result, sizeof(*Result));
-    hWnd = D3DTestCreateWindow(BootMode);
+    hWnd = D3DTestCreateWindow(BootMode, Api == D3DTEST_API_DDRAW_FULLSCREEN);
     if (!hWnd)
         return D3DTestFail(Result, D3DTestApis[Api].Name, "create-window", HRESULT_FROM_WIN32(GetLastError()));
 
     ShowWindow(hWnd, SW_SHOW);
     SetForegroundWindow(hWnd);
     UpdateWindow(hWnd);
+    GetWindowRect(hWnd, &Window);
+    D3DTestClickBegin(&D3DTestClick, &Window, D3DTestMouseDown());
+    D3DTestClickPolled = 0;
     D3DTestStatsBegin(&Result->Stats);
     if (BootMode)
         D3DTestMarker(Api, "RENDER_BEGIN");

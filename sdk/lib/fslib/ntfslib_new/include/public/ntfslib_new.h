@@ -85,6 +85,8 @@ enum FileRecordNumbers
 #define FILE_PERM_ENCRYPTED  0x4000
 #define FILE_PERM_RECALL_ON_OPEN 0x00040000
 #define FILE_PERM_EA             0x00040000
+#define FILE_PERM_PINNED         0x00080000
+#define FILE_PERM_UNPINNED       0x00100000
 
 typedef struct
 {

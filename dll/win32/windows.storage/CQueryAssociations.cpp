@@ -95,7 +95,7 @@ EXTERN_C HRESULT SHELL32_AssocGetFileDescription(PCWSTR Name, PWSTR Buf, UINT cc
  * METHODS
  */
 
-CQueryAssociations::CQueryAssociations() : hkeySource(0), hkeyProgID(0), bByExeName(FALSE)
+CQueryAssociations::CQueryAssociations() : hkeySource(0), hkeyProgID(0), bByExeName(FALSE), bUserChoice(FALSE)
 {
 }
 
@@ -145,6 +145,7 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
         RegCloseKey(this->hkeyProgID);
     this->hkeySource = this->hkeyProgID = NULL;
     this->bByExeName = FALSE;
+    this->bUserChoice = FALSE;
     if (pszAssoc != NULL)
     {
         WCHAR *progId;
@@ -173,6 +174,16 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
             pchDotExt = PathFindExtensionW(pszAssoc);
             if (pchDotExt && *pchDotExt)
                 pszAssoc = pchDotExt;
+        }
+
+        WCHAR szUserChoice[MAX_PATH];
+        if (*pszAssoc == L'.' && HCR_GetUserChoiceProgIdW(pszAssoc, szUserChoice, _countof(szUserChoice)) &&
+            RegOpenKeyExW(HKEY_CLASSES_ROOT, szUserChoice, 0, KEY_READ, &this->hkeyProgID) == ERROR_SUCCESS)
+        {
+            if (RegOpenKeyExW(HKEY_CLASSES_ROOT, pszAssoc, 0, KEY_READ, &this->hkeySource) != ERROR_SUCCESS)
+                this->hkeySource = this->hkeyProgID;
+            this->bUserChoice = TRUE;
+            return S_OK;
         }
 
         LONG ret = RegOpenKeyExW(HKEY_CLASSES_ROOT,
@@ -708,8 +719,11 @@ HRESULT CQueryAssociations::GetCommand(const WCHAR *extra, WCHAR **command)
 
     /* When looking for file extension it's possible to have a default value
      that points to another key that contains 'shell/<verb>/command' subtree. */
-    hr = this->GetValue(this->hkeySource, NULL, (void**)&filetype, NULL);
-    if (hr == S_OK)
+    if (this->bUserChoice)
+    {
+        ret = RegOpenKeyExW(this->hkeyProgID, L"shell", 0, KEY_READ, &hkeyShell);
+    }
+    else if ((hr = this->GetValue(this->hkeySource, NULL, (void**)&filetype, NULL)) == S_OK)
     {
         HKEY hkeyFile;
 

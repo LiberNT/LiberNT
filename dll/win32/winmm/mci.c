@@ -1390,6 +1390,20 @@ static BOOL MCI_HasNotifyKeyword(LPCWSTR args)
 }
 #endif
 
+static void MCI_CloseStoppedAutoOpen(MCIDEVICEID wDevID)
+{
+    MCI_STATUS_PARMS status;
+
+    status.dwCallback = 0;
+    status.dwItem = MCI_STATUS_MODE;
+    status.dwReturn = 0;
+    /* FIXME: an auto-open device that finishes playing on its own is closed only by its next command */
+    if (LOWORD(MCI_SendCommand(wDevID, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&status)) ||
+        LOWORD(status.dwReturn) != MCI_MODE_STOP)
+        return;
+    MCI_SendCommand(wDevID, MCI_CLOSE, 0, 0);
+}
+
 /**************************************************************************
  * 				mciSendStringW		[WINMM.@]
  */
@@ -1555,6 +1569,8 @@ DWORD WINAPI mciSendStringW(LPCWSTR lpstrCommand, LPWSTR lpstrRet,
 
 		/* FIXME: test for notify flag (how to preparse?) before opening */
 		wmd = MCI_GetDriver(auto_open);
+		if (wmd)
+		    wmd->bAutoOpen = TRUE;
 		if (!wmd) {
 		    ERR("No auto-open device %u\n", auto_open);
 		    dwRet = MCIERR_INVALID_DEVICE_ID;
@@ -1618,7 +1634,7 @@ DWORD WINAPI mciSendStringW(LPCWSTR lpstrCommand, LPWSTR lpstrRet,
 	goto errCleanUp;
 
     /* set up call back */
-    if (auto_open) {
+    if (auto_open || (wMsg != MCI_OPEN && wmd && wmd->bAutoOpen)) {
 	if (dwFlags & MCI_NOTIFY) {
 	    dwRet = MCIERR_NOTIFY_ON_AUTO_OPEN;
 	    goto errCleanUp;
@@ -1691,7 +1707,9 @@ errCleanUp:
 	if (LOWORD(dwRet) || !(wMsg == MCI_PLAY || wMsg == MCI_RECORD))
 	    MCI_SendCommand(auto_open, MCI_CLOSE, 0, 0);
 	else
-	    FIXME("leaking auto-open device %u\n", auto_open);
+	    MCI_CloseStoppedAutoOpen(auto_open);
+    } else if (wmd && wmd->bAutoOpen && wMsg != MCI_OPEN && wMsg != MCI_CLOSE && !LOWORD(dwRet)) {
+	MCI_CloseStoppedAutoOpen(wmd->wDeviceID);
     }
     if (wMsg == MCI_OPEN && LOWORD(dwRet) && wmd)
 	MCI_UnLoadMciDriver(wmd);

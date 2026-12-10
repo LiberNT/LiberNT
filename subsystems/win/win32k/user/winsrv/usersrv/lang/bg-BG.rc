@@ -1,16 +1,5 @@
 LANGUAGE LANG_BULGARIAN, SUBLANG_DEFAULT
 
-IDD_END_NOW DIALOGEX 0, 0, 200, 95
-STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Прекратяване на приложение - "
-FONT 8, "MS Shell Dlg"
-BEGIN
-    LTEXT "Прекратяване на приложението... Почакайте", IDC_STATIC, 7, 7, 186, 11
-    CONTROL "Ход", IDC_PROGRESS, "msctls_progress32", WS_BORDER, 7, 20, 186, 13
-    LTEXT "Ако решите да затворите приложението веднага, ще изгубите всички незаписани данни. За да прекратите приложението веднага, натиснете „Прекратяване веднага„.", IDC_STATIC, 7, 37, 186, 33
-    DEFPUSHBUTTON "&Прекратяване веднага", IDC_END_NOW, 105, 71, 88, 17
-END
-
 IDD_NOT_RESPONDING DIALOGEX 0, 0, 192, 122
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Прекратяване на приложение - "

@@ -7,7 +7,7 @@
 
 #include "precomp.h"
 
-#define YIELD_WINDOW_MS 500
+#define YIELD_LIMIT 100000
 
 static volatile LONG LowerRan;
 
@@ -23,7 +23,7 @@ START_TEST(SwitchToThreadPriority)
 {
     DWORD_PTR ProcessMask, SystemMask, OldMask;
     HANDLE Lower;
-    DWORD Start;
+    ULONG Yields;
     BOOL Yielded = FALSE;
     BOOL Success;
 
@@ -51,14 +51,14 @@ START_TEST(SwitchToThreadPriority)
     ResumeThread(Lower);
 
     /* Only this thread's yields give the lower-priority thread its processor */
-    Start = GetTickCount();
-    while (!ReadAcquire(&LowerRan) && (GetTickCount() - Start < YIELD_WINDOW_MS))
+    for (Yields = 0; Yields < YIELD_LIMIT && !ReadAcquire(&LowerRan); ++Yields)
     {
         if (SwitchToThread())
             Yielded = TRUE;
     }
 
-    ok(LowerRan == 1, "A lower-priority ready thread did not run while this thread yielded for %u ms\n", YIELD_WINDOW_MS);
+    trace("%lu yields\n", Yields);
+    ok(LowerRan == 1, "A lower-priority ready thread did not run while this thread yielded %u times\n", YIELD_LIMIT);
     ok(Yielded, "SwitchToThread never reported that it yielded\n");
 
     ok(WaitForSingleObject(Lower, 5000) == WAIT_OBJECT_0, "The lower-priority thread did not exit\n");

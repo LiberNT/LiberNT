@@ -20,6 +20,7 @@
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <ndk/ntndk.h>
+#include <d3dkmthk.h>
 #include <libernt/emuhost.h>
 
 #define HOSTRT_EOF          (-1)
@@ -47,7 +48,6 @@ typedef struct _HOSTRT_VARIABLE
 } HOSTRT_VARIABLE;
 
 typedef void (__cdecl *HOSTRT_PVFV)(void);
-typedef int (__cdecl *HOSTRT_COMPARE_S)(void *, const void *, const void *);
 
 int __cdecl ChpeVsscanf(const char *String, const char *Format, va_list Arguments);
 int __cdecl _vscprintf(const char *Format, va_list Arguments);
@@ -2366,59 +2366,6 @@ strtok(char *String, const char *Delimiters)
     return strtok_s(String, Delimiters, (char **)HostRtSlot(&HostRtStrtokSlot));
 }
 
-static
-VOID
-HostRtSwap(
-    _Inout_ PUCHAR Left,
-    _Inout_ PUCHAR Right,
-    _In_ size_t Width)
-{
-    UCHAR Byte;
-
-    while (Width--)
-    {
-        Byte = *Left;
-        *Left++ = *Right;
-        *Right++ = Byte;
-    }
-}
-
-static
-VOID
-HostRtSift(
-    _Inout_ PUCHAR Base,
-    _In_ size_t Start,
-    _In_ size_t Count,
-    _In_ size_t Width,
-    _In_ HOSTRT_COMPARE_S Compare,
-    _In_opt_ void *Context)
-{
-    size_t Root = Start, Child;
-
-    while ((Child = Root * 2 + 1) < Count)
-    {
-        if (Child + 1 < Count && Compare(Context, Base + Child * Width, Base + (Child + 1) * Width) < 0) Child++;
-        if (Compare(Context, Base + Root * Width, Base + Child * Width) >= 0) return;
-        HostRtSwap(Base + Root * Width, Base + Child * Width, Width);
-        Root = Child;
-    }
-}
-
-void __cdecl
-qsort_s(void *Base, size_t Count, size_t Width, HOSTRT_COMPARE_S Compare, void *Context)
-{
-    PUCHAR Bytes = Base;
-    size_t Index;
-
-    if (Count < 2 || !Width) return;
-    for (Index = Count / 2; Index-- > 0;) HostRtSift(Bytes, Index, Count, Width, Compare, Context);
-    for (Index = Count - 1; Index > 0; Index--)
-    {
-        HostRtSwap(Bytes, Bytes + Index * Width, Width);
-        HostRtSift(Bytes, 0, Index, Width, Compare, Context);
-    }
-}
-
 double __cdecl
 log2(double Value)
 {
@@ -2566,6 +2513,68 @@ HICON WINAPI
 LoadIconA(HINSTANCE Instance, LPCSTR Name)
 {
     HOSTRT_GUEST("user32.dll", "LoadIconA", "qqq", (ULONG64)Instance, (ULONG64)Name);
+}
+
+HANDLE WINAPI
+GetPropW(HWND Window, LPCWSTR Name)
+{
+    HOSTRT_GUEST("user32.dll", "GetPropW", "qqq", (ULONG64)Window, (ULONG64)Name);
+}
+#undef HOSTRT_RESULT
+
+#define HOSTRT_RESULT NTSTATUS
+NTSTATUS APIENTRY
+D3DKMTEnumAdapters2(CONST D3DKMT_ENUMADAPTERS2 *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTEnumAdapters2", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTOpenAdapterFromHdc(D3DKMT_OPENADAPTERFROMHDC *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTOpenAdapterFromHdc", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTQueryAdapterInfo(CONST D3DKMT_QUERYADAPTERINFO *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTQueryAdapterInfo", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTCloseAdapter(CONST D3DKMT_CLOSEADAPTER *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTCloseAdapter", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTCreateDevice(D3DKMT_CREATEDEVICE *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTCreateDevice", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTCreateAllocation(D3DKMT_CREATEALLOCATION *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTCreateAllocation", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTDestroyAllocation(CONST D3DKMT_DESTROYALLOCATION *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTDestroyAllocation", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTLock(D3DKMT_LOCK *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTLock", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTUnlock(CONST D3DKMT_UNLOCK *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTUnlock", "wq", (ULONG64)Arguments);
 }
 #undef HOSTRT_RESULT
 

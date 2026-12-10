@@ -60,6 +60,19 @@ HaliAcpiTimerInit(IN ULONG TimerPort,
     //HalaAcpiTimerInit(TimerPort, TimerValExt);
 }
 
+PHYSICAL_ADDRESS HalpHpetPhysicalAddress;
+
+BOOLEAN
+NTAPI
+HalpIsCmosRtcPresent(VOID)
+{
+    PFADT Fadt = &HalpFixedAcpiDescTable;
+
+    if (Fadt->Header.Length < RTL_SIZEOF_THROUGH_FIELD(FADT, boot_arch))
+        return TRUE;
+    return !(Fadt->boot_arch & CMOS_RTC_NOT_PRESENT);
+}
+
 BOOLEAN
 NTAPI
 HalpGetPmTimer(OUT PULONG Port,
@@ -161,6 +174,7 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     NTSTATUS Status;
     PFADT Fadt;
+    PHPET_DESCRIPTION_TABLE Hpet;
     ULONG TableLength;
     PHYSICAL_ADDRESS PhysicalAddress;
 
@@ -213,6 +227,10 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 
     /* Get the debug table for KD */
     HalpDebugPortTable = HalAcpiGetTable(LoaderBlock, DBGP_SIGNATURE);
+
+    Hpet = HalAcpiGetTable(LoaderBlock, HPET_SIGNATURE);
+    if (Hpet != NULL && Hpet->Header.Length >= sizeof(*Hpet) && Hpet->Address.AddressSpaceID == 0)
+        HalpHpetPhysicalAddress = Hpet->Address.Address;
 
     /* Initialize NUMA through the SRAT */
     HalpNumaInitializeStaticConfiguration(LoaderBlock);

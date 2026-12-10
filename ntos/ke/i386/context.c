@@ -43,5 +43,6 @@ KiSwapProcess(
 
     Ke386SetGs(0);
 
+    ASSERT(KiI386IsValidIopmOffset(NewProcess->IopmOffset));
     Pcr->TSS->IoMapBase = NewProcess->IopmOffset;
 }

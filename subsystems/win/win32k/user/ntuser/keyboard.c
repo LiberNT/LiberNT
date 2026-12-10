@@ -854,7 +854,7 @@ SnapWindow(HWND hWnd)
 
     /* If no windows is given, make snapshot of desktop window */
     if (!hWnd)
-        hWnd = IntGetDesktopWindow();
+        hWnd = IntGetInputDesktopWindow();
 
     pWnd = UserGetWindowObject(hWnd);
     if (!pWnd)
@@ -1244,6 +1244,9 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     MSG Msg;
     static BOOL bMenuDownRecently = FALSE;
     BOOL bLangToggled = FALSE;
+
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = FALSE;
 
     /* Get virtual key without shifts (VK_(L|R)* -> VK_*) */
     wSimpleVk = IntSimplifyVk(wVk);
@@ -1867,7 +1870,7 @@ NtUserMapVirtualKeyEx(UINT uCode, UINT uType, DWORD keyboardId, HKL dwhkl)
     {
         PKL pKl;
 
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
         if (pKl)
             pKbdTbl = pKl->spkf->pKbdTbl;
     }
@@ -1944,7 +1947,7 @@ NtUserToUnicodeEx(
     BOOLEAN bDom1 = UserDomainLockExclusive(DLT_ASYNCKEYSTATE);
 
     if (dwhkl)
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
 
     if (!pKl)
     {
@@ -2012,7 +2015,7 @@ NtUserGetKeyNameText(LONG lParam, LPWSTR lpString, int cchSize)
 
     /* Get current keyboard layout */
     pti = PsGetCurrentThreadWin32Thread();
-    pKbdTbl = pti ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
+    pKbdTbl = (pti && pti->KeyboardLayout) ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
 
     if (!pKbdTbl || cchSize < 1)
     {
@@ -2138,7 +2141,7 @@ NtUserVkKeyScanEx(
     {
         // Use given keyboard layout
         if (dwhkl)
-            pKl = UserHklToKbl(dwhkl);
+            pKl = UserHklToTranslationKbl(dwhkl);
     }
     else
     {

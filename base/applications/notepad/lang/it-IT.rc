@@ -106,18 +106,6 @@ BEGIN
     PUSHBUTTON "S&tampante...", psh3, 332, 168, 52, 16
 END
 
-/* Dialog 'Encoding' */
-DIALOG_ENCODING DIALOGEX 0, 0, 256, 44
-STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Codifica"
-BEGIN
-    COMBOBOX ID_ENCODING, 124, 0, 125, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Codifica:", 0x155, 65, 2, 41, 12
-    COMBOBOX ID_EOLN, 124, 18, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Fine linea:", 0x156, 65, 20, 41, 12
-END
-
 /* Dialog 'Go To' */
 DIALOG_GOTO DIALOGEX 0, 0, 165, 50
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
@@ -173,6 +161,8 @@ di memoria libera."
     STRING_CRLF "Windows (CR + LF)"
     STRING_LF "Unix (LF)"
     STRING_CR "Mac (CR)"
+    STRING_ENCODING_LABEL "Codifica:"
+    STRING_EOLN_LABEL "Fine linea:"
     STRING_LINE_COLUMN "Linea %d, colonna %d"
     STRING_PRINTERROR "Impossibile stampare il file '%s'.\n\nControllare che la stampante sia accesa e impostata correttamente."
     STRING_DEFAULTFONT "Lucida Console"

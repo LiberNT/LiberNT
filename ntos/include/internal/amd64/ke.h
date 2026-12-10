@@ -490,6 +490,7 @@ KiIpiSendProcessor(
 #define KiIpiSendProcessor KiIpiSendProcessor
 ULONG64 KiQueryFreezeEpoch(VOID);
 BOOLEAN KiIsFreezeActive(VOID);
+VOID KiWakeFrozenProcessor(_In_ PKPRCB Prcb);
 
 VOID
 NTAPI

@@ -55,6 +55,7 @@ THEMEAPI DrawThemeBackgroundEx(HTHEME,HDC,int,int,const RECT*, const DTBGOPTS*);
 THEMEAPI DrawThemeEdge(HTHEME,HDC,int,int,const RECT*,UINT,UINT, RECT*);
 THEMEAPI DrawThemeIcon(HTHEME,HDC,int,int,const RECT*,HIMAGELIST,int);
 THEMEAPI DrawThemeParentBackground(HWND,HDC,RECT*);
+THEMEAPI DrawThemeParentBackgroundEx(HWND,HDC,DWORD,const RECT*);
 THEMEAPI DrawThemeText(HTHEME,HDC,int,int,LPCWSTR,int,DWORD,DWORD, const RECT*);
 
 #define DTT_GRAYED      0x1
@@ -434,7 +435,6 @@ extern "C" {
 
 /* TODO: LiberNT does not implement the functions below yet */
 BOOL WINAPI BeginPanningFeedback(HWND hwnd);
-HRESULT DrawThemeParentBackgroundEx(HWND hwnd, HDC hdc, DWORD dwFlags, const RECT *prc);
 BOOL WINAPI EndPanningFeedback(HWND hwnd, BOOL fAnimateBack);
 HRESULT GetThemeAnimationProperty(HTHEME hTheme, int iStoryboardId, int iTargetId, TA_PROPERTY eProperty, void *pvProperty, DWORD cbSize, DWORD *pcbSizeOut);
 HRESULT GetThemeAnimationTransform(HTHEME hTheme, int iStoryboardId, int iTargetId, DWORD dwTransformIndex, TA_TRANSFORM *pTransform, DWORD cbSize, DWORD *pcbSizeOut);

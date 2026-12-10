@@ -2198,7 +2198,7 @@ EtwpTraceEventRecord(
     if (DataLength > MAXUSHORT || Reserved > MAXUSHORT)
         return STATUS_INTEGER_OVERFLOW;
 
-    if (DataLength)
+    if (PreviousMode != KernelMode && DataLength)
     {
         Captured = ExAllocatePoolWithTag(PagedPool, DataLength, ETWP_TAG);
         if (!Captured)
@@ -2277,8 +2277,23 @@ EtwpTraceEventRecord(
             RtlCopyMemory(Item + 1, &Header.RelatedActivityId, sizeof(GUID));
             Destination += ExtendedLength;
         }
-        if (DataLength)
+        ASSERT(Captured != NULL || PreviousMode == KernelMode || DataLength == 0);
+        if (Captured)
+        {
             RtlCopyMemory(Destination, Captured, DataLength);
+            Destination += DataLength;
+        }
+        else
+        {
+            for (i = 0; i < Header.DataCount; i++)
+            {
+                if (!Data[i].Size)
+                    continue;
+                RtlCopyMemory(Destination, (PVOID)(ULONG_PTR)Data[i].Ptr, Data[i].Size);
+                Destination += Data[i].Size;
+            }
+        }
+        ASSERT(Destination == (PUCHAR)Record + Total);
 
         InterlockedIncrement((PLONG)&Logger->EventsLogged);
         InterlockedDecrement(&Buffer->ReferenceCount);

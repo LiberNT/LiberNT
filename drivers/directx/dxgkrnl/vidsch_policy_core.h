@@ -156,4 +156,19 @@ VidSchPolicyPreemptCommandIrql(
     return LowIrqlPreemptCommand ? PASSIVE_LEVEL : DISPATCH_LEVEL;
 }
 
+/* D3DKMTSubmitCommand has no try-again status: a full context stream holds the submission back until it drains. */
+FORCEINLINE
+NTSTATUS
+VidSchPolicySubmitRoomStatus(
+    _In_ BOOLEAN DeviceActive,
+    _In_ BOOLEAN ContextDestroying,
+    _In_ BOOLEAN ThreadTerminating)
+{
+    if (!DeviceActive || ContextDestroying)
+        return STATUS_DEVICE_REMOVED;
+    if (ThreadTerminating)
+        return STATUS_THREAD_IS_TERMINATING;
+    return STATUS_PENDING;
+}
+
 #endif /* _VIDSCH_POLICY_CORE_H_ */

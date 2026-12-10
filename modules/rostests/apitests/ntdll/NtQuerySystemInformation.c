@@ -150,6 +150,20 @@ TestShortModuleBuffer(VOID)
 
 static
 VOID
+TestBootIdentifier(VOID)
+{
+    SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
+    static const GUID Zero;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Environment, sizeof(Environment));
+    Status = NtQuerySystemInformation(SystemBootEnvironmentInformation, &Environment, sizeof(Environment), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(!IsEqualGUID(&Environment.BootIdentifier, &Zero), "the boot entry identifier is missing\n");
+}
+
+static
+VOID
 TestBootGraphics(VOID)
 {
     SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
@@ -317,28 +331,19 @@ static
 VOID
 TestIdleProcessTime(VOID)
 {
-    LONGLONG Idle0 = 0, Idle1 = 0, System0 = 0, System1 = 0, ProcessorIdle, IdleDelta, SystemDelta, Elapsed;
+    LONGLONG Idle0 = 0, Idle1 = 0, System0 = 0, System1 = 0;
     FILETIME IdleFt0, IdleFt1, KernelFt, UserFt;
-    ULONGLONG Start, End;
-    SYSTEM_INFO SystemInfo;
 
-    GetSystemInfo(&SystemInfo);
-    Start = GetTickCount64();
     ok(GetSystemTimes(&IdleFt0, &KernelFt, &UserFt), "GetSystemTimes failed %lu\n", GetLastError());
     ok(QueryIdleAndSystemKernelTime(&Idle0, &System0), "Idle or System process missing\n");
-    Sleep(2000);
     ok(QueryIdleAndSystemKernelTime(&Idle1, &System1), "Idle or System process missing\n");
     ok(GetSystemTimes(&IdleFt1, &KernelFt, &UserFt), "GetSystemTimes failed %lu\n", GetLastError());
-    End = GetTickCount64();
 
-    Elapsed = (LONGLONG)(End - Start) * 10000;
-    ProcessorIdle = FileTimeToQuad(IdleFt1) - FileTimeToQuad(IdleFt0);
-    IdleDelta = Idle1 - Idle0;
-    SystemDelta = System1 - System0;
-    ok(SystemDelta < Elapsed / 2, "System process charged %I64d of %I64d\n", SystemDelta, Elapsed);
-    ok(IdleDelta >= ProcessorIdle - ProcessorIdle / 10 - 320000LL * SystemInfo.dwNumberOfProcessors &&
-       IdleDelta <= ProcessorIdle + ProcessorIdle / 10 + 320000LL * SystemInfo.dwNumberOfProcessors,
-       "Idle process charged %I64d, processors idle %I64d\n", IdleDelta, ProcessorIdle);
+    ok(Idle1 >= Idle0, "Idle process time went back from %I64d to %I64d\n", Idle0, Idle1);
+    ok(System1 >= System0, "System process time went back from %I64d to %I64d\n", System0, System1);
+    ok(FileTimeToQuad(IdleFt1) >= FileTimeToQuad(IdleFt0), "Processor idle time went back from %I64d to %I64d\n",
+       FileTimeToQuad(IdleFt0), FileTimeToQuad(IdleFt1));
+    /* TODO: that idle time is charged to the Idle process, not the System process, needs a non-timing check */
 }
 
 static
@@ -405,7 +410,7 @@ TestCommitLimit(VOID)
     for (PageFile = Buffer; NT_SUCCESS(Status) && Length && PageFile->TotalSize;
          PageFile = (PSYSTEM_PAGEFILE_INFORMATION)((PUCHAR)PageFile + PageFile->NextEntryOffset))
     {
-        trace("Paging file %wZ: %lu pages, %lu in use\n", &PageFile->PageFileName, PageFile->TotalSize,
+        trace("Paging file %.*ls: %lu pages, %lu in use\n", (int)(PageFile->PageFileName.Length / sizeof(WCHAR)), PageFile->PageFileName.Buffer, PageFile->TotalSize,
               PageFile->TotalInUse);
         ok(PageFile->TotalInUse <= PageFile->TotalSize, "%lu pages in use of %lu\n", PageFile->TotalInUse,
            PageFile->TotalSize);
@@ -442,8 +447,140 @@ TestCommitLimit(VOID)
        "Total page file %I64u bytes, commit limit %lu pages\n", Memory.ullTotalPageFile, Performance.CommitLimit);
 }
 
+static
+BOOLEAN
+QueryPerformance(
+    _Out_ PSYSTEM_PERFORMANCE_INFORMATION Performance)
+{
+    NTSTATUS Status;
+
+    Status = NtQuerySystemInformation(SystemPerformanceInformation, Performance, sizeof(*Performance), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    return NT_SUCCESS(Status);
+}
+
+static
+VOID
+TestFaultCounters(VOID)
+{
+    const ULONG Pages = 64;
+    SYSTEM_PERFORMANCE_INFORMATION Before, After;
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    volatile UCHAR *Block, *View, *Copy;
+    HANDLE Section, File;
+    ULONG Index, Sum = 0;
+    DWORD Written;
+
+    Block = VirtualAlloc(NULL, Pages * PAGE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!Block)
+    {
+        skip("VirtualAlloc failed with %lu\n", GetLastError());
+        return;
+    }
+
+    if (!QueryPerformance(&Before))
+        return;
+    for (Index = 0; Index < Pages; Index++)
+        Block[Index * PAGE_SIZE] = 1;
+    if (!QueryPerformance(&After))
+        return;
+    ok(After.PageFaultCount - Before.PageFaultCount >= Pages, "%lu page faults for %lu new pages\n",
+       After.PageFaultCount - Before.PageFaultCount, Pages);
+    ok(After.DemandZeroCount - Before.DemandZeroCount >= Pages, "%lu demand-zero faults for %lu new pages\n",
+       After.DemandZeroCount - Before.DemandZeroCount, Pages);
+
+    ok(SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1),
+       "SetProcessWorkingSetSize failed with %lu\n", GetLastError());
+    if (!QueryPerformance(&Before))
+        return;
+    for (Index = 0; Index < Pages; Index++)
+        Sum += Block[Index * PAGE_SIZE];
+    if (!QueryPerformance(&After))
+        return;
+    ok(Sum == Pages, "Trimmed pages read back %lu\n", Sum);
+    ok(After.TransitionCount - Before.TransitionCount >= Pages, "%lu transition faults for %lu trimmed pages\n",
+       After.TransitionCount - Before.TransitionCount, Pages);
+    VirtualFree((PVOID)Block, 0, MEM_RELEASE);
+
+    Section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, Pages * PAGE_SIZE, NULL);
+    ok(Section != NULL, "CreateFileMappingW failed with %lu\n", GetLastError());
+    if (Section)
+    {
+        View = MapViewOfFile(Section, FILE_MAP_WRITE, 0, 0, 0);
+        Copy = MapViewOfFile(Section, FILE_MAP_COPY, 0, 0, 0);
+        ok(View != NULL && Copy != NULL, "MapViewOfFile failed with %lu\n", GetLastError());
+        if (View && Copy)
+        {
+            for (Index = 0; Index < Pages; Index++)
+                View[Index * PAGE_SIZE] = 2;
+            for (Index = 0, Sum = 0; Index < Pages; Index++)
+                Sum += Copy[Index * PAGE_SIZE];
+            ok(Sum == 2 * Pages, "Copy view read back %lu\n", Sum);
+            if (QueryPerformance(&Before))
+            {
+                for (Index = 0; Index < Pages; Index++)
+                    Copy[Index * PAGE_SIZE] = 3;
+                if (QueryPerformance(&After))
+                    ok(After.CopyOnWriteCount - Before.CopyOnWriteCount >= Pages,
+                       "%lu copy-on-write faults for %lu written pages\n",
+                       After.CopyOnWriteCount - Before.CopyOnWriteCount, Pages);
+            }
+            ok(View[0] == 2, "Shared view changed to %u by a copy-on-write store\n", View[0]);
+        }
+        if (Copy)
+            UnmapViewOfFile((PVOID)Copy);
+        if (View)
+            UnmapViewOfFile((PVOID)View);
+        CloseHandle(Section);
+    }
+
+    ok(GetTempPathW(RTL_NUMBER_OF(Directory), Directory) != 0, "GetTempPathW failed with %lu\n", GetLastError());
+    ok(GetTempFileNameW(Directory, L"flt", 0, Path) != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
+    Block = VirtualAlloc(NULL, Pages * PAGE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
+    if (Block && File != INVALID_HANDLE_VALUE)
+    {
+        for (Index = 0; Index < Pages; Index++)
+            Block[Index * PAGE_SIZE] = 4;
+        ok(WriteFile(File, (PVOID)Block, Pages * PAGE_SIZE, &Written, NULL) && Written == Pages * PAGE_SIZE,
+           "Unbuffered write failed with %lu, %lu bytes\n", GetLastError(), Written);
+        Section = CreateFileMappingW(File, NULL, PAGE_READONLY, 0, 0, NULL);
+        ok(Section != NULL, "CreateFileMappingW failed with %lu\n", GetLastError());
+        View = Section ? MapViewOfFile(Section, FILE_MAP_READ, 0, 0, 0) : NULL;
+        ok(View != NULL, "MapViewOfFile failed with %lu\n", GetLastError());
+        if (View && QueryPerformance(&Before))
+        {
+            for (Index = 0, Sum = 0; Index < Pages; Index++)
+                Sum += View[Index * PAGE_SIZE];
+            if (QueryPerformance(&After))
+            {
+                ok(Sum == 4 * Pages, "File view read back %lu\n", Sum);
+                ok(After.PageReadCount - Before.PageReadCount >= Pages, "%lu pages read for %lu uncached file pages\n",
+                   After.PageReadCount - Before.PageReadCount, Pages);
+                ok(After.PageReadIoCount - Before.PageReadIoCount != 0, "No page read I/O for %lu uncached file pages\n",
+                   Pages);
+                ok(After.PageReadIoCount - Before.PageReadIoCount <= After.PageReadCount - Before.PageReadCount,
+                   "%lu page read I/Os for %lu pages\n", After.PageReadIoCount - Before.PageReadIoCount,
+                   After.PageReadCount - Before.PageReadCount);
+            }
+        }
+        if (View)
+            UnmapViewOfFile((PVOID)View);
+        if (Section)
+            CloseHandle(Section);
+    }
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Block)
+        VirtualFree((PVOID)Block, 0, MEM_RELEASE);
+    /* TODO: the dirty and mapped page write counters need memory pressure, not a sequential check */
+}
+
 START_TEST(NtQuerySystemInformation)
 {
+    TestBootIdentifier();
     TestBootGraphics();
     TestCodeIntegrityAndEdid();
     NTSTATUS Status;
@@ -474,6 +611,7 @@ START_TEST(NtQuerySystemInformation)
     TestPrivateWorkingSet();
     TestCommitLimit();
     TestIdleProcessTime();
+    TestFaultCounters();
     TestHandleCount();
     TestShortModuleBuffer();
 

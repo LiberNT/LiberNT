@@ -68,7 +68,11 @@ START_TEST(render_only)
         {
             ++RenderOnly;
             Hr = Adapter->EnumOutputs(0, &Output);
-            ok(Hr == DXGI_ERROR_NOT_FOUND, "render-only adapter %u enumerated an output: %#lx\n", i, Hr);
+            if (i == 0 && (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+                Desc.VendorId == 0x1414 && Desc.DeviceId == 0x008c)
+                ok(Hr == S_OK, "projected primary render-only adapter 0 has no output: %#lx\n", Hr);
+            else
+                ok(Hr == DXGI_ERROR_NOT_FOUND, "render-only adapter %u enumerated an output: %#lx\n", i, Hr);
             if (Output)
                 Output->Release();
         }

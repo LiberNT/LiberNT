@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 
 #define COBJMACROS
@@ -149,6 +150,28 @@ static ULONG WINAPI CommonEncoderFrame_Release(IWICBitmapFrameEncode *iface)
     return ref;
 }
 
+static BOOL frame_has_fixed_ifd_block(const CommonEncoderFrame *frame)
+{
+    return IsEqualGUID(&frame->parent->encoder_info.container_format, &GUID_ContainerFormatWmp);
+}
+
+static HRESULT initialize_wmp_metadata(CommonEncoderFrame *frame)
+{
+    IWICMetadataWriter *writer;
+    HRESULT hr;
+
+    assert(!frame->metadata_count);
+    hr = IfdMetadataWriter_CreateInstance(&IID_IWICMetadataWriter, (void **)&writer);
+    if (FAILED(hr)) return hr;
+    if (!wincodecs_array_reserve((void **)&frame->metadata, &frame->metadata_capacity, 1, sizeof(*frame->metadata)))
+    {
+        IWICMetadataWriter_Release(writer);
+        return E_OUTOFMEMORY;
+    }
+    frame->metadata[frame->metadata_count++] = writer;
+    return S_OK;
+}
+
 static HRESULT initialize_jpeg_metadata(CommonEncoderFrame *frame)
 {
     IWICMetadataWriter *writer;
@@ -189,6 +212,8 @@ static HRESULT WINAPI CommonEncoderFrame_Initialize(IWICBitmapFrameEncode *iface
 
     TRACE("(%p,%p)\n", iface, pIEncoderOptions);
 
+    options.image_quality = 0.9f;
+
     if (pIEncoderOptions)
     {
         for (i=0; This->parent->encoder_info.encoder_options[i] != ENCODER_OPTION_END; i++)
@@ -225,6 +250,10 @@ static HRESULT WINAPI CommonEncoderFrame_Initialize(IWICBitmapFrameEncode *iface
                 break;
             case ENCODER_OPTION_SUPPRESS_APP0:
                 suppress_app0 = V_VT(val) == VT_BOOL && V_BOOL(val) != VARIANT_FALSE;
+                break;
+            case ENCODER_OPTION_IMAGE_QUALITY:
+                if (V_VT(val) == VT_R4 && V_R4(val) >= 0.0f && V_R4(val) <= 1.0f)
+                    options.image_quality = V_R4(val);
                 break;
             default:
                 break;
@@ -292,6 +321,10 @@ static HRESULT WINAPI CommonEncoderFrame_SetSize(IWICBitmapFrameEncode *iface,
     if (!This->initialized || This->frame_created)
     {
         hr = WINCODEC_ERR_WRONGSTATE;
+    }
+    else if (!uiWidth || !uiHeight)
+    {
+        hr = E_INVALIDARG;
     }
     else
     {
@@ -493,17 +526,109 @@ static void free_frame_metadata(struct encoder_metadata *metadata, UINT count)
     free(metadata);
 }
 
-static HRESULT serialize_frame_metadata(CommonEncoderFrame *frame, struct encoder_metadata **data,
-        UINT *metadata_count, ULONGLONG *revision)
+static HRESULT persist_frame_metadata_writer(IWICMetadataWriter *writer, struct encoder_metadata *metadata)
 {
-    IWICMetadataWriter **writers;
-    struct encoder_metadata *metadata;
     IWICPersistStream *persist;
     IStream *stream;
     LARGE_INTEGER move = {{0}};
     STATSTG stat;
     ULONG read;
+    HRESULT hr;
+
+    assert(!metadata->data);
+    hr = IWICMetadataWriter_QueryInterface(writer, &IID_IWICPersistStream, (void **)&persist);
+    if (FAILED(hr)) return hr;
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICPersistStream_SaveEx(persist, stream, WICPersistOptionLittleEndian, FALSE);
+        if (SUCCEEDED(hr)) hr = IStream_Stat(stream, &stat, STATFLAG_NONAME);
+        if (SUCCEEDED(hr) && stat.cbSize.QuadPart > MAXDWORD) hr = WINCODEC_ERR_TOOMUCHMETADATA;
+        if (SUCCEEDED(hr))
+        {
+            metadata->size = stat.cbSize.LowPart;
+            metadata->data = malloc(metadata->size ? metadata->size : 1);
+            if (!metadata->data) hr = E_OUTOFMEMORY;
+            else
+            {
+                hr = IStream_Seek(stream, move, STREAM_SEEK_SET, NULL);
+                if (SUCCEEDED(hr)) hr = IStream_Read(stream, metadata->data, metadata->size, &read);
+                if (SUCCEEDED(hr) && read != metadata->size) hr = WINCODEC_ERR_STREAMREAD;
+            }
+        }
+        IStream_Release(stream);
+    }
+    IWICPersistStream_Release(persist);
+    return hr;
+}
+
+static HRESULT append_wmp_sub_block(IUnknown *unknown, struct encoder_metadata *metadata, UINT capacity, UINT *used)
+{
+    IWICMetadataWriter *writer;
+    GUID format;
+    HRESULT hr;
+
+    if (!unknown) return E_INVALIDARG;
+    hr = IUnknown_QueryInterface(unknown, &IID_IWICMetadataWriter, (void **)&writer);
+    if (FAILED(hr)) return hr;
+    hr = IWICMetadataWriter_GetMetadataFormat(writer, &format);
+    /* TODO: nested blocks other than Exif and GPS in a WMP frame IFD are not written. */
+    if (SUCCEEDED(hr) && (IsEqualGUID(&format, &GUID_MetadataFormatExif) || IsEqualGUID(&format, &GUID_MetadataFormatGps)))
+    {
+        if (*used >= capacity) hr = WINCODEC_ERR_TOOMUCHMETADATA;
+        else
+        {
+            metadata[*used].format = format;
+            hr = persist_frame_metadata_writer(writer, &metadata[*used]);
+            if (SUCCEEDED(hr)) ++*used;
+        }
+    }
+    IWICMetadataWriter_Release(writer);
+    return hr;
+}
+
+static HRESULT serialize_wmp_frame_ifd(IWICMetadataWriter *ifd, struct encoder_metadata *metadata,
+        UINT capacity, UINT *used)
+{
+    IWICMetadataWriter *flat;
+    PROPVARIANT schema, id, value;
     UINT count, i;
+    HRESULT hr;
+
+    hr = IfdMetadataWriter_CreateInstance(&IID_IWICMetadataWriter, (void **)&flat);
+    if (FAILED(hr)) return hr;
+    hr = IWICMetadataWriter_GetCount(ifd, &count);
+    for (i = 0; SUCCEEDED(hr) && i < count; ++i)
+    {
+        PropVariantInit(&schema);
+        PropVariantInit(&id);
+        PropVariantInit(&value);
+        hr = IWICMetadataWriter_GetValueByIndex(ifd, i, &schema, &id, &value);
+        if (SUCCEEDED(hr) && value.vt == VT_UNKNOWN) hr = append_wmp_sub_block(value.punkVal, metadata, capacity, used);
+        else if (SUCCEEDED(hr)) hr = IWICMetadataWriter_SetValue(flat, &schema, &id, &value);
+        PropVariantClear(&schema);
+        PropVariantClear(&id);
+        PropVariantClear(&value);
+    }
+    if (SUCCEEDED(hr) && *used >= capacity) hr = WINCODEC_ERR_TOOMUCHMETADATA;
+    if (SUCCEEDED(hr))
+    {
+        metadata[*used].format = GUID_MetadataFormatIfd;
+        hr = persist_frame_metadata_writer(flat, &metadata[*used]);
+        if (SUCCEEDED(hr)) ++*used;
+    }
+    IWICMetadataWriter_Release(flat);
+    return hr;
+}
+
+static HRESULT serialize_frame_metadata(CommonEncoderFrame *frame, struct encoder_metadata **data,
+        UINT *metadata_count, ULONGLONG *revision)
+{
+    IWICMetadataWriter **writers;
+    struct encoder_metadata *metadata;
+    GUID format;
+    UINT count, capacity, used = 0, i;
+    BOOL fixed_ifd = frame_has_fixed_ifd_block(frame);
     HRESULT hr = S_OK;
 
     EnterCriticalSection(&frame->parent->lock);
@@ -518,13 +643,16 @@ static HRESULT serialize_frame_metadata(CommonEncoderFrame *frame, struct encode
         }
     LeaveCriticalSection(&frame->parent->lock);
     if (!writers) return E_OUTOFMEMORY;
-    metadata = calloc(count ? count : 1, sizeof(*metadata));
+    assert(!fixed_ifd || count == 1);
+    /* A WMP frame IFD is written as its own entries plus its Exif and GPS blocks. */
+    capacity = fixed_ifd ? 3 : count;
+    metadata = calloc(capacity ? capacity : 1, sizeof(*metadata));
     if (!metadata) hr = E_OUTOFMEMORY;
     for (i = 0; SUCCEEDED(hr) && i < count; ++i)
     {
-        hr = IWICMetadataWriter_GetMetadataFormat(writers[i], &metadata[i].format);
+        hr = IWICMetadataWriter_GetMetadataFormat(writers[i], &format);
         if (FAILED(hr)) break;
-        if (IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0) && frame->encoder_frame.dpix && frame->encoder_frame.dpiy)
+        if (IsEqualGUID(&format, &GUID_MetadataFormatApp0))
         {
             PROPVARIANT id, value;
             id.vt = VT_UI2;
@@ -541,40 +669,34 @@ static HRESULT serialize_frame_metadata(CommonEncoderFrame *frame, struct encode
             if (SUCCEEDED(hr)) hr = IWICMetadataWriter_SetValue(writers[i], NULL, &id, &value);
             if (FAILED(hr)) break;
         }
-        hr = IWICMetadataWriter_QueryInterface(writers[i], &IID_IWICPersistStream, (void **)&persist);
-        if (FAILED(hr)) break;
-        hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
-        if (SUCCEEDED(hr))
+        /* TODO: quantization tables supplied as JPEG table blocks are not applied to the encoder. */
+        if (IsEqualGUID(&format, &GUID_MetadataFormatJpegChrominance) ||
+                IsEqualGUID(&format, &GUID_MetadataFormatJpegLuminance))
+            continue;
+        if (fixed_ifd)
         {
-            hr = IWICPersistStream_SaveEx(persist, stream, WICPersistOptionLittleEndian, FALSE);
-            if (SUCCEEDED(hr)) hr = IStream_Stat(stream, &stat, STATFLAG_NONAME);
-            if (SUCCEEDED(hr) && stat.cbSize.QuadPart > MAXDWORD) hr = WINCODEC_ERR_TOOMUCHMETADATA;
-            if (SUCCEEDED(hr))
-            {
-                metadata[i].size = stat.cbSize.LowPart;
-                metadata[i].data = malloc(metadata[i].size ? metadata[i].size : 1);
-                if (!metadata[i].data) hr = E_OUTOFMEMORY;
-                else
-                {
-                    hr = IStream_Seek(stream, move, STREAM_SEEK_SET, NULL);
-                    if (SUCCEEDED(hr)) hr = IStream_Read(stream, metadata[i].data, metadata[i].size, &read);
-                    if (SUCCEEDED(hr) && read != metadata[i].size) hr = WINCODEC_ERR_STREAMREAD;
-                }
-            }
-            IStream_Release(stream);
+            assert(IsEqualGUID(&format, &GUID_MetadataFormatIfd));
+            hr = serialize_wmp_frame_ifd(writers[i], metadata, capacity, &used);
         }
-        IWICPersistStream_Release(persist);
+        else
+        {
+            assert(used < capacity);
+            metadata[used].format = format;
+            hr = persist_frame_metadata_writer(writers[i], &metadata[used]);
+            if (SUCCEEDED(hr)) ++used;
+        }
     }
     for (i = 0; i < count; ++i) IWICMetadataWriter_Release(writers[i]);
     free(writers);
     if (FAILED(hr))
     {
-        if (metadata) free_frame_metadata(metadata, count);
+        if (metadata) free_frame_metadata(metadata, capacity);
     }
     else
     {
+        assert(used <= capacity);
         *data = metadata;
-        *metadata_count = count;
+        *metadata_count = used;
     }
     return hr;
 }
@@ -589,8 +711,12 @@ static HRESULT WINAPI CommonEncoderFrame_Commit(IWICBitmapFrameEncode *iface)
 
     TRACE("(%p)\n", iface);
     EnterCriticalSection(&This->parent->lock);
-    hr = !This->frame_created || This->lines_written != This->encoder_frame.height ||
-            This->committed || This->committing ? WINCODEC_ERR_WRONGSTATE : S_OK;
+    if (!This->frame_created || This->committed || This->committing)
+        hr = WINCODEC_ERR_WRONGSTATE;
+    else if (This->lines_written != This->encoder_frame.height)
+        hr = WINCODEC_ERR_UNEXPECTEDSIZE;
+    else
+        hr = S_OK;
     if (SUCCEEDED(hr)) This->committing = TRUE;
     LeaveCriticalSection(&This->parent->lock);
     if (FAILED(hr)) return hr;
@@ -862,6 +988,7 @@ static HRESULT WINAPI CommonEncoderFrame_Block_GetWriterByIndex(IWICMetadataBloc
     CommonEncoderFrame *frame = impl_from_IWICMetadataBlockWriter(iface);
     HRESULT hr = S_OK;
     if (!writer) return E_INVALIDARG;
+    if (frame_has_fixed_ifd_block(frame) && index) return E_INVALIDARG;
     *writer = NULL;
     EnterCriticalSection(&frame->parent->lock);
     if (index >= frame->metadata_count) hr = WINCODEC_ERR_PROPERTYNOTFOUND;
@@ -908,11 +1035,11 @@ static HRESULT check_frame_metadata_writer(CommonEncoderFrame *frame, IWICMetada
     hr = IWICMetadataWriter_GetMetadataFormat(writer, &format);
     if (FAILED(hr)) return hr;
     if (IsEqualGUID(&frame->parent->encoder_info.container_format, &GUID_ContainerFormatJpeg))
-        return IsEqualGUID(&format, &GUID_MetadataFormatApp0) || IsEqualGUID(&format, &GUID_MetadataFormatApp1) ?
-                S_OK : WINCODEC_ERR_UNSUPPORTEDOPERATION;
-    if (IsEqualGUID(&frame->parent->encoder_info.container_format, &GUID_ContainerFormatWmp))
-        return IsEqualGUID(&format, &GUID_MetadataFormatExif) || IsEqualGUID(&format, &GUID_MetadataFormatGps) ?
-                S_OK : WINCODEC_ERR_UNSUPPORTEDOPERATION;
+        return IsEqualGUID(&format, &GUID_MetadataFormatApp0) || IsEqualGUID(&format, &GUID_MetadataFormatApp1) ||
+                IsEqualGUID(&format, &GUID_MetadataFormatJpegChrominance) ||
+                IsEqualGUID(&format, &GUID_MetadataFormatJpegLuminance) ? S_OK : WINCODEC_ERR_UNSUPPORTEDOPERATION;
+    if (frame_has_fixed_ifd_block(frame))
+        return IsEqualGUID(&format, &GUID_MetadataFormatIfd) ? S_OK : E_INVALIDARG;
     return WINCODEC_ERR_UNSUPPORTEDOPERATION;
 }
 
@@ -928,6 +1055,8 @@ static HRESULT WINAPI CommonEncoderFrame_Block_InitializeFromBlockReader(IWICMet
     if (!reader) return E_INVALIDARG;
     hr = IWICMetadataBlockReader_GetCount(reader, &count);
     if (FAILED(hr)) return hr;
+    /* TODO: the result for a WMP frame and a reader without exactly one IFD block is unmeasured; it is refused. */
+    if (frame_has_fixed_ifd_block(frame) && count != 1) return E_INVALIDARG;
     if (!(writers = calloc(count ? count : 1, sizeof(*writers)))) return E_OUTOFMEMORY;
     for (i = 0; i < count; ++i)
     {
@@ -965,7 +1094,10 @@ static HRESULT WINAPI CommonEncoderFrame_Block_InitializeFromBlockReader(IWICMet
 static HRESULT WINAPI CommonEncoderFrame_Block_AddWriter(IWICMetadataBlockWriter *iface, IWICMetadataWriter *writer)
 {
     CommonEncoderFrame *frame = impl_from_IWICMetadataBlockWriter(iface);
-    HRESULT hr = check_frame_metadata_writer(frame, writer);
+    HRESULT hr;
+    if (!writer) return E_INVALIDARG;
+    if (frame_has_fixed_ifd_block(frame)) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+    hr = check_frame_metadata_writer(frame, writer);
     if (FAILED(hr)) return hr;
     EnterCriticalSection(&frame->parent->lock);
     if (!frame->initialized || frame->committed || frame->committing) hr = WINCODEC_ERR_WRONGSTATE;
@@ -990,7 +1122,8 @@ static HRESULT WINAPI CommonEncoderFrame_Block_SetWriterByIndex(IWICMetadataBloc
     HRESULT hr = check_frame_metadata_writer(frame, writer);
     if (FAILED(hr)) return hr;
     EnterCriticalSection(&frame->parent->lock);
-    if (!frame->initialized || frame->committed || frame->committing) hr = WINCODEC_ERR_WRONGSTATE;
+    if (frame_has_fixed_ifd_block(frame) && index) hr = E_INVALIDARG;
+    else if (!frame->initialized || frame->committed || frame->committing) hr = WINCODEC_ERR_WRONGSTATE;
     else if (index >= frame->metadata_count) hr = WINCODEC_ERR_PROPERTYNOTFOUND;
     else
     {
@@ -1009,6 +1142,7 @@ static HRESULT WINAPI CommonEncoderFrame_Block_RemoveWriterByIndex(IWICMetadataB
     CommonEncoderFrame *frame = impl_from_IWICMetadataBlockWriter(iface);
     IWICMetadataWriter *writer = NULL;
     HRESULT hr = S_OK;
+    if (frame_has_fixed_ifd_block(frame)) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
     EnterCriticalSection(&frame->parent->lock);
     if (!frame->initialized || frame->committed || frame->committing) hr = WINCODEC_ERR_WRONGSTATE;
     else if (index >= frame->metadata_count) hr = WINCODEC_ERR_PROPERTYNOTFOUND;
@@ -1078,6 +1212,17 @@ static HRESULT WINAPI CommonEncoder_CreateNewFrame(IWICBitmapEncoder *iface,
     result->ref = 1;
     result->parent = This;
 
+    if (frame_has_fixed_ifd_block(result))
+    {
+        hr = initialize_wmp_metadata(result);
+        if (FAILED(hr))
+        {
+            LeaveCriticalSection(&This->lock);
+            free(result);
+            return hr;
+        }
+    }
+
     if (ppIEncoderOptions)
     {
         for (opts_length = 0; This->encoder_info.encoder_options[opts_length] < ENCODER_OPTION_END; opts_length++)
@@ -1089,6 +1234,8 @@ static HRESULT WINAPI CommonEncoder_CreateNewFrame(IWICBitmapEncoder *iface,
         if (FAILED(hr))
         {
             LeaveCriticalSection(&This->lock);
+            while (result->metadata_count) IWICMetadataWriter_Release(result->metadata[--result->metadata_count]);
+            free(result->metadata);
             free(result);
             return hr;
         }

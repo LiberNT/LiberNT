@@ -10,6 +10,7 @@
 
 typedef int (__cdecl *PFN_FPCLASS)(double);
 typedef int (__cdecl *PFN_FPCLASSF)(float);
+typedef int (__cdecl *PFN_FPCLASS_BITS)(unsigned __int64);
 
 static PFN_FPCLASS p_fpclass;
 static PFN_FPCLASSF p_fpclassf;
@@ -79,7 +80,12 @@ Check64(const FPCLASS64_CASE *Case)
     int CaseNo = ++TestCase;
 
     Input.Bits = Case->Bits;
+#if defined(_M_IX86)
+    /* An x87 load quiets a signaling NaN, so the cdecl argument is written as its bit pattern */
+    Result = ((PFN_FPCLASS_BITS)p_fpclass)(Case->Bits);
+#else
     Result = p_fpclass(Input.Value);
+#endif
     trace("case %d bits64 %I64x result %d\n", CaseNo, Case->Bits, Result);
     ok(Result == Case->Expected, "case %d bits64 %I64x result %d, expected %d\n",
        CaseNo, Case->Bits, Result, Case->Expected);

@@ -5385,6 +5385,114 @@ static GpStatus METAFILE_AddPenObject(GpMetafile *metafile, GpPen *pen, DWORD *i
     return Ok;
 }
 
+#ifdef __REACTOS__
+/* An EMF-only metafile gets the stroke as GDI records, drawn in 1/16 device units with a geometric pen */
+static GpStatus METAFILE_EmfDrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path)
+{
+    static const XFORM to_sixteenths = { 1.0f / 16.0f, 0.0f, 0.0f, 1.0f / 16.0f, 0.0f, 0.0f };
+    static const XFORM from_sixteenths = { 16.0f, 0.0f, 0.0f, 16.0f, 0.0f, 0.0f };
+    HDC hdc = metafile->record_dc;
+    GpPointF *points;
+    POINT *gdi_points;
+    LOGBRUSH lb;
+    HPEN gdi_pen;
+    HGDIOBJ old_pen, old_brush;
+    FLOAT old_miter;
+    DWORD style;
+    REAL width;
+    INT i, start;
+
+    if (pen->brush->bt != BrushTypeSolidColor || pen->dash != DashStyleSolid || pen->customstart || pen->customend)
+    {
+        /* TODO: textured, dashed and custom-capped pens on EMF-only metafiles */
+        FIXME("unsupported pen\n");
+        return NotImplemented;
+    }
+    for (i = 0; i < path->pathdata.Count; i++)
+    {
+        if ((path->pathdata.Types[i] & PathPointTypePathTypeMask) == PathPointTypeBezier)
+        {
+            /* TODO: curves on EMF-only metafiles */
+            FIXME("curves not supported\n");
+            return NotImplemented;
+        }
+    }
+
+    points = malloc(path->pathdata.Count * sizeof(*points));
+    gdi_points = malloc(path->pathdata.Count * sizeof(*gdi_points));
+    if (!points || !gdi_points)
+    {
+        free(points);
+        free(gdi_points);
+        return OutOfMemory;
+    }
+    memcpy(points, path->pathdata.Points, path->pathdata.Count * sizeof(*points));
+    GdipTransformPoints(metafile->record_graphics, CoordinateSpaceDevice, CoordinateSpaceWorld, points, path->pathdata.Count);
+    METAFILE_AdjustFrame(metafile, points, path->pathdata.Count);
+    for (i = 0; i < path->pathdata.Count; i++)
+    {
+        gdi_points[i].x = gdip_round(points[i].X * 16.0f);
+        gdi_points[i].y = gdip_round(points[i].Y * 16.0f);
+    }
+
+    if (pen->unit == UnitPixel)
+        width = pen->width;
+    else
+    {
+        /* FIXME: a pen in other units is measured without the world transform */
+        width = units_to_pixels(pen->width, pen->unit == UnitWorld ? metafile->record_graphics->unit : pen->unit,
+                                metafile->record_graphics->xres, metafile->printer_display);
+    }
+
+    style = PS_GEOMETRIC;
+    switch (pen->endcap)
+    {
+    case LineCapSquare: style |= PS_ENDCAP_SQUARE; break;
+    case LineCapRound: style |= PS_ENDCAP_ROUND; break;
+    default: style |= PS_ENDCAP_FLAT; break;
+    }
+    switch (pen->join)
+    {
+    case LineJoinBevel: style |= PS_JOIN_BEVEL; break;
+    case LineJoinRound: style |= PS_JOIN_ROUND; break;
+    default: style |= PS_JOIN_MITER; break;
+    }
+    lb.lbStyle = BS_SOLID;
+    lb.lbColor = ARGB2COLORREF(((GpSolidFill *)pen->brush)->color);
+    lb.lbHatch = 0;
+
+    SaveDC(hdc);
+    SetICMMode(hdc, ICM_OFF);
+    SetMiterLimit(hdc, pen->miterlimit, &old_miter);
+    ModifyWorldTransform(hdc, &to_sixteenths, MWT_LEFTMULTIPLY);
+    gdi_pen = ExtCreatePen(style, gdip_round(width * 16.0f), &lb, 0, NULL);
+    old_pen = SelectObject(hdc, gdi_pen);
+    old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+
+    for (start = 0; start < path->pathdata.Count; start = i)
+    {
+        for (i = start + 1; i < path->pathdata.Count &&
+             (path->pathdata.Types[i] & PathPointTypePathTypeMask) != PathPointTypeStart; i++)
+            ;
+        if (path->pathdata.Types[i - 1] & PathPointTypeCloseSubpath)
+            Polygon(hdc, &gdi_points[start], i - start);
+        else
+            Polyline(hdc, &gdi_points[start], i - start);
+    }
+
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    ModifyWorldTransform(hdc, &from_sixteenths, MWT_LEFTMULTIPLY);
+    DeleteObject(gdi_pen);
+    SetMiterLimit(hdc, old_miter, NULL);
+    RestoreDC(hdc, -1);
+
+    free(points);
+    free(gdi_points);
+    return Ok;
+}
+#endif
+
 GpStatus METAFILE_DrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path)
 {
     EmfPlusDrawPath *draw_path_record;
@@ -5394,8 +5502,12 @@ GpStatus METAFILE_DrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path)
 
     if (metafile->metafile_type == MetafileTypeEmf)
     {
+#ifdef __REACTOS__
+        return METAFILE_EmfDrawPath(metafile, pen, path);
+#else
         FIXME("stub!\n");
         return NotImplemented;
+#endif
     }
 
     stat = METAFILE_AddPenObject(metafile, pen, &pen_id);

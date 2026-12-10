@@ -49,6 +49,7 @@ typedef enum _MI_TRIM_CLASS
 typedef struct _MI_PROCESS_COUNTERS
 {
     ULONG64 PageFaultCount;
+    ULONG64 HardFaultCount;
     ULONG64 WorkingSetSize;
     ULONG64 PrivateWorkingSetSize;
     ULONG64 PeakWorkingSetSize;

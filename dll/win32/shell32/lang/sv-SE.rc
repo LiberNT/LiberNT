@@ -940,6 +940,7 @@ BEGIN
     IDS_ANY_FILE "%s-fil"
 
     IDS_OPEN_VERB "Ö&ppna"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "&Utforska"
     IDS_RUNAS_VERB "Kör som..."
     IDS_EDIT_VERB "Redigera"
@@ -957,6 +958,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Standard allokeringsstorlek"
     IDS_COPY_OF "Kopia av"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Det finns inget LiberNT-program konfigurerat för att öppna filer av den här typen."
 

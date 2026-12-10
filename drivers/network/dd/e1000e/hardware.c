@@ -2001,6 +2001,12 @@ E1000RecognizeHardware(
         return TRUE;
     }
 
+    if (E1000IgcRecognize(Adapter))
+    {
+        DPRINT1("E1000: Device recognized: Intel I225/I226 DeviceId=0x%04x\n", Adapter->DeviceId);
+        return TRUE;
+    }
+
     for (n = 0; n < ARRAYSIZE(SupportedDevices); ++n)
     {
         if (SupportedDevices[n] == Adapter->DeviceId)
@@ -2053,6 +2059,8 @@ E1000ResetHardware(
 
     if (Adapter->IsPchLan)
         return E1000PchResetHardware(Adapter);
+    if (Adapter->IsIgc)
+        return E1000IgcResetHardware(Adapter);
 
     /* Disable interrupts */
     E1000_WRITE_REG(Adapter, E1000_REG_IMC, 0xFFFFFFFF);
@@ -2127,6 +2135,14 @@ E1000SetupLink(
     CtrlValue &= ~(E1000_CTRL_FRCSPD | E1000_CTRL_FRCDPLX);
     E1000_WRITE_REG(Adapter, E1000_REG_CTRL, CtrlValue);
 
+    if (Adapter->IsIgc)
+    {
+        NDIS_STATUS Status = E1000IgcStartQueues(Adapter);
+
+        if (Status != NDIS_STATUS_SUCCESS)
+            return Status;
+    }
+
     /* Enable transmitter */
     TctlValue = E1000_READ_REG(Adapter, E1000_REG_TCTL) & ~(E1000_TCTL_CT_MASK | E1000_TCTL_COLD_MASK);
     TctlValue |= E1000_TCTL_EN |         /* Enable TX */
@@ -2136,7 +2152,7 @@ E1000SetupLink(
     E1000_WRITE_REG(Adapter, E1000_REG_TCTL, TctlValue);
 
     /* Configure IPG (Inter-Packet Gap) */
-    if (!Adapter->IsPchLan)
+    if (!Adapter->IsPchLan && !Adapter->IsIgc)
     {
         E1000_WRITE_REG(Adapter, E1000_REG_TIPG,
                         E1000_TIPG_IPGT_DEF | E1000_TIPG_IPGR1_DEF | E1000_TIPG_IPGR2_DEF);
@@ -2208,6 +2224,8 @@ E1000UpdateLinkStatus(
     /* Link speed */
     SpeedIndex = (DeviceStatus & E1000_STATUS_SPEEDMASK) >> E1000_STATUS_SPEEDSHIFT;
     Adapter->LinkSpeed = SpeedValues[SpeedIndex];
+    if (Adapter->IsIgc && (DeviceStatus & E1000_IGC_STATUS_SPEED_2500))
+        Adapter->LinkSpeed = E1000_LINK_SPEED_2500MBPS;
 
     /* Duplex mode */
     Adapter->FullDuplex = (DeviceStatus & E1000_STATUS_FD) ? TRUE : FALSE;

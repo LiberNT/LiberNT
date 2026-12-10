@@ -77,7 +77,7 @@ START_TEST(KeQuantumBalance)
     PKTHREAD Spinner = NULL, Worker = NULL;
     KAFFINITY Active, PreviousAffinity;
     KPRIORITY PreviousPriority;
-    LARGE_INTEGER Timeout, Delay;
+    LARGE_INTEGER Timeout;
     ULONGLONG Deadline;
     ULONG OtherNumber = 0;
     LONG RanWhileHogging = 0, RanOn = -1;
@@ -121,10 +121,7 @@ START_TEST(KeQuantumBalance)
     if (Status != STATUS_SUCCESS)
         goto Cleanup;
 
-    /* The worker outranks the spinner, so this is enough for it to reach its wait */
-    Delay.QuadPart = -50LL * 1000 * 10;
-    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
-
+    /* Waiting on Go or preempted by this thread before it, the worker is now a ready thread queued behind this one */
     KeSetEvent(&Context->Go, IO_NO_INCREMENT, FALSE);
     Deadline = KeQueryInterruptTime() + 120ULL * 1000 * 1000 * 10;
     while (!Context->Ran && KeQueryInterruptTime() < Deadline)

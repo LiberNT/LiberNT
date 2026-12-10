@@ -151,8 +151,39 @@ static void CheckConsole(size_t index, const VtCase &test)
     CloseHandle(buffer);
 }
 
+static void CheckSgrMouseReports()
+{
+    const char Track[] = "\x1b[?1000h";
+    const char Sgr[] = "\x1b[?1006h";
+    const char Disable[] = "\x1b[?1000l";
+    Vt::Screen screen(240, 25, 100);
+
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 65, 19).empty(), "Reported mouse input with tracking off\n");
+    screen.Write(Track, sizeof(Track) - 1);
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 65, 19).empty(), "Reported SGR input without SGR mode\n");
+    screen.Write(Sgr, sizeof(Sgr) - 1);
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 65, 19) == "\x1b[<0;66;20M", "Incorrect press report\n");
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, 65, 19) == "\x1b[<0;66;20m", "Incorrect release report\n");
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::WheelUp, 65, 19) == "\x1b[<64;66;20M", "Incorrect wheel-up report\n");
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::WheelDown, 239, 24) == "\x1b[<65;240;25M", "Incorrect wide wheel-down report\n");
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 240, 24).empty(), "Reported outside the terminal grid\n");
+    screen.Write(Disable, sizeof(Disable) - 1);
+    ok(screen.SgrMouseReport(Vt::SgrMouseEvent::WheelDown, 65, 19).empty(), "Reported mouse input after tracking reset\n");
+    for (const char *track : { "\x1b[?1002h", "\x1b[?1003h" })
+    {
+        screen.Write(track, strlen(track));
+        ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 0, 0) == "\x1b[<0;1;1M",
+           "Lost left press with tracking mode %s\n", track + 3);
+        ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, 0, 0) == "\x1b[<0;1;1m",
+           "Lost left release with tracking mode %s\n", track + 3);
+        ok(screen.SgrMouseReport(Vt::SgrMouseEvent::WheelDown, 0, 0) == "\x1b[<65;1;1M",
+           "Lost wheel with tracking mode %s\n", track + 3);
+    }
+}
+
 START_TEST(VtScreen)
 {
+    CheckSgrMouseReports();
     if (!GetConsoleWindow() && !AllocConsole())
         trace("AllocConsole failed with %lu\n", GetLastError());
     for (size_t i = 0; i < ARRAYSIZE(Cases); i++)

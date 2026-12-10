@@ -41,6 +41,7 @@ typedef struct tagDCE
 #define DCX_NOCLIPCHILDREN  0x00080000
 #define DCX_NORECOMPUTE     0x00100000
 #define DCX_INDESTROY       0x00400000
+#define DCX_CREATEDC        0x00800000
 
 CODE_SEG("INIT") NTSTATUS NTAPI InitDCEImpl(VOID);
 PDCE FASTCALL DceAllocDCE(PWND Window, DCE_TYPE Type);
@@ -55,6 +56,10 @@ void FASTCALL DceFreeThreadDCE(PTHREADINFO);
 VOID FASTCALL DceUpdateVisRgn(DCE *Dce, PWND Window, ULONG Flags);
 DCE* FASTCALL DceGetDceFromDC(HDC hdc);
 VOID FASTCALL DceReleaseCompositionDc(HDC hdc);
+BOOL FASTCALL DceRegisterCreateDC(HDC hdc);
+VOID FASTCALL DceUnregisterCreateDC(HDC hdc);
+VOID FASTCALL DceFreeProcessCreateDCs(PPROCESSINFO ppi);
+VOID FASTCALL DceUpdateDesktopVisRgns(VOID);
 
 /* LockWindowUpdate state (windc.c). */
 extern PWND gspwndLockUpdate;

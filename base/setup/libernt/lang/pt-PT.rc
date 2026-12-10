@@ -21,7 +21,8 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_DISKLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 106
-    LTEXT "", IDC_DISKINFO, 0, 110, 290, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_DISKINFO, 0, 110, 200, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    AUTOCHECKBOX "Show external disks", IDC_DISKSHOWEXT, 205, 109, 85, 10
     PUSHBUTTON "&Nova", IDC_DISKNEW, 0, 123, 36, 14
     PUSHBUTTON "&Eliminar", IDC_DISKDELETE, 39, 123, 36, 14
     PUSHBUTTON "&Formatar", IDC_DISKFORMAT, 78, 123, 36, 14
@@ -254,6 +255,7 @@ BEGIN
     IDS_FORMAT_FAILED "A instalação não conseguiu formatar %s como %s.\n%s"
     IDS_CHECK_FAILED "A instalação encontrou erros em %s que não conseguiu reparar (estado 0x%08lx). A instalação continua."
     IDS_SETUPLIB_MISSING "A instalação não consegue carregar %s. Execute o libernt.exe a partir da pasta que contém a respetiva pasta system32 e o txtsetup.sif."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE
@@ -265,6 +267,16 @@ BEGIN
     IDS_APPS_COL_NAME "Componente"
     IDS_APPS_COL_SOURCE "Transferido de"
     IDS_APPS_INSTALLED "%s (instalado)"
+    IDS_PKGQ_QUEUED "Waiting"
+    IDS_PKGQ_DOWNLOADING "Downloading"
+    IDS_PKGQ_PERCENT "Downloading %lu%%"
+    IDS_PKGQ_DOWNLOADED "Waiting to install"
+    IDS_PKGQ_INSTALLING "Installing..."
+    IDS_PKGQ_INSTALLED "Installed"
+    IDS_PKGQ_FAILED "Could not install"
+    IDS_PKGQ_CANCELLED "Skipped"
+    IDS_PKGQ_SUMMARY "%lu of %lu installed"
+    IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "A preparar o LiberNT"
     IDS_OOBE_FINISHSUBTITLE "Pode demorar alguns minutos. Mantenha o computador ligado."
     IDS_OOBE_APPLY_REGION "A aplicar o idioma e o teclado..."

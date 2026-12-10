@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     DcLocator.c
     DsRoleGetPrimaryDomainInformation.c
+    NetGetAadJoinInformation.c
     NetLocalGroupAddMembers.c
     NetQueryDisplayInformation.c
     NetScheduleJobEnum.c

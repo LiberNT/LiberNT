@@ -1196,6 +1196,8 @@ HRESULT WINAPI CDrivesFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1
         int result = _stricmp(_ILGetDataPointer(pidl1)->u.drive.szDriveName, _ILGetDataPointer(pidl2)->u.drive.szDriveName);
         if (result)
             return MAKE_COMPARE_HRESULT(result);
+        if (lParam & SHCIDS_CANONICALONLY)
+            return SHELL32_CompareChildren(this, lParam, pidl1, pidl2);
     }
     if (type1 != 1)
         return SHELL32_CompareDetails(this, lParam, pidl1, pidl2);

@@ -12,6 +12,81 @@
 #include <winbase.h>
 #include <wingdi.h>
 #include <winspool.h>
+#include <strsafe.h>
+
+static void
+Test_StartDocPrinter_DefaultPrinter(void)
+{
+    BYTE Data[] = { 'L', 'N', 'T' };
+    DOC_INFO_1W DocInfo1 = { L"StartDocPrinter test", L"NUL", L"RAW" };
+    DWORD cchPrinterName;
+    DWORD cbWritten;
+    DWORD dwJobID;
+    DWORD cbNeeded;
+    HANDLE hJob = NULL;
+    HANDLE hPrinter;
+    union
+    {
+        JOB_INFO_1W JobInfo1;
+        BYTE Buffer[1024];
+    } JobInfo = { 0 };
+    WCHAR wszJobName[MAX_PATH + 16];
+    WCHAR wszPrinterName[MAX_PATH];
+
+    cchPrinterName = _countof(wszPrinterName);
+    if (!GetDefaultPrinterW(wszPrinterName, &cchPrinterName))
+    {
+        skip("No default printer\n");
+        return;
+    }
+
+    if (!OpenPrinterW(wszPrinterName, &hPrinter, NULL))
+    {
+        skip("OpenPrinterW failed with error %lu\n", GetLastError());
+        return;
+    }
+
+    SetLastError(0xDEADBEEF);
+    dwJobID = StartDocPrinterW(hPrinter, 1, (LPBYTE)&DocInfo1);
+    ok(dwJobID != 0, "StartDocPrinterW failed with error %lu\n", GetLastError());
+    if (dwJobID)
+    {
+        cbWritten = 0;
+        SetLastError(0xDEADBEEF);
+        ok(WritePrinter(hPrinter, Data, sizeof(Data), &cbWritten), "WritePrinter failed with error %lu\n", GetLastError());
+        ok(cbWritten == sizeof(Data), "WritePrinter wrote %lu bytes\n", cbWritten);
+
+        SetLastError(0xDEADBEEF);
+        ok(EndDocPrinter(hPrinter), "EndDocPrinter failed with error %lu\n", GetLastError());
+    }
+
+    DocInfo1.pDatatype = NULL;
+    SetLastError(0xDEADBEEF);
+    dwJobID = StartDocPrinterW(hPrinter, 1, (LPBYTE)&DocInfo1);
+    ok(dwJobID != 0, "StartDocPrinterW failed with error %lu\n", GetLastError());
+    if (dwJobID)
+    {
+        StringCchPrintfW(wszJobName, _countof(wszJobName), L"%s, Job %lu", wszPrinterName, dwJobID);
+        SetLastError(0xDEADBEEF);
+        ok(OpenPrinterW(wszJobName, &hJob, NULL), "OpenPrinterW failed for the job with error %lu\n", GetLastError());
+        if (hJob)
+            ok(ClosePrinter(hJob), "ClosePrinter failed for the job with error %lu\n", GetLastError());
+
+        cbNeeded = 0;
+        SetLastError(0xDEADBEEF);
+        ok(GetJobW(hPrinter, dwJobID, 1, (LPBYTE)&JobInfo, sizeof(JobInfo), &cbNeeded), "GetJobW failed with error %lu\n", GetLastError());
+        ok(JobInfo.JobInfo1.JobId == dwJobID, "GetJobW returns job %lu\n", JobInfo.JobInfo1.JobId);
+
+        SetLastError(0xDEADBEEF);
+        ok(AbortPrinter(hPrinter), "AbortPrinter failed with error %lu\n", GetLastError());
+
+        SetLastError(0xDEADBEEF);
+        ok(!EndDocPrinter(hPrinter), "EndDocPrinter succeeded after AbortPrinter\n");
+        ok(GetLastError() == ERROR_SPL_NO_STARTDOC, "EndDocPrinter returns error %lu\n", GetLastError());
+    }
+
+    ok(ClosePrinter(hPrinter), "ClosePrinter failed with error %lu\n", GetLastError());
+}
 
 START_TEST(StartDocPrinter)
 {
@@ -39,4 +114,6 @@ START_TEST(StartDocPrinter)
     ok(GetLastError() == ERROR_INVALID_HANDLE, "StartDocPrinter returns error %lu!\n", GetLastError());
 
     /// ERROR_INVALID_LEVEL with correct handle but invalid Level
+
+    Test_StartDocPrinter_DefaultPrinter();
 }

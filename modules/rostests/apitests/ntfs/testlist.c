@@ -23,6 +23,7 @@ extern void func_CreateSecurity(void);
 extern void func_DeleteAfterChange(void);
 extern void func_AppendWrite(void);
 extern void func_ColdDirectory(void);
+extern void func_OverwriteFlush(void);
 
 const struct test winetest_testlist[] =
 {
@@ -41,5 +42,6 @@ const struct test winetest_testlist[] =
     { "DeleteAfterChange", func_DeleteAfterChange },
     { "AppendWrite", func_AppendWrite },
     { "ColdDirectory", func_ColdDirectory },
+    { "OverwriteFlush", func_OverwriteFlush },
     { 0, 0 }
 };

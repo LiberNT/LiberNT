@@ -958,7 +958,7 @@ GetThreadSelectorEntry(IN HANDLE hThread,
     *lpSelectorEntry = DescriptionTableEntry.Descriptor;
     return TRUE;
 #else
-    DPRINT1("Calling GetThreadSelectorEntry!\n");
+    SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 #endif
 }

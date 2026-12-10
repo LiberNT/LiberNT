@@ -154,6 +154,51 @@ static unsigned char dll_64[2048] = {
 };
 
 
+typedef struct _TEST_CV_INFO_PDB70
+{
+    ULONG Signature;
+    GUID Guid;
+    ULONG Age;
+    CHAR PdbFileName[1];
+} TEST_CV_INFO_PDB70;
+
+static void TestCodeViewName(PCWSTR ModuleName, PCSTR ExpectedPdb)
+{
+    HMODULE Module = LoadLibraryW(ModuleName);
+    PIMAGE_DEBUG_DIRECTORY Debug;
+    const TEST_CV_INFO_PDB70 *CodeView = NULL;
+    ULONG Size = 0, i;
+    PCSTR Name;
+    SIZE_T Length;
+
+    ok(Module != NULL, "%ls: LoadLibrary failed, error %lu\n", ModuleName, GetLastError());
+    if (Module == NULL)
+        return;
+    Debug = RtlImageDirectoryEntryToData(Module, TRUE, IMAGE_DIRECTORY_ENTRY_DEBUG, &Size);
+    ok(Debug != NULL && Size >= sizeof(*Debug), "%ls: no debug directory\n", ModuleName);
+    for (i = 0; Debug != NULL && i < Size / sizeof(*Debug); i++)
+    {
+        if (Debug[i].Type == IMAGE_DEBUG_TYPE_CODEVIEW && Debug[i].AddressOfRawData != 0 &&
+            Debug[i].SizeOfData >= FIELD_OFFSET(TEST_CV_INFO_PDB70, PdbFileName) + 1)
+        {
+            CodeView = (const TEST_CV_INFO_PDB70 *)((PUCHAR)Module + Debug[i].AddressOfRawData);
+            break;
+        }
+    }
+    ok(CodeView != NULL, "%ls: no CodeView record\n", ModuleName);
+    if (CodeView == NULL)
+        return;
+    ok(CodeView->Signature == 'SDSR', "%ls: signature %08lx\n", ModuleName, CodeView->Signature);
+    ok(CodeView->Age != 0, "%ls: age 0\n", ModuleName);
+    Name = CodeView->PdbFileName;
+    Length = strlen(Name);
+    trace("%ls: PDB name %s\n", ModuleName, Name);
+    ok(Length > 4 && !_stricmp(Name + Length - 4, ".pdb"), "%ls: PDB name %s\n", ModuleName, Name);
+    ok(strpbrk(Name, "\\/:") == NULL, "%ls: PDB name %s carries a path\n", ModuleName, Name);
+    if (ExpectedPdb != NULL)
+        ok(!_stricmp(Name, ExpectedPdb), "%ls: PDB name %s, expected %s\n", ModuleName, Name, ExpectedPdb);
+}
+
 START_TEST(RtlImageDirectoryEntryToData)
 {
     PVOID Ptr;
@@ -168,4 +213,10 @@ START_TEST(RtlImageDirectoryEntryToData)
     Ptr = RtlImageDirectoryEntryToData(dll_64, MappedAsImage, IMAGE_DIRECTORY_ENTRY_EXPORT, &Size);
     ok_ptr(Ptr, dll_64 + 0x400);
     ok_int(Size, 0x124);
+
+    TestCodeViewName(L"ntdll.dll", "ntdll.pdb");
+    TestCodeViewName(L"kernel32.dll", "kernel32.pdb");
+    TestCodeViewName(L"kernelbase.dll", "kernelbase.pdb");
+    TestCodeViewName(L"user32.dll", "user32.pdb");
+    TestCodeViewName(L"advapi32.dll", "advapi32.pdb");
 }

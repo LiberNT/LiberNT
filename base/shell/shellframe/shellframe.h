@@ -17,6 +17,8 @@
 #define SHELLFRAME_CUSTOM_CAPTION_BUTTONS 0
 #endif
 
+#define SHELLFRAME_TRANSPARENT ((COLORREF)0x01000000u)
+
 namespace ShellFrame
 {
 
@@ -122,6 +124,10 @@ private:
     HDC m_Dc;
     HBITMAP m_Bitmap;
     HGDIOBJ m_OldBitmap;
+    ULONG *m_Bits;
+    int m_Width;
+    int m_Height;
+    Gdiplus::Bitmap *m_Surface;
     Gdiplus::Graphics *m_Graphics;
 };
 
@@ -159,6 +165,7 @@ private:
     int m_PadX;
     int m_PadY;
     float m_Radius;
+    COLORREF m_GlyphColor;
 };
 
 enum class GlassTone

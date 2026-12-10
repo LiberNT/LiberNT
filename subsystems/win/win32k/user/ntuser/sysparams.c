@@ -313,13 +313,13 @@ SpiLoadInt(PCWSTR pwszKey, PCWSTR pwszValue, INT iValue)
 }
 
 static
-DWORD
-SpiLoadUserPrefMask(DWORD dValue)
+ULONGLONG
+SpiLoadUserPrefMask(ULONGLONG ullValue)
 {
-    DWORD Result;
+    ULONGLONG Result = ullValue;
     if (!RegReadUserSetting(KEY_DESKTOP, VAL_USERPREFMASK, REG_BINARY, &Result, sizeof(Result)))
     {
-        return dValue;
+        return ullValue;
     }
     return Result;
 }
@@ -343,6 +343,31 @@ INT
 SpiLoadMouse(PCWSTR pwszValue, INT iValue)
 {
     return SpiLoadInt(KEY_MOUSE, pwszValue, iValue);
+}
+
+static
+VOID
+SpiLoadMouseCurves(VOID)
+{
+    static const LONGLONG DefaultX[5] = { 0, 0x6E15, 0x14000, 0x3DC29, 0x280000 };
+    static const LONGLONG DefaultY[5] = { 0, 0x111FD, 0x42400, 0x12FC00, 0x1BBC000 };
+    LONGLONG X[5] = { 0 }, Y[5] = { 0 };
+
+    C_ASSERT(sizeof(X) == sizeof(gspv.SmoothMouseXCurve));
+    C_ASSERT(sizeof(Y) == sizeof(gspv.SmoothMouseYCurve));
+
+    /* FIXME: a value shorter than 40 bytes is not rejected */
+    if (RegReadUserSetting(KEY_MOUSE, L"SmoothMouseXCurve", REG_BINARY, X, sizeof(X)) &&
+        RegReadUserSetting(KEY_MOUSE, L"SmoothMouseYCurve", REG_BINARY, Y, sizeof(Y)))
+    {
+        RtlCopyMemory(gspv.SmoothMouseXCurve, X, sizeof(X));
+        RtlCopyMemory(gspv.SmoothMouseYCurve, Y, sizeof(Y));
+    }
+    else
+    {
+        RtlCopyMemory(gspv.SmoothMouseXCurve, DefaultX, sizeof(DefaultX));
+        RtlCopyMemory(gspv.SmoothMouseYCurve, DefaultY, sizeof(DefaultY));
+    }
 }
 
 static
@@ -521,6 +546,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.caiMouse.SecondThreshold = SpiLoadMouse(VAL_MOUSE2, 10);
     gspv.caiMouse.Acceleration = SpiLoadMouse(VAL_MOUSE3, 1);
     gspv.iMouseSpeed = SpiLoadMouse(VAL_SENSITIVITY, 10);
+    SpiLoadMouseCurves();
     gspv.bMouseBtnSwap = SpiLoadMouse(VAL_SWAP, 0);
     gspv.bSnapToDefBtn = SpiLoadMouse(VAL_SNAPDEFBTN, 0);
     gspv.iMouseTrails = SpiLoadMouse(VAL_MOUSETRAILS, 0);
@@ -582,7 +608,8 @@ SpiUpdatePerUserSystemParameters(VOID)
         gpsi->dtCaretBlink = SpiLoadInt(KEY_DESKTOP, VAL_CARETRATE, 530);
     gspv.dwCaretWidth = SpiLoadDWord(KEY_DESKTOP, VAL_CARETWIDTH, 1);
     gspv.dwCaretTimeout = SpiLoadDWord(KEY_DESKTOP, L"CaretTimeout", 5000);
-    gspv.dwUserPrefMask = SpiLoadUserPrefMask(UPM_DEFAULT);
+    /* TODO: SPI_GETCLEARTYPE is user preference bit 36, kept apart from this mask */
+    gspv.dwUserPrefMask = SpiLoadUserPrefMask((ULONG)UPM_DEFAULT | UPM_CLIENTAREAANIMATION);
     gspv.bMouseClickLock = (gspv.dwUserPrefMask & UPM_CLICKLOCK) != 0;
     gspv.bMouseCursorShadow = (gspv.dwUserPrefMask & UPM_CURSORSHADOW) != 0;
     gspv.bFontSmoothing = SpiLoadInt(KEY_DESKTOP, VAL_FONTSMOOTHING, 0) == 2;
@@ -1069,40 +1096,44 @@ SpiSetMetric(PVOID pvData, INT iValue, PCWSTR pwszValue, FLONG fl)
 
 static inline
 UINT_PTR
-SpiSetUserPref(DWORD dwMask, PVOID pvValue, FLONG fl)
+SpiSetUserPref64(ULONGLONG ullMask, PVOID pvValue, FLONG fl)
 {
-    DWORD dwRegMask;
+    ULONGLONG ullRegMask;
     BOOL bValue = PtrToUlong(pvValue);
+
+    ASSERT(ullMask != 0);
+    ASSERT((ullMask & (ullMask - 1)) == 0);
 
     if (!SpiCallerMayWrite(fl))
         return 0;
 
     /* Set or clear bit according to bValue */
-    gspv.dwUserPrefMask = bValue ? gspv.dwUserPrefMask | dwMask :
-                                   gspv.dwUserPrefMask & ~dwMask;
+    gspv.dwUserPrefMask = bValue ? gspv.dwUserPrefMask | ullMask :
+                                   gspv.dwUserPrefMask & ~ullMask;
 
     if (fl & SPIF_UPDATEINIFILE)
     {
         /* Read current value */
+        ullRegMask = gspv.dwUserPrefMask;
         if (!RegReadUserSetting(KEY_DESKTOP,
                                 VAL_USERPREFMASK,
                                 REG_BINARY,
-                                &dwRegMask,
-                                sizeof(DWORD)))
+                                &ullRegMask,
+                                sizeof(ullRegMask)))
         {
             WARN("Failed to read UserPreferencesMask setting\n");
-            dwRegMask = 0;
+            ullRegMask = gspv.dwUserPrefMask;
         }
 
         /* Set or clear bit according to bValue */
-        dwRegMask = bValue ? (dwRegMask | dwMask) : (dwRegMask & ~dwMask);
+        ullRegMask = bValue ? (ullRegMask | ullMask) : (ullRegMask & ~ullMask);
 
         /* write back value */
         RegWriteUserSetting(KEY_DESKTOP,
                             VAL_USERPREFMASK,
                             REG_BINARY,
-                            &dwRegMask,
-                            sizeof(DWORD));
+                            &ullRegMask,
+                            sizeof(ullRegMask));
     }
 
     return (UINT_PTR)KEY_DESKTOP;
@@ -1110,10 +1141,25 @@ SpiSetUserPref(DWORD dwMask, PVOID pvValue, FLONG fl)
 
 static inline
 UINT_PTR
+SpiSetUserPref(DWORD dwMask, PVOID pvValue, FLONG fl)
+{
+    return SpiSetUserPref64(dwMask, pvValue, fl);
+}
+
+static inline
+UINT_PTR
+SpiGetUserPref64(ULONGLONG ullMask, PVOID pvParam, FLONG fl)
+{
+    INT iValue = gspv.dwUserPrefMask & ullMask ? 1 : 0;
+    ASSERT(ullMask != 0);
+    return SpiGetInt(pvParam, &iValue, fl);
+}
+
+static inline
+UINT_PTR
 SpiGetUserPref(DWORD dwMask, PVOID pvParam, FLONG fl)
 {
-    INT iValue = gspv.dwUserPrefMask & dwMask ? 1 : 0;
-    return SpiGetInt(pvParam, &iValue, fl);
+    return SpiGetUserPref64(dwMask, pvParam, fl);
 }
 
 static
@@ -1275,7 +1321,7 @@ ReplaceWallpaper:
     gspv.bWallpaperApplied = TRUE;
 
     NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
-    IntCompositionDamageWindow(UserGetDesktopWindow());
+    IntCompositionDamageWindow(UserGetInputDesktopWindow());
 
 
     return (UINT_PTR)KEY_DESKTOP;
@@ -1336,7 +1382,7 @@ SpiNotifyNCMetricsChanged(VOID)
     if (!MenuUpdateFont())
         return FALSE;
 
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     ASSERT(pwndDesktop);
 
     ahwnd = IntWinListChildren(pwndDesktop);
@@ -2327,10 +2373,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiSetBool(&gspv.bDisableOverlappedContent, uiParam, KEY_MOUSE, L"", fl);
 
         case SPI_GETCLIENTAREAANIMATION:
-            return SpiGetInt(pvParam, &gspv.bClientAreaAnimation, fl);
+            return SpiGetUserPref64(UPM_CLIENTAREAANIMATION, pvParam, fl);
 
         case SPI_SETCLIENTAREAANIMATION:
-            return SpiSetBool(&gspv.bClientAreaAnimation, PtrToUlong(pvParam), KEY_MOUSE, L"", fl);
+            return SpiSetUserPref64(UPM_CLIENTAREAANIMATION, pvParam, fl);
 
         case SPI_GETCLEARTYPE:
             return SpiGetInt(pvParam, &gspv.bClearType, fl);

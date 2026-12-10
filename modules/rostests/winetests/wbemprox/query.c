@@ -967,6 +967,26 @@ static void test_Win32_ComputerSystem( IWbemServices *services )
 
     check_property( obj, L"NumberOfProcessors", VT_I4, CIM_UINT32 );
     check_property( obj, L"SystemType", VT_BSTR, CIM_STRING );
+#ifdef __REACTOS__
+    {
+        VARIANT role;
+
+        VariantInit( &role );
+        hr = IWbemClassObject_Get( obj, L"DomainRole", 0, &role, NULL, NULL );
+        ok( hr == S_OK, "failed to get DomainRole %#lx\n", hr );
+        ok( V_VT( &role ) == VT_I4, "unexpected DomainRole variant type 0x%x\n", V_VT( &role ) );
+
+        type = 0xdeadbeef;
+        VariantInit( &value );
+        hr = IWbemClassObject_Get( obj, L"PartOfDomain", 0, &value, &type, NULL );
+        ok( hr == S_OK, "failed to get PartOfDomain %#lx\n", hr );
+        ok( V_VT( &value ) == VT_BOOL, "unexpected PartOfDomain variant type 0x%x\n", V_VT( &value ) );
+        ok( type == CIM_BOOLEAN, "unexpected PartOfDomain type %#lx\n", type );
+        if (V_VT( &value ) == VT_BOOL && V_VT( &role ) == VT_I4)
+            ok( V_BOOL( &value ) == ((V_I4( &role ) != 0 && V_I4( &role ) != 2) ? VARIANT_TRUE : VARIANT_FALSE),
+                "PartOfDomain %d does not match DomainRole %ld\n", V_BOOL( &value ), V_I4( &role ) );
+    }
+#endif
 
     type = 0xdeadbeef;
     VariantInit( &value );

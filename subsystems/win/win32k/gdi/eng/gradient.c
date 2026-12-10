@@ -22,13 +22,86 @@ static const BYTE gajBayer4x4[4][4] =
     { 15,  7, 13,  5 }
 };
 
+/* GDI's ordered dither for gradients into palette surfaces, indexed [y & 15][x & 15] from the dither origin */
+static const BYTE gajGradientDither16x16[16][16] =
+{
+    {   8,  72,  24,  88,  12,  76,  28,  92,   9,  73,  25,  89,  13,  77,  29,  93 },
+    { 104,  40, 120,  56, 108,  44, 124,  60, 105,  41, 121,  57, 109,  45, 125,  61 },
+    {  16,  80,   0,  64,  20,  84,   4,  68,  17,  81,   1,  65,  21,  85,   5,  69 },
+    { 112,  48,  96,  32, 116,  52, 100,  36, 113,  49,  97,  33, 117,  53, 101,  37 },
+    {  14,  78,  30,  94,  10,  74,  26,  90,  15,  79,  31,  95,  11,  75,  27,  91 },
+    { 110,  46, 126,  62, 106,  42, 122,  58, 111,  47, 126,  63, 107,  43, 123,  59 },
+    {  22,  86,   6,  70,  18,  82,   2,  66,  23,  87,   7,  71,  19,  83,   3,  67 },
+    { 118,  54, 102,  38, 114,  50,  98,  34, 119,  55, 103,  39, 115,  51,  99,  35 },
+    {   9,  73,  25,  89,  13,  77,  29,  93,   8,  72,  24,  88,  12,  76,  28,  92 },
+    { 105,  41, 121,  57, 109,  45, 125,  61, 104,  40, 120,  56, 108,  44, 124,  60 },
+    {  17,  81,   1,  65,  21,  85,   5,  69,  16,  80,   0,  64,  20,  84,   4,  68 },
+    { 113,  49,  97,  33, 117,  53, 101,  37, 112,  48,  96,  32, 116,  52, 100,  36 },
+    {  15,  79,  31,  95,  11,  75,  27,  91,  14,  78,  30,  94,  10,  74,  26,  90 },
+    { 111,  47, 126,  63, 107,  43, 123,  59, 110,  46, 126,  62, 106,  42, 122,  58 },
+    {  23,  87,   7,  71,  19,  83,   3,  67,  22,  86,   6,  70,  18,  82,   2,  66 },
+    { 119,  55, 103,  39, 115,  51,  99,  35, 118,  54, 102,  38, 114,  50,  98,  34 },
+};
+
 typedef struct _GRADIENT_OUT
 {
     SURFOBJ *psoOutput;
     XLATEOBJ *pxlo;
     POINTL Translate;
     BOOL bAlpha;
+    POINTL ptlDitherOrg;
+    BOOL bInverse;
+    BYTE ajInverse[3 * 3 * 3];
 } GRADIENT_OUT, *PGRADIENT_OUT;
+
+/* Palette index of the 5-5-5 colour cells the dither reaches (levels 0, 16 and 31 per channel):
+   the entry nearest the cell centre, the first one on a tie */
+static VOID
+GradientCreateInverseTable(PPALETTE ppal, PBYTE pjTable)
+{
+    static const ULONG aulLevel[3] = { 0, 16, 31 };
+    ULONG r, g, b, i, ulBest, ulDist, ulBestDist;
+    LONG dr, dg, db;
+
+    ASSERT(ppal->NumColors > 0 && ppal->NumColors <= 256);
+
+    for (r = 0; r < 3; r++)
+    {
+        for (g = 0; g < 3; g++)
+        {
+            for (b = 0; b < 3; b++)
+            {
+                ulBest = 0;
+                ulBestDist = MAXULONG;
+                for (i = 0; i < ppal->NumColors; i++)
+                {
+                    dr = (LONG)ppal->IndexedColors[i].peRed - (LONG)(aulLevel[r] * 8 + 4);
+                    dg = (LONG)ppal->IndexedColors[i].peGreen - (LONG)(aulLevel[g] * 8 + 4);
+                    db = (LONG)ppal->IndexedColors[i].peBlue - (LONG)(aulLevel[b] * 8 + 4);
+                    ulDist = (ULONG)(dr * dr + dg * dg + db * db);
+                    if (ulDist < ulBestDist)
+                    {
+                        ulBestDist = ulDist;
+                        ulBest = i;
+                    }
+                }
+                pjTable[(r * 3 + g) * 3 + b] = (BYTE)ulBest;
+            }
+        }
+    }
+}
+
+/* Three-level quantisation of a dithered 8-bit channel, as the level of a 5-bit cell coordinate */
+static ULONG
+GradientQuantize3(ULONG v)
+{
+    ASSERT(v < 0x180);
+    if (v < 128)
+        return 0;
+    if (v < 255)
+        return 1;
+    return 2;
+}
 
 static ULONG
 GradientDither(ULONG c, LONG x, LONG y)
@@ -43,6 +116,32 @@ static VOID
 GradientPutPixel(PGRADIENT_OUT pgo, LONG x, LONG y, ULONG r, ULONG g, ULONG b, ULONG a)
 {
     ULONG ulColor;
+
+    if (pgo->bInverse)
+    {
+        ULONG d = gajGradientDither16x16[(y + pgo->ptlDitherOrg.y) & 15][(x + pgo->ptlDitherOrg.x) & 15];
+
+        r >>= 8;
+        g >>= 8;
+        b >>= 8;
+        ASSERT(r <= 0xff && g <= 0xff && b <= 0xff);
+        if (pgo->psoOutput->iBitmapFormat == BMF_1BPP)
+        {
+            /* A 1 bpp channel is either off or full */
+            ulColor = pgo->ajInverse[(((r + 2 * d >= 0xff) ? 2 : 0) * 3 +
+                                      ((g + 2 * d >= 0xff) ? 2 : 0)) * 3 +
+                                     ((b + 2 * d >= 0xff) ? 2 : 0)];
+        }
+        else
+        {
+            ulColor = pgo->ajInverse[(GradientQuantize3(r + d) * 3 +
+                                      GradientQuantize3(g + d)) * 3 +
+                                     GradientQuantize3(b + d)];
+        }
+        DibFunctionsForBitmapFormat[pgo->psoOutput->iBitmapFormat].DIB_PutPixel(
+            pgo->psoOutput, x + pgo->Translate.x, y + pgo->Translate.y, ulColor);
+        return;
+    }
 
     if (pgo->psoOutput->iBitmapFormat == BMF_16BPP)
     {
@@ -67,9 +166,23 @@ GradientPutPixel(PGRADIENT_OUT pgo, LONG x, LONG y, ULONG r, ULONG g, ULONG b, U
 
 static BOOL
 GradientBegin(PGRADIENT_OUT pgo, INTENG_ENTER_LEAVE *pEnterLeave, SURFOBJ *psoDest,
-              XLATEOBJ *pxlo, RECTL *prclBounds)
+              XLATEOBJ *pxlo, RECTL *prclBounds, POINTL *pptlDitherOrg)
 {
     SURFACE *psurf = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
+
+    pgo->bInverse = FALSE;
+    pgo->ptlDitherOrg.x = pptlDitherOrg ? pptlDitherOrg->x : 0;
+    pgo->ptlDitherOrg.y = pptlDitherOrg ? pptlDitherOrg->y : 0;
+    /* Palette surfaces take an ordered dither through the inverse colour table */
+    /* TODO: halftone palettes use six levels per channel and their own dither matrix */
+    if ((psoDest->iBitmapFormat == BMF_1BPP || psoDest->iBitmapFormat == BMF_4BPP ||
+         psoDest->iBitmapFormat == BMF_8BPP) &&
+        psurf->ppal && (psurf->ppal->flFlags & PAL_INDEXED) &&
+        psurf->ppal->NumColors > 0 && psurf->ppal->NumColors <= 256)
+    {
+        GradientCreateInverseTable(psurf->ppal, pgo->ajInverse);
+        pgo->bInverse = TRUE;
+    }
 
     if (!IntEngEnter(pEnterLeave, psoDest, prclBounds, FALSE, &pgo->Translate, &pgo->psoOutput))
         return FALSE;
@@ -148,7 +261,7 @@ IntEngGradientFillRect(
     if (rcBounds.left >= rcBounds.right || rcBounds.top >= rcBounds.bottom || !len)
         return TRUE;
 
-    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds))
+    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds, pptlDitherOrg))
         return FALSE;
 
     CLIPOBJ_cEnumStart(pco, FALSE, CT_RECTANGLES, CD_RIGHTDOWN, 0);
@@ -238,7 +351,7 @@ IntEngGradientFillTriangle(
     if (rcBounds.left >= rcBounds.right || rcBounds.top >= rcBounds.bottom)
         return TRUE;
 
-    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds))
+    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds, pptlDitherOrg))
         return FALSE;
 
     CLIPOBJ_cEnumStart(pco, FALSE, CT_RECTANGLES, CD_RIGHTDOWN, 0);

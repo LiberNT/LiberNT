@@ -19,6 +19,18 @@
  */
 
 #include "framebuf.h"
+#include <libernt/drivers/directx/dxgkdispbridge.h>
+
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_180) == DMDO_180);
+
+static DWORD
+IntModeOrientation(
+   PVIDEO_MODE_INFORMATION ModeInfo)
+{
+   if (!(ModeInfo->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB))
+      return DMDO_DEFAULT;
+   return DXGK_DISP_DRIVERSPEC_ORIENTATION(ModeInfo->DriverSpecificAttributeFlags);
+}
 
 static LOGFONTW SystemFont = { 16, 7, 0, 0, 700, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"System" };
 static LOGFONTW AnsiVariableFont = { 12, 9, 0, 0, 400, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"MS Sans Serif" };
@@ -169,7 +181,9 @@ IntInitScreenInfo(
              pDevMode->dmPelsHeight == ModeInfoPtr->VisScreenHeight &&
              pDevMode->dmBitsPerPel == (ModeInfoPtr->BitsPerPlane *
                                         ModeInfoPtr->NumberOfPlanes) &&
-             pDevMode->dmDisplayFrequency == ModeInfoPtr->Frequency)
+             pDevMode->dmDisplayFrequency == ModeInfoPtr->Frequency &&
+             ((pDevMode->dmFields & DM_DISPLAYORIENTATION) ? pDevMode->dmDisplayOrientation : DMDO_DEFAULT) ==
+                IntModeOrientation(ModeInfoPtr))
          {
             SelectedMode = ModeInfoPtr;
             break;
@@ -411,6 +425,11 @@ DrvGetModes(
       pdm->dmDisplayFlags = 0;
       pdm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT |
                       DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
+      if (ModeInfoPtr->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB)
+      {
+         pdm->dmDisplayOrientation = IntModeOrientation(ModeInfoPtr);
+         pdm->dmFields |= DM_DISPLAYORIENTATION;
+      }
 
       ModeInfoPtr = (PVIDEO_MODE_INFORMATION)(((ULONG_PTR)ModeInfoPtr) + ModeInfoSize);
       pdm = (LPDEVMODEW)(((ULONG_PTR)pdm) + sizeof(DEVMODEW));

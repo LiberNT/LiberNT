@@ -17,13 +17,13 @@ static void test_s(int mode, int expected_ret, int expected_old)
     int old = -1;
     int ret;
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn(mode, &old);
     ok_int(ret, expected_ret);
     if (expected_ret)
         ok_int(*_errno(), EINVAL);
     else
-        ok_int(*_errno(), 0);
+        ok_int(*_errno(), 7);
     ok_int(old, expected_old);
 }
 
@@ -31,7 +31,7 @@ static void test_null(int mode)
 {
     int ret;
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn(mode, NULL);
     ok_int(ret, EINVAL);
     ok_int(*_errno(), EINVAL);
@@ -41,10 +41,10 @@ static void test_plain(int mode, int expected_ret)
 {
     int ret;
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn_umask(mode);
     ok_int(ret, expected_ret);
-    ok_int(*_errno(), 0);
+    ok_int(*_errno(), 7);
 }
 
 START_TEST(_umask_s)

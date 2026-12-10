@@ -33,6 +33,8 @@ ATOM AtomImeLevel;
 ATOM AtomTouchWindow;
 ATOM AtomDwmDarkMode;
 ATOM AtomDwmSystemBackdropType;
+ATOM AtomDwmUxthemeBackdropType;
+ATOM AtomDwmMicaEffect;
 ATOM AtomDwmBackdropOpacity;
 ATOM AtomDwmBackdropColor;
 ATOM AtomDwmBackdropColorization;
@@ -53,6 +55,10 @@ ATOM AtomDwmCornerRadius;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
 ATOM AtomDwmNcRenderingPolicy;
+ATOM AtomDwmNcRtlLayout;
+ATOM AtomDwmBorderColor;
+ATOM AtomDwmCaptionColor;
+ATOM AtomDwmTextColor;
 ATOM AtomDwmTransition;
 ATOM AtomDwmTransitionFromLT;
 ATOM AtomDwmTransitionFromRB;
@@ -132,6 +138,7 @@ static const PCWSTR PrivatePropertyNames[] =
     L"ReactOS.Dwm.TextColor",
     L"ReactOS.Dwm.MicaEffect",
     DWM_PROP_SYSTEM_BACKDROP_TYPE,
+    DWM_PROP_UXTHEME_BACKDROP_TYPE,
     DWM_PROP_BACKDROP_OPACITY,
     DWM_PROP_BACKDROP_COLOR,
     DWM_PROP_BACKDROP_COLORIZATION,
@@ -218,6 +225,8 @@ InitUserAtoms(VOID)
     AtomTouchWindow = IntAddGlobalAtom(L"ReactOS.TouchWindow", TRUE);
     AtomDwmDarkMode = IntAddUserPropertyAtom(L"ReactOS.Dwm.ImmersiveDarkMode");
     AtomDwmSystemBackdropType = IntAddUserPropertyAtom(DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    AtomDwmUxthemeBackdropType = IntAddUserPropertyAtom(DWM_PROP_UXTHEME_BACKDROP_TYPE);
+    AtomDwmMicaEffect = IntAddUserPropertyAtom(DWM_PROP_MICA_EFFECT);
     AtomDwmBackdropOpacity = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_OPACITY);
     AtomDwmBackdropColor = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_COLOR);
     AtomDwmBackdropColorization = IntAddUserPropertyAtom(
@@ -241,6 +250,10 @@ InitUserAtoms(VOID)
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
+    AtomDwmNcRtlLayout = IntAddUserPropertyAtom(DWM_PROP_NC_RTL_LAYOUT);
+    AtomDwmBorderColor = IntAddUserPropertyAtom(DWM_PROP_BORDER_COLOR);
+    AtomDwmCaptionColor = IntAddUserPropertyAtom(DWM_PROP_CAPTION_COLOR);
+    AtomDwmTextColor = IntAddUserPropertyAtom(DWM_PROP_TEXT_COLOR);
     AtomDwmTransition = IntAddUserPropertyAtom(DWM_PROP_TRANSITION);
     AtomDwmTransitionFromLT = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_LT);
     AtomDwmTransitionFromRB = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_RB);

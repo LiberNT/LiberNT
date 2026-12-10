@@ -1418,6 +1418,10 @@ bazbaz
 bazbaz
 bazbaz
 "notbaz"
+sp@space@ace\bazbaz
+sp@space@ace\bazbaz
+sp@space@ace\bazbaz
+bazbaz
 --- wildcards in subdirs
 pop\bar1@space@
 pop\bar2.txt@space@

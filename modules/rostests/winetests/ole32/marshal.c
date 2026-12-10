@@ -3684,6 +3684,81 @@ static void test_freethreadedmarshaler(void)
     IMarshal_Release(pFTMarshal);
 }
 
+static void test_freethreadedmarshaler_secret(void)
+{
+    static const LARGE_INTEGER llZero;
+    IUnknown *pFTUnknown, *pProxy;
+    IMarshal *pFTMarshal;
+    IStream *pStream;
+    HGLOBAL hglobal;
+    GUID first, second, *guid;
+    BYTE *data;
+    DWORD size;
+    HRESULT hr;
+
+    cLocks = 0;
+    hr = CoCreateFreeThreadedMarshaler(NULL, &pFTUnknown);
+    ok_ole_success(hr, CoCreateFreeThreadedMarshaler);
+    hr = IUnknown_QueryInterface(pFTUnknown, &IID_IMarshal, (void **)&pFTMarshal);
+    ok_ole_success(hr, IUnknown_QueryInterface);
+    IUnknown_Release(pFTUnknown);
+    size = sizeof(DWORD) + sizeof(UINT64) + sizeof(GUID);
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &pStream);
+    ok_ole_success(hr, CreateStreamOnHGlobal);
+    hr = GetHGlobalFromStream(pStream, &hglobal);
+    ok_ole_success(hr, GetHGlobalFromStream);
+
+    hr = IMarshal_MarshalInterface(pFTMarshal, pStream, &IID_IClassFactory, &Test_ClassFactory, MSHCTX_INPROC,
+                                   NULL, MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, IMarshal_MarshalInterface);
+    data = GlobalLock(hglobal);
+    first = *(GUID *)(data + size - sizeof(GUID));
+    GlobalUnlock(hglobal);
+    ok(!IsEqualGUID(&first, &GUID_NULL), "the marshal data carries no process GUID\n");
+
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
+    ok_ole_success(hr, IMarshal_ReleaseMarshalData);
+    ok_no_locks();
+
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_MarshalInterface(pFTMarshal, pStream, &IID_IClassFactory, &Test_ClassFactory, MSHCTX_INPROC,
+                                   NULL, MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, IMarshal_MarshalInterface);
+    ok_more_than_one_lock();
+    data = GlobalLock(hglobal);
+    guid = (GUID *)(data + size - sizeof(GUID));
+    second = *guid;
+    ok(IsEqualGUID(&first, &second), "the process GUID changed from %s to %s\n", wine_dbgstr_guid(&first),
+       wine_dbgstr_guid(&second));
+    guid->Data4[7] ^= 0xff;
+    GlobalUnlock(hglobal);
+
+    pProxy = (IUnknown *)0xdeadbeef;
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_UnmarshalInterface(pFTMarshal, pStream, &IID_IUnknown, (void **)&pProxy);
+    ok(hr == E_UNEXPECTED, "UnmarshalInterface with a foreign GUID returned %#lx\n", hr);
+    ok(pProxy == NULL, "UnmarshalInterface with a foreign GUID returned %p\n", pProxy);
+    ok_more_than_one_lock();
+
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
+    ok(hr == S_OK, "ReleaseMarshalData with a foreign GUID returned %#lx\n", hr);
+    ok_more_than_one_lock();
+
+    data = GlobalLock(hglobal);
+    ((GUID *)(data + size - sizeof(GUID)))->Data4[7] ^= 0xff;
+    GlobalUnlock(hglobal);
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
+    ok_ole_success(hr, IMarshal_ReleaseMarshalData);
+    ok_no_locks();
+
+    IStream_Release(pStream);
+    IMarshal_Release(pFTMarshal);
+}
+
 static HRESULT reg_unreg_wine_test_class(BOOL Register)
 {
     HRESULT hr;
@@ -4889,6 +4964,113 @@ static void test_mta_creation_thread_change_apartment(void)
     CoUninitialize();
 }
 
+struct many_sta_data
+{
+    HANDLE marshaled;
+    HANDLE stop;
+};
+
+static DWORD CALLBACK many_sta_marshal_proc(void *param)
+{
+    struct many_sta_data *data = param;
+    IStream *stream;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    ok_ole_success(hr, CreateStreamOnHGlobal);
+    hr = CoMarshalInterface(stream, &IID_IClassFactory, (IUnknown *)&Test_ClassFactory, MSHCTX_INPROC, NULL,
+            MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, CoMarshalInterface);
+    SetEvent(data->marshaled);
+
+    WaitForSingleObject(data->stop, INFINITE);
+    IStream_Seek(stream, ullZero, STREAM_SEEK_SET, NULL);
+    hr = CoReleaseMarshalData(stream);
+    ok_ole_success(hr, CoReleaseMarshalData);
+    IStream_Release(stream);
+    CoUninitialize();
+    return 0;
+}
+
+static DWORD CALLBACK many_sta_mta_host_proc(void *param)
+{
+    struct implicit_mta_marshal_data *data = param;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoMarshalInterface(data->stream, &IID_IClassFactory, (IUnknown *)&Test_ClassFactory, MSHCTX_INPROC, NULL,
+            MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, CoMarshalInterface);
+    SetEvent(data->start);
+
+    WaitForSingleObject(data->stop, INFINITE);
+    CoUninitialize();
+    return 0;
+}
+
+static void test_many_sta_apartments(void)
+{
+    struct implicit_mta_marshal_data mta_data;
+    struct many_sta_data sta_data[100];
+    HANDLE threads[ARRAY_SIZE(sta_data)];
+    HANDLE stop, mta_thread;
+    IClassFactory *cf;
+    IUnknown *object;
+    HRESULT hr;
+    DWORD i;
+
+    cLocks = 0;
+    external_connections = 0;
+
+    stop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    for (i = 0; i < ARRAY_SIZE(sta_data); i++)
+    {
+        sta_data[i].marshaled = CreateEventA(NULL, FALSE, FALSE, NULL);
+        sta_data[i].stop = stop;
+        threads[i] = CreateThread(NULL, 0, many_sta_marshal_proc, &sta_data[i], 0, NULL);
+        ok(threads[i] != NULL, "CreateThread failed, error %lu\n", GetLastError());
+        WaitForSingleObject(sta_data[i].marshaled, INFINITE);
+        CloseHandle(sta_data[i].marshaled);
+    }
+
+    SetEvent(stop);
+    for (i = 0; i < ARRAY_SIZE(sta_data); i++)
+    {
+        WaitForSingleObject(threads[i], INFINITE);
+        CloseHandle(threads[i]);
+    }
+    CloseHandle(stop);
+    ok_no_locks();
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &mta_data.stream);
+    ok_ole_success(hr, CreateStreamOnHGlobal);
+    mta_data.start = CreateEventA(NULL, FALSE, FALSE, NULL);
+    mta_data.stop = CreateEventA(NULL, FALSE, FALSE, NULL);
+    mta_thread = CreateThread(NULL, 0, many_sta_mta_host_proc, &mta_data, 0, NULL);
+    WaitForSingleObject(mta_data.start, INFINITE);
+
+    IStream_Seek(mta_data.stream, ullZero, STREAM_SEEK_SET, NULL);
+    hr = CoUnmarshalInterface(mta_data.stream, &IID_IClassFactory, (void **)&cf);
+    ok_ole_success(hr, CoUnmarshalInterface);
+    if (SUCCEEDED(hr))
+    {
+        hr = IClassFactory_CreateInstance(cf, NULL, &IID_IUnknown, (void **)&object);
+        ok(hr == S_OK, "CreateInstance through the MTA failed, hr %#lx\n", hr);
+        if (SUCCEEDED(hr))
+            IUnknown_Release(object);
+        IClassFactory_Release(cf);
+    }
+    IStream_Release(mta_data.stream);
+
+    SetEvent(mta_data.stop);
+    WaitForSingleObject(mta_thread, INFINITE);
+    CloseHandle(mta_thread);
+    CloseHandle(mta_data.start);
+    CloseHandle(mta_data.stop);
+    ok_no_locks();
+}
+
 START_TEST(marshal)
 {
     HMODULE hOle32 = GetModuleHandleA("ole32");
@@ -4968,6 +5150,7 @@ START_TEST(marshal)
     test_call_from_message();
     test_WM_QUIT_handling();
     test_freethreadedmarshaler();
+    test_freethreadedmarshaler_secret();
     test_inproc_handler();
     test_handler_marshaling();
     test_client_security();
@@ -4977,6 +5160,7 @@ START_TEST(marshal)
     test_globalinterfacetable();
     test_manualresetevent();
     test_crash_couninitialize();
+    test_many_sta_apartments();
 
     /* must be last test as channel hooks can't be unregistered */
     test_channel_hook();

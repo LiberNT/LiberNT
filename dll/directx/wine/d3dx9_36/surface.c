@@ -153,7 +153,7 @@ HRESULT WINAPI D3DXGetImageInfoFromFileInMemory(const void *data, UINT datasize,
     if (!info)
         return D3D_OK;
 
-    hr = d3dx_image_init(data, datasize, &image, 0, D3DX_IMAGE_INFO_ONLY);
+    hr = d3dx_image_init(data, datasize, &image, 0, D3DX_IMAGE_INFO_ONLY | D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr)) {
         TRACE("Invalid or unsupported image file\n");
         return D3DXERR_INVALIDDATA;
@@ -187,6 +187,7 @@ HRESULT WINAPI D3DXGetImageInfoFromFileA(const char *file, D3DXIMAGE_INFO *info)
 
     strlength = MultiByteToWideChar(CP_ACP, 0, file, -1, NULL, 0);
     widename = malloc(strlength * sizeof(*widename));
+    if (!widename) return E_OUTOFMEMORY;
     MultiByteToWideChar(CP_ACP, 0, file, -1, widename, strlength);
 
     hr = D3DXGetImageInfoFromFileW(widename, info);
@@ -373,7 +374,7 @@ HRESULT WINAPI D3DXLoadSurfaceFromFileInMemory(IDirect3DSurface9 *pDestSurface,
     if (FAILED(hr = d3dx9_handle_load_filter(&dwFilter)))
         return hr;
 
-    hr = d3dx_image_init(pSrcData, SrcDataSize, &image, 0, 0);
+    hr = d3dx_image_init(pSrcData, SrcDataSize, &image, 0, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
         return D3DXERR_INVALIDDATA;
 
@@ -420,6 +421,7 @@ HRESULT WINAPI D3DXLoadSurfaceFromFileA(IDirect3DSurface9 *dst_surface,
 
     strlength = MultiByteToWideChar(CP_ACP, 0, src_file, -1, NULL, 0);
     src_file_w = malloc(strlength * sizeof(*src_file_w));
+    if (!src_file_w) return E_OUTOFMEMORY;
     MultiByteToWideChar(CP_ACP, 0, src_file, -1, src_file_w, strlength);
 
     hr = D3DXLoadSurfaceFromFileW(dst_surface, dst_palette, dst_rect,
@@ -808,28 +810,10 @@ HRESULT WINAPI D3DXSaveSurfaceToFileInMemory(ID3DXBuffer **dst_buffer, D3DXIMAGE
     if (!dst_buffer || !src_surface || file_format > D3DXIFF_PFM)
         return D3DERR_INVALIDCALL;
 
-    switch (file_format)
-    {
-        case D3DXIFF_HDR:
-        case D3DXIFF_PFM:
-        case D3DXIFF_PPM:
-            FIXME("File format %#x is not supported yet.\n", file_format);
-            return E_NOTIMPL;
-
-        default:
-            break;
-    }
-
     IDirect3DSurface9_GetDesc(src_surface, &src_surface_desc);
     src_fmt_desc = get_format_info(src_surface_desc.Format);
     if (is_unknown_format(src_fmt_desc))
         return E_NOTIMPL;
-
-    if (!src_palette && is_index_format(src_fmt_desc))
-    {
-        FIXME("Default palette unimplemented.\n");
-        return E_NOTIMPL;
-    }
 
     if (src_rect)
     {

@@ -1051,6 +1051,26 @@ static const struct wined3d_parent_ops d3d8_texture_wined3d_parent_ops =
     d3d8_texture_wined3d_object_destroyed,
 };
 
+static BOOL d3d8_texture_depth_pool_is_invalid(D3DFORMAT format, D3DPOOL pool)
+{
+    if (pool == D3DPOOL_DEFAULT)
+        return FALSE;
+
+    switch (format)
+    {
+        case D3DFMT_D32:
+        case D3DFMT_D15S1:
+        case D3DFMT_D24S8:
+        case D3DFMT_D24X8:
+        case D3DFMT_D24X4S4:
+        case D3DFMT_D16:
+            return TRUE;
+        default:
+            /* TODO: pool rule of the lockable depth/stencil formats. */
+            return FALSE;
+    }
+}
+
 static HRESULT d3d8_texture_init(struct d3d8_texture *texture, struct d3d8_device *device,
         const struct wined3d_resource_desc *desc, D3DPOOL pool, unsigned int layer_count, unsigned int level_count)
 {
@@ -1116,6 +1136,12 @@ HRESULT d3d8_texture_2d_init(struct d3d8_texture *texture, struct d3d8_device *d
 {
     struct wined3d_resource_desc desc;
 
+    if (d3d8_texture_depth_pool_is_invalid(format, pool))
+    {
+        WARN("Depth/stencil format %#x texture in pool %#x.\n", format, pool);
+        return D3DERR_INVALIDCALL;
+    }
+
     desc.resource_type = WINED3D_RTYPE_TEXTURE_2D;
     desc.format = wined3dformat_from_d3dformat(format);
     desc.multisample_type = WINED3D_MULTISAMPLE_NONE;
@@ -1142,6 +1168,12 @@ HRESULT d3d8_texture_cube_init(struct d3d8_texture *texture, struct d3d8_device 
         unsigned int edge_length, unsigned int level_count, DWORD usage, D3DFORMAT format, D3DPOOL pool)
 {
     struct wined3d_resource_desc desc;
+
+    if (d3d8_texture_depth_pool_is_invalid(format, pool))
+    {
+        WARN("Depth/stencil format %#x texture in pool %#x.\n", format, pool);
+        return D3DERR_INVALIDCALL;
+    }
 
     desc.resource_type = WINED3D_RTYPE_TEXTURE_2D;
     desc.format = wined3dformat_from_d3dformat(format);

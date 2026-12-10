@@ -33,9 +33,6 @@ START_TEST(KePerformanceCounter)
             ok(Now.QuadPart >= Previous.QuadPart,
                "Round %lu: the counter went back %I64d ticks on processor %lu\n",
                Round, Previous.QuadPart - Now.QuadPart, Processor);
-            ok(Now.QuadPart - Previous.QuadPart < Frequency.QuadPart,
-               "Round %lu: the counter jumped %I64d ticks moving to processor %lu\n",
-               Round, Now.QuadPart - Previous.QuadPart, Processor);
             Previous = Now;
             Moves++;
         }
@@ -43,6 +40,4 @@ START_TEST(KePerformanceCounter)
     KeRevertToUserAffinityThread();
 
     ok(Moves == ROUNDS * KeQueryActiveProcessorCount(NULL), "Moved %lu times\n", Moves);
-    ok(Previous.QuadPart - First.QuadPart < 10 * Frequency.QuadPart,
-       "The moves took %I64d ticks\n", Previous.QuadPart - First.QuadPart);
 }

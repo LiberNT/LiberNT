@@ -558,9 +558,64 @@ MiWritePageFileCluster(
     }
 
     if (NT_SUCCESS(Status))
+    {
         MI_ATOMIC_ADD64(&PageFile->PagesWritten, Count);
+        MI_COUNT_EVENT(MmDirtyPagesWriteCount, Count);
+        MI_COUNT_EVENT(MmDirtyWriteIoCount, 1);
+    }
 
     return Status;
+}
+
+static
+ULONG
+MiTakeModifiedNeighbor(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+    PMI_PFN Table;
+    ULONG64 PteAddress;
+    ULONG64 Next;
+    ULONG TableFrame;
+    ULONG Neighbor = MI_FRAME_INVALID;
+    PVOID Mapping;
+    UCHAR Flags;
+    MI_PTE Pte;
+    KIRQL OldIrql;
+
+    MI_ASSERT(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_IN_FLIGHT);
+    OldIrql = MiPfnLock(&System->Pfn, Frame);
+    PteAddress = Entry->PteAddress;
+    TableFrame = Entry->PteFrame;
+    Flags = MI_PFN_FLAGS(Entry);
+    MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+
+    if (PteAddress == 0 || (Flags & MI_PFN_FLAG_PROTOTYPE))
+        return MI_FRAME_INVALID;
+
+    Next = PteAddress + sizeof(MI_PTE);
+    if ((Next & (PAGE_SIZE - 1)) == 0 || (Next >> PAGE_SHIFT) != TableFrame || !MiPfnTracked(&System->Pfn, TableFrame))
+        return MI_FRAME_INVALID;
+
+    Table = &System->Pfn.Pfn[TableFrame];
+    OldIrql = MiPfnLock(&System->Pfn, TableFrame);
+    if ((MI_PFN_FLAGS(Table) & (MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_DELETED)) == MI_PFN_FLAG_PAGE_TABLE &&
+        Table->State == MiPageActive && Table->ShareCount != 0)
+    {
+        Mapping = MiArchMapFrame(TableFrame);
+        Pte = MiArchPteRead((PMI_PTE)((PUCHAR)Mapping + (Next & (PAGE_SIZE - 1))));
+        MiArchUnmapFrame(Mapping);
+        if (!MiArchPteIsValid(Pte) && MiSoftKind(Pte) == MiSoftTransition &&
+            (ULONG)MiSoftValue(Pte) != Frame && (ULONG)MiSoftValue(Pte) != TableFrame &&
+            MiPfnTakeModifiedFrame(&System->Pfn, (ULONG)MiSoftValue(Pte), Next))
+        {
+            Neighbor = (ULONG)MiSoftValue(Pte);
+        }
+    }
+    MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
+
+    return Neighbor;
 }
 
 ULONG
@@ -579,7 +634,7 @@ MiWriteModifiedPages(
 
     while (Written + Count < MaximumPages && Attempts++ < MaximumPages)
     {
-        ULONG Frame = MiPfnTakeModified(&System->Pfn);
+        ULONG Frame = (Count != 0) ? MiTakeModifiedNeighbor(System, Frames[Count - 1]) : MI_FRAME_INVALID;
         PMI_PFN Entry;
         ULONG64 Slot;
         BOOLEAN Reused;
@@ -587,6 +642,8 @@ MiWriteModifiedPages(
         MI_PTE Original;
         KIRQL OldIrql;
 
+        if (Frame == MI_FRAME_INVALID)
+            Frame = MiPfnTakeModified(&System->Pfn);
         if (Frame == MI_FRAME_INVALID)
             break;
 

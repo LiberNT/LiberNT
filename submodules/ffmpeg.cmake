@@ -89,6 +89,13 @@ foreach(_ffmpeg_dll IN LISTS FFMPEG_DLLS)
 endforeach()
 cmake_host_system_information(RESULT _ffmpeg_jobs QUERY NUMBER_OF_LOGICAL_CORES)
 
+set(_ffmpeg_cc ${_ffmpeg_llvm}/clang)
+set(_ffmpeg_cxx ${_ffmpeg_llvm}/clang++)
+if(ENABLE_CCACHE)
+    set(_ffmpeg_cc "ccache ${_ffmpeg_cc}")
+    set(_ffmpeg_cxx "ccache ${_ffmpeg_cxx}")
+endif()
+
 include(ExternalProject)
 # The configuration is LGPL-2.1-or-later: no GPL, version3 or nonfree parts.
 ExternalProject_Add(ffmpeg
@@ -106,8 +113,8 @@ ExternalProject_Add(ffmpeg
         --target-os=mingw32
         --arch=${_ffmpeg_cpu}
         --cross-prefix=${_ffmpeg_llvm}/llvm-
-        --cc=${_ffmpeg_llvm}/clang
-        --cxx=${_ffmpeg_llvm}/clang++
+        "--cc=${_ffmpeg_cc}"
+        "--cxx=${_ffmpeg_cxx}"
         "--windres=${_ffmpeg_llvm}/llvm-windres --target=${_ffmpeg_triple} ${_ffmpeg_sdk_RC_FLAGS}"
         "--extra-cflags=--target=${_ffmpeg_triple} ${_ffmpeg_sdk_C_FLAGS}"
         "--extra-cxxflags=--target=${_ffmpeg_triple} ${_ffmpeg_sdk_CXX_FLAGS}"
@@ -129,8 +136,10 @@ ExternalProject_Add(ffmpeg
         --disable-swscale
         --disable-everything
         --enable-swresample
+        --enable-d3d11va
         --enable-decoder=h264,aac,aac_latm
         --enable-parser=h264,aac,aac_latm,mpegaudio
+        --enable-hwaccel=h264_d3d11va,h264_d3d11va2
         --enable-demuxer=mov,avi,wav,asf,mpegps,mp3,aac,h264
         --enable-bsf=h264_mp4toannexb,aac_adtstoasc,null
         --enable-protocol=file
@@ -145,3 +154,6 @@ ExternalProject_Add(ffmpeg
 # A feed update to another release reconfigures and rebuilds it.
 ExternalProject_Add_StepDependencies(ffmpeg configure "${FFMPEG_SOURCE_DIR}/RELEASE" ffmpeg_sdk_libs)
 
+foreach(_ffmpeg_dll IN LISTS FFMPEG_DLLS)
+    set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${FFMPEG_ROOT}/bin/${_ffmpeg_dll}.dll")
+endforeach()

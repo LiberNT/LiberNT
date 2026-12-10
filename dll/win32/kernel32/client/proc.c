@@ -611,6 +611,15 @@ BaseProcessStartup(
     UNREACHABLE;
 }
 
+static
+VOID
+BasepRelocateParameterString(IN OUT PUNICODE_STRING String,
+                             IN ULONG_PTR Base)
+{
+    if (String->Buffer)
+        String->Buffer = (PWSTR)((ULONG_PTR)String->Buffer + Base);
+}
+
 BOOLEAN
 WINAPI
 BasePushProcessParameters(IN ULONG ParameterFlags,
@@ -894,6 +903,19 @@ BasePushProcessParameters(IN ULONG ParameterFlags,
                                  RTL_USER_PROCESS_PARAMETERS_PROFILE_SERVER : 0;
     ProcessParameters->Flags |= (Peb->ProcessParameters->Flags &
                                  RTL_USER_PROCESS_PARAMETERS_DISABLE_HEAP_CHECKS);
+
+    if (!(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED))
+    {
+        BasepRelocateParameterString(&ProcessParameters->CurrentDirectory.DosPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DllPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ImagePathName, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->CommandLine, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->WindowTitle, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DesktopInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ShellInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->RuntimeData, (ULONG_PTR)RemoteParameters);
+        ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_NORMALIZED;
+    }
 
     /* Write the Parameter Block */
     Status = NtWriteVirtualMemory(ProcessHandle,
@@ -2073,6 +2095,29 @@ IsWow64Process(IN HANDLE hProcess,
     return TRUE;
 }
 
+BOOL
+WINAPI
+IsProcessCritical(IN HANDLE hProcess,
+                  OUT PBOOL Critical)
+{
+    ULONG BreakOnTermination;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationProcess(hProcess,
+                                       ProcessBreakOnTermination,
+                                       &BreakOnTermination,
+                                       sizeof(BreakOnTermination),
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    *Critical = (BreakOnTermination != 0);
+    return TRUE;
+}
+
 /*
  * @implemented
  */
@@ -2350,7 +2395,7 @@ ProcessIdToSessionId(IN DWORD dwProcessId,
     ClientId.UniqueThread = 0;
     InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
     Status = NtOpenProcess(&ProcessHandle,
-                           PROCESS_QUERY_INFORMATION,
+                           PROCESS_QUERY_LIMITED_INFORMATION,
                            &ObjectAttributes,
                            &ClientId);
     if (NT_SUCCESS(Status))
@@ -3231,7 +3276,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     ULONG ParameterFlags, PrivilegeValue, HardErrorMode, ErrorResponse;
     ULONG_PTR ErrorParameters[2];
     BOOLEAN InJob, SaferNeeded, UseLargePages, HavePrivilege;
-    BOOLEAN QuerySection, SkipSaferAndAppCompat;
+    BOOLEAN QuerySection, SkipSaferAndAppCompat, KernelOpensImage;
     CONTEXT Context;
     BASE_API_MESSAGE CsrMsg[2];
     PBASE_CREATE_PROCESS CreateProcessMsg;
@@ -3926,6 +3971,20 @@ StartScan:
                              PAGE_EXECUTE,
                              SEC_IMAGE,
                              FileHandle);
+    KernelOpensImage = FALSE;
+    if (Status == STATUS_INVALID_IMAGE_HASH &&
+        NT_SUCCESS(NtCreateSection(&SectionHandle,
+                                   SECTION_QUERY,
+                                   NULL,
+                                   NULL,
+                                   PAGE_READONLY,
+                                   SEC_IMAGE_NO_EXECUTE,
+                                   FileHandle)))
+    {
+        /* This process's signature policy covers the images it loads, not the image of a process it starts. */
+        KernelOpensImage = TRUE;
+        Status = STATUS_SUCCESS;
+    }
     DPRINT("Section status: %lx\n", Status);
     if (NT_SUCCESS(Status))
     {
@@ -4826,7 +4885,7 @@ StartScan:
         goto AppNameRetry;
     }
 
-    if (
+    if (KernelOpensImage ||
 #if defined(_WIN64) || defined(WOW64_I386_RUNTIME)
         ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 ||
 #ifdef WOW64_I386_RUNTIME
@@ -5189,9 +5248,9 @@ StartScan:
     if (!(VdmBinaryType) &&
         !(bInheritHandles) &&
         !(StartupInfo.dwFlags & STARTF_USESTDHANDLES) &&
-        !(dwCreationFlags & (CREATE_NO_WINDOW |
-                             CREATE_NEW_CONSOLE |
-                             DETACHED_PROCESS)))
+        !((dwCreationFlags | NoWindow) & (CREATE_NO_WINDOW |
+                                          CREATE_NEW_CONSOLE |
+                                          DETACHED_PROCESS)))
     {
         /* Get the remote parameters */
         Status = NtReadVirtualMemory(ProcessHandle,

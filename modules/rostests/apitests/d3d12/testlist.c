@@ -17,12 +17,14 @@ extern void func_bundle(void);
 extern void func_capsuse(void);
 extern void func_cmdsig(void);
 extern void func_committed(void);
+extern void func_composition(void);
 extern void func_createlayout(void);
 extern void func_ddibuild(void);
 extern void func_descheap(void);
 extern void func_device(void);
 extern void func_devlevel(void);
 extern void func_dred(void);
+extern void func_emptyclient(void);
 extern void func_factory(void);
 extern void func_fencekill(void);
 extern void func_mesh(void);
@@ -55,11 +57,15 @@ extern void func_stablepower(void);
 extern void func_swapchain(void);
 extern void func_swapformat(void);
 extern void func_swizzle(void);
+extern void func_tier_dispatch(void);
 extern void func_topology(void);
 extern void func_uav(void);
 extern void func_uavclear(void);
 extern void func_versions(void);
 extern void func_viewdesc(void);
+extern void func_viewdesc_srv(void);
+extern void func_viewdesc_uav(void);
+extern void func_viewdesc_targets(void);
 extern void func_video(void);
 extern void func_viewinst(void);
 extern void func_vrs(void);
@@ -75,12 +81,14 @@ const struct test winetest_testlist[] =
     { "capsuse", func_capsuse },
     { "cmdsig", func_cmdsig },
     { "committed", func_committed },
+    { "composition", func_composition },
     { "createlayout", func_createlayout },
     { "ddibuild", func_ddibuild },
     { "descheap", func_descheap },
     { "device", func_device },
     { "devlevel", func_devlevel },
     { "dred", func_dred },
+    { "emptyclient", func_emptyclient },
     { "factory", func_factory },
     { "fencekill", func_fencekill },
     { "mesh", func_mesh },
@@ -113,11 +121,15 @@ const struct test winetest_testlist[] =
     { "swapchain", func_swapchain },
     { "swapformat", func_swapformat },
     { "swizzle", func_swizzle },
+    { "tier_dispatch", func_tier_dispatch },
     { "topology", func_topology },
     { "uav", func_uav },
     { "uavclear", func_uavclear },
     { "versions", func_versions },
     { "viewdesc", func_viewdesc },
+    { "viewdesc_srv", func_viewdesc_srv },
+    { "viewdesc_uav", func_viewdesc_uav },
+    { "viewdesc_targets", func_viewdesc_targets },
     { "video", func_video },
     { "viewinst", func_viewinst },
     { "vrs", func_vrs },

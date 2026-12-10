@@ -14,7 +14,6 @@ struct _SINGLE_LIST_ENTRY *__fastcall ExInterlockedPopEntrySList(union _SLIST_HE
 
 #include <kmt_test.h>
 
-/* TODO: SLIST_HEADER is a lot different for 64-bit architectures */
 #ifndef _WIN64
 /* i386 NT 5.x collapses HIGH_LEVEL and POWER_LEVEL, reporting
  * POWER_LEVEL (30) after KeRaiseIrql(HIGH_LEVEL=31). All other
@@ -54,11 +53,31 @@ struct _SINGLE_LIST_ENTRY *__fastcall ExInterlockedPopEntrySList(union _SLIST_HE
 #define TestXListFunctional TestSListFunctionalExports
 #include "ExXList.h"
 #endif
+#else
+#define CheckSListHeader(ListHead, ExpectedPointer, ExpectedDepth) do   \
+{                                                                       \
+    ok_eq_pointer(FirstEntrySList(ListHead), ExpectedPointer);          \
+    ok_eq_uint((USHORT)(ListHead)->Alignment, ExpectedDepth);           \
+    ok_eq_ulonglong((ListHead)->Alignment >> 16, 2ULL * ExpectedSequence); \
+    ok_eq_ulonglong((ListHead)->Region & 0xF, 0ULL);                   \
+    ok_eq_uint(ExQueryDepthSList(ListHead), ExpectedDepth);             \
+    ok_eq_uint(KeGetCurrentIrql(), HIGH_LEVEL);                         \
+    ok_bool_true(KmtAreInterruptsEnabled(), "Interrupts enabled:");     \
+} while (0)
+
+#define PXLIST_HEADER       PSLIST_HEADER
+#define PXLIST_ENTRY        PSLIST_ENTRY
+#define PushXList           ExInterlockedPushEntrySList
+#define PopXList            ExInterlockedPopEntrySList
+#define FlushXList          ExInterlockedFlushSList
+#define ok_free_xlist       ok_eq_pointer
+#define CheckXListHeader    CheckSListHeader
+#define TestXListFunctional TestSListFunctional
+#include "ExXList.h"
 #endif
 
 START_TEST(ExSequencedList)
 {
-#ifndef _WIN64
     PSLIST_HEADER ListHead;
     KSPIN_LOCK SpinLock;
     USHORT ExpectedSequence = 0;
@@ -102,5 +121,4 @@ START_TEST(ExSequencedList)
 
     KeLowerIrql(Irql);
     ExFreePoolWithTag(Buffer, 'TLqS');
-#endif
 }

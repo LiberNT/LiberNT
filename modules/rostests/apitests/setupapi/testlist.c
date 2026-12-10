@@ -6,17 +6,22 @@ extern void func_ClassAddProperty(void);
 extern void func_AcpiDeviceCapabilities(void);
 extern void func_CfgMgr32EnumSubkeys(void);
 extern void func_ClassInstallParams(void);
+extern void func_NewClassInstall(void);
 extern void func_devclass(void);
 extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
 extern void func_DeviceExtension(void);
 extern void func_DeviceInterfaceAlias(void);
+extern void func_DeviceSecurityAlias(void);
 extern void func_DisabledService(void);
+extern void func_InterfaceNeedsSection(void);
 extern void func_KmdfServiceSection(void);
 extern void func_PackageRootDevice(void);
 extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
+extern void func_DriverInfoDetailIds(void);
 extern void func_DriverPackageSignerScore(void);
+extern void func_DriverStoreDestination(void);
 extern void func_DevicePdoName(void);
 extern void func_DeviceDisablePersist(void);
 extern void func_DevicePowerOnDisable(void);
@@ -63,17 +68,22 @@ const struct test winetest_testlist[] =
     { "AcpiDeviceCapabilities", func_AcpiDeviceCapabilities },
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
     { "ClassInstallParams", func_ClassInstallParams },
+    { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },
     { "DeviceClassName", func_DeviceClassName },
     { "DeviceDescription", func_DeviceDescription },
     { "DeviceExtension", func_DeviceExtension },
     { "DeviceInterfaceAlias", func_DeviceInterfaceAlias },
+    { "DeviceSecurityAlias", func_DeviceSecurityAlias },
     { "DisabledService", func_DisabledService },
+    { "InterfaceNeedsSection", func_InterfaceNeedsSection },
     { "KmdfServiceSection", func_KmdfServiceSection },
     { "PackageRootDevice", func_PackageRootDevice },
     { "DriverFeatureScore", func_DriverFeatureScore },
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
+    { "DriverInfoDetailIds", func_DriverInfoDetailIds },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
+    { "DriverStoreDestination", func_DriverStoreDestination },
     { "DevicePdoName", func_DevicePdoName },
     { "DeviceDisablePersist", func_DeviceDisablePersist },
     { "DevicePowerOnDisable", func_DevicePowerOnDisable },

@@ -514,6 +514,24 @@ static LONG GetRegString(HKEY hKey, PCWSTR SubKey, PCWSTR Name, PWSTR Buffer, UI
     return RegGetValueW(hKey, SubKey, Name, RRF_RT_REG_SZ, NULL, Buffer, &cb);
 }
 
+BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgId)
+{
+    WCHAR key[MAX_PATH];
+    HKEY hKey;
+
+    if (szExtension[0] != '.' ||
+        FAILED(StringCchPrintfW(key, _countof(key),
+                                L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice",
+                                szExtension)))
+        return FALSE;
+    if (GetRegString(HKEY_CURRENT_USER, key, L"ProgId", szProgId, cchProgId) != ERROR_SUCCESS || !szProgId[0])
+        return FALSE;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szProgId, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hKey);
+    return TRUE;
+}
+
 HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowFallback)
 {
     LONG err;
@@ -525,6 +543,9 @@ HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowF
         lstrcpynW(ext + 1, szExtension, _countof(ext) - 1);
         szExtension = ext;
     }
+    if (HCR_GetUserChoiceProgIdW(szExtension, progid, _countof(progid)) &&
+        RegOpenKeyExW(HKEY_CLASSES_ROOT, progid, 0, KEY_READ, phKey) == ERROR_SUCCESS)
+        return S_OK;
     err = GetRegString(HKEY_CLASSES_ROOT, szExtension, NULL, progid, _countof(progid));
     if (!err && progid[0] != UNICODE_NULL)
     {
@@ -556,6 +577,9 @@ BOOL HCR_MapTypeToValueW(LPCWSTR szExtension, LPWSTR szFileType, LONG len, BOOL 
 	  szTemp[0] = '.';
 
 	lstrcpynW(szTemp + (bPrependDot?1:0), szExtension, MAX_EXTENSION_LENGTH);
+
+	if (len > 0 && HCR_GetUserChoiceProgIdW(szTemp, szFileType, (DWORD)len))
+	  return TRUE;
 
 	if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szTemp, 0, KEY_READ, &hkey))
 	{ 

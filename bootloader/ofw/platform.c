@@ -831,6 +831,19 @@ FwReadBootFile(
 }
 
 BOOLEAN
+FwRewriteBootFile(
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Path);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Size);
+    /* TODO: rewrite files on Open Firmware; until then a boot sequence in the store is not consumed */
+    return FALSE;
+}
+
+BOOLEAN
 FwWriteBootFile(
     _In_ PCWSTR Path,
     _In_reads_bytes_(Size) const VOID* Data,

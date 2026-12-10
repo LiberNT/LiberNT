@@ -10,6 +10,15 @@
 #define NDEBUG
 #include <debug.h>
 
+/* The 32-bit headers map the non-volatile memory routines to macros; these definitions back the 64-bit exports */
+#undef RtlGetNonVolatileToken
+#undef RtlFreeNonVolatileToken
+#undef RtlDrainNonVolatileFlush
+#undef RtlFlushNonVolatileMemory
+#undef RtlFlushNonVolatileMemoryRanges
+#undef RtlFillNonVolatileMemory
+#undef RtlWriteNonVolatileMemory
+
 #define TAG_RTL_REG 'gRtR'
 
 NTSTATUS

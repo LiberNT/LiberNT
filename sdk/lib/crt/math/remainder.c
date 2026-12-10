@@ -29,7 +29,7 @@ double __cdecl remainder(double x, double y)
     if (!ay || ax >= UINT64_C(0x7ff0000000000000) || ay > UINT64_C(0x7ff0000000000000))
     {
         if (ax <= UINT64_C(0x7ff0000000000000) && ay <= UINT64_C(0x7ff0000000000000))
-            return _handle_error("remainder", OP_REM, UINT64_C(0x7ff8000000000000),
+            return _handle_error("remainder", OP_REM, REMAINDER_DOMAIN_NAN,
                                _DOMAIN, AMD_F_INVALID, EDOM, x, y, 2);
         return (x * y) / (x * y);
     }

@@ -7,3 +7,5 @@
 @ stdcall DXGIGetDebugInterface1(long ptr ptr)
 @ stdcall -private RosDxgiGetWindowAssociation(ptr ptr ptr)
 @ stdcall -private RosDxgiCreateNullAdapter(ptr ptr)
+@ stdcall -private RosDxgiIsNullAdapter(ptr)
+@ stdcall -private RosDxgiGetSoftwareModule(ptr)

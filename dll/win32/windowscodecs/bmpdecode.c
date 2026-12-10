@@ -867,8 +867,10 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
             depth = This->bih.bV5BitCount;
             refused = !This->bih.bV5Width || !This->bih.bV5Height || This->bih.bV5Compression > BI_BITFIELDS;
         }
-        /* FIXME: Windows 11 reads 64 bits per pixel where this decoder reports no format, and has no decoder for 2 */
-        if (refused || (depth != 1 && depth != 2 && depth != 4 && depth != 8 && depth != 16 &&
+        if (!refused && depth == 2)
+            return WINCODEC_ERR_COMPONENTNOTFOUND;
+        /* FIXME: Windows 11 reads 64 bits per pixel where this decoder reports no format */
+        if (refused || (depth != 1 && depth != 4 && depth != 8 && depth != 16 &&
                       depth != 24 && depth != 32 && depth != 64))
             return format_error;
     }
@@ -1080,6 +1082,29 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         rowbytes = max((width * This->bitsperpixel + 31) / 32 * 4, width * 4);
         if (height && rowbytes > UINT_MAX / height)
             return WINCODEC_ERR_UNKNOWNIMAGEFORMAT;
+
+        if (!This->packed && This->read_data_func == BmpFrameDecode_ReadUncompressed)
+        {
+            ULONGLONG palette_size = 0, entries;
+            ULARGE_INTEGER stream_size;
+
+            if (This->bitsperpixel <= 8)
+            {
+                entries = 1u << This->bitsperpixel;
+                if (This->bih.bV5Size == sizeof(BITMAPCOREHEADER))
+                    palette_size = sizeof(RGBTRIPLE) * entries;
+                else
+                    palette_size = sizeof(RGBQUAD) * (This->bih.bV5ClrUsed ? min(This->bih.bV5ClrUsed, entries) : entries);
+            }
+            seek.QuadPart = 0;
+            hr = IStream_Seek(stream, seek, STREAM_SEEK_END, &stream_size);
+            if (FAILED(hr)) return hr;
+            if (stream_size.QuadPart < This->palette_offset + palette_size)
+                return WINCODEC_ERR_STREAMREAD;
+            if (stream_size.QuadPart < This->image_offset ||
+                stream_size.QuadPart - This->image_offset < (width * This->bitsperpixel + 31) / 32 * 4 * height)
+                return WINCODEC_ERR_BADIMAGE;
+        }
     }
 
 #endif

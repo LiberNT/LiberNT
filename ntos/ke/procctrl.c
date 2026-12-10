@@ -251,7 +251,6 @@ KeInitializeProcess(
     Process->QuantumReset = 6;
     KiProcessThreadSeed(Process) = 0;
     KiProcessIdealNode(Process) = 0;
-    Process->State = ProcessInMemory;
     Process->StackCount = 0;
     Process->ProcessFlags = 0;
     Process->AutoAlignment = Enable;
@@ -261,6 +260,7 @@ KeInitializeProcess(
     Process->CycleTime = 0;
     Process->ContextSwitches = 0;
     Process->FreezeCount = 0;
+    KiArchInitializeProcess(Process);
 
     KPROCESS_DTB0(Process) = DirectoryTableBase[0];
     KPROCESS_DTB1(Process) = DirectoryTableBase[1];
@@ -500,11 +500,13 @@ KeSetDisableBoostProcess(
     PLIST_ENTRY Entry;
 
     ASSERT_PROCESS(Process);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
     Previous = (BOOLEAN)Process->DisableBoost;
     Process->DisableBoost = Disable;
+    ASSERT((BOOLEAN)Process->DisableBoost == Disable);
 
     for (Entry = Process->ThreadListHead.Flink;
          Entry != &Process->ThreadListHead;

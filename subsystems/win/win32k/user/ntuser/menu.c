@@ -6557,7 +6557,7 @@ NtUserGetMenuBarInfo(
 
    TRACE("Enter NtUserGetMenuBarInfo\n");
    RtlZeroMemory(&kmbi, sizeof(kmbi));
-   UserEnterShared();
+   UserEnterExclusive();
 
    if (!(pWnd = UserGetWindowObject(hwnd)))
    {

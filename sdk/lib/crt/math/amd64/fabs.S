@@ -35,6 +35,11 @@ fabs:
     /* Clear sign bit in rax */
     btr rax, 63
 
+    /* A NaN is returned as it came, sign included */
+    mov rdx, HEX(7FF0000000000000)
+    cmp rax, rdx
+    cmova rax, rcx
+
 #if !defined(_MSC_VER) || (_MSC_VER >= 1916)
     movq xmm0, rax
 #else

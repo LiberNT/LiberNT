@@ -119,6 +119,12 @@ PWND FASTCALL
 UserGetDesktopWindow(VOID);
 
 HWND FASTCALL
+IntGetInputDesktopWindow(VOID);
+
+PWND FASTCALL
+UserGetInputDesktopWindow(VOID);
+
+HWND FASTCALL
 IntGetCurrentThreadDesktopWindow(VOID);
 
 PUSER_MESSAGE_QUEUE FASTCALL
@@ -133,11 +139,11 @@ IntGetActiveDesktop(VOID);
 NTSTATUS FASTCALL
 co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL Redraw);
 
-NTSTATUS FASTCALL
-IntHideDesktop(PDESKTOP Desktop);
-
 BOOL IntSetThreadDesktop(IN HDESK hDesktop,
                          IN BOOL FreeOnFailure);
+
+VOID FASTCALL IntLockDesktopHandles(VOID);
+VOID FASTCALL IntUnlockDesktopHandles(VOID);
 
 NTSTATUS
 FASTCALL

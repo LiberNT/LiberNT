@@ -82,6 +82,9 @@ static int line_count;
 static int max_height;
 
 static HANDLE control_c_event;
+#ifdef __REACTOS__
+static volatile LONG at_prompt;
+#endif
 
 #define MAX_WRITECONSOLE_SIZE 65535
 
@@ -595,10 +598,21 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
         inputControl.dwControlKeyState = 0;
 
         /* Allow room for NULL terminator. inputBufferLength is at least 1 due to check above. */
+#ifdef __REACTOS__
+        SetLastError(NO_ERROR);
+#endif
         ret = ReadConsoleW(hInput, inputBuffer, inputBufferLength - 1, numRead, &inputControl);
         if (!ret) {
             break;
         }
+#ifdef __REACTOS__
+        if (!*numRead && GetLastError() == ERROR_OPERATION_ABORTED && ReadAcquire(&at_prompt))
+        {
+            /* Ctrl+C abandoned the typed line: leave it on screen and start the next prompt below it */
+            WCMD_output_asis(L"\r\n");
+            if (echo_mode) WCMD_output_asis(L"\r\n");
+        }
+#endif
 
         inputBuffer[*numRead] = L'\0';
         TRACE("ReadConsole: [%lu][%s]\n", *numRead, wine_dbgstr_w(inputBuffer));
@@ -1087,7 +1101,11 @@ static void WCMD_show_prompt(void)
 	  *q++ = '(';
 	  break;
 	case 'D':
+#ifdef __REACTOS__
+	  WCMD_format_date(q, MAX_PATH - (q - out_string));
+#else
 	  GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL, NULL, q, MAX_PATH - (q - out_string));
+#endif
 	  while (*q) q++;
 	  break;
 	case 'E':
@@ -1127,7 +1145,11 @@ static void WCMD_show_prompt(void)
 	  *q++ = ' ';
 	  break;
 	case 'T':
+#ifdef __REACTOS__
+	  WCMD_format_time(q, MAX_PATH - (q - out_string));
+#else
 	  GetTimeFormatW(LOCALE_USER_DEFAULT, 0, NULL, NULL, q, MAX_PATH);
+#endif
 	  while (*q) q++;
 	  break;
         case 'V':
@@ -1290,11 +1312,19 @@ static WCHAR *WCMD_expand_envvar(WCHAR *start)
         if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"ERRORLEVEL", -1) == CSTR_EQUAL)
             len = wsprintfW(thisVarContents, L"%d", errorlevel);
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"DATE", -1) == CSTR_EQUAL)
+#ifdef __REACTOS__
+            len = WCMD_format_date(thisVarContents, ARRAY_SIZE(thisVarContents)) ? lstrlenW(thisVarContents) : 0;
+#else
             len = GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL,
                                  NULL, thisVarContents, ARRAY_SIZE(thisVarContents));
+#endif
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"TIME", -1) == CSTR_EQUAL)
+#ifdef __REACTOS__
+            len = WCMD_format_time(thisVarContents, ARRAY_SIZE(thisVarContents)) ? lstrlenW(thisVarContents) : 0;
+#else
             len = GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, NULL,
                                  NULL, thisVarContents, ARRAY_SIZE(thisVarContents));
+#endif
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"CD", -1) == CSTR_EQUAL)
             len = GetCurrentDirectoryW(ARRAY_SIZE(thisVarContents), thisVarContents);
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"RANDOM", -1) == CSTR_EQUAL)
@@ -2179,6 +2209,33 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
     return errorlevel;
 }
 
+#ifdef __REACTOS__
+static BOOL prompt_mode;
+
+static RETURN_CODE run_external_with_title(const WCHAR *file, WCHAR *full_cmdline)
+{
+    WCHAR title[1024], *running, *start = NULL;
+    const WCHAR *program, *args;
+    RETURN_CODE return_code;
+    size_t len;
+
+    if (context || !prompt_mode || !GetConsoleTitleW(title, ARRAY_SIZE(title)))
+        return run_external_full_path(file, full_cmdline);
+
+    program = WCMD_parameter(full_cmdline, 0, &start, TRUE, TRUE);
+    args = start ? start + wcslen(program) : L"";
+    len = wcslen(title) + wcslen(program) + wcslen(args) + 5;
+    running = xalloc(len * sizeof(WCHAR));
+    swprintf(running, len, L"%s - %s %s", title, program, args);
+    SetConsoleTitleW(running);
+    free(running);
+
+    return_code = run_external_full_path(file, full_cmdline);
+    SetConsoleTitleW(title);
+    return return_code;
+}
+#endif
+
 static RETURN_CODE run_command_file(const WCHAR *file, WCHAR *full_cmdline)
 {
     RETURN_CODE return_code;
@@ -2574,7 +2631,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_copy(parms_start);
         break;
     case WCMD_DATE:
+#ifdef __REACTOS__
+        return_code = WCMD_setshow_date(parms_start);
+#else
         return_code = WCMD_setshow_date();
+#endif
 	break;
     case WCMD_DEL:
     case WCMD_ERASE:
@@ -2643,7 +2704,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_start(parms_start);
         break;
     case WCMD_TIME:
+#ifdef __REACTOS__
+        return_code = WCMD_setshow_time(parms_start);
+#else
         return_code = WCMD_setshow_time();
+#endif
         break;
     case WCMD_TITLE:
         return_code = WCMD_title(parms_start);
@@ -2782,7 +2847,11 @@ static RETURN_CODE execute_single_command(const WCHAR *command)
                 }
             }
             else
+#ifdef __REACTOS__
+                return_code = run_external_with_title(sc.path, cmd);
+#else
                 return_code = run_external_full_path(sc.path, cmd);
+#endif
         }
 
     }
@@ -3587,6 +3656,9 @@ static WCHAR *fetch_next_line(BOOL first_line, WCHAR* buffer)
 
     if (!context) /* interactive mode */
     {
+#ifdef __REACTOS__
+        InterlockedExchange(&at_prompt, TRUE);
+#endif
         /* native does is this way... not symmetrical wrt. echo_mode */
         if (!first_line)
             WCMD_output_asis(WCMD_LoadMessage(WCMD_MOREPROMPT));
@@ -4415,6 +4487,15 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           */
           if ((lexer_at_command_start(&builder) || node_builder_top(&builder, 0) == TKN_IN) &&
               lexer_white_space_only(curString, curStringLen)) {
+#ifdef __REACTOS__
+              if (curRedirsLen)
+              {
+                  curStringLen = 0;
+                  lexer_push_command(&builder, curString, &curStringLen,
+                                     curRedirs, &curRedirsLen,
+                                     &curCopyTo, &curLen);
+              }
+#endif
               node_builder_push_token(&builder, TKN_OPENPAR);
           } else {
               curCopyTo[(*curLen)++] = *curPos;
@@ -4916,20 +4997,26 @@ static RETURN_CODE for_control_execute_set(CMD_FOR_CONTROL *for_ctrl, const WCHA
     for (i = 0; !WCMD_is_break(return_code); i++)
     {
         WCHAR *element = WCMD_parameter(set, i, NULL, TRUE, FALSE);
+        BOOL has_wildcards;
         if (!element || !*element) break;
+
+        /* Wildcarded elements are unquoted, even when the quotes are embedded
+           in the element.  Non-wildcarded elements keep their quotes. */
+        has_wildcards = wcspbrk(element, L"?*") != NULL;
+        if (has_wildcards)
+            element = WCMD_parameter(set, i, NULL, FALSE, FALSE);
         if (len + wcslen(element) + 1 >= ARRAY_SIZE(buffer)) continue;
 
         wcscpy(&buffer[len], element);
 
         TRACE("Doing set element %ls\n", buffer);
 
-        if (wcspbrk(element, L"?*"))
+        if (has_wildcards)
         {
             WIN32_FIND_DATAW fd;
             HANDLE hff;
             size_t insert_pos;
 
-            if (*buffer == L'"') WCMD_strip_quotes(buffer);
             hff = FindFirstFileW(buffer, &fd);
             insert_pos = wcsrchr(buffer, L'\\') ? wcsrchr(buffer, L'\\') + 1 - buffer : 0;
 
@@ -5287,6 +5374,9 @@ RETURN_CODE WCMD_ctrlc_status(void)
 
 static BOOL WINAPI my_event_handler(DWORD ctrl)
 {
+#ifdef __REACTOS__
+    if (ctrl != CTRL_C_EVENT || !ReadAcquire(&at_prompt))
+#endif
     WCMD_output(L"\n");
     if (ctrl == CTRL_C_EVENT)
     {
@@ -5603,12 +5693,18 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
 #endif
 
     /* Loop forever getting commands and executing them. */
+#ifdef __REACTOS__
+    prompt_mode = TRUE;
+#endif
     if (echo_mode) WCMD_output_asis(L"\r\n");
     /* Read until EOF (which for std input is never, but if redirect in place, may occur */
     while ((rpl_status = WCMD_ReadAndParseLine(&toExecute)) != RPL_EOF)
     {
         if (rpl_status == RPL_SUCCESS && toExecute)
         {
+#ifdef __REACTOS__
+            InterlockedExchange(&at_prompt, FALSE);
+#endif
             ResetEvent(control_c_event);
             node_execute(toExecute);
             node_dispose_tree(toExecute);

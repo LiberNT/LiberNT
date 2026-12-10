@@ -712,7 +712,7 @@ InputDeviceAttach(
     RtlCopyMemory(Device->Path.Buffer, Arrival->Path.Buffer, Arrival->Path.Length);
 
     InitializeObjectAttributes(&ObjectAttributes, &Device->Path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = ZwOpenFile(&Device->Handle, FILE_ALL_ACCESS, &ObjectAttributes, &Iosb, 0, 0);
+    Status = ZwOpenFile(&Device->Handle, FILE_ALL_ACCESS, &ObjectAttributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
     if (NT_SUCCESS(Status))
     {
         /* Reads complete on an event of the device's own: a removal closes the file without the raw input thread */
@@ -1004,6 +1004,57 @@ UserChangeConsoleInput(VOID)
     return Status == STATUS_SUCCESS;
 }
 
+/* A session that does not own the display and input still runs its own timers */
+static VOID
+RawInputThreadTimers(VOID)
+{
+    PVOID WaitObjects[2];
+    KWAIT_BLOCK WaitBlockArray[RTL_NUMBER_OF(WaitObjects)];
+    PVOID ShutdownEvent;
+    NTSTATUS Status;
+
+    ASSERT(MasterTimer != NULL);
+
+    UserEnterExclusive();
+    StartTheTimers();
+    UserLeave();
+
+    PoRequestShutdownEvent(&ShutdownEvent);
+    WaitObjects[0] = ShutdownEvent;
+    WaitObjects[1] = MasterTimer;
+    for (;;)
+    {
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(WaitObjects),
+                                          WaitObjects,
+                                          WaitAny,
+                                          UserRequest,
+                                          KernelMode,
+                                          TRUE,
+                                          NULL,
+                                          WaitBlockArray);
+        if (Status == STATUS_WAIT_1)
+        {
+            UserEnterShared();
+            if (!ProcessTimers(FALSE))
+            {
+                UserLeave();
+                UserEnterExclusive();
+                ProcessTimers(TRUE);
+            }
+            UserLeave();
+        }
+        else if (Status == STATUS_WAIT_0)
+        {
+            break;
+        }
+        else if ((Status == STATUS_ALERTED || Status == STATUS_USER_APC) &&
+                 PsIsThreadTerminating(PsGetCurrentThread()))
+        {
+            break;
+        }
+    }
+}
+
 /*
  * RawInputThreadMain
  *
@@ -1013,13 +1064,14 @@ VOID NTAPI
 RawInputThreadMain(VOID)
 {
     NTSTATUS Status;
-    PVOID WaitObjects[7 + HIDINPUT_MAX_DEVICES + HIDINPUT_MAX_RAW_DEVICES + TOUCHINPUT_MAX_DEVICES + INPUT_MAX_DEVICES + 1];
+    PVOID WaitObjects[7 + HIDINPUT_MAX_DEVICES + HIDINPUT_MAX_RAW_DEVICES + TOUCHINPUT_MAX_DEVICES + 2 + INPUT_MAX_DEVICES + 1];
     PVOID pSignaledObject = NULL;
     KWAIT_BLOCK WaitBlockArray[RTL_NUMBER_OF(WaitObjects)];
     ULONG cWaitObjects = 0, cExpectedWaitObjects;
     PVOID ShutdownEvent;
     HWINSTA hWinSta;
     BOOL SyncDisplay;
+    PUSER_SESSION Session;
 
     ptiRawInput = GetW32ThreadInfo();
     ptiRawInput->TIF_flags |= TIF_SYSTEMTHREAD;
@@ -1029,6 +1081,15 @@ RawInputThreadMain(VOID)
 
     KeSetPriorityThread(&PsGetCurrentThread()->Tcb,
                         LOW_REALTIME_PRIORITY + 3);
+
+    Session = UserGetCurrentSession();
+    ASSERT(Session != NULL);
+    if (Session != ReadPointerAcquire((PVOID volatile *)&gpDisplaySession))
+    {
+        RawInputThreadTimers();
+        TRACE("Raw Input Thread Exit!\n");
+        return;
+    }
 
     Status = ObOpenObjectByPointer(UserGetDisplayInputWindowStation(),
                                    0,

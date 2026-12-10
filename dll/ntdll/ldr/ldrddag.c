@@ -196,10 +196,12 @@ LdrpAdjustReference(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Release, BOOLEAN AllowL
 }
 
 BOOLEAN
-LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
+LdrpReferenceModuleLocked(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
 {
     BOOLEAN Live;
-    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
+
+    ASSERT(Entry != NULL);
+    ASSERT(LdrpModuleDatatableLock.Ptr != NULL);
     Live = Entry->DdagNode->State >= LdrModulesMapping;
     if (Live && Entry->DdagNode->LoadCount != MAXULONG)
     {
@@ -214,6 +216,16 @@ LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
         else
             ++Entry->DdagNode->LoadCount;
     }
+    return Live;
+}
+
+BOOLEAN
+LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin)
+{
+    BOOLEAN Live;
+
+    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
+    Live = LdrpReferenceModuleLocked(Entry, Pin);
     RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
     return Live;
 }

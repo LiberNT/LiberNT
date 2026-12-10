@@ -205,6 +205,34 @@ TestOpenTarget(
     ok_eq_hex(Status, STATUS_SUCCESS);
 }
 
+static
+VOID
+TestOpenAccess(
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG Attributes,
+    _In_ NTSTATUS ExpectedStatus)
+{
+    NTSTATUS Status;
+    HANDLE LinkHandle;
+    UNICODE_STRING LinkName = RTL_CONSTANT_STRING(L"\\SystemRoot");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &LinkName,
+                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE | Attributes,
+                               NULL,
+                               NULL);
+    LinkHandle = KmtInvalidPointer;
+    Status = ZwOpenSymbolicLinkObject(&LinkHandle, DesiredAccess, &ObjectAttributes);
+    ok(Status == ExpectedStatus, "Access 0x%lx, attributes 0x%lx: status 0x%lx, expected 0x%lx\n",
+       DesiredAccess, Attributes, Status, ExpectedStatus);
+    if (NT_SUCCESS(Status))
+    {
+        ok(LinkHandle != NULL && LinkHandle != KmtInvalidPointer, "LinkHandle = %p\n", LinkHandle);
+        ObCloseHandle(LinkHandle, KernelMode);
+    }
+}
+
 START_TEST(ObSymbolicLink)
 {
     NTSTATUS Status;
@@ -214,6 +242,12 @@ START_TEST(ObSymbolicLink)
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING DefaultLinkTarget = RTL_CONSTANT_STRING(L"\\Device\\NamedPipe");
     UNICODE_STRING LinkTarget = DefaultLinkTarget;
+
+    TestOpenAccess(SYMBOLIC_LINK_QUERY, 0, STATUS_SUCCESS);
+    TestOpenAccess(SYNCHRONIZE, 0, STATUS_SUCCESS);
+    TestOpenAccess(SYNCHRONIZE | 0x80, 0, STATUS_SUCCESS);
+    TestOpenAccess(SYMBOLIC_LINK_QUERY, OBJ_FORCE_ACCESS_CHECK, STATUS_SUCCESS);
+    TestOpenAccess(SYNCHRONIZE | 0x80, OBJ_FORCE_ACCESS_CHECK, STATUS_ACCESS_DENIED);
 
     InitializeObjectAttributes(&ObjectAttributes,
                                &LinkName,

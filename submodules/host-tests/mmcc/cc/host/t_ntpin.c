@@ -75,10 +75,15 @@ ExRaiseStatus(NTSTATUS Status)
     abort();
 }
 
+static ULONG NtDelays, NtDelaysUntilDrain;
+static LONG64 NtDrainedDirtyPages;
+
 VOID
 KeDelayExecutionThread(ULONG Mode, BOOLEAN Alertable, PLARGE_INTEGER Interval)
 {
-    CC_ASSERT(FALSE);
+    CC_ASSERT(NtDelaysUntilDrain != 0 && NtDelays < NtDelaysUntilDrain);
+    if (++NtDelays == NtDelaysUntilDrain)
+        CcNtCache.TotalDirtyPages = NtDrainedDirtyPages;
 }
 
 VOID
@@ -311,8 +316,56 @@ TestNtPin(void)
     CcUnpinData(Bcb);
     CHECK(Map.ReferenceCount == 1 && IsListEmpty(&Map.Map.BcbList));
     CHECK(NtBcbLocks == 0 && Backing.Errors == 0);
+    for (ULONG Wait = 0; Wait < 2; Wait++)
+    {
+        volatile NTSTATUS Raised = STATUS_SUCCESS;
+        volatile BOOLEAN Mapped = 0xFF;
+
+        Offset.QuadPart = CC_VIEW_SIZE - PAGE_SIZE;
+        Bcb = NULL;
+        _SEH2_TRY
+        {
+            Mapped = CcMapData(&File, &Offset, 2 * PAGE_SIZE, Wait ? MAP_WAIT : 0, &Bcb, &Buffer);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Raised = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        CHECK(Raised == STATUS_ACCESS_VIOLATION && Mapped == 0xFF && Bcb == NULL);
+        CHECK(Map.ReferenceCount == 1 && IsListEmpty(&Map.Map.BcbList));
+    }
     CHECK(CcMapUninitialize(&Map.Map));
     CcCacheUninitialize(&Cache);
     CHECK(Backing.MappedViews == 0);
     FileDestroy(&Backing);
+}
+
+void
+TestNtCanIWrite(void)
+{
+    CC_CACHE Saved = CcNtCache;
+    FILE_OBJECT File = { .SectionObjectPointer = NULL };
+
+    CcNtCache.DirtyPageThreshold = 1024;
+    CcNtCache.TotalDirtyPages = 1024;
+
+    CHECK(!CcCanIWrite(&File, PAGE_SIZE, FALSE, FALSE));
+    CHECK(!CcCanIWrite(NULL, PAGE_SIZE, FALSE, FALSE));
+    CHECK(NtDelays == 0);
+
+    NtDelays = 0;
+    NtDelaysUntilDrain = 1000;
+    NtDrainedDirtyPages = 1023;
+    CHECK(CcCanIWrite(&File, PAGE_SIZE, TRUE, FALSE));
+    CHECK(NtDelays == NtDelaysUntilDrain);
+    CHECK(CcNtCache.TotalDirtyPages == NtDrainedDirtyPages);
+
+    NtDelays = 0;
+    NtDelaysUntilDrain = 1;
+    CHECK(CcCanIWrite(&File, PAGE_SIZE, TRUE, FALSE));
+    CHECK(NtDelays == 0);
+
+    NtDelaysUntilDrain = 0;
+    CcNtCache = Saved;
 }

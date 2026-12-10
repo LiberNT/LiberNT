@@ -654,6 +654,150 @@ LxMountInsert(
     LxVcacheInvalidate();
 }
 
+typedef struct _LX_NT_WATCH
+{
+    LIST_ENTRY Link;
+    PKTHREAD Thread;
+    KEVENT Stop;
+    UNICODE_STRING Root;
+    ULONG Buffer[256];
+} LX_NT_WATCH, *PLX_NT_WATCH;
+
+static KSTART_ROUTINE LxNtWatchThread;
+
+static
+VOID
+NTAPI
+LxNtWatchThread(
+    _In_ PVOID Context)
+{
+    PLX_NT_WATCH Watch = Context;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb, CancelIosb;
+    HANDLE Handle, EventHandle;
+    PKEVENT Changed;
+    PVOID Objects[2];
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    InitializeObjectAttributes(&Attributes, &Watch->Root, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(&Handle, FILE_LIST_DIRECTORY | SYNCHRONIZE, &Attributes, &Iosb, NULL, 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, FILE_DIRECTORY_FILE, NULL, 0);
+    if (!NT_SUCCESS(Status))
+        PsTerminateSystemThread(Status);
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&EventHandle, EVENT_ALL_ACCESS, &Attributes, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(Handle);
+        PsTerminateSystemThread(Status);
+    }
+    Status = ObReferenceObjectByHandle(EventHandle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode,
+                                       (PVOID *)&Changed, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(EventHandle);
+        ZwClose(Handle);
+        PsTerminateSystemThread(Status);
+    }
+
+    Objects[0] = &Watch->Stop;
+    Objects[1] = Changed;
+    for (;;)
+    {
+        Status = ZwNotifyChangeDirectoryFile(Handle, EventHandle, NULL, NULL, &Iosb, Watch->Buffer, sizeof(Watch->Buffer),
+                                             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME, TRUE);
+        if (!NT_SUCCESS(Status))
+            break;
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, Executive, KernelMode, FALSE, NULL, NULL);
+        if (Status == STATUS_WAIT_0)
+        {
+            ZwCancelIoFile(Handle, &CancelIosb);
+            KeWaitForSingleObject(Changed, Executive, KernelMode, FALSE, NULL);
+            break;
+        }
+        ASSERT(Status == STATUS_WAIT_1);
+        LxVcacheInvalidate();
+        if (!NT_SUCCESS(Iosb.Status))
+            break;
+    }
+    ObDereferenceObject(Changed);
+    ZwClose(EventHandle);
+    ZwClose(Handle);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+VOID
+LxNtWatchStart(
+    _In_ PLX_INSTANCE Instance,
+    _In_ PCUNICODE_STRING Root)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    PLX_NT_WATCH Watch;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Watch = LxAlloc(sizeof(*Watch));
+    if (Watch == NULL)
+        return;
+    Watch->Root.Buffer = LxAlloc(Root->Length + sizeof(WCHAR));
+    if (Watch->Root.Buffer == NULL)
+    {
+        LxFree(Watch);
+        return;
+    }
+    RtlCopyMemory(Watch->Root.Buffer, Root->Buffer, Root->Length);
+    Watch->Root.Length = Root->Length;
+    Watch->Root.MaximumLength = Root->Length + sizeof(WCHAR);
+    KeInitializeEvent(&Watch->Stop, NotificationEvent, FALSE);
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, &Attributes, NULL, NULL, LxNtWatchThread, Watch);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ObReferenceObjectByHandle(Thread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&Watch->Thread, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            KeSetEvent(&Watch->Stop, IO_NO_INCREMENT, FALSE);
+            ZwWaitForSingleObject(Thread, FALSE, NULL);
+        }
+        ZwClose(Thread);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        /* FIXME: without a watch, names changed outside the subsystem stay cached until the next local change */
+        LxFree(Watch->Root.Buffer);
+        LxFree(Watch);
+        return;
+    }
+
+    ExAcquireFastMutex(&Instance->Lock);
+    InsertTailList(&Instance->NtWatches, &Watch->Link);
+    ExReleaseFastMutex(&Instance->Lock);
+}
+
+static
+VOID
+LxNtWatchStopAll(
+    _In_ PLX_INSTANCE Instance)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Instance->RefCount == 0);
+    while (!IsListEmpty(&Instance->NtWatches))
+    {
+        PLX_NT_WATCH Watch = CONTAINING_RECORD(RemoveHeadList(&Instance->NtWatches), LX_NT_WATCH, Link);
+
+        ASSERT(Watch->Thread != NULL);
+        KeSetEvent(&Watch->Stop, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(Watch->Thread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Watch->Thread);
+        LxFree(Watch->Root.Buffer);
+        LxFree(Watch);
+    }
+}
+
 static
 LONG
 LxInstanceMountNt(
@@ -695,6 +839,7 @@ LxInstanceMountNt(
     Mount->NtRoot.Length = NtRoot->Length;
 
     LxMountInsert(Ns, Mount, FALSE);
+    LxNtWatchStart(Ns->Instance, &Mount->NtRoot);
     if (Out != NULL)
         *Out = Mount;
     return 0;
@@ -945,6 +1090,7 @@ LxInstanceCreate(
     InitializeListHead(&Instance->AllMounts);
     InitializeListHead(&Instance->DevptsList);
     InitializeListHead(&Instance->Loops);
+    InitializeListHead(&Instance->NtWatches);
     Instance->NextMountId = 20;
     Instance->NextPid = 1;
     Instance->Booted = Boot;
@@ -1086,6 +1232,7 @@ LxInstanceDereference(
     RemoveEntryList(&Instance->Link);
     ExReleaseFastMutex(&LxInstanceListLock);
 
+    LxNtWatchStopAll(Instance);
     while (!IsListEmpty(&Instance->AllMounts))
     {
         PLX_MOUNT Mount = CONTAINING_RECORD(RemoveHeadList(&Instance->AllMounts), LX_MOUNT, InstanceLink);

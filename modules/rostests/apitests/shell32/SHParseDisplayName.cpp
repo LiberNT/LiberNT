@@ -6,6 +6,8 @@
  */
 
 #include "shelltest.h"
+#include <exdisp.h>
+#include <shellutils.h>
 
 /* Version masks */
 #define T_ALL     0x0
@@ -94,6 +96,27 @@ struct test_data Tests[] =
     {__LINE__, L"ftp://", L"ftp:///", 0, S_OK, T_WIN10},
     {__LINE__, L"ftp://a", L"ftp://a/", 0, S_OK, T_WIN10},
     {__LINE__, L"ftp://ftp.gnu.org/gnu/octave/", L"ftp://ftp.gnu.org/gnu/octave/", 0, S_OK, T_WIN10},
+    {__LINE__, L"tn3270:%.txt", L"tn3270:%.txt", 0, S_OK, T_WIN10},
+    {__LINE__, L"ed2k:%41%2D%31%5Ftest&quot;ing?%41%31%00.txt", L"ed2k:%41%2D%31%5Ftest&quot;ing?%41%31%00.txt", 0, S_OK, T_WIN10},
+    {__LINE__, L"wmp11.assocprotocol.mms:%00.txt", L"wmp11.assocprotocol.mms:%00.txt", 0, S_OK, T_WIN10},
+    {__LINE__, L"HTTP:%41%2D%31%5Ftest&quot;ing?%41%31%00.txt", L"HTTP:%41%2D%31%5Ftest&quot;ing?%41%31%00.txt", 0, S_OK, T_WIN10},
+    {__LINE__, L"https://example.org/%41%2D%31%5Ftest%22ing?%41%31%00.txt", L"https://example.org/A-1_test%22ing?%41%31%00.txt", 0, S_OK, T_WIN10},
+    {__LINE__, L"mailto:%41%2D%31%5Ftest&quot;ing?%41%31%00.txt", L"mailto:A-1_test&quot;ing?%41%31%00.txt", 0, S_OK, T_WIN10},
+    {__LINE__, L"https://example.com/#123?a=123&b=456", L"https://example.com/", 0, S_OK, T_WIN10},
+    {__LINE__, L"https://example.com/?#123a=123&b=456", L"https://example.com/?", 0, S_OK, T_WIN10},
+    {__LINE__, L"https://example.com/?a=123&b=456#123", L"https://example.com/?a=123&b=456", 0, S_OK, T_WIN10},
+    {__LINE__, L"mailto:%41%42%23%31#fragment", L"mailto:AB%231", 0, S_OK, T_WIN10},
+    {__LINE__, L"microsoft-edge:%41%42%23%31####", L"microsoft-edge:%41%42%23%31", 0, S_OK, T_WIN10},
+    {__LINE__, L"something-unknown:#code=0123456789%200123456789", L"something-unknown:", 0, S_OK, T_WIN10},
+    {__LINE__, L"http:%.txt", NULL, 0, E_INVALIDARG, T_WIN10},
+    {__LINE__, L"http:%00.txt", NULL, 0, E_INVALIDARG, T_WIN10},
+    {__LINE__, L"https://example.org/%.txt", NULL, 0, E_INVALIDARG, T_WIN10},
+    {__LINE__, L"https://example.org/%00.txt", NULL, 0, E_INVALIDARG, T_WIN10},
+    {__LINE__, L"mailto:%00.txt", NULL, 0, E_INVALIDARG, T_WIN10},
+    {__LINE__, L"file:///Windows", NULL, 0, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), T_WIN10},
+    {__LINE__, L"file:///nofile.txt", NULL, 0, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), T_WIN10},
+    {__LINE__, L"file:///%.txt", NULL, 0, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), T_WIN10},
+    {__LINE__, L"file:///%00.txt", NULL, 0, HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND), T_WIN10},
     /* Tests for CRegFolder */
     {__LINE__, L"::", NULL, 0, CO_E_CLASSSTRING, 0},
     {__LINE__, L"::{", NULL, 0, CO_E_CLASSSTRING, 0},
@@ -403,4 +426,219 @@ START_TEST(FolderOpenNewWindow)
         ObserveFolderOpenMenu(windows, 1);
     }
     CoUninitialize();
+}
+
+static CComPtr<IShellView> GetBrowserView(IDispatch *dispatch, HWND *window)
+{
+    CComPtr<IServiceProvider> provider;
+    dispatch->QueryInterface(IID_PPV_ARG(IServiceProvider, &provider));
+    CComPtr<IShellBrowser> browser;
+    CComPtr<IShellView> view;
+    if (provider)
+    {
+        provider->QueryService(SID_STopLevelBrowser, IID_PPV_ARG(IShellBrowser, &browser));
+        if (!browser)
+            provider->QueryService(SID_SShellBrowser, IID_PPV_ARG(IShellBrowser, &browser));
+    }
+    if (browser)
+    {
+        browser->GetWindow(window);
+        browser->QueryActiveShellView(&view);
+    }
+    if (!view || !*window)
+    {
+        CComPtr<IWebBrowserApp> app;
+        dispatch->QueryInterface(IID_PPV_ARG(IWebBrowserApp, &app));
+        SHANDLE_PTR handle;
+        if (app && !*window && SUCCEEDED(app->get_HWND(&handle)))
+            *window = reinterpret_cast<HWND>(handle);
+        CComPtr<IDispatch> document;
+        if (app && !view && SUCCEEDED(app->get_Document(&document)) && document)
+        {
+            document->QueryInterface(IID_PPV_ARG(IShellView, &view));
+            if (!view)
+                IUnknown_QueryService(document, SID_SFolderView, IID_PPV_ARG(IShellView, &view));
+        }
+    }
+    return view;
+}
+
+static CComPtr<IShellView> WaitForExplorerView(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE target)
+{
+    for (UINT attempt = 0; attempt < 100; ++attempt)
+    {
+        MSG message;
+        while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&message);
+
+        CComPtr<IFolderView> folderView;
+        CComPtr<IPersistFolder2> folder;
+        CComHeapPtr<ITEMIDLIST> current;
+        CComPtr<IShellView> view;
+        if (SUCCEEDED(browser->GetCurrentView(IID_PPV_ARG(IFolderView, &folderView))) && folderView &&
+            SUCCEEDED(folderView->GetFolder(IID_PPV_ARG(IPersistFolder2, &folder))) && folder &&
+            SUCCEEDED(folder->GetCurFolder(&current)) && current && ILIsEqual(current, target) &&
+            SUCCEEDED(folderView->QueryInterface(IID_PPV_ARG(IShellView, &view))) && view)
+            return view;
+        Sleep(50);
+    }
+    return CComPtr<IShellView>();
+}
+
+static void CheckHostedOpenNewWindow(PCWSTR path, IShellView *view, HWND window, bool desktop)
+{
+    CComHeapPtr<ITEMIDLIST> absolute;
+    HRESULT hr = SHParseDisplayName(path, NULL, &absolute, 0, NULL);
+    ok(SUCCEEDED(hr) && absolute, "Unable to parse menu item, hr %#lx\n", hr);
+    if (FAILED(hr) || !absolute)
+        return;
+
+    CComPtr<IShellFolder> parent;
+    PCUITEMID_CHILD child;
+    hr = SHBindToParent(absolute, IID_PPV_ARG(IShellFolder, &parent), &child);
+    ok(SUCCEEDED(hr) && parent, "Unable to bind menu item parent, hr %#lx\n", hr);
+    if (FAILED(hr) || !parent)
+        return;
+
+    static const UINT Flags[] = { CMF_NORMAL, CMF_EXTENDEDVERBS };
+    for (UINT index = 0; index < _countof(Flags); ++index)
+    {
+        CComPtr<IContextMenu> context;
+        hr = parent->GetUIObjectOf(window, 1, &child, IID_IContextMenu, NULL,
+                                   reinterpret_cast<void **>(&context));
+        ok(SUCCEEDED(hr) && context, "Unable to obtain menu, hr %#lx\n", hr);
+        if (FAILED(hr) || !context)
+            continue;
+
+        hr = IUnknown_SetSite(context, view);
+        ok(SUCCEEDED(hr), "Unable to set the shell view site, hr %#lx\n", hr);
+        if (FAILED(hr))
+            continue;
+
+        HMENU popup = CreatePopupMenu();
+        ok(popup != NULL, "Unable to create popup menu\n");
+        if (!popup)
+            continue;
+        hr = context->QueryContextMenu(popup, 0, 1, 0x7fff, Flags[index]);
+        ok(SUCCEEDED(hr), "Unable to populate the menu, hr %#lx\n", hr);
+
+        if (SUCCEEDED(hr))
+        {
+            UINT found = 0;
+            const INT count = GetMenuItemCount(popup);
+            for (INT position = 0; position < count; ++position)
+            {
+                const UINT id = GetMenuItemID(popup, position);
+                WCHAR verb[64] = {};
+                if (!id || id > 0x7fff || FAILED(context->GetCommandString(id - 1, GCS_VERBW, NULL,
+                    reinterpret_cast<LPSTR>(verb), _countof(verb))) || _wcsicmp(verb, L"opennewwindow"))
+                    continue;
+                ++found;
+            }
+            ok(found == !desktop, "Desktop %u flags %#x returned %u Open in new window entries\n",
+               desktop, Flags[index], found);
+        }
+        DestroyMenu(popup);
+    }
+}
+
+static void CheckExplorerOpenNewWindow(PCWSTR folder, PCIDLIST_ABSOLUTE absolute, PCWSTR computer)
+{
+    CComPtr<IExplorerBrowser> browser;
+    HRESULT hr = CoCreateInstance(CLSID_ExplorerBrowser, NULL, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARG(IExplorerBrowser, &browser));
+    ok(SUCCEEDED(hr) && browser, "Unable to create an Explorer browser, hr %#lx\n", hr);
+    if (FAILED(hr) || !browser)
+        return;
+
+    HWND host = CreateWindowExW(0, L"Static", NULL, WS_OVERLAPPED, 0, 0, 320, 240,
+                                NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(host != NULL, "Unable to create the Explorer host window\n");
+    if (!host)
+        return;
+
+    RECT rect = {0, 0, 320, 240};
+    FOLDERSETTINGS settings = {FVM_ICON, FWF_NOWEBVIEW};
+    hr = browser->Initialize(host, &rect, &settings);
+    ok(SUCCEEDED(hr), "Unable to initialize the Explorer browser, hr %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = browser->BrowseToIDList(absolute, SBSP_ABSOLUTE);
+        ok(SUCCEEDED(hr), "Unable to browse to the test folder, hr %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            CComPtr<IShellView> view = WaitForExplorerView(browser, absolute);
+            ok(view && SUCCEEDED(view->GetCurrentInfo(&settings)) && !(settings.fFlags & FWF_DESKTOP),
+               "The Explorer view did not report non-desktop folder settings\n");
+            if (view)
+            {
+                CheckHostedOpenNewWindow(folder, view, host, false);
+                CheckHostedOpenNewWindow(computer, view, host, false);
+            }
+        }
+        hr = browser->Destroy();
+        ok(SUCCEEDED(hr), "Unable to destroy the Explorer browser, hr %#lx\n", hr);
+    }
+    DestroyWindow(host);
+}
+
+static void TestFolderOpenNewWindowHosts()
+{
+    CComPtr<IShellWindows> windows;
+    HRESULT hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER, IID_PPV_ARG(IShellWindows, &windows));
+    ok(SUCCEEDED(hr) && windows, "Unable to obtain shell windows, hr %#lx\n", hr);
+    if (FAILED(hr) || !windows)
+        return;
+
+    CComVariant location((LONG)CSIDL_DESKTOP), root;
+    CComPtr<IDispatch> dispatch;
+    long desktopHandle = 0;
+    hr = windows->FindWindowSW(&location, &root, SWC_DESKTOP, &desktopHandle, SWFO_NEEDDISPATCH, &dispatch);
+    ok(SUCCEEDED(hr) && dispatch, "Unable to locate the desktop browser, hr %#lx\n", hr);
+    if (FAILED(hr) || !dispatch)
+        return;
+
+    HWND desktopWindow = NULL;
+    CComPtr<IShellView> desktop = GetBrowserView(dispatch, &desktopWindow);
+    FOLDERSETTINGS settings;
+    ok(desktop && SUCCEEDED(desktop->GetCurrentInfo(&settings)) && (settings.fFlags & FWF_DESKTOP),
+       "The desktop view did not report FWF_DESKTOP\n");
+    if (!desktop)
+        return;
+
+    static const WCHAR Computer[] = L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+    CheckHostedOpenNewWindow(Computer, desktop, desktopWindow, true);
+
+    WCHAR desktopPath[MAX_PATH], folder[MAX_PATH];
+    hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, desktopPath);
+    BOOL created = SUCCEEDED(hr) && GetTempFileNameW(desktopPath, L"mnu", 0, folder) &&
+                   DeleteFileW(folder) && CreateDirectoryW(folder, NULL);
+    ok(created, "Unable to create a temporary desktop folder\n");
+    if (!created)
+        return;
+
+    CheckHostedOpenNewWindow(folder, desktop, desktopWindow, true);
+    CComHeapPtr<ITEMIDLIST> absolute;
+    hr = SHParseDisplayName(folder, NULL, &absolute, 0, NULL);
+    ok(SUCCEEDED(hr) && absolute, "Unable to parse the test folder, hr %#lx\n", hr);
+    if (SUCCEEDED(hr) && absolute)
+        CheckExplorerOpenNewWindow(folder, absolute, Computer);
+    ok(RemoveDirectoryW(folder), "Unable to remove the temporary desktop folder\n");
+}
+
+START_TEST(FolderOpenNewWindowHosts)
+{
+    if (!GetShellWindow())
+    {
+        skip("An interactive shell desktop is required\n");
+        return;
+    }
+
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "Unable to initialize COM, hr %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        TestFolderOpenNewWindowHosts();
+        CoUninitialize();
+    }
 }

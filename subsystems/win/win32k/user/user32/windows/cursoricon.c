@@ -3657,6 +3657,14 @@ BOOL WINAPI SetCursorPos(
     return NtUserxSetCursorPos(X,Y);
 }
 
+BOOL WINAPI SetPhysicalCursorPos(
+  _In_  int X,
+  _In_  int Y
+)
+{
+    return NtUserxSetPhysicalCursorPos(X, Y);
+}
+
 BOOL WINAPI GetCursorPos(
   _Out_  LPPOINT lpPoint
 )

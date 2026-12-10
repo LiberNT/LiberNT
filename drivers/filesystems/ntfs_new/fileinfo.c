@@ -205,6 +205,60 @@
 
 static
 NTSTATUS
+GetFileAlternateNameInformation(_In_ PVolumeContextBlock VolCB,
+                                _In_ PFileContextBlock FileCB,
+                                _Out_ PFILE_NAME_INFORMATION Buffer,
+                                _Inout_ PULONG Length)
+{
+    PNtfsMasterFileTable Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
+    PNTFS_NATIVE_LCB Lcb = FileCB->NativeCcb.Lcb;
+    PStreamContextBlock ParentStream;
+    UNICODE_STRING ShortName;
+    ULONG HeaderSize = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName);
+    ULONG AvailableBytes;
+    ULONG BytesToCopy;
+    NTSTATUS Status;
+
+    if (FileCB->CreateOptions & FILE_OPEN_BY_FILE_ID)
+        return STATUS_INVALID_PARAMETER;
+    if (!Lcb || !Lcb->ParentScb)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    ParentStream = CONTAINING_RECORD(Lcb->ParentScb, StreamContextBlock, NativeScb);
+    Status = NtfsMasterFileTableGetLinkShortName(Mft,
+                                                 FileCB->FileRec,
+                                                 ParentStream->FileReference,
+                                                 &Lcb->FileName,
+                                                 &ShortName);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (ShortName.Length == 0)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    if (*Length < HeaderSize + sizeof(WCHAR))
+    {
+        if (*Length >= sizeof(ULONG))
+            Buffer->FileNameLength = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    AvailableBytes = *Length - HeaderSize;
+    BytesToCopy = min(AvailableBytes, (ULONG)ShortName.Length);
+    Buffer->FileNameLength = BytesToCopy;
+    if (BytesToCopy)
+        RtlCopyMemory(Buffer->FileName, ShortName.Buffer, BytesToCopy);
+    if (BytesToCopy < ShortName.Length)
+    {
+        *Length = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    *Length -= HeaderSize + BytesToCopy;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 GetFileNormalizedNameInformation(_In_ PVolumeContextBlock VolCB,
                                  _In_ PFileContextBlock FileCB,
                                  _Out_ PFILE_NAME_INFORMATION Buffer,
@@ -1194,7 +1248,7 @@ NtfsIsFileRecordOpen(_In_ PVolumeContextBlock VolCB,
 
         if ((StreamCB->FileReference & 0x0000FFFFFFFFFFFFULL) != RecordNumber)
             continue;
-        if (StreamCB->ShareAccess.OpenCount || StreamCB->DirectExtending ||
+        if (ReadAcquire(&StreamCB->UncleanCount) || StreamCB->ShareAccess.OpenCount || StreamCB->DirectExtending ||
             ExIsResourceAcquiredSharedLite(&StreamCB->PagingIoResource) ||
             !ExAcquireResourceExclusiveLite(&StreamCB->PagingIoResource, FALSE))
         {
@@ -2098,6 +2152,7 @@ NTSTATUS
 NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
                          _In_ PUNICODE_STRING Name,
                          _In_ ULONGLONG RecordNumber,
+                         _In_ BOOLEAN IsDirectory,
                          _In_ PStreamContextBlock Parent,
                          _In_ PCUNICODE_STRING Leaf)
 {
@@ -2127,6 +2182,8 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
         return Status;
     }
     LastLink = NtfsFileRecordGetLinkCount(Target) <= 1;
+    ASSERT(IsDirectory == !!(NtfsFileRecordGetHeader(Target)->Flags & FR_IS_DIRECTORY));
+    ASSERT(!IsDirectory || LastLink);
     TargetReference = NtfsFileRecordGetReference(Target);
     ASSERT((TargetReference & 0x0000FFFFFFFFFFFFULL) == RecordNumber);
 
@@ -2170,7 +2227,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     if (NT_SUCCESS(Status))
     {
         Status = LastLink
-            ? NtfsMasterFileTableUnlinkFile(Mft, Name->Buffer, Name->Length / sizeof(WCHAR), FALSE,
+            ? NtfsMasterFileTableUnlinkFile(Mft, Name->Buffer, Name->Length / sizeof(WCHAR), IsDirectory,
                                             RecordCount ? Records[0] : NULL)
             : NtfsMasterFileTableDeleteFileEx(Mft, Name->Buffer, Name->Length / sizeof(WCHAR), FALSE,
                                               RecordCount ? Records[0] : NULL, FALSE, &RecordDeleted);
@@ -2441,9 +2498,11 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
 
     /*
      * A destination that already exists is only overwritten when the caller
-     * asked for it, and never when it is a directory. Renaming a file onto
-     * its own name is a no-op, so it must not reach the delete below.
+     * asked for it, and a directory only by an empty directory under POSIX
+     * semantics. Renaming a file onto its own name is a no-op, so it must not
+     * reach the delete below.
      */
+    IsDirectory = !!(NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY);
     Status = NtfsMasterFileTableGetFileRecordFromQueryEx(NtfsVolumeGetMft(VolCB->DiskVolume), NewName.Buffer, NewName.Length / sizeof(WCHAR), TRUE, &RemainingNameLength, &ExistingRecord);
     if (NT_SUCCESS(Status) && RemainingNameLength == 0 && ExistingRecord)
     {
@@ -2451,7 +2510,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
         ExistingIsDirectory = !!(NtfsFileRecordGetHeader(ExistingRecord)->Flags & FR_IS_DIRECTORY);
         if (ReplaceIfExists &&
             ExistingRecordNumber != NtfsFileRecordGetNumber(FileCB->FileRec) &&
-            !ExistingIsDirectory)
+            (!ExistingIsDirectory || (IsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS))))
         {
             Status = FileCB->RestoreAccess && (FileCB->CreateOptions & FILE_OPEN_FOR_BACKUP_INTENT)
                 ? STATUS_SUCCESS
@@ -2482,18 +2541,29 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             Status = STATUS_OBJECT_NAME_COLLISION;
             goto Finish;
         }
-        else if (ExistingIsDirectory || NtfsIsFileRecordOpen(VolCB, ExistingRecordNumber))
+        else if ((RenameFlags & FILE_RENAME_POSIX_SEMANTICS) && ExistingIsDirectory != IsDirectory)
         {
-            Status = (!ExistingIsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS))
-                ? NtfsUnlinkReplacedTarget(VolCB, &NewName, ExistingRecordNumber, NewParent, &NewLeaf)
+            Status = ExistingIsDirectory ? STATUS_FILE_IS_A_DIRECTORY : STATUS_NOT_A_DIRECTORY;
+            goto Finish;
+        }
+        else if (ExistingIsDirectory && !(RenameFlags & FILE_RENAME_POSIX_SEMANTICS))
+        {
+            Status = STATUS_ACCESS_DENIED;
+            goto Finish;
+        }
+        else if (NtfsIsFileRecordOpen(VolCB, ExistingRecordNumber))
+        {
+            Status = (RenameFlags & FILE_RENAME_POSIX_SEMANTICS)
+                ? NtfsUnlinkReplacedTarget(VolCB, &NewName, ExistingRecordNumber, ExistingIsDirectory, NewParent, &NewLeaf)
                 : STATUS_ACCESS_DENIED;
             if (!NT_SUCCESS(Status))
                 goto Finish;
         }
         else
         {
+            ASSERT(!ExistingIsDirectory || (IsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS)));
             Status = NtfsMasterFileTableDeleteFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), NewName.Buffer,
-                                                    NewName.Length / sizeof(WCHAR), FALSE, NULL, TRUE, &RecordDeleted);
+                                                    NewName.Length / sizeof(WCHAR), ExistingIsDirectory, NULL, TRUE, &RecordDeleted);
             if (RecordDeleted)
                 NtfsMarkFileRecordStreamsDeleted(VolCB, ExistingRecordNumber);
             NtfsEvictCachedRecord(VolCB, NewName.Buffer, (USHORT)(NewName.Length / sizeof(WCHAR)), RecordDeleted);
@@ -2521,7 +2591,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     }
     NtfsAddTunnelName(VolCB, &OldTunnel);
 
-    IsDirectory = !!(NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY);
+    ASSERT(IsDirectory == !!(NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY));
     NameFilter = IsDirectory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME;
     if (Lcb)
     {
@@ -2690,6 +2760,7 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
         case FileCompressionInformation:
         case FileAllInformation:
         case FileNormalizedNameInformation:
+        case FileAlternateNameInformation:
         case FileIdInformation:
         case FileCaseSensitiveInformation:
         case FileStatInformation:
@@ -2743,6 +2814,11 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
             Status = GetFileNormalizedNameInformation(VolumeDeviceObject->DeviceExtension, FileCB,
                                                       (PFILE_NAME_INFORMATION)SystemBuffer,
                                                       &BufferLength);
+            break;
+        case FileAlternateNameInformation:
+            Status = GetFileAlternateNameInformation(VolumeDeviceObject->DeviceExtension, FileCB,
+                                                     (PFILE_NAME_INFORMATION)SystemBuffer,
+                                                     &BufferLength);
             break;
         case FileIdInformation:
             Status = GetFileIdInformation(VolumeDeviceObject->DeviceExtension, FileCB,

@@ -6,6 +6,8 @@ extern void func_DeleteIpForwardEntry(void);
 extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetIfEntry(void);
+extern void func_GetIfStackTable(void);
+extern void func_IfPacketCounters(void);
 extern void func_GetInterfaceName(void);
 extern void func_GetIpNetEntry2(void);
 extern void func_GetNetworkParams(void);
@@ -32,6 +34,8 @@ const struct test winetest_testlist[] =
     { "GetExtendedTcpTable",        func_GetExtendedTcpTable },
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetIfEntry",                 func_GetIfEntry },
+    { "GetIfStackTable",            func_GetIfStackTable },
+    { "IfPacketCounters",           func_IfPacketCounters },
     { "GetInterfaceName",           func_GetInterfaceName },
     { "GetIpNetEntry2",             func_GetIpNetEntry2 },
     { "GetNetworkParams",           func_GetNetworkParams },

@@ -1,6 +1,6 @@
 compile_commands.json
 output-*
-/.rosconfig/
+/.lntconfig/
 modules/optional
 modules/bootcd_extras
 modules/livecd_extras

@@ -200,6 +200,7 @@ DxgkGpuVaCoreTableSnapshot(
 
 /* --- page-table geometry --------------------------------------------- */
 
+BOOLEAN DxgkGpuVaCoreResizableRootIndexBits(_In_ ULONG LevelCount, _In_ ULONG VirtualAddressBitCount, _In_ ULONG LeafIndexBitCount, _In_ ULONG DeclaredRootIndexBitCount, _Out_ PULONG FullRootIndexBitCount);
 NTSTATUS DxgkGpuVaCoreValidateGeometry(_In_ const DXGK_GPUVA_GEOMETRY *Geometry);
 BOOLEAN DxgkGpuVaCoreLevelShift(_In_ const DXGK_GPUVA_GEOMETRY *Geometry, _In_ ULONG Level, _Out_ PULONG Shift);
 BOOLEAN DxgkGpuVaCoreEntriesPerTable(_In_ const DXGK_GPUVA_GEOMETRY *Geometry, _In_ ULONG Level, _Out_ PULONGLONG Entries);

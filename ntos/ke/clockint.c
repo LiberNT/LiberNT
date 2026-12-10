@@ -28,6 +28,7 @@ DECLSPEC_ALIGN(8) volatile KSYSTEM_TIME KeTickCount;
    firmware keeps and the one the system reports. */
 LARGE_INTEGER KeBootTime;
 ULONGLONG KeBootTimeBias;
+static BOOLEAN KiSystemTimeKnown;
 
 /* The longest and shortest clock period the platform offers, and the one it is
    running at now, all in hundreds of nanoseconds. */
@@ -1150,7 +1151,17 @@ KiChangeSystemTime(
 
     /* The moment the machine started moves with the clock it is measured on */
     KeBootTime.QuadPart += Difference.QuadPart;
-    KeBootTimeBias += (ULONGLONG)Difference.QuadPart;
+
+    /* The setting that first gives the clock a wall time is no change since boot */
+    if (KiSystemTimeKnown)
+    {
+        KeBootTimeBias += (ULONGLONG)Difference.QuadPart;
+    }
+    else
+    {
+        ASSERT(KeBootTimeBias == 0);
+        KiSystemTimeKnown = TRUE;
+    }
 
     /*
      * Every absolute timer has to be taken out of the table, recomputed and

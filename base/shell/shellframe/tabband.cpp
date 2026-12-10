@@ -441,10 +441,10 @@ TabBand::Paint(HDC dc)
     selectedGlyph = palette.Glyph;
     if (composed)
     {
-        ULONG_PTR key = (ULONG_PTR)GetPropW(GetAncestor(m_hwnd, GA_ROOT), DWM_PROP_BACKDROP_COLOR);
-        COLORREF frame = key ? (COLORREF)(key - 1) : RGB(0, 0, 0);
-
-        strip = IsDarkColor(frame) ? RGB(255, 255, 255) : RGB(0, 0, 0);
+        DWORD dark = 0;
+        DwmGetWindowAttribute(GetAncestor(m_hwnd, GA_ROOT), DWMWA_USE_IMMERSIVE_DARK_MODE,
+                              &dark, sizeof(dark));
+        strip = (dark || IsDarkColor(palette.Band)) ? RGB(255, 255, 255) : RGB(0x1B, 0x1B, 0x1B);
     }
     if (!composed)
     {

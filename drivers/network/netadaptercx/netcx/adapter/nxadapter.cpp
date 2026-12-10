@@ -2154,6 +2154,8 @@ NxAdapter::GetDatapathCapabilities(
         {
             NT_FRE_ASSERT(false);
         }
+
+        DatapathCapabilities->RxMemoryConstraints.AlignmentRequirement = rxCap.FragmentBufferAlignment;
     }
 
     DatapathCapabilities->TxMemoryConstraints.MappingRequirement = static_cast<NET_CLIENT_MEMORY_MAPPING_REQUIREMENT>(txCap.MappingRequirement);
@@ -2164,9 +2166,6 @@ NxAdapter::GetDatapathCapabilities(
     DatapathCapabilities->NominalMtu = m_mtuSize;
     DatapathCapabilities->MtuWithGso = m_mtuSize;
     DatapathCapabilities->MtuWithRsc = m_mtuSize;
-
-    DatapathCapabilities->RxMemoryConstraints.MappingRequirement = static_cast<NET_CLIENT_MEMORY_MAPPING_REQUIREMENT> (rxCap.MappingRequirement);
-    DatapathCapabilities->RxMemoryConstraints.AlignmentRequirement = rxCap.FragmentBufferAlignment;
 
 #ifdef NETCX_KMDF
     DEVICE_OBJECT* physicalDeviceObject = nullptr;

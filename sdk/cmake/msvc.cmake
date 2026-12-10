@@ -190,7 +190,12 @@ endif()
 
 # Debugging
 if(NOT (_PREFAST_ OR _VS_ANALYZE_))
-    add_compile_options($<$<CONFIG:Debug>:/Zi>)
+    if(ENABLE_CCACHE)
+        # ccache caches only objects that carry their own debug information, not ones writing a shared PDB
+        add_compile_options($<$<CONFIG:Debug>:/Z7>)
+    else()
+        add_compile_options($<$<CONFIG:Debug>:/Zi>)
+    endif()
 endif()
 add_compile_definitions($<$<CONFIG:Release>:NDEBUG=>)
 
@@ -295,7 +300,11 @@ endfunction()
 
 function(set_subsystem MODULE SUBSYSTEM)
     string(TOUPPER ${SUBSYSTEM} _subsystem)
-    target_link_options(${MODULE} PRIVATE "/SUBSYSTEM:${_subsystem},10.00")
+    set(_version 10.00)
+    if(ARGC GREATER 2 AND NOT "${ARGV2}" STREQUAL "")
+        set(_version ${ARGV2})
+    endif()
+    target_link_options(${MODULE} PRIVATE "/SUBSYSTEM:${_subsystem},${_version}")
 endfunction()
 
 function(set_image_base MODULE IMAGE_BASE)

@@ -165,7 +165,11 @@ RtlLookupFunctionEntry(
         else
         {
             /* ControlPc is within limits, return entry */
-            /* TODO: follow RUNTIME_FUNCTION_INDIRECT entries */
+            if (FunctionEntry->UnwindData & RUNTIME_FUNCTION_INDIRECT)
+            {
+                FunctionEntry = (PRUNTIME_FUNCTION)(*ImageBase + (FunctionEntry->UnwindData & ~RUNTIME_FUNCTION_INDIRECT));
+                ASSERT(!(FunctionEntry->UnwindData & RUNTIME_FUNCTION_INDIRECT));
+            }
             return FunctionEntry;
         }
     }
@@ -443,6 +447,7 @@ RtlpTryToUnwindEpilog(
     }
 
     /* Loop the following instructions before the ret */
+    /* FIXME: the epilog of a function fragment is not found, the scan stops at the end of its primary part */
     BeginAddress = FunctionEntry->BeginAddress + ImageBase;
     EndAddress = FunctionEntry->EndAddress + ImageBase;
     while ((DWORD64)InstrPtr < EndAddress)
@@ -597,12 +602,7 @@ RtlVirtualUnwind(
     /* Get relative virtual address */
     ControlRva = ControlPc - ImageBase;
 
-    /* Sanity checks */
-    if ( (ControlRva < FunctionEntry->BeginAddress) ||
-         (ControlRva >= FunctionEntry->EndAddress) )
-    {
-        return NULL;
-    }
+    /* A fragment of a function unwinds with the entry of its primary part, which does not contain it */
 
     /* Get a pointer to the unwind info */
     UnwindInfo = RVA(ImageBase, FunctionEntry->UnwindData);

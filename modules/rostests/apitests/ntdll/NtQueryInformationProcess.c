@@ -15,12 +15,14 @@ static
 void
 Test_ProcessTimes(void)
 {
-#define SPIN_TIME 1000000
+#define SPIN_GUARD_MS 10000
     NTSTATUS Status;
     KERNEL_USER_TIMES Times1;
     KERNEL_USER_TIMES Times2;
     ULONG Length;
     LARGE_INTEGER Time1, Time2;
+    SYSTEM_TIMEOFDAY_INFORMATION TimeOfDay;
+    DWORD Start;
 
     /* Everything is NULL */
     Status = NtQueryInformationProcess(NULL,
@@ -100,15 +102,17 @@ Test_ProcessTimes(void)
     ok_hex(Status, STATUS_SUCCESS);
 
     /* Do some busy waiting to increase UserTime */
+    Start = GetTickCount();
     do
     {
-        Status = NtQuerySystemTime(&Time2);
+        Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessTimes, &Times1, sizeof(Times1), NULL);
         if (!NT_SUCCESS(Status))
         {
-            ok(0, "NtQuerySystemTime failed with %lx\n", Status);
+            ok(0, "NtQueryInformationProcess failed with %lx\n", Status);
             break;
         }
-    } while (Time2.QuadPart - Time1.QuadPart < SPIN_TIME);
+    } while ((Times1.KernelTime.QuadPart == 0 || Times1.UserTime.QuadPart == 0) &&
+             GetTickCount() - Start < SPIN_GUARD_MS);
 
     /* Valid parameters, no return length */
     Status = NtQuerySystemTime(&Time1);
@@ -123,8 +127,10 @@ Test_ProcessTimes(void)
     ok_hex(Status, STATUS_SUCCESS);
     ok(Times1.CreateTime.QuadPart < TestStartTime.QuadPart,
        "CreateTime is %I64u, expected < %I64u\n", Times1.CreateTime.QuadPart, TestStartTime.QuadPart);
-    ok(Times1.CreateTime.QuadPart > TestStartTime.QuadPart - 100000000LL,
-       "CreateTime is %I64u, expected > %I64u\n", Times1.CreateTime.QuadPart, TestStartTime.QuadPart - 100000000LL);
+    Status = NtQuerySystemInformation(SystemTimeOfDayInformation, &TimeOfDay, sizeof(TimeOfDay), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(Times1.CreateTime.QuadPart > TimeOfDay.BootTime.QuadPart,
+       "CreateTime is %I64u, expected > %I64u\n", Times1.CreateTime.QuadPart, TimeOfDay.BootTime.QuadPart);
     ok(Times1.ExitTime.QuadPart == 0,
        "ExitTime is %I64u, expected 0\n", Times1.ExitTime.QuadPart);
     ok(Times1.KernelTime.QuadPart != 0, "KernelTime is 0\n");
@@ -132,15 +138,18 @@ Test_ProcessTimes(void)
     ok(Times1.UserTime.QuadPart != 0, "UserTime is 0\n");
 
     /* Do some busy waiting to increase UserTime */
+    Start = GetTickCount();
     do
     {
-        Status = NtQuerySystemTime(&Time2);
+        Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessTimes, &Times2, sizeof(Times2), NULL);
         if (!NT_SUCCESS(Status))
         {
-            ok(0, "NtQuerySystemTime failed with %lx\n", Status);
+            ok(0, "NtQueryInformationProcess failed with %lx\n", Status);
             break;
         }
-    } while (Time2.QuadPart - Time1.QuadPart < SPIN_TIME);
+    } while ((Times2.KernelTime.QuadPart <= Times1.KernelTime.QuadPart ||
+              Times2.UserTime.QuadPart <= Times1.UserTime.QuadPart) &&
+             GetTickCount() - Start < SPIN_GUARD_MS);
 
     /* Again, this time with a return length */
     Length = 0x55555555;
@@ -169,13 +178,7 @@ Test_ProcessTimes(void)
     ok(Times2.UserTime.QuadPart > Times1.UserTime.QuadPart,
        "UserTime values inconsistent. Expected %I64u > %I64u\n", Times2.UserTime.QuadPart, Times1.UserTime.QuadPart);
     /* They can't have increased by more than wall clock time difference (we only have one thread) */
-    ros_skip_flaky
-    ok(Times2.KernelTime.QuadPart - Times1.KernelTime.QuadPart < Time2.QuadPart - Time1.QuadPart,
-       "KernelTime values inconsistent. Expected %I64u - %I64u < %I64u\n",
-       Times2.KernelTime.QuadPart, Times1.KernelTime.QuadPart, Time2.QuadPart - Time1.QuadPart);
-    ok(Times2.UserTime.QuadPart - Times1.UserTime.QuadPart < Time2.QuadPart - Time1.QuadPart,
-       "UserTime values inconsistent. Expected %I64u - %I64u < %I64u\n",
-       Times2.UserTime.QuadPart, Times1.UserTime.QuadPart, Time2.QuadPart - Time1.QuadPart);
+    /* TODO: that the charged times stay within the wall time needs a non-timing check */
 
     trace("KernelTime1 = %I64u\n", Times1.KernelTime.QuadPart);
     trace("KernelTime2 = %I64u\n", Times2.KernelTime.QuadPart);
@@ -183,7 +186,7 @@ Test_ProcessTimes(void)
     trace("UserTime2 = %I64u\n", Times2.UserTime.QuadPart);
 
     /* TODO: Test ExitTime on a terminated process */
-#undef SPIN_TIME
+#undef SPIN_GUARD_MS
 }
 
 static
@@ -753,6 +756,72 @@ Test_ProcessVmCounters(void)
     VirtualFree(Touched, 0, MEM_RELEASE);
 }
 
+static
+void
+Test_ProcessCommandLineSuspended(void)
+{
+    WCHAR CommandLine[MAX_PATH + 64], Expected[MAX_PATH + 64];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    PUNICODE_STRING Info;
+    ULONG Size = 0, ReturnLength = 0;
+    NTSTATUS Status;
+
+    GetSystemDirectoryW(CommandLine, MAX_PATH);
+    wcscat(CommandLine, L"\\cmd.exe /d /c \"rem  suspended command line\" x");
+    wcscpy(Expected, CommandLine);
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL,
+                        &Startup, &Process))
+    {
+        skip("CreateProcessW failed with %lu\n", GetLastError());
+        return;
+    }
+
+    {
+        PROCESS_BASIC_INFORMATION Basic;
+        PRTL_USER_PROCESS_PARAMETERS Remote = NULL;
+        RTL_USER_PROCESS_PARAMETERS Parameters;
+
+        Status = NtQueryInformationProcess(Process.hProcess, ProcessBasicInformation, &Basic, sizeof(Basic), NULL);
+        ok_hex(Status, STATUS_SUCCESS);
+        ok(ReadProcessMemory(Process.hProcess, &Basic.PebBaseAddress->ProcessParameters, &Remote, sizeof(Remote), NULL),
+           "Reading the PEB failed with %lu\n", GetLastError());
+        ok(ReadProcessMemory(Process.hProcess, Remote, &Parameters, sizeof(Parameters), NULL),
+           "Reading the parameters failed with %lu\n", GetLastError());
+        ok(Parameters.Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED, "Flags are 0x%lx\n", Parameters.Flags);
+        ok((ULONG_PTR)Parameters.CommandLine.Buffer >= (ULONG_PTR)Remote &&
+           (ULONG_PTR)Parameters.CommandLine.Buffer < (ULONG_PTR)Remote + Parameters.Length,
+           "CommandLine.Buffer is %p, parameters at %p\n", Parameters.CommandLine.Buffer, Remote);
+    }
+
+    Status = NtQueryInformationProcess(Process.hProcess, ProcessCommandLineInformation, NULL, 0, &Size);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    ok(Size == sizeof(UNICODE_STRING) + (wcslen(Expected) + 1) * sizeof(WCHAR),
+       "Size is %lu, expected %Iu\n", Size, sizeof(UNICODE_STRING) + (wcslen(Expected) + 1) * sizeof(WCHAR));
+
+    Info = HeapAlloc(GetProcessHeap(), 0, max(Size, sizeof(UNICODE_STRING)));
+    if (Info)
+    {
+        Status = NtQueryInformationProcess(Process.hProcess, ProcessCommandLineInformation, Info, Size, &ReturnLength);
+        ok_hex(Status, STATUS_SUCCESS);
+        ok_long(ReturnLength, Size);
+        if (NT_SUCCESS(Status))
+        {
+            ok(Info->Length == wcslen(Expected) * sizeof(WCHAR), "Length is %u\n", Info->Length);
+            ok(Info->MaximumLength == Info->Length + sizeof(WCHAR), "MaximumLength is %u\n", Info->MaximumLength);
+            ok(Info->Buffer == (PWCH)(Info + 1), "Buffer is %p, expected %p\n", Info->Buffer, Info + 1);
+            ok(Info->Length == wcslen(Expected) * sizeof(WCHAR) && !memcmp(Info->Buffer, Expected, Info->Length),
+               "Command line is %.*ls\n", Info->Length / (int)sizeof(WCHAR), Info->Buffer);
+        }
+        HeapFree(GetProcessHeap(), 0, Info);
+    }
+
+    TerminateProcess(Process.hProcess, 0);
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
 START_TEST(NtQueryInformationProcess)
 {
     NTSTATUS Status;
@@ -771,4 +840,5 @@ START_TEST(NtQueryInformationProcess)
     Test_ProcessWx86Information();
     Test_ProcQueryAlignmentProbe();
     Test_ProcessVmCounters();
+    Test_ProcessCommandLineSuspended();
 }

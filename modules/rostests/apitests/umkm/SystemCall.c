@@ -169,6 +169,7 @@ ValidateSyscall_(
 
     /* These volatile registers are zeroed */
     ok_eq_hex64_(File, Line, PostContext.Rdx, 0);
+    ok_eq_hex64_(File, Line, PostContext.R9, 0);
     ok_eq_hex64_(File, Line, PostContext.R10, 0);
     ok_eq_hex64_(File, Line, PostContext.Xmm0.Low, 0);
     ok_eq_hex64_(File, Line, PostContext.Xmm0.High, 0);
@@ -187,7 +188,6 @@ ValidateSyscall_(
     ok_eq_hex64_(File, Line, PostContext.Rax, Result);
     ok_eq_hex64_(File, Line, PostContext.Rcx, (ULONG64)&SyscallReturn);
     ok_eq_hex64_(File, Line, PostContext.R8, PreContext.Rsp);
-    ok_eq_hex64_(File, Line, PostContext.R9, PreContext.Rbp);
     ok_eq_hex64_(File, Line, PostContext.R11, PostContext.EFlags);
 
     // TODO:Debug regs, mxcsr, floating point, etc.
@@ -231,11 +231,7 @@ Test_SyscallNumbers()
     ok_eq_ulong(g_HandlerCalled, 1UL);
 
     /* Test invalid win32k syscall number without user32.dll loaded */
-#ifdef _M_IX86
-    ValidateSyscall(0x1FFF, 0xffffffbf);
-#else
     ValidateSyscall(0x1FFF, (ULONG)STATUS_INVALID_SYSTEM_SERVICE);
-#endif
 
     ok_eq_ulong(g_HandlerCalled, 2UL);
 
@@ -244,11 +240,7 @@ Test_SyscallNumbers()
     LoadUser32();
 
     /* Test invalid win32k syscall number */
-#ifdef _M_IX86
-    ValidateSyscall(0x1FFF, 0xffffffbf);
-#else
     ValidateSyscall(0x1FFF, (ULONG)STATUS_INVALID_SYSTEM_SERVICE);
-#endif
 
     /* Test invalid syscall table number */
     ValidateSyscall(0x2000 + g_NoopSyscallNumber, STATUS_SUCCESS);

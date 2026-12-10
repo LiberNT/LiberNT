@@ -20,10 +20,10 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdbool.h>
 #define COBJMACROS
 #include "initguid.h"
 #include "d3d11_4.h"
-#include "wine/wined3d.h"
 #include "wine/test.h"
 
 #define BITS_NNAN 0xffc00000
@@ -19725,6 +19725,14 @@ START_TEST(d3d10core)
     unsigned int argc, i;
     HMODULE wined3d;
     char **argv;
+
+    enum wined3d_renderer
+    {
+        WINED3D_RENDERER_AUTO,
+        WINED3D_RENDERER_VULKAN,
+        WINED3D_RENDERER_OPENGL,
+        WINED3D_RENDERER_NO3D,
+    };
 
 #ifdef __REACTOS__
     if ((wined3d = GetModuleHandleA("d3dwine.dll")))

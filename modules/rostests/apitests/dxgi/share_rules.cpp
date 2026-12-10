@@ -29,7 +29,7 @@ static ID3D11Device1 *CreateDevice(void)
 static ID3D11Texture2D *CreateShared(ID3D11Device1 *device, UINT misc, UINT samples)
 {
     D3D11_TEXTURE2D_DESC desc = {32, 32, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {samples, 0}, D3D11_USAGE_DEFAULT,
-            D3D11_BIND_RENDER_TARGET | (samples == 1 ? D3D11_BIND_SHADER_RESOURCE : 0), 0, misc};
+            (UINT)(D3D11_BIND_RENDER_TARGET | (samples == 1 ? D3D11_BIND_SHADER_RESOURCE : 0)), 0, misc};
     ID3D11Texture2D *texture = NULL;
 
     device->CreateTexture2D(&desc, NULL, &texture);

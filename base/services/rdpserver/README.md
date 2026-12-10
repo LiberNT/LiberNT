@@ -12,7 +12,7 @@ carries authenticated file transfers to a configured local directory.
 
 ## Building
 
-`-DENABLE_RDPSERVER=ON` (*Submodules > Remote Desktop server* in rosconfig)
+`-DENABLE_RDPSERVER=ON` (*Submodules > Remote Desktop server* in lntconfig)
 builds the server; it is off by default. It links statically against FreeRDP
 3.32.0 (WinPR, the core library and the server with the `drdynvc` and `rdpdr`
 channels) and OpenSSL 3.5.4 (without assembler and with the legacy provider

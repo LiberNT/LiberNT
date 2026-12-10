@@ -563,9 +563,6 @@ static void test_DataObject(const WCHAR* Filename)
 
 START_TEST(IDataObject)
 {
-    skip("Code in zipfldr not implemented yet\n");
-    return;
-
     HRESULT hr = CoInitialize(NULL);
 
     ok_hr(hr, S_OK);

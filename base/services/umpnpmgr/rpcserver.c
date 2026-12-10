@@ -2924,7 +2924,8 @@ PNP_GetInterfaceDeviceAlias(
             pszAliasInterfaceDevice[0] = UNICODE_NULL;
             *pulTransferLen = 1;
         }
-        ret = (Status == STATUS_OBJECT_NAME_NOT_FOUND) ? CR_NO_SUCH_DEVICE_INTERFACE : NtStatusToCrError(Status);
+        ret = (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_NOINTERFACE) ?
+              CR_NO_SUCH_DEVICE_INTERFACE : NtStatusToCrError(Status);
     }
 
     DPRINT("PNP_GetInterfaceDeviceAlias() done (returns %lx)\n", ret);
@@ -3776,6 +3777,12 @@ EnableDeviceInstance(
         ulProblem == CM_PROB_DISABLED)
     {
         ClearDeviceStatus(pszDeviceInstance, DN_HAS_PROBLEM, ulProblem);
+    }
+
+    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
+        (ulStatus & DN_NEED_RESTART))
+    {
+        ClearDeviceStatus(pszDeviceInstance, DN_NEED_RESTART, 0);
     }
 
     RtlInitUnicodeString(&ControlData.DeviceInstance, pszDeviceInstance);

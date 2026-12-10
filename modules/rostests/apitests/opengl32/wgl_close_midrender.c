@@ -503,6 +503,15 @@ START_TEST(wgl_close_midrender)
         RenderFewFrames();
         return;
     }
+    for (Round = 0; Round < ROUNDS; ++Round)
+        RunRound(Round, (Round & 1) != 0);
+    RunBenchmarkRound();
+}
+
+START_TEST(wgl_gears_exit)
+{
+    ULONG Round;
+
     for (Round = 0; Round < EXIT_ROUNDS; ++Round)
         RunGearsPseudoConsoleRound(Round, TRUE);
     for (Round = 0; Round < EXIT_ROUNDS; ++Round)
@@ -513,7 +522,4 @@ START_TEST(wgl_close_midrender)
         RunGearsExitRound(Round);
     for (Round = 0; Round < EXIT_ROUNDS; ++Round)
         RunExitFromThreadRound(Round);
-    for (Round = 0; Round < ROUNDS; ++Round)
-        RunRound(Round, (Round & 1) != 0);
-    RunBenchmarkRound();
 }

@@ -22,6 +22,10 @@ ULONGLONG HalCurProfileInterval = 10000000;
 ULONGLONG HalMinProfileInterval = 1000;
 ULONGLONG HalMaxProfileInterval = 10000000;
 
+#define HALP_PROFILE_TIME_MINIMUM_INTERVAL 1221
+#define HALP_PROFILE_TIME_MAXIMUM_INTERVAL 1000000
+#define HALP_PROFILE_TIME_DEFAULT_INTERVAL 10000
+
 /* TIMER FUNCTIONS ************************************************************/
 
 VOID
@@ -133,6 +137,48 @@ HalStopProfileInterrupt(IN KPROFILE_SOURCE ProfileSource)
         LvtEntry.Mask = 1;
         ApicWrite(APIC_TMRLVTR, LvtEntry.Long);
     }
+}
+
+NTSTATUS
+HalpQueryProfileSourceInformation(
+    _In_ ULONG BufferSize,
+    _Inout_ PVOID Buffer,
+    _Out_opt_ PULONG ReturnedLength)
+{
+    PHAL_PROFILE_SOURCE_INFORMATION_EX Extended = Buffer;
+    PHAL_PROFILE_SOURCE_INFORMATION Information = Buffer;
+    ULONG Interval = 0;
+    BOOLEAN Supported;
+
+    if (Buffer == NULL || BufferSize < sizeof(*Information))
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    Supported = (Information->Source == ProfileTime);
+    if (Supported)
+    {
+        /* FIXME: HalSetProfileInterval clamps to its own bounds and converts to timer counts without these limits */
+        Interval = (ULONG)min(max(HalCurProfileInterval, HALP_PROFILE_TIME_MINIMUM_INTERVAL),
+                              HALP_PROFILE_TIME_MAXIMUM_INTERVAL);
+    }
+
+    if (BufferSize >= sizeof(*Extended))
+    {
+        Extended->Supported = Supported;
+        Extended->Interval = Interval;
+        Extended->DefInterval = Supported ? HALP_PROFILE_TIME_DEFAULT_INTERVAL : 0;
+        Extended->MinInterval = Supported ? HALP_PROFILE_TIME_MINIMUM_INTERVAL : 0;
+        Extended->MaxInterval = Supported ? HALP_PROFILE_TIME_MAXIMUM_INTERVAL : 0;
+        if (ReturnedLength)
+            *ReturnedLength = sizeof(*Extended);
+    }
+    else
+    {
+        Information->Supported = Supported;
+        Information->Interval = Interval;
+        if (ReturnedLength)
+            *ReturnedLength = sizeof(*Information);
+    }
+    return STATUS_SUCCESS;
 }
 
 ULONG_PTR

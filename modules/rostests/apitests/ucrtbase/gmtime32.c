@@ -1,32 +1,103 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Cover the signed 32-bit UTC timestamp limit
+ * PURPOSE:     Validate UTC timestamp conversion behavior
  * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
 #include <apitest.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <time.h>
+
+static unsigned InvalidParameters;
+
+static void __cdecl
+CountInvalidParameter(const wchar_t *Expression, const wchar_t *Function,
+                      const wchar_t *File, unsigned Line, uintptr_t Reserved)
+{
+    ++InvalidParameters;
+}
+
+static void CheckTm(const char *Prefix, unsigned int Index, const char *Kind,
+                    const struct tm *Output, const struct tm *Expected)
+{
+    ok(Output->tm_sec == Expected->tm_sec, "%s%u %s sec %d expected %d\n", Prefix, Index, Kind, Output->tm_sec, Expected->tm_sec);
+    ok(Output->tm_min == Expected->tm_min, "%s%u %s min %d expected %d\n", Prefix, Index, Kind, Output->tm_min, Expected->tm_min);
+    ok(Output->tm_hour == Expected->tm_hour, "%s%u %s hour %d expected %d\n", Prefix, Index, Kind, Output->tm_hour, Expected->tm_hour);
+    ok(Output->tm_mday == Expected->tm_mday, "%s%u %s mday %d expected %d\n", Prefix, Index, Kind, Output->tm_mday, Expected->tm_mday);
+    ok(Output->tm_mon == Expected->tm_mon, "%s%u %s mon %d expected %d\n", Prefix, Index, Kind, Output->tm_mon, Expected->tm_mon);
+    ok(Output->tm_year == Expected->tm_year, "%s%u %s year %d expected %d\n", Prefix, Index, Kind, Output->tm_year, Expected->tm_year);
+    ok(Output->tm_wday == Expected->tm_wday, "%s%u %s wday %d expected %d\n", Prefix, Index, Kind, Output->tm_wday, Expected->tm_wday);
+    ok(Output->tm_yday == Expected->tm_yday, "%s%u %s yday %d expected %d\n", Prefix, Index, Kind, Output->tm_yday, Expected->tm_yday);
+    ok(Output->tm_isdst == Expected->tm_isdst, "%s%u %s isdst %d expected %d\n", Prefix, Index, Kind, Output->tm_isdst, Expected->tm_isdst);
+}
+
+typedef struct
+{
+    __time32_t Time;
+    int PlainNull;
+    int PlainError;
+    unsigned int PlainHandlers;
+    struct tm Plain;
+    errno_t SecureStatus;
+    int SecureError;
+    unsigned int SecureHandlers;
+    struct tm Secure;
+} GMTIME_CASE;
+
+static const GMTIME_CASE Cases[] =
+{
+        {-2147483648,1,22,0,{-99,-99,-99,-99,-99,-99,-99,-99,-99},22,22,0,{-1,-1,-1,-1,-1,-1,-1,-1,-1}},
+        {-43201,1,22,0,{-99,-99,-99,-99,-99,-99,-99,-99,-99},22,22,0,{-1,-1,-1,-1,-1,-1,-1,-1,-1}},
+        {-43200,0,7,0,{0,0,-12,1,0,70,4,0,0},0,7,0,{0,0,-12,1,0,70,4,0,0}},
+        {-1,0,7,0,{-1,0,0,1,0,70,4,0,0},0,7,0,{-1,0,0,1,0,70,4,0,0}},
+        {0,0,7,0,{0,0,0,1,0,70,4,0,0},0,7,0,{0,0,0,1,0,70,4,0,0}},
+        {1,0,7,0,{1,0,0,1,0,70,4,0,0},0,7,0,{1,0,0,1,0,70,4,0,0}},
+        {86399,0,7,0,{59,59,23,1,0,70,4,0,0},0,7,0,{59,59,23,1,0,70,4,0,0}},
+        {86400,0,7,0,{0,0,0,2,0,70,5,1,0},0,7,0,{0,0,0,2,0,70,5,1,0}},
+        {951782400,0,7,0,{0,0,0,29,1,100,2,59,0},0,7,0,{0,0,0,29,1,100,2,59,0}},
+        {2147483647,0,7,0,{7,14,3,19,0,138,2,18,0},0,7,0,{7,14,3,19,0,138,2,18,0}},
+        {0,1,22,1,{-99,-99,-99,-99,-99,-99,-99,-99,-99},22,22,1,{-1,-1,-1,-1,-1,-1,-1,-1,-1}},
+};
 
 START_TEST(gmtime32)
 {
-    const __time32_t Last = 2147483647;
-    struct tm Output = {0};
-    errno_t Status = _gmtime32_s(&Output, &Last);
-    ok(Status == 0, "Last positive timestamp returned %d\n", Status);
-    ok(Output.tm_year == 138 && Output.tm_mon == 0 && Output.tm_mday == 19,
-       "Last positive timestamp gave the wrong UTC date\n");
-    ok(Output.tm_hour == 3 && Output.tm_min == 14 && Output.tm_sec == 7,
-       "Last positive timestamp gave the wrong UTC time\n");
-    ok(Output.tm_wday == 2 && Output.tm_yday == 18 && Output.tm_isdst == 0,
-       "Last positive timestamp gave the wrong calendar fields\n");
+    unsigned int Index;
 
-    const __time32_t Lowest = (-2147483647 - 1);
-    Status = _gmtime32_s(&Output, &Lowest);
-    ok(Status == EINVAL, "Lowest timestamp returned %d\n", Status);
-    ok(Output.tm_sec == -1 && Output.tm_min == -1 && Output.tm_hour == -1 &&
-       Output.tm_mday == -1 && Output.tm_mon == -1 && Output.tm_year == -1 &&
-       Output.tm_wday == -1 && Output.tm_yday == -1 && Output.tm_isdst == -1,
-       "Rejected time did not clear all output fields to -1\n");
+    _set_invalid_parameter_handler(CountInvalidParameter);
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        const GMTIME_CASE *Expected = &Cases[Index];
+        const __time32_t *Time = Index + 1 == ARRAYSIZE(Cases) ? NULL : &Cases[Index].Time;
+        struct tm SecureOut = {0};
+        struct tm PlainOut;
+        const struct tm *Plain;
+        errno_t SecureStatus;
+        int SecureError;
+        int PlainError;
+
+        errno = 7;
+        InvalidParameters = 0;
+        Plain = _gmtime32(Time);
+        PlainError = errno;
+        ok((Plain == NULL) == Expected->PlainNull, "g32%u plain null %d expected %d\n", Index, Plain == NULL, Expected->PlainNull);
+        ok(PlainError == Expected->PlainError, "g32%u plain errno %d expected %d\n", Index, PlainError, Expected->PlainError);
+        ok(InvalidParameters == Expected->PlainHandlers, "g32%u plain handlers %u expected %u\n", Index, InvalidParameters, Expected->PlainHandlers);
+        if (Plain)
+        {
+            PlainOut = *Plain;
+            CheckTm("g32", Index, "plain", &PlainOut, &Expected->Plain);
+        }
+
+        errno = 7;
+        InvalidParameters = 0;
+        SecureStatus = _gmtime32_s(&SecureOut, Time);
+        SecureError = errno;
+        ok(SecureStatus == Expected->SecureStatus, "g32%u secure status %d expected %d\n", Index, SecureStatus, Expected->SecureStatus);
+        ok(SecureError == Expected->SecureError, "g32%u secure errno %d expected %d\n", Index, SecureError, Expected->SecureError);
+        ok(InvalidParameters == Expected->SecureHandlers, "g32%u secure handlers %u expected %u\n", Index, InvalidParameters, Expected->SecureHandlers);
+        CheckTm("g32", Index, "secure", &SecureOut, &Expected->Secure);
+    }
 }

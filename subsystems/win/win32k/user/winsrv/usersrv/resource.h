@@ -7,12 +7,10 @@
 
 #pragma once
 
-#define IDD_END_NOW        10
 #define IDD_NOT_RESPONDING 11
 
 #define IDC_STATIC -1
 
-#define IDC_PROGRESS       20
 #define IDC_END_NOW        21
 #define IDC_BLOCK_FORCE    22
 

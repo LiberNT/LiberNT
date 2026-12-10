@@ -1669,15 +1669,15 @@ KsTerminateDevice(
     /* get device interface*/
     KsDevice = (IKsDevice*)&DeviceHeader->BasicHeader.OuterUnknown;
 
-    /* now free device header */
-    KsFreeDeviceHeader((KSDEVICE_HEADER)DeviceHeader);
-
     /* release interface when available */
     if (KsDevice)
     {
         /* delete IKsDevice interface */
         KsDevice->lpVtbl->Release(KsDevice);
     }
+
+    /* now free device header */
+    KsFreeDeviceHeader((KSDEVICE_HEADER)DeviceHeader);
 }
 
 /*

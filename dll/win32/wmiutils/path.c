@@ -36,6 +36,9 @@ struct keylist
     IWbemPathKeyList IWbemPathKeyList_iface;
     IWbemPath       *parent;
     LONG             refs;
+#ifdef __REACTOS__
+    IUnknown        *marshal;
+#endif
 };
 
 struct key
@@ -50,6 +53,9 @@ struct path
 {
     IWbemPath        IWbemPath_iface;
     LONG             refs;
+#ifdef __REACTOS__
+    IUnknown        *marshal;
+#endif
     CRITICAL_SECTION cs;
     WCHAR           *text;
     int              len_text;
@@ -91,6 +97,9 @@ static ULONG WINAPI keylist_Release(
     {
         TRACE("destroying %p\n", keylist);
         IWbemPath_Release( keylist->parent );
+#ifdef __REACTOS__
+        IUnknown_Release( keylist->marshal );
+#endif
         free( keylist );
     }
     return refs;
@@ -110,6 +119,10 @@ static HRESULT WINAPI keylist_QueryInterface(
     {
         *ppvObject = iface;
     }
+#ifdef __REACTOS__
+    else if (IsEqualGUID( riid, &IID_IMarshal ))
+        return IUnknown_QueryInterface( keylist->marshal, riid, ppvObject );
+#endif
     else
     {
         FIXME("interface %s not implemented\n", debugstr_guid(riid));
@@ -278,6 +291,9 @@ static const struct IWbemPathKeyListVtbl keylist_vtbl =
 static HRESULT WbemPathKeyList_create( IWbemPath *parent, LPVOID *ppObj )
 {
     struct keylist *keylist;
+#ifdef __REACTOS__
+    HRESULT hr;
+#endif
 
     TRACE("%p\n", ppObj);
 
@@ -285,6 +301,14 @@ static HRESULT WbemPathKeyList_create( IWbemPath *parent, LPVOID *ppObj )
 
     keylist->IWbemPathKeyList_iface.lpVtbl = &keylist_vtbl;
     keylist->refs = 1;
+#ifdef __REACTOS__
+    hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&keylist->IWbemPathKeyList_iface, &keylist->marshal );
+    if (FAILED(hr))
+    {
+        free( keylist );
+        return hr;
+    }
+#endif
     keylist->parent = parent;
     IWbemPath_AddRef( keylist->parent );
 
@@ -340,6 +364,9 @@ static ULONG WINAPI path_Release(
     {
         TRACE("destroying %p\n", path);
         clear_path( path );
+#ifdef __REACTOS__
+        IUnknown_Release( path->marshal );
+#endif
         path->cs.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection( &path->cs );
         free( path );
@@ -361,6 +388,10 @@ static HRESULT WINAPI path_QueryInterface(
     {
         *ppvObject = iface;
     }
+#ifdef __REACTOS__
+    else if (IsEqualGUID( riid, &IID_IMarshal ))
+        return IUnknown_QueryInterface( path->marshal, riid, ppvObject );
+#endif
     else
     {
         FIXME("interface %s not implemented\n", debugstr_guid(riid));
@@ -1313,6 +1344,9 @@ static const struct IWbemPathVtbl path_vtbl =
 HRESULT WbemPath_create( LPVOID *ppObj )
 {
     struct path *path;
+#ifdef __REACTOS__
+    HRESULT hr;
+#endif
 
     TRACE("%p\n", ppObj);
 
@@ -1320,6 +1354,14 @@ HRESULT WbemPath_create( LPVOID *ppObj )
 
     path->IWbemPath_iface.lpVtbl = &path_vtbl;
     path->refs = 1;
+#ifdef __REACTOS__
+    hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&path->IWbemPath_iface, &path->marshal );
+    if (FAILED(hr))
+    {
+        free( path );
+        return hr;
+    }
+#endif
     InitializeCriticalSectionEx( &path->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO );
     path->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": wmiutils_path.cs");
     init_path( path );

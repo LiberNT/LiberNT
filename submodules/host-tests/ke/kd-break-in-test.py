@@ -38,6 +38,7 @@ typedef char CHAR;
 typedef unsigned long ULONG, *PULONG;
 static struct { BOOLEAN Net, Serial; } KdpDebugMode;
 static BOOLEAN KdTermSerial, KdTermCrashMode;
+static BOOLEAN KdpTerminalAnswered;
 static int KeyboardReads, SerialReads;
 static CHAR SerialByte = (CHAR)-1, KeyboardByte = (CHAR)-1;
 static BOOLEAN KdpNetPollBreakIn(void) { return FALSE; }
@@ -51,11 +52,13 @@ int main(void) {
     KeyboardByte = 0x03;
     CHECK(!KdpTerminalPollBreakIn());
     if (KeyboardReads != 0) { printf("the break-in poll read the keyboard controller %d times\n", KeyboardReads); return 1; }
+    CHECK(!KdpTerminalAnswered);
 
     KdTermSerial = TRUE;
     KdpDebugMode.Serial = TRUE;
     SerialByte = 'a';
     CHECK(!KdpTerminalPollBreakIn());
+    CHECK(KdpTerminalAnswered);
     SerialByte = 0x03;
     CHECK(KdpTerminalPollBreakIn());
     CHECK(SerialReads == 2 && KeyboardReads == 0);

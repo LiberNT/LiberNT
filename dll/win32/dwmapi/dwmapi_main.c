@@ -241,6 +241,26 @@ dwm_get_attribute_property(DWORD attribute)
     }
 }
 
+static BOOL
+dwm_is_color_attribute(DWORD attribute)
+{
+    return attribute == DWMWA_BORDER_COLOR ||
+           attribute == DWMWA_CAPTION_COLOR ||
+           attribute == DWMWA_TEXT_COLOR;
+}
+
+static DWORD
+dwm_decode_color_prop(ULONG_PTR raw)
+{
+    if (raw == 0)
+        return DWMWA_COLOR_DEFAULT;
+    if (raw == DWMWA_COLOR_NONE)
+        return DWMWA_COLOR_NONE;
+    if (raw & 0x01000000u)
+        return (DWORD)(raw & 0x00FFFFFFu);
+    return DWMWA_COLOR_DEFAULT;
+}
+
 static DWORD
 dwm_get_dword_attribute(HWND hwnd, DWORD attribute)
 {
@@ -248,6 +268,8 @@ dwm_get_dword_attribute(HWND hwnd, DWORD attribute)
 
     if (property == NULL)
         return 0;
+    if (dwm_is_color_attribute(attribute))
+        return dwm_decode_color_prop((ULONG_PTR)GetPropW(hwnd, property));
     return (DWORD)(ULONG_PTR)GetPropW(hwnd, property);
 }
 
@@ -255,9 +277,40 @@ static HRESULT
 dwm_set_dword_attribute(HWND hwnd, DWORD attribute, DWORD value)
 {
     const WCHAR *property = dwm_get_attribute_property(attribute);
+    ULONG_PTR encoded = value;
 
     if (property == NULL)
         return E_INVALIDARG;
+    if (dwm_is_color_attribute(attribute))
+    {
+        if (value == DWMWA_COLOR_DEFAULT)
+        {
+            encoded = 0;
+        }
+        else if (value == DWMWA_COLOR_NONE)
+        {
+            if (attribute != DWMWA_BORDER_COLOR)
+                return E_INVALIDARG;
+            encoded = DWMWA_COLOR_NONE;
+        }
+        else if ((value & 0xFF000000u) == 0)
+        {
+            encoded = 0x01000000u | (value & 0x00FFFFFFu);
+        }
+        else
+        {
+            return E_INVALIDARG;
+        }
+        if ((ULONG_PTR)GetPropW(hwnd, property) == encoded)
+            return S_OK;
+        if (encoded == 0)
+            RemovePropW(hwnd, property);
+        else if (!SetPropW(hwnd, property, (HANDLE)encoded))
+            return HRESULT_FROM_WIN32(GetLastError());
+        RedrawWindow(hwnd, NULL, NULL,
+                     RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+        return S_OK;
+    }
     if ((DWORD)(ULONG_PTR)GetPropW(hwnd, property) == value)
         return S_OK;
     if (value == 0)

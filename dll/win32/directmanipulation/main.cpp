@@ -254,13 +254,17 @@ public:
         if (!_finite(left) || !_finite(top) || !_finite(right) || !_finite(bottom) ||
             right <= left || bottom <= top) return E_INVALIDARG;
         if (animate) return E_NOTIMPL;
+        DIRECTMANIPULATION_STATUS status;
+        GetStatus(&status);
+        if (status == DIRECTMANIPULATION_BUILDING) return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
         RECT rect;
         GetViewportRect(&rect);
         if (IsRectEmpty(&rect)) return E_UNEXPECTED;
         float scale = m_content.ClampZoom(min((float(rect.right) - rect.left) / (right - left),
                                              (float(rect.bottom) - rect.top) / (bottom - top)));
         float matrix[6] = {scale, 0, 0, scale, rect.left - left * scale, rect.top - top * scale};
-        return m_content.SyncContentTransform(matrix, 6);
+        HRESULT hr = m_content.SyncContentTransform(matrix, 6);
+        return FAILED(hr) ? hr : S_FALSE;
     }
     STDMETHODIMP SetViewportTransform(const float *matrix, DWORD count) override
     {
@@ -279,7 +283,9 @@ public:
     STDMETHODIMP RemoveContent(IDirectManipulationContent *) override { return E_INVALIDARG; }
     STDMETHODIMP SetViewportOptions(DIRECTMANIPULATION_VIEWPORT_OPTIONS options) override
     {
-        return options & ~DIRECTMANIPULATION_VIEWPORT_OPTIONS_MANUALUPDATE ? E_NOTIMPL : S_OK;
+        /* FIXME: AUTODISABLE, INPUT and EXPLICITHITTEST are accepted but not honored; updates are always manual */
+        UNREFERENCED_PARAMETER(options);
+        return S_OK;
     }
     STDMETHODIMP AddConfiguration(DIRECTMANIPULATION_CONFIGURATION configuration) override
     {
@@ -380,7 +386,7 @@ public:
     STDMETHODIMP UnregisterWaitHandleCallback(DWORD) override { return E_INVALIDARG; }
     STDMETHODIMP Update(IDirectManipulationFrameInfoProvider *provider) override
     {
-        if (!provider) return S_OK;
+        if (!provider) return S_FALSE;
         ULONGLONG time, process, composition;
         return provider->GetNextFrameInfo(&time, &process, &composition);
     }

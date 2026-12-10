@@ -107,28 +107,6 @@ USBPORT_CompletePendingIdleIrp(IN PDEVICE_OBJECT PdoDevice)
 
 VOID
 NTAPI
-USBPORT_DoSetPowerD0(IN PDEVICE_OBJECT FdoDevice)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
-
-    FdoExtension = FdoDevice->DeviceExtension;
-
-    if (FdoExtension->CommonExtension.DevicePowerState != PowerDeviceD0 ||
-        !(FdoExtension->Flags & USBPORT_FLAG_HC_SUSPEND))
-    {
-        return;
-    }
-
-    if (InterlockedCompareExchange(&FdoExtension->SetPowerLockCounter, 1, 0) != 0)
-        return;
-
-    USBPORT_ResumeController(FdoDevice);
-
-    InterlockedExchange(&FdoExtension->SetPowerLockCounter, 0);
-}
-
-VOID
-NTAPI
 USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;

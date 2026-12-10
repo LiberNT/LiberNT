@@ -3725,7 +3725,7 @@ static ITypeInfoImpl * MSFT_DoTypeInfo(
         goto failed;
 #endif
 #ifdef __REACTOS__
-    ptiRet->typeattr.cbSizeVft = tiBase.cbSizeVft * pLibInfo->vft_unit / pLibInfo->ptr_size;
+    ptiRet->typeattr.cbSizeVft = (WORD)tiBase.cbSizeVft * pLibInfo->vft_unit / pLibInfo->ptr_size;
 #else
     ptiRet->typeattr.cbSizeVft = tiBase.cbSizeVft;
 #endif
@@ -4619,6 +4619,37 @@ static HRESULT TLB_Mapping_Open(LPCWSTR path, LPVOID *ppBase, DWORD *pdwTLBLengt
 #define SLTG_SIGNATURE 0x47544c53 /* "SLTG" */
 #ifdef __REACTOS__
 static HRESULT TLB_ReadTypeLibUnit(LPCWSTR pszFileName, LPWSTR pszPath, UINT cchPath, int vft_unit, ITypeLib2 **ppTypeLib);
+
+static void TLB_ReloadTypeLibUnit(ITypeLib **lib, int vft_unit)
+{
+    ITypeLibImpl *impl = impl_from_ITypeLib(*lib);
+    WCHAR file[MAX_PATH + 16], path[MAX_PATH + 1];
+    ITypeLib2 *reloaded;
+
+    if (impl->vft_unit == vft_unit)
+        return;
+    /* FIXME: an imported library that is not on disk keeps its own pointer size */
+    if (!impl->path || lstrlenW(impl->path) >= MAX_PATH)
+        return;
+
+    if (impl->index != 1)
+        swprintf(file, ARRAY_SIZE(file), L"%s\\%d", impl->path, impl->index);
+    else
+        lstrcpynW(file, impl->path, ARRAY_SIZE(file));
+
+    if (FAILED(TLB_ReadTypeLibUnit(file, path, ARRAY_SIZE(path), vft_unit, &reloaded)))
+        return;
+
+    /* FIXME: an SLTG library loads in the native pointer size only */
+    if (impl_from_ITypeLib2(reloaded)->vft_unit != vft_unit)
+    {
+        ITypeLib2_Release(reloaded);
+        return;
+    }
+
+    ITypeLib_Release(*lib);
+    *lib = (ITypeLib *)reloaded;
+}
 
 static HRESULT TLB_ReadTypeLib(LPCWSTR pszFileName, LPWSTR pszPath, UINT cchPath, ITypeLib2 **ppTypeLib)
 {
@@ -11631,6 +11662,10 @@ static HRESULT WINAPI ITypeInfo_fnGetRefTypeInfo(
                     result = LoadTypeLib(libnam, &pTLib);
                     SysFreeString(libnam);
                 }
+
+                /* A library found without a registration for this system kind still takes its pointer size */
+                if (SUCCEEDED(result) && pTLib && This->pTypeLib->vft_unit != sizeof(void *))
+                    TLB_ReloadTypeLibUnit(&pTLib, This->pTypeLib->vft_unit);
 #else
 
                 if (!pTLib)

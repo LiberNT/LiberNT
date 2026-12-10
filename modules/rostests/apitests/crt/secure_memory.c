@@ -12,14 +12,121 @@
 typedef int (CDECL *MEMFN)(void *, size_t, const void *, size_t);
 static MEMFN pmemcpy_s, pmemmove_s;
 
-static void fillc(char *d) { memset(d, 0x55, 12); }
-static void bytes(const char *n, int got, int err, int ret, const char *d, const char *exp)
+enum
 {
-    ok(got == ret, "%s ret=%d expected=%d\n", n, got, ret);
-    ok(err == ret, "%s errno=%d expected=%d\n", n, err, ret);
-    if (exp) ok(!memcmp(d, exp, 12), "%s bytes %02x %02x %02x %02x %02x %02x %02x %02x\n", n,
-        (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3],
-        (unsigned char)d[4], (unsigned char)d[5], (unsigned char)d[6], (unsigned char)d[7]);
+    BYTES_UNCHANGED,
+    BYTES_COPY3,
+    BYTES_COPY8,
+    BYTES_ZERO_DEST
+};
+
+typedef struct _MEM_ROW {
+    const char *Name;
+    int Move;
+    int NullDest;
+    size_t Size;
+    int NullSrc;
+    size_t Count;
+    int Status;
+    int Error;
+    int Bytes;
+} MEM_ROW;
+
+static const MEM_ROW Rows[] =
+{
+    { "copy-basic", 0, 0, 8, 0, 3, 0, 7, BYTES_COPY3 },
+    { "copy-exact", 0, 0, 8, 0, 8, 0, 7, BYTES_COPY8 },
+    { "copy-range", 0, 0, 8, 0, 9, ERANGE, ERANGE, BYTES_ZERO_DEST },
+    { "copy-small", 0, 0, 4, 0, 5, ERANGE, ERANGE, BYTES_ZERO_DEST },
+    { "copy-nullsrc", 0, 0, 8, 1, 4, EINVAL, EINVAL, BYTES_ZERO_DEST },
+    { "copy-nulldest", 0, 1, 8, 0, 4, EINVAL, EINVAL, BYTES_UNCHANGED },
+    { "copy-nulldest-count0", 0, 1, 8, 0, 0, 0, 7, BYTES_UNCHANGED },
+    { "copy-nullboth-count0", 0, 1, 8, 1, 0, 0, 7, BYTES_UNCHANGED },
+    { "copy-size0-count0", 0, 0, 0, 0, 0, 0, 7, BYTES_UNCHANGED },
+    { "copy-size0-count1", 0, 0, 0, 0, 1, ERANGE, ERANGE, BYTES_UNCHANGED },
+    { "copy-nullsrc-count0", 0, 0, 8, 1, 0, 0, 7, BYTES_UNCHANGED },
+    { "copy-nullsrc-size0", 0, 0, 0, 1, 1, EINVAL, EINVAL, BYTES_UNCHANGED },
+    { "copy-nullsrc-small", 0, 0, 4, 1, 5, EINVAL, EINVAL, BYTES_ZERO_DEST },
+    { "move-basic", 1, 0, 8, 0, 3, 0, 7, BYTES_COPY3 },
+    { "move-exact", 1, 0, 8, 0, 8, 0, 7, BYTES_COPY8 },
+    { "move-range", 1, 0, 8, 0, 9, ERANGE, ERANGE, BYTES_UNCHANGED },
+    { "move-small", 1, 0, 4, 0, 5, ERANGE, ERANGE, BYTES_UNCHANGED },
+    { "move-nullsrc", 1, 0, 8, 1, 4, EINVAL, EINVAL, BYTES_UNCHANGED },
+    { "move-nulldest", 1, 1, 8, 0, 4, EINVAL, EINVAL, BYTES_UNCHANGED },
+    { "move-nulldest-count0", 1, 1, 8, 0, 0, 0, 7, BYTES_UNCHANGED },
+    { "move-nullboth-count0", 1, 1, 8, 1, 0, 0, 7, BYTES_UNCHANGED },
+    { "move-size0-count0", 1, 0, 0, 0, 0, 0, 7, BYTES_UNCHANGED },
+    { "move-size0-count1", 1, 0, 0, 0, 1, ERANGE, ERANGE, BYTES_UNCHANGED },
+    { "move-nullsrc-count0", 1, 0, 8, 1, 0, 0, 7, BYTES_UNCHANGED },
+    { "move-nullsrc-size0", 1, 0, 0, 1, 1, EINVAL, EINVAL, BYTES_UNCHANGED },
+    { "move-nullsrc-small", 1, 0, 4, 1, 5, EINVAL, EINVAL, BYTES_UNCHANGED },
+};
+
+static void expected_bytes(unsigned char Expected[12], int Mode, size_t Size)
+{
+    memset(Expected, 0x55, 12);
+    if (Mode == BYTES_UNCHANGED)
+        return;
+    if (Mode == BYTES_ZERO_DEST)
+    {
+        if (Size > 12)
+            Size = 12;
+        memset(Expected, 0, Size);
+        return;
+    }
+    memcpy(Expected, "abc", 3);
+    if (Mode == BYTES_COPY8)
+        memcpy(Expected + 3, "defgh", 5);
+}
+
+static void check_bytes(const char *Name, const char *Buffer, int Mode, size_t Size)
+{
+    unsigned char Expected[12];
+
+    expected_bytes(Expected, Mode, Size);
+    ok(memcmp(Buffer, Expected, 12) == 0,
+       "%s bytes got=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x expected=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x\n",
+       Name,
+       (unsigned char)Buffer[0], (unsigned char)Buffer[1], (unsigned char)Buffer[2], (unsigned char)Buffer[3],
+       (unsigned char)Buffer[4], (unsigned char)Buffer[5], (unsigned char)Buffer[6], (unsigned char)Buffer[7],
+       Expected[0], Expected[1], Expected[2], Expected[3], Expected[4], Expected[5], Expected[6], Expected[7]);
+}
+
+static void check_row(const MEM_ROW *Row)
+{
+    char Buffer[12];
+    char Source[12];
+    MEMFN Fn = Row->Move ? pmemmove_s : pmemcpy_s;
+    int Status;
+    int Error;
+
+    memset(Buffer, 0x55, sizeof(Buffer));
+    memcpy(Source, "abcdefghijkl", sizeof(Source));
+    errno = 7;
+    Status = Fn(Row->NullDest ? NULL : Buffer, Row->Size,
+                Row->NullSrc ? NULL : Source, Row->Count);
+    Error = errno;
+    ok(Status == Row->Status, "%s status %d expected %d\n", Row->Name, Status, Row->Status);
+    ok(Error == Row->Error, "%s errno %d expected %d\n", Row->Name, Error, Row->Error);
+    check_bytes(Row->Name, Buffer, Row->Bytes, Row->Size);
+}
+
+static void check_overlap(const char *Name, MEMFN Fn, int DestOffset, int SrcOffset, const char *Expected)
+{
+    char Buffer[12];
+    int Status;
+    int Error;
+
+    memcpy(Buffer, "abcdefghijkl", sizeof(Buffer));
+    errno = 7;
+    Status = Fn(Buffer + DestOffset, 11, Buffer + SrcOffset, 6);
+    Error = errno;
+    ok(Status == 0, "%s status %d expected 0\n", Name, Status);
+    ok(Error == 7, "%s errno %d expected 7\n", Name, Error);
+    ok(memcmp(Buffer, Expected, 12) == 0,
+       "%s bytes got=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x\n", Name,
+       (unsigned char)Buffer[0], (unsigned char)Buffer[1], (unsigned char)Buffer[2], (unsigned char)Buffer[3],
+       (unsigned char)Buffer[4], (unsigned char)Buffer[5], (unsigned char)Buffer[6], (unsigned char)Buffer[7]);
 }
 
 static int load(void)
@@ -35,30 +142,17 @@ static int load(void)
 
 START_TEST(secure_memory)
 {
-    char c[12], z[12];
-    int r, e;
-    static const char copied[]={'a','b','c',0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
-    static const char full[]={'a','b','c','d','e','f','g','h',0x55,0x55,0x55,0x55};
-    static const char zero8[]={0,0,0,0,0,0,0,0,0x55,0x55,0x55,0x55};
-    static const char same[]={0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
+    size_t i;
 
     if (!load()) { skip("secure memory exports missing\n"); return; }
 
-#define C(fn,size,src,count,expect,exp) do{fillc(c);errno=0;r=fn(c,size,src,count);e=errno;bytes(#fn "-" #expect "-" #count,r,e,expect,c,exp);}while(0)
-    memcpy(z,"abcdefgh",8);
+    for (i = 0; i < sizeof(Rows) / sizeof(Rows[0]); i++)
+        check_row(&Rows[i]);
 
-    C(pmemcpy_s,8,z,3,0,copied);
-    C(pmemcpy_s,8,z,8,0,full);
-    C(pmemcpy_s,4,z,5,ERANGE,NULL);
-    C(pmemcpy_s,8,NULL,4,EINVAL,NULL);
-    C(pmemcpy_s,8,z,0,0,same);
-    C(pmemmove_s,8,z,3,0,copied);
-    C(pmemmove_s,4,z,5,ERANGE,NULL);
-    C(pmemmove_s,8,NULL,4,EINVAL,NULL);
-    C(pmemmove_s,8,z,0,0,same);
-
-    fillc(c); errno=0; r=pmemcpy_s(c,8,NULL,4); e=errno; bytes("memcpy-null-src-zero",r,e,EINVAL,c,zero8);
-    fillc(c); errno=0; r=pmemcpy_s(c,8,z,9); e=errno; bytes("memcpy-range-zero",r,e,ERANGE,c,zero8);
-    fillc(c); errno=0; r=pmemmove_s(c,8,NULL,4); e=errno; bytes("memmove-null-src-content",r,e,EINVAL,c,same);
-    fillc(c); errno=0; r=pmemmove_s(c,8,z,9); e=errno; bytes("memmove-range-content",r,e,ERANGE,c,same);
+    check_overlap("copy-overlap-right", pmemcpy_s, 1, 0, "aabcdefhijkl");
+    check_overlap("copy-overlap-left", pmemcpy_s, 0, 1, "bcdefgghijkl");
+    check_overlap("copy-overlap-same", pmemcpy_s, 0, 0, "abcdefghijkl");
+    check_overlap("move-overlap-right", pmemmove_s, 1, 0, "aabcdefhijkl");
+    check_overlap("move-overlap-left", pmemmove_s, 0, 1, "bcdefgghijkl");
+    check_overlap("move-overlap-same", pmemmove_s, 0, 0, "abcdefghijkl");
 }

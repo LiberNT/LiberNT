@@ -30,7 +30,6 @@
 #include "d3dcompiler.h"
 #include "dxva.h"
 #include "winternl.h"
-#include "wine/wined3d.h"
 #include "wine/test.h"
 
 #define BITS_NNAN 0xffc00000
@@ -37529,6 +37528,14 @@ START_TEST(d3d11)
     unsigned int argc, i;
     HMODULE wined3d;
     char **argv;
+
+    enum wined3d_renderer
+    {
+        WINED3D_RENDERER_AUTO,
+        WINED3D_RENDERER_VULKAN,
+        WINED3D_RENDERER_OPENGL,
+        WINED3D_RENDERER_NO3D,
+    };
 
     argc = winetest_get_mainargs(&argv);
     if (argc == 3 && !strcmp(argv[2], "test_create_device_child"))

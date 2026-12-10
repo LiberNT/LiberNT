@@ -42,15 +42,25 @@ LsarStartRpcServer(VOID)
     RPC_STATUS Status;
     DWORD dwError;
     HANDLE hEvent;
+    PSECURITY_DESCRIPTOR PipeSecurity = NULL;
 
     RtlInitializeCriticalSection(&PolicyHandleTableLock);
 
     TRACE("LsarStartRpcServer() called\n");
 
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAD:(A;;0x12019b;;;WD)(A;;0x12019b;;;AN)"
+                                                              L"(A;;0x12019b;;;S-1-15-3-8)(A;;FA;;;BA)S:(ML;;NW;;;S-1-16-0)",
+                                                              SDDL_REVISION_1, &PipeSecurity, NULL))
+    {
+        WARN("ConvertStringSecurityDescriptorToSecurityDescriptorW() failed (Error %lu)\n", GetLastError());
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     Status = RpcServerUseProtseqEpW(L"ncacn_np",
                                     RPC_C_PROTSEQ_MAX_REQS_DEFAULT,
                                     L"\\pipe\\lsarpc",
-                                    NULL);
+                                    PipeSecurity);
+    LocalFree(PipeSecurity);
     if (Status != RPC_S_OK)
     {
         WARN("RpcServerUseProtseqEpW() failed (Status %lx)\n", Status);

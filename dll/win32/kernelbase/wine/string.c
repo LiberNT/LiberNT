@@ -654,7 +654,7 @@ char * WINAPI StrRChrA(const char *str, const char *end, WORD ch)
 
     if (!str) return NULL;
     if (!end) end = str + lstrlenA(str);
-    while (*str && str <= end)
+    while (str < end && *str)
     {
         WORD ch2 = IsDBCSLeadByte(*str) ? *str << 8 | str[1] : *str;
         if (!char_compare(ch, ch2, 0)) ret = str;
@@ -686,7 +686,7 @@ char * WINAPI StrRChrIA(const char *str, const char *end, WORD ch)
     if (!str) return NULL;
     if (!end) end = str + lstrlenA(str);
 
-    while (*str && str <= end)
+    while (str < end && *str)
     {
         WORD ch2 = IsDBCSLeadByte(*str) ? *str << 8 | str[1] : *str;
         if (!ChrCmpIA(ch, ch2)) ret = str;

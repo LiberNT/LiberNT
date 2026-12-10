@@ -1,6 +1,7 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    LayeredHitTest.c
     LayeredWindowAlpha.c
     TouchProximity.c
     AltTabHook.c
@@ -9,6 +10,7 @@ list(APPEND SOURCE
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    CharLowerUpper.c
     CallWndProcHookThread.c
     MinimizeSizeMessage.c
     MinimizeZOrder.c
@@ -29,12 +31,14 @@ list(APPEND SOURCE
     CursorPresentation.c
     CreateDialog.c
     CreateStructHook.c
+    DesktopClassClone.c
     DesktopCloseWindows.c
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c
     DisplayChangeMaximized.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    DisplayOrientation.c
     DisplayTopology.c
     ForegroundLastInput.c
     RemoteDisplayAdapter.c
@@ -44,10 +48,12 @@ list(APPEND SOURCE
     CreateIconFromResourceEx.c
     CoveredWindow.c
     CreateWindowEx.c
+    CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
     DeferWindowPos.c
     DefFrameProc.c
+    DefWindowProcNull.c
     DeskWallpaper.c
     DestroyCursorIcon.c
     DestroyActiveWindow.c
@@ -70,6 +76,7 @@ list(APPEND SOURCE
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
+    ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
     ForegroundRight.c
@@ -82,7 +89,11 @@ list(APPEND SOURCE
     RetainedDCResize.c
     WindowRegionDC.c
     GetIconInfo.c
+    GetKeyboardLayoutName.c
     GetKeyState.c
+    MouseLLNoMotion.c
+    GuiThreadConversion.c
+    KeyboardTypeAhead.c
     GetMessageTime.c
     GetPeekMessage.c
     GetPointerDevices.c
@@ -98,6 +109,7 @@ list(APPEND SOURCE
     ImeWindow.c
     ImeWindowZOrder.c
     InitializeLpkHooks.c
+    KeyboardAttachedThread.c
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
@@ -116,6 +128,7 @@ list(APPEND SOURCE
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
+    MenuWindowBarInfo.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c
@@ -165,6 +178,8 @@ list(APPEND SOURCE
     StructPadding.c
     SetWindowPlacement.c
     SharedInputLanguage.c
+    ShellHookDestroy.c
+    SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c

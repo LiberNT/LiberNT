@@ -462,19 +462,18 @@ VOID WINAPI CheckEscapesW(
 	DWORD	len)
 {
 	DWORD size = lstrlenW(string);
-	LPWSTR s, d;
 
 	TRACE("(%s %d) stub\n", debugstr_w(string), len);
 
 	if (StrPBrkW(string, L" \",;^") && size + 2 <= len)
 	{
-	  s = &string[size - 1];
-	  d = &string[size + 2];
-	  *d-- = 0;
-	  *d-- = '"';
-	  for (;d > string;)
-	    *d-- = *s--;
-	  *d = '"';
+	  DWORD quoted = min(size + 2, len - 1);
+
+	  MoveMemory(string + 1, string, size * sizeof(WCHAR));
+	  string[0] = L'"';
+	  if (quoted == size + 2)
+	    string[size + 1] = L'"';
+	  string[quoted] = UNICODE_NULL;
 	}
 }
 #endif /* __REACTOS__ */

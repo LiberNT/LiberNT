@@ -11,7 +11,13 @@ option(BOOTLOADER_KERNEL_DEBUG "Start the boot manager, the OS loader and the ke
 set(BOOTLOADER_LOAD_OPTIONS "KDWATCHDOG=0" CACHE STRING "Extra kernel load options of the default entry")
 # A medium the system cannot write to, such as a RAM disk on a machine with no
 # storage driver, keeps no log file; those boards ask for the screen instead.
-set(BOOTLOADER_DEBUG_PORT "FILE" CACHE STRING "Where the kernel debugger writes: FILE, SCREEN, NET or COMn")
+# Debug builds also answer on a dedicated cable, so a machine can be debugged after any reboot.
+if(DBG)
+    set(_bootloader_debug_port "FILE,NET")
+else()
+    set(_bootloader_debug_port "FILE")
+endif()
+set(BOOTLOADER_DEBUG_PORT "${_bootloader_debug_port}" CACHE STRING "Where the kernel debugger writes: FILE, SCREEN, NET or COMn, comma separated")
 if(BOOTLOADER_KERNEL STREQUAL "ntkrnlmp.exe")
     set(BOOTLOADER_KERNEL "ntoskrnl.exe" CACHE STRING "Kernel image of the default entry" FORCE)
 endif()
@@ -112,7 +118,14 @@ endif()
 if(BOOTLOADER_KERNEL_DEBUG)
     set(BCD_BOOT_DEBUG 01)
     set(BCD_SOS 01)
-    set(BOOTLOADER_DEBUG_LOAD_OPTIONS " DEBUGPORT=${BOOTLOADER_DEBUG_PORT}")
+    set(BOOTLOADER_DEBUG_LOAD_OPTIONS "")
+    string(REPLACE "," ";" _bootloader_debug_ports "${BOOTLOADER_DEBUG_PORT}")
+    foreach(_bootloader_debug_port IN LISTS _bootloader_debug_ports)
+        string(APPEND BOOTLOADER_DEBUG_LOAD_OPTIONS " DEBUGPORT=${_bootloader_debug_port}")
+    endforeach()
+    if(BOOTLOADER_DEBUG_PORT MATCHES "(^|,)NET(,|$)" AND NOT BOOTLOADER_LOAD_OPTIONS MATCHES "HOST_IP=|HOST_NAME=")
+        string(APPEND BOOTLOADER_DEBUG_LOAD_OPTIONS " LOCAL_BROADCAST=1")
+    endif()
 else()
     set(BCD_BOOT_DEBUG 00)
     set(BCD_SOS 00)
@@ -190,6 +203,7 @@ function(bootloader_media _target _directory _image)
     set(_bios_boot_options)
     set(_bios_media_files)
     set(_bios_depends)
+    set(_bios_hybrid_mbr)
     if(TARGET winloadpcat AND NOT MSVC)
         set(BCD_BOOTMGR_PATH_ELEMENT "")
         set(BCD_HTTP_ENTRY "")
@@ -198,9 +212,11 @@ function(bootloader_media _target _directory _image)
         set(_bios_boot_options
             -eltorito-platform x86 -eltorito-boot boot/etfsboot.com -no-emul-boot -boot-load-size 4
             -eltorito-alt-boot)
+        get_property(_pcat_image GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE)
         set(_bios_media_files
-            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
-        set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD)
+            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr_media$<SEMICOLON>${_pcat_image}=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
+        set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD biosisombr)
+        set(_bios_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
     endif()
 
     add_custom_target(${_target}
@@ -233,7 +249,7 @@ function(bootloader_media _target _directory _image)
             -hide boot.catalog
             -duplicates-once -no-cache-inodes -graft-points
             -path-list ${_directory}/files.lst
-        COMMAND native-mkdiskimg -cd ${_image} -signature ${_signature} -diskid ${_disk}
+        COMMAND native-mkdiskimg -cd ${_image} ${_bios_hybrid_mbr} -signature ${_signature} -diskid ${_disk}
         DEPENDS native-fatten native-mkisofs native-mkdiskimg native-wimage bootmgfw winload ${_directory}/BCD ${_bios_depends}
         VERBATIM)
 

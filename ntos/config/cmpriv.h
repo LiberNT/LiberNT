@@ -298,6 +298,7 @@ CmpAssignSecurityToKcb(
 
 /* cmhivemgr.c */
 NTSTATUS NTAPI CmpFlushHiveToDisk(_In_ PCMHIVE Hive, _In_ BOOLEAN Force);
+NTSTATUS NTAPI CmpLazyFlushHive(_In_ PCMHIVE Hive);
 HCELL_INDEX NTAPI CmpHiveSecurityAnchor(_In_ PHHIVE Hive);
 
 /* cmhiveload.c */

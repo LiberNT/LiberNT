@@ -1090,8 +1090,30 @@ static void test_font_transform(void)
     PointF pos[1] = { { 0,0 } };
     REAL height, margin_y;
     RectF bounds, rect;
+    /* Bounds of the rotated and of the sheared glyph; they follow the advance of the font's own "A" */
+    REAL rotated_height = 340.847534, sheared_height = 1532.984985;
 
     hdc = CreateCompatibleDC(0);
+#ifdef __REACTOS__
+    {
+        LOGFONTA lfTahoma = { -100, 100 };
+        HFONT hfont, hfontOld;
+        char vendor[4];
+
+        strcpy(lfTahoma.lfFaceName, "Tahoma");
+        hfont = CreateFontIndirectA(&lfTahoma);
+        hfontOld = SelectObject(hdc, hfont);
+        /* A Tahoma that is not Microsoft's (LiberNT's tahoma.ttf) measures these bounds instead */
+        if (GetFontData(hdc, 0x322f534f, 58, vendor, sizeof(vendor)) == sizeof(vendor) &&
+            memcmp(vendor, "MS  ", sizeof(vendor)))
+        {
+            rotated_height = 340.916595;
+            sheared_height = 1533.399292;
+        }
+        SelectObject(hdc, hfontOld);
+        DeleteObject(hfont);
+    }
+#endif
     status = GdipCreateFromHDC(hdc, &graphics);
     expect(Ok, status);
 
@@ -1247,7 +1269,7 @@ static void test_font_transform(void)
     todo_wine
     expectf_(-212.235611, bounds.Y, 0.05);
     todo_wine
-    expectf_(340.847534, bounds.Height, 0.05);
+    expectf_(rotated_height, bounds.Height, 0.05);
 
     /* scale + ratate + shear matrix */
     status = GdipShearMatrix(matrix, 4.0, 5.0, MatrixOrderAppend);
@@ -1295,7 +1317,7 @@ static void test_font_transform(void)
     todo_wine
     expectf_(-175.257523, bounds.Y, 0.05);
     todo_wine
-    expectf_(1532.984985, bounds.Height, 0.05);
+    expectf_(sheared_height, bounds.Height, 0.05);
 
     /* scale + ratate + shear + translate matrix */
     status = GdipTranslateMatrix(matrix, 10.0, 20.0, MatrixOrderAppend);
@@ -1343,7 +1365,7 @@ static void test_font_transform(void)
     todo_wine
     expectf_(-155.257523, bounds.Y, 0.05);
     todo_wine
-    expectf_(1532.984985, bounds.Height, 0.05);
+    expectf_(sheared_height, bounds.Height, 0.05);
 
     GdipDeleteGraphics(graphics);
 

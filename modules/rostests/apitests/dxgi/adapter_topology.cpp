@@ -104,6 +104,12 @@ static void CheckOutputOrder(IDXGIFactory1 *Factory)
     }
 }
 
+static BOOL IsBasicRenderDescription(const WCHAR *Desc)
+{
+    return !wcscmp(Desc, L"Microsoft Basic Render Driver") ||
+           !wcscmp(Desc, L"LiberNT Basic Render Driver");
+}
+
 static void CheckBasicAdapter(IDXGIAdapter1 *Adapter, UINT Index, const LUID *Luid, UINT Flags, UINT Outputs)
 {
     DXGI_ADAPTER_DESC1 Desc = {};
@@ -114,7 +120,7 @@ static void CheckBasicAdapter(IDXGIAdapter1 *Adapter, UINT Index, const LUID *Lu
     ok(hr == S_OK, "adapter %u: GetDesc1 returned %#lx\n", Index, hr);
     ok(LuidEqual(&Desc.AdapterLuid, Luid), "adapter %u: LUID %08lx:%08lx, expected %08lx:%08lx\n", Index,
        Desc.AdapterLuid.HighPart, Desc.AdapterLuid.LowPart, Luid->HighPart, Luid->LowPart);
-    ok(!wcscmp(Desc.Description, L"Microsoft Basic Render Driver"), "adapter %u: \"%ls\"\n", Index, Desc.Description);
+    ok(IsBasicRenderDescription(Desc.Description), "adapter %u: \"%ls\"\n", Index, Desc.Description);
     ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "adapter %u: %04x:%04x\n", Index, Desc.VendorId,
        Desc.DeviceId);
     ok(Desc.Flags == Flags, "adapter %u: flags %#x, expected %#x\n", Index, Desc.Flags, Flags);
@@ -180,8 +186,7 @@ static void CheckDevices(IDXGIAdapter1 *Adapter, const LUID *Luid)
     }
 }
 
-static void CheckPreference(IDXGIFactory1 *Factory1, DXGI_GPU_PREFERENCE Preference, const LUID *Display,
-        const LUID *Render)
+static void CheckPreference(IDXGIFactory1 *Factory1, DXGI_GPU_PREFERENCE Preference, const LUID *Render)
 {
     IDXGIFactory6 *Factory;
     IDXGIAdapter1 *Adapter;
@@ -197,13 +202,11 @@ static void CheckPreference(IDXGIFactory1 *Factory1, DXGI_GPU_PREFERENCE Prefere
     {
         winetest_push_context("preference %u", Preference);
         if (i == 0)
-            CheckBasicAdapter(Adapter, i, Display, 0, 1);
-        else if (i == 1)
-            CheckBasicAdapter(Adapter, i, Render, DXGI_ADAPTER_FLAG_SOFTWARE, 0);
+            CheckBasicAdapter(Adapter, i, Render, 0, 1);
         winetest_pop_context();
         Adapter->Release();
     }
-    ok(i == 2, "preference %u: %u adapters\n", Preference, i);
+    ok(i == 1, "preference %u: %u adapters\n", Preference, i);
     Factory->Release();
 }
 
@@ -248,7 +251,7 @@ START_TEST(adapter_topology)
     IDXGIAdapter1 *Adapter;
     DXGI_ADAPTER_DESC1 Desc;
     LUID Owner, Display = {}, Render = {};
-    UINT Count, DisplayOnly = 0, RenderOnly = 0, i;
+    UINT Count, DisplayOnly = 0, RenderOnly = 0, HwRender = 0, i;
     HRESULT hr;
 
     if (!Create || FAILED(Create(__uuidof(IDXGIFactory1), (void **)&Factory)))
@@ -262,20 +265,24 @@ START_TEST(adapter_topology)
     CheckDisplayOnlyIdentity(Factory, Kmt, Count);
     for (i = 0; i < Count; ++i)
     {
-        if (Kmt[i].Type.DisplaySupported && !Kmt[i].Type.RenderSupported && Kmt[i].Type.SoftwareDevice)
+        if (Kmt[i].Type.RenderSupported && !Kmt[i].Type.SoftwareDevice)
+        {
+            ++HwRender;
+        }
+        else if (Kmt[i].Type.DisplaySupported && !Kmt[i].Type.RenderSupported)
         {
             ++DisplayOnly;
             Display = Kmt[i].Luid;
         }
-        if (Kmt[i].Type.RenderSupported && !Kmt[i].Type.DisplaySupported && Kmt[i].Type.SoftwareDevice)
+        else if (Kmt[i].Type.RenderSupported && !Kmt[i].Type.DisplaySupported && Kmt[i].Type.SoftwareDevice)
         {
             ++RenderOnly;
             Render = Kmt[i].Luid;
         }
     }
-    if (Count != 2 || DisplayOnly != 1 || RenderOnly != 1 || !GetPrimaryOwner(&Owner) || !LuidEqual(&Owner, &Display))
+    if (HwRender != 0 || DisplayOnly != 1 || RenderOnly != 1 || !GetPrimaryOwner(&Owner) || !LuidEqual(&Owner, &Display))
     {
-        skip("%u kernel adapters, %u software display-only, %u software render-only\n", Count, DisplayOnly, RenderOnly);
+        skip("%u kernel adapters (%u hw, %u display-only, %u sw render-only)\n", Count, HwRender, DisplayOnly, RenderOnly);
         Factory->Release();
         return;
     }
@@ -284,16 +291,12 @@ START_TEST(adapter_topology)
     {
         if (i == 0)
         {
-            CheckBasicAdapter(Adapter, i, &Display, 0, 1);
-            CheckDevices(Adapter, &Display);
-        }
-        else if (i == 1)
-        {
-            CheckBasicAdapter(Adapter, i, &Render, DXGI_ADAPTER_FLAG_SOFTWARE, 0);
+            CheckBasicAdapter(Adapter, i, &Render, 0, 1);
+            CheckDevices(Adapter, &Render);
         }
         Adapter->Release();
     }
-    ok(i == 2, "%u adapters\n", i);
+    ok(i == 1, "%u adapters (expected 1 BasicRender adapter)\n", i);
 
     if (SUCCEEDED(Factory->QueryInterface(__uuidof(IDXGIFactory4), (void **)&Factory4)))
     {
@@ -306,12 +309,13 @@ START_TEST(adapter_topology)
             ok(LuidEqual(&Desc.AdapterLuid, &Render), "WARP adapter %08lx:%08lx\n", Desc.AdapterLuid.HighPart,
                Desc.AdapterLuid.LowPart);
             ok(Desc.Flags == DXGI_ADAPTER_FLAG_SOFTWARE, "WARP adapter flags %#x\n", Desc.Flags);
+            ok(CountOutputs(Adapter) == 0, "WARP adapter has %u outputs, expected 0\n", CountOutputs(Adapter));
             Adapter->Release();
         }
         Factory4->Release();
     }
-    CheckPreference(Factory, DXGI_GPU_PREFERENCE_MINIMUM_POWER, &Display, &Render);
-    CheckPreference(Factory, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, &Display, &Render);
+    CheckPreference(Factory, DXGI_GPU_PREFERENCE_MINIMUM_POWER, &Render);
+    CheckPreference(Factory, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, &Render);
     Factory->Release();
     FreeLibrary(Dxgi);
 }

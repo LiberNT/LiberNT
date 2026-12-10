@@ -1269,8 +1269,7 @@ static HRESULT WINAPI synth_GetAppend(IDirectMusicSynth8 *iface, DWORD *append)
 {
     TRACE("(%p)->(%p)\n", iface, append);
 
-    /* We don't need extra space at the end of buffers passed to us for now */
-    *append = 0;
+    *append = 2;
 
     return S_OK;
 }

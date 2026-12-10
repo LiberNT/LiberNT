@@ -11,6 +11,8 @@
  */
 double tanh(double x)
 {
+  if (fabs(x) < 0x1p-28)
+    return x;
   if (x > 50)
     return 1;
   else if (x < -50)

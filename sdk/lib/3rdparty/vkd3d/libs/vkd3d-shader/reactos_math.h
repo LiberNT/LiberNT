@@ -99,12 +99,12 @@ static __inline double vkd3d_reactos_fmin(double x, double y)
 
 static __inline float vkd3d_reactos_exp2f(float value)
 {
-    return powf(2.0f, value);
+    return (float)pow(2.0, (double)value);
 }
 
 static __inline float vkd3d_reactos_log2f(float value)
 {
-    return logf(value) / 0.69314718055994530942f;
+    return (float)(log((double)value) / 0.69314718055994530942);
 }
 
 #define exp2f vkd3d_reactos_exp2f

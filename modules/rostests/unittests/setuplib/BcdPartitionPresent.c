@@ -9,7 +9,7 @@
 #include <winioctl.h>
 #include <ntddstor.h>
 #include <strsafe.h>
-#include <bcddev.h>
+#include <bcdpart.h>
 
 #define ELEMENT_SIZE     0x58
 #define TYPE_OFFSET      0x10

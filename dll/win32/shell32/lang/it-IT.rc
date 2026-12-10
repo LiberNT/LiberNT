@@ -940,6 +940,7 @@ BEGIN
     IDS_ANY_FILE "%s-file"
 
     IDS_OPEN_VERB "&Apri"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "&Esplora"
     IDS_RUNAS_VERB "Esegui come..."
     IDS_EDIT_VERB "Modifica"
@@ -957,6 +958,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Dimensione predefinita di allocazione"
     IDS_COPY_OF "Copia di"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Non c'è un programma configurato per aprire questo tipo di file."
 

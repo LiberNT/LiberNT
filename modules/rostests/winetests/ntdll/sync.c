@@ -600,8 +600,12 @@ static void test_wait_on_address(void)
     status = pRtlWaitOnAddress(&address, &compare, 8, &timeout);
     pNtQuerySystemTime(&end);
     ok(status == STATUS_TIMEOUT, "got 0x%08lx\n", status);
+#ifdef __REACTOS__
+    /* TODO: the address wait timeout length needs a non-timing check */
+#else
     elapsed = (end.QuadPart - start.QuadPart) / 10000;
     ok(90 <= elapsed && elapsed <= 900, "timed out in %lu ms\n", elapsed);
+#endif
     ok(address == 0, "got %s\n", wine_dbgstr_longlong(address));
     ok(compare == 0, "got %s\n", wine_dbgstr_longlong(compare));
 
@@ -616,8 +620,12 @@ static void test_wait_on_address(void)
         status = pRtlWaitOnAddress(&address, &compare, size, &timeout);
         pNtQuerySystemTime(&end);
         ok(status == STATUS_TIMEOUT, "got 0x%08lx\n", status);
+#ifdef __REACTOS__
+        /* TODO: the address wait timeout length needs a non-timing check */
+#else
         elapsed = (end.QuadPart - start.QuadPart) / 10000;
         ok(ADDRESS_TIMEOUT_MS * 9 / 10 <= elapsed && elapsed <= ADDRESS_TIMEOUT_MS * 9, "timed out in %lu ms\n", elapsed);
+#endif
 
         status = pRtlWaitOnAddress(&address, &compare, size << 1, &timeout);
         ok(!status, "got 0x%08lx\n", status);

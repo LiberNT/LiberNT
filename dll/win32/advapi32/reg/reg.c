@@ -57,6 +57,7 @@ static NTSTATUS OpenUsersKey (PHANDLE KeyHandle);
 static NTSTATUS OpenCurrentConfigKey(PHANDLE KeyHandle);
 
 NTSTATUS WINAPI RemapPredefinedHandleInternal(HKEY hkey, HKEY override);
+NTSTATUS WINAPI DisablePredefinedHandleTableInternal(HKEY hkey);
 
 /* FUNCTIONS ****************************************************************/
 /* check if value type needs string conversion (Ansi<->Unicode) */
@@ -336,11 +337,14 @@ OpenCurrentConfigKey (PHANDLE KeyHandle)
 LONG WINAPI
 RegDisablePredefinedCache(VOID)
 {
+    NTSTATUS Status;
+
     RegInitialize(); /* HACK until delay-loading is implemented */
     RtlEnterCriticalSection(&HandleTableCS);
     DefaultHandleHKUDisabled = TRUE;
     RtlLeaveCriticalSection(&HandleTableCS);
-    return ERROR_SUCCESS;
+    Status = DisablePredefinedHandleTableInternal(HKEY_CURRENT_USER);
+    return RtlNtStatusToDosError(Status);
 }
 
 
@@ -352,11 +356,21 @@ RegDisablePredefinedCache(VOID)
 LONG WINAPI
 RegDisablePredefinedCacheEx(VOID)
 {
+    static const HKEY Keys[] = { HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, HKEY_CURRENT_CONFIG };
+    NTSTATUS Status;
+    ULONG i;
+
     RegInitialize(); /* HACK until delay-loading is implemented */
     RtlEnterCriticalSection(&HandleTableCS);
     DefaultHandlesDisabled = TRUE;
     DefaultHandleHKUDisabled = TRUE;
     RtlLeaveCriticalSection(&HandleTableCS);
+    for (i = 0; i < ARRAYSIZE(Keys); i++)
+    {
+        Status = DisablePredefinedHandleTableInternal(Keys[i]);
+        if (!NT_SUCCESS(Status))
+            return RtlNtStatusToDosError(Status);
+    }
     return ERROR_SUCCESS;
 }
 

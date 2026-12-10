@@ -95,18 +95,22 @@ BOOL WINAPI IsThemeDialogTextureEnabled(HWND hwnd)
 }
 
 /***********************************************************************
- *      DrawThemeParentBackground                           (UXTHEME.@)
+ *      DrawThemeParentBackgroundEx                         (UXTHEME.@)
  */
-HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
+HRESULT WINAPI DrawThemeParentBackgroundEx(HWND hwnd, HDC hdc, DWORD dwFlags, const RECT *prc)
 {
     RECT rt;
+    RECT bounds;
     POINT org;
+    POINT origin = {0, 0};
     HWND hParent;
     HRGN clip = NULL;
+    HBRUSH brush;
     int hasClip = -1;
-    HRESULT hr = S_OK;
+    UINT boundsState = 0;
+    BOOL handled;
 
-    TRACE("(%p,%p,%p)\n", hwnd, hdc, prc);
+    TRACE("(%p,%p,0x%lx,%p)\n", hwnd, hdc, dwFlags, prc);
 
     if (!IsWindow(hwnd) || !hdc)
         return E_HANDLE;
@@ -121,10 +125,19 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
     if (HandleToUlong(GetPropW(hParent, UXTHEME_PARENTBKGND_PROP)) & UXTHEME_PARENTBKGND_DRAWING)
         return S_FALSE;
 
-    if(prc) {
-        rt = *prc;
-        MapWindowPoints(hwnd, hParent, (LPPOINT)&rt, 2);
+    if (dwFlags & DTPB_WINDOWDC)
+    {
+        GetWindowRect(hwnd, &rt);
+        origin.x = rt.left;
+        origin.y = rt.top;
+        ScreenToClient(hParent, &origin);
+    }
+    else
+    {
+        MapWindowPoints(hwnd, hParent, &origin, 1);
+    }
 
+    if(prc) {
         clip = CreateRectRgn(0,0,1,1);
         hasClip = GetClipRgn(hdc, clip);
         if(hasClip == -1)
@@ -132,21 +145,43 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
         else
             IntersectClipRect(hdc, prc->left, prc->top, prc->right, prc->bottom);
     }
-    else {
-        GetClientRect(hwnd, &rt);
-        MapWindowPoints(hwnd, hParent, (LPPOINT)&rt, 2);
+
+    if (dwFlags & DTPB_USEERASEBKGND)
+    {
+        boundsState = GetBoundsRect(hdc, &bounds, 0);
+        SetBoundsRect(hdc, NULL, DCB_RESET | DCB_ENABLE);
     }
 
-    OffsetViewportOrgEx(hdc, -rt.left, -rt.top, &org);
+    OffsetViewportOrgEx(hdc, -origin.x, -origin.y, &org);
 
     SetPropW(hParent, UXTHEME_PARENTBKGND_PROP, UlongToHandle(UXTHEME_PARENTBKGND_DRAWING));
     SendMessageW(hParent, WM_ERASEBKGND, (WPARAM)hdc, 0);
+    handled = (dwFlags & DTPB_USEERASEBKGND) && ((GetBoundsRect(hdc, &rt, 0) & DCB_SET) == DCB_SET);
     SendMessageW(hParent, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
-    if (HandleToUlong(GetPropW(hParent, UXTHEME_PARENTBKGND_PROP)) & UXTHEME_PARENTBKGND_UNHANDLED)
-        hr = S_FALSE;
+    if (!(HandleToUlong(GetPropW(hParent, UXTHEME_PARENTBKGND_PROP)) & UXTHEME_PARENTBKGND_UNHANDLED))
+        handled = TRUE;
     RemovePropW(hParent, UXTHEME_PARENTBKGND_PROP);
 
     SetViewportOrgEx(hdc, org.x, org.y, NULL);
+
+    if (dwFlags & DTPB_USEERASEBKGND)
+    {
+        if ((boundsState & DCB_SET) == DCB_SET)
+            SetBoundsRect(hdc, &bounds, DCB_ACCUMULATE);
+        if (boundsState & DCB_DISABLE)
+            SetBoundsRect(hdc, NULL, DCB_DISABLE);
+    }
+
+    if (!handled && (dwFlags & DTPB_USECTLCOLORSTATIC))
+    {
+        brush = (HBRUSH)SendMessageW(hParent, WM_CTLCOLORSTATIC, (WPARAM)hdc, (LPARAM)hwnd);
+        if (!brush)
+            brush = GetSysColorBrush(COLOR_BTNFACE);
+        GetClipBox(hdc, &rt);
+        FillRect(hdc, &rt, brush);
+        handled = TRUE;
+    }
+
     if(prc) {
         if(hasClip == 0)
             SelectClipRgn(hdc, NULL);
@@ -154,7 +189,17 @@ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
             SelectClipRgn(hdc, clip);
         DeleteObject(clip);
     }
-    return hr;
+    return handled ? S_OK : S_FALSE;
+}
+
+/***********************************************************************
+ *      DrawThemeParentBackground                           (UXTHEME.@)
+ */
+HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
+{
+    TRACE("(%p,%p,%p)\n", hwnd, hdc, prc);
+
+    return DrawThemeParentBackgroundEx(hwnd, hdc, 0, prc);
 }
 
 

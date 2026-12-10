@@ -134,6 +134,8 @@ START_TEST(DeviceClassName)
     ULONG Checked = 0;
     DWORD Index;
 
+    CMP_WaitNoPendingInstallEvents(5000);
+
     Set = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
     ok(Set != INVALID_HANDLE_VALUE, "SetupDiGetClassDevsW failed with %lu\n", GetLastError());
     if (Set == INVALID_HANDLE_VALUE)

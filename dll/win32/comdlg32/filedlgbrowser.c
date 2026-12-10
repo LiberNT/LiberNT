@@ -389,6 +389,13 @@ static HRESULT WINAPI IShellBrowserImpl_BrowseObject(IShellBrowser *iface,
     if(fodInfos->Shell.FOIShellView)
       IShellView_GetCurrentInfo(fodInfos->Shell.FOIShellView, &fodInfos->ShellInfos.folderSettings);
 
+#ifdef __REACTOS__
+    if (fodInfos->ShellInfos.hwndView && IsWindow(fodInfos->ShellInfos.hwndView))
+        GetWindowRect(fodInfos->ShellInfos.hwndView, &rectView);
+    else
+        GetWindowRect(GetDlgItem(This->hwndOwner, IDC_SHELLSTATIC), &rectView);
+#endif
+
     /* Release the old fodInfos->Shell.FOIShellView and update its value.
     We have to update this early since ShellView_CreateViewWindow of native
     shell32 calls OnStateChange and needs the correct view here.*/
@@ -410,7 +417,9 @@ static HRESULT WINAPI IShellBrowserImpl_BrowseObject(IShellBrowser *iface,
 
     COMDLG32_UpdateCurrentDir(fodInfos);
 
+#ifndef __REACTOS__
     GetWindowRect(GetDlgItem(This->hwndOwner, IDC_SHELLSTATIC), &rectView);
+#endif
     MapWindowPoints(0, This->hwndOwner, (LPPOINT)&rectView, 2);
 
     /* Create the window */

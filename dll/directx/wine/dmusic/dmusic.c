@@ -320,20 +320,20 @@ void dmusic_remove_port(IDirectMusic8Impl *dmusic, IDirectMusicPort *port)
     dmusic->ports = realloc(dmusic->ports, sizeof(*dmusic->ports) * dmusic->num_ports);
 }
 
+static const GUID guid_system_clock = { 0x58d58419, 0x71b4, 0x11d1, { 0xa7, 0x4c, 0x00, 0x00, 0xf8, 0x75, 0xac, 0x12 } };
+
 static HRESULT WINAPI IDirectMusic8Impl_EnumMasterClock(LPDIRECTMUSIC8 iface, DWORD index, LPDMUS_CLOCKINFO clock_info)
 {
     TRACE("(%p, %ld, %p)\n", iface, index, clock_info);
 
     if (!clock_info)
-        return E_POINTER;
+        return E_INVALIDARG;
 
     if (index > 1)
         return S_FALSE;
 
     if (!index)
     {
-        static const GUID guid_system_clock = { 0x58d58419, 0x71b4, 0x11d1, { 0xa7, 0x4c, 0x00, 0x00, 0xf8, 0x75, 0xac, 0x12 } };
-
         clock_info->ctType = 0;
         clock_info->guidClock = guid_system_clock;
         lstrcpyW(clock_info->wszDescription, L"System Clock");
@@ -357,7 +357,7 @@ static HRESULT WINAPI IDirectMusic8Impl_GetMasterClock(LPDIRECTMUSIC8 iface, LPG
     TRACE("(%p)->(%p, %p)\n", This, guid_clock, reference_clock);
 
     if (guid_clock)
-        *guid_clock = GUID_NULL;
+        *guid_clock = guid_system_clock;
     if (reference_clock) {
         *reference_clock = This->master_clock;
         IReferenceClock_AddRef(*reference_clock);

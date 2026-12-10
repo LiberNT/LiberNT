@@ -575,7 +575,7 @@ TH32CreateSnapshotSectionInitialize(DWORD dwFlags,
 			     NULL);
 
   Status = NtCreateSection(&hSection,
-                           SECTION_ALL_ACCESS,
+                           STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE,
                            &ObjectAttributes,
                            &SSize,
                            PAGE_READWRITE,

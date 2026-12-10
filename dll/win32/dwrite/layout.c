@@ -1317,6 +1317,37 @@ static HRESULT layout_shape_run(struct dwrite_textlayout *layout, struct regular
     return hr;
 }
 
+#ifdef __REACTOS__
+/* A tab reaches to the next incremental tab stop from the start of its line */
+static void layout_set_tab_widths(struct dwrite_textlayout *layout)
+{
+    float x = 0.0f, tabstop = layout->format.tabstop;
+    UINT32 i;
+
+    if (tabstop <= 0.0f)
+        return;
+
+    for (i = 0; i < layout->cluster_count; ++i)
+    {
+        DWRITE_CLUSTER_METRICS *metrics = &layout->clustermetrics[i];
+        const struct layout_cluster *cluster = &layout->clusters[i];
+        UINT32 position = cluster->run->start_position + cluster->position;
+
+        if (metrics->length == 1 && cluster->run->kind == LAYOUT_RUN_REGULAR && layout->text[position] == '\t')
+        {
+            struct regular_layout_run *run = (struct regular_layout_run *)&cluster->run->u.regular;
+            float width = tabstop - fmodf(x, tabstop);
+
+            /* FIXME: lines that wrap still count from the start of the text line */
+            if (run->run.glyphCount)
+                run->advances[run->clustermap[cluster->position]] = width;
+            metrics->width = width;
+        }
+        x = metrics->isNewline ? 0.0f : x + metrics->width;
+    }
+}
+#endif
+
 static HRESULT layout_compute_runs(struct dwrite_textlayout *layout)
 {
     struct layout_run *r;
@@ -1404,6 +1435,9 @@ static HRESULT layout_compute_runs(struct dwrite_textlayout *layout)
         layout->cluster_count = cluster;
         if (cluster)
             layout->clustermetrics[cluster-1].canWrapLineAfter = 1;
+#ifdef __REACTOS__
+        layout_set_tab_widths(layout);
+#endif
     }
 
     return hr;
@@ -2411,7 +2445,12 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
         hr = IDWriteInlineObject_GetMetrics(layout->format.trimmingsign, &sign_metrics);
         if (SUCCEEDED(hr))
         {
+#ifdef __REACTOS__
+            /* The first cluster of a line stays even when it and the sign do not fit */
+            while (cluster_count > 1)
+#else
             while (cluster_count)
+#endif
             {
                 if (trimmed_width + sign_metrics.width <= layout->metrics.layoutWidth)
                     break;
@@ -2423,7 +2462,11 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
                 }
                 else /* DWRITE_TRIMMING_GRANULARITY_WORD */
                 {
+#ifdef __REACTOS__
+                    while (cluster_count > 1)
+#else
                     while (cluster_count)
+#endif
                     {
                         --cluster_count;
                         trimmed_width -= layout->clustermetrics[first_cluster + cluster_count].width;
@@ -2694,7 +2737,30 @@ static HRESULT layout_compute_effective_runs(struct dwrite_textlayout *layout)
     layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.width : 0.0f;
     layout->metrics.left -= layout_get_rtl_trailing_whitespace_width(layout);
     layout->metrics.top = 0.0f;
+#ifdef __REACTOS__
+    {
+        struct layout_effective_run *depth_run;
+        struct layout_line *depth_line;
+
+        layout->metrics.maxBidiReorderingDepth = 1;
+        LIST_FOR_EACH_ENTRY(depth_line, &layout->lines, struct layout_line, entry)
+        {
+            UINT8 low = 0xff, high = 0;
+
+            LIST_FOR_EACH_ENTRY(depth_run, &depth_line->runs, struct layout_effective_run, line_entry)
+            {
+                low = min(low, depth_run->bidi_level);
+                high = max(high, depth_run->bidi_level);
+            }
+            /* FIXME: the depth is taken as the span of bidi levels on a line */
+            if (high >= low)
+                layout->metrics.maxBidiReorderingDepth = max(layout->metrics.maxBidiReorderingDepth,
+                                                            (UINT32)(high - low + 1));
+        }
+    }
+#else
     layout->metrics.maxBidiReorderingDepth = 1; /* FIXME */
+#endif
 
     /* Add explicit underlined runs */
     run = layout_get_next_text_run(layout, NULL);
@@ -4492,6 +4558,43 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 
     position = min(position, layout->length);
 
+#ifdef __REACTOS__
+    /* Text on lines that do not fit in the layout height is trimmed away and reported as one box */
+    if (layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE && position < layout->length)
+    {
+        struct layout_line *trim_line;
+        UINT32 line_start = 0;
+        float top = layout->metrics.top;
+        BOOL first = TRUE;
+
+        LIST_FOR_EACH_ENTRY(trim_line, &layout->lines, struct layout_line, entry)
+        {
+            if (!first && top + trim_line->metrics.height > layout->metrics.layoutHeight)
+            {
+                if (position >= line_start)
+                {
+                    metrics->textPosition = line_start;
+                    metrics->length = layout->length - line_start;
+                    metrics->left = 0.0f;
+                    metrics->top = top;
+                    metrics->width = 0.0f;
+                    metrics->height = 0.0f;
+                    metrics->bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT ? 1 : 0;
+                    metrics->isText = TRUE;
+                    metrics->isTrimmed = TRUE;
+                    *point_x = metrics->left;
+                    *point_y = metrics->top;
+                    return S_OK;
+                }
+                break;
+            }
+            first = FALSE;
+            line_start += trim_line->metrics.length;
+            top += trim_line->metrics.height;
+        }
+    }
+#endif
+
     if (position == layout->length)
     {
         struct layout_line *line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
@@ -4527,8 +4630,15 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         metrics->textPosition = run->start_position;
         metrics->length = run->length;
         metrics->left = run->origin.x + run->align_dx;
+#ifdef __REACTOS__
+        /* An inline object run's origin is already the top of the object; a trimming sign sits on the line */
+        metrics->top = run->trimming ? run->origin.y - run->line->baseline : run->origin.y;
+        /* A trimming sign stands for trimmed text, so it is as tall as its line */
+        metrics->height = run->trimming ? run->line->height : 0.0f;
+#else
         metrics->top = run->origin.y - run->line->baseline;
         metrics->height = 0.0f;
+#endif
         metrics->width = run->width;
         metrics->bidiLevel = run->bidi_level;
         metrics->isText = run->trimming;
@@ -4574,14 +4684,134 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
     return S_OK;
 }
 
+#ifdef __REACTOS__
+/* Finds the cluster of a text run that holds a position, counting from the run's first cluster. */
+static UINT32 layout_get_run_cluster(const struct dwrite_textlayout *layout,
+        const struct layout_effective_run *run, UINT32 position)
+{
+    UINT32 cluster, cursor = run->start_position;
+
+    for (cluster = run->first_cluster; cluster < layout->cluster_count; ++cluster)
+    {
+        if (position < cursor + layout->clustermetrics[cluster].length)
+            break;
+        cursor += layout->clustermetrics[cluster].length;
+    }
+    return cluster;
+}
+
+static void layout_add_range_metrics(DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_count, UINT32 *count,
+        const DWRITE_HIT_TEST_METRICS *range)
+{
+    if (*count < max_count)
+        metrics[*count] = *range;
+    ++*count;
+}
+#endif
+
 static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *iface,
     UINT32 textPosition, UINT32 textLength, FLOAT originX, FLOAT originY,
     DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_metricscount, UINT32* actual_metricscount)
 {
+#ifdef __REACTOS__
+    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_effective_run *run;
+    struct layout_line *line;
+    DWRITE_HIT_TEST_METRICS range;
+    UINT32 end, count = 0;
+    BOOL pending;
+    HRESULT hr;
+
+    TRACE("%p, %u, %u, %f, %f, %p, %u, %p.\n", iface, textPosition, textLength, originX, originY, metrics,
+        max_metricscount, actual_metricscount);
+
+    if (!actual_metricscount)
+        return E_INVALIDARG;
+    *actual_metricscount = 0;
+
+    if (FAILED(hr = layout_compute_effective_runs(layout)))
+        return hr;
+
+    /* A range starting past the text is the empty box after the last run */
+    if (textPosition >= layout->length)
+    {
+        FLOAT x, y;
+
+        if (FAILED(hr = IDWriteTextLayout4_HitTestTextPosition(iface, layout->length, FALSE, &x, &y, &range)))
+            return hr;
+        range.left += originX;
+        range.top += originY;
+        layout_add_range_metrics(metrics, max_metricscount, &count, &range);
+        *actual_metricscount = count;
+        return count > max_metricscount ? E_NOT_SUFFICIENT_BUFFER : S_OK;
+    }
+
+    end = textPosition + min(textLength, layout->length - textPosition);
+
+    /* One box per line for each stretch of text or inline object with one bidi level */
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        pending = FALSE;
+        LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
+        {
+            UINT32 first = max(run->start_position, textPosition);
+            UINT32 last = min(run->start_position + run->length, end);
+            BOOL is_text = !run->object || run->trimming;
+            float left = run->left + run->align_dx, width = run->width;
+
+            if (first >= last)
+                continue;
+
+            if (!run->object && (first != run->start_position || last != run->start_position + run->length))
+            {
+                UINT32 c0 = layout_get_run_cluster(layout, run, first);
+                UINT32 c1 = layout_get_run_cluster(layout, run, last - 1) + 1;
+                float before = get_cluster_range_width(layout, run->first_cluster, c0);
+
+                width = get_cluster_range_width(layout, c0, c1);
+                if (run->bidi_level & 1)
+                    left += run->width - before - width;
+                else
+                    left += before;
+            }
+
+            if (pending && range.isText == is_text && range.bidiLevel == run->bidi_level &&
+                range.textPosition + range.length == first)
+            {
+                float right = max(range.left + range.width, originX + left + width);
+
+                range.left = min(range.left, originX + left);
+                range.width = right - range.left;
+                range.length = last - range.textPosition;
+                continue;
+            }
+
+            if (pending)
+                layout_add_range_metrics(metrics, max_metricscount, &count, &range);
+
+            range.textPosition = first;
+            range.length = last - first;
+            range.left = originX + left;
+            range.top = originY + (run->object && !run->trimming ? run->origin.y : run->origin.y - line->baseline);
+            range.width = width;
+            range.height = line->metrics.height;
+            range.bidiLevel = run->bidi_level;
+            range.isText = is_text;
+            range.isTrimmed = run->trimming;
+            pending = TRUE;
+        }
+        if (pending)
+            layout_add_range_metrics(metrics, max_metricscount, &count, &range);
+    }
+
+    *actual_metricscount = count;
+    return count > max_metricscount ? E_NOT_SUFFICIENT_BUFFER : S_OK;
+#else
     FIXME("%p, %u, %u, %f, %f, %p, %u, %p): stub\n", iface, textPosition, textLength, originX, originY, metrics,
         max_metricscount, actual_metricscount);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI dwritetextlayout1_SetPairKerning(IDWriteTextLayout4 *iface, BOOL is_pairkerning_enabled,

@@ -4,6 +4,7 @@ list(APPEND SOURCE
     DXCoreCreateAdapterFactory.cpp
     DisplayOnly.cpp
     Exports.c
+    OwnEntries.c
     Rules.cpp
     testlist.c)
 

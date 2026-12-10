@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT ActiveX interface proxies
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Proxies and stubs of the object array interfaces
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#pragma makedep proxy
+#pragma makedep register
+
+#include "objectarray.idl"
+
+[
+    threading(both),
+    uuid(92ca9dcd-5622-4bba-a805-5e9f541bd8c9)
+]
+coclass PSFactoryBuffer { interface IPSFactoryBuffer; }

@@ -73,6 +73,54 @@ Cleanup:
         DeleteDC(Dc);
 }
 
+static void
+test_draw_background(HTHEME Theme, int Part, int State, BOOL ExpectUntouched)
+{
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), TEXT_WIDTH, -TEXT_HEIGHT, 1, 32, BI_RGB}};
+    RECT Rect = {0, 0, TEXT_WIDTH, TEXT_HEIGHT};
+    HBITMAP Bitmap, OldBitmap;
+    DWORD *Bits, Center;
+    HDC Dc;
+    HRESULT hr;
+    int i, Changed = 0, Uneven = 0;
+
+    Dc = CreateCompatibleDC(NULL);
+    ok(Dc != NULL, "CreateCompatibleDC failed\n");
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Bitmap != NULL, "CreateDIBSection failed\n");
+    if (!Dc || !Bitmap)
+    {
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        if (Dc)
+            DeleteDC(Dc);
+        return;
+    }
+    OldBitmap = SelectObject(Dc, Bitmap);
+    for (i = 0; i < TEXT_WIDTH * TEXT_HEIGHT; i++)
+        Bits[i] = TEXT_BACKGROUND;
+
+    hr = DrawThemeBackground(Theme, Dc, Part, State, &Rect, NULL);
+    ok(hr == S_OK, "part %d state %d: DrawThemeBackground returned 0x%08lx\n", Part, State, hr);
+    GdiFlush();
+    Center = Bits[(TEXT_HEIGHT / 2) * TEXT_WIDTH + TEXT_WIDTH / 2];
+    for (i = 0; i < TEXT_WIDTH * TEXT_HEIGHT; i++)
+    {
+        if (Bits[i] != TEXT_BACKGROUND)
+            Changed++;
+        if (Bits[i] != Center)
+            Uneven++;
+    }
+    if (ExpectUntouched)
+        ok(Changed == 0, "part %d state %d: %d of %d pixels changed\n", Part, State, Changed, TEXT_WIDTH * TEXT_HEIGHT);
+    else
+        ok(Uneven == 0, "part %d state %d: %d of %d pixels differ from the center 0x%06lx\n",
+           Part, State, Uneven, TEXT_WIDTH * TEXT_HEIGHT, Center);
+    SelectObject(Dc, OldBitmap);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+}
+
 START_TEST(MenuTheme)
 {
     WNDCLASSW Class = {0};
@@ -116,6 +164,8 @@ START_TEST(MenuTheme)
 
         test_draw_text(Theme, MENU_BARITEM, MBI_NORMAL);
         test_draw_text(Theme, MENU_POPUPITEM, MPI_NORMAL);
+        test_draw_background(Theme, MENU_BARITEM, MBI_NORMAL, TRUE);
+        test_draw_background(Theme, MENU_BARBACKGROUND, MB_ACTIVE, FALSE);
 
         CloseThemeData(Theme);
     }

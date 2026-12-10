@@ -214,6 +214,7 @@ AddKbLayoutsToRegistry(
     NTSTATUS Status;
     ULONG Disposition;
     ULONG uIndex;
+    ULONG uPrevious;
     ULONG uCount;
     WCHAR szKeyName[48] = L".DEFAULT\\Keyboard Layout";
     WCHAR szValueName[3 + 1];
@@ -290,7 +291,6 @@ AddKbLayoutsToRegistry(
         goto Quit;
     }
 
-    uCount = 0;
     for (uIndex = 0; (uIndex <= 19) && (MuiLayouts[uIndex].LangID != 0); ++uIndex)
     {
         RtlStringCchPrintfW(szValueName, _countof(szValueName), L"%u", uIndex + 1);
@@ -316,8 +316,18 @@ AddKbLayoutsToRegistry(
         else
         {
             /* Generate a substitute keyboard layout ID */
+            uCount = 1;
+            for (uPrevious = 0; uPrevious < uIndex; ++uPrevious)
+            {
+                if (MuiLayouts[uPrevious].LangID == MuiLayouts[uIndex].LangID &&
+                    (KLID)MuiLayouts[uPrevious].LangID != MuiLayouts[uPrevious].LayoutID)
+                {
+                    ++uCount;
+                }
+            }
+            ASSERT(uCount <= 0xFF);
             RtlStringCchPrintfW(szSubstID, _countof(szSubstID), L"%08lx",
-                                (0xD0000000/*SUBST_MASK*/ | ((USHORT)uCount << 4) | MuiLayouts[uIndex].LangID));
+                                (0xD0000000/*SUBST_MASK*/ | (uCount << 16) | MuiLayouts[uIndex].LangID));
             Status = NtSetValueKey(KeyHandle,
                                    &ValueName,
                                    0,
@@ -343,8 +353,6 @@ AddKbLayoutsToRegistry(
                 DPRINT1("NtSetValueKey() failed (Status = %lx, uIndex = %u)\n", Status, uIndex);
                 goto Quit;
             }
-
-            ++uCount;
         }
     }
 

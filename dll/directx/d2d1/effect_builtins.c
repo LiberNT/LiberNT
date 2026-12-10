@@ -833,6 +833,538 @@ static HRESULT __stdcall saturation_factory(IUnknown **effect)
     return d2d_effect_create_impl(effect, &properties, sizeof(properties));
 }
 
+static const WCHAR histogram_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Histogram'/>        \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Histogram'/>        \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+    <Property name='NumBins' type='uint32' />                             \
+    <Property name='ChannelSelect' type='enum' />                         \
+    <Property name='HistogramOutput' type='blob' />                       \
+  </Effect>";
+
+struct histogram_properties
+{
+    UINT32 num_bins;
+    D2D1_CHANNEL_SELECTOR channel_select;
+};
+
+EFFECT_PROPERTY_RW(histogram, num_bins, UINT32)
+EFFECT_PROPERTY_RW(histogram, channel_select, ENUM)
+
+static HRESULT __stdcall histogram_histogram_output_get(const IUnknown *iface, BYTE *data,
+        UINT32 data_size, UINT32 *actual_size)
+{
+    struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface);
+    const struct histogram_properties *props = (const struct histogram_properties *)(effect + 1);
+    UINT32 size;
+
+    if (props->num_bins > UINT32_MAX / sizeof(float))
+        return E_INVALIDARG;
+    size = props->num_bins * sizeof(float);
+    if (actual_size)
+        *actual_size = size;
+    if (!data || !data_size)
+        return S_OK;
+    if (data_size < size)
+        return E_NOT_SUFFICIENT_BUFFER;
+
+    /* FIXME: the histogram of the drawn input is not computed; every bin reads as zero */
+    memset(data, 0, size);
+    return S_OK;
+}
+
+static const D2D1_PROPERTY_BINDING histogram_bindings[] =
+{
+    { L"NumBins", BINDING_RW(histogram, num_bins) },
+    { L"ChannelSelect", BINDING_RW(histogram, channel_select) },
+    { L"HistogramOutput", NULL, histogram_histogram_output_get },
+};
+
+static HRESULT __stdcall histogram_factory(IUnknown **effect)
+{
+    static const struct histogram_properties properties =
+    {
+        .num_bins = 256,
+        .channel_select = D2D1_CHANNEL_SELECTOR_R,
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
+static HRESULT effect_impl_interface_set_helper(IUnknown **slot, const BYTE *data, UINT32 data_size)
+{
+    IUnknown *value;
+
+    if (data_size != sizeof(value))
+        return E_INVALIDARG;
+    memcpy(&value, data, sizeof(value));
+    if (value)
+        IUnknown_AddRef(value);
+    if (*slot)
+        IUnknown_Release(*slot);
+    *slot = value;
+    return S_OK;
+}
+
+static HRESULT effect_impl_interface_get_helper(IUnknown *value, BYTE *data, UINT32 data_size, UINT32 *actual_size)
+{
+    if (actual_size)
+        *actual_size = sizeof(value);
+    if (!data || !data_size)
+        return S_OK;
+    if (data_size < sizeof(value))
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (value)
+        IUnknown_AddRef(value);
+    memcpy(data, &value, sizeof(value));
+    return S_OK;
+}
+
+static const WCHAR color_management_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Color Management'/> \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Color Management'/> \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+    <Property name='SourceContext' type='colorcontext' />                 \
+    <Property name='SourceIntent' type='enum' />                          \
+    <Property name='DestinationContext' type='colorcontext' />            \
+    <Property name='DestinationIntent' type='enum' />                     \
+    <Property name='AlphaMode' type='enum' />                             \
+    <Property name='Quality' type='enum' />                               \
+  </Effect>";
+
+struct color_management_properties
+{
+    IUnknown *source_context;
+    D2D1_COLORMANAGEMENT_RENDERING_INTENT source_intent;
+    IUnknown *destination_context;
+    D2D1_COLORMANAGEMENT_RENDERING_INTENT destination_intent;
+    D2D1_COLORMANAGEMENT_ALPHA_MODE alpha_mode;
+    D2D1_COLORMANAGEMENT_QUALITY quality;
+};
+
+#define COLOR_MANAGEMENT_CONTEXT_PROPERTY(prop) \
+    static HRESULT __stdcall color_management_##prop##_set(IUnknown *iface, const BYTE *data, UINT32 data_size) \
+    { \
+        struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface); \
+        struct color_management_properties *props = (struct color_management_properties *)(effect + 1); \
+        return effect_impl_interface_set_helper(&props->prop, data, data_size); \
+    } \
+    static HRESULT __stdcall color_management_##prop##_get(const IUnknown *iface, BYTE *data, \
+            UINT32 data_size, UINT32 *actual_size) \
+    { \
+        struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface); \
+        struct color_management_properties *props = (struct color_management_properties *)(effect + 1); \
+        return effect_impl_interface_get_helper(props->prop, data, data_size, actual_size); \
+    }
+
+COLOR_MANAGEMENT_CONTEXT_PROPERTY(source_context)
+COLOR_MANAGEMENT_CONTEXT_PROPERTY(destination_context)
+EFFECT_PROPERTY_RW(color_management, source_intent, ENUM)
+EFFECT_PROPERTY_RW(color_management, destination_intent, ENUM)
+EFFECT_PROPERTY_RW(color_management, alpha_mode, ENUM)
+EFFECT_PROPERTY_RW(color_management, quality, ENUM)
+
+static const D2D1_PROPERTY_BINDING color_management_bindings[] =
+{
+    { L"SourceContext", BINDING_RW(color_management, source_context) },
+    { L"SourceIntent", BINDING_RW(color_management, source_intent) },
+    { L"DestinationContext", BINDING_RW(color_management, destination_context) },
+    { L"DestinationIntent", BINDING_RW(color_management, destination_intent) },
+    { L"AlphaMode", BINDING_RW(color_management, alpha_mode) },
+    { L"Quality", BINDING_RW(color_management, quality) },
+};
+
+static void color_management_destroy(struct d2d_effect_impl *effect)
+{
+    struct color_management_properties *props = (struct color_management_properties *)(effect + 1);
+
+    if (props->source_context)
+        IUnknown_Release(props->source_context);
+    if (props->destination_context)
+        IUnknown_Release(props->destination_context);
+}
+
+static HRESULT __stdcall color_management_factory(IUnknown **effect)
+{
+    static const struct color_management_properties properties =
+    {
+        .source_intent = D2D1_COLORMANAGEMENT_RENDERING_INTENT_PERCEPTUAL,
+        .destination_intent = D2D1_COLORMANAGEMENT_RENDERING_INTENT_PERCEPTUAL,
+        .alpha_mode = D2D1_COLORMANAGEMENT_ALPHA_MODE_PREMULTIPLIED,
+        .quality = D2D1_COLORMANAGEMENT_QUALITY_NORMAL,
+    };
+    HRESULT hr = d2d_effect_create_impl(effect, &properties, sizeof(properties));
+
+    if (SUCCEEDED(hr))
+        impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)*effect)->destroy = color_management_destroy;
+    return hr;
+}
+
+static const WCHAR convolve_matrix_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Convolve Matrix'/>  \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Convolve Matrix'/>  \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+    <Property name='KernelUnitLength' type='float' />                     \
+    <Property name='ScaleMode' type='enum' />                             \
+    <Property name='KernelSizeX' type='uint32' />                         \
+    <Property name='KernelSizeY' type='uint32' />                         \
+    <Property name='KernelMatrix' type='blob' />                          \
+    <Property name='Divisor' type='float' />                              \
+    <Property name='Bias' type='float' />                                 \
+    <Property name='KernelOffset' type='vector2' />                       \
+    <Property name='PreserveAlpha' type='bool' />                         \
+    <Property name='BorderMode' type='enum' />                            \
+    <Property name='ClampOutput' type='bool' />                           \
+  </Effect>";
+
+struct convolve_matrix_properties
+{
+    float kernel_unit_length;
+    D2D1_CONVOLVEMATRIX_SCALE_MODE scale_mode;
+    UINT32 kernel_size_x;
+    UINT32 kernel_size_y;
+    BYTE *kernel_matrix;
+    UINT32 kernel_matrix_size;
+    float divisor;
+    float bias;
+    D2D_VECTOR_2F kernel_offset;
+    BOOL preserve_alpha;
+    D2D1_BORDER_MODE border_mode;
+    BOOL clamp_output;
+};
+
+EFFECT_PROPERTY_RW(convolve_matrix, kernel_unit_length, FLOAT)
+EFFECT_PROPERTY_RW(convolve_matrix, scale_mode, ENUM)
+EFFECT_PROPERTY_RW(convolve_matrix, kernel_size_x, UINT32)
+EFFECT_PROPERTY_RW(convolve_matrix, kernel_size_y, UINT32)
+EFFECT_PROPERTY_RW(convolve_matrix, divisor, FLOAT)
+EFFECT_PROPERTY_RW(convolve_matrix, bias, FLOAT)
+EFFECT_PROPERTY_RW(convolve_matrix, kernel_offset, VECTOR2)
+EFFECT_PROPERTY_RW(convolve_matrix, preserve_alpha, BOOL)
+EFFECT_PROPERTY_RW(convolve_matrix, border_mode, ENUM)
+EFFECT_PROPERTY_RW(convolve_matrix, clamp_output, BOOL)
+
+static HRESULT convolve_matrix_store_kernel(struct convolve_matrix_properties *props, const BYTE *data,
+        UINT32 data_size)
+{
+    BYTE *kernel = NULL;
+
+    if (data_size && !(kernel = malloc(data_size)))
+        return E_OUTOFMEMORY;
+    if (data_size)
+        memcpy(kernel, data, data_size);
+    free(props->kernel_matrix);
+    props->kernel_matrix = kernel;
+    props->kernel_matrix_size = data_size;
+    assert(!props->kernel_matrix == !props->kernel_matrix_size);
+    return S_OK;
+}
+
+static HRESULT __stdcall convolve_matrix_kernel_matrix_set(IUnknown *iface, const BYTE *data, UINT32 data_size)
+{
+    struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface);
+    struct convolve_matrix_properties *props = (struct convolve_matrix_properties *)(effect + 1);
+
+    if (data_size && !data)
+        return E_INVALIDARG;
+    /* TODO: INFO_NEEDED whether the kernel size must match KernelSizeX * KernelSizeY floats */
+    return convolve_matrix_store_kernel(props, data, data_size);
+}
+
+static HRESULT __stdcall convolve_matrix_kernel_matrix_get(const IUnknown *iface, BYTE *data,
+        UINT32 data_size, UINT32 *actual_size)
+{
+    struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface);
+    const struct convolve_matrix_properties *props = (const struct convolve_matrix_properties *)(effect + 1);
+
+    if (actual_size)
+        *actual_size = props->kernel_matrix_size;
+    if (!data || !data_size)
+        return S_OK;
+    if (data_size < props->kernel_matrix_size)
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (props->kernel_matrix_size)
+        memcpy(data, props->kernel_matrix, props->kernel_matrix_size);
+    return S_OK;
+}
+
+static const D2D1_PROPERTY_BINDING convolve_matrix_bindings[] =
+{
+    { L"KernelUnitLength", BINDING_RW(convolve_matrix, kernel_unit_length) },
+    { L"ScaleMode", BINDING_RW(convolve_matrix, scale_mode) },
+    { L"KernelSizeX", BINDING_RW(convolve_matrix, kernel_size_x) },
+    { L"KernelSizeY", BINDING_RW(convolve_matrix, kernel_size_y) },
+    { L"KernelMatrix", BINDING_RW(convolve_matrix, kernel_matrix) },
+    { L"Divisor", BINDING_RW(convolve_matrix, divisor) },
+    { L"Bias", BINDING_RW(convolve_matrix, bias) },
+    { L"KernelOffset", BINDING_RW(convolve_matrix, kernel_offset) },
+    { L"PreserveAlpha", BINDING_RW(convolve_matrix, preserve_alpha) },
+    { L"BorderMode", BINDING_RW(convolve_matrix, border_mode) },
+    { L"ClampOutput", BINDING_RW(convolve_matrix, clamp_output) },
+};
+
+static void convolve_matrix_destroy(struct d2d_effect_impl *effect)
+{
+    struct convolve_matrix_properties *props = (struct convolve_matrix_properties *)(effect + 1);
+
+    free(props->kernel_matrix);
+}
+
+static HRESULT __stdcall convolve_matrix_factory(IUnknown **effect)
+{
+    static const float identity[] = { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    static const struct convolve_matrix_properties properties =
+    {
+        .kernel_unit_length = 1.0f,
+        .scale_mode = D2D1_CONVOLVEMATRIX_SCALE_MODE_LINEAR,
+        .kernel_size_x = 3,
+        .kernel_size_y = 3,
+        .divisor = 1.0f,
+        .bias = 0.0f,
+        .kernel_offset = { 0.0f, 0.0f },
+        .preserve_alpha = FALSE,
+        .border_mode = D2D1_BORDER_MODE_SOFT,
+        .clamp_output = FALSE,
+    };
+    struct d2d_effect_impl *impl;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_effect_create_impl(effect, &properties, sizeof(properties))))
+        return hr;
+    impl = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)*effect);
+    impl->destroy = convolve_matrix_destroy;
+    if (FAILED(hr = convolve_matrix_store_kernel((struct convolve_matrix_properties *)(impl + 1),
+            (const BYTE *)identity, sizeof(identity))))
+    {
+        IUnknown_Release(*effect);
+        *effect = NULL;
+    }
+    return hr;
+}
+
+static const WCHAR opacity_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Opacity'/>          \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Opacity'/>          \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+    <Property name='Opacity' type='float' />                              \
+  </Effect>";
+
+struct opacity_properties
+{
+    float opacity;
+};
+
+EFFECT_PROPERTY_RW(opacity, opacity, FLOAT)
+
+static const D2D1_PROPERTY_BINDING opacity_bindings[] =
+{
+    { L"Opacity", BINDING_RW(opacity, opacity) },
+};
+
+static HRESULT __stdcall opacity_factory(IUnknown **effect)
+{
+    static const struct opacity_properties properties =
+    {
+        .opacity = 1.0f,
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
+/* FIXME: the emboss property names come from D2D1_EMBOSS_PROP; the documentation gives no display names */
+static const WCHAR emboss_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Emboss'/>           \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Emboss'/>           \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+    <Property name='Height' type='float' />                               \
+    <Property name='Direction' type='float' />                            \
+  </Effect>";
+
+struct emboss_properties
+{
+    float height;
+    float direction;
+};
+
+EFFECT_PROPERTY_RW(emboss, height, FLOAT)
+EFFECT_PROPERTY_RW(emboss, direction, FLOAT)
+
+static const D2D1_PROPERTY_BINDING emboss_bindings[] =
+{
+    { L"Height", BINDING_RW(emboss, height) },
+    { L"Direction", BINDING_RW(emboss, direction) },
+};
+
+static HRESULT __stdcall emboss_factory(IUnknown **effect)
+{
+    static const struct emboss_properties properties =
+    {
+        .height = 1.0f,
+        .direction = 0.0f,
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
+/* FIXME: the contrast property names come from D2D1_CONTRAST_PROP; the documentation gives no display names */
+static const WCHAR contrast_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Contrast'/>         \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Contrast'/>         \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+    <Property name='Contrast' type='float' />                             \
+    <Property name='ClampInput' type='bool' />                            \
+  </Effect>";
+
+struct contrast_properties
+{
+    float contrast;
+    BOOL clamp_input;
+};
+
+EFFECT_PROPERTY_RW(contrast, contrast, FLOAT)
+EFFECT_PROPERTY_RW(contrast, clamp_input, BOOL)
+
+static const D2D1_PROPERTY_BINDING contrast_bindings[] =
+{
+    { L"Contrast", BINDING_RW(contrast, contrast) },
+    { L"ClampInput", BINDING_RW(contrast, clamp_input) },
+};
+
+static HRESULT __stdcall contrast_factory(IUnknown **effect)
+{
+    static const struct contrast_properties properties =
+    {
+        .contrast = 0.0f,
+        .clamp_input = FALSE,
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
+static const WCHAR alpha_mask_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Alpha Mask'/>       \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Alpha Mask'/>       \
+    <Inputs>                                                              \
+      <Input name='Destination'/>                                         \
+      <Input name='Mask'/>                                                \
+    </Inputs>                                                             \
+  </Effect>";
+
+static HRESULT __stdcall alpha_mask_factory(IUnknown **effect)
+{
+    return d2d_effect_create_impl(effect, NULL, 0);
+}
+
+static const WCHAR premultiply_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Premultiply'/>      \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Premultiply'/>      \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+  </Effect>";
+
+static HRESULT __stdcall premultiply_factory(IUnknown **effect)
+{
+    return d2d_effect_create_impl(effect, NULL, 0);
+}
+
+static const WCHAR unpremultiply_description[] =
+L"<?xml version='1.0'?>                                                   \
+  <Effect>                                                                \
+    <Property name='DisplayName' type='string' value='Unpremultiply'/>    \
+    <Property name='Author'      type='string' value='The Wine Project'/> \
+    <Property name='Category'    type='string' value='Stub'/>             \
+    <Property name='Description' type='string' value='Unpremultiply'/>    \
+    <Inputs>                                                              \
+      <Input name='Source'/>                                              \
+    </Inputs>                                                             \
+  </Effect>";
+
+static HRESULT __stdcall unpremultiply_factory(IUnknown **effect)
+{
+    return d2d_effect_create_impl(effect, NULL, 0);
+}
+
+static const WCHAR white_level_adjustment_description[] =
+L"<?xml version='1.0'?>                                                         \
+  <Effect>                                                                      \
+    <Property name='DisplayName' type='string' value='White Level Adjustment'/> \
+    <Property name='Author'      type='string' value='The Wine Project'/>       \
+    <Property name='Category'    type='string' value='Stub'/>                   \
+    <Property name='Description' type='string' value='White Level Adjustment'/> \
+    <Inputs>                                                                    \
+      <Input name='Source'/>                                                    \
+    </Inputs>                                                                   \
+    <Property name='InputWhiteLevel' type='float' />                            \
+    <Property name='OutputWhiteLevel' type='float' />                           \
+  </Effect>";
+
+struct white_level_adjustment_properties
+{
+    float input_white_level;
+    float output_white_level;
+};
+
+EFFECT_PROPERTY_RW(white_level_adjustment, input_white_level, FLOAT)
+EFFECT_PROPERTY_RW(white_level_adjustment, output_white_level, FLOAT)
+
+static const D2D1_PROPERTY_BINDING white_level_adjustment_bindings[] =
+{
+    { L"InputWhiteLevel", BINDING_RW(white_level_adjustment, input_white_level) },
+    { L"OutputWhiteLevel", BINDING_RW(white_level_adjustment, output_white_level) },
+};
+
+static HRESULT __stdcall white_level_adjustment_factory(IUnknown **effect)
+{
+    /* FIXME: INFO_NEEDED the default white levels; both use the scene-referred SDR white level */
+    static const struct white_level_adjustment_properties properties =
+    {
+        .input_white_level = D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL,
+        .output_white_level = D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL,
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
 static const WCHAR scale_description[] =
 L"<?xml version='1.0'?>                                                   \
   <Effect>                                                                \
@@ -1019,6 +1551,16 @@ void d2d_effects_init_builtins(struct d2d_factory *factory)
         { &CLSID_D2D1HueRotation, X2(hue_rotation) },
         { &CLSID_D2D1Saturation, X2(saturation) },
         { &CLSID_D2D1Scale, X2(scale) },
+        { &CLSID_D2D1Histogram, X2(histogram) },
+        { &CLSID_D2D1ColorManagement, X2(color_management) },
+        { &CLSID_D2D1ConvolveMatrix, X2(convolve_matrix) },
+        { &CLSID_D2D1Opacity, X2(opacity) },
+        { &CLSID_D2D1Emboss, X2(emboss) },
+        { &CLSID_D2D1Contrast, X2(contrast) },
+        { &CLSID_D2D1AlphaMask, X(alpha_mask) },
+        { &CLSID_D2D1Premultiply, X(premultiply) },
+        { &CLSID_D2D1UnPremultiply, X(unpremultiply) },
+        { &CLSID_D2D1WhiteLevelAdjustment, X2(white_level_adjustment) },
         { &CLSID_D2D1BitmapSource, X2(bitmap_source) },
 #undef X2
 #undef X

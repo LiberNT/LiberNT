@@ -291,7 +291,7 @@ UINT32 d2d_effect_properties_get_value_size(const struct d2d_effect_properties *
     if (!(prop = d2d_effect_properties_get_property_by_index(properties, index)))
         return 0;
 
-    if (prop->get_function)
+    if (effect && prop->get_function)
     {
         if (FAILED(prop->get_function((IUnknown *)effect->impl, NULL, 0, &size))) return 0;
         return size;

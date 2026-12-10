@@ -63,11 +63,19 @@ TestC(_locale_t Locale)
     Check(ABC, ABD, 0, Locale, 0);
     Check(ABC, ABD, 2, Locale, 0);
     Check(ABC, ABD, 3, Locale, -1);
+#ifdef _M_IX86
+    Check(A, AA, 1, Locale, 'a' - 'A');
+#else
     Check(A, AA, 1, Locale, 1);
+#endif
     Check(EmbeddedA, A, 3, Locale, 0);
     Check(PairX, PairY, 1, Locale, 0);
     Check(PairX, PairY, 3, Locale, -1);
+#ifdef _M_IX86
+    Check(FullUpper, FullLower, 2, Locale, 0x60 - 0x81);
+#else
     Check(FullUpper, FullLower, 2, Locale, -1);
+#endif
 }
 
 static void

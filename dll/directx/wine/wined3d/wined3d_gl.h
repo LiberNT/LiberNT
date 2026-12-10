@@ -752,6 +752,7 @@ void wined3d_context_gl_apply_fbo_state_explicit(struct wined3d_context_gl *cont
         struct wined3d_resource *rt, unsigned int rt_sub_resource_idx,
         struct wined3d_resource *ds, unsigned int ds_sub_resource_idx, uint32_t location);
 void wined3d_context_gl_bind_bo(struct wined3d_context_gl *context_gl, GLenum binding, GLuint name);
+void wined3d_context_gl_bind_dummy_texture(struct wined3d_context_gl *context_gl, GLenum target);
 void wined3d_context_gl_bind_dummy_textures(const struct wined3d_context_gl *context_gl);
 void wined3d_context_gl_bind_texture(struct wined3d_context_gl *context_gl, GLenum target, GLuint name);
 void wined3d_context_gl_check_fbo_status(const struct wined3d_context_gl *context_gl, GLenum target);
@@ -925,6 +926,9 @@ bool wined3d_device_gl_create_bo(struct wined3d_device_gl *device_gl,
 void wined3d_device_gl_create_primary_opengl_context_cs(void *object);
 void wined3d_device_gl_delete_opengl_contexts_cs(void *object);
 HDC wined3d_device_gl_get_backup_dc(struct wined3d_device_gl *device_gl);
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+void wined3d_gl_use_software_icd(HWND window);
+#endif
 GLbitfield wined3d_device_gl_get_memory_type_flags(unsigned int memory_type_idx);
 GLenum wined3d_device_gl_get_memory_type_binding(unsigned int memory_type_idx);
 
@@ -1048,11 +1052,20 @@ void wined3d_texture_gl_prepare_texture(struct wined3d_texture_gl *texture_gl,
 void wined3d_texture_gl_set_compatible_renderbuffer(struct wined3d_texture_gl *texture_gl,
         struct wined3d_context_gl *context_gl, unsigned int level, const struct wined3d_rendertarget_info *rt);
 
+struct wined3d_sampler_gl_variant
+{
+    float min_lod;
+    GLuint name;
+};
+
 struct wined3d_sampler_gl
 {
     struct wined3d_sampler s;
 
     GLuint name;
+    struct wined3d_sampler_gl_variant variants[8];
+    unsigned int variant_count;
+    unsigned int next_variant;
 };
 
 static inline struct wined3d_sampler_gl *wined3d_sampler_gl(struct wined3d_sampler *sampler)
@@ -1061,7 +1074,7 @@ static inline struct wined3d_sampler_gl *wined3d_sampler_gl(struct wined3d_sampl
 }
 
 void wined3d_sampler_gl_bind(struct wined3d_sampler_gl *sampler_gl, unsigned int unit,
-        struct wined3d_texture_gl *texture_gl, const struct wined3d_context_gl *context_gl);
+        struct wined3d_texture_gl *texture_gl, float resource_min_lod, const struct wined3d_context_gl *context_gl);
 void wined3d_sampler_gl_init(struct wined3d_sampler_gl *sampler_gl, struct wined3d_device *device,
         const struct wined3d_sampler_desc *desc, void *parent, const struct wined3d_parent_ops *parent_ops);
 

@@ -523,9 +523,10 @@ PADDRESS_FILE AddrSearchNext(
             SearchContext->Protocol,
             A2S(SearchContext->Address)));
 
-        /* See if this address matches the search criteria */
+        /* See if this address matches the search criteria; a closed address only waits for its last reference */
         if ((Current->Port    == SearchContext->Port) &&
             (Current->Protocol == SearchContext->Protocol) &&
+            (ReadNoFence(&Current->Sharers) != 0) &&
             (AddrFileReceiveMatch(Current, SearchContext->Address)) &&
             /* This also takes the reference returned to the caller. An
              * address file being freed is not a match. */
@@ -782,6 +783,7 @@ NTSTATUS FileOpenAddress(
   AddrFile->RefCount = 1;
   AddrFile->Free = AddrFileFree;
   AddrFile->Sharers = 1;
+  AddrFile->ReceiveWindow = DG_QUEUE_LIMIT;
   AddrFile->Reuse = Shared;
   AddrFile->Exclusive = Exclusive;
   AddrFile->DualStack = DualStack;
@@ -790,6 +792,7 @@ NTSTATUS FileOpenAddress(
   /* Set our default options */
   AddrFile->TTL = 128;
   AddrFile->MulticastTTL = 1;
+  AddrFile->MulticastLoop = TRUE;
   AddrFile->DF = 0;
   AddrFile->BCast = 1;
   AddrFile->HeaderIncl = 0;

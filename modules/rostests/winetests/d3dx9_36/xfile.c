@@ -78,6 +78,52 @@ static char template_using_index_color_upper[] =
 "array IndexColor vertexColors[nVertexColors];\n"
 "}\n";
 
+static char templates_reference[] =
+"xof 0302txt 0064\n"
+"template Leaf\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a01>\n"
+"DWORD value;\n"
+"}\n"
+"template Branch\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a02>\n"
+"DWORD value;\n"
+"[Leaf]\n"
+"}\n"
+"template Root\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a03>\n"
+"DWORD value;\n"
+"[Branch]\n"
+"}\n"
+"template Holder\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a04>\n"
+"DWORD value;\n"
+"[Root]\n"
+"}\n";
+
+static char object_reference[] =
+"xof 0302txt 0064\n"
+"Root target\n"
+"{\n"
+"1;\n"
+"Branch\n"
+"{\n"
+"2;\n"
+"Leaf\n"
+"{\n"
+"3;\n"
+"}\n"
+"}\n"
+"}\n"
+"Holder\n"
+"{\n"
+"4;\n"
+"{target}\n"
+"}\n";
+
 static void test_templates(void)
 {
     ID3DXFile *d3dxfile;
@@ -242,10 +288,87 @@ static void test_type_index_color(void)
     d3dxfile->lpVtbl->Release(d3dxfile);
 }
 
+#define check_children(a, b) check_children_(__LINE__, a, b)
+static void check_children_(unsigned int line, ID3DXFileData *data, SIZE_T expected)
+{
+    SIZE_T count;
+    HRESULT hr;
+
+    hr = data->lpVtbl->GetChildren(data, &count);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok_(__FILE__, line)(count == expected, "Unexpected child count %Iu.\n", count);
+}
+
+#define check_value(a, b) check_value_(__LINE__, a, b)
+static void check_value_(unsigned int line, ID3DXFileData *data, DWORD expected)
+{
+    const DWORD *value;
+    SIZE_T size;
+    HRESULT hr;
+
+    hr = data->lpVtbl->Lock(data, &size, (const void **)&value);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok_(__FILE__, line)(size == sizeof(DWORD), "Unexpected size %Iu.\n", size);
+    ok_(__FILE__, line)(*value == expected, "Unexpected value %lu.\n", *value);
+    data->lpVtbl->Unlock(data);
+}
+
+static void test_reference_children(void)
+{
+    ID3DXFileData *holder, *resolved, *branch, *leaf;
+    ID3DXFileEnumObject *enum_object;
+    D3DXF_FILELOADMEMORY memory;
+    ID3DXFile *d3dxfile;
+    HRESULT hr;
+
+    hr = D3DXFileCreate(&d3dxfile);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = d3dxfile->lpVtbl->RegisterTemplates(d3dxfile, templates_reference, sizeof(templates_reference) - 1);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    memory.lpMemory = object_reference;
+    memory.dSize = sizeof(object_reference) - 1;
+    hr = d3dxfile->lpVtbl->CreateEnumObject(d3dxfile, &memory, D3DXF_FILELOAD_FROMMEMORY, &enum_object);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    hr = enum_object->lpVtbl->GetChild(enum_object, 1, &holder);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!holder->lpVtbl->IsReference(holder), "Holder is a reference.\n");
+    check_value(holder, 4);
+    check_children(holder, 1);
+
+    hr = holder->lpVtbl->GetChild(holder, 0, &resolved);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(resolved->lpVtbl->IsReference(resolved), "Child is not a reference.\n");
+    check_value(resolved, 1);
+    check_children(resolved, 1);
+
+    /* A referenced object exposes its children at every depth. */
+    hr = resolved->lpVtbl->GetChild(resolved, 0, &branch);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    check_value(branch, 2);
+    check_children(branch, 1);
+    hr = branch->lpVtbl->GetChild(branch, 0, &leaf);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_value(leaf, 3);
+        check_children(leaf, 0);
+        leaf->lpVtbl->Release(leaf);
+    }
+
+    branch->lpVtbl->Release(branch);
+    resolved->lpVtbl->Release(resolved);
+    holder->lpVtbl->Release(holder);
+    enum_object->lpVtbl->Release(enum_object);
+    d3dxfile->lpVtbl->Release(d3dxfile);
+}
+
 START_TEST(xfile)
 {
     test_templates();
     test_lock_unlock();
     test_getname();
     test_type_index_color();
+    test_reference_children();
 }

@@ -131,3 +131,24 @@ static const FLOATOBJ gef16 = 16.;
 #define FLOATOBJ_Set1(fo) *(fo) = 1;
 
 #endif
+
+/* Rounds to the nearest LONG, halves up, whether the conversion above truncates or rounds */
+FORCEINLINE
+BOOL
+FLOATOBJ_bRoundToLong(FLOATOBJ *pf, PLONG pl)
+{
+    FLOATOBJ tmp, back;
+    LONG l;
+
+    tmp = *pf;
+    FLOATOBJ_SetLong(&back, 1);
+    FLOATOBJ_DivLong(&back, 2);
+    FLOATOBJ_Add(&tmp, &back);
+    if (!FLOATOBJ_bConvertToLong(&tmp, &l))
+        return FALSE;
+    FLOATOBJ_SetLong(&back, l);
+    if (l != (LONG)MINLONG && FLOATOBJ_GreaterThan(&back, &tmp))
+        l--;
+    *pl = l;
+    return TRUE;
+}

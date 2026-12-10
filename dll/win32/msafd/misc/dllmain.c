@@ -1855,8 +1855,10 @@ WSPAccept(
     }
     if (!SocketAddressLength)
         SocketAddress = NULL;
-    if ((SocketAddressLength && !SocketAddress) ||
-        (SocketAddressLength && *SocketAddressLength < sizeof(SOCKADDR)))
+    /* A buffer too small for a peer address of the socket's family fails before a connection is taken */
+    if (SocketAddress &&
+        (*SocketAddressLength < sizeof(SOCKADDR) ||
+         *SocketAddressLength < Socket->SharedData->SizeOfRemoteAddress))
     {
        if (lpErrno) *lpErrno = WSAEFAULT;
        return INVALID_SOCKET;
@@ -2772,7 +2774,9 @@ WSPShutdown(SOCKET Handle,
             break;
     }
 
-    DisconnectInfo.Timeout.QuadPart = -1000000LL;
+    /* A stream half-close starts the FIN after accepted data has drained. */
+    DisconnectInfo.Timeout.QuadPart = HowTo == SD_SEND && Socket->SharedData->SocketType == SOCK_STREAM
+                                    ? 0 : -1000000LL;
 
     /* Send IOCTL */
     Status = NtDeviceIoControlFile((HANDLE)Handle,
@@ -3298,6 +3302,7 @@ WSPIoctl(IN  SOCKET Handle,
                 }
                 else
                 {
+                    /* TODO: WSAID_TRANSMITFILE and WSAID_TRANSMITPACKETS need an AFD transmit request; they fail with WSAEOPNOTSUPP. */
                     ERR("Querying unknown extension function: %x\n", ((GUID*)lpvInBuffer)->Data1);
                     Errno = WSAEOPNOTSUPP;
                 }

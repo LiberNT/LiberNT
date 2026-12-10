@@ -1081,3 +1081,86 @@ DXC_D3DKMT_ENTRY(UnregisterTrimNotification, D3DKMT_UNREGISTERTRIMNOTIFICATION)
 DXC_D3DKMT_ENTRY(SetVidPnSourceOwner1, const D3DKMT_SETVIDPNSOURCEOWNER1)
 
 #undef DXC_D3DKMT_ENTRY
+
+/* FIXME: every resource list tried is refused; whether a list of primary resources can ever be pinned is not known */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTPinDirectFlipResources(const D3DKMT_PINDIRECTFLIPRESOURCES *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return STATUS_INVALID_PARAMETER;
+}
+
+/* FIXME: every resource list tried is refused; whether a pinned list can ever be unpinned is not known */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTUnpinDirectFlipResources(const D3DKMT_UNPINDIRECTFLIPRESOURCES *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return STATUS_INVALID_PARAMETER;
+}
+
+/* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice(void *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return (NTSTATUS)0x80000008;
+}
+
+/* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice2(void *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return (NTSTATUS)0x80000008;
+}
+
+/* TODO: the interfaces of the object ordinal 218 creates; only IUnknown is known */
+class Ordinal218Object final : public IUnknown
+{
+    LONG m_refs = 1;
+
+public:
+    static void *operator new(size_t size) noexcept { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
+    static void operator delete(void *ptr) noexcept { HeapFree(GetProcessHeap(), 0, ptr); }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (!ppv)
+            return E_POINTER;
+        *ppv = NULL;
+        if (!IsEqualGUID(riid, IID_IUnknown))
+            return E_NOINTERFACE;
+        *ppv = static_cast<IUnknown *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        LONG refs = InterlockedIncrement(&m_refs);
+
+        assert(refs > 1);
+        return (ULONG)refs;
+    }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG refs = InterlockedDecrement(&m_refs);
+
+        assert(refs >= 0);
+        if (!refs)
+            delete this;
+        return (ULONG)refs;
+    }
+};
+
+extern "C" HRESULT WINAPI DxcCreateOrdinal218Object(REFIID riid, void **ppv)
+{
+    Ordinal218Object *object;
+    HRESULT hr;
+
+    if (!ppv)
+        return E_POINTER;
+    *ppv = NULL;
+    if (!IsEqualGUID(riid, IID_IUnknown))
+        return E_NOINTERFACE;
+    if (!(object = new Ordinal218Object()))
+        return E_OUTOFMEMORY;
+    hr = object->QueryInterface(riid, ppv);
+    object->Release();
+    return hr;
+}

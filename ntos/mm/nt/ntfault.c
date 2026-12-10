@@ -249,6 +249,7 @@ MmAccessFaultEx(
     if (NT_SUCCESS(Status) && ExecuteData)
         Status = MiGrantUserExecute(Space, (ULONG64)(ULONG_PTR)Address);
 
+    MI_COUNT_EVENT(MmPageFaultCount, 1);
     if (Process != NULL)
     {
         Process->Vm.Instance.PageFaultCount++;
@@ -449,6 +450,13 @@ MmDbgCopyProcessMemory(
             if (MI_PROCESS_OF(Process) == NULL || MiSpaceOfProcess(Process)->RootFrame == 0)
                 return STATUS_UNSUCCESSFUL;
             RootFrame = MiSpaceOfProcess(Process)->RootFrame;
+            Foreign = TRUE;
+        }
+        else if (Process != NULL && MmIsSessionAddress((PVOID)(ULONG_PTR)Address))
+        {
+            RootFrame = MiDbgSessionRootFrame(Process);
+            if (RootFrame == 0)
+                return STATUS_UNSUCCESSFUL;
             Foreign = TRUE;
         }
 

@@ -35,6 +35,8 @@
 #include <libernt/dwmframe.h>
 #include <libernt/colorscheme.h>
 #include <dwmapi.h>
+#include <stdlib.h>
+#include "immersive.h"
 #endif
 
 #include "uxthemedll.h"
@@ -743,7 +745,7 @@ static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         currentRegion == DWM_BACKDROP_REGION_WINDOW)
         return;
-    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION);
@@ -810,6 +812,12 @@ static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
     return liquid;
 }
 
+BOOL UXTHEME_HasStableDarkFrame(HWND hwnd)
+{
+    return GetPropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME) != NULL &&
+           DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+}
+
 static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
                                           DWORD flags, UINT dpi)
 {
@@ -829,7 +837,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     if (flags & OTD_NONCLIENT)
     {
         role = L"NonClient";
-        backdropType = DWM_BACKDROP_TRANSIENT;
+        backdropType = DWM_BACKDROP_MAIN;
         region = DWM_BACKDROP_REGION_NONCLIENT;
         shell = FALSE;
     }
@@ -892,7 +900,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
             color = shellColor;
         MSSTYLES_CloseThemeClass(liquid);
     }
-    if (FAILED(colorizationResult))
+    if (FAILED(colorizationResult) || UXTHEME_HasStableDarkFrame(hwnd))
         colorization = color;
     if (region == DWM_BACKDROP_REGION_NONCLIENT && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP))
     {
@@ -902,7 +910,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW)
         region = DWM_BACKDROP_REGION_WINDOW;
-    if (!SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE,
+    if (!SetPropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE,
                   (HANDLE)(ULONG_PTR)backdropType) ||
         !SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY,
                   (HANDLE)(ULONG_PTR)(opacity + 1)) ||
@@ -1794,6 +1802,9 @@ BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
  */
 BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
 {
+    DWORD error;
+    BOOLEAN previous;
+
     TRACE("%p %d\n", hwnd, allow);
 
     if (!IsWindow(hwnd))
@@ -1801,10 +1812,18 @@ BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    error = GetLastError();
     if (allow)
-        return SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1);
-    RemovePropW(hwnd, szAllowDarkModeProp);
-    return TRUE;
+    {
+        previous = GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+        if (!SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1))
+            return FALSE;
+    }
+    else
+        previous = RemovePropW(hwnd, szAllowDarkModeProp) != NULL;
+
+    SetLastError(error);
+    return previous;
 }
 
 /**********************************************************************
@@ -1838,9 +1857,12 @@ void WINAPI FlushMenuThemes(void)
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
+    LONG mode = ReadAcquire(&g_PreferredAppMode);
+
     TRACE("%p\n", hwnd);
 
-    return IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+    return (mode == PreferredAppModeAllowDark || mode == PreferredAppModeForceDark) &&
+           IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
 }
 
 /**********************************************************************
@@ -1862,10 +1884,29 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
  *      GetImmersiveColorTypeFromName                      (UXTHEME.96)
  *
  */
+#ifdef __REACTOS__
+static int __cdecl compare_immersive_color_type(const void *key, const void *entry)
+{
+    return _wcsicmp(key, ((const IMMERSIVE_COLOR_TYPE *)entry)->Name);
+}
+#endif
+
 UINT WINAPI GetImmersiveColorTypeFromName(const WCHAR *name)
 {
+#ifdef __REACTOS__
+    const IMMERSIVE_COLOR_TYPE *type;
+
+    TRACE("%s\n", debugstr_w(name));
+
+    if (wcslen(name) <= 9)
+        return ~0u;
+    type = bsearch(name + 9, ImmersiveColorTypes, ARRAY_SIZE(ImmersiveColorTypes),
+                   sizeof(ImmersiveColorTypes[0]), compare_immersive_color_type);
+    return type ? type->Type : ~0u;
+#else
     FIXME("%s: stub\n", debugstr_w(name));
     return ~0u;
+#endif
 }
 
 /**********************************************************************
@@ -1886,8 +1927,18 @@ int WINAPI GetImmersiveUserColorSetPreference(BOOL force_check_registry, BOOL sk
  */
 const WCHAR ** WINAPI GetImmersiveColorNamedTypeByIndex(UINT index)
 {
+#ifdef __REACTOS__
+    C_ASSERT(FIELD_OFFSET(IMMERSIVE_COLOR_TYPE, Name) == 0);
+
+    TRACE("%u\n", index);
+
+    if (index >= ARRAY_SIZE(ImmersiveColorTypes))
+        return NULL;
+    return (const WCHAR **)&ImmersiveColorTypes[index].Name;
+#else
     FIXME("%u: stub\n", index);
     return NULL;
+#endif
 }
 
 /***********************************************************************

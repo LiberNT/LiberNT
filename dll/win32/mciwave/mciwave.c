@@ -44,6 +44,7 @@ typedef struct {
     MCIDEVICEID			wNotifyDeviceID;	/* MCI device ID with a pending notification */
     HANDLE			hCallback;	/* Callback handle for pending notification */
     LPWSTR			lpFileName;	/* Name of file (if any)                     */
+    BOOL			fTmpFile;
     WAVEFORMATEX		wfxRef;
     LPWAVEFORMATEX		lpWaveFormat;	/* Points to wfxRef until set by OPEN or RECORD */
     BOOL			fInput;		/* FALSE = Output, TRUE = Input */
@@ -52,6 +53,9 @@ typedef struct {
     volatile WORD		dwStatus;	/* one from MCI_MODE_xxxx */
     DWORD			dwMciTimeFormat;/* One of the supported MCI_FORMAT_xxxx */
     DWORD			dwPosition;	/* position in bytes in chunk */
+    DWORD			dwRecordEnd;
+    DWORD			dwPlayStart;
+    BOOL			fCued;
     HANDLE			hEvent;		/* for synchronization */
     LONG			dwEventCount;	/* for synchronization */
     MMCKINFO                   	ckMainRIFF;     /* main RIFF chunk */
@@ -220,6 +224,33 @@ static void WAVE_mciNotify(DWORD_PTR hWndCallBack, WINE_MCIWAVE* wmw, UINT wStat
     HANDLE old = InterlockedExchangePointer(&wmw->hCallback, NULL);
     if (old) mciDriverNotify(old, wDevID, MCI_NOTIFY_SUPERSEDED);
     mciDriverNotify(HWND_32(LOWORD(hWndCallBack)), wDevID, wStatus);
+}
+
+static void WAVE_mciUncue(WINE_MCIWAVE* wmw)
+{
+    HANDLE old;
+
+    if (!wmw->fCued) return;
+    wmw->fCued = FALSE;
+    old = InterlockedExchangePointer(&wmw->hCallback, NULL);
+    if (old) mciDriverNotify(old, wmw->wNotifyDeviceID, MCI_NOTIFY_ABORTED);
+}
+
+static DWORD WAVE_mciPlayedPosition(WINE_MCIWAVE* wmw)
+{
+    HWAVEOUT	hwo = wmw->hWave;
+    MMTIME	mmt;
+    DWORD	position = wmw->dwPosition;
+
+    if (!hwo || wmw->fInput || position < wmw->dwPlayStart) return position;
+    if (wmw->dwStatus != MCI_MODE_PLAY && wmw->dwStatus != MCI_MODE_PAUSE) return position;
+
+    mmt.wType = TIME_BYTES;
+    if (waveOutGetPosition(hwo, &mmt, sizeof(mmt)) != MMSYSERR_NOERROR || mmt.wType != TIME_BYTES)
+	return position;
+    if (mmt.u.cb < position - wmw->dwPlayStart)
+	position = wmw->dwPlayStart + mmt.u.cb;
+    return position;
 }
 
 /**************************************************************************
@@ -457,12 +488,33 @@ static DWORD create_tmp_file(HMMIO* hFile, LPWSTR* pszTmpFileName)
     return dwRet;
 }
 
+static void WAVE_mciCloseFile(WINE_MCIWAVE* wmw)
+{
+    if (wmw->hFile != 0) {
+	mmioClose(wmw->hFile, 0);
+	wmw->hFile = 0;
+    }
+    if (wmw->fTmpFile && wmw->lpFileName)
+	DeleteFileW(wmw->lpFileName);
+    wmw->fTmpFile = FALSE;
+    free(wmw->lpFileName);
+    wmw->lpFileName = NULL;
+}
+
 static LRESULT WAVE_mciOpenFile(WINE_MCIWAVE* wmw, LPCWSTR filename)
 {
     LRESULT dwRet = MMSYSERR_NOERROR;
     LPWSTR fn;
+    DWORD len;
 
-    fn = wcsdup(filename);
+    len = filename[0] ? GetFullPathNameW(filename, 0, NULL, NULL) : 0;
+    if (len) {
+	fn = malloc(len * sizeof(WCHAR));
+	if (fn && !GetFullPathNameW(filename, len, fn, NULL)) {
+	    free(fn);
+	    fn = wcsdup(filename);
+	}
+    } else fn = wcsdup(filename);
     if (!fn) return MCIERR_OUT_OF_MEMORY;
     free(wmw->lpFileName);
     wmw->lpFileName = fn;
@@ -536,6 +588,7 @@ static LRESULT WAVE_mciOpen(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_WAVE_OPEN_P
     wmw->dwStatus = MCI_MODE_NOT_READY;
     wmw->hFile = 0;
     wmw->lpFileName = NULL; /* will be set by WAVE_mciOpenFile */
+    wmw->fTmpFile = FALSE;
     wmw->hCallback = NULL;
     WAVE_mciDefaultFmt(wmw);
 
@@ -604,8 +657,10 @@ static DWORD WAVE_mciCue(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS 
     if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
     if (wmw->dwStatus != MCI_MODE_STOP) return MCIERR_NONAPPLICABLE_FUNCTION;
 
+    WAVE_mciUncue(wmw);
+    wmw->fCued = TRUE;
     if ((dwFlags & MCI_NOTIFY) && lpParms)
-	WAVE_mciNotify(lpParms->dwCallback,wmw,MCI_NOTIFY_SUCCESSFUL);
+	InterlockedExchangePointer(&wmw->hCallback, HWND_32(LOWORD(lpParms->dwCallback)));
 
     return MMSYSERR_NOERROR;
 }
@@ -615,13 +670,14 @@ static DWORD WAVE_mciCue(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS 
  */
 static DWORD WAVE_mciStop(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS lpParms)
 {
-    DWORD 		dwRet = 0;
+    DWORD 		dwRet = 0, position;
     WINE_MCIWAVE*	wmw = WAVE_mciGetOpenDev(wDevID);
 
     TRACE("(%u, %08lX, %p);\n", wDevID, dwFlags, lpParms);
 
     if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
 
+    WAVE_mciUncue(wmw);
     if (wmw->dwStatus != MCI_MODE_STOP) {
 	HANDLE old = InterlockedExchangePointer(&wmw->hCallback, NULL);
 	if (old) mciDriverNotify(old, wDevID, MCI_NOTIFY_ABORTED);
@@ -632,10 +688,13 @@ static DWORD WAVE_mciStop(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS
     case MCI_MODE_PAUSE:
     case MCI_MODE_PLAY:
     case MCI_MODE_RECORD:
+        position = WAVE_mciPlayedPosition(wmw);
         wmw->dwStatus = MCI_MODE_NOT_READY;
         dwRet = (wmw->fInput) ? waveInReset(wmw->hWave) : waveOutReset(wmw->hWave);
 	while (wmw->dwStatus != MCI_MODE_STOP)
 	    Sleep(10);
+	if (!wmw->fInput)
+	    wmw->dwPosition = position;
 	break;
     }
 
@@ -660,6 +719,7 @@ static DWORD WAVE_mciClose(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARM
 
     if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
 
+    WAVE_mciUncue(wmw);
     if (wmw->dwStatus != MCI_MODE_STOP) {
         /* mciStop handles MCI_NOTIFY_ABORTED */
 	dwRet = WAVE_mciStop(wDevID, MCI_WAIT, lpParms);
@@ -667,12 +727,8 @@ static DWORD WAVE_mciClose(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARM
 
     wmw->nUseCount--;
 
-    if (wmw->nUseCount == 0) {
-	if (wmw->hFile != 0) {
-	    mmioClose(wmw->hFile, 0);
-	    wmw->hFile = 0;
-	}
-    }
+    if (wmw->nUseCount == 0)
+	WAVE_mciCloseFile(wmw);
 
     if (wmw->lpWaveFormat != &wmw->wfxRef)
 	free(wmw->lpWaveFormat);
@@ -806,8 +862,13 @@ static DWORD WAVE_mciPlay(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt, 
 	wmw->dwPosition = position;
     }
     if (end < wmw->dwPosition) return MCIERR_OUTOFRANGE;
+    WAVE_mciUncue(wmw);
     left = end - wmw->dwPosition;
-    if (0==left) return MMSYSERR_NOERROR; /* FIXME: NOTIFY */
+    if (0==left) {
+	if (dwFlags & MCI_NOTIFY)
+	    WAVE_mciNotify(lpParms->dwCallback, wmw, MCI_NOTIFY_SUCCESSFUL);
+	return MMSYSERR_NOERROR;
+    }
 
     wmw->fInput = FALSE; /* FIXME: waveInOpen may have been called. */
     wmw->dwStatus = MCI_MODE_PLAY;
@@ -818,6 +879,7 @@ static DWORD WAVE_mciPlay(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt, 
     }
 
     TRACE("Playing from byte=%lu to byte=%lu\n", wmw->dwPosition, end);
+    wmw->dwPlayStart = wmw->dwPosition;
 
     oldcb = InterlockedExchangePointer(&wmw->hCallback,
 	(dwFlags & MCI_NOTIFY) ? HWND_32(LOWORD(lpParms->dwCallback)) : NULL);
@@ -957,7 +1019,13 @@ static	void	CALLBACK WAVE_mciRecordCallback(HWAVEOUT hwo, UINT uMsg,
 
 	InterlockedIncrement(&wmw->dwEventCount);
 
-	count = mmioWrite(wmw->hFile, lpWaveHdr->lpData, lpWaveHdr->dwBytesRecorded);
+	count = lpWaveHdr->dwBytesRecorded;
+	if (wmw->dwPosition >= wmw->dwRecordEnd)
+	    count = 0;
+	else if ((DWORD)count > wmw->dwRecordEnd - wmw->dwPosition)
+	    count = wmw->dwRecordEnd - wmw->dwPosition;
+	if (count)
+	    count = mmioWrite(wmw->hFile, lpWaveHdr->lpData, count);
 
 	lpWaveHdr->dwFlags &= ~WHDR_DONE;
         if (count > 0)
@@ -1040,9 +1108,10 @@ static DWORD WAVE_mciRecord(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt
      * we don't modify the wave part of an existing file (ie. we always erase an
      * existing content, we don't overwrite)
      */
-    free(wmw->lpFileName);
+    WAVE_mciCloseFile(wmw);
     dwRet = create_tmp_file(&wmw->hFile, (WCHAR**)&wmw->lpFileName);
     if (dwRet != 0) return dwRet;
+    wmw->fTmpFile = TRUE;
 
     /* new RIFF file, lpWaveFormat now valid */
     dwRet = WAVE_mciCreateRIFFSkeleton(wmw);
@@ -1059,7 +1128,13 @@ static DWORD WAVE_mciRecord(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt
 	position *= wmw->lpWaveFormat->nBlockAlign;
 	wmw->dwPosition = position;
     }
-    if (end==wmw->dwPosition) return MMSYSERR_NOERROR; /* FIXME: NOTIFY */
+    WAVE_mciUncue(wmw);
+    if (end==wmw->dwPosition) {
+	if (dwFlags & MCI_NOTIFY)
+	    WAVE_mciNotify(lpParms->dwCallback, wmw, MCI_NOTIFY_SUCCESSFUL);
+	return MMSYSERR_NOERROR;
+    }
+    wmw->dwRecordEnd = end;
 
     TRACE("Recording from byte=%lu to byte=%lu\n", wmw->dwPosition, end);
 
@@ -1167,6 +1242,9 @@ cleanUp:
 	wmw->hWave = 0;
     }
     CloseHandle(wmw->hEvent);
+
+    if (wmw->dwPosition > wmw->ckWaveData.cksize)
+	wmw->ckWaveData.cksize = wmw->dwPosition;
 
     wmw->dwStatus = MCI_MODE_STOP;
 
@@ -1454,56 +1532,114 @@ static DWORD WAVE_mciSet(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_WAVE_SET_PARMS
     return 0;
 }
 
+static DWORD WAVE_mciWriteFile(WINE_MCIWAVE* wmw, LPCWSTR filename)
+{
+    MMCKINFO	ckRIFF, ckFmt, ckData;
+    HMMIO	hDest;
+    char	buffer[4096];
+    DWORD	left, ret = MMSYSERR_NOERROR;
+    LONG	size, count;
+
+    hDest = mmioOpenW((LPWSTR)filename, NULL, MMIO_ALLOCBUF | MMIO_WRITE | MMIO_CREATE);
+    if (!hDest) return MCIERR_FILE_NOT_SAVED;
+
+    ckRIFF.fccType = mmioFOURCC('W', 'A', 'V', 'E');
+    ckRIFF.cksize = 0;
+    ckFmt.ckid = mmioFOURCC('f', 'm', 't', ' ');
+    ckFmt.cksize = 0;
+    ckData.ckid = mmioFOURCC('d', 'a', 't', 'a');
+    ckData.cksize = 0;
+    size = (wmw->lpWaveFormat->wFormatTag == WAVE_FORMAT_PCM) ?
+	sizeof(PCMWAVEFORMAT) : sizeof(WAVEFORMATEX) + wmw->lpWaveFormat->cbSize;
+
+    if (mmioCreateChunk(hDest, &ckRIFF, MMIO_CREATERIFF) ||
+	mmioCreateChunk(hDest, &ckFmt, 0) ||
+	mmioWrite(hDest, (HPCSTR)wmw->lpWaveFormat, size) != size ||
+	mmioAscend(hDest, &ckFmt, 0) ||
+	mmioCreateChunk(hDest, &ckData, 0) ||
+	mmioSeek(wmw->hFile, wmw->ckWaveData.dwDataOffset, SEEK_SET) == -1)
+	ret = MCIERR_FILE_NOT_SAVED;
+
+    for (left = wmw->ckWaveData.cksize; ret == MMSYSERR_NOERROR && left; left -= count) {
+	count = mmioRead(wmw->hFile, buffer, (LONG)min(left, sizeof(buffer)));
+	if (count <= 0 || mmioWrite(hDest, buffer, count) != count)
+	    ret = MCIERR_FILE_NOT_SAVED;
+	if (count <= 0)
+	    break;
+    }
+
+    if (ret == MMSYSERR_NOERROR &&
+	(mmioAscend(hDest, &ckData, 0) || mmioAscend(hDest, &ckRIFF, 0)))
+	ret = MCIERR_FILE_NOT_SAVED;
+
+    if (mmioClose(hDest, 0) && ret == MMSYSERR_NOERROR)
+	ret = MCIERR_FILE_NOT_SAVED;
+    if (ret != MMSYSERR_NOERROR)
+	DeleteFileW(filename);
+    return ret;
+}
+
 /**************************************************************************
  *				WAVE_mciSave		[internal]
  */
 static DWORD WAVE_mciSave(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_SAVE_PARMSW lpParms)
 {
     WINE_MCIWAVE*	wmw = WAVE_mciGetOpenDev(wDevID);
-    DWORD		ret = MCIERR_FILE_NOT_SAVED, tmpRet;
+    DWORD		ret;
 
     TRACE("%d, %08lX, %p);\n", wDevID, dwFlags, lpParms);
     if (lpParms == NULL)	return MCIERR_NULL_PARAMETER_BLOCK;
     if (wmw     == NULL)	return MCIERR_INVALID_DEVICE_ID;
+    if (!wmw->hFile)		return MCIERR_FILE_NOT_SAVED;
 
-    if (dwFlags & MCI_WAIT)
-    {
-    	FIXME("MCI_WAIT not implemented\n");
-    }
-    WAVE_mciStop(wDevID, 0, NULL);
+    WAVE_mciStop(wDevID, MCI_WAIT, NULL);
 
-    ret = mmioAscend(wmw->hFile, &wmw->ckWaveData, 0);
-    ret = mmioAscend(wmw->hFile, &wmw->ckMainRIFF, 0);
-
-    ret = mmioClose(wmw->hFile, 0);
-    wmw->hFile = 0;
-
-    /*
-      If the destination file already exists, it has to be overwritten.  (Behaviour
-      verified in Windows (2000)).  If it doesn't overwrite, it is breaking one of
-      my applications.  We are making use of mmioRename, which WILL NOT overwrite
-      the destination file (which is what Windows does, also verified in Win2K)
-      So, lets delete the destination file before calling mmioRename.  If the
-      destination file DOESN'T exist, the delete will fail silently.  Let's also be
-      careful not to lose our previous error code.
-    */
-    tmpRet = GetLastError();
-    DeleteFileW (lpParms->lpfilename);
-    SetLastError(tmpRet);
-
-    /* FIXME: Open file.wav; Save; must not rename the original file.
-     * Nor must Save a.wav; Save b.wav rename a. */
-    if (0 == mmioRenameW(wmw->lpFileName, lpParms->lpfilename, 0, 0 )) {
-	ret = MMSYSERR_NOERROR;
-    }
+    ret = WAVE_mciWriteFile(wmw, lpParms->lpfilename);
 
     if (MMSYSERR_NOERROR==ret && (dwFlags & MCI_NOTIFY))
 	WAVE_mciNotify(lpParms->dwCallback, wmw, MCI_NOTIFY_SUCCESSFUL);
 
-    if (ret == MMSYSERR_NOERROR)
-        ret = WAVE_mciOpenFile(wmw, lpParms->lpfilename);
-
     return ret;
+}
+
+/**************************************************************************
+ *				WAVE_mciDelete		[internal]
+ */
+static DWORD WAVE_mciDelete(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_WAVE_DELETE_PARMS lpParms)
+{
+    WINE_MCIWAVE*	wmw = WAVE_mciGetOpenDev(wDevID);
+    DWORD		from, to, dwRet;
+
+    TRACE("(%u, %08lX, %p);\n", wDevID, dwFlags, lpParms);
+
+    if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
+    if (!wmw->hFile)		return MCIERR_UNSUPPORTED_FUNCTION;
+
+    dwRet = WAVE_mciStop(wDevID, MCI_WAIT, NULL);
+    if (dwRet != MMSYSERR_NOERROR) return dwRet;
+
+    from = wmw->dwPosition;
+    to = wmw->ckWaveData.cksize;
+    if (lpParms && (dwFlags & MCI_FROM))
+	from = WAVE_ConvertTimeFormatToByte(wmw, lpParms->dwFrom);
+    if (lpParms && (dwFlags & MCI_TO))
+	to = WAVE_ConvertTimeFormatToByte(wmw, lpParms->dwTo);
+    if (from > to || to > wmw->ckWaveData.cksize)
+	return MCIERR_OUTOFRANGE;
+
+    from -= from % wmw->lpWaveFormat->nBlockAlign;
+    /* TODO: delete a range that does not reach the end of the data */
+    if (to != wmw->ckWaveData.cksize)
+	return MCIERR_UNSUPPORTED_FUNCTION;
+
+    wmw->ckWaveData.cksize = from;
+    if (wmw->dwPosition > from)
+	wmw->dwPosition = from;
+
+    if (lpParms && (dwFlags & MCI_NOTIFY))
+	WAVE_mciNotify(lpParms->dwCallback, wmw, MCI_NOTIFY_SUCCESSFUL);
+
+    return MMSYSERR_NOERROR;
 }
 
 /**************************************************************************
@@ -1540,7 +1676,10 @@ static DWORD WAVE_mciStatus(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_STATUS_PARM
 	    break;
 	case MCI_STATUS_MODE:
 	    TRACE("MCI_STATUS_MODE => %u\n", wmw->dwStatus);
-	    lpParms->dwReturn = MAKEMCIRESOURCE(wmw->dwStatus, wmw->dwStatus);
+	    if (wmw->fCued && wmw->dwStatus == MCI_MODE_STOP)
+		lpParms->dwReturn = MAKEMCIRESOURCE(MCI_MODE_PAUSE, MCI_MODE_PAUSE);
+	    else
+		lpParms->dwReturn = MAKEMCIRESOURCE(wmw->dwStatus, wmw->dwStatus);
 	    ret = MCI_RESOURCE_RETURNED;
 	    break;
 	case MCI_STATUS_MEDIA_PRESENT:
@@ -1564,7 +1703,7 @@ static DWORD WAVE_mciStatus(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_STATUS_PARM
 	    }
 	    /* only one track in file is currently handled, so don't take care of MCI_TRACK flag */
 	    lpParms->dwReturn = WAVE_ConvertByteToTimeFormat(wmw,
-							     (dwFlags & MCI_STATUS_START) ? 0 : wmw->dwPosition);
+							     (dwFlags & MCI_STATUS_START) ? 0 : WAVE_mciPlayedPosition(wmw));
             TRACE("MCI_STATUS_POSITION %s => %Iu\n",
 		  (dwFlags & MCI_STATUS_START) ? "start" : "current", lpParms->dwReturn);
 	    break;
@@ -1800,6 +1939,7 @@ LRESULT CALLBACK MCIWAVE_DriverProc(DWORD_PTR dwDevID, HDRVR hDriv, UINT wMsg,
     case MCI_INFO:		return WAVE_mciInfo      (dwDevID, dwParam1, (LPMCI_INFO_PARMSW)       dwParam2);
     case MCI_SEEK:		return WAVE_mciSeek      (dwDevID, dwParam1, (LPMCI_SEEK_PARMS)        dwParam2);
     case MCI_SAVE:		return WAVE_mciSave	 (dwDevID, dwParam1, (LPMCI_SAVE_PARMSW)       dwParam2);
+    case MCI_DELETE:		return WAVE_mciDelete	 (dwDevID, dwParam1, (LPMCI_WAVE_DELETE_PARMS) dwParam2);
 	/* commands that should be supported */
     case MCI_LOAD:
     case MCI_FREEZE:
@@ -1813,7 +1953,6 @@ LRESULT CALLBACK MCIWAVE_DriverProc(DWORD_PTR dwDevID, HDRVR hDriv, UINT wMsg,
     case MCI_ESCAPE:
     case MCI_COPY:
     case MCI_CUT:
-    case MCI_DELETE:
     case MCI_PASTE:
 	FIXME("Unsupported command [%u]\n", wMsg);
 	break;

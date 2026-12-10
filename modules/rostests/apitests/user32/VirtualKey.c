@@ -68,7 +68,16 @@ static void testMapVirtualKey()
     }
 }
 
+static void testVkKeyScan(void)
+{
+    ok(GetKeyboardLayout(0) != NULL, "The thread has no keyboard layout\n");
+    ok(VkKeyScanW(L'\r') == VK_RETURN, "VkKeyScanW('\\r') returned %#x\n", VkKeyScanW(L'\r'));
+    ok(VkKeyScanW(L' ') == VK_SPACE, "VkKeyScanW(' ') returned %#x\n", VkKeyScanW(L' '));
+    ok(VkKeyScanW(L'a') == 'A', "VkKeyScanW('a') returned %#x\n", VkKeyScanW(L'a'));
+}
+
 START_TEST(VirtualKey)
 {
     testMapVirtualKey();
+    testVkKeyScan();
 }

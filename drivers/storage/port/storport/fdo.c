@@ -946,6 +946,7 @@ PortFdoScanBus(
         {
             DPRINT("  Scanning target %ld:%ld\n", Bus, Target);
 
+            /* TODO: probe a known target again and stop reporting it once it is gone (a surprise-removed disk stays) */
             if (PortFdoHasTarget(DeviceExtension, Bus, Target))
                 continue;
 

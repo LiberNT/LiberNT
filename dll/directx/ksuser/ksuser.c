@@ -250,6 +250,48 @@ KsCreateTopologyNode(HANDLE ParentHandle,
                                 NodeHandle);
 }
 
+/* FIXME: no device broker: the HRESULT variants create the object directly, as the Win32 variants do. */
+KSDDKAPI
+HRESULT
+WINAPI
+KsCreateAllocator2(HANDLE ConnectionHandle,
+                   PKSALLOCATOR_FRAMING AllocatorFraming,
+                   PHANDLE AllocatorHandle)
+{
+    return HRESULT_FROM_WIN32(KsCreateAllocator(ConnectionHandle, AllocatorFraming, AllocatorHandle));
+}
+
+KSDDKAPI
+HRESULT
+NTAPI
+KsCreateClock2(HANDLE ConnectionHandle,
+               PKSCLOCK_CREATE ClockCreate,
+               PHANDLE ClockHandle)
+{
+    return HRESULT_FROM_WIN32(KsCreateClock(ConnectionHandle, ClockCreate, ClockHandle));
+}
+
+KSDDKAPI
+HRESULT
+WINAPI
+KsCreatePin2(HANDLE FilterHandle,
+             PKSPIN_CONNECT Connect,
+             ACCESS_MASK DesiredAccess,
+             PHANDLE ConnectionHandle)
+{
+    return HRESULT_FROM_WIN32(KsCreatePin(FilterHandle, Connect, DesiredAccess, ConnectionHandle));
+}
+
+KSDDKAPI
+HRESULT
+WINAPI
+KsCreateTopologyNode2(HANDLE ParentHandle,
+                      PKSNODE_CREATE NodeCreate,
+                      ACCESS_MASK DesiredAccess,
+                      PHANDLE NodeHandle)
+{
+    return HRESULT_FROM_WIN32(KsCreateTopologyNode(ParentHandle, NodeCreate, DesiredAccess, NodeHandle));
+}
 
 BOOL
 APIENTRY

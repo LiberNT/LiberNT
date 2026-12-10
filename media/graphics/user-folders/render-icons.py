@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render the Papirus icons in papirus/, the Fluent icons in fluent/, the
-Adwaita icons in adwaita/, the MoreWaita icons in morewaita/ and the Oxygen
-icons in oxygen/ as Windows icon resources.
+Adwaita icons in adwaita/, the MoreWaita icons in morewaita/, the Fluent UI
+System Icons in fluentui/ and the Oxygen icons in oxygen/ as Windows icon
+resources.
 
 Requires Pillow, NumPy and resvg-py. Each frame is rasterized from the
 Papirus design size nearest above it. BADGED icons draw a Papirus emblem,
@@ -88,6 +89,9 @@ ADWAITA = (
 )
 MOREWAITA = (
     ("device_pci", ("dll/win32/setupapi/res/1.ico",)),
+)
+FLUENTUI = (
+    ("settings", ("base/applications/systemsettings/res/systemsettings.ico",)),
 )
 OXYGEN = (
     ("computer", ("dll/win32/devmgr/resources/computer.ico",)),
@@ -221,6 +225,16 @@ def main():
         for target in targets:
             write_frames(frames, root / target)
             print(f"morewaita {name} -> {target}")
+    fluentui = {}
+    for source in json.loads((assets / "fluentui/sources.json").read_text()):
+        fluentui.setdefault(source["name"], {})[source["size"]] = assets / "fluentui" / source["file"]
+    for name, targets in FLUENTUI:
+        available = sorted(fluentui[name])
+        frames = [render(fluentui[name][next((d for d in available if d >= size), available[-1])], size)
+                  for size in SIZES]
+        for target in targets:
+            write_frames(frames, root / target)
+            print(f"fluentui {name} -> {target}")
     oxygen = {}
     for source in json.loads((assets / "oxygen/sources.json").read_text()):
         oxygen.setdefault(source["name"], {})[source["size"]] = assets / "oxygen" / source["file"]

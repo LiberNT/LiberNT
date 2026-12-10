@@ -821,6 +821,93 @@ static void TestDesktopFolderNotifications(void)
     }
 }
 
+#define BURST_FOLDERS 16
+#define BURST_WAIT_MS 10000
+
+static void WaitDesktopFolders(IFolderView *view, IShellFolder *desktop, WCHAR (*names)[80], const BOOL *made,
+                               UINT count, BOOL visible, BOOL *seen)
+{
+    DWORD start = GetTickCount();
+    BOOL all;
+    do
+    {
+        all = TRUE;
+        for (UINT i = 0; i < count; i++)
+        {
+            if (!made[i] || seen[i])
+                continue;
+            CComHeapPtr<ITEMID_CHILD> pidl;
+            BOOL valid;
+            BOOL found = FindViewItem(view, desktop, names[i], &pidl, &valid);
+            if (valid && found == visible)
+                seen[i] = TRUE;
+            else
+                all = FALSE;
+        }
+        if (!all)
+            Sleep(100);
+    } while (!all && GetTickCount() - start < BURST_WAIT_MS);
+}
+
+static void TestDesktopFolderBurst(void)
+{
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    WCHAR dirs[2][MAX_PATH], guid[40];
+    WCHAR names[2 * BURST_FOLDERS][80], paths[2 * BURST_FOLDERS][MAX_PATH];
+    BOOL made[2 * BURST_FOLDERS] = { FALSE }, seen[2 * BURST_FOLDERS] = { FALSE };
+    UINT count = BURST_FOLDERS, i;
+    GUID id;
+
+    if (!OpenOrdinaryDesktop(view, desktop, dirs[0]))
+        return;
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, guid, _countof(guid)))
+    {
+        ok(FALSE, "Could not construct unique Desktop folder names\n");
+        return;
+    }
+    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dirs[1])))
+        count = 2 * BURST_FOLDERS;
+    else
+        skip("No public Desktop\n");
+
+    for (i = 0; i < count; i++)
+    {
+        StringCchPrintfW(names[i], _countof(names[i]), L"burst-%s-%u", guid, i);
+        StringCchPrintfW(paths[i], _countof(paths[i]), L"%s\\%s", dirs[count > BURST_FOLDERS ? i % 2 : 0], names[i]);
+    }
+    for (i = 0; i < count; i++)
+    {
+        made[i] = CreateDirectoryW(paths[i], NULL);
+        if (!made[i] && GetLastError() == ERROR_ACCESS_DENIED && count > BURST_FOLDERS && i % 2)
+            continue;
+        ok(made[i], "CreateDirectoryW(%S) failed: %lu\n", paths[i], GetLastError());
+    }
+
+    WaitDesktopFolders(view, desktop, names, made, count, TRUE, seen);
+    for (i = 0; i < count; i++)
+    {
+        if (made[i])
+            ok(seen[i], "%S did not appear in the live Desktop view\n", paths[i]);
+    }
+
+    ZeroMemory(seen, sizeof(seen));
+    for (i = 0; i < count; i++)
+    {
+        if (made[i])
+        {
+            made[i] = RemoveDirectoryW(paths[i]);
+            ok(made[i], "RemoveDirectoryW(%S) failed: %lu\n", paths[i], GetLastError());
+        }
+    }
+    WaitDesktopFolders(view, desktop, names, made, count, FALSE, seen);
+    for (i = 0; i < count; i++)
+    {
+        if (made[i])
+            ok(seen[i], "%S remains in the live Desktop view\n", paths[i]);
+    }
+}
+
 START_TEST(DesktopFolderNotifications)
 {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -828,6 +915,7 @@ START_TEST(DesktopFolderNotifications)
     if (SUCCEEDED(hr))
     {
         TestDesktopFolderNotifications();
+        TestDesktopFolderBurst();
         CoUninitialize();
     }
 }

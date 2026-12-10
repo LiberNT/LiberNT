@@ -33,6 +33,7 @@ struct d2d_effect_impl
 
 HRESULT d2d_vertex_buffer_create(ID2D1VertexBuffer **buffer);
 HRESULT d2d_offset_transform_create(D2D1_POINT_2L offset, ID2D1OffsetTransform **transform);
+HRESULT d2d_effect_transform_node_create(ID2D1Effect *effect, ID2D1TransformNode **node);
 HRESULT d2d_blend_transform_create(UINT32 input_count, const D2D1_BLEND_DESCRIPTION *blend_desc,
         ID2D1BlendTransform **transform);
 HRESULT d2d_border_transform_create(D2D1_EXTEND_MODE mode_x, D2D1_EXTEND_MODE mode_y,

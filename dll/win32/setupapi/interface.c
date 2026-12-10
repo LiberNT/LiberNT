@@ -24,10 +24,8 @@
 /* Unicode constants */
 static const WCHAR AddInterface[]  = {'A','d','d','I','n','t','e','r','f','a','c','e',0};
 static const WCHAR ClassGUID[]  = {'C','l','a','s','s','G','U','I','D',0};
-static const WCHAR Control[]  = {'C','o','n','t','r','o','l',0};
 static const WCHAR DeviceInstance[]  = {'D','e','v','i','c','e','I','n','s','t','a','n','c','e',0};
 static const WCHAR DotInterfaces[]  = {'.','I','n','t','e','r','f','a','c','e','s',0};
-static const WCHAR Linked[]  = {'L','i','n','k','e','d',0};
 static const WCHAR SymbolicLink[]  = {'S','y','m','b','o','l','i','c','L','i','n','k',0};
 
 BOOL
@@ -64,21 +62,54 @@ DestroyDeviceInterface(
     return HeapFree(GetProcessHeap(), 0, deviceInterface);
 }
 
-static BOOL
-SETUP_IsInterfaceLinked(
-    HKEY hReferenceKey)
+/* An interface is present while the kernel lists it; the list comes from the PnP manager, not the registry */
+PWSTR
+SETUP_GetPresentInterfaces(
+    CONST GUID *InterfaceGuid)
 {
-    DWORD LinkedValue = 0, dwLength = sizeof(LinkedValue), dwRegType;
-    HKEY hControlKey;
-    BOOL Result = FALSE;
+    ULONG Length = 0;
+    PWSTR List;
 
-    if (RegOpenKeyExW(hReferenceKey, Control, 0, KEY_QUERY_VALUE, &hControlKey) == ERROR_SUCCESS)
+    if (CM_Get_Device_Interface_List_SizeW(&Length, (LPGUID)InterfaceGuid, NULL, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || Length < 2)
+        return NULL;
+    List = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
+    if (!List)
+        return NULL;
+    if (CM_Get_Device_Interface_ListW((LPGUID)InterfaceGuid, NULL, List, Length, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
     {
-        Result = RegQueryValueExW(hControlKey, Linked, NULL, &dwRegType, (LPBYTE)&LinkedValue, &dwLength) == ERROR_SUCCESS &&
-                 dwRegType == REG_DWORD && LinkedValue != 0;
-        RegCloseKey(hControlKey);
+        HeapFree(GetProcessHeap(), 0, List);
+        return NULL;
     }
-    return Result;
+    return List;
+}
+
+BOOL
+SETUP_IsInterfacePresent(
+    PCWSTR Present,
+    PCWSTR SymbolicLink)
+{
+    if (strlenW(SymbolicLink) <= 4)
+        return FALSE;
+    for (; Present && *Present; Present += strlenW(Present) + 1)
+    {
+        if (strlenW(Present) > 4 && !strcmpiW(Present + 4, SymbolicLink + 4))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+SETUP_IsReferencePresent(
+    HKEY hReferenceKey,
+    PCWSTR Present)
+{
+    WCHAR Link[MAX_PATH];
+    DWORD Length = sizeof(Link) - sizeof(WCHAR), Type;
+
+    if (RegQueryValueExW(hReferenceKey, SymbolicLink, NULL, &Type, (LPBYTE)Link, &Length) != ERROR_SUCCESS || Type != REG_SZ)
+        return FALSE;
+    Link[Length / sizeof(WCHAR)] = 0;
+    return SETUP_IsInterfacePresent(Present, Link);
 }
 
 static ULONG
@@ -171,7 +202,6 @@ SETUP_CreateInterfaceList(
     HKEY hInterfaceKey;      /* HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{GUID} */
     HKEY hDeviceInstanceKey; /* HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{GUID}\##?#{InstancePath} */
     HKEY hReferenceKey;      /* HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{GUID}\##?#{InstancePath}\#{ReferenceString} */
-    HKEY hControlKey;        /* HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{GUID}\##?#{InstancePath}\#{ReferenceString}\Control */
     HKEY hEnumKey;           /* HKLM\SYSTEM\CurrentControlSet\Enum */
     HKEY hKey;               /* HKLM\SYSTEM\CurrentControlSet\Enum\{Instance\Path} */
     LONG rc;
@@ -181,7 +211,7 @@ SETUP_CreateInterfaceList(
     DWORD i, j;
     DWORD dwLength, dwInstancePathLength;
     DWORD dwRegType;
-    DWORD LinkedValue;
+    PWSTR Present = SETUP_GetPresentInterfaces(InterfaceGuid);
     GUID ClassGuid;
     struct DeviceInfo *deviceInfo;
     PLIST_ENTRY ItemList;
@@ -347,7 +377,7 @@ SETUP_CreateInterfaceList(
                 rc = ERROR_GEN_FAILURE;
                 goto cleanup;
             }
-            if (OnlyPresentInterfaces && !SETUP_IsInterfaceLinked(hReferenceKey))
+            if (OnlyPresentInterfaces && !SETUP_IsReferencePresent(hReferenceKey, Present))
                 continue;
 
             /* We have found a device */
@@ -388,27 +418,8 @@ SETUP_CreateInterfaceList(
             }
 
             /* Step 3. Update flags */
-            rc = RegOpenKeyExW(hReferenceKey, Control, 0, KEY_QUERY_VALUE, &hControlKey);
-            if (rc != ERROR_SUCCESS)
-            {
-#if 0
-                if (OnlyPresentInterfaces)
-                {
-                    DestroyDeviceInterface(interfaceInfo);
-                    continue;
-                }
-                else
-                    interfaceInfo->Flags |= SPINT_REMOVED;
-#endif
-            }
-            else
-            {
-                dwLength = sizeof(DWORD);
-                if (RegQueryValueExW(hControlKey, Linked, NULL, &dwRegType, (LPBYTE)&LinkedValue, &dwLength) == ERROR_SUCCESS
-                    && dwRegType == REG_DWORD && LinkedValue)
-                    interfaceInfo->Flags |= SPINT_ACTIVE;
-                RegCloseKey(hControlKey);
-            }
+            if (SETUP_IsInterfacePresent(Present, pSymbolicLink))
+                interfaceInfo->Flags |= SPINT_ACTIVE;
 
             TRACE("Adding interface %s to list\n", debugstr_w(pSymbolicLink));
             InsertTailList(&deviceInfo->InterfaceListHead, &interfaceInfo->ListEntry);
@@ -427,6 +438,7 @@ cleanup:
         RegCloseKey(hInterfaceKey);
     HeapFree(GetProcessHeap(), 0, InstancePath);
     HeapFree(GetProcessHeap(), 0, pSymbolicLink);
+    HeapFree(GetProcessHeap(), 0, Present);
     return rc;
 }
 
@@ -584,10 +596,46 @@ SetupDiInstallDeviceInterfaces(
             goto cleanup;
         strcatW(SectionName, DotInterfaces);
 
+        {
+            static const WCHAR Include[] = {'I','n','c','l','u','d','e',0};
+            INFCONTEXT ContextInclude;
+            WCHAR IncludeName[MAX_PATH];
+            DWORD Field;
+
+            if (SetupFindFirstLineW(SelectedDriver->InfFileDetails->hInf, SectionName, Include, &ContextInclude))
+            {
+                for (Field = 1; Field <= SetupGetFieldCount(&ContextInclude); Field++)
+                {
+                    if (SetupGetStringFieldW(&ContextInclude, Field, IncludeName, ARRAY_SIZE(IncludeName), NULL))
+                        SetupOpenAppendInfFileW(IncludeName, SelectedDriver->InfFileDetails->hInf, NULL);
+                }
+            }
+        }
+
+        {
+            static const WCHAR Needs[] = {'N','e','e','d','s',0};
+            WCHAR NeedsSections[8][MAX_PATH];
+            INFCONTEXT ContextNeeds;
+            DWORD NeedsCount = 0;
+            DWORD SectionIndex;
+
+            if (SetupFindFirstLineW(SelectedDriver->InfFileDetails->hInf, SectionName, Needs, &ContextNeeds))
+            {
+                DWORD Field;
+
+                for (Field = 1; Field <= SetupGetFieldCount(&ContextNeeds) && NeedsCount < ARRAY_SIZE(NeedsSections); Field++)
+                {
+                    if (SetupGetStringFieldW(&ContextNeeds, Field, NeedsSections[NeedsCount], MAX_PATH, NULL))
+                        NeedsCount++;
+                }
+            }
+
         ret = TRUE;
+        for (SectionIndex = 0; ret && SectionIndex <= NeedsCount; SectionIndex++)
+        {
         Result = SetupFindFirstLineW(
             SelectedDriver->InfFileDetails->hInf,
-            SectionName,
+            SectionIndex < NeedsCount ? NeedsSections[SectionIndex] : SectionName,
             AddInterface,
             &ContextInterface);
         while (ret && Result)
@@ -649,6 +697,8 @@ cleanup:
             MyFree(InterfaceSection);
             InterfaceGuidString = ReferenceString = InterfaceSection = NULL;
             Result = SetupFindNextMatchLineW(&ContextInterface, AddInterface, &ContextInterface);
+        }
+        }
         }
     }
 

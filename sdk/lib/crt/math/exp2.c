@@ -22,12 +22,14 @@ exp2(
             return LARGE * TWO;
         }
         if (x <= -1075.0)
-        {
-            errno = ERANGE;
-            return TINY * TINY;
-        }
+            return 0.0;
         if (x < -1022.0)
-            return pow(TWO, x) + TINY * TINY;
+        {
+            /* The underflow is rounded to double here: in x87 extended range TINY * TINY does not underflow */
+            volatile double Underflow = TINY * TINY;
+
+            return pow(TWO, x) + Underflow;
+        }
     }
     return pow(TWO, x);
 }

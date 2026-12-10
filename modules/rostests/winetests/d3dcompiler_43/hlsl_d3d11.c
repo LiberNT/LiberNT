@@ -24,6 +24,8 @@
 #include "d3d11.h"
 #include "wine/test.h"
 
+#define D3DERR_INVALIDCALL 0x8876086c
+
 static HRESULT (WINAPI *pD3D11CreateDevice)(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver_type,
         HMODULE swrast, UINT flags, const D3D_FEATURE_LEVEL *feature_levels, UINT levels,
         UINT sdk_version, ID3D11Device **device_out, D3D_FEATURE_LEVEL *obtained_feature_level,
@@ -429,6 +431,41 @@ static void test_math(void)
 
     v = get_color_vec4(&test_context, 0, 0);
     ok(compare_vec4(&v, -12.43f, 9.833333f, 1.6f, 35.0f, 1),
+            "Got unexpected value {%.8e, %.8e, %.8e, %.8e}.\n", v.x, v.y, v.z, v.w);
+
+    ID3D11Buffer_Release(cb);
+    ID3D10Blob_Release(ps_code);
+    release_test_context(&test_context);
+}
+
+static void test_cast_vectorization(void)
+{
+    static const int uniforms[4] = {1000, 0, 0, 0};
+    struct test_context test_context;
+    ID3D10Blob *ps_code = NULL;
+    ID3D11Buffer *cb;
+    struct vec4 v;
+
+    static const char ps_source[] =
+        "uniform int4 i;\n"
+        "float4 main() : SV_TARGET\n"
+        "{\n"
+        "    int v = i.x;\n"
+        "    float f = (float)v;\n"
+        "    uint u = (uint)v;\n"
+        "    return float4(f, (float)(u % 512u), (float)(u / 512u), 0.0);\n"
+        "}";
+
+    if (!init_test_context(&test_context))
+        return;
+
+    ps_code = compile_shader(ps_source, "ps_4_0");
+    cb = create_buffer(test_context.device, D3D11_BIND_CONSTANT_BUFFER, sizeof(uniforms), uniforms);
+    ID3D11DeviceContext_PSSetConstantBuffers(test_context.immediate_context, 0, 1, &cb);
+    draw_quad(&test_context, ps_code);
+
+    v = get_color_vec4(&test_context, 0, 0);
+    ok(compare_vec4(&v, 1000.0f, 488.0f, 1.0f, 0.0f, 0),
             "Got unexpected value {%.8e, %.8e, %.8e, %.8e}.\n", v.x, v.y, v.z, v.w);
 
     ID3D11Buffer_Release(cb);
@@ -1197,10 +1234,55 @@ static void test_D3DCreateFunctionLinkingGraph(void)
 
 #endif /* D3D_COMPILER_VERSION >= 47 */
 
+static void test_invalid_target(void)
+{
+    static const char source[] =
+        "cbuffer cb : register(b1)\n"
+        "{\n"
+        "    float f1 : SV_POSITION;\n"
+        "    float f2 : COLOR0;\n"
+        "}\n";
+    static const struct
+    {
+        const char *entry_point;
+        const char *target;
+    }
+    tests[] =
+    {
+        {"", ""},
+        {"main", ""},
+        {"", "fx_9_9"},
+        {"main", "ps_9_9"},
+        {"main", "xx_4_0"},
+    };
+    ID3D10Blob *blob, *errors;
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        winetest_push_context("Entry \"%s\", target \"%s\"", tests[i].entry_point, tests[i].target);
+
+        blob = errors = (ID3D10Blob *)0xdeadbeef;
+        hr = D3DCompile(source, sizeof(source), NULL, NULL, NULL, tests[i].entry_point, tests[i].target,
+                0, 0, &blob, &errors);
+        ok(hr == D3DERR_INVALIDCALL, "Got hr %#lx.\n", hr);
+        ok(!blob, "Got blob %p.\n", blob);
+        ok(errors && errors != (ID3D10Blob *)0xdeadbeef, "Got errors %p.\n", errors);
+        if (errors && errors != (ID3D10Blob *)0xdeadbeef)
+            ID3D10Blob_Release(errors);
+        if (blob && blob != (ID3D10Blob *)0xdeadbeef)
+            ID3D10Blob_Release(blob);
+
+        winetest_pop_context();
+    }
+}
+
 START_TEST(hlsl_d3d11)
 {
     HMODULE mod;
 
+    test_invalid_target();
     test_reflection();
     test_semantic_reflection();
 #if D3D_COMPILER_VERSION >= 47
@@ -1217,6 +1299,7 @@ START_TEST(hlsl_d3d11)
 
     test_swizzle();
     test_math();
+    test_cast_vectorization();
     test_conditionals();
     test_trig();
     test_sampling();
