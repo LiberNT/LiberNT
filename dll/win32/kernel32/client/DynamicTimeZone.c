@@ -195,6 +195,7 @@ BaseGetTimeZoneInformationForYear(
     _In_ BOOL ForConversion)
 {
     DYNAMIC_TIME_ZONE_INFORMATION DynamicTimeZoneInformation;
+    BOOL UseCurrent = !pdtzi;
     K32_REG_TZI_FORMAT Data;
     WCHAR Year[16];
     HANDLE Key;
@@ -209,7 +210,7 @@ BaseGetTimeZoneInformationForYear(
         return FALSE;
     }
 
-    if (!pdtzi)
+    if (UseCurrent)
     {
         if (GetDynamicTimeZoneInformation(&DynamicTimeZoneInformation) == TIME_ZONE_ID_INVALID)
             return FALSE;
@@ -219,6 +220,13 @@ BaseGetTimeZoneInformationForYear(
     Status = K32OpenTimeZoneKey(pdtzi->TimeZoneKeyName, &Key);
     if (!NT_SUCCESS(Status))
     {
+        if (UseCurrent && (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND))
+        {
+            C_ASSERT(sizeof(*ptzi) == FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName));
+            RtlCopyMemory(ptzi, pdtzi, sizeof(*ptzi));
+            return TRUE;
+        }
+
         BaseSetLastNTError(Status);
         return FALSE;
     }

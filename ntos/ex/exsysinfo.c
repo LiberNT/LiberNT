@@ -225,7 +225,7 @@ ExpQueryDynamicTimeZone(
 
     RtlInitEmptyUnicodeString(&KeyName,
                               Dynamic->TimeZoneKeyName,
-                              sizeof(Dynamic->TimeZoneKeyName) - sizeof(WCHAR));
+                              sizeof(Dynamic->TimeZoneKeyName));
 
     RtlZeroMemory(Table, sizeof(Table));
     Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
@@ -241,6 +241,7 @@ ExpQueryDynamicTimeZone(
                                  NULL,
                                  NULL);
 
+    Dynamic->TimeZoneKeyName[RTL_NUMBER_OF(Dynamic->TimeZoneKeyName) - 1] = UNICODE_NULL;
     Dynamic->DynamicDaylightTimeDisabled = (Disabled != 0);
     ExReleaseTimeRefreshLock();
 }

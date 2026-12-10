@@ -86,6 +86,8 @@ CheckDynamicZone(
     _In_ BOOLEAN Disabled)
 {
     DYNAMIC_TIME_ZONE_INFORMATION Zone = {0}, Current;
+    TIME_ZONE_INFORMATION Rule;
+    SYSTEMTIME Now;
     FILETIME Before;
     ULONGLONG InterruptBefore;
     DWORD Id;
@@ -114,6 +116,19 @@ CheckDynamicZone(
        wine_dbgstr_w(Current.TimeZoneKeyName), wine_dbgstr_w(KeyName));
     ok(Current.DynamicDaylightTimeDisabled == Disabled, "Dynamic daylight disabled is %u, expected %u\n",
        Current.DynamicDaylightTimeDisabled, Disabled);
+
+    GetSystemTime(&Now);
+    ZeroMemory(&Rule, sizeof(Rule));
+    SetLastError(0xdeadbeef);
+    ok(GetTimeZoneInformationForYear(Now.wYear, NULL, &Rule),
+       "Getting the active rule failed: %lu\n", GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "Getting the active rule changed last error to %lu\n", GetLastError());
+    ok(Rule.Bias == Bias, "Active rule bias is %ld, expected %ld\n", Rule.Bias, Bias);
+
+    SetLastError(0xdeadbeef);
+    ok(!GetTimeZoneInformationForYear(Now.wYear, &Current, &Rule),
+       "Lookup accepted the explicit key %s\n", wine_dbgstr_w(KeyName));
+    ok(GetLastError() == ERROR_FILE_NOT_FOUND, "Explicit lookup returned error %lu\n", GetLastError());
 }
 
 START_TEST(TimeZoneKeepsTime)
@@ -123,7 +138,8 @@ START_TEST(TimeZoneKeepsTime)
     FILETIME Before;
     ULONGLONG InterruptBefore;
     LONG Bias;
-    DWORD Id;
+    WCHAR FullKey[ARRAYSIZE(Original.TimeZoneKeyName)];
+    DWORD Id, Index;
 
     if (!EnableTimeZonePrivilege())
     {
@@ -156,6 +172,11 @@ START_TEST(TimeZoneKeepsTime)
 
     CheckDynamicZone(L"LiberNT Test Zone Missing", Bias - 30, FALSE);
     CheckDynamicZone(L"", Bias + 30, TRUE);
+
+    for (Index = 0; Index < ARRAYSIZE(FullKey) - 1; ++Index)
+        FullKey[Index] = L'x';
+    FullKey[Index] = L'\0';
+    CheckDynamicZone(FullKey, Bias + 60, FALSE);
 
     QueryUnbiasedInterruptTime(&InterruptBefore);
     GetSystemTimeAsFileTime(&Before);
