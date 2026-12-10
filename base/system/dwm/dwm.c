@@ -17,6 +17,7 @@
 #include <libernt/ntdcomp.h>
 
 #include "backdrop.h"
+#include "canvas.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
 #include "gpucomp.h"
@@ -1446,7 +1447,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             forceFull = TRUE;
         }
 
-        if ((LONG)hdr->ScreenW != primW || (LONG)hdr->ScreenH != primH)
+        if (DwmCanvasMoved(primW, primH, g_originX, g_originY, (LONG)hdr->ScreenW, (LONG)hdr->ScreenH,
+                           GetSystemMetrics(SM_CXVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0,
+                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0))
         {
             LONG newPrimW = (LONG)hdr->ScreenW;
             LONG newPrimH = (LONG)hdr->ScreenH;
