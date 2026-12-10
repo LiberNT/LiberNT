@@ -68,6 +68,8 @@ extern void func_runtime_quick_exit_child(void);
 extern void func_runtime_fpieee(void);
 extern void func_runtime_fpieee_child(void);
 extern void func_runtime_fpreset(void);
+extern void func_runtime_purecall(void);
+extern void func_runtime_purecall_child(void);
 extern void func_runtime_resetstkoflw(void);
 extern void func_runtime_resetstkoflw_child(void);
 extern void func_string_casecmp(void);
@@ -436,6 +438,8 @@ const struct test winetest_testlist[] =
     { "runtime_exit_modes", func_runtime_exit_modes },
     { "runtime_exit_child", func_runtime_exit_child },
     { "runtime_quick_exit", func_runtime_quick_exit },
+    { "runtime_purecall", func_runtime_purecall },
+    { "runtime_purecall_child", func_runtime_purecall_child },
     { "runtime_quick_exit_child", func_runtime_quick_exit_child },
     { "runtime_fpieee", func_runtime_fpieee },
     { "runtime_fpieee_child", func_runtime_fpieee_child },
