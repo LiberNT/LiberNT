@@ -548,6 +548,44 @@ static void TriggerRexMemoryConvertInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerConvertFromInt64Inexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long InexactInteger = 0x20000000000001ULL;
+    static volatile double InitialDestination = 1.0;
+
+    __asm__ __volatile__("movq %[value], %%rax\n\t"
+                         "movsd %[initial], %%xmm0\n\t"
+                         "cvtsi2sd %%rax, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [value] "m" (InexactInteger), [initial] "m" (InitialDestination)
+                         : "rax", "xmm0", "memory");
+#else
+    unsigned long long Output = 0x4330000000000000ULL;
+    StoreDivideSinkBits(Output);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryConvertFromInt64Inexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long InexactInteger = 0x20000000000001ULL;
+    static volatile double InitialDestination = 1.0;
+
+    __asm__ __volatile__("movsd %[initial], %%xmm0\n\t"
+                         "cvtsi2sdq %[value], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [value] "m" (InexactInteger), [initial] "m" (InitialDestination)
+                         : "xmm0", "memory");
+#else
+    TriggerConvertFromInt64Inexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerConvertInvalid(void)
 {
 #if defined(_M_AMD64)
@@ -1968,7 +2006,14 @@ START_TEST(runtime_fpieee_child)
         {
             int TruncMode = strstr(Mode, "trunc") != NULL;
 
-            if (InvalidMode)
+            if (strstr(Mode, "cvtsi") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemoryConvertFromInt64Inexact();
+                else
+                    TriggerConvertFromInt64Inexact();
+            }
+            else if (InvalidMode)
             {
                 if (strstr(Mode, "64") != NULL)
                     TriggerConvert64Invalid();
@@ -2497,6 +2542,13 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "cvtrexreginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:2:0;");
     RunFpieeeCase(ExePath, "cvtrexmeminexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:0:1;");
     RunFpieeeCase(ExePath, "cvtrexmeminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:2:0;");
+    RunFpieeeCase(ExePath, "cvtsi64inexactexecute", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "cvtsi64inexactkeepresume", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "memcvtsi64inexactexecute", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "memcvtsi64inexactkeepresume", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:4a0000003f800000:0;");
+    RunFpieeeCase(ExePath, "cvtsi64inexactresume", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "memcvtsi64inexactresume", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:4a0000003f800000:0;");
+    RunFpieeeCase(ExePath, "rawcvtsi64inexactexecute", "raw:c000008f:0:0:-1:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "sqrtinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "sqrtinexactresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bc3:0;");
