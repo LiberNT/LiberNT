@@ -458,6 +458,50 @@ static void TestTimeZoneNames(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_
     FreeLibrary(Advapi32);
 }
 
+static void TestCurrentYearBoundary(void)
+{
+    static const SYSTEMTIME Dates[] =
+    {
+        { 2011, 12, 0, 31, 23, 30, 0, 0 },
+        { 2012, 1, 0, 1, 0, 0, 0, 0 },
+        { 2012, 1, 0, 1, 10, 0, 0, 0 },
+        { 2014, 1, 0, 1, 1, 30, 0, 0 },
+    };
+    BOOL (WINAPI * const Convert[])(const DYNAMIC_TIME_ZONE_INFORMATION *, const SYSTEMTIME *, LPSYSTEMTIME) =
+    {
+        pSystemTimeToTzSpecificLocalTimeEx,
+        pTzSpecificLocalTimeToSystemTimeEx,
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Info;
+    SYSTEMTIME Current, Explicit;
+    ULONG i, Direction;
+    BOOL Ret, ExplicitRet;
+
+    if (GetDynamicTimeZoneInformation(&Info) == TIME_ZONE_ID_INVALID ||
+        !Info.TimeZoneKeyName[0] || Info.DynamicDaylightTimeDisabled)
+    {
+        skip("The test requires a current dynamic time zone\n");
+        return;
+    }
+
+    trace("Current time zone %s\n", wine_dbgstr_w(Info.TimeZoneKeyName));
+    for (i = 0; i < ARRAY_SIZE(Dates); i++)
+    {
+        for (Direction = 0; Direction < ARRAY_SIZE(Convert); Direction++)
+        {
+            memset(&Current, 0xcc, sizeof(Current));
+            memset(&Explicit, 0xcc, sizeof(Explicit));
+            ExplicitRet = Convert[Direction](&Info, &Dates[i], &Explicit);
+            Ret = Convert[Direction](NULL, &Dates[i], &Current);
+            ok(Ret && ExplicitRet, "Boundary %lu, direction %lu returned %d and %d\n",
+               i, Direction, Ret, ExplicitRet);
+            ok(!memcmp(&Current, &Explicit, sizeof(Current)),
+               "Boundary %lu, direction %lu got %02u:%02u, expected %02u:%02u\n",
+               i, Direction, Current.wHour, Current.wMinute, Explicit.wHour, Explicit.wMinute);
+        }
+    }
+}
+
 START_TEST(GetTimeZoneInformationForYear)
 {
     static const struct
@@ -531,6 +575,7 @@ START_TEST(GetTimeZoneInformationForYear)
     TestAnnualTransitions();
     TestSeasonalTransitions();
     TestSameMonthTransitions();
+    TestCurrentYearBoundary();
 }
 
 static void TestCurrentZone(void)

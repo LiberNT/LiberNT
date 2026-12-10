@@ -625,7 +625,7 @@ SystemTimeToTzSpecificLocalTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
         return FALSE;
     FILETIME2LL(&FileTime, llTime)
 
-    if (ExplicitZone && TIME_GetAnnualBias(lpTimeZoneInformation, lpUniversalTime, llTime, FALSE, &lBias))
+    if (TIME_GetAnnualBias(lpTimeZoneInformation, lpUniversalTime, llTime, FALSE, &lBias))
     {
         llLocal = llTime - (LONGLONG)lBias * TICKSPERMIN;
         LL2FILETIME(llLocal, &LocalFileTime)
@@ -686,7 +686,7 @@ TzSpecificLocalTimeToSystemTimeEx(CONST DYNAMIC_TIME_ZONE_INFORMATION *lpTimeZon
         return FALSE;
     FILETIME2LL(&FileTime, llTime)
 
-    if (!ExplicitZone || !TIME_GetAnnualBias(lpTimeZoneInformation, lpLocalTime, llTime, TRUE, &lBias))
+    if (!TIME_GetAnnualBias(lpTimeZoneInformation, lpLocalTime, llTime, TRUE, &lBias))
     {
         if (!TIME_GetTimeZoneInformationForYear(lpTimeZoneInformation, lpLocalTime->wYear, ExplicitZone, &TzInfo))
             return FALSE;
