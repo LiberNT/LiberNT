@@ -8,6 +8,7 @@
 #include <apitest.h>
 
 #include <windows.h>
+#include <libernt/lnttheme.h>
 
 typedef struct _FOUND { HWND Window; DWORD ProcessId; } FOUND;
 
@@ -148,4 +149,81 @@ START_TEST(StartSearchCommand)
             CloseHandle(Process);
         }
     }
+}
+
+static HWND OpenStartMenu(void)
+{
+    BOOL Shown = FALSE;
+    int i;
+
+    for (i = 0; i < 5 && !Shown; i++)
+    {
+        Key(VK_LWIN, FALSE);
+        Key(VK_LWIN, TRUE);
+        Shown = WaitFor(StartMenuShown, NULL, 4000);
+    }
+    return Shown ? VisibleStartMenu() : NULL;
+}
+
+/* The search field's empty area shows the field's own fill, never the menu's glass behind it */
+START_TEST(StartSearchField)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    typedef HRESULT(WINAPI * PFN_FLUSH)(VOID);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
+    WCHAR Previous[MAX_PATH] = L"";
+    DWORD Size = sizeof(Previous);
+    ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
+    HWND Menu, Edit;
+    RECT Box;
+    HDC Screen;
+    LONG Darkest = 255, X, Y;
+
+    if (!pApply || !pClear || !pFlush)
+    {
+        skip("The theme engine or DWM is not available\n");
+        return;
+    }
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
+        ERROR_SUCCESS)
+        Previous[0] = 0;
+    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
+    ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
+    Menu = OpenStartMenu();
+    ok(Menu != NULL, "the Windows key did not open the Start menu\n");
+    if (!Menu)
+        goto Done;
+    ok(WaitFor(SearchBoxFocused, NULL, 10000), "the Start menu did not focus its search box\n");
+    Edit = FindWindowExW(Menu, NULL, L"EDIT", NULL);
+    ok(Edit != NULL && GetWindowRect(Edit, &Box), "the Start search box is missing\n");
+    if (!Edit)
+        goto Close;
+    RedrawWindow(Edit, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    ok(pFlush() == S_OK, "The painted frame could not be flushed\n");
+    Screen = GetDC(NULL);
+    for (Y = Box.top; Y < Box.bottom; Y++)
+    {
+        for (X = Box.left + (Box.right - Box.left) / 2; X < Box.right - 2; X += 7)
+        {
+            COLORREF Pixel = GetPixel(Screen, X, Y);
+
+            Darkest = min(Darkest, min(GetRValue(Pixel), min(GetGValue(Pixel), GetBValue(Pixel))));
+        }
+    }
+    ReleaseDC(NULL, Screen);
+    ok(Darkest >= 250, "The empty Start search field shows %ld at its darkest instead of its white fill\n", Darkest);
+Close:
+    Key(VK_ESCAPE, FALSE);
+    Key(VK_ESCAPE, TRUE);
+Done:
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+    if (Previous[0])
+        pApply(Previous);
+    else
+        pClear();
 }
