@@ -4747,12 +4747,14 @@ public:
     LRESULT OnKludgeItemRect(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         PTASK_ITEM TaskItem = FindTaskItem((HWND) wParam);
-        if (TaskItem && IsMinimizeTargetFor((HWND)wParam))
+        if (TaskItem)
         {
             RECT* prcMinRect = (RECT*) lParam;
             RECT rcItem = { 0 }, rcToolbar;
             INT iIndex = TaskItem->Index;
 
+            if (!IsMinimizeTargetFor((HWND)wParam))
+                return FALSE;
             if (iIndex < 0 && TaskItem->Group != NULL)
                 iIndex = TaskItem->Group->Index;
             if (iIndex < 0 || !m_TaskBar.GetItemRect(iIndex, &rcItem))
