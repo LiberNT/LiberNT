@@ -114,6 +114,7 @@ list(APPEND SOURCE
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
+    IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
     JobUiWindowAccess.c
