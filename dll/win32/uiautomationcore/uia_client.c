@@ -4923,6 +4923,15 @@ HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockP
     return IDockProvider_SetDockPosition(provider, position);
 }
 
+HRESULT WINAPI ValuePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value)
+{
+    IValueProvider *provider = (IValueProvider *)uia_pattern_object_provider(pattern, UIA_ValuePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IValueProvider_SetValue(provider, value);
+}
+
 HRESULT WINAPI ScrollPattern_Scroll(HUIAPATTERNOBJECT pattern, enum ScrollAmount horizontal,
         enum ScrollAmount vertical)
 {
@@ -4940,6 +4949,36 @@ HRESULT WINAPI ScrollPattern_SetScrollPercent(HUIAPATTERNOBJECT pattern, double 
     if (!provider)
         return E_INVALIDARG;
     return IScrollProvider_SetScrollPercent(provider, horizontal, vertical);
+}
+
+HRESULT WINAPI SelectionItemPattern_Select(HUIAPATTERNOBJECT pattern)
+{
+    ISelectionItemProvider *provider = (ISelectionItemProvider *)uia_pattern_object_provider(pattern,
+            UIA_SelectionItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISelectionItemProvider_Select(provider);
+}
+
+HRESULT WINAPI SelectionItemPattern_AddToSelection(HUIAPATTERNOBJECT pattern)
+{
+    ISelectionItemProvider *provider = (ISelectionItemProvider *)uia_pattern_object_provider(pattern,
+            UIA_SelectionItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISelectionItemProvider_AddToSelection(provider);
+}
+
+HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT pattern)
+{
+    ISelectionItemProvider *provider = (ISelectionItemProvider *)uia_pattern_object_provider(pattern,
+            UIA_SelectionItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISelectionItemProvider_RemoveFromSelection(provider);
 }
 
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)

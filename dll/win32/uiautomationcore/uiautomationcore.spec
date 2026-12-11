@@ -20,9 +20,9 @@
 @ stdcall ScrollItemPattern_ScrollIntoView(ptr)
 @ stdcall ScrollPattern_Scroll(ptr long long)
 @ stdcall ScrollPattern_SetScrollPercent(ptr double double)
-@ stub SelectionItemPattern_AddToSelection
-@ stub SelectionItemPattern_RemoveFromSelection
-@ stub SelectionItemPattern_Select
+@ stdcall SelectionItemPattern_AddToSelection(ptr)
+@ stdcall SelectionItemPattern_RemoveFromSelection(ptr)
+@ stdcall SelectionItemPattern_Select(ptr)
 @ stub SynchronizedInputPattern_Cancel
 @ stub SynchronizedInputPattern_StartListening
 @ stub TextPattern_GetSelection
@@ -97,7 +97,7 @@
 @ stub UiaSetFocus
 @ stub UiaTextRangeRelease
 #@ stub UpdateErrorLoggingCallback
-@ stub ValuePattern_SetValue
+@ stdcall ValuePattern_SetValue(ptr wstr)
 @ stdcall VirtualizedItemPattern_Realize(ptr)
 @ stdcall WindowPattern_Close(ptr)
 @ stdcall WindowPattern_SetWindowVisualState(ptr long)

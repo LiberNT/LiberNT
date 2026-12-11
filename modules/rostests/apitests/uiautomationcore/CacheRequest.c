@@ -97,6 +97,10 @@ static HRESULT WINAPI Simple_get_ProviderOptions(IRawElementProviderSimple *ifac
 }
 
 static LONG poll_property_calls, poll_pattern_calls, poll_pattern_ref = 1;
+static BOOL test_native_value, native_value_read_only;
+static HRESULT native_value_status;
+static unsigned int native_value_calls, native_value_read_only_calls;
+static WCHAR native_value_text[32];
 
 static HRESULT WINAPI PollValue_QueryInterface(IValueProvider *iface, REFIID iid, void **out)
 {
@@ -120,7 +124,11 @@ static ULONG WINAPI PollValue_Release(IValueProvider *iface)
 
 static HRESULT WINAPI PollValue_SetValue(IValueProvider *iface, LPCWSTR value)
 {
-    return E_NOTIMPL;
+    if (!test_native_value)
+        return E_NOTIMPL;
+    native_value_calls++;
+    lstrcpynW(native_value_text, value, ARRAY_SIZE(native_value_text));
+    return native_value_status;
 }
 
 static HRESULT WINAPI PollValue_get_Value(IValueProvider *iface, BSTR *out)
@@ -131,7 +139,9 @@ static HRESULT WINAPI PollValue_get_Value(IValueProvider *iface, BSTR *out)
 
 static HRESULT WINAPI PollValue_get_IsReadOnly(IValueProvider *iface, BOOL *out)
 {
-    *out = TRUE;
+    if (test_native_value)
+        native_value_read_only_calls++;
+    *out = !test_native_value || native_value_read_only;
     return S_OK;
 }
 
@@ -814,6 +824,78 @@ static IItemContainerProviderVtbl item_container_vtbl =
 
 static IItemContainerProvider item_container_provider = {&item_container_vtbl};
 
+static BOOL show_native_selection;
+static HRESULT native_selection_status;
+static unsigned int native_selection_operation;
+static BOOL native_selected;
+
+static HRESULT WINAPI NativeSelection_QueryInterface(ISelectionItemProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ISelectionItemProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ISelectionItemProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI NativeSelection_AddRef(ISelectionItemProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI NativeSelection_Release(ISelectionItemProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI NativeSelection_Select(ISelectionItemProvider *iface)
+{
+    native_selection_operation = 1;
+    if (SUCCEEDED(native_selection_status))
+        native_selected = TRUE;
+    return native_selection_status;
+}
+
+static HRESULT WINAPI NativeSelection_AddToSelection(ISelectionItemProvider *iface)
+{
+    native_selection_operation = 2;
+    if (SUCCEEDED(native_selection_status))
+        native_selected = TRUE;
+    return native_selection_status;
+}
+
+static HRESULT WINAPI NativeSelection_RemoveFromSelection(ISelectionItemProvider *iface)
+{
+    native_selection_operation = 3;
+    if (SUCCEEDED(native_selection_status))
+        native_selected = FALSE;
+    return native_selection_status;
+}
+
+static HRESULT WINAPI NativeSelection_get_IsSelected(ISelectionItemProvider *iface, BOOL *out)
+{
+    *out = native_selected;
+    return S_OK;
+}
+
+static HRESULT WINAPI NativeSelection_get_SelectionContainer(ISelectionItemProvider *iface,
+        IRawElementProviderSimple **out)
+{
+    *out = &Root.IRawElementProviderSimple_iface;
+    IRawElementProviderSimple_AddRef(*out);
+    return S_OK;
+}
+
+static ISelectionItemProviderVtbl native_selection_vtbl =
+{
+    NativeSelection_QueryInterface, NativeSelection_AddRef, NativeSelection_Release,
+    NativeSelection_Select, NativeSelection_AddToSelection, NativeSelection_RemoveFromSelection,
+    NativeSelection_get_IsSelected, NativeSelection_get_SelectionContainer,
+};
+
+static ISelectionItemProvider native_selection_provider = {&native_selection_vtbl};
+
 static BOOL show_scroll_pattern;
 static HRESULT scroll_status;
 static unsigned int scroll_operation;
@@ -1248,6 +1330,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&table_item_provider;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_SelectionItemPatternId && show_native_selection && provider == &Child1)
+    {
+        *ret_val = (IUnknown *)&native_selection_provider;
+        ISelectionItemProvider_AddRef(&native_selection_provider);
     }
     if (pattern_id == UIA_ValuePatternId && provider->support_value)
     {
@@ -6657,6 +6744,131 @@ static HRESULT window_pattern_read(IUIAutomationWindowPattern *pattern, unsigned
     return hr;
 }
 
+static void test_native_value_selection(HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION};
+    static const char *selection_names[] =
+    {
+        "SelectionItemPattern_Select", "SelectionItemPattern_AddToSelection", "SelectionItemPattern_RemoveFromSelection",
+    };
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *set_value)(HUIAPATTERNOBJECT, LPCWSTR);
+    HRESULT (WINAPI *selection[ARRAY_SIZE(selection_names)])(HUIAPATTERNOBJECT);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HUIANODE node = NULL, item = NULL;
+    HUIAPATTERNOBJECT value_pattern = NULL, item_pattern = NULL;
+    unsigned int i, j;
+    BOOL stub;
+    HRESULT hr;
+    const WCHAR *text;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    set_value = (void *)GetProcAddress(module, "ValuePattern_SetValue");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && set_value && release_pattern, "Native Value exports are missing.\n");
+    if (!get_pattern || !set_value || !release_pattern)
+        return;
+    for (j = 0; j < ARRAY_SIZE(selection_names); j++)
+    {
+        selection[j] = (void *)GetProcAddress(module, selection_names[j]);
+        ok(!!selection[j], "Native selection export %s is missing.\n", selection_names[j]);
+        if (!selection[j])
+            return;
+    }
+    set_tree(hwnd, TRUE);
+    Root.support_value = TRUE;
+    test_native_value = show_native_selection = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting a native Value node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = UiaNodeFromProvider(&Child1.IRawElementProviderSimple_iface, &item);
+    ok(hr == S_OK && item, "Getting a native selection node returned %#lx, %p.\n", hr, item);
+    if (!item)
+        goto done;
+    hr = get_pattern(node, UIA_ValuePatternId, &value_pattern);
+    ok(hr == S_OK && value_pattern, "Getting a native Value object returned %#lx, %p.\n", hr, value_pattern);
+    if (!value_pattern)
+        goto done;
+    hr = get_pattern(item, UIA_SelectionItemPatternId, &item_pattern);
+    ok(hr == S_OK && item_pattern, "Getting a native SelectionItem object returned %#lx, %p.\n", hr, item_pattern);
+    if (!item_pattern)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        for (j = 0; j < 2; j++)
+        {
+            native_value_status = statuses[i];
+            native_value_read_only = j;
+            native_value_calls = native_value_read_only_calls = 0;
+            lstrcpyW(native_value_text, L"Initial");
+            text = i % 2 ? L"" : L"R\x00e9sum\x00e9";
+            stub = FALSE;
+            _SEH2_TRY
+            {
+                hr = set_value(value_pattern, text);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                stub = TRUE;
+            }
+            _SEH2_END;
+            ok(!stub, "Native Value SetValue is a stub.\n");
+            if (stub)
+                break;
+            ok(hr == native_value_status && native_value_calls == 1 && !native_value_read_only_calls &&
+                    !wcscmp(native_value_text, text),
+                    "Native SetValue case %u, read-only %u returned %#lx, setter calls %u, getter calls %u, text %ls.\n",
+                    i, j, hr, native_value_calls, native_value_read_only_calls, native_value_text);
+        }
+        if (stub)
+            break;
+    }
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        BOOL any_stub = FALSE;
+
+        native_selection_status = statuses[i];
+        native_selected = FALSE;
+        for (j = 0; j < ARRAY_SIZE(selection_names); j++)
+        {
+            native_selection_operation = 0;
+            stub = FALSE;
+            _SEH2_TRY
+            {
+                hr = selection[j](item_pattern);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                stub = TRUE;
+            }
+            _SEH2_END;
+            ok(!stub, "Native %s is a stub.\n", selection_names[j]);
+            any_stub |= stub;
+            if (!stub)
+                ok(hr == native_selection_status && native_selection_operation == j + 1 &&
+                        native_selected == (SUCCEEDED(native_selection_status) && j < 2),
+                        "%s case %u returned %#lx, operation %u, selected %d.\n",
+                        selection_names[j], i, hr, native_selection_operation, native_selected);
+        }
+        if (any_stub)
+            break;
+    }
+
+done:
+    if (item_pattern)
+        release_pattern(item_pattern);
+    if (value_pattern)
+        release_pattern(value_pattern);
+    if (item)
+        UiaNodeRelease(item);
+    if (node)
+        UiaNodeRelease(node);
+    Root.support_value = test_native_value = show_native_selection = FALSE;
+}
+
 static void test_native_scroll_actions(HWND hwnd)
 {
     static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
@@ -7373,6 +7585,7 @@ START_TEST(CacheRequest)
     test_native_item_container(hwnd);
     test_multiple_view_pattern(uia, hwnd);
     test_native_multiple_view(hwnd);
+    test_native_value_selection(hwnd);
     test_native_scroll_actions(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
