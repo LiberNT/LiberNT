@@ -430,6 +430,48 @@ static void TriggerPackedMultiplySingleInvalid(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerPackedMultiplySingleInvalidOther(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+        { 0x00000000U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+        { 0x7f800000U, 0x40800000U, 0x3f800000U, 0x3f800000U };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "mulps %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedMultiplySingleInvalidMulti12(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+        { 0x40000000U, 0x00000000U, 0x80000000U, 0x3f800000U };
+    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+        { 0x40800000U, 0x7f800000U, 0xff800000U, 0x3f800000U };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "mulps %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedDivideSingleInexact(void)
 {
 #if defined(_M_AMD64)
@@ -458,6 +500,48 @@ static void TriggerPackedDivideSingleZero(void)
         { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
     static volatile unsigned int Right[4] __attribute__((aligned(16))) =
         { 0x00000000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "divps %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedDivideSingleZeroOther(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+        { 0x3f8ccccdU, 0x40400000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+        { 0x00000000U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "divps %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedDivideSingleZeroMulti12(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+        { 0x40400000U, 0x3f8ccccdU, 0xbf8ccccdU, 0x3f800000U };
+    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+        { 0x40000000U, 0x00000000U, 0x80000000U, 0x3f800000U };
 
     __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
                          "movdqa %[right], %%xmm1\n\t"
@@ -4770,7 +4854,14 @@ START_TEST(runtime_fpieee_child)
             else if (InvalidMode)
             {
                 if (strstr(Mode, "mulps") != NULL)
-                    TriggerPackedMultiplySingleInvalid();
+                {
+                    if (strstr(Mode, "multi12") != NULL)
+                        TriggerPackedMultiplySingleInvalidMulti12();
+                    else if (strstr(Mode, "other") != NULL)
+                        TriggerPackedMultiplySingleInvalidOther();
+                    else
+                        TriggerPackedMultiplySingleInvalid();
+                }
                 else if (strstr(Mode, "mulss") != NULL)
                 {
                     if (MemoryMode)
@@ -5141,7 +5232,14 @@ START_TEST(runtime_fpieee_child)
             else if (strstr(Mode, "divps") != NULL)
             {
                 if (strstr(Mode, "zero") != NULL)
-                    TriggerPackedDivideSingleZero();
+                {
+                    if (strstr(Mode, "multi12") != NULL)
+                        TriggerPackedDivideSingleZeroMulti12();
+                    else if (strstr(Mode, "other") != NULL)
+                        TriggerPackedDivideSingleZeroOther();
+                    else
+                        TriggerPackedDivideSingleZero();
+                }
                 else
                     TriggerPackedDivideSingleInexact();
             }
@@ -5740,6 +5838,14 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subpsrawinexactkeepresume", "raw:c000008f:0:0:-1:1:40000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766663f00000000000000000000000001000000000000000000000000000000:3f8000003f666667:0;");
     RunFpieeeCase(ExePath, "mulpsrawinexactexecute", "raw:c000008f:0:0:1:1:60000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc8c3f0000000000000000000000000100000000000000000000000000000048e19a3f00000000000000000000000001000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "mulpsrawinexactkeepresume", "raw:c000008f:0:0:-1:1:60000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc8c3f0000000000000000000000000100000000000000000000000000000048e19a3f00000000000000000000000001000000000000000000000000000000:3f8000003f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulpsmulti12invalidrawexecute", "raw:c0000090:0:0:1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpsmulti12invalidrawkeepresume", "raw:c0000090:0:0:-1:2:60000000100000001c000000100000000000008000000000000000000000000001000000000000000000000000000000000080ff000000000000000000000000010000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000:41000000:0;");
+    RunFpieeeCase(ExePath, "divpsmulti12zeroinexactrawexecute", "raw:c000008e:0:0:1:1:80000000080000000900000008000000cdcc8c3f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000cdcc8c3f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "divpsmulti12zeroinexactrawkeepresume", "raw:c000008e:0:0:-1:2:80000000080000000900000008000000cdcc8cbf000000000000000000000000010000000000000000000000000000000000008000000000000000000000000001000000000000000000000000000000cdcc8cbf00000000000000000000000000000000000000000000000000000000:3f8ccccd3fc00000:0;");
+    RunFpieeeCase(ExePath, "mulpsotherinvalidrawexecute", "raw:c0000090:0:0:1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpsotherinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:4100000000000000:0;");
+    RunFpieeeCase(ExePath, "divpsotherzeroinexactrawexecute", "raw:c000008e:0:0:1:1:80000000080000000900000008000000cdcc8c3f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000cdcc8c3f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "divpsotherzeroinexactrawkeepresume", "raw:c000008e:0:0:-1:1:80000000080000000900000008000000cdcc8c3f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000cdcc8c3f00000000000000000000000000000000000000000000000000000000:3fc000003f8ccccd:0;");
     RunFpieeeCase(ExePath, "mulpsinvalidrawexecute", "raw:c0000090:0:0:1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "mulpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:3f80000000000000:0;");
     RunFpieeeCase(ExePath, "divpszeroinexactrawexecute", "raw:c000008e:0:0:1:1:80000000080000000900000008000000cdcc8c3f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000cdcc8c3f00000000000000000000000000000000000000000000000000000000:0:1;");
