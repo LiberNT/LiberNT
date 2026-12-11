@@ -1,0 +1,247 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Picking a theme in the Personalization drop-down with real mouse and keyboard input applies it
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <libernt/lnttheme.h>
+
+typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
+typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
+
+static VOID
+SettingsPath(PWSTR Path)
+{
+    GetWindowsDirectoryW(Path, MAX_PATH);
+    lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
+}
+
+typedef struct _COMBO_FIND
+{
+    HWND Parent;
+    HWND Top;
+    LONG TopY;
+} COMBO_FIND;
+
+static BOOL CALLBACK
+FindTopCombo(HWND Window, LPARAM Param)
+{
+    COMBO_FIND *Find = (COMBO_FIND *)Param;
+    WCHAR Class[32];
+    RECT Box;
+
+    if (GetParent(Window) != Find->Parent || !IsWindowVisible(Window) || !GetClassNameW(Window, Class, _countof(Class)) ||
+        lstrcmpiW(Class, L"ComboBox"))
+        return TRUE;
+    GetWindowRect(Window, &Box);
+    if (!Find->Top || Box.top < Find->TopY)
+    {
+        Find->Top = Window;
+        Find->TopY = Box.top;
+    }
+    return TRUE;
+}
+
+static HWND MenuShownWindow;
+
+static VOID CALLBACK
+MenuShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[64];
+
+    if (Object == OBJID_WINDOW && Window && GetClassNameW(Window, Class, _countof(Class)) &&
+        !lstrcmpW(Class, L"LiberNTSettingsMenu"))
+    {
+        MenuShownWindow = Window;
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+    }
+}
+
+static VOID
+ClickAt(LONG X, LONG Y)
+{
+    INPUT Input[3];
+    LONG Cx = GetSystemMetrics(SM_CXSCREEN) - 1, Cy = GetSystemMetrics(SM_CYSCREEN) - 1;
+
+    ZeroMemory(Input, sizeof(Input));
+    for (UINT i = 0; i < _countof(Input); i++)
+    {
+        Input[i].type = INPUT_MOUSE;
+        Input[i].mi.dx = MulDiv(X, 65535, Cx);
+        Input[i].mi.dy = MulDiv(Y, 65535, Cy);
+        Input[i].mi.dwFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE;
+    }
+    Input[1].mi.dwFlags |= MOUSEEVENTF_LEFTDOWN;
+    Input[2].mi.dwFlags |= MOUSEEVENTF_LEFTUP;
+    SendInput(_countof(Input), Input, sizeof(INPUT));
+}
+
+static VOID
+PressKeys(const WORD *Keys, UINT Count)
+{
+    INPUT Input[16];
+    UINT Used = 0;
+
+    ZeroMemory(Input, sizeof(Input));
+    for (UINT i = 0; i < Count && Used + 2 <= _countof(Input); i++)
+    {
+        Input[Used].type = INPUT_KEYBOARD;
+        Input[Used++].ki.wVk = Keys[i];
+        Input[Used].type = INPUT_KEYBOARD;
+        Input[Used].ki.wVk = Keys[i];
+        Input[Used++].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    SendInput(Used, Input, sizeof(INPUT));
+}
+
+static HWND
+OpenThemeMenu(HWND Window, HWND *Combo)
+{
+    COMBO_FIND Find = { Window, NULL, 0 };
+    RECT Box;
+    MSG Message;
+
+    EnumChildWindows(Window, FindTopCombo, (LPARAM)&Find);
+    *Combo = Find.Top;
+    if (!Find.Top)
+        return NULL;
+    GetWindowRect(Find.Top, &Box);
+    MenuShownWindow = NULL;
+    ClickAt((Box.left + Box.right) / 2, (Box.top + Box.bottom) / 2);
+    while (!MenuShownWindow && GetMessageW(&Message, NULL, 0, 0))
+        DispatchMessageW(&Message);
+    return MenuShownWindow;
+}
+
+static VOID
+WaitGlobalTheme(HKEY Key, HANDLE Changed, BOOL WantEmpty, PCWSTR Before)
+{
+    for (;;)
+    {
+        WCHAR Value[MAX_PATH];
+        DWORD Size = sizeof(Value);
+
+        ResetEvent(Changed);
+        RegNotifyChangeKeyValue(Key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, Changed, TRUE);
+        if (RegGetValueW(Key, NULL, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Value, &Size) != ERROR_SUCCESS)
+            Value[0] = 0;
+        if (WantEmpty ? !Value[0] : (Value[0] && lstrcmpiW(Value, Before)))
+            return;
+        WaitForSingleObject(Changed, INFINITE);
+    }
+}
+
+static VOID
+TestPickByInput(VOID)
+{
+    static const WORD PickFirst[] = { VK_HOME, VK_RETURN };
+    WCHAR Path[MAX_PATH], Command[MAX_PATH * 2], Before[MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info;
+    HWINEVENTHOOK Hook = NULL;
+    HANDLE Changed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HKEY Key = NULL;
+    HWND Window, Combo, Menu;
+    RECT Box;
+    UINT Dpi;
+    LONG Count, Target, Margin, X, Y;
+    DWORD Size;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL, &Key, NULL) !=
+        ERROR_SUCCESS)
+    {
+        ok(0, "The theme key could not be opened\n");
+        CloseHandle(Changed);
+        return;
+    }
+    SettingsPath(Path);
+    wsprintfW(Command, L"\"%s\" ms-settings:personalization", Path);
+    if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
+    {
+        ok(0, "systemsettings.exe did not start: %lu\n", GetLastError());
+        RegCloseKey(Key);
+        CloseHandle(Changed);
+        return;
+    }
+    WaitForInputIdle(Info.hProcess, INFINITE);
+    Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    ok(Window != NULL, "The Settings window is missing\n");
+    if (!Window)
+        goto Done;
+    Dpi = GetDpiForWindow(Window);
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, MenuShown, Info.dwProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The menu could not be watched\n");
+    if (!Hook)
+        goto Done;
+
+    Menu = OpenThemeMenu(Window, &Combo);
+    ok(Combo != NULL, "The Theme drop-down is missing\n");
+    ok(Menu != NULL, "Clicking the Theme drop-down did not open its list\n");
+    if (!Combo || !Menu)
+        goto Done;
+    Count = (LONG)SendMessageW(Combo, CB_GETCOUNT, 0, 0);
+    ok(Count > 2 && SendMessageW(Combo, CB_GETCURSEL, 0, 0) == 0,
+       "The Theme drop-down lists %ld themes with %ld picked instead of LiberNT first\n", Count,
+       (LONG)SendMessageW(Combo, CB_GETCURSEL, 0, 0));
+    if (Count <= 2)
+        goto Done;
+    Target = 2;
+    Margin = MulDiv(96, Dpi, 96);
+    GetWindowRect(Menu, &Box);
+    X = (Box.left + Box.right) / 2;
+    Y = Box.top + Margin + MulDiv(4, Dpi, 96) + Target * MulDiv(32, Dpi, 96) + MulDiv(16, Dpi, 96);
+    Size = sizeof(Before);
+    if (RegGetValueW(Key, NULL, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Before, &Size) != ERROR_SUCCESS)
+        Before[0] = 0;
+    ClickAt(X, Y);
+    WaitGlobalTheme(Key, Changed, FALSE, Before);
+    ok(!FindWindowW(L"LiberNTSettingsMenu", NULL) || !IsWindowVisible(FindWindowW(L"LiberNTSettingsMenu", NULL)),
+       "The list stayed open after a theme was clicked\n");
+    ok(SendMessageW(Combo, CB_GETCURSEL, 0, 0) == Target || !IsWindow(Combo),
+       "The drop-down shows item %ld after item %ld was clicked\n", (LONG)SendMessageW(Combo, CB_GETCURSEL, 0, 0), Target);
+
+    Menu = OpenThemeMenu(Window, &Combo);
+    ok(Menu != NULL, "Clicking the Theme drop-down a second time did not open its list\n");
+    if (!Menu)
+        goto Done;
+    PressKeys(PickFirst, _countof(PickFirst));
+    WaitGlobalTheme(Key, Changed, TRUE, NULL);
+    ok(SendMessageW(Combo, CB_GETCURSEL, 0, 0) == 0 || !IsWindow(Combo),
+       "The keyboard pick left item %ld shown instead of LiberNT\n", (LONG)SendMessageW(Combo, CB_GETCURSEL, 0, 0));
+
+Done:
+    if (Hook)
+        UnhookWinEvent(Hook);
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    WaitForSingleObject(Info.hProcess, INFINITE);
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+    RegCloseKey(Key);
+    CloseHandle(Changed);
+}
+
+START_TEST(ThemePick)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    WCHAR Saved[MAX_PATH];
+    DWORD Size = sizeof(Saved);
+
+    ok(Engine != NULL, "lnttheme.dll is missing\n");
+    if (!pClear || !pApply)
+        return;
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Saved, &Size) !=
+        ERROR_SUCCESS)
+        Saved[0] = 0;
+    pClear();
+    TestPickByInput();
+    pClear();
+    if (Saved[0])
+        pApply(Saved);
+}
