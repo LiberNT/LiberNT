@@ -1898,6 +1898,117 @@ static void TriggerMultiplySingleInexact(int Negative)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerBaseMemoryMultiplySingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f8ccccdULL;
+    static volatile float Right = 1.1f;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "mulss (%[base]), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [base] "a" (&Right)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplySingleInexact(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSibMemoryMultiplySingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f8ccccdULL;
+    static volatile float Operands[2] = { 0.0f, 1.1f };
+    size_t Index = 1;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "mulss (%[base],%[index],4), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [base] "a" (Operands), [index] "c" (Index)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplySingleInexact(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDisp8MemoryMultiplySingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f8ccccdULL;
+    static volatile float Operands[2] = { 0.0f, 1.1f };
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "mulss 4(%[base]), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [base] "a" (Operands)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplySingleInexact(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDisp32MemoryMultiplySingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f8ccccdULL;
+    static volatile float Operands[129] = { [128] = 1.1f };
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "mulss 512(%[base]), %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [base] "a" (Operands)
+                         : "xmm0", "memory");
+#else
+    TriggerMultiplySingleInexact(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRexRegisterMultiplySingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f8ccccdULL;
+    static volatile float Right = 1.1f;
+
+    __asm__ __volatile__("movsd %[left], %%xmm8\n\t"
+                         "movss %[right], %%xmm9\n\t"
+                         "mulss %%xmm9, %%xmm8\n\t"
+                         "movsd %%xmm8, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "xmm8", "xmm9", "memory");
+#else
+    TriggerMultiplySingleInexact(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRexMemoryMultiplySingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f8ccccdULL;
+    static volatile float Right = 1.1f;
+
+    __asm__ __volatile__("lea %[right], %%r8\n\t"
+                         "movsd %[left], %%xmm8\n\t"
+                         "mulss (%%r8), %%xmm8\n\t"
+                         "movsd %%xmm8, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "r8", "xmm8", "memory");
+#else
+    TriggerMultiplySingleInexact(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerMemoryMultiplySingleInexact(int Negative)
 {
 #if defined(_M_AMD64)
@@ -3661,6 +3772,18 @@ START_TEST(runtime_fpieee_child)
                             RoundingMode = 2;
                         TriggerMultiplySingleDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
                     }
+                    else if (strstr(Mode, "rexreg") != NULL)
+                        TriggerRexRegisterMultiplySingleInexact();
+                    else if (strstr(Mode, "rexmem") != NULL)
+                        TriggerRexMemoryMultiplySingleInexact();
+                    else if (strstr(Mode, "basemem") != NULL)
+                        TriggerBaseMemoryMultiplySingleInexact();
+                    else if (strstr(Mode, "sibmem") != NULL)
+                        TriggerSibMemoryMultiplySingleInexact();
+                    else if (strstr(Mode, "disp8mem") != NULL)
+                        TriggerDisp8MemoryMultiplySingleInexact();
+                    else if (strstr(Mode, "disp32mem") != NULL)
+                        TriggerDisp32MemoryMultiplySingleInexact();
                     else if (MemoryMode)
                         TriggerMemoryMultiplySingleInexact(strstr(Mode, "neg") != NULL);
                     else
@@ -4469,6 +4592,18 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subssdirinexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:2:1:9:1:1:0:3f8ccccd:0:0:0:0:3:0:111111113f666666:0;");
     RunFpieeeCase(ExePath, "subssdirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:2:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:0:1;");
     RunFpieeeCase(ExePath, "subssdirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:2:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:11111111bf666666:0;");
+    RunFpieeeCase(ExePath, "mulssbasememinexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssbasememinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulsssibmeminexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulsssibmeminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulssdisp8meminexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdisp8meminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulssdisp32meminexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdisp32meminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulssrexreginexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssrexreginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulssrexmeminexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssrexmeminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
     RunFpieeeCase(ExePath, "mulssinexactexecute", "fp:c000008f:0:0:1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:0:1;");
     RunFpieeeCase(ExePath, "mulssinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae148:0;");
     RunFpieeeCase(ExePath, "mulssinexactresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:111111113f9ae143:0;");
