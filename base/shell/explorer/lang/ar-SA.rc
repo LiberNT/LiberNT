@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "الإ&عدادات", IDM_SETTINGS
         BEGIN
+            MENUITEM "الإ&عدادات", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&لوحة التحكم", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "الأ&مان...", IDM_SECURITY, MFT_STRING, MFS_ENABLED
@@ -249,4 +250,5 @@ BEGIN
     IDS_SM2_RECENTFILES "الملفات الأخيرة"
     IDS_SM2_PLACES "الأماكن"
     IDS_SM2_NOFILES "لا توجد ملفات حديثة"
+    IDS_SM2_MORE "More"
 END

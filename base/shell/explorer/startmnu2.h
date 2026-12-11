@@ -28,12 +28,13 @@ struct SM2ITEM
     BOOL bExpanded;
     HICON hSmallIcon;
     HICON hLargeIcon;
+    HICON hTileIcon;
     BOOL bSmallTried;
     BOOL bTargetTried;
     CAtlArray<SM2ITEM*> Children;
 
     SM2ITEM() : Created(0), Written(0), bFolder(FALSE), bExpanded(FALSE), hSmallIcon(NULL), hLargeIcon(NULL),
-                bSmallTried(FALSE), bTargetTried(FALSE) {}
+                hTileIcon(NULL), bSmallTried(FALSE), bTargetTried(FALSE) {}
 
     ~SM2ITEM()
     {
@@ -47,6 +48,7 @@ struct SM2ITEM
         Children.SetCount(0);
         if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
         if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
+        if (hTileIcon) { DestroyIcon(hTileIcon); hTileIcon = NULL; }
         bSmallTried = FALSE;
         bTargetTried = FALSE;
         szTargetPath.Empty();
@@ -66,6 +68,35 @@ typedef struct _SM2_FLYOUT_PALETTE
     COLORREF AccentText;
 } SM2_FLYOUT_PALETTE;
 
+typedef struct _SM2_EARZU_PALETTE
+{
+    BOOL Dark;
+    COLORREF Back;
+    COLORREF Ink;
+    COLORREF Text1;
+    COLORREF Text2;
+    COLORREF Text3;
+    COLORREF SubtleHover;
+    COLORREF SubtlePressed;
+    COLORREF Tile;
+    COLORREF TileHover;
+    COLORREF ControlStroke;
+    COLORREF Divider;
+    COLORREF ControlAlt;
+    COLORREF Control;
+    COLORREF ControlHover;
+    COLORREF Input;
+    COLORREF InputFocus;
+    COLORREF Track;
+    COLORREF FatFill;
+    COLORREF FatIcon;
+    COLORREF Accent;
+    COLORREF OnAccent;
+    COLORREF AccentRing;
+} SM2_EARZU_PALETTE;
+
+#define SM2_EARZU_FLYOUT_CURVE DWM_TRANSITION_CURVE(26, 230, 51, 255)
+
 enum SM2SHUTCMD
 {
     SM2F_SHUTDOWN = 1,
@@ -77,11 +108,14 @@ enum SM2SHUTCMD
 };
 
 VOID StartMenu2_GetFlyoutPalette(OUT SM2_FLYOUT_PALETTE *pPal);
+BOOL StartMenu2_DockDesign(VOID);
+VOID StartMenu2_GetEarzuPalette(OUT SM2_EARZU_PALETTE *pPal);
+VOID StartMenu2_SetEarzuBackdrop(IN OUT SM2_EARZU_PALETTE *pPal, IN COLORREF crBack);
 VOID StartMenu2_DoPowerCommand(IN HWND hwndOwner, IN INT nCmd);
 BOOL StartMenu2_IsPowerCommandAllowed(IN INT nCmd);
 
 HRESULT StartMenu2_Create(IN ITrayWindow *Tray, IN HWND hwndTray);
-HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition);
+HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick);
 VOID StartMenu2_Hide(VOID);
 BOOL StartMenu2_IsVisible(VOID);
 VOID StartMenu2_RecordUsage(IN HWND hWnd);

@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include <math.h>
 #include <winver.h>
 #include <menuglyphs.h>
 #include <commoncontrols.h>
@@ -2079,6 +2080,34 @@ public:
         return g_TaskbarSettings.bSmallIcons && !IsModernTaskbar();
     }
 
+    LRESULT DockCell()
+    {
+        return m_Tray ? ::SendMessageW(m_Tray->GetHWND(), TWM_GETDOCKCELL, 0, 0) : 0;
+    }
+
+    INT DockGap(LRESULT Cell)
+    {
+        return MulDiv(2, LOWORD(Cell), 48);
+    }
+
+    VOID PlaceToolbar(LRESULT Cell)
+    {
+        RECT Client;
+        INT Top;
+
+        if (!m_TaskBar.m_hWnd || !GetClientRect(&Client))
+            return;
+        Top = Cell && Client.bottom > LOWORD(Cell) ? (Client.bottom - LOWORD(Cell)) / 2 : 0;
+        m_TaskBar.SetWindowPos(NULL, 0, Top, Client.right, Client.bottom - 2 * Top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    INT TaskIconSize()
+    {
+        LRESULT Cell = DockCell();
+
+        return Cell ? HIWORD(Cell) : GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON);
+    }
+
     VOID ApplyTaskRowHeight()
     {
         DWORD dwSize;
@@ -2112,6 +2141,8 @@ public:
     {
         HICON hIcon = NULL;
         BOOL bSmall = UseSmallTaskIcons();
+
+        /* FIXME: the dock's 36 px cells stretch this 32 px window icon instead of extracting the app icon at 36 px */
 
         /* Retrieve icon by sending a message */
 #define GET_ICON(type) \
@@ -2506,6 +2537,7 @@ public:
                 (!TaskGroup->szAppId[0] &&
                  ((szExePath[0] && TaskGroup->szExePath[0] &&
                    _wcsicmp(TaskGroup->szExePath, szExePath) == 0) ||
+                  /* FIXME: dwProcessId stays that of the last task to join, so a reused id joins another app's group */
                   (TaskGroup->dwTaskCount && TaskGroup->dwProcessId == dwProcessId) ||
                   (!szExePath[0] && !TaskGroup->szExePath[0] &&
                    TaskGroup->dwProcessId == dwProcessId))))
@@ -3017,8 +3049,25 @@ public:
         return FALSE;
     }
 
+    LRESULT OnGetIdealWidth(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        TBMETRICS tbm = { sizeof(tbm), TBMF_BUTTONSPACING };
+        LRESULT Cell = DockCell();
+        UINT uiMax = Cell ? LOWORD(Cell) :
+                     m_IsGroupingEnabled ? (UINT)ShellScaleForDpi(62) : GetSystemMetrics(SM_CXMINIMIZED);
+
+        if (m_ButtonCount <= 0)
+            return 0;
+        m_TaskBar.GetMetrics(&tbm);
+        if (Cell)
+            return m_ButtonCount * uiMax + (m_ButtonCount - 1) * DockGap(Cell) + MulDiv(4, LOWORD(Cell), 48);
+        return m_ButtonCount * uiMax + (m_ButtonCount - 1) * tbm.cxButtonSpacing;
+    }
+
     VOID UpdateButtonsSize(IN BOOL bRedrawDisabled)
     {
+        if (m_Tray)
+            ::SendMessageW(m_Tray->GetHWND(), TWM_DOCKCONTENTCHANGED, 0, 0);
         RECT rcClient;
         UINT uiRows, uiMax, uiMin, uiBtnsPerLine, ui;
         LONG NewBtnSize;
@@ -3026,14 +3075,12 @@ public:
 
         /* Update the size of the image list if needed */
         int cx, cy;
-        BOOL bSmall = UseSmallTaskIcons();
+        LRESULT Cell = DockCell();
+        INT IconSize = TaskIconSize();
         ImageList_GetIconSize(m_ImageList, &cx, &cy);
-        if (cx != GetSystemMetrics(bSmall ? SM_CXSMICON : SM_CXICON) ||
-            cy != GetSystemMetrics(bSmall ? SM_CYSMICON : SM_CYICON))
+        if (cx != IconSize || cy != IconSize)
         {
-            ImageList_SetIconSize(m_ImageList,
-                                  GetSystemMetrics(bSmall ? SM_CXSMICON : SM_CXICON),
-                                  GetSystemMetrics(bSmall ? SM_CYSMICON : SM_CYICON));
+            ImageList_SetIconSize(m_ImageList, IconSize, IconSize);
 
             /* SetIconSize removes all icons so we have to reinsert them */
             PTASK_ITEM TaskItem = m_TaskItems;
@@ -3060,6 +3107,16 @@ public:
         }
 
         ApplyTaskRowHeight();
+        m_TaskBar.SendMessageW(TB_SETBUTTONWIDTH, 0, Cell ? MAKELPARAM(LOWORD(Cell), LOWORD(Cell)) : 0);
+        if (Cell)
+        {
+            INT cyPad;
+
+            m_TaskBar.SendMessageW(TB_SETBITMAPSIZE, 0, MAKELPARAM(HIWORD(Cell), HIWORD(Cell)));
+            cyPad = (INT)HIWORD(m_TaskBar.SendMessageW(TB_GETBUTTONSIZE, 0, 0)) - HIWORD(Cell);
+            m_TaskBar.SendMessageW(TB_SETBITMAPSIZE, 0, MAKELPARAM(HIWORD(Cell), LOWORD(Cell) - cyPad));
+        }
+        PlaceToolbar(Cell);
         DWORD ButtonSize = (DWORD)m_TaskBar.SendMessageW(TB_GETBUTTONSIZE, 0, 0);
         m_ButtonSize.cy = HIWORD(ButtonSize);
 
@@ -3100,11 +3157,20 @@ public:
                     Horizontal, m_Theme != NULL,
                     uiRows, uiBtnsPerLine);
 
+                if (Cell)
+                {
+                    TBMETRICS tbm = { sizeof(tbm), TBMF_BUTTONSPACING };
+
+                    tbm.cxButtonSpacing = cxButtonSpacing = DockGap(Cell);
+                    m_TaskBar.SetMetrics(&tbm);
+                }
+
                 /* Determine the minimum and maximum width of a button */
                 uiMin = GetSystemMetrics(SM_CXSIZE) + (2 * GetSystemMetrics(SM_CXEDGE));
                 if (Horizontal)
                 {
-                    uiMax = m_IsGroupingEnabled ? (UINT)ShellScaleForDpi(62) : GetSystemMetrics(SM_CXMINIMIZED);
+                    uiMax = Cell ? LOWORD(Cell) :
+                            m_IsGroupingEnabled ? (UINT)ShellScaleForDpi(62) : GetSystemMetrics(SM_CXMINIMIZED);
 
                     /* Calculate the ideal width and make sure it's within the allowed range */
                     NewBtnSize = (rcClient.right - (uiBtnsPerLine * cxButtonSpacing)) / uiBtnsPerLine;
@@ -3239,9 +3305,7 @@ public:
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
         ReloadPlasmaStyle();
 
-        m_ImageList = ImageList_Create(GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON),
-                                       GetSystemMetrics(UseSmallTaskIcons() ? SM_CYSMICON : SM_CYICON),
-                                       ILC_COLOR32 | ILC_MASK, 0, 1000);
+        m_ImageList = ImageList_Create(TaskIconSize(), TaskIconSize(), ILC_COLOR32 | ILC_MASK, 0, 1000);
         m_TaskBar.SetImageList(m_ImageList);
         ApplyTaskRowHeight();
 
@@ -4188,7 +4252,7 @@ public:
         if (m_PlasmaStyle)
             Engine->CloseStyle(m_PlasmaStyle);
         m_PlasmaStyle = NULL;
-        if (Engine->OpenActiveStyle(0, &m_PlasmaStyle) != S_OK)
+        if (ShellOpenTaskbarStyle(0, &m_PlasmaStyle) != S_OK)
             m_PlasmaStyle = NULL;
     }
 
@@ -4211,6 +4275,68 @@ public:
         return TRUE;
     }
 
+    VOID DrawPlasmaStack(HDC hdc, const RECT *prcCell, INT Cell, BYTE Opacity)
+    {
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+        INT Stack = MulDiv(4, Cell, 48), Width = prcCell->right - prcCell->left, Height = prcCell->bottom - prcCell->top;
+        HBITMAP hbm = NULL;
+        BITMAP Bitmap;
+        HDC hdcMem;
+        HGDIOBJ hOld;
+        BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        double Radius = Width / 2.0, CenterX = Width / 2.0 - Stack, CenterY = Height / 2.0;
+        PCWSTR Prefix = L"hover";
+
+        if (Engine && m_PlasmaStyle && Engine->HasFrame(m_PlasmaStyle, L"widgets/tasks", L"stack") == S_OK)
+            Prefix = L"stack";
+        if (!Engine || !m_PlasmaStyle || Width <= 0 || Height <= 0 ||
+            FAILED(Engine->RenderFrame(m_PlasmaStyle, L"widgets/tasks", Prefix, LNT_FRAME_BORDER_ALL, Width, Height,
+                                       GetDeviceCaps(hdc, LOGPIXELSY), LntColorSetWindow, LntSvgStatusNormal, &hbm)) ||
+            !hbm)
+            return;
+        if (GetObjectW(hbm, sizeof(Bitmap), &Bitmap) == sizeof(Bitmap) && Bitmap.bmBits && Bitmap.bmBitsPixel == 32)
+        {
+            for (LONG y = 0; y < Bitmap.bmHeight; y++)
+            {
+                PBYTE Row = (PBYTE)Bitmap.bmBits + (SIZE_T)y * Bitmap.bmWidthBytes;
+
+                for (LONG x = 0; x < Bitmap.bmWidth; x++)
+                {
+                    double dx = x + 0.5 - CenterX, dy = y + 0.5 - CenterY;
+                    double Cover = (sqrt(dx * dx + dy * dy) - (Radius - 0.5)) / 0.5;
+                    ULONG Scale = Cover <= 0.0 ? 0 : Cover >= 1.0 ? Opacity : (ULONG)(Cover * Opacity + 0.5);
+
+                    for (INT c = 0; c < 4; c++)
+                        Row[x * 4 + c] = (BYTE)((Row[x * 4 + c] * Scale + 127) / 255);
+                }
+            }
+            hdcMem = CreateCompatibleDC(hdc);
+            hOld = SelectObject(hdcMem, hbm);
+            GdiAlphaBlend(hdc, prcCell->left + Stack, prcCell->top, Width, Height, hdcMem, 0, 0, Width, Height, Blend);
+            SelectObject(hdcMem, hOld);
+            DeleteDC(hdcMem);
+        }
+        DeleteObject(hbm);
+    }
+
+    VOID DrawPlasmaRunning(HDC hdc, const RECT *prcCell)
+    {
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+        UINT Dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+        SIZE Dot;
+        RECT rc;
+
+        if (!Engine || !m_PlasmaStyle ||
+            Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running", Dpi, &Dot) != S_OK)
+            return;
+        rc.left = prcCell->left + ((prcCell->right - prcCell->left) - Dot.cx) / 2;
+        rc.bottom = prcCell->bottom - MulDiv(2, Dpi, 96);
+        rc.right = rc.left + Dot.cx;
+        rc.top = rc.bottom - Dot.cy;
+        Engine->DrawElement(m_PlasmaStyle, hdc, &rc, L"widgets/tasks", L"running", LntColorSetWindow,
+                            LntSvgStatusNormal);
+    }
+
     LRESULT DrawWin7TaskButtonWorker(IN OUT NMTBCUSTOMDRAW *nmtbcd, IN INT IconIndex, IN INT nLayers)
     {
         HDC hdc = nmtbcd->nmcd.hdc;
@@ -4224,10 +4350,14 @@ public:
         COLORREF crEdge = 0, crFace = 0;
         BOOL bFill = FALSE;
 
+        LRESULT Cell = m_PlasmaStyle ? DockCell() : 0;
+
         if (nLayers > 3)
             nLayers = 3;
-        if (nLayers > 1)
+        if (nLayers > 1 && !Cell)
             rcFace.right -= nStep * (nLayers - 1);
+        if (Cell && nLayers > 1 && (uState & (CDIS_CHECKED | CDIS_SELECTED | CDIS_HOT)))
+            DrawPlasmaStack(hdc, &rcFace, LOWORD(Cell), (uState & (CDIS_CHECKED | CDIS_SELECTED)) ? 255 : 153);
 
         BOOL bPlasma = DrawPlasmaTaskFrame(hdc, &rcFace, uState);
 
@@ -4309,6 +4439,8 @@ public:
             y = rcFace.top + ((rcFace.bottom - rcFace.top) - cy) / 2;
             ImageList_Draw(m_ImageList, IconIndex, hdc, x, y, ILD_TRANSPARENT);
         }
+        if (bPlasma && DockCell())
+            DrawPlasmaRunning(hdc, &rcFace);
 
         return CDRF_SKIPDEFAULT;
     }
@@ -4665,11 +4797,7 @@ public:
         szClient.cx = LOWORD(lParam);
         szClient.cy = HIWORD(lParam);
         if (m_TaskBar.m_hWnd != NULL)
-        {
-            m_TaskBar.SetWindowPos(NULL, 0, 0, szClient.cx, szClient.cy, SWP_NOZORDER);
-
             UpdateButtonsSize(FALSE);
-        }
         return TRUE;
     }
 
@@ -5154,6 +5282,7 @@ public:
         MESSAGE_HANDLER(TSWM_TASKDRAGMOVE, OnTaskDragMove)
         MESSAGE_HANDLER(TSWM_TASKDRAGEND, OnTaskDragEnd)
         MESSAGE_HANDLER(TSWM_MARKFULLSCREEN, OnMarkFullscreen)
+        MESSAGE_HANDLER(TSWM_GETIDEALWIDTH, OnGetIdealWidth)
         MESSAGE_HANDLER(WM_COPYDATA, OnCopyData)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
     END_MSG_MAP()

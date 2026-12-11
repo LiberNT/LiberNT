@@ -23,7 +23,19 @@
 
 import "systemmediatransportcontrolsinterop.idl";
 import "windows.media.idl";
+#ifdef __REACTOS__
+import "windows.media.control.idl";
+#endif
 
 namespace Windows.Media {
     runtimeclass SystemMediaTransportControls;
+#ifdef __REACTOS__
+    runtimeclass SystemMediaTransportControlsTimelineProperties;
+#endif
 }
+#ifdef __REACTOS__
+
+namespace Windows.Media.Control {
+    runtimeclass GlobalSystemMediaTransportControlsSessionManager;
+}
+#endif
