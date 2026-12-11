@@ -1015,6 +1015,89 @@ VmWorkingSetList(void)
     WorldDestroy(&World);
 }
 
+_Thread_local ULONG64 VmVadNextCalls;
+PMI_VAD_NODE __real_MiVadNext(PMI_VAD_NODE Node);
+
+PMI_VAD_NODE
+__wrap_MiVadNext(PMI_VAD_NODE Node)
+{
+    VmVadNextCalls++;
+    return __real_MiVadNext(Node);
+}
+
+static int
+VmCompareAddress(const void *Left, const void *Right)
+{
+    ULONG64 A = *(const ULONG64 *)Left, B = *(const ULONG64 *)Right;
+
+    return (A > B) - (A < B);
+}
+
+static void
+VmWorkingSetListCost(void)
+{
+    enum { Small = 512, Chunk = 64 };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    MI_WORKING_SET_ENTRY Entries[Chunk];
+    ULONG64 Bases[Small + 1], Big = 0, BigSize, BigPage, Address, Reads, Visits;
+    ULONG Index, Count, Total = 0, Chunks = 0, Expected = 0;
+    BOOLEAN More;
+
+    WorldCreate(&World, 4096, 1, 100000);
+    ProcessCreate(&World, &A);
+    for (Index = 0; Index < Small; Index++)
+    {
+        Bases[Index] = 0;
+        CHECK(NT_SUCCESS(Alloc(&A, &Bases[Index], PAGE_SIZE, MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE)));
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Bases[Index], Index + 1)));
+    }
+    BigSize = (sizeof(MI_PTE) == 8) ? (64ULL << 30) : (1ULL << 30);
+    CHECK(NT_SUCCESS(Alloc(&A, &Big, BigSize, MI_MEM_RESERVE, MI_PROT_READWRITE)));
+    BigPage = Big + BigSize / 2;
+    CHECK(NT_SUCCESS(Alloc(&A, &BigPage, PAGE_SIZE, MI_MEM_COMMIT, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, BigPage, 1)));
+    Bases[Small] = BigPage;
+    qsort(Bases, Small + 1, sizeof(Bases[0]), VmCompareAddress);
+
+    Address = 0;
+    MachinePteReads = 0;
+    VmVadNextCalls = 0;
+    do
+    {
+        CHECK(NT_SUCCESS(MiQueryWorkingSetList(&A, &Address, Entries, Chunk, &Count, &More)));
+        CHECK(Count <= Chunk && (!More || Count == Chunk));
+        for (Index = 0; Index < Count; Index++, Total++)
+        {
+            if (Total <= Small && Entries[Index].VirtualAddress == Bases[Total])
+                Expected++;
+            CHECK(!Entries[Index].Shared && Entries[Index].ShareCount == 1);
+            CHECK(Entries[Index].Protection == MI_PROT_READWRITE);
+        }
+        Chunks++;
+    } while (More && Chunks <= Small);
+    Reads = MachinePteReads;
+    Visits = VmVadNextCalls;
+
+    CHECK(Total == Small + 1 && Expected == Small + 1);
+    CHECK(Chunks == (Small + 1 + Chunk - 1) / Chunk);
+    CHECK(Visits <= Small + 2 * Chunks);
+    CHECK(Reads <= 24ULL * (Small + 1) + 64ULL * Chunks);
+    if (Visits > Small + 2 * Chunks || Reads > 24ULL * (Small + 1) + 64ULL * Chunks)
+        fprintf(stderr, "VmWorkingSetListCost: chunks=%u vad_visits=%llu pte_reads=%llu\n", Chunks,
+                (unsigned long long)Visits, (unsigned long long)Reads);
+
+    for (Index = 0; Index <= Small; Index++)
+    {
+        if (Bases[Index] != BigPage)
+            CHECK(NT_SUCCESS(Free(&A, Bases[Index], 0, MI_MEM_RELEASE)));
+    }
+    CHECK(NT_SUCCESS(Free(&A, Big, 0, MI_MEM_RELEASE)));
+    ProcessDestroy(&World, &A);
+    WorldExpectClean(&World, 4096);
+    WorldDestroy(&World);
+}
+
 static void
 VmLockRanges(void)
 {
@@ -1624,6 +1707,7 @@ TestVm(void)
     VmExecutableWriteTrackingReset();
     VmWorkingSetEx();
     VmWorkingSetList();
+    VmWorkingSetListCost();
     VmLockRanges();
     VmTrimConcurrentDirty();
     VmDecommitLockSplitFailure();

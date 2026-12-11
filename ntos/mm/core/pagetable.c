@@ -313,6 +313,33 @@ MiPtNextTableBoundary(
     return (VirtualAddress & ~(Span - 1)) + Span;
 }
 
+ULONG64
+MiPtNextMappedBoundary(
+    _In_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 VirtualAddress)
+{
+    const MI_ARCH_DESCRIPTOR *Arch = Space->System->Arch;
+    ULONG Frame = Space->RootFrame;
+    LONG Level;
+
+    for (Level = Arch->PagingLevels - 1; Level > 0; Level--)
+    {
+        PMI_PTE Slot = (PMI_PTE)MiArchMapFrame(Frame) + MiPtIndex(Arch, VirtualAddress, Level);
+        MI_PTE Entry = MiArchPteRead(Slot);
+
+        if (!MiArchPteIsValid(Entry) || MiArchPteIsBlock(Entry, (ULONG)Level))
+        {
+            ULONG64 Span = 1ULL << Arch->Level[Level].Shift;
+
+            MI_ASSERT(Span >= (1ULL << Arch->Level[1].Shift));
+            return (VirtualAddress & ~(Span - 1)) + Span;
+        }
+        Frame = (ULONG)MiArchPteFrame(Entry);
+    }
+
+    return MiPtNextTableBoundary(Space, VirtualAddress);
+}
+
 static
 VOID
 MiPtReleaseTable(

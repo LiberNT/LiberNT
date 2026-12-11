@@ -325,6 +325,34 @@ MiVadFind(
 }
 
 PMI_VAD_NODE
+MiVadFindAtOrAfter(
+    _In_ PMI_VAD_ROOT Tree,
+    _In_ ULONG64 Vpn)
+{
+    PMI_VAD_NODE Node = Tree->Root;
+    PMI_VAD_NODE Next = NULL;
+
+    while (Node != NULL)
+    {
+        if (Vpn > Node->EndingVpn)
+        {
+            Node = Node->Right;
+        }
+        else
+        {
+            MI_ASSERT(Next == NULL || Node->EndingVpn < Next->StartingVpn);
+            Next = Node;
+            if (Vpn >= Node->StartingVpn)
+                break;
+            Node = Node->Left;
+        }
+    }
+
+    MI_ASSERT(Next == NULL || Next->EndingVpn >= Vpn);
+    return Next;
+}
+
+PMI_VAD_NODE
 MiVadFirst(
     _In_ PMI_VAD_ROOT Tree)
 {
