@@ -356,7 +356,6 @@
     SVC_(OpenKeyTransacted, 4)
     SVC_(OpenKeyTransactedEx, 5)
     SVC_(CompareObjects, 2)
-    SVC_(AlertMultipleThreadByThreadId, 4)
     SVC_(AllocateReserveObject, 3)
     SVC_(ContinueEx, 2)
     SVC_(ConvertBetweenAuxiliaryCounterAndPerformanceCounter, 4)
@@ -440,6 +439,8 @@
     SVC_(QuerySecurityAttributesToken, 6)
     SVC_(CopyFileChunk, 10)
     SVC_(MapViewOfSectionEx, 9)
+    SVC_(GetNlsSectionPtr, 5)
+    SVC_(AlertMultipleThreadByThreadId, 4)
 #if defined(WOW64_I386_RUNTIME) || defined(SYSFUNCS_WOW64)
     /* User-mode WoW64 services follow the native syscall table. */
     SVC_(Wow64GetNativeSystemInformation, 4)

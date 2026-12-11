@@ -476,6 +476,29 @@ static void load_locale_nls(void)
 }
 
 
+static void *map_sortdefault_nls(void)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    IO_STATUS_BLOCK io;
+    HANDLE file, section;
+    void *ptr = NULL;
+    SIZE_T size = 0;
+
+    RtlInitUnicodeString( &name, L"\\SystemRoot\\System32\\sortdefault.nls" );
+    InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL );
+    if (NtOpenFile( &file, FILE_READ_DATA | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ,
+                    FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )) return NULL;
+    if (!NtCreateSection( &section, SECTION_MAP_READ, NULL, NULL, PAGE_READONLY, SEC_COMMIT, file ))
+    {
+        NtMapViewOfSection( section, GetCurrentProcess(), &ptr, 0, 0, NULL, &size, ViewShare, 0, PAGE_READONLY );
+        NtClose( section );
+    }
+    NtClose( file );
+    return ptr;
+}
+
+
 static void load_sortdefault_nls(void)
 {
     const struct
@@ -489,10 +512,9 @@ static void load_sortdefault_nls(void)
     const WORD *ctype;
     const UINT *table;
     UINT i;
-    SIZE_T size;
     const struct sort_compression *last_compr;
 
-    NtGetNlsSectionPtr( 9, 0, NULL, (void **)&header, &size );
+    header = map_sortdefault_nls();
 
     sort.keys = (UINT *)((char *)header + header->sortkeys);
     sort.casemap = (USHORT *)((char *)header + header->casemaps);

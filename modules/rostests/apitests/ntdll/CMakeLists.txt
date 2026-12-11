@@ -125,6 +125,7 @@ list(APPEND SOURCE
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c
+    NtGetNlsSectionPtr.c
     NtGetCurrentProcessorNumberEx.c
     NtImpersonateAnonymousToken.c
     NtInitializeRegistry.c
