@@ -4848,6 +4848,123 @@ static HRESULT create_uia_legacy_pattern(IUnknown *provider, IUIAutomationElemen
     return S_OK;
 }
 
+struct uia_spreadsheet_pattern
+{
+    IUIAutomationSpreadsheetPattern IUIAutomationSpreadsheetPattern_iface;
+    LONG ref;
+    ISpreadsheetProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_spreadsheet_pattern *impl_from_IUIAutomationSpreadsheetPattern(IUIAutomationSpreadsheetPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_spreadsheet_pattern, IUIAutomationSpreadsheetPattern_iface);
+}
+
+static HRESULT WINAPI uia_spreadsheet_pattern_QueryInterface(IUIAutomationSpreadsheetPattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationSpreadsheetPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationSpreadsheetPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_spreadsheet_pattern_AddRef(IUIAutomationSpreadsheetPattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationSpreadsheetPattern(iface)->ref);
+}
+
+static ULONG WINAPI uia_spreadsheet_pattern_Release(IUIAutomationSpreadsheetPattern *iface)
+{
+    struct uia_spreadsheet_pattern *pattern = impl_from_IUIAutomationSpreadsheetPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        ISpreadsheetProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_spreadsheet_pattern_GetItemByName(IUIAutomationSpreadsheetPattern *iface,
+        BSTR name, IUIAutomationElement **out)
+{
+    struct uia_spreadsheet_pattern *pattern = impl_from_IUIAutomationSpreadsheetPattern(iface);
+    IRawElementProviderSimple *item = NULL;
+    IUnknown *provider;
+    HUIANODE node;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_SpreadsheetPatternId, &provider);
+        if (FAILED(hr) || !provider)
+            return hr;
+        hr = ISpreadsheetProvider_GetItemByName((ISpreadsheetProvider *)provider, name, &item);
+        IUnknown_Release(provider);
+    }
+    else
+        hr = ISpreadsheetProvider_GetItemByName(pattern->provider, name, &item);
+
+    if (SUCCEEDED(hr))
+    {
+        hr = item ? UiaNodeFromProvider(item, &node) : S_OK;
+        if (SUCCEEDED(hr) && item)
+        {
+            hr = create_uia_element(out, impl_from_IUIAutomationElement9(pattern->element)->from_cui8, node);
+            if (FAILED(hr))
+                UiaNodeRelease(node);
+        }
+    }
+    if (item)
+        IRawElementProviderSimple_Release(item);
+    return hr;
+}
+
+static const IUIAutomationSpreadsheetPatternVtbl uia_spreadsheet_pattern_vtbl =
+{
+    uia_spreadsheet_pattern_QueryInterface,
+    uia_spreadsheet_pattern_AddRef,
+    uia_spreadsheet_pattern_Release,
+    uia_spreadsheet_pattern_GetItemByName,
+};
+
+static HRESULT create_uia_spreadsheet_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_spreadsheet_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_ISpreadsheetProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationSpreadsheetPattern_iface.lpVtbl = &uia_spreadsheet_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_spreadsheet_item_pattern
 {
     IUIAutomationSpreadsheetItemPattern IUIAutomationSpreadsheetItemPattern_iface;
@@ -5671,6 +5788,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_annotation_pattern(provider, iface, cached_provider, out);
     case UIA_StylesPatternId:
         return create_uia_styles_pattern(provider, iface, cached_provider, out);
+    case UIA_SpreadsheetPatternId:
+        return create_uia_spreadsheet_pattern(provider, iface, cached_provider, out);
     case UIA_SpreadsheetItemPatternId:
         return create_uia_spreadsheet_item_pattern(provider, iface, cached_provider, out);
     case UIA_TablePatternId:
@@ -5743,7 +5862,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
             pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId &&
             pattern_id != UIA_AnnotationPatternId && pattern_id != UIA_StylesPatternId &&
-            pattern_id != UIA_SpreadsheetItemPatternId)
+            pattern_id != UIA_SpreadsheetItemPatternId && pattern_id != UIA_SpreadsheetPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

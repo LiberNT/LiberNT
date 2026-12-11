@@ -1642,6 +1642,55 @@ static IDockProviderVtbl DockVtbl =
 
 static IDockProvider Dock = {&DockVtbl};
 
+static BOOL show_named_spreadsheet, named_seen_null;
+static HRESULT named_spreadsheet_status;
+static WCHAR named_seen[32];
+static unsigned int named_calls;
+
+static HRESULT WINAPI NamedSpreadsheet_QueryInterface(ISpreadsheetProvider *iface, REFIID id, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_ISpreadsheetProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ISpreadsheetProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI NamedSpreadsheet_AddRef(ISpreadsheetProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI NamedSpreadsheet_Release(ISpreadsheetProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI NamedSpreadsheet_GetItemByName(ISpreadsheetProvider *iface, LPCWSTR name,
+        IRawElementProviderSimple **out)
+{
+    ++named_calls;
+    named_seen_null = !name;
+    lstrcpynW(named_seen, name ? name : L"", ARRAY_SIZE(named_seen));
+    if (FAILED(named_spreadsheet_status))
+        return named_spreadsheet_status;
+    *out = NULL;
+    if (name && !lstrcmpW(name, L"A1"))
+        *out = &Child1.IRawElementProviderSimple_iface;
+    else if (name && !lstrcmpW(name, L" Named Cell "))
+        *out = &Child2.IRawElementProviderSimple_iface;
+    if (*out)
+        IRawElementProviderSimple_AddRef(*out);
+    return named_spreadsheet_status;
+}
+
+static ISpreadsheetProviderVtbl NamedSpreadsheetVtbl = {
+    NamedSpreadsheet_QueryInterface, NamedSpreadsheet_AddRef, NamedSpreadsheet_Release,
+    NamedSpreadsheet_GetItemByName,
+};
+static ISpreadsheetProvider NamedSpreadsheet = {&NamedSpreadsheetVtbl};
+
 static BOOL show_spreadsheet;
 static HRESULT spreadsheet_status;
 static unsigned int spreadsheet_revision;
@@ -1992,7 +2041,14 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
         *ret_val = (IUnknown *)&Dock;
         IUnknown_AddRef(*ret_val);
     }
-    if (pattern_id == UIA_SpreadsheetItemPatternId && show_spreadsheet && provider == &Root)
+    if (pattern_id == UIA_SpreadsheetPatternId && show_named_spreadsheet && provider == &Root)
+    {
+        ISpreadsheetProvider_AddRef(&NamedSpreadsheet);
+        *ret_val = (IUnknown *)&NamedSpreadsheet;
+        return S_OK;
+    }
+    if (pattern_id == UIA_SpreadsheetItemPatternId && show_spreadsheet &&
+            (provider == &Root || show_named_spreadsheet))
     {
         ISpreadsheetItemProvider_AddRef(&Spreadsheet);
         *ret_val = (IUnknown *)&Spreadsheet;
@@ -11448,6 +11504,142 @@ done:
     if (snapshot) IUIAutomationSpreadsheetItemPattern_Release(snapshot);
     if (live) IUIAutomationSpreadsheetItemPattern_Release(live);
     if (partial) IUIAutomationElement_Release(partial);
+    if (cached) IUIAutomationElement_Release(cached);
+    if (root) IUIAutomationElement_Release(root);
+    if (request) IUIAutomationCacheRequest_Release(request);
+    if (hwnd) DestroyWindow(hwnd);
+    if (wc.lpszClassName) UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (uia) IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
+static void check_named_item(IUIAutomationSpreadsheetPattern *pattern, const WCHAR *name, HRESULT expected_hr,
+        const WCHAR *expected_element, const char *label)
+{
+    IUIAutomationElement *sentinel = (IUIAutomationElement *)(ULONG_PTR)1, *element = sentinel;
+    IUIAutomationSpreadsheetItemPattern *item = NULL;
+    BSTR key = SysAllocString(name), value = NULL;
+    HRESULT hr;
+
+    named_calls = 0;
+    named_seen[0] = 0;
+    named_seen_null = FALSE;
+    hr = IUIAutomationSpreadsheetPattern_GetItemByName(pattern, key, &element);
+    ok(hr == expected_hr, "%s lookup returned %#lx.\n", label, hr);
+    ok(named_calls == 1 && (name ? !named_seen_null && !lstrcmpW(name, named_seen) : named_seen_null),
+            "%s forwarded %u calls and name %s.\n", label, named_calls,
+            wine_dbgstr_w(named_seen_null ? NULL : named_seen));
+    SysFreeString(key);
+
+    if (expected_element)
+        ok(element && element != sentinel, "%s lookup returned no element.\n", label);
+    else
+        ok(!element, "%s lookup returned a non-null element.\n", label);
+    if (!element || element == sentinel)
+        return;
+
+    hr = IUIAutomationElement_get_CurrentName(element, &value);
+    ok(hr == S_OK && value && expected_element && !lstrcmpW(value, expected_element),
+            "%s element name returned %#lx, %s.\n", label, hr, wine_dbgstr_w(value));
+    SysFreeString(value);
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_SpreadsheetItemPatternId,
+            &IID_IUIAutomationSpreadsheetItemPattern, (void **)&item);
+    ok(hr == S_OK && item, "%s SpreadsheetItem pattern returned %#lx, %p.\n", label, hr, item);
+    IUIAutomationElement_Release(element);
+    if (item)
+    {
+        value = NULL;
+        hr = IUIAutomationSpreadsheetItemPattern_get_CurrentFormula(item, &value);
+        ok(hr == S_OK && value && !lstrcmpW(value, L"=3*5"),
+                "%s cell formula returned %#lx, %s.\n", label, hr, wine_dbgstr_w(value));
+        SysFreeString(value);
+        IUIAutomationSpreadsheetItemPattern_Release(item);
+    }
+}
+
+START_TEST(SpreadsheetNamedItem)
+{
+    static const struct
+    {
+        const char *label;
+        const WCHAR *name, *element;
+        HRESULT status, expected;
+    } cases[] = {
+        {"found", L"A1", L"Child1", S_OK, S_OK},
+        {"named", L" Named Cell ", L"Child2", S_OK, S_OK},
+        {"absent", L"missing", NULL, S_OK, S_OK},
+        {"empty name", L"", NULL, S_OK, S_OK},
+        {"null name", NULL, NULL, S_OK, S_OK},
+        {"false found", L"A1", L"Child1", S_FALSE, S_OK},
+        {"false absent", L"missing", NULL, S_FALSE, S_OK},
+        {"denied", L"A1", NULL, E_ACCESSDENIED, E_ACCESSDENIED},
+        {"unimplemented", L"A1", NULL, E_NOTIMPL, E_NOTIMPL},
+        {"unavailable", L"A1", NULL, UIA_E_ELEMENTNOTAVAILABLE, UIA_E_ELEMENTNOTAVAILABLE},
+        {"bad name", L"A1", NULL, E_INVALIDARG, E_INVALIDARG},
+    };
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL, *cached = NULL;
+    IUIAutomationSpreadsheetPattern *live = NULL, *snapshot = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    WNDCLASSW wc = {0};
+    HWND hwnd = NULL;
+    HRESULT hr;
+    unsigned int i;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx.\n", hr);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"NamedSpreadsheetItemTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"Named spreadsheet", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating the named spreadsheet window failed.\n");
+    if (!hwnd)
+        goto done;
+    set_tree(hwnd, TRUE);
+    show_named_spreadsheet = show_spreadsheet = TRUE;
+    spreadsheet_status = named_spreadsheet_status = S_OK;
+    spreadsheet_formula = L"=3*5";
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the spreadsheet element returned %#lx.\n", hr);
+    if (!root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_SpreadsheetPatternId,
+            &IID_IUIAutomationSpreadsheetPattern, (void **)&live);
+    ok(hr == S_OK && live, "Getting the spreadsheet pattern returned %#lx.\n", hr);
+    if (live)
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            named_spreadsheet_status = cases[i].status;
+            check_named_item(live, cases[i].name, cases[i].expected, cases[i].element, cases[i].label);
+        }
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating the spreadsheet cache returned %#lx.\n", hr);
+    if (!request)
+        goto done;
+    IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+    IUIAutomationCacheRequest_AddPattern(request, UIA_SpreadsheetPatternId);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building the spreadsheet cache returned %#lx.\n", hr);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_SpreadsheetPatternId,
+                &IID_IUIAutomationSpreadsheetPattern, (void **)&snapshot);
+        ok(hr == S_OK && snapshot, "Getting the cached spreadsheet pattern returned %#lx.\n", hr);
+        named_spreadsheet_status = S_OK;
+        if (snapshot)
+            check_named_item(snapshot, L" Named Cell ", S_OK, L"Child2", "cached pattern");
+    }
+
+done:
+    show_named_spreadsheet = show_spreadsheet = FALSE;
+    if (snapshot) IUIAutomationSpreadsheetPattern_Release(snapshot);
+    if (live) IUIAutomationSpreadsheetPattern_Release(live);
     if (cached) IUIAutomationElement_Release(cached);
     if (root) IUIAutomationElement_Release(root);
     if (request) IUIAutomationCacheRequest_Release(request);

@@ -10,6 +10,8 @@ extern void func_StylesPattern(void);
 extern void func_ProviderWindowLookup(void);
 extern void func_SpreadsheetItemPattern(void);
 
+extern void func_SpreadsheetNamedItem(void);
+
 const struct test winetest_testlist[] =
 {
     { "StringProperties", func_StringProperties },
@@ -18,5 +20,6 @@ const struct test winetest_testlist[] =
     { "StylesPattern", func_StylesPattern },
     { "ProviderWindowLookup", func_ProviderWindowLookup },
     { "SpreadsheetItemPattern", func_SpreadsheetItemPattern },
+    { "SpreadsheetNamedItem", func_SpreadsheetNamedItem },
     { 0, 0 }
 };
