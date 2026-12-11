@@ -2,6 +2,8 @@
 spec2def(verifier.dll verifier.spec)
 
 list(APPEND SOURCE
+    dph.c
+    engine.c
     verifier.c
     ${CMAKE_CURRENT_BINARY_DIR}/verifier.def
     ${CMAKE_CURRENT_BINARY_DIR}/verifier_stubs.c)

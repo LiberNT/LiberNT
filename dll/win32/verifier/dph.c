@@ -1,8 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            lib/rtl/heappage.c
- * PURPOSE:         RTL Page Heap implementation
+ * PROJECT:         Application verifier
+ * LICENSE:         GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * FILE:            dll/win32/verifier/dph.c
+ * PURPOSE:         Application verifier engine debug page heap implementation
  * PROGRAMMERS:     Copyright 2011 Aleksey Bragin
  */
 
@@ -13,9 +13,7 @@
 
 /* INCLUDES *****************************************************************/
 
-#include <rtl.h>
-#include <heap.h>
-#include <libernt/verifier.h>
+#include "dph.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -104,7 +102,6 @@ typedef struct _DPH_HEAP_ROOT
 
 /* GLOBALS ********************************************************************/
 
-BOOLEAN RtlpPageHeapEnabled = FALSE;
 ULONG RtlpDphGlobalFlags;
 ULONG RtlpPageHeapSizeRangeStart, RtlpPageHeapSizeRangeEnd;
 ULONG RtlpPageHeapDllRangeStart, RtlpPageHeapDllRangeEnd;
@@ -1535,7 +1532,7 @@ RtlpDphShouldAllocateInPageHeap(PDPH_HEAP_ROOT DphRoot,
 }
 
 HANDLE NTAPI
-RtlpPageHeapCreate(ULONG Flags,
+AVrfDebugPageHeapCreate(ULONG Flags,
                    PVOID Addr,
                    SIZE_T TotalSize,
                    SIZE_T CommitSize,
@@ -1555,6 +1552,9 @@ RtlpPageHeapCreate(ULONG Flags,
 
     /* Make sure no user-allocated stuff was provided */
     if (Addr || Lock) return NULL;
+
+    /* Fall back to a normal heap when full page heap is not requested */
+    if (!AVrfpShouldUsePageHeap()) return NULL;
 
     /* Allocate minimum amount of virtual memory */
     MemSize = DPH_RESERVE_SIZE;
@@ -1676,7 +1676,7 @@ RtlpPageHeapCreate(ULONG Flags,
 }
 
 PVOID NTAPI
-RtlpPageHeapDestroy(HANDLE HeapPtr)
+AVrfDebugPageHeapDestroy(HANDLE HeapPtr)
 {
     PDPH_HEAP_ROOT DphRoot;
     PVOID Ptr;
@@ -1764,7 +1764,7 @@ RtlpPageHeapDestroy(HANDLE HeapPtr)
 }
 
 PVOID NTAPI
-RtlpPageHeapAllocate(IN PVOID HeapPtr,
+AVrfDebugPageHeapAllocate(IN PVOID HeapPtr,
                      IN ULONG Flags,
                      IN SIZE_T Size)
 {
@@ -1929,7 +1929,7 @@ RtlpPageHeapAllocate(IN PVOID HeapPtr,
 }
 
 BOOLEAN NTAPI
-RtlpPageHeapFree(HANDLE HeapPtr,
+AVrfDebugPageHeapFree(HANDLE HeapPtr,
                  ULONG Flags,
                  PVOID Ptr)
 {
@@ -2021,7 +2021,7 @@ RtlpPageHeapFree(HANDLE HeapPtr,
 }
 
 PVOID NTAPI
-RtlpPageHeapReAllocate(HANDLE HeapPtr,
+AVrfDebugPageHeapReAllocate(HANDLE HeapPtr,
                        ULONG Flags,
                        PVOID Ptr,
                        SIZE_T Size)
@@ -2111,7 +2111,7 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
     else
     {
         /* Now do a trick: bias the pointer and call our allocate routine */
-        NewAlloc = RtlpPageHeapAllocate((PVOID)POINTER_ADD_BIAS(HeapPtr), Flags, Size);
+        NewAlloc = AVrfDebugPageHeapAllocate((PVOID)POINTER_ADD_BIAS(HeapPtr), Flags, Size);
     }
 
     if (!NewAlloc)
@@ -2191,7 +2191,7 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
 }
 
 BOOLEAN NTAPI
-RtlpPageHeapGetUserInfo(PVOID HeapHandle,
+AVrfDebugPageHeapGetUserInfo(PVOID HeapHandle,
                         ULONG Flags,
                         PVOID BaseAddress,
                         PVOID *UserValue,
@@ -2233,7 +2233,7 @@ RtlpPageHeapGetUserInfo(PVOID HeapHandle,
 }
 
 BOOLEAN NTAPI
-RtlpPageHeapSetUserValue(PVOID HeapHandle,
+AVrfDebugPageHeapSetUserValue(PVOID HeapHandle,
                          ULONG Flags,
                          PVOID BaseAddress,
                          PVOID UserValue)
@@ -2274,7 +2274,7 @@ RtlpPageHeapSetUserValue(PVOID HeapHandle,
 
 BOOLEAN
 NTAPI
-RtlpPageHeapSetUserFlags(PVOID HeapHandle,
+AVrfDebugPageHeapSetUserFlags(PVOID HeapHandle,
                          ULONG Flags,
                          PVOID BaseAddress,
                          ULONG UserFlagsReset,
@@ -2316,7 +2316,7 @@ RtlpPageHeapSetUserFlags(PVOID HeapHandle,
 }
 
 SIZE_T NTAPI
-RtlpPageHeapSize(HANDLE HeapHandle,
+AVrfDebugPageHeapSizeOfHeap(HANDLE HeapHandle,
                  ULONG Flags,
                  PVOID BaseAddress)
 {
@@ -2357,7 +2357,7 @@ RtlpPageHeapSize(HANDLE HeapHandle,
 
 BOOLEAN
 NTAPI
-RtlpDebugPageHeapValidate(PVOID HeapHandle,
+AVrfDebugPageHeapValidate(PVOID HeapHandle,
                           ULONG Flags,
                           PVOID BaseAddress)
 {
@@ -2423,7 +2423,7 @@ RtlpDphNormalHeapValidate(PDPH_HEAP_ROOT DphRoot,
 
 BOOLEAN
 NTAPI
-RtlpPageHeapLock(HANDLE HeapPtr)
+AVrfDebugPageHeapLock(HANDLE HeapPtr)
 {
     PDPH_HEAP_ROOT DphRoot;
 
@@ -2437,7 +2437,7 @@ RtlpPageHeapLock(HANDLE HeapPtr)
 
 BOOLEAN
 NTAPI
-RtlpPageHeapUnlock(HANDLE HeapPtr)
+AVrfDebugPageHeapUnlock(HANDLE HeapPtr)
 {
     PDPH_HEAP_ROOT DphRoot;
 

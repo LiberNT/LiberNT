@@ -71,7 +71,6 @@ list(APPEND SOURCE
     heap.c
     heapdbg.c
     heaplfh.c
-    heappage.c
     heapuser.c
     image.c
     interlck.c

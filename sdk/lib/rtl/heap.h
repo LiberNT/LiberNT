@@ -11,6 +11,8 @@
 #ifndef RTL_HEAP_H
 #define RTL_HEAP_H
 
+#include <libernt/verifier.h>
+
 /* Core heap definitions */
 #define HEAP_SEGMENTS 64
 
@@ -349,6 +351,7 @@ typedef struct _HEAP_VIRTUAL_ALLOC_ENTRY
 /* Global variables */
 extern RTL_CRITICAL_SECTION RtlpProcessHeapsListLock;
 extern BOOLEAN RtlpPageHeapEnabled;
+extern RTL_VERIFIER_HEAP_TABLE RtlpVerifierHeapTable;
 extern ULONG RtlpDisableHeapLookaside;
 
 /* Functions declarations */
