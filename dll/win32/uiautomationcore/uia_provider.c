@@ -1553,15 +1553,29 @@ LEGACY_MSAA_STRING(KeyboardShortcut)
 
 #undef LEGACY_MSAA_STRING
 
+static HRESULT uia_load_legacy_action(unsigned int id, BSTR *out)
+{
+    const WCHAR *action = NULL;
+    HMODULE module;
+    int length;
+
+    *out = NULL;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (const WCHAR *)&huia_module, &module))
+        return HRESULT_FROM_WIN32(GetLastError());
+    length = LoadStringW(module, id, (WCHAR *)&action, 0);
+    if (!length)
+        return E_FAIL;
+    *out = SysAllocStringLen(action, length);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
 static HRESULT WINAPI msaa_acc_provider_get_DefaultAction(ILegacyIAccessibleProvider *iface, BSTR *out)
 {
     struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
     DWORD style;
-    const WCHAR *action = NULL;
     unsigned int id;
     HRESULT hr;
-    HMODULE module;
-    int length;
 
     *out = NULL;
     hr = IAccessible_get_accDefaultAction(provider->acc, provider->cid, out);
@@ -1590,14 +1604,7 @@ static HRESULT WINAPI msaa_acc_provider_get_DefaultAction(ILegacyIAccessibleProv
         id = IDS_UIA_PRESS;
         break;
     }
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            (const WCHAR *)&huia_module, &module))
-        return HRESULT_FROM_WIN32(GetLastError());
-    length = LoadStringW(module, id, (WCHAR *)&action, 0);
-    if (!length)
-        return E_FAIL;
-    *out = SysAllocStringLen(action, length);
-    return *out ? S_OK : E_OUTOFMEMORY;
+    return uia_load_legacy_action(id, out);
 }
 
 static HRESULT WINAPI msaa_acc_provider_get_Role(ILegacyIAccessibleProvider *iface, DWORD *out_role)
@@ -1796,6 +1803,379 @@ static const ILegacyIAccessibleProviderVtbl msaa_acc_provider_vtbl = {
     msaa_acc_provider_GetSelection,
     msaa_acc_provider_get_DefaultAction,
 };
+
+IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id)
+{
+    const struct uia_pattern_info *info = uia_pattern_info_from_id(id);
+    IUnknown *pattern = NULL, *typed = NULL;
+    HRESULT hr;
+
+    if (!info)
+        return NULL;
+
+    hr = IRawElementProviderSimple_GetPatternProvider(provider, id, &pattern);
+    if (SUCCEEDED(hr) && pattern)
+    {
+        hr = IUnknown_QueryInterface(pattern, info->pattern_iid, (void **)&typed);
+        if (FAILED(hr))
+        {
+            typed = NULL;
+            WARN("Failed to get pattern interface from object\n");
+        }
+    }
+    if (pattern)
+        IUnknown_Release(pattern);
+    return typed;
+}
+
+struct hosted_legacy_provider
+{
+    ILegacyIAccessibleProvider ILegacyIAccessibleProvider_iface;
+    LONG ref;
+    IRawElementProviderSimple *raw_provider;
+    HWND host;
+    BOOL is_root;
+};
+
+static struct hosted_legacy_provider *impl_from_hosted_legacy(ILegacyIAccessibleProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct hosted_legacy_provider, ILegacyIAccessibleProvider_iface);
+}
+
+static HRESULT WINAPI hosted_legacy_QueryInterface(ILegacyIAccessibleProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ILegacyIAccessibleProvider))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    ILegacyIAccessibleProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI hosted_legacy_AddRef(ILegacyIAccessibleProvider *iface)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+
+    return InterlockedIncrement(&provider->ref);
+}
+
+static ULONG WINAPI hosted_legacy_Release(ILegacyIAccessibleProvider *iface)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    ULONG ref = InterlockedDecrement(&provider->ref);
+
+    if (!ref)
+    {
+        IRawElementProviderSimple_Release(provider->raw_provider);
+        free(provider);
+    }
+
+    return ref;
+}
+
+static void hosted_legacy_get_property(struct hosted_legacy_provider *provider, PROPERTYID prop, VARIANT *out)
+{
+    VariantInit(out);
+    if (FAILED(IRawElementProviderSimple_GetPropertyValue(provider->raw_provider, prop, out)))
+        VariantClear(out);
+}
+
+static BOOL hosted_legacy_get_boolean(struct hosted_legacy_provider *provider, PROPERTYID prop, BOOL fallback)
+{
+    VARIANT value;
+
+    hosted_legacy_get_property(provider, prop, &value);
+    if (V_VT(&value) == VT_BOOL)
+        fallback = V_BOOL(&value) != VARIANT_FALSE;
+    VariantClear(&value);
+    return fallback;
+}
+
+static CONTROLTYPEID hosted_legacy_control_type(struct hosted_legacy_provider *provider)
+{
+    CONTROLTYPEID type = UIA_CustomControlTypeId;
+    VARIANT value;
+
+    hosted_legacy_get_property(provider, UIA_ControlTypePropertyId, &value);
+    if (V_VT(&value) == VT_I4)
+        type = V_I4(&value);
+    VariantClear(&value);
+    return type;
+}
+
+static HRESULT WINAPI hosted_legacy_GetIAccessible(ILegacyIAccessibleProvider *iface, IAccessible **out)
+{
+    *out = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI hosted_legacy_get_ChildId(ILegacyIAccessibleProvider *iface, int *out)
+{
+    *out = CHILDID_SELF;
+    return S_OK;
+}
+
+static HRESULT hosted_legacy_read_string(ILegacyIAccessibleProvider *iface, PROPERTYID prop, BSTR *out)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    VARIANT value;
+
+    *out = NULL;
+    hosted_legacy_get_property(provider, prop, &value);
+    if (V_VT(&value) == VT_BSTR)
+        *out = V_BSTR(&value);
+    else
+        VariantClear(&value);
+    return S_OK;
+}
+
+static HRESULT WINAPI hosted_legacy_get_Name(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    return hosted_legacy_read_string(iface, UIA_NamePropertyId, out);
+}
+
+static HRESULT WINAPI hosted_legacy_get_Value(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    IValueProvider *value;
+    HRESULT hr = S_OK;
+
+    *out = NULL;
+    if (hosted_legacy_get_boolean(provider, UIA_IsPasswordPropertyId, FALSE))
+    {
+        *out = SysAllocString(L"");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+
+    value = (IValueProvider *)uia_query_provider_pattern(provider->raw_provider, UIA_ValuePatternId);
+    if (value)
+    {
+        hr = IValueProvider_get_Value(value, out);
+        IValueProvider_Release(value);
+    }
+    return hr;
+}
+
+static HRESULT WINAPI hosted_legacy_get_Description(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    *out = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI hosted_legacy_get_Help(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    return hosted_legacy_read_string(iface, UIA_HelpTextPropertyId, out);
+}
+
+static HRESULT WINAPI hosted_legacy_get_KeyboardShortcut(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    return hosted_legacy_read_string(iface, UIA_AccessKeyPropertyId, out);
+}
+
+static HRESULT WINAPI hosted_legacy_get_Role(ILegacyIAccessibleProvider *iface, DWORD *out)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    static const DWORD roles[] =
+    {
+        ROLE_SYSTEM_PUSHBUTTON, ROLE_SYSTEM_CLIENT, ROLE_SYSTEM_CHECKBUTTON, ROLE_SYSTEM_COMBOBOX,
+        ROLE_SYSTEM_TEXT, ROLE_SYSTEM_LINK, ROLE_SYSTEM_GRAPHIC, ROLE_SYSTEM_LISTITEM, ROLE_SYSTEM_LIST,
+        ROLE_SYSTEM_MENUPOPUP, ROLE_SYSTEM_MENUBAR, ROLE_SYSTEM_MENUITEM, ROLE_SYSTEM_PROGRESSBAR,
+        ROLE_SYSTEM_RADIOBUTTON, ROLE_SYSTEM_SCROLLBAR, ROLE_SYSTEM_SLIDER, ROLE_SYSTEM_SPINBUTTON,
+        ROLE_SYSTEM_STATUSBAR, ROLE_SYSTEM_PAGETABLIST, ROLE_SYSTEM_PAGETAB, ROLE_SYSTEM_STATICTEXT,
+        ROLE_SYSTEM_TOOLBAR, ROLE_SYSTEM_TOOLTIP, ROLE_SYSTEM_OUTLINE, ROLE_SYSTEM_OUTLINEITEM,
+        ROLE_SYSTEM_CLIENT, ROLE_SYSTEM_GROUPING, ROLE_SYSTEM_INDICATOR, ROLE_SYSTEM_LIST,
+        ROLE_SYSTEM_LISTITEM, ROLE_SYSTEM_DOCUMENT, ROLE_SYSTEM_SPLITBUTTON, ROLE_SYSTEM_WINDOW,
+        ROLE_SYSTEM_PANE, ROLE_SYSTEM_LIST, ROLE_SYSTEM_COLUMNHEADER, ROLE_SYSTEM_TABLE,
+        ROLE_SYSTEM_TITLEBAR, ROLE_SYSTEM_SEPARATOR, ROLE_SYSTEM_CLIENT, ROLE_SYSTEM_CLIENT,
+    };
+    CONTROLTYPEID type = hosted_legacy_control_type(provider);
+
+    *out = ROLE_SYSTEM_CLIENT;
+    if (type >= UIA_ButtonControlTypeId && (unsigned int)(type - UIA_ButtonControlTypeId) < ARRAY_SIZE(roles))
+        *out = roles[type - UIA_ButtonControlTypeId];
+    return S_OK;
+}
+
+static HRESULT WINAPI hosted_legacy_get_State(ILegacyIAccessibleProvider *iface, DWORD *out)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    BOOL enabled, focused = FALSE;
+    GUITHREADINFO gui = {sizeof(gui)};
+
+    *out = 0;
+    if (provider->is_root)
+    {
+        if (!IsWindowVisible(provider->host))
+            *out |= STATE_SYSTEM_INVISIBLE;
+        if (GetGUIThreadInfo(GetWindowThreadProcessId(provider->host, NULL), &gui))
+            focused = gui.hwndFocus == provider->host;
+    }
+    enabled = !provider->is_root || IsWindowEnabled(provider->host);
+    if (!hosted_legacy_get_boolean(provider, UIA_IsEnabledPropertyId, enabled))
+        *out |= STATE_SYSTEM_UNAVAILABLE;
+    if (hosted_legacy_get_boolean(provider, UIA_IsKeyboardFocusablePropertyId, provider->is_root))
+        *out |= STATE_SYSTEM_FOCUSABLE;
+    if (hosted_legacy_get_boolean(provider, UIA_HasKeyboardFocusPropertyId, focused))
+        *out |= STATE_SYSTEM_FOCUSED;
+    if (hosted_legacy_get_boolean(provider, UIA_IsOffscreenPropertyId, FALSE))
+        *out |= STATE_SYSTEM_OFFSCREEN;
+    if (hosted_legacy_get_boolean(provider, UIA_IsPasswordPropertyId, FALSE))
+        *out |= STATE_SYSTEM_PROTECTED;
+    return S_OK;
+}
+
+static HRESULT WINAPI hosted_legacy_GetSelection(ILegacyIAccessibleProvider *iface, SAFEARRAY **out)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    ISelectionProvider *selection = (ISelectionProvider *)uia_query_provider_pattern(provider->raw_provider, UIA_SelectionPatternId);
+    HRESULT hr = S_OK;
+
+    *out = NULL;
+    if (selection)
+    {
+        hr = ISelectionProvider_GetSelection(selection, out);
+        ISelectionProvider_Release(selection);
+    }
+    return hr;
+}
+
+static HRESULT WINAPI hosted_legacy_Select(ILegacyIAccessibleProvider *iface, LONG flags)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    ISelectionItemProvider *item;
+    HRESULT hr;
+
+    flags &= ~SELFLAG_TAKEFOCUS;
+    if (!flags)
+        return S_OK;
+
+    item = (ISelectionItemProvider *)uia_query_provider_pattern(provider->raw_provider, UIA_SelectionItemPatternId);
+    if (!item)
+        return DISP_E_MEMBERNOTFOUND;
+
+    switch (flags)
+    {
+    case SELFLAG_TAKESELECTION:
+        hr = ISelectionItemProvider_Select(item);
+        break;
+    case SELFLAG_ADDSELECTION:
+        hr = ISelectionItemProvider_AddToSelection(item);
+        break;
+    case SELFLAG_REMOVESELECTION:
+        hr = ISelectionItemProvider_RemoveFromSelection(item);
+        break;
+    default:
+        hr = DISP_E_MEMBERNOTFOUND;
+        break;
+    }
+    ISelectionItemProvider_Release(item);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI hosted_legacy_DoDefaultAction(ILegacyIAccessibleProvider *iface)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    IInvokeProvider *invoke;
+
+    invoke = (IInvokeProvider *)uia_query_provider_pattern(provider->raw_provider, UIA_InvokePatternId);
+    if (invoke)
+    {
+        IInvokeProvider_Invoke(invoke);
+        IInvokeProvider_Release(invoke);
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI hosted_legacy_SetValue(ILegacyIAccessibleProvider *iface, LPCWSTR value)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    IValueProvider *value_provider;
+    HRESULT hr;
+
+    value_provider = (IValueProvider *)uia_query_provider_pattern(provider->raw_provider, UIA_ValuePatternId);
+    if (!value_provider)
+        return E_NOTIMPL;
+
+    hr = IValueProvider_SetValue(value_provider, value);
+    IValueProvider_Release(value_provider);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI hosted_legacy_get_DefaultAction(ILegacyIAccessibleProvider *iface, BSTR *out)
+{
+    struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
+    unsigned int id;
+
+    *out = NULL;
+    switch (hosted_legacy_control_type(provider))
+    {
+    case UIA_ButtonControlTypeId:
+        id = IDS_UIA_PRESS;
+        break;
+    case UIA_CheckBoxControlTypeId:
+    case UIA_RadioButtonControlTypeId:
+        id = IDS_UIA_CHECK;
+        break;
+    case UIA_HyperlinkControlTypeId:
+        id = IDS_UIA_JUMP;
+        break;
+    case UIA_ListItemControlTypeId:
+    case UIA_DataItemControlTypeId:
+        id = IDS_UIA_DOUBLE_CLICK;
+        break;
+    case UIA_MenuItemControlTypeId:
+        id = IDS_UIA_EXECUTE;
+        break;
+    case UIA_TabItemControlTypeId:
+        id = IDS_UIA_SWITCH;
+        break;
+    case UIA_HeaderItemControlTypeId:
+        id = IDS_UIA_CLICK;
+        break;
+    default:
+        return S_OK;
+    }
+    return uia_load_legacy_action(id, out);
+}
+
+static const ILegacyIAccessibleProviderVtbl hosted_legacy_vtbl =
+{
+    hosted_legacy_QueryInterface,
+    hosted_legacy_AddRef,
+    hosted_legacy_Release,
+    hosted_legacy_Select,
+    hosted_legacy_DoDefaultAction,
+    hosted_legacy_SetValue,
+    hosted_legacy_GetIAccessible,
+    hosted_legacy_get_ChildId,
+    hosted_legacy_get_Name,
+    hosted_legacy_get_Value,
+    hosted_legacy_get_Description,
+    hosted_legacy_get_Role,
+    hosted_legacy_get_State,
+    hosted_legacy_get_Help,
+    hosted_legacy_get_KeyboardShortcut,
+    hosted_legacy_GetSelection,
+    hosted_legacy_get_DefaultAction,
+};
+
+HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, HWND host, BOOL is_root, IUnknown **out)
+{
+    struct hosted_legacy_provider *provider;
+
+    if (!(provider = calloc(1, sizeof(*provider))))
+        return E_OUTOFMEMORY;
+
+    provider->ILegacyIAccessibleProvider_iface.lpVtbl = &hosted_legacy_vtbl;
+    provider->ref = 1;
+    provider->raw_provider = raw_provider;
+    provider->host = host;
+    provider->is_root = is_root;
+    IRawElementProviderSimple_AddRef(raw_provider);
+    *out = (IUnknown *)&provider->ILegacyIAccessibleProvider_iface;
+    return S_OK;
+}
 
 /*
  * IProxyProviderWinEventHandler interface for UiaProviderFromIAccessible

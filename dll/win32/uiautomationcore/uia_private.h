@@ -275,6 +275,9 @@ const WCHAR *uia_pattern_programmatic_name(PATTERNID id);
 #endif
 const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID control_type_id);
 
+IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
+HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, HWND host, BOOL is_root, IUnknown **out);
+
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
 #ifdef __REACTOS__

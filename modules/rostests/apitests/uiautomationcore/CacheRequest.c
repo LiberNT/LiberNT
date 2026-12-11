@@ -23,7 +23,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
-    BOOL support_value, support_invoke, support_legacy;
+    BOOL support_value, support_invoke, support_legacy, legacy_password;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -415,6 +415,13 @@ static HRESULT WINAPI Simple_GetPropertyValue(IRawElementProviderSimple *iface, 
     }
 
     VariantInit(ret_val);
+    if (This->legacy_password && prop_id == UIA_IsPasswordPropertyId)
+    {
+        V_VT(ret_val) = VT_BOOL;
+        V_BOOL(ret_val) = VARIANT_TRUE;
+        return S_OK;
+    }
+
     if (localize_test_control && prop_id == UIA_ControlTypePropertyId)
     {
         if (localized_test_type)
@@ -1914,6 +1921,124 @@ static void test_legacy_native_pattern(IUIAutomation *uia, HWND hwnd)
     ShowWindow(hwnd, SW_HIDE);
 }
 
+static void check_hosted_legacy_availability(struct TestProvider *provider, BOOL supported, const char *label)
+{
+    HUIANODE node = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    hr = UiaNodeFromProvider(&provider->IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Creating the %s node returned %#lx, %p\n", label, hr, node);
+    if (!node)
+        return;
+    VariantInit(&value);
+    hr = UiaGetPropertyValue(node, UIA_IsLegacyIAccessiblePatternAvailablePropertyId, &value);
+    ok(hr == S_OK, "Getting %s LegacyIAccessible availability returned %#lx\n", label, hr);
+    if (supported)
+        ok(V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE,
+                "The %s availability returned type %u\n", label, V_VT(&value));
+    else
+        ok(V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value), "The %s availability returned type %u\n",
+                label, V_VT(&value));
+    VariantClear(&value);
+    UiaNodeRelease(node);
+}
+
+static void check_hosted_legacy_pattern(IUIAutomationLegacyIAccessiblePattern *pattern, const WCHAR *name)
+{
+    IAccessible *accessible = NULL;
+    DWORD role = 0;
+    int child_id = -1;
+    HRESULT hr;
+
+    hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentChildId(pattern, &child_id);
+    ok(hr == S_OK && !child_id, "Getting the hosted child ID returned %#lx, %d\n", hr, child_id);
+    hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentRole(pattern, &role);
+    ok(hr == S_OK && role == ROLE_SYSTEM_PUSHBUTTON, "Getting the hosted role returned %#lx, %lu\n", hr, role);
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentName, name);
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentDefaultAction, L"Press");
+    hr = IUIAutomationLegacyIAccessiblePattern_GetIAccessible(pattern, &accessible);
+    ok(hr == S_OK && !accessible, "Getting the hosted accessible object returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+        IAccessible_Release(accessible);
+}
+
+static void test_hosted_legacy(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationLegacyIAccessiblePattern *pattern = NULL;
+    IUIAutomationElement *root = NULL, *child = NULL;
+    IUIAutomationElementArray *children = NULL;
+    IUIAutomationCacheRequest *request;
+    DWORD state = 0;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    Root.provide_structure = Child1.provide_structure = TRUE;
+    check_hosted_legacy_availability(&Root, TRUE, "hosted root");
+    check_hosted_legacy_availability(&Child1, TRUE, "hosted child");
+    init_provider(&Child2, L"Independent", 2);
+    check_hosted_legacy_availability(&Child2, FALSE, "independent fragment");
+    set_tree(hwnd, TRUE);
+    Root.provide_structure = Child1.provide_structure = TRUE;
+    Root.provide_strings = TRUE;
+    request = create_cache_request(uia, TreeScope_Element | TreeScope_Children, AutomationElementMode_Full);
+    if (!request)
+        return;
+    hr = get_cached_element(uia, hwnd, request, &root);
+    ok(hr == S_OK && root, "Getting the hosted root returned %#lx, %p\n", hr, root);
+    IUIAutomationCacheRequest_Release(request);
+    if (!root)
+        return;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_LegacyIAccessiblePatternId,
+            &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Reading the hosted root pattern returned %#lx, %p\n", hr, pattern);
+    if (pattern)
+    {
+        check_hosted_legacy_pattern(pattern, L"Root");
+        check_legacy_string(pattern, pattern->lpVtbl->get_CurrentHelp, L"LiberNT HelpText");
+        Root.support_value = Root.support_invoke = TRUE;
+        check_legacy_string(pattern, pattern->lpVtbl->get_CurrentValue, L"diagnostic value");
+        Root.legacy_password = TRUE;
+        check_legacy_string(pattern, pattern->lpVtbl->get_CurrentValue, L"");
+        hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentState(pattern, &state);
+        ok(hr == S_OK && (state & STATE_SYSTEM_PROTECTED), "Getting protected state returned %#lx, %#lx\n",
+                hr, state);
+        Root.legacy_password = FALSE;
+        invoke_result = E_ACCESSDENIED;
+        InterlockedExchange(&invoke_calls, 0);
+        hr = IUIAutomationLegacyIAccessiblePattern_DoDefaultAction(pattern);
+        ok(hr == S_OK && invoke_calls == 1, "The hosted default action returned %#lx with %ld calls\n", hr, invoke_calls);
+        invoke_result = S_OK;
+        hr = IUIAutomationLegacyIAccessiblePattern_Select(pattern, SELFLAG_TAKESELECTION);
+        ok(hr == DISP_E_MEMBERNOTFOUND, "Hosted selection without a selection pattern returned %#lx\n", hr);
+        IUIAutomationLegacyIAccessiblePattern_Release(pattern);
+        pattern = NULL;
+    }
+
+    hr = IUIAutomationElement_GetCachedChildren(root, &children);
+    ok(hr == S_OK && children, "Getting the hosted children returned %#lx, %p\n", hr, children);
+    if (children)
+    {
+        hr = IUIAutomationElementArray_GetElement(children, 0, &child);
+        ok(hr == S_OK && child, "Getting the hosted child returned %#lx, %p\n", hr, child);
+        IUIAutomationElementArray_Release(children);
+    }
+    if (child)
+    {
+        hr = IUIAutomationElement_GetCurrentPatternAs(child, UIA_LegacyIAccessiblePatternId,
+                &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Reading the hosted child pattern returned %#lx, %p\n", hr, pattern);
+        if (pattern)
+        {
+            check_hosted_legacy_pattern(pattern, L"Child1");
+            IUIAutomationLegacyIAccessiblePattern_Release(pattern);
+        }
+        IUIAutomationElement_Release(child);
+    }
+    IUIAutomationElement_Release(root);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -1951,6 +2076,7 @@ START_TEST(CacheRequest)
     test_native_button_with_raw_provider(uia, hwnd);
     test_legacy_current_pattern(uia, hwnd);
     test_legacy_native_pattern(uia, hwnd);
+    test_hosted_legacy(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

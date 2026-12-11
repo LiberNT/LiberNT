@@ -55,4 +55,9 @@ STRINGTABLE
     IDS_UIA_CHECK "Check"
     IDS_UIA_UNCHECK "Uncheck"
     IDS_UIA_TOGGLE "Toggle"
+    IDS_UIA_JUMP "Jump"
+    IDS_UIA_DOUBLE_CLICK "Double Click"
+    IDS_UIA_EXECUTE "Execute"
+    IDS_UIA_SWITCH "Switch"
+    IDS_UIA_CLICK "Click"
 }

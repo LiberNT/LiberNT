@@ -1864,52 +1864,71 @@ static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
     return S_OK;
 }
 
-static void uia_provider_query_fragment_root(struct uia_provider *prov)
+static HWND get_legacy_provider_host(IRawElementProviderSimple *provider, BOOL *is_root)
 {
+    IRawElementProviderFragment *fragment = NULL, *parent = NULL;
     IRawElementProviderFragmentRoot *root = NULL;
-    IRawElementProviderFragment *elfrag = NULL;
+    IRawElementProviderSimple *root_provider = NULL;
+    HWND hwnd;
     HRESULT hr;
 
-    hr = IRawElementProviderSimple_QueryInterface(prov->elprov, &IID_IRawElementProviderFragment, (void **)&elfrag);
-    if (FAILED(hr) || !elfrag)
-        return;
+    *is_root = FALSE;
+    hr = IRawElementProviderSimple_QueryInterface(provider, &IID_IRawElementProviderFragment, (void **)&fragment);
+    if (FAILED(hr) || !fragment)
+        return NULL;
 
-    /* TODO: build the MSAA legacy accessible fallback from the fragment root. */
-    hr = IRawElementProviderFragment_get_FragmentRoot(elfrag, &root);
-    if (SUCCEEDED(hr) && root)
-        IRawElementProviderFragmentRoot_Release(root);
-    IRawElementProviderFragment_Release(elfrag);
+    hwnd = get_hwnd_from_provider(provider);
+    if (IsWindow(hwnd))
+    {
+        *is_root = TRUE;
+        goto done;
+    }
+
+    hwnd = NULL;
+    hr = IRawElementProviderFragment_Navigate(fragment, NavigateDirection_Parent, &parent);
+    if (FAILED(hr) || !parent)
+        goto done;
+
+    IRawElementProviderFragment_Release(parent);
+    hr = IRawElementProviderFragment_get_FragmentRoot(fragment, &root);
+    if (FAILED(hr) || !root)
+        goto done;
+
+    hr = IRawElementProviderFragmentRoot_QueryInterface(root, &IID_IRawElementProviderSimple, (void **)&root_provider);
+    IRawElementProviderFragmentRoot_Release(root);
+    if (SUCCEEDED(hr) && root_provider)
+    {
+        hwnd = get_hwnd_from_provider(root_provider);
+        IRawElementProviderSimple_Release(root_provider);
+    }
+
+done:
+    IRawElementProviderFragment_Release(fragment);
+    return IsWindow(hwnd) ? hwnd : NULL;
 }
 
-static void get_provider_pattern(struct uia_provider *prov, PATTERNID pattern_id, BOOL query_fragment_root,
-        IUnknown **out)
+static HRESULT get_provider_pattern(struct uia_provider *prov, PATTERNID pattern_id, IUnknown **out)
 {
-    const struct uia_pattern_info *pattern_info = uia_pattern_info_from_id(pattern_id);
-    IUnknown *pattern = NULL;
-    HRESULT hr;
+    BOOL is_root;
+    HWND hwnd;
 
-    *out = NULL;
-    if (!pattern_info)
-        return;
+    *out = uia_query_provider_pattern(prov->elprov, pattern_id);
+    if (*out || pattern_id != UIA_LegacyIAccessiblePatternId)
+        return S_OK;
 
-    hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, pattern_id, &pattern);
-    if (SUCCEEDED(hr) && pattern)
-    {
-        hr = IUnknown_QueryInterface(pattern, pattern_info->pattern_iid, (void **)out);
-        if (FAILED(hr))
-            WARN("Failed to get pattern interface from object\n");
-    }
-    else if (query_fragment_root)
-        uia_provider_query_fragment_root(prov);
+    hwnd = get_legacy_provider_host(prov->elprov, &is_root);
+    if (!hwnd)
+        return S_OK;
 
-    if (pattern)
-        IUnknown_Release(pattern);
+    *out = uia_query_provider_pattern(prov->elprov, pattern_id);
+    if (*out)
+        return S_OK;
+    return create_hosted_legacy_provider(prov->elprov, hwnd, is_root, out);
 }
 
 static HRESULT WINAPI uia_provider_get_pattern_provider(IWineUiaProvider *iface, LONG pattern_id, IUnknown **out)
 {
-    get_provider_pattern(impl_from_IWineUiaProvider(iface), pattern_id, FALSE, out);
-    return S_OK;
+    return get_provider_pattern(impl_from_IWineUiaProvider(iface), pattern_id, out);
 }
 
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
@@ -1918,10 +1937,9 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     IUnknown *pattern_prov;
     HRESULT hr;
 
-    get_provider_pattern(prov, prop_info->pattern_id, prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
-            prop_info->pattern_id == UIA_LegacyIAccessiblePatternId, &pattern_prov);
-    if (!pattern_prov)
-        return S_OK;
+    hr = get_provider_pattern(prov, prop_info->pattern_id, &pattern_prov);
+    if (FAILED(hr) || !pattern_prov)
+        return hr;
 
     if (prop_info->prop_type == PROP_TYPE_PATTERN_AVAILABILITY)
     {
