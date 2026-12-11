@@ -310,6 +310,71 @@ ListsSize(const std::wstring &name, DWORD width, DWORD height)
     return false;
 }
 
+static const WCHAR ExtendedDisplaysKey[] = L"Software\\LiberNT\\SystemSettings\\ExtendedDisplays";
+
+static void
+RememberExtendedLayout(const std::vector<ConnectedDisplay> &displays)
+{
+    std::vector<PlacedDisplay> layout;
+    HKEY key;
+
+    for (const ConnectedDisplay &display : displays)
+    {
+        DEVMODEW mode;
+        RECT rect, overlap;
+
+        if (!display.Attached || !DisplaySettings(display.Name, true, mode))
+            continue;
+        SetRect(&rect, mode.dmPosition.x, mode.dmPosition.y, mode.dmPosition.x + (LONG)mode.dmPelsWidth,
+                mode.dmPosition.y + (LONG)mode.dmPelsHeight);
+        for (const PlacedDisplay &placed : layout)
+        {
+            if (IntersectRect(&overlap, &rect, &placed.Rect))
+                return;
+        }
+        layout.push_back({ display.Name, rect });
+    }
+    if (layout.size() < 2)
+        return;
+    RegDeleteKeyW(HKEY_CURRENT_USER, ExtendedDisplaysKey);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, ExtendedDisplaysKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS)
+        return;
+    for (const PlacedDisplay &placed : layout)
+        RegSetValueExW(key, placed.Name.c_str(), 0, REG_BINARY, (const BYTE *)&placed.Rect, sizeof(placed.Rect));
+    RegCloseKey(key);
+}
+
+static bool
+RememberedExtendedLayout(const std::vector<ConnectedDisplay> &displays, std::vector<PlacedDisplay> &layout)
+{
+    HKEY key;
+    DWORD values = 0;
+    bool complete, main = false;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, ExtendedDisplaysKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return false;
+    complete = RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, &values, NULL, NULL, NULL, NULL) == ERROR_SUCCESS &&
+               values == displays.size();
+    for (size_t i = 0; i < displays.size() && complete; i++)
+    {
+        RECT rect;
+        DWORD type, size = sizeof(rect);
+
+        complete = RegQueryValueExW(key, displays[i].Name.c_str(), NULL, &type, (BYTE *)&rect, &size) == ERROR_SUCCESS &&
+                   type == REG_BINARY && size == sizeof(rect) && rect.right > rect.left && rect.bottom > rect.top &&
+                   ListsSize(displays[i].Name, (DWORD)(rect.right - rect.left), (DWORD)(rect.bottom - rect.top));
+        if (complete)
+        {
+            main = main || (rect.left == 0 && rect.top == 0);
+            layout.push_back({ displays[i].Name, rect });
+        }
+    }
+    RegCloseKey(key);
+    if (!complete || !main)
+        layout.clear();
+    return complete && main;
+}
+
 static LONG
 ArrangeDisplays(DisplayArrangement arrangement, size_t only)
 {
@@ -317,6 +382,9 @@ ArrangeDisplays(DisplayArrangement arrangement, size_t only)
     std::vector<PlacedDisplay> layout;
     DEVMODEW mode;
 
+    RememberExtendedLayout(displays);
+    if (arrangement == DisplayArrangement::Extend && RememberedExtendedLayout(displays, layout))
+        return ApplyDisplayLayout(layout);
     if (arrangement == DisplayArrangement::ShowOnly)
     {
         if (only >= displays.size() || !DisplaySettings(displays[only].Name, displays[only].Attached, mode))
