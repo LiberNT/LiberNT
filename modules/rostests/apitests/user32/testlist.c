@@ -9,6 +9,7 @@ extern void func_MinimizeSizeMessage(void);
 extern void func_MinimizeZOrder(void);
 extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
+extern void func_RegisterPointerInputTarget(void);
 extern void func_RegisterTouchWindow(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
@@ -222,6 +223,7 @@ const struct test winetest_testlist[] =
     { "MinimizeZOrder", func_MinimizeZOrder },
     { "TouchProximity", func_TouchProximity },
     { "DeleteItemMessage", func_DeleteItemMessage },
+    { "RegisterPointerInputTarget", func_RegisterPointerInputTarget },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },

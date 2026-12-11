@@ -212,6 +212,7 @@ list(APPEND SOURCE
     wsprintf.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    RegisterPointerInputTarget.c
     RegisterTouchWindow.c
     testlist.c)
 

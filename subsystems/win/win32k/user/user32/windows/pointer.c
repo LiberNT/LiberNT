@@ -46,6 +46,53 @@ NtUserGetPointerInfoList(
 
 static
 BOOL
+PointerTargetUnavailable(_In_ HWND hwnd)
+{
+    DWORD owner = GetWindowThreadProcessId(hwnd, NULL), access = 0, size;
+    HANDLE token = NULL;
+
+    if (!owner)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+
+    if (owner == GetCurrentThreadId())
+    {
+        if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)
+                && GetLastError() == ERROR_NO_TOKEN)
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
+        if (token)
+        {
+            if (!GetTokenInformation(token, TokenUIAccess, &access, sizeof(access), &size))
+                access = 0;
+            CloseHandle(token);
+        }
+    }
+
+    /* TODO: Support per-desktop pointer redirection for UIAccess callers. */
+    SetLastError(access ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+RegisterPointerInputTarget(_In_ HWND hwnd, _In_ POINTER_INPUT_TYPE pointerType)
+{
+    UNREFERENCED_PARAMETER(pointerType);
+    return PointerTargetUnavailable(hwnd);
+}
+
+BOOL
+WINAPI
+UnregisterPointerInputTarget(_In_ HWND hwnd, _In_ POINTER_INPUT_TYPE pointerType)
+{
+    UNREFERENCED_PARAMETER(pointerType);
+    return PointerTargetUnavailable(hwnd);
+}
+
+static
+BOOL
 PointerQuery(
     _In_ UINT32 pointerId,
     _In_ ULONG pointerType,
