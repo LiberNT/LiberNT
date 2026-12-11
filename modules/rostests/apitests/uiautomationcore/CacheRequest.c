@@ -897,7 +897,7 @@ static ISelectionItemProviderVtbl native_selection_vtbl =
 static ISelectionItemProvider native_selection_provider = {&native_selection_vtbl};
 
 
-static BOOL show_native_text;
+static BOOL show_native_text, show_native_text2;
 static HRESULT native_text_status;
 static enum SupportedTextSelection native_text_selection;
 static unsigned int native_text_operation, native_range_operation;
@@ -937,12 +937,16 @@ static HRESULT WINAPI NativeRange_Clone(ITextRangeProvider *iface, ITextRangePro
     return native_text_status;
 }
 
-static ITextRangeProvider native_range_second_provider;
+static ITextRangeProvider native_range_second_provider, native_range_caret_provider;
 
 static HRESULT WINAPI NativeRange_GetText(ITextRangeProvider *iface, int limit, BSTR *out)
 {
     const WCHAR *text = iface == &native_range_second_provider ? L"Second text" : L"Native text";
-    unsigned int length = lstrlenW(text);
+    unsigned int length;
+
+    if (iface == &native_range_caret_provider)
+        text = L"";
+    length = lstrlenW(text);
 
     native_range_operation = 2;
     native_text_limit = limit;
@@ -1189,28 +1193,30 @@ static ITextRangeProviderVtbl native_range_vtbl =
 
 static ITextRangeProvider native_range_provider = {&native_range_vtbl};
 static ITextRangeProvider native_range_second_provider = {&native_range_vtbl};
+static ITextRangeProvider native_range_caret_provider = {&native_range_vtbl};
 
-static HRESULT WINAPI NativeText_QueryInterface(ITextProvider *iface, REFIID iid, void **out)
+static HRESULT WINAPI NativeText_QueryInterface(ITextProvider2 *iface, REFIID iid, void **out)
 {
     *out = NULL;
-    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ITextProvider))
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ITextProvider) &&
+            !(show_native_text2 && IsEqualIID(iid, &IID_ITextProvider2)))
         return E_NOINTERFACE;
     *out = iface;
-    ITextProvider_AddRef(iface);
+    ITextProvider2_AddRef(iface);
     return S_OK;
 }
 
-static ULONG WINAPI NativeText_AddRef(ITextProvider *iface)
+static ULONG WINAPI NativeText_AddRef(ITextProvider2 *iface)
 {
     return 2;
 }
 
-static ULONG WINAPI NativeText_Release(ITextProvider *iface)
+static ULONG WINAPI NativeText_Release(ITextProvider2 *iface)
 {
     return 1;
 }
 
-static HRESULT WINAPI NativeText_RangeFromPoint(ITextProvider *iface, struct UiaPoint point,
+static HRESULT WINAPI NativeText_RangeFromPoint(ITextProvider2 *iface, struct UiaPoint point,
         ITextRangeProvider **out)
 {
     native_text_operation = 2;
@@ -1224,7 +1230,7 @@ static HRESULT WINAPI NativeText_RangeFromPoint(ITextProvider *iface, struct Uia
     return native_text_status;
 }
 
-static HRESULT WINAPI NativeText_get_DocumentRange(ITextProvider *iface, ITextRangeProvider **out)
+static HRESULT WINAPI NativeText_get_DocumentRange(ITextProvider2 *iface, ITextRangeProvider **out)
 {
     native_text_operation = 3;
     *out = NULL;
@@ -1236,7 +1242,7 @@ static HRESULT WINAPI NativeText_get_DocumentRange(ITextProvider *iface, ITextRa
     return native_text_status;
 }
 
-static HRESULT WINAPI NativeText_get_SupportedTextSelection(ITextProvider *iface,
+static HRESULT WINAPI NativeText_get_SupportedTextSelection(ITextProvider2 *iface,
         enum SupportedTextSelection *out)
 {
     native_text_operation = 1;
@@ -1275,19 +1281,19 @@ static HRESULT native_text_build_array(BOOL visible, SAFEARRAY **out)
     return native_text_status;
 }
 
-static HRESULT WINAPI NativeText_GetSelection(ITextProvider *iface, SAFEARRAY **out)
+static HRESULT WINAPI NativeText_GetSelection(ITextProvider2 *iface, SAFEARRAY **out)
 {
     native_text_operation = 4;
     return native_text_build_array(FALSE, out);
 }
 
-static HRESULT WINAPI NativeText_GetVisibleRanges(ITextProvider *iface, SAFEARRAY **out)
+static HRESULT WINAPI NativeText_GetVisibleRanges(ITextProvider2 *iface, SAFEARRAY **out)
 {
     native_text_operation = 5;
     return native_text_build_array(TRUE, out);
 }
 
-static HRESULT WINAPI NativeText_RangeFromChild(ITextProvider *iface, IRawElementProviderSimple *child,
+static HRESULT WINAPI NativeText_RangeFromChild(ITextProvider2 *iface, IRawElementProviderSimple *child,
         ITextRangeProvider **out)
 {
     native_text_operation = 6;
@@ -1301,7 +1307,34 @@ static HRESULT WINAPI NativeText_RangeFromChild(ITextProvider *iface, IRawElemen
     return native_text_status;
 }
 
-static ITextProviderVtbl native_text_vtbl =
+static BOOL native_caret_active, native_text_annotation_seen;
+
+static HRESULT WINAPI NativeText_RangeFromAnnotation(ITextProvider2 *iface, IRawElementProviderSimple *annotation,
+        ITextRangeProvider **out)
+{
+    native_text_annotation_seen = annotation == &Child2.IRawElementProviderSimple_iface;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = &native_range_second_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeText_GetCaretRange(ITextProvider2 *iface, BOOL *active, ITextRangeProvider **out)
+{
+    *active = native_caret_active;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = &native_range_caret_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
+static ITextProvider2Vtbl native_text_vtbl =
 {
     .QueryInterface = NativeText_QueryInterface,
     .AddRef = NativeText_AddRef,
@@ -1312,9 +1345,11 @@ static ITextProviderVtbl native_text_vtbl =
     .RangeFromPoint = NativeText_RangeFromPoint,
     .get_DocumentRange = NativeText_get_DocumentRange,
     .get_SupportedTextSelection = NativeText_get_SupportedTextSelection,
+    .RangeFromAnnotation = NativeText_RangeFromAnnotation,
+    .GetCaretRange = NativeText_GetCaretRange,
 };
 
-static ITextProvider native_text_provider = {&native_text_vtbl};
+static ITextProvider2 native_text_provider = {&native_text_vtbl};
 
 static BOOL show_text_child;
 static HRESULT text_child_status;
@@ -2238,7 +2273,8 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
         *ret_val = (IUnknown *)&Styles;
         return S_OK;
     }
-    if (pattern_id == UIA_AnnotationPatternId && show_annotation && provider == &Root)
+    if (pattern_id == UIA_AnnotationPatternId &&
+            ((show_annotation && provider == &Root) || (show_native_text2 && provider == &Child2)))
     {
         IAnnotationProvider_AddRef(&Annotation);
         *ret_val = (IUnknown *)&Annotation;
@@ -2264,10 +2300,12 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
         *ret_val = (IUnknown *)&table_item_provider;
         IUnknown_AddRef(*ret_val);
     }
-    if (pattern_id == UIA_TextPatternId && show_native_text && provider == &Root)
+    if ((pattern_id == UIA_TextPatternId && show_native_text && provider == &Root) ||
+            ((pattern_id == UIA_TextPatternId || pattern_id == UIA_TextPattern2Id) &&
+             show_native_text2 && provider == &Child1))
     {
         *ret_val = (IUnknown *)&native_text_provider;
-        ITextProvider_AddRef(&native_text_provider);
+        ITextProvider2_AddRef(&native_text_provider);
     }
     if (pattern_id == UIA_TextChildPatternId && show_text_child && provider == &Child1)
     {
@@ -12558,6 +12596,201 @@ START_TEST(TextPatternNavigation)
             }
             ok(native_text_range_refs == 1, "Text range references after release: %ld.\n", native_text_range_refs);
             show_native_text = FALSE;
+            DestroyWindow(hwnd);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        IUIAutomation_Release(uia);
+    }
+    CoUninitialize();
+}
+
+static void check_text_pattern2_methods(IUIAutomationTextPattern2 *pattern, IUIAutomationElement *annotation)
+{
+    IUIAutomationTextRange *range = NULL;
+    BOOL active;
+    HRESULT hr;
+    int i;
+
+    hr = IUIAutomationTextPattern2_get_DocumentRange(pattern, &range);
+    check_com_text_pattern_range(hr, range, L"Native text");
+    range = NULL;
+    native_text_annotation_seen = FALSE;
+    hr = IUIAutomationTextPattern2_RangeFromAnnotation(pattern, annotation, &range);
+    ok(native_text_annotation_seen, "The provider did not receive the annotation element.\n");
+    check_com_text_pattern_range(hr, range, L"Second text");
+
+    for (i = 0; i < 2; ++i)
+    {
+        active = !i;
+        native_caret_active = i;
+        range = NULL;
+        hr = IUIAutomationTextPattern2_GetCaretRange(pattern, &active, &range);
+        ok(hr == S_OK && active == i, "Caret activity returned %#lx and %d, expected %d.\n", hr, active, i);
+        check_com_text_pattern_range(hr, range, L"");
+    }
+
+    native_text_status = E_ACCESSDENIED;
+    range = NULL;
+    active = FALSE;
+    hr = IUIAutomationTextPattern2_GetCaretRange(pattern, &active, &range);
+    ok(hr == E_ACCESSDENIED && active && !range,
+            "A failing caret provider returned %#lx, activity %d and range %p.\n", hr, active, range);
+    if (range)
+        IUIAutomationTextRange_Release(range);
+    range = NULL;
+    hr = IUIAutomationTextPattern2_RangeFromAnnotation(pattern, annotation, &range);
+    ok(hr == E_ACCESSDENIED && !range, "A failing annotation provider returned %#lx and range %p.\n", hr, range);
+    if (range)
+        IUIAutomationTextRange_Release(range);
+    native_text_status = S_OK;
+
+    range = NULL;
+    hr = IUIAutomationTextPattern2_RangeFromAnnotation(pattern, NULL, &range);
+    ok(hr == E_POINTER && !range, "A null annotation returned %#lx and range %p.\n", hr, range);
+    if (range)
+        IUIAutomationTextRange_Release(range);
+}
+
+static void test_text_pattern2_cache(IUIAutomation *uia, IUIAutomationElement *document,
+        enum AutomationElementMode mode)
+{
+    IUIAutomationTextPattern2 *pattern = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *cached = NULL;
+    IUIAutomationTextRange *range = NULL;
+    BOOL active = FALSE;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a TextPattern2 request returned %#lx, %p.\n", hr, request);
+    if (!request)
+        return;
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, mode);
+    ok(hr == S_OK, "Setting TextPattern2 request mode %d returned %#lx.\n", mode, hr);
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TextPattern2Id);
+    ok(hr == S_OK, "Adding TextPattern2 to a request returned %#lx.\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(document, request, &cached);
+    ok(hr == S_OK && cached, "Building a TextPattern2 cache returned %#lx, %p.\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TextPattern2Id,
+                &IID_IUIAutomationTextPattern2, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Cached TextPattern2 in mode %d returned %#lx, %p.\n", mode, hr, pattern);
+        if (pattern)
+        {
+            native_caret_active = TRUE;
+            hr = IUIAutomationTextPattern2_GetCaretRange(pattern, &active, &range);
+            ok(hr == S_OK && active, "Cached caret activity returned %#lx and %d.\n", hr, active);
+            check_com_text_pattern_range(hr, range, L"");
+            IUIAutomationTextPattern2_Release(pattern);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    IUIAutomationCacheRequest_Release(request);
+}
+
+static void test_text_pattern2(IUIAutomation *uia, IUIAutomationElement *document, IUIAutomationElement *annotation)
+{
+    IUIAutomationTextPattern2 *pattern = NULL, *alias = NULL;
+    IUIAutomationTextPattern *base = NULL;
+    IUIAutomationTextRange *range = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(document, UIA_TextPattern2Id,
+            &IID_IUIAutomationTextPattern2, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting live TextPattern2 returned %#lx, %p.\n", hr, pattern);
+    if (pattern)
+    {
+        check_text_pattern2_methods(pattern, annotation);
+        hr = IUIAutomationTextPattern2_QueryInterface(pattern, &IID_IUIAutomationTextPattern, (void **)&base);
+        ok(hr == S_OK && base, "Querying the inherited Text pattern returned %#lx, %p.\n", hr, base);
+        if (base)
+        {
+            hr = IUIAutomationTextPattern_get_DocumentRange(base, &range);
+            check_com_text_pattern_range(hr, range, L"Native text");
+            IUIAutomationTextPattern_Release(base);
+        }
+        IUIAutomationTextPattern2_Release(pattern);
+    }
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(document, UIA_TextPatternId,
+            &IID_IUIAutomationTextPattern2, (void **)&alias);
+    ok(hr == E_NOINTERFACE && !alias, "TextPattern2 requested through Text returned %#lx, %p.\n", hr, alias);
+    if (alias)
+        IUIAutomationTextPattern2_Release(alias);
+
+    test_text_pattern2_cache(uia, document, AutomationElementMode_Full);
+    test_text_pattern2_cache(uia, document, AutomationElementMode_None);
+}
+
+static void test_text_pattern2_window(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *root = NULL, *document = NULL, *annotation = NULL;
+    IUIAutomationCondition *condition = NULL;
+    IUIAutomationElementArray *children = NULL;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    show_native_text2 = TRUE;
+    native_text_status = S_OK;
+    native_text_range_refs = 1;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the TextPattern2 fixture root returned %#lx, %p.\n", hr, root);
+    if (root)
+    {
+        hr = IUIAutomation_CreateTrueCondition(uia, &condition);
+        ok(hr == S_OK && condition, "Creating the TextPattern2 fixture condition returned %#lx, %p.\n", hr, condition);
+        if (condition)
+        {
+            hr = IUIAutomationElement_FindAll(root, TreeScope_Children, condition, &children);
+            ok(hr == S_OK && children, "Getting document and annotation elements returned %#lx, %p.\n", hr, children);
+            if (children)
+            {
+                hr = IUIAutomationElementArray_GetElement(children, 0, &document);
+                ok(hr == S_OK && document, "Getting the document element returned %#lx, %p.\n", hr, document);
+                hr = IUIAutomationElementArray_GetElement(children, 1, &annotation);
+                ok(hr == S_OK && annotation, "Getting the annotation element returned %#lx, %p.\n", hr, annotation);
+                if (document && annotation)
+                    test_text_pattern2(uia, document, annotation);
+                if (annotation)
+                    IUIAutomationElement_Release(annotation);
+                if (document)
+                    IUIAutomationElement_Release(document);
+                IUIAutomationElementArray_Release(children);
+            }
+            IUIAutomationCondition_Release(condition);
+        }
+        IUIAutomationElement_Release(root);
+    }
+    ok(native_text_range_refs == 1, "Text range references after release: %ld.\n", native_text_range_refs);
+    show_native_text2 = FALSE;
+}
+
+START_TEST(TextPatternCaret)
+{
+    WNDCLASSW wc = {0};
+    IUIAutomation *uia = NULL;
+    HWND hwnd;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx, %p.\n", hr, uia);
+    if (uia)
+    {
+        wc.lpfnWndProc = TestWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"TextPatternCaretTest";
+        RegisterClassW(&wc);
+        hwnd = CreateWindowW(wc.lpszClassName, L"Text carets", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+                wc.hInstance, NULL);
+        ok(!!hwnd, "Creating the TextPattern2 window failed.\n");
+        if (hwnd)
+        {
+            test_text_pattern2_window(uia, hwnd);
             DestroyWindow(hwnd);
         }
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
