@@ -712,6 +712,34 @@ static ULONG64 evaluate_addsub_single_result( ULONG64 left_bits, ULONG64 right_b
     return (ULONG)result;
 }
 
+static ULONG scale_single_exact_result( ULONG result_bits, ULONG exponent_shift )
+{
+    ULONG sign = (result_bits >> 31) & 1;
+    ULONG significand;
+    int exponent;
+
+    if (!(result_bits & 0x7fffffff))
+        return result_bits;
+
+    decompose_fp32(result_bits, &significand, &exponent);
+    exponent += (int)exponent_shift;
+    return (sign << 31) |
+           ((ULONG)(exponent + 127) << 23) |
+           (significand & ((1UL << 23) - 1));
+}
+
+static ULONG addsub_single_underflow_result( ULONG64 left_bits, ULONG64 right_bits,
+                                             BOOL add, ULONG rounding )
+{
+    ULONG64 effective_right = add ? right_bits : (right_bits ^ (1ULL << 31));
+
+    if (!((left_bits ^ effective_right) & (1ULL << 31)))
+        return add_single_result(left_bits, effective_right, rounding, -192);
+
+    return scale_single_exact_result((ULONG)evaluate_addsub_single_result(left_bits, right_bits, add),
+                                     192);
+}
+
 static ULONG64 evaluate_muldiv_single_result( ULONG64 left_bits, ULONG64 right_bits, BOOL multiply )
 {
     ULONG64 result = 0;
@@ -1310,16 +1338,32 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE,
                            single_float_operands ? result_format : _FpFormatFp64);
     }
-    else if (operation == _FpCodeAdd && (cause_flags & 1))
+    else if (operation == _FpCodeAdd &&
+             ((cause_flags & 1) || (single_float_operands && (cause_flags & 2))))
     {
-        result = single_float_operands ? evaluate_addsub_single_result(operand1, operand2, TRUE) :
-                 evaluate_addsub_result(operand1, operand2, TRUE);
+        if (single_float_operands)
+        {
+            result = cause_flags == 1 ? evaluate_addsub_single_result(operand1, operand2, TRUE) :
+                     addsub_single_underflow_result(operand1, operand2, TRUE, rounding);
+        }
+        else
+        {
+            result = evaluate_addsub_result(operand1, operand2, TRUE);
+        }
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
-    else if (operation == _FpCodeSubtract && (cause_flags & 1))
+    else if (operation == _FpCodeSubtract &&
+             ((cause_flags & 1) || (single_float_operands && (cause_flags & 2))))
     {
-        result = single_float_operands ? evaluate_addsub_single_result(operand1, operand2, FALSE) :
-                 evaluate_addsub_result(operand1, operand2, FALSE);
+        if (single_float_operands)
+        {
+            result = cause_flags == 1 ? evaluate_addsub_single_result(operand1, operand2, FALSE) :
+                     addsub_single_underflow_result(operand1, operand2, FALSE, rounding);
+        }
+        else
+        {
+            result = evaluate_addsub_result(operand1, operand2, FALSE);
+        }
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else if (operation == _FpCodeDivide && (cause_flags & 3))
