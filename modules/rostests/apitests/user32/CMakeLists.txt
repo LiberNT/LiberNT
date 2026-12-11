@@ -135,6 +135,7 @@ list(APPEND SOURCE
     MessageStateAnalyzer.c
     MonitorDpi.c
     MultiMonitor.c
+    PointerRect.c
     MinimizedPosition.c
     ModernUser32.c
     MonitorFromRect.c
