@@ -1248,6 +1248,49 @@ static void write_cvtdq2ps_record( unsigned char *record, ULONG rounding, ULONG 
     write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
 }
 
+static ULONG evaluate_cvtps2dq_lane( ULONG source_bits, BOOL truncate, ULONG *exception_flags )
+{
+    ULONG result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG after_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    if (truncate)
+        __asm__ __volatile__("movd %[in], %%xmm0\n\t"
+                             "cvttps2dq %%xmm0, %%xmm0\n\t"
+                             "movd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [in] "m" (source_bits)
+                             : "xmm0", "memory");
+    else
+        __asm__ __volatile__("movd %[in], %%xmm0\n\t"
+                             "cvtps2dq %%xmm0, %%xmm0\n\t"
+                             "movd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [in] "m" (source_bits)
+                             : "xmm0", "memory");
+    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
+    return result;
+}
+
+static void write_cvtps2dq_record( unsigned char *record, ULONG rounding, ULONG operation,
+                                   ULONG cause_flags, ULONG enable_flags, ULONG status_flags,
+                                   ULONG source, ULONG result )
+{
+    write_record32(record, 0, rounding | (_FpPrecisionFull << 2) | (operation << 5));
+    write_record32(record, 4, cause_flags);
+    write_record32(record, 8, enable_flags);
+    write_record32(record, 12, status_flags);
+    write_fpieee_value(record, FPIEEE_OPERAND1_OFFSET, source, TRUE, _FpFormatFp32);
+    write_fpieee_value(record, FPIEEE_OPERAND2_OFFSET, 0, FALSE, 0);
+    write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, !(cause_flags & 16), _FpFormatI32);
+}
+
 static ULONG evaluate_cvtpd2ps_lane( ULONG64 source_bits, ULONG *exception_flags )
 {
     ULONG64 result;
@@ -1551,7 +1594,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   BOOL *single_integer_source, BOOL *single_float_source,
                                   BOOL *single_to_double_source, BOOL *single_float_integer_source,
                                   BOOL *single_float_operands, BOOL *packed_dword_source,
-                                  BOOL *packed_double_operands, BOOL *packed_single_operands,
+                                  BOOL *packed_integer_destination, BOOL *packed_double_operands,
+                                  BOOL *packed_single_operands,
                                   unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length )
 {
@@ -1574,6 +1618,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *single_float_integer_source = FALSE;
     *single_float_operands = FALSE;
     *packed_dword_source = FALSE;
+    *packed_integer_destination = FALSE;
     *packed_double_operands = FALSE;
     *packed_single_operands = FALSE;
     memset(packed_operand2, 0, 16);
@@ -1638,10 +1683,13 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
     else if (opcode == 0x5b)
     {
-        if (have_f2_prefix || have_f3_prefix || have_66_prefix)
+        if (have_f2_prefix || have_f3_prefix)
             return FALSE;
         *operation = _FpCodeConvert;
-        *packed_dword_source = TRUE;
+        if (have_66_prefix)
+            *packed_integer_destination = TRUE;
+        else
+            *packed_dword_source = TRUE;
     }
     else if (opcode == 0x5a)
     {
@@ -1781,7 +1829,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address, 16);
         else if (*packed_single_operands)
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address,
-                   *operation == _FpCodeConvert && !*packed_dword_source ? 8 : 16);
+                   *operation == _FpCodeConvert && !*packed_dword_source &&
+                   !*packed_integer_destination ? 8 : 16);
     }
     return TRUE;
 }
@@ -1805,6 +1854,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL single_float_integer_source;
     BOOL single_float_operands;
     BOOL packed_dword_source;
+    BOOL packed_integer_destination;
     BOOL packed_double_operands;
     BOOL packed_single_operands;
     unsigned char packed_operand1[16];
@@ -1836,8 +1886,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
                               &integer_destination, &integer_source, &single_integer_source,
                               &single_float_source, &single_to_double_source, &single_float_integer_source,
-                              &single_float_operands, &packed_dword_source, &packed_double_operands,
-                              &packed_single_operands,
+                              &single_float_operands, &packed_dword_source, &packed_integer_destination,
+                              &packed_double_operands, &packed_single_operands,
                               packed_operand2, &source_memory, &prefix_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
@@ -1873,6 +1923,55 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     if (single_float_operands)
         operand1 = (ULONG)operand1;
     destination_operand = operand1;
+    if (packed_integer_destination)
+    {
+        ULONG lane_exception_flags[4] = { 0, 0, 0, 0 };
+        ULONG lane_results[4];
+        ULONG lane;
+        unsigned char packed_result[16];
+
+        for (lane = 0; lane < 4; lane++)
+        {
+            ULONG source_lane;
+
+            memcpy(&source_lane, packed_operand2 + lane * sizeof(ULONG), sizeof(source_lane));
+            lane_results[lane] = evaluate_cvtps2dq_lane(source_lane, FALSE,
+                                                        &lane_exception_flags[lane]);
+            memcpy(packed_result + lane * sizeof(ULONG), &lane_results[lane], sizeof(ULONG));
+        }
+
+        ret = EXCEPTION_CONTINUE_EXECUTION;
+        for (lane = 0; lane < 4; lane++)
+        {
+            ULONG source_lane;
+            ULONG invalid_result = 0;
+            ULONG lane_cause_flags = lane_exception_flags[lane] & enable_flags;
+            ULONG result_flags;
+
+            if (!lane_cause_flags)
+                continue;
+            memcpy(&source_lane, packed_operand2 + lane * sizeof(ULONG), sizeof(source_lane));
+            if ((lane_cause_flags & 16) && lane == 0)
+                memcpy(&invalid_result, packed_operand1, sizeof(invalid_result));
+            if (lane_cause_flags & 16)
+                memcpy(packed_result + lane * sizeof(ULONG), &invalid_result, sizeof(ULONG));
+            memset(&rec, 0, sizeof(rec));
+            write_cvtps2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
+                                  enable_flags, status_flags, source_lane,
+                                  (lane_cause_flags & 16) ? invalid_result : lane_results[lane]);
+            ret = handler((_FPIEEE_RECORD *)rec.Bytes);
+            if (ret != EXCEPTION_CONTINUE_EXECUTION)
+                return ret;
+            result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
+            if (result_flags & 1)
+                memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
+                       sizeof(ULONG));
+        }
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
+               sizeof(packed_result));
+        context->Rip += instruction_length;
+        return ret;
+    }
     if (packed_dword_source)
     {
         ULONG lane_exception_flags[4] = { 0, 0, 0, 0 };
