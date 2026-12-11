@@ -128,6 +128,8 @@ PaneRadius=0
 CaptionGlass=false
 SpecSelection=true
 GlassTextContrast=3
+InputGlassFill=255,255,255,189
+InputGlassStroke=0,0,0,18
 
 [LiberNT:Accent]
 Follow=true

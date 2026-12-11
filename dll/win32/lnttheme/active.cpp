@@ -186,6 +186,17 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         Colors->CaptionGlass = Source.Boolean("LiberNT:Shell", "CaptionGlass", true);
         Colors->GlassTextContrast = (LONG)std::lround(Source.Number("LiberNT:Shell", "GlassTextContrast", 8));
         Colors->GlassTextContrast = Colors->GlassTextContrast < 0 ? 0 : min(Colors->GlassTextContrast, 32L);
+        Colors->InputGlassFillOpacity = Colors->InputGlassStrokeOpacity = 0;
+        if (Source.ColorValue("LiberNT:Shell", "InputGlassFill", Value))
+        {
+            Colors->InputGlassFill = ToColorRef(Value);
+            Colors->InputGlassFillOpacity = (LONG)std::lround(Value.A * 255.0);
+        }
+        if (Source.ColorValue("LiberNT:Shell", "InputGlassStroke", Value))
+        {
+            Colors->InputGlassStroke = ToColorRef(Value);
+            Colors->InputGlassStrokeOpacity = (LONG)std::lround(Value.A * 255.0);
+        }
         Colors->SchemeSelection = !Source.HasGroup("LiberNT:Shell") && !Source.HasGroup("LiberNT:Accent");
         Colors->AccentFromSystem = Source.Boolean("LiberNT:Shell", "AccentFromSystem", false) ||
                                    Source.Boolean("LiberNT:Accent", "Follow", false);
