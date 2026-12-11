@@ -9,6 +9,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winnls.h>
+#include <wlanapi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -117,4 +118,70 @@ START_TEST(commandline)
     ok(ExitCode == 1, "exit code %lu\n", ExitCode);
     ok(strstr(Output, "The following command was not found: interface lntnosuchcommand.") != NULL, "output \"%s\"\n",
        Output);
+}
+
+START_TEST(wlan)
+{
+    static const char ServiceStopped[] = "The Wireless AutoConfig Service (wlansvc) is not running.";
+    static const char NoInterface[] = "There is no wireless interface on the system.";
+    static const char NoSuchInterface[] = "There is no such wireless interface on the system.";
+    PWLAN_INTERFACE_INFO_LIST Interfaces;
+    HANDLE Client;
+    CHAR Output[4096];
+    DWORD Version, Error, State, ExitCode;
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("The WLAN output check needs an English user interface\n");
+        return;
+    }
+
+    ExitCode = RunNetsh(L"wlan show interfaces /?", "", Output, sizeof(Output));
+    ok(ExitCode == 0 && strstr(Output, "Usage:") && strstr(Output, "show interfaces"),
+       "Interface help returned %lu and printed \"%s\".\n", ExitCode, Output);
+    ExitCode = RunNetsh(L"wlan show profiles /?", "", Output, sizeof(Output));
+    ok(ExitCode == 0 && strstr(Output, "Usage:") && strstr(Output, "show profiles"),
+       "Profile help returned %lu and printed \"%s\".\n", ExitCode, Output);
+    ExitCode = RunNetsh(L"wlan show lntnosuchcommand", "", Output, sizeof(Output));
+    ok(ExitCode == 1 && strstr(Output, "The following command was not found: wlan show lntnosuchcommand."),
+       "Unknown WLAN command returned %lu and printed \"%s\".\n", ExitCode, Output);
+
+    State = WlanOpenHandle(WLAN_API_VERSION_2_0, NULL, &Version, &Client);
+    if (State == ERROR_SERVICE_NOT_ACTIVE || State == RPC_S_SERVER_UNAVAILABLE)
+    {
+        ExitCode = RunNetsh(L"wlan show interfaces", "", Output, sizeof(Output));
+        ok(ExitCode == 1 && strstr(Output, ServiceStopped),
+           "Interfaces with WLAN stopped returned %lu and printed \"%s\".\n", ExitCode, Output);
+        ExitCode = RunNetsh(L"wlan show profiles", "", Output, sizeof(Output));
+        ok(ExitCode == 1 && strstr(Output, ServiceStopped),
+           "Profiles with WLAN stopped returned %lu and printed \"%s\".\n", ExitCode, Output);
+        return;
+    }
+    if (State != ERROR_SUCCESS)
+    {
+        skip("WlanOpenHandle returned %lu.\n", State);
+        return;
+    }
+    Error = WlanEnumInterfaces(Client, NULL, &Interfaces);
+    WlanCloseHandle(Client, NULL);
+    if (Error != ERROR_SUCCESS)
+    {
+        skip("WlanEnumInterfaces returned %lu.\n", Error);
+        return;
+    }
+    State = Interfaces->dwNumberOfItems;
+    WlanFreeMemory(Interfaces);
+    if (!State)
+    {
+        ExitCode = RunNetsh(L"wlan show interfaces", "", Output, sizeof(Output));
+        ok(ExitCode == 0 && strstr(Output, NoInterface),
+           "Interfaces with no adapter returned %lu and printed \"%s\".\n", ExitCode, Output);
+        ExitCode = RunNetsh(L"wlan show profiles", "", Output, sizeof(Output));
+        ok(ExitCode == 0 && strstr(Output, NoInterface),
+           "Profiles with no adapter returned %lu and printed \"%s\".\n", ExitCode, Output);
+    }
+
+    ExitCode = RunNetsh(L"wlan show profiles interface=\"lntnosuchwirelessinterface\"", "", Output, sizeof(Output));
+    ok(ExitCode == 0 && strstr(Output, NoSuchInterface),
+       "Profiles on an unknown adapter returned %lu and printed \"%s\".\n", ExitCode, Output);
 }
