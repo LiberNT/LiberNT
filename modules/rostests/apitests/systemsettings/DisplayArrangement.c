@@ -187,6 +187,67 @@ TestShowOnly(ULONG Count, ULONG Only)
     }
 }
 
+static BOOL CALLBACK
+FindMonitorProc(HMONITOR Monitor, HDC hdc, LPRECT Rect, LPARAM Param)
+{
+    MONITORINFOEXW Info;
+    void **Search = (void **)Param;
+
+    Info.cbSize = sizeof(Info);
+    if (GetMonitorInfoW(Monitor, (MONITORINFO *)&Info) && !lstrcmpiW(Info.szDevice, (LPCWSTR)Search[0]))
+    {
+        Search[1] = Monitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static UINT
+DisplayDpi(LPCWSTR Name)
+{
+    void *Search[2] = { (void *)Name, NULL };
+    DPI_AWARENESS_CONTEXT Old;
+    UINT DpiX = 0, DpiY = 0;
+
+    EnumDisplayMonitors(NULL, NULL, FindMonitorProc, (LPARAM)Search);
+    if (Search[1] == NULL)
+        return 0;
+    Old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    GetDpiForMonitorInternal((HMONITOR)Search[1], 0, &DpiX, &DpiY);
+    SetThreadDpiAwarenessContext(Old);
+    return DpiX;
+}
+
+static void
+TestScale(ULONG Count, ULONG Index)
+{
+    DISPLAY Displays[MAX_DISPLAYS];
+    WCHAR Arguments[32];
+    UINT Saved, Other, Chosen;
+    ULONG OtherIndex = Index == 0 ? 1 : 0;
+
+    ok(ConnectedDisplays(Displays) == Count, "the displays changed\n");
+    Saved = DisplayDpi(Displays[Index].Name);
+    Other = DisplayDpi(Displays[OtherIndex].Name);
+    ok(Saved != 0 && Other != 0, "display %lu or %lu has no monitor\n", Index + 1, OtherIndex + 1);
+    if (Saved == 0 || Other == 0)
+        return;
+    Chosen = Saved == 144 ? 120 : 144;
+    wsprintfW(Arguments, L"scale %lu %u", Index + 1, MulDiv(Chosen, 100, 96));
+    ok(Arrange(Arguments) == ERROR_SUCCESS, "choosing %u%% for display %lu failed\n", MulDiv(Chosen, 100, 96), Index + 1);
+    ok(DisplayDpi(Displays[Index].Name) == Chosen, "display %lu has %u DPI, chose %u\n",
+       Index + 1, DisplayDpi(Displays[Index].Name), Chosen);
+    ok(DisplayDpi(Displays[OtherIndex].Name) == Other, "display %lu changed to %u DPI with display %lu\n",
+       OtherIndex + 1, DisplayDpi(Displays[OtherIndex].Name), Index + 1);
+    ok(Arrange(L"scale 1 90") == ERROR_INVALID_PARAMETER, "a 90%% scale was accepted\n");
+    wsprintfW(Arguments, L"scale %lu 100", Count + 1);
+    ok(Arrange(Arguments) == ERROR_INVALID_PARAMETER, "a scale for display %lu was accepted\n", Count + 1);
+    wsprintfW(Arguments, L"scale %lu %u", Index + 1, MulDiv(Saved, 100, 96));
+    ok(Arrange(Arguments) == ERROR_SUCCESS, "restoring %u%% for display %lu failed\n", MulDiv(Saved, 100, 96), Index + 1);
+    ok(DisplayDpi(Displays[Index].Name) == Saved, "display %lu kept %u DPI after restoring %u\n",
+       Index + 1, DisplayDpi(Displays[Index].Name), Saved);
+}
+
 START_TEST(DisplayArrangement)
 {
     DISPLAY Displays[MAX_DISPLAYS];
@@ -214,6 +275,8 @@ START_TEST(DisplayArrangement)
     TestExtend(Count);
     TestMakeMain(Count, Main == 0 ? 1 : 0);
     TestMakeMain(Count, Main);
+    TestScale(Count, Main == 0 ? 1 : 0);
+    TestScale(Count, Main);
     TestShowOnly(Count, Main);
     if (Attached == Count)
         ok(Arrange(L"extend") == ERROR_SUCCESS, "restoring the extended desktop failed\n");
