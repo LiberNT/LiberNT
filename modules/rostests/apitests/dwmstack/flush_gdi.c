@@ -695,3 +695,143 @@ Cleanup:
     if (Resize) CloseHandle(Resize);
     if (Ready) CloseHandle(Ready);
 }
+
+#define GONE_ENV L"DWMSTACK_FLUSH_GONE"
+
+/* Shows a new window and draws into it while the compositor is suspended, then destroys it when the test asks */
+static VOID
+GoneDrawChild(VOID)
+{
+    HANDLE Ready = RemoteEvent(REMOTE_EVENT(L"GoneReady"), FALSE), Draw = RemoteEvent(REMOTE_EVENT(L"GoneDraw"), FALSE);
+    HANDLE Drawn = RemoteEvent(REMOTE_EVENT(L"GoneDrawn"), FALSE), Destroy = RemoteEvent(REMOTE_EVENT(L"GoneDestroy"), FALSE);
+    HANDLE Destroyed = RemoteEvent(REMOTE_EVENT(L"GoneDestroyed"), FALSE), Exit = RemoteEvent(REMOTE_EVENT(L"GoneExit"), FALSE);
+    WNDCLASSW Class = { 0 };
+    HWND Window;
+    HBRUSH Brush;
+    RECT Client;
+    HDC Dc;
+
+    if (!Ready || !Draw || !Drawn || !Destroy || !Destroyed || !Exit)
+        return;
+    Class.lpfnWndProc = FlushWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"DwmFlushGoneRemote";
+    RegisterClassW(&Class);
+    SetEvent(Ready);
+    WaitForSingleObject(Draw, INFINITE);
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFlushGoneRemote", L"", WS_POPUP, 500, 300, 100, 100,
+                             NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (Window)
+    {
+        SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)FLUSH_FIRST);
+        ShowWindow(Window, SW_SHOWNOACTIVATE);
+        UpdateWindow(Window);
+        GetClientRect(Window, &Client);
+        Dc = GetDC(Window);
+        Brush = CreateSolidBrush(FLUSH_PAINT);
+        FillRect(Dc, &Client, Brush);
+        DeleteObject(Brush);
+        ReleaseDC(Window, Dc);
+        GdiFlush();
+    }
+    SetEvent(Drawn);
+    WaitForSingleObject(Destroy, INFINITE);
+    if (Window)
+        DestroyWindow(Window);
+    SetEvent(Destroyed);
+    WaitForSingleObject(Exit, INFINITE);
+}
+
+/* A new window destroyed before its first drawing was presented has nothing left to present: the flush ends with the next present */
+START_TEST(flush_gone)
+{
+    PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled;
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    HANDLE Ready, Draw, Drawn, Destroy, Destroyed, Exit, Compositor = NULL, Thread = NULL;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info = { 0 };
+    WCHAR Path[MAX_PATH], Command[MAX_PATH + 32];
+    ULONG Size = 4 * 1024 * 1024;
+    PVOID Buffer = NULL;
+    BOOL Enabled = FALSE, Started, Suspended = FALSE;
+    DWORD ThreadId = 0, Result = (DWORD)E_FAIL, Pid;
+
+    if (GetEnvironmentVariableW(GONE_ENV, Path, _countof(Path)))
+    {
+        GoneDrawChild();
+        ExitProcess(0);
+    }
+    IsCompositionEnabled =
+        DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    g_Flush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    if (!IsCompositionEnabled || !g_Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Desktop composition is off\n");
+        return;
+    }
+    Ready = RemoteEvent(REMOTE_EVENT(L"GoneReady"), TRUE);
+    Draw = RemoteEvent(REMOTE_EVENT(L"GoneDraw"), TRUE);
+    Drawn = RemoteEvent(REMOTE_EVENT(L"GoneDrawn"), TRUE);
+    Destroy = RemoteEvent(REMOTE_EVENT(L"GoneDestroy"), TRUE);
+    Destroyed = RemoteEvent(REMOTE_EVENT(L"GoneDestroyed"), TRUE);
+    Exit = RemoteEvent(REMOTE_EVENT(L"GoneExit"), TRUE);
+    Pid = FindCompositor();
+    Compositor = Pid ? OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, Pid) : NULL;
+    Buffer = VirtualAlloc(NULL, Size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    ok(Ready && Draw && Drawn && Destroy && Destroyed && Exit && Compositor && Buffer,
+       "The events, the compositor (pid %lu) or the buffer could not be opened\n", Pid);
+    GetModuleFileNameW(NULL, Path, _countof(Path));
+    wsprintfW(Command, L"\"%s\" flush_gone", Path);
+    SetEnvironmentVariableW(GONE_ENV, L"1");
+    Started = Ready && Draw && Drawn && Destroy && Destroyed && Exit && Compositor && Buffer &&
+              CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info);
+    SetEnvironmentVariableW(GONE_ENV, NULL);
+    ok(Started, "The drawing process could not be started: %lu\n", GetLastError());
+    if (!Started || !WaitRemote(Ready, Info.hProcess))
+        goto Cleanup;
+    ok(g_Flush() == S_OK, "DwmFlush before the remote drawing failed\n");
+    Suspended = NT_SUCCESS(NtSuspendProcess(Compositor));
+    ok(Suspended, "Suspending the compositor failed\n");
+    SetEvent(Draw);
+    if (!WaitRemote(Drawn, Info.hProcess))
+        goto Cleanup;
+    Thread = CreateThread(NULL, 0, FlushThread, NULL, 0, &ThreadId);
+    ok(Thread != NULL, "Creating the flushing thread failed\n");
+    while (Thread != NULL && WaitForSingleObject(Thread, 0) != WAIT_OBJECT_0 &&
+           !ThreadWaitsForPresent(Buffer, Size, ThreadId))
+        SwitchToThread();
+    SetEvent(Destroy);
+    WaitRemote(Destroyed, Info.hProcess);
+    ok(NT_SUCCESS(NtResumeProcess(Compositor)), "Resuming the compositor failed\n");
+    Suspended = FALSE;
+    if (Thread != NULL)
+    {
+        WaitForSingleObject(Thread, INFINITE);
+        GetExitCodeThread(Thread, &Result);
+        ok(Result == S_OK, "DwmFlush returned 0x%08lx after the window it waited for was destroyed\n", Result);
+    }
+
+Cleanup:
+    if (Suspended)
+        NtResumeProcess(Compositor);
+    if (Info.hProcess)
+    {
+        SetEvent(Destroy);
+        SetEvent(Exit);
+        WaitForSingleObject(Info.hProcess, INFINITE);
+        CloseHandle(Info.hProcess);
+        CloseHandle(Info.hThread);
+    }
+    if (Thread)
+        CloseHandle(Thread);
+    if (Buffer)
+        VirtualFree(Buffer, 0, MEM_RELEASE);
+    if (Compositor)
+        CloseHandle(Compositor);
+    if (Exit) CloseHandle(Exit);
+    if (Destroyed) CloseHandle(Destroyed);
+    if (Destroy) CloseHandle(Destroy);
+    if (Drawn) CloseHandle(Drawn);
+    if (Draw) CloseHandle(Draw);
+    if (Ready) CloseHandle(Ready);
+}
