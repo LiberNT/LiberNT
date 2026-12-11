@@ -5,8 +5,10 @@
 # COPYRIGHT:   Copyright 2026 larperdev <cracanak@gmail.com>
 
 import argparse
+import os
 import pathlib
 import re
+import selectors
 import subprocess
 import tempfile
 import time
@@ -18,7 +20,8 @@ parser.add_argument("--code", type=pathlib.Path, help="UEFI firmware code image"
 parser.add_argument("--vars", type=pathlib.Path, help="UEFI firmware variable image")
 parser.add_argument("--qemu", default="qemu-system-x86_64", help="QEMU binary or wrapper")
 parser.add_argument("--accel", default="kvm", help="QEMU accelerator")
-parser.add_argument("--deadline", type=int, default=60, help="Seconds one boot may take")
+parser.add_argument("--deadline", type=int, default=30, choices=range(1, 31), metavar="1-30",
+                    help="Boot watchdog in seconds")
 args = parser.parse_args()
 build = args.build.resolve()
 loader = build / "bootloader"
@@ -91,26 +94,37 @@ def build_iso(work, efisys, bcd):
     return iso
 
 
-def boot(work, iso):
-    log = work / "serial"
-    log.unlink(missing_ok=True)
+def ramdisk_medium_files(serial):
+    accounting = re.compile(rb"RAM disk: \d+ WIM entries, (\d+) MB of medium files")
+    deadline = time.monotonic() + args.deadline
+    trace = b""
+    with selectors.DefaultSelector() as ready:
+        ready.register(serial, selectors.EVENT_READ)
+        while (remaining := deadline - time.monotonic()) > 0 and ready.select(remaining):
+            chunk = os.read(serial.fileno(), 4096)
+            if not chunk:
+                break
+            trace = (trace + chunk)[-65536:]
+            match = accounting.search(trace)
+            if match and b"RAM disk: built," in trace[match.end():]:
+                return int(match[1])
+            if b"RAM disk: failed," in trace:
+                break
+    raise AssertionError("The RAM disk did not finish building:\n" + trace[-4000:].decode("ascii", "replace"))
+
+
+def boot(iso):
     command = [args.qemu, "-machine", "q35,accel=" + args.accel,
                "-cpu", "host" if args.accel in ("kvm", "hvf") else "max",
-               "-m", "2048", "-smp", "2", "-nic", "none", "-display", "none", "-no-reboot",
+               "-m", "2048", "-smp", "2", "-nodefaults", "-no-user-config", "-nic", "none",
+               "-display", "none", "-no-reboot",
+               "-device", "VGA", "-monitor", "none",
                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
                "-drive", f"if=pflash,format=raw,snapshot=on,file={variables}",
-               "-drive", f"file={iso},media=cdrom,readonly=on", "-serial", f"file:{log}"]
-    with subprocess.Popen(command) as vm:
-        deadline = time.monotonic() + args.deadline
-        serial = ""
-        match = None
+               "-drive", f"file={iso},media=cdrom,readonly=on", "-serial", "stdio"]
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as vm:
         try:
-            while time.monotonic() < deadline and vm.poll() is None:
-                serial = log.read_bytes().decode("ascii", "replace") if log.exists() else ""
-                match = re.search(r"RAM disk: \d+ WIM entries, (\d+) MB of medium files", serial)
-                if match:
-                    break
-                time.sleep(.05)
+            return ramdisk_medium_files(vm.stdout)
         finally:
             vm.terminate()
             try:
@@ -118,9 +132,6 @@ def boot(work, iso):
             except subprocess.TimeoutExpired:
                 vm.kill()
                 vm.wait()
-    if match is None:
-        raise AssertionError("no RAM disk trace; build the boot loader with DBG=1\n" + serial[-4000:])
-    return int(match[1])
 
 
 with tempfile.TemporaryDirectory(prefix="libernt-ramdisk-medium-") as directory:
@@ -128,6 +139,7 @@ with tempfile.TemporaryDirectory(prefix="libernt-ramdisk-medium-") as directory:
     wim = build_wim(work)
     bcd = build_bcd(work)
     iso = build_iso(work, build_efisys(work, bcd, wim), bcd)
-    files = boot(work, iso)
-    assert files > 0, "the firmware-read boot.wim left the medium files out of the RAM disk"
+    files = boot(iso)
+    if files == 0:
+        raise AssertionError("the firmware-read boot.wim left the medium files out of the RAM disk")
     print(f"PASS: the firmware-read boot.wim kept {files} MB of medium files")

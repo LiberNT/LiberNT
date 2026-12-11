@@ -21,5 +21,12 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME bootloader.wim_media_list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-media-list-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
         set_tests_properties(bootloader.wim_media_list PROPERTIES TIMEOUT 60)
+
+        set(LIBERNT_BOOT_TEST_BUILD "" CACHE PATH "Debug AMD64 LiberNT build for QEMU bootloader tests")
+        if(LIBERNT_BOOT_TEST_BUILD)
+            add_test(NAME bootloader.ramdisk_medium COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/ramdisk-medium-test.py ${LIBERNT_BOOT_TEST_BUILD})
+            set_tests_properties(bootloader.ramdisk_medium PROPERTIES TIMEOUT 40)
+        endif()
     endif()
 endif()
