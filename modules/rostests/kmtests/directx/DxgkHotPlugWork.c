@@ -190,6 +190,14 @@ static VOID DxgkHotPlugWorkTestSourceLeavesDesktop(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreSetsSourceVisibility(TRUE, TRUE, FALSE), "a miniport without the visibility DDI is not asked");
 }
 
+static VOID DxgkHotPlugWorkTestSourceOffDesktopLosesPath(VOID)
+{
+    ok_bool_false(DxgkHotPlugWorkCoreKeepsSourcePath(0, 1UL << 0), "the output of a source off the desktop is switched off");
+    ok_bool_false(DxgkHotPlugWorkCoreKeepsSourcePath(31, 1UL << 31), "the last source off the desktop loses its output too");
+    ok_bool_true(DxgkHotPlugWorkCoreKeepsSourcePath(1, 1UL << 0), "another source of the adapter keeps its output");
+    ok_bool_true(DxgkHotPlugWorkCoreKeepsSourcePath(0, 0), "a source on the desktop keeps its output");
+}
+
 static VOID DxgkHotPlugWorkTestMonitorOnDetachedDisplay(VOID)
 {
     ok_bool_true(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(FALSE), "a monitor on a display the session never opened is announced to the desktop");
@@ -269,6 +277,7 @@ START_TEST(DxgkHotPlugWork)
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestSourceLeavesDesktop();
+    DxgkHotPlugWorkTestSourceOffDesktopLosesPath();
     DxgkHotPlugWorkTestEmptyTopologyCommit();
     DxgkHotPlugWorkTestCoalescing();
     DxgkHotPlugWorkTestDrainWithoutRebuild();

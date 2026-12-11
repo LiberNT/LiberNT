@@ -5266,10 +5266,32 @@ DxgkpSetSourceOnDesktop(
 {
     DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
     NTSTATUS Status = STATUS_DELETE_PENDING;
+    LONG SourceBit, Before;
+    BOOLEAN Rebuild;
 
     PAGED_CODE();
     if (Adapter == NULL)
         return STATUS_DEVICE_NOT_READY;
+    if (VidPnSourceId < 32 && VidPnSourceId < Adapter->NumberOfVideoPresentSources)
+    {
+        SourceBit = (LONG)(1UL << VidPnSourceId);
+        Before = OnDesktop ? InterlockedAnd(&Adapter->OffDesktopSourceMask, ~SourceBit)
+                           : InterlockedOr(&Adapter->OffDesktopSourceMask, SourceBit);
+        Rebuild = OnDesktop ? (Before & SourceBit) != 0 : ((Before & SourceBit) == 0 && Adapter->VidPnCommitted);
+        if (Rebuild && Adapter->VidPn != NULL &&
+            (DXGK_CB(Adapter, DxgkDdiCommitVidPn) != NULL || DXGK_CB_FULL(Adapter, DxgkDdiSetTimingsFromVidPn) != NULL))
+        {
+            if (!OnDesktop)
+                DxgkVidPnKeepOffDesktopModes(Adapter, VidPnSourceId);
+            Status = DxgkVidPnRebuildForHotPlug(Adapter);
+            if (OnDesktop)
+                DxgkVidPnForgetOffDesktopModes(Adapter);
+            DXGKRNL_WARN("DIAG(multimon) adapter %p source %u on desktop %u: paths rebuilt -> 0x%08lX\n", Adapter,
+                         VidPnSourceId, OnDesktop, Status);
+            if (NT_SUCCESS(Status))
+                return Status;
+        }
+    }
     if (!DxgkHotPlugWorkCoreSetsSourceVisibility(Adapter->VidPnCommitted,
                                                  VidPnSourceId < Adapter->NumberOfVideoPresentSources && VidPnSourceId < 32,
                                                  DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL))
@@ -5279,7 +5301,6 @@ DxgkpSetSourceOnDesktop(
                      DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL);
         return STATUS_SUCCESS;
     }
-    /* FIXME: Windows deactivates the path of a source that leaves the desktop; a source without a path lists no modes here, so it is only hidden */
     if (!OnDesktop)
         InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
     if (!DxgkBeginKmdTransaction(Adapter))
@@ -6805,7 +6826,8 @@ DxgkpSourceDisplayControl(
                 return STATUS_BUFFER_TOO_SMALL;
             NumModes->ModeInformationLength = sizeof(VIDEO_MODE_INFORMATION);
             *BytesReturned = sizeof(*NumModes);
-            if (Live && NT_SUCCESS(DxgkVidPnQueryVideoModes(Adapter, Display->VidPnSourceId, NULL, 0, &NumModes->NumModes, FALSE)))
+            if ((Live || DxgkVidPnListsOffDesktopModes(Adapter, Display->VidPnSourceId)) &&
+                NT_SUCCESS(DxgkVidPnQueryVideoModes(Adapter, Display->VidPnSourceId, NULL, 0, &NumModes->NumModes, FALSE)))
                 return STATUS_SUCCESS;
             /* TODO: the source modes of a further source on an adapter whose mode list belongs to another source */
             NumModes->NumModes = Live ? 1 : 0;
@@ -6816,6 +6838,18 @@ DxgkpSourceDisplayControl(
         case IOCTL_VIDEO_QUERY_CURRENT_MODE:
             if (Buffer == NULL || OutputLength < sizeof(VIDEO_MODE_INFORMATION))
                 return STATUS_BUFFER_TOO_SMALL;
+            if (!Live && IoControlCode == IOCTL_VIDEO_QUERY_AVAIL_MODES &&
+                DxgkVidPnListsOffDesktopModes(Adapter, Display->VidPnSourceId))
+            {
+                ULONG ModeCount;
+                NTSTATUS QueryStatus;
+
+                QueryStatus = DxgkVidPnQueryVideoModes(Adapter, Display->VidPnSourceId, (PVIDEO_MODE_INFORMATION)Buffer,
+                                                       OutputLength / sizeof(VIDEO_MODE_INFORMATION), &ModeCount, FALSE);
+                if (NT_SUCCESS(QueryStatus))
+                    *BytesReturned = ModeCount * sizeof(VIDEO_MODE_INFORMATION);
+                return QueryStatus == STATUS_BUFFER_TOO_SMALL || NT_SUCCESS(QueryStatus) ? QueryStatus : STATUS_SUCCESS;
+            }
             if (!Live)
                 return IoControlCode == IOCTL_VIDEO_QUERY_AVAIL_MODES ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
             if (IoControlCode == IOCTL_VIDEO_QUERY_AVAIL_MODES)
