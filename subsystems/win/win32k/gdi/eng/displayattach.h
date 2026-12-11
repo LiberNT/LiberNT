@@ -12,6 +12,20 @@ EngpSavedDisplayJoinsDesktop(DWORD dwSavedAttach, BOOL bKnownNoMonitor)
     return dwSavedAttach != 0 && !bKnownNoMonitor;
 }
 
+/* A display taken off for this session stays off until its monitor goes away */
+static __inline BOOL
+EngpSessionDetachHolds(BOOL bLeftThisSession, BOOL bNoMonitor)
+{
+    return bLeftThisSession && !bNoMonitor;
+}
+
+/* A monitor event brings back a display the user kept on, unless it was taken off for this session */
+static __inline BOOL
+EngpDetachedDisplayRejoins(BOOL bSavedOnDesktop, BOOL bSessionDetachHolds)
+{
+    return bSavedOnDesktop && !bSessionDetachHolds;
+}
+
 /* A display leaves the desktop when its device was removed or its source reports no monitor */
 static __inline BOOL
 EngpDisplayLeavesDesktop(BOOL bRemoved, BOOL bAnswered, ULONG ulMonitor)

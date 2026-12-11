@@ -9,6 +9,7 @@
 #include <win32k.h>
 #include "drivers/wddm/wddm_bridge.h"
 #include "../../gdi/eng/multilayout.h"
+#include "../../gdi/eng/displayattach.h"
 DBG_DEFAULT_CHANNEL(UserDisplay);
 
 BOOL gbBaseVideo = FALSE;
@@ -1168,6 +1169,8 @@ UserChangeDisplayTopology(
             return TRUE;
         }
         lResult = DISP_CHANGE_SUCCESSFUL;
+        if (!(flags & CDS_TEST))
+            pGraphicsDevice->bLeftThisSession = !(flags & CDS_UPDATEREGISTRY) && bOnDesktop;
         if (!(flags & CDS_TEST) && (flags & CDS_UPDATEREGISTRY))
             lResult = UserStoreDisplayTopology(pustrDevice, NULL, FALSE, flags);
         if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && bOnDesktop &&
@@ -1182,6 +1185,8 @@ UserChangeDisplayTopology(
         return TRUE;
     }
 
+    if (!(flags & CDS_TEST))
+        pGraphicsDevice->bLeftThisSession = FALSE;
     if (!bOnDesktop && !(flags & CDS_TEST))
         UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
     if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm, &newDevMode, FALSE))
@@ -1231,7 +1236,7 @@ UserHasNewDetachedDisplay(VOID)
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
         else
-            bNew = EngpIsDisplayAttached(pGraphicsDevice);
+            bNew = EngpDetachedDisplayRejoins(EngpIsDisplayAttached(pGraphicsDevice), EngpIsKeptOffForSession(pGraphicsDevice));
     }
     return bNew;
 }
@@ -1262,7 +1267,8 @@ UserNewDisplayMode(
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
 static LONG
 UserApplyStoredDisplaySettings(
-    _In_ DWORD flags)
+    _In_ DWORD flags,
+    _In_ BOOL bKeepSessionDetach)
 {
     typedef struct _STORED_DISPLAY
     {
@@ -1296,8 +1302,9 @@ UserApplyStoredDisplaySettings(
             PDEVOBJ_vRelease(ppdev);
         pStored->pGraphicsDevice = pGraphicsDevice;
         pStored->dm.dmSize = sizeof(pStored->dm);
-        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? EngpIsSavedOffDesktop(pGraphicsDevice)
-                                                                          : !EngpIsDisplayAttached(pGraphicsDevice))
+        if (((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? EngpIsSavedOffDesktop(pGraphicsDevice)
+                                                                           : !EngpIsDisplayAttached(pGraphicsDevice)) ||
+            (bKeepSessionDetach && ppdev == NULL && EngpIsKeptOffForSession(pGraphicsDevice)))
         {
             if (ppdev == NULL)
                 continue;
@@ -1511,7 +1518,7 @@ IntChangeDisplaySettings(
     }
 
     if (!pdm && !pustrDevice && gpmdev != NULL && (gpmdev->cDev > 1 || UserDisplayTopologyChanged()))
-        return UserApplyStoredDisplaySettings(flags);
+        return UserApplyStoredDisplaySettings(flags, FALSE);
     if (UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
         return lResult;
 
@@ -2165,7 +2172,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     /* A display that appears or gets a monitor after the start extends the desktop */
     if (gpmdev != NULL && UserHasNewDetachedDisplay())
     {
-        lResult = UserApplyStoredDisplaySettings(0);
+        lResult = UserApplyStoredDisplaySettings(0, TRUE);
         if (lResult != DISP_CHANGE_SUCCESSFUL)
             ERR("Could not extend the desktop to a new display: %ld\n", lResult);
     }
