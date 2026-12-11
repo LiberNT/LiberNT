@@ -38,8 +38,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(taskdialog);
 
 static const UINT DIALOG_MIN_WIDTH = 240;
 static const UINT DIALOG_SPACING = 5;
+#ifndef __REACTOS__
 static const UINT DIALOG_BUTTON_WIDTH = 50;
 static const UINT DIALOG_BUTTON_HEIGHT = 14;
+#endif
 static const UINT DIALOG_EXPANDO_ICON_WIDTH = 10;
 static const UINT DIALOG_EXPANDO_ICON_HEIGHT = 10;
 static const UINT DIALOG_TIMER_MS = 200;
@@ -657,6 +659,36 @@ static HWND taskdialog_create_label(struct taskdialog_info *dialog_info, const W
     return hwnd;
 }
 
+#ifdef __REACTOS__
+static BOOL taskdialog_get_theme_font(HWND hwnd, int part, LOGFONTW *font)
+{
+    HTHEME theme = OpenThemeData(hwnd, L"TEXTSTYLE");
+    HDC hdc = GetDC(hwnd);
+    BOOL found = theme && hdc && SUCCEEDED(GetThemeFont(theme, hdc, part, 0, TMT_FONT, font));
+
+    if (hdc) ReleaseDC(hwnd, hdc);
+    if (theme) CloseThemeData(theme);
+    return found;
+}
+
+static void taskdialog_get_font(HWND hwnd, LOGFONTW *font)
+{
+    HDC hdc;
+    INT dpi;
+
+    if (taskdialog_get_theme_font(hwnd, TEXT_BODYTEXT, font))
+        return;
+    hdc = GetDC(hwnd);
+    dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+    if (hdc) ReleaseDC(hwnd, hdc);
+    memset(font, 0, sizeof(*font));
+    font->lfHeight = -MulDiv(9, dpi, 72);
+    font->lfWeight = FW_NORMAL;
+    font->lfCharSet = DEFAULT_CHARSET;
+    lstrcpyW(font->lfFaceName, L"Segoe UI");
+}
+
+#endif
 static void taskdialog_add_main_instruction(struct taskdialog_info *dialog_info)
 {
     const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
@@ -666,9 +698,18 @@ static void taskdialog_add_main_instruction(struct taskdialog_info *dialog_info)
 
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0);
+#ifdef __REACTOS__
+    if (!taskdialog_get_theme_font(dialog_info->hwnd, TEXT_MAININSTRUCTION, &ncm.lfMessageFont))
+    {
+        taskdialog_get_font(dialog_info->hwnd, &ncm.lfMessageFont);
+        ncm.lfMessageFont.lfHeight = ncm.lfMessageFont.lfHeight * 5 / 4;
+        ncm.lfMessageFont.lfWeight = FW_BOLD;
+    }
+#else
     /* 1.25 times the height */
     ncm.lfMessageFont.lfHeight = ncm.lfMessageFont.lfHeight * 5 / 4;
     ncm.lfMessageFont.lfWeight = FW_BOLD;
+#endif
     dialog_info->main_instruction_font = CreateFontIndirectW(&ncm.lfMessageFont);
 
     dialog_info->main_instruction =
@@ -930,7 +971,7 @@ static void taskdialog_layout(struct taskdialog_info *dialog_info)
     LONG main_icon_right, main_icon_bottom;
     LONG expando_right, expando_bottom;
     struct button_layout_info *button_layout_infos;
-    LONG button_min_width, button_height;
+    LONG button_min_width, button_height, button_spacing;
     LONG *line_widths, line_count, align;
     LONG footer_icon_right, footer_icon_bottom;
     LONG x, y;
@@ -1039,22 +1080,46 @@ static void taskdialog_layout(struct taskdialog_info *dialog_info)
     button_layout_infos = Alloc(dialog_info->button_count * sizeof(*button_layout_infos));
     line_widths = Alloc(dialog_info->button_count * sizeof(*line_widths));
 
+#ifdef __REACTOS__
+    {
+        HDC hdc = GetDC(dialog_info->hwnd);
+        INT dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
+        LONG button_padding = MulDiv(28, dpi, 96);
+
+        if (hdc)
+            ReleaseDC(dialog_info->hwnd, hdc);
+        button_min_width = MulDiv(74, dpi, 96);
+        button_height = MulDiv(23, dpi, 96);
+        button_spacing = MulDiv(6, dpi, 96);
+        for (i = 0; i < dialog_info->button_count; i++)
+        {
+            LONG max_width = dialog_width - expando_right - h_spacing * 2;
+
+            size.cx = 0;
+            size.cy = 0;
+            SendMessageW(dialog_info->buttons[i], BCM_GETIDEALSIZE, 0, (LPARAM)&size);
+            button_layout_infos[i].width = max(min(max_width, size.cx + button_padding), button_min_width);
+        }
+    }
+#else
     button_min_width = DIALOG_BUTTON_WIDTH;
     button_height = DIALOG_BUTTON_HEIGHT;
+    button_spacing = h_spacing;
     taskdialog_du_to_px(dialog_info, &button_min_width, &button_height);
     for (i = 0; i < dialog_info->button_count; i++)
     {
         taskdialog_get_button_size(dialog_info, dialog_info->buttons[i], dialog_width - expando_right - h_spacing * 2, &size);
         button_layout_infos[i].width = max(size.cx, button_min_width);
     }
+#endif
 
     /* Separate buttons into lines */
     x = expando_right + h_spacing;
     for (i = 0, line_count = 0; i < dialog_info->button_count; i++)
     {
         button_layout_infos[i].line = line_count;
-        x += button_layout_infos[i].width + h_spacing;
-        line_widths[line_count] += button_layout_infos[i].width + h_spacing;
+        x += button_layout_infos[i].width + button_spacing;
+        line_widths[line_count] += button_layout_infos[i].width + button_spacing;
 
         if ((i + 1 < dialog_info->button_count) && (x + button_layout_infos[i + 1].width + h_spacing >= dialog_width))
         {
@@ -1091,7 +1156,7 @@ static void taskdialog_layout(struct taskdialog_info *dialog_info)
     align = dialog_width - h_spacing;
     for (i = 0; i < line_count; i++)
     {
-        int new_alignment = dialog_width - line_widths[i];
+        int new_alignment = dialog_width - line_widths[i] + button_spacing - h_spacing;
         if (new_alignment < align) align = new_alignment;
     }
 
@@ -1110,7 +1175,7 @@ static void taskdialog_layout(struct taskdialog_info *dialog_info)
         y = dialog_height + v_spacing;
         size.cx = button_layout_infos[i].width;
         SetWindowPos(dialog_info->buttons[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
-        x += button_layout_infos[i].width + h_spacing;
+        x += button_layout_infos[i].width + button_spacing;
     }
 
     /* Add height for last row button and spacing */
@@ -1235,6 +1300,9 @@ static void taskdialog_init(struct taskdialog_info *dialog_info, HWND hwnd)
 
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0);
+#ifdef __REACTOS__
+    taskdialog_get_font(hwnd, &ncm.lfMessageFont);
+#endif
 
     memset(dialog_info, 0, sizeof(*dialog_info));
     dialog_info->taskconfig = taskconfig;

@@ -220,6 +220,7 @@ HRESULT WINAPI DrawThemeBackground(HTHEME hTheme, HDC hdc, int iPartId,
     return DrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, pRect, &opts);
 }
 
+#ifndef __REACTOS__
 /* Map integer 1..7 to TMT_MINDPI1..TMT_MINDPI7 */
 static int mindpi_index_to_property(int index)
 {
@@ -355,6 +356,8 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
     return tp;
 }
 
+#endif
+
 /***********************************************************************
  *      UXTHEME_LoadImage
  *
@@ -362,9 +365,14 @@ static PTHEME_PROPERTY UXTHEME_SelectImage(HTHEME hTheme, int iPartId, int iStat
  */
 #ifdef __REACTOS__
 HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const RECT *pRect,
+                          BOOL glyph, HBITMAP *hBmp, RECT *bmpRect, BOOL *hasImageAlpha,
+                          BOOL *hasDefaultTransparentColour, int *imageDpi)
+{
+    return UXTHEME_LoadPartImage((PTHEME_CLASS)hTheme, iPartId, iStateId, pRect, glyph, hBmp, bmpRect, hasImageAlpha,
+                                 hasDefaultTransparentColour, imageDpi);
+}
 #else
 static HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const RECT *pRect,
-#endif
                                  BOOL glyph, HBITMAP *hBmp, RECT *bmpRect, BOOL *hasImageAlpha,
                                  BOOL *hasDefaultTransparentColour, int *imageDpi)
 {
@@ -421,7 +429,9 @@ static HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const
     }
     return S_OK;
 }
+#endif
 
+#ifndef __REACTOS__
 /***********************************************************************
  *      UXTHEME_StretchBlt
  *
@@ -578,6 +588,7 @@ static inline BOOL UXTHEME_SizedBlt (HDC hdcDst, int nXOriginDst, int nYOriginDs
                                    transparent, transcolor);
     }
 }
+#endif
 
 /* Get transparency parameters passed to UXTHEME_StretchBlt() - the parameters 
  * depend on whether the image has full alpha  or whether it is 
@@ -611,6 +622,7 @@ static inline void get_transparency (HTHEME hTheme, int iPartId, int iStateId,
     }
 }
 
+#ifndef __REACTOS__
 /* Reset alpha values in hdc to 0xFF if the background is opaque */
 static void reset_dc_alpha_values(HTHEME htheme, HDC hdc, int part_id, int state_id,
                                   const RECT *rect)
@@ -746,6 +758,7 @@ static HRESULT UXTHEME_DrawGlyph(HTHEME hTheme, HDC hdc, int iPartId,
     }
     return S_OK;
 }
+#endif
 
 /***********************************************************************
  * get_image_part_size
@@ -841,6 +854,7 @@ static HRESULT get_image_part_size(HTHEME hTheme, int iPartId, int iStateId, REC
     return hr;
 }
 
+#ifndef __REACTOS__
 /***********************************************************************
  *      UXTHEME_DrawImageBackground
  *
@@ -1192,6 +1206,7 @@ static HRESULT UXTHEME_DrawBorderBackground(HTHEME hTheme, HDC hdc, int iPartId,
         return hr;
     return UXTHEME_DrawBackgroundFill(hTheme, hdc, iPartId, iStateId, &rt, pOptions);
 }
+#endif
 
 /***********************************************************************
  *      DrawThemeBackgroundEx                               (UXTHEME.@)
@@ -1207,9 +1222,6 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
     int hasClip = -1;
     int bgtype = BT_BORDERFILL;
     RECT rt;
-#ifdef __REACTOS__
-    BOOL engine = FALSE;
-#endif
 
     TRACE("(%p,%p,%d,%d,%ld,%ld)\n", hTheme, hdc, iPartId, iStateId,pRect->left,pRect->top);
     if(!MSSTYLES_ValidateHandle(hTheme))
@@ -1234,14 +1246,10 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
 
 #ifdef __REACTOS__
     if (UXTHEME_DrawWidgetBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt))
-    {
         hr = S_OK;
-        engine = TRUE;
-    }
-    else if ((hr = UXTHEME_DrawDefaultBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt)) != S_FALSE)
-        engine = TRUE;
-    else
-#endif
+    else if ((hr = UXTHEME_DrawDefaultBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt, opts->dwFlags)) == S_FALSE)
+        hr = E_FAIL;
+#else
     if(bgtype == BT_IMAGEFILE)
         hr = UXTHEME_DrawImageBackground(hTheme, hdc, iPartId, iStateId, &rt, opts);
     else if(bgtype == BT_BORDERFILL)
@@ -1251,12 +1259,9 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
         /* This should never happen, and hence I don't know what to return */
         hr = E_FAIL;
     }
-#ifdef __REACTOS__
-    if(SUCCEEDED(hr) && !engine)
-#else
     if(SUCCEEDED(hr))
-#endif
         hr = UXTHEME_DrawGlyph(hTheme, hdc, iPartId, iStateId, &rt, opts);
+#endif
     if(opts->dwFlags & DTBG_CLIPRECT) {
         if(hasClip == 0)
             SelectClipRgn(hdc, NULL);

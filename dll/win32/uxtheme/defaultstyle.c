@@ -16,6 +16,11 @@ typedef HRESULT(WINAPI *PFN_DRAW_MSSTYLES)(HLNTMSSTYLES, HDC, const LNT_MSSTYLES
 typedef HRESULT(WINAPI *PFN_MSSTYLES_VALUE)(HLNTMSSTYLES, const LNT_MSSTYLES_PART *, PCWSTR, PWSTR, UINT, INT *);
 typedef HRESULT(WINAPI *PFN_MSSTYLES_METRIC)(HLNTMSSTYLES, PCWSTR, PWSTR, UINT);
 typedef HBITMAP(WINAPI *PFN_MSSTYLES_BITMAP)(HLNTMSSTYLES, PCWSTR, BOOL *, BOOL *);
+typedef HRESULT(WINAPI *PFN_OPEN_DECORATION)(PCWSTR, HLNTDECORATION *);
+typedef VOID(WINAPI *PFN_CLOSE_DECORATION)(HLNTDECORATION);
+typedef HRESULT(WINAPI *PFN_DRAW_DECORATION)(HLNTDECORATION, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *);
+typedef HRESULT(WINAPI *PFN_MSSTYLES_PART_IMAGE)(HLNTMSSTYLES, const LNT_MSSTYLES_PART *, const RECT *, BOOL, HBITMAP *,
+                                                RECT *, BOOL *, BOOL *, INT *);
 typedef HRESULT(WINAPI *PFN_MSSTYLES_PART_DEFINED)(HLNTMSSTYLES, const LNT_MSSTYLES_PART *);
 typedef HRESULT(WINAPI *PFN_MSSTYLES_CLASS_DEFINED)(HLNTMSSTYLES, PCWSTR, PCWSTR);
 typedef HRESULT(WINAPI *PFN_MSSTYLES_ENUM_METRICS)(HLNTMSSTYLES, LNT_ENUM_METRIC_PROC, PVOID);
@@ -36,6 +41,16 @@ static PFN_DRAW_MSSTYLES pDrawMsstyles;
 static PFN_MSSTYLES_VALUE pMsstylesValue;
 static PFN_MSSTYLES_METRIC pMsstylesMetric;
 static PFN_MSSTYLES_BITMAP pMsstylesBitmap;
+static PFN_MSSTYLES_PART_IMAGE pMsstylesPartImage;
+static PFN_OPEN_DECORATION pOpenDecoration;
+static PFN_CLOSE_DECORATION pCloseDecoration;
+static PFN_DRAW_DECORATION pDrawDecoration;
+static struct
+{
+    WCHAR Name[64];
+    HLNTDECORATION Decoration;
+} Decorations[8];
+static UINT DecorationCount;
 static PFN_MSSTYLES_PART_DEFINED pMsstylesPartDefined;
 static PFN_MSSTYLES_CLASS_DEFINED pMsstylesClassDefined;
 static PFN_MSSTYLES_ENUM_METRICS pMsstylesEnumMetrics;
@@ -89,11 +104,16 @@ LoadEngineLocked(VOID)
     pMsstylesValue = (PFN_MSSTYLES_VALUE)GetProcAddress(Engine, "LntThemeGetMsstylesValue");
     pMsstylesMetric = (PFN_MSSTYLES_METRIC)GetProcAddress(Engine, "LntThemeGetMsstylesMetric");
     pMsstylesBitmap = (PFN_MSSTYLES_BITMAP)GetProcAddress(Engine, "LntThemeGetMsstylesBitmap");
+    pMsstylesPartImage = (PFN_MSSTYLES_PART_IMAGE)GetProcAddress(Engine, "LntThemeGetMsstylesPartImage");
+    pOpenDecoration = (PFN_OPEN_DECORATION)GetProcAddress(Engine, "LntThemeOpenDecoration");
+    pCloseDecoration = (PFN_CLOSE_DECORATION)GetProcAddress(Engine, "LntThemeCloseDecoration");
+    pDrawDecoration = (PFN_DRAW_DECORATION)GetProcAddress(Engine, "LntThemeDrawDecorationPart");
     pMsstylesPartDefined = (PFN_MSSTYLES_PART_DEFINED)GetProcAddress(Engine, "LntThemeIsMsstylesPartDefined");
     pMsstylesClassDefined = (PFN_MSSTYLES_CLASS_DEFINED)GetProcAddress(Engine, "LntThemeIsMsstylesClassDefined");
     pMsstylesEnumMetrics = (PFN_MSSTYLES_ENUM_METRICS)GetProcAddress(Engine, "LntThemeEnumMsstylesMetrics");
     EngineReady = pOpenMsstyles && pCloseMsstyles && pDrawMsstyles && pMsstylesValue && pMsstylesMetric &&
-                  pMsstylesBitmap && pMsstylesPartDefined && pMsstylesClassDefined && pMsstylesEnumMetrics;
+                  pMsstylesBitmap && pMsstylesPartImage && pMsstylesPartDefined && pMsstylesClassDefined &&
+                  pMsstylesEnumMetrics && pOpenDecoration && pCloseDecoration && pDrawDecoration;
     return EngineReady;
 }
 
@@ -191,17 +211,111 @@ UXTHEME_ApplyDefaultMetrics(PTHEME_FILE ThemeFile)
     return TRUE;
 }
 
+static VOID
+DrawingPart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part)
+{
+    LPCWSTR PartName, StateName;
+
+    if (UXTHEME_EnginePart(ThemeClass, PartId, StateId, Part))
+        return;
+    MSSTYLES_LookupPartStateNames(ThemeClass->szClassName, PartId, StateId, &PartName, &StateName);
+    UXTHEME_EnginePart(ThemeClass, 0, 0, Part);
+    Part->PartName = PartName;
+    Part->StateName = PartName ? StateName : NULL;
+    Part->PartId = PartId;
+    Part->StateId = StateId;
+}
+
 HRESULT
-UXTHEME_DrawDefaultBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect)
+UXTHEME_LoadPartImage(PTHEME_CLASS ThemeClass, int PartId, int StateId, const RECT *Rect, BOOL Glyph, HBITMAP *Bitmap,
+                      RECT *Source, BOOL *HasAlpha, BOOL *HasDefaultTransparent, int *ImageDpi)
+{
+    LNT_MSSTYLES_PART Part;
+    HRESULT Result = E_FAIL;
+
+    DrawingPart(ThemeClass, PartId, StateId, &Part);
+    EnterCriticalSection(&StyleLock);
+    if (ClassStyle(ThemeClass))
+        Result = pMsstylesPartImage(ClassStyle(ThemeClass), &Part, Rect, Glyph, Bitmap, Source, HasAlpha,
+                                    HasDefaultTransparent, ImageDpi);
+    LeaveCriticalSection(&StyleLock);
+    return Result;
+}
+
+VOID
+UXTHEME_ResetDecorations(VOID)
+{
+    UINT Index;
+
+    EnterCriticalSection(&StyleLock);
+    for (Index = 0; Index < DecorationCount; Index++)
+    {
+        if (Decorations[Index].Decoration)
+            pCloseDecoration(Decorations[Index].Decoration);
+    }
+    DecorationCount = 0;
+    LeaveCriticalSection(&StyleLock);
+}
+
+BOOL
+UXTHEME_DrawCaptionDecoration(LPCWSTR Name, HDC Dc, int PartId, int StateId, const RECT *Rect, UINT Dpi)
+{
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, PartId, StateId, Dpi };
+    HLNTDECORATION Decoration = NULL;
+    HRESULT Result = E_FAIL;
+    UINT Index;
+
+    EnterCriticalSection(&StyleLock);
+    if (LoadEngineLocked())
+    {
+        for (Index = 0; Index < DecorationCount; Index++)
+        {
+            if (!lstrcmpiW(Decorations[Index].Name, Name))
+                break;
+        }
+        if (Index == DecorationCount && DecorationCount < ARRAYSIZE(Decorations))
+        {
+            if (FAILED(pOpenDecoration(Name, &Decoration)))
+                Decoration = NULL;
+            lstrcpynW(Decorations[DecorationCount].Name, Name, ARRAYSIZE(Decorations[0].Name));
+            Decorations[DecorationCount++].Decoration = Decoration;
+        }
+        else if (Index < DecorationCount)
+        {
+            Decoration = Decorations[Index].Decoration;
+        }
+        if (Decoration)
+            Result = pDrawDecoration(Decoration, Dc, &Part, Rect, NULL);
+    }
+    LeaveCriticalSection(&StyleLock);
+    return Result == S_OK;
+}
+
+BOOL
+UXTHEME_NamedThemeValue(PTHEME_CLASS ThemeClass, int PartId, int StateId, LPCWSTR Name, LPWSTR Value, UINT Length)
+{
+    LNT_MSSTYLES_PART Part;
+    BOOL Found = FALSE;
+    INT Origin = 0;
+
+    ValuePart(ThemeClass, PartId, StateId, &Part);
+    EnterCriticalSection(&StyleLock);
+    if (ClassStyle(ThemeClass))
+        Found = pMsstylesValue(ClassStyle(ThemeClass), &Part, Name, Value, Length, &Origin) == S_OK;
+    LeaveCriticalSection(&StyleLock);
+    return Found;
+}
+
+HRESULT
+UXTHEME_DrawDefaultBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect, DWORD Flags)
 {
     LNT_MSSTYLES_PART Part;
     HRESULT Result = S_FALSE;
 
-    if (!UXTHEME_EnginePart(ThemeClass, PartId, StateId, &Part))
-        return S_FALSE;
+    DrawingPart(ThemeClass, PartId, StateId, &Part);
     EnterCriticalSection(&StyleLock);
     if (ClassStyle(ThemeClass))
-        Result = pDrawMsstyles(ClassStyle(ThemeClass), Dc, &Part, Rect, NULL, 0);
+        Result = pDrawMsstyles(ClassStyle(ThemeClass), Dc, &Part, Rect, NULL, Flags & (DTBG_OMITBORDER | DTBG_OMITCONTENT));
     LeaveCriticalSection(&StyleLock);
     return Result;
 }
