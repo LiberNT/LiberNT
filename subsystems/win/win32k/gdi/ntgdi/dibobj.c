@@ -3116,6 +3116,7 @@ FASTCALL
 DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage)
 {
     BITMAPCOREINFO* pbmci;
+    UINT originalBitCount;
     if(!converted || converted == orig)
         return;
 
@@ -3128,6 +3129,7 @@ DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage
 
     /* Perform inverse conversion */
     pbmci = (BITMAPCOREINFO*)orig;
+    originalBitCount = pbmci->bmciHeader.bcBitCount;
 
     ASSERT(pbmci->bmciHeader.bcSize == sizeof(BITMAPCOREHEADER));
     pbmci->bmciHeader.bcBitCount = converted->bmiHeader.biBitCount;
@@ -3135,7 +3137,8 @@ DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage
     pbmci->bmciHeader.bcHeight = converted->bmiHeader.biHeight;
     pbmci->bmciHeader.bcPlanes = converted->bmiHeader.biPlanes;
 
-    if(pbmci->bmciHeader.bcBitCount <= 8)
+    /* A zero input bit count is a header-only query and has no color table. */
+    if(originalBitCount != 0 && pbmci->bmciHeader.bcBitCount <= 8)
     {
         UINT numColors = converted->bmiHeader.biClrUsed;
         if(!numColors) numColors = 1 << pbmci->bmciHeader.bcBitCount;
