@@ -2002,6 +2002,13 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
 
     if (prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
         get_legacy_pattern_prop_val((ILegacyIAccessibleProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->prop_id == UIA_ToggleToggleStatePropertyId)
+    {
+        enum ToggleState state;
+
+        if (SUCCEEDED(IToggleProvider_get_ToggleState((IToggleProvider *)pattern_prov, &state)))
+            variant_init_i4(ret_val, state);
+    }
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;

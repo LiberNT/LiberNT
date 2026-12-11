@@ -564,6 +564,7 @@ struct msaa_provider {
     IRawElementProviderFragmentRoot IRawElementProviderFragmentRoot_iface;
     ILegacyIAccessibleProvider ILegacyIAccessibleProvider_iface;
     IInvokeProvider IInvokeProvider_iface;
+    IToggleProvider IToggleProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
 #ifdef __REACTOS__
     IAccIdentity IAccIdentity_iface;
@@ -625,6 +626,8 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->IRawElementProviderFragmentRoot_iface;
     else if (IsEqualIID(riid, &IID_IInvokeProvider) && msaa_prov->IInvokeProvider_iface.lpVtbl)
         *ppv = &msaa_prov->IInvokeProvider_iface;
+    else if (IsEqualIID(riid, &IID_IToggleProvider) && msaa_prov->IToggleProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->IToggleProvider_iface;
     else if (IsEqualIID(riid, &IID_ILegacyIAccessibleProvider))
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
@@ -751,9 +754,8 @@ static void CALLBACK invoke_hwnd_button(PTP_CALLBACK_INSTANCE instance, void *co
         PostMessageW(hwnd, BM_CLICK, 0, 0);
 }
 
-static HRESULT WINAPI hwnd_invoke_provider_Invoke(IInvokeProvider *iface)
+static HRESULT queue_hwnd_button_click(HWND hwnd)
 {
-    HWND hwnd = impl_from_hwnd_invoke_provider(iface)->hwnd;
     struct hwnd_invoke_request *request;
     HRESULT hr;
 
@@ -782,12 +784,83 @@ static HRESULT WINAPI hwnd_invoke_provider_Invoke(IInvokeProvider *iface)
     return S_OK;
 }
 
+static HRESULT WINAPI hwnd_invoke_provider_Invoke(IInvokeProvider *iface)
+{
+    return queue_hwnd_button_click(impl_from_hwnd_invoke_provider(iface)->hwnd);
+}
+
 static const IInvokeProviderVtbl hwnd_invoke_provider_vtbl =
 {
     hwnd_invoke_provider_QueryInterface,
     hwnd_invoke_provider_AddRef,
     hwnd_invoke_provider_Release,
     hwnd_invoke_provider_Invoke,
+};
+
+static DWORD msaa_button_check_state(HWND hwnd);
+
+static struct msaa_provider *impl_from_hwnd_toggle_provider(IToggleProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IToggleProvider_iface);
+}
+
+static HRESULT WINAPI hwnd_toggle_provider_QueryInterface(IToggleProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_toggle_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI hwnd_toggle_provider_AddRef(IToggleProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_toggle_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI hwnd_toggle_provider_Release(IToggleProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_toggle_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI hwnd_toggle_provider_Toggle(IToggleProvider *iface)
+{
+    return queue_hwnd_button_click(impl_from_hwnd_toggle_provider(iface)->hwnd);
+}
+
+static HRESULT WINAPI hwnd_toggle_provider_get_ToggleState(IToggleProvider *iface, enum ToggleState *out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_toggle_provider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    switch (msaa_button_check_state(provider->hwnd))
+    {
+    case BST_CHECKED:
+        *out = ToggleState_On;
+        break;
+    case BST_INDETERMINATE:
+        *out = ToggleState_Indeterminate;
+        break;
+    default:
+        *out = ToggleState_Off;
+        break;
+    }
+    return S_OK;
+}
+
+static const IToggleProviderVtbl hwnd_toggle_provider_vtbl =
+{
+    hwnd_toggle_provider_QueryInterface,
+    hwnd_toggle_provider_AddRef,
+    hwnd_toggle_provider_Release,
+    hwnd_toggle_provider_Toggle,
+    hwnd_toggle_provider_get_ToggleState,
 };
 
 HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface,
@@ -802,6 +875,11 @@ HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface
     {
     case UIA_InvokePatternId:
         if (provider->IInvokeProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
+    case UIA_TogglePatternId:
+        if (provider->IToggleProvider_iface.lpVtbl)
             return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
         break;
 
@@ -2556,9 +2634,13 @@ HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **prov
 
         if (!lstrcmpiW(name, L"Button"))
         {
+            DWORD style = GetWindowLongW(hwnd, GWL_STYLE) & BS_TYPEMASK;
+
             msaa->default_control = MSAA_CONTROL_BUTTON;
-            if ((GetWindowLongW(hwnd, GWL_STYLE) & BS_TYPEMASK) != BS_GROUPBOX)
+            if (style != BS_GROUPBOX)
                 msaa->IInvokeProvider_iface.lpVtbl = &hwnd_invoke_provider_vtbl;
+            if (style == BS_CHECKBOX || style == BS_AUTOCHECKBOX || style == BS_3STATE || style == BS_AUTO3STATE)
+                msaa->IToggleProvider_iface.lpVtbl = &hwnd_toggle_provider_vtbl;
         }
         else if (!lstrcmpiW(name, L"Static") && (GetWindowLongW(hwnd, GWL_STYLE) & SS_TYPEMASK) == SS_LEFT)
             msaa->default_control = MSAA_CONTROL_STATIC;

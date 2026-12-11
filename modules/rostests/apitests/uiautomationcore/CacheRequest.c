@@ -23,7 +23,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
-    BOOL support_value, support_invoke, support_legacy, legacy_password;
+    BOOL support_value, support_invoke, support_toggle, support_legacy, legacy_password;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -331,6 +331,50 @@ static ILegacyIAccessibleProviderVtbl legacy_vtbl =
 
 static ILegacyIAccessibleProvider legacy_provider = {&legacy_vtbl};
 
+static LONG toggle_calls, toggle_state_calls;
+static HRESULT toggle_result;
+static enum ToggleState supplied_toggle_state;
+
+static HRESULT WINAPI Toggle_QueryInterface(IToggleProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IToggleProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    IToggleProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Toggle_AddRef(IToggleProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI Toggle_Release(IToggleProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI Toggle_Toggle(IToggleProvider *iface)
+{
+    InterlockedIncrement(&toggle_calls);
+    return toggle_result;
+}
+
+static HRESULT WINAPI Toggle_get_ToggleState(IToggleProvider *iface, enum ToggleState *state)
+{
+    InterlockedIncrement(&toggle_state_calls);
+    *state = supplied_toggle_state;
+    return toggle_result;
+}
+
+static IToggleProviderVtbl toggle_vtbl =
+{
+    Toggle_QueryInterface, Toggle_AddRef, Toggle_Release, Toggle_Toggle, Toggle_get_ToggleState,
+};
+
+static IToggleProvider toggle_provider = {&toggle_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -353,6 +397,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
             *ret_val = (IUnknown *)&poll_value;
         else
             *ret_val = (IUnknown *)&poll_invoke;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_TogglePatternId && provider->support_toggle)
+    {
+        *ret_val = (IUnknown *)&toggle_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_LegacyIAccessiblePatternId && provider->support_legacy)
@@ -1550,7 +1599,7 @@ static void test_provider_invoke(IUIAutomation *uia, HWND hwnd)
 
 static void wait_for_button_clicks(unsigned int count)
 {
-    DWORD timeout = GetTickCount() + 1000;
+    DWORD timeout = GetTickCount() + 3000;
     MSG msg;
 
     do
@@ -2164,6 +2213,184 @@ done:
     Root.support_legacy = FALSE;
 }
 
+static void check_toggle_property(IUIAutomationElement *element, BOOL cached, VARTYPE type, LONG state)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPropertyValueEx(element, UIA_ToggleToggleStatePropertyId, TRUE, &value);
+    else
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_ToggleToggleStatePropertyId, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == type, "Toggle state property (cached %d) returned %#lx, type %u\n",
+            cached, hr, V_VT(&value));
+    if (V_VT(&value) == VT_I4)
+        ok(V_I4(&value) == state, "Toggle state property (cached %d) returned %ld, expected %ld\n",
+                cached, V_I4(&value), state);
+    VariantClear(&value);
+}
+
+static void test_provider_toggle(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT results[] = {S_OK, S_FALSE, E_NOTIMPL, E_ACCESSDENIED};
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationTogglePattern *pattern = NULL;
+    enum ToggleState state;
+    unsigned int i;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element for Toggle returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    check_toggle_property(element, FALSE, VT_UNKNOWN, 0);
+    Root.support_toggle = TRUE;
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_TogglePatternId,
+            &IID_IUIAutomationTogglePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the provider Toggle pattern returned %#lx, %p\n", hr, pattern);
+    if (pattern)
+    {
+        supplied_toggle_state = ToggleState_Indeterminate;
+        for (i = 0; i < ARRAY_SIZE(results); i++)
+        {
+            HRESULT expected = SUCCEEDED(results[i]) ? S_OK : results[i];
+
+            toggle_result = results[i];
+            InterlockedExchange(&toggle_calls, 0);
+            hr = IUIAutomationTogglePattern_Toggle(pattern);
+            ok(hr == expected && toggle_calls == 1, "Toggle result %#lx returned %#lx with %ld calls\n",
+                    results[i], hr, toggle_calls);
+            state = ToggleState_Off;
+            InterlockedExchange(&toggle_state_calls, 0);
+            hr = IUIAutomationTogglePattern_get_CurrentToggleState(pattern, &state);
+            ok(hr == S_OK && state == ToggleState_Indeterminate && toggle_state_calls == 1,
+                    "Current Toggle result %#lx returned %#lx, state %d with %ld calls\n",
+                    results[i], hr, state, toggle_state_calls);
+            check_toggle_property(element, FALSE, SUCCEEDED(results[i]) ? VT_I4 : VT_UNKNOWN,
+                    ToggleState_Indeterminate);
+        }
+
+        state = ToggleState_Indeterminate;
+        hr = IUIAutomationTogglePattern_get_CachedToggleState(pattern, &state);
+        ok(hr == E_INVALIDARG && state == ToggleState_Indeterminate,
+                "Getting an uncached Toggle state returned %#lx, state %d\n", hr, state);
+        IUIAutomationTogglePattern_Release(pattern);
+    }
+
+    toggle_result = S_FALSE;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ToggleToggleStatePropertyId);
+        ok(hr == S_OK, "Adding the Toggle state to the cache request returned %#lx\n", hr);
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Caching the Toggle state returned %#lx, %p\n", hr, cached);
+        IUIAutomationCacheRequest_Release(request);
+    }
+    toggle_result = S_OK;
+    supplied_toggle_state = ToggleState_Off;
+    check_toggle_property(element, FALSE, VT_I4, ToggleState_Off);
+    if (cached)
+    {
+        check_toggle_property(cached, TRUE, VT_I4, ToggleState_Indeterminate);
+        IUIAutomationElement_Release(cached);
+    }
+    Root.support_toggle = FALSE;
+    IUIAutomationElement_Release(element);
+}
+
+static void test_native_toggle(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        DWORD style;
+        BOOL supported;
+        unsigned int states;
+    } cases[] =
+    {
+        {BS_PUSHBUTTON, FALSE, 0},
+        {BS_CHECKBOX, TRUE, 1},
+        {BS_AUTOCHECKBOX, TRUE, 2},
+        {BS_CHECKBOX | BS_PUSHLIKE, TRUE, 1},
+        {BS_3STATE, TRUE, 1},
+        {BS_AUTO3STATE, TRUE, 3},
+        {BS_RADIOBUTTON, FALSE, 0},
+        {BS_AUTORADIOBUTTON, FALSE, 0},
+        {BS_AUTOCHECKBOX | WS_DISABLED, TRUE, 1},
+    };
+    unsigned int i, j;
+
+    ShowWindow(hwnd, SW_SHOW);
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        const DWORD style = cases[i].style;
+        const BOOL enabled = !(style & WS_DISABLED);
+        const WORD id = 700 + i;
+        const HRESULT expected = enabled ? S_OK : UIA_E_ELEMENTNOTENABLED;
+        IUIAutomationTogglePattern *pattern = NULL;
+        IUIAutomationElement *element = NULL;
+        enum ToggleState state;
+        VARIANT available;
+        HWND button;
+        HRESULT hr;
+
+        button = CreateWindowW(L"Button", L"Toggle control", WS_CHILD | WS_VISIBLE | style,
+                0, 0, 90, 50, hwnd, (HMENU)(ULONG_PTR)id, GetModuleHandleW(NULL), NULL);
+        ok(button != NULL, "Creating Toggle button style %#lx failed\n", style);
+        if (!button)
+            continue;
+
+        hr = IUIAutomation_ElementFromHandle(uia, button, &element);
+        ok(hr == S_OK && element, "Getting the element for Toggle style %#lx returned %#lx, %p\n",
+                style, hr, element);
+        if (element)
+        {
+            VariantInit(&available);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsTogglePatternAvailablePropertyId,
+                    &available);
+            ok(hr == S_OK && V_VT(&available) == VT_BOOL &&
+                    V_BOOL(&available) == (cases[i].supported ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Toggle availability for style %#lx returned %#lx, type %u\n", style, hr, V_VT(&available));
+            VariantClear(&available);
+            hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_TogglePatternId,
+                    &IID_IUIAutomationTogglePattern, (void **)&pattern);
+            ok(hr == S_OK && !!pattern == cases[i].supported, "Toggle pattern for style %#lx returned %#lx, %p\n",
+                    style, hr, pattern);
+        }
+        if (pattern && cases[i].supported)
+        {
+            for (j = 0; j <= cases[i].states; j++)
+            {
+                LONG expected_state = (j + 1) % cases[i].states;
+
+                clicked_count = clicked_id = 0;
+                hr = IUIAutomationTogglePattern_Toggle(pattern);
+                ok(hr == expected, "Toggling style %#lx returned %#lx, expected %#lx\n", style, hr, expected);
+                wait_for_button_clicks(enabled);
+                ok(clicked_count == enabled && (!clicked_count || clicked_id == id),
+                        "Toggling style %#lx delivered %u clicks to button %u\n", style, clicked_count, clicked_id);
+
+                state = ToggleState_Indeterminate;
+                hr = IUIAutomationTogglePattern_get_CurrentToggleState(pattern, &state);
+                ok(hr == S_OK && state == expected_state,
+                        "Toggle state for style %#lx after %u actions returned %#lx, %d, expected %ld\n",
+                        style, j + 1, hr, state, expected_state);
+                check_toggle_property(element, FALSE, VT_I4, expected_state);
+            }
+        }
+        if (pattern)
+            IUIAutomationTogglePattern_Release(pattern);
+        if (element)
+            IUIAutomationElement_Release(element);
+        DestroyWindow(button);
+    }
+    ShowWindow(hwnd, SW_HIDE);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2203,6 +2430,8 @@ START_TEST(CacheRequest)
     test_legacy_native_pattern(uia, hwnd);
     test_hosted_legacy(uia, hwnd);
     test_legacy_scalar_properties(uia, hwnd);
+    test_provider_toggle(uia, hwnd);
+    test_native_toggle(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

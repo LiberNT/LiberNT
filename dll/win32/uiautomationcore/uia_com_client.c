@@ -2472,6 +2472,107 @@ static HRESULT create_uia_invoke_pattern(IUnknown *provider, IUnknown **out)
     return S_OK;
 }
 
+struct uia_toggle_pattern
+{
+    IUIAutomationTogglePattern IUIAutomationTogglePattern_iface;
+    LONG ref;
+    IToggleProvider *provider;
+};
+
+static struct uia_toggle_pattern *impl_from_IUIAutomationTogglePattern(IUIAutomationTogglePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_toggle_pattern, IUIAutomationTogglePattern_iface);
+}
+
+static HRESULT WINAPI uia_toggle_pattern_QueryInterface(IUIAutomationTogglePattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationTogglePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationTogglePattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_toggle_pattern_AddRef(IUIAutomationTogglePattern *iface)
+{
+    struct uia_toggle_pattern *pattern = impl_from_IUIAutomationTogglePattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_toggle_pattern_Release(IUIAutomationTogglePattern *iface)
+{
+    struct uia_toggle_pattern *pattern = impl_from_IUIAutomationTogglePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IToggleProvider_Release(pattern->provider);
+        free(pattern);
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI uia_toggle_pattern_Toggle(IUIAutomationTogglePattern *iface)
+{
+    struct uia_toggle_pattern *pattern = impl_from_IUIAutomationTogglePattern(iface);
+    HRESULT hr = IToggleProvider_Toggle(pattern->provider);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_toggle_pattern_get_CurrentToggleState(IUIAutomationTogglePattern *iface,
+        enum ToggleState *out)
+{
+    struct uia_toggle_pattern *pattern = impl_from_IUIAutomationTogglePattern(iface);
+
+    if (!out)
+        return E_POINTER;
+
+    IToggleProvider_get_ToggleState(pattern->provider, out);
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_toggle_pattern_get_CachedToggleState(IUIAutomationTogglePattern *iface,
+        enum ToggleState *out)
+{
+    return E_INVALIDARG;
+}
+
+static const IUIAutomationTogglePatternVtbl uia_toggle_pattern_vtbl =
+{
+    uia_toggle_pattern_QueryInterface,
+    uia_toggle_pattern_AddRef,
+    uia_toggle_pattern_Release,
+    uia_toggle_pattern_Toggle,
+    uia_toggle_pattern_get_CurrentToggleState,
+    uia_toggle_pattern_get_CachedToggleState,
+};
+
+static HRESULT create_uia_toggle_pattern(IUnknown *provider, IUnknown **out)
+{
+    struct uia_toggle_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IToggleProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationTogglePattern_iface.lpVtbl = &uia_toggle_pattern_vtbl;
+    pattern->ref = 1;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_legacy_pattern
 {
     IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
@@ -2755,7 +2856,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
 
     TRACE("%p, %d, %p\n", iface, pattern_id, out_pattern);
 
-    if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId)
+    if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
+            pattern_id != UIA_TogglePatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;
@@ -2774,6 +2876,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
 
     if (pattern_id == UIA_InvokePatternId)
         hr = create_uia_invoke_pattern(provider, out_pattern);
+    else if (pattern_id == UIA_TogglePatternId)
+        hr = create_uia_toggle_pattern(provider, out_pattern);
     else
         hr = create_uia_legacy_pattern(provider, element->from_cui8, out_pattern);
     IUnknown_Release(provider);
@@ -2786,7 +2890,8 @@ static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *ifa
     IUnknown *pattern = NULL;
     HRESULT hr;
 
-    if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId)
+    if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
+            pattern_id != UIA_TogglePatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;
