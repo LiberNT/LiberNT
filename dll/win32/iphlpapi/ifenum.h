@@ -72,6 +72,13 @@ InterfaceIndexTable *getInterfaceIndexTable(void);
 /* Like getInterfaceIndexTable, but filters out loopback interfaces. */
 InterfaceIndexTable *getNonLoopbackInterfaceIndexTable(void);
 
+/* Lookups made on this thread between enter and the matching leave share one
+ * walk of the interface set.
+ */
+void enterInterfaceSnapshot(void);
+void leaveInterfaceSnapshot(void);
+void freeInterfaceSnapshotTls(void);
+
 /* ByName/ByIndex versions of various getter functions. */
 
 /* can be used as quick check to see if you've got a valid index, returns NULL

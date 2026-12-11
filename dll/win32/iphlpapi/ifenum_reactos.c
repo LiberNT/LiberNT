@@ -222,6 +222,92 @@ static NTSTATUS getInterfaceInfoSet( HANDLE tcpFile,
     }
 }
 
+typedef struct _INTERFACE_SNAPSHOT {
+    LONG depth;
+    BOOL loaded;
+    NTSTATUS status;
+    IFInfo *info;
+    DWORD count;
+} INTERFACE_SNAPSHOT;
+
+static DWORD snapshotTls = TLS_OUT_OF_INDEXES;
+
+static INTERFACE_SNAPSHOT *currentInterfaceSnapshot(void)
+{
+    return snapshotTls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue( snapshotTls );
+}
+
+void enterInterfaceSnapshot(void)
+{
+    INTERFACE_SNAPSHOT *snapshot;
+    DWORD index;
+
+    if (snapshotTls == TLS_OUT_OF_INDEXES) {
+        index = TlsAlloc();
+        if (index == TLS_OUT_OF_INDEXES)
+            return;
+        if ((DWORD)InterlockedCompareExchange( (LONG volatile *)&snapshotTls, (LONG)index,
+                                               (LONG)TLS_OUT_OF_INDEXES ) != TLS_OUT_OF_INDEXES)
+            TlsFree( index );
+    }
+
+    snapshot = TlsGetValue( snapshotTls );
+    if (!snapshot) {
+        snapshot = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*snapshot) );
+        if (!snapshot)
+            return;
+        TlsSetValue( snapshotTls, snapshot );
+    }
+    snapshot->depth++;
+}
+
+void leaveInterfaceSnapshot(void)
+{
+    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+
+    if (!snapshot || --snapshot->depth)
+        return;
+    TlsSetValue( snapshotTls, NULL );
+    if (snapshot->info)
+        HeapFree( GetProcessHeap(), 0, snapshot->info );
+    HeapFree( GetProcessHeap(), 0, snapshot );
+}
+
+void freeInterfaceSnapshotTls(void)
+{
+    if (snapshotTls != TLS_OUT_OF_INDEXES) {
+        TlsFree( snapshotTls );
+        snapshotTls = TLS_OUT_OF_INDEXES;
+    }
+}
+
+static NTSTATUS acquireInterfaceInfoSet( HANDLE tcpFile, IFInfo **infoSet, PDWORD numInterfaces )
+{
+    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+
+    if (!snapshot)
+        return getInterfaceInfoSet( tcpFile, infoSet, numInterfaces );
+    if (!snapshot->loaded) {
+        snapshot->status = getInterfaceInfoSet( tcpFile, &snapshot->info, &snapshot->count );
+        if (!NT_SUCCESS(snapshot->status))
+            snapshot->info = NULL;
+        snapshot->loaded = TRUE;
+    }
+    if (!NT_SUCCESS(snapshot->status))
+        return snapshot->status;
+    *infoSet = snapshot->info;
+    *numInterfaces = snapshot->count;
+    return STATUS_SUCCESS;
+}
+
+static void releaseInterfaceInfoSet( IFInfo *infoSet )
+{
+    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+
+    if (!snapshot || snapshot->info != infoSet)
+        HeapFree( GetProcessHeap(), 0, infoSet );
+}
+
 static DWORD getNumInterfacesInt(BOOL onlyNonLoopback)
 {
     DWORD numEntities, numInterfaces = 0;
@@ -304,7 +390,7 @@ DWORD getNthInterfaceEntity( HANDLE tcpFile, DWORD index, TDIEntityID *ent ) {
 NTSTATUS getInterfaceInfoByIndex( HANDLE tcpFile, DWORD index, IFInfo *info ) {
     IFInfo *ifInfo;
     DWORD numInterfaces;
-    NTSTATUS status = getInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
+    NTSTATUS status = acquireInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
     int i;
 
     if( NT_SUCCESS(status) )
@@ -316,7 +402,7 @@ NTSTATUS getInterfaceInfoByIndex( HANDLE tcpFile, DWORD index, IFInfo *info ) {
             }
         }
 
-        HeapFree(GetProcessHeap(), 0, ifInfo);
+        releaseInterfaceInfoSet( ifInfo );
 
         return i < numInterfaces ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     }
@@ -328,7 +414,7 @@ NTSTATUS getInterfaceInfoByName( HANDLE tcpFile, char *name, IFInfo *info ) {
     IFInfo *ifInfo;
     DWORD numInterfaces;
     int i;
-    NTSTATUS status = getInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
+    NTSTATUS status = acquireInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
 
     if( NT_SUCCESS(status) )
     {
@@ -339,7 +425,7 @@ NTSTATUS getInterfaceInfoByName( HANDLE tcpFile, char *name, IFInfo *info ) {
             }
         }
 
-        HeapFree(GetProcessHeap(), 0,ifInfo);
+        releaseInterfaceInfoSet( ifInfo );
 
         return i < numInterfaces ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     }
@@ -406,12 +492,9 @@ InterfaceIndexTable *getInterfaceIndexTableInt( BOOL nonLoopbackOnly ) {
   NTSTATUS status = openTcpFile( &tcpFile, 0 );
 
   if( NT_SUCCESS(status) ) {
-      status = getInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
+      status = acquireInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
 
-      TRACE("InterfaceInfoSet: %08x, %04x:%08x\n",
-             status,
-             ifInfo->entity_id.tei_entity,
-             ifInfo->entity_id.tei_instance);
+      TRACE("InterfaceInfoSet: %08x\n", status);
 
       if( NT_SUCCESS(status) ) {
           ret = (InterfaceIndexTable *)
@@ -436,7 +519,7 @@ InterfaceIndexTable *getInterfaceIndexTableInt( BOOL nonLoopbackOnly ) {
               ret->numIndexes = curInterface;
           }
 
-          tdiFreeThingSet( ifInfo );
+          releaseInterfaceInfoSet( ifInfo );
       }
       closeTcpFile( tcpFile );
   }

@@ -41,6 +41,7 @@ option(HOST_TEST_KDNET "Run native network debugger transport tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_MSWSOCK "Build native name service provider tests" ON)
 option(HOST_TEST_DNSAPI "Build native DNS API tests" ON)
+option(HOST_TEST_IPHLPAPI "Build native IP helper tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
 option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
@@ -75,6 +76,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DNSAPI)
     add_subdirectory(dnsapi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_IPHLPAPI)
+    add_subdirectory(iphlpapi)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTWEB)

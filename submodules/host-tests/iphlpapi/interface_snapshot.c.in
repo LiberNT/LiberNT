@@ -1,0 +1,236 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test that per-index interface lookups share one TDI interface walk per snapshot
+ * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int BOOL, LONG, NTSTATUS;
+typedef unsigned int DWORD, *PDWORD;
+typedef void *HANDLE, *PVOID;
+typedef unsigned char BYTE;
+typedef char *PCHAR;
+enum { FALSE, TRUE };
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
+#define STATUS_SUCCESS ((NTSTATUS)0)
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
+#define TLS_OUT_OF_INDEXES ((DWORD)0xFFFFFFFF)
+#define HEAP_ZERO_MEMORY 8
+#define INADDR_ANY 0
+
+typedef struct { DWORD tei_entity, tei_instance; } TDIEntityID;
+typedef struct
+{
+    struct
+    {
+        DWORD if_index, if_type, if_mtu, if_operstatus, if_descrlen;
+        BYTE if_descr[32];
+    } ent;
+} IFEntrySafelySized;
+typedef struct { DWORD iae_addr, iae_index, iae_mask, iae_bcastaddr; } IPAddrEntry;
+typedef struct
+{
+    TDIEntityID entity_id;
+    IFEntrySafelySized if_info;
+    IPAddrEntry ip_addr;
+} IFInfo;
+typedef struct
+{
+    DWORD numIndexes;
+    DWORD numAllocated;
+    DWORD indexes[1];
+} InterfaceIndexTable;
+
+static int Outstanding, TlsSlots;
+static unsigned InfoSetCalls, TcpOpens, TcpCloses;
+static NTSTATUS InfoSetStatus = STATUS_SUCCESS;
+static void *TlsValue;
+
+#define GetProcessHeap() NULL
+static void *HeapAlloc(void *heap, DWORD flags, size_t size)
+{
+    (void)heap;
+    Outstanding++;
+    return (flags & HEAP_ZERO_MEMORY) ? calloc(1, size) : malloc(size);
+}
+static BOOL HeapFree(void *heap, DWORD flags, void *p)
+{
+    (void)heap; (void)flags;
+    if (p)
+        Outstanding--;
+    free(p);
+    return TRUE;
+}
+static DWORD TlsAlloc(void)
+{
+    TlsSlots++;
+    return 7;
+}
+static BOOL TlsFree(DWORD index)
+{
+    assert(index == 7);
+    TlsSlots--;
+    return TRUE;
+}
+static void *TlsGetValue(DWORD index)
+{
+    assert(index == 7);
+    return TlsValue;
+}
+static BOOL TlsSetValue(DWORD index, void *value)
+{
+    assert(index == 7);
+    TlsValue = value;
+    return TRUE;
+}
+static LONG InterlockedCompareExchange(LONG volatile *target, LONG value, LONG comparand)
+{
+    LONG old = *target;
+
+    if (old == comparand)
+        *target = value;
+    return old;
+}
+static void Trace(const char *format, ...)
+{
+    (void)format;
+}
+#define TRACE Trace
+#define WARN Trace
+#define ERR Trace
+
+static NTSTATUS openTcpFile(HANDLE *file, DWORD access)
+{
+    (void)access;
+    TcpOpens++;
+    *file = (HANDLE)0x10;
+    return STATUS_SUCCESS;
+}
+static void closeTcpFile(HANDLE file)
+{
+    assert(file == (HANDLE)0x10);
+    TcpCloses++;
+}
+static NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, PDWORD count)
+{
+    (void)file;
+    *set = HeapAlloc(NULL, HEAP_ZERO_MEMORY, sizeof(TDIEntityID));
+    *count = 1;
+    return STATUS_SUCCESS;
+}
+static void tdiFreeThingSet(PVOID things)
+{
+    HeapFree(NULL, 0, things);
+}
+static BOOL isInterface(TDIEntityID *entity)
+{
+    (void)entity;
+    return TRUE;
+}
+static BOOL isLoopback(HANDLE file, TDIEntityID *entity)
+{
+    (void)file; (void)entity;
+    return FALSE;
+}
+
+static void SetEntry(IFInfo *info, DWORD index, DWORD type, DWORD mtu, const char *description)
+{
+    memset(info, 0, sizeof(*info));
+    info->if_info.ent.if_index = index;
+    info->if_info.ent.if_type = type;
+    info->if_info.ent.if_mtu = mtu;
+    info->if_info.ent.if_operstatus = 1;
+    info->if_info.ent.if_descrlen = (DWORD)strlen(description);
+    memcpy(info->if_info.ent.if_descr, description, strlen(description));
+    info->ip_addr.iae_addr = 0x0100000a + (index << 24);
+}
+
+static NTSTATUS getInterfaceInfoSet(HANDLE file, IFInfo **set, PDWORD count)
+{
+    IFInfo *info;
+
+    assert(file == (HANDLE)0x10);
+    InfoSetCalls++;
+    if (!NT_SUCCESS(InfoSetStatus))
+        return InfoSetStatus;
+    info = HeapAlloc(NULL, 0, 3 * sizeof(*info));
+    SetEntry(&info[0], 1, 24, 1500, "loopback");
+    SetEntry(&info[1], 7, 6, 1500, "ethernet");
+    SetEntry(&info[2], 9, 71, 1400, "wireless");
+    *set = info;
+    *count = 3;
+    return STATUS_SUCCESS;
+}
+
+@implementation@
+
+static DWORD MtuOf(DWORD index)
+{
+    HANDLE file;
+    IFInfo info;
+    DWORD mtu = 0;
+
+    openTcpFile(&file, 0);
+    if (NT_SUCCESS(getInterfaceInfoByIndex(file, index, &info)))
+        mtu = info.if_info.ent.if_mtu;
+    closeTcpFile(file);
+    return mtu;
+}
+
+int main(void)
+{
+    InterfaceIndexTable *table;
+    const char *name;
+    DWORD index;
+
+    assert(MtuOf(7) == 1500 && MtuOf(9) == 1400 && MtuOf(5) == 0);
+    assert(InfoSetCalls == 3 && Outstanding == 0);
+
+    InfoSetCalls = 0;
+    enterInterfaceSnapshot();
+    assert(InfoSetCalls == 0);
+    table = getInterfaceIndexTableInt(FALSE);
+    assert(table && table->numIndexes == 3);
+    assert(table->indexes[0] == 1 && table->indexes[1] == 7 && table->indexes[2] == 9);
+    free(table);
+    assert(MtuOf(7) == 1500 && MtuOf(9) == 1400 && MtuOf(5) == 0);
+    name = getInterfaceNameByIndex(9);
+    assert(name && !strcmp(name, "wireless"));
+    consumeInterfaceName(name);
+    assert(!getInterfaceIndexByName("ethernet", &index) && index == 7);
+
+    enterInterfaceSnapshot();
+    assert(MtuOf(1) == 1500);
+    leaveInterfaceSnapshot();
+    assert(MtuOf(9) == 1400);
+    assert(InfoSetCalls == 1);
+    leaveInterfaceSnapshot();
+    assert(TlsValue == NULL && Outstanding == 0);
+
+    assert(MtuOf(9) == 1400 && InfoSetCalls == 2);
+
+    InfoSetCalls = 0;
+    InfoSetStatus = STATUS_UNSUCCESSFUL;
+    enterInterfaceSnapshot();
+    assert(MtuOf(7) == 0 && MtuOf(9) == 0);
+    assert(getInterfaceIndexTableInt(FALSE) == NULL);
+    assert(getInterfaceNameByIndex(7) == NULL);
+    assert(InfoSetCalls == 1);
+    leaveInterfaceSnapshot();
+    assert(Outstanding == 0);
+
+    InfoSetStatus = STATUS_SUCCESS;
+    leaveInterfaceSnapshot();
+    assert(TlsValue == NULL && MtuOf(7) == 1500 && InfoSetCalls == 2);
+
+    assert(TcpOpens == TcpCloses);
+    freeInterfaceSnapshotTls();
+    assert(TlsSlots == 0 && Outstanding == 0);
+    return 0;
+}
