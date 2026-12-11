@@ -31,7 +31,8 @@
 typedef enum
 {
     ReportList,
-    ReportCsv
+    ReportCsv,
+    ReportTable
 } REPORT_FORMAT;
 
 typedef struct
@@ -299,6 +300,43 @@ PrintCsvLine(const REPORT *Report, BOOL Header)
         ConPrintf(StdOut, L"%s\"", Text);
     }
     ConPuts(StdOut, L"\n");
+}
+
+static
+VOID
+PrintTable(const REPORT *Report)
+{
+    static const WCHAR Dashes[] = L"----------------------------------------------------------------";
+    UINT Line, Index;
+
+    ConPuts(StdOut, L"\n");
+    for (Line = 0; Line < 3; ++Line)
+    {
+        for (Index = 0; Index < Report->Count; ++Index)
+        {
+            const REPORT_FIELD *Field = &Report->Fields[Index];
+            WCHAR Title[BUFFER_SIZE];
+            int TitleLength = LoadStringW(NULL, Field->TitleId, Title, ARRAYSIZE(Title));
+            SIZE_T Width = max((SIZE_T)TitleLength, Field->Length);
+
+            if (!TitleLength)
+                Title[0] = L'\0';
+            if (Index)
+                ConPuts(StdOut, L" ");
+            if (Line == 1)
+            {
+                while (Width)
+                {
+                    SIZE_T Chunk = min(Width, ARRAYSIZE(Dashes) - 1);
+                    ConPrintf(StdOut, L"%.*s", (int)Chunk, Dashes);
+                    Width -= Chunk;
+                }
+            }
+            else
+                ConPrintf(StdOut, L"%-*s", (int)Width, Line == 0 ? Title : Field->Text);
+        }
+        ConPuts(StdOut, L"\n");
+    }
 }
 
 static
@@ -792,6 +830,8 @@ int wmain(int argc, wchar_t *argv[])
                 Report.Format = ReportList;
             else if (!_wcsicmp(argv[i + 1], L"CSV"))
                 Report.Format = ReportCsv;
+            else if (!_wcsicmp(argv[i + 1], L"TABLE"))
+                Report.Format = ReportTable;
             else
             {
                 ConPrintf(StdErr, L"Unsupported output format: %s\n", argv[i + 1]);
@@ -808,8 +848,13 @@ int wmain(int argc, wchar_t *argv[])
     AllSysInfo(&Report);
     if (!Report.Failed && Report.Count)
     {
-        PrintCsvLine(&Report, TRUE);
-        PrintCsvLine(&Report, FALSE);
+        if (Report.Format == ReportCsv)
+        {
+            PrintCsvLine(&Report, TRUE);
+            PrintCsvLine(&Report, FALSE);
+        }
+        else
+            PrintTable(&Report);
     }
     for (Field = 0; Field < Report.Count; ++Field)
         free(Report.Fields[Field].Text);

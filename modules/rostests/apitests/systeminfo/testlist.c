@@ -12,6 +12,7 @@ extern void func_arguments(void);
 extern void func_csv(void);
 extern void func_installation(void);
 extern void func_memory(void);
+extern void func_table(void);
 
 const struct test winetest_testlist[] =
 {
@@ -19,5 +20,6 @@ const struct test winetest_testlist[] =
     { "csv", func_csv },
     { "installation", func_installation },
     { "memory", func_memory },
+    { "table", func_table },
     { 0, 0 }
 };

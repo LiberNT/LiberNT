@@ -260,3 +260,39 @@ START_TEST(csv)
     ok_eq_uint(Values, Headers);
     ok(*Text == 0, "The CSV report contains more than two records\n");
 }
+
+static UINT
+CountTableLines(PCSTR Text)
+{
+    UINT Lines = 0;
+    BOOL Nonempty = FALSE;
+
+    for (; *Text; ++Text)
+    {
+        if (*Text == '\n')
+        {
+            Lines += Nonempty;
+            Nonempty = FALSE;
+        }
+        else if (*Text != ' ' && *Text != '\t' && *Text != '\r')
+            Nonempty = TRUE;
+    }
+    return Lines + Nonempty;
+}
+
+START_TEST(table)
+{
+    CHAR Output[32768];
+    DWORD Result;
+
+    Result = RunSystemInfo(L"/FO TABLE", Output, sizeof(Output));
+    ok_eq_ulong(Result, 0);
+    if (Result != 0)
+        return;
+    ok_eq_uint(CountTableLines(Output), 3);
+    if (IsEnglish())
+    {
+        ok(strstr(Output, "Host Name") != NULL, "The Host Name heading is absent\n");
+        ok(strstr(Output, "System Directory") != NULL, "The System Directory heading is absent\n");
+    }
+}
