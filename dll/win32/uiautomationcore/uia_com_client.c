@@ -4147,9 +4147,8 @@ static HRESULT WINAPI uia_item_container_pattern_FindItemByProperty(IUIAutomatio
         IUIAutomationElement *start_after, PROPERTYID id, VARIANT value, IUIAutomationElement **out)
 {
     struct uia_item_container_pattern *pattern = impl_from_IUIAutomationItemContainerPattern(iface);
-    IRawElementProviderSimple *start_provider = NULL, *found = NULL;
+    HUIANODE start_node = NULL, found;
     struct uia_element *start;
-    HUIANODE node;
     HRESULT hr;
 
     if (!out)
@@ -4161,33 +4160,17 @@ static HRESULT WINAPI uia_item_container_pattern_FindItemByProperty(IUIAutomatio
         if (start_after->lpVtbl != (const IUIAutomationElementVtbl *)&uia_element_vtbl)
             return E_POINTER;
         start = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)start_after);
-        if (!start->node)
+        if (!(start_node = start->node))
             return E_POINTER;
-
-        hr = IWineUiaNode_get_raw_provider((IWineUiaNode *)start->node, &start_provider);
-        if (FAILED(hr))
-            return hr;
     }
 
-    hr = IItemContainerProvider_FindItemByProperty(pattern->provider, start_provider, id, value, &found);
-    if (start_provider)
-        IRawElementProviderSimple_Release(start_provider);
-    if (SUCCEEDED(hr))
+    hr = uia_item_container_find_item(pattern->provider, start_node, id, value, &found);
+    if (SUCCEEDED(hr) && found)
     {
-        hr = S_OK;
-        if (found)
-        {
-            hr = UiaNodeFromProvider(found, &node);
-            if (SUCCEEDED(hr))
-            {
-                hr = create_uia_element(out, pattern->from_cui8, node);
-                if (FAILED(hr))
-                    UiaNodeRelease(node);
-            }
-        }
+        hr = create_uia_element(out, pattern->from_cui8, found);
+        if (FAILED(hr))
+            UiaNodeRelease(found);
     }
-    if (found)
-        IRawElementProviderSimple_Release(found);
     return hr;
 }
 

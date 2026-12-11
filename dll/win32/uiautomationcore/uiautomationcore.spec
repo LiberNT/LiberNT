@@ -8,7 +8,7 @@
 @ stdcall GridPattern_GetItem(ptr long long ptr)
 #@ stub IgnoreLeaksInCurrentlyTrackedMemory
 @ stdcall InvokePattern_Invoke(ptr)
-@ stub ItemContainerPattern_FindItemByProperty
+@ stdcall ItemContainerPattern_FindItemByProperty(ptr ptr long int64 int64 ptr)
 @ stdcall LegacyIAccessiblePattern_DoDefaultAction(ptr)
 @ stdcall LegacyIAccessiblePattern_GetIAccessible(ptr ptr)
 @ stdcall LegacyIAccessiblePattern_Select(ptr long)

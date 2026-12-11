@@ -4833,6 +4833,46 @@ HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE
     return hr;
 }
 
+HRESULT uia_item_container_find_item(IItemContainerProvider *provider, HUIANODE start_after, PROPERTYID id,
+        VARIANT value, HUIANODE *out)
+{
+    IRawElementProviderSimple *start = NULL, *found = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    if (start_after)
+    {
+        if (!unsafe_impl_from_IWineUiaNode((IWineUiaNode *)start_after))
+            return E_INVALIDARG;
+        hr = IWineUiaNode_get_raw_provider((IWineUiaNode *)start_after, &start);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    hr = IItemContainerProvider_FindItemByProperty(provider, start, id, value, &found);
+    if (start)
+        IRawElementProviderSimple_Release(start);
+    if (SUCCEEDED(hr))
+        hr = found ? UiaNodeFromProvider(found, out) : S_OK;
+    if (found)
+        IRawElementProviderSimple_Release(found);
+    return hr;
+}
+
+HRESULT WINAPI ItemContainerPattern_FindItemByProperty(HUIAPATTERNOBJECT pattern, HUIANODE start_after,
+        PROPERTYID id, VARIANT value, HUIANODE *out)
+{
+    IItemContainerProvider *provider = (IItemContainerProvider *)uia_pattern_object_provider(pattern,
+            UIA_ItemContainerPatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return uia_item_container_find_item(provider, start_after, id, value, out);
+}
+
 HRESULT WINAPI GridPattern_GetItem(HUIAPATTERNOBJECT pattern, int row, int column, HUIANODE *out)
 {
     IGridProvider *provider = (IGridProvider *)uia_pattern_object_provider(pattern, UIA_GridPatternId);

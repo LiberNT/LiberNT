@@ -530,6 +530,8 @@ HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value);
 HRESULT WINAPI GridPattern_GetItem(HUIAPATTERNOBJECT pattern, int row, int column, HUIANODE *out);
+HRESULT WINAPI ItemContainerPattern_FindItemByProperty(HUIAPATTERNOBJECT pattern, HUIANODE start_after,
+        PROPERTYID id, VARIANT value, HUIANODE *out);
 HRESULT WINAPI ScrollItemPattern_ScrollIntoView(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI VirtualizedItemPattern_Realize(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern);

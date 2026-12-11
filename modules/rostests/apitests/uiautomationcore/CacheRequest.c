@@ -5563,6 +5563,98 @@ static void test_item_container_pattern(IUIAutomation *uia, HWND hwnd)
     show_item_container = FALSE;
 }
 
+static void test_native_item_container(HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, UIA_E_ELEMENTNOTAVAILABLE,
+            UIA_E_INVALIDOPERATION, S_OK, S_FALSE};
+    static const HRESULT expected[] = {S_OK, S_OK, E_ACCESSDENIED, UIA_E_ELEMENTNOTAVAILABLE,
+            UIA_E_INVALIDOPERATION, S_OK, S_OK};
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *find_item)(HUIAPATTERNOBJECT, HUIANODE, PROPERTYID, VARIANT, HUIANODE *);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HUIANODE root = NULL, first = NULL, found;
+    HUIAPATTERNOBJECT pattern = NULL;
+    BOOL unimplemented = FALSE;
+    unsigned int i;
+    VARIANT value, name;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    find_item = (void *)GetProcAddress(module, "ItemContainerPattern_FindItemByProperty");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && find_item && release_pattern, "Missing native ItemContainer export.\n");
+    if (!get_pattern || !find_item || !release_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_item_container = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &root);
+    ok(hr == S_OK && root, "Getting an ItemContainer node returned %#lx, %p.\n", hr, root);
+    if (FAILED(hr) || !root)
+        goto finish;
+
+    hr = get_pattern(root, UIA_ItemContainerPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Getting a native ItemContainer object returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto finish;
+
+    item_container_supply = TRUE;
+    item_container_result = S_OK;
+    VariantInit(&value);
+    _SEH2_TRY
+    {
+        hr = find_item(pattern, NULL, 0, value, &first);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        unimplemented = TRUE;
+    }
+    _SEH2_END;
+    ok(!unimplemented, "Native ItemContainer search is a stub.\n");
+    if (unimplemented)
+        goto finish;
+
+    ok(hr == S_OK && first, "Getting the first native ItemContainer item returned %#lx, %p.\n", hr, first);
+    if (!first)
+        goto finish;
+
+    V_VT(&value) = VT_BSTR;
+    V_BSTR(&value) = SysAllocString(L"Target");
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        item_container_result = statuses[i];
+        item_container_supply = i < 5;
+        found = NULL;
+        hr = find_item(pattern, first, UIA_NamePropertyId, value, &found);
+        VariantInit(&name);
+        if (SUCCEEDED(hr) && found)
+            UiaGetPropertyValue(found, UIA_NamePropertyId, &name);
+        ok(hr == expected[i] && !!found == (i < 2),
+                "Native ItemContainer case %u returned %#lx, %p, expected %#lx.\n", i, hr, found, expected[i]);
+        if (found)
+            ok(V_VT(&name) == VT_BSTR && V_BSTR(&name) && !wcscmp(V_BSTR(&name), L"Child2"),
+                    "Native ItemContainer case %u returned the wrong item, type %u.\n", i, V_VT(&name));
+        ok(item_seen_start == &Child1.IRawElementProviderSimple_iface && item_seen_property == UIA_NamePropertyId &&
+                item_seen_type == VT_BSTR && item_seen_number == 1,
+                "Native ItemContainer case %u received start %p, property %d, type %u and value %ld.\n",
+                i, item_seen_start, item_seen_property, item_seen_type, item_seen_number);
+        VariantClear(&name);
+        if (found)
+            UiaNodeRelease(found);
+    }
+    VariantClear(&value);
+
+finish:
+    if (first)
+        UiaNodeRelease(first);
+    if (pattern)
+        release_pattern(pattern);
+    if (root)
+        UiaNodeRelease(root);
+    show_item_container = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -5628,6 +5720,7 @@ START_TEST(CacheRequest)
     test_table_item_cache(uia, hwnd);
     test_table_pattern(uia, hwnd);
     test_item_container_pattern(uia, hwnd);
+    test_native_item_container(hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
