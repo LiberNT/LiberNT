@@ -1173,6 +1173,18 @@ EngpFirstDisplayJoins(
 }
 
 BOOL
+EngpIsKeptOffForSession(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    if (pGraphicsDevice->bLeftThisSession &&
+        !EngpSessionDetachHolds(TRUE, EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasNoMonitor(pGraphicsDevice)))
+    {
+        pGraphicsDevice->bLeftThisSession = FALSE;
+    }
+    return pGraphicsDevice->bLeftThisSession;
+}
+
+BOOL
 EngpIsSavedOffDesktop(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {

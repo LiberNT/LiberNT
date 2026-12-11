@@ -1566,6 +1566,17 @@ TestNewDisplayExtends(void)
 }
 
 static void
+TestSessionDetachStays(void)
+{
+    ok(!EngpDetachedDisplayRejoins(TRUE, EngpSessionDetachHolds(TRUE, FALSE)),
+       "a display taken off for this session came back at a monitor event\n");
+    ok(EngpDetachedDisplayRejoins(TRUE, EngpSessionDetachHolds(TRUE, TRUE)),
+       "a display taken off for this session stayed off after its monitor was unplugged and plugged again\n");
+    ok(EngpDetachedDisplayRejoins(TRUE, EngpSessionDetachHolds(FALSE, FALSE)), "a display kept on did not come back\n");
+    ok(!EngpDetachedDisplayRejoins(FALSE, EngpSessionDetachHolds(FALSE, FALSE)), "a display saved off came back\n");
+}
+
+static void
 TestRemovedDisplayLeaves(void)
 {
     ok(EngpRemovalDetachesDisplay(TRUE, 2), "a display whose adapter is removed stayed on a two-display desktop\n");
@@ -1858,6 +1869,7 @@ START_TEST(MultiMonitor)
     TestSavedDisplayWithoutMonitor();
     TestFirstDisplayAtStart();
     TestRemovedDisplayLeaves();
+    TestSessionDetachStays();
     TestBootLayoutToOrigin();
     TestBootLayoutRepair();
     TestNewDisplayDuplicates();
