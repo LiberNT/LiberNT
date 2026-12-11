@@ -841,7 +841,7 @@ DxgkDisplayDetachWin32kSession(
     RtlZeroMemory(Attachment, sizeof(*Attachment));
 }
 
-static VOID
+static BOOLEAN
 DxgkpDisplayRefreshWin32k(
     _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
     _In_ BOOLEAN DesktopMonitorEvent)
@@ -868,10 +868,11 @@ DxgkpDisplayRefreshWin32k(
     }
     KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
     if (!Found)
-        return;
+        return FALSE;
     DxgkpEnterWin32kSession(&Attachment);
     Callout(&Params);
     DxgkDisplayDetachWin32kSession(&Attachment);
+    return TRUE;
 }
 
 VOID
@@ -879,16 +880,20 @@ DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGKP_DISPLAY_BRIDGE Bridge;
+    BOOLEAN Delivered = FALSE;
 
     PAGED_CODE();
 
     if (Adapter == NULL || !Adapter->VidPnCommitted)
         return;
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
-    if (Bridge == NULL)
-        return;
-    DxgkpDisplayRefreshWin32k(Bridge, TRUE);
-    ExReleaseRundownProtection(&Bridge->Rundown);
+    if (Bridge != NULL)
+    {
+        Delivered = DxgkpDisplayRefreshWin32k(Bridge, TRUE);
+        ExReleaseRundownProtection(&Bridge->Rundown);
+    }
+    if (DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(Delivered))
+        DxgkNotifyDesktopDisplaysAdded();
 }
 
 VOID
