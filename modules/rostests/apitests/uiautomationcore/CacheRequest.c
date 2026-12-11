@@ -896,6 +896,82 @@ static ISelectionItemProviderVtbl native_selection_vtbl =
 
 static ISelectionItemProvider native_selection_provider = {&native_selection_vtbl};
 
+static BOOL show_selection_container, selection_multiple, selection_required, selection_empty;
+static HRESULT selection_status;
+
+static HRESULT WINAPI SelectionContainer_QueryInterface(ISelectionProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ISelectionProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ISelectionProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI SelectionContainer_AddRef(ISelectionProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI SelectionContainer_Release(ISelectionProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI SelectionContainer_GetSelection(ISelectionProvider *iface, SAFEARRAY **out)
+{
+    SAFEARRAY *items;
+    LONG index = 0;
+    HRESULT hr;
+
+    *out = NULL;
+    if (FAILED(selection_status) || selection_empty)
+        return selection_status;
+    items = SafeArrayCreateVector(VT_UNKNOWN, 0, 2);
+    if (!items)
+        return E_OUTOFMEMORY;
+    hr = SafeArrayPutElement(items, &index, &Child1.IRawElementProviderSimple_iface);
+    if (SUCCEEDED(hr))
+    {
+        ++index;
+        hr = SafeArrayPutElement(items, &index, &Child2.IRawElementProviderSimple_iface);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(items);
+        return hr;
+    }
+    *out = items;
+    return selection_status;
+}
+
+static HRESULT WINAPI SelectionContainer_get_CanSelectMultiple(ISelectionProvider *iface, BOOL *out)
+{
+    if (SUCCEEDED(selection_status))
+        *out = selection_multiple;
+    return selection_status;
+}
+
+static HRESULT WINAPI SelectionContainer_get_IsSelectionRequired(ISelectionProvider *iface, BOOL *out)
+{
+    if (SUCCEEDED(selection_status))
+        *out = selection_required;
+    return selection_status;
+}
+
+static ISelectionProviderVtbl selection_container_vtbl =
+{
+    SelectionContainer_QueryInterface,
+    SelectionContainer_AddRef,
+    SelectionContainer_Release,
+    SelectionContainer_GetSelection,
+    SelectionContainer_get_CanSelectMultiple,
+    SelectionContainer_get_IsSelectionRequired,
+};
+
+static ISelectionProvider selection_container_provider = {&selection_container_vtbl};
+
 
 static BOOL show_native_text, show_native_text2;
 static HRESULT native_text_status;
@@ -2421,6 +2497,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&native_selection_provider;
         ISelectionItemProvider_AddRef(&native_selection_provider);
+    }
+    if (pattern_id == UIA_SelectionPatternId && show_selection_container && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&selection_container_provider;
+        ISelectionProvider_AddRef(&selection_container_provider);
     }
     if (pattern_id == UIA_ValuePatternId && provider->support_value)
     {
@@ -13273,6 +13354,217 @@ START_TEST(TextEditPattern)
         if (hwnd)
         {
             test_text_edit_window(uia, hwnd);
+            DestroyWindow(hwnd);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        IUIAutomation_Release(uia);
+    }
+    CoUninitialize();
+}
+
+static void check_selection_container_items(HRESULT hr, IUIAutomationElementArray *items, int expected)
+{
+    static const WCHAR *const names[] = {L"Child1", L"Child2"};
+    IUIAutomationElement *item = NULL;
+    BSTR name = NULL;
+    int count = -1, i;
+
+    ok(hr == S_OK && items, "Getting the element selection returned %#lx, %p.\n", hr, items);
+    if (!items)
+        return;
+    hr = IUIAutomationElementArray_get_Length(items, &count);
+    ok(hr == S_OK && count == expected, "The selection length returned %#lx, %d, expected %d.\n",
+            hr, count, expected);
+    for (i = 0; i < expected && i < count; ++i)
+    {
+        hr = IUIAutomationElementArray_GetElement(items, i, &item);
+        ok(hr == S_OK && item, "Getting selected item %d returned %#lx, %p.\n", i, hr, item);
+        if (item)
+        {
+            hr = IUIAutomationElement_get_CurrentName(item, &name);
+            ok(hr == S_OK && name && !lstrcmpW(name, names[i]), "Selected item %d returned %#lx, %s.\n",
+                    i, hr, wine_dbgstr_w(name));
+            SysFreeString(name);
+            IUIAutomationElement_Release(item);
+            item = NULL;
+            name = NULL;
+        }
+    }
+    IUIAutomationElementArray_Release(items);
+}
+
+static void check_selection_container_cache(IUIAutomation *uia, IUIAutomationElement *root,
+        enum AutomationElementMode mode)
+{
+    IUIAutomationSelectionPattern *pattern = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *cached = NULL;
+    IUIAutomationElementArray *items = NULL;
+    BOOL value = -1;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a selection cache request returned %#lx, %p.\n", hr, request);
+    if (!request)
+        return;
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, mode);
+    ok(hr == S_OK, "Setting selection cache mode %u returned %#lx.\n", mode, hr);
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_SelectionPatternId);
+    ok(hr == S_OK, "Adding the Selection pattern returned %#lx.\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_SelectionSelectionPropertyId);
+    ok(hr == S_OK, "Adding the selected items property returned %#lx.\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_SelectionCanSelectMultiplePropertyId);
+    ok(hr == S_OK, "Adding the multiple selection property returned %#lx.\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_SelectionIsSelectionRequiredPropertyId);
+    ok(hr == S_OK, "Adding the required-selection property returned %#lx.\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building Selection cache mode %u returned %#lx, %p.\n", mode, hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_SelectionPatternId,
+                &IID_IUIAutomationSelectionPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting cached Selection mode %u returned %#lx, %p.\n", mode, hr, pattern);
+        if (pattern)
+        {
+            selection_multiple = FALSE;
+            selection_required = TRUE;
+            selection_empty = TRUE;
+            hr = IUIAutomationSelectionPattern_GetCachedSelection(pattern, &items);
+            check_selection_container_items(hr, items, 2);
+            hr = IUIAutomationSelectionPattern_get_CachedCanSelectMultiple(pattern, &value);
+            ok(hr == S_OK && value == TRUE, "Cached multiple-selection state returned %#lx, %d.\n", hr, value);
+            hr = IUIAutomationSelectionPattern_get_CachedIsSelectionRequired(pattern, &value);
+            ok(hr == S_OK && value == FALSE, "Cached required-selection state returned %#lx, %d.\n", hr, value);
+            items = NULL;
+            hr = IUIAutomationSelectionPattern_GetCurrentSelection(pattern, &items);
+            check_selection_container_items(hr, items, 0);
+            value = -1;
+            hr = IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(pattern, &value);
+            ok(hr == S_OK && value == FALSE, "Current multiple-selection state on cached mode %u returned %#lx, %d.\n",
+                    mode, hr, value);
+            hr = IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(pattern, &value);
+            ok(hr == S_OK && value == TRUE, "Current required-selection state on cached mode %u returned %#lx, %d.\n",
+                    mode, hr, value);
+            selection_multiple = TRUE;
+            selection_required = selection_empty = FALSE;
+            IUIAutomationSelectionPattern_Release(pattern);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    IUIAutomationCacheRequest_Release(request);
+}
+
+static void test_selection_container(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationSelectionPattern *pattern = NULL;
+    IUIAutomationElement *root = NULL;
+    IUIAutomationElementArray *items = NULL;
+    VARIANT property;
+    BOOL value;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    show_selection_container = selection_multiple = TRUE;
+    selection_required = selection_empty = FALSE;
+    selection_status = S_OK;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the selection container returned %#lx, %p.\n", hr, root);
+    if (root)
+    {
+        VariantInit(&property);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, UIA_SelectionSelectionPropertyId, &property);
+        ok(hr == S_OK && V_VT(&property) == VT_UNKNOWN && V_UNKNOWN(&property),
+                "Getting the selected-items property returned %#lx, type %u.\n", hr, V_VT(&property));
+        if (SUCCEEDED(hr) && V_VT(&property) == VT_UNKNOWN && V_UNKNOWN(&property))
+        {
+            hr = IUnknown_QueryInterface(V_UNKNOWN(&property), &IID_IUIAutomationElementArray, (void **)&items);
+            check_selection_container_items(hr, items, 2);
+            items = NULL;
+        }
+        VariantClear(&property);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, UIA_SelectionCanSelectMultiplePropertyId, &property);
+        ok(hr == S_OK && V_VT(&property) == VT_BOOL && V_BOOL(&property) == VARIANT_TRUE,
+                "Getting the multiple-selection property returned %#lx, type %u.\n", hr, V_VT(&property));
+        VariantClear(&property);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, UIA_SelectionIsSelectionRequiredPropertyId, &property);
+        ok(hr == S_OK && V_VT(&property) == VT_BOOL && V_BOOL(&property) == VARIANT_FALSE,
+                "Getting the required-selection property returned %#lx, type %u.\n", hr, V_VT(&property));
+        VariantClear(&property);
+        hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_SelectionPatternId,
+                &IID_IUIAutomationSelectionPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting current Selection returned %#lx, %p.\n", hr, pattern);
+        if (pattern)
+        {
+            hr = IUIAutomationSelectionPattern_GetCurrentSelection(pattern, &items);
+            check_selection_container_items(hr, items, 2);
+            hr = IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(pattern, &value);
+            ok(hr == S_OK && value == TRUE, "Current multiple-selection state returned %#lx, %d.\n", hr, value);
+            hr = IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(pattern, &value);
+            ok(hr == S_OK && value == FALSE, "Current required-selection state returned %#lx, %d.\n", hr, value);
+            items = NULL;
+            hr = IUIAutomationSelectionPattern_GetCachedSelection(pattern, &items);
+            ok(hr == E_INVALIDARG && !items, "Cached selection without a request returned %#lx, %p.\n", hr, items);
+            if (items)
+                IUIAutomationElementArray_Release(items);
+            value = -1;
+            hr = IUIAutomationSelectionPattern_get_CachedCanSelectMultiple(pattern, &value);
+            ok(hr == E_INVALIDARG && value == -1,
+                    "Cached multiple-selection state without a request returned %#lx, %d.\n", hr, value);
+
+            selection_empty = TRUE;
+            items = NULL;
+            hr = IUIAutomationSelectionPattern_GetCurrentSelection(pattern, &items);
+            check_selection_container_items(hr, items, 0);
+            selection_status = E_ACCESSDENIED;
+            items = NULL;
+            hr = IUIAutomationSelectionPattern_GetCurrentSelection(pattern, &items);
+            check_selection_container_items(hr, items, 0);
+            value = -1;
+            hr = IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(pattern, &value);
+            ok(hr == S_OK && value == FALSE, "A failing multiple-selection provider returned %#lx, %d.\n", hr, value);
+            value = -1;
+            hr = IUIAutomationSelectionPattern_get_CurrentIsSelectionRequired(pattern, &value);
+            ok(hr == S_OK && value == FALSE, "A failing required-selection provider returned %#lx, %d.\n", hr, value);
+            selection_status = S_OK;
+            selection_empty = FALSE;
+            hr = IUIAutomationSelectionPattern_GetCurrentSelection(pattern, NULL);
+            ok(hr == E_POINTER, "A null selection output returned %#lx.\n", hr);
+            hr = IUIAutomationSelectionPattern_get_CurrentCanSelectMultiple(pattern, NULL);
+            ok(hr == E_POINTER, "A null multiple-selection output returned %#lx.\n", hr);
+            IUIAutomationSelectionPattern_Release(pattern);
+        }
+        check_selection_container_cache(uia, root, AutomationElementMode_Full);
+        check_selection_container_cache(uia, root, AutomationElementMode_None);
+        IUIAutomationElement_Release(root);
+    }
+    show_selection_container = FALSE;
+}
+
+START_TEST(SelectionContainer)
+{
+    WNDCLASSW wc = {0};
+    IUIAutomation *uia = NULL;
+    HWND hwnd;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx, %p.\n", hr, uia);
+    if (uia)
+    {
+        wc.lpfnWndProc = TestWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"SelectionContainerTest";
+        RegisterClassW(&wc);
+        hwnd = CreateWindowW(wc.lpszClassName, L"Selection container", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+                wc.hInstance, NULL);
+        ok(hwnd != NULL, "Creating the selection window failed.\n");
+        if (hwnd)
+        {
+            test_selection_container(uia, hwnd);
             DestroyWindow(hwnd);
         }
         UnregisterClassW(wc.lpszClassName, wc.hInstance);

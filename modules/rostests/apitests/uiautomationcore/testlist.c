@@ -17,6 +17,7 @@ extern void func_TextPatternNavigation(void);
 extern void func_TextPatternCaret(void);
 extern void func_TextEditPattern(void);
 extern void func_TextEditEvents(void);
+extern void func_SelectionContainer(void);
 extern void func_TextPatternsRemote(void);
 extern void func_SynchronizedInputPattern(void);
 
@@ -35,6 +36,7 @@ const struct test winetest_testlist[] =
     { "TextPatternCaret", func_TextPatternCaret },
     { "TextEditPattern", func_TextEditPattern },
     { "TextEditEvents", func_TextEditEvents },
+    { "SelectionContainer", func_SelectionContainer },
     { "TextPatternsRemote", func_TextPatternsRemote },
     { "SynchronizedInputPattern", func_SynchronizedInputPattern },
     { 0, 0 }

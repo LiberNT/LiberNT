@@ -2401,6 +2401,33 @@ static HRESULT uia_get_dragdrop_property(IUnknown *provider, PROPERTYID id, VARI
     return hr;
 }
 
+HRESULT uia_selection_get_bool(ISelectionProvider *provider, PROPERTYID id, BOOL *out)
+{
+    return id == UIA_SelectionCanSelectMultiplePropertyId ? ISelectionProvider_get_CanSelectMultiple(provider, out) :
+            ISelectionProvider_get_IsSelectionRequired(provider, out);
+}
+
+static HRESULT get_selection_pattern_prop_val(ISelectionProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *selection = NULL;
+    BOOL flag = FALSE;
+    HRESULT hr;
+
+    if (id != UIA_SelectionSelectionPropertyId)
+    {
+        hr = uia_selection_get_bool(provider, id, &flag);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, flag);
+        return hr;
+    }
+
+    hr = ISelectionProvider_GetSelection(provider, &selection);
+    if (SUCCEEDED(hr) && selection)
+        create_uia_node_safearray(selection, out);
+    SafeArrayDestroy(selection);
+    return hr;
+}
+
 static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
 {
     SAFEARRAY *headers = NULL;
@@ -2604,6 +2631,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId)
         hr = get_table_pattern_prop_val(pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_SelectionPatternId)
+        hr = get_selection_pattern_prop_val((ISelectionProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_MultipleViewPatternId)
         hr = uia_get_multiple_view_property((IMultipleViewProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
