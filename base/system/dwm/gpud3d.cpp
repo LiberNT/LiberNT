@@ -188,6 +188,7 @@ struct ExtraOutput
     IDXGISwapChain1 *SwapChain;
     ID3D11Texture2D *BackBuffer;
     RECT Rect;
+    WCHAR DisplayName[CCHDEVICENAME];
     ULONG PresentedBuffers;
     BOOL Registered;
 };
@@ -200,6 +201,7 @@ struct Compositor
     DWM_GPU_PREPARE Prepare;
     /* The primary monitor's part of the canvas, which Window, SwapChain and BackBuffer show. */
     RECT OutputRect;
+    WCHAR OutputDevice[CCHDEVICENAME];
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
     BOOL Registered, Active, FrameValid, WorkPending, Software;
@@ -1387,6 +1389,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             }
         }
         Output.Rect = Layout.Canvas[Monitor];
+        lstrcpynW(Output.DisplayName, Layout.Device[Monitor], ARRAYSIZE(Output.DisplayName));
         Output.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
             L"DwmD3dCompositor", L"", WS_POPUP, Screen.left, Screen.top, Width, Height, NULL, NULL,
             GetModuleHandleW(NULL), NULL);
@@ -2285,6 +2288,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     const RECT &Primary = Layout.Screen[0];
     const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
     State.OutputRect = Layout.Canvas[0];
+    lstrcpynW(State.OutputDevice, Layout.Device[0], ARRAYSIZE(State.OutputDevice));
     DWM_GPU_OUTPUT Output = {};
     Output.StructSize = sizeof(Output);
     Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
@@ -2522,22 +2526,29 @@ DwmD3dShutdown(void)
     State.Compiler = Compiler;
 }
 
+static BOOL LayoutKept(LONG Width, LONG Height)
+{
+    MonitorLayout Current;
+    RECT Extras[ARRAYSIZE(State.Extras)];
+    WCHAR ExtraDevices[ARRAYSIZE(State.Extras)][CCHDEVICENAME];
+    ReadMonitorLayout(Current);
+    for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
+    {
+        Extras[Index] = State.Extras[Index].Rect;
+        lstrcpynW(ExtraDevices[Index], State.Extras[Index].DisplayName, CCHDEVICENAME);
+    }
+    return DwmGpuLayoutKept(State.Width, State.Height, Width, Height, &State.OutputRect, State.OutputDevice, Extras,
+                            ExtraDevices, State.ExtraCount, Current.Canvas, Current.Device, Current.Count);
+}
+
 /* A mode change resizes the output; the device, its shaders and its states do not depend on the mode. */
 BOOL
 DwmD3dResize(LONG Width, LONG Height)
 {
     if (!State.Active || Width <= 0 || Height <= 0 || !ScansOutPrimaryOutput(State.OutputAdapterLuid))
         return FALSE;
-    {
-        MonitorLayout Current;
-        RECT Extras[ARRAYSIZE(State.Extras)];
-        ReadMonitorLayout(Current);
-        for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
-            Extras[Index] = State.Extras[Index].Rect;
-        if (DwmGpuLayoutKept(State.Width, State.Height, Width, Height, &State.OutputRect, Extras, State.ExtraCount,
-                             Current.Canvas, Current.Count))
-            return TRUE;
-    }
+    if (LayoutKept(Width, Height))
+        return TRUE;
 
     FinishGpuReads();
     DestroyExtraOutputs();
@@ -2556,6 +2567,7 @@ DwmD3dResize(LONG Width, LONG Height)
     const RECT &Primary = Layout.Screen[0];
     const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
     State.OutputRect = Layout.Canvas[0];
+    lstrcpynW(State.OutputDevice, Layout.Device[0], ARRAYSIZE(State.OutputDevice));
 
     /* The output is claimed for one size: give the claim up and take it again for the new one. */
     DWM_GPU_OUTPUT Output = {};
@@ -4197,7 +4209,7 @@ DwmD3dOutputMoved(void)
 {
     if (!State.Active)
         return FALSE;
-    if (!ScansOutPrimaryOutput(State.OutputAdapterLuid))
+    if (!ScansOutPrimaryOutput(State.OutputAdapterLuid) || !LayoutKept(State.Width, State.Height))
         return TRUE;
     return State.Software && HasNativeDriver(State.OutputAdapterLuid);
 }
