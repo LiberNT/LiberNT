@@ -292,6 +292,8 @@ IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTER
 IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
 #ifdef __REACTOS__
 HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out);
+HRESULT uia_get_text_range_provider(SAFEARRAY *ranges, LONG index, VARTYPE type, ITextRangeProvider **out);
+HRESULT uia_text_pattern_range_from_child(ITextProvider *provider, HUIANODE child, HUIATEXTRANGE *out);
 #endif
 HRESULT uia_get_window_property(IWindowProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, VARIANT *out);

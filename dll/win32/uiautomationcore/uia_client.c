@@ -5456,13 +5456,30 @@ HRESULT WINAPI UiaHTextRangeFromVariant(VARIANT *value, HUIATEXTRANGE *out)
     return S_OK;
 }
 
+#ifndef __REACTOS__
+static
+#endif
+HRESULT uia_get_text_range_provider(SAFEARRAY *ranges, LONG index, VARTYPE type, ITextRangeProvider **out)
+{
+    VARIANT element;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = uia_get_provider_array_element(ranges, index, type, &element);
+    if (SUCCEEDED(hr))
+        hr = V_UNKNOWN(&element) ? IUnknown_QueryInterface(V_UNKNOWN(&element),
+                &IID_ITextRangeProvider, (void **)out) : E_INVALIDARG;
+    VariantClear(&element);
+    return hr;
+}
+
 static HRESULT uia_export_text_range_array(SAFEARRAY *ranges, SAFEARRAY **out)
 {
     const VARTYPE handle_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
     LONG i, lower, count;
     ITextRangeProvider *provider;
     HUIATEXTRANGE handle;
-    VARIANT element, *values;
+    VARIANT *values;
     SAFEARRAY *result;
     VARTYPE type;
     HRESULT hr;
@@ -5483,13 +5500,8 @@ static HRESULT uia_export_text_range_array(SAFEARRAY *ranges, SAFEARRAY **out)
 
     for (i = 0; i < count; i++)
     {
-        provider = NULL;
         handle = NULL;
-        hr = uia_get_provider_array_element(ranges, lower + i, type, &element);
-        if (SUCCEEDED(hr))
-            hr = V_UNKNOWN(&element) ? IUnknown_QueryInterface(V_UNKNOWN(&element),
-                    &IID_ITextRangeProvider, (void **)&provider) : E_INVALIDARG;
-        VariantClear(&element);
+        hr = uia_get_text_range_provider(ranges, lower + i, type, &provider);
         hr = uia_export_text_range(hr, provider, &handle);
         if (FAILED(hr))
             break;
@@ -5549,9 +5561,11 @@ HRESULT WINAPI TextPattern_GetVisibleRanges(HUIAPATTERNOBJECT pattern, SAFEARRAY
     return uia_text_pattern_get_ranges(pattern, TRUE, out);
 }
 
-HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE child, HUIATEXTRANGE *out)
+#ifndef __REACTOS__
+static
+#endif
+HRESULT uia_text_pattern_range_from_child(ITextProvider *provider, HUIANODE child, HUIATEXTRANGE *out)
 {
-    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
     IRawElementProviderSimple *raw = NULL;
     ITextRangeProvider *range = NULL;
     HRESULT hr;
@@ -5570,6 +5584,13 @@ HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE ch
     hr = ITextProvider_RangeFromChild(provider, raw, &range);
     IRawElementProviderSimple_Release(raw);
     return uia_export_text_range(hr, range, out);
+}
+
+HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE child, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+
+    return uia_text_pattern_range_from_child(provider, child, out);
 }
 
 HRESULT WINAPI TextRange_Compare(HUIATEXTRANGE handle, HUIATEXTRANGE other_handle, BOOL *out)

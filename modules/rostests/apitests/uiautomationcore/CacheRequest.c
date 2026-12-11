@@ -12357,3 +12357,211 @@ START_TEST(TextChildPattern)
     }
     CoUninitialize();
 }
+
+static void check_com_text_pattern_range(HRESULT hr, IUIAutomationTextRange *range, const WCHAR *expected)
+{
+    BSTR value = NULL;
+
+    ok(hr == S_OK && range, "Obtaining a text range returned %#lx, %p.\n", hr, range);
+    if (range)
+    {
+        hr = IUIAutomationTextRange_GetText(range, -1, &value);
+        ok(hr == S_OK && value && !lstrcmpW(value, expected), "Text range returned %#lx, %s, expected %s.\n",
+                hr, wine_dbgstr_w(value), wine_dbgstr_w(expected));
+        SysFreeString(value);
+        IUIAutomationTextRange_Release(range);
+    }
+}
+
+static void check_com_text_pattern_array(HRESULT hr, IUIAutomationTextRangeArray *ranges, BOOL visible)
+{
+    static const WCHAR *const expected[] = {L"Native text", L"Second text"};
+    IUIAutomationTextRange *items[ARRAY_SIZE(expected)] = {NULL};
+    HRESULT item_status[ARRAY_SIZE(expected)];
+    IUIAutomationTextRange *invalid = NULL;
+    int count = -1;
+    unsigned int i;
+
+    ok(hr == S_OK && ranges, "Obtaining text ranges returned %#lx, %p.\n", hr, ranges);
+    if (!ranges)
+        return;
+    hr = IUIAutomationTextRangeArray_get_Length(ranges, &count);
+    ok(hr == S_OK && count == (int)ARRAY_SIZE(expected), "Text range count returned %#lx, %d.\n", hr, count);
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+        item_status[i] = IUIAutomationTextRangeArray_GetElement(ranges, i, &items[i]);
+    hr = IUIAutomationTextRangeArray_GetElement(ranges, -1, &invalid);
+    ok(hr == E_INVALIDARG && !invalid, "A negative text range index returned %#lx, %p.\n", hr, invalid);
+    if (invalid)
+        IUIAutomationTextRange_Release(invalid);
+    invalid = NULL;
+    hr = IUIAutomationTextRangeArray_GetElement(ranges, ARRAY_SIZE(expected), &invalid);
+    ok(hr == E_INVALIDARG && !invalid, "A text range index past the end returned %#lx, %p.\n", hr, invalid);
+    if (invalid)
+        IUIAutomationTextRange_Release(invalid);
+    IUIAutomationTextRangeArray_Release(ranges);
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+        check_com_text_pattern_range(item_status[i], items[i], expected[visible ? ARRAY_SIZE(expected) - 1 - i : i]);
+}
+
+static void test_com_text_pattern_methods(IUIAutomationTextPattern *pattern, IUIAutomationElement *child)
+{
+    const POINT point = {6, 22};
+    enum SupportedTextSelection supported = SupportedTextSelection_None;
+    IUIAutomationTextRange *range = NULL;
+    IUIAutomationTextRangeArray *ranges = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationTextPattern_get_SupportedTextSelection(pattern, &supported);
+    ok(hr == S_OK && supported == SupportedTextSelection_Multiple,
+            "Supported text selection returned %#lx, %d.\n", hr, supported);
+    hr = IUIAutomationTextPattern_get_DocumentRange(pattern, &range);
+    check_com_text_pattern_range(hr, range, L"Native text");
+    range = NULL;
+    hr = IUIAutomationTextPattern_RangeFromPoint(pattern, point, &range);
+    ok(native_text_point.x == point.x && native_text_point.y == point.y,
+            "The provider received point %.2f, %.2f.\n", native_text_point.x, native_text_point.y);
+    check_com_text_pattern_range(hr, range, L"Second text");
+    range = NULL;
+    hr = IUIAutomationTextPattern_RangeFromChild(pattern, child, &range);
+    ok(native_text_child_seen, "The provider did not receive the child element.\n");
+    check_com_text_pattern_range(hr, range, L"Second text");
+
+    hr = IUIAutomationTextPattern_GetSelection(pattern, &ranges);
+    check_com_text_pattern_array(hr, ranges, FALSE);
+    ranges = NULL;
+    hr = IUIAutomationTextPattern_GetVisibleRanges(pattern, &ranges);
+    check_com_text_pattern_array(hr, ranges, TRUE);
+
+    native_text_empty_arrays = TRUE;
+    ranges = NULL;
+    hr = IUIAutomationTextPattern_GetSelection(pattern, &ranges);
+    ok(hr == E_INVALIDARG && !ranges, "A missing provider selection array returned %#lx, %p.\n", hr, ranges);
+    if (ranges)
+        IUIAutomationTextRangeArray_Release(ranges);
+    native_text_empty_arrays = FALSE;
+
+    native_text_status = E_ACCESSDENIED;
+    range = NULL;
+    hr = IUIAutomationTextPattern_get_DocumentRange(pattern, &range);
+    ok(hr == E_ACCESSDENIED && !range, "A failing document provider returned %#lx, %p.\n", hr, range);
+    if (range)
+        IUIAutomationTextRange_Release(range);
+    ranges = NULL;
+    hr = IUIAutomationTextPattern_GetVisibleRanges(pattern, &ranges);
+    ok(hr == E_ACCESSDENIED && !ranges, "A failing visible range provider returned %#lx, %p.\n", hr, ranges);
+    if (ranges)
+        IUIAutomationTextRangeArray_Release(ranges);
+    native_text_status = S_OK;
+}
+
+static void test_com_text_pattern_cache(IUIAutomation *uia, IUIAutomationElement *root, enum AutomationElementMode mode)
+{
+    IUIAutomationTextPattern *pattern = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *cached = NULL;
+    IUIAutomationTextRange *range = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a text pattern cache request returned %#lx, %p.\n", hr, request);
+    if (!request)
+        return;
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, mode);
+    ok(hr == S_OK, "Setting text pattern cache mode %d returned %#lx.\n", mode, hr);
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TextPatternId);
+    ok(hr == S_OK, "Adding a Text pattern returned %#lx.\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building a text pattern cache returned %#lx, %p.\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TextPatternId,
+                &IID_IUIAutomationTextPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Cached Text pattern in mode %d returned %#lx, %p.\n", mode, hr, pattern);
+        if (pattern)
+        {
+            hr = IUIAutomationTextPattern_get_DocumentRange(pattern, &range);
+            check_com_text_pattern_range(hr, range, L"Native text");
+            IUIAutomationTextPattern_Release(pattern);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    IUIAutomationCacheRequest_Release(request);
+}
+
+static void test_com_text_pattern(IUIAutomation *uia, IUIAutomationElement *root)
+{
+    IUIAutomationElement *child = NULL;
+    IUIAutomationCondition *condition = NULL;
+    IUIAutomationTextPattern *pattern = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateTrueCondition(uia, &condition);
+    ok(hr == S_OK && condition, "Creating a child condition returned %#lx, %p.\n", hr, condition);
+    if (!condition)
+        return;
+    hr = IUIAutomationElement_FindFirst(root, TreeScope_Children, condition, &child);
+    ok(hr == S_OK && child, "Finding the text pattern child returned %#lx, %p.\n", hr, child);
+    IUIAutomationCondition_Release(condition);
+    if (!child)
+        return;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_TextPatternId,
+            &IID_IUIAutomationTextPattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Obtaining a live Text pattern returned %#lx, %p.\n", hr, pattern);
+    if (pattern)
+    {
+        test_com_text_pattern_methods(pattern, child);
+        IUIAutomationTextPattern_Release(pattern);
+    }
+    IUIAutomationElement_Release(child);
+
+    test_com_text_pattern_cache(uia, root, AutomationElementMode_Full);
+    test_com_text_pattern_cache(uia, root, AutomationElementMode_None);
+}
+
+START_TEST(TextPatternNavigation)
+{
+    WNDCLASSW wc = {0};
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL;
+    HWND hwnd;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx, %p.\n", hr, uia);
+    if (uia)
+    {
+        wc.lpfnWndProc = TestWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"TextPatternNavigationTest";
+        RegisterClassW(&wc);
+        hwnd = CreateWindowW(wc.lpszClassName, L"Text pattern", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+                wc.hInstance, NULL);
+        ok(!!hwnd, "Creating the text pattern window failed.\n");
+        if (hwnd)
+        {
+            set_tree(hwnd, TRUE);
+            show_native_text = TRUE;
+            native_text_status = S_OK;
+            native_text_selection = SupportedTextSelection_Multiple;
+            native_text_range_refs = 1;
+            hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+            ok(hr == S_OK && root, "Getting the text pattern root returned %#lx, %p.\n", hr, root);
+            if (root)
+            {
+                test_com_text_pattern(uia, root);
+                IUIAutomationElement_Release(root);
+            }
+            ok(native_text_range_refs == 1, "Text range references after release: %ld.\n", native_text_range_refs);
+            show_native_text = FALSE;
+            DestroyWindow(hwnd);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        IUIAutomation_Release(uia);
+    }
+    CoUninitialize();
+}

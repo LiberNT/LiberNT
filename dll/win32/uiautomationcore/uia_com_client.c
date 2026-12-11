@@ -6376,6 +6376,307 @@ static HRESULT create_uia_text_child_pattern(IUnknown *provider, BOOL from_cui8,
     *out = (IUnknown *)pattern;
     return S_OK;
 }
+
+struct uia_com_text_range_array
+{
+    IUIAutomationTextRangeArray IUIAutomationTextRangeArray_iface;
+    LONG ref;
+    LONG count;
+    IUIAutomationTextRange **ranges;
+};
+
+static struct uia_com_text_range_array *impl_from_IUIAutomationTextRangeArray(IUIAutomationTextRangeArray *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_com_text_range_array, IUIAutomationTextRangeArray_iface);
+}
+
+static HRESULT WINAPI uia_com_text_range_array_QueryInterface(IUIAutomationTextRangeArray *iface, REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationTextRangeArray))
+        return E_NOINTERFACE;
+    *out = iface;
+    IUIAutomationTextRangeArray_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_com_text_range_array_AddRef(IUIAutomationTextRangeArray *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationTextRangeArray(iface)->ref);
+}
+
+static ULONG WINAPI uia_com_text_range_array_Release(IUIAutomationTextRangeArray *iface)
+{
+    struct uia_com_text_range_array *array = impl_from_IUIAutomationTextRangeArray(iface);
+    ULONG ref = InterlockedDecrement(&array->ref);
+    LONG i;
+
+    if (!ref)
+    {
+        for (i = 0; i < array->count; ++i)
+            IUIAutomationTextRange_Release(array->ranges[i]);
+        free(array->ranges);
+        free(array);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_com_text_range_array_get_Length(IUIAutomationTextRangeArray *iface, int *out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = impl_from_IUIAutomationTextRangeArray(iface)->count;
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_com_text_range_array_GetElement(IUIAutomationTextRangeArray *iface, int index,
+        IUIAutomationTextRange **out)
+{
+    struct uia_com_text_range_array *array = impl_from_IUIAutomationTextRangeArray(iface);
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (index < 0 || index >= array->count)
+        return E_INVALIDARG;
+    *out = array->ranges[index];
+    IUIAutomationTextRange_AddRef(*out);
+    return S_OK;
+}
+
+static const IUIAutomationTextRangeArrayVtbl uia_com_text_range_array_vtbl =
+{
+    uia_com_text_range_array_QueryInterface,
+    uia_com_text_range_array_AddRef,
+    uia_com_text_range_array_Release,
+    uia_com_text_range_array_get_Length,
+    uia_com_text_range_array_GetElement,
+};
+
+static HRESULT uia_com_text_range_from_provider(HRESULT hr, ITextRangeProvider *provider, BOOL from_cui8,
+        IUIAutomationTextRange **out)
+{
+    HUIATEXTRANGE range = NULL;
+
+    hr = uia_export_text_range(hr, provider, &range);
+    return create_uia_com_text_range(hr, range, from_cui8, out);
+}
+
+static HRESULT create_uia_com_text_range_array(SAFEARRAY *ranges, BOOL from_cui8, IUIAutomationTextRangeArray **out)
+{
+    struct uia_com_text_range_array *array;
+    ITextRangeProvider *provider;
+    LONG lower, count, i;
+    HRESULT hr;
+    VARTYPE type;
+
+    hr = SafeArrayGetVartype(ranges, &type);
+    if (FAILED(hr) || (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT))
+        return E_INVALIDARG;
+    hr = get_safearray_bounds(ranges, &lower, &count);
+    if (FAILED(hr))
+        return hr;
+    if (!(array = calloc(1, sizeof(*array))))
+        return E_OUTOFMEMORY;
+    array->IUIAutomationTextRangeArray_iface.lpVtbl = &uia_com_text_range_array_vtbl;
+    array->ref = 1;
+    if (count && !(array->ranges = calloc(count, sizeof(*array->ranges))))
+    {
+        free(array);
+        return E_OUTOFMEMORY;
+    }
+    for (i = 0; i < count; ++i)
+    {
+        hr = uia_get_text_range_provider(ranges, lower + i, type, &provider);
+        if (SUCCEEDED(hr) && !provider)
+            hr = E_NOINTERFACE;
+        hr = uia_com_text_range_from_provider(hr, provider, from_cui8, &array->ranges[i]);
+        if (FAILED(hr))
+        {
+            IUIAutomationTextRangeArray_Release(&array->IUIAutomationTextRangeArray_iface);
+            return hr;
+        }
+        ++array->count;
+    }
+
+    *out = (IUIAutomationTextRangeArray *)array;
+    return S_OK;
+}
+
+struct uia_com_text_pattern
+{
+    IUIAutomationTextPattern IUIAutomationTextPattern_iface;
+    LONG ref;
+    ITextProvider *provider;
+    BOOL from_cui8;
+};
+
+static struct uia_com_text_pattern *impl_from_IUIAutomationTextPattern(IUIAutomationTextPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_com_text_pattern, IUIAutomationTextPattern_iface);
+}
+
+static HRESULT WINAPI uia_com_text_pattern_QueryInterface(IUIAutomationTextPattern *iface, REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationTextPattern))
+        return E_NOINTERFACE;
+    *out = iface;
+    IUIAutomationTextPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_com_text_pattern_AddRef(IUIAutomationTextPattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationTextPattern(iface)->ref);
+}
+
+static ULONG WINAPI uia_com_text_pattern_Release(IUIAutomationTextPattern *iface)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        ITextProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_com_text_pattern_RangeFromPoint(IUIAutomationTextPattern *iface, POINT point,
+        IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern(iface);
+    const struct UiaPoint location = {point.x, point.y};
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = ITextProvider_RangeFromPoint(pattern->provider, location, &range);
+    return uia_com_text_range_from_provider(hr, range, pattern->from_cui8, out);
+}
+
+static HRESULT WINAPI uia_com_text_pattern_RangeFromChild(IUIAutomationTextPattern *iface,
+        IUIAutomationElement *child, IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern(iface);
+    struct uia_element *element;
+    HUIATEXTRANGE range;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!child || child->lpVtbl != (const IUIAutomationElementVtbl *)&uia_element_vtbl)
+        return E_INVALIDARG;
+    element = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)child);
+    hr = uia_text_pattern_range_from_child(pattern->provider, element->node, &range);
+    return create_uia_com_text_range(hr, range, pattern->from_cui8, out);
+}
+
+static HRESULT uia_com_text_pattern_get_ranges(IUIAutomationTextPattern *iface, BOOL visible,
+        IUIAutomationTextRangeArray **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern(iface);
+    SAFEARRAY *ranges = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    hr = visible ? ITextProvider_GetVisibleRanges(pattern->provider, &ranges)
+                 : ITextProvider_GetSelection(pattern->provider, &ranges);
+    if (SUCCEEDED(hr) && !ranges)
+        return E_INVALIDARG;
+    if (ranges)
+    {
+        if (SUCCEEDED(hr))
+            hr = create_uia_com_text_range_array(ranges, pattern->from_cui8, out);
+        SafeArrayDestroy(ranges);
+    }
+    return hr;
+}
+
+static HRESULT WINAPI uia_com_text_pattern_GetSelection(IUIAutomationTextPattern *iface,
+        IUIAutomationTextRangeArray **out)
+{
+    return uia_com_text_pattern_get_ranges(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_com_text_pattern_GetVisibleRanges(IUIAutomationTextPattern *iface,
+        IUIAutomationTextRangeArray **out)
+{
+    return uia_com_text_pattern_get_ranges(iface, TRUE, out);
+}
+
+static HRESULT WINAPI uia_com_text_pattern_get_DocumentRange(IUIAutomationTextPattern *iface,
+        IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern(iface);
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = ITextProvider_get_DocumentRange(pattern->provider, &range);
+    return uia_com_text_range_from_provider(hr, range, pattern->from_cui8, out);
+}
+
+static HRESULT WINAPI uia_com_text_pattern_get_SupportedTextSelection(IUIAutomationTextPattern *iface,
+        enum SupportedTextSelection *out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern(iface);
+    enum SupportedTextSelection selection = SupportedTextSelection_None;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = SupportedTextSelection_None;
+    hr = ITextProvider_get_SupportedTextSelection(pattern->provider, &selection);
+    if (SUCCEEDED(hr))
+        *out = selection;
+    return hr;
+}
+
+static const IUIAutomationTextPatternVtbl uia_com_text_pattern_vtbl =
+{
+    uia_com_text_pattern_QueryInterface,
+    uia_com_text_pattern_AddRef,
+    uia_com_text_pattern_Release,
+    uia_com_text_pattern_RangeFromPoint,
+    uia_com_text_pattern_RangeFromChild,
+    uia_com_text_pattern_GetSelection,
+    uia_com_text_pattern_GetVisibleRanges,
+    uia_com_text_pattern_get_DocumentRange,
+    uia_com_text_pattern_get_SupportedTextSelection,
+};
+
+static HRESULT create_uia_com_text_pattern(IUnknown *provider, BOOL from_cui8, IUnknown **out)
+{
+    struct uia_com_text_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+    hr = IUnknown_QueryInterface(provider, &IID_ITextProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+    pattern->IUIAutomationTextPattern_iface.lpVtbl = &uia_com_text_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->from_cui8 = from_cui8;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 #endif
 
 static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
@@ -6409,6 +6710,9 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
     case UIA_DropTargetPatternId:
         return create_uia_dragdrop_pattern(pattern_id, iface, out);
 #ifdef __REACTOS__
+    case UIA_TextPatternId:
+        return create_uia_com_text_pattern(provider,
+                impl_from_IUIAutomationElement9(iface)->from_cui8, out);
     case UIA_TextChildPatternId:
         return create_uia_text_child_pattern(provider,
                 impl_from_IUIAutomationElement9(iface)->from_cui8, out);
@@ -6490,7 +6794,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_SpreadsheetItemPatternId && pattern_id != UIA_SpreadsheetPatternId &&
             pattern_id != UIA_DragPatternId && pattern_id != UIA_DropTargetPatternId
 #ifdef __REACTOS__
-            && pattern_id != UIA_TextChildPatternId
+            && pattern_id != UIA_TextChildPatternId && pattern_id != UIA_TextPatternId
 #endif
             )
     {

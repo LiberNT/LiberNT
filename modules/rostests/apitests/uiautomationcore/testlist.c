@@ -13,6 +13,7 @@ extern void func_SpreadsheetItemPattern(void);
 extern void func_SpreadsheetNamedItem(void);
 extern void func_DragDropPatterns(void);
 extern void func_TextChildPattern(void);
+extern void func_TextPatternNavigation(void);
 
 const struct test winetest_testlist[] =
 {
@@ -25,5 +26,6 @@ const struct test winetest_testlist[] =
     { "SpreadsheetNamedItem", func_SpreadsheetNamedItem },
     { "DragDropPatterns", func_DragDropPatterns },
     { "TextChildPattern", func_TextChildPattern },
+    { "TextPatternNavigation", func_TextPatternNavigation },
     { 0, 0 }
 };
