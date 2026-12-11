@@ -19,6 +19,7 @@ HRESULT CabinetPins_Read(CabinetPinKeys &keys);
 HRESULT CabinetPins_Defaults(CabinetPinKeys &keys);
 HRESULT CabinetPins_OpenItem(PCWSTR key, IShellItem **item);
 HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before);
+HRESULT CabinetPins_Remove(PCWSTR key);
 BOOL CabinetPins_IsDefault(PCWSTR key);
 UINT CabinetPins_ChangeMessage();
 

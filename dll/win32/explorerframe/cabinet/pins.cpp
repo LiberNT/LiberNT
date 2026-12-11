@@ -187,6 +187,26 @@ static HRESULT InsertPins(const CabinetPinKeys &folders, PCWSTR before)
     return WritePins(updated);
 }
 
+static HRESULT RemovePin(PCWSTR key)
+{
+    if (CabinetPins_IsDefault(key))
+        return S_FALSE;
+
+    CabinetPinKeys keys;
+    HRESULT hr = CabinetPins_Read(keys);
+    if (FAILED(hr))
+        return hr;
+    for (int i = 0; i < keys.GetSize(); ++i)
+    {
+        if (SameKey(keys[i], key))
+        {
+            keys.RemoveAt(i);
+            return WritePins(keys);
+        }
+    }
+    return S_FALSE;
+}
+
 UINT CabinetPins_ChangeMessage()
 {
     static const UINT message = RegisterWindowMessageW(L"LiberNT.Explorer.NavigationPinsChanged");
@@ -201,7 +221,7 @@ static BOOL CALLBACK NotifyPinChange(HWND window, LPARAM message)
     return TRUE;
 }
 
-HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before)
+static HRESULT UpdatePins(const CabinetPinKeys *folders, PCWSTR key)
 {
     HANDLE mutex = CreateMutexW(NULL, FALSE, L"Local\\LiberNT.Explorer.NavigationPins");
     if (!mutex)
@@ -210,7 +230,7 @@ HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before)
     HRESULT hr;
     if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
     {
-        hr = InsertPins(folders, before);
+        hr = folders ? InsertPins(*folders, key) : RemovePin(key);
         ReleaseMutex(mutex);
     }
     else
@@ -222,6 +242,16 @@ HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before)
         EnumWindows(NotifyPinChange, CabinetPins_ChangeMessage());
 
     return hr;
+}
+
+HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before)
+{
+    return UpdatePins(&folders, before);
+}
+
+HRESULT CabinetPins_Remove(PCWSTR key)
+{
+    return UpdatePins(NULL, key);
 }
 
 static HRESULT ReadDropFolders(IDataObject *data, CabinetPinKeys &folders)

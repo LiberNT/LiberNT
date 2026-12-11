@@ -2001,6 +2001,75 @@ CCabinetWindow::RevokeNavigationDrop()
     }
 }
 
+BOOL
+CCabinetWindow::ShowNavigationPinMenu(HWND tree, LPARAM coordinates)
+{
+    POINT screen = { GET_X_LPARAM(coordinates), GET_Y_LPARAM(coordinates) };
+    HTREEITEM hit;
+    if (screen.x == -1 && screen.y == -1)
+    {
+        RECT row;
+        hit = TreeView_GetSelection(tree);
+        if (!hit || !TreeView_GetItemRect(tree, hit, &row, TRUE))
+            return FALSE;
+        screen.x = row.left;
+        screen.y = row.bottom;
+        ClientToScreen(tree, &screen);
+    }
+    else
+    {
+        TVHITTESTINFO point = {};
+        point.pt = screen;
+        if (!ScreenToClient(tree, &point.pt))
+            return FALSE;
+        hit = TreeView_HitTest(tree, &point);
+    }
+    if (!hit)
+        return FALSE;
+
+    HTREEITEM item = TreeView_GetRoot(tree);
+    int index = 0;
+    while (item && item != hit && index < m_NavigationPins.GetSize())
+    {
+        item = TreeView_GetNextSibling(tree, item);
+        ++index;
+    }
+    if (item != hit || index >= m_NavigationPins.GetSize() || CabinetPins_IsDefault(m_NavigationPins[index]))
+        return FALSE;
+
+    ATL::CStringW key(m_NavigationPins[index]);
+    WCHAR label[80];
+    LoadText(IDS_CAB_UNPIN_QUICK_ACCESS, label, ARRAYSIZE(label));
+    if (!*label)
+        StringCchCopyW(label, ARRAYSIZE(label), L"Unpin from Quick access");
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return FALSE;
+    UINT command = 0;
+    if (AppendMenuW(menu, MF_STRING, 1, label))
+        command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, m_hwnd, NULL);
+    DestroyMenu(menu);
+    if (command == 1)
+        CabinetPins_Remove(key);
+    return TRUE;
+}
+
+LRESULT CALLBACK
+CCabinetWindow::NavigationPinSubclass(HWND pane, UINT msg, WPARAM wParam, LPARAM lParam,
+                                      UINT_PTR id, DWORD_PTR data)
+{
+    CCabinetWindow *window = reinterpret_cast<CCabinetWindow *>(data);
+    if (msg == WM_CONTEXTMENU)
+    {
+        HWND tree = FindWindowExW(pane, NULL, WC_TREEVIEWW, NULL);
+        if (tree && reinterpret_cast<HWND>(wParam) == tree && window->ShowNavigationPinMenu(tree, lParam))
+            return 0;
+    }
+    if (msg == WM_NCDESTROY)
+        RemoveWindowSubclass(pane, NavigationPinSubclass, id);
+    return DefSubclassProc(pane, msg, wParam, lParam);
+}
+
 void
 CCabinetWindow::CreateNavigationPane()
 {
@@ -2040,6 +2109,7 @@ CCabinetWindow::CreateNavigationPane()
         if (tree)
         {
             TreeView_SetItemHeight(tree, max(Scale(26), TreeView_GetItemHeight(tree)));
+            SetWindowSubclass(m_NavigationWindow, NavigationPinSubclass, 1, reinterpret_cast<DWORD_PTR>(this));
             IDropTarget *target = CabinetPins_CreateTarget(this, tree);
             if (target)
             {

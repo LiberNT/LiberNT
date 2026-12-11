@@ -186,6 +186,9 @@ private:
     void LoadNavigationPins();
     void ReloadNavigationRoots(BOOL force = FALSE);
     void RevokeNavigationDrop();
+    BOOL ShowNavigationPinMenu(HWND tree, LPARAM coordinates);
+    static LRESULT CALLBACK NavigationPinSubclass(HWND tree, UINT msg, WPARAM wParam, LPARAM lParam,
+                                                   UINT_PTR id, DWORD_PTR data);
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
