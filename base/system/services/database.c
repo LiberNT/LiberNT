@@ -3019,6 +3019,136 @@ ScmIsDeferredDuringSetup(
 }
 
 
+static
+BOOL
+ScmIsDelayedAutoStart(
+    _In_ PSERVICE Service)
+{
+    HKEY hServiceKey;
+    DWORD dwValue = 0;
+    DWORD dwSize = sizeof(dwValue);
+    DWORD dwType;
+
+    if (Service->dwStartType != SERVICE_AUTO_START ||
+        !(Service->Status.dwServiceType & SERVICE_WIN32))
+        return FALSE;
+    if (ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
+        return FALSE;
+    if (RegQueryValueExW(hServiceKey, L"DelayedAutostart", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) != ERROR_SUCCESS ||
+        dwType != REG_DWORD)
+        dwValue = 0;
+    RegCloseKey(hServiceKey);
+    return dwValue != 0;
+}
+
+
+static
+DWORD
+ScmGetAutostartDelay(VOID)
+{
+    HKEY hControlKey;
+    DWORD dwDelay = 120000;
+    DWORD dwValue;
+    DWORD dwSize = sizeof(dwValue);
+    DWORD dwType;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control", 0, KEY_READ, &hControlKey) != ERROR_SUCCESS)
+        return dwDelay;
+    if (RegQueryValueExW(hControlKey, L"AutostartDelay", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) == ERROR_SUCCESS &&
+        dwType == REG_DWORD)
+        dwDelay = dwValue;
+    RegCloseKey(hControlKey);
+    return dwDelay;
+}
+
+
+/* Delayed auto-start services start once the system has finished starting, never during the auto-start pass */
+static
+VOID
+ScmStartDelayedAutoStartServices(VOID)
+{
+    PLIST_ENTRY ServiceEntry;
+    PSERVICE CurrentService;
+    PSERVICE *Services;
+    ULONG Count = 0;
+    ULONG Index;
+
+    ScmLockDatabaseShared();
+    for (ServiceEntry = ServiceListHead.Flink; ServiceEntry != &ServiceListHead; ServiceEntry = ServiceEntry->Flink)
+        Count++;
+    Services = Count != 0 ? HeapAlloc(GetProcessHeap(), 0, Count * sizeof(*Services)) : NULL;
+    Count = 0;
+    if (Services != NULL)
+    {
+        for (ServiceEntry = ServiceListHead.Flink; ServiceEntry != &ServiceListHead; ServiceEntry = ServiceEntry->Flink)
+        {
+            CurrentService = CONTAINING_RECORD(ServiceEntry, SERVICE, ServiceListEntry);
+            ScmReferenceService(CurrentService);
+            Services[Count++] = CurrentService;
+        }
+    }
+    ScmUnlockDatabase();
+
+    EnterCriticalSection(&StartServiceCriticalSection);
+    for (Index = 0; Index < Count; Index++)
+    {
+        CurrentService = Services[Index];
+        if (CurrentService->bDeleted ||
+            CurrentService->Status.dwCurrentState != SERVICE_STOPPED ||
+            !ScmIsDelayedAutoStart(CurrentService))
+            continue;
+        CurrentService->dwStartReason = SERVICE_START_REASON_DELAYEDAUTO;
+        ScmLoadService(CurrentService, 0, NULL);
+    }
+    LeaveCriticalSection(&StartServiceCriticalSection);
+
+    ScmLockDatabaseExclusive();
+    for (Index = 0; Index < Count; Index++)
+        ScmDereferenceService(Services[Index]);
+    ScmUnlockDatabase();
+
+    if (Services != NULL)
+        HeapFree(GetProcessHeap(), 0, Services);
+}
+
+
+static
+VOID
+CALLBACK
+ScmDelayedAutoStartCallback(
+    _Inout_ PTP_CALLBACK_INSTANCE Instance,
+    _Inout_opt_ PVOID Context,
+    _Inout_ PTP_TIMER Timer)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    CallbackMayRunLong(Instance);
+    ScmStartDelayedAutoStartServices();
+    CloseThreadpoolTimer(Timer);
+}
+
+
+VOID
+ScmScheduleDelayedAutoStart(VOID)
+{
+    PTP_TIMER Timer;
+    ULARGE_INTEGER DueTime;
+    FILETIME FileDueTime;
+
+    Timer = CreateThreadpoolTimer(ScmDelayedAutoStartCallback, NULL, NULL);
+    if (Timer == NULL)
+    {
+        DPRINT1("Delayed auto-start services cannot be scheduled (Error %lu)\n", GetLastError());
+        return;
+    }
+
+    DueTime.QuadPart = (ULONGLONG)(-(LONGLONG)ScmGetAutostartDelay() * 10000);
+    FileDueTime.dwLowDateTime = DueTime.LowPart;
+    FileDueTime.dwHighDateTime = DueTime.HighPart;
+    SetThreadpoolTimer(Timer, &FileDueTime, 0, 0);
+}
+
+
 VOID
 ScmAutoStartServices(VOID)
 {
@@ -3062,7 +3192,8 @@ ScmAutoStartServices(VOID)
         CurrentService->ServiceVisited =
             ((SafeBootEnabled != 0) &&
              !ScmIsSafeBootServiceAllowed(CurrentService, hSafeBootKey)) ||
-            ScmIsDeferredDuringSetup(CurrentService);
+            ScmIsDeferredDuringSetup(CurrentService) ||
+            ScmIsDelayedAutoStart(CurrentService);
 
         ServiceEntry = ServiceEntry->Flink;
     }
