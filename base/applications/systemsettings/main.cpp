@@ -3671,8 +3671,8 @@ private:
 
                 FillRoundSmooth(hdc, bar, m_Theme.ScaleF(1.5f), m_Theme.Colors().Accent);
             }
-            ImageList_Draw(selected && m_NavFilledImages ? m_NavFilledImages : m_NavImages, data.iImage, hdc,
-                           pill.left + m_Theme.Scale(10), (pill.top + pill.bottom - size) / 2, ILD_TRANSPARENT);
+            canvas.GlassIcon(selected && m_NavFilledImages ? m_NavFilledImages : m_NavImages, data.iImage,
+                             pill.left + m_Theme.Scale(10), (pill.top + pill.bottom - size) / 2);
             label = pill;
             label.left += m_Theme.Scale(42);
             canvas.GlassText(title, label, GlassFont(TextStyle::Body),
