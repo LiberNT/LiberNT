@@ -58,6 +58,16 @@
 #define IDS_WLAN_STATE_ASSOCIATING         276
 #define IDS_WLAN_STATE_DISCOVERING         277
 #define IDS_WLAN_STATE_AUTHENTICATING      278
+#define IDS_HLP_WLAN_SHOW_PROFILES         279
+#define IDS_HLP_WLAN_SHOW_PROFILES_EX      280
+#define IDS_WLAN_NO_SUCH_INTERFACE         281
+#define IDS_WLAN_PROFILES_ON_INTERFACE      282
+#define IDS_WLAN_GROUP_PROFILES             283
+#define IDS_WLAN_USER_PROFILES              284
+#define IDS_WLAN_GROUP_PROFILE              285
+#define IDS_WLAN_ALL_USER_PROFILE          286
+#define IDS_WLAN_CURRENT_USER_PROFILE      287
+#define IDS_WLAN_NO_PROFILES                 288
 
 #define IDS_HLP_IPV6_ADD                        500
 #define IDS_HLP_IPV6_ADD_ADDRESS                501

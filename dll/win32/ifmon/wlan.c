@@ -99,9 +99,89 @@ ShowWlanInterfaces(LPCWSTR Machine, LPWSTR *Arguments, DWORD Index, DWORD Count,
     return ERROR_SUCCESS;
 }
 
+static VOID
+PrintWlanProfileGroup(const WLAN_PROFILE_INFO_LIST *Profiles, BOOL GroupPolicy)
+{
+    DWORD i;
+    BOOL Empty = TRUE;
+
+    PrintMessageFromModule(hDllInstance, GroupPolicy ? IDS_WLAN_GROUP_PROFILES : IDS_WLAN_USER_PROFILES);
+    for (i = 0; i < Profiles->dwNumberOfItems; ++i)
+    {
+        const WLAN_PROFILE_INFO *Profile = &Profiles->ProfileInfo[i];
+        UINT Label;
+
+        if (!!(Profile->dwFlags & WLAN_PROFILE_GROUP_POLICY) != GroupPolicy)
+            continue;
+        Empty = FALSE;
+        if (GroupPolicy)
+            Label = IDS_WLAN_GROUP_PROFILE;
+        else
+            Label = (Profile->dwFlags & WLAN_PROFILE_USER) ? IDS_WLAN_CURRENT_USER_PROFILE : IDS_WLAN_ALL_USER_PROFILE;
+        PrintMessageFromModule(hDllInstance, Label, Profile->strProfileName);
+    }
+    if (Empty)
+        PrintMessageFromModule(hDllInstance, IDS_WLAN_NO_PROFILES);
+}
+
+static DWORD WINAPI
+ShowWlanProfiles(LPCWSTR Machine, LPWSTR *Arguments, DWORD Index, DWORD Count,
+                 DWORD Flags, LPCVOID Data, BOOL *Done)
+{
+    static const WCHAR InterfaceTag[] = L"interface=";
+    PWLAN_INTERFACE_INFO_LIST Interfaces;
+    PCWSTR Wanted = NULL;
+    HANDLE Client;
+    DWORD Error, i;
+    BOOL Found = FALSE;
+
+    if (Index != Count)
+    {
+        LPCWSTR Argument = Arguments[Index];
+        if (Index + 1 != Count || _wcsnicmp(Argument, InterfaceTag, ARRAYSIZE(InterfaceTag) - 1) ||
+            !Argument[ARRAYSIZE(InterfaceTag) - 1])
+            return ERROR_SHOW_USAGE;
+        Wanted = Argument + ARRAYSIZE(InterfaceTag) - 1;
+    }
+
+    Error = ListWlanInterfaces(&Client, &Interfaces);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    for (i = 0; i < Interfaces->dwNumberOfItems; ++i)
+    {
+        const WLAN_INTERFACE_INFO *Interface = &Interfaces->InterfaceInfo[i];
+        PWLAN_PROFILE_INFO_LIST Profiles;
+        MIB_IF_ROW2 Row;
+        PCWSTR Name;
+
+        GetWlanInterfaceRow(Interface, &Row);
+        Name = Row.Alias[0] ? Row.Alias : Interface->strInterfaceDescription;
+        if (Wanted && _wcsicmp(Name, Wanted))
+            continue;
+
+        Found = TRUE;
+        Error = WlanGetProfileList(Client, &Interface->InterfaceGuid, NULL, &Profiles);
+        if (Error != ERROR_SUCCESS)
+            break;
+
+        PrintMessageFromModule(hDllInstance, IDS_WLAN_PROFILES_ON_INTERFACE, Name);
+        PrintWlanProfileGroup(Profiles, TRUE);
+        PrintWlanProfileGroup(Profiles, FALSE);
+        WlanFreeMemory(Profiles);
+    }
+    if (!Found)
+        PrintMessageFromModule(hDllInstance, Wanted ? IDS_WLAN_NO_SUCH_INTERFACE : IDS_WLAN_NO_INTERFACE);
+
+    WlanFreeMemory(Interfaces);
+    WlanCloseHandle(Client, NULL);
+    return Error;
+}
+
 static CMD_ENTRY WlanShowCommands[] =
 {
-    {L"interfaces", ShowWlanInterfaces, IDS_HLP_WLAN_SHOW_INTERFACES, IDS_HLP_WLAN_SHOW_INTERFACES_EX, 0}
+    {L"interfaces", ShowWlanInterfaces, IDS_HLP_WLAN_SHOW_INTERFACES, IDS_HLP_WLAN_SHOW_INTERFACES_EX, 0},
+    {L"profiles", ShowWlanProfiles, IDS_HLP_WLAN_SHOW_PROFILES, IDS_HLP_WLAN_SHOW_PROFILES_EX, 0}
 };
 
 static CMD_GROUP_ENTRY WlanGroups[] =
