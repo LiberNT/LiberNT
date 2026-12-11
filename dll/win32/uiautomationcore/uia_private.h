@@ -296,6 +296,7 @@ HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID i
 HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE *out);
 HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, BOOL nested,
         BOOL refuse_hwnd_providers, VARIANT *out);
+HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_get_annotation_property(IAnnotationProvider *provider, PROPERTYID id, BOOL nested,
         BOOL refuse_hwnd_providers, VARIANT *out);
 HRESULT uia_item_container_find_item(IItemContainerProvider *provider, HUIANODE start_after, PROPERTYID id,

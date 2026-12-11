@@ -2186,6 +2186,63 @@ HRESULT uia_get_annotation_property(IAnnotationProvider *provider, PROPERTYID id
     return hr;
 }
 
+HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_int)(IStylesProvider *, int *) = NULL;
+    HRESULT (WINAPI *get_string)(IStylesProvider *, BSTR *) = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_StylesStyleIdPropertyId:
+        get_int = provider->lpVtbl->get_StyleId;
+        break;
+    case UIA_StylesFillColorPropertyId:
+        get_int = provider->lpVtbl->get_FillColor;
+        break;
+    case UIA_StylesFillPatternColorPropertyId:
+        get_int = provider->lpVtbl->get_FillPatternColor;
+        break;
+    case UIA_StylesStyleNamePropertyId:
+        get_string = provider->lpVtbl->get_StyleName;
+        break;
+    case UIA_StylesFillPatternStylePropertyId:
+        get_string = provider->lpVtbl->get_FillPatternStyle;
+        break;
+    case UIA_StylesShapePropertyId:
+        get_string = provider->lpVtbl->get_Shape;
+        break;
+    case UIA_StylesExtendedPropertiesPropertyId:
+        get_string = provider->lpVtbl->get_ExtendedProperties;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (get_int)
+    {
+        int value = 0;
+
+        hr = get_int(provider, &value);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, value);
+    }
+    else
+    {
+        BSTR value = NULL;
+
+        hr = get_string(provider, &value);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = value;
+        }
+        else
+            SysFreeString(value);
+    }
+    return hr;
+}
+
 static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
 {
     SAFEARRAY *headers = NULL;
@@ -2378,6 +2435,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     else if (prop_info->pattern_id == UIA_GridItemPatternId)
         hr = uia_get_grid_item_property((IGridItemProvider *)pattern_prov, prop_info->prop_id,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_StylesPatternId)
+        hr = uia_get_styles_property((IStylesProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_AnnotationPatternId)
         hr = uia_get_annotation_property((IAnnotationProvider *)pattern_prov, prop_info->prop_id,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);

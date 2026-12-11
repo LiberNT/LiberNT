@@ -1642,6 +1642,68 @@ static IDockProviderVtbl DockVtbl =
 
 static IDockProvider Dock = {&DockVtbl};
 
+static BOOL show_styles;
+static int styles_revision;
+static HRESULT styles_status;
+static const WCHAR *styles_properties;
+
+static HRESULT WINAPI Styles_QueryInterface(IStylesProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IStylesProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    IStylesProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Styles_AddRef(IStylesProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI Styles_Release(IStylesProvider *iface)
+{
+    return 1;
+}
+
+#define STYLE_INT(name, val) \
+    static HRESULT WINAPI Styles_get_##name(IStylesProvider *iface, int *out) \
+    { \
+        if (SUCCEEDED(styles_status)) \
+            *out = (val) + styles_revision; \
+        return styles_status; \
+    }
+
+STYLE_INT(StyleId, 70003)
+STYLE_INT(FillColor, 0x112233)
+STYLE_INT(FillPatternColor, 0x445566)
+
+#undef STYLE_INT
+
+#define STYLE_STRING(name, val) \
+    static HRESULT WINAPI Styles_get_##name(IStylesProvider *iface, BSTR *out) \
+    { \
+        if (SUCCEEDED(styles_status)) \
+            *out = SysAllocString(val); \
+        return styles_status; \
+    }
+
+STYLE_STRING(StyleName, styles_revision ? L"Heading" : L"Custom")
+STYLE_STRING(FillPatternStyle, L"Diagonal")
+STYLE_STRING(Shape, L"Rectangle")
+STYLE_STRING(ExtendedProperties, styles_properties)
+
+#undef STYLE_STRING
+
+static IStylesProviderVtbl StylesVtbl =
+{
+    Styles_QueryInterface, Styles_AddRef, Styles_Release, Styles_get_StyleId, Styles_get_StyleName,
+    Styles_get_FillColor, Styles_get_FillPatternStyle, Styles_get_Shape, Styles_get_FillPatternColor,
+    Styles_get_ExtendedProperties,
+};
+static IStylesProvider Styles = {&StylesVtbl};
+
 static BOOL show_annotation;
 static HRESULT annotation_status;
 static int annotation_type;
@@ -1852,6 +1914,12 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&Dock;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_StylesPatternId && show_styles && provider == &Root)
+    {
+        IStylesProvider_AddRef(&Styles);
+        *ret_val = (IUnknown *)&Styles;
+        return S_OK;
     }
     if (pattern_id == UIA_AnnotationPatternId && show_annotation && provider == &Root)
     {
@@ -9270,6 +9338,283 @@ done:
     if (cached_pattern) IUIAutomationAnnotationPattern_Release(cached_pattern);
     if (current_pattern) IUIAutomationAnnotationPattern_Release(current_pattern);
     if (pattern_only) IUIAutomationElement_Release(pattern_only);
+    if (cached) IUIAutomationElement_Release(cached);
+    if (root) IUIAutomationElement_Release(root);
+    if (request) IUIAutomationCacheRequest_Release(request);
+    if (hwnd) DestroyWindow(hwnd);
+    if (wc.lpszClassName) UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (uia) IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
+static const struct style_property
+{
+    const WCHAR *name, *value;
+} style_properties_initial[] = {
+    {L"weight", L"bold"}, {L"alignment", L"center"},
+}, style_properties_updated[] = {
+    {L"version", L"second"},
+};
+
+static void check_styles_values(IUIAutomationStylesPattern *pattern, BOOL cached, const char *label,
+        HRESULT expected_hr, const int *expected_ints, const WCHAR *const *expected_strings)
+{
+    typedef HRESULT (WINAPI *styles_int_getter)(IUIAutomationStylesPattern *, int *);
+    typedef HRESULT (WINAPI *styles_string_getter)(IUIAutomationStylesPattern *, BSTR *);
+    const IUIAutomationStylesPatternVtbl *vtbl = pattern->lpVtbl;
+    const styles_int_getter integers[] = {
+        cached ? vtbl->get_CachedStyleId : vtbl->get_CurrentStyleId,
+        cached ? vtbl->get_CachedFillColor : vtbl->get_CurrentFillColor,
+        cached ? vtbl->get_CachedFillPatternColor : vtbl->get_CurrentFillPatternColor,
+    };
+    const styles_string_getter strings[] = {
+        cached ? vtbl->get_CachedStyleName : vtbl->get_CurrentStyleName,
+        cached ? vtbl->get_CachedFillPatternStyle : vtbl->get_CurrentFillPatternStyle,
+        cached ? vtbl->get_CachedShape : vtbl->get_CurrentShape,
+        cached ? vtbl->get_CachedExtendedProperties : vtbl->get_CurrentExtendedProperties,
+    };
+    BSTR sentinel = (BSTR)(ULONG_PTR)1, text;
+    unsigned int i;
+    HRESULT hr;
+    int number;
+
+    for (i = 0; i < ARRAY_SIZE(integers); ++i)
+    {
+        number = -17;
+        hr = integers[i](pattern, &number);
+        ok(hr == expected_hr && number == (expected_ints ? expected_ints[i] : -17),
+                "%s integer %u returned %#lx, %d.\n", label, i, hr, number);
+    }
+    for (i = 0; i < ARRAY_SIZE(strings); ++i)
+    {
+        text = sentinel;
+        hr = strings[i](pattern, &text);
+        ok(hr == expected_hr, "%s string %u returned %#lx.\n", label, i, hr);
+        if (FAILED(expected_hr))
+            ok(text == sentinel, "%s string %u changed on failure.\n", label, i);
+        else
+            ok(text && text != sentinel && !lstrcmpW(text, expected_strings[i]),
+                    "%s string %u returned an unexpected value.\n", label, i);
+        if (text != sentinel)
+            SysFreeString(text);
+    }
+}
+
+static void check_styles_array(IUIAutomationStylesPattern *pattern, BOOL cached, const char *label,
+        HRESULT expected_hr, const struct style_property *expected, int expected_count)
+{
+    struct ExtendedProperty *sentinel = (struct ExtendedProperty *)(ULONG_PTR)1, *properties = sentinel;
+    int count = -17, i;
+    HRESULT hr;
+
+    hr = cached ? IUIAutomationStylesPattern_GetCachedExtendedPropertiesAsArray(pattern, &properties, &count)
+            : IUIAutomationStylesPattern_GetCurrentExtendedPropertiesAsArray(pattern, &properties, &count);
+    ok(hr == expected_hr, "%s extended properties returned %#lx.\n", label, hr);
+    if (FAILED(expected_hr))
+        ok(properties == sentinel && count == -17, "%s changed array outputs on failure.\n", label);
+    else
+    {
+        ok(count == expected_count && properties != sentinel && !!properties == !!expected_count,
+                "%s extended properties returned %p, count %d.\n", label, properties, count);
+        if (SUCCEEDED(hr) && properties && properties != sentinel && count == expected_count)
+            for (i = 0; i < count; ++i)
+            {
+                ok(properties[i].PropertyName && !lstrcmpW(properties[i].PropertyName, expected[i].name),
+                        "%s property %d had an unexpected name.\n", label, i);
+                ok(properties[i].PropertyValue && !lstrcmpW(properties[i].PropertyValue, expected[i].value),
+                        "%s property %d had an unexpected value.\n", label, i);
+            }
+    }
+    if (SUCCEEDED(hr) && properties && properties != sentinel)
+    {
+        for (i = 0; i < count; ++i)
+        {
+            SysFreeString(properties[i].PropertyName);
+            SysFreeString(properties[i].PropertyValue);
+        }
+        CoTaskMemFree(properties);
+    }
+}
+
+static void test_styles_extended_properties(IUIAutomationStylesPattern *pattern)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        HRESULT status;
+        int count;
+        struct style_property pairs[4];
+    } tests[] = {
+        {NULL, E_INVALIDARG, 0, {{NULL}}},
+        {L"", S_OK, 0, {{NULL}}},
+        {L"a=b;c=d", S_OK, 2, {{L"a", L"b"}, {L"c", L"d"}}},
+        {L"a:b;c:d", S_OK, 1, {{L"a:b;c:d", L""}}},
+        {L"a=b,c=d", S_OK, 1, {{L"a", L"b,c=d"}}},
+        {L"a=b\nc=d", S_OK, 1, {{L"a", L"b\nc=d"}}},
+        {L" one = two ; bad ; three = ; = four ; five=six=seven ", S_OK, 4,
+                {{L" one ", L" two "}, {L" bad ; three ", L" "}, {L" ", L" four "}, {L" five", L"six=seven "}}},
+        {L"a=x\\;y;b=z\\=w", S_OK, 2, {{L"a", L"x;y"}, {L"b", L"z=w"}}},
+        {L"a=b;a=c", S_OK, 2, {{L"a", L"b"}, {L"a", L"c"}}},
+        {L"a=b;", S_OK, 1, {{L"a", L"b"}}},
+        {L";a=b;;", S_OK, 2, {{L";a", L"b"}, {L";", L""}}},
+        {L"=", S_OK, 1, {{L"", L""}}},
+        {L"a=;b=", S_OK, 2, {{L"a", L""}, {L"b", L""}}},
+        {L"a\\=b=c\\q;d=x\\\\y;e=z\\", S_OK, 3, {{L"a=b", L"cq"}, {L"d", L"x\\y"}, {L"e", L"z"}}},
+        {L"x\\;y", S_OK, 1, {{L"x;y", L""}}},
+        {L"a=v;trailing", S_OK, 2, {{L"a", L"v"}, {L"trailing", L""}}},
+    };
+    BSTR text;
+    HRESULT hr;
+    unsigned int i;
+    char label[32];
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        styles_properties = tests[i].text;
+        hr = IUIAutomationStylesPattern_get_CurrentExtendedProperties(pattern, &text);
+        ok(hr == S_OK, "Reading extended string %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(tests[i].text ? text && !lstrcmpW(text, tests[i].text) : !text,
+                    "Reading extended string %u returned an unexpected value.\n", i);
+            SysFreeString(text);
+        }
+        sprintf(label, "extended properties %u", i);
+        check_styles_array(pattern, FALSE, label, tests[i].status, tests[i].pairs, tests[i].count);
+    }
+}
+
+START_TEST(StylesPattern)
+{
+    static const PROPERTYID properties[] = {
+        UIA_StylesStyleIdPropertyId, UIA_StylesStyleNamePropertyId, UIA_StylesFillColorPropertyId,
+        UIA_StylesFillPatternStylePropertyId, UIA_StylesShapePropertyId,
+        UIA_StylesFillPatternColorPropertyId, UIA_StylesExtendedPropertiesPropertyId,
+    };
+    static const VARTYPE property_types[] = {VT_I4, VT_BSTR, VT_I4, VT_BSTR, VT_BSTR, VT_I4, VT_BSTR};
+    static const int original_numbers[] = {70003, 0x112233, 0x445566};
+    static const int updated_numbers[] = {70004, 0x112234, 0x445567};
+    static const int default_numbers[] = {0, 0, 0};
+    static const WCHAR *const original_strings[] = {L"Custom", L"Diagonal", L"Rectangle", L"weight=bold;alignment=center"};
+    static const WCHAR *const updated_strings[] = {L"Heading", L"Diagonal", L"Rectangle", L"version=second"};
+    static const WCHAR *const default_strings[] = {L"", L"", L"", L""};
+    static const HRESULT errors[] = {E_NOTIMPL, E_ACCESSDENIED, UIA_E_NOTSUPPORTED};
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL, *cached = NULL, *partial = NULL;
+    IUIAutomationStylesPattern *live = NULL, *snapshot = NULL, *missing = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    WNDCLASSW wc = {0};
+    HWND hwnd = NULL;
+    HRESULT hr;
+    unsigned int i;
+    VARIANT value;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "CoCreateInstance returned %#lx, %p.\n", hr, uia);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"StylesPatternTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"StylesPattern", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating Styles window failed.\n");
+    if (!hwnd)
+        goto done;
+    set_tree(hwnd, TRUE);
+    show_styles = TRUE;
+    styles_status = S_OK;
+    styles_revision = 0;
+    styles_properties = original_strings[3];
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting Styles element returned %#lx, %p.\n", hr, root);
+    if (!root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_StylesPatternId,
+            &IID_IUIAutomationStylesPattern, (void **)&live);
+    ok(hr == S_OK && live, "Getting current Styles pattern returned %#lx, %p.\n", hr, live);
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+    {
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, properties[i], &value);
+        ok(hr == S_OK && V_VT(&value) == property_types[i], "Styles property %u returned %#lx, type %u.\n",
+                i, hr, V_VT(&value));
+        VariantClear(&value);
+    }
+    if (live)
+    {
+        check_styles_values(live, FALSE, "initial", S_OK, original_numbers, original_strings);
+        check_styles_array(live, FALSE, "initial", S_OK, style_properties_initial, ARRAY_SIZE(style_properties_initial));
+    }
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating Styles cache request returned %#lx, %p.\n", hr, request);
+    if (!request)
+        goto done;
+    IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+    IUIAutomationCacheRequest_AddPattern(request, UIA_StylesPatternId);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &partial);
+    ok(hr == S_OK && partial, "Building a pattern-only Styles cache returned %#lx, %p.\n", hr, partial);
+    if (partial)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(partial, UIA_StylesPatternId,
+                &IID_IUIAutomationStylesPattern, (void **)&missing);
+        ok(hr == S_OK && missing, "Getting pattern-only Styles pattern returned %#lx, %p.\n", hr, missing);
+        if (missing)
+        {
+            check_styles_values(missing, TRUE, "not requested", E_INVALIDARG, NULL, NULL);
+            check_styles_array(missing, TRUE, "not requested", E_INVALIDARG, NULL, 0);
+        }
+    }
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+        IUIAutomationCacheRequest_AddProperty(request, properties[i]);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building an updated Styles cache returned %#lx, %p.\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_StylesPatternId,
+                &IID_IUIAutomationStylesPattern, (void **)&snapshot);
+        ok(hr == S_OK && snapshot, "Getting a cached Styles pattern returned %#lx, %p.\n", hr, snapshot);
+    }
+    styles_revision = 1;
+    styles_properties = updated_strings[3];
+    if (snapshot)
+    {
+        check_styles_values(snapshot, TRUE, "snapshot", S_OK, original_numbers, original_strings);
+        check_styles_array(snapshot, TRUE, "snapshot", S_OK, style_properties_initial, ARRAY_SIZE(style_properties_initial));
+        check_styles_values(snapshot, FALSE, "live via snapshot", S_OK, updated_numbers, updated_strings);
+        check_styles_array(snapshot, FALSE, "live via snapshot", S_OK, style_properties_updated,
+                ARRAY_SIZE(style_properties_updated));
+    }
+    if (live)
+    {
+        styles_status = S_FALSE;
+        check_styles_values(live, FALSE, "S_FALSE", S_OK, updated_numbers, updated_strings);
+        check_styles_array(live, FALSE, "S_FALSE", S_OK, style_properties_updated, ARRAY_SIZE(style_properties_updated));
+        for (i = 0; i < ARRAY_SIZE(errors); ++i)
+        {
+            styles_status = errors[i];
+            check_styles_values(live, FALSE, "unsupported provider value", S_OK, default_numbers, default_strings);
+            check_styles_array(live, FALSE, "unsupported provider value", S_OK, NULL, 0);
+        }
+        styles_status = UIA_E_ELEMENTNOTAVAILABLE;
+        check_styles_values(live, FALSE, "unavailable", styles_status, NULL, NULL);
+        check_styles_array(live, FALSE, "unavailable", styles_status, NULL, 0);
+        hr = IUIAutomationStylesPattern_get_CurrentFillColor(live, NULL);
+        ok(hr == E_POINTER, "Getting fill color with no output returned %#lx.\n", hr);
+        styles_status = S_OK;
+        test_styles_extended_properties(live);
+    }
+
+done:
+    show_styles = FALSE;
+    if (missing) IUIAutomationStylesPattern_Release(missing);
+    if (snapshot) IUIAutomationStylesPattern_Release(snapshot);
+    if (live) IUIAutomationStylesPattern_Release(live);
+    if (partial) IUIAutomationElement_Release(partial);
     if (cached) IUIAutomationElement_Release(cached);
     if (root) IUIAutomationElement_Release(root);
     if (request) IUIAutomationCacheRequest_Release(request);

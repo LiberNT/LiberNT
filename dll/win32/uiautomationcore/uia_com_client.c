@@ -4290,6 +4290,286 @@ static HRESULT create_uia_annotation_pattern(IUnknown *provider, IUIAutomationEl
     return S_OK;
 }
 
+struct uia_styles_pattern
+{
+    IUIAutomationStylesPattern IUIAutomationStylesPattern_iface;
+    LONG ref;
+    IStylesProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_styles_pattern *impl_from_IUIAutomationStylesPattern(IUIAutomationStylesPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_styles_pattern, IUIAutomationStylesPattern_iface);
+}
+
+static HRESULT WINAPI uia_styles_pattern_QueryInterface(IUIAutomationStylesPattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationStylesPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationStylesPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_styles_pattern_AddRef(IUIAutomationStylesPattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationStylesPattern(iface)->ref);
+}
+
+static ULONG WINAPI uia_styles_pattern_Release(IUIAutomationStylesPattern *iface)
+{
+    struct uia_styles_pattern *pattern = impl_from_IUIAutomationStylesPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IStylesProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT uia_styles_pattern_get_property(IUIAutomationStylesPattern *iface, PROPERTYID id,
+        BOOL cached, VARIANT *value)
+{
+    struct uia_styles_pattern *pattern = impl_from_IUIAutomationStylesPattern(iface);
+    IUnknown *provider;
+    HRESULT hr;
+
+    VariantInit(value);
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_StylesPatternId, &provider);
+        if (SUCCEEDED(hr) && provider)
+            hr = uia_get_styles_property((IStylesProvider *)provider, id, value);
+        if (provider)
+            IUnknown_Release(provider);
+    }
+    else
+        hr = uia_get_styles_property(pattern->provider, id, value);
+    return uia_is_pattern_property_error(hr) ? hr : S_OK;
+}
+
+static HRESULT uia_styles_pattern_get_int(IUIAutomationStylesPattern *iface, PROPERTYID id,
+        BOOL cached, int *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_styles_pattern_get_property(iface, id, cached, &value);
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_I4 ? V_I4(&value) : 0;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_styles_pattern_get_string(IUIAutomationStylesPattern *iface, PROPERTYID id,
+        BOOL cached, BSTR *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_styles_pattern_get_property(iface, id, cached, &value);
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&value) == VT_BSTR)
+        {
+            *out = V_BSTR(&value);
+            V_VT(&value) = VT_EMPTY;
+        }
+        else
+        {
+            BSTR empty = SysAllocString(L"");
+
+            if (empty)
+                *out = empty;
+            else
+                hr = E_OUTOFMEMORY;
+        }
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+#define STYLES_GETTERS(type, name, getter) \
+    static HRESULT WINAPI uia_styles_pattern_get_Current##name(IUIAutomationStylesPattern *iface, type *out) \
+    { \
+        return uia_styles_pattern_get_##getter(iface, UIA_Styles##name##PropertyId, FALSE, out); \
+    } \
+    static HRESULT WINAPI uia_styles_pattern_get_Cached##name(IUIAutomationStylesPattern *iface, type *out) \
+    { \
+        return uia_styles_pattern_get_##getter(iface, UIA_Styles##name##PropertyId, TRUE, out); \
+    }
+
+STYLES_GETTERS(int, StyleId, int)
+STYLES_GETTERS(BSTR, StyleName, string)
+STYLES_GETTERS(int, FillColor, int)
+STYLES_GETTERS(BSTR, FillPatternStyle, string)
+STYLES_GETTERS(BSTR, Shape, string)
+STYLES_GETTERS(int, FillPatternColor, int)
+STYLES_GETTERS(BSTR, ExtendedProperties, string)
+
+#undef STYLES_GETTERS
+
+static WCHAR *styles_find_delimiter(WCHAR *field, WCHAR delimiter)
+{
+    while (*field && *field != delimiter)
+    {
+        if (*field == '\\' && field[1])
+            ++field;
+        ++field;
+    }
+    return field;
+}
+
+static BSTR styles_copy_field(WCHAR *field, const WCHAR *end)
+{
+    WCHAR *read = field, *write = field;
+
+    while (read < end)
+    {
+        if (*read == '\\' && ++read == end)
+            break;
+        *write++ = *read++;
+    }
+    return SysAllocStringLen(field, write - field);
+}
+
+static HRESULT styles_parse_extended_properties(BSTR text, struct ExtendedProperty **out, int *count)
+{
+    struct ExtendedProperty *properties = NULL;
+    WCHAR *field, *name_end, *value, *value_end;
+    size_t property_count = 0, i;
+
+    if (!text)
+        return E_INVALIDARG;
+
+    for (field = text; *field; field = *value_end ? value_end + 1 : value_end)
+    {
+        name_end = styles_find_delimiter(field, '=');
+        value = *name_end ? name_end + 1 : name_end;
+        value_end = styles_find_delimiter(value, ';');
+        ++property_count;
+    }
+    if (property_count > INT_MAX || property_count > SIZE_MAX / sizeof(*properties))
+        return E_OUTOFMEMORY;
+    if (property_count && !(properties = CoTaskMemAlloc(property_count * sizeof(*properties))))
+        return E_OUTOFMEMORY;
+
+    field = text;
+    for (i = 0; i < property_count; ++i)
+    {
+        name_end = styles_find_delimiter(field, '=');
+        value = *name_end ? name_end + 1 : name_end;
+        value_end = styles_find_delimiter(value, ';');
+        properties[i].PropertyName = styles_copy_field(field, name_end);
+        properties[i].PropertyValue = styles_copy_field(value, value_end);
+        if (!properties[i].PropertyName || !properties[i].PropertyValue)
+        {
+            for (size_t allocated = i + 1; allocated; --allocated)
+            {
+                SysFreeString(properties[allocated - 1].PropertyName);
+                SysFreeString(properties[allocated - 1].PropertyValue);
+            }
+            CoTaskMemFree(properties);
+            return E_OUTOFMEMORY;
+        }
+        field = *value_end ? value_end + 1 : value_end;
+    }
+
+    *out = properties;
+    *count = (int)property_count;
+    return S_OK;
+}
+
+static HRESULT uia_styles_pattern_get_extended_array(IUIAutomationStylesPattern *iface, BOOL cached,
+        struct ExtendedProperty **out, int *count)
+{
+    BSTR text;
+    HRESULT hr;
+
+    if (!out || !count)
+        return E_POINTER;
+    hr = uia_styles_pattern_get_string(iface, UIA_StylesExtendedPropertiesPropertyId, cached, &text);
+    if (FAILED(hr))
+        return hr;
+    hr = styles_parse_extended_properties(text, out, count);
+    SysFreeString(text);
+    return hr;
+}
+
+static HRESULT WINAPI uia_styles_pattern_GetCurrentExtendedPropertiesAsArray(IUIAutomationStylesPattern *iface,
+        struct ExtendedProperty **out, int *count)
+{
+    return uia_styles_pattern_get_extended_array(iface, FALSE, out, count);
+}
+
+static HRESULT WINAPI uia_styles_pattern_GetCachedExtendedPropertiesAsArray(IUIAutomationStylesPattern *iface,
+        struct ExtendedProperty **out, int *count)
+{
+    return uia_styles_pattern_get_extended_array(iface, TRUE, out, count);
+}
+
+static const IUIAutomationStylesPatternVtbl uia_styles_pattern_vtbl =
+{
+    uia_styles_pattern_QueryInterface,
+    uia_styles_pattern_AddRef,
+    uia_styles_pattern_Release,
+    uia_styles_pattern_get_CurrentStyleId,
+    uia_styles_pattern_get_CurrentStyleName,
+    uia_styles_pattern_get_CurrentFillColor,
+    uia_styles_pattern_get_CurrentFillPatternStyle,
+    uia_styles_pattern_get_CurrentShape,
+    uia_styles_pattern_get_CurrentFillPatternColor,
+    uia_styles_pattern_get_CurrentExtendedProperties,
+    uia_styles_pattern_GetCurrentExtendedPropertiesAsArray,
+    uia_styles_pattern_get_CachedStyleId,
+    uia_styles_pattern_get_CachedStyleName,
+    uia_styles_pattern_get_CachedFillColor,
+    uia_styles_pattern_get_CachedFillPatternStyle,
+    uia_styles_pattern_get_CachedShape,
+    uia_styles_pattern_get_CachedFillPatternColor,
+    uia_styles_pattern_get_CachedExtendedProperties,
+    uia_styles_pattern_GetCachedExtendedPropertiesAsArray,
+};
+
+static HRESULT create_uia_styles_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_styles_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IStylesProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationStylesPattern_iface.lpVtbl = &uia_styles_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_legacy_pattern
 {
     IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
@@ -5158,6 +5438,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_grid_item_pattern(provider, iface, cached_provider, out);
     case UIA_AnnotationPatternId:
         return create_uia_annotation_pattern(provider, iface, cached_provider, out);
+    case UIA_StylesPatternId:
+        return create_uia_styles_pattern(provider, iface, cached_provider, out);
     case UIA_TablePatternId:
     case UIA_TableItemPatternId:
         return create_uia_table_pattern(pattern_id, provider, iface, cached_provider, out);
@@ -5227,7 +5509,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
             pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
             pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId &&
-            pattern_id != UIA_AnnotationPatternId)
+            pattern_id != UIA_AnnotationPatternId && pattern_id != UIA_StylesPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;
