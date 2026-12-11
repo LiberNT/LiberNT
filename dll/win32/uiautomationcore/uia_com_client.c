@@ -2205,6 +2205,11 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         variant_init_i4(value, 1);
         return status;
 
+    case UIA_TableRowOrColumnMajorPropertyId:
+        VariantClear(value);
+        variant_init_i4(value, RowOrColumnMajor_Indeterminate);
+        return status;
+
     case UIA_RangeValueValuePropertyId:
     case UIA_RangeValueMaximumPropertyId:
     case UIA_RangeValueMinimumPropertyId:
@@ -2244,6 +2249,10 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_DescribedByPropertyId:
     case UIA_FlowsToPropertyId:
     case UIA_FlowsFromPropertyId:
+    case UIA_TableRowHeadersPropertyId:
+    case UIA_TableColumnHeadersPropertyId:
+    case UIA_TableItemRowHeaderItemsPropertyId:
+    case UIA_TableItemColumnHeaderItemsPropertyId:
     {
         IUIAutomationElementArray *array;
         HRESULT hr;
@@ -2315,7 +2324,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 #ifdef __REACTOS__
     if (FAILED(hr) && prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
             (prop_info->pattern_id == UIA_ExpandCollapsePatternId || prop_info->pattern_id == UIA_RangeValuePatternId ||
-            prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId))
+            prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
+            prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -3658,15 +3668,58 @@ LEGACY_GETTER(DefaultAction, BSTR, VT_BSTR, V_BSTR)
 
 #undef LEGACY_GETTER
 
+static HRESULT create_uia_element_array_from_providers(SAFEARRAY *providers, BOOL from_cui8,
+        IUIAutomationElementArray **out)
+{
+    IUIAutomationElementArray *array;
+    struct uia_element_array *elements;
+    LONG lower, count, i;
+    VARTYPE type;
+    HRESULT hr;
+
+    if (!providers)
+        return create_uia_element_array_iface(out, 0);
+
+    hr = SafeArrayGetVartype(providers, &type);
+    if (FAILED(hr))
+        return hr;
+    if (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT)
+        return E_INVALIDARG;
+
+    hr = get_safearray_bounds(providers, &lower, &count);
+    if (FAILED(hr))
+        return hr;
+    hr = create_uia_element_array_iface(&array, count);
+    if (FAILED(hr))
+        return hr;
+
+    elements = impl_from_IUIAutomationElementArray(array);
+    for (i = 0; i < count; i++)
+    {
+        HUIANODE node;
+
+        hr = uia_node_from_provider_array_element(providers, lower + i, type, &node);
+        if (FAILED(hr))
+            break;
+        hr = create_uia_element(&elements->elements[i], from_cui8, node);
+        if (FAILED(hr))
+        {
+            UiaNodeRelease(node);
+            break;
+        }
+    }
+    if (FAILED(hr))
+        IUIAutomationElementArray_Release(array);
+    else
+        *out = array;
+    return hr;
+}
+
 static HRESULT WINAPI uia_legacy_pattern_GetCurrentSelection(IUIAutomationLegacyIAccessiblePattern *iface,
         IUIAutomationElementArray **out)
 {
     struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
-    IUIAutomationElementArray *array = NULL;
-    struct uia_element_array *elements;
     SAFEARRAY *selection = NULL;
-    LONG lower, count, i;
-    VARTYPE type;
     HRESULT hr;
 
     if (!out)
@@ -3674,55 +3727,15 @@ static HRESULT WINAPI uia_legacy_pattern_GetCurrentSelection(IUIAutomationLegacy
 
     *out = NULL;
     hr = ILegacyIAccessibleProvider_GetSelection(pattern->provider, &selection);
-    if (FAILED(hr))
-        goto done;
-    if (!selection)
-        return create_uia_element_array_iface(out, 0);
-
-    hr = SafeArrayGetVartype(selection, &type);
-    if (FAILED(hr))
-        goto done;
-    if (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT)
-    {
-        hr = E_INVALIDARG;
-        goto done;
-    }
-
-    hr = get_safearray_bounds(selection, &lower, &count);
-    if (FAILED(hr))
-        goto done;
-    hr = create_uia_element_array_iface(&array, count);
-    if (FAILED(hr))
-        goto done;
-    elements = impl_from_IUIAutomationElementArray(array);
-    for (i = 0; i < count; i++)
-    {
-        HUIANODE node;
-
-        hr = uia_node_from_provider_array_element(selection, lower + i, type, &node);
-        if (FAILED(hr))
-            goto done;
-        hr = create_uia_element(&elements->elements[i], pattern->from_cui8, node);
-        if (FAILED(hr))
-        {
-            UiaNodeRelease(node);
-            goto done;
-        }
-    }
-    *out = array;
-    array = NULL;
-
-done:
-    if (array)
-        IUIAutomationElementArray_Release(array);
+    if (SUCCEEDED(hr))
+        hr = create_uia_element_array_from_providers(selection, pattern->from_cui8, out);
     SafeArrayDestroy(selection);
     return hr;
 }
 
-static HRESULT WINAPI uia_legacy_pattern_GetCachedSelection(IUIAutomationLegacyIAccessiblePattern *iface,
+static HRESULT get_cached_pattern_element_array(IUIAutomationElement9 *element, PROPERTYID id,
         IUIAutomationElementArray **out)
 {
-    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
     VARIANT value;
     HRESULT hr;
 
@@ -3730,8 +3743,7 @@ static HRESULT WINAPI uia_legacy_pattern_GetCachedSelection(IUIAutomationLegacyI
         return E_POINTER;
     *out = NULL;
 
-    hr = IUIAutomationElement9_GetCachedPropertyValueEx(pattern->element,
-            UIA_LegacyIAccessibleSelectionPropertyId, TRUE, &value);
+    hr = IUIAutomationElement9_GetCachedPropertyValueEx(element, id, TRUE, &value);
     if (SUCCEEDED(hr))
     {
         hr = E_NOINTERFACE;
@@ -3743,6 +3755,14 @@ static HRESULT WINAPI uia_legacy_pattern_GetCachedSelection(IUIAutomationLegacyI
 
     VariantClear(&value);
     return hr;
+}
+
+static HRESULT WINAPI uia_legacy_pattern_GetCachedSelection(IUIAutomationLegacyIAccessiblePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+
+    return get_cached_pattern_element_array(pattern->element, UIA_LegacyIAccessibleSelectionPropertyId, out);
 }
 
 static HRESULT WINAPI uia_legacy_pattern_GetIAccessible(IUIAutomationLegacyIAccessiblePattern *iface,
@@ -3813,6 +3833,272 @@ static HRESULT create_uia_legacy_pattern(IUnknown *provider, IUIAutomationElemen
     return S_OK;
 }
 
+struct uia_table_pattern
+{
+    union
+    {
+        IUIAutomationTablePattern table;
+        IUIAutomationTableItemPattern item;
+    } iface;
+    LONG ref;
+    IUnknown *provider;
+    IUIAutomationElement9 *element;
+    PATTERNID id;
+    BOOL cached_provider;
+};
+
+static struct uia_table_pattern *impl_from_IUIAutomationTablePattern(IUIAutomationTablePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_table_pattern, iface.table);
+}
+
+static struct uia_table_pattern *impl_from_IUIAutomationTableItemPattern(IUIAutomationTableItemPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_table_pattern, iface.item);
+}
+
+static HRESULT WINAPI uia_table_pattern_QueryInterface(IUIAutomationTablePattern *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationTablePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationTablePattern_AddRef(iface);
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_table_item_pattern_QueryInterface(IUIAutomationTableItemPattern *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationTableItemPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationTableItemPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_table_pattern_AddRef(IUIAutomationTablePattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationTablePattern(iface)->ref);
+}
+
+static ULONG WINAPI uia_table_item_pattern_AddRef(IUIAutomationTableItemPattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationTableItemPattern(iface)->ref);
+}
+
+static ULONG uia_table_pattern_release(struct uia_table_pattern *pattern)
+{
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IUnknown_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static ULONG WINAPI uia_table_pattern_Release(IUIAutomationTablePattern *iface)
+{
+    return uia_table_pattern_release(impl_from_IUIAutomationTablePattern(iface));
+}
+
+static ULONG WINAPI uia_table_item_pattern_Release(IUIAutomationTableItemPattern *iface)
+{
+    return uia_table_pattern_release(impl_from_IUIAutomationTableItemPattern(iface));
+}
+
+static HRESULT uia_table_pattern_get_live_provider(struct uia_table_pattern *pattern, IUnknown **provider)
+{
+    if (pattern->cached_provider)
+        return uia_cached_pattern_get_live_provider(pattern->element, pattern->id, provider);
+
+    *provider = pattern->provider;
+    IUnknown_AddRef(*provider);
+    return S_OK;
+}
+
+static HRESULT uia_table_pattern_get_headers(struct uia_table_pattern *pattern, PROPERTYID id, BOOL cached,
+        IUIAutomationElementArray **out)
+{
+    SAFEARRAY *headers = NULL;
+    IUnknown *provider;
+    HRESULT hr;
+
+    if (cached)
+        return get_cached_pattern_element_array(pattern->element, id, out);
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+
+    hr = uia_table_pattern_get_live_provider(pattern, &provider);
+    if (SUCCEEDED(hr) && provider)
+        hr = uia_get_table_headers(provider, id, &headers);
+    if (provider)
+        IUnknown_Release(provider);
+    if (!uia_is_pattern_property_error(hr))
+        hr = create_uia_element_array_from_providers(SUCCEEDED(hr) ? headers : NULL,
+                impl_from_IUIAutomationElement9(pattern->element)->from_cui8, out);
+    SafeArrayDestroy(headers);
+    return hr;
+}
+
+static HRESULT uia_table_pattern_get_major(struct uia_table_pattern *pattern, BOOL cached, enum RowOrColumnMajor *out)
+{
+    enum RowOrColumnMajor major = RowOrColumnMajor_Indeterminate;
+    IUnknown *provider;
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    if (cached)
+    {
+        hr = IUIAutomationElement9_GetCachedPropertyValue(pattern->element, UIA_TableRowOrColumnMajorPropertyId, &value);
+        if (SUCCEEDED(hr))
+            *out = V_VT(&value) == VT_I4 ? V_I4(&value) : major;
+        VariantClear(&value);
+        return hr;
+    }
+
+    hr = uia_table_pattern_get_live_provider(pattern, &provider);
+    if (SUCCEEDED(hr) && provider)
+        hr = ITableProvider_get_RowOrColumnMajor((ITableProvider *)provider, &major);
+    if (provider)
+        IUnknown_Release(provider);
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+    *out = SUCCEEDED(hr) ? major : RowOrColumnMajor_Indeterminate;
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_table_pattern_GetCurrentRowHeaders(IUIAutomationTablePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTablePattern(iface), UIA_TableRowHeadersPropertyId,
+            FALSE, out);
+}
+
+static HRESULT WINAPI uia_table_pattern_GetCurrentColumnHeaders(IUIAutomationTablePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTablePattern(iface), UIA_TableColumnHeadersPropertyId,
+            FALSE, out);
+}
+
+static HRESULT WINAPI uia_table_pattern_get_CurrentRowOrColumnMajor(IUIAutomationTablePattern *iface,
+        enum RowOrColumnMajor *out)
+{
+    return uia_table_pattern_get_major(impl_from_IUIAutomationTablePattern(iface), FALSE, out);
+}
+
+static HRESULT WINAPI uia_table_pattern_GetCachedRowHeaders(IUIAutomationTablePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTablePattern(iface), UIA_TableRowHeadersPropertyId,
+            TRUE, out);
+}
+
+static HRESULT WINAPI uia_table_pattern_GetCachedColumnHeaders(IUIAutomationTablePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTablePattern(iface), UIA_TableColumnHeadersPropertyId,
+            TRUE, out);
+}
+
+static HRESULT WINAPI uia_table_pattern_get_CachedRowOrColumnMajor(IUIAutomationTablePattern *iface,
+        enum RowOrColumnMajor *out)
+{
+    return uia_table_pattern_get_major(impl_from_IUIAutomationTablePattern(iface), TRUE, out);
+}
+
+static HRESULT WINAPI uia_table_item_pattern_GetCurrentRowHeaderItems(IUIAutomationTableItemPattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTableItemPattern(iface),
+            UIA_TableItemRowHeaderItemsPropertyId, FALSE, out);
+}
+
+static HRESULT WINAPI uia_table_item_pattern_GetCurrentColumnHeaderItems(IUIAutomationTableItemPattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTableItemPattern(iface),
+            UIA_TableItemColumnHeaderItemsPropertyId, FALSE, out);
+}
+
+static HRESULT WINAPI uia_table_item_pattern_GetCachedRowHeaderItems(IUIAutomationTableItemPattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTableItemPattern(iface),
+            UIA_TableItemRowHeaderItemsPropertyId, TRUE, out);
+}
+
+static HRESULT WINAPI uia_table_item_pattern_GetCachedColumnHeaderItems(IUIAutomationTableItemPattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return uia_table_pattern_get_headers(impl_from_IUIAutomationTableItemPattern(iface),
+            UIA_TableItemColumnHeaderItemsPropertyId, TRUE, out);
+}
+
+static const IUIAutomationTablePatternVtbl uia_table_pattern_vtbl =
+{
+    uia_table_pattern_QueryInterface,
+    uia_table_pattern_AddRef,
+    uia_table_pattern_Release,
+    uia_table_pattern_GetCurrentRowHeaders,
+    uia_table_pattern_GetCurrentColumnHeaders,
+    uia_table_pattern_get_CurrentRowOrColumnMajor,
+    uia_table_pattern_GetCachedRowHeaders,
+    uia_table_pattern_GetCachedColumnHeaders,
+    uia_table_pattern_get_CachedRowOrColumnMajor,
+};
+
+static const IUIAutomationTableItemPatternVtbl uia_table_item_pattern_vtbl =
+{
+    uia_table_item_pattern_QueryInterface,
+    uia_table_item_pattern_AddRef,
+    uia_table_item_pattern_Release,
+    uia_table_item_pattern_GetCurrentRowHeaderItems,
+    uia_table_item_pattern_GetCurrentColumnHeaderItems,
+    uia_table_item_pattern_GetCachedRowHeaderItems,
+    uia_table_item_pattern_GetCachedColumnHeaderItems,
+};
+
+static HRESULT create_uia_table_pattern(PATTERNID id, IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    const IID *provider_iid = id == UIA_TablePatternId ? &IID_ITableProvider : &IID_ITableItemProvider;
+    struct uia_table_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, provider_iid, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->id = id;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    if (id == UIA_TablePatternId)
+        pattern->iface.table.lpVtbl = &uia_table_pattern_vtbl;
+    else
+        pattern->iface.item.lpVtbl = &uia_table_item_pattern_vtbl;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown *provider, BOOL cached_provider, IUnknown **out)
 {
@@ -3830,6 +4116,9 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_grid_pattern(provider, iface, cached_provider, out);
     case UIA_GridItemPatternId:
         return create_uia_grid_item_pattern(provider, iface, cached_provider, out);
+    case UIA_TablePatternId:
+    case UIA_TableItemPatternId:
+        return create_uia_table_pattern(pattern_id, provider, iface, cached_provider, out);
     case UIA_ScrollItemPatternId:
         return create_uia_scroll_item_pattern(provider, out);
     case UIA_VirtualizedItemPatternId:
@@ -3888,7 +4177,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId &&
             pattern_id != UIA_RangeValuePatternId && pattern_id != UIA_ScrollItemPatternId &&
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
-            pattern_id != UIA_GridItemPatternId)
+            pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
+            pattern_id != UIA_TableItemPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

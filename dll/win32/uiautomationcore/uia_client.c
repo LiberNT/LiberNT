@@ -2094,6 +2094,53 @@ HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, B
     return hr;
 }
 
+HRESULT uia_get_table_headers(IUnknown *provider, PROPERTYID id, SAFEARRAY **headers)
+{
+    switch (id)
+    {
+    case UIA_TableRowHeadersPropertyId:
+        return ITableProvider_GetRowHeaders((ITableProvider *)provider, headers);
+    case UIA_TableColumnHeadersPropertyId:
+        return ITableProvider_GetColumnHeaders((ITableProvider *)provider, headers);
+    case UIA_TableItemRowHeaderItemsPropertyId:
+        return ITableItemProvider_GetRowHeaderItems((ITableItemProvider *)provider, headers);
+    case UIA_TableItemColumnHeaderItemsPropertyId:
+        return ITableItemProvider_GetColumnHeaderItems((ITableItemProvider *)provider, headers);
+    default:
+        return E_INVALIDARG;
+    }
+}
+
+static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *headers = NULL;
+    enum RowOrColumnMajor major = RowOrColumnMajor_Indeterminate;
+    HRESULT hr;
+
+    if (id == UIA_TableRowOrColumnMajorPropertyId)
+    {
+        hr = ITableProvider_get_RowOrColumnMajor((ITableProvider *)provider, &major);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, major);
+        return hr;
+    }
+
+    hr = uia_get_table_headers(provider, id, &headers);
+    if (SUCCEEDED(hr))
+    {
+        if (headers)
+            create_uia_node_safearray(headers, out);
+        else
+        {
+            V_ARRAY(out) = SafeArrayCreateVector(VT_UINT_PTR, 0, 0);
+            if (V_ARRAY(out))
+                V_VT(out) = VT_UINT_PTR | VT_ARRAY;
+        }
+    }
+    SafeArrayDestroy(headers);
+    return hr;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2141,6 +2188,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     else if (prop_info->pattern_id == UIA_GridItemPatternId)
         hr = uia_get_grid_item_property((IGridItemProvider *)pattern_prov, prop_info->prop_id,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId)
+        hr = get_table_pattern_prop_val(pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;

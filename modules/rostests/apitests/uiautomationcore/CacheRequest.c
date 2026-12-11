@@ -659,6 +659,102 @@ static IGridItemProviderVtbl grid_item_vtbl =
 };
 static IGridItemProvider grid_item_provider = {&grid_item_vtbl};
 
+static BOOL show_table, show_table_item, provide_headers;
+static HRESULT header_status;
+static unsigned int header_count;
+static enum RowOrColumnMajor table_major;
+
+#define PROBE_TABLE_IUNKNOWN(name, type) \
+    static HRESULT WINAPI name##_QueryInterface(type *iface, REFIID iid, void **out) \
+    { \
+        *out = NULL; \
+        if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_##type)) \
+            return E_NOINTERFACE; \
+        *out = iface; \
+        IUnknown_AddRef((IUnknown *)iface); \
+        return S_OK; \
+    } \
+    static ULONG WINAPI name##_AddRef(type *iface) \
+    { \
+        return InterlockedIncrement(&poll_pattern_ref); \
+    } \
+    static ULONG WINAPI name##_Release(type *iface) \
+    { \
+        return InterlockedDecrement(&poll_pattern_ref); \
+    }
+
+PROBE_TABLE_IUNKNOWN(Table, ITableProvider)
+PROBE_TABLE_IUNKNOWN(TableItem, ITableItemProvider)
+#undef PROBE_TABLE_IUNKNOWN
+
+static HRESULT table_headers(BOOL reverse, SAFEARRAY **out)
+{
+    IRawElementProviderSimple *first = &Child1.IRawElementProviderSimple_iface;
+    IRawElementProviderSimple *second = &Child2.IRawElementProviderSimple_iface;
+    LONG index = 0;
+    HRESULT hr = S_OK;
+
+    *out = NULL;
+    if (FAILED(header_status) || !provide_headers)
+        return header_status;
+    *out = SafeArrayCreateVectorEx(VT_UNKNOWN, 0, header_count, (void *)&IID_IRawElementProviderSimple);
+    if (!*out)
+        return E_OUTOFMEMORY;
+    if (header_count)
+        hr = SafeArrayPutElement(*out, &index, reverse ? first : second);
+    if (SUCCEEDED(hr) && header_count > 1)
+    {
+        index++;
+        hr = SafeArrayPutElement(*out, &index, reverse ? second : first);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*out);
+        *out = NULL;
+        return hr;
+    }
+    return header_status;
+}
+
+static HRESULT WINAPI Table_GetRowHeaders(ITableProvider *iface, SAFEARRAY **out)
+{
+    return table_headers(FALSE, out);
+}
+
+static HRESULT WINAPI Table_GetColumnHeaders(ITableProvider *iface, SAFEARRAY **out)
+{
+    return table_headers(TRUE, out);
+}
+
+static HRESULT WINAPI Table_get_RowOrColumnMajor(ITableProvider *iface, enum RowOrColumnMajor *out)
+{
+    *out = table_major;
+    return header_status;
+}
+
+static HRESULT WINAPI TableItem_GetRowHeaderItems(ITableItemProvider *iface, SAFEARRAY **out)
+{
+    return table_headers(FALSE, out);
+}
+
+static HRESULT WINAPI TableItem_GetColumnHeaderItems(ITableItemProvider *iface, SAFEARRAY **out)
+{
+    return table_headers(TRUE, out);
+}
+
+static ITableProviderVtbl table_vtbl =
+{
+    Table_QueryInterface, Table_AddRef, Table_Release, Table_GetRowHeaders, Table_GetColumnHeaders,
+    Table_get_RowOrColumnMajor,
+};
+static ITableProvider table_provider = {&table_vtbl};
+
+static ITableItemProviderVtbl table_item_vtbl =
+{
+    TableItem_QueryInterface, TableItem_AddRef, TableItem_Release, TableItem_GetRowHeaderItems, TableItem_GetColumnHeaderItems,
+};
+static ITableItemProvider table_item_provider = {&table_item_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -690,6 +786,16 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_GridItemPatternId && provider->support_grid_item)
     {
         *ret_val = (IUnknown *)&grid_item_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_TablePatternId && show_table && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&table_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_TableItemPatternId && show_table_item && provider == &Child1)
+    {
+        *ret_val = (IUnknown *)&table_item_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_ValuePatternId && provider->support_value)
@@ -4935,6 +5041,278 @@ done:
     Root.support_grid = Child1.support_grid_item = FALSE;
 }
 
+static void check_table_headers(const char *context, unsigned int test, HRESULT hr,
+        IUIAutomationElementArray *array, HRESULT expected_hr, int expected_count, BOOL columns)
+{
+    IUIAutomationElement *element;
+    int i, count = -1;
+    const WCHAR *expected_name;
+    BSTR name;
+
+    ok(hr == expected_hr, "Table %s case %u returned %#lx, expected %#lx.\n", context, test, hr, expected_hr);
+    if (array)
+    {
+        hr = IUIAutomationElementArray_get_Length(array, &count);
+        ok(hr == S_OK, "Table %s case %u length returned %#lx.\n", context, test, hr);
+    }
+    ok(count == expected_count, "Table %s case %u returned length %d, expected %d.\n",
+            context, test, count, expected_count);
+    for (i = 0; i < count && i < expected_count; i++)
+    {
+        element = NULL;
+        hr = IUIAutomationElementArray_GetElement(array, i, &element);
+        ok(hr == S_OK && element, "Table %s case %u element %d returned %#lx, %p.\n",
+                context, test, i, hr, element);
+        if (!element)
+            continue;
+        name = NULL;
+        hr = IUIAutomationElement_get_CurrentName(element, &name);
+        expected_name = (i == 0) == columns ? L"Child1" : L"Child2";
+        ok(hr == S_OK && name && !wcscmp(name, expected_name),
+                "Table %s case %u element %d returned %#lx and %s, expected %s.\n",
+                context, test, i, hr, wine_dbgstr_w(name), wine_dbgstr_w(expected_name));
+        SysFreeString(name);
+        IUIAutomationElement_Release(element);
+    }
+    if (array)
+        IUIAutomationElementArray_Release(array);
+}
+
+static void test_table_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_ELEMENTNOTAVAILABLE,
+            UIA_E_INVALIDOPERATION, S_OK, S_OK};
+    static const PROPERTYID props[] = {UIA_TableRowHeadersPropertyId, UIA_TableColumnHeadersPropertyId,
+            UIA_TableRowOrColumnMajorPropertyId};
+    IUIAutomationElement *root = NULL, *item = NULL, *cached;
+    IUIAutomationGridPattern *grid = NULL;
+    IUIAutomationTablePattern *table = NULL, *snapshot;
+    IUIAutomationTableItemPattern *cell = NULL;
+    IUIAutomationElementArray *array;
+    IUnknown *not_supported = NULL;
+    IUIAutomationCacheRequest *request;
+    enum RowOrColumnMajor major;
+    VARIANT value;
+    unsigned int i, j;
+    int expected_count;
+    HRESULT hr, expected_hr;
+    enum RowOrColumnMajor expected_major;
+
+    set_tree(hwnd, TRUE);
+    Root.support_grid = Child1.support_grid_item = TRUE;
+    grid_supply_item = show_table = show_table_item = TRUE;
+    grid_item_status = grid_item_value_status = S_OK;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    if (!root)
+        return;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_TablePatternId, &IID_IUIAutomationTablePattern, (void **)&table);
+    ok(hr == S_OK && table, "Table pattern returned %#lx, %p.\n", hr, table);
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_GridPatternId, &IID_IUIAutomationGridPattern, (void **)&grid);
+    if (grid)
+    {
+        hr = IUIAutomationGridPattern_GetItem(grid, 0, 0, &item);
+        IUIAutomationGridPattern_Release(grid);
+    }
+    if (item)
+    {
+        hr = IUIAutomationElement_GetCurrentPatternAs(item, UIA_TableItemPatternId, &IID_IUIAutomationTableItemPattern, (void **)&cell);
+        ok(hr == S_OK && cell, "TableItem pattern returned %#lx, %p.\n", hr, cell);
+    }
+
+    hr = IUIAutomation_get_ReservedNotSupportedValue(uia, &not_supported);
+    ok(hr == S_OK && not_supported, "Getting the reserved value returned %#lx, %p.\n", hr, not_supported);
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        header_status = statuses[i];
+        expected_hr = i == 4 || i == 5 ? statuses[i] : S_OK;
+        expected_count = FAILED(expected_hr) ? -1 : i < 2 ? 2 : 0;
+        expected_major = FAILED(expected_hr) ? 1234 : i == 2 || i == 3 ? RowOrColumnMajor_Indeterminate :
+                RowOrColumnMajor_ColumnMajor;
+        provide_headers = i != 6;
+        header_count = i == 7 ? 0 : 2;
+        table_major = (enum RowOrColumnMajor)1;
+        if (table)
+        {
+            array = NULL;
+            hr = IUIAutomationTablePattern_GetCurrentRowHeaders(table, &array);
+            check_table_headers("rows", i, hr, array, expected_hr, expected_count, FALSE);
+            array = NULL;
+            hr = IUIAutomationTablePattern_GetCurrentColumnHeaders(table, &array);
+            check_table_headers("columns", i, hr, array, expected_hr, expected_count, TRUE);
+            major = 1234;
+            hr = IUIAutomationTablePattern_get_CurrentRowOrColumnMajor(table, &major);
+            ok(hr == expected_hr && major == expected_major,
+                    "Table major case %u returned %#lx, %d, expected %#lx, %d.\n",
+                    i, hr, major, expected_hr, expected_major);
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValueEx(root, UIA_TableRowHeadersPropertyId, TRUE, &value);
+            if (i == 2 || i == 3)
+                ok(hr == S_OK && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value) == not_supported,
+                        "Table generic current rows case %u returned %#lx, type %u.\n", i, hr, V_VT(&value));
+            else
+            {
+                array = NULL;
+                if (SUCCEEDED(hr) && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+                    IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElementArray, (void **)&array);
+                check_table_headers("generic current rows", i, hr, array, expected_hr, expected_count, FALSE);
+            }
+            VariantClear(&value);
+        }
+        if (cell)
+        {
+            array = NULL;
+            hr = IUIAutomationTableItemPattern_GetCurrentRowHeaderItems(cell, &array);
+            check_table_headers("cell rows", i, hr, array, expected_hr, expected_count, FALSE);
+            array = NULL;
+            hr = IUIAutomationTableItemPattern_GetCurrentColumnHeaderItems(cell, &array);
+            check_table_headers("cell columns", i, hr, array, expected_hr, expected_count, TRUE);
+        }
+    }
+
+    header_status = S_OK;
+    provide_headers = TRUE;
+    header_count = 2;
+    for (i = 0; i < 4; i++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, i & 1 ? AutomationElementMode_None : AutomationElementMode_Full);
+        if (!request)
+            continue;
+        IUIAutomationCacheRequest_AddPattern(request, UIA_TablePatternId);
+        if (i & 2)
+            for (j = 0; j < ARRAY_SIZE(props); j++)
+                IUIAutomationCacheRequest_AddProperty(request, props[j]);
+        table_major = (enum RowOrColumnMajor)1;
+        header_count = 2;
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        if (!cached)
+            continue;
+        snapshot = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TablePatternId, &IID_IUIAutomationTablePattern,
+                (void **)&snapshot);
+        IUIAutomationElement_Release(cached);
+        ok(hr == S_OK && snapshot, "Table cached pattern case %u returned %#lx, %p.\n", i, hr, snapshot);
+        if (!snapshot)
+            continue;
+        table_major = (enum RowOrColumnMajor)0;
+        header_count = 1;
+        array = NULL;
+        hr = IUIAutomationTablePattern_GetCurrentRowHeaders(snapshot, &array);
+        check_table_headers("cached live rows", i, hr, array, S_OK, 1, FALSE);
+        array = NULL;
+        hr = IUIAutomationTablePattern_GetCachedRowHeaders(snapshot, &array);
+        check_table_headers("cached rows", i, hr, array, i & 2 ? S_OK : E_INVALIDARG, i & 2 ? 2 : -1, FALSE);
+        major = 1234;
+        hr = IUIAutomationTablePattern_get_CachedRowOrColumnMajor(snapshot, &major);
+        expected_hr = i & 2 ? S_OK : E_INVALIDARG;
+        expected_major = i & 2 ? RowOrColumnMajor_ColumnMajor : 1234;
+        ok(hr == expected_hr && major == expected_major,
+                "Table cached major case %u returned %#lx, %d, expected %#lx, %d.\n",
+                i, hr, major, expected_hr, expected_major);
+        IUIAutomationTablePattern_Release(snapshot);
+    }
+    if (not_supported)
+        IUnknown_Release(not_supported);
+    if (cell)
+        IUIAutomationTableItemPattern_Release(cell);
+    if (table)
+        IUIAutomationTablePattern_Release(table);
+    if (item)
+        IUIAutomationElement_Release(item);
+    IUIAutomationElement_Release(root);
+    Root.support_grid = Child1.support_grid_item = show_table = show_table_item = FALSE;
+}
+
+static void test_table_item_cache(IUIAutomation *uia, HWND hwnd)
+{
+    static const PROPERTYID ids[] = {UIA_TableItemRowHeaderItemsPropertyId, UIA_TableItemColumnHeaderItemsPropertyId};
+    IUIAutomationElement *root = NULL, *item = NULL, *cached;
+    IUIAutomationGridPattern *grid = NULL;
+    IUIAutomationTableItemPattern *pattern;
+    IUIAutomationElementArray *array;
+    IUIAutomationCacheRequest *request;
+    unsigned int mode, headers, i;
+    VARIANT value;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    Root.support_grid = Child1.support_grid_item = TRUE;
+    grid_supply_item = show_table_item = TRUE;
+    grid_item_status = grid_item_value_status = header_status = S_OK;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    if (!root)
+        return;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_GridPatternId, &IID_IUIAutomationGridPattern, (void **)&grid);
+    if (grid)
+    {
+        hr = IUIAutomationGridPattern_GetItem(grid, 0, 0, &item);
+        IUIAutomationGridPattern_Release(grid);
+    }
+    if (!item)
+        goto done;
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (headers = 0; headers < 4; headers++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+        IUIAutomationCacheRequest_AddPattern(request, UIA_TableItemPatternId);
+        if (headers)
+            for (i = 0; i < ARRAY_SIZE(ids); i++)
+                IUIAutomationCacheRequest_AddProperty(request, ids[i]);
+        provide_headers = headers != 2;
+        header_count = headers == 3 ? 0 : 2;
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(item, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        if (!cached)
+            continue;
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TableItemPatternId, &IID_IUIAutomationTableItemPattern,
+                (void **)&pattern);
+        ok(hr == S_OK && pattern, "TableItem cached pattern mode %u case %u returned %#lx, %p.\n",
+                mode, headers, hr, pattern);
+
+        provide_headers = TRUE;
+        header_count = 1;
+        if (pattern)
+        {
+            array = NULL;
+            hr = IUIAutomationTableItemPattern_GetCurrentRowHeaderItems(pattern, &array);
+            check_table_headers("cell live rows", mode * 4 + headers, hr, array, S_OK, 1, FALSE);
+            array = NULL;
+            hr = IUIAutomationTableItemPattern_GetCachedRowHeaderItems(pattern, &array);
+            check_table_headers("cell cached rows", mode * 4 + headers, hr, array,
+                    headers ? S_OK : E_INVALIDARG, headers == 1 ? 2 : headers ? 0 : -1, FALSE);
+            array = NULL;
+            hr = IUIAutomationTableItemPattern_GetCachedColumnHeaderItems(pattern, &array);
+            check_table_headers("cell cached columns", mode * 4 + headers, hr, array,
+                    headers ? S_OK : E_INVALIDARG, headers == 1 ? 2 : headers ? 0 : -1, TRUE);
+            IUIAutomationTableItemPattern_Release(pattern);
+        }
+        for (i = 0; i < ARRAY_SIZE(ids); i++)
+        {
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCachedPropertyValueEx(cached, ids[i], TRUE, &value);
+            array = NULL;
+            if (SUCCEEDED(hr) && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+                IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElementArray, (void **)&array);
+            check_table_headers(i ? "generic cached cell columns" : "generic cached cell rows",
+                    mode * 4 + headers, hr, array, headers ? S_OK : E_INVALIDARG,
+                    headers == 1 ? 2 : headers ? 0 : -1, !!i);
+            VariantClear(&value);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    IUIAutomationElement_Release(item);
+
+done:
+    IUIAutomationElement_Release(root);
+    Root.support_grid = Child1.support_grid_item = show_table_item = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -4997,6 +5375,8 @@ START_TEST(CacheRequest)
     test_grid_pattern(uia, hwnd);
     test_native_grid_item(hwnd);
     test_grid_item_pattern(uia, hwnd);
+    test_table_item_cache(uia, hwnd);
+    test_table_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
