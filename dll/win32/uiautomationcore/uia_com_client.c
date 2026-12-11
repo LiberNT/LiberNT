@@ -2195,6 +2195,11 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         variant_init_i4(value, HeadingLevel_None);
         return status;
 
+    case UIA_AnnotationAnnotationTypeIdPropertyId:
+        VariantClear(value);
+        variant_init_i4(value, AnnotationType_Unknown);
+        return status;
+
     case UIA_DockDockPositionPropertyId:
         VariantClear(value);
         variant_init_i4(value, DockPosition_None);
@@ -2255,6 +2260,7 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
 
     case UIA_LabeledByPropertyId:
     case UIA_GridItemContainingGridPropertyId:
+    case UIA_AnnotationTargetPropertyId:
         VariantClear(value);
         V_VT(value) = VT_UNKNOWN;
         V_UNKNOWN(value) = NULL;
@@ -2357,7 +2363,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
             prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
             prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId ||
             prop_info->pattern_id == UIA_MultipleViewPatternId || prop_info->pattern_id == UIA_DockPatternId ||
-            prop_info->pattern_id == UIA_TransformPatternId || prop_info->pattern_id == UIA_WindowPatternId))
+            prop_info->pattern_id == UIA_TransformPatternId || prop_info->pattern_id == UIA_WindowPatternId ||
+            prop_info->pattern_id == UIA_AnnotationPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -4064,6 +4071,225 @@ static HRESULT create_uia_grid_item_pattern(IUnknown *provider, IUIAutomationEle
     return S_OK;
 }
 
+struct uia_annotation_pattern
+{
+    IUIAutomationAnnotationPattern IUIAutomationAnnotationPattern_iface;
+    LONG ref;
+    IAnnotationProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_annotation_pattern *impl_from_IUIAutomationAnnotationPattern(IUIAutomationAnnotationPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_annotation_pattern, IUIAutomationAnnotationPattern_iface);
+}
+
+static HRESULT WINAPI uia_annotation_pattern_QueryInterface(IUIAutomationAnnotationPattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationAnnotationPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationAnnotationPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_annotation_pattern_AddRef(IUIAutomationAnnotationPattern *iface)
+{
+    struct uia_annotation_pattern *pattern = impl_from_IUIAutomationAnnotationPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_annotation_pattern_Release(IUIAutomationAnnotationPattern *iface)
+{
+    struct uia_annotation_pattern *pattern = impl_from_IUIAutomationAnnotationPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IAnnotationProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT uia_annotation_pattern_get_property(IUIAutomationAnnotationPattern *iface, PROPERTYID id,
+        BOOL cached, VARIANT *value)
+{
+    struct uia_annotation_pattern *pattern = impl_from_IUIAutomationAnnotationPattern(iface);
+    IUnknown *live_provider;
+    HRESULT hr;
+
+    VariantInit(value);
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_AnnotationPatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = uia_get_annotation_property((IAnnotationProvider *)live_provider, id, FALSE, FALSE, value);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = uia_get_annotation_property(pattern->provider, id, FALSE, FALSE, value);
+
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+    if (SUCCEEDED(hr) && id == UIA_AnnotationTargetPropertyId && V_VT(value) != VT_EMPTY)
+        return get_element_variant_from_node_variant(value,
+                impl_from_IUIAutomationElement9(pattern->element)->from_cui8, UIAutomationType_Element);
+    return S_OK;
+}
+
+static HRESULT uia_annotation_pattern_get_type(IUIAutomationAnnotationPattern *iface, BOOL cached, int *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_annotation_pattern_get_property(iface, UIA_AnnotationAnnotationTypeIdPropertyId, cached, &value);
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_I4 ? V_I4(&value) : AnnotationType_Unknown;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_annotation_pattern_get_string(IUIAutomationAnnotationPattern *iface, PROPERTYID id,
+        BOOL cached, BSTR *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_annotation_pattern_get_property(iface, id, cached, &value);
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&value) == VT_BSTR)
+        {
+            *out = V_BSTR(&value);
+            V_VT(&value) = VT_EMPTY;
+        }
+        else
+        {
+            BSTR empty = SysAllocString(L"");
+
+            if (empty)
+                *out = empty;
+            else
+                hr = E_OUTOFMEMORY;
+        }
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_annotation_pattern_get_target(IUIAutomationAnnotationPattern *iface, BOOL cached,
+        IUIAutomationElement **out)
+{
+    IUIAutomationElement *target = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_annotation_pattern_get_property(iface, UIA_AnnotationTargetPropertyId, cached, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElement, (void **)&target);
+    if (SUCCEEDED(hr))
+        *out = target;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_annotation_pattern_get_CurrentAnnotationTypeId(IUIAutomationAnnotationPattern *iface, int *out)
+{
+    return uia_annotation_pattern_get_type(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_annotation_pattern_get_CachedAnnotationTypeId(IUIAutomationAnnotationPattern *iface, int *out)
+{
+    return uia_annotation_pattern_get_type(iface, TRUE, out);
+}
+
+#define ANNOTATION_STRING_GETTERS(name) \
+    static HRESULT WINAPI uia_annotation_pattern_get_Current##name(IUIAutomationAnnotationPattern *iface, BSTR *out) \
+    { \
+        return uia_annotation_pattern_get_string(iface, UIA_Annotation##name##PropertyId, FALSE, out); \
+    } \
+    static HRESULT WINAPI uia_annotation_pattern_get_Cached##name(IUIAutomationAnnotationPattern *iface, BSTR *out) \
+    { \
+        return uia_annotation_pattern_get_string(iface, UIA_Annotation##name##PropertyId, TRUE, out); \
+    }
+
+ANNOTATION_STRING_GETTERS(AnnotationTypeName)
+ANNOTATION_STRING_GETTERS(Author)
+ANNOTATION_STRING_GETTERS(DateTime)
+
+#undef ANNOTATION_STRING_GETTERS
+
+static HRESULT WINAPI uia_annotation_pattern_get_CurrentTarget(IUIAutomationAnnotationPattern *iface,
+        IUIAutomationElement **out)
+{
+    return uia_annotation_pattern_get_target(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_annotation_pattern_get_CachedTarget(IUIAutomationAnnotationPattern *iface,
+        IUIAutomationElement **out)
+{
+    return uia_annotation_pattern_get_target(iface, TRUE, out);
+}
+
+static const IUIAutomationAnnotationPatternVtbl uia_annotation_pattern_vtbl =
+{
+    uia_annotation_pattern_QueryInterface,
+    uia_annotation_pattern_AddRef,
+    uia_annotation_pattern_Release,
+    uia_annotation_pattern_get_CurrentAnnotationTypeId,
+    uia_annotation_pattern_get_CurrentAnnotationTypeName,
+    uia_annotation_pattern_get_CurrentAuthor,
+    uia_annotation_pattern_get_CurrentDateTime,
+    uia_annotation_pattern_get_CurrentTarget,
+    uia_annotation_pattern_get_CachedAnnotationTypeId,
+    uia_annotation_pattern_get_CachedAnnotationTypeName,
+    uia_annotation_pattern_get_CachedAuthor,
+    uia_annotation_pattern_get_CachedDateTime,
+    uia_annotation_pattern_get_CachedTarget,
+};
+
+static HRESULT create_uia_annotation_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_annotation_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IAnnotationProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationAnnotationPattern_iface.lpVtbl = &uia_annotation_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_legacy_pattern
 {
     IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
@@ -4930,6 +5156,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_grid_pattern(provider, iface, cached_provider, out);
     case UIA_GridItemPatternId:
         return create_uia_grid_item_pattern(provider, iface, cached_provider, out);
+    case UIA_AnnotationPatternId:
+        return create_uia_annotation_pattern(provider, iface, cached_provider, out);
     case UIA_TablePatternId:
     case UIA_TableItemPatternId:
         return create_uia_table_pattern(pattern_id, provider, iface, cached_provider, out);
@@ -4998,7 +5226,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
             pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
             pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
-            pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId)
+            pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId &&
+            pattern_id != UIA_AnnotationPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

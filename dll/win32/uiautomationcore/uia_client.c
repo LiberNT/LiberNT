@@ -2133,6 +2133,59 @@ HRESULT uia_get_table_headers(IUnknown *provider, PROPERTYID id, SAFEARRAY **hea
     }
 }
 
+HRESULT uia_get_annotation_property(IAnnotationProvider *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out)
+{
+    HRESULT (WINAPI *getter)(IAnnotationProvider *, BSTR *);
+    BSTR text = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_AnnotationAnnotationTypeIdPropertyId:
+    {
+        int type = AnnotationType_Unknown;
+
+        hr = IAnnotationProvider_get_AnnotationTypeId(provider, &type);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, type);
+        return hr;
+    }
+    case UIA_AnnotationTargetPropertyId:
+    {
+        IRawElementProviderSimple *target = NULL;
+
+        hr = IAnnotationProvider_get_Target(provider, &target);
+        if (SUCCEEDED(hr) && target)
+            return get_variant_for_elprov_node(target, nested, refuse_hwnd_providers, out);
+        if (target)
+            IRawElementProviderSimple_Release(target);
+        return hr;
+    }
+    case UIA_AnnotationAnnotationTypeNamePropertyId:
+        getter = provider->lpVtbl->get_AnnotationTypeName;
+        break;
+    case UIA_AnnotationAuthorPropertyId:
+        getter = provider->lpVtbl->get_Author;
+        break;
+    case UIA_AnnotationDateTimePropertyId:
+        getter = provider->lpVtbl->get_DateTime;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = getter(provider, &text);
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_BSTR;
+        V_BSTR(out) = text;
+    }
+    else
+        SysFreeString(text);
+    return hr;
+}
+
 static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
 {
     SAFEARRAY *headers = NULL;
@@ -2324,6 +2377,9 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     }
     else if (prop_info->pattern_id == UIA_GridItemPatternId)
         hr = uia_get_grid_item_property((IGridItemProvider *)pattern_prov, prop_info->prop_id,
+                prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_AnnotationPatternId)
+        hr = uia_get_annotation_property((IAnnotationProvider *)pattern_prov, prop_info->prop_id,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId)
         hr = get_table_pattern_prop_val(pattern_prov, prop_info->prop_id, ret_val);

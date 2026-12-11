@@ -1642,6 +1642,81 @@ static IDockProviderVtbl DockVtbl =
 
 static IDockProvider Dock = {&DockVtbl};
 
+static BOOL show_annotation;
+static HRESULT annotation_status;
+static int annotation_type;
+static const WCHAR *annotation_author;
+static struct TestProvider *annotation_target;
+
+static HRESULT WINAPI Annotation_QueryInterface(IAnnotationProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IAnnotationProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    IAnnotationProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Annotation_AddRef(IAnnotationProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI Annotation_Release(IAnnotationProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI Annotation_get_Type(IAnnotationProvider *iface, int *out)
+{
+    if (SUCCEEDED(annotation_status))
+        *out = annotation_type;
+    return annotation_status;
+}
+
+static HRESULT annotation_string(const WCHAR *text, BSTR *out)
+{
+    if (FAILED(annotation_status))
+        return annotation_status;
+    *out = text ? SysAllocString(text) : NULL;
+    return text && !*out ? E_OUTOFMEMORY : annotation_status;
+}
+
+static HRESULT WINAPI Annotation_get_TypeName(IAnnotationProvider *iface, BSTR *out)
+{
+    return annotation_string(L"Test annotation", out);
+}
+
+static HRESULT WINAPI Annotation_get_Author(IAnnotationProvider *iface, BSTR *out)
+{
+    return annotation_string(annotation_author, out);
+}
+
+static HRESULT WINAPI Annotation_get_DateTime(IAnnotationProvider *iface, BSTR *out)
+{
+    return annotation_string(L"2026-01-02T12:00:00Z", out);
+}
+
+static HRESULT WINAPI Annotation_get_Target(IAnnotationProvider *iface, IRawElementProviderSimple **out)
+{
+    if (FAILED(annotation_status))
+        return annotation_status;
+    *out = annotation_target ? &annotation_target->IRawElementProviderSimple_iface : NULL;
+    if (*out)
+        IRawElementProviderSimple_AddRef(*out);
+    return annotation_status;
+}
+
+static IAnnotationProviderVtbl AnnotationVtbl =
+{
+    Annotation_QueryInterface, Annotation_AddRef, Annotation_Release,
+    Annotation_get_Type, Annotation_get_TypeName, Annotation_get_Author, Annotation_get_DateTime,
+    Annotation_get_Target,
+};
+
+static IAnnotationProvider Annotation = {&AnnotationVtbl};
+
 static BOOL show_multiple_view, supply_views, supply_view_name;
 static unsigned int supported_view_count;
 static HRESULT view_status;
@@ -1777,6 +1852,12 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&Dock;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_AnnotationPatternId && show_annotation && provider == &Root)
+    {
+        IAnnotationProvider_AddRef(&Annotation);
+        *ret_val = (IUnknown *)&Annotation;
+        return S_OK;
     }
     if (pattern_id == UIA_MultipleViewPatternId && show_multiple_view && provider == &Root)
     {
@@ -8995,6 +9076,206 @@ START_TEST(CacheRequest)
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
     IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
+typedef HRESULT (WINAPI *annotation_string_getter)(IUIAutomationAnnotationPattern *, BSTR *);
+
+static void check_annotation_values(const char *label, IUIAutomationAnnotationPattern *pattern, BOOL cached,
+        HRESULT expected_hr, int expected_type, const WCHAR *expected_name, const WCHAR *expected_author,
+        const WCHAR *expected_date, const WCHAR *expected_target)
+{
+    static const char *const fields[] = {"type name", "author", "date and time"};
+    const IUIAutomationAnnotationPatternVtbl *vtbl = pattern->lpVtbl;
+    const WCHAR *expected_strings[] = {expected_name, expected_author, expected_date};
+    const annotation_string_getter getters[] = {
+        cached ? vtbl->get_CachedAnnotationTypeName : vtbl->get_CurrentAnnotationTypeName,
+        cached ? vtbl->get_CachedAuthor : vtbl->get_CurrentAuthor,
+        cached ? vtbl->get_CachedDateTime : vtbl->get_CurrentDateTime,
+    };
+    BSTR sentinel = (BSTR)(ULONG_PTR)1, value, name = NULL;
+    IUIAutomationElement *target_sentinel = (IUIAutomationElement *)(ULONG_PTR)1, *target = target_sentinel;
+    int type = -17;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = cached ? vtbl->get_CachedAnnotationTypeId(pattern, &type) : vtbl->get_CurrentAnnotationTypeId(pattern, &type);
+    ok(hr == expected_hr && type == expected_type, "%s type returned %#lx, %d.\n", label, hr, type);
+    for (i = 0; i < ARRAY_SIZE(getters); ++i)
+    {
+        value = sentinel;
+        hr = getters[i](pattern, &value);
+        ok(hr == expected_hr, "%s %s returned %#lx.\n", label, fields[i], hr);
+        if (FAILED(expected_hr))
+            ok(value == sentinel, "%s changed the %s output on failure.\n", label, fields[i]);
+        else if (expected_strings[i])
+            ok(value && value != sentinel && !lstrcmpW(value, expected_strings[i]),
+                    "%s %s returned an unexpected string.\n", label, fields[i]);
+        else
+            ok(!value, "%s %s returned a non-null string.\n", label, fields[i]);
+        if (value != sentinel)
+            SysFreeString(value);
+    }
+    hr = cached ? vtbl->get_CachedTarget(pattern, &target) : vtbl->get_CurrentTarget(pattern, &target);
+    ok(hr == expected_hr, "%s target returned %#lx.\n", label, hr);
+    if (FAILED(expected_hr))
+        ok(target == target_sentinel, "%s changed the target output on failure.\n", label);
+    else if (!expected_target)
+        ok(!target, "%s returned a non-null target.\n", label);
+    else
+    {
+        ok(target && target != target_sentinel, "%s did not return a target.\n", label);
+        if (target && target != target_sentinel)
+        {
+            hr = IUIAutomationElement_get_CurrentName(target, &name);
+            ok(hr == S_OK && name && !lstrcmpW(name, expected_target), "%s target name returned %#lx, %s.\n",
+                    label, hr, wine_dbgstr_w(name));
+            SysFreeString(name);
+        }
+    }
+    if (target && target != target_sentinel)
+        IUIAutomationElement_Release(target);
+}
+
+START_TEST(AnnotationPattern)
+{
+    static const PROPERTYID properties[] = {
+        UIA_AnnotationAnnotationTypeIdPropertyId, UIA_AnnotationAnnotationTypeNamePropertyId,
+        UIA_AnnotationAuthorPropertyId, UIA_AnnotationDateTimePropertyId, UIA_AnnotationTargetPropertyId,
+    };
+    static const HRESULT errors[] = { S_FALSE, E_NOTIMPL, E_ACCESSDENIED, UIA_E_ELEMENTNOTAVAILABLE };
+    static const char *const labels[] = { "S_FALSE", "unimplemented", "denied", "unavailable" };
+    static const VARTYPE types[] = { VT_I4, VT_BSTR, VT_BSTR, VT_BSTR, VT_UNKNOWN };
+    static const WCHAR type_name[] = L"Test annotation", date[] = L"2026-01-02T12:00:00Z";
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL, *cached = NULL, *pattern_only = NULL;
+    IUIAutomationAnnotationPattern *current_pattern = NULL, *cached_pattern = NULL, *partial_pattern = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    WNDCLASSW wc = {0};
+    HWND hwnd = NULL;
+    HRESULT hr;
+    unsigned int i;
+    VARIANT value;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK, "CoCreateInstance returned %#lx.\n", hr);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"AnnotationPatternTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"AnnotationPattern", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating annotation window failed.\n");
+    if (!hwnd)
+        goto done;
+    set_tree(hwnd, TRUE);
+    show_annotation = TRUE;
+    annotation_status = S_OK;
+    annotation_type = AnnotationType_Comment;
+    annotation_author = L"Original author";
+    annotation_target = &Child1;
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting annotation element returned %#lx, %p.\n", hr, root);
+    if (!root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_AnnotationPatternId,
+            &IID_IUIAutomationAnnotationPattern, (void **)&current_pattern);
+    ok(hr == S_OK && current_pattern, "Getting current annotation returned %#lx, %p.\n", hr, current_pattern);
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+    {
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, properties[i], &value);
+        ok(hr == S_OK && V_VT(&value) == types[i], "Annotation property %d returned %#lx, type %u.\n",
+                properties[i], hr, V_VT(&value));
+        VariantClear(&value);
+    }
+    if (current_pattern)
+        check_annotation_values("initial", current_pattern, FALSE, S_OK, AnnotationType_Comment,
+                type_name, L"Original author", date, L"Child1");
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating annotation cache request returned %#lx.\n", hr);
+    if (!request)
+        goto done;
+    IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+    IUIAutomationCacheRequest_AddPattern(request, UIA_AnnotationPatternId);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &pattern_only);
+    ok(hr == S_OK && pattern_only, "Annotation pattern-only cache returned %#lx, %p.\n", hr, pattern_only);
+    if (pattern_only)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(pattern_only, UIA_AnnotationPatternId,
+                &IID_IUIAutomationAnnotationPattern, (void **)&partial_pattern);
+        ok(hr == S_OK && partial_pattern, "Annotation pattern-only lookup returned %#lx, %p.\n", hr, partial_pattern);
+        if (partial_pattern)
+            check_annotation_values("not requested", partial_pattern, TRUE, E_INVALIDARG, -17,
+                    NULL, NULL, NULL, NULL);
+    }
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+        IUIAutomationCacheRequest_AddProperty(request, properties[i]);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Annotation complete cache returned %#lx, %p.\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_AnnotationPatternId,
+                &IID_IUIAutomationAnnotationPattern, (void **)&cached_pattern);
+        ok(hr == S_OK && cached_pattern, "Annotation complete lookup returned %#lx, %p.\n", hr, cached_pattern);
+    }
+
+    annotation_type = AnnotationType_FormulaError;
+    annotation_author = L"Updated author";
+    annotation_target = &Child2;
+    if (current_pattern)
+        check_annotation_values("updated", current_pattern, FALSE, S_OK, AnnotationType_FormulaError,
+                type_name, L"Updated author", date, L"Child2");
+    if (cached_pattern)
+    {
+        check_annotation_values("cache snapshot", cached_pattern, TRUE, S_OK, AnnotationType_Comment,
+                type_name, L"Original author", date, L"Child1");
+        check_annotation_values("live read from cached pattern", cached_pattern, FALSE, S_OK,
+                AnnotationType_FormulaError, type_name, L"Updated author", date, L"Child2");
+    }
+
+    annotation_author = NULL;
+    annotation_target = NULL;
+    if (current_pattern)
+    {
+        check_annotation_values("null values", current_pattern, FALSE, S_OK, AnnotationType_FormulaError,
+                type_name, NULL, date, NULL);
+        annotation_author = L"Updated author";
+        annotation_target = &Child2;
+        for (i = 0; i < ARRAY_SIZE(errors); ++i)
+        {
+            annotation_status = errors[i];
+            if (errors[i] == S_FALSE)
+                check_annotation_values(labels[i], current_pattern, FALSE, S_OK, AnnotationType_FormulaError,
+                        type_name, L"Updated author", date, L"Child2");
+            else if (errors[i] == UIA_E_ELEMENTNOTAVAILABLE)
+                check_annotation_values(labels[i], current_pattern, FALSE, errors[i], -17,
+                        NULL, NULL, NULL, NULL);
+            else
+                check_annotation_values(labels[i], current_pattern, FALSE, S_OK, AnnotationType_Unknown,
+                        L"", L"", L"", NULL);
+        }
+        hr = IUIAutomationAnnotationPattern_get_CurrentAuthor(current_pattern, NULL);
+        ok(hr == E_POINTER, "Annotation author with no output returned %#lx.\n", hr);
+    }
+
+done:
+    show_annotation = FALSE;
+    if (partial_pattern) IUIAutomationAnnotationPattern_Release(partial_pattern);
+    if (cached_pattern) IUIAutomationAnnotationPattern_Release(cached_pattern);
+    if (current_pattern) IUIAutomationAnnotationPattern_Release(current_pattern);
+    if (pattern_only) IUIAutomationElement_Release(pattern_only);
+    if (cached) IUIAutomationElement_Release(cached);
+    if (root) IUIAutomationElement_Release(root);
+    if (request) IUIAutomationCacheRequest_Release(request);
+    if (hwnd) DestroyWindow(hwnd);
+    if (wc.lpszClassName) UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (uia) IUIAutomation_Release(uia);
     CoUninitialize();
 }
 
