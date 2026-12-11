@@ -81,6 +81,17 @@ PrintingThreadProc(PLOCAL_JOB pJob)
         goto CancelledBeforePrinting;
     }
 
+    /* A job paused before its printing started waits here. Cancellation
+     * breaks the wait; resuming lets it print. */
+    while ((pJob->dwStatus & (JOB_STATUS_PAUSED | JOB_STATUS_DELETED)) == JOB_STATUS_PAUSED)
+        Sleep(100);
+
+    if (pJob->dwStatus & JOB_STATUS_DELETED)
+    {
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto CancelledBeforePrinting;
+    }
+
     // Prepare the pDocumentName parameter.
     cchPrinterName = wcslen(OpenData.pPrinterName);
     pwszPrinterAndJob = DllAllocSplMem((cchPrinterName + cchJobAppendix + cchMaxJobIdDigits + 1) * sizeof(WCHAR));
