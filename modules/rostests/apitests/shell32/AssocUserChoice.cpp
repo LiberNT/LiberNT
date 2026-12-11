@@ -12,6 +12,9 @@
 #define PROGID_A    L"LiberNT.UserChoiceTest.A"
 #define PROGID_B    L"LiberNT.UserChoiceTest.B"
 #define CHOICE_KEY  L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT L"\\UserChoice"
+#define SCHEME      L"lntuserchoice"
+#define PROGID_URL  L"LiberNT.UserChoiceTest.Url"
+#define URL_CHOICE  L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\" SCHEME L"\\UserChoice"
 
 static WCHAR ExeA[MAX_PATH], ExeB[MAX_PATH];
 
@@ -37,6 +40,9 @@ static void cleanup(void)
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" EXT);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" PROGID_A);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" PROGID_B);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\" SCHEME);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" SCHEME);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" PROGID_URL);
 }
 
 static void query(PCWSTR what, PWSTR command, DWORD cch, PWSTR progid, DWORD cchProgid, PWSTR current, DWORD cchCurrent)
@@ -105,9 +111,90 @@ static void test_make_default(void)
     ok(!lstrcmpiW(current, PROGID_B), "make default current '%ls'\n", current);
 }
 
+static void register_handler(PCWSTR name, PCWSTR tag)
+{
+    WCHAR self[MAX_PATH], key[MAX_PATH], command[MAX_PATH * 2];
+
+    GetModuleFileNameW(NULL, self, _countof(self));
+    wsprintfW(key, L"Software\\Classes\\%s\\shell\\open\\command", name);
+    wsprintfW(command, L"\"%s\" AssocUserChoice child %s \"%%1\"", self, tag);
+    set_string(key, NULL, command);
+}
+
+static void query_url(PCWSTR what, PWSTR command, DWORD cch, PWSTR current, DWORD cchCurrent)
+{
+    IApplicationAssociationRegistration *reg = NULL;
+    PWSTR association = NULL;
+    HRESULT hr;
+
+    command[0] = current[0] = UNICODE_NULL;
+    hr = AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_COMMAND, SCHEME, L"open", command, &cch);
+    ok(hr == S_OK, "%ls: ASSOCSTR_COMMAND hr 0x%lx\n", what, hr);
+    trace("%ls: ASSOCSTR_COMMAND 0x%lx '%ls'\n", what, hr, command);
+    hr = CoCreateInstance(CLSID_ApplicationAssociationRegistration, NULL, CLSCTX_INPROC_SERVER,
+                          IID_IApplicationAssociationRegistration, (void **)&reg);
+    ok(hr == S_OK, "CoCreateInstance hr 0x%lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = reg->QueryCurrentDefault(SCHEME, AT_URLPROTOCOL, AL_EFFECTIVE, &association);
+    trace("%ls: QueryCurrentDefault 0x%lx '%ls'\n", what, hr, association);
+    if (SUCCEEDED(hr) && association)
+        lstrcpynW(current, association, cchCurrent);
+    CoTaskMemFree(association);
+    reg->Release();
+}
+
+static DWORD execute_url(void)
+{
+    SHELLEXECUTEINFOW info = { sizeof(info) };
+    DWORD code = 0;
+
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    info.lpFile = SCHEME L":test";
+    info.nShow = SW_HIDE;
+    ok(ShellExecuteExW(&info), "ShellExecuteExW error %lu\n", GetLastError());
+    ok(info.hProcess != NULL, "no process\n");
+    if (!info.hProcess)
+        return 0;
+    ok(WaitForSingleObject(info.hProcess, 30000) == WAIT_OBJECT_0, "the handler did not exit\n");
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hProcess);
+    return code;
+}
+
+static void test_url_choice(void)
+{
+    WCHAR command[MAX_PATH * 2], current[MAX_PATH];
+
+    set_string(L"Software\\Classes\\" SCHEME, NULL, L"URL:LiberNT user choice test");
+    set_string(L"Software\\Classes\\" SCHEME, L"URL Protocol", L"");
+    register_handler(SCHEME, L"scheme");
+    register_handler(PROGID_URL, L"choice");
+
+    query_url(L"scheme default", command, _countof(command), current, _countof(current));
+    ok(wcsstr(command, L"child scheme") != NULL, "scheme default command '%ls'\n", command);
+    ok_long(execute_url(), 1);
+
+    set_string(URL_CHOICE, L"ProgId", PROGID_URL);
+    query_url(L"url choice", command, _countof(command), current, _countof(current));
+    ok(wcsstr(command, L"child choice") != NULL, "url choice command '%ls'\n", command);
+    ok(!lstrcmpiW(current, PROGID_URL), "url choice current '%ls'\n", current);
+    ok_long(execute_url(), 2);
+
+    set_string(URL_CHOICE, L"ProgId", L"LiberNT.UserChoiceTest.Missing");
+    query_url(L"missing url choice", command, _countof(command), current, _countof(current));
+    ok(wcsstr(command, L"child scheme") != NULL, "missing url choice command '%ls'\n", command);
+    ok_long(execute_url(), 1);
+}
+
 START_TEST(AssocUserChoice)
 {
     WCHAR command[MAX_PATH * 2], progid[MAX_PATH], current[MAX_PATH], key[MAX_PATH];
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
+
+    if (argc > 3 && !strcmp(argv[2], "child"))
+        ExitProcess(!strcmp(argv[3], "choice") ? 2 : 1);
 
     CoInitialize(NULL);
     cleanup();
@@ -137,6 +224,7 @@ START_TEST(AssocUserChoice)
 
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT);
     test_make_default();
+    test_url_choice();
 
     cleanup();
     CoUninitialize();
