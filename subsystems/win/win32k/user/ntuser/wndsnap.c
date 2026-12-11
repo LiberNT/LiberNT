@@ -7,7 +7,6 @@
  */
 
 #include <win32k.h>
-#include "multiwork.h"
 
 DBG_DEFAULT_CHANNEL(UserWinpos);
 
@@ -234,22 +233,40 @@ UINT
 GetSnapActivationPoint(PWND Wnd, POINT pt)
 {
     // TODO: SPI_GETMOUSEDOCKTHRESHOLD
-    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
-
+    RECT wa;
     if (!GetSnapSetting(bDockMoving))
         return HTNOWHERE;
-    return MultiWorkSnapEdge(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt, 0);
+    if (!UserGetSnapWorkArea(pt, 0, &wa))
+        return HTNOWHERE;
+
+    if (pt.x <= wa.left) return HTLEFT;
+    if (pt.x >= wa.right-1) return HTRIGHT;
+    if (pt.y <= wa.top) return HTTOP; /* Maximize */
+    return HTNOWHERE;
 }
 
 BOOL
 IsPointHoldingSnapEdge(UINT Edge, POINT pt)
 {
-    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+    RECT wa;
 
     if (Edge == HTNOWHERE)
         return FALSE;
-    return MultiWorkSnapEdge(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt,
-                             SNAP_RELEASE_SLACK) == Edge;
+
+    if (!UserGetSnapWorkArea(pt, SNAP_RELEASE_SLACK, &wa))
+        return FALSE;
+
+    switch (Edge)
+    {
+    case HTLEFT:
+        return pt.x <= wa.left + SNAP_RELEASE_SLACK;
+    case HTRIGHT:
+        return pt.x >= wa.right - 1 - SNAP_RELEASE_SLACK;
+    case HTTOP:
+        return pt.y <= wa.top + SNAP_RELEASE_SLACK;
+    }
+
+    return FALSE;
 }
 
 /* Windows 10 (1903?)
