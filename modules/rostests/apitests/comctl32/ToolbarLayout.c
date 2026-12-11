@@ -335,3 +335,50 @@ START_TEST(ToolbarLayout)
     DeactivateActCtx(0, Cookie);
     ReleaseActCtx(ActCtx);
 }
+
+static LONG
+MixedButtonWidth(HWND Parent, HIMAGELIST Images, PCWSTR First, PCWSTR Second)
+{
+    TBBUTTON Buttons[2] = {
+        {0, 1, TBSTATE_ENABLED, BTNS_CHECK, {0, }, 0, First ? (INT_PTR)First : -1},
+        {1, 2, TBSTATE_ENABLED, BTNS_CHECK, {0, }, 0, Second ? (INT_PTR)Second : -1},
+    };
+    HWND Toolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
+                                   WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
+                                   TBSTYLE_TRANSPARENT | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_TOP,
+                                   0, 0, 0, 0, Parent, (HMENU)7, GetModuleHandleW(NULL), NULL);
+    RECT Item = { 0 };
+
+    ok(Toolbar != NULL, "The toolbar could not be created: %lu\n", GetLastError());
+    if (!Toolbar)
+        return -1;
+    SendMessageW(Toolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    SendMessageW(Toolbar, TB_SETMAXTEXTROWS, 1, 0);
+    SendMessageW(Toolbar, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS);
+    SendMessageW(Toolbar, TB_SETIMAGELIST, 0, (LPARAM)Images);
+    SendMessageW(Toolbar, TB_ADDBUTTONSW, 2, (LPARAM)Buttons);
+    SendMessageW(Toolbar, TB_AUTOSIZE, 0, 0);
+    SendMessageW(Toolbar, TB_GETITEMRECT, 0, (LPARAM)&Item);
+    DestroyWindow(Toolbar);
+    return Item.right - Item.left;
+}
+
+START_TEST(ToolbarMixedButtons)
+{
+    HWND Parent = CreateWindowExW(0, L"STATIC", L"Mixed", WS_POPUP, 0, 0, 400, 100, NULL, NULL, NULL, NULL);
+    HIMAGELIST Images = ImageList_Create(16, 16, ILC_COLOR32, 2, 0);
+    LONG None, Short, Long;
+
+    ok(Parent != NULL && Images != NULL, "The test window or image list could not be created\n");
+    if (!Parent || !Images)
+        return;
+    ImageList_SetImageCount(Images, 2);
+    None = MixedButtonWidth(Parent, Images, NULL, NULL);
+    Short = MixedButtonWidth(Parent, Images, L"Details", L"Large");
+    Long = MixedButtonWidth(Parent, Images, L"A much longer label for the details view", L"Large icons view");
+    ok(None == 24, "A mixed button without a label is %ld pixels wide instead of the 24 of its 16 pixel image\n", None);
+    ok(Short == None, "A mixed button with a hidden short label is %ld pixels wide instead of %ld\n", Short, None);
+    ok(Long == None, "A mixed button with a hidden long label is %ld pixels wide instead of %ld\n", Long, None);
+    ImageList_Destroy(Images);
+    DestroyWindow(Parent);
+}
