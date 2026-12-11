@@ -404,3 +404,91 @@ START_TEST(DragDrop)
 
     CoUninitialize();
 }
+
+static const DWORD AltDragEffects[] = {D_COPY | D_MOVE, D_COPY | D_MOVE | D_LINK, D_LINK};
+
+static void CheckAltDragEnter(IDropTarget *Target, IDataObject *Data)
+{
+    const POINTL Point = {0, 0};
+
+    for (DWORD Allowed : AltDragEffects)
+    {
+        DWORD Effect = Allowed;
+        HRESULT Result = Target->DragEnter(Data, MK_LBUTTON | MK_ALT, Point, &Effect);
+        ok_eq_hex(Result, S_OK);
+        if (FAILED(Result))
+            continue;
+        ok_eq_ulong(Effect, Allowed & D_LINK);
+        ok_eq_hex(Target->DragLeave(), S_OK);
+    }
+}
+
+static void TestAltDragDrop(void)
+{
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH], Source[MAX_PATH], Destination[MAX_PATH];
+
+    DWORD Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"dnd", 0, Root))
+    {
+        skip("Could not create a temporary directory name\n");
+        return;
+    }
+
+    DeleteFileW(Root);
+    *wcsrchr(Root, L'.') = 0;
+    if (!CreateDirectoryW(Root, NULL))
+    {
+        skip("Could not create the temporary directory: %lu\n", GetLastError());
+        return;
+    }
+
+    _snwprintf(Source, ARRAYSIZE(Source), L"%ls\\AltDragSource.txt", Root);
+    _snwprintf(Destination, ARRAYSIZE(Destination), L"%ls\\Target", Root);
+    HANDLE File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Could not create the temporary file: %lu\n", GetLastError());
+    BOOL Ready = File != INVALID_HANDLE_VALUE;
+    if (Ready)
+    {
+        CloseHandle(File);
+        Ready = CreateDirectoryW(Destination, NULL);
+        ok(Ready, "Could not create the target directory: %lu\n", GetLastError());
+    }
+    if (Ready)
+    {
+        CComPtr<IDataObject> Data;
+        CComPtr<IShellFolder> Folder, Desktop;
+        CComPtr<IDropTarget> Target;
+        HRESULT Result = GetUIObjectOfPath(Source, IID_IDataObject, (void **)&Data);
+        ok_eq_hex(Result, S_OK);
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> Pidl(ILCreateFromPathW(Destination));
+        ok(!!Pidl, "Could not parse the target path\n");
+        if (SUCCEEDED(Result) && Pidl)
+        {
+            Result = SHGetDesktopFolder(&Desktop);
+            if (SUCCEEDED(Result))
+                Result = Desktop->BindToObject(Pidl, NULL, IID_IShellFolder, (void **)&Folder);
+            if (SUCCEEDED(Result))
+                Result = Folder->CreateViewObject(NULL, IID_IDropTarget, (void **)&Target);
+            ok_eq_hex(Result, S_OK);
+            if (SUCCEEDED(Result))
+            {
+                CheckAltDragEnter(Target, Data);
+            }
+        }
+    }
+
+    DeleteFileW(Source);
+    RemoveDirectoryW(Destination);
+    RemoveDirectoryW(Root);
+}
+
+START_TEST(DragDropAlt)
+{
+    HRESULT Result = OleInitialize(NULL);
+    ok(SUCCEEDED(Result), "OleInitialize returned %#lx\n", Result);
+    if (SUCCEEDED(Result))
+    {
+        TestAltDragDrop();
+        OleUninitialize();
+    }
+}

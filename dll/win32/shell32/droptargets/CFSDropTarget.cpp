@@ -29,6 +29,11 @@ WINE_DEFAULT_DEBUG_CHANNEL (shell);
 #define D_MOVE DROPEFFECT_MOVE
 #define D_LINK DROPEFFECT_LINK
 
+static bool IsAltShortcutDrag(DWORD keyState)
+{
+    return (keyState & (MK_ALT | MK_CONTROL | MK_SHIFT)) == MK_ALT;
+}
+
 static void SHELL_StripIllegalFsNameCharacters(_Inout_ LPWSTR Buf)
 {
     for (LPWSTR src = Buf, dst = src;;)
@@ -705,7 +710,6 @@ BOOL CFSDropTarget::_QueryDrop(DWORD dwKeyState, LPDWORD pdwEffect)
     DWORD dwEffect = m_dwDefaultEffect;
 
     *pdwEffect = DROPEFFECT_NONE;
-
     if (m_fAcceptFmt) { /* Does our interpretation of the keystate ... */
         *pdwEffect = KeyStateToDropEffect(dwKeyState);
 
@@ -944,6 +948,8 @@ HRESULT WINAPI CFSDropTarget::DragEnter(IDataObject *pDataObject,
 
     if (!m_fAcceptFmt)
         m_AllowedEffects = DROPEFFECT_NONE;
+    else if (IsAltShortcutDrag(dwKeyState))
+        *pdwEffect = DROPEFFECT_LINK;
     else
         *pdwEffect = m_dwDefaultEffect;
     *pdwEffect &= m_AllowedEffects;
