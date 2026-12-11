@@ -521,7 +521,16 @@ typedef void WINAPI UiaEventCallback(struct UiaEventArgs *pArgs,SAFEARRAY *pRequ
 HRESULT WINAPI UiaGetReservedMixedAttributeValue(IUnknown **value);
 HRESULT WINAPI UiaGetReservedNotSupportedValue(IUnknown **value);
 int WINAPI UiaLookupId(enum AutomationIdentifierType type, const GUID *guid);
+HRESULT WINAPI UiaGetPatternProvider(HUIANODE node, PATTERNID id, HUIAPATTERNOBJECT *out);
+HRESULT WINAPI UiaHPatternObjectFromVariant(VARIANT *value, HUIAPATTERNOBJECT *out);
 BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT hobj);
+HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern);
+struct IAccessible;
+HRESULT WINAPI LegacyIAccessiblePattern_GetIAccessible(HUIAPATTERNOBJECT pattern, struct IAccessible **out);
+HRESULT WINAPI LegacyIAccessiblePattern_Select(HUIAPATTERNOBJECT pattern, LONG flags);
+HRESULT WINAPI LegacyIAccessiblePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value);
 HRESULT WINAPI UiaRaiseAsyncContentLoadedEvent(IRawElementProviderSimple *provider,
         enum AsyncContentLoadedState async_content_loaded_state, double percent_complete);
 HRESULT WINAPI UiaRaiseAutomationEvent(IRawElementProviderSimple *provider, EVENTID id);

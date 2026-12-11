@@ -284,6 +284,7 @@ HRESULT uia_find(HUIANODE node, struct UiaFindParams *find_params, struct UiaCac
         SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs);
 HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache);
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
+IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
 HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, HWND host, BOOL is_root, IUnknown **out);
 
 /* uia_provider.c */

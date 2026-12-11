@@ -7,12 +7,12 @@
 @ stub ExpandCollapsePattern_Expand
 @ stub GridPattern_GetItem
 #@ stub IgnoreLeaksInCurrentlyTrackedMemory
-@ stub InvokePattern_Invoke
+@ stdcall InvokePattern_Invoke(ptr)
 @ stub ItemContainerPattern_FindItemByProperty
-@ stub LegacyIAccessiblePattern_DoDefaultAction
-@ stub LegacyIAccessiblePattern_GetIAccessible
-@ stub LegacyIAccessiblePattern_Select
-@ stub LegacyIAccessiblePattern_SetValue
+@ stdcall LegacyIAccessiblePattern_DoDefaultAction(ptr)
+@ stdcall LegacyIAccessiblePattern_GetIAccessible(ptr ptr)
+@ stdcall LegacyIAccessiblePattern_Select(ptr long)
+@ stdcall LegacyIAccessiblePattern_SetValue(ptr wstr)
 @ stub MultipleViewPattern_GetViewName
 @ stub MultipleViewPattern_SetCurrentView
 #@ stub PostTestCheckForLeaks
@@ -49,7 +49,7 @@
 @ stub TextRange_RemoveFromSelection
 @ stub TextRange_ScrollIntoView
 @ stub TextRange_Select
-@ stub TogglePattern_Toggle
+@ stdcall TogglePattern_Toggle(ptr)
 @ stub TransformPattern_Move
 @ stub TransformPattern_Resize
 @ stub TransformPattern_Rotate
@@ -61,14 +61,14 @@
 @ stdcall UiaEventRemoveWindow(ptr long)
 @ stdcall UiaFind(ptr ptr ptr ptr ptr ptr)
 @ stub UiaGetErrorDescription
-@ stub UiaGetPatternProvider
+@ stdcall UiaGetPatternProvider(ptr long ptr)
 @ stdcall UiaGetPropertyValue(ptr long ptr)
 @ stdcall UiaGetReservedMixedAttributeValue(ptr)
 @ stdcall UiaGetReservedNotSupportedValue(ptr)
 @ stdcall UiaGetRootNode(ptr)
 @ stdcall UiaGetRuntimeId(ptr ptr)
 @ stdcall UiaGetUpdatedCache(ptr ptr long ptr ptr ptr)
-@ stub UiaHPatternObjectFromVariant
+@ stdcall UiaHPatternObjectFromVariant(ptr ptr)
 @ stub UiaHTextRangeFromVariant
 @ stdcall UiaHUiaNodeFromVariant(ptr ptr)
 @ stdcall UiaHasServerSideProvider(long)

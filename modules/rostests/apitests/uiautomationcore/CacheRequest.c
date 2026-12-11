@@ -14,6 +14,7 @@
 #include <initguid.h>
 #include <ole2.h>
 #include <uiautomation.h>
+#include <pseh/pseh2.h>
 
 struct TestProvider
 {
@@ -2991,6 +2992,157 @@ static void test_pattern_cache_wire(HWND hwnd)
     Root.support_toggle = FALSE;
 }
 
+static void test_native_pattern_actions(HWND hwnd)
+{
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *pattern_from_variant)(VARIANT *, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *invoke)(HUIAPATTERNOBJECT), (WINAPI *toggle)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *do_default_action)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *get_accessible)(HUIAPATTERNOBJECT, IAccessible **);
+    HRESULT (WINAPI *select)(HUIAPATTERNOBJECT, LONG), (WINAPI *set_value)(HUIAPATTERNOBJECT, LPCWSTR);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    static const HRESULT results[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_ELEMENTNOTENABLED};
+    PATTERNID patterns[] = {UIA_InvokePatternId, UIA_TogglePatternId};
+    struct UiaCondition condition = {ConditionType_True};
+    struct UiaCacheRequest request = {&condition, TreeScope_Element, NULL, 0, patterns, ARRAY_SIZE(patterns)};
+    HUIAPATTERNOBJECT live[3] = {0}, cached[2] = {0}, pattern = NULL;
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HUIANODE node = NULL, cached_node = NULL;
+    IAccessible *accessible = NULL;
+    SAFEARRAY *cache = NULL;
+    BSTR tree = NULL;
+    unsigned int i;
+    LONG index[] = {0, 0};
+    VARIANT value;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    pattern_from_variant = (void *)GetProcAddress(module, "UiaHPatternObjectFromVariant");
+    invoke = (void *)GetProcAddress(module, "InvokePattern_Invoke");
+    toggle = (void *)GetProcAddress(module, "TogglePattern_Toggle");
+    do_default_action = (void *)GetProcAddress(module, "LegacyIAccessiblePattern_DoDefaultAction");
+    get_accessible = (void *)GetProcAddress(module, "LegacyIAccessiblePattern_GetIAccessible");
+    select = (void *)GetProcAddress(module, "LegacyIAccessiblePattern_Select");
+    set_value = (void *)GetProcAddress(module, "LegacyIAccessiblePattern_SetValue");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && pattern_from_variant && invoke && toggle && do_default_action && get_accessible &&
+            select && set_value && release_pattern, "Missing a native pattern export\n");
+    if (!get_pattern || !pattern_from_variant || !invoke || !toggle || !do_default_action || !get_accessible ||
+            !select || !set_value || !release_pattern)
+        return;
+
+    set_tree(hwnd, FALSE);
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Obtaining a native pattern source returned %#lx, %p\n", hr, node);
+    if (!node)
+        return;
+
+    _SEH2_TRY
+    {
+        hr = get_pattern(node, UIA_InvokePatternId, &pattern);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        hr = E_NOTIMPL;
+    }
+    _SEH2_END;
+    ok(hr == S_OK && !pattern, "Looking up unsupported Invoke returned %#lx, %p\n", hr, pattern);
+    if (hr == E_NOTIMPL)
+        goto done;
+    if (pattern)
+        release_pattern(pattern);
+
+    pattern = (HUIAPATTERNOBJECT)(UINT_PTR)1;
+    hr = get_pattern(node, -1, &pattern);
+    ok(hr == E_INVALIDARG && !pattern, "Looking up an unknown pattern returned %#lx, %p\n", hr, pattern);
+
+    Root.support_invoke = Root.support_toggle = Root.support_legacy = TRUE;
+    for (i = 0; i < ARRAY_SIZE(patterns); i++)
+    {
+        hr = get_pattern(node, patterns[i], &live[i]);
+        ok(hr == S_OK && live[i], "Looking up pattern %d returned %#lx, %p\n", patterns[i], hr, live[i]);
+    }
+    hr = get_pattern(node, UIA_LegacyIAccessiblePatternId, &live[2]);
+    ok(hr == S_OK && live[2], "Looking up LegacyIAccessible returned %#lx, %p\n", hr, live[2]);
+
+    request.automationElementMode = AutomationElementMode_None;
+    hr = UiaGetUpdatedCache(node, &request, NormalizeState_None, NULL, &cache, &tree);
+    ok(hr == S_OK && cache, "Obtaining native cached patterns returned %#lx, %p\n", hr, cache);
+    if (cache)
+    {
+        VariantInit(&value);
+        if (SUCCEEDED(SafeArrayGetElement(cache, index, &value)) && V_VT(&value) != VT_EMPTY &&
+                SUCCEEDED(UiaHUiaNodeFromVariant(&value, &cached_node)))
+            UiaNodeRelease(cached_node);
+        VariantClear(&value);
+
+        for (i = 0; i < ARRAY_SIZE(patterns); i++)
+        {
+            index[1] = i + 1;
+            VariantInit(&value);
+            hr = SafeArrayGetElement(cache, index, &value);
+            ok(hr == S_OK, "Reading the cached pattern %d returned %#lx\n", patterns[i], hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = pattern_from_variant(&value, &cached[i]);
+                ok(hr == S_OK && cached[i], "Converting the cached pattern %d returned %#lx, %p\n",
+                        patterns[i], hr, cached[i]);
+            }
+            VariantClear(&value);
+        }
+        SafeArrayDestroy(cache);
+    }
+    SysFreeString(tree);
+
+    UiaNodeRelease(node);
+    node = NULL;
+    Root.support_invoke = Root.support_toggle = Root.support_legacy = FALSE;
+    if (live[0] && live[1] && live[2] && cached[0] && cached[1])
+    {
+        for (i = 0; i < ARRAY_SIZE(results); i++)
+        {
+            invoke_result = toggle_result = legacy_action_result = results[i];
+            invoke_calls = toggle_calls = legacy_default_calls = 0;
+            legacy_select_flags = 0;
+            legacy_set_value[0] = 0;
+
+            hr = invoke(live[0]);
+            ok(hr == results[i] && invoke_calls == 1, "Live Invoke returned %#lx, calls %ld\n", hr, invoke_calls);
+            hr = invoke(cached[0]);
+            ok(hr == results[i] && invoke_calls == 2, "Cached Invoke returned %#lx, calls %ld\n", hr, invoke_calls);
+            hr = toggle(live[1]);
+            ok(hr == results[i] && toggle_calls == 1, "Live Toggle returned %#lx, calls %ld\n", hr, toggle_calls);
+            hr = toggle(cached[1]);
+            ok(hr == results[i] && toggle_calls == 2, "Cached Toggle returned %#lx, calls %ld\n", hr, toggle_calls);
+            hr = do_default_action(live[2]);
+            ok(hr == results[i] && legacy_default_calls == 1, "Native default action returned %#lx, calls %u\n",
+                    hr, legacy_default_calls);
+            hr = select(live[2], SELFLAG_TAKEFOCUS);
+            ok(hr == results[i] && legacy_select_flags == SELFLAG_TAKEFOCUS,
+                    "Native select returned %#lx, flags %#lx\n", hr, legacy_select_flags);
+            hr = set_value(live[2], L"native value");
+            ok(hr == results[i] && !wcscmp(legacy_set_value, L"native value"),
+                    "Native SetValue returned %#lx with value %s\n", hr, wine_dbgstr_w(legacy_set_value));
+        }
+        hr = get_accessible(live[2], &accessible);
+        ok(hr == S_FALSE && !accessible, "Native GetIAccessible returned %#lx, %p\n", hr, accessible);
+        if (accessible)
+            IAccessible_Release(accessible);
+        invoke_result = toggle_result = legacy_action_result = S_OK;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(live); i++)
+        if (live[i])
+            ok(release_pattern(live[i]), "Release of live pattern %u failed\n", i);
+    for (i = 0; i < ARRAY_SIZE(cached); i++)
+        if (cached[i])
+            ok(release_pattern(cached[i]), "Release of cached pattern %u failed\n", i);
+
+done:
+    if (node)
+        UiaNodeRelease(node);
+}
+
 static void test_mixed_cached_patterns(IUIAutomation *uia, HWND hwnd)
 {
     IUIAutomationElement *element = NULL, *cached = NULL;
@@ -3293,6 +3445,7 @@ START_TEST(CacheRequest)
     test_hosted_legacy_toggle_state(uia, hwnd);
     test_cached_patterns(uia, hwnd);
     test_pattern_cache_wire(hwnd);
+    test_native_pattern_actions(hwnd);
     test_mixed_cached_patterns(uia, hwnd);
     test_pattern_cache_paths(uia, hwnd);
 

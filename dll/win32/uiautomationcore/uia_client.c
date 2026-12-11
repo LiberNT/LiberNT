@@ -4191,6 +4191,100 @@ exit:
 }
 #endif
 
+struct uia_pattern_object
+{
+    IUnknown IUnknown_iface;
+    LONG ref;
+    PATTERNID id;
+    IUnknown *provider;
+};
+
+static struct uia_pattern_object *impl_from_pattern_object(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_pattern_object, IUnknown_iface);
+}
+
+static HRESULT WINAPI uia_pattern_object_QueryInterface(IUnknown *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_pattern_object_AddRef(IUnknown *iface)
+{
+    struct uia_pattern_object *object = impl_from_pattern_object(iface);
+
+    return InterlockedIncrement(&object->ref);
+}
+
+static ULONG WINAPI uia_pattern_object_Release(IUnknown *iface)
+{
+    struct uia_pattern_object *object = impl_from_pattern_object(iface);
+    ULONG ref = InterlockedDecrement(&object->ref);
+
+    if (!ref)
+    {
+        IUnknown_Release(object->provider);
+        free(object);
+    }
+    return ref;
+}
+
+static const IUnknownVtbl uia_pattern_object_vtbl =
+{
+    uia_pattern_object_QueryInterface,
+    uia_pattern_object_AddRef,
+    uia_pattern_object_Release,
+};
+
+static struct uia_pattern_object *uia_pattern_object_from_handle(HUIAPATTERNOBJECT handle)
+{
+    IUnknown *object = (IUnknown *)handle;
+
+    return object && object->lpVtbl == &uia_pattern_object_vtbl ? impl_from_pattern_object(object) : NULL;
+}
+
+IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id)
+{
+    struct uia_pattern_object *object = uia_pattern_object_from_handle(handle);
+
+    return object && object->id == id ? object->provider : NULL;
+}
+
+static HRESULT uia_create_pattern_object(HUIANODE node, PATTERNID id, IUnknown **out)
+{
+    struct uia_pattern_object *object;
+    IUnknown *provider = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)node, id, &provider);
+    if (FAILED(hr) || !provider)
+    {
+        if (provider)
+            IUnknown_Release(provider);
+        return hr;
+    }
+
+    if (!(object = calloc(1, sizeof(*object))))
+    {
+        IUnknown_Release(provider);
+        return E_OUTOFMEMORY;
+    }
+
+    object->IUnknown_iface.lpVtbl = &uia_pattern_object_vtbl;
+    object->ref = 1;
+    object->id = id;
+    object->provider = provider;
+    *out = (IUnknown *)object;
+    return S_OK;
+}
+
 /***********************************************************************
  *          UiaGetUpdatedCache (uiautomationcore.@)
  */
@@ -4318,7 +4412,7 @@ HRESULT uia_get_updated_cache(HUIANODE huianode, struct UiaCacheRequest *cache_r
     {
         IUnknown *provider = NULL;
 
-        hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)ret_node, cache_req->pPatterns[i], &provider);
+        hr = uia_create_pattern_object(ret_node, cache_req->pPatterns[i], &provider);
         if (SUCCEEDED(hr) && provider)
         {
             has_pattern = TRUE;
@@ -4442,11 +4536,108 @@ HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **o
 
 BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT pattern)
 {
-    if (!pattern)
+    struct uia_pattern_object *object = uia_pattern_object_from_handle(pattern);
+
+    if (!object)
         return FALSE;
 
-    IUnknown_Release((IUnknown *)pattern);
+    IUnknown_Release(&object->IUnknown_iface);
     return TRUE;
+}
+
+HRESULT WINAPI UiaGetPatternProvider(HUIANODE node, PATTERNID id, HUIAPATTERNOBJECT *out)
+{
+    IUnknown *object;
+    HRESULT hr;
+
+    TRACE("(%p, %d, %p)\n", node, id, out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!node || !uia_pattern_info_from_id(id))
+        return E_INVALIDARG;
+
+    hr = uia_create_pattern_object(node, id, &object);
+    *out = (HUIAPATTERNOBJECT)object;
+    return hr;
+}
+
+HRESULT WINAPI UiaHPatternObjectFromVariant(VARIANT *value, HUIAPATTERNOBJECT *out)
+{
+    const VARTYPE expected_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+
+    TRACE("(%p, %p)\n", value, out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!value || V_VT(value) != expected_type)
+        return E_INVALIDARG;
+
+    *out = (HUIAPATTERNOBJECT)(UINT_PTR)(expected_type == VT_I8 ? V_I8(value) : (UINT32)V_I4(value));
+    return S_OK;
+}
+
+HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern)
+{
+    IInvokeProvider *provider = (IInvokeProvider *)uia_pattern_object_provider(pattern, UIA_InvokePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IInvokeProvider_Invoke(provider);
+}
+
+HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern)
+{
+    IToggleProvider *provider = (IToggleProvider *)uia_pattern_object_provider(pattern, UIA_TogglePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IToggleProvider_Toggle(provider);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_DoDefaultAction(provider);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_GetIAccessible(HUIAPATTERNOBJECT pattern, IAccessible **out)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_GetIAccessible(provider, out);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_Select(HUIAPATTERNOBJECT pattern, LONG flags)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_Select(provider, flags);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_SetValue(provider, value);
 }
 
 /***********************************************************************

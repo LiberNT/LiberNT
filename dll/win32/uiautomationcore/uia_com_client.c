@@ -1697,7 +1697,7 @@ struct uia_cache_property {
 struct uia_cached_pattern
 {
     PATTERNID id;
-    IUnknown *provider;
+    IUnknown *object;
 };
 
 struct uia_element {
@@ -1765,8 +1765,8 @@ static ULONG WINAPI uia_element_Release(IUIAutomationElement9 *iface)
         for (i = 0; i < element->cached_props_count; i++)
             VariantClear(&element->cached_props[i].prop_val);
         for (i = 0; i < element->cached_patterns_count; i++)
-            if (element->cached_patterns[i].provider)
-                IUnknown_Release(element->cached_patterns[i].provider);
+            if (element->cached_patterns[i].object)
+                IUnknown_Release(element->cached_patterns[i].object);
 
 #ifdef __REACTOS__
         {
@@ -2988,11 +2988,13 @@ static HRESULT WINAPI uia_element_GetCachedPattern(IUIAutomationElement9 *iface,
     for (i = 0; i < element->cached_patterns_count; i++)
     {
         struct uia_cached_pattern *pattern = &element->cached_patterns[i];
+        IUnknown *provider;
 
         if (pattern->id != pattern_id)
             continue;
-        if (pattern->provider)
-            return uia_element_create_pattern(iface, pattern_id, pattern->provider, TRUE, out_pattern);
+        provider = uia_pattern_object_provider((HUIAPATTERNOBJECT)pattern->object, pattern_id);
+        if (provider)
+            return uia_element_create_pattern(iface, pattern_id, provider, TRUE, out_pattern);
         break;
     }
 
@@ -4512,7 +4514,7 @@ static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, B
 
             elem_data->cached_patterns[i].id = cache_req->pPatterns[i];
             if (V_VT(&v) == VT_UNKNOWN)
-                elem_data->cached_patterns[i].provider = V_UNKNOWN(&v);
+                elem_data->cached_patterns[i].object = V_UNKNOWN(&v);
             VariantInit(&v);
         }
     }
