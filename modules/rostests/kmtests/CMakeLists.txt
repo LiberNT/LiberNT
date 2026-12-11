@@ -287,6 +287,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoModern.c
     ntos_io/IoNullDeviceKM.c
     ntos_io/IoVolume.c
+    ntos_io/IoVolumeFullSizeEx.c
     ntos_io/IoWmiAcpi.c
     ntos_io/ZwWriteFileAppend.c
     ntos_kd/KdBootLog.c
