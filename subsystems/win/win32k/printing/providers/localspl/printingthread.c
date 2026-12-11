@@ -72,16 +72,27 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     // Let other functions use the Print Processor as well while it's opened.
     // Published with release ordering: the cancellation handshake relies on
-    // this store being visible before the deleted-flag check below, on every
+    // this store being visible before the deleting-flag check below, on every
     // architecture.
     InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, hPrintProcessor);
 
     /* If the job was cancelled before printing even started, this is the last
-     * checkpoint: the cancelling side publishes JOB_STATUS_DELETED before it
+     * checkpoint: the cancelling side publishes JOB_STATUS_DELETING before it
      * looks at the print processor handle, so a cancellation cannot slip
      * through both checkpoints unnoticed. Reclaim the job here, because no
      * port completion will ever be signalled for it. */
-    if (pJob->dwStatus & JOB_STATUS_DELETED)
+    if (pJob->dwStatus & JOB_STATUS_DELETING)
+    {
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto CancelledBeforePrinting;
+    }
+
+    /* A job paused before its printing started waits here. Cancellation
+     * breaks the wait; resuming lets it print. */
+    while ((pJob->dwStatus & (JOB_STATUS_PAUSED | JOB_STATUS_DELETING)) == JOB_STATUS_PAUSED)
+        Sleep(100);
+
+    if (pJob->dwStatus & JOB_STATUS_DELETING)
     {
         dwErrorCode = ERROR_PRINT_CANCELLED;
         goto CancelledBeforePrinting;
