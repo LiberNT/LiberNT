@@ -120,6 +120,18 @@ START_TEST(commandline)
        Output);
 }
 
+static BOOL HelperListHasContext(PCSTR Output, PCSTR Guid, PCSTR Context)
+{
+    PCSTR Line = strstr(Output, Guid);
+    SIZE_T Length, ContextLength = strlen(Context);
+
+    if (!Line)
+        return FALSE;
+    Length = strcspn(Line, "\r\n");
+    return Length > ContextLength + 1 && Line[Length - ContextLength - 1] == ' ' &&
+           !strncmp(Line + Length - ContextLength, Context, ContextLength);
+}
+
 START_TEST(wlan)
 {
     static const char ServiceStopped[] = "The Wireless AutoConfig Service (wlansvc) is not running.";
@@ -142,6 +154,15 @@ START_TEST(wlan)
         skip("The WLAN output check needs an English user interface\n");
         return;
     }
+    if (!LoadLibraryExW(L"wlanapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))
+    {
+        skip("The wireless LAN API is not installed\n");
+        return;
+    }
+
+    ExitCode = RunNetsh(L"show helper", "", Output, sizeof(Output));
+    ok(ExitCode == 0 && HelperListHasContext(Output, "{D424E730-1DB7-4287-8C9B-0774F5AD0576}", "wlan"),
+       "Helper list returned %lu and printed \"%s\".\n", ExitCode, Output);
 
     ExitCode = RunNetsh(L"wlan show interfaces /?", "", Output, sizeof(Output));
     ok(ExitCode == 0 && strstr(Output, "Usage:") && strstr(Output, "show interfaces"),
