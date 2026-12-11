@@ -1283,7 +1283,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
         result_format = integer_destination ? _FpFormatI32 :
                         single_float_operands ? _FpFormatFp32 : _FpFormatFp64;
-        result = integer_destination ? 0 : operand1;
+        result = integer_destination || (operation == _FpCodeSquareRoot && (cause_flags & 16)) ?
+                 0 : operand1;
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, result_format);
     }
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
