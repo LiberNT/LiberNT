@@ -169,6 +169,23 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSetsSourceVisibility(
     return VidPnCommitted && SourceInRange && MiniportSetsVisibility;
 }
 
+/* A source off the desktop has no path, so its output is switched off as Windows does */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreKeepsSourcePath(_In_ ULONG SourceId, _In_ ULONG OffDesktopSources)
+{
+    return SourceId >= 32 || (OffDesktopSources & (1UL << SourceId)) == 0;
+}
+
+/* Without an output the adapter lists one stand-in mode, which must not hide the modes of the source that left the desktop */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreListsKeptModes(
+    _In_ BOOLEAN Kept,
+    _In_ BOOLEAN QueriesKeptSource,
+    _In_ BOOLEAN QueriesAdapter,
+    _In_ BOOLEAN Listed,
+    _In_ BOOLEAN ListedForOutput)
+{
+    return Kept && (QueriesKeptSource || (QueriesAdapter && (!Listed || !ListedForOutput)));
+}
+
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSessionHearsMonitorEvent(
     _In_ BOOLEAN VidPnCommitted,
     _In_ BOOLEAN HeadlessDesktop)

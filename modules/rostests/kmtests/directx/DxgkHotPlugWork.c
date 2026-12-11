@@ -190,6 +190,21 @@ static VOID DxgkHotPlugWorkTestSourceLeavesDesktop(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreSetsSourceVisibility(TRUE, TRUE, FALSE), "a miniport without the visibility DDI is not asked");
 }
 
+static VOID DxgkHotPlugWorkTestSourceOffDesktopLosesPath(VOID)
+{
+    ok_bool_false(DxgkHotPlugWorkCoreKeepsSourcePath(0, 1UL << 0), "the output of a source off the desktop is switched off");
+    ok_bool_false(DxgkHotPlugWorkCoreKeepsSourcePath(31, 1UL << 31), "the last source off the desktop loses its output too");
+    ok_bool_true(DxgkHotPlugWorkCoreKeepsSourcePath(1, 1UL << 0), "another source of the adapter keeps its output");
+    ok_bool_true(DxgkHotPlugWorkCoreKeepsSourcePath(0, 0), "a source on the desktop keeps its output");
+    ok_bool_true(DxgkHotPlugWorkCoreListsKeptModes(TRUE, FALSE, TRUE, TRUE, FALSE), "the stand-in mode of an adapter without an output does not hide the kept modes");
+    ok_bool_true(DxgkHotPlugWorkCoreListsKeptModes(TRUE, FALSE, TRUE, FALSE, FALSE), "an adapter that lists nothing lists the kept modes");
+    ok_bool_false(DxgkHotPlugWorkCoreListsKeptModes(TRUE, FALSE, TRUE, TRUE, TRUE), "another output of the adapter lists its own modes");
+    ok_bool_false(DxgkHotPlugWorkCoreListsKeptModes(FALSE, FALSE, TRUE, TRUE, FALSE), "an adapter without kept modes lists its stand-in mode");
+    ok_bool_true(DxgkHotPlugWorkCoreListsKeptModes(TRUE, TRUE, FALSE, TRUE, FALSE), "the source that left the desktop lists its kept modes");
+    ok_bool_false(DxgkHotPlugWorkCoreListsKeptModes(TRUE, FALSE, FALSE, TRUE, FALSE), "another source asked for by itself lists its own mode");
+    ok_bool_false(DxgkHotPlugWorkCoreListsKeptModes(TRUE, FALSE, FALSE, FALSE, FALSE), "another source without modes does not list the kept ones");
+}
+
 static VOID DxgkHotPlugWorkTestMonitorOnDetachedDisplay(VOID)
 {
     ok_bool_true(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(FALSE), "a monitor on a display the session never opened is announced to the desktop");
@@ -269,6 +284,7 @@ START_TEST(DxgkHotPlugWork)
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestSourceLeavesDesktop();
+    DxgkHotPlugWorkTestSourceOffDesktopLosesPath();
     DxgkHotPlugWorkTestEmptyTopologyCommit();
     DxgkHotPlugWorkTestCoalescing();
     DxgkHotPlugWorkTestDrainWithoutRebuild();
