@@ -2486,6 +2486,7 @@ BOOL
 WINAPI
 IsThreadDesktopComposited(VOID)
 {
+    /* FIXME: reports the global composition state instead of the calling thread's desktop */
     return NtUserCallOneParam(0, ONEPARAM_ROUTINE_DWMISENABLED) != 0;
 }
 
