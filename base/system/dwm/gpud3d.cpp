@@ -2141,6 +2141,18 @@ FinishPrepare(void)
     return FALSE;
 }
 
+BOOL
+DwmD3dDeviceReady(void)
+{
+    if (State.Active)
+        return TRUE;
+    if (DwmGpuPrepareRunning(&State.Prepare))
+        return FALSE;
+    if (DwmGpuPrepareStarted(&State.Prepare))
+        return FinishPrepare();
+    return State.Device != NULL && State.PreparedAdapter != NULL;
+}
+
 static BOOL
 PrepareDevice(void *Context)
 {

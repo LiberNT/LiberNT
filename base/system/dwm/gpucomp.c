@@ -25,6 +25,12 @@ DwmGpuComposePreparing(void)
 }
 
 BOOL
+DwmGpuComposeDeviceReady(void)
+{
+    return DwmD3dDeviceReady();
+}
+
+BOOL
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
     return DwmD3dIsActive() || DwmD3dInitialize(Width, Height);
