@@ -162,6 +162,7 @@ extern void func_NtQueryLicenseValue(void);
 extern void func_NtQuerySystemInformation(void);
 extern void func_NativeProcessorArchitecture(void);
 extern void func_FullPhysicalPages(void);
+extern void func_BasicMemoryPerformance(void);
 extern void func_NtQuerySystemMemoryInformation(void);
 extern void func_NtQueryValueKey(void);
 extern void func_NtQueryVolumeInformationFile(void);
@@ -489,7 +490,8 @@ const struct test winetest_testlist[] =
     { "NtQueryLicenseValue",            func_NtQueryLicenseValue },
     { "NtQuerySystemInformation",       func_NtQuerySystemInformation },
     { "NativeProcessorArchitecture",   func_NativeProcessorArchitecture },
-    { "FullPhysicalPages",             func_FullPhysicalPages },
+    { "FullPhysicalPages",              func_FullPhysicalPages },
+    { "BasicMemoryPerformance",         func_BasicMemoryPerformance },
     { "NtQuerySystemMemoryInformation", func_NtQuerySystemMemoryInformation },
     { "NtQueryValueKey",                func_NtQueryValueKey },
     { "NtQueryVolumeInformationFile",   func_NtQueryVolumeInformationFile },
