@@ -5,11 +5,16 @@
 extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
+extern void func_CaptionTitle(void);
+extern void func_ClientCaptionButtons(void);
+extern void func_ThemeChangePlates(void);
+extern void func_ThemeChangeOrder(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
+extern void func_FrameMica(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_CustomCaptionInset(void);
 extern void func_MenuTheme(void);
@@ -43,8 +48,13 @@ const struct test winetest_testlist[] =
     { "ButtonTheme", func_ButtonTheme },
     { "CaptionGlyphs", func_CaptionGlyphs },
     { "ClassList", func_ClassList },
+    { "CaptionTitle", func_CaptionTitle },
+    { "ClientCaptionButtons", func_ClientCaptionButtons },
+    { "ThemeChangePlates", func_ThemeChangePlates },
+    { "ThemeChangeOrder", func_ThemeChangeOrder },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
+    { "FrameMica", func_FrameMica },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
     { "DwmCaptionButton", func_DwmCaptionButton },

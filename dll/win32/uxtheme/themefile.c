@@ -378,6 +378,7 @@ MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics)
     Old = ActiveTheme;
     ActiveTheme = tf;
     LeaveCriticalSection(&HandleLock);
+    UXTHEME_ResetDecorations();
     MSSTYLES_CloseThemeFile(Old);
     return S_OK;
 }
@@ -782,9 +783,14 @@ ParseFont(LPCWSTR Value, LPCWSTR End, LOGFONTW *Font)
 HRESULT
 MSSTYLES_GetPropertyFont(PTHEME_PROPERTY tp, HDC hdc, LOGFONTW *pFont)
 {
+    HDC Screen;
+
     if (!ParseFont(tp->lpValue, tp->lpValue + tp->dwValueLen, pFont))
         return E_PROP_ID_UNSUPPORTED;
-    pFont->lfHeight = -MulDiv(pFont->lfHeight, GetDeviceCaps(hdc, LOGPIXELSY), 72);
+    Screen = hdc ? NULL : GetDC(NULL);
+    pFont->lfHeight = -MulDiv(pFont->lfHeight, GetDeviceCaps(hdc ? hdc : Screen, LOGPIXELSY), 72);
+    if (Screen)
+        ReleaseDC(NULL, Screen);
     return S_OK;
 }
 

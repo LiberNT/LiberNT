@@ -156,14 +156,6 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
 #else
   UINT      callbackMask;
   UINT      state;
-  WORD      reserved;
-  WORD      width;          /* width of the text rectangle, at the offset Windows keeps it */
-#endif
-  UINT      callbackMask;
-#ifndef __REACTOS__
-  UINT      state;
-#endif
-#if !defined(__REACTOS__) || __WINE_COMCTL32_VERSION != 6
   UINT      stateMask;
   LPWSTR    pszText;
 #endif
@@ -181,7 +173,6 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
   HTREEITEM lastChild;
 #endif
   HTREEITEM prevSibling;    /* handle to prev item in list, 0 if first */
-#endif
   RECT      rect;
   LONG      linesOffset;
   LONG      stateOffset;

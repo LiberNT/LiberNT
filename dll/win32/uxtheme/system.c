@@ -738,6 +738,16 @@ static BOOL UXTHEME_ClassListContains(LPCWSTR classList, LPCWSTR wanted)
     return FALSE;
 }
 
+static const WCHAR szWidgetFrameGlassProp[] = L"LiberNT.UxTheme.WidgetFrameGlass";
+
+static void UXTHEME_ClearWidgetFrameGlass(HWND hwnd)
+{
+    if (!RemovePropW(hwnd, szWidgetFrameGlassProp))
+        return;
+    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+}
+
 static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
 {
     ULONG_PTR currentRegion = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION);
@@ -751,10 +761,70 @@ static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_REGION);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+    UXTHEME_ClearWidgetFrameGlass(hwnd);
 }
 
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd)
 {
+    UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
+}
+
+static BOOL UXTHEME_WindowExtendsFrame(HWND hwnd)
+{
+    /* TODO: a DWMWA_SYSTEMBACKDROP_TYPE mica request should opt into the frame glass as well */
+    return GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND) || GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_LEFT) ||
+           GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_RIGHT) || GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM) ||
+           GetPropW(hwnd, DWM_PROP_SHEET_OF_GLASS);
+}
+
+void UXTHEME_ApplyAdaptiveMica(HWND hwnd)
+{
+    typedef HRESULT (WINAPI *PFN_OPEN_STYLE)(DWORD, HLNTSTYLE *);
+    typedef VOID (WINAPI *PFN_CLOSE_STYLE)(HLNTSTYLE);
+    typedef HRESULT (WINAPI *PFN_LUMA)(HLNTSTYLE, const RECT *, HWND, PULONG);
+    typedef HRESULT (WINAPI *PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    HMODULE engine = UXTHEME_ThemeEngine();
+    PFN_OPEN_STYLE pOpen = engine ? (PFN_OPEN_STYLE)GetProcAddress(engine, "LntThemeOpenActiveStyle") : NULL;
+    PFN_CLOSE_STYLE pClose = engine ? (PFN_CLOSE_STYLE)GetProcAddress(engine, "LntThemeCloseStyle") : NULL;
+    PFN_LUMA pLuma = engine ? (PFN_LUMA)GetProcAddress(engine, "LntThemeGetBackdropLuma") : NULL;
+    PFN_ADAPTIVE pAdaptive = engine ? (PFN_ADAPTIVE)GetProcAddress(engine, "LntThemeGetAdaptiveGlass") : NULL;
+    HLNTSTYLE style = NULL;
+    COLORREF tint;
+    ULONG luma, alpha;
+    RECT rect;
+
+    if (!pOpen || !pClose || !pLuma || !pAdaptive || !UXTHEME_WidgetStyleDrawsFrames() ||
+        (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_NONCLIENT ||
+        !GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) || !GetWindowRect(hwnd, &rect) || pOpen(0, &style) != S_OK || !style)
+        return;
+    /* TODO: the spec eases a new backdrop luminance in over .42 s */
+    /* TODO: a window moving or closing underneath does not refresh this window's luminance */
+    if (pLuma(style, &rect, hwnd, &luma) == S_OK && pAdaptive(style, L"mica", luma, &tint, &alpha) == S_OK)
+    {
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)tint + 1));
+        SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(alpha + 1));
+    }
+    pClose(style);
+}
+
+void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
+{
+    LNT_FRAME_GLASS glass;
+
+    if ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_WINDOW &&
+        UXTHEME_WindowExtendsFrame(hwnd) && UXTHEME_GetWidgetFrameGlass(TRUE, &glass) &&
+        SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(glass.Alpha + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_NONCLIENT) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(glass.Blur96, glass.Saturation)) &&
+        SetPropW(hwnd, szWidgetFrameGlassProp, (HANDLE)1))
+    {
+        UXTHEME_ApplyAdaptiveMica(hwnd);
+        return;
+    }
     UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
 }
 
@@ -837,13 +907,14 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
         return;
     if ((flags & OTD_NONCLIENT) && UXTHEME_WidgetStyleDrawsFrames())
     {
-        UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
+        UXTHEME_ApplyWidgetFrameGlass(hwnd);
         return;
     }
     if (flags & OTD_NONCLIENT)
     {
+        UXTHEME_ClearWidgetFrameGlass(hwnd);
         role = L"NonClient";
-        backdropType = DWM_BACKDROP_MAIN;
+        backdropType = DWM_BACKDROP_TRANSIENT;
         region = DWM_BACKDROP_REGION_NONCLIENT;
         shell = FALSE;
     }

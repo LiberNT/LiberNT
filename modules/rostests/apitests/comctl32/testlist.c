@@ -15,6 +15,10 @@ extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
 extern void func_ListViewActivate(void);
+extern void func_ListViewEmptyMarkup(void);
+extern void func_ListViewArrangeScroll(void);
+extern void func_ListViewFocusCues(void);
+extern void func_StatusBarHeight(void);
 extern void func_ListViewGroups(void);
 extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
@@ -38,6 +42,9 @@ extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
+extern void func_ButtonIdealFont(void);
+extern void func_DialogButtonHeight(void);
+extern void func_TaskDialogFont(void);
 extern void func_TaskDialogTitle(void);
 extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
@@ -46,6 +53,7 @@ extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
 extern void func_ToolbarLayout(void);
+extern void func_ToolbarMixedButtons(void);
 extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
@@ -64,6 +72,10 @@ const struct test winetest_testlist[] =
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
     { "ListViewActivate", func_ListViewActivate },
+    { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
+    { "ListViewArrangeScroll", func_ListViewArrangeScroll },
+    { "ListViewFocusCues", func_ListViewFocusCues },
+    { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroups", func_ListViewGroups },
     { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
@@ -87,6 +99,9 @@ const struct test winetest_testlist[] =
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
+    { "ButtonIdealFont", func_ButtonIdealFont },
+    { "DialogButtonHeight", func_DialogButtonHeight },
+    { "TaskDialogFont", func_TaskDialogFont },
     { "TaskDialogTitle", func_TaskDialogTitle },
     { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
@@ -95,6 +110,7 @@ const struct test winetest_testlist[] =
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },
     { "ToolbarLayout", func_ToolbarLayout },
+    { "ToolbarMixedButtons", func_ToolbarMixedButtons },
     { "tooltipv6", func_tooltipv6 },
     { 0, 0 }
 };

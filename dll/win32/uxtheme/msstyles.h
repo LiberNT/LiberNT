@@ -130,10 +130,12 @@ BOOL UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, i
 BOOL UXTHEME_GetWidgetTextColor(PTHEME_CLASS ThemeClass, int PartId, int StateId, COLORREF *Color);
 BOOL UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEMESIZE ThemeSize, SIZE *Size);
 BOOL UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics);
+BOOL UXTHEME_GetWidgetChromeBarMetrics(UINT Dpi, PINT BarHeight, PINT ButtonSize);
 HMODULE UXTHEME_ThemeEngine(VOID);
 VOID UXTHEME_ApplySchemeColors(VOID);
 BOOL UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent);
 BOOL UXTHEME_WidgetStyleDrawsFrames(VOID);
+BOOL UXTHEME_GetWidgetFrameGlass(BOOL Active, PLNT_FRAME_GLASS Glass);
 BOOL UXTHEME_EnginePart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part);
 LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId);
 BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState);
@@ -141,7 +143,12 @@ BOOL UXTHEME_OpenFileStyle(PTHEME_FILE ThemeFile);
 VOID UXTHEME_CloseFileStyle(PTHEME_FILE ThemeFile);
 BOOL UXTHEME_IsClassDefined(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR ClassName);
 BOOL UXTHEME_IsPartStateDefined(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Defined);
-HRESULT UXTHEME_DrawDefaultBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect);
+HRESULT UXTHEME_DrawDefaultBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect, DWORD Flags);
+VOID UXTHEME_ResetDecorations(VOID);
+BOOL UXTHEME_DrawCaptionDecoration(LPCWSTR Name, HDC Dc, int PartId, int StateId, const RECT *Rect, UINT Dpi);
+BOOL UXTHEME_NamedThemeValue(PTHEME_CLASS ThemeClass, int PartId, int StateId, LPCWSTR Name, LPWSTR Value, UINT Length);
+HRESULT UXTHEME_LoadPartImage(PTHEME_CLASS ThemeClass, int PartId, int StateId, const RECT *Rect, BOOL Glyph, HBITMAP *Bitmap,
+                              RECT *Source, BOOL *HasAlpha, BOOL *HasDefaultTransparent, int *ImageDpi);
 #define UXTHEME_VALUE_LENGTH 512
 PTHEME_PROPERTY UXTHEME_FindPropertyValue(HTHEME hTheme, int iPartId, int iStateId, int iPrimitive, int iPropId,
                                           PTHEME_PROPERTY pEngine, LPWSTR pszValue);

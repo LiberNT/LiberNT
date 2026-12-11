@@ -1980,6 +1980,10 @@ static inline BOOL LISTVIEW_GetItemW(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpL
 /* used to handle collapse main item column case */
 static inline BOOL LISTVIEW_DrawFocusRect(const LISTVIEW_INFO *infoPtr, HDC hdc)
 {
+#ifdef __REACTOS__
+    if (DefWindowProcW(infoPtr->hwndSelf, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)
+        return FALSE;
+#endif
     return (infoPtr->rcFocus.left < infoPtr->rcFocus.right) ?
             DrawFocusRect(hdc, &infoPtr->rcFocus) : FALSE;
 }
@@ -6168,6 +6172,31 @@ static BOOL LISTVIEW_RefreshList(LISTVIEW_INFO *infoPtr, ITERATOR *i, HDC hdc, D
  * RETURN:
  * NoneX
  */
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+static void LISTVIEW_DrawEmptyMarkup(const LISTVIEW_INFO *infoPtr, HDC hdc)
+{
+    NMLVEMPTYMARKUP markup;
+    RECT rc = infoPtr->rcList;
+    UINT format = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+
+    ZeroMemory(&markup, sizeof(markup));
+    /* FIXME: Windows asks once and keeps the markup; this asks on every paint */
+    if (!notify_hdr(infoPtr, LVN_GETEMPTYMARKUP, &markup.hdr))
+        return;
+    markup.szMarkup[ARRAY_SIZE(markup.szMarkup) - 1] = 0;
+    if (!markup.szMarkup[0])
+        return;
+    /* FIXME: links in the markup are drawn as plain text */
+    InflateRect(&rc, -infoPtr->ntmHeight / 2, 0);
+    rc.top += infoPtr->ntmHeight;
+    if (markup.dwFlags & EMF_CENTERED)
+        format |= DT_CENTER;
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, infoPtr->clrText == CLR_DEFAULT ? comctl32_color.clrWindowText : infoPtr->clrText);
+    DrawTextW(hdc, markup.szMarkup, -1, &rc, format);
+}
+#endif
+
 static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcErase)
 {
     COLORREF oldTextColor = 0, oldBkColor = 0;
@@ -6243,7 +6272,15 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
     if (cdmode & CDRF_SKIPDEFAULT) goto enddraw;
 
     /* nothing to draw */
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    if(infoPtr->nItemCount == 0)
+    {
+        LISTVIEW_DrawEmptyMarkup(infoPtr, hdc);
+        goto enddraw;
+    }
+#else
     if(infoPtr->nItemCount == 0) goto enddraw;
+#endif
 
     /* figure out what we need to draw */
     iterator_visibleitems(&i, infoPtr, hdc);
@@ -13827,7 +13864,14 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_ApproximateViewRect(infoPtr, (INT)wParam,
                                         LOWORD(lParam), HIWORD(lParam));
   case LVM_ARRANGE:
+#ifdef __REACTOS__
+    if (!LISTVIEW_Arrange(infoPtr, (INT)wParam))
+        return FALSE;
+    LISTVIEW_UpdateScroll(infoPtr);
+    return TRUE;
+#else
     return LISTVIEW_Arrange(infoPtr, (INT)wParam);
+#endif
 
   case LVM_CANCELEDITLABEL:
 #if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
@@ -14425,6 +14469,17 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case WM_SETCURSOR:
     return LISTVIEW_SetCursor(infoPtr, wParam, lParam);
 
+#ifdef __REACTOS__
+  case WM_UPDATEUISTATE:
+  {
+    LRESULT result = DefWindowProcW(hwnd, uMsg, wParam, lParam);
+
+    if (infoPtr->nFocusedItem >= 0)
+        LISTVIEW_InvalidateItem(infoPtr, infoPtr->nFocusedItem);
+    return result;
+  }
+
+#endif
   case WM_SETFOCUS:
     return LISTVIEW_SetFocus(infoPtr, (HWND)wParam);
 

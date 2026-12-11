@@ -1687,14 +1687,11 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
     if (!text || !hdc || !text[0])
         goto cleanup;
 
-    if (theme)
+    if (theme && SUCCEEDED(GetThemeFont(theme, hdc, BP_PUSHBUTTON, PBS_NORMAL, TMT_FONT, &themeFontInfo)))
     {
-        if (SUCCEEDED(GetThemeFont(theme, hdc, BP_PUSHBUTTON, PBS_NORMAL, TMT_FONT, &themeFontInfo)))
-        {
-            themeFont = CreateFontIndirectW(&themeFontInfo);
-            if (themeFont)
-                oldFont = SelectObject(hdc, themeFont);
-        }
+        themeFont = CreateFontIndirectW(&themeFontInfo);
+        if (themeFont)
+            oldFont = SelectObject(hdc, themeFont);
     }
     else if (infoPtr->font)
     {
