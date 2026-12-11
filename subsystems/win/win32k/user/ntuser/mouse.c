@@ -129,6 +129,9 @@ UserProcessMouseInput(PMOUSE_INPUT_DATA mid)
 {
     MOUSEINPUT mi;
 
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
+
     RawInputProcessMouseData(mid);
 
     /* Convert MOUSE_INPUT_DATA to MOUSEINPUT. First init all fields. */

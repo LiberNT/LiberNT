@@ -1250,6 +1250,12 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
       BOOL flat_menu = FALSE;
 
       UserSystemParametersInfo(SPI_GETFLATMENU, 0, &flat_menu, 0);
+      if (flat_menu && AtomDwmBackdropColor != 0 && UserGetProp(pWnd, AtomDwmBackdropColor, FALSE))
+      {
+         IntSetDCBrushColor(hDC, (COLORREF)((ULONG_PTR)UserGetProp(pWnd, AtomDwmBackdropColor, FALSE) - 1));
+         FillRect(hDC, &CurrentRect, NtGdiGetStockObject(DC_BRUSH));
+         return 0;
+      }
       if (flat_menu)
       {
          COLORREF crMenu = IntGetSysColor(COLOR_MENU);
