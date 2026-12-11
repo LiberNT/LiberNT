@@ -1891,7 +1891,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                            single_float_operands ? result_format : _FpFormatFp64);
     }
     else if (operation == _FpCodeAdd &&
-             ((cause_flags & 1) || (single_float_operands && (cause_flags & 2))))
+             ((cause_flags & 1) || (cause_flags & 2)))
     {
         if (single_float_operands)
         {
@@ -1900,12 +1900,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         else
         {
-            result = evaluate_addsub_result(operand1, operand2, TRUE);
+            result = cause_flags == 1 ? evaluate_addsub_result(operand1, operand2, TRUE) :
+                     addsub_double_underflow_result(operand1, operand2, TRUE, rounding);
         }
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else if (operation == _FpCodeSubtract &&
-             ((cause_flags & 1) || (single_float_operands && (cause_flags & 2))))
+             ((cause_flags & 1) || (cause_flags & 2)))
     {
         if (single_float_operands)
         {
@@ -1914,7 +1915,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         else
         {
-            result = evaluate_addsub_result(operand1, operand2, FALSE);
+            result = cause_flags == 1 ? evaluate_addsub_result(operand1, operand2, FALSE) :
+                     addsub_double_underflow_result(operand1, operand2, FALSE, rounding);
         }
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
