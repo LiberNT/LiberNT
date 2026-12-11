@@ -1399,6 +1399,8 @@ RunServer(HANDLE Server)
                 CD_CREATE_OBJECT_INFORMATION *Create = (PVOID)(Descriptor + 1);
 
                 ok(Descriptor->Process == COOKIE_PROCESS, "CREATE_OBJECT carries process %I64u\n", (ULONGLONG)Descriptor->Process);
+                ok(Create->DesiredAccess == (GENERIC_READ | GENERIC_WRITE), "CREATE_OBJECT type %lu carries access 0x%08lx\n",
+                   Create->ObjectType, Create->DesiredAccess);
                 if (Create->ObjectType == 3)
                     State.Seen |= SEEN_NEWBUFFER;
                 if (State.Objects < ARRAYSIZE(State.ObjectTypes))
