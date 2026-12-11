@@ -14,3 +14,6 @@ Each SVG is rasterized at its native size (sips -s format png on macOS, or any
 SVG renderer), then capglyphs.py writes every frame with the renderer's alpha
 unchanged and only the state color applied: w, i, d for dark captions and l, li,
 ld for light captions.
+
+The frames are embedded unchanged in the caption decorations media/themes/KDE/aurorae/themes/aero-caption,
+dark-caption and dark-caption-inactive.
