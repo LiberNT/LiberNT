@@ -148,6 +148,14 @@ ThemeShellColors(LNT_SHELL_COLORS *Colors)
     return pShellColors && pShellColors(Colors) == S_OK;
 }
 
+UINT
+ThemeGlassTextContrast()
+{
+    LNT_SHELL_COLORS Colors;
+
+    return ThemeShellColors(&Colors) ? (UINT)Colors.GlassTextContrast : 8;
+}
+
 void
 Theme::ReadFrameMetrics(const ::_LNT_SHELL_COLORS *Shell)
 {
