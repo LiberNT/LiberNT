@@ -2173,7 +2173,7 @@ HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, H
     provider->host = host;
     provider->is_root = is_root;
     IRawElementProviderSimple_AddRef(raw_provider);
-    *out = (IUnknown *)&provider->ILegacyIAccessibleProvider_iface;
+    *out = (IUnknown *)provider;
     return S_OK;
 }
 

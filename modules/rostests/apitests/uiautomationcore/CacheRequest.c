@@ -2039,6 +2039,131 @@ static void test_hosted_legacy(IUIAutomation *uia, HWND hwnd)
     IUIAutomationElement_Release(root);
 }
 
+struct legacy_property_case
+{
+    PROPERTYID id;
+    VARTYPE type;
+    LONG number;
+    const WCHAR *string;
+};
+
+static void check_legacy_scalar(IUIAutomationElement *element, BOOL cached, const struct legacy_property_case *test)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPropertyValueEx(element, test->id, TRUE, &value);
+    else
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, test->id, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == test->type, "Legacy property %d (cached %d) returned %#lx, type %u\n",
+            test->id, cached, hr, V_VT(&value));
+    if (V_VT(&value) == VT_I4)
+        ok(V_I4(&value) == test->number, "Legacy property %d (cached %d) returned %ld, expected %ld\n",
+                test->id, cached, V_I4(&value), test->number);
+    if (V_VT(&value) == VT_BSTR)
+        ok(test->string ? V_BSTR(&value) && !wcscmp(V_BSTR(&value), test->string) : !V_BSTR(&value),
+                "Legacy property %d (cached %d) returned %S, expected %S\n", test->id, cached,
+                V_BSTR(&value) ? V_BSTR(&value) : L"(null)", test->string ? test->string : L"(null)");
+    VariantClear(&value);
+}
+
+static void test_legacy_scalar_properties(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct legacy_property_case cases[] =
+    {
+        {UIA_LegacyIAccessibleChildIdPropertyId, VT_I4, 12},
+        {UIA_LegacyIAccessibleNamePropertyId, VT_BSTR, 0, L"Explicit legacy name"},
+        {UIA_LegacyIAccessibleValuePropertyId, VT_BSTR, 0, L"Explicit legacy value"},
+        {UIA_LegacyIAccessibleDescriptionPropertyId, VT_BSTR, 0, L"Explicit legacy description"},
+        {UIA_LegacyIAccessibleRolePropertyId, VT_I4, ROLE_SYSTEM_LINK},
+        {UIA_LegacyIAccessibleStatePropertyId, VT_I4, STATE_SYSTEM_FOCUSED | STATE_SYSTEM_FOCUSABLE},
+        {UIA_LegacyIAccessibleHelpPropertyId, VT_BSTR, 0, L"Explicit legacy help"},
+        {UIA_LegacyIAccessibleKeyboardShortcutPropertyId, VT_BSTR, 0, L"Explicit legacy shortcut"},
+        {UIA_LegacyIAccessibleDefaultActionPropertyId, VT_BSTR, 0, L"Explicit legacy action"},
+    };
+    static const struct legacy_property_case hosted[] =
+    {
+        {UIA_LegacyIAccessibleChildIdPropertyId, VT_I4, CHILDID_SELF},
+        {UIA_LegacyIAccessibleNamePropertyId, VT_BSTR, 0, L"Root"},
+        {UIA_LegacyIAccessibleValuePropertyId, VT_BSTR, 0, NULL},
+        {UIA_LegacyIAccessibleDescriptionPropertyId, VT_BSTR, 0, NULL},
+        {UIA_LegacyIAccessibleRolePropertyId, VT_I4, ROLE_SYSTEM_PUSHBUTTON},
+        {UIA_LegacyIAccessibleHelpPropertyId, VT_BSTR, 0, NULL},
+        {UIA_LegacyIAccessibleKeyboardShortcutPropertyId, VT_BSTR, 0, NULL},
+        {UIA_LegacyIAccessibleDefaultActionPropertyId, VT_BSTR, 0, L"Press"},
+    };
+    static const struct legacy_property_case native_value = {UIA_LegacyIAccessibleValuePropertyId, VT_BSTR, 0, NULL};
+    static const struct legacy_property_case native_cached_value = {UIA_LegacyIAccessibleValuePropertyId, VT_BSTR, 0, L""};
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    unsigned int i;
+    HWND button;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    Root.provide_structure = Root.support_legacy = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element with legacy properties returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, cases[i].id);
+        ok(hr == S_OK, "Adding legacy property %d to the cache request returned %#lx\n", cases[i].id, hr);
+        check_legacy_scalar(element, FALSE, &cases[i]);
+    }
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+    ok(hr == S_OK && cached, "Caching the legacy properties returned %#lx, %p\n", hr, cached);
+    Root.support_legacy = FALSE;
+    if (cached)
+    {
+        for (i = 0; i < ARRAY_SIZE(cases); i++)
+            check_legacy_scalar(cached, TRUE, &cases[i]);
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+    }
+    for (i = 0; i < ARRAY_SIZE(hosted); i++)
+        check_legacy_scalar(element, FALSE, &hosted[i]);
+    IUIAutomationElement_Release(element);
+    element = NULL;
+
+    ShowWindow(hwnd, SW_SHOW);
+    button = CreateWindowW(L"Button", L"Legacy properties", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, 90, 50, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Creating the native legacy property test button failed\n");
+    if (button)
+    {
+        hr = IUIAutomation_ElementFromHandle(uia, button, &element);
+        ok(hr == S_OK && element, "Getting the native legacy property test element returned %#lx, %p\n", hr, element);
+        if (element)
+        {
+            check_legacy_scalar(element, FALSE, &native_value);
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+            ok(hr == S_OK && cached, "Caching the native legacy properties returned %#lx, %p\n", hr, cached);
+            if (cached)
+                check_legacy_scalar(cached, TRUE, &native_cached_value);
+        }
+        DestroyWindow(button);
+    }
+    ShowWindow(hwnd, SW_HIDE);
+
+done:
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (element)
+        IUIAutomationElement_Release(element);
+    Root.support_legacy = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2077,6 +2202,7 @@ START_TEST(CacheRequest)
     test_legacy_current_pattern(uia, hwnd);
     test_legacy_native_pattern(uia, hwnd);
     test_hosted_legacy(uia, hwnd);
+    test_legacy_scalar_properties(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

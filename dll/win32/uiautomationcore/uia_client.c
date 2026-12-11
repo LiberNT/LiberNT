@@ -1931,6 +1931,58 @@ static HRESULT WINAPI uia_provider_get_pattern_provider(IWineUiaProvider *iface,
     return get_provider_pattern(impl_from_IWineUiaProvider(iface), pattern_id, out);
 }
 
+static void get_legacy_pattern_prop_val(ILegacyIAccessibleProvider *pattern, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_string)(ILegacyIAccessibleProvider *, BSTR *);
+    BSTR string = NULL;
+    DWORD number;
+    int child_id;
+
+    switch (id)
+    {
+    case UIA_LegacyIAccessibleChildIdPropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_get_ChildId(pattern, &child_id)))
+            variant_init_i4(out, child_id);
+        return;
+    case UIA_LegacyIAccessibleRolePropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_get_Role(pattern, &number)))
+            variant_init_i4(out, number);
+        return;
+    case UIA_LegacyIAccessibleStatePropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_get_State(pattern, &number)))
+            variant_init_i4(out, number);
+        return;
+    case UIA_LegacyIAccessibleNamePropertyId:
+        get_string = pattern->lpVtbl->get_Name;
+        break;
+    case UIA_LegacyIAccessibleValuePropertyId:
+        get_string = pattern->lpVtbl->get_Value;
+        break;
+    case UIA_LegacyIAccessibleDescriptionPropertyId:
+        get_string = pattern->lpVtbl->get_Description;
+        break;
+    case UIA_LegacyIAccessibleHelpPropertyId:
+        get_string = pattern->lpVtbl->get_Help;
+        break;
+    case UIA_LegacyIAccessibleKeyboardShortcutPropertyId:
+        get_string = pattern->lpVtbl->get_KeyboardShortcut;
+        break;
+    case UIA_LegacyIAccessibleDefaultActionPropertyId:
+        get_string = pattern->lpVtbl->get_DefaultAction;
+        break;
+    default:
+        return;
+    }
+
+    if (SUCCEEDED(get_string(pattern, &string)))
+    {
+        V_VT(out) = VT_BSTR;
+        V_BSTR(out) = string;
+    }
+    else
+        SysFreeString(string);
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -1948,40 +2000,14 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         return S_OK;
     }
 
-    switch (prop_info->prop_id)
+    if (prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
+        get_legacy_pattern_prop_val((ILegacyIAccessibleProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
-    case UIA_ValueIsReadOnlyPropertyId:
-    {
-        BOOL val;
+        BOOL read_only;
 
-        hr = IValueProvider_get_IsReadOnly((IValueProvider *)pattern_prov, &val);
-        if (SUCCEEDED(hr))
-            variant_init_bool(ret_val, val);
-        break;
-    }
-
-    case UIA_LegacyIAccessibleChildIdPropertyId:
-    {
-        int val;
-
-        hr = ILegacyIAccessibleProvider_get_ChildId((ILegacyIAccessibleProvider *)pattern_prov, &val);
-        if (SUCCEEDED(hr))
-            variant_init_i4(ret_val, val);
-        break;
-    }
-
-    case UIA_LegacyIAccessibleRolePropertyId:
-    {
-        DWORD val;
-
-        hr = ILegacyIAccessibleProvider_get_Role((ILegacyIAccessibleProvider *)pattern_prov, &val);
-        if (SUCCEEDED(hr))
-            variant_init_i4(ret_val, val);
-        break;
-    }
-
-    default:
-        break;
+        if (SUCCEEDED(IValueProvider_get_IsReadOnly((IValueProvider *)pattern_prov, &read_only)))
+            variant_init_bool(ret_val, read_only);
     }
 
     IUnknown_Release(pattern_prov);
