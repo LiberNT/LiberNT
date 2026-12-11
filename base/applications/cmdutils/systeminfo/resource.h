@@ -29,3 +29,7 @@
 #define IDS_USAGE               200
 #define IDS_BAD_ARGUMENT        201
 #define IDS_NOT_AVAILABLE       202
+
+#define IDS_LIST_HEADER         203
+#define IDS_USAGE_HINT          204
+#define IDS_BAD_FORMAT          205

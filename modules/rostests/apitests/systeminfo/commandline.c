@@ -335,3 +335,83 @@ START_TEST(headers)
         ok(*Output != 0, "systeminfo %ls produced no error text\n", Invalid[Index]);
     }
 }
+
+static PCSTR
+FindReportValue(PCSTR Report, PCSTR Label)
+{
+    PCSTR Value = strstr(Report, Label);
+    if (!Value)
+        return "";
+    Value += strlen(Label);
+    while (*Value == ' ' || *Value == '\t')
+        ++Value;
+    return Value;
+}
+
+START_TEST(reportshape)
+{
+    static const char Usage[] = "SYSTEMINFO [/S system [/U username [/P [password]]]] [/FO format] [/NH]";
+    static const char Invalid[] = "ERROR: Invalid syntax. 'invalid' value is not allowed for '/FO' option.\r\n"
+                                  "Type \"SYSTEMINFO /?\" for usage.\r\n";
+    static const char ListHeader[] = "ERROR: Invalid syntax. /NH option is allowed only for \"TABLE\" and \"CSV\" formats.\r\n"
+                                    "Type \"SYSTEMINFO /?\" for usage.\r\n";
+    CHAR Output[8192];
+    PCSTR Value, Build, End, Processors;
+    unsigned Major, Minor, Number, Repeated, Count;
+    int Prefix, Row, Parsed;
+    DWORD Result;
+
+    if (!IsEnglish())
+    {
+        skip("Report text requires an English user interface.\n");
+        return;
+    }
+
+    Result = RunSystemInfo(L"/?", Output, sizeof(Output));
+    Value = Output + strspn(Output, "\r\n");
+    ok(Result == 0 && !strncmp(Value, Usage, strlen(Usage)), "Usage returned %lu: %.120s\n", Result, Value);
+    Result = RunSystemInfo(L"/FO invalid", Output, sizeof(Output));
+    ok(Result == 1 && !strcmp(Output, Invalid), "Invalid format returned %lu: %s\n", Result, Output);
+    Result = RunSystemInfo(L"/FO LIST /NH", Output, sizeof(Output));
+    ok(Result == 1 && !strcmp(Output, ListHeader), "LIST with /NH returned %lu: %s\n", Result, Output);
+
+    Result = RunSystemInfo(L"/FO LIST", Output, sizeof(Output));
+    ok(Result == 0, "LIST returned %lu.\n", Result);
+    if (Result)
+        return;
+
+    Value = FindReportValue(Output, "OS Version:");
+    Prefix = 0;
+    Parsed = sscanf(Value, "%u.%u.%u %n", &Major, &Minor, &Number, &Prefix);
+    End = Value + strcspn(Value, "\r\n");
+    Build = strstr(Value + Prefix, " Build ");
+    ok(Parsed == 3 && Prefix && Build && Build > Value + Prefix && Build < End,
+       "Unexpected OS Version: %.80s\n", Value);
+    if (Parsed == 3 && Build && Build < End)
+    {
+        Row = 0;
+        Parsed = sscanf(Build + 7, "%u%n", &Repeated, &Row);
+        ok(Parsed == 1 && Repeated == Number && Build + 7 + Row == End,
+           "OS Version build did not match: %.80s\n", Value);
+    }
+
+    Processors = FindReportValue(Output, "Processor(s):");
+    Prefix = 0;
+    Parsed = sscanf(Processors, "%u Processor(s) Installed.%n", &Count, &Prefix);
+    ok(Parsed == 1 && Count && Prefix, "Unexpected Processor(s): %.90s\n", Processors);
+    if (Parsed == 1 && Count && Prefix)
+    {
+        Value = Processors + Prefix;
+        for (unsigned i = 1; i <= Count; ++i)
+        {
+            unsigned Index;
+            Row = 0;
+            Parsed = sscanf(Value, "\r\n [%u]: %n", &Index, &Row);
+            ok(Parsed == 1 && Index == i && Row && Value[Row] != '\r' && Value[Row] != '\n',
+               "Missing processor %u detail: %.100s\n", i, Value);
+            if (Parsed != 1 || Index != i || !Row)
+                break;
+            Value += Row + strcspn(Value + Row, "\r\n");
+        }
+    }
+}

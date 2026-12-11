@@ -32,7 +32,10 @@ BEGIN
     IDS_PAGE_FILES          "Page File Location(s)"
     IDS_NETWORK_ADAPTERS    "Network Card(s)"
 
-    IDS_USAGE               "SYSTEMINFO [/FO {LIST | TABLE | CSV}] [/NH]\r\n\r\nDisplays configuration and memory information about the local computer.\r\nThe /NH option suppresses headers in TABLE and CSV formats.\r\n"
-    IDS_BAD_ARGUMENT        "ERROR: Invalid syntax. Run SYSTEMINFO /? for help.\r\n"
+    IDS_USAGE               "SYSTEMINFO [/S system [/U username [/P [password]]]] [/FO format] [/NH]\r\n\r\nDisplays configuration and memory information about the local computer.\r\nThe /NH option suppresses headers in TABLE and CSV formats.\r\n"
+    IDS_BAD_ARGUMENT        "ERROR: Invalid syntax.\r\n"
+    IDS_LIST_HEADER         "ERROR: Invalid syntax. /NH option is allowed only for ""TABLE"" and ""CSV"" formats.\r\n"
+    IDS_USAGE_HINT          "Type ""SYSTEMINFO /?"" for usage.\r\n"
+    IDS_BAD_FORMAT          "ERROR: Invalid syntax. '%ls' value is not allowed for '/FO' option.\r\n"
     IDS_NOT_AVAILABLE       "N/A"
 END
