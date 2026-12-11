@@ -184,6 +184,7 @@ struct d2d_device_context
     ID3DDeviceContextState *d3d_state;
     ID3DDeviceContextState *prev_state;
     BOOL state_in;
+    BOOL drawing;
     struct d2d_shadow_state
     {
         BOOL valid;

@@ -204,6 +204,209 @@ static void TestTargetInLayer(ID2D1Device *Device, D2D1_ALPHA_MODE Mode, D2D1_LA
     DestroyTarget(&target);
 }
 
+typedef struct _CONTEXT_SINK
+{
+    ID2D1CommandSink ID2D1CommandSink_iface;
+    ID2D1DeviceContext *Context;
+} CONTEXT_SINK;
+
+static ID2D1DeviceContext *SinkContext(ID2D1CommandSink *iface)
+{
+    return CONTAINING_RECORD(iface, CONTEXT_SINK, ID2D1CommandSink_iface)->Context;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_QueryInterface(ID2D1CommandSink *iface, REFIID iid, void **out)
+{
+    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_ID2D1CommandSink))
+    {
+        *out = iface;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE Sink_AddRef(ID2D1CommandSink *iface) { return 2; }
+static ULONG STDMETHODCALLTYPE Sink_Release(ID2D1CommandSink *iface) { return 1; }
+static HRESULT STDMETHODCALLTYPE Sink_BeginDraw(ID2D1CommandSink *iface) { return S_OK; }
+static HRESULT STDMETHODCALLTYPE Sink_EndDraw(ID2D1CommandSink *iface) { return S_OK; }
+
+static HRESULT STDMETHODCALLTYPE Sink_SetAntialiasMode(ID2D1CommandSink *iface, D2D1_ANTIALIAS_MODE mode)
+{
+    ID2D1DeviceContext_SetAntialiasMode(SinkContext(iface), mode);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_SetTags(ID2D1CommandSink *iface, D2D1_TAG tag1, D2D1_TAG tag2)
+{
+    ID2D1DeviceContext_SetTags(SinkContext(iface), tag1, tag2);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_SetTextAntialiasMode(ID2D1CommandSink *iface, D2D1_TEXT_ANTIALIAS_MODE mode)
+{
+    ID2D1DeviceContext_SetTextAntialiasMode(SinkContext(iface), mode);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_SetTextRenderingParams(ID2D1CommandSink *iface, IDWriteRenderingParams *params)
+{
+    ID2D1DeviceContext_SetTextRenderingParams(SinkContext(iface), params);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_SetTransform(ID2D1CommandSink *iface, const D2D1_MATRIX_3X2_F *transform)
+{
+    ID2D1DeviceContext_SetTransform(SinkContext(iface), transform);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_SetPrimitiveBlend(ID2D1CommandSink *iface, D2D1_PRIMITIVE_BLEND blend)
+{
+    ID2D1DeviceContext_SetPrimitiveBlend(SinkContext(iface), blend);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_SetUnitMode(ID2D1CommandSink *iface, D2D1_UNIT_MODE mode)
+{
+    ID2D1DeviceContext_SetUnitMode(SinkContext(iface), mode);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_Clear(ID2D1CommandSink *iface, const D2D1_COLOR_F *color) { return E_NOTIMPL; }
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawGlyphRun(ID2D1CommandSink *iface, D2D1_POINT_2F origin,
+        const DWRITE_GLYPH_RUN *run, const DWRITE_GLYPH_RUN_DESCRIPTION *desc, ID2D1Brush *brush,
+        DWRITE_MEASURING_MODE mode)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawLine(ID2D1CommandSink *iface, D2D1_POINT_2F p0, D2D1_POINT_2F p1,
+        ID2D1Brush *brush, float width, ID2D1StrokeStyle *style)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawGeometry(ID2D1CommandSink *iface, ID2D1Geometry *geometry,
+        ID2D1Brush *brush, float width, ID2D1StrokeStyle *style)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawRectangle(ID2D1CommandSink *iface, const D2D1_RECT_F *rect,
+        ID2D1Brush *brush, float width, ID2D1StrokeStyle *style)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawBitmap(ID2D1CommandSink *iface, ID2D1Bitmap *bitmap,
+        const D2D1_RECT_F *dst, float opacity, D2D1_INTERPOLATION_MODE mode, const D2D1_RECT_F *src,
+        const D2D1_MATRIX_4X4_F *perspective)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawImage(ID2D1CommandSink *iface, ID2D1Image *image,
+        const D2D1_POINT_2F *offset, const D2D1_RECT_F *rect, D2D1_INTERPOLATION_MODE mode,
+        D2D1_COMPOSITE_MODE composite)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_DrawGdiMetafile(ID2D1CommandSink *iface, ID2D1GdiMetafile *metafile,
+        const D2D1_POINT_2F *offset)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_FillMesh(ID2D1CommandSink *iface, ID2D1Mesh *mesh, ID2D1Brush *brush)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_FillOpacityMask(ID2D1CommandSink *iface, ID2D1Bitmap *bitmap,
+        ID2D1Brush *brush, const D2D1_RECT_F *dst, const D2D1_RECT_F *src)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_FillGeometry(ID2D1CommandSink *iface, ID2D1Geometry *geometry,
+        ID2D1Brush *brush, ID2D1Brush *opacity)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_FillRectangle(ID2D1CommandSink *iface, const D2D1_RECT_F *rect,
+        ID2D1Brush *brush)
+{
+    ID2D1DeviceContext_FillRectangle(SinkContext(iface), rect, brush);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_PushAxisAlignedClip(ID2D1CommandSink *iface, const D2D1_RECT_F *rect,
+        D2D1_ANTIALIAS_MODE mode)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_PushLayer(ID2D1CommandSink *iface, const D2D1_LAYER_PARAMETERS1 *params,
+        ID2D1Layer *layer)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE Sink_PopAxisAlignedClip(ID2D1CommandSink *iface) { return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE Sink_PopLayer(ID2D1CommandSink *iface) { return E_NOTIMPL; }
+
+static ID2D1CommandSinkVtbl SinkVtbl =
+{
+    Sink_QueryInterface, Sink_AddRef, Sink_Release, Sink_BeginDraw, Sink_EndDraw, Sink_SetAntialiasMode,
+    Sink_SetTags, Sink_SetTextAntialiasMode, Sink_SetTextRenderingParams, Sink_SetTransform,
+    Sink_SetPrimitiveBlend, Sink_SetUnitMode, Sink_Clear, Sink_DrawGlyphRun, Sink_DrawLine, Sink_DrawGeometry,
+    Sink_DrawRectangle, Sink_DrawBitmap, Sink_DrawImage, Sink_DrawGdiMetafile, Sink_FillMesh,
+    Sink_FillOpacityMask, Sink_FillGeometry, Sink_FillRectangle, Sink_PushAxisAlignedClip, Sink_PushLayer,
+    Sink_PopAxisAlignedClip, Sink_PopLayer,
+};
+
+static void TestListTargetInDraw(ID2D1Device *Device)
+{
+    static const D2D1_COLOR_F red = {1.0f, 0.0f, 0.0f, 1.0f};
+    CONTEXT_SINK sink = {{&SinkVtbl}, NULL};
+    ID2D1CommandList *list = NULL;
+    CONTEXT_TARGET target = {0};
+    HRESULT hr;
+
+    if (!CreateTarget(Device, &target, &red))
+    {
+        DestroyTarget(&target);
+        return;
+    }
+    hr = ID2D1DeviceContext_CreateCommandList(target.Context, &list);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+    {
+        DestroyTarget(&target);
+        return;
+    }
+    ID2D1DeviceContext_BeginDraw(target.Context);
+    Fill(&target, 0, 0, SIZE, SIZE, FALSE);
+    ID2D1DeviceContext_SetTarget(target.Context, (ID2D1Image *)list);
+    Fill(&target, 0, 0, 8, 8, TRUE);
+    ID2D1DeviceContext_SetTarget(target.Context, (ID2D1Image *)target.Target);
+    hr = ID2D1CommandList_Close(list);
+    ok_hr(hr, S_OK);
+    sink.Context = target.Context;
+    hr = ID2D1CommandList_Stream(list, &sink.ID2D1CommandSink_iface);
+    ok_hr(hr, S_OK);
+    hr = ID2D1DeviceContext_EndDraw(target.Context, NULL, NULL);
+    ok_hr(hr, S_OK);
+    CheckPixel(&target, "list set as the target while drawing", 4, 4, 0xff00ff00);
+    CheckPixel(&target, "outside the list drawing", 12, 12, 0xffff0000);
+    ID2D1CommandList_Release(list);
+    DestroyTarget(&target);
+}
+
 START_TEST(DrawTargets)
 {
     ID2D1Factory1 *factory = NULL;
@@ -236,6 +439,7 @@ START_TEST(DrawTargets)
         TestTargetInLayer(device, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_LAYER_OPTIONS1_NONE);
         TestTargetInLayer(device, D2D1_ALPHA_MODE_IGNORE,
                           D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND | D2D1_LAYER_OPTIONS1_IGNORE_ALPHA);
+        TestListTargetInDraw(device);
     }
 
     if (device)
