@@ -7,6 +7,7 @@
 
 #include "lntthemep.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -22,15 +23,17 @@ Clamp01(double Value)
 }
 
 static int
-RoundHalfUp(float Value)
+Level16(double Value)
 {
-    return Value >= 0.0f ? (int)(Value + 0.5f) : (int)(Value - 0.5f);
+    float Scaled = (float)Clamp01(Value) * 65535.0f;
+
+    return (int)(Scaled + 0.5f);
 }
 
 static double
 Quantize16(double Value)
 {
-    return RoundHalfUp((float)Clamp01(Value) * 65535.0f) / 65535.0;
+    return (float)(Level16(Value) / 65535.0);
 }
 
 Color
@@ -42,9 +45,68 @@ Quantize(const Color &Value)
 int
 To8Bit(double Value)
 {
-    int Wide = RoundHalfUp((float)Clamp01(Value) * 65535.0f);
+    return (Level16(Value) * 2 + 257) / 514;
+}
 
-    return (Wide - ((Wide + 128) >> 8) + 128) >> 8;
+static double
+FromLevel16(int Level)
+{
+    return (float)(Level / 65535.0);
+}
+
+static int
+RoundLevel(float Value)
+{
+    return (int)(Value + 0.5f);
+}
+
+Color
+ScaleHsvValue(const Color &Value, int Numerator, int Denominator)
+{
+    int Channels[3] = { Level16(Value.R), Level16(Value.G), Level16(Value.B) };
+    int Max = (std::max)((std::max)(Channels[0], Channels[1]), Channels[2]);
+    int Min = (std::min)((std::min)(Channels[0], Channels[1]), Channels[2]);
+    int Delta = Max - Min, Hue = -1, Saturation = 0, Level = Max;
+    float Out[3];
+
+    if (Delta)
+    {
+        int Base = Channels[0] == Max ? 0 : Channels[1] == Max ? 2 : 4;
+        int Numer = Base == 0 ? Channels[1] - Channels[2] : Base == 2 ? Channels[2] - Channels[0] : Channels[0] - Channels[1];
+        float Ratio = (float)Delta / (float)Max;
+        float Sextant = (float)Base + (float)((float)Numer / (float)Delta);
+
+        if (Sextant < 0.0f)
+            Sextant = (float)(Sextant + 6.0f);
+        Saturation = RoundLevel((float)(Ratio * 65535.0f));
+        Hue = RoundLevel((float)(Sextant * 6000.0f));
+    }
+    Level = (int)((long long)Level * Numerator / Denominator);
+    if (Level > 65535)
+    {
+        Saturation -= Level - 65535;
+        if (Saturation < 0)
+            Saturation = 0;
+        Level = 65535;
+    }
+    if (Hue < 0 || !Saturation)
+        return Color{ FromLevel16(Level), FromLevel16(Level), FromLevel16(Level), Value.A };
+    {
+        float Sextant = (float)((float)(Hue % 36000) / 6000.0f);
+        float S = (float)Saturation / 65535.0f, V = (float)Level / 65535.0f;
+        int Index = (int)Sextant;
+        float Fraction = (float)(Sextant - (float)Index);
+        float P = (float)(V * (float)(1.0f - S));
+        float Q = (float)(V * (float)(1.0f - (float)(S * Fraction)));
+        float T = (float)(V * (float)(1.0f - (float)(S - (float)(S * Fraction))));
+        static const int Order[6][3] = { { 0, 2, 1 }, { 3, 0, 1 }, { 1, 0, 2 }, { 1, 3, 0 }, { 2, 1, 0 }, { 0, 1, 3 } };
+        float Parts[4] = { V, P, T, Q };
+
+        for (int i = 0; i < 3; i++)
+            Out[i] = Parts[Order[Index % 6][i]];
+    }
+    return Color{ FromLevel16(RoundLevel((float)(Out[0] * 65535.0f))), FromLevel16(RoundLevel((float)(Out[1] * 65535.0f))),
+                  FromLevel16(RoundLevel((float)(Out[2] * 65535.0f))), Value.A };
 }
 
 Color

@@ -558,6 +558,9 @@ SVGLayoutState::SVGLayoutState(const SVGLayoutState& parent, const SVGElement* e
         case PropertyID::Mask:
             m_mask = parseUrl(input);
             break;
+        case PropertyID::Filter:
+            m_filter = parseUrl(input);
+            break;
         case PropertyID::Clip_Path:
             m_clip_path = parseUrl(input);
             break;

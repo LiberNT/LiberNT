@@ -99,8 +99,8 @@ typedef void (*plutovg_write_func_t)(void* closure, void* data, int size);
  * @brief A structure representing a point in 2D space.
  */
 typedef struct plutovg_point {
-    float x; ///< The x-coordinate of the point.
-    float y; ///< The y-coordinate of the point.
+    double x; ///< The x-coordinate of the point.
+    double y; ///< The y-coordinate of the point.
 } plutovg_point_t;
 
 #define PLUTOVG_MAKE_POINT(x, y) ((plutovg_point_t){x, y})
@@ -432,7 +432,7 @@ PLUTOVG_API int plutovg_path_get_elements(const plutovg_path_t* path, const plut
  * @param x The x-coordinate of the new position.
  * @param y The y-coordinate of the new position.
  */
-PLUTOVG_API void plutovg_path_move_to(plutovg_path_t* path, float x, float y);
+PLUTOVG_API void plutovg_path_move_to(plutovg_path_t* path, double x, double y);
 
 /**
  * @brief Adds a straight line segment to the path.
@@ -444,7 +444,7 @@ PLUTOVG_API void plutovg_path_move_to(plutovg_path_t* path, float x, float y);
  * @param x The x-coordinate of the end point of the line segment.
  * @param y The y-coordinate of the end point of the line segment.
  */
-PLUTOVG_API void plutovg_path_line_to(plutovg_path_t* path, float x, float y);
+PLUTOVG_API void plutovg_path_line_to(plutovg_path_t* path, double x, double y);
 
 /**
  * @brief Adds a quadratic Bézier curve to the path.
@@ -459,7 +459,7 @@ PLUTOVG_API void plutovg_path_line_to(plutovg_path_t* path, float x, float y);
  * @param x2 The x-coordinate of the end point of the curve.
  * @param y2 The y-coordinate of the end point of the curve.
  */
-PLUTOVG_API void plutovg_path_quad_to(plutovg_path_t* path, float x1, float y1, float x2, float y2);
+PLUTOVG_API void plutovg_path_quad_to(plutovg_path_t* path, double x1, double y1, double x2, double y2);
 
 /**
  * @brief Adds a cubic Bézier curve to the path.
@@ -476,7 +476,7 @@ PLUTOVG_API void plutovg_path_quad_to(plutovg_path_t* path, float x1, float y1, 
  * @param x3 The x-coordinate of the end point of the curve.
  * @param y3 The y-coordinate of the end point of the curve.
  */
-PLUTOVG_API void plutovg_path_cubic_to(plutovg_path_t* path, float x1, float y1, float x2, float y2, float x3, float y3);
+PLUTOVG_API void plutovg_path_cubic_to(plutovg_path_t* path, double x1, double y1, double x2, double y2, double x3, double y3);
 
 /**
  * @brief Adds an elliptical arc to the path.
@@ -495,7 +495,7 @@ PLUTOVG_API void plutovg_path_cubic_to(plutovg_path_t* path, float x1, float y1,
  * @param x The x-coordinate of the end point of the arc.
  * @param y The y-coordinate of the end point of the arc.
  */
-PLUTOVG_API void plutovg_path_arc_to(plutovg_path_t* path, float rx, float ry, float angle, bool large_arc_flag, bool sweep_flag, float x, float y);
+PLUTOVG_API void plutovg_path_arc_to(plutovg_path_t* path, double rx, double ry, double angle, bool large_arc_flag, bool sweep_flag, double x, double y);
 
 /**
  * @brief Closes the current sub-path.
@@ -551,7 +551,7 @@ PLUTOVG_API void plutovg_path_reset(plutovg_path_t* path);
  * @param w The width of the rectangle.
  * @param h The height of the rectangle.
  */
-PLUTOVG_API void plutovg_path_add_rect(plutovg_path_t* path, float x, float y, float w, float h);
+PLUTOVG_API void plutovg_path_add_rect(plutovg_path_t* path, double x, double y, double w, double h);
 
 /**
  * @brief Adds a rounded rectangle to the path.
@@ -567,7 +567,7 @@ PLUTOVG_API void plutovg_path_add_rect(plutovg_path_t* path, float x, float y, f
  * @param rx The x-radius of the rectangle's corners.
  * @param ry The y-radius of the rectangle's corners.
  */
-PLUTOVG_API void plutovg_path_add_round_rect(plutovg_path_t* path, float x, float y, float w, float h, float rx, float ry);
+PLUTOVG_API void plutovg_path_add_round_rect(plutovg_path_t* path, double x, double y, double w, double h, double rx, double ry);
 
 /**
  * @brief Adds an ellipse to the path.
@@ -580,7 +580,7 @@ PLUTOVG_API void plutovg_path_add_round_rect(plutovg_path_t* path, float x, floa
  * @param rx The x-radius of the ellipse.
  * @param ry The y-radius of the ellipse.
  */
-PLUTOVG_API void plutovg_path_add_ellipse(plutovg_path_t* path, float cx, float cy, float rx, float ry);
+PLUTOVG_API void plutovg_path_add_ellipse(plutovg_path_t* path, double cx, double cy, double rx, double ry);
 
 /**
  * @brief Adds a circle to the path.
@@ -592,7 +592,7 @@ PLUTOVG_API void plutovg_path_add_ellipse(plutovg_path_t* path, float cx, float 
  * @param cy The y-coordinate of the circle's center.
  * @param r The radius of the circle.
  */
-PLUTOVG_API void plutovg_path_add_circle(plutovg_path_t* path, float cx, float cy, float r);
+PLUTOVG_API void plutovg_path_add_circle(plutovg_path_t* path, double cx, double cy, double r);
 
 /**
  * @brief Adds an arc to the path.
@@ -718,6 +718,25 @@ PLUTOVG_API float plutovg_path_extents(const plutovg_path_t* path, plutovg_rect_
  * @return The total length of the path.
  */
 PLUTOVG_API float plutovg_path_length(const plutovg_path_t* path);
+
+/**
+ * @brief Computes the exact bounding box of the path geometry, curve extremes included.
+ *
+ * @param path A pointer to a `plutovg_path_t` object.
+ * @param matrix A transformation applied to the path first, or `NULL`.
+ * @param extents A pointer to a `plutovg_rect_t` object to store the bounding box.
+ */
+PLUTOVG_API void plutovg_path_tight_extents(const plutovg_path_t* path, const plutovg_matrix_t* matrix, plutovg_rect_t* extents);
+
+/**
+ * @brief Computes the bounding box of the outline of the path stroked with square caps and bevel joins.
+ *
+ * @param path A pointer to a `plutovg_path_t` object.
+ * @param width The stroke width.
+ * @param matrix A transformation applied to the outline, or `NULL`.
+ * @param extents A pointer to a `plutovg_rect_t` object to store the bounding box.
+ */
+PLUTOVG_API void plutovg_path_stroke_extents(const plutovg_path_t* path, float width, const plutovg_matrix_t* matrix, plutovg_rect_t* extents);
 
 /**
  * @brief Parses SVG path data into a `plutovg_path_t` object.
@@ -1246,6 +1265,21 @@ PLUTOVG_API int plutovg_surface_get_stride(const plutovg_surface_t* surface);
  * @param color Pointer to the color used for clearing.
  */
 PLUTOVG_API void plutovg_surface_clear(plutovg_surface_t* surface, const plutovg_color_t* color);
+
+/**
+ * @brief Blurs a rectangle of the surface with three box blurs per axis approximating a Gaussian blur.
+ *
+ * Pixels outside the rectangle are neither read nor written.
+ *
+ * @param surface A pointer to the `plutovg_surface_t` object.
+ * @param x The left edge of the rectangle.
+ * @param y The top edge of the rectangle.
+ * @param width The width of the rectangle.
+ * @param height The height of the rectangle.
+ * @param deviation_x The horizontal standard deviation in pixels.
+ * @param deviation_y The vertical standard deviation in pixels.
+ */
+PLUTOVG_API void plutovg_surface_blur(plutovg_surface_t* surface, int x, int y, int width, int height, float deviation_x, float deviation_y);
 
 /**
  * @brief Writes the surface to a PNG file.
