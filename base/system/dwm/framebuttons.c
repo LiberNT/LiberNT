@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Desktop Window Manager
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     True-alpha caption buttons for DWM window chrome
+ * PURPOSE:     Caption buttons drawn in extended window frames
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -26,6 +26,7 @@ typedef struct _DWM_FRAME_BUTTON
     ULONG State;
     ULONG Width;
     ULONG Height;
+    ULONG Background;
     ULONG Flags;
     ULONG Generation;
     ULONG Stamp;
@@ -64,6 +65,25 @@ DwmFrameButtonGeneration(VOID)
 }
 
 static ULONG
+DwmFrameRgb(COLORREF Color)
+{
+    return ((Color & 0xFFu) << 16) | (Color & 0xFF00u) | ((Color >> 16) & 0xFFu);
+}
+
+ULONG
+DwmFrameKey(const DWM_WIN *Window)
+{
+    BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
+
+    if (Window->BackdropType >= DWM_BACKDROP_MAIN &&
+        Window->BackdropType <= DWM_BACKDROP_TABBED &&
+        Window->BackdropRegion != 0)
+        return DwmFrameRgb((Active && !Window->ContentBackdrop) || Window->BackdropGlass != 0 ?
+                           Window->BackdropColor : Window->BackdropColorization);
+    return DwmFrameRgb(GetSysColor(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+}
+
+static ULONG
 DwmFrameButtonState(const DWM_WIN *Window, ULONG Button)
 {
     return Window->CaptionState &
@@ -72,129 +92,19 @@ DwmFrameButtonState(const DWM_WIN *Window, ULONG Button)
             DWM_CAPTION_STATE_TOOLWINDOW);
 }
 
-static void
-DwmFrameDrawFallbackButton(HDC Dc, const RECT *Rect, ULONG Button, ULONG State,
-                           BOOL Active, BOOL Dark)
-{
-    BOOL Disabled = (State & DWM_CAPTION_STATE_DISABLED(Button)) != 0;
-    BOOL Pressed = !Disabled && (State & DWM_CAPTION_STATE_PRESSED(Button)) != 0;
-    BOOL Hot = !Disabled && !Pressed && (State & DWM_CAPTION_STATE_HOT(Button)) != 0;
-    BOOL CloseFill = FALSE;
-    COLORREF Foreground;
-    HPEN Pen, OldPen;
-    HBRUSH OldBrush;
-    LONG CenterX, CenterY, Radius;
-
-    if (Hot || Pressed)
-    {
-        COLORREF Fill;
-        HBRUSH Brush;
-
-        if (Button == DWM_CAPTION_BUTTON_CLOSE)
-        {
-            Fill = Pressed ? RGB(176, 39, 25) : RGB(196, 43, 28);
-            CloseFill = TRUE;
-        }
-        else if (Dark)
-        {
-            Fill = Pressed ? RGB(58, 62, 70) : RGB(68, 72, 80);
-        }
-        else
-        {
-            Fill = Pressed ? RGB(224, 224, 224) : RGB(233, 233, 233);
-        }
-        Brush = CreateSolidBrush(Fill);
-        if (Brush != NULL)
-        {
-            FillRect(Dc, Rect, Brush);
-            DeleteObject(Brush);
-        }
-    }
-
-    if (CloseFill)
-        Foreground = RGB(255, 255, 255);
-    else if (Disabled)
-        Foreground = Dark ? RGB(105, 105, 105) : RGB(176, 176, 176);
-    else if (!Active && !Hot && !Pressed)
-        Foreground = Dark ? RGB(160, 160, 160) : RGB(130, 130, 130);
-    else
-        Foreground = Dark ? RGB(255, 255, 255) : RGB(0, 0, 0);
-
-    CenterX = (Rect->left + Rect->right) / 2;
-    CenterY = (Rect->top + Rect->bottom) / 2;
-    Radius = min(Rect->right - Rect->left, Rect->bottom - Rect->top) / 6;
-    if (Radius < 4)
-        Radius = 4;
-
-    Pen = CreatePen(PS_SOLID, 1, Foreground);
-    if (Pen == NULL)
-        return;
-    OldPen = (HPEN)SelectObject(Dc, Pen);
-    OldBrush = (HBRUSH)SelectObject(Dc, GetStockObject(NULL_BRUSH));
-
-    if (Button == DWM_CAPTION_BUTTON_CLOSE)
-    {
-        MoveToEx(Dc, CenterX - Radius, CenterY - Radius, NULL);
-        LineTo(Dc, CenterX + Radius + 1, CenterY + Radius + 1);
-        MoveToEx(Dc, CenterX + Radius, CenterY - Radius, NULL);
-        LineTo(Dc, CenterX - Radius - 1, CenterY + Radius + 1);
-    }
-    else if (Button == DWM_CAPTION_BUTTON_MAXIMIZE)
-    {
-        if (State & DWM_CAPTION_STATE_RESTORE)
-        {
-            Rectangle(Dc, CenterX - Radius + 2, CenterY - Radius - 1,
-                      CenterX + Radius + 2, CenterY + Radius - 1);
-            Rectangle(Dc, CenterX - Radius - 1, CenterY - Radius + 2,
-                      CenterX + Radius - 1, CenterY + Radius + 2);
-        }
-        else
-        {
-            Rectangle(Dc, CenterX - Radius, CenterY - Radius,
-                      CenterX + Radius + 1, CenterY + Radius + 1);
-        }
-    }
-    else if (Button == DWM_CAPTION_BUTTON_MINIMIZE)
-    {
-        MoveToEx(Dc, CenterX - Radius, CenterY, NULL);
-        LineTo(Dc, CenterX + Radius + 1, CenterY);
-    }
-
-    SelectObject(Dc, OldBrush);
-    SelectObject(Dc, OldPen);
-    DeleteObject(Pen);
-}
-
-static void
-DwmFramePaintButtonPass(HDC Dc, const RECT *Rect, const DWM_FRAME_BUTTON *Entry)
-{
-    BOOL Active = (Entry->Flags & DWM_WINDOW_ACTIVE) != 0;
-    BOOL Dark = (Entry->Flags & DWM_WINDOW_DARK) != 0;
-
-    if (g_drawCaptionButton != NULL &&
-        g_drawCaptionButton(Dc, Rect, Entry->Button, Entry->State, Active, Dark))
-    {
-        return;
-    }
-    DwmFrameDrawFallbackButton(Dc, Rect, Entry->Button, Entry->State, Active, Dark);
-}
-
 static BOOL
 DwmFrameRenderButton(DWM_FRAME_BUTTON *Entry)
 {
     BITMAPINFO Info;
     HBITMAP Bitmap, Previous;
     ULONG *Bits = NULL;
-    ULONG *BlackCopy = NULL;
     RECT Rect;
     HDC Dc;
     ULONG Count, Index;
+    BOOL Drawn;
 
     DwmFrameLoadButtonDrawing();
-
-    Count = Entry->Width * Entry->Height;
-    BlackCopy = (ULONG *)HeapAlloc(GetProcessHeap(), 0, Count * sizeof(ULONG));
-    if (BlackCopy == NULL)
+    if (g_drawCaptionButton == NULL)
         return FALSE;
 
     ZeroMemory(&Info, sizeof(Info));
@@ -206,74 +116,42 @@ DwmFrameRenderButton(DWM_FRAME_BUTTON *Entry)
     Info.bmiHeader.biCompression = BI_RGB;
     Dc = CreateCompatibleDC(NULL);
     if (Dc == NULL)
-    {
-        HeapFree(GetProcessHeap(), 0, BlackCopy);
         return FALSE;
-    }
     Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
     if (Bitmap == NULL || Bits == NULL)
     {
         if (Bitmap != NULL)
             DeleteObject(Bitmap);
         DeleteDC(Dc);
-        HeapFree(GetProcessHeap(), 0, BlackCopy);
         return FALSE;
     }
 
-    Previous = (HBITMAP)SelectObject(Dc, Bitmap);
-    SetRect(&Rect, 0, 0, (LONG)Entry->Width, (LONG)Entry->Height);
-
-    ZeroMemory(Bits, Count * sizeof(ULONG));
-    DwmFramePaintButtonPass(Dc, &Rect, Entry);
-    GdiFlush();
-    CopyMemory(BlackCopy, Bits, Count * sizeof(ULONG));
-
+    Count = Entry->Width * Entry->Height;
     for (Index = 0; Index < Count; ++Index)
-        Bits[Index] = 0x00FFFFFFu;
-    DwmFramePaintButtonPass(Dc, &Rect, Entry);
+        Bits[Index] = Entry->Background;
+    Previous = SelectObject(Dc, Bitmap);
+    SetRect(&Rect, 0, 0, (LONG)Entry->Width, (LONG)Entry->Height);
+    Drawn = g_drawCaptionButton(Dc, &Rect, Entry->Button, Entry->State,
+                                (Entry->Flags & DWM_WINDOW_ACTIVE) != 0,
+                                (Entry->Flags & DWM_WINDOW_DARK) != 0);
     GdiFlush();
-
-    Entry->Pixels = (ULONG *)HeapAlloc(GetProcessHeap(), 0, Count * sizeof(ULONG));
-    if (Entry->Pixels != NULL)
+    if (Drawn)
     {
-        for (Index = 0; Index < Count; ++Index)
+        Entry->Pixels = HeapAlloc(GetProcessHeap(), 0, Count * sizeof(ULONG));
+        if (Entry->Pixels != NULL)
         {
-            ULONG Black = BlackCopy[Index];
-            ULONG White = Bits[Index];
-            LONG Br = (LONG)((Black >> 16) & 0xFFu);
-            LONG Bg = (LONG)((Black >> 8) & 0xFFu);
-            LONG Bb = (LONG)(Black & 0xFFu);
-            LONG Wr = (LONG)((White >> 16) & 0xFFu);
-            LONG Wg = (LONG)((White >> 8) & 0xFFu);
-            LONG Wb = (LONG)(White & 0xFFu);
-            LONG Diff = ((Wr - Br) + (Wg - Bg) + (Wb - Bb) + 1) / 3;
-            LONG Alpha = 255 - Diff;
-            ULONG A, R, G, B;
-
-            if (Alpha <= 0)
-            {
-                Entry->Pixels[Index] = 0;
-                continue;
-            }
-            if (Alpha > 255)
-                Alpha = 255;
-            A = (ULONG)Alpha;
-            R = (ULONG)max(0, min(Alpha, Br));
-            G = (ULONG)max(0, min(Alpha, Bg));
-            B = (ULONG)max(0, min(Alpha, Bb));
-            Entry->Pixels[Index] = (A << 24) | (R << 16) | (G << 8) | B;
+            for (Index = 0; Index < Count; ++Index)
+                Entry->Pixels[Index] = Bits[Index] & 0x00FFFFFFu;
         }
     }
-
     SelectObject(Dc, Previous);
     DeleteObject(Bitmap);
     DeleteDC(Dc);
-    HeapFree(GetProcessHeap(), 0, BlackCopy);
     return Entry->Pixels != NULL;
 }
 
 const ULONG *
-DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button)
+DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button, ULONG Background)
 {
     DWM_FRAME_BUTTON *Entry, *Oldest = &g_frameButtons[0];
     const RECTL *Rect;
@@ -296,8 +174,8 @@ DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button)
     {
         Entry = &g_frameButtons[Index];
         if (Entry->Pixels != NULL && Entry->Button == Button && Entry->State == State &&
-            Entry->Width == Width && Entry->Height == Height && Entry->Flags == Flags &&
-            Entry->Generation == Generation)
+            Entry->Width == Width && Entry->Height == Height &&
+            Entry->Background == Background && Entry->Flags == Flags && Entry->Generation == Generation)
         {
             Entry->Stamp = ++g_frameButtonStamp;
             return Entry->Pixels;
@@ -313,6 +191,7 @@ DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button)
     Oldest->State = State;
     Oldest->Width = Width;
     Oldest->Height = Height;
+    Oldest->Background = Background;
     Oldest->Flags = Flags;
     Oldest->Generation = Generation;
     Oldest->Stamp = ++g_frameButtonStamp;
@@ -337,7 +216,7 @@ DwmFrameInterior(const DWM_WIN *Window, RECTL *Interior)
 }
 
 ULONG
-DwmFrameButtonSignature(const DWM_WIN *Window)
+DwmFrameButtonSignature(const DWM_WIN *Window, ULONG Background)
 {
     ULONG Hash = 2166136261u, Button;
 
@@ -350,7 +229,8 @@ DwmFrameButtonSignature(const DWM_WIN *Window)
     }
     Hash = (Hash ^ Window->CaptionState) * 16777619u;
     Hash = (Hash ^ (Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK))) * 16777619u;
-    return (Hash ^ DwmFrameButtonGeneration()) * 16777619u;
+    Hash = (Hash ^ DwmFrameButtonGeneration()) * 16777619u;
+    return (Hash ^ Background) * 16777619u;
 }
 
 BOOL
@@ -371,7 +251,7 @@ DwmFrameButtonBounds(const DWM_WIN *Window, RECTL *Bounds)
 }
 
 ULONG *
-DwmFrameButtonAtlas(const DWM_WIN *Window, RECTL *Bounds)
+DwmFrameButtonAtlas(const DWM_WIN *Window, ULONG Background, RECTL *Bounds)
 {
     ULONG Width, Height, Button, Index, Count;
     ULONG *Pixels;
@@ -385,13 +265,15 @@ DwmFrameButtonAtlas(const DWM_WIN *Window, RECTL *Bounds)
         return NULL;
 
     Count = Width * Height;
-    Pixels = (ULONG *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Count * sizeof(ULONG));
+    Pixels = HeapAlloc(GetProcessHeap(), 0, Count * sizeof(ULONG));
     if (Pixels == NULL)
         return NULL;
+    for (Index = 0; Index < Count; ++Index)
+        Pixels[Index] = Background | 0xFF000000u;
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
     {
         const RECTL *Rect = &Window->CaptionButtons[Button];
-        const ULONG *Image = DwmFrameButtonImage(Window, Button);
+        const ULONG *Image = DwmFrameButtonImage(Window, Button, Background);
         ULONG ButtonWidth;
 
         if (Image == NULL)
@@ -403,16 +285,10 @@ DwmFrameButtonAtlas(const DWM_WIN *Window, RECTL *Bounds)
             const ULONG *Source = Image + (SIZE_T)(Row - Rect->top) * ButtonWidth;
 
             for (Index = 0; Index < ButtonWidth; ++Index)
-                Dest[Index] = Source[Index];
+                Dest[Index] = Source[Index] | 0xFF000000u;
         }
     }
     return Pixels;
-}
-
-static ULONG
-DwmFrameRgb(COLORREF Color)
-{
-    return ((Color & 0xFFu) << 16) | (Color & 0xFF00u) | ((Color >> 16) & 0xFFu);
 }
 
 BOOL

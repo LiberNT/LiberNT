@@ -370,8 +370,17 @@ HRESULT WINAPI DwmEnableComposition(UINT uCompositionAction)
 static void dwm_inset_resize_borders(HWND hwnd, RECT *rect)
 {
     WINDOWINFO info;
+    MONITORINFO monitor;
 
     info.cbSize = sizeof(info);
+    monitor.cbSize = sizeof(monitor);
+    if (GetWindowInfo(hwnd, &info) && (info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) == WS_MAXIMIZE &&
+        ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))
+    {
+        if (GetMonitorInfoW(MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST), &monitor))
+            IntersectRect(rect, rect, &monitor.rcWork);
+        return;
+    }
     if (GetWindowInfo(hwnd, &info) && !(info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) &&
         GetPropW(hwnd, DWM_PROP_RESIZE_ONLY_FRAME) &&
         ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))

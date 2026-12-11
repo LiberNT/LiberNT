@@ -12,7 +12,6 @@
 
 #define DWM_SETTINGS_KEY REACTOS_DWM_SETTINGS_KEY
 #define DWM_SETTINGS_CLASS L"LiberNT.Dwm.Settings"
-#define DWM_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 #define DWM_SETTINGS_QUERY (WM_USER + 1)
 
 #define DWM_EFFECT_ANIMATIONS 0x01u
