@@ -376,6 +376,30 @@ InterpretCommand(
     return ERROR_SUCCESS;
 } 
 
+DWORD
+InterpretArguments(
+    _In_ LPWSTR *Arguments,
+    _In_ DWORD Count)
+{
+    BOOL Done = FALSE;
+    DWORD Error = InterpretCommand(Arguments, Count, &Done);
+
+    if (Error != ERROR_SUCCESS && Error != ERROR_SUPPRESS_OUTPUT)
+    {
+        PWSTR Command = MergeStrings(Arguments, Count);
+        if (Command)
+        {
+            PrintError(NULL, Error, Command);
+            HeapFree(GetProcessHeap(), 0, Command);
+        }
+        else
+        {
+            PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
+        }
+    }
+    return Error;
+}
+
 
 /*
  * InterpretScript(char *line):
@@ -388,10 +412,8 @@ InterpretLine(
     LPWSTR args_vector[MAX_ARGS_COUNT];
     DWORD dwArgCount = 0, i, len;
     BOOL bWhiteSpace = TRUE;
-    BOOL bDone = FALSE;
     BOOL bInQuotes = FALSE;
     LPWSTR ptr, pStartQuote, pEndQuote;
-    DWORD dwError;
 
     memset(args_vector, 0, sizeof(args_vector));
 
@@ -436,14 +458,7 @@ InterpretLine(
         }
     }
 
-    dwError = InterpretCommand(args_vector, dwArgCount, &bDone);
-    if ((dwError != ERROR_SUCCESS) && (dwError != ERROR_SUPPRESS_OUTPUT))
-    {
-        PWSTR pszCommandString = MergeStrings(args_vector, dwArgCount);
-        PrintError(NULL, dwError, pszCommandString);
-        HeapFree(GetProcessHeap(), 0, pszCommandString);
-    }
-    return dwError;
+    return InterpretArguments(args_vector, dwArgCount);
 }
 
 

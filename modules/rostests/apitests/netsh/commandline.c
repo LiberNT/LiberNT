@@ -181,7 +181,7 @@ START_TEST(wlan)
            "Profiles with no adapter returned %lu and printed \"%s\".\n", ExitCode, Output);
     }
 
-    ExitCode = RunNetsh(L"wlan show profiles interface=\"lntnosuchwirelessinterface\"", "", Output, sizeof(Output));
+    ExitCode = RunNetsh(L"wlan show profiles interface=\"lnt nonexistent wireless interface\"", "", Output, sizeof(Output));
     ok(ExitCode == 0 && strstr(Output, NoSuchInterface),
        "Profiles on an unknown adapter returned %lu and printed \"%s\".\n", ExitCode, Output);
 }
