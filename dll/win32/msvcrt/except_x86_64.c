@@ -1527,7 +1527,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   ULONG64 *operand2, ULONG *instruction_length,
                                   BOOL *integer_destination, BOOL *integer_source,
                                   BOOL *single_integer_source, BOOL *single_float_source,
-                                  BOOL *single_float_integer_source, BOOL *single_float_operands,
+                                  BOOL *single_to_double_source, BOOL *single_float_integer_source,
+                                  BOOL *single_float_operands,
                                   BOOL *packed_double_operands, BOOL *packed_single_operands,
                                   unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length )
@@ -1547,6 +1548,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *integer_source = FALSE;
     *single_integer_source = FALSE;
     *single_float_source = FALSE;
+    *single_to_double_source = FALSE;
     *single_float_integer_source = FALSE;
     *single_float_operands = FALSE;
     *packed_double_operands = FALSE;
@@ -1609,13 +1611,15 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *single_float_integer_source = have_f3_prefix;
     }
     else if (!have_f2_prefix && opcode != 0x51 && opcode != 0x58 &&
-             opcode != 0x59 && opcode != 0x5c && opcode != 0x5e &&
-             !(opcode == 0x5a && !have_f3_prefix))
+             opcode != 0x59 && opcode != 0x5a && opcode != 0x5c && opcode != 0x5e)
         return FALSE;
     else if (opcode == 0x5a)
     {
         *operation = _FpCodeConvert;
-        *single_float_source = TRUE;
+        if (have_f3_prefix)
+            *single_to_double_source = TRUE;
+        else
+            *single_float_source = TRUE;
     }
     else if (opcode == 0x51)
     {
@@ -1665,7 +1669,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
 
         if (*integer_source)
             *operand2 = context_gp_register(context, source);
-        else if (*single_float_integer_source || *single_float_operands)
+        else if (*single_to_double_source || *single_float_integer_source || *single_float_operands)
         {
             ULONG value32;
 
@@ -1733,8 +1737,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         if (rip_relative)
             address = context->Rip + *instruction_length + displacement;
 
-        if ((*integer_source && !(rex & 8)) || *single_float_integer_source ||
-            *single_float_operands)
+        if ((*integer_source && !(rex & 8)) || *single_to_double_source ||
+            *single_float_integer_source || *single_float_operands)
         {
             ULONG value32;
 
@@ -1767,6 +1771,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL integer_source;
     BOOL single_integer_source;
     BOOL single_float_source;
+    BOOL single_to_double_source;
     BOOL single_float_integer_source;
     BOOL single_float_operands;
     BOOL packed_double_operands;
@@ -1799,7 +1804,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
                               &integer_destination, &integer_source, &single_integer_source,
-                              &single_float_source, &single_float_integer_source,
+                              &single_float_source, &single_to_double_source, &single_float_integer_source,
                               &single_float_operands, &packed_double_operands, &packed_single_operands,
                               packed_operand2, &source_memory, &prefix_length))
     {
@@ -2047,6 +2052,42 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
                sizeof(packed_result));
         context->Rip += instruction_length;
+        return ret;
+    }
+    if (single_to_double_source)
+    {
+        ULONG source = (ULONG)operand2;
+        ULONG conversion_flags = 0;
+        ULONG64 converted_result = evaluate_cvtps2pd_lane(source, &conversion_flags);
+
+        if (!(conversion_flags & enable_flags))
+        {
+            memcpy(&context->FltSave.XmmRegisters[destination].Low, &converted_result,
+                   sizeof(converted_result));
+            context->Rip += instruction_length;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+
+        memset(&rec, 0, sizeof(rec));
+        write_cvtps2pd_record(rec.Bytes, rounding, conversion_flags & enable_flags,
+                              enable_flags, status_flags, source);
+        ret = handler((_FPIEEE_RECORD *)rec.Bytes);
+        if (ret == EXCEPTION_CONTINUE_EXECUTION)
+        {
+            ULONG result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
+            ULONG64 continued_result = operand1;
+
+            if ((result_flags & 1) &&
+                (((result_flags >> 1) & 15) == _FpFormatFp32 ||
+                 ((result_flags >> 1) & 15) == _FpFormatFp64))
+            {
+                continued_result = 0;
+                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
+            }
+            memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
+                   sizeof(continued_result));
+            context->Rip += instruction_length;
+        }
         return ret;
     }
     if (single_float_source)
