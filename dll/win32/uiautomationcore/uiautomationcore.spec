@@ -99,6 +99,6 @@
 #@ stub UpdateErrorLoggingCallback
 @ stub ValuePattern_SetValue
 @ stdcall VirtualizedItemPattern_Realize(ptr)
-@ stub WindowPattern_Close
-@ stub WindowPattern_SetWindowVisualState
-@ stub WindowPattern_WaitForInputIdle
+@ stdcall WindowPattern_Close(ptr)
+@ stdcall WindowPattern_SetWindowVisualState(ptr long)
+@ stdcall WindowPattern_WaitForInputIdle(ptr long ptr)

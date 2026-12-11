@@ -2226,6 +2226,46 @@ HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, 
     return hr;
 }
 
+HRESULT uia_get_window_property(IWindowProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    enum WindowInteractionState interaction = WindowInteractionState_Running;
+    enum WindowVisualState visual = WindowVisualState_Normal;
+    BOOL capability = FALSE;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_WindowCanMaximizePropertyId:
+        hr = IWindowProvider_get_CanMaximize(provider, &capability);
+        break;
+    case UIA_WindowCanMinimizePropertyId:
+        hr = IWindowProvider_get_CanMinimize(provider, &capability);
+        break;
+    case UIA_WindowIsModalPropertyId:
+        hr = IWindowProvider_get_IsModal(provider, &capability);
+        break;
+    case UIA_WindowIsTopmostPropertyId:
+        hr = IWindowProvider_get_IsTopmost(provider, &capability);
+        break;
+    case UIA_WindowWindowVisualStatePropertyId:
+        hr = IWindowProvider_get_WindowVisualState(provider, &visual);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, visual);
+        return hr;
+    case UIA_WindowWindowInteractionStatePropertyId:
+        hr = IWindowProvider_get_WindowInteractionState(provider, &interaction);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, interaction);
+        return hr;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (SUCCEEDED(hr))
+        variant_init_bool(out, capability);
+    return hr;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2268,6 +2308,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         if (SUCCEEDED(hr))
             variant_init_i4(ret_val, state);
     }
+    else if (prop_info->pattern_id == UIA_WindowPatternId)
+        hr = uia_get_window_property((IWindowProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_TransformPatternId)
         hr = uia_get_transform_property((ITransformProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_RangeValuePatternId)
@@ -4899,6 +4941,34 @@ HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees
     if (!provider)
         return E_INVALIDARG;
     return ITransformProvider_Rotate(provider, degrees);
+}
+
+HRESULT WINAPI WindowPattern_Close(HUIAPATTERNOBJECT pattern)
+{
+    IWindowProvider *provider = (IWindowProvider *)uia_pattern_object_provider(pattern, UIA_WindowPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IWindowProvider_Close(provider);
+}
+
+HRESULT WINAPI WindowPattern_SetWindowVisualState(HUIAPATTERNOBJECT pattern, enum WindowVisualState state)
+{
+    IWindowProvider *provider = (IWindowProvider *)uia_pattern_object_provider(pattern, UIA_WindowPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IWindowProvider_SetVisualState(provider, state);
+}
+
+HRESULT WINAPI WindowPattern_WaitForInputIdle(HUIAPATTERNOBJECT pattern, int milliseconds, BOOL *out)
+{
+    IWindowProvider *provider = (IWindowProvider *)uia_pattern_object_provider(pattern, UIA_WindowPatternId);
+
+    if (!provider || !out)
+        return E_INVALIDARG;
+    *out = FALSE;
+    return IWindowProvider_WaitForInputIdle(provider, milliseconds, out);
 }
 
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern)

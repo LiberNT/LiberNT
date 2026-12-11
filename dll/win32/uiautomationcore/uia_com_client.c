@@ -2232,6 +2232,23 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         bool_value = VARIANT_FALSE;
         break;
 
+    case UIA_WindowCanMaximizePropertyId:
+    case UIA_WindowCanMinimizePropertyId:
+    case UIA_WindowIsModalPropertyId:
+    case UIA_WindowIsTopmostPropertyId:
+        bool_value = VARIANT_FALSE;
+        break;
+
+    case UIA_WindowWindowVisualStatePropertyId:
+        VariantClear(value);
+        variant_init_i4(value, WindowVisualState_Normal);
+        return status;
+
+    case UIA_WindowWindowInteractionStatePropertyId:
+        VariantClear(value);
+        variant_init_i4(value, WindowInteractionState_Running);
+        return status;
+
     case UIA_RangeValueIsReadOnlyPropertyId:
         bool_value = VARIANT_TRUE;
         break;
@@ -2340,7 +2357,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
             prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
             prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId ||
             prop_info->pattern_id == UIA_MultipleViewPatternId || prop_info->pattern_id == UIA_DockPatternId ||
-            prop_info->pattern_id == UIA_TransformPatternId))
+            prop_info->pattern_id == UIA_TransformPatternId || prop_info->pattern_id == UIA_WindowPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -3053,6 +3070,190 @@ static HRESULT create_uia_transform_pattern(IUnknown *provider, IUIAutomationEle
     return S_OK;
 }
 
+struct uia_window_pattern
+{
+    IUIAutomationWindowPattern IUIAutomationWindowPattern_iface;
+    LONG ref;
+    IWindowProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_window_pattern *impl_from_IUIAutomationWindowPattern(IUIAutomationWindowPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_window_pattern, IUIAutomationWindowPattern_iface);
+}
+
+static HRESULT WINAPI uia_window_pattern_QueryInterface(IUIAutomationWindowPattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationWindowPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationWindowPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_window_pattern_AddRef(IUIAutomationWindowPattern *iface)
+{
+    struct uia_window_pattern *pattern = impl_from_IUIAutomationWindowPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_window_pattern_Release(IUIAutomationWindowPattern *iface)
+{
+    struct uia_window_pattern *pattern = impl_from_IUIAutomationWindowPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IWindowProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_window_pattern_Close(IUIAutomationWindowPattern *iface)
+{
+    struct uia_window_pattern *pattern = impl_from_IUIAutomationWindowPattern(iface);
+    HRESULT hr = IWindowProvider_Close(pattern->provider);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_window_pattern_WaitForInputIdle(IUIAutomationWindowPattern *iface, int milliseconds,
+        BOOL *out)
+{
+    struct uia_window_pattern *pattern = impl_from_IUIAutomationWindowPattern(iface);
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = FALSE;
+    hr = IWindowProvider_WaitForInputIdle(pattern->provider, milliseconds, out);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_window_pattern_SetWindowVisualState(IUIAutomationWindowPattern *iface,
+        enum WindowVisualState state)
+{
+    struct uia_window_pattern *pattern = impl_from_IUIAutomationWindowPattern(iface);
+    HRESULT hr = IWindowProvider_SetVisualState(pattern->provider, state);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT uia_window_pattern_get_property(IUIAutomationWindowPattern *iface, PROPERTYID id, BOOL cached,
+        VARIANT *value)
+{
+    struct uia_window_pattern *pattern = impl_from_IUIAutomationWindowPattern(iface);
+    IUnknown *live_provider;
+    HRESULT hr;
+
+    VariantInit(value);
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_WindowPatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = uia_get_window_property((IWindowProvider *)live_provider, id, value);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = uia_get_window_property(pattern->provider, id, value);
+
+    return uia_is_pattern_property_error(hr) ? hr : S_OK;
+}
+
+#define WINDOW_GETTER(name, type, variant_type, variant_value, default_value) \
+    static HRESULT uia_window_pattern_get_##name(IUIAutomationWindowPattern *iface, BOOL cached, type *out) \
+    { \
+        VARIANT value; \
+        HRESULT hr; \
+        if (!out) \
+            return E_POINTER; \
+        hr = uia_window_pattern_get_property(iface, UIA_Window##name##PropertyId, cached, &value); \
+        if (SUCCEEDED(hr)) \
+            *out = V_VT(&value) == variant_type ? variant_value(&value) : default_value; \
+        VariantClear(&value); \
+        return hr; \
+    } \
+    static HRESULT WINAPI uia_window_pattern_get_Current##name(IUIAutomationWindowPattern *iface, type *out) \
+    { \
+        return uia_window_pattern_get_##name(iface, FALSE, out); \
+    } \
+    static HRESULT WINAPI uia_window_pattern_get_Cached##name(IUIAutomationWindowPattern *iface, type *out) \
+    { \
+        return uia_window_pattern_get_##name(iface, TRUE, out); \
+    }
+
+static BOOL variant_as_bool(VARIANT *value)
+{
+    return V_BOOL(value) != VARIANT_FALSE;
+}
+
+WINDOW_GETTER(CanMaximize, BOOL, VT_BOOL, variant_as_bool, FALSE)
+WINDOW_GETTER(CanMinimize, BOOL, VT_BOOL, variant_as_bool, FALSE)
+WINDOW_GETTER(IsModal, BOOL, VT_BOOL, variant_as_bool, FALSE)
+WINDOW_GETTER(IsTopmost, BOOL, VT_BOOL, variant_as_bool, FALSE)
+WINDOW_GETTER(WindowVisualState, enum WindowVisualState, VT_I4, V_I4, WindowVisualState_Normal)
+WINDOW_GETTER(WindowInteractionState, enum WindowInteractionState, VT_I4, V_I4, WindowInteractionState_Running)
+
+#undef WINDOW_GETTER
+
+static const IUIAutomationWindowPatternVtbl uia_window_pattern_vtbl =
+{
+    uia_window_pattern_QueryInterface,
+    uia_window_pattern_AddRef,
+    uia_window_pattern_Release,
+    uia_window_pattern_Close,
+    uia_window_pattern_WaitForInputIdle,
+    uia_window_pattern_SetWindowVisualState,
+    uia_window_pattern_get_CurrentCanMaximize,
+    uia_window_pattern_get_CurrentCanMinimize,
+    uia_window_pattern_get_CurrentIsModal,
+    uia_window_pattern_get_CurrentIsTopmost,
+    uia_window_pattern_get_CurrentWindowVisualState,
+    uia_window_pattern_get_CurrentWindowInteractionState,
+    uia_window_pattern_get_CachedCanMaximize,
+    uia_window_pattern_get_CachedCanMinimize,
+    uia_window_pattern_get_CachedIsModal,
+    uia_window_pattern_get_CachedIsTopmost,
+    uia_window_pattern_get_CachedWindowVisualState,
+    uia_window_pattern_get_CachedWindowInteractionState,
+};
+
+static HRESULT create_uia_window_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_window_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IWindowProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationWindowPattern_iface.lpVtbl = &uia_window_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_expand_collapse_pattern
 {
     IUIAutomationExpandCollapsePattern IUIAutomationExpandCollapsePattern_iface;
@@ -3296,11 +3497,6 @@ static HRESULT uia_range_value_pattern_get_property(IUIAutomationRangeValuePatte
         VariantClear(&value); \
         return hr; \
     }
-
-static BOOL variant_as_bool(VARIANT *value)
-{
-    return V_BOOL(value) != VARIANT_FALSE;
-}
 
 RANGE_VALUE_GETTER(Value, double, VT_R8, V_R8, 0.0)
 RANGE_VALUE_GETTER(IsReadOnly, BOOL, VT_BOOL, variant_as_bool, TRUE)
@@ -4722,6 +4918,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_toggle_pattern(provider, iface, cached_provider, out);
     case UIA_DockPatternId:
         return create_uia_dock_pattern(provider, iface, cached_provider, out);
+    case UIA_WindowPatternId:
+        return create_uia_window_pattern(provider, iface, cached_provider, out);
     case UIA_TransformPatternId:
         return create_uia_transform_pattern(provider, iface, cached_provider, out);
     case UIA_ExpandCollapsePatternId:
@@ -4800,7 +4998,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
             pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
             pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
-            pattern_id != UIA_TransformPatternId)
+            pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

@@ -810,6 +810,87 @@ static IItemContainerProviderVtbl item_container_vtbl =
 
 static IItemContainerProvider item_container_provider = {&item_container_vtbl};
 
+static BOOL show_window_pattern;
+static HRESULT window_pattern_status;
+static unsigned int window_pattern_operation;
+static int window_pattern_argument;
+static BOOL window_pattern_idle, window_pattern_writes_idle;
+static BOOL window_capabilities[4];
+static enum WindowVisualState window_visual_state;
+static enum WindowInteractionState window_interaction_state;
+
+static HRESULT WINAPI TestWindow_QueryInterface(IWindowProvider *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IWindowProvider))
+    {
+        *out = iface;
+        IWindowProvider_AddRef(iface);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI TestWindow_AddRef(IWindowProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI TestWindow_Release(IWindowProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI TestWindow_SetVisualState(IWindowProvider *iface, enum WindowVisualState state)
+{
+    window_pattern_operation = 1;
+    window_pattern_argument = state;
+    return window_pattern_status;
+}
+
+static HRESULT WINAPI TestWindow_Close(IWindowProvider *iface)
+{
+    window_pattern_operation = 2;
+    window_pattern_argument = 0;
+    return window_pattern_status;
+}
+
+static HRESULT WINAPI TestWindow_WaitForInputIdle(IWindowProvider *iface, int milliseconds, BOOL *out)
+{
+    window_pattern_operation = 3;
+    window_pattern_argument = milliseconds;
+    if (out && (SUCCEEDED(window_pattern_status) || window_pattern_writes_idle))
+        *out = window_pattern_idle;
+    return window_pattern_status;
+}
+
+#define WINDOW_PROVIDER_GETTER(name, type, value) \
+    static HRESULT WINAPI TestWindow_get_##name(IWindowProvider *iface, type *out) \
+    { \
+        if (SUCCEEDED(window_pattern_status)) \
+            *out = value; \
+        return window_pattern_status; \
+    }
+
+WINDOW_PROVIDER_GETTER(CanMaximize, BOOL, window_capabilities[0])
+WINDOW_PROVIDER_GETTER(CanMinimize, BOOL, window_capabilities[1])
+WINDOW_PROVIDER_GETTER(IsModal, BOOL, window_capabilities[2])
+WINDOW_PROVIDER_GETTER(IsTopmost, BOOL, window_capabilities[3])
+WINDOW_PROVIDER_GETTER(WindowVisualState, enum WindowVisualState, window_visual_state)
+WINDOW_PROVIDER_GETTER(WindowInteractionState, enum WindowInteractionState, window_interaction_state)
+
+#undef WINDOW_PROVIDER_GETTER
+
+static IWindowProviderVtbl TestWindowVtbl =
+{
+    TestWindow_QueryInterface, TestWindow_AddRef, TestWindow_Release,
+    TestWindow_SetVisualState, TestWindow_Close, TestWindow_WaitForInputIdle,
+    TestWindow_get_CanMaximize, TestWindow_get_CanMinimize, TestWindow_get_IsModal,
+    TestWindow_get_WindowVisualState, TestWindow_get_WindowInteractionState, TestWindow_get_IsTopmost,
+};
+
+static IWindowProvider test_window_provider = {&TestWindowVtbl};
+
 static BOOL show_transform;
 static HRESULT transform_status;
 static BOOL transform_capabilities[3];
@@ -1053,6 +1134,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&grid_item_provider;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_WindowPatternId && show_window_pattern && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&test_window_provider;
+        IWindowProvider_AddRef(&test_window_provider);
     }
     if (pattern_id == UIA_TransformPatternId && show_transform && provider == &Root)
     {
@@ -6445,6 +6531,280 @@ done:
     show_transform = FALSE;
 }
 
+static const PROPERTYID window_pattern_properties[] =
+{
+    UIA_WindowCanMaximizePropertyId, UIA_WindowCanMinimizePropertyId,
+    UIA_WindowIsModalPropertyId, UIA_WindowIsTopmostPropertyId,
+    UIA_WindowWindowVisualStatePropertyId, UIA_WindowWindowInteractionStatePropertyId,
+};
+
+static HRESULT window_pattern_read(IUIAutomationWindowPattern *pattern, unsigned int property, BOOL cached, int *out)
+{
+    enum WindowInteractionState interaction = *out;
+    enum WindowVisualState visual = *out;
+    BOOL result = *out;
+    HRESULT hr;
+
+    switch (property)
+    {
+    case 0:
+        hr = cached ? IUIAutomationWindowPattern_get_CachedCanMaximize(pattern, &result)
+                    : IUIAutomationWindowPattern_get_CurrentCanMaximize(pattern, &result);
+        break;
+    case 1:
+        hr = cached ? IUIAutomationWindowPattern_get_CachedCanMinimize(pattern, &result)
+                    : IUIAutomationWindowPattern_get_CurrentCanMinimize(pattern, &result);
+        break;
+    case 2:
+        hr = cached ? IUIAutomationWindowPattern_get_CachedIsModal(pattern, &result)
+                    : IUIAutomationWindowPattern_get_CurrentIsModal(pattern, &result);
+        break;
+    case 3:
+        hr = cached ? IUIAutomationWindowPattern_get_CachedIsTopmost(pattern, &result)
+                    : IUIAutomationWindowPattern_get_CurrentIsTopmost(pattern, &result);
+        break;
+    case 4:
+        hr = cached ? IUIAutomationWindowPattern_get_CachedWindowVisualState(pattern, &visual)
+                    : IUIAutomationWindowPattern_get_CurrentWindowVisualState(pattern, &visual);
+        result = visual;
+        break;
+    default:
+        hr = cached ? IUIAutomationWindowPattern_get_CachedWindowInteractionState(pattern, &interaction)
+                    : IUIAutomationWindowPattern_get_CurrentWindowInteractionState(pattern, &interaction);
+        result = interaction;
+        break;
+    }
+    *out = result;
+    return hr;
+}
+
+static void test_window_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION};
+    static const int initial_values[] = {TRUE, FALSE, TRUE, FALSE, WindowVisualState_Maximized,
+            WindowInteractionState_BlockedByModalWindow};
+    static const int updated_values[] = {FALSE, FALSE, TRUE, FALSE, WindowVisualState_Minimized,
+            WindowInteractionState_ReadyForUserInteraction};
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *set_state)(HUIAPATTERNOBJECT, enum WindowVisualState);
+    HRESULT (WINAPI *close_window)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *wait_idle)(HUIAPATTERNOBJECT, int, BOOL *);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    IUIAutomationElement *root = NULL, *cached = NULL;
+    IUIAutomationWindowPattern *window = NULL;
+    IUIAutomationCacheRequest *request;
+    IUnknown *not_supported;
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT native = NULL;
+    unsigned int i, j;
+    BOOL idle;
+    int result, expected;
+    HRESULT hr, expected_hr, action_hr;
+    VARIANT value;
+
+    set_tree(hwnd, TRUE);
+    show_window_pattern = TRUE;
+    window_pattern_status = S_OK;
+    window_capabilities[0] = TRUE;
+    window_capabilities[1] = FALSE;
+    window_capabilities[2] = TRUE;
+    window_capabilities[3] = FALSE;
+    window_visual_state = WindowVisualState_Maximized;
+    window_interaction_state = WindowInteractionState_BlockedByModalWindow;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting a Window element returned %#lx, %p.\n", hr, root);
+    if (FAILED(hr) || !root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_WindowPatternId, &IID_IUIAutomationWindowPattern,
+            (void **)&window);
+    ok(hr == S_OK && window, "Getting a current Window pattern returned %#lx, %p.\n", hr, window);
+    if (!window)
+        goto done;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    set_state = (void *)GetProcAddress(module, "WindowPattern_SetWindowVisualState");
+    close_window = (void *)GetProcAddress(module, "WindowPattern_Close");
+    wait_idle = (void *)GetProcAddress(module, "WindowPattern_WaitForInputIdle");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && set_state && close_window && wait_idle && release_pattern, "Missing native Window export.\n");
+    if (get_pattern && set_state && close_window && wait_idle && release_pattern &&
+            SUCCEEDED(UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node)) && node)
+        get_pattern(node, UIA_WindowPatternId, &native);
+    ok(!!native, "Getting a native Window object failed.\n");
+    UiaGetReservedNotSupportedValue(&not_supported);
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        winetest_push_context("Window provider status %#lx", statuses[i]);
+        window_pattern_status = statuses[i];
+        window_pattern_idle = !(i & 1);
+        expected_hr = i < 4 ? S_OK : window_pattern_status;
+        action_hr = SUCCEEDED(window_pattern_status) ? S_OK : window_pattern_status;
+        for (j = 0; j < ARRAY_SIZE(window_pattern_properties); j++)
+        {
+            VARTYPE expected_type = j < 4 ? VT_BOOL : VT_I4;
+
+            expected = i < 2 ? initial_values[j] : 0;
+            result = 77;
+            hr = window_pattern_read(window, j, FALSE, &result);
+            ok(hr == expected_hr && result == (i < 4 ? expected : 77),
+                    "Current property %u returned %#lx, value %d.\n", j, hr, result);
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(root, window_pattern_properties[j], &value);
+            ok(hr == expected_hr && (i < 4 ? V_VT(&value) == expected_type &&
+                    (j < 4 ? V_BOOL(&value) == (expected ? VARIANT_TRUE : VARIANT_FALSE)
+                           : V_I4(&value) == expected) : V_VT(&value) == VT_EMPTY),
+                    "Generic property %u returned %#lx, type %u.\n", j, hr, V_VT(&value));
+            VariantClear(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValueEx(root, window_pattern_properties[j], TRUE, &value);
+            ok(hr == expected_hr && (i < 2 ? V_VT(&value) == expected_type &&
+                    (j < 4 ? V_BOOL(&value) == (expected ? VARIANT_TRUE : VARIANT_FALSE)
+                           : V_I4(&value) == expected) : i < 4 ? V_VT(&value) == VT_UNKNOWN &&
+                    V_UNKNOWN(&value) == not_supported : V_VT(&value) == VT_EMPTY),
+                    "Explicit property %u returned %#lx, type %u.\n", j, hr, V_VT(&value));
+            VariantClear(&value);
+        }
+
+        window_pattern_operation = 0;
+        hr = IUIAutomationWindowPattern_SetWindowVisualState(window, WindowVisualState_Minimized);
+        ok(hr == action_hr && window_pattern_operation == 1 && window_pattern_argument == WindowVisualState_Minimized,
+                "SetWindowVisualState returned %#lx, operation %u, argument %d.\n",
+                hr, window_pattern_operation, window_pattern_argument);
+        window_pattern_operation = 0;
+        hr = IUIAutomationWindowPattern_Close(window);
+        ok(hr == action_hr && window_pattern_operation == 2, "Close returned %#lx, operation %u.\n",
+                hr, window_pattern_operation);
+        idle = 77;
+        window_pattern_operation = 0;
+        hr = IUIAutomationWindowPattern_WaitForInputIdle(window, 125, &idle);
+        ok(hr == action_hr && window_pattern_operation == 3 && window_pattern_argument == 125 && idle == (i == 0),
+                "WaitForInputIdle returned %#lx, operation %u, timeout %d, idle %d.\n",
+                hr, window_pattern_operation, window_pattern_argument, idle);
+        if (native)
+        {
+            window_pattern_operation = 0;
+            hr = set_state(native, WindowVisualState_Maximized);
+            ok(hr == window_pattern_status && window_pattern_operation == 1 &&
+                    window_pattern_argument == WindowVisualState_Maximized,
+                    "Native SetWindowVisualState returned %#lx, operation %u, argument %d.\n",
+                    hr, window_pattern_operation, window_pattern_argument);
+            window_pattern_operation = 0;
+            hr = close_window(native);
+            ok(hr == window_pattern_status && window_pattern_operation == 2,
+                    "Native Close returned %#lx, operation %u.\n", hr, window_pattern_operation);
+            idle = 77;
+            window_pattern_operation = 0;
+            hr = wait_idle(native, 250, &idle);
+            ok(hr == window_pattern_status && window_pattern_operation == 3 &&
+                    window_pattern_argument == 250 && idle == (i == 0),
+                    "Native WaitForInputIdle returned %#lx, operation %u, timeout %d, idle %d.\n",
+                    hr, window_pattern_operation, window_pattern_argument, idle);
+        }
+        winetest_pop_context();
+    }
+
+
+    window_pattern_writes_idle = TRUE;
+    window_pattern_idle = 42;
+    window_pattern_status = E_ACCESSDENIED;
+    idle = 77;
+    hr = IUIAutomationWindowPattern_WaitForInputIdle(window, 125, &idle);
+    ok(hr == E_ACCESSDENIED && idle == 42, "WaitForInputIdle output on failure returned %#lx, idle %d.\n", hr, idle);
+    if (native)
+    {
+        idle = 77;
+        hr = wait_idle(native, 250, &idle);
+        ok(hr == E_ACCESSDENIED && idle == 42, "Native wait output on failure returned %#lx, idle %d.\n", hr, idle);
+    }
+    window_pattern_writes_idle = FALSE;
+    window_pattern_status = S_FALSE;
+    idle = 77;
+    hr = IUIAutomationWindowPattern_WaitForInputIdle(window, 125, &idle);
+    ok(hr == S_OK && idle == 42, "WaitForInputIdle output on success returned %#lx, idle %d.\n", hr, idle);
+    if (native)
+    {
+        idle = 77;
+        hr = wait_idle(native, 250, &idle);
+        ok(hr == S_FALSE && idle == 42, "Native wait output on success returned %#lx, idle %d.\n", hr, idle);
+    }
+
+    window_pattern_status = S_OK;
+    window_pattern_operation = 0;
+    hr = IUIAutomationWindowPattern_WaitForInputIdle(window, 125, NULL);
+    ok(hr == E_POINTER && !window_pattern_operation,
+            "Null WaitForInputIdle returned %#lx, operation %u.\n", hr, window_pattern_operation);
+    if (native)
+    {
+        window_pattern_operation = 0;
+        hr = wait_idle(native, 250, NULL);
+        ok(hr == E_INVALIDARG && !window_pattern_operation,
+                "Null native WaitForInputIdle returned %#lx, operation %u.\n", hr, window_pattern_operation);
+    }
+    IUIAutomationWindowPattern_Release(window);
+    window = NULL;
+    for (i = 0; i < 4; i++)
+    {
+        window_capabilities[0] = TRUE;
+        window_visual_state = WindowVisualState_Maximized;
+        window_interaction_state = WindowInteractionState_BlockedByModalWindow;
+        request = create_cache_request(uia, TreeScope_Element,
+                i < 2 ? AutomationElementMode_None : AutomationElementMode_Full);
+        if (!request)
+            continue;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_WindowPatternId);
+        ok(hr == S_OK, "Adding a Window pattern returned %#lx.\n", hr);
+        if (i & 1)
+            for (j = 0; j < ARRAY_SIZE(window_pattern_properties); j++)
+            {
+                hr = IUIAutomationCacheRequest_AddProperty(request, window_pattern_properties[j]);
+                ok(hr == S_OK, "Adding Window property %u returned %#lx.\n", j, hr);
+            }
+        hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Building a Window cache returned %#lx, %p.\n", hr, cached);
+        if (FAILED(hr) || !cached)
+            continue;
+        window_capabilities[0] = FALSE;
+        window_visual_state = WindowVisualState_Minimized;
+        window_interaction_state = WindowInteractionState_ReadyForUserInteraction;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_WindowPatternId, &IID_IUIAutomationWindowPattern,
+                (void **)&window);
+        ok(hr == S_OK && window, "Getting a cached Window pattern returned %#lx, %p.\n", hr, window);
+        if (window)
+        {
+            for (j = 0; j < ARRAY_SIZE(window_pattern_properties); j++)
+            {
+                result = 77;
+                hr = window_pattern_read(window, j, TRUE, &result);
+                ok(hr == (i & 1 ? S_OK : E_INVALIDARG) && result == (i & 1 ? initial_values[j] : 77),
+                        "Cached property %u, request %u returned %#lx, value %d.\n", j, i, hr, result);
+                result = 77;
+                hr = window_pattern_read(window, j, FALSE, &result);
+                ok(hr == S_OK && result == updated_values[j],
+                        "Live property %u, request %u returned %#lx, value %d.\n", j, i, hr, result);
+            }
+            window_pattern_operation = 0;
+            hr = IUIAutomationWindowPattern_Close(window);
+            ok(hr == S_OK && window_pattern_operation == 2, "Cached Close returned %#lx, operation %u.\n",
+                    hr, window_pattern_operation);
+            IUIAutomationWindowPattern_Release(window);
+            window = NULL;
+        }
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+    }
+
+done:
+    if (native)
+        release_pattern(native);
+    if (node)
+        UiaNodeRelease(node);
+    if (root)
+        IUIAutomationElement_Release(root);
+    show_window_pattern = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -6513,6 +6873,7 @@ START_TEST(CacheRequest)
     test_native_item_container(hwnd);
     test_multiple_view_pattern(uia, hwnd);
     test_native_multiple_view(hwnd);
+    test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_dock_pattern(uia, hwnd);
 

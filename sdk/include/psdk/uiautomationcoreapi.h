@@ -530,6 +530,9 @@ HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockP
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
 HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
 HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);
+HRESULT WINAPI WindowPattern_Close(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI WindowPattern_SetWindowVisualState(HUIAPATTERNOBJECT pattern, enum WindowVisualState state);
+HRESULT WINAPI WindowPattern_WaitForInputIdle(HUIAPATTERNOBJECT pattern, int milliseconds, BOOL *out);
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI MultipleViewPattern_GetViewName(HUIAPATTERNOBJECT pattern, int view_id, BSTR *out);
