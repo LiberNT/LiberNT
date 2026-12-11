@@ -207,6 +207,7 @@ list(APPEND SOURCE
     WaitForInputIdle.c
     WindowBand.c
     WindowStationErrors.c
+    WindowStationNull.c
     WindowStationAttributes.c
     WindowStationSecurity.c
     WindowPosInsertAfter.c
