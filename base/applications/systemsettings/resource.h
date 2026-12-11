@@ -444,6 +444,9 @@
 #define IDS_APP_DEFAULT_TYPES          925
 #define IDS_DUPLICATE_DISPLAYS         926
 #define IDS_MAKE_MAIN_DISPLAY          927
+#define IDS_DUPLICATE_FROM             928
+#define IDS_DUPLICATE_FROM_DESC        929
+#define IDS_DISPLAY_NUMBER             930
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
 #define IDS_REQUIRE_SIGNIN_DESC        513

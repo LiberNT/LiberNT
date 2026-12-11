@@ -146,6 +146,17 @@ ConnectedDisplays()
     return displays;
 }
 
+static size_t
+MainDisplayIndex(const std::vector<ConnectedDisplay> &displays)
+{
+    for (size_t i = 0; i < displays.size(); i++)
+    {
+        if (displays[i].Primary)
+            return i;
+    }
+    return 0;
+}
+
 static bool
 DisplaySettings(const std::wstring &name, bool attached, DEVMODEW &mode)
 {
@@ -283,6 +294,23 @@ enum class DisplayArrangement
 };
 
 static LONG
+MakeMainDisplay(const std::wstring &name);
+
+static bool
+ListsSize(const std::wstring &name, DWORD width, DWORD height)
+{
+    DEVMODEW mode = { };
+
+    mode.dmSize = sizeof(mode);
+    for (DWORD i = 0; EnumDisplaySettingsExW(name.c_str(), i, &mode, 0); i++)
+    {
+        if (mode.dmPelsWidth == width && mode.dmPelsHeight == height)
+            return true;
+    }
+    return false;
+}
+
+static LONG
 ArrangeDisplays(DisplayArrangement arrangement, size_t only)
 {
     std::vector<ConnectedDisplay> displays = ConnectedDisplays();
@@ -298,8 +326,32 @@ ArrangeDisplays(DisplayArrangement arrangement, size_t only)
     else if (arrangement == DisplayArrangement::Duplicate)
     {
         DWORD width = 0, height = 0;
+        SIZE best = { 0, 0 };
+        bool sourceShared = true;
 
-        for (DWORD i = 0; !displays.empty(); i++)
+        if (only >= displays.size())
+            return ERROR_INVALID_PARAMETER;
+        if (!displays[only].Primary)
+        {
+            LONG result = displays[only].Attached ? MakeMainDisplay(displays[only].Name)
+                                                  : ArrangeDisplays(DisplayArrangement::ShowOnly, only);
+
+            if (result != ERROR_SUCCESS)
+                return result;
+            displays = ConnectedDisplays();
+        }
+        std::rotate(displays.begin(), displays.begin() + only, displays.begin() + only + 1);
+        if (DisplaySettings(displays[0].Name, displays[0].Attached, mode))
+        {
+            for (size_t j = 1; j < displays.size() && sourceShared; j++)
+                sourceShared = ListsSize(displays[j].Name, mode.dmPelsWidth, mode.dmPelsHeight);
+            if (sourceShared)
+            {
+                width = mode.dmPelsWidth;
+                height = mode.dmPelsHeight;
+            }
+        }
+        for (DWORD i = 0; width == 0; i++)
         {
             DEVMODEW candidate = { };
             bool shared = true;
@@ -307,23 +359,18 @@ ArrangeDisplays(DisplayArrangement arrangement, size_t only)
             candidate.dmSize = sizeof(candidate);
             if (!EnumDisplaySettingsExW(displays[0].Name.c_str(), i, &candidate, 0))
                 break;
-            if ((ULONGLONG)candidate.dmPelsWidth * candidate.dmPelsHeight <= (ULONGLONG)width * height)
-                continue;
             for (size_t j = 1; j < displays.size() && shared; j++)
+                shared = ListsSize(displays[j].Name, candidate.dmPelsWidth, candidate.dmPelsHeight);
+            if (shared && (ULONGLONG)candidate.dmPelsWidth * candidate.dmPelsHeight > (ULONGLONG)best.cx * best.cy)
             {
-                DEVMODEW other = { };
-                bool found = false;
-
-                other.dmSize = sizeof(other);
-                for (DWORD k = 0; !found && EnumDisplaySettingsExW(displays[j].Name.c_str(), k, &other, 0); k++)
-                    found = other.dmPelsWidth == candidate.dmPelsWidth && other.dmPelsHeight == candidate.dmPelsHeight;
-                shared = found;
+                best.cx = candidate.dmPelsWidth;
+                best.cy = candidate.dmPelsHeight;
             }
-            if (shared)
-            {
-                width = candidate.dmPelsWidth;
-                height = candidate.dmPelsHeight;
-            }
+        }
+        if (width == 0)
+        {
+            width = best.cx;
+            height = best.cy;
         }
         if (width == 0)
             return ERROR_BAD_CONFIGURATION;
@@ -389,7 +436,7 @@ MakeMainDisplay(const std::wstring &name)
     return ApplyDisplayLayout(layout);
 }
 
-/* systemsettings /selftest display-layout duplicate|extend|only <n>|main <n>, n counted from 1 as the page numbers them */
+/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|main <n>, n counted from 1 as the page numbers them */
 int
 RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
 {
@@ -397,7 +444,7 @@ RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
     size_t index = argc >= 5 ? (size_t)_wtoi(argv[4]) - 1 : displays.size();
 
     if (argc >= 4 && !lstrcmpiW(argv[3], L"duplicate"))
-        return (int)ArrangeDisplays(DisplayArrangement::Duplicate, 0);
+        return (int)ArrangeDisplays(DisplayArrangement::Duplicate, argc >= 5 ? index : MainDisplayIndex(displays));
     if (argc >= 4 && !lstrcmpiW(argv[3], L"extend"))
         return (int)ArrangeDisplays(DisplayArrangement::Extend, 0);
     if (argc >= 5 && !lstrcmpiW(argv[3], L"only"))
@@ -664,13 +711,30 @@ BuildDisplay(PageBuilder &page)
                         options, arrangement,
                         [host](int index)
                         {
-                            LONG result = index == 0 ? ArrangeDisplays(DisplayArrangement::Duplicate, 0) :
+                            LONG result = index == 0 ? ArrangeDisplays(DisplayArrangement::Duplicate,
+                                                                       MainDisplayIndex(ConnectedDisplays())) :
                                           index == 1 ? ArrangeDisplays(DisplayArrangement::Extend, 0) :
                                           ArrangeDisplays(DisplayArrangement::ShowOnly, (size_t)index - 2);
 
                             if (result != ERROR_SUCCESS)
                                 ShowError(host->Window(), (DWORD)result);
                         });
+            if (arrangement == 0)
+            {
+                options.clear();
+                for (size_t i = 0; i < displays.size(); i++)
+                    options.push_back(Format(IDS_DISPLAY_NUMBER, (int)i + 1));
+                page.Choice(Str(IDS_DUPLICATE_FROM), Str(IDS_DUPLICATE_FROM_DESC), L"desktop_20_regular",
+                            options, (int)MainDisplayIndex(displays),
+                            [host](int index)
+                            {
+                                LONG result = ArrangeDisplays(DisplayArrangement::Duplicate, (size_t)index);
+
+                                if (result != ERROR_SUCCESS)
+                                    ShowError(host->Window(), (DWORD)result);
+                                host->Refresh();
+                            });
+            }
             for (size_t i = 0; i < displays.size(); i++)
             {
                 if (displays[i].Name != device)

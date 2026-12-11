@@ -741,6 +741,7 @@ PDEVOBJ_Create(
         if (ppdevMatch)
         {
             PDEVOBJ_vEnableDisplay(ppdevMatch);
+            pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
 
             return ppdevMatch;
         }
