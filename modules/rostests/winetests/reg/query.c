@@ -35,9 +35,9 @@ static void read_from_pipe(HANDLE child_proc_stdout, BYTE *buf, DWORD buf_size)
     buf[len] = 0;
 }
 
-#define read_reg_output(c,b,s,r) read_reg_output_(__FILE__,__LINE__,c,b,s,r)
+#define read_reg_output(c,b,s,r) read_reg_output_(__FILE__,__LINE__,c,b,s,r,0)
 static BOOL read_reg_output_(const char *file, unsigned line, const char *cmd,
-                             BYTE *buf, DWORD buf_size, DWORD *rc)
+                             BYTE *buf, DWORD buf_size, DWORD *rc, DWORD flags)
 {
     SECURITY_ATTRIBUTES sa;
     HANDLE pipe_stdout_rd, pipe_stdout_wr;
@@ -64,7 +64,7 @@ static BOOL read_reg_output_(const char *file, unsigned line, const char *cmd,
     si.hStdError = INVALID_HANDLE_VALUE;
 
     strcpy(cmdline, cmd);
-    if (!CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))
+    if (!CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, flags, NULL, NULL, &si, &pi))
         return FALSE;
 
     CloseHandle(pipe_stdout_wr);
@@ -332,6 +332,77 @@ static void test_query(void)
     delete_tree(HKEY_CURRENT_USER, KEY_BASE, 0);
 }
 
+#ifdef __REACTOS__
+static void test_query_output_code_page(void)
+{
+    static const WCHAR value[] = L"\x20ac \x017d";
+    static const char cmd[] = "reg query HKCU\\" KEY_BASE " /v Currency";
+    static const struct
+    {
+        UINT code_page;
+        const char *output;
+    } cases[] =
+    {
+        {437, "REG_SZ    ? Z\r\n"},
+        {775, "REG_SZ    ? \xcf\r\n"},
+        {1257, "REG_SZ    \x80 \xde\r\n"},
+        {CP_UTF8, "REG_SZ    \xe2\x82\xac \xc5\xbd\r\n"},
+    };
+    UINT original = GetConsoleOutputCP(), i;
+    HKEY key = NULL;
+    BYTE buffer[512];
+    char expected[64];
+    DWORD status, exit_code;
+    int length;
+    BOOL read;
+
+    if (!original)
+    {
+        win_skip("No console is attached.\n");
+        return;
+    }
+
+    add_key(HKEY_CURRENT_USER, KEY_BASE, 0, &key);
+    if (!key)
+        return;
+    status = RegSetValueExW(key, L"Currency", 0, REG_SZ, (const BYTE *)value, sizeof(value));
+    ok(status == ERROR_SUCCESS, "Writing the Unicode value returned %lu.\n", status);
+    close_key(key);
+
+    for (i = 0; status == ERROR_SUCCESS && i < ARRAY_SIZE(cases); ++i)
+    {
+        if (!SetConsoleOutputCP(cases[i].code_page))
+        {
+            win_skip("Code page %u is unavailable.\n", cases[i].code_page);
+            continue;
+        }
+
+        read = read_reg_output(cmd, buffer, sizeof(buffer), &exit_code);
+        ok(read && exit_code == REG_EXIT_SUCCESS, "Query at code page %u failed.\n", cases[i].code_page);
+        if (read)
+            ok(strstr((char *)buffer, cases[i].output) != NULL, "Unexpected output at code page %u: %s.\n",
+                    cases[i].code_page, wine_dbgstr_a((char *)buffer));
+    }
+
+    ok(SetConsoleOutputCP(original), "Restoring code page %u failed.\n", original);
+    if (status == ERROR_SUCCESS)
+    {
+        length = WideCharToMultiByte(CP_ACP, 0, value, -1, expected, sizeof(expected) - 2, NULL, NULL);
+        ok(length != 0, "Encoding the detached query expectation failed.\n");
+        if (length)
+        {
+            strcat(expected, "\r\n");
+            read = read_reg_output_(__FILE__, __LINE__, cmd, buffer, sizeof(buffer), &exit_code, DETACHED_PROCESS);
+            ok(read && exit_code == REG_EXIT_SUCCESS, "The detached query failed.\n");
+            if (read)
+                ok(strstr((char *)buffer, expected) != NULL, "Unexpected detached output: %s.\n",
+                        wine_dbgstr_a((char *)buffer));
+        }
+    }
+    delete_tree(HKEY_CURRENT_USER, KEY_BASE, 0);
+}
+#endif
+
 static const char *test9a = "\r\n"
     "HKEY_LOCAL_MACHINE\\" KEY_BASE "\r\n"
     "    Test1    REG_SZ    Hello, World\r\n"
@@ -532,6 +603,9 @@ START_TEST(query)
 
     test_command_syntax();
     test_query();
+#ifdef __REACTOS__
+    test_query_output_code_page();
+#endif
 
     /* Check if reg.exe is running with elevated privileges */
     if (!is_elevated_process())
