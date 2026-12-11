@@ -896,6 +896,54 @@ static ISelectionItemProviderVtbl native_selection_vtbl =
 
 static ISelectionItemProvider native_selection_provider = {&native_selection_vtbl};
 
+
+static BOOL show_synchronized_input;
+static HRESULT synchronized_input_status;
+static unsigned int synchronized_input_operation;
+static enum SynchronizedInputType synchronized_input_type;
+
+static HRESULT WINAPI SynchronizedInput_QueryInterface(ISynchronizedInputProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ISynchronizedInputProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ISynchronizedInputProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI SynchronizedInput_AddRef(ISynchronizedInputProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI SynchronizedInput_Release(ISynchronizedInputProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI SynchronizedInput_StartListening(ISynchronizedInputProvider *iface,
+        enum SynchronizedInputType type)
+{
+    synchronized_input_operation = 1;
+    synchronized_input_type = type;
+    return synchronized_input_status;
+}
+
+static HRESULT WINAPI SynchronizedInput_Cancel(ISynchronizedInputProvider *iface)
+{
+    synchronized_input_operation = 2;
+    return synchronized_input_status;
+}
+
+static ISynchronizedInputProviderVtbl synchronized_input_vtbl =
+{
+    SynchronizedInput_QueryInterface, SynchronizedInput_AddRef, SynchronizedInput_Release,
+    SynchronizedInput_StartListening, SynchronizedInput_Cancel,
+};
+
+static ISynchronizedInputProvider synchronized_input_provider = {&synchronized_input_vtbl};
+
 static BOOL show_scroll_pattern;
 static HRESULT scroll_status;
 static unsigned int scroll_operation;
@@ -1330,6 +1378,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&table_item_provider;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_SynchronizedInputPatternId && show_synchronized_input && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&synchronized_input_provider;
+        ISynchronizedInputProvider_AddRef(&synchronized_input_provider);
     }
     if (pattern_id == UIA_SelectionItemPatternId && show_native_selection && provider == &Child1)
     {
@@ -6869,6 +6922,84 @@ done:
     Root.support_value = test_native_value = show_native_selection = FALSE;
 }
 
+
+static void test_native_synchronized_input(HWND hwnd)
+{
+    static const enum SynchronizedInputType types[] =
+    {
+        SynchronizedInputType_KeyUp, SynchronizedInputType_KeyDown,
+        SynchronizedInputType_KeyUp | SynchronizedInputType_KeyDown,
+        SynchronizedInputType_LeftMouseUp, SynchronizedInputType_RightMouseDown,
+    };
+    static const HRESULT statuses[] = {S_OK, S_FALSE, UIA_E_INVALIDOPERATION, E_ACCESSDENIED};
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *start)(HUIAPATTERNOBJECT, enum SynchronizedInputType);
+    HRESULT (WINAPI *cancel)(HUIAPATTERNOBJECT);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    HRESULT hr;
+    unsigned int i, j;
+    BOOL stub = FALSE;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    start = (void *)GetProcAddress(module, "SynchronizedInputPattern_StartListening");
+    cancel = (void *)GetProcAddress(module, "SynchronizedInputPattern_Cancel");
+    ok(!!start, "Native synchronized input StartListening export is missing.\n");
+    ok(!!cancel, "Native synchronized input Cancel export is missing.\n");
+    if (!get_pattern || !release_pattern || !start || !cancel)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_synchronized_input = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting a native synchronized input node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = get_pattern(node, UIA_SynchronizedInputPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Getting a native synchronized input pattern returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto done;
+
+    _SEH2_TRY
+    {
+        hr = start(pattern, types[0]);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        stub = TRUE;
+    }
+    _SEH2_END;
+    ok(!stub, "Native synchronized input StartListening is a stub.\n");
+    if (stub)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(statuses); ++i)
+    {
+        synchronized_input_status = statuses[i];
+        for (j = 0; j < ARRAY_SIZE(types); ++j)
+        {
+            synchronized_input_operation = 0;
+            hr = start(pattern, types[j]);
+            ok(hr == statuses[i] && synchronized_input_operation == 1 && synchronized_input_type == types[j],
+               "StartListening type %#x returned %#lx, operation %u, type %#x.\n",
+               types[j], hr, synchronized_input_operation, synchronized_input_type);
+        }
+        synchronized_input_operation = 0;
+        hr = cancel(pattern);
+        ok(hr == statuses[i] && synchronized_input_operation == 2,
+           "Cancel returned %#lx and operation %u.\n", hr, synchronized_input_operation);
+    }
+
+done:
+    if (pattern)
+        release_pattern(pattern);
+    if (node)
+        UiaNodeRelease(node);
+    show_synchronized_input = FALSE;
+}
+
 static void test_native_scroll_actions(HWND hwnd)
 {
     static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
@@ -7587,6 +7718,7 @@ START_TEST(CacheRequest)
     test_native_multiple_view(hwnd);
     test_native_value_selection(hwnd);
     test_native_scroll_actions(hwnd);
+    test_native_synchronized_input(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);

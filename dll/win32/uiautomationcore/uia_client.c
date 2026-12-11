@@ -4981,6 +4981,27 @@ HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT patter
     return ISelectionItemProvider_RemoveFromSelection(provider);
 }
 
+HRESULT WINAPI SynchronizedInputPattern_StartListening(HUIAPATTERNOBJECT pattern,
+        enum SynchronizedInputType input_type)
+{
+    ISynchronizedInputProvider *provider = (ISynchronizedInputProvider *)uia_pattern_object_provider(pattern,
+            UIA_SynchronizedInputPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISynchronizedInputProvider_StartListening(provider, input_type);
+}
+
+HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern)
+{
+    ISynchronizedInputProvider *provider = (ISynchronizedInputProvider *)uia_pattern_object_provider(pattern,
+            UIA_SynchronizedInputPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISynchronizedInputProvider_Cancel(provider);
+}
+
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
 {
     ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);

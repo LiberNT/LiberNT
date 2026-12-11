@@ -23,8 +23,8 @@
 @ stdcall SelectionItemPattern_AddToSelection(ptr)
 @ stdcall SelectionItemPattern_RemoveFromSelection(ptr)
 @ stdcall SelectionItemPattern_Select(ptr)
-@ stub SynchronizedInputPattern_Cancel
-@ stub SynchronizedInputPattern_StartListening
+@ stdcall SynchronizedInputPattern_Cancel(ptr)
+@ stdcall SynchronizedInputPattern_StartListening(ptr long)
 @ stub TextPattern_GetSelection
 @ stub TextPattern_GetVisibleRanges
 @ stub TextPattern_RangeFromChild

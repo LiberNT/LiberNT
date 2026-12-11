@@ -534,6 +534,9 @@ HRESULT WINAPI ScrollPattern_SetScrollPercent(HUIAPATTERNOBJECT pattern, double 
 HRESULT WINAPI SelectionItemPattern_Select(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI SelectionItemPattern_AddToSelection(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI SynchronizedInputPattern_StartListening(HUIAPATTERNOBJECT pattern,
+        enum SynchronizedInputType input_type);
+HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
 HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
 HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);
