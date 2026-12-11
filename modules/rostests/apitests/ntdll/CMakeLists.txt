@@ -171,6 +171,7 @@ list(APPEND SOURCE
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
     NtQuerySystemInformation.c
+    NativeProcessorArchitecture.c
     NtQuerySystemMemoryInformation.c
     NtQueryValueKey.c
     NtQueryVolumeInformationFile.c
