@@ -78,6 +78,7 @@ list(APPEND SOURCE
     wow64_native_process.c
     KnownDlls.c
     LdrBaseAddressIndex.c
+    LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
