@@ -11,3 +11,10 @@ EngpSavedDisplayJoinsDesktop(DWORD dwSavedAttach, BOOL bKnownNoMonitor)
 {
     return dwSavedAttach != 0 && !bKnownNoMonitor;
 }
+
+/* At start the display that registered first joins unless it was saved off the desktop or its monitor is gone */
+static __inline BOOL
+EngpFirstDisplayJoinsDesktop(BOOL bSaved, DWORD dwSavedAttach, BOOL bKnownNoMonitor)
+{
+    return (!bSaved || dwSavedAttach != 0) && !bKnownNoMonitor;
+}

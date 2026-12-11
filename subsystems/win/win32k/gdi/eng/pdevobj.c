@@ -32,9 +32,9 @@ PDEVOBJ_vRepairBootLayout(
         if (arcl[i].right <= arcl[i].left || arcl[i].bottom <= arcl[i].top)
             return;
     }
-    if (MultiLayoutValid(arcl, pmdev->cDev))
-        return;
-    MultiLayoutRow(arcl, pmdev->cDev);
+    MultiLayoutToOrigin(arcl, pmdev->cDev);
+    if (!MultiLayoutValid(arcl, pmdev->cDev))
+        MultiLayoutRow(arcl, pmdev->cDev);
     ASSERT(MultiLayoutValid(arcl, pmdev->cDev));
     for (i = 0; i < pmdev->cDev; i++)
     {
@@ -1668,6 +1668,11 @@ PDEVOBJ_lChangeDisplaySettings(
         if (pmdev->cDev == 1)
         {
             pmdev->ppdevGlobal = pmdev->dev[0].ppdev;
+            if (pmdevOld == NULL && pmdev->ppdevGlobal->pdmwDev != NULL)
+            {
+                pmdev->ppdevGlobal->pdmwDev->dmPosition.x = 0;
+                pmdev->ppdevGlobal->pdmwDev->dmPosition.y = 0;
+            }
         }
         else
         {

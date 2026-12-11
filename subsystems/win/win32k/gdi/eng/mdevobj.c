@@ -97,15 +97,22 @@ MDEVOBJ_Create(
         if (!pGraphicsDevice)
         {
             TRACE("Done enumeration of graphic devices (DeviceName '%wZ' iDevNum %d)\n", pustrDeviceName, iDevNum);
-            if (pustrDeviceName || ++iPass > 1)
+            if (pustrDeviceName || ++iPass > (pmdev->cDev == 0 ? 2 : 1))
                 break;
             iDevNum = 0;
             continue;
         }
 
-        if (!pustrDeviceName)
+        if (!pustrDeviceName && iPass == 2)
         {
-            if (!EngpIsDisplayAttached(pGraphicsDevice))
+            if (!(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+                continue;
+            bNewDisplay = FALSE;
+        }
+        else if (!pustrDeviceName)
+        {
+            if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? !EngpFirstDisplayJoins(pGraphicsDevice)
+                                                                            : !EngpIsDisplayAttached(pGraphicsDevice))
                 continue;
             bNewDisplay = EngpIsNewDisplay(pGraphicsDevice);
             if (bNewDisplay != (iPass == 1))

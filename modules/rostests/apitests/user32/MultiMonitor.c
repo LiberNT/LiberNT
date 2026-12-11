@@ -1364,6 +1364,30 @@ TestNewDisplayExtends(void)
 }
 
 static void
+TestFirstDisplayAtStart(void)
+{
+    ok_int(EngpFirstDisplayJoinsDesktop(FALSE, 0, FALSE), TRUE);
+    ok_int(EngpFirstDisplayJoinsDesktop(TRUE, 1, FALSE), TRUE);
+    ok(!EngpFirstDisplayJoinsDesktop(TRUE, 0, FALSE), "a main display saved off the desktop joined it at start\n");
+    ok(!EngpFirstDisplayJoinsDesktop(FALSE, 0, TRUE), "a main display without a monitor joined the desktop at start\n");
+    ok(!EngpFirstDisplayJoinsDesktop(TRUE, 1, TRUE), "a saved main display without a monitor joined the desktop at start\n");
+}
+
+static void
+TestBootLayoutToOrigin(void)
+{
+    RECTL Saved[2] = { { 1920, 0, 3840, 1080 }, { 3840, 0, 5120, 1024 } };
+    RECTL Corner[1] = { { -1920, 0, 0, 1080 } };
+
+    MultiLayoutToOrigin(Saved, 2);
+    ok(Saved[0].left == 0 && Saved[0].top == 0 && Saved[1].left == 1920 && Saved[1].right == 3200,
+       "the displays left of a missing main display went to %ld and %ld\n", Saved[0].left, Saved[1].left);
+    ok_int(MultiLayoutValid(Saved, 2), TRUE);
+    MultiLayoutToOrigin(Corner, 1);
+    ok(Corner[0].left == 0 && Corner[0].right == 1920, "a single display stayed at %ld\n", Corner[0].left);
+}
+
+static void
 TestSavedDisplayWithoutMonitor(void)
 {
     ok_int(EngpSavedDisplayJoinsDesktop(1, FALSE), TRUE);
@@ -1601,6 +1625,8 @@ START_TEST(MultiMonitor)
     HDC Dc;
 
     TestSavedDisplayWithoutMonitor();
+    TestFirstDisplayAtStart();
+    TestBootLayoutToOrigin();
     TestBootLayoutRepair();
     TestNewDisplayDuplicates();
     TestCloneModeChoice();

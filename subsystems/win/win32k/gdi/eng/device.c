@@ -1017,6 +1017,18 @@ EngpIsDisplayAttached(
     return EngpIsNewDisplay(pGraphicsDevice);
 }
 
+BOOL
+EngpFirstDisplayJoins(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+    BOOL bSaved;
+
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
+    return EngpFirstDisplayJoinsDesktop(bSaved, dwAttached, EngpHasNoMonitor(pGraphicsDevice));
+}
+
 DWORD
 EngpGetDisplayDriverAccelerationLevel(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
