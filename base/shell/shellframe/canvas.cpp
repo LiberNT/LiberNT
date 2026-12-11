@@ -149,6 +149,8 @@ ComposeGlassFill(HDC hdc, const RECT &rc, float radius, COLORREF color, BYTE opa
     mask.UnlockBits(&data);
 }
 
+static void ComposeGlassIcon(HDC hdc, HIMAGELIST list, int index, int x, int y);
+
 Canvas::Canvas(HDC target, const RECT &bounds) :
     m_Target(target),
     m_Bounds(bounds),
@@ -163,7 +165,9 @@ Canvas::Canvas(HDC target, const RECT &bounds) :
     m_GlassText(),
     m_GlassTextCount(0),
     m_GlassFill(),
-    m_GlassFillCount(0)
+    m_GlassFillCount(0),
+    m_GlassIcon(),
+    m_GlassIconCount(0)
 {
     BITMAPINFO info = { };
     void *bits = NULL;
@@ -241,6 +245,9 @@ Canvas::~Canvas()
             ComposeGlassFill(m_Dc, m_GlassFill[i].Rc, m_GlassFill[i].Radius, m_GlassFill[i].Color,
                              m_GlassFill[i].Opacity);
         UINT contrast = m_GlassTextCount ? ThemeGlassTextContrast() : 0;
+
+        for (UINT i = 0; i < m_GlassIconCount; i++)
+            ComposeGlassIcon(m_Dc, m_GlassIcon[i].List, m_GlassIcon[i].Index, m_GlassIcon[i].X, m_GlassIcon[i].Y);
 
         for (UINT i = 0; i < m_GlassTextCount; i++)
             ComposeGlassText(m_Dc, m_GlassText[i].Text, m_GlassText[i].Rc, m_GlassText[i].Font, m_GlassText[i].Color,
@@ -534,6 +541,91 @@ Canvas::GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity)
     m_GlassFill[m_GlassFillCount].Color = color;
     m_GlassFill[m_GlassFillCount].Opacity = opacity;
     m_GlassFillCount++;
+}
+
+void
+Canvas::GlassIcon(HIMAGELIST list, int index, int x, int y)
+{
+    if (m_GlassIconCount >= _countof(m_GlassIcon))
+    {
+        ImageList_Draw(list, index, m_Dc, x, y, ILD_TRANSPARENT);
+        return;
+    }
+    m_GlassIcon[m_GlassIconCount].List = list;
+    m_GlassIcon[m_GlassIconCount].Index = index;
+    m_GlassIcon[m_GlassIconCount].X = x;
+    m_GlassIcon[m_GlassIconCount].Y = y;
+    m_GlassIconCount++;
+}
+
+/* An anti-aliased icon edge keeps its coverage as alpha over the glass, as glass text does */
+static void
+ComposeGlassIcon(HDC hdc, HIMAGELIST list, int index, int x, int y)
+{
+    BITMAPINFO info = { };
+    DIBSECTION section;
+    POINT at = { x, y };
+    PBYTE icon = NULL;
+    HBITMAP bitmap;
+    HDC memory;
+    HGDIOBJ old;
+    int cx, cy;
+    BOOL topDown;
+
+    if (!ImageList_GetIconSize(list, &cx, &cy) || cx <= 0 || cy <= 0 ||
+        GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(section), &section) != sizeof(section) ||
+        section.dsBm.bmBitsPixel != 32 || !section.dsBm.bmBits)
+    {
+        ImageList_Draw(list, index, hdc, x, y, ILD_TRANSPARENT);
+        return;
+    }
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = cx;
+    info.bmiHeader.biHeight = -cy;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    memory = CreateCompatibleDC(hdc);
+    bitmap = memory ? CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void **)&icon, NULL, 0) : NULL;
+    if (!bitmap || !icon)
+    {
+        if (memory)
+            DeleteDC(memory);
+        ImageList_Draw(list, index, hdc, x, y, ILD_TRANSPARENT);
+        return;
+    }
+    old = SelectObject(memory, bitmap);
+    ZeroMemory(icon, (SIZE_T)cx * cy * 4);
+    ImageList_Draw(list, index, memory, 0, 0, ILD_NORMAL);
+    GdiFlush();
+    topDown = DibTopDown(hdc, section);
+    LPtoDP(hdc, &at, 1);
+    for (int row = 0; row < cy; row++)
+    {
+        int ty = at.y + row;
+        PBYTE target;
+
+        if (ty < 0 || ty >= section.dsBm.bmHeight)
+            continue;
+        target = (PBYTE)section.dsBm.bmBits + (SIZE_T)(topDown ? ty : section.dsBm.bmHeight - 1 - ty) * section.dsBm.bmWidthBytes;
+        for (int col = 0; col < cx; col++)
+        {
+            const BYTE *source = icon + ((SIZE_T)row * cx + col) * 4;
+            int tx = at.x + col;
+            PBYTE pixel;
+            UINT keep;
+
+            if (source[3] == 0 || tx < 0 || tx >= section.dsBm.bmWidth)
+                continue;
+            pixel = target + tx * 4;
+            keep = 255 - source[3];
+            for (int channel = 0; channel < 4; channel++)
+                pixel[channel] = (BYTE)min(255u, source[channel] + (pixel[channel] * keep + 127) / 255);
+        }
+    }
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
 }
 
 void
