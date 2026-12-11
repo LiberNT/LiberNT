@@ -1734,7 +1734,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
 
     *prefix_length = pos;
     opcode = ip[pos + 1];
-    if (!have_f2_prefix && !have_f3_prefix && opcode != 0x51 && opcode != 0x58 &&
+    if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
+        opcode != 0x51 && opcode != 0x58 &&
         opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
         opcode != 0x5e && opcode != 0x5f && opcode != 0xe6)
         return FALSE;
@@ -1756,10 +1757,23 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *integer_destination = TRUE;
         *single_float_integer_source = have_f3_prefix;
     }
-    else if (!have_f2_prefix && opcode != 0x51 && opcode != 0x58 &&
+    else if (!have_f2_prefix && opcode != 0x2e && opcode != 0x2f &&
+             opcode != 0x51 && opcode != 0x58 &&
              opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
              opcode != 0x5e && opcode != 0x5f && opcode != 0xe6)
         return FALSE;
+    else if (opcode == 0x2e || opcode == 0x2f)
+    {
+        if (have_f2_prefix || have_f3_prefix)
+            return FALSE;
+        if (have_66_prefix)
+            *operation = _FpCodeCompare;
+        else
+        {
+            *operation = _FpCodeCompare;
+            *single_float_operands = TRUE;
+        }
+    }
     else if (opcode == 0xe6)
     {
         if (have_f3_prefix || (have_f2_prefix && have_66_prefix) ||
@@ -1830,7 +1844,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     else
         return FALSE;
 
-    if (!have_f2_prefix && !have_f3_prefix && opcode != 0xe6)
+    if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
+        opcode != 0xe6)
     {
         if (have_66_prefix)
             *packed_double_operands = TRUE;
@@ -1982,6 +1997,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG cause_flags = status_flags & enable_flags;
     ULONG reported_cause_flags = cause_flags;
     ULONG rounding = (mxcsr >> 13) & 3;
+    BOOL compare_flags_operation;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
 
@@ -2004,6 +2020,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         context->Rip += prefix_length;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
+    compare_flags_operation = operation == _FpCodeCompare;
     memcpy(packed_operand1, &context->FltSave.XmmRegisters[destination].Low,
            sizeof(packed_operand1));
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
@@ -2529,7 +2546,14 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                         single_float_operands ? _FpFormatFp32 : _FpFormatFp64;
         result = integer_destination ? 0 :
                  operation == _FpCodeSquareRoot && (cause_flags & 16) ? destination_operand : operand1;
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, result_format);
+        if (compare_flags_operation)
+        {
+            result = source_memory ? operand1 : 0;
+            write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE,
+                               source_memory ? result_format : 0);
+        }
+        else
+            write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, result_format);
     }
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
          operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
@@ -2673,7 +2697,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        sizeof(packed_result));
             }
         }
-        else if (single_float_operands)
+        else if (single_float_operands && !compare_flags_operation)
         {
             if ((result_flags & 1) &&
                 (((result_flags >> 1) & 15) == _FpFormatFp32 ||
@@ -2696,7 +2720,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                    sizeof(continued_result));
         }
-        else if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp64)
+        else if (!compare_flags_operation && (result_flags & 1) &&
+                 ((result_flags >> 1) & 15) == _FpFormatFp64)
         {
             memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
