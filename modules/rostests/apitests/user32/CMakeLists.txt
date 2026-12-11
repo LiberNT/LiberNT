@@ -160,6 +160,7 @@ list(APPEND SOURCE
     MultiMonitor.c
     SnapRestore.c
     SnapZones.c
+    PointerRect.c
     MinimizedPosition.c
     ModernUser32.c
     MonitorFromRect.c
