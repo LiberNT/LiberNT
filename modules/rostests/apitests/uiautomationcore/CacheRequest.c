@@ -1351,6 +1351,101 @@ static ITextProvider2Vtbl native_text_vtbl =
 
 static ITextProvider2 native_text_provider = {&native_text_vtbl};
 
+static BOOL show_text_edit, text_edit_has_ranges;
+static HRESULT text_edit_status;
+
+static HRESULT WINAPI TextEdit_QueryInterface(ITextEditProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ITextProvider) &&
+            !IsEqualIID(iid, &IID_ITextEditProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ITextEditProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI TextEdit_AddRef(ITextEditProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI TextEdit_Release(ITextEditProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI TextEdit_GetSelection(ITextEditProvider *iface, SAFEARRAY **out)
+{
+    return NativeText_GetSelection(&native_text_provider, out);
+}
+
+static HRESULT WINAPI TextEdit_GetVisibleRanges(ITextEditProvider *iface, SAFEARRAY **out)
+{
+    return NativeText_GetVisibleRanges(&native_text_provider, out);
+}
+
+static HRESULT WINAPI TextEdit_RangeFromChild(ITextEditProvider *iface, IRawElementProviderSimple *child,
+        ITextRangeProvider **out)
+{
+    return NativeText_RangeFromChild(&native_text_provider, child, out);
+}
+
+static HRESULT WINAPI TextEdit_RangeFromPoint(ITextEditProvider *iface, struct UiaPoint point,
+        ITextRangeProvider **out)
+{
+    return NativeText_RangeFromPoint(&native_text_provider, point, out);
+}
+
+static HRESULT WINAPI TextEdit_get_DocumentRange(ITextEditProvider *iface, ITextRangeProvider **out)
+{
+    return NativeText_get_DocumentRange(&native_text_provider, out);
+}
+
+static HRESULT WINAPI TextEdit_get_SupportedTextSelection(ITextEditProvider *iface,
+        enum SupportedTextSelection *out)
+{
+    return NativeText_get_SupportedTextSelection(&native_text_provider, out);
+}
+
+static HRESULT text_edit_get_range(ITextRangeProvider *range, ITextRangeProvider **out)
+{
+    *out = NULL;
+    if (SUCCEEDED(text_edit_status) && text_edit_has_ranges)
+    {
+        *out = range;
+        ITextRangeProvider_AddRef(range);
+    }
+    return text_edit_status;
+}
+
+static HRESULT WINAPI TextEdit_GetActiveComposition(ITextEditProvider *iface, ITextRangeProvider **out)
+{
+    return text_edit_get_range(&native_range_provider, out);
+}
+
+static HRESULT WINAPI TextEdit_GetConversionTarget(ITextEditProvider *iface, ITextRangeProvider **out)
+{
+    return text_edit_get_range(&native_range_second_provider, out);
+}
+
+static ITextEditProviderVtbl text_edit_vtbl =
+{
+    .QueryInterface = TextEdit_QueryInterface,
+    .AddRef = TextEdit_AddRef,
+    .Release = TextEdit_Release,
+    .GetSelection = TextEdit_GetSelection,
+    .GetVisibleRanges = TextEdit_GetVisibleRanges,
+    .RangeFromChild = TextEdit_RangeFromChild,
+    .RangeFromPoint = TextEdit_RangeFromPoint,
+    .get_DocumentRange = TextEdit_get_DocumentRange,
+    .get_SupportedTextSelection = TextEdit_get_SupportedTextSelection,
+    .GetActiveComposition = TextEdit_GetActiveComposition,
+    .GetConversionTarget = TextEdit_GetConversionTarget,
+};
+
+static ITextEditProvider text_edit_provider = {&text_edit_vtbl};
+
 static BOOL show_text_child;
 static HRESULT text_child_status;
 
@@ -2311,6 +2406,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&text_child_provider;
         ITextChildProvider_AddRef(&text_child_provider);
+    }
+    if (pattern_id == UIA_TextEditPatternId && show_text_edit && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&text_edit_provider;
+        ITextEditProvider_AddRef(&text_edit_provider);
     }
     if (pattern_id == UIA_SynchronizedInputPatternId && show_synchronized_input && provider == &Root)
     {
@@ -12998,6 +13098,181 @@ START_TEST(TextPatternsRemote)
         DestroyWindow(hwnd);
     }
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    CoUninitialize();
+}
+
+static void check_text_edit_ranges(IUIAutomationTextEditPattern *pattern)
+{
+    IUIAutomationTextRange *range = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationTextEditPattern_GetActiveComposition(pattern, &range);
+    check_com_text_pattern_range(hr, range, L"Native text");
+    range = NULL;
+    hr = IUIAutomationTextEditPattern_GetConversionTarget(pattern, &range);
+    check_com_text_pattern_range(hr, range, L"Second text");
+}
+
+static void test_text_edit_cache(IUIAutomation *uia, IUIAutomationElement *root, enum AutomationElementMode mode)
+{
+    IUIAutomationTextEditPattern *pattern = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *cached = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a TextEdit request returned %#lx, %p.\n", hr, request);
+    if (!request)
+        return;
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, mode);
+    ok(hr == S_OK, "Setting TextEdit request mode %d returned %#lx.\n", mode, hr);
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TextEditPatternId);
+    ok(hr == S_OK, "Adding TextEdit to a request returned %#lx.\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building a TextEdit cache returned %#lx, %p.\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TextEditPatternId,
+                &IID_IUIAutomationTextEditPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Cached TextEdit in mode %d returned %#lx, %p.\n", mode, hr, pattern);
+        if (pattern)
+        {
+            check_text_edit_ranges(pattern);
+            IUIAutomationTextEditPattern_Release(pattern);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    IUIAutomationCacheRequest_Release(request);
+}
+
+static void check_text_edit_current(IUIAutomationTextEditPattern *pattern)
+{
+    static const HRESULT results[] = {S_OK, S_FALSE, E_ACCESSDENIED};
+    IUIAutomationTextPattern *base = NULL;
+    IUIAutomationTextPattern2 *text2 = NULL;
+    IUnknown *from_edit = NULL, *from_base = NULL;
+    IUIAutomationTextRange *range = NULL;
+    unsigned int i;
+    HRESULT hr;
+
+    check_text_edit_ranges(pattern);
+    hr = IUIAutomationTextEditPattern_QueryInterface(pattern, &IID_IUIAutomationTextPattern, (void **)&base);
+    ok(hr == S_OK && base, "Querying the inherited Text pattern returned %#lx, %p.\n", hr, base);
+    if (base)
+    {
+        hr = IUIAutomationTextPattern_get_DocumentRange(base, &range);
+        check_com_text_pattern_range(hr, range, L"Native text");
+        hr = IUIAutomationTextEditPattern_QueryInterface(pattern, &IID_IUnknown, (void **)&from_edit);
+        ok(hr == S_OK && from_edit, "Querying TextEdit identity returned %#lx, %p.\n", hr, from_edit);
+        hr = IUIAutomationTextPattern_QueryInterface(base, &IID_IUnknown, (void **)&from_base);
+        ok(hr == S_OK && from_base == from_edit, "Querying Text identity returned %#lx, %p, expected %p.\n",
+                hr, from_base, from_edit);
+        if (from_base)
+            IUnknown_Release(from_base);
+        if (from_edit)
+            IUnknown_Release(from_edit);
+        IUIAutomationTextPattern_Release(base);
+    }
+    hr = IUIAutomationTextEditPattern_QueryInterface(pattern, &IID_IUIAutomationTextPattern2, (void **)&text2);
+    ok(hr == E_NOINTERFACE && !text2, "Querying TextPattern2 from TextEdit returned %#lx, %p.\n", hr, text2);
+    if (text2)
+        IUIAutomationTextPattern2_Release(text2);
+
+    text_edit_status = S_FALSE;
+    check_text_edit_ranges(pattern);
+    text_edit_has_ranges = FALSE;
+    for (i = 0; i < ARRAY_SIZE(results); ++i)
+    {
+        HRESULT expected = SUCCEEDED(results[i]) ? S_OK : results[i];
+
+        text_edit_status = results[i];
+        range = NULL;
+        hr = IUIAutomationTextEditPattern_GetActiveComposition(pattern, &range);
+        ok(hr == expected && !range, "An empty composition returned %#lx, %p, expected %#lx.\n",
+                hr, range, expected);
+        if (range)
+            IUIAutomationTextRange_Release(range);
+        range = NULL;
+        hr = IUIAutomationTextEditPattern_GetConversionTarget(pattern, &range);
+        ok(hr == expected && !range, "An empty conversion target returned %#lx, %p, expected %#lx.\n",
+                hr, range, expected);
+        if (range)
+            IUIAutomationTextRange_Release(range);
+    }
+    text_edit_status = S_OK;
+    text_edit_has_ranges = TRUE;
+
+    hr = IUIAutomationTextEditPattern_GetActiveComposition(pattern, NULL);
+    ok(hr == E_POINTER, "A null composition output returned %#lx.\n", hr);
+    hr = IUIAutomationTextEditPattern_GetConversionTarget(pattern, NULL);
+    ok(hr == E_POINTER, "A null conversion output returned %#lx.\n", hr);
+}
+
+static void test_text_edit_window(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationTextEditPattern *pattern = NULL;
+    IUIAutomationElement *root = NULL;
+    HRESULT hr;
+    VARIANT value;
+
+    set_tree(hwnd, TRUE);
+    show_text_edit = TRUE;
+    text_edit_has_ranges = TRUE;
+    text_edit_status = native_text_status = S_OK;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the TextEdit fixture root returned %#lx, %p.\n", hr, root);
+    if (root)
+    {
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, UIA_IsTextEditPatternAvailablePropertyId, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE,
+                "The TextEdit availability property returned %#lx, type %d.\n", hr, V_VT(&value));
+        VariantClear(&value);
+        hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_TextEditPatternId,
+                &IID_IUIAutomationTextEditPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting current TextEdit returned %#lx, %p.\n", hr, pattern);
+        if (pattern)
+        {
+            check_text_edit_current(pattern);
+            IUIAutomationTextEditPattern_Release(pattern);
+        }
+        test_text_edit_cache(uia, root, AutomationElementMode_Full);
+        test_text_edit_cache(uia, root, AutomationElementMode_None);
+        IUIAutomationElement_Release(root);
+    }
+    show_text_edit = FALSE;
+}
+
+START_TEST(TextEditPattern)
+{
+    WNDCLASSW wc = {0};
+    IUIAutomation *uia = NULL;
+    HWND hwnd;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx, %p.\n", hr, uia);
+    if (uia)
+    {
+        wc.lpfnWndProc = TestWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"TextEditPatternTest";
+        RegisterClassW(&wc);
+        hwnd = CreateWindowW(wc.lpszClassName, L"Text edit", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+                wc.hInstance, NULL);
+        ok(!!hwnd, "Creating the TextEdit window failed.\n");
+        if (hwnd)
+        {
+            test_text_edit_window(uia, hwnd);
+            DestroyWindow(hwnd);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        IUIAutomation_Release(uia);
+    }
     CoUninitialize();
 }
 

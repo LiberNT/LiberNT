@@ -6507,10 +6507,15 @@ static HRESULT create_uia_com_text_range_array(SAFEARRAY *ranges, BOOL from_cui8
 
 struct uia_com_text_pattern
 {
-    IUIAutomationTextPattern2 IUIAutomationTextPattern2_iface;
+    union
+    {
+        IUIAutomationTextPattern2 IUIAutomationTextPattern2_iface;
+        IUIAutomationTextEditPattern IUIAutomationTextEditPattern_iface;
+    };
     LONG ref;
     ITextProvider *provider;
-    BOOL from_cui8, extended;
+    PATTERNID id;
+    BOOL from_cui8;
 };
 
 static struct uia_com_text_pattern *impl_from_IUIAutomationTextPattern2(IUIAutomationTextPattern2 *iface)
@@ -6520,16 +6525,17 @@ static struct uia_com_text_pattern *impl_from_IUIAutomationTextPattern2(IUIAutom
 
 static HRESULT WINAPI uia_com_text_pattern_QueryInterface(IUIAutomationTextPattern2 *iface, REFIID iid, void **out)
 {
-    const struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern2(iface);
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextPattern2(iface);
 
     if (!out)
         return E_POINTER;
     *out = NULL;
     if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationTextPattern) &&
-            !(pattern->extended && IsEqualIID(iid, &IID_IUIAutomationTextPattern2)))
+            !(pattern->id == UIA_TextPattern2Id && IsEqualIID(iid, &IID_IUIAutomationTextPattern2)) &&
+            !(pattern->id == UIA_TextEditPatternId && IsEqualIID(iid, &IID_IUIAutomationTextEditPattern)))
         return E_NOINTERFACE;
     *out = iface;
-    IUIAutomationTextPattern2_AddRef(iface);
+    InterlockedIncrement(&pattern->ref);
     return S_OK;
 }
 
@@ -6707,24 +6713,147 @@ static const IUIAutomationTextPattern2Vtbl uia_com_text_pattern_vtbl =
     uia_com_text_pattern_GetCaretRange,
 };
 
-static HRESULT create_uia_com_text_pattern(IUnknown *provider, BOOL from_cui8, BOOL extended, IUnknown **out)
+static struct uia_com_text_pattern *impl_from_IUIAutomationTextEditPattern(IUIAutomationTextEditPattern *iface)
 {
-    struct uia_com_text_pattern *pattern;
+    return CONTAINING_RECORD(iface, struct uia_com_text_pattern, IUIAutomationTextEditPattern_iface);
+}
+
+static HRESULT WINAPI uia_com_text_edit_QueryInterface(IUIAutomationTextEditPattern *iface, REFIID iid, void **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_QueryInterface(&pattern->IUIAutomationTextPattern2_iface, iid, out);
+}
+
+static ULONG WINAPI uia_com_text_edit_AddRef(IUIAutomationTextEditPattern *iface)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_AddRef(&pattern->IUIAutomationTextPattern2_iface);
+}
+
+static ULONG WINAPI uia_com_text_edit_Release(IUIAutomationTextEditPattern *iface)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_Release(&pattern->IUIAutomationTextPattern2_iface);
+}
+
+static HRESULT WINAPI uia_com_text_edit_RangeFromPoint(IUIAutomationTextEditPattern *iface, POINT point,
+        IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_RangeFromPoint(&pattern->IUIAutomationTextPattern2_iface, point, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_RangeFromChild(IUIAutomationTextEditPattern *iface,
+        IUIAutomationElement *child, IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_RangeFromChild(&pattern->IUIAutomationTextPattern2_iface, child, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_GetSelection(IUIAutomationTextEditPattern *iface,
+        IUIAutomationTextRangeArray **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_GetSelection(&pattern->IUIAutomationTextPattern2_iface, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_GetVisibleRanges(IUIAutomationTextEditPattern *iface,
+        IUIAutomationTextRangeArray **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_GetVisibleRanges(&pattern->IUIAutomationTextPattern2_iface, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_get_DocumentRange(IUIAutomationTextEditPattern *iface,
+        IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_get_DocumentRange(&pattern->IUIAutomationTextPattern2_iface, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_get_SupportedTextSelection(IUIAutomationTextEditPattern *iface,
+        enum SupportedTextSelection *out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+
+    return uia_com_text_pattern_get_SupportedTextSelection(&pattern->IUIAutomationTextPattern2_iface, out);
+}
+
+static HRESULT uia_com_text_edit_get_range(IUIAutomationTextEditPattern *iface, BOOL active,
+        IUIAutomationTextRange **out)
+{
+    struct uia_com_text_pattern *pattern = impl_from_IUIAutomationTextEditPattern(iface);
+    ITextEditProvider *provider = (ITextEditProvider *)pattern->provider;
+    ITextRangeProvider *range = NULL;
     HRESULT hr;
 
+    if (!out)
+        return E_POINTER;
+    hr = active ? ITextEditProvider_GetActiveComposition(provider, &range)
+                : ITextEditProvider_GetConversionTarget(provider, &range);
+    return uia_com_text_range_from_provider(SUCCEEDED(hr) ? S_OK : hr, range, pattern->from_cui8, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_GetActiveComposition(IUIAutomationTextEditPattern *iface,
+        IUIAutomationTextRange **out)
+{
+    return uia_com_text_edit_get_range(iface, TRUE, out);
+}
+
+static HRESULT WINAPI uia_com_text_edit_GetConversionTarget(IUIAutomationTextEditPattern *iface,
+        IUIAutomationTextRange **out)
+{
+    return uia_com_text_edit_get_range(iface, FALSE, out);
+}
+
+static const IUIAutomationTextEditPatternVtbl uia_com_text_edit_vtbl =
+{
+    uia_com_text_edit_QueryInterface,
+    uia_com_text_edit_AddRef,
+    uia_com_text_edit_Release,
+    uia_com_text_edit_RangeFromPoint,
+    uia_com_text_edit_RangeFromChild,
+    uia_com_text_edit_GetSelection,
+    uia_com_text_edit_GetVisibleRanges,
+    uia_com_text_edit_get_DocumentRange,
+    uia_com_text_edit_get_SupportedTextSelection,
+    uia_com_text_edit_GetActiveComposition,
+    uia_com_text_edit_GetConversionTarget,
+};
+
+static HRESULT create_uia_com_text_pattern(IUnknown *provider, BOOL from_cui8, PATTERNID id, IUnknown **out)
+{
+    struct uia_com_text_pattern *pattern;
+    const IID *iid = &IID_ITextProvider;
+    HRESULT hr;
+
+    if (id == UIA_TextPattern2Id)
+        iid = &IID_ITextProvider2;
+    else if (id == UIA_TextEditPatternId)
+        iid = &IID_ITextEditProvider;
     if (!(pattern = calloc(1, sizeof(*pattern))))
         return E_OUTOFMEMORY;
-    hr = IUnknown_QueryInterface(provider, extended ? &IID_ITextProvider2 : &IID_ITextProvider,
-            (void **)&pattern->provider);
+    hr = IUnknown_QueryInterface(provider, iid, (void **)&pattern->provider);
     if (FAILED(hr))
     {
         free(pattern);
         return hr;
     }
-    pattern->IUIAutomationTextPattern2_iface.lpVtbl = &uia_com_text_pattern_vtbl;
+    if (id == UIA_TextEditPatternId)
+        pattern->IUIAutomationTextEditPattern_iface.lpVtbl = &uia_com_text_edit_vtbl;
+    else
+        pattern->IUIAutomationTextPattern2_iface.lpVtbl = &uia_com_text_pattern_vtbl;
     pattern->ref = 1;
     pattern->from_cui8 = from_cui8;
-    pattern->extended = extended;
+    pattern->id = id;
     *out = (IUnknown *)pattern;
     return S_OK;
 }
@@ -6858,8 +6987,9 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_synchronized_input_pattern(provider, out);
     case UIA_TextPatternId:
     case UIA_TextPattern2Id:
+    case UIA_TextEditPatternId:
         return create_uia_com_text_pattern(provider,
-                impl_from_IUIAutomationElement9(iface)->from_cui8, pattern_id == UIA_TextPattern2Id, out);
+                impl_from_IUIAutomationElement9(iface)->from_cui8, pattern_id, out);
     case UIA_TextChildPatternId:
         return create_uia_text_child_pattern(provider,
                 impl_from_IUIAutomationElement9(iface)->from_cui8, out);
@@ -6942,7 +7072,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_DragPatternId && pattern_id != UIA_DropTargetPatternId
 #ifdef __REACTOS__
             && pattern_id != UIA_TextChildPatternId && pattern_id != UIA_TextPatternId &&
-            pattern_id != UIA_TextPattern2Id && pattern_id != UIA_SynchronizedInputPatternId
+            pattern_id != UIA_TextPattern2Id && pattern_id != UIA_TextEditPatternId &&
+            pattern_id != UIA_SynchronizedInputPatternId
 #endif
             )
     {
