@@ -88,6 +88,7 @@ list(APPEND SOURCE
     ServiceDisplay.c
     ServiceEnv.c
     ServiceRegistryState.c
+    ServiceStartRace.c
     ServiceNetwork.c
     ServicePowerSetting.c
     StartServiceCtrlDispatcher.c

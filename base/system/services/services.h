@@ -51,6 +51,7 @@ typedef struct _SERVICE_IMAGE
     DWORD dwImageRunCount;
 
     HANDLE hControlPipe;
+    DWORD dwControlPipeNumber;
     HANDLE hProcess;
     DWORD dwProcessId;
     HANDLE hToken;
