@@ -447,11 +447,16 @@ QueryPaths(UINT32 Flags, DISPLAYCONFIG_PATH_INFO **Paths, UINT32 *PathCount, DIS
         return FALSE;
     *Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, *PathCount * sizeof(**Paths));
     *Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, *ModeCount * sizeof(**Modes));
-    if (*Paths == NULL || *Modes == NULL)
-        return FALSE;
-    Result = pQueryDisplayConfig(Flags, PathCount, *Paths, ModeCount, *Modes, NULL);
+    Result = (*Paths == NULL || *Modes == NULL) ? ERROR_NOT_ENOUGH_MEMORY :
+             pQueryDisplayConfig(Flags, PathCount, *Paths, ModeCount, *Modes, NULL);
     ok(Result == ERROR_SUCCESS, "QueryDisplayConfig(%#x) returned %ld\n", Flags, Result);
-    return Result == ERROR_SUCCESS;
+    if (Result == ERROR_SUCCESS)
+        return TRUE;
+    HeapFree(GetProcessHeap(), 0, *Paths);
+    HeapFree(GetProcessHeap(), 0, *Modes);
+    *Paths = NULL;
+    *Modes = NULL;
+    return FALSE;
 }
 
 static void
@@ -1509,6 +1514,45 @@ HasSavedAttachment(PCWSTR DeviceKey)
     return Error == ERROR_SUCCESS;
 }
 
+static WCHAR g_Unarranged[MAX_MONITORS][MAX_PATH];
+static ULONG g_UnarrangedCount;
+
+static void
+RememberUnarrangedDisplays(void)
+{
+    DISPLAY_DEVICEW Device;
+    DWORD Index;
+
+    for (Index = 0; g_UnarrangedCount < MAX_MONITORS; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) && !HasSavedAttachment(Device.DeviceKey))
+            lstrcpynW(g_Unarranged[g_UnarrangedCount++], Device.DeviceKey, MAX_PATH);
+    }
+}
+
+static void
+ForgetTestArrangements(void)
+{
+    static const WCHAR Machine[] = L"\\Registry\\Machine\\";
+    HKEY Key;
+    LONG Error;
+    ULONG Index;
+
+    for (Index = 0; Index < g_UnarrangedCount; Index++)
+    {
+        if (!HasSavedAttachment(g_Unarranged[Index]) ||
+            RegOpenKeyExW(HKEY_LOCAL_MACHINE, g_Unarranged[Index] + ARRAYSIZE(Machine) - 1, 0, KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+            continue;
+        Error = RegDeleteValueW(Key, L"Attach.ToDesktop");
+        ok(Error == ERROR_SUCCESS, "forgetting the arrangement the tests saved for %ls failed with %ld\n", g_Unarranged[Index], Error);
+        RegCloseKey(Key);
+    }
+}
+
 /* Every monitor joins the desktop at start, duplicating the main display or next to the others, unless a display was arranged before; the new ones leave again afterwards */
 static void
 TestNewDisplayExtends(void)
@@ -1888,6 +1932,7 @@ START_TEST(MultiMonitor)
     POINT Saved, Origin;
     HDC Dc;
 
+    RememberUnarrangedDisplays();
     TestSavedDisplayWithoutMonitor();
     TestFirstDisplayAtStart();
     TestRemovedDisplayLeaves();
@@ -1905,7 +1950,7 @@ START_TEST(MultiMonitor)
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());
     ok(List.Count != 0 && List.Count <= MAX_MONITORS, "%lu monitors\n", List.Count);
     if (List.Count == 0 || List.Count > MAX_MONITORS)
-        return;
+        goto Done;
 
     TestDeviceMap();
     TestCompositorOutputs(&List);
@@ -1951,10 +1996,9 @@ START_TEST(MultiMonitor)
     TestSetDisplayConfigExtend(LAYOUT_ONLY);
 
     if (List.Count < 2)
-    {
         skip("one monitor: no drawing beyond the primary display\n");
-        return;
-    }
-    for (Index = 0; Index < List.Count; Index++)
+    for (Index = 0; List.Count >= 2 && Index < List.Count; Index++)
         TestDrawingOnMonitor(List.Handles[Index]);
+Done:
+    ForgetTestArrangements();
 }
