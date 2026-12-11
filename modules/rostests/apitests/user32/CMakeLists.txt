@@ -131,6 +131,7 @@ list(APPEND SOURCE
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c
