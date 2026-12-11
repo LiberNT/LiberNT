@@ -127,6 +127,7 @@ CaptionHeight=48
 PaneRadius=0
 CaptionGlass=false
 SpecSelection=true
+GlassTextContrast=3
 
 [LiberNT:Accent]
 Follow=true
