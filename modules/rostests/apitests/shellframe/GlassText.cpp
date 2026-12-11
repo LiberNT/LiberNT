@@ -58,7 +58,7 @@ START_TEST(GlassText)
     SetTextColor(Mask, RGB(0, 0, 0));
     DrawTextW(Mask, Text, -1, &Box, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     GdiFlush();
-    ComposeGlassText(Dc, Text, Box, Font, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    ComposeGlassText(Dc, Text, Box, Font, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER, 0);
     GdiFlush();
     for (LONG Y = 0; Y < 24; Y++)
     {
@@ -129,7 +129,7 @@ START_TEST(GlassTextContent)
     SetTextColor(Mask, RGB(0, 0, 0));
     DrawTextW(Mask, Text, -1, &Box, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     GdiFlush();
-    ComposeGlassText(Dc, Text, Box, Font, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    ComposeGlassText(Dc, Text, Box, Font, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER, 0);
     GdiFlush();
     for (LONG Index = 0; Index < 64 * 24; Index++)
     {

@@ -240,9 +240,11 @@ Canvas::~Canvas()
         for (UINT i = 0; i < m_GlassFillCount; i++)
             ComposeGlassFill(m_Dc, m_GlassFill[i].Rc, m_GlassFill[i].Radius, m_GlassFill[i].Color,
                              m_GlassFill[i].Opacity);
+        UINT contrast = m_GlassTextCount ? ThemeGlassTextContrast() : 0;
+
         for (UINT i = 0; i < m_GlassTextCount; i++)
             ComposeGlassText(m_Dc, m_GlassText[i].Text, m_GlassText[i].Rc, m_GlassText[i].Font, m_GlassText[i].Color,
-                             m_GlassText[i].Format);
+                             m_GlassText[i].Format, contrast);
         BitBlt(m_Target, area.left, area.top, area.right - area.left, area.bottom - area.top, m_Dc, local.left,
                local.top, SRCCOPY);
     }
@@ -553,12 +555,10 @@ Canvas::GlassText(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT
     m_GlassTextCount++;
 }
 
-static const UINT GlassTextContrast = 8;
-
 void
-ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format)
+ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format, UINT contrast)
 {
-    BYTE contrast[256];
+    BYTE boost[256];
     BITMAPINFO info = { };
     DIBSECTION section;
     RECT box = rc, area;
@@ -640,8 +640,7 @@ ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF col
     SelectObject(memory, oldFont);
     GdiFlush();
     for (UINT i = 0; i < 256; i++)
-        contrast[i] = (BYTE)((i * (GlassTextContrast + 1) * 255 + (i * GlassTextContrast + 255) / 2) /
-                             (i * GlassTextContrast + 255));
+        boost[i] = (BYTE)((i * (contrast + 1) * 255 + (i * contrast + 255) / 2) / (i * contrast + 255));
     for (LONG y = area.top; y < area.bottom; y++)
     {
         PBYTE source = coverage + (SIZE_T)(y - area.top) * width * 4 - area.left * 4;
@@ -651,7 +650,7 @@ ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF col
 
         for (LONG x = area.left; x < area.right; x++)
         {
-            UINT c = contrast[255 - min(source[x * 4], min(source[x * 4 + 1], source[x * 4 + 2]))];
+            UINT c = boost[255 - min(source[x * 4], min(source[x * 4 + 1], source[x * 4 + 2]))];
             const BYTE *under = before + x * 4;
             PBYTE pixel = target + x * 4;
             BOOL clear = under[3] ? under[3] < 255 : !(under[0] | under[1] | under[2]);

@@ -1,0 +1,143 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that Earzu draws the Settings navigation labels with the stroke weight of its spec
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
+
+static DWORD
+ChooseEarzuTextTheme(PCWSTR Option)
+{
+    WCHAR Path[MAX_PATH], Command[MAX_PATH + 128];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info;
+    DWORD Code = (DWORD)-1;
+
+    GetWindowsDirectoryW(Path, _countof(Path));
+    lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
+    wsprintfW(Command, L"\"%s\" /selftest settings-choose personalization Theme \"%s\"", Path, Option);
+    if (!CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
+        return GetLastError();
+    WaitForSingleObject(Info.hProcess, INFINITE);
+    GetExitCodeProcess(Info.hProcess, &Code);
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+    return Code;
+}
+
+/* Coverage of each pixel between its row's background and the ink */
+static VOID
+CountLabelCoverage(const BYTE *Pixels, LONG Width, LONG Height, BYTE Ink, PLONG Inked, PLONG Middle, PLONG Strong)
+{
+    LONG x, y;
+
+    *Inked = *Middle = *Strong = 0;
+    for (y = 0; y < Height; y++)
+    {
+        const BYTE *Row = Pixels + (SIZE_T)y * Width * 4;
+        BYTE Back = 0;
+
+        for (x = 0; x < Width; x++)
+            Back = max(Back, Row[x * 4 + 1]);
+        if (Back <= Ink + 32)
+            continue;
+        for (x = 0; x < Width; x++)
+        {
+            LONG Coverage = (Back - Row[x * 4 + 1]) * 255 / (Back - Ink);
+
+            *Inked += Coverage >= 0x20;
+            *Middle += Coverage >= 0x40 && Coverage < 0xC0;
+            *Strong += Coverage >= 0xE0;
+        }
+    }
+}
+
+START_TEST(SettingsEarzuText)
+{
+    ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
+    WCHAR Path[MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info;
+    HWND Window, Tree;
+    UINT Dpi;
+
+    ok(ChooseEarzuTextTheme(L"Earzu") == 0, "The Earzu theme could not be chosen\n");
+    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
+    GetWindowsDirectoryW(Path, _countof(Path));
+    lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
+    {
+        skip("systemsettings.exe did not start: %lu\n", GetLastError());
+        SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+        ChooseEarzuTextTheme(L"LiberNT");
+        return;
+    }
+    WaitForInputIdle(Info.hProcess, INFINITE);
+    Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    Tree = Window ? FindWindowExW(Window, NULL, L"SysTreeView32", NULL) : NULL;
+    ok(Tree != NULL, "The Settings navigation list is missing\n");
+    if (Tree)
+    {
+        BITMAPINFO Bits = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
+        LONG Width, Height, Inked = 0, Middle = 0, Strong = 0;
+        COLORREF Ink = (COLORREF)SendMessageW(Tree, TVM_GETTEXTCOLOR, 0, 0);
+        LONG ItemHeight = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
+        BYTE *Pixels = NULL;
+        HDC Screen, Memory;
+        HBITMAP Bitmap;
+        RECT Line;
+        POINT Origin;
+
+        Dpi = GetDpiForWindow(Window);
+        GetClientRect(Tree, &Line);
+        ok(ItemHeight > 0, "The navigation rows have no height\n");
+        Line.top = ItemHeight;
+        Line.bottom = 2 * ItemHeight;
+        Line.left += MulDiv(48, Dpi, 96);
+        Line.right -= MulDiv(8, Dpi, 96);
+        Origin.x = Line.left;
+        Origin.y = Line.top;
+        ClientToScreen(Tree, &Origin);
+        Width = Line.right - Line.left;
+        Height = Line.bottom - Line.top;
+        Bits.bmiHeader.biWidth = Width;
+        Bits.bmiHeader.biHeight = -Height;
+        RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        DwmFlush();
+        Screen = GetDC(NULL);
+        Memory = CreateCompatibleDC(Screen);
+        Bitmap = Width > 0 && Height > 0 ? CreateDIBSection(Memory, &Bits, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0) : NULL;
+        if (Bitmap && Pixels)
+        {
+            HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+            BitBlt(Memory, 0, 0, Width, Height, Screen, Origin.x, Origin.y, SRCCOPY);
+            GdiFlush();
+            CountLabelCoverage(Pixels, Width, Height, GetGValue(Ink), &Inked, &Middle, &Strong);
+            SelectObject(Memory, Old);
+        }
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        DeleteDC(Memory);
+        ReleaseDC(NULL, Screen);
+        ok(Inked > 0 && Strong * 100 / Inked <= 30,
+           "Under Earzu %ld of the second navigation label's %ld inked pixels are near full ink: the spec's label "
+           "has about a fifth, its strokes are boosted heavier\n", Strong, Inked);
+        ok(Inked > 0 && Middle * 100 / Inked <= 60,
+           "Under Earzu %ld of the second navigation label's %ld inked pixels are half tones: the spec's label has "
+           "about half, its strokes are washed out lighter\n", Middle, Inked);
+    }
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    WaitForSingleObject(Info.hProcess, INFINITE);
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+    ok(ChooseEarzuTextTheme(L"LiberNT") == 0, "The LiberNT theme could not be chosen back\n");
+}

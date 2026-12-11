@@ -7,6 +7,7 @@ list(APPEND SOURCE
     SettingsChrome.c
     SettingsColdFocus.c
     SettingsGlassBand.c
+    SettingsEarzuText.c
     SettingsControls.c
     SettingsRows.c
     SystemPage.c

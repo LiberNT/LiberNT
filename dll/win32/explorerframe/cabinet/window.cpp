@@ -798,7 +798,8 @@ CCabinetWindow::PaintSidebarHead(HDC dc)
         bits[i] = GlassNavigation() && (bits[i] & 0x00FFFFFF) == glass ? 0 : (bits[i] & 0x00FFFFFF);
     if (GlassNavigation())
         ShellFrame::ComposeGlassText(memory, title, text, m_StrongFont ? m_StrongFont : m_Font, palette.Text,
-                                     DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+                                     DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS,
+                                     ShellFrame::ThemeGlassTextContrast());
     BitBlt(dc, 0, 0, width, height, memory, 0, 0, SRCCOPY);
     SelectObject(memory, previous);
     DeleteObject(bitmap);
@@ -2589,11 +2590,13 @@ CCabinetWindow::NavigationGlassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 bits[i] = pixel == glass ? 0 : pixel == (glass ^ 0x000001) ? 0x0F000000 :
                           pixel == (glass ^ 0x000002) ? 0x0B000000 : pixel;
             }
+            UINT contrast = window->m_NavigationGlassTextCount ? ShellFrame::ThemeGlassTextContrast() : 0;
+
             for (UINT i = 0; i < window->m_NavigationGlassTextCount; i++)
             {
                 const NavigationGlassText &op = window->m_NavigationGlassText[i];
 
-                ShellFrame::ComposeGlassText(memory, op.Text, op.Rc, op.Font, op.Color, op.Format);
+                ShellFrame::ComposeGlassText(memory, op.Text, op.Rc, op.Font, op.Color, op.Format, contrast);
             }
             window->m_NavigationGlassTextCount = 0;
             BitBlt(dc, paint.rcPaint.left, paint.rcPaint.top, paint.rcPaint.right - paint.rcPaint.left,
