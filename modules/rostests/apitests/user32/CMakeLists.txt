@@ -272,6 +272,7 @@ add_executable(user32_apitest
     ${PCH_SKIP_SOURCE}
     user32_apitest.rc
     user32_apitest_1bpp.rc)
+target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
 
 target_link_libraries(user32_apitest wine ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)

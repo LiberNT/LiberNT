@@ -3,6 +3,7 @@ list(APPEND SOURCE
     main.cpp
     util.cpp
     page_system.cpp
+    arrangectl.c
     page_sound.cpp
     page_devices.cpp
     page_network.cpp
@@ -28,6 +29,7 @@ endif()
 file(GLOB systemsettings_rc_deps res/*.* lang/*.rc)
 add_rc_deps(systemsettings.rc ${systemsettings_rc_deps})
 add_executable(systemsettings ${SOURCE} systemsettings.rc)
+target_include_directories(systemsettings PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
 set_target_properties(systemsettings PROPERTIES OUTPUT_NAME "SystemSettings")
 set_property(TARGET systemsettings PROPERTY CXX_STANDARD 17)
 set_property(TARGET systemsettings PROPERTY CXX_STANDARD_REQUIRED ON)

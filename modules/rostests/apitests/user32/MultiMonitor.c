@@ -9,9 +9,9 @@
 #include <d3dkmthk.h>
 #include <winreg.h>
 #include <commctrl.h>
-#include "../../../../subsystems/win/win32k/gdi/eng/displayattach.h"
-#include "../../../../subsystems/win/win32k/gdi/eng/multilayout.h"
-#include "../../../../subsystems/win/win32k/user/ntuser/multiwork.h"
+#include "gdi/eng/displayattach.h"
+#include "gdi/eng/multilayout.h"
+#include "user/ntuser/multiwork.h"
 
 #define MAX_MONITORS 16
 #define SNAP_RELEASE_SLACK_TEST 12

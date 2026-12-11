@@ -5,6 +5,7 @@ add_executable(dwmstack_apitest gpu_output.c gpu_layout.c canvas.c background_ef
                frame_buttons.c frame_outline.c ${REACTOS_SOURCE_DIR}/base/system/dwm/framebuttons.c
                ${REACTOS_SOURCE_DIR}/base/system/dwm/settings.c ${REACTOS_SOURCE_DIR}/base/system/dwm/compinfo.c
                ${REACTOS_SOURCE_DIR}/base/system/dwm/windowthread.c testlist.c)
+target_include_directories(dwmstack_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system)
 set_module_type(dwmstack_apitest win32cui)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     target_link_options(dwmstack_apitest PRIVATE

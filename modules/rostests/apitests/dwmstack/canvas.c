@@ -6,7 +6,7 @@
  */
 #include <apitest.h>
 #include <windows.h>
-#include "../../../../base/system/dwm/canvas.h"
+#include "dwm/canvas.h"
 
 START_TEST(canvas)
 {

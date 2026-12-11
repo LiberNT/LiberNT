@@ -6,7 +6,7 @@
  */
 #include <apitest.h>
 #include <windows.h>
-#include "../../../../base/system/dwm/gpulayout.h"
+#include "dwm/gpulayout.h"
 
 START_TEST(gpu_layout)
 {
