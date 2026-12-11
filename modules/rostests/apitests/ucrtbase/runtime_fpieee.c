@@ -65,6 +65,7 @@ static int UnderflowMode;
 static int KeepResultMode;
 static int ConvertMode;
 static int SingleFixResultMode;
+static int DoubleFixResultMode;
 static int RawRecordMode;
 static unsigned char HandlerRecordBytes[112];
 
@@ -134,6 +135,14 @@ static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
             {
                 float FixedResult = 3.5f;
                 unsigned int ResultFlags = 1 | (_FpFormatFp32 << 1);
+
+                memcpy((unsigned char *)Record + FPIEEE_RESULT_VALUE_OFFSET, &FixedResult, sizeof(FixedResult));
+                memcpy((unsigned char *)Record + FPIEEE_RESULT_FLAGS_OFFSET, &ResultFlags, sizeof(ResultFlags));
+            }
+            else if (DoubleFixResultMode)
+            {
+                double FixedResult = 2.5;
+                unsigned int ResultFlags = 1 | (_FpFormatFp64 << 1);
 
                 memcpy((unsigned char *)Record + FPIEEE_RESULT_VALUE_OFFSET, &FixedResult, sizeof(FixedResult));
                 memcpy((unsigned char *)Record + FPIEEE_RESULT_FLAGS_OFFSET, &ResultFlags, sizeof(ResultFlags));
@@ -3955,7 +3964,8 @@ START_TEST(runtime_fpieee_child)
     UnderflowMode = Mode != NULL && strstr(Mode, "underflow") != NULL;
     KeepResultMode = Mode != NULL && strstr(Mode, "keep") != NULL;
     ConvertMode = Mode != NULL && strstr(Mode, "cvt") != NULL;
-    SingleFixResultMode = Mode != NULL && strstr(Mode, "fix") != NULL;
+    SingleFixResultMode = Mode != NULL && strstr(Mode, "ssfix") != NULL;
+    DoubleFixResultMode = Mode != NULL && strstr(Mode, "sdfix") != NULL;
     RawRecordMode = Mode != NULL && strstr(Mode, "raw") != NULL;
     if (Mode == NULL)
         _exit(2);
@@ -5270,6 +5280,16 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulssfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:3:10:1c:10:1:0:0:0:0:0:0:0:0:1111111140600000:0;");
     RunFpieeeCase(ExePath, "divssfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:0:0:0:0:0:0:0:0:1111111140600000:0;");
     RunFpieeeCase(ExePath, "sqrtssfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:c0000000:0:0:0:0:0:0:1111111140600000:0;");
+    RunFpieeeCase(ExePath, "addsdfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "subsdfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:1:3ff199999999999a:0:0:0:1:6:3:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "mulsdfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:1:3ff199999999999a:0:0:0:1:14:3:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "divsdfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:4:1:9:1:1:1:3ff199999999999a:0:0:0:0:11:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "sqrtsdfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "addsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:1:10:1c:10:1:1:7ff0000000000000:0:0:0:0:0:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "subsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:2:10:1c:10:1:1:7ff0000000000000:0:0:0:0:0:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "mulsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:3:10:1c:10:1:1:0:0:0:0:0:0:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "divsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "sqrtsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:1:c000000000000000:0:0:0:0:0:0:4004000000000000:0;");
     RunFpieeeCase(ExePath, "sqrtssdirinexactdownexecute", "fp:c000008f:0:0:1:1:1:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtssdirinexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:111111113fb504f3:0;");
     RunFpieeeCase(ExePath, "sqrtssdirinexactupexecute", "fp:c000008f:0:0:1:1:2:0:5:1:9:1:1:0:40000000:0:0:0:0:10:0:0:1;");
