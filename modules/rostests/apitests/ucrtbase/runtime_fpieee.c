@@ -873,6 +873,65 @@ static void TriggerMemoryConvertToSingleRexSourceInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerConvertSingleToIntNegativeInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile float NegativeOneAndHalf = -1.5f;
+
+    __asm__ __volatile__("movss %[value], %%xmm0\n\t"
+                         "xorl %%eax, %%eax\n\t"
+                         "cvtss2si %%xmm0, %%eax\n\t"
+                         "movq %%rax, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [value] "m" (NegativeOneAndHalf)
+                         : "rax", "xmm0", "memory");
+#else
+    StoreDivideSinkBits(0xfffffffeULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemoryConvertSingleToIntNegativeInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile float NegativeOneAndHalf = -1.5f;
+
+    __asm__ __volatile__("xorl %%eax, %%eax\n\t"
+                         "cvtss2si %[value], %%eax\n\t"
+                         "movq %%rax, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [value] "m" (NegativeOneAndHalf)
+                         : "rax", "memory");
+#else
+    TriggerConvertSingleToIntNegativeInexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerConvertSingleToIntDirectedInexact(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile float PositiveInput = 1.5f;
+    static volatile float NegativeInput = -1.5f;
+    const volatile float *Input = Negative ? &NegativeInput : &PositiveInput;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movss (%[input]), %%xmm0\n\t"
+                         "xorl %%eax, %%eax\n\t"
+                         "cvtss2si %%xmm0, %%eax\n\t"
+                         "movq %%rax, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [input] "r" (Input)
+                         : "rax", "xmm0", "memory");
+#else
+    if (Negative)
+        TriggerConvertSingleToIntNegativeInexact();
+    else
+        StoreDivideSinkBits(2);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerConvertTruncSingleToIntInexact(int Negative)
 {
 #if defined(_M_AMD64)
@@ -2572,7 +2631,25 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "cvtss2si") != NULL)
             {
-                if (MemoryMode)
+                if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                    strstr(Mode, "chop") != NULL)
+                {
+                    unsigned int RoundingMode = 3;
+
+                    if (strstr(Mode, "down") != NULL)
+                        RoundingMode = 1;
+                    else if (strstr(Mode, "up") != NULL)
+                        RoundingMode = 2;
+                    TriggerConvertSingleToIntDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+                }
+                else if (strstr(Mode, "neg") != NULL)
+                {
+                    if (MemoryMode)
+                        TriggerMemoryConvertSingleToIntNegativeInexact();
+                    else
+                        TriggerConvertSingleToIntNegativeInexact();
+                }
+                else if (MemoryMode)
                     TriggerMemoryConvertSingleToIntInexact();
                 else
                     TriggerConvertSingleToIntInexact();
@@ -3242,6 +3319,20 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "cvttss2sineginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:bfc00000:0:0:0:1:15:0:ffffffff:0;");
     RunFpieeeCase(ExePath, "memcvttss2sineginexactexecute", "fp:c000008f:0:0:1:1:0:0:42:1:9:1:1:0:bfc00000:0:0:0:1:15:0:0:1;");
     RunFpieeeCase(ExePath, "memcvttss2sineginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:bfc00000:0:0:0:1:15:0:ffffffff:0;");
+    RunFpieeeCase(ExePath, "cvtss2sineginexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:0:1;");
+    RunFpieeeCase(ExePath, "cvtss2sineginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:fffffffe:0;");
+    RunFpieeeCase(ExePath, "cvtss2sineginexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:ffffffeb:0;");
+    RunFpieeeCase(ExePath, "memcvtss2sineginexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:0:1;");
+    RunFpieeeCase(ExePath, "memcvtss2sineginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:fffffffe:0;");
+    RunFpieeeCase(ExePath, "memcvtss2sineginexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:ffffffeb:0;");
+    RunFpieeeCase(ExePath, "rawcvtss2sineginexactexecute", "raw:c000008f:0:0:1:1:000100000100000009000000010000000000c0bf000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000feffffff0000000000000000000000000b000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "cvtss2sidowninexactkeepresume", "fp:c000008f:0:0:-1:1:1:0:8:1:9:1:1:0:3fc00000:0:0:0:1:0:0:1:0;");
+    RunFpieeeCase(ExePath, "cvtss2siupinexactkeepresume", "fp:c000008f:0:0:-1:1:2:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:2:0;");
+    RunFpieeeCase(ExePath, "cvtss2sichopinexactkeepresume", "fp:c000008f:0:0:-1:1:3:0:8:1:9:1:1:0:3fc00000:0:0:0:1:0:0:1:0;");
+    RunFpieeeCase(ExePath, "cvtss2sinegdowninexactkeepresume", "fp:c000008f:0:0:-1:1:1:0:8:1:9:1:1:0:bfc00000:0:0:0:0:15:0:fffffffe:0;");
+    RunFpieeeCase(ExePath, "cvtss2sinegupinexactkeepresume", "fp:c000008f:0:0:-1:1:2:0:8:1:9:1:1:0:bfc00000:0:0:0:1:15:0:ffffffff:0;");
+    RunFpieeeCase(ExePath, "cvtss2sinegchopinexactkeepresume", "fp:c000008f:0:0:-1:1:3:0:8:1:9:1:1:0:bfc00000:0:0:0:1:15:0:ffffffff:0;");
+    RunFpieeeCase(ExePath, "rawcvtss2siupinexactexecute", "raw:c000008f:0:0:1:1:020100000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000b000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "sqrtinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "sqrtinexactresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bc3:0;");
