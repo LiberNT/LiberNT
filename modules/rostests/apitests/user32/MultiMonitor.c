@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include <d3dkmthk.h>
 #include <winreg.h>
+#include <commctrl.h>
 #include "../../../../subsystems/win/win32k/gdi/eng/displayattach.h"
 #include "../../../../subsystems/win/win32k/gdi/eng/multilayout.h"
 #include "../../../../subsystems/win/win32k/user/ntuser/multiwork.h"
@@ -856,6 +857,57 @@ CountActiveTarget(LUID AdapterId, UINT32 TargetId)
     return Active;
 }
 
+static HWND
+DesktopIconList(void)
+{
+    HWND Progman = FindWindowW(L"Progman", NULL);
+    HWND View = Progman ? FindWindowExW(Progman, NULL, L"SHELLDLL_DefView", NULL) : NULL;
+    return View ? FindWindowExW(View, NULL, WC_LISTVIEWW, NULL) : NULL;
+}
+
+static BOOL
+DesktopIconPosition(HWND List, INT Item, POINT *Point)
+{
+    DWORD ProcessId = 0;
+    HANDLE Process;
+    POINT *Remote;
+    BOOL Read = FALSE;
+
+    GetWindowThreadProcessId(List, &ProcessId);
+    Process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, ProcessId);
+    if (Process == NULL)
+        return FALSE;
+    Remote = VirtualAllocEx(Process, NULL, sizeof(*Remote), MEM_COMMIT, PAGE_READWRITE);
+    if (Remote != NULL)
+    {
+        Read = SendMessageW(List, LVM_GETITEMPOSITION, Item, (LPARAM)Remote) &&
+               ReadProcessMemory(Process, Remote, Point, sizeof(*Point), NULL);
+        VirtualFreeEx(Process, Remote, 0, MEM_RELEASE);
+    }
+    CloseHandle(Process);
+    if (Read)
+        MapWindowPoints(List, NULL, Point, 1);
+    return Read;
+}
+
+/* A desktop icon keeps its place on the main display when another display becomes the main one */
+static void
+TestIconFollowsMainDisplay(HWND List, BOOL Known, const POINT *Before)
+{
+    POINT After = { -1, -1 };
+
+    if (!Known)
+    {
+        skip("no desktop icon to follow\n");
+        return;
+    }
+    SendMessageW(GetAncestor(List, GA_ROOT), WM_NULL, 0, 0);
+    ok(DesktopIconPosition(List, 0, &After), "cannot read where the first desktop icon is\n");
+    ok(After.x == Before->x && After.y == Before->y,
+       "a desktop icon at (%ld,%ld) on the main display is at (%ld,%ld) once another display is the main one\n",
+       Before->x, Before->y, After.x, After.y);
+}
+
 /* A click reaches a window in its client coordinates when a display lies left of the primary */
 static void
 TestMouseClientCoordinates(void)
@@ -1325,7 +1377,9 @@ TestSetDisplayConfigExtend(ULONG Layout)
     DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName;
     MONITORINFOEXW Info;
     DEVMODEW Current;
-    POINT Origin = { 0, 0 };
+    POINT Origin = { 0, 0 }, IconBefore = { 0, 0 };
+    HWND IconList = NULL;
+    BOOL IconKnown = FALSE;
     LONG Result;
 
     pSetDisplayConfig = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetDisplayConfig");
@@ -1438,6 +1492,9 @@ TestSetDisplayConfigExtend(ULONG Layout)
                     Modes[Other].sourceMode.position.x -= GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
             }
             Modes[ActiveModeCount].sourceMode.position.x = 0;
+            IconList = DesktopIconList();
+            IconKnown = IconList != NULL && SendMessageW(IconList, LVM_GETITEMCOUNT, 0, 0) > 0 &&
+                        DesktopIconPosition(IconList, 0, &IconBefore);
         }
 
         Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
@@ -1504,6 +1561,7 @@ TestSetDisplayConfigExtend(ULONG Layout)
             ok(GetSystemMetrics(SM_CXSCREEN) == 1024, "SM_CXSCREEN is %d with %ls primary\n", GetSystemMetrics(SM_CXSCREEN),
                SourceName.viewGdiDeviceName);
             TestMouseClientCoordinates();
+            TestIconFollowsMainDisplay(IconList, IconKnown, &IconBefore);
         }
 
         Result = pSetDisplayConfig(ActiveCount, Active, ActiveModeCount, ActiveModes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG |

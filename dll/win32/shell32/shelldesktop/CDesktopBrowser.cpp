@@ -59,6 +59,8 @@ private:
     CComPtr<IOleWindow>        m_ChangeNotifyServer;
     HWND                       m_hwndChangeNotifyServer;
     DWORD m_dwDrives;
+    POINT m_ptIconAnchor;
+    BOOL m_bIconAnchor;
     HDEVNOTIFY m_hPortableDeviceNotify;
     PDESKTOP_VOLUMES m_Volumes;
     LONG m_lShellWindowsCookie;
@@ -335,6 +337,8 @@ CDesktopBrowser::CDesktopBrowser():
     m_hWndShellView(NULL),
     m_hwndChangeNotifyServer(NULL),
     m_dwDrives(::GetLogicalDrives()),
+    m_ptIconAnchor(),
+    m_bIconAnchor(FALSE),
     m_hPortableDeviceNotify(NULL),
     m_Volumes(NULL),
     m_lShellWindowsCookie(0),
@@ -389,10 +393,30 @@ static BOOL CALLBACK CollectWorkArea(HMONITOR hMonitor, HDC hdcMonitor, LPRECT l
     return TRUE;
 }
 
+/* Icons keep their place relative to the work area of the main display */
+static void MoveDesktopIcons(HWND hwndListView, LONG dx, LONG dy)
+{
+    const INT nCount = ListView_GetItemCount(hwndListView);
+
+    for (INT i = 0; i < nCount; i++)
+    {
+        POINT pt;
+        if (ListView_GetItemPosition(hwndListView, i, &pt))
+        {
+            pt.x += dx;
+            pt.y += dy;
+            ::SendMessageW(hwndListView, LVM_SETITEMPOSITION32, i, (LPARAM)&pt);
+        }
+    }
+    if (::GetWindowLongPtrW(hwndListView, GWL_STYLE) & LVS_AUTOARRANGE)
+        ListView_Arrange(hwndListView, LVA_DEFAULT);
+}
+
 HRESULT CDesktopBrowser::_Resize()
 {
     DESKTOP_WORK_AREAS WorkAreas = {};
     RECT rcNewSize;
+    POINT ptAnchor = { 0, 0 };
     HWND hwndListView = FindWindowExW(m_hWndShellView, NULL, WC_LISTVIEW, NULL);
 
     if (GetSystemMetrics(SM_CMONITORS) > 1)
@@ -405,6 +429,11 @@ HRESULT CDesktopBrowser::_Resize()
         EnumDisplayMonitors(NULL, NULL, CollectWorkArea, (LPARAM)&WorkAreas);
         for (UINT i = 0; i < WorkAreas.Count; i++)
             OffsetRect(&WorkAreas.Areas[i], -rcNewSize.left, -rcNewSize.top);
+        if (WorkAreas.Count)
+        {
+            ptAnchor.x = WorkAreas.Areas[0].left;
+            ptAnchor.y = WorkAreas.Areas[0].top;
+        }
     }
     else
     {
@@ -412,7 +441,13 @@ HRESULT CDesktopBrowser::_Resize()
     }
 
     if (hwndListView)
+    {
         ::SendMessageW(hwndListView, LVM_SETWORKAREAS, WorkAreas.Count, WorkAreas.Count ? (LPARAM)WorkAreas.Areas : 0);
+        if (m_bIconAnchor && (ptAnchor.x != m_ptIconAnchor.x || ptAnchor.y != m_ptIconAnchor.y))
+            MoveDesktopIcons(hwndListView, ptAnchor.x - m_ptIconAnchor.x, ptAnchor.y - m_ptIconAnchor.y);
+        m_ptIconAnchor = ptAnchor;
+        m_bIconAnchor = TRUE;
+    }
     ::MoveWindow(m_hWnd, rcNewSize.left, rcNewSize.top, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
     ::MoveWindow(m_hWndShellView, 0, 0, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
     return S_OK;
@@ -1265,7 +1300,10 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
 LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     if (m_hWndShellView)
+    {
         _Resize();
+        ::SendMessageW(m_hWndShellView, uMsg, wParam, lParam);
+    }
     return 0;
 }
 
