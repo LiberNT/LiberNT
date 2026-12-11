@@ -87,6 +87,7 @@ static WCHAR *get_product_name(void)
     return name;
 }
 
+/* TODO: BrandingFormatStringForEdition, the BrandingLoad* functions and the EULA exports are not implemented */
 WCHAR *WINAPI BrandingFormatString(const WCHAR *format)
 {
     DWORD error = GetLastError();
