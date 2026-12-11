@@ -8,9 +8,12 @@
 #include <apitest.h>
 #include <windows.h>
 #include <libernt/dwmframe.h>
+#include <libernt/dwmprof.h>
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
+typedef HRESULT (WINAPI *PFN_PROFILE_START)(ULONG *);
+typedef HRESULT (WINAPI *PFN_PROFILE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
 
 #define ERASE_COVER RGB(0, 200, 0)
 
@@ -53,6 +56,11 @@ START_TEST(desktop_erase)
     WNDCLASSW Class = { 0 };
     BOOL Enabled = FALSE;
     COLORREF Wallpaper, Seen;
+    HMODULE Profiler = LoadLibraryW(L"dwmprof.dll");
+    PFN_PROFILE_START ProfileStart = Profiler ? (PFN_PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    PFN_PROFILE_STOP ProfileStop = Profiler ? (PFN_PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    static DPT_SNAPSHOT Snapshot;
+    ULONG Session = 0;
 
     if (!IsCompositionEnabled || !Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
     {
@@ -84,6 +92,7 @@ START_TEST(desktop_erase)
     ok(Seen == ERASE_COVER, "The layered window shows 0x%06lx instead of 0x%06lx\n", Seen, (ULONG)ERASE_COVER);
 
     /* The owner's clock can read one tick ahead of the kernel's when the hold starts */
+    ok(ProfileStart && ProfileStop && SUCCEEDED(ProfileStart(&Session)), "The compositor profile could not be started\n");
     ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)((GetTickCount() + 16) | 1)),
        "The composition hold could not be taken\n");
     ShowWindow(Cover, SW_HIDE);
@@ -95,12 +104,24 @@ START_TEST(desktop_erase)
     ok(Flush() == S_OK, "DwmFlush after the hold failed\n");
     Seen = EraseRead(Point);
     ok(Seen == Wallpaper, "After the hold the screen shows 0x%06lx instead of the wallpaper 0x%06lx\n", Seen, Wallpaper);
+    if (Session && ProfileStop && SUCCEEDED(ProfileStop(Session, &Snapshot, sizeof(Snapshot))) && (Snapshot.Available & 1))
+    {
+        ULONGLONG Screen = (ULONGLONG)GetSystemMetrics(SM_CXSCREEN) * GetSystemMetrics(SM_CYSCREEN) * 4;
+
+        ok(Snapshot.Domain[0].Counter[DPT_FRAME].Bytes < Screen,
+           "Composing the erased %ldx%ld area presented %I64u bytes, a whole screen is %I64u\n", Area.right - Area.left,
+           Area.bottom - Area.top, Snapshot.Domain[0].Counter[DPT_FRAME].Bytes, Screen);
+    }
+    else
+        ok(0, "The compositor profile could not be read\n");
 
 Cleanup:
     RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
     if (Cover)
         DestroyWindow(Cover);
     UnregisterClassW(L"DwmDesktopErase", GetModuleHandleW(NULL));
+    if (Profiler)
+        FreeLibrary(Profiler);
     if (ShellShown)
         ShowWindow(Shell, SW_SHOWNA);
 }
