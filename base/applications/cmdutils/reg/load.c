@@ -62,7 +62,6 @@ int reg_load(int argc, WCHAR *argvW[])
     enable_privilege(SE_BACKUP_NAME);
 
     err = RegLoadKeyW(root, path, argvW[3]);
-    free(path);
 
     if (err != ERROR_SUCCESS)
     {
@@ -104,7 +103,6 @@ int reg_unload(int argc, WCHAR *argvW[])
     enable_privilege(SE_RESTORE_NAME);
 
     err = RegUnLoadKeyW(root, path);
-    free(path);
 
     if (err != ERROR_SUCCESS)
     {

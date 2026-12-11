@@ -5,7 +5,7 @@ STRINGTABLE
     STRING_USAGE, "Usage:\n\
   REG [operation] [parameters]\n\n\
 Supported operations:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD | QUERY | UNLOAD\n\n\
 For help on a specific operation, type:\n\
   REG [operation] /?\n\n"
 
@@ -148,6 +148,20 @@ For help on a specific operation, type:\n\
     STRING_OVERWRITE_FILE, "The file '%1' already exists. Do you want to overwrite it?"
     STRING_KEY_NONEXIST, "reg: Unable to find the specified registry key\n"
     STRING_KEY_IMPORT_FAILED, "reg: Unable to import the registry key '%1'\n"
+
+    STRING_LOAD_USAGE, "REG LOAD <key> <file>\n\n\
+  Loads a saved hive file into a temporary subkey under HKLM or HKU.\n\n\
+  <key>\n\
+     The registry key (ROOT\\Subkey) where the hive will be loaded.\n\
+     ROOT must be HKEY_LOCAL_MACHINE (HKLM) or HKEY_USERS (HKU).\n\n\
+  <file>\n\
+     The path to the hive file to load.\n\n"
+
+    STRING_UNLOAD_USAGE, "REG UNLOAD <key>\n\n\
+  Unloads a registry hive previously loaded with REG LOAD.\n\n\
+  <key>\n\
+     The registry key (ROOT\\Subkey) to unload.\n\
+     ROOT must be HKEY_LOCAL_MACHINE (HKLM) or HKEY_USERS (HKU).\n\n"
 
     STRING_REG_VIEW_USAGE, "  /reg:32\n\
      Access the registry using the 32-bit view.\n\n\
