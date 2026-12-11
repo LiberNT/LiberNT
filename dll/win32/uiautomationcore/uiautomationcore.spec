@@ -5,7 +5,7 @@
 @ stub DockPattern_SetDockPosition
 @ stdcall ExpandCollapsePattern_Collapse(ptr)
 @ stdcall ExpandCollapsePattern_Expand(ptr)
-@ stub GridPattern_GetItem
+@ stdcall GridPattern_GetItem(ptr long long ptr)
 #@ stub IgnoreLeaksInCurrentlyTrackedMemory
 @ stdcall InvokePattern_Invoke(ptr)
 @ stub ItemContainerPattern_FindItemByProperty

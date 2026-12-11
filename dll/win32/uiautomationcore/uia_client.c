@@ -2088,6 +2088,14 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     }
     else if (prop_info->pattern_id == UIA_RangeValuePatternId)
         hr = uia_get_range_value_property((IRangeValueProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_GridPatternId)
+    {
+        int count = 0;
+
+        hr = uia_grid_get_count((IGridProvider *)pattern_prov, prop_info->prop_id == UIA_GridRowCountPropertyId, &count);
+        if (SUCCEEDED(hr))
+            variant_init_i4(ret_val, count);
+    }
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;
@@ -4676,6 +4684,32 @@ HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double valu
     if (!provider)
         return E_INVALIDARG;
     return IRangeValueProvider_SetValue(provider, value);
+}
+
+HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE *out)
+{
+    IRawElementProviderSimple *item = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = IGridProvider_GetItem(provider, row, column, &item);
+    if (SUCCEEDED(hr) && item)
+        hr = UiaNodeFromProvider(item, out);
+    if (item)
+        IRawElementProviderSimple_Release(item);
+    return hr;
+}
+
+HRESULT WINAPI GridPattern_GetItem(HUIAPATTERNOBJECT pattern, int row, int column, HUIANODE *out)
+{
+    IGridProvider *provider = (IGridProvider *)uia_pattern_object_provider(pattern, UIA_GridPatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return uia_grid_get_item(provider, row, column, out);
 }
 
 HRESULT WINAPI ScrollItemPattern_ScrollIntoView(HUIAPATTERNOBJECT pattern)

@@ -26,7 +26,7 @@ struct TestProvider
     const WCHAR *name;
     BOOL provide_strings;
     BOOL support_value, support_invoke, support_toggle, support_legacy, legacy_password;
-    BOOL support_expand_collapse, support_range_value, support_item_actions;
+    BOOL support_expand_collapse, support_range_value, support_item_actions, support_grid;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -544,6 +544,66 @@ TEST_ITEM_PROVIDER(virtual_item, IVirtualizedItemProvider, Realize, 1)
 
 #undef TEST_ITEM_PROVIDER
 
+static HRESULT grid_value_status, grid_item_status;
+static BOOL grid_supply_item;
+static int grid_rows, grid_columns;
+static unsigned int grid_item_calls;
+static int grid_seen_row, grid_seen_column;
+
+static HRESULT WINAPI Grid_QueryInterface(IGridProvider *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IGridProvider) && !IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+    *out = iface;
+    IGridProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Grid_AddRef(IGridProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI Grid_Release(IGridProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI Grid_GetItem(IGridProvider *iface, int row, int column, IRawElementProviderSimple **out)
+{
+    grid_seen_row = row;
+    grid_seen_column = column;
+    grid_item_calls++;
+    *out = NULL;
+    if (SUCCEEDED(grid_item_status) && grid_supply_item)
+    {
+        *out = &Child1.IRawElementProviderSimple_iface;
+        IRawElementProviderSimple_AddRef(*out);
+    }
+    return grid_item_status;
+}
+
+static HRESULT WINAPI Grid_get_RowCount(IGridProvider *iface, int *out)
+{
+    *out = grid_rows;
+    return grid_value_status;
+}
+
+static HRESULT WINAPI Grid_get_ColumnCount(IGridProvider *iface, int *out)
+{
+    *out = grid_columns;
+    return grid_value_status;
+}
+
+static IGridProviderVtbl grid_vtbl =
+{
+    Grid_QueryInterface, Grid_AddRef, Grid_Release, Grid_GetItem,
+    Grid_get_RowCount, Grid_get_ColumnCount,
+};
+
+static IGridProvider grid_provider = {&grid_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -565,6 +625,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_VirtualizedItemPatternId && provider->support_item_actions)
     {
         *ret_val = (IUnknown *)&virtual_item_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_GridPatternId && provider->support_grid)
+    {
+        *ret_val = (IUnknown *)&grid_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_ValuePatternId && provider->support_value)
@@ -4415,6 +4480,221 @@ static void test_item_action_patterns(IUIAutomation *uia, HWND hwnd)
     IUIAutomationElement_Release(element);
 }
 
+static void test_grid_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT results[] = {S_OK, S_FALSE, E_INVALIDARG, E_ACCESSDENIED, E_NOTIMPL, UIA_E_INVALIDOPERATION,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_ELEMENTNOTENABLED};
+    static const int coords[][2] = {{0, 1}, {-1, 0}, {0, -1}, {7, 5}};
+    const IID *iid = &IID_IUIAutomationGridPattern;
+    IUIAutomationGridPattern *pattern = NULL, *cached_pattern;
+    IUIAutomationElement *element = NULL, *item, *cached;
+    IUIAutomationCacheRequest *request;
+    unsigned int i, j, mode, requested;
+    VARIANT value;
+    int count;
+    HRESULT hr;
+    BSTR name;
+
+    set_tree(hwnd, TRUE);
+    Root.support_grid = TRUE;
+    grid_rows = 3;
+    grid_columns = 2;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the Grid element returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_GridPatternId, iid, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the current Grid pattern returned %#lx, %p\n", hr, pattern);
+    if (!pattern)
+        goto done;
+
+    grid_supply_item = TRUE;
+    for (i = 0; i < ARRAY_SIZE(results); i++)
+    {
+        const BOOL count_error = results[i] == UIA_E_INVALIDOPERATION || results[i] == UIA_E_ELEMENTNOTAVAILABLE;
+        const VARTYPE type = SUCCEEDED(results[i]) ? VT_I4 : count_error ? VT_EMPTY : VT_UNKNOWN;
+
+        grid_item_status = grid_value_status = results[i];
+        count = 1234;
+        hr = IUIAutomationGridPattern_get_CurrentRowCount(pattern, &count);
+        ok(hr == (count_error ? results[i] : S_OK) && count == (count_error ? 1234 : SUCCEEDED(results[i]) ? 3 : 0),
+                "Grid RowCount for %#lx returned %#lx, %d\n", results[i], hr, count);
+        count = 1234;
+        hr = IUIAutomationGridPattern_get_CurrentColumnCount(pattern, &count);
+        ok(hr == (count_error ? results[i] : S_OK) && count == (count_error ? 1234 : SUCCEEDED(results[i]) ? 2 : 0),
+                "Grid ColumnCount for %#lx returned %#lx, %d\n", results[i], hr, count);
+
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_GridRowCountPropertyId, TRUE, &value);
+        ok(hr == (count_error ? results[i] : S_OK) && V_VT(&value) == type && (type != VT_I4 || V_I4(&value) == 3),
+                "Generic Grid RowCount for %#lx returned %#lx, VT %u\n", results[i], hr, V_VT(&value));
+        VariantClear(&value);
+
+        for (j = 0; j < ARRAY_SIZE(coords); j++)
+        {
+            grid_item_calls = 0;
+            item = NULL;
+            hr = IUIAutomationGridPattern_GetItem(pattern, coords[j][0], coords[j][1], &item);
+            ok(hr == (SUCCEEDED(results[i]) ? S_OK : results[i]) && !!item == SUCCEEDED(results[i]) &&
+                    grid_item_calls == 1 && grid_seen_row == coords[j][0] && grid_seen_column == coords[j][1],
+                    "GetItem case %u for %#lx returned %#lx, %p, calls %u, row %d, column %d\n",
+                    j, results[i], hr, item, grid_item_calls, grid_seen_row, grid_seen_column);
+            if (item)
+            {
+                name = NULL;
+                hr = IUIAutomationElement_get_CurrentName(item, &name);
+                ok(hr == S_OK && name && !wcscmp(name, L"Child1"), "Grid cell name returned %#lx, %s\n",
+                        hr, wine_dbgstr_w(name));
+                SysFreeString(name);
+                IUIAutomationElement_Release(item);
+            }
+        }
+    }
+    grid_value_status = grid_item_status = S_OK;
+    grid_supply_item = FALSE;
+    item = NULL;
+    hr = IUIAutomationGridPattern_GetItem(pattern, 0, 0, &item);
+    ok(hr == S_OK && !item, "GetItem without a provider result returned %#lx, %p\n", hr, item);
+    if (item)
+        IUIAutomationElement_Release(item);
+    IUIAutomationGridPattern_Release(pattern);
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (requested = 0; requested < 2; requested++)
+    {
+        grid_rows = 3;
+        grid_columns = 2;
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_GridPatternId);
+        ok(hr == S_OK, "Requesting the Grid pattern returned %#lx\n", hr);
+        if (requested)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_GridRowCountPropertyId);
+            ok(hr == S_OK, "Requesting grid rows returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_GridColumnCountPropertyId);
+            ok(hr == S_OK, "Requesting grid columns returned %#lx\n", hr);
+        }
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Building the grid cache returned %#lx, %p\n", hr, cached);
+        if (!cached)
+            continue;
+        cached_pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_GridPatternId, iid, (void **)&cached_pattern);
+        ok(hr == S_OK && cached_pattern, "Getting the cached Grid pattern returned %#lx, %p\n", hr, cached_pattern);
+        IUIAutomationElement_Release(cached);
+        if (!cached_pattern)
+            continue;
+
+        grid_rows = 5;
+        grid_columns = 4;
+        count = 1234;
+        hr = IUIAutomationGridPattern_get_CurrentRowCount(cached_pattern, &count);
+        ok(hr == S_OK && count == 5, "Grid current row count from cached pattern returned %#lx, %d\n", hr, count);
+        count = 1234;
+        hr = IUIAutomationGridPattern_get_CachedRowCount(cached_pattern, &count);
+        ok(hr == (requested ? S_OK : E_INVALIDARG) && count == (requested ? 3 : 1234),
+                "Grid cached row count returned %#lx, %d\n", hr, count);
+        count = 1234;
+        hr = IUIAutomationGridPattern_get_CachedColumnCount(cached_pattern, &count);
+        ok(hr == (requested ? S_OK : E_INVALIDARG) && count == (requested ? 2 : 1234),
+                "Grid cached column count returned %#lx, %d\n", hr, count);
+
+        Root.support_grid = FALSE;
+        count = 1234;
+        hr = IUIAutomationGridPattern_get_CurrentRowCount(cached_pattern, &count);
+        ok(hr == S_OK && !count, "Grid row count with no live pattern returned %#lx, %d\n", hr, count);
+        grid_supply_item = TRUE;
+        item = NULL;
+        hr = IUIAutomationGridPattern_GetItem(cached_pattern, 0, 1, &item);
+        ok(hr == S_OK && item, "GetItem from the cached pattern returned %#lx, %p\n", hr, item);
+        if (item)
+            IUIAutomationElement_Release(item);
+        IUIAutomationGridPattern_Release(cached_pattern);
+        Root.support_grid = TRUE;
+    }
+
+    Root.support_grid = FALSE;
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_GridRowCountPropertyId, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_I4 && !V_I4(&value), "Default Grid RowCount returned %#lx, VT %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+
+done:
+    if (element)
+        IUIAutomationElement_Release(element);
+    Root.support_grid = FALSE;
+    grid_value_status = grid_item_status = S_OK;
+}
+
+static void test_native_grid_item(HWND hwnd)
+{
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *get_item)(HUIAPATTERNOBJECT, int, int, HUIANODE *);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HUIANODE node = NULL, cell = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    VARIANT name;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    get_item = (void *)GetProcAddress(module, "GridPattern_GetItem");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && get_item && release_pattern, "Missing native grid pattern export\n");
+    if (!get_pattern || !get_item || !release_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    Root.support_grid = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting the native Grid node returned %#lx, %p\n", hr, node);
+    if (node)
+    {
+        hr = get_pattern(node, UIA_GridPatternId, &pattern);
+        ok(hr == S_OK && pattern, "Getting the native Grid pattern returned %#lx, %p\n", hr, pattern);
+        UiaNodeRelease(node);
+    }
+    Root.support_grid = FALSE;
+    if (!pattern)
+        return;
+
+    grid_item_status = S_FALSE;
+    grid_supply_item = TRUE;
+    grid_item_calls = 0;
+    _SEH2_TRY
+    {
+        hr = get_item(pattern, 0, 1, &cell);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        hr = E_NOTIMPL;
+    }
+    _SEH2_END;
+    ok(hr == S_OK && cell && grid_item_calls == 1, "Native GetItem returned %#lx, %p, calls %u\n", hr, cell, grid_item_calls);
+    if (cell)
+    {
+        VariantInit(&name);
+        hr = UiaGetPropertyValue(cell, UIA_NamePropertyId, &name);
+        ok(hr == S_OK && V_VT(&name) == VT_BSTR && V_BSTR(&name) && !wcscmp(V_BSTR(&name), L"Child1"),
+                "Native grid cell name returned %#lx, VT %u\n", hr, V_VT(&name));
+        VariantClear(&name);
+        UiaNodeRelease(cell);
+
+        grid_item_status = UIA_E_ELEMENTNOTAVAILABLE;
+        cell = NULL;
+        hr = get_item(pattern, 0, 1, &cell);
+        ok(hr == UIA_E_ELEMENTNOTAVAILABLE && !cell, "Native GetItem for an unavailable cell returned %#lx, %p\n", hr, cell);
+        if (cell)
+            UiaNodeRelease(cell);
+    }
+    ok(release_pattern(pattern), "Releasing the native Grid pattern failed\n");
+    grid_item_status = S_OK;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -4474,6 +4754,8 @@ START_TEST(CacheRequest)
     test_native_range_value_controls(uia, hwnd);
     test_native_expand_range_actions(hwnd);
     test_item_action_patterns(uia, hwnd);
+    test_grid_pattern(uia, hwnd);
+    test_native_grid_item(hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

@@ -291,6 +291,11 @@ HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRA
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
 IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
 HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE *out);
+static inline HRESULT uia_grid_get_count(IGridProvider *provider, BOOL rows, int *out)
+{
+    return rows ? IGridProvider_get_RowCount(provider, out) : IGridProvider_get_ColumnCount(provider, out);
+}
 HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, HWND host, BOOL is_root, IUnknown **out);
 
 /* uia_provider.c */
