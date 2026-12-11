@@ -2253,13 +2253,14 @@ VOID FASTCALL IntImeWindowPosChanged(VOID)
 static BOOL FASTCALL
 WinPosClientMovedInWindow(const RECTL *OldWindowRect, const RECTL *OldClientRect,
                           const RECTL *NewWindowRect, const RECTL *NewClientRect,
-                          BOOL RightToLeft)
+                          BOOL RightToLeft, LONG *ShiftX, LONG *ShiftY)
 {
-   if (OldClientRect->top - OldWindowRect->top != NewClientRect->top - NewWindowRect->top)
-      return TRUE;
+   *ShiftX = (OldClientRect->left - OldWindowRect->left) - (NewClientRect->left - NewWindowRect->left);
+   *ShiftY = (OldClientRect->top - OldWindowRect->top) - (NewClientRect->top - NewWindowRect->top);
    if (RightToLeft)
-      return OldWindowRect->right - OldClientRect->right != NewWindowRect->right - NewClientRect->right;
-   return OldClientRect->left - OldWindowRect->left != NewClientRect->left - NewWindowRect->left;
+      return *ShiftY != 0 ||
+             OldWindowRect->right - OldClientRect->right != NewWindowRect->right - NewClientRect->right;
+   return *ShiftX != 0 || *ShiftY != 0;
 }
 
 static VOID FASTCALL
@@ -2267,9 +2268,8 @@ co_WinPosActivateEntry(PWND Window)
 {
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
-   /* FIXME: on Windows 11 the foreground does not stay put for a no-activate window of the calling thread */
-   /* Handing the foreground to its thread would leave no window active */
-   if (Window->ExStyle & WS_EX_NOACTIVATE)
+   /* Handing the foreground to the thread of a no-activate window would leave no window active */
+   if ((Window->ExStyle & WS_EX_NOACTIVATE) && Window->head.pti != pti)
       return;
 
    if ( pti->MessageQueue->spwndActive != Window ||
@@ -2341,6 +2341,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    PREGION CopyRgn = NULL;
    ULONG WvrFlags = 0;
    RECTL OldWindowRect, OldClientRect;
+   LONG ClientShiftX = 0, ClientShiftY = 0;
+   BOOL ClientMoved = FALSE;
    int RgnType;
    HDC Dc;
    RECTL CopyRect;
@@ -2496,6 +2498,11 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       WinPosInternalMoveWindow(Window, NewClientRect.right - OldClientRect.right, 0);
    }
+
+   ClientMoved = WinPosClientMovedInWindow(&OldWindowRect, &OldClientRect,
+                                           &NewWindowRect, &NewClientRect,
+                                           (Window->ExStyle & WS_EX_LAYOUTRTL) != 0,
+                                           &ClientShiftX, &ClientShiftY);
 
    Window->rcWindow = NewWindowRect;
    Window->rcClient = NewClientRect;
@@ -2670,17 +2677,14 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
        * class need to be completely repainted on (horizontal/vertical) size
        * change.
        */
-      /* FIXME: Windows 11 moves the kept bits to the new client origin instead of repainting the whole window */
-      /* Bits kept at the old window offset no longer line up with a client that moved */
+      /* FIXME: a client that moved inside a right-to-left or composited window is repainted whole, Windows 11 moves its bits */
       if (VisBefore != NULL &&
           VisAfter != NULL &&
           !(WvrFlags & WVR_REDRAW) &&
           !(WinPos.flags & SWP_NOCOPYBITS) &&
           !(Window->ExStyle & WS_EX_TRANSPARENT) &&
           !bExComposited &&
-          !WinPosClientMovedInWindow(&OldWindowRect, &OldClientRect,
-                                     &NewWindowRect, &NewClientRect,
-                                     (Window->ExStyle & WS_EX_LAYOUTRTL) != 0))
+          !(ClientMoved && (bComposited || (Window->ExStyle & WS_EX_LAYOUTRTL))))
       {
 
          /*
@@ -2693,7 +2697,29 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
           */
 
          CopyRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
-         if ((WinPos.flags & SWP_NOSIZE) && (WinPos.flags & SWP_NOCLIENTSIZE))
+         if (ClientMoved)
+         {
+            if (VisBeforeJustClient != NULL)
+            {
+               PREGION ShiftedRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
+               PREGION ClientRgn = IntSysCreateRectpRgn(NewClientRect.left - NewWindowRect.left,
+                                                        NewClientRect.top - NewWindowRect.top,
+                                                        NewClientRect.right - NewWindowRect.left,
+                                                        NewClientRect.bottom - NewWindowRect.top);
+               if (ShiftedRgn != NULL && ClientRgn != NULL)
+               {
+                  IntGdiCombineRgn(ShiftedRgn, VisBeforeJustClient, NULL, RGN_COPY);
+                  REGION_bOffsetRgn(ShiftedRgn, -ClientShiftX, -ClientShiftY);
+                  IntGdiCombineRgn(ShiftedRgn, ShiftedRgn, ClientRgn, RGN_AND);
+                  RgnType = IntGdiCombineRgn(CopyRgn, VisAfter, ShiftedRgn, RGN_AND);
+               }
+               if (ShiftedRgn != NULL)
+                  REGION_Delete(ShiftedRgn);
+               if (ClientRgn != NULL)
+                  REGION_Delete(ClientRgn);
+            }
+         }
+         else if ((WinPos.flags & SWP_NOSIZE) && (WinPos.flags & SWP_NOCLIENTSIZE))
             RgnType = IntGdiCombineRgn(CopyRgn, VisAfter, VisBefore, RGN_AND);
          else if (VisBeforeJustClient != NULL)
          {
@@ -2774,8 +2800,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                          CopyRect.right - CopyRect.left,
                          CopyRect.bottom - CopyRect.top,
                          Dc,
-                         CopyRect.left + (OldWindowRect.left - NewWindowRect.left),
-                         CopyRect.top + (OldWindowRect.top - NewWindowRect.top),
+                         CopyRect.left + (OldWindowRect.left - NewWindowRect.left) + ClientShiftX,
+                         CopyRect.top + (OldWindowRect.top - NewWindowRect.top) + ClientShiftY,
                          SRCCOPY,
                          CLR_INVALID,
                          0);

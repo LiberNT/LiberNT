@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests that a shown layered window is not drawn before SetLayeredWindowAttributes
- *              or UpdateLayeredWindow gives it a picture
+ *              or UpdateLayeredWindow gives it a picture, and that a window which becomes layered stays drawn
  * COPYRIGHT:   Copyright 2026 Sabaoon <sabaoongfx@gmail.com>
  */
 
@@ -11,17 +11,17 @@
 #define LN_BACK_CLASS  L"LayeredNoAttributesBack"
 #define LN_LAYER_CLASS L"LayeredNoAttributesLayer"
 
-static void PumpFor(DWORD Ms)
-{
-    DWORD End = GetTickCount() + Ms;
-    MSG Msg;
+static HRESULT (WINAPI *pDwmFlush)(void);
 
-    for (;;)
+static void Settle(HWND hWnd)
+{
+    MSG Msg;
+    int i;
+
+    UpdateWindow(hWnd);
+    for (i = 0; i < 2; i++)
     {
-        DWORD Now = GetTickCount();
-        if ((LONG)(End - Now) <= 0)
-            break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, End - Now, QS_ALLINPUT);
+        pDwmFlush();
         while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Msg);
     }
@@ -53,6 +53,14 @@ START_TEST(LayeredNoAttributes)
     BYTE Alpha = 0;
     DWORD Flags = 0;
     int x = 150, y = 150;
+    HMODULE hDwmapi = LoadLibraryW(L"dwmapi.dll");
+
+    pDwmFlush = hDwmapi ? (PVOID)GetProcAddress(hDwmapi, "DwmFlush") : NULL;
+    if (!pDwmFlush)
+    {
+        skip("DwmFlush is not available\n");
+        return;
+    }
 
     ZeroMemory(&Class, sizeof(Class));
     Class.lpfnWndProc = DefWindowProcW;
@@ -70,7 +78,7 @@ START_TEST(LayeredNoAttributes)
     if (!Back)
         return;
     UpdateWindow(Back);
-    PumpFor(700);
+    Settle(Back);
 
     Color = ScreenPixel(x, y);
     if (!IsWhite(Color))
@@ -92,7 +100,7 @@ START_TEST(LayeredNoAttributes)
 
     ShowWindow(Layer, SW_SHOWNA);
     UpdateWindow(Layer);
-    PumpFor(700);
+    Settle(Back);
     ok(IsWindowVisible(Layer), "The layered window is not visible\n");
     ok(!GetLayeredWindowAttributes(Layer, &Key, &Alpha, &Flags),
        "GetLayeredWindowAttributes succeeded before any attributes were set\n");
@@ -101,7 +109,7 @@ START_TEST(LayeredNoAttributes)
 
     ok(SetLayeredWindowAttributes(Layer, 0, 255, LWA_ALPHA), "SetLayeredWindowAttributes failed with %lu\n",
        GetLastError());
-    PumpFor(700);
+    Settle(Back);
     Color = ScreenPixel(x, y);
     ok(IsBlack(Color), "The layered window with alpha 255 was not drawn (pixel %06lx)\n", Color);
     DestroyWindow(Layer);
@@ -113,21 +121,24 @@ START_TEST(LayeredNoAttributes)
     if (Layer)
     {
         UpdateWindow(Layer);
-        PumpFor(700);
+        Settle(Back);
         Color = ScreenPixel(x, y);
         ok(IsBlack(Color), "The plain window was not drawn (pixel %06lx)\n", Color);
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) | WS_EX_LAYERED);
-        PumpFor(700);
+        Settle(Back);
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The window that became layered without attributes is not drawn (pixel %06lx)\n", Color);
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) & ~WS_EX_LAYERED);
-        PumpFor(700);
+        Settle(Back);
         Color = ScreenPixel(x, y);
         ok(IsBlack(Color), "The window is not drawn again after it stopped being layered (pixel %06lx)\n", Color);
         DestroyWindow(Layer);
     }
 
     DestroyWindow(Back);
+    FreeLibrary(hDwmapi);
     UnregisterClassW(LN_BACK_CLASS, GetModuleHandleW(NULL));
     UnregisterClassW(LN_LAYER_CLASS, GetModuleHandleW(NULL));
 }

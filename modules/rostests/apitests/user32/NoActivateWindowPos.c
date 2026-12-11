@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests that SetWindowPos without SWP_NOACTIVATE on a WS_EX_NOACTIVATE window
- *              does not take the foreground from the active window, from another thread or the same one
+ *              does not take the foreground from another thread and does take it from the calling thread
  * COPYRIGHT:   Copyright 2026 Sabaoon <sabaoongfx@gmail.com>
  */
 
@@ -23,20 +23,12 @@ typedef struct _NA_CASE
     BOOL FullScreen;
 } NA_CASE;
 
-static void PumpFor(DWORD Ms)
+static void Drain(void)
 {
-    DWORD End = GetTickCount() + Ms;
     MSG Msg;
 
-    for (;;)
-    {
-        DWORD Now = GetTickCount();
-        if ((LONG)(End - Now) <= 0)
-            break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, End - Now, QS_ALLINPUT);
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Msg);
-    }
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
 }
 
 static void PumpWait(HANDLE Handle)
@@ -108,9 +100,18 @@ static DWORD WINAPI HelperThread(LPVOID Param)
 
 static BOOL TakeForeground(void)
 {
+    DWORD End = GetTickCount() + 2000;
+
     SetForegroundWindow(g_Main);
-    PumpFor(200);
-    return GetForegroundWindow() == g_Main && GetActiveWindow() == g_Main;
+    for (;;)
+    {
+        Drain();
+        if (GetForegroundWindow() == g_Main && GetActiveWindow() == g_Main)
+            return TRUE;
+        if ((LONG)(End - GetTickCount()) <= 0)
+            return FALSE;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
+    }
 }
 
 static void CheckOtherThread(const NA_CASE *Case, PCSTR Name)
@@ -131,7 +132,7 @@ static void CheckOtherThread(const NA_CASE *Case, PCSTR Name)
     if (!Thread)
         return;
     PumpWait(g_Ready);
-    PumpFor(300);
+    Drain();
 
     ok(g_Helper != NULL, "%s: the helper window was not created\n", Name);
     ok(!IsWindowVisible(g_Helper), "%s: the helper window is visible\n", Name);
@@ -145,6 +146,27 @@ static void CheckOtherThread(const NA_CASE *Case, PCSTR Name)
     PostThreadMessageW(ThreadId, WM_NA_DESTROY, 0, 0);
     PumpWait(Thread);
     CloseHandle(Thread);
+}
+
+static void CheckSameThread(const NA_CASE *Case, PCSTR Name)
+{
+    HWND Helper;
+
+    if (!TakeForeground())
+    {
+        skip("%s: the test window could not take the foreground\n", Name);
+        return;
+    }
+
+    InterlockedExchange(&g_MainDeactivated, 0);
+    Helper = CreateHelper(Case);
+    Drain();
+    ok(Helper != NULL, "%s: the helper window was not created\n", Name);
+    ok(GetForegroundWindow() != g_Main, "%s: the foreground window is still %p\n", Name, g_Main);
+    ok(GetActiveWindow() != g_Main, "%s: the active window is still %p\n", Name, g_Main);
+    ok(g_MainDeactivated != 0, "%s: the main window got no deactivation message\n", Name);
+    DestroyWindow(Helper);
+    Drain();
 }
 
 START_TEST(NoActivateWindowPos)
@@ -177,10 +199,10 @@ START_TEST(NoActivateWindowPos)
     if (!g_Main)
         return;
     UpdateWindow(g_Main);
-    PumpFor(300);
 
     CheckOtherThread(&LayeredTransition, "other thread, layered no-activate");
     CheckOtherThread(&PlainNoActivate, "other thread, no-activate");
+    CheckSameThread(&LayeredTransition, "same thread, layered no-activate");
 
     DestroyWindow(g_Main);
     CloseHandle(g_Ready);

@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests that a frame change which moves the client area inside the window
- *              leaves the old client area in the update region
+ *              moves the old client bits to the new client origin and invalidates only the exposed strips
  * COPYRIGHT:   Copyright 2026 Sabaoon <sabaoongfx@gmail.com>
  */
 
@@ -10,21 +10,6 @@
 
 #define FC_CLASS L"FrameChangeUpdateRegion"
 
-static void PumpFor(DWORD Ms)
-{
-    DWORD End = GetTickCount() + Ms;
-    MSG Msg;
-
-    for (;;)
-    {
-        DWORD Now = GetTickCount();
-        if ((LONG)(End - Now) <= 0)
-            break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, End - Now, QS_ALLINPUT);
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Msg);
-    }
-}
 
 START_TEST(FrameChangeUpdateRegion)
 {
@@ -34,6 +19,8 @@ START_TEST(FrameChangeUpdateRegion)
     POINT ClientOrigin = {0, 0};
     POINT OldOffset, OldSize;
     HRGN Update;
+    HDC hdc;
+    COLORREF Marker;
     int Kind;
 
     ZeroMemory(&Class, sizeof(Class));
@@ -49,7 +36,6 @@ START_TEST(FrameChangeUpdateRegion)
     if (!hWnd)
         return;
     UpdateWindow(hWnd);
-    PumpFor(300);
     ValidateRect(hWnd, NULL);
 
     GetWindowRect(hWnd, &WindowRect);
@@ -59,6 +45,10 @@ START_TEST(FrameChangeUpdateRegion)
     OldOffset.y = ClientOrigin.y - WindowRect.top;
     ok(OldOffset.x > 0 && OldOffset.y > 0, "The captioned window has client offset %ld,%ld\n",
        OldOffset.x, OldOffset.y);
+    hdc = GetDC(hWnd);
+    SetPixel(hdc, 0, 0, RGB(255, 0, 0));
+    SetPixel(hdc, ClientRect.right - 1, ClientRect.bottom - 1, RGB(0, 0, 255));
+    ReleaseDC(hWnd, hdc);
     OldSize.x = ClientRect.right;
     OldSize.y = ClientRect.bottom;
 
@@ -77,10 +67,18 @@ START_TEST(FrameChangeUpdateRegion)
     GetRgnBox(Update, &Box);
     ok(Box.left == 0 && Box.top == 0 && Box.right == 600 && Box.bottom == 450,
        "The update region box is %ld,%ld-%ld,%ld\n", Box.left, Box.top, Box.right, Box.bottom);
-    /* FIXME: Windows 11 keeps the old client bits at the new client origin and invalidates only these strips */
     ok(PtInRegion(Update, OldSize.x + 2, 2), "The new strip on the right is not in the update region\n");
     ok(PtInRegion(Update, 2, OldSize.y + 2), "The new strip at the bottom is not in the update region\n");
     ok(PtInRegion(Update, 590, 440), "The new area is not in the update region\n");
+    ok(!PtInRegion(Update, 0, 0), "The moved client bits at the new origin are in the update region\n");
+    ok(!PtInRegion(Update, OldSize.x - 1, OldSize.y - 1), "The moved client bits at the new corner are in the update region\n");
+
+    hdc = GetDC(hWnd);
+    Marker = GetPixel(hdc, 0, 0);
+    ok(Marker == RGB(255, 0, 0), "The old client origin pixel did not move to the new origin (%06lx)\n", Marker);
+    Marker = GetPixel(hdc, OldSize.x - 1, OldSize.y - 1);
+    ok(Marker == RGB(0, 0, 255), "The old client corner pixel did not move to the new position (%06lx)\n", Marker);
+    ReleaseDC(hWnd, hdc);
 
     DeleteObject(Update);
     DestroyWindow(hWnd);
