@@ -2195,6 +2195,11 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         variant_init_i4(value, HeadingLevel_None);
         return status;
 
+    case UIA_DockDockPositionPropertyId:
+        VariantClear(value);
+        variant_init_i4(value, DockPosition_None);
+        return status;
+
     case UIA_ExpandCollapseExpandCollapseStatePropertyId:
         VariantClear(value);
         variant_init_i4(value, ExpandCollapseState_LeafNode);
@@ -2328,7 +2333,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
             (prop_info->pattern_id == UIA_ExpandCollapsePatternId || prop_info->pattern_id == UIA_RangeValuePatternId ||
             prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
             prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId ||
-            prop_info->pattern_id == UIA_MultipleViewPatternId))
+            prop_info->pattern_id == UIA_MultipleViewPatternId || prop_info->pattern_id == UIA_DockPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -2735,6 +2740,143 @@ static HRESULT create_uia_toggle_pattern(IUnknown *provider, IUIAutomationElemen
     }
 
     pattern->IUIAutomationTogglePattern_iface.lpVtbl = &uia_toggle_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_dock_pattern
+{
+    IUIAutomationDockPattern IUIAutomationDockPattern_iface;
+    LONG ref;
+    IDockProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_dock_pattern *impl_from_IUIAutomationDockPattern(
+        IUIAutomationDockPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_dock_pattern, IUIAutomationDockPattern_iface);
+}
+
+static HRESULT WINAPI uia_dock_pattern_QueryInterface(IUIAutomationDockPattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationDockPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationDockPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_dock_pattern_AddRef(IUIAutomationDockPattern *iface)
+{
+    struct uia_dock_pattern *pattern = impl_from_IUIAutomationDockPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_dock_pattern_Release(IUIAutomationDockPattern *iface)
+{
+    struct uia_dock_pattern *pattern = impl_from_IUIAutomationDockPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IDockProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_dock_pattern_SetDockPosition(IUIAutomationDockPattern *iface, enum DockPosition position)
+{
+    struct uia_dock_pattern *pattern = impl_from_IUIAutomationDockPattern(iface);
+    HRESULT hr = IDockProvider_SetDockPosition(pattern->provider, position);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_dock_pattern_get_CurrentDockPosition(
+        IUIAutomationDockPattern *iface, enum DockPosition *out)
+{
+    struct uia_dock_pattern *pattern = impl_from_IUIAutomationDockPattern(iface);
+    enum DockPosition position = DockPosition_None;
+    IUnknown *live_provider;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_DockPatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = IDockProvider_get_DockPosition((IDockProvider *)live_provider, &position);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = IDockProvider_get_DockPosition(pattern->provider, &position);
+
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+    *out = FAILED(hr) ? DockPosition_None : position;
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_dock_pattern_get_CachedDockPosition(
+        IUIAutomationDockPattern *iface, enum DockPosition *out)
+{
+    struct uia_dock_pattern *pattern = impl_from_IUIAutomationDockPattern(iface);
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    hr = IUIAutomationElement9_GetCachedPropertyValue(pattern->element, UIA_DockDockPositionPropertyId,
+            &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_I4)
+        *out = V_I4(&value);
+    VariantClear(&value);
+    return hr;
+}
+
+static const IUIAutomationDockPatternVtbl uia_dock_pattern_vtbl =
+{
+    uia_dock_pattern_QueryInterface,
+    uia_dock_pattern_AddRef,
+    uia_dock_pattern_Release,
+    uia_dock_pattern_SetDockPosition,
+    uia_dock_pattern_get_CurrentDockPosition,
+    uia_dock_pattern_get_CachedDockPosition,
+};
+
+static HRESULT create_uia_dock_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_dock_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IDockProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationDockPattern_iface.lpVtbl = &uia_dock_pattern_vtbl;
     pattern->ref = 1;
     pattern->element = element;
     pattern->cached_provider = cached_provider;
@@ -4410,6 +4552,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_invoke_pattern(provider, out);
     case UIA_TogglePatternId:
         return create_uia_toggle_pattern(provider, iface, cached_provider, out);
+    case UIA_DockPatternId:
+        return create_uia_dock_pattern(provider, iface, cached_provider, out);
     case UIA_ExpandCollapsePatternId:
         return create_uia_expand_collapse_pattern(provider, iface, cached_provider, out);
     case UIA_RangeValuePatternId:
@@ -4485,7 +4629,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
             pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
-            pattern_id != UIA_MultipleViewPatternId)
+            pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

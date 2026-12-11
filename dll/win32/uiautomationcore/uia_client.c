@@ -2227,6 +2227,14 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         if (SUCCEEDED(IToggleProvider_get_ToggleState((IToggleProvider *)pattern_prov, &state)))
             variant_init_i4(ret_val, state);
     }
+    else if (prop_info->prop_id == UIA_DockDockPositionPropertyId)
+    {
+        enum DockPosition position = DockPosition_None;
+
+        hr = IDockProvider_get_DockPosition((IDockProvider *)pattern_prov, &position);
+        if (SUCCEEDED(hr))
+            variant_init_i4(ret_val, position);
+    }
     else if (prop_info->prop_id == UIA_ExpandCollapseExpandCollapseStatePropertyId)
     {
         enum ExpandCollapseState state;
@@ -4828,6 +4836,15 @@ HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern)
     if (!provider)
         return E_INVALIDARG;
     return IToggleProvider_Toggle(provider);
+}
+
+HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockPosition position)
+{
+    IDockProvider *provider = (IDockProvider *)uia_pattern_object_provider(pattern, UIA_DockPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IDockProvider_SetDockPosition(provider, position);
 }
 
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern)

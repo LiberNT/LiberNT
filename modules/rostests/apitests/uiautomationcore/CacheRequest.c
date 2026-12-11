@@ -810,6 +810,52 @@ static IItemContainerProviderVtbl item_container_vtbl =
 
 static IItemContainerProvider item_container_provider = {&item_container_vtbl};
 
+static BOOL show_dock;
+static HRESULT dock_status;
+static enum DockPosition dock_position, seen_dock_position;
+
+static HRESULT WINAPI Dock_QueryInterface(IDockProvider *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDockProvider))
+    {
+        *out = iface;
+        IDockProvider_AddRef(iface);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI Dock_AddRef(IDockProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI Dock_Release(IDockProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI Dock_SetDockPosition(IDockProvider *iface, enum DockPosition position)
+{
+    seen_dock_position = position;
+    return dock_status;
+}
+
+static HRESULT WINAPI Dock_get_DockPosition(IDockProvider *iface, enum DockPosition *out)
+{
+    if (SUCCEEDED(dock_status))
+        *out = dock_position;
+    return dock_status;
+}
+
+static IDockProviderVtbl DockVtbl =
+{
+    Dock_QueryInterface, Dock_AddRef, Dock_Release, Dock_SetDockPosition, Dock_get_DockPosition,
+};
+
+static IDockProvider Dock = {&DockVtbl};
+
 static BOOL show_multiple_view, supply_views, supply_view_name;
 static unsigned int supported_view_count;
 static HRESULT view_status;
@@ -924,6 +970,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_GridItemPatternId && provider->support_grid_item)
     {
         *ret_val = (IUnknown *)&grid_item_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_DockPatternId && show_dock && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&Dock;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_MultipleViewPatternId && show_multiple_view && provider == &Root)
@@ -5985,6 +6036,145 @@ finish:
     show_multiple_view = FALSE;
 }
 
+static void test_dock_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION};
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *set_position)(HUIAPATTERNOBJECT, enum DockPosition);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    IUIAutomationElement *root = NULL, *cached = NULL;
+    IUIAutomationDockPattern *dock = NULL;
+    IUIAutomationCacheRequest *request;
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT native = NULL;
+    enum DockPosition position, expected;
+    BOOL native_stub = FALSE;
+    unsigned int i;
+    HRESULT hr, expected_hr;
+    IUnknown *not_supported;
+    VARIANT value;
+
+    set_tree(hwnd, TRUE);
+    show_dock = TRUE;
+    dock_status = S_OK;
+    dock_position = DockPosition_Right;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting a Dock element returned %#lx, %p.\n", hr, root);
+    if (FAILED(hr) || !root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_DockPatternId, &IID_IUIAutomationDockPattern,
+            (void **)&dock);
+    ok(hr == S_OK && dock, "Getting a current Dock pattern returned %#lx, %p.\n", hr, dock);
+    if (!dock)
+        goto done;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    set_position = (void *)GetProcAddress(module, "DockPattern_SetDockPosition");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && set_position && release_pattern, "Missing native Dock export.\n");
+    if (get_pattern && set_position && release_pattern &&
+            SUCCEEDED(UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node)) && node)
+        get_pattern(node, UIA_DockPatternId, &native);
+    ok(!!native, "Getting a native Dock object failed.\n");
+    UiaGetReservedNotSupportedValue(&not_supported);
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        dock_status = statuses[i];
+        expected_hr = i < 4 ? S_OK : dock_status;
+        expected = i < 2 ? DockPosition_Right : i < 4 ? DockPosition_None : DockPosition_Fill;
+        position = DockPosition_Fill;
+        hr = IUIAutomationDockPattern_get_CurrentDockPosition(dock, &position);
+        ok(hr == expected_hr && position == expected, "Dock current case %u returned %#lx, %d.\n", i, hr, position);
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, UIA_DockDockPositionPropertyId, &value);
+        ok(hr == expected_hr && (i < 4 ? V_VT(&value) == VT_I4 && V_I4(&value) == expected : V_VT(&value) == VT_EMPTY),
+                "Dock generic case %u returned %#lx, type %u.\n", i, hr, V_VT(&value));
+        VariantClear(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(root, UIA_DockDockPositionPropertyId, TRUE, &value);
+        ok(hr == expected_hr && (i < 2 ? V_VT(&value) == VT_I4 && V_I4(&value) == expected :
+                i < 4 ? V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value) == not_supported : V_VT(&value) == VT_EMPTY),
+                "Dock explicit case %u returned %#lx, type %u.\n", i, hr, V_VT(&value));
+        VariantClear(&value);
+
+        seen_dock_position = DockPosition_None;
+        hr = IUIAutomationDockPattern_SetDockPosition(dock, DockPosition_Bottom);
+        ok(hr == (i < 2 ? S_OK : dock_status) && seen_dock_position == DockPosition_Bottom,
+                "Dock SetDockPosition case %u returned %#lx, position %d.\n", i, hr, seen_dock_position);
+        if (native && !native_stub)
+        {
+            seen_dock_position = DockPosition_None;
+            _SEH2_TRY
+            {
+                hr = set_position(native, DockPosition_Left);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                native_stub = TRUE;
+            }
+            _SEH2_END;
+            ok(!native_stub, "Native Dock SetDockPosition is a stub.\n");
+            if (!native_stub)
+                ok(hr == dock_status && seen_dock_position == DockPosition_Left,
+                        "Native Dock case %u returned %#lx, position %d.\n", i, hr, seen_dock_position);
+        }
+    }
+    hr = IUIAutomationDockPattern_get_CurrentDockPosition(dock, NULL);
+    ok(hr == E_POINTER, "Dock null output returned %#lx.\n", hr);
+    IUIAutomationDockPattern_Release(dock);
+
+    for (i = 0; i < 4; i++)
+    {
+        dock_status = S_OK;
+        dock_position = DockPosition_Left;
+        request = create_cache_request(uia, TreeScope_Element,
+                i < 2 ? AutomationElementMode_None : AutomationElementMode_Full);
+        if (!request)
+            continue;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_DockPatternId);
+        ok(hr == S_OK, "Adding a Dock pattern returned %#lx.\n", hr);
+        if (i & 1)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_DockDockPositionPropertyId);
+            ok(hr == S_OK, "Adding DockPosition returned %#lx.\n", hr);
+        }
+        hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Building a Dock cache returned %#lx, %p.\n", hr, cached);
+        if (FAILED(hr) || !cached)
+            continue;
+        dock_position = DockPosition_Top;
+        dock = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_DockPatternId, &IID_IUIAutomationDockPattern,
+                (void **)&dock);
+        ok(hr == S_OK && dock, "Getting a cached Dock pattern returned %#lx, %p.\n", hr, dock);
+        if (dock)
+        {
+            position = DockPosition_Fill;
+            hr = IUIAutomationDockPattern_get_CachedDockPosition(dock, &position);
+            ok(hr == (i & 1 ? S_OK : E_INVALIDARG) && position == (i & 1 ? DockPosition_Left : DockPosition_Fill),
+                    "Dock cached case %u returned %#lx, %d.\n", i, hr, position);
+            position = DockPosition_Fill;
+            hr = IUIAutomationDockPattern_get_CurrentDockPosition(dock, &position);
+            ok(hr == S_OK && position == DockPosition_Top, "Dock cached live case %u returned %#lx, %d.\n",
+                    i, hr, position);
+            IUIAutomationDockPattern_Release(dock);
+        }
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+    }
+
+done:
+    if (native)
+        release_pattern(native);
+    if (node)
+        UiaNodeRelease(node);
+    if (root)
+        IUIAutomationElement_Release(root);
+    show_dock = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -6053,6 +6243,7 @@ START_TEST(CacheRequest)
     test_native_item_container(hwnd);
     test_multiple_view_pattern(uia, hwnd);
     test_native_multiple_view(hwnd);
+    test_dock_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

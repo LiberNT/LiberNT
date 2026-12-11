@@ -526,6 +526,7 @@ HRESULT WINAPI UiaHPatternObjectFromVariant(VARIANT *value, HUIAPATTERNOBJECT *o
 BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT hobj);
 HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockPosition position);
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI MultipleViewPattern_GetViewName(HUIAPATTERNOBJECT pattern, int view_id, BSTR *out);

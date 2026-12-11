@@ -2,7 +2,7 @@
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
-@ stub DockPattern_SetDockPosition
+@ stdcall DockPattern_SetDockPosition(ptr long)
 @ stdcall ExpandCollapsePattern_Collapse(ptr)
 @ stdcall ExpandCollapsePattern_Expand(ptr)
 @ stdcall GridPattern_GetItem(ptr long long ptr)
