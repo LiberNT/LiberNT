@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <wchar.h>
 
 typedef struct
 {
@@ -87,4 +88,59 @@ START_TEST(LithuanianUserMenus)
     ok(Module != NULL, "User32 is unavailable\n");
     if (Module)
         CheckLithuanianUserMenus(Module);
+}
+
+static HRSRC
+FindLithuanianLabel(HMODULE Module, LPCWSTR Type, LPCWSTR Name)
+{
+    BOOL Found = FALSE;
+
+    EnumResourceLanguagesW(Module, Type, Name, MatchLithuanian, (LONG_PTR)&Found);
+    if (!Found)
+    {
+        skip("The Lithuanian resource is unavailable\n");
+        return NULL;
+    }
+    HRSRC Resource = FindResourceExW(Module, Type, Name, MAKELANGID(LANG_LITHUANIAN, SUBLANG_DEFAULT));
+    ok(Resource != NULL, "Could not find the Lithuanian resource: %lu\n", GetLastError());
+    return Resource;
+}
+
+static INT_PTR CALLBACK
+LabelDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return FALSE;
+}
+
+static void
+CheckSelectWindowTitle(HMODULE Module)
+{
+    HRSRC Resource = FindLithuanianLabel(Module, (LPCWSTR)RT_DIALOG, L"SELWINDOW");
+    HGLOBAL Data = Resource ? LoadResource(Module, Resource) : NULL;
+    const void *Template = Data ? LockResource(Data) : NULL;
+    if (!Resource)
+        return;
+    ok(Template != NULL, "Could not load the select-window dialog resource\n");
+    if (!Template)
+        return;
+
+    HWND Dialog = CreateDialogIndirectParamW(GetModuleHandleW(NULL), Template, NULL, LabelDialogProc, 0);
+    ok(Dialog != NULL, "Could not create the select-window dialog: %lu\n", GetLastError());
+    if (Dialog)
+    {
+        WCHAR Text[64] = {0};
+        int Length = GetWindowTextW(Dialog, Text, ARRAY_SIZE(Text));
+        ok(Length > 0 && !lstrcmpW(Text, L"Pasirinkti lang\u0105"), "Wrong dialog caption %ls\n", Text);
+        DestroyWindow(Dialog);
+    }
+}
+
+
+START_TEST(LithuanianUserLabels)
+{
+    HMODULE Module = GetModuleHandleW(L"user32.dll");
+    ok(Module != NULL, "User32 is unavailable\n");
+    if (!Module)
+        return;
+    CheckSelectWindowTitle(Module);
 }
