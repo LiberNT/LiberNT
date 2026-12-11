@@ -14,17 +14,19 @@ DwmGpuSameRect(const RECT *A, const RECT *B)
 
 /* Canvas[0] is the primary monitor's part of the canvas, then each other monitor in order. */
 static __inline BOOL
-DwmGpuLayoutKept(LONG Width, LONG Height, LONG NewWidth, LONG NewHeight, const RECT *Output,
-                 const RECT *Extras, ULONG ExtraCount, const RECT *Canvas, ULONG CanvasCount)
+DwmGpuLayoutKept(LONG Width, LONG Height, LONG NewWidth, LONG NewHeight, const RECT *Output, const WCHAR *OutputDevice,
+                 const RECT *Extras, const WCHAR (*ExtraDevices)[CCHDEVICENAME], ULONG ExtraCount,
+                 const RECT *Canvas, const WCHAR (*CanvasDevices)[CCHDEVICENAME], ULONG CanvasCount)
 {
     ULONG Index;
 
     if (Width != NewWidth || Height != NewHeight || CanvasCount == 0 || CanvasCount - 1 != ExtraCount ||
-        !DwmGpuSameRect(Output, &Canvas[0]))
+        !DwmGpuSameRect(Output, &Canvas[0]) || lstrcmpiW(OutputDevice, CanvasDevices[0]) != 0)
         return FALSE;
     for (Index = 0; Index < ExtraCount; ++Index)
     {
-        if (!DwmGpuSameRect(&Extras[Index], &Canvas[Index + 1]))
+        if (!DwmGpuSameRect(&Extras[Index], &Canvas[Index + 1]) ||
+            lstrcmpiW(ExtraDevices[Index], CanvasDevices[Index + 1]) != 0)
             return FALSE;
     }
     return TRUE;
