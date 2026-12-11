@@ -7,11 +7,13 @@ extern void func_AnnotationPattern(void);
 
 extern void func_StylesPattern(void);
 
+extern void func_ProviderWindowLookup(void);
 const struct test winetest_testlist[] =
 {
     { "StringProperties", func_StringProperties },
     { "CacheRequest", func_CacheRequest },
     { "AnnotationPattern", func_AnnotationPattern },
     { "StylesPattern", func_StylesPattern },
+    { "ProviderWindowLookup", func_ProviderWindowLookup },
     { 0, 0 }
 };

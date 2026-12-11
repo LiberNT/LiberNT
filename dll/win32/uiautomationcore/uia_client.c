@@ -3527,18 +3527,13 @@ static HRESULT uia_get_provider_from_hwnd(struct uia_node *node)
     if (!uia_start_client_thread())
         return E_FAIL;
 
-    SetLastError(NOERROR);
     args.lr = SendMessageW(node->hwnd, WM_GETOBJECT, 0, UiaRootObjectId);
-    if (GetLastError() == ERROR_INVALID_WINDOW_HANDLE)
-    {
-        uia_stop_client_thread();
-        return UIA_E_ELEMENTNOTAVAILABLE;
-    }
-
     if (!args.lr)
     {
+        BOOL window_exists = IsWindow(node->hwnd);
+
         uia_stop_client_thread();
-        return S_FALSE;
+        return window_exists ? S_FALSE : UIA_E_ELEMENTNOTAVAILABLE;
     }
 
     args.unwrap = GetCurrentThreadId() == GetWindowThreadProcessId(node->hwnd, NULL);

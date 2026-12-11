@@ -10977,3 +10977,95 @@ START_TEST(StringProperties)
 done:
     CoUninitialize();
 }
+
+static BOOL window_lookup_provider, window_lookup_last_error;
+
+static LRESULT WINAPI WindowLookupProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    LRESULT result = 0;
+
+    if (msg != WM_GETOBJECT || (LONG)lparam != UiaRootObjectId)
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    if (window_lookup_provider)
+        result = UiaReturnRawElementProvider(hwnd, wparam, lparam, &Root.IRawElementProviderSimple_iface);
+    if (window_lookup_last_error)
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return result;
+}
+
+START_TEST(ProviderWindowLookup)
+{
+    static const struct
+    {
+        BOOL provider, last_error;
+        const WCHAR *name;
+    } cases[] = {
+        {TRUE, FALSE, L"Root"},
+        {TRUE, TRUE, L"Root"},
+        {FALSE, FALSE, L"Lookup fixture"},
+        {FALSE, TRUE, L"Lookup fixture"},
+    };
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *element;
+    WNDCLASSW wc = {0};
+    HWND hwnd = NULL, destroyed;
+    UIA_HWND native;
+    unsigned int i;
+    HRESULT hr;
+    BSTR name;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx, %p.\n", hr, uia);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = WindowLookupProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"ProviderWindowLookupTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"Lookup fixture", WS_OVERLAPPEDWINDOW, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating the lookup window failed.\n");
+    if (!hwnd)
+        goto done;
+    set_tree(hwnd, TRUE);
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        window_lookup_provider = cases[i].provider;
+        window_lookup_last_error = cases[i].last_error;
+        element = NULL;
+        hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+        ok(hr == S_OK && element, "Lookup case %u returned %#lx, %p.\n", i, hr, element);
+        if (!element)
+            continue;
+
+        native = NULL;
+        hr = IUIAutomationElement_get_CurrentNativeWindowHandle(element, &native);
+        ok(hr == S_OK && native == hwnd, "Lookup case %u returned native window %#lx, %p.\n", i, hr, native);
+        name = NULL;
+        hr = IUIAutomationElement_get_CurrentName(element, &name);
+        ok(hr == S_OK && name && !lstrcmpW(name, cases[i].name), "Lookup case %u returned name %#lx, %s.\n",
+                i, hr, wine_dbgstr_w(name));
+        SysFreeString(name);
+        IUIAutomationElement_Release(element);
+    }
+
+    destroyed = hwnd;
+    DestroyWindow(hwnd);
+    hwnd = NULL;
+    element = NULL;
+    hr = IUIAutomation_ElementFromHandle(uia, destroyed, &element);
+    ok(hr == UIA_E_ELEMENTNOTAVAILABLE && !element, "Looking up a destroyed window returned %#lx, %p.\n", hr, element);
+    if (element)
+        IUIAutomationElement_Release(element);
+
+done:
+    if (hwnd)
+        DestroyWindow(hwnd);
+    if (wc.lpszClassName)
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (uia)
+        IUIAutomation_Release(uia);
+    CoUninitialize();
+}
