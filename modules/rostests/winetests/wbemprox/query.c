@@ -633,10 +633,14 @@ static void check_bios_registry_versions( IWbemClassObject *obj )
 
 static void test_Win32_Bios( IWbemServices *services )
 {
+    const DWORD raw_smbios_provider = ('R' << 24) | ('S' << 16) | ('M' << 8) | 'B';
     BSTR wql = SysAllocString( L"wql" ), query = SysAllocString( L"SELECT * FROM Win32_BIOS" );
     IEnumWbemClassObject *result;
     IWbemClassObject *obj;
     ULONG count;
+    VARIANT value;
+    CIMTYPE type = 0;
+    BOOL smbios_present;
     HRESULT hr;
 
     hr = IWbemServices_ExecQuery( services, wql, query, 0, NULL, &result );
@@ -657,6 +661,14 @@ static void test_Win32_Bios( IWbemServices *services )
     check_property( obj, L"Status", VT_BSTR, CIM_STRING );
     check_property( obj, L"Version", VT_BSTR, CIM_STRING );
     check_bios_registry_versions( obj );
+
+    smbios_present = GetSystemFirmwareTable( raw_smbios_provider, 0, NULL, 0 ) > 8;
+    VariantInit( &value );
+    hr = IWbemClassObject_Get( obj, L"SMBIOSPresent", 0, &value, &type, NULL );
+    ok( hr == S_OK && type == CIM_BOOLEAN && V_VT( &value ) == VT_BOOL &&
+        V_BOOL( &value ) == (smbios_present ? VARIANT_TRUE : VARIANT_FALSE),
+        "SMBIOSPresent returned %#lx, CIM type %#lx, value %s.\n", hr, type, wine_dbgstr_variant( &value ) );
+    VariantClear( &value );
 
     IWbemClassObject_Release( obj );
     IEnumWbemClassObject_Release( result );
