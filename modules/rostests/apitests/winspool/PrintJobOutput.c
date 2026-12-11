@@ -130,16 +130,35 @@ START_TEST(OutputContractRaw)
     ok(EndDocPrinter(hPrinter), "EndDocPrinter failed with %lu\n", GetLastError());
 
     llOut = Pjc_WaitStableOutput(hPrinter, dwJobId, wszOut, &lElapsed, &dwLastStatus);
-    ok(llOut == (long long)cbPdf, "output size %lld, expected %lu\n", llOut, cbPdf);
+    ok(llOut >= 0, "no output file produced (size %lld)\n", llOut);
 
-    if (llOut == (long long)cbPdf)
+    /* The byte-exactness of RAW passthrough is a property of the output
+     * device behind the driver, not of the spooler: RAW hands the bytes to
+     * the device untouched. A real printer or a file-output driver whose
+     * device is the file itself emits them unchanged; a driver whose device
+     * is a rendering pipeline (Microsoft Print to PDF prints through its
+     * print processor output, not the client bytes) yields a zero-byte file
+     * for foreign RAW content. Windows 11 reference: Microsoft Print to PDF
+     * reports all 1009 bytes written, ends the job successfully and produces
+     * a zero-byte output. Compare content only when the device actually
+     * passed bytes through. */
+    if (llOut == 0)
     {
-        pbRefOut = PrtContract_ReadFile(wszOut, &cbRefOut);
-        ok(pbRefOut != NULL, "cannot read output file back\n");
-        if (pbRefOut)
+        skip("driver device does not pass RAW bytes into the output file\n");
+    }
+    else
+    {
+        ok(llOut == (long long)cbPdf, "output size %lld, expected %lu\n", llOut, cbPdf);
+
+        if (llOut == (long long)cbPdf)
         {
-            bSame = cbRefOut == cbPdf && !memcmp(pbRefOut, pbPdf, cbPdf);
-            ok(bSame, "RAW passthrough bytes differ from the input\n");
+            pbRefOut = PrtContract_ReadFile(wszOut, &cbRefOut);
+            ok(pbRefOut != NULL, "cannot read output file back\n");
+            if (pbRefOut)
+            {
+                bSame = cbRefOut == cbPdf && !memcmp(pbRefOut, pbPdf, cbPdf);
+                ok(bSame, "RAW passthrough bytes differ from the input\n");
+            }
         }
     }
 
