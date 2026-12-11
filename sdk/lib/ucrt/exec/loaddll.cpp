@@ -35,12 +35,6 @@
 
 extern "C" intptr_t __cdecl _loaddll(char* szName)
 {
-    if (szName != nullptr && *szName == '\0')
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-
     return reinterpret_cast<intptr_t>(__acrt_LoadLibraryExA(szName, nullptr, 0));
 }
 
