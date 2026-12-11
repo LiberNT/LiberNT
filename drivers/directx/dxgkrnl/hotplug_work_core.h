@@ -145,6 +145,13 @@ FORCEINLINE ULONG DxgkHotPlugWorkCoreRetryDelayMs(_In_ ULONG RetryCount)
 
 /* A rebuild tells the session of a display change once per monitor connection, and otherwise only when the
  * committed paths or the desktop size changed; an adapter with no output left keeps its desktop mode silently. */
+/* An adapter whose display win32k never opened has no session to tell; the desktop's session finds the new monitor. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(
+    _In_ BOOLEAN DeliveredToAdapterSession)
+{
+    return !DeliveredToAdapterSession;
+}
+
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(
     _In_ BOOLEAN VidPnCommitted,
     _In_ BOOLEAN MonitorArrived,

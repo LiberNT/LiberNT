@@ -172,6 +172,12 @@ static VOID DxgkHotPlugWorkTestDisplayChangeNotice(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(FALSE, TRUE, TRUE, TRUE, TRUE), "nothing is announced without a committed VidPN");
 }
 
+static VOID DxgkHotPlugWorkTestMonitorOnDetachedDisplay(VOID)
+{
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(FALSE), "a monitor on a display the session never opened is announced to the desktop");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(TRUE), "a monitor on a desktop display is announced once, to its own session");
+}
+
 static VOID DxgkHotPlugWorkTestConnectorChangeBeforeStart(VOID)
 {
     volatile LONG Pending = 1;
@@ -196,6 +202,7 @@ static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
 
 START_TEST(DxgkHotPlugWork)
 {
+    DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestEmptyTopologyCommit();
     DxgkHotPlugWorkTestCoalescing();
     DxgkHotPlugWorkTestDrainWithoutRebuild();
