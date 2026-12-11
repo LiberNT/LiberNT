@@ -167,9 +167,9 @@ static COLORREF
 ShiftLightness(COLORREF color, double delta)
 {
     double r = ToLinear(GetRValue(color)), g = ToLinear(GetGValue(color)), b = ToLinear(GetBValue(color));
-    double l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    double m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    double s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    double l = pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1.0 / 3.0);
+    double m = pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1.0 / 3.0);
+    double s = pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1.0 / 3.0);
     double L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s + delta;
     double A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
     double B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
@@ -1675,7 +1675,7 @@ private:
         if (!bitmap || !GetObjectW(bitmap, sizeof(info), &info) || info.bmWidth <= 0 || !info.bmHeight)
             return;
         width = (float)info.bmWidth;
-        height = (float)abs(info.bmHeight);
+        height = (float)labs(info.bmHeight);
         scale = max(box.Width / width, box.Height / height);
         {
             Gdiplus::Bitmap image(bitmap, NULL);
