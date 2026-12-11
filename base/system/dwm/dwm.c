@@ -16,6 +16,7 @@
 
 #include "backdrop.h"
 #include "dxsurface.h"
+#include "gpuattach.h"
 #include "gpucomp.h"
 #include "gpupointer.h"
 #include "gpuretry.h"
@@ -795,6 +796,47 @@ DwmHasNewDxFrame(const DWM_WIN *Windows, ULONG Count)
     return NewFrame;
 }
 
+/* Waits on the stop event while serving this thread's messages; the device preparation worker wakes it with WM_NULL. */
+static BOOL
+DwmGpuAttachWait(void *Context, DWORD Milliseconds)
+{
+    HANDLE hStopEvent = (HANDLE)Context;
+    DWORD Start = GetTickCount();
+    DWORD Remaining = Milliseconds;
+    MSG message;
+
+    for (;;)
+    {
+        DWORD Wait = MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, Remaining, QS_ALLINPUT);
+        DWORD Elapsed;
+
+        if (Wait == WAIT_OBJECT_0 || Wait == WAIT_FAILED)
+            return FALSE;
+        if (Wait == WAIT_TIMEOUT)
+            return TRUE;
+        while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        /* A message ends an open-ended wait: the caller checks whether preparation finished. */
+        if (Milliseconds == INFINITE)
+            return TRUE;
+        Elapsed = GetTickCount() - Start;
+        if (Elapsed >= Milliseconds)
+            return TRUE;
+        Remaining = Milliseconds - Elapsed;
+    }
+}
+
+static void
+DwmGpuAttachFailed(void *Context, ULONG Failures)
+{
+    UNREFERENCED_PARAMETER(Context);
+    if (Failures == 1)
+        DwmLog("DWM: no Direct3D device; the desktop is drawn without composition until one can be prepared\n");
+}
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -875,8 +917,17 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
     }
 
-    if (!DwmGpuComposePrepare())
-        DwmLog("DWM: Direct3D device could not be prepared\n");
+    {
+        DWM_GPU_ATTACH_OPS AttachOps = {DwmGpuComposePrepare, DwmGpuComposePreparing, DwmGpuComposeDeviceReady,
+                                        DwmGpuAttachWait, DwmGpuAttachFailed, hStopEvent};
+
+        if (!DwmGpuWaitForDevice(&AttachOps))
+        {
+            DwmGpuComposeShutdown();
+            ReleaseDC(NULL, hdcScreen);
+            return;
+        }
+    }
 
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 1;

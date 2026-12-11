@@ -21,6 +21,8 @@ typedef enum _DWM_GPU_RESULT
 
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
+/* Collects a finished preparation; TRUE if a device is ready to compose with. */
+BOOL DwmGpuComposeDeviceReady(void);
 BOOL DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
