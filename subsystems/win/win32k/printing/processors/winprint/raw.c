@@ -30,7 +30,7 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     DWORD cbRead;
     DWORD cbWritten;
     DWORD dwErrorCode;
-    HANDLE hPrintJob;
+    HANDLE hPrintJob = NULL;
     HANDLE hPrintMonitor = NULL;
     PBYTE pBuffer = NULL;
 
@@ -77,8 +77,33 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     // Loop as long as data is available.
     while (ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead) && cbRead)
     {
+        // A cancellation through ControlPrintProcessor stops the job at the
+        // next chunk boundary. The output written so far is an incomplete
+        // document, which is exactly what a cancelled job must leave behind.
+        if (pHandle->lCancelled)
+        {
+            dwErrorCode = ERROR_PRINT_CANCELLED;
+            goto Cleanup;
+        }
+
+        // A paused job waits here; cancellation still breaks out of the wait.
+        while (pHandle->lPaused && !pHandle->lCancelled)
+            Sleep(100);
+
+        if (pHandle->lCancelled)
+        {
+            dwErrorCode = ERROR_PRINT_CANCELLED;
+            goto Cleanup;
+        }
+
         // Write it to the Print Monitor.
         WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten);
+    }
+
+    if (pHandle->lCancelled)
+    {
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto Cleanup;
     }
 
     dwErrorCode = ERROR_SUCCESS;
@@ -87,14 +112,18 @@ Cleanup:
     if (pBuffer)
         DllFreeSplMem(pBuffer);
 
+    /* Close the spooled job before ending the document at the monitor: the
+     * end of the document reclaims the job object together with its spool
+     * files, and the spool file cannot be deleted while this handle still
+     * keeps it open. */
+    if (hPrintJob)
+        ClosePrinter(hPrintJob);
+
     if (bStartedDoc)
         EndDocPrinter(hPrintMonitor);
 
     if (hPrintMonitor)
         ClosePrinter(hPrintMonitor);
-
-    if (hPrintJob)
-        ClosePrinter(hPrintJob);
 
     return dwErrorCode;
 }
