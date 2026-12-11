@@ -62,6 +62,10 @@ struct Palette
     COLORREF ToolbarBand;
     COLORREF Content;
     COLORREF Link;
+    COLORREF InputGlassFill;
+    BYTE InputGlassFillOpacity;
+    COLORREF InputGlassStroke;
+    BYTE InputGlassStrokeOpacity;
 };
 
 class Theme
