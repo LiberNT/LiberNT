@@ -161,6 +161,25 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
         Displays[i] = Displays[Clone[i]];
 }
 
+/* A display joining the desktop duplicates the display at the origin when it shows the same size, else extends it to the right. */
+static __inline BOOL
+MultiLayoutPlaceNew(const RECTL *Displays, ULONG Count, LONG Width, LONG Height, POINTL *Position)
+{
+    LONG Right = 0;
+    BOOL Duplicate = FALSE;
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+    {
+        Right = max(Right, Displays[i].right);
+        if (Displays[i].left == 0 && Displays[i].top == 0 && Displays[i].right == Width && Displays[i].bottom == Height)
+            Duplicate = TRUE;
+    }
+    Position->x = Duplicate ? 0 : Right;
+    Position->y = 0;
+    return Duplicate;
+}
+
 /* Displays whose monitor went away leave the desktop; the others keep or get a valid layout. Returns how many stay. */
 static __inline ULONG
 MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)
