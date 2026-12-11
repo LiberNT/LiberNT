@@ -15,13 +15,11 @@ class CCabinetWindow;
 
 typedef ATL::CSimpleArray<ATL::CStringW> CabinetPinKeys;
 
+HRESULT CabinetPins_GetRoot(PIDLIST_ABSOLUTE *root);
 HRESULT CabinetPins_Read(CabinetPinKeys &keys);
-HRESULT CabinetPins_Defaults(CabinetPinKeys &keys);
 HRESULT CabinetPins_OpenItem(PCWSTR key, IShellItem **item);
 HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before);
-HRESULT CabinetPins_Remove(PCWSTR key);
-BOOL CabinetPins_IsDefault(PCWSTR key);
-UINT CabinetPins_ChangeMessage();
+HRESULT CabinetPins_Remove(HWND window, PCWSTR key);
 
 IDropTarget *CabinetPins_CreateTarget(CCabinetWindow *window, HWND tree);
 void CabinetPins_DetachTarget(IDropTarget *target);

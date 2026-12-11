@@ -283,6 +283,7 @@ private:
     ULONG m_NavigationDepth;
     BOOL m_ClosePending;
     ULONG m_ChangeNotify;
+    ULONG m_PinNotify;
     BOOL m_NavigationVisible;
     IExplorerBrowser *m_SearchBrowser;
     WCHAR m_SearchQuery[MAX_PATH];

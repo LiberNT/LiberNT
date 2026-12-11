@@ -31,6 +31,7 @@
 #define WM_CABINET_STATUS (WM_APP + 1)
 #define WM_CABINET_CHANGED (WM_APP + 2)
 #define WM_CABINET_FOCUSVIEW (WM_APP + 3)
+#define WM_CABINET_PINS_CHANGED (WM_APP + 9)
 #define IDT_CABINET_STATUS 1
 #define IDT_CABINET_SEARCH 2
 #define IDT_CABINET_SELECTION 3
@@ -179,6 +180,7 @@ CCabinetWindow::CCabinetWindow() :
     m_NavigationDepth(0),
     m_ClosePending(FALSE),
     m_ChangeNotify(0),
+    m_PinNotify(0),
     m_NavigationVisible(TRUE),
     m_SearchBrowser(NULL),
     m_SearchPathCount(0),
@@ -1873,10 +1875,7 @@ CCabinetWindow::LoadNavigationPins()
 
     CabinetPinKeys keys;
     if (FAILED(CabinetPins_Read(keys)))
-    {
-        keys.RemoveAll();
-        CabinetPins_Defaults(keys);
-    }
+        return;
     for (int i = 0; i < keys.GetSize(); ++i)
     {
         IShellItem *item;
@@ -1893,6 +1892,14 @@ void
 CCabinetWindow::LoadNavigationRoots()
 {
     static const KNOWNFOLDERID *Locations[] = { &FOLDERID_ComputerFolder, &FOLDERID_NetworkFolder };
+
+    ATL::CComHeapPtr<ITEMIDLIST> pinRoot;
+    if (!m_PinNotify && SUCCEEDED(CabinetPins_GetRoot(&pinRoot)))
+    {
+        SHChangeNotifyEntry entry = { pinRoot, FALSE };
+        m_PinNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel, SHCNE_UPDATEDIR,
+                                             WM_CABINET_PINS_CHANGED, 1, &entry);
+    }
 
     m_QuickAccess = QuickAccessEnabled();
     LoadNavigationPins();
@@ -2034,14 +2041,14 @@ CCabinetWindow::ShowNavigationPinMenu(HWND tree, LPARAM coordinates)
         item = TreeView_GetNextSibling(tree, item);
         ++index;
     }
-    if (item != hit || index >= m_NavigationPins.GetSize() || CabinetPins_IsDefault(m_NavigationPins[index]))
+    if (item != hit || index >= m_NavigationPins.GetSize())
         return FALSE;
 
     ATL::CStringW key(m_NavigationPins[index]);
     WCHAR label[80];
     LoadText(IDS_CAB_UNPIN_QUICK_ACCESS, label, ARRAYSIZE(label));
     if (!*label)
-        StringCchCopyW(label, ARRAYSIZE(label), L"Unpin from Quick access");
+        return FALSE;
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return FALSE;
@@ -2050,7 +2057,7 @@ CCabinetWindow::ShowNavigationPinMenu(HWND tree, LPARAM coordinates)
         command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, m_hwnd, NULL);
     DestroyMenu(menu);
     if (command == 1)
-        CabinetPins_Remove(key);
+        CabinetPins_Remove(m_hwnd, key);
     return TRUE;
 }
 
@@ -4179,12 +4186,6 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
     if (DwmDefWindowProc(m_hwnd, msg, wParam, lParam, &result))
         return result;
-    if (msg && msg == CabinetPins_ChangeMessage())
-    {
-        ReloadNavigationRoots(TRUE);
-        return 0;
-    }
-
     switch (msg)
     {
         case WM_CABINET_REUSE:
@@ -4314,6 +4315,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CancelSelectionSize();
             SetTimer(m_hwnd, IDT_CABINET_STATUS, 200, NULL);
             return 0;
+        case WM_CABINET_PINS_CHANGED:
+            ReloadNavigationRoots(TRUE);
+            return 0;
         case WM_CABINET_FOCUSVIEW:
             FocusView();
             return 0;
@@ -4424,6 +4428,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (m_ChangeNotify)
                 SHChangeNotifyDeregister(m_ChangeNotify);
             m_ChangeNotify = 0;
+            if (m_PinNotify)
+                SHChangeNotifyDeregister(m_PinNotify);
+            m_PinNotify = 0;
             if (m_Navigation)
             {
                 m_Navigation->Release();

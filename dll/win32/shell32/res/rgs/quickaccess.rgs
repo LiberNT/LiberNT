@@ -1,0 +1,76 @@
+HKCR
+{
+    NoRemove CLSID
+    {
+        ForceRemove {679F85CB-0220-4080-B29B-5540CC05AAB6} = s 'Quick access'
+        {
+            val LocalizedString = s '@%MODULE%,-22000'
+            InprocServer32 = s '%MODULE%'
+            {
+                val ThreadingModel = s 'Apartment'
+            }
+            ShellFolder
+            {
+                val Attributes = d '0xa8100000'
+            }
+        }
+        ForceRemove {20BC65C4-C300-43DE-8CAF-25479BA1F768} = s 'Quick Access commands'
+        {
+            InprocServer32 = s '%MODULE%'
+            {
+                val ThreadingModel = s 'Apartment'
+            }
+        }
+    }
+    NoRemove Folder
+    {
+        NoRemove shell
+        {
+            ForceRemove pintohome
+            {
+                val MUIVerb = s '@%MODULE%,-22001'
+                val NeverDefault = s ''
+                val CommandStateHandler = s '{20BC65C4-C300-43DE-8CAF-25479BA1F768}'
+                command = s ''
+                {
+                    val DelegateExecute = s '{20BC65C4-C300-43DE-8CAF-25479BA1F768}'
+                }
+            }
+            ForceRemove unpinfromhome
+            {
+                val MUIVerb = s '@%MODULE%,-22002'
+                val NeverDefault = s ''
+                val CommandStateHandler = s '{20BC65C4-C300-43DE-8CAF-25479BA1F768}'
+                command = s ''
+                {
+                    val DelegateExecute = s '{20BC65C4-C300-43DE-8CAF-25479BA1F768}'
+                }
+            }
+        }
+    }
+}
+HKLM
+{
+    NoRemove SOFTWARE
+    {
+        NoRemove Microsoft
+        {
+            NoRemove Windows
+            {
+                NoRemove CurrentVersion
+                {
+                    NoRemove Explorer
+                    {
+                        NoRemove Desktop
+                        {
+                            NoRemove NameSpace
+                            {
+                                {679F85CB-0220-4080-B29B-5540CC05AAB6} = s 'Quick access'
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

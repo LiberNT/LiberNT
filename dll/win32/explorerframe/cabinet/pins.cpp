@@ -11,247 +11,137 @@ using ATL::CComHeapPtr;
 using ATL::CComPtr;
 using ATL::CStringW;
 
-static const WCHAR PinsKey[] = L"Software\\LiberNT\\Explorer";
-static const WCHAR PinsValue[] = L"NavigationPins";
-static const KNOWNFOLDERID *const DefaultFolders[] =
-{
-    &FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures,
-    &FOLDERID_Music, &FOLDERID_Videos
-};
+static const WCHAR QuickAccessName[] = L"shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}";
 
-static int DefaultFolderIndex(PCWSTR key)
+HRESULT CabinetPins_GetRoot(PIDLIST_ABSOLUTE *root)
 {
-    if (key[0] == L'@' && key[1] >= L'0' && key[1] < L'0' + ARRAYSIZE(DefaultFolders) && !key[2])
-        return key[1] - L'0';
-    return -1;
+    return SHParseDisplayName(QuickAccessName, NULL, root, 0, NULL);
 }
 
-BOOL CabinetPins_IsDefault(PCWSTR key)
+static HRESULT OpenQuickAccess(PIDLIST_ABSOLUTE *root, IShellFolder **folder, IEnumIDList **entries)
 {
-    return DefaultFolderIndex(key) >= 0;
-}
-
-HRESULT CabinetPins_Defaults(CabinetPinKeys &keys)
-{
-    WCHAR token[] = L"@0";
-    for (UINT i = 0; i < ARRAYSIZE(DefaultFolders); ++i)
-    {
-        token[1] = L'0' + i;
-        if (!keys.Add(token))
-            return E_OUTOFMEMORY;
-    }
-    return S_OK;
-}
-
-static BOOL ValidFolderKey(PCWSTR key)
-{
-    return PathIsUNCW(key) ||
-           (PathGetDriveNumberW(key) >= 0 && (key[2] == L'\\' || key[2] == L'/'));
-}
-
-HRESULT CabinetPins_OpenItem(PCWSTR key, IShellItem **item)
-{
-    int index = DefaultFolderIndex(key);
-    if (index >= 0)
-        return SHGetKnownFolderItem(*DefaultFolders[index], KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, item));
-    if (!ValidFolderKey(key))
-        return E_INVALIDARG;
-
-    CComPtr<IShellItem> folder;
-    HRESULT hr = SHCreateItemFromParsingName(key, NULL, IID_PPV_ARG(IShellItem, &folder));
+    HRESULT hr = CabinetPins_GetRoot(root);
     if (FAILED(hr))
         return hr;
-    SFGAOF attributes = 0;
-    hr = folder->GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM, &attributes);
-    if (FAILED(hr))
-        return hr;
-    if ((attributes & (SFGAO_FOLDER | SFGAO_FILESYSTEM)) != (SFGAO_FOLDER | SFGAO_FILESYSTEM))
-        return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
-    *item = folder.Detach();
-    return S_OK;
+    CComPtr<IShellFolder> desktop;
+    hr = SHGetDesktopFolder(&desktop);
+    if (SUCCEEDED(hr))
+        hr = desktop->BindToObject(*root, NULL, IID_PPV_ARG(IShellFolder, folder));
+    if (SUCCEEDED(hr))
+        hr = (*folder)->EnumObjects(NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, entries);
+    return hr;
+}
+
+static HRESULT GetPinPath(PCIDLIST_ABSOLUTE root, IShellFolder *folder, PCUITEMID_CHILD entry, PWSTR *path)
+{
+    CComPtr<IShellItem> item;
+    HRESULT hr = SHCreateItemWithParent(root, folder, entry, IID_PPV_ARG(IShellItem, &item));
+    return SUCCEEDED(hr) ? item->GetDisplayName(SIGDN_FILESYSPATH, path) : hr;
 }
 
 HRESULT CabinetPins_Read(CabinetPinKeys &keys)
 {
-    DWORD bytes = 0;
-    LONG error = RegGetValueW(HKEY_CURRENT_USER, PinsKey, PinsValue, RRF_RT_REG_MULTI_SZ, NULL, NULL, &bytes);
-    if (error == ERROR_FILE_NOT_FOUND)
-        return CabinetPins_Defaults(keys);
-    if (error != ERROR_SUCCESS)
-        return HRESULT_FROM_WIN32(error);
-    if (bytes > MAXDWORD - 2 * sizeof(WCHAR) || bytes % sizeof(WCHAR))
-        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    CComHeapPtr<ITEMIDLIST> root;
+    CComPtr<IShellFolder> folder;
+    CComPtr<IEnumIDList> entries;
+    HRESULT hr = OpenQuickAccess(&root, &folder, &entries);
+    if (FAILED(hr) || !entries)
+        return hr;
 
-    CComHeapPtr<WCHAR> buffer;
-    bytes += 2 * sizeof(WCHAR);
-    if (!buffer.AllocateBytes(bytes))
-        return E_OUTOFMEMORY;
-    ZeroMemory(buffer, bytes);
-    error = RegGetValueW(HKEY_CURRENT_USER, PinsKey, PinsValue, RRF_RT_REG_MULTI_SZ, NULL, buffer, &bytes);
-    if (error != ERROR_SUCCESS)
-        return HRESULT_FROM_WIN32(error);
-
-    for (PCWSTR key = buffer; *key; key += lstrlenW(key) + 1)
+    PITEMID_CHILD entry;
+    while ((hr = entries->Next(1, &entry, NULL)) == S_OK)
     {
-        if (!CabinetPins_IsDefault(key) && !ValidFolderKey(key))
-            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-        if (!keys.Add(key))
+        CComHeapPtr<ITEMIDLIST> current(entry);
+        CComHeapPtr<WCHAR> path;
+        if (SUCCEEDED(GetPinPath(root, folder, current, &path)) && !keys.Add(static_cast<PCWSTR>(path)))
             return E_OUTOFMEMORY;
     }
-    return S_OK;
+    return FAILED(hr) ? hr : S_OK;
 }
 
-static BOOL SameKey(PCWSTR first, PCWSTR second)
+HRESULT CabinetPins_OpenItem(PCWSTR path, IShellItem **item)
+{
+    return SHCreateItemFromParsingName(path, NULL, IID_PPV_ARG(IShellItem, item));
+}
+
+static bool SamePath(PCWSTR first, PCWSTR second)
 {
     return CompareStringOrdinal(first, -1, second, -1, TRUE) == CSTR_EQUAL;
 }
 
-static BOOL MatchesFolder(PCWSTR key, PCWSTR path)
+HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before)
 {
-    int index = DefaultFolderIndex(key);
-    if (index < 0)
-        return SameKey(key, path);
-    CComHeapPtr<WCHAR> defaultPath;
-    return SUCCEEDED(SHGetKnownFolderPath(*DefaultFolders[index], KF_FLAG_DONT_VERIFY, NULL, &defaultPath)) &&
-           SameKey(defaultPath, path);
-}
-
-static HRESULT WritePins(const CabinetPinKeys &keys)
-{
-    size_t length = keys.GetSize() ? 1 : 2;
-    for (int i = 0; i < keys.GetSize(); ++i)
-    {
-        size_t chars = static_cast<size_t>(keys[i].GetLength()) + 1;
-        if (chars > MAXDWORD / sizeof(WCHAR) - length)
-            return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
-        length += chars;
-    }
-    DWORD bytes = static_cast<DWORD>(length * sizeof(WCHAR));
-    CComHeapPtr<WCHAR> buffer;
-    if (!buffer.AllocateBytes(bytes))
-        return E_OUTOFMEMORY;
-
-    PWSTR output = buffer;
-    for (int i = 0; i < keys.GetSize(); ++i)
-    {
-        size_t chars = static_cast<size_t>(keys[i].GetLength()) + 1;
-        CopyMemory(output, keys[i].GetString(), chars * sizeof(WCHAR));
-        output += chars;
-    }
-    *output++ = UNICODE_NULL;
-    if (!keys.GetSize())
-        *output = UNICODE_NULL;
-
-    return HRESULT_FROM_WIN32(RegSetKeyValueW(HKEY_CURRENT_USER, PinsKey, PinsValue,
-                                             REG_MULTI_SZ, buffer, bytes));
-}
-
-static HRESULT InsertPins(const CabinetPinKeys &folders, PCWSTR before)
-{
-    CabinetPinKeys keys, added, updated;
-    HRESULT hr = CabinetPins_Read(keys);
+    CabinetPinKeys pins;
+    HRESULT hr = CabinetPins_Read(pins);
     if (FAILED(hr))
         return hr;
 
-    int index = keys.GetSize();
-    for (int i = 0; before && i < keys.GetSize(); ++i)
-    {
-        if (SameKey(keys[i], before))
-        {
-            index = i;
-            break;
-        }
-    }
+    hr = S_FALSE;
     for (int i = 0; i < folders.GetSize(); ++i)
     {
-        bool exists = false;
-        for (int j = 0; !exists && j < keys.GetSize(); ++j)
-            exists = MatchesFolder(keys[j], folders[i]);
-        for (int j = 0; !exists && j < added.GetSize(); ++j)
-            exists = SameKey(added[j], folders[i]);
-        if (!exists && !added.Add(folders[i]))
-            return E_OUTOFMEMORY;
+        bool found = false;
+        for (int j = 0; !found && j < pins.GetSize(); ++j)
+            found = SamePath(pins[j], folders[i]);
+        if (found)
+            continue;
+
+        CComHeapPtr<ITEMIDLIST> item;
+        hr = SHParseDisplayName(folders[i], NULL, &item, 0, NULL);
+        if (FAILED(hr))
+            return hr;
+
+        SHELLEXECUTEINFOW command = { sizeof(command) };
+        command.fMask = SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        command.lpIDList = item;
+        command.lpVerb = L"pintohome";
+        command.lpParameters = before;
+        command.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&command))
+            return HRESULT_FROM_WIN32(GetLastError());
+        hr = S_OK;
     }
-    if (!added.GetSize())
-        return S_FALSE;
-    for (int i = 0; i < index; ++i)
-        if (!updated.Add(keys[i]))
-            return E_OUTOFMEMORY;
-    for (int i = 0; i < added.GetSize(); ++i)
-        if (!updated.Add(added[i]))
-            return E_OUTOFMEMORY;
-    for (int i = index; i < keys.GetSize(); ++i)
-        if (!updated.Add(keys[i]))
-            return E_OUTOFMEMORY;
-
-    return WritePins(updated);
-}
-
-static HRESULT RemovePin(PCWSTR key)
-{
-    if (CabinetPins_IsDefault(key))
-        return S_FALSE;
-
-    CabinetPinKeys keys;
-    HRESULT hr = CabinetPins_Read(keys);
-    if (FAILED(hr))
-        return hr;
-    for (int i = 0; i < keys.GetSize(); ++i)
-    {
-        if (SameKey(keys[i], key))
-        {
-            keys.RemoveAt(i);
-            return WritePins(keys);
-        }
-    }
-    return S_FALSE;
-}
-
-UINT CabinetPins_ChangeMessage()
-{
-    static const UINT message = RegisterWindowMessageW(L"LiberNT.Explorer.NavigationPinsChanged");
-    return message;
-}
-
-static BOOL CALLBACK NotifyPinChange(HWND window, LPARAM message)
-{
-    WCHAR cls[32];
-    if (GetClassNameW(window, cls, ARRAYSIZE(cls)) && !wcscmp(cls, CABINET_CLASS))
-        PostMessageW(window, static_cast<UINT>(message), 0, 0);
-    return TRUE;
-}
-
-static HRESULT UpdatePins(const CabinetPinKeys *folders, PCWSTR key)
-{
-    HANDLE mutex = CreateMutexW(NULL, FALSE, L"Local\\LiberNT.Explorer.NavigationPins");
-    if (!mutex)
-        return HRESULT_FROM_WIN32(GetLastError());
-    DWORD wait = WaitForSingleObject(mutex, INFINITE);
-    HRESULT hr;
-    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
-    {
-        hr = folders ? InsertPins(*folders, key) : RemovePin(key);
-        ReleaseMutex(mutex);
-    }
-    else
-    {
-        hr = HRESULT_FROM_WIN32(GetLastError());
-    }
-    CloseHandle(mutex);
-    if (hr == S_OK && CabinetPins_ChangeMessage())
-        EnumWindows(NotifyPinChange, CabinetPins_ChangeMessage());
-
     return hr;
 }
 
-HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before)
+HRESULT CabinetPins_Remove(HWND window, PCWSTR key)
 {
-    return UpdatePins(&folders, before);
-}
+    CComHeapPtr<ITEMIDLIST> root;
+    CComPtr<IShellFolder> folder;
+    CComPtr<IEnumIDList> entries;
+    HRESULT hr = OpenQuickAccess(&root, &folder, &entries);
+    if (FAILED(hr) || !entries)
+        return hr;
 
-HRESULT CabinetPins_Remove(PCWSTR key)
-{
-    return UpdatePins(NULL, key);
+    PITEMID_CHILD entry;
+    while ((hr = entries->Next(1, &entry, NULL)) == S_OK)
+    {
+        CComHeapPtr<ITEMIDLIST> current(entry);
+        CComHeapPtr<WCHAR> path;
+        if (FAILED(GetPinPath(root, folder, entry, &path)) || !SamePath(path, key))
+            continue;
+
+        CComPtr<IContextMenu> menu;
+        PCUITEMID_CHILD child = entry;
+        hr = folder->GetUIObjectOf(window, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&menu));
+        if (FAILED(hr))
+            return hr;
+        HMENU popup = CreatePopupMenu();
+        if (!popup)
+            return HRESULT_FROM_WIN32(GetLastError());
+        hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+        if (SUCCEEDED(hr))
+        {
+            CMINVOKECOMMANDINFO command = { sizeof(command) };
+            command.fMask = CMIC_MASK_NOASYNC;
+            command.hwnd = window;
+            command.lpVerb = "unpinfromhome";
+            command.nShow = SW_SHOWNORMAL;
+            hr = menu->InvokeCommand(&command);
+        }
+        DestroyMenu(popup);
+        return hr;
+    }
+    return hr;
 }
 
 static HRESULT ReadDropFolders(IDataObject *data, CabinetPinKeys &folders)
@@ -280,7 +170,7 @@ static HRESULT ReadDropFolders(IDataObject *data, CabinetPinKeys &folders)
         hr = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
         if (FAILED(hr))
             return hr;
-        if (!ValidFolderKey(path))
+        if (!*path)
             return E_INVALIDARG;
         if (!folders.Add(static_cast<PWSTR>(path)))
             return E_OUTOFMEMORY;
