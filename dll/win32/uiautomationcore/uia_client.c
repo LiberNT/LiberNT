@@ -2428,6 +2428,45 @@ static HRESULT get_selection_pattern_prop_val(ISelectionProvider *provider, PROP
     return hr;
 }
 
+HRESULT uia_get_selection2_property(ISelectionProvider2 *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out)
+{
+    HRESULT (WINAPI *getter)(ISelectionProvider2 *, IRawElementProviderSimple **);
+    IRawElementProviderSimple *item = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_Selection2FirstSelectedItemPropertyId:
+        getter = provider->lpVtbl->get_FirstSelectedItem;
+        break;
+    case UIA_Selection2LastSelectedItemPropertyId:
+        getter = provider->lpVtbl->get_LastSelectedItem;
+        break;
+    case UIA_Selection2CurrentSelectedItemPropertyId:
+        getter = provider->lpVtbl->get_CurrentSelectedItem;
+        break;
+    case UIA_Selection2ItemCountPropertyId:
+    {
+        int count = 0;
+
+        hr = ISelectionProvider2_get_ItemCount(provider, &count);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, count);
+        return hr;
+    }
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = getter(provider, &item);
+    if (SUCCEEDED(hr) && item)
+        return get_variant_for_elprov_node(item, nested, refuse_hwnd_providers, out);
+    if (item)
+        IRawElementProviderSimple_Release(item);
+    return hr;
+}
+
 static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
 {
     SAFEARRAY *headers = NULL;
@@ -2633,6 +2672,9 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         hr = get_table_pattern_prop_val(pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_SelectionPatternId)
         hr = get_selection_pattern_prop_val((ISelectionProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_SelectionPattern2Id)
+        hr = uia_get_selection2_property((ISelectionProvider2 *)pattern_prov, prop_info->prop_id,
+                prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->pattern_id == UIA_MultipleViewPatternId)
         hr = uia_get_multiple_view_property((IMultipleViewProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)

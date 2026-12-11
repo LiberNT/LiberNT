@@ -304,6 +304,8 @@ HRESULT uia_get_window_property(IWindowProvider *provider, PROPERTYID id, VARIAN
 HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_selection_get_bool(ISelectionProvider *provider, PROPERTYID id, BOOL *out);
+HRESULT uia_get_selection2_property(ISelectionProvider2 *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out);
 HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE *out);
 HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, BOOL nested,
         BOOL refuse_hwnd_providers, VARIANT *out);

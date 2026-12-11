@@ -2213,6 +2213,7 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_GridItemRowPropertyId:
     case UIA_GridItemColumnPropertyId:
     case UIA_MultipleViewCurrentViewPropertyId:
+    case UIA_Selection2ItemCountPropertyId:
         VariantClear(value);
         variant_init_i4(value, 0);
         return status;
@@ -2288,6 +2289,9 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_LabeledByPropertyId:
     case UIA_GridItemContainingGridPropertyId:
     case UIA_AnnotationTargetPropertyId:
+    case UIA_Selection2FirstSelectedItemPropertyId:
+    case UIA_Selection2LastSelectedItemPropertyId:
+    case UIA_Selection2CurrentSelectedItemPropertyId:
         VariantClear(value);
         V_VT(value) = VT_UNKNOWN;
         V_UNKNOWN(value) = NULL;
@@ -4804,65 +4808,69 @@ static HRESULT get_cached_pattern_element_array(IUIAutomationElement9 *element, 
 
 struct uia_selection_pattern
 {
-    IUIAutomationSelectionPattern IUIAutomationSelectionPattern_iface;
+    IUIAutomationSelectionPattern2 IUIAutomationSelectionPattern2_iface;
     LONG ref;
-    ISelectionProvider *provider;
+    IUnknown *provider;
+    PATTERNID id;
     IUIAutomationElement9 *element;
     BOOL cached_provider;
 };
 
-static struct uia_selection_pattern *impl_from_IUIAutomationSelectionPattern(IUIAutomationSelectionPattern *iface)
+static struct uia_selection_pattern *impl_from_IUIAutomationSelectionPattern2(IUIAutomationSelectionPattern2 *iface)
 {
-    return CONTAINING_RECORD(iface, struct uia_selection_pattern, IUIAutomationSelectionPattern_iface);
+    return CONTAINING_RECORD(iface, struct uia_selection_pattern, IUIAutomationSelectionPattern2_iface);
 }
 
-static HRESULT WINAPI uia_selection_pattern_QueryInterface(IUIAutomationSelectionPattern *iface,
+static HRESULT WINAPI uia_selection_pattern_QueryInterface(IUIAutomationSelectionPattern2 *iface,
         REFIID iid, void **out)
 {
+    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern2(iface);
+
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationSelectionPattern))
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationSelectionPattern) &&
+            !(pattern->id == UIA_SelectionPattern2Id && IsEqualIID(iid, &IID_IUIAutomationSelectionPattern2)))
         return E_NOINTERFACE;
     *out = iface;
-    IUIAutomationSelectionPattern_AddRef(iface);
+    IUIAutomationSelectionPattern2_AddRef(iface);
     return S_OK;
 }
 
-static ULONG WINAPI uia_selection_pattern_AddRef(IUIAutomationSelectionPattern *iface)
+static ULONG WINAPI uia_selection_pattern_AddRef(IUIAutomationSelectionPattern2 *iface)
 {
-    return InterlockedIncrement(&impl_from_IUIAutomationSelectionPattern(iface)->ref);
+    return InterlockedIncrement(&impl_from_IUIAutomationSelectionPattern2(iface)->ref);
 }
 
-static ULONG WINAPI uia_selection_pattern_Release(IUIAutomationSelectionPattern *iface)
+static ULONG WINAPI uia_selection_pattern_Release(IUIAutomationSelectionPattern2 *iface)
 {
-    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern(iface);
+    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern2(iface);
     ULONG ref = InterlockedDecrement(&pattern->ref);
 
     if (!ref)
     {
-        ISelectionProvider_Release(pattern->provider);
+        IUnknown_Release(pattern->provider);
         IUIAutomationElement9_Release(pattern->element);
         free(pattern);
     }
     return ref;
 }
 
-static HRESULT uia_selection_pattern_get_provider(struct uia_selection_pattern *pattern, ISelectionProvider **out)
+static HRESULT uia_selection_pattern_get_provider(struct uia_selection_pattern *pattern, IUnknown **out)
 {
     if (pattern->cached_provider)
-        return uia_cached_pattern_get_live_provider(pattern->element, UIA_SelectionPatternId, (IUnknown **)out);
-    ISelectionProvider_AddRef(pattern->provider);
+        return uia_cached_pattern_get_live_provider(pattern->element, pattern->id, out);
+    IUnknown_AddRef(pattern->provider);
     *out = pattern->provider;
     return S_OK;
 }
 
-static HRESULT WINAPI uia_selection_pattern_GetCurrentSelection(IUIAutomationSelectionPattern *iface,
+static HRESULT WINAPI uia_selection_pattern_GetCurrentSelection(IUIAutomationSelectionPattern2 *iface,
         IUIAutomationElementArray **out)
 {
-    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern(iface);
+    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern2(iface);
     struct uia_element *element = impl_from_IUIAutomationElement9(pattern->element);
-    ISelectionProvider *provider = NULL;
+    IUnknown *provider = NULL;
     SAFEARRAY *selection = NULL;
     HRESULT hr;
 
@@ -4871,27 +4879,27 @@ static HRESULT WINAPI uia_selection_pattern_GetCurrentSelection(IUIAutomationSel
     *out = NULL;
     hr = uia_selection_pattern_get_provider(pattern, &provider);
     if (SUCCEEDED(hr) && provider)
-        hr = ISelectionProvider_GetSelection(provider, &selection);
+        hr = ISelectionProvider_GetSelection((ISelectionProvider *)provider, &selection);
     if (provider)
-        ISelectionProvider_Release(provider);
+        IUnknown_Release(provider);
     if (!uia_is_pattern_property_error(hr))
         hr = create_uia_element_array_from_providers(SUCCEEDED(hr) ? selection : NULL, element->from_cui8, out);
     SafeArrayDestroy(selection);
     return hr;
 }
 
-static HRESULT WINAPI uia_selection_pattern_GetCachedSelection(IUIAutomationSelectionPattern *iface,
+static HRESULT WINAPI uia_selection_pattern_GetCachedSelection(IUIAutomationSelectionPattern2 *iface,
         IUIAutomationElementArray **out)
 {
-    return get_cached_pattern_element_array(impl_from_IUIAutomationSelectionPattern(iface)->element,
+    return get_cached_pattern_element_array(impl_from_IUIAutomationSelectionPattern2(iface)->element,
             UIA_SelectionSelectionPropertyId, out);
 }
 
-static HRESULT uia_selection_pattern_get_bool(IUIAutomationSelectionPattern *iface, PROPERTYID id,
+static HRESULT uia_selection_pattern_get_bool(IUIAutomationSelectionPattern2 *iface, PROPERTYID id,
         BOOL cached, BOOL *out)
 {
-    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern(iface);
-    ISelectionProvider *provider = NULL;
+    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern2(iface);
+    IUnknown *provider = NULL;
     BOOL value = FALSE;
     VARIANT property;
     HRESULT hr;
@@ -4910,36 +4918,118 @@ static HRESULT uia_selection_pattern_get_bool(IUIAutomationSelectionPattern *ifa
 
     hr = uia_selection_pattern_get_provider(pattern, &provider);
     if (SUCCEEDED(hr) && provider)
-        hr = uia_selection_get_bool(provider, id, &value);
+        hr = uia_selection_get_bool((ISelectionProvider *)provider, id, &value);
     if (provider)
-        ISelectionProvider_Release(provider);
+        IUnknown_Release(provider);
     if (uia_is_pattern_property_error(hr))
         return hr;
     *out = SUCCEEDED(hr) && value;
     return S_OK;
 }
 
-static HRESULT WINAPI uia_selection_pattern_get_CurrentCanSelectMultiple(IUIAutomationSelectionPattern *iface, BOOL *out)
+static HRESULT WINAPI uia_selection_pattern_get_CurrentCanSelectMultiple(IUIAutomationSelectionPattern2 *iface, BOOL *out)
 {
     return uia_selection_pattern_get_bool(iface, UIA_SelectionCanSelectMultiplePropertyId, FALSE, out);
 }
 
-static HRESULT WINAPI uia_selection_pattern_get_CurrentIsSelectionRequired(IUIAutomationSelectionPattern *iface, BOOL *out)
+static HRESULT WINAPI uia_selection_pattern_get_CurrentIsSelectionRequired(IUIAutomationSelectionPattern2 *iface, BOOL *out)
 {
     return uia_selection_pattern_get_bool(iface, UIA_SelectionIsSelectionRequiredPropertyId, FALSE, out);
 }
 
-static HRESULT WINAPI uia_selection_pattern_get_CachedCanSelectMultiple(IUIAutomationSelectionPattern *iface, BOOL *out)
+static HRESULT WINAPI uia_selection_pattern_get_CachedCanSelectMultiple(IUIAutomationSelectionPattern2 *iface, BOOL *out)
 {
     return uia_selection_pattern_get_bool(iface, UIA_SelectionCanSelectMultiplePropertyId, TRUE, out);
 }
 
-static HRESULT WINAPI uia_selection_pattern_get_CachedIsSelectionRequired(IUIAutomationSelectionPattern *iface, BOOL *out)
+static HRESULT WINAPI uia_selection_pattern_get_CachedIsSelectionRequired(IUIAutomationSelectionPattern2 *iface, BOOL *out)
 {
     return uia_selection_pattern_get_bool(iface, UIA_SelectionIsSelectionRequiredPropertyId, TRUE, out);
 }
 
-static const IUIAutomationSelectionPatternVtbl uia_selection_pattern_vtbl =
+static HRESULT uia_selection_pattern_get_property(IUIAutomationSelectionPattern2 *iface, PROPERTYID id,
+        BOOL cached, VARIANT *value)
+{
+    struct uia_selection_pattern *pattern = impl_from_IUIAutomationSelectionPattern2(iface);
+    IUnknown *provider = NULL;
+    HRESULT hr;
+
+    VariantInit(value);
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+
+    hr = uia_selection_pattern_get_provider(pattern, &provider);
+    if (SUCCEEDED(hr) && provider)
+        hr = uia_get_selection2_property((ISelectionProvider2 *)provider, id, FALSE, FALSE, value);
+    if (provider)
+        IUnknown_Release(provider);
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+    if (SUCCEEDED(hr) && id != UIA_Selection2ItemCountPropertyId && V_VT(value) != VT_EMPTY)
+        return get_element_variant_from_node_variant(value,
+                impl_from_IUIAutomationElement9(pattern->element)->from_cui8, UIAutomationType_Element);
+    return S_OK;
+}
+
+static HRESULT uia_selection_pattern_get_item(IUIAutomationSelectionPattern2 *iface, PROPERTYID id,
+        BOOL cached, IUIAutomationElement **out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    hr = uia_selection_pattern_get_property(iface, id, cached, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElement, (void **)out);
+    VariantClear(&value);
+    return hr;
+}
+
+#define SELECTION2_ITEM_GETTERS(name) \
+    static HRESULT WINAPI uia_selection_pattern_get_Current##name(IUIAutomationSelectionPattern2 *iface, \
+            IUIAutomationElement **out) \
+    { \
+        return uia_selection_pattern_get_item(iface, UIA_Selection2##name##PropertyId, FALSE, out); \
+    } \
+    static HRESULT WINAPI uia_selection_pattern_get_Cached##name(IUIAutomationSelectionPattern2 *iface, \
+            IUIAutomationElement **out) \
+    { \
+        return uia_selection_pattern_get_item(iface, UIA_Selection2##name##PropertyId, TRUE, out); \
+    }
+
+SELECTION2_ITEM_GETTERS(FirstSelectedItem)
+SELECTION2_ITEM_GETTERS(LastSelectedItem)
+SELECTION2_ITEM_GETTERS(CurrentSelectedItem)
+
+#undef SELECTION2_ITEM_GETTERS
+
+static HRESULT uia_selection_pattern_get_count(IUIAutomationSelectionPattern2 *iface, BOOL cached, int *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_selection_pattern_get_property(iface, UIA_Selection2ItemCountPropertyId, cached, &value);
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_I4 ? V_I4(&value) : 0;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_selection_pattern_get_CurrentItemCount(IUIAutomationSelectionPattern2 *iface, int *out)
+{
+    return uia_selection_pattern_get_count(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_selection_pattern_get_CachedItemCount(IUIAutomationSelectionPattern2 *iface, int *out)
+{
+    return uia_selection_pattern_get_count(iface, TRUE, out);
+}
+
+static const IUIAutomationSelectionPattern2Vtbl uia_selection_pattern_vtbl =
 {
     uia_selection_pattern_QueryInterface,
     uia_selection_pattern_AddRef,
@@ -4950,25 +5040,35 @@ static const IUIAutomationSelectionPatternVtbl uia_selection_pattern_vtbl =
     uia_selection_pattern_GetCachedSelection,
     uia_selection_pattern_get_CachedCanSelectMultiple,
     uia_selection_pattern_get_CachedIsSelectionRequired,
+    uia_selection_pattern_get_CurrentFirstSelectedItem,
+    uia_selection_pattern_get_CurrentLastSelectedItem,
+    uia_selection_pattern_get_CurrentCurrentSelectedItem,
+    uia_selection_pattern_get_CurrentItemCount,
+    uia_selection_pattern_get_CachedFirstSelectedItem,
+    uia_selection_pattern_get_CachedLastSelectedItem,
+    uia_selection_pattern_get_CachedCurrentSelectedItem,
+    uia_selection_pattern_get_CachedItemCount,
 };
 
-static HRESULT create_uia_selection_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+static HRESULT create_uia_selection_pattern(PATTERNID id, IUnknown *provider, IUIAutomationElement9 *element,
         BOOL cached_provider, IUnknown **out)
 {
+    REFIID iid = id == UIA_SelectionPattern2Id ? &IID_ISelectionProvider2 : &IID_ISelectionProvider;
     struct uia_selection_pattern *pattern;
     HRESULT hr;
 
     if (!(pattern = calloc(1, sizeof(*pattern))))
         return E_OUTOFMEMORY;
-    hr = IUnknown_QueryInterface(provider, &IID_ISelectionProvider, (void **)&pattern->provider);
+    hr = IUnknown_QueryInterface(provider, iid, (void **)&pattern->provider);
     if (FAILED(hr))
     {
         free(pattern);
         return hr;
     }
 
-    pattern->IUIAutomationSelectionPattern_iface.lpVtbl = &uia_selection_pattern_vtbl;
+    pattern->IUIAutomationSelectionPattern2_iface.lpVtbl = &uia_selection_pattern_vtbl;
     pattern->ref = 1;
+    pattern->id = id;
     pattern->element = element;
     pattern->cached_provider = cached_provider;
     IUIAutomationElement9_AddRef(element);
@@ -7206,7 +7306,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
     case UIA_TableItemPatternId:
         return create_uia_table_pattern(pattern_id, provider, iface, cached_provider, out);
     case UIA_SelectionPatternId:
-        return create_uia_selection_pattern(provider, iface, cached_provider, out);
+    case UIA_SelectionPattern2Id:
+        return create_uia_selection_pattern(pattern_id, provider, iface, cached_provider, out);
     case UIA_MultipleViewPatternId:
         return create_uia_multiple_view_pattern(provider, iface, cached_provider, out);
     case UIA_ItemContainerPatternId:
@@ -7271,7 +7372,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
             pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
-            pattern_id != UIA_SelectionPatternId &&
+            pattern_id != UIA_SelectionPatternId && pattern_id != UIA_SelectionPattern2Id &&
             pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
             pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId &&
             pattern_id != UIA_AnnotationPatternId && pattern_id != UIA_StylesPatternId &&
