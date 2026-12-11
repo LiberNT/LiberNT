@@ -497,6 +497,31 @@ static ULONG64 evaluate_convert_result( ULONG64 operand_bits, BOOL truncate )
     return result;
 }
 
+static ULONG64 evaluate_double_to_single_result( ULONG64 operand_bits,
+                                                  ULONG64 destination_bits,
+                                                  ULONG *exception_flags )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG after_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    __asm__ __volatile__("movsd %[dest], %%xmm0\n\t"
+                         "movsd %[in], %%xmm1\n\t"
+                         "cvtsd2ss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[out]"
+                         : [out] "=m" (result)
+                         : [dest] "m" (destination_bits), [in] "m" (operand_bits)
+                         : "xmm0", "xmm1", "memory");
+    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = after_mxcsr & 0x3f;
+    return result;
+}
+
 static ULONG evaluate_convert_to_single_result( ULONG64 integer_bits, ULONG *exception_flags )
 {
     ULONG result = 0;
@@ -596,7 +621,8 @@ static void write_context_gp_register( CONTEXT *context, ULONG index, ULONG64 va
 static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *destination,
                                   ULONG64 *operand2, ULONG *instruction_length,
                                   BOOL *integer_destination, BOOL *integer_source,
-                                  BOOL *single_integer_source, ULONG *prefix_length )
+                                  BOOL *single_integer_source, BOOL *single_float_source,
+                                  BOOL *source_memory, ULONG *prefix_length )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -611,6 +637,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *integer_destination = FALSE;
     *integer_source = FALSE;
     *single_integer_source = FALSE;
+    *single_float_source = FALSE;
+    *source_memory = FALSE;
     for (;;)
     {
         if (ip[pos] == 0xf2)
@@ -647,6 +675,11 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     }
     else if (!have_f2_prefix)
         return FALSE;
+    else if (opcode == 0x5a)
+    {
+        *operation = _FpCodeConvert;
+        *single_float_source = TRUE;
+    }
     else if (opcode == 0x2c)
     {
         *operation = _FpCodeConvertTrunc;
@@ -692,6 +725,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         ULONG64 address = 0;
         LONG displacement = 0;
         BOOL rip_relative = FALSE;
+
+        *source_memory = TRUE;
 
         if (rm == 4)
         {
@@ -766,6 +801,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL integer_destination;
     BOOL integer_source;
     BOOL single_integer_source;
+    BOOL single_float_source;
+    BOOL source_memory;
     ULONG prefix_length;
     ULONG result_format;
     ULONG64 operand1;
@@ -773,6 +810,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG64 result;
     ULONG single_flags = 0;
     ULONG single_result = 0;
+    ULONG64 single_float_result = 0;
     ULONG status_flags = fpieee_status_flags(mxcsr);
     ULONG enable_flags = fpieee_enable_flags(mxcsr);
     ULONG cause_flags = status_flags & enable_flags;
@@ -783,7 +821,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
                               &integer_destination, &integer_source, &single_integer_source,
-                              &prefix_length))
+                              &single_float_source, &source_memory, &prefix_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
@@ -793,6 +831,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         context->Rip += prefix_length;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
+    memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
+    if (single_float_source)
+        single_float_result = evaluate_double_to_single_result(operand2, operand1, &single_flags);
     if (single_integer_source)
     {
         single_result = evaluate_convert_to_single_result(operand2, &single_flags);
@@ -806,8 +847,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
     }
 
-    memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
-    if (operation == _FpCodeSquareRoot || integer_destination)
+    if (operation == _FpCodeSquareRoot || integer_destination || single_float_source)
         operand1 = operand2;
     else if (single_integer_source)
         operand1 = (ULONG)operand2;
@@ -819,12 +859,14 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     write_record32(rec.Bytes, 4, reported_cause_flags);
     write_record32(rec.Bytes, 8, enable_flags);
     write_record32(rec.Bytes, 12, status_flags);
-    if (single_integer_source)
+    if (single_integer_source || single_float_source)
     {
-        write_fpieee_value(rec.Bytes, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatI32);
+        write_fpieee_value(rec.Bytes, FPIEEE_OPERAND1_OFFSET, operand1, TRUE,
+                           single_integer_source ? _FpFormatI32 :
+                           source_memory ? _FpFormatFp32 : _FpFormatFp64);
         write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET, 0, FALSE, 0);
         result_format = _FpFormatFp32;
-        result = single_result;
+        result = single_integer_source ? single_result : single_float_result;
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else
@@ -906,6 +948,17 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                        sizeof(continued_result));
+            }
+        }
+        else if (single_float_source)
+        {
+            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
+            {
+                ULONG continued_result;
+
+                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
+                result = continued_result;
+                memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
             }
         }
         else if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp64)
