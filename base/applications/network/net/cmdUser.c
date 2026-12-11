@@ -1234,6 +1234,26 @@ cmdUser(
         goto done;
     }
 
+    if (bDelete)
+    {
+        /* /delete accepts no other input than the user name and /domain */
+        if (lpPassword != NULL || bRandomPassword)
+        {
+            result = 1;
+            goto done;
+        }
+
+        for (j = i; j < argc; j++)
+        {
+            if (_wcsicmp(argv[j], L"/delete") != 0 &&
+                _wcsicmp(argv[j], L"/domain") != 0)
+            {
+                result = 1;
+                goto done;
+            }
+        }
+    }
+
     /* Interactive password input */
     if (lpPassword != NULL && wcscmp(lpPassword, L"*") == 0)
     {
@@ -1270,8 +1290,10 @@ cmdUser(
         pUserInfo = &UserInfo;
     }
 
-    for (j = i; j < argc; j++)
-    {
+    /* A validated /delete command line carries no property switches */
+    if (!bDelete)
+        for (j = i; j < argc; j++)
+        {
         if (_wcsnicmp(argv[j], L"/active:", 8) == 0)
         {
             p = &argv[i][8];
