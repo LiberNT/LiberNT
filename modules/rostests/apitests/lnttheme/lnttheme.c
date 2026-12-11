@@ -6011,11 +6011,12 @@ static VOID
 TestTaskbarDockTray(HWND Tray, PCWSTR Root, const MONITORINFO *Monitor, UINT Dpi)
 {
     HWND Notify = NULL, Host, Desk, Clock;
-    RECT Single, InDock, Split, Rect;
-    BOOL Composited = FALSE;
+    RECT Single, InDock, Split, Rect, VolumeBefore = { 0 }, VolumeAfter = { 0 };
+    BOOL Composited = FALSE, HadVolume;
 
     EnumWindows(FindTrayNotify, (LPARAM)&Notify);
     GetWindowRect(Tray, &Single);
+    HadVolume = GetVolumeIconRect(&VolumeBefore);
     ok(Notify != NULL && IsChild(Tray, Notify), "The single dock does not hold the notification area\n");
     if (!Notify)
         return;
@@ -6199,6 +6200,13 @@ TestTaskbarDockTray(HWND Tray, PCWSTR Root, const MONITORINFO *Monitor, UINT Dpi
        IsChild(Tray, Notify), IsWindowVisible(Host));
     Desk = FindWindowExW(Notify, NULL, L"TrayShowDesktopButtonWClass", NULL);
     ok(Desk != NULL, "The show desktop button did not return to the notification area\n");
+    GetWindowRect(Notify, &Rect);
+    ok(!HadVolume || (GetVolumeIconRect(&VolumeAfter) &&
+                      VolumeAfter.right - VolumeAfter.left == VolumeBefore.right - VolumeBefore.left &&
+                      VolumeAfter.top == Rect.top && VolumeAfter.bottom == Rect.bottom),
+       "Back from the tray panel the volume icon is %ldx%ld at %ld-%ld instead of %ld wide over the notification "
+       "area's %ld-%ld\n", VolumeAfter.right - VolumeAfter.left, VolumeAfter.bottom - VolumeAfter.top, VolumeAfter.top,
+       VolumeAfter.bottom, VolumeBefore.right - VolumeBefore.left, Rect.top, Rect.bottom);
 }
 
 static BOOL
