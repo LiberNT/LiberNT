@@ -735,6 +735,109 @@ TestExportsAreCode(VOID)
 }
 
 static
+ULONG
+EnumFilters(
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *Template,
+    _In_ UINT32 Requested,
+    _Out_ PBOOLEAN FoundStream,
+    _Out_ PBOOLEAN FoundProxy)
+{
+    HANDLE EnumHandle = NULL;
+    FWPM_FILTER0 **Entries;
+    FWPM_FILTER0 *Entry;
+    UINT32 Returned, Index;
+    ULONG Total = 0;
+    NTSTATUS Status;
+
+    *FoundStream = FALSE;
+    *FoundProxy = FALSE;
+    Status = FwpmFilterCreateEnumHandle0(EngineHandle, Template, &EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return 0;
+    }
+    ok(EnumHandle != NULL, "No enum handle\n");
+
+    do
+    {
+        Entries = NULL;
+        Returned = MAXULONG;
+        Status = FwpmFilterEnum0(EngineHandle, EnumHandle, Requested, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        ok(Returned <= Requested, "Returned %lu of %lu\n", Returned, Requested);
+        ok(Returned == 0 || Entries != NULL, "No entries for %lu filters\n", Returned);
+        for (Index = 0; Index < Returned && Entries != NULL; Index++)
+        {
+            Entry = Entries[Index];
+            if (!IsEqualGUID(&Entry->layerKey, &FWPM_LAYER_STREAM_V4))
+            {
+                continue;
+            }
+            if (Entry->action.type == FWP_ACTION_CALLOUT_INSPECTION &&
+                IsEqualGUID(&Entry->action.calloutKey, &TEST_STREAM_CALLOUT) &&
+                IsEqualGUID(&Entry->subLayerKey, &TEST_SUBLAYER))
+            {
+                *FoundStream = TRUE;
+            }
+            if (Entry->action.type == FWP_ACTION_CALLOUT_TERMINATING &&
+                IsEqualGUID(&Entry->action.calloutKey, &TEST_PROXY_CALLOUT) &&
+                IsEqualGUID(&Entry->subLayerKey, &TEST_PROXY_SUBLAYER))
+            {
+                *FoundProxy = TRUE;
+            }
+        }
+        Total += Returned;
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+            ok(Entries == NULL, "Entries not cleared\n");
+        }
+    } while (Returned == Requested && Total < 4096);
+
+    Status = FwpmFilterDestroyEnumHandle0(EngineHandle, EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Total;
+}
+
+static
+VOID
+TestFilterEnum(VOID)
+{
+    FWPM_FILTER_ENUM_TEMPLATE0 Template;
+    BOOLEAN FoundStream, FoundProxy;
+    GUID CalloutKey = TEST_PROXY_CALLOUT;
+    ULONG Total;
+
+    RtlZeroMemory(&Template, sizeof(Template));
+    Template.layerKey = FWPM_LAYER_STREAM_V4;
+    Template.enumType = FWP_FILTER_ENUM_FULLY_CONTAINED;
+    Template.actionMask = 0xFFFFFFFF;
+    Template.calloutKey = &CalloutKey;
+    Total = EnumFilters(&Template, 1, &FoundStream, &FoundProxy);
+    ok(Total == 1 && FoundProxy && !FoundStream, "callout template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+
+    Template.calloutKey = NULL;
+    Total = EnumFilters(&Template, 1, &FoundStream, &FoundProxy);
+    ok(Total >= 2 && FoundProxy && FoundStream, "layer template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+
+    Template.actionMask = FWP_ACTION_FLAG_NON_TERMINATING;
+    Total = EnumFilters(&Template, 8, &FoundStream, &FoundProxy);
+    ok(Total >= 1 && !FoundProxy && FoundStream, "action mask template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+
+    Total = EnumFilters(NULL, 64, &FoundStream, &FoundProxy);
+    ok(Total >= 4 && FoundProxy && FoundStream, "no template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+}
+
+static
 VOID
 TestSetup(
     _In_ PDEVICE_OBJECT DeviceObject)
@@ -813,6 +916,7 @@ TestSetup(
 
     TestRedirectHandle();
     TestExportsAreCode();
+    TestFilterEnum();
 }
 
 static
