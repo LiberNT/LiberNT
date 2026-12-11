@@ -84,6 +84,10 @@ START_TEST(commandline)
     ok(ExitCode == 0, "Empty redirected input in the interface context returned %lu.\n", ExitCode);
     ok(!strcmp(Output, "netsh interface>"), "Interface context printed \"%s\".\n", Output);
 
+    ExitCode = RunNetsh(L"", "\r\n \t\r\n", Output, sizeof(Output));
+    ok(ExitCode == 0, "Blank redirected input returned %lu.\n", ExitCode);
+    ok(!strcmp(Output, "netsh>netsh>netsh>"), "Blank redirected input printed \"%s\".\n", Output);
+
     ExitCode = RunNetsh(L"", "exit", Output, sizeof(Output));
     ok(ExitCode == 0, "Unterminated exit command returned %lu.\n", ExitCode);
     ok(!strncmp(Output, "netsh>", 6) && !strstr(Output + 6, "netsh>"),
