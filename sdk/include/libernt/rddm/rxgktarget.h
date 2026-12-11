@@ -40,8 +40,9 @@ C_ASSERT(sizeof(RXGK_TARGET_INFO_PACKET) == 160);
 /*
  * RXGK_ESCAPE_TARGET_ENUM lists the adapter's video outputs one by one,
  * driven or not, so user mode can offer the monitors outside the desktop.
- * Answered by dxgkrnl itself like RXGK_ESCAPE_TARGET_INFO; an Index past the
- * last output returns STATUS_NO_MORE_ENTRIES.
+ * Answered by dxgkrnl itself like RXGK_ESCAPE_TARGET_INFO. Each call returns
+ * the output with the lowest target id at or above Index; the next call
+ * passes that id plus one. No output left returns STATUS_NO_MORE_ENTRIES.
  */
 #define RXGK_ESCAPE_TARGET_ENUM             0x52580003U
 
@@ -51,7 +52,7 @@ typedef struct _RXGK_TARGET_ENUM_PACKET
 {
     UINT32 Size;                    /* sizeof(RXGK_TARGET_ENUM_PACKET) */
     UINT32 Version;                 /* RXGK_TARGET_ENUM_VERSION_1 */
-    UINT32 Index;                   /* in: 0 for the first output */
+    UINT32 Index;                   /* in: the lowest target id to return, 0 for the first output */
     UINT32 VidPnTargetId;           /* out */
     UINT32 VidPnSourceId;           /* out: the source driving the target in the committed topology, or D3DDDI_ID_UNINITIALIZED */
     UINT32 OutputTechnology;        /* out: D3DKMDT_VIDEO_OUTPUT_TECHNOLOGY of the target */

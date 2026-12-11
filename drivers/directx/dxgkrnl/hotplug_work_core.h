@@ -202,4 +202,10 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitAsksSupport(
     return Asks && !TopologyEmpty;
 }
 
+/* Outputs are listed by target id from a cursor, so outputs that come and go between calls never shift the others */
+FORCEINLINE BOOLEAN DxgkTargetEnumCoreCloser(_In_ ULONG TargetId, _In_ ULONG Cursor, _In_ BOOLEAN HaveBest, _In_ ULONG BestId)
+{
+    return TargetId >= Cursor && (!HaveBest || TargetId < BestId);
+}
+
 #endif /* _DXGK_HOTPLUG_WORK_CORE_H_ */
