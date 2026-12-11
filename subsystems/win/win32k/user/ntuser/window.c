@@ -2754,6 +2754,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    }
 
    Window->rcClient = Window->rcWindow;
+   UserDpiInitWindow(Window);
 
    if (Window->spwndNext || Window->spwndPrev)
    {

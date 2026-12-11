@@ -870,6 +870,8 @@ NtUserCallTwoParam(
             PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
 
             Ret = Monitor != NULL && UserSetMonitorDpi(Monitor, (UINT)Param2);
+            if (Ret)
+                co_UserDpiMonitorChanged();
             break;
         }
 
@@ -1363,6 +1365,19 @@ NtUserCallHwnd(
             if (Window) State = Window->state;
             UserLeave();
             return State;
+        }
+
+        case HWND_ROUTINE_ROS_GETWINDOWDPI:
+        {
+            PWND Window;
+            UINT Dpi = 0;
+
+            UserEnterShared();
+            Window = UserGetWindowObject(hWnd);
+            if (Window)
+                Dpi = UserDpiGetWindowDpi(Window);
+            UserLeave();
+            return Dpi;
         }
 
         case HWND_ROUTINE_ROS_ENABLENCDPISCALING:
