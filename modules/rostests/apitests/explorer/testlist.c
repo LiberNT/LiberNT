@@ -24,6 +24,7 @@ extern void func_EarzuListHeader(void);
 extern void func_FilesNavSelection(void);
 extern void func_FilesNavigation(void);
 extern void func_FolderNavigation(void);
+extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
 extern void func_LiveTheme(void);
@@ -75,6 +76,7 @@ const struct test winetest_testlist[] =
     { "FilesNavSelection", func_FilesNavSelection },
     { "FilesNavigation", func_FilesNavigation },
     { "FolderNavigation", func_FolderNavigation },
+    { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
     { "LiveTheme", func_LiveTheme },

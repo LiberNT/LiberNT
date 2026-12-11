@@ -732,13 +732,39 @@ HasCompositorOutput(const RECT *Monitor)
     return FALSE;
 }
 
+/* The compositor draws this window after it finished the last change of the displays, and shows none of its own
+ * while it prepares a device */
+static BOOL
+IsComposing(void)
+{
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    HRESULT (WINAPI *Flush)(void) = NULL;
+    HWND Drawn, Window = NULL;
+    BOOL Composing = FALSE;
+
+    if (DwmApi != NULL)
+        Flush = (HRESULT (WINAPI *)(void))GetProcAddress(DwmApi, "DwmFlush");
+    Drawn = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", NULL, WS_POPUP | WS_VISIBLE, 0, 0, 32, 32,
+                            NULL, NULL, NULL, NULL);
+    if (Drawn != NULL && Flush != NULL && UpdateWindow(Drawn) && Flush() == S_OK)
+    {
+        while (!Composing && (Window = FindWindowExW(NULL, Window, L"DwmD3dCompositor", NULL)) != NULL)
+            Composing = IsWindowVisible(Window);
+    }
+    if (Drawn != NULL)
+        DestroyWindow(Drawn);
+    if (DwmApi != NULL)
+        FreeLibrary(DwmApi);
+    return Composing;
+}
+
 static void
 TestCompositorOutputs(const MONITOR_LIST *List)
 {
     MONITORINFOEXW Info;
     ULONG Index;
 
-    if (List->Count < 2 || FindWindowExW(NULL, NULL, L"DwmD3dCompositor", NULL) == NULL)
+    if (List->Count < 2 || !IsComposing())
     {
         skip("no Direct3D compositor composing several monitors\n");
         return;
