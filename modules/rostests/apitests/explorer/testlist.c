@@ -3,8 +3,10 @@
 
 extern void func_AddressCommand(void);
 extern void func_ExplorerPin(void);
+extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
+extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
 extern void func_StartOnSecondaryTaskbar(void);
@@ -18,8 +20,10 @@ const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
     { "ExplorerPin", func_ExplorerPin },
+    { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FolderNavigation", func_FolderNavigation },
     { "MinimizeTarget", func_MinimizeTarget },
+    { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },
     { "StartOnSecondaryTaskbar", func_StartOnSecondaryTaskbar },

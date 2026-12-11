@@ -11,6 +11,12 @@
 
 #define MAX_TASKBARS 16
 
+typedef struct _DISPLAY_AREAS
+{
+    ULONG Count;
+    RECT Rect[16];
+} DISPLAY_AREAS;
+
 typedef struct _TASKBAR
 {
     HWND TaskSwitch;
@@ -24,6 +30,33 @@ typedef struct _TASKBAR_SCAN
 } TASKBAR_SCAN;
 
 static BOOL g_TrayShown;
+
+static BOOL CALLBACK
+CountArea(HMONITOR Monitor, HDC Dc, LPRECT Rect, LPARAM Param)
+{
+    DISPLAY_AREAS *Areas = (DISPLAY_AREAS *)Param;
+    ULONG Index;
+
+    for (Index = 0; Index < Areas->Count; Index++)
+    {
+        if (EqualRect(&Areas->Rect[Index], Rect))
+            return TRUE;
+    }
+    if (Areas->Count < ARRAYSIZE(Areas->Rect))
+        Areas->Rect[Areas->Count++] = *Rect;
+    return TRUE;
+}
+
+/* A taskbar goes on each display area: displays duplicated over one area share it */
+static ULONG
+CountDisplayAreas(void)
+{
+    DISPLAY_AREAS Areas;
+
+    ZeroMemory(&Areas, sizeof(Areas));
+    EnumDisplayMonitors(NULL, NULL, CountArea, (LPARAM)&Areas);
+    return Areas.Count;
+}
 
 static VOID CALLBACK
 TrayShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
@@ -161,7 +194,7 @@ START_TEST(MinimizeTarget)
     ULONG Monitors, Index;
     UINT ShellHook;
 
-    Monitors = GetSystemMetrics(SM_CMONITORS);
+    Monitors = CountDisplayAreas();
     if (!FindWindowW(L"Shell_TrayWnd", NULL) || Monitors < 2 || !MultiMonitorTaskbars())
     {
         skip("no taskbar on each of several displays\n");

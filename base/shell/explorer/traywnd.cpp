@@ -889,10 +889,13 @@ class CSecondaryTrayWindow :
     /* The work area of the monitor ends where its taskbar begins */
     VOID SetWorkArea(BOOL bReserve)
     {
+        MONITORINFO mi = { sizeof(mi) };
         RECT rcTray, rcWork = m_rcMonitor;
 
         if (bReserve && GetWindowRect(&rcTray))
             SubtractRect(&rcWork, &m_rcMonitor, &rcTray);
+        if (GetMonitorInfoW(MonitorFromRect(&m_rcMonitor, MONITOR_DEFAULTTONULL), &mi) && EqualRect(&mi.rcWork, &rcWork))
+            return;
         SystemParametersInfoW(SPI_SETWORKAREA, 0, &rcWork, SPIF_SENDCHANGE);
     }
 
@@ -931,6 +934,37 @@ public:
         if (bRestoreWorkArea)
             SetWorkArea(FALSE);
         DestroyWindow();
+    }
+
+    BOOL IsOn(const RECT *prcMonitor)
+    {
+        return m_hWnd != NULL && EqualRect(&m_rcMonitor, prcMonitor);
+    }
+
+    /* The taskbar moved with its display when the displays were laid out again */
+    BOOL StaysOnItsDisplay(const RECT *prcMainMonitor, LONG Height)
+    {
+        MONITORINFO mi = { sizeof(mi) };
+        RECT rcTray;
+
+        if (m_hWnd == NULL || !GetWindowRect(&rcTray) || rcTray.bottom - rcTray.top != Height ||
+            !GetMonitorInfoW(MonitorFromRect(&rcTray, MONITOR_DEFAULTTONULL), &mi) || EqualRect(&mi.rcMonitor, prcMainMonitor))
+        {
+            return FALSE;
+        }
+        if (!EqualRect(&mi.rcMonitor, &m_rcMonitor))
+        {
+            m_rcMonitor = mi.rcMonitor;
+            SetWindowPos(NULL, m_rcMonitor.left, m_rcMonitor.bottom - Height, m_rcMonitor.right - m_rcMonitor.left, Height,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return TRUE;
+    }
+
+    VOID KeepWorkArea()
+    {
+        ATLASSERT(m_hWnd != NULL);
+        SetWorkArea(TRUE);
     }
 
     /* ITrayWindow */
@@ -1138,6 +1172,8 @@ class CTrayWindow :
     UINT m_SecondaryTrayCount;
     BOOL m_SecondaryTraysUpdating;
     BOOL m_SecondaryTraysStale;
+    BOOL m_DisplayChanging;
+    BOOL m_DisplayChangePending;
     HWND m_StartAnchor;
 
     CComPtr<IMenuBand>  m_StartMenuBand;
@@ -1196,6 +1232,8 @@ public:
         m_SecondaryTrayCount(0),
         m_SecondaryTraysUpdating(FALSE),
         m_SecondaryTraysStale(FALSE),
+        m_DisplayChanging(FALSE),
+        m_DisplayChangePending(FALSE),
         m_StartAnchor(NULL),
         m_Theme(NULL),
         m_Font(NULL),
@@ -2445,7 +2483,8 @@ ChangePos:
         if (m_PreviousMonitor != m_Monitor)
         {
             GetScreenRect(m_PreviousMonitor, &rcWorkArea);
-            SetMonitorWorkArea(m_PreviousMonitor, &rcWorkArea);
+            if (!HasSecondaryTrayOn(&rcWorkArea))
+                SetMonitorWorkArea(m_PreviousMonitor, &rcWorkArea);
         }
 
         rcTray = m_TrayRects[m_Position];
@@ -3457,16 +3496,67 @@ ChangePos:
         m_SecondaryTrayCount = 0;
     }
 
+    LONG GetSecondaryTrayHeight()
+    {
+        return IsPosHorizontal() && m_TraySize.cy > 0 ? m_TraySize.cy : GetDefaultTrayHeight();
+    }
+
+    BOOL HasSecondaryTrayOn(const RECT *prcMonitor)
+    {
+        for (UINT i = 0; i < m_SecondaryTrayCount; ++i)
+        {
+            ATLASSERT(m_SecondaryTrays[i] != NULL);
+            if (m_SecondaryTrays[i]->IsOn(prcMonitor))
+                return TRUE;
+        }
+        return FALSE;
+    }
+
+    /* A taskbar stays while its display does, so the display's work area never drops it */
+    VOID CloseMovedSecondaryTrays(BOOL bShown)
+    {
+        CComObject<CSecondaryTrayWindow> *Moved[TRAY_MAX_SECONDARY];
+        MONITORINFO miMain = { sizeof(miMain) };
+        LONG Height = GetSecondaryTrayHeight();
+        UINT i, Kept = 0, MovedCount = 0;
+
+        ATLASSERT(m_SecondaryTrayCount <= TRAY_MAX_SECONDARY);
+        for (i = 0; i < m_SecondaryTrayCount; ++i)
+        {
+            ATLASSERT(m_SecondaryTrays[i] != NULL);
+            if (bShown && GetMonitorInfoW(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), &miMain) &&
+                m_SecondaryTrays[i]->StaysOnItsDisplay(&miMain.rcMonitor, Height))
+                m_SecondaryTrays[Kept++] = m_SecondaryTrays[i];
+            else
+                Moved[MovedCount++] = m_SecondaryTrays[i];
+        }
+        ATLASSERT(Kept + MovedCount == m_SecondaryTrayCount);
+        for (i = Kept; i < m_SecondaryTrayCount; ++i)
+            m_SecondaryTrays[i] = NULL;
+        m_SecondaryTrayCount = Kept;
+        for (i = 0; i < MovedCount; ++i)
+        {
+            Moved[i]->Close(!bShown);
+            Moved[i]->Release();
+        }
+        for (i = 0; i < m_SecondaryTrayCount; ++i)
+            m_SecondaryTrays[i]->KeepWorkArea();
+    }
+
     BOOL AddSecondaryTray(HMONITOR hMonitor)
     {
-        MONITORINFO mi = { sizeof(mi) };
+        MONITORINFO mi = { sizeof(mi) }, miMain = { sizeof(miMain) };
+        HMONITOR hMainMonitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
         CComObject<CSecondaryTrayWindow> *Tray = NULL;
-        LONG Height = IsPosHorizontal() && m_TraySize.cy > 0 ? m_TraySize.cy : GetDefaultTrayHeight();
+        LONG Height = GetSecondaryTrayHeight();
 
         if (m_SecondaryTrayCount == TRAY_MAX_SECONDARY)
             return FALSE;
-        if (hMonitor == MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST) || !GetMonitorInfoW(hMonitor, &mi))
+        if (hMonitor == hMainMonitor || !GetMonitorInfoW(hMonitor, &mi) || !GetMonitorInfoW(hMainMonitor, &miMain) ||
+            EqualRect(&mi.rcMonitor, &miMain.rcMonitor) || HasSecondaryTrayOn(&mi.rcMonitor))
+        {
             return TRUE;
+        }
         /* TODO: a secondary taskbar follows the main taskbar's edge and auto-hide state */
         if (FAILED_UNEXPECTEDLY(CComObject<CSecondaryTrayWindow>::CreateInstance(&Tray)))
             return TRUE;
@@ -3498,9 +3588,11 @@ ChangePos:
         m_SecondaryTraysUpdating = TRUE;
         do
         {
+            BOOL bShown = MultiMonitorTaskbarsEnabled();
+
             m_SecondaryTraysStale = FALSE;
-            DestroySecondaryTrays();
-            if (MultiMonitorTaskbarsEnabled())
+            CloseMovedSecondaryTrays(bShown);
+            if (bShown)
                 EnumDisplayMonitors(NULL, NULL, AddSecondaryTrayProc, reinterpret_cast<LPARAM>(this));
         } while (m_SecondaryTraysStale);
         m_SecondaryTraysUpdating = FALSE;
@@ -3635,16 +3727,29 @@ ChangePos:
 
     LRESULT OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        /* Refresh workareas */
-        RecomputeAllWorkareas();
+        /* Setting a work area waits on every window and takes the next display change in: that one is handled after */
+        if (m_DisplayChanging)
+        {
+            m_DisplayChangePending = TRUE;
+            return TRUE;
+        }
+        m_DisplayChanging = TRUE;
+        do
+        {
+            m_DisplayChangePending = FALSE;
 
-        /* Load the saved tray window settings */
-        RegLoadSettings();
+            /* Refresh workareas */
+            RecomputeAllWorkareas();
 
-        /* Move the tray window to the right position and resize it if necessary */
-        CheckTrayWndPosition();
+            /* Load the saved tray window settings */
+            RegLoadSettings();
 
-        UpdateSecondaryTrays();
+            /* Move the tray window to the right position and resize it if necessary */
+            CheckTrayWndPosition();
+
+            UpdateSecondaryTrays();
+        } while (m_DisplayChangePending);
+        m_DisplayChanging = FALSE;
         return TRUE;
     }
 
