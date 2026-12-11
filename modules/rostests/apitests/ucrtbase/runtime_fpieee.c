@@ -4133,6 +4133,29 @@ static void TriggerAddInvalid(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerAddUnderflow(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long PositiveLeft = 0x0004000000000000ULL;
+    static volatile unsigned long long NegativeLeft = 0x8004000000000000ULL;
+    static volatile unsigned long long PositiveRight = 0x0004000000000000ULL;
+    static volatile unsigned long long NegativeRight = 0x8004000000000000ULL;
+    const volatile unsigned long long *Left = Negative ? &NegativeLeft : &PositiveLeft;
+    const volatile unsigned long long *Right = Negative ? &NegativeRight : &PositiveRight;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movsd (%[right]), %%xmm1\n\t"
+                         "addsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "r" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(Negative ? 0x8008000000000000ULL : 0x0008000000000000ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerAddOverflow(void)
 {
 #if defined(_M_AMD64)
@@ -4448,6 +4471,29 @@ static void TriggerSubtractInvalid(void)
 
     memcpy(&PositiveInfinity, &PositiveInfinityBits, sizeof(PositiveInfinity));
     DivideSink = PositiveInfinity - PositiveInfinity;
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSubtractUnderflow(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long PositiveLeft = 0x0004000000000000ULL;
+    static volatile unsigned long long NegativeLeft = 0x8004000000000000ULL;
+    static volatile unsigned long long PositiveRight = 0x0004000000000000ULL;
+    static volatile unsigned long long NegativeRight = 0x8004000000000000ULL;
+    const volatile unsigned long long *Left = Negative ? &NegativeLeft : &PositiveLeft;
+    const volatile unsigned long long *Right = Negative ? &PositiveRight : &NegativeRight;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movsd (%[right]), %%xmm1\n\t"
+                         "subsd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "r" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(Negative ? 0x8008000000000000ULL : 0x0008000000000000ULL);
 #endif
 }
 
@@ -5646,6 +5692,8 @@ START_TEST(runtime_fpieee_child)
                 else
                     TriggerAddSingleUnderflow(strstr(Mode, "neg") != NULL);
             }
+            else if (strstr(Mode, "underflow") != NULL)
+                TriggerAddUnderflow(strstr(Mode, "neg") != NULL);
             else if (strstr(Mode, "addpd") != NULL && strstr(Mode, "ovf") != NULL)
                 TriggerPackedAddDoubleOverflow();
             else if (strstr(Mode, "addps") != NULL && strstr(Mode, "ovf") != NULL)
@@ -5774,6 +5822,8 @@ START_TEST(runtime_fpieee_child)
                 else
                     TriggerSubtractSingleUnderflow(strstr(Mode, "neg") != NULL);
             }
+            else if (strstr(Mode, "underflow") != NULL)
+                TriggerSubtractUnderflow(strstr(Mode, "neg") != NULL);
             else if (strstr(Mode, "subpd") != NULL && strstr(Mode, "ovf") != NULL)
                 TriggerPackedSubtractDoubleOverflow();
             else if (strstr(Mode, "subps") != NULL && strstr(Mode, "ovf") != NULL)
@@ -6438,6 +6488,15 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "addpdunderflowrawkeepresume", "raw:c0000093:0:0:-1:1:20000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004000000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:6000000000000000:0;");
     RunFpieeeCase(ExePath, "subpdunderflowrawexecute", "raw:c0000093:0:0:1:1:40000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004800000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "subpdunderflowrawkeepresume", "raw:c0000093:0:0:-1:1:40000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004800000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:6000000000000000:0;");
+
+    RunFpieeeCase(ExePath, "addunderflowrawexecute", "raw:c0000093:0:0:1:1:20000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004000000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "addunderflowrawkeepresume", "raw:c0000093:0:0:-1:1:20000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004000000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:6000000000000000:0;");
+    RunFpieeeCase(ExePath, "addunderflownegrawexecute", "raw:c0000093:0:0:1:1:20000000020000000e000000020000000000000000000480000000000000000003000000000000000000000000000000000000000000048000000000000000000300000000000000000000000000000000000000000000e0000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "addunderflownegrawkeepresume", "raw:c0000093:0:0:-1:1:20000000020000000e000000020000000000000000000480000000000000000003000000000000000000000000000000000000000000048000000000000000000300000000000000000000000000000000000000000000e0000000000000000003000000000000000000000000000000:e000000000000000:0;");
+    RunFpieeeCase(ExePath, "subunderflowrawexecute", "raw:c0000093:0:0:1:1:40000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004800000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "subunderflowrawkeepresume", "raw:c0000093:0:0:-1:1:40000000020000000e00000002000000000000000000040000000000000000000300000000000000000000000000000000000000000004800000000000000000030000000000000000000000000000000000000000000060000000000000000003000000000000000000000000000000:6000000000000000:0;");
+    RunFpieeeCase(ExePath, "subunderflownegrawexecute", "raw:c0000093:0:0:1:1:40000000020000000e000000020000000000000000000480000000000000000003000000000000000000000000000000000000000000040000000000000000000300000000000000000000000000000000000000000000e0000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "subunderflownegrawkeepresume", "raw:c0000093:0:0:-1:1:40000000020000000e000000020000000000000000000480000000000000000003000000000000000000000000000000000000000000040000000000000000000300000000000000000000000000000000000000000000e0000000000000000003000000000000000000000000000000:e000000000000000:0;");
     RunFpieeeCase(ExePath, "sqrtpdinexactrawexecute", "raw:c000008f:0:0:1:1:a000000001000000090000000100000000000000000000400000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000cd3b7f669ea0f63f000000000000000003000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "sqrtpdinexactrawkeepresume", "raw:c000008f:0:0:-1:1:a000000001000000090000000100000000000000000000400000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000cd3b7f669ea0f63f000000000000000003000000000000000000000000000000:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "sqrtpdlane1inexactrawexecute", "raw:c000008f:0:0:1:1:a000000001000000090000000100000000000000000000400000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000cd3b7f669ea0f63f000000000000000003000000000000000000000000000000:0:1;");
