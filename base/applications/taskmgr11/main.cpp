@@ -934,6 +934,7 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        RemovePropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
         PostQuitMessage(0);
         return 0;
     }

@@ -248,7 +248,7 @@ static BOOL CALLBACK FindTaskManagerFrame(HWND Window, LPARAM Param)
 {
     struct TaskManagerFrame *Frame = (void *)Param;
     WCHAR ClassName[32];
-    DWORD ProcessId;
+    DWORD ProcessId = 0;
 
     GetWindowThreadProcessId(Window, &ProcessId);
     if (ProcessId != Frame->ProcessId || !GetClassNameW(Window, ClassName, ARRAYSIZE(ClassName)) ||
