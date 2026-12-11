@@ -484,6 +484,99 @@ TestArrangement(ARRANGE_SET *Set, PCSTR Name, LONG MainX, LONG MainY, LONG SideX
     TestMaximize(Name, SideX == 0 && SideY == 0 ? &Main : &Side, SideX == 0 && SideY == 0 ? MainMonitor : SideMonitor);
 }
 
+static HWND
+CreateOnDisplay(const RECT *Display, LONG Offset, INT Show)
+{
+    HWND Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, Display->left + Offset, Display->top + Offset, 300, 200,
+                               NULL, NULL, NULL, NULL);
+
+    if (Wnd != NULL)
+        ShowWindow(Wnd, Show);
+    return Wnd;
+}
+
+static RECT
+RestoreRect(HWND Wnd)
+{
+    WINDOWPLACEMENT Placement;
+    RECT Empty = { 0 };
+
+    Placement.length = sizeof(Placement);
+    return GetWindowPlacement(Wnd, &Placement) ? Placement.rcNormalPosition : Empty;
+}
+
+static void
+TestWindowsFollow(ARRANGE_SET *Set)
+{
+    HWND Normal, Maximized, Minimized;
+    RECT Side, Moved, Window, Expected, MaximizedRestore, MinimizedRestore;
+    HMONITOR SideMonitor;
+    LONG Result;
+
+    Set->Modes[Set->MainMode].sourceMode.position.x = 0;
+    Set->Modes[Set->MainMode].sourceMode.position.y = 0;
+    Set->Modes[Set->SideMode].sourceMode.position.x = Set->MainWidth;
+    Set->Modes[Set->SideMode].sourceMode.position.y = 0;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "windows follow: placing the other display right of the main one returned %ld\n", Result);
+    if (Result != ERROR_SUCCESS)
+        return;
+    SetRect(&Side, Set->MainWidth, 0, Set->MainWidth + Set->SideWidth, Set->SideHeight);
+    SetRect(&Moved, 0, Set->MainHeight, Set->SideWidth, Set->MainHeight + Set->SideHeight);
+    Normal = CreateOnDisplay(&Side, 100, SW_SHOWNORMAL);
+    Maximized = CreateOnDisplay(&Side, 120, SW_SHOWMAXIMIZED);
+    Minimized = CreateOnDisplay(&Side, 140, SW_SHOWMINIMIZED);
+    ok(Normal != NULL && Maximized != NULL && Minimized != NULL, "windows follow: CreateWindowEx failed with %lu\n",
+       GetLastError());
+    if (Normal == NULL || Maximized == NULL || Minimized == NULL)
+        goto Cleanup;
+    PumpMessages();
+    GetWindowRect(Normal, &Expected);
+    OffsetRect(&Expected, Moved.left - Side.left, Moved.top - Side.top);
+    MaximizedRestore = RestoreRect(Maximized);
+    OffsetRect(&MaximizedRestore, Moved.left - Side.left, Moved.top - Side.top);
+    MinimizedRestore = RestoreRect(Minimized);
+    OffsetRect(&MinimizedRestore, Moved.left - Side.left, Moved.top - Side.top);
+
+    Set->Modes[Set->SideMode].sourceMode.position.x = Moved.left;
+    Set->Modes[Set->SideMode].sourceMode.position.y = Moved.top;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "windows follow: placing the other display below the main one returned %ld\n", Result);
+    if (Result != ERROR_SUCCESS)
+        goto Cleanup;
+    SideMonitor = MonitorFromRect(&Moved, MONITOR_DEFAULTTONULL);
+    ok(SideMonitor != NULL, "windows follow: no monitor at %s\n", wine_dbgstr_rect(&Moved));
+
+    GetWindowRect(Normal, &Window);
+    ok(EqualRect(&Window, &Expected), "windows follow: a window of the display that moved from %s to %s is at %s, expected %s\n",
+       wine_dbgstr_rect(&Side), wine_dbgstr_rect(&Moved), wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Expected));
+    GetWindowRect(Maximized, &Window);
+    ok(IsZoomed(Maximized) && MonitorFromWindow(Maximized, MONITOR_DEFAULTTONULL) == SideMonitor,
+       "windows follow: a maximized window of the display that moved to %s is at %s\n", wine_dbgstr_rect(&Moved),
+       wine_dbgstr_rect(&Window));
+    Window = RestoreRect(Maximized);
+    ok(EqualRect(&Window, &MaximizedRestore), "windows follow: the maximized window restores to %s, expected %s\n",
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&MaximizedRestore));
+    Window = RestoreRect(Minimized);
+    ok(IsIconic(Minimized) && EqualRect(&Window, &MinimizedRestore),
+       "windows follow: the minimized window restores to %s, expected %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&MinimizedRestore));
+    ShowWindow(Minimized, SW_RESTORE);
+    GetWindowRect(Minimized, &Window);
+    ok(MonitorFromWindow(Minimized, MONITOR_DEFAULTTONULL) == SideMonitor,
+       "windows follow: the minimized window restored to %s, off the display at %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&Moved));
+
+Cleanup:
+    if (Normal != NULL)
+        DestroyWindow(Normal);
+    if (Maximized != NULL)
+        DestroyWindow(Maximized);
+    if (Minimized != NULL)
+        DestroyWindow(Minimized);
+    PumpMessages();
+}
+
 static void
 TestClosedLayout(ARRANGE_SET *Set, PCSTR Name, LONG SideX, LONG SideY, LONG ClosedX, LONG ClosedY)
 {
@@ -833,6 +926,7 @@ START_TEST(MonitorArrange)
         TestArrangement(&Set, "right and higher", 0, 0, Set.MainWidth, -Half);
         TestClosedLayout(&Set, "gap", Set.MainWidth + 64, 0, Set.MainWidth, 0);
         TestClosedLayout(&Set, "overlap", Set.MainWidth / 2, 0, Set.MainWidth, 0);
+        TestWindowsFollow(&Set);
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
         TestSideLeaves(&Set);
         TestDuplicatedMain(&Set);

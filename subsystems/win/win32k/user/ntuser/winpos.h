@@ -66,6 +66,7 @@ BOOLEAN FASTCALL co_WinPosSetWindowPosSilent(PWND Wnd, INT x, INT y, INT cx, INT
 BOOLEAN FASTCALL co_WinPosShowWindow(PWND Window, INT Cmd);
 BOOL FASTCALL co_WinPosUpdateMaximized(PWND Window);
 BOOL FASTCALL co_WinPosMoveOntoMonitor(PWND Window);
+BOOL FASTCALL co_WinPosFollowMonitor(PWND Window, LONG Dx, LONG Dy);
 VOID FASTCALL IntUpdateMaximizedWindows(PWND DesktopWindow);
 BOOL FASTCALL co_WinPosUpdateFrame(PWND Window, INT Caption, INT Menu, INT Border);
 void FASTCALL co_WinPosSendSizeMove(PWND Window, BOOL ForceRestored);
