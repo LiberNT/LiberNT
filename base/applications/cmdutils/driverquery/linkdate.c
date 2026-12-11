@@ -9,7 +9,9 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winnls.h>
-#include <winsvc.h>
+#include <string.h>
+
+#include "imageinfo.h"
 
 #ifndef IMAGE_DEBUG_TYPE_REPRO
 #define IMAGE_DEBUG_TYPE_REPRO 16
@@ -67,13 +69,41 @@ HasLinkTimestamp(HANDLE File, WORD SectionCount, IMAGE_DATA_DIRECTORY Debug)
     return FALSE;
 }
 
+static VOID
+ReadImageSizes(HANDLE File, WORD SectionCount, DWORD Alignment, DRIVER_IMAGE_SIZES *Sizes)
+{
+    DRIVER_IMAGE_SIZES Result = { 0 };
+    IMAGE_SECTION_HEADER Section;
+    ULONGLONG Size;
+    UINT Index;
+
+    if (!Alignment)
+        return;
+    for (Index = 0; Index < SectionCount; ++Index)
+    {
+        if (!ReadRecord(File, &Section, sizeof(Section)))
+            return;
+        Size = ((ULONGLONG)Section.Misc.VirtualSize + Alignment - 1) / Alignment * Alignment;
+        if (!memcmp(Section.Name, "PAGE", 4))
+            Result.Paged += Size;
+        else if (!memcmp(Section.Name, "INIT", 4))
+            Result.Init += Size;
+        else if (Section.Characteristics & IMAGE_SCN_CNT_CODE)
+            Result.Code += Size;
+        else if (Section.Characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA)
+            Result.Bss += Size;
+    }
+    Result.SizesValid = TRUE;
+    *Sizes = Result;
+}
+
 static DWORD
-ReadLinkTimestamp(HANDLE File)
+ReadImageHeaders(HANDLE File, DRIVER_IMAGE_SIZES *Sizes)
 {
     IMAGE_DOS_HEADER Dos;
     IMAGE_FILE_HEADER Header;
     IMAGE_DATA_DIRECTORY Debug = { 0 };
-    DWORD Signature, ReadSize;
+    DWORD Signature, ReadSize, Alignment;
     LONGLONG SectionOffset;
     union
     {
@@ -85,8 +115,7 @@ ReadLinkTimestamp(HANDLE File)
     if (!ReadRecord(File, &Dos, sizeof(Dos)) || Dos.e_magic != IMAGE_DOS_SIGNATURE ||
         Dos.e_lfanew < (LONG)sizeof(Dos) || !SeekFile(File, Dos.e_lfanew) ||
         !ReadRecord(File, &Signature, sizeof(Signature)) || Signature != IMAGE_NT_SIGNATURE ||
-        !ReadRecord(File, &Header, sizeof(Header)) ||
-        !Header.TimeDateStamp || Header.TimeDateStamp == MAXDWORD)
+        !ReadRecord(File, &Header, sizeof(Header)))
         return 0;
 
     ReadSize = min(Header.SizeOfOptionalHeader, sizeof(Optional));
@@ -94,6 +123,9 @@ ReadLinkTimestamp(HANDLE File)
         return 0;
     if (Optional.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
     {
+        if (ReadSize < FIELD_OFFSET(IMAGE_OPTIONAL_HEADER32, FileAlignment))
+            return 0;
+        Alignment = Optional.Pe32.SectionAlignment;
         if (ReadSize >= FIELD_OFFSET(IMAGE_OPTIONAL_HEADER32, DataDirectory) +
                         (IMAGE_DIRECTORY_ENTRY_DEBUG + 1) * sizeof(Debug) &&
             Optional.Pe32.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_DEBUG)
@@ -101,6 +133,9 @@ ReadLinkTimestamp(HANDLE File)
     }
     else if (Optional.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
     {
+        if (ReadSize < FIELD_OFFSET(IMAGE_OPTIONAL_HEADER64, FileAlignment))
+            return 0;
+        Alignment = Optional.Pe64.SectionAlignment;
         if (ReadSize >= FIELD_OFFSET(IMAGE_OPTIONAL_HEADER64, DataDirectory) +
                         (IMAGE_DIRECTORY_ENTRY_DEBUG + 1) * sizeof(Debug) &&
             Optional.Pe64.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_DEBUG)
@@ -112,21 +147,26 @@ ReadLinkTimestamp(HANDLE File)
     }
 
     SectionOffset = (LONGLONG)Dos.e_lfanew + sizeof(Signature) + sizeof(Header) + Header.SizeOfOptionalHeader;
-    if (!SeekFile(File, SectionOffset) || !HasLinkTimestamp(File, Header.NumberOfSections, Debug))
+    if (Sizes && SeekFile(File, SectionOffset))
+        ReadImageSizes(File, Header.NumberOfSections, Alignment, Sizes);
+    if (!Header.TimeDateStamp || Header.TimeDateStamp == MAXDWORD ||
+        !SeekFile(File, SectionOffset) || !HasLinkTimestamp(File, Header.NumberOfSections, Debug))
         return 0;
     return Header.TimeDateStamp;
 }
 
-static HANDLE
-OpenDriverImage(PCWSTR Command)
+static BOOL
+ResolveDriverPath(PCWSTR Command, PWSTR FullPath, DWORD Capacity)
 {
-    WCHAR Expanded[MAX_PATH], FullPath[MAX_PATH];
+    WCHAR Expanded[MAX_PATH];
     PWSTR Path = Expanded;
-    DWORD Size;
+    DWORD Size, Length;
 
+    if (!Command)
+        return FALSE;
     Size = ExpandEnvironmentStringsW(Command, Expanded, ARRAYSIZE(Expanded));
     if (!Size || Size > ARRAYSIZE(Expanded))
-        return INVALID_HANDLE_VALUE;
+        return FALSE;
     if (*Path == L'\"' && Size > 2 && Expanded[Size - 2] == L'\"')
     {
         Expanded[Size - 2] = UNICODE_NULL;
@@ -137,66 +177,49 @@ OpenDriverImage(PCWSTR Command)
     if (!_wcsnicmp(Path, L"\\SystemRoot\\", 12))
         Path += 12;
     if (!*Path || *Path == L'\\')
-        return INVALID_HANDLE_VALUE;
-    if (Path[1] != L':')
+        return FALSE;
+
+    Length = wcslen(Path);
+    if (Path[1] == L':')
     {
-        Size = GetSystemWindowsDirectoryW(FullPath, ARRAYSIZE(FullPath));
-        if (!Size || Size >= ARRAYSIZE(FullPath) || wcslen(Path) + 2 > ARRAYSIZE(FullPath) - Size)
-            return INVALID_HANDLE_VALUE;
-        FullPath[Size++] = L'\\';
-        wcscpy(FullPath + Size, Path);
-        Path = FullPath;
-    }
-    else if (Path[2] != L'\\')
-    {
-        return INVALID_HANDLE_VALUE;
+        if (Path[2] != L'\\' || Length >= Capacity)
+            return FALSE;
+        wcscpy(FullPath, Path);
+        return TRUE;
     }
 
-    return CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-}
-
-static DWORD
-QueryDriverTimestamp(SC_HANDLE Manager, PCWSTR Name)
-{
-    HANDLE Heap = GetProcessHeap(), File;
-    SC_HANDLE Service;
-    QUERY_SERVICE_CONFIGW *Config;
-    DWORD Needed, Timestamp = 0;
-
-    Service = OpenServiceW(Manager, Name, SERVICE_QUERY_CONFIG);
-    if (!Service)
-        return 0;
-    if (!QueryServiceConfigW(Service, NULL, 0, &Needed) && GetLastError() == ERROR_INSUFFICIENT_BUFFER)
+    Size = GetSystemWindowsDirectoryW(FullPath, Capacity);
+    if (!Size || Size >= Capacity || Length + 2 > Capacity - Size)
     {
-        Config = HeapAlloc(Heap, 0, Needed);
-        if (Config)
-        {
-            if (QueryServiceConfigW(Service, Config, Needed, &Needed))
-            {
-                File = OpenDriverImage(Config->lpBinaryPathName);
-                if (File != INVALID_HANDLE_VALUE)
-                {
-                    if (GetFileType(File) == FILE_TYPE_DISK)
-                        Timestamp = ReadLinkTimestamp(File);
-                    CloseHandle(File);
-                }
-            }
-            HeapFree(Heap, 0, Config);
-        }
+        FullPath[0] = UNICODE_NULL;
+        return FALSE;
     }
-    CloseServiceHandle(Service);
-    return Timestamp;
+    FullPath[Size++] = L'\\';
+    wcscpy(FullPath + Size, Path);
+    return TRUE;
 }
 
 VOID
-GetDriverLinkDate(SC_HANDLE Manager, PCWSTR Name, PWSTR Date, DWORD DateLength)
+GetDriverImageInfo(PCWSTR ConfiguredPath, PWSTR Path, DWORD PathLength,
+                   PWSTR Date, DWORD DateLength, DRIVER_IMAGE_SIZES *Sizes)
 {
-    DWORD Timestamp = QueryDriverTimestamp(Manager, Name);
+    HANDLE File;
+    DWORD Timestamp = 0;
     ULARGE_INTEGER Ticks;
     FILETIME FileTime;
     SYSTEMTIME UTC, Local;
     int Length;
+
+    if (!ResolveDriverPath(ConfiguredPath, Path, PathLength))
+        return;
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        if (GetFileType(File) == FILE_TYPE_DISK)
+            Timestamp = ReadImageHeaders(File, Sizes);
+        CloseHandle(File);
+    }
 
     if (!Timestamp)
         return;

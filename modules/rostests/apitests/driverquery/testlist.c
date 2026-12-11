@@ -11,11 +11,13 @@
 extern void func_formats(void);
 extern void func_installation(void);
 extern void func_options(void);
+extern void func_verbose(void);
 
 const struct test winetest_testlist[] =
 {
     { "formats", func_formats },
     { "installation", func_installation },
     { "options", func_options },
+    { "verbose", func_verbose },
     { 0, 0 }
 };
