@@ -59,6 +59,11 @@ extern ULONG ExpUnicodeCaseTableDataOffset;
 
 extern PVOID ExpNlsSectionPointer;
 
+CODE_SEG("INIT")
+BOOLEAN
+NTAPI
+ExpCreateNlsDirectory(VOID);
+
 extern EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
 
 extern ULONG NtGlobalFlag;

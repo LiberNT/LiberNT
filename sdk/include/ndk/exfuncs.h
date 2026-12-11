@@ -348,6 +348,17 @@ NtPulseEvent(
 NTSYSCALLAPI
 NTSTATUS
 NTAPI
+NtGetNlsSectionPtr(
+    _In_ ULONG SectionType,
+    _In_ ULONG SectionData,
+    _Out_opt_ PVOID *SectionObject,
+    _Out_opt_ PVOID *BaseAddress,
+    _Out_opt_ PSIZE_T ViewSize
+);
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
 NtQueryDefaultLocale(
     _In_ BOOLEAN UserProfile,
     _Out_ PLCID DefaultLocaleId
