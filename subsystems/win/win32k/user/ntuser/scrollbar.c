@@ -197,6 +197,9 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
          return FALSE;
    }
 
+   /* A Kvantum theme without scroll arrows gives the whole bar to the track */
+   if (gspv.lntscroll.bNoArrows)
+      Thumb = 0;
    ThumbPos = Thumb;
    // Calculate Thumb
    if(cxy <= (2 * Thumb))
@@ -217,6 +220,7 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
    else
    {
       ThumbBox = pSBData->page ? MINTRACKTHUMB : UserGetSystemMetrics(SM_CXHTHUMB);
+      ThumbBox = max(ThumbBox, EngMulDiv(gspv.lntscroll.iMinThumb, (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : 96, 96));
       cxy -= (2 * Thumb);
       if(cxy >= ThumbBox)
       {
@@ -737,6 +741,7 @@ co_IntGetScrollBarInfo(PWND Window, LONG idObject, PSCROLLBARINFO psbi)
    IntCalculateThumb(Window, Bar, sbi, pSBData);
 
    RtlCopyMemory(psbi, sbi, sizeof(*psbi));
+   psbi->cbSize = sizeof(*psbi);
 
     // Scrollbar state
     psbi->rgstate[0] = 0;

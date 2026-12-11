@@ -91,7 +91,7 @@ IntGdiCreateDC(PUNICODE_STRING Driver,
 /* Stock objects */
 
 VOID FASTCALL
-IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, BOOL UpdateDefaults);
+IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, FLONG Tables);
 
 HGDIOBJ FASTCALL
 IntGetSysColorBrush(INT Object);

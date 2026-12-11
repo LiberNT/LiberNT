@@ -2503,6 +2503,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       {
          Window->head.pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
       }
+      IntCompositionOnWindowHide(Window);
       Window->style &= ~WS_VISIBLE; //IntSetStyle( Window, 0, WS_VISIBLE );
       Window->head.pti->cVisWindows--;
       IntNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
