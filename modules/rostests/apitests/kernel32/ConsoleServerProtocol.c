@@ -1739,6 +1739,140 @@ Cleanup:
     NtClose(State.Server);
 }
 
+static VOID
+TestConnectBeforeServerInformation(VOID)
+{
+    union
+    {
+        CD_IO_DESCRIPTOR Descriptor;
+        UCHAR Bytes[1024];
+    } Message;
+    CD_IO_SERVER_INFORMATION Information;
+    CD_CONNECTION_INFORMATION Connection;
+    STARTUPINFOEXW Startup = { { sizeof(Startup) } };
+    PROCESS_INFORMATION Process;
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
+    HANDLE Server, Reference, Event, InputEvent, Early;
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    IO_STATUS_BLOCK Iosb;
+    BOOL Disconnected = FALSE;
+    DWORD ExitCode = 0xffffffff;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
+    if (!Server)
+        return;
+    Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    InputEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Reference = OpenConDrv(L"\\Reference", Server, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT);
+
+    RtlInitUnicodeString(&Name, L"\\Input");
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, Server, NULL);
+    Status = NtOpenFile(&Early, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &Attributes, &Iosb,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_ntstatus(Status, STATUS_INVALID_DEVICE_STATE);
+    if (NT_SUCCESS(Status))
+        NtClose(Early);
+
+    Status = NtDeviceIoControlFile(Server, Event, NULL, NULL, &Iosb, IOCTL_CONDRV_READ_IO, NULL, 0, &Message, sizeof(Message));
+    ok_ntstatus(Status, STATUS_PENDING);
+    InitializeProcThreadAttributeList(NULL, 1, 0, &Size);
+    Startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, Size);
+    ok(InitializeProcThreadAttributeList(Startup.lpAttributeList, 1, 0, &Size), "InitializeProcThreadAttributeList failed: %lu\n", GetLastError());
+    ok(UpdateProcThreadAttribute(Startup.lpAttributeList, 0, ProcThreadAttributeValue(10, FALSE, TRUE, FALSE),
+                                 &Reference, sizeof(Reference), NULL, NULL),
+       "UpdateProcThreadAttribute(console reference) failed: %lu\n", GetLastError());
+    if (Status != STATUS_PENDING || !Reference)
+    {
+        if (Status == STATUS_PENDING)
+        {
+            CancelIoEx(Server, NULL);
+            WaitForSingleObject(Event, INFINITE);
+        }
+        goto Cleanup;
+    }
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" ConsoleServerProtocol connectchild", Path);
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
+                        &Startup.StartupInfo, &Process))
+    {
+        ok(FALSE, "CreateProcess failed: %lu\n", GetLastError());
+        CancelIoEx(Server, NULL);
+        WaitForSingleObject(Event, INFINITE);
+        goto Cleanup;
+    }
+    CloseHandle(Process.hThread);
+
+    {
+        HANDLE Objects[2] = { Event, Process.hProcess };
+
+        if (WaitForMultipleObjects(2, Objects, FALSE, INFINITE) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "The child exited without connecting\n");
+            CancelIoEx(Server, NULL);
+            WaitForSingleObject(Event, INFINITE);
+            CloseHandle(Process.hProcess);
+            goto Cleanup;
+        }
+    }
+    ok_ntstatus(Iosb.Status, STATUS_SUCCESS);
+    ok_long(Message.Descriptor.Function, CONSOLE_IO_CONNECT);
+    ok(Message.Descriptor.Process == GetProcessId(Process.hProcess), "CONNECT is from process %I64u, the child is %lu\n",
+       (ULONGLONG)Message.Descriptor.Process, GetProcessId(Process.hProcess));
+
+    Information.InputAvailableEvent = InputEvent;
+    Status = Ioctl(Server, Event, IOCTL_CONDRV_SET_SERVER_INFORMATION, &Information, sizeof(Information), NULL, 0, &Iosb);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    Connection.Process = COOKIE_PROCESS;
+    Connection.Input = COOKIE_INPUT;
+    Connection.Output = COOKIE_OUTPUT;
+    Status = Complete(Server, Event, &Message.Descriptor.Identifier, STATUS_SUCCESS, sizeof(Connection),
+                      &Connection, sizeof(Connection));
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    while (!Disconnected)
+    {
+        Status = NtDeviceIoControlFile(Server, Event, NULL, NULL, &Iosb, IOCTL_CONDRV_READ_IO, NULL, 0, &Message, sizeof(Message));
+        if (Status == STATUS_PENDING)
+        {
+            WaitForSingleObject(Event, INFINITE);
+            Status = Iosb.Status;
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            ok(FALSE, "READ_IO failed: 0x%lx\n", Status);
+            break;
+        }
+        if (Message.Descriptor.Function == CONSOLE_IO_DISCONNECT)
+        {
+            ok(Message.Descriptor.Process == COOKIE_PROCESS, "DISCONNECT carries process %I64u\n",
+               (ULONGLONG)Message.Descriptor.Process);
+            Disconnected = TRUE;
+            break;
+        }
+        ok_long(Message.Descriptor.Function, CONSOLE_IO_USER_DEFINED);
+        Status = Complete(Server, Event, &Message.Descriptor.Identifier, STATUS_NOT_IMPLEMENTED, 0, NULL, 0);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+    }
+    ok(Disconnected, "The client never disconnected\n");
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    GetExitCodeProcess(Process.hProcess, &ExitCode);
+    ok_long(ExitCode, 0);
+    CloseHandle(Process.hProcess);
+
+Cleanup:
+    HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
+    if (Reference)
+        NtClose(Reference);
+    CloseHandle(InputEvent);
+    CloseHandle(Event);
+    NtClose(Server);
+}
+
 START_TEST(ConsoleServerProtocol)
 {
     HANDLE Server;
@@ -1750,6 +1884,8 @@ START_TEST(ConsoleServerProtocol)
         ExitProcess(RunChildSteps());
         return;
     }
+    if (Count >= 3 && !strcmp(Arguments[2], "connectchild"))
+        ExitProcess(0);
     if (Count >= 5 && !strcmp(Arguments[2], "stdchild"))
     {
         ExitProcess(RunStdChild((HANDLE)(ULONG_PTR)_strtoui64(Arguments[3], NULL, 10),
@@ -1769,4 +1905,5 @@ START_TEST(ConsoleServerProtocol)
         RunServer(Server);
     TestServedByAnotherProcess();
     TestStandaloneHost();
+    TestConnectBeforeServerInformation();
 }
