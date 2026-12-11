@@ -118,6 +118,8 @@ public:
     HRESULT OnDefaultCommand(IShellView *view);
     void OnNavigationItem(IShellItem *item, BOOL newTab);
     void PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    int NavigationPinSlot(HWND tree, POINT screen) const;
+    HRESULT InsertNavigationPins(const CabinetPinKeys &folders, int index);
     void OnViewEvent(DISPID dispid);
 
     void OnTabSelect(int index) override;
@@ -182,7 +184,8 @@ private:
     void CreateNavigationPane();
     void LoadNavigationRoots();
     void LoadNavigationPins();
-    void ReloadNavigationRoots();
+    void ReloadNavigationRoots(BOOL force = FALSE);
+    void RevokeNavigationDrop();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
@@ -256,6 +259,8 @@ private:
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
     IShellItem *m_NavigationSeparator;
+    HWND m_NavigationDropWindow;
+    IDropTarget *m_NavigationDropTarget;
     CabinetPinKeys m_NavigationPins;
     BOOL m_QuickAccess;
     HWND m_FocusSave;

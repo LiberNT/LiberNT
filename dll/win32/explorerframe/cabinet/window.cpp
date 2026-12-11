@@ -162,6 +162,8 @@ CCabinetWindow::CCabinetWindow() :
     m_Navigation(NULL),
     m_NavigationWindow(NULL),
     m_NavigationSeparator(NULL),
+    m_NavigationDropWindow(NULL),
+    m_NavigationDropTarget(NULL),
     m_QuickAccess(TRUE),
     m_FocusSave(NULL),
     m_ViewWheelDelta(0),
@@ -202,6 +204,7 @@ CCabinetWindow::~CCabinetWindow()
         DeleteObject(m_DetailsBitmap);
     if (m_TitleFont)
         DeleteObject(m_TitleFont);
+    RevokeNavigationDrop();
     if (m_NavigationSeparator)
         m_NavigationSeparator->Release();
     for (UINT i = 0; i < _countof(m_Images); i++)
@@ -1906,10 +1909,10 @@ CCabinetWindow::LoadNavigationRoots()
 }
 
 void
-CCabinetWindow::ReloadNavigationRoots()
+CCabinetWindow::ReloadNavigationRoots(BOOL force)
 {
     BOOL enabled = QuickAccessEnabled();
-    if (!m_Navigation || m_QuickAccess == enabled)
+    if (!m_Navigation || (!force && m_QuickAccess == enabled))
         return;
 
     ATL::CComPtr<IShellItemArray> roots;
@@ -1944,6 +1947,58 @@ CCabinetWindow::ReloadNavigationRoots()
         LoadNavigationPins();
     }
     SyncNavigationPane();
+}
+
+int
+CCabinetWindow::NavigationPinSlot(HWND tree, POINT screen) const
+{
+    RECT bounds, row;
+    if (!m_QuickAccess || !m_NavigationVisible || !ScreenToClient(tree, &screen) ||
+        !GetClientRect(tree, &bounds) || !PtInRect(&bounds, screen))
+        return -1;
+
+    HTREEITEM item = TreeView_GetRoot(tree);
+    for (int i = 0; item && i < m_NavigationPins.GetSize(); ++i, item = TreeView_GetNextSibling(tree, item))
+    {
+        if (!TreeView_GetItemRect(tree, item, &row, FALSE))
+            continue;
+        int edge = min(Scale(5), (row.bottom - row.top) / 4);
+        if (screen.y >= row.top && screen.y < row.top + edge)
+        {
+            TreeView_SetInsertMark(tree, item, FALSE);
+            return i;
+        }
+        if (screen.y >= row.bottom - edge && screen.y < row.bottom)
+        {
+            TreeView_SetInsertMark(tree, item, TRUE);
+            return i + 1;
+        }
+    }
+    return -1;
+}
+
+HRESULT
+CCabinetWindow::InsertNavigationPins(const CabinetPinKeys &folders, int index)
+{
+    if (!m_QuickAccess || index < 0 || index > m_NavigationPins.GetSize())
+        return E_INVALIDARG;
+    ATL::CStringW before;
+    if (index < m_NavigationPins.GetSize())
+        before = m_NavigationPins[index];
+    return CabinetPins_Insert(folders, before.IsEmpty() ? NULL : before.GetString());
+}
+
+void
+CCabinetWindow::RevokeNavigationDrop()
+{
+    if (m_NavigationDropTarget)
+    {
+        CabinetPins_DetachTarget(m_NavigationDropTarget);
+        RevokeDragDrop(m_NavigationDropWindow);
+        m_NavigationDropTarget->Release();
+        m_NavigationDropTarget = NULL;
+        m_NavigationDropWindow = NULL;
+    }
 }
 
 void
@@ -1983,7 +2038,22 @@ CCabinetWindow::CreateNavigationPane()
         CabinetPalette palette;
 
         if (tree)
+        {
             TreeView_SetItemHeight(tree, max(Scale(26), TreeView_GetItemHeight(tree)));
+            IDropTarget *target = CabinetPins_CreateTarget(this, tree);
+            if (target)
+            {
+                if (SUCCEEDED(RegisterDragDrop(tree, target)))
+                {
+                    m_NavigationDropWindow = tree;
+                    m_NavigationDropTarget = target;
+                }
+                else
+                {
+                    target->Release();
+                }
+            }
+        }
         CabinetGetPalette(&palette);
         SetNavigationBackground(palette.Body);
     }
@@ -4039,6 +4109,11 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
     if (DwmDefWindowProc(m_hwnd, msg, wParam, lParam, &result))
         return result;
+    if (msg && msg == CabinetPins_ChangeMessage())
+    {
+        ReloadNavigationRoots(TRUE);
+        return 0;
+    }
 
     switch (msg)
     {
@@ -4271,6 +4346,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            RevokeNavigationDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);
             CancelSelectionSize();

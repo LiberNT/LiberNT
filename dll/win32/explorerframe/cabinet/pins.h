@@ -11,8 +11,16 @@
 #include <atlsimpcoll.h>
 #include <atlstr.h>
 
+class CCabinetWindow;
+
 typedef ATL::CSimpleArray<ATL::CStringW> CabinetPinKeys;
 
 HRESULT CabinetPins_Read(CabinetPinKeys &keys);
 HRESULT CabinetPins_Defaults(CabinetPinKeys &keys);
 HRESULT CabinetPins_OpenItem(PCWSTR key, IShellItem **item);
+HRESULT CabinetPins_Insert(const CabinetPinKeys &folders, PCWSTR before);
+BOOL CabinetPins_IsDefault(PCWSTR key);
+UINT CabinetPins_ChangeMessage();
+
+IDropTarget *CabinetPins_CreateTarget(CCabinetWindow *window, HWND tree);
+void CabinetPins_DetachTarget(IDropTarget *target);
