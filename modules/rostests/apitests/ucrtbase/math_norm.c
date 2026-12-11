@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests for internal floating-point normalization helpers
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
 #include <apitest.h>
