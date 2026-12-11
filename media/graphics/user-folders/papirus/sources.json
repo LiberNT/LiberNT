@@ -660,40 +660,40 @@
   "sha256": "423e902194b383e33d15aefa29117ecbbf30ef1950206ed46ce36d3d4a74a511"
  },
  {
-  "name": "text-x-readme",
+  "name": "text-x-generic",
   "size": "16x16",
-  "file": "16x16/mimetypes/text-x-readme.svg",
-  "sha256": "336a21214c60c044e64e025d9c305f5adef585e63022d7de22cd7a3ec427bf91"
+  "file": "16x16/mimetypes/text-x-generic.svg",
+  "sha256": "88295a4d93854df863cf69e3edcf56bd58417c61db1c066ab4a14bf28db4f82b"
  },
  {
-  "name": "text-x-readme",
+  "name": "text-x-generic",
   "size": "22x22",
-  "file": "22x22/mimetypes/text-x-readme.svg",
-  "sha256": "693281632c04f19e51a80c44a924dd8011cd9afb8176dcfb0181ec309e801a7a"
+  "file": "22x22/mimetypes/text-x-generic.svg",
+  "sha256": "38f5ed36cc2e9bb3c13116c2636afc83547e00aa92c9aa6d449eabd34068b6e1"
  },
  {
-  "name": "text-x-readme",
+  "name": "text-x-generic",
   "size": "24x24",
-  "file": "24x24/mimetypes/text-x-readme.svg",
-  "sha256": "88a54bca961eef9e1888bcaf1956e4b1cb3bf3bcdaad6fe0d886a37ad064411b"
+  "file": "24x24/mimetypes/text-x-generic.svg",
+  "sha256": "ee470f60f019624f3933c41d51e1388ef79561ad4515b93df3fc85f930471440"
  },
  {
-  "name": "text-x-readme",
+  "name": "text-x-generic",
   "size": "32x32",
-  "file": "32x32/mimetypes/text-x-readme.svg",
-  "sha256": "b2d4bbfa23c9380767c1d9c3b032a81d9aed81c9d60ded2be522560a506a489f"
+  "file": "32x32/mimetypes/text-x-generic.svg",
+  "sha256": "0d741560fd2029ecf7d3d57f40091a6657b30b945ac3bacc40c2dce2291a5700"
  },
  {
-  "name": "text-x-readme",
+  "name": "text-x-generic",
   "size": "48x48",
-  "file": "48x48/mimetypes/text-x-readme.svg",
-  "sha256": "04fb8d6b884e84f662c1aac2f1340f19d5d2a4c14f45f6e8af294686e2bba7c2"
+  "file": "48x48/mimetypes/text-x-generic.svg",
+  "sha256": "17a03f8633162704aae25ca627b96544348c3c5af3140db38cdc90c88187a9ab"
  },
  {
-  "name": "text-x-readme",
+  "name": "text-x-generic",
   "size": "64x64",
-  "file": "64x64/mimetypes/text-x-readme.svg",
-  "sha256": "87e4f49b30d84bc3932ad2f2f255e694d7ba4a73d6864a6dd93860e57f72f152"
+  "file": "64x64/mimetypes/text-x-generic.svg",
+  "sha256": "a55ae6211f5ff4333f09b807e0c0125ef3abf0d1a731ed53268c61a514a6bc98"
  },
  {
   "name": "computer",
