@@ -25,6 +25,7 @@ add_subdirectory(ntos_po)
 add_subdirectory(ntos_ps)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
+add_subdirectory(netwire)
 add_subdirectory(wfp)
 
 list(APPEND COMMON_SOURCE
@@ -803,6 +804,7 @@ list(APPEND KMTEST_SOURCE
     ntos_po/PoShutdownTime_user.c
     ntos_po/PoInitiatePowerAction_user.c
     tcpip/TcpIp_user.c
+    netwire/netwire_user.c
     netio/wskname/wskname_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_tcp/wfp_tcp_user.c
@@ -824,7 +826,7 @@ set_module_type(kmtest win32cui)
 target_link_libraries(kmtest ${PSEH_LIB})
 # kmtest/filter.c resolves fltlib.dll at runtime so kmtest still starts on
 # NT 5.x systems without Filter Manager.
-add_importlibs(kmtest advapi32 ws2_32 setupapi newdev cfgmgr32 fwpuclnt user32 msvcrt kernel32 ntdll)
+add_importlibs(kmtest advapi32 ws2_32 iphlpapi setupapi newdev cfgmgr32 fwpuclnt user32 msvcrt kernel32 ntdll)
 target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
 #add_pch(kmtest include/kmt_test.h)
 add_rostests_file(TARGET kmtest)
@@ -888,6 +890,7 @@ add_dependencies(kmtest_drivers
     kspin_drv
     poirp_drv
     tcpip_drv
+    netwire_drv
     cccopyread_drv
     cccopywrite_drv
     ccmapdata_drv
