@@ -68,6 +68,24 @@
 #define IDS_WLAN_ALL_USER_PROFILE          286
 #define IDS_WLAN_CURRENT_USER_PROFILE      287
 #define IDS_WLAN_NO_PROFILES                 288
+#define IDS_HLP_WLAN_SHOW_AUTOCONFIG          700
+#define IDS_HLP_WLAN_SHOW_AUTOCONFIG_EX       701
+#define IDS_WLAN_SETTINGS_HEADER             702
+#define IDS_WLAN_AUTOCONFIG_ENABLED          703
+#define IDS_WLAN_AUTOCONFIG_DISABLED         704
+#define IDS_WLAN_INVALID_PARAMETERS         705
+#define IDS_WLAN_INVALID_ARGUMENT           706
+#define IDS_HLP_WLAN_SHOW_NETWORKS           707
+#define IDS_HLP_WLAN_SHOW_NETWORKS_EX        708
+#define IDS_WLAN_NETWORKS_INTERFACE          709
+#define IDS_WLAN_NETWORK_ENTRY               710
+#define IDS_WLAN_NETWORK_UNKNOWN             711
+#define IDS_WLAN_NETWORK_INFRASTRUCTURE      712
+#define IDS_WLAN_NETWORK_ADHOC               713
+#define IDS_WLAN_BSSID_ENTRY                 714
+#define IDS_WLAN_BSSID_DETAILS               715
+#define IDS_WLAN_BSSID_CHANNEL               716
+#define IDS_WLAN_BSSID_FREQUENCY             717
 
 #define IDS_HLP_IPV6_ADD                        500
 #define IDS_HLP_IPV6_ADD_ADDRESS                501
