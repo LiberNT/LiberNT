@@ -875,7 +875,7 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
         if (RegOpenKeyExW(info.hkClass, wszKey, 0, KEY_READ, &hkVerb) == ERROR_SUCCESS)
         {
             DWORD cbIcon = sizeof(wszIcon);
-            if (RegGetValueW(hkVerb, NULL, L"Icon", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, wszIcon, &cbIcon) != ERROR_SUCCESS)
+            if (RegGetValueW(hkVerb, NULL, L"Icon", RRF_RT_REG_SZ, NULL, wszIcon, &cbIcon) != ERROR_SUCCESS)
                 wszIcon[0] = UNICODE_NULL;
             if (!(uFlags & CMF_OPTIMIZEFORINVOKE))
             {
@@ -1764,7 +1764,8 @@ CDefaultContextMenu::InvokePidl(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pid
     else if (bHasPath)
     {
         wcscpy(wszDir, wszPath);
-        PathRemoveFileSpec(wszDir);
+        if (pidl)
+            PathRemoveFileSpec(wszDir);
     }
     else
     {
@@ -1918,6 +1919,9 @@ CDefaultContextMenu::InvokeRegVerb(
 
         InvokePidl(lpcmi, m_apidl[i], pEntry);
     }
+
+    if (!m_cidl && m_pidlFolder)
+        return InvokePidl(lpcmi, NULL, pEntry);
 
     return S_OK;
 }

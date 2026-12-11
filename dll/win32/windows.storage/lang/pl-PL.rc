@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Nie można odłączyć (kod błędu: %lu)."
     IDS_SHV_COLUMN_NAME "Nazwa"
     IDS_SHV_COLUMN_TYPE "Typ"
+    IDS_SHV_COLUMN_ITEMTYPE "Typ"
     IDS_SHV_COLUMN_DISK_CAPACITY "Całkowity rozmiar"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Wolne miejsce"
     IDS_SHV_COLUMN_COMMENTS "Komentarze"

@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "त्वरित पहुँच दिखाएँ"
     IDS_CAB_TITLE "फ़ाइल एक्सप्लोरर"
     IDS_CAB_TITLE_FORMAT "%s - फ़ाइल एक्सप्लोरर"
+    IDS_CAB_HOME "होम"
+    IDS_CAB_PINNED "पिन किए गए"
+    IDS_CAB_LOCATION "स्थान"
+    IDS_CAB_NEW_FOLDER "नया फ़ोल्डर"
 END

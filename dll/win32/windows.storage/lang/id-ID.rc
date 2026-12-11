@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Tidak bisa memutuskan (Kode Kesalahan: %lu)."
     IDS_SHV_COLUMN_NAME "Nama"
     IDS_SHV_COLUMN_TYPE "Jenis"
+    IDS_SHV_COLUMN_ITEMTYPE "Jenis"
     IDS_SHV_COLUMN_DISK_CAPACITY "Ukuran Total"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Ruang Bebas"
     IDS_SHV_COLUMN_COMMENTS "Komentar"

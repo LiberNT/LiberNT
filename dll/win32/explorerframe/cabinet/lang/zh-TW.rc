@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "顯示快速存取"
     IDS_CAB_TITLE "檔案總管"
     IDS_CAB_TITLE_FORMAT "%s - 檔案總管"
+    IDS_CAB_HOME "首頁"
+    IDS_CAB_PINNED "已釘選"
+    IDS_CAB_LOCATION "位置"
+    IDS_CAB_NEW_FOLDER "新增資料夾"
 END
