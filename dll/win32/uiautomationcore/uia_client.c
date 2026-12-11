@@ -3449,6 +3449,31 @@ HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node)
     *out_node = hwnd_node;
     return S_OK;
 }
+
+HRESULT WINAPI UiaNodeFromPoint(double x, double y, struct UiaCacheRequest *cache_req, SAFEARRAY **out_req,
+        BSTR *tree_struct)
+{
+    HUIANODE node;
+    POINT point;
+    HRESULT hr;
+
+    if (!cache_req || !out_req || !tree_struct)
+        return E_INVALIDARG;
+    *out_req = NULL;
+    *tree_struct = NULL;
+    if (!(x >= (LONG)MINLONG && x <= MAXLONG && y >= (LONG)MINLONG && y <= MAXLONG))
+        return E_INVALIDARG;
+
+    point.x = (LONG)x;
+    point.y = (LONG)y;
+    hr = uia_node_from_point(point, &node);
+    if (SUCCEEDED(hr))
+    {
+        hr = UiaGetUpdatedCache(node, cache_req, NormalizeState_View, NULL, out_req, tree_struct);
+        UiaNodeRelease(node);
+    }
+    return hr;
+}
 #endif
 
 /***********************************************************************

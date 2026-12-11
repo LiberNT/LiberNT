@@ -1698,6 +1698,100 @@ static void test_point_fragment(IUIAutomation *uia)
     InterlockedExchange(&point_mode, 0);
 }
 
+static void test_native_point_lookup(void)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        HRESULT result;
+    } cases[] =
+    {
+        {L"Root", S_OK}, {L"Child1", S_OK}, {L"Root", S_OK},
+        {NULL, E_FAIL}, {NULL, E_NOTIMPL}, {L"Child1", S_OK},
+    };
+    static const enum AutomationElementMode modes[] = {AutomationElementMode_None, AutomationElementMode_Full};
+    HRESULT (WINAPI *from_point)(double, double, struct UiaCacheRequest *, SAFEARRAY **, BSTR *);
+    struct UiaCondition view = { ConditionType_True };
+    PROPERTYID name_id = UIA_NamePropertyId;
+    struct UiaCacheRequest request = { &view, TreeScope_Element, &name_id, 1, NULL, 0, AutomationElementMode_None };
+    VARTYPE handle_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+    unsigned int i, mode;
+    BOOL stub = FALSE;
+    SAFEARRAY *data;
+    HUIANODE node;
+    BSTR tree;
+    VARIANT value;
+    LONG index[2] = {0, 0};
+    HRESULT hr;
+    double x, y;
+
+    from_point = (void *)GetProcAddress(GetModuleHandleW(L"uiautomationcore.dll"), "UiaNodeFromPoint");
+    ok(!!from_point, "Missing UiaNodeFromPoint export.\n");
+    if (!from_point)
+        return;
+
+    for (mode = 0; mode < ARRAY_SIZE(modes) && !stub; mode++)
+    {
+        request.automationElementMode = modes[mode];
+        for (i = 0; i < ARRAY_SIZE(cases); i++)
+        {
+            InterlockedExchange(&point_mode, i == 5 ? 1 : i);
+            InterlockedExchange(&point_callbacks, 0);
+            x = provider_point.x + (i == 5 ? 0.75 : 0);
+            y = provider_point.y + (i == 5 ? 0.25 : 0);
+            data = NULL;
+            tree = NULL;
+            _SEH2_TRY
+            {
+                hr = from_point(x, y, &request, &data, &tree);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                stub = TRUE;
+            }
+            _SEH2_END;
+            ok(!stub, "UiaNodeFromPoint is a stub.\n");
+            if (stub)
+                break;
+
+            ok(point_callbacks == 1, "Native point case %u mode %u called the provider %ld times.\n",
+                    i, mode, point_callbacks);
+            ok(hr == cases[i].result && !!data == !!cases[i].name && !!tree == !!cases[i].name,
+                    "Native point case %u mode %u returned %#lx, %p, %p.\n", i, mode, hr, data, tree);
+            if (data)
+            {
+                VariantInit(&value);
+                index[1] = 0;
+                hr = SafeArrayGetElement(data, index, &value);
+                ok(hr == S_OK && V_VT(&value) == (mode ? handle_type : VT_EMPTY),
+                        "Native point case %u mode %u returned handle type %u, status %#lx.\n",
+                        i, mode, V_VT(&value), hr);
+                if (V_VT(&value) == handle_type)
+                {
+                    node = NULL;
+                    hr = UiaHUiaNodeFromVariant(&value, &node);
+                    ok(hr == S_OK && node, "Getting the hit node returned %#lx, %p.\n", hr, node);
+                    if (node)
+                        UiaNodeRelease(node);
+                }
+                VariantClear(&value);
+                index[1] = 1;
+                hr = SafeArrayGetElement(data, index, &value);
+                ok(hr == S_OK && V_VT(&value) == VT_BSTR && V_BSTR(&value) && cases[i].name &&
+                        !wcscmp(V_BSTR(&value), cases[i].name),
+                        "Native point case %u mode %u returned name type %u, status %#lx.\n",
+                        i, mode, V_VT(&value), hr);
+                VariantClear(&value);
+                SafeArrayDestroy(data);
+            }
+            if (tree)
+                ok(!wcscmp(tree, L"P)"), "Native point case %u mode %u returned tree %ls.\n", i, mode, tree);
+            SysFreeString(tree);
+        }
+    }
+    InterlockedExchange(&point_mode, 0);
+}
+
 static void test_point_lookup(IUIAutomation *uia, HWND hwnd)
 {
     static const POINT outside = {-100000, -100000};
@@ -1714,6 +1808,7 @@ static void test_point_lookup(IUIAutomation *uia, HWND hwnd)
     ok(WindowFromPoint(provider_point) == hwnd, "The point is outside the provider window\n");
 
     test_point_fragment(uia);
+    test_native_point_lookup();
 
     element = NULL;
     hr = IUIAutomation_ElementFromPoint(uia, outside, &element);
