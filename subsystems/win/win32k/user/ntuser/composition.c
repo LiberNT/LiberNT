@@ -851,6 +851,7 @@ typedef struct _DWM_FLUSH_WAITER
 
 typedef struct _DWM_FLUSH_TARGET
 {
+    PWND Wnd;
     ULONG SurfaceId;
     ULONG DxGeneration;
     ULONG BackGeneration;
@@ -1049,6 +1050,7 @@ IntCompositionDwmFlush(VOID)
         if (!Back && Redirect->DxPublishedUpdateId <= Redirect->DxConsumedUpdateId &&
             Redirect->GdiAdmittedUpdateId <= Redirect->GdiConsumedUpdateId)
             continue;
+        Target->Wnd = Entry->Wnd;
         Target->SurfaceId = Index;
         Target->DxGeneration = Redirect->DxGeneration;
         Target->BackGeneration = Redirect->BackGeneration;
@@ -1110,6 +1112,10 @@ IntCompositionDwmFlush(VOID)
             DWM_FLUSH_TARGET *Target = &Targets[Index];
             PWND_REDIRECT Redirect = &g_Redirects[Target->SurfaceId].Redirect;
 
+            ASSERT(Target->SurfaceId < g_RedirectHighWater);
+            /* A window destroyed since the snapshot has nothing left to present */
+            if (g_Redirects[Target->SurfaceId].Wnd != Target->Wnd)
+                continue;
             /* Another process that starts a new paint has not submitted it: waiting would tie the caller to that thread */
             if (Target->Foreign && IntCompositionPaintOpen(&g_Redirects[Target->SurfaceId], (LONGLONG)KeQueryInterruptTime()))
                 continue;
