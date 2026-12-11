@@ -274,7 +274,7 @@ DWORD
 InterpretLine(
     _In_ LPWSTR pszFileName);
 
-VOID
+DWORD
 InterpretInteractive(VOID);
 
 /* netsh.c */

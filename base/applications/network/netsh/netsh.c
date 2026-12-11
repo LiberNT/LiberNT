@@ -249,7 +249,7 @@ wmain(
     }
     else
     {
-        InterpretInteractive();
+        dwError = InterpretInteractive();
     }
 
 done:

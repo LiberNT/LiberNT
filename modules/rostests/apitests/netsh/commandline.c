@@ -99,6 +99,16 @@ START_TEST(commandline)
         return;
     }
 
+    ExitCode = RunNetsh(L"", "lntnosuchcommand", Output, sizeof(Output));
+    ok(ExitCode == 1, "Unterminated unknown command returned %lu.\n", ExitCode);
+    ok(strstr(Output, "The following command was not found: lntnosuchcommand.") &&
+       (!strncmp(Output, "netsh>", 6) && strstr(Output + 6, "netsh>")), "Unterminated unknown command printed \"%s\".\n", Output);
+
+    ExitCode = RunNetsh(L"", "lntnosuchcommand\r\n\r\nexit\r\n", Output, sizeof(Output));
+    ok(ExitCode == 1, "Successful exit after an unknown command returned %lu.\n", ExitCode);
+    ok(strstr(Output, "The following command was not found: lntnosuchcommand.") && strstr(Output, "netsh>netsh>"),
+       "Unknown command followed by blank input and exit printed \"%s\".\n", Output);
+
     ExitCode = RunNetsh(L"lntnosuchcommand", "", Output, sizeof(Output));
     ok(ExitCode == 1, "exit code %lu\n", ExitCode);
     ok(strstr(Output, "The following command was not found: lntnosuchcommand.") != NULL, "output \"%s\"\n", Output);
