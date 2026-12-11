@@ -1344,6 +1344,33 @@ static ULONG evaluate_cvtpd2ps_lane( ULONG64 source_bits, ULONG *exception_flags
     return (ULONG)result;
 }
 
+static ULONG64 round_double_to_single_precision_result( ULONG64 source_bits, ULONG rounding )
+{
+    ULONG64 sign = source_bits & (1ULL << 63);
+    ULONG64 discarded = source_bits & ((1ULL << 29) - 1);
+    ULONG64 result = source_bits & ~((1ULL << 29) - 1);
+    ULONG64 half = 1ULL << 28;
+
+    if (!discarded)
+        return result;
+    if (rounding == 0)
+    {
+        if (discarded > half || (discarded == half && (result & (1ULL << 29))))
+            result += 1ULL << 29;
+    }
+    else if (rounding == 1)
+    {
+        if (sign)
+            result += 1ULL << 29;
+    }
+    else if (rounding == 2)
+    {
+        if (!sign)
+            result += 1ULL << 29;
+    }
+    return result;
+}
+
 static ULONG64 evaluate_cvtpd2ps_expanded_result( ULONG64 source_bits, BOOL underflow )
 {
     FP64_BITS source;
@@ -2412,7 +2439,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         return ret;
     }
     if (single_float_source)
+    {
         single_float_result = evaluate_double_to_single_result(operand2, operand1, &single_flags);
+        if (cause_flags & 4)
+            single_float_result = round_double_to_single_precision_result(operand2, rounding);
+        else if (cause_flags & 2)
+            single_float_result = round_double_to_single_precision_result(operand2, rounding);
+        else if (cause_flags & 16)
+            single_float_result = destination_operand;
+    }
     if (single_integer_source)
     {
         single_result = evaluate_convert_to_single_result(operand2, &single_flags);
@@ -2444,9 +2479,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                            single_integer_source ? _FpFormatI32 :
                            source_memory ? _FpFormatFp32 : _FpFormatFp64);
         write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET, 0, FALSE, 0);
-        result_format = _FpFormatFp32;
+        result_format = single_float_source && (cause_flags & 6) ? _FpFormatFp64 : _FpFormatFp32;
         result = single_integer_source ? single_result : single_float_result;
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result,
+                           !single_float_source || !(cause_flags & 16), result_format);
     }
     else
     {
@@ -2588,14 +2624,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         else if (single_float_source)
         {
-            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
-            {
-                ULONG continued_result;
+            ULONG continued_result;
 
-                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
-                result = continued_result;
-                memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
-            }
+            memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
+            result = continued_result;
+            memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
         }
         else if (packed_single_operands)
         {
