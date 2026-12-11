@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF"
+            }
+        ],
+        "Description": "Caption buttons of an inactive window in dark mode",
+        "Id": "dark-caption-inactive",
+        "License": "GPL-2.0-or-later",
+        "Name": "dark-caption-inactive"
+    },
+    "X-LiberNT-Glyphs": "Fluent UI System Icons (MIT), media/themes/KDE/sources/caption-glyphs"
+}

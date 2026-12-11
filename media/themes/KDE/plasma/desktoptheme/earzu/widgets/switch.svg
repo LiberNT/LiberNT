@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="72" viewBox="0 0 400 72">
+<g id="inactive"><rect x="10" y="0" width="44" height="26" rx="13" fill="none"/><rect x="10.5" y="0.5" width="43" height="25" rx="12.5" fill="none" stroke="#000000" stroke-opacity="0.451"/></g>
+<g id="active"><rect x="70" y="0" width="44" height="26" rx="13" fill="#0071e0"/></g>
+<g id="handle"><circle cx="143" cy="13" r="10" fill="#ffffff"/></g>
+<g id="handle-shadow"><circle cx="173" cy="14" r="11" fill="#000" fill-opacity="0.1211"/></g>
+<rect id="hint-bar-size" x="300" y="32" width="44" height="26" fill="none"/>
+</svg>
