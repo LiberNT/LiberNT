@@ -449,7 +449,7 @@ static ULONG64 evaluate_addsub_result( ULONG64 left_bits, ULONG64 right_bits, BO
     return result.bits;
 }
 
-static ULONG64 evaluate_add_single_result( ULONG64 left_bits, ULONG64 right_bits )
+static ULONG64 evaluate_addsub_single_result( ULONG64 left_bits, ULONG64 right_bits, BOOL add )
 {
     ULONG64 result = 0;
     ULONG saved_mxcsr;
@@ -458,13 +458,22 @@ static ULONG64 evaluate_add_single_result( ULONG64 left_bits, ULONG64 right_bits
     __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
     masked_mxcsr = saved_mxcsr | 0x1f80;
     __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                         "movss %[right], %%xmm1\n\t"
-                         "addss %%xmm1, %%xmm0\n\t"
-                         "movsd %%xmm0, %[out]"
-                         : [out] "=m" (result)
-                         : [left] "m" (left_bits), [right] "m" (right_bits)
-                         : "xmm0", "xmm1", "memory");
+    if (add)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "addss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "subss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
     __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
     return (ULONG)result;
 }
@@ -735,7 +744,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *integer_destination = TRUE;
         *single_float_integer_source = have_f3_prefix;
     }
-    else if (!have_f2_prefix && !(have_f3_prefix && opcode == 0x58))
+    else if (!have_f2_prefix && !(have_f3_prefix && (opcode == 0x58 || opcode == 0x5c)))
         return FALSE;
     else if (opcode == 0x5a)
     {
@@ -752,7 +761,10 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     else if (opcode == 0x59)
         *operation = _FpCodeMultiply;
     else if (opcode == 0x5c)
+    {
         *operation = _FpCodeSubtract;
+        *single_float_operands = have_f3_prefix;
+    }
     else if (opcode == 0x5e)
         *operation = _FpCodeDivide;
     else
@@ -985,14 +997,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeAdd && (cause_flags & 1))
     {
-        result = single_float_operands ? evaluate_add_single_result(operand1, operand2) :
+        result = single_float_operands ? evaluate_addsub_single_result(operand1, operand2, TRUE) :
                  evaluate_addsub_result(operand1, operand2, TRUE);
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else if (operation == _FpCodeSubtract && (cause_flags & 1))
     {
-        result = evaluate_addsub_result(operand1, operand2, FALSE);
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+        result = single_float_operands ? evaluate_addsub_single_result(operand1, operand2, FALSE) :
+                 evaluate_addsub_result(operand1, operand2, FALSE);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else if (operation == _FpCodeDivide && (cause_flags & 3))
     {
