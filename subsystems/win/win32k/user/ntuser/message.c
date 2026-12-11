@@ -291,7 +291,8 @@ MsgMemorySize(PMSGMEMORY MsgMemoryEntry, WPARAM wParam, LPARAM lParam)
             case WM_COPYDATA:
                 {
                 COPYDATASTRUCT *cds = (COPYDATASTRUCT *)lParam;
-                Size = sizeof(COPYDATASTRUCT) + (cds->lpData ? cds->cbData : 0);
+                ULONGLONG Bytes = sizeof(COPYDATASTRUCT) + (cds->lpData ? (ULONGLONG)cds->cbData : 0);
+                Size = Bytes > MAXLONG ? MAXLONG : (SIZE_T)Bytes;
                 }
                 break;
 
@@ -367,6 +368,14 @@ NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppC
     Size = MsgMemorySize(MsgMemoryEntry, wParam, lParam);
     if (!Size)
         return STATUS_SUCCESS;
+    if (Msg == WM_COPYDATA)
+    {
+        COPYDATASTRUCT *cds = (COPYDATASTRUCT *)lParam;
+        ULONGLONG Bytes = sizeof(*cds) + (cds->lpData ? (ULONGLONG)cds->cbData : 0);
+
+        if (Bytes > MAXLONG)
+            return STATUS_INVALID_PARAMETER;
+    }
     Copy = ExAllocatePoolWithTag(PagedPool, Size, TAG_MSG);
     if (!Copy)
         return STATUS_INSUFFICIENT_RESOURCES;
