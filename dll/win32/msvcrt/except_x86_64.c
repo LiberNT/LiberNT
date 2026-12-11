@@ -1594,7 +1594,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   BOOL *single_integer_source, BOOL *single_float_source,
                                   BOOL *single_to_double_source, BOOL *single_float_integer_source,
                                   BOOL *single_float_operands, BOOL *packed_dword_source,
-                                  BOOL *packed_integer_destination, BOOL *packed_double_operands,
+                                  BOOL *packed_integer_destination, BOOL *packed_integer_truncate,
+                                  BOOL *packed_double_operands,
                                   BOOL *packed_single_operands,
                                   unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length )
@@ -1619,6 +1620,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *single_float_operands = FALSE;
     *packed_dword_source = FALSE;
     *packed_integer_destination = FALSE;
+    *packed_integer_truncate = FALSE;
     *packed_double_operands = FALSE;
     *packed_single_operands = FALSE;
     memset(packed_operand2, 0, 16);
@@ -1683,10 +1685,16 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
     else if (opcode == 0x5b)
     {
-        if (have_f2_prefix || have_f3_prefix)
+        if (have_f2_prefix || (have_f3_prefix && have_66_prefix))
             return FALSE;
-        *operation = _FpCodeConvert;
-        if (have_66_prefix)
+        *operation = have_f3_prefix ? _FpCodeConvertTrunc : _FpCodeConvert;
+        if (have_f3_prefix)
+        {
+            *packed_integer_destination = TRUE;
+            *packed_integer_truncate = TRUE;
+            *packed_single_operands = TRUE;
+        }
+        else if (have_66_prefix)
             *packed_integer_destination = TRUE;
         else
             *packed_dword_source = TRUE;
@@ -1855,6 +1863,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL single_float_operands;
     BOOL packed_dword_source;
     BOOL packed_integer_destination;
+    BOOL packed_integer_truncate;
     BOOL packed_double_operands;
     BOOL packed_single_operands;
     unsigned char packed_operand1[16];
@@ -1887,7 +1896,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                               &integer_destination, &integer_source, &single_integer_source,
                               &single_float_source, &single_to_double_source, &single_float_integer_source,
                               &single_float_operands, &packed_dword_source, &packed_integer_destination,
-                              &packed_double_operands, &packed_single_operands,
+                              &packed_integer_truncate, &packed_double_operands, &packed_single_operands,
                               packed_operand2, &source_memory, &prefix_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
@@ -1935,7 +1944,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             ULONG source_lane;
 
             memcpy(&source_lane, packed_operand2 + lane * sizeof(ULONG), sizeof(source_lane));
-            lane_results[lane] = evaluate_cvtps2dq_lane(source_lane, FALSE,
+            lane_results[lane] = evaluate_cvtps2dq_lane(source_lane, packed_integer_truncate,
                                                         &lane_exception_flags[lane]);
             memcpy(packed_result + lane * sizeof(ULONG), &lane_results[lane], sizeof(ULONG));
         }
