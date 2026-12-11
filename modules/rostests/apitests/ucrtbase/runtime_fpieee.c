@@ -623,6 +623,93 @@ static void TriggerSqrtSingleInvalid(void)
 #endif
 }
 
+enum SingleNanOperation
+{
+    SingleNanAdd,
+    SingleNanSubtract,
+    SingleNanMultiply,
+    SingleNanDivide
+};
+
+DECLSPEC_NOINLINE
+static void TriggerBinarySingleNan(int Operation, int Negative, int Signaling)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f800000ULL;
+    static volatile unsigned int PositiveQnanBits = 0x7fc00001U;
+    static volatile unsigned int NegativeQnanBits = 0xffc00001U;
+    static volatile unsigned int PositiveSnanBits = 0x7f800001U;
+    static volatile unsigned int NegativeSnanBits = 0xff800001U;
+    const volatile unsigned int *Right;
+
+    if (Signaling)
+        Right = Negative ? &NegativeSnanBits : &PositiveSnanBits;
+    else
+        Right = Negative ? &NegativeQnanBits : &PositiveQnanBits;
+    if (Operation == SingleNanAdd)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss (%[right]), %%xmm1\n\t"
+                             "addss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [left] "m" (Left), [right] "r" (Right)
+                             : "xmm0", "xmm1", "memory");
+    else if (Operation == SingleNanSubtract)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss (%[right]), %%xmm1\n\t"
+                             "subss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [left] "m" (Left), [right] "r" (Right)
+                             : "xmm0", "xmm1", "memory");
+    else if (Operation == SingleNanMultiply)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss (%[right]), %%xmm1\n\t"
+                             "mulss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [left] "m" (Left), [right] "r" (Right)
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss (%[right]), %%xmm1\n\t"
+                             "divss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [left] "m" (Left), [right] "r" (Right)
+                             : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0x111111113f800000ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSqrtSingleNan(int Negative, int Signaling)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x1111111100000000ULL;
+    static volatile unsigned int PositiveQnanBits = 0x7fc00001U;
+    static volatile unsigned int NegativeQnanBits = 0xffc00001U;
+    static volatile unsigned int PositiveSnanBits = 0x7f800001U;
+    static volatile unsigned int NegativeSnanBits = 0xff800001U;
+    const volatile unsigned int *Input;
+
+    if (Signaling)
+        Input = Negative ? &NegativeSnanBits : &PositiveSnanBits;
+    else
+        Input = Negative ? &NegativeQnanBits : &PositiveQnanBits;
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movss (%[input]), %%xmm1\n\t"
+                         "sqrtss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [input] "r" (Input)
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0x1111111100000000ULL);
+#endif
+}
+
 DECLSPEC_NOINLINE
 static void TriggerDivideSingleByZero(int Negative)
 {
@@ -3848,7 +3935,9 @@ START_TEST(runtime_fpieee_child)
         {
             if (strstr(Mode, "sqrtss") != NULL)
             {
-                if (InvalidMode)
+                if (strstr(Mode, "nan") != NULL)
+                    TriggerSqrtSingleNan(strstr(Mode, "neg") != NULL, strstr(Mode, "snan") != NULL);
+                else if (InvalidMode)
                     TriggerSqrtSingleInvalid();
                 else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                     strstr(Mode, "chop") != NULL)
@@ -3895,6 +3984,20 @@ START_TEST(runtime_fpieee_child)
                 TriggerMemorySqrtInexact();
             else
                 TriggerSqrtInexact();
+        }
+        else if (strstr(Mode, "nan") != NULL)
+        {
+            int NegativeNan = strstr(Mode, "neg") != NULL;
+            int SignalingNan = strstr(Mode, "snan") != NULL;
+
+            if (strstr(Mode, "addss") != NULL)
+                TriggerBinarySingleNan(SingleNanAdd, NegativeNan, SignalingNan);
+            else if (strstr(Mode, "subss") != NULL)
+                TriggerBinarySingleNan(SingleNanSubtract, NegativeNan, SignalingNan);
+            else if (strstr(Mode, "mulss") != NULL)
+                TriggerBinarySingleNan(SingleNanMultiply, NegativeNan, SignalingNan);
+            else
+                TriggerBinarySingleNan(SingleNanDivide, NegativeNan, SignalingNan);
         }
         else if (MultiplyMode)
         {
@@ -5255,6 +5358,38 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "sqrtssinvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:c0000000:0:0:0:0:0:0:1111111100000000:0;");
     RunFpieeeCase(ExePath, "divssinvalidexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:0:0:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "divssinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:0:0:0:0:0:0:0:0:1111111100000000:0;");
+    RunFpieeeCase(ExePath, "addssqnanprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "addssqnannegprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:11111111ffc00001:0;");
+    RunFpieeeCase(ExePath, "addsssnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:1:10:1c:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addsssnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:1:10:1c:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "addsssnaninvalidnegexecute", "fp:c0000090:0:0:1:1:0:0:1:10:1c:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addsssnaninvalidnegkeepresume", "fp:c0000090:0:0:-1:1:0:0:1:10:1c:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "subssqnanprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "subssqnannegprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:11111111ffc00001:0;");
+    RunFpieeeCase(ExePath, "subsssnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:2:10:1c:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subsssnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:2:10:1c:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "subsssnaninvalidnegexecute", "fp:c0000090:0:0:1:1:0:0:2:10:1c:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subsssnaninvalidnegkeepresume", "fp:c0000090:0:0:-1:1:0:0:2:10:1c:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "mulssqnanprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "mulssqnannegprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:11111111ffc00001:0;");
+    RunFpieeeCase(ExePath, "mulsssnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:3:10:1c:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "mulsssnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:3:10:1c:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "mulsssnaninvalidnegexecute", "fp:c0000090:0:0:1:1:0:0:3:10:1c:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "mulsssnaninvalidnegkeepresume", "fp:c0000090:0:0:-1:1:0:0:3:10:1c:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "divssqnanprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "divssqnannegprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:11111111ffc00001:0;");
+    RunFpieeeCase(ExePath, "divsssnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "divsssnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "divsssnaninvalidnegexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:0:3f800000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "divsssnaninvalidnegkeepresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
+    RunFpieeeCase(ExePath, "sqrtssqnanprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "sqrtssqnannegprobe", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:11111111ffc00001:0;");
+    RunFpieeeCase(ExePath, "sqrtsssnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:5:10:18:10:1:0:7f800001:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtsssnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:7f800001:0:0:0:0:0:0:1111111100000000:0;");
+    RunFpieeeCase(ExePath, "sqrtsssnaninvalidnegexecute", "fp:c0000090:0:0:1:1:0:0:5:10:18:10:1:0:ff800001:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtsssnaninvalidnegkeepresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:ff800001:0:0:0:0:0:0:1111111100000000:0;");
+    RunFpieeeCase(ExePath, "sqrtssrawsnaninvalidexecute", "raw:c0000090:0:0:1:1:a00000001000000018000000100000000100807f0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "sqrtssrawsnaninvalidnegexecute", "raw:c0000090:0:0:1:1:a0000000100000001800000010000000010080ff0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "mulssrawinvalidexecute", "raw:c0000090:0:0:1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "divsszeroexecute", "fp:c000008e:0:0:1:1:0:0:4:8:8:8:1:0:3f800000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "divsszeroresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:0:3f800000:0:0:0:0:0:0:111111113f800000:0;");
