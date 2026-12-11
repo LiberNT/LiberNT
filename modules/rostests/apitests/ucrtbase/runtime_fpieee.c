@@ -409,6 +409,27 @@ static void TriggerPackedMultiplySingleInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerPackedMultiplySingleInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+        { 0x00000000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+        { 0x7f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "mulps %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedDivideSingleInexact(void)
 {
 #if defined(_M_AMD64)
@@ -416,6 +437,27 @@ static void TriggerPackedDivideSingleInexact(void)
         { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
     static volatile unsigned int Right[4] __attribute__((aligned(16))) =
         { 0x3e99999aU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "divps %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedDivideSingleZero(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+        { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+        { 0x00000000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
 
     __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
                          "movdqa %[right], %%xmm1\n\t"
@@ -4727,7 +4769,9 @@ START_TEST(runtime_fpieee_child)
             }
             else if (InvalidMode)
             {
-                if (strstr(Mode, "mulss") != NULL)
+                if (strstr(Mode, "mulps") != NULL)
+                    TriggerPackedMultiplySingleInvalid();
+                else if (strstr(Mode, "mulss") != NULL)
                 {
                     if (MemoryMode)
                         TriggerMemoryMultiplySingleInvalid();
@@ -5096,7 +5140,10 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "divps") != NULL)
             {
-                TriggerPackedDivideSingleInexact();
+                if (strstr(Mode, "zero") != NULL)
+                    TriggerPackedDivideSingleZero();
+                else
+                    TriggerPackedDivideSingleInexact();
             }
             else if (strstr(Mode, "divss") != NULL)
             {
@@ -5693,6 +5740,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subpsrawinexactkeepresume", "raw:c000008f:0:0:-1:1:40000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766663f00000000000000000000000001000000000000000000000000000000:3f8000003f666667:0;");
     RunFpieeeCase(ExePath, "mulpsrawinexactexecute", "raw:c000008f:0:0:1:1:60000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc8c3f0000000000000000000000000100000000000000000000000000000048e19a3f00000000000000000000000001000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "mulpsrawinexactkeepresume", "raw:c000008f:0:0:-1:1:60000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc8c3f0000000000000000000000000100000000000000000000000000000048e19a3f00000000000000000000000001000000000000000000000000000000:3f8000003f9ae148:0;");
+    RunFpieeeCase(ExePath, "mulpsinvalidrawexecute", "raw:c0000090:0:0:1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:60000000100000001c0000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:3f80000000000000:0;");
+    RunFpieeeCase(ExePath, "divpszeroinexactrawexecute", "raw:c000008e:0:0:1:1:80000000080000000900000008000000cdcc8c3f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000cdcc8c3f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "divpszeroinexactrawkeepresume", "raw:c000008e:0:0:-1:1:80000000080000000900000008000000cdcc8c3f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000cdcc8c3f00000000000000000000000000000000000000000000000000000000:3f8000003f8ccccd:0;");
     RunFpieeeCase(ExePath, "divpsrawinexactexecute", "raw:c000008f:0:0:1:1:80000000010000000900000001000000cdcc8c3f000000000000000000000000010000000000000000000000000000009a99993e00000000000000000000000001000000000000000000000000000000aaaa6a4000000000000000000000000001000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "divpsrawinexactkeepresume", "raw:c000008f:0:0:-1:1:80000000010000000900000001000000cdcc8c3f000000000000000000000000010000000000000000000000000000009a99993e00000000000000000000000001000000000000000000000000000000aaaa6a4000000000000000000000000001000000000000000000000000000000:3f800000406aaaaa:0;");
     RunFpieeeCase(ExePath, "sqrtpsrawinexactexecute", "raw:c000008f:0:0:1:1:a000000001000000090000000100000000000040000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f304b53f00000000000000000000000001000000000000000000000000000000:0:1;");
