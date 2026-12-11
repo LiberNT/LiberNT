@@ -36,6 +36,7 @@ extern void func_SecondaryClockPanel(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_ShowDesktopHotkey(void);
 extern void func_StartButton(void);
+extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
 extern void func_DockRunningDots(void);
@@ -86,6 +87,7 @@ const struct test winetest_testlist[] =
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "ShowDesktopHotkey", func_ShowDesktopHotkey },
     { "StartButton", func_StartButton },
+    { "StartOnSecondaryTaskbar", func_StartOnSecondaryTaskbar },
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
     { "DockRunningDots", func_DockRunningDots },
