@@ -208,6 +208,14 @@ PageBuilder::Text(const std::wstring &text)
     return Add(RowKind::Text, text);
 }
 
+SettingRow &
+PageBuilder::Arrangement(DisplayLayoutDraft *draft)
+{
+    SettingRow &row = Add(RowKind::Arrangement, std::wstring());
+    row.Draft = draft;
+    return row;
+}
+
 std::wstring
 Str(UINT id)
 {

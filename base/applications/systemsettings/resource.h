@@ -433,10 +433,9 @@
 #define IDS_IDENTIFY                   914
 #define IDS_IDENTIFY_DESC              915
 #define IDS_IDENTIFY_BUTTON            916
-#define IDS_DISPLAY_POSITION           917
-#define IDS_DISPLAY_POSITION_DESC      918
-#define IDS_RIGHT_OF_MAIN              919
-#define IDS_BELOW_MAIN                 920
+#define IDS_ARRANGE_CHANGED            917
+#define IDS_ARRANGE_CHANGED_DESC       918
+#define IDS_APPLY_BUTTON               919
 #define IDS_RESTART_DISPLAYS           921
 #define IDS_DEFAULTS_FOR_APPS          922
 #define IDS_MAKE_DEFAULT_BROWSER       923

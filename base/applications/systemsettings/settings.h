@@ -98,7 +98,8 @@ enum class RowKind
     Slider,
     Button,
     Link,
-    Text
+    Text,
+    Arrangement
 };
 
 namespace Settings
@@ -238,6 +239,16 @@ private:
 
 }
 
+struct DisplayLayoutDraft
+{
+    std::vector<std::wstring> Names;
+    std::vector<UINT> Numbers;
+    std::vector<RECTL> Rects;
+    ULONG Main = 0;
+    LONG Selected = -1;
+    bool Moved = false;
+};
+
 struct SettingRow
 {
     RowKind Kind = RowKind::Info;
@@ -264,6 +275,7 @@ struct SettingRow
     Settings::RowCallback<void> Change;
     Settings::RowCallback<void> Invoke;
     Settings::RowCallback<std::wstring> Label;
+    DisplayLayoutDraft *Draft = NULL;
 };
 
 struct SettingGroup
@@ -319,6 +331,7 @@ public:
     SettingRow &Link(const std::wstring &title, const std::wstring &detail, LPCWSTR icon,
                      Settings::RowCallback<void> invoke);
     SettingRow &Text(const std::wstring &text);
+    SettingRow &Arrangement(DisplayLayoutDraft *draft);
 
     SettingsHost *Host;
     std::wstring Param;

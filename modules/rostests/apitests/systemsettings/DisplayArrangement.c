@@ -8,6 +8,7 @@
 #include <apitest.h>
 
 #include <windows.h>
+#include "../../../../base/applications/systemsettings/arrange.h"
 
 #define MAX_DISPLAYS 16
 #define EXTENDED_DISPLAYS_KEY L"Software\\LiberNT\\SystemSettings\\ExtendedDisplays"
@@ -224,6 +225,113 @@ TestShowOnly(ULONG Count, ULONG Only)
     }
 }
 
+/* The displays on the desktop, numbered as the page numbers them */
+static ULONG
+DesktopDisplays(RECTL *Rects, ULONG *Numbers, ULONG *Main)
+{
+    DISPLAY Displays[MAX_DISPLAYS];
+    ULONG Count = ConnectedDisplays(Displays), Index, Attached = 0;
+
+    *Main = MAX_DISPLAYS;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!(Displays[Index].State & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+        if (Displays[Index].State & DISPLAY_DEVICE_PRIMARY_DEVICE)
+            *Main = Attached;
+        Rects[Attached].left = Displays[Index].Mode.dmPosition.x;
+        Rects[Attached].top = Displays[Index].Mode.dmPosition.y;
+        Rects[Attached].right = Rects[Attached].left + (LONG)Displays[Index].Mode.dmPelsWidth;
+        Rects[Attached].bottom = Rects[Attached].top + (LONG)Displays[Index].Mode.dmPelsHeight;
+        Numbers[Attached++] = Index + 1;
+    }
+    return Attached;
+}
+
+/* The page drops display Number with its top left corner at (X, Y) where the picture would put it */
+static BOOL
+Place(PCSTR Name, ULONG Number, LONG X, LONG Y, RECTL *After)
+{
+    RECTL Before[MAX_DISPLAYS], Expected[MAX_DISPLAYS];
+    ULONG Numbers[MAX_DISPLAYS], Main, NewMain, Count, Index, Moved = MAX_DISPLAYS;
+    ARRANGE_FIT Fit;
+    WCHAR Arguments[64];
+    DWORD Result;
+
+    Count = DesktopDisplays(Before, Numbers, &Main);
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Numbers[Index] == Number)
+            Moved = Index;
+        Expected[Index] = Before[Index];
+    }
+    ok(Moved < Count && Main < Count, "%s: display %lu or the main display is not on the desktop\n", Name, Number);
+    if (Moved >= Count || Main >= Count)
+        return FALSE;
+    ArrangeFit(Expected, Count, ARRANGE_PICTURE_WIDTH, ARRANGE_PICTURE_HEIGHT, ARRANGE_PICTURE_MARGIN, &Fit);
+    ok(ArrangePlace(Expected, Count, Moved, Main, X, Y, ArrangeToDesktop(&Fit, ARRANGE_SNAP)),
+       "%s: the picture has no place for display %lu at (%ld,%ld)\n", Name, Number, X, Y);
+    wsprintfW(Arguments, L"place %lu %ld %ld", Number, X, Y);
+    Result = Arrange(Arguments);
+    ok(Result == ERROR_SUCCESS, "%s: placing display %lu at (%ld,%ld) returned %lu\n", Name, Number, X, Y, Result);
+    ok(DesktopDisplays(After, Numbers, &NewMain) == Count, "%s: the displays on the desktop changed\n", Name);
+    ok(NewMain == Main, "%s: the main display changed from %lu to %lu\n", Name, Main, NewMain);
+    for (Index = 0; Index < Count; Index++)
+    {
+        ok(MultiLayoutSame(&After[Index], &Expected[Index]),
+           "%s: display %lu is at (%ld,%ld)-(%ld,%ld), the picture put it at (%ld,%ld)-(%ld,%ld)\n", Name,
+           Numbers[Index], After[Index].left, After[Index].top, After[Index].right, After[Index].bottom,
+           Expected[Index].left, Expected[Index].top, Expected[Index].right, Expected[Index].bottom);
+    }
+    return Result == ERROR_SUCCESS;
+}
+
+/* Dropping a display in the picture puts it beside the main display, lined up with an edge it was dropped near */
+static void
+TestPlace(void)
+{
+    RECTL Original[MAX_DISPLAYS], Rects[MAX_DISPLAYS];
+    ULONG Numbers[MAX_DISPLAYS], Main, Other, Count;
+    LONG MainWidth, MainHeight, OtherWidth, OtherHeight, Offset;
+    WCHAR Arguments[64];
+
+    ok(Arrange(L"extend") == ERROR_SUCCESS, "extending the displays failed\n");
+    Count = DesktopDisplays(Original, Numbers, &Main);
+    if (Count != 2 || Main >= Count)
+    {
+        skip("%lu displays on the desktop, the place checks arrange two\n", Count);
+        return;
+    }
+    Other = Main == 0 ? 1 : 0;
+    MainWidth = Original[Main].right - Original[Main].left;
+    MainHeight = Original[Main].bottom - Original[Main].top;
+    OtherWidth = Original[Other].right - Original[Other].left;
+    OtherHeight = Original[Other].bottom - Original[Other].top;
+    Offset = min(MainWidth, OtherWidth) / 3;
+
+    if (Place("above", Numbers[Other], Offset, -OtherHeight, Rects))
+        ok(Rects[Other].bottom == 0 && Rects[Other].left == Offset, "above: display %lu is at (%ld,%ld)\n",
+           Numbers[Other], Rects[Other].left, Rects[Other].top);
+    if (Place("left, bottoms lined up", Numbers[Other], -OtherWidth, MainHeight - OtherHeight + 5, Rects))
+        ok(Rects[Other].right == 0 && Rects[Other].bottom == MainHeight, "left: display %lu is at (%ld,%ld)\n",
+           Numbers[Other], Rects[Other].left, Rects[Other].top);
+    if (Place("below, right edges lined up", Numbers[Other], MainWidth - OtherWidth - 5, MainHeight, Rects))
+        ok(Rects[Other].top == MainHeight && Rects[Other].right == MainWidth, "below: display %lu is at (%ld,%ld)\n",
+           Numbers[Other], Rects[Other].left, Rects[Other].top);
+    if (Place("main display right of the other", Numbers[Main], Rects[Other].right, Rects[Other].top, Rects))
+        ok(Rects[Main].left == 0 && Rects[Main].top == 0 && Rects[Other].right == 0 && Rects[Other].top == 0,
+           "main moved: the main display is at (%ld,%ld), display %lu at (%ld,%ld)\n", Rects[Main].left,
+           Rects[Main].top, Numbers[Other], Rects[Other].left, Rects[Other].top);
+    wsprintfW(Arguments, L"place %lu 0 0", Numbers[Other] + MAX_DISPLAYS);
+    ok(Arrange(Arguments) == ERROR_INVALID_PARAMETER, "a place for display %lu was accepted\n", Numbers[Other] + MAX_DISPLAYS);
+    ok(Arrange(L"place 0 0 0") == ERROR_INVALID_PARAMETER, "a place for display 0 was accepted\n");
+
+    if (Place("back where it was", Numbers[Other], Original[Other].left, Original[Other].top, Rects))
+        ok(MultiLayoutSame(&Rects[Other], &Original[Other]) && MultiLayoutSame(&Rects[Main], &Original[Main]),
+           "display %lu is at (%ld,%ld), not back at (%ld,%ld)\n", Numbers[Other], Rects[Other].left,
+           Rects[Other].top, Original[Other].left, Original[Other].top);
+}
+
 static BOOL CALLBACK
 FindMonitorProc(HMONITOR Monitor, HDC hdc, LPRECT Rect, LPARAM Param)
 {
@@ -321,6 +429,7 @@ START_TEST(DisplayArrangement)
     TestMakeMain(Count, Main);
     TestScale(Count, Main == 0 ? 1 : 0);
     TestScale(Count, Main);
+    TestPlace();
     TestShowOnly(Count, Main);
     if (Attached == Count)
         ok(Arrange(L"extend") == ERROR_SUCCESS, "restoring the extended desktop failed\n");

@@ -3,6 +3,7 @@ list(APPEND SOURCE
     main.cpp
     util.cpp
     page_system.cpp
+    arrangectl.c
     page_sound.cpp
     page_devices.cpp
     page_network.cpp

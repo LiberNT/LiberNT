@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "arrange.h"
 #ifdef SYSTEMSETTINGS_OPENH264
 #include <openh264.h>
 #endif
@@ -247,45 +248,6 @@ ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
                             SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE);
 }
 
-static bool
-StageDisplay(const std::wstring &name, bool attach, LONG x, LONG y)
-{
-    DEVMODEW mode = { };
-
-    mode.dmSize = sizeof(mode);
-    if (attach)
-    {
-        if (!EnumDisplaySettingsExW(name.c_str(), ENUM_REGISTRY_SETTINGS, &mode, 0) || mode.dmPelsWidth == 0)
-        {
-            mode = DEVMODEW();
-            mode.dmSize = sizeof(mode);
-            if (!EnumDisplaySettingsExW(name.c_str(), 0, &mode, 0))
-                return false;
-        }
-        mode.dmPosition.x = x;
-        mode.dmPosition.y = y;
-        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
-    }
-    else
-    {
-        /* A display leaves the desktop with an empty mode */
-        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
-    }
-    return ChangeDisplaySettingsExW(name.c_str(), &mode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL) ==
-           DISP_CHANGE_SUCCESSFUL;
-}
-
-static void
-ApplyStagedDisplays(HWND owner)
-{
-    LONG result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
-
-    if (result == DISP_CHANGE_RESTART)
-        PromptRestart(owner, Str(IDS_RESTART_DISPLAYS));
-    else if (result != DISP_CHANGE_SUCCESSFUL)
-        ShowError(owner, ERROR_GEN_FAILURE);
-}
-
 enum class DisplayArrangement
 {
     Duplicate,
@@ -504,6 +466,118 @@ MakeMainDisplay(const std::wstring &name)
     return ApplyDisplayLayout(layout);
 }
 
+/* The displays on the desktop in the order Identify numbers them, with the main one */
+static bool
+CurrentDisplayDraft(DisplayLayoutDraft &draft)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+
+    draft = DisplayLayoutDraft();
+    for (size_t i = 0; i < displays.size(); i++)
+    {
+        DEVMODEW mode;
+
+        if (!displays[i].Attached || !DisplaySettings(displays[i].Name, true, mode))
+            continue;
+        if (draft.Rects.size() == ARRANGE_MAX_DISPLAYS)
+            return false;
+        if (displays[i].Primary)
+            draft.Main = (ULONG)draft.Rects.size();
+        draft.Names.push_back(displays[i].Name);
+        draft.Numbers.push_back((UINT)i + 1);
+        draft.Rects.push_back({ mode.dmPosition.x, mode.dmPosition.y, mode.dmPosition.x + (LONG)mode.dmPelsWidth,
+                                mode.dmPosition.y + (LONG)mode.dmPelsHeight });
+    }
+    return !draft.Rects.empty();
+}
+
+static LONG
+ApplyDisplayDraft(const DisplayLayoutDraft &draft)
+{
+    std::vector<PlacedDisplay> layout;
+
+    for (size_t i = 0; i < draft.Names.size() && i < draft.Rects.size(); i++)
+    {
+        layout.push_back({ draft.Names[i], { draft.Rects[i].left, draft.Rects[i].top, draft.Rects[i].right,
+                                             draft.Rects[i].bottom } });
+    }
+    return ApplyDisplayLayout(layout);
+}
+
+static DisplayLayoutDraft DisplayDraft;
+
+static size_t
+DraftLeader(const DisplayLayoutDraft &draft, size_t index)
+{
+    for (size_t i = 0; i < index; i++)
+    {
+        if (MultiLayoutSame(&draft.Rects[i], &draft.Rects[index]))
+            return i;
+    }
+    return index;
+}
+
+/* A move waiting for Apply is kept while the same displays stay on the desktop */
+static void
+RefreshDisplayDraft(const std::wstring &param)
+{
+    DisplayLayoutDraft fresh;
+    std::wstring selected = param;
+
+    if (DisplayDraft.Selected >= 0 && (size_t)DisplayDraft.Selected < DisplayDraft.Names.size())
+        selected = DisplayDraft.Names[DisplayDraft.Selected];
+    if (!CurrentDisplayDraft(fresh))
+    {
+        DisplayDraft = DisplayLayoutDraft();
+        return;
+    }
+    if (DisplayDraft.Moved && fresh.Names == DisplayDraft.Names)
+        return;
+    fresh.Selected = (LONG)DraftLeader(fresh, fresh.Main);
+    for (size_t i = 0; i < fresh.Names.size(); i++)
+    {
+        if (fresh.Names[i] == selected)
+            fresh.Selected = (LONG)DraftLeader(fresh, i);
+    }
+    DisplayDraft = fresh;
+}
+
+static LONG
+MakeDraftMain(const std::wstring &name)
+{
+    size_t index = (size_t)(std::find(DisplayDraft.Names.begin(), DisplayDraft.Names.end(), name) -
+                            DisplayDraft.Names.begin());
+
+    if (index == DisplayDraft.Names.size())
+        return ERROR_INVALID_PARAMETER;
+    ArrangeNormalize(DisplayDraft.Rects.data(), (ULONG)DisplayDraft.Rects.size(), (ULONG)index);
+    DisplayDraft.Main = (ULONG)index;
+    return ApplyDisplayDraft(DisplayDraft);
+}
+
+/* A display dropped in the picture with its top left corner at (x, y) on the desktop */
+static LONG
+PlaceDisplay(UINT number, LONG x, LONG y)
+{
+    DisplayLayoutDraft draft;
+    ARRANGE_FIT fit;
+    size_t index;
+
+    if (!CurrentDisplayDraft(draft))
+        return ERROR_GEN_FAILURE;
+    index = (size_t)(std::find(draft.Numbers.begin(), draft.Numbers.end(), number) - draft.Numbers.begin());
+    if (index == draft.Numbers.size())
+        return ERROR_INVALID_PARAMETER;
+    ArrangeFit(draft.Rects.data(), (ULONG)draft.Rects.size(), ARRANGE_PICTURE_WIDTH, ARRANGE_PICTURE_HEIGHT,
+               ARRANGE_PICTURE_MARGIN, &fit);
+    if (!ArrangePlace(draft.Rects.data(), (ULONG)draft.Rects.size(), (ULONG)index, draft.Main, x, y,
+                      ArrangeToDesktop(&fit, ARRANGE_SNAP)))
+    {
+        return ERROR_BAD_CONFIGURATION;
+    }
+    return ApplyDisplayDraft(draft);
+}
+
 static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
 
 extern "C" BOOL WINAPI LiberSetDpiForMonitor(HMONITOR Monitor, UINT Dpi);
@@ -555,7 +629,7 @@ SetDisplayScale(const std::wstring &name, UINT percent)
     return ERROR_SUCCESS;
 }
 
-/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|main <n>|scale <n> <percent>, n counted from 1 as the page numbers them */
+/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|main <n>|scale <n> <percent>|place <n> <x> <y>, n counted from 1 as the page numbers them */
 int
 RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
 {
@@ -570,6 +644,8 @@ RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
         return (int)ArrangeDisplays(DisplayArrangement::ShowOnly, index);
     if (argc >= 5 && !lstrcmpiW(argv[3], L"main") && index < displays.size())
         return (int)MakeMainDisplay(displays[index].Name);
+    if (argc >= 7 && !lstrcmpiW(argv[3], L"place"))
+        return (int)PlaceDisplay((UINT)_wtoi(argv[4]), _wtol(argv[5]), _wtol(argv[6]));
     if (argc >= 6 && !lstrcmpiW(argv[3], L"scale"))
         return index < displays.size() ? (int)SetDisplayScale(displays[index].Name, (UINT)_wtoi(argv[5]))
                                        : ERROR_INVALID_PARAMETER;
@@ -720,7 +796,7 @@ ApplyDisplayMode(HWND owner, const std::wstring &device, DEVMODEW mode)
 void
 BuildDisplay(PageBuilder &page)
 {
-    std::vector<std::wstring> names, labels, options;
+    std::vector<std::wstring> names, options;
     std::vector<DisplayMode> modes, sizes;
     std::wstring device;
     DEVMODEW current = { };
@@ -740,11 +816,15 @@ BuildDisplay(PageBuilder &page)
         page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
         return;
     }
-    labels = DisplayDevices(names);
+    DisplayDevices(names);
+    RefreshDisplayDraft(page.Param);
     for (size_t i = 0; i < names.size(); i++)
     {
-        if (names[i] == page.Param)
+        if (DisplayDraft.Selected >= 0 && (size_t)DisplayDraft.Selected < DisplayDraft.Names.size() &&
+            names[i] == DisplayDraft.Names[DisplayDraft.Selected])
+        {
             selected = (int)i;
+        }
     }
     if (names.empty())
     {
@@ -781,13 +861,6 @@ BuildDisplay(PageBuilder &page)
     std::sort(sizes.begin(), sizes.end(), [](const DisplayMode &a, const DisplayMode &b)
               { return a.Width * a.Height > b.Width * b.Height; });
 
-    if (labels.size() > 1)
-    {
-        page.Group();
-        page.Choice(Str(IDS_SELECT_DISPLAY), Str(IDS_SELECT_DISPLAY_DESC), L"desktop_20_regular", labels, selected,
-                    [host, names](int index) { host->Open(PageId::Display, names[index]); });
-    }
-
     {
         std::vector<ConnectedDisplay> displays = ConnectedDisplays();
         size_t attached = 0, only = 0;
@@ -818,6 +891,25 @@ BuildDisplay(PageBuilder &page)
             arrangement = sameOrigin ? 0 : 1;
         if (displays.size() > 1)
         {
+            page.Group();
+            page.Arrangement(&DisplayDraft);
+            if (DisplayDraft.Moved)
+            {
+                SettingRow &apply = page.Button(Str(IDS_ARRANGE_CHANGED), Str(IDS_ARRANGE_CHANGED_DESC),
+                                                L"desktop_20_regular", Str(IDS_APPLY_BUTTON),
+                                                [host](int action)
+                                                {
+                                                    LONG result = action == 0 ? ApplyDisplayDraft(DisplayDraft)
+                                                                              : ERROR_SUCCESS;
+
+                                                    DisplayDraft.Moved = false;
+                                                    if (result != ERROR_SUCCESS)
+                                                        ShowError(host->Window(), (DWORD)result);
+                                                });
+                apply.Actions.push_back(Str(IDS_CANCEL));
+                apply.Accent = true;
+            }
+
             page.Group(Str(IDS_MULTIPLE_DISPLAYS));
             page.Button(Str(IDS_IDENTIFY), Str(IDS_IDENTIFY_DESC), L"desktop_20_regular",
                         Str(IDS_IDENTIFY_BUTTON), [](int) { IdentifyDisplays(); });
@@ -836,6 +928,7 @@ BuildDisplay(PageBuilder &page)
                                           index == 1 ? ArrangeDisplays(DisplayArrangement::Extend, 0) :
                                           ArrangeDisplays(DisplayArrangement::ShowOnly, (size_t)index - 2);
 
+                            DisplayDraft.Moved = false;
                             if (result != ERROR_SUCCESS)
                                 ShowError(host->Window(), (DWORD)result);
                         });
@@ -850,6 +943,7 @@ BuildDisplay(PageBuilder &page)
                             {
                                 LONG result = ArrangeDisplays(DisplayArrangement::Duplicate, (size_t)index);
 
+                                DisplayDraft.Moved = false;
                                 if (result != ERROR_SUCCESS)
                                     ShowError(host->Window(), (DWORD)result);
                                 host->Refresh();
@@ -862,37 +956,14 @@ BuildDisplay(PageBuilder &page)
                 page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", displays[i].Primary,
                             [host, device](int)
                             {
-                                LONG result = MakeMainDisplay(device);
+                                LONG result = DisplayDraft.Moved ? MakeDraftMain(device) : MakeMainDisplay(device);
 
+                                DisplayDraft.Moved = false;
                                 if (result != ERROR_SUCCESS)
                                     ShowError(host->Window(), (DWORD)result);
                                 host->Refresh();
                             }).Enabled = !displays[i].Primary && attached > 1 && arrangement == 1;
             }
-        }
-
-        for (size_t i = 0; i < displays.size(); i++)
-        {
-            if (displays[i].Name != device || displays[i].Primary || !displays[i].Attached)
-                continue;
-            options.clear();
-            options.push_back(Str(IDS_RIGHT_OF_MAIN));
-            options.push_back(Str(IDS_BELOW_MAIN));
-            /* TODO: a display left of or above the main one, which needs a desktop origin below zero */
-            page.Choice(Str(IDS_DISPLAY_POSITION), Str(IDS_DISPLAY_POSITION_DESC), L"desktop_20_regular",
-                        options, current.dmPosition.y > 0 && current.dmPosition.x == 0 ? 1 : 0,
-                        [host, device](int index)
-                        {
-                            LONG x = index == 0 ? GetSystemMetrics(SM_CXSCREEN) : 0;
-                            LONG y = index == 0 ? 0 : GetSystemMetrics(SM_CYSCREEN);
-
-                            if (!StageDisplay(device, true, x, y))
-                            {
-                                ShowError(host->Window(), ERROR_GEN_FAILURE);
-                                return;
-                            }
-                            ApplyStagedDisplays(host->Window());
-                        });
         }
     }
 
