@@ -1489,6 +1489,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 lane_cause_flags = cause_flags;
             write_packed_single_record(rec.Bytes, rounding, operation, lane_cause_flags,
                                        enable_flags, status_flags, lane_operand1, lane_operand2);
+            result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
+            if (!(result_flags & 1))
+                memcpy(packed_result + lane * sizeof(ULONG),
+                       packed_operand1 + lane * sizeof(ULONG), sizeof(ULONG));
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
