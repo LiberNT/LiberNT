@@ -144,11 +144,7 @@ static void d2d_device_context_draw_real(struct d2d_device_context *render_targe
         EnterCriticalSection(render_target->cs);
 
     ID3D11Device1_GetImmediateContext1(device, &context);
-    if (!render_target->state_in)
-    {
-        ID3D11DeviceContext1_SwapDeviceContextState(context, render_target->d3d_state, &render_target->prev_state);
-        render_target->state_in = TRUE;
-    }
+    d2d_device_context_state_in(render_target, context);
     sh = &render_target->sh;
 
     if (!sh->valid)
@@ -267,14 +263,58 @@ static void d2d_device_context_draw_real(struct d2d_device_context *render_targe
         LeaveCriticalSection(render_target->cs);
 }
 
+/* The Direct3D device records which device context has its state swapped into the immediate context. */
+static const GUID d2d_state_owner_guid = {0xbbc5600b, 0x14b1, 0x4da0, {0x96, 0xbc, 0xd7, 0x1f, 0x72, 0x98, 0x35, 0xc5}};
+
+static struct d2d_device_context *d2d_device_context_state_owner(ID3D11Device1 *device)
+{
+    struct d2d_device_context *owner = NULL;
+    UINT size = sizeof(owner);
+
+    if (FAILED(ID3D11Device1_GetPrivateData(device, &d2d_state_owner_guid, &size, &owner)) || size != sizeof(owner))
+        return NULL;
+    return owner;
+}
+
+void d2d_device_context_state_in(struct d2d_device_context *context, ID3D11DeviceContext1 *d3d_context)
+{
+    struct d2d_device_context *owner;
+    HRESULT hr;
+
+    if (context->state_in)
+    {
+        assert(d2d_device_context_state_owner(context->d3d_device) == context);
+        return;
+    }
+    owner = d2d_device_context_state_owner(context->d3d_device);
+    assert(owner != context);
+    if (owner)
+    {
+        assert(owner->state_in);
+        assert(owner->d3d_device == context->d3d_device);
+        d2d_device_context_state_out(owner);
+    }
+    assert(!d2d_device_context_state_owner(context->d3d_device));
+    assert(!context->prev_state);
+    ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, context->d3d_state, &context->prev_state);
+    context->state_in = TRUE;
+    if (FAILED(hr = ID3D11Device1_SetPrivateData(context->d3d_device, &d2d_state_owner_guid, sizeof(context), &context)))
+        ERR("Failed to record the state owner, hr %#lx.\n", hr);
+}
+
 void d2d_device_context_state_out(struct d2d_device_context *context)
 {
+    struct d2d_device_context *none = NULL;
     ID3D11DeviceContext1 *d3d_context;
+    HRESULT hr;
 
     if (!context->state_in)
         return;
     if (context->cs)
         EnterCriticalSection(context->cs);
+    assert(d2d_device_context_state_owner(context->d3d_device) == context);
+    if (FAILED(hr = ID3D11Device1_SetPrivateData(context->d3d_device, &d2d_state_owner_guid, sizeof(none), &none)))
+        ERR("Failed to clear the state owner, hr %#lx.\n", hr);
     ID3D11Device1_GetImmediateContext1(context->d3d_device, &d3d_context);
     ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, context->prev_state, NULL);
     ID3D11DeviceContext1_Release(d3d_context);
