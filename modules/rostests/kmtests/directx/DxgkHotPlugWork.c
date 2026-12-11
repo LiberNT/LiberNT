@@ -218,6 +218,19 @@ static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreCommitAsksSupport(FALSE, FALSE), "an adapter that is not asked stays unasked");
 }
 
+static VOID DxgkHotPlugWorkTestDisplaysAdded(VOID)
+{
+    BOOLEAN Added = FALSE;
+
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(Added, FALSE, TRUE);
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(Added, FALSE, FALSE);
+    ok_bool_true(Added, "a source that failed to publish hid the one published before it");
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(FALSE, TRUE, TRUE);
+    ok_bool_false(Added, "a source published before counted as added");
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(FALSE, FALSE, FALSE);
+    ok_bool_false(Added, "a source that failed to publish counted as added");
+}
+
 static ULONG DxgkHotPlugWorkTestEnumNext(_In_reads_(Count) const ULONG *Ids, _In_ ULONG Count, _In_ ULONG Cursor)
 {
     ULONG Index, Best = MAXULONG;
@@ -272,4 +285,5 @@ START_TEST(DxgkHotPlugWork)
     DxgkHotPlugWorkTestDisplayChangeNotice();
     DxgkHotPlugWorkTestConnectorChangeBeforeStart();
     DxgkHotPlugWorkTestTargetEnumCursor();
+    DxgkHotPlugWorkTestDisplaysAdded();
 }

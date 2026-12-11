@@ -202,6 +202,12 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitAsksSupport(
     return Asks && !TopologyEmpty;
 }
 
+/* One source published by a pass tells the desktop, whatever the sources after it do */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreDisplaysAdded(_In_ BOOLEAN AddedSoFar, _In_ BOOLEAN WasPublished, _In_ BOOLEAN Published)
+{
+    return AddedSoFar || (!WasPublished && Published);
+}
+
 /* Outputs are listed by target id from a cursor, so outputs that come and go between calls never shift the others */
 FORCEINLINE BOOLEAN DxgkTargetEnumCoreCloser(_In_ ULONG TargetId, _In_ ULONG Cursor, _In_ BOOLEAN HaveBest, _In_ ULONG BestId)
 {

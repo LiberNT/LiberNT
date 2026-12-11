@@ -7307,6 +7307,7 @@ DxgkpSourceDisplayRegisterAll(
     D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
     BOOLEAN HostsDesktop;
     BOOLEAN Added = FALSE;
+    BOOLEAN WasPublished;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -7334,10 +7335,10 @@ DxgkpSourceDisplayRegisterAll(
         (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
         ASSERT(Display->Adapter == Adapter);
         ASSERT(Display->VidPnSourceId == SourceId);
-        Added |= !Display->Published;
-        Status = Display->Published ? STATUS_SUCCESS : DxgkpSourceDisplayPublish(Adapter, SourceId, Display->DeviceNumber);
+        WasPublished = Display->Published;
+        Status = WasPublished ? STATUS_SUCCESS : DxgkpSourceDisplayPublish(Adapter, SourceId, Display->DeviceNumber);
         Display->Published = NT_SUCCESS(Status);
-        Added &= Display->Published;
+        Added = DxgkHotPlugWorkCoreDisplaysAdded(Added, WasPublished, Display->Published);
         KeReleaseMutex(&Display->Mutex, FALSE);
         if (!NT_SUCCESS(Status))
             DXGKRNL_WARN("DxgkpSourceDisplayRegisterAll: adapter %p source %u \\Device\\Video%lu not published 0x%08lX\n",
