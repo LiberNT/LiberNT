@@ -2391,6 +2391,189 @@ static void test_native_toggle(IUIAutomation *uia, HWND hwnd)
     ShowWindow(hwnd, SW_HIDE);
 }
 
+static void check_cloned_integer(IUIAutomationElement *element, PROPERTYID id, HRESULT expected, LONG number)
+{
+    VARIANT value = {0};
+    HRESULT hr = IUIAutomationElement_GetCachedPropertyValueEx(element, id, TRUE, &value);
+
+    ok(hr == expected, "Getting property %d from the cloned cache returned %#lx, expected %#lx\n", id, hr, expected);
+    if (SUCCEEDED(expected))
+        ok(V_VT(&value) == VT_I4 && V_I4(&value) == number,
+                "Property %d from the cloned cache returned type %u, value %ld\n", id, V_VT(&value), V_I4(&value));
+    VariantClear(&value);
+}
+
+static void test_cache_request_clone(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationCacheRequest *request, *clone = NULL;
+    IUIAutomationCondition *filter = NULL, *cloned_filter = NULL;
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    enum AutomationElementMode mode;
+    enum TreeScope scope;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    Root.provide_integers = Root.provide_structure = TRUE;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (!request)
+        return;
+
+    hr = IUIAutomation_get_RawViewCondition(uia, &filter);
+    ok(hr == S_OK && filter, "Getting the raw view condition returned %#lx, %p\n", hr, filter);
+    if (!filter)
+        goto done;
+    hr = IUIAutomationCacheRequest_put_TreeFilter(request, filter);
+    ok(hr == S_OK, "Setting the original filter returned %#lx\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ControlTypePropertyId);
+    ok(hr == S_OK, "Adding the original control type property returned %#lx\n", hr);
+    hr = IUIAutomationCacheRequest_Clone(request, &clone);
+    ok(hr == S_OK && clone, "Cloning the cache request returned %#lx, %p\n", hr, clone);
+    if (!clone)
+        goto done;
+
+    hr = IUIAutomationCacheRequest_get_TreeScope(clone, &scope);
+    ok(hr == S_OK && scope == TreeScope_Element, "Getting the cloned scope returned %#lx, %d\n", hr, scope);
+    hr = IUIAutomationCacheRequest_get_AutomationElementMode(clone, &mode);
+    ok(hr == S_OK && mode == AutomationElementMode_None, "Getting the cloned mode returned %#lx, %d\n", hr, mode);
+    hr = IUIAutomationCacheRequest_get_TreeFilter(clone, &cloned_filter);
+    ok(hr == S_OK && cloned_filter == filter, "Getting the cloned filter returned %#lx, %p\n", hr, cloned_filter);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_CulturePropertyId);
+    ok(hr == S_OK, "Adding culture to the original request returned %#lx\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(clone, UIA_OrientationPropertyId);
+    ok(hr == S_OK, "Adding orientation to the clone returned %#lx\n", hr);
+
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element for the cloned cache returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+    ok(hr == S_OK && cached, "Building the original cache returned %#lx, %p\n", hr, cached);
+    if (cached)
+    {
+        check_cloned_integer(cached, UIA_CulturePropertyId, S_OK, 0x411);
+        check_cloned_integer(cached, UIA_OrientationPropertyId, E_INVALIDARG, 0);
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+    }
+    IUIAutomationCacheRequest_Release(request);
+    request = NULL;
+    hr = IUIAutomationElement_BuildUpdatedCache(element, clone, &cached);
+    ok(hr == S_OK && cached, "Building the cloned cache returned %#lx, %p\n", hr, cached);
+    if (cached)
+    {
+        check_cloned_integer(cached, UIA_ControlTypePropertyId, S_OK, UIA_ButtonControlTypeId);
+        check_cloned_integer(cached, UIA_CulturePropertyId, E_INVALIDARG, 0);
+        check_cloned_integer(cached, UIA_OrientationPropertyId, S_OK, OrientationType_Vertical);
+        IUIAutomationElement_Release(cached);
+    }
+
+done:
+    if (element)
+        IUIAutomationElement_Release(element);
+    if (clone)
+        IUIAutomationCacheRequest_Release(clone);
+    if (cloned_filter)
+        IUIAutomationCondition_Release(cloned_filter);
+    if (filter)
+        IUIAutomationCondition_Release(filter);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+}
+
+static void test_current_patterns_from_cache(IUIAutomation *uia, HWND hwnd)
+{
+    static const PROPERTYID ids[] =
+    {
+        UIA_LegacyIAccessibleChildIdPropertyId, UIA_LegacyIAccessibleNamePropertyId,
+        UIA_LegacyIAccessibleValuePropertyId, UIA_LegacyIAccessibleRolePropertyId,
+        UIA_LegacyIAccessibleStatePropertyId, UIA_ToggleToggleStatePropertyId,
+    };
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationLegacyIAccessiblePattern *legacy = NULL;
+    IUIAutomationTogglePattern *toggle = NULL;
+    IUIAutomationCacheRequest *request;
+    enum ToggleState state;
+    unsigned int i, scenario;
+    DWORD number;
+    int child;
+    HRESULT hr;
+    BSTR text;
+
+    set_tree(hwnd, FALSE);
+    Root.support_legacy = Root.support_toggle = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the element for cached pattern getters returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
+    if (!request)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(ids); i++)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, ids[i]);
+        ok(hr == S_OK, "Adding cached pattern property %d returned %#lx\n", ids[i], hr);
+    }
+
+    for (scenario = 0; scenario < 2; scenario++)
+    {
+        toggle_result = scenario ? E_ACCESSDENIED : S_OK;
+        supplied_toggle_state = ToggleState_On;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Building the property cache for current patterns returned %#lx, %p\n", hr, cached);
+        if (!cached)
+            continue;
+
+        hr = IUIAutomationElement_GetCurrentPatternAs(cached, UIA_LegacyIAccessiblePatternId,
+                &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&legacy);
+        ok(hr == S_OK && legacy, "Getting the current LegacyIAccessible pattern returned %#lx, %p\n", hr, legacy);
+        hr = IUIAutomationElement_GetCurrentPatternAs(cached, UIA_TogglePatternId,
+                &IID_IUIAutomationTogglePattern, (void **)&toggle);
+        ok(hr == S_OK && toggle, "Getting the current Toggle pattern returned %#lx, %p\n", hr, toggle);
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+        if (legacy)
+        {
+            child = -1;
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CachedChildId(legacy, &child);
+            ok(hr == S_OK && child == 12, "Getting the cached Legacy child id returned %#lx, %d\n", hr, child);
+            check_legacy_string(legacy, legacy->lpVtbl->get_CachedName, L"Explicit legacy name");
+            check_legacy_string(legacy, legacy->lpVtbl->get_CachedValue, L"Explicit legacy value");
+            number = 0;
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CachedRole(legacy, &number);
+            ok(hr == S_OK && number == ROLE_SYSTEM_LINK, "Getting the cached Legacy role returned %#lx, %lu\n",
+                    hr, number);
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CachedState(legacy, &number);
+            ok(hr == S_OK && number == (STATE_SYSTEM_FOCUSED | STATE_SYSTEM_FOCUSABLE),
+                    "Getting the cached Legacy state returned %#lx, %#lx\n", hr, number);
+            text = NULL;
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CachedHelp(legacy, &text);
+            ok(hr == E_INVALIDARG && !text, "Getting unrequested Legacy help returned %#lx, %p\n", hr, text);
+            SysFreeString(text);
+            IUIAutomationLegacyIAccessiblePattern_Release(legacy);
+            legacy = NULL;
+        }
+        if (toggle)
+        {
+            supplied_toggle_state = ToggleState_Off;
+            state = ToggleState_Indeterminate;
+            hr = IUIAutomationTogglePattern_get_CachedToggleState(toggle, &state);
+            ok(hr == S_OK && state == (scenario ? ToggleState_Indeterminate : ToggleState_On),
+                    "Getting the cached Toggle state in case %u returned %#lx, %d\n", scenario, hr, state);
+            IUIAutomationTogglePattern_Release(toggle);
+            toggle = NULL;
+        }
+    }
+    IUIAutomationCacheRequest_Release(request);
+
+done:
+    Root.support_legacy = Root.support_toggle = FALSE;
+    toggle_result = S_OK;
+    if (element)
+        IUIAutomationElement_Release(element);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2432,6 +2615,8 @@ START_TEST(CacheRequest)
     test_legacy_scalar_properties(uia, hwnd);
     test_provider_toggle(uia, hwnd);
     test_native_toggle(uia, hwnd);
+    test_cache_request_clone(uia, hwnd);
+    test_current_patterns_from_cache(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

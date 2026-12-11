@@ -717,10 +717,51 @@ static HRESULT WINAPI uia_cache_request_AddPattern(IUIAutomationCacheRequest *if
     return E_NOTIMPL;
 }
 
+static HRESULT create_uia_cache_request_iface(IUIAutomationCacheRequest **out_cache_req);
+
 static HRESULT WINAPI uia_cache_request_Clone(IUIAutomationCacheRequest *iface, IUIAutomationCacheRequest **out_req)
 {
-    FIXME("%p, %p: stub\n", iface, out_req);
-    return E_NOTIMPL;
+    struct uia_cache_request *request = impl_from_IUIAutomationCacheRequest(iface);
+    struct uia_cache_request *clone;
+    IUIAutomationCacheRequest *copy;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", iface, out_req);
+
+    if (!out_req)
+        return E_POINTER;
+    *out_req = NULL;
+
+    hr = create_uia_cache_request_iface(&copy);
+    if (FAILED(hr))
+        return hr;
+
+    clone = impl_from_IUIAutomationCacheRequest(copy);
+    if (request->prop_ids_count)
+    {
+        SIZE_T size = request->prop_ids_count * sizeof(*clone->prop_ids);
+
+        if (!(clone->prop_ids = malloc(size)))
+        {
+            IUIAutomationCacheRequest_Release(copy);
+            return E_OUTOFMEMORY;
+        }
+
+        memcpy(clone->prop_ids, request->prop_ids, size);
+        clone->prop_ids_count = request->prop_ids_count;
+        clone->prop_ids_arr_size = request->prop_ids_count;
+    }
+
+    IUIAutomationCondition_AddRef(request->view_condition);
+    IUIAutomationCondition_Release(clone->view_condition);
+    clone->view_condition = request->view_condition;
+    clone->cache_req.pViewCondition = request->cache_req.pViewCondition;
+    clone->cache_req.Scope = request->cache_req.Scope;
+    clone->cache_req.automationElementMode = request->cache_req.automationElementMode;
+    clone->cache_req.pProperties = clone->prop_ids;
+    clone->cache_req.cProperties = clone->prop_ids_count;
+    *out_req = copy;
+    return S_OK;
 }
 
 static HRESULT WINAPI uia_cache_request_get_TreeScope(IUIAutomationCacheRequest *iface, enum TreeScope *scope)
@@ -2477,6 +2518,7 @@ struct uia_toggle_pattern
     IUIAutomationTogglePattern IUIAutomationTogglePattern_iface;
     LONG ref;
     IToggleProvider *provider;
+    IUIAutomationElement9 *element;
 };
 
 static struct uia_toggle_pattern *impl_from_IUIAutomationTogglePattern(IUIAutomationTogglePattern *iface)
@@ -2509,6 +2551,7 @@ static ULONG WINAPI uia_toggle_pattern_Release(IUIAutomationTogglePattern *iface
 
     if (!ref)
     {
+        IUIAutomationElement9_Release(pattern->element);
         IToggleProvider_Release(pattern->provider);
         free(pattern);
     }
@@ -2539,7 +2582,18 @@ static HRESULT WINAPI uia_toggle_pattern_get_CurrentToggleState(IUIAutomationTog
 static HRESULT WINAPI uia_toggle_pattern_get_CachedToggleState(IUIAutomationTogglePattern *iface,
         enum ToggleState *out)
 {
-    return E_INVALIDARG;
+    struct uia_toggle_pattern *pattern = impl_from_IUIAutomationTogglePattern(iface);
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = IUIAutomationElement9_GetCachedPropertyValueEx(pattern->element, UIA_ToggleToggleStatePropertyId,
+            TRUE, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_I4)
+        *out = V_I4(&value);
+    VariantClear(&value);
+    return hr;
 }
 
 static const IUIAutomationTogglePatternVtbl uia_toggle_pattern_vtbl =
@@ -2552,7 +2606,8 @@ static const IUIAutomationTogglePatternVtbl uia_toggle_pattern_vtbl =
     uia_toggle_pattern_get_CachedToggleState,
 };
 
-static HRESULT create_uia_toggle_pattern(IUnknown *provider, IUnknown **out)
+static HRESULT create_uia_toggle_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        IUnknown **out)
 {
     struct uia_toggle_pattern *pattern;
     HRESULT hr;
@@ -2569,6 +2624,8 @@ static HRESULT create_uia_toggle_pattern(IUnknown *provider, IUnknown **out)
 
     pattern->IUIAutomationTogglePattern_iface.lpVtbl = &uia_toggle_pattern_vtbl;
     pattern->ref = 1;
+    pattern->element = element;
+    IUIAutomationElement9_AddRef(element);
     *out = (IUnknown *)pattern;
     return S_OK;
 }
@@ -2578,6 +2635,7 @@ struct uia_legacy_pattern
     IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
     LONG ref;
     ILegacyIAccessibleProvider *provider;
+    IUIAutomationElement9 *element;
     BOOL from_cui8;
 };
 
@@ -2613,6 +2671,7 @@ static ULONG WINAPI uia_legacy_pattern_Release(IUIAutomationLegacyIAccessiblePat
 
     if (!ref)
     {
+        IUIAutomationElement9_Release(pattern->element);
         ILegacyIAccessibleProvider_Release(pattern->provider);
         free(pattern);
     }
@@ -2641,7 +2700,7 @@ static HRESULT WINAPI uia_legacy_pattern_SetValue(IUIAutomationLegacyIAccessible
     return ILegacyIAccessibleProvider_SetValue(pattern->provider, value);
 }
 
-#define LEGACY_GETTER(name, type) \
+#define LEGACY_GETTER(name, type, variant_type, variant_value) \
     static HRESULT WINAPI uia_legacy_pattern_get_Current##name(IUIAutomationLegacyIAccessiblePattern *iface, \
             type *out) \
     { \
@@ -2656,20 +2715,31 @@ static HRESULT WINAPI uia_legacy_pattern_SetValue(IUIAutomationLegacyIAccessible
     static HRESULT WINAPI uia_legacy_pattern_get_Cached##name(IUIAutomationLegacyIAccessiblePattern *iface, \
             type *out) \
     { \
+        struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface); \
+        VARIANT value; \
+        HRESULT hr; \
         if (!out) \
             return E_POINTER; \
-        return E_INVALIDARG; \
+        hr = IUIAutomationElement9_GetCachedPropertyValueEx(pattern->element, UIA_LegacyIAccessible##name##PropertyId, \
+                FALSE, &value); \
+        if (SUCCEEDED(hr) && V_VT(&value) == variant_type) \
+        { \
+            *out = variant_value(&value); \
+            return hr; \
+        } \
+        VariantClear(&value); \
+        return FAILED(hr) ? hr : E_FAIL; \
     }
 
-LEGACY_GETTER(ChildId, int)
-LEGACY_GETTER(Name, BSTR)
-LEGACY_GETTER(Value, BSTR)
-LEGACY_GETTER(Description, BSTR)
-LEGACY_GETTER(Role, DWORD)
-LEGACY_GETTER(State, DWORD)
-LEGACY_GETTER(Help, BSTR)
-LEGACY_GETTER(KeyboardShortcut, BSTR)
-LEGACY_GETTER(DefaultAction, BSTR)
+LEGACY_GETTER(ChildId, int, VT_I4, V_I4)
+LEGACY_GETTER(Name, BSTR, VT_BSTR, V_BSTR)
+LEGACY_GETTER(Value, BSTR, VT_BSTR, V_BSTR)
+LEGACY_GETTER(Description, BSTR, VT_BSTR, V_BSTR)
+LEGACY_GETTER(Role, DWORD, VT_I4, V_I4)
+LEGACY_GETTER(State, DWORD, VT_I4, V_I4)
+LEGACY_GETTER(Help, BSTR, VT_BSTR, V_BSTR)
+LEGACY_GETTER(KeyboardShortcut, BSTR, VT_BSTR, V_BSTR)
+LEGACY_GETTER(DefaultAction, BSTR, VT_BSTR, V_BSTR)
 
 #undef LEGACY_GETTER
 
@@ -2825,7 +2895,8 @@ static const IUIAutomationLegacyIAccessiblePatternVtbl uia_legacy_pattern_vtbl =
     uia_legacy_pattern_GetIAccessible,
 };
 
-static HRESULT create_uia_legacy_pattern(IUnknown *provider, BOOL from_cui8, IUnknown **out)
+static HRESULT create_uia_legacy_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        IUnknown **out)
 {
     struct uia_legacy_pattern *pattern;
     HRESULT hr;
@@ -2842,7 +2913,9 @@ static HRESULT create_uia_legacy_pattern(IUnknown *provider, BOOL from_cui8, IUn
 
     pattern->IUIAutomationLegacyIAccessiblePattern_iface.lpVtbl = &uia_legacy_pattern_vtbl;
     pattern->ref = 1;
-    pattern->from_cui8 = from_cui8;
+    pattern->from_cui8 = impl_from_IUIAutomationElement9(element)->from_cui8;
+    pattern->element = element;
+    IUIAutomationElement9_AddRef(element);
     *out = (IUnknown *)pattern;
     return S_OK;
 }
@@ -2877,9 +2950,9 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
     if (pattern_id == UIA_InvokePatternId)
         hr = create_uia_invoke_pattern(provider, out_pattern);
     else if (pattern_id == UIA_TogglePatternId)
-        hr = create_uia_toggle_pattern(provider, out_pattern);
+        hr = create_uia_toggle_pattern(provider, iface, out_pattern);
     else
-        hr = create_uia_legacy_pattern(provider, element->from_cui8, out_pattern);
+        hr = create_uia_legacy_pattern(provider, iface, out_pattern);
     IUnknown_Release(provider);
     return hr;
 }
