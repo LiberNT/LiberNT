@@ -48,6 +48,7 @@ BEGIN
         END
         POPUP "設定(&S)", IDM_SETTINGS
         BEGIN
+            MENUITEM "設定(&S)", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "コントロール パネル(&C)", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "セキュリティ(&S)", IDM_SECURITY, MFT_STRING, MFS_ENABLED
@@ -247,4 +248,9 @@ BEGIN
     IDS_SM2_RENAME_FAILED "項目の名前を変更できませんでした。"
     IDS_SM2_REMOVE "一覧から削除"
     IDS_SM2_SEARCH "プログラムとファイルの検索"
+    IDS_SM2_APPS "アプリ"
+    IDS_SM2_RECENTFILES "最近使ったファイル"
+    IDS_SM2_PLACES "場所"
+    IDS_SM2_NOFILES "最近使ったファイルはありません"
+    IDS_SM2_MORE "More"
 END

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="58" viewBox="0 0 400 58">
+<g id="normal"><circle cx="20" cy="10" r="10" fill="#ffffff" fill-opacity="0.7227"/><circle cx="20" cy="10" r="9.5" fill="none" stroke="#000000" stroke-opacity="0.451"/></g>
+<g id="hover"><circle cx="50" cy="10" r="10" fill="#f9f9fb" fill-opacity="0.50391"/><circle cx="50" cy="10" r="9.5" fill="none" stroke="#000000" stroke-opacity="0.451"/></g>
+<g id="checked"><circle cx="80" cy="10" r="10" fill="#0071e0"/></g>
+<g id="symbol"><circle cx="110" cy="10" r="4" fill="#ffffff"/></g>
+<g id="shadow"><circle cx="140" cy="10" r="10" fill="none"/></g>
+<rect id="hint-size" x="300" y="24" width="20" height="20" fill="none"/>
+</svg>

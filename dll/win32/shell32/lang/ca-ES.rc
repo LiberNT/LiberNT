@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Comments"
     IDS_SHV_COLUMN_LOCATION "Location"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositius i unitats (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Ubicacions del sistema (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositius i unitats"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Ubicacions del sistema"
     IDS_COMPUTER_FREE_SPACE "%s lliures de %s"
-    IDS_COMPUTER_FOLDERS "Carpetes (%u)"
+    IDS_COMPUTER_FOLDERS "Carpetes"
 
     /* special folders */
     IDS_DESKTOP "Escriptori"
@@ -941,6 +941,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Open"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Aquesta carpeta és buida."
     IDS_EXPLORE_VERB "E&xplore"
     IDS_RUNAS_VERB "Run as..."
     IDS_EDIT_VERB "Edit"
@@ -1051,4 +1052,17 @@ BEGIN
     IDS_FILE_EXPLORER "Explorador de fitxers"
     IDS_SEARCHBAND_COMMAND "Cerca"
     IDS_FOLDERSHORTCUT_TYPE "Drecera de carpeta"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

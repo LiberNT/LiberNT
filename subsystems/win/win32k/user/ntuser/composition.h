@@ -71,6 +71,7 @@ typedef struct _WND_REDIRECT
     ULONG     BaseGeneration;
     ULONGLONG BaseUpdateId;
     ULONGLONG BasePreviousUpdateId;
+    ULONGLONG BasePublishedFrame;
     RECTL     BaseDirtyRect;
     RECTL     BackDirtyRect;
     volatile LONG BackDirtyValid;
@@ -111,6 +112,7 @@ typedef struct _WND_REDIRECT
 
 /* Engine lifecycle. */
 BOOL  IntCompositionIsEnabled(VOID);
+BOOL IntCompositionTakeDesktopErase(_In_ HDC hDC);
 NTSTATUS IntCompositionSetEnabled(BOOL bEnable);
 
 /* dwm.exe attach/detach (ONEPARAM_ROUTINE_DWMATTACH): DWM_ATTACH exchange —
@@ -178,6 +180,7 @@ BOOL IntCompositionIsGLWindow(_In_opt_ PWND Wnd);
  * co_WinPosSetWindowPos). */
 VOID IntCompositionOnWindowCreate(_In_ PWND Wnd);
 VOID IntCompositionOnWindowDestroy(_In_ PWND Wnd);
+VOID IntCompositionOnWindowHide(_In_ PWND Wnd);
 VOID IntCompositionOnWindowResize(_In_ PWND Wnd);
 
 VOID IntCompositionQueryMinimizeRect(_In_ PWND Wnd);
@@ -191,6 +194,7 @@ VOID IntCompositionPrepareScreenRead(_In_opt_ HDC hDC);
 VOID IntCompositionScreenReadServed(_In_ ULONG Request);
 VOID IntCompositionAnimateMove(_In_opt_ PWND Wnd, _In_opt_ const RECTL *From);
 VOID IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd);
+VOID IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom);
 BOOLEAN IntCompositionIsFrameAtom(_In_ ATOM Atom);
 
 /* Damage from the GDI blit path (DC_vFinishBlit): a backing surface was drawn

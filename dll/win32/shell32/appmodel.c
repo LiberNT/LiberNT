@@ -27,6 +27,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
 extern HINSTANCE shell32_hInstance;
 INT WINAPI Shell_GetCachedImageIndexW(LPCWSTR szPath, INT nIndex, UINT bSimulateDoc);
+BOOL SHELL32_UsesClassicIcons(VOID);
+INT SHELL32_ClassicIconIndex(LPCWSTR file, INT index);
 
 HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID siid, UINT uFlags, SHSTOCKICONINFO *psii)
 {
@@ -58,7 +60,10 @@ HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID siid, UINT uFlags, SHSTOCKICONIN
     if (uFlags & SHGSI_ICON)
     {
         BOOL smallicon = (uFlags & SHGSI_SMALLICON) != 0;
+        INT classic = SHELL32_UsesClassicIcons() ? SHELL32_ClassicIconIndex(L"shell32.dll", -(INT)resource) : 0;
 
+        if (classic)
+            resource = (UINT)-classic;
         psii->hIcon = LoadImageW(shell32_hInstance, MAKEINTRESOURCEW(resource), IMAGE_ICON,
                                  GetSystemMetrics(smallicon ? SM_CXSMICON : SM_CXICON),
                                  GetSystemMetrics(smallicon ? SM_CYSMICON : SM_CYICON), 0);

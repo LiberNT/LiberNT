@@ -2,11 +2,18 @@
 list(APPEND SOURCE
     AddressCommand.c
     ExplorerPin.c
+    DockRunningDots.c
+    FilesChrome.c
+    FilesNavLane.c
+    FilesRows.c
     FolderNavigation.c
+    LiveTheme.c
+    RoundShapes.c
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c
     TaskbarGrouping.c
+    TrayChevron.c
     VolumeOsd.c
     testlist.c)
 

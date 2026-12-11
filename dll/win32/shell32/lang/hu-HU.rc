@@ -731,10 +731,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Megjegyzések"
     IDS_SHV_COLUMN_LOCATION "Hely"
     IDS_SHV_COLUMN_MODEL "Modell"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Eszközök és meghajtók (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Rendszerhelyek (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Eszközök és meghajtók"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Rendszerhelyek"
     IDS_COMPUTER_FREE_SPACE "%s szabad, összesen %s"
-    IDS_COMPUTER_FOLDERS "Mappák (%u)"
+    IDS_COMPUTER_FOLDERS "Mappák"
 
     /* special folders */
     IDS_DESKTOP "Asztal"
@@ -940,6 +940,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Megnyitás"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Ez a mappa üres."
     IDS_EXPLORE_VERB "&Intéző"
     IDS_RUNAS_VERB "Futtatás mint..."
     IDS_EDIT_VERB "Szerkesztés"
@@ -1054,4 +1055,17 @@ BEGIN
     IDS_FILE_EXPLORER "Fájlkezelő"
     IDS_SEARCHBAND_COMMAND "Keresés"
     IDS_FOLDERSHORTCUT_TYPE "Mappa parancsikonja"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

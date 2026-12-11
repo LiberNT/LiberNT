@@ -103,6 +103,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 ## Shell and UI
 
 - Icons and glyphs are genuine Fluent UI System Icons used unmodified: the nearest existing asset in the right weight and size. Never author, compose, overlay, shift or gamma-adjust them.
+- The classic theme (no visual style active) is the exception: there the shell icons come from the ClassicOS 2000 icon theme, also unmodified, and menus carry no glyphs.
 - Tray icons stay at 18 px. Windows 11 tray parity covers layout, grouping, the clock and overflow, not icon size.
 
 ## Testing against Windows 11

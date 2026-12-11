@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Erakutsi Sarbide azkarra"
     IDS_CAB_TITLE "Fitxategi-arakatzailea"
     IDS_CAB_TITLE_FORMAT "%s - Fitxategi-arakatzailea"
+    IDS_CAB_HOME "Hasiera"
+    IDS_CAB_PINNED "Ainguratuak"
+    IDS_CAB_LOCATION "Kokapena"
+    IDS_CAB_NEW_FOLDER "Karpeta berria"
 END

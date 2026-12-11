@@ -28,9 +28,9 @@
 #define SESSION_REGISTRY_CAPACITY 128
 
 static const WCHAR session_registry_name[] =
-    L"Local\\ReactOS.CoreAudio.SessionRegistry.v2";
+    L"Local\\LiberNT.CoreAudio.SessionRegistry.v2";
 static const WCHAR session_registry_mutex_name[] =
-    L"Local\\ReactOS.CoreAudio.SessionRegistry.v2.Lock";
+    L"Local\\LiberNT.CoreAudio.SessionRegistry.v2.Lock";
 
 struct shared_audio_session
 {

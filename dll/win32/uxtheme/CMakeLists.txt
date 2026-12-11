@@ -6,12 +6,12 @@ spec2def(uxtheme.dll uxtheme.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     buffer.c
+    defaultstyle.c
     dialog.c
     draw.c
     errinfo.c
     main.c
     metric.c
-    msstyles.c
     ncscrollbar.c
     nonclient.c
     panning.c
@@ -21,16 +21,13 @@ list(APPEND SOURCE
     scrollbar.c
     stylemap.c
     system.c
+    themefile.c
     themehooks.c
     uxini.c
     uxthemep.h
+    widgets.c
     window.c
     ${CMAKE_CURRENT_BINARY_DIR}/uxtheme_stubs.c)
-
-add_definitions(-DENABLE_PNG_SUPPORT)
-
-list(APPEND SOURCE
-    pngsup.cpp)
 
 file(GLOB uxtheme_rc_deps ${CMAKE_CURRENT_SOURCE_DIR}/lang/*.rc)
 add_rc_deps(uxtheme.rc ${uxtheme_rc_deps})
@@ -42,7 +39,7 @@ add_library(uxtheme MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/uxtheme.def)
 
 set_module_type(uxtheme win32dll)
-target_link_libraries(uxtheme wine win32ksys ${PSEH_LIB})
+target_link_libraries(uxtheme shellframe cpprt wine win32ksys ${PSEH_LIB})
 add_delay_importlibs(uxtheme msimg32 dwmapi)
 add_importlibs(uxtheme user32 advapi32 gdiplus gdi32 shlwapi msvcrt kernel32 ntdll)
 add_cd_file(TARGET uxtheme DESTINATION reactos/system32 FOR all)

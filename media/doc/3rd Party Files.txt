@@ -484,12 +484,14 @@ Path: sdk/lib/3rdparty/plutovg
 Used Version: 1.3.3
 License: MIT (https://spdx.org/licenses/MIT.html); FreeType rasterizer parts: FTL (https://spdx.org/licenses/FTL.html)
 URL: https://github.com/sammycage/plutovg
+Modifications: fills flatten Bezier curves in user space to a quarter device pixel before rasterizing; scaled plain textures sample the edge texel at their anti-aliased edges; paths keep double-precision points; matrices and transform parsing use double precision; strokes of a device pixel or less use a hairline rasterizer and wider strokes a double-precision outline stroker, both drawing as KDE does; SVG gradients use a 16-bit colour table with opacity applied separately; a gradient paint can carry its own opacity; path data rejects malformed commands as KDE does and accepts a repeated close
 
 Title: lunasvg
 Path: sdk/lib/3rdparty/lunasvg
 Used Version: 3.5.0
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/sammycage/lunasvg
+Modifications: a rect whose rx or ry is given as 0 keeps square corners; numbers, lengths, points, rectangles and transforms use double precision; rects, circles and ellipses are built as KDE builds them; bounding boxes ignore empty children and include exact stroke and curve extents; opacity is applied per fill and stroke, with a layer only where KDE uses one; drawing an element applies its ancestors' opacity; children of unknown elements are kept; a path whose data KDE rejects is dropped with its id; the last element with an id wins, the first paint server with an id wins; filter elements with Gaussian blur primitives blur the element as KDE does
 
 Title: linkedom (bundled with the packages it uses and the core-js URL polyfill)
 Path: sdk/lib/3rdparty/linkedom

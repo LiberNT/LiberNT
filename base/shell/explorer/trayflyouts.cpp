@@ -34,7 +34,10 @@ enum
     TFY_REOPEN_GUARD_MS = TFY_ANIM_CLOSE_MS + 20,
     TFY_ANIM_MORPH_MS = 175,
     TFY_MORPH_HANDOFF_MS = 400,
-    TFY_FLYOUT_RADIUS = 8
+    TFY_FLYOUT_RADIUS = 8,
+    TFY_FLYOUT_GAP = 6,
+    TFY_EZ_OPEN_MS = 300,
+    TFY_EZ_OFFSET = 32
 };
 
 static RECT g_rcTfyMorphFrom;
@@ -62,7 +65,7 @@ TfyPanePosition(const RECT *prcAnchor, SIZE *pSize, POINT *ppt)
 static ULONG g_TfyTransitionSeq;
 
 static VOID
-TfyRequestTransition(HWND hWnd, const RECT *prcFrom, BYTE FromAlpha, BYTE ToAlpha, UINT Ms)
+TfyRequestTransition(HWND hWnd, const RECT *prcFrom, BYTE FromAlpha, BYTE ToAlpha, UINT Ms, ULONG Curve = 0)
 {
     ULONG Seq = (++g_TfyTransitionSeq) & 0xFFu;
 
@@ -80,6 +83,10 @@ TfyRequestTransition(HWND hWnd, const RECT *prcFrom, BYTE FromAlpha, BYTE ToAlph
         RemovePropW(hWnd, DWM_PROP_TRANSITION_FROM_LT);
         RemovePropW(hWnd, DWM_PROP_TRANSITION_FROM_RB);
     }
+    if (Curve)
+        SetPropW(hWnd, DWM_PROP_TRANSITION_CURVE, (HANDLE)(ULONG_PTR)Curve);
+    else
+        RemovePropW(hWnd, DWM_PROP_TRANSITION_CURVE);
     SetPropW(hWnd, DWM_PROP_TRANSITION,
              (HANDLE)(ULONG_PTR)DWM_TRANSITION_PACK(Seq, FromAlpha, ToAlpha, Ms));
 }
@@ -93,12 +100,16 @@ public:
     BYTE m_AnimAlpha;
     BYTE m_AnimStartAlpha;
     BOOL m_bSlideFromRight;
+    BOOL m_bEarzuMotion;
     HTHEME m_hFlyoutTheme;
     HTHEME m_hFlyoutButtonTheme;
+    HLNTSTYLE m_PlasmaStyle;
+    HWND m_hwndPlasma;
 
     CTrayFlyoutAnimation() : m_AnimPhase(TFY_NONE), m_AnimT0(0),
-                             m_AnimAlpha(255), m_AnimStartAlpha(255), m_bSlideFromRight(FALSE),
-                             m_hFlyoutTheme(NULL), m_hFlyoutButtonTheme(NULL)
+                             m_AnimAlpha(255), m_AnimStartAlpha(255), m_bSlideFromRight(FALSE), m_bEarzuMotion(FALSE),
+                             m_hFlyoutTheme(NULL), m_hFlyoutButtonTheme(NULL), m_PlasmaStyle(NULL),
+                             m_hwndPlasma(NULL)
     {
         ZeroMemory(&m_ptFinal, sizeof(m_ptFinal));
     }
@@ -109,6 +120,7 @@ public:
             CloseThemeData(m_hFlyoutTheme);
         if (m_hFlyoutButtonTheme)
             CloseThemeData(m_hFlyoutButtonTheme);
+        ShellClosePlasmaStyle(&m_PlasmaStyle);
     }
 
     VOID RefreshFlyoutMaterial(HWND hWnd, COLORREF crBackground)
@@ -128,10 +140,20 @@ public:
             CloseThemeData(m_hFlyoutButtonTheme);
             m_hFlyoutButtonTheme = NULL;
         }
-        SetWindowTheme(hWnd, pszClass, NULL);
-        m_hFlyoutTheme = OpenThemeData(hWnd, pszClass);
+        ShellClosePlasmaStyle(&m_PlasmaStyle);
+        m_PlasmaStyle = ShellOpenPlasmaDialogStyle(0);
+        m_hwndPlasma = hWnd;
+        if (m_PlasmaStyle)
+            ShellClearBackdrop(hWnd);
+        else
+        {
+            SetWindowTheme(hWnd, pszClass, NULL);
+            m_hFlyoutTheme = OpenThemeData(hWnd, pszClass);
+        }
         m_hFlyoutButtonTheme = OpenThemeData(hWnd, L"Button");
     }
+
+    VOID DrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal);
 
     VOID BeginFlyoutOpen(HWND hWnd, int x, int y, int cx, int cy,
                          COLORREF crBackground, BOOL bActivate = TRUE)
@@ -153,6 +175,13 @@ public:
         {
             rcFrom = g_rcTfyMorphFrom;
             TfyRequestTransition(hWnd, &rcFrom, 255, 255, TFY_ANIM_MORPH_MS);
+        }
+        else if (m_bEarzuMotion)
+        {
+            SetWindowPos(hWnd, HWND_TOPMOST, x, y, cx, cy, SWP_NOACTIVATE);
+            nOffset = ShellScaleForDpi(TFY_EZ_OFFSET);
+            SetRect(&rcFrom, x, y + nOffset, x + cx, y + nOffset + cy);
+            TfyRequestTransition(hWnd, &rcFrom, 0, 255, TFY_EZ_OPEN_MS, SM2_EARZU_FLYOUT_CURVE);
         }
         else
         {
@@ -214,11 +243,57 @@ TfyMix(COLORREF a, COLORREF b, int t)
 }
 
 static VOID
+TfyEarzuPosition(const RECT *prcAnchor, SIZE size, POINT *ppt)
+{
+    MONITORINFO mi;
+
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
+    ppt->x = mi.rcMonitor.right - ShellScaleForDpi(12) - size.cx;
+    ppt->y = mi.rcWork.bottom - ShellScaleForDpi(4) - size.cy;
+}
+
+static BOOL
+TfyEarzuGlass(HWND hwnd, HLNTSTYLE *pStyle, SM2_EARZU_PALETTE *pEz, SIZE size)
+{
+    HLNTSTYLE Glass = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
+    COLORREF Tint;
+
+    if (Glass && ShellPlasmaGlass(hwnd, Glass, L"dialogs/background", NULL, size.cx, size.cy, ShellScaleForDpi(96),
+                                  &Tint))
+    {
+        ShellClosePlasmaStyle(pStyle);
+        *pStyle = Glass;
+        StartMenu2_SetEarzuBackdrop(pEz, Tint);
+        ShellPlasmaShadow(hwnd, Glass, size.cx, size.cy, ShellScaleForDpi(96), LNT_FRAME_BORDER_ALL);
+        return TRUE;
+    }
+    ShellClosePlasmaStyle(&Glass);
+    return FALSE;
+}
+
+static VOID
+TfyEzGlassFill(ShellFrame::Canvas &canvas, const RECT &rc)
+{
+    canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+    ShellFrame::MarkGlassContent(canvas.Dc(), rc);
+}
+
+static VOID
 TfyDrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal)
 {
     HBRUSH hbr = CreateSolidBrush(TfyMix(pPal->PanelBg, pPal->PanelText, 40));
     FrameRect(hdc, prc, hbr);
     DeleteObject(hbr);
+}
+
+VOID
+CTrayFlyoutAnimation::DrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal)
+{
+    if (m_PlasmaStyle)
+        ShellDrawPlasmaDialog(m_PlasmaStyle, m_hwndPlasma, hdc, prc);
+    else
+        TfyDrawFlyoutFrame(hdc, prc, pPal);
 }
 
 static VOID
@@ -294,6 +369,14 @@ TfyDrawFluent(HDC hdc, const RECT *prc, UINT nId)
 
     if (!hIcon)
         return;
+    if (!IsThemeActive() &&
+        FindResourceW(hExplorerInstance, MAKEINTRESOURCEW(nId + SHELL_TRAY_ICON_CLASSIC), (LPCWSTR)RT_GROUP_ICON))
+    {
+        hIcon = TfyFluentIcon(nId + SHELL_TRAY_ICON_CLASSIC, n);
+        if (hIcon)
+            DrawIconEx(hdc, prc->left + (cx - n) / 2, prc->top + (cy - n) / 2, hIcon, n, n, 0, NULL, DI_NORMAL);
+        return;
+    }
     StartMenu2_GetFlyoutPalette(&Pal);
     if (ShellColorIsLight(Pal.PanelBg))
     {
@@ -738,7 +821,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
 
         SetBkMode(hdcMem, TRANSPARENT);
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFont);
@@ -1486,6 +1569,11 @@ public:
     int m_cRows;
     int m_RowTop;
     int m_iHotRow;
+    BOOL m_bEarzu;
+    BOOL m_bEzFrame;
+    SM2_EARZU_PALETTE m_Ez;
+    HFONT m_hFontEzStrong;
+    HFONT m_hFontEzBody;
 
     enum { MODE_MONTH = 0, MODE_DAY = 1, MODE_AGENDA = 2 };
     enum { NAV_NONE = 0, NAV_PREV, NAV_NEXT, NAV_HEADER, NAV_LINK, NAV_DATE,
@@ -1501,8 +1589,10 @@ public:
                          m_CountsYear(0), m_CountsMonth(0), m_HourTop(8),
                          m_iHotEvent(-1), m_bHotDel(FALSE), m_hwndEdit(NULL),
                          m_hbrEdit(NULL), m_bAddMode(FALSE), m_cRows(0),
-                         m_RowTop(0), m_iHotRow(-1)
+                         m_RowTop(0), m_iHotRow(-1), m_bEarzu(FALSE), m_bEzFrame(FALSE), m_hFontEzStrong(NULL),
+                         m_hFontEzBody(NULL)
     {
+        ZeroMemory(&m_Ez, sizeof(m_Ez));
         ZeroMemory(&m_Pal, sizeof(m_Pal));
         ZeroMemory(&m_size, sizeof(m_size));
         ZeroMemory(&m_rcAnchor, sizeof(m_rcAnchor));
@@ -1791,8 +1881,43 @@ public:
         LayoutTail(y);
     }
 
+    VOID LayoutEarzu()
+    {
+        int pad = Sc(16), w = Sc(348), y;
+
+        m_Mode = MODE_MONTH;
+        m_Level = 0;
+        m_size.cx = w;
+        SetRectEmpty(&m_rcTime);
+        SetRect(&m_rcDate, pad + Sc(6), pad, w - pad - Sc(6), pad + Sc(20));
+        y = pad + Sc(20) + Sc(12) + Sc(1) + Sc(12);
+        SetRect(&m_rcNext, w - pad - Sc(2) - Sc(24), y, w - pad - Sc(2), y + Sc(24));
+        SetRect(&m_rcPrev, m_rcNext.left - Sc(4) - Sc(24), y, m_rcNext.left - Sc(4), y + Sc(24));
+        SetRectEmpty(&m_rcHeader);
+        SetRectEmpty(&m_rcList);
+        SetRectEmpty(&m_rcLink);
+        SetRectEmpty(&m_rcBack);
+        SetRectEmpty(&m_rcAgenda);
+        SetRectEmpty(&m_rcAllDay);
+        SetRectEmpty(&m_rcTimeline);
+        SetRectEmpty(&m_rcAdd);
+        y += Sc(24) + Sc(8) + Sc(28) + Sc(2);
+        SetRect(&m_rcGrid, pad, y, w - pad, y + 6 * Sc(40) + 5 * Sc(2));
+        m_size.cy = m_rcGrid.bottom + pad;
+    }
+
+    int EzColumn(int col) const
+    {
+        return m_rcGrid.left + (int)((double)(m_rcGrid.right - m_rcGrid.left) * col / 7.0 + 0.5);
+    }
+
     VOID Layout()
     {
+        if (m_bEarzu)
+        {
+            LayoutEarzu();
+            return;
+        }
         if (m_Mode == MODE_DAY)
             LayoutDay();
         else if (m_Mode == MODE_AGENDA)
@@ -1803,7 +1928,10 @@ public:
 
     VOID ComputePosition()
     {
-        TfyW11Position(::GetWindow(m_hWnd, GW_OWNER), &m_rcAnchor, m_size, FALSE, &m_ptFinal);
+        if (m_bEarzu)
+            TfyEarzuPosition(&m_rcAnchor, m_size, &m_ptFinal);
+        else
+            TfyW11Position(::GetWindow(m_hWnd, GW_OWNER), &m_rcAnchor, m_size, FALSE, &m_ptFinal);
     }
 
     VOID Relayout()
@@ -1846,6 +1974,9 @@ public:
 
     VOID OpenDay()
     {
+        /* TODO: the day view with its events has no Earzu design yet; there a day is only selected */
+        if (m_bEarzu)
+            return;
         m_Mode = MODE_DAY;
         m_Level = 0;
         m_iHotCell = -1;
@@ -1903,6 +2034,14 @@ public:
         if (!m_hFontHeader) m_hFontHeader = TfyCreateFont(14, FW_SEMIBOLD);
         if (!m_hFont) m_hFont = TfyCreateFont(12, FW_NORMAL);
         if (!m_hFontSmall) m_hFontSmall = TfyCreateFont(11, FW_NORMAL);
+        m_bEarzu = IsThemeActive() && StartMenu2_DockDesign();
+        if (m_bEarzu)
+        {
+            StartMenu2_GetEarzuPalette(&m_Ez);
+            if (!m_hFontEzStrong) m_hFontEzStrong = TfyCreateFont(14, FW_SEMIBOLD);
+            if (!m_hFontEzBody) m_hFontEzBody = TfyCreateFont(14, FW_NORMAL);
+            if (!m_bEzFrame) m_bEzFrame = ShellFrame::Startup();
+        }
 
         m_Mode = MODE_MONTH;
         GoToday();
@@ -1917,8 +2056,15 @@ public:
         Layout();
         ComputePosition();
 
+        m_bEarzuMotion = m_bEarzu;
         BeginFlyoutOpen(m_hWnd, m_ptFinal.x, m_ptFinal.y, m_size.cx, m_size.cy,
                         m_Pal.PanelBg);
+        if (m_bEarzu)
+        {
+            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)Sc(28));
+            TfyEarzuGlass(m_hWnd, &m_PlasmaStyle, &m_Ez, m_size);
+            RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
         SetTimer(TFY_TIMER_TICK, 1000, NULL);
     }
 
@@ -1927,7 +2073,13 @@ public:
     RECT CellRect(int cell) const
     {
         RECT rc;
-        if (m_Level == 0)
+        if (m_bEarzu)
+        {
+            int col = cell % 7, row = cell / 7, top = m_rcGrid.top + row * (Sc(40) + Sc(2));
+
+            SetRect(&rc, EzColumn(col), top, EzColumn(col + 1), top + Sc(40));
+        }
+        else if (m_Level == 0)
         {
             int col = cell % 7, row = cell / 7;
             SetRect(&rc, m_rcGrid.left + col * CellW(), m_rcGrid.top + row * CellH(),
@@ -1951,7 +2103,7 @@ public:
         {
             int firstDow = DayOfWeek(m_ViewYear, m_ViewMonth, 1);
             int lead = (firstDow - m_FirstDayOfWeek + 7) % 7;
-            if (lead == 0)
+            if (lead == 0 && !m_bEarzu)
                 lead = 7;
             int d = cell - lead + 1;
             year = m_ViewYear;
@@ -2623,6 +2775,95 @@ public:
         DrawAddRow(hdc);
     }
 
+    VOID PaintEarzu(HDC hdcWnd, const RECT &rc)
+    {
+        static const int s_DayNames[7] =
+        {
+            LOCALE_SSHORTESTDAYNAME7, LOCALE_SSHORTESTDAYNAME1, LOCALE_SSHORTESTDAYNAME2, LOCALE_SSHORTESTDAYNAME3,
+            LOCALE_SSHORTESTDAYNAME4, LOCALE_SSHORTESTDAYNAME5, LOCALE_SSHORTESTDAYNAME6
+        };
+        ShellFrame::Canvas canvas(hdcWnd, rc);
+        COLORREF crHover = TfyMix(m_Ez.Back, m_Ez.Ink, m_Ez.Dark ? 0x11 : 0x0B);
+        SYSTEMTIME stNow, stView;
+        WCHAR szBuf[128];
+        RECT rcText, rcGlyph;
+        int pad = Sc(16);
+
+        GetLocalTime(&stNow);
+        canvas.Fill(rc, m_Ez.Back);
+        if (m_PlasmaStyle)
+        {
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, canvas.Dc(), &rc);
+        }
+        if (!GetDateFormatW(LOCALE_USER_DEFAULT, 0, &stNow, L"dddd, MMMM d", szBuf, _countof(szBuf)))
+            szBuf[0] = UNICODE_NULL;
+        canvas.Text(szBuf, m_rcDate, m_hFontEzStrong, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        SetRect(&rcText, pad, m_rcDate.bottom + Sc(12), rc.right - pad, m_rcDate.bottom + Sc(13));
+        canvas.Fill(rcText, TfyMix(m_Ez.Back, m_Ez.Ink, m_Ez.Dark ? 0x16 : 0x14));
+
+        ZeroMemory(&stView, sizeof(stView));
+        stView.wYear = (WORD)m_ViewYear;
+        stView.wMonth = (WORD)m_ViewMonth;
+        stView.wDay = 1;
+        if (!GetDateFormatW(LOCALE_USER_DEFAULT, 0, &stView, L"MMMM yyyy", szBuf, _countof(szBuf)))
+            szBuf[0] = UNICODE_NULL;
+        SetRect(&rcText, pad + Sc(6), m_rcPrev.top, m_rcPrev.left - Sc(8), m_rcPrev.bottom);
+        canvas.Text(szBuf, rcText, m_hFontEzStrong, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        for (int i = 0; i < 2; i++)
+        {
+            const RECT &rcNav = i ? m_rcNext : m_rcPrev;
+
+            if (m_iHotNav == (i ? NAV_NEXT : NAV_PREV))
+            {
+                canvas.FillEllipse(rcNav, crHover);
+                TfyEzGlassFill(canvas, rcNav);
+            }
+            SetRect(&rcGlyph, rcNav.left + Sc(4), rcNav.top + Sc(4), rcNav.left + Sc(20), rcNav.top + Sc(20));
+            canvas.Icon(i ? L"chevron_down_16_regular" : L"chevron_up_16_regular", rcGlyph, m_Ez.Text1);
+        }
+
+        for (int i = 0; i < 7; i++)
+        {
+            int dow = (m_FirstDayOfWeek + i) % 7;
+
+            SetRect(&rcText, EzColumn(i), m_rcGrid.top - Sc(2) - Sc(28), EzColumn(i + 1), m_rcGrid.top - Sc(2));
+            if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, s_DayNames[dow], szBuf, _countof(szBuf)))
+                szBuf[0] = UNICODE_NULL;
+            canvas.Text(szBuf, rcText, m_hFont, m_Ez.Text2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        for (int cell = 0; cell < 42; cell++)
+        {
+            int year, month, day, cx;
+            BOOL bDim, bToday, bSel;
+            RECT rcCell = CellRect(cell), rcDay;
+
+            CellDate(cell, year, month, day, bDim);
+            bToday = (year == stNow.wYear && month == stNow.wMonth && day == stNow.wDay);
+            bSel = (year == m_SelYear && month == m_SelMonth && day == m_SelDay);
+            cx = (rcCell.left + rcCell.right) / 2;
+            SetRect(&rcDay, cx - Sc(20), rcCell.top, cx + Sc(20), rcCell.top + Sc(40));
+            if (bToday)
+                canvas.FillEllipse(rcDay, m_Ez.Accent);
+            else if (cell == m_iHotCell)
+            {
+                canvas.FillEllipse(rcDay, crHover);
+                TfyEzGlassFill(canvas, rcDay);
+            }
+            if (bSel && !bToday)
+            {
+                RECT rcRing = rcDay;
+
+                InflateRect(&rcRing, -Sc(1), -Sc(1));
+                canvas.FrameRound(rcRing, (float)(rcRing.right - rcRing.left) / 2.0f, m_Ez.Accent, 1.5f);
+            }
+            StringCchPrintfW(szBuf, _countof(szBuf), L"%d", day);
+            canvas.Text(szBuf, rcDay, bToday ? m_hFontEzStrong : m_hFontEzBody,
+                        bToday ? m_Ez.OnAccent : (bDim ? m_Ez.Text3 : m_Ez.Text1),
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         PAINTSTRUCT ps;
@@ -2637,6 +2878,12 @@ public:
         int pad = Sc(16);
 
         GetClientRect(&rc);
+        if (m_bEarzu)
+        {
+            PaintEarzu(hdc, rc);
+            EndPaint(&ps);
+            return 0;
+        }
         hdcMem = CreateCompatibleDC(hdc);
         hbm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
         hbmOld = SelectObject(hdcMem, hbm);
@@ -2644,7 +2891,7 @@ public:
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
 
         SetBkMode(hdcMem, TRANSPARENT);
         GetLocalTime(&stNow);
@@ -2735,6 +2982,17 @@ public:
 
         if (m_Mode != MODE_MONTH || !PtInRect(&m_rcGrid, pt))
             return -1;
+        if (m_bEarzu)
+        {
+            for (int cell = 0; cell < 42; cell++)
+            {
+                RECT rc = CellRect(cell);
+
+                if (PtInRect(&rc, pt))
+                    return cell;
+            }
+            return -1;
+        }
         cw = m_Level == 0 ? CellW() : BigCellW();
         ch = m_Level == 0 ? CellH() : BigCellH();
         cols = m_Level == 0 ? 7 : 4;
@@ -2965,6 +3223,11 @@ public:
             m_ViewYear = year;
             m_ViewMonth = month;
             EnsureCounts();
+            if (m_bEarzu)
+            {
+                InvalidateRect(NULL, FALSE);
+                return;
+            }
             OpenDay();
             return;
         }
@@ -3222,7 +3485,7 @@ public:
             case VK_BACK:
                 if (m_Mode != MODE_MONTH)
                     GoMonth();
-                else if (m_Level < 2)
+                else if (m_Level < 2 && !m_bEarzu)
                 {
                     m_Level++;
                     InvalidateRect(NULL, FALSE);
@@ -3292,6 +3555,9 @@ public:
         if (m_hFontHeader) { DeleteObject(m_hFontHeader); m_hFontHeader = NULL; }
         if (m_hFont) { DeleteObject(m_hFont); m_hFont = NULL; }
         if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = NULL; }
+        if (m_hFontEzStrong) { DeleteObject(m_hFontEzStrong); m_hFontEzStrong = NULL; }
+        if (m_hFontEzBody) { DeleteObject(m_hFontEzBody); m_hFontEzBody = NULL; }
+        if (m_bEzFrame) { ShellFrame::Shutdown(); m_bEzFrame = FALSE; }
         return 0;
     }
 
@@ -3335,12 +3601,15 @@ VOID CTrayCalendarWnd::FadeOut()
 
 BOOL TrayCalendar_IsOpen(VOID)
 {
-    return g_pTrayCalendar && g_pTrayCalendar->IsWindow() &&
-           g_pTrayCalendar->IsWindowVisible() && g_pTrayCalendar->m_AnimPhase != TFY_CLOSE;
+    return PlasmaClock_IsOpen() ||
+           (g_pTrayCalendar && g_pTrayCalendar->IsWindow() && g_pTrayCalendar->IsWindowVisible() &&
+            g_pTrayCalendar->m_AnimPhase != TFY_CLOSE);
 }
 
 VOID TrayCalendar_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (!StartMenu2_DockDesign() && PlasmaClock_Toggle(prcAnchor))
+        return;
     if (GetTickCount64() - g_CalDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -3370,7 +3639,7 @@ VOID TrayCalendar_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
     pCalendar->Toggle(hwndOwner, prcAnchor);
     {
         COLORREF crMaterial;
-        if (ShellGetTaskbarMaterial(&crMaterial))
+        if (pCalendar->m_bEarzu || ShellGetTaskbarMaterial(&crMaterial))
             TrayNotifCenter_Open(pCalendar->m_hWnd);
     }
     ::InvalidateRect(hwndOwner, NULL, FALSE);
@@ -3399,6 +3668,7 @@ TfyNotifySink(VOID)
 {
     if (g_hwndTfyNotifSink && ::IsWindow(g_hwndTfyNotifSink))
         ::PostMessageW(g_hwndTfyNotifSink, TCWM_NOTIFICATIONSCHANGED, 0, 0);
+    PlasmaTray_Refresh();
 }
 
 VOID TrayNotifications_Add(IN HWND hWndOwner, IN UINT uID, IN LPCWSTR pszApp,
@@ -3450,6 +3720,9 @@ BOOL TrayNotifications_IsHidden(VOID)
 
 VOID TrayFlyouts_Destroy(VOID)
 {
+    PlasmaTray_Destroy();
+    PlasmaClock_Destroy();
+    PlasmaToast_Destroy();
     TaskPreview_Hide();
     if (g_pTrayCalendar && g_pTrayCalendar->IsWindow())
         ::DestroyWindow(g_pTrayCalendar->m_hWnd);
@@ -3684,6 +3957,7 @@ TfyBroadcastVolume(VOID)
         while ((hwnd = FindWindowExW(NULL, hwnd, s_Classes[i], NULL)) != NULL)
             PostMessageW(hwnd, TFY_WM_VOLUMECHANGED, 0, 0);
     }
+    PlasmaTray_Refresh();
 }
 
 class CTfyVolumeWatch :
@@ -4011,18 +4285,24 @@ TfyEnumRenderDevices(IMMDeviceEnumerator *pEnum, CAtlArray<TFYAUDIODEV> &Devices
 }
 
 static BOOL
-TfySetDefaultRenderDevice(LPCWSTR pszId)
+TfySetDefaultDevice(LPCWSTR pszId, BOOL bCapture)
 {
     HKEY hKey;
     BOOL bRet = FALSE;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Wine\\Drivers\\wdmaud.drv", 0, NULL, 0,
                         KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
-        bRet = RegSetValueExW(hKey, L"DefaultOutput", 0, REG_SZ, (const BYTE *)pszId,
+        bRet = RegSetValueExW(hKey, bCapture ? L"DefaultInput" : L"DefaultOutput", 0, REG_SZ, (const BYTE *)pszId,
                               (DWORD)((wcslen(pszId) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS;
         RegCloseKey(hKey);
     }
     return bRet;
+}
+
+static BOOL
+TfySetDefaultRenderDevice(LPCWSTR pszId)
+{
+    return TfySetDefaultDevice(pszId, FALSE);
 }
 
 static INIT_ONCE g_TfyMasterInit = INIT_ONCE_STATIC_INIT;
@@ -4133,22 +4413,41 @@ TfyRequestMaster(IMMDevice *pDevice, int nPercent, int nMute)
     return TRUE;
 }
 
+BOOL TrayAudio_RequestVolume(IN LPCWSTR pszDeviceId, IN INT nPercent, IN INT nMute)
+{
+    if (!pszDeviceId || !pszDeviceId[0] || !InitOnceExecuteOnce(&g_TfyMasterInit, TfyMasterVolumeInit, NULL, NULL))
+        return FALSE;
+    EnterCriticalSection(&g_TfyMasterLock);
+    StringCchCopyW(g_szTfyMasterDevice, _countof(g_szTfyMasterDevice), pszDeviceId);
+    if (nPercent >= 0)
+        g_nTfyMasterPercent = nPercent;
+    if (nMute >= 0)
+        g_nTfyMasterMute = nMute;
+    g_bTfyMasterBusy = TRUE;
+    LeaveCriticalSection(&g_TfyMasterLock);
+    SetEvent(g_hTfyMasterEvent);
+    return TRUE;
+}
+
+BOOL TrayAudio_RequestPending(VOID)
+{
+    return g_bTfyMasterBusy;
+}
+
+BOOL TrayAudio_SetDefaultDevice(IN LPCWSTR pszDeviceId, IN BOOL bCapture)
+{
+    BOOL bRet = TfySetDefaultDevice(pszDeviceId, bCapture);
+
+    TfyBroadcastVolume();
+    return bRet;
+}
+
 #define TFY_TIMER_OSDHIDE  0x53
 #define TFY_TIMER_OSDSLIDE 0x58
 #define TFY_OSD_VISIBLE_MS 2000
 #define TFY_OSD_GAP        14
 #define TFY_OSD_SHOW_MS    500
 #define TFY_OSD_HIDE_MS    170
-
-struct TFYMEDIA
-{
-    HWND hwndSession;
-    BOOL bPlaying;
-    WCHAR szTitle[160];
-    WCHAR szArtist[160];
-    WCHAR szApp[96];
-    HICON hIcon;
-};
 
 HWND TrayMedia_FindSession(BOOL *pbPlaying)
 {
@@ -4177,7 +4476,7 @@ HWND TrayMedia_FindSession(BOOL *pbPlaying)
     return hwndBest;
 }
 
-static VOID
+VOID
 TfyMediaFree(TFYMEDIA *pMedia)
 {
     if (pMedia->hIcon)
@@ -4185,7 +4484,7 @@ TfyMediaFree(TFYMEDIA *pMedia)
     ZeroMemory(pMedia, sizeof(*pMedia));
 }
 
-static BOOL
+BOOL
 TfyMediaQuery(TFYMEDIA *pMedia)
 {
     WCHAR szText[340], szPath[MAX_PATH];
@@ -4197,6 +4496,13 @@ TfyMediaQuery(TFYMEDIA *pMedia)
     pMedia->hwndSession = TrayMedia_FindSession(&pMedia->bPlaying);
     if (!pMedia->hwndSession)
         return FALSE;
+    pMedia->Status = (ULONG)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaStatus");
+    pMedia->LengthMs = (ULONG)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaLength");
+    pMedia->PositionMs = (ULONG)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaPosition");
+    pMedia->PositionTick = (DWORD)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaPositionTick");
+    pMedia->Shuffle = (ULONG)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaShuffle");
+    pMedia->Repeat = (ULONG)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaRepeat");
+    pMedia->Controls = (ULONG)(ULONG_PTR)GetPropW(pMedia->hwndSession, L"LiberNTMediaControls");
 
     szText[0] = UNICODE_NULL;
     InternalGetWindowText(pMedia->hwndSession, szText, _countof(szText));
@@ -4224,6 +4530,7 @@ TfyMediaQuery(TFYMEDIA *pMedia)
         }
         CloseHandle(hProcess);
     }
+    pMedia->bNoTitle = !pMedia->szTitle[0];
     if (!pMedia->szTitle[0])
         StringCchCopyW(pMedia->szTitle, _countof(pMedia->szTitle), pMedia->szApp);
     return TRUE;
@@ -4889,11 +5196,11 @@ public:
         if (!hwndTray || !::GetWindowRect(hwndTray, &rcBar))
             SetRectEmpty(&rcBar);
         GetMonitorInfoW(MonitorFromRect(&rcBar, MONITOR_DEFAULTTOPRIMARY), &mi);
-        pt.x = mi.rcWork.right - Sc(12) - m_size.cx;
+        pt.x = mi.rcWork.right - Sc(TFY_FLYOUT_GAP) - m_size.cx;
         if (hwndTray && rcBar.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2)
-            pt.y = rcBar.top - Sc(12) - m_size.cy;
+            pt.y = rcBar.top - Sc(TFY_FLYOUT_GAP) - m_size.cy;
         else
-            pt.y = mi.rcWork.bottom - Sc(12) - m_size.cy;
+            pt.y = mi.rcWork.bottom - Sc(TFY_FLYOUT_GAP) - m_size.cy;
         m_bSlideFromRight = TRUE;
         BeginFlyoutOpen(m_hWnd, pt.x, pt.y, m_size.cx, m_size.cy, m_Pal.PanelBg, FALSE);
 
@@ -5886,7 +6193,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
 
         SetBkMode(hdcMem, TRANSPARENT);
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFontSmall);
@@ -6228,6 +6535,8 @@ VOID CTrayVolumeWnd::FadeOut()
 
 VOID TrayVolume_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_AUDIO))
+        return;
     if (GetTickCount64() - g_VolDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -6747,7 +7056,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
         SetBkMode(hdcMem, TRANSPARENT);
 
         WCHAR szHeader[192];
@@ -6853,8 +7162,11 @@ public:
         if (!hMenu)
             return;
         for (SIZE_T i = 0; i < m_Devices.GetCount(); i++)
+        {
             AppendMenuW(hMenu, MF_STRING | (m_Devices[i].bDefault ? MF_CHECKED : 0),
                         (UINT_PTR)(i + 1), m_Devices[i].szName);
+            ShellFrame::SetMenuGlyph(hMenu, (UINT)(i + 1), FALSE, L"speaker_2_20_regular");
+        }
         POINT pt = { m_rcDevLabel.left, m_rcDevLabel.bottom + Sc(2) };
         ClientToScreen(&pt);
         m_bMenu = TRUE;
@@ -7297,7 +7609,7 @@ typedef DWORD (WINAPI *PFN_WLANSETINTERFACE)(HANDLE, const GUID *, WLAN_INTF_OPC
 typedef VOID (WINAPI *PFN_WLANFREEMEMORY)(PVOID);
 
 #define TFY_WM_WLANNOTIFY (WM_APP + 41)
-#define TFY_WM_NETREFRESH (WM_APP + 42)
+#define TFY_WM_NETREFRESH TRAY_WM_NETREFRESH
 #define TFY_WM_WLANCONNECTFAIL (WM_APP + 47)
 #define TFY_WLAN_WRONG_KEY_TEXT L"The network security key isn't correct. Please try again."
 #define TFY_TIMER_SCAN 9
@@ -7731,6 +8043,73 @@ TfyDrawSwitch(HDC hdc, const RECT *prc, BOOL bOn, BOOL bHot, BOOL bEnabled, cons
     SetRect(&rcKnob, prc->left + ShellScaleForDpi(5), prc->top + ShellScaleForDpi(5),
             prc->left + h - ShellScaleForDpi(5), prc->bottom - ShellScaleForDpi(5));
     TfyFillRound(hdc, &rcKnob, (rcKnob.bottom - rcKnob.top) / 2, crEdge, crTrack);
+}
+
+static LPCWSTR
+TfyWlanAuthName(const TFYNETROW &row)
+{
+    switch (row.auth)
+    {
+        case DOT11_AUTH_ALGO_RSNA_PSK: return L"WPA2PSK";
+        case DOT11_AUTH_ALGO_WPA_PSK: return L"WPAPSK";
+        case DOT11_AUTH_ALGO_WPA3_SAE: return L"WPA3SAE";
+        case DOT11_AUTH_ALGO_RSNA: return L"WPA2";
+        case DOT11_AUTH_ALGO_WPA: return L"WPA";
+        case DOT11_AUTH_ALGO_80211_SHARED_KEY: return L"shared";
+        default: return L"open";
+    }
+}
+
+static LPCWSTR
+TfyWlanCipherName(const TFYNETROW &row)
+{
+    switch (row.cipher)
+    {
+        case DOT11_CIPHER_ALGO_CCMP: return L"AES";
+        case DOT11_CIPHER_ALGO_TKIP: return L"TKIP";
+        case DOT11_CIPHER_ALGO_WEP:
+        case DOT11_CIPHER_ALGO_WEP40:
+        case DOT11_CIPHER_ALGO_WEP104: return L"WEP";
+        default: return row.bSecure ? L"AES" : L"none";
+    }
+}
+
+static VOID
+TfyWlanProfileXml(const TFYNETROW &row, LPCWSTR pszKey, BOOL bAutoConnect, LPWSTR pszXml, SIZE_T cchXml)
+{
+    WCHAR szSsid[512], szKey[512];
+
+    TfyXmlEscape(row.szName, szSsid, _countof(szSsid));
+    szKey[0] = 0;
+    if (pszKey && pszKey[0])
+        TfyXmlEscape(pszKey, szKey, _countof(szKey));
+    if (row.bSecure)
+    {
+        StringCchPrintfW(pszXml, cchXml,
+            L"<?xml version=\"1.0\"?>"
+            L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+            L"<name>%s</name><SSIDConfig><SSID><name>%s</name></SSID></SSIDConfig>"
+            L"<connectionType>ESS</connectionType><connectionMode>%s</connectionMode>"
+            L"<MSM><security><authEncryption><authentication>%s</authentication>"
+            L"<encryption>%s</encryption><useOneX>false</useOneX></authEncryption>"
+            L"<sharedKey><keyType>passPhrase</keyType><protected>false</protected>"
+            L"<keyMaterial>%s</keyMaterial></sharedKey></security></MSM></WLANProfile>",
+            szSsid, szSsid, bAutoConnect ? L"auto" : L"manual",
+            TfyWlanAuthName(row), TfyWlanCipherName(row), szKey);
+    }
+    else
+    {
+        StringCchPrintfW(pszXml, cchXml,
+            L"<?xml version=\"1.0\"?>"
+            L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+            L"<name>%s</name><SSIDConfig><SSID><name>%s</name></SSID></SSIDConfig>"
+            L"<connectionType>ESS</connectionType><connectionMode>%s</connectionMode>"
+            L"<MSM><security><authEncryption><authentication>open</authentication>"
+            L"<encryption>none</encryption><useOneX>false</useOneX></authEncryption>"
+            L"</security></MSM></WLANProfile>",
+            szSsid, szSsid, bAutoConnect ? L"auto" : L"manual");
+    }
+    SecureZeroMemory(szKey, sizeof(szKey));
 }
 
 class CTrayNetworkWnd :
@@ -8350,7 +8729,7 @@ public:
             y += (m_nVisRows - nWlanTotal) * Sc(40);
         SetRect(&m_rcWlanArea, Sc(8), nWlanStart, m_size.cx - Sc(8), y);
         y += Sc(8) + Sc(26) + Sc(10);
-        SetRect(&m_rcLink, Sc(20), max(y - Sc(36), cyPane - Sc(58)), m_size.cx - Sc(20), max(y - Sc(10), cyPane - Sc(32)));
+        SetRect(&m_rcLink, Sc(16), max(y - Sc(36), cyPane - Sc(40)), m_size.cx - Sc(16), max(y - Sc(10), cyPane - Sc(14)));
         m_size.cy = max(y, cyPane);
         if (m_hwndEdit && m_iSel >= 0 && m_bPassMode)
         {
@@ -8541,33 +8920,6 @@ public:
         ::SetFocus(m_hwndEdit);
     }
 
-    LPCWSTR AuthName(const TFYNETROW &row) const
-    {
-        switch (row.auth)
-        {
-            case DOT11_AUTH_ALGO_RSNA_PSK: return L"WPA2PSK";
-            case DOT11_AUTH_ALGO_WPA_PSK: return L"WPAPSK";
-            case DOT11_AUTH_ALGO_WPA3_SAE: return L"WPA3SAE";
-            case DOT11_AUTH_ALGO_RSNA: return L"WPA2";
-            case DOT11_AUTH_ALGO_WPA: return L"WPA";
-            case DOT11_AUTH_ALGO_80211_SHARED_KEY: return L"shared";
-            default: return L"open";
-        }
-    }
-
-    LPCWSTR CipherName(const TFYNETROW &row) const
-    {
-        switch (row.cipher)
-        {
-            case DOT11_CIPHER_ALGO_CCMP: return L"AES";
-            case DOT11_CIPHER_ALGO_TKIP: return L"TKIP";
-            case DOT11_CIPHER_ALGO_WEP:
-            case DOT11_CIPHER_ALGO_WEP40:
-            case DOT11_CIPHER_ALGO_WEP104: return L"WEP";
-            default: return row.bSecure ? L"AES" : L"none";
-        }
-    }
-
     BOOL NeedsKey(const TFYNETROW &row) const
     {
         return row.bSecure && !row.bHasProfile;
@@ -8580,43 +8932,13 @@ public:
 
     BOOL SaveProfile(TFYNETROW &row, LPCWSTR pszKey)
     {
-        WCHAR szSsid[512], szKey[512], szXml[2048];
+        WCHAR szXml[2048];
         DWORD dwReason = 0;
         if (!m_hWlan || !m_pfnSetProfile)
             return FALSE;
-        TfyXmlEscape(row.szName, szSsid, _countof(szSsid));
-        szKey[0] = 0;
-        if (pszKey && pszKey[0])
-            TfyXmlEscape(pszKey, szKey, _countof(szKey));
-        if (row.bSecure)
-        {
-            StringCchPrintfW(szXml, _countof(szXml),
-                L"<?xml version=\"1.0\"?>"
-                L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
-                L"<name>%s</name><SSIDConfig><SSID><name>%s</name></SSID></SSIDConfig>"
-                L"<connectionType>ESS</connectionType><connectionMode>%s</connectionMode>"
-                L"<MSM><security><authEncryption><authentication>%s</authentication>"
-                L"<encryption>%s</encryption><useOneX>false</useOneX></authEncryption>"
-                L"<sharedKey><keyType>passPhrase</keyType><protected>false</protected>"
-                L"<keyMaterial>%s</keyMaterial></sharedKey></security></MSM></WLANProfile>",
-                szSsid, szSsid, m_bAutoConnect ? L"auto" : L"manual",
-                AuthName(row), CipherName(row), szKey);
-        }
-        else
-        {
-            StringCchPrintfW(szXml, _countof(szXml),
-                L"<?xml version=\"1.0\"?>"
-                L"<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
-                L"<name>%s</name><SSIDConfig><SSID><name>%s</name></SSID></SSIDConfig>"
-                L"<connectionType>ESS</connectionType><connectionMode>%s</connectionMode>"
-                L"<MSM><security><authEncryption><authentication>open</authentication>"
-                L"<encryption>none</encryption><useOneX>false</useOneX></authEncryption>"
-                L"</security></MSM></WLANProfile>",
-                szSsid, szSsid, m_bAutoConnect ? L"auto" : L"manual");
-        }
+        TfyWlanProfileXml(row, pszKey, m_bAutoConnect, szXml, _countof(szXml));
         DWORD dwRet = m_pfnSetProfile(m_hWlan, &row.ifGuid, 0, szXml, NULL, TRUE, NULL, &dwReason);
         SecureZeroMemory(szXml, sizeof(szXml));
-        SecureZeroMemory(szKey, sizeof(szKey));
         if (dwRet != ERROR_SUCCESS)
             return FALSE;
         row.bHasProfile = TRUE;
@@ -9161,7 +9483,7 @@ public:
             return 0;
         }
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFontPaneTitle);
-        RECT rcTitle = { m_bBack ? m_rcBack.right + Sc(8) : Sc(26), Sc(22), m_rcRefresh.left - Sc(6), Sc(68) };
+        RECT rcTitle = { m_bBack ? m_rcBack.right + Sc(8) : Sc(16), Sc(22), m_rcRefresh.left - Sc(6), Sc(68) };
         if (m_bBack)
         {
             RECT rcArrow = { m_rcBack.left + Sc(8), m_rcBack.top + Sc(8), m_rcBack.right - Sc(8), m_rcBack.bottom - Sc(8) };
@@ -9191,7 +9513,7 @@ public:
         }
         if (m_szBanner[0])
         {
-            RECT rcBanner = { Sc(26), Sc(80), rc.right - Sc(26), Sc(100) };
+            RECT rcBanner = { Sc(16), Sc(80), rc.right - Sc(16), Sc(100) };
             SelectObject(hdcMem, m_hFontSmall);
             SetTextColor(hdcMem, m_Pal.DimText);
             DrawTextW(hdcMem, m_szBanner, -1, &rcBanner,
@@ -9345,7 +9667,7 @@ public:
         }
         else if (m_Rows.GetCount() == 0 && !m_szBanner[0])
         {
-            RECT rcNone = { Sc(26), Sc(84), rc.right - Sc(26), Sc(114) };
+            RECT rcNone = { Sc(16), Sc(84), rc.right - Sc(16), Sc(114) };
             SelectObject(hdcMem, m_hFontSmall);
             SetTextColor(hdcMem, m_Pal.DimText);
             DrawTextW(hdcMem, L"No networks found", -1, &rcNone,
@@ -9353,12 +9675,12 @@ public:
         }
         {
             int cyLink = (m_rcLink.top + m_rcLink.bottom) / 2;
-            RECT rcGear = { m_rcLink.left, cyLink - Sc(8),
-                            m_rcLink.left + Sc(16), cyLink + Sc(8) };
+            RECT rcGear = { m_rcLink.left + Sc(4), cyLink - Sc(8),
+                            m_rcLink.left + Sc(20), cyLink + Sc(8) };
             TfyDrawFluent(hdcMem, &rcGear, IDI_FLU_SETTINGS);
         }
         RECT rcLinkText = m_rcLink;
-        rcLinkText.left += Sc(22);
+        rcLinkText.left += Sc(32);
         SelectObject(hdcMem, m_hFontSmall);
         SetTextColor(hdcMem, m_iHot == TFY_NETHIT_LINK ? m_Pal.HotBorder : m_Pal.DimText);
         DrawTextW(hdcMem, L"Network & internet settings", -1, &rcLinkText,
@@ -9920,6 +10242,8 @@ TfyNetworkToggle(HWND hwndOwner, const RECT *prcAnchor, BOOL bWiredSettings)
 
 VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_NETWORKS))
+        return;
     TfyNetworkToggle(hwndOwner, prcAnchor, TRUE);
 }
 
@@ -10000,6 +10324,18 @@ TfySetPowerMode(int iMode)
     if (!TfyBalancedActive() && g_pfnPowerSetActiveScheme(NULL, &g_TfyBalancedScheme) != ERROR_SUCCESS)
         return FALSE;
     return g_pfnPowerSetActiveOverlayScheme(g_TfyPowerModes[iMode].Overlay) == ERROR_SUCCESS;
+}
+
+INT TrayPower_GetMode(VOID)
+{
+    return TfyActivePowerMode();
+}
+
+BOOL TrayPower_SetMode(IN INT iMode)
+{
+    if (iMode < 0 || iMode >= (INT)_countof(g_TfyPowerModes))
+        return FALSE;
+    return TfySetPowerMode(iMode);
 }
 
 #define TFY_PWRHIT_NONE  -1
@@ -10187,7 +10523,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
         SetBkMode(hdcMem, TRANSPARENT);
 
         WCHAR szHeader[128], szSub[128];
@@ -10389,6 +10725,8 @@ VOID CTrayPowerWnd::FadeOut()
 
 VOID TrayPower_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_POWER))
+        return;
     if (GetTickCount64() - g_PowerDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -10421,7 +10759,7 @@ TfyW11Position(HWND hwndOwner, const RECT *prcAnchor, SIZE size, BOOL bCenter, P
     MONITORINFO mi;
     RECT rcBar;
     HWND hwndRoot = GetAncestor(hwndOwner, GA_ROOT);
-    int nGap = ShellScaleForDpi(12);
+    int nGap = ShellScaleForDpi(TFY_FLYOUT_GAP);
 
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
@@ -10447,7 +10785,7 @@ static HWND
 TfyFindPager(VOID)
 {
     HWND hwnd = FindWindowW(L"Shell_TrayWnd", NULL);
-    hwnd = hwnd ? FindWindowExW(hwnd, NULL, L"TrayNotifyWnd", NULL) : NULL;
+    hwnd = hwnd ? ShellTrayNotifyWindow(hwnd) : NULL;
     return hwnd ? FindWindowExW(hwnd, NULL, L"SysPager", NULL) : NULL;
 }
 
@@ -10599,6 +10937,8 @@ public:
         GetClientRect(&rc);
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdc, &rc, hbr);
+        if (m_PlasmaStyle)
+            ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, hdc, &rc);
         DeleteObject(hbr);
 
         if (m_List.himl)
@@ -10616,7 +10956,8 @@ public:
                                ILD_TRANSPARENT);
             }
         }
-        TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
+        if (!m_PlasmaStyle)
+            TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
         EndPaint(&ps);
         return 0;
     }
@@ -10955,8 +11296,174 @@ TfyQsWlanSetRadio(BOOL bOn)
     FreeLibrary(hWlanApi);
 }
 
+static VOID
+TfyNetRowFromPublic(const TRAY_NET_ROW *pPublic, TFYNETROW *pRow)
+{
+    ZeroMemory(pRow, sizeof(*pRow));
+    StringCchCopyW(pRow->szName, _countof(pRow->szName), pPublic->szName);
+    StringCchCopyW(pRow->szProfile, _countof(pRow->szProfile), pPublic->szProfile);
+    pRow->ifGuid = pPublic->ifGuid;
+    pRow->nType = pPublic->nType;
+    pRow->bHasProfile = pPublic->bHasProfile;
+    pRow->bSecure = pPublic->bSecure;
+    pRow->auth = (DOT11_AUTH_ALGORITHM)pPublic->nAuth;
+    pRow->cipher = (DOT11_CIPHER_ALGORITHM)pPublic->nCipher;
+}
+
+static VOID
+TfyNetRowToPublic(const TFYNETROW *pRow, TRAY_NET_ROW *pPublic)
+{
+    ZeroMemory(pPublic, sizeof(*pPublic));
+    StringCchCopyW(pPublic->szName, _countof(pPublic->szName), pRow->szName);
+    StringCchCopyW(pPublic->szProfile, _countof(pPublic->szProfile), pRow->szProfile);
+    pPublic->ifGuid = pRow->ifGuid;
+    pPublic->nType = pRow->nType;
+    pPublic->nSignal = pRow->nSignal;
+    pPublic->bConnected = pRow->bConnected;
+    pPublic->bHasProfile = pRow->bHasProfile;
+    pPublic->bSecure = pRow->bSecure;
+    pPublic->bConnectable = pRow->bConnectable;
+    pPublic->nAuth = (INT)pRow->auth;
+    pPublic->nCipher = (INT)pRow->cipher;
+}
+
+UINT TrayNetwork_GetRows(OUT TRAY_NET_ROW *pRows, IN UINT cMax, OUT BOOL *pbWifiOn, OUT INT *pnWlanIfaces)
+{
+    UINT cRows = 0;
+
+    AcquireSRWLockShared(&g_NetCacheLock);
+    *pbWifiOn = g_NetCache.bValid ? g_NetCache.bWifiOn : InterlockedCompareExchange(&g_NetRadioState, 0, 0) != 0;
+    *pnWlanIfaces = g_NetCache.nWlanIfaces;
+    for (DWORD i = 0; i < g_NetCache.nAdapters && cRows < cMax; i++)
+        TfyNetRowToPublic(&g_NetCache.Adapters[i], &pRows[cRows++]);
+    for (DWORD i = 0; i < g_NetCache.nWlan && cRows < cMax; i++)
+        TfyNetRowToPublic(&g_NetCache.Wlan[i], &pRows[cRows++]);
+    ReleaseSRWLockShared(&g_NetCacheLock);
+    return cRows;
+}
+
+BOOL TrayNetwork_Refresh(IN HWND hwndNotify, IN BOOL bScan)
+{
+    return TfyQueueNetworkRefresh(hwndNotify, bScan);
+}
+
+BOOL TrayNetwork_NeedsKey(IN const TRAY_NET_ROW *pRow)
+{
+    return pRow->nType == 2 && pRow->bSecure && !pRow->bHasProfile;
+}
+
+BOOL TrayNetwork_IsEnterprise(IN const TRAY_NET_ROW *pRow)
+{
+    return pRow->nAuth == DOT11_AUTH_ALGO_RSNA || pRow->nAuth == DOT11_AUTH_ALGO_WPA;
+}
+
+DWORD TrayNetwork_Connect(IN const TRAY_NET_ROW *pRow, IN LPCWSTR pszKey)
+{
+    HMODULE hWlanApi;
+    PFN_WLANOPENHANDLE pfnOpen;
+    PFN_WLANCLOSEHANDLE pfnClose;
+    PFN_WLANSETPROFILE pfnSetProfile;
+    PFN_WLANCONNECT pfnConnect;
+    WLAN_CONNECTION_PARAMETERS Params;
+    TFYNETROW Row;
+    WCHAR szXml[2048];
+    HANDLE hWlan = NULL;
+    DWORD dwVersion = 0, dwReason = 0, dwRet;
+
+    if (pRow->nType != 2 || (TrayNetwork_IsEnterprise(pRow) && !pRow->bHasProfile))
+        return ERROR_NOT_SUPPORTED;
+    if (TrayNetwork_NeedsKey(pRow) && (!pszKey || !pszKey[0]))
+        return ERROR_INVALID_PASSWORD;
+    hWlanApi = LoadLibraryW(L"wlanapi.dll");
+    if (!hWlanApi)
+        return ERROR_NOT_SUPPORTED;
+    pfnOpen = (PFN_WLANOPENHANDLE)GetProcAddress(hWlanApi, "WlanOpenHandle");
+    pfnClose = (PFN_WLANCLOSEHANDLE)GetProcAddress(hWlanApi, "WlanCloseHandle");
+    pfnSetProfile = (PFN_WLANSETPROFILE)GetProcAddress(hWlanApi, "WlanSetProfile");
+    pfnConnect = (PFN_WLANCONNECT)GetProcAddress(hWlanApi, "WlanConnect");
+    dwRet = ERROR_NOT_SUPPORTED;
+    if (pfnOpen && pfnClose && pfnSetProfile && pfnConnect &&
+        (dwRet = pfnOpen(2, NULL, &dwVersion, &hWlan)) == ERROR_SUCCESS)
+    {
+        TfyNetRowFromPublic(pRow, &Row);
+        if (!Row.bHasProfile || (pszKey && pszKey[0]))
+        {
+            TfyWlanProfileXml(Row, pszKey, TRUE, szXml, _countof(szXml));
+            dwRet = pfnSetProfile(hWlan, &Row.ifGuid, 0, szXml, NULL, TRUE, NULL, &dwReason);
+            SecureZeroMemory(szXml, sizeof(szXml));
+            if (dwRet == ERROR_SUCCESS)
+                StringCchCopyW(Row.szProfile, _countof(Row.szProfile), Row.szName);
+        }
+        if (dwRet == ERROR_SUCCESS)
+        {
+            ZeroMemory(&Params, sizeof(Params));
+            Params.wlanConnectionMode = wlan_connection_mode_profile;
+            Params.strProfile = Row.szProfile;
+            Params.dot11BssType = dot11_BSS_type_infrastructure;
+            dwRet = pfnConnect(hWlan, &Row.ifGuid, &Params, NULL);
+        }
+        pfnClose(hWlan, NULL);
+    }
+    FreeLibrary(hWlanApi);
+    return dwRet;
+}
+
+DWORD TrayNetwork_Disconnect(IN const TRAY_NET_ROW *pRow)
+{
+    HMODULE hWlanApi;
+    PFN_WLANOPENHANDLE pfnOpen;
+    PFN_WLANCLOSEHANDLE pfnClose;
+    PFN_WLANDISCONNECT pfnDisconnect;
+    HANDLE hWlan = NULL;
+    DWORD dwVersion = 0, dwRet = ERROR_NOT_SUPPORTED;
+
+    if (pRow->nType != 2 || !(hWlanApi = LoadLibraryW(L"wlanapi.dll")))
+        return ERROR_NOT_SUPPORTED;
+    pfnOpen = (PFN_WLANOPENHANDLE)GetProcAddress(hWlanApi, "WlanOpenHandle");
+    pfnClose = (PFN_WLANCLOSEHANDLE)GetProcAddress(hWlanApi, "WlanCloseHandle");
+    pfnDisconnect = (PFN_WLANDISCONNECT)GetProcAddress(hWlanApi, "WlanDisconnect");
+    if (pfnOpen && pfnClose && pfnDisconnect && (dwRet = pfnOpen(2, NULL, &dwVersion, &hWlan)) == ERROR_SUCCESS)
+    {
+        dwRet = pfnDisconnect(hWlan, &pRow->ifGuid, NULL);
+        pfnClose(hWlan, NULL);
+    }
+    FreeLibrary(hWlanApi);
+    return dwRet;
+}
+
+VOID TrayNetwork_SetWifi(IN BOOL bOn)
+{
+    TfyQsWlanSetRadio(bOn);
+}
+
+BOOL TrayNetwork_GetAirplane(VOID)
+{
+    BOOL bRestore;
+
+    return CTrayNetworkWnd::LoadAirplane(&bRestore);
+}
+
+VOID TrayNetwork_SetAirplane(IN BOOL bOn)
+{
+    BOOL bRestore = TRUE, bAirplane = CTrayNetworkWnd::LoadAirplane(&bRestore);
+
+    if (bOn == bAirplane)
+        return;
+    if (bOn)
+    {
+        bRestore = InterlockedCompareExchange(&g_NetRadioState, 0, 0) != 0;
+        CTrayNetworkWnd::SaveAirplane(TRUE, bRestore);
+        TfyQsWlanSetRadio(FALSE);
+    }
+    else
+    {
+        CTrayNetworkWnd::SaveAirplane(FALSE, bRestore);
+        TfyQsWlanSetRadio(bRestore);
+    }
+}
+
 #define TFY_NETCONNECTIONS_KEY L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}"
-#define TFY_WM_DEVICESCHANGED (WM_APP + 45)
+#define TFY_WM_DEVICESCHANGED TRAY_WM_DEVICESCHANGED
 
 struct TFYDEVICES
 {
@@ -11128,6 +11635,23 @@ TfyToggleDevices(HWND hWnd, TFYDEVICES *pDevices, BOOL bEnable)
     return TRUE;
 }
 
+UINT TrayBluetooth_RadioCount(OUT BOOL *pbOn)
+{
+    TFYDEVICES Radios;
+
+    TfyQueryBluetoothRadios(&Radios);
+    *pbOn = TfyDevicesOn(&Radios);
+    return Radios.cDevices;
+}
+
+BOOL TrayBluetooth_SetRadio(IN HWND hwndNotify, IN BOOL bOn)
+{
+    TFYDEVICES Radios;
+
+    TfyQueryBluetoothRadios(&Radios);
+    return TfyToggleDevices(hwndNotify, &Radios, bOn);
+}
+
 static VOID
 TfyFillRound(HDC hdc, const RECT *prc, int radius, COLORREF crFill, COLORREF crBack)
 {
@@ -11168,6 +11692,10 @@ enum
 #define TFY_QSHIT_PANETILE  0x310
 #define TFY_QSHIT_PANECHANGE 0x320
 #define TFY_QSHIT_PANEMUTE  0x321
+#define TFY_QSHIT_EZAIRPLANE 0x400
+#define TFY_QSHIT_EZFOCUS   0x401
+#define TFY_QSHIT_EZDARK    0x403
+#define TFY_QSHIT_EZMEDIA   0x410
 
 enum
 {
@@ -11365,6 +11893,17 @@ public:
     RECT m_rcPaneTitle, m_rcPaneSection, m_rcPaneChange, m_rcPaneBox, m_rcPaneValue, m_rcPaneMute, m_rcPaneSlider;
     RECT m_rcPaneLinks[TFY_PANE_LINKS];
     RECT m_rcPaneTiles[TFY_PANE_TILES];
+    BOOL m_bEarzu;
+    SM2_EARZU_PALETTE m_Ez;
+    TFYMEDIA m_EzMedia;
+    BOOL m_bEzMedia;
+    HFONT m_hFontEzTitle;
+    HFONT m_hFontEzBody;
+    HFONT m_hFontEzStrong;
+    HFONT m_hFontEzMini;
+    WCHAR m_szEzDevice[128];
+    RECT m_rcEzConn, m_rcEzSide, m_rcEzFocus, m_rcEzEdit, m_rcEzMedia;
+    RECT m_rcEzRow[3], m_rcEzOrb[3], m_rcEzMini[2], m_rcEzMediaBtn[3];
 
     CTrayQuickSettingsWnd() : m_hwndOwner(NULL), m_hFont(NULL), m_hFontTitle(NULL), m_hFontSmall(NULL),
                               m_cTiles(0), m_bHasWlan(FALSE), m_bWifiOn(FALSE), m_bNetConnected(FALSE),
@@ -11373,8 +11912,21 @@ public:
                               m_nBrightness(-1), m_bDragBrightness(FALSE), m_bBattery(FALSE),
                               m_iHot(TFY_QSHIT_NONE), m_iPressed(TFY_QSHIT_NONE), m_bTracking(FALSE),
                               m_bPane(FALSE), m_iPaneSlider(-1), m_hFontPaneTitle(NULL), m_hFontPane(NULL),
-                              m_hFontPaneSmall(NULL)
+                              m_hFontPaneSmall(NULL), m_bEarzu(FALSE), m_bEzMedia(FALSE), m_hFontEzTitle(NULL),
+                              m_hFontEzBody(NULL), m_hFontEzStrong(NULL), m_hFontEzMini(NULL)
     {
+        ZeroMemory(&m_Ez, sizeof(m_Ez));
+        ZeroMemory(&m_EzMedia, sizeof(m_EzMedia));
+        m_szEzDevice[0] = UNICODE_NULL;
+        SetRectEmpty(&m_rcEzConn);
+        SetRectEmpty(&m_rcEzSide);
+        SetRectEmpty(&m_rcEzFocus);
+        SetRectEmpty(&m_rcEzEdit);
+        SetRectEmpty(&m_rcEzMedia);
+        ZeroMemory(m_rcEzRow, sizeof(m_rcEzRow));
+        ZeroMemory(m_rcEzOrb, sizeof(m_rcEzOrb));
+        ZeroMemory(m_rcEzMini, sizeof(m_rcEzMini));
+        ZeroMemory(m_rcEzMediaBtn, sizeof(m_rcEzMediaBtn));
         ZeroMemory(&m_Pal, sizeof(m_Pal));
         m_szLang[0] = UNICODE_NULL;
         SetRectEmpty(&m_rcPaneTitle);
@@ -11489,6 +12041,11 @@ public:
             LayoutPane();
             return;
         }
+        if (m_bEarzu)
+        {
+            LayoutEarzu();
+            return;
+        }
         m_size.cx = Sc(360);
         colW = (m_size.cx - pad * 2 - gap) / 2;
         y = pad;
@@ -11538,6 +12095,343 @@ public:
         m_size.cy = y;
     }
 
+    VOID LayoutEarzu()
+    {
+        int pad = Sc(12), gap = Sc(8), w = Sc(384), colW = (w - 2 * pad - gap) / 2, y;
+
+        m_size.cx = w;
+        SetRect(&m_rcEzConn, pad, pad, pad + colW, pad + Sc(150));
+        SetRect(&m_rcEzSide, m_rcEzConn.right + gap, pad, w - pad, pad + Sc(150));
+        for (int i = 0; i < 3; i++)
+        {
+            SetRect(&m_rcEzRow[i], m_rcEzConn.left + Sc(6), m_rcEzConn.top + Sc(6) + i * Sc(46),
+                    m_rcEzConn.right - Sc(6), m_rcEzConn.top + Sc(6) + (i + 1) * Sc(46));
+            SetRect(&m_rcEzOrb[i], m_rcEzRow[i].left + Sc(6), m_rcEzRow[i].top + Sc(7), m_rcEzRow[i].left + Sc(38),
+                    m_rcEzRow[i].top + Sc(39));
+        }
+        SetRect(&m_rcEzFocus, m_rcEzSide.left, m_rcEzSide.top, m_rcEzSide.right,
+                m_rcEzSide.top + (m_rcEzSide.bottom - m_rcEzSide.top - gap) / 2);
+        SetRect(&m_rcEzMini[0], m_rcEzSide.left, m_rcEzFocus.bottom + gap,
+                m_rcEzSide.left + (m_rcEzSide.right - m_rcEzSide.left - gap) / 2, m_rcEzSide.bottom);
+        SetRect(&m_rcEzMini[1], m_rcEzMini[0].right + gap, m_rcEzMini[0].top, m_rcEzSide.right, m_rcEzSide.bottom);
+        y = m_rcEzConn.bottom + gap;
+        SetRectEmpty(&m_rcBright);
+        SetRectEmpty(&m_rcBrightTitle);
+        SetRectEmpty(&m_rcBrightIcon);
+        SetRectEmpty(&m_rcBrightSlider);
+        if (m_nBrightness >= 0)
+        {
+            SetRect(&m_rcBright, pad, y, w - pad, y + Sc(80));
+            SetRect(&m_rcBrightTitle, m_rcBright.left + Sc(12), m_rcBright.top + Sc(10), m_rcBright.right - Sc(12),
+                    m_rcBright.top + Sc(28));
+            SetRect(&m_rcBrightSlider, m_rcBright.left + Sc(12), m_rcBright.top + Sc(36), m_rcBright.right - Sc(12),
+                    m_rcBright.top + Sc(68));
+            SetRect(&m_rcBrightIcon, m_rcBrightSlider.left, m_rcBrightSlider.top, m_rcBrightSlider.left + Sc(32),
+                    m_rcBrightSlider.bottom);
+            y = m_rcBright.bottom + gap;
+        }
+        SetRect(&m_rcSound, pad, y, w - pad, y + Sc(80));
+        SetRect(&m_rcSoundTitle, m_rcSound.left + Sc(12), m_rcSound.top + Sc(10), m_rcSound.right - Sc(12),
+                m_rcSound.top + Sc(28));
+        SetRect(&m_rcSlider, m_rcSound.left + Sc(12), m_rcSound.top + Sc(36), m_rcSound.right - Sc(12),
+                m_rcSound.top + Sc(68));
+        SetRect(&m_rcMute, m_rcSlider.left, m_rcSlider.top, m_rcSlider.left + Sc(32), m_rcSlider.bottom);
+        SetRectEmpty(&m_rcSoundMore);
+        y = m_rcSound.bottom + gap;
+        SetRectEmpty(&m_rcEzMedia);
+        ZeroMemory(m_rcEzMediaBtn, sizeof(m_rcEzMediaBtn));
+        if (m_bEzMedia)
+        {
+            SetRect(&m_rcEzMedia, pad, y, w - pad, y + Sc(76));
+            for (int i = 0; i < 3; i++)
+            {
+                int right = m_rcEzMedia.right - Sc(12) - (2 - i) * Sc(34);
+
+                SetRect(&m_rcEzMediaBtn[i], right - Sc(32), m_rcEzMedia.top + Sc(22), right, m_rcEzMedia.top + Sc(54));
+            }
+            y = m_rcEzMedia.bottom + gap;
+        }
+        SetRect(&m_rcFooter, pad, y, w - pad, y + Sc(32));
+        SetRectEmpty(&m_rcBattery);
+        if (m_bBattery)
+        {
+            WCHAR szPercent[16];
+            SIZE size = { 0, 0 };
+            HDC hdc = GetDC();
+
+            StringCchPrintfW(szPercent, _countof(szPercent), L"%u%%",
+                             (m_sps.BatteryLifePercent <= 100) ? m_sps.BatteryLifePercent : 0);
+            if (hdc)
+            {
+                HGDIOBJ hOld = SelectObject(hdc, m_hFontEzBody);
+
+                GetTextExtentPoint32W(hdc, szPercent, lstrlenW(szPercent), &size);
+                SelectObject(hdc, hOld);
+                ReleaseDC(hdc);
+            }
+            SetRect(&m_rcBattery, pad, y, pad + Sc(13) + Sc(20) + Sc(8) + size.cx + Sc(13), y + Sc(32));
+        }
+        SetRect(&m_rcSettings, w - pad - Sc(32), y, w - pad, y + Sc(32));
+        SetRect(&m_rcEzEdit, m_rcSettings.left - Sc(4) - Sc(32), y, m_rcSettings.left - Sc(4), y + Sc(32));
+        m_size.cy = m_rcFooter.bottom + pad;
+    }
+
+    VOID EzApplyGlass()
+    {
+        TfyEarzuGlass(m_hWnd, &m_PlasmaStyle, &m_Ez, m_size);
+    }
+
+    int HitTestEarzu(POINT pt)
+    {
+        if (PtInRect(&m_rcEzOrb[0], pt))
+            return 0;
+        if (PtInRect(&m_rcEzRow[0], pt))
+            return TFY_QSHIT_ARROW;
+        if (PtInRect(&m_rcEzRow[1], pt))
+            return 1;
+        if (PtInRect(&m_rcEzRow[2], pt))
+            return TFY_QSHIT_EZAIRPLANE;
+        if (PtInRect(&m_rcEzFocus, pt))
+            return TFY_QSHIT_EZFOCUS;
+        if (PtInRect(&m_rcEzMini[1], pt))
+            return TFY_QSHIT_EZDARK;
+        if (m_nBrightness >= 0 && PtInRect(&m_rcBrightSlider, pt))
+            return TFY_QSHIT_BRIGHTNESS;
+        if (PtInRect(&m_rcSlider, pt))
+            return TFY_QSHIT_SLIDER;
+        for (int i = 0; i < 3 && m_bEzMedia; i++)
+        {
+            if (PtInRect(&m_rcEzMediaBtn[i], pt))
+                return TFY_QSHIT_EZMEDIA + i;
+        }
+        if (m_bBattery && PtInRect(&m_rcBattery, pt))
+            return TFY_QSHIT_BATTERY;
+        if (PtInRect(&m_rcSettings, pt))
+            return TFY_QSHIT_SETTINGS;
+        return TFY_QSHIT_NONE;
+    }
+
+    COLORREF EzOver(COLORREF base, BYTE light, BYTE dark) const
+    {
+        return TfyMix(base, m_Ez.Ink, m_Ez.Dark ? dark : light);
+    }
+
+    VOID EzCard(ShellFrame::Canvas &canvas, const RECT &rc, BOOL bHot)
+    {
+        RECT rcFill = rc;
+        COLORREF fill = bHot ? m_Ez.TileHover : m_Ez.Tile;
+
+        canvas.FillRound(rc, (float)Sc(16), EzOver(fill, 0x12, 0x13));
+        InflateRect(&rcFill, -Sc(1), -Sc(1));
+        canvas.FillRound(rcFill, (float)(Sc(16) - Sc(1)), fill);
+        TfyEzGlassFill(canvas, rc);
+    }
+
+    VOID EzOrb(ShellFrame::Canvas &canvas, const RECT &rc, COLORREF base, LPCWSTR pszGlyph, BOOL bOn, BOOL bEnabled)
+    {
+        RECT rcGlyph = { rc.left + Sc(6), rc.top + Sc(6), rc.left + Sc(26), rc.top + Sc(26) };
+
+        canvas.FillEllipse(rc, bOn ? m_Ez.Accent : EzOver(base, 0x17, 0x21));
+        if (!bOn)
+            TfyEzGlassFill(canvas, rc);
+        canvas.Icon(pszGlyph, rcGlyph, bOn ? m_Ez.OnAccent : (bEnabled ? m_Ez.Text1 : m_Ez.Text3));
+    }
+
+    VOID EzLines(ShellFrame::Canvas &canvas, int left, int top, int right, LPCWSTR pszTitle, LPCWSTR pszSub,
+                 BOOL bEnabled)
+    {
+        RECT rcTitle = { left, top, right, top + Sc(18) }, rcSub = { left, top + Sc(18), right, top + Sc(34) };
+
+        canvas.Text(pszTitle, rcTitle, m_hFontEzTitle, bEnabled ? m_Ez.Text1 : m_Ez.Text3,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        canvas.Text(pszSub, rcSub, m_hFont, m_Ez.Text2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    VOID EzSubtle(ShellFrame::Canvas &canvas, const RECT &rc, int iHit, COLORREF base, BOOL bRound)
+    {
+        if (m_iHot != iHit)
+            return;
+        canvas.FillRound(rc, (float)(bRound ? (rc.bottom - rc.top) / 2 : Sc(16)),
+                         m_iPressed == iHit ? EzOver(base, 0x07, 0x0A) : EzOver(base, 0x0B, 0x11));
+        TfyEzGlassFill(canvas, rc);
+    }
+
+    VOID EzFatSlider(ShellFrame::Canvas &canvas, const RECT &rc, int nPercent, LPCWSTR pszGlyph)
+    {
+        RECT rcFill = rc, rcGlyph = { rc.left + Sc(6), rc.top + Sc(6), rc.left + Sc(26), rc.top + Sc(26) };
+        int height = rc.bottom - rc.top;
+
+        canvas.FillRound(rc, (float)(height / 2), EzOver(m_Ez.Tile, 0x24, 0x33));
+        TfyEzGlassFill(canvas, rc);
+        rcFill.right = rc.left + height + MulDiv(rc.right - rc.left - height, max(0, min(nPercent, 100)), 100);
+        canvas.FillRound(rcFill, (float)(height / 2), m_Ez.FatFill);
+        canvas.Icon(pszGlyph, rcGlyph, m_Ez.FatIcon);
+    }
+
+    VOID EzSliderCard(ShellFrame::Canvas &canvas, const RECT &rcCard, const RECT &rcTitle, const RECT &rcSlider,
+                      LPCWSTR pszTitle, LPCWSTR pszValue, LPCWSTR pszValueGlyph, int nPercent, LPCWSTR pszGlyph)
+    {
+        RECT rcValue = { rcTitle.left, rcTitle.top + Sc(1), rcTitle.right, rcTitle.top + Sc(17) };
+
+        EzCard(canvas, rcCard, FALSE);
+        canvas.Text(pszTitle, rcTitle, m_hFontEzTitle, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        canvas.Text(pszValue, rcValue, m_hFont, m_Ez.Text2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (pszValueGlyph && pszValue[0])
+        {
+            SIZE size = canvas.MeasureText(pszValue, m_hFont);
+            RECT rcGlyph = { rcValue.right - size.cx - Sc(4) - Sc(14), rcValue.top + Sc(1),
+                             rcValue.right - size.cx - Sc(4), rcValue.top + Sc(15) };
+
+            canvas.Icon(pszValueGlyph, rcGlyph, m_Ez.Text2);
+        }
+        EzFatSlider(canvas, rcSlider, nPercent, pszGlyph);
+    }
+
+    VOID PaintEarzu(ShellFrame::Canvas &canvas)
+    {
+        static const LPCWSTR s_Media[3] = { L"previous_20_filled", L"pause_20_filled", L"next_20_filled" };
+        TFYQSTILE *pWifi = m_cTiles > 0 ? &m_Tiles[0] : NULL, *pBluetooth = m_cTiles > 1 ? &m_Tiles[1] : NULL;
+        BOOL bFocus = TrayNotifications_IsHidden();
+        WCHAR szValue[160];
+        RECT rc;
+
+        EzCard(canvas, m_rcEzConn, FALSE);
+        if (pWifi)
+        {
+            int cy = (m_rcEzRow[0].top + m_rcEzRow[0].bottom) / 2;
+            RECT rcChevron = { m_rcEzRow[0].right - Sc(6) - Sc(16), cy - Sc(8), m_rcEzRow[0].right - Sc(6),
+                               cy + Sc(8) };
+
+            if (m_iHot == 0 || m_iHot == TFY_QSHIT_ARROW)
+            {
+                canvas.FillRound(m_rcEzRow[0], (float)Sc(10), EzOver(m_Ez.Tile, 0x0B, 0x11));
+                TfyEzGlassFill(canvas, m_rcEzRow[0]);
+            }
+            EzOrb(canvas, m_rcEzOrb[0], m_Ez.Tile, L"wifi_1_20_regular", pWifi->bOn && pWifi->bEnabled && !m_bAirplane,
+                  pWifi->bEnabled);
+            EzLines(canvas, m_rcEzOrb[0].right + Sc(10), m_rcEzRow[0].top + Sc(6), rcChevron.left, L"Wi-Fi",
+                    m_bAirplane ? L"Airplane mode" : pWifi->szStatus, pWifi->bEnabled);
+            canvas.Icon(L"chevron_right_16_regular", rcChevron, m_Ez.Text3);
+        }
+        if (pBluetooth)
+        {
+            if (m_iHot == 1)
+            {
+                canvas.FillRound(m_rcEzRow[1], (float)Sc(10), EzOver(m_Ez.Tile, 0x0B, 0x11));
+                TfyEzGlassFill(canvas, m_rcEzRow[1]);
+            }
+            EzOrb(canvas, m_rcEzOrb[1], m_Ez.Tile, L"bluetooth_20_regular",
+                  pBluetooth->bOn && pBluetooth->bEnabled && !m_bAirplane, pBluetooth->bEnabled);
+            EzLines(canvas, m_rcEzOrb[1].right + Sc(10), m_rcEzRow[1].top + Sc(6), m_rcEzRow[1].right - Sc(6),
+                    L"Bluetooth", pBluetooth->szStatus, pBluetooth->bEnabled);
+        }
+        if (m_iHot == TFY_QSHIT_EZAIRPLANE)
+        {
+            canvas.FillRound(m_rcEzRow[2], (float)Sc(10), EzOver(m_Ez.Tile, 0x0B, 0x11));
+            TfyEzGlassFill(canvas, m_rcEzRow[2]);
+        }
+        EzOrb(canvas, m_rcEzOrb[2], m_Ez.Tile, L"airplane_20_regular", m_bAirplane, TRUE);
+        EzLines(canvas, m_rcEzOrb[2].right + Sc(10), m_rcEzRow[2].top + Sc(6), m_rcEzRow[2].right - Sc(6),
+                L"Airplane mode", m_bAirplane ? L"On" : L"Off", TRUE);
+
+        EzCard(canvas, m_rcEzFocus, m_iHot == TFY_QSHIT_EZFOCUS);
+        {
+            int cy = m_rcEzFocus.top + (m_rcEzFocus.bottom - m_rcEzFocus.top + 1) / 2;
+
+            SetRect(&rc, m_rcEzFocus.left + Sc(12), cy - Sc(16), m_rcEzFocus.left + Sc(44), cy + Sc(16));
+            EzOrb(canvas, rc, m_iHot == TFY_QSHIT_EZFOCUS ? m_Ez.TileHover : m_Ez.Tile, L"timer_20_regular", bFocus,
+                  TRUE);
+            EzLines(canvas, rc.right + Sc(10), cy - Sc(17), m_rcEzFocus.right - Sc(12), L"Focus",
+                    bFocus ? L"On" : L"Off", TRUE);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            const RECT &rcMini = m_rcEzMini[i];
+            int top = rcMini.top + (rcMini.bottom - rcMini.top - Sc(50) + 1) / 2;
+            BOOL bHot = i == 1 && m_iHot == TFY_QSHIT_EZDARK;
+            RECT rcOrb = { (rcMini.left + rcMini.right) / 2 - Sc(16), top, (rcMini.left + rcMini.right) / 2 + Sc(16),
+                           top + Sc(32) };
+            RECT rcLabel = { rcMini.left, rcOrb.bottom + Sc(4), rcMini.right, rcOrb.bottom + Sc(18) };
+
+            EzCard(canvas, rcMini, bHot);
+            /* TODO: night light has no LiberNT backend; its tile stays unavailable */
+            EzOrb(canvas, rcOrb, bHot ? m_Ez.TileHover : m_Ez.Tile,
+                  i ? L"dark_theme_20_regular" : L"weather_moon_20_regular", i == 1 && m_Ez.Dark, i == 1);
+            canvas.Text(i ? L"Dark mode" : L"Night light", rcLabel, m_hFontEzMini, i ? m_Ez.Text1 : m_Ez.Text3,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+
+        if (m_nBrightness >= 0)
+        {
+            StringCchPrintfW(szValue, _countof(szValue), L"%d%%", m_nBrightness);
+            EzSliderCard(canvas, m_rcBright, m_rcBrightTitle, m_rcBrightSlider, L"Display", szValue, NULL,
+                         m_nBrightness, L"brightness_high_20_filled");
+        }
+        if (m_szEzDevice[0])
+            StringCchCopyW(szValue, _countof(szValue), m_szEzDevice);
+        else
+            StringCchPrintfW(szValue, _countof(szValue), L"%d%%", m_nMaster);
+        EzSliderCard(canvas, m_rcSound, m_rcSoundTitle, m_rcSlider, L"Sound", szValue,
+                     m_szEzDevice[0] ? L"headphones_20_regular" : NULL, m_bMute ? 0 : m_nMaster,
+                     (m_bMute || m_nMaster == 0) ? L"speaker_mute_20_filled" : L"speaker_2_20_filled");
+
+        if (m_bEzMedia)
+        {
+            RECT rcArt = { m_rcEzMedia.left + Sc(12), m_rcEzMedia.top + Sc(12), m_rcEzMedia.left + Sc(64),
+                           m_rcEzMedia.top + Sc(64) };
+            RECT rcTitle = { rcArt.right + Sc(12), m_rcEzMedia.top + Sc(20), m_rcEzMediaBtn[0].left - Sc(12),
+                             m_rcEzMedia.top + Sc(40) };
+            RECT rcArtist = { rcTitle.left, rcTitle.bottom, rcTitle.right, rcTitle.bottom + Sc(16) };
+
+            EzCard(canvas, m_rcEzMedia, FALSE);
+            canvas.FillRound(rcArt, (float)Sc(4), EzOver(m_Ez.Tile, 0x17, 0x21));
+            TfyEzGlassFill(canvas, rcArt);
+            if (m_EzMedia.hIcon)
+            {
+                canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+                DrawIconEx(canvas.Dc(), rcArt.left + Sc(10), rcArt.top + Sc(10), m_EzMedia.hIcon, Sc(32), Sc(32), 0,
+                           NULL, DI_NORMAL);
+            }
+            canvas.Text(m_EzMedia.szTitle, rcTitle, m_hFontEzStrong, m_Ez.Text1,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            canvas.Text(m_EzMedia.szArtist[0] ? m_EzMedia.szArtist : m_EzMedia.szApp, rcArtist, m_hFont, m_Ez.Text2,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            for (int i = 0; i < 3; i++)
+            {
+                RECT rcGlyph = { m_rcEzMediaBtn[i].left + Sc(6), m_rcEzMediaBtn[i].top + Sc(6),
+                                 m_rcEzMediaBtn[i].left + Sc(26), m_rcEzMediaBtn[i].top + Sc(26) };
+
+                if (i == 1)
+                    canvas.FillEllipse(m_rcEzMediaBtn[i], m_Ez.Accent);
+                else
+                    EzSubtle(canvas, m_rcEzMediaBtn[i], TFY_QSHIT_EZMEDIA + i, m_Ez.Tile, TRUE);
+                canvas.Icon(i == 1 && !m_EzMedia.bPlaying ? L"play_20_filled" : s_Media[i], rcGlyph,
+                            i == 1 ? m_Ez.OnAccent : m_Ez.Text1);
+            }
+        }
+
+        if (m_bBattery)
+        {
+            RECT rcIcon = { m_rcBattery.left + Sc(13), m_rcBattery.top + Sc(6), m_rcBattery.left + Sc(33),
+                            m_rcBattery.top + Sc(26) };
+            RECT rcText = { rcIcon.right + Sc(8), m_rcBattery.top, m_rcBattery.right - Sc(13), m_rcBattery.bottom };
+
+            EzSubtle(canvas, m_rcBattery, TFY_QSHIT_BATTERY, m_Ez.Back, FALSE);
+            canvas.Icon(L"battery_8_20_regular", rcIcon, m_Ez.Text1);
+            StringCchPrintfW(szValue, _countof(szValue), L"%u%%",
+                             (m_sps.BatteryLifePercent <= 100) ? m_sps.BatteryLifePercent : 0);
+            canvas.Text(szValue, rcText, m_hFontEzBody, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
+        SetRect(&rc, m_rcEzEdit.left + Sc(6), m_rcEzEdit.top + Sc(6), m_rcEzEdit.left + Sc(26),
+                m_rcEzEdit.top + Sc(26));
+        /* TODO: editing the quick settings has no LiberNT backend; its button stays unavailable */
+        canvas.Icon(L"edit_20_regular", rc, m_Ez.Text3);
+        EzSubtle(canvas, m_rcSettings, TFY_QSHIT_SETTINGS, m_Ez.Back, TRUE);
+        SetRect(&rc, m_rcSettings.left + Sc(6), m_rcSettings.top + Sc(6), m_rcSettings.left + Sc(26),
+                m_rcSettings.top + Sc(26));
+        canvas.Icon(L"settings_20_regular", rc, m_Ez.Text1);
+    }
+
     VOID LoadState()
     {
         m_pEndpointVolume.Release();
@@ -11582,11 +12476,20 @@ public:
             }
         }
         TfyQsActivePowerPlan(m_szPowerPlan, _countof(m_szPowerPlan));
+        if (m_bEarzu)
+        {
+            m_bEzMedia = TfyMediaQuery(&m_EzMedia);
+            m_szEzDevice[0] = UNICODE_NULL;
+            if (m_pDevice)
+                TfyGetDeviceFriendlyName(m_pDevice, m_szEzDevice, _countof(m_szEzDevice));
+        }
         m_bLoaded = TRUE;
         BuildTiles();
         Layout();
         SetWindowPos(NULL, 0, 0, m_size.cx, m_size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         Reposition();
+        if (m_bEarzu && m_PlasmaStyle)
+            ShellPlasmaShadow(m_hWnd, m_PlasmaStyle, m_size.cx, m_size.cy, ShellScaleForDpi(96), LNT_FRAME_BORDER_ALL);
         InvalidateRect(NULL, FALSE);
     }
 
@@ -11595,6 +12498,8 @@ public:
         POINT pt;
         if (m_bPane)
             TfyPanePosition(&m_rcAnchor, &m_size, &pt);
+        else if (m_bEarzu)
+            TfyEarzuPosition(&m_rcAnchor, m_size, &pt);
         else
             TfyW11Position(m_hwndOwner, &m_rcAnchor, m_size, FALSE, &pt);
         m_ptFinal = pt;
@@ -11619,7 +12524,21 @@ public:
             m_bFrameStarted = ShellFrame::Startup();
         m_bBattery = GetSystemPowerStatus(&m_sps) && m_sps.BatteryFlag != 128 && m_sps.BatteryFlag != 255;
         m_bPane = !IsThemeActive();
+        m_bEarzu = !m_bPane && StartMenu2_DockDesign();
         m_bSlideFromRight = m_bPane;
+        if (m_bEarzu)
+        {
+            StartMenu2_GetEarzuPalette(&m_Ez);
+            m_bEzMedia = TfyMediaQuery(&m_EzMedia);
+            if (!m_hFontEzTitle)
+                m_hFontEzTitle = TfyCreateFont(13, FW_SEMIBOLD);
+            if (!m_hFontEzBody)
+                m_hFontEzBody = TfyCreateFont(14, FW_NORMAL);
+            if (!m_hFontEzStrong)
+                m_hFontEzStrong = TfyCreateFont(14, FW_SEMIBOLD);
+            if (!m_hFontEzMini)
+                m_hFontEzMini = TfyCreateFont(11, FW_NORMAL);
+        }
         if (m_bPane)
         {
             if (!m_hFontPaneTitle)
@@ -11642,13 +12561,21 @@ public:
         Layout();
         if (m_bPane)
             TfyPanePosition(prcAnchor, &m_size, &pt);
+        else if (m_bEarzu)
+            TfyEarzuPosition(prcAnchor, m_size, &pt);
         else
             TfyW11Position(hwndOwner, prcAnchor, m_size, FALSE, &pt);
+        m_bEarzuMotion = m_bEarzu;
         BeginFlyoutOpen(m_hWnd, pt.x, pt.y, m_size.cx, m_size.cy, m_Pal.PanelBg);
-        SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)TfyFlyoutRadius());
-        SetTimer(TFY_TIMER_AUDIOLOAD, TFY_ANIM_OPEN_MS + TFY_ANIM_INTERVAL, NULL);
+        SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bEarzu ? Sc(28) : TfyFlyoutRadius()));
+        if (m_bEarzu)
+        {
+            EzApplyGlass();
+            RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        SetTimer(TFY_TIMER_AUDIOLOAD, (m_bEarzu ? TFY_EZ_OPEN_MS : TFY_ANIM_OPEN_MS) + TFY_ANIM_INTERVAL, NULL);
         ::InvalidateRect(m_hwndOwner, NULL, FALSE);
-        if (!m_bPane)
+        if (!m_bPane && !m_bEarzu)
         {
             RECT rcQuickSettings = { pt.x, pt.y, pt.x + m_size.cx, pt.y + m_size.cy };
             TrayMediaCard_Open(m_hWnd, &rcQuickSettings);
@@ -11895,6 +12822,7 @@ public:
         int i;
 
         canvas.Fill(rc, m_Pal.PanelBg);
+        DrawCanvasDialog(canvas, rc);
         canvas.Text(L"Settings", m_rcPaneTitle, m_hFontPaneTitle, m_Pal.PanelText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         canvas.Text(L"Desktop", m_rcPaneSection, m_hFontTitle, m_Pal.DimText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         for (i = 0; i < TFY_PANE_LINKS; i++)
@@ -11989,6 +12917,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, 180, L"Hide for 3 hours");
             AppendMenuW(hMenu, MF_STRING, 480, L"Hide for 8 hours");
         }
+        ShellFrame::SetMenuGlyph(hMenu, 1, FALSE, L"alert_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 60, FALSE, L"alert_snooze_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 180, FALSE, L"alert_snooze_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 480, FALSE, L"alert_snooze_16_regular");
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_NOTIFICATIONS);
         DestroyMenu(hMenu);
         if (uCmd == 1)
@@ -12011,6 +12943,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, SM2F_HIBERNATE, L"Hibernate");
         AppendMenuW(hMenu, MF_STRING, SM2F_SHUTDOWN, L"Shut down");
         AppendMenuW(hMenu, MF_STRING, SM2F_RESTART, L"Restart");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_SLEEP, FALSE, L"weather_moon_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_HIBERNATE, FALSE, L"sleep_20_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_SHUTDOWN, FALSE, L"power_20_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_RESTART, FALSE, L"arrow_counterclockwise_16_regular");
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_POWER);
         DestroyMenu(hMenu);
         if (!uCmd)
@@ -12044,6 +12980,7 @@ public:
             CharUpperW(szAbbrev);
             StringCchPrintfW(szItem, _countof(szItem), L"%s\t%s", szName, szAbbrev);
             AppendMenuW(hMenu, MF_STRING | (ahkl[i] == hklCur ? MF_CHECKED : 0), (UINT_PTR)(i + 1), szItem);
+            ShellFrame::SetMenuGlyph(hMenu, i + 1, FALSE, L"keyboard_20_regular");
         }
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_KEYBOARD);
         DestroyMenu(hMenu);
@@ -12137,6 +13074,8 @@ public:
 
         if (m_bPane)
             return HitTestPane(pt);
+        if (m_bEarzu)
+            return HitTestEarzu(pt);
         for (UINT i = 0; i < m_cTiles; i++)
         {
             if (!PtInRect(&m_Tiles[i].rc, pt))
@@ -12324,6 +13263,14 @@ public:
         CenterGlyph(canvas, &m_rcSoundMore, Sc(12), L"chevron_right_12_regular", m_Pal.PanelText);
     }
 
+    VOID DrawCanvasDialog(ShellFrame::Canvas &canvas, const RECT &rc)
+    {
+        if (!m_PlasmaStyle)
+            return;
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, canvas.Dc(), &rc);
+    }
+
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         PAINTSTRUCT ps;
@@ -12337,11 +13284,23 @@ public:
 
             PaintPane(canvas, rc);
         }
+        else if (m_bEarzu)
+        {
+            ShellFrame::Canvas canvas(hdcWnd, rc);
+
+            canvas.Fill(rc, m_Ez.Back);
+            DrawCanvasDialog(canvas, rc);
+            PaintEarzu(canvas);
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            if (!m_PlasmaStyle)
+                TfyDrawFlyoutFrame(canvas.Dc(), &rc, &m_Pal);
+        }
         else
         {
             ShellFrame::Canvas canvas(hdcWnd, rc);
 
             canvas.Fill(rc, m_Pal.PanelBg);
+            DrawCanvasDialog(canvas, rc);
             for (UINT i = 0; i < m_cTiles; i++)
                 DrawTile(canvas, i);
             DrawBrightness(canvas);
@@ -12377,7 +13336,8 @@ public:
             DrawHoverPill(canvas, &m_rcSettings, TFY_QSHIT_SETTINGS);
             CenterGlyph(canvas, &m_rcSettings, Sc(20), L"settings_20_regular", m_Pal.PanelText);
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-            TfyDrawFlyoutFrame(canvas.Dc(), &rc, &m_Pal);
+            if (!m_PlasmaStyle)
+                TfyDrawFlyoutFrame(canvas.Dc(), &rc, &m_Pal);
         }
         EndPaint(&ps);
         return 0;
@@ -12528,6 +13488,35 @@ public:
             ActivatePane(iHit);
             return 0;
         }
+        if (m_bEarzu && iHit == TFY_QSHIT_EZAIRPLANE)
+        {
+            TrayNetwork_SetAirplane(!m_bAirplane);
+            BuildTiles();
+            InvalidateRect(NULL, FALSE);
+            return 0;
+        }
+        if (m_bEarzu && iHit == TFY_QSHIT_EZFOCUS)
+        {
+            TrayNotifications_SetHideUntil(TrayNotifications_IsHidden() ? 0 : MAXULONGLONG);
+            InvalidateRect(NULL, FALSE);
+            return 0;
+        }
+        if (m_bEarzu && iHit == TFY_QSHIT_EZDARK)
+        {
+            /* TODO: switch between the paired light and dark global themes in place */
+            TfyQsOpenSettings(L"ms-settings:personalization-colors");
+            FadeOut();
+            return 0;
+        }
+        if (m_bEarzu && iHit >= TFY_QSHIT_EZMEDIA && iHit < TFY_QSHIT_EZMEDIA + 3 && m_EzMedia.hwndSession)
+        {
+            static const UINT s_Commands[3] = { APPCOMMAND_MEDIA_PREVIOUSTRACK, APPCOMMAND_MEDIA_PLAY_PAUSE,
+                                                APPCOMMAND_MEDIA_NEXTTRACK };
+
+            ::PostMessageW(m_EzMedia.hwndSession, WM_APPCOMMAND, (WPARAM)m_hWnd,
+                           MAKELPARAM(0, FAPPCOMMAND_MOUSE | s_Commands[iHit - TFY_QSHIT_EZMEDIA]));
+            return 0;
+        }
         if (iHit >= 0 && iHit < (int)m_cTiles)
             ActivateTile((UINT)iHit, FALSE);
         else if (iHit >= TFY_QSHIT_ARROW && iHit < TFY_QSHIT_ARROW + (int)m_cTiles)
@@ -12583,6 +13572,11 @@ public:
             KillTimer(TFY_TIMER_QSTHEME);
             StartMenu2_GetFlyoutPalette(&m_Pal);
             RefreshFlyoutMaterial(m_hWnd, m_Pal.PanelBg);
+            if (m_bEarzu)
+            {
+                StartMenu2_GetEarzuPalette(&m_Ez);
+                EzApplyGlass();
+            }
             BuildTiles();
             Layout();
             InvalidateRect(NULL, FALSE);
@@ -12651,6 +13645,16 @@ public:
             DeleteObject(m_hFontPaneSmall);
             m_hFontPaneSmall = NULL;
         }
+        HFONT *pEzFonts[] = { &m_hFontEzTitle, &m_hFontEzBody, &m_hFontEzStrong, &m_hFontEzMini };
+        for (UINT i = 0; i < _countof(pEzFonts); i++)
+        {
+            if (*pEzFonts[i])
+            {
+                DeleteObject(*pEzFonts[i]);
+                *pEzFonts[i] = NULL;
+            }
+        }
+        TfyMediaFree(&m_EzMedia);
         if (m_bFrameStarted)
         {
             ShellFrame::Shutdown();
@@ -12726,12 +13730,15 @@ VOID CTrayQuickSettingsWnd::FadeOut()
 
 BOOL TrayQuickSettings_IsOpen(VOID)
 {
-    return g_pTrayQuickSettings && g_pTrayQuickSettings->IsWindow() &&
-           g_pTrayQuickSettings->IsWindowVisible() && g_pTrayQuickSettings->m_AnimPhase != TFY_CLOSE;
+    return PlasmaTray_IsOpen() ||
+           (g_pTrayQuickSettings && g_pTrayQuickSettings->IsWindow() && g_pTrayQuickSettings->IsWindowVisible() &&
+            g_pTrayQuickSettings->m_AnimPhase != TFY_CLOSE);
 }
 
 VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (!StartMenu2_DockDesign() && PlasmaTray_Toggle(hwndOwner, prcAnchor))
+        return;
     if (GetTickCount64() - g_QuickSettingsDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -13127,8 +14134,25 @@ VOID CTrayBluetoothWnd::FadeOut()
     KillTimer(TFY_TIMER_BTREFRESH);
 }
 
+UINT TrayBluetooth_GetDevices(OUT TRAY_BT_DEVICE *pDevices, IN UINT cMax)
+{
+    TFYBTDEVICE Found[16];
+    UINT cFound = cMax ? TfyBluetoothDevices(Found, min(cMax, (UINT)_countof(Found))) : 0;
+
+    for (UINT i = 0; i < cFound; i++)
+    {
+        StringCchCopyW(pDevices[i].szName, _countof(pDevices[i].szName), Found[i].szName);
+        pDevices[i].ulClass = Found[i].ulClass;
+        pDevices[i].bConnected = Found[i].bConnected;
+        pDevices[i].bAuthenticated = Found[i].bAuthenticated;
+    }
+    return cFound;
+}
+
 VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_BLUETOOTH))
+        return;
     if (GetTickCount64() - g_BtDismissTick < TFY_REOPEN_GUARD_MS)
         return;
     if (g_pTrayBluetooth && g_pTrayBluetooth->IsWindow())
@@ -13489,11 +14513,17 @@ public:
     BOOL m_bTracking;
     SIZE m_size;
     int m_cyMax;
+    BOOL m_bEarzu;
+    BOOL m_bEzFrame;
+    SM2_EARZU_PALETTE m_Ez;
+    HFONT m_hFontEzStrong;
 
     CTrayNotifCenterWnd() : m_hwndCalendar(NULL), m_hFontHeader(NULL), m_hFontTitle(NULL),
                             m_hFont(NULL), m_hFontSmall(NULL), m_cCards(0), m_iHot(-1),
-                            m_bHotDismiss(FALSE), m_bHotClear(FALSE), m_bTracking(FALSE), m_cyMax(0)
+                            m_bHotDismiss(FALSE), m_bHotClear(FALSE), m_bTracking(FALSE), m_cyMax(0),
+                            m_bEarzu(FALSE), m_bEzFrame(FALSE), m_hFontEzStrong(NULL)
     {
+        ZeroMemory(&m_Ez, sizeof(m_Ez));
         ZeroMemory(&m_Pal, sizeof(m_Pal));
         ZeroMemory(&m_rcClearAll, sizeof(m_rcClearAll));
         ZeroMemory(m_rcCards, sizeof(m_rcCards));
@@ -13516,10 +14546,152 @@ public:
         return rc.bottom;
     }
 
-    VOID Layout(int cx)
+    VOID LayoutEarzu(int cx)
     {
         HDC hdc = GetDC();
-        int y = Sc(TFY_NC_HEADER);
+        int pad = Sc(12), y = pad + Sc(26) + Sc(6) + Sc(2), cxText = cx - 2 * pad - 2 * Sc(12), lineH = Sc(16);
+        SIZE size = { 0, 0 };
+        TEXTMETRICW tm;
+
+        m_size.cx = cx;
+        m_cCards = 0;
+        if (hdc)
+        {
+            HGDIOBJ hOld = SelectObject(hdc, m_hFont);
+
+            GetTextExtentPoint32W(hdc, L"Clear all", 9, &size);
+            if (GetTextMetricsW(hdc, &tm) && tm.tmHeight > 0)
+                lineH = tm.tmHeight;
+            SelectObject(hdc, hOld);
+        }
+        SetRect(&m_rcClearAll, cx - pad - Sc(4) - (size.cx + Sc(18)), pad, cx - pad - Sc(4), pad + Sc(24));
+        for (UINT i = 0; hdc && i < g_cTfyNotifs && m_cCards < TFY_NC_MAX_VISIBLE; i++)
+        {
+            int cy = Sc(10) + Sc(16) + Sc(6) + Sc(20) + Sc(12);
+            int textH = MeasureText(hdc, m_hFont, g_TfyNotifs[i].szText, cxText, DT_WORDBREAK);
+
+            if (textH > 0)
+                cy += Sc(2) + ((textH + lineH - 1) / lineH) * Sc(16);
+            if (m_cyMax && y + cy + pad > m_cyMax)
+                break;
+            SetRect(&m_rcCards[m_cCards], pad, y, cx - pad, y + cy);
+            SetRect(&m_rcDismiss[m_cCards], m_rcCards[m_cCards].right - Sc(6) - Sc(24), y + Sc(6),
+                    m_rcCards[m_cCards].right - Sc(6), y + Sc(30));
+            y += cy + Sc(2);
+            m_cCards++;
+        }
+        if (hdc)
+            ReleaseDC(hdc);
+        y = m_cCards ? y - Sc(2) : y + Sc(20) + Sc(16) + Sc(22);
+        m_size.cy = y + pad;
+    }
+
+    VOID EzFillCard(ShellFrame::Canvas &canvas, const RECT &rc, float rTop, float rBottom, COLORREF color)
+    {
+        Gdiplus::GraphicsPath Path(Gdiplus::FillModeAlternate);
+        Gdiplus::SolidBrush Brush(Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)));
+        float l = (float)rc.left, t = (float)rc.top, r = (float)rc.right, b = (float)rc.bottom;
+
+        Path.AddArc(l, t, 2 * rTop, 2 * rTop, 180.0f, 90.0f);
+        Path.AddArc(r - 2 * rTop, t, 2 * rTop, 2 * rTop, 270.0f, 90.0f);
+        Path.AddArc(r - 2 * rBottom, b - 2 * rBottom, 2 * rBottom, 2 * rBottom, 0.0f, 90.0f);
+        Path.AddArc(l, b - 2 * rBottom, 2 * rBottom, 2 * rBottom, 90.0f, 90.0f);
+        Path.CloseFigure();
+        canvas.Graphics().SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        canvas.Graphics().FillPath(&Brush, &Path);
+    }
+
+    VOID PaintEarzu(HDC hdcWnd, const RECT &rc)
+    {
+        ShellFrame::Canvas canvas(hdcWnd, rc);
+        COLORREF crHover = TfyMix(m_Ez.Back, m_Ez.Ink, m_Ez.Dark ? 0x11 : 0x0B);
+        int pad = Sc(12);
+        RECT rcText;
+
+        canvas.Fill(rc, m_Ez.Back);
+        if (m_PlasmaStyle)
+        {
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, canvas.Dc(), &rc);
+        }
+        SetRect(&rcText, pad + Sc(6), pad, m_rcClearAll.left - Sc(8), pad + Sc(24));
+        canvas.Text(L"Notifications", rcText, m_hFontEzStrong, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (g_cTfyNotifs)
+        {
+            if (m_bHotClear)
+            {
+                canvas.FillRound(m_rcClearAll, (float)Sc(4), crHover);
+                TfyEzGlassFill(canvas, m_rcClearAll);
+            }
+            canvas.Text(L"Clear all", m_rcClearAll, m_hFont, m_Ez.Text1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        else
+        {
+            SetRect(&rcText, 0, pad + Sc(26) + Sc(6) + Sc(2) + Sc(20), rc.right,
+                    pad + Sc(26) + Sc(6) + Sc(2) + Sc(20) + Sc(16));
+            canvas.Text(L"No new notifications", rcText, m_hFont, m_Ez.Text3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        for (UINT i = 0; i < m_cCards && i < g_cTfyNotifs; i++)
+        {
+            const TFYNOTIF *pNotif = &g_TfyNotifs[i];
+            const RECT &rcCard = m_rcCards[i];
+            COLORREF crTile = TfyMix(m_Ez.Back, m_Ez.Ink, m_Ez.Dark ? 0x14 : 0x0E);
+            float rTop = (float)(i == 0 ? Sc(16) : Sc(3)), rBottom = (float)(i + 1 == m_cCards ? Sc(16) : Sc(3));
+            RECT rcInner = rcCard, rcRow;
+            int x = rcCard.left + Sc(12), y = rcCard.top + Sc(10);
+            WCHAR szTime[32];
+
+            EzFillCard(canvas, rcCard, rTop, rBottom, TfyMix(crTile, m_Ez.Ink, m_Ez.Dark ? 0x13 : 0x12));
+            InflateRect(&rcInner, -Sc(1), -Sc(1));
+            EzFillCard(canvas, rcInner, rTop - Sc(1), rBottom - Sc(1), crTile);
+            TfyEzGlassFill(canvas, rcCard);
+            if (pNotif->hIcon)
+            {
+                canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+                DrawIconEx(canvas.Dc(), x, y, pNotif->hIcon, Sc(16), Sc(16), 0, NULL, DI_NORMAL);
+            }
+            SetRect(&rcRow, x + Sc(16) + Sc(8), y, rcCard.right - Sc(12) - Sc(48), y + Sc(16));
+            canvas.Text(pNotif->szApp, rcRow, m_hFont, m_Ez.Text2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (m_iHot == (int)i)
+            {
+                RECT rcGlyph = { m_rcDismiss[i].left + Sc(6), m_rcDismiss[i].top + Sc(6), m_rcDismiss[i].left + Sc(18),
+                                 m_rcDismiss[i].top + Sc(18) };
+
+                if (m_bHotDismiss)
+                {
+                    canvas.FillEllipse(m_rcDismiss[i], TfyMix(crTile, m_Ez.Ink, m_Ez.Dark ? 0x11 : 0x0B));
+                    TfyEzGlassFill(canvas, m_rcDismiss[i]);
+                }
+                canvas.Icon(L"dismiss_12_regular", rcGlyph, m_Ez.Text1);
+            }
+            else if (GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &pNotif->stTime, NULL, szTime,
+                                    _countof(szTime)))
+            {
+                SetRect(&rcRow, rcCard.right - Sc(12) - Sc(80), y, rcCard.right - Sc(12), y + Sc(16));
+                canvas.Text(szTime, rcRow, m_hFont, m_Ez.Text2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            }
+            y += Sc(16) + Sc(6);
+            SetRect(&rcRow, x, y, rcCard.right - Sc(12), y + Sc(20));
+            canvas.Text(pNotif->szTitle, rcRow, m_hFontEzStrong, m_Ez.Text1,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            y += Sc(20) + Sc(2);
+            SetRect(&rcRow, x, y, rcCard.right - Sc(12), rcCard.bottom - Sc(12));
+            canvas.Text(pNotif->szText, rcRow, m_hFont, m_Ez.Text2, DT_LEFT | DT_TOP | DT_WORDBREAK);
+        }
+    }
+
+    VOID Layout(int cx)
+    {
+        HDC hdc;
+        int y;
+
+        if (m_bEarzu)
+        {
+            LayoutEarzu(cx);
+            return;
+        }
+        hdc = GetDC();
+        y = Sc(TFY_NC_HEADER);
         int cxText = cx - 2 * Sc(TFY_NC_PAD) - 2 * Sc(TFY_NC_PAD);
 
         m_size.cx = cx;
@@ -13566,16 +14738,30 @@ public:
         }
         mi.cbSize = sizeof(mi);
         GetMonitorInfoW(MonitorFromRect(&rcCal, MONITOR_DEFAULTTONEAREST), &mi);
-        yBottom = rcCal.top - Sc(12);
-        m_cyMax = yBottom - (mi.rcMonitor.top + Sc(12));
-        if (m_cyMax < Sc(TFY_NC_HEADER) + Sc(56))
-            return FALSE;
+        if (m_bEarzu)
+        {
+            yBottom = rcCal.top - Sc(12);
+            m_cyMax = 0;
+        }
+        else
+        {
+            yBottom = rcCal.top - Sc(TFY_FLYOUT_GAP);
+            m_cyMax = yBottom - (mi.rcMonitor.top + Sc(TFY_FLYOUT_GAP));
+            if (m_cyMax < Sc(TFY_NC_HEADER) + Sc(56))
+                return FALSE;
+        }
         Layout(rcCal.right - rcCal.left);
         if (bAnimate)
         {
+            m_bEarzuMotion = m_bEarzu;
             BeginFlyoutOpen(m_hWnd, rcCal.left, yBottom - m_size.cy, m_size.cx, m_size.cy,
                             m_Pal.PanelBg, FALSE);
-            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)TfyFlyoutRadius());
+            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bEarzu ? Sc(28) : TfyFlyoutRadius()));
+            if (m_bEarzu)
+            {
+                TfyEarzuGlass(m_hWnd, &m_PlasmaStyle, &m_Ez, m_size);
+                RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+            }
         }
         else
         {
@@ -13592,6 +14778,13 @@ public:
     {
         StartMenu2_GetFlyoutPalette(&m_Pal);
         m_hwndCalendar = hwndCalendar;
+        m_bEarzu = g_pTrayCalendar && g_pTrayCalendar->m_hWnd == hwndCalendar && g_pTrayCalendar->m_bEarzu;
+        if (m_bEarzu)
+        {
+            StartMenu2_GetEarzuPalette(&m_Ez);
+            if (!m_hFontEzStrong) m_hFontEzStrong = TfyCreateFont(14, FW_SEMIBOLD);
+            if (!m_bEzFrame) m_bEzFrame = ShellFrame::Startup();
+        }
         if (!m_hFontHeader) m_hFontHeader = TfyCreateFont(14, FW_SEMIBOLD);
         if (!m_hFontTitle) m_hFontTitle = TfyCreateFont(12, FW_SEMIBOLD);
         if (!m_hFont) m_hFont = TfyCreateFont(12, FW_NORMAL);
@@ -13616,6 +14809,12 @@ public:
         COLORREF crCard = TfyMix(m_Pal.PanelBg, m_Pal.PanelText, 14);
 
         GetClientRect(&rc);
+        if (m_bEarzu)
+        {
+            PaintEarzu(hdcWnd, rc);
+            EndPaint(&ps);
+            return 0;
+        }
         hdc = CreateCompatibleDC(hdcWnd);
         hbm = hdc ? CreateCompatibleBitmap(hdcWnd, rc.right, rc.bottom) : NULL;
         if (!hbm)
@@ -13630,6 +14829,8 @@ public:
         SetBkMode(hdc, TRANSPARENT);
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdc, &rc, hbr);
+        if (m_PlasmaStyle)
+            ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, hdc, &rc);
         DeleteObject(hbr);
 
         SetTextColor(hdc, m_Pal.PanelText);
@@ -13693,7 +14894,8 @@ public:
             DrawTextW(hdc, pNotif->szText, -1, &rcRow, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
         }
 
-        TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
+        if (!m_PlasmaStyle)
+            TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
         BitBlt(hdcWnd, 0, 0, rc.right, rc.bottom, hdc, 0, 0, SRCCOPY);
         SelectObject(hdc, hFontOld);
         SelectObject(hdc, hbmOld);
@@ -13801,6 +15003,8 @@ public:
         if (m_hFontTitle) { DeleteObject(m_hFontTitle); m_hFontTitle = NULL; }
         if (m_hFont) { DeleteObject(m_hFont); m_hFont = NULL; }
         if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = NULL; }
+        if (m_hFontEzStrong) { DeleteObject(m_hFontEzStrong); m_hFontEzStrong = NULL; }
+        if (m_bEzFrame) { ShellFrame::Shutdown(); m_bEzFrame = FALSE; }
         return 0;
     }
 
@@ -13868,6 +15072,69 @@ TrayNotifCenter_Refresh(VOID)
         g_pTrayNotifCenter->Place(FALSE);
         TfyNotifMarkRead();
     }
+}
+
+UINT TrayNotifications_GetCount(VOID)
+{
+    return g_cTfyNotifs;
+}
+
+BOOL TrayNotifications_GetItem(IN UINT i, OUT TRAY_NOTIFICATION *pItem)
+{
+    if (i >= g_cTfyNotifs)
+        return FALSE;
+    pItem->hWndOwner = g_TfyNotifs[i].hWndOwner;
+    pItem->uID = g_TfyNotifs[i].uID;
+    pItem->hIcon = g_TfyNotifs[i].hIcon;
+    pItem->stTime = g_TfyNotifs[i].stTime;
+    StringCchCopyW(pItem->szApp, _countof(pItem->szApp), g_TfyNotifs[i].szApp);
+    StringCchCopyW(pItem->szTitle, _countof(pItem->szTitle), g_TfyNotifs[i].szTitle);
+    StringCchCopyW(pItem->szText, _countof(pItem->szText), g_TfyNotifs[i].szText);
+    return TRUE;
+}
+
+VOID TrayNotifications_Remove(IN UINT i, IN BOOL bActivate)
+{
+    if (i >= g_cTfyNotifs)
+        return;
+    if (bActivate)
+    {
+        HWND hwndPager = TfyFindPager();
+        TRAYICONITEM Item;
+
+        ZeroMemory(&Item, sizeof(Item));
+        Item.hWnd = g_TfyNotifs[i].hWndOwner;
+        Item.uID = g_TfyNotifs[i].uID;
+        if (hwndPager && ::IsWindow(Item.hWnd))
+            TfySendIconEvent(hwndPager, &Item, NIN_BALLOONUSERCLICK);
+    }
+    TfyNotifRemove(i);
+    TrayNotifCenter_Refresh();
+}
+
+VOID TrayNotifications_RemoveAll(VOID)
+{
+    while (g_cTfyNotifs)
+        TfyNotifRemove(g_cTfyNotifs - 1);
+    TrayNotifCenter_Refresh();
+}
+
+VOID TrayNotifications_MarkRead(VOID)
+{
+    TfyNotifMarkRead();
+}
+
+ULONGLONG TrayNotifications_GetHideUntil(VOID)
+{
+    return TrayNotifications_IsHidden() ? g_TfyNotifHideUntil : 0;
+}
+
+VOID TrayNotifications_SetHideUntil(IN ULONGLONG Tick)
+{
+    g_TfyNotifHideUntil = Tick;
+    if (TrayNotifications_IsHidden())
+        PlasmaToast_DismissAll();
+    TfyNotifySink();
 }
 
 VOID TrayFlyoutsAux_Destroy(VOID)

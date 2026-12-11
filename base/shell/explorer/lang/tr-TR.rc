@@ -48,6 +48,7 @@ BEGIN
         END
         POPUP "&Ayarlar", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Ayarlar", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Denetim Masası", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Güvenlik...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <libernt/lntspi.h>
+
 // Create one struct
 // Make usable for different users (multiple structs!)
 
@@ -48,7 +50,8 @@ typedef enum
     wmTile,
     wmStretch,
     wmFit,
-    wmFill
+    wmFill,
+    wmSpan
 } WALLPAPER_MODE;
 
 typedef struct _SPIVALUES
@@ -165,6 +168,12 @@ typedef struct _SPIVALUES
     BOOL bDockMoving;
     // BOOL bSnapSizing;
     // BOOL bDragFromMaximize;
+
+    LNTMENUMETRICS lntmenu;
+    LNTMENUGLASS lntmenuglass;
+    LNTMENUARROW lntmenuarrow;
+    LNTWINDOWSHADOW lntshadow;
+    LNTSCROLLMETRICS lntscroll;
 
 //    SPI_LANGDRIVER
 //    SPI_SETDESKPATTERN

@@ -74,6 +74,40 @@ SetSysColors(
 }
 
 BOOL
+WINAPI
+UserSetSysColorTable(
+  BOOL Defaults,
+  int cElements,
+  CONST INT *lpaElements,
+  CONST COLORREF *lpaRgbValues)
+{
+  return NtUserSetSysColors(cElements, lpaElements, lpaRgbValues, Defaults ? SSCF_ROS_DEFAULTSONLY : 0);
+}
+
+BOOL
+WINAPI
+UserGetSysColorTable(
+  BOOL Defaults,
+  int cElements,
+  COLORREF *lpaRgbValues)
+{
+  BOOL Previous;
+  int i;
+
+  if (!lpaRgbValues || cElements < 0 || cElements > NUM_SYSCOLORS)
+  {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+  }
+  Previous = (BOOL)NtUserCallOneParam(!!Defaults, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  for (i = 0; i < cElements; i++)
+    lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETSYSCOLOR);
+  if (Previous != !!Defaults)
+    NtUserCallOneParam(Previous, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  return TRUE;
+}
+
+BOOL
 FASTCALL
 DefSetText(HWND hWnd, PCWSTR String, BOOL Ansi)
 {

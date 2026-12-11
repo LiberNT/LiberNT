@@ -52,25 +52,25 @@ DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 #endif
 
 /* Shared with the themed non-client renderer in uxtheme.dll. */
-static const WCHAR immersive_dark_mode_propW[] = L"ReactOS.Dwm.ImmersiveDarkMode";
-static const WCHAR nc_rendering_policy_propW[] = L"ReactOS.Dwm.NcRenderingPolicy";
-static const WCHAR transitions_disabled_propW[] = L"ReactOS.Dwm.TransitionsDisabled";
-static const WCHAR allow_ncpaint_propW[] = L"ReactOS.Dwm.AllowNcPaint";
-static const WCHAR nc_rtl_layout_propW[] = L"ReactOS.Dwm.NcRtlLayout";
-static const WCHAR force_iconic_propW[] = L"ReactOS.Dwm.ForceIconicRepresentation";
-static const WCHAR has_iconic_bitmap_propW[] = L"ReactOS.Dwm.HasIconicBitmap";
-static const WCHAR disallow_peek_propW[] = L"ReactOS.Dwm.DisallowPeek";
-static const WCHAR excluded_from_peek_propW[] = L"ReactOS.Dwm.ExcludedFromPeek";
-static const WCHAR cloak_propW[] = L"ReactOS.Dwm.Cloak";
-static const WCHAR freeze_representation_propW[] = L"ReactOS.Dwm.FreezeRepresentation";
-static const WCHAR passive_update_propW[] = L"ReactOS.Dwm.PassiveUpdateMode";
-static const WCHAR host_backdrop_propW[] = L"ReactOS.Dwm.UseHostBackdropBrush";
-static const WCHAR corner_preference_propW[] = L"ReactOS.Dwm.WindowCornerPreference";
-static const WCHAR border_color_propW[] = L"ReactOS.Dwm.BorderColor";
-static const WCHAR caption_color_propW[] = L"ReactOS.Dwm.CaptionColor";
-static const WCHAR text_color_propW[] = L"ReactOS.Dwm.TextColor";
-static const WCHAR system_backdrop_propW[] = L"ReactOS.Dwm.SystemBackdropType";
-static const WCHAR mica_effect_propW[] = L"ReactOS.Dwm.MicaEffect";
+static const WCHAR immersive_dark_mode_propW[] = L"LiberNT.Dwm.ImmersiveDarkMode";
+static const WCHAR nc_rendering_policy_propW[] = L"LiberNT.Dwm.NcRenderingPolicy";
+static const WCHAR transitions_disabled_propW[] = L"LiberNT.Dwm.TransitionsDisabled";
+static const WCHAR allow_ncpaint_propW[] = L"LiberNT.Dwm.AllowNcPaint";
+static const WCHAR nc_rtl_layout_propW[] = L"LiberNT.Dwm.NcRtlLayout";
+static const WCHAR force_iconic_propW[] = L"LiberNT.Dwm.ForceIconicRepresentation";
+static const WCHAR has_iconic_bitmap_propW[] = L"LiberNT.Dwm.HasIconicBitmap";
+static const WCHAR disallow_peek_propW[] = L"LiberNT.Dwm.DisallowPeek";
+static const WCHAR excluded_from_peek_propW[] = L"LiberNT.Dwm.ExcludedFromPeek";
+static const WCHAR cloak_propW[] = L"LiberNT.Dwm.Cloak";
+static const WCHAR freeze_representation_propW[] = L"LiberNT.Dwm.FreezeRepresentation";
+static const WCHAR passive_update_propW[] = L"LiberNT.Dwm.PassiveUpdateMode";
+static const WCHAR host_backdrop_propW[] = L"LiberNT.Dwm.UseHostBackdropBrush";
+static const WCHAR corner_preference_propW[] = L"LiberNT.Dwm.WindowCornerPreference";
+static const WCHAR border_color_propW[] = L"LiberNT.Dwm.BorderColor";
+static const WCHAR caption_color_propW[] = L"LiberNT.Dwm.CaptionColor";
+static const WCHAR text_color_propW[] = L"LiberNT.Dwm.TextColor";
+static const WCHAR system_backdrop_propW[] = L"LiberNT.Dwm.SystemBackdropType";
+static const WCHAR mica_effect_propW[] = L"LiberNT.Dwm.MicaEffect";
 
 static BOOL (WINAPI *dwm_theme_defwndproc)(HWND, UINT, WPARAM, LPARAM, LRESULT *);
 static VOID (WINAPI *dwm_theme_frame_changed)(HWND);
@@ -370,8 +370,27 @@ HRESULT WINAPI DwmEnableComposition(UINT uCompositionAction)
 static void dwm_inset_resize_borders(HWND hwnd, RECT *rect)
 {
     WINDOWINFO info;
+    MONITORINFO monitor;
 
     info.cbSize = sizeof(info);
+    monitor.cbSize = sizeof(monitor);
+    if (GetWindowInfo(hwnd, &info) && (info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) == WS_MAXIMIZE &&
+        ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))
+    {
+        if (GetMonitorInfoW(MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST), &monitor))
+            IntersectRect(rect, rect, &monitor.rcWork);
+        return;
+    }
+    if (GetWindowInfo(hwnd, &info) && !(info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) &&
+        GetPropW(hwnd, DWM_PROP_RESIZE_ONLY_FRAME) &&
+        ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))
+    {
+        rect->left += max(0, min((LONG)info.cxWindowBorders, info.rcClient.left - info.rcWindow.left));
+        rect->right -= max(0, min((LONG)info.cxWindowBorders, info.rcWindow.right - info.rcClient.right));
+        rect->bottom -= max(0, min((LONG)info.cyWindowBorders, info.rcWindow.bottom - info.rcClient.bottom));
+        rect->top += max(0, min((LONG)info.cyWindowBorders, info.rcClient.top - info.rcWindow.top));
+        return;
+    }
     if (!GetWindowInfo(hwnd, &info) || (info.dwStyle & (WS_CHILD | WS_MINIMIZE)) ||
         info.rcClient.top != info.rcWindow.top ||
         ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_CAPTION_STATE) & DWM_CAPTION_STATE_VALID) ||

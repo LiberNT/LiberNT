@@ -10,6 +10,7 @@
 #include "precomp.h"
 #include <commoncontrols.h>
 #include <uxtheme.h>
+#include <math.h>
 
 #define IDI_SHELL32_DESKTOP 35
 #define IDI_IMAGERES_DESKTOP 110
@@ -316,6 +317,106 @@ LRESULT CTrayShowDesktopButton::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lPara
     return 0;
 }
 
+static VOID
+DrawPanelPeek(HDC hdc, const RECT *prc, BOOL bPressed)
+{
+    const INT cx = ShellScaleForDpi(2), cy = ShellScaleForDpi(bPressed ? 18 : 24), Pad = ShellScaleForDpi(6);
+    const INT Width = cx + 2 * Pad, Height = cy + 2 * Pad, Offset = ShellScaleForDpi(1);
+    const float Sigma = (float)ShellScaleForDpi(4) / 2.0f, Radius = cx / 2.0f;
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    float *Mask, *Row, *Shadow, Kernel[64], Sum = 0.0f;
+    PULONG pBits = NULL;
+    HBITMAP hbm;
+    HDC hdcMem;
+    HGDIOBJ hbmOld;
+    INT x, y, i;
+
+    if (Pad >= (INT)_countof(Kernel) / 2)
+        return;
+    Mask = (float *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 3 * sizeof(float) * Width * Height);
+    if (!Mask)
+        return;
+    Row = Mask + Width * Height;
+    Shadow = Row + Width * Height;
+    for (y = 0; y < cy; y++)
+    {
+        for (x = 0; x < cx; x++)
+        {
+            INT Inside = 0;
+
+            for (i = 0; i < 16; i++)
+            {
+                float px = x + ((i & 3) + 0.5f) / 4.0f, py = y + ((i >> 2) + 0.5f) / 4.0f;
+                float dy = py < Radius ? Radius - py : py > cy - Radius ? py - (cy - Radius) : 0.0f, dx = px - Radius;
+
+                Inside += dx * dx + dy * dy <= Radius * Radius;
+            }
+            Mask[(y + Pad) * Width + x + Pad] = Inside / 16.0f;
+        }
+    }
+    for (i = -Pad; i <= Pad; i++)
+        Sum += Kernel[i + Pad] = expf(-(float)(i * i) / (2.0f * Sigma * Sigma));
+    for (i = 0; i <= 2 * Pad; i++)
+        Kernel[i] /= Sum;
+    for (y = 0; y < Height; y++)
+        for (x = 0; x < Width; x++)
+            for (i = -Pad; i <= Pad; i++)
+                if (x + i >= 0 && x + i < Width)
+                    Row[y * Width + x] += Mask[y * Width + x + i] * Kernel[i + Pad];
+    for (y = 0; y < Height; y++)
+        for (x = 0; x < Width; x++)
+            for (i = -Pad; i <= Pad; i++)
+                if (y - Offset + i >= 0 && y - Offset + i < Height)
+                    Shadow[y * Width + x] += Row[(y - Offset + i) * Width + x] * Kernel[i + Pad];
+    hdcMem = CreateCompatibleDC(hdc);
+    hbm = hdcMem ? CreateDIBSection(hdcMem, &bmi, DIB_RGB_COLORS, (PVOID *)&pBits, NULL, 0) : NULL;
+    if (hbm && pBits)
+    {
+        for (i = 0; i < Width * Height; i++)
+        {
+            float Pill = Mask[i] * 0xE6 / 255.0f, Alpha = Pill + Shadow[i] * 0.4f * (1.0f - Pill);
+            ULONG Ink = (ULONG)(Pill * 255.0f + 0.5f);
+
+            pBits[i] = ((ULONG)(Alpha * 255.0f + 0.5f) << 24) | (Ink << 16) | (Ink << 8) | Ink;
+        }
+        hbmOld = SelectObject(hdcMem, hbm);
+        GdiAlphaBlend(hdc, (prc->left + prc->right - cx) / 2 - Pad, (prc->top + prc->bottom - cy) / 2 - Pad, Width,
+                      Height, hdcMem, 0, 0, Width, Height, Blend);
+        SelectObject(hdcMem, hbmOld);
+    }
+    if (hbm)
+        DeleteObject(hbm);
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    HeapFree(GetProcessHeap(), 0, Mask);
+}
+
+static VOID
+DrawPanelPeekLine(HDC hdc, const RECT *prc, BOOL bLight)
+{
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB } };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    const INT cx = ShellScaleForDpi(1), cy = ShellScaleForDpi(28);
+    PULONG pBits = NULL;
+    HDC hdcMem = CreateCompatibleDC(hdc);
+    HBITMAP hbm = hdcMem ? CreateDIBSection(hdcMem, &bmi, DIB_RGB_COLORS, (PVOID *)&pBits, NULL, 0) : NULL;
+    HGDIOBJ hbmOld;
+
+    if (hbm && pBits)
+    {
+        *pBits = bLight ? 0x75000000u : 0x80808080u;
+        hbmOld = SelectObject(hdcMem, hbm);
+        GdiAlphaBlend(hdc, (prc->left + prc->right - cx) / 2, (prc->top + prc->bottom - cy) / 2, cx, cy, hdcMem, 0, 0, 1,
+                      1, Blend);
+        SelectObject(hdcMem, hbmOld);
+    }
+    if (hbm)
+        DeleteObject(hbm);
+    if (hdcMem)
+        DeleteDC(hdcMem);
+}
+
 VOID CTrayShowDesktopButton::OnDraw(HDC hdc, LPRECT prc)
 {
     RECT rc = { prc->left, prc->top, prc->right, prc->bottom };
@@ -325,6 +426,16 @@ VOID CTrayShowDesktopButton::OnDraw(HDC hdc, LPRECT prc)
     if (m_bModern)
     {
         ::DrawThemeParentBackground(m_hWnd, hdc, prc);
+        if ((m_bHovering || m_bPressed) && ShellTrayOnWallpaper(m_hWnd))
+        {
+            DrawPanelPeek(hdc, prc, m_bPressed);
+            return;
+        }
+        if ((m_bHovering || m_bPressed) && ShellTrayOnPanel(m_hWnd))
+        {
+            DrawPanelPeekLine(hdc, prc, ShellTaskbarIsLight());
+            return;
+        }
         if (m_bHovering || m_bPressed)
         {
             INT x = prc->left + ShellScaleForDpi(6);

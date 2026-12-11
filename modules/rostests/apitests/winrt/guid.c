@@ -22,6 +22,9 @@
 #include <windows.system.profile.h>
 #include <windows.applicationmodel.core.h>
 #include <windows.web.http.h>
+#include <windows.media.h>
+#include <windows.media.control.h>
+#include <systemmediatransportcontrolsinterop.h>
 #include <robuffer.h>
 #include <weakreference.h>
 #include <shlobj.h>

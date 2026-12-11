@@ -140,5 +140,8 @@
 @ stdcall SetWindowThemeAttribute(ptr long ptr long)
 @ stdcall ThemeDwmDefWindowProc(ptr long ptr ptr ptr)
 @ stdcall ThemeDwmDrawCaptionButton(ptr ptr long long long long)
+@ stdcall ThemeDwmCaptionButtonGeneration()
+@ stdcall ThemeDwmReloadWidgets()
+@ stdcall ThemeDwmGetFrameOutline(long ptr)
 @ stdcall ThemeDwmFrameChanged(ptr)
 @ stdcall ThemeInitApiHook(long ptr)

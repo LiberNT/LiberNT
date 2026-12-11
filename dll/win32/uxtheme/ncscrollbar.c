@@ -10,6 +10,7 @@
  */
  
 #include "uxthemep.h"
+#include <libernt/dwmframe.h>
 
 #include <assert.h>
 
@@ -29,6 +30,8 @@ static BOOL SCROLL_IsVertical(HWND hwnd, INT nBar)
         return FALSE;
     case SB_VERT:
         return TRUE;
+    case SB_CTL:
+        return (GetWindowLongPtrW(hwnd, GWL_STYLE) & SBS_VERT) != 0;
     default:
         assert(FALSE);
         return FALSE;
@@ -43,6 +46,8 @@ LONG SCROLL_getObjectId(INT nBar)
         return OBJID_HSCROLL;
     case SB_VERT:
         return OBJID_VSCROLL;
+    case SB_CTL:
+        return OBJID_CLIENT;
     default:
         assert(FALSE);
         return 0;
@@ -99,7 +104,7 @@ static enum SCROLL_HITTEST SCROLL_HitTest( HWND hwnd, SCROLLBARINFO* psbi, BOOL 
             return SCROLL_TOP_ARROW;
         if (pt.y >= psbi->rcScrollBar.bottom - psbi->dxyLineButton) 
             return SCROLL_BOTTOM_ARROW;
-        if (!psbi->xyThumbTop) 
+        if (psbi->xyThumbBottom == psbi->xyThumbTop)
             return SCROLL_TOP_RECT;
         pt.y -= psbi->rcScrollBar.top;
         if (pt.y < psbi->xyThumbTop) 
@@ -113,7 +118,7 @@ static enum SCROLL_HITTEST SCROLL_HitTest( HWND hwnd, SCROLLBARINFO* psbi, BOOL 
             return SCROLL_TOP_ARROW;
         if (pt.x >= psbi->rcScrollBar.right - psbi->dxyLineButton) 
             return SCROLL_BOTTOM_ARROW;
-        if (!psbi->xyThumbTop) 
+        if (psbi->xyThumbBottom == psbi->xyThumbTop)
             return SCROLL_TOP_RECT;
         pt.x -= psbi->rcScrollBar.left;
         if (pt.x < psbi->xyThumbTop) 
@@ -133,6 +138,33 @@ static BOOL SCROLL_ThemeHasState(HTHEME theme, int iPartId, int iStateId)
 
     return SUCCEEDED(GetThemeInt(theme, iPartId, 0, TMT_IMAGECOUNT, &imagecount)) &&
            imagecount >= iStateId;
+}
+
+static BOOL SCROLL_InGlassBand(PDRAW_CONTEXT pcontext, const RECT *r)
+{
+    HWND Root = GetAncestor(pcontext->hWnd, GA_ROOT);
+    ULONG_PTR Top, Left, Right, Bottom;
+    RECT Client, Bar = *r, Bands[4], Part;
+    POINT Origin = { 0, 0 };
+    UINT i;
+
+    if (!Root || !GetPropW(Root, DWM_PROP_FRAME_ALPHA) || !GetClientRect(Root, &Client) || !ClientToScreen(Root, &Origin))
+        return FALSE;
+    OffsetRect(&Bar, pcontext->wi.rcWindow.left - Origin.x, pcontext->wi.rcWindow.top - Origin.y);
+    Top = (ULONG_PTR)GetPropW(Root, DWM_PROP_BACKDROP_NC_EXTEND);
+    Left = (ULONG_PTR)GetPropW(Root, DWM_PROP_BACKDROP_NC_EXTEND_LEFT);
+    Right = (ULONG_PTR)GetPropW(Root, DWM_PROP_BACKDROP_NC_EXTEND_RIGHT);
+    Bottom = (ULONG_PTR)GetPropW(Root, DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM);
+    SetRect(&Bands[0], 0, 0, Client.right, Top > 1 ? (LONG)(Top - 1) : 0);
+    SetRect(&Bands[1], 0, 0, Left > 1 ? (LONG)(Left - 1) : 0, Client.bottom);
+    SetRect(&Bands[2], Right > 1 ? Client.right - (LONG)(Right - 1) : Client.right, 0, Client.right, Client.bottom);
+    SetRect(&Bands[3], 0, Bottom > 1 ? Client.bottom - (LONG)(Bottom - 1) : Client.bottom, Client.right, Client.bottom);
+    for (i = 0; i < ARRAYSIZE(Bands); i++)
+    {
+        if (IntersectRect(&Part, &Bar, &Bands[i]) && EqualRect(&Part, &Bar))
+            return TRUE;
+    }
+    return FALSE;
 }
 
 static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateId,  SCROLLBARINFO* psbi, int htCurrent, int htDown, int htHot, RECT* r)
@@ -159,6 +191,33 @@ static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateI
             iStateId = hover;
     }
 
+    /* A bar shows its parent through its transparent parts, not under its gripper */
+    if (iPartId != SBP_GRIPPERHORZ && iPartId != SBP_GRIPPERVERT &&
+        IsThemeBackgroundPartiallyTransparent(pcontext->scrolltheme, iPartId, iStateId))
+    {
+        /* On the window's glass the transparent parts show the material: the part blends onto transparent black */
+        if (SCROLL_InGlassBand(pcontext, r))
+        {
+            PatBlt(pcontext->hDC, r->left, r->top, r->right - r->left, r->bottom - r->top, BLACKNESS);
+        }
+        else if (pcontext->wi.dwStyle & WS_CHILD)
+        {
+            LONG dx = pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+            LONG dy = pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+            RECT Client = *r;
+            POINT Origin;
+
+            FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_WINDOW));
+            OffsetRect(&Client, -dx, -dy);
+            OffsetViewportOrgEx(pcontext->hDC, dx, dy, &Origin);
+            DrawThemeParentBackground(pcontext->hWnd, pcontext->hDC, &Client);
+            SetViewportOrgEx(pcontext->hDC, Origin.x, Origin.y, NULL);
+        }
+        else
+        {
+            FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
+        }
+    }
     DrawThemeBackground(pcontext->scrolltheme, pcontext->hDC, iPartId, iStateId, r, NULL);
 }
 
@@ -173,6 +232,8 @@ static void SCROLL_DrawArrows( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     RECT r;
     int iStateId;
 
+    if (psbi->dxyLineButton == 0)
+        return;
     r = psbi->rcScrollBar;
     if( vertical )
     {
@@ -207,20 +268,21 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
                                   int htDown, int htHot )
 {
     RECT r, rcPart;
+    BOOL thumb = psbi->xyThumbBottom > psbi->xyThumbTop;
 
     /* thumbPos is relative to the edge of the scrollbar */
 
     r = psbi->rcScrollBar;
     if (vertical)
     {
-        if (thumbPos)
+        if (thumb)
             thumbPos += pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
         r.top    += psbi->dxyLineButton;
         r.bottom -= (psbi->dxyLineButton);
     }
     else
     {
-        if (thumbPos)
+        if (thumb)
             thumbPos += pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
         r.left  += psbi->dxyLineButton;
         r.right -= psbi->dxyLineButton;
@@ -231,7 +293,7 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
 
     /* Draw the scroll rectangles and thumb */
 
-    if (!thumbPos)  /* No thumb to draw */
+    if (!thumb)  /* No thumb to draw */
     {
         rcPart = r;
         SCROLL_ThemeDrawPart(pcontext, vertical ? SBP_UPPERTRACKVERT: SBP_UPPERTRACKHORZ , BUTTON_NORMAL, psbi, SCROLL_THUMB, 0, 0, &rcPart);
@@ -317,7 +379,7 @@ ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POIN
     if(psbi->rgstate[SCROLL_TOP_ARROW] & STATE_SYSTEM_UNAVAILABLE  && 
        psbi->rgstate[SCROLL_BOTTOM_ARROW] & STATE_SYSTEM_UNAVAILABLE  )
     {
-        psbi->xyThumbTop = 0;
+        psbi->xyThumbTop = psbi->xyThumbBottom = 0;
     }
 
     /* The scrollbar rect is in screen coordinates */
@@ -382,26 +444,20 @@ static POINT SCROLL_ClipPos( LPRECT lpRect, POINT pt )
  * Compute the current scroll position based on the thumb position in pixels
  * from the top of the scroll-bar.
  */
-static UINT SCROLL_GetThumbVal( SCROLLINFO *psi, RECT *rect,
+static UINT SCROLL_GetThumbVal( SCROLLINFO *psi, const SCROLLBARINFO *psbi,
                                   BOOL vertical, INT pos )
 {
-    INT thumbSize;
-    INT pixels = vertical ? rect->bottom-rect->top : rect->right-rect->left;
+    INT thumbSize = psbi->xyThumbBottom - psbi->xyThumbTop;
+    INT pixels = vertical ? psbi->rcScrollBar.bottom - psbi->rcScrollBar.top :
+                            psbi->rcScrollBar.right - psbi->rcScrollBar.left;
     INT range;
 
-    if ((pixels -= 2*(GetSystemMetrics(SM_CXVSCROLL) - SCROLL_ARROW_THUMB_OVERLAP)) <= 0)
+    if ((pixels -= 2*(psbi->dxyLineButton - SCROLL_ARROW_THUMB_OVERLAP)) <= 0)
         return psi->nMin;
-
-    if (psi->nPage)
-    {
-        thumbSize = MulDiv(pixels,psi->nPage,(psi->nMax-psi->nMin+1));
-        if (thumbSize < SCROLL_MIN_THUMB) thumbSize = SCROLL_MIN_THUMB;
-    }
-    else thumbSize = GetSystemMetrics(SM_CXVSCROLL);
 
     if ((pixels -= thumbSize) <= 0) return psi->nMin;
 
-    pos = max( 0, pos - (GetSystemMetrics(SM_CXVSCROLL) - SCROLL_ARROW_THUMB_OVERLAP) );
+    pos = max( 0, pos - (psbi->dxyLineButton - SCROLL_ARROW_THUMB_OVERLAP) );
     if (pos > pixels) pos = pixels;
 
     if (!psi->nPage)
@@ -539,7 +595,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
             pwndData->SCROLL_TrackingWin = hwnd;
             pwndData->SCROLL_TrackingBar = nBar;
             pwndData->SCROLL_TrackingPos = trackThumbPos + lastMousePos - lastClickPos;
-            pwndData->SCROLL_TrackingVal = SCROLL_GetThumbVal( &si, &sbi.rcScrollBar, 
+            pwndData->SCROLL_TrackingVal = SCROLL_GetThumbVal( &si, &sbi,
                                                      vertical, pwndData->SCROLL_TrackingPos );
 	        if (!pwndData->SCROLL_MovingThumb)
 		        SCROLL_DrawMovingThumb(pwndData, &context, &sbi, vertical);
@@ -568,7 +624,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
                     SCROLL_DrawMovingThumb(pwndData, &context, &sbi, vertical);
                 lastMousePos = pos;
                 pwndData->SCROLL_TrackingPos = trackThumbPos + pos - lastClickPos;
-                pwndData->SCROLL_TrackingVal = SCROLL_GetThumbVal( &si, &sbi.rcScrollBar,
+                pwndData->SCROLL_TrackingVal = SCROLL_GetThumbVal( &si, &sbi,
                                                          vertical,
                                                          pwndData->SCROLL_TrackingPos );
                 SendMessageW( hwndOwner, vertical ? WM_VSCROLL : WM_HSCROLL,
@@ -625,7 +681,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
 
         if (hittest == SCROLL_THUMB)
         {
-            UINT val = SCROLL_GetThumbVal( &si, &sbi.rcScrollBar, vertical,
+            UINT val = SCROLL_GetThumbVal( &si, &sbi, vertical,
                                  trackThumbPos + lastMousePos - lastClickPos );
             SendMessageW( hwndOwner, vertical ? WM_VSCROLL : WM_HSCROLL,
                             MAKEWPARAM( SB_THUMBTRACK, val ), (LPARAM)hwndCtl );
@@ -639,7 +695,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
 
         if (hittest == SCROLL_THUMB)
         {
-            UINT val = SCROLL_GetThumbVal( &si, &sbi.rcScrollBar, vertical,
+            UINT val = SCROLL_GetThumbVal( &si, &sbi, vertical,
                                  trackThumbPos + lastMousePos - lastClickPos );
             SendMessageW( hwndOwner, vertical ? WM_VSCROLL : WM_HSCROLL,
                             MAKEWPARAM( SB_THUMBPOSITION, val ), (LPARAM)hwndCtl );
@@ -696,6 +752,11 @@ SCROLL_TrackScrollBar( HWND hwnd, INT scrollbar, POINT pt )
             break;
         }
     } while (msg.message != WM_LBUTTONUP && GetCapture() == hwnd);
+}
+
+VOID ThemeTrackScrollBarCtl(HWND Wnd, POINT Pt)
+{
+    SCROLL_TrackScrollBar(Wnd, SB_CTL, Pt);
 }
 
 void NC_TrackScrollBar( HWND hwnd, WPARAM wParam, POINT pt )

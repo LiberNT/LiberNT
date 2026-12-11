@@ -137,6 +137,90 @@ TestFrameEdge(BOOL Extended)
     DestroyWindow(Window);
 }
 
+static LRESULT CALLBACK
+OwnCaptionProc(HWND Window, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    if (Msg == WM_NCCALCSIZE && wParam)
+    {
+        NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)lParam;
+        LONG Top = Params->rgrc[0].top;
+        LRESULT Result = DefWindowProcW(Window, Msg, wParam, lParam);
+
+        Params->rgrc[0].top = Top;
+        return Result;
+    }
+    return DefWindowProcW(Window, Msg, wParam, lParam);
+}
+
+static DWORD *
+CaptureOwnCaption(BOOL Extended, int *Width, int *Height, int *Border)
+{
+    HWND Window;
+    RECT WindowRect;
+    POINT Origin = { 0, 0 };
+    DWORD *Pixels;
+
+    *Width = *Height = *Border = 0;
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"NonClientOwnCaption", L"", WS_OVERLAPPEDWINDOW, 60, 60, 360, 240, NULL,
+                             NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return NULL;
+    if (Extended)
+    {
+        MARGINS Margins = { 0, 0, 40, 0 };
+
+        ok_hr(DwmExtendFrameIntoClientArea(Window, &Margins), S_OK);
+    }
+    SetWindowPos(Window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    RedrawWindow(Window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    GetWindowRect(Window, &WindowRect);
+    ClientToScreen(Window, &Origin);
+    ok(Origin.y == WindowRect.top, "the client starts at %ld instead of the window top %ld\n", Origin.y, WindowRect.top);
+    *Width = WindowRect.right - WindowRect.left;
+    *Height = WindowRect.bottom - WindowRect.top;
+    *Border = Origin.x - WindowRect.left;
+    Pixels = CaptureWindow(Window, *Width, *Height);
+    ok(Pixels != NULL, "capture failed\n");
+    DestroyWindow(Window);
+    return Pixels;
+}
+
+static void
+TestOwnCaptionBorders(void)
+{
+    int Width, Height, Border, GlassWidth, GlassHeight, GlassBorder, d;
+    DWORD *Plain, *Glass;
+
+    Plain = CaptureOwnCaption(FALSE, &Width, &Height, &Border);
+    Glass = CaptureOwnCaption(TRUE, &GlassWidth, &GlassHeight, &GlassBorder);
+    ok(Border > 0 && GlassWidth == Width && GlassHeight == Height && GlassBorder == Border,
+       "the windows are %dx%d with a %d pixel border and %dx%d with %d\n", Width, Height, Border, GlassWidth,
+       GlassHeight, GlassBorder);
+    if (Plain && Glass && Border > 0 && GlassWidth == Width && GlassHeight == Height && GlassBorder == Border)
+    {
+        for (d = 0; d < Border; d++)
+        {
+            ok(PixelAt(Glass, Width, d, Height / 2) == PixelAt(Plain, Width, d, Height / 2),
+               "left border column %d of a frame extended under its own caption is %06lx instead of the theme "
+               "frame's %06lx\n", d, PixelAt(Glass, Width, d, Height / 2), PixelAt(Plain, Width, d, Height / 2));
+            ok(PixelAt(Glass, Width, Width - 1 - d, Height / 2) == PixelAt(Plain, Width, Width - 1 - d, Height / 2),
+               "right border column %d of a frame extended under its own caption is %06lx instead of the theme "
+               "frame's %06lx\n", d, PixelAt(Glass, Width, Width - 1 - d, Height / 2),
+               PixelAt(Plain, Width, Width - 1 - d, Height / 2));
+            ok(PixelAt(Glass, Width, Width / 2, Height - 1 - d) == PixelAt(Plain, Width, Width / 2, Height - 1 - d),
+               "bottom border row %d of a frame extended under its own caption is %06lx instead of the theme "
+               "frame's %06lx\n", d, PixelAt(Glass, Width, Width / 2, Height - 1 - d),
+               PixelAt(Plain, Width, Width / 2, Height - 1 - d));
+        }
+    }
+    if (Plain)
+        HeapFree(GetProcessHeap(), 0, Plain);
+    if (Glass)
+        HeapFree(GetProcessHeap(), 0, Glass);
+}
+
 START_TEST(NonClientFrameEdge)
 {
     WNDCLASSW Class;
@@ -154,5 +238,10 @@ START_TEST(NonClientFrameEdge)
     ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
     TestFrameEdge(FALSE);
     TestFrameEdge(TRUE);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    Class.lpfnWndProc = OwnCaptionProc;
+    Class.lpszClassName = L"NonClientOwnCaption";
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
+    TestOwnCaptionBorders();
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }

@@ -13,6 +13,7 @@
 #define REACTOS_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 #define REACTOS_DWM_COLOR_SCHEME L"ColorScheme"
+#define DWM_NOTIFICATION_CLASS L"LiberNT.Dwm.Notification"
 
 #define DWM_COLOR_SCHEME_LIGHT 0u
 #define DWM_COLOR_SCHEME_DARK  1u
@@ -79,6 +80,15 @@ DwmSettingsWriteColorScheme(DWORD Scheme)
     if (Error == ERROR_SUCCESS)
         Error = DwmSettingsSetDword(REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME, Scheme);
     return Error;
+}
+
+static __inline void
+DwmSettingsNotifyThemeChange(void)
+{
+    HWND Dwm = FindWindowW(DWM_NOTIFICATION_CLASS, NULL);
+
+    if (Dwm)
+        SendMessageTimeoutW(Dwm, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL);
 }
 
 static __inline void

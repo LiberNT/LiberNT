@@ -9,6 +9,7 @@ list(APPEND SOURCE
     BeginPath.c
     BrushOrgState.c
     CjkFaceNames.c
+    ClearTypeStrikes.c
     CombineRgn.c
     CombineTransform.c
     CreateDC.c
