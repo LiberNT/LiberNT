@@ -4649,6 +4649,35 @@ HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern)
     return IToggleProvider_Toggle(provider);
 }
 
+HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern)
+{
+    IExpandCollapseProvider *provider = (IExpandCollapseProvider *)uia_pattern_object_provider(pattern,
+            UIA_ExpandCollapsePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IExpandCollapseProvider_Expand(provider);
+}
+
+HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern)
+{
+    IExpandCollapseProvider *provider = (IExpandCollapseProvider *)uia_pattern_object_provider(pattern,
+            UIA_ExpandCollapsePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IExpandCollapseProvider_Collapse(provider);
+}
+
+HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value)
+{
+    IRangeValueProvider *provider = (IRangeValueProvider *)uia_pattern_object_provider(pattern, UIA_RangeValuePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IRangeValueProvider_SetValue(provider, value);
+}
+
 HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern)
 {
     ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,

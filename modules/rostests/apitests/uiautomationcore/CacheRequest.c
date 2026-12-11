@@ -4104,6 +4104,137 @@ static void test_native_range_value_controls(IUIAutomation *uia, HWND hwnd)
     FreeLibrary(comctl);
 }
 
+static void test_native_expand_range_actions(HWND hwnd)
+{
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *expand)(HUIAPATTERNOBJECT), (WINAPI *collapse)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *set_value)(HUIAPATTERNOBJECT, double);
+    HRESULT (WINAPI *from_variant)(VARIANT *, HUIAPATTERNOBJECT *);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    static const HRESULT results[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_INVALIDOPERATION,
+            UIA_E_ELEMENTNOTENABLED, UIA_E_ELEMENTNOTAVAILABLE};
+    PATTERNID patterns[] = {UIA_ExpandCollapsePatternId, UIA_RangeValuePatternId};
+    struct UiaCondition condition = {ConditionType_True};
+    struct UiaCacheRequest request = {&condition, TreeScope_Element, NULL, 0, patterns, ARRAY_SIZE(patterns)};
+    HUIAPATTERNOBJECT live[2] = {0}, cached[2] = {0};
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HUIANODE node = NULL, cached_node = NULL;
+    SAFEARRAY *cache = NULL;
+    BSTR tree = NULL;
+    LONG index[] = {0, 0};
+    unsigned int i, source;
+    VARIANT value;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    expand = (void *)GetProcAddress(module, "ExpandCollapsePattern_Expand");
+    collapse = (void *)GetProcAddress(module, "ExpandCollapsePattern_Collapse");
+    set_value = (void *)GetProcAddress(module, "RangeValuePattern_SetValue");
+    from_variant = (void *)GetProcAddress(module, "UiaHPatternObjectFromVariant");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && expand && collapse && set_value && from_variant && release_pattern, "Missing a native pattern action export\n");
+    if (!get_pattern || !expand || !collapse || !set_value || !from_variant || !release_pattern)
+        return;
+
+    set_tree(hwnd, FALSE);
+    Root.support_expand_collapse = Root.support_range_value = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting the native action source returned %#lx, %p\n", hr, node);
+    if (!node)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(patterns); i++)
+    {
+        hr = get_pattern(node, patterns[i], &live[i]);
+        ok(hr == S_OK && live[i], "Getting live pattern %d returned %#lx, %p\n", patterns[i], hr, live[i]);
+    }
+    if (!live[0] || !live[1])
+        goto done;
+
+    expand_collapse_action_result = S_OK;
+    _SEH2_TRY
+    {
+        hr = expand(live[0]);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        hr = E_NOTIMPL;
+    }
+    _SEH2_END;
+    ok(hr == S_OK, "Calling the native Expand action returned %#lx\n", hr);
+    if (hr == E_NOTIMPL)
+        goto done;
+
+    request.automationElementMode = AutomationElementMode_None;
+    hr = UiaGetUpdatedCache(node, &request, NormalizeState_None, NULL, &cache, &tree);
+    ok(hr == S_OK && cache, "Getting the native action cache returned %#lx, %p\n", hr, cache);
+    if (cache)
+    {
+        VariantInit(&value);
+        if (SUCCEEDED(SafeArrayGetElement(cache, index, &value)) && V_VT(&value) != VT_EMPTY &&
+                SUCCEEDED(UiaHUiaNodeFromVariant(&value, &cached_node)) && cached_node)
+            UiaNodeRelease(cached_node);
+        VariantClear(&value);
+
+        for (i = 0; i < ARRAY_SIZE(patterns); i++)
+        {
+            index[1] = i + 1;
+            VariantInit(&value);
+            hr = SafeArrayGetElement(cache, index, &value);
+            if (SUCCEEDED(hr))
+                hr = from_variant(&value, &cached[i]);
+            ok(hr == S_OK && cached[i], "Getting cached native pattern %d returned %#lx, %p\n", patterns[i], hr, cached[i]);
+            VariantClear(&value);
+        }
+        SafeArrayDestroy(cache);
+    }
+    SysFreeString(tree);
+    UiaNodeRelease(node);
+    node = NULL;
+    Root.support_expand_collapse = Root.support_range_value = FALSE;
+
+    for (source = 0; source < 2; source++)
+    {
+        HUIAPATTERNOBJECT *handles = source ? cached : live;
+
+        for (i = 0; i < ARRAY_SIZE(results); i++)
+        {
+            expand_collapse_action_result = range_read_result = range_set_result = results[i];
+            range_read_only = TRUE;
+            expand_calls = collapse_calls = range_set_calls = 0;
+            range_last_set = 1234;
+            if (handles[0])
+            {
+                hr = expand(handles[0]);
+                ok(hr == results[i] && expand_calls == 1, "Native Expand (%u) for %#lx returned %#lx, calls %ld\n",
+                        source, results[i], hr, expand_calls);
+                hr = collapse(handles[0]);
+                ok(hr == results[i] && collapse_calls == 1, "Native Collapse (%u) for %#lx returned %#lx, calls %ld\n",
+                        source, results[i], hr, collapse_calls);
+            }
+            if (handles[1])
+            {
+                hr = set_value(handles[1], 223.625);
+                ok(hr == results[i] && range_set_calls == 1 && range_last_set == 223.625,
+                        "Native RangeValue (%u) for %#lx returned %#lx, calls %u, value %.6f\n",
+                        source, results[i], hr, range_set_calls, range_last_set);
+            }
+        }
+    }
+
+done:
+    if (node)
+        UiaNodeRelease(node);
+    for (i = 0; i < ARRAY_SIZE(live); i++)
+    {
+        if (live[i])
+            ok(release_pattern(live[i]), "Releasing live pattern %u failed\n", i);
+        if (cached[i])
+            ok(release_pattern(cached[i]), "Releasing cached pattern %u failed\n", i);
+    }
+    Root.support_expand_collapse = Root.support_range_value = FALSE;
+    expand_collapse_action_result = range_read_result = range_set_result = S_OK;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -4161,6 +4292,7 @@ START_TEST(CacheRequest)
     test_range_value_provider(uia, hwnd);
     test_range_value_cache(uia, hwnd);
     test_native_range_value_controls(uia, hwnd);
+    test_native_expand_range_actions(hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

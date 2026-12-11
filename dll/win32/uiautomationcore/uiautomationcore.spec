@@ -3,8 +3,8 @@
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
 @ stub DockPattern_SetDockPosition
-@ stub ExpandCollapsePattern_Collapse
-@ stub ExpandCollapsePattern_Expand
+@ stdcall ExpandCollapsePattern_Collapse(ptr)
+@ stdcall ExpandCollapsePattern_Expand(ptr)
 @ stub GridPattern_GetItem
 #@ stub IgnoreLeaksInCurrentlyTrackedMemory
 @ stdcall InvokePattern_Invoke(ptr)
@@ -16,7 +16,7 @@
 @ stub MultipleViewPattern_GetViewName
 @ stub MultipleViewPattern_SetCurrentView
 #@ stub PostTestCheckForLeaks
-@ stub RangeValuePattern_SetValue
+@ stdcall RangeValuePattern_SetValue(ptr double)
 @ stub ScrollItemPattern_ScrollIntoView
 @ stub ScrollPattern_Scroll
 @ stub ScrollPattern_SetScrollPercent
