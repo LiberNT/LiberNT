@@ -1217,7 +1217,7 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
         else
             Saved[Local].dmFields |= DM_POSITION;
     }
-    Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
+    Result = NtUserSetDisplayConfig(path_info_count, path_info, mode_info_count, mode_info, flags);
     if (Result != ERROR_SUCCESS)
         DisplayConfigRestore(Paths, Count, Saved, Chosen, path_info_count, ChangeFlags);
 
