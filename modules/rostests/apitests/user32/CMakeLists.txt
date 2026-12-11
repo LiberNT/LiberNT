@@ -170,6 +170,7 @@ list(APPEND SOURCE
     UnhookWinEvent.c
     SendMessageTimeout.c
     ServiceAccountDesktop.c
+    ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
     SetCursorPos.c
