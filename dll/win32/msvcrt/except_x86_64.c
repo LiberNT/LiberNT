@@ -179,6 +179,15 @@ static ULONG fpieee_enable_flags( ULONG mxcsr )
            ((mxcsr & 0x0080) ? 0 : 16);
 }
 
+static ULONG fpieee_x87_enable_flags( USHORT control )
+{
+    return ((control & 0x0020) ? 0 : 1) |
+           ((control & 0x0010) ? 0 : 2) |
+           ((control & 0x0008) ? 0 : 4) |
+           ((control & 0x0004) ? 0 : 8) |
+           ((control & 0x0001) ? 0 : 16);
+}
+
 static unsigned highest_bit64( ULONG64 value )
 {
     unsigned bit = 0;
@@ -1402,11 +1411,16 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG64 single_float_result = 0;
     ULONG status_flags = fpieee_status_flags(mxcsr);
     ULONG enable_flags = fpieee_enable_flags(mxcsr);
+    ULONG x87_cause_flags = fpieee_status_flags(context->FltSave.StatusWord) &
+                            fpieee_x87_enable_flags(context->FltSave.ControlWord);
     ULONG cause_flags = status_flags & enable_flags;
     ULONG reported_cause_flags = cause_flags;
     ULONG rounding = (mxcsr >> 13) & 3;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
+
+    if (x87_cause_flags)
+        return EXCEPTION_CONTINUE_EXECUTION;
 
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
                               &integer_destination, &integer_source, &single_integer_source,

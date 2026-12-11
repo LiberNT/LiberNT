@@ -186,6 +186,55 @@ static int FpieeeFilter(FPIEEE_FLT_FN FpieeeFlt, unsigned long ExceptionCode, EX
 }
 
 DECLSPEC_NOINLINE
+static void TriggerX87AddInexact(int Unmask)
+{
+#if defined(_M_AMD64)
+    static volatile double Left = 1.1;
+    static volatile double Right = 0.2;
+    unsigned short Control = 0;
+
+    if (Unmask)
+    {
+        __asm__ __volatile__("fstcw %0" : "=m" (Control) :: "memory");
+        Control &= ~0x20;
+        __asm__ __volatile__("fldcw %0" :: "m" (Control) : "memory");
+    }
+    __asm__ __volatile__("fldl %[left]\n\t"
+                         "faddl %[right]\n\t"
+                         "fstpl %[sink]\n\t"
+                         "fwait"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerX87DivideByZero(void)
+{
+#if defined(_M_AMD64)
+    static volatile double Left = 1.1;
+    static volatile double Right = 0.0;
+    unsigned short Control = 0;
+
+    __asm__ __volatile__("fstcw %0" : "=m" (Control) :: "memory");
+    Control &= ~0x4;
+    __asm__ __volatile__("fldcw %0" :: "m" (Control) : "memory");
+    __asm__ __volatile__("fldl %[left]\n\t"
+                         "fdivl %[right]\n\t"
+                         "fstpl %[sink]\n\t"
+                         "fwait"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [right] "m" (Right)
+                         : "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedAddSingleInexact(void)
 {
 #if defined(_M_AMD64)
@@ -4256,7 +4305,15 @@ START_TEST(runtime_fpieee_child)
 
     __try
     {
-        if (ConvertMode)
+        if (strstr(Mode, "x87div") != NULL)
+        {
+            TriggerX87DivideByZero();
+        }
+        else if (strstr(Mode, "x87") != NULL)
+        {
+            TriggerX87AddInexact(strstr(Mode, "unmask") != NULL);
+        }
+        else if (ConvertMode)
         {
             int TruncMode = strstr(Mode, "trunc") != NULL;
 
@@ -5607,6 +5664,9 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "cvt64fixinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:92345678:0;");
     RunFpieeeCase(ExePath, "cvtss2si64fixinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:92345678:0;");
     RunFpieeeCase(ExePath, "cvttss2si64fixinexactresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "x87ctladdinexactexecute", "fp:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:3ff4cccccccccccd:0;");
+    RunFpieeeCase(ExePath, "x87unmaskaddinexactexecute", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "x87divunmaskzeroexecute", "fp:c000008e:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "addpsinexactexecute", "fp:c000008f:0:0:1:1:0:0:1:1:9:1:1:0:3f8ccccd:0:0:0:1:3:1:0:1;");
     RunFpieeeCase(ExePath, "addpsrawinexactexecute", "raw:c000008f:0:0:1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "addpsinexactresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:0:3f8ccccd:0:0:0:1:3:1:400000003fa66663:0;");
