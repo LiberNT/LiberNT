@@ -91,6 +91,19 @@ TestBlend(VOID)
 }
 
 static VOID
+ThemeSelectionChanged(VOID)
+{
+    HWND Window = CreateWindowExW(0, L"STATIC", L"Theme change", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL,
+                                  GetModuleHandleW(NULL), NULL);
+
+    if (Window)
+    {
+        SendMessageW(Window, WM_THEMECHANGED, 0, 0);
+        DestroyWindow(Window);
+    }
+}
+
+static VOID
 TestColor(VOID)
 {
     static const PCWSTR Names[2] = { LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
@@ -113,12 +126,14 @@ TestColor(VOID)
         Had[i] = RegQueryValueExW(Key, Names[i], NULL, NULL, (LPBYTE)Saved[i], &Size) == ERROR_SUCCESS;
         RegDeleteValueW(Key, Names[i]);
     }
+    ThemeSelectionChanged();
     ZeroMemory(&Window, sizeof(Window));
     Window.cx = 30;
     Window.cy = 20;
     Window.LayerFlags = DWM_WINDOW_NC_SHADOW | DWM_WINDOW_ACTIVE;
     ok(!DwmFrameOutlineColor(&Window, &Rgb), "The default theme has a window outline\n");
     RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
+    ThemeSelectionChanged();
     ok(DwmFrameOutlineColor(&Window, &Rgb), "Breeze windows have no outline\n");
     Window.LayerFlags = DWM_WINDOW_ACTIVE;
     ok(!DwmFrameOutlineColor(&Window, &Rgb), "A window without a frame has an outline\n");
@@ -129,6 +144,7 @@ TestColor(VOID)
         else
             RegDeleteValueW(Key, Names[i]);
     }
+    ThemeSelectionChanged();
     RegCloseKey(Key);
 }
 

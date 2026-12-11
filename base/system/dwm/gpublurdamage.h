@@ -6,22 +6,22 @@
 #pragma once
 
 #include "material.h"
-#include "backdrop.h"
 
-static inline ULONG
+static ULONG
 DwmGpuMaterialBlurRadius(const DWM_WIN *Window)
 {
+    /* FIXME: a theme glass blurs with the material kernel on the GPU; its Gaussian needs a downsampled pass */
     return (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) ? 0 : DWM_GPU_MATERIAL_BLUR_RADIUS;
 }
 
-static inline BOOL
+static BOOL
 DwmGpuDamageIntersects(const RECT *A, const RECT *B)
 {
     return A->left < B->right && B->left < A->right &&
            A->top < B->bottom && B->top < A->bottom;
 }
 
-static inline BOOL
+static BOOL
 DwmGpuDamageBounds(RECT *Bounds, LONG Width, LONG Height,
                     LONGLONG Left, LONGLONG Top, LONGLONG Right, LONGLONG Bottom)
 {
@@ -32,7 +32,7 @@ DwmGpuDamageBounds(RECT *Bounds, LONG Width, LONG Height,
     return Bounds->left < Bounds->right && Bounds->top < Bounds->bottom;
 }
 
-static inline BOOL
+static BOOL
 DwmGpuDamageIncludeCapture(RECT *Damage, const RECT *Capture)
 {
     RECT Before = *Damage;
@@ -47,7 +47,7 @@ DwmGpuDamageIncludeCapture(RECT *Damage, const RECT *Capture)
            Before.right != Damage->right || Before.bottom != Damage->bottom;
 }
 
-static inline void
+static void
 DwmGpuDamageUnion(RECT *Damage, const RECT *Bounds)
 {
     if (Bounds->left >= Bounds->right || Bounds->top >= Bounds->bottom)
@@ -82,8 +82,14 @@ DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
         for (Index = 0; Index < Count; ++Index)
         {
             const DWM_WIN *Window = &Windows[Index];
-            ULONG CaptureRadius = 0;
-            LONG Radius;
+            BOOL Glass = Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
+                         Window->BackdropRegion != 0 && Window->BackdropOpacity < 255;
+            BOOL Blur = (Window->BlurFlags & DWM_BLUR_ENABLE) &&
+                        ((Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW) ||
+                         Window->BlurRectCount != 0);
+            LONG MaterialRadius = Glass ? (LONG)DwmGpuMaterialBlurRadius(Window) : 0;
+            LONG Radius = max(MaterialRadius,
+                              Blur ? (LONG)BlurRadius : 0);
             DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
             RECT Capture;
 
@@ -91,23 +97,23 @@ DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
              * frame, so drawing it does not sample the composition buffer. */
             if (CachedCapture != NULL && CachedCapture[Index])
                 continue;
-            if (!DwmBackdropPlanNeedsLowerSceneCapture(Window, BlurRadius, &CaptureRadius) ||
-                !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
+            if ((!Glass && !Blur) || !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry) ||
+                ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0))
                 continue;
-            Radius = (LONG)CaptureRadius;
+            /* Explicit regions are conservatively bounded by their window.
+             * Material captures already use these whole-window bounds. */
             if (DwmGpuDamageBounds(&Capture, Width, Height,
                     Geometry.Left - Radius, Geometry.Top - Radius,
                     Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
                 Changed |= DwmGpuDamageIncludeCapture(Damage, &Capture);
-            if (Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
-                Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
+            if (Glass && Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
                 Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
                 DwmGpuClientGeometry(Window, &Geometry, &Client) &&
                 DwmGpuDamageBounds(&Capture, Width, Height,
-                    Client.Left - Radius,
-                    Client.Top - Radius,
-                    Client.Left + Client.Width + Radius,
-                    Client.Top + Client.Height + Radius))
+                    Client.Left - MaterialRadius,
+                    Client.Top - MaterialRadius,
+                    Client.Left + Client.Width + MaterialRadius,
+                    Client.Top + Client.Height + MaterialRadius))
                 Changed |= DwmGpuDamageIncludeCapture(Damage, &Capture);
         }
     } while (Changed);
