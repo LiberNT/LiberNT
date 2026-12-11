@@ -61,6 +61,8 @@ enum
     KO_TIMER_ANIM = 1
 };
 
+static const UINT g_uKoSettingsPoint = RegisterWindowMessageW(L"LiberNT.Launcher.SettingsPoint");
+
 struct KOENTRY
 {
     KOKIND Kind;
@@ -2405,7 +2407,31 @@ public:
             Tray_OnStartMenuDismissed(m_Tray);
     }
 
+    LRESULT OnSettingsPoint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        WCHAR szSettings[MAX_PATH];
+
+        SettingsPath(szSettings, _countof(szSettings));
+        for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
+        {
+            const KOENTRY &Entry = m_Entries[i];
+
+            if ((Entry.Kind == KOK_APP && Entry.Item && !Entry.Item->szPath.CompareNoCase(szSettings)) ||
+                (Entry.Kind == KOK_PLACE && Entry.Place == SM2C_CONTROL))
+            {
+                RECT rc = EntryRect(i);
+                RECT rcVisible;
+
+                if (!IntersectRect(&rcVisible, &rc, &m_rcContent))
+                    continue;
+                return MAKELRESULT((rcVisible.left + rcVisible.right) / 2, (rcVisible.top + rcVisible.bottom) / 2);
+            }
+        }
+        return 0;
+    }
+
     BEGIN_MSG_MAP(CKickoffWnd)
+        MESSAGE_HANDLER(g_uKoSettingsPoint, OnSettingsPoint)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)

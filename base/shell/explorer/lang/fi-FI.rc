@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Asetukset", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Asetukset", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Ohjauspaneeli", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Suojaus...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

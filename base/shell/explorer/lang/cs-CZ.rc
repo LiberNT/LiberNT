@@ -47,6 +47,7 @@ BEGIN
         END
         POPUP "&Nastavení", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Nastavení", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Ovládací panely", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Zabezpečení...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

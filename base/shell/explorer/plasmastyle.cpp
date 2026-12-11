@@ -34,13 +34,40 @@ ShellThemeEngine(VOID)
             Engine.StyleColors = (PFN_LNT_STYLE_COLORS)GetProcAddress(Module, "LntThemeGetStyleColors");
             Engine.SchemeColor = (PFN_LNT_SCHEME_COLOR)GetProcAddress(Module, "LntThemeGetSchemeColor");
             Engine.StyleBlurBehind = (PFN_LNT_STYLE_BLUR_BEHIND)GetProcAddress(Module, "LntThemeGetStyleBlurBehind");
+            Engine.StyleGlass = (PFN_LNT_STYLE_GLASS)GetProcAddress(Module, "LntThemeGetStyleGlass");
+            Engine.BackdropLuma = (PFN_LNT_BACKDROP_LUMA)GetProcAddress(Module, "LntThemeGetBackdropLuma");
+            Engine.AdaptiveGlass = (PFN_LNT_ADAPTIVE_GLASS)GetProcAddress(Module, "LntThemeGetAdaptiveGlass");
+            Engine.ActiveLauncher = (PFN_LNT_ACTIVE_LAUNCHER)GetProcAddress(Module, "LntThemeGetActiveLauncher");
+            Engine.ActivePanelLayout =
+                (PFN_LNT_ACTIVE_PANEL_LAYOUT)GetProcAddress(Module, "LntThemeGetActivePanelLayout");
+            Engine.ActiveLayout = (PFN_LNT_ACTIVE_LAYOUT)GetProcAddress(Module, "LntThemeGetActiveLayout");
+            Engine.OpenLayoutStyle = (PFN_LNT_OPEN_LAYOUT_STYLE)GetProcAddress(Module, "LntThemeOpenLayoutStyle");
         }
     }
     if (!Engine.OpenActiveStyle || !Engine.CloseStyle || !Engine.HasFrame || !Engine.DrawFrame ||
         !Engine.FrameMargins || !Engine.FrameInsets || !Engine.RenderFrame || !Engine.ElementSize ||
-        !Engine.DrawElement || !Engine.StyleColors || !Engine.SchemeColor || !Engine.StyleBlurBehind)
+        !Engine.DrawElement || !Engine.StyleColors || !Engine.SchemeColor || !Engine.StyleBlurBehind || !Engine.StyleGlass ||
+        !Engine.ActiveLauncher || !Engine.ActivePanelLayout || !Engine.ActiveLayout || !Engine.OpenLayoutStyle ||
+        !Engine.BackdropLuma || !Engine.AdaptiveGlass)
         return NULL;
     return &Engine;
+}
+
+HRESULT
+ShellOpenTaskbarStyle(DWORD Flags, HLNTSTYLE *Style)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    LNT_PANEL_LAYOUT Layout;
+
+    *Style = NULL;
+    if (!Engine)
+        return E_FAIL;
+    if (Engine->OpenActiveStyle(Flags, Style) == S_OK && *Style)
+        return S_OK;
+    *Style = NULL;
+    if (Engine->ActivePanelLayout(&Layout) != S_OK || !ShellPanelIsDock(&Layout))
+        return S_FALSE;
+    return Engine->OpenLayoutStyle(Flags, Style);
 }
 
 HLNTSTYLE
@@ -567,6 +594,104 @@ ShellClearBackdrop(HWND hwnd)
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
     RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+}
+
+BOOL
+ShellPlasmaGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, INT Width, INT Height, UINT Dpi,
+                 COLORREF *Tint)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    ULONG Blur, Saturation, Pixel = 0, Alpha, Luma, Opacity;
+    COLORREF Colorization;
+    HBITMAP hbm = NULL;
+    BITMAP Bitmap;
+    RECT rcWindow;
+
+    if (!Engine || !Style || !ShellPlasmaComposited() || Engine->StyleBlurBehind(Style) != S_OK ||
+        Engine->StyleGlass(Style, Image, &Blur, &Saturation) != S_OK ||
+        FAILED(Engine->RenderFrame(Style, Image, Prefix, LNT_FRAME_BORDER_ALL, Width, Height, Dpi, LntColorSetWindow,
+                                   LntSvgStatusNormal, &hbm)) || !hbm)
+    {
+        ShellClearBackdrop(hwnd);
+        return FALSE;
+    }
+    if (GetObjectW(hbm, sizeof(Bitmap), &Bitmap) == sizeof(Bitmap) && Bitmap.bmBits && Bitmap.bmBitsPixel == 32)
+        Pixel = ((const ULONG *)Bitmap.bmBits)[(SIZE_T)(Bitmap.bmHeight / 2) * (Bitmap.bmWidthBytes / 4) + Bitmap.bmWidth / 2];
+    DeleteObject(hbm);
+    Alpha = Pixel >> 24;
+    if (Alpha == 0 || Alpha == 255)
+    {
+        ShellClearBackdrop(hwnd);
+        return FALSE;
+    }
+    *Tint = RGB(min(255u, (((Pixel >> 16) & 0xFFu) * 255u + Alpha / 2) / Alpha),
+                min(255u, (((Pixel >> 8) & 0xFFu) * 255u + Alpha / 2) / Alpha),
+                min(255u, ((Pixel & 0xFFu) * 255u + Alpha / 2) / Alpha));
+    Colorization = *Tint;
+    Opacity = Alpha;
+    Luma = (ULONG)(ULONG_PTR)GetPropW(hwnd, SHELL_GLASS_LUMA_PROP);
+    if (Luma > 0 && Luma <= 1001)
+        Engine->AdaptiveGlass(Style, Image, Luma - 1, &Colorization, &Opacity);
+    else if (GetWindowRect(hwnd, &rcWindow) && ShellAdaptiveLuma(Style, Image, &rcWindow, &Luma))
+        Engine->AdaptiveGlass(Style, Image, Luma, &Colorization, &Opacity);
+    RemovePropW(hwnd, DWM_PROP_CONTENT_BACKDROP);
+    SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT);
+    SetPropW(hwnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_WINDOW);
+    SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(*Tint + 1));
+    SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)(Colorization + 1));
+    SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(Opacity + 1));
+    SetPropW(hwnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(Blur, Saturation));
+    return TRUE;
+}
+
+VOID
+ShellPublishDesktopEffects(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_PUBLISH)(VOID);
+    HMODULE Module = ShellThemeEngine() ? GetModuleHandleW(L"lnttheme.dll") : NULL;
+    PFN_PUBLISH pPublish = Module ? (PFN_PUBLISH)GetProcAddress(Module, "LntThemePublishDesktopEffects") : NULL;
+
+    if (pPublish)
+        pPublish();
+}
+
+VOID
+ShellRefreshWallpaperAccent(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_REFRESH)(VOID);
+    HMODULE Module = ShellThemeEngine() ? GetModuleHandleW(L"lnttheme.dll") : NULL;
+    PFN_REFRESH pRefresh = Module ? (PFN_REFRESH)GetProcAddress(Module, "LntThemeRefreshWallpaperAccent") : NULL;
+
+    if (pRefresh)
+        pRefresh();
+}
+
+BOOL
+ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    COLORREF Tint;
+    ULONG Alpha;
+
+    return Engine && Style && Engine->AdaptiveGlass(Style, Image, 0, &Tint, &Alpha) == S_OK &&
+           Engine->BackdropLuma(Style, Screen, NULL, Luma) == S_OK;
+}
+
+BOOL
+ShellAdaptiveGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, ULONG Luma)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    COLORREF Tint;
+    ULONG Alpha;
+
+    SetPropW(hwnd, SHELL_GLASS_LUMA_PROP, (HANDLE)(ULONG_PTR)(Luma + 1));
+    if (!Engine || !Style || !GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) ||
+        Engine->AdaptiveGlass(Style, Image, Luma, &Tint, &Alpha) != S_OK)
+        return FALSE;
+    SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)(Tint + 1));
+    SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(Alpha + 1));
+    return TRUE;
 }
 
 PCWSTR
@@ -765,6 +890,7 @@ static LRESULT CALLBACK
 ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR Id, DWORD_PTR RefData)
 {
     CPlasmaShadow *pShadow = (CPlasmaShadow *)RefData;
+    DWORD_PTR Current = 0;
     LRESULT Result;
 
     if (uMsg == WM_NCDESTROY)
@@ -774,8 +900,8 @@ ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, U
         return DefSubclassProc(hwnd, uMsg, wParam, lParam);
     }
     Result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
-    if (uMsg == WM_WINDOWPOSCHANGED)
-        ShellPlasmaShadowSync(hwnd, pShadow);
+    if (uMsg == WM_WINDOWPOSCHANGED && GetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id, &Current) && Current)
+        ShellPlasmaShadowSync(hwnd, (CPlasmaShadow *)Current);
     return Result;
 }
 
@@ -824,8 +950,9 @@ ShellPlasmaCorner(RECT *prc, SIZE Tile, LONG x, LONG y, BOOL bRight, BOOL bBotto
         SetRect(prc, xEmpty, yEmpty, xEmpty, yEmpty);
 }
 
-VOID
-ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders)
+static VOID
+ShellPlasmaShadowRender(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT Height, UINT Dpi, DWORD Borders,
+                        INT Alpha)
 {
     enum
     {
@@ -873,7 +1000,7 @@ ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, D
     for (UINT i = 0; i < TILES; i++)
     {
         if ((Borders & Needs[i]) == Needs[i] &&
-            Engine->ElementSize(Style, L"dialogs/background", Tiles[i], Dpi, &Size[i]) != S_OK)
+            Engine->ElementSize(Style, Image, Tiles[i], Dpi, &Size[i]) != S_OK)
             ZeroMemory(&Size[i], sizeof(Size[i]));
         if ((Borders & Needs[i]) != Needs[i] || Size[i].cx <= 0 || Size[i].cy <= 0)
             ZeroMemory(&Size[i], sizeof(Size[i]));
@@ -883,7 +1010,7 @@ ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, D
     {
         if (!(Borders & HintSides[i]))
             continue;
-        if (Engine->ElementSize(Style, L"dialogs/background", Hints[i], Dpi, &Hint) == S_OK)
+        if (Engine->ElementSize(Style, Image, Hints[i], Dpi, &Hint) == S_OK)
             Pad[i] = i & 1 ? Hint.cy : Hint.cx;
         else
             Pad[i] = i == 0 ? Size[L].cx : i == 1 ? Size[T].cy : i == 2 ? Size[R].cx : Size[B].cy;
@@ -947,7 +1074,7 @@ ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, D
         OffsetRect(&rcTile, -Left, -Top);
         Saved = SaveDC(hdcMem);
         IntersectClipRect(hdcMem, rc[i].left - Left, rc[i].top - Top, rc[i].right - Left, rc[i].bottom - Top);
-        Engine->DrawElement(Style, hdcMem, &rcTile, L"dialogs/background", Tiles[i], LntColorSetWindow,
+        Engine->DrawElement(Style, hdcMem, &rcTile, Image, Tiles[i], LntColorSetWindow,
                             LntSvgStatusNormal);
         RestoreDC(hdcMem, Saved);
     }
@@ -974,6 +1101,8 @@ ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, D
         SetRect(&pShadow->m_rcOffset, Left, Top, Right - Width, Bottom - Height);
         ptDst.x = rcWindow.left + Left;
         ptDst.y = rcWindow.top + Top;
+        if (Alpha >= 0)
+            pShadow->m_Alpha = (BYTE)Alpha;
         Blend.SourceConstantAlpha = pShadow->m_Alpha;
         UpdateLayeredWindow(pShadow->m_hWnd, NULL, &ptDst, &Extent, hdcMem, &ptSrc, 0, &Blend, ULW_ALPHA);
         if (pShadow->m_hbm)
@@ -987,6 +1116,37 @@ ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, D
     DeleteDC(hdcMem);
     if (hbm)
         DeleteObject(hbm);
+}
+
+VOID
+ShellPlasmaShadowImage(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT Height, UINT Dpi, DWORD Borders)
+{
+    ShellPlasmaShadowRender(hwnd, Style, Image, Width, Height, Dpi, Borders, -1);
+}
+
+VOID
+ShellPlasmaShadowImageAlpha(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT Height, UINT Dpi, DWORD Borders,
+                            BYTE Alpha)
+{
+    ShellPlasmaShadowRender(hwnd, Style, Image, Width, Height, Dpi, Borders, Alpha);
+}
+
+VOID
+ShellPlasmaShadowAlpha(HWND hwnd, BYTE Alpha)
+{
+    CPlasmaShadow *pShadow = ShellPlasmaShadowOf(hwnd);
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, Alpha, AC_SRC_ALPHA };
+
+    if (!pShadow || pShadow->m_Alpha == Alpha)
+        return;
+    pShadow->m_Alpha = Alpha;
+    UpdateLayeredWindow(pShadow->m_hWnd, NULL, NULL, NULL, NULL, NULL, 0, &Blend, ULW_ALPHA);
+}
+
+VOID
+ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders)
+{
+    ShellPlasmaShadowImage(hwnd, Style, L"dialogs/background", Width, Height, Dpi, Borders);
 }
 
 VOID

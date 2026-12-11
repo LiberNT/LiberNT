@@ -43,18 +43,20 @@ struct PTITEM
     UINT Label;
     PCWSTR Glyph;
     PFN_PT_CREATE Create;
+    BOOL (*Present)(VOID);
 };
 
 static const PTITEM g_PtItems[] = {
-    { IDS_KO_NOTIFICATIONS, L"alert", PlasmaNotifications_Create },
-    { IDS_KO_AUDIO, L"speaker_2", PlasmaAudio_Create },
-    { IDS_KO_BLUETOOTH, L"bluetooth", PlasmaBluetooth_Create },
-    { IDS_KO_NETWORKS, L"wifi_1", PlasmaNetworks_Create },
-    { IDS_KO_POWER, L"battery_10", PlasmaPower_Create },
+    { IDS_KO_NOTIFICATIONS, L"alert", PlasmaNotifications_Create, NULL },
+    { IDS_KO_AUDIO, L"speaker_2", PlasmaAudio_Create, NULL },
+    { IDS_KO_BLUETOOTH, L"bluetooth", PlasmaBluetooth_Create, NULL },
+    { IDS_KO_NETWORKS, L"wifi_1", PlasmaNetworks_Create, NULL },
+    { IDS_KO_POWER, L"battery_10", PlasmaPower_Create, NULL },
+    { IDS_KO_MEDIA, L"play", PlasmaMedia_Create, PlasmaMedia_Present },
 };
 
 C_ASSERT(PLASMA_TRAY_NOTIFICATIONS == 0 && PLASMA_TRAY_AUDIO == 1 && PLASMA_TRAY_BLUETOOTH == 2 &&
-         PLASMA_TRAY_NETWORKS == 3 && PLASMA_TRAY_POWER == 4 && _countof(g_PtItems) == 5);
+         PLASMA_TRAY_NETWORKS == 3 && PLASMA_TRAY_POWER == 4 && PLASMA_TRAY_MEDIA == 5 && _countof(g_PtItems) == 6);
 
 typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CPlasmaTrayTraits;
 
@@ -98,6 +100,8 @@ public:
     RECT m_rcPin;
     RECT m_rcGrid;
     INT m_Current;
+    INT m_Items[_countof(g_PtItems)];
+    INT m_cItems;
     PTHIT m_HotKind;
     INT m_HotIndex;
     PTHIT m_PressKind;
@@ -123,7 +127,7 @@ public:
     CPlasmaTrayWnd() :
         m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL),
         m_FontH(0), m_TitleH(0), m_ToolHover(NULL), m_ToolPressed(NULL), m_Borders(LNT_FRAME_BORDER_ALL), m_RowH(0),
-        m_ToolW(0), m_ToolH(0), m_CellW(0), m_CellH(0), m_Current(0), m_HotKind(PTH_NONE), m_HotIndex(-1),
+        m_ToolW(0), m_ToolH(0), m_CellW(0), m_CellH(0), m_Current(0), m_cItems(0), m_HotKind(PTH_NONE), m_HotIndex(-1),
         m_PressKind(PTH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bTracking(FALSE), m_uEdge(ABE_BOTTOM),
         m_SlideLen(0), m_AnimT0(0), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0), m_Part(PT_PART_ALL),
         m_VisualIndex(-1), m_bPagePush(TRUE), m_HeadingFrom(0), m_PageT0(0),
@@ -277,6 +281,11 @@ public:
                 Top + (m_RowH - m_ToolH) / 2 + m_ToolH);
         SetRect(&m_rcConfigure, m_rcPin.left - Spacing - m_ToolW, m_rcPin.top, m_rcPin.left - Spacing, m_rcPin.bottom);
         Right = m_rcConfigure.left;
+        if (pApplet && !pApplet->ConfigureCommand())
+        {
+            SetRectEmpty(&m_rcConfigure);
+            Right = m_rcPin.left;
+        }
         m_cActions = pApplet ? pApplet->Actions(m_Actions, PT_MAX_ACTIONS) : 0;
         for (UINT i = m_cActions; i-- > 0;)
         {
@@ -345,13 +354,13 @@ public:
 
     LONG VisualIndex(INT Page)
     {
-        static const INT Kinds[] = { TRAYICON_APP, TRAYICON_VOLUME, TRAYICON_BLUETOOTH, TRAYICON_NETWORK, TRAYICON_POWER };
-        HWND hwndNotify = m_hwndPanel ? FindWindowExW(m_hwndPanel, NULL, L"TrayNotifyWnd", NULL) : NULL;
+        static const INT Kinds[] = { TRAYICON_APP, TRAYICON_VOLUME, TRAYICON_BLUETOOTH, TRAYICON_NETWORK, TRAYICON_POWER, -1 };
+        HWND hwndNotify = m_hwndPanel ? ShellTrayNotifyWindow(m_hwndPanel) : NULL;
         HWND hwndPager = hwndNotify ? FindWindowExW(hwndNotify, NULL, L"SysPager", NULL) : NULL;
         LONG Row;
 
         C_ASSERT(_countof(Kinds) == _countof(g_PtItems));
-        if (Page < 0 || Page >= (INT)_countof(Kinds) || !hwndPager)
+        if (Page < 0 || Page >= (INT)_countof(Kinds) || Kinds[Page] < 0 || !hwndPager)
             return Page;
         Row = (LONG)::SendMessageW(hwndPager, TNWM_GETPANELROW, Kinds[Page], 0);
         return Row >= 0 ? Row : Page;
@@ -407,6 +416,18 @@ public:
             ::SetFocus(m_hWnd);
     }
 
+    VOID ListItems()
+    {
+        m_cItems = 0;
+        for (INT i = 0; i < (INT)_countof(g_PtItems); i++)
+        {
+            if (!g_PtItems[i].Present || g_PtItems[i].Present())
+                m_Items[m_cItems++] = i;
+        }
+        if (m_Current >= m_cItems)
+            m_Current = max(0, m_cItems - 1);
+    }
+
     RECT CellRect(INT i)
     {
         RECT rc;
@@ -460,7 +481,8 @@ public:
                                  m_HotIndex == (INT)i,
                              m_Actions[i].bChecked, Sc(22));
             }
-            DrawToolButton(hdc, m_rcConfigure, PTH_CONFIGURE, L"settings", FALSE, Ink);
+            if (!IsRectEmpty(&m_rcConfigure))
+                DrawToolButton(hdc, m_rcConfigure, PTH_CONFIGURE, L"settings", FALSE, Ink);
             DrawToolButton(hdc, m_rcPin, PTH_PIN, L"pin", m_bPinned, Ink);
             if (Applet() && !IsRectEmpty(&m_rcFooter) && HasPrefix(L"widgets/plasmoidheading", L"footer"))
             {
@@ -477,16 +499,18 @@ public:
             ShellPlasmaPrintChildren(m_hWnd, hdc, Color(LntColorSetView, LntForegroundNormal));
             return;
         }
-        for (INT i = 0; i < (INT)_countof(g_PtItems); i++)
+        ListItems();
+        for (INT i = 0; i < m_cItems; i++)
         {
             RECT rc = CellRect(i), rcText, rcIcon;
+            const PTITEM &Item = g_PtItems[m_Items[i]];
 
             if (i == m_Current)
                 DrawFrame(hdc, rc, L"widgets/viewitem", L"hover", LntColorSetWindow);
             SetRect(&rcIcon, rc.left + Inner, rc.top + (m_CellH - Icon) / 2, rc.left + Inner + Icon,
                     rc.top + (m_CellH - Icon) / 2 + Icon);
-            DrawIcon(hdc, g_PtItems[i].Glyph, rcIcon, Ink);
-            LoadStringW(hExplorerInstance, g_PtItems[i].Label, szText, _countof(szText));
+            DrawIcon(hdc, Item.Glyph, rcIcon, Ink);
+            LoadStringW(hExplorerInstance, Item.Label, szText, _countof(szText));
             SetRect(&rcText, rc.left + Inner + Icon + Inner, rc.top + Inner, rc.right - Inner, rc.bottom - Inner);
             {
                 RECT rcMeasure = rcText;
@@ -588,7 +612,8 @@ public:
         }
         else
         {
-            for (INT i = 0; i < (INT)_countof(g_PtItems); i++)
+            ListItems();
+            for (INT i = 0; i < m_cItems; i++)
             {
                 RECT rc = CellRect(i);
 
@@ -631,7 +656,8 @@ public:
                 }
                 break;
             case PTH_ITEM:
-                EnterPage(Index, Index);
+                if (Index >= 0 && Index < m_cItems)
+                    EnterPage(m_Items[Index], Index);
                 break;
             default:
                 break;
@@ -827,7 +853,7 @@ public:
                 bHandled = FALSE;
                 return 0;
         }
-        if (Next >= 0 && Next < (INT)_countof(g_PtItems))
+        if (Next >= 0 && Next < m_cItems)
         {
             m_Current = Next;
             InvalidateRect(NULL, FALSE);

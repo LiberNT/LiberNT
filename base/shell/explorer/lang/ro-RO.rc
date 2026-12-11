@@ -47,6 +47,7 @@ BEGIN
         END
         POPUP "&Setări", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Setări", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "Pano&u de control", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Securitate LiberNT…", IDM_SECURITY, MFT_STRING, MFS_ENABLED

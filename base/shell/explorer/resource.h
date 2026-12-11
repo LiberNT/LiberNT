@@ -174,6 +174,7 @@
 #define IDM_SETTINGS                508
 #define IDM_CONTROLPANEL            505
 #define IDM_SECURITY                5001
+#define IDM_SETTINGSAPP             5002
 #define IDM_NETWORKCONNECTIONS      557
 #define IDM_PRINTERSANDFAXES        510
 #define IDM_TASKBARANDSTARTMENU     413
@@ -247,6 +248,7 @@
 #define IDS_SM2_RECENTFILES                855
 #define IDS_SM2_PLACES                     856
 #define IDS_SM2_NOFILES                    857
+#define IDS_SM2_MORE                       858
 #define IDS_KO_SEARCH                      860
 #define IDS_KO_APPLICATIONS                861
 #define IDS_KO_PLACES                      862
@@ -285,6 +287,9 @@
 #define IDS_KO_BLUETOOTH                   895
 #define IDS_KO_AUDIO                       896
 #define IDS_KO_POWER                       897
+#define IDS_KO_MEDIA                       995
+#define IDS_PM_NOMEDIA                     996
+#define IDS_PM_NOTITLE                     997
 #define IDS_KO_NOTIFICATIONS               898
 #define IDS_PC_TODAY                       899
 #define IDS_PC_DAYS                        900

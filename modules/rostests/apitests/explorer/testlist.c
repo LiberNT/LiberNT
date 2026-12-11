@@ -2,12 +2,33 @@
 #include <apitest.h>
 
 extern void func_AddressCommand(void);
+extern void func_FilesChrome(void);
+extern void func_FilesDefaultChrome(void);
+extern void func_FilesCommands(void);
+extern void func_FilesComputer(void);
+extern void func_FilesRows(void);
+extern void func_FilesFirstOpen(void);
+extern void func_FilesNavigationScroll(void);
+extern void func_FilesNavLane(void);
+extern void func_FilesSavedColumns(void);
+extern void func_FilesComputerLayout(void);
+extern void func_FilesEmptyLayout(void);
+extern void func_FilesGrid(void);
+extern void func_FilesGlassText(void);
+extern void func_FilesSelectionBreeze(void);
+extern void func_FilesSelectionLiberNT(void);
+extern void func_FilesSelectionOxygen(void);
+extern void func_EarzuListHeader(void);
+extern void func_FilesNavSelection(void);
+extern void func_FilesNavigation(void);
 extern void func_FolderNavigation(void);
+extern void func_LiveTheme(void);
 extern void func_RoundShapes(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
 extern void func_StartSearchCommand(void);
 extern void func_TaskbarGrouping(void);
+extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
 extern void func_TraySizing(void);
 extern void func_VolumeOsd(void);
@@ -15,12 +36,33 @@ extern void func_VolumeOsd(void);
 const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
+    { "FilesChrome", func_FilesChrome },
+    { "FilesDefaultChrome", func_FilesDefaultChrome },
+    { "FilesCommands", func_FilesCommands },
+    { "FilesComputer", func_FilesComputer },
+    { "FilesRows", func_FilesRows },
+    { "FilesFirstOpen", func_FilesFirstOpen },
+    { "FilesNavigationScroll", func_FilesNavigationScroll },
+    { "FilesNavLane", func_FilesNavLane },
+    { "FilesSavedColumns", func_FilesSavedColumns },
+    { "FilesComputerLayout", func_FilesComputerLayout },
+    { "FilesEmptyLayout", func_FilesEmptyLayout },
+    { "FilesGrid", func_FilesGrid },
+    { "FilesGlassText", func_FilesGlassText },
+    { "FilesSelectionBreeze", func_FilesSelectionBreeze },
+    { "FilesSelectionLiberNT", func_FilesSelectionLiberNT },
+    { "FilesSelectionOxygen", func_FilesSelectionOxygen },
+    { "EarzuListHeader", func_EarzuListHeader },
+    { "FilesNavSelection", func_FilesNavSelection },
+    { "FilesNavigation", func_FilesNavigation },
     { "FolderNavigation", func_FolderNavigation },
+    { "LiveTheme", func_LiveTheme },
     { "RoundShapes", func_RoundShapes },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },
     { "StartSearchCommand", func_StartSearchCommand },
     { "TaskbarGrouping", func_TaskbarGrouping },
+    { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
