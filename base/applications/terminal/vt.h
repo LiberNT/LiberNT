@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -271,6 +272,20 @@ private:
     bool m_PaletteSet[256] = {};
 };
 
+struct PaintRun
+{
+    int Start = 0;
+    int End = 0;
+    Attributes Attr;
+    bool Selected = false;
+    bool Match = false;
+    bool CurrentMatch = false;
+    std::basic_string<char16_t> Text;
+    std::vector<int> Spans;
+};
+
+std::vector<PaintRun> SplitPaintRuns(const Line &line, const std::function<bool(int)> &isSelected,
+                                     const std::function<bool(int, bool *)> &isMatch);
 int CharWidth(char32_t ch);
 std::string EncodeUtf8(const std::basic_string<char32_t> &text);
 std::basic_string<char32_t> DecodeUtf16(const char16_t *text, size_t length);
