@@ -4035,24 +4035,33 @@ public:
                 return ::SendMessageW(pThis->m_hWnd, uMsg, wParam, lParam);
             case WM_PAINT:
             {
-                LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                if (::GetWindowTextLengthW(hWnd) == 0)
+                PAINTSTRUCT ps;
+                HDC hdc = ::BeginPaint(hWnd, &ps), hdcBuffer = NULL;
+                HPAINTBUFFER hBuffer = hdc ? BeginBufferedPaint(hdc, &ps.rcPaint, BPBF_TOPDOWNDIB, NULL, &hdcBuffer) : NULL;
+                HDC hdcDraw = hBuffer ? hdcBuffer : hdc;
+
+                if (hdcDraw)
                 {
-                    HDC hdc = ::GetDC(hWnd);
-                    if (hdc)
+                    DefSubclassProc(hWnd, WM_PRINTCLIENT, (WPARAM)hdcDraw, PRF_CLIENT | PRF_ERASEBKGND);
+                    if (::GetWindowTextLengthW(hWnd) == 0)
                     {
                         RECT rc;
                         ::GetClientRect(hWnd, &rc);
-                        SetBkMode(hdc, TRANSPARENT);
-                        SetTextColor(hdc, pThis->m_bEarzu ? pThis->m_Ez.Text3 : SM2_CLR_CUE);
-                        HGDIOBJ hOld = SelectObject(hdc, pThis->m_bEarzu ? pThis->m_hFontBody : pThis->m_hFontCue);
-                        DrawTextW(hdc, SM2Str(IDS_SM2_SEARCH), -1, &rc,
+                        SetBkMode(hdcDraw, TRANSPARENT);
+                        SetTextColor(hdcDraw, pThis->m_bEarzu ? pThis->m_Ez.Text3 : SM2_CLR_CUE);
+                        HGDIOBJ hOld = SelectObject(hdcDraw, pThis->m_bEarzu ? pThis->m_hFontBody : pThis->m_hFontCue);
+                        DrawTextW(hdcDraw, SM2Str(IDS_SM2_SEARCH), -1, &rc,
                                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-                        SelectObject(hdc, hOld);
-                        ::ReleaseDC(hWnd, hdc);
+                        SelectObject(hdcDraw, hOld);
                     }
                 }
-                return lr;
+                if (hBuffer)
+                {
+                    BufferedPaintSetAlpha(hBuffer, NULL, 255);
+                    EndBufferedPaint(hBuffer, TRUE);
+                }
+                ::EndPaint(hWnd, &ps);
+                return 0;
             }
         }
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
