@@ -319,6 +319,310 @@ engine:
     }
 }
 
+DEFINE_GUID(EnumProviderKey, 0xcc6ab4f8, 0xe82b, 0x4db6, 0x9c, 0x0b, 0xba, 0xac, 0xe0, 0x8f, 0x89, 0x8a);
+DEFINE_GUID(EnumFirstKey,    0xcc6ab4f8, 0xe82b, 0x4db6, 0x9c, 0x0b, 0xba, 0xac, 0xe0, 0x8f, 0x89, 0x8b);
+DEFINE_GUID(EnumLateKey,     0xcc6ab4f8, 0xe82b, 0x4db6, 0x9c, 0x0b, 0xba, 0xac, 0xe0, 0x8f, 0x89, 0x8c);
+DEFINE_GUID(EnumOtherKey,    0xcc6ab4f8, 0xe82b, 0x4db6, 0x9c, 0x0b, 0xba, 0xac, 0xe0, 0x8f, 0x89, 0x8d);
+
+static WCHAR EnumCalloutName[] = L"LiberNT snapshot probe";
+static WCHAR EnumCalloutDescription[] = L"Temporary management object";
+static BYTE EnumCalloutData[] = {0x12, 0x34, 0x56};
+
+static
+VOID
+TestProviderEnumeration(HANDLE Engine)
+{
+    FWPM_SUBLAYER0 SubLayer = {0}, **Layers = NULL;
+    FWPM_FILTER0 Filter = {0}, **Filters = NULL;
+    FWPM_FILTER_CONDITION0 Condition = {0};
+    FWPM_FILTER_ENUM_TEMPLATE0 FilterQuery = {0};
+    FWPM_SUBLAYER_ENUM_TEMPLATE0 LayerQuery = {0};
+    HANDLE FilterSnapshot = NULL, LayerSnapshot = NULL;
+    UINT32 Count;
+    NTSTATUS Status;
+
+    SubLayer.subLayerKey = EnumFirstKey;
+    SubLayer.displayData.name = EnumCalloutName;
+    SubLayer.displayData.description = EnumCalloutDescription;
+    SubLayer.providerKey = (GUID *)&EnumProviderKey;
+    SubLayer.providerData.data = EnumCalloutData;
+    SubLayer.providerData.size = sizeof(EnumCalloutData);
+    SubLayer.weight = 457;
+    Status = FwpmSubLayerAdd0(Engine, &SubLayer, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Filter.filterKey = EnumOtherKey;
+    Filter.displayData.name = EnumCalloutName;
+    Filter.providerKey = SubLayer.providerKey;
+    Filter.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+    Filter.subLayerKey = SubLayer.subLayerKey;
+    Filter.action.type = FWP_ACTION_PERMIT;
+    Condition.fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
+    Condition.matchType = FWP_MATCH_EQUAL;
+    Condition.conditionValue.type = FWP_UINT16;
+    Condition.conditionValue.uint16 = 12345;
+    Filter.numFilterConditions = 1;
+    Filter.filterCondition = &Condition;
+    Status = FwpmFilterAdd0(Engine, &Filter, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    FilterQuery.providerKey = Filter.providerKey;
+    FilterQuery.layerKey = Filter.layerKey;
+    FilterQuery.enumType = FWP_FILTER_ENUM_FULLY_CONTAINED;
+    FilterQuery.actionMask = MAXULONG;
+    LayerQuery.providerKey = SubLayer.providerKey;
+    Status = FwpmFilterCreateEnumHandle0(Engine, &FilterQuery, &FilterSnapshot);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = FwpmSubLayerCreateEnumHandle0(Engine, &LayerQuery, &LayerSnapshot);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(FwpmFilterDeleteByKey0(Engine, &Filter.filterKey), STATUS_SUCCESS);
+    ok_eq_hex(FwpmSubLayerDeleteByKey0(Engine, &SubLayer.subLayerKey), STATUS_SUCCESS);
+    if (FilterSnapshot != NULL)
+    {
+        Status = FwpmFilterEnum0(Engine, FilterSnapshot, 4, &Filters, &Count);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_long(Count, 1);
+        if (NT_SUCCESS(Status) && Count == 1 && Filters != NULL)
+        {
+            ok(IsEqualGUID(&Filters[0]->filterKey, &Filter.filterKey), "filter key\n");
+            ok(Filters[0]->providerKey && IsEqualGUID(Filters[0]->providerKey, Filter.providerKey), "provider\n");
+            ok(Filters[0]->displayData.name && !wcscmp(Filters[0]->displayData.name, EnumCalloutName), "name\n");
+            ok_eq_hex(Filters[0]->action.type, Filter.action.type);
+            ok(Filters[0]->rawContext == Filter.rawContext, "context\n");
+            ok(Filters[0]->numFilterConditions == 1 && Filters[0]->filterCondition &&
+               IsEqualGUID(&Filters[0]->filterCondition[0].fieldKey, &Condition.fieldKey) &&
+               Filters[0]->filterCondition[0].conditionValue.type == FWP_UINT16 &&
+               Filters[0]->filterCondition[0].conditionValue.uint16 == 12345, "condition\n");
+        }
+        FwpmFreeMemory0((PVOID *)&Filters);
+        Status = FwpmFilterEnum0(Engine, FilterSnapshot, 1, &Filters, &Count);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_long(Count, 0);
+        FwpmFreeMemory0((PVOID *)&Filters);
+        ok_eq_hex(FwpmFilterDestroyEnumHandle0(Engine, FilterSnapshot), STATUS_SUCCESS);
+    }
+    if (LayerSnapshot != NULL)
+    {
+        Status = FwpmSubLayerEnum0(Engine, LayerSnapshot, 4, &Layers, &Count);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_long(Count, 1);
+        if (NT_SUCCESS(Status) && Count == 1 && Layers != NULL)
+        {
+            ok(IsEqualGUID(&Layers[0]->subLayerKey, &SubLayer.subLayerKey), "sublayer key\n");
+            ok(Layers[0]->providerKey && IsEqualGUID(Layers[0]->providerKey, SubLayer.providerKey), "provider\n");
+            ok_eq_hex(Layers[0]->weight, SubLayer.weight);
+            ok(Layers[0]->displayData.name && !wcscmp(Layers[0]->displayData.name, EnumCalloutName), "name\n");
+            ok(Layers[0]->displayData.description &&
+               !wcscmp(Layers[0]->displayData.description, EnumCalloutDescription), "description\n");
+            ok(Layers[0]->providerData.size == sizeof(EnumCalloutData) && Layers[0]->providerData.data &&
+               RtlEqualMemory(Layers[0]->providerData.data, EnumCalloutData, sizeof(EnumCalloutData)), "data\n");
+        }
+        FwpmFreeMemory0((PVOID *)&Layers);
+        Status = FwpmSubLayerEnum0(Engine, LayerSnapshot, 1, &Layers, &Count);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_long(Count, 0);
+        FwpmFreeMemory0((PVOID *)&Layers);
+        ok_eq_hex(FwpmSubLayerDestroyEnumHandle0(Engine, LayerSnapshot), STATUS_SUCCESS);
+    }
+}
+
+static
+NTSTATUS
+AddEnumCallout(
+    _In_ HANDLE Engine,
+    _In_ const GUID *Key,
+    _In_ const GUID *Layer,
+    _Out_opt_ UINT32 *Id)
+{
+    FWPM_CALLOUT0 Callout = {0};
+    Callout.calloutKey = *Key;
+    Callout.displayData.name = EnumCalloutName;
+    Callout.displayData.description = EnumCalloutDescription;
+    Callout.providerKey = (GUID *)&EnumProviderKey;
+    Callout.providerData.size = sizeof(EnumCalloutData);
+    Callout.providerData.data = EnumCalloutData;
+    Callout.applicableLayer = *Layer;
+    return FwpmCalloutAdd0(Engine, &Callout, NULL, Id);
+}
+
+static
+VOID
+CheckEnumPage(
+    _In_ HANDLE Engine,
+    _In_ HANDLE Snapshot,
+    _In_opt_ const GUID *Key,
+    _In_ UINT32 Id)
+{
+    FWPM_CALLOUT0 **Entries = NULL;
+    FWPM_CALLOUT0 *Entry;
+    UINT32 Count = MAXULONG;
+    NTSTATUS Status = FwpmCalloutEnum0(Engine, Snapshot, 1, &Entries, &Count);
+
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            return;
+    }
+    ok_eq_hex(Count, Key ? 1 : 0);
+    if (Key && Count == 1 && Entries && (Entry = Entries[0]) != NULL)
+    {
+        ok(RtlEqualMemory(&Entry->calloutKey, Key, sizeof(GUID)), "callout key\n");
+        ok(RtlEqualMemory(&Entry->applicableLayer, &FWPM_LAYER_STREAM_V4, sizeof(GUID)), "layer key\n");
+        ok(Entry->providerKey && RtlEqualMemory(Entry->providerKey, &EnumProviderKey, sizeof(GUID)), "provider key\n");
+        ok_eq_hex(Entry->calloutId, Id);
+        ok(Entry->displayData.name && !wcscmp(Entry->displayData.name, EnumCalloutName), "name\n");
+        ok(Entry->displayData.description && !wcscmp(Entry->displayData.description, EnumCalloutDescription), "description\n");
+        ok_eq_hex(Entry->providerData.size, sizeof(EnumCalloutData));
+        ok(Entry->providerData.size == sizeof(EnumCalloutData) && Entry->providerData.data &&
+           RtlEqualMemory(Entry->providerData.data, EnumCalloutData, sizeof(EnumCalloutData)), "provider data\n");
+    }
+    else if (Key)
+    {
+        ok(FALSE, "missing page data\n");
+    }
+    FwpmFreeMemory0((PVOID *)&Entries);
+    ok(Entries == NULL, "free clears page pointer\n");
+}
+
+static
+VOID
+TestCalloutEnumeration(VOID)
+{
+    HANDLE Engine = NULL, Observer = NULL, Before = NULL, After = NULL;
+    FWPM_SESSION0 Session = {0};
+    FWPM_PROVIDER0 Provider = {0};
+    FWPM_CALLOUT_ENUM_TEMPLATE0 Template = {0};
+    UINT32 FirstId = 0, LateId = 0;
+    NTSTATUS Status;
+
+    Session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    Status = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &Engine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            return;
+    }
+
+    Provider.providerKey = EnumProviderKey;
+    Provider.displayData.name = EnumCalloutName;
+    Status = FwpmProviderAdd0(Engine, &Provider, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+    TestProviderEnumeration(Engine);
+    Status = AddEnumCallout(Engine, &EnumFirstKey, &FWPM_LAYER_STREAM_V4, &FirstId);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+    Status = AddEnumCallout(Engine, &EnumOtherKey, &FWPM_LAYER_STREAM_V6, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+
+    Template.providerKey = (GUID *)&EnumProviderKey;
+    Template.layerKey = FWPM_LAYER_STREAM_V4;
+    Status = FwpmCalloutCreateEnumHandle0(Engine, &Template, &Before);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+    Status = FwpmCalloutDeleteByKey0(Engine, &EnumFirstKey);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+    Status = AddEnumCallout(Engine, &EnumLateKey, &FWPM_LAYER_STREAM_V4, &LateId);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+    Status = FwpmCalloutCreateEnumHandle0(Engine, &Template, &After);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+            goto cleanup;
+    }
+
+    Status = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &Observer);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        goto cleanup;
+    }
+    ok(Engine != Observer, "expected a distinct engine handle\n");
+    CheckEnumPage(Observer, Before, &EnumFirstKey, FirstId);
+    CheckEnumPage(Engine, Before, NULL, 0);
+
+    Status = FwpmCalloutDestroyEnumHandle0(Observer, Before);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        goto cleanup;
+    }
+    Status = FwpmCalloutDestroyEnumHandle0(Engine, Before);
+    ok_eq_hex(Status, STATUS_FWP_SESSION_ABORTED);
+    Before = NULL;
+
+    Status = FwpmEngineClose0(Engine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        goto cleanup;
+    }
+    Engine = NULL;
+
+    Status = FwpmEngineClose0(Observer);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        goto cleanup;
+    }
+    Observer = NULL;
+
+    Status = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &Engine);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        goto cleanup;
+    }
+    CheckEnumPage(Engine, After, &EnumLateKey, LateId);
+    CheckEnumPage(Engine, After, NULL, 0);
+
+cleanup:
+    if (After != NULL && (Engine != NULL || Observer != NULL))
+    {
+        Status = FwpmCalloutDestroyEnumHandle0(Engine != NULL ? Engine : Observer, After);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    if (Before != NULL && Engine != NULL)
+    {
+        Status = FwpmCalloutDestroyEnumHandle0(Engine, Before);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    if (Observer != NULL)
+    {
+        Status = FwpmEngineClose0(Observer);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    if (Engine != NULL)
+    {
+        Status = FwpmEngineClose0(Engine);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+}
+
+
 NTSTATUS
 TestEntry(
     IN PDRIVER_OBJECT DriverObject,
@@ -358,6 +662,12 @@ TestMessageHandler(
     UNREFERENCED_PARAMETER(Buffer);
     UNREFERENCED_PARAMETER(InLength);
     UNREFERENCED_PARAMETER(OutLength);
+
+    if (ControlCode == IOCTL_WFPLISTEN_ENUM_CALLOUTS)
+    {
+        TestCalloutEnumeration();
+        return STATUS_SUCCESS;
+    }
 
     if (ControlCode != IOCTL_WFPLISTEN_RUN)
     {

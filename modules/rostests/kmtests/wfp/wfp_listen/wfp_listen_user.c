@@ -9,7 +9,9 @@
 
 #include "wfp_listen.h"
 
-START_TEST(WfpListen)
+static
+VOID
+RunWfpTest(DWORD Message)
 {
     DWORD Error;
 
@@ -20,9 +22,19 @@ START_TEST(WfpListen)
         return;
     }
 
-    Error = KmtSendToDriver(IOCTL_WFPLISTEN_RUN);
+    Error = KmtSendToDriver(Message);
     ok_eq_int(Error, ERROR_SUCCESS);
 
     KmtCloseDriver();
     KmtUnloadDriver();
+}
+
+START_TEST(WfpListen)
+{
+    RunWfpTest(IOCTL_WFPLISTEN_RUN);
+}
+
+START_TEST(WfpEnumeration)
+{
+    RunWfpTest(IOCTL_WFPLISTEN_ENUM_CALLOUTS);
 }

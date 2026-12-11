@@ -67,9 +67,9 @@
 @ stub FwpiReserveFlowLocation
 @ stub FwpiSetEndpointBindingInterface
 @ stub FwpmBfeStateSubscribeChangesWithoutDevice0
-@ stub FwpmCalloutCreateEnumHandle0
-@ stub FwpmCalloutDestroyEnumHandle0
-@ stub FwpmCalloutEnum0
+@ stdcall -thunk FwpmCalloutCreateEnumHandle0(ptr ptr ptr) netio.FwpmCalloutCreateEnumHandle0
+@ stdcall -thunk FwpmCalloutDestroyEnumHandle0(ptr ptr) netio.FwpmCalloutDestroyEnumHandle0
+@ stdcall -thunk FwpmCalloutEnum0(ptr ptr long ptr ptr) netio.FwpmCalloutEnum0
 @ stub FwpmCalloutGetById0
 @ stub FwpmCalloutGetByKey0
 @ stub FwpmCalloutGetSecurityInfoByKey0
@@ -87,9 +87,9 @@
 @ stub FwpmEngineGetSecurityInfo0
 @ stub FwpmEngineSetOption0
 @ stub FwpmEngineSetSecurityInfo0
-@ stub FwpmFilterCreateEnumHandle0
-@ stub FwpmFilterDestroyEnumHandle0
-@ stub FwpmFilterEnum0
+@ stdcall -thunk FwpmFilterCreateEnumHandle0(ptr ptr ptr) netio.FwpmFilterCreateEnumHandle0
+@ stdcall -thunk FwpmFilterDestroyEnumHandle0(ptr ptr) netio.FwpmFilterDestroyEnumHandle0
+@ stdcall -thunk FwpmFilterEnum0(ptr ptr long ptr ptr) netio.FwpmFilterEnum0
 @ stub FwpmFilterGetSecurityInfoByKey0
 @ stub FwpmFilterSetSecurityInfoByKey0
 @ stub FwpmIPsecS2STunnelAddConditions0
@@ -138,10 +138,10 @@
 @ stub FwpmSessionCreateEnumHandle0
 @ stub FwpmSessionDestroyEnumHandle0
 @ stub FwpmSessionEnum0
-@ stub FwpmSubLayerCreateEnumHandle0
+@ stdcall -thunk FwpmSubLayerCreateEnumHandle0(ptr ptr ptr) netio.FwpmSubLayerCreateEnumHandle0
 @ stdcall -thunk FwpmSubLayerDeleteByKey0(ptr ptr) netio.FwpmSubLayerDeleteByKey0
-@ stub FwpmSubLayerDestroyEnumHandle0
-@ stub FwpmSubLayerEnum0
+@ stdcall -thunk FwpmSubLayerDestroyEnumHandle0(ptr ptr) netio.FwpmSubLayerDestroyEnumHandle0
+@ stdcall -thunk FwpmSubLayerEnum0(ptr ptr long ptr ptr) netio.FwpmSubLayerEnum0
 @ stub FwpmSubLayerGetByKey0
 @ stub FwpmSubLayerGetSecurityInfoByKey0
 @ stub FwpmSubLayerSetSecurityInfoByKey0
