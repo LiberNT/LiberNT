@@ -13000,3 +13000,136 @@ START_TEST(TextPatternsRemote)
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();
 }
+
+static void check_typed_synchronized_input(IUIAutomationSynchronizedInputPattern *pattern)
+{
+    static const enum SynchronizedInputType types[] =
+    {
+        SynchronizedInputType_KeyUp, SynchronizedInputType_KeyDown,
+        SynchronizedInputType_KeyUp | SynchronizedInputType_KeyDown,
+        SynchronizedInputType_LeftMouseUp, SynchronizedInputType_RightMouseDown,
+    };
+    static const HRESULT results[] = {S_OK, S_FALSE, UIA_E_INVALIDOPERATION, E_ACCESSDENIED};
+    HRESULT hr;
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAY_SIZE(results); ++i)
+    {
+        synchronized_input_status = results[i];
+        for (j = 0; j < ARRAY_SIZE(types); ++j)
+        {
+            synchronized_input_operation = 0;
+            hr = IUIAutomationSynchronizedInputPattern_StartListening(pattern, types[j]);
+            ok(hr == results[i] && synchronized_input_operation == 1 && synchronized_input_type == types[j],
+               "StartListening type %#x returned %#lx, operation %u, type %#x, expected %#lx.\n",
+               types[j], hr, synchronized_input_operation, synchronized_input_type, results[i]);
+        }
+        synchronized_input_operation = 0;
+        hr = IUIAutomationSynchronizedInputPattern_Cancel(pattern);
+        ok(hr == results[i] && synchronized_input_operation == 2,
+           "Cancel returned %#lx and operation %u, expected %#lx.\n",
+           hr, synchronized_input_operation, results[i]);
+    }
+    synchronized_input_status = S_OK;
+}
+
+static void test_typed_synchronized_input_cache(IUIAutomation *uia, IUIAutomationElement *root,
+        enum AutomationElementMode mode)
+{
+    IUIAutomationSynchronizedInputPattern *pattern = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *cached = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a synchronized input request returned %#lx, %p.\n", hr, request);
+    if (!request)
+        return;
+
+    hr = IUIAutomationCacheRequest_put_AutomationElementMode(request, mode);
+    ok(hr == S_OK, "Setting synchronized input cache mode returned %#lx.\n", hr);
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_SynchronizedInputPatternId);
+    ok(hr == S_OK, "Adding the synchronized input pattern returned %#lx.\n", hr);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building a synchronized input cache returned %#lx, %p.\n", hr, cached);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_SynchronizedInputPatternId,
+                &IID_IUIAutomationSynchronizedInputPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting cached synchronized input in mode %d returned %#lx, %p.\n",
+                mode, hr, pattern);
+        if (pattern)
+        {
+            synchronized_input_operation = 0;
+            hr = IUIAutomationSynchronizedInputPattern_StartListening(pattern, SynchronizedInputType_KeyDown);
+            ok(hr == S_OK && synchronized_input_operation == 1 && synchronized_input_type == SynchronizedInputType_KeyDown,
+                    "Starting cached synchronized input in mode %d returned %#lx, operation %u and type %#x.\n",
+                    mode, hr, synchronized_input_operation, synchronized_input_type);
+            IUIAutomationSynchronizedInputPattern_Release(pattern);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    IUIAutomationCacheRequest_Release(request);
+}
+
+static void test_typed_synchronized_input(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationSynchronizedInputPattern *pattern = NULL;
+    IUIAutomationElement *root = NULL;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    show_synchronized_input = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the synchronized input root returned %#lx, %p.\n", hr, root);
+    if (root)
+    {
+        hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_SynchronizedInputPatternId,
+                &IID_IUIAutomationSynchronizedInputPattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting current synchronized input returned %#lx, %p.\n", hr, pattern);
+        if (pattern)
+        {
+            check_typed_synchronized_input(pattern);
+            IUIAutomationSynchronizedInputPattern_Release(pattern);
+        }
+        test_typed_synchronized_input_cache(uia, root, AutomationElementMode_Full);
+        test_typed_synchronized_input_cache(uia, root, AutomationElementMode_None);
+        IUIAutomationElement_Release(root);
+    }
+    show_synchronized_input = FALSE;
+}
+
+START_TEST(SynchronizedInputPattern)
+{
+    WNDCLASSW wc = {0};
+    IUIAutomation *uia = NULL;
+    HWND window;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx, %p.\n", hr, uia);
+    if (uia)
+    {
+        wc.lpfnWndProc = TestWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"TypedSynchronizedInputTest";
+        RegisterClassW(&wc);
+        window = CreateWindowW(wc.lpszClassName, L"Synchronized Input", WS_POPUP, 40, 40, 120, 100,
+                NULL, NULL, wc.hInstance, NULL);
+        ok(!!window, "Creating the synchronized input window failed.\n");
+        if (window)
+        {
+            test_typed_synchronized_input(uia, window);
+            DestroyWindow(window);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        IUIAutomation_Release(uia);
+    }
+
+    CoUninitialize();
+}

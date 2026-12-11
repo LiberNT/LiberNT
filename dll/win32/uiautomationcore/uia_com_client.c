@@ -6731,6 +6731,98 @@ static HRESULT create_uia_com_text_pattern(IUnknown *provider, BOOL from_cui8, B
 
 #endif
 
+#ifdef __REACTOS__
+struct uia_synchronized_input_pattern
+{
+    IUIAutomationSynchronizedInputPattern IUIAutomationSynchronizedInputPattern_iface;
+    LONG ref;
+    ISynchronizedInputProvider *provider;
+};
+
+static struct uia_synchronized_input_pattern *impl_from_IUIAutomationSynchronizedInputPattern(
+        IUIAutomationSynchronizedInputPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_synchronized_input_pattern, IUIAutomationSynchronizedInputPattern_iface);
+}
+
+static HRESULT WINAPI uia_synchronized_input_pattern_QueryInterface(IUIAutomationSynchronizedInputPattern *iface,
+        REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationSynchronizedInputPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationSynchronizedInputPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_synchronized_input_pattern_AddRef(IUIAutomationSynchronizedInputPattern *iface)
+{
+    struct uia_synchronized_input_pattern *pattern = impl_from_IUIAutomationSynchronizedInputPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_synchronized_input_pattern_Release(IUIAutomationSynchronizedInputPattern *iface)
+{
+    struct uia_synchronized_input_pattern *pattern = impl_from_IUIAutomationSynchronizedInputPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        ISynchronizedInputProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_synchronized_input_pattern_StartListening(IUIAutomationSynchronizedInputPattern *iface,
+        enum SynchronizedInputType input_type)
+{
+    struct uia_synchronized_input_pattern *pattern = impl_from_IUIAutomationSynchronizedInputPattern(iface);
+
+    return ISynchronizedInputProvider_StartListening(pattern->provider, input_type);
+}
+
+static HRESULT WINAPI uia_synchronized_input_pattern_Cancel(IUIAutomationSynchronizedInputPattern *iface)
+{
+    struct uia_synchronized_input_pattern *pattern = impl_from_IUIAutomationSynchronizedInputPattern(iface);
+
+    return ISynchronizedInputProvider_Cancel(pattern->provider);
+}
+
+static const IUIAutomationSynchronizedInputPatternVtbl uia_synchronized_input_pattern_vtbl =
+{
+    uia_synchronized_input_pattern_QueryInterface,
+    uia_synchronized_input_pattern_AddRef,
+    uia_synchronized_input_pattern_Release,
+    uia_synchronized_input_pattern_StartListening,
+    uia_synchronized_input_pattern_Cancel,
+};
+
+static HRESULT create_uia_synchronized_input_pattern(IUnknown *provider, IUnknown **out)
+{
+    struct uia_synchronized_input_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_ISynchronizedInputProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationSynchronizedInputPattern_iface.lpVtbl = &uia_synchronized_input_pattern_vtbl;
+    pattern->ref = 1;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+#endif
+
 static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown *provider, BOOL cached_provider, IUnknown **out)
 {
@@ -6762,6 +6854,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
     case UIA_DropTargetPatternId:
         return create_uia_dragdrop_pattern(pattern_id, iface, out);
 #ifdef __REACTOS__
+    case UIA_SynchronizedInputPatternId:
+        return create_uia_synchronized_input_pattern(provider, out);
     case UIA_TextPatternId:
     case UIA_TextPattern2Id:
         return create_uia_com_text_pattern(provider,
@@ -6848,7 +6942,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_DragPatternId && pattern_id != UIA_DropTargetPatternId
 #ifdef __REACTOS__
             && pattern_id != UIA_TextChildPatternId && pattern_id != UIA_TextPatternId &&
-            pattern_id != UIA_TextPattern2Id
+            pattern_id != UIA_TextPattern2Id && pattern_id != UIA_SynchronizedInputPatternId
 #endif
             )
     {
