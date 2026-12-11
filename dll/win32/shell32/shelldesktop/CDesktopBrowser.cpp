@@ -24,6 +24,8 @@
 #include <dbt.h>
 #include <atlsimpcoll.h>
 
+#define TIMER_ID_SLIDESHOW 1
+
 static const GUID GUID_DEVINTERFACE_WPD_SHELL =
     { 0x6ac27878, 0xa6fa, 0x4155, { 0xba, 0x85, 0xf9, 0x8f, 0x49, 0x1d, 0x4f, 0x33 } };
 
@@ -203,6 +205,8 @@ public:
     LRESULT OnShowOptionsDlg(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSaveState(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    void ScheduleSlideshow();
 
 DECLARE_WND_CLASS_EX(szProgmanClassName, CS_DBLCLKS, COLOR_DESKTOP)
 
@@ -221,6 +225,7 @@ BEGIN_MSG_MAP(CBaseBar)
     MESSAGE_HANDLER(WM_PROGMAN_OPENSHELLSETTINGS, OnShowOptionsDlg)
     MESSAGE_HANDLER(WM_PROGMAN_SAVESTATE, OnSaveState)
     MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+    MESSAGE_HANDLER(WM_TIMER, OnTimer)
 END_MSG_MAP()
 
 BEGIN_COM_MAP(CDesktopBrowser)
@@ -461,6 +466,7 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     HWND hwndListView = FindWindowExW(m_hWndShellView, NULL, WC_LISTVIEW, NULL);
 
     m_hAccel = LoadAcceleratorsW(shell32_hInstance, MAKEINTRESOURCEW(IDA_DESKBROWSER));
+    ScheduleSlideshow();
 
 #if 1
     /* A Windows8+ specific hack */
@@ -1252,6 +1258,8 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
     {
         _Resize();
     }
+    if (uMsg == WM_SETTINGCHANGE && wParam == SPI_SETDESKWALLPAPER)
+        ScheduleSlideshow();
 
     if (m_hWndShellView)
     {
@@ -1282,7 +1290,48 @@ LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
     }
     DesktopVolumesStop(m_Volumes);
     m_Volumes = NULL;
+    KillTimer(TIMER_ID_SLIDESHOW);
     bHandled = FALSE;
+    return 0;
+}
+
+static UINT DesktopSlideshowTick()
+{
+    DWORD type = REG_NONE, size = 0, enabled = 1, interval = 30 * 60 * 1000, length = sizeof(DWORD);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Personalization", L"Slideshow", RRF_RT_REG_MULTI_SZ, &type,
+                     NULL, &size) != ERROR_SUCCESS || size < 2 * sizeof(WCHAR))
+        return 0;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Personalization", L"SlideshowEnabled", RRF_RT_REG_DWORD, NULL,
+                 &enabled, &length);
+    length = sizeof(DWORD);
+    RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Personalization\\Desktop Slideshow", L"Interval", RRF_RT_REG_DWORD,
+                 NULL, &interval, &length);
+    return enabled ? max(1000u, (UINT)interval) : 0;
+}
+
+void CDesktopBrowser::ScheduleSlideshow()
+{
+    UINT tick = DesktopSlideshowTick();
+
+    if (tick)
+        SetTimer(TIMER_ID_SLIDESHOW, tick, NULL);
+    else
+        KillTimer(TIMER_ID_SLIDESHOW);
+}
+
+LRESULT CDesktopBrowser::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    CComPtr<IDesktopWallpaper> wallpaper;
+
+    if (wParam != TIMER_ID_SLIDESHOW)
+    {
+        bHandled = FALSE;
+        return 0;
+    }
+    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, NULL, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARG(IDesktopWallpaper, &wallpaper))))
+        wallpaper->AdvanceSlideshow(NULL, DSD_FORWARD);
     return 0;
 }
 
