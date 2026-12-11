@@ -1014,6 +1014,84 @@ TestMainDisplayLeaves(void)
 }
 
 static void
+TestSetDisplayConfigRollback(void)
+{
+    LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT32, DISPLAYCONFIG_MODE_INFO *, UINT32);
+    DISPLAYCONFIG_PATH_INFO *All, *Active, *Paths;
+    DISPLAYCONFIG_MODE_INFO *AllModes, *ActiveModes, *Modes;
+    UINT32 AllCount, AllModeCount, ActiveCount, ActiveModeCount, Path, Other, Chosen = MAXUINT32;
+    int Monitors = GetSystemMetrics(SM_CMONITORS), Width = GetSystemMetrics(SM_CXSCREEN);
+    LONG Result;
+
+    pSetDisplayConfig = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetDisplayConfig");
+    if (pSetDisplayConfig == NULL || pQueryDisplayConfig == NULL)
+    {
+        skip("no SetDisplayConfig\n");
+        return;
+    }
+    if (!QueryPaths(QDC_ALL_PATHS, &All, &AllCount, &AllModes, &AllModeCount) ||
+        !QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Active, &ActiveCount, &ActiveModes, &ActiveModeCount))
+    {
+        FreePaths(All, AllModes);
+        return;
+    }
+    for (Path = 0; Path < AllCount && Chosen == MAXUINT32; Path++)
+    {
+        BOOL Busy = (All[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) || !All[Path].targetInfo.targetAvailable;
+
+        for (Other = 0; Other < ActiveCount && !Busy; Other++)
+        {
+            Busy = (SameLuid(Active[Other].sourceInfo.adapterId, All[Path].sourceInfo.adapterId) &&
+                    Active[Other].sourceInfo.id == All[Path].sourceInfo.id) ||
+                   (SameLuid(Active[Other].targetInfo.adapterId, All[Path].targetInfo.adapterId) &&
+                    Active[Other].targetInfo.id == All[Path].targetInfo.id);
+        }
+        if (!Busy)
+            Chosen = Path;
+    }
+    Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (ActiveCount + 1) * sizeof(*Paths));
+    Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (ActiveModeCount + 1) * sizeof(*Modes));
+    if (Chosen == MAXUINT32 || Paths == NULL || Modes == NULL)
+    {
+        skip("no connected monitor outside the desktop\n");
+    }
+    else
+    {
+        memcpy(Paths, Active, ActiveCount * sizeof(*Paths));
+        memcpy(Modes, ActiveModes, ActiveModeCount * sizeof(*Modes));
+        Paths[ActiveCount] = All[Chosen];
+        Paths[ActiveCount].flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        Paths[ActiveCount].sourceInfo.modeInfoIdx = ActiveModeCount;
+        Paths[ActiveCount].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        Modes[ActiveModeCount].infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        Modes[ActiveModeCount].id = All[Chosen].sourceInfo.id;
+        Modes[ActiveModeCount].adapterId = All[Chosen].sourceInfo.adapterId;
+        Modes[ActiveModeCount].sourceMode.width = 1024;
+        Modes[ActiveModeCount].sourceMode.height = 768;
+        Modes[ActiveModeCount].sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        Modes[ActiveModeCount].sourceMode.position.x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        for (Other = 0; Other < ActiveModeCount; Other++)
+        {
+            if (Modes[Other].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE &&
+                Modes[Other].sourceMode.position.x == 0 && Modes[Other].sourceMode.position.y == 0)
+            {
+                Modes[Other].sourceMode.width = 65535;
+                Modes[Other].sourceMode.height = 65535;
+            }
+        }
+        Result = pSetDisplayConfig(ActiveCount + 1, Paths, ActiveModeCount + 1, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        ok(Result != ERROR_SUCCESS, "a main display mode of 65535x65535 was applied\n");
+        ok(GetSystemMetrics(SM_CMONITORS) == Monitors && GetSystemMetrics(SM_CXSCREEN) == Width,
+           "a refused topology left %d monitors, the main one %d wide (was %d, %d)\n", GetSystemMetrics(SM_CMONITORS),
+           GetSystemMetrics(SM_CXSCREEN), Monitors, Width);
+    }
+    HeapFree(GetProcessHeap(), 0, Paths);
+    HeapFree(GetProcessHeap(), 0, Modes);
+    FreePaths(All, AllModes);
+    FreePaths(Active, ActiveModes);
+}
+
+static void
 TestStagedMainDetach(void)
 {
     DISPLAY_DEVICEW Device, Main, Other;
@@ -1780,6 +1858,7 @@ START_TEST(MultiMonitor)
     TestDisplayDcAfterDetach();
     TestMainDisplayLeaves();
     TestStagedMainDetach();
+    TestSetDisplayConfigRollback();
     TestSetDisplayConfigExtend(LAYOUT_EXTEND);
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
     TestSetDisplayConfigExtend(LAYOUT_CLONE);

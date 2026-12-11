@@ -981,14 +981,85 @@ DisplayConfigDetach(
     return ERROR_GEN_FAILURE;
 }
 
+static LONG
+DisplayConfigApplyAll(
+    const DISPLAYCONFIG_LOCAL_PATH *Paths,
+    int Count,
+    const DISPLAYCONFIG_LOCAL_PATH **Chosen,
+    const DISPLAYCONFIG_MODE_INFO **Sources,
+    UINT32 path_info_count,
+    DWORD ChangeFlags,
+    BOOL bDetach)
+{
+    UINT32 Index, Pass;
+    LONG Result;
+    int Local;
+
+    /* Displays join the desktop before the others move, so that the desktop never runs out of displays */
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        for (Index = 0; Index < path_info_count; Index++)
+        {
+            if (Sources[Index] == NULL || Chosen[Index]->Active != (Pass != 0))
+                continue;
+            Result = DisplayConfigApplySource(Chosen[Index], &Sources[Index]->sourceMode, ChangeFlags);
+            if (Result != ERROR_SUCCESS)
+                return Result;
+        }
+    }
+
+    for (Local = 0; bDetach && Local < Count; Local++)
+    {
+        BOOL Kept = FALSE;
+
+        for (Index = 0; Index < path_info_count && !Kept; Index++)
+            Kept = Chosen[Index] != NULL && lstrcmpiW(Chosen[Index]->GdiDeviceName, Paths[Local].GdiDeviceName) == 0;
+        if (Kept)
+            continue;
+        Result = DisplayConfigDetach(Paths[Local].GdiDeviceName, ChangeFlags);
+        if (Result != ERROR_SUCCESS)
+            return Result;
+    }
+    return ERROR_SUCCESS;
+}
+
+static VOID
+DisplayConfigRestore(
+    const DISPLAYCONFIG_LOCAL_PATH *Paths,
+    int Count,
+    const DEVMODEW *Saved,
+    const DISPLAYCONFIG_LOCAL_PATH **Chosen,
+    UINT32 path_info_count,
+    DWORD ChangeFlags)
+{
+    DEVMODEW Mode;
+    UINT32 Index;
+    int Local;
+
+    for (Local = 0; Local < Count; Local++)
+    {
+        if (Saved[Local].dmSize == 0)
+            continue;
+        Mode = Saved[Local];
+        if (ChangeDisplaySettingsExW(Paths[Local].GdiDeviceName, &Mode, NULL, ChangeFlags, NULL) != DISP_CHANGE_SUCCESSFUL)
+            WARN("could not put %s back\n", debugstr_w(Paths[Local].GdiDeviceName));
+    }
+    for (Index = 0; Index < path_info_count; Index++)
+    {
+        if (Chosen[Index] != NULL && !Chosen[Index]->Active)
+            (VOID)DisplayConfigDetach(Chosen[Index]->GdiDeviceName, ChangeFlags);
+    }
+}
+
 LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *path_info, UINT32 mode_info_count,
         DISPLAYCONFIG_MODE_INFO *mode_info, UINT32 flags)
 {
     DISPLAYCONFIG_LOCAL_PATH *Paths;
     const DISPLAYCONFIG_LOCAL_PATH **Chosen = NULL;
     const DISPLAYCONFIG_MODE_INFO **Sources = NULL;
+    DEVMODEW *Saved = NULL;
     DWORD ChangeFlags;
-    UINT32 Index, Other, ModeIndex, Total, Pass;
+    UINT32 Index, Other, ModeIndex, Total;
     LONG Result = ERROR_SUCCESS;
     int Count, Local;
 
@@ -1086,33 +1157,34 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
         }
     }
 
-    /* Displays join the desktop before the others move, so that the desktop never runs out of displays */
-    for (Pass = 0; Pass < 2; Pass++)
+    if (flags & SDC_VALIDATE)
     {
-        for (Index = 0; Index < path_info_count; Index++)
-        {
-            if (Sources[Index] == NULL || Chosen[Index]->Active != (Pass != 0))
-                continue;
-            Result = DisplayConfigApplySource(Chosen[Index], &Sources[Index]->sourceMode, ChangeFlags);
-            if (Result != ERROR_SUCCESS)
-                goto Done;
-        }
+        Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
+        goto Done;
     }
-
+    Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, CDS_TEST, FALSE);
+    if (Result != ERROR_SUCCESS)
+        goto Done;
+    Saved = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, max(Count, 1) * sizeof(*Saved));
+    if (Saved == NULL)
+    {
+        Result = ERROR_NOT_ENOUGH_MEMORY;
+        goto Done;
+    }
     for (Local = 0; Local < Count; Local++)
     {
-        BOOL Kept = FALSE;
-
-        for (Index = 0; Index < path_info_count && !Kept; Index++)
-            Kept = Chosen[Index] != NULL && lstrcmpiW(Chosen[Index]->GdiDeviceName, Paths[Local].GdiDeviceName) == 0;
-        if (Kept)
-            continue;
-        Result = DisplayConfigDetach(Paths[Local].GdiDeviceName, ChangeFlags);
-        if (Result != ERROR_SUCCESS)
-            goto Done;
+        Saved[Local].dmSize = sizeof(Saved[Local]);
+        if (!EnumDisplaySettingsExW(Paths[Local].GdiDeviceName, ENUM_CURRENT_SETTINGS, &Saved[Local], 0))
+            Saved[Local].dmSize = 0;
+        else
+            Saved[Local].dmFields |= DM_POSITION;
     }
+    Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
+    if (Result != ERROR_SUCCESS)
+        DisplayConfigRestore(Paths, Count, Saved, Chosen, path_info_count, ChangeFlags);
 
 Done:
+    HeapFree(GetProcessHeap(), 0, Saved);
     HeapFree(GetProcessHeap(), 0, Sources);
     HeapFree(GetProcessHeap(), 0, Chosen);
     DisplayConfigFreePaths(Paths);
