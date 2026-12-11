@@ -483,7 +483,8 @@ InterpretInteractive(VOID)
         ConPuts(StdOut, L">");
 
         /* Get input from the user. */
-        fgetws(input_line, MAX_STRING_SIZE, stdin);
+        if (!fgetws(input_line, MAX_STRING_SIZE, stdin))
+            break;
 
         ptr = input_line;
         while (*ptr != 0)
