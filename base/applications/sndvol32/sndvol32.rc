@@ -17,6 +17,15 @@ IDI_MAINAPP ICON "resources/sndvol32.ico"
 IDI_SPEAKER_LEFT ICON "resources/speaker_left.ico"
 IDI_SPEAKER_RIGHT ICON "resources/speaker_right.ico"
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_PROPERTIES, "wrench_16_regular\0",
+    IDM_ADVANCED_CONTROLS, "options_16_regular\0",
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDM_HELP_TOPICS, "question_circle_16_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

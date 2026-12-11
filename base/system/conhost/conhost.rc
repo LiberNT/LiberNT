@@ -118,3 +118,16 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
 /* @makedep: conhost.manifest */
 1 RT_MANIFEST conhost.manifest
+
+MENUGLYPHS RCDATA
+BEGIN
+    IDS_MARK, "cursor_20_regular\0",
+    IDS_COPY, "copy_16_regular\0",
+    IDS_PASTE, "clipboard_paste_16_regular\0",
+    IDS_SELECTALL, "select_all_on_16_regular\0",
+    IDS_SCROLL, "arrow_sort_16_regular\0",
+    IDS_SEARCH, "search_16_regular\0",
+    IDS_DEFAULT, "settings_16_regular\0",
+    IDS_PROPERTIES, "wrench_16_regular\0",
+    IDS_MARK, ">edit_16_regular\0"
+END

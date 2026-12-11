@@ -216,6 +216,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     CString strOpen((LPCSTR)IDS_PWR_PROPERTIES);
     HMENU hPopup = CreatePopupMenu();
     AppendMenuW(hPopup, MF_STRING, IDS_PWR_PROPERTIES, strOpen);
+    ShellFrame::SetMenuGlyph(hPopup, IDS_PWR_PROPERTIES, FALSE, L"settings_16_regular");
     SetMenuDefaultItem(hPopup, IDS_PWR_PROPERTIES, FALSE);
 
     SetForegroundWindow(pSysTray->GetHWnd());
@@ -252,6 +253,7 @@ PowerSchemesEnumProc(
 
     if (AppendMenuW(PowerSchemeContext->hPopup, MF_STRING, uiIndex + 1, sName))
     {
+        ShellFrame::SetMenuGlyph(PowerSchemeContext->hPopup, uiIndex + 1, FALSE, L"flash_16_regular");
         if (PowerSchemeContext->uiFirst == 0)
             PowerSchemeContext->uiFirst = uiIndex + 1;
 

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 #include <ndk/iofuncs.h>
 #include <taskbarpinlock.h>
 #include <taskbarpinicon.h>
@@ -483,6 +484,8 @@ CStartMenuPin::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UI
     {
         return HRESULT_FROM_WIN32(GetLastError());
     }
+    ShellFrame::SetMenuGlyph(hMenu, idCmdFirst + IDC_TASKBAR_PIN, FALSE,
+                             bPinned ? L"pin_off_16_regular" : L"pin_16_regular");
     m_HasCommand = TRUE;
     m_Unpin = bPinned;
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 1);
