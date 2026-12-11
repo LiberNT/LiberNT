@@ -160,6 +160,15 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorDeparted(
     return MonitorAnnounced && !Connected;
 }
 
+/* A source that leaves the desktop stops showing its last frame; one without a committed path shows nothing already. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSetsSourceVisibility(
+    _In_ BOOLEAN VidPnCommitted,
+    _In_ BOOLEAN SourceInRange,
+    _In_ BOOLEAN MiniportSetsVisibility)
+{
+    return VidPnCommitted && SourceInRange && MiniportSetsVisibility;
+}
+
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSessionHearsMonitorEvent(
     _In_ BOOLEAN VidPnCommitted,
     _In_ BOOLEAN HeadlessDesktop)

@@ -5257,6 +5257,41 @@ DxgkpPointerControl(
 #define DXGKP_MONITOR_STATE_ACTIVE      0x00000001UL
 #define DXGKP_MONITOR_STATE_ATTACHED    0x00000002UL
 
+static NTSTATUS
+DxgkpSetSourceOnDesktop(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ BOOLEAN OnDesktop)
+{
+    DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
+    NTSTATUS Status = STATUS_DELETE_PENDING;
+
+    PAGED_CODE();
+    if (Adapter == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    if (!DxgkHotPlugWorkCoreSetsSourceVisibility(Adapter->VidPnCommitted,
+                                                 VidPnSourceId < Adapter->NumberOfVideoPresentSources && VidPnSourceId < 32,
+                                                 DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL))
+    {
+        return STATUS_SUCCESS;
+    }
+    /* FIXME: Windows deactivates the path of a source that leaves the desktop; a source without a path lists no modes here, so it is only hidden */
+    if (!OnDesktop)
+        InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
+    if (!DxgkBeginKmdTransaction(Adapter))
+        return STATUS_DELETE_PENDING;
+    if (DxgkAcquireKmdCall(Adapter))
+    {
+        RtlZeroMemory(&Visibility, sizeof(Visibility));
+        Visibility.VidPnSourceId = VidPnSourceId;
+        Visibility.Visible = OnDesktop;
+        Status = DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility)(Adapter->MiniportDeviceContext, &Visibility);
+        DxgkReleaseKmdCall(Adapter);
+    }
+    DxgkEndKmdTransaction(Adapter);
+    return Status;
+}
+
 static BOOLEAN
 DxgkpSourceHasMonitor(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5660,6 +5695,16 @@ DxgkpDisplayDispatch(
             Status = DxgkVidPnSetVideoMode(Adapter, D3DDDI_ID_ALL, Mode->RequestedMode);
             break;
         }
+
+        case IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP:
+            if (Irp->RequestorMode != KernelMode)
+                Status = STATUS_ACCESS_DENIED;
+            else if (Irp->AssociatedIrp.SystemBuffer == NULL ||
+                     Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG))
+                Status = STATUS_BUFFER_TOO_SMALL;
+            else
+                Status = DxgkpSetSourceOnDesktop(Adapter, 0, *(PULONG)Irp->AssociatedIrp.SystemBuffer != 0);
+            break;
 
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
         {
@@ -6729,6 +6774,13 @@ DxgkpSourceDisplayControl(
             *(PULONG)Buffer = DxgkpSourceHasMonitor(Adapter, Display->VidPnSourceId);
             *BytesReturned = sizeof(ULONG);
             return STATUS_SUCCESS;
+
+        case IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP:
+            if (RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (Buffer == NULL || InputLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            return DxgkpSetSourceOnDesktop(Adapter, Display->VidPnSourceId, *(PULONG)Buffer != 0);
 
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
             if (Buffer == NULL || OutputLength < sizeof(PVOID))

@@ -987,6 +987,17 @@ UserNotifyDisplayChange(
     _In_ WORD OrigBC,
     _In_ DWORD flags);
 
+static VOID
+UserSetDisplayOnDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ BOOL bOnDesktop)
+{
+    ULONG ulOnDesktop = bOnDesktop ? 1 : 0, cbReturned;
+
+    (VOID)EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP,
+                             &ulOnDesktop, sizeof(ulOnDesktop), NULL, 0, &cbReturned);
+}
+
 static BOOL
 UserDetachDisplay(
     _In_ PPDEVOBJ ppdevDisplay)
@@ -1010,6 +1021,8 @@ UserDetachDisplay(
 
     ASSERT(gpmdev->ppdevGlobal == ppdevGlobal);
     ASSERT(bSingle == (gpmdev->cDev == 1));
+    if (ppdevDisplay->pGraphicsDevice != NULL)
+        UserSetDisplayOnDesktop(ppdevDisplay->pGraphicsDevice, FALSE);
     UserDetachMonitor((HDEV)ppdevDisplay);
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevRemaining, (HDEV)ppdevGlobal);
@@ -1168,6 +1181,8 @@ UserChangeDisplayTopology(
         return TRUE;
     }
 
+    if (!bOnDesktop && !(flags & CDS_TEST))
+        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
     if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm, &newDevMode, FALSE))
     {
         if (ppdev != NULL)
