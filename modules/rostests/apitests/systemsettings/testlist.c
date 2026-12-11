@@ -2,17 +2,51 @@
 #include <apitest.h>
 
 extern void func_AddAccountMembership(void);
+extern void func_ContentScrollBar(void);
 extern void func_RemoteDesktopPage(void);
+extern void func_SettingsCaption(void);
+extern void func_ThemeRepaint(void);
 extern void func_SettingsChoiceCommit(void);
+extern void func_SettingsChrome(void);
 extern void func_SettingsColdFocus(void);
+extern void func_SettingsCrumbs(void);
+extern void func_SettingsGlassBand(void);
+extern void func_SettingsGlassText(void);
+extern void func_SettingsDefaultBand(void);
+extern void func_SettingsHero(void);
+extern void func_SettingsControls(void);
+extern void func_SettingsNavSelection(void);
+extern void func_SettingsRows(void);
 extern void func_ThemeChoice(void);
+extern void func_ThemeParts(void);
+extern void func_ThemePick(void);
+extern void func_ThemeSysColors(void);
+extern void func_ThemeAccent(void);
+extern void func_SystemPage(void);
 
 const struct test winetest_testlist[] =
 {
     { "AddAccountMembership", func_AddAccountMembership },
+    { "ContentScrollBar", func_ContentScrollBar },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
+    { "SettingsCaption", func_SettingsCaption },
+    { "ThemeRepaint", func_ThemeRepaint },
     { "SettingsChoiceCommit", func_SettingsChoiceCommit },
+    { "SettingsChrome", func_SettingsChrome },
     { "SettingsColdFocus", func_SettingsColdFocus },
+    { "SettingsCrumbs", func_SettingsCrumbs },
+    { "SettingsGlassBand", func_SettingsGlassBand },
+    { "SettingsGlassText", func_SettingsGlassText },
+    { "SettingsDefaultBand", func_SettingsDefaultBand },
+    { "SettingsHero", func_SettingsHero },
+    { "SettingsControls", func_SettingsControls },
+    { "SettingsNavSelection", func_SettingsNavSelection },
+    { "SettingsRows", func_SettingsRows },
     { "ThemeChoice", func_ThemeChoice },
+    { "ThemeParts", func_ThemeParts },
+    { "ThemePick", func_ThemePick },
+    { "ThemeSysColors", func_ThemeSysColors },
+    { "ThemeAccent", func_ThemeAccent },
+    { "SystemPage", func_SystemPage },
     { 0, 0 }
 };

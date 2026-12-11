@@ -87,6 +87,14 @@ enum class PageId
     Count
 };
 
+#define SWATCH_CONIC ((COLORREF)0xFF000000)
+
+enum class ChoiceStyle
+{
+    List,
+    Swatches
+};
+
 enum class RowKind
 {
     Hero,
@@ -237,6 +245,14 @@ private:
 
 }
 
+struct HeroTile
+{
+    LPCWSTR Icon = NULL;
+    std::wstring Title;
+    std::wstring Detail;
+    PageId Target = PageId::None;
+};
+
 struct SettingRow
 {
     RowKind Kind = RowKind::Info;
@@ -251,6 +267,8 @@ struct SettingRow
     bool Live = false;
     bool Bar = false;
     std::vector<std::wstring> Options;
+    ChoiceStyle Style = ChoiceStyle::List;
+    std::vector<COLORREF> Colors;
     int Selected = -1;
     int Min = 0;
     int Max = 100;
@@ -263,6 +281,8 @@ struct SettingRow
     Settings::RowCallback<void> Change;
     Settings::RowCallback<void> Invoke;
     Settings::RowCallback<std::wstring> Label;
+    bool Device = false;
+    std::vector<HeroTile> Tiles;
 };
 
 struct SettingGroup
@@ -384,6 +404,7 @@ bool ApplyPointer(PointerStyle style, COLORREF color, int size);
 void BuildSystem(PageBuilder &page);
 void BuildDisplay(PageBuilder &page);
 void BuildSound(PageBuilder &page);
+bool AddOutputAudioRows(PageBuilder &page);
 void BuildPower(PageBuilder &page);
 void BuildStorage(PageBuilder &page);
 void BuildMultitasking(PageBuilder &page);
@@ -428,5 +449,6 @@ void BuildController(PageBuilder &page);
 void BuildAccessibility(PageBuilder &page);
 void BuildPrivacy(PageBuilder &page);
 void BuildUpdate(PageBuilder &page);
+std::wstring UpdateStatus();
 
 extern HINSTANCE Instance;
