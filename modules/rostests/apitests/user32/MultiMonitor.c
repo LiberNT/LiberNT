@@ -1129,7 +1129,7 @@ HasSavedAttachment(PCWSTR DeviceKey)
     return Error == ERROR_SUCCESS;
 }
 
-/* Every monitor joins the desktop at start, next to the others, unless a display was arranged before; the new ones leave again afterwards */
+/* Every monitor joins the desktop at start, duplicating the main display or next to the others, unless a display was arranged before; the new ones leave again afterwards */
 static void
 TestNewDisplayExtends(void)
 {
@@ -1203,7 +1203,9 @@ TestNewDisplayExtends(void)
     for (Index = 0; Index < Count; Index++)
     {
         for (Other = 0; Other < Index; Other++)
-            ok(!IntersectRect(&Overlap, &Rects[Index], &Rects[Other]), "%ls at %s overlaps %ls at %s\n", Names[Index],
+            ok(!IntersectRect(&Overlap, &Rects[Index], &Rects[Other]) ||
+               (EqualRect(&Rects[Index], &Rects[Other]) && Rects[Index].left == 0 && Rects[Index].top == 0),
+               "%ls at %s overlaps %ls at %s\n", Names[Index],
                wine_dbgstr_rect(&Rects[Index]), Names[Other], wine_dbgstr_rect(&Rects[Other]));
     }
     if (NewCount == 0)
@@ -1247,6 +1249,40 @@ TestNewDisplayDuplicates(void)
     ok(Position.x == 0 && Position.y == 0, "a duplicate went to (%ld,%ld)\n", Position.x, Position.y);
     ok(!MultiLayoutPlaceNew(NULL, 0, 1920, 1080, &Position), "a display duplicated an empty desktop\n");
     ok(Position.x == 0 && Position.y == 0, "the first display went to (%ld,%ld)\n", Position.x, Position.y);
+}
+
+static void
+TestCloneModeChoice(void)
+{
+    static const MULTI_LAYOUT_MODE Listed[] =
+    {
+        { 1280, 1024, 32, 60, FALSE },
+        { 1920, 1080, 32, 24, FALSE },
+        { 1920, 1080, 32, 60, TRUE },
+        { 1920, 1080, 16, 60, FALSE },
+        { 1920, 1080, 32, 60, FALSE },
+        { 1920, 1080, 32, 50, FALSE },
+    };
+    static const MULTI_LAYOUT_MODE Interlaced[] = { { 1920, 1080, 32, 60, TRUE }, { 1920, 1080, 32, 30, FALSE } };
+    MULTI_LAYOUT_MODE Main = { 1920, 1080, 32, 60, FALSE };
+    ULONG i, Best, Score;
+
+    for (i = 0, Best = MAXDWORD, Score = 0; i < ARRAYSIZE(Listed); i++)
+    {
+        if (MultiLayoutBetterCloneMode(&Listed[i], &Main, &Score))
+            Best = i;
+    }
+    ok(Best == 4, "the duplicate took listed mode %lu, not 1920x1080 at 60 Hz progressive\n", Best);
+    for (i = 0, Best = MAXDWORD, Score = 0; i < ARRAYSIZE(Interlaced); i++)
+    {
+        if (MultiLayoutBetterCloneMode(&Interlaced[i], &Main, &Score))
+            Best = i;
+    }
+    ok(Best == 1, "the duplicate took listed mode %lu, not the progressive one\n", Best);
+    Score = 0;
+    ok(!MultiLayoutBetterCloneMode(&Listed[0], &Main, &Score), "a mode of another size was taken to duplicate\n");
+    ok(!MultiLayoutBetterCloneMode(&Listed[3], &Main, &Score), "a mode of another depth was taken to duplicate\n");
+    ok(Score == 0, "a refused mode scored %lu\n", Score);
 }
 
 static void
@@ -1401,6 +1437,7 @@ START_TEST(MultiMonitor)
     TestSavedDisplayWithoutMonitor();
     TestBootLayoutRepair();
     TestNewDisplayDuplicates();
+    TestCloneModeChoice();
     TestMonitorLeaves();
     TestSnapEdges();
     TestPickDuplicatedMonitor();

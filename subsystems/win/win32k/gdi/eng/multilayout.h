@@ -161,6 +161,32 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
         Displays[i] = Displays[Clone[i]];
 }
 
+typedef struct _MULTI_LAYOUT_MODE
+{
+    LONG Width;
+    LONG Height;
+    ULONG BitsPerPel;
+    ULONG Frequency;
+    BOOL Interlaced;
+} MULTI_LAYOUT_MODE;
+
+#define MULTI_LAYOUT_BEST_CLONE 3
+
+/* A mode that duplicates the main display: its size and depth, progressive before interlaced, its refresh rate first */
+static __inline BOOL
+MultiLayoutBetterCloneMode(const MULTI_LAYOUT_MODE *Mode, const MULTI_LAYOUT_MODE *Main, ULONG *BestScore)
+{
+    ULONG Score;
+
+    if (Mode->Width != Main->Width || Mode->Height != Main->Height || Mode->BitsPerPel != Main->BitsPerPel)
+        return FALSE;
+    Score = Mode->Interlaced ? 1 : (Mode->Frequency == Main->Frequency ? MULTI_LAYOUT_BEST_CLONE : 2);
+    if (Score <= *BestScore)
+        return FALSE;
+    *BestScore = Score;
+    return TRUE;
+}
+
 /* A display joining the desktop duplicates the display at the origin when it shows the same size, else extends it to the right. */
 static __inline BOOL
 MultiLayoutPlaceNew(const RECTL *Displays, ULONG Count, LONG Width, LONG Height, POINTL *Position)

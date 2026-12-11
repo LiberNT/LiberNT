@@ -1240,12 +1240,8 @@ UserNewDisplayMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _Out_ PDEVMODEW pdm)
 {
-    PDEVMODEW pdmDefault = NULL, pdmListed;
+    PDEVMODEW pdmDefault = NULL;
     DEVMODEW dmEmpty;
-    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
-    POINTL ptl;
-    LONG cxOrigin = 0, cyOrigin = 0;
-    ULONG i, cDev;
 
     ASSERT(gpmdev != NULL);
     if (!EngpIsNewDisplay(pGraphicsDevice))
@@ -1255,41 +1251,11 @@ UserNewDisplayMode(
     if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmEmpty, &pdmDefault, TRUE))
         return FALSE;
     ASSERT(pdmDefault->dmSize >= sizeof(DEVMODEW));
-    cDev = min(gpmdev->cDev, MULTI_LAYOUT_MAX_DISPLAYS);
-    for (i = 0; i < cDev; i++)
-    {
-        MultiDisplayRect(gpmdev->dev[i].ppdev, &arcl[i]);
-        if (arcl[i].left == 0 && arcl[i].top == 0)
-        {
-            cxOrigin = arcl[i].right;
-            cyOrigin = arcl[i].bottom;
-        }
-    }
     RtlCopyMemory(pdm, pdmDefault, sizeof(*pdm));
     ExFreePoolWithTag(pdmDefault, GDITAG_DEVMODE);
     pdm->dmSize = sizeof(*pdm);
     pdm->dmDriverExtra = 0;
-    for (i = 0; cxOrigin != 0 && EngpBuildDetachedModeList(pGraphicsDevice, FALSE) &&
-                NT_SUCCESS(EngpCaptureListedMode(pGraphicsDevice, i, TRUE, 0, &pdmListed)); i++)
-    {
-        BOOL bMatch = (LONG)pdmListed->dmPelsWidth == cxOrigin && (LONG)pdmListed->dmPelsHeight == cyOrigin &&
-                      pdmListed->dmBitsPerPel == pdm->dmBitsPerPel;
-
-        if (bMatch)
-        {
-            pdm->dmPelsWidth = pdmListed->dmPelsWidth;
-            pdm->dmPelsHeight = pdmListed->dmPelsHeight;
-            pdm->dmDisplayFrequency = pdmListed->dmDisplayFrequency;
-            pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-        }
-        ExFreePoolWithTag(pdmListed, GDITAG_DEVMODE);
-        if (bMatch)
-            break;
-    }
-    (VOID)MultiLayoutPlaceNew(arcl, cDev, (LONG)pdm->dmPelsWidth, (LONG)pdm->dmPelsHeight, &ptl);
-    pdm->dmPosition = ptl;
-    pdm->dmFields |= DM_POSITION;
-    return (pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT);
+    return MDEVOBJ_bNewDisplayMode(gpmdev, pGraphicsDevice, pdm);
 }
 
 /* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
