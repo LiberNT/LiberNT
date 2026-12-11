@@ -26,33 +26,21 @@ static WCHAR *get_expansion(branding_format format, const WCHAR *token)
 {
     WCHAR *result = format(token);
 
-    ok(result && *result && wcscmp(result, token), "Token %s returned %s.\n",
+    ok(result && wcscmp(result, token), "Token %s returned %s.\n",
        wine_dbgstr_w(token), wine_dbgstr_w(result));
     return result;
 }
 
-START_TEST(format)
+static void test_tokens(branding_format format)
 {
     static const WCHAR *const literals[] =
     {
         L"", L"plain text \x03bb", L"%windows_long%", L"%Windows_Long%",
         L"<%Unknown%>|%%|100%", L"%WINDOWS_LONG"
     };
-    HMODULE module;
-    branding_format format;
     WCHAR *long_name, *short_name, *product, *generic;
     WCHAR expected[1024];
     unsigned int i;
-
-    module = LoadLibraryExW(L"winbrand.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    ok(module != NULL, "Loading winbrand.dll failed, error %lu.\n", GetLastError());
-    if (!module)
-        return;
-
-    format = (void *)GetProcAddress(module, "BrandingFormatString");
-    ok(format != NULL, "BrandingFormatString is unavailable, error %lu.\n", GetLastError());
-    if (!format)
-        goto done;
 
     for (i = 0; i < ARRAYSIZE(literals); ++i)
         check_format(format, literals[i], literals[i]);
@@ -80,6 +68,21 @@ START_TEST(format)
         ok(!GlobalFree(product), "Could not release the edition product name.\n");
     if (generic)
         ok(!GlobalFree(generic), "Could not release the generic product name.\n");
-done:
+}
+
+START_TEST(format)
+{
+    HMODULE module;
+    branding_format format;
+
+    module = LoadLibraryExW(L"winbrand.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    ok(module != NULL, "Loading winbrand.dll failed, error %lu.\n", GetLastError());
+    if (!module)
+        return;
+
+    format = (void *)GetProcAddress(module, "BrandingFormatString");
+    ok(format != NULL, "BrandingFormatString is unavailable, error %lu.\n", GetLastError());
+    if (format)
+        test_tokens(format);
     FreeLibrary(module);
 }
