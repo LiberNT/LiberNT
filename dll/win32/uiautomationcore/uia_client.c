@@ -4103,7 +4103,7 @@ static HRESULT uia_get_children_cache(HUIANODE huianode, struct UiaCacheRequest 
     {
         BSTR elem_struct = NULL;
 
-        hr = UiaGetUpdatedCache(nodes.nodes[i], &elem_req, NormalizeState_None, NULL, &reqs[i], &elem_struct);
+        hr = uia_get_updated_cache(nodes.nodes[i], &elem_req, NormalizeState_None, NULL, &reqs[i], &elem_struct);
         if (SUCCEEDED(hr))
             hr = bstrcat_realloc(&str, elem_struct);
         SysFreeString(elem_struct);
@@ -4145,7 +4145,7 @@ static HRESULT uia_get_element_and_children_cache(HUIANODE huianode, struct UiaC
     assert(cache_req->Scope == (TreeScope_Element | TreeScope_Children));
 
     req.Scope = TreeScope_Element;
-    hr = UiaGetUpdatedCache(huianode, &req, NormalizeState_None, NULL, &reqs[0], &elem_struct);
+    hr = uia_get_updated_cache(huianode, &req, NormalizeState_None, NULL, &reqs[0], &elem_struct);
     if (FAILED(hr))
         goto exit;
 
@@ -4194,7 +4194,7 @@ exit:
 /***********************************************************************
  *          UiaGetUpdatedCache (uiautomationcore.@)
  */
-HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
+HRESULT uia_get_updated_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
         struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
@@ -4202,6 +4202,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     SAFEARRAYBOUND sabound[2];
     HUIANODE ret_node;
     SAFEARRAY *sa;
+    BOOL has_pattern = FALSE;
     LONG idx[2];
     HRESULT hr;
     VARIANT v;
@@ -4226,17 +4227,18 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
         return E_NOTIMPL;
     }
 
-    if (cache_req->cPatterns && cache_req->pPatterns)
-        FIXME("Pattern caching currently unimplemented\n");
+    if (cache_req->cProperties < 0 || cache_req->cPatterns < 0 ||
+            cache_req->cProperties > INT_MAX - 1 - cache_req->cPatterns ||
+            (cache_req->cProperties && !cache_req->pProperties) ||
+            (cache_req->cPatterns && !cache_req->pPatterns))
+        return E_INVALIDARG;
 
-    if (cache_req->cProperties && cache_req->pProperties)
-    {
-        for (i = 0; i < cache_req->cProperties; i++)
-        {
-            if (!uia_prop_info_from_id(cache_req->pProperties[i]))
-                return E_INVALIDARG;
-        }
-    }
+    for (i = 0; i < cache_req->cProperties; i++)
+        if (!uia_prop_info_from_id(cache_req->pProperties[i]))
+            return E_INVALIDARG;
+    for (i = 0; i < cache_req->cPatterns; i++)
+        if (!uia_pattern_info_from_id(cache_req->pPatterns[i]))
+            return E_INVALIDARG;
 
     switch (normalize_state)
     {
@@ -4264,7 +4266,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     if (!ret_node)
     {
         *tree_struct = SysAllocString(L"");
-        return S_OK;
+        return *tree_struct ? S_OK : E_OUTOFMEMORY;
     }
 
 #ifdef __REACTOS__
@@ -4284,7 +4286,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
 #endif
 
     sabound[0].cElements = 1;
-    sabound[1].cElements = 1 + cache_req->cProperties;
+    sabound[1].cElements = 1 + cache_req->cProperties + cache_req->cPatterns;
     sabound[0].lLbound = sabound[1].lLbound = 0;
     if (!(sa = SafeArrayCreate(VT_VARIANT, 2, sabound)))
     {
@@ -4293,21 +4295,17 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
         goto exit;
     }
 
-    get_variant_for_node(ret_node, &v);
-    idx[0] = idx[1] = 0;
-
-    hr = SafeArrayPutElement(sa, idx, &v);
-    if (FAILED(hr))
-        goto exit;
-
     idx[0] = 0;
-    VariantClear(&v);
     for (i = 0; i < cache_req->cProperties; i++)
     {
+        VariantInit(&v);
         hr = UiaGetPropertyValue(ret_node, cache_req->pProperties[i], &v);
         /* Don't fail on unimplemented properties. */
         if (FAILED(hr) && hr != E_NOTIMPL)
+        {
+            VariantClear(&v);
             goto exit;
+        }
 
         idx[1] = 1 + i;
         hr = SafeArrayPutElement(sa, idx, &v);
@@ -4316,23 +4314,136 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
             goto exit;
     }
 
-    *out_req = sa;
-    *tree_struct = SysAllocString(L"P)");
-
-exit:
-    if (FAILED(hr))
+    for (i = 0; i < cache_req->cPatterns; i++)
     {
-        SafeArrayDestroy(sa);
-        UiaNodeRelease(ret_node);
+        IUnknown *provider = NULL;
+
+        hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)ret_node, cache_req->pPatterns[i], &provider);
+        if (SUCCEEDED(hr) && provider)
+        {
+            has_pattern = TRUE;
+            idx[1] = 1 + cache_req->cProperties + i;
+            V_VT(&v) = VT_UNKNOWN;
+            V_UNKNOWN(&v) = provider;
+            hr = SafeArrayPutElement(sa, idx, &v);
+        }
+        if (provider)
+            IUnknown_Release(provider);
+        if (FAILED(hr))
+            goto exit;
     }
 
+    if (cache_req->automationElementMode == AutomationElementMode_Full || has_pattern)
+    {
+        idx[1] = 0;
+        V_VT(&v) = VT_UNKNOWN;
+        V_UNKNOWN(&v) = (IUnknown *)ret_node;
+        hr = SafeArrayPutElement(sa, idx, &v);
+        if (FAILED(hr))
+            goto exit;
+    }
+
+    if (!(*tree_struct = SysAllocString(L"P)")))
+    {
+        hr = E_OUTOFMEMORY;
+        goto exit;
+    }
+    *out_req = sa;
+    sa = NULL;
+    hr = S_OK;
+
+exit:
+    SafeArrayDestroy(sa);
+    UiaNodeRelease(ret_node);
     return hr;
+}
+
+static void uia_cache_export_handle(VARIANT *value)
+{
+    UINT_PTR handle;
+
+    if (V_VT(value) != VT_UNKNOWN)
+        return;
+
+    handle = (UINT_PTR)V_UNKNOWN(value);
+    if (sizeof(handle) == sizeof(LONGLONG))
+    {
+        V_VT(value) = VT_I8;
+        V_I8(value) = handle;
+    }
+    else
+    {
+        V_VT(value) = VT_I4;
+        V_I4(value) = handle;
+    }
+}
+
+HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache)
+{
+    VARIANT *values;
+    LONG lower, rows, row;
+    HRESULT hr;
+    int i;
+
+    if (!cache)
+        return S_OK;
+    hr = get_safearray_dim_bounds(cache, 1, &lower, &rows);
+    if (FAILED(hr))
+        return hr;
+    hr = SafeArrayAccessData(cache, (void **)&values);
+    if (FAILED(hr))
+        return hr;
+
+    for (row = 0; row < rows; row++)
+        uia_cache_export_handle(&values[row]);
+    for (i = 0; i < request->cPatterns; i++)
+    {
+        VARIANT *column = values + (1 + request->cProperties + i) * (SIZE_T)rows;
+
+        for (row = 0; row < rows; row++)
+            uia_cache_export_handle(&column[row]);
+    }
+    SafeArrayUnaccessData(cache);
+    return S_OK;
+}
+
+static HRESULT uia_export_cache(const struct UiaCacheRequest *request, SAFEARRAY **cache, BSTR *tree)
+{
+    HRESULT hr = uia_cache_export_handles(request, *cache);
+
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*cache);
+        SysFreeString(*tree);
+        *cache = NULL;
+        *tree = NULL;
+    }
+    return hr;
+}
+
+HRESULT WINAPI UiaGetUpdatedCache(HUIANODE node, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
+        struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    HRESULT hr = uia_get_updated_cache(node, cache_req, normalize_state, normalize_cond, out_req, tree_struct);
+
+    if (SUCCEEDED(hr))
+        hr = uia_export_cache(cache_req, out_req, tree_struct);
+    return hr;
+}
+
+BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT pattern)
+{
+    if (!pattern)
+        return FALSE;
+
+    IUnknown_Release((IUnknown *)pattern);
+    return TRUE;
 }
 
 /***********************************************************************
  *          UiaNavigate (uiautomationcore.@)
  */
-HRESULT WINAPI UiaNavigate(HUIANODE huianode, enum NavigateDirection dir, struct UiaCondition *nav_condition,
+HRESULT uia_navigate(HUIANODE huianode, enum NavigateDirection dir, struct UiaCondition *nav_condition,
         struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
@@ -4351,12 +4462,22 @@ HRESULT WINAPI UiaNavigate(HUIANODE huianode, enum NavigateDirection dir, struct
     hr = conditional_navigate_uia_node(node, dir, nav_condition, &node2);
     if (SUCCEEDED(hr) && node2)
     {
-        hr = UiaGetUpdatedCache(node2, cache_req, NormalizeState_None, NULL, out_req, tree_struct);
+        hr = uia_get_updated_cache(node2, cache_req, NormalizeState_None, NULL, out_req, tree_struct);
         if (FAILED(hr))
             WARN("UiaGetUpdatedCache failed with hr %#lx\n", hr);
         UiaNodeRelease(node2);
     }
 
+    return hr;
+}
+
+HRESULT WINAPI UiaNavigate(HUIANODE node, enum NavigateDirection dir, struct UiaCondition *nav_condition,
+        struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    HRESULT hr = uia_navigate(node, dir, nav_condition, cache_req, out_req, tree_struct);
+
+    if (SUCCEEDED(hr))
+        hr = uia_export_cache(cache_req, out_req, tree_struct);
     return hr;
 }
 
@@ -4393,9 +4514,7 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
                 idx[0] = x + cur_offset;
                 idx[1] = y;
                 hr = SafeArrayPutElement(out_req, idx, &v);
-#ifdef __REACTOS__
                 VariantClear(&v);
-#endif
                 if (FAILED(hr))
                     return hr;
             }
@@ -4452,7 +4571,7 @@ static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int colum
 /***********************************************************************
  *          UiaFind (uiautomationcore.@)
  */
-HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+HRESULT uia_find(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
         SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
 {
     struct UiaPropertyCondition prop_cond = { ConditionType_Property, UIA_RuntimeIdPropertyId };
@@ -4526,7 +4645,7 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
      */
     for (i = cur_offset = 0; i < nodes.node_count; i++)
     {
-        hr = UiaGetUpdatedCache(nodes.nodes[i], cache_req, NormalizeState_None, NULL, &tmp_reqs[i], &tree_struct);
+        hr = uia_get_updated_cache(nodes.nodes[i], cache_req, NormalizeState_None, NULL, &tmp_reqs[i], &tree_struct);
         if (FAILED(hr))
             goto exit;
 
@@ -4594,6 +4713,25 @@ exit:
         SafeArrayDestroy(req);
     }
 
+    return hr;
+}
+
+HRESULT WINAPI UiaFind(HUIANODE node, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+        SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
+{
+    HRESULT hr = uia_find(node, find_params, cache_req, out_req, out_offsets, out_tree_structs);
+
+    if (SUCCEEDED(hr))
+    {
+        hr = uia_cache_export_handles(cache_req, *out_req);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(*out_req);
+            SafeArrayDestroy(*out_offsets);
+            SafeArrayDestroy(*out_tree_structs);
+            *out_req = *out_offsets = *out_tree_structs = NULL;
+        }
+    }
     return hr;
 }
 

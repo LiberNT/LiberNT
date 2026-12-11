@@ -1620,6 +1620,10 @@ static HRESULT uia_clientside_event_callback(struct uia_event *event, struct uia
 {
     UiaEventCallback *event_callback = (UiaEventCallback *)event->u.clientside.callback_data;
 
+    HRESULT hr = uia_cache_export_handles(&event->u.clientside.cache_req, cache_req);
+
+    if (FAILED(hr))
+        return hr;
     event_callback(&args->simple_args, cache_req, tree_struct);
 
     return S_OK;
@@ -1747,7 +1751,7 @@ HRESULT uia_event_invoke(HUIANODE node, HUIANODE nav_start_node, struct uia_even
         if (nav_start_node && (hr = uia_event_check_node_within_event_scope(event, nav_start_node, NULL, NULL)) != S_OK)
             return hr;
 
-        hr = UiaGetUpdatedCache(node, &event->u.clientside.cache_req, NormalizeState_View, NULL, &out_req,
+        hr = uia_get_updated_cache(node, &event->u.clientside.cache_req, NormalizeState_View, NULL, &out_req,
                 &tree_struct);
         if (SUCCEEDED(hr))
         {

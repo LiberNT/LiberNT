@@ -2779,6 +2779,218 @@ done:
     toggle_result = S_OK;
 }
 
+static void check_cached_toggle(IUIAutomationElement *element, BOOL current, HRESULT expected,
+        BOOL available, BOOL cached_state)
+{
+    IUIAutomationTogglePattern *pattern = NULL;
+    IUnknown *unknown = NULL;
+    enum ToggleState state;
+    HRESULT hr;
+
+    if (current)
+        hr = IUIAutomationElement_GetCurrentPattern(element, UIA_TogglePatternId, &unknown);
+    else
+        hr = IUIAutomationElement_GetCachedPattern(element, UIA_TogglePatternId, &unknown);
+    ok(hr == expected && !!unknown == available, "Toggle pattern (current %d) returned %#lx, %p, expected %#lx, %d\n",
+            current, hr, unknown, expected, available);
+    if (unknown)
+        IUnknown_Release(unknown);
+
+    if (current)
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_TogglePatternId,
+                &IID_IUIAutomationTogglePattern, (void **)&pattern);
+    else
+        hr = IUIAutomationElement_GetCachedPatternAs(element, UIA_TogglePatternId,
+                &IID_IUIAutomationTogglePattern, (void **)&pattern);
+    ok(hr == expected && !!pattern == available, "Typed Toggle pattern (current %d) returned %#lx, %p, expected %#lx, %d\n",
+            current, hr, pattern, expected, available);
+    if (!pattern)
+        return;
+
+    state = ToggleState_Indeterminate;
+    hr = IUIAutomationTogglePattern_get_CurrentToggleState(pattern, &state);
+    ok(hr == S_OK && state == (Root.support_toggle ? ToggleState_Off : ToggleState_Indeterminate),
+            "Current state of Toggle pattern returned %#lx, %d\n", hr, state);
+    state = ToggleState_Indeterminate;
+    hr = IUIAutomationTogglePattern_get_CachedToggleState(pattern, &state);
+    ok(hr == (cached_state ? S_OK : E_INVALIDARG) &&
+            state == (cached_state ? ToggleState_On : ToggleState_Indeterminate),
+            "Cached state of Toggle pattern returned %#lx, %d (requested %d)\n", hr, state, cached_state);
+    InterlockedExchange(&toggle_calls, 0);
+    hr = IUIAutomationTogglePattern_Toggle(pattern);
+    ok(hr == S_OK && toggle_calls == 1, "Action of Toggle pattern returned %#lx, calls %ld\n", hr, toggle_calls);
+    IUIAutomationTogglePattern_Release(pattern);
+}
+
+static void test_cached_patterns(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request, *clone = NULL;
+    unsigned int mode, supported, flags;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting root for cached pattern tests returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    check_cached_toggle(element, FALSE, E_INVALIDARG, FALSE, FALSE);
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (supported = 0; supported < 2; supported++)
+    for (flags = 0; flags < 4; flags++)
+    {
+        const BOOL pattern_requested = !!(flags & 1), property_requested = !!(flags & 2);
+        const BOOL can_get_current = mode == AutomationElementMode_Full || (pattern_requested && supported);
+        const BOOL can_get_cached = pattern_requested && (supported || mode == AutomationElementMode_Full);
+
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+
+        Root.support_toggle = supported;
+        supplied_toggle_state = ToggleState_On;
+        toggle_result = S_OK;
+        if (pattern_requested)
+        {
+            hr = IUIAutomationCacheRequest_AddPattern(request, -1);
+            ok(hr == E_INVALIDARG, "Adding negative pattern ID returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddPattern(request, 10099);
+            ok(hr == E_INVALIDARG, "Adding unknown pattern ID returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TogglePatternId);
+            ok(hr == S_OK, "Adding Toggle pattern returned %#lx\n", hr);
+            hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TogglePatternId);
+            ok(hr == S_OK, "Adding Toggle pattern twice returned %#lx\n", hr);
+        }
+        if (property_requested)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, UIA_ToggleToggleStatePropertyId);
+            ok(hr == S_OK, "Adding Toggle state property returned %#lx\n", hr);
+        }
+
+        clone = NULL;
+        hr = IUIAutomationCacheRequest_Clone(request, &clone);
+        ok(hr == S_OK && clone, "Cloning a pattern request returned %#lx, %p\n", hr, clone);
+        if (clone)
+        {
+            hr = IUIAutomationCacheRequest_AddPattern(request, UIA_InvokePatternId);
+            ok(hr == S_OK, "Adding Invoke to original request returned %#lx\n", hr);
+            IUIAutomationCacheRequest_Release(request);
+            request = clone;
+        }
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Building pattern cache (mode %u, supported %u, flags %u) returned %#lx, %p\n",
+                mode, supported, flags, hr, cached);
+        IUIAutomationCacheRequest_Release(request);
+        if (!cached)
+            continue;
+
+        supplied_toggle_state = ToggleState_Off;
+        check_cached_toggle(cached, FALSE, can_get_cached ? S_OK :
+                mode == AutomationElementMode_Full ? E_INVALIDARG : E_FAIL, pattern_requested && supported,
+                property_requested);
+        check_cached_toggle(cached, TRUE, can_get_current ? S_OK : E_FAIL, can_get_current && supported,
+                property_requested);
+        if (pattern_requested && supported)
+        {
+            Root.support_toggle = FALSE;
+            check_cached_toggle(cached, FALSE, S_OK, TRUE, property_requested);
+        }
+        IUIAutomationElement_Release(cached);
+    }
+    Root.support_toggle = FALSE;
+    IUIAutomationElement_Release(element);
+}
+
+static void test_pattern_cache_wire(HWND hwnd)
+{
+    PROPERTYID properties[] = {UIA_ToggleToggleStatePropertyId};
+    PATTERNID patterns[] = {UIA_InvokePatternId, UIA_TogglePatternId};
+    struct UiaCondition condition = {ConditionType_True};
+    struct UiaCacheRequest request = {&condition, TreeScope_Element, properties, 1, patterns, 2};
+    const VARTYPE handle_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+    BOOL (WINAPI *pattern_release)(HUIAPATTERNOBJECT);
+    HUIANODE node = NULL, cached_node = NULL;
+    unsigned int mode, supported;
+    SAFEARRAY *cache;
+    LONG idx[2], upper;
+    VARIANT value;
+    HRESULT hr;
+    BSTR tree;
+
+    pattern_release = (void *)GetProcAddress(GetModuleHandleW(L"uiautomationcore.dll"), "UiaPatternRelease");
+    ok(!!pattern_release, "UiaPatternRelease was not exported\n");
+    set_tree(hwnd, FALSE);
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting raw node for pattern cache returned %#lx, %p\n", hr, node);
+    if (!node)
+        return;
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (supported = 0; supported < 2; supported++)
+    {
+        const BOOL expected_node = supported || mode == AutomationElementMode_Full;
+
+        request.automationElementMode = mode;
+        Root.support_toggle = supported;
+        supplied_toggle_state = ToggleState_On;
+        cache = NULL;
+        tree = NULL;
+        hr = UiaGetUpdatedCache(node, &request, NormalizeState_None, NULL, &cache, &tree);
+        ok(hr == S_OK && cache && tree && !wcscmp(tree, L"P)"), "Updating raw cache returned %#lx, %p, %p\n",
+                hr, cache, tree);
+        SysFreeString(tree);
+        if (!cache)
+            continue;
+
+        upper = -1;
+        hr = SafeArrayGetUBound(cache, 2, &upper);
+        ok(hr == S_OK && upper == 3, "Raw cache column bound returned %#lx, %ld\n", hr, upper);
+        idx[0] = 0;
+        for (idx[1] = 0; idx[1] <= upper && idx[1] < 4; idx[1]++)
+        {
+            static const VARTYPE unsupported[] = {VT_EMPTY, VT_UNKNOWN, VT_EMPTY, VT_EMPTY};
+            VARTYPE expected_type = unsupported[idx[1]];
+
+            if ((!idx[1] && expected_node) || (idx[1] == 3 && supported))
+                expected_type = handle_type;
+            else if (idx[1] == 1 && supported)
+                expected_type = VT_I4;
+
+            VariantInit(&value);
+            hr = SafeArrayGetElement(cache, idx, &value);
+            ok(hr == S_OK && V_VT(&value) == expected_type, "Raw cache column %ld returned %#lx, VT %u, expected %u\n",
+                    idx[1], hr, V_VT(&value), expected_type);
+            if (!idx[1] && V_VT(&value) == handle_type)
+            {
+                hr = UiaHUiaNodeFromVariant(&value, &cached_node);
+                ok(hr == S_OK && UiaNodeRelease(cached_node), "Releasing cached node returned %#lx\n", hr);
+            }
+            else if (idx[1] == 1 && V_VT(&value) == VT_I4)
+                ok(V_I4(&value) == ToggleState_On, "Raw cached Toggle state returned %ld\n", V_I4(&value));
+            else if (idx[1] == 3 && V_VT(&value) == handle_type && pattern_release)
+            {
+                UINT_PTR token = handle_type == VT_I8 ? V_I8(&value) : (UINT32)V_I4(&value);
+
+                ok(pattern_release((HUIAPATTERNOBJECT)token), "Releasing the cached Toggle handle failed\n");
+            }
+            VariantClear(&value);
+        }
+        SafeArrayDestroy(cache);
+    }
+
+    patterns[1] = 10099;
+    cache = NULL;
+    tree = NULL;
+    hr = UiaGetUpdatedCache(node, &request, NormalizeState_None, NULL, &cache, &tree);
+    ok(hr == E_INVALIDARG && !cache && !tree, "Caching an invalid pattern returned %#lx, %p, %p\n", hr, cache, tree);
+    SafeArrayDestroy(cache);
+    SysFreeString(tree);
+    UiaNodeRelease(node);
+    Root.support_toggle = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2825,6 +3037,8 @@ START_TEST(CacheRequest)
     test_legacy_selection_property(uia, hwnd);
     test_native_legacy_selection_property(uia, hwnd);
     test_hosted_legacy_toggle_state(uia, hwnd);
+    test_cached_patterns(uia, hwnd);
+    test_pattern_cache_wire(hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

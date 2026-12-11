@@ -81,7 +81,7 @@
 @ stub UiaNodeFromPoint
 @ stdcall UiaNodeFromProvider(ptr ptr)
 @ stdcall UiaNodeRelease(ptr)
-@ stub UiaPatternRelease
+@ stdcall UiaPatternRelease(ptr)
 #@ stub UiaProviderForNonClient
 @ stdcall UiaProviderFromIAccessible(ptr long long ptr)
 @ stdcall UiaRaiseAsyncContentLoadedEvent(ptr long double)

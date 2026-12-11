@@ -275,6 +275,13 @@ const WCHAR *uia_pattern_programmatic_name(PATTERNID id);
 #endif
 const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID control_type_id);
 
+HRESULT uia_get_updated_cache(HUIANODE node, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
+        struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct);
+HRESULT uia_navigate(HUIANODE node, enum NavigateDirection dir, struct UiaCondition *nav_condition,
+        struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct);
+HRESULT uia_find(HUIANODE node, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+        SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs);
+HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache);
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
 HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, HWND host, BOOL is_root, IUnknown **out);
 
