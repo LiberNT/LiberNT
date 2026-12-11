@@ -107,6 +107,7 @@ extern void func_NtCreateSection(void);
 extern void func_NtCreateSection_CachedRead(void);
 extern void func_NtCreateSection_ConcurrentImage(void);
 extern void func_NtCreateThread(void);
+extern void func_PsAttributeProbe(void);
 extern void func_NtCreateThreadWin32(void);
 extern void func_NtDeleteKey(void);
 extern void func_NtDuplicateObject(void);
@@ -433,6 +434,7 @@ const struct test winetest_testlist[] =
     { "NtCreateSection_CachedRead", func_NtCreateSection_CachedRead },
     { "NtCreateSection_ConcurrentImage", func_NtCreateSection_ConcurrentImage },
     { "NtCreateThread",                 func_NtCreateThread },
+    { "PsAttributeProbe",               func_PsAttributeProbe },
     { "NtCreateThreadWin32",            func_NtCreateThreadWin32 },
     { "NtDeleteKey",                    func_NtDeleteKey },
     { "NtDuplicateObject",              func_NtDuplicateObject },

@@ -196,6 +196,7 @@ list(APPEND SOURCE
     NtWriteFileNonCached.c
     NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
+    PsAttributeProbe.c
     probelib.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
