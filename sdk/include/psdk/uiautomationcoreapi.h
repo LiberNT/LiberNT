@@ -547,6 +547,15 @@ HRESULT WINAPI TextPattern_get_DocumentRange(HUIAPATTERNOBJECT pattern, HUIATEXT
 HRESULT WINAPI TextPattern_RangeFromPoint(HUIAPATTERNOBJECT pattern, struct UiaPoint point, HUIATEXTRANGE *out);
 HRESULT WINAPI TextRange_Clone(HUIATEXTRANGE handle, HUIATEXTRANGE *out);
 HRESULT WINAPI TextRange_GetText(HUIATEXTRANGE handle, int max_length, BSTR *out);
+HRESULT WINAPI TextRange_Compare(HUIATEXTRANGE handle, HUIATEXTRANGE other_handle, BOOL *out);
+HRESULT WINAPI TextRange_CompareEndpoints(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint, int *out);
+HRESULT WINAPI TextRange_ExpandToEnclosingUnit(HUIATEXTRANGE handle, enum TextUnit unit);
+HRESULT WINAPI TextRange_Move(HUIATEXTRANGE handle, enum TextUnit unit, int count, int *out);
+HRESULT WINAPI TextRange_MoveEndpointByUnit(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        enum TextUnit unit, int count, int *out);
+HRESULT WINAPI TextRange_MoveEndpointByRange(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint);
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
 HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
 HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);

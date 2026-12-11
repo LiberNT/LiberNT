@@ -33,9 +33,9 @@
 @ stdcall TextPattern_get_SupportedTextSelection(ptr ptr)
 @ stub TextRange_AddToSelection
 @ stdcall TextRange_Clone(ptr ptr)
-@ stub TextRange_Compare
-@ stub TextRange_CompareEndpoints
-@ stub TextRange_ExpandToEnclosingUnit
+@ stdcall TextRange_Compare(ptr ptr ptr)
+@ stdcall TextRange_CompareEndpoints(ptr long ptr long ptr)
+@ stdcall TextRange_ExpandToEnclosingUnit(ptr long)
 @ stub TextRange_FindAttribute
 @ stub TextRange_FindText
 @ stub TextRange_GetAttributeValue
@@ -43,9 +43,9 @@
 @ stub TextRange_GetChildren
 @ stub TextRange_GetEnclosingElement
 @ stdcall TextRange_GetText(ptr long ptr)
-@ stub TextRange_Move
-@ stub TextRange_MoveEndpointByRange
-@ stub TextRange_MoveEndpointByUnit
+@ stdcall TextRange_Move(ptr long long ptr)
+@ stdcall TextRange_MoveEndpointByRange(ptr long ptr long)
+@ stdcall TextRange_MoveEndpointByUnit(ptr long long long ptr)
 @ stub TextRange_RemoveFromSelection
 @ stub TextRange_ScrollIntoView
 @ stub TextRange_Select

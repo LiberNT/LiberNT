@@ -5297,6 +5297,102 @@ HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE ch
     return uia_export_text_range(hr, range, out);
 }
 
+HRESULT WINAPI TextRange_Compare(HUIATEXTRANGE handle, HUIATEXTRANGE other_handle, BOOL *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    struct uia_text_range *other = uia_text_range_from_handle(other_handle);
+    BOOL same = FALSE;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = FALSE;
+    if (!range || !other)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_Compare(range->provider, other->provider, &same);
+    if (SUCCEEDED(hr))
+        *out = same;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_CompareEndpoints(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint, int *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    struct uia_text_range *other = uia_text_range_from_handle(other_handle);
+    int distance = 0;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = 0;
+    if (!range || !other)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_CompareEndpoints(range->provider, endpoint, other->provider, other_endpoint, &distance);
+    if (SUCCEEDED(hr))
+        *out = distance;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_ExpandToEnclosingUnit(HUIATEXTRANGE handle, enum TextUnit unit)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    if (!range)
+        return E_INVALIDARG;
+    return ITextRangeProvider_ExpandToEnclosingUnit(range->provider, unit);
+}
+
+HRESULT WINAPI TextRange_Move(HUIATEXTRANGE handle, enum TextUnit unit, int count, int *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    int moved = 0;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = 0;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_Move(range->provider, unit, count, &moved);
+    if (SUCCEEDED(hr))
+        *out = moved;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_MoveEndpointByUnit(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        enum TextUnit unit, int count, int *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    int moved = 0;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = 0;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_MoveEndpointByUnit(range->provider, endpoint, unit, count, &moved);
+    if (SUCCEEDED(hr))
+        *out = moved;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_MoveEndpointByRange(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    struct uia_text_range *other = uia_text_range_from_handle(other_handle);
+
+    if (!range || !other)
+        return E_INVALIDARG;
+    return ITextRangeProvider_MoveEndpointByRange(range->provider, endpoint, other->provider, other_endpoint);
+}
+
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
 {
     ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);

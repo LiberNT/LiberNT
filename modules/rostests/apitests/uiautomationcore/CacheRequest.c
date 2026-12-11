@@ -957,6 +957,71 @@ static HRESULT WINAPI NativeRange_GetText(ITextRangeProvider *iface, int limit, 
     return native_text_status;
 }
 
+static enum TextUnit native_range_unit;
+static enum TextPatternRangeEndpoint native_range_endpoint, native_range_other_endpoint;
+static ITextRangeProvider *native_range_other;
+static int native_range_count;
+
+static HRESULT WINAPI NativeRange_Compare(ITextRangeProvider *iface, ITextRangeProvider *other, BOOL *out)
+{
+    native_range_operation = 3;
+    native_range_other = other;
+    if (SUCCEEDED(native_text_status))
+        *out = iface == other;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_CompareEndpoints(ITextRangeProvider *iface, enum TextPatternRangeEndpoint endpoint,
+        ITextRangeProvider *other, enum TextPatternRangeEndpoint other_endpoint, int *out)
+{
+    native_range_operation = 4;
+    native_range_endpoint = endpoint;
+    native_range_other = other;
+    native_range_other_endpoint = other_endpoint;
+    if (SUCCEEDED(native_text_status))
+        *out = -9;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_ExpandToEnclosingUnit(ITextRangeProvider *iface, enum TextUnit unit)
+{
+    native_range_operation = 5;
+    native_range_unit = unit;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_Move(ITextRangeProvider *iface, enum TextUnit unit, int count, int *out)
+{
+    native_range_operation = 6;
+    native_range_unit = unit;
+    native_range_count = count;
+    if (SUCCEEDED(native_text_status))
+        *out = -2;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_MoveEndpointByUnit(ITextRangeProvider *iface,
+        enum TextPatternRangeEndpoint endpoint, enum TextUnit unit, int count, int *out)
+{
+    native_range_operation = 7;
+    native_range_endpoint = endpoint;
+    native_range_unit = unit;
+    native_range_count = count;
+    if (SUCCEEDED(native_text_status))
+        *out = 3;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_MoveEndpointByRange(ITextRangeProvider *iface,
+        enum TextPatternRangeEndpoint endpoint, ITextRangeProvider *other, enum TextPatternRangeEndpoint other_endpoint)
+{
+    native_range_operation = 8;
+    native_range_endpoint = endpoint;
+    native_range_other = other;
+    native_range_other_endpoint = other_endpoint;
+    return native_text_status;
+}
+
 static ITextRangeProviderVtbl native_range_vtbl =
 {
     .QueryInterface = NativeRange_QueryInterface,
@@ -964,6 +1029,12 @@ static ITextRangeProviderVtbl native_range_vtbl =
     .Release = NativeRange_Release,
     .Clone = NativeRange_Clone,
     .GetText = NativeRange_GetText,
+    .Compare = NativeRange_Compare,
+    .CompareEndpoints = NativeRange_CompareEndpoints,
+    .ExpandToEnclosingUnit = NativeRange_ExpandToEnclosingUnit,
+    .Move = NativeRange_Move,
+    .MoveEndpointByUnit = NativeRange_MoveEndpointByUnit,
+    .MoveEndpointByRange = NativeRange_MoveEndpointByRange,
 };
 
 static ITextRangeProvider native_range_provider = {&native_range_vtbl};
@@ -997,7 +1068,7 @@ static HRESULT WINAPI NativeText_RangeFromPoint(ITextProvider *iface, struct Uia
     *out = NULL;
     if (SUCCEEDED(native_text_status))
     {
-        *out = &native_range_provider;
+        *out = &native_range_second_provider;
         ITextRangeProvider_AddRef(*out);
     }
     return native_text_status;
@@ -7448,6 +7519,145 @@ done:
     show_native_text = FALSE;
 }
 
+static void test_native_text_range_motion(HWND hwnd)
+{
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HRESULT (WINAPI *get_document)(HUIAPATTERNOBJECT, HUIATEXTRANGE *);
+    HRESULT (WINAPI *from_point)(HUIAPATTERNOBJECT, struct UiaPoint, HUIATEXTRANGE *);
+    HRESULT (WINAPI *compare)(HUIATEXTRANGE, HUIATEXTRANGE, BOOL *);
+    HRESULT (WINAPI *compare_endpoints)(HUIATEXTRANGE, enum TextPatternRangeEndpoint, HUIATEXTRANGE,
+            enum TextPatternRangeEndpoint, int *);
+    HRESULT (WINAPI *expand)(HUIATEXTRANGE, enum TextUnit);
+    HRESULT (WINAPI *move)(HUIATEXTRANGE, enum TextUnit, int, int *);
+    HRESULT (WINAPI *move_endpoint_by_unit)(HUIATEXTRANGE, enum TextPatternRangeEndpoint, enum TextUnit, int, int *);
+    HRESULT (WINAPI *move_endpoint_by_range)(HUIATEXTRANGE, enum TextPatternRangeEndpoint, HUIATEXTRANGE,
+            enum TextPatternRangeEndpoint);
+    BOOL (WINAPI *release_range)(HUIATEXTRANGE);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    HUIATEXTRANGE document = NULL, point_range = NULL;
+    const struct UiaPoint point = {6.5, 21.75};
+    static const HRESULT statuses[] = {S_OK, E_ACCESSDENIED};
+    BOOL same, stub = FALSE;
+    HRESULT hr, expected;
+    int count;
+    unsigned int i;
+
+    get_document = (void *)GetProcAddress(module, "TextPattern_get_DocumentRange");
+    from_point = (void *)GetProcAddress(module, "TextPattern_RangeFromPoint");
+    compare = (void *)GetProcAddress(module, "TextRange_Compare");
+    compare_endpoints = (void *)GetProcAddress(module, "TextRange_CompareEndpoints");
+    expand = (void *)GetProcAddress(module, "TextRange_ExpandToEnclosingUnit");
+    move = (void *)GetProcAddress(module, "TextRange_Move");
+    move_endpoint_by_unit = (void *)GetProcAddress(module, "TextRange_MoveEndpointByUnit");
+    move_endpoint_by_range = (void *)GetProcAddress(module, "TextRange_MoveEndpointByRange");
+    release_range = (void *)GetProcAddress(module, "UiaTextRangeRelease");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    ok(get_document && from_point && compare && compare_endpoints && expand && move &&
+            move_endpoint_by_unit && move_endpoint_by_range && release_range && release_pattern && get_pattern,
+            "Native Text range movement exports are missing.\n");
+    if (!get_document || !from_point || !compare || !compare_endpoints || !expand || !move ||
+            !move_endpoint_by_unit || !move_endpoint_by_range || !release_range || !release_pattern || !get_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_native_text = TRUE;
+    native_text_range_refs = 1;
+    native_text_status = S_OK;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Native range node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = get_pattern(node, UIA_TextPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Native range pattern returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto done;
+    hr = get_document(pattern, &document);
+    ok(hr == S_OK && document, "Native motion document range returned %#lx, %p.\n", hr, document);
+    if (!document)
+        goto done;
+    hr = from_point(pattern, point, &point_range);
+    ok(hr == S_OK && point_range, "Native motion point range returned %#lx, %p.\n", hr, point_range);
+    if (!point_range)
+        goto done;
+
+    _SEH2_TRY
+    {
+        same = FALSE;
+        hr = compare(document, document, &same);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        stub = TRUE;
+    }
+    _SEH2_END;
+    ok(!stub, "Native TextRange_Compare is a stub.\n");
+    if (stub)
+        goto done;
+    ok(hr == S_OK && same && native_range_operation == 3 && native_range_other == &native_range_provider,
+            "Comparing the document range with itself returned %#lx, %d, operation %u.\n",
+            hr, same, native_range_operation);
+    for (i = 0; i < ARRAY_SIZE(statuses); ++i)
+    {
+        expected = native_text_status = statuses[i];
+        native_range_operation = 0;
+        same = TRUE;
+        hr = compare(document, point_range, &same);
+        ok(hr == expected && !same && native_range_operation == 3 &&
+                native_range_other == &native_range_second_provider,
+                "Compare returned %#lx, %d, operation %u.\n", hr, same, native_range_operation);
+
+        native_range_operation = 0;
+        count = 99;
+        hr = compare_endpoints(document, TextPatternRangeEndpoint_End, point_range, TextPatternRangeEndpoint_Start, &count);
+        ok(hr == expected && count == (FAILED(expected) ? 0 : -9) && native_range_operation == 4 &&
+                native_range_other == &native_range_second_provider && native_range_endpoint == TextPatternRangeEndpoint_End &&
+                native_range_other_endpoint == TextPatternRangeEndpoint_Start,
+                "CompareEndpoints returned %#lx, %d, operation %u.\n", hr, count, native_range_operation);
+
+        native_range_operation = 0;
+        hr = expand(document, TextUnit_Word);
+        ok(hr == expected && native_range_operation == 5 && native_range_unit == TextUnit_Word,
+                "ExpandToEnclosingUnit returned %#lx, operation %u.\n", hr, native_range_operation);
+
+        native_range_operation = 0;
+        count = 99;
+        hr = move(document, TextUnit_Line, -7, &count);
+        ok(hr == expected && count == (FAILED(expected) ? 0 : -2) && native_range_operation == 6 &&
+                native_range_unit == TextUnit_Line && native_range_count == -7,
+                "Move returned %#lx, %d, operation %u.\n", hr, count, native_range_operation);
+
+        native_range_operation = 0;
+        count = 99;
+        hr = move_endpoint_by_unit(document, TextPatternRangeEndpoint_Start, TextUnit_Character, 8, &count);
+        ok(hr == expected && count == (FAILED(expected) ? 0 : 3) && native_range_operation == 7 &&
+                native_range_endpoint == TextPatternRangeEndpoint_Start && native_range_unit == TextUnit_Character &&
+                native_range_count == 8,
+                "MoveEndpointByUnit returned %#lx, %d, operation %u.\n", hr, count, native_range_operation);
+
+        native_range_operation = 0;
+        hr = move_endpoint_by_range(document, TextPatternRangeEndpoint_Start, point_range, TextPatternRangeEndpoint_End);
+        ok(hr == expected && native_range_operation == 8 && native_range_other == &native_range_second_provider &&
+                native_range_endpoint == TextPatternRangeEndpoint_Start &&
+                native_range_other_endpoint == TextPatternRangeEndpoint_End,
+                "MoveEndpointByRange returned %#lx, operation %u.\n", hr, native_range_operation);
+    }
+done:
+    if (point_range)
+        release_range(point_range);
+    if (document)
+        release_range(document);
+    if (pattern)
+        release_pattern(pattern);
+    if (node)
+        UiaNodeRelease(node);
+    ok(native_text_range_refs == 1, "Expected one range reference after motion test, got %ld.\n", native_text_range_refs);
+    show_native_text = FALSE;
+}
+
 static void test_native_synchronized_input(HWND hwnd)
 {
     static const enum SynchronizedInputType types[] =
@@ -8246,6 +8456,7 @@ START_TEST(CacheRequest)
     test_native_synchronized_input(hwnd);
     test_native_text_pattern(hwnd);
     test_native_text_arrays(hwnd);
+    test_native_text_range_motion(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);
