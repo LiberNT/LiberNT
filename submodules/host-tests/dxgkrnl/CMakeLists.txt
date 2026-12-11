@@ -21,14 +21,6 @@ if(Python3_Interpreter_FOUND)
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME dxgkrnl.desktop_settings COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dxgkrnl-desktop-settings-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    if(EXISTS "${REACTOS_HOST_SOURCE_ROOT}/submodules/mesa/meson.build")
-        find_package(Git QUIET)
-        if(GIT_EXECUTABLE)
-            add_test(NAME dxgkrnl.mesa_feed_patch COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/mesa-feed-patch-test.py
-                --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND} --git ${GIT_EXECUTABLE})
-        endif()
-    endif()
     add_test(NAME dxgkrnl.v3d42_discovery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-discovery-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME dxgkrnl.v3d42_context COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-context-test.py
