@@ -32,6 +32,13 @@ DwmGpuLayoutKept(LONG Width, LONG Height, LONG NewWidth, LONG NewHeight, const R
     return TRUE;
 }
 
+/* A GPU with its own memory composes a main display it lists but does not scan out, and that display's adapter presents a copy */
+static __inline BOOL
+DwmGpuComposesForScanoutDevice(BOOL ScansOut, ULONGLONG DedicatedVideoMemory)
+{
+    return !ScansOut && DedicatedVideoMemory != 0;
+}
+
 /* A monitor of an adapter that cannot render, such as Basic Display, is composed by the software renderer. */
 static __inline BOOL
 DwmGpuOutputNeedsSoftwareRenderer(BOOL AdapterTypeKnown, BOOL RenderSupported)
