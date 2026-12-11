@@ -316,6 +316,10 @@ typedef struct _LNT_SHELL_COLORS
     LONG PaneRadius;
     BOOL CaptionGlass;
     LONG GlassTextContrast;
+    COLORREF InputGlassFill;
+    LONG InputGlassFillOpacity;
+    COLORREF InputGlassStroke;
+    LONG InputGlassStrokeOpacity;
 } LNT_SHELL_COLORS, *PLNT_SHELL_COLORS;
 
 HRESULT WINAPI LntThemeGetShellColors(PLNT_SHELL_COLORS Colors);

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that Earzu draws the Settings navigation labels and icons with the weight and tone of its spec
+ * PURPOSE:     Test that Earzu draws the Settings navigation and search field with the weight and tones of its spec
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -70,6 +70,45 @@ DarkestGreen(const BYTE *Pixels, LONG Width, LONG Left, LONG Right, LONG Height)
             Darkest = min(Darkest, Pixels[((SIZE_T)y * Width + x) * 4 + 1]);
     }
     return Darkest;
+}
+
+/* The search field is composed onto the glass: a darker hairline and a translucent fill, as the spec draws it */
+static VOID
+CheckSearchOnGlass(HWND Window, HWND Tree)
+{
+    HWND Search = FindWindowExW(Window, NULL, L"Edit", NULL);
+    DWORD Thread = GetWindowThreadProcessId(Window, NULL);
+    RECT Edit;
+    LONG X, Top, Bottom, Y, Dpi = GetDpiForWindow(Window);
+    BYTE Glass, Inside, Ring = 255;
+    HDC Screen;
+
+    ok(Search != NULL, "The Settings search field is missing\n");
+    if (!Search)
+        return;
+    if (AttachThreadInput(GetCurrentThreadId(), Thread, TRUE))
+    {
+        SetFocus(Tree);
+        AttachThreadInput(GetCurrentThreadId(), Thread, FALSE);
+    }
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    DwmFlush();
+    GetWindowRect(Search, &Edit);
+    X = Edit.right - MulDiv(4, Dpi, 96);
+    Top = Edit.top - MulDiv(12, Dpi, 96);
+    Bottom = (Edit.top + Edit.bottom) / 2;
+    Screen = GetDC(NULL);
+    Glass = GetGValue(GetPixel(Screen, X, Top));
+    Inside = GetGValue(GetPixel(Screen, X, Bottom));
+    for (Y = Top + 1; Y < Edit.top; Y++)
+        Ring = min(Ring, GetGValue(GetPixel(Screen, X, Y)));
+    ReleaseDC(NULL, Screen);
+    ok(Glass < 250 && Ring < Glass,
+       "Under Earzu the search field's edge reaches %u over glass %u: the spec's hairline darkens the glass\n", Ring,
+       Glass);
+    ok(Glass < 250 && (Inside - Glass) * 100 <= (255 - Glass) * 85,
+       "Under Earzu the unfocused search field shows %u over glass %u: the spec's fill lets the glass through\n", Inside,
+       Glass);
 }
 
 START_TEST(SettingsEarzuText)
@@ -156,6 +195,7 @@ START_TEST(SettingsEarzuText)
         ok(IconDarkest >= LabelDarkest + 32,
            "Under Earzu the second navigation icon reaches %u where its label reaches %u: the spec draws the icons in "
            "the secondary text tone\n", IconDarkest, LabelDarkest);
+        CheckSearchOnGlass(Window, Tree);
     }
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
