@@ -2129,6 +2129,17 @@ static void SetMxcsrRoundingMode(unsigned int RoundingMode)
                          : [roundbits] "r" ((RoundingMode & 3) << 13)
                          : "memory");
 }
+#else
+static void SetMxcsrRoundingMode(unsigned int RoundingMode)
+{
+    unsigned int Control = _RC_CHOP;
+
+    if (RoundingMode == 1)
+        Control = _RC_DOWN;
+    else if (RoundingMode == 2)
+        Control = _RC_UP;
+    _controlfp_s(NULL, Control, _MCW_RC);
+}
 #endif
 
 DECLSPEC_NOINLINE
@@ -3626,7 +3637,19 @@ START_TEST(runtime_fpieee_child)
                 if (strstr(Mode, "mulss") != NULL)
                 {
                     if (strstr(Mode, "underflow") != NULL)
+                    {
+                        if (strstr(Mode, "dir") != NULL)
+                        {
+                            unsigned int RoundingMode = 3;
+
+                            if (strstr(Mode, "down") != NULL)
+                                RoundingMode = 1;
+                            else if (strstr(Mode, "up") != NULL)
+                                RoundingMode = 2;
+                            SetMxcsrRoundingMode(RoundingMode);
+                        }
                         TriggerMultiplySingleUnderflowInexact(strstr(Mode, "neg") != NULL);
+                    }
                     else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                         strstr(Mode, "chop") != NULL)
                     {
@@ -3692,8 +3715,20 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "mulss") != NULL && strstr(Mode, "ovf") != NULL)
             {
-                if (strstr(Mode, "round") != NULL)
+                if (strstr(Mode, "round") != NULL || strstr(Mode, "dir") != NULL)
+                {
+                    if (strstr(Mode, "dir") != NULL)
+                    {
+                        unsigned int RoundingMode = 3;
+
+                        if (strstr(Mode, "down") != NULL)
+                            RoundingMode = 1;
+                        else if (strstr(Mode, "up") != NULL)
+                            RoundingMode = 2;
+                        SetMxcsrRoundingMode(RoundingMode);
+                    }
                     TriggerMultiplySingleRoundOverflow(strstr(Mode, "neg") != NULL);
+                }
                 else
                     TriggerMultiplySingleOverflow(strstr(Mode, "neg") != NULL);
             }
@@ -3794,8 +3829,20 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "addss") != NULL && strstr(Mode, "ovf") != NULL)
             {
-                if (strstr(Mode, "round") != NULL)
+                if (strstr(Mode, "round") != NULL || strstr(Mode, "dir") != NULL)
+                {
+                    if (strstr(Mode, "dir") != NULL)
+                    {
+                        unsigned int RoundingMode = 3;
+
+                        if (strstr(Mode, "down") != NULL)
+                            RoundingMode = 1;
+                        else if (strstr(Mode, "up") != NULL)
+                            RoundingMode = 2;
+                        SetMxcsrRoundingMode(RoundingMode);
+                    }
                     TriggerAddSingleRoundOverflow(strstr(Mode, "neg") != NULL);
+                }
                 else
                     TriggerAddSingleOverflow(strstr(Mode, "neg") != NULL);
             }
@@ -3884,8 +3931,20 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "subss") != NULL && strstr(Mode, "ovf") != NULL)
             {
-                if (strstr(Mode, "round") != NULL)
+                if (strstr(Mode, "round") != NULL || strstr(Mode, "dir") != NULL)
+                {
+                    if (strstr(Mode, "dir") != NULL)
+                    {
+                        unsigned int RoundingMode = 3;
+
+                        if (strstr(Mode, "down") != NULL)
+                            RoundingMode = 1;
+                        else if (strstr(Mode, "up") != NULL)
+                            RoundingMode = 2;
+                        SetMxcsrRoundingMode(RoundingMode);
+                    }
                     TriggerSubtractSingleRoundOverflow(strstr(Mode, "neg") != NULL);
+                }
                 else
                     TriggerSubtractSingleOverflow(strstr(Mode, "neg") != NULL);
             }
@@ -3936,7 +3995,19 @@ START_TEST(runtime_fpieee_child)
                 else if (strstr(Mode, "chop") != NULL)
                     RoundingMode = 3;
                 if (strstr(Mode, "divss") != NULL)
+                {
+                    if (strstr(Mode, "dir") != NULL)
+                    {
+                        unsigned int DirectedRoundingMode = 3;
+
+                        if (strstr(Mode, "down") != NULL)
+                            DirectedRoundingMode = 1;
+                        else if (strstr(Mode, "up") != NULL)
+                            DirectedRoundingMode = 2;
+                        SetMxcsrRoundingMode(DirectedRoundingMode);
+                    }
                     TriggerDivideSingleUnderflowInexact(strstr(Mode, "neg") != NULL);
+                }
                 else if (strstr(Mode, "subnormal") != NULL)
                 {
                     if (strstr(Mode, "dir") != NULL)
@@ -3998,8 +4069,20 @@ START_TEST(runtime_fpieee_child)
         {
             if (strstr(Mode, "divss") != NULL)
             {
-                if (strstr(Mode, "round") != NULL)
+                if (strstr(Mode, "round") != NULL || strstr(Mode, "dir") != NULL)
+                {
+                    if (strstr(Mode, "dir") != NULL)
+                    {
+                        unsigned int RoundingMode = 3;
+
+                        if (strstr(Mode, "down") != NULL)
+                            RoundingMode = 1;
+                        else if (strstr(Mode, "up") != NULL)
+                            RoundingMode = 2;
+                        SetMxcsrRoundingMode(RoundingMode);
+                    }
                     TriggerDivideSingleRoundOverflow(strstr(Mode, "neg") != NULL);
+                }
                 else
                     TriggerDivideSingleOverflow(strstr(Mode, "neg") != NULL);
             }
@@ -4704,6 +4787,54 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "divinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:0;");
     RunFpieeeCase(ExePath, "divinvalidmemexecute", "fp:c0000090:0:0:1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "divinvalidmemresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "mulssdirovfdownexecute", "fp:c0000091:0:0:1:1:1:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirovfdownkeepresume", "fp:c0000091:0:0:-1:1:1:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:111111111f8ccccc:0;");
+    RunFpieeeCase(ExePath, "mulssdirovfdownnegexecute", "fp:c0000091:0:0:1:1:1:0:3:4:c:5:1:0:ff7fffff:0:0:0:1:6:1:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirovfdownnegkeepresume", "fp:c0000091:0:0:-1:1:1:0:3:4:c:5:1:0:ff7fffff:0:0:0:1:6:1:111111119f8ccccd:0;");
+    RunFpieeeCase(ExePath, "mulssdirovfupexecute", "fp:c0000091:0:0:1:1:2:0:3:4:c:5:1:0:7f7fffff:0:0:0:1:6:1:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirovfupkeepresume", "fp:c0000091:0:0:-1:1:2:0:3:4:c:5:1:0:7f7fffff:0:0:0:1:6:1:111111111f8ccccd:0;");
+    RunFpieeeCase(ExePath, "mulssdirovfupnegexecute", "fp:c0000091:0:0:1:1:2:0:3:4:c:5:1:0:ff7fffff:0:0:0:0:6:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirovfupnegkeepresume", "fp:c0000091:0:0:-1:1:2:0:3:4:c:5:1:0:ff7fffff:0:0:0:0:6:0:111111119f8ccccc:0;");
+    RunFpieeeCase(ExePath, "mulssdirovfchopexecute", "fp:c0000091:0:0:1:1:3:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirovfchopkeepresume", "fp:c0000091:0:0:-1:1:3:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:111111111f8ccccc:0;");
+    RunFpieeeCase(ExePath, "mulssdirovfchopnegexecute", "fp:c0000091:0:0:1:1:3:0:3:4:c:5:1:0:ff7fffff:0:0:0:0:6:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirovfchopnegkeepresume", "fp:c0000091:0:0:-1:1:3:0:3:4:c:5:1:0:ff7fffff:0:0:0:0:6:0:111111119f8ccccc:0;");
+    RunFpieeeCase(ExePath, "divssdirovfdownexecute", "fp:c0000091:0:0:1:1:1:0:4:4:c:5:1:0:7f7fffff:0:0:0:1:9:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirovfdownkeepresume", "fp:c0000091:0:0:-1:1:1:0:4:4:c:5:1:0:7f7fffff:0:0:0:1:9:1:111111111fd55553:0;");
+    RunFpieeeCase(ExePath, "divssdirovfdownnegexecute", "fp:c0000091:0:0:1:1:1:0:4:4:c:5:1:0:ff7fffff:0:0:0:0:10:0:0:1;");
+    RunFpieeeCase(ExePath, "divssdirovfdownnegkeepresume", "fp:c0000091:0:0:-1:1:1:0:4:4:c:5:1:0:ff7fffff:0:0:0:0:10:0:111111119fd55554:0;");
+    RunFpieeeCase(ExePath, "divssdirovfupexecute", "fp:c0000091:0:0:1:1:2:0:4:4:c:5:1:0:7f7fffff:0:0:0:0:10:0:0:1;");
+    RunFpieeeCase(ExePath, "divssdirovfupkeepresume", "fp:c0000091:0:0:-1:1:2:0:4:4:c:5:1:0:7f7fffff:0:0:0:0:10:0:111111111fd55554:0;");
+    RunFpieeeCase(ExePath, "divssdirovfupnegexecute", "fp:c0000091:0:0:1:1:2:0:4:4:c:5:1:0:ff7fffff:0:0:0:1:9:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirovfupnegkeepresume", "fp:c0000091:0:0:-1:1:2:0:4:4:c:5:1:0:ff7fffff:0:0:0:1:9:1:111111119fd55553:0;");
+    RunFpieeeCase(ExePath, "divssdirovfchopexecute", "fp:c0000091:0:0:1:1:3:0:4:4:c:5:1:0:7f7fffff:0:0:0:1:9:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirovfchopkeepresume", "fp:c0000091:0:0:-1:1:3:0:4:4:c:5:1:0:7f7fffff:0:0:0:1:9:1:111111111fd55553:0;");
+    RunFpieeeCase(ExePath, "divssdirovfchopnegexecute", "fp:c0000091:0:0:1:1:3:0:4:4:c:5:1:0:ff7fffff:0:0:0:1:9:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirovfchopnegkeepresume", "fp:c0000091:0:0:-1:1:3:0:4:4:c:5:1:0:ff7fffff:0:0:0:1:9:1:111111119fd55553:0;");
+    RunFpieeeCase(ExePath, "addssdirovfdownexecute", "fp:c0000091:0:0:1:1:1:0:1:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addssdirovfdownkeepresume", "fp:c0000091:0:0:-1:1:1:0:1:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:111111111f800000:0;");
+    RunFpieeeCase(ExePath, "addssdirovfdownnegexecute", "fp:c0000091:0:0:1:1:1:0:1:4:c:5:1:0:ff7fffff:0:0:0:1:0:1:0:1;");
+    RunFpieeeCase(ExePath, "addssdirovfdownnegkeepresume", "fp:c0000091:0:0:-1:1:1:0:1:4:c:5:1:0:ff7fffff:0:0:0:1:0:1:111111119f800001:0;");
+    RunFpieeeCase(ExePath, "addssdirovfupexecute", "fp:c0000091:0:0:1:1:2:0:1:4:c:5:1:0:7f7fffff:0:0:0:1:0:1:0:1;");
+    RunFpieeeCase(ExePath, "addssdirovfupkeepresume", "fp:c0000091:0:0:-1:1:2:0:1:4:c:5:1:0:7f7fffff:0:0:0:1:0:1:111111111f800001:0;");
+    RunFpieeeCase(ExePath, "addssdirovfupnegexecute", "fp:c0000091:0:0:1:1:2:0:1:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addssdirovfupnegkeepresume", "fp:c0000091:0:0:-1:1:2:0:1:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:111111119f800000:0;");
+    RunFpieeeCase(ExePath, "addssdirovfchopexecute", "fp:c0000091:0:0:1:1:3:0:1:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addssdirovfchopkeepresume", "fp:c0000091:0:0:-1:1:3:0:1:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:111111111f800000:0;");
+    RunFpieeeCase(ExePath, "addssdirovfchopnegexecute", "fp:c0000091:0:0:1:1:3:0:1:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addssdirovfchopnegkeepresume", "fp:c0000091:0:0:-1:1:3:0:1:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:111111119f800000:0;");
+    RunFpieeeCase(ExePath, "subssdirovfdownexecute", "fp:c0000091:0:0:1:1:1:0:2:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subssdirovfdownkeepresume", "fp:c0000091:0:0:-1:1:1:0:2:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:111111111f800000:0;");
+    RunFpieeeCase(ExePath, "subssdirovfdownnegexecute", "fp:c0000091:0:0:1:1:1:0:2:4:c:5:1:0:ff7fffff:0:0:0:1:0:1:0:1;");
+    RunFpieeeCase(ExePath, "subssdirovfdownnegkeepresume", "fp:c0000091:0:0:-1:1:1:0:2:4:c:5:1:0:ff7fffff:0:0:0:1:0:1:111111119f800001:0;");
+    RunFpieeeCase(ExePath, "subssdirovfupexecute", "fp:c0000091:0:0:1:1:2:0:2:4:c:5:1:0:7f7fffff:0:0:0:1:0:1:0:1;");
+    RunFpieeeCase(ExePath, "subssdirovfupkeepresume", "fp:c0000091:0:0:-1:1:2:0:2:4:c:5:1:0:7f7fffff:0:0:0:1:0:1:111111111f800001:0;");
+    RunFpieeeCase(ExePath, "subssdirovfupnegexecute", "fp:c0000091:0:0:1:1:2:0:2:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subssdirovfupnegkeepresume", "fp:c0000091:0:0:-1:1:2:0:2:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:111111119f800000:0;");
+    RunFpieeeCase(ExePath, "subssdirovfchopexecute", "fp:c0000091:0:0:1:1:3:0:2:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subssdirovfchopkeepresume", "fp:c0000091:0:0:-1:1:3:0:2:4:c:5:1:0:7f7fffff:0:0:0:0:0:0:111111111f800000:0;");
+    RunFpieeeCase(ExePath, "subssdirovfchopnegexecute", "fp:c0000091:0:0:1:1:3:0:2:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subssdirovfchopnegkeepresume", "fp:c0000091:0:0:-1:1:3:0:2:4:c:5:1:0:ff7fffff:0:0:0:0:0:0:111111119f800000:0;");
     RunFpieeeCase(ExePath, "mulssroundovfexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:0:1;");
     RunFpieeeCase(ExePath, "mulssroundovfkeepresume", "fp:c0000091:0:0:-1:1:0:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:111111111f8ccccc:0;");
     RunFpieeeCase(ExePath, "mulssroundovfnegexecute", "fp:c0000091:0:0:1:1:0:0:3:4:c:5:1:0:ff7fffff:0:0:0:0:6:0:0:1;");
@@ -4738,6 +4869,30 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subssovfnegexecute", "fp:c0000091:0:0:1:1:0:0:2:4:c:4:1:0:ff7fffff:0:0:0:1:15:1:0:1;");
     RunFpieeeCase(ExePath, "subssovfnegkeepresume", "fp:c0000091:0:0:-1:1:0:0:2:4:c:4:1:0:ff7fffff:0:0:0:1:15:1:111111119fffffff:0;");
     RunFpieeeCase(ExePath, "mulssrawovfexecute", "raw:c0000091:0:0:1:1:60000000040000000c00000004000000ffff7f7f000000000000000000000000010000000000000000000000000000000000004000000000000000000000000001000000000000000000000000000000ffffff1f00000000000000000000000001000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactdownexecute", "fp:c0000093:0:0:1:1:1:0:3:2:b:3:1:0:da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactdownkeepresume", "fp:c0000093:0:0:-1:1:1:0:3:2:b:3:1:0:da24260:0:0:0:1:8:1:111111115d0b6131:0;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactdownnegexecute", "fp:c0000093:0:0:1:1:1:0:3:2:b:3:1:0:8da24260:0:0:0:0:9:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactdownnegkeepresume", "fp:c0000093:0:0:-1:1:1:0:3:2:b:3:1:0:8da24260:0:0:0:0:9:0:11111111dd0b6132:0;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactupexecute", "fp:c0000093:0:0:1:1:2:0:3:2:b:3:1:0:da24260:0:0:0:0:9:0:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactupkeepresume", "fp:c0000093:0:0:-1:1:2:0:3:2:b:3:1:0:da24260:0:0:0:0:9:0:111111115d0b6132:0;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactupnegexecute", "fp:c0000093:0:0:1:1:2:0:3:2:b:3:1:0:8da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactupnegkeepresume", "fp:c0000093:0:0:-1:1:2:0:3:2:b:3:1:0:8da24260:0:0:0:1:8:1:11111111dd0b6131:0;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactchopexecute", "fp:c0000093:0:0:1:1:3:0:3:2:b:3:1:0:da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactchopkeepresume", "fp:c0000093:0:0:-1:1:3:0:3:2:b:3:1:0:da24260:0:0:0:1:8:1:111111115d0b6131:0;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactchopnegexecute", "fp:c0000093:0:0:1:1:3:0:3:2:b:3:1:0:8da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "mulssdirunderflowinexactchopnegkeepresume", "fp:c0000093:0:0:-1:1:3:0:3:2:b:3:1:0:8da24260:0:0:0:1:8:1:11111111dd0b6131:0;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactdownexecute", "fp:c0000093:0:0:1:1:1:0:4:2:b:3:1:0:da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactdownkeepresume", "fp:c0000093:0:0:-1:1:1:0:4:2:b:3:1:0:da24260:0:0:0:1:8:1:111111115d0b6131:0;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactdownnegexecute", "fp:c0000093:0:0:1:1:1:0:4:2:b:3:1:0:8da24260:0:0:0:0:9:0:0:1;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactdownnegkeepresume", "fp:c0000093:0:0:-1:1:1:0:4:2:b:3:1:0:8da24260:0:0:0:0:9:0:11111111dd0b6132:0;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactupexecute", "fp:c0000093:0:0:1:1:2:0:4:2:b:3:1:0:da24260:0:0:0:0:9:0:0:1;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactupkeepresume", "fp:c0000093:0:0:-1:1:2:0:4:2:b:3:1:0:da24260:0:0:0:0:9:0:111111115d0b6132:0;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactupnegexecute", "fp:c0000093:0:0:1:1:2:0:4:2:b:3:1:0:8da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactupnegkeepresume", "fp:c0000093:0:0:-1:1:2:0:4:2:b:3:1:0:8da24260:0:0:0:1:8:1:11111111dd0b6131:0;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactchopexecute", "fp:c0000093:0:0:1:1:3:0:4:2:b:3:1:0:da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactchopkeepresume", "fp:c0000093:0:0:-1:1:3:0:4:2:b:3:1:0:da24260:0:0:0:1:8:1:111111115d0b6131:0;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactchopnegexecute", "fp:c0000093:0:0:1:1:3:0:4:2:b:3:1:0:8da24260:0:0:0:1:8:1:0:1;");
+    RunFpieeeCase(ExePath, "divssdirunderflowinexactchopnegkeepresume", "fp:c0000093:0:0:-1:1:3:0:4:2:b:3:1:0:8da24260:0:0:0:1:8:1:11111111dd0b6131:0;");
     RunFpieeeCase(ExePath, "mulssunderflowinexactexecute", "fp:c0000093:0:0:1:1:0:0:3:2:b:3:1:0:da24260:0:0:0:1:8:1:0:1;");
     RunFpieeeCase(ExePath, "mulssunderflowinexactkeepresume", "fp:c0000093:0:0:-1:1:0:0:3:2:b:3:1:0:da24260:0:0:0:1:8:1:111111115d0b6131:0;");
     RunFpieeeCase(ExePath, "mulssunderflowinexactnegexecute", "fp:c0000093:0:0:1:1:0:0:3:2:b:3:1:0:8da24260:0:0:0:1:8:1:0:1;");
