@@ -154,3 +154,98 @@ START_TEST(options)
         ok(*Report != 0, "driverquery %s produced no error text\n", wine_dbgstr_w(Invalid[Index]));
     }
 }
+
+static UINT
+CountCsvFields(PCSTR Row)
+{
+    BOOL Quoted = FALSE;
+    UINT Fields = 1;
+
+    for (; *Row && (Quoted || (*Row != '\r' && *Row != '\n')); ++Row)
+    {
+        if (*Row == '"')
+            Quoted = !Quoted;
+        else if (!Quoted && *Row == ',')
+            ++Fields;
+    }
+    return Quoted ? 0 : Fields;
+}
+
+static PCSTR
+NextCsvField(PCSTR Field)
+{
+    PCSTR End;
+
+    if (*Field++ != '"')
+        return NULL;
+    while ((End = strchr(Field, '"')) != NULL)
+    {
+        if (End[1] != '"')
+            return End[1] == ',' ? End + 2 : NULL;
+        Field = End + 2;
+    }
+    return NULL;
+}
+
+START_TEST(verbose)
+{
+    static const char CsvHeader[] =
+        "\"Module Name\",\"Display Name\",\"Description\",\"Driver Type\",\"Start Mode\","
+        "\"State\",\"Status\",\"Accept Stop\",\"Accept Pause\",\"Paged Pool(bytes)\","
+        "\"Code(bytes)\",\"BSS(bytes)\",\"Link Date\",\"Path\",\"Init(bytes)\"";
+    PCSTR First, Next, Display, Description, Type;
+    DWORD Result;
+
+    Result = RunDriverQuery(L"/v /fo csv", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /V /FO CSV returned %lu\n", Result);
+    First = SkipNewlines(Report);
+    Next = strpbrk(First, "\r\n");
+    ok(HasTwoLines(First), "Verbose CSV output lacks a driver row\n");
+    if (IsEnglish())
+        ok(!strncmp(First, CsvHeader, sizeof(CsvHeader) - 1) &&
+           (First[sizeof(CsvHeader) - 1] == '\r' || First[sizeof(CsvHeader) - 1] == '\n'),
+           "The verbose CSV headings are missing or out of order\n");
+    if (Next && *SkipNewlines(Next))
+    {
+        Next = SkipNewlines(Next);
+        ok(CountCsvFields(Next) == 15, "Expected 15 CSV fields in the first driver row\n");
+        Display = NextCsvField(Next);
+        Description = Display ? NextCsvField(Display) : NULL;
+        Type = Description ? NextCsvField(Description) : NULL;
+        ok(Type && Description - Display == Type - Description &&
+           !memcmp(Display, Description, Description - Display),
+           "The first driver row has a different description and display name\n");
+    }
+
+    Result = RunDriverQuery(L"/FO CSV /v /NH", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /FO CSV /V /NH returned %lu\n", Result);
+    First = SkipNewlines(Report);
+    ok(*First == '"', "Headerless verbose CSV lacks a driver row\n");
+    ok(CountCsvFields(First) == 15, "Expected 15 fields in a headerless verbose CSV row\n");
+    if (IsEnglish())
+        ok(strncmp(First, CsvHeader, sizeof(CsvHeader) - 1) != 0, "Headerless verbose CSV printed its header\n");
+
+    Result = RunDriverQuery(L"/FO LIST /V", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /FO LIST /V returned %lu\n", Result);
+    ok(HasTwoLines(SkipNewlines(Report)), "Verbose list contains fewer than two lines\n");
+    if (IsEnglish())
+        ok(strstr(Report, "Description:") && strstr(Report, "Start Mode:") &&
+           strstr(Report, "Accept Pause:") && strstr(Report, "Path:") && strstr(Report, "Init(bytes):"),
+           "Verbose list field names are missing\n");
+
+    Result = RunDriverQuery(L"/V /FO TABLE", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /V /FO TABLE returned %lu\n", Result);
+    ok(HasTwoLines(SkipNewlines(Report)), "Verbose table contains fewer than two lines\n");
+    if (IsEnglish())
+        ok(strstr(Report, "Description") && strstr(Report, "Start Mode") &&
+           strstr(Report, "Accept Stop") && strstr(Report, "Paged Pool(bytes)") && strstr(Report, "Init(bytes)"),
+           "Verbose table headings are missing\n");
+
+    Result = RunDriverQuery(L"/V /FO CSV /V", Report, sizeof(Report));
+    ok(Result == 1, "driverquery accepted a duplicate /V, returning %lu\n", Result);
+    ok(*Report != 0, "A duplicate /V produced no error text\n");
+
+    Result = RunDriverQuery(L"/V /SI", Report, sizeof(Report));
+    ok(Result == 1, "driverquery accepted /V with /SI, returning %lu\n", Result);
+    ok(*Report != 0, "/V with /SI produced no error text\n");
+}
