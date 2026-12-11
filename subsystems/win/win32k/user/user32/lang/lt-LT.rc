@@ -78,5 +78,5 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_MDI_MOREWINDOWS "&Daugiau langø..."
+    IDS_MDI_MOREWINDOWS "&Daugiau langų..."
 END
