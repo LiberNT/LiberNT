@@ -937,10 +937,12 @@ static HRESULT WINAPI NativeRange_Clone(ITextRangeProvider *iface, ITextRangePro
     return native_text_status;
 }
 
+static ITextRangeProvider native_range_second_provider;
+
 static HRESULT WINAPI NativeRange_GetText(ITextRangeProvider *iface, int limit, BSTR *out)
 {
-    static const WCHAR text[] = L"Native text";
-    unsigned int length = ARRAY_SIZE(text) - 1;
+    const WCHAR *text = iface == &native_range_second_provider ? L"Second text" : L"Native text";
+    unsigned int length = lstrlenW(text);
 
     native_range_operation = 2;
     native_text_limit = limit;
@@ -965,6 +967,7 @@ static ITextRangeProviderVtbl native_range_vtbl =
 };
 
 static ITextRangeProvider native_range_provider = {&native_range_vtbl};
+static ITextRangeProvider native_range_second_provider = {&native_range_vtbl};
 
 static HRESULT WINAPI NativeText_QueryInterface(ITextProvider *iface, REFIID iid, void **out)
 {
@@ -1021,11 +1024,70 @@ static HRESULT WINAPI NativeText_get_SupportedTextSelection(ITextProvider *iface
     return native_text_status;
 }
 
+static BOOL native_text_empty_arrays;
+static BOOL native_text_child_seen;
+
+static HRESULT native_text_build_array(BOOL visible, SAFEARRAY **out)
+{
+    LONG index = 0;
+    SAFEARRAY *array;
+    HRESULT hr;
+
+    *out = NULL;
+    if (FAILED(native_text_status) || native_text_empty_arrays)
+        return native_text_status;
+    array = SafeArrayCreateVector(VT_UNKNOWN, 0, 2);
+    if (!array)
+        return E_OUTOFMEMORY;
+    hr = SafeArrayPutElement(array, &index, visible ? &native_range_second_provider : &native_range_provider);
+    if (SUCCEEDED(hr))
+    {
+        index = 1;
+        hr = SafeArrayPutElement(array, &index, visible ? &native_range_provider : &native_range_second_provider);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(array);
+        return hr;
+    }
+    *out = array;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeText_GetSelection(ITextProvider *iface, SAFEARRAY **out)
+{
+    native_text_operation = 4;
+    return native_text_build_array(FALSE, out);
+}
+
+static HRESULT WINAPI NativeText_GetVisibleRanges(ITextProvider *iface, SAFEARRAY **out)
+{
+    native_text_operation = 5;
+    return native_text_build_array(TRUE, out);
+}
+
+static HRESULT WINAPI NativeText_RangeFromChild(ITextProvider *iface, IRawElementProviderSimple *child,
+        ITextRangeProvider **out)
+{
+    native_text_operation = 6;
+    native_text_child_seen = child == &Child1.IRawElementProviderSimple_iface;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = &native_range_second_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
 static ITextProviderVtbl native_text_vtbl =
 {
     .QueryInterface = NativeText_QueryInterface,
     .AddRef = NativeText_AddRef,
     .Release = NativeText_Release,
+    .GetSelection = NativeText_GetSelection,
+    .GetVisibleRanges = NativeText_GetVisibleRanges,
+    .RangeFromChild = NativeText_RangeFromChild,
     .RangeFromPoint = NativeText_RangeFromPoint,
     .get_DocumentRange = NativeText_get_DocumentRange,
     .get_SupportedTextSelection = NativeText_get_SupportedTextSelection,
@@ -7221,6 +7283,171 @@ done:
     show_native_text = FALSE;
 }
 
+static void test_native_text_arrays(HWND hwnd)
+{
+    static const char *const names[] = {"TextPattern_GetSelection", "TextPattern_GetVisibleRanges"};
+    static const WCHAR *const expected[][2] = {{L"Native text", L"Second text"}, {L"Second text", L"Native text"}};
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HRESULT (WINAPI *get_array)(HUIAPATTERNOBJECT, SAFEARRAY **);
+    HRESULT (WINAPI *from_variant)(VARIANT *, HUIATEXTRANGE *);
+    HRESULT (WINAPI *from_child)(HUIAPATTERNOBJECT, HUIANODE, HUIATEXTRANGE *);
+    HRESULT (WINAPI *get_text)(HUIATEXTRANGE, int, BSTR *);
+    BOOL (WINAPI *release_range)(HUIATEXTRANGE);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HUIANODE node = NULL, child = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    HUIATEXTRANGE handles[2], range;
+    SAFEARRAY *array;
+    LONG low, high, index;
+    unsigned int i, j;
+    VARTYPE type;
+    VARIANT entry;
+    BOOL stub = FALSE;
+    BSTR text;
+    HRESULT hr;
+
+    from_variant = (void *)GetProcAddress(module, "UiaHTextRangeFromVariant");
+    from_child = (void *)GetProcAddress(module, "TextPattern_RangeFromChild");
+    get_text = (void *)GetProcAddress(module, "TextRange_GetText");
+    release_range = (void *)GetProcAddress(module, "UiaTextRangeRelease");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    ok(from_variant && from_child && get_text && release_range && release_pattern && get_pattern,
+            "Native Text array exports are missing.\n");
+    if (!from_variant || !from_child || !get_text || !release_range || !release_pattern || !get_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_native_text = TRUE;
+    native_text_range_refs = 1;
+    native_text_status = S_OK;
+    native_text_empty_arrays = FALSE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Native Text array node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = UiaNodeFromProvider(&Child1.IRawElementProviderSimple_iface, &child);
+    ok(hr == S_OK && child, "Native Text child node returned %#lx, %p.\n", hr, child);
+    if (!child)
+        goto done;
+    hr = get_pattern(node, UIA_TextPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Native Text array pattern returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(names); ++i)
+    {
+        get_array = (void *)GetProcAddress(module, names[i]);
+        ok(!!get_array, "Missing native export %s.\n", names[i]);
+        if (!get_array)
+            continue;
+        array = NULL;
+        native_text_operation = 0;
+        _SEH2_TRY
+        {
+            hr = get_array(pattern, &array);
+        }
+        _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+        {
+            stub = TRUE;
+        }
+        _SEH2_END;
+        ok(!stub, "Native %s is a stub.\n", names[i]);
+        if (stub)
+            goto done;
+        ok(hr == S_OK && array && native_text_operation == i + 4,
+                "%s returned %#lx, %p, operation %u.\n", names[i], hr, array, native_text_operation);
+        if (!array)
+            continue;
+        type = VT_EMPTY;
+        hr = SafeArrayGetVartype(array, &type);
+        ok(hr == S_OK && type == VT_VARIANT && SafeArrayGetDim(array) == 1,
+                "%s returned a range array with status %#lx, type %#x and %u dimensions.\n",
+                names[i], hr, type, SafeArrayGetDim(array));
+        if (FAILED(hr) || type != VT_VARIANT || SafeArrayGetDim(array) != 1)
+        {
+            SafeArrayDestroy(array);
+            continue;
+        }
+        SafeArrayGetLBound(array, 1, &low);
+        SafeArrayGetUBound(array, 1, &high);
+        ok(low == 0 && high == 1, "%s range bounds %ld to %ld.\n", names[i], low, high);
+        if (high - low != 1)
+        {
+            SafeArrayDestroy(array);
+            continue;
+        }
+        for (j = 0; j < ARRAY_SIZE(handles); ++j)
+        {
+            index = low + j;
+            handles[j] = NULL;
+            VariantInit(&entry);
+            hr = SafeArrayGetElement(array, &index, &entry);
+            if (SUCCEEDED(hr))
+            {
+                trace("%s range %u variant type %#x.\n", names[i], j, V_VT(&entry));
+                hr = from_variant(&entry, &handles[j]);
+            }
+            ok(hr == S_OK && handles[j], "%s range %u returned %#lx, %p, variant %#x.\n",
+                    names[i], j, hr, handles[j], V_VT(&entry));
+            VariantClear(&entry);
+        }
+        SafeArrayDestroy(array);
+        for (j = 0; j < ARRAY_SIZE(handles); ++j)
+        {
+            if (!handles[j])
+                continue;
+            text = NULL;
+            hr = get_text(handles[j], -1, &text);
+            ok(hr == S_OK && text && !wcscmp(text, expected[i][j]),
+                    "%s range %u text returned %#lx, %s.\n", names[i], j, hr, wine_dbgstr_w(text));
+            SysFreeString(text);
+            ok(release_range(handles[j]), "Releasing %s range %u failed.\n", names[i], j);
+        }
+        native_text_empty_arrays = TRUE;
+        array = NULL;
+        hr = get_array(pattern, &array);
+        ok(hr == S_OK && !array, "Empty %s returned %#lx, %p.\n", names[i], hr, array);
+        SafeArrayDestroy(array);
+        native_text_empty_arrays = FALSE;
+
+        native_text_status = E_ACCESSDENIED;
+        array = NULL;
+        hr = get_array(pattern, &array);
+        ok(hr == E_ACCESSDENIED && !array, "Failing %s returned %#lx, %p.\n", names[i], hr, array);
+        SafeArrayDestroy(array);
+        native_text_status = S_OK;
+    }
+
+    native_text_operation = 0;
+    native_text_child_seen = FALSE;
+    range = NULL;
+    hr = from_child(pattern, child, &range);
+    ok(hr == S_OK && range && native_text_operation == 6 && native_text_child_seen,
+            "RangeFromChild returned %#lx, %p, operation %u, child %u.\n",
+            hr, range, native_text_operation, native_text_child_seen);
+    if (range)
+    {
+        text = NULL;
+        hr = get_text(range, -1, &text);
+        ok(hr == S_OK && text && !wcscmp(text, L"Second text"),
+                "Child range text returned %#lx, %s.\n", hr, wine_dbgstr_w(text));
+        SysFreeString(text);
+        ok(release_range(range), "Releasing child range failed.\n");
+    }
+
+done:
+    if (pattern)
+        release_pattern(pattern);
+    if (child)
+        UiaNodeRelease(child);
+    if (node)
+        UiaNodeRelease(node);
+    ok(native_text_range_refs == 1, "Expected one range reference after array test, got %ld.\n",
+            native_text_range_refs);
+    show_native_text = FALSE;
+}
+
 static void test_native_synchronized_input(HWND hwnd)
 {
     static const enum SynchronizedInputType types[] =
@@ -8018,6 +8245,7 @@ START_TEST(CacheRequest)
     test_native_scroll_actions(hwnd);
     test_native_synchronized_input(hwnd);
     test_native_text_pattern(hwnd);
+    test_native_text_arrays(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);

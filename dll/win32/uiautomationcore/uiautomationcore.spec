@@ -25,9 +25,9 @@
 @ stdcall SelectionItemPattern_Select(ptr)
 @ stdcall SynchronizedInputPattern_Cancel(ptr)
 @ stdcall SynchronizedInputPattern_StartListening(ptr long)
-@ stub TextPattern_GetSelection
-@ stub TextPattern_GetVisibleRanges
-@ stub TextPattern_RangeFromChild
+@ stdcall TextPattern_GetSelection(ptr ptr)
+@ stdcall TextPattern_GetVisibleRanges(ptr ptr)
+@ stdcall TextPattern_RangeFromChild(ptr ptr ptr)
 @ stdcall TextPattern_RangeFromPoint(ptr double double ptr)
 @ stdcall TextPattern_get_DocumentRange(ptr ptr)
 @ stdcall TextPattern_get_SupportedTextSelection(ptr ptr)
@@ -69,7 +69,7 @@
 @ stdcall UiaGetRuntimeId(ptr ptr)
 @ stdcall UiaGetUpdatedCache(ptr ptr long ptr ptr ptr)
 @ stdcall UiaHPatternObjectFromVariant(ptr ptr)
-@ stub UiaHTextRangeFromVariant
+@ stdcall UiaHTextRangeFromVariant(ptr ptr)
 @ stdcall UiaHUiaNodeFromVariant(ptr ptr)
 @ stdcall UiaHasServerSideProvider(long)
 @ stdcall UiaHostProviderFromHwnd(long ptr)

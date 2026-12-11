@@ -537,6 +537,10 @@ HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT patter
 HRESULT WINAPI SynchronizedInputPattern_StartListening(HUIAPATTERNOBJECT pattern,
         enum SynchronizedInputType input_type);
 HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI TextPattern_GetSelection(HUIAPATTERNOBJECT pattern, SAFEARRAY **out);
+HRESULT WINAPI TextPattern_GetVisibleRanges(HUIAPATTERNOBJECT pattern, SAFEARRAY **out);
+HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE child, HUIATEXTRANGE *out);
+HRESULT WINAPI UiaHTextRangeFromVariant(VARIANT *value, HUIATEXTRANGE *out);
 HRESULT WINAPI TextPattern_get_SupportedTextSelection(HUIAPATTERNOBJECT pattern,
         enum SupportedTextSelection *out);
 HRESULT WINAPI TextPattern_get_DocumentRange(HUIAPATTERNOBJECT pattern, HUIATEXTRANGE *out);

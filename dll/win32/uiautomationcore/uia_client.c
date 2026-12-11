@@ -76,35 +76,35 @@ static void clear_uia_node_ptr_safearray(SAFEARRAY *sa, LONG elems)
     }
 }
 
+static HRESULT uia_get_provider_array_element(SAFEARRAY *array, LONG index, VARTYPE type, VARIANT *element)
+{
+    HRESULT hr;
+
+    VariantInit(element);
+    if (type == VT_VARIANT)
+    {
+        hr = SafeArrayGetElement(array, &index, element);
+        if (SUCCEEDED(hr) && V_VT(element) != VT_UNKNOWN && V_VT(element) != VT_DISPATCH)
+            return E_INVALIDARG;
+        return hr;
+    }
+
+    V_VT(element) = type;
+    V_UNKNOWN(element) = NULL;
+    return SafeArrayGetElement(array, &index, &V_UNKNOWN(element));
+}
+
 HRESULT uia_node_from_provider_array_element(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node)
 {
     IRawElementProviderSimple *raw;
-    IUnknown *value = NULL;
+    IUnknown *value;
     VARIANT element;
     HRESULT hr;
 
-    VariantInit(&element);
-    if (type == VT_VARIANT)
-    {
-        hr = SafeArrayGetElement(selection, &index, &element);
-        if (SUCCEEDED(hr))
-        {
-            if (V_VT(&element) == VT_UNKNOWN || V_VT(&element) == VT_DISPATCH)
-                value = V_UNKNOWN(&element);
-            else
-                hr = E_INVALIDARG;
-        }
-    }
-    else
-    {
-        V_VT(&element) = type;
-        V_UNKNOWN(&element) = NULL;
-        hr = SafeArrayGetElement(selection, &index, &V_UNKNOWN(&element));
-        value = V_UNKNOWN(&element);
-    }
-
+    hr = uia_get_provider_array_element(selection, index, type, &element);
     if (SUCCEEDED(hr))
     {
+        value = V_UNKNOWN(&element);
         hr = value ? IUnknown_QueryInterface(value, &IID_IRawElementProviderSimple, (void **)&raw) : E_INVALIDARG;
         if (SUCCEEDED(hr))
         {
@@ -5165,6 +5165,136 @@ BOOL WINAPI UiaTextRangeRelease(HUIATEXTRANGE handle)
         return FALSE;
     IUnknown_Release(&range->IUnknown_iface);
     return TRUE;
+}
+
+HRESULT WINAPI UiaHTextRangeFromVariant(VARIANT *value, HUIATEXTRANGE *out)
+{
+    const VARTYPE type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!value || V_VT(value) != type)
+        return E_INVALIDARG;
+
+    *out = (HUIATEXTRANGE)(UINT_PTR)(type == VT_I8 ? V_I8(value) : (UINT32)V_I4(value));
+    return S_OK;
+}
+
+static HRESULT uia_export_text_range_array(SAFEARRAY *ranges, SAFEARRAY **out)
+{
+    const VARTYPE handle_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+    LONG i, lower, count;
+    ITextRangeProvider *provider;
+    HUIATEXTRANGE handle;
+    VARIANT element, *values;
+    SAFEARRAY *result;
+    VARTYPE type;
+    HRESULT hr;
+
+    if (FAILED(SafeArrayGetVartype(ranges, &type)) ||
+            (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT) ||
+            FAILED(get_safearray_bounds(ranges, &lower, &count)))
+        return E_INVALIDARG;
+
+    if (!(result = SafeArrayCreateVector(VT_VARIANT, 0, count)))
+        return E_OUTOFMEMORY;
+    hr = SafeArrayAccessData(result, (void **)&values);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(result);
+        return hr;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        provider = NULL;
+        handle = NULL;
+        hr = uia_get_provider_array_element(ranges, lower + i, type, &element);
+        if (SUCCEEDED(hr))
+            hr = V_UNKNOWN(&element) ? IUnknown_QueryInterface(V_UNKNOWN(&element),
+                    &IID_ITextRangeProvider, (void **)&provider) : E_INVALIDARG;
+        VariantClear(&element);
+        hr = uia_export_text_range(hr, provider, &handle);
+        if (FAILED(hr))
+            break;
+
+        V_VT(&values[i]) = handle_type;
+        if (handle_type == VT_I8)
+            V_I8(&values[i]) = (INT_PTR)handle;
+        else
+            V_I4(&values[i]) = (LONG_PTR)handle;
+    }
+
+    if (FAILED(hr))
+    {
+        while (i--)
+        {
+            UiaHTextRangeFromVariant(&values[i], &handle);
+            UiaTextRangeRelease(handle);
+        }
+    }
+    SafeArrayUnaccessData(result);
+    if (FAILED(hr))
+        SafeArrayDestroy(result);
+    else
+        *out = result;
+    return hr;
+}
+
+static HRESULT uia_text_pattern_get_ranges(HUIAPATTERNOBJECT pattern, BOOL visible, SAFEARRAY **out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    SAFEARRAY *ranges = NULL;
+    HRESULT hr, converted;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+
+    hr = visible ? ITextProvider_GetVisibleRanges(provider, &ranges) : ITextProvider_GetSelection(provider, &ranges);
+    if (ranges)
+    {
+        if (SUCCEEDED(hr) && FAILED(converted = uia_export_text_range_array(ranges, out)))
+            hr = converted;
+        SafeArrayDestroy(ranges);
+    }
+    return hr;
+}
+
+HRESULT WINAPI TextPattern_GetSelection(HUIAPATTERNOBJECT pattern, SAFEARRAY **out)
+{
+    return uia_text_pattern_get_ranges(pattern, FALSE, out);
+}
+
+HRESULT WINAPI TextPattern_GetVisibleRanges(HUIAPATTERNOBJECT pattern, SAFEARRAY **out)
+{
+    return uia_text_pattern_get_ranges(pattern, TRUE, out);
+}
+
+HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE child, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    IRawElementProviderSimple *raw = NULL;
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider || !child || !unsafe_impl_from_IWineUiaNode((IWineUiaNode *)child))
+        return E_INVALIDARG;
+
+    hr = IWineUiaNode_get_raw_provider((IWineUiaNode *)child, &raw);
+    if (FAILED(hr))
+        return hr;
+    if (!raw)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    hr = ITextProvider_RangeFromChild(provider, raw, &range);
+    IRawElementProviderSimple_Release(raw);
+    return uia_export_text_range(hr, range, out);
 }
 
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
