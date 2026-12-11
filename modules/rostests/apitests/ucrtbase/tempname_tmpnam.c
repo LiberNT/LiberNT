@@ -37,7 +37,7 @@ static void CheckTmpnamPath8(const char *Name, const char *Path, char Marker, co
     const char *Tail;
     DWORD Length;
 
-    Length = GetTempPathA(ARRAY_SIZE(Temp), Temp);
+    Length = GetTempPath2A(ARRAY_SIZE(Temp), Temp);
     ok(Length != 0 && Length < ARRAY_SIZE(Temp), "%s temp path length %lu\n", Name, (unsigned long)Length);
     ok(strncmp(Path, Temp, Length) == 0, "%s temp prefix mismatch\n", Name);
     Tail = Path + Length;
@@ -59,7 +59,7 @@ static void CheckTmpnamPathW(const char *Name, const wchar_t *Path, wchar_t Mark
     DWORD Length;
     size_t i;
 
-    Length = GetTempPathW(ARRAY_SIZE(Temp), Temp);
+    Length = GetTempPath2W(ARRAY_SIZE(Temp), Temp);
     ok(Length != 0 && Length < ARRAY_SIZE(Temp), "%s temp path length %lu\n", Name, (unsigned long)Length);
     ok(wcsncmp(Path, Temp, Length) == 0, "%s temp prefix mismatch\n", Name);
     Tail = Path + Length;
