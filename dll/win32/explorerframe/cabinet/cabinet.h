@@ -16,6 +16,7 @@
 #include <shellapi.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <tchar.h>
 #include <strsafe.h>
 #include <propkey.h>
 #include "cabinet_res.h"
@@ -25,6 +26,7 @@
 #endif
 
 #include "bands.h"
+#include "pins.h"
 
 #define CABINET_CLASS L"CabinetWClass"
 #define CABINET_MAX_TABS 32
@@ -179,6 +181,7 @@ private:
     void CreateBands();
     void CreateNavigationPane();
     void LoadNavigationRoots();
+    void LoadNavigationPins();
     void ReloadNavigationRoots();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
@@ -252,9 +255,8 @@ private:
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
-    IShellItem *m_NavigationRoots[8];
-    UINT m_NavigationRootCount;
-    UINT m_PinnedCount;
+    IShellItem *m_NavigationSeparator;
+    CabinetPinKeys m_NavigationPins;
     BOOL m_QuickAccess;
     HWND m_FocusSave;
     RECT m_PanelRect;

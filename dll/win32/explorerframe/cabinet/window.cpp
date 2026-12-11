@@ -161,8 +161,7 @@ CCabinetWindow::CCabinetWindow() :
     m_DetailsType(NULL),
     m_Navigation(NULL),
     m_NavigationWindow(NULL),
-    m_NavigationRootCount(0),
-    m_PinnedCount(0),
+    m_NavigationSeparator(NULL),
     m_QuickAccess(TRUE),
     m_FocusSave(NULL),
     m_ViewWheelDelta(0),
@@ -186,7 +185,6 @@ CCabinetWindow::CCabinetWindow() :
     m_SearchQuery[0] = UNICODE_NULL;
     m_ReadyEvent[0] = UNICODE_NULL;
     ZeroMemory(m_Images, sizeof(m_Images));
-    ZeroMemory(m_NavigationRoots, sizeof(m_NavigationRoots));
     ZeroMemory(m_Tabs, sizeof(m_Tabs));
     SetRectEmpty(&m_PanelRect);
     SetRectEmpty(&m_ViewRect);
@@ -204,8 +202,8 @@ CCabinetWindow::~CCabinetWindow()
         DeleteObject(m_DetailsBitmap);
     if (m_TitleFont)
         DeleteObject(m_TitleFont);
-    for (UINT i = 0; i < m_NavigationRootCount; i++)
-        m_NavigationRoots[i]->Release();
+    if (m_NavigationSeparator)
+        m_NavigationSeparator->Release();
     for (UINT i = 0; i < _countof(m_Images); i++)
     {
         if (m_Images[i])
@@ -1865,53 +1863,86 @@ QuickAccessEnabled()
 }
 
 void
-CCabinetWindow::LoadNavigationRoots()
+CCabinetWindow::LoadNavigationPins()
 {
-    static const KNOWNFOLDERID *QuickAccess[] =
-    {
-        &FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music,
-        &FOLDERID_Videos
-    };
-    static const KNOWNFOLDERID *Locations[] = { &FOLDERID_ComputerFolder, &FOLDERID_NetworkFolder };
+    if (!m_QuickAccess)
+        return;
 
-    C_ASSERT(_countof(QuickAccess) + _countof(Locations) <= _countof(m_NavigationRoots));
-    m_QuickAccess = QuickAccessEnabled();
-    for (UINT i = 0; m_QuickAccess && i < _countof(QuickAccess); i++)
+    CabinetPinKeys keys;
+    if (FAILED(CabinetPins_Read(keys)))
+    {
+        keys.RemoveAll();
+        CabinetPins_Defaults(keys);
+    }
+    for (int i = 0; i < keys.GetSize(); ++i)
     {
         IShellItem *item;
-        if (SUCCEEDED(SHGetKnownFolderItem(*QuickAccess[i], KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
-        {
-            if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-                m_NavigationRoots[m_NavigationRootCount++] = item;
-            else
-                item->Release();
-        }
+        if (FAILED(CabinetPins_OpenItem(keys[i], &item)))
+            continue;
+        int index = m_NavigationPins.GetSize();
+        if (m_NavigationPins.Add(keys[i]) && FAILED(m_Navigation->InsertRoot(index, item, 0, NSTCRS_VISIBLE, NULL)))
+            m_NavigationPins.RemoveAt(index);
+        item->Release();
     }
-    m_PinnedCount = m_NavigationRootCount;
+}
+
+void
+CCabinetWindow::LoadNavigationRoots()
+{
+    static const KNOWNFOLDERID *Locations[] = { &FOLDERID_ComputerFolder, &FOLDERID_NetworkFolder };
+
+    m_QuickAccess = QuickAccessEnabled();
+    LoadNavigationPins();
     for (UINT i = 0; i < _countof(Locations); i++)
     {
         IShellItem *item;
-        if (SUCCEEDED(SHGetKnownFolderItem(*Locations[i], KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
-        {
-            if (SUCCEEDED(m_Navigation->AppendRoot(item, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL)))
-                m_NavigationRoots[m_NavigationRootCount++] = item;
-            else
-                item->Release();
-        }
+        if (FAILED(SHGetKnownFolderItem(*Locations[i], KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
+            continue;
+        if (SUCCEEDED(m_Navigation->AppendRoot(item, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL)) && !m_NavigationSeparator)
+            m_NavigationSeparator = item;
+        else
+            item->Release();
     }
 }
 
 void
 CCabinetWindow::ReloadNavigationRoots()
 {
-    if (!m_Navigation || m_QuickAccess == QuickAccessEnabled())
+    BOOL enabled = QuickAccessEnabled();
+    if (!m_Navigation || m_QuickAccess == enabled)
         return;
-    m_Navigation->RemoveAllRoots();
-    for (UINT i = 0; i < m_NavigationRootCount; i++)
-        m_NavigationRoots[i]->Release();
-    m_NavigationRootCount = 0;
-    m_PinnedCount = 0;
-    LoadNavigationRoots();
+
+    ATL::CComPtr<IShellItemArray> roots;
+    HRESULT hr = S_OK;
+    if (m_NavigationPins.GetSize())
+    {
+        hr = m_Navigation->GetRootItems(&roots);
+        if (SUCCEEDED(hr) && !roots)
+            hr = E_UNEXPECTED;
+    }
+    for (int i = 0; SUCCEEDED(hr) && i < m_NavigationPins.GetSize(); ++i)
+    {
+        ATL::CComPtr<IShellItem> root;
+        hr = roots->GetItemAt(i, &root);
+        if (SUCCEEDED(hr))
+            hr = m_Navigation->RemoveRoot(root);
+    }
+    m_NavigationPins.RemoveAll();
+    if (FAILED(hr))
+    {
+        m_Navigation->RemoveAllRoots();
+        if (m_NavigationSeparator)
+        {
+            m_NavigationSeparator->Release();
+            m_NavigationSeparator = NULL;
+        }
+        LoadNavigationRoots();
+    }
+    else
+    {
+        m_QuickAccess = enabled;
+        LoadNavigationPins();
+    }
     SyncNavigationPane();
 }
 
@@ -2730,30 +2761,17 @@ CCabinetWindow::OnDefaultCommand(IShellView *view)
 void
 CCabinetWindow::PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
 {
-    CabinetPalette palette;
-    UINT index;
     int order;
-
-    if (!item || !item->psi || item->iLevel)
+    if (!item || !item->psi || item->iLevel || !m_NavigationPins.GetSize() || !m_NavigationSeparator ||
+        FAILED(m_NavigationSeparator->Compare(item->psi, SICHINT_CANONICAL, &order)) || order)
         return;
-    for (index = 0; index < m_NavigationRootCount; index++)
-    {
-        if (m_NavigationRoots[index] == item->psi ||
-            (SUCCEEDED(m_NavigationRoots[index]->Compare(item->psi, SICHINT_CANONICAL, &order)) && !order))
-            break;
-    }
-    if (index >= m_NavigationRootCount)
-        return;
-    if (index == m_PinnedCount && index)
-    {
-        RECT line = { rc.left + Scale(12), rc.top, rc.right - Scale(12), rc.top + 1 };
-        HBRUSH brush;
 
-        CabinetGetPalette(&palette);
-        brush = CreateSolidBrush(palette.BandLine);
-        FillRect(dc, &line, brush);
-        DeleteObject(brush);
-    }
+    CabinetPalette palette;
+    RECT line = { rc.left + Scale(12), rc.top, rc.right - Scale(12), rc.top + 1 };
+    CabinetGetPalette(&palette);
+    HBRUSH brush = CreateSolidBrush(palette.BandLine);
+    FillRect(dc, &line, brush);
+    DeleteObject(brush);
 }
 
 void
@@ -4021,6 +4039,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
     if (DwmDefWindowProc(m_hwnd, msg, wParam, lParam, &result))
         return result;
+
     switch (msg)
     {
         case WM_CABINET_REUSE:
