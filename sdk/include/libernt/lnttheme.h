@@ -159,6 +159,7 @@ VOID WINAPI LntThemeCloseStyle(HLNTSTYLE Style);
 HLNTCOLORS WINAPI LntThemeGetStyleColors(HLNTSTYLE Style);
 HRESULT WINAPI LntThemeGetStyleBlurBehind(HLNTSTYLE Style);
 HRESULT WINAPI LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur96, PULONG Saturation);
+HRESULT WINAPI LntThemeGetStyleRunningDots(HLNTSTYLE Style, PULONG Count);
 HRESULT WINAPI LntThemeGetWallpaperLuma(HLNTSTYLE Style, const RECT *Screen, PULONG Luma);
 HRESULT WINAPI LntThemeGetWallpaperAccent(COLORREF *Accent, COLORREF *Dark);
 HRESULT WINAPI LntThemeRefreshWallpaperAccent(VOID);

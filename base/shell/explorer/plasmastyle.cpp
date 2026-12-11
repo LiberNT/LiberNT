@@ -35,6 +35,8 @@ ShellThemeEngine(VOID)
             Engine.SchemeColor = (PFN_LNT_SCHEME_COLOR)GetProcAddress(Module, "LntThemeGetSchemeColor");
             Engine.StyleBlurBehind = (PFN_LNT_STYLE_BLUR_BEHIND)GetProcAddress(Module, "LntThemeGetStyleBlurBehind");
             Engine.StyleGlass = (PFN_LNT_STYLE_GLASS)GetProcAddress(Module, "LntThemeGetStyleGlass");
+            Engine.StyleRunningDots =
+                (PFN_LNT_STYLE_RUNNING_DOTS)GetProcAddress(Module, "LntThemeGetStyleRunningDots");
             Engine.BackdropLuma = (PFN_LNT_BACKDROP_LUMA)GetProcAddress(Module, "LntThemeGetBackdropLuma");
             Engine.AdaptiveGlass = (PFN_LNT_ADAPTIVE_GLASS)GetProcAddress(Module, "LntThemeGetAdaptiveGlass");
             Engine.ActiveLauncher = (PFN_LNT_ACTIVE_LAUNCHER)GetProcAddress(Module, "LntThemeGetActiveLauncher");
@@ -47,6 +49,7 @@ ShellThemeEngine(VOID)
     if (!Engine.OpenActiveStyle || !Engine.CloseStyle || !Engine.HasFrame || !Engine.DrawFrame ||
         !Engine.FrameMargins || !Engine.FrameInsets || !Engine.RenderFrame || !Engine.ElementSize ||
         !Engine.DrawElement || !Engine.StyleColors || !Engine.SchemeColor || !Engine.StyleBlurBehind || !Engine.StyleGlass ||
+        !Engine.StyleRunningDots ||
         !Engine.ActiveLauncher || !Engine.ActivePanelLayout || !Engine.ActiveLayout || !Engine.OpenLayoutStyle ||
         !Engine.BackdropLuma || !Engine.AdaptiveGlass)
         return NULL;

@@ -13,6 +13,7 @@
 @ stdcall LntThemeGetStyleColors(ptr)
 @ stdcall LntThemeGetStyleBlurBehind(ptr)
 @ stdcall LntThemeGetStyleGlass(ptr wstr ptr ptr)
+@ stdcall LntThemeGetStyleRunningDots(ptr ptr)
 @ stdcall LntThemeGetWallpaperLuma(ptr ptr ptr)
 @ stdcall LntThemeGetWallpaperAccent(ptr ptr)
 @ stdcall LntThemeRefreshWallpaperAccent()
