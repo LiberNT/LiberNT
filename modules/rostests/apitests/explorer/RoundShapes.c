@@ -185,6 +185,39 @@ CheckBackground(void)
     DestroySurface(&Surface);
 }
 
+static void
+CheckAlpha(void)
+{
+    SURFACE Surface;
+    RECT Rect = { SHAPE_PAD, SHAPE_PAD, SHAPE_PAD + 76, SHAPE_PAD + 30 };
+    int x, y, Clear = 0, Touched = 0;
+
+    if (!CreateSurface(&Surface, 76 + 2 * SHAPE_PAD, 30 + 2 * SHAPE_PAD))
+    {
+        skip("no drawing surface\n");
+        return;
+    }
+    ZeroMemory(Surface.Bits, Surface.Width * Surface.Height * sizeof(DWORD));
+    ShellFillRoundRect(Surface.Dc, &Rect, 15, RGB(250, 250, 252), RGB(200, 200, 210));
+    GdiFlush();
+    for (y = -SHAPE_PAD; y < 30 + SHAPE_PAD; ++y)
+    {
+        for (x = -SHAPE_PAD; x < 76 + SHAPE_PAD; ++x)
+        {
+            DWORD Alpha = Surface.Bits[(y + SHAPE_PAD) * Surface.Width + x + SHAPE_PAD] >> 24;
+            double Coverage = TrueCoverage(x, y, 76, 30, 15);
+
+            if (Coverage == 1.0 && Alpha != 255)
+                Clear++;
+            if (Coverage == 0.0 && Alpha != 0)
+                Touched++;
+        }
+    }
+    ok(Clear == 0, "%d pixels inside the pill stay see-through on a per-pixel alpha surface\n", Clear);
+    ok(Touched == 0, "%d pixels outside the pill lost their alpha\n", Touched);
+    DestroySurface(&Surface);
+}
+
 START_TEST(RoundShapes)
 {
     CheckShape("user picture circle", 28, 28, 14, FALSE);
@@ -194,4 +227,5 @@ START_TEST(RoundShapes)
     CheckShape("search box", 400, 40, 8, TRUE);
     CheckShape("odd pill", 31, 31, 15, TRUE);
     CheckBackground();
+    CheckAlpha();
 }

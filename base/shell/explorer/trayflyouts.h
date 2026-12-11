@@ -106,8 +106,30 @@ typedef enum _PLASMA_TRAY_APPLET
     PLASMA_TRAY_AUDIO,
     PLASMA_TRAY_BLUETOOTH,
     PLASMA_TRAY_NETWORKS,
-    PLASMA_TRAY_POWER
+    PLASMA_TRAY_POWER,
+    PLASMA_TRAY_MEDIA
 } PLASMA_TRAY_APPLET;
+
+struct TFYMEDIA
+{
+    HWND hwndSession;
+    BOOL bPlaying;
+    BOOL bNoTitle;
+    ULONG Status;
+    ULONG LengthMs;
+    ULONG PositionMs;
+    DWORD PositionTick;
+    ULONG Shuffle;
+    ULONG Repeat;
+    ULONG Controls;
+    WCHAR szTitle[160];
+    WCHAR szArtist[160];
+    WCHAR szApp[96];
+    HICON hIcon;
+};
+
+BOOL TfyMediaQuery(TFYMEDIA *pMedia);
+VOID TfyMediaFree(TFYMEDIA *pMedia);
 
 BOOL PlasmaTray_ShowApplet(IN HWND hwndOwner, IN const RECT *prcAnchor, IN PLASMA_TRAY_APPLET Applet);
 BOOL PlasmaClock_Toggle(IN const RECT *prcAnchor);
@@ -116,6 +138,14 @@ VOID PlasmaClock_Destroy(VOID);
 BOOL PlasmaTray_IsOpen(VOID);
 VOID PlasmaTray_Destroy(VOID);
 VOID PlasmaTray_Refresh(VOID);
+
+enum
+{
+    PLASMA_TOAST_RETIRED = 0,
+    PLASMA_TOAST_TIMED_OUT,
+    PLASMA_TOAST_CLOSED,
+    PLASMA_TOAST_CLICKED
+};
 
 typedef VOID (*PFN_PLASMA_TOAST_CLOSED)(PVOID Context, PVOID Key, UINT uReason);
 
@@ -126,6 +156,7 @@ BOOL PlasmaToast_Close(IN PVOID Key);
 VOID PlasmaToast_DismissAll(VOID);
 VOID PlasmaToast_DialogChanged(VOID);
 VOID PlasmaToast_Destroy(VOID);
+LRESULT PlasmaToast_CopyData(IN HWND hwndTray, IN const COPYDATASTRUCT *pData);
 BOOL TrayQuickSettings_IsOpen(VOID);
 
 VOID TrayScreenshot_Capture(VOID);

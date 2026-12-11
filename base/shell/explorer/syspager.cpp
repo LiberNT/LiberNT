@@ -336,6 +336,7 @@ class CNotifyToolbar :
     HIMAGELIST m_ImageList;
     int m_VisibleButtonCount;
     BOOL m_bModern;
+    BOOL m_bPanel;
     INT m_cyModern;
     UINT m_NextCommand;
     INT m_iPressed;
@@ -368,6 +369,8 @@ public:
     VOID GetIcons(PTRAYICONLIST pList);
     LONG GetPanelRow(INT Kind);
     BOOL ForwardIconEvent(CONST TRAYICONEVENT *pEvent);
+    VOID GetSystemIcons(PTRAYICONLIST pList);
+    VOID SetPanel(BOOL bPanel);
     BOOL SetPromoted(HWND hWnd, UINT uID, BOOL bPromoted);
     POINT GetIconAnchor(INT iBtn);
     LRESULT DrawModernItem(NMCUSTOMDRAW *pcd);
@@ -546,6 +549,7 @@ public:
     LRESULT OnGetTrayIcons(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnGetPanelRow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnTrayIconEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnGetSystemIcons(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnSetPromoted(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnForwardNotify(INT uCode, LPNMHDR hdr, BOOL& bHandled);
 
@@ -593,6 +597,7 @@ public:
         MESSAGE_HANDLER(TNWM_GETTRAYICONS, OnGetTrayIcons)
         MESSAGE_HANDLER(TNWM_GETPANELROW, OnGetPanelRow)
         MESSAGE_HANDLER(TNWM_TRAYICONEVENT, OnTrayIconEvent)
+        MESSAGE_HANDLER(TNWM_GETSYSTEMICONS, OnGetSystemIcons)
         MESSAGE_HANDLER(TNWM_SETPROMOTED, OnSetPromoted)
         NOTIFY_CODE_HANDLER(NTNWM_REALIGN, OnForwardNotify)
         NOTIFY_CODE_HANDLER(NTNWM_ICONSCHANGED, OnForwardNotify)
@@ -968,9 +973,11 @@ void CBalloonQueue::BalloonApp(InternalIconData * notifyItem, PWSTR szApp, int c
 
 VOID CBalloonQueue::ToastClosed(PVOID Context, PVOID Key, UINT uReason)
 {
+    static const UINT Messages[] = { 0, NIN_BALLOONTIMEOUT, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK };
     CBalloonQueue *pThis = static_cast<CBalloonQueue *>(Context);
 
-    pThis->m_toolbar->SendNotifyCallback(static_cast<InternalIconData *>(Key), uReason);
+    pThis->m_toolbar->SendNotifyCallback(static_cast<InternalIconData *>(Key),
+                                         uReason < _countof(Messages) ? Messages[uReason] : 0);
 }
 
 bool CBalloonQueue::ShowPlasma(InternalIconData * notifyItem)
@@ -1086,6 +1093,7 @@ CNotifyToolbar::CNotifyToolbar() :
     m_ImageList(NULL),
     m_VisibleButtonCount(0),
     m_bModern(FALSE),
+    m_bPanel(FALSE),
     m_cyModern(0),
     m_NextCommand(0),
     m_iPressed(-1),
@@ -1464,6 +1472,8 @@ BOOL CNotifyToolbar::IsItemVisible(InternalIconData *pItem)
 {
     if (pItem->dwState & NIS_HIDDEN)
         return FALSE;
+    if (m_bModern && m_bPanel && pItem->Kind != TRAYICON_APP)
+        return FALSE;
     if (!m_bModern || pItem->Kind != TRAYICON_APP)
         return TRUE;
     return pItem->bPromoted || !g_TaskbarSettings.bHideInactiveIcons;
@@ -1549,7 +1559,7 @@ VOID CNotifyToolbar::GetIcons(PTRAYICONLIST pList)
         TBBUTTON btn;
         PTRAYICONITEM pOut;
 
-        if ((pItem->dwState & NIS_HIDDEN) || IsItemVisible(pItem))
+        if ((pItem->dwState & NIS_HIDDEN) || IsItemVisible(pItem) || (m_bPanel && pItem->Kind != TRAYICON_APP))
             continue;
 
         GetButton(i, &btn);
@@ -1560,6 +1570,42 @@ VOID CNotifyToolbar::GetIcons(PTRAYICONLIST pList)
         pOut->iImage = btn.iBitmap;
         StringCchCopyW(pOut->szTip, _countof(pOut->szTip), pItem->szTip);
     }
+}
+
+VOID CNotifyToolbar::GetSystemIcons(PTRAYICONLIST pList)
+{
+    int count = GetButtonCount();
+
+    pList->himl = m_ImageList;
+    pList->cItems = 0;
+    for (int i = 0; i < count && pList->cItems < _countof(pList->Items); i++)
+    {
+        InternalIconData *pItem = GetItemData(i);
+        TBBUTTON btn;
+        PTRAYICONITEM pOut;
+
+        if ((pItem->dwState & NIS_HIDDEN) || pItem->Kind == TRAYICON_APP)
+            continue;
+        GetButton(i, &btn);
+        pOut = &pList->Items[pList->cItems++];
+        pOut->hWnd = pItem->hWnd;
+        pOut->uID = pItem->uID;
+        pOut->Kind = pItem->Kind;
+        pOut->iImage = btn.iBitmap;
+        StringCchCopyW(pOut->szTip, _countof(pOut->szTip), pItem->szTip);
+    }
+}
+
+VOID CNotifyToolbar::SetPanel(BOOL bPanel)
+{
+    TBMETRICS tbm = { sizeof(tbm), TBMF_BUTTONSPACING };
+
+    if (bPanel == m_bPanel)
+        return;
+    m_bPanel = bPanel;
+    tbm.cxButtonSpacing = bPanel ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
+    SetMetrics(&tbm);
+    UpdateVisibility();
 }
 
 LONG CNotifyToolbar::GetPanelRow(INT Kind)
@@ -1661,10 +1707,30 @@ LRESULT CNotifyToolbar::DrawModernItem(NMCUSTOMDRAW *pcd)
 
     if (btn.iBitmap >= 0 && ImageList_GetIconSize(m_ImageList, &cx, &cy))
     {
-        ImageList_Draw(m_ImageList, btn.iBitmap, pcd->hdc,
-                       pcd->rc.left + (pcd->rc.right - pcd->rc.left - cx) / 2,
-                       pcd->rc.top + (pcd->rc.bottom - pcd->rc.top - cy) / 2,
-                       ILD_TRANSPARENT);
+        InternalIconData *pItem = GetItemData(index);
+        HICON hIcon = (pItem && pItem->Kind != TRAYICON_APP && ShellTrayOnPanel(m_hWnd)) ?
+                      ImageList_GetIcon(m_ImageList, btn.iBitmap, ILD_TRANSPARENT) : NULL;
+
+        if (hIcon)
+        {
+            INT x = pcd->rc.left + (pcd->rc.right - pcd->rc.left - cx) / 2;
+            INT y = pcd->rc.top + (pcd->rc.bottom - pcd->rc.top - cy) / 2;
+
+            if (ShellTrayOnWallpaper(m_hWnd))
+                ShellDrawIconShadowed(pcd->hdc, x, y, hIcon, cx, cy);
+            else if (ShellTrayIsLight(m_hWnd))
+                ShellDrawIconTinted(pcd->hdc, x, y, hIcon, cx, cy, RGB(25, 25, 25));
+            else
+                DrawIconEx(pcd->hdc, x, y, hIcon, cx, cy, 0, NULL, DI_NORMAL);
+            DestroyIcon(hIcon);
+        }
+        else
+        {
+            ImageList_Draw(m_ImageList, btn.iBitmap, pcd->hdc,
+                           pcd->rc.left + (pcd->rc.right - pcd->rc.left - cx) / 2,
+                           pcd->rc.top + (pcd->rc.bottom - pcd->rc.top - cy) / 2,
+                           ILD_TRANSPARENT);
+        }
     }
     return CDRF_SKIPDEFAULT;
 }
@@ -2206,8 +2272,15 @@ void CSysPagerWnd::GetSize(IN BOOL IsHorizontal, IN PSIZE size)
 #else
     if (IsHorizontal == TNWM_MINSIZE_MODERN)
     {
+        BOOL bPanel = ShellTrayOnPanel(m_hWnd);
+        INT Count;
+
         Toolbar.SetModern(TRUE, size->cy);
-        size->cx = Toolbar.GetVisibleButtonCount() * ShellScaleForDpi(32);
+        Toolbar.SetPanel(bPanel);
+        Count = Toolbar.GetVisibleButtonCount();
+        size->cx = Count * ShellScaleForDpi(32);
+        if (bPanel && Count > 1)
+            size->cx += (Count - 1) * ShellScaleForDpi(SHELL_PANEL_TRAY_GAP);
         return;
     }
     Toolbar.SetModern(FALSE, 0);
@@ -2273,6 +2346,16 @@ LRESULT CSysPagerWnd::OnGetTrayIcons(UINT uMsg, WPARAM wParam, LPARAM lParam, BO
     if (!pList)
         return FALSE;
     Toolbar.GetIcons(pList);
+    return TRUE;
+}
+
+LRESULT CSysPagerWnd::OnGetSystemIcons(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    PTRAYICONLIST pList = (PTRAYICONLIST)lParam;
+
+    if (!pList)
+        return FALSE;
+    Toolbar.GetSystemIcons(pList);
     return TRUE;
 }
 

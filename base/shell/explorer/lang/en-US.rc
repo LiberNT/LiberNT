@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Settings", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Settings", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Control Panel", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Security...", IDM_SECURITY, MFT_STRING, MFS_ENABLED
@@ -249,6 +250,7 @@ BEGIN
     IDS_SM2_RECENTFILES "Recent files"
     IDS_SM2_PLACES "Places"
     IDS_SM2_NOFILES "No recent files"
+    IDS_SM2_MORE "More"
     IDS_KO_SEARCH "Search…"
     IDS_KO_APPLICATIONS "Applications"
     IDS_KO_PLACES "Places"
@@ -287,6 +289,9 @@ BEGIN
     IDS_KO_BLUETOOTH "Bluetooth"
     IDS_KO_AUDIO "Audio Volume"
     IDS_KO_POWER "Power and Battery"
+    IDS_KO_MEDIA "Media Player"
+    IDS_PM_NOMEDIA "No media playing"
+    IDS_PM_NOTITLE "No title"
     IDS_KO_NOTIFICATIONS "Notifications"
     IDS_PC_TODAY "Today"
     IDS_PC_DAYS "Days"

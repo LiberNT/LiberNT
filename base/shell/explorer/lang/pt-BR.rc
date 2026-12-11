@@ -47,6 +47,7 @@ BEGIN
         END
         POPUP "&Configurações", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Configurações", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Painel de Controle", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Segurança...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

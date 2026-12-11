@@ -9,6 +9,7 @@
 #include <windowsx.h>
 #include <libernt/dwmframe.h>
 #include "plasmapopup.h"
+#include <libernt/shelltoast.h>
 
 enum
 {
@@ -106,8 +107,8 @@ public:
     PVOID m_Context;
     PVOID m_Key;
     WCHAR m_szApp[128];
-    WCHAR m_szTitle[64];
-    WCHAR m_szText[256];
+    WCHAR m_szTitle[128];
+    WCHAR m_szText[1024];
     HICON m_hAppIcon;
     PCWSTR m_ImageGlyph;
     HFONT m_hNormal;
@@ -431,13 +432,13 @@ public:
             Present();
             return 0;
         }
-        PtsRetire(this, Press == PTSH_CLOSE ? NIN_BALLOONTIMEOUT : NIN_BALLOONUSERCLICK);
+        PtsRetire(this, Press == PTSH_CLOSE ? PLASMA_TOAST_CLOSED : PLASMA_TOAST_CLICKED);
         return 0;
     }
 
     LRESULT OnMButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        PtsRetire(this, NIN_BALLOONTIMEOUT);
+        PtsRetire(this, PLASMA_TOAST_CLOSED);
         return 0;
     }
 
@@ -446,7 +447,7 @@ public:
         switch (wParam)
         {
             case PTS_TIMER_EXPIRE:
-                PtsRetire(this, NIN_BALLOONTIMEOUT);
+                PtsRetire(this, PLASMA_TOAST_TIMED_OUT);
                 break;
             case PTS_TIMER_TICK:
                 InvalidateBar();
@@ -761,7 +762,7 @@ PlasmaToast_Close(IN PVOID Key)
 
     if (!pToast)
         return FALSE;
-    PtsRetire(pToast, 0);
+    PtsRetire(pToast, PLASMA_TOAST_RETIRED);
     return TRUE;
 }
 
@@ -769,13 +770,146 @@ VOID
 PlasmaToast_DismissAll(VOID)
 {
     while (g_PtsToasts.GetCount())
-        PtsRetire(g_PtsToasts[0], NIN_BALLOONTIMEOUT);
+        PtsRetire(g_PtsToasts[0], PLASMA_TOAST_TIMED_OUT);
 }
 
 VOID
 PlasmaToast_DialogChanged(VOID)
 {
     PtsScheduleReposition();
+}
+
+typedef struct _PTS_REMOTE
+{
+    WCHAR Key[SHELL_TOAST_KEY_LENGTH];
+    HWND hwndReply;
+} PTS_REMOTE;
+
+static CAtlArray<PTS_REMOTE *> g_PtsRemote;
+
+static PTS_REMOTE *
+PtsFindRemote(PCWSTR Key, SIZE_T *pIndex)
+{
+    for (SIZE_T i = 0; i < g_PtsRemote.GetCount(); i++)
+    {
+        if (!wcscmp(g_PtsRemote[i]->Key, Key))
+        {
+            if (pIndex)
+                *pIndex = i;
+            return g_PtsRemote[i];
+        }
+    }
+    return NULL;
+}
+
+static VOID
+PtsForgetRemote(PTS_REMOTE *pRemote)
+{
+    for (SIZE_T i = 0; i < g_PtsRemote.GetCount(); i++)
+    {
+        if (g_PtsRemote[i] == pRemote)
+        {
+            for (SIZE_T j = i; j + 1 < g_PtsRemote.GetCount(); j++)
+                g_PtsRemote[j] = g_PtsRemote[j + 1];
+            g_PtsRemote.SetCount(g_PtsRemote.GetCount() - 1);
+            break;
+        }
+    }
+    delete pRemote;
+}
+
+static VOID
+PtsRemoteClosed(PVOID Context, PVOID Key, UINT uReason)
+{
+    PTS_REMOTE *pRemote = static_cast<PTS_REMOTE *>(Key);
+    SHELL_TOAST_KEY_DATA Result;
+    COPYDATASTRUCT Data = { SHELL_TOAST_RESULT, sizeof(Result), &Result };
+    HWND hwndReply = pRemote->hwndReply;
+
+    ZeroMemory(&Result, sizeof(Result));
+    StringCchCopyW(Result.Key, _countof(Result.Key), pRemote->Key);
+    PtsForgetRemote(pRemote);
+    Result.Outcome = uReason == PLASMA_TOAST_CLICKED  ? ShellToastActivated
+                     : uReason == PLASMA_TOAST_CLOSED ? ShellToastClosed
+                                                      : ShellToastTimedOut;
+    SendMessageTimeoutW(hwndReply, WM_COPYDATA, (WPARAM)Context, (LPARAM)&Data, SMTO_ABORTIFHUNG, 5000, NULL);
+}
+
+static LRESULT
+PtsRemoteShow(HWND hwndTray, const SHELL_TOAST_SHOW_DATA *pData)
+{
+    SHELL_TOAST_SHOW_DATA *pShow = new SHELL_TOAST_SHOW_DATA(*pData);
+    PTS_REMOTE *pRemote;
+    HWND hwndReply;
+    HICON hIcon = NULL;
+    BOOL bNew, bShown;
+
+    if (!pShow)
+        return FALSE;
+    pShow->Key[_countof(pShow->Key) - 1] = UNICODE_NULL;
+    pShow->IconPath[_countof(pShow->IconPath) - 1] = UNICODE_NULL;
+    pShow->App[_countof(pShow->App) - 1] = UNICODE_NULL;
+    pShow->Title[_countof(pShow->Title) - 1] = UNICODE_NULL;
+    pShow->Text[_countof(pShow->Text) - 1] = UNICODE_NULL;
+    hwndReply = (HWND)(ULONG_PTR)pShow->Reply;
+    if (!pShow->Key[0] || !::IsWindow(hwndReply) || !PlasmaToast_Available())
+    {
+        delete pShow;
+        return FALSE;
+    }
+    pRemote = PtsFindRemote(pShow->Key, NULL);
+    bNew = pRemote == NULL;
+    if (bNew)
+    {
+        pRemote = new PTS_REMOTE;
+        if (!pRemote)
+        {
+            delete pShow;
+            return FALSE;
+        }
+        StringCchCopyW(pRemote->Key, _countof(pRemote->Key), pShow->Key);
+        g_PtsRemote.Add(pRemote);
+    }
+    pRemote->hwndReply = hwndReply;
+    if (pShow->IconPath[0] && ExtractIconExW(pShow->IconPath, pShow->IconIndex, NULL, &hIcon, 1) != 1)
+        hIcon = NULL;
+    bShown = PlasmaToast_Show(PtsRemoteClosed, hwndTray, pRemote, pShow->App, hIcon, pShow->Title, pShow->Text, 0);
+    if (hIcon)
+        DestroyIcon(hIcon);
+    if (!bShown && bNew)
+        PtsForgetRemote(pRemote);
+    delete pShow;
+    return bShown;
+}
+
+LRESULT
+PlasmaToast_CopyData(IN HWND hwndTray, IN const COPYDATASTRUCT *pData)
+{
+    SHELL_TOAST_KEY_DATA Request;
+    PTS_REMOTE *pRemote;
+
+    if (!pData || !pData->lpData)
+        return FALSE;
+    switch (pData->dwData)
+    {
+        case SHELL_TOAST_SHOW:
+            if (pData->cbData != sizeof(SHELL_TOAST_SHOW_DATA))
+                return FALSE;
+            return PtsRemoteShow(hwndTray, static_cast<const SHELL_TOAST_SHOW_DATA *>(pData->lpData));
+        case SHELL_TOAST_CLOSE:
+            if (pData->cbData != sizeof(SHELL_TOAST_KEY_DATA))
+                return FALSE;
+            Request = *static_cast<const SHELL_TOAST_KEY_DATA *>(pData->lpData);
+            Request.Key[_countof(Request.Key) - 1] = UNICODE_NULL;
+            pRemote = PtsFindRemote(Request.Key, NULL);
+            if (pRemote)
+            {
+                PlasmaToast_Close(pRemote);
+                PtsForgetRemote(pRemote);
+            }
+            return TRUE;
+    }
+    return FALSE;
 }
 
 VOID
@@ -791,4 +925,6 @@ PlasmaToast_Destroy(VOID)
         else
             delete pToast;
     }
+    while (g_PtsRemote.GetCount())
+        PtsForgetRemote(g_PtsRemote[0]);
 }

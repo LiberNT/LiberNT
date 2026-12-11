@@ -70,8 +70,21 @@ static inline BOOL
 ShellPlasmaPanelColor(COLORREF *pcr)
 {
     typedef HRESULT(WINAPI *PFN_ACTIVE_STYLE_COLOR)(LNT_COLOR_SET, LNT_COLOR_ROLE, COLORREF *);
+    typedef HRESULT(WINAPI *PFN_PANEL_LAYOUT)(PLNT_PANEL_LAYOUT);
+    typedef HRESULT(WINAPI *PFN_LAYOUT_STYLE)(DWORD, HLNTSTYLE *);
+    typedef HLNTCOLORS(WINAPI *PFN_STYLE_COLORS)(HLNTSTYLE);
+    typedef HRESULT(WINAPI *PFN_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
+    typedef VOID(WINAPI *PFN_CLOSE_STYLE)(HLNTSTYLE);
     static PFN_ACTIVE_STYLE_COLOR pActiveStyleColor;
+    static PFN_PANEL_LAYOUT pPanelLayout;
+    static PFN_LAYOUT_STYLE pLayoutStyle;
+    static PFN_STYLE_COLORS pStyleColors;
+    static PFN_SCHEME_COLOR pSchemeColor;
+    static PFN_CLOSE_STYLE pCloseStyle;
     static BOOL bLoaded;
+    LNT_PANEL_LAYOUT Layout;
+    HLNTSTYLE Style = NULL;
+    BOOL bFound;
 
     if (!bLoaded)
     {
@@ -79,9 +92,52 @@ ShellPlasmaPanelColor(COLORREF *pcr)
 
         bLoaded = TRUE;
         if (hEngine)
+        {
             pActiveStyleColor = (PFN_ACTIVE_STYLE_COLOR)GetProcAddress(hEngine, "LntThemeGetActiveStyleColor");
+            pPanelLayout = (PFN_PANEL_LAYOUT)GetProcAddress(hEngine, "LntThemeGetActivePanelLayout");
+            pLayoutStyle = (PFN_LAYOUT_STYLE)GetProcAddress(hEngine, "LntThemeOpenLayoutStyle");
+            pStyleColors = (PFN_STYLE_COLORS)GetProcAddress(hEngine, "LntThemeGetStyleColors");
+            pSchemeColor = (PFN_SCHEME_COLOR)GetProcAddress(hEngine, "LntThemeGetSchemeColor");
+            pCloseStyle = (PFN_CLOSE_STYLE)GetProcAddress(hEngine, "LntThemeCloseStyle");
+        }
     }
-    return pActiveStyleColor && pActiveStyleColor(LntColorSetWindow, LntBackgroundNormal, pcr) == S_OK;
+    if (pActiveStyleColor && pActiveStyleColor(LntColorSetWindow, LntBackgroundNormal, pcr) == S_OK)
+        return TRUE;
+    if (!pPanelLayout || !pLayoutStyle || !pStyleColors || !pSchemeColor || !pCloseStyle ||
+        pPanelLayout(&Layout) != S_OK || Layout.Location != LntPanelBottom || Layout.LengthMode != LntPanelLengthFit ||
+        Layout.Alignment != LntPanelAlignCenter || Layout.Height <= 0 || pLayoutStyle(0, &Style) != S_OK || !Style)
+        return FALSE;
+    bFound = pSchemeColor(pStyleColors(Style), LntColorSetWindow, LntColorStateActive, LntBackgroundNormal, pcr) == S_OK;
+    pCloseStyle(Style);
+    return bFound;
+}
+
+static inline BOOL
+ShellTrayPanelSplit(VOID)
+{
+    typedef HRESULT(WINAPI *PFN_PANEL_LAYOUT)(PLNT_PANEL_LAYOUT);
+    typedef HRESULT(WINAPI *PFN_WIDGET_PANEL)(PCWSTR, PLNT_PANEL_LAYOUT, PUINT);
+    static PFN_PANEL_LAYOUT pPanelLayout;
+    static PFN_WIDGET_PANEL pWidgetPanel;
+    static BOOL bLoaded;
+    LNT_PANEL_LAYOUT Dock, Tray;
+    UINT Index;
+
+    if (!bLoaded)
+    {
+        HMODULE hEngine = LoadLibraryW(L"lnttheme.dll");
+
+        bLoaded = TRUE;
+        if (hEngine)
+        {
+            pPanelLayout = (PFN_PANEL_LAYOUT)GetProcAddress(hEngine, "LntThemeGetActivePanelLayout");
+            pWidgetPanel = (PFN_WIDGET_PANEL)GetProcAddress(hEngine, "LntThemeGetActiveWidgetPanel");
+        }
+    }
+    return pPanelLayout && pWidgetPanel && pPanelLayout(&Dock) == S_OK && Dock.Location == LntPanelBottom &&
+           Dock.LengthMode == LntPanelLengthFit && Dock.Alignment == LntPanelAlignCenter && Dock.Height > 0 &&
+           pWidgetPanel(L"org.kde.plasma.systemtray", &Tray, &Index) == S_OK && Index != 0 &&
+           Tray.Location == LntPanelBottom && Tray.Alignment == LntPanelAlignRight;
 }
 
 static inline BOOL
@@ -92,7 +148,7 @@ ShellTrayBackgroundIsLight(VOID)
     COLORREF cr = 0;
 
     if (ShellPlasmaPanelColor(&cr))
-        return ShellColorIsLight(cr);
+        return !ShellTrayPanelSplit() && ShellColorIsLight(cr);
     if (!IsThemeActive())
         return ShellColorIsLight(GetSysColor(COLOR_3DFACE));
     hTheme = ShellOpenTaskbarMaterial();

@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Seaded", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Seaded", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Juhtpaneel", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Turvalisus...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

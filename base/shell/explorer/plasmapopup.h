@@ -732,5 +732,7 @@ public:
 CPlasmaApplet *PlasmaNotifications_Create(VOID);
 CPlasmaApplet *PlasmaAudio_Create(VOID);
 CPlasmaApplet *PlasmaPower_Create(VOID);
+CPlasmaApplet *PlasmaMedia_Create(VOID);
+BOOL PlasmaMedia_Present(VOID);
 CPlasmaApplet *PlasmaBluetooth_Create(VOID);
 CPlasmaApplet *PlasmaNetworks_Create(VOID);
