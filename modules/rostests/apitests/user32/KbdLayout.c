@@ -117,7 +117,7 @@ START_TEST(KbdLayout)
 #define SWISS_ALTGR 4
 #define SWISS_CAPS  8
 
-START_TEST(SwissCapsLock)
+static void CheckSwissKeys(HKL layout)
 {
     static const UINT modifiers[] =
     {
@@ -136,30 +136,7 @@ START_TEST(SwissCapsLock)
         {0x28, {0x00e4, 0x00e0, 0x00c4, 0x00c0, 0, 0, 0, 0, 0x007b, 0x007b, 0, 0}},
         {0x1e, {L'a', L'A', L'A', L'a', 1, 1, 1, 1, 0, 0, 0, 0}},
     };
-    HKL *loaded, layout;
-    BOOL already_loaded = FALSE;
-    INT count, i;
     UINT key, mode;
-
-    count = GetKeyboardLayoutList(0, NULL);
-    loaded = count > 0 ? HeapAlloc(GetProcessHeap(), 0, count * sizeof(*loaded)) : NULL;
-    if (!loaded || GetKeyboardLayoutList(count, loaded) != count)
-    {
-        skip("Could not save the loaded keyboard layouts\n");
-        if (loaded)
-            HeapFree(GetProcessHeap(), 0, loaded);
-        return;
-    }
-
-    layout = LoadKeyboardLayoutW(L"00000807", KLF_NOTELLSHELL);
-    for (i = 0; i < count; ++i)
-        if (loaded[i] == layout)
-            already_loaded = TRUE;
-    HeapFree(GetProcessHeap(), 0, loaded);
-
-    ok((ULONG_PTR)layout == 0x08070807, "Swiss German layout returned %p\n", layout);
-    if ((ULONG_PTR)layout != 0x08070807)
-        goto cleanup;
 
     for (key = 0; key < ARRAYSIZE(keys); ++key)
     {
@@ -191,8 +168,34 @@ START_TEST(SwissCapsLock)
                    keys[key].scan, mask, text[0], expected);
         }
     }
+}
 
-cleanup:
+START_TEST(SwissCapsLock)
+{
+    HKL *loaded, layout;
+    BOOL already_loaded = FALSE;
+    INT count, i;
+
+    count = GetKeyboardLayoutList(0, NULL);
+    loaded = count > 0 ? HeapAlloc(GetProcessHeap(), 0, count * sizeof(*loaded)) : NULL;
+    if (!loaded || GetKeyboardLayoutList(count, loaded) != count)
+    {
+        skip("Could not save the loaded keyboard layouts\n");
+        if (loaded)
+            HeapFree(GetProcessHeap(), 0, loaded);
+        return;
+    }
+
+    layout = LoadKeyboardLayoutW(L"00000807", KLF_NOTELLSHELL);
+    for (i = 0; i < count; ++i)
+        if (loaded[i] == layout)
+            already_loaded = TRUE;
+    HeapFree(GetProcessHeap(), 0, loaded);
+
+    ok((ULONG_PTR)layout == 0x08070807, "Swiss German layout returned %p\n", layout);
+    if ((ULONG_PTR)layout == 0x08070807)
+        CheckSwissKeys(layout);
+
     if (layout && !already_loaded)
         ok(UnloadKeyboardLayout(layout), "Could not unload Swiss German layout, error %lu\n", GetLastError());
 }
