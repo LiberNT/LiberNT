@@ -35,6 +35,17 @@ IDI_BOTTOM    ICON "res/bottom.ico"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDM_ON_TOP, "pin_16_regular\0",
+    IDM_CLICK_SOUND, "speaker_2_20_regular\0",
+    IDM_TYPE_MODE, "cursor_click_20_regular\0",
+    IDM_FONT, "text_font_16_regular\0",
+    IDM_HELP_TOPICS, "question_circle_16_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

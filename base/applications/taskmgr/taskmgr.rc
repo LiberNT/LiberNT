@@ -24,6 +24,51 @@ IDB_TRAYICON BITMAP "res/trayicon.bmp"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    ID_FILE_NEW, "add_16_regular\0",
+    ID_FILE_EXIT, "arrow_exit_20_regular\0",
+    ID_OPTIONS_ALWAYSONTOP, "pin_16_regular\0",
+    ID_OPTIONS_MINIMIZEONUSE, "subtract_16_regular\0",
+    ID_OPTIONS_HIDEWHENMINIMIZED, "eye_off_16_regular\0",
+    ID_VIEW_REFRESH, "arrow_clockwise_16_regular\0",
+    ID_VIEW_LARGE, "grid_16_regular\0",
+    ID_VIEW_SMALL, "grid_dots_16_regular\0",
+    ID_VIEW_DETAILS, "text_bullet_list_ltr_16_regular\0",
+    ID_VIEW_SELECTCOLUMNS, "column_triple_20_regular\0",
+    ID_VIEW_SHOWKERNELTIMES, "timer_16_regular\0",
+    ID_WINDOWS_TILEHORIZONTALLY, "layout_row_two_16_regular\0",
+    ID_WINDOWS_TILEVERTICALLY, "layout_column_two_16_regular\0",
+    ID_WINDOWS_MINIMIZE, "subtract_16_regular\0",
+    ID_WINDOWS_MAXIMIZE, "maximize_16_regular\0",
+    ID_WINDOWS_CASCADE, "window_multiple_16_regular\0",
+    ID_WINDOWS_BRINGTOFRONT, "position_to_front_20_regular\0",
+    ID_SHUTDOWN_STANDBY, "weather_moon_16_regular\0",
+    ID_SHUTDOWN_HIBERNATE, "sleep_20_regular\0",
+    ID_SHUTDOWN_POWEROFF, "power_20_regular\0",
+    ID_SHUTDOWN_REBOOT, "arrow_counterclockwise_16_regular\0",
+    ID_SHUTDOWN_LOGOFF, "person_16_regular\0",
+    ID_SHUTDOWN_SWITCHUSER, "person_swap_16_regular\0",
+    ID_SHUTDOWN_LOCKCOMPUTER, "lock_closed_16_regular\0",
+    ID_SHUTDOWN_DISCONNECT, "plug_disconnected_16_regular\0",
+    ID_SHUTDOWN_EJECT_COMPUTER, "arrow_eject_20_regular\0",
+    ID_HELP_TOPICS, "question_circle_16_regular\0",
+    ID_HELP_ABOUT, "info_16_regular\0",
+    ID_APPLICATION_PAGE_SWITCHTO, "arrow_swap_16_regular\0",
+    ID_APPLICATION_PAGE_ENDTASK, "dismiss_circle_16_regular\0",
+    ID_APPLICATION_PAGE_GOTOPROCESS, "arrow_right_16_regular\0",
+    ID_RESTORE, "open_16_regular\0",
+    ID_PROCESS_PAGE_ENDPROCESS, "dismiss_circle_16_regular\0",
+    ID_PROCESS_PAGE_ENDPROCESSTREE, "dismiss_square_multiple_16_regular\0",
+    ID_PROCESS_PAGE_DEBUG, "bug_16_regular\0",
+    ID_PROCESS_PAGE_SETAFFINITY, "developer_board_16_regular\0",
+    ID_PROCESS_PAGE_PROPERTIES, "wrench_16_regular\0",
+    ID_PROCESS_PAGE_OPENFILELOCATION, "folder_open_16_regular\0",
+    ID_PROCESS_PAGE_SETPRIORITY_REALTIME, ">arrow_sort_16_regular\0",
+    ID_VIEW_UPDATESPEED_HIGH, ">top_speed_20_regular\0",
+    ID_VIEW_CPUHISTORY_ONEGRAPHALL, ">desktop_pulse_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

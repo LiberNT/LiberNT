@@ -23,6 +23,34 @@ IDI_MAINAPP ICON "resources/mmc.ico"
 IDI_FOLDERICON ICON "resources/folder2.ico"
 IDB_TOOLBAR BITMAP "resources/toolbar.bmp"
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_FILE_NEW, "document_add_16_regular\0",
+    IDM_FILE_OPEN, "folder_open_16_regular\0",
+    IDM_FILE_EXIT, "arrow_exit_20_regular\0",
+    IDM_HELP_ABOUT_MMC, "info_16_regular\0",
+    IDM_FILE_SAVE, "save_16_regular\0",
+    IDM_FILE_SAVEAS, "save_edit_20_regular\0",
+    IDM_FILE_ADD, "apps_add_in_20_regular\0",
+    IDM_FILE_OPTIONS, "settings_16_regular\0",
+    IDM_ACTION_NEW, "window_new_16_regular\0",
+    IDM_ACTION_RENAME, "rename_16_regular\0",
+    IDM_ACTION_EXPORT_LIST, "arrow_export_ltr_20_regular\0",
+    IDM_VIEW_COLUMNS, "column_triple_20_regular\0",
+    IDM_VIEW_LARGE_ICONS, "grid_16_regular\0",
+    IDM_VIEW_SMALL_ICONS, "grid_dots_16_regular\0",
+    IDM_VIEW_LIST, "list_16_regular\0",
+    IDM_VIEW_DETAILS, "text_bullet_list_ltr_16_regular\0",
+    IDM_VIEW_CUSTOMIZE, "settings_16_regular\0",
+    IDM_FAVORITES_ADD, "star_add_16_regular\0",
+    IDM_FAVORITES_ORGANIZE, "star_16_regular\0",
+    IDM_WINDOWS_NEW, "window_new_16_regular\0",
+    IDM_WINDOWS_CASCADE, "window_multiple_16_regular\0",
+    IDM_WINDOWS_TILE, "layout_row_two_16_regular\0",
+    IDM_WINDOWS_ARRANGE, "arrow_sort_16_regular\0",
+    IDM_HELP_TOPICS, "question_circle_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

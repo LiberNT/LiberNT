@@ -20,6 +20,32 @@ IDB_BITMAP2_STOP_DIS BITMAP "resources/but_stop_dis.bmp"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    ID_FILE_NEW, "document_add_16_regular\0",
+    ID_FILE_OPEN, "folder_open_16_regular\0",
+    ID_FILE_SAVE, "save_16_regular\0",
+    ID_FILE_SAVEAS, "save_edit_20_regular\0",
+    ID_FILE_RESTORE, "arrow_reset_20_regular\0",
+    ID_FILE_PROPERTIES, "wrench_16_regular\0",
+    ID_FILE_EXIT, "arrow_exit_20_regular\0",
+    ID_EDIT_COPY, "copy_16_regular\0",
+    ID_EDIT_PASTE, "clipboard_paste_16_regular\0",
+    ID_EDIT_PASTEMIX, "clipboard_paste_16_regular\0",
+    ID_EDIT_INSERTFILE, "arrow_import_16_regular\0",
+    ID_EDIT_MIXFILE, "arrow_import_16_regular\0",
+    ID_EDIT_DELETEBEFORE, "delete_16_regular\0",
+    ID_EDIT_DELETEAFTER, "delete_16_regular\0",
+    ID_EDIT_AUDIOPROPS, "settings_16_regular\0",
+    ID_EFFECTS_INCVOL, "speaker_2_20_regular\0",
+    ID_EFFECTS_DECVOL, "speaker_1_20_regular\0",
+    ID_EFFECTS_INCSPD, "fast_forward_16_regular\0",
+    ID_EFFECTS_DECSPD, "rewind_16_regular\0",
+    ID_EFFECTS_ECHO, "sound_wave_circle_20_regular\0",
+    ID_EFFECTS_REVERSE, "arrow_swap_16_regular\0",
+    ID_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

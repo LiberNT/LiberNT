@@ -21,6 +21,7 @@
  */
 
 #include <precomp.h>
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
@@ -753,6 +754,11 @@ HRESULT CFSDropTarget::_GetEffectFromMenu(IDataObject *pDataObject, POINTL pt, D
         DeleteMenu(hpopupmenu, IDM_MOVEHERE, MF_BYCOMMAND);
     if ((dwAvailableEffects & DROPEFFECT_LINK) == 0 && (dwAvailableEffects & (DROPEFFECT_COPY | DROPEFFECT_MOVE)))
         DeleteMenu(hpopupmenu, IDM_LINKHERE, MF_BYCOMMAND);
+
+    ShellFrame::SetMenuGlyph(hpopupmenu, IDM_COPYHERE, FALSE, L"copy_16_regular");
+    ShellFrame::SetMenuGlyph(hpopupmenu, IDM_MOVEHERE, FALSE, L"folder_arrow_right_16_regular");
+    ShellFrame::SetMenuGlyph(hpopupmenu, IDM_LINKHERE, FALSE, L"link_16_regular");
+    ShellFrame::SetMenuGlyph(hpopupmenu, GetMenuItemCount(hpopupmenu) - 1, TRUE, L"dismiss_16_regular");
 
     GetDefaultCopyMoveEffect();
     if (*pdwEffect & dwAvailableEffects & DROPEFFECT_COPY)
