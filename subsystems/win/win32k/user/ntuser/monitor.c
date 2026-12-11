@@ -640,6 +640,7 @@ IntGetMonitorFromRect(
     _In_ DWORD dwFlags)
 {
     ULONG cMonitors, LargestArea = 0, i;
+    BOOL bLargestPrimary = FALSE;
     PRECTL prcMonitorList = NULL;
     HMONITOR *phMonitorList = NULL;
     HMONITOR hMonitor = NULL;
@@ -678,15 +679,19 @@ IntGetMonitorFromRect(
     /* Get intersecting monitors again but now with rectangle list */
     cMonitors = IntGetMonitorsFromRect(pRect, phMonitorList, prcMonitorList, cMonitors, 0);
 
-    /* Find largest intersection */
+    /* Find largest intersection; displays duplicated over it leave it to the main one */
     for (i = 0; i < cMonitors; i++)
     {
         ULONG Area = (prcMonitorList[i].right - prcMonitorList[i].left) *
                      (prcMonitorList[i].bottom - prcMonitorList[i].top);
-        if (Area >= LargestArea)
+        PMONITOR pMonitor = UserGetMonitorObject(phMonitorList[i]);
+
+        ASSERT(pMonitor != NULL);
+        if (hMonitor == NULL || Area > LargestArea || (Area == LargestArea && !bLargestPrimary))
         {
             hMonitor = phMonitorList[i];
             LargestArea = Area;
+            bLargestPrimary = pMonitor != NULL && pMonitor->IsPrimary;
         }
     }
 
@@ -742,8 +747,7 @@ UserMonitorFromPoint(
     rc.top = pt.y;
     rc.bottom = (LONG)((ULONG)pt.y + 1);
 
-    /* Find intersecting monitor */
-    IntGetMonitorsFromRect(&rc, &hMonitor, NULL, 1, dwFlags);
+    hMonitor = IntGetMonitorFromRect(&rc, dwFlags);
 
     return UserGetMonitorObject(hMonitor);
 }
@@ -1046,10 +1050,7 @@ NtUserMonitorFromPoint(
     rc.bottom = (LONG)((ULONG)pt.y + 1);
 
     UserEnterShared();
-
-    /* Find intersecting monitor */
-    IntGetMonitorsFromRect(&rc, &hMonitor, NULL, 1, dwFlags);
-
+    hMonitor = IntGetMonitorFromRect(&rc, dwFlags);
     UserLeave();
     return hMonitor;
 }

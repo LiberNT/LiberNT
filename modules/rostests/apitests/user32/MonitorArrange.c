@@ -707,6 +707,47 @@ ApplyDuplicated(ARRANGE_SET *Set, UINT32 FirstMode, UINT32 SecondMode)
     return Result;
 }
 
+static BOOL
+IsMainMonitor(HMONITOR Monitor, PCWSTR MainName, WCHAR *Name)
+{
+    MONITORINFOEXW Info;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Name[0] = 0;
+    if (!GetMonitorInfoW(Monitor, (MONITORINFO *)&Info))
+        return FALSE;
+    lstrcpynW(Name, Info.szDevice, CCHDEVICENAME);
+    return (Info.dwFlags & MONITORINFOF_PRIMARY) && !lstrcmpiW(Info.szDevice, MainName);
+}
+
+static void
+TestDuplicatedLookups(ARRANGE_SET *Set, PCWSTR MainName)
+{
+    WCHAR Name[CCHDEVICENAME];
+    RECT Shared, Corner;
+    POINT Center;
+    HWND Wnd;
+
+    SetRect(&Shared, 0, 0, Set->MainWidth, Set->MainHeight);
+    SetRect(&Corner, Set->MainWidth - 100, Set->MainHeight - 100, Set->MainWidth - 10, Set->MainHeight - 10);
+    Center.x = Set->MainWidth / 2;
+    Center.y = Set->MainHeight / 2;
+    ok(IsMainMonitor(MonitorFromRect(&Shared, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: the whole shared area is on %ls\n", MainName, Name);
+    ok(IsMainMonitor(MonitorFromRect(&Corner, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: a corner of the shared area is on %ls\n", MainName, Name);
+    ok(IsMainMonitor(MonitorFromPoint(Center, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: the center of the shared area is on %ls\n", MainName, Name);
+    Wnd = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, Set->MainWidth, Set->MainHeight, NULL, NULL, NULL, NULL);
+    ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    if (Wnd == NULL)
+        return;
+    ok(IsMainMonitor(MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: a window over the shared area is on %ls\n", MainName, Name);
+    DestroyWindow(Wnd);
+}
+
 static void
 TestDuplicatedMain(ARRANGE_SET *Set)
 {
@@ -728,11 +769,13 @@ TestDuplicatedMain(ARRANGE_SET *Set)
     }
     ok(DeviceState(Set->MainName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
        "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->MainName);
+    TestDuplicatedLookups(Set, Set->MainName);
 
     Result = ApplyDuplicated(Set, Set->SideMode, Set->MainMode);
     ok(Result == ERROR_SUCCESS, "listing %ls first returned %ld\n", Set->SideName, Result);
     ok(DeviceState(Set->SideName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
        "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->SideName);
+    TestDuplicatedLookups(Set, Set->SideName);
 
     if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
         return;
