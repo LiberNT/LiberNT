@@ -482,6 +482,7 @@ struct _CD_SERVER
     HANDLE DeliveredProcessId;
     BOOLEAN Windows;
     BOOLEAN ConsoleRef;
+    BOOLEAN Disconnected;
     LONG PumpQueued;
     ULONGLONG NextId;
     PKEVENT InputAvailable;
@@ -1592,6 +1593,27 @@ CdWinTakeReadIo(
 }
 
 static
+VOID
+CdWinFailReadIo(
+    _In_ PCD_SERVER Server,
+    _Inout_ PCD_DEFERRED Deferred)
+{
+    ASSERT(Server->Windows);
+    ASSERT(Server->Disconnected);
+    ASSERT(IsListEmpty(&Server->Queue));
+    for (;;)
+    {
+        PIRP Irp = CdWinTakeReadIo(Server);
+
+        if (!Irp)
+            break;
+        Irp->IoStatus.Status = STATUS_PIPE_DISCONNECTED;
+        Irp->IoStatus.Information = 0;
+        InsertTailList(&Deferred->Irps, &Irp->Tail.Overlay.ListEntry);
+    }
+}
+
+static
 BOOLEAN
 CdIsBlockingRead(
     _In_ ULONG Code)
@@ -1824,8 +1846,21 @@ CdDereferenceConsole(
     _In_ PCD_CONSOLE Console,
     _Inout_ PCD_DEFERRED Deferred)
 {
+    PCD_SERVER Server = Console->Server;
+
+    ASSERT(Console->RefCount > 0);
     if (--Console->RefCount == 0)
+    {
         CdDestroyConsole(Console, Deferred);
+    }
+    else if (Console->RefCount == 1 && Server && Server->ConsoleRef && !Server->Disconnected)
+    {
+        ASSERT(Server->Windows);
+        ASSERT(Server->Console == Console);
+        Server->Disconnected = TRUE;
+        if (IsListEmpty(&Server->Queue))
+            CdWinFailReadIo(Server, Deferred);
+    }
 }
 
 static
@@ -2594,7 +2629,7 @@ CdServerGetNext(
     }
 
     CdUpdateServerEvent(Server);
-    while (Releases && Console->RefCount > 1)
+    while (Releases && Console->RefCount > 2)
     {
         Console->RefCount--;
         Releases--;
@@ -3154,6 +3189,10 @@ CdWinReadIo(
     {
         Status = CdWinDeliver(Server, Buffer, OutLength, &Irp->IoStatus.Information);
     }
+    else if (Server->Disconnected)
+    {
+        Status = STATUS_PIPE_DISCONNECTED;
+    }
     else
     {
         Irp->Tail.Overlay.DriverContext[0] = Server;
@@ -3214,6 +3253,8 @@ CdWinPump(
                                                 &Irp->IoStatus.Information);
             InsertTailList(&Deferred.Irps, &Irp->Tail.Overlay.ListEntry);
         }
+        if (Server->Disconnected && IsListEmpty(&Server->Queue))
+            CdWinFailReadIo(Server, &Deferred);
         KeReleaseSpinLockFromDpcLevel(&Console->Lock);
     }
     ExReleaseSpinLockShared(&CdLock, OldIrql);
@@ -3889,6 +3930,14 @@ CdDispatchCreate(
                 if (!File->Console)
                     Status = STATUS_NO_MEMORY;
             }
+        }
+        else if (Related->Type == CdFileServer && CdNameIs(Name, &CdNameInput))
+        {
+            File->Type = CdFileInput;
+        }
+        else if (Related->Type == CdFileServer && CdNameIs(Name, &CdNameOutput))
+        {
+            File->Type = CdFileOutput;
         }
         else if (Related->Type == CdFileConsole && CdNameIs(Name, &CdNameRelConnection))
         {
