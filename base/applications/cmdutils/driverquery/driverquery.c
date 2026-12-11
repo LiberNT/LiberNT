@@ -11,30 +11,114 @@
 #include <winsvc.h>
 #include <conutils.h>
 
+typedef enum
+{
+    TableFormat,
+    ListFormat,
+    CsvFormat
+} OUTPUT_FORMAT;
+
+typedef struct
+{
+    OUTPUT_FORMAT Format;
+} OPTIONS;
+
+static const WCHAR *const Columns[] =
+{
+    L"Module Name", L"Display Name", L"Driver Type", L"Link Date"
+};
+
 VOID
 GetDriverLinkDate(SC_HANDLE Manager, PCWSTR Name, PWSTR Date, DWORD DateLength);
 
-static VOID
-PrintRow(PCWSTR Module, PCWSTR DisplayName, PCWSTR Type, PCWSTR Date)
+static BOOL
+ParseOptions(int Count, PWSTR *Arguments, OPTIONS *Options)
 {
-    ConPrintf(StdOut, L"%-12.12ls %-22.22ls %-13.13ls %ls\n", Module, DisplayName, Type, Date);
+    static const WCHAR *const Formats[] = { L"TABLE", L"LIST", L"CSV" };
+    BOOL FormatSpecified = FALSE;
+    UINT Format;
+    int Index;
+
+    for (Index = 1; Index < Count; ++Index)
+    {
+        if (_wcsicmp(Arguments[Index], L"/FO") || FormatSpecified || Index + 1 == Count)
+            return FALSE;
+
+        ++Index;
+        for (Format = 0; Format < ARRAYSIZE(Formats); ++Format)
+        {
+            if (!_wcsicmp(Arguments[Index], Formats[Format]))
+                break;
+        }
+        if (Format == ARRAYSIZE(Formats))
+            return FALSE;
+
+        Options->Format = (OUTPUT_FORMAT)Format;
+        FormatSpecified = TRUE;
+    }
+    return TRUE;
 }
 
 static VOID
-PrintDriver(SC_HANDLE Manager, const ENUM_SERVICE_STATUS_PROCESSW *Driver)
+PrintCsvField(PCWSTR Value)
+{
+    PCWSTR Quote;
+
+    ConPuts(StdOut, L"\"");
+    while ((Quote = wcschr(Value, L'\"')) != NULL)
+    {
+        ConPrintf(StdOut, L"%.*ls\"\"", (int)(Quote - Value), Value);
+        Value = Quote + 1;
+    }
+    ConPrintf(StdOut, L"%ls\"", Value);
+}
+
+static VOID
+PrintRow(OUTPUT_FORMAT Format, const WCHAR *const *Values)
+{
+    UINT Index;
+
+    switch (Format)
+    {
+        case TableFormat:
+            ConPrintf(StdOut, L"%-12.12ls %-22.22ls %-13.13ls %ls\n",
+                      Values[0], Values[1], Values[2], Values[3]);
+            break;
+
+        case ListFormat:
+            for (Index = 0; Index < ARRAYSIZE(Columns); ++Index)
+                ConPrintf(StdOut, L"%ls: %ls\n", Columns[Index], Values[Index]);
+            ConPuts(StdOut, L"\n");
+            break;
+
+        case CsvFormat:
+            for (Index = 0; Index < ARRAYSIZE(Columns); ++Index)
+            {
+                if (Index)
+                    ConPuts(StdOut, L",");
+                PrintCsvField(Values[Index]);
+            }
+            ConPuts(StdOut, L"\n");
+            break;
+    }
+}
+
+static VOID
+PrintDriver(SC_HANDLE Manager, const ENUM_SERVICE_STATUS_PROCESSW *Driver, OUTPUT_FORMAT Format)
 {
     WCHAR Date[128];
     DWORD DriverType = Driver->ServiceStatusProcess.dwServiceType;
     PCWSTR Type = (DriverType & (SERVICE_FILE_SYSTEM_DRIVER | SERVICE_RECOGNIZER_DRIVER)) ?
                   L"File System" : L"Kernel";
+    PCWSTR Values[] = { Driver->lpServiceName, Driver->lpDisplayName, Type, Date };
 
     Date[0] = UNICODE_NULL;
     GetDriverLinkDate(Manager, Driver->lpServiceName, Date, ARRAYSIZE(Date));
-    PrintRow(Driver->lpServiceName, Driver->lpDisplayName, Type, Date);
+    PrintRow(Format, Values);
 }
 
 static DWORD
-PrintDrivers(VOID)
+PrintDrivers(const OPTIONS *Options)
 {
     const DWORD Capacity = 64 * 1024;
     HANDLE Heap = GetProcessHeap();
@@ -53,8 +137,12 @@ PrintDrivers(VOID)
         return ERROR_NOT_ENOUGH_MEMORY;
     }
 
-    PrintRow(L"Module Name", L"Display Name", L"Driver Type", L"Link Date");
-    ConPuts(StdOut, L"============ ====================== ============= ======================\n");
+    if (Options->Format != ListFormat)
+    {
+        PrintRow(Options->Format, Columns);
+        if (Options->Format == TableFormat)
+            ConPuts(StdOut, L"============ ====================== ============= ======================\n");
+    }
 
     do
     {
@@ -72,7 +160,7 @@ PrintDrivers(VOID)
             break;
         }
         for (Index = 0; Index < Returned; ++Index)
-            PrintDriver(Manager, &Buffer[Index]);
+            PrintDriver(Manager, &Buffer[Index], Options->Format);
     } while (Error == ERROR_MORE_DATA);
 
     HeapFree(Heap, 0, Buffer);
@@ -83,21 +171,23 @@ PrintDrivers(VOID)
 int
 wmain(int argc, WCHAR **argv)
 {
+    OPTIONS Options = { TableFormat };
     DWORD Error;
 
     ConInitStdStreams();
     if (argc == 2 && !_wcsicmp(argv[1], L"/?"))
     {
-        ConPuts(StdOut, L"DRIVERQUERY\nList locally installed driver services.\n");
+        ConPuts(StdOut, L"DRIVERQUERY [/FO TABLE | LIST | CSV]\n"
+                        L"List locally installed driver services.\n");
         return 0;
     }
-    if (argc != 1)
+    if (!ParseOptions(argc, argv, &Options))
     {
         ConPuts(StdErr, L"Invalid option. Run DRIVERQUERY /? for usage.\n");
         return 1;
     }
 
-    Error = PrintDrivers();
+    Error = PrintDrivers(&Options);
     if (Error != ERROR_SUCCESS)
     {
         ConPrintf(StdErr, L"Could not query installed drivers (error %lu).\n", Error);

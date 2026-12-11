@@ -8,10 +8,14 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_formats(void);
 extern void func_installation(void);
+extern void func_options(void);
 
 const struct test winetest_testlist[] =
 {
+    { "formats", func_formats },
     { "installation", func_installation },
+    { "options", func_options },
     { 0, 0 }
 };

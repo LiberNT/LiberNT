@@ -103,3 +103,39 @@ START_TEST(installation)
            strstr(Report, "Driver Type") && strstr(Report, "Link Date"),
            "The table column headings are missing\n");
 }
+
+START_TEST(formats)
+{
+    static const char CsvHeader[] = "\"Module Name\",\"Display Name\",\"Driver Type\",\"Link Date\"";
+    PCSTR First;
+    DWORD Result;
+
+    Result = RunDriverQuery(L"/fo list", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /fo list returned %lu\n", Result);
+    ok(HasTwoLines(SkipNewlines(Report)), "The driver list contains fewer than two lines\n");
+    if (IsEnglish())
+        ok(strstr(Report, "Module Name:") && strstr(Report, "Display Name:") &&
+           strstr(Report, "Driver Type:") && strstr(Report, "Link Date:"),
+           "The driver list field names are missing\n");
+
+    Result = RunDriverQuery(L"/FO CSV", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /FO CSV returned %lu\n", Result);
+    First = SkipNewlines(Report);
+    ok(HasTwoLines(First), "CSV output lacks a driver row\n");
+    if (IsEnglish())
+        ok(!strncmp(First, CsvHeader, sizeof(CsvHeader) - 1), "The CSV header is missing\n");
+}
+
+START_TEST(options)
+{
+    static const PCWSTR Invalid[] = { L"/FO", L"/FO unknown" };
+    DWORD Result;
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Invalid); ++Index)
+    {
+        Result = RunDriverQuery(Invalid[Index], Report, sizeof(Report));
+        ok(Result == 1, "driverquery %s returned %lu\n", wine_dbgstr_w(Invalid[Index]), Result);
+        ok(*Report != 0, "driverquery %s produced no error text\n", wine_dbgstr_w(Invalid[Index]));
+    }
+}
