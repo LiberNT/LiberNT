@@ -235,13 +235,19 @@ static void TriggerX87DivideByZero(void)
 }
 
 DECLSPEC_NOINLINE
-static void TriggerPackedAddSingleDirectedInexact(unsigned int RoundingMode)
+static void TriggerPackedAddSingleDirectedInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
-    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+    static volatile unsigned int PositiveLeft[4] __attribute__((aligned(16))) =
         { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
-    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+    static volatile unsigned int NegativeLeft[4] __attribute__((aligned(16))) =
+        { 0xbf8ccccdU, 0xbf800000U, 0xbf800000U, 0xbf800000U };
+    static volatile unsigned int PositiveRight[4] __attribute__((aligned(16))) =
         { 0x3e4ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int NegativeRight[4] __attribute__((aligned(16))) =
+        { 0xbe4ccccdU, 0xbf800000U, 0xbf800000U, 0xbf800000U };
+    const volatile unsigned int *Left = Negative ? NegativeLeft : PositiveLeft;
+    const volatile unsigned int *Right = Negative ? NegativeRight : PositiveRight;
 
     SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
@@ -253,18 +259,25 @@ static void TriggerPackedAddSingleDirectedInexact(unsigned int RoundingMode)
                          : "xmm0", "xmm1", "memory");
 #else
     (void)RoundingMode;
+    (void)Negative;
     StoreDivideSinkBits(0);
 #endif
 }
 
 DECLSPEC_NOINLINE
-static void TriggerPackedSubtractSingleDirectedInexact(unsigned int RoundingMode)
+static void TriggerPackedSubtractSingleDirectedInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
-    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+    static volatile unsigned int PositiveLeft[4] __attribute__((aligned(16))) =
         { 0x3f8ccccdU, 0x40000000U, 0x40000000U, 0x40000000U };
-    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+    static volatile unsigned int NegativeLeft[4] __attribute__((aligned(16))) =
+        { 0xbf8ccccdU, 0xc0000000U, 0xc0000000U, 0xc0000000U };
+    static volatile unsigned int PositiveRight[4] __attribute__((aligned(16))) =
         { 0x3e4ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int NegativeRight[4] __attribute__((aligned(16))) =
+        { 0xbe4ccccdU, 0xbf800000U, 0xbf800000U, 0xbf800000U };
+    const volatile unsigned int *Left = Negative ? NegativeLeft : PositiveLeft;
+    const volatile unsigned int *Right = Negative ? NegativeRight : PositiveRight;
 
     SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
@@ -276,18 +289,25 @@ static void TriggerPackedSubtractSingleDirectedInexact(unsigned int RoundingMode
                          : "xmm0", "xmm1", "memory");
 #else
     (void)RoundingMode;
+    (void)Negative;
     StoreDivideSinkBits(0);
 #endif
 }
 
 DECLSPEC_NOINLINE
-static void TriggerPackedMultiplySingleDirectedInexact(unsigned int RoundingMode)
+static void TriggerPackedMultiplySingleDirectedInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
-    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+    static volatile unsigned int PositiveLeft[4] __attribute__((aligned(16))) =
         { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
-    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+    static volatile unsigned int NegativeLeft[4] __attribute__((aligned(16))) =
+        { 0xbf8ccccdU, 0xbf800000U, 0xbf800000U, 0xbf800000U };
+    static volatile unsigned int PositiveRight[4] __attribute__((aligned(16))) =
         { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int NegativeRight[4] __attribute__((aligned(16))) =
+        { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    const volatile unsigned int *Left = Negative ? NegativeLeft : PositiveLeft;
+    const volatile unsigned int *Right = Negative ? NegativeRight : PositiveRight;
 
     SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
@@ -299,18 +319,25 @@ static void TriggerPackedMultiplySingleDirectedInexact(unsigned int RoundingMode
                          : "xmm0", "xmm1", "memory");
 #else
     (void)RoundingMode;
+    (void)Negative;
     StoreDivideSinkBits(0);
 #endif
 }
 
 DECLSPEC_NOINLINE
-static void TriggerPackedDivideSingleDirectedInexact(unsigned int RoundingMode)
+static void TriggerPackedDivideSingleDirectedInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
-    static volatile unsigned int Left[4] __attribute__((aligned(16))) =
+    static volatile unsigned int PositiveLeft[4] __attribute__((aligned(16))) =
         { 0x3f8ccccdU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
-    static volatile unsigned int Right[4] __attribute__((aligned(16))) =
+    static volatile unsigned int NegativeLeft[4] __attribute__((aligned(16))) =
+        { 0xbf8ccccdU, 0xbf800000U, 0xbf800000U, 0xbf800000U };
+    static volatile unsigned int PositiveRight[4] __attribute__((aligned(16))) =
         { 0x3e99999aU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int NegativeRight[4] __attribute__((aligned(16))) =
+        { 0x3e99999aU, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    const volatile unsigned int *Left = Negative ? NegativeLeft : PositiveLeft;
+    const volatile unsigned int *Right = Negative ? NegativeRight : PositiveRight;
 
     SetMxcsrRoundingMode(RoundingMode);
     __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
@@ -322,6 +349,7 @@ static void TriggerPackedDivideSingleDirectedInexact(unsigned int RoundingMode)
                          : "xmm0", "xmm1", "memory");
 #else
     (void)RoundingMode;
+    (void)Negative;
     StoreDivideSinkBits(0);
 #endif
 }
@@ -6011,7 +6039,7 @@ START_TEST(runtime_fpieee_child)
                             RoundingMode = 1;
                         else if (strstr(Mode, "up") != NULL)
                             RoundingMode = 2;
-                        TriggerPackedMultiplySingleDirectedInexact(RoundingMode);
+                        TriggerPackedMultiplySingleDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
                     }
                     else if (strstr(Mode, "underflow") != NULL)
                         TriggerPackedMultiplySingleUnderflowInexact();
@@ -6235,7 +6263,7 @@ START_TEST(runtime_fpieee_child)
                             RoundingMode = 1;
                         else if (strstr(Mode, "up") != NULL)
                             RoundingMode = 2;
-                        TriggerPackedAddSingleDirectedInexact(RoundingMode);
+                        TriggerPackedAddSingleDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
                     }
                     else if (strstr(Mode, "lane1") != NULL)
                         TriggerPackedAddSingleLane1Inexact();
@@ -6410,7 +6438,7 @@ START_TEST(runtime_fpieee_child)
                             RoundingMode = 1;
                         else if (strstr(Mode, "up") != NULL)
                             RoundingMode = 2;
-                        TriggerPackedSubtractSingleDirectedInexact(RoundingMode);
+                        TriggerPackedSubtractSingleDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
                     }
                     else
                         TriggerPackedSubtractSingleInexact();
@@ -6615,7 +6643,7 @@ START_TEST(runtime_fpieee_child)
                         RoundingMode = 1;
                     else if (strstr(Mode, "up") != NULL)
                         RoundingMode = 2;
-                    TriggerPackedDivideSingleDirectedInexact(RoundingMode);
+                    TriggerPackedDivideSingleDirectedInexact(RoundingMode, strstr(Mode, "neg") != NULL);
                 }
                 else if (strstr(Mode, "zero") != NULL)
                 {
@@ -7304,6 +7332,54 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "sqrtpsdirinexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:5:1:9:1:1:0:40000000:0:0:0:0:10:0:400000003fb504f4:0;");
     RunFpieeeCase(ExePath, "sqrtpsdirinexactchopexecute", "fp:c000008f:0:0:1:1:3:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtpsdirinexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:400000003fb504f3:0;");
+    RunFpieeeCase(ExePath, "addpddirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:1:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:0:1;");
+    RunFpieeeCase(ExePath, "addpddirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:1:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:bff4ccccccccccce:0;");
+    RunFpieeeCase(ExePath, "addpddirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:1:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:0:1;");
+    RunFpieeeCase(ExePath, "addpddirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:1:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:bff4cccccccccccd:0;");
+    RunFpieeeCase(ExePath, "addpddirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:1:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:0:1;");
+    RunFpieeeCase(ExePath, "addpddirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:1:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:bff4cccccccccccd:0;");
+    RunFpieeeCase(ExePath, "subpddirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:2:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:0:1;");
+    RunFpieeeCase(ExePath, "subpddirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:2:1:9:1:1:1:bff199999999999a:0:0:0:0:7:0:bfecccccccccccce:0;");
+    RunFpieeeCase(ExePath, "subpddirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:2:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:0:1;");
+    RunFpieeeCase(ExePath, "subpddirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:2:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:bfeccccccccccccd:0;");
+    RunFpieeeCase(ExePath, "subpddirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:2:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:0:1;");
+    RunFpieeeCase(ExePath, "subpddirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:2:1:9:1:1:1:bff199999999999a:0:0:0:1:6:3:bfeccccccccccccd:0;");
+    RunFpieeeCase(ExePath, "mulpddirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:3:1:9:1:1:1:bff199999999999a:0:0:0:0:15:0:0:1;");
+    RunFpieeeCase(ExePath, "mulpddirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:3:1:9:1:1:1:bff199999999999a:0:0:0:0:15:0:bff35c28f5c28f5e:0;");
+    RunFpieeeCase(ExePath, "mulpddirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:3:1:9:1:1:1:bff199999999999a:0:0:0:1:14:3:0:1;");
+    RunFpieeeCase(ExePath, "mulpddirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:3:1:9:1:1:1:bff199999999999a:0:0:0:1:14:3:bff35c28f5c28f5d:0;");
+    RunFpieeeCase(ExePath, "mulpddirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:3:1:9:1:1:1:bff199999999999a:0:0:0:1:14:3:0:1;");
+    RunFpieeeCase(ExePath, "mulpddirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:3:1:9:1:1:1:bff199999999999a:0:0:0:1:14:3:bff35c28f5c28f5d:0;");
+    RunFpieeeCase(ExePath, "divpddirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:4:1:9:1:1:1:bff199999999999a:0:0:0:1:11:3:0:1;");
+    RunFpieeeCase(ExePath, "divpddirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:4:1:9:1:1:1:bff199999999999a:0:0:0:1:11:3:c00d555555555557:0;");
+    RunFpieeeCase(ExePath, "divpddirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divpddirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:c00d555555555556:0;");
+    RunFpieeeCase(ExePath, "divpddirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:0:1;");
+    RunFpieeeCase(ExePath, "divpddirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:4:1:9:1:1:1:bff199999999999a:0:0:0:0:11:0:c00d555555555556:0;");
+    RunFpieeeCase(ExePath, "addpsdirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:1:1:9:1:1:0:bf8ccccd:0:0:0:1:3:1:0:1;");
+    RunFpieeeCase(ExePath, "addpsdirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:1:1:9:1:1:0:bf8ccccd:0:0:0:1:3:1:c0000000bfa66667:0;");
+    RunFpieeeCase(ExePath, "addpsdirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:1:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:0:1;");
+    RunFpieeeCase(ExePath, "addpsdirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:1:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:c0000000bfa66666:0;");
+    RunFpieeeCase(ExePath, "addpsdirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:1:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:0:1;");
+    RunFpieeeCase(ExePath, "addpsdirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:1:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:c0000000bfa66666:0;");
+    RunFpieeeCase(ExePath, "subpsdirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:2:1:9:1:1:0:bf8ccccd:0:0:0:1:3:1:0:1;");
+    RunFpieeeCase(ExePath, "subpsdirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:2:1:9:1:1:0:bf8ccccd:0:0:0:1:3:1:bf800000bf666667:0;");
+    RunFpieeeCase(ExePath, "subpsdirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:2:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:0:1;");
+    RunFpieeeCase(ExePath, "subpsdirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:2:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:bf800000bf666666:0;");
+    RunFpieeeCase(ExePath, "subpsdirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:2:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:0:1;");
+    RunFpieeeCase(ExePath, "subpsdirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:2:1:9:1:1:0:bf8ccccd:0:0:0:0:3:0:bf800000bf666666:0;");
+    RunFpieeeCase(ExePath, "mulpsdirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:3:1:9:1:1:0:bf8ccccd:0:0:0:1:4:1:0:1;");
+    RunFpieeeCase(ExePath, "mulpsdirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:3:1:9:1:1:0:bf8ccccd:0:0:0:1:4:1:bf800000bf9ae149:0;");
+    RunFpieeeCase(ExePath, "mulpsdirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:3:1:9:1:1:0:bf8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulpsdirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:3:1:9:1:1:0:bf8ccccd:0:0:0:0:4:0:bf800000bf9ae148:0;");
+    RunFpieeeCase(ExePath, "mulpsdirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:3:1:9:1:1:0:bf8ccccd:0:0:0:0:4:0:0:1;");
+    RunFpieeeCase(ExePath, "mulpsdirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:3:1:9:1:1:0:bf8ccccd:0:0:0:0:4:0:bf800000bf9ae148:0;");
+    RunFpieeeCase(ExePath, "divpsdirneginexactdownexecute", "fp:c000008f:0:0:1:1:1:0:4:1:9:1:1:0:bf8ccccd:0:0:0:1:5:1:0:1;");
+    RunFpieeeCase(ExePath, "divpsdirneginexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:4:1:9:1:1:0:bf8ccccd:0:0:0:1:5:1:bf800000c06aaaab:0;");
+    RunFpieeeCase(ExePath, "divpsdirneginexactupexecute", "fp:c000008f:0:0:1:1:2:0:4:1:9:1:1:0:bf8ccccd:0:0:0:0:5:0:0:1;");
+    RunFpieeeCase(ExePath, "divpsdirneginexactupkeepresume", "fp:c000008f:0:0:-1:1:2:0:4:1:9:1:1:0:bf8ccccd:0:0:0:0:5:0:bf800000c06aaaaa:0;");
+    RunFpieeeCase(ExePath, "divpsdirneginexactchopexecute", "fp:c000008f:0:0:1:1:3:0:4:1:9:1:1:0:bf8ccccd:0:0:0:0:5:0:0:1;");
+    RunFpieeeCase(ExePath, "divpsdirneginexactchopkeepresume", "fp:c000008f:0:0:-1:1:3:0:4:1:9:1:1:0:bf8ccccd:0:0:0:0:5:0:bf800000c06aaaaa:0;");
     RunFpieeeCase(ExePath, "sqrtpdlane1invalidrawexecute", "raw:c0000090:0:0:1:1:a0000000100000001800000010000000000000000000f0bf00000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000840000000000000000002000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "sqrtpdlane1invalidrawkeepresume", "raw:c0000090:0:0:-1:1:a0000000100000001800000010000000000000000000f0bf00000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000840000000000000000002000000000000000000000000000000:4008000000000000:0;");
     RunFpieeeCase(ExePath, "sqrtssrawinexactexecute", "raw:c000008f:0:0:1:1:a000000001000000090000000100000000000040000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f304b53f00000000000000000000000001000000000000000000000000000000:0:1;");
