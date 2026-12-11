@@ -128,6 +128,88 @@ static inline bool plutovg_parse_number(const char** begin, const char* end, flo
     return *number >= -FLT_MAX && *number <= FLT_MAX;
 }
 
+static inline bool plutovg_parse_number_d(const char** begin, const char* end, double* number)
+{
+    static const double powers[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+    const char* it = *begin;
+    uint64_t mantissa = 0;
+    int digits = 0;
+    int scale = 0;
+    int exponent = 0;
+    int sign = 1;
+    int expsign = 1;
+
+    if(it < end && *it == '+') {
+        ++it;
+    } else if(it < end && *it == '-') {
+        ++it;
+        sign = -1;
+    }
+
+    if(it >= end || (*it != '.' && !PLUTOVG_IS_NUM(*it)))
+        return false;
+    while(it < end && PLUTOVG_IS_NUM(*it)) {
+        if(digits < 19) {
+            mantissa = 10 * mantissa + (uint64_t)(*it - '0');
+            if(mantissa)
+                digits++;
+        } else {
+            scale++;
+        }
+
+        ++it;
+    }
+
+    if(it < end && *it == '.') {
+        ++it;
+        if(it >= end || !PLUTOVG_IS_NUM(*it))
+            return false;
+        while(it < end && PLUTOVG_IS_NUM(*it)) {
+            if(digits < 19) {
+                mantissa = 10 * mantissa + (uint64_t)(*it - '0');
+                if(mantissa)
+                    digits++;
+                scale--;
+            }
+
+            ++it;
+        }
+    }
+
+    if(it < end && (*it == 'e' || *it == 'E')) {
+        ++it;
+        if(it < end && *it == '+') {
+            ++it;
+        } else if(it < end && *it == '-') {
+            ++it;
+            expsign = -1;
+        }
+
+        if(it >= end || !PLUTOVG_IS_NUM(*it))
+            return false;
+        do {
+            if(exponent < 100000)
+                exponent = 10 * exponent + (*it - '0');
+            ++it;
+        } while(it < end && PLUTOVG_IS_NUM(*it));
+    }
+
+    *begin = it;
+    scale += expsign * exponent;
+
+    double value = (double)mantissa;
+    if(mantissa == 0) {
+        value = 0.0;
+    } else if(mantissa <= (UINT64_C(1) << 53) && scale >= -22 && scale <= 22) {
+        value = scale < 0 ? value / powers[-scale] : value * powers[scale];
+    } else {
+        value *= pow(10.0, scale);
+    }
+
+    *number = sign * value;
+    return *number >= -FLT_MAX && *number <= FLT_MAX;
+}
+
 static inline bool plutovg_skip_delim(const char** begin, const char* end, const char delim)
 {
     const char* it = *begin;

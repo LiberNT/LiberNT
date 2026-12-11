@@ -196,7 +196,7 @@ DrawPixmap(Pixels &Target, const Pixels &Source, const Section &Area, PaintMode 
 {
     INT Left = (INT)floor(Area.X + 0.5), Top = (INT)floor(Area.Y + 0.5);
     INT Right = (INT)floor(Area.X + Area.Width + 0.5), Bottom = (INT)floor(Area.Y + Area.Height + 0.5);
-    bool Exact = Area.X == Left && Area.Y == Top && Area.Width == Source.Width && Area.Height == Source.Height;
+    bool Exact = Area.Width == Source.Width && Area.Height == Source.Height;
 
     if (!Source.Width || !Source.Height || Area.Width <= 0.0 || Area.Height <= 0.0)
         return;
@@ -235,11 +235,23 @@ RoundSize(double Value)
 }
 
 static void
-PaintScaled(const SvgImage &Image, const std::string &Id, Pixels &Target, const Section &Area, PaintMode Mode)
+PaintScaled(const SvgImage &Image, const std::string &Id, Pixels &Target, Section Area, double Scale, PaintMode Mode)
 {
     Pixels Piece = {};
 
-    RenderPiece(Image, Id, RoundSize(Area.Width), RoundSize(Area.Height), Piece);
+    if (Area.Width < 0.0 || Area.Height < 0.0)
+    {
+        Box Natural = ElementSize(Image, Id);
+
+        /* Plasma paints a section its frame leaves no room for at the element's own size */
+        RenderPiece(Image, Id, RoundSize(Natural.Width * Scale), RoundSize(Natural.Height * Scale), Piece);
+        if (Area.Width < 0.0)
+            Area.Width = Piece.Width / Scale;
+        if (Area.Height < 0.0)
+            Area.Height = Piece.Height / Scale;
+    }
+    else
+        RenderPiece(Image, Id, RoundSize(Area.Width), RoundSize(Area.Height), Piece);
     DrawPixmap(Target, Piece, Area, Mode);
 }
 
@@ -279,7 +291,7 @@ RenderFrame(const SvgImage &Image, const std::string &RequestedPrefix, DWORD Bor
             DrawTiled(Result, Tile, SnapSection(Area), PaintSource);
         }
         else
-            PaintScaled(Image, P + "center", Result, Area, PaintSource);
+            PaintScaled(Image, P + "center", Result, Area, Scale, PaintSource);
     }
     if (Frame.ComposeOverBorder)
     {
@@ -335,7 +347,7 @@ RenderFrame(const SvgImage &Image, const std::string &RequestedPrefix, DWORD Bor
             continue;
         Area = SectionRect(Side.Border, Content, Width, Height);
         if (Frame.StretchBorders)
-            PaintScaled(Image, Id, Result, Area, Mode);
+            PaintScaled(Image, Id, Result, Area, Scale, Mode);
         else
         {
             Pixels Tile = {};

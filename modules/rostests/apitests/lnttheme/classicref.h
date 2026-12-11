@@ -47,7 +47,7 @@ static const char *const ClassicResults[] = {
     "caption 3 d3851904",
     "caption 4 8524fedc",
     "edges 98ed53c5",
-    "window ef4754d3",
+    "window 68dc8e9d",
     "restored 1",
     NULL
 };

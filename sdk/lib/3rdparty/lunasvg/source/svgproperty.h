@@ -27,6 +27,8 @@ enum class PropertyID : uint8_t {
     Fill,
     Fill_Opacity,
     Fill_Rule,
+    Filter,
+    FilterUnits,
     Font_Family,
     Font_Size,
     Font_Style,
@@ -67,6 +69,7 @@ enum class PropertyID : uint8_t {
     Rx,
     Ry,
     SpreadMethod,
+    StdDeviation,
     Stop_Color,
     Stop_Opacity,
     Stroke,
@@ -324,17 +327,18 @@ enum class LengthNegativeMode : uint8_t {
 class Length {
 public:
     Length() = default;
-    Length(float value, LengthUnits units)
+    Length(double value, LengthUnits units)
         : m_value(value), m_units(units)
     {}
 
-    float value() const { return m_value; }
+    float value() const { return static_cast<float>(m_value); }
+    double exactValue() const { return m_value; }
     LengthUnits units() const { return m_units; }
 
     bool parse(std::string_view input, LengthNegativeMode mode);
 
 private:
-    float m_value = 0.f;
+    double m_value = 0.0;
     LengthUnits m_units = LengthUnits::None;
 };
 
@@ -368,6 +372,8 @@ public:
 
     float valueForLength(const Length& length, LengthDirection direction) const;
     float valueForLength(const SVGLength& length) const { return valueForLength(length.value(), length.direction()); }
+    double exactValueForLength(const Length& length, LengthDirection direction) const;
+    double exactValueForLength(const SVGLength& length) const { return exactValueForLength(length.value(), length.direction()); }
 
 private:
     float viewportDimension(LengthDirection direction) const;

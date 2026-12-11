@@ -9,6 +9,7 @@
 
 #include <lunasvg.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -23,10 +24,19 @@ Pixels::Resize(INT NewWidth, INT NewHeight)
     Data.assign((size_t)Width * Height, 0);
 }
 
+struct SizeHint
+{
+    std::string Id;
+    std::string Base;
+    INT Width;
+    INT Height;
+};
+
 struct SvgImage::Impl
 {
     std::unique_ptr<lunasvg::Document> Document;
     std::string Text;
+    std::vector<SizeHint> SizeHints;
 };
 
 SvgImage::SvgImage() : m_Impl(new Impl())
@@ -97,13 +107,142 @@ SvgImage::Load(const std::string &Data, const std::string &StyleSheet)
         Text = Data;
     m_Impl->Text = ApplyStyleSheet(Text, StyleSheet);
     m_Impl->Document = ParseDocument(m_Impl->Text);
-    return m_Impl->Document != nullptr;
+    m_Impl->SizeHints.clear();
+    if (!m_Impl->Document)
+        return false;
+    CollectSizeHints();
+    return true;
+}
+
+static bool
+IsSpace(char Character)
+{
+    return Character == ' ' || Character == '\t' || Character == '\n' || Character == '\r' || Character == '\v' ||
+           Character == '\f';
+}
+
+static size_t
+SizeHintedPrefix(const std::string &Id)
+{
+    size_t At = 0;
+
+    for (int Part = 0; Part < 2; Part++)
+    {
+        size_t Start = At;
+
+        while (At < Id.size() && Id[At] >= '0' && Id[At] <= '9')
+            At++;
+        if (At == Start || At >= Id.size() || Id[At] != '-')
+            return 0;
+        At++;
+    }
+    return At;
+}
+
+void
+SvgImage::CollectSizeHints()
+{
+    const std::string &Text = m_Impl->Text;
+    size_t At = 0;
+
+    while ((At = Text.find("id", At)) != std::string::npos)
+    {
+        size_t Scan = At + 2, Close;
+        std::string Id;
+        Box Bounds;
+        char Quote;
+
+        At++;
+        while (Scan < Text.size() && IsSpace(Text[Scan]))
+            Scan++;
+        if (Scan >= Text.size() || Text[Scan] != '=')
+            continue;
+        Scan++;
+        while (Scan < Text.size() && IsSpace(Text[Scan]))
+            Scan++;
+        if (Scan >= Text.size() || (Text[Scan] != '"' && Text[Scan] != '\''))
+            continue;
+        Quote = Text[Scan++];
+        Close = Scan;
+        while (Close < Text.size() && Text[Close] != Quote && Text[Close] != '\n')
+            Close++;
+        if (Close >= Text.size() || Text[Close] != Quote)
+            continue;
+        Id = Text.substr(Scan, Close - Scan);
+        if (!SizeHintedPrefix(Id))
+            continue;
+        At = Close + 1;
+        if (!ElementBox(Id, Bounds) || Bounds.Width <= 0.0 || Bounds.Height <= 0.0)
+            continue;
+        if (std::any_of(m_Impl->SizeHints.begin(), m_Impl->SizeHints.end(),
+                        [&Id](const SizeHint &Hint) { return Hint.Id == Id; }))
+            continue;
+        m_Impl->SizeHints.push_back(SizeHint{ Id, Id.size() > SizeHintedPrefix(Id) ? Id.substr(SizeHintedPrefix(Id)) : Id,
+                                              (INT)(Bounds.Width + 0.5), (INT)(Bounds.Height + 0.5) });
+    }
+}
+
+std::string
+SvgImage::FitElement(const std::string &Id, INT Width, INT Height) const
+{
+    const SizeHint *Best = nullptr;
+    std::string Fit;
+
+    if (Id.empty() || Width <= 0 || Height <= 0)
+        return Id;
+    for (const SizeHint &Hint : m_Impl->SizeHints)
+    {
+        if (Hint.Base != Id || Hint.Width < Width || Hint.Height < Height)
+            continue;
+        if (!Best || (LONGLONG)Best->Width * Best->Height > (LONGLONG)Hint.Width * Hint.Height)
+            Best = &Hint;
+    }
+    if (!Best)
+        return Id;
+    Fit = std::to_string(Best->Width) + "-" + std::to_string(Best->Height) + "-" + Id;
+    return HasElement(Fit) ? Fit : Id;
+}
+
+std::string
+SvgImage::FitElementWithin(const std::string &Id, INT Limit, INT &Width, INT &Height) const
+{
+    const SizeHint *Best = nullptr, *Smallest = nullptr;
+
+    for (const SizeHint &Hint : m_Impl->SizeHints)
+    {
+        if (Hint.Base != Id)
+            continue;
+        if (!Smallest || (LONGLONG)Hint.Width * Hint.Height < (LONGLONG)Smallest->Width * Smallest->Height)
+            Smallest = &Hint;
+        if (Hint.Width <= Limit && Hint.Height <= Limit &&
+            (!Best || (LONGLONG)Hint.Width * Hint.Height > (LONGLONG)Best->Width * Best->Height))
+            Best = &Hint;
+    }
+    if (!Best)
+        Best = Smallest;
+    if (!Best)
+        return std::string();
+    Width = Best->Width;
+    Height = Best->Height;
+    return Best->Id;
+}
+
+static lunasvg::Element
+FindElement(lunasvg::Document *Document, const std::string &Id)
+{
+    lunasvg::Element Element;
+
+    if (Document)
+        Element = Document->getElementById(Id);
+    if (!Element.isNull() && Element.parentElement().isNull())
+        return lunasvg::Element();
+    return Element;
 }
 
 bool
 SvgImage::HasElement(const std::string &Id) const
 {
-    return m_Impl->Document && !m_Impl->Document->getElementById(Id).isNull();
+    return !FindElement(m_Impl->Document.get(), Id).isNull();
 }
 
 bool
@@ -112,48 +251,44 @@ SvgImage::ElementBox(const std::string &Id, Box &Result) const
     lunasvg::Element Element;
     lunasvg::Box Bounds;
 
-    if (!m_Impl->Document)
-        return false;
-    Element = m_Impl->Document->getElementById(Id);
+    Element = FindElement(m_Impl->Document.get(), Id);
     if (Element.isNull())
         return false;
-    Bounds = Element.getGlobalBoundingBox();
+    Bounds = Element.getLocalBoundingBox();
+    if (Bounds.w == 0.0f && Bounds.h == 0.0f)
+        Bounds = lunasvg::Box();
+    if (SizeHintedPrefix(Id) && Bounds.w > 0.0f && Bounds.h > 0.0f)
+    {
+        Result = Box{ Bounds.x, Bounds.y, Bounds.w, Bounds.h };
+        return true;
+    }
+    for (lunasvg::Element Parent = Element.parentElement(); !Parent.isNull() && !Parent.parentElement().isNull();
+         Parent = Parent.parentElement())
+        Bounds.transform(Parent.getLocalMatrix());
     Result = Box{ Bounds.x, Bounds.y, Bounds.w, Bounds.h };
     return true;
-}
-
-static lunasvg::Matrix
-Then(const lunasvg::Matrix &First, const lunasvg::Matrix &Second)
-{
-    return lunasvg::Matrix(Second.a * First.a + Second.c * First.b, Second.b * First.a + Second.d * First.b,
-                           Second.a * First.c + Second.c * First.d, Second.b * First.c + Second.d * First.d,
-                           Second.a * First.e + Second.c * First.f + Second.e,
-                           Second.b * First.e + Second.d * First.f + Second.f);
 }
 
 static void
 RenderInto(lunasvg::Document *Document, const std::string &Id, Pixels &Target, double X, double Y, double Width,
            double Height)
 {
-    lunasvg::Element Element, Parent;
+    lunasvg::Element Element;
     lunasvg::Box Bounds;
-    lunasvg::Matrix ToTarget, ParentMatrix;
+    lunasvg::Matrix ToTarget;
 
     if (!Document || Target.Width <= 0 || Target.Height <= 0 || Width <= 0.0 || Height <= 0.0)
         return;
-    Element = Document->getElementById(Id);
+    Element = FindElement(Document, Id);
     if (Element.isNull())
         return;
-    Bounds = Element.getGlobalBoundingBox();
+    Bounds = Element.getLocalBoundingBox();
     if (Bounds.w <= 0.0f || Bounds.h <= 0.0f)
         return;
-    Parent = Element.parentElement();
-    if (!Parent.isNull())
-        ParentMatrix = Parent.getGlobalMatrix();
     ToTarget = lunasvg::Matrix((float)(Width / Bounds.w), 0, 0, (float)(Height / Bounds.h),
                                (float)(X - Bounds.x * Width / Bounds.w), (float)(Y - Bounds.y * Height / Bounds.h));
     lunasvg::Bitmap Bitmap((uint8_t *)Target.Data.data(), Target.Width, Target.Height, Target.Width * 4);
-    Element.render(Bitmap, Then(ParentMatrix, ToTarget));
+    Element.render(Bitmap, ToTarget);
 }
 
 void
