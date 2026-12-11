@@ -4066,6 +4066,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                           VisArgs.VidPnSourceId);
             VisibilityStatus = DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility)(Adapter->MiniportDeviceContext, &VisArgs);
             DxgkReleaseKmdCall(Adapter);
+            DXGKRNL_WARN("DIAG(multimon) adapter %p commit makes source %u visible %u -> 0x%08lX\n", Adapter,
+                         VisArgs.VidPnSourceId, VisArgs.Visible, VisibilityStatus);
             if (!NT_SUCCESS(VisibilityStatus))
             {
                 /* CommitVidPn already made the topology functional.  Visibility
@@ -5272,6 +5274,9 @@ DxgkpSetSourceOnDesktop(
                                                  VidPnSourceId < Adapter->NumberOfVideoPresentSources && VidPnSourceId < 32,
                                                  DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL))
     {
+        DXGKRNL_WARN("DIAG(multimon) adapter %p source %u on desktop %u skipped: committed %u sources %lu ddi %u\n", Adapter,
+                     VidPnSourceId, OnDesktop, Adapter->VidPnCommitted, Adapter->NumberOfVideoPresentSources,
+                     DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL);
         return STATUS_SUCCESS;
     }
     /* FIXME: Windows deactivates the path of a source that leaves the desktop; a source without a path lists no modes here, so it is only hidden */
@@ -5288,6 +5293,7 @@ DxgkpSetSourceOnDesktop(
         DxgkReleaseKmdCall(Adapter);
     }
     DxgkEndKmdTransaction(Adapter);
+    DXGKRNL_WARN("DIAG(multimon) adapter %p source %u on desktop %u -> 0x%08lX\n", Adapter, VidPnSourceId, OnDesktop, Status);
     return Status;
 }
 
