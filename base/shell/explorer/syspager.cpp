@@ -1530,7 +1530,11 @@ VOID CNotifyToolbar::ApplyButtonSize()
 VOID CNotifyToolbar::SetModern(BOOL bModern, INT cyButton)
 {
     if (bModern == m_bModern && (!bModern || cyButton == m_cyModern))
+    {
+        if (bModern && (DWORD)SendMessageW(TB_GETBUTTONSIZE, 0, 0) != (DWORD)MAKELONG(ShellScaleForDpi(32), m_cyModern))
+            ApplyButtonSize();
         return;
+    }
 
     m_bModern = bModern;
     m_cyModern = cyButton;
@@ -1605,6 +1609,7 @@ VOID CNotifyToolbar::SetPanel(BOOL bPanel)
     m_bPanel = bPanel;
     tbm.cxButtonSpacing = bPanel ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
     SetMetrics(&tbm);
+    ApplyButtonSize();
     UpdateVisibility();
 }
 
