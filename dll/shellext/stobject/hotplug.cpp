@@ -126,6 +126,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
 
         menuName.Format(IDS_HOTPLUG_REMOVE_3, dispName);
         AppendMenuW(hPopup, MF_STRING, index+1, menuName);
+        ShellFrame::SetMenuGlyph(hPopup, index + 1, FALSE, L"arrow_eject_20_regular");
     }
 
     SetForegroundWindow(pSysTray->GetHWnd());
@@ -169,6 +170,7 @@ static void _ShowContextMenuR(CSysTray * pSysTray)
     CString strMenu((LPWSTR)IDS_HOTPLUG_REMOVE_2);
     HMENU hPopup = CreatePopupMenu();
     AppendMenuW(hPopup, MF_STRING, IDS_HOTPLUG_REMOVE_2, strMenu);
+    ShellFrame::SetMenuGlyph(hPopup, IDS_HOTPLUG_REMOVE_2, FALSE, L"arrow_eject_20_regular");
     SetMenuDefaultItem(hPopup, IDS_HOTPLUG_REMOVE_2, FALSE);
 
     SetForegroundWindow(pSysTray->GetHWnd());

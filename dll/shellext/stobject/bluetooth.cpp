@@ -51,6 +51,8 @@ Bluetooth_ShowContextMenu(CSysTray *pSysTray)
     hPopup = CreatePopupMenu();
     AppendMenuW(hPopup, MF_STRING, IDS_BT_SHOW, szShow);
     AppendMenuW(hPopup, MF_STRING, IDS_BT_SETTINGS, szSettings);
+    ShellFrame::SetMenuGlyph(hPopup, IDS_BT_SHOW, FALSE, L"bluetooth_20_regular");
+    ShellFrame::SetMenuGlyph(hPopup, IDS_BT_SETTINGS, FALSE, L"settings_16_regular");
     SetMenuDefaultItem(hPopup, IDS_BT_SHOW, FALSE);
     SetForegroundWindow(pSysTray->GetHWnd());
     GetCursorPos(&pt);

@@ -457,6 +457,8 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     HMENU hPopup = CreatePopupMenu();
     AppendMenuW(hPopup, MF_STRING, IDS_VOL_OPEN, strOpen);
     AppendMenuW(hPopup, MF_STRING, IDS_VOL_ADJUST, strAdjust);
+    ShellFrame::SetMenuGlyph(hPopup, IDS_VOL_OPEN, FALSE, L"speaker_2_20_regular");
+    ShellFrame::SetMenuGlyph(hPopup, IDS_VOL_ADJUST, FALSE, L"settings_16_regular");
     SetMenuDefaultItem(hPopup, IDS_VOL_OPEN, FALSE);
 
     DWORD flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_BOTTOMALIGN;

@@ -1341,6 +1341,12 @@ VOID ShowNetworkIconContextMenu(
             AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
         }
     }
+    ShellFrame::SetMenuGlyph(hMenu, IDM_NETICON_ENABLE, FALSE, L"plug_connected_20_regular");
+    ShellFrame::SetMenuGlyph(hMenu, IDM_NETICON_DISABLE, FALSE, L"plug_disconnected_16_regular");
+    ShellFrame::SetMenuGlyph(hMenu, IDM_NETICON_STATUS, FALSE, L"info_16_regular");
+    ShellFrame::SetMenuGlyph(hMenu, IDM_NETICON_REPAIR, FALSE, L"wrench_16_regular");
+    ShellFrame::SetMenuGlyph(hMenu, IDM_NETICON_OPEN_CONNECTIONS, FALSE, L"globe_20_regular");
+    ShellFrame::SetMenuGlyph(hMenu, IDM_NETICON_PROPERTIES, FALSE, L"settings_16_regular");
 
     TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, hwndOwner, NULL);
 

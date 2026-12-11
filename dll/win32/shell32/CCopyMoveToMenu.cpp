@@ -313,7 +313,7 @@ CCopyMoveToMenu::QueryContextMenuImpl(BOOL IsCopyOp, HMENU hMenu, UINT indexMenu
 
     // Insert separator if necessary
     WCHAR szBuff[128];
-    MENUITEMINFOW mii = { sizeof(mii), MIIM_TYPE };
+    MENUITEMINFOW mii = { sizeof(mii), MIIM_FTYPE | MIIM_STRING };
     mii.dwTypeData = szBuff;
     mii.cch = _countof(szBuff);
     if (GetPreviousMenuItemInfo(hMenu, indexMenu, &mii) &&
