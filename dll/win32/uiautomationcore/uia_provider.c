@@ -3468,6 +3468,7 @@ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov)
 struct nonclient_provider {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
     IWindowProvider IWindowProvider_iface;
+    ITransformProvider ITransformProvider_iface;
     LONG refcount;
 
     HWND hwnd;
@@ -3487,6 +3488,8 @@ static HRESULT WINAPI nonclient_provider_QueryInterface(IRawElementProviderSimpl
         *ppv = iface;
     else if (IsEqualIID(riid, &IID_IWindowProvider))
         *ppv = &provider->IWindowProvider_iface;
+    else if (IsEqualIID(riid, &IID_ITransformProvider))
+        *ppv = &provider->ITransformProvider_iface;
     else
         return E_NOINTERFACE;
 
@@ -3680,6 +3683,160 @@ static IWindowProviderVtbl nonclient_window_vtbl =
     nonclient_window_get_IsTopmost,
 };
 
+static struct nonclient_provider *impl_from_ITransformProvider(ITransformProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct nonclient_provider, ITransformProvider_iface);
+}
+
+static HRESULT WINAPI nonclient_transform_QueryInterface(ITransformProvider *iface, REFIID iid, void **out)
+{
+    struct nonclient_provider *provider = impl_from_ITransformProvider(iface);
+
+    return IRawElementProviderSimple_QueryInterface(&provider->IRawElementProviderSimple_iface, iid, out);
+}
+
+static ULONG WINAPI nonclient_transform_AddRef(ITransformProvider *iface)
+{
+    struct nonclient_provider *provider = impl_from_ITransformProvider(iface);
+
+    return IRawElementProviderSimple_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI nonclient_transform_Release(ITransformProvider *iface)
+{
+    struct nonclient_provider *provider = impl_from_ITransformProvider(iface);
+
+    return IRawElementProviderSimple_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT nonclient_transform_get_capability(ITransformProvider *iface, DWORD required, BOOL *out)
+{
+    HWND hwnd = impl_from_ITransformProvider(iface)->hwnd;
+    DWORD style;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    style = GetWindowLongW(hwnd, GWL_STYLE);
+    *out = (style & required) == required && !(style & (WS_DISABLED | WS_MINIMIZE | WS_MAXIMIZE));
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_transform_get_CanMove(ITransformProvider *iface, BOOL *out)
+{
+    return nonclient_transform_get_capability(iface, WS_CAPTION, out);
+}
+
+static HRESULT WINAPI nonclient_transform_get_CanResize(ITransformProvider *iface, BOOL *out)
+{
+    return nonclient_transform_get_capability(iface, WS_THICKFRAME, out);
+}
+
+static HRESULT WINAPI nonclient_transform_get_CanRotate(ITransformProvider *iface, BOOL *out)
+{
+    if (!IsWindow(impl_from_ITransformProvider(iface)->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = FALSE;
+    return S_OK;
+}
+
+static BOOL nonclient_transform_position_in_range(double first, double second)
+{
+    return first >= INT_MIN && first <= INT_MAX && second >= INT_MIN && second <= INT_MAX;
+}
+
+static void nonclient_transform_clamp_position(HWND hwnd, int width, int height, POINT *position)
+{
+    const DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+    RECT moved = {position->x, position->y, min((LONGLONG)position->x + width, LONG_MAX),
+            min((LONGLONG)position->y + height, LONG_MAX)};
+    RECT area, intersection;
+    MONITORINFO monitor = { sizeof(monitor) };
+    HMONITOR handle;
+
+    if (style & WS_CHILD)
+    {
+        if (!GetClientRect(GetAncestor(hwnd, GA_PARENT), &area))
+            return;
+    }
+    else
+    {
+        handle = MonitorFromRect(&moved, MONITOR_DEFAULTTOPRIMARY);
+        if (!GetMonitorInfoW(handle, &monitor))
+            return;
+        area = monitor.rcWork;
+    }
+
+    if (IntersectRect(&intersection, &moved, &area))
+        return;
+
+    position->x = max(area.left, min(position->x, area.right - width));
+    position->y = max(area.top, min(position->y, area.bottom - height));
+}
+
+static HRESULT WINAPI nonclient_transform_Move(ITransformProvider *iface, double x, double y)
+{
+    HWND hwnd = impl_from_ITransformProvider(iface)->hwnd;
+    POINT position;
+    RECT rect;
+    HRESULT hr;
+    BOOL can_move;
+
+    hr = nonclient_transform_get_CanMove(iface, &can_move);
+    if (FAILED(hr))
+        return hr;
+    if (!can_move)
+        return UIA_E_INVALIDOPERATION;
+    if (!nonclient_transform_position_in_range(x, y))
+        return E_INVALIDARG;
+    if (!GetWindowRect(hwnd, &rect))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    position.x = x;
+    position.y = y;
+    nonclient_transform_clamp_position(hwnd, rect.right - rect.left, rect.bottom - rect.top, &position);
+    if (!SetWindowPos(hwnd, NULL, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_transform_Resize(ITransformProvider *iface, double width, double height)
+{
+    HWND hwnd = impl_from_ITransformProvider(iface)->hwnd;
+    HRESULT hr;
+    BOOL can_resize;
+
+    hr = nonclient_transform_get_CanResize(iface, &can_resize);
+    if (FAILED(hr))
+        return hr;
+    if (!can_resize)
+        return UIA_E_INVALIDOPERATION;
+    if (!nonclient_transform_position_in_range(width, height))
+        return E_INVALIDARG;
+    if (!SetWindowPos(hwnd, NULL, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_transform_Rotate(ITransformProvider *iface, double degrees)
+{
+    if (!IsWindow(impl_from_ITransformProvider(iface)->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    return UIA_E_INVALIDOPERATION;
+}
+
+static ITransformProviderVtbl nonclient_transform_vtbl =
+{
+    nonclient_transform_QueryInterface,
+    nonclient_transform_AddRef,
+    nonclient_transform_Release,
+    nonclient_transform_Move,
+    nonclient_transform_Resize,
+    nonclient_transform_Rotate,
+    nonclient_transform_get_CanMove,
+    nonclient_transform_get_CanResize,
+    nonclient_transform_get_CanRotate,
+};
+
 static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderSimple *iface,
         PATTERNID pattern_id, IUnknown **ret_val)
 {
@@ -3689,17 +3846,18 @@ static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderS
     TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
 
     *ret_val = NULL;
-    if (pattern_id != UIA_WindowPatternId)
+    if (pattern_id != UIA_WindowPatternId && pattern_id != UIA_TransformPatternId)
         return S_OK;
     if (!IsWindow(provider->hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
 
     style = GetWindowLongW(provider->hwnd, GWL_STYLE);
-    if ((style & (WS_CAPTION | WS_CHILD)) == WS_CAPTION)
-    {
+    if (pattern_id == UIA_WindowPatternId && (style & (WS_CAPTION | WS_CHILD)) == WS_CAPTION)
         *ret_val = (IUnknown *)&provider->IWindowProvider_iface;
+    else if (pattern_id == UIA_TransformPatternId && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME)))
+        *ret_val = (IUnknown *)&provider->ITransformProvider_iface;
+    if (*ret_val)
         IUnknown_AddRef(*ret_val);
-    }
     return S_OK;
 }
 
@@ -3764,6 +3922,7 @@ HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
 
     nc_prov->IRawElementProviderSimple_iface.lpVtbl = &nonclient_provider_vtbl;
     nc_prov->IWindowProvider_iface.lpVtbl = &nonclient_window_vtbl;
+    nc_prov->ITransformProvider_iface.lpVtbl = &nonclient_transform_vtbl;
     nc_prov->refcount = 1;
     nc_prov->hwnd = hwnd;
     *elprov = &nc_prov->IRawElementProviderSimple_iface;

@@ -6969,6 +6969,152 @@ done:
     UnregisterClassW(klass.lpszClassName, klass.hInstance);
 }
 
+static void test_hwnd_transform_pattern(IUIAutomation *uia)
+{
+    static const struct
+    {
+        DWORD style;
+        BOOL child, available, movable, resizable;
+    }
+    cases[] =
+    {
+        {WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE, TRUE, TRUE, TRUE},
+        {WS_CAPTION | WS_SYSMENU | WS_VISIBLE, FALSE, TRUE, TRUE, FALSE},
+        {WS_POPUP | WS_VISIBLE, FALSE, FALSE, FALSE, FALSE},
+        {WS_POPUP | WS_VISIBLE | WS_THICKFRAME, FALSE, TRUE, FALSE, TRUE},
+        {WS_CHILD | WS_VISIBLE | WS_CAPTION | WS_SYSMENU, TRUE, TRUE, TRUE, FALSE},
+        {WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_DISABLED, FALSE, TRUE, FALSE, FALSE},
+        {WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE, FALSE, TRUE, FALSE, FALSE},
+        {WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MINIMIZE, FALSE, TRUE, FALSE, FALSE},
+    };
+    WNDCLASSW klass = {0};
+    HWND owner, child;
+    IUIAutomationElement *element = NULL;
+    IUIAutomationTransformPattern *transform = NULL;
+    BOOL capability;
+    POINT position;
+    RECT rect, work;
+    VARIANT available;
+    HRESULT hr;
+    unsigned int i;
+    int width, height;
+
+    klass.lpfnWndProc = PlainWindowProc;
+    klass.hInstance = GetModuleHandleW(NULL);
+    klass.lpszClassName = L"PlainUiaTransformTest";
+    if (!RegisterClassW(&klass))
+    {
+        ok(0, "RegisterClassW failed with %lu.\n", GetLastError());
+        return;
+    }
+    owner = CreateWindowExW(0, klass.lpszClassName, L"owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            80, 100, 400, 330, NULL, NULL, klass.hInstance, NULL);
+    ok(!!owner, "Creating an owner window failed.\n");
+    if (!owner)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        child = CreateWindowExW(0, klass.lpszClassName, L"test", cases[i].style,
+                300, 200, 280, 190, cases[i].child ? owner : NULL, NULL, klass.hInstance, NULL);
+        ok(!!child, "Creating a Transform fixture %u failed.\n", i);
+        if (!child)
+            continue;
+
+        winetest_push_context("Transform fixture %u", i);
+        hr = IUIAutomation_ElementFromHandle(uia, child, &element);
+        ok(hr == S_OK && element, "ElementFromHandle returned %#lx, %p.\n", hr, element);
+        if (element)
+        {
+            hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_TransformPatternId,
+                    &IID_IUIAutomationTransformPattern, (void **)&transform);
+            ok(hr == S_OK && !!transform == cases[i].available, "Current Transform pattern returned %#lx, %p.\n",
+                    hr, transform);
+            VariantInit(&available);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsTransformPatternAvailablePropertyId, &available);
+            ok(hr == S_OK && V_VT(&available) == VT_BOOL &&
+                    V_BOOL(&available) == (cases[i].available ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Transform pattern availability returned %#lx, type %u.\n", hr, V_VT(&available));
+            VariantClear(&available);
+        }
+
+        if (transform)
+        {
+            hr = IUIAutomationTransformPattern_get_CurrentCanMove(transform, &capability);
+            ok(hr == S_OK && capability == cases[i].movable, "CanMove returned %#lx, %d.\n", hr, capability);
+            hr = IUIAutomationTransformPattern_get_CurrentCanResize(transform, &capability);
+            ok(hr == S_OK && capability == cases[i].resizable, "CanResize returned %#lx, %d.\n", hr, capability);
+            hr = IUIAutomationTransformPattern_get_CurrentCanRotate(transform, &capability);
+            ok(hr == S_OK && !capability, "CanRotate returned %#lx, %d.\n", hr, capability);
+            hr = IUIAutomationTransformPattern_Rotate(transform, 45.0);
+            ok(hr == UIA_E_INVALIDOPERATION, "Rotate returned %#lx.\n", hr);
+
+            if (!i)
+            {
+                hr = IUIAutomationTransformPattern_Move(transform, 330.25, 210.75);
+                drain_plain_window_messages();
+                GetWindowRect(child, &rect);
+                ok(hr == S_OK && rect.left == 330 && rect.top == 210, "Move returned %#lx, position %ld, %ld.\n",
+                        hr, rect.left, rect.top);
+                hr = IUIAutomationTransformPattern_Resize(transform, 302.75, 220.25);
+                drain_plain_window_messages();
+                GetWindowRect(child, &rect);
+                width = rect.right - rect.left;
+                height = rect.bottom - rect.top;
+                ok(hr == S_OK && width == 302 && height == 220, "Resize returned %#lx, size %d, %d.\n", hr, width, height);
+                if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
+                {
+                    hr = IUIAutomationTransformPattern_Move(transform, work.left - 80.25, work.top + 310.75);
+                    drain_plain_window_messages();
+                    GetWindowRect(child, &rect);
+                    ok(hr == S_OK && rect.left == work.left - 80 && rect.top == work.top + 310,
+                            "Partly offscreen move returned %#lx, position %ld, %ld.\n", hr, rect.left, rect.top);
+                    hr = IUIAutomationTransformPattern_Move(transform, work.right + 500.0, work.bottom + 500.0);
+                    drain_plain_window_messages();
+                    GetWindowRect(child, &rect);
+                    ok(hr == S_OK && rect.left == work.right - width && rect.top == work.bottom - height,
+                            "Offscreen move returned %#lx, position %ld, %ld.\n", hr, rect.left, rect.top);
+                }
+            }
+            else if (cases[i].child)
+            {
+                position.x = 135;
+                position.y = 160;
+                ClientToScreen(owner, &position);
+                hr = IUIAutomationTransformPattern_Move(transform, 135.25, 160.75);
+                drain_plain_window_messages();
+                GetWindowRect(child, &rect);
+                ok(hr == S_OK && rect.left == position.x && rect.top == position.y,
+                        "Child move returned %#lx, position %ld, %ld.\n", hr, rect.left, rect.top);
+            }
+            if (!cases[i].movable)
+            {
+                hr = IUIAutomationTransformPattern_Move(transform, 330.25, 210.75);
+                ok(hr == UIA_E_INVALIDOPERATION, "Unavailable move returned %#lx.\n", hr);
+            }
+            if (!cases[i].resizable)
+            {
+                hr = IUIAutomationTransformPattern_Resize(transform, 302.75, 220.25);
+                ok(hr == UIA_E_INVALIDOPERATION, "Unavailable resize returned %#lx.\n", hr);
+            }
+            IUIAutomationTransformPattern_Release(transform);
+            transform = NULL;
+        }
+
+        if (element)
+        {
+            IUIAutomationElement_Release(element);
+            element = NULL;
+        }
+        winetest_pop_context();
+        DestroyWindow(child);
+    }
+    DestroyWindow(owner);
+
+done:
+    UnregisterClassW(klass.lpszClassName, klass.hInstance);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -7040,6 +7186,8 @@ START_TEST(CacheRequest)
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);
+    test_hwnd_transform_pattern(uia);
+
     test_dock_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
