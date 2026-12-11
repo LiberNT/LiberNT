@@ -14,9 +14,12 @@
 #include <ndk/exfuncs.h>
 #include <ndk/ketypes.h>
 #include <ndk/psfuncs.h>
+#include <libernt/dwmprof.h>
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
+typedef HRESULT (WINAPI *PFN_PROFILE_START)(ULONG *);
+typedef HRESULT (WINAPI *PFN_PROFILE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
 
 #define FLUSH_FIRST RGB(200, 30, 30)
 #define FLUSH_PAINT RGB(30, 200, 60)
@@ -833,5 +836,87 @@ Cleanup:
     if (Destroy) CloseHandle(Destroy);
     if (Drawn) CloseHandle(Drawn);
     if (Draw) CloseHandle(Draw);
+    if (Ready) CloseHandle(Ready);
+}
+
+/* A window already on screen shows a paint of its parent at once, while a child still waits for its own paint */
+START_TEST(flush_tree)
+{
+    PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled;
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll"), Profiler = LoadLibraryW(L"dwmprof.dll");
+    PFN_PROFILE_START ProfileStart = Profiler ? (PFN_PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    PFN_PROFILE_STOP ProfileStop = Profiler ? (PFN_PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    HANDLE Ready, Paint, Painted, Finish, Done, Exit;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info = { 0 };
+    WCHAR Path[MAX_PATH], Command[MAX_PATH + 32];
+    static DPT_SNAPSHOT Snapshot;
+    ULONG Session = 0;
+    BOOL Enabled = FALSE, Started;
+    COLORREF Pixel;
+
+    if (GetEnvironmentVariableW(REMOTE_ENV, Path, _countof(Path)))
+    {
+        RemotePaintChild();
+        ExitProcess(0);
+    }
+    IsCompositionEnabled =
+        DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    g_Flush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    if (!IsCompositionEnabled || !g_Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Desktop composition is off\n");
+        return;
+    }
+    Ready = RemoteEvent(REMOTE_EVENT(L"Ready"), TRUE);
+    Paint = RemoteEvent(REMOTE_EVENT(L"Paint"), TRUE);
+    Painted = RemoteEvent(REMOTE_EVENT(L"Painted"), TRUE);
+    Finish = RemoteEvent(REMOTE_EVENT(L"Finish"), TRUE);
+    Done = RemoteEvent(REMOTE_EVENT(L"Done"), TRUE);
+    Exit = RemoteEvent(REMOTE_EVENT(L"Exit"), TRUE);
+    ok(Ready && Paint && Painted && Finish && Done && Exit && ProfileStart && ProfileStop,
+       "The events or the compositor profile could not be opened\n");
+    GetModuleFileNameW(NULL, Path, _countof(Path));
+    wsprintfW(Command, L"\"%s\" flush_tree", Path);
+    SetEnvironmentVariableW(REMOTE_ENV, L"1");
+    Started = Ready && Paint && Painted && Finish && Done && Exit && ProfileStart && ProfileStop &&
+              CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info);
+    SetEnvironmentVariableW(REMOTE_ENV, NULL);
+    ok(Started, "The painting process could not be started: %lu\n", GetLastError());
+    if (!Started || !WaitRemote(Ready, Info.hProcess))
+        goto Cleanup;
+    ok(g_Flush() == S_OK, "The first DwmFlush failed\n");
+    ok(SUCCEEDED(ProfileStart(&Session)), "The compositor profile could not be started\n");
+    SetEvent(Paint);
+    if (!WaitRemote(Painted, Info.hProcess))
+        goto Cleanup;
+    ok(g_Flush() == S_OK, "DwmFlush after the other process's paint failed\n");
+    Pixel = ScreenPixel(330, 350);
+    if (Session && SUCCEEDED(ProfileStop(Session, &Snapshot, sizeof(Snapshot))) && (Snapshot.Available & 1))
+    {
+        ok(Snapshot.Domain[0].Counter[DPT_FETCH].Entered <= 3,
+           "The compositor fetched %I64u frames before presenting a paint that waited for nothing\n",
+           Snapshot.Domain[0].Counter[DPT_FETCH].Entered);
+    }
+    else
+        ok(0, "The compositor profile could not be read\n");
+    ok(Pixel == FLUSH_PAINT, "After DwmFlush the screen shows 0x%06lx instead of the paint 0x%06lx\n", Pixel,
+       (COLORREF)FLUSH_PAINT);
+    SetEvent(Finish);
+    WaitRemote(Done, Info.hProcess);
+
+Cleanup:
+    if (Info.hProcess)
+    {
+        SetEvent(Exit);
+        WaitForSingleObject(Info.hProcess, INFINITE);
+        CloseHandle(Info.hProcess);
+        CloseHandle(Info.hThread);
+    }
+    if (Exit) CloseHandle(Exit);
+    if (Done) CloseHandle(Done);
+    if (Finish) CloseHandle(Finish);
+    if (Painted) CloseHandle(Painted);
+    if (Paint) CloseHandle(Paint);
     if (Ready) CloseHandle(Ready);
 }
