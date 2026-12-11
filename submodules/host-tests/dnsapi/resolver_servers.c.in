@@ -1,0 +1,541 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test the server configuration the DNS resolver keeps between queries
+ * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef int BOOL, INT, LONG, HRESULT;
+typedef unsigned int ULONG, DWORD, UINT;
+typedef unsigned short USHORT, WORD, ADDRESS_FAMILY;
+typedef unsigned char UCHAR, BYTE;
+typedef unsigned long long ULONGLONG;
+typedef size_t SIZE_T;
+typedef wchar_t WCHAR;
+typedef WCHAR *PWSTR;
+typedef const WCHAR *PCWSTR, *LPCWSTR;
+typedef BYTE *PBYTE;
+typedef DWORD *LPDWORD;
+typedef void VOID, *PVOID;
+typedef DWORD DNS_STATUS;
+typedef struct _DNS_RECORDW *PDNS_RECORDW;
+typedef struct { int Unused; } WSADATA;
+enum { FALSE, TRUE };
+
+#define ERROR_SUCCESS 0
+#define ERROR_OUTOFMEMORY 14
+#define ERROR_BUFFER_OVERFLOW 111
+#define ERROR_NO_DATA 232
+#define ERROR_ACCESS_DENIED 5
+#define DNS_ERROR_NO_DNS_SERVERS 9852
+#define WAIT_OBJECT_0 0
+#define WAIT_TIMEOUT 258
+#define UNICODE_NULL L'\0'
+#define AF_UNSPEC 0
+#define AF_INET 2
+#define AF_INET6 23
+#define IfOperStatusUp 1
+#define IfOperStatusDown 2
+#define IF_TYPE_ETHERNET_CSMACD 6
+#define IF_TYPE_SOFTWARE_LOOPBACK 24
+#define GAA_FLAG_SKIP_ANYCAST 0x2
+#define GAA_FLAG_SKIP_MULTICAST 0x4
+#define GAA_FLAG_SKIP_FRIENDLY_NAME 0x20
+#define REG_SZ 1
+#define KEY_READ 0x20019
+#define KEY_NOTIFY 0x0010
+#define REG_NOTIFY_CHANGE_NAME 1
+#define REG_NOTIFY_CHANGE_LAST_SET 4
+#define MAX_DNS_SUFFIX_STRING_LENGTH 256
+#define DNS_MAX_NAME_BUFFER_LENGTH 256
+#define DNS_PORT 53
+#define DNS_MAX_ADAPTERS 16
+#define DNS_MAX_SERVERS 32
+#define DNS_MAX_CANDIDATES 8
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define FIELD_OFFSET(type, field) offsetof(type, field)
+#define FAILED(hr) ((HRESULT)(hr) < 0)
+#define MAKEWORD(a, b) ((WORD)(((BYTE)(a)) | ((WORD)((BYTE)(b))) << 8))
+#define htons(x) ((USHORT)((((x) & 0xff) << 8) | (((x) >> 8) & 0xff)))
+#define _wcsicmp wcscasecmp
+#define wcstok_s wcstok
+#define __cdecl
+#define RtlZeroMemory(d, l) memset((d), 0, (l))
+#define RtlCopyMemory(d, s, l) memcpy((d), (s), (l))
+#define InterlockedCompareExchange(p, v, c) __sync_val_compare_and_swap((p), (c), (v))
+#define RtlGetProcessHeap() NULL
+#define HKEY_LOCAL_MACHINE ((HKEY)(size_t)0x80000002)
+
+typedef struct { ADDRESS_FAMILY sa_family; char sa_data[14]; } SOCKADDR;
+typedef struct { ADDRESS_FAMILY sin_family; USHORT sin_port; UCHAR sin_addr[4]; char sin_zero[8]; } SOCKADDR_IN;
+typedef struct { UCHAR Byte[16]; } IN6_ADDR;
+typedef struct
+{
+    ADDRESS_FAMILY sin6_family;
+    USHORT sin6_port;
+    ULONG sin6_flowinfo;
+    IN6_ADDR sin6_addr;
+    ULONG sin6_scope_id;
+} SOCKADDR_IN6;
+typedef union { SOCKADDR_IN Ipv4; SOCKADDR_IN6 Ipv6; ADDRESS_FAMILY si_family; } SOCKADDR_INET;
+#define IN6_IS_ADDR_LINKLOCAL(a) ((a)->Byte[0] == 0xfe && ((a)->Byte[1] & 0xc0) == 0x80)
+
+typedef struct { SOCKADDR *lpSockaddr; INT iSockaddrLength; } SOCKET_ADDRESS;
+typedef struct _IP_ADAPTER_DNS_SERVER_ADDRESS
+{
+    struct _IP_ADAPTER_DNS_SERVER_ADDRESS *Next;
+    SOCKET_ADDRESS Address;
+} IP_ADAPTER_DNS_SERVER_ADDRESS, *PIP_ADAPTER_DNS_SERVER_ADDRESS;
+typedef struct _IP_ADAPTER_DNS_SUFFIX
+{
+    struct _IP_ADAPTER_DNS_SUFFIX *Next;
+    WCHAR String[MAX_DNS_SUFFIX_STRING_LENGTH];
+} IP_ADAPTER_DNS_SUFFIX, *PIP_ADAPTER_DNS_SUFFIX;
+typedef struct _IP_ADAPTER_ADDRESSES
+{
+    struct _IP_ADAPTER_ADDRESSES *Next;
+    ULONG OperStatus;
+    ULONG IfType;
+    PIP_ADAPTER_DNS_SERVER_ADDRESS FirstDnsServerAddress;
+    ULONG Ipv4Metric;
+    ULONG Ipv6Metric;
+    PWSTR DnsSuffix;
+    PIP_ADAPTER_DNS_SUFFIX FirstDnsSuffix;
+    ULONG Ipv6IfIndex;
+} IP_ADAPTER_ADDRESSES, *PIP_ADAPTER_ADDRESSES;
+
+typedef struct _FAKE_KEY { int Notify; } *HKEY;
+typedef struct _FAKE_EVENT { int Signaled; } *HANDLE;
+typedef pthread_rwlock_t RTL_SRWLOCK;
+#define RTL_SRWLOCK_INIT PTHREAD_RWLOCK_INITIALIZER
+
+static pthread_mutex_t Mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
+static struct _FAKE_KEY NotifyKey = { 1 }, ReadKey = { 0 };
+static unsigned GaaCalls, Registrations, RegistryReads, SharedRequests, InRead;
+static DWORD RegisterError, OpenNotifyError, GaaError;
+static HANDLE RegisteredEvent;
+static UCHAR ServerByte = 1;
+static const WCHAR *SearchListValue = L"", *DomainValue = L"";
+static int GaaGate, GaaReleased;
+static int Outstanding;
+
+static void *RtlAllocateHeap(void *heap, DWORD flags, size_t size)
+{
+    (void)heap; (void)flags;
+    Outstanding++;
+    return malloc(size);
+}
+
+static BOOL RtlFreeHeap(void *heap, DWORD flags, void *p)
+{
+    (void)heap; (void)flags;
+    if (p)
+        Outstanding--;
+    free(p);
+    return TRUE;
+}
+
+static HRESULT StringCchCopyW(PWSTR dest, SIZE_T count, PCWSTR src)
+{
+    if (wcslen(src) >= count)
+        return -1;
+    wcscpy(dest, src);
+    return 0;
+}
+
+static HRESULT StringCchCopyNW(PWSTR dest, SIZE_T count, PCWSTR src, SIZE_T length)
+{
+    if (length >= count)
+        return -1;
+    wcsncpy(dest, src, length);
+    dest[length] = 0;
+    return 0;
+}
+
+static HRESULT StringCchCatW(PWSTR dest, SIZE_T count, PCWSTR src)
+{
+    if (wcslen(dest) + wcslen(src) >= count)
+        return -1;
+    wcscat(dest, src);
+    return 0;
+}
+
+static HRESULT StringCchPrintfW(PWSTR dest, SIZE_T count, PCWSTR format, ...)
+{
+    va_list args;
+    const WCHAR *name, *suffix;
+
+    assert(!wcscmp(format, L"%s.%s"));
+    va_start(args, format);
+    name = va_arg(args, const WCHAR *);
+    suffix = va_arg(args, const WCHAR *);
+    va_end(args);
+    if (wcslen(name) + wcslen(suffix) + 1 >= count)
+        return -1;
+    swprintf(dest, count, L"%ls.%ls", name, suffix);
+    return 0;
+}
+
+static int WSAStartup(WORD version, WSADATA *data)
+{
+    (void)version; (void)data;
+    return 0;
+}
+
+static HANDLE CreateEventW(void *attributes, BOOL manual, BOOL initial, PCWSTR name)
+{
+    HANDLE event = calloc(1, sizeof(*event));
+
+    (void)attributes; (void)name;
+    assert(manual);
+    event->Signaled = initial;
+    return event;
+}
+
+static DWORD WaitForSingleObject(HANDLE event, DWORD timeout)
+{
+    int signaled;
+
+    assert(timeout == 0);
+    pthread_mutex_lock(&Mutex);
+    signaled = event->Signaled;
+    pthread_mutex_unlock(&Mutex);
+    return signaled ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+}
+
+static BOOL SetEvent(HANDLE event)
+{
+    pthread_mutex_lock(&Mutex);
+    event->Signaled = 1;
+    pthread_mutex_unlock(&Mutex);
+    return TRUE;
+}
+
+static BOOL ResetEvent(HANDLE event)
+{
+    pthread_mutex_lock(&Mutex);
+    event->Signaled = 0;
+    pthread_mutex_unlock(&Mutex);
+    return TRUE;
+}
+
+static LONG RegOpenKeyExW(HKEY root, PCWSTR path, DWORD options, DWORD access, HKEY *key)
+{
+    assert(root == HKEY_LOCAL_MACHINE);
+    assert(!wcscmp(path, L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters"));
+    assert(options == 0);
+    if (access == KEY_NOTIFY)
+    {
+        if (OpenNotifyError)
+            return OpenNotifyError;
+        *key = &NotifyKey;
+        return ERROR_SUCCESS;
+    }
+    assert(access == KEY_READ);
+    *key = &ReadKey;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegQueryValueExW(HKEY key, PCWSTR value, LPDWORD reserved, LPDWORD type, PBYTE data, LPDWORD size)
+{
+    const WCHAR *text = !wcscmp(value, L"SearchList") ? SearchListValue : DomainValue;
+    DWORD bytes = (DWORD)(wcslen(text) * sizeof(WCHAR));
+
+    assert(key == &ReadKey);
+    assert(!reserved);
+    RegistryReads++;
+    if (!text[0])
+        return 2;
+    if (bytes > *size)
+        return 234;
+    memcpy(data, text, bytes);
+    *size = bytes;
+    *type = REG_SZ;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegCloseKey(HKEY key)
+{
+    assert(key == &ReadKey);
+    return ERROR_SUCCESS;
+}
+
+static LONG RegNotifyChangeKeyValue(HKEY key, BOOL subtree, DWORD filter, HANDLE event, BOOL async)
+{
+    assert(key == &NotifyKey);
+    assert(subtree && async);
+    assert(filter == (REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET));
+    assert(WaitForSingleObject(event, 0) == WAIT_TIMEOUT);
+    if (RegisterError)
+        return RegisterError;
+    Registrations++;
+    RegisteredEvent = event;
+    return ERROR_SUCCESS;
+}
+
+typedef struct
+{
+    IP_ADAPTER_ADDRESSES Adapter;
+    IP_ADAPTER_DNS_SERVER_ADDRESS Server;
+    SOCKADDR_IN Address;
+    IP_ADAPTER_DNS_SUFFIX Suffix;
+    WCHAR DnsSuffix[8];
+} FAKE_ADAPTER;
+
+static DWORD GetAdaptersAddresses(ULONG family, ULONG flags, void *reserved, PIP_ADAPTER_ADDRESSES list, ULONG *size)
+{
+    FAKE_ADAPTER *fake = (FAKE_ADAPTER *)list;
+
+    assert(family == AF_UNSPEC);
+    assert(flags == (GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME));
+    assert(!reserved);
+    assert(*size >= sizeof(*fake));
+    pthread_mutex_lock(&Mutex);
+    GaaCalls++;
+    if (GaaGate)
+    {
+        InRead = 1;
+        pthread_cond_broadcast(&Changed);
+        while (!GaaReleased)
+            pthread_cond_wait(&Changed, &Mutex);
+    }
+    pthread_mutex_unlock(&Mutex);
+    if (GaaError)
+        return GaaError;
+    memset(fake, 0, sizeof(*fake));
+    fake->Adapter.OperStatus = IfOperStatusUp;
+    fake->Adapter.IfType = IF_TYPE_ETHERNET_CSMACD;
+    fake->Adapter.Ipv4Metric = 25;
+    fake->Adapter.FirstDnsServerAddress = &fake->Server;
+    fake->Server.Address.lpSockaddr = (SOCKADDR *)&fake->Address;
+    fake->Server.Address.iSockaddrLength = sizeof(fake->Address);
+    fake->Address.sin_family = AF_INET;
+    fake->Address.sin_addr[0] = 192;
+    fake->Address.sin_addr[1] = 168;
+    fake->Address.sin_addr[3] = ServerByte;
+    wcscpy(fake->DnsSuffix, L"lan");
+    fake->Adapter.DnsSuffix = fake->DnsSuffix;
+    return ERROR_SUCCESS;
+}
+
+static void RtlAcquireSRWLockShared(RTL_SRWLOCK *lock)
+{
+    pthread_mutex_lock(&Mutex);
+    SharedRequests++;
+    pthread_cond_broadcast(&Changed);
+    pthread_mutex_unlock(&Mutex);
+    pthread_rwlock_rdlock(lock);
+}
+
+static void RtlReleaseSRWLockShared(RTL_SRWLOCK *lock)
+{
+    pthread_rwlock_unlock(lock);
+}
+
+static void RtlAcquireSRWLockExclusive(RTL_SRWLOCK *lock)
+{
+    pthread_rwlock_wrlock(lock);
+}
+
+static void RtlReleaseSRWLockExclusive(RTL_SRWLOCK *lock)
+{
+    pthread_rwlock_unlock(lock);
+}
+
+@implementation@
+
+static RESOLVER_CONFIG Config;
+
+static void Reset(void)
+{
+    ResolverServersValid = FALSE;
+    ResolverServersKey = NULL;
+    ResolverServersChanged = NULL;
+    memset(&ResolverServers, 0, sizeof(ResolverServers));
+    GaaCalls = Registrations = RegistryReads = SharedRequests = InRead = 0;
+    RegisterError = OpenNotifyError = GaaError = 0;
+    RegisteredEvent = NULL;
+    ServerByte = 1;
+    SearchListValue = DomainValue = L"";
+    GaaGate = GaaReleased = 0;
+}
+
+static void Load(PCWSTR name, DNS_STATUS expected)
+{
+    assert(ResolverLoadConfig(&Config, name) == expected);
+    assert(Outstanding == 0);
+}
+
+static void TestServersAreKept(void)
+{
+    unsigned index;
+
+    Reset();
+    for (index = 0; index < 20; ++index)
+    {
+        Load(L"www.example.com", ERROR_SUCCESS);
+        assert(Config.AdapterCount == 1);
+        assert(Config.ServerCount == 1);
+        assert(Config.Servers[0].Address.Ipv4.sin_addr[3] == 1);
+        assert(Config.Servers[0].Address.Ipv4.sin_port == htons(DNS_PORT));
+        assert(Config.CandidateCount == 2);
+        assert(!wcscmp(Config.Candidates[0], L"www.example.com"));
+        assert(!wcscmp(Config.Candidates[1], L"www.example.com.lan"));
+    }
+    assert(GaaCalls == 1);
+    assert(Registrations == 1);
+    assert(RegistryReads == 2);
+}
+
+static void TestQueryStateDoesNotLeak(void)
+{
+    Reset();
+    Load(L"www.example.com", ERROR_SUCCESS);
+    Config.Servers[0].Sent = TRUE;
+    Config.Servers[0].Failed = TRUE;
+    Config.Servers[0].Rank = 9;
+    Config.Adapters[0].Negative = TRUE;
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(!Config.Servers[0].Sent && !Config.Servers[0].Failed && !Config.Servers[0].Rank);
+    assert(!Config.Adapters[0].Negative);
+    assert(GaaCalls == 1);
+}
+
+static void TestRegistryChangeReloads(void)
+{
+    Reset();
+    SearchListValue = L"a.example, b.example";
+    Load(L"host", ERROR_SUCCESS);
+    assert(Config.CandidateCount == 2);
+    assert(!wcscmp(Config.Candidates[0], L"host.a.example"));
+    assert(!wcscmp(Config.Candidates[1], L"host.b.example"));
+    Load(L"host", ERROR_SUCCESS);
+    assert(!wcscmp(Config.Candidates[1], L"host.b.example"));
+
+    ServerByte = 2;
+    SearchListValue = L"";
+    DomainValue = L"corp.example";
+    SetEvent(RegisteredEvent);
+    Load(L"host", ERROR_SUCCESS);
+    assert(GaaCalls == 2);
+    assert(Registrations == 2);
+    assert(Config.Servers[0].Address.Ipv4.sin_addr[3] == 2);
+    assert(Config.CandidateCount == 2);
+    assert(!wcscmp(Config.Candidates[0], L"host.corp.example"));
+    assert(!wcscmp(Config.Candidates[1], L"host.lan"));
+    Load(L"host", ERROR_SUCCESS);
+    assert(GaaCalls == 2);
+}
+
+static void TestInvalidateReloads(void)
+{
+    Reset();
+    Load(L"www.example.com", ERROR_SUCCESS);
+    ServerByte = 3;
+    ResolverInvalidateServers();
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(GaaCalls == 2);
+    assert(Registrations == 1);
+    assert(Config.Servers[0].Address.Ipv4.sin_addr[3] == 3);
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(GaaCalls == 2);
+}
+
+static void TestUnwatchedConfigIsNotKept(void)
+{
+    Reset();
+    RegisterError = ERROR_ACCESS_DENIED;
+    Load(L"www.example.com", ERROR_SUCCESS);
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(GaaCalls == 2);
+    assert(Config.ServerCount == 1);
+    RegisterError = 0;
+    Load(L"www.example.com", ERROR_SUCCESS);
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(GaaCalls == 3);
+    assert(Registrations == 1);
+
+    Reset();
+    OpenNotifyError = ERROR_ACCESS_DENIED;
+    Load(L"www.example.com", ERROR_SUCCESS);
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(GaaCalls == 2);
+    assert(Registrations == 0);
+}
+
+static void TestNoServersIsNotKept(void)
+{
+    Reset();
+    GaaError = ERROR_NO_DATA;
+    Load(L"www.example.com", DNS_ERROR_NO_DNS_SERVERS);
+    Load(L"www.example.com", DNS_ERROR_NO_DNS_SERVERS);
+    assert(GaaCalls == 2);
+    GaaError = 0;
+    Load(L"www.example.com", ERROR_SUCCESS);
+    Load(L"www.example.com", ERROR_SUCCESS);
+    assert(GaaCalls == 3);
+    assert(Registrations == 1);
+}
+
+static RESOLVER_CONFIG Concurrent[2];
+
+static void *ConcurrentLoad(void *context)
+{
+    assert(ResolverLoadConfig(context, L"www.example.com") == ERROR_SUCCESS);
+    return NULL;
+}
+
+static void TestReloadIsShared(void)
+{
+    pthread_t first, second;
+    unsigned requests;
+
+    Reset();
+    GaaGate = 1;
+    requests = SharedRequests;
+    assert(pthread_create(&first, NULL, ConcurrentLoad, &Concurrent[0]) == 0);
+    pthread_mutex_lock(&Mutex);
+    while (!InRead)
+        pthread_cond_wait(&Changed, &Mutex);
+    requests = SharedRequests;
+    pthread_mutex_unlock(&Mutex);
+
+    assert(pthread_create(&second, NULL, ConcurrentLoad, &Concurrent[1]) == 0);
+    pthread_mutex_lock(&Mutex);
+    while (SharedRequests == requests)
+        pthread_cond_wait(&Changed, &Mutex);
+    GaaReleased = 1;
+    pthread_cond_broadcast(&Changed);
+    pthread_mutex_unlock(&Mutex);
+
+    assert(pthread_join(first, NULL) == 0);
+    assert(pthread_join(second, NULL) == 0);
+    assert(GaaCalls == 1);
+    assert(Concurrent[0].ServerCount == 1 && Concurrent[1].ServerCount == 1);
+    assert(Concurrent[0].Servers[0].Address.Ipv4.sin_addr[3] == 1);
+    assert(Concurrent[1].Servers[0].Address.Ipv4.sin_addr[3] == 1);
+    assert(Concurrent[1].CandidateCount == 2);
+}
+
+int main(void)
+{
+    TestServersAreKept();
+    TestQueryStateDoesNotLeak();
+    TestRegistryChangeReloads();
+    TestInvalidateReloads();
+    TestUnwatchedConfigIsNotKept();
+    TestNoServersIsNotKept();
+    TestReloadIsShared();
+    printf("dnsapi resolver servers: ok\n");
+    return 0;
+}

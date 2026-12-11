@@ -24,3 +24,9 @@ dnsapi_function_test(local_name dll/win32/dnsapi/query.c
                      "static\nBOOL\nAppendAddressRecord(" "DNS_STATUS\nWINAPI\nQuery_Main(")
 dnsapi_function_test(local_host_name dll/win32/dnsapi/query.c
                      "static\nBOOL\nIsLocalHostName(" "static\nBOOL\nAppendAddressRecord(")
+
+find_package(Threads REQUIRED)
+dnsapi_function_test(resolver_servers dll/win32/dnsapi/resolver.c
+                     "typedef struct _RESOLVER_SERVER" "static\nINT\nResolverBuildQuery(")
+target_link_libraries(dnsapi_resolver_servers PRIVATE Threads::Threads)
+target_compile_options(dnsapi_resolver_servers PRIVATE -Wno-unused-variable)

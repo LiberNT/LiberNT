@@ -61,9 +61,13 @@ typedef struct _RESOLVER_CONFIG
     ULONG AdapterCount;
     RESOLVER_SERVER Servers[DNS_MAX_SERVERS];
     ULONG ServerCount;
+    WCHAR SearchList[1024];
+    WCHAR Domain[MAX_DNS_SUFFIX_STRING_LENGTH];
     WCHAR Candidates[DNS_MAX_CANDIDATES][DNS_MAX_NAME_BUFFER_LENGTH];
     ULONG CandidateCount;
 } RESOLVER_CONFIG, *PRESOLVER_CONFIG;
+
+#define RESOLVER_SERVERS_SIZE FIELD_OFFSET(RESOLVER_CONFIG, Candidates)
 
 typedef struct _RESOLVER_REPLY
 {
@@ -77,6 +81,11 @@ static RTL_SRWLOCK ResolverPriorityLock = RTL_SRWLOCK_INIT;
 static RESOLVER_PRIORITY ResolverPriorities[DNS_MAX_SERVERS];
 static ULONG ResolverPriorityCount;
 static ULONGLONG ResolverPriorityReset;
+static RTL_SRWLOCK ResolverServersLock = RTL_SRWLOCK_INIT;
+static RESOLVER_CONFIG ResolverServers;
+static BOOL ResolverServersValid;
+static HKEY ResolverServersKey;
+static HANDLE ResolverServersChanged;
 
 static
 VOID
@@ -144,15 +153,11 @@ ResolverReadRegistryString(PCWSTR Value, PWSTR Buffer, DWORD Count)
 
 static
 DNS_STATUS
-ResolverLoadConfig(PRESOLVER_CONFIG Config, PCWSTR Name)
+ResolverReadServers(PRESOLVER_CONFIG Config)
 {
     ULONG Size = 16384, i;
     PIP_ADAPTER_ADDRESSES List, Adapter;
     DWORD Error;
-    WCHAR Domain[MAX_DNS_SUFFIX_STRING_LENGTH], SearchList[1024];
-    SIZE_T Length = wcslen(Name);
-    BOOL Absolute = Length && Name[Length - 1] == L'.';
-    BOOL SingleLabel = !wcschr(Name, L'.');
 
     RtlZeroMemory(Config, sizeof(*Config));
 
@@ -251,6 +256,109 @@ ResolverLoadConfig(PRESOLVER_CONFIG Config, PCWSTR Name)
         }
     }
 
+    ResolverReadRegistryString(L"SearchList", Config->SearchList, ARRAYSIZE(Config->SearchList));
+    ResolverReadRegistryString(L"Domain", Config->Domain, ARRAYSIZE(Config->Domain));
+    return ERROR_SUCCESS;
+}
+
+static
+BOOL
+ResolverArmServersNotification(VOID)
+{
+    if (!ResolverServersChanged)
+    {
+        ResolverServersChanged = CreateEventW(NULL, TRUE, TRUE, NULL);
+        if (!ResolverServersChanged)
+            return FALSE;
+    }
+    if (!ResolverServersKey &&
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters", 0, KEY_NOTIFY,
+                      &ResolverServersKey) != ERROR_SUCCESS)
+    {
+        ResolverServersKey = NULL;
+        return FALSE;
+    }
+    if (WaitForSingleObject(ResolverServersChanged, 0) == WAIT_TIMEOUT)
+        return TRUE;
+    ResetEvent(ResolverServersChanged);
+    if (RegNotifyChangeKeyValue(ResolverServersKey, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
+                                ResolverServersChanged, TRUE) != ERROR_SUCCESS)
+    {
+        SetEvent(ResolverServersChanged);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+BOOL
+ResolverServersCurrent(VOID)
+{
+    return ResolverServersValid && WaitForSingleObject(ResolverServersChanged, 0) == WAIT_TIMEOUT;
+}
+
+static
+DNS_STATUS
+ResolverGetServers(PRESOLVER_CONFIG Config)
+{
+    DNS_STATUS Status = ERROR_SUCCESS;
+    BOOL Armed;
+
+    RtlAcquireSRWLockShared(&ResolverServersLock);
+    if (ResolverServersCurrent())
+    {
+        RtlCopyMemory(Config, &ResolverServers, RESOLVER_SERVERS_SIZE);
+        RtlReleaseSRWLockShared(&ResolverServersLock);
+        Config->CandidateCount = 0;
+        return ERROR_SUCCESS;
+    }
+    RtlReleaseSRWLockShared(&ResolverServersLock);
+
+    RtlAcquireSRWLockExclusive(&ResolverServersLock);
+    if (ResolverServersCurrent())
+    {
+        RtlCopyMemory(Config, &ResolverServers, RESOLVER_SERVERS_SIZE);
+    }
+    else
+    {
+        ResolverServersValid = FALSE;
+        Armed = ResolverArmServersNotification();
+        Status = ResolverReadServers(Config);
+        if (Armed && Status == ERROR_SUCCESS)
+        {
+            RtlCopyMemory(&ResolverServers, Config, RESOLVER_SERVERS_SIZE);
+            ResolverServersValid = TRUE;
+        }
+    }
+    RtlReleaseSRWLockExclusive(&ResolverServersLock);
+    Config->CandidateCount = 0;
+    return Status;
+}
+
+static
+VOID
+ResolverInvalidateServers(VOID)
+{
+    RtlAcquireSRWLockExclusive(&ResolverServersLock);
+    ResolverServersValid = FALSE;
+    RtlReleaseSRWLockExclusive(&ResolverServersLock);
+}
+
+static
+DNS_STATUS
+ResolverLoadConfig(PRESOLVER_CONFIG Config, PCWSTR Name)
+{
+    WCHAR SearchList[ARRAYSIZE(Config->SearchList)];
+    SIZE_T Length = wcslen(Name);
+    BOOL Absolute = Length && Name[Length - 1] == L'.';
+    BOOL SingleLabel = !wcschr(Name, L'.');
+    DNS_STATUS Status;
+    ULONG i;
+
+    Status = ResolverGetServers(Config);
+    if (Status != ERROR_SUCCESS)
+        return Status;
+
     if (Absolute)
     {
         WCHAR Trimmed[DNS_MAX_NAME_BUFFER_LENGTH];
@@ -263,7 +371,7 @@ ResolverLoadConfig(PRESOLVER_CONFIG Config, PCWSTR Name)
     if (!SingleLabel)
         ResolverAddCandidate(Config, Name, NULL);
 
-    ResolverReadRegistryString(L"SearchList", SearchList, ARRAYSIZE(SearchList));
+    RtlCopyMemory(SearchList, Config->SearchList, sizeof(SearchList));
     if (SearchList[0])
     {
         PWSTR Context = NULL, Token = wcstok_s(SearchList, L", ", &Context);
@@ -276,9 +384,8 @@ ResolverLoadConfig(PRESOLVER_CONFIG Config, PCWSTR Name)
     }
     else
     {
-        ResolverReadRegistryString(L"Domain", Domain, ARRAYSIZE(Domain));
-        if (Domain[0])
-            ResolverAddCandidate(Config, Name, Domain);
+        if (Config->Domain[0])
+            ResolverAddCandidate(Config, Name, Config->Domain);
         for (i = 0; i < Config->AdapterCount; i++)
         {
             if (Config->Adapters[i].Suffix[0])
@@ -1224,7 +1331,10 @@ DnsIntResolve(LPCWSTR Name, WORD Type, DWORD Options, PDNS_RECORDW *Result)
         if (First == ERROR_SUCCESS)
             First = Status;
         if (Status != DNS_ERROR_RCODE_NAME_ERROR && Status != DNS_INFO_NO_RECORDS)
+        {
+            ResolverInvalidateServers();
             break;
+        }
     }
 
     if (!wcschr(Name, L'.') && (!Config->CandidateCount || Status != ERROR_SUCCESS))
