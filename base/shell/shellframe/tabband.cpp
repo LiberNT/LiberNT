@@ -13,6 +13,7 @@
 #include <uxtheme.h>
 #include <commoncontrols.h>
 #include <libernt/dwmframe.h>
+#include <libernt/lnttheme.h>
 
 namespace ShellFrame
 {
@@ -37,6 +38,7 @@ GetBandPalette(BandPalette *palette)
     COLORREF window = GetSysColor(COLOR_WINDOW), text = GetSysColor(COLOR_WINDOWTEXT);
     COLORREF base = RGB(0xF3, 0xF3, 0xF3), black = RGB(0, 0, 0);
     HIGHCONTRASTW contrast = { sizeof(contrast) };
+    LNT_SHELL_COLORS shell;
 
     palette->Window = window;
     palette->Band = BlendColor(window, text, 7);
@@ -55,9 +57,33 @@ GetBandPalette(BandPalette *palette)
     palette->PanelLine = window;
     palette->GlyphAccent = palette->Glyph;
     palette->GlyphAccentDisabled = palette->GlyphDisabled;
+    palette->TextTertiary = BlendColor(window, text, 0x72);
+    palette->Selection = GetSysColor(COLOR_HIGHLIGHT);
+    palette->SelectionText = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    palette->SchemeSelection = FALSE;
+    palette->SpecSelection = FALSE;
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
         (contrast.dwFlags & HCF_HIGHCONTRASTON))
         return;
+    if (ThemeShellColors(&shell))
+    {
+        palette->Window = palette->Body = palette->Band = palette->BandShade = palette->Command = shell.Content;
+        palette->BandLine = palette->BandBottom = palette->CommandBottom = palette->PanelLine = palette->TabBorder =
+            shell.Divider;
+        palette->Box = shell.ControlFill;
+        palette->BoxLine = shell.ControlStroke;
+        palette->Text = shell.Text;
+        palette->Glyph = shell.Glyph;
+        palette->GlyphDisabled = shell.TextDisabled;
+        palette->GlyphAccent = shell.Accent;
+        palette->GlyphAccentDisabled = BlendColor(shell.Content, shell.Accent, 84);
+        palette->TextTertiary = shell.TextTertiary;
+        palette->Selection = shell.Accent;
+        palette->SelectionText = shell.AccentText;
+        palette->SchemeSelection = shell.SchemeSelection;
+        palette->SpecSelection = shell.SpecSelection;
+        return;
+    }
     palette->GlyphAccent = AccentFromPalette(IsDarkColor(window));
     palette->GlyphAccentDisabled = BlendColor(window, palette->GlyphAccent, 84);
     if (IsDarkColor(window))
