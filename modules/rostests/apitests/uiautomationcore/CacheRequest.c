@@ -2574,6 +2574,132 @@ done:
         IUIAutomationElement_Release(element);
 }
 
+static void check_legacy_selection_array(IUIAutomationElementArray *selection, int expected)
+{
+    IUIAutomationElement *item = NULL;
+    int count = -1;
+    BSTR name = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationElementArray_get_Length(selection, &count);
+    ok(hr == S_OK && count == expected, "Legacy selection contains %d elements, expected %d, status %#lx\n",
+            count, expected, hr);
+    if (expected && count > 0)
+    {
+        hr = IUIAutomationElementArray_GetElement(selection, 0, &item);
+        ok(hr == S_OK && item, "Getting the cached selected element returned %#lx, %p\n", hr, item);
+        if (item)
+        {
+            hr = IUIAutomationElement_get_CurrentName(item, &name);
+            ok(hr == S_OK && name && !wcscmp(name, L"Child1"),
+                    "Reading the selected element name returned %#lx, %S\n", hr, name ? name : L"(null)");
+            SysFreeString(name);
+            IUIAutomationElement_Release(item);
+        }
+    }
+}
+
+static void check_legacy_selection_property(IUIAutomationElement *element, BOOL cached, int count)
+{
+    IUIAutomationElementArray *selection = NULL;
+    IUnknown *reserved = NULL;
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPropertyValueEx(element, UIA_LegacyIAccessibleSelectionPropertyId, TRUE, &value);
+    else
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_LegacyIAccessibleSelectionPropertyId, TRUE, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value),
+            "Getting the Legacy selection property (cached %d) returned %#lx, type %u\n", cached, hr, V_VT(&value));
+    if (V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+    {
+        if (count < 0)
+        {
+            hr = UiaGetReservedNotSupportedValue(&reserved);
+            ok(hr == S_OK && V_UNKNOWN(&value) == reserved,
+                    "The Legacy selection property (cached %d) returned %p, expected %p\n",
+                    cached, V_UNKNOWN(&value), reserved);
+        }
+        else
+        {
+            hr = IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElementArray, (void **)&selection);
+            ok(hr == S_OK && selection, "The Legacy selection property (cached %d) did not expose an array, %#lx\n",
+                    cached, hr);
+            if (selection)
+            {
+                check_legacy_selection_array(selection, count);
+                IUIAutomationElementArray_Release(selection);
+            }
+        }
+    }
+    VariantClear(&value);
+}
+
+static void test_legacy_selection_property(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationLegacyIAccessiblePattern *pattern;
+    IUIAutomationElementArray *selection;
+    unsigned int scenario;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the Legacy selection root returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
+    if (!request)
+        goto done;
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_LegacyIAccessibleSelectionPropertyId);
+    ok(hr == S_OK, "Adding the Legacy selection property to the cache returned %#lx\n", hr);
+
+    for (scenario = 0; scenario < 3; scenario++)
+    {
+        int count = (int)scenario - 1;
+
+        Root.support_legacy = scenario != 0;
+        legacy_include_selection = count > 0;
+        check_legacy_selection_property(element, FALSE, count);
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Caching the Legacy selection in case %u returned %#lx, %p\n", scenario, hr, cached);
+        if (!cached)
+            continue;
+        legacy_include_selection = !legacy_include_selection;
+        check_legacy_selection_property(cached, TRUE, count);
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCurrentPatternAs(cached, UIA_LegacyIAccessiblePatternId,
+                &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting the current Legacy pattern in case %u returned %#lx, %p\n",
+                scenario, hr, pattern);
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+        if (pattern)
+        {
+            selection = NULL;
+            hr = IUIAutomationLegacyIAccessiblePattern_GetCachedSelection(pattern, &selection);
+            ok(hr == S_OK && selection, "Getting the typed cached Legacy selection in case %u returned %#lx, %p\n",
+                    scenario, hr, selection);
+            if (selection)
+            {
+                check_legacy_selection_array(selection, count > 0 ? count : 0);
+                IUIAutomationElementArray_Release(selection);
+            }
+            IUIAutomationLegacyIAccessiblePattern_Release(pattern);
+        }
+    }
+    IUIAutomationCacheRequest_Release(request);
+
+done:
+    Root.support_legacy = FALSE;
+    legacy_include_selection = FALSE;
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2617,6 +2743,7 @@ START_TEST(CacheRequest)
     test_native_toggle(uia, hwnd);
     test_cache_request_clone(uia, hwnd);
     test_current_patterns_from_cache(uia, hwnd);
+    test_legacy_selection_property(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

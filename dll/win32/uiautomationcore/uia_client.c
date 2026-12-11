@@ -76,63 +76,84 @@ static void clear_uia_node_ptr_safearray(SAFEARRAY *sa, LONG elems)
     }
 }
 
-static void create_uia_node_safearray(VARIANT *in, VARIANT *out)
+HRESULT uia_node_from_provider_array_element(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node)
 {
-    LONG i, idx, lbound, elems;
-    HUIANODE node;
-    SAFEARRAY *sa;
-#ifdef __REACTOS__
-    HRESULT hr = S_OK;
-#else
+    IRawElementProviderSimple *raw;
+    IUnknown *value = NULL;
+    VARIANT element;
     HRESULT hr;
-#endif
 
-    if (FAILED(get_safearray_bounds(V_ARRAY(in), &lbound, &elems)))
-        return;
-
-    if (!(sa = SafeArrayCreateVector(VT_UINT_PTR, 0, elems)))
-        return;
-
-    for (i = 0; i < elems; i++)
+    VariantInit(&element);
+    if (type == VT_VARIANT)
     {
-        IRawElementProviderSimple *elprov;
-        IUnknown *unk;
+        hr = SafeArrayGetElement(selection, &index, &element);
+        if (SUCCEEDED(hr))
+        {
+            if (V_VT(&element) == VT_UNKNOWN || V_VT(&element) == VT_DISPATCH)
+                value = V_UNKNOWN(&element);
+            else
+                hr = E_INVALIDARG;
+        }
+    }
+    else
+    {
+        V_VT(&element) = type;
+        V_UNKNOWN(&element) = NULL;
+        hr = SafeArrayGetElement(selection, &index, &V_UNKNOWN(&element));
+        value = V_UNKNOWN(&element);
+    }
 
-        idx = lbound + i;
-        hr = SafeArrayGetElement(V_ARRAY(in), &idx, &unk);
-        if (FAILED(hr))
-            break;
+    if (SUCCEEDED(hr))
+    {
+        hr = value ? IUnknown_QueryInterface(value, &IID_IRawElementProviderSimple, (void **)&raw) : E_INVALIDARG;
+        if (SUCCEEDED(hr))
+        {
+            hr = UiaNodeFromProvider(raw, node);
+            IRawElementProviderSimple_Release(raw);
+        }
+    }
+    VariantClear(&element);
+    return hr;
+}
 
-        hr = IUnknown_QueryInterface(unk, &IID_IRawElementProviderSimple, (void **)&elprov);
-        IUnknown_Release(unk);
-        if (FAILED(hr))
-            break;
+static void create_uia_node_safearray(SAFEARRAY *selection, VARIANT *out)
+{
+    LONG i, lower, count;
+    HUIANODE node;
+    SAFEARRAY *array;
+    VARTYPE type;
+    HRESULT hr = S_OK;
 
-        hr = UiaNodeFromProvider(elprov, &node);
-#ifdef __REACTOS__
-        IRawElementProviderSimple_Release(elprov);
-        if (FAILED(hr))
-            break;
-#else
-        if (FAILED(hr))
-            break;
+    if (FAILED(SafeArrayGetVartype(selection, &type)) ||
+            (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT) ||
+            FAILED(get_safearray_bounds(selection, &lower, &count)))
+        return;
 
-        IRawElementProviderSimple_Release(elprov);
-#endif
-        hr = SafeArrayPutElement(sa, &i, &node);
+    if (!(array = SafeArrayCreateVector(VT_UINT_PTR, 0, count)))
+        return;
+
+    for (i = 0; i < count; i++)
+    {
+        hr = uia_node_from_provider_array_element(selection, lower + i, type, &node);
         if (FAILED(hr))
             break;
+        hr = SafeArrayPutElement(array, &i, &node);
+        if (FAILED(hr))
+        {
+            UiaNodeRelease(node);
+            break;
+        }
     }
 
     if (FAILED(hr))
     {
-        clear_uia_node_ptr_safearray(sa, elems);
-        SafeArrayDestroy(sa);
+        clear_uia_node_ptr_safearray(array, i);
+        SafeArrayDestroy(array);
         return;
     }
 
     V_VT(out) = VT_UINT_PTR | VT_ARRAY;
-    V_ARRAY(out) = sa;
+    V_ARRAY(out) = array;
 }
 
 /* Convert a VT_UINT_PTR SAFEARRAY to VT_UNKNOWN. */
@@ -1699,7 +1720,7 @@ static HRESULT uia_provider_get_elem_prop_val(struct uia_provider *prov,
             WARN("Invalid vt %d for UIAutomationType_ElementArray\n", V_VT(&v));
             goto exit;
         }
-        create_uia_node_safearray(&v, ret_val);
+        create_uia_node_safearray(V_ARRAY(&v), ret_val);
         if (V_VT(ret_val) == (VT_UINT_PTR | VT_ARRAY))
             VariantClear(&v);
         break;
@@ -1934,6 +1955,7 @@ static HRESULT WINAPI uia_provider_get_pattern_provider(IWineUiaProvider *iface,
 static void get_legacy_pattern_prop_val(ILegacyIAccessibleProvider *pattern, PROPERTYID id, VARIANT *out)
 {
     HRESULT (WINAPI *get_string)(ILegacyIAccessibleProvider *, BSTR *);
+    SAFEARRAY *selection = NULL;
     BSTR string = NULL;
     DWORD number;
     int child_id;
@@ -1951,6 +1973,11 @@ static void get_legacy_pattern_prop_val(ILegacyIAccessibleProvider *pattern, PRO
     case UIA_LegacyIAccessibleStatePropertyId:
         if (SUCCEEDED(ILegacyIAccessibleProvider_get_State(pattern, &number)))
             variant_init_i4(out, number);
+        return;
+    case UIA_LegacyIAccessibleSelectionPropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_GetSelection(pattern, &selection)) && selection)
+            create_uia_node_safearray(selection, out);
+        SafeArrayDestroy(selection);
         return;
     case UIA_LegacyIAccessibleNamePropertyId:
         get_string = pattern->lpVtbl->get_Name;

@@ -2743,46 +2743,6 @@ LEGACY_GETTER(DefaultAction, BSTR, VT_BSTR, V_BSTR)
 
 #undef LEGACY_GETTER
 
-static HRESULT legacy_selection_get_node(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node)
-{
-    IRawElementProviderSimple *raw;
-    IUnknown *value = NULL;
-    VARIANT element;
-    HRESULT hr;
-
-    VariantInit(&element);
-    if (type == VT_VARIANT)
-    {
-        hr = SafeArrayGetElement(selection, &index, &element);
-        if (SUCCEEDED(hr))
-        {
-            if (V_VT(&element) == VT_UNKNOWN || V_VT(&element) == VT_DISPATCH)
-                value = V_UNKNOWN(&element);
-            else
-                hr = E_INVALIDARG;
-        }
-    }
-    else
-    {
-        V_VT(&element) = type;
-        V_UNKNOWN(&element) = NULL;
-        hr = SafeArrayGetElement(selection, &index, &V_UNKNOWN(&element));
-        value = V_UNKNOWN(&element);
-    }
-
-    if (SUCCEEDED(hr))
-    {
-        hr = value ? IUnknown_QueryInterface(value, &IID_IRawElementProviderSimple, (void **)&raw) : E_INVALIDARG;
-        if (SUCCEEDED(hr))
-        {
-            hr = UiaNodeFromProvider(raw, node);
-            IRawElementProviderSimple_Release(raw);
-        }
-    }
-    VariantClear(&element);
-    return hr;
-}
-
 static HRESULT WINAPI uia_legacy_pattern_GetCurrentSelection(IUIAutomationLegacyIAccessiblePattern *iface,
         IUIAutomationElementArray **out)
 {
@@ -2824,7 +2784,7 @@ static HRESULT WINAPI uia_legacy_pattern_GetCurrentSelection(IUIAutomationLegacy
     {
         HUIANODE node;
 
-        hr = legacy_selection_get_node(selection, lower + i, type, &node);
+        hr = uia_node_from_provider_array_element(selection, lower + i, type, &node);
         if (FAILED(hr))
             goto done;
         hr = create_uia_element(&elements->elements[i], pattern->from_cui8, node);
@@ -2847,9 +2807,27 @@ done:
 static HRESULT WINAPI uia_legacy_pattern_GetCachedSelection(IUIAutomationLegacyIAccessiblePattern *iface,
         IUIAutomationElementArray **out)
 {
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+    VARIANT value;
+    HRESULT hr;
+
     if (!out)
         return E_POINTER;
-    return E_INVALIDARG;
+    *out = NULL;
+
+    hr = IUIAutomationElement9_GetCachedPropertyValueEx(pattern->element,
+            UIA_LegacyIAccessibleSelectionPropertyId, TRUE, &value);
+    if (SUCCEEDED(hr))
+    {
+        hr = E_NOINTERFACE;
+        if (V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+            hr = IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElementArray, (void **)out);
+        if (hr == E_NOINTERFACE)
+            hr = create_uia_element_array_iface(out, 0);
+    }
+
+    VariantClear(&value);
+    return hr;
 }
 
 static HRESULT WINAPI uia_legacy_pattern_GetIAccessible(IUIAutomationLegacyIAccessiblePattern *iface,

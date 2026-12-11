@@ -300,6 +300,7 @@ HRESULT unregister_interface_in_git(DWORD git_cookie);
 HRESULT get_interface_in_git(REFIID riid, DWORD git_cookie, IUnknown **ret_iface);
 HRESULT write_runtime_id_base(SAFEARRAY *sa, HWND hwnd);
 void uia_cache_request_destroy(struct UiaCacheRequest *cache_req);
+HRESULT uia_node_from_provider_array_element(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node);
 HRESULT uia_cache_request_clone(struct UiaCacheRequest *dst, struct UiaCacheRequest *src);
 HRESULT get_safearray_dim_bounds(SAFEARRAY *sa, UINT dim, LONG *lbound, LONG *elems);
 HRESULT get_safearray_bounds(SAFEARRAY *sa, LONG *lbound, LONG *elems);
