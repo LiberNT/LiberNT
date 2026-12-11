@@ -1,0 +1,172 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test the global IPv6 check that decides AAAA queries in the name service provider
+ * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int BOOL;
+typedef unsigned long ULONG, DWORD;
+typedef unsigned long long ULONG64;
+typedef unsigned char UCHAR;
+typedef void VOID;
+enum { FALSE, TRUE };
+#define NO_ERROR 0
+#define ERROR_NOT_SUPPORTED 50
+#define AF_INET6 23
+#define ZeroMemory(p, n) memset((p), 0, (n))
+
+typedef union { ULONG64 Value; } NET_LUID;
+typedef struct { UCHAR s6_addr[16]; } IN6_ADDR;
+typedef struct { unsigned short sin6_family; IN6_ADDR sin6_addr; } SOCKADDR_IN6;
+typedef union { SOCKADDR_IN6 Ipv6; unsigned short si_family; } SOCKADDR_INET;
+typedef enum { IpDadStateInvalid, IpDadStateTentative, IpDadStateDuplicate, IpDadStateDeprecated,
+               IpDadStatePreferred } NL_DAD_STATE;
+typedef enum { IfOperStatusUp = 1, IfOperStatusDown } IF_OPER_STATUS;
+typedef struct
+{
+    SOCKADDR_INET Address;
+    NET_LUID InterfaceLuid;
+    NL_DAD_STATE DadState;
+} MIB_UNICASTIPADDRESS_ROW;
+typedef struct
+{
+    ULONG NumEntries;
+    MIB_UNICASTIPADDRESS_ROW Table[8];
+} MIB_UNICASTIPADDRESS_TABLE, *PMIB_UNICASTIPADDRESS_TABLE;
+typedef struct
+{
+    NET_LUID InterfaceLuid;
+    IF_OPER_STATUS OperStatus;
+} MIB_IF_ROW2;
+
+#define IN6_IS_ADDR_LINKLOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
+static int IN6_IS_ADDR_LOOPBACK(const IN6_ADDR *a)
+{
+    static const IN6_ADDR loopback = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}};
+    return !memcmp(a, &loopback, sizeof(loopback));
+}
+
+static MIB_UNICASTIPADDRESS_TABLE Rows;
+static IF_OPER_STATUS Oper[4];
+static unsigned AdapterEnumerations, TableQueries, TableFrees, InterfaceQueries;
+
+#define ERROR_SUCCESS 0
+#define ERROR_BUFFER_OVERFLOW 111
+#define GAA_FLAG_SKIP_ANYCAST 0x2
+#define GAA_FLAG_SKIP_MULTICAST 0x4
+#define GAA_FLAG_SKIP_DNS_SERVER 0x8
+#define GAA_FLAG_SKIP_FRIENDLY_NAME 0x20
+#define GetProcessHeap() NULL
+#define HeapAlloc(h, f, n) malloc(n)
+BOOL HeapFree(void *heap, DWORD flags, void *p)
+{
+    (void)heap; (void)flags;
+    free(p);
+    return TRUE;
+}
+typedef struct { unsigned short sa_family; } SOCKADDR;
+typedef struct _IP_ADAPTER_UNICAST_ADDRESS
+{
+    struct _IP_ADAPTER_UNICAST_ADDRESS *Next;
+    struct { SOCKADDR *lpSockaddr; } Address;
+    NL_DAD_STATE DadState;
+} IP_ADAPTER_UNICAST_ADDRESS, *PIP_ADAPTER_UNICAST_ADDRESS;
+typedef struct _IP_ADAPTER_ADDRESSES
+{
+    struct _IP_ADAPTER_ADDRESSES *Next;
+    IF_OPER_STATUS OperStatus;
+    PIP_ADAPTER_UNICAST_ADDRESS FirstUnicastAddress;
+} IP_ADAPTER_ADDRESSES, *PIP_ADAPTER_ADDRESSES;
+
+DWORD GetAdaptersAddresses(ULONG family, ULONG flags, void *reserved, void *list, ULONG *size)
+{
+    (void)family; (void)flags; (void)reserved; (void)list; (void)size;
+    AdapterEnumerations++;
+    return ERROR_NOT_SUPPORTED;
+}
+
+DWORD GetUnicastIpAddressTable(unsigned short family, PMIB_UNICASTIPADDRESS_TABLE *table)
+{
+    assert(family == AF_INET6);
+    TableQueries++;
+    *table = malloc(sizeof(**table));
+    **table = Rows;
+    return NO_ERROR;
+}
+
+void FreeMibTable(void *table)
+{
+    TableFrees++;
+    free(table);
+}
+
+DWORD GetIfEntry2(MIB_IF_ROW2 *row)
+{
+    InterfaceQueries++;
+    assert(row->InterfaceLuid.Value < 4);
+    row->OperStatus = Oper[row->InterfaceLuid.Value];
+    return NO_ERROR;
+}
+
+@implementation@
+
+static void AddRow(UCHAR first, UCHAR second, UCHAR last, ULONG64 luid, NL_DAD_STATE state)
+{
+    MIB_UNICASTIPADDRESS_ROW *row = &Rows.Table[Rows.NumEntries++];
+
+    memset(row, 0, sizeof(*row));
+    row->Address.Ipv6.sin6_family = AF_INET6;
+    row->Address.Ipv6.sin6_addr.s6_addr[0] = first;
+    row->Address.Ipv6.sin6_addr.s6_addr[1] = second;
+    row->Address.Ipv6.sin6_addr.s6_addr[15] = last;
+    row->InterfaceLuid.Value = luid;
+    row->DadState = state;
+}
+
+static BOOL Check(void)
+{
+    BOOL found;
+
+    TableQueries = TableFrees = InterfaceQueries = 0;
+    found = NSP_HasGlobalIpv6();
+    assert(TableQueries == 1 && TableFrees == 1);
+    return found;
+}
+
+int main(void)
+{
+    Oper[1] = IfOperStatusUp;
+    Oper[2] = IfOperStatusUp;
+    Oper[3] = IfOperStatusDown;
+
+    Rows.NumEntries = 0;
+    AddRow(0, 0, 1, 0, IpDadStatePreferred);
+    AddRow(0xfe, 0x80, 2, 1, IpDadStatePreferred);
+    AddRow(0x20, 0x01, 3, 2, IpDadStateTentative);
+    AddRow(0x20, 0x01, 4, 2, IpDadStateDuplicate);
+    AddRow(0x20, 0x01, 5, 3, IpDadStatePreferred);
+    assert(!Check());
+    assert(InterfaceQueries == 1);
+
+    AddRow(0x20, 0x01, 6, 2, IpDadStateDeprecated);
+    assert(Check());
+    assert(InterfaceQueries == 2);
+
+    Rows.NumEntries = 0;
+    AddRow(0x20, 0x01, 7, 1, IpDadStatePreferred);
+    AddRow(0x20, 0x01, 8, 2, IpDadStatePreferred);
+    assert(Check());
+    assert(InterfaceQueries == 1);
+
+    Rows.NumEntries = 0;
+    assert(!Check());
+    assert(InterfaceQueries == 0);
+
+    assert(AdapterEnumerations == 0);
+    return 0;
+}
