@@ -20,6 +20,9 @@
 
 #include "uia_private.h"
 #include "ocidl.h"
+#include "commctrl.h"
+#include "corerror.h"
+#include "resource.h"
 
 #include "wine/debug.h"
 #include "initguid.h"
@@ -27,7 +30,11 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(uiautomation);
 
+#define UIA_DEFAULT_MSG_TIMEOUT 10000
+
 DEFINE_GUID(SID_AccFromDAWrapper, 0x33f139ee, 0xe509, 0x47f7, 0xbf,0x39, 0x83,0x76,0x44,0xf7,0x45,0x76);
+
+static HRESULT uia_send_message_timeout(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT timeout, LRESULT *lres);
 
 /* Returns S_OK if flag is set, S_FALSE if it is not. */
 static HRESULT msaa_check_acc_state_hres(IAccessible *acc, VARIANT cid, ULONG flag)
@@ -543,6 +550,14 @@ static LONG msaa_role_to_uia_control_type(LONG role)
 /*
  * UiaProviderFromIAccessible IRawElementProviderSimple interface.
  */
+enum msaa_default_control
+{
+    MSAA_CONTROL_NONE,
+    MSAA_CONTROL_BUTTON,
+    MSAA_CONTROL_STATIC,
+    MSAA_CONTROL_EDIT,
+};
+
 struct msaa_provider {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
     IRawElementProviderFragment IRawElementProviderFragment_iface;
@@ -560,6 +575,7 @@ struct msaa_provider {
     VARIANT cid;
     HWND hwnd;
     LONG control_type;
+    enum msaa_default_control default_control;
 
     BOOL root_acc_check_ran;
     BOOL is_root_acc;
@@ -688,27 +704,47 @@ static ULONG WINAPI hwnd_invoke_provider_Release(IInvokeProvider *iface)
     return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
 }
 
-static void CALLBACK invoke_hwnd_button(PTP_CALLBACK_INSTANCE instance, void *context)
+static void focus_native_window(HWND hwnd, DWORD target_thread)
 {
-    HWND hwnd = context;
-    DWORD target_thread = GetWindowThreadProcessId(hwnd, NULL);
     DWORD current_thread = GetCurrentThreadId();
-    GUITHREADINFO gui_info = {sizeof(gui_info)};
     MSG message;
 
-    FreeLibraryWhenCallbackReturns(instance, huia_module);
+    if (current_thread == target_thread)
+    {
+        SetFocus(hwnd);
+        return;
+    }
+
+    PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
+    if (AttachThreadInput(current_thread, target_thread, TRUE))
+    {
+        SetFocus(hwnd);
+        AttachThreadInput(current_thread, target_thread, FALSE);
+    }
+}
+
+struct hwnd_invoke_request
+{
+    HWND hwnd;
+    HMODULE module;
+};
+
+static void CALLBACK invoke_hwnd_button(PTP_CALLBACK_INSTANCE instance, void *context)
+{
+    struct hwnd_invoke_request *request = context;
+    HWND hwnd = request->hwnd;
+    DWORD target_thread = GetWindowThreadProcessId(hwnd, NULL);
+    GUITHREADINFO gui_info = {sizeof(gui_info)};
+
+    FreeLibraryWhenCallbackReturns(instance, request->module);
+    free(request);
     if (!target_thread || !IsWindowEnabled(hwnd))
         return;
 
     if (!GetGUIThreadInfo(target_thread, &gui_info) || gui_info.hwndFocus != hwnd)
     {
         CallbackMayRunLong(instance);
-        PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
-        if (AttachThreadInput(current_thread, target_thread, TRUE))
-        {
-            SetFocus(hwnd);
-            AttachThreadInput(current_thread, target_thread, FALSE);
-        }
+        focus_native_window(hwnd, target_thread);
     }
 
     if (IsWindowEnabled(hwnd))
@@ -718,7 +754,7 @@ static void CALLBACK invoke_hwnd_button(PTP_CALLBACK_INSTANCE instance, void *co
 static HRESULT WINAPI hwnd_invoke_provider_Invoke(IInvokeProvider *iface)
 {
     HWND hwnd = impl_from_hwnd_invoke_provider(iface)->hwnd;
-    HMODULE module;
+    struct hwnd_invoke_request *request;
     HRESULT hr;
 
     if (!IsWindow(hwnd))
@@ -726,12 +762,20 @@ static HRESULT WINAPI hwnd_invoke_provider_Invoke(IInvokeProvider *iface)
     if (!IsWindowEnabled(hwnd))
         return UIA_E_ELEMENTNOTENABLED;
 
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)&huia_module, &module))
-        return HRESULT_FROM_WIN32(GetLastError());
-    if (!TrySubmitThreadpoolCallback(invoke_hwnd_button, hwnd, NULL))
+    if (!(request = malloc(sizeof(*request))))
+        return E_OUTOFMEMORY;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)&huia_module, &request->module))
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
-        FreeLibrary(module);
+        free(request);
+        return hr;
+    }
+    request->hwnd = hwnd;
+    if (!TrySubmitThreadpoolCallback(invoke_hwnd_button, request, NULL))
+    {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        FreeLibrary(request->module);
+        free(request);
         return hr;
     }
 
@@ -1377,22 +1421,96 @@ static ULONG WINAPI msaa_acc_provider_Release(ILegacyIAccessibleProvider *iface)
     return IRawElementProviderSimple_Release(&msaa_prov->IRawElementProviderSimple_iface);
 }
 
+static DWORD msaa_button_role(DWORD style)
+{
+    switch (style)
+    {
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        return ROLE_SYSTEM_CHECKBUTTON;
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        return ROLE_SYSTEM_RADIOBUTTON;
+    case BS_GROUPBOX:
+        return ROLE_SYSTEM_GROUPING;
+    case BS_SPLITBUTTON:
+    case BS_DEFSPLITBUTTON:
+        return ROLE_SYSTEM_SPLITBUTTON;
+    default:
+        return ROLE_SYSTEM_PUSHBUTTON;
+    }
+}
+
+static DWORD msaa_button_check_state(HWND hwnd)
+{
+    LRESULT state;
+
+    if (FAILED(uia_send_message_timeout(hwnd, BM_GETCHECK, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &state)))
+        return BST_UNCHECKED;
+    return state;
+}
+
 static HRESULT WINAPI msaa_acc_provider_Select(ILegacyIAccessibleProvider *iface, LONG select_flags)
 {
-    FIXME("%p, %#lx: stub!\n", iface, select_flags);
-    return E_NOTIMPL;
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+
+    HRESULT hr;
+
+    hr = IAccessible_accSelect(provider->acc, select_flags, provider->cid);
+    if (hr != E_NOTIMPL || provider->default_control == MSAA_CONTROL_NONE)
+        return hr;
+
+    if (select_flags == SELFLAG_TAKEFOCUS)
+    {
+        if (provider->default_control != MSAA_CONTROL_STATIC && IsWindowEnabled(provider->hwnd))
+            focus_native_window(provider->hwnd, GetWindowThreadProcessId(provider->hwnd, NULL));
+        return S_OK;
+    }
+
+    if (select_flags == SELFLAG_TAKESELECTION && provider->default_control == MSAA_CONTROL_BUTTON &&
+            msaa_button_role(GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK) == ROLE_SYSTEM_RADIOBUTTON)
+    {
+        if (msaa_button_check_state(provider->hwnd) != BST_CHECKED && provider->IInvokeProvider_iface.lpVtbl)
+            return IInvokeProvider_Invoke(&provider->IInvokeProvider_iface);
+        return S_OK;
+    }
+
+    return DISP_E_MEMBERNOTFOUND;
 }
 
 static HRESULT WINAPI msaa_acc_provider_DoDefaultAction(ILegacyIAccessibleProvider *iface)
 {
-    FIXME("%p: stub!\n", iface);
-    return E_NOTIMPL;
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    HRESULT hr;
+
+    hr = IAccessible_accDoDefaultAction(provider->acc, provider->cid);
+    if (hr != E_NOTIMPL || provider->default_control == MSAA_CONTROL_NONE)
+        return hr;
+    if (!IsWindowEnabled(provider->hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+    if (provider->IInvokeProvider_iface.lpVtbl)
+        return IInvokeProvider_Invoke(&provider->IInvokeProvider_iface);
+    return provider->default_control == MSAA_CONTROL_BUTTON ? COR_E_INVALIDOPERATION : S_OK;
 }
 
 static HRESULT WINAPI msaa_acc_provider_SetValue(ILegacyIAccessibleProvider *iface, LPCWSTR val)
 {
-    FIXME("%p, %p<%s>: stub!\n", iface, val, debugstr_w(val));
-    return E_NOTIMPL;
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    BSTR value;
+    HRESULT hr;
+
+    if (provider->default_control != MSAA_CONTROL_NONE && !IsWindowEnabled(provider->hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+
+    value = SysAllocString(val);
+    if (val && !value)
+        return E_OUTOFMEMORY;
+
+    hr = IAccessible_put_accValue(provider->acc, provider->cid, value);
+    SysFreeString(value);
+    return hr == S_FALSE && provider->default_control != MSAA_CONTROL_NONE ? S_OK : hr;
 }
 
 static HRESULT WINAPI msaa_acc_provider_GetIAccessible(ILegacyIAccessibleProvider *iface,
@@ -1419,23 +1537,67 @@ static HRESULT WINAPI msaa_acc_provider_get_ChildId(ILegacyIAccessibleProvider *
     return S_OK;
 }
 
-static HRESULT WINAPI msaa_acc_provider_get_Name(ILegacyIAccessibleProvider *iface, BSTR *out_name)
-{
-    FIXME("%p, %p: stub!\n", iface, out_name);
-    return E_NOTIMPL;
-}
+#define LEGACY_MSAA_STRING(name) \
+    static HRESULT WINAPI msaa_acc_provider_get_##name(ILegacyIAccessibleProvider *iface, BSTR *out) \
+    { \
+        struct msaa_provider *provider = impl_from_msaa_acc_provider(iface); \
+        *out = NULL; \
+        return IAccessible_get_acc##name(provider->acc, provider->cid, out); \
+    }
 
-static HRESULT WINAPI msaa_acc_provider_get_Value(ILegacyIAccessibleProvider *iface, BSTR *out_value)
-{
-    FIXME("%p, %p: stub!\n", iface, out_value);
-    return E_NOTIMPL;
-}
+LEGACY_MSAA_STRING(Name)
+LEGACY_MSAA_STRING(Value)
+LEGACY_MSAA_STRING(Description)
+LEGACY_MSAA_STRING(Help)
+LEGACY_MSAA_STRING(KeyboardShortcut)
 
-static HRESULT WINAPI msaa_acc_provider_get_Description(ILegacyIAccessibleProvider *iface,
-        BSTR *out_description)
+#undef LEGACY_MSAA_STRING
+
+static HRESULT WINAPI msaa_acc_provider_get_DefaultAction(ILegacyIAccessibleProvider *iface, BSTR *out)
 {
-    FIXME("%p, %p: stub!\n", iface, out_description);
-    return E_NOTIMPL;
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    DWORD style;
+    const WCHAR *action = NULL;
+    unsigned int id;
+    HRESULT hr;
+    HMODULE module;
+    int length;
+
+    *out = NULL;
+    hr = IAccessible_get_accDefaultAction(provider->acc, provider->cid, out);
+    if (hr != S_FALSE || *out || provider->default_control != MSAA_CONTROL_BUTTON ||
+            !IsWindowEnabled(provider->hwnd))
+        return hr;
+
+    style = GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    switch (style)
+    {
+    case BS_GROUPBOX:
+        return S_OK;
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+        id = msaa_button_check_state(provider->hwnd) == BST_CHECKED ? IDS_UIA_UNCHECK : IDS_UIA_CHECK;
+        break;
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        id = IDS_UIA_CHECK;
+        break;
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        id = msaa_button_check_state(provider->hwnd) == BST_UNCHECKED ? IDS_UIA_CHECK : IDS_UIA_TOGGLE;
+        break;
+    default:
+        id = IDS_UIA_PRESS;
+        break;
+    }
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (const WCHAR *)&huia_module, &module))
+        return HRESULT_FROM_WIN32(GetLastError());
+    length = LoadStringW(module, id, (WCHAR *)&action, 0);
+    if (!length)
+        return E_FAIL;
+    *out = SysAllocStringLen(action, length);
+    return *out ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT WINAPI msaa_acc_provider_get_Role(ILegacyIAccessibleProvider *iface, DWORD *out_role)
@@ -1446,46 +1608,173 @@ static HRESULT WINAPI msaa_acc_provider_get_Role(ILegacyIAccessibleProvider *ifa
 
     TRACE("%p, %p\n", iface, out_role);
 
+    if (msaa_prov->default_control == MSAA_CONTROL_BUTTON)
+    {
+        *out_role = msaa_button_role(GetWindowLongW(msaa_prov->hwnd, GWL_STYLE) & BS_TYPEMASK);
+        return S_OK;
+    }
+    if (msaa_prov->default_control == MSAA_CONTROL_STATIC)
+    {
+        *out_role = ROLE_SYSTEM_STATICTEXT;
+        return S_OK;
+    }
     *out_role = 0;
     VariantInit(&v);
     hr = IAccessible_get_accRole(msaa_prov->acc, msaa_prov->cid, &v);
     if (SUCCEEDED(hr) && V_VT(&v) == VT_I4)
         *out_role = V_I4(&v);
+    VariantClear(&v);
 
     return S_OK;
 }
 
 static HRESULT WINAPI msaa_acc_provider_get_State(ILegacyIAccessibleProvider *iface, DWORD *out_state)
 {
-    FIXME("%p, %p: stub!\n", iface, out_state);
-    return E_NOTIMPL;
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    VARIANT state;
+    HRESULT hr;
+
+    *out_state = 0;
+    VariantInit(&state);
+    hr = IAccessible_get_accState(provider->acc, provider->cid, &state);
+    if (SUCCEEDED(hr) && V_VT(&state) == VT_I4)
+        *out_state = V_I4(&state);
+    VariantClear(&state);
+    if (SUCCEEDED(hr) && provider->default_control == MSAA_CONTROL_BUTTON)
+    {
+        DWORD style = GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK;
+        DWORD role = msaa_button_role(style);
+
+        *out_state |= STATE_SYSTEM_FOCUSABLE;
+        if (style == BS_DEFPUSHBUTTON || style == BS_DEFCOMMANDLINK)
+            *out_state |= STATE_SYSTEM_DEFAULT;
+        if (role == ROLE_SYSTEM_SPLITBUTTON)
+            *out_state |= STATE_SYSTEM_HASPOPUP;
+        if (role == ROLE_SYSTEM_CHECKBUTTON || role == ROLE_SYSTEM_RADIOBUTTON)
+        {
+            DWORD check = msaa_button_check_state(provider->hwnd);
+
+            if (check == BST_CHECKED)
+                *out_state |= STATE_SYSTEM_CHECKED;
+            else if (check == BST_INDETERMINATE)
+                *out_state |= STATE_SYSTEM_MIXED;
+        }
+    }
+    else if (SUCCEEDED(hr) && provider->default_control == MSAA_CONTROL_STATIC)
+        *out_state = (*out_state & ~STATE_SYSTEM_FOCUSABLE) | STATE_SYSTEM_READONLY;
+    return hr;
 }
 
-static HRESULT WINAPI msaa_acc_provider_get_Help(ILegacyIAccessibleProvider *iface, BSTR *out_help)
+static HRESULT legacy_selection_provider(struct msaa_provider *provider, const VARIANT *value,
+        IRawElementProviderSimple **out)
 {
-    FIXME("%p, %p: stub!\n", iface, out_help);
-    return E_NOTIMPL;
-}
+    VARIANT child;
+    IDispatch *dispatch = NULL;
+    IAccessible *acc;
+    HRESULT hr;
 
-static HRESULT WINAPI msaa_acc_provider_get_KeyboardShortcut(ILegacyIAccessibleProvider *iface,
-        BSTR *out_kbd_shortcut)
-{
-    FIXME("%p, %p: stub!\n", iface, out_kbd_shortcut);
-    return E_NOTIMPL;
+    *out = NULL;
+    if (V_VT(value) == VT_I4)
+    {
+        child = *value;
+        hr = IAccessible_get_accChild(provider->acc, child, &dispatch);
+        if (FAILED(hr))
+            return hr;
+        if (!dispatch)
+            return create_msaa_provider(provider->acc, V_I4(&child), provider->hwnd, FALSE, FALSE, out);
+    }
+    else if (V_VT(value) == VT_DISPATCH && V_DISPATCH(value))
+    {
+        dispatch = V_DISPATCH(value);
+        IDispatch_AddRef(dispatch);
+    }
+    else
+        return E_INVALIDARG;
+
+    hr = IDispatch_QueryInterface(dispatch, &IID_IAccessible, (void **)&acc);
+    IDispatch_Release(dispatch);
+    if (FAILED(hr))
+        return hr;
+    hr = create_msaa_provider(acc, CHILDID_SELF, NULL, FALSE, FALSE, out);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI msaa_acc_provider_GetSelection(ILegacyIAccessibleProvider *iface,
         SAFEARRAY **out_selected)
 {
-    FIXME("%p, %p: stub!\n", iface, out_selected);
-    return E_NOTIMPL;
-}
+    struct msaa_provider *provider = impl_from_msaa_acc_provider(iface);
+    IRawElementProviderSimple **selected = NULL;
+    SIZE_T count = 0, capacity = 0, i;
+    IEnumVARIANT *enumerator = NULL;
+    VARIANT selection, value, item;
+    SAFEARRAY *array = NULL;
+    HRESULT hr;
+    LONG index;
 
-static HRESULT WINAPI msaa_acc_provider_get_DefaultAction(ILegacyIAccessibleProvider *iface,
-        BSTR *out_default_action)
-{
-    FIXME("%p, %p: stub!\n", iface, out_default_action);
-    return E_NOTIMPL;
+    *out_selected = NULL;
+    VariantInit(&selection);
+    hr = IAccessible_get_accSelection(provider->acc, &selection);
+    if (hr == E_NOTIMPL && msaa_acc_is_oleacc_proxy(provider->acc))
+        hr = S_OK;
+    if (FAILED(hr))
+        goto done;
+    if (V_VT(&selection) == VT_UNKNOWN && V_UNKNOWN(&selection))
+    {
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&selection), &IID_IEnumVARIANT, (void **)&enumerator);
+        if (FAILED(hr))
+            goto done;
+    }
+
+    VariantInit(&value);
+    hr = enumerator ? IEnumVARIANT_Next(enumerator, 1, &value, NULL) : VariantCopy(&value, &selection);
+    while (hr == S_OK && V_VT(&value) != VT_EMPTY && V_VT(&value) != VT_NULL)
+    {
+        if (!uia_array_reserve((void **)&selected, &capacity, count + 1, sizeof(*selected)))
+        {
+            hr = E_OUTOFMEMORY;
+            break;
+        }
+        hr = legacy_selection_provider(provider, &value, &selected[count]);
+        if (FAILED(hr))
+            break;
+        count++;
+        VariantClear(&value);
+        if (!enumerator)
+            break;
+        hr = IEnumVARIANT_Next(enumerator, 1, &value, NULL);
+    }
+    VariantClear(&value);
+    if (FAILED(hr))
+        goto done;
+
+    if (count > LONG_MAX || !(array = SafeArrayCreateVector(VT_VARIANT, 0, count)))
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    V_VT(&item) = VT_UNKNOWN;
+    for (i = 0; i < count; i++)
+    {
+        index = i;
+        V_UNKNOWN(&item) = (IUnknown *)selected[i];
+        hr = SafeArrayPutElement(array, &index, &item);
+        if (FAILED(hr))
+            goto done;
+    }
+    *out_selected = array;
+    array = NULL;
+    hr = S_OK;
+
+done:
+    SafeArrayDestroy(array);
+    for (i = 0; i < count; i++)
+        IRawElementProviderSimple_Release(selected[i]);
+    free(selected);
+    if (enumerator)
+        IEnumVARIANT_Release(enumerator);
+    VariantClear(&selection);
+    return hr;
 }
 
 static const ILegacyIAccessibleProviderVtbl msaa_acc_provider_vtbl = {
@@ -1881,12 +2170,20 @@ HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **prov
         return hr;
 
     hr = create_msaa_provider(acc, CHILDID_SELF, hwnd, TRUE, TRUE, provider);
-    if (SUCCEEDED(hr) && RealGetWindowClassW(hwnd, name, ARRAY_SIZE(name)) && !lstrcmpiW(name, L"Button") &&
-            (GetWindowLongW(hwnd, GWL_STYLE) & BS_TYPEMASK) != BS_GROUPBOX && msaa_acc_is_oleacc_proxy(acc))
+    if (SUCCEEDED(hr) && RealGetWindowClassW(hwnd, name, ARRAY_SIZE(name)) && msaa_acc_is_oleacc_proxy(acc))
     {
         struct msaa_provider *msaa = impl_from_msaa_provider(*provider);
 
-        msaa->IInvokeProvider_iface.lpVtbl = &hwnd_invoke_provider_vtbl;
+        if (!lstrcmpiW(name, L"Button"))
+        {
+            msaa->default_control = MSAA_CONTROL_BUTTON;
+            if ((GetWindowLongW(hwnd, GWL_STYLE) & BS_TYPEMASK) != BS_GROUPBOX)
+                msaa->IInvokeProvider_iface.lpVtbl = &hwnd_invoke_provider_vtbl;
+        }
+        else if (!lstrcmpiW(name, L"Static") && (GetWindowLongW(hwnd, GWL_STYLE) & SS_TYPEMASK) == SS_LEFT)
+            msaa->default_control = MSAA_CONTROL_STATIC;
+        else if (!lstrcmpiW(name, L"Edit"))
+            msaa->default_control = MSAA_CONTROL_EDIT;
     }
     IAccessible_Release(acc);
     return hr;
@@ -1949,7 +2246,6 @@ static HRESULT uia_get_hr_for_last_error(void)
     }
 }
 
-#define UIA_DEFAULT_MSG_TIMEOUT 10000
 static HRESULT uia_send_message_timeout(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT timeout, LRESULT *lres)
 {
     *lres = 0;

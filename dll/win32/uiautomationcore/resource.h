@@ -1,0 +1,6 @@
+#pragma once
+
+#define IDS_UIA_PRESS 51000
+#define IDS_UIA_CHECK 51001
+#define IDS_UIA_UNCHECK 51002
+#define IDS_UIA_TOGGLE 51003

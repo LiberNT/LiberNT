@@ -2451,17 +2451,311 @@ static const IUIAutomationInvokePatternVtbl uia_invoke_pattern_vtbl =
     uia_invoke_pattern_Invoke,
 };
 
+static HRESULT create_uia_invoke_pattern(IUnknown *provider, IUnknown **out)
+{
+    struct uia_invoke_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IInvokeProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationInvokePattern_iface.lpVtbl = &uia_invoke_pattern_vtbl;
+    pattern->ref = 1;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_legacy_pattern
+{
+    IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
+    LONG ref;
+    ILegacyIAccessibleProvider *provider;
+    BOOL from_cui8;
+};
+
+static struct uia_legacy_pattern *impl_from_IUIAutomationLegacyIAccessiblePattern(
+        IUIAutomationLegacyIAccessiblePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_legacy_pattern, IUIAutomationLegacyIAccessiblePattern_iface);
+}
+
+static HRESULT WINAPI uia_legacy_pattern_QueryInterface(IUIAutomationLegacyIAccessiblePattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationLegacyIAccessiblePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationLegacyIAccessiblePattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_legacy_pattern_AddRef(IUIAutomationLegacyIAccessiblePattern *iface)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_legacy_pattern_Release(IUIAutomationLegacyIAccessiblePattern *iface)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        ILegacyIAccessibleProvider_Release(pattern->provider);
+        free(pattern);
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI uia_legacy_pattern_Select(IUIAutomationLegacyIAccessiblePattern *iface, LONG flags)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+
+    return ILegacyIAccessibleProvider_Select(pattern->provider, flags);
+}
+
+static HRESULT WINAPI uia_legacy_pattern_DoDefaultAction(IUIAutomationLegacyIAccessiblePattern *iface)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+
+    return ILegacyIAccessibleProvider_DoDefaultAction(pattern->provider);
+}
+
+static HRESULT WINAPI uia_legacy_pattern_SetValue(IUIAutomationLegacyIAccessiblePattern *iface, LPCWSTR value)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+
+    return ILegacyIAccessibleProvider_SetValue(pattern->provider, value);
+}
+
+#define LEGACY_GETTER(name, type) \
+    static HRESULT WINAPI uia_legacy_pattern_get_Current##name(IUIAutomationLegacyIAccessiblePattern *iface, \
+            type *out) \
+    { \
+        struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface); \
+        HRESULT hr; \
+        if (!out) \
+            return E_POINTER; \
+        *out = 0; \
+        hr = ILegacyIAccessibleProvider_get_##name(pattern->provider, out); \
+        return SUCCEEDED(hr) ? S_OK : hr; \
+    } \
+    static HRESULT WINAPI uia_legacy_pattern_get_Cached##name(IUIAutomationLegacyIAccessiblePattern *iface, \
+            type *out) \
+    { \
+        if (!out) \
+            return E_POINTER; \
+        return E_INVALIDARG; \
+    }
+
+LEGACY_GETTER(ChildId, int)
+LEGACY_GETTER(Name, BSTR)
+LEGACY_GETTER(Value, BSTR)
+LEGACY_GETTER(Description, BSTR)
+LEGACY_GETTER(Role, DWORD)
+LEGACY_GETTER(State, DWORD)
+LEGACY_GETTER(Help, BSTR)
+LEGACY_GETTER(KeyboardShortcut, BSTR)
+LEGACY_GETTER(DefaultAction, BSTR)
+
+#undef LEGACY_GETTER
+
+static HRESULT legacy_selection_get_node(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node)
+{
+    IRawElementProviderSimple *raw;
+    IUnknown *value = NULL;
+    VARIANT element;
+    HRESULT hr;
+
+    VariantInit(&element);
+    if (type == VT_VARIANT)
+    {
+        hr = SafeArrayGetElement(selection, &index, &element);
+        if (SUCCEEDED(hr))
+        {
+            if (V_VT(&element) == VT_UNKNOWN || V_VT(&element) == VT_DISPATCH)
+                value = V_UNKNOWN(&element);
+            else
+                hr = E_INVALIDARG;
+        }
+    }
+    else
+    {
+        V_VT(&element) = type;
+        V_UNKNOWN(&element) = NULL;
+        hr = SafeArrayGetElement(selection, &index, &V_UNKNOWN(&element));
+        value = V_UNKNOWN(&element);
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        hr = value ? IUnknown_QueryInterface(value, &IID_IRawElementProviderSimple, (void **)&raw) : E_INVALIDARG;
+        if (SUCCEEDED(hr))
+        {
+            hr = UiaNodeFromProvider(raw, node);
+            IRawElementProviderSimple_Release(raw);
+        }
+    }
+    VariantClear(&element);
+    return hr;
+}
+
+static HRESULT WINAPI uia_legacy_pattern_GetCurrentSelection(IUIAutomationLegacyIAccessiblePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+    IUIAutomationElementArray *array = NULL;
+    struct uia_element_array *elements;
+    SAFEARRAY *selection = NULL;
+    LONG lower, count, i;
+    VARTYPE type;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    *out = NULL;
+    hr = ILegacyIAccessibleProvider_GetSelection(pattern->provider, &selection);
+    if (FAILED(hr))
+        goto done;
+    if (!selection)
+        return create_uia_element_array_iface(out, 0);
+
+    hr = SafeArrayGetVartype(selection, &type);
+    if (FAILED(hr))
+        goto done;
+    if (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT)
+    {
+        hr = E_INVALIDARG;
+        goto done;
+    }
+
+    hr = get_safearray_bounds(selection, &lower, &count);
+    if (FAILED(hr))
+        goto done;
+    hr = create_uia_element_array_iface(&array, count);
+    if (FAILED(hr))
+        goto done;
+    elements = impl_from_IUIAutomationElementArray(array);
+    for (i = 0; i < count; i++)
+    {
+        HUIANODE node;
+
+        hr = legacy_selection_get_node(selection, lower + i, type, &node);
+        if (FAILED(hr))
+            goto done;
+        hr = create_uia_element(&elements->elements[i], pattern->from_cui8, node);
+        if (FAILED(hr))
+        {
+            UiaNodeRelease(node);
+            goto done;
+        }
+    }
+    *out = array;
+    array = NULL;
+
+done:
+    if (array)
+        IUIAutomationElementArray_Release(array);
+    SafeArrayDestroy(selection);
+    return hr;
+}
+
+static HRESULT WINAPI uia_legacy_pattern_GetCachedSelection(IUIAutomationLegacyIAccessiblePattern *iface,
+        IUIAutomationElementArray **out)
+{
+    if (!out)
+        return E_POINTER;
+    return E_INVALIDARG;
+}
+
+static HRESULT WINAPI uia_legacy_pattern_GetIAccessible(IUIAutomationLegacyIAccessiblePattern *iface,
+        IAccessible **out)
+{
+    struct uia_legacy_pattern *pattern = impl_from_IUIAutomationLegacyIAccessiblePattern(iface);
+
+    if (!out)
+        return E_POINTER;
+
+    *out = NULL;
+    return ILegacyIAccessibleProvider_GetIAccessible(pattern->provider, out);
+}
+
+static const IUIAutomationLegacyIAccessiblePatternVtbl uia_legacy_pattern_vtbl =
+{
+    uia_legacy_pattern_QueryInterface,
+    uia_legacy_pattern_AddRef,
+    uia_legacy_pattern_Release,
+    uia_legacy_pattern_Select,
+    uia_legacy_pattern_DoDefaultAction,
+    uia_legacy_pattern_SetValue,
+    uia_legacy_pattern_get_CurrentChildId,
+    uia_legacy_pattern_get_CurrentName,
+    uia_legacy_pattern_get_CurrentValue,
+    uia_legacy_pattern_get_CurrentDescription,
+    uia_legacy_pattern_get_CurrentRole,
+    uia_legacy_pattern_get_CurrentState,
+    uia_legacy_pattern_get_CurrentHelp,
+    uia_legacy_pattern_get_CurrentKeyboardShortcut,
+    uia_legacy_pattern_GetCurrentSelection,
+    uia_legacy_pattern_get_CurrentDefaultAction,
+    uia_legacy_pattern_get_CachedChildId,
+    uia_legacy_pattern_get_CachedName,
+    uia_legacy_pattern_get_CachedValue,
+    uia_legacy_pattern_get_CachedDescription,
+    uia_legacy_pattern_get_CachedRole,
+    uia_legacy_pattern_get_CachedState,
+    uia_legacy_pattern_get_CachedHelp,
+    uia_legacy_pattern_get_CachedKeyboardShortcut,
+    uia_legacy_pattern_GetCachedSelection,
+    uia_legacy_pattern_get_CachedDefaultAction,
+    uia_legacy_pattern_GetIAccessible,
+};
+
+static HRESULT create_uia_legacy_pattern(IUnknown *provider, BOOL from_cui8, IUnknown **out)
+{
+    struct uia_legacy_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_ILegacyIAccessibleProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationLegacyIAccessiblePattern_iface.lpVtbl = &uia_legacy_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->from_cui8 = from_cui8;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown **out_pattern)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
-    struct uia_invoke_pattern *pattern;
     IUnknown *provider;
     HRESULT hr;
 
     TRACE("%p, %d, %p\n", iface, pattern_id, out_pattern);
 
-    if (pattern_id != UIA_InvokePatternId)
+    if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;
@@ -2478,24 +2772,12 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
     if (FAILED(hr) || !provider)
         return hr;
 
-    if (!(pattern = calloc(1, sizeof(*pattern))))
-    {
-        IUnknown_Release(provider);
-        return E_OUTOFMEMORY;
-    }
-
-    hr = IUnknown_QueryInterface(provider, &IID_IInvokeProvider, (void **)&pattern->provider);
+    if (pattern_id == UIA_InvokePatternId)
+        hr = create_uia_invoke_pattern(provider, out_pattern);
+    else
+        hr = create_uia_legacy_pattern(provider, element->from_cui8, out_pattern);
     IUnknown_Release(provider);
-    if (FAILED(hr))
-    {
-        free(pattern);
-        return hr;
-    }
-
-    pattern->IUIAutomationInvokePattern_iface.lpVtbl = &uia_invoke_pattern_vtbl;
-    pattern->ref = 1;
-    *out_pattern = (IUnknown *)&pattern->IUIAutomationInvokePattern_iface;
-    return S_OK;
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
@@ -2504,7 +2786,7 @@ static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *ifa
     IUnknown *pattern = NULL;
     HRESULT hr;
 
-    if (pattern_id != UIA_InvokePatternId)
+    if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

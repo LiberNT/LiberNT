@@ -4,6 +4,7 @@
 
 #include <windef.h>
 #include <winuser.h>
+#include "resource.h"
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
@@ -50,4 +51,8 @@ STRINGTABLE
     50038 "separator"
     50039 "semantic zoom"
     50040 "app bar"
+    IDS_UIA_PRESS "Press"
+    IDS_UIA_CHECK "Check"
+    IDS_UIA_UNCHECK "Uncheck"
+    IDS_UIA_TOGGLE "Toggle"
 }

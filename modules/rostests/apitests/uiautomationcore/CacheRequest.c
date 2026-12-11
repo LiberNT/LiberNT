@@ -10,6 +10,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
+#include <corerror.h>
 #include <initguid.h>
 #include <ole2.h>
 #include <uiautomation.h>
@@ -22,7 +23,7 @@ struct TestProvider
     LONG ref;
     const WCHAR *name;
     BOOL provide_strings;
-    BOOL support_value, support_invoke;
+    BOOL support_value, support_invoke, support_legacy;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -182,6 +183,154 @@ static BOOL wrong_pattern_interface;
 static int explicit_value_availability;
 static PATTERNID queried_pattern;
 
+static unsigned int legacy_default_calls;
+static LONG legacy_select_flags;
+static WCHAR legacy_set_value[32];
+static HRESULT legacy_action_result;
+static BOOL legacy_include_selection;
+static LONG legacy_ref = 1;
+
+static HRESULT WINAPI Legacy_QueryInterface(ILegacyIAccessibleProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ILegacyIAccessibleProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ILegacyIAccessibleProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Legacy_AddRef(ILegacyIAccessibleProvider *iface)
+{
+    return InterlockedIncrement(&legacy_ref);
+}
+
+static ULONG WINAPI Legacy_Release(ILegacyIAccessibleProvider *iface)
+{
+    return InterlockedDecrement(&legacy_ref);
+}
+
+static HRESULT WINAPI Legacy_Select(ILegacyIAccessibleProvider *iface, LONG flags)
+{
+    legacy_select_flags = flags;
+    return legacy_action_result;
+}
+
+static HRESULT WINAPI Legacy_DoDefaultAction(ILegacyIAccessibleProvider *iface)
+{
+    legacy_default_calls++;
+    return legacy_action_result;
+}
+
+static HRESULT WINAPI Legacy_SetValue(ILegacyIAccessibleProvider *iface, LPCWSTR value)
+{
+    lstrcpynW(legacy_set_value, value, ARRAY_SIZE(legacy_set_value));
+    return legacy_action_result;
+}
+
+static HRESULT WINAPI Legacy_GetIAccessible(ILegacyIAccessibleProvider *iface, IAccessible **accessible)
+{
+    *accessible = NULL;
+    return S_FALSE;
+}
+
+static HRESULT WINAPI Legacy_get_ChildId(ILegacyIAccessibleProvider *iface, int *child)
+{
+    *child = 12;
+    return S_FALSE;
+}
+
+static HRESULT WINAPI Legacy_get_Name(ILegacyIAccessibleProvider *iface, BSTR *value)
+{
+    *value = SysAllocString(L"Explicit legacy name");
+    return *value ? S_FALSE : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI Legacy_get_Value(ILegacyIAccessibleProvider *iface, BSTR *value)
+{
+    *value = SysAllocString(L"Explicit legacy value");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI Legacy_get_Description(ILegacyIAccessibleProvider *iface, BSTR *value)
+{
+    *value = SysAllocString(L"Explicit legacy description");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI Legacy_get_Role(ILegacyIAccessibleProvider *iface, DWORD *role)
+{
+    *role = ROLE_SYSTEM_LINK;
+    return S_FALSE;
+}
+
+static HRESULT WINAPI Legacy_get_State(ILegacyIAccessibleProvider *iface, DWORD *state)
+{
+    *state = STATE_SYSTEM_FOCUSED | STATE_SYSTEM_FOCUSABLE;
+    return S_FALSE;
+}
+
+static HRESULT WINAPI Legacy_get_Help(ILegacyIAccessibleProvider *iface, BSTR *value)
+{
+    *value = SysAllocString(L"Explicit legacy help");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI Legacy_get_KeyboardShortcut(ILegacyIAccessibleProvider *iface, BSTR *value)
+{
+    *value = SysAllocString(L"Explicit legacy shortcut");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI Legacy_GetSelection(ILegacyIAccessibleProvider *iface, SAFEARRAY **array)
+{
+    LONG index = 0;
+    HRESULT hr;
+
+    *array = SafeArrayCreateVectorEx(VT_UNKNOWN, 0, legacy_include_selection, (void *)&IID_IRawElementProviderSimple);
+    if (!*array)
+        return E_OUTOFMEMORY;
+    if (!legacy_include_selection)
+        return S_OK;
+
+    hr = SafeArrayPutElement(*array, &index, &Child1.IRawElementProviderSimple_iface);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*array);
+        *array = NULL;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Legacy_get_DefaultAction(ILegacyIAccessibleProvider *iface, BSTR *value)
+{
+    *value = SysAllocString(L"Explicit legacy action");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static ILegacyIAccessibleProviderVtbl legacy_vtbl =
+{
+    Legacy_QueryInterface,
+    Legacy_AddRef,
+    Legacy_Release,
+    Legacy_Select,
+    Legacy_DoDefaultAction,
+    Legacy_SetValue,
+    Legacy_GetIAccessible,
+    Legacy_get_ChildId,
+    Legacy_get_Name,
+    Legacy_get_Value,
+    Legacy_get_Description,
+    Legacy_get_Role,
+    Legacy_get_State,
+    Legacy_get_Help,
+    Legacy_get_KeyboardShortcut,
+    Legacy_GetSelection,
+    Legacy_get_DefaultAction,
+};
+
+static ILegacyIAccessibleProvider legacy_provider = {&legacy_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -204,6 +353,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
             *ret_val = (IUnknown *)&poll_value;
         else
             *ret_val = (IUnknown *)&poll_invoke;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_LegacyIAccessiblePatternId && provider->support_legacy)
+    {
+        *ret_val = (IUnknown *)&legacy_provider;
         IUnknown_AddRef(*ret_val);
     }
     return S_OK;
@@ -1344,6 +1498,7 @@ static void test_provider_invoke(IUIAutomation *uia, HWND hwnd)
     ok(hr == S_OK && !object, "Getting the absent Invoke pattern returned %#lx, %p\n", hr, object);
     if (object)
         IUnknown_Release(object);
+    object = NULL;
 
     Root.support_invoke = TRUE;
     hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &object);
@@ -1355,6 +1510,7 @@ static void test_provider_invoke(IUIAutomation *uia, HWND hwnd)
         if (pattern)
             IUIAutomationInvokePattern_Release(pattern);
         IUnknown_Release(object);
+        object = NULL;
         pattern = NULL;
     }
 
@@ -1383,6 +1539,22 @@ static void test_provider_invoke(IUIAutomation *uia, HWND hwnd)
     }
     invoke_result = S_OK;
     Root.support_invoke = FALSE;
+}
+
+static void wait_for_button_clicks(unsigned int count)
+{
+    DWORD timeout = GetTickCount() + 1000;
+    MSG msg;
+
+    do
+    {
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+        if (clicked_count >= count)
+            break;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
+    }
+    while ((LONG)(GetTickCount() - timeout) < 0);
 }
 
 static void test_native_invoke(IUIAutomation *uia, HWND hwnd)
@@ -1421,12 +1593,11 @@ static void test_native_invoke(IUIAutomation *uia, HWND hwnd)
         IRawElementProviderSimple *host = NULL;
         IUIAutomationInvokePattern *pattern = NULL;
         IUIAutomationElement *element = NULL;
-        DWORD style = cases[i].style, timeout;
+        DWORD style = cases[i].style;
         IUnknown *provider = NULL;
         HWND button;
         VARIANT available;
         HRESULT hr, expected;
-        MSG msg;
 
         button = CreateWindowW(L"Button", L"Control", WS_CHILD | WS_VISIBLE | style,
                 0, 0, 90, 50, hwnd, (HMENU)(ULONG_PTR)(500 + i), GetModuleHandleW(NULL), NULL);
@@ -1467,20 +1638,11 @@ static void test_native_invoke(IUIAutomation *uia, HWND hwnd)
             clicked_count = clicked_id = 0;
             expected = style & WS_DISABLED ? UIA_E_ELEMENTNOTENABLED : S_OK;
             hr = IUIAutomationInvokePattern_Invoke(pattern);
+            IUIAutomationInvokePattern_Release(pattern);
             ok(hr == expected, "Invoking style %#lx returned %#lx, expected %#lx\n", style, hr, expected);
-            timeout = GetTickCount() + 1000;
-            do
-            {
-                while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-                    DispatchMessageW(&msg);
-                if (clicked_count >= cases[i].clicks)
-                    break;
-                MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
-            }
-            while ((LONG)(GetTickCount() - timeout) < 0);
+            wait_for_button_clicks(cases[i].clicks);
             ok(clicked_count == cases[i].clicks && (!clicked_count || clicked_id == 500 + i),
                     "Invoking style %#lx delivered %u clicks to button %u\n", style, clicked_count, clicked_id);
-            IUIAutomationInvokePattern_Release(pattern);
         }
         DestroyWindow(button);
     }
@@ -1529,6 +1691,229 @@ static void test_native_button_with_raw_provider(IUIAutomation *uia, HWND hwnd)
     DestroyWindow(button);
 }
 
+static void check_legacy_string(IUIAutomationLegacyIAccessiblePattern *pattern,
+        HRESULT (WINAPI *get)(IUIAutomationLegacyIAccessiblePattern *, BSTR *), const WCHAR *expected)
+{
+    BSTR value = NULL;
+    HRESULT hr = get(pattern, &value);
+
+    ok(hr == S_OK && value && !wcscmp(value, expected), "Legacy string returned %#lx, %S, expected %S\n",
+            hr, value ? value : L"(null)", expected);
+    SysFreeString(value);
+}
+
+static void test_legacy_current_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationLegacyIAccessiblePattern *pattern = NULL;
+    IUIAutomationElementArray *selection = NULL;
+    IUIAutomationElement *element = NULL;
+    IAccessible *accessible = NULL;
+    BSTR value = NULL;
+    int child_id = -1, count = -1;
+    DWORD role = 0, state = 0;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    Root.support_legacy = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the raw element for LegacyIAccessible returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_LegacyIAccessiblePatternId,
+            &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the typed LegacyIAccessible pattern returned %#lx, %p\n", hr, pattern);
+    IUIAutomationElement_Release(element);
+    if (!pattern)
+        goto done;
+
+    hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentChildId(pattern, &child_id);
+    ok(hr == S_OK && child_id == 12, "The child ID returned %#lx, %d\n", hr, child_id);
+    hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentRole(pattern, &role);
+    ok(hr == S_OK && role == ROLE_SYSTEM_LINK, "The role returned %#lx, %lu\n", hr, role);
+    hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentState(pattern, &state);
+    ok(hr == S_OK && state == (STATE_SYSTEM_FOCUSED | STATE_SYSTEM_FOCUSABLE),
+            "The state returned %#lx, %#lx\n", hr, state);
+
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentName, L"Explicit legacy name");
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentValue, L"Explicit legacy value");
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentDescription, L"Explicit legacy description");
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentHelp, L"Explicit legacy help");
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentKeyboardShortcut, L"Explicit legacy shortcut");
+    check_legacy_string(pattern, pattern->lpVtbl->get_CurrentDefaultAction, L"Explicit legacy action");
+
+    hr = IUIAutomationLegacyIAccessiblePattern_get_CachedName(pattern, &value);
+    ok(hr == E_INVALIDARG && !value, "The cached name of a current pattern returned %#lx, %p\n", hr, value);
+    SysFreeString(value);
+    hr = IUIAutomationLegacyIAccessiblePattern_GetIAccessible(pattern, &accessible);
+    ok(hr == S_FALSE && !accessible, "Getting the accessible object returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+        IAccessible_Release(accessible);
+
+    hr = IUIAutomationLegacyIAccessiblePattern_GetCurrentSelection(pattern, &selection);
+    ok(hr == S_OK && selection, "Getting the empty selection returned %#lx, %p\n", hr, selection);
+    if (selection)
+    {
+        hr = IUIAutomationElementArray_get_Length(selection, &count);
+        ok(hr == S_OK && !count, "Getting the empty selection length returned %#lx, %d\n", hr, count);
+        IUIAutomationElementArray_Release(selection);
+    }
+
+    legacy_include_selection = TRUE;
+    selection = NULL;
+    hr = IUIAutomationLegacyIAccessiblePattern_GetCurrentSelection(pattern, &selection);
+    ok(hr == S_OK && selection, "Getting the nonempty selection returned %#lx, %p\n", hr, selection);
+    if (selection)
+    {
+        IUIAutomationElement *selected = NULL;
+
+        hr = IUIAutomationElementArray_get_Length(selection, &count);
+        ok(hr == S_OK && count == 1, "Getting the selection length returned %#lx, %d\n", hr, count);
+        hr = IUIAutomationElementArray_GetElement(selection, 0, &selected);
+        ok(hr == S_OK && selected, "Getting the selected element returned %#lx, %p\n", hr, selected);
+        if (selected)
+        {
+            value = NULL;
+            hr = IUIAutomationElement_get_CurrentName(selected, &value);
+            ok(hr == S_OK && value && !wcscmp(value, L"Child1"), "The selected name returned %#lx, %S\n",
+                    hr, value ? value : L"(null)");
+            SysFreeString(value);
+            IUIAutomationElement_Release(selected);
+        }
+        IUIAutomationElementArray_Release(selection);
+    }
+    legacy_include_selection = FALSE;
+
+    legacy_action_result = S_FALSE;
+    legacy_default_calls = 0;
+    legacy_select_flags = 0;
+    legacy_set_value[0] = 0;
+    hr = IUIAutomationLegacyIAccessiblePattern_DoDefaultAction(pattern);
+    ok(hr == S_FALSE && legacy_default_calls == 1, "The default action returned %#lx with %u callbacks\n",
+            hr, legacy_default_calls);
+    hr = IUIAutomationLegacyIAccessiblePattern_Select(pattern, SELFLAG_TAKEFOCUS);
+    ok(hr == S_FALSE && legacy_select_flags == SELFLAG_TAKEFOCUS, "Select returned %#lx with flags %#lx\n",
+            hr, legacy_select_flags);
+    hr = IUIAutomationLegacyIAccessiblePattern_SetValue(pattern, L"New text");
+    ok(hr == S_FALSE && !wcscmp(legacy_set_value, L"New text"), "SetValue returned %#lx with value %S\n",
+            hr, legacy_set_value);
+    legacy_action_result = E_ACCESSDENIED;
+    hr = IUIAutomationLegacyIAccessiblePattern_DoDefaultAction(pattern);
+    ok(hr == E_ACCESSDENIED && legacy_default_calls == 2, "The rejected action returned %#lx with %u callbacks\n",
+            hr, legacy_default_calls);
+    IUIAutomationLegacyIAccessiblePattern_Release(pattern);
+
+done:
+    Root.support_legacy = FALSE;
+}
+
+static void test_legacy_native_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const struct
+    {
+        DWORD style, role, state;
+        const WCHAR *action;
+        HRESULT action_result;
+    } buttons[] =
+    {
+        {BS_PUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON, 0, L"Press", S_OK},
+        {BS_DEFPUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_DEFAULT, L"Press", S_OK},
+        {BS_AUTOCHECKBOX, ROLE_SYSTEM_CHECKBUTTON, STATE_SYSTEM_CHECKED, L"Uncheck", S_OK},
+        {BS_AUTO3STATE, ROLE_SYSTEM_CHECKBUTTON, STATE_SYSTEM_CHECKED, L"Toggle", S_OK},
+        {BS_AUTORADIOBUTTON, ROLE_SYSTEM_RADIOBUTTON, STATE_SYSTEM_CHECKED, L"Check", S_OK},
+        {BS_GROUPBOX, ROLE_SYSTEM_GROUPING, 0, NULL, COR_E_INVALIDOPERATION},
+        {BS_PUSHBUTTON | WS_DISABLED, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_UNAVAILABLE, NULL, UIA_E_ELEMENTNOTENABLED},
+        {BS_SPLITBUTTON, ROLE_SYSTEM_SPLITBUTTON, STATE_SYSTEM_HASPOPUP, L"Press", S_OK},
+        {BS_DEFCOMMANDLINK, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_DEFAULT, L"Press", S_OK},
+    };
+    unsigned int i;
+
+    ShowWindow(hwnd, SW_SHOW);
+    for (i = 0; i < ARRAY_SIZE(buttons); i++)
+    {
+        IUIAutomationLegacyIAccessiblePattern *pattern = NULL;
+        IUIAutomationElement *element = NULL;
+        IAccessible *accessible = NULL;
+        DWORD role = 0, state = 0;
+        BSTR action = NULL;
+        HWND button;
+        HRESULT hr;
+
+        button = CreateWindowW(L"Button", L"Legacy &name", WS_CHILD | WS_VISIBLE | buttons[i].style,
+                0, 0, 90, 50, hwnd, (HMENU)(ULONG_PTR)(600 + i), GetModuleHandleW(NULL), NULL);
+        ok(button != NULL, "Creating the legacy button for style %#lx failed\n", buttons[i].style);
+        if (!button)
+            continue;
+        hr = IUIAutomation_ElementFromHandle(uia, button, &element);
+        ok(hr == S_OK && element, "Getting the legacy button element for style %#lx returned %#lx, %p\n",
+                buttons[i].style, hr, element);
+        if (element)
+        {
+            hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_LegacyIAccessiblePatternId,
+                    &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&pattern);
+            ok(hr == S_OK && pattern, "Getting the legacy button pattern for style %#lx returned %#lx, %p\n",
+                    buttons[i].style, hr, pattern);
+            IUIAutomationElement_Release(element);
+        }
+        if (pattern)
+        {
+            if (buttons[i].state == STATE_SYSTEM_CHECKED)
+                SendMessageW(button, BM_SETCHECK, BST_CHECKED, 0);
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentRole(pattern, &role);
+            ok(hr == S_OK && role == buttons[i].role, "Button style %#lx returned legacy role %#lx, %lu\n",
+                    buttons[i].style, hr, role);
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentState(pattern, &state);
+            ok(hr == S_OK && (state & (buttons[i].state | STATE_SYSTEM_FOCUSABLE)) ==
+                    (buttons[i].state | STATE_SYSTEM_FOCUSABLE), "Button style %#lx returned legacy state %#lx, %#lx\n",
+                    buttons[i].style, hr, state);
+            check_legacy_string(pattern, pattern->lpVtbl->get_CurrentName, L"Legacy name");
+            check_legacy_string(pattern, pattern->lpVtbl->get_CurrentKeyboardShortcut, L"Alt+n");
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentDefaultAction(pattern, &action);
+            ok(hr == S_OK && (buttons[i].action ? action && !wcscmp(action, buttons[i].action) : !action),
+                    "Button style %#lx returned legacy action %#lx, %S\n", buttons[i].style, hr,
+                    action ? action : L"(null)");
+            SysFreeString(action);
+            hr = IUIAutomationLegacyIAccessiblePattern_GetIAccessible(pattern, &accessible);
+            ok(hr == S_OK && !accessible, "Button style %#lx returned an accessible object %#lx, %p\n",
+                    buttons[i].style, hr, accessible);
+            if (accessible)
+                IAccessible_Release(accessible);
+            clicked_count = clicked_id = 0;
+            hr = IUIAutomationLegacyIAccessiblePattern_DoDefaultAction(pattern);
+            ok(hr == buttons[i].action_result, "Button style %#lx returned default action %#lx\n",
+                    buttons[i].style, hr);
+            if (buttons[i].style == BS_PUSHBUTTON && hr == S_OK)
+            {
+                wait_for_button_clicks(1);
+                ok(clicked_count == 1 && clicked_id == 600 + i,
+                        "The legacy push action delivered %u clicks to %u\n", clicked_count, clicked_id);
+            }
+            if (buttons[i].style == BS_AUTORADIOBUTTON)
+            {
+                DWORD timeout;
+                MSG msg;
+
+                SendMessageW(button, BM_SETCHECK, BST_UNCHECKED, 0);
+                hr = IUIAutomationLegacyIAccessiblePattern_Select(pattern, SELFLAG_TAKESELECTION);
+                ok(hr == S_OK, "Selecting an automatic radio button returned %#lx\n", hr);
+                timeout = GetTickCount() + 1000;
+                do
+                {
+                    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                        DispatchMessageW(&msg);
+                    if (SendMessageW(button, BM_GETCHECK, 0, 0) == BST_CHECKED)
+                        break;
+                    MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
+                }
+                while ((LONG)(GetTickCount() - timeout) < 0);
+                ok(SendMessageW(button, BM_GETCHECK, 0, 0) == BST_CHECKED, "The radio button stayed unchecked\n");
+            }
+            IUIAutomationLegacyIAccessiblePattern_Release(pattern);
+        }
+        DestroyWindow(button);
+    }
+    ShowWindow(hwnd, SW_HIDE);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -1564,6 +1949,8 @@ START_TEST(CacheRequest)
     test_provider_invoke(uia, hwnd);
     test_native_invoke(uia, hwnd);
     test_native_button_with_raw_provider(uia, hwnd);
+    test_legacy_current_pattern(uia, hwnd);
+    test_legacy_native_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
