@@ -99,6 +99,77 @@ FORCEINLINE ULONG DxgkHotPlugWorkCoreExtraPathSource(_In_ SIZE_T PathIndex, _In_
     return PathIndex < NumSources ? (ULONG)PathIndex : 0;
 }
 
+/* With several outputs connected the system lays out the desktop. The driver's recommendation answers the display hot key (DXGK_RFVR_HOTKEY) and may clone them */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreDriverChoosesTopology(_In_ ULONG ConnectedOutputs)
+{
+    return ConnectedOutputs <= 1;
+}
+
+#define DXGK_HOTPLUG_MAX_ORDER_OUTPUTS 16
+#define DXGK_HOTPLUG_MAX_OUTPUT_ORDERS 8
+
+/* The outputs of one extended desktop, in the order of the sources that drive them */
+typedef struct _DXGK_HOTPLUG_OUTPUT_ORDER
+{
+    ULONG Count;
+    ULONG Target[DXGK_HOTPLUG_MAX_ORDER_OUTPUTS];
+} DXGK_HOTPLUG_OUTPUT_ORDER, *PDXGK_HOTPLUG_OUTPUT_ORDER;
+
+FORCEINLINE ULONG DxgkHotPlugWorkCoreOutputRank(_In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Order, _In_ ULONG Target)
+{
+    ULONG Index;
+
+    ASSERT(Order->Count <= DXGK_HOTPLUG_MAX_ORDER_OUTPUTS);
+    for (Index = 0; Index < Order->Count; Index++)
+    {
+        if (Order->Target[Index] == Target)
+            return Index;
+    }
+    return MAXULONG;
+}
+
+/* The order last used with exactly these outputs, so each monitor returns to the source whose layout it had */
+FORCEINLINE const DXGK_HOTPLUG_OUTPUT_ORDER *DxgkHotPlugWorkCoreFindOutputOrder(
+    _In_reads_(DXGK_HOTPLUG_MAX_OUTPUT_ORDERS) const DXGK_HOTPLUG_OUTPUT_ORDER *Orders,
+    _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Outputs)
+{
+    ULONG Slot, Index;
+
+    ASSERT(Outputs->Count <= DXGK_HOTPLUG_MAX_ORDER_OUTPUTS);
+    if (Outputs->Count < 2)
+        return NULL;
+    for (Slot = 0; Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS; Slot++)
+    {
+        if (Orders[Slot].Count != Outputs->Count)
+            continue;
+        for (Index = 0; Index < Outputs->Count; Index++)
+        {
+            if (DxgkHotPlugWorkCoreOutputRank(&Orders[Slot], Outputs->Target[Index]) == MAXULONG)
+                break;
+        }
+        if (Index == Outputs->Count)
+            return &Orders[Slot];
+    }
+    return NULL;
+}
+
+/* The newest order comes first and the oldest one is forgotten */
+FORCEINLINE VOID DxgkHotPlugWorkCoreRememberOutputOrder(
+    _Inout_updates_(DXGK_HOTPLUG_MAX_OUTPUT_ORDERS) PDXGK_HOTPLUG_OUTPUT_ORDER Orders,
+    _In_ const DXGK_HOTPLUG_OUTPUT_ORDER *Order)
+{
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Known = DxgkHotPlugWorkCoreFindOutputOrder(Orders, Order);
+    ULONG Slot;
+
+    if (Order->Count < 2)
+        return;
+    Slot = Known != NULL ? (ULONG)(Known - Orders) : DXGK_HOTPLUG_MAX_OUTPUT_ORDERS - 1;
+    ASSERT(Slot < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS);
+    for (; Slot != 0; Slot--)
+        Orders[Slot] = Orders[Slot - 1];
+    Orders[0] = *Order;
+}
+
 /* A further source of an extended desktop scans out a primary of its own; the desktop source keeps the adapter's shared primary */
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSourceHasOwnPrimary(_In_ ULONG SourceId, _In_ ULONG DesktopSourceId, _In_ ULONG NumSources, _In_ ULONG MaxSourcePrimaries)
 {
@@ -191,6 +262,28 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSessionHearsMonitorEvent(
     _In_ BOOLEAN HeadlessDesktop)
 {
     return VidPnCommitted || HeadlessDesktop;
+}
+
+/* Connect sequences only grow, so a monitor on any connected output arrived when the newest one was not announced yet */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorArrived(
+    _In_ BOOLEAN Connected,
+    _In_ BOOLEAN MonitorAnnounced,
+    _In_ ULONG AnnouncedUid,
+    _In_ ULONG64 AnnouncedSequence,
+    _In_ ULONG DesktopUid,
+    _In_ ULONG64 DesktopSequence,
+    _In_ ULONG64 NewestSequence)
+{
+    ASSERT(!Connected || NewestSequence >= DesktopSequence);
+    return Connected && (!MonitorAnnounced || AnnouncedUid != DesktopUid || NewestSequence > AnnouncedSequence);
+}
+
+/* A monitor arriving on a source held off the desktop lights nothing, so it is announced for the session to decide whether its display rejoins */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(
+    _In_ BOOLEAN MonitorArrived,
+    _In_ BOOLEAN PathHeldOff)
+{
+    return MonitorArrived && PathHeldOff;
 }
 
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(

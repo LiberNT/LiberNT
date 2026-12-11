@@ -2263,6 +2263,8 @@ DxgkVidPnDestroy(
  * Hot-plug detection support
  * ====================================================================== */
 
+C_ASSERT(DXGK_HOTPLUG_MAX_ORDER_OUTPUTS >= DXGKP_MAX_PATHS);
+
 /* A further connected output: the desktop is cloned to it. */
 typedef struct _DXGKP_HOTPLUG_EXTRA_TARGET
 {
@@ -2284,6 +2286,7 @@ typedef struct _DXGKP_HOTPLUG_MONITOR_SNAPSHOT
     ULONG ChildUid;
     ULONG64 ChildStateGeneration;
     ULONG64 ChildConnectSequence;
+    ULONG64 NewestConnectSequence;
     LONG64 ChildEnumerationEpoch;
     D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
     UCHAR Edid[128];
@@ -2458,6 +2461,8 @@ DxgkpSnapshotHotPlugMonitor(
     ULONG ConnectedCount = 0;
     BOOLEAN ConnectedDriven = FALSE;
     BOOLEAN Driven;
+    DXGK_HOTPLUG_OUTPUT_ORDER Outputs;
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Order;
 
     ASSERT(VidPn != NULL);
     RtlZeroMemory(Snapshot, sizeof(*Snapshot));
@@ -2473,6 +2478,20 @@ DxgkpSnapshotHotPlugMonitor(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         return STATUS_DEVICE_NOT_READY;
     }
+    Outputs.Count = 0;
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (Outputs.Count < RTL_NUMBER_OF(Outputs.Target) && Child->Present && Child->Connected && !Child->Joined &&
+            Child->EnumerationEpoch == Snapshot->ChildEnumerationEpoch &&
+            Child->Descriptor.ChildDeviceType == TypeVideoOutput &&
+            DxgkVidPnTargetIndexFromId(VidPn, Child->Descriptor.ChildUid) != MAXULONG)
+        {
+            Outputs.Target[Outputs.Count++] = Child->Descriptor.ChildUid;
+        }
+    }
+    Order = DxgkHotPlugWorkCoreFindOutputOrder(Adapter->OutputOrders, &Outputs);
     for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
     {
         PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
@@ -2483,6 +2502,7 @@ DxgkpSnapshotHotPlugMonitor(
         if (!Child->Connected || Child->Joined)
             continue;
         ConnectedCount++;
+        Snapshot->NewestConnectSequence = max(Snapshot->NewestConnectSequence, Child->ConnectSequence);
         /*
          * Prefer an output that reported an EDID: on a part with several
          * connectors the one with a monitor behind it is the one whose modes
@@ -2490,6 +2510,12 @@ DxgkpSnapshotHotPlugMonitor(
          * connected output rather than the last, so the choice is stable
          * across rebuilds instead of depending on child list order.
          */
+        if (Order != NULL)
+        {
+            if (Child->Descriptor.ChildUid == Order->Target[0])
+                ConnectedChild = Child;
+            continue;
+        }
         Driven = DxgkpVidPnDrivesTarget(VidPn, Child->Descriptor.ChildUid);
         if (ConnectedChild == NULL ||
             DxgkHotPlugWorkCorePrefersOutput(Driven, Child->EdidValid, Child->ConnectSequence,
@@ -2502,6 +2528,7 @@ DxgkpSnapshotHotPlugMonitor(
     }
     if (ConnectedCount >= 1)
     {
+        ASSERT(ConnectedChild != NULL);
         Snapshot->Connected = TRUE;
         Snapshot->ChildUid = ConnectedChild->Descriptor.ChildUid;
         Snapshot->ChildStateGeneration = ConnectedChild->StateGeneration;
@@ -2540,8 +2567,13 @@ DxgkpSnapshotHotPlugMonitor(
                 }
                 if (Taken != Snapshot->ExtraCount)
                     continue;
-                if (Next == NULL || Child->ConnectSequence < Next->ConnectSequence)
+                if (Next == NULL ||
+                    (Order != NULL ? DxgkHotPlugWorkCoreOutputRank(Order, Child->Descriptor.ChildUid) <
+                                         DxgkHotPlugWorkCoreOutputRank(Order, Next->Descriptor.ChildUid) :
+                                     Child->ConnectSequence < Next->ConnectSequence))
+                {
                     Next = Child;
+                }
             }
             if (Next == NULL)
                 break;
@@ -3718,6 +3750,8 @@ DxgkpRecommendHotPlugCandidate(
                           MonitorStatus, Targets[Extra]);
     }
 
+    if (!DxgkHotPlugWorkCoreDriverChoosesTopology(TargetCount))
+        return STATUS_SUCCESS;
     if (RecommendFunctionalVidPn == NULL)
         return DxgkpRecommendTopologyFallback(Adapter, VidPn, Snapshot,
                                               DXGK_RVT_INITIALIZATION_NOLKG);
@@ -3899,6 +3933,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN PathsChanged = FALSE;
     BOOLEAN MonitorArrived = FALSE;
     BOOLEAN MonitorDeparted = FALSE;
+    BOOLEAN PathHeldOff = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -3977,6 +4012,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                 CandidateObject->Paths[Kept++] = CandidateObject->Paths[Index];
         }
         ASSERT(Kept <= CandidateObject->NumPaths);
+        PathHeldOff = Kept != CandidateObject->NumPaths;
         CandidateObject->NumPaths = Kept;
     }
     KeAcquireSpinLock(&Adapter->ChildListLock, &ChildOldIrql);
@@ -4069,18 +4105,32 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Adapter->CommittedHeight = CommitResult.CommittedHeight;
     Adapter->VidPnCommitted = CommitResult.VidPnCommitted;
     Adapter->HeadlessDesktop = CommitResult.HeadlessDesktop;
-    MonitorArrived = Snapshot->Connected &&
-                     (!Adapter->MonitorEventValid || Adapter->MonitorEventChildUid != Snapshot->ChildUid ||
-                      Adapter->MonitorEventConnectSequence != Snapshot->ChildConnectSequence);
+    MonitorArrived = DxgkHotPlugWorkCoreMonitorArrived(Snapshot->Connected, Adapter->MonitorEventValid,
+                                                       Adapter->MonitorEventChildUid, Adapter->MonitorEventConnectSequence,
+                                                       Snapshot->ChildUid, Snapshot->ChildConnectSequence,
+                                                       Snapshot->NewestConnectSequence);
     if (MonitorArrived && CommitResult.VidPnCommitted)
     {
         Adapter->MonitorEventValid = TRUE;
         Adapter->MonitorEventChildUid = Snapshot->ChildUid;
-        Adapter->MonitorEventConnectSequence = Snapshot->ChildConnectSequence;
+        Adapter->MonitorEventConnectSequence = Snapshot->NewestConnectSequence;
     }
     MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, Snapshot->Connected);
     if (MonitorDeparted)
         Adapter->MonitorEventValid = FALSE;
+    if (CommitResult.VidPnCommitted && Snapshot->ExtraCount != 0 && !PathHeldOff &&
+        CandidateObject->NumPaths == Snapshot->ExtraCount + 1)
+    {
+        DXGK_HOTPLUG_OUTPUT_ORDER Order;
+        ULONG Extra;
+
+        Order.Count = Snapshot->ExtraCount + 1;
+        ASSERT(Order.Count <= RTL_NUMBER_OF(Order.Target));
+        Order.Target[0] = Snapshot->ChildUid;
+        for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
+            Order.Target[1 + Extra] = Snapshot->Extra[Extra].ChildUid;
+        DxgkHotPlugWorkCoreRememberOutputOrder(Adapter->OutputOrders, &Order);
+    }
     DxgkVidPnPublishVsyncTargetMap(Adapter, CommitResult.VidPnCommitted ? Candidate : NULL);
     if (Snapshot->Connected && Snapshot->EdidValid && MatchingChild != NULL)
     {
@@ -4101,7 +4151,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                              CommitResult.CommittedWidth != 0 && CommitResult.CommittedHeight != 0,
                              PathsChanged,
                              CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight) ||
-                         MonitorDeparted;
+                         MonitorDeparted || DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(MonitorArrived, PathHeldOff);
     if (CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight ||
         (!Snapshot->Connected && !CommitResult.HeadlessDesktop))
         DxgkpDestroySharedPrimaryLocked(Adapter);

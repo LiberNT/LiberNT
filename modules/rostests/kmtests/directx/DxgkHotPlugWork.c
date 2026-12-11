@@ -170,6 +170,16 @@ static VOID DxgkHotPlugWorkTestDisplayChangeNotice(VOID)
     ok_bool_true(DxgkHotPlugWorkCoreNotifiesDisplayChange(TRUE, FALSE, TRUE, FALSE, TRUE), "a new desktop size is a display change");
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(TRUE, FALSE, FALSE, TRUE, TRUE), "an adapter with no output left keeps its desktop mode without a notice");
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(FALSE, TRUE, TRUE, TRUE, TRUE), "nothing is announced without a committed VidPN");
+    ok_bool_true(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(TRUE, TRUE), "a monitor plugged back into a display taken off the desktop with its monitor is announced");
+    ok_bool_false(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(TRUE, FALSE), "a monitor whose path is committed is announced with the commit");
+    ok_bool_false(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(FALSE, TRUE), "a display held off the desktop is not announced again without a new monitor");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorArrived(TRUE, FALSE, 0, 0, 0, 1, 2), "a monitor never announced has arrived");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorArrived(TRUE, TRUE, 0, 2, 0, 1, 2), "two announced monitors that stay have not arrived again");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorArrived(TRUE, TRUE, 0, 2, 0, 1, 3), "a monitor plugged back into another output of the adapter has arrived");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorArrived(TRUE, TRUE, 0, 3, 0, 4, 4), "a monitor plugged back into the desktop output has arrived");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorArrived(TRUE, TRUE, 0, 3, 1, 2, 2), "the desktop moving to another output is announced");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorArrived(TRUE, TRUE, 0, 3, 0, 1, 1), "another output that lost its monitor has no arrival");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorArrived(FALSE, TRUE, 0, 3, 0, 0, 0), "nothing has arrived without a connected monitor");
 }
 
 static VOID DxgkHotPlugWorkTestMonitorDeparture(VOID)
@@ -279,8 +289,65 @@ static VOID DxgkHotPlugWorkTestTargetEnumCursor(VOID)
     ok_eq_ulong(Id, MAXULONG);
 }
 
+static VOID DxgkHotPlugWorkTestSystemChoosesTopology(VOID)
+{
+    ok_bool_true(DxgkHotPlugWorkCoreDriverChoosesTopology(0), "an adapter with no output still asks its driver");
+    ok_bool_true(DxgkHotPlugWorkCoreDriverChoosesTopology(1), "one output leaves nothing to lay out");
+    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(2), "the driver must not clone a second monitor");
+    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(3), "the driver must not clone further monitors");
+}
+
+static VOID DxgkHotPlugWorkTestOutputOrder(VOID)
+{
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+    DXGK_HOTPLUG_OUTPUT_ORDER FirstBefore = { 2, { 10, 11 } };
+    DXGK_HOTPLUG_OUTPUT_ORDER Replugged = { 2, { 11, 10 } };
+    DXGK_HOTPLUG_OUTPUT_ORDER Three = { 3, { 12, 11, 10 } };
+    DXGK_HOTPLUG_OUTPUT_ORDER Single = { 1, { 10 } };
+    DXGK_HOTPLUG_OUTPUT_ORDER Other = { 2, { 0, 0 } };
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Found;
+    ULONG Index;
+
+    RtlZeroMemory(Orders, sizeof(Orders));
+    ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Replugged), NULL);
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Single);
+    ok_eq_ulong(Orders[0].Count, 0UL);
+    ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Single), NULL);
+
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &FirstBefore);
+    Found = DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Replugged);
+    ok(Found != NULL, "the outputs of a known desktop are recognized in any order\n");
+    if (Found != NULL)
+    {
+        ok_eq_ulong(DxgkHotPlugWorkCoreOutputRank(Found, 10), 0UL);
+        ok_eq_ulong(DxgkHotPlugWorkCoreOutputRank(Found, 11), 1UL);
+        ok_eq_ulong(DxgkHotPlugWorkCoreOutputRank(Found, 12), MAXULONG);
+    }
+    ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Three), NULL);
+
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Three);
+    ok_eq_ulong(Orders[0].Count, 3UL);
+    ok_eq_ulong(Orders[1].Count, 2UL);
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Replugged);
+    ok_eq_ulong(Orders[0].Count, 2UL);
+    ok_eq_ulong(Orders[0].Target[0], 11UL);
+    ok_eq_ulong(Orders[1].Count, 3UL);
+    ok_eq_ulong(Orders[2].Count, 0UL);
+
+    for (Index = 0; Index < DXGK_HOTPLUG_MAX_OUTPUT_ORDERS - 1; Index++)
+    {
+        Other.Target[0] = 100 + 2 * Index;
+        Other.Target[1] = 101 + 2 * Index;
+        DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Other);
+    }
+    ok(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Replugged) != NULL, "the newest orders are kept\n");
+    ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Three), NULL);
+}
+
 START_TEST(DxgkHotPlugWork)
 {
+    DxgkHotPlugWorkTestSystemChoosesTopology();
+    DxgkHotPlugWorkTestOutputOrder();
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestSourceLeavesDesktop();

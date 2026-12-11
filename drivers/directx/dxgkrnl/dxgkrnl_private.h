@@ -46,6 +46,7 @@
 #include <wdm.h>
 #include "device_work_core.h"
 #include "fence_core.h"
+#include "hotplug_work_core.h"
 #include "present_queue_core.h"
 #include "present_contract_core.h"
 #include "submit_reservation_core.h"
@@ -1241,6 +1242,7 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     MonitorEventValid;
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
+    DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
     struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCache;
     ULONG                       DisplayModeGeneration;
