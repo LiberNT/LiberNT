@@ -12798,3 +12798,205 @@ START_TEST(TextPatternCaret)
     }
     CoUninitialize();
 }
+
+static void check_remote_text_pattern(IUIAutomationElement *root)
+{
+    IUIAutomationTextPattern *pattern = NULL;
+    IUIAutomationTextRange *range = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_TextPatternId,
+            &IID_IUIAutomationTextPattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting Text from a separate process returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        return;
+    hr = IUIAutomationTextPattern_get_DocumentRange(pattern, &range);
+    check_com_text_pattern_range(hr, range, L"Native text");
+    IUIAutomationTextPattern_Release(pattern);
+}
+
+static void check_remote_text_child(IUIAutomationElement *document)
+{
+    IUIAutomationTextChildPattern *pattern = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(document, UIA_TextChildPatternId,
+            &IID_IUIAutomationTextChildPattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting TextChild from a separate process returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        return;
+    check_text_child_pattern(pattern, FALSE);
+    IUIAutomationTextChildPattern_Release(pattern);
+}
+
+static void check_remote_text_pattern2(IUIAutomationElement *document, IUIAutomationElement *annotation)
+{
+    IUIAutomationTextPattern2 *pattern = NULL;
+    IUIAutomationTextRange *range = NULL;
+    BOOL active = FALSE;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(document, UIA_TextPattern2Id,
+            &IID_IUIAutomationTextPattern2, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting TextPattern2 from a separate process returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        return;
+    hr = IUIAutomationTextPattern2_GetCaretRange(pattern, &active, &range);
+    ok(hr == S_OK && active, "Getting caret activity from a separate process returned %#lx, %d.\n", hr, active);
+    check_com_text_pattern_range(hr, range, L"");
+    range = NULL;
+    hr = IUIAutomationTextPattern2_RangeFromAnnotation(pattern, annotation, &range);
+    check_com_text_pattern_range(hr, range, L"Second text");
+    IUIAutomationTextPattern2_Release(pattern);
+}
+
+static void check_remote_text_children(IUIAutomation *uia, IUIAutomationElement *root)
+{
+    IUIAutomationCondition *condition = NULL;
+    IUIAutomationElementArray *children = NULL;
+    IUIAutomationElement *document = NULL, *annotation = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreateTrueCondition(uia, &condition);
+    ok(hr == S_OK && condition, "Creating the child condition returned %#lx, %p.\n", hr, condition);
+    if (!condition)
+        return;
+
+    hr = IUIAutomationElement_FindAll(root, TreeScope_Children, condition, &children);
+    ok(hr == S_OK && children, "Finding text children in a separate process returned %#lx, %p.\n", hr, children);
+    IUIAutomationCondition_Release(condition);
+    if (!children)
+        return;
+
+    hr = IUIAutomationElementArray_GetElement(children, 0, &document);
+    ok(hr == S_OK && document, "Getting the remote document returned %#lx, %p.\n", hr, document);
+    hr = IUIAutomationElementArray_GetElement(children, 1, &annotation);
+    ok(hr == S_OK && annotation, "Getting the remote annotation returned %#lx, %p.\n", hr, annotation);
+    if (document)
+    {
+        check_remote_text_child(document);
+        if (annotation)
+            check_remote_text_pattern2(document, annotation);
+        IUIAutomationElement_Release(document);
+    }
+    if (annotation)
+        IUIAutomationElement_Release(annotation);
+    IUIAutomationElementArray_Release(children);
+}
+
+static void run_remote_text_client(HWND server)
+{
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM in the client returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation in the client returned %#lx, %p.\n", hr, uia);
+    if (uia)
+    {
+        hr = IUIAutomation_ElementFromHandle(uia, server, &root);
+        ok(hr == S_OK && root, "Getting the remote root returned %#lx, %p.\n", hr, root);
+        if (root)
+        {
+            check_remote_text_pattern(root);
+            check_remote_text_children(uia, root);
+            IUIAutomationElement_Release(root);
+        }
+        IUIAutomation_Release(uia);
+    }
+    CoUninitialize();
+}
+
+static void run_remote_text_server(HWND hwnd)
+{
+    STARTUPINFOW startup = {sizeof(startup)};
+    PROCESS_INFORMATION process;
+    WCHAR exe[MAX_PATH], command[MAX_PATH + 75];
+    DWORD length, result, exit_code;
+    ULONGLONG deadline;
+    MSG msg;
+    BOOL started;
+
+    length = GetModuleFileNameW(NULL, exe, ARRAY_SIZE(exe));
+    ok(length && length < ARRAY_SIZE(exe), "Getting the test path failed with %lu.\n", GetLastError());
+    if (!length || length >= ARRAY_SIZE(exe))
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_native_text = show_native_text2 = show_text_child = TRUE;
+    native_text_status = text_child_status = S_OK;
+    native_text_range_refs = 1;
+    native_caret_active = TRUE;
+    _snwprintf(command, ARRAY_SIZE(command), L"\"%ls\" TextPatternsRemote client %p", exe, (void *)hwnd);
+    started = CreateProcessW(NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process);
+    ok(started, "Starting the separate UI Automation client failed with %lu.\n", GetLastError());
+    if (started)
+    {
+        CloseHandle(process.hThread);
+        deadline = GetTickCount64() + 30000;
+        do
+        {
+            result = MsgWaitForMultipleObjects(1, &process.hProcess, FALSE, 100, QS_ALLINPUT);
+            if (result == WAIT_OBJECT_0 || result == WAIT_FAILED)
+                break;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        while (GetTickCount64() < deadline);
+        ok(result == WAIT_OBJECT_0, "Waiting for the separate client returned %#lx.\n", result);
+        if (result == WAIT_OBJECT_0)
+        {
+            exit_code = 0xffffffff;
+            GetExitCodeProcess(process.hProcess, &exit_code);
+            ok(!exit_code, "The separate UI Automation client exited with %#lx.\n", exit_code);
+        }
+        else
+        {
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5000);
+        }
+        CloseHandle(process.hProcess);
+    }
+    show_native_text = show_native_text2 = show_text_child = FALSE;
+}
+
+START_TEST(TextPatternsRemote)
+{
+    WNDCLASSW wc = {0};
+    char **args;
+    HWND hwnd;
+    HRESULT hr;
+
+    if (winetest_get_mainargs(&args) >= 4 && !strcmp(args[2], "client"))
+    {
+        run_remote_text_client((HWND)(UINT_PTR)strtoull(args[3], NULL, 16));
+        return;
+    }
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM in the provider returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"TextPatternsRemoteTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"Remote text", WS_POPUP | WS_VISIBLE, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating the provider window failed with %lu.\n", GetLastError());
+    if (hwnd)
+    {
+        run_remote_text_server(hwnd);
+        DestroyWindow(hwnd);
+    }
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    CoUninitialize();
+}
