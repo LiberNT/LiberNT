@@ -648,6 +648,38 @@ static VOID KdpBootLogCreateDirectory(VOID)
     RtlFreeUnicodeString(&DirectoryName);
 }
 
+/*
+ * The log lives under the system root the loader named, which an installation
+ * can put somewhere other than \Windows.
+ */
+static BOOLEAN KdpBootLogBuildDirectory(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    CHAR RootPath[sizeof(KdpBootLogDirectory)];
+    PCHAR BootPath;
+    SIZE_T Length;
+
+    BootPath = LoaderBlock->NtBootPathName;
+    if ((BootPath == NULL) || (BootPath[0] == ANSI_NULL))
+        BootPath = "\\Windows\\";
+
+    RootPath[0] = ANSI_NULL;
+    if (!NT_SUCCESS(RtlStringCbPrintfA(RootPath, sizeof(RootPath), "\\ArcName\\%s%s",
+                                       LoaderBlock->ArcBootDeviceName, BootPath)))
+    {
+        return FALSE;
+    }
+
+    if (!NT_SUCCESS(RtlStringCbLengthA(RootPath, sizeof(RootPath), &Length)))
+        return FALSE;
+
+    /* Neither the ArcName path nor the boot path keeps a trailing separator. */
+    while ((Length != 0) && (RootPath[Length - 1] == '\\'))
+        RootPath[--Length] = ANSI_NULL;
+
+    return NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogDirectory, sizeof(KdpBootLogDirectory),
+                                         "%s\\Logs", RootPath));
+}
+
 static NTSTATUS KdpBootLogOpenDefault(VOID)
 {
     NTSTATUS Status;
@@ -674,7 +706,11 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
     PAGED_CODE();
 
     RtlStringCbPrintfA(KdpBootLogFallbackName, sizeof(KdpBootLogFallbackName), "\\ArcName\\%s\\lastboot.log", LoaderBlock->ArcBootDeviceName);
-    RtlStringCbPrintfA(KdpBootLogDirectory, sizeof(KdpBootLogDirectory), "\\ArcName\\%s\\Windows\\Logs", LoaderBlock->ArcBootDeviceName);
+    if (!KdpBootLogBuildDirectory(LoaderBlock))
+    {
+        DPRINT1("KD: Boot path not usable, keeping the log under Windows\\Logs\n");
+        RtlStringCbPrintfA(KdpBootLogDirectory, sizeof(KdpBootLogDirectory), "\\ArcName\\%s\\Windows\\Logs", LoaderBlock->ArcBootDeviceName);
+    }
     if (KdpBootLogPath[0])
     {
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
