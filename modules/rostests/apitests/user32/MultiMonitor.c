@@ -1013,6 +1013,78 @@ TestMainDisplayLeaves(void)
        Result);
 }
 
+static BOOL
+QueryPreferred(const DISPLAYCONFIG_PATH_INFO *Path, DISPLAYCONFIG_TARGET_PREFERRED_MODE *Preferred)
+{
+    ZeroMemory(Preferred, sizeof(*Preferred));
+    Preferred->header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE;
+    Preferred->header.size = sizeof(*Preferred);
+    Preferred->header.adapterId = Path->targetInfo.adapterId;
+    Preferred->header.id = Path->targetInfo.id;
+    return pDisplayConfigGetDeviceInfo(&Preferred->header) == ERROR_SUCCESS;
+}
+
+static void
+TestPreferredTargetMode(void)
+{
+    DISPLAYCONFIG_PATH_INFO *All;
+    DISPLAYCONFIG_MODE_INFO *AllModes;
+    DISPLAYCONFIG_TARGET_PREFERRED_MODE Before, After;
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME SourceName;
+    DEVMODEW Current, Smaller;
+    UINT32 AllCount, AllModeCount, Path;
+    BOOL TestedInactive = FALSE, TestedActive = FALSE;
+    LONG Result;
+
+    if (pDisplayConfigGetDeviceInfo == NULL || !QueryPaths(QDC_ALL_PATHS, &All, &AllCount, &AllModes, &AllModeCount))
+        return;
+    for (Path = 0; Path < AllCount; Path++)
+    {
+        if (!All[Path].targetInfo.targetAvailable)
+            continue;
+        ZeroMemory(&SourceName, sizeof(SourceName));
+        SourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        SourceName.header.size = sizeof(SourceName);
+        SourceName.header.adapterId = All[Path].sourceInfo.adapterId;
+        SourceName.header.id = All[Path].sourceInfo.id;
+        if (pDisplayConfigGetDeviceInfo(&SourceName.header) == ERROR_SUCCESS)
+            ok(SourceName.viewGdiDeviceName[0] != 0, "source %u has an empty GDI name\n", All[Path].sourceInfo.id);
+        if (!(All[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) && !TestedInactive)
+        {
+            TestedInactive = TRUE;
+            ok(QueryPreferred(&All[Path], &Before) && Before.width != 0 && Before.height != 0 &&
+               Before.targetMode.targetVideoSignalInfo.vSyncFreq.Denominator != 0,
+               "the connected target %u outside the desktop has no preferred mode (%ux%u)\n",
+               All[Path].targetInfo.id, Before.width, Before.height);
+        }
+        if ((All[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) && !TestedActive && QueryPreferred(&All[Path], &Before) &&
+            GetSystemMetrics(SM_CMONITORS) == 1)
+        {
+            ZeroMemory(&Current, sizeof(Current));
+            Current.dmSize = sizeof(Current);
+            if (!EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current))
+                continue;
+            Smaller = Current;
+            Smaller.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            Smaller.dmPelsWidth = Before.width == 800 ? 640 : 800;
+            Smaller.dmPelsHeight = Before.width == 800 ? 480 : 600;
+            if (ChangeDisplaySettingsExW(NULL, &Smaller, NULL, 0, NULL) != DISP_CHANGE_SUCCESSFUL)
+                continue;
+            TestedActive = TRUE;
+            ok(QueryPreferred(&All[Path], &After) && After.width == Before.width && After.height == Before.height,
+               "the preferred mode of the target followed the desktop to %ux%u (was %ux%u)\n",
+               After.width, After.height, Before.width, Before.height);
+            Result = ChangeDisplaySettingsExW(NULL, &Current, NULL, 0, NULL);
+            ok(Result == DISP_CHANGE_SUCCESSFUL, "restoring the mode returned %ld\n", Result);
+        }
+    }
+    if (!TestedInactive)
+        skip("no connected target outside the desktop\n");
+    if (!TestedActive)
+        skip("no single display to change\n");
+    FreePaths(All, AllModes);
+}
+
 static void
 TestSetDisplayConfigRollback(void)
 {
@@ -1871,6 +1943,7 @@ START_TEST(MultiMonitor)
     TestMainDisplayLeaves();
     TestStagedMainDetach();
     TestSetDisplayConfigRollback();
+    TestPreferredTargetMode();
     TestSetDisplayConfigExtend(LAYOUT_EXTEND);
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
     TestSetDisplayConfigExtend(LAYOUT_CLONE);
