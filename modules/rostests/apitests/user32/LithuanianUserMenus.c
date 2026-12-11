@@ -135,6 +135,31 @@ CheckSelectWindowTitle(HMODULE Module)
     }
 }
 
+static void
+CheckStringLabel(HMODULE Module, UINT Id, PCWSTR Expected)
+{
+    HRSRC Resource = FindLithuanianLabel(Module, (LPCWSTR)RT_STRING, MAKEINTRESOURCEW(Id / 16 + 1));
+    HGLOBAL Data = Resource ? LoadResource(Module, Resource) : NULL;
+    const WCHAR *Text = Data ? LockResource(Data) : NULL;
+    if (!Resource)
+        return;
+    ok(Text != NULL, "Could not load the Lithuanian string block for %u\n", Id);
+    if (!Text)
+        return;
+
+    DWORD Remaining = SizeofResource(Module, Resource) / sizeof(WCHAR);
+    UINT Index = Id % 16;
+    while (Index && Remaining && *Text < Remaining)
+    {
+        DWORD Entry = *Text + 1;
+        Text += Entry;
+        Remaining -= Entry;
+        --Index;
+    }
+    ok(!Index && Remaining && *Text < Remaining && *Text == lstrlenW(Expected) &&
+       !wmemcmp(Text + 1, Expected, *Text), "Wrong Lithuanian string %u\n", Id);
+}
+
 
 START_TEST(LithuanianUserLabels)
 {
@@ -143,4 +168,8 @@ START_TEST(LithuanianUserLabels)
     if (!Module)
         return;
     CheckSelectWindowTitle(Module);
+    CheckStringLabel(Module, 800, L"Gerai");
+    CheckStringLabel(Module, 807, L"&U\u017everti");
+    CheckStringLabel(Module, 809, L"&Bandyti v\u0117l");
+    CheckStringLabel(Module, 810, L"T\u0119&sti");
 }
