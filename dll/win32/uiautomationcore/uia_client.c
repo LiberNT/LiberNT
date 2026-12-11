@@ -17,6 +17,7 @@
  */
 
 #include "uia_private.h"
+#include "resource.h"
 
 #include "wine/debug.h"
 
@@ -2186,6 +2187,28 @@ HRESULT uia_get_annotation_property(IAnnotationProvider *provider, PROPERTYID id
     return hr;
 }
 
+static HRESULT uia_get_standard_style_name(IStylesProvider *provider, BSTR *out)
+{
+    const WCHAR *name = L"";
+    HMODULE module;
+    int style_id = 0, length = 0;
+    HRESULT hr;
+
+    hr = IStylesProvider_get_StyleId(provider, &style_id);
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+
+    if (SUCCEEDED(hr) && style_id >= 70001 && style_id <= 70016)
+    {
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                (const WCHAR *)&huia_module, &module))
+            return HRESULT_FROM_WIN32(GetLastError());
+        length = LoadStringW(module, IDS_UIA_STYLE_HEADING_1 + style_id - 70001, (WCHAR *)&name, 0);
+    }
+    *out = SysAllocStringLen(name, length);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
 HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIANT *out)
 {
     HRESULT (WINAPI *get_int)(IStylesProvider *, int *) = NULL;
@@ -2232,6 +2255,8 @@ HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIAN
         BSTR value = NULL;
 
         hr = get_string(provider, &value);
+        if (SUCCEEDED(hr) && !value && id == UIA_StylesStyleNamePropertyId)
+            hr = uia_get_standard_style_name(provider, &value);
         if (SUCCEEDED(hr))
         {
             V_VT(out) = VT_BSTR;

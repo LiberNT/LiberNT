@@ -1645,7 +1645,7 @@ static IDockProvider Dock = {&DockVtbl};
 static BOOL show_styles;
 static int styles_revision;
 static HRESULT styles_status;
-static const WCHAR *styles_properties;
+static const WCHAR *styles_name, *styles_properties;
 
 static HRESULT WINAPI Styles_QueryInterface(IStylesProvider *iface, REFIID iid, void **out)
 {
@@ -1689,7 +1689,7 @@ STYLE_INT(FillPatternColor, 0x445566)
         return styles_status; \
     }
 
-STYLE_STRING(StyleName, styles_revision ? L"Heading" : L"Custom")
+STYLE_STRING(StyleName, styles_name)
 STYLE_STRING(FillPatternStyle, L"Diagonal")
 STYLE_STRING(Shape, L"Rectangle")
 STYLE_STRING(ExtendedProperties, styles_properties)
@@ -9484,6 +9484,88 @@ static void test_styles_extended_properties(IUIAutomationStylesPattern *pattern)
     }
 }
 
+static void test_styles_default_names(IUIAutomation *uia, IUIAutomationElement *root,
+        IUIAutomationStylesPattern *pattern)
+{
+    static const struct
+    {
+        int id;
+        const WCHAR *name;
+    } cases[] = {
+        {0, L""},
+        {70000, L""},
+        {70001, L"Heading 1"}, {70002, L"Heading 2"}, {70003, L"Heading 3"},
+        {70004, L"Heading 4"}, {70005, L"Heading 5"}, {70006, L"Heading 6"},
+        {70007, L"Heading 7"}, {70008, L"Heading 8"}, {70009, L"Heading 9"},
+        {70010, L"Title"}, {70011, L"Subtitle"}, {70012, L"Normal"},
+        {70013, L"Emphasis"}, {70014, L"Quote"},
+        {70015, L"Bulleted List"}, {70016, L"Numbered List"},
+        {70017, L""},
+    };
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    IUIAutomationElement *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationStylesPattern *cached_pattern = NULL;
+    BSTR name = NULL, cached_name = NULL;
+    unsigned int i;
+    HRESULT hr;
+    VARIANT value;
+
+    styles_name = NULL;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        styles_revision = cases[i].id - 70003;
+        name = NULL;
+        hr = IUIAutomationStylesPattern_get_CurrentStyleName(pattern, &name);
+        ok(hr == S_OK && name, "Default style name for %d returned %#lx, %s.\n", cases[i].id, hr, wine_dbgstr_w(name));
+        if (name)
+        {
+            ok(english ? !lstrcmpW(name, cases[i].name) : !!*name == !!*cases[i].name,
+                    "Default style name for %d returned %s.\n", cases[i].id, wine_dbgstr_w(name));
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(root, UIA_StylesStyleNamePropertyId, &value);
+            ok(hr == S_OK && V_VT(&value) == VT_BSTR && V_BSTR(&value) && !lstrcmpW(name, V_BSTR(&value)),
+                    "Generic style name for %d returned %#lx, type %u.\n", cases[i].id, hr, V_VT(&value));
+            VariantClear(&value);
+        }
+        SysFreeString(name);
+    }
+
+    styles_revision = 70012 - 70003;
+    name = NULL;
+    hr = IUIAutomationStylesPattern_get_CurrentStyleName(pattern, &name);
+    ok(hr == S_OK && name && *name, "Default normal style name returned %#lx, %s.\n", hr, wine_dbgstr_w(name));
+    request = NULL;
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating default style cache returned %#lx.\n", hr);
+    if (request)
+    {
+        IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+        IUIAutomationCacheRequest_AddPattern(request, UIA_StylesPatternId);
+        IUIAutomationCacheRequest_AddProperty(request, UIA_StylesStyleNamePropertyId);
+        hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+        ok(hr == S_OK && cached, "Building default style cache returned %#lx.\n", hr);
+        if (cached)
+        {
+            hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_StylesPatternId,
+                    &IID_IUIAutomationStylesPattern, (void **)&cached_pattern);
+            ok(hr == S_OK && cached_pattern, "Looking up default style cache returned %#lx.\n", hr);
+            if (cached_pattern)
+            {
+                styles_revision = 70010 - 70003;
+                hr = IUIAutomationStylesPattern_get_CachedStyleName(cached_pattern, &cached_name);
+                ok(hr == S_OK && cached_name && name && !lstrcmpW(cached_name, name),
+                        "Cached default style name returned %#lx, %s.\n", hr, wine_dbgstr_w(cached_name));
+                SysFreeString(cached_name);
+                IUIAutomationStylesPattern_Release(cached_pattern);
+            }
+            IUIAutomationElement_Release(cached);
+        }
+        IUIAutomationCacheRequest_Release(request);
+    }
+    SysFreeString(name);
+}
+
 START_TEST(StylesPattern)
 {
     static const PROPERTYID properties[] = {
@@ -9527,6 +9609,7 @@ START_TEST(StylesPattern)
     show_styles = TRUE;
     styles_status = S_OK;
     styles_revision = 0;
+    styles_name = original_strings[0];
     styles_properties = original_strings[3];
 
     hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
@@ -9580,6 +9663,7 @@ START_TEST(StylesPattern)
         ok(hr == S_OK && snapshot, "Getting a cached Styles pattern returned %#lx, %p.\n", hr, snapshot);
     }
     styles_revision = 1;
+    styles_name = updated_strings[0];
     styles_properties = updated_strings[3];
     if (snapshot)
     {
@@ -9607,6 +9691,7 @@ START_TEST(StylesPattern)
         ok(hr == E_POINTER, "Getting fill color with no output returned %#lx.\n", hr);
         styles_status = S_OK;
         test_styles_extended_properties(live);
+        test_styles_default_names(uia, root, live);
     }
 
 done:
