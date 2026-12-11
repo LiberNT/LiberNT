@@ -486,8 +486,8 @@ static void QueueListening(_In_ PWSK_SOCKET_INTERNAL ListenSocket)
     KeSetEvent(&ListenSocket->StartListenEvent, IO_NO_INCREMENT, FALSE);
 }
 
-static NTSTATUS QueryAcceptedLocalAddress(
-    _In_ PWSK_SOCKET_INTERNAL AcceptSocket,
+static NTSTATUS QueryIpv4LocalAddress(
+    _In_ PFILE_OBJECT FileObject,
     _Out_ PSOCKADDR_IN LocalAddress)
 {
     ULONG BufferSize =
@@ -525,7 +525,7 @@ static NTSTATUS QueryAcceptedLocalAddress(
         return Status;
     }
 
-    Status = TdiQueryInformation(AcceptSocket->ConnectionFile, TDI_QUERY_ADDRESS_INFO, Mdl);
+    Status = TdiQueryInformation(FileObject, TDI_QUERY_ADDRESS_INFO, Mdl);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(AddressInfo, TAG_NETIO);
@@ -564,10 +564,10 @@ static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
     BOOLEAN Accepted = FALSE;
     NTSTATUS Status;
 
-    Status = QueryAcceptedLocalAddress(AcceptSocket, &ListenContext->LocalAddress);
+    Status = QueryIpv4LocalAddress(AcceptSocket->ConnectionFile, &ListenContext->LocalAddress);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("QueryAcceptedLocalAddress failed with status 0x%08x\n", Status);
+        DPRINT1("QueryIpv4LocalAddress failed with status 0x%08x\n", Status);
     }
     else
     {
@@ -967,6 +967,9 @@ WskBind(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR LocalAddress, _Reserved_ UL
     NTSTATUS status;
     PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
 
+    HANDLE AddressHandle;
+    PFILE_OBJECT AddressFile;
+    SOCKADDR_IN BoundAddress;
     PTRANSPORT_ADDRESS ta = TdiTransportAddressFromSocketAddress(LocalAddress);
 
     FUNCTION_TRACE;
@@ -985,11 +988,23 @@ WskBind(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR LocalAddress, _Reserved_ UL
     }
 
     status = TdiOpenAddressFile(&Socket->TdiName,
-                                ta, AFD_SHARE_REUSE, &Socket->LocalAddressHandle, &Socket->LocalAddressFile);
-
+                                ta, AFD_SHARE_REUSE, &AddressHandle, &AddressFile);
     ExFreePoolWithTag(ta, TAG_NETIO);
-    if (NT_SUCCESS(status))
-        memcpy(&Socket->LocalAddress, LocalAddress, sizeof(Socket->LocalAddress));
+    if (!NT_SUCCESS(status))
+        goto err_out;
+
+    status = QueryIpv4LocalAddress(AddressFile, &BoundAddress);
+    if (!NT_SUCCESS(status))
+    {
+        ObDereferenceObject(AddressFile);
+        ZwClose(AddressHandle);
+        goto err_out;
+    }
+
+    C_ASSERT(sizeof(Socket->LocalAddress) == sizeof(BoundAddress));
+    RtlCopyMemory(&Socket->LocalAddress, &BoundAddress, sizeof(BoundAddress));
+    Socket->LocalAddressFile = AddressFile;
+    Socket->LocalAddressHandle = AddressHandle;
 
 err_out:
     Irp->IoStatus.Status = status;
@@ -1124,15 +1139,20 @@ WskReleaseTcp(_In_ PWSK_SOCKET SocketParam, _In_ PWSK_DATA_INDICATION DataIndica
 static NTSTATUS WSKAPI
 WskGetLocalAddress(_In_ PWSK_SOCKET SocketParam, _Out_ PSOCKADDR LocalAddress, _Inout_ PIRP Irp)
 {
-    FUNCTION_TRACE;
+    PWSK_SOCKET_INTERNAL Socket = CONTAINING_RECORD(SocketParam, WSK_SOCKET_INTERNAL, Socket);
+    NTSTATUS Status = STATUS_INVALID_DEVICE_STATE;
 
-    UNIMPLEMENTED;
-    if (Irp != NULL)
+    IoSetNextIrpStackLocation(Irp);
+    if (Socket->LocalAddress.sa_family == AF_INET)
     {
-        Irp->IoStatus.Status = STATUS_NOT_IMPLEMENTED;
-        IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+        RtlCopyMemory(LocalAddress, &Socket->LocalAddress, sizeof(Socket->LocalAddress));
+        Status = STATUS_SUCCESS;
     }
-    return STATUS_NOT_IMPLEMENTED;
+
+    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    return STATUS_PENDING;
 }
 
 static NTSTATUS WSKAPI
