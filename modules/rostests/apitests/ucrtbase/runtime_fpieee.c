@@ -66,6 +66,7 @@ static int KeepResultMode;
 static int ConvertMode;
 static int SingleFixResultMode;
 static int DoubleFixResultMode;
+static int ConvertFixResultMode;
 static int RawRecordMode;
 static unsigned char HandlerRecordBytes[112];
 
@@ -143,6 +144,14 @@ static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
             {
                 double FixedResult = 2.5;
                 unsigned int ResultFlags = 1 | (_FpFormatFp64 << 1);
+
+                memcpy((unsigned char *)Record + FPIEEE_RESULT_VALUE_OFFSET, &FixedResult, sizeof(FixedResult));
+                memcpy((unsigned char *)Record + FPIEEE_RESULT_FLAGS_OFFSET, &ResultFlags, sizeof(ResultFlags));
+            }
+            else if (ConvertFixResultMode)
+            {
+                int FixedResult = (int)0x92345678u;
+                unsigned int ResultFlags = 1 | (_FpFormatI32 << 1);
 
                 memcpy((unsigned char *)Record + FPIEEE_RESULT_VALUE_OFFSET, &FixedResult, sizeof(FixedResult));
                 memcpy((unsigned char *)Record + FPIEEE_RESULT_FLAGS_OFFSET, &ResultFlags, sizeof(ResultFlags));
@@ -2211,6 +2220,25 @@ static void TriggerConvertInvalid(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerConvertTruncInvalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long QuietNaNBits = 0x7ff8000000000000ULL;
+
+    __asm__ __volatile__("movsd %[value], %%xmm0\n\t"
+                         "xorl %%eax, %%eax\n\t"
+                         "cvttsd2si %%xmm0, %%eax\n\t"
+                         "movq %%rax, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [value] "m" (QuietNaNBits)
+                         : "rax", "xmm0", "memory");
+#else
+    unsigned long long Output = 0x80000000ULL;
+    StoreDivideSinkBits(Output);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerMemoryConvertInvalid(void)
 {
 #if defined(_M_AMD64)
@@ -3966,6 +3994,7 @@ START_TEST(runtime_fpieee_child)
     ConvertMode = Mode != NULL && strstr(Mode, "cvt") != NULL;
     SingleFixResultMode = Mode != NULL && strstr(Mode, "ssfix") != NULL;
     DoubleFixResultMode = Mode != NULL && strstr(Mode, "sdfix") != NULL;
+    ConvertFixResultMode = Mode != NULL && ConvertMode && strstr(Mode, "fix") != NULL;
     RawRecordMode = Mode != NULL && strstr(Mode, "raw") != NULL;
     if (Mode == NULL)
         _exit(2);
@@ -4142,6 +4171,8 @@ START_TEST(runtime_fpieee_child)
                     TriggerConvert64Invalid();
                 else if (MemoryMode)
                     TriggerMemoryConvertInvalid();
+                else if (TruncMode)
+                    TriggerConvertTruncInvalid();
                 else
                     TriggerConvertInvalid();
             }
@@ -5290,6 +5321,17 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:3:10:1c:10:1:1:0:0:0:0:0:0:0:4004000000000000:0;");
     RunFpieeeCase(ExePath, "divsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:4:10:18:10:1:1:0:0:0:0:0:0:0:4004000000000000:0;");
     RunFpieeeCase(ExePath, "sqrtsdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:1:c000000000000000:0:0:0:0:0:0:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "cvtdfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvtdfixtruncinexactresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:1:3ff8000000000000:0:0:0:1:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvtss2sifixinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvttss2sifixinexactresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvtdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvtdfixtruncinvalidresume", "fp:c0000090:0:0:-1:1:0:0:42:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvtss2sifixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvttss2sifixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:42:10:18:10:1:0:7fc00000:0:0:0:0:0:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvt64fixinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvtss2si64fixinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:92345678:0;");
+    RunFpieeeCase(ExePath, "cvttss2si64fixinexactresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:92345678:0;");
     RunFpieeeCase(ExePath, "sqrtssdirinexactdownexecute", "fp:c000008f:0:0:1:1:1:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtssdirinexactdownkeepresume", "fp:c000008f:0:0:-1:1:1:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:111111113fb504f3:0;");
     RunFpieeeCase(ExePath, "sqrtssdirinexactupexecute", "fp:c000008f:0:0:1:1:2:0:5:1:9:1:1:0:40000000:0:0:0:0:10:0:0:1;");
