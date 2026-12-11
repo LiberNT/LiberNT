@@ -172,4 +172,5 @@ START_TEST(LithuanianUserLabels)
     CheckStringLabel(Module, 807, L"&U\u017everti");
     CheckStringLabel(Module, 809, L"&Bandyti v\u0117l");
     CheckStringLabel(Module, 810, L"T\u0119&sti");
+    CheckStringLabel(Module, 13, L"&Daugiau lang\u0173...");
 }
