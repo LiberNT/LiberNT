@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Не вдалось відключити (код помилки: %lu)."
     IDS_SHV_COLUMN_NAME "Ім'я"
     IDS_SHV_COLUMN_TYPE "Тип"
+    IDS_SHV_COLUMN_ITEMTYPE "Тип"
     IDS_SHV_COLUMN_DISK_CAPACITY "Розмір"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Вільний Розмір"
     IDS_SHV_COLUMN_COMMENTS "Примітки"

@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Gyorselérés megjelenítése"
     IDS_CAB_TITLE "Fájlkezelő"
     IDS_CAB_TITLE_FORMAT "%s - Fájlkezelő"
+    IDS_CAB_HOME "Kezdőlap"
+    IDS_CAB_PINNED "Rögzítettek"
+    IDS_CAB_LOCATION "Hely"
+    IDS_CAB_NEW_FOLDER "Új mappa"
 END

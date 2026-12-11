@@ -112,10 +112,13 @@ public:
     void OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnViewCreated(IExplorerBrowser *browser, IShellView *view);
+    void ApplyViewColors(IShellView *view);
     void OnSelectionChanged();
     HRESULT OnDefaultCommand(IShellView *view);
     void OnNavigationItem(IShellItem *item, BOOL newTab);
     void PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    BOOL DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    void NavigationText(HDC dc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void OnViewEvent(DISPID dispid);
 
     void OnTabSelect(int index) override;
@@ -169,6 +172,8 @@ private:
     void InvokeSelectionVerb(LPCSTR verb);
     void InvokeBackgroundVerb(LPCSTR verb);
     void ShowNewMenu();
+    void CreateNewFolder();
+    void PaintStyledButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &palette);
     void ShowSortMenu();
     void ShowViewMenu();
     void SelectViewMode(UINT index);
@@ -193,6 +198,8 @@ private:
     void UpdatePreview();
     void PlacePanes();
     void PlaceStatusParts();
+    void PaintStatus(HDC dc);
+    static LRESULT CALLBACK StatusProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
     void PaintDropButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &palette);
     void ShowPreviewMessage(UINT id);
     BOOL ShowPreviewHandler(IShellItem *item, PCWSTR path);
@@ -209,20 +216,40 @@ private:
     void ExtendFrame();
     void UpdateWindowIcon();
     void RefreshGlyphs();
+    void CreateFonts();
+    void ApplyFonts();
+    void UpdateFonts();
+    void SizeDropButtons();
     void PaintBackground(HDC dc);
     void FitCommandBar(int width);
     void UpdateViewToggles();
     int CaptionButtonsWidth();
     BOOL ClientCaption();
-    int TabStripHeight() const { return m_Styled ? Scale(40) : 0; }
+    int SidebarWidth() const { return m_Spec && m_NavigationVisible ? Scale(248) : 0; }
+    int TabStripHeight() const { return m_Styled && (!m_Spec || m_TabCount > 1) ? Scale(40) : 0; }
     int AddressBottom() const { return TabStripHeight() + Scale(48); }
-    int CommandBottom() const { return AddressBottom() + Scale(48); }
+    int CommandBottom() const { return AddressBottom() + Scale(m_Spec ? 44 : 48); }
+    void PaintSidebarHead(HDC dc);
+    COLORREF GlassKey();
+    BOOL GlassNavigation();
+    static LRESULT CALLBACK NavigationGlassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id,
+                                                DWORD_PTR data);
+    void SizeToolbarButtons();
+    void ApplyNavigationTitles();
+    int NavigationRoot(IShellItem *item);
+    HICON NavigationIcon(int index, int image);
+    void SetViewToggleSpacing();
+    void FitToWorkArea();
+    BOOL ShowsComputer();
+    void ClearNavigationIcons();
+    void OnSizeStyled();
 
     HWND m_hwnd;
     CabinetTab m_Tabs[CABINET_MAX_TABS];
     int m_TabCount;
     int m_ActiveTab;
     BOOL m_Styled;
+    BOOL m_Spec;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;
@@ -253,12 +280,30 @@ private:
     HIMAGELIST m_Images[8];
     HFONT m_Font;
     HFONT m_TitleFont;
+    HFONT m_IconFont;
+    HFONT m_StrongFont;
+    HFONT m_BodyFont;
+    HFONT m_CaptionFont;
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
-    IShellItem *m_NavigationRoots[8];
+    IShellItem *m_NavigationRoots[40];
     UINT m_NavigationRootCount;
+    HICON m_NavigationIcons[40];
+    int m_NavigationIconImages[40];
+    int m_NavigationIconSize;
+    struct NavigationGlassText
+    {
+        WCHAR Text[64];
+        RECT Rc;
+        HFONT Font;
+        COLORREF Color;
+        UINT Format;
+    } m_NavigationGlassText[48];
+    UINT m_NavigationGlassTextCount;
+    BOOL m_NavigationGlassPrinting;
     UINT m_PinnedCount;
+    UINT m_LocationStart;
     BOOL m_QuickAccess;
     HWND m_FocusSave;
     RECT m_PanelRect;

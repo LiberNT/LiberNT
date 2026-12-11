@@ -27,6 +27,8 @@ extern void func_DesktopThisPCFind(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
+extern void func_DesktopBackgroundMenu(void);
+extern void func_BackgroundStaticVerb(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
 extern void func_DesktopHideUsersFiles(void);
@@ -58,6 +60,9 @@ extern void func_GUIDFromString(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
 extern void func_FolderTileModes(void);
+extern void func_FolderVisualProperties(void);
+extern void func_ComputerFirstPaint(void);
+extern void func_ExplorerBrowserColumns(void);
 extern void func_FolderViewSizeIsolation(void);
 extern void func_ShellImageListInitialization(void);
 extern void func_ImageAssociations(void);
@@ -187,6 +192,8 @@ const struct test winetest_testlist[] =
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
+    { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
+    { "BackgroundStaticVerb", func_BackgroundStaticVerb },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
     { "DesktopHideUsersFiles", func_DesktopHideUsersFiles },
@@ -218,6 +225,9 @@ const struct test winetest_testlist[] =
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
     { "FolderTileModes", func_FolderTileModes },
+    { "FolderVisualProperties", func_FolderVisualProperties },
+    { "ComputerFirstPaint", func_ComputerFirstPaint },
+    { "ExplorerBrowserColumns", func_ExplorerBrowserColumns },
     { "FolderViewSizeIsolation", func_FolderViewSizeIsolation },
     { "ShellImageListInitialization", func_ShellImageListInitialization },
     { "ImageAssociations", func_ImageAssociations },

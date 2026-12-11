@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Ei saa lahti ühendada (Veateade: %lu)."
     IDS_SHV_COLUMN_NAME "Nimi"
     IDS_SHV_COLUMN_TYPE "Tüüp"
+    IDS_SHV_COLUMN_ITEMTYPE "Tüüp"
     IDS_SHV_COLUMN_DISK_CAPACITY "Kogumaht"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Vaba ruumi"
     IDS_SHV_COLUMN_COMMENTS "Kommentaarid"

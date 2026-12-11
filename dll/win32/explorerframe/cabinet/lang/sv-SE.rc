@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Visa Snabbåtkomst"
     IDS_CAB_TITLE "Utforskaren"
     IDS_CAB_TITLE_FORMAT "%s - Utforskaren"
+    IDS_CAB_HOME "Start"
+    IDS_CAB_PINNED "Fästa"
+    IDS_CAB_LOCATION "Plats"
+    IDS_CAB_NEW_FOLDER "Ny mapp"
 END

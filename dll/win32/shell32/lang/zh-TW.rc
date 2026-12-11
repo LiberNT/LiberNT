@@ -950,6 +950,7 @@ BEGIN
 
     IDS_OPEN_VERB "開啟(&O)"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "這個資料夾是空的。"
     IDS_EXPLORE_VERB "檔案總管(&X)"
     IDS_RUNAS_VERB "執行身分..."
     IDS_EDIT_VERB "編輯"
@@ -1065,4 +1066,17 @@ BEGIN
     IDS_FILE_EXPLORER "檔案總管"
     IDS_SEARCHBAND_COMMAND "搜尋"
     IDS_FOLDERSHORTCUT_TYPE "資料夾捷徑"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

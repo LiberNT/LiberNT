@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Mostra l'Accés ràpid"
     IDS_CAB_TITLE "Explorador de fitxers"
     IDS_CAB_TITLE_FORMAT "%s - Explorador de fitxers"
+    IDS_CAB_HOME "Inici"
+    IDS_CAB_PINNED "Fixats"
+    IDS_CAB_LOCATION "Ubicació"
+    IDS_CAB_NEW_FOLDER "Carpeta nova"
 END

@@ -62,3 +62,7 @@
 #define IDS_CAB_PREVIEW_SELECT      12063
 #define IDS_CAB_TITLE               12064
 #define IDS_CAB_TITLE_FORMAT        12065
+#define IDS_CAB_HOME                12066
+#define IDS_CAB_PINNED              12067
+#define IDS_CAB_LOCATION            12068
+#define IDS_CAB_NEW_FOLDER          12069

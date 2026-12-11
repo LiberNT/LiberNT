@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Näytä Pikakäyttö"
     IDS_CAB_TITLE "Resurssienhallinta"
     IDS_CAB_TITLE_FORMAT "%s - Resurssienhallinta"
+    IDS_CAB_HOME "Koti"
+    IDS_CAB_PINNED "Kiinnitetyt"
+    IDS_CAB_LOCATION "Sijainti"
+    IDS_CAB_NEW_FOLDER "Uusi kansio"
 END

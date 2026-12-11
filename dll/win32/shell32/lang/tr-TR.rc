@@ -951,6 +951,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Aç"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Bu klasör boş."
     IDS_EXPLORE_VERB "A&raştır"
     IDS_RUNAS_VERB "Birlikte Aç..."
     IDS_EDIT_VERB "Düzenle"
@@ -1065,4 +1066,17 @@ BEGIN
     IDS_FILE_EXPLORER "Dosya Gezgini"
     IDS_SEARCHBAND_COMMAND "Ara"
     IDS_FOLDERSHORTCUT_TYPE "Klasör kısayolu"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

@@ -942,6 +942,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Ouvrir"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Ce dossier est vide."
     IDS_EXPLORE_VERB "E&xplorer"
     IDS_RUNAS_VERB "Exécuter en tant que..."
     IDS_EDIT_VERB "Éditer"
@@ -1056,4 +1057,17 @@ BEGIN
     IDS_FILE_EXPLORER "Explorateur de fichiers"
     IDS_SEARCHBAND_COMMAND "Rechercher"
     IDS_FOLDERSHORTCUT_TYPE "Raccourci vers un dossier"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "&Grandes icônes"
+    IDS_DESKMENU_MEDIUMICONS "Icônes &moyennes"
+    IDS_DESKMENU_SMALLICONS "&Petites icônes"
+    IDS_DESKMENU_AUTOARRANGE "&Organisation automatique des icônes"
+    IDS_DESKMENU_ALIGNTOGRID "&Aligner les icônes sur la grille"
+    IDS_DESKMENU_SHOWICONS "Afficher les icônes du &Bureau"
+    IDS_DESKMENU_SORTBY "T&rier par"
+    IDS_DESKMENU_DISPLAY "Paramètres d'a&ffichage"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonnaliser"
 END
