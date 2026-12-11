@@ -465,9 +465,9 @@ InterpretInteractive(VOID)
     WCHAR input_line[MAX_STRING_SIZE];
     LPWSTR args_vector[MAX_ARGS_COUNT];
     DWORD dwArgCount = 0, i, len;
-    BOOL bWhiteSpace = TRUE;
+    BOOL bWhiteSpace;
     BOOL bDone = FALSE;
-    BOOL bInQuotes = FALSE;
+    BOOL bInQuotes;
     LPWSTR ptr, pStartQuote, pEndQuote;
     DWORD dwError = ERROR_SUCCESS;
 
@@ -475,6 +475,8 @@ InterpretInteractive(VOID)
     {
         dwArgCount = 0;
         memset(args_vector, 0, sizeof(args_vector));
+        bWhiteSpace = TRUE;
+        bInQuotes = FALSE;
 
         /* Shown just before the input where the user places commands */
         if (g_pszMachine)
@@ -524,6 +526,9 @@ InterpretInteractive(VOID)
                 }
             }
         }
+
+        if (!dwArgCount)
+            continue;
 
         dwError = InterpretCommand(args_vector, dwArgCount, &bDone);
         if ((dwError != ERROR_SUCCESS) && (dwError != ERROR_SUPPRESS_OUTPUT))
