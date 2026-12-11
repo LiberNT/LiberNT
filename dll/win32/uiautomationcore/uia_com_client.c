@@ -1048,9 +1048,12 @@ static int uia_com_event_handler_id_compare(const void *key, const struct rb_ent
 }
 
 struct uia_com_event {
+    LONG ref;
     DWORD git_cookie;
     HUIAEVENT event;
     BOOL from_cui8;
+    BOOL text_edit_handler;
+    enum TextEditChangeType text_edit_change_type;
 
     struct rb_tree focus_hwnd_map;
     struct list event_handler_map_list_entry;
@@ -1159,7 +1162,7 @@ static void uia_com_focus_win_event_handler(HUIANODE node, HWND hwnd, struct uia
 
 static HRESULT uia_com_focus_win_event_msaa_callback(struct uia_event *event, void *user_data)
 {
-    struct uia_event_args args = { { EventArgsType_Simple, UIA_AutomationFocusChangedEventId }, 0 };
+    struct uia_event_args args = { .simple_args = { EventArgsType_Simple, UIA_AutomationFocusChangedEventId } };
     HUIANODE node = (HUIANODE)user_data;
 
     /* Only match desktop events. */
@@ -1462,6 +1465,14 @@ exit:
     return hr;
 }
 
+static void uia_com_event_release(void *context)
+{
+    struct uia_com_event *event = context;
+
+    if (!InterlockedDecrement(&event->ref))
+        free(event);
+}
+
 static void uia_event_handler_destroy(struct uia_com_event *event)
 {
     list_remove(&event->event_handler_map_list_entry);
@@ -1470,7 +1481,7 @@ static void uia_event_handler_destroy(struct uia_com_event *event)
         UiaRemoveEvent(event->event);
     if (event->git_cookie)
         unregister_interface_in_git(event->git_cookie);
-    free(event);
+    uia_com_event_release(event);
 }
 
 static void uia_event_handler_map_entry_destroy(struct uia_event_handler_map_entry *entry)
@@ -1522,6 +1533,9 @@ static HRESULT uia_com_event_callback(struct uia_event *event, struct uia_event_
     /* Nothing matches the cache request view condition, do nothing. */
     if (!cache_req)
         return S_OK;
+    if (com_event->text_edit_handler && (args->simple_args.Type != EventArgsType_TextEditTextChanged ||
+            args->text_edit_args.TextEditChangeType != com_event->text_edit_change_type))
+        return S_OK;
 
     /* create_uia_element_from_cache_req frees the passed in BSTR. */
     tree_struct2 = SysAllocString(tree_struct);
@@ -1530,7 +1544,20 @@ static HRESULT uia_com_event_callback(struct uia_event *event, struct uia_event_
     if (FAILED(hr))
         return hr;
 
-    switch (event->event_id)
+    if (com_event->text_edit_handler)
+    {
+        IUIAutomationTextEditTextChangedEventHandler *handler;
+
+        hr = get_interface_in_git(&IID_IUIAutomationTextEditTextChangedEventHandler, com_event->git_cookie,
+                (IUnknown **)&handler);
+        if (SUCCEEDED(hr))
+        {
+            hr = IUIAutomationTextEditTextChangedEventHandler_HandleTextEditTextChangedEvent(handler, elem,
+                    args->text_edit_args.TextEditChangeType, args->text_edit_args.pTextChange);
+            IUIAutomationTextEditTextChangedEventHandler_Release(handler);
+        }
+    }
+    else switch (event->event_id)
     {
     case UIA_AutomationFocusChangedEventId:
     {
@@ -9337,7 +9364,8 @@ static HRESULT WINAPI uia_iface_CreateNotCondition(IUIAutomation6 *iface, IUIAut
 }
 
 static HRESULT uia_add_com_event_handler(IUIAutomation6 *iface, EVENTID event_id, IUIAutomationElement *elem,
-        enum TreeScope scope, IUIAutomationCacheRequest *cache_req, REFIID handler_riid, IUnknown *handler_unk)
+        enum TreeScope scope, IUIAutomationCacheRequest *cache_req, REFIID handler_riid, IUnknown *handler_unk,
+        enum TextEditChangeType text_edit_change_type)
 {
     struct UiaCacheRequest *cache_req_struct;
     struct uia_com_event *com_event = NULL;
@@ -9370,7 +9398,10 @@ static HRESULT uia_add_com_event_handler(IUIAutomation6 *iface, EVENTID event_id
         goto exit;
     }
 
+    com_event->ref = 1;
     com_event->from_cui8 = element->from_cui8;
+    com_event->text_edit_handler = IsEqualIID(handler_riid, &IID_IUIAutomationTextEditTextChangedEventHandler);
+    com_event->text_edit_change_type = text_edit_change_type;
     list_init(&com_event->event_handler_map_list_entry);
     uia_hwnd_map_init(&com_event->focus_hwnd_map);
 
@@ -9383,8 +9414,9 @@ static HRESULT uia_add_com_event_handler(IUIAutomation6 *iface, EVENTID event_id
     if (FAILED(hr))
         goto exit;
 
+    InterlockedIncrement(&com_event->ref);
     hr = uia_add_clientside_event(element->node, event_id, scope, NULL, 0, cache_req_struct, runtime_id,
-            uia_com_event_callback, (void *)com_event, &com_event->event);
+            uia_com_event_callback, com_event, uia_com_event_release, &com_event->event);
     if (FAILED(hr))
         goto exit;
 
@@ -9422,7 +9454,8 @@ static HRESULT WINAPI uia_iface_AddAutomationEventHandler(IUIAutomation6 *iface,
     if (FAILED(hr))
         return hr;
 
-    hr = uia_add_com_event_handler(iface, event_id, elem, scope, cache_req, &IID_IUIAutomationEventHandler, handler_unk);
+    hr = uia_add_com_event_handler(iface, event_id, elem, scope, cache_req, &IID_IUIAutomationEventHandler, handler_unk,
+            TextEditChangeType_None);
     IUnknown_Release(handler_unk);
 
     return hr;
@@ -9528,7 +9561,7 @@ static HRESULT WINAPI uia_iface_AddFocusChangedEventHandler(IUIAutomation6 *ifac
     }
 
     hr = uia_add_com_event_handler(iface, UIA_AutomationFocusChangedEventId, elem, TreeScope_Subtree, cache_req,
-            &IID_IUIAutomationFocusChangedEventHandler, handler_unk);
+            &IID_IUIAutomationFocusChangedEventHandler, handler_unk, TextEditChangeType_None);
     IUIAutomationElement_Release(elem);
     IUnknown_Release(handler_unk);
 
@@ -10018,15 +10051,45 @@ static HRESULT WINAPI uia_iface_AddTextEditTextChangedEventHandler(IUIAutomation
         enum TreeScope scope, enum TextEditChangeType change_type, IUIAutomationCacheRequest *cache_req,
         IUIAutomationTextEditTextChangedEventHandler *handler)
 {
-    FIXME("%p, %p, %#x, %d, %p, %p: stub\n", iface, elem, scope, change_type, cache_req, handler);
-    return E_NOTIMPL;
+    IUnknown *handler_unk;
+    HRESULT hr;
+
+    TRACE("%p, %p, %#x, %d, %p, %p\n", iface, elem, scope, change_type, cache_req, handler);
+
+    if (!elem || !handler)
+        return E_POINTER;
+    if (elem->lpVtbl != (const IUIAutomationElementVtbl *)&uia_element_vtbl ||
+            change_type < TextEditChangeType_None || change_type > TextEditChangeType_AutoComplete)
+        return E_INVALIDARG;
+    hr = IUIAutomationTextEditTextChangedEventHandler_QueryInterface(handler, &IID_IUnknown,
+            (void **)&handler_unk);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_add_com_event_handler(iface, UIA_TextEdit_TextChangedEventId, elem, scope, cache_req,
+            &IID_IUIAutomationTextEditTextChangedEventHandler, handler_unk, change_type);
+    IUnknown_Release(handler_unk);
+    return hr;
 }
 
 static HRESULT WINAPI uia_iface_RemoveTextEditTextChangedEventHandler(IUIAutomation6 *iface, IUIAutomationElement *elem,
         IUIAutomationTextEditTextChangedEventHandler *handler)
 {
-    FIXME("%p, %p, %p: stub\n", iface, elem, handler);
-    return E_NOTIMPL;
+    IUnknown *handler_unk;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p\n", iface, elem, handler);
+
+    if (!elem || !handler)
+        return S_OK;
+    if (elem->lpVtbl != (const IUIAutomationElementVtbl *)&uia_element_vtbl)
+        return E_INVALIDARG;
+    hr = IUIAutomationTextEditTextChangedEventHandler_QueryInterface(handler, &IID_IUnknown,
+            (void **)&handler_unk);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_remove_com_event_handler(UIA_TextEdit_TextChangedEventId, elem, handler_unk);
+    IUnknown_Release(handler_unk);
+    return hr;
 }
 
 /* IUIAutomation4 methods */

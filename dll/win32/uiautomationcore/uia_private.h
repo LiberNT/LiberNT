@@ -115,7 +115,11 @@ static inline struct uia_provider *impl_from_IWineUiaProvider(IWineUiaProvider *
 
 struct uia_event_args
 {
-    struct UiaEventArgs simple_args;
+    union
+    {
+        struct UiaEventArgs simple_args;
+        struct UiaTextEditTextChangedEventArgs text_edit_args;
+    };
     LONG ref;
 };
 
@@ -150,6 +154,7 @@ struct uia_event
             struct UiaCacheRequest cache_req;
             HRESULT (*event_callback)(struct uia_event *, struct uia_event_args *, SAFEARRAY *, BSTR);
             void *callback_data;
+            void (*callback_data_release)(void *);
 
             struct rb_tree win_event_hwnd_map;
             BOOL event_thread_started;
@@ -262,7 +267,7 @@ HRESULT uia_event_add_serverside_event_adviser(IWineUiaEvent *serverside_event, 
 HRESULT uia_event_advise_node(struct uia_event *event, HUIANODE node);
 HRESULT uia_add_clientside_event(HUIANODE huianode, EVENTID event_id, enum TreeScope scope, PROPERTYID *prop_ids,
         int prop_ids_count, struct UiaCacheRequest *cache_req, SAFEARRAY *rt_id, UiaWineEventCallback *cback,
-        void *cback_data, HUIAEVENT *huiaevent);
+        void *cback_data, void (*release)(void *), HUIAEVENT *huiaevent);
 HRESULT uia_event_invoke(HUIANODE node, HUIANODE nav_start_node, struct uia_event_args *args,
         struct uia_event *event);
 HRESULT uia_event_check_node_within_event_scope(struct uia_event *event, HUIANODE node, SAFEARRAY *rt_id,

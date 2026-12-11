@@ -5309,15 +5309,15 @@ static IUIAutomationEventHandlerVtbl cache_event_vtbl =
 };
 static IUIAutomationEventHandler cache_event_handler = {&cache_event_vtbl};
 
-static DWORD wait_for_cached_pattern_event(void)
+static DWORD wait_for_uia_test_event(HANDLE event, DWORD timeout)
 {
-    ULONGLONG deadline = GetTickCount64() + 5000;
+    ULONGLONG deadline = GetTickCount64() + timeout;
     DWORD result;
     MSG msg;
 
     do
     {
-        result = MsgWaitForMultipleObjects(1, &cached_pattern_event, FALSE, 100, QS_ALLINPUT);
+        result = MsgWaitForMultipleObjects(1, &event, FALSE, 100, QS_ALLINPUT);
         if (result == WAIT_OBJECT_0 || result == WAIT_FAILED)
             return result;
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
@@ -5429,7 +5429,7 @@ static void test_pattern_cache_paths(IUIAutomation *uia, HWND hwnd)
 
             hr = UiaRaiseAutomationEvent(&Root.IRawElementProviderSimple_iface, UIA_Invoke_InvokedEventId);
             ok(hr == S_OK, "Raising the cached pattern event returned %#lx\n", hr);
-            wait = wait_for_cached_pattern_event();
+            wait = wait_for_uia_test_event(cached_pattern_event, 5000);
             ok(wait == WAIT_OBJECT_0, "Waiting for the cached pattern event returned %#lx\n", wait);
             if (wait == WAIT_OBJECT_0)
                 ok(cached_pattern_event_id == UIA_Invoke_InvokedEventId && event_pattern_result == S_OK && event_has_pattern,
@@ -13012,11 +13012,11 @@ static void run_remote_text_client(HWND server)
     CoUninitialize();
 }
 
-static void run_remote_text_server(HWND hwnd)
+static void run_uia_test_client(HWND hwnd, const WCHAR *selector)
 {
     STARTUPINFOW startup = {sizeof(startup)};
     PROCESS_INFORMATION process;
-    WCHAR exe[MAX_PATH], command[MAX_PATH + 75];
+    WCHAR exe[MAX_PATH], command[MAX_PATH + 80];
     DWORD length, result, exit_code;
     ULONGLONG deadline;
     MSG msg;
@@ -13027,12 +13027,7 @@ static void run_remote_text_server(HWND hwnd)
     if (!length || length >= ARRAY_SIZE(exe))
         return;
 
-    set_tree(hwnd, TRUE);
-    show_native_text = show_native_text2 = show_text_child = TRUE;
-    native_text_status = text_child_status = S_OK;
-    native_text_range_refs = 1;
-    native_caret_active = TRUE;
-    _snwprintf(command, ARRAY_SIZE(command), L"\"%ls\" TextPatternsRemote client %p", exe, (void *)hwnd);
+    _snwprintf(command, ARRAY_SIZE(command), L"\"%ls\" %ls client %p", exe, selector, (void *)hwnd);
     started = CreateProcessW(NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process);
     ok(started, "Starting the separate UI Automation client failed with %lu.\n", GetLastError());
     if (started)
@@ -13065,6 +13060,16 @@ static void run_remote_text_server(HWND hwnd)
         }
         CloseHandle(process.hProcess);
     }
+}
+
+static void run_remote_text_server(HWND hwnd)
+{
+    set_tree(hwnd, TRUE);
+    show_native_text = show_native_text2 = show_text_child = TRUE;
+    native_text_status = text_child_status = S_OK;
+    native_text_range_refs = 1;
+    native_caret_active = TRUE;
+    run_uia_test_client(hwnd, L"TextPatternsRemote");
     show_native_text = show_native_text2 = show_text_child = FALSE;
 }
 
@@ -13274,6 +13279,232 @@ START_TEST(TextEditPattern)
         IUIAutomation_Release(uia);
     }
     CoUninitialize();
+}
+
+static HANDLE text_edit_event;
+static LONG text_edit_event_count;
+static enum TextEditChangeType text_edit_event_type;
+
+static HRESULT WINAPI text_edit_event_qi(IUIAutomationTextEditTextChangedEventHandler *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationTextEditTextChangedEventHandler))
+        return E_NOINTERFACE;
+    *out = iface;
+    IUIAutomationTextEditTextChangedEventHandler_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI text_edit_event_addref(IUIAutomationTextEditTextChangedEventHandler *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI text_edit_event_release(IUIAutomationTextEditTextChangedEventHandler *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI text_edit_event_invoke(IUIAutomationTextEditTextChangedEventHandler *iface,
+        IUIAutomationElement *element, enum TextEditChangeType type, SAFEARRAY *data)
+{
+    const WCHAR *expected = type == TextEditChangeType_Composition ? L"abc" : L"";
+    LONG lower = -1, upper = -1;
+    VARTYPE vt = VT_EMPTY;
+    BSTR value = NULL;
+    HRESULT hr;
+
+    ok(element != NULL, "The TextEdit event did not include its sender.\n");
+    if (element)
+        check_cached_name(element, L"Root");
+    ok(data != NULL, "The TextEdit event did not include its payload.\n");
+    if (data)
+    {
+        hr = SafeArrayGetVartype(data, &vt);
+        ok(hr == S_OK && vt == VT_BSTR, "The event payload type returned %#lx, %u.\n", hr, vt);
+        hr = SafeArrayGetLBound(data, 1, &lower);
+        ok(hr == S_OK, "Getting the event payload lower bound returned %#lx.\n", hr);
+        hr = SafeArrayGetUBound(data, 1, &upper);
+        ok(hr == S_OK && upper == lower, "The event payload range returned %#lx, %ld through %ld.\n",
+                hr, lower, upper);
+        if (vt == VT_BSTR)
+        {
+            hr = SafeArrayGetElement(data, &lower, &value);
+            ok(hr == S_OK && value && !lstrcmpW(value, expected),
+                    "TextEdit event type %u returned %#lx, %s, expected %s.\n",
+                    type, hr, wine_dbgstr_w(value), wine_dbgstr_w(expected));
+            SysFreeString(value);
+        }
+    }
+    text_edit_event_type = type;
+    InterlockedIncrement(&text_edit_event_count);
+    SetEvent(text_edit_event);
+    return S_OK;
+}
+
+static IUIAutomationTextEditTextChangedEventHandlerVtbl text_edit_event_vtbl =
+{
+    text_edit_event_qi,
+    text_edit_event_addref,
+    text_edit_event_release,
+    text_edit_event_invoke,
+};
+
+static IUIAutomationTextEditTextChangedEventHandler text_edit_event_handler = {&text_edit_event_vtbl};
+
+static HRESULT raise_test_text_edit_event(enum TextEditChangeType type, const WCHAR *text)
+{
+    SAFEARRAY *data = SafeArrayCreateVector(VT_BSTR, 0, 1);
+    BSTR value = SysAllocString(text);
+    LONG index = 0;
+    HRESULT hr = E_OUTOFMEMORY;
+
+    if (data && value)
+    {
+        hr = SafeArrayPutElement(data, &index, value);
+        if (SUCCEEDED(hr))
+            hr = UiaRaiseTextEditTextChangedEvent(&Root.IRawElementProviderSimple_iface, type, data);
+    }
+    SysFreeString(value);
+    SafeArrayDestroy(data);
+    return hr;
+}
+
+static LRESULT WINAPI text_edit_event_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_APP)
+    {
+        enum TextEditChangeType type = (enum TextEditChangeType)wparam;
+
+        return raise_test_text_edit_event(type, type == TextEditChangeType_CompositionFinalized ? L"" : L"abc");
+    }
+    return TestWndProc(hwnd, msg, wparam, lparam);
+}
+
+static HRESULT request_text_edit_event(HWND hwnd, enum TextEditChangeType type)
+{
+    DWORD_PTR result;
+
+    if (!SendMessageTimeoutW(hwnd, WM_APP, type, 0, SMTO_ABORTIFHUNG, 5000, &result))
+        return E_FAIL;
+    return (HRESULT)result;
+}
+
+static void test_text_edit_events(IUIAutomation3 *uia, HWND hwnd)
+{
+    IUIAutomationElement *root = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    DWORD wait;
+    HRESULT hr, composition, finalized;
+
+    hr = IUIAutomation3_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting the TextEdit event root returned %#lx, %p.\n", hr, root);
+    if (!root)
+        goto done;
+    hr = IUIAutomation3_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating the TextEdit event cache returned %#lx, %p.\n", hr, request);
+    if (!request)
+        goto done;
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_NamePropertyId);
+    ok(hr == S_OK, "Adding Name to the TextEdit event cache returned %#lx.\n", hr);
+    text_edit_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(text_edit_event != NULL, "Creating TextEdit event synchronization failed.\n");
+    if (!text_edit_event)
+        goto done;
+
+    hr = request_text_edit_event(hwnd, TextEditChangeType_Composition);
+    ok(hr == S_OK, "Raising a TextEdit event without a listener returned %#lx.\n", hr);
+    composition = IUIAutomation3_AddTextEditTextChangedEventHandler(uia, root, TreeScope_Element,
+            TextEditChangeType_Composition, request, &text_edit_event_handler);
+    ok(composition == S_OK, "Registering a composition listener returned %#lx.\n", composition);
+    finalized = IUIAutomation3_AddTextEditTextChangedEventHandler(uia, root, TreeScope_Element,
+            TextEditChangeType_CompositionFinalized, request, &text_edit_event_handler);
+    ok(finalized == S_OK, "Registering a composition-finalized listener returned %#lx.\n", finalized);
+    if (SUCCEEDED(composition) && SUCCEEDED(finalized))
+    {
+        hr = request_text_edit_event(hwnd, TextEditChangeType_Composition);
+        ok(hr == S_OK, "Raising a composition event returned %#lx.\n", hr);
+        wait = wait_for_uia_test_event(text_edit_event, 5000);
+        ok(wait == WAIT_OBJECT_0 && text_edit_event_type == TextEditChangeType_Composition,
+                "The composition event wait returned %#lx, type %u.\n", wait, text_edit_event_type);
+        hr = request_text_edit_event(hwnd, TextEditChangeType_CompositionFinalized);
+        ok(hr == S_OK, "Raising a finalized composition event returned %#lx.\n", hr);
+        wait = wait_for_uia_test_event(text_edit_event, 5000);
+        ok(wait == WAIT_OBJECT_0 && text_edit_event_type == TextEditChangeType_CompositionFinalized,
+                "The finalized composition event wait returned %#lx, type %u.\n", wait, text_edit_event_type);
+        hr = request_text_edit_event(hwnd, TextEditChangeType_AutoCorrect);
+        ok(hr == S_OK, "Raising a change without a matching listener returned %#lx.\n", hr);
+        wait = wait_for_uia_test_event(text_edit_event, 500);
+        ok(wait == WAIT_TIMEOUT && InterlockedCompareExchange(&text_edit_event_count, 0, 0) == 2,
+                "An unregistered change returned %#lx and %ld events.\n", wait, text_edit_event_count);
+    }
+    if (SUCCEEDED(composition) || SUCCEEDED(finalized))
+    {
+        hr = IUIAutomation3_RemoveTextEditTextChangedEventHandler(uia, root, &text_edit_event_handler);
+        ok(hr == S_OK, "Removing the TextEdit event handler returned %#lx.\n", hr);
+        hr = request_text_edit_event(hwnd, TextEditChangeType_Composition);
+        ok(hr == S_OK, "Raising a TextEdit event after removal returned %#lx.\n", hr);
+        wait = wait_for_uia_test_event(text_edit_event, 500);
+        ok(wait == WAIT_TIMEOUT, "Waiting for a removed listener returned %#lx.\n", wait);
+    }
+
+done:
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (root)
+        IUIAutomationElement_Release(root);
+}
+
+START_TEST(TextEditEvents)
+{
+    WNDCLASSW wc = {0};
+    IUIAutomation3 *uia = NULL;
+    char **args;
+    HWND hwnd;
+    BOOL client;
+    HRESULT hr;
+
+    client = winetest_get_mainargs(&args) >= 4 && !strcmp(args[2], "client");
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "Initializing COM returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation3, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation 3 returned %#lx, %p.\n", hr, uia);
+    if (uia && client)
+        test_text_edit_events(uia, (HWND)(UINT_PTR)strtoull(args[3], NULL, 16));
+    else if (uia)
+    {
+        wc.lpfnWndProc = text_edit_event_wndproc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"TextEditEventsTest";
+        RegisterClassW(&wc);
+        hwnd = CreateWindowW(wc.lpszClassName, L"TextEdit events", WS_POPUP | WS_VISIBLE, 40, 40, 120, 100, NULL,
+                NULL, wc.hInstance, NULL);
+        ok(!!hwnd, "Creating the TextEdit event window failed.\n");
+        if (hwnd)
+        {
+            set_tree(hwnd, FALSE);
+            show_text_edit = TRUE;
+            hr = UiaRaiseTextEditTextChangedEvent(NULL, TextEditChangeType_Composition, NULL);
+            ok(hr == E_INVALIDARG, "Raising a TextEdit event without a provider returned %#lx.\n", hr);
+            hr = UiaRaiseTextEditTextChangedEvent(&Root.IRawElementProviderSimple_iface,
+                    TextEditChangeType_Composition, NULL);
+            ok(hr == S_OK, "Raising a TextEdit event without data returned %#lx.\n", hr);
+            hr = request_text_edit_event(hwnd, -1);
+            ok(hr == E_INVALIDARG, "Raising an unknown TextEdit change type returned %#lx.\n", hr);
+            test_text_edit_events(uia, hwnd);
+            run_uia_test_client(hwnd, L"TextEditEvents");
+            show_text_edit = FALSE;
+            DestroyWindow(hwnd);
+        }
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    }
+    if (uia)
+        IUIAutomation3_Release(uia);
+    CoUninitialize();
+    if (text_edit_event)
+        CloseHandle(text_edit_event);
 }
 
 static void check_typed_synchronized_input(IUIAutomationSynchronizedInputPattern *pattern)
