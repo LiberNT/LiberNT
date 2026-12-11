@@ -1108,32 +1108,34 @@ Done:
 static VOID
 TestWrappedTitle(VOID)
 {
-    static const WCHAR Title[] = L"Choose a fit for your desktop image", Detail[] = L"How the picture fills the screen";
+    static const WCHAR Title[] = L"Pressing the power button will make my PC";
     SETTINGS Settings;
     HWND Combo = NULL, Select = NULL;
     RECT Box;
     LONG Middle, Top, Bottom, Column;
-    INT TitleLines, DetailLines;
+    INT TitleLines;
     HDC Dc;
     UINT Dpi;
 
-    if (!OpenSettings(L"ms-settings:personalization-background", &Settings) || !Settings.Window)
+    if (!OpenSettings(L"ms-settings:powersleep", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
-    while ((Combo = FindWindowExW(Settings.Window, Combo, L"ComboBox", NULL)) != NULL)
+    while (!Select && (Combo = FindWindowExW(Settings.Window, Combo, L"ComboBox", NULL)) != NULL)
     {
-        if (SendMessageW(Combo, CB_GETCOUNT, 0, 0) == 5)
+        WCHAR First[64] = L"";
+
+        if (SendMessageW(Combo, CB_GETCOUNT, 0, 0) == 4 && SendMessageW(Combo, CB_GETLBTEXTLEN, 0, 0) < _countof(First) &&
+            SendMessageW(Combo, CB_GETLBTEXT, 0, (LPARAM)First) > 0 && !lstrcmpW(First, L"Do nothing"))
             Select = Combo;
     }
-    ok(Select != NULL, "The Background page shows no fit drop-down\n");
+    ok(Select != NULL, "The Power page shows no power button drop-down\n");
     if (!Select)
         goto Done;
     GetWindowRect(Select, &Box);
     MapWindowPoints(NULL, Settings.Window, (POINT *)&Box, 2);
     Column = Box.left - DIP(16) - (Settings.Left + DIP(52));
     TitleLines = WrappedText(Title, Dpi, 14, Column);
-    DetailLines = WrappedText(Detail, Dpi, 12, Column);
-    ok(TitleLines >= 2, "The fit title fits on %d line\n", TitleLines);
+    ok(TitleLines >= 2, "The power button title fits on %d line\n", TitleLines);
     Middle = (Box.top + Box.bottom) / 2;
     Dc = GetDC(Settings.Window);
     for (Top = Middle; Top > 0 && GetPixel(Dc, Settings.Left + DIP(10), Top - 1) != Settings.Page; Top--)
@@ -1142,9 +1144,8 @@ TestWrappedTitle(VOID)
          Bottom++)
         ;
     ReleaseDC(Settings.Window, Dc);
-    ok(Bottom - Top == max(DIP(64), DIP(12) + TitleLines * DIP(20) + DIP(1) + DetailLines * DIP(16) + DIP(12)),
-       "The fit row is %ld high instead of 12 + %d title lines of 20 + 1 + %d lines of 16 + 12\n", Bottom - Top,
-       TitleLines, DetailLines);
+    ok(Bottom - Top == max(DIP(64), DIP(12) + TitleLines * DIP(20) + DIP(12)),
+       "The power button row is %ld high instead of 12 + %d title lines of 20 + 12\n", Bottom - Top, TitleLines);
 Done:
     CloseSettings(&Settings);
 }
@@ -1390,7 +1391,6 @@ CheckNavSelection(PCWSTR Theme, BOOL Highlight, BOOL Exact)
                        labs((LONG)GetBValue(Under) - GetBValue(Want)) <= 3,
                    "Under %ls the selected navigation item shows 0x%06lx over the sidebar's 0x%06lx instead of the spec's "
                    "--fill-subtle-selected 0x%06lx\n", Theme, Under, Beside, Want);
-            }
                 if (Colors.SpecSelection)
                 {
                     COLORREF Icon = CLR_INVALID, IconBack;
@@ -1422,6 +1422,7 @@ CheckNavSelection(PCWSTR Theme, BOOL Highlight, BOOL Exact)
                        "Under %ls the selected navigation icon is drawn in 0x%06lx instead of the spec's --accent-text "
                        "0x%06lx\n", Theme, Icon, Colors.Link);
                 }
+            }
         }
     }
     if (Settings.Window)

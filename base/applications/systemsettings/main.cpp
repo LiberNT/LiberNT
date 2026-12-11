@@ -34,6 +34,7 @@ using namespace ShellFrame;
 #define IDC_CRUMBS 105
 #define IDC_ROW_FIRST 1000
 #define BAR_ACTION (-2)
+#define GALLERY_CELL (100 + 6 + 15)
 #define TIMER_REFRESH 1
 #define TIMER_SETTING 2
 #define TIMER_SCROLL 3
@@ -41,6 +42,14 @@ using namespace ShellFrame;
 #define WM_SETTINGS_NAVIGATE (WM_APP + 17)
 
 HINSTANCE Instance;
+
+enum class PanelText
+{
+    Title,
+    Label,
+    Button,
+    Heading
+};
 
 struct RowPlace
 {
@@ -1053,6 +1062,7 @@ protected:
                 if (m_SearchFont)
                     DeleteObject(m_SearchFont);
                 m_SearchFont = NULL;
+                FreePanelFonts();
                 DestroyControls();
                 if (m_CardBrush)
                     DeleteObject(m_CardBrush);
@@ -1165,7 +1175,7 @@ private:
 
     int ContentLeft() const
     {
-        return PanelLeft() + m_Theme.Scale(44) + (ContentSpace() - min(ContentSpace(), m_Theme.Scale(800))) / 2;
+        return PanelLeft() + m_Theme.Scale(44) + (ContentSpace() - min(ContentSpace(), m_Theme.Scale(m_ContentWidth))) / 2;
     }
 
     int PanelLeft() const { return m_Theme.SidebarWidth(); }
@@ -1173,7 +1183,7 @@ private:
 
     int ContentRight() const
     {
-        return ContentLeft() + min(ContentSpace(), m_Theme.Scale(800));
+        return ContentLeft() + min(ContentSpace(), m_Theme.Scale(m_ContentWidth));
     }
 
 
@@ -1206,9 +1216,20 @@ private:
         {
             for (size_t r = 0; r < m_Groups[g].Rows.size(); r++)
             {
-                if (m_Groups[g].Rows[r].Image)
-                    DestroyIcon(m_Groups[g].Rows[r].Image);
-                m_Groups[g].Rows[r].Image = NULL;
+                SettingRow &row = m_Groups[g].Rows[r];
+
+                if (row.Image)
+                    DestroyIcon(row.Image);
+                row.Image = NULL;
+                if (row.Picture)
+                    DeleteObject(row.Picture);
+                row.Picture = NULL;
+                for (HBITMAP picture : row.Pictures)
+                {
+                    if (picture)
+                        DeleteObject(picture);
+                }
+                row.Pictures.clear();
             }
         }
     }
@@ -1233,6 +1254,7 @@ private:
         if (page.Title.empty() && info)
             page.Title = Str(info->Title);
         m_Title = page.Title;
+        m_ContentWidth = page.Width;
         m_Groups.swap(page.Groups);
         if (resetScroll)
         {
@@ -1336,6 +1358,14 @@ private:
                 return rc.bottom + m_Theme.Scale(28);
             }
             case RowKind::Choice:
+                if (row.Style == ChoiceStyle::Gallery)
+                {
+                    int columns, tileWidth, lines;
+
+                    GalleryGeometry(width, &columns, &tileWidth);
+                    lines = (GalleryCells(row, columns) + columns - 1) / columns;
+                    return lines ? lines * m_Theme.Scale(GALLERY_CELL) + (lines - 1) * m_Theme.Scale(14) : 0;
+                }
                 if (row.Style == ChoiceStyle::Swatches && !row.Options.empty())
                 {
                     int perLine = SwatchesPerLine(row, width), lines = ((int)row.Options.size() + perLine - 1) / perLine;
@@ -1381,6 +1411,284 @@ private:
         }
     }
 
+    void GalleryGeometry(int width, int *columns, int *tileWidth) const
+    {
+        int gap = m_Theme.Scale(12);
+
+        *columns = max(1, (width + gap) / (m_Theme.Scale(162) + gap));
+        *tileWidth = max(1, (width - gap * (*columns - 1)) / *columns);
+    }
+
+    static int GalleryTotal(const SettingRow &row)
+    {
+        return (int)row.Options.size() + (row.Action.empty() ? 0 : 1);
+    }
+
+    static int GalleryCells(const SettingRow &row, int columns)
+    {
+        int cells = GalleryTotal(row);
+
+        return row.Lines > 0 && !row.Checked ? min(cells, row.Lines * columns) : cells;
+    }
+
+    void LayoutGallery(const SettingRow &row, RowPlace &place)
+    {
+        const RECT &rc = place.Box;
+        int columns, tileWidth, gap = m_Theme.Scale(12), cells, add = row.Action.empty() ? 0 : 1;
+
+        GalleryGeometry(rc.right - rc.left, &columns, &tileWidth);
+        cells = GalleryCells(row, columns);
+        place.Options.clear();
+        place.Actions.clear();
+        SetRectEmpty(&place.Control);
+        for (int i = 0; i < cells; i++)
+        {
+            RECT cell;
+
+            cell.left = rc.left + (i % columns) * (tileWidth + gap);
+            cell.top = rc.top + (i / columns) * (m_Theme.Scale(GALLERY_CELL) + m_Theme.Scale(14));
+            cell.right = cell.left + tileWidth;
+            cell.bottom = cell.top + m_Theme.Scale(GALLERY_CELL);
+            if (i < add)
+                place.Actions.push_back(cell);
+            else
+                place.Options.push_back(cell);
+            UnionRect(&place.Control, &place.Control, &cell);
+        }
+        if (add && !row.Actions.empty() && row.Lines > 0 && GalleryTotal(row) > row.Lines * columns &&
+            place.Group < (int)m_GroupTitles.size())
+        {
+            const RECT &title = m_GroupTitles[place.Group];
+            int width = MeasureWidth(row.Actions[0], PanelFont(PanelText::Label));
+            RECT link = { title.right - width, title.top, title.right, title.bottom };
+
+            place.Actions.push_back(link);
+        }
+    }
+
+    HFONT PanelFont(PanelText text)
+    {
+        static const struct { int Height; int Weight; LPCWSTR Face; } Styles[] =
+        {
+            { 22, FW_SEMIBOLD, L"Segoe UI Semibold" },
+            { 13, FW_NORMAL, L"Segoe UI Variable Text" },
+            { 14, FW_SEMIBOLD, L"Segoe UI Semibold" },
+            { 17, FW_SEMIBOLD, L"Segoe UI Semibold" },
+        };
+        int i = (int)text;
+
+        if (m_PanelFontDpi != m_Theme.Dpi())
+        {
+            FreePanelFonts();
+            m_PanelFontDpi = m_Theme.Dpi();
+        }
+        if (!m_PanelFonts[i])
+            m_PanelFonts[i] = CreateFontW(-m_Theme.Scale(Styles[i].Height), 0, 0, 0, Styles[i].Weight, FALSE, FALSE, FALSE,
+                                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, Styles[i].Face);
+        return m_PanelFonts[i] ? m_PanelFonts[i] : m_Theme.Font(TextStyle::Body);
+    }
+
+    void FreePanelFonts()
+    {
+        for (HFONT &font : m_PanelFonts)
+        {
+            if (font)
+                DeleteObject(font);
+            font = NULL;
+        }
+        m_PanelFontDpi = 0;
+    }
+
+    int SegmentWidths(const SettingRow &row, int available, std::vector<int> &widths)
+    {
+        int padding = row.Padding ? row.Padding : 12, total = 0;
+
+        for (;;)
+        {
+            widths.clear();
+            total = m_Theme.Scale(8) + m_Theme.Scale(2) * max(0, (int)row.Options.size() - 1);
+            for (const std::wstring &option : row.Options)
+            {
+                widths.push_back(MeasureWidth(option, PanelFont(PanelText::Label)) + 2 * m_Theme.Scale(padding));
+                total += widths.back();
+            }
+            if (total <= available || padding <= 4)
+                return total;
+            padding--;
+        }
+    }
+
+    int CheckboxWidth(const SettingRow &row)
+    {
+        return m_Theme.Scale(16 + 8) + MeasureWidth(row.Title, PanelFont(PanelText::Label));
+    }
+
+    int ActionWidth(const SettingRow &row)
+    {
+        return MeasureWidth(row.Action, PanelFont(PanelText::Button)) + m_Theme.Scale(36);
+    }
+
+    int PanelRowWidth(const SettingGroup &group, size_t r)
+    {
+        const SettingRow &row = group.Rows[r];
+        std::vector<int> widths;
+
+        if (row.Flow)
+            return 0;
+        switch (row.Kind)
+        {
+            case RowKind::Choice:
+                return SegmentWidths(row, MAXLONG, widths);
+            case RowKind::Button:
+                return ActionWidth(row) + (r + 1 < group.Rows.size() && group.Rows[r + 1].Flow
+                                               ? m_Theme.Scale(16) + CheckboxWidth(group.Rows[r + 1])
+                                               : 0);
+            case RowKind::Toggle:
+                return CheckboxWidth(row);
+            default:
+                return 0;
+        }
+    }
+
+    void LayoutPanelRow(const SettingRow &row, RowPlace &place)
+    {
+        const RECT &rc = place.Box;
+        int middle = (rc.top + rc.bottom) / 2;
+
+        switch (row.Kind)
+        {
+            case RowKind::Choice:
+            {
+                std::vector<int> widths;
+                int total = SegmentWidths(row, rc.right - rc.left, widths), x;
+
+                SetRect(&place.Bar, rc.left, rc.top, rc.right, rc.top + m_Theme.Scale(16));
+                SetRect(&place.Control, rc.left, rc.top + m_Theme.Scale(24), rc.left + total, rc.top + m_Theme.Scale(24 + 38));
+                x = place.Control.left + m_Theme.Scale(4);
+                for (int width : widths)
+                {
+                    RECT option = { x, place.Control.top + m_Theme.Scale(4), x + width, place.Control.bottom - m_Theme.Scale(4) };
+
+                    place.Options.push_back(option);
+                    x = option.right + m_Theme.Scale(2);
+                }
+                break;
+            }
+            case RowKind::Button:
+            {
+                RECT button = { rc.left, rc.top, rc.left + ActionWidth(row), rc.top + m_Theme.Scale(37) };
+
+                place.Actions.push_back(button);
+                place.Control = button;
+                break;
+            }
+            case RowKind::Toggle:
+                SetRect(&place.Control, rc.left, middle - m_Theme.Scale(10), min(rc.right, rc.left + CheckboxWidth(row)),
+                        middle + m_Theme.Scale(10));
+                break;
+            default:
+                break;
+        }
+    }
+
+    int PanelRowHeight(const SettingRow &row) const
+    {
+        switch (row.Kind)
+        {
+            case RowKind::Choice:
+                return m_Theme.Scale(16 + 8 + 38);
+            case RowKind::Button:
+                return m_Theme.Scale(37);
+            default:
+                return m_Theme.Scale(20);
+        }
+    }
+
+    int LayoutPanel(int g, int left, int right, int top)
+    {
+        SettingGroup &group = m_Groups[g];
+        int pad = m_Theme.Scale(25), inner = max(0, right - left - 2 * pad), bezel = m_Theme.Scale(9);
+        int monitor = m_Theme.Scale(418), minimum = 0, x, y, screenHeight, monitorHeight, bottom;
+        std::vector<RowPlace> places(group.Rows.size());
+        RECT area;
+        bool stacked;
+
+        for (size_t r = 1; r < group.Rows.size(); r++)
+            minimum = max(minimum, PanelRowWidth(group, r));
+        stacked = inner < monitor + m_Theme.Scale(32) + minimum;
+        if (stacked)
+            monitor = min(monitor, inner);
+        screenHeight = (monitor - 2 * bezel) * 9 / 16;
+        monitorHeight = screenHeight + 2 * bezel + m_Theme.Scale(16 + 6);
+        x = stacked ? left + pad + (inner - monitor) / 2 : left + pad;
+        if (stacked)
+            SetRect(&area, left + pad, top + pad + monitorHeight + m_Theme.Scale(24), right - pad, 0);
+        else
+            SetRect(&area, x + monitor + m_Theme.Scale(32), top + pad, right - pad, 0);
+        for (size_t r = 0; r < places.size(); r++)
+        {
+            places[r].Group = g;
+            places[r].Row = (int)r;
+            places[r].TitleLines = places[r].DetailLines = 0;
+            SetRectEmpty(&places[r].Box);
+            SetRectEmpty(&places[r].Control);
+            SetRectEmpty(&places[r].Bar);
+        }
+        SetRect(&places[0].Bar, area.left, area.top, area.right, area.top + m_Theme.Scale(27 + 4 + 16));
+        SetRect(&places[0].Control, x + bezel, top + pad + bezel, x + monitor - bezel, top + pad + bezel + screenHeight);
+        y = places[0].Bar.bottom;
+        for (size_t r = 1; r < places.size(); r++)
+        {
+            const SettingRow &row = group.Rows[r];
+            RowPlace &place = places[r];
+
+            if (row.Flow && r > 1)
+            {
+                const RowPlace &before = places[r - 1];
+                RECT anchor = before.Actions.empty() ? before.Control : before.Actions.back();
+
+                SetRect(&place.Box, anchor.right + m_Theme.Scale(16), before.Box.top, area.right, before.Box.bottom);
+            }
+            else
+            {
+                y += m_Theme.Scale(row.Kind == RowKind::Button ? 22 : 18);
+                SetRect(&place.Box, area.left, y, area.right, y + PanelRowHeight(row));
+                y = place.Box.bottom;
+            }
+            LayoutPanelRow(row, place);
+        }
+        bottom = stacked ? y : max(y, top + pad + monitorHeight);
+        bottom += pad;
+        SetRect(&places[0].Box, left, top, right, bottom);
+        for (RowPlace &place : places)
+            m_Places.push_back(place);
+        return bottom;
+    }
+
+    static void FillCover(Gdiplus::Graphics &graphics, HBITMAP bitmap, const Gdiplus::RectF &box, float radius)
+    {
+        BITMAP info;
+        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+        float width, height, scale;
+
+        if (!bitmap || !GetObjectW(bitmap, sizeof(info), &info) || info.bmWidth <= 0 || !info.bmHeight)
+            return;
+        width = (float)info.bmWidth;
+        height = (float)abs(info.bmHeight);
+        scale = max(box.Width / width, box.Height / height);
+        {
+            Gdiplus::Bitmap image(bitmap, NULL);
+            Gdiplus::TextureBrush brush(&image, Gdiplus::WrapModeClamp);
+
+            brush.TranslateTransform(box.X + (box.Width - width * scale) / 2.0f, box.Y + (box.Height - height * scale) / 2.0f,
+                                     Gdiplus::MatrixOrderPrepend);
+            brush.ScaleTransform(scale, scale, Gdiplus::MatrixOrderPrepend);
+            RoundPath(path, box, radius);
+            graphics.FillPath(&brush, &path);
+        }
+    }
+
     int MeasureWidth(const std::wstring &text, HFONT font)
     {
         SIZE size = { 0, 0 };
@@ -1422,7 +1730,12 @@ private:
                 y += m_Theme.Scale(24) - (card ? m_Theme.Scale(4) : 0);
             card = CardGroup(group);
             SetRect(&title, left, y, right, y);
-            if (!group.Title.empty())
+            if (!group.Title.empty() && group.Heading)
+            {
+                SetRect(&title, left, y, right, y + m_Theme.Scale(21));
+                y = title.bottom + m_Theme.Scale(12);
+            }
+            else if (!group.Title.empty())
             {
                 SetRect(&title, left + m_Theme.Scale(4), y, right, y + m_Theme.Scale(20));
                 y = title.bottom + m_Theme.Scale(8);
@@ -1431,7 +1744,9 @@ private:
             box.left = left;
             box.right = right;
             box.top = y;
-            for (size_t r = 0; r < group.Rows.size(); r++)
+            if (PanelGroup(group))
+                y = LayoutPanel((int)g, left, right, y);
+            for (size_t r = 0; !PanelGroup(group) && r < group.Rows.size(); r++)
             {
                 SettingRow &row = group.Rows[r];
                 RowPlace place;
@@ -1508,6 +1823,11 @@ private:
                 if (row.Style == ChoiceStyle::Swatches)
                 {
                     LayoutSwatches(row, place);
+                    break;
+                }
+                if (row.Style == ChoiceStyle::Gallery)
+                {
+                    LayoutGallery(row, place);
                     break;
                 }
                 width = m_Theme.Scale(140);
@@ -1643,7 +1963,35 @@ private:
                          SWP_NOZORDER | SWP_NOACTIVATE |
                          (m_ContentHeight - HeaderBottom() > view ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         }
-        PositionControls();
+        if (m_Controls.empty() || GalleryControlsMatch())
+            PositionControls();
+        else
+            CreateControls();
+    }
+
+    bool GalleryControlsMatch() const
+    {
+        for (size_t i = 0; i < m_Places.size(); i++)
+        {
+            const RowPlace &where = m_Places[i];
+            const SettingRow &row = m_Groups[where.Group].Rows[where.Row];
+            size_t options = 0, actions = 0, named = row.Actions.size() + (row.Action.empty() ? 0 : 1);
+
+            if (row.Kind != RowKind::Choice || row.Style != ChoiceStyle::Gallery)
+                continue;
+            for (const RowControl &control : m_Controls)
+            {
+                if (control.Place != (int)i)
+                    continue;
+                if (control.Option >= 0)
+                    options++;
+                else if (control.Action >= 0)
+                    actions++;
+            }
+            if (options != min(where.Options.size(), row.Options.size()) || actions != min(where.Actions.size(), named))
+                return false;
+        }
+        return true;
     }
 
     RECT ScreenBox(const RECT &rc) const
@@ -1807,7 +2155,8 @@ private:
             if (!IntersectRect(&part, &extent, &view))
                 continue;
             if (!m_Groups[g].Title.empty())
-                canvas.Text(m_Groups[g].Title.c_str(), title, m_Theme.Font(TextStyle::BodyStrong), c.Text,
+                canvas.Text(m_Groups[g].Title.c_str(), title,
+                            m_Groups[g].Heading ? PanelFont(PanelText::Heading) : m_Theme.Font(TextStyle::BodyStrong), c.Text,
                             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             if (m_Groups[g].Rows.empty())
                 continue;
@@ -1841,6 +2190,16 @@ private:
 
         if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link)
             return;
+        if (PanelGroup(m_Groups[where.Group]))
+        {
+            PaintPanelRow(canvas, place);
+            return;
+        }
+        if (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Gallery)
+        {
+            PaintGalleryRings(canvas, row, where);
+            return;
+        }
         PaintRowCard(canvas.Graphics(), where, rc, c.Card);
         if (row.Kind == RowKind::Hero)
         {
@@ -1923,9 +2282,274 @@ private:
         DrawRowText(canvas.Dc(), row, where, rc, textLeft, textRight, title, detail);
     }
 
+    void PaintGalleryRings(Canvas &canvas, const SettingRow &row, const RowPlace &where)
+    {
+        const Palette &c = m_Theme.Colors();
+        float ring = m_Theme.ScaleF(3.0f), radius = m_Theme.ScaleF(8.0f);
+        Gdiplus::Pen pen(Opaque(c.Accent), ring);
+        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+        RECT tile;
+
+        if (row.Selected < 0 || row.Selected >= (int)where.Options.size())
+            return;
+        tile = ScreenBox(where.Options[row.Selected]);
+        RoundPath(path, Gdiplus::RectF(tile.left - ring / 2.0f, tile.top - ring / 2.0f, tile.right - tile.left + ring,
+                                       (float)m_Theme.Scale(100) + ring), radius + ring / 2.0f);
+        canvas.Graphics().DrawPath(&pen, &path);
+    }
+
+    void DrawTileFocus(Gdiplus::Graphics &graphics, const DRAWITEMSTRUCT *item, float width, float height, float radius)
+    {
+        float s = m_Theme.ScaleF(1.0f);
+        Gdiplus::Pen outer(Gdiplus::Color(0xE6, 0xFF, 0xFF, 0xFF), 2.0f * s), inner(Gdiplus::Color(0x99, 0, 0, 0), s);
+        Gdiplus::GraphicsPath innerPath(Gdiplus::FillModeAlternate), outerPath(Gdiplus::FillModeAlternate);
+
+        if (!(item->itemState & ODS_FOCUS) || (item->itemState & ODS_NOFOCUSRECT))
+            return;
+        RoundPath(innerPath, Gdiplus::RectF(2.5f * s, 2.5f * s, width - 5.0f * s, height - 5.0f * s), radius - 2.0f * s);
+        RoundPath(outerPath, Gdiplus::RectF(4.0f * s, 4.0f * s, width - 8.0f * s, height - 8.0f * s), radius - 3.0f * s);
+        graphics.DrawPath(&inner, &innerPath);
+        graphics.DrawPath(&outer, &outerPath);
+    }
+
+    void DrawPictureOption(const RowControl &control, const SettingRow &row, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc = item->rcItem, caption;
+        Canvas canvas(item->hDC, rc);
+        Gdiplus::Graphics &graphics = canvas.Graphics();
+        float width = (float)(rc.right - rc.left), height = (float)m_Theme.Scale(100), radius = m_Theme.ScaleF(8.0f);
+        Gdiplus::RectF box(0.0f, 0.0f, width, height);
+
+        canvas.Fill(rc, PaneColor());
+        if (control.Option < (int)row.Pictures.size() && row.Pictures[control.Option])
+            FillCover(graphics, row.Pictures[control.Option], box, radius);
+        else
+            FillRoundF(graphics, box, radius, Opaque(c.ControlFill));
+        if (control.Option == row.Selected)
+        {
+            int size = m_Theme.Scale(22), glyph = m_Theme.Scale(12);
+            RECT badge = { rc.right - m_Theme.Scale(6) - size, m_Theme.Scale(6), rc.right - m_Theme.Scale(6), m_Theme.Scale(6) + size };
+            RECT mark = { (badge.left + badge.right - glyph) / 2, (badge.top + badge.bottom - glyph) / 2, 0, 0 };
+
+            mark.right = mark.left + glyph;
+            mark.bottom = mark.top + glyph;
+            canvas.FillEllipse(badge, c.Accent);
+            canvas.Icon(L"checkmark_12_filled", mark, c.AccentText);
+        }
+        if (item->itemState & ODS_DISABLED)
+        {
+            Gdiplus::SolidBrush veil(Gdiplus::Color(153, GetRValue(PaneColor()), GetGValue(PaneColor()), GetBValue(PaneColor())));
+
+            graphics.FillRectangle(&veil, Gdiplus::RectF(0.0f, 0.0f, width, (float)(rc.bottom - rc.top)));
+        }
+        DrawTileFocus(graphics, item, width, height, radius);
+        SetRect(&caption, 0, m_Theme.Scale(100 + 6), rc.right, rc.bottom);
+        canvas.Text(row.Options[control.Option].c_str(), caption, m_Theme.Font(TextStyle::Caption), c.TextSecondary,
+                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    }
+
+    void DrawGalleryAction(const RowControl &control, const SettingRow &row, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc = item->rcItem;
+        Canvas canvas(item->hDC, rc);
+        Gdiplus::Graphics &graphics = canvas.Graphics();
+        BOOL hot = item->hwndItem == m_HotRow;
+
+        canvas.Fill(rc, PaneColor());
+        if (control.Action == 0)
+        {
+            float s = m_Theme.ScaleF(1.0f), width = (float)(rc.right - rc.left), height = (float)m_Theme.Scale(100);
+            Gdiplus::Pen dash(Opaque(c.ControlStrongStroke), 2.0f * s);
+            Gdiplus::REAL pattern[] = { 2.5f, 1.0f };
+            Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+            int icon = m_Theme.Scale(20), block = icon + m_Theme.Scale(6 + 15), top = (m_Theme.Scale(100) - block) / 2;
+            RECT glyph = { (rc.right - icon) / 2, top, (rc.right - icon) / 2 + icon, top + icon };
+            RECT label = { 0, glyph.bottom + m_Theme.Scale(6), rc.right, glyph.bottom + m_Theme.Scale(6 + 15) };
+            RECT caption = { 0, m_Theme.Scale(100 + 6), rc.right, rc.bottom };
+
+            dash.SetDashPattern(pattern, _countof(pattern));
+            RoundPath(path, Gdiplus::RectF(s, s, width - 2.0f * s, height - 2.0f * s), m_Theme.ScaleF(8.0f) - s);
+            graphics.DrawPath(&dash, &path);
+            canvas.Icon(L"add_20_regular", glyph, c.Text);
+            canvas.Text(row.Action.c_str(), label, m_Theme.Font(TextStyle::Caption), c.Text,
+                        DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
+            canvas.Text(row.Detail.c_str(), caption, m_Theme.Font(TextStyle::Caption), c.TextTertiary,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            DrawTileFocus(graphics, item, width, height, m_Theme.ScaleF(8.0f));
+            return;
+        }
+        if (control.Action == 1 && !row.Actions.empty())
+        {
+            HFONT heading = PanelFont(PanelText::Heading), label = PanelFont(PanelText::Label);
+            TEXTMETRICW big = {}, link = {};
+            HDC hdc = canvas.Dc();
+            HGDIOBJ old = SelectObject(hdc, heading);
+            RECT text = rc;
+
+            GetTextMetricsW(hdc, &big);
+            SelectObject(hdc, label);
+            GetTextMetricsW(hdc, &link);
+            SelectObject(hdc, old);
+            text.top = (rc.bottom - rc.top - (big.tmAscent + big.tmDescent)) / 2 + big.tmAscent - link.tmAscent;
+            canvas.Text(row.Actions[0].c_str(), text, label, hot ? ShiftLightness(c.Accent, m_Theme.IsDark() ? 0.08 : -0.08) : c.Accent,
+                        DT_SINGLELINE | DT_TOP | DT_RIGHT);
+            if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+                DrawFocusRect(canvas.Dc(), &rc);
+        }
+    }
+
+    void PaintPanelRow(Canvas &canvas, int place)
+    {
+        const Palette &c = m_Theme.Colors();
+        const RowPlace &where = m_Places[place];
+        const SettingRow &row = m_Groups[where.Group].Rows[where.Row];
+        Gdiplus::Graphics &graphics = canvas.Graphics();
+        float s = m_Theme.ScaleF(1.0f);
+
+        if (row.Kind == RowKind::Hero)
+        {
+            RECT card = ScreenBox(where.Box), screen = ScreenBox(where.Control), text = ScreenBox(where.Bar), line;
+            Gdiplus::RectF box((float)card.left, (float)card.top, (float)(card.right - card.left), (float)(card.bottom - card.top));
+            Gdiplus::RectF image((float)screen.left, (float)screen.top, (float)(screen.right - screen.left),
+                                 (float)(screen.bottom - screen.top));
+            float bezel = m_Theme.ScaleF(9.0f), strip = m_Theme.ScaleF(20.0f), square = m_Theme.ScaleF(10.0f);
+            float gap = m_Theme.ScaleF(6.0f), middle = image.X + image.Width / 2.0f, neck = image.GetBottom() + bezel;
+            Gdiplus::RectF frame(image.X - bezel, image.Y - bezel, image.Width + 2.0f * bezel, image.Height + 2.0f * bezel);
+            Gdiplus::GraphicsPath bar(Gdiplus::FillModeAlternate);
+            Gdiplus::SolidBrush shade(Gdiplus::Color(0xC7, 20, 18, 16));
+
+            FillRoundF(graphics, box, m_Theme.ScaleF(10.0f), Opaque(c.CardBorder));
+            FillRoundF(graphics, Gdiplus::RectF(box.X + s, box.Y + s, box.Width - 2.0f * s, box.Height - 2.0f * s),
+                       m_Theme.ScaleF(10.0f) - s, Opaque(c.Card));
+            FillRoundF(graphics, frame, m_Theme.ScaleF(10.0f), Gdiplus::Color(0x3A, 0x35, 0x2F));
+            FillRoundF(graphics, Gdiplus::RectF(frame.X + s, frame.Y + s, frame.Width - 2.0f * s, frame.Height - 2.0f * s),
+                       m_Theme.ScaleF(10.0f) - s, Gdiplus::Color(0x0E, 0x0D, 0x0C));
+            if (row.Picture)
+                FillCover(graphics, row.Picture, image, m_Theme.ScaleF(4.0f));
+            else
+                FillRoundF(graphics, image, m_Theme.ScaleF(4.0f), Opaque(row.Colors.empty() ? GetSysColor(COLOR_DESKTOP) : row.Colors[0]));
+            RoundPath(bar, Gdiplus::RectF(image.X, image.GetBottom() - strip, image.Width, strip), 0.0f, m_Theme.ScaleF(4.0f));
+            graphics.FillPath(&shade, &bar);
+            for (int i = 0; i < 4; i++)
+            {
+                Gdiplus::RectF cell(middle - (4.0f * square + 3.0f * gap) / 2.0f + i * (square + gap),
+                                    image.GetBottom() - strip / 2.0f - square / 2.0f, square, square);
+
+                FillRoundF(graphics, cell, m_Theme.ScaleF(2.0f), i ? Gdiplus::Color(0x6B, 0x64, 0x5B) : Opaque(c.Accent));
+            }
+            {
+                Gdiplus::SolidBrush stand(Gdiplus::Color(0x34, 0x30, 0x2B));
+
+                graphics.FillRectangle(&stand, Gdiplus::RectF(middle - m_Theme.ScaleF(9.0f), neck, m_Theme.ScaleF(18.0f),
+                                                              m_Theme.ScaleF(16.0f)));
+                FillRoundF(graphics, Gdiplus::RectF(middle - m_Theme.ScaleF(55.0f), neck + m_Theme.ScaleF(16.0f),
+                                                    m_Theme.ScaleF(110.0f), m_Theme.ScaleF(6.0f)),
+                           m_Theme.ScaleF(3.0f), Gdiplus::Color(0x34, 0x30, 0x2B));
+            }
+            SetRect(&line, text.left, text.top, text.right, text.top + m_Theme.Scale(27));
+            canvas.Text(row.Title.c_str(), line, PanelFont(PanelText::Title), c.Text,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            SetRect(&line, text.left, line.bottom + m_Theme.Scale(4), text.right, line.bottom + m_Theme.Scale(4 + 16));
+            canvas.Text(row.Detail.c_str(), line, PanelFont(PanelText::Label), c.TextSecondary,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            return;
+        }
+        if (row.Kind == RowKind::Choice)
+        {
+            RECT label = ScreenBox(where.Bar), track = ScreenBox(where.Control);
+            Gdiplus::RectF box((float)track.left, (float)track.top, (float)(track.right - track.left),
+                               (float)(track.bottom - track.top));
+
+            canvas.Text(row.Title.c_str(), label, PanelFont(PanelText::Label), c.TextSecondary,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            FillRoundF(graphics, box, m_Theme.ScaleF(6.0f), Opaque(c.ControlStroke));
+            FillRoundF(graphics, Gdiplus::RectF(box.X + s, box.Y + s, box.Width - 2.0f * s, box.Height - 2.0f * s),
+                       m_Theme.ScaleF(6.0f) - s, Opaque(PaneColor()));
+        }
+        for (const RowControl &item : m_Controls)
+        {
+            if (item.Place == place)
+                PaintFocusRing(canvas, item.Window, m_Theme.ScaleF(row.Kind == RowKind::Toggle ? 3.0f : row.Kind == RowKind::Button ? 6.0f : 4.0f));
+        }
+    }
+
+    void DrawSegment(const RowControl &control, const SettingRow &row, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc = item->rcItem;
+        Canvas canvas(item->hDC, rc);
+        BOOL dark = m_Theme.IsDark(), hot = item->hwndItem == m_HotRow, checked = control.Option == row.Selected;
+        COLORREF ink = dark ? RGB(0xFF, 0xFF, 0xFF) : RGB(0, 0, 0);
+        COLORREF fill = checked ? (dark ? Over(c.Card, ink, 0x17) : c.Card) : hot ? Over(PaneColor(), ink, 0x0A) : PaneColor();
+
+        canvas.Fill(rc, PaneColor());
+        if (fill != PaneColor())
+            FillRoundF(canvas.Graphics(), Gdiplus::RectF(0.0f, 0.0f, (float)rc.right, (float)rc.bottom), m_Theme.ScaleF(4.0f),
+                       Opaque(fill));
+        canvas.Text(row.Options[control.Option].c_str(), rc, PanelFont(PanelText::Label),
+                    (item->itemState & ODS_DISABLED) ? c.TextDisabled : c.Text, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    }
+
+    void DrawAccentButton(const SettingRow &row, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc = item->rcItem;
+        Canvas canvas(item->hDC, rc);
+        BOOL dark = m_Theme.IsDark(), enabled = !(item->itemState & ODS_DISABLED);
+        BOOL pressed = enabled && (item->itemState & ODS_SELECTED), hot = enabled && item->hwndItem == m_HotRow;
+        COLORREF fill = pressed ? ShiftLightness(c.Accent, dark ? -0.08 : 0.09) : hot ? ShiftLightness(c.Accent, dark ? -0.04 : 0.045) : c.Accent;
+
+        canvas.Fill(rc, c.Card);
+        FillRoundF(canvas.Graphics(), Gdiplus::RectF(0.0f, 0.0f, (float)rc.right, (float)rc.bottom), m_Theme.ScaleF(6.0f),
+                   Opaque(enabled ? fill : c.ControlFill));
+        canvas.Text(row.Action.c_str(), rc, PanelFont(PanelText::Button), enabled ? c.AccentText : c.TextDisabled,
+                    DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    }
+
+    void DrawCheckbox(HWND hwnd, HDC hdc, const SettingRow &row)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc, label;
+        BOOL on = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_CHECKED) != 0, enabled = IsWindowEnabled(hwnd);
+        int size = m_Theme.Scale(16), glyph = m_Theme.Scale(12);
+
+        GetClientRect(hwnd, &rc);
+        {
+            Canvas canvas(hdc, rc);
+            int top = (rc.bottom - size) / 2;
+            Gdiplus::RectF box(0.0f, (float)top, (float)size, (float)size);
+            float s = m_Theme.ScaleF(1.0f), radius = m_Theme.ScaleF(3.0f);
+
+            canvas.Fill(rc, c.Card);
+            if (on)
+            {
+                RECT mark = { (size - glyph) / 2, top + (size - glyph) / 2, (size - glyph) / 2 + glyph, top + (size - glyph) / 2 + glyph };
+
+                FillRoundF(canvas.Graphics(), box, radius, Opaque(enabled ? c.Accent : c.TextDisabled));
+                canvas.Icon(L"checkmark_12_filled", mark, c.AccentText);
+            }
+            else
+            {
+                FillRoundF(canvas.Graphics(), box, radius, Opaque(c.ControlStrongStroke));
+                FillRoundF(canvas.Graphics(), Gdiplus::RectF(box.X + s, box.Y + s, box.Width - 2.0f * s, box.Height - 2.0f * s),
+                           radius - s, Opaque(c.Card));
+            }
+            SetRect(&label, size + m_Theme.Scale(8), 0, rc.right, rc.bottom);
+            canvas.Text(row.Title.c_str(), label, PanelFont(PanelText::Label), enabled ? c.Text : c.TextDisabled,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+        }
+    }
+
+    static bool PanelGroup(const SettingGroup &group)
+    {
+        return group.Panel && !group.Rows.empty() && group.Rows[0].Kind == RowKind::Hero;
+    }
+
     static bool CardGroup(const SettingGroup &group)
     {
-        return group.Rows.size() == 1 && group.Rows[0].Kind == RowKind::Hero;
+        return PanelGroup(group) || (group.Rows.size() == 1 && group.Rows[0].Kind == RowKind::Hero);
     }
 
     int TextBlock(const RowPlace &where) const
@@ -2024,7 +2648,8 @@ private:
     {
         int left, right;
 
-        if (text.empty() || row.Kind == RowKind::Hero || row.Kind == RowKind::Text)
+        if (text.empty() || row.Kind == RowKind::Hero || row.Kind == RowKind::Text ||
+            (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Gallery))
             return 0;
         TextColumn(row, where, where.Box,
                    row.Kind == RowKind::Navigate || row.Kind == RowKind::Link ? RECT{ 0, 0, 0, 0 } : where.Control,
@@ -2089,6 +2714,16 @@ private:
         const Palette &c = m_Theme.Colors();
         const RowControl &control = m_Controls[index];
         const SettingRow &row = m_Groups[m_Places[control.Place].Group].Rows[m_Places[control.Place].Row];
+        if (row.Style == ChoiceStyle::Gallery)
+        {
+            DrawPictureOption(control, row, item);
+            return;
+        }
+        if (row.Style == ChoiceStyle::Segmented)
+        {
+            DrawSegment(control, row, item);
+            return;
+        }
         RECT rc = item->rcItem;
         Canvas canvas(item->hDC, rc);
         Gdiplus::Graphics &graphics = canvas.Graphics();
@@ -3358,8 +3993,12 @@ private:
     {
         WCHAR name[16];
 
+        int index = ControlIndex(hwnd);
+
         if (GetClassNameW(hwnd, name, _countof(name)) && !lstrcmpiW(name, WC_COMBOBOXW))
             DrawSelect(hwnd, hdc);
+        else if (index >= 0 && m_Groups[m_Places[m_Controls[index].Place].Group].Rows[m_Places[m_Controls[index].Place].Row].Checkbox)
+            DrawCheckbox(hwnd, hdc, m_Groups[m_Places[m_Controls[index].Place].Group].Rows[m_Places[m_Controls[index].Place].Row]);
         else
             DrawSwitch(hwnd, hdc);
     }
@@ -3572,6 +4211,22 @@ private:
         {
             DrawTile(index, item);
             return;
+        }
+        if (m_Controls[index].Action >= 0)
+        {
+            const RowPlace &place = m_Places[m_Controls[index].Place];
+            const SettingRow &owner = m_Groups[place.Group].Rows[place.Row];
+
+            if (owner.Kind == RowKind::Choice && owner.Style == ChoiceStyle::Gallery)
+            {
+                DrawGalleryAction(m_Controls[index], owner, item);
+                return;
+            }
+            if (PanelGroup(m_Groups[place.Group]))
+            {
+                DrawAccentButton(owner, item);
+                return;
+            }
         }
         const Palette &c = m_Theme.Colors();
         const RowControl &control = m_Controls[index];
@@ -3840,8 +4495,12 @@ private:
                 actions.insert(actions.begin(), row.Action);
             for (size_t a = 0; a < where.Actions.size() && a < actions.size(); a++)
             {
+                bool drawn = PanelGroup(m_Groups[where.Group]) || (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Gallery);
                 HWND button = AddControl(WC_BUTTONW, actions[a].c_str(), WS_TABSTOP |
-                                         (row.Accent && a == 0 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), (int)i, (int)a);
+                                         (drawn ? BS_OWNERDRAW : row.Accent && a == 0 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
+                                         (int)i, (int)a);
+                if (button && drawn)
+                    SetWindowSubclass(button, RowButtonProc, 0, (DWORD_PTR)this);
                 if (button && !row.Enabled)
                     EnableWindow(button, FALSE);
             }
@@ -4291,6 +4950,7 @@ private:
     PageId m_Page;
     std::wstring m_Param;
     std::wstring m_Title;
+    int m_ContentWidth = 800;
     std::vector<std::pair<PageId, std::wstring>> m_Back;
     std::vector<std::pair<PageId, std::wstring>> m_Forward;
     std::vector<SettingGroup> m_Groups;
@@ -4345,6 +5005,8 @@ private:
     HBRUSH m_CardBrush;
     COLORREF m_CardColor;
     HFONT m_SearchFont;
+    HFONT m_PanelFonts[4] = { NULL, NULL, NULL, NULL };
+    UINT m_PanelFontDpi = 0;
     HICON m_SmallIcon;
     HICON m_BigIcon;
     WCHAR m_User[UNLEN + 1];
