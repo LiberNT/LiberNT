@@ -1,0 +1,97 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test the installed systeminfo command
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
+#include <apitest.h>
+#include <windef.h>
+#include <winbase.h>
+#include <winnls.h>
+#include <stdio.h>
+#include <string.h>
+
+static DWORD
+RunSystemInfo(PCWSTR Arguments, PSTR Output, DWORD OutputSize)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    WCHAR System[MAX_PATH], Temp[MAX_PATH], Path[MAX_PATH], Command[MAX_PATH + 64];
+    LARGE_INTEGER Start;
+    HANDLE File;
+    DWORD Length, Result = MAXDWORD;
+    UINT Size;
+    BOOL Started;
+
+    Output[0] = 0;
+    Size = GetSystemDirectoryW(System, ARRAYSIZE(System));
+    if (!Size || Size >= ARRAYSIZE(System))
+        return Result;
+    Size = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Size || Size >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"sys", 0, Path))
+        return Result;
+
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       &Security, OPEN_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        DeleteFileW(Path);
+        return Result;
+    }
+
+    _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\\systeminfo.exe\" %ls", System, Arguments);
+    Command[ARRAYSIZE(Command) - 1] = 0;
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    Startup.hStdOutput = Startup.hStdError = File;
+    Started = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
+    if (Started)
+    {
+        WaitForSingleObject(Process.hProcess, INFINITE);
+        GetExitCodeProcess(Process.hProcess, &Result);
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+        Start.QuadPart = 0;
+        if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) &&
+            ReadFile(File, Output, OutputSize - 1, &Length, NULL))
+            Output[Length] = 0;
+    }
+    else
+    {
+        trace("Could not start systeminfo, error %lu\n", GetLastError());
+    }
+    CloseHandle(File);
+    return Result;
+}
+
+static BOOL
+IsEnglish(VOID)
+{
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+}
+
+static VOID
+CheckList(PCSTR Output)
+{
+    ok(strstr(Output, "Host Name:") != NULL, "Host Name field is absent\n");
+    ok(strstr(Output, "OS Name:") != NULL, "OS Name field is absent\n");
+    ok(strstr(Output, "System Directory:") != NULL, "System Directory field is absent\n");
+}
+
+START_TEST(installation)
+{
+    CHAR Output[8192];
+    DWORD Result;
+
+    Result = RunSystemInfo(L"/?", Output, sizeof(Output));
+    ok(Result == 0, "systeminfo /? returned %lu\n", Result);
+    ok(*Output != 0, "systeminfo /? produced no output\n");
+
+    Result = RunSystemInfo(L"", Output, sizeof(Output));
+    ok(Result == 0, "systeminfo returned %lu\n", Result);
+    ok(*Output != 0, "systeminfo produced no output\n");
+    if (Result == 0 && IsEnglish())
+        CheckList(Output);
+}
