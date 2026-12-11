@@ -10,10 +10,12 @@
 
 extern void func_arguments(void);
 extern void func_installation(void);
+extern void func_memory(void);
 
 const struct test winetest_testlist[] =
 {
     { "arguments", func_arguments },
     { "installation", func_installation },
+    { "memory", func_memory },
     { 0, 0 }
 };

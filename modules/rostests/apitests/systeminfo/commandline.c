@@ -80,6 +80,30 @@ CheckList(PCSTR Output)
     ok(strstr(Output, "System Directory:") != NULL, "System Directory field is absent\n");
 }
 
+static ULONGLONG
+ReadMegabytes(PCSTR Output, PCSTR Field)
+{
+    const char *Text = strstr(Output, Field);
+    ULONGLONG Value = 0;
+
+    if (!Text)
+        return ~(ULONGLONG)0;
+    Text += strlen(Field);
+    while (*Text == ' ')
+        ++Text;
+    if (*Text < '0' || *Text > '9')
+        return ~(ULONGLONG)0;
+
+    while ((*Text >= '0' && *Text <= '9') || *Text == ' ' || *Text == ',' ||
+           *Text == '.' || (unsigned char)*Text == 0xa0)
+    {
+        if (*Text >= '0' && *Text <= '9')
+            Value = Value * 10 + (*Text - '0');
+        ++Text;
+    }
+    return strncmp(Text, "MB", 2) ? ~(ULONGLONG)0 : Value;
+}
+
 START_TEST(installation)
 {
     CHAR Output[8192];
@@ -118,4 +142,36 @@ START_TEST(arguments)
     Result = RunSystemInfo(L"/FO", Output, sizeof(Output));
     ok(Result == 1, "systeminfo /FO returned %lu\n", Result);
     ok(*Output != 0, "systeminfo /FO produced no error text\n");
+}
+
+START_TEST(memory)
+{
+    MEMORYSTATUSEX Status = { sizeof(Status) };
+    CHAR Output[8192];
+    DWORD Result;
+    ULONGLONG Physical, CommitLimit, Actual;
+    BOOL Success;
+
+    if (!IsEnglish())
+    {
+        skip("The memory field names require an English user interface\n");
+        return;
+    }
+    Success = GlobalMemoryStatusEx(&Status);
+    ok(Success, "GlobalMemoryStatusEx failed with %lu\n", GetLastError());
+    if (!Success)
+        return;
+    Result = RunSystemInfo(L"", Output, sizeof(Output));
+    ok(Result == 0, "systeminfo returned %lu\n", Result);
+    if (Result != 0)
+        return;
+
+    Physical = Status.ullTotalPhys >> 20;
+    CommitLimit = Status.ullTotalPageFile >> 20;
+    Actual = ReadMegabytes(Output, "Total Physical Memory:");
+    ok(Actual == Physical || Actual == Physical + 1,
+       "Physical memory was %I64u MB, GlobalMemoryStatusEx reported %I64u MiB\n", Actual, Physical);
+    Actual = ReadMegabytes(Output, "Virtual Memory: Max Size:");
+    ok(Actual == CommitLimit || Actual == CommitLimit + 1,
+       "Commit limit was %I64u MB, GlobalMemoryStatusEx reported %I64u MiB\n", Actual, CommitLimit);
 }

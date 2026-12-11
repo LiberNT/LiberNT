@@ -14,6 +14,7 @@
 #include <winbase.h>
 #include <wincon.h>
 #include <shlwapi.h>
+#include <psapi.h>
 
 #include <lm.h>
 #include <iphlpapi.h>
@@ -125,13 +126,14 @@ RegGetDWORD(HKEY hKey, PCWSTR pSubKey, PCWSTR pValueName, PDWORD pData)
 /* Format bytes */
 static
 VOID
-FormatBytes(PWSTR pBuf, UINT cBytes)
+FormatBytes(PWSTR pBuf, ULONGLONG cBytes)
 {
+    const ULONGLONG Megabyte = 1024 * 1024;
     WCHAR szMB[32];
     NUMBERFMTW fmt;
     UINT i;
 
-    _itow(cBytes / (1024*1024), szMB, 10);
+    _ui64tow(cBytes / Megabyte + (cBytes % Megabyte >= Megabyte / 2), szMB, 10);
 
     fmt.NumDigits = 0;
     fmt.LeadingZero = 0;
@@ -234,7 +236,7 @@ AllSysInfo(VOID)
     PCWSTR SysType;
     PWSTR pBuffer;
     NETSETUP_JOIN_STATUS NetJoinStatus;
-    MEMORYSTATUS MemoryStatus;
+    PERFORMANCE_INFORMATION MemoryStatus;
     UINT cSeconds, i, j;
     TIME_ZONE_INFORMATION TimeZoneInfo;
     HKEY hKey;
@@ -521,25 +523,27 @@ AllSysInfo(VOID)
     }
 
     /* Getting Total Physical Memory */
-    GlobalMemoryStatus(&MemoryStatus);
-    FormatBytes(Buf, MemoryStatus.dwTotalPhys);
-    PrintRow(IDS_TOTAL_PHYS_MEM, FALSE, L"%s", Buf);
+    if (GetPerformanceInfo(&MemoryStatus, sizeof(MemoryStatus)))
+    {
+        ULONGLONG PageSize = MemoryStatus.PageSize;
+        SIZE_T AvailableCommit = MemoryStatus.CommitLimit > MemoryStatus.CommitTotal ?
+                                 MemoryStatus.CommitLimit - MemoryStatus.CommitTotal : 0;
 
-    /* Getting Available Physical Memory */
-    FormatBytes(Buf, MemoryStatus.dwAvailPhys);
-    PrintRow(IDS_AVAIL_PHISICAL_MEM, FALSE, L"%s", Buf);
+        FormatBytes(Buf, MemoryStatus.PhysicalTotal * PageSize);
+        PrintRow(IDS_TOTAL_PHYS_MEM, FALSE, L"%s", Buf);
 
-    /* Getting Virtual Memory: Max Size */
-    FormatBytes(Buf, MemoryStatus.dwTotalVirtual);
-    PrintRow(IDS_VIRT_MEM_MAX, FALSE, L"%s", Buf);
+        FormatBytes(Buf, MemoryStatus.PhysicalAvailable * PageSize);
+        PrintRow(IDS_AVAIL_PHISICAL_MEM, FALSE, L"%s", Buf);
 
-    /* Getting Virtual Memory: Available */
-    FormatBytes(Buf, MemoryStatus.dwAvailVirtual);
-    PrintRow(IDS_VIRT_MEM_AVAIL, FALSE, L"%s", Buf);
+        FormatBytes(Buf, MemoryStatus.CommitLimit * PageSize);
+        PrintRow(IDS_VIRT_MEM_MAX, FALSE, L"%s", Buf);
 
-    /* Getting Virtual Memory: In Use */
-    FormatBytes(Buf, MemoryStatus.dwTotalVirtual-MemoryStatus.dwAvailVirtual);
-    PrintRow(IDS_VIRT_MEM_INUSE, FALSE, L"%s", Buf);
+        FormatBytes(Buf, AvailableCommit * PageSize);
+        PrintRow(IDS_VIRT_MEM_AVAIL, FALSE, L"%s", Buf);
+
+        FormatBytes(Buf, MemoryStatus.CommitTotal * PageSize);
+        PrintRow(IDS_VIRT_MEM_INUSE, FALSE, L"%s", Buf);
+    }
 
     /* Getting Page File Location(s) */
     if (RegGetSZ(HKEY_LOCAL_MACHINE,
