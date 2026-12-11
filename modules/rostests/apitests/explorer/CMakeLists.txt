@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AddressCommand.c
     ExplorerPin.c
+    DockRunningDots.c
     FilesChrome.c
     FilesNavLane.c
     FilesRows.c

@@ -228,6 +228,24 @@ LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur96, PULONG Satur
     return S_OK;
 }
 
+/* A style may mark each open window of a task with its own running dot, up to its count; one dot otherwise */
+extern "C" HRESULT WINAPI
+LntThemeGetStyleRunningDots(HLNTSTYLE Style, PULONG Count)
+{
+    Config Settings;
+    double Value;
+
+    if (!Style || !Count)
+        return E_INVALIDARG;
+    *Count = 1;
+    if (!Settings.LoadFile(Style->Root + L"\\plasmarc"))
+        return S_OK;
+    Value = Settings.Number("LiberNT:Tasks", "running-dots", 1.0);
+    if (Value >= 1.0 && Value <= 8.0)
+        *Count = (ULONG)Value;
+    return S_OK;
+}
+
 static HRESULT
 CheckFrameArgs(HLNTSTYLE Style, PCWSTR Image, LNT_COLOR_SET Set, LNT_SVG_STATUS Status)
 {
