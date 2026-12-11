@@ -28,6 +28,7 @@ extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
+extern void func_DockRunningDots(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
@@ -63,6 +64,7 @@ const struct test winetest_testlist[] =
     { "StartButton", func_StartButton },
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
+    { "DockRunningDots", func_DockRunningDots },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },

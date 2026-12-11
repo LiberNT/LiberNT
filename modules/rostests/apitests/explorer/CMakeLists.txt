@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AddressCommand.c
+    DockRunningDots.c
     FilesChrome.c
     FilesNavLane.c
     FilesRows.c
