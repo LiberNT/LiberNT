@@ -31,8 +31,6 @@ static CRITICAL_SECTION_DEBUG WidgetLockDebug =
 static CRITICAL_SECTION WidgetLock = { &WidgetLockDebug, -1, 0, 0, 0, 0 };
 static BOOL WidgetsLoaded;
 static HLNTWIDGETSTYLE WidgetStyle;
-static HKEY SelectionKey;
-static HANDLE SelectionChanged;
 static ULONG WidgetGeneration;
 static PFN_CLOSE_WIDGET_STYLE pCloseWidgetStyle;
 static PFN_DRAW_WIDGET_PART pDrawWidgetPart;
@@ -40,6 +38,8 @@ static PFN_WIDGET_PART_COLOR pWidgetPartColor;
 static PFN_WIDGET_PART_SIZE pWidgetPartSize;
 static HRESULT (WINAPI *pWidgetCaptionMetrics)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS);
 static PFN_WIDGET_PART_TRANSPARENT pWidgetPartTransparent;
+static HRESULT (WINAPI *pWidgetFrameGlass)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+static HRESULT (WINAPI *pWidgetChromeBar)(HLNTWIDGETSTYLE, UINT, PINT, PINT);
 
 static BOOL
 SelectionSet(PCWSTR Value)
@@ -52,29 +52,14 @@ SelectionSet(PCWSTR Value)
 }
 
 static VOID
-WatchSelectionLocked(VOID)
-{
-    if (!SelectionChanged)
-        SelectionChanged = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!SelectionKey &&
-        RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL,
-                        &SelectionKey, NULL) != ERROR_SUCCESS)
-        SelectionKey = NULL;
-    if (!SelectionKey || !SelectionChanged)
-        return;
-    ResetEvent(SelectionChanged);
-    RegNotifyChangeKeyValue(SelectionKey, FALSE, REG_NOTIFY_CHANGE_LAST_SET, SelectionChanged, TRUE);
-}
-
-static VOID
 LoadWidgetsLocked(VOID)
 {
     PFN_OPEN_WIDGET_STYLE pOpenWidgetStyle;
     HMODULE Engine;
 
-    WatchSelectionLocked();
     WidgetsLoaded = TRUE;
-    if (!SelectionSet(LNT_THEME_VALUE_WIDGETS) && !SelectionSet(LNT_THEME_VALUE_WIDGETSTYLE))
+    if (!SelectionSet(LNT_THEME_VALUE_WIDGETS) && !SelectionSet(LNT_THEME_VALUE_WIDGETSTYLE) &&
+        !SelectionSet(LNT_THEME_VALUE_DECORATION))
         return;
     Engine = UXTHEME_ThemeEngine();
     if (!Engine)
@@ -87,6 +72,10 @@ LoadWidgetsLocked(VOID)
     pWidgetCaptionMetrics = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS))
         GetProcAddress(Engine, "LntThemeGetWidgetCaptionMetrics");
     pWidgetPartTransparent = (PFN_WIDGET_PART_TRANSPARENT)GetProcAddress(Engine, "LntThemeIsWidgetPartTransparent");
+    pWidgetFrameGlass = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS))
+        GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
+    pWidgetChromeBar = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, UINT, PINT, PINT))
+        GetProcAddress(Engine, "LntThemeGetWidgetChromeBarMetrics");
     if (!pOpenWidgetStyle || !pCloseWidgetStyle || !pDrawWidgetPart || !pWidgetPartColor || !pWidgetPartSize ||
         !pWidgetPartTransparent ||
         pOpenWidgetStyle(&WidgetStyle) != S_OK)
@@ -96,14 +85,6 @@ LoadWidgetsLocked(VOID)
 static VOID
 RefreshWidgetsLocked(VOID)
 {
-    if (WidgetsLoaded && SelectionChanged && WaitForSingleObject(SelectionChanged, 0) == WAIT_OBJECT_0)
-    {
-        if (WidgetStyle)
-            pCloseWidgetStyle(WidgetStyle);
-        WidgetStyle = NULL;
-        WidgetsLoaded = FALSE;
-        WidgetGeneration++;
-    }
     if (!WidgetsLoaded)
         LoadWidgetsLocked();
 }
@@ -151,6 +132,12 @@ WidgetPart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *
         return FALSE;
     Part->StateId = StateId;
     return TRUE;
+}
+
+VOID WINAPI
+ThemeDwmReloadWidgets(VOID)
+{
+    UXTHEME_ReloadWidgets();
 }
 
 VOID
@@ -217,6 +204,19 @@ UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics)
 }
 
 BOOL
+UXTHEME_GetWidgetChromeBarMetrics(UINT Dpi, PINT BarHeight, PINT ButtonSize)
+{
+    HLNTWIDGETSTYLE Style;
+    BOOL Found;
+
+    if (!(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Found = pWidgetChromeBar && pWidgetChromeBar(Style, Dpi, BarHeight, ButtonSize) == S_OK;
+    LeaveCriticalSection(&WidgetLock);
+    return Found;
+}
+
+BOOL
 UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent)
 {
     LNT_MSSTYLES_PART Part;
@@ -233,6 +233,42 @@ UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId
     return TRUE;
 }
 
+static BOOL
+WidgetFramePart(int PartId)
+{
+    switch (PartId)
+    {
+        case WP_CAPTION:
+        case WP_SMALLCAPTION:
+        case WP_MINCAPTION:
+        case WP_SMALLMINCAPTION:
+        case WP_MAXCAPTION:
+        case WP_SMALLMAXCAPTION:
+        case WP_FRAMELEFT:
+        case WP_FRAMERIGHT:
+        case WP_FRAMEBOTTOM:
+        case WP_SMALLFRAMELEFT:
+        case WP_SMALLFRAMERIGHT:
+        case WP_SMALLFRAMEBOTTOM:
+            return TRUE;
+    }
+    return FALSE;
+}
+
+BOOL
+UXTHEME_GetWidgetFrameGlass(BOOL Active, PLNT_FRAME_GLASS Glass)
+{
+    HLNTWIDGETSTYLE Style;
+    HRESULT Result = S_FALSE;
+
+    if (!(Style = AcquireWidgetStyle()))
+        return FALSE;
+    if (pWidgetFrameGlass)
+        Result = pWidgetFrameGlass(Style, Active, Glass);
+    LeaveCriticalSection(&WidgetLock);
+    return Result == S_OK;
+}
+
 BOOL
 UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect)
 {
@@ -242,6 +278,18 @@ UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int St
 
     if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
         return FALSE;
+    if (pWidgetFrameGlass && Part.ClassName && !lstrcmpiW(Part.ClassName, L"WINDOW") && WidgetFramePart(PartId))
+    {
+        LNT_FRAME_GLASS Glass;
+
+        if (pWidgetFrameGlass(Style, StateId != FS_INACTIVE, &Glass) == S_OK)
+        {
+            HBRUSH Brush = CreateSolidBrush(Glass.Tint);
+
+            FillRect(Dc, Rect, Brush);
+            DeleteObject(Brush);
+        }
+    }
     Drawn = pDrawWidgetPart(Style, Dc, &Part, Rect, NULL) == S_OK;
     LeaveCriticalSection(&WidgetLock);
     return Drawn;

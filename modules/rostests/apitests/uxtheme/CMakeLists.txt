@@ -2,11 +2,13 @@
 list(APPEND SOURCE
     ButtonTheme.c
     CaptionGlyphs.c
+    ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
+    FrameMica.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
