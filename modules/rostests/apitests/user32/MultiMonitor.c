@@ -1231,6 +1231,25 @@ TestSavedDisplayWithoutMonitor(void)
 }
 
 static void
+TestNewDisplayDuplicates(void)
+{
+    RECTL One[1] = { { 0, 0, 1920, 1080 } };
+    RECTL Two[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 1024 } };
+    POINTL Position;
+
+    ok(MultiLayoutPlaceNew(One, 1, 1920, 1080, &Position), "a display showing the primary's size did not duplicate it\n");
+    ok(Position.x == 0 && Position.y == 0, "a duplicate went to (%ld,%ld)\n", Position.x, Position.y);
+    ok(!MultiLayoutPlaceNew(One, 1, 1280, 1024, &Position), "a display of another size duplicated the primary\n");
+    ok(Position.x == 1920 && Position.y == 0, "an extended display went to (%ld,%ld)\n", Position.x, Position.y);
+    ok(!MultiLayoutPlaceNew(Two, 2, 1280, 1024, &Position), "a display the size of a secondary duplicated it\n");
+    ok(Position.x == 3200 && Position.y == 0, "an extended display went to (%ld,%ld)\n", Position.x, Position.y);
+    ok(MultiLayoutPlaceNew(Two, 2, 1920, 1080, &Position), "a display showing the primary's size beside a secondary did not duplicate it\n");
+    ok(Position.x == 0 && Position.y == 0, "a duplicate went to (%ld,%ld)\n", Position.x, Position.y);
+    ok(!MultiLayoutPlaceNew(NULL, 0, 1920, 1080, &Position), "a display duplicated an empty desktop\n");
+    ok(Position.x == 0 && Position.y == 0, "the first display went to (%ld,%ld)\n", Position.x, Position.y);
+}
+
+static void
 TestBootLayoutRepair(void)
 {
     RECTL Valid[2] = { { 0, 0, 3840, 2160 }, { 3840, 0, 5760, 1080 } };
@@ -1381,6 +1400,7 @@ START_TEST(MultiMonitor)
 
     TestSavedDisplayWithoutMonitor();
     TestBootLayoutRepair();
+    TestNewDisplayDuplicates();
     TestMonitorLeaves();
     TestSnapEdges();
     TestPickDuplicatedMonitor();
