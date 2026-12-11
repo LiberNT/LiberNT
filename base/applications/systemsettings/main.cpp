@@ -602,7 +602,8 @@ protected:
             for (const std::wstring &name : filledNames)
                 filled.push_back(name.c_str());
             old = m_NavImages;
-            m_NavImages = GlyphList(icons.data(), icons.size(), m_Theme.Scale(20), Glass(GlassTone::Text));
+            m_NavImages = GlyphList(icons.data(), icons.size(), m_Theme.Scale(20),
+                                    Glass(m_Theme.SpecSelection() ? GlassTone::TextSecondary : GlassTone::Text));
             SendMessageW(m_NavTree, TVM_SETIMAGELIST, TVSIL_NORMAL, (LPARAM)m_NavImages);
             if (old)
                 ImageList_Destroy(old);
