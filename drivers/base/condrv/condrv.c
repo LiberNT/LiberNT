@@ -2845,12 +2845,16 @@ CdWinCreateObject(
     _In_ PIO_STACK_LOCATION Stack)
 {
     CD_CREATE_OBJECT_INFORMATION Information;
+    ACCESS_MASK Access;
     ULONG_PTR Cookie;
     NTSTATUS Status;
 
+    ASSERT(Stack->Parameters.Create.SecurityContext);
     Information.ObjectType = ObjectType;
     Information.ShareMode = Stack->Parameters.Create.ShareAccess;
-    Information.DesiredAccess = Stack->Parameters.Create.SecurityContext->DesiredAccess;
+    Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
+    Information.DesiredAccess = ((Access & (GENERIC_READ | FILE_READ_DATA)) ? GENERIC_READ : 0) |
+                                ((Access & (GENERIC_WRITE | FILE_WRITE_DATA)) ? GENERIC_WRITE : 0);
     Status = CdCallServer(Console, CD_IO_CREATE_OBJECT, ProcessCookie, 0,
                           &Information, sizeof(Information), NULL, 0, &Cookie);
     if (NT_SUCCESS(Status))
