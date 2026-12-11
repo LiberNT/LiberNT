@@ -17,7 +17,12 @@ extern "C"
 #include <wlanapi.h>
 #include <secext.h>
 #include <libernt/dwmsettings.h>
+#include <libernt/lnttheme.h>
+#include <libernt/dwmframe.h>
+#include <uxtheme.h>
+#include <vssym32.h>
 #include <algorithm>
+#include <cmath>
 
 using namespace ShellFrame;
 
@@ -44,7 +49,11 @@ struct RowPlace
     RECT Box;
     RECT Control;
     RECT Bar;
+    int TitleLines;
+    int DetailLines;
     std::vector<RECT> Actions;
+    std::vector<RECT> Options;
+    std::vector<RECT> Tiles;
 };
 
 struct RowControl
@@ -55,7 +64,249 @@ struct RowControl
     int Height;
     HICON Image;
     LRESULT Committed;
+    int Option;
+    int Tile;
 };
+
+struct HeroGeometry
+{
+    RECT Badge;
+    RECT Text;
+    int Height;
+    std::vector<RECT> Tiles;
+};
+
+static void
+RoundPath(Gdiplus::GraphicsPath &path, const Gdiplus::RectF &box, float radius)
+{
+    float diameter = min(radius * 2.0f, min(box.Width, box.Height));
+
+    if (diameter <= 0.0f)
+    {
+        path.AddRectangle(box);
+        return;
+    }
+    path.AddArc(box.X, box.Y, diameter, diameter, 180.0f, 90.0f);
+    path.AddArc(box.X + box.Width - diameter, box.Y, diameter, diameter, 270.0f, 90.0f);
+    path.AddArc(box.X + box.Width - diameter, box.Y + box.Height - diameter, diameter, diameter, 0.0f, 90.0f);
+    path.AddArc(box.X, box.Y + box.Height - diameter, diameter, diameter, 90.0f, 90.0f);
+    path.CloseFigure();
+}
+
+static void
+RoundPath(Gdiplus::GraphicsPath &path, const Gdiplus::RectF &box, float top, float bottom)
+{
+    float limit = min(box.Width, box.Height), upper = min(top * 2.0f, limit), lower = min(bottom * 2.0f, limit);
+
+    if (upper > 0.0f)
+    {
+        path.AddArc(box.X, box.Y, upper, upper, 180.0f, 90.0f);
+        path.AddArc(box.X + box.Width - upper, box.Y, upper, upper, 270.0f, 90.0f);
+    }
+    else
+        path.AddLine(box.X, box.Y, box.X + box.Width, box.Y);
+    if (lower > 0.0f)
+    {
+        path.AddArc(box.X + box.Width - lower, box.Y + box.Height - lower, lower, lower, 0.0f, 90.0f);
+        path.AddArc(box.X, box.Y + box.Height - lower, lower, lower, 90.0f, 90.0f);
+    }
+    else
+        path.AddLine(box.X + box.Width, box.Y + box.Height, box.X, box.Y + box.Height);
+    path.CloseFigure();
+}
+
+static void
+FillRoundF(Gdiplus::Graphics &graphics, const Gdiplus::RectF &box, float radius, const Gdiplus::Color &color)
+{
+    Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+    Gdiplus::SolidBrush brush(color);
+
+    RoundPath(path, box, radius);
+    graphics.FillPath(&brush, &path);
+}
+
+static Gdiplus::Color
+Opaque(COLORREF color)
+{
+    return Gdiplus::Color(GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+static COLORREF
+Over(COLORREF base, COLORREF ink, int alpha)
+{
+    return RGB((int)lround(GetRValue(base) + (GetRValue(ink) - GetRValue(base)) * alpha / 255.0),
+               (int)lround(GetGValue(base) + (GetGValue(ink) - GetGValue(base)) * alpha / 255.0),
+               (int)lround(GetBValue(base) + (GetBValue(ink) - GetBValue(base)) * alpha / 255.0));
+}
+
+static double
+ToLinear(int channel)
+{
+    double c = channel / 255.0;
+
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static int
+ToGamma(double c)
+{
+    c = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    return (int)lround(min(1.0, max(0.0, c)) * 255.0);
+}
+
+static COLORREF
+ShiftLightness(COLORREF color, double delta)
+{
+    double r = ToLinear(GetRValue(color)), g = ToLinear(GetGValue(color)), b = ToLinear(GetBValue(color));
+    double l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    double m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    double s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    double L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s + delta;
+    double A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    double B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+
+    l = L + 0.3963377774 * A + 0.2158037573 * B;
+    m = L - 0.1055613458 * A - 0.0638541728 * B;
+    s = L - 0.0894841775 * A - 1.2914855480 * B;
+    l = l * l * l;
+    m = m * m * m;
+    s = s * s * s;
+    return RGB(ToGamma(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+               ToGamma(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+               ToGamma(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s));
+}
+
+static std::vector<double>
+ShadowKernel(double blur)
+{
+    /* Edge profiles of a rounded box's shadow under 4 px of blur, measured in Chrome */
+    static const double Small[4][3] = { { 0, 0, 0 }, { 25, 0, 0 }, { 67, 13, 0 }, { 90, 35, 9 } };
+    std::vector<double> kernel;
+
+    if (blur >= 4.0)
+    {
+        int width = max(1, (int)floor(blur / 2.0 * 3.0 * sqrt(2.0 * acos(-1.0)) / 4.0 + 0.5));
+        std::vector<double> first(width, 1.0 / width), last(width + (width % 2 ? 0 : 1), 1.0 / (width + (width % 2 ? 0 : 1)));
+
+        kernel.assign(1, 1.0);
+        for (const std::vector<double> *box : { &first, &first, &last })
+        {
+            std::vector<double> next(kernel.size() + box->size() - 1, 0.0);
+
+            for (size_t i = 0; i < kernel.size(); i++)
+            {
+                for (size_t j = 0; j < box->size(); j++)
+                    next[i + j] += kernel[i] * (*box)[j];
+            }
+            kernel.swap(next);
+        }
+        return kernel;
+    }
+    {
+        int low = (int)floor(blur), high = min(low + 1, 3);
+        double part = blur - low, taps[3];
+
+        /* FIXME: blurs between the measured whole pixels interpolate their kernels */
+        for (int i = 0; i < 3; i++)
+        {
+            double a = (Small[low][i] - (i < 2 ? Small[low][i + 1] : 0.0)) / 255.0;
+            double b = (Small[high][i] - (i < 2 ? Small[high][i + 1] : 0.0)) / 255.0;
+
+            taps[i] = a + (b - a) * part;
+        }
+        kernel.assign(7, 0.0);
+        kernel[3] = 1.0 - 2.0 * (taps[0] + taps[1] + taps[2]);
+        for (int i = 0; i < 3; i++)
+            kernel[2 - i] = kernel[4 + i] = taps[i];
+    }
+    return kernel;
+}
+
+static double
+BoxCoverage(double x, double y, double width, double height, double radius)
+{
+    double coverX = max(0.0, min(x + 1.0, width) - max(x, 0.0)), coverY = max(0.0, min(y + 1.0, height) - max(y, 0.0));
+    int hits = 0;
+
+    if (coverX <= 0.0 || coverY <= 0.0)
+        return 0.0;
+    if ((x + 1.0 > radius && x < width - radius) || (y + 1.0 > radius && y < height - radius))
+        return coverX * coverY;
+    for (int sy = 0; sy < 8; sy++)
+    {
+        for (int sx = 0; sx < 8; sx++)
+        {
+            double px = x + (sx + 0.5) / 8.0, py = y + (sy + 0.5) / 8.0;
+            double cx = min(max(px, radius), width - radius), cy = min(max(py, radius), height - radius);
+
+            hits += px >= 0.0 && py >= 0.0 && px <= width && py <= height &&
+                    (px - cx) * (px - cx) + (py - cy) * (py - cy) <= radius * radius;
+        }
+    }
+    return hits / 64.0;
+}
+
+static void
+FillShadow(Gdiplus::Graphics &graphics, Gdiplus::RectF box, float radius, float offset, float blur, BYTE alpha)
+{
+    std::vector<double> kernel = ShadowKernel(blur);
+    int reach = (int)kernel.size() / 2 + 1;
+    int left = (int)floor(box.X) - reach, top = (int)floor(box.Y + offset) - reach;
+    int width = (int)ceil(box.GetRight()) + reach - left, height = (int)ceil(box.GetBottom() + offset) + reach - top;
+    int centre = (int)kernel.size() / 2;
+    double corner = min((double)radius, min(box.Width, box.Height) / 2.0);
+    std::vector<double> mask((size_t)width * height), pass((size_t)width * height, 0.0);
+    Gdiplus::Bitmap layer(width, height, PixelFormat32bppARGB);
+    Gdiplus::Rect area(0, 0, width, height);
+    Gdiplus::BitmapData data;
+
+    for (int y = 0; y < height; y++)
+    {
+        for (int x = 0; x < width; x++)
+            mask[(size_t)y * width + x] =
+                BoxCoverage(left + x - box.X, top + y - box.Y - offset, box.Width, box.Height, corner);
+    }
+    for (int y = 0; y < height; y++)
+    {
+        for (int x = 0; x < width; x++)
+        {
+            double sum = 0.0;
+
+            for (int k = 0; k < (int)kernel.size(); k++)
+            {
+                int from = x + k - centre;
+
+                if (from >= 0 && from < width)
+                    sum += mask[(size_t)y * width + from] * kernel[k];
+            }
+            pass[(size_t)y * width + x] = sum;
+        }
+    }
+    if (layer.LockBits(&area, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) != Gdiplus::Ok)
+        return;
+    for (int y = 0; y < height; y++)
+    {
+        UINT32 *row = (UINT32 *)((BYTE *)data.Scan0 + (INT_PTR)y * data.Stride);
+
+        for (int x = 0; x < width; x++)
+        {
+            double sum = 0.0;
+            UINT level;
+
+            for (int k = 0; k < (int)kernel.size(); k++)
+            {
+                int from = y + k - centre;
+
+                if (from >= 0 && from < height)
+                    sum += pass[(size_t)from * width + x] * kernel[k];
+            }
+            level = (UINT)lround(min(1.0, max(0.0, sum)) * 255.0);
+            row[x] = (UINT32)(level * alpha / 255) << 24;
+        }
+    }
+    layer.UnlockBits(&data);
+    graphics.DrawImage(&layer, Gdiplus::Rect(left, top, width, height), 0, 0, width, height, Gdiplus::UnitPixel);
+}
 
 struct SearchEntry
 {
@@ -158,8 +409,8 @@ public:
         m_HotAccount(FALSE),
         m_TrackingClient(FALSE),
         m_NavTree(NULL),
-        m_Crumbs(NULL),
         m_NavImages(NULL),
+        m_NavFilledImages(NULL),
         m_PageBrush(NULL),
         m_PageColor(CLR_NONE),
         m_Search(NULL),
@@ -236,7 +487,7 @@ public:
     }
 
 protected:
-    int CaptionHeight() const override { return m_Theme.Scale(48); }
+    int CaptionHeight() const override { return m_Theme.CaptionHeight(); }
     int GlassWidth() const override { return PanelLeft() + PanelRadius(); }
     int GlassTop() const override { return CaptionHeight() + PanelRadius(); }
 
@@ -292,14 +543,14 @@ protected:
         LoadWindowIcons();
 
         PlaceWindow();
-        m_Search = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+        m_Search = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                    0, 0, 0, 0, m_hwnd, (HMENU)IDC_SEARCH, Instance, NULL);
         m_ScrollBar = CreateWindowExW(0, WC_SCROLLBARW, L"", WS_CHILD | SBS_VERT, 0, 0, 0, 0, m_hwnd,
                                       (HMENU)IDC_SCROLL, Instance, NULL);
         SetWindowSubclass(m_Search, SearchProc, 0, (DWORD_PTR)this);
         CreateChrome();
         StringCchCopyW(cue, _countof(cue), Str(IDS_FIND_SETTING).c_str());
-        SendMessageW(m_Search, EM_SETCUEBANNER, FALSE, (LPARAM)cue);
+        SendMessageW(m_Search, EM_SETCUEBANNER, TRUE, (LPARAM)cue);
         OnThemeChanged();
         NotifyUnicastIpAddressChange(AF_UNSPEC, AddressChanged, m_hwnd, FALSE, &m_AddressNotify);
         NotifyIpInterfaceChange(AF_UNSPEC, InterfaceChanged, m_hwnd, FALSE, &m_InterfaceNotify);
@@ -329,22 +580,40 @@ protected:
         }
         ApplyControlTheme(m_ScrollBar);
         m_NavButtons.SetColors(Glass(GlassTone::Text), Glass(GlassTone::TextDisabled));
-        if (m_Crumbs)
-            SendMessageW(m_Crumbs, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Title), TRUE);
         if (m_NavTree)
         {
             std::vector<PageId> pages = Categories();
             std::vector<LPCWSTR> icons;
             HIMAGELIST old;
 
+            std::vector<std::wstring> filledNames;
+            std::vector<LPCWSTR> filled;
+
             for (PageId page : pages)
+            {
+                std::wstring name = FindPage(page)->Icon;
+                size_t suffix = name.rfind(L"_regular");
+
                 icons.push_back(FindPage(page)->Icon);
+                if (suffix != std::wstring::npos)
+                    name.replace(suffix, 8, L"_filled");
+                filledNames.push_back(name);
+            }
+            for (const std::wstring &name : filledNames)
+                filled.push_back(name.c_str());
             old = m_NavImages;
-            m_NavImages = GlyphList(icons.data(), icons.size(), m_Theme.Scale(18), Glass(GlassTone::Text));
+            m_NavImages = GlyphList(icons.data(), icons.size(), m_Theme.Scale(20), Glass(GlassTone::Text));
             SendMessageW(m_NavTree, TVM_SETIMAGELIST, TVSIL_NORMAL, (LPARAM)m_NavImages);
             if (old)
                 ImageList_Destroy(old);
-            SendMessageW(m_NavTree, TVM_SETBKCOLOR, 0, Glass(GlassTone::Clear));
+            old = m_NavFilledImages;
+            m_NavFilledImages = m_Theme.SchemeSelection() ?
+                                    GlyphList(icons.data(), icons.size(), m_Theme.Scale(20), m_Theme.Colors().AccentText) :
+                                    GlyphList(filled.data(), filled.size(), m_Theme.Scale(20), Glass(GlassTone::Text));
+            if (old)
+                ImageList_Destroy(old);
+            SendMessageW(m_NavTree, TVM_SETBKCOLOR, 0,
+                         GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR) ? RGB(0, 0, 0) : Glass(GlassTone::Clear));
             SendMessageW(m_NavTree, TVM_SETTEXTCOLOR, 0, Glass(GlassTone::Text));
             SendMessageW(m_NavTree, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Body), TRUE);
         }
@@ -392,9 +661,9 @@ protected:
             GetTextMetricsW(dc, &tm);
             SelectObject(dc, old);
             ReleaseDC(m_Search, dc);
-            height = tm.tmHeight + 2 * GetSystemMetricsForDpi(SM_CYEDGE, m_Theme.Dpi()) + m_Theme.Scale(8);
-            MoveWindow(m_Search, box.left, box.top + (box.bottom - box.top - height) / 2, box.right - box.left, height,
-                       TRUE);
+            height = tm.tmHeight;
+            MoveWindow(m_Search, box.left + m_Theme.Scale(1 + 12 + 16 + 8), box.top + (box.bottom - box.top - height) / 2,
+                       box.right - box.left - m_Theme.Scale(1 + 12 + 16 + 8 + 12 + 1), height, TRUE);
         }
         LayoutChrome(client);
         LayoutContent();
@@ -402,40 +671,44 @@ protected:
 
     void OnPaint(Canvas &canvas, const RECT &client) override
     {
-        const Palette &c = m_Theme.Colors();
-        RECT glass = { 0, 0, GlassWidth(), client.bottom }, caption = { 0, 0, client.right, CaptionHeight() };
-        RECT paint, part, account = AccountRect();
+        RECT glass = { 0, 0, GlassWidth(), client.bottom }, caption = { 0, 0, PanelLeft(), CaptionHeight() };
+        RECT band = { 0, 0, client.right, GlassTop() };
+        RECT paint, part, account = AccountRect(), search = SearchRect();
 
         if (!IntersectRect(&paint, &PaintRect(), &client))
             return;
-        canvas.Fill(paint, c.Window);
+        canvas.Fill(paint, PaneColor());
         if (IntersectRect(&part, &glass, &paint))
             canvas.Fill(part, Glass(GlassTone::Clear));
-        if (IntersectRect(&part, &caption, &paint))
+        if (m_Theme.CaptionGlass() && IntersectRect(&part, &band, &paint))
             canvas.Fill(part, Glass(GlassTone::Clear));
         PaintPanel(canvas, client, paint);
         if (IntersectRect(&part, &caption, &paint))
             PaintCaption(canvas);
         if (IntersectRect(&part, &account, &paint))
             PaintAccount(canvas);
+        if (IntersectRect(&part, &search, &paint))
+            PaintSearch(canvas);
         PaintContent(canvas, client, paint);
 #if SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-        PaintCaptionButtons(canvas, client, c.Window);
+        PaintCaptionButtons(canvas, client, PaneColor());
 #endif
     }
 
     void PaintPanel(Canvas &canvas, const RECT &client, const RECT &paint)
     {
-        COLORREF color = m_Theme.Colors().Window;
+        COLORREF color = PaneColor();
         Gdiplus::SolidBrush fill(Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)));
-        int left = PanelLeft(), top = CaptionHeight(), radius = PanelRadius();
+        int left = PanelLeft(), top = m_Theme.CaptionGlass() ? CaptionHeight() : 0, radius = PanelRadius();
         RECT corner = { left, top, GlassWidth(), GlassTop() }, part;
         RECT edges[] = { { GlassWidth(), top, client.right, GlassTop() },
                          { left, GlassTop(), GlassWidth(), client.bottom } };
-        RECT body = { GlassWidth(), GlassTop(), client.right, client.bottom };
+        RECT body = { GlassWidth(), m_Theme.CaptionGlass() ? GlassTop() : 0, client.right, client.bottom };
 
         if (IntersectRect(&part, &body, &paint))
             canvas.Fill(part, color);
+        if (!radius)
+            return;
         for (const RECT &edge : edges)
         {
             if (IntersectRect(&part, &edge, &paint))
@@ -452,6 +725,11 @@ protected:
             path.CloseFigure();
             canvas.Graphics().FillPath(&fill, &path);
         }
+    }
+
+    COLORREF PaneColor() const
+    {
+        return m_Theme.HasThemePalette() ? m_Theme.Colors().Content : m_Theme.Colors().Window;
     }
 
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) override
@@ -533,6 +811,8 @@ protected:
                     GoForward();
                 if (index >= 0 && HIWORD(wParam) == BN_CLICKED)
                     PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                if (HIWORD(wParam) == BN_CLICKED && CrumbIndex((HWND)lParam) >= 0)
+                    PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)m_CrumbPages[CrumbIndex((HWND)lParam)], 0);
                 if (index >= 0 && (HIWORD(wParam) == CBN_SELENDOK ||
                                    (HIWORD(wParam) == CBN_SELCHANGE && !SendMessageW((HWND)lParam, CB_GETDROPPEDSTATE, 0, 0))))
                 {
@@ -590,14 +870,6 @@ protected:
                         PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)data.lParam, 0);
                     return 0;
                 }
-                if (header->hwndFrom == m_Crumbs && (header->code == NM_CLICK || header->code == NM_RETURN))
-                {
-                    std::vector<std::pair<PageId, std::wstring>> crumbs = Breadcrumb();
-                    int link = ((NMLINK *)lParam)->item.iLink;
-                    if (link >= 0 && link < (int)crumbs.size())
-                        PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)crumbs[link].first, 0);
-                    return 0;
-                }
                 break;
             }
             case WM_SETTINGS_NAVIGATE:
@@ -607,20 +879,39 @@ protected:
             {
                 DRAWITEMSTRUCT *item = (DRAWITEMSTRUCT *)lParam;
                 int index = ControlIndex(item->hwndItem);
+                if (item->CtlType == ODT_BUTTON && CrumbIndex(item->hwndItem) >= 0)
+                {
+                    DrawCrumb(CrumbIndex(item->hwndItem), item);
+                    return TRUE;
+                }
                 if (item->CtlType == ODT_BUTTON && index >= 0)
                 {
                     DrawRowButton(index, item);
                     return TRUE;
                 }
+                if (item->CtlType == ODT_COMBOBOX && index >= 0)
+                    return TRUE;
+                break;
+            }
+            case WM_MEASUREITEM:
+            {
+                MEASUREITEMSTRUCT *item = (MEASUREITEMSTRUCT *)lParam;
+
+                if (item->CtlType == ODT_COMBOBOX)
+                {
+                    TEXTMETRICW metrics;
+                    HDC dc = GetDC(m_hwnd);
+                    HGDIOBJ old = SelectObject(dc, m_Theme.Font(TextStyle::Body));
+
+                    GetTextMetricsW(dc, &metrics);
+                    SelectObject(dc, old);
+                    ReleaseDC(m_hwnd, dc);
+                    item->itemHeight = metrics.tmHeight;
+                    return TRUE;
+                }
                 break;
             }
             case WM_CTLCOLORSTATIC:
-                if ((HWND)lParam == m_Crumbs)
-                {
-                    SetTextColor((HDC)wParam, m_Theme.Colors().Text);
-                    SetBkColor((HDC)wParam, m_Theme.Colors().Window);
-                    return (LRESULT)PageBrush();
-                }
             case WM_CTLCOLORBTN:
                 if (ControlIndex((HWND)lParam) >= 0 || (HWND)lParam == m_ScrollBar)
                 {
@@ -630,6 +921,13 @@ protected:
                 }
                 break;
             case WM_CTLCOLOREDIT:
+                if ((HWND)lParam == m_Search)
+                {
+                    SetTextColor((HDC)wParam, m_Theme.Colors().Text);
+                    SetBkColor((HDC)wParam, m_Theme.SchemeSelection() ? m_Theme.Colors().Card : m_Theme.Colors().ControlFill);
+                    return (LRESULT)SearchBrush();
+                }
+                /* fallthrough */
             case WM_CTLCOLORLISTBOX:
                 if (LightControls() && (HWND)lParam != m_Search)
                 {
@@ -718,11 +1016,21 @@ protected:
             case WM_SETTINGCHANGE:
             {
                 LRESULT result;
+                bool theme = msg == WM_THEMECHANGED || wParam == SPI_SETNONCLIENTMETRICS ||
+                             wParam == SPI_SETICONTITLELOGFONT ||
+                             (!wParam && lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet"));
 
                 m_Theme.SetFollowSystemColors(!IsThemeActive());
                 if (msg == WM_THEMECHANGED)
                     LoadWindowIcons();
                 result = FrameWindow::HandleMessage(msg, wParam, lParam);
+                if (theme)
+                {
+                    KillTimer(m_hwnd, TIMER_SETTING);
+                    Rebuild(FALSE);
+                    RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    return result;
+                }
                 SetTimer(m_hwnd, TIMER_SETTING, 300, NULL);
                 Invalidate(NULL);
                 return result;
@@ -750,10 +1058,16 @@ protected:
                 if (m_PageBrush)
                     DeleteObject(m_PageBrush);
                 m_PageBrush = NULL;
+                if (m_SearchBrush)
+                    DeleteObject(m_SearchBrush);
+                m_SearchBrush = NULL;
                 m_NavButtons.Destroy();
                 if (m_NavImages)
                     ImageList_Destroy(m_NavImages);
                 m_NavImages = NULL;
+                if (m_NavFilledImages)
+                    ImageList_Destroy(m_NavFilledImages);
+                m_NavFilledImages = NULL;
                 if (m_SmallIcon)
                     DestroyIcon(m_SmallIcon);
                 if (m_BigIcon)
@@ -789,38 +1103,62 @@ private:
 
     RECT SearchRect() const
     {
-        RECT rc = { m_Theme.Scale(16), m_Theme.Scale(56), PanelLeft() - m_Theme.Scale(16), m_Theme.Scale(88) };
+        RECT account = AccountRect();
+        RECT rc = { m_Theme.Scale(8), account.bottom + m_Theme.Scale(10), PanelLeft() - m_Theme.Scale(8),
+                    account.bottom + m_Theme.Scale(42) };
         return rc;
+    }
+
+    int AccountTextWidth() const
+    {
+        return PanelLeft() - m_Theme.Scale(8 + 8 + 10 + 44 + 12 + 10);
+    }
+
+    int AccountTextHeight() const
+    {
+        RECT name = { 0, 0, AccountTextWidth(), 0 }, kind = name;
+        HDC dc = GetDC(m_hwnd);
+        HGDIOBJ old = SelectObject(dc, GlassFont(TextStyle::BodyStrong));
+
+        DrawTextW(dc, m_User, -1, &name, DT_SINGLELINE | DT_CALCRECT);
+        SelectObject(dc, GlassFont(TextStyle::Caption));
+        DrawTextW(dc, Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL).c_str(), -1, &kind,
+                  DT_WORDBREAK | DT_CALCRECT);
+        SelectObject(dc, old);
+        ReleaseDC(m_hwnd, dc);
+        return (name.bottom - name.top) + (kind.bottom - kind.top);
     }
 
     RECT AccountRect() const
     {
-        RECT rc = { m_Theme.Scale(12), m_Theme.Scale(98), PanelLeft() - m_Theme.Scale(12), m_Theme.Scale(142) };
+        RECT rc = { m_Theme.Scale(8), CaptionHeight(), PanelLeft() - m_Theme.Scale(8),
+                    CaptionHeight() + m_Theme.Scale(16) + max(m_Theme.Scale(44), AccountTextHeight()) };
         return rc;
     }
 
-    int NavTop() const { return m_Theme.Scale(152); }
+    int NavTop() const { return SearchRect().bottom + m_Theme.Scale(10); }
+
+    int ContentSpace() const
+    {
+        RECT client;
+
+        GetClientRect(m_hwnd, &client);
+        return max(0, (int)client.right - PanelLeft() - 2 * m_Theme.Scale(44) - m_Gutter);
+    }
 
     int ContentLeft() const
     {
-        RECT client;
-
-        GetClientRect(m_hwnd, &client);
-        return min(max((int)client.right * 34 / 100, m_Theme.Scale(264)), m_Theme.Scale(376));
+        return PanelLeft() + m_Theme.Scale(44) + (ContentSpace() - min(ContentSpace(), m_Theme.Scale(800))) / 2;
     }
 
-    int PanelLeft() const { return ContentLeft() - m_Theme.Scale(16); }
-    int PanelRadius() const { return m_Theme.Scale(8); }
+    int PanelLeft() const { return m_Theme.SidebarWidth(); }
+    int PanelRadius() const { return m_Theme.PaneRadius(); }
 
     int ContentRight() const
     {
-        RECT client;
-        GetClientRect(m_hwnd, &client);
-        return min((int)client.right - m_Theme.Scale(16) - GetSystemMetricsForDpi(SM_CXVSCROLL, m_Theme.Dpi()),
-                   ContentLeft() + m_Theme.Scale(1000));
+        return ContentLeft() + min(ContentSpace(), m_Theme.Scale(800));
     }
 
-    int ContentTop() const { return CaptionHeight() + m_Theme.Scale(4); }
 
     std::vector<PageId> Categories() const
     {
@@ -966,7 +1304,10 @@ private:
         switch (row.Kind)
         {
             case RowKind::Hero:
-                return m_Theme.Scale(96);
+            {
+                RECT box = { 0, 0, width, 0 };
+                return HeroLayout(row, box).Height;
+            }
             case RowKind::Text:
             {
                 RECT rc = { 0, 0, width - m_Theme.Scale(32), 0 };
@@ -977,10 +1318,49 @@ private:
                 ReleaseDC(m_hwnd, dc);
                 return rc.bottom + m_Theme.Scale(28);
             }
+            case RowKind::Choice:
+                if (row.Style == ChoiceStyle::Swatches && !row.Options.empty())
+                {
+                    int perLine = SwatchesPerLine(row, width), lines = ((int)row.Options.size() + perLine - 1) / perLine;
+                    int height = lines * m_Theme.Scale(30) + (lines - 1) * m_Theme.Scale(10) + m_Theme.Scale(24);
+                    return max(height, m_Theme.Scale(64));
+                }
+                return m_Theme.Scale(64);
             default:
                 if (row.Bar)
                     return m_Theme.Scale(84);
-                return row.Detail.empty() ? m_Theme.Scale(52) : m_Theme.Scale(68);
+                return m_Theme.Scale(64);
+        }
+    }
+
+    int SwatchesPerLine(const SettingRow &row, int width) const
+    {
+        int size = m_Theme.Scale(30), gap = m_Theme.Scale(10), count = max(1, (int)row.Options.size());
+        int area = (width - m_Theme.Scale(16 + 20 + 16 + 16 + 16)) / 2;
+
+        return count * size + (count - 1) * gap <= area ? count : max(1, (area + gap) / (size + gap));
+    }
+
+    void LayoutSwatches(const SettingRow &row, RowPlace &place)
+    {
+        const RECT &rc = place.Box;
+        int size = m_Theme.Scale(30), gap = m_Theme.Scale(10), count = (int)row.Options.size();
+        int perLine = SwatchesPerLine(row, rc.right - rc.left), lines = (count + perLine - 1) / perLine;
+        int top = (rc.top + rc.bottom - (lines * size + (lines - 1) * gap)) / 2;
+
+        place.Options.clear();
+        SetRectEmpty(&place.Control);
+        for (int i = 0; i < count; i++)
+        {
+            int line = i / perLine, inLine = min(perLine, count - line * perLine);
+            RECT swatch;
+
+            swatch.left = rc.right - m_Theme.Scale(16) - (inLine * size + (inLine - 1) * gap) + (i % perLine) * (size + gap);
+            swatch.top = top + line * (size + gap);
+            swatch.right = swatch.left + size;
+            swatch.bottom = swatch.top + size;
+            place.Options.push_back(swatch);
+            UnionRect(&place.Control, &place.Control, &swatch);
         }
     }
 
@@ -997,12 +1377,13 @@ private:
 
     int HeaderBottom() const
     {
-        return ContentTop() + m_Theme.Scale(72);
+        return m_Theme.Scale(112);
     }
 
     void LayoutContent()
     {
         int left = ContentLeft(), right = ContentRight(), y = HeaderBottom();
+        bool card = false;
 
         if (!m_hwnd)
             return;
@@ -1013,17 +1394,21 @@ private:
         for (size_t g = 0; g < m_Groups.size(); g++)
         {
             SettingGroup &group = m_Groups[g];
-            RECT box, title = { left, y, right, y };
+            RECT box, title;
             bool icons = false;
 
             for (size_t r = 0; r < group.Rows.size(); r++)
                 icons = icons || ((group.Rows[r].Icon || group.Rows[r].Image) && group.Rows[r].Kind != RowKind::Hero);
             m_GroupIcons.push_back(icons);
 
+            if (g && (!group.Title.empty() || !card))
+                y += m_Theme.Scale(24) - (card ? m_Theme.Scale(4) : 0);
+            card = CardGroup(group);
+            SetRect(&title, left, y, right, y);
             if (!group.Title.empty())
             {
-                title.bottom = y + m_Theme.Scale(28);
-                y = title.bottom + m_Theme.Scale(4);
+                SetRect(&title, left + m_Theme.Scale(4), y, right, y + m_Theme.Scale(20));
+                y = title.bottom + m_Theme.Scale(8);
             }
             m_GroupTitles.push_back(title);
             box.left = left;
@@ -1035,14 +1420,25 @@ private:
                 RowPlace place;
                 int height = RowHeight(row, right - left);
 
+                if (r)
+                    y += m_Theme.Scale(2);
                 place.Group = (int)g;
                 place.Row = (int)r;
                 SetRect(&place.Box, left, y, right, y + height);
                 SetRectEmpty(&place.Control);
                 SetRectEmpty(&place.Bar);
                 LayoutControl(row, place);
+                place.TitleLines = TextLines(row, place, row.Title, TextStyle::Body);
+                place.DetailLines = TextLines(row, place, row.Detail, TextStyle::Caption);
+                if (place.TitleLines > 1 || place.DetailLines > 1)
+                {
+                    height = max(height, m_Theme.Scale(row.Bar ? 44 : 24) + TextBlock(place));
+                    place.Box.bottom = y + height;
+                    place.Actions.clear();
+                    LayoutControl(row, place);
+                }
                 if (row.Bar)
-                    SetRect(&place.Bar, left + m_Theme.Scale(icons ? 56 : 16), y + height - m_Theme.Scale(24),
+                    SetRect(&place.Bar, left + m_Theme.Scale(icons ? 52 : 16), y + height - m_Theme.Scale(24),
                             right - m_Theme.Scale(16), y + height - m_Theme.Scale(12));
                 m_Places.push_back(place);
                 y += height;
@@ -1051,9 +1447,25 @@ private:
             m_GroupBoxes.push_back(box);
             if (!group.Footer.empty())
                 y += m_Theme.Scale(30);
-            y += m_Theme.Scale(24);
+            if (card)
+                y += m_Theme.Scale(4);
         }
-        m_ContentHeight = y + m_Theme.Scale(16);
+        m_ContentHeight = y + m_Theme.Scale(40);
+        {
+            RECT client;
+            int gutter;
+
+            GetClientRect(m_hwnd, &client);
+            gutter = m_ContentHeight - HeaderBottom() > client.bottom - HeaderBottom()
+                         ? GetSystemMetricsForDpi(SM_CXVSCROLL, m_Theme.Dpi())
+                         : 0;
+            if (gutter != m_Gutter)
+            {
+                m_Gutter = gutter;
+                LayoutContent();
+                return;
+            }
+        }
         ClampScroll();
     }
 
@@ -1070,15 +1482,23 @@ private:
         switch (row.Kind)
         {
             case RowKind::Toggle:
-                SetRect(&control, right - m_Theme.Scale(20), middle - m_Theme.Scale(10), right, middle + m_Theme.Scale(10));
+                SetRect(&control, right - m_Theme.Scale(44), middle - m_Theme.Scale(13), right, middle + m_Theme.Scale(13));
                 break;
             case RowKind::Choice:
             {
-                int width = m_Theme.Scale(120);
-                for (size_t i = 0; i < row.Options.size(); i++)
-                    width = max(width, MeasureWidth(row.Options[i], m_Theme.Font(TextStyle::Body)) + m_Theme.Scale(40));
+                int width;
+
+                if (row.Style == ChoiceStyle::Swatches)
+                {
+                    LayoutSwatches(row, place);
+                    break;
+                }
+                width = m_Theme.Scale(140);
+                if (row.Selected >= 0 && row.Selected < (int)row.Options.size())
+                    width = max(width, MeasureWidth(row.Options[row.Selected], m_Theme.Font(TextStyle::Body)) +
+                                           m_Theme.Scale(1 + 12 + 8 + 16 + 8 + 1));
                 width = min(width, ControlWidth(45, m_Theme.Scale(300)));
-                SetRect(&control, right - width, middle - m_Theme.Scale(14), right, middle + m_Theme.Scale(14));
+                SetRect(&control, right - width, middle - m_Theme.Scale(16), right, middle + m_Theme.Scale(16));
                 break;
             }
             case RowKind::Slider:
@@ -1091,11 +1511,16 @@ private:
                 std::vector<std::wstring> actions = row.Actions;
                 if (!row.Action.empty())
                     actions.insert(actions.begin(), row.Action);
+                if (row.Kind == RowKind::Hero)
+                {
+                    right = rc.right - m_Theme.Scale(24);
+                    place.Tiles = HeroLayout(row, rc).Tiles;
+                }
                 for (size_t i = actions.size(); i-- > 0;)
                 {
-                    int width = max(m_Theme.Scale(96), MeasureWidth(actions[i], m_Theme.Font(TextStyle::Body)) +
-                                                        m_Theme.Scale(32));
-                    RECT button = { right - width, middle - m_Theme.Scale(14), right, middle + m_Theme.Scale(14) };
+                    int width = max(m_Theme.Scale(32), MeasureWidth(actions[i], m_Theme.Font(TextStyle::Body)) +
+                                                        m_Theme.Scale(26));
+                    RECT button = { right - width, middle - m_Theme.Scale(16), right, middle + m_Theme.Scale(16) };
                     place.Actions.insert(place.Actions.begin(), button);
                     right -= width + m_Theme.Scale(8);
                 }
@@ -1108,8 +1533,7 @@ private:
             }
             case RowKind::Navigate:
             case RowKind::Link:
-                SetRect(&control, rc.left + m_Theme.Scale(4), rc.top + m_Theme.Scale(4), rc.right - m_Theme.Scale(4),
-                        rc.bottom - m_Theme.Scale(4));
+                control = rc;
                 break;
             default:
                 break;
@@ -1121,7 +1545,7 @@ private:
         RECT client, view;
 
         GetClientRect(m_hwnd, &client);
-        SetRect(&view, ContentLeft() - m_Theme.Scale(8), HeaderBottom() - m_Theme.Scale(8), client.right, client.bottom);
+        SetRect(&view, PanelLeft(), HeaderBottom() - m_Theme.Scale(8), client.right, client.bottom);
         return view;
     }
 
@@ -1197,7 +1621,7 @@ private:
             info.nPage = (UINT)max(0, view);
             info.nPos = m_Scroll;
             SetScrollInfo(m_ScrollBar, SB_CTL, &info, TRUE);
-            SetWindowPos(m_ScrollBar, NULL, client.right - width - m_Theme.Scale(2), HeaderBottom(), width,
+            SetWindowPos(m_ScrollBar, NULL, client.right - width, HeaderBottom(), width,
                          max(0, (int)client.bottom - HeaderBottom() - m_Theme.Scale(4)),
                          SWP_NOZORDER | SWP_NOACTIVATE |
                          (m_ContentHeight - HeaderBottom() > view ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
@@ -1214,14 +1638,47 @@ private:
 
     void PaintCaption(Canvas &canvas)
     {
-        RECT title;
+        int size = m_Theme.Scale(20);
+        RECT title = { m_Theme.Scale(18) + size + m_Theme.Scale(10), 0, PanelLeft(), CaptionHeight() };
+        HICON icon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON, size, size, 0);
 
-        title.left = m_Theme.Scale(82);
-        title.top = 0;
-        title.right = PanelLeft();
-        title.bottom = CaptionHeight();
-        canvas.Text(Str(IDS_APP_TITLE).c_str(), title, GlassFont(TextStyle::Caption),
-                    IsActive() ? Glass(GlassTone::Text) : Glass(GlassTone::TextSecondary), DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        if (icon)
+        {
+            DrawIconEx(canvas.Dc(), m_Theme.Scale(18), (CaptionHeight() - size) / 2, icon, size, size, 0, NULL, DI_NORMAL);
+            DestroyIcon(icon);
+        }
+        canvas.GlassText(Str(IDS_APP_TITLE).c_str(), title, GlassFont(TextStyle::BodyStrong),
+                         IsActive() ? Glass(GlassTone::Text) : Glass(GlassTone::TextSecondary),
+                         DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    }
+
+    void PaintSearch(Canvas &canvas)
+    {
+        RECT pill = SearchRect(), glyph;
+        const Palette &c = m_Theme.Colors();
+        float radius = (pill.bottom - pill.top) / 2.0f;
+        HTHEME theme = m_Theme.SchemeSelection() ? OpenThemeData(m_hwnd, L"Edit") : NULL;
+
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        if (theme)
+        {
+            DrawThemeBackground(theme, canvas.Dc(), EP_EDITTEXT, GetFocus() == m_Search ? ETS_FOCUSED : ETS_NORMAL, &pill,
+                                NULL);
+            CloseThemeData(theme);
+        }
+        else
+        {
+            FillRoundSmooth(canvas.Dc(), pill, radius, c.ControlStroke);
+            InflateRect(&pill, -1, -1);
+            FillRoundSmooth(canvas.Dc(), pill, radius - 1.0f, c.ControlFill);
+            InflateRect(&pill, 1, 1);
+        }
+        MarkGlassContent(canvas.Dc(), pill);
+        SetRect(&glyph, pill.left + m_Theme.Scale(1 + 12), 0, pill.left + m_Theme.Scale(1 + 12 + 16), 0);
+        glyph.top = (pill.top + pill.bottom - m_Theme.Scale(16)) / 2;
+        glyph.bottom = glyph.top + m_Theme.Scale(16);
+        canvas.Icon(L"search_16_regular", glyph, c.TextSecondary);
     }
 
     void CenterIcon(Canvas &canvas, const RECT &box, int size, LPCWSTR name, COLORREF color)
@@ -1239,36 +1696,58 @@ private:
         RECT tile = AccountRect(), avatar, name, kind;
 
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        int text = AccountTextHeight(), top;
+
         if (m_HotAccount || TopLevel(m_Page) == PageId::Accounts)
-            FillRoundSmooth(canvas.Dc(), tile, m_Theme.ScaleF(6.0f),
+            FillRoundSmooth(canvas.Dc(), tile, m_Theme.ScaleF(8.0f),
                             GlassTint(TopLevel(m_Page) == PageId::Accounts ? 26 : 13));
-        SetRect(&avatar, tile.left + m_Theme.Scale(6), tile.top + m_Theme.Scale(6), tile.left + m_Theme.Scale(38),
-                tile.top + m_Theme.Scale(38));
-        FillRoundSmooth(canvas.Dc(), avatar, m_Theme.ScaleF(16.0f), GlassTint(26));
-        CenterIcon(canvas, avatar, m_Theme.Scale(18), L"person_20_regular", Glass(GlassTone::Text));
-        SetRect(&name, avatar.right + m_Theme.Scale(10), tile.top + m_Theme.Scale(4), tile.right - m_Theme.Scale(8),
-                tile.top + m_Theme.Scale(22));
-        canvas.Text(m_User, name, GlassFont(TextStyle::BodyStrong), Glass(GlassTone::Text),
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        SetRect(&avatar, tile.left + m_Theme.Scale(10), (tile.top + tile.bottom - m_Theme.Scale(44)) / 2,
+                tile.left + m_Theme.Scale(54), (tile.top + tile.bottom + m_Theme.Scale(44)) / 2);
+        FillRoundSmooth(canvas.Dc(), avatar, m_Theme.ScaleF(22.0f), GlassTint(26));
+        CenterIcon(canvas, avatar, m_Theme.Scale(20), L"person_20_regular", Glass(GlassTone::Text));
+        top = (tile.top + tile.bottom - text) / 2;
+        SetRect(&name, avatar.right + m_Theme.Scale(12), top, avatar.right + m_Theme.Scale(12) + AccountTextWidth(), top);
+        {
+            RECT measure = name;
+            HDC dc = canvas.Dc();
+            HGDIOBJ old = SelectObject(dc, GlassFont(TextStyle::BodyStrong));
+
+            DrawTextW(dc, m_User, -1, &measure, DT_SINGLELINE | DT_CALCRECT);
+            SelectObject(dc, old);
+            name.bottom = top + (measure.bottom - measure.top);
+        }
+        canvas.GlassText(m_User, name, GlassFont(TextStyle::BodyStrong), Glass(GlassTone::Text),
+                         DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         kind = name;
         kind.top = name.bottom;
-        kind.bottom = kind.top + m_Theme.Scale(18);
-        canvas.Text(Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL).c_str(), kind,
-                    GlassFont(TextStyle::Caption), Glass(GlassTone::TextSecondary), DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        kind.bottom = top + text;
+        canvas.GlassText(Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL).c_str(), kind,
+                         GlassFont(TextStyle::Caption), Glass(GlassTone::TextSecondary), DT_WORDBREAK);
     }
 
     void PaintHeader(Canvas &canvas)
     {
         RECT rc = HeaderRect();
+        std::vector<RECT> crumbs, separators;
 
-        if (Breadcrumb().empty())
+        CrumbLayout(crumbs, separators);
+        if (crumbs.empty())
+        {
             canvas.Text(m_Title.c_str(), rc, m_Theme.Font(TextStyle::Title), m_Theme.Colors().Text,
                         DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            return;
+        }
+        for (const RECT &separator : separators)
+            canvas.Icon(L"chevron_right_20_regular", separator, m_Theme.Colors().TextTertiary);
+        rc = crumbs.back();
+        InflateRect(&rc, -m_Theme.Scale(8), 0);
+        canvas.Text(m_Title.c_str(), rc, m_Theme.Font(TextStyle::Title), m_Theme.Colors().Text,
+                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
     }
 
     RECT HeaderRect() const
     {
-        RECT rc = { ContentLeft(), ContentTop() + m_Theme.Scale(16), ContentRight(), ContentTop() + m_Theme.Scale(60) };
+        RECT rc = { ContentLeft(), m_Theme.Scale(96 - 10 - 36), ContentRight(), m_Theme.Scale(96 - 10) };
         return rc;
     }
 
@@ -1295,11 +1774,9 @@ private:
                 continue;
             if (!m_Groups[g].Title.empty())
                 canvas.Text(m_Groups[g].Title.c_str(), title, m_Theme.Font(TextStyle::BodyStrong), c.Text,
-                            DT_SINGLELINE | DT_BOTTOM | DT_LEFT | DT_END_ELLIPSIS);
+                            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             if (m_Groups[g].Rows.empty())
                 continue;
-            canvas.FillRound(box, m_Theme.ScaleF(8.0f), c.Card);
-            canvas.FrameRound(box, m_Theme.ScaleF(8.0f), c.CardBorder);
             if (!m_Groups[g].Footer.empty())
             {
                 RECT footer = { box.left + m_Theme.Scale(4), box.bottom + m_Theme.Scale(6), box.right, box.bottom + m_Theme.Scale(28) };
@@ -1330,10 +1807,33 @@ private:
 
         if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link)
             return;
+        PaintRowCard(canvas.Graphics(), where, rc, c.Card);
         if (row.Kind == RowKind::Hero)
         {
-            PaintHero(canvas, place, row, rc);
+            PaintHero(canvas, row, rc);
             return;
+        }
+        if (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Swatches && row.Selected >= 0 &&
+            row.Selected < (int)where.Options.size())
+        {
+            RECT swatch = ScreenBox(where.Options[row.Selected]);
+            float ring = m_Theme.ScaleF(3.0f);
+            COLORREF accent = row.Enabled ? c.Accent : RGB((GetRValue(c.Accent) * 2 + GetRValue(c.Card) * 3) / 5,
+                                                           (GetGValue(c.Accent) * 2 + GetGValue(c.Card) * 3) / 5,
+                                                           (GetBValue(c.Accent) * 2 + GetBValue(c.Card) * 3) / 5);
+            Gdiplus::Pen pen(Opaque(accent), m_Theme.ScaleF(2.0f));
+
+            canvas.Graphics().DrawEllipse(&pen, Gdiplus::RectF(swatch.left - ring, swatch.top - ring,
+                                                                 swatch.right - swatch.left + 2.0f * ring,
+                                                                 swatch.bottom - swatch.top + 2.0f * ring));
+        }
+        if (row.Kind == RowKind::Toggle || (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::List))
+        {
+            for (const RowControl &item : m_Controls)
+            {
+                if (item.Place == place && item.Option < 0 && item.Action == -1)
+                    PaintFocusRing(canvas, item.Window, m_Theme.ScaleF(row.Kind == RowKind::Toggle ? 13.0f : 4.0f));
+            }
         }
         if (row.Kind == RowKind::Text)
         {
@@ -1346,7 +1846,7 @@ private:
         {
             RECT glyph;
             int size = m_Theme.Scale(20);
-            glyph.left = rc.left + m_Theme.Scale(18);
+            glyph.left = rc.left + m_Theme.Scale(16);
             glyph.top = rc.top + (rc.bottom - rc.top - size) / 2;
             glyph.right = glyph.left + size;
             glyph.bottom = glyph.top + size;
@@ -1358,24 +1858,19 @@ private:
             }
             else
                 canvas.Icon(row.Icon, glyph, row.Enabled ? c.Glyph : c.TextDisabled);
-            textLeft = rc.left + m_Theme.Scale(56);
+            textLeft = rc.left + m_Theme.Scale(52);
         }
         if (m_GroupIcons[where.Group])
-            textLeft = rc.left + m_Theme.Scale(56);
-        textRight = !IsRectEmpty(&where.Control) ? control.left - m_Theme.Scale(16) : rc.right - m_Theme.Scale(16);
+            textLeft = rc.left + m_Theme.Scale(52);
         if (row.Kind == RowKind::Info)
         {
             int valueWidth = row.Value.empty() ? 0 : min(MeasureWidth(row.Value, m_Theme.Font(TextStyle::Body)),
                                                           (rc.right - textLeft) / 2);
-            RECT value = { textRight - valueWidth, rc.top, textRight, rc.bottom };
-            value.right = rc.right - m_Theme.Scale(16);
-            value.left = value.right - valueWidth;
+            RECT value = { rc.right - m_Theme.Scale(16) - valueWidth, rc.top, rc.right - m_Theme.Scale(16), rc.bottom };
+
             if (valueWidth)
-            {
                 canvas.Text(row.Value.c_str(), value, m_Theme.Font(TextStyle::Body), detail,
                             DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
-                textRight = value.left - m_Theme.Scale(16);
-            }
         }
         if (row.Kind == RowKind::Slider)
         {
@@ -1386,53 +1881,504 @@ private:
                 RECT value = { control.left - m_Theme.Scale(12) - width, rc.top, control.left - m_Theme.Scale(12), rc.bottom };
                 canvas.Text(label.c_str(), value, m_Theme.Font(TextStyle::Body), detail,
                             DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-                textRight = value.left - m_Theme.Scale(16);
             }
         }
-        if (row.Detail.empty())
+        TextColumn(row, where, rc, control, &textLeft, &textRight);
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        SetBkMode(canvas.Dc(), TRANSPARENT);
+        DrawRowText(canvas.Dc(), row, where, rc, textLeft, textRight, title, detail);
+    }
+
+    static bool CardGroup(const SettingGroup &group)
+    {
+        return group.Rows.size() == 1 && group.Rows[0].Kind == RowKind::Hero;
+    }
+
+    int TextBlock(const RowPlace &where) const
+    {
+        return max(1, where.TitleLines) * m_Theme.Scale(20) +
+               (where.DetailLines ? m_Theme.Scale(1) + where.DetailLines * m_Theme.Scale(16) : 0);
+    }
+
+    int TextTop(const RECT &rc, const SettingRow &row, const RowPlace &where) const
+    {
+        return (rc.top + rc.bottom - TextBlock(where)) / 2 - (row.Bar ? m_Theme.Scale(10) : 0);
+    }
+
+    std::vector<std::wstring> WrapLines(const std::wstring &text, HFONT font, int width)
+    {
+        std::vector<std::wstring> lines;
+        HDC dc = GetDC(m_hwnd);
+        HGDIOBJ old = SelectObject(dc, font);
+        size_t start = 0;
+
+        while (start < text.size())
         {
-            SetRect(&text, textLeft, rc.top, textRight, rc.bottom);
-            canvas.Text(row.Title.c_str(), text, m_Theme.Font(TextStyle::Body), title,
-                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            size_t end = start, fit = start, breakAt = std::wstring::npos;
+            SIZE size;
+
+            while (end < text.size())
+            {
+                bool cjk = text[end] >= 0x2E80;
+
+                if (text[end] == L' ')
+                {
+                    breakAt = end++;
+                    continue;
+                }
+                if (cjk && end > start)
+                    breakAt = end;
+                if (!GetTextExtentPoint32W(dc, text.c_str() + start, (int)(end + 1 - start), &size) || size.cx > width)
+                    break;
+                end++;
+                if (cjk || Hyphen(text, end - 1))
+                    breakAt = end;
+                fit = end;
+            }
+            if (end >= text.size())
+                breakAt = text.size();
+            else if (breakAt == std::wstring::npos || breakAt <= start)
+                breakAt = max(fit, start + 1);
+            end = breakAt;
+            while (end > start && text[end - 1] == L' ')
+                end--;
+            lines.push_back(text.substr(start, end - start));
+            start = breakAt;
+            while (start < text.size() && text[start] == L' ')
+                start++;
+        }
+        SelectObject(dc, old);
+        ReleaseDC(m_hwnd, dc);
+        return lines;
+    }
+
+    void TextColumn(const SettingRow &row, const RowPlace &where, const RECT &rc, const RECT &control, int *left,
+                    int *right)
+    {
+        bool button = row.Kind == RowKind::Navigate || row.Kind == RowKind::Link;
+        int l = rc.left + m_Theme.Scale(16), r = rc.right - m_Theme.Scale(16);
+
+        if (row.Image || row.Icon || row.Kind == RowKind::Link || m_GroupIcons[where.Group])
+            l = rc.left + m_Theme.Scale(52);
+        if (button)
+        {
+            if (row.Kind == RowKind::Navigate && row.Target != PageId::None)
+                r -= m_Theme.Scale(32);
+            if (!row.Value.empty())
+                r -= min(MeasureWidth(row.Value, m_Theme.Font(TextStyle::Body)), (r - l) / 2) + m_Theme.Scale(16);
         }
         else
         {
-            int middle = (rc.top + rc.bottom) / 2 - (row.Bar ? m_Theme.Scale(10) : 0);
-            SetRect(&text, textLeft, middle - m_Theme.Scale(21), textRight, middle);
-            canvas.Text(row.Title.c_str(), text, m_Theme.Font(TextStyle::Body), title,
-                        DT_SINGLELINE | DT_BOTTOM | DT_LEFT | DT_END_ELLIPSIS);
-            SetRect(&text, textLeft, middle + m_Theme.Scale(1), textRight, middle + m_Theme.Scale(20));
-            canvas.Text(row.Detail.c_str(), text, m_Theme.Font(TextStyle::Caption), detail,
-                        DT_SINGLELINE | DT_TOP | DT_LEFT | DT_END_ELLIPSIS);
+            if (!IsRectEmpty(&control))
+                r = control.left - m_Theme.Scale(16);
+            if (row.Kind == RowKind::Info && !row.Value.empty())
+                r = rc.right - m_Theme.Scale(32) -
+                    min(MeasureWidth(row.Value, m_Theme.Font(TextStyle::Body)), (rc.right - l) / 2);
+            if (row.Kind == RowKind::Slider)
+            {
+                std::wstring label = row.Label ? row.Label(row.Position) : row.Value;
+
+                if (!label.empty())
+                    r = control.left - m_Theme.Scale(28) - MeasureWidth(label, m_Theme.Font(TextStyle::Body));
+            }
+        }
+        *left = l;
+        *right = r;
+    }
+
+    int TextLines(const SettingRow &row, const RowPlace &where, const std::wstring &text, TextStyle style)
+    {
+        int left, right;
+
+        if (text.empty() || row.Kind == RowKind::Hero || row.Kind == RowKind::Text)
+            return 0;
+        TextColumn(row, where, where.Box,
+                   row.Kind == RowKind::Navigate || row.Kind == RowKind::Link ? RECT{ 0, 0, 0, 0 } : where.Control,
+                   &left, &right);
+        return (int)WrapLines(text, m_Theme.Font(style), max(1, right - left)).size();
+    }
+
+    int DrawLines(HDC hdc, const std::wstring &text, TextStyle style, int lineHeight, int left, int top, int right,
+                  COLORREF color)
+    {
+        std::vector<std::wstring> lines = WrapLines(text, m_Theme.Font(style), max(1, right - left));
+        HGDIOBJ old = SelectObject(hdc, m_Theme.Font(style));
+
+        SetTextColor(hdc, color);
+        for (size_t i = 0; i < lines.size(); i++)
+        {
+            RECT line = { left, top + (int)i * lineHeight, right, top + (int)(i + 1) * lineHeight };
+
+            ::DrawTextW(hdc, lines[i].c_str(), (int)lines[i].length(), &line,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        SelectObject(hdc, old);
+        return (int)lines.size() * lineHeight;
+    }
+
+    void DrawRowText(HDC hdc, const SettingRow &row, const RowPlace &where, const RECT &rc, int left, int right,
+                     COLORREF title, COLORREF detail)
+    {
+        int top = TextTop(rc, row, where);
+
+        top += DrawLines(hdc, row.Title, TextStyle::Body, m_Theme.Scale(20), left, top, right, title);
+        if (!row.Detail.empty())
+            DrawLines(hdc, row.Detail, TextStyle::Caption, m_Theme.Scale(16), left, top + m_Theme.Scale(1), right, detail);
+    }
+
+    void PaintRowCard(Gdiplus::Graphics &graphics, const RowPlace &where, const RECT &rc, COLORREF fill)
+    {
+        const SettingGroup &group = m_Groups[where.Group];
+        float s = m_Theme.ScaleF(1.0f), top = m_Theme.ScaleF(where.Row ? 3.0f : 10.0f);
+        float bottom = m_Theme.ScaleF(where.Row + 1 < (int)group.Rows.size() ? 3.0f : 10.0f);
+        Gdiplus::RectF box((float)rc.left, (float)rc.top, (float)(rc.right - rc.left), (float)(rc.bottom - rc.top));
+        Gdiplus::GraphicsPath edge(Gdiplus::FillModeAlternate), inside(Gdiplus::FillModeAlternate);
+        Gdiplus::SolidBrush border(Opaque(m_Theme.Colors().CardBorder)), brush(Opaque(fill));
+
+        if (CardGroup(group))
+        {
+            bool dark = m_Theme.IsDark() != FALSE;
+
+            top = bottom = m_Theme.ScaleF(8.0f);
+            FillShadow(graphics, box, top, s, 2.0f * s, dark ? 0x38 : 0x12);
+            FillShadow(graphics, box, top, 0.0f, s, dark ? 0x33 : 0x12);
+        }
+        RoundPath(edge, box, top, bottom);
+        RoundPath(inside, Gdiplus::RectF(box.X + s, box.Y + s, box.Width - 2.0f * s, box.Height - 2.0f * s), top - s,
+                  bottom - s);
+        graphics.FillPath(&border, &edge);
+        graphics.FillPath(&brush, &inside);
+    }
+
+    void DrawOption(int index, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        const RowControl &control = m_Controls[index];
+        const SettingRow &row = m_Groups[m_Places[control.Place].Group].Rows[m_Places[control.Place].Row];
+        RECT rc = item->rcItem;
+        Canvas canvas(item->hDC, rc);
+        Gdiplus::Graphics &graphics = canvas.Graphics();
+        float s = m_Theme.ScaleF(1.0f), width = (float)(rc.right - rc.left), height = (float)(rc.bottom - rc.top);
+        BOOL enabled = !(item->itemState & ODS_DISABLED), checked = control.Option == row.Selected;
+        COLORREF back = c.Card, color = control.Option < (int)row.Colors.size() ? row.Colors[control.Option] : c.Accent;
+        Gdiplus::GraphicsPath circle(Gdiplus::FillModeAlternate), crescent(Gdiplus::FillModeAlternate);
+        Gdiplus::SolidBrush fill(Opaque(color)), highlight(Gdiplus::Color(0x4D, 0xFF, 0xFF, 0xFF));
+        Gdiplus::Pen edge(Gdiplus::Color(0x1F, 0, 0, 0), s);
+
+        canvas.Fill(rc, back);
+        circle.AddEllipse(Gdiplus::RectF(0.0f, 0.0f, width, height));
+        crescent.AddArc(Gdiplus::RectF(0.0f, 0.0f, width, height), 180.0f, 180.0f);
+        crescent.AddArc(Gdiplus::RectF(0.0f, s, width, height - 2.0f * s), 0.0f, -180.0f);
+        crescent.CloseFigure();
+        if (checked)
+        {
+            Gdiplus::Pen ring(Opaque(c.Accent), 2.0f * s);
+
+            graphics.DrawEllipse(&ring, Gdiplus::RectF(-3.0f * s, -3.0f * s, width + 6.0f * s, height + 6.0f * s));
+        }
+        if (color == SWATCH_CONIC)
+        {
+            static const COLORREF Stops[] = { RGB(0x4C, 0xD2, 0xFF), RGB(0x8B, 0x6C, 0xF0), RGB(0xF0, 0x62, 0x9B),
+                                              RGB(0xF5, 0xA5, 0x24), RGB(0x30, 0xB4, 0x6C), RGB(0x4C, 0xD2, 0xFF) };
+            INT side = max(1, (INT)ceil(width));
+            Gdiplus::Bitmap conic(side, side, PixelFormat32bppARGB);
+            Gdiplus::BitmapData data;
+            Gdiplus::Rect all(0, 0, side, side);
+
+            if (conic.LockBits(&all, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) == Gdiplus::Ok)
+            {
+                for (INT y = 0; y < side; y++)
+                {
+                    UINT32 *line = (UINT32 *)((BYTE *)data.Scan0 + (SIZE_T)y * data.Stride);
+
+                    for (INT x = 0; x < side; x++)
+                    {
+                        double angle = atan2(x + 0.5 - side / 2.0, side / 2.0 - y - 0.5) * 180.0 / 3.14159265358979323846;
+                        double at = fmod(angle - 210.0 + 720.0, 360.0) / 72.0, part = at - floor(at);
+                        int stop = min(4, (int)floor(at));
+                        COLORREF from = Stops[stop], to = Stops[stop + 1];
+
+                        line[x] = 0xFF000000u | ((UINT32)(GetRValue(from) + (GetRValue(to) - GetRValue(from)) * part) << 16) |
+                                  ((UINT32)(GetGValue(from) + (GetGValue(to) - GetGValue(from)) * part) << 8) |
+                                  (UINT32)(GetBValue(from) + (GetBValue(to) - GetBValue(from)) * part);
+                    }
+                }
+                conic.UnlockBits(&data);
+            }
+            {
+                Gdiplus::TextureBrush texture(&conic, Gdiplus::WrapModeClamp);
+
+                graphics.FillPath(&texture, &circle);
+            }
+        }
+        if (color != SWATCH_CONIC)
+            graphics.FillPath(&fill, &circle);
+        graphics.DrawEllipse(&edge, Gdiplus::RectF(0.5f * s, 0.5f * s, width - s, height - s));
+        graphics.FillPath(&highlight, &crescent);
+        if (checked)
+        {
+            RECT glyph = { (rc.right - m_Theme.Scale(16)) / 2, (rc.bottom - m_Theme.Scale(16)) / 2, 0, 0 };
+
+            glyph.right = glyph.left + m_Theme.Scale(16);
+            glyph.bottom = glyph.top + m_Theme.Scale(16);
+            canvas.Icon(L"checkmark_16_regular", glyph, RGB(0xFF, 0xFF, 0xFF));
+        }
+        if (!enabled)
+        {
+            Gdiplus::SolidBrush veil(Gdiplus::Color(153, GetRValue(back), GetGValue(back), GetBValue(back)));
+
+            graphics.FillRectangle(&veil, Gdiplus::RectF(0.0f, 0.0f, width, height));
+        }
+        if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+        {
+            Gdiplus::Pen outer(Gdiplus::Color(0xE6, 0xFF, 0xFF, 0xFF), 2.0f * s), inner(Gdiplus::Color(0x99, 0, 0, 0), s);
+
+            graphics.DrawEllipse(&inner, Gdiplus::RectF(2.5f * s, 2.5f * s, width - 5.0f * s, height - 5.0f * s));
+            graphics.DrawEllipse(&outer, Gdiplus::RectF(4.0f * s, 4.0f * s, width - 8.0f * s, height - 8.0f * s));
         }
     }
 
-    void PaintHero(Canvas &canvas, int place, SettingRow &row, const RECT &rc)
+    static bool Hyphen(const std::wstring &text, size_t i)
+    {
+        return text[i] == L'-' && i > 0 && text[i - 1] != L' ' && i + 1 < text.size() && text[i + 1] != L' ' &&
+               (text[i + 1] < L'0' || text[i + 1] > L'9');
+    }
+
+    void ContentWidths(const std::wstring &text, TextStyle style, int *widest, int *narrowest)
+    {
+        HDC dc = GetDC(m_hwnd);
+        HGDIOBJ old = SelectObject(dc, m_Theme.Font(style));
+        size_t length = text.size(), start = 0;
+        SIZE size;
+
+        while (length && text[length - 1] == L' ')
+            length--;
+        *widest = length && GetTextExtentPoint32W(dc, text.c_str(), (int)length, &size) ? size.cx : 0;
+        *narrowest = 0;
+        while (start < length)
+        {
+            size_t end = start;
+
+            if (text[start] == L' ')
+            {
+                start++;
+                continue;
+            }
+            while (end < length && text[end] != L' ')
+            {
+                bool cjk = text[end] >= 0x2E80;
+
+                if (cjk && end > start)
+                    break;
+                end++;
+                if (cjk || Hyphen(text, end - 1))
+                    break;
+            }
+            if (GetTextExtentPoint32W(dc, text.c_str() + start, (int)(end - start), &size))
+                *narrowest = max(*narrowest, (int)size.cx);
+            start = end;
+        }
+        SelectObject(dc, old);
+        ReleaseDC(m_hwnd, dc);
+    }
+
+    static void ShrinkItems(const std::vector<int> &base, const std::vector<int> &least, std::vector<int> &size,
+                            int space)
+    {
+        std::vector<bool> frozen(base.size(), false);
+        int sum = 0;
+
+        size = base;
+        for (int value : base)
+            sum += value;
+        if (sum <= space)
+            return;
+        for (;;)
+        {
+            std::vector<bool> clamped(base.size(), false);
+            int used = 0, scaled = 0, violation = 0;
+
+            for (size_t i = 0; i < base.size(); i++)
+            {
+                used += frozen[i] ? size[i] : base[i];
+                scaled += frozen[i] ? 0 : base[i];
+            }
+            if (!scaled)
+                return;
+            for (size_t i = 0; i < base.size(); i++)
+            {
+                int target;
+
+                if (frozen[i])
+                    continue;
+                target = base[i] + MulDiv(space - used, base[i], scaled);
+                size[i] = max(target, least[i]);
+                clamped[i] = size[i] != target;
+                violation += size[i] - target;
+            }
+            if (!violation)
+                return;
+            for (size_t i = 0; i < base.size(); i++)
+                frozen[i] = frozen[i] || clamped[i];
+        }
+    }
+
+    int TextHeight(const std::wstring &text, TextStyle style, int lineHeight, int width)
+    {
+        return text.empty() ? 0 : (int)WrapLines(text, m_Theme.Font(style), max(1, width)).size() * lineHeight;
+    }
+
+    int HeroActionsWidth(const SettingRow &row)
+    {
+        std::vector<std::wstring> actions = row.Actions;
+        int width = 0;
+
+        if (!row.Action.empty())
+            actions.insert(actions.begin(), row.Action);
+        for (size_t i = 0; i < actions.size(); i++)
+            width += max(m_Theme.Scale(32), MeasureWidth(actions[i], m_Theme.Font(TextStyle::Body)) + m_Theme.Scale(26)) +
+                     (i ? m_Theme.Scale(8) : 0);
+        return width;
+    }
+
+    HeroGeometry HeroLayout(const SettingRow &row, const RECT &box)
+    {
+        HeroGeometry hero;
+        int left = box.left + m_Theme.Scale(24), right = box.right - m_Theme.Scale(24), top = box.top + m_Theme.Scale(20);
+        int content, text, badge;
+
+        if (row.Device)
+        {
+            std::vector<int> base(row.Tiles.empty() ? 1 : 2), least(base.size()), size;
+            std::vector<int> tileBase, tileLeast, tileSize;
+            int widest[2], narrowest[2], gap = row.Tiles.empty() ? 0 : m_Theme.Scale(20), tiles = 0, x;
+
+            badge = m_Theme.Scale(56);
+            ContentWidths(row.Title, TextStyle::Subtitle, &widest[0], &narrowest[0]);
+            ContentWidths(row.Detail, TextStyle::Body, &widest[1], &narrowest[1]);
+            base[0] = badge + m_Theme.Scale(14) + max(widest[0], widest[1]);
+            least[0] = badge + m_Theme.Scale(14) + max(narrowest[0], narrowest[1]);
+            for (size_t i = 0; i < row.Tiles.size(); i++)
+            {
+                ContentWidths(row.Tiles[i].Title, TextStyle::BodyStrong, &widest[0], &narrowest[0]);
+                ContentWidths(row.Tiles[i].Detail, TextStyle::Caption, &widest[1], &narrowest[1]);
+                tileBase.push_back(m_Theme.Scale(14 + 20 + 12 + 14) + max(widest[0], widest[1]));
+                tileLeast.push_back(m_Theme.Scale(14 + 20 + 12 + 14) + max(narrowest[0], narrowest[1]));
+                base[1] += tileBase.back() + (i ? m_Theme.Scale(8) : 0);
+                least[1] += tileLeast.back() + (i ? m_Theme.Scale(8) : 0);
+            }
+            ShrinkItems(base, least, size, right - left - gap);
+            text = TextHeight(row.Title, TextStyle::Subtitle, m_Theme.Scale(28), size[0] - badge - m_Theme.Scale(14)) +
+                   TextHeight(row.Detail, TextStyle::Body, m_Theme.Scale(20), size[0] - badge - m_Theme.Scale(14));
+            content = max(badge, text);
+            if (!row.Tiles.empty())
+            {
+                ShrinkItems(tileBase, tileLeast, tileSize, size[1] - m_Theme.Scale(8) * (int)(row.Tiles.size() - 1));
+                for (size_t i = 0; i < row.Tiles.size(); i++)
+                    tiles = max(tiles, m_Theme.Scale(20) +
+                                           max(m_Theme.Scale(20),
+                                               TextHeight(row.Tiles[i].Title, TextStyle::BodyStrong, m_Theme.Scale(20),
+                                                          tileSize[i] - m_Theme.Scale(60)) +
+                                                   TextHeight(row.Tiles[i].Detail, TextStyle::Caption, m_Theme.Scale(16),
+                                                              tileSize[i] - m_Theme.Scale(60))));
+                content = max(content, tiles);
+                x = size[0] + size[1] + gap <= right - left ? right - size[1] : left + size[0] + gap;
+                for (size_t i = 0; i < row.Tiles.size(); i++)
+                {
+                    RECT tile = { x, top + (content - tiles) / 2, x + tileSize[i], top + (content - tiles) / 2 + tiles };
+
+                    hero.Tiles.push_back(tile);
+                    x = tile.right + m_Theme.Scale(8);
+                }
+            }
+            SetRect(&hero.Text, left + badge + m_Theme.Scale(14), top + (content - text) / 2, left + size[0],
+                    top + (content - text) / 2 + text);
+        }
+        else
+        {
+            int actions = HeroActionsWidth(row), textLeft, textRight;
+
+            badge = m_Theme.Scale(row.Image ? 64 : 48);
+            textLeft = left + badge + m_Theme.Scale(20);
+            textRight = right - (actions ? actions + m_Theme.Scale(20) : 0);
+            text = TextHeight(row.Title, TextStyle::Subtitle, m_Theme.Scale(28), textRight - textLeft) +
+                   TextHeight(row.Detail, TextStyle::Body, m_Theme.Scale(20), textRight - textLeft);
+            content = max(max(badge, text), actions ? m_Theme.Scale(32) : 0);
+            SetRect(&hero.Text, textLeft, top + (content - text) / 2, textRight, top + (content - text) / 2 + text);
+        }
+        SetRect(&hero.Badge, left, top + (content - badge) / 2, left + badge, top + (content - badge) / 2 + badge);
+        hero.Height = m_Theme.Scale(40) + content;
+        return hero;
+    }
+
+    void PaintHero(Canvas &canvas, const SettingRow &row, const RECT &rc)
     {
         const Palette &c = m_Theme.Colors();
-        RECT badge = { rc.left + m_Theme.Scale(16), rc.top + m_Theme.Scale(16), rc.left + m_Theme.Scale(80),
-                       rc.bottom - m_Theme.Scale(16) }, text;
-        int textRight = rc.right - m_Theme.Scale(16);
+        HeroGeometry hero = HeroLayout(row, rc);
+        int top = hero.Text.top;
 
         if (row.Image)
         {
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-            DrawIconEx(canvas.Dc(), badge.left, badge.top, row.Image, badge.right - badge.left,
-                       badge.bottom - badge.top, 0, NULL, DI_NORMAL);
+            DrawIconEx(canvas.Dc(), hero.Badge.left, hero.Badge.top, row.Image, hero.Badge.right - hero.Badge.left,
+                       hero.Badge.bottom - hero.Badge.top, 0, NULL, DI_NORMAL);
+        }
+        else if (row.Device)
+        {
+            if (row.Icon)
+                CenterIcon(canvas, hero.Badge, m_Theme.Scale(48), row.Icon, c.Link);
         }
         else
         {
-            canvas.FillEllipse(badge, c.Accent);
-            CenterIcon(canvas, badge, m_Theme.Scale(28), row.Icon ? row.Icon : L"info_20_regular", c.AccentText);
+            canvas.FillEllipse(hero.Badge, c.Accent);
+            CenterIcon(canvas, hero.Badge, m_Theme.Scale(20), row.Icon ? row.Icon : L"info_20_regular", c.AccentText);
         }
-        if (!m_Places[place].Actions.empty())
-            textRight = ScreenBox(m_Places[place].Actions.front()).left - m_Theme.Scale(16);
-        SetRect(&text, badge.right + m_Theme.Scale(16), rc.top + m_Theme.Scale(20), textRight, rc.top + m_Theme.Scale(50));
-        canvas.Text(row.Title.c_str(), text, m_Theme.Font(TextStyle::Subtitle), c.Text,
-                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-        SetRect(&text, text.left, text.bottom, textRight, rc.bottom - m_Theme.Scale(16));
-        canvas.Text(row.Detail.c_str(), text, m_Theme.Font(TextStyle::Body), c.TextSecondary,
-                    DT_SINGLELINE | DT_TOP | DT_LEFT | DT_END_ELLIPSIS);
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        SetBkMode(canvas.Dc(), TRANSPARENT);
+        top += DrawLines(canvas.Dc(), row.Title, TextStyle::Subtitle, m_Theme.Scale(28), hero.Text.left, top,
+                         hero.Text.right, c.Text);
+        if (!row.Detail.empty())
+            DrawLines(canvas.Dc(), row.Detail, TextStyle::Body, m_Theme.Scale(20), hero.Text.left, top, hero.Text.right,
+                      c.TextSecondary);
+    }
+
+    void DrawTile(int index, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        const RowControl &control = m_Controls[index];
+        const SettingRow &row = m_Groups[m_Places[control.Place].Group].Rows[m_Places[control.Place].Row];
+        const HeroTile &tile = row.Tiles[control.Tile];
+        RECT rc = item->rcItem, glyph;
+        Canvas canvas(item->hDC, rc);
+        int width = rc.right - rc.left - m_Theme.Scale(60), left = rc.left + m_Theme.Scale(14 + 20 + 12);
+        int title = TextHeight(tile.Title, TextStyle::BodyStrong, m_Theme.Scale(20), width);
+        int top = rc.top + (rc.bottom - rc.top - title - TextHeight(tile.Detail, TextStyle::Caption, m_Theme.Scale(16),
+                                                                   width)) / 2;
+
+        canvas.Fill(rc, c.Card);
+        if (item->hwndItem == m_HotRow || (item->itemState & ODS_SELECTED))
+        {
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            FillRoundSmooth(canvas.Dc(), rc, m_Theme.ScaleF(6.0f), c.CardHover);
+        }
+        SetRect(&glyph, rc.left + m_Theme.Scale(14), (rc.top + rc.bottom - m_Theme.Scale(20)) / 2,
+                rc.left + m_Theme.Scale(14 + 20), (rc.top + rc.bottom - m_Theme.Scale(20)) / 2 + m_Theme.Scale(20));
+        if (tile.Icon)
+            canvas.Icon(tile.Icon, glyph, c.Link);
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        SetBkMode(canvas.Dc(), TRANSPARENT);
+        DrawLines(canvas.Dc(), tile.Title, TextStyle::BodyStrong, m_Theme.Scale(20), left, top,
+                  rc.right - m_Theme.Scale(14), c.Text);
+        if (!tile.Detail.empty())
+            DrawLines(canvas.Dc(), tile.Detail, TextStyle::Caption, m_Theme.Scale(16), left, top + title,
+                      rc.right - m_Theme.Scale(14), c.TextSecondary);
+        if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+        {
+            RECT focus = rc;
+
+            InflateRect(&focus, -m_Theme.Scale(2), -m_Theme.Scale(2));
+            DrawFocusRect(canvas.Dc(), &focus);
+        }
     }
 
     void SetHot(BOOL account)
@@ -1487,6 +2433,7 @@ private:
 
         m_NavButtons.Create(m_hwnd, m_Theme, IDC_BACK, IDC_FORWARD, back.c_str(), forward.c_str(),
                             Glass(GlassTone::Text), Glass(GlassTone::TextDisabled));
+        ShowWindow(m_NavButtons.Window(), SW_HIDE);
 
         m_NavTree = CreateWindowExW(0, WC_TREEVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_FULLROWSELECT |
                                     TVS_SHOWSELALWAYS | TVS_TRACKSELECT | TVS_NOHSCROLL, 0, 0, 0, 0, m_hwnd,
@@ -1509,24 +2456,14 @@ private:
                 SendMessageW(m_NavTree, TVM_INSERTITEMW, 0, (LPARAM)&insert);
             }
         }
-
-        m_Crumbs = CreateWindowExW(0, WC_LINK, L"", WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, m_hwnd, (HMENU)IDC_CRUMBS, Instance,
-                                   NULL);
-        if (m_Crumbs)
-            SendMessageW(m_Crumbs, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Title), FALSE);
     }
 
     void LayoutChrome(const RECT &client)
     {
-        RECT header = HeaderRect();
-
-        m_NavButtons.Place(m_Theme.Scale(6), CaptionHeight() / 2);
         if (m_NavTree)
-            SetWindowPos(m_NavTree, NULL, m_Theme.Scale(12), NavTop() - m_Theme.Scale(4), PanelLeft() - m_Theme.Scale(24),
-                         max(0, (int)client.bottom - NavTop() - m_Theme.Scale(4)), SWP_NOZORDER | SWP_NOACTIVATE);
-        if (m_Crumbs)
-            SetWindowPos(m_Crumbs, NULL, header.left, header.top, header.right - header.left, header.bottom - header.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(m_NavTree, NULL, m_Theme.Scale(8), NavTop(), PanelLeft() - m_Theme.Scale(8),
+                         max(0, (int)client.bottom - NavTop() - m_Theme.Scale(8)), SWP_NOZORDER | SWP_NOACTIVATE);
+        PositionCrumbs();
     }
 
     void UpdateChrome()
@@ -1549,15 +2486,161 @@ private:
             }
             SendMessageW(m_NavTree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)item);
         }
-        if (m_Crumbs)
+        if (crumbs == m_CrumbParts)
         {
-            std::wstring markup;
+            PositionCrumbs();
+            return;
+        }
+        for (HWND button : m_CrumbButtons)
+            DestroyWindow(button);
+        m_CrumbButtons.clear();
+        m_CrumbPages.clear();
+        m_CrumbParts = crumbs;
+        for (size_t i = 0; i < crumbs.size(); i++)
+        {
+            HWND button = CreateWindowExW(0, WC_BUTTONW, crumbs[i].second.c_str(),
+                                          WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, m_hwnd,
+                                          (HMENU)(INT_PTR)IDC_CRUMBS, Instance, NULL);
 
-            for (size_t i = 0; i < crumbs.size(); i++)
-                markup += L"<a>" + crumbs[i].second + L"</a>  \x203A  ";
-            markup += m_Title;
-            SetWindowTextW(m_Crumbs, markup.c_str());
-            ShowWindow(m_Crumbs, crumbs.empty() ? SW_HIDE : SW_SHOWNA);
+            if (!button)
+                continue;
+            SendMessageW(button, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Title), FALSE);
+            SetWindowSubclass(button, RowButtonProc, 0, (DWORD_PTR)this);
+            SetWindowSubclass(button, CrumbProc, 0, (DWORD_PTR)this);
+            m_CrumbButtons.push_back(button);
+            m_CrumbPages.push_back(crumbs[i].first);
+        }
+        PositionCrumbs();
+    }
+
+    int CrumbIndex(HWND hwnd) const
+    {
+        for (size_t i = 0; hwnd && i < m_CrumbButtons.size(); i++)
+        {
+            if (m_CrumbButtons[i] == hwnd)
+                return (int)i;
+        }
+        return -1;
+    }
+
+    void CrumbLayout(std::vector<RECT> &crumbs, std::vector<RECT> &separators)
+    {
+        std::vector<std::pair<PageId, std::wstring>> parts = Breadcrumb();
+        RECT header = HeaderRect();
+        std::vector<int> base, least, size;
+        int x = header.left - m_Theme.Scale(8), current;
+
+        crumbs.clear();
+        separators.clear();
+        if (parts.empty())
+            return;
+        for (const std::pair<PageId, std::wstring> &part : parts)
+        {
+            base.push_back(MeasureWidth(part.second, m_Theme.Font(TextStyle::Title)) + m_Theme.Scale(16));
+            least.push_back(m_Theme.Scale(16));
+        }
+        current = MeasureWidth(m_Title, m_Theme.Font(TextStyle::Title)) + m_Theme.Scale(16);
+        base.push_back(current);
+        least.push_back(current);
+        ShrinkItems(base, least, size, header.right - x - m_Theme.Scale(28) * (int)parts.size());
+        for (size_t i = 0; i < size.size(); i++)
+        {
+            RECT crumb = { x, header.top, x + size[i], header.bottom };
+
+            crumbs.push_back(crumb);
+            x = crumb.right;
+            if (i + 1 < size.size())
+            {
+                RECT separator = { x + m_Theme.Scale(4), (header.top + header.bottom - m_Theme.Scale(20)) / 2,
+                                   x + m_Theme.Scale(24), (header.top + header.bottom - m_Theme.Scale(20)) / 2 +
+                                                              m_Theme.Scale(20) };
+
+                separators.push_back(separator);
+                x += m_Theme.Scale(28);
+            }
+        }
+    }
+
+    void PositionCrumbs()
+    {
+        std::vector<RECT> crumbs, separators;
+        HWND after = m_NavTree;
+
+        CrumbLayout(crumbs, separators);
+        for (size_t i = 0; i < m_CrumbButtons.size() && i < crumbs.size(); i++)
+        {
+            SetWindowPos(m_CrumbButtons[i], after, crumbs[i].left, crumbs[i].top, crumbs[i].right - crumbs[i].left,
+                         crumbs[i].bottom - crumbs[i].top, SWP_NOACTIVATE | SWP_SHOWWINDOW | (after ? 0 : SWP_NOZORDER));
+            after = m_CrumbButtons[i];
+        }
+    }
+
+    COLORREF PaneHover() const
+    {
+        const Palette &c = m_Theme.Colors();
+        COLORREF ink = m_Theme.IsDark() ? RGB(255, 255, 255) : RGB(0, 0, 0);
+        int range = 0, shift = 0, alpha;
+
+        if (!m_Theme.HasThemePalette())
+            return c.SubtleHover;
+        for (int s = 0; s < 24; s += 8)
+        {
+            int span = abs((int)((ink >> s) & 0xFF) - (int)((c.Window >> s) & 0xFF));
+
+            if (span > range)
+            {
+                range = span;
+                shift = s;
+            }
+        }
+        if (!range)
+            return c.SubtleHover;
+        alpha = (abs((int)((c.SubtleHover >> shift) & 0xFF) - (int)((c.Window >> shift) & 0xFF)) * 255 + range / 2) / range;
+        return RGB((GetRValue(ink) * alpha + GetRValue(PaneColor()) * (255 - alpha) + 127) / 255,
+                   (GetGValue(ink) * alpha + GetGValue(PaneColor()) * (255 - alpha) + 127) / 255,
+                   (GetBValue(ink) * alpha + GetBValue(PaneColor()) * (255 - alpha) + 127) / 255);
+    }
+
+    static LRESULT CALLBACK CrumbProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+    {
+        SettingsWindow *window = (SettingsWindow *)data;
+        int index = window->CrumbIndex(hwnd);
+
+        UNREFERENCED_PARAMETER(id);
+        if (msg == WM_KEYDOWN && wParam == VK_RETURN && index >= 0)
+        {
+            PostMessageW(window->m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)window->m_CrumbPages[index], 0);
+            return 0;
+        }
+        if (msg == WM_NCDESTROY)
+            RemoveWindowSubclass(hwnd, CrumbProc, 0);
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    void DrawCrumb(int index, const DRAWITEMSTRUCT *item)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc = item->rcItem, text = item->rcItem;
+        Canvas canvas(item->hDC, rc);
+        BOOL hot = item->hwndItem == m_HotRow;
+        WCHAR title[128] = L"";
+
+        UNREFERENCED_PARAMETER(index);
+        GetWindowTextW(item->hwndItem, title, _countof(title));
+        canvas.Fill(rc, PaneColor());
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        if (hot)
+            FillRoundSmooth(canvas.Dc(), rc, m_Theme.ScaleF(8.0f), PaneHover());
+        SetBkMode(canvas.Dc(), TRANSPARENT);
+        InflateRect(&text, -m_Theme.Scale(8), 0);
+        DrawLabel(canvas.Dc(), title, text, m_Theme.Font(TextStyle::Title), hot ? c.Text : c.TextSecondary,
+                  DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+        if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+        {
+            RECT focus = rc;
+
+            InflateRect(&focus, -m_Theme.Scale(2), -m_Theme.Scale(2));
+            DrawFocusRect(canvas.Dc(), &focus);
         }
     }
 
@@ -1573,24 +2656,20 @@ private:
             FillRect(hdc, &box, CardBrush());
             return TRUE;
         }
-        if (box.left < PanelLeft() || box.top < CaptionHeight())
+        if (box.left < PanelLeft())
         {
             glass = CreateSolidBrush(Glass(GlassTone::Clear));
             FillRect(hdc, &box, glass);
             DeleteObject(glass);
             return TRUE;
         }
-        if (box.top < HeaderBottom())
-        {
-            FillRect(hdc, &box, PageBrush());
-            return TRUE;
-        }
-        return FALSE;
+        FillRect(hdc, &box, PageBrush());
+        return TRUE;
     }
 
     HBRUSH PageBrush()
     {
-        COLORREF color = m_Theme.Colors().Window;
+        COLORREF color = PaneColor();
 
         if (!m_PageBrush || color != m_PageColor)
         {
@@ -1600,6 +2679,813 @@ private:
             m_PageColor = color;
         }
         return m_PageBrush;
+    }
+
+    static LRESULT CALLBACK ControlProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+    {
+        SettingsWindow *window = (SettingsWindow *)data;
+        LRESULT result;
+
+        UNREFERENCED_PARAMETER(id);
+        if (window->SelectMessage(hwnd, msg, wParam, &result))
+            return result;
+        switch (msg)
+        {
+            case WM_PAINT:
+            {
+                PAINTSTRUCT paint;
+                HDC hdc = BeginPaint(hwnd, &paint);
+
+                window->DrawControl(hwnd, hdc);
+                EndPaint(hwnd, &paint);
+                return 0;
+            }
+            case WM_PRINTCLIENT:
+                window->DrawControl(hwnd, (HDC)wParam);
+                return 0;
+            case WM_ERASEBKGND:
+                return 1;
+            case WM_MOUSEMOVE:
+                if (window->m_HotRow != hwnd)
+                {
+                    TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+                    HWND old = window->m_HotRow;
+
+                    window->m_HotRow = hwnd;
+                    TrackMouseEvent(&tme);
+                    if (old)
+                        InvalidateRect(old, NULL, FALSE);
+                    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                }
+                break;
+            case WM_MOUSELEAVE:
+                if (window->m_HotRow == hwnd)
+                    window->m_HotRow = NULL;
+                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                break;
+            case WM_SETFOCUS:
+            case WM_KILLFOCUS:
+            case WM_UPDATEUISTATE:
+                result = DefSubclassProc(hwnd, msg, wParam, lParam);
+                window->InvalidateFocusRing(hwnd);
+                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                return result;
+            case WM_ENABLE:
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+            case WM_CHAR:
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONUP:
+            case WM_CAPTURECHANGED:
+            case WM_COMMAND:
+            case BM_SETCHECK:
+            case BM_SETSTATE:
+            case CB_SETCURSEL:
+            case CB_SHOWDROPDOWN:
+                result = DefSubclassProc(hwnd, msg, wParam, lParam);
+                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                return result;
+            case WM_NCDESTROY:
+                if (window->m_HotRow == hwnd)
+                    window->m_HotRow = NULL;
+                RemoveWindowSubclass(hwnd, ControlProc, 0);
+                break;
+        }
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    static bool IsSelect(HWND hwnd)
+    {
+        WCHAR name[16];
+
+        return GetClassNameW(hwnd, name, _countof(name)) && !lstrcmpiW(name, WC_COMBOBOXW);
+    }
+
+    bool SelectMessage(HWND hwnd, UINT msg, WPARAM wParam, LRESULT *result)
+    {
+        bool open = m_Menu && m_MenuOwner == hwnd;
+
+        if (!IsSelect(hwnd))
+            return false;
+        *result = 0;
+        switch (msg)
+        {
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONDBLCLK:
+                SetFocus(hwnd);
+                if (!open)
+                    OpenMenu(hwnd, false);
+                return true;
+            case WM_KEYDOWN:
+                if (open)
+                {
+                    MenuKey(wParam);
+                    return true;
+                }
+                if (wParam != VK_F4)
+                    return false;
+                OpenMenu(hwnd, true);
+                return true;
+            case WM_SYSKEYDOWN:
+                if (wParam != VK_DOWN && wParam != VK_UP)
+                    return open;
+                if (open)
+                    MenuKey(VK_RETURN);
+                else
+                    OpenMenu(hwnd, true);
+                return true;
+            case WM_CHAR:
+            case WM_SYSCHAR:
+            case WM_MOUSEWHEEL:
+                return open;
+            case WM_KILLFOCUS:
+                if (open)
+                    CloseMenu(-1);
+                return false;
+            case CB_SHOWDROPDOWN:
+                if (wParam)
+                    OpenMenu(hwnd, true);
+                else if (m_MenuOwner == hwnd)
+                    CloseMenu(-1);
+                *result = TRUE;
+                return true;
+            case CB_GETDROPPEDSTATE:
+                *result = m_MenuOwner == hwnd;
+                return true;
+        }
+        return false;
+    }
+
+    void MenuColors()
+    {
+        typedef HRESULT(WINAPI * PFN_LOAD)(HLNTCOLORS *);
+        typedef VOID(WINAPI * PFN_CLOSE)(HLNTCOLORS);
+        typedef HRESULT(WINAPI * PFN_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
+        static HMODULE engine = LoadLibraryW(L"lnttheme.dll");
+        PFN_LOAD pLoad = engine ? (PFN_LOAD)GetProcAddress(engine, "LntThemeLoadActiveColorScheme") : NULL;
+        PFN_CLOSE pClose = engine ? (PFN_CLOSE)GetProcAddress(engine, "LntThemeCloseColorScheme") : NULL;
+        PFN_COLOR pColor = engine ? (PFN_COLOR)GetProcAddress(engine, "LntThemeGetSchemeColor") : NULL;
+        const Palette &c = m_Theme.Colors();
+        HLNTCOLORS colors = NULL;
+        COLORREF back, ink, glyph;
+
+        m_MenuBack = c.Card;
+        m_MenuInk = c.Text;
+        m_MenuGlyph = c.TextSecondary;
+        if (!pLoad || !pClose || !pColor || pLoad(&colors) != S_OK || !colors)
+            return;
+        if (pColor(colors, LntColorSetTooltip, LntColorStateActive, LntBackgroundNormal, &back) == S_OK &&
+            pColor(colors, LntColorSetTooltip, LntColorStateActive, LntForegroundNormal, &ink) == S_OK &&
+            pColor(colors, LntColorSetTooltip, LntColorStateActive, LntForegroundInactive, &glyph) == S_OK)
+        {
+            m_MenuBack = back;
+            m_MenuInk = ink;
+            m_MenuGlyph = glyph;
+        }
+        pClose(colors);
+    }
+
+    static LRESULT CALLBACK MenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+    {
+        SettingsWindow *window = (SettingsWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+        switch (msg)
+        {
+            case WM_NCCREATE:
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lParam)->lpCreateParams);
+                break;
+            case WM_MOUSEACTIVATE:
+                return MA_NOACTIVATE;
+            case WM_MOUSEMOVE:
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONUP:
+            case WM_RBUTTONDOWN:
+            case WM_MBUTTONDOWN:
+                if (window && window->m_Menu == hwnd)
+                    window->MenuPointer(msg, lParam);
+                return 0;
+            case WM_TIMER:
+                if (window && window->m_Menu == hwnd)
+                    window->PresentMenu();
+                return 0;
+            case WM_CAPTURECHANGED:
+                if (window && window->m_Menu == hwnd && (HWND)lParam != hwnd)
+                    window->CloseMenu(-1);
+                return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    RECT MenuItem(int index) const
+    {
+        int pad = m_Theme.Scale(4), height = m_Theme.Scale(32);
+        RECT item = { m_MenuBody.left + pad, m_MenuBody.top + pad + index * height, m_MenuBody.right - pad,
+                      m_MenuBody.top + pad + (index + 1) * height };
+
+        return item;
+    }
+
+    int MenuItemAt(POINT pt) const
+    {
+        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        {
+            RECT item = MenuItem(i);
+
+            if (PtInRect(&item, pt))
+                return i;
+        }
+        return -1;
+    }
+
+    void OpenMenu(HWND combo, bool keyboard)
+    {
+        static bool registered = false;
+        int count = (int)SendMessageW(combo, CB_GETCOUNT, 0, 0), widest = 0, width, height;
+        int pad = m_Theme.Scale(4);
+        RECT anchor;
+        MONITORINFO monitor = { sizeof(monitor) };
+        BOOL animate = FALSE;
+
+        if (m_Menu || count <= 0 || !IsWindowEnabled(combo))
+            return;
+        if (!registered)
+        {
+            WNDCLASSEXW cls = { sizeof(cls) };
+
+            cls.lpfnWndProc = MenuProc;
+            cls.hInstance = GetModuleHandleW(NULL);
+            cls.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+            cls.lpszClassName = L"LiberNTSettingsMenu";
+            registered = RegisterClassExW(&cls) != 0;
+        }
+        m_MenuItems.clear();
+        for (int i = 0; i < count; i++)
+        {
+            LRESULT length = SendMessageW(combo, CB_GETLBTEXTLEN, i, 0);
+            std::wstring text(length > 0 ? (size_t)length : 0, L'\0');
+
+            if (length > 0)
+                SendMessageW(combo, CB_GETLBTEXT, i, (LPARAM)&text[0]);
+            widest = max(widest, MeasureWidth(text, m_Theme.Font(TextStyle::Body)));
+            m_MenuItems.push_back(text);
+        }
+        m_MenuChecked = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
+        m_MenuHot = keyboard ? m_MenuChecked : -1;
+        m_MenuPressed = -1;
+        MenuColors();
+        GetWindowRect(combo, &anchor);
+        GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor);
+        width = min(m_Theme.Scale(320), max((int)(anchor.right - anchor.left), widest + m_Theme.Scale(4 + 10 + 16 + 12 + 10 + 4)));
+        height = 2 * pad + count * m_Theme.Scale(32);
+        SetRect(&m_MenuBody, anchor.left, anchor.bottom + pad, anchor.left + width, anchor.bottom + pad + height);
+        m_MenuRight = m_MenuBody.right > monitor.rcWork.right - m_Theme.Scale(8);
+        if (m_MenuRight)
+            OffsetRect(&m_MenuBody, max((int)monitor.rcWork.left + m_Theme.Scale(8), (int)anchor.right - width) - m_MenuBody.left, 0);
+        m_MenuAbove = m_MenuBody.bottom > monitor.rcWork.bottom - m_Theme.Scale(8);
+        if (m_MenuAbove)
+            OffsetRect(&m_MenuBody, 0,
+                       max((int)monitor.rcWork.top + m_Theme.Scale(8), (int)anchor.top - pad - height) - m_MenuBody.top);
+        m_MenuMargin = m_Theme.Scale(96);
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+        m_MenuAnimate = animate != FALSE;
+        m_MenuStart = GetTickCount64();
+        NotifySelect(combo, CBN_DROPDOWN);
+        m_MenuOwner = combo;
+        m_Menu = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"LiberNTSettingsMenu",
+                                 L"", WS_POPUP, m_MenuBody.left - m_MenuMargin, m_MenuBody.top - m_MenuMargin,
+                                 width + 2 * m_MenuMargin, height + 2 * m_MenuMargin, m_hwnd, NULL,
+                                 GetModuleHandleW(NULL), this);
+        if (!m_Menu)
+        {
+            m_MenuOwner = NULL;
+            return;
+        }
+        /* FIXME: the menu material is drawn opaque; the blurred, saturated backdrop of .mat-thick is not composed */
+        /* TODO: expose the open menu items to MSAA */
+        RenderMenu();
+        PresentMenu();
+        ShowWindow(m_Menu, SW_SHOWNOACTIVATE);
+        SetCapture(m_Menu);
+        RedrawWindow(combo, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (m_MenuAnimate)
+            SetTimer(m_Menu, 1, 15, NULL);
+    }
+
+    void CloseMenu(int choice)
+    {
+        HWND menu = m_Menu, owner = m_MenuOwner;
+
+        if (!menu)
+            return;
+        m_Menu = NULL;
+        m_MenuOwner = NULL;
+        if (GetCapture() == menu)
+            ReleaseCapture();
+        DestroyWindow(menu);
+        if (m_MenuImage)
+        {
+            DeleteObject(m_MenuImage);
+            m_MenuImage = NULL;
+        }
+        if (!IsWindow(owner))
+            return;
+        if (choice >= 0)
+        {
+            if (choice != (int)SendMessageW(owner, CB_GETCURSEL, 0, 0))
+                SendMessageW(owner, CB_SETCURSEL, choice, 0);
+            NotifySelect(owner, CBN_SELENDOK);
+        }
+        else
+            NotifySelect(owner, CBN_SELENDCANCEL);
+        NotifySelect(owner, CBN_CLOSEUP);
+        RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+
+    static void NotifySelect(HWND select, WORD code)
+    {
+        SendMessageW(GetParent(select), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(select), code), (LPARAM)select);
+    }
+
+    void MenuKey(WPARAM key)
+    {
+        int count = (int)m_MenuItems.size(), hot = m_MenuHot >= 0 ? m_MenuHot : (int)SendMessageW(m_MenuOwner, CB_GETCURSEL, 0, 0);
+
+        switch (key)
+        {
+            case VK_ESCAPE:
+            case VK_TAB:
+                CloseMenu(-1);
+                return;
+            case VK_RETURN:
+            case VK_F4:
+                CloseMenu(hot);
+                return;
+            case VK_UP:
+            case VK_PRIOR:
+                hot = hot < 0 ? count - 1 : max(0, key == VK_UP ? hot - 1 : 0);
+                break;
+            case VK_DOWN:
+            case VK_NEXT:
+                hot = hot < 0 ? 0 : min(count - 1, key == VK_DOWN ? hot + 1 : count - 1);
+                break;
+            case VK_HOME:
+                hot = 0;
+                break;
+            case VK_END:
+                hot = count - 1;
+                break;
+            default:
+                return;
+        }
+        if (hot == m_MenuHot)
+            return;
+        m_MenuHot = hot;
+        SendMessageW(m_MenuOwner, CB_SETCURSEL, hot, 0);
+        NotifySelect(m_MenuOwner, CBN_SELCHANGE);
+        RenderMenu();
+        PresentMenu();
+    }
+
+    void MenuPointer(UINT msg, LPARAM lParam)
+    {
+        POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+        int index, hot = m_MenuHot, pressed = m_MenuPressed;
+
+        ClientToScreen(m_Menu, &pt);
+        index = MenuItemAt(pt);
+        switch (msg)
+        {
+            case WM_MOUSEMOVE:
+                hot = index;
+                break;
+            case WM_LBUTTONDOWN:
+                if (!PtInRect(&m_MenuBody, pt))
+                {
+                    CloseMenu(-1);
+                    return;
+                }
+                hot = pressed = index;
+                break;
+            case WM_LBUTTONUP:
+                if (pressed >= 0 && pressed == index)
+                {
+                    CloseMenu(index);
+                    return;
+                }
+                pressed = -1;
+                break;
+            default:
+                if (!PtInRect(&m_MenuBody, pt))
+                    CloseMenu(-1);
+                return;
+        }
+        if (hot == m_MenuHot && pressed == m_MenuPressed)
+            return;
+        m_MenuHot = hot;
+        m_MenuPressed = pressed;
+        RenderMenu();
+        PresentMenu();
+    }
+
+    void RenderMenu()
+    {
+        bool dark = m_Theme.IsDark() != FALSE;
+        int margin = m_MenuMargin, w = m_MenuBody.right - m_MenuBody.left + 2 * margin;
+        int h = m_MenuBody.bottom - m_MenuBody.top + 2 * margin, pad = m_Theme.Scale(4);
+        float s = m_Theme.ScaleF(1.0f);
+        BITMAPINFO info = { };
+        BYTE *bits = NULL;
+        HDC dc;
+        HGDIOBJ old, oldFont;
+        Gdiplus::RectF body((float)margin, (float)margin, (float)(m_MenuBody.right - m_MenuBody.left),
+                            (float)(m_MenuBody.bottom - m_MenuBody.top));
+
+        if (m_MenuImage)
+            DeleteObject(m_MenuImage);
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        m_MenuImage = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        if (!m_MenuImage)
+            return;
+        ZeroMemory(bits, (size_t)w * h * 4);
+        {
+            Gdiplus::Bitmap bitmap(w, h, w * 4, PixelFormat32bppPARGB, bits);
+            Gdiplus::Graphics graphics(&bitmap);
+            Gdiplus::GraphicsPath edge(Gdiplus::FillModeAlternate);
+
+            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+            FillShadow(graphics, body, 8.0f * s, 18.0f * s, 48.0f * s, dark ? 0x75 : 0x33);
+            FillShadow(graphics, body, 8.0f * s, 4.0f * s, 12.0f * s, dark ? 0x42 : 0x1A);
+            FillRoundF(graphics, body, 8.0f * s, Opaque(m_MenuBack));
+            for (int i = 0; i < (int)m_MenuItems.size(); i++)
+            {
+                RECT item = MenuItem(i);
+                Gdiplus::RectF box((float)(item.left - m_MenuBody.left + margin), (float)(item.top - m_MenuBody.top + margin),
+                                   (float)(item.right - item.left), (float)(item.bottom - item.top));
+
+                if (i == m_MenuPressed && i == m_MenuHot)
+                    FillRoundF(graphics, box, 4.0f * s,
+                               Opaque(Over(m_MenuBack, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x0A : 0x07)));
+                else if (i == m_MenuHot)
+                    FillRoundF(graphics, box, 4.0f * s,
+                               Opaque(Over(m_MenuBack, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x11 : 0x0B)));
+                if (i == m_MenuChecked)
+                    FillIcon(graphics, L"checkmark_16_regular",
+                             Gdiplus::RectF(box.X + 10.0f * s, box.Y + (box.Height - 16.0f * s) / 2.0f, 16.0f * s, 16.0f * s),
+                             m_MenuGlyph);
+            }
+            RoundPath(edge, body, 8.0f * s);
+            RoundPath(edge, Gdiplus::RectF(body.X + s, body.Y + s, body.Width - 2.0f * s, body.Height - 2.0f * s), 7.0f * s);
+            {
+                COLORREF line = Over(m_MenuBack, RGB(255, 255, 255), dark ? 0x1A : 0x80);
+                Gdiplus::SolidBrush ring(Opaque(line));
+                Gdiplus::SolidBrush top(Opaque(Over(line, RGB(255, 255, 255), dark ? 0x33 : 0xD9)));
+                Gdiplus::GraphicsPath shape(Gdiplus::FillModeAlternate);
+                Gdiplus::GraphicsState state;
+
+                graphics.FillPath(&ring, &edge);
+                RoundPath(shape, body, 8.0f * s);
+                state = graphics.Save();
+                graphics.SetClip(&shape, Gdiplus::CombineModeReplace);
+                graphics.FillRectangle(&top, Gdiplus::RectF(body.X, body.Y, body.Width, s));
+                graphics.Restore(state);
+            }
+            graphics.Flush(Gdiplus::FlushIntentionSync);
+        }
+        dc = CreateCompatibleDC(NULL);
+        old = SelectObject(dc, m_MenuImage);
+        oldFont = SelectObject(dc, m_Theme.Font(TextStyle::Body));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, m_MenuInk);
+        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        {
+            RECT item = MenuItem(i);
+            RECT label = { item.left - m_MenuBody.left + margin + m_Theme.Scale(10 + 16 + 12),
+                           item.top - m_MenuBody.top + margin, item.right - m_MenuBody.left + margin - m_Theme.Scale(10),
+                           item.bottom - m_MenuBody.top + margin };
+
+            DrawTextW(dc, m_MenuItems[i].c_str(), (int)m_MenuItems[i].length(), &label,
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        GdiFlush();
+        SelectObject(dc, oldFont);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        for (int y = margin + pad; y < h - margin - pad; y++)
+        {
+            for (int x = margin + pad; x < w - margin - pad; x++)
+                bits[((size_t)y * w + x) * 4 + 3] = 255;
+        }
+    }
+
+    void PresentMenu()
+    {
+        double t = 1.0, e, scale, shift;
+        RECT window;
+        SIZE size;
+        POINT origin = { 0, 0 }, at;
+        BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        HDC dc;
+        HGDIOBJ old;
+        HBITMAP frame = NULL;
+
+        if (!m_Menu || !m_MenuImage)
+            return;
+        GetWindowRect(m_Menu, &window);
+        size.cx = window.right - window.left;
+        size.cy = window.bottom - window.top;
+        at.x = window.left;
+        at.y = window.top;
+        if (m_MenuAnimate)
+            t = min(1.0, (double)(GetTickCount64() - m_MenuStart) / 220.0);
+        if (t >= 1.0)
+            KillTimer(m_Menu, 1);
+        e = CubicBezier(0.1, 0.9, 0.2, 1.0, t);
+        dc = CreateCompatibleDC(NULL);
+        if (e < 1.0)
+        {
+            BITMAPINFO info = { };
+            BYTE *bits = NULL;
+
+            info.bmiHeader.biSize = sizeof(info.bmiHeader);
+            info.bmiHeader.biWidth = size.cx;
+            info.bmiHeader.biHeight = -size.cy;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            frame = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+            if (frame)
+            {
+                Gdiplus::Bitmap target(size.cx, size.cy, size.cx * 4, PixelFormat32bppPARGB, bits);
+                BITMAP image;
+                Gdiplus::Graphics graphics(&target);
+                float ox = (float)(m_MenuMargin + (m_MenuRight ? m_MenuBody.right - m_MenuBody.left : 0));
+                float oy = (float)(m_MenuMargin + (m_MenuAbove ? m_MenuBody.bottom - m_MenuBody.top : 0));
+
+                ZeroMemory(bits, (size_t)size.cx * size.cy * 4);
+                GetObjectW(m_MenuImage, sizeof(image), &image);
+                scale = 0.94 + 0.06 * e;
+                shift = -4.0 * m_Theme.ScaleF(1.0f) * (1.0 - e);
+                graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+                graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+                graphics.TranslateTransform(ox, oy);
+                graphics.ScaleTransform((float)scale, (float)scale);
+                graphics.TranslateTransform(-ox, (float)shift - oy);
+                {
+                    Gdiplus::Bitmap premultiplied(image.bmWidth, image.bmHeight, image.bmWidthBytes, PixelFormat32bppPARGB,
+                                                  (BYTE *)image.bmBits);
+
+                    graphics.DrawImage(&premultiplied, 0, 0, image.bmWidth, image.bmHeight);
+                }
+                graphics.Flush(Gdiplus::FlushIntentionSync);
+            }
+            blend.SourceConstantAlpha = (BYTE)lround(255.0 * e);
+        }
+        old = SelectObject(dc, frame ? frame : m_MenuImage);
+        UpdateLayeredWindow(m_Menu, NULL, &at, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        if (frame)
+            DeleteObject(frame);
+    }
+
+    static double CubicBezier(double x1, double y1, double x2, double y2, double t)
+    {
+        double lo = 0.0, hi = 1.0, u = t;
+
+        if (t <= 0.0 || t >= 1.0)
+            return t <= 0.0 ? 0.0 : 1.0;
+        for (int i = 0; i < 40; i++)
+        {
+            double x;
+
+            u = (lo + hi) / 2.0;
+            x = 3.0 * (1.0 - u) * (1.0 - u) * u * x1 + 3.0 * (1.0 - u) * u * u * x2 + u * u * u;
+            if (x < t)
+                lo = u;
+            else
+                hi = u;
+        }
+        return 3.0 * (1.0 - u) * (1.0 - u) * u * y1 + 3.0 * (1.0 - u) * u * u * y2 + u * u * u;
+    }
+
+    static BOOL PointerOver(HWND hwnd)
+    {
+        POINT pt;
+
+        return GetCursorPos(&pt) && WindowFromPoint(pt) == hwnd;
+    }
+
+    BOOL FocusVisible(HWND hwnd) const
+    {
+        return GetFocus() == hwnd && !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
+    }
+
+    RECT FocusRing(HWND hwnd) const
+    {
+        RECT rc;
+
+        GetWindowRect(hwnd, &rc);
+        MapWindowPoints(NULL, m_hwnd, (POINT *)&rc, 2);
+        InflateRect(&rc, m_Theme.Scale(3), m_Theme.Scale(3));
+        return rc;
+    }
+
+    void InvalidateFocusRing(HWND hwnd)
+    {
+        RECT ring = FocusRing(hwnd);
+
+        InvalidateRect(m_hwnd, &ring, FALSE);
+    }
+
+    void PaintFocusRing(Canvas &canvas, HWND hwnd, float radius)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc;
+        float s = m_Theme.ScaleF(1.0f);
+        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+        Gdiplus::Pen pen(Opaque(Over(c.Card, c.Accent, m_Theme.IsDark() ? 140 : 128)), 2.0f * s);
+
+        if (!FocusVisible(hwnd))
+            return;
+        GetWindowRect(hwnd, &rc);
+        MapWindowPoints(NULL, m_hwnd, (POINT *)&rc, 2);
+        RoundPath(path, Gdiplus::RectF(rc.left - 2.0f * s, rc.top - 2.0f * s, rc.right - rc.left + 4.0f * s,
+                                       rc.bottom - rc.top + 4.0f * s), radius + 2.0f * s);
+        canvas.Graphics().DrawPath(&pen, &path);
+    }
+
+    void DrawControl(HWND hwnd, HDC hdc)
+    {
+        WCHAR name[16];
+
+        if (GetClassNameW(hwnd, name, _countof(name)) && !lstrcmpiW(name, WC_COMBOBOXW))
+            DrawSelect(hwnd, hdc);
+        else
+            DrawSwitch(hwnd, hdc);
+    }
+
+    void DrawSwitch(HWND hwnd, HDC hdc)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc;
+        LRESULT state = SendMessageW(hwnd, BM_GETSTATE, 0, 0);
+        BOOL dark = m_Theme.IsDark(), on = (state & BST_CHECKED) != 0, pushed = (state & BST_PUSHED) != 0;
+        BOOL enabled = IsWindowEnabled(hwnd), hot = enabled && PointerOver(hwnd);
+        COLORREF ink = dark ? RGB(255, 255, 255) : RGB(0, 0, 0), track, knob;
+        float s = m_Theme.ScaleF(1.0f), left, right, size, width, height;
+
+        GetClientRect(hwnd, &rc);
+        width = (float)(rc.right - rc.left);
+        height = (float)(rc.bottom - rc.top);
+        {
+            Canvas canvas(hdc, rc);
+            Gdiplus::Graphics &graphics = canvas.Graphics();
+
+            canvas.Fill(rc, c.Card);
+            if (on)
+            {
+                track = hot ? ShiftLightness(c.Accent, dark ? -0.04 : 0.045) : c.Accent;
+                knob = c.AccentText;
+                left = pushed ? 14.0f : hot ? 20.0f : 21.0f;
+                right = hot || pushed ? 2.0f : 3.0f;
+                size = hot || pushed ? 22.0f : 20.0f;
+            }
+            else
+            {
+                track = hot ? Over(c.Card, ink, dark ? 0x11 : 0x0B) : Over(c.Card, RGB(0, 0, 0), dark ? 0x24 : 0x06);
+                knob = Over(track, ink, dark ? 0xB8 : 0x9E);
+                left = hot ? 5.0f : 6.0f;
+                right = pushed ? 18.0f : hot ? 23.0f : 24.0f;
+                size = hot ? 16.0f : 14.0f;
+            }
+            FillRoundF(graphics, Gdiplus::RectF(0.0f, 0.0f, width, height), height / 2.0f, Opaque(track));
+            if (!on)
+            {
+                Gdiplus::GraphicsPath ring(Gdiplus::FillModeAlternate);
+                Gdiplus::SolidBrush brush(Opaque(Over(track, ink, dark ? 0x8C : 0x73)));
+
+                RoundPath(ring, Gdiplus::RectF(0.0f, 0.0f, width, height), height / 2.0f);
+                RoundPath(ring, Gdiplus::RectF(1.5f * s, 1.5f * s, width - 3.0f * s, height - 3.0f * s),
+                          height / 2.0f - 1.5f * s);
+                graphics.FillPath(&brush, &ring);
+            }
+            {
+                Gdiplus::RectF box(left * s, (height - size * s) / 2.0f, width - (left + right) * s, size * s);
+
+                if (on)
+                    FillShadow(graphics, box, box.Height / 2.0f, s, 3.0f * s, 0x47);
+                FillRoundF(graphics, box, box.Height / 2.0f, Opaque(knob));
+            }
+            if (!enabled)
+            {
+                Gdiplus::SolidBrush veil(Gdiplus::Color(153, GetRValue(c.Card), GetGValue(c.Card), GetBValue(c.Card)));
+
+                graphics.FillRectangle(&veil, Gdiplus::RectF(0.0f, 0.0f, width, height));
+            }
+        }
+    }
+
+    void DrawSelect(HWND hwnd, HDC hdc)
+    {
+        const Palette &c = m_Theme.Colors();
+        RECT rc, text, chevron;
+        BOOL dark = m_Theme.IsDark(), enabled = IsWindowEnabled(hwnd);
+        BOOL pressed = enabled && SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0), hot = enabled && PointerOver(hwnd);
+        COLORREF ink = dark ? RGB(255, 255, 255) : RGB(0, 0, 0), wash = dark ? RGB(255, 255, 255) : RGB(0xFA, 0xFA, 0xFC);
+        COLORREF face, side, edge, top, bottom, label;
+        WCHAR value[256] = L"";
+        float s = m_Theme.ScaleF(1.0f), width, height;
+
+        GetClientRect(hwnd, &rc);
+        width = (float)(rc.right - rc.left);
+        height = (float)(rc.bottom - rc.top);
+        if (!enabled)
+            face = Over(c.Card, wash, dark ? 0x0A : 0x4D);
+        else if (pressed)
+            face = Over(c.Card, wash, dark ? 0x09 : 0x4D);
+        else if (hot)
+            face = Over(c.Card, wash, dark ? 0x17 : 0x80);
+        else
+            face = Over(c.Card, RGB(255, 255, 255), dark ? 0x11 : 0xB8);
+        side = Over(c.Card, ink, dark ? 0x13 : 0x12);
+        edge = Over(c.Card, ink, dark ? 0x1F : 0x2B);
+        top = dark && enabled ? edge : side;
+        bottom = !dark && enabled && !pressed ? edge : side;
+        label = !enabled ? Over(face, ink, 0x57) : pressed ? Over(face, ink, dark ? 0xB8 : 0x9E)
+                                                           : Over(face, ink, dark ? 0xF5 : 0xE6);
+        GetWindowTextW(hwnd, value, _countof(value));
+        if (m_Theme.SchemeSelection())
+        {
+            HTHEME theme = OpenThemeData(hwnd, L"Combobox");
+
+            if (theme)
+            {
+                Canvas canvas(hdc, rc);
+                int state = !enabled ? CBRO_DISABLED : pressed ? CBRO_PRESSED : hot ? CBRO_HOT : CBRO_NORMAL;
+
+                canvas.Fill(rc, c.Card);
+                canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+                DrawThemeBackground(theme, canvas.Dc(), CP_READONLY, state, &rc, NULL);
+                SetRect(&chevron, rc.right - m_Theme.Scale(1 + 8 + 16), (rc.bottom - m_Theme.Scale(16)) / 2,
+                        rc.right - m_Theme.Scale(1 + 8), (rc.bottom - m_Theme.Scale(16)) / 2 + m_Theme.Scale(16));
+                DrawThemeBackground(theme, canvas.Dc(), CP_DROPDOWNBUTTONRIGHT,
+                                    !enabled ? CBXSR_DISABLED : hot ? CBXSR_HOT : CBXSR_NORMAL, &chevron, NULL);
+                if (FAILED(GetThemeColor(theme, CP_READONLY, state, TMT_TEXTCOLOR, &label)))
+                    label = enabled ? c.Text : c.TextDisabled;
+                CloseThemeData(theme);
+                SetRect(&text, m_Theme.Scale(1 + 12), 0, chevron.left - m_Theme.Scale(8), rc.bottom);
+                canvas.Text(value, text, m_Theme.Font(TextStyle::Body), label,
+                            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+                return;
+            }
+        }
+        {
+            Canvas canvas(hdc, rc);
+            Gdiplus::Graphics &graphics = canvas.Graphics();
+            Gdiplus::RectF box(0.0f, 0.0f, width, height);
+            float radius = 4.0f * s;
+
+            canvas.Fill(rc, c.Card);
+            FillRoundF(graphics, box, radius, Opaque(side));
+            {
+                Gdiplus::GraphicsState state = graphics.Save();
+                Gdiplus::PointF lower[] = { Gdiplus::PointF(0.0f, height), Gdiplus::PointF(radius, height - radius),
+                                            Gdiplus::PointF(width - radius, height - radius), Gdiplus::PointF(width, height) };
+                Gdiplus::PointF upper[] = { Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(radius, radius),
+                                            Gdiplus::PointF(width - radius, radius), Gdiplus::PointF(width, 0.0f) };
+                Gdiplus::GraphicsPath band(Gdiplus::FillModeAlternate);
+
+                if (bottom != side)
+                {
+                    band.AddPolygon(lower, 4);
+                    graphics.SetClip(&band, Gdiplus::CombineModeIntersect);
+                    FillRoundF(graphics, box, radius, Opaque(bottom));
+                    graphics.Restore(state);
+                    state = graphics.Save();
+                    band.Reset();
+                }
+                if (top != side)
+                {
+                    band.AddPolygon(upper, 4);
+                    graphics.SetClip(&band, Gdiplus::CombineModeIntersect);
+                    FillRoundF(graphics, box, radius, Opaque(top));
+                }
+                graphics.Restore(state);
+            }
+            FillRoundF(graphics, Gdiplus::RectF(s, s, width - 2.0f * s, height - 2.0f * s), radius - s, Opaque(face));
+            SetRect(&chevron, rc.right - m_Theme.Scale(1 + 8 + 16), (rc.bottom - m_Theme.Scale(16)) / 2,
+                    rc.right - m_Theme.Scale(1 + 8), (rc.bottom - m_Theme.Scale(16)) / 2 + m_Theme.Scale(16));
+            canvas.Icon(L"chevron_down_16_regular", chevron, Over(face, ink, dark ? 0xB8 : 0x9E));
+            SetRect(&text, m_Theme.Scale(1 + 12), 0, chevron.left - m_Theme.Scale(8), rc.bottom);
+            canvas.Text(value, text, m_Theme.Font(TextStyle::Body), label,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+        }
     }
 
     static LRESULT CALLBACK RowButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
@@ -1643,27 +3529,46 @@ private:
 
     void DrawRowButton(int index, const DRAWITEMSTRUCT *item)
     {
+        if (m_Controls[index].Option >= 0)
+        {
+            DrawOption(index, item);
+            return;
+        }
+        if (m_Controls[index].Tile >= 0)
+        {
+            DrawTile(index, item);
+            return;
+        }
         const Palette &c = m_Theme.Colors();
         const RowControl &control = m_Controls[index];
         const RowPlace &where = m_Places[control.Place];
         const SettingRow &row = m_Groups[where.Group].Rows[where.Row];
-        HDC hdc = item->hDC;
         RECT rc = item->rcItem, text;
+        Canvas canvas(item->hDC, rc);
+        HDC hdc = canvas.Dc();
         BOOL enabled = !(item->itemState & ODS_DISABLED);
+        BOOL pressed = enabled && (item->itemState & ODS_SELECTED), hot = enabled && item->hwndItem == m_HotRow;
         HICON icon = row.Image ? row.Image : control.Image;
         COLORREF title = enabled ? c.Text : c.TextDisabled, detail = enabled ? c.TextSecondary : c.TextDisabled;
-        int left = rc.left + m_Theme.Scale(14), right = rc.right - m_Theme.Scale(12), size = m_Theme.Scale(20);
+        int left = rc.left + m_Theme.Scale(16), right = rc.right - m_Theme.Scale(16), size = m_Theme.Scale(20);
         int middle = (rc.top + rc.bottom) / 2;
 
-        FillRect(hdc, &rc, CardBrush());
-        if (enabled && ((item->itemState & ODS_SELECTED) || item->hwndItem == m_HotRow))
-            FillRoundSmooth(hdc, rc, m_Theme.ScaleF(4.0f), (item->itemState & ODS_SELECTED) ? c.SubtlePressed : c.CardHover);
+        canvas.Fill(rc, PaneColor());
+        PaintRowCard(canvas.Graphics(), where, rc, pressed ? c.SubtlePressed : hot ? c.CardHover : c.Card);
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
         SetBkMode(hdc, TRANSPARENT);
         if (icon)
             DrawIconEx(hdc, left - (row.Image ? m_Theme.Scale(2) : 0), middle - size / 2, icon, size, size, 0, NULL,
                        DI_NORMAL);
         if (icon || m_GroupIcons[where.Group])
-            left += size + m_Theme.Scale(18);
+            left += size + m_Theme.Scale(16);
+        if (row.Kind == RowKind::Navigate && row.Target != PageId::None)
+        {
+            RECT chevron = { right - m_Theme.Scale(16), middle - m_Theme.Scale(8), right, middle + m_Theme.Scale(8) };
+
+            canvas.Icon(L"chevron_right_16_regular", chevron, detail);
+            right = chevron.left - m_Theme.Scale(16);
+        }
         if (!row.Value.empty())
         {
             int width = min(MeasureWidth(row.Value, m_Theme.Font(TextStyle::Body)), (right - left) / 2);
@@ -1672,23 +3577,8 @@ private:
                      DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
             right -= width + m_Theme.Scale(16);
         }
-        if (row.Detail.empty())
-        {
-            SetRect(&text, left, rc.top, right, rc.bottom);
-            DrawLabel(hdc, row.Title, text, m_Theme.Font(TextStyle::Body), title,
-                     DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-        }
-        else
-        {
-            if (row.Bar)
-                middle -= m_Theme.Scale(10);
-            SetRect(&text, left, middle - m_Theme.Scale(21), right, middle);
-            DrawLabel(hdc, row.Title, text, m_Theme.Font(TextStyle::Body), title,
-                     DT_SINGLELINE | DT_BOTTOM | DT_LEFT | DT_END_ELLIPSIS);
-            SetRect(&text, left, middle + m_Theme.Scale(1), right, middle + m_Theme.Scale(20));
-            DrawLabel(hdc, row.Detail, text, m_Theme.Font(TextStyle::Caption), detail,
-                     DT_SINGLELINE | DT_TOP | DT_LEFT | DT_END_ELLIPSIS);
-        }
+        TextColumn(row, where, rc, RECT{ 0, 0, 0, 0 }, &left, &right);
+        DrawRowText(hdc, row, where, rc, left, right, title, detail);
         if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
         {
             RECT focus = rc;
@@ -1708,32 +3598,72 @@ private:
             WCHAR title[128] = L"";
             TVITEMW data = { TVIF_TEXT | TVIF_IMAGE | TVIF_STATE, (HTREEITEM)draw->nmcd.dwItemSpec, 0, TVIS_SELECTED, title,
                              _countof(title) };
-            int size = m_Theme.Scale(18);
-            BOOL selected, hot = (draw->nmcd.uItemState & CDIS_HOT) != 0;
+            int size = m_Theme.Scale(20);
+            BOOL selected, scheme, hot = (draw->nmcd.uItemState & CDIS_HOT) != 0;
             Canvas canvas(draw->nmcd.hdc, draw->nmcd.rc);
             HDC hdc = canvas.Dc();
 
             SendMessageW(m_NavTree, TVM_GETITEMW, 0, (LPARAM)&data);
             selected = (data.state & TVIS_SELECTED) != 0;
+            scheme = selected && m_Theme.SchemeSelection();
             canvas.Fill(rc, Glass(GlassTone::Clear));
             pill = rc;
-            pill.top += m_Theme.Scale(2);
+            pill.right -= m_Theme.Scale(8);
             pill.bottom -= m_Theme.Scale(2);
-            pill.right -= m_Theme.Scale(4);
-            if (selected || hot)
-                FillRoundGlass(hdc, pill, m_Theme.ScaleF(6.0f), Glass(GlassTone::Text), selected ? 24 : 13);
-            ImageList_Draw(m_NavImages, data.iImage, hdc, pill.left + m_Theme.Scale(14), (rc.top + rc.bottom - size) / 2,
-                           ILD_TRANSPARENT);
+            if (scheme)
+                FillRoundSmooth(hdc, pill, m_Theme.ScaleF(5.0f), m_Theme.Colors().Accent);
+            else if ((selected || hot) && !m_Theme.SpecSelection())
+            {
+                FillRoundSmooth(hdc, pill, m_Theme.ScaleF(5.0f), GlassTint(selected ? 26 : 13));
+            }
+            else if (selected || hot)
+            {
+                COLORREF back = Glass(GlassTone::Clear);
+                int ink = m_Theme.IsDark() ? 255 : 0;
+                int amount = m_Theme.IsDark() ? (selected ? 0x17 : 0x11) : (selected ? 0x0F : 0x0B);
+
+                if (GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA))
+                    canvas.GlassFill(pill, m_Theme.ScaleF(5.0f), RGB(ink, ink, ink), (BYTE)amount);
+                else
+                    FillRoundSmooth(hdc, pill, m_Theme.ScaleF(5.0f),
+                                    RGB(GetRValue(back) + (ink - GetRValue(back)) * amount / 255,
+                                        GetGValue(back) + (ink - GetGValue(back)) * amount / 255,
+                                        GetBValue(back) + (ink - GetBValue(back)) * amount / 255));
+            }
+            if (selected && !scheme)
+            {
+                RECT bar = { pill.left, (pill.top + pill.bottom) / 2 - m_Theme.Scale(8), pill.left + m_Theme.Scale(3),
+                             (pill.top + pill.bottom) / 2 + m_Theme.Scale(8) };
+
+                FillRoundSmooth(hdc, bar, m_Theme.ScaleF(1.5f), m_Theme.Colors().Accent);
+            }
+            ImageList_Draw(selected && m_NavFilledImages ? m_NavFilledImages : m_NavImages, data.iImage, hdc,
+                           pill.left + m_Theme.Scale(10), (pill.top + pill.bottom - size) / 2, ILD_TRANSPARENT);
             label = pill;
-            label.left += m_Theme.Scale(46);
-            canvas.Text(title, label, GlassFont(TextStyle::Body), Glass(GlassTone::Text),
-                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            label.left += m_Theme.Scale(42);
+            canvas.GlassText(title, label, GlassFont(TextStyle::Body),
+                             scheme ? m_Theme.Colors().AccentText : Glass(GlassTone::Text),
+                             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             if ((draw->nmcd.uItemState & CDIS_FOCUS) && GetFocus() == m_NavTree &&
                 !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
                 DrawFocusRect(hdc, &pill);
             return CDRF_SKIPDEFAULT;
         }
         return CDRF_DODEFAULT;
+    }
+
+    HBRUSH SearchBrush()
+    {
+        COLORREF color = m_Theme.SchemeSelection() ? m_Theme.Colors().Card : m_Theme.Colors().ControlFill;
+
+        if (!m_SearchBrush || color != m_SearchColor)
+        {
+            if (m_SearchBrush)
+                DeleteObject(m_SearchBrush);
+            m_SearchBrush = CreateSolidBrush(color);
+            m_SearchColor = color;
+        }
+        return m_SearchBrush;
     }
 
     HBRUSH CardBrush()
@@ -1765,7 +3695,11 @@ private:
         const RowPlace &where = m_Places[control.Place];
         RECT rc;
 
-        if (control.Action >= 0)
+        if (control.Option >= 0)
+            rc = where.Options[control.Option];
+        else if (control.Tile >= 0)
+            rc = where.Tiles[control.Tile];
+        else if (control.Action >= 0)
             rc = where.Actions[control.Action];
         else if (control.Action == BAR_ACTION)
             rc = where.Bar;
@@ -1796,7 +3730,7 @@ private:
     {
         HWND hwnd = CreateWindowExW(0, className, text, WS_CHILD | WS_CLIPSIBLINGS | style, 0, 0, 0, 0, m_hwnd,
                                     (HMENU)(INT_PTR)(IDC_ROW_FIRST + m_Controls.size()), Instance, NULL);
-        RowControl control = { hwnd, place, action, 0, NULL, CB_ERR };
+        RowControl control = { hwnd, place, action, 0, NULL, CB_ERR, -1, -1 };
 
         if (!hwnd)
             return NULL;
@@ -1838,15 +3772,46 @@ private:
                 if (button && !row.Enabled)
                     EnableWindow(button, FALSE);
             }
+            for (size_t t = 0; t < where.Tiles.size() && t < row.Tiles.size(); t++)
+            {
+                const HeroTile &tile = row.Tiles[t];
+                std::wstring name = tile.Detail.empty() ? tile.Title : tile.Title + L" " + tile.Detail;
+                HWND button = AddControl(WC_BUTTONW, name.c_str(), WS_TABSTOP | BS_OWNERDRAW, (int)i, -1);
+
+                if (!button)
+                    continue;
+                m_Controls.back().Tile = (int)t;
+                SetWindowSubclass(button, RowButtonProc, 0, (DWORD_PTR)this);
+            }
             switch (row.Kind)
             {
                 case RowKind::Toggle:
-                    hwnd = AddControl(WC_BUTTONW, L"", WS_TABSTOP | BS_CHECKBOX, (int)i, -1);
+                    hwnd = AddControl(WC_BUTTONW, row.Title.c_str(), WS_TABSTOP | BS_CHECKBOX, (int)i, -1);
                     if (hwnd)
+                    {
                         SendMessageW(hwnd, BM_SETCHECK, row.Checked ? BST_CHECKED : BST_UNCHECKED, 0);
+                        SetWindowSubclass(hwnd, ControlProc, 0, (DWORD_PTR)this);
+                    }
                     break;
                 case RowKind::Choice:
-                    hwnd = AddControl(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, (int)i, -1);
+                    if (row.Style != ChoiceStyle::List)
+                    {
+                        for (size_t o = 0; o < where.Options.size() && o < row.Options.size(); o++)
+                        {
+                            HWND option = AddControl(WC_BUTTONW, row.Options[o].c_str(), WS_TABSTOP | BS_OWNERDRAW,
+                                                     (int)i, -1);
+
+                            if (!option)
+                                continue;
+                            m_Controls.back().Option = (int)o;
+                            SetWindowSubclass(option, RowButtonProc, 0, (DWORD_PTR)this);
+                            if (!row.Enabled)
+                                EnableWindow(option, FALSE);
+                        }
+                        break;
+                    }
+                    hwnd = AddControl(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED |
+                                      CBS_HASSTRINGS, (int)i, -1);
                     if (hwnd)
                     {
                         RECT rc = where.Control, field;
@@ -1857,7 +3822,12 @@ private:
                         m_Controls.back().Committed = SendMessageW(hwnd, CB_GETCURSEL, 0, 0);
                         SetWindowPos(hwnd, NULL, 0, 0, rc.right - rc.left, m_Theme.Scale(240), SWP_NOZORDER | SWP_NOMOVE);
                         GetWindowRect(hwnd, &field);
+                        SendMessageW(hwnd, CB_SETITEMHEIGHT, (WPARAM)-1,
+                                     SendMessageW(hwnd, CB_GETITEMHEIGHT, (WPARAM)-1, 0) + rc.bottom - rc.top -
+                                         (field.bottom - field.top));
+                        GetWindowRect(hwnd, &field);
                         m_Controls.back().Height = field.bottom - field.top;
+                        SetWindowSubclass(hwnd, ControlProc, 0, (DWORD_PTR)this);
                     }
                     break;
                 case RowKind::Slider:
@@ -2010,6 +3980,13 @@ private:
 
             if (!row.Enabled)
                 return;
+            if (control.Tile >= 0 && control.Tile < (int)row.Tiles.size())
+            {
+                PageId target = row.Tiles[control.Tile].Target;
+
+                Navigate(target, std::wstring(), TRUE);
+                return;
+            }
             if (control.Action >= 0)
             {
                 Settings::RowCallback<void> invoke = row.Invoke;
@@ -2049,6 +4026,8 @@ private:
                     Rebuild(FALSE);
                     return;
                 case RowKind::Choice:
+                    if (control.Option >= 0)
+                        value = control.Option;
                     if (value >= 0 && value != row.Selected && row.Change)
                     {
                         Settings::RowCallback<void> change = row.Change;
@@ -2257,8 +4236,30 @@ private:
     NavigationButtons m_NavButtons;
     HWND m_NavTree;
     HWND m_HotRow = NULL;
-    HWND m_Crumbs;
+    int m_Gutter = 0;
+    HWND m_Menu = NULL;
+    HWND m_MenuOwner = NULL;
+    HBITMAP m_MenuImage = NULL;
+    std::vector<std::wstring> m_MenuItems;
+    RECT m_MenuBody = { 0, 0, 0, 0 };
+    int m_MenuMargin = 0;
+    int m_MenuChecked = -1;
+    int m_MenuHot = -1;
+    int m_MenuPressed = -1;
+    bool m_MenuAbove = false;
+    bool m_MenuRight = false;
+    bool m_MenuAnimate = false;
+    ULONGLONG m_MenuStart = 0;
+    COLORREF m_MenuBack = 0;
+    COLORREF m_MenuInk = 0;
+    COLORREF m_MenuGlyph = 0;
+    std::vector<HWND> m_CrumbButtons;
+    std::vector<PageId> m_CrumbPages;
+    std::vector<std::pair<PageId, std::wstring>> m_CrumbParts;
     HIMAGELIST m_NavImages;
+    HIMAGELIST m_NavFilledImages;
+    HBRUSH m_SearchBrush = NULL;
+    COLORREF m_SearchColor = CLR_NONE;
     HBRUSH m_PageBrush;
     COLORREF m_PageColor;
     std::vector<RowControl> m_Controls;
@@ -2371,6 +4372,80 @@ ChooseSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR option)
     return 1;
 }
 
+static const PageInfo *
+SelfTestPage(LPCWSTR uri)
+{
+    const PageInfo *pages;
+    UINT count;
+
+    pages = PageTable(&count);
+    for (UINT i = 0; i < count; i++)
+    {
+        std::wstring uris = pages[i].Uri ? std::wstring(L";") + pages[i].Uri + L";" : std::wstring();
+
+        if (pages[i].Build && StrStrIW(uris.c_str(), (std::wstring(L";") + uri + L";").c_str()) &&
+            PageAvailable(&pages[i]))
+            return &pages[i];
+    }
+    return NULL;
+}
+
+static int
+ListSettingRows(LPCWSTR uri)
+{
+    static const LPCWSTR Kinds[] = { L"Hero", L"Info", L"Navigate", L"Toggle", L"Choice",
+                                     L"Slider", L"Button", L"Link", L"Text" };
+    DumpHost host;
+    PageBuilder page(&host, std::wstring(), false);
+    const PageInfo *info = SelfTestPage(uri);
+
+    if (!info)
+        return 1;
+    info->Build(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            std::wstring value;
+
+            if (row.Kind == RowKind::Choice)
+                value = row.Selected >= 0 && row.Selected < (int)row.Options.size() ? row.Options[row.Selected] : L"";
+            else if (row.Kind == RowKind::Slider)
+                value = Printf(L"%d", row.Position);
+            else if (row.Kind == RowKind::Toggle)
+                value = row.Checked ? L"on" : L"off";
+            OutputDebugStringW(Printf(L"SETROWS: %s | %s | %s | %s%s\r\n", group.Title.c_str(),
+                                      Kinds[(int)row.Kind], row.Title.c_str(), value.c_str(),
+                                      row.Enabled ? L"" : L" (disabled)").c_str());
+        }
+    }
+    OutputDebugStringW(L"SETROWS: DONE\r\n");
+    return 0;
+}
+
+static int
+SlideSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR value)
+{
+    DumpHost host;
+    PageBuilder page(&host, std::wstring(), false);
+    const PageInfo *info = SelfTestPage(uri);
+
+    if (!info)
+        return 1;
+    info->Build(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            if (row.Kind != RowKind::Slider || row.Title != title || !row.Change)
+                continue;
+            row.Change(_wtoi(value));
+            return 0;
+        }
+    }
+    return 2;
+}
+
 static int
 DumpSettingRows(VOID)
 {
@@ -2472,6 +4547,18 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = ChooseSettingRow(argv[3], argv[4], argv[5]);
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-rows") && argc >= 4)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = ListSettingRows(argv[3]);
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-slide") && argc >= 6)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = SlideSettingRow(argv[3], argv[4], argv[5]);
             CoUninitialize();
         }
         else
