@@ -84,6 +84,7 @@ list(APPEND SOURCE
     CStartMenuPin.cpp
     CTextPreviewHandler.cpp
     CFileOperation.cpp
+    CDesktopWallpaper.cpp
     CShellDispatch.cpp
     CFolder.cpp
     CFolderItems.cpp
