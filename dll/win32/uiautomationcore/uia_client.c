@@ -2052,6 +2052,48 @@ HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID i
     return hr;
 }
 
+HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out)
+{
+    HRESULT (WINAPI *getter)(IGridItemProvider *, int *);
+    int number = 0;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_GridItemContainingGridPropertyId:
+    {
+        IRawElementProviderSimple *grid = NULL;
+
+        hr = IGridItemProvider_get_ContainingGrid(provider, &grid);
+        if (SUCCEEDED(hr) && grid)
+            return get_variant_for_elprov_node(grid, nested, refuse_hwnd_providers, out);
+        if (grid)
+            IRawElementProviderSimple_Release(grid);
+        return hr;
+    }
+    case UIA_GridItemRowPropertyId:
+        getter = provider->lpVtbl->get_Row;
+        break;
+    case UIA_GridItemColumnPropertyId:
+        getter = provider->lpVtbl->get_Column;
+        break;
+    case UIA_GridItemRowSpanPropertyId:
+        getter = provider->lpVtbl->get_RowSpan;
+        break;
+    case UIA_GridItemColumnSpanPropertyId:
+        getter = provider->lpVtbl->get_ColumnSpan;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = getter(provider, &number);
+    if (SUCCEEDED(hr))
+        variant_init_i4(out, number);
+    return hr;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2096,6 +2138,9 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         if (SUCCEEDED(hr))
             variant_init_i4(ret_val, count);
     }
+    else if (prop_info->pattern_id == UIA_GridItemPatternId)
+        hr = uia_get_grid_item_property((IGridItemProvider *)pattern_prov, prop_info->prop_id,
+                prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;

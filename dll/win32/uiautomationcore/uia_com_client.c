@@ -2183,6 +2183,8 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_LandmarkTypePropertyId:
     case UIA_GridRowCountPropertyId:
     case UIA_GridColumnCountPropertyId:
+    case UIA_GridItemRowPropertyId:
+    case UIA_GridItemColumnPropertyId:
         VariantClear(value);
         variant_init_i4(value, 0);
         return status;
@@ -2195,6 +2197,12 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_ExpandCollapseExpandCollapseStatePropertyId:
         VariantClear(value);
         variant_init_i4(value, ExpandCollapseState_LeafNode);
+        return status;
+
+    case UIA_GridItemRowSpanPropertyId:
+    case UIA_GridItemColumnSpanPropertyId:
+        VariantClear(value);
+        variant_init_i4(value, 1);
         return status;
 
     case UIA_RangeValueValuePropertyId:
@@ -2212,6 +2220,7 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         break;
 
     case UIA_LabeledByPropertyId:
+    case UIA_GridItemContainingGridPropertyId:
         VariantClear(value);
         V_VT(value) = VT_UNKNOWN;
         V_UNKNOWN(value) = NULL;
@@ -2306,7 +2315,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 #ifdef __REACTOS__
     if (FAILED(hr) && prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
             (prop_info->pattern_id == UIA_ExpandCollapsePatternId || prop_info->pattern_id == UIA_RangeValuePatternId ||
-            prop_info->pattern_id == UIA_GridPatternId))
+            prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -3357,6 +3366,185 @@ static HRESULT create_uia_grid_pattern(IUnknown *provider, IUIAutomationElement9
     return S_OK;
 }
 
+struct uia_grid_item_pattern
+{
+    IUIAutomationGridItemPattern IUIAutomationGridItemPattern_iface;
+    LONG ref;
+    IGridItemProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_grid_item_pattern *impl_from_IUIAutomationGridItemPattern(IUIAutomationGridItemPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_grid_item_pattern, IUIAutomationGridItemPattern_iface);
+}
+
+static HRESULT WINAPI uia_grid_item_pattern_QueryInterface(IUIAutomationGridItemPattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationGridItemPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationGridItemPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_grid_item_pattern_AddRef(IUIAutomationGridItemPattern *iface)
+{
+    struct uia_grid_item_pattern *pattern = impl_from_IUIAutomationGridItemPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_grid_item_pattern_Release(IUIAutomationGridItemPattern *iface)
+{
+    struct uia_grid_item_pattern *pattern = impl_from_IUIAutomationGridItemPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IGridItemProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT uia_grid_item_pattern_get_property(IUIAutomationGridItemPattern *iface, PROPERTYID id,
+        BOOL cached, VARIANT *value)
+{
+    struct uia_grid_item_pattern *pattern = impl_from_IUIAutomationGridItemPattern(iface);
+    IUnknown *live_provider;
+    HRESULT hr;
+
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+
+    VariantInit(value);
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_GridItemPatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = uia_get_grid_item_property((IGridItemProvider *)live_provider, id, FALSE, FALSE, value);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = uia_get_grid_item_property(pattern->provider, id, FALSE, FALSE, value);
+
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+    if (SUCCEEDED(hr) && id == UIA_GridItemContainingGridPropertyId && V_VT(value) != VT_EMPTY)
+        return get_element_variant_from_node_variant(value,
+                impl_from_IUIAutomationElement9(pattern->element)->from_cui8, UIAutomationType_Element);
+    return S_OK;
+}
+
+static HRESULT uia_grid_item_pattern_get_integer(IUIAutomationGridItemPattern *iface, PROPERTYID id, BOOL cached,
+        int default_value, int *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_grid_item_pattern_get_property(iface, id, cached, &value);
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_I4 ? V_I4(&value) : default_value;
+    VariantClear(&value);
+    return hr;
+}
+
+#define GRID_ITEM_GETTER(name, default_value) \
+    static HRESULT WINAPI uia_grid_item_pattern_get_Current##name(IUIAutomationGridItemPattern *iface, int *out) \
+    { \
+        return uia_grid_item_pattern_get_integer(iface, UIA_GridItem##name##PropertyId, FALSE, default_value, out); \
+    } \
+    static HRESULT WINAPI uia_grid_item_pattern_get_Cached##name(IUIAutomationGridItemPattern *iface, int *out) \
+    { \
+        return uia_grid_item_pattern_get_integer(iface, UIA_GridItem##name##PropertyId, TRUE, default_value, out); \
+    }
+
+GRID_ITEM_GETTER(Row, 0)
+GRID_ITEM_GETTER(Column, 0)
+GRID_ITEM_GETTER(RowSpan, 1)
+GRID_ITEM_GETTER(ColumnSpan, 1)
+
+#undef GRID_ITEM_GETTER
+
+static HRESULT uia_grid_item_pattern_get_containing_grid(IUIAutomationGridItemPattern *iface, BOOL cached,
+        IUIAutomationElement **out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    hr = uia_grid_item_pattern_get_property(iface, UIA_GridItemContainingGridPropertyId, cached, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElement, (void **)out);
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_grid_item_pattern_get_CurrentContainingGrid(IUIAutomationGridItemPattern *iface,
+        IUIAutomationElement **out)
+{
+    return uia_grid_item_pattern_get_containing_grid(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_grid_item_pattern_get_CachedContainingGrid(IUIAutomationGridItemPattern *iface,
+        IUIAutomationElement **out)
+{
+    return uia_grid_item_pattern_get_containing_grid(iface, TRUE, out);
+}
+
+static const IUIAutomationGridItemPatternVtbl uia_grid_item_pattern_vtbl =
+{
+    uia_grid_item_pattern_QueryInterface,
+    uia_grid_item_pattern_AddRef,
+    uia_grid_item_pattern_Release,
+    uia_grid_item_pattern_get_CurrentContainingGrid,
+    uia_grid_item_pattern_get_CurrentRow,
+    uia_grid_item_pattern_get_CurrentColumn,
+    uia_grid_item_pattern_get_CurrentRowSpan,
+    uia_grid_item_pattern_get_CurrentColumnSpan,
+    uia_grid_item_pattern_get_CachedContainingGrid,
+    uia_grid_item_pattern_get_CachedRow,
+    uia_grid_item_pattern_get_CachedColumn,
+    uia_grid_item_pattern_get_CachedRowSpan,
+    uia_grid_item_pattern_get_CachedColumnSpan,
+};
+
+static HRESULT create_uia_grid_item_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_grid_item_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IGridItemProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationGridItemPattern_iface.lpVtbl = &uia_grid_item_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_legacy_pattern
 {
     IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
@@ -3640,6 +3828,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_range_value_pattern(provider, iface, cached_provider, out);
     case UIA_GridPatternId:
         return create_uia_grid_pattern(provider, iface, cached_provider, out);
+    case UIA_GridItemPatternId:
+        return create_uia_grid_item_pattern(provider, iface, cached_provider, out);
     case UIA_ScrollItemPatternId:
         return create_uia_scroll_item_pattern(provider, out);
     case UIA_VirtualizedItemPatternId:
@@ -3697,7 +3887,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
     if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
             pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId &&
             pattern_id != UIA_RangeValuePatternId && pattern_id != UIA_ScrollItemPatternId &&
-            pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId)
+            pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
+            pattern_id != UIA_GridItemPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;
