@@ -2506,7 +2506,31 @@ WfpClassify(
     _In_opt_ PVOID LayerDataContext,
     _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
+    WfpClassifyInjected(LayerId,
+                        Values,
+                        ValueCount,
+                        Metadata,
+                        FlowId,
+                        0,
+                        LayerDataRoutine,
+                        LayerDataContext,
+                        ClassifyOut);
+}
+
+VOID
+WfpClassifyInjected(
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
+    _In_opt_ PVOID LayerDataContext,
+    _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
+{
     WFP_MATCH Matches[WFP_MAX_MATCHES];
+    ULONG InjectorWeight = MAXULONG;
     FWPS_INCOMING_VALUES0 Incoming;
     PWFP_SUBLAYER SubLayer = NULL;
     PWFP_CALLOUT Callout;
@@ -2536,6 +2560,12 @@ WfpClassify(
             (Filter->Flags & FWPM_FILTER_FLAG_DISABLED) || !WfpMatchFilter(Filter, Values, ValueCount))
         {
             continue;
+        }
+
+        if (InjectorCalloutId != 0 && Filter->Callout != NULL && Filter->Callout->Id == InjectorCalloutId)
+        {
+            ASSERT(Filter->SubLayer != NULL);
+            InjectorWeight = Filter->SubLayer->Weight;
         }
 
         Match = &Matches[Count];
@@ -2572,6 +2602,17 @@ WfpClassify(
     {
         Match = &Matches[Index];
         Filter = Match->Filter;
+        if (Action == FWP_ACTION_BLOCK && (LayerId == FWPS_LAYER_STREAM_V4 || LayerId == FWPS_LAYER_STREAM_V6))
+        {
+            /* A blocked stream segment leaves the stream: no later callout inspects it */
+            break;
+        }
+        if (InjectorCalloutId != 0 &&
+            ((ULONG)Filter->SubLayer->Weight >= InjectorWeight ||
+             (Filter->Callout != NULL && Filter->Callout->Id == InjectorCalloutId)))
+        {
+            continue;
+        }
         if (Filter->SubLayer != SubLayer)
         {
             SubLayer = Filter->SubLayer;
