@@ -2161,27 +2161,37 @@ PrepareDevice(void *Context)
     return FALSE;
 }
 
-BOOL
+DWM_GPU_INITIALIZE_RESULT
 DwmD3dInitialize(LONG Width, LONG Height)
 {
-    if (State.Active)
-        return TRUE;
-    if (Width <= 0 || Height <= 0)
-        return FALSE;
-    if (!DwmD3dPrepare() || DwmD3dPreparing())
-        return FALSE;
-    if (DwmGpuPrepareStarted(&State.Prepare) && !FinishPrepare())
-        return FALSE;
-    assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
-    LUID PrimaryAdapter;
-    BOOL PrimaryKnown = QueryPrimaryOutputAdapter(&PrimaryAdapter);
-    if (!DwmGpuPreparedForPrimary(PrimaryKnown, PrimaryAdapter, State.OutputAdapterLuid))
+    ULONG PrimaryMoves = 0;
+
+    for (;;)
     {
-        DwmGpuLog("DWM: the primary output moved while the Direct3D device was prepared\n");
-        DwmD3dShutdown();
-        DwmD3dPrepare();
-        return FALSE;
+        if (State.Active)
+            return DWM_GPU_INITIALIZE_READY;
+        if (Width <= 0 || Height <= 0)
+            return DWM_GPU_INITIALIZE_FAILED;
+        if (!DwmD3dPrepare())
+            return DWM_GPU_INITIALIZE_FAILED;
+        if (DwmD3dPreparing())
+            return DWM_GPU_INITIALIZE_PENDING;
+        if (DwmGpuPrepareStarted(&State.Prepare) && !FinishPrepare())
+            return DWM_GPU_INITIALIZE_FAILED;
+        assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
+        LUID PrimaryAdapter;
+        BOOL PrimaryKnown = QueryPrimaryOutputAdapter(&PrimaryAdapter);
+        if (!DwmGpuPreparedForPrimary(PrimaryKnown, PrimaryAdapter, State.OutputAdapterLuid))
+        {
+            DwmGpuLog("DWM: the primary output moved while the Direct3D device was prepared\n");
+            DwmD3dShutdown();
+            if (++PrimaryMoves >= 2)
+                return DWM_GPU_INITIALIZE_FAILED;
+            continue;
+        }
+        break;
     }
+
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
@@ -2198,14 +2208,14 @@ DwmD3dInitialize(LONG Width, LONG Height)
         (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) < 0)
     {
         DwmD3dShutdown();
-        return FALSE;
+        return DWM_GPU_INITIALIZE_FAILED;
     }
     State.Registered = TRUE;
     if (!SetWindowPos(State.Window, HWND_TOPMOST, Primary.left, Primary.top, OutputWidth, OutputHeight,
         SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW))
     {
         DwmD3dShutdown();
-        return FALSE;
+        return DWM_GPU_INITIALIZE_FAILED;
     }
     IDXGIAdapter1 *Adapter = State.PreparedAdapter;
     State.PreparedAdapter = NULL;
@@ -2226,7 +2236,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     if (!Success)
     {
         DwmD3dShutdown();
-        return FALSE;
+        return DWM_GPU_INITIALIZE_FAILED;
     }
     State.Active = TRUE;
     PublishCompositionInfo();
@@ -2234,7 +2244,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
     DwmGpuLog(Message);
-    return TRUE;
+    return DWM_GPU_INITIALIZE_READY;
 }
 
 BOOL DwmD3dIsActive(void) { return State.Active; }
