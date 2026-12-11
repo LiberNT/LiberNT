@@ -814,6 +814,76 @@ static IItemContainerProviderVtbl item_container_vtbl =
 
 static IItemContainerProvider item_container_provider = {&item_container_vtbl};
 
+static BOOL show_scroll_pattern;
+static HRESULT scroll_status;
+static unsigned int scroll_operation;
+static double scroll_horizontal, scroll_vertical;
+
+static HRESULT WINAPI TestScroll_QueryInterface(IScrollProvider *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IScrollProvider))
+    {
+        *out = iface;
+        IScrollProvider_AddRef(iface);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI TestScroll_AddRef(IScrollProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI TestScroll_Release(IScrollProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI TestScroll_Scroll(IScrollProvider *iface, enum ScrollAmount horizontal, enum ScrollAmount vertical)
+{
+    scroll_operation = 1;
+    scroll_horizontal = horizontal;
+    scroll_vertical = vertical;
+    return scroll_status;
+}
+
+static HRESULT WINAPI TestScroll_SetScrollPercent(IScrollProvider *iface, double horizontal, double vertical)
+{
+    scroll_operation = 2;
+    scroll_horizontal = horizontal;
+    scroll_vertical = vertical;
+    return scroll_status;
+}
+
+#define SCROLL_PROVIDER_GETTER(name, type, value) \
+    static HRESULT WINAPI TestScroll_get_##name(IScrollProvider *iface, type *out) \
+    { \
+        *out = value; \
+        return S_OK; \
+    }
+
+SCROLL_PROVIDER_GETTER(HorizontalScrollPercent, double, 42.25)
+SCROLL_PROVIDER_GETTER(VerticalScrollPercent, double, -1.0)
+SCROLL_PROVIDER_GETTER(HorizontalViewSize, double, 18.5)
+SCROLL_PROVIDER_GETTER(VerticalViewSize, double, 100.0)
+SCROLL_PROVIDER_GETTER(HorizontallyScrollable, BOOL, TRUE)
+SCROLL_PROVIDER_GETTER(VerticallyScrollable, BOOL, FALSE)
+
+#undef SCROLL_PROVIDER_GETTER
+
+static IScrollProviderVtbl TestScrollVtbl =
+{
+    TestScroll_QueryInterface, TestScroll_AddRef, TestScroll_Release,
+    TestScroll_Scroll, TestScroll_SetScrollPercent,
+    TestScroll_get_HorizontalScrollPercent, TestScroll_get_VerticalScrollPercent,
+    TestScroll_get_HorizontalViewSize, TestScroll_get_VerticalViewSize,
+    TestScroll_get_HorizontallyScrollable, TestScroll_get_VerticallyScrollable,
+};
+
+static IScrollProvider test_scroll_provider = {&TestScrollVtbl};
+
 static BOOL show_window_pattern;
 static HRESULT window_pattern_status;
 static unsigned int window_pattern_operation;
@@ -1138,6 +1208,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&grid_item_provider;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_ScrollPatternId && show_scroll_pattern && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&test_scroll_provider;
+        IScrollProvider_AddRef(&test_scroll_provider);
     }
     if (pattern_id == UIA_WindowPatternId && show_window_pattern && provider == &Root)
     {
@@ -6582,6 +6657,121 @@ static HRESULT window_pattern_read(IUIAutomationWindowPattern *pattern, unsigned
     return hr;
 }
 
+static void test_native_scroll_actions(HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION};
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *scroll)(HUIAPATTERNOBJECT, enum ScrollAmount, enum ScrollAmount);
+    HRESULT (WINAPI *set_percent)(HUIAPATTERNOBJECT, double, double);
+    HRESULT (WINAPI *from_variant)(VARIANT *, HUIAPATTERNOBJECT *);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    PATTERNID id = UIA_ScrollPatternId;
+    struct UiaCondition condition = {ConditionType_True};
+    struct UiaCacheRequest request = {&condition, TreeScope_Element, NULL, 0, &id, 1, AutomationElementMode_None};
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT patterns[2] = {0};
+    SAFEARRAY *cache = NULL;
+    BSTR tree = NULL;
+    LONG index[] = {0, 1};
+    unsigned int i, source;
+    BOOL scroll_stub = FALSE, percent_stub = FALSE;
+    VARIANT value;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    scroll = (void *)GetProcAddress(module, "ScrollPattern_Scroll");
+    set_percent = (void *)GetProcAddress(module, "ScrollPattern_SetScrollPercent");
+    from_variant = (void *)GetProcAddress(module, "UiaHPatternObjectFromVariant");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && scroll && set_percent && from_variant && release_pattern, "Missing native Scroll exports.\n");
+    if (!get_pattern || !scroll || !set_percent || !from_variant || !release_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_scroll_pattern = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting a Scroll node returned %#lx, %p.\n", hr, node);
+    if (FAILED(hr) || !node)
+        goto done;
+    hr = get_pattern(node, id, &patterns[0]);
+    ok(hr == S_OK && patterns[0], "Getting a live Scroll object returned %#lx, %p.\n", hr, patterns[0]);
+    if (!patterns[0])
+        goto done;
+    hr = UiaGetUpdatedCache(node, &request, NormalizeState_None, NULL, &cache, &tree);
+    ok(hr == S_OK && cache, "Getting a native Scroll cache returned %#lx, %p.\n", hr, cache);
+    if (cache)
+    {
+        VariantInit(&value);
+        hr = SafeArrayGetElement(cache, index, &value);
+        ok(hr == S_OK, "Reading the native Scroll cache returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = from_variant(&value, &patterns[1]);
+            ok(hr == S_OK && patterns[1], "Getting a cached Scroll object returned %#lx, %p.\n", hr, patterns[1]);
+        }
+        VariantClear(&value);
+    }
+
+    for (source = 0; source < ARRAY_SIZE(patterns) && patterns[source]; source++)
+    {
+        winetest_push_context("Scroll object %u", source);
+        for (i = 0; i < ARRAY_SIZE(statuses); i++)
+        {
+            scroll_status = statuses[i];
+            scroll_operation = 0;
+            _SEH2_TRY
+            {
+                hr = scroll(patterns[source], ScrollAmount_LargeDecrement, ScrollAmount_NoAmount);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                scroll_stub = TRUE;
+            }
+            _SEH2_END;
+            ok(!scroll_stub, "Native Scroll is a stub.\n");
+            if (!scroll_stub)
+                ok(hr == scroll_status && scroll_operation == 1 && scroll_horizontal == ScrollAmount_LargeDecrement &&
+                        scroll_vertical == ScrollAmount_NoAmount,
+                        "Native Scroll returned %#lx, operation %u, arguments %g, %g.\n",
+                        hr, scroll_operation, scroll_horizontal, scroll_vertical);
+
+            scroll_operation = 0;
+            _SEH2_TRY
+            {
+                hr = set_percent(patterns[source], -1.0, 62.125);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                percent_stub = TRUE;
+            }
+            _SEH2_END;
+            ok(!percent_stub, "Native SetScrollPercent is a stub.\n");
+            if (!percent_stub)
+                ok(hr == scroll_status && scroll_operation == 2 && scroll_horizontal == -1.0 && scroll_vertical == 62.125,
+                        "Native SetScrollPercent returned %#lx, operation %u, arguments %g, %g.\n",
+                        hr, scroll_operation, scroll_horizontal, scroll_vertical);
+            if (scroll_stub || percent_stub)
+                break;
+        }
+        winetest_pop_context();
+        if (scroll_stub || percent_stub)
+            break;
+    }
+
+done:
+    for (i = 0; i < ARRAY_SIZE(patterns); i++)
+        if (patterns[i])
+            release_pattern(patterns[i]);
+    if (cache)
+        SafeArrayDestroy(cache);
+    SysFreeString(tree);
+    if (node)
+        UiaNodeRelease(node);
+    show_scroll_pattern = FALSE;
+}
+
 static void test_window_pattern(IUIAutomation *uia, HWND hwnd)
 {
     static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
@@ -7183,6 +7373,7 @@ START_TEST(CacheRequest)
     test_native_item_container(hwnd);
     test_multiple_view_pattern(uia, hwnd);
     test_native_multiple_view(hwnd);
+    test_native_scroll_actions(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);

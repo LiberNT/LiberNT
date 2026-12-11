@@ -18,8 +18,8 @@
 #@ stub PostTestCheckForLeaks
 @ stdcall RangeValuePattern_SetValue(ptr double)
 @ stdcall ScrollItemPattern_ScrollIntoView(ptr)
-@ stub ScrollPattern_Scroll
-@ stub ScrollPattern_SetScrollPercent
+@ stdcall ScrollPattern_Scroll(ptr long long)
+@ stdcall ScrollPattern_SetScrollPercent(ptr double double)
 @ stub SelectionItemPattern_AddToSelection
 @ stub SelectionItemPattern_RemoveFromSelection
 @ stub SelectionItemPattern_Select

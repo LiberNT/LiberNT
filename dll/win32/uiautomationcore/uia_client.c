@@ -4923,6 +4923,25 @@ HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockP
     return IDockProvider_SetDockPosition(provider, position);
 }
 
+HRESULT WINAPI ScrollPattern_Scroll(HUIAPATTERNOBJECT pattern, enum ScrollAmount horizontal,
+        enum ScrollAmount vertical)
+{
+    IScrollProvider *provider = (IScrollProvider *)uia_pattern_object_provider(pattern, UIA_ScrollPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IScrollProvider_Scroll(provider, horizontal, vertical);
+}
+
+HRESULT WINAPI ScrollPattern_SetScrollPercent(HUIAPATTERNOBJECT pattern, double horizontal, double vertical)
+{
+    IScrollProvider *provider = (IScrollProvider *)uia_pattern_object_provider(pattern, UIA_ScrollPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IScrollProvider_SetScrollPercent(provider, horizontal, vertical);
+}
+
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
 {
     ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);

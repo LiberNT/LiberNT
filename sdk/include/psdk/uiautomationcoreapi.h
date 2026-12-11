@@ -527,6 +527,9 @@ BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT hobj);
 HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockPosition position);
+HRESULT WINAPI ScrollPattern_Scroll(HUIAPATTERNOBJECT pattern, enum ScrollAmount horizontal,
+        enum ScrollAmount vertical);
+HRESULT WINAPI ScrollPattern_SetScrollPercent(HUIAPATTERNOBJECT pattern, double horizontal, double vertical);
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
 HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
 HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);
