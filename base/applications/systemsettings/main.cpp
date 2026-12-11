@@ -926,7 +926,7 @@ protected:
                 if ((HWND)lParam == m_Search)
                 {
                     SetTextColor((HDC)wParam, m_Theme.Colors().Text);
-                    SetBkColor((HDC)wParam, m_Theme.SchemeSelection() ? m_Theme.Colors().Card : m_Theme.Colors().ControlFill);
+                    SetBkColor((HDC)wParam, SearchFill());
                     return (LRESULT)SearchBrush();
                 }
                 /* fallthrough */
@@ -1100,6 +1100,21 @@ private:
         }
         if (msg == WM_CHAR && (wParam == VK_RETURN || wParam == VK_ESCAPE))
             return 0;
+        if ((msg == WM_PAINT || msg == WM_ERASEBKGND) && GetFocus() != hwnd && window->SearchOnGlass())
+        {
+            if (msg == WM_PAINT)
+                window->PaintSearchOnGlass(hwnd);
+            return msg == WM_ERASEBKGND;
+        }
+        if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS)
+        {
+            LRESULT result = DefSubclassProc(hwnd, msg, wParam, lParam);
+            RECT pill = window->SearchRect();
+
+            InvalidateRect(window->m_hwnd, &pill, FALSE);
+            InvalidateRect(hwnd, NULL, TRUE);
+            return result;
+        }
         return DefSubclassProc(hwnd, msg, wParam, lParam);
     }
 
@@ -1669,6 +1684,22 @@ private:
                                 NULL);
             CloseThemeData(theme);
         }
+        else if (SearchOnGlass())
+        {
+            RECT inner = pill;
+
+            InflateRect(&inner, -1, -1);
+            if (GetFocus() == m_Search)
+            {
+                FillRoundSmooth(canvas.Dc(), inner, radius - 1.0f, c.ControlFillFocus);
+                MarkGlassContent(canvas.Dc(), inner);
+            }
+            else
+            {
+                canvas.GlassFill(inner, radius - 1.0f, c.InputGlassFill, c.InputGlassFillOpacity);
+            }
+            canvas.GlassFill(pill, radius, c.InputGlassStroke, c.InputGlassStrokeOpacity);
+        }
         else
         {
             FillRoundSmooth(canvas.Dc(), pill, radius, c.ControlStroke);
@@ -1676,7 +1707,8 @@ private:
             FillRoundSmooth(canvas.Dc(), pill, radius - 1.0f, c.ControlFill);
             InflateRect(&pill, 1, 1);
         }
-        MarkGlassContent(canvas.Dc(), pill);
+        if (!SearchOnGlass())
+            MarkGlassContent(canvas.Dc(), pill);
         SetRect(&glyph, pill.left + m_Theme.Scale(1 + 12), 0, pill.left + m_Theme.Scale(1 + 12 + 16), 0);
         glyph.top = (pill.top + pill.bottom - m_Theme.Scale(16)) / 2;
         glyph.bottom = glyph.top + m_Theme.Scale(16);
@@ -3654,9 +3686,48 @@ private:
         return CDRF_DODEFAULT;
     }
 
+    /* The spec composes the search field's fill and border onto the glass instead of painting them opaque */
+    BOOL SearchOnGlass() const
+    {
+        return !m_Theme.SchemeSelection() && m_Theme.Colors().InputGlassFillOpacity &&
+               m_Theme.Colors().InputGlassStrokeOpacity && GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA);
+    }
+
+    COLORREF SearchFill() const
+    {
+        if (m_Theme.SchemeSelection())
+            return m_Theme.Colors().Card;
+        return SearchOnGlass() && GetFocus() == m_Search ? m_Theme.Colors().ControlFillFocus : m_Theme.Colors().ControlFill;
+    }
+
+    void PaintSearchOnGlass(HWND hwnd)
+    {
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(hwnd, &paint);
+        RECT client, format;
+        WCHAR text[256] = L"";
+        BOOL cue = GetWindowTextW(hwnd, text, _countof(text)) == 0;
+
+        GetClientRect(hwnd, &client);
+        SendMessageW(hwnd, EM_GETRECT, 0, (LPARAM)&format);
+        if (cue)
+            SendMessageW(hwnd, EM_GETCUEBANNER, (WPARAM)text, _countof(text));
+        {
+            Canvas canvas(dc, client);
+
+            canvas.Fill(client, Glass(GlassTone::Clear));
+            canvas.GlassFill(client, 0.0f, m_Theme.Colors().InputGlassFill, m_Theme.Colors().InputGlassFillOpacity);
+            if (text[0])
+                canvas.GlassText(text, format, (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0),
+                                 cue ? m_Theme.Colors().TextTertiary : m_Theme.Colors().Text,
+                                 DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS);
+        }
+        EndPaint(hwnd, &paint);
+    }
+
     HBRUSH SearchBrush()
     {
-        COLORREF color = m_Theme.SchemeSelection() ? m_Theme.Colors().Card : m_Theme.Colors().ControlFill;
+        COLORREF color = SearchFill();
 
         if (!m_SearchBrush || color != m_SearchColor)
         {

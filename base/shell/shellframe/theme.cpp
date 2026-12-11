@@ -195,6 +195,7 @@ Theme::BuildPalette()
 
     Palette &c = m_Colors;
     m_ThemePalette = FALSE;
+    c.InputGlassFillOpacity = c.InputGlassStrokeOpacity = 0;
     ReadFrameMetrics(NULL);
     if (m_HighContrast)
     {
@@ -240,6 +241,10 @@ Theme::BuildPalette()
         c.ToolbarBand = Shell.ToolbarBand;
         c.Content = Shell.Content;
         c.Link = Shell.Link;
+        c.InputGlassFill = Shell.InputGlassFill;
+        c.InputGlassFillOpacity = (BYTE)Shell.InputGlassFillOpacity;
+        c.InputGlassStroke = Shell.InputGlassStroke;
+        c.InputGlassStrokeOpacity = (BYTE)Shell.InputGlassStrokeOpacity;
         m_ThemeDark = Shell.Dark;
         m_SchemeSelection = Shell.SchemeSelection;
         m_SpecSelection = Shell.SpecSelection;
