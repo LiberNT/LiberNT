@@ -371,6 +371,15 @@ EngpGraphicsDeviceNotification(
             pNotify->bRemoved = TRUE;
         UserQueueDisplayDetach();
     }
+    else if (pGraphicsDevice && gpmdev &&
+             EngpRemovalDetachesDisplay(bQueryRemove, (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0,
+                                        gpmdev->cDev))
+    {
+        TRACE("Taking the removed graphics device %S off the desktop\n", szWinDeviceName);
+        pNotify->bRemoved = TRUE;
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
+        UserQueueDisplayConfigurationUpdate();
+    }
     else if (pGraphicsDevice &&
         !(pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) &&
         pGraphicsDevice != gpPrimaryGraphicsDevice &&
@@ -988,19 +997,46 @@ EngpHasNoMonitor(
            cbReturned == sizeof(ulMonitor) && ulMonitor == 0;
 }
 
+static
+BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    PGRAPHICS_DEVICE_NOTIFY pNotify;
+    PLIST_ENTRY pEntry;
+    BOOL bRemoved = FALSE;
+
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    for (pEntry = gGraphicsDeviceNotifyList.Flink; pEntry != &gGraphicsDeviceNotifyList; pEntry = pEntry->Flink)
+    {
+        pNotify = CONTAINING_RECORD(pEntry, GRAPHICS_DEVICE_NOTIFY, ListEntry);
+        if (pNotify->pGraphicsDevice == pGraphicsDevice)
+        {
+            bRemoved = pNotify->bRemoved;
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return bRemoved;
+}
+
 BOOL
 EngpDisplayLostMonitor(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
     ULONG ulMonitor = 1;
-    ULONG cbReturned;
+    ULONG cbReturned = 0;
+    BOOL bAnswered = FALSE;
+    BOOL bRemoved = EngpGraphicsDeviceRemoved(pGraphicsDevice);
 
     /* The monitor device of an unplugged monitor can outlive the cable, so only the source's path is asked */
-    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice))
-        return FALSE;
-    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
-                              &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
-           cbReturned == sizeof(ulMonitor) && ulMonitor == 0;
+    if (!bRemoved && !EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) && !EngpHasVgaDriver(pGraphicsDevice))
+    {
+        bAnswered = EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                                       &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
+                    cbReturned == sizeof(ulMonitor);
+    }
+    return EngpDisplayLeavesDesktop(bRemoved, bAnswered, ulMonitor);
 }
 
 BOOL

@@ -12,6 +12,20 @@ EngpSavedDisplayJoinsDesktop(DWORD dwSavedAttach, BOOL bKnownNoMonitor)
     return dwSavedAttach != 0 && !bKnownNoMonitor;
 }
 
+/* A display leaves the desktop when its device was removed or its source reports no monitor */
+static __inline BOOL
+EngpDisplayLeavesDesktop(BOOL bRemoved, BOOL bAnswered, ULONG ulMonitor)
+{
+    return bRemoved || (bAnswered && ulMonitor == 0);
+}
+
+/* A device removed under one display of several only takes that display off the desktop */
+static __inline BOOL
+EngpRemovalDetachesDisplay(BOOL bQueryRemove, BOOL bOnDesktop, ULONG cDisplays)
+{
+    return !bQueryRemove && bOnDesktop && cDisplays > 1;
+}
+
 /* At start the display that registered first joins unless it was saved off the desktop or its monitor is gone */
 static __inline BOOL
 EngpFirstDisplayJoinsDesktop(BOOL bSaved, DWORD dwSavedAttach, BOOL bKnownNoMonitor)
