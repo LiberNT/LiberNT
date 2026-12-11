@@ -5496,6 +5496,92 @@ HRESULT WINAPI TextRange_GetEnclosingElement(HUIATEXTRANGE handle, HUIANODE *out
     return hr;
 }
 
+HRESULT WINAPI TextRange_Select(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_Select(range->provider) : E_INVALIDARG;
+}
+
+HRESULT WINAPI TextRange_AddToSelection(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_AddToSelection(range->provider) : E_INVALIDARG;
+}
+
+HRESULT WINAPI TextRange_RemoveFromSelection(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_RemoveFromSelection(range->provider) : E_INVALIDARG;
+}
+
+HRESULT WINAPI TextRange_ScrollIntoView(HUIATEXTRANGE handle, BOOL align_top)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_ScrollIntoView(range->provider, align_top) : E_INVALIDARG;
+}
+
+static HRESULT uia_export_text_children(SAFEARRAY *children, SAFEARRAY **out)
+{
+    LONG i, lower, count;
+    SAFEARRAY *nodes;
+    VARTYPE type;
+    HRESULT hr = S_OK;
+
+    if (FAILED(SafeArrayGetVartype(children, &type)) ||
+            (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT) ||
+            FAILED(get_safearray_bounds(children, &lower, &count)))
+        return E_INVALIDARG;
+    if (!(nodes = SafeArrayCreateVector(VT_UNKNOWN, 0, count)))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < count; i++)
+    {
+        HUIANODE node = NULL;
+
+        hr = uia_node_from_provider_array_element(children, lower + i, type, &node);
+        if (SUCCEEDED(hr))
+        {
+            hr = SafeArrayPutElement(nodes, &i, node);
+            if (node)
+                UiaNodeRelease(node);
+        }
+        if (FAILED(hr))
+            break;
+    }
+
+    if (FAILED(hr))
+        SafeArrayDestroy(nodes);
+    else
+        *out = nodes;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_GetChildren(HUIATEXTRANGE handle, SAFEARRAY **out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    SAFEARRAY *children = NULL;
+    HRESULT hr, converted;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_GetChildren(range->provider, &children);
+    if (children)
+    {
+        if (SUCCEEDED(hr) && FAILED(converted = uia_export_text_children(children, out)))
+            hr = converted;
+        SafeArrayDestroy(children);
+    }
+    return hr;
+}
+
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
 {
     ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);

@@ -1107,6 +1107,61 @@ static HRESULT WINAPI NativeRange_GetEnclosingElement(ITextRangeProvider *iface,
     return native_text_status;
 }
 
+static BOOL native_range_align_top, native_range_empty_children;
+
+static HRESULT WINAPI NativeRange_Select(ITextRangeProvider *iface)
+{
+    native_range_operation = 14;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_AddToSelection(ITextRangeProvider *iface)
+{
+    native_range_operation = 15;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_RemoveFromSelection(ITextRangeProvider *iface)
+{
+    native_range_operation = 16;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_ScrollIntoView(ITextRangeProvider *iface, BOOL align_top)
+{
+    native_range_operation = 17;
+    native_range_align_top = align_top;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_GetChildren(ITextRangeProvider *iface, SAFEARRAY **out)
+{
+    SAFEARRAY *children;
+    LONG position = 0;
+    HRESULT hr;
+
+    native_range_operation = 18;
+    *out = NULL;
+    if (FAILED(native_text_status) || native_range_empty_children)
+        return native_text_status;
+    children = SafeArrayCreateVector(VT_UNKNOWN, 0, 2);
+    if (!children)
+        return E_OUTOFMEMORY;
+    hr = SafeArrayPutElement(children, &position, &Child1.IRawElementProviderSimple_iface);
+    if (SUCCEEDED(hr))
+    {
+        position = 1;
+        hr = SafeArrayPutElement(children, &position, &Child2.IRawElementProviderSimple_iface);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(children);
+        return hr;
+    }
+    *out = children;
+    return native_text_status;
+}
+
 static ITextRangeProviderVtbl native_range_vtbl =
 {
     .QueryInterface = NativeRange_QueryInterface,
@@ -1125,6 +1180,11 @@ static ITextRangeProviderVtbl native_range_vtbl =
     .GetAttributeValue = NativeRange_GetAttributeValue,
     .GetBoundingRectangles = NativeRange_GetBoundingRectangles,
     .GetEnclosingElement = NativeRange_GetEnclosingElement,
+    .Select = NativeRange_Select,
+    .AddToSelection = NativeRange_AddToSelection,
+    .RemoveFromSelection = NativeRange_RemoveFromSelection,
+    .ScrollIntoView = NativeRange_ScrollIntoView,
+    .GetChildren = NativeRange_GetChildren,
 };
 
 static ITextRangeProvider native_range_provider = {&native_range_vtbl};
@@ -7960,6 +8020,170 @@ done:
     show_native_text = FALSE;
 }
 
+static void test_native_text_actions(HWND hwnd)
+{
+    static const char *const names[] = {"TextRange_Select", "TextRange_AddToSelection", "TextRange_RemoveFromSelection"};
+    static const WCHAR *const child_names[] = {L"Child1", L"Child2"};
+    static const HRESULT statuses[] = {S_OK, E_ACCESSDENIED};
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HRESULT (WINAPI *get_document)(HUIAPATTERNOBJECT, HUIATEXTRANGE *);
+    HRESULT (WINAPI *actions[ARRAY_SIZE(names)])(HUIATEXTRANGE);
+    HRESULT (WINAPI *scroll)(HUIATEXTRANGE, BOOL);
+    HRESULT (WINAPI *get_children)(HUIATEXTRANGE, SAFEARRAY **);
+    BOOL (WINAPI *release_range)(HUIATEXTRANGE);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HUIANODE node = NULL, children[ARRAY_SIZE(child_names)];
+    HUIAPATTERNOBJECT pattern = NULL;
+    HUIATEXTRANGE document = NULL;
+    SAFEARRAY *array = NULL;
+    HRESULT hr;
+    unsigned int i, j;
+    VARIANT value;
+    VARTYPE type;
+    BOOL stub = FALSE;
+    LONG lower, upper, index;
+
+    get_document = (void *)GetProcAddress(module, "TextPattern_get_DocumentRange");
+    scroll = (void *)GetProcAddress(module, "TextRange_ScrollIntoView");
+    get_children = (void *)GetProcAddress(module, "TextRange_GetChildren");
+    release_range = (void *)GetProcAddress(module, "UiaTextRangeRelease");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    ok(get_document && scroll && get_children && release_range && release_pattern && get_pattern,
+            "Native Text action exports are missing.\n");
+    if (!get_document || !scroll || !get_children || !release_range || !release_pattern || !get_pattern)
+        return;
+    for (i = 0; i < ARRAY_SIZE(actions); ++i)
+    {
+        actions[i] = (void *)GetProcAddress(module, names[i]);
+        ok(!!actions[i], "Native %s export is missing.\n", names[i]);
+        if (!actions[i])
+            return;
+    }
+
+    set_tree(hwnd, TRUE);
+    show_native_text = TRUE;
+    native_text_range_refs = 1;
+    native_text_status = S_OK;
+    native_range_empty_children = FALSE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Native Text action node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = get_pattern(node, UIA_TextPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Native Text action pattern returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto done;
+    hr = get_document(pattern, &document);
+    ok(hr == S_OK && document, "Native Text action document returned %#lx, %p.\n", hr, document);
+    if (!document)
+        goto done;
+
+    _SEH2_TRY
+    {
+        hr = actions[0](document);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        stub = TRUE;
+    }
+    _SEH2_END;
+    ok(!stub, "Native TextRange_Select is a stub.\n");
+    if (stub)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(statuses); ++i)
+    {
+        native_text_status = statuses[i];
+        for (j = 0; j < ARRAY_SIZE(actions); ++j)
+        {
+            native_range_operation = 0;
+            hr = actions[j](document);
+            ok(hr == statuses[i] && native_range_operation == 14 + j,
+                    "%s returned %#lx, operation %u.\n", names[j], hr, native_range_operation);
+        }
+        for (j = 0; j < 2; ++j)
+        {
+            native_range_operation = 0;
+            hr = scroll(document, j);
+            ok(hr == statuses[i] && native_range_operation == 17 && native_range_align_top == (BOOL)j,
+                    "ScrollIntoView %u returned %#lx, operation %u, align %d.\n",
+                    j, hr, native_range_operation, native_range_align_top);
+        }
+    }
+
+    native_text_status = S_OK;
+    native_range_operation = 0;
+    hr = get_children(document, &array);
+    ok(hr == S_OK && array && native_range_operation == 18,
+            "GetChildren returned %#lx, %p, operation %u.\n", hr, array, native_range_operation);
+    if (array)
+    {
+        type = VT_EMPTY;
+        hr = SafeArrayGetVartype(array, &type);
+        trace("Native Text children array type %#x.\n", type);
+        ok(hr == S_OK && SafeArrayGetDim(array) == 1 && type == VT_UNKNOWN,
+                "Child array returned %#lx, type %#x, dimensions %u.\n", hr, type, SafeArrayGetDim(array));
+        SafeArrayGetLBound(array, 1, &lower);
+        SafeArrayGetUBound(array, 1, &upper);
+        ok(lower == 0 && upper == 1, "Child bounds %ld to %ld.\n", lower, upper);
+        if (lower != 0 || upper != 1 || type != VT_UNKNOWN)
+            goto done;
+        for (i = 0; i < ARRAY_SIZE(children); ++i)
+        {
+            index = i;
+            children[i] = NULL;
+            VariantInit(&value);
+            V_VT(&value) = VT_UNKNOWN;
+            V_UNKNOWN(&value) = NULL;
+            hr = SafeArrayGetElement(array, &index, &V_UNKNOWN(&value));
+            if (SUCCEEDED(hr))
+            {
+                trace("Native Text child %u variant type %#x.\n", i, V_VT(&value));
+                hr = UiaHUiaNodeFromVariant(&value, &children[i]);
+            }
+            ok(hr == S_OK && children[i], "Child element %u returned %#lx, %p.\n", i, hr, children[i]);
+            VariantClear(&value);
+        }
+        SafeArrayDestroy(array);
+        array = NULL;
+        for (i = 0; i < ARRAY_SIZE(children); ++i)
+        {
+            if (!children[i])
+                continue;
+            VariantInit(&value);
+            hr = UiaGetPropertyValue(children[i], UIA_NamePropertyId, &value);
+            ok(hr == S_OK && V_VT(&value) == VT_BSTR && V_BSTR(&value) && !wcscmp(V_BSTR(&value), child_names[i]),
+                    "Child %u name returned %#lx, type %#x.\n", i, hr, V_VT(&value));
+            VariantClear(&value);
+            UiaNodeRelease(children[i]);
+        }
+    }
+    native_range_empty_children = TRUE;
+    hr = get_children(document, &array);
+    trace("Empty children returned %#lx, array present %u.\n", hr, !!array);
+    ok(hr == S_OK && !array, "Empty GetChildren returned %#lx, %p.\n", hr, array);
+    SafeArrayDestroy(array);
+    array = NULL;
+
+    native_range_empty_children = FALSE;
+    native_text_status = E_ACCESSDENIED;
+    hr = get_children(document, &array);
+    ok(hr == E_ACCESSDENIED && !array, "Failing GetChildren returned %#lx, %p.\n", hr, array);
+
+done:
+    SafeArrayDestroy(array);
+    if (document)
+        release_range(document);
+    if (pattern)
+        release_pattern(pattern);
+    if (node)
+        UiaNodeRelease(node);
+    ok(native_text_range_refs == 1, "Expected one range reference after actions, got %ld.\n", native_text_range_refs);
+    show_native_text = FALSE;
+}
+
 static void test_native_synchronized_input(HWND hwnd)
 {
     static const enum SynchronizedInputType types[] =
@@ -8760,6 +8984,7 @@ START_TEST(CacheRequest)
     test_native_text_arrays(hwnd);
     test_native_text_range_motion(hwnd);
     test_native_text_inspection(hwnd);
+    test_native_text_actions(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);

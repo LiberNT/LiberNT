@@ -31,7 +31,7 @@
 @ stdcall TextPattern_RangeFromPoint(ptr double double ptr)
 @ stdcall TextPattern_get_DocumentRange(ptr ptr)
 @ stdcall TextPattern_get_SupportedTextSelection(ptr ptr)
-@ stub TextRange_AddToSelection
+@ stdcall TextRange_AddToSelection(ptr)
 @ stdcall TextRange_Clone(ptr ptr)
 @ stdcall TextRange_Compare(ptr ptr ptr)
 @ stdcall TextRange_CompareEndpoints(ptr long ptr long ptr)
@@ -40,15 +40,15 @@
 @ stdcall TextRange_FindText(ptr ptr long long ptr)
 @ stdcall TextRange_GetAttributeValue(ptr long ptr)
 @ stdcall TextRange_GetBoundingRectangles(ptr ptr)
-@ stub TextRange_GetChildren
+@ stdcall TextRange_GetChildren(ptr ptr)
 @ stdcall TextRange_GetEnclosingElement(ptr ptr)
 @ stdcall TextRange_GetText(ptr long ptr)
 @ stdcall TextRange_Move(ptr long long ptr)
 @ stdcall TextRange_MoveEndpointByRange(ptr long ptr long)
 @ stdcall TextRange_MoveEndpointByUnit(ptr long long long ptr)
-@ stub TextRange_RemoveFromSelection
-@ stub TextRange_ScrollIntoView
-@ stub TextRange_Select
+@ stdcall TextRange_RemoveFromSelection(ptr)
+@ stdcall TextRange_ScrollIntoView(ptr long)
+@ stdcall TextRange_Select(ptr)
 @ stdcall TogglePattern_Toggle(ptr)
 @ stdcall TransformPattern_Move(ptr double double)
 @ stdcall TransformPattern_Resize(ptr double double)

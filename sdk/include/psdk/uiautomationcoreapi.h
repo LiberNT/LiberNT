@@ -562,6 +562,11 @@ HRESULT WINAPI TextRange_FindText(HUIATEXTRANGE handle, BSTR text, BOOL backward
 HRESULT WINAPI TextRange_GetAttributeValue(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT *out);
 HRESULT WINAPI TextRange_GetBoundingRectangles(HUIATEXTRANGE handle, SAFEARRAY **out);
 HRESULT WINAPI TextRange_GetEnclosingElement(HUIATEXTRANGE handle, HUIANODE *out);
+HRESULT WINAPI TextRange_Select(HUIATEXTRANGE handle);
+HRESULT WINAPI TextRange_AddToSelection(HUIATEXTRANGE handle);
+HRESULT WINAPI TextRange_RemoveFromSelection(HUIATEXTRANGE handle);
+HRESULT WINAPI TextRange_ScrollIntoView(HUIATEXTRANGE handle, BOOL align_top);
+HRESULT WINAPI TextRange_GetChildren(HUIATEXTRANGE handle, SAFEARRAY **out);
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
 HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
 HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);
