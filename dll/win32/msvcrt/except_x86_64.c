@@ -910,6 +910,62 @@ static ULONG evaluate_convert_to_single_result( ULONG64 integer_bits, ULONG *exc
     return result;
 }
 
+static ULONG evaluate_packed_single_lane( ULONG operation, ULONG64 left_bits, ULONG64 right_bits,
+                                          ULONG *exception_flags )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG evaluated_mxcsr = 0;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    if (operation == _FpCodeSquareRoot)
+        __asm__ __volatile__("movss %[right], %%xmm0\n\t"
+                             "sqrtss %%xmm0, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [right] "m" (right_bits)
+                             : "xmm0", "memory");
+    else if (operation == _FpCodeAdd)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "addss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    else if (operation == _FpCodeSubtract)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "subss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    else if (operation == _FpCodeMultiply)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "mulss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "divss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = fpieee_status_flags(evaluated_mxcsr);
+    return (ULONG)result;
+}
+
 static void evaluate_packed_single_result( ULONG operation, const unsigned char *left,
                                            const unsigned char *right, unsigned char *result )
 {
@@ -919,22 +975,34 @@ static void evaluate_packed_single_result( ULONG operation, const unsigned char 
     {
         ULONG64 left_lane = 0;
         ULONG64 right_lane = 0;
+        ULONG lane_flags = 0;
         ULONG result_lane;
 
         memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
         memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
-        if (operation == _FpCodeSquareRoot)
-            result_lane = evaluate_sqrt_single_result(right_lane);
-        else if (operation == _FpCodeAdd)
-            result_lane = evaluate_addsub_single_result(left_lane, right_lane, TRUE);
-        else if (operation == _FpCodeSubtract)
-            result_lane = evaluate_addsub_single_result(left_lane, right_lane, FALSE);
-        else if (operation == _FpCodeMultiply)
-            result_lane = evaluate_muldiv_single_result(left_lane, right_lane, TRUE);
-        else
-            result_lane = evaluate_muldiv_single_result(left_lane, right_lane, FALSE);
+        result_lane = evaluate_packed_single_lane(operation, left_lane, right_lane, &lane_flags);
         memcpy(result + lane * sizeof(ULONG), &result_lane, sizeof(result_lane));
     }
+}
+
+static ULONG select_packed_single_lane( ULONG operation, const unsigned char *left,
+                                        const unsigned char *right, ULONG cause_flags )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 4; lane++)
+    {
+        ULONG64 left_lane = 0;
+        ULONG64 right_lane = 0;
+        ULONG lane_flags = 0;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
+        memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
+        evaluate_packed_single_lane(operation, left_lane, right_lane, &lane_flags);
+        if (lane_flags & cause_flags)
+            return lane;
+    }
+    return 0;
 }
 
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
@@ -1240,7 +1308,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL single_float_integer_source;
     BOOL single_float_operands;
     BOOL packed_single_operands;
+    unsigned char packed_operand1[16];
     unsigned char packed_operand2[16];
+    ULONG packed_lane = 0;
     BOOL source_memory;
     ULONG prefix_length;
     ULONG result_format;
@@ -1272,7 +1342,21 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         context->Rip += prefix_length;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
+    memcpy(packed_operand1, &context->FltSave.XmmRegisters[destination].Low,
+           sizeof(packed_operand1));
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
+    if (packed_single_operands)
+    {
+        ULONG lane_operand1;
+        ULONG lane_operand2;
+
+        packed_lane = select_packed_single_lane(operation, packed_operand1, packed_operand2,
+                                                cause_flags);
+        memcpy(&lane_operand1, packed_operand1 + packed_lane * sizeof(ULONG), sizeof(lane_operand1));
+        memcpy(&lane_operand2, packed_operand2 + packed_lane * sizeof(ULONG), sizeof(lane_operand2));
+        operand1 = lane_operand1;
+        operand2 = lane_operand2;
+    }
     if (single_float_operands)
         operand1 = (ULONG)operand1;
     if (single_float_source)
@@ -1463,13 +1547,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         {
             if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
             {
-                unsigned char packed_operand1[16];
                 unsigned char packed_result[16];
 
-                memcpy(packed_operand1, &context->FltSave.XmmRegisters[destination].Low,
-                       sizeof(packed_operand1));
                 evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
-                memcpy(packed_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
+                memcpy(packed_result + packed_lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
+                       sizeof(ULONG));
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
                        sizeof(packed_result));
             }
