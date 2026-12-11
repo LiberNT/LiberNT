@@ -1,4 +1,6 @@
 #include "graphics.h"
+
+#include <cstring>
 #include "lunasvg.h"
 
 #include <cfloat>
@@ -245,17 +247,17 @@ void Path::close()
     plutovg_path_close(ensure());
 }
 
-void Path::addEllipse(float cx, float cy, float rx, float ry)
+void Path::addEllipse(double cx, double cy, double rx, double ry)
 {
     plutovg_path_add_ellipse(ensure(), cx, cy, rx, ry);
 }
 
-void Path::addRoundRect(float x, float y, float w, float h, float rx, float ry)
+void Path::addRoundRect(double x, double y, double w, double h, double rx, double ry)
 {
     plutovg_path_add_round_rect(ensure(), x, y, w, h, rx, ry);
 }
 
-void Path::addRect(float x, float y, float w, float h)
+void Path::addRect(double x, double y, double w, double h)
 {
     plutovg_path_add_rect(ensure(), x, y, w, h);
 }
@@ -292,7 +294,7 @@ Rect Path::boundingRect() const
     if(m_data == nullptr)
         return Rect::Empty;
     plutovg_rect_t extents;
-    plutovg_path_extents(m_data, &extents, false);
+    plutovg_path_tight_extents(m_data, nullptr, &extents);
     return extents;
 }
 
@@ -535,6 +537,11 @@ void Canvas::setTexture(const Canvas& source, TextureType type, float opacity, c
     plutovg_canvas_set_texture(m_canvas, source.surface(), static_cast<plutovg_texture_type_t>(type), opacity, &transform.matrix());
 }
 
+void Canvas::setOpacity(float opacity)
+{
+    plutovg_canvas_set_opacity(m_canvas, opacity);
+}
+
 void Canvas::fillPath(const Path& path, FillRule fillRule, const Transform& transform)
 {
     plutovg_canvas_set_matrix(m_canvas, &m_translation);
@@ -599,8 +606,9 @@ void Canvas::clipRect(const Rect& rect, FillRule clipRule, const Transform& tran
     plutovg_canvas_clip_rect(m_canvas, rect.x, rect.y, rect.w, rect.h);
 }
 
-void Canvas::drawImage(const Bitmap& image, const Rect& dstRect, const Rect& srcRect, const Transform& transform)
+void Canvas::drawImage(const Bitmap& image, const Rect& dstRect, const Rect& srcRect, const Transform& transform, float opacity)
 {
+    float level = opacity >= 1.f ? 1.f : std::floor(std::max(opacity, 0.f) * 256.f) / 256.f;
     auto xScale = dstRect.w / srcRect.w;
     auto yScale = dstRect.h / srcRect.h;
     plutovg_matrix_t matrix = { xScale, 0, 0, yScale, -srcRect.x * xScale, -srcRect.y * yScale };
@@ -609,7 +617,8 @@ void Canvas::drawImage(const Bitmap& image, const Rect& dstRect, const Rect& src
     plutovg_canvas_translate(m_canvas, dstRect.x, dstRect.y);
     plutovg_canvas_set_fill_rule(m_canvas, PLUTOVG_FILL_RULE_NON_ZERO);
     plutovg_canvas_set_operator(m_canvas, PLUTOVG_OPERATOR_SRC_OVER);
-    plutovg_canvas_set_texture(m_canvas, image.surface(), PLUTOVG_TEXTURE_TYPE_PLAIN, 1.f, &matrix);
+    plutovg_canvas_set_opacity(m_canvas, 1.f);
+    plutovg_canvas_set_texture(m_canvas, image.surface(), PLUTOVG_TEXTURE_TYPE_PLAIN, level, &matrix);
     plutovg_canvas_fill_rect(m_canvas, 0, 0, dstRect.w, dstRect.h);
 }
 
@@ -617,9 +626,109 @@ void Canvas::blendCanvas(const Canvas& canvas, BlendMode blendMode, float opacit
 {
     plutovg_matrix_t matrix = { 1, 0, 0, 1, static_cast<float>(canvas.x()), static_cast<float>(canvas.y()) };
     plutovg_canvas_set_matrix(m_canvas, &m_translation);
+    float level = opacity >= 1.f ? 1.f : std::max(std::floor(opacity * 256.f) - 1.f, 0.f) / 256.f;
     plutovg_canvas_set_operator(m_canvas, static_cast<plutovg_operator_t>(blendMode));
-    plutovg_canvas_set_texture(m_canvas, canvas.surface(), PLUTOVG_TEXTURE_TYPE_PLAIN, opacity, &matrix);
+    plutovg_canvas_set_opacity(m_canvas, 1.f);
+    plutovg_canvas_set_texture(m_canvas, canvas.surface(), PLUTOVG_TEXTURE_TYPE_PLAIN, level, &matrix);
     plutovg_canvas_paint(m_canvas);
+}
+
+static void deviceRect(const Rect& rect, int width, int height, int& x0, int& y0, int& x1, int& y1)
+{
+    x0 = std::clamp(static_cast<int>(std::floor(rect.x)), 0, width);
+    y0 = std::clamp(static_cast<int>(std::floor(rect.y)), 0, height);
+    x1 = std::clamp(static_cast<int>(std::ceil(rect.x + rect.w)), x0, width);
+    y1 = std::clamp(static_cast<int>(std::ceil(rect.y + rect.h)), y0, height);
+}
+
+void Canvas::clipToRect(const Rect& rect)
+{
+    int x0, y0, x1, y1;
+    deviceRect(rect, width(), height(), x0, y0, x1, y1);
+    auto data = plutovg_surface_get_data(m_surface);
+    auto stride = plutovg_surface_get_stride(m_surface);
+    for(int y = 0; y < height(); y++) {
+        auto row = reinterpret_cast<uint32_t*>(data + y * stride);
+        for(int x = 0; x < width(); x++) {
+            if(y < y0 || y >= y1 || x < x0 || x >= x1) {
+                row[x] = 0;
+            }
+        }
+    }
+}
+
+static int roundHalfUp(double value)
+{
+    return static_cast<int>(std::floor(value + 0.5));
+}
+
+static int edgeCoverage(int pixel, double first, double last)
+{
+    auto from = std::max(pixel * 64.0, std::round(first * 64.0));
+    auto to = std::min((pixel + 1) * 64.0, std::round(last * 64.0));
+    return static_cast<int>(std::max(to - from, 0.0));
+}
+
+static uint32_t scalePixel(uint32_t pixel, uint32_t alpha)
+{
+    uint32_t value = 0;
+    for(int channel = 0; channel < 4; channel++) {
+        uint32_t product = ((pixel >> (8 * channel)) & 0xff) * alpha + 128;
+        value |= ((product + (product >> 8)) >> 8) << (8 * channel);
+    }
+
+    return value;
+}
+
+void Canvas::blur(const Rect& rect, float deviationX, float deviationY)
+{
+    auto marginX = static_cast<int>(std::ceil(deviationX * 6.f)) + 2;
+    auto marginY = static_cast<int>(std::ceil(deviationY * 6.f)) + 2;
+    int bufferLeft = roundHalfUp(rect.x);
+    int bufferTop = roundHalfUp(rect.y);
+    int bufferRight = bufferLeft + roundHalfUp(rect.w + (rect.x - bufferLeft) / 2.0);
+    int bufferBottom = bufferTop + roundHalfUp(rect.h + (rect.y - bufferTop) / 2.0);
+    int left = std::max(bufferLeft, -marginX);
+    int top = std::max(bufferTop, -marginY);
+    int right = std::min(bufferRight, width() + marginX);
+    int bottom = std::min(bufferBottom, height() + marginY);
+    auto data = plutovg_surface_get_data(m_surface);
+    auto stride = plutovg_surface_get_stride(m_surface);
+    if(right <= left || bottom <= top) {
+        for(int y = 0; y < height(); y++)
+            std::memset(data + y * stride, 0, width() * 4);
+        return;
+    }
+
+    auto region = plutovg_surface_create(right - left, bottom - top);
+    if(region == nullptr)
+        return;
+    auto regionData = plutovg_surface_get_data(region);
+    auto regionStride = plutovg_surface_get_stride(region);
+    int x0 = std::max(left, 0), x1 = std::min(right, width());
+    int y0 = std::max(top, 0), y1 = std::min(bottom, height());
+    for(int y = y0; y < y1; y++) {
+        std::memcpy(regionData + (y - top) * regionStride + (x0 - left) * 4, data + y * stride + x0 * 4, (x1 - x0) * 4);
+    }
+
+    plutovg_surface_blur(region, 0, 0, right - left, bottom - top, deviationX, deviationY);
+    auto blurred = deviationX > 0.f || deviationY > 0.f;
+    for(int y = 0; y < height(); y++) {
+        auto row = reinterpret_cast<uint32_t*>(data + y * stride);
+        auto source = reinterpret_cast<const uint32_t*>(regionData + (y - top) * regionStride);
+        auto coverageY = edgeCoverage(y, rect.y, rect.y + rect.h);
+        for(int x = 0; x < width(); x++) {
+            if(y < y0 || y >= y1 || x < x0 || x >= x1) {
+                row[x] = 0;
+                continue;
+            }
+
+            auto alpha = blurred ? static_cast<uint32_t>((((coverageY * edgeCoverage(x, rect.x, rect.x + rect.w)) >> 4) * 255) >> 8) : 255;
+            row[x] = alpha >= 255 ? source[x - left] : scalePixel(source[x - left], alpha);
+        }
+    }
+
+    plutovg_surface_destroy(region);
 }
 
 void Canvas::save()

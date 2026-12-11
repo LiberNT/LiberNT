@@ -34,6 +34,12 @@ LntThemeLoadColorScheme(PCWSTR Path, HLNTCOLORS *Colors)
     *Colors = NULL;
     if (Path && !Source.LoadFile(Path))
         return HRESULT_FROM_WIN32(GetLastError() ? GetLastError() : ERROR_FILE_NOT_FOUND);
+    {
+        AccentShift Shift;
+
+        if (LoadAccentShift(Source, Shift))
+            ShiftConfigColors(Shift, Source);
+    }
     *Colors = CreateColorScheme(Source);
     return S_OK;
     LNT_CATCH
@@ -197,6 +203,29 @@ LntThemeGetStyleBlurBehind(HLNTSTYLE Style)
     if (!Settings.LoadFile(Style->Root + L"\\plasmarc"))
         Settings.LoadFile(Style->Root + L"\\metadata.desktop");
     return Settings.Boolean("BlurBehindEffect", "enabled", true) ? S_OK : S_FALSE;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur96, PULONG Saturation)
+{
+    Config Settings;
+    std::string Value;
+    double Blur, Factor;
+
+    if (!Style || !Image || !Blur96 || !Saturation)
+        return E_INVALIDARG;
+    *Blur96 = 0;
+    *Saturation = 100;
+    if (!Settings.LoadFile(Style->Root + L"\\plasmarc") ||
+        !Settings.Lookup("LiberNT:Glass", WideToUtf8(Image), Value))
+        return S_FALSE;
+    Blur = Settings.Number("LiberNT:Glass", WideToUtf8(Image), -1.0);
+    Factor = Settings.Number("LiberNT:Glass", "saturation", 1.0);
+    if (!(Blur >= 0.0 && Blur <= 1024.0) || !(Factor >= 0.0 && Factor <= 10.0))
+        return S_FALSE;
+    *Blur96 = (ULONG)lround(Blur);
+    *Saturation = (ULONG)lround(Factor * 100.0);
+    return S_OK;
 }
 
 static HRESULT
@@ -394,7 +423,7 @@ LntThemeDrawElement(HLNTSTYLE Style, HDC Dc, const RECT *Rect, PCWSTR Image, PCW
     Svg = StyleImage(Style, Image, Set, Status);
     if (!Svg)
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-    Id = WideToUtf8(Element);
+    Id = Svg->FitElement(WideToUtf8(Element), Width, Height);
     if (!Svg->HasElement(Id))
         return S_FALSE;
     Result.Resize(Width, Height);

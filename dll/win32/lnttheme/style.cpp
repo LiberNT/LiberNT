@@ -59,6 +59,13 @@ StyleImage(HLNTSTYLE Style, const std::wstring &Image, LNT_COLOR_SET Set, LNT_SV
     std::shared_ptr<SvgImage> Result;
     if (Found && ReadWholeFile(Path, Data))
     {
+        Config Settings;
+        AccentShift Shift;
+
+        if ((Settings.LoadFile(Style->Root + L"\\plasmarc") ||
+             Settings.LoadFile(Style->Root + L"\\" + Style->Root.substr(Style->Root.find_last_of(L"\\/") + 1) + L"rc")) &&
+            LoadAccentShift(Settings, Shift))
+            Data = ShiftSvgColors(Shift, Data);
         Result = std::make_shared<SvgImage>();
         if (!Result->Load(Data, SvgStyleSheet(Style->Colors, Set, Status)))
             Result.reset();

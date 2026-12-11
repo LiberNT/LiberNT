@@ -334,7 +334,10 @@ void Element::render(Bitmap& bitmap, const Matrix& matrix) const
     if(m_node == nullptr || bitmap.isNull())
         return;
     auto canvas = Canvas::create(bitmap);
-    SVGRenderState state(nullptr, nullptr, matrix, SVGRenderMode::Painting, canvas);
+    float opacity = 1.f;
+    for(auto parent = element()->parentElement(); parent; parent = parent->parentElement())
+        opacity *= parent->opacity();
+    SVGRenderState state(nullptr, nullptr, matrix, SVGRenderMode::Painting, canvas, opacity);
     element(true)->render(state);
 }
 
@@ -381,21 +384,33 @@ Matrix Element::getGlobalMatrix() const
     return transform;
 }
 
+static Box elementBounds(const SVGElement* element, const Transform& transform)
+{
+    auto bounds = element->geometryBounds(transform);
+    if(!bounds.isValid())
+        return Box();
+    return bounds;
+}
+
 Box Element::getLocalBoundingBox() const
 {
-    return getBoundingBox().transformed(getLocalMatrix());
+    if(m_node == nullptr)
+        return Box();
+    return elementBounds(element(true), element()->localTransform());
 }
 
 Box Element::getGlobalBoundingBox() const
 {
-    return getBoundingBox().transformed(getGlobalMatrix());
+    if(m_node == nullptr)
+        return Box();
+    return elementBounds(element(true), Transform(getGlobalMatrix()));
 }
 
 Box Element::getBoundingBox() const
 {
-    if(m_node)
-        return element(true)->paintBoundingBox();
-    return Box();
+    if(m_node == nullptr)
+        return Box();
+    return elementBounds(element(true), Transform::Identity);
 }
 
 NodeList Element::children() const

@@ -1,12 +1,15 @@
 
 list(APPEND SOURCE
     source/plutovg-blend.c
+    source/plutovg-blur.c
     source/plutovg-canvas.c
     source/plutovg-font.c
+    source/plutovg-hairline.c
     source/plutovg-matrix.c
     source/plutovg-paint.c
     source/plutovg-path.c
     source/plutovg-rasterize.c
+    source/plutovg-stroker.c
     source/plutovg-surface.c
     source/plutovg-ft-math.c
     source/plutovg-ft-raster.c

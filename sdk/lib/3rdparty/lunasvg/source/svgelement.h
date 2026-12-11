@@ -87,6 +87,8 @@ enum class ElementID : uint8_t {
     ClipPath,
     Defs,
     Ellipse,
+    FeGaussianBlur,
+    Filter,
     G,
     Image,
     Line,
@@ -116,6 +118,7 @@ using SVGPropertyList = std::forward_list<SVGProperty*>;
 class SVGMarkerElement;
 class SVGClipPathElement;
 class SVGMaskElement;
+class SVGFilterElement;
 class SVGPaintElement;
 class SVGLayoutState;
 class SVGRenderState;
@@ -146,6 +149,7 @@ public:
     SVGElement* nextElement() const;
 
     SVGNode* addChild(std::unique_ptr<SVGNode> child);
+    void removeLastChild();
     SVGNode* firstChild() const;
     SVGNode* lastChild() const;
 
@@ -158,10 +162,13 @@ public:
     virtual Rect fillBoundingBox() const;
     virtual Rect strokeBoundingBox() const;
     virtual Rect paintBoundingBox() const;
+    Rect geometryBounds(const Transform& transform) const;
+    virtual Rect computeGeometryBounds(const Transform& transform) const;
 
     SVGMarkerElement* getMarker(const std::string_view& id) const;
     SVGClipPathElement* getClipper(const std::string_view& id) const;
     SVGMaskElement* getMasker(const std::string_view& id) const;
+    SVGFilterElement* getFilter(const std::string_view& id) const;
     SVGPaintElement* getPainter(const std::string_view& id) const;
 
     SVGElement* elementFromPoint(float x, float y);
@@ -192,18 +199,24 @@ public:
 
     bool isHiddenElement() const;
     bool isPointableElement() const;
+    bool hasInvalidGeometry() const { return m_invalidGeometry; }
 
     const SVGClipPathElement* clipper() const { return m_clipper; }
     const SVGMaskElement* masker() const { return m_masker; }
+    const SVGFilterElement* filter() const { return m_filter; }
     float opacity() const { return m_opacity; }
 
     bool isElement() const final { return true; }
 
 private:
     mutable Rect m_paintBoundingBox = Rect::Invalid;
+    mutable Rect m_geometryBounds = Rect::Invalid;
+    mutable bool m_hasGeometryBounds = false;
     const SVGClipPathElement* m_clipper = nullptr;
     const SVGMaskElement* m_masker = nullptr;
+    const SVGFilterElement* m_filter = nullptr;
     float m_opacity = 1.f;
+    bool m_invalidGeometry = false;
 
     float m_font_size = 12.f;
     Display m_display = Display::Inline;
@@ -348,6 +361,7 @@ public:
 
     SVGElement* getElementById(const std::string_view& id) const;
     void addElementById(const std::string& id, SVGElement* element);
+    void removeElementById(const SVGElement* element);
     void layout(SVGLayoutState& state) final;
 
     void forceLayout();
@@ -491,6 +505,31 @@ private:
     SVGEnumeration<Units> m_maskUnits;
     SVGEnumeration<Units> m_maskContentUnits;
     MaskType m_mask_type = MaskType::Luminance;
+};
+
+class SVGFilterElement final : public SVGElement {
+public:
+    SVGFilterElement(Document* document);
+
+    Rect filterRect(const SVGElement* element) const;
+    void applyFilter(SVGRenderState& state) const;
+
+private:
+    SVGLength m_x;
+    SVGLength m_y;
+    SVGLength m_width;
+    SVGLength m_height;
+    SVGEnumeration<Units> m_filterUnits;
+};
+
+class SVGFeGaussianBlurElement final : public SVGElement {
+public:
+    SVGFeGaussianBlurElement(Document* document);
+
+    const SVGNumberList& stdDeviation() const { return m_stdDeviation; }
+
+private:
+    SVGNumberList m_stdDeviation;
 };
 
 } // namespace lunasvg

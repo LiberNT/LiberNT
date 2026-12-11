@@ -7,8 +7,14 @@
 
 #include "lntthemep.h"
 
+#include <regex>
+
 #include <winreg.h>
 #include <libernt/colorscheme.h>
+#include <libernt/dwmframe.h>
+#include <libernt/lntspi.h>
+#include <libernt/undocuser.h>
+#include <cmath>
 
 #include <set>
 
@@ -316,15 +322,28 @@ const PCWSTR SystemColorNames[COLOR_MENUBAR + 1] = {
     L"MenuHilight",    L"MenuBar"
 };
 
+static void
+ReadSystemColorTable(BOOL Defaults, COLORREF *Colors)
+{
+    UserGetSysColorTable(Defaults, COLOR_MENUBAR + 1, Colors);
+}
+
 void
-SetSystemColors(const COLORREF *Colors)
+SetSystemColors(const COLORREF *Colors, const COLORREF *Defaults)
 {
     INT Elements[COLOR_MENUBAR + 1];
+    COLORREF Current[COLOR_MENUBAR + 1];
     HKEY Key;
 
     for (INT i = 0; i <= COLOR_MENUBAR; i++)
         Elements[i] = i;
-    SetSysColors(COLOR_MENUBAR + 1, Elements, Colors);
+    ReadSystemColorTable(TRUE, Current);
+    if (memcmp(Current, Defaults, sizeof(Current)))
+        UserSetSysColorTable(TRUE, COLOR_MENUBAR + 1, Elements, Defaults);
+    ReadSystemColorTable(FALSE, Current);
+    if (!memcmp(Current, Colors, sizeof(Current)))
+        return;
+    UserSetSysColorTable(FALSE, COLOR_MENUBAR + 1, Elements, Colors);
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Colors", 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) !=
         ERROR_SUCCESS)
         return;
@@ -350,11 +369,18 @@ const INT ModeValueCount = ARRAYSIZE(ModeValues);
 void
 UpdateSystemColors(HKEY Key)
 {
-    COLORREF Saved[COLOR_MENUBAR + 1];
+    COLORREF Saved[COLOR_MENUBAR + 1], SavedDefaults[COLOR_MENUBAR + 1];
     DWORD Size = sizeof(Saved), Type = 0;
     bool HasSaved = RegQueryValueExW(Key, LNT_THEME_VALUE_SAVEDCOLORS, NULL, &Type, (LPBYTE)Saved, &Size) ==
                         ERROR_SUCCESS &&
                     Type == REG_BINARY && Size == sizeof(Saved);
+    bool HasSavedDefaults;
+
+    Size = sizeof(SavedDefaults);
+    Type = 0;
+    HasSavedDefaults = RegQueryValueExW(Key, LNT_THEME_VALUE_SAVEDDEFAULTCOLORS, NULL, &Type, (LPBYTE)SavedDefaults,
+                                        &Size) == ERROR_SUCCESS &&
+                       Type == REG_BINARY && Size == sizeof(SavedDefaults);
     HLNTCOLORS Scheme = NULL;
     COLORREF Colors[COLOR_MENUBAR + 1];
 
@@ -370,19 +396,21 @@ UpdateSystemColors(HKEY Key)
 
             for (INT i = 0; i < ModeValueCount; i++)
                 SavedMode[2 * i] = DwmSettingsQueryDword(ModeValues[i].Key, ModeValues[i].Value, &SavedMode[2 * i + 1]);
-            for (INT i = 0; i <= COLOR_MENUBAR; i++)
-                Saved[i] = GetSysColor(i);
+            ReadSystemColorTable(FALSE, Saved);
+            ReadSystemColorTable(TRUE, SavedDefaults);
             RegSetValueExW(Key, LNT_THEME_VALUE_SAVEDCOLORS, 0, REG_BINARY, (const BYTE *)Saved, sizeof(Saved));
+            RegSetValueExW(Key, LNT_THEME_VALUE_SAVEDDEFAULTCOLORS, 0, REG_BINARY, (const BYTE *)SavedDefaults,
+                           sizeof(SavedDefaults));
             RegSetValueExW(Key, LNT_THEME_VALUE_SAVEDMODE, 0, REG_BINARY, (const BYTE *)SavedMode, sizeof(SavedMode));
         }
-        SetSystemColors(Colors);
+        SetSystemColors(Colors, Colors);
         DwmSettingsWriteColorScheme(Mode);
     }
     else if (HasSaved)
     {
         DWORD SavedMode[ModeValueCount * 2], ModeSize = sizeof(SavedMode), ModeType = 0;
 
-        SetSystemColors(Saved);
+        SetSystemColors(Saved, HasSavedDefaults ? SavedDefaults : Saved);
         if (RegQueryValueExW(Key, LNT_THEME_VALUE_SAVEDMODE, NULL, &ModeType, (LPBYTE)SavedMode, &ModeSize) ==
                 ERROR_SUCCESS &&
             ModeType == REG_BINARY && ModeSize == sizeof(SavedMode))
@@ -403,6 +431,7 @@ UpdateSystemColors(HKEY Key)
             }
         }
         RegDeleteValueW(Key, LNT_THEME_VALUE_SAVEDCOLORS);
+        RegDeleteValueW(Key, LNT_THEME_VALUE_SAVEDDEFAULTCOLORS);
         RegDeleteValueW(Key, LNT_THEME_VALUE_SAVEDMODE);
     }
     LntThemeCloseColorScheme(Scheme);
@@ -491,13 +520,24 @@ KdeFont(const std::wstring &Text, LOGFONTW &Font)
 }
 
 void
-SetSystemFonts(const SavedFonts &Fonts)
+SetSystemFonts(const SavedFonts &Fonts, UINT &Changed)
 {
-    NONCLIENTMETRICSW Metrics = Fonts.Metrics;
-    LOGFONTW IconTitle = Fonts.IconTitle;
+    NONCLIENTMETRICSW Metrics = Fonts.Metrics, Current = { sizeof(Current) };
+    LOGFONTW IconTitle = Fonts.IconTitle, CurrentIcon;
 
-    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-    SystemParametersInfoW(SPI_SETICONTITLELOGFONT, sizeof(IconTitle), &IconTitle, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Current), &Current, 0);
+    SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(CurrentIcon), &CurrentIcon, 0);
+    Metrics.cbSize = sizeof(Metrics);
+    if (memcmp(&Metrics, &Current, sizeof(Metrics)))
+    {
+        SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, SPIF_UPDATEINIFILE);
+        Changed |= 1;
+    }
+    if (memcmp(&IconTitle, &CurrentIcon, sizeof(IconTitle)))
+    {
+        SystemParametersInfoW(SPI_SETICONTITLELOGFONT, sizeof(IconTitle), &IconTitle, SPIF_UPDATEINIFILE);
+        Changed |= 2;
+    }
 }
 
 bool
@@ -539,7 +579,7 @@ DecorationCaptionHeight(const LOGFONTW &TitleFont, int &CaptionHeight)
 }
 
 void
-UpdateSystemFonts(HKEY Key)
+UpdateSystemFonts(HKEY Key, UINT &Changed)
 {
     SavedFonts Saved = {}, Current = {};
     DWORD Size = sizeof(Saved), Type = 0;
@@ -548,8 +588,9 @@ UpdateSystemFonts(HKEY Key)
                     Type == REG_BINARY && Size == sizeof(Saved);
     WCHAR Text[256];
     LOGFONTW Font;
-    bool HasFont, HasCaption;
-    int CaptionHeight = 0;
+    bool HasFont, HasCaption, HasScroll = false;
+    int CaptionHeight = 0, ScrollWidth = 0;
+    HLNTWIDGETS Widgets = NULL;
 
     Size = sizeof(Text);
     HasFont = RegGetValueW(Key, NULL, LNT_THEME_VALUE_FONT, RRF_RT_REG_SZ, NULL, Text, &Size) == ERROR_SUCCESS &&
@@ -559,7 +600,17 @@ UpdateSystemFonts(HKEY Key)
     SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(Current.IconTitle), &Current.IconTitle, 0);
     HasCaption = DecorationCaptionHeight(HasFont ? Font : (HasSaved ? Saved.Metrics.lfCaptionFont : Current.Metrics.lfCaptionFont),
                                          CaptionHeight);
-    if (HasFont || HasCaption)
+    if (LntThemeOpenActiveWidgets(&Widgets) == S_OK)
+    {
+        HDC Dc = GetDC(NULL);
+
+        HasScroll = KvantumGeneralInt(Widgets, "scroll_width", ScrollWidth) && ScrollWidth > 0;
+        ScrollWidth = MulDiv(ScrollWidth, Dc ? GetDeviceCaps(Dc, LOGPIXELSY) : 96, 96);
+        if (Dc)
+            ReleaseDC(NULL, Dc);
+        LntThemeCloseWidgets(Widgets);
+    }
+    if (HasFont || HasCaption || HasScroll)
     {
         if (!HasSaved)
         {
@@ -585,30 +636,399 @@ UpdateSystemFonts(HKEY Key)
             Current.IconTitle = Saved.IconTitle;
         }
         Current.Metrics.iCaptionHeight = HasCaption ? CaptionHeight : Saved.Metrics.iCaptionHeight;
-        SetSystemFonts(Current);
+        Current.Metrics.iScrollWidth = HasScroll ? ScrollWidth : Saved.Metrics.iScrollWidth;
+        Current.Metrics.iScrollHeight = HasScroll ? ScrollWidth : Saved.Metrics.iScrollHeight;
+        SetSystemFonts(Current, Changed);
     }
     else if (HasSaved)
     {
-        SetSystemFonts(Saved);
+        SetSystemFonts(Saved, Changed);
         RegDeleteValueW(Key, LNT_THEME_VALUE_SAVEDFONTS);
     }
 }
 
 void
+PublishMenuGlass(VOID)
+{
+    static const WCHAR Image[] = L"dialogs/background";
+    LNTMENUGLASS *Glass = (LNTMENUGLASS *)calloc(1, sizeof(LNTMENUGLASS));
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    POINT Origin = { 0, 0 };
+    HLNTSTYLE Style = NULL;
+    HBITMAP Frame = NULL;
+    BITMAP Bitmap;
+    ULONG Blur = 0, Saturation = 0, Alpha = 0, Pixel = 0, Luma = 0;
+    COLORREF Tint;
+
+    if (!Glass)
+        return;
+    Glass->cbSize = sizeof(*Glass);
+    if (LntThemeOpenActiveStyle(LNT_STYLE_TRANSLUCENT, &Style) == S_OK && Style &&
+        LntThemeGetStyleBlurBehind(Style) == S_OK && LntThemeGetStyleGlass(Style, Image, &Blur, &Saturation) == S_OK &&
+        LntThemeGetAdaptiveGlass(Style, Image, 0, &Tint, &Alpha) == S_OK &&
+        SUCCEEDED(LntThemeRenderFrame(Style, Image, NULL, LNT_FRAME_BORDER_ALL, 64, 64, 96, LntColorSetWindow,
+                                      LntSvgStatusNormal, &Frame)) && Frame &&
+        GetObjectW(Frame, sizeof(Bitmap), &Bitmap) == sizeof(Bitmap) && Bitmap.bmBits && Bitmap.bmBitsPixel == 32 &&
+        GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), &Monitor))
+    {
+        Pixel = ((const ULONG *)Bitmap.bmBits)[(SIZE_T)(Bitmap.bmHeight / 2) * (Bitmap.bmWidthBytes / 4) + Bitmap.bmWidth / 2];
+        Alpha = Pixel >> 24;
+    }
+    if (Alpha != 0 && Alpha != 255)
+    {
+        Glass->ulGlass = DWM_BACKDROP_GLASS(Blur, Saturation);
+        Glass->crKey = RGB((std::min)(255ul, (((Pixel >> 16) & 0xFFu) * 255u + Alpha / 2) / Alpha),
+                           (std::min)(255ul, (((Pixel >> 8) & 0xFFu) * 255u + Alpha / 2) / Alpha),
+                           (std::min)(255ul, ((Pixel & 0xFFu) * 255u + Alpha / 2) / Alpha));
+        Glass->ulWindowLuma = GetRValue(Glass->crKey) * 299 + GetGValue(Glass->crKey) * 587 + GetBValue(Glass->crKey) * 114 <
+                                      128000 ? 170 : 950;
+        Glass->rcGrid = Monitor.rcMonitor;
+        for (UINT Level = 0; Level < LNT_GLASS_LEVELS; Level++)
+        {
+            LntThemeGetAdaptiveGlass(Style, Image, Level * (LNT_GLASS_LUMA_MAX / (LNT_GLASS_LEVELS - 1)),
+                                     &Glass->crTint[Level], &Alpha);
+            Glass->bAlpha[Level] = (BYTE)(std::min)(255ul, Alpha);
+        }
+        for (UINT Row = 0; Row < LNT_GLASS_GRID_ROWS; Row++)
+        {
+            for (UINT Column = 0; Column < LNT_GLASS_GRID_COLUMNS; Column++)
+            {
+                RECT Cell;
+
+                Cell.left = Monitor.rcMonitor.left + MulDiv(Monitor.rcMonitor.right - Monitor.rcMonitor.left, Column,
+                                                            LNT_GLASS_GRID_COLUMNS);
+                Cell.right = Monitor.rcMonitor.left + MulDiv(Monitor.rcMonitor.right - Monitor.rcMonitor.left, Column + 1,
+                                                             LNT_GLASS_GRID_COLUMNS);
+                Cell.top = Monitor.rcMonitor.top + MulDiv(Monitor.rcMonitor.bottom - Monitor.rcMonitor.top, Row,
+                                                          LNT_GLASS_GRID_ROWS);
+                Cell.bottom = Monitor.rcMonitor.top + MulDiv(Monitor.rcMonitor.bottom - Monitor.rcMonitor.top, Row + 1,
+                                                             LNT_GLASS_GRID_ROWS);
+                Luma = 500;
+                LntThemeGetWallpaperLuma(Style, &Cell, &Luma);
+                Glass->bLuma[Row][Column] = (BYTE)((std::min)((ULONG)LNT_GLASS_LUMA_MAX, Luma) / 4);
+            }
+        }
+    }
+    if (Frame)
+        DeleteObject(Frame);
+    if (Style)
+        LntThemeCloseStyle(Style);
+    SystemParametersInfoW(SPI_SETLNTMENUGLASS, 0, Glass, 0);
+    free(Glass);
+}
+
+void
+PublishScrollMetrics(VOID)
+{
+    LNTSCROLLMETRICS Metrics = { sizeof(Metrics) };
+    HLNTWIDGETS Widgets = NULL;
+    bool Arrows = true;
+    int MinThumb = 0;
+
+    if (LntThemeOpenActiveWidgets(&Widgets) == S_OK)
+    {
+        if (KvantumGeneralBool(Widgets, "scroll_arrows", Arrows))
+            Metrics.bNoArrows = !Arrows;
+        if (KvantumGeneralInt(Widgets, "scroll_min_extent", MinThumb))
+            Metrics.iMinThumb = (std::min)(LNT_SCROLL_THUMB_MAX, (std::max)(0, MinThumb));
+        LntThemeCloseWidgets(Widgets);
+    }
+    SystemParametersInfoW(SPI_SETLNTSCROLLMETRICS, 0, &Metrics, 0);
+}
+
+static void
+RenderMenuArrow(HLNTWIDGETS Widgets, PCWSTR State, INT Size, UINT Dpi, ULONG *Target)
+{
+    HBITMAP Bitmap = NULL;
+    DIBSECTION Section;
+
+    if (SUCCEEDED(LntThemeRenderWidget(Widgets, L"IndicatorArrow", State, 0, Size, Size, Dpi, &Bitmap)) && Bitmap &&
+        GetObjectW(Bitmap, sizeof(Section), &Section) == sizeof(Section) && Section.dsBm.bmBits &&
+        Section.dsBm.bmBitsPixel == 32 && Section.dsBm.bmWidth == Size && Section.dsBm.bmHeight == Size)
+    {
+        for (INT Row = 0; Row < Size; Row++)
+        {
+            INT Source = Section.dsBmih.biHeight < 0 ? Row : Size - 1 - Row;
+
+            CopyMemory(Target + Row * Size, (const BYTE *)Section.dsBm.bmBits + Source * Section.dsBm.bmWidthBytes,
+                       Size * sizeof(ULONG));
+        }
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+}
+
+static void
+PublishMenuArrow(HLNTWIDGETS Widgets)
+{
+    LNTMENUARROW *Arrow = (LNTMENUARROW *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(LNTMENUARROW));
+    UINT Dpi = GetDpiForSystem();
+    int Size = 0;
+
+    if (!Arrow)
+        return;
+    Arrow->cbSize = sizeof(*Arrow);
+    if (Widgets && KvantumHasSection(Widgets, L"IndicatorArrow") &&
+        KvantumSectionInt(Widgets, "IndicatorArrow", "indicator.size", Size) && Size > 0)
+    {
+        Arrow->iSize = (std::min)(LNT_MENU_ARROW_MAX, MulDiv(Size, (int)Dpi, 96));
+        RenderMenuArrow(Widgets, L"right-normal", Arrow->iSize, Dpi, Arrow->ulNormal);
+        RenderMenuArrow(Widgets, L"right-disabled", Arrow->iSize, Dpi, Arrow->ulDisabled);
+    }
+    SystemParametersInfoW(SPI_SETLNTMENUARROW, 0, Arrow, 0);
+    HeapFree(GetProcessHeap(), 0, Arrow);
+}
+
+void
+PublishMenuMetrics(VOID)
+{
+    LNTMENUMETRICS Metrics = { sizeof(Metrics) };
+    HLNTWIDGETS Widgets = NULL;
+    INT *Values = &Metrics.iItemHeight;
+
+    if (LntThemeOpenActiveWidgets(&Widgets) == S_OK)
+    {
+        if (KvantumSectionInt(Widgets, "MenuItem", "min_height", Metrics.iItemHeight) && Metrics.iItemHeight > 0)
+        {
+            KvantumSectionInt(Widgets, "MenuItem", "text.margin.left", Metrics.iItemPadding);
+            KvantumSectionInt(Widgets, "LiberNT:Menu", "icon-gap", Metrics.iIconGap);
+            KvantumSectionInt(Widgets, "Menu", "frame.top", Metrics.iPadding);
+            KvantumGeneralInt(Widgets, "menu_separator_height", Metrics.iSeparatorHeight);
+            KvantumSectionInt(Widgets, "MenuItem", "min_width", Metrics.iMinWidth);
+            KvantumGeneralInt(Widgets, "menu_blur_radius", Metrics.iRadius);
+            KvantumSectionInt(Widgets, "LiberNT:Menu", "item-radius", Metrics.iItemRadius);
+        }
+        PublishMenuArrow(Widgets);
+        LntThemeCloseWidgets(Widgets);
+    }
+    else
+        PublishMenuArrow(NULL);
+    for (UINT Index = 0; Index < (sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight)) / sizeof(INT); Index++)
+        Values[Index] = (std::min)(LNT_MENU_METRIC_MAX, (std::max)(0, Values[Index]));
+    if (Metrics.iItemHeight == 0)
+        ZeroMemory(Values, sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight));
+    SystemParametersInfoW(SPI_SETLNTMENUMETRICS, 0, &Metrics, 0);
+    PublishMenuGlass();
+}
+
+void
+PublishMenuTransition(HWND Desktop, Config &Settings)
+{
+    double Scale = Settings.Number("LiberNT:Animation", "menu-open-scale", 0.0);
+    double Duration = Settings.Number("LiberNT:Animation", "menu-open-duration", 0.0);
+    double Offset = Settings.Number("LiberNT:Animation", "menu-open-offset", 0.0), Point[4] = {};
+    std::string Curve = Settings.String("LiberNT:Animation", "menu-open-curve", std::string());
+
+    if (!(Scale > 0.0 && Scale <= 1.0 && Duration >= DWM_TRANSITION_UNIT_MS && Duration <= 255.0 * DWM_TRANSITION_UNIT_MS &&
+          Offset >= -128.0 && Offset <= 127.0) ||
+        sscanf(Curve.c_str(), "%lf,%lf,%lf,%lf", &Point[0], &Point[1], &Point[2], &Point[3]) != 4)
+    {
+        RemovePropW(Desktop, DWM_PROP_MENU_TRANSITION);
+        RemovePropW(Desktop, DWM_PROP_MENU_TRANSITION_CURVE);
+        return;
+    }
+    for (double &Value : Point)
+        Value = (std::min)(1.0, (std::max)(0.0, Value));
+    SetPropW(Desktop, DWM_PROP_MENU_TRANSITION_CURVE,
+             (HANDLE)(ULONG_PTR)DWM_TRANSITION_CURVE(lround(Point[0] * 255.0), lround(Point[1] * 255.0),
+                                                     lround(Point[2] * 255.0), lround(Point[3] * 255.0)));
+    SetPropW(Desktop, DWM_PROP_MENU_TRANSITION,
+             (HANDLE)(ULONG_PTR)DWM_MENU_TRANSITION_PACK(lround(Scale * 1000.0), lround(Duration), lround(Offset)));
+}
+
+static void
+PublishWindowTransition(HWND Desktop, Config &Settings, const char *Prefix, PCWSTR Prop, PCWSTR CurveProp)
+{
+    std::string Base(Prefix), Curve = Settings.String("LiberNT:Animation", Base + "-curve", std::string());
+    double Scale = Settings.Number("LiberNT:Animation", Base + "-scale", 0.0);
+    double Duration = Settings.Number("LiberNT:Animation", Base + "-duration", 0.0), Point[4] = {};
+
+    if (!(Scale > 0.0 && Scale <= 1.0 && Duration >= DWM_TRANSITION_UNIT_MS && Duration <= 255.0 * DWM_TRANSITION_UNIT_MS) ||
+        sscanf(Curve.c_str(), "%lf,%lf,%lf,%lf", &Point[0], &Point[1], &Point[2], &Point[3]) != 4)
+    {
+        RemovePropW(Desktop, Prop);
+        RemovePropW(Desktop, CurveProp);
+        return;
+    }
+    for (double &Value : Point)
+        Value = (std::min)(1.0, (std::max)(0.0, Value));
+    SetPropW(Desktop, CurveProp,
+             (HANDLE)(ULONG_PTR)DWM_TRANSITION_CURVE(lround(Point[0] * 255.0), lround(Point[1] * 255.0),
+                                                     lround(Point[2] * 255.0), lround(Point[3] * 255.0)));
+    SetPropW(Desktop, Prop, (HANDLE)(ULONG_PTR)DWM_OPEN_TRANSITION_PACK(lround(Scale * 1000.0), lround(Duration)));
+}
+
+/* A CSS box-shadow list of black layers "0 <y>px <blur>px #rgba|#rrggbbaa", the only form a window shadow takes */
+BOOL
+ParseBoxShadow(const std::string &Text, LNTSHADOWLAYER Layers[LNT_SHADOW_LAYERS])
+{
+    size_t Start = 0;
+    UINT Count = 0;
+
+    ZeroMemory(Layers, sizeof(LNTSHADOWLAYER) * LNT_SHADOW_LAYERS);
+    while (Start < Text.size())
+    {
+        size_t End = Text.find(',', Start), Unit;
+        std::string Part = Text.substr(Start, End == std::string::npos ? std::string::npos : End - Start);
+        double X, Y, Blur;
+        char Color[16] = "";
+        unsigned long Rgba;
+        char *Rest;
+
+        while ((Unit = Part.find("px")) != std::string::npos)
+            Part.erase(Unit, 2);
+        if (Count == LNT_SHADOW_LAYERS || sscanf(Part.c_str(), " %lf %lf %lf #%15s", &X, &Y, &Blur, Color) != 4)
+            return FALSE;
+        Rgba = strtoul(Color, &Rest, 16);
+        if (*Rest || (strlen(Color) != 4 && strlen(Color) != 8))
+            return FALSE;
+        if (strlen(Color) == 4)
+            Rgba = ((Rgba >> 12) & 0xF) * 0x11000000ul | ((Rgba >> 8) & 0xF) * 0x110000ul | ((Rgba >> 4) & 0xF) * 0x1100ul |
+                   (Rgba & 0xF) * 0x11ul;
+        if (X != 0.0 || (Rgba >> 8) != 0 || Y < -LNT_SHADOW_OFFSET_MAX || Y > LNT_SHADOW_OFFSET_MAX || Blur < 0.0 ||
+            Blur > LNT_SHADOW_BLUR_MAX)
+            return FALSE;
+        Layers[Count].iOffsetY = (INT)lround(Y);
+        Layers[Count].uBlur = (UINT)lround(Blur);
+        Layers[Count].uAlpha = Rgba & 0xFF;
+        Count++;
+        Start = End == std::string::npos ? Text.size() : End + 1;
+    }
+    return Count != 0;
+}
+
+void
+PublishWindowShadow(Config &Settings)
+{
+    LNTWINDOWSHADOW Shadow = { sizeof(Shadow) };
+
+    if (!ParseBoxShadow(Settings.String("LiberNT:Shadow", "active", std::string()), Shadow.Active))
+        ZeroMemory(Shadow.Active, sizeof(Shadow.Active));
+    else if (!ParseBoxShadow(Settings.String("LiberNT:Shadow", "inactive", std::string()), Shadow.Inactive))
+        CopyMemory(Shadow.Inactive, Shadow.Active, sizeof(Shadow.Active));
+    if (Shadow.Active[0].uAlpha == 0 && Shadow.Active[1].uAlpha == 0)
+        ZeroMemory(Shadow.Inactive, sizeof(Shadow.Inactive));
+    SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0);
+}
+
+void
+PublishDesktopEffects(VOID)
+{
+    HWND Desktop = GetDesktopWindow(), Shell;
+    HLNTSTYLE Style = NULL;
+    Config Settings;
+    BOOL Dim;
+
+    if (LntThemeOpenActiveStyle(0, &Style) == S_OK && Style)
+    {
+        Settings.LoadFile(Style->Root + L"\\plasmarc");
+        LntThemeCloseStyle(Style);
+    }
+    Dim = Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false);
+    if (Dim != (GetPropW(Desktop, DWM_PROP_WALLPAPER_DIM) != NULL))
+    {
+        if (Dim)
+            SetPropW(Desktop, DWM_PROP_WALLPAPER_DIM, (HANDLE)1);
+        else
+            RemovePropW(Desktop, DWM_PROP_WALLPAPER_DIM);
+        Shell = GetShellWindow();
+        if (Shell)
+            RedrawWindow(Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+    if (Settings.Boolean("LiberNT:Glass", "backdrop-clip", false))
+        SetPropW(Desktop, DWM_PROP_GLASS_CLIP, (HANDLE)1);
+    else
+        RemovePropW(Desktop, DWM_PROP_GLASS_CLIP);
+    PublishMenuTransition(Desktop, Settings);
+    PublishWindowTransition(Desktop, Settings, "window-open", DWM_PROP_OPEN_TRANSITION, DWM_PROP_OPEN_TRANSITION_CURVE);
+    PublishWindowTransition(Desktop, Settings, "window-close", DWM_PROP_CLOSE_TRANSITION, DWM_PROP_CLOSE_TRANSITION_CURVE);
+    PublishWindowShadow(Settings);
+}
+
+BOOL CALLBACK
+PaintThreadWindow(HWND Window, LPARAM Param)
+{
+    RedrawWindow(Window, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    return TRUE;
+}
+
+struct CompositionHold
+{
+    CompositionHold() { SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1)); }
+    ~CompositionHold()
+    {
+        EnumThreadWindows(GetCurrentThreadId(), PaintThreadWindow, 0);
+        RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
+    }
+};
+
+void
 BroadcastThemeChange(VOID)
 {
+    UINT Fonts = 0;
     HKEY Key;
+
+    PublishDesktopEffects();
+    PublishMenuMetrics();
+    PublishScrollMetrics();
 
     if (RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
     {
+        UpdateSystemFonts(Key, Fonts);
         UpdateSystemColors(Key);
-        UpdateSystemFonts(Key);
         RegCloseKey(Key);
     }
-    DwmSettingsBroadcastColorScheme();
+    DwmSettingsNotifyThemeChange();
     SendMessageTimeoutW(HWND_BROADCAST, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL);
+    if (Fonts & 1)
+    {
+        NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+        SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, SPIF_SENDCHANGE);
+    }
+    if (Fonts & 2)
+    {
+        LOGFONTW IconTitle;
+
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(IconTitle), &IconTitle, 0);
+        SystemParametersInfoW(SPI_SETICONTITLELOGFONT, sizeof(IconTitle), &IconTitle, SPIF_SENDCHANGE);
+    }
+    DwmSettingsBroadcastColorScheme();
 }
 
+bool
+ReadLayoutScript(const std::wstring &Id, std::string &Script)
+{
+    std::wstring Package;
+
+    if (Id.empty() || Id.find_first_of(L"\\/:") != std::wstring::npos || Id == L"." || Id == L"..")
+        return false;
+    return FindPackage(L"plasma\\look-and-feel\\" + Id, Package) &&
+           ReadWholeFile(Package + L"\\contents\\layouts\\org.kde.plasma.desktop-layout.js", Script);
+}
+
+}
+
+bool
+LntTheme::TextStyleFont(std::wstring &Value)
+{
+    std::wstring Text, Part;
+    LOGFONTW Font;
+    size_t Comma;
+
+    if (!ReadSelection(LNT_THEME_VALUE_WIDGETSTYLE, Part) && !ReadSelection(LNT_THEME_VALUE_WIDGETS, Part) &&
+        !ReadSelection(LNT_THEME_VALUE_DECORATION, Part))
+        return false;
+    if (!ReadSelection(LNT_THEME_VALUE_FONT, Text) || !KdeFont(Text, Font) ||
+        (Comma = Text.find(L',')) == std::wstring::npos)
+        return false;
+    Value = std::wstring(Font.lfFaceName) + L", " + std::to_wstring((int)(_wtof(Text.c_str() + Comma + 1) + 0.5));
+    if (Font.lfWeight >= FW_SEMIBOLD)
+        Value += L", bold";
+    if (Font.lfItalic)
+        Value += L", italic";
+    return true;
 }
 
 extern "C" HRESULT WINAPI
@@ -644,6 +1064,20 @@ LntThemeEnumThemes(LNT_ENUM_THEME_PROC Proc, PVOID Context)
             if (Continue && FileExists(Path + L"\\" + Id + L".kvconfig"))
                 Continue = Proc(LntThemeKindWidgets, Id.c_str(), Id.c_str(), Context) != FALSE;
         });
+        ForEachEntry(L"aurorae\\themes", true, [&](const std::wstring &Path, const std::wstring &Id) {
+            if (Continue && FileExists(Path + L"\\decoration.svg"))
+                Continue = Proc(LntThemeKindDecoration, Id.c_str(), PackageName(Path, Id).c_str(), Context) != FALSE;
+        });
+        if (Continue)
+            Continue = Proc(LntThemeKindWidgetStyle, L"Breeze", L"Breeze", Context) != FALSE;
+        if (Continue)
+            Continue = Proc(LntThemeKindLayout, LNT_LAYOUT_DEFAULT, L"Default", Context) != FALSE;
+        if (Continue)
+            Continue = Proc(LntThemeKindLayout, LNT_LAYOUT_CLASSIC, L"Classic", Context) != FALSE;
+        ForEachEntry(L"plasma\\look-and-feel", true, [&](const std::wstring &Path, const std::wstring &Id) {
+            if (Continue && FileExists(Path + L"\\contents\\layouts\\org.kde.plasma.desktop-layout.js"))
+                Continue = Proc(LntThemeKindLayout, Id.c_str(), PackageName(Path, Id).c_str(), Context) != FALSE;
+        });
     }
     catch (...)
     {
@@ -652,10 +1086,121 @@ LntThemeEnumThemes(LNT_ENUM_THEME_PROC Proc, PVOID Context)
     return S_OK;
 }
 
+static double
+OklabLinear(BYTE Channel)
+{
+    const double Value = Channel / 255.0;
+
+    return Value <= 0.04045 ? Value / 12.92 : pow((Value + 0.055) / 1.055, 2.4);
+}
+
+static BYTE
+OklabEncode(double Value)
+{
+    Value = Value < 0.0 ? 0.0 : Value > 1.0 ? 1.0 : Value;
+    Value = Value <= 0.0031308 ? 12.92 * Value : 1.055 * pow(Value, 1.0 / 2.4) - 0.055;
+    return (BYTE)floor(Value * 255.0 + 0.5);
+}
+
+static COLORREF
+SpecDarkAccent(COLORREF Accent)
+{
+    const double R = OklabLinear(GetRValue(Accent)), G = OklabLinear(GetGValue(Accent)), B = OklabLinear(GetBValue(Accent));
+    const double L1 = cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+    const double M1 = cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+    const double S1 = cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+    const double A = (1.9779984951 * L1 - 2.4285922050 * M1 + 0.4505937099 * S1) * 0.72;
+    const double Bb = (0.0259040371 * L1 + 0.7827717662 * M1 - 0.8086757660 * S1) * 0.72;
+    const double L2 = pow(0.78 + 0.3963377774 * A + 0.2158037573 * Bb, 3);
+    const double M2 = pow(0.78 - 0.1055613458 * A - 0.0638541728 * Bb, 3);
+    const double S2 = pow(0.78 - 0.0894841775 * A - 1.2914855480 * Bb, 3);
+
+    return RGB(OklabEncode(4.0767416621 * L2 - 3.3077115913 * M2 + 0.2309699292 * S2),
+               OklabEncode(-1.2684380046 * L2 + 2.6097574011 * M2 - 0.3413193965 * S2),
+               OklabEncode(-0.0041960863 * L2 - 0.7034186147 * M2 + 1.7076147010 * S2));
+}
+
+static bool
+ParseAccent(const std::string &Text, COLORREF &Color)
+{
+    int R, G, B;
+
+    if (sscanf(Text.c_str(), "%d,%d,%d", &R, &G, &B) != 3 || R < 0 || R > 255 || G < 0 || G > 255 || B < 0 || B > 255)
+        return false;
+    Color = RGB(R, G, B);
+    return true;
+}
+
+static void
+ApplyThemeAccent(const std::string &Accent, const std::string &DarkAccent)
+{
+    static const WCHAR AccentKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    static const BYTE WindowsPalette[32] = LNT_DEFAULT_ACCENT_PALETTE;
+    static const UINT Mix[] = { 70, 45, 20, 0, 15, 45, 70, 0 };
+    BYTE Current[32], Written[32], Palette[32];
+    DWORD CurrentSize = sizeof(Current), WrittenSize = sizeof(Written);
+    const bool HasCurrent = RegGetValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", RRF_RT_REG_BINARY, NULL,
+                                         Current, &CurrentSize) == ERROR_SUCCESS && CurrentSize == sizeof(Current);
+    const bool HasWritten = RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_THEMEACCENT,
+                                         RRF_RT_REG_BINARY, NULL, Written, &WrittenSize) == ERROR_SUCCESS &&
+                            WrittenSize == sizeof(Written);
+    const bool ThemeOwned = HasCurrent && HasWritten && !memcmp(Current, Written, sizeof(Current));
+    COLORREF Base, Dark;
+
+    if (HasCurrent && memcmp(Current, WindowsPalette, sizeof(Current)) && !ThemeOwned)
+        return;
+    if (ParseAccent(Accent, Base))
+    {
+        if (!ParseAccent(DarkAccent, Dark))
+            Dark = SpecDarkAccent(Base);
+        for (UINT i = 0; i < 8; i++)
+        {
+            const COLORREF With = i < 3 ? RGB(0xFF, 0xFF, 0xFF) : RGB(0x00, 0x00, 0x00);
+            COLORREF Color = i == 1 ? Dark
+                                    : RGB((GetRValue(Base) * (100 - Mix[i]) + GetRValue(With) * Mix[i] + 50) / 100,
+                                          (GetGValue(Base) * (100 - Mix[i]) + GetGValue(With) * Mix[i] + 50) / 100,
+                                          (GetBValue(Base) * (100 - Mix[i]) + GetBValue(With) * Mix[i] + 50) / 100);
+
+            Palette[i * 4] = GetRValue(Color);
+            Palette[i * 4 + 1] = GetGValue(Color);
+            Palette[i * 4 + 2] = GetBValue(Color);
+            Palette[i * 4 + 3] = 0;
+        }
+        if (HasCurrent && !memcmp(Current, Palette, sizeof(Palette)))
+            return;
+        if (!ThemeOwned)
+            RegSetKeyValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_THEMEACCENTPREVIOUS, REG_BINARY, Current,
+                            HasCurrent ? sizeof(Current) : 0);
+        RegSetKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", REG_BINARY, Palette, sizeof(Palette));
+        RegSetKeyValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_THEMEACCENT, REG_BINARY, Palette,
+                        sizeof(Palette));
+    }
+    else if (ThemeOwned)
+    {
+        BYTE Previous[32];
+        DWORD PreviousSize = sizeof(Previous);
+        const LSTATUS Saved = RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_THEMEACCENTPREVIOUS,
+                                           RRF_RT_REG_BINARY, NULL, Previous, &PreviousSize);
+
+        if (Saved == ERROR_SUCCESS && PreviousSize == 0)
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette");
+        else
+            RegSetKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", REG_BINARY,
+                            Saved == ERROR_SUCCESS && PreviousSize == sizeof(Previous) ? Previous : WindowsPalette,
+                            sizeof(Previous));
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_THEMEACCENT);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_THEMEACCENTPREVIOUS);
+    }
+    else
+        return;
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 2000, NULL);
+}
+
 extern "C" HRESULT WINAPI
 LntThemeApplyGlobalTheme(PCWSTR Id)
 {
-    std::wstring Package, Style, Scheme, Found, WidgetStyle, Font;
+    std::wstring Package, Style, Scheme, Found, WidgetStyle, Widgets, Font, Decoration;
+    std::string Accent, DarkAccent;
     Config Defaults;
     HKEY Key;
     LSTATUS Status;
@@ -674,7 +1219,25 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
         if (!Style.empty() && !FindPackage(L"plasma\\desktoptheme\\" + Style, Found))
             Style = FindPackage(L"plasma\\desktoptheme\\default", Found) ? L"default" : std::wstring();
         WidgetStyle = Utf8ToWide(Defaults.String("kdeglobals][KDE", "widgetStyle", std::string()));
+        if (!_wcsicmp(WidgetStyle.c_str(), L"kvantum"))
+        {
+            Widgets = Utf8ToWide(Defaults.String("Kvantum/kvantum.kvconfig][General", "theme", std::string()));
+            if (!Widgets.empty() && !FindDirectory(L"Kvantum\\" + Widgets, Found))
+                Widgets.clear();
+        }
+        if (Defaults.String("kwinrc][org.kde.kdecoration2", "library", std::string()) == "org.kde.kwin.aurorae")
+        {
+            std::string Theme = Defaults.String("kwinrc][org.kde.kdecoration2", "theme", std::string());
+            const std::string Svg = "__aurorae__svg__";
+
+            if (Theme.compare(0, Svg.size(), Svg) == 0)
+                Decoration = Utf8ToWide(Theme.substr(Svg.size()));
+            if (!Decoration.empty() && !FindPackage(L"aurorae\\themes\\" + Decoration, Found))
+                Decoration.clear();
+        }
         Font = Utf8ToWide(Defaults.String("kdeglobals][General", "font", std::string("Noto Sans,10")));
+        Accent = Defaults.String("kdeglobals][General", "AccentColor", std::string());
+        DarkAccent = Defaults.String("LiberNT:Accent", "Dark", std::string());
         Status = RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
         if (Status != ERROR_SUCCESS)
             return HRESULT_FROM_WIN32(Status);
@@ -684,9 +1247,129 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
         if (Status == ERROR_SUCCESS)
             Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETSTYLE, WidgetStyle);
         if (Status == ERROR_SUCCESS)
+            Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETS, Widgets);
+        if (Status == ERROR_SUCCESS)
+            Status = WriteSelection(Key, LNT_THEME_VALUE_DECORATION, Decoration);
+        if (Status == ERROR_SUCCESS)
             Status = WriteSelection(Key, LNT_THEME_VALUE_FONT, Font);
         if (Status == ERROR_SUCCESS)
             Status = WriteSelection(Key, LNT_THEME_VALUE_GLOBAL, Id);
+        RegCloseKey(Key);
+        if (Status != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32(Status);
+        ApplyThemeAccent(Accent, DarkAccent);
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    {
+        CompositionHold Hold;
+
+        BroadcastThemeChange();
+    }
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemePublishDesktopEffects(VOID)
+{
+    try
+    {
+        PublishDesktopEffects();
+        PublishMenuMetrics();
+        PublishScrollMetrics();
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeSetPart(LNT_THEME_KIND Kind, PCWSTR Id)
+{
+    HKEY Key;
+    LSTATUS Status;
+
+    try
+    {
+        std::wstring Name = Id ? Id : L"", Found, Current;
+        bool Exists;
+
+        if (Name.find_first_of(L"\\/:") != std::wstring::npos || Name == L"." || Name == L"..")
+            return E_INVALIDARG;
+        switch (Kind)
+        {
+            case LntThemeKindColorScheme:
+                Exists = Name.empty() || FindPackage(L"color-schemes\\" + Name + L".colors", Found);
+                break;
+            case LntThemeKindPlasmaStyle:
+                Exists = Name.empty() || FindDirectory(L"plasma\\desktoptheme\\" + Name, Found);
+                break;
+            case LntThemeKindDecoration:
+                Exists = Name.empty() || FindPackage(L"aurorae\\themes\\" + Name + L"\\decoration.svg", Found);
+                break;
+            case LntThemeKindWidgets:
+                Exists = Name.empty() || FindPackage(L"Kvantum\\" + Name + L"\\" + Name + L".kvconfig", Found);
+                break;
+            case LntThemeKindWidgetStyle:
+                Exists = Name.empty() || !_wcsicmp(Name.c_str(), L"Breeze");
+                break;
+            case LntThemeKindLayout:
+            {
+                std::string Script;
+
+                Exists = Name.empty() || Name == LNT_LAYOUT_DEFAULT || Name == LNT_LAYOUT_CLASSIC ||
+                         ReadLayoutScript(Name, Script);
+                break;
+            }
+            case LntThemeKindDefaultLight:
+            case LntThemeKindDefaultDark:
+                Exists = Name.empty() || FindPackage(L"plasma\\look-and-feel\\" + Name + L"\\contents\\defaults", Found);
+                break;
+            default:
+                return E_INVALIDARG;
+        }
+        if (!Exists)
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        Status = RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+        if (Status != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32(Status);
+        switch (Kind)
+        {
+            case LntThemeKindColorScheme:
+                Status = WriteSelection(Key, LNT_THEME_VALUE_COLORS, Name);
+                break;
+            case LntThemeKindPlasmaStyle:
+                Status = WriteSelection(Key, LNT_THEME_VALUE_STYLE, Name);
+                break;
+            case LntThemeKindDecoration:
+                Status = WriteSelection(Key, LNT_THEME_VALUE_DECORATION, Name);
+                break;
+            case LntThemeKindLayout:
+                Status = WriteSelection(Key, LNT_THEME_VALUE_LAYOUT, Name);
+                break;
+            case LntThemeKindDefaultLight:
+            case LntThemeKindDefaultDark:
+                Status = WriteSelection(Key, Kind == LntThemeKindDefaultLight ? LNT_THEME_VALUE_DEFAULTLIGHT
+                                                                             : LNT_THEME_VALUE_DEFAULTDARK, Name);
+                RegCloseKey(Key);
+                return Status == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(Status);
+            case LntThemeKindWidgets:
+                if (!Name.empty() ||
+                    (ReadSelection(LNT_THEME_VALUE_WIDGETSTYLE, Current) && !_wcsicmp(Current.c_str(), L"kvantum")))
+                    Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETSTYLE, Name.empty() ? Name : L"kvantum");
+                if (Status == ERROR_SUCCESS)
+                    Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETS, Name);
+                break;
+            default:
+                Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETSTYLE, Name.empty() ? Name : L"Breeze");
+                if (Status == ERROR_SUCCESS)
+                    Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETS, std::wstring());
+                break;
+        }
         RegCloseKey(Key);
         if (Status != ERROR_SUCCESS)
             return HRESULT_FROM_WIN32(Status);
@@ -699,11 +1382,259 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
     return S_OK;
 }
 
+static LNT_LAUNCHER
+LayoutLauncher(const std::string &Script)
+{
+    static const struct
+    {
+        const char *Name;
+        LNT_LAUNCHER Launcher;
+    } Names[] = { { "org.kde.plasma.desktop.defaultPanel", LntLauncherKickoff },
+                  { "org.kde.plasma.kickoff", LntLauncherKickoff },
+                  { "org.kde.plasma.kickerdash", LntLauncherDashboard },
+                  { "org.kde.plasma.kicker", LntLauncherKicker } };
+    size_t First = std::string::npos;
+    LNT_LAUNCHER Result = LntLauncherDefault;
+
+    /* FIXME: the layout script is scanned for the launcher it names, not run */
+    for (const auto &Entry : Names)
+    {
+        for (char Quote : { '"', '\'' })
+        {
+            std::string Quoted = std::string(1, Quote) + Entry.Name + Quote;
+            size_t At = Script.find(Quoted);
+
+            if (At < First)
+            {
+                First = At;
+                Result = Entry.Launcher;
+            }
+        }
+    }
+    return Result;
+}
+
+static bool
+ActiveLayoutPackage(std::wstring &Id, std::string &Script)
+{
+    if (ReadSelection(LNT_THEME_VALUE_LAYOUT, Id))
+        return Id != LNT_LAYOUT_DEFAULT && Id != LNT_LAYOUT_CLASSIC && ReadLayoutScript(Id, Script);
+    return ReadSelection(LNT_THEME_VALUE_GLOBAL, Id) && ReadLayoutScript(Id, Script);
+}
+
+static bool
+ActiveLayoutScript(std::string &Script)
+{
+    std::wstring Id;
+
+    return ActiveLayoutPackage(Id, Script);
+}
+
+struct LayoutPanel
+{
+    LNT_PANEL_LAYOUT Layout;
+    std::vector<std::string> Widgets;
+};
+
+static void
+LayoutPanels(const std::string &Script, std::vector<LayoutPanel> &Panels)
+{
+    std::regex Declaration("(?:var|let|const)\\s+(\\w+)\\s*=\\s*new\\s+Panel\\b");
+
+    /* FIXME: the layout script is scanned for literal panel assignments, not run */
+    for (auto Found = std::sregex_iterator(Script.begin(), Script.end(), Declaration); Found != std::sregex_iterator();
+         ++Found)
+    {
+        std::string Variable = (*Found)[1].str(), Name, Value;
+        std::regex Assignment("\\b" + Variable +
+                              "\\.(location|lengthMode|alignment|height)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|(\\d+))");
+        std::regex Widget("\\b" + Variable + "\\.addWidget\\s*\\(\\s*(?:\"([^\"]*)\"|'([^']*)')");
+        LayoutPanel Panel;
+
+        Panel.Layout.Location = LntPanelBottom;
+        Panel.Layout.LengthMode = LntPanelLengthFill;
+        Panel.Layout.Alignment = LntPanelAlignCenter;
+        Panel.Layout.Height = 0;
+        for (auto It = std::sregex_iterator(Script.begin(), Script.end(), Assignment); It != std::sregex_iterator(); ++It)
+        {
+            Name = (*It)[1].str();
+            Value = (*It)[2].matched ? (*It)[2].str() : (*It)[3].matched ? (*It)[3].str() : (*It)[4].str();
+            if (Name == "height")
+                Panel.Layout.Height = atoi(Value.c_str());
+            else if (Name == "location")
+                Panel.Layout.Location = Value == "top" ? LntPanelTop : Value == "left" ? LntPanelLeft :
+                                        Value == "right" ? LntPanelRight : Value == "floating" ? LntPanelFloating :
+                                                                           LntPanelBottom;
+            else if (Name == "lengthMode")
+                Panel.Layout.LengthMode = Value == "fit" ? LntPanelLengthFit :
+                                          Value == "custom" ? LntPanelLengthCustom : LntPanelLengthFill;
+            else
+                Panel.Layout.Alignment = Value == "left" ? LntPanelAlignLeft :
+                                         Value == "right" ? LntPanelAlignRight : LntPanelAlignCenter;
+        }
+        for (auto It = std::sregex_iterator(Script.begin(), Script.end(), Widget); It != std::sregex_iterator(); ++It)
+            Panel.Widgets.push_back((*It)[1].matched ? (*It)[1].str() : (*It)[2].str());
+        Panels.push_back(Panel);
+    }
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetActivePanelLayout(PLNT_PANEL_LAYOUT Layout)
+{
+    std::string Script;
+
+    if (!Layout)
+        return E_INVALIDARG;
+    try
+    {
+        std::vector<LayoutPanel> Panels;
+
+        if (!ActiveLayoutScript(Script))
+            return S_FALSE;
+        Layout->Location = LntPanelBottom;
+        Layout->LengthMode = LntPanelLengthFill;
+        Layout->Alignment = LntPanelAlignCenter;
+        Layout->Height = 0;
+        LayoutPanels(Script, Panels);
+        if (!Panels.empty())
+        {
+            *Layout = Panels[0].Layout;
+            return S_OK;
+        }
+        return Script.find("org.kde.plasma.desktop.defaultPanel") != std::string::npos ? S_OK : S_FALSE;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetActiveWidgetPanel(PCWSTR Widget, PLNT_PANEL_LAYOUT Layout, PUINT Index)
+{
+    std::string Script;
+
+    if (!Widget || !Layout || !Index)
+        return E_INVALIDARG;
+    try
+    {
+        std::vector<LayoutPanel> Panels;
+        std::string Name = WideToUtf8(Widget);
+
+        if (!ActiveLayoutScript(Script))
+            return S_FALSE;
+        LayoutPanels(Script, Panels);
+        for (size_t Panel = 0; Panel < Panels.size(); ++Panel)
+        {
+            for (const std::string &Held : Panels[Panel].Widgets)
+            {
+                if (Held == Name)
+                {
+                    *Layout = Panels[Panel].Layout;
+                    *Index = (UINT)Panel;
+                    return S_OK;
+                }
+            }
+        }
+        return S_FALSE;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetActiveLauncher(LNT_LAUNCHER *Launcher)
+{
+    std::string Script;
+
+    if (!Launcher)
+        return E_INVALIDARG;
+    *Launcher = LntLauncherDefault;
+    try
+    {
+        if (ActiveLayoutScript(Script))
+            *Launcher = LayoutLauncher(Script);
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeOpenLayoutStyle(DWORD Flags, HLNTSTYLE *Style)
+{
+    std::wstring Id, Package, StyleName, SchemeName, Path, SchemePath;
+    std::string Script;
+    Config Defaults;
+    HLNTCOLORS Colors = NULL;
+    HRESULT Result;
+
+    if (!Style)
+        return E_INVALIDARG;
+    *Style = NULL;
+    try
+    {
+        if (!ActiveLayoutPackage(Id, Script) || !FindPackage(L"plasma\\look-and-feel\\" + Id, Package) ||
+            !Defaults.LoadFile(Package + L"\\contents\\defaults"))
+            return S_FALSE;
+        StyleName = Utf8ToWide(Defaults.String("plasmarc][Theme", "name", std::string()));
+        SchemeName = Utf8ToWide(Defaults.String("kdeglobals][General", "ColorScheme", std::string()));
+        if (StyleName.empty() || StyleName.find_first_of(L"\\/:") != std::wstring::npos || StyleName == L"." ||
+            StyleName == L"..")
+            return S_FALSE;
+        if (!FindDirectory(L"plasma\\desktoptheme\\" + StyleName, Path))
+            return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+        if (!SchemeName.empty() && SchemeName.find_first_of(L"\\/:") == std::wstring::npos &&
+            FindPackage(L"color-schemes\\" + SchemeName + L".colors", SchemePath) &&
+            FAILED(LntThemeLoadColorScheme(SchemePath.c_str(), &Colors)))
+            Colors = NULL;
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    Result = LntThemeOpenStyle(Path.c_str(), Colors, Flags, Style);
+    if (SUCCEEDED(Result) && Colors && !(*Style)->OwnColors)
+    {
+        (*Style)->OwnColors = Colors;
+        Colors = NULL;
+    }
+    LntThemeCloseColorScheme(Colors);
+    return Result;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetActiveLayout(LNT_LAYOUT *Layout)
+{
+    std::wstring Id;
+    std::string Script;
+
+    if (!Layout)
+        return E_INVALIDARG;
+    try
+    {
+        if (ReadSelection(LNT_THEME_VALUE_LAYOUT, Id) && Id == LNT_LAYOUT_CLASSIC)
+            *Layout = LntLayoutClassic;
+        else
+            *Layout = ActiveLayoutScript(Script) ? LntLayoutScript : LntLayoutDefault;
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
 extern "C" HRESULT WINAPI
 LntThemeClearSelection(VOID)
 {
     static const PCWSTR Values[] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_WIDGETS,
-                                     LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_FONT, LNT_THEME_VALUE_GLOBAL };
+                                     LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_FONT, LNT_THEME_VALUE_GLOBAL,
+                                     LNT_THEME_VALUE_DECORATION };
     HKEY Key;
     LSTATUS Status = RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_SET_VALUE, &Key);
 
@@ -721,6 +1652,14 @@ LntThemeClearSelection(VOID)
     RegCloseKey(Key);
     if (Status != ERROR_SUCCESS)
         return HRESULT_FROM_WIN32(Status);
+    try
+    {
+        ApplyThemeAccent(std::string(), std::string());
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
     BroadcastThemeChange();
     return S_OK;
 }

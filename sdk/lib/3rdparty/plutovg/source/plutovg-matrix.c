@@ -101,7 +101,10 @@ void plutovg_matrix_map(const plutovg_matrix_t* matrix, float x, float y, float*
 
 void plutovg_matrix_map_point(const plutovg_matrix_t* matrix, const plutovg_point_t* src, plutovg_point_t* dst)
 {
-    plutovg_matrix_map(matrix, src->x, src->y, &dst->x, &dst->y);
+    double x = src->x * matrix->a + src->y * matrix->c + matrix->e;
+    double y = src->x * matrix->b + src->y * matrix->d + matrix->f;
+    dst->x = x;
+    dst->y = y;
 }
 
 void plutovg_matrix_map_points(const plutovg_matrix_t* matrix, const plutovg_point_t* src, plutovg_point_t* dst, int count)

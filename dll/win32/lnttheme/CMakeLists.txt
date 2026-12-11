@@ -3,14 +3,18 @@ include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 spec2def(lnttheme.dll lnttheme.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    accent.cpp
     active.cpp
+    adaptive.cpp
     api.cpp
+    aurorae.cpp
     breeze.cpp
     colors.cpp
     config.cpp
     frame.cpp
     kvantum.cpp
     msstyles.cpp
+    painter.c
     platform.cpp
     style.cpp
     svg.cpp
