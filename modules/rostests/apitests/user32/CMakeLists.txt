@@ -156,6 +156,7 @@ list(APPEND SOURCE
     MessageRange.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
+    MonitorArrange.c
     MonitorDpi.c
     MultiMonitor.c
     SnapRestore.c

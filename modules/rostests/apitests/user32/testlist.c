@@ -158,6 +158,7 @@ extern void func_MessageRange(void);
 extern void func_LithuanianUserMenus(void);
 extern void func_LithuanianUserLabels(void);
 extern void func_MessageStateAnalyzer(void);
+extern void func_MonitorArrange(void);
 extern void func_MonitorDpi(void);
 extern void func_MultiMonitor(void);
 extern void func_SnapRestore(void);
@@ -423,6 +424,7 @@ const struct test winetest_testlist[] =
     { "LithuanianUserMenus", func_LithuanianUserMenus },
     { "LithuanianUserLabels", func_LithuanianUserLabels },
     { "MessageStateAnalyzer", func_MessageStateAnalyzer },
+    { "MonitorArrange", func_MonitorArrange },
     { "MonitorDpi", func_MonitorDpi },
     { "MultiMonitor", func_MultiMonitor },
     { "SnapRestore", func_SnapRestore },
