@@ -3373,7 +3373,7 @@ public:
         return Align == LntPanelAlignRight ? prcScreen->right - Gap - Width : prcScreen->left + Gap;
     }
 
-    HRESULT Popup(const RECT *prcBtn, UINT uPos, BOOL bFromClick)
+    HRESULT Popup(HWND hwndPanel, const RECT *prcBtn, UINT uPos, BOOL bFromClick)
     {
         if (!IsWindow())
             return E_FAIL;
@@ -3404,7 +3404,7 @@ public:
         mi.cbSize = sizeof(mi);
         POINT ptRef = { prcBtn->left, prcBtn->top };
         GetMonitorInfoW(MonitorFromPoint(ptRef, MONITOR_DEFAULTTONEAREST), &mi);
-        ::GetWindowRect(m_hwndTray, &rcTray);
+        ::GetWindowRect(hwndPanel, &rcTray);
 
         m_RightW = MeasureRightW();
         int w = MenuW(), h = MenuH();
@@ -4679,7 +4679,7 @@ HRESULT StartMenu2_Create(IN ITrayWindow *Tray, IN HWND hwndTray)
     return S_OK;
 }
 
-HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick)
+HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick)
 {
     const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
     LNT_LAUNCHER Launcher = LntLauncherDefault;
@@ -4692,11 +4692,11 @@ HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL 
     if (Launcher != LntLauncherDefault)
     {
         /* TODO: Kicker and the application dashboard open Kickoff until they exist */
-        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, prcStartBtn, uPosition, bFromClick);
+        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, hwndPanel, prcStartBtn, uPosition, bFromClick);
         if (hr != E_NOTIMPL)
             return hr;
     }
-    return g_pStartMenu2->Popup(prcStartBtn, uPosition, bFromClick);
+    return g_pStartMenu2->Popup(hwndPanel, prcStartBtn, uPosition, bFromClick);
 }
 
 VOID StartMenu2_Hide(VOID)
