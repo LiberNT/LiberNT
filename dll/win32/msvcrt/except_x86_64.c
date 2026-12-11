@@ -507,6 +507,25 @@ static ULONG64 evaluate_muldiv_single_result( ULONG64 left_bits, ULONG64 right_b
     return (ULONG)result;
 }
 
+static ULONG64 evaluate_sqrt_single_result( ULONG64 operand_bits )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = saved_mxcsr | 0x1f80;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    __asm__ __volatile__("movss %[in], %%xmm0\n\t"
+                         "sqrtss %%xmm0, %%xmm0\n\t"
+                         "movsd %%xmm0, %[out]"
+                         : [out] "=m" (result)
+                         : [in] "m" (operand_bits)
+                         : "xmm0", "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    return (ULONG)result;
+}
+
 static ULONG64 evaluate_sqrt_result( ULONG64 operand_bits )
 {
     FP64_BITS operand;
@@ -773,8 +792,9 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *integer_destination = TRUE;
         *single_float_integer_source = have_f3_prefix;
     }
-    else if (!have_f2_prefix && !(have_f3_prefix && (opcode == 0x58 || opcode == 0x59 ||
-                                                     opcode == 0x5c || opcode == 0x5e)))
+    else if (!have_f2_prefix && !(have_f3_prefix && (opcode == 0x51 || opcode == 0x58 ||
+                                                     opcode == 0x59 || opcode == 0x5c ||
+                                                     opcode == 0x5e)))
         return FALSE;
     else if (opcode == 0x5a)
     {
@@ -782,7 +802,10 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *single_float_source = TRUE;
     }
     else if (opcode == 0x51)
+    {
         *operation = _FpCodeSquareRoot;
+        *single_float_operands = have_f3_prefix;
+    }
     else if (opcode == 0x58)
     {
         *operation = _FpCodeAdd;
@@ -1017,8 +1040,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeSquareRoot && (cause_flags & 1))
     {
-        result = evaluate_sqrt_result(operand2);
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+        result = single_float_operands ? evaluate_sqrt_single_result(operand2) :
+                 evaluate_sqrt_result(operand2);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, result_format);
     }
     else if (integer_destination && (cause_flags & 1))
     {
