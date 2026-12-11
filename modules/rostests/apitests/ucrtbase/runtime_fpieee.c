@@ -252,6 +252,228 @@ static void TriggerX87DivideByZero(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerPackedMinMaxSingleInvalid(int Max, int Kind, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Destination[4] __attribute__((aligned(16))) =
+        { 0x3fc00000U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int NanDestination[4] __attribute__((aligned(16))) =
+        { 0x7f800001U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Lane0NanSource[4] __attribute__((aligned(16))) =
+        { 0x7f800001U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Lane1NanSource[4] __attribute__((aligned(16))) =
+        { 0x3f800000U, 0x7f800001U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int BothNanSource[4] __attribute__((aligned(16))) =
+        { 0x7f800001U, 0x7f800001U, 0x3f800000U, 0x3f800000U };
+    const volatile unsigned int *D = Kind == 2 ? NanDestination : Destination;
+    const volatile unsigned int *S = Kind == 1 ? Lane1NanSource :
+                                     Kind == 3 ? BothNanSource : Lane0NanSource;
+
+    if (Memory)
+    {
+        if (Max)
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                                 "maxps %[source], %%xmm0\n\t"
+                                 "movq %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (D[0]), [source] "m" (S[0])
+                                 : "xmm0", "memory");
+        else
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                                 "minps %[source], %%xmm0\n\t"
+                                 "movq %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (D[0]), [source] "m" (S[0])
+                                 : "xmm0", "memory");
+    }
+    else if (Max)
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "maxps %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "minps %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Max;
+    (void)Kind;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedMinMaxDoubleInvalid(int Max, int Kind, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Destination[2] __attribute__((aligned(16))) =
+        { 0x3ff8000000000000ULL, 0x4000000000000000ULL };
+    static volatile unsigned long long NanDestination[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000001ULL, 0x4000000000000000ULL };
+    static volatile unsigned long long Lane0NanSource[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000001ULL, 0x3ff0000000000000ULL };
+    static volatile unsigned long long Lane1NanSource[2] __attribute__((aligned(16))) =
+        { 0x3ff0000000000000ULL, 0x7ff0000000000001ULL };
+    static volatile unsigned long long BothNanSource[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000001ULL, 0x7ff0000000000001ULL };
+    const volatile unsigned long long *D = Kind == 2 ? NanDestination : Destination;
+    const volatile unsigned long long *S = Kind == 1 ? Lane1NanSource :
+                                             Kind == 3 ? BothNanSource : Lane0NanSource;
+
+    if (Memory)
+    {
+        if (Max)
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                                 "maxpd %[source], %%xmm0\n\t"
+                                 "movq %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (D[0]), [source] "m" (S[0])
+                                 : "xmm0", "memory");
+        else
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                                 "minpd %[source], %%xmm0\n\t"
+                                 "movq %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (D[0]), [source] "m" (S[0])
+                                 : "xmm0", "memory");
+    }
+    else if (Max)
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "maxpd %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "minpd %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Max;
+    (void)Kind;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerScalarMinMaxSingleInvalid(int Max, int DestinationNan, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long FiniteDestination = 0x111111113fc00000ULL;
+    static volatile unsigned long long NanDestination = 0x111111117f800001ULL;
+    static volatile unsigned int FiniteSource = 0x3fc00000U;
+    static volatile unsigned int NanSource = 0x7f800001U;
+    const volatile unsigned long long *Destination = DestinationNan ? &NanDestination : &FiniteDestination;
+    const volatile unsigned int *Source = DestinationNan ? &FiniteSource : &NanSource;
+
+    if (Memory)
+    {
+        if (Max)
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "maxss %[source], %%xmm0\n\t"
+                                 "movsd %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (*Destination), [source] "m" (*Source)
+                                 : "xmm0", "memory");
+        else
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "minss %[source], %%xmm0\n\t"
+                                 "movsd %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (*Destination), [source] "m" (*Source)
+                                 : "xmm0", "memory");
+    }
+    else if (Max)
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movss %[source], %%xmm1\n\t"
+                             "maxss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (*Destination), [source] "m" (*Source)
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movss %[source], %%xmm1\n\t"
+                             "minss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (*Destination), [source] "m" (*Source)
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Max;
+    (void)DestinationNan;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerScalarMinMaxDoubleInvalid(int Max, int DestinationNan, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long FiniteDestination = 0x3ff8000000000000ULL;
+    static volatile unsigned long long NanDestination = 0x7ff0000000000001ULL;
+    static volatile unsigned long long FiniteSource = 0x3ff8000000000000ULL;
+    static volatile unsigned long long NanSource = 0x7ff0000000000001ULL;
+    const volatile unsigned long long *Destination = DestinationNan ? &NanDestination : &FiniteDestination;
+    const volatile unsigned long long *Source = DestinationNan ? &FiniteSource : &NanSource;
+
+    if (Memory)
+    {
+        if (Max)
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "maxsd %[source], %%xmm0\n\t"
+                                 "movsd %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (*Destination), [source] "m" (*Source)
+                                 : "xmm0", "memory");
+        else
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "minsd %[source], %%xmm0\n\t"
+                                 "movsd %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (*Destination), [source] "m" (*Source)
+                                 : "xmm0", "memory");
+    }
+    else if (Max)
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movsd %[source], %%xmm1\n\t"
+                             "maxsd %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (*Destination), [source] "m" (*Source)
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movsd %[source], %%xmm1\n\t"
+                             "minsd %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (*Destination), [source] "m" (*Source)
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Max;
+    (void)DestinationNan;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedAddSingleDirectedInexact(unsigned int RoundingMode, int Negative)
 {
 #if defined(_M_AMD64)
@@ -7292,6 +7514,44 @@ START_TEST(runtime_fpieee_child)
             else
                 TriggerSqrtInexact();
         }
+        else if (strstr(Mode, "minps") != NULL || strstr(Mode, "maxps") != NULL)
+        {
+            int Max = strstr(Mode, "maxps") != NULL;
+            int Kind = 0;
+
+            if (strstr(Mode, "lane1") != NULL)
+                Kind = 1;
+            else if (strstr(Mode, "dest") != NULL)
+                Kind = 2;
+            else if (strstr(Mode, "both") != NULL)
+                Kind = 3;
+            TriggerPackedMinMaxSingleInvalid(Max, Kind, MemoryMode);
+        }
+        else if (strstr(Mode, "minpd") != NULL || strstr(Mode, "maxpd") != NULL)
+        {
+            int Max = strstr(Mode, "maxpd") != NULL;
+            int Kind = 0;
+
+            if (strstr(Mode, "lane1") != NULL)
+                Kind = 1;
+            else if (strstr(Mode, "dest") != NULL)
+                Kind = 2;
+            else if (strstr(Mode, "both") != NULL)
+                Kind = 3;
+            TriggerPackedMinMaxDoubleInvalid(Max, Kind, MemoryMode);
+        }
+        else if (strstr(Mode, "minss") != NULL || strstr(Mode, "maxss") != NULL)
+        {
+            int Max = strstr(Mode, "maxss") != NULL;
+
+            TriggerScalarMinMaxSingleInvalid(Max, strstr(Mode, "dest") != NULL, MemoryMode);
+        }
+        else if (strstr(Mode, "minsd") != NULL || strstr(Mode, "maxsd") != NULL)
+        {
+            int Max = strstr(Mode, "maxsd") != NULL;
+
+            TriggerScalarMinMaxDoubleInvalid(Max, strstr(Mode, "dest") != NULL, MemoryMode);
+        }
         else if (strstr(Mode, "nan") != NULL)
         {
             int NegativeNan = strstr(Mode, "neg") != NULL;
@@ -8980,6 +9240,38 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "sqrtssrexmeminvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:c0000000:0:0:0:0:0:0:1111111100000000:0;");
     RunFpieeeCase(ExePath, "sqrtssrexmemsnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:5:10:18:10:1:0:7f800001:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtssrexmemsnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:7f800001:0:0:0:0:0:0:1111111100000000:0;");
+    RunFpieeeCase(ExePath, "minssinvalidrawexecute", "raw:c0000090:0:0:1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "minssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
+    RunFpieeeCase(ExePath, "maxssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:200500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
+    RunFpieeeCase(ExePath, "minssdestinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000100807f000000000000000000000000010000000000000000000000000000000000c03f000000000000000000000000010000000000000000000000000000000100807f00000000000000000000000000000000000000000000000000000000:111111117f800001:0;");
+    RunFpieeeCase(ExePath, "memminssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
+    RunFpieeeCase(ExePath, "minssinvalidssfixrawresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:1111111140600000:0;");
+    RunFpieeeCase(ExePath, "minssinvalidsdfixrawresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:1111111100000000:0;");
+    RunFpieeeCase(ExePath, "minsdinvalidrawexecute", "raw:c0000090:0:0:1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "minsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "maxsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:20050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "minsddestinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000002000000000000000000000000000000:7ff0000000000001:0;");
+    RunFpieeeCase(ExePath, "memminsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "minsdinvalidssfixrawresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000040600000:0;");
+    RunFpieeeCase(ExePath, "minsdinvalidsdfixrawresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:4004000000000000:0;");
+    RunFpieeeCase(ExePath, "minpsinvalidrawexecute", "raw:c0000090:0:0:1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "minpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:3f8000003fc00000:0;");
+    RunFpieeeCase(ExePath, "maxpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:200500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:400000003fc00000:0;");
+    RunFpieeeCase(ExePath, "minpslane1invalidrawkeepresume", "raw:c0000090:0:0:-1:1:0005000010000000180000001000000000000040000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000:400000003f800000:0;");
+    RunFpieeeCase(ExePath, "minpsdestinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000100807f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000100807f00000000000000000000000000000000000000000000000000000000:3f8000007f800001:0;");
+    RunFpieeeCase(ExePath, "minpsbothinvalidrawkeepresume", "raw:c0000090:0:0:-1:2:0005000010000000180000001000000000000040000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000:400000003fc00000:0;");
+    RunFpieeeCase(ExePath, "memminpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:3f8000003fc00000:0;");
+    RunFpieeeCase(ExePath, "minpsinvalidssfixrawresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:3f80000040600000:0;");
+    RunFpieeeCase(ExePath, "minpsinvalidsdfixrawresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:3f80000000000000:0;");
+    RunFpieeeCase(ExePath, "minpdinvalidrawexecute", "raw:c0000090:0:0:1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "minpdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "maxpdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:20050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "minpdlane1invalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000000000000040000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000040000000000000000002000000000000000000000000000000:3ff0000000000000:0;");
+    RunFpieeeCase(ExePath, "minpddestinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000010000000000f07f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000010000000000f07f000000000000000002000000000000000000000000000000:7ff0000000000001:0;");
+    RunFpieeeCase(ExePath, "minpdbothinvalidrawkeepresume", "raw:c0000090:0:0:-1:2:000500001000000018000000100000000000000000000040000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000040000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "memminpdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
+    RunFpieeeCase(ExePath, "minpdinvalidssfixrawresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000040600000:0;");
+    RunFpieeeCase(ExePath, "minpdinvalidsdfixrawresume", "raw:c0000090:0:0:-1:1:00050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:4004000000000000:0;");
     RunFpieeeCase(ExePath, "addssfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:1:1:9:1:1:0:3f8ccccd:0:0:0:1:3:1:1111111140600000:0;");
     RunFpieeeCase(ExePath, "subssfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:2:1:9:1:1:0:3f8ccccd:0:0:0:1:3:1:1111111140600000:0;");
     RunFpieeeCase(ExePath, "mulssfixinexactresume", "fp:c000008f:0:0:-1:1:0:0:3:1:9:1:1:0:3f8ccccd:0:0:0:0:4:0:1111111140600000:0;");
