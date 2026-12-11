@@ -76,7 +76,7 @@ static void testVkKeyScan(void)
     ok(VkKeyScanW(L'a') == 'A', "VkKeyScanW('a') returned %#x\n", VkKeyScanW(L'a'));
 }
 
-static void testKeypadMap(void)
+static void checkKeypadMap(LPCWSTR name, HKL hkl, UINT divideBase)
 {
     static const struct
     {
@@ -99,6 +99,47 @@ static void testKeypadMap(void)
         {VK_ADD, VK_ADD, 0x4e},
         {VK_SUBTRACT, VK_SUBTRACT, 0x4a},
     };
+    static const UINT reverseTypes[] = {MAPVK_VK_TO_VSC, MAPVK_VK_TO_VSC_EX};
+    static const UINT forwardTypes[] = {MAPVK_VSC_TO_VK, MAPVK_VSC_TO_VK_EX};
+    UINT result;
+    INT j, k;
+
+    for (j = 0; j < _countof(keys); ++j)
+    {
+        for (k = 0; k < _countof(reverseTypes); ++k)
+        {
+            result = MapVirtualKeyExW(keys[j].numeric, reverseTypes[k], hkl);
+            ok(result == keys[j].scan, "%ls vk %#x type %u returned %#x, expected %#x\n",
+               name, keys[j].numeric, reverseTypes[k], result, keys[j].scan);
+            result = MapVirtualKeyExW(keys[j].navigation, reverseTypes[k], hkl);
+            ok(result == keys[j].scan, "%ls navigation vk %#x type %u returned %#x, expected %#x\n",
+               name, keys[j].navigation, reverseTypes[k], result, keys[j].scan);
+        }
+        for (k = 0; k < _countof(forwardTypes); ++k)
+        {
+            result = MapVirtualKeyExW(keys[j].scan, forwardTypes[k], hkl);
+            ok(result == keys[j].navigation, "%ls scan %#x type %u returned %#x, expected %#x\n",
+               name, keys[j].scan, forwardTypes[k], result, keys[j].navigation);
+        }
+    }
+
+    result = MapVirtualKeyExW(VK_DIVIDE, MAPVK_VK_TO_VSC, hkl);
+    ok(result == 0x35, "%ls VK_DIVIDE type 0 returned %#x\n", name, result);
+    result = MapVirtualKeyExW(VK_DIVIDE, MAPVK_VK_TO_VSC_EX, hkl);
+    ok(result == 0xe035, "%ls VK_DIVIDE type 4 returned %#x\n", name, result);
+    for (k = 0; k < _countof(forwardTypes); ++k)
+    {
+        result = MapVirtualKeyExW(0x35, forwardTypes[k], hkl);
+        ok(result == divideBase, "%ls scan 0x35 type %u returned %#x, expected %#x\n",
+           name, forwardTypes[k], result, divideBase);
+        result = MapVirtualKeyExW(0xe035, forwardTypes[k], hkl);
+        ok(result == VK_DIVIDE, "%ls scan 0xe035 type %u returned %#x\n",
+           name, forwardTypes[k], result);
+    }
+}
+
+static void testKeypadMap(void)
+{
     static const struct
     {
         LPCWSTR name;
@@ -108,13 +149,10 @@ static void testKeypadMap(void)
         {L"00000409", 0x04090409, VK_OEM_2},
         {L"00000407", 0x04070407, VK_OEM_MINUS},
     };
-    static const UINT reverseTypes[] = {MAPVK_VK_TO_VSC, MAPVK_VK_TO_VSC_EX};
-    static const UINT forwardTypes[] = {MAPVK_VSC_TO_VK, MAPVK_VSC_TO_VK_EX};
     HKL hkl, *existing;
-    INT count, i, j, k;
+    INT count, i, j;
     BOOL loaded;
     DWORD error;
-    UINT result;
 
     for (i = 0; i < _countof(layouts); ++i)
     {
@@ -153,44 +191,10 @@ static void testKeypadMap(void)
 
         ok((ULONG_PTR)hkl == layouts[i].expected, "%ls returned layout %p\n", layouts[i].name, hkl);
         if ((ULONG_PTR)hkl != layouts[i].expected)
-        {
             skip("Cannot exercise %ls: unexpected layout %p\n", layouts[i].name, hkl);
-            goto cleanup;
-        }
+        else
+            checkKeypadMap(layouts[i].name, hkl, layouts[i].divideBase);
 
-        for (j = 0; j < _countof(keys); ++j)
-        {
-            for (k = 0; k < _countof(reverseTypes); ++k)
-            {
-                result = MapVirtualKeyExW(keys[j].numeric, reverseTypes[k], hkl);
-                ok(result == keys[j].scan, "%ls vk %#x type %u returned %#x, expected %#x\n",
-                   layouts[i].name, keys[j].numeric, reverseTypes[k], result, keys[j].scan);
-                result = MapVirtualKeyExW(keys[j].navigation, reverseTypes[k], hkl);
-                ok(result == keys[j].scan, "%ls navigation vk %#x type %u returned %#x, expected %#x\n",
-                   layouts[i].name, keys[j].navigation, reverseTypes[k], result, keys[j].scan);
-            }
-            for (k = 0; k < _countof(forwardTypes); ++k)
-            {
-                result = MapVirtualKeyExW(keys[j].scan, forwardTypes[k], hkl);
-                ok(result == keys[j].navigation, "%ls scan %#x type %u returned %#x, expected %#x\n",
-                   layouts[i].name, keys[j].scan, forwardTypes[k], result, keys[j].navigation);
-            }
-        }
-
-        result = MapVirtualKeyExW(VK_DIVIDE, MAPVK_VK_TO_VSC, hkl);
-        ok(result == 0x35, "%ls VK_DIVIDE type 0 returned %#x\n", layouts[i].name, result);
-        result = MapVirtualKeyExW(VK_DIVIDE, MAPVK_VK_TO_VSC_EX, hkl);
-        ok(result == 0xe035, "%ls VK_DIVIDE type 4 returned %#x\n", layouts[i].name, result);
-        for (k = 0; k < _countof(forwardTypes); ++k)
-        {
-            result = MapVirtualKeyExW(0x35, forwardTypes[k], hkl);
-            ok(result == layouts[i].divideBase, "%ls scan 0x35 type %u returned %#x, expected %#x\n",
-               layouts[i].name, forwardTypes[k], result, layouts[i].divideBase);
-            result = MapVirtualKeyExW(0xe035, forwardTypes[k], hkl);
-            ok(result == VK_DIVIDE, "%ls scan 0xe035 type %u returned %#x\n",
-               layouts[i].name, forwardTypes[k], result);
-        }
-cleanup:
         if (!loaded)
         {
             BOOL unloaded = UnloadKeyboardLayout(hkl);
