@@ -1237,6 +1237,9 @@ UserHasNewDetachedDisplay(VOID)
             PDEVOBJ_vRelease(ppdev);
         else
             bNew = EngpDetachedDisplayRejoins(EngpIsDisplayAttached(pGraphicsDevice), EngpIsKeptOffForSession(pGraphicsDevice));
+        ERR("DIAG(multimon) new display? %wZ pdev %d flags 0x%lx saved-on %d kept-off %d mon %lu -> %d\n", &ustrName,
+            ppdev != NULL, pGraphicsDevice->StateFlags, EngpIsDisplayAttached(pGraphicsDevice),
+            EngpIsKeptOffForSession(pGraphicsDevice), pGraphicsDevice->dwMonCnt, bNew);
     }
     return bNew;
 }
@@ -2170,9 +2173,11 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     }
 
     /* A display that appears or gets a monitor after the start extends the desktop */
+    ERR("DIAG(multimon) display configuration update, %lu displays on the desktop\n", gpmdev ? gpmdev->cDev : 0);
     if (gpmdev != NULL && UserHasNewDetachedDisplay())
     {
         lResult = UserApplyStoredDisplaySettings(0, TRUE);
+        ERR("DIAG(multimon) new display joined: %ld, %lu displays on the desktop\n", lResult, gpmdev->cDev);
         if (lResult != DISP_CHANGE_SUCCESSFUL)
             ERR("Could not extend the desktop to a new display: %ld\n", lResult);
     }

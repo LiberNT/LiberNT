@@ -1443,8 +1443,8 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         }
         ++State.ExtraCount;
         char Message[160];
-        _snprintf(Message, sizeof(Message), "DWM: output %lu composes %ls, %ldx%ld at %ld,%ld\n", Index + 1,
-                  Layout.Device[Monitor], Width, Height, Screen.left, Screen.top);
+        _snprintf(Message, sizeof(Message), "DWM: output %lu composes %ls, %ldx%ld at %ld,%ld, canvas %ld,%ld\n", Index + 1,
+                  Layout.Device[Monitor], Width, Height, Screen.left, Screen.top, Output.Rect.left, Output.Rect.top);
         Message[sizeof(Message) - 1] = 0;
         DwmGpuLog(Message);
     }
@@ -2328,7 +2328,8 @@ DwmD3dInitialize(LONG Width, LONG Height)
     State.Active = TRUE;
     PublishCompositionInfo();
     char Message[224];
-    _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
+    _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld, primary canvas %ld,%ld\n", State.Renderer,
+              Width, Height, State.OutputRect.left, State.OutputRect.top);
     Message[sizeof(Message) - 1] = 0;
     DwmGpuLog(Message);
     return DWM_GPU_INITIALIZE_READY;

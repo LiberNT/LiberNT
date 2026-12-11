@@ -970,6 +970,9 @@ EngpIsNewDisplay(
         EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) ||
         EngpHasVgaDriver(pGraphicsDevice))
     {
+        ERR("DIAG(multimon) %S not new: flags 0x%lx disconnected %d saved %d vga %d\n", pGraphicsDevice->szWinDeviceName,
+            pGraphicsDevice->StateFlags, EngpIsDisconnectedGraphicsDevice(pGraphicsDevice),
+            EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) ? (LONG)dwAttached : -1, EngpHasVgaDriver(pGraphicsDevice));
         return FALSE;
     }
     if (ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)

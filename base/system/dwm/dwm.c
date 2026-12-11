@@ -1147,6 +1147,13 @@ DwmComposeLoop(HANDLE hStopEvent)
             primH = newPrimH;
             g_originX = newOriginX;
             g_originY = newOriginY;
+            {
+                char Diag[160];
+                _snprintf(Diag, sizeof(Diag), "DIAG(multimon) DWM canvas %ldx%ld at %ld,%ld, primary %ldx%ld\n",
+                          (LONG)vw, (LONG)vh, g_originX, g_originY, primW, primH);
+                Diag[sizeof(Diag) - 1] = 0;
+                DwmLog(Diag);
+            }
             DwmShadowInit(hdcScreen);
             if (!DwmGpuComposeIsActive() && DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
             {
@@ -1164,6 +1171,13 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         if (DwmPrimaryOutputChanged(primaryOutput))
         {
+            {
+                char Diag[200];
+                _snprintf(Diag, sizeof(Diag), "DIAG(multimon) DWM primary output now %ls, canvas origin %ld,%ld, virtual %d,%d\n",
+                          primaryOutput, g_originX, g_originY, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+                Diag[sizeof(Diag) - 1] = 0;
+                DwmLog(Diag);
+            }
             if (DwmGpuComposeOutputMoved())
             {
                 DwmGpuComposeShutdown();
