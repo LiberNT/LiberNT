@@ -175,7 +175,7 @@
 @ stub FwppvSwitchPortEventNotify
 @ stub FwppvSwitchRuntimeStateRestoreNotify
 @ stub FwppvSwitchRuntimeStateSaveNotify
-@ stub FwpsAcquireClassifyHandle0
+@ stdcall -thunk FwpsAcquireClassifyHandle0(ptr long ptr) netio.FwpsAcquireClassifyHandle0
 @ stub FwpsAcquireWritableLayerDataPointer0
 @ stub FwpsAleEndpointCreateEnumHandle0
 @ stub FwpsAleEndpointDestroyEnumHandle0
@@ -237,7 +237,7 @@
 @ stdcall FwpsRedirectHandleDestroy0(ptr)
 @ stdcall -thunk FwpsReferenceNetBufferList0(ptr long) netio.FwpsReferenceNetBufferList0
 @ stub FwpsReferencevSwitchPacketContext0
-@ stub FwpsReleaseClassifyHandle0
+@ stdcall -thunk FwpsReleaseClassifyHandle0(int64) netio.FwpsReleaseClassifyHandle0
 @ stub FwpsRequestEndpointDeleteNotification0
 @ stub FwpsSignalIPsecDecryptCompleteIkeV20
 @ stub FwpsStreamContinue0
