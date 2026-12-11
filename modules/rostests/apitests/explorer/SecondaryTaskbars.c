@@ -272,6 +272,13 @@ START_TEST(StartOnSecondaryTaskbar)
         return;
 
     EnumWindows(FindFirstSecondaryTray, (LPARAM)&Secondary);
+    if (!Secondary && GetSystemMetrics(SM_CMONITORS) > 1)
+    {
+        ok(PumpUntilShown(&g_SecondaryShown), "the message loop ended before a secondary taskbar showed\n");
+        Secondary = g_SecondaryShown;
+        if (!Secondary)
+            goto Cleanup;
+    }
     if (!Secondary)
     {
         if (!pGetDisplayConfigBufferSizes || !pQueryDisplayConfig || !pSetDisplayConfig ||

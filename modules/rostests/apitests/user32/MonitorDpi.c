@@ -114,6 +114,125 @@ Done:
     UnregisterClassW(L"MonitorDpiTest", GetModuleHandleW(NULL));
 }
 
+typedef struct _MONITOR_PAIR
+{
+    HMONITOR Monitor[2];
+    RECT Rect[2];
+    WCHAR Device[2][CCHDEVICENAME];
+    ULONG Count;
+} MONITOR_PAIR;
+
+static BOOL CALLBACK
+FindApartMonitor(HMONITOR Monitor, HDC hdc, LPRECT Rect, LPARAM Param)
+{
+    MONITOR_PAIR *Pair = (MONITOR_PAIR *)Param;
+    MONITORINFOEXW Info;
+    RECT Overlap;
+
+    Info.cbSize = sizeof(Info);
+    if (!GetMonitorInfoW(Monitor, (MONITORINFO *)&Info))
+        return TRUE;
+    if (Pair->Count == 1 && IntersectRect(&Overlap, &Pair->Rect[0], &Info.rcMonitor))
+        return TRUE;
+    Pair->Monitor[Pair->Count] = Monitor;
+    Pair->Rect[Pair->Count] = Info.rcMonitor;
+    lstrcpynW(Pair->Device[Pair->Count], Info.szDevice, CCHDEVICENAME);
+    return ++Pair->Count < 2;
+}
+
+static BOOL
+ResizeDisplay(LPCWSTR Device, const RECT *Current, DEVMODEW *Saved)
+{
+    DEVMODEW Mode;
+    DWORD Index;
+
+    ZeroMemory(Saved, sizeof(*Saved));
+    Saved->dmSize = sizeof(*Saved);
+    if (!EnumDisplaySettingsW(Device, ENUM_CURRENT_SETTINGS, Saved))
+        return FALSE;
+    for (Index = 0; ; Index++)
+    {
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if (!EnumDisplaySettingsW(Device, Index, &Mode))
+            return FALSE;
+        if (Mode.dmBitsPerPel == Saved->dmBitsPerPel &&
+            (LONG)Mode.dmPelsWidth < Current->right - Current->left &&
+            (LONG)Mode.dmPelsHeight < Current->bottom - Current->top &&
+            Mode.dmPelsWidth >= 640)
+        {
+            break;
+        }
+    }
+    Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    return ChangeDisplaySettingsExW(Device, &Mode, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL;
+}
+
+static VOID
+TestMoveAcrossMonitors(VOID)
+{
+    MONITOR_PAIR Pair = { 0 };
+    WNDCLASSW Class = { 0 };
+    DEVMODEW SavedMode;
+    MONITORINFO Info = { sizeof(Info) };
+    UINT Dpi[2], SavedDpi;
+    BOOL Resized;
+    HWND Aware = NULL;
+
+    EnumDisplayMonitors(NULL, NULL, FindApartMonitor, (LPARAM)&Pair);
+    if (Pair.Count < 2)
+    {
+        skip("no two monitors side by side\n");
+        return;
+    }
+    Resized = ResizeDisplay(Pair.Device[1], &Pair.Rect[1], &SavedMode);
+    ok(Resized, "giving %ls a smaller resolution failed\n", Pair.Device[1]);
+    ok(GetMonitorInfoW(Pair.Monitor[1], &Info), "the second monitor went away: %lu\n", GetLastError());
+    Pair.Rect[1] = Info.rcMonitor;
+    Dpi[0] = CurrentMonitorDpi(Pair.Monitor[0]);
+    SavedDpi = CurrentMonitorDpi(Pair.Monitor[1]);
+    Dpi[1] = Dpi[0] == 144 ? 120 : 144;
+    ok(pLiberSetDpiForMonitor(Pair.Monitor[1], Dpi[1]), "choosing %u DPI for the second monitor failed\n", Dpi[1]);
+
+    Class.lpfnWndProc = DpiWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"MonitorDpiTest";
+    RegisterClassW(&Class);
+    Aware = CreateDpiWindow(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, NULL);
+    if (!Aware)
+        goto Done;
+    SetWindowPos(Aware, NULL, Pair.Rect[0].left + 10, Pair.Rect[0].top + 10, 200, 100, SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(pGetDpiForWindow(Aware) == Dpi[0], "on the first monitor the window has %u DPI, not %u\n", pGetDpiForWindow(Aware), Dpi[0]);
+
+    DpiChangedCount = 0;
+    SetWindowPos(Aware, NULL, Pair.Rect[1].left + 10, Pair.Rect[1].top + 10, 200, 100, SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(MonitorFromWindow(Aware, MONITOR_DEFAULTTONULL) == Pair.Monitor[1], "the window did not reach the second monitor\n");
+    ok(DpiChangedCount == 1 && LOWORD(DpiChangedWParam) == Dpi[1],
+       "moving to a %u DPI monitor told the window %u times, last %u DPI\n", Dpi[1], DpiChangedCount, LOWORD(DpiChangedWParam));
+    ok(DpiChangedRect.left == Pair.Rect[1].left + 10 && DpiChangedRect.top == Pair.Rect[1].top + 10,
+       "the suggested rectangle starts at %ld,%ld\n", DpiChangedRect.left, DpiChangedRect.top);
+    ok(pGetDpiForWindow(Aware) == Dpi[1], "on the second monitor the window has %u DPI, not %u\n", pGetDpiForWindow(Aware), Dpi[1]);
+
+    DpiChangedCount = 0;
+    SetWindowPos(Aware, NULL, Pair.Rect[1].left + 20, Pair.Rect[1].top + 20, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(DpiChangedCount == 0, "moving within one monitor told the window %u times\n", DpiChangedCount);
+
+    DpiChangedCount = 0;
+    SetWindowPos(Aware, NULL, Pair.Rect[0].left + 10, Pair.Rect[0].top + 10, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(DpiChangedCount == 1 && LOWORD(DpiChangedWParam) == Dpi[0],
+       "moving back told the window %u times, last %u DPI\n", DpiChangedCount, LOWORD(DpiChangedWParam));
+    ok(pGetDpiForWindow(Aware) == Dpi[0], "back on the first monitor the window has %u DPI\n", pGetDpiForWindow(Aware));
+
+Done:
+    if (Aware)
+        DestroyWindow(Aware);
+    UnregisterClassW(L"MonitorDpiTest", GetModuleHandleW(NULL));
+    ok(pLiberSetDpiForMonitor(Pair.Monitor[1], SavedDpi), "restoring %u DPI failed\n", SavedDpi);
+    if (Resized)
+        ok(ChangeDisplaySettingsExW(Pair.Device[1], &SavedMode, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL,
+           "restoring the resolution of %ls failed\n", Pair.Device[1]);
+}
+
 START_TEST(MonitorDpi)
 {
     HMODULE User32 = GetModuleHandleW(L"user32.dll");
@@ -161,4 +280,5 @@ START_TEST(MonitorDpi)
     ok(CurrentMonitorDpi(Monitor) == Saved, "the monitor kept %u DPI after restoring %u\n", CurrentMonitorDpi(Monitor), Saved);
 
     TestWindowDpi(Monitor, Saved, Chosen, SystemDpi);
+    TestMoveAcrossMonitors();
 }
