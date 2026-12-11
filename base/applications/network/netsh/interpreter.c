@@ -459,7 +459,7 @@ PrintPrompt(
 }
 
 
-VOID
+DWORD
 InterpretInteractive(VOID)
 {
     WCHAR input_line[MAX_STRING_SIZE];
@@ -469,7 +469,7 @@ InterpretInteractive(VOID)
     BOOL bDone = FALSE;
     BOOL bInQuotes;
     LPWSTR ptr, pStartQuote, pEndQuote;
-    DWORD dwError = ERROR_SUCCESS;
+    DWORD dwError, dwExitError = ERROR_SUCCESS;
 
     for (;;)
     {
@@ -534,6 +534,8 @@ InterpretInteractive(VOID)
         if ((dwError != ERROR_SUCCESS) && (dwError != ERROR_SUPPRESS_OUTPUT))
         {
             PWSTR pszCommandString = MergeStrings(args_vector, dwArgCount);
+
+            dwExitError = dwError;
             PrintError(NULL, dwError, pszCommandString);
             HeapFree(GetProcessHeap(), 0, pszCommandString);
         }
@@ -543,4 +545,6 @@ InterpretInteractive(VOID)
         if (bDone)
             break;
     }
+
+    return dwExitError;
 }
