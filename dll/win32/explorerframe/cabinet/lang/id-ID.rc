@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Tampilkan Akses cepat"
     IDS_CAB_TITLE "Penjelajah File"
     IDS_CAB_TITLE_FORMAT "%s - Penjelajah File"
+    IDS_CAB_HOME "Beranda"
+    IDS_CAB_PINNED "Disematkan"
+    IDS_CAB_LOCATION "Lokasi"
+    IDS_CAB_NEW_FOLDER "Folder baru"
 END

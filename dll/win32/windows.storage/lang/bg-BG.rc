@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Unable to disconnect (Error Code: %lu)."
     IDS_SHV_COLUMN_NAME "Име"
     IDS_SHV_COLUMN_TYPE "Вид"
+    IDS_SHV_COLUMN_ITEMTYPE "Вид"
     IDS_SHV_COLUMN_DISK_CAPACITY "Размер"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Наличен размер"
     IDS_SHV_COLUMN_COMMENTS "Забележки"

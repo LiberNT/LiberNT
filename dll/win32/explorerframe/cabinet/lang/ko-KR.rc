@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "바로 가기 표시"
     IDS_CAB_TITLE "파일 탐색기"
     IDS_CAB_TITLE_FORMAT "%s - 파일 탐색기"
+    IDS_CAB_HOME "홈"
+    IDS_CAB_PINNED "고정됨"
+    IDS_CAB_LOCATION "위치"
+    IDS_CAB_NEW_FOLDER "새 폴더"
 END

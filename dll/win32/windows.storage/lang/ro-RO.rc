@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Imposibil de deconectat (Cod de eroare: %lu)."
     IDS_SHV_COLUMN_NAME "Nume"
     IDS_SHV_COLUMN_TYPE "Tip"
+    IDS_SHV_COLUMN_ITEMTYPE "Tip"
     IDS_SHV_COLUMN_DISK_CAPACITY "Capacitate"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Disponibil"
     IDS_SHV_COLUMN_COMMENTS "Comentarii"

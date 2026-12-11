@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Unable to disconnect (Error Code: %lu)."
     IDS_SHV_COLUMN_NAME "Όνομα"
     IDS_SHV_COLUMN_TYPE "Τύπος"
+    IDS_SHV_COLUMN_ITEMTYPE "Τύπος"
     IDS_SHV_COLUMN_DISK_CAPACITY "Μέγεθος"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Ελεύθερος χώρος"
     IDS_SHV_COLUMN_COMMENTS "Σχόλια"

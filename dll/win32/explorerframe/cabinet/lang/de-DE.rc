@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Schnellzugriff anzeigen"
     IDS_CAB_TITLE "Datei-Explorer"
     IDS_CAB_TITLE_FORMAT "%s - Datei-Explorer"
+    IDS_CAB_HOME "Start"
+    IDS_CAB_PINNED "Angeheftet"
+    IDS_CAB_LOCATION "Speicherort"
+    IDS_CAB_NEW_FOLDER "Neuer Ordner"
 END

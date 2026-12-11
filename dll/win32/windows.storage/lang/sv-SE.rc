@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Unable to disconnect (Error Code: %lu)."
     IDS_SHV_COLUMN_NAME "Namn"
     IDS_SHV_COLUMN_TYPE "Typ"
+    IDS_SHV_COLUMN_ITEMTYPE "Typ"
     IDS_SHV_COLUMN_DISK_CAPACITY "Storlek"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Tillgänglig storlek"
     IDS_SHV_COLUMN_COMMENTS "Kommentar"

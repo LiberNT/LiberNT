@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Vis Hurtig adgang"
     IDS_CAB_TITLE "Stifinder"
     IDS_CAB_TITLE_FORMAT "%s - Stifinder"
+    IDS_CAB_HOME "Hjem"
+    IDS_CAB_PINNED "Fastgjort"
+    IDS_CAB_LOCATION "Placering"
+    IDS_CAB_NEW_FOLDER "Ny mappe"
 END
