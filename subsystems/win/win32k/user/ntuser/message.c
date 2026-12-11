@@ -1165,6 +1165,8 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
        }
        case WM_ASYNC_UPDATEMAXIMIZED:
           return wparam ? co_WinPosMoveOntoMonitor(pWnd) : co_WinPosUpdateMaximized(pWnd);
+       case WM_ASYNC_FOLLOWMONITOR:
+          return co_WinPosFollowMonitor(pWnd, (LONG)wparam, (LONG)lparam);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");

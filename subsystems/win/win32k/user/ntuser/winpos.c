@@ -3581,6 +3581,30 @@ co_WinPosMoveOntoMonitor(PWND Wnd)
    return co_WinPosSetWindowPos(Wnd, NULL, X, Y, Width, Height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+BOOL FASTCALL
+co_WinPosFollowMonitor(PWND Wnd, LONG Dx, LONG Dy)
+{
+   RECTL Window;
+
+   ASSERT_REFS_CO(Wnd);
+   ASSERT(Dx != 0 || Dy != 0);
+   if (Wnd->style & WS_CHILD)
+      return FALSE;
+   if (Wnd->InternalPosInitialized)
+      RECTL_vOffsetRect(&Wnd->InternalPos.NormalRect, Dx, Dy);
+   if (Wnd->style & WS_MINIMIZE)
+      return TRUE;
+   Window = Wnd->rcWindow;
+   RECTL_vOffsetRect(&Window, Dx, Dy);
+   if (!co_WinPosSetWindowPos(Wnd, NULL, Window.left, Window.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+      return FALSE;
+   if (Wnd->style & WS_MAXIMIZE)
+      co_WinPosUpdateMaximized(Wnd);
+   else
+      co_WinPosMoveOntoMonitor(Wnd);
+   return TRUE;
+}
+
 VOID FASTCALL
 IntUpdateMaximizedWindows(PWND DesktopWindow)
 {

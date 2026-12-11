@@ -1040,6 +1040,84 @@ UserMoveWindowsOntoMonitors(
     ExFreePoolWithTag(phwnd, USERTAG_WINDOWLIST);
 }
 
+typedef struct _USER_WINDOW_MONITOR
+{
+    HWND hwnd;
+    PMONITOR pMonitor;
+    POINTL ptOrigin;
+} USER_WINDOW_MONITOR, *PUSER_WINDOW_MONITOR;
+
+/* The shown top-level windows of the input desktop with the monitor that holds them, a minimized one by its restore rectangle */
+static PUSER_WINDOW_MONITOR
+UserListWindowMonitors(VOID)
+{
+    PWND pwndDesktop = UserGetInputDesktopWindow(), pwnd;
+    PUSER_WINDOW_MONITOR pList;
+    PMONITOR pMonitor;
+    HWND *phwnd;
+    ULONG i, cWindows, cKept = 0;
+
+    if (pwndDesktop == NULL || (phwnd = IntWinListChildren(pwndDesktop)) == NULL)
+        return NULL;
+    for (cWindows = 0; phwnd[cWindows]; cWindows++);
+    pList = ExAllocatePoolWithTag(PagedPool, (cWindows + 1) * sizeof(*pList), USERTAG_WINDOWLIST);
+    for (i = 0; pList != NULL && i < cWindows; i++)
+    {
+        pwnd = UserGetWindowObject(phwnd[i]);
+        if (pwnd == NULL || (pwnd->style & (WS_CHILD | WS_VISIBLE)) != WS_VISIBLE)
+            continue;
+        pMonitor = UserMonitorFromRect((pwnd->style & WS_MINIMIZE) && pwnd->InternalPosInitialized ? &pwnd->InternalPos.NormalRect
+                                                                                                 : &pwnd->rcWindow,
+                                       MONITOR_DEFAULTTONULL);
+        if (pMonitor == NULL)
+            continue;
+        pList[cKept].hwnd = phwnd[i];
+        pList[cKept].pMonitor = pMonitor;
+        pList[cKept].ptOrigin.x = pMonitor->rcMonitor.left;
+        pList[cKept].ptOrigin.y = pMonitor->rcMonitor.top;
+        cKept++;
+    }
+    if (pList != NULL)
+        pList[cKept].hwnd = NULL;
+    ExFreePoolWithTag(phwnd, USERTAG_WINDOWLIST);
+    return pList;
+}
+
+static VOID
+UserMeasureMonitorMoves(
+    _Inout_opt_ PUSER_WINDOW_MONITOR pList)
+{
+    ULONG i;
+
+    for (i = 0; pList != NULL && pList[i].hwnd; i++)
+    {
+        ASSERT(pList[i].pMonitor != NULL);
+        pList[i].ptOrigin.x = pList[i].pMonitor->rcMonitor.left - pList[i].ptOrigin.x;
+        pList[i].ptOrigin.y = pList[i].pMonitor->rcMonitor.top - pList[i].ptOrigin.y;
+        pList[i].pMonitor = NULL;
+    }
+}
+
+static VOID
+UserMoveWindowsWithMonitors(
+    _In_opt_ PUSER_WINDOW_MONITOR pList)
+{
+    ULONG i;
+
+    if (pList == NULL)
+        return;
+    for (i = 0; pList[i].hwnd; i++)
+    {
+        ASSERT(pList[i].pMonitor == NULL);
+        if ((pList[i].ptOrigin.x != 0 || pList[i].ptOrigin.y != 0) && UserGetWindowObject(pList[i].hwnd) != NULL)
+        {
+            co_IntSendMessageNoWait(pList[i].hwnd, WM_ASYNC_FOLLOWMONITOR, (WPARAM)(LONG_PTR)pList[i].ptOrigin.x,
+                                    (LPARAM)pList[i].ptOrigin.y);
+        }
+    }
+    ExFreePoolWithTag(pList, USERTAG_WINDOWLIST);
+}
+
 static BOOL
 UserDetachDisplay(
     _In_ PPDEVOBJ ppdevDisplay)
@@ -1102,14 +1180,17 @@ static VOID
 UserDisplayChangeDone(
     _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
+    PUSER_WINDOW_MONITOR pWindows;
     PPDEVOBJ ppdevPrimary;
     RECTL rclPrimary;
     PDESKTOP pdesk;
     ULONG i;
 
     ASSERT(gpmdev != NULL);
+    pWindows = UserListWindowMonitors();
     for (i = 0; i < gpmdev->cDev; i++)
         UserUpdateMonitorSize((HDEV)gpmdev->dev[i].ppdev);
+    UserMeasureMonitorMoves(pWindows);
     if (gpmdev->cDev == 1)
     {
         ASSERT(gpmdev->ppdevGlobal->pGraphicsDevice != NULL);
@@ -1133,6 +1214,7 @@ UserDisplayChangeDone(
     pdesk = IntGetActiveDesktop();
     if (pdesk != NULL)
         co_IntShowDesktop(pdesk, gpsi->aiSysMet[SM_CXVIRTUALSCREEN], gpsi->aiSysMet[SM_CYVIRTUALSCREEN], FALSE);
+    UserMoveWindowsWithMonitors(pWindows);
     UserNotifyDisplayChange(gpsi->BitCount, 0);
 }
 
