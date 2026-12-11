@@ -163,6 +163,10 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
     TRACE("iface %p, dst_point %s, bitmap %p, src_rect %s.\n", iface,
             debug_d2d_point_2u(dst_point), bitmap, debug_d2d_rect_u(src_rect));
 
+    if (src_bitmap->format.format != dst_bitmap->format.format
+            || src_bitmap->format.alphaMode != dst_bitmap->format.alphaMode)
+        return E_INVALIDARG;
+
     if (src_rect)
     {
         box.left = src_rect->left;

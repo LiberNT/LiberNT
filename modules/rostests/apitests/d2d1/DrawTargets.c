@@ -28,10 +28,8 @@ static BOOL CreateTargetMode(ID2D1Device *Device, CONTEXT_TARGET *Target, const 
 {
     D2D1_BITMAP_PROPERTIES1 target_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, Mode}, 96.0f, 96.0f,
                                             D2D1_BITMAP_OPTIONS_TARGET, NULL};
-    static const D2D1_BITMAP_PROPERTIES1 staging_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED},
-                                                          96.0f, 96.0f,
-                                                          D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                                                          NULL};
+    D2D1_BITMAP_PROPERTIES1 staging_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, Mode}, 96.0f, 96.0f,
+                                             D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, NULL};
     static const D2D1_COLOR_F green = {0.0f, 1.0f, 0.0f, 1.0f};
     D2D1_SIZE_U size = {SIZE, SIZE};
     HRESULT hr;
@@ -249,6 +247,74 @@ static void TestOpacityMask(ID2D1Device *Device, D2D1_ALPHA_MODE Mode)
     CheckPixel(&target, name, 4, 4, 0xffff0000);
     ID2D1Bitmap1_Release(mask);
     DestroyTarget(&target);
+}
+
+static void TestCopyFormats(ID2D1Device *Device)
+{
+    static const struct
+    {
+        DXGI_FORMAT Format;
+        D2D1_ALPHA_MODE Mode;
+        HRESULT Expected;
+    } tests[] =
+    {
+        {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE, S_OK},
+        {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED, E_INVALIDARG},
+        {DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_IGNORE, E_INVALIDARG},
+    };
+    D2D1_BITMAP_PROPERTIES1 src_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}, 96.0f, 96.0f,
+                                         D2D1_BITMAP_OPTIONS_NONE, NULL};
+    D2D1_BITMAP_PROPERTIES1 dst_props = {{DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_UNKNOWN}, 96.0f, 96.0f,
+                                         D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, NULL};
+    ID2D1DeviceContext *context;
+    ID2D1Bitmap1 *src, *dst;
+    D2D1_MAPPED_RECT mapped;
+    D2D1_SIZE_U size = {4, 4};
+    DWORD src_bits[16], dst_bits[16];
+    HRESULT hr;
+    UINT i, j;
+
+    for (j = 0; j < 16; j++)
+    {
+        src_bits[j] = 0xff00ff00;
+        dst_bits[j] = 0x11111111;
+    }
+    hr = ID2D1Device_CreateDeviceContext(Device, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &context);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = ID2D1DeviceContext_CreateBitmap(context, size, src_bits, 16, &src_props, &src);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+    {
+        ID2D1DeviceContext_Release(context);
+        return;
+    }
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        dst_props.pixelFormat.format = tests[i].Format;
+        dst_props.pixelFormat.alphaMode = tests[i].Mode;
+        hr = ID2D1DeviceContext_CreateBitmap(context, size, dst_bits, 16, &dst_props, &dst);
+        ok(hr == S_OK, "%u: CreateBitmap returned 0x%08lx\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        hr = ID2D1Bitmap1_CopyFromBitmap(dst, NULL, (ID2D1Bitmap *)src, NULL);
+        ok(hr == tests[i].Expected, "%u: CopyFromBitmap returned 0x%08lx, expected 0x%08lx\n", i, hr,
+           tests[i].Expected);
+        hr = ID2D1Bitmap1_Map(dst, D2D1_MAP_OPTIONS_READ, &mapped);
+        ok(hr == S_OK, "%u: Map returned 0x%08lx\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            DWORD pixel = *(const DWORD *)mapped.bits;
+            DWORD expected = tests[i].Expected == S_OK ? 0xff00ff00 : 0x11111111;
+
+            ok(pixel == expected, "%u: pixel is 0x%08lx, expected 0x%08lx\n", i, pixel, expected);
+            ID2D1Bitmap1_Unmap(dst);
+        }
+        ID2D1Bitmap1_Release(dst);
+    }
+    ID2D1Bitmap1_Release(src);
+    ID2D1DeviceContext_Release(context);
 }
 
 typedef struct _CONTEXT_SINK
@@ -489,6 +555,7 @@ START_TEST(DrawTargets)
         TestOpacityMask(device, D2D1_ALPHA_MODE_PREMULTIPLIED);
         TestOpacityMask(device, D2D1_ALPHA_MODE_IGNORE);
         TestListTargetInDraw(device);
+        TestCopyFormats(device);
     }
 
     if (device)
