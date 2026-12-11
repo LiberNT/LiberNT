@@ -199,6 +199,7 @@ extern void func_SwissCapsLock(void);
 extern void func_SystemParametersInfo(void);
 extern void func_TopmostBand(void);
 extern void func_SystemMenu(void);
+extern void func_SystemMenuDestroy(void);
 extern void func_TrackMouseEvent(void);
 extern void func_TrackPopupMenuEx(void);
 extern void func_UiStateDefault(void);
@@ -414,6 +415,7 @@ const struct test winetest_testlist[] =
     { "SwitchDesktopActivate", func_SwitchDesktopActivate },
     { "SwitchToThisWindow", func_SwitchToThisWindow },
     { "SystemMenu", func_SystemMenu },
+    { "SystemMenuDestroy", func_SystemMenuDestroy },
     { "SwissCapsLock", func_SwissCapsLock },
     { "SystemParametersInfo", func_SystemParametersInfo },
     { "TopmostBand", func_TopmostBand },
