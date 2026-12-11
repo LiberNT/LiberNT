@@ -1427,7 +1427,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         Output.Rect = Layout.Canvas[Monitor];
         lstrcpynW(Output.DisplayName, Layout.Device[Monitor], ARRAYSIZE(Output.DisplayName));
         Output.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-            L"DwmD3dCompositor", L"", WS_POPUP, Screen.left, Screen.top, Width, Height, NULL, NULL,
+            L"DwmD3dCompositor", Layout.Device[Monitor], WS_POPUP, Screen.left, Screen.top, Width, Height, NULL, NULL,
             GetModuleHandleW(NULL), NULL);
         DWM_GPU_OUTPUT Request = {};
         Request.StructSize = sizeof(Request);
@@ -2331,7 +2331,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     Output.Width = OutputWidth;
     Output.Height = OutputHeight;
     lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
-    if (!SetPropW(State.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1) ||
+    if (!SetWindowTextW(State.Window, Output.Device) || !SetPropW(State.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1) ||
         (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) < 0)
     {
         DwmD3dShutdown();
@@ -2627,7 +2627,8 @@ DwmD3dResize(LONG Width, LONG Height)
         Output.Width = OutputWidth;
         Output.Height = OutputHeight;
         lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
-        State.Registered = (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
+        State.Registered = SetWindowTextW(State.Window, Output.Device) &&
+                           (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
         Success = State.Registered &&
             Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
     }
