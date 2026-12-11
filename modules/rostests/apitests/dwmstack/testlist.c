@@ -26,6 +26,7 @@ extern void func_gpu_prepare(void);
 extern void func_flush_alpha(void);
 extern void func_flush_dc(void);
 extern void func_flush_gdi(void);
+extern void func_flush_held(void);
 extern void func_flush_remote(void);
 extern void func_frame_content(void);
 extern void func_frame_buttons(void);
@@ -70,6 +71,7 @@ const struct test winetest_testlist[] =
     { "flush_alpha", func_flush_alpha },
     { "flush_dc", func_flush_dc },
     { "flush_gdi", func_flush_gdi },
+    { "flush_held", func_flush_held },
     { "flush_remote", func_flush_remote },
     { "frame_content", func_frame_content },
     { "frame_buttons", func_frame_buttons },

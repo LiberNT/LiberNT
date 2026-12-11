@@ -559,3 +559,139 @@ Cleanup:
     if (Draw) CloseHandle(Draw);
     if (Ready) CloseHandle(Ready);
 }
+
+#define HELD_ENV  L"DWMSTACK_FLUSH_HELD"
+#define HELD_BACK RGB(20, 40, 200)
+
+/* Shows a painted window, then widens it and stops pumping messages: its widened backing is never painted */
+static VOID
+HeldResizeChild(VOID)
+{
+    HANDLE Ready = RemoteEvent(REMOTE_EVENT(L"HeldReady"), FALSE), Resize = RemoteEvent(REMOTE_EVENT(L"HeldResize"), FALSE);
+    HANDLE Resized = RemoteEvent(REMOTE_EVENT(L"HeldResized"), FALSE), Exit = RemoteEvent(REMOTE_EVENT(L"HeldExit"), FALSE);
+    WNDCLASSW Class = { 0 };
+    HWND Window;
+
+    if (!Ready || !Resize || !Resized || !Exit)
+        return;
+    Class.lpfnWndProc = FlushWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"DwmFlushHeldRemote";
+    RegisterClassW(&Class);
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFlushHeldRemote", L"", WS_POPUP, 300, 300, 100, 100,
+                             NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!Window)
+        return;
+    SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)FLUSH_FIRST);
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    UpdateWindow(Window);
+    GdiFlush();
+    SetEvent(Ready);
+    WaitForSingleObject(Resize, INFINITE);
+    SetWindowPos(Window, NULL, 0, 0, 200, 100, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetEvent(Resized);
+    WaitForSingleObject(Exit, INFINITE);
+    DestroyWindow(Window);
+}
+
+static LRESULT CALLBACK
+HeldBackProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+    {
+        RECT Client;
+        HBRUSH Brush = CreateSolidBrush(HELD_BACK);
+
+        GetClientRect(Window, &Client);
+        FillRect((HDC)wParam, &Client, Brush);
+        DeleteObject(Brush);
+        return 1;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* A window another process resized but has not painted yet is not an outstanding update: DwmFlush must not wait for it */
+START_TEST(flush_held)
+{
+    PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled;
+    HMODULE DwmApi;
+    HANDLE Ready, Resize, Resized, Exit;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info = { 0 };
+    WCHAR Path[MAX_PATH], Command[MAX_PATH + 32];
+    WNDCLASSW Class = { 0 };
+    HWND Back = NULL;
+    BOOL Enabled = FALSE, Started;
+    COLORREF Pixel;
+
+    if (GetEnvironmentVariableW(HELD_ENV, Path, _countof(Path)))
+    {
+        HeldResizeChild();
+        ExitProcess(0);
+    }
+    DwmApi = LoadLibraryW(L"dwmapi.dll");
+    IsCompositionEnabled =
+        DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    g_Flush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    if (!IsCompositionEnabled || !g_Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Desktop composition is off\n");
+        return;
+    }
+    Class.lpfnWndProc = HeldBackProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"DwmFlushHeldBack";
+    RegisterClassW(&Class);
+    Back = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"DwmFlushHeldBack", L"", WS_POPUP | WS_VISIBLE, 0, 0,
+                           GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), NULL, NULL, Class.hInstance, NULL);
+    Ready = RemoteEvent(REMOTE_EVENT(L"HeldReady"), TRUE);
+    Resize = RemoteEvent(REMOTE_EVENT(L"HeldResize"), TRUE);
+    Resized = RemoteEvent(REMOTE_EVENT(L"HeldResized"), TRUE);
+    Exit = RemoteEvent(REMOTE_EVENT(L"HeldExit"), TRUE);
+    ok(Back && Ready && Resize && Resized && Exit, "The background window or the events could not be created\n");
+    GetModuleFileNameW(NULL, Path, _countof(Path));
+    wsprintfW(Command, L"\"%s\" flush_held", Path);
+    SetEnvironmentVariableW(HELD_ENV, L"1");
+    Started = Back && Ready && Resize && Resized && Exit &&
+              CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info);
+    SetEnvironmentVariableW(HELD_ENV, NULL);
+    ok(Started, "The resizing process could not be started: %lu\n", GetLastError());
+    if (!Started || !WaitRemote(Ready, Info.hProcess))
+        goto Cleanup;
+    UpdateWindow(Back);
+    ok(g_Flush() == S_OK, "The first DwmFlush failed\n");
+    Pixel = ScreenPixel(350, 350);
+    ok(Pixel == FLUSH_FIRST, "The other process's window shows 0x%06lx instead of 0x%06lx\n", Pixel,
+       (COLORREF)FLUSH_FIRST);
+    Pixel = ScreenPixel(450, 350);
+    ok(Pixel == HELD_BACK, "Right of the other process's window the screen shows 0x%06lx instead of 0x%06lx\n", Pixel,
+       (COLORREF)HELD_BACK);
+
+    SetEvent(Resize);
+    if (!WaitRemote(Resized, Info.hProcess))
+        goto Cleanup;
+    ok(g_Flush() == S_OK, "DwmFlush after the resize failed\n");
+    Pixel = ScreenPixel(450, 350);
+    ok(Pixel == HELD_BACK,
+       "DwmFlush waited until the unpainted widened window was shown: 0x%06lx instead of the held 0x%06lx\n", Pixel,
+       (COLORREF)HELD_BACK);
+    Pixel = ScreenPixel(350, 350);
+    ok(Pixel == FLUSH_FIRST, "The resized window shows 0x%06lx instead of its last paint 0x%06lx\n", Pixel,
+       (COLORREF)FLUSH_FIRST);
+
+Cleanup:
+    if (Info.hProcess)
+    {
+        SetEvent(Exit);
+        WaitForSingleObject(Info.hProcess, INFINITE);
+        CloseHandle(Info.hProcess);
+        CloseHandle(Info.hThread);
+    }
+    if (Back)
+        DestroyWindow(Back);
+    UnregisterClassW(L"DwmFlushHeldBack", GetModuleHandleW(NULL));
+    if (Exit) CloseHandle(Exit);
+    if (Resized) CloseHandle(Resized);
+    if (Resize) CloseHandle(Resize);
+    if (Ready) CloseHandle(Ready);
+}
