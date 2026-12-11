@@ -478,6 +478,35 @@ static ULONG64 evaluate_addsub_single_result( ULONG64 left_bits, ULONG64 right_b
     return (ULONG)result;
 }
 
+static ULONG64 evaluate_muldiv_single_result( ULONG64 left_bits, ULONG64 right_bits, BOOL multiply )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = saved_mxcsr | 0x1f80;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    if (multiply)
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "mulss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                             "movss %[right], %%xmm1\n\t"
+                             "divss %%xmm1, %%xmm0\n\t"
+                             "movsd %%xmm0, %[out]"
+                             : [out] "=m" (result)
+                             : [left] "m" (left_bits), [right] "m" (right_bits)
+                             : "xmm0", "xmm1", "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    return (ULONG)result;
+}
+
 static ULONG64 evaluate_sqrt_result( ULONG64 operand_bits )
 {
     FP64_BITS operand;
@@ -744,7 +773,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *integer_destination = TRUE;
         *single_float_integer_source = have_f3_prefix;
     }
-    else if (!have_f2_prefix && !(have_f3_prefix && (opcode == 0x58 || opcode == 0x5c)))
+    else if (!have_f2_prefix && !(have_f3_prefix && (opcode == 0x58 || opcode == 0x59 ||
+                                                     opcode == 0x5c || opcode == 0x5e)))
         return FALSE;
     else if (opcode == 0x5a)
     {
@@ -759,14 +789,20 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *single_float_operands = have_f3_prefix;
     }
     else if (opcode == 0x59)
+    {
         *operation = _FpCodeMultiply;
+        *single_float_operands = have_f3_prefix;
+    }
     else if (opcode == 0x5c)
     {
         *operation = _FpCodeSubtract;
         *single_float_operands = have_f3_prefix;
     }
     else if (opcode == 0x5e)
+    {
         *operation = _FpCodeDivide;
+        *single_float_operands = have_f3_prefix;
+    }
     else
         return FALSE;
 
@@ -992,8 +1028,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeMultiply && (cause_flags & 3))
     {
-        result = multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+        result = single_float_operands && cause_flags == 1 ?
+                 evaluate_muldiv_single_result(operand1, operand2, TRUE) :
+                 multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE,
+                           single_float_operands && cause_flags == 1 ? result_format : _FpFormatFp64);
     }
     else if (operation == _FpCodeAdd && (cause_flags & 1))
     {
@@ -1009,8 +1048,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeDivide && (cause_flags & 3))
     {
-        result = divide_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+        result = single_float_operands && cause_flags == 1 ?
+                 evaluate_muldiv_single_result(operand1, operand2, FALSE) :
+                 divide_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE,
+                           single_float_operands && cause_flags == 1 ? result_format : _FpFormatFp64);
     }
 
     ret = handler((_FPIEEE_RECORD *)rec.Bytes);
