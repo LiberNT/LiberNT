@@ -8,6 +8,9 @@
 #include "shellframe.h"
 #include <libernt/dwmframe.h>
 #include <libernt/dwmsettings.h>
+#include <libernt/lnttheme.h>
+#include <uxtheme.h>
+#include <vssym32.h>
 
 namespace ShellFrame
 {
@@ -20,8 +23,8 @@ Blend(BYTE alpha, COLORREF fore, COLORREF back)
                (GetBValue(fore) * alpha + GetBValue(back) * (255 - alpha) + 127) / 255);
 }
 
-COLORREF
-AccentFromPalette(BOOL dark)
+static COLORREF
+AccentShade(int index, COLORREF fallback)
 {
     BYTE palette[32];
     DWORD size = sizeof(palette);
@@ -30,10 +33,33 @@ AccentFromPalette(BOOL dark)
                      L"AccentPalette", RRF_RT_REG_BINARY, NULL, palette, &size) == ERROR_SUCCESS &&
         size >= sizeof(palette))
     {
-        const BYTE *entry = &palette[(dark ? 1 : 4) * 4];
+        const BYTE *entry = &palette[index * 4];
         return RGB(entry[0], entry[1], entry[2]);
     }
-    return dark ? RGB(0x4C, 0xC2, 0xFF) : RGB(0x00, 0x67, 0xC0);
+    return fallback;
+}
+
+COLORREF
+AccentFromPalette(BOOL dark)
+{
+    return dark ? AccentShade(1, RGB(121, 186, 255)) : AccentShade(4, RGB(0, 96, 190));
+}
+
+COLORREF
+SystemAccent(BOOL dark)
+{
+    return dark ? AccentShade(1, RGB(121, 186, 255)) : AccentShade(3, RGB(0, 113, 224));
+}
+
+COLORREF
+AccentSubtle(COLORREF surface, BOOL dark, BOOL hot)
+{
+    const COLORREF accent = SystemAccent(dark);
+    const UINT alpha = dark ? (hot ? 240 : 160) : (hot ? 180 : 120);
+
+    return RGB((GetRValue(surface) * (1000 - alpha) + GetRValue(accent) * alpha + 500) / 1000,
+               (GetGValue(surface) * (1000 - alpha) + GetGValue(accent) * alpha + 500) / 1000,
+               (GetBValue(surface) * (1000 - alpha) + GetBValue(accent) * alpha + 500) / 1000);
 }
 
 Theme::Theme() :
@@ -44,6 +70,14 @@ Theme::Theme() :
     m_HighContrastDark(FALSE),
     m_Material(FALSE),
     m_MaterialDark(FALSE),
+    m_ThemePalette(FALSE),
+    m_ThemeDark(FALSE),
+    m_SchemeSelection(FALSE),
+    m_SpecSelection(FALSE),
+    m_SidebarWidth(248),
+    m_CaptionHeight(48),
+    m_PaneRadius(0),
+    m_CaptionGlass(FALSE),
     m_MaterialKey(0),
     m_Dpi(96)
 {
@@ -97,12 +131,63 @@ Theme::Update(HWND hwnd)
     }
 }
 
+BOOL
+ThemeShellColors(LNT_SHELL_COLORS *Colors)
+{
+    typedef HRESULT(WINAPI * PFN_SHELL_COLORS)(PLNT_SHELL_COLORS);
+    static PFN_SHELL_COLORS pShellColors;
+    static BOOL Loaded;
+
+    if (!Loaded)
+    {
+        HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+
+        pShellColors = Engine ? (PFN_SHELL_COLORS)GetProcAddress(Engine, "LntThemeGetShellColors") : NULL;
+        Loaded = TRUE;
+    }
+    return pShellColors && pShellColors(Colors) == S_OK;
+}
+
+void
+Theme::ReadFrameMetrics(const ::_LNT_SHELL_COLORS *Shell)
+{
+    HTHEME Settings;
+    int Value;
+
+    m_SidebarWidth = 248;
+    m_CaptionHeight = 48;
+    m_PaneRadius = 0;
+    m_CaptionGlass = FALSE;
+    if (Shell)
+    {
+        m_SidebarWidth = Shell->SidebarWidth;
+        m_CaptionHeight = Shell->CaptionHeight;
+        m_PaneRadius = Shell->PaneRadius;
+        m_CaptionGlass = Shell->CaptionGlass;
+        return;
+    }
+    if (!IsAppThemed() || !(Settings = OpenThemeData(NULL, L"LiberNTSettings")))
+        return;
+    if (SUCCEEDED(GetThemeMetric(Settings, NULL, 0, 0, TMT_WIDTH, &Value)) && Value > 0)
+        m_SidebarWidth = Value;
+    if (SUCCEEDED(GetThemeMetric(Settings, NULL, 0, 0, TMT_HEIGHT, &Value)) && Value > 0)
+        m_CaptionHeight = Value;
+    if (SUCCEEDED(GetThemeMetric(Settings, NULL, 0, 0, TMT_ROUNDCORNERWIDTH, &Value)) && Value >= 0)
+        m_PaneRadius = Value;
+    if (SUCCEEDED(GetThemeMetric(Settings, NULL, 0, 0, TMT_COMPOSITED, &Value)))
+        m_CaptionGlass = Value != 0;
+    CloseThemeData(Settings);
+}
+
 void
 Theme::BuildPalette()
 {
     COLORREF window, white = RGB(255, 255, 255), black = RGB(0, 0, 0);
+    LNT_SHELL_COLORS Shell;
 
     Palette &c = m_Colors;
+    m_ThemePalette = FALSE;
+    ReadFrameMetrics(NULL);
     if (m_HighContrast)
     {
         window = GetSysColor(COLOR_WINDOW);
@@ -114,6 +199,43 @@ Theme::BuildPalette()
         c.CardBorder = c.Divider = c.ControlStroke = c.ControlStrongStroke = GetSysColor(COLOR_WINDOWTEXT);
         c.Accent = c.CloseHover = GetSysColor(COLOR_HIGHLIGHT);
         c.AccentText = c.CloseText = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        c.Link = GetSysColor(COLOR_HOTLIGHT);
+        return;
+    }
+    /* FIXME: a material backdrop is not combined with the palette of a theme */
+    if (ThemeShellColors(&Shell))
+    {
+        ReadFrameMetrics(&Shell);
+        c.Window = Shell.Window;
+        c.Text = Shell.Text;
+        c.TextSecondary = Shell.TextSecondary;
+        c.TextTertiary = Shell.TextTertiary;
+        c.TextDisabled = Shell.TextDisabled;
+        c.SubtleHover = Shell.SubtleHover;
+        c.SubtlePressed = Shell.SubtlePressed;
+        c.Selected = Shell.Selected;
+        c.Card = Shell.Card;
+        c.CardHover = Shell.CardHover;
+        c.CardBorder = Shell.CardBorder;
+        c.Divider = Shell.Divider;
+        c.ControlFill = Shell.ControlFill;
+        c.ControlFillFocus = Shell.ControlFillFocus;
+        c.ControlStroke = Shell.ControlStroke;
+        c.ControlStrongStroke = Shell.ControlStrongStroke;
+        c.Accent = Shell.Accent;
+        c.AccentText = Shell.AccentText;
+        c.Glyph = Shell.Glyph;
+        c.CloseHover = Shell.CloseHover;
+        c.CloseText = Shell.CloseText;
+        c.TabStrip = Shell.TabStrip;
+        c.TabSelected = Shell.TabSelected;
+        c.ToolbarBand = Shell.ToolbarBand;
+        c.Content = Shell.Content;
+        c.Link = Shell.Link;
+        m_ThemeDark = Shell.Dark;
+        m_SchemeSelection = Shell.SchemeSelection;
+        m_SpecSelection = Shell.SpecSelection;
+        m_ThemePalette = TRUE;
         return;
     }
     if (m_Dark)
@@ -168,6 +290,7 @@ Theme::BuildPalette()
     }
     c.Accent = AccentFromPalette(IsDark());
     c.AccentText = IsDark() ? black : white;
+    c.Link = IsDark() ? AccentShade(0, RGB(179, 212, 246)) : AccentShade(5, RGB(0, 62, 123));
     c.CloseHover = RGB(0xC4, 0x2B, 0x1C);
     c.CloseText = white;
 

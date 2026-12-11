@@ -542,6 +542,8 @@ SetMenuVerbGlyph(HMENU menu, UINT item, BOOL byPosition, LPCWSTR verb)
         { L"cmd", L"window_console_20_regular" },
         { L"install", L"arrow_download_16_regular" },
         { L"config", L"settings_16_regular" },
+        { L"display", L"desktop_16_regular" },
+        { L"personalize", L"paint_brush_16_regular" },
     };
 
     for (size_t i = 0; verb && i < _countof(Verbs); i++)
