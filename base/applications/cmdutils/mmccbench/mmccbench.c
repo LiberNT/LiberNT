@@ -2312,6 +2312,12 @@ int main(int argc, char *argv[])
         if (Workers[i].Buffer == NULL)
         {
             printf("MMCC_ERROR buffer alloc %lu\n", GetLastError());
+            while (i > 0)
+            {
+                i--;
+                VirtualFree(Workers[i].Buffer, 0, MEM_RELEASE);
+            }
+            free(Workers);
             return 1;
         }
         memset(Workers[i].Buffer, (int)(i + 1), Workers[i].BufferBytes);
