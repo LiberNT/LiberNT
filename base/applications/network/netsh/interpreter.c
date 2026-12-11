@@ -372,8 +372,7 @@ InterpretCommand(
         }
     }
 
-    /* Done */
-    return ERROR_SUCCESS;
+    return dwError;
 } 
 
 DWORD
