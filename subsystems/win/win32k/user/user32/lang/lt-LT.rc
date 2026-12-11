@@ -20,14 +20,14 @@ EDITMENU MENU
 BEGIN
     POPUP "DUMMY"
     BEGIN
-        MENUITEM "&Atðaukti", EM_UNDO
+        MENUITEM "&Atšaukti", EM_UNDO
         MENUITEM SEPARATOR
-        MENUITEM "&Iðkirpti", WM_CUT
+        MENUITEM "&Iškirpti", WM_CUT
         MENUITEM "&Kopijuoti", WM_COPY
-        MENUITEM "Á&dëti", WM_PASTE
+        MENUITEM "Į&dėti", WM_PASTE
         MENUITEM "&Trinti", WM_CLEAR
         MENUITEM SEPARATOR
-        MENUITEM "Paþymëti &viskà", EM_SETSEL
+        MENUITEM "Pažymėti &viską", EM_SETSEL
     END
 END
 
