@@ -1171,6 +1171,34 @@ static ULONG evaluate_cvtpd2ps_lane( ULONG64 source_bits, ULONG *exception_flags
     return (ULONG)result;
 }
 
+static ULONG64 evaluate_cvtpd2ps_expanded_result( ULONG64 source_bits, BOOL underflow )
+{
+    FP64_BITS source;
+    FP64_BITS scale;
+    FP64_BITS scaled;
+    FP64_BITS expanded;
+    ULONG64 converted64;
+    ULONG converted32;
+    float converted;
+    ULONG raw_flags;
+
+    source.bits = source_bits;
+    scale.bits = 0x4bf0000000000000ULL;
+    if (underflow)
+        scaled.value = source.value * scale.value;
+    else
+        scaled.value = source.value / scale.value;
+    converted64 = evaluate_double_to_single_result(scaled.bits, 0, &raw_flags);
+    converted32 = (ULONG)converted64;
+    memcpy(&converted, &converted32, sizeof(converted));
+    expanded.value = (double)converted;
+    if (underflow)
+        expanded.value /= scale.value;
+    else
+        expanded.value *= scale.value;
+    return expanded.bits;
+}
+
 static void evaluate_cvtpd2ps_result( const unsigned char *source, unsigned char *result )
 {
     ULONG lane;
@@ -1216,7 +1244,8 @@ static void write_cvtpd2ps_record( unsigned char *record, ULONG rounding, ULONG 
     write_record32(record, 12, status_flags);
     write_fpieee_value(record, FPIEEE_OPERAND1_OFFSET, source, TRUE, _FpFormatFp64);
     write_fpieee_value(record, FPIEEE_OPERAND2_OFFSET, 0, FALSE, 0);
-    write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE,
+                       (cause_flags & 6) ? _FpFormatFp64 : _FpFormatFp32);
 }
 
 static void write_packed_double_record( unsigned char *record, ULONG rounding, ULONG operation,
@@ -1771,19 +1800,26 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             lane_cause_flags = lane_exception_flags[lane] & enable_flags;
             if (!lane_cause_flags)
                 lane_cause_flags = lane_exception_flags[lane];
+            if (lane_cause_flags & 4)
+                lane_result = evaluate_cvtpd2ps_expanded_result(lane_source, FALSE);
+            else if (lane_cause_flags & 2)
+                lane_result = evaluate_cvtpd2ps_expanded_result(lane_source, TRUE);
             memset(&rec, 0, sizeof(rec));
-            write_cvtpd2ps_record(rec.Bytes, rounding, lane_cause_flags, enable_flags, status_flags,
+            write_cvtpd2ps_record(rec.Bytes, rounding, lane_cause_flags, enable_flags,
+                                  status_flags | ((lane_cause_flags & 2) ? 1 : 0),
                                   lane_source, lane_result);
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
-            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
+            if ((result_flags & 1) &&
+                (((result_flags >> 1) & 15) == _FpFormatFp32 ||
+                 ((result_flags >> 1) & 15) == _FpFormatFp64))
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
         }
         memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(packed_result));
+               sizeof(ULONG64));
         context->Rip += instruction_length;
         return ret;
     }
