@@ -19,6 +19,13 @@ EngpSessionDetachHolds(BOOL bLeftThisSession, BOOL bNoMonitor)
     return bLeftThisSession && !bNoMonitor;
 }
 
+/* A display nobody arranged yet: nothing saved, or kept on the desktop without a saved mode */
+static __inline BOOL
+EngpUnarrangedDisplay(BOOL bSaved, DWORD dwSavedAttach, BOOL bSavedMode)
+{
+    return !bSaved || (dwSavedAttach != 0 && !bSavedMode);
+}
+
 /* A monitor event brings back a display the user kept on, unless it was taken off for this session */
 static __inline BOOL
 EngpDetachedDisplayRejoins(BOOL bSavedOnDesktop, BOOL bSessionDetachHolds)

@@ -957,6 +957,17 @@ EngpQuerySavedDisplayAttach(
     return dwAttached != MAXULONG;
 }
 
+static
+BOOL
+EngpHasSavedDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DEVMODEW dm;
+
+    RtlZeroMemory(&dm, sizeof(dm));
+    return NT_SUCCESS(EngpGetDisplayDriverParameters(pGraphicsDevice, &dm)) && dm.dmPelsWidth != 0 && dm.dmPelsHeight != 0;
+}
+
 BOOL
 EngpIsNewDisplay(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
@@ -964,10 +975,11 @@ EngpIsNewDisplay(
     DWORD dwAttached;
     ULONG ulFreeMonitor = 0;
     ULONG cbReturned;
+    BOOL bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
 
     if ((pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_MIRRORING_DRIVER)) ||
         EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) ||
-        EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) ||
+        !EngpUnarrangedDisplay(bSaved, dwAttached, EngpHasSavedDisplayMode(pGraphicsDevice)) ||
         EngpHasVgaDriver(pGraphicsDevice))
     {
         ERR("DIAG(multimon) %S not new: flags 0x%lx disconnected %d saved %d vga %d\n", pGraphicsDevice->szWinDeviceName,

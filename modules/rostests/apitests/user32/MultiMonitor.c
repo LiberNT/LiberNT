@@ -1714,6 +1714,10 @@ TestSavedDisplayWithoutMonitor(void)
     ok_int(EngpSavedDisplayJoinsDesktop(1, TRUE), FALSE);
     ok_int(EngpSavedDisplayJoinsDesktop(0, FALSE), FALSE);
     ok_int(EngpSavedDisplayJoinsDesktop(0, TRUE), FALSE);
+    ok_int(EngpUnarrangedDisplay(FALSE, 0, FALSE), TRUE);
+    ok(EngpUnarrangedDisplay(TRUE, 1, FALSE), "a display kept on the desktop without a saved mode was not taken as new\n");
+    ok(!EngpUnarrangedDisplay(TRUE, 1, TRUE), "a display with a saved mode was taken as new\n");
+    ok(!EngpUnarrangedDisplay(TRUE, 0, FALSE), "a display saved off the desktop was taken as new\n");
 }
 
 static void
