@@ -389,6 +389,7 @@ NtSetInformationProcess(
     Status = PspCheckInformationClass(&PspSetProcessClasses[ProcessInformationClass],
                                       ProcessInformation,
                                       ProcessInformationLength,
+                                      NULL,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
 
