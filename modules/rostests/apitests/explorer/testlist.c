@@ -6,6 +6,7 @@ extern void func_ExplorerPin(void);
 extern void func_FolderNavigation(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
+extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TrayContextMenu(void);
@@ -19,6 +20,7 @@ const struct test winetest_testlist[] =
     { "FolderNavigation", func_FolderNavigation },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },
+    { "StartOnSecondaryTaskbar", func_StartOnSecondaryTaskbar },
     { "StartSearchCommand", func_StartSearchCommand },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TrayContextMenu", func_TrayContextMenu },

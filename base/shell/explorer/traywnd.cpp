@@ -1069,8 +1069,7 @@ public:
 
     LRESULT OnOpenStartMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        /* TODO: open the Start menu on the monitor of the taskbar that asked for it */
-        ::PostMessageW(m_Primary->GetHWND(), TWM_OPENSTARTMENU, wParam, lParam);
+        ::SendMessageW(m_Primary->GetHWND(), TWM_OPENSTARTMENU, (WPARAM)m_StartButton.m_hWnd, 0);
         return 0;
     }
 
@@ -1139,6 +1138,7 @@ class CTrayWindow :
     UINT m_SecondaryTrayCount;
     BOOL m_SecondaryTraysUpdating;
     BOOL m_SecondaryTraysStale;
+    HWND m_StartAnchor;
 
     CComPtr<IMenuBand>  m_StartMenuBand;
     CComPtr<IMenuPopup> m_StartMenuPopup;
@@ -1196,6 +1196,7 @@ public:
         m_SecondaryTrayCount(0),
         m_SecondaryTraysUpdating(FALSE),
         m_SecondaryTraysStale(FALSE),
+        m_StartAnchor(NULL),
         m_Theme(NULL),
         m_Font(NULL),
         m_DesktopWnd(NULL),
@@ -2829,15 +2830,37 @@ ChangePos:
         CalculateValidSize(m_Position, pRect);
     }
 
-    void PopupStartMenu()
+    HWND StartAnchorFor(WPARAM wParam)
     {
+        HWND hwndButton = (HWND)wParam, hwndTray;
+        WCHAR szClass[32];
+
+        if (hwndButton == NULL || !::IsWindow(hwndButton) ||
+            ::GetWindowThreadProcessId(hwndButton, NULL) != GetCurrentThreadId())
+        {
+            return m_StartButton.m_hWnd;
+        }
+        hwndTray = ::GetParent(hwndButton);
+        if (hwndTray == NULL || !::GetClassNameW(hwndTray, szClass, _countof(szClass)) ||
+            wcscmp(szClass, L"Shell_SecondaryTrayWnd") != 0)
+        {
+            return m_StartButton.m_hWnd;
+        }
+        return hwndButton;
+    }
+
+    void PopupStartMenu(HWND hwndAnchor = NULL)
+    {
+        CWindow Anchor(hwndAnchor ? hwndAnchor : m_StartButton.m_hWnd);
+
         if (m_StartMenuPopup == NULL)
         {
             RECT rcBtn;
-            if (m_StartButton.GetWindowRect(&rcBtn) &&
+            if (Anchor.GetWindowRect(&rcBtn) &&
                 StartMenu2_Popup(&rcBtn, m_Position) == S_OK)
             {
-                m_StartButton.SendMessageW(BM_SETSTATE, TRUE, 0);
+                m_StartAnchor = Anchor.m_hWnd;
+                Anchor.SendMessageW(BM_SETSTATE, TRUE, 0);
             }
             return;
         }
@@ -2848,7 +2871,7 @@ ChangePos:
             RECTL rcExclude;
             DWORD dwFlags = 0;
 
-            if (m_StartButton.GetWindowRect((RECT*) &rcExclude))
+            if (Anchor.GetWindowRect((RECT*) &rcExclude))
             {
                 switch (m_Position)
                 {
@@ -2876,7 +2899,8 @@ ChangePos:
 
                 m_StartMenuPopup->Popup(&pt, &rcExclude, dwFlags);
 
-                m_StartButton.SendMessageW(BM_SETSTATE, TRUE, 0);
+                m_StartAnchor = Anchor.m_hWnd;
+                Anchor.SendMessageW(BM_SETSTATE, TRUE, 0);
             }
         }
     }
@@ -4141,7 +4165,7 @@ HandleTrayContextMenu:
             if (StartMenu2_IsVisible())
                 HideStartMenu();
             else
-                PopupStartMenu();
+                PopupStartMenu(StartAnchorFor(wParam));
             return TRUE;
         }
 
@@ -4153,7 +4177,7 @@ HandleTrayContextMenu:
         if (::IsWindowVisible(hwndStartMenu))
             HideStartMenu();
         else
-            PopupStartMenu();
+            PopupStartMenu(StartAnchorFor(wParam));
 
         return TRUE;
     }
@@ -4743,6 +4767,9 @@ HandleTrayContextMenu:
     virtual HRESULT RaiseStartButton()
     {
         m_StartButton.SendMessageW(BM_SETSTATE, FALSE, 0);
+        if (m_StartAnchor != NULL && m_StartAnchor != m_StartButton.m_hWnd && ::IsWindow(m_StartAnchor))
+            ::SendMessageW(m_StartAnchor, BM_SETSTATE, FALSE, 0);
+        m_StartAnchor = NULL;
         return S_OK;
     }
 
