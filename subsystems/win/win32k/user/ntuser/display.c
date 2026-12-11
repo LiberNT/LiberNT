@@ -1159,7 +1159,8 @@ UserChangeDisplayTopology(
     if (bDetach)
     {
         if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) &&
-            (!bOnDesktop || gpmdev->cDev < 2 || (flags & CDS_NORESET)))
+            (!bOnDesktop || (gpmdev->cDev < 2 && !(flags & CDS_NORESET)) ||
+             ((flags & CDS_NORESET) && !(flags & CDS_UPDATEREGISTRY))))
         {
             if (ppdev != NULL)
                 PDEVOBJ_vRelease(ppdev);
@@ -1277,7 +1278,7 @@ UserApplyStoredDisplaySettings(
     PPDEVOBJ ppdev;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     LONG lDisplay;
-    ULONG i, cStored = 0, cAttached = 0;
+    ULONG i, iPass, cStored = 0, cAttached = 0;
 
     ASSERT(gpmdev != NULL);
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
@@ -1295,7 +1296,8 @@ UserApplyStoredDisplaySettings(
             PDEVOBJ_vRelease(ppdev);
         pStored->pGraphicsDevice = pGraphicsDevice;
         pStored->dm.dmSize = sizeof(pStored->dm);
-        if (!EngpIsDisplayAttached(pGraphicsDevice))
+        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? EngpIsSavedOffDesktop(pGraphicsDevice)
+                                                                          : !EngpIsDisplayAttached(pGraphicsDevice))
         {
             if (ppdev == NULL)
                 continue;
@@ -1332,11 +1334,17 @@ UserApplyStoredDisplaySettings(
         }
     }
 
-    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+    /* Displays join the desktop before the others leave, so that the main display can hand over to them */
+    for (iPass = 0; iPass < 2; iPass++)
     {
-        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
-        if (UserChangeDisplayTopology(&ustrName, &aStored[i].dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
-            lResult = lDisplay;
+        for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+        {
+            if (aStored[i].bAttach != (iPass == 0))
+                continue;
+            RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+            if (UserChangeDisplayTopology(&ustrName, &aStored[i].dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
+                lResult = lDisplay;
+        }
     }
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;

@@ -1065,6 +1065,15 @@ EngpFirstDisplayJoins(
     return EngpFirstDisplayJoinsDesktop(bSaved, dwAttached, EngpHasNoMonitor(pGraphicsDevice));
 }
 
+BOOL
+EngpIsSavedOffDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
+    return EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) && dwAttached == 0;
+}
+
 DWORD
 EngpGetDisplayDriverAccelerationLevel(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)

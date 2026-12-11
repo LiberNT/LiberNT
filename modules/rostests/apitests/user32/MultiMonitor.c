@@ -1013,6 +1013,96 @@ TestMainDisplayLeaves(void)
        Result);
 }
 
+static void
+TestStagedMainDetach(void)
+{
+    DISPLAY_DEVICEW Device, Main, Other;
+    DEVMODEW MainMode, OtherMode, Change;
+    MONITORINFOEXW Info;
+    BOOL HaveMain = FALSE, OtherAttached = FALSE;
+    DWORD Index;
+    LONG Result;
+
+    ZeroMemory(&Main, sizeof(Main));
+    ZeroMemory(&Other, sizeof(Other));
+    for (Index = 0; Index < 64; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        if (!HaveMain && (Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) ==
+                             (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE))
+        {
+            Main = Device;
+            HaveMain = TRUE;
+        }
+        else if (Other.DeviceName[0] == 0 && !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+        {
+            Other = Device;
+            OtherAttached = (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0;
+        }
+    }
+    if (!HaveMain || Other.DeviceName[0] == 0)
+    {
+        skip("no main display with another display beside it\n");
+        return;
+    }
+    ZeroMemory(&MainMode, sizeof(MainMode));
+    MainMode.dmSize = sizeof(MainMode);
+    ZeroMemory(&OtherMode, sizeof(OtherMode));
+    OtherMode.dmSize = sizeof(OtherMode);
+    if (!EnumDisplaySettingsW(Main.DeviceName, ENUM_CURRENT_SETTINGS, &MainMode) ||
+        (OtherAttached && !EnumDisplaySettingsW(Other.DeviceName, ENUM_CURRENT_SETTINGS, &OtherMode)))
+    {
+        skip("no current settings\n");
+        return;
+    }
+    MainMode.dmFields |= DM_POSITION;
+    OtherMode.dmFields |= DM_POSITION;
+
+    ZeroMemory(&Change, sizeof(Change));
+    Change.dmSize = sizeof(Change);
+    Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    Change.dmPelsWidth = 1024;
+    Change.dmPelsHeight = 768;
+    Change.dmBitsPerPel = 32;
+    Result = ChangeDisplaySettingsExW(Other.DeviceName, &Change, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "staging %ls at the origin returned %ld\n", Other.DeviceName, Result);
+    ZeroMemory(&Change, sizeof(Change));
+    Change.dmSize = sizeof(Change);
+    Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Result = ChangeDisplaySettingsExW(Main.DeviceName, &Change, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "staging the main display %ls off the desktop returned %ld\n", Main.DeviceName, Result);
+    Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "applying the staged layout returned %ld\n", Result);
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    ok(GetMonitorInfoW(MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) &&
+       !lstrcmpiW(Info.szDevice, Other.DeviceName) && GetSystemMetrics(SM_CMONITORS) == 1,
+       "after staging only %ls the primary monitor is %ls of %d\n", Other.DeviceName, Info.szDevice,
+       GetSystemMetrics(SM_CMONITORS));
+
+    Result = ChangeDisplaySettingsExW(Main.DeviceName, &MainMode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "staging %ls back returned %ld\n", Main.DeviceName, Result);
+    if (OtherAttached)
+    {
+        Result = ChangeDisplaySettingsExW(Other.DeviceName, &OtherMode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    }
+    else
+    {
+        ZeroMemory(&Change, sizeof(Change));
+        Change.dmSize = sizeof(Change);
+        Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+        Result = ChangeDisplaySettingsExW(Other.DeviceName, &Change, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    }
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "staging %ls back returned %ld\n", Other.DeviceName, Result);
+    Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "applying the old layout returned %ld\n", Result);
+    ok(DeviceState(Main.DeviceName) & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls is not the main display again\n", Main.DeviceName);
+}
+
 #define LAYOUT_EXTEND  0
 #define LAYOUT_PRIMARY 1
 #define LAYOUT_CLONE   2
@@ -1689,6 +1779,7 @@ START_TEST(MultiMonitor)
     TestDetachedDisplay();
     TestDisplayDcAfterDetach();
     TestMainDisplayLeaves();
+    TestStagedMainDetach();
     TestSetDisplayConfigExtend(LAYOUT_EXTEND);
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
     TestSetDisplayConfigExtend(LAYOUT_CLONE);
