@@ -2991,6 +2991,260 @@ static void test_pattern_cache_wire(HWND hwnd)
     Root.support_toggle = FALSE;
 }
 
+static void test_mixed_cached_patterns(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request;
+    IUnknown *pattern;
+    unsigned int mode, supported, requested;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    Root.support_toggle = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting root for mixed pattern cache returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (supported = 0; supported < 2; supported++)
+    for (requested = 0; requested < 2; requested++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+
+        Root.support_invoke = supported;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TogglePatternId);
+        ok(hr == S_OK, "Adding the supported Toggle pattern returned %#lx\n", hr);
+        if (requested)
+        {
+            hr = IUIAutomationCacheRequest_AddPattern(request, UIA_InvokePatternId);
+            ok(hr == S_OK, "Adding Invoke to the mixed cache request returned %#lx\n", hr);
+        }
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        ok(hr == S_OK && cached, "Building mixed pattern cache (mode %u) returned %#lx, %p\n", mode, hr, cached);
+        IUIAutomationCacheRequest_Release(request);
+        if (!cached)
+            continue;
+
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPattern(cached, UIA_InvokePatternId, &pattern);
+        ok(hr == (requested ? S_OK : E_INVALIDARG) && !!pattern == (requested && supported),
+                "Mixed cache Invoke (mode %u, supported %u, requested %u) returned %#lx, %p\n",
+                mode, supported, requested, hr, pattern);
+        if (pattern)
+            IUnknown_Release(pattern);
+
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCurrentPattern(cached, UIA_InvokePatternId, &pattern);
+        ok(hr == S_OK && !!pattern == supported,
+                "Mixed cache current Invoke (mode %u, supported %u, requested %u) returned %#lx, %p\n",
+                mode, supported, requested, hr, pattern);
+        if (pattern)
+            IUnknown_Release(pattern);
+
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TogglePatternId, &IID_IUIAutomationInvokePattern,
+                (void **)&pattern);
+        ok(hr == E_NOINTERFACE && !pattern, "Getting cached Toggle with the Invoke IID returned %#lx, %p\n", hr, pattern);
+        if (pattern)
+            IUnknown_Release(pattern);
+        hr = IUIAutomationElement_GetCurrentPattern(cached, 10099, &pattern);
+        ok(hr == E_INVALIDARG, "Getting an unknown current pattern returned %#lx\n", hr);
+        IUIAutomationElement_Release(cached);
+    }
+
+    IUIAutomationElement_Release(element);
+
+done:
+    Root.support_toggle = Root.support_invoke = FALSE;
+}
+
+static HANDLE cached_pattern_event;
+static HRESULT event_pattern_result;
+static BOOL event_has_pattern;
+static EVENTID cached_pattern_event_id;
+
+static HRESULT WINAPI cache_event_qi(IUIAutomationEventHandler *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationEventHandler))
+        return E_NOINTERFACE;
+    *out = iface;
+    IUIAutomationEventHandler_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI cache_event_addref(IUIAutomationEventHandler *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI cache_event_release(IUIAutomationEventHandler *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI cache_event_invoke(IUIAutomationEventHandler *iface, IUIAutomationElement *element, EVENTID event)
+{
+    IUnknown *pattern = NULL;
+
+    event_pattern_result = IUIAutomationElement_GetCachedPattern(element, UIA_TogglePatternId, &pattern);
+    event_has_pattern = !!pattern;
+    cached_pattern_event_id = event;
+    if (pattern)
+        IUnknown_Release(pattern);
+    SetEvent(cached_pattern_event);
+    return S_OK;
+}
+
+static IUIAutomationEventHandlerVtbl cache_event_vtbl =
+{
+    cache_event_qi, cache_event_addref, cache_event_release, cache_event_invoke
+};
+static IUIAutomationEventHandler cache_event_handler = {&cache_event_vtbl};
+
+static DWORD wait_for_cached_pattern_event(void)
+{
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    DWORD result;
+    MSG msg;
+
+    do
+    {
+        result = MsgWaitForMultipleObjects(1, &cached_pattern_event, FALSE, 100, QS_ALLINPUT);
+        if (result == WAIT_OBJECT_0 || result == WAIT_FAILED)
+            return result;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    while (GetTickCount64() < deadline);
+    return WAIT_TIMEOUT;
+}
+
+static void check_pattern_cache_child(IUIAutomationElement *element, unsigned int child)
+{
+    IUnknown *pattern = NULL;
+    HRESULT hr;
+
+    check_cached_name(element, child ? L"Child2" : L"Child1");
+    hr = IUIAutomationElement_GetCachedPattern(element, UIA_TogglePatternId, &pattern);
+    ok(hr == S_OK && !!pattern == !child, "Child %u cached Toggle returned %#lx, %p\n", child, hr, pattern);
+    if (pattern)
+        IUnknown_Release(pattern);
+    pattern = NULL;
+    hr = IUIAutomationElement_GetCachedPattern(element, UIA_InvokePatternId, &pattern);
+    ok(hr == S_OK && !!pattern == !!child, "Child %u cached Invoke returned %#lx, %p\n", child, hr, pattern);
+    if (pattern)
+        IUnknown_Release(pattern);
+}
+
+static void test_pattern_cache_paths(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *root = NULL, *child = NULL;
+    IUIAutomationElementArray *children = NULL;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationCondition *condition = NULL;
+    IUIAutomationTreeWalker *walker = NULL;
+    HRESULT hr;
+    int count, i;
+
+    set_tree(hwnd, TRUE);
+    Root.support_toggle = Child1.support_toggle = TRUE;
+    Child2.support_invoke = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting root for pattern cache paths returned %#lx, %p\n", hr, root);
+    if (!root)
+        return;
+
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_Full);
+    if (!request)
+        goto done;
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TogglePatternId);
+    ok(hr == S_OK, "Adding Toggle for cache paths returned %#lx\n", hr);
+    hr = IUIAutomationCacheRequest_AddPattern(request, UIA_InvokePatternId);
+    ok(hr == S_OK, "Adding Invoke for cache paths returned %#lx\n", hr);
+    hr = IUIAutomationCacheRequest_AddProperty(request, UIA_NamePropertyId);
+    ok(hr == S_OK, "Adding Name for cache paths returned %#lx\n", hr);
+
+    hr = IUIAutomation_CreateTrueCondition(uia, &condition);
+    ok(hr == S_OK && condition, "Getting the regular true condition returned %#lx, %p\n", hr, condition);
+    if (condition)
+    {
+        hr = IUIAutomationElement_FindAllBuildCache(root, TreeScope_Children, condition, request, &children);
+        ok(hr == S_OK && children, "Building a multirow pattern cache returned %#lx, %p\n", hr, children);
+        if (children)
+        {
+            hr = IUIAutomationElementArray_get_Length(children, &count);
+            ok(hr == S_OK && count == 2, "Getting the multirow cache length returned %#lx, %d\n", hr, count);
+            for (i = 0; i < 2 && i < count; i++)
+            {
+                child = NULL;
+                hr = IUIAutomationElementArray_GetElement(children, i, &child);
+                ok(hr == S_OK && child, "Getting cached child %d returned %#lx, %p\n", i, hr, child);
+                if (child)
+                {
+                    check_pattern_cache_child(child, i);
+                    IUIAutomationElement_Release(child);
+                }
+            }
+            IUIAutomationElementArray_Release(children);
+        }
+
+        hr = IUIAutomation_CreateTreeWalker(uia, condition, &walker);
+        ok(hr == S_OK && walker, "Creating a pattern cache tree walker returned %#lx, %p\n", hr, walker);
+        if (walker)
+        {
+            child = NULL;
+            hr = IUIAutomationTreeWalker_GetFirstChildElementBuildCache(walker, root, request, &child);
+            ok(hr == S_OK && child, "Navigating to a cached child returned %#lx, %p\n", hr, child);
+            if (child)
+            {
+                check_pattern_cache_child(child, 0);
+                IUIAutomationElement_Release(child);
+            }
+            IUIAutomationTreeWalker_Release(walker);
+        }
+        IUIAutomationCondition_Release(condition);
+    }
+
+    cached_pattern_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(cached_pattern_event != NULL, "Creating the cache event synchronization failed\n");
+    if (cached_pattern_event)
+    {
+        hr = IUIAutomation_AddAutomationEventHandler(uia, UIA_Invoke_InvokedEventId, root, TreeScope_Element,
+                request, &cache_event_handler);
+        ok(hr == S_OK, "Registering the cached pattern event handler returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            DWORD wait;
+
+            hr = UiaRaiseAutomationEvent(&Root.IRawElementProviderSimple_iface, UIA_Invoke_InvokedEventId);
+            ok(hr == S_OK, "Raising the cached pattern event returned %#lx\n", hr);
+            wait = wait_for_cached_pattern_event();
+            ok(wait == WAIT_OBJECT_0, "Waiting for the cached pattern event returned %#lx\n", wait);
+            if (wait == WAIT_OBJECT_0)
+                ok(cached_pattern_event_id == UIA_Invoke_InvokedEventId && event_pattern_result == S_OK && event_has_pattern,
+                        "Cached pattern event returned %d, %#lx, %d\n",
+                        cached_pattern_event_id, event_pattern_result, event_has_pattern);
+            hr = IUIAutomation_RemoveAutomationEventHandler(uia, UIA_Invoke_InvokedEventId, root, &cache_event_handler);
+            ok(hr == S_OK, "Removing the cached pattern event handler returned %#lx\n", hr);
+        }
+
+        CloseHandle(cached_pattern_event);
+    }
+
+    IUIAutomationCacheRequest_Release(request);
+
+done:
+    IUIAutomationElement_Release(root);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -3039,6 +3293,8 @@ START_TEST(CacheRequest)
     test_hosted_legacy_toggle_state(uia, hwnd);
     test_cached_patterns(uia, hwnd);
     test_pattern_cache_wire(hwnd);
+    test_mixed_cached_patterns(uia, hwnd);
+    test_pattern_cache_paths(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

@@ -3263,7 +3263,7 @@ static HRESULT get_focused_uia_node(HUIANODE in_node, HUIANODE *out_node)
 /***********************************************************************
  *          UiaNodeFromFocus (uiautomationcore.@)
  */
-HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
+HRESULT uia_node_from_focus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     HUIANODE node, node2;
     HRESULT hr;
@@ -3293,7 +3293,7 @@ HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **o
         node = node2;
     }
 
-    hr = UiaGetUpdatedCache(node, cache_req, NormalizeState_View, NULL, out_req, tree_struct);
+    hr = uia_get_updated_cache(node, cache_req, NormalizeState_View, NULL, out_req, tree_struct);
     if (FAILED(hr))
         WARN("UiaGetUpdatedCache failed with hr %#lx\n", hr);
 exit:
@@ -4425,6 +4425,15 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE node, struct UiaCacheRequest *cache_r
         struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     HRESULT hr = uia_get_updated_cache(node, cache_req, normalize_state, normalize_cond, out_req, tree_struct);
+
+    if (SUCCEEDED(hr))
+        hr = uia_export_cache(cache_req, out_req, tree_struct);
+    return hr;
+}
+
+HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    HRESULT hr = uia_node_from_focus(cache_req, out_req, tree_struct);
 
     if (SUCCEEDED(hr))
         hr = uia_export_cache(cache_req, out_req, tree_struct);

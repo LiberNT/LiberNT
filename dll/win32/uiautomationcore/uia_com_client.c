@@ -2996,7 +2996,7 @@ static HRESULT WINAPI uia_element_GetCachedPattern(IUIAutomationElement9 *iface,
         break;
     }
 
-    if (!element->node)
+    if (!element->node && !element->cached_pattern_node)
         return E_FAIL;
     return i < element->cached_patterns_count ? S_OK : E_INVALIDARG;
 }
@@ -3005,11 +3005,14 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
         IUnknown **out_pattern)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    HUIANODE node = element->node ? element->node : element->cached_pattern_node;
     IUnknown *provider = NULL;
     HRESULT hr;
 
     TRACE("%p, %d, %p\n", iface, pattern_id, out_pattern);
 
+    if (!uia_pattern_info_from_id(pattern_id))
+        return E_INVALIDARG;
     if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
             pattern_id != UIA_TogglePatternId)
     {
@@ -3020,10 +3023,10 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
         return E_POINTER;
     *out_pattern = NULL;
 
-    if (!element->node)
-        return uia_element_GetCachedPattern(iface, pattern_id, out_pattern);
+    if (!node)
+        return E_FAIL;
 
-    hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)element->node, pattern_id, &provider);
+    hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)node, pattern_id, &provider);
     if (SUCCEEDED(hr) && provider)
         hr = uia_element_create_pattern(iface, pattern_id, provider, FALSE, out_pattern);
     if (provider)
@@ -5062,7 +5065,7 @@ static HRESULT uia_get_focused_element(IUIAutomation6 *iface, IUIAutomationCache
     if (FAILED(hr))
         goto exit;
 
-    hr = UiaNodeFromFocus(cache_req_struct, &sa, &tree_struct);
+    hr = uia_node_from_focus(cache_req_struct, &sa, &tree_struct);
     if (SUCCEEDED(hr))
     {
         if (!sa)
