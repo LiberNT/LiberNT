@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include "multiwork.h"
 
 DBG_DEFAULT_CHANNEL(UserWinpos);
 
@@ -233,38 +234,22 @@ UINT
 GetSnapActivationPoint(PWND Wnd, POINT pt)
 {
     // TODO: SPI_GETMOUSEDOCKTHRESHOLD
-    RECT wa;
+    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+
     if (!GetSnapSetting(bDockMoving))
         return HTNOWHERE;
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
-
-    if (pt.x <= wa.left) return HTLEFT;
-    if (pt.x >= wa.right-1) return HTRIGHT;
-    if (pt.y <= wa.top) return HTTOP; /* Maximize */
-    return HTNOWHERE;
+    return MultiWorkSnapEdge(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt, 0);
 }
 
 BOOL
 IsPointHoldingSnapEdge(UINT Edge, POINT pt)
 {
-    RECT wa;
+    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
 
     if (Edge == HTNOWHERE)
         return FALSE;
-
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
-
-    switch (Edge)
-    {
-    case HTLEFT:
-        return pt.x <= wa.left + SNAP_RELEASE_SLACK;
-    case HTRIGHT:
-        return pt.x >= wa.right - 1 - SNAP_RELEASE_SLACK;
-    case HTTOP:
-        return pt.y <= wa.top + SNAP_RELEASE_SLACK;
-    }
-
-    return FALSE;
+    return MultiWorkSnapEdge(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt,
+                             SNAP_RELEASE_SLACK) == Edge;
 }
 
 /* Windows 10 (1903?)
@@ -289,7 +274,12 @@ co_IntCalculateSnapPosition(PWND Wnd, UINT Edge, OUT RECT *Pos)
 {
     POINT maxs, mint, maxt;
     UINT width, height;
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, Pos, 0); /* FIXME: MultiMon of PWND */
+    PMONITOR pMonitor = UserMonitorFromRect((PRECTL)&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+
+    if (pMonitor != NULL)
+        *Pos = pMonitor->rcWork;
+    else
+        UserSystemParametersInfo(SPI_GETWORKAREA, 0, Pos, 0);
 
     co_WinPosGetMinMaxInfo(Wnd, &maxs, NULL, &mint, &maxt);
     width = Pos->right - Pos->left;

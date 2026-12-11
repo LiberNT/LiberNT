@@ -363,6 +363,25 @@ UserGetMonitorRects(
     return cMonitors;
 }
 
+UINT
+NTAPI
+UserGetMonitorWorkRects(
+    _Out_writes_(cMax) PRECT prcMonitor,
+    _Out_writes_(cMax) PRECT prcWork,
+    _In_ UINT cMax)
+{
+    PMONITOR pMonitor;
+    UINT cMonitors = 0;
+
+    for (pMonitor = gMonitorList; pMonitor != NULL && cMonitors < cMax; pMonitor = pMonitor->pMonitorNext)
+    {
+        prcMonitor[cMonitors] = pMonitor->rcMonitor;
+        prcWork[cMonitors] = pMonitor->rcWork;
+        cMonitors++;
+    }
+    return cMonitors;
+}
+
 /* IntGetMonitorsFromRect
  *
  * Returns a list of monitor handles/rectangles. The rectangles in the list are

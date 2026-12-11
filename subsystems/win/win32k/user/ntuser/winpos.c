@@ -1053,7 +1053,9 @@ co_WinPosGetMinMaxInfo(PWND Window, POINT* MaxSize, POINT* MaxPos,
     else
         adjustedStyle = style;
 
-    if (Window->spwndParent)
+    if (Window->spwndParent && UserIsDesktopWindow(Window->spwndParent) && (monitor = UserGetPrimaryMonitor()))
+        rc = monitor->rcMonitor;
+    else if (Window->spwndParent)
         IntGetClientRect(Window->spwndParent, &rc);
 
     UserGetWindowBorders(Window, adjustedStyle & ~WS_MINIMIZE, exstyle, &Borders, TRUE);
@@ -1084,7 +1086,8 @@ co_WinPosGetMinMaxInfo(PWND Window, POINT* MaxSize, POINT* MaxPos,
     co_IntSendSystemMessage(UserHMGetHandle(Window), WM_GETMINMAXINFO, 0, (LPARAM)&MinMax);
 
     /* if the app didn't change the values, adapt them for the current monitor */
-    if ((monitor = UserGetPrimaryMonitor()))
+    if ((monitor = UserMonitorFromRect((style & WS_MINIMIZE) ? (PRECTL)&Window->InternalPos.NormalRect : (PRECTL)&Window->rcWindow,
+                                       MONITOR_DEFAULTTONEAREST)))
     {
         RECT rc_work;
 

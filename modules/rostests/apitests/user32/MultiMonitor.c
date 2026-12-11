@@ -10,8 +10,10 @@
 #include <winreg.h>
 #include "../../../../subsystems/win/win32k/gdi/eng/displayattach.h"
 #include "../../../../subsystems/win/win32k/gdi/eng/multilayout.h"
+#include "../../../../subsystems/win/win32k/user/ntuser/multiwork.h"
 
 #define MAX_MONITORS 16
+#define SNAP_RELEASE_SLACK_TEST 12
 #define PROBE_COLOR RGB(0x12, 0x9A, 0x56)
 
 static LONG (WINAPI *pGetDisplayConfigBufferSizes)(UINT32, UINT32 *, UINT32 *);
@@ -837,6 +839,40 @@ CountActiveTarget(LUID AdapterId, UINT32 TargetId)
     return Active;
 }
 
+/* A window maximizes onto the work area of the monitor it is on */
+static void
+TestMaximizeOnMonitor(LONG x)
+{
+    MONITORINFO Info;
+    HMONITOR Monitor;
+    POINT pt;
+    RECT Window;
+    HWND Wnd;
+
+    pt.x = x;
+    pt.y = 100;
+    Monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONULL);
+    ok(Monitor != NULL && Monitor != MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY), "no other monitor at x %ld\n", x);
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    if (Monitor == NULL || !GetMonitorInfoW(Monitor, &Info))
+        return;
+    Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, x, 100, 300, 200, NULL, NULL, NULL, NULL);
+    ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    if (Wnd == NULL)
+        return;
+    ShowWindow(Wnd, SW_SHOWMAXIMIZED);
+    GetWindowRect(Wnd, &Window);
+    ok(MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL) == Monitor, "the window maximized onto another monitor: %s\n",
+       wine_dbgstr_rect(&Window));
+    ok(Window.left <= Info.rcWork.left && Window.right >= Info.rcWork.right && Window.left > Info.rcWork.left - 20 &&
+       Window.right < Info.rcWork.right + 20, "maximized to %s, the work area is %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&Info.rcWork));
+    ok(Window.bottom >= Info.rcWork.bottom && Window.bottom < Info.rcWork.bottom + 20, "maximized to %s, the work area is %s\n",
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Info.rcWork));
+    DestroyWindow(Wnd);
+}
+
 #define LAYOUT_EXTEND  0
 #define LAYOUT_PRIMARY 1
 #define LAYOUT_CLONE   2
@@ -1018,6 +1054,8 @@ TestSetDisplayConfigExtend(ULONG Layout)
             ok(DeviceState(SourceName.viewGdiDeviceName) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, "%ls is not on the desktop\n",
                SourceName.viewGdiDeviceName);
         }
+        if (Layout == LAYOUT_EXTEND)
+            TestMaximizeOnMonitor(Modes[ActiveModeCount].sourceMode.position.x + 100);
         if (Layout == LAYOUT_PRIMARY)
         {
             ZeroMemory(&Info, sizeof(Info));
@@ -1239,6 +1277,54 @@ TestBootLayoutRepair(void)
     ok_int(MultiLayoutValid(Overlap, 2), TRUE);
 }
 
+/* A dragged window crosses an edge another monitor continues and snaps only at the outer edges */
+static void
+TestSnapEdges(void)
+{
+    RECT Monitors[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } };
+    RECT Work[2] = { { 0, 0, 1920, 1040 }, { 1920, 0, 3840, 1040 } };
+    RECT Left[2] = { { 0, 0, 1920, 1080 }, { -1920, 0, 0, 1080 } };
+    RECT LeftWork[2] = { { 0, 0, 1920, 1040 }, { -1920, 0, 0, 1080 } };
+    RECT Short[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 2944, 600 } };
+    RECT Bounds;
+    POINT pt;
+
+    pt.x = 1919; pt.y = 500;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTNOWHERE);
+    pt.x = 1920;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTNOWHERE);
+    pt.x = 3839;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTRIGHT);
+    pt.x = 0;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTLEFT);
+    pt.x = 2500; pt.y = 0;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTTOP);
+    pt.x = 1910; pt.y = 500;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, SNAP_RELEASE_SLACK_TEST), HTNOWHERE);
+    pt.x = 3830;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, SNAP_RELEASE_SLACK_TEST), HTRIGHT);
+    pt.x = 5000;
+    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTNOWHERE);
+
+    pt.x = -1920; pt.y = 300;
+    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTLEFT);
+    pt.x = -1;
+    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTNOWHERE);
+    pt.x = 0;
+    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTNOWHERE);
+    pt.x = 1919;
+    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTRIGHT);
+
+    pt.x = 1919; pt.y = 800;
+    ok_int(MultiWorkSnapEdge(Short, Short, 2, pt, 0), HTRIGHT);
+    pt.y = 300;
+    ok_int(MultiWorkSnapEdge(Short, Short, 2, pt, 0), HTNOWHERE);
+
+    MultiWorkBounds(LeftWork, 2, &Bounds);
+    ok(Bounds.left == -1920 && Bounds.top == 0 && Bounds.right == 1920 && Bounds.bottom == 1080,
+       "a dragged window may go over %s\n", wine_dbgstr_rect(&Bounds));
+}
+
 static void
 TestMonitorLeaves(void)
 {
@@ -1278,6 +1364,7 @@ START_TEST(MultiMonitor)
     TestSavedDisplayWithoutMonitor();
     TestBootLayoutRepair();
     TestMonitorLeaves();
+    TestSnapEdges();
     TestNewDisplayExtends();
     ZeroMemory(&List, sizeof(List));
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());

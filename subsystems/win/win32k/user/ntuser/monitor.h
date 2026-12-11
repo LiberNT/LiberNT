@@ -34,5 +34,6 @@ PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev);
 PMONITOR NTAPI UserMonitorFromRect(PRECTL,DWORD);
 PMONITOR FASTCALL UserMonitorFromPoint(POINT,DWORD);
 UINT NTAPI UserGetMonitorRects(PRECTL,UINT);
+UINT NTAPI UserGetMonitorWorkRects(PRECT,PRECT,UINT);
 
 /* EOF */

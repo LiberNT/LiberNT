@@ -8,6 +8,7 @@
 
 #include <win32k.h>
 #include <windowsx.h>
+#include "multiwork.h"
 
 DBG_DEFAULT_CHANNEL(UserDefwnd);
 
@@ -353,13 +354,16 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    }
    else
    {
-      if (!(ExStyle & WS_EX_TOPMOST))
+      RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+      UINT cMonitors = UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS);
+
+      if (cMonitors == 0)
       {
-        UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
+        RECTL_vSetRect(&mouseRect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
       }
       else
       {
-        RECTL_vSetRect(&mouseRect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
+        MultiWorkBounds((ExStyle & WS_EX_TOPMOST) ? Monitors : Work, cMonitors, &mouseRect);
       }
       unmodRect = sizingRect;
    }
@@ -1826,10 +1830,16 @@ NC_HandleNCLButtonDblClk(PWND pWnd, WPARAM wParam, LPARAM lParam)
     {
       RECT sizingRect = pWnd->rcWindow, mouseRect;
 
+      PMONITOR pMonitor;
+
       if (pWnd->ExStyle & WS_EX_MDICHILD)
           break;
 
-      UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
+      pMonitor = UserMonitorFromRect((PRECTL)&pWnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+      if (pMonitor != NULL)
+          mouseRect = pMonitor->rcWork;
+      else
+          UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
 
       co_WinPosSetWindowPos(pWnd,
                             NULL,
