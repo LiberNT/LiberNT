@@ -3680,6 +3680,29 @@ co_WinPosUpdateMaximized(PWND Wnd)
 }
 
 BOOL FASTCALL
+co_WinPosMoveOntoMonitor(PWND Wnd)
+{
+   RECTL Window, Work;
+   PMONITOR Monitor;
+   LONG Width, Height, X, Y;
+
+   ASSERT_REFS_CO(Wnd);
+   if (Wnd->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD))
+      return co_WinPosUpdateMaximized(Wnd);
+   Window = Wnd->rcWindow;
+   if (UserMonitorFromRect(&Window, MONITOR_DEFAULTTONULL) != NULL ||
+       (Monitor = UserMonitorFromRect(&Window, MONITOR_DEFAULTTONEAREST)) == NULL)
+      return FALSE;
+   Work = Monitor->rcWork;
+   ASSERT(Work.right > Work.left && Work.bottom > Work.top);
+   Width = min(Window.right - Window.left, Work.right - Work.left);
+   Height = min(Window.bottom - Window.top, Work.bottom - Work.top);
+   X = max(Work.left, min(Window.left, Work.right - Width));
+   Y = max(Work.top, min(Window.top, Work.bottom - Height));
+   return co_WinPosSetWindowPos(Wnd, NULL, X, Y, Width, Height, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+BOOL FASTCALL
 co_WinPosUpdateFrame(PWND Wnd, INT Caption, INT Menu, INT Border)
 {
    UINT Flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOZORDER;

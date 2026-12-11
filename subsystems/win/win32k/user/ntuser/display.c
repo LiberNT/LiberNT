@@ -1016,6 +1016,46 @@ UserSetDisplayOnDesktop(
                              &ulOnDesktop, sizeof(ulOnDesktop), NULL, 0, &cbReturned);
 }
 
+/* The top-level windows of the input desktop that are mostly on a monitor */
+static HWND *
+UserListWindowsOnMonitor(
+    _In_opt_ PMONITOR pMonitor)
+{
+    PWND pwndDesktop = UserGetInputDesktopWindow(), pwnd;
+    HWND *phwnd;
+    ULONG i, cKept = 0;
+
+    if (pMonitor == NULL || pwndDesktop == NULL || (phwnd = IntWinListChildren(pwndDesktop)) == NULL)
+        return NULL;
+    for (i = 0; phwnd[i]; i++)
+    {
+        pwnd = UserGetWindowObject(phwnd[i]);
+        if (pwnd != NULL && !(pwnd->style & (WS_MINIMIZE | WS_CHILD)) &&
+            UserMonitorFromRect(&pwnd->rcWindow, MONITOR_DEFAULTTONULL) == pMonitor)
+        {
+            phwnd[cKept++] = phwnd[i];
+        }
+    }
+    phwnd[cKept] = NULL;
+    return phwnd;
+}
+
+static VOID
+UserMoveWindowsOntoMonitors(
+    _In_opt_ HWND *phwnd)
+{
+    ULONG i;
+
+    if (phwnd == NULL)
+        return;
+    for (i = 0; phwnd[i]; i++)
+    {
+        if (UserGetWindowObject(phwnd[i]) != NULL)
+            co_IntSendMessageNoWait(phwnd[i], WM_ASYNC_UPDATEMAXIMIZED, TRUE, 0);
+    }
+    ExFreePoolWithTag(phwnd, USERTAG_WINDOWLIST);
+}
+
 static BOOL
 UserDetachDisplay(
     _In_ PPDEVOBJ ppdevDisplay)
@@ -1023,11 +1063,13 @@ UserDetachDisplay(
     PPDEVOBJ ppdevGlobal, ppdevRemaining;
     PVOID pvOldCursor;
     BOOL bSingle, bSuccess;
+    HWND *phwndStranded;
 
     ASSERT(gpmdev != NULL);
     ASSERT(gpmdev->cDev > 1);
     ppdevGlobal = gpmdev->ppdevGlobal;
     bSingle = gpmdev->cDev == 2;
+    phwndStranded = UserListWindowsOnMonitor(UserGetMonitorFromHDev((HDEV)ppdevDisplay));
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bDetachDisplay(&gpmdev, ppdevDisplay, &ppdevRemaining);
@@ -1036,7 +1078,11 @@ UserDetachDisplay(
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
     if (!bSuccess)
+    {
+        if (phwndStranded != NULL)
+            ExFreePoolWithTag(phwndStranded, USERTAG_WINDOWLIST);
         return FALSE;
+    }
 
     ASSERT(gpmdev->ppdevGlobal == ppdevGlobal);
     ASSERT(bSingle == (gpmdev->cDev == 1));
@@ -1046,6 +1092,7 @@ UserDetachDisplay(
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevRemaining, (HDEV)ppdevGlobal);
     UserDisplayChangeDone();
+    UserMoveWindowsOntoMonitors(phwndStranded);
     return TRUE;
 }
 

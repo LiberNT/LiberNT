@@ -565,9 +565,11 @@ TestAttachDetach(void)
     DISPLAY_DEVICEW Device;
     DEVMODEW Original, Detach;
     POINT Center;
-    RECT Desktop;
+    RECT Desktop, Rect;
     DWORD Index;
     LONG Result;
+    HWND Window;
+    MSG Message;
     int Monitors = GetSystemMetrics(SM_CMONITORS);
     BOOL Found = FALSE;
 
@@ -589,6 +591,9 @@ TestAttachDetach(void)
     ok(EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Original), "%ls has no current settings\n", Device.DeviceName);
     Center.x = Original.dmPosition.x + (LONG)Original.dmPelsWidth / 2;
     Center.y = Original.dmPosition.y + (LONG)Original.dmPelsHeight / 2;
+    Window = CreateWindowExW(0, L"STATIC", L"MultiMonitor", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             Center.x - 100, Center.y - 100, 200, 200, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
 
     ZeroMemory(&Detach, sizeof(Detach));
     Detach.dmSize = sizeof(Detach);
@@ -603,6 +608,13 @@ TestAttachDetach(void)
        "%ls is still attached: %#lx\n", Device.DeviceName, Device.StateFlags);
     ok(GetWindowRect(GetDesktopWindow(), &Desktop) && Desktop.right - Desktop.left == GetSystemMetrics(SM_CXVIRTUALSCREEN),
        "the desktop window is %s after the detach\n", wine_dbgstr_rect(&Desktop));
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+    ok(Window != NULL && MonitorFromWindow(Window, MONITOR_DEFAULTTONULL) != NULL,
+       "a window of the detached display stays off every monitor at %s\n",
+       Window != NULL && GetWindowRect(Window, &Rect) ? wine_dbgstr_rect(&Rect) : "?");
+    if (Window != NULL)
+        DestroyWindow(Window);
 
     Original.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     Result = ApplyStored(Device.DeviceName, &Original);
