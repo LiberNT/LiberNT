@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #define MAX_DISPLAYS 16
+#define EXTENDED_DISPLAYS_KEY L"Software\\LiberNT\\SystemSettings\\ExtendedDisplays"
 
 typedef struct _DISPLAY
 {
@@ -146,6 +147,42 @@ TestExtend(ULONG Count)
     }
 }
 
+/* Extend brings back the layout the displays had the last time they were extended, main display included */
+static void
+TestExtendRestoresLayout(ULONG Count, ULONG Main, ULONG Other)
+{
+    DISPLAY Extended[MAX_DISPLAYS], Displays[MAX_DISPLAYS];
+    WCHAR Arguments[32];
+    ULONG Index, Round;
+
+    ok(Arrange(L"extend") == ERROR_SUCCESS, "extending the displays failed\n");
+    wsprintfW(Arguments, L"main %lu", Other + 1);
+    ok(Arrange(Arguments) == ERROR_SUCCESS, "making display %lu the main one failed\n", Other + 1);
+    ok(ConnectedDisplays(Extended) == Count, "the connected displays changed\n");
+    ok(Extended[Other].State & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls is not the main display\n", Extended[Other].Name);
+    for (Round = 0; Round < 2; Round++)
+    {
+        wsprintfW(Arguments, Round == 0 ? L"duplicate %lu" : L"only %lu", Main + 1);
+        ok(Arrange(Arguments) == ERROR_SUCCESS, "%ls failed\n", Arguments);
+        ok(Arrange(L"extend") == ERROR_SUCCESS, "extending the displays after %ls failed\n", Arguments);
+        ok(ConnectedDisplays(Displays) == Count, "the connected displays changed\n");
+        for (Index = 0; Index < Count; Index++)
+        {
+            ok((Displays[Index].State & DISPLAY_DEVICE_PRIMARY_DEVICE) == (Extended[Index].State & DISPLAY_DEVICE_PRIMARY_DEVICE),
+               "after %ls and extend, %ls is %sthe main display\n", Arguments, Displays[Index].Name,
+               (Displays[Index].State & DISPLAY_DEVICE_PRIMARY_DEVICE) ? "" : "not ");
+            ok(Displays[Index].Mode.dmPosition.x == Extended[Index].Mode.dmPosition.x &&
+               Displays[Index].Mode.dmPosition.y == Extended[Index].Mode.dmPosition.y &&
+               Displays[Index].Mode.dmPelsWidth == Extended[Index].Mode.dmPelsWidth &&
+               Displays[Index].Mode.dmPelsHeight == Extended[Index].Mode.dmPelsHeight,
+               "after %ls and extend, %ls shows %lux%lu at (%ld,%ld), not %lux%lu at (%ld,%ld)\n", Arguments,
+               Displays[Index].Name, Displays[Index].Mode.dmPelsWidth, Displays[Index].Mode.dmPelsHeight,
+               Displays[Index].Mode.dmPosition.x, Displays[Index].Mode.dmPosition.y, Extended[Index].Mode.dmPelsWidth,
+               Extended[Index].Mode.dmPelsHeight, Extended[Index].Mode.dmPosition.x, Extended[Index].Mode.dmPosition.y);
+        }
+    }
+}
+
 static void
 TestMakeMain(ULONG Count, ULONG Main)
 {
@@ -252,6 +289,8 @@ START_TEST(DisplayArrangement)
 {
     DISPLAY Displays[MAX_DISPLAYS];
     ULONG Count, Index, Main = 0, Attached = 0;
+    HKEY Key;
+    BOOL Remembered;
 
     Count = ConnectedDisplays(Displays);
     if (Count < 2)
@@ -267,12 +306,17 @@ START_TEST(DisplayArrangement)
             Main = Index;
     }
 
+    Remembered = RegOpenKeyExW(HKEY_CURRENT_USER, EXTENDED_DISPLAYS_KEY, 0, KEY_READ, &Key) == ERROR_SUCCESS;
+    if (Remembered)
+        RegCloseKey(Key);
+
     TestDuplicate(Count);
     TestExtend(Count);
     TestDuplicateFrom(Count, Main == 0 ? 1 : 0);
     TestExtend(Count);
     TestDuplicateFrom(Count, Main);
     TestExtend(Count);
+    TestExtendRestoresLayout(Count, Main, Main == 0 ? 1 : 0);
     TestMakeMain(Count, Main == 0 ? 1 : 0);
     TestMakeMain(Count, Main);
     TestScale(Count, Main == 0 ? 1 : 0);
@@ -280,4 +324,6 @@ START_TEST(DisplayArrangement)
     TestShowOnly(Count, Main);
     if (Attached == Count)
         ok(Arrange(L"extend") == ERROR_SUCCESS, "restoring the extended desktop failed\n");
+    if (!Remembered)
+        RegDeleteKeyW(HKEY_CURRENT_USER, EXTENDED_DISPLAYS_KEY);
 }
