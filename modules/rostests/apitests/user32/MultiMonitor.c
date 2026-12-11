@@ -873,6 +873,146 @@ TestMaximizeOnMonitor(LONG x)
     DestroyWindow(Wnd);
 }
 
+/* The display that stays when the main one leaves, unmoved, is the primary at the origin and windows maximize onto it; nothing is saved */
+static void
+TestMainDisplayLeaves(void)
+{
+    DISPLAY_DEVICEW Device, Main, Other;
+    DEVMODEW MainMode, OtherMode, Change;
+    MONITORINFOEXW Info;
+    HMONITOR Monitor = NULL;
+    HWND Wnd;
+    RECT Work = { 0, 0, 0, 0 }, Window;
+    DWORD Index;
+    LONG Result;
+    int Joined = 0;
+    BOOL HaveMain = FALSE, HaveOther = FALSE, HaveInfo = FALSE;
+
+    ZeroMemory(&Main, sizeof(Main));
+    ZeroMemory(&Other, sizeof(Other));
+    for (Index = 0; Index < 64; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        if (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+        {
+            if (!HaveMain && (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+            {
+                Main = Device;
+                HaveMain = TRUE;
+            }
+            else if (!HaveOther)
+            {
+                Other = Device;
+                HaveOther = TRUE;
+            }
+        }
+        else if (Other.DeviceName[0] == 0 && !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+        {
+            Other = Device;
+        }
+    }
+    if (!HaveMain)
+    {
+        skip("no main display on the desktop\n");
+        return;
+    }
+    ZeroMemory(&MainMode, sizeof(MainMode));
+    MainMode.dmSize = sizeof(MainMode);
+    if (!EnumDisplaySettingsW(Main.DeviceName, ENUM_CURRENT_SETTINGS, &MainMode))
+    {
+        skip("%ls has no current settings\n", Main.DeviceName);
+        return;
+    }
+    MainMode.dmFields |= DM_POSITION;
+
+    ZeroMemory(&OtherMode, sizeof(OtherMode));
+    OtherMode.dmSize = sizeof(OtherMode);
+    OtherMode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    if (!HaveOther)
+    {
+        if (Other.DeviceName[0] == 0)
+        {
+            skip("one display: no other display to stay\n");
+            return;
+        }
+        OtherMode.dmPosition.x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        OtherMode.dmPelsWidth = 1024;
+        OtherMode.dmPelsHeight = 768;
+        OtherMode.dmBitsPerPel = 32;
+        Result = ChangeDisplaySettingsExW(Other.DeviceName, &OtherMode, NULL, 0, NULL);
+        if (Result != DISP_CHANGE_SUCCESSFUL)
+        {
+            skip("%ls does not join the desktop for the session: %ld\n", Other.DeviceName, Result);
+            return;
+        }
+        Joined = 1;
+    }
+    else
+    {
+        if (!EnumDisplaySettingsW(Other.DeviceName, ENUM_CURRENT_SETTINGS, &OtherMode))
+        {
+            skip("%ls has no current settings\n", Other.DeviceName);
+            return;
+        }
+        OtherMode.dmFields |= DM_POSITION;
+    }
+
+    ZeroMemory(&Change, sizeof(Change));
+    Change.dmSize = sizeof(Change);
+    Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Result = ChangeDisplaySettingsExW(Main.DeviceName, &Change, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching the main display %ls returned %ld\n", Main.DeviceName, Result);
+    ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors after the main display left\n", GetSystemMetrics(SM_CMONITORS));
+
+    if (Result == DISP_CHANGE_SUCCESSFUL)
+    {
+        ZeroMemory(&Info, sizeof(Info));
+        Info.cbSize = sizeof(Info);
+        Monitor = MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY);
+        HaveInfo = Monitor != NULL && GetMonitorInfoW(Monitor, (MONITORINFO *)&Info);
+        ok(HaveInfo, "the primary monitor has no information: %lu\n", GetLastError());
+        if (HaveInfo)
+        {
+            Work = Info.rcWork;
+            ok(!lstrcmpiW(Info.szDevice, Other.DeviceName), "the primary monitor is %ls after %ls left, expected %ls\n",
+               Info.szDevice, Main.DeviceName, Other.DeviceName);
+            ok(Info.rcMonitor.left == 0 && Info.rcMonitor.top == 0,
+               "the primary monitor %ls stays at %s after the main display left, expected at the origin\n", Info.szDevice,
+               wine_dbgstr_rect(&Info.rcMonitor));
+            ok(DeviceState(Other.DeviceName) & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls is not the primary device after %ls left\n",
+               Other.DeviceName, Main.DeviceName);
+        }
+
+        Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, OtherMode.dmPosition.x + 50, OtherMode.dmPosition.y + 50,
+                              300, 200, NULL, NULL, NULL, NULL);
+        ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+        if (Wnd != NULL)
+        {
+            ShowWindow(Wnd, SW_SHOWMAXIMIZED);
+            GetWindowRect(Wnd, &Window);
+            ok(HaveInfo && MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL) == Monitor,
+               "the window maximized to %s, which is not the primary monitor %s\n", wine_dbgstr_rect(&Window),
+               wine_dbgstr_rect(&Info.rcMonitor));
+            ok(Window.left <= Work.left && Window.left > Work.left - 20 && Window.right >= Work.right &&
+               Window.right < Work.right + 20 && Window.top <= Work.top && Window.top > Work.top - 20 &&
+               Window.bottom >= Work.bottom && Window.bottom < Work.bottom + 20,
+               "the window maximized to %s, the work area of %ls is %s\n", wine_dbgstr_rect(&Window), Other.DeviceName,
+               wine_dbgstr_rect(&Work));
+            DestroyWindow(Wnd);
+        }
+    }
+
+    Result = ChangeDisplaySettingsExW(Main.DeviceName, &MainMode, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "attaching the main display %ls again returned %ld\n", Main.DeviceName, Result);
+    Result = ChangeDisplaySettingsExW(Other.DeviceName, Joined ? &Change : &OtherMode, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "%ls %s returned %ld\n", Other.DeviceName, Joined ? "leaving again" : "moving back",
+       Result);
+}
+
 #define LAYOUT_EXTEND  0
 #define LAYOUT_PRIMARY 1
 #define LAYOUT_CLONE   2
@@ -1399,6 +1539,31 @@ TestPickDuplicatedMonitor(void)
 }
 
 static void
+TestMaximizeOffOrigin(void)
+{
+    RECT Work = { 1920, 0, 3840, 1040 }, Left = { -1280, 0, 0, 984 };
+    SIZE Borders = { 8, 8 };
+    POINT DefaultSize = { 1920 + 16, 1080 + 16 }, DefaultPosition = { 1920 - 8, -8 }, Size, Position;
+    POINT AppSize = { 800, 600 }, AppPosition = { 100, 100 };
+
+    Size = DefaultSize;
+    Position = DefaultPosition;
+    MultiWorkAdaptMaximized(&Work, &Borders, &DefaultSize, &DefaultPosition, &Size, &Position);
+    ok(Position.x == 1912 && Position.y == -8 && Size.x == 1936 && Size.y == 1056,
+       "a window maximized on the primary at (1920,0) went to (%ld,%ld) size %ldx%ld\n", Position.x, Position.y, Size.x, Size.y);
+    Size = DefaultSize;
+    Position = DefaultPosition;
+    MultiWorkAdaptMaximized(&Left, &Borders, &DefaultSize, &DefaultPosition, &Size, &Position);
+    ok(Position.x == -1288 && Position.y == -8 && Size.x == 1296 && Size.y == 1000,
+       "a window maximized on the monitor at (-1280,0) went to (%ld,%ld) size %ldx%ld\n", Position.x, Position.y, Size.x, Size.y);
+    Size = AppSize;
+    Position = AppPosition;
+    MultiWorkAdaptMaximized(&Work, &Borders, &DefaultSize, &DefaultPosition, &Size, &Position);
+    ok(Position.x == 100 && Position.y == 100 && Size.x == 800 && Size.y == 600,
+       "the size and place an application chose changed to (%ld,%ld) %ldx%ld\n", Position.x, Position.y, Size.x, Size.y);
+}
+
+static void
 TestMonitorLeaves(void)
 {
     RECTL PrimaryGone[2] = { { 0, 0, 1920, 1080 }, { -1920, 0, 0, 1080 } };
@@ -1410,7 +1575,8 @@ TestMonitorLeaves(void)
     RECTL Both[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } };
 
     ok_int(MultiLayoutWithout(PrimaryGone, 2, FirstLeaves), 1);
-    ok(PrimaryGone[1].left == -1920 && PrimaryGone[1].right == 0, "the last display keeps its rect: %ld\n", PrimaryGone[1].left);
+    ok(PrimaryGone[1].left == 0 && PrimaryGone[1].top == 0 && PrimaryGone[1].right == 1920 && PrimaryGone[1].bottom == 1080,
+       "the last display stays at (%ld,%ld), not at the origin\n", PrimaryGone[1].left, PrimaryGone[1].top);
 
     ok_int(MultiLayoutWithout(MiddleGone, 3, FirstLeaves), 2);
     ok(MiddleGone[1].left == 0 && MiddleGone[1].right == 1280, "display nearest the origin becomes primary: %ld\n", MiddleGone[1].left);
@@ -1439,6 +1605,7 @@ START_TEST(MultiMonitor)
     TestNewDisplayDuplicates();
     TestCloneModeChoice();
     TestMonitorLeaves();
+    TestMaximizeOffOrigin();
     TestSnapEdges();
     TestPickDuplicatedMonitor();
     TestNewDisplayExtends();
@@ -1481,6 +1648,7 @@ START_TEST(MultiMonitor)
     TestAttachDetach();
     TestDetachedDisplay();
     TestDisplayDcAfterDetach();
+    TestMainDisplayLeaves();
     TestSetDisplayConfigExtend(LAYOUT_EXTEND);
     TestSetDisplayConfigExtend(LAYOUT_PRIMARY);
     TestSetDisplayConfigExtend(LAYOUT_CLONE);
