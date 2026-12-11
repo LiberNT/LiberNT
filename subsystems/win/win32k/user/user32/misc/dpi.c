@@ -69,6 +69,7 @@ NtUserCallTwoParam(DWORD_PTR Param1, DWORD_PTR Param2, DWORD Routine);
 #define HWND_ROUTINE_ROS_ENABLENCDPISCALING 0x1010
 #define TWOPARAM_ROUTINE_ROS_GETMONITORDPI 0x1011
 #define TWOPARAM_ROUTINE_ROS_SETMONITORDPI 0x1012
+#define HWND_ROUTINE_ROS_GETWINDOWDPI 0x1013
 
 static volatile LONG DpiCacheContextSlot = TLS_OUT_OF_INDEXES;
 static volatile LONG DpiCacheGenerationSlot = TLS_OUT_OF_INDEXES;
@@ -493,6 +494,9 @@ GetDpiForWindow(
     {
         return USER_DEFAULT_SCREEN_DPI;
     }
+
+    if (GetAwarenessFromDpiAwarenessContext(Context) == DPI_AWARENESS_PER_MONITOR_AWARE)
+        return (UINT)NtUserCallHwnd(hWnd, HWND_ROUTINE_ROS_GETWINDOWDPI);
 
     return GetRawSystemDpi();
 }

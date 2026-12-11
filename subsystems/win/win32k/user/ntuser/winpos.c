@@ -3085,6 +3085,11 @@ co_WinPosBatchChanged(PWINPOS_ENTRY Entry)
       co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
    }
 
+   if (Window && IntIsWindow(WinPos.hwnd) &&
+       (WinPos.flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE))
+   {
+      co_UserDpiFollowMonitor(Window);
+   }
 }
 
 static BOOL FASTCALL
