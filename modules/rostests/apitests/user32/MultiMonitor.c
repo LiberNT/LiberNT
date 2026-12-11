@@ -856,6 +856,42 @@ CountActiveTarget(LUID AdapterId, UINT32 TargetId)
     return Active;
 }
 
+/* A click reaches a window in its client coordinates when a display lies left of the primary */
+static void
+TestMouseClientCoordinates(void)
+{
+    HWND Window;
+    MSG Msg;
+    POINT Click = { 150, 160 };
+    BOOL Received = FALSE;
+
+    ok(GetSystemMetrics(SM_XVIRTUALSCREEN) < 0, "no display left of the primary, the desktop starts at %d\n",
+       GetSystemMetrics(SM_XVIRTUALSCREEN));
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", NULL, WS_POPUP | WS_VISIBLE | SS_NOTIFY, 100, 100, 200, 200,
+                             NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "no window\n");
+    if (Window == NULL)
+        return;
+    SetForegroundWindow(Window);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+    ok(SetCursorPos(Click.x, Click.y), "could not put the cursor at (%ld,%ld)\n", Click.x, Click.y);
+    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    while (!Received && GetMessageW(&Msg, NULL, 0, 0))
+    {
+        if (Msg.hwnd == Window && Msg.message == WM_LBUTTONDOWN)
+        {
+            Received = TRUE;
+            ok((SHORT)LOWORD(Msg.lParam) == Click.x - 100 && (SHORT)HIWORD(Msg.lParam) == Click.y - 100,
+               "a click at (%ld,%ld) reached the window at client (%d,%d), expected (%ld,%ld)\n", Click.x, Click.y,
+               (SHORT)LOWORD(Msg.lParam), (SHORT)HIWORD(Msg.lParam), Click.x - 100, Click.y - 100);
+        }
+        DispatchMessageW(&Msg);
+    }
+    DestroyWindow(Window);
+}
+
 /* A window maximizes onto the work area of the monitor it is on */
 static void
 TestMaximizeOnMonitor(LONG x)
@@ -1467,6 +1503,7 @@ TestSetDisplayConfigExtend(ULONG Layout)
                SourceName.viewGdiDeviceName);
             ok(GetSystemMetrics(SM_CXSCREEN) == 1024, "SM_CXSCREEN is %d with %ls primary\n", GetSystemMetrics(SM_CXSCREEN),
                SourceName.viewGdiDeviceName);
+            TestMouseClientCoordinates();
         }
 
         Result = pSetDisplayConfig(ActiveCount, Active, ActiveModeCount, ActiveModes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG |
