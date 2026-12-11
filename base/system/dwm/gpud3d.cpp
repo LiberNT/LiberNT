@@ -1396,6 +1396,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         Request.Window = (ULONGLONG)(ULONG_PTR)Output.Window;
         Request.Width = Width;
         Request.Height = Height;
+        lstrcpynW(Request.Device, Layout.Device[Monitor], ARRAYSIZE(Request.Device));
         const char *Failed = NULL;
         LONG Claim = 0;
         if (Output.Window == NULL || !SetPropW(Output.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1))
@@ -2289,6 +2290,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
     Output.Width = OutputWidth;
     Output.Height = OutputHeight;
+    lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
     if (!SetPropW(State.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1) ||
         (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) < 0)
     {
@@ -2565,6 +2567,7 @@ DwmD3dResize(LONG Width, LONG Height)
         Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
         Output.Width = OutputWidth;
         Output.Height = OutputHeight;
+        lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
         State.Registered = (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
         Success = State.Registered &&
             Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");

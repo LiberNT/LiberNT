@@ -545,6 +545,7 @@ typedef struct _DWM_GPU_OUTPUT
     ULONGLONG Window;
     ULONG Width;
     ULONG Height;
+    WCHAR Device[32];
 } DWM_GPU_OUTPUT, *PDWM_GPU_OUTPUT;
 
 /* Version 1 also serves as runtime-private metadata for a linear D3DKMT

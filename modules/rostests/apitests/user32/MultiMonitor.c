@@ -1328,6 +1328,22 @@ TestSnapEdges(void)
 }
 
 static void
+TestPickDuplicatedMonitor(void)
+{
+    RECT Monitors[3] = { { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 1024 } };
+    const WCHAR *Names[3] = { L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY2", L"\\\\.\\DISPLAY3" };
+    RECT Whole = { 0, 0, 1920, 1080 }, Right = { 1920, 0, 3200, 1024 }, Across = { 1800, 0, 3000, 1024 }, Away = { 5000, 0, 6000, 100 };
+
+    ok_int(MultiWorkPickMonitor(Monitors, Names, 3, &Whole, L"\\\\.\\DISPLAY2"), 1);
+    ok_int(MultiWorkPickMonitor(Monitors, Names, 3, &Whole, L"\\\\.\\display1"), 0);
+    ok_int(MultiWorkPickMonitor(Monitors, Names, 3, &Whole, L""), 0);
+    ok_int(MultiWorkPickMonitor(Monitors, Names, 3, &Whole, NULL), 0);
+    ok_int(MultiWorkPickMonitor(Monitors, Names, 3, &Right, L"\\\\.\\DISPLAY9"), 2);
+    ok_int(MultiWorkPickMonitor(Monitors, Names, 3, &Across, NULL), 2);
+    ok(MultiWorkPickMonitor(Monitors, Names, 3, &Away, NULL) == MULTI_WORK_NO_MONITOR, "a window off every monitor picked one\n");
+}
+
+static void
 TestMonitorLeaves(void)
 {
     RECTL PrimaryGone[2] = { { 0, 0, 1920, 1080 }, { -1920, 0, 0, 1080 } };
@@ -1367,6 +1383,7 @@ START_TEST(MultiMonitor)
     TestBootLayoutRepair();
     TestMonitorLeaves();
     TestSnapEdges();
+    TestPickDuplicatedMonitor();
     TestNewDisplayExtends();
     ZeroMemory(&List, sizeof(List));
     ok(EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&List), "EnumDisplayMonitors failed with %lu\n", GetLastError());

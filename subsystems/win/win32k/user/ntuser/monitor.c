@@ -396,6 +396,30 @@ UserGetSnapWorkArea(
                              prcWork);
 }
 
+PMONITOR
+NTAPI
+UserMonitorFromDevice(
+    _In_opt_ PCWSTR Device,
+    _In_ const RECT *prcWindow)
+{
+    PMONITOR Monitor, Monitors[MULTI_WORK_MAX_MONITORS];
+    RECT Rects[MULTI_WORK_MAX_MONITORS];
+    const WCHAR *Names[MULTI_WORK_MAX_MONITORS];
+    PPDEVOBJ ppdev;
+    ULONG Count = 0, Index;
+
+    for (Monitor = gMonitorList; Monitor != NULL && Count < MULTI_WORK_MAX_MONITORS; Monitor = Monitor->pMonitorNext)
+    {
+        ppdev = (PPDEVOBJ)Monitor->hDev;
+        Monitors[Count] = Monitor;
+        Rects[Count] = Monitor->rcMonitor;
+        Names[Count] = (ppdev != NULL && ppdev->pGraphicsDevice != NULL) ? ppdev->pGraphicsDevice->szWinDeviceName : NULL;
+        Count++;
+    }
+    Index = MultiWorkPickMonitor(Rects, Names, Count, prcWindow, Device);
+    return (Index < Count) ? Monitors[Index] : UserGetPrimaryMonitor();
+}
+
 /* IntGetMonitorsFromRect
  *
  * Returns a list of monitor handles/rectangles. The rectangles in the list are

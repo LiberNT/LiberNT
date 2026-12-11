@@ -7,6 +7,7 @@
 #pragma once
 
 #define MULTI_WORK_MAX_MONITORS 16
+#define MULTI_WORK_NO_MONITOR   0xFFFFFFFFu
 
 static __inline BOOL
 MultiWorkHolds(const RECT *Rect, LONG x, LONG y)
@@ -42,6 +43,35 @@ MultiWorkOtherHolds(const RECT *Monitors, ULONG Count, ULONG Skip, LONG x, LONG 
             return TRUE;
     }
     return FALSE;
+}
+
+/* Duplicated displays share a rectangle, so the display's name decides before the overlap does */
+static __inline ULONG
+MultiWorkPickMonitor(const RECT *Monitors, const WCHAR *const *Names, ULONG Count, const RECT *Window, const WCHAR *Device)
+{
+    ULONG i, Best = MULTI_WORK_NO_MONITOR;
+    LONGLONG BestArea = 0;
+    RECT Part;
+
+    for (i = 0; Device != NULL && Device[0] != 0 && i < Count; i++)
+    {
+        if (Names[i] != NULL && _wcsicmp(Names[i], Device) == 0)
+            return i;
+    }
+    for (i = 0; i < Count; i++)
+    {
+        Part.left = max(Monitors[i].left, Window->left);
+        Part.top = max(Monitors[i].top, Window->top);
+        Part.right = min(Monitors[i].right, Window->right);
+        Part.bottom = min(Monitors[i].bottom, Window->bottom);
+        if (Part.right > Part.left && Part.bottom > Part.top &&
+            (LONGLONG)(Part.right - Part.left) * (Part.bottom - Part.top) > BestArea)
+        {
+            BestArea = (LONGLONG)(Part.right - Part.left) * (Part.bottom - Part.top);
+            Best = i;
+        }
+    }
+    return Best;
 }
 
 /* An edge another monitor continues is crossed, not snapped to */

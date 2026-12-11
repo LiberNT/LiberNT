@@ -36,5 +36,6 @@ PMONITOR FASTCALL UserMonitorFromPoint(POINT,DWORD);
 UINT NTAPI UserGetMonitorRects(PRECTL,UINT);
 UINT NTAPI UserGetMonitorWorkRects(PRECT,PRECT,UINT);
 BOOL NTAPI UserGetSnapWorkArea(POINT,LONG,PRECT);
+PMONITOR NTAPI UserMonitorFromDevice(PCWSTR,const RECT*);
 
 /* EOF */
