@@ -133,6 +133,7 @@ list(APPEND SOURCE
     MenuWindowBarInfo.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
+    MonitorArrange.c
     MonitorDpi.c
     MultiMonitor.c
     PointerRect.c

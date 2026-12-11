@@ -526,8 +526,9 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
 {
     PWND DesktopWindow;
     PSYSTEM_CURSORINFO CurInfo;
+    PMONITOR pMonitor;
     MSG Msg;
-    RECTL rcClip;
+    RECTL rcClip, rcScreen;
     POINT pt, ptHook;
 
     if (!(DesktopWindow = UserGetInputDesktopWindow()))
@@ -550,6 +551,21 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
     else if (x >= rcClip.right)     x = rcClip.right - 1;
     if (y < rcClip.top)             y = rcClip.top;
     else if (y >= rcClip.bottom)    y = rcClip.bottom - 1;
+
+    /* A point on no display keeps the pointer on the display it is on */
+    pt.x = x;
+    pt.y = y;
+    if (UserMonitorFromPoint(pt, MONITOR_DEFAULTTONULL) == NULL &&
+        ((pMonitor = UserMonitorFromPoint(gpsi->ptCursor, MONITOR_DEFAULTTONULL)) != NULL ||
+         (pMonitor = UserMonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)) != NULL) &&
+        RECTL_bIntersectRect(&rcScreen, (PRECTL)&pMonitor->rcMonitor, &rcClip))
+    {
+        x = min(max(x, rcScreen.left), rcScreen.right - 1);
+        y = min(max(y, rcScreen.top), rcScreen.bottom - 1);
+        pt.x = x;
+        pt.y = y;
+        ASSERT(UserMonitorFromPoint(pt, MONITOR_DEFAULTTONULL) != NULL);
+    }
 
     if (!Hook)
         IntAddMouseMoveHistory(x, y, EngGetTickCount32(), dwExtraInfo);
