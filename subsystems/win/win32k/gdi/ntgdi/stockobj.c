@@ -340,10 +340,12 @@ NtGdiGetStockObject(INT Object)
 }
 
 VOID FASTCALL
-IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, BOOL UpdateDefaults)
+IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, FLONG Tables)
 {
     PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
-    BOOL bDefaultColors = UpdateDefaults && ppi && (ppi->W32PF_flags & W32PF_DEFAULTSYSCOLORS);
+    BOOL bLiveColors = !(Tables & SSCF_ROS_DEFAULTSONLY);
+    BOOL bDefaultColors = (Tables & SSCF_ROS_DEFAULTSONLY) ||
+                          ((Tables & SSCF_ROS_UPDATEDEFAULTS) && ppi && (ppi->W32PF_flags & W32PF_DEFAULTSYSCOLORS));
     UINT i;
     UINT Element;
     COLORREF Color;
@@ -354,8 +356,11 @@ IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, BOOL 
         Color = *(volatile const COLORREF *)&Colors[i];
         if (Element < NUM_SYSCOLORS)
         {
-            gpsi->argbSystem[Element] = Color;
-            IntGdiSetSolidBrushColor(gpsi->ahbrSystem[Element], Color);
+            if (bLiveColors)
+            {
+                gpsi->argbSystem[Element] = Color;
+                IntGdiSetSolidBrushColor(gpsi->ahbrSystem[Element], Color);
+            }
             if (bDefaultColors)
             {
                 DefaultSysColors[Element] = Color;
