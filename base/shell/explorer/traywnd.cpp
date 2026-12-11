@@ -2852,12 +2852,13 @@ ChangePos:
     void PopupStartMenu(HWND hwndAnchor = NULL)
     {
         CWindow Anchor(hwndAnchor ? hwndAnchor : m_StartButton.m_hWnd);
+        DWORD Edge = Anchor.m_hWnd == m_StartButton.m_hWnd ? m_Position : ABE_BOTTOM;
 
         if (m_StartMenuPopup == NULL)
         {
             RECT rcBtn;
             if (Anchor.GetWindowRect(&rcBtn) &&
-                StartMenu2_Popup(&rcBtn, m_Position) == S_OK)
+                StartMenu2_Popup(&rcBtn, Edge) == S_OK)
             {
                 m_StartAnchor = Anchor.m_hWnd;
                 Anchor.SendMessageW(BM_SETSTATE, TRUE, 0);
@@ -2873,7 +2874,7 @@ ChangePos:
 
             if (Anchor.GetWindowRect((RECT*) &rcExclude))
             {
-                switch (m_Position)
+                switch (Edge)
                 {
                 case ABE_BOTTOM:
                     pt.x = rcExclude.left;

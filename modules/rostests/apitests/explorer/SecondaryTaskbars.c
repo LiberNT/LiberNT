@@ -127,7 +127,6 @@ static LONG (WINAPI *pGetDisplayConfigBufferSizes)(UINT32, UINT32 *, UINT32 *);
 static LONG (WINAPI *pQueryDisplayConfig)(UINT32, UINT32 *, DISPLAYCONFIG_PATH_INFO *, UINT32 *, DISPLAYCONFIG_MODE_INFO *,
                                           DISPLAYCONFIG_TOPOLOGY_ID *);
 static LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT32, DISPLAYCONFIG_MODE_INFO *, UINT32);
-static HWND g_StartMenuShown;
 static HWND g_SecondaryShown;
 
 static VOID CALLBACK
@@ -137,9 +136,7 @@ WindowShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chil
 
     if (Object != OBJID_WINDOW || !GetClassNameW(Window, Class, ARRAYSIZE(Class)))
         return;
-    if (!wcscmp(Class, L"StartMenu2"))
-        g_StartMenuShown = Window;
-    else if (!wcscmp(Class, L"Shell_SecondaryTrayWnd"))
+    if (!wcscmp(Class, L"Shell_SecondaryTrayWnd"))
         g_SecondaryShown = Window;
     else
         return;
@@ -232,13 +229,18 @@ ExtendToNextMonitor(const DISPLAYCONFIG_PATH_INFO *Active, UINT32 ActiveCount, c
     return Result;
 }
 
-static VOID
+static BOOL
 PumpUntilShown(HWND *Shown)
 {
     MSG Msg;
 
-    while (*Shown == NULL && GetMessageW(&Msg, NULL, 0, 0))
+    while (*Shown == NULL)
+    {
+        if (GetMessageW(&Msg, NULL, 0, 0) <= 0)
+            return FALSE;
         DispatchMessageW(&Msg);
+    }
+    return TRUE;
 }
 
 START_TEST(StartOnSecondaryTaskbar)
@@ -250,6 +252,8 @@ START_TEST(StartOnSecondaryTaskbar)
     BOOL Extended = FALSE;
     DWORD ProcessId = 0;
     HWINEVENTHOOK Hook;
+    HWND Menu;
+    MONITORINFO Info = { sizeof(Info) };
     RECT TrayRect, MenuRect;
     LONG Result;
 
@@ -284,18 +288,28 @@ START_TEST(StartOnSecondaryTaskbar)
             skip("one display only (extending returned %ld)\n", Result);
             goto Cleanup;
         }
-        PumpUntilShown(&g_SecondaryShown);
+        ok(PumpUntilShown(&g_SecondaryShown), "the message loop ended before a secondary taskbar showed\n");
         Secondary = g_SecondaryShown;
+        if (!Secondary)
+            goto Cleanup;
     }
 
-    g_StartMenuShown = NULL;
     SendMessageW(Secondary, TWM_OPENSTARTMENU_TEST, 0, 0);
-    PumpUntilShown(&g_StartMenuShown);
-    GetWindowRect(Secondary, &TrayRect);
-    GetWindowRect(g_StartMenuShown, &MenuRect);
-    ok(MonitorFromWindow(g_StartMenuShown, MONITOR_DEFAULTTONULL) == MonitorFromWindow(Secondary, MONITOR_DEFAULTTONULL),
-       "Start opened from the taskbar at %s shows at %s\n", wine_dbgstr_rect(&TrayRect), wine_dbgstr_rect(&MenuRect));
-    SendMessageW(Primary, TWM_OPENSTARTMENU_TEST, 0, 0);
+    Menu = FindWindowW(L"StartMenu2", NULL);
+    ok(Menu != NULL && IsWindowVisible(Menu), "Start pressed on a secondary taskbar showed no menu\n");
+    if (Menu != NULL && IsWindowVisible(Menu))
+    {
+        GetWindowRect(Secondary, &TrayRect);
+        GetWindowRect(Menu, &MenuRect);
+        GetMonitorInfoW(MonitorFromWindow(Secondary, MONITOR_DEFAULTTONEAREST), &Info);
+        ok(MonitorFromWindow(Menu, MONITOR_DEFAULTTONULL) == MonitorFromWindow(Secondary, MONITOR_DEFAULTTONULL),
+           "Start opened from the taskbar at %s shows at %s\n", wine_dbgstr_rect(&TrayRect), wine_dbgstr_rect(&MenuRect));
+        ok(MenuRect.left >= Info.rcMonitor.left && MenuRect.top >= Info.rcMonitor.top &&
+           MenuRect.right <= Info.rcMonitor.right && MenuRect.bottom <= TrayRect.top,
+           "Start opened from the taskbar at %s shows at %s, outside %s above the taskbar\n", wine_dbgstr_rect(&TrayRect),
+           wine_dbgstr_rect(&MenuRect), wine_dbgstr_rect(&Info.rcMonitor));
+        SendMessageW(Primary, TWM_OPENSTARTMENU_TEST, 0, 0);
+    }
 
 Cleanup:
     if (Extended)
