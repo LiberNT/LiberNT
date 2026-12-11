@@ -68,16 +68,48 @@ static BOOL format_branding(const WCHAR *format, const WCHAR *product, WCHAR *ou
     return TRUE;
 }
 
-WCHAR *WINAPI BrandingFormatString(const WCHAR *format)
+static WCHAR *get_product_name(void)
 {
-    SIZE_T count;
-    WCHAR *result;
+    const WCHAR *key = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    DWORD size = 0;
+    WCHAR *name;
 
-    if (!format || !format_branding(format, L"LiberNT", NULL, &count))
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"ProductName", RRF_RT_REG_SZ, NULL, NULL, &size) ||
+        size < sizeof(*name))
         return NULL;
 
-    result = GlobalAlloc(GMEM_FIXED, count * sizeof(*result));
+    name = GlobalAlloc(GMEM_FIXED, size);
+    if (name && (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"ProductName", RRF_RT_REG_SZ, NULL, name, &size) || !name[0]))
+    {
+        GlobalFree(name);
+        return NULL;
+    }
+    return name;
+}
+
+WCHAR *WINAPI BrandingFormatString(const WCHAR *format)
+{
+    DWORD error = GetLastError();
+    WCHAR *name, *result = NULL;
+    const WCHAR *product;
+    SIZE_T count;
+
+    if (!format)
+        return NULL;
+
+    name = get_product_name();
+    product = name ? name : L"LiberNT";
+    if (format_branding(format, product, NULL, &count))
+    {
+        result = GlobalAlloc(GMEM_FIXED, count * sizeof(*result));
+        if (result)
+            format_branding(format, product, result, &count);
+    }
+
+    if (name)
+        GlobalFree(name);
     if (result)
-        format_branding(format, L"LiberNT", result, &count);
+        SetLastError(error);
+
     return result;
 }
