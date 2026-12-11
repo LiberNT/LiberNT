@@ -1869,13 +1869,21 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memset(&rec, 0, sizeof(rec));
             write_cvtps2pd_record(rec.Bytes, rounding, lane_cause_flags, enable_flags, status_flags,
                                   lane_source);
+            if (lane == 1 && (lane_mask & 1))
+                memcpy(rec.Bytes + FPIEEE_RESULT_OFFSET, packed_result + sizeof(ULONG),
+                       sizeof(ULONG));
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
-            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp64)
+            if ((result_flags & 1) &&
+                (((result_flags >> 1) & 15) == _FpFormatFp32 ||
+                 ((result_flags >> 1) & 15) == _FpFormatFp64))
+            {
+                memset(packed_result + lane * sizeof(ULONG64) + sizeof(ULONG), 0, sizeof(ULONG));
                 memcpy(packed_result + lane * sizeof(ULONG64), rec.Bytes + FPIEEE_RESULT_OFFSET,
-                       sizeof(ULONG64));
+                       sizeof(ULONG));
+            }
         }
         memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
                sizeof(packed_result));
