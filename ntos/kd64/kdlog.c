@@ -658,6 +658,7 @@ static BOOLEAN KdpBootLogBuildDirectory(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock
     PCHAR BootPath;
     SIZE_T Length;
 
+    KdpBootLogDirectory[0] = ANSI_NULL;
     BootPath = LoaderBlock->NtBootPathName;
     if ((BootPath == NULL) || (BootPath[0] == ANSI_NULL))
         BootPath = "\\Windows\\";
@@ -705,21 +706,28 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
     NTSTATUS Status;
     PAGED_CODE();
 
-    RtlStringCbPrintfA(KdpBootLogFallbackName, sizeof(KdpBootLogFallbackName), "\\ArcName\\%s\\lastboot.log", LoaderBlock->ArcBootDeviceName);
-    if (!KdpBootLogBuildDirectory(LoaderBlock))
+    if (!NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogFallbackName, sizeof(KdpBootLogFallbackName), "\\ArcName\\%s\\lastboot.log", LoaderBlock->ArcBootDeviceName)))
     {
-        DPRINT1("KD: Boot path not usable, keeping the log under Windows\\Logs\n");
-        RtlStringCbPrintfA(KdpBootLogDirectory, sizeof(KdpBootLogDirectory), "\\ArcName\\%s\\Windows\\Logs", LoaderBlock->ArcBootDeviceName);
+        DPRINT1("KD: The boot device name %s leaves no room for the log path, the boot log is not started\n", LoaderBlock->ArcBootDeviceName);
+        return;
     }
+    if (!KdpBootLogBuildDirectory(LoaderBlock))
+        DPRINT1("KD: The boot path leaves no room for the log directory, the log stays at %s\n", KdpBootLogFallbackName);
     if (KdpBootLogPath[0])
     {
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
         Status = KdpBootLogOpen();
     }
+    else if ((KdpBootLogDirectory[0] != ANSI_NULL) &&
+             NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogName, sizeof(KdpBootLogName), "%s\\lastboot.log", KdpBootLogDirectory)))
+    {
+        Status = KdpBootLogOpenDefault();
+    }
     else
     {
-        RtlStringCbPrintfA(KdpBootLogName, sizeof(KdpBootLogName), "%s\\lastboot.log", KdpBootLogDirectory);
-        Status = KdpBootLogOpenDefault();
+        DPRINT1("KD: The full log path leaves no room in %lu bytes, the log stays at %s\n", (ULONG)sizeof(KdpBootLogName), KdpBootLogFallbackName);
+        RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogFallbackName);
+        Status = KdpBootLogOpen();
     }
     if (!NT_SUCCESS(Status))
     {
