@@ -23,7 +23,8 @@ add_library(stobject MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/stobject.def)
 
 set_module_type(stobject win32dll UNICODE)
-target_link_libraries(stobject uuid wine cpprt atl_classes)
+target_link_libraries(stobject shellframe uuid wine cpprt atl_classes)
+add_delay_importlibs(stobject gdiplus)
 
 add_importlibs(stobject
     setupapi
