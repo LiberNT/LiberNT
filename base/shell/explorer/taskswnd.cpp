@@ -676,6 +676,7 @@ class CTaskSwitchWnd :
 
     HTHEME m_Theme;
     HLNTSTYLE m_PlasmaStyle;
+    ULONG m_RunningDots;
     UINT m_ButtonsPerLine;
     WORD m_ButtonCount;
 
@@ -721,6 +722,7 @@ public:
         m_HoverPreviewPending(FALSE),
         m_Theme(NULL),
         m_PlasmaStyle(NULL),
+        m_RunningDots(1),
         m_ButtonsPerLine(0),
         m_ButtonCount(0),
         m_ImageList(NULL),
@@ -4254,6 +4256,9 @@ public:
         m_PlasmaStyle = NULL;
         if (ShellOpenTaskbarStyle(0, &m_PlasmaStyle) != S_OK)
             m_PlasmaStyle = NULL;
+        m_RunningDots = 1;
+        if (m_PlasmaStyle && Engine->StyleRunningDots(m_PlasmaStyle, &m_RunningDots) != S_OK)
+            m_RunningDots = 1;
     }
 
     BOOL DrawPlasmaTaskFrame(HDC hdc, const RECT *prc, UINT uState)
@@ -4319,22 +4324,29 @@ public:
         DeleteObject(hbm);
     }
 
-    VOID DrawPlasmaRunning(HDC hdc, const RECT *prcCell)
+    VOID DrawPlasmaRunning(HDC hdc, const RECT *prcCell, INT nWindows)
     {
         const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
         UINT Dpi = GetDeviceCaps(hdc, LOGPIXELSY);
+        INT nDots = max(1, min(nWindows, (INT)m_RunningDots)), Gap, Span;
         SIZE Dot;
         RECT rc;
 
         if (!Engine || !m_PlasmaStyle ||
             Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running", Dpi, &Dot) != S_OK)
             return;
-        rc.left = prcCell->left + ((prcCell->right - prcCell->left) - Dot.cx) / 2;
+        Gap = MulDiv(3, Dpi, 96);
+        Span = nDots * Dot.cx + (nDots - 1) * Gap;
+        rc.left = prcCell->left + ((prcCell->right - prcCell->left) - Span) / 2;
         rc.bottom = prcCell->bottom - MulDiv(2, Dpi, 96);
-        rc.right = rc.left + Dot.cx;
         rc.top = rc.bottom - Dot.cy;
-        Engine->DrawElement(m_PlasmaStyle, hdc, &rc, L"widgets/tasks", L"running", LntColorSetWindow,
-                            LntSvgStatusNormal);
+        for (INT i = 0; i < nDots; i++)
+        {
+            rc.right = rc.left + Dot.cx;
+            Engine->DrawElement(m_PlasmaStyle, hdc, &rc, L"widgets/tasks", L"running", LntColorSetWindow,
+                                LntSvgStatusNormal);
+            rc.left = rc.right + Gap;
+        }
     }
 
     LRESULT DrawWin7TaskButtonWorker(IN OUT NMTBCUSTOMDRAW *nmtbcd, IN INT IconIndex, IN INT nLayers)
@@ -4440,7 +4452,7 @@ public:
             ImageList_Draw(m_ImageList, IconIndex, hdc, x, y, ILD_TRANSPARENT);
         }
         if (bPlasma && DockCell())
-            DrawPlasmaRunning(hdc, &rcFace);
+            DrawPlasmaRunning(hdc, &rcFace, nLayers);
 
         return CDRF_SKIPDEFAULT;
     }

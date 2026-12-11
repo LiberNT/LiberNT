@@ -45,3 +45,6 @@ menu-open-offset=-4
 Follow=true
 Light=0.56,0.19,255
 Dark=0.78,0.1368,255
+
+[LiberNT:Tasks]
+running-dots=3
