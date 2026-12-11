@@ -985,8 +985,8 @@ static void evaluate_packed_single_result( ULONG operation, const unsigned char 
     }
 }
 
-static ULONG select_packed_single_lane( ULONG operation, const unsigned char *left,
-                                        const unsigned char *right, ULONG cause_flags )
+static void collect_packed_single_lane_flags( ULONG operation, const unsigned char *left,
+                                               const unsigned char *right, ULONG *lane_flags )
 {
     ULONG lane;
 
@@ -994,15 +994,95 @@ static ULONG select_packed_single_lane( ULONG operation, const unsigned char *le
     {
         ULONG64 left_lane = 0;
         ULONG64 right_lane = 0;
-        ULONG lane_flags = 0;
 
+        lane_flags[lane] = 0;
         memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
         memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
-        evaluate_packed_single_lane(operation, left_lane, right_lane, &lane_flags);
-        if (lane_flags & cause_flags)
+        evaluate_packed_single_lane(operation, left_lane, right_lane, &lane_flags[lane]);
+    }
+}
+
+static ULONG select_packed_single_lane( ULONG operation, const unsigned char *left,
+                                        const unsigned char *right, ULONG cause_flags )
+{
+    ULONG lane_flags[4];
+    ULONG lane;
+
+    collect_packed_single_lane_flags(operation, left, right, lane_flags);
+    for (lane = 0; lane < 4; lane++)
+    {
+        if (lane_flags[lane] & cause_flags)
             return lane;
     }
     return 0;
+}
+
+static void write_packed_single_record( unsigned char *record, ULONG rounding, ULONG operation,
+                                        ULONG cause_flags, ULONG enable_flags, ULONG status_flags,
+                                        ULONG64 operand1, ULONG64 operand2 )
+{
+    ULONG reported_cause_flags = cause_flags;
+    ULONG64 result;
+
+    if (reported_cause_flags & 2)
+        reported_cause_flags &= ~1;
+    write_record32(record, 0, rounding | (_FpPrecisionFull << 2) | (operation << 5));
+    write_record32(record, 4, reported_cause_flags);
+    write_record32(record, 8, enable_flags);
+    write_record32(record, 12, status_flags);
+    if (operation == _FpCodeSquareRoot)
+        operand1 = operand2;
+    write_fpieee_value(record, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp32);
+    write_fpieee_value(record, FPIEEE_OPERAND2_OFFSET,
+                       operation == _FpCodeSquareRoot ? 0 : operand2,
+                       operation != _FpCodeSquareRoot,
+                       operation == _FpCodeSquareRoot ? 0 : _FpFormatFp32);
+
+    result = operation == _FpCodeSquareRoot && (cause_flags & 16) ? 0 : operand1;
+    write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp32);
+    if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
+         operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
+        (cause_flags & 4))
+    {
+        if (operation == _FpCodeAdd)
+            result = add_single_result(operand1, operand2, rounding, 192);
+        else if (operation == _FpCodeSubtract)
+            result = add_single_result(operand1, operand2 ^ (1ULL << 31), rounding, 192);
+        else if (operation == _FpCodeDivide)
+            result = divide_single_result(operand1, operand2, rounding, 192);
+        else
+            result = multiply_single_result(operand1, operand2, rounding, 192);
+        write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    }
+    else if (operation == _FpCodeSquareRoot && (cause_flags & 1))
+    {
+        result = evaluate_sqrt_single_result(operand2);
+        write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    }
+    else if (operation == _FpCodeMultiply && (cause_flags & 3))
+    {
+        result = cause_flags == 1 ? evaluate_muldiv_single_result(operand1, operand2, TRUE) :
+                 multiply_single_result(operand1, operand2, rounding, (cause_flags & 2) ? -192 : 0);
+        write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    }
+    else if (operation == _FpCodeAdd && ((cause_flags & 1) || (cause_flags & 2)))
+    {
+        result = cause_flags == 1 ? evaluate_addsub_single_result(operand1, operand2, TRUE) :
+                 addsub_single_underflow_result(operand1, operand2, TRUE, rounding);
+        write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    }
+    else if (operation == _FpCodeSubtract && ((cause_flags & 1) || (cause_flags & 2)))
+    {
+        result = cause_flags == 1 ? evaluate_addsub_single_result(operand1, operand2, FALSE) :
+                 addsub_single_underflow_result(operand1, operand2, FALSE, rounding);
+        write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    }
+    else if (operation == _FpCodeDivide && (cause_flags & 3))
+    {
+        result = cause_flags == 1 ? evaluate_muldiv_single_result(operand1, operand2, FALSE) :
+                 divide_single_result(operand1, operand2, rounding, (cause_flags & 2) ? -192 : 0);
+        write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp32);
+    }
 }
 
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
@@ -1359,6 +1439,55 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     if (single_float_operands)
         operand1 = (ULONG)operand1;
+    if (packed_single_operands)
+    {
+        ULONG lane_exception_flags[4];
+        ULONG lane_mask = 0;
+        ULONG lane;
+        unsigned char packed_result[16];
+
+        collect_packed_single_lane_flags(operation, packed_operand1, packed_operand2,
+                                         lane_exception_flags);
+        for (lane = 0; lane < 4; lane++)
+        {
+            if (lane_exception_flags[lane] & enable_flags)
+                lane_mask |= 1U << lane;
+        }
+        if (!lane_mask)
+            lane_mask = 1U << packed_lane;
+        evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
+        memset(&rec, 0, sizeof(rec));
+        for (lane = 0; lane < 4; lane++)
+        {
+            ULONG64 lane_operand1;
+            ULONG64 lane_operand2;
+            ULONG lane_cause_flags;
+            ULONG result_flags;
+
+            if (!(lane_mask & (1U << lane)))
+                continue;
+            memcpy(&lane_operand1, packed_operand1 + lane * sizeof(ULONG), sizeof(ULONG));
+            memcpy(&lane_operand2, packed_operand2 + lane * sizeof(ULONG), sizeof(ULONG));
+            lane_operand1 = (ULONG)lane_operand1;
+            lane_operand2 = (ULONG)lane_operand2;
+            lane_cause_flags = lane_exception_flags[lane] & enable_flags;
+            if (!lane_cause_flags)
+                lane_cause_flags = cause_flags;
+            write_packed_single_record(rec.Bytes, rounding, operation, lane_cause_flags,
+                                       enable_flags, status_flags, lane_operand1, lane_operand2);
+            ret = handler((_FPIEEE_RECORD *)rec.Bytes);
+            if (ret != EXCEPTION_CONTINUE_EXECUTION)
+                return ret;
+            result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
+            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
+                memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
+                       sizeof(ULONG));
+        }
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
+               sizeof(packed_result));
+        context->Rip += instruction_length;
+        return ret;
+    }
     if (single_float_source)
         single_float_result = evaluate_double_to_single_result(operand2, operand1, &single_flags);
     if (single_integer_source)
