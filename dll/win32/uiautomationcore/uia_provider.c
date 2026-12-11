@@ -17,6 +17,7 @@
  */
 
 #include <assert.h>
+#include <math.h>
 
 #include "uia_private.h"
 #include "ocidl.h"
@@ -566,6 +567,7 @@ struct msaa_provider {
     IInvokeProvider IInvokeProvider_iface;
     IToggleProvider IToggleProvider_iface;
     IExpandCollapseProvider IExpandCollapseProvider_iface;
+    IRangeValueProvider IRangeValueProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
 #ifdef __REACTOS__
     IAccIdentity IAccIdentity_iface;
@@ -578,6 +580,7 @@ struct msaa_provider {
     HWND hwnd;
     LONG control_type;
     enum msaa_default_control default_control;
+    BOOL range_value_read_only;
 
     BOOL root_acc_check_ran;
     BOOL is_root_acc;
@@ -631,6 +634,8 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->IToggleProvider_iface;
     else if (IsEqualIID(riid, &IID_IExpandCollapseProvider) && msaa_prov->IExpandCollapseProvider_iface.lpVtbl)
         *ppv = &msaa_prov->IExpandCollapseProvider_iface;
+    else if (IsEqualIID(riid, &IID_IRangeValueProvider) && msaa_prov->IRangeValueProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->IRangeValueProvider_iface;
     else if (IsEqualIID(riid, &IID_ILegacyIAccessibleProvider))
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
@@ -943,6 +948,214 @@ static const IExpandCollapseProviderVtbl hwnd_expand_collapse_provider_vtbl =
     hwnd_expand_collapse_provider_get_ExpandCollapseState,
 };
 
+static struct msaa_provider *impl_from_hwnd_range_value_provider(IRangeValueProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IRangeValueProvider_iface);
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_QueryInterface(IRangeValueProvider *iface, REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI hwnd_range_value_provider_AddRef(IRangeValueProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI hwnd_range_value_provider_Release(IRangeValueProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT hwnd_trackbar_get_bounds(HWND hwnd, LONG *minimum, LONGLONG *span)
+{
+    LRESULT low, high;
+    HRESULT hr;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    hr = uia_send_message_timeout(hwnd, TBM_GETRANGEMIN, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &low);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_send_message_timeout(hwnd, TBM_GETRANGEMAX, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &high);
+    if (SUCCEEDED(hr))
+    {
+        *minimum = low;
+        *span = (LONGLONG)(LONG)high - (LONG)low;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_SetValue(IRangeValueProvider *iface, double value)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+    HWND hwnd = provider->hwnd, parent;
+    LRESULT current, ignored;
+    LONG minimum, position;
+    LONGLONG span;
+    HRESULT hr;
+    UINT message;
+
+    if (provider->range_value_read_only)
+        return UIA_E_INVALIDOPERATION;
+    if (!(value > -1.0 && value < 101.0))
+        return E_INVALIDARG;
+
+    hr = hwnd_trackbar_get_bounds(hwnd, &minimum, &span);
+    if (FAILED(hr))
+        return hr;
+    position = minimum + span * (LONG)value / 100;
+    hr = uia_send_message_timeout(hwnd, TBM_GETPOS, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &current);
+    if (FAILED(hr) || (LONG)current == position)
+        return hr;
+
+    hr = uia_send_message_timeout(hwnd, TBM_SETPOS, TRUE, position, UIA_DEFAULT_MSG_TIMEOUT, &ignored);
+    if (FAILED(hr) || !(parent = GetParent(hwnd)))
+        return hr;
+
+    message = GetWindowLongW(hwnd, GWL_STYLE) & TBS_VERT ? WM_VSCROLL : WM_HSCROLL;
+    return uia_send_message_timeout(parent, message, TB_ENDTRACK, (LPARAM)hwnd, UIA_DEFAULT_MSG_TIMEOUT, &ignored);
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_get_Value(IRangeValueProvider *iface, double *out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+    HWND hwnd = provider->hwnd;
+    LONG minimum;
+    LONGLONG span;
+    HRESULT hr;
+    LRESULT pos;
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    if (provider->range_value_read_only)
+    {
+        hr = uia_send_message_timeout(hwnd, PBM_GETPOS, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &pos);
+        if (SUCCEEDED(hr))
+            *out = (LONG)pos;
+        return hr;
+    }
+
+    hr = hwnd_trackbar_get_bounds(hwnd, &minimum, &span);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_send_message_timeout(hwnd, TBM_GETPOS, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &pos);
+    if (SUCCEEDED(hr))
+        *out = span > 0 ? ((LONGLONG)(LONG)pos - minimum) * 100 / span : 0;
+    return hr;
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_get_IsReadOnly(IRangeValueProvider *iface, BOOL *out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = provider->range_value_read_only;
+    return S_OK;
+}
+
+static HRESULT hwnd_range_value_get_limit(IRangeValueProvider *iface, BOOL minimum, double *out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+    LRESULT limit;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!provider->range_value_read_only)
+    {
+        *out = minimum ? 0.0 : 100.0;
+        return S_OK;
+    }
+
+    hr = uia_send_message_timeout(provider->hwnd, PBM_GETRANGE, minimum, 0, UIA_DEFAULT_MSG_TIMEOUT, &limit);
+    if (SUCCEEDED(hr))
+        *out = (LONG)limit;
+    return hr;
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_get_Maximum(IRangeValueProvider *iface, double *out)
+{
+    return hwnd_range_value_get_limit(iface, FALSE, out);
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_get_Minimum(IRangeValueProvider *iface, double *out)
+{
+    return hwnd_range_value_get_limit(iface, TRUE, out);
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_get_LargeChange(IRangeValueProvider *iface, double *out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = provider->range_value_read_only ? NAN : 0.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI hwnd_range_value_provider_get_SmallChange(IRangeValueProvider *iface, double *out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_range_value_provider(iface);
+    HWND hwnd = provider->hwnd;
+    LONGLONG span, steps;
+    LRESULT line;
+    LONG minimum;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (provider->range_value_read_only)
+    {
+        *out = NAN;
+        return S_OK;
+    }
+
+    hr = hwnd_trackbar_get_bounds(hwnd, &minimum, &span);
+    if (FAILED(hr))
+        return hr;
+    hr = uia_send_message_timeout(hwnd, TBM_GETLINESIZE, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &line);
+    if (SUCCEEDED(hr))
+    {
+        steps = (LONG)line > 0 ? span / (LONG)line : 0;
+        *out = steps > 0 ? 100.0 / steps : 100.0;
+    }
+    return hr;
+}
+
+static const IRangeValueProviderVtbl hwnd_range_value_provider_vtbl =
+{
+    hwnd_range_value_provider_QueryInterface,
+    hwnd_range_value_provider_AddRef,
+    hwnd_range_value_provider_Release,
+    hwnd_range_value_provider_SetValue,
+    hwnd_range_value_provider_get_Value,
+    hwnd_range_value_provider_get_IsReadOnly,
+    hwnd_range_value_provider_get_Maximum,
+    hwnd_range_value_provider_get_Minimum,
+    hwnd_range_value_provider_get_LargeChange,
+    hwnd_range_value_provider_get_SmallChange,
+};
+
 HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface,
         PATTERNID pattern_id, IUnknown **ret_val)
 {
@@ -965,6 +1178,11 @@ HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface
 
     case UIA_ExpandCollapsePatternId:
         if (provider->IExpandCollapseProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
+    case UIA_RangeValuePatternId:
+        if (provider->IRangeValueProvider_iface.lpVtbl)
             return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
         break;
 
@@ -2717,7 +2935,7 @@ HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL ro
 
 HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider)
 {
-    WCHAR name[16];
+    WCHAR name[32];
     IAccessible *acc = NULL;
     HRESULT hr;
 
@@ -2751,6 +2969,13 @@ HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **prov
 
             if (style == CBS_DROPDOWN || style == CBS_DROPDOWNLIST)
                 msaa->IExpandCollapseProvider_iface.lpVtbl = &hwnd_expand_collapse_provider_vtbl;
+        }
+        else if (!lstrcmpiW(name, TRACKBAR_CLASSW))
+            msaa->IRangeValueProvider_iface.lpVtbl = &hwnd_range_value_provider_vtbl;
+        else if (!lstrcmpiW(name, PROGRESS_CLASSW))
+        {
+            msaa->IRangeValueProvider_iface.lpVtbl = &hwnd_range_value_provider_vtbl;
+            msaa->range_value_read_only = TRUE;
         }
     }
     IAccessible_Release(acc);

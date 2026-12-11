@@ -2010,6 +2010,48 @@ static void get_legacy_pattern_prop_val(ILegacyIAccessibleProvider *pattern, PRO
         SysFreeString(string);
 }
 
+HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_value)(IRangeValueProvider *, double *);
+    BOOL read_only = TRUE;
+    double value = 0.0;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_RangeValueIsReadOnlyPropertyId:
+        hr = IRangeValueProvider_get_IsReadOnly(provider, &read_only);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, read_only);
+        return hr;
+    case UIA_RangeValueValuePropertyId:
+        get_value = provider->lpVtbl->get_Value;
+        break;
+    case UIA_RangeValueMaximumPropertyId:
+        get_value = provider->lpVtbl->get_Maximum;
+        break;
+    case UIA_RangeValueMinimumPropertyId:
+        get_value = provider->lpVtbl->get_Minimum;
+        break;
+    case UIA_RangeValueLargeChangePropertyId:
+        get_value = provider->lpVtbl->get_LargeChange;
+        break;
+    case UIA_RangeValueSmallChangePropertyId:
+        get_value = provider->lpVtbl->get_SmallChange;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = get_value(provider, &value);
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_R8;
+        V_R8(out) = value;
+    }
+    return hr;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2043,12 +2085,9 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         hr = IExpandCollapseProvider_get_ExpandCollapseState((IExpandCollapseProvider *)pattern_prov, &state);
         if (SUCCEEDED(hr))
             variant_init_i4(ret_val, state);
-        if (uia_is_expand_collapse_state_error(hr))
-        {
-            IUnknown_Release(pattern_prov);
-            return hr;
-        }
     }
+    else if (prop_info->pattern_id == UIA_RangeValuePatternId)
+        hr = uia_get_range_value_property((IRangeValueProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;
@@ -2058,7 +2097,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     }
 
     IUnknown_Release(pattern_prov);
-    return S_OK;
+    return uia_is_pattern_property_error(hr) ? hr : S_OK;
 }
 
 static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,

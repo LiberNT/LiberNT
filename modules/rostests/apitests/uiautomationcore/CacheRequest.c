@@ -12,6 +12,7 @@
 #include <commctrl.h>
 #include <corerror.h>
 #include <initguid.h>
+#include <math.h>
 #include <ole2.h>
 #include <uiautomation.h>
 #include <pseh/pseh2.h>
@@ -25,7 +26,7 @@ struct TestProvider
     const WCHAR *name;
     BOOL provide_strings;
     BOOL support_value, support_invoke, support_toggle, support_legacy, legacy_password;
-    BOOL support_expand_collapse;
+    BOOL support_expand_collapse, support_range_value;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -433,6 +434,82 @@ static IExpandCollapseProviderVtbl expand_collapse_vtbl =
 
 static IExpandCollapseProvider expand_collapse_provider = {&expand_collapse_vtbl};
 
+static BOOL range_read_only;
+static HRESULT range_read_result, range_set_result;
+static unsigned int range_set_calls;
+static double range_value, range_last_set;
+
+static HRESULT WINAPI RangeValue_QueryInterface(IRangeValueProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IRangeValueProvider) && !IsEqualIID(iid, &IID_IUnknown))
+        return E_NOINTERFACE;
+    *out = iface;
+    IRangeValueProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI RangeValue_AddRef(IRangeValueProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI RangeValue_Release(IRangeValueProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI RangeValue_SetValue(IRangeValueProvider *iface, double value)
+{
+    range_set_calls++;
+    range_last_set = value;
+    return range_set_result;
+}
+
+static HRESULT WINAPI RangeValue_Value(IRangeValueProvider *iface, double *out)
+{
+    *out = range_value;
+    return range_read_result;
+}
+
+static HRESULT WINAPI RangeValue_IsReadOnly(IRangeValueProvider *iface, BOOL *out)
+{
+    *out = range_read_only;
+    return range_read_result;
+}
+
+static HRESULT WINAPI RangeValue_Maximum(IRangeValueProvider *iface, double *out)
+{
+    *out = 100.5;
+    return range_read_result;
+}
+
+static HRESULT WINAPI RangeValue_Minimum(IRangeValueProvider *iface, double *out)
+{
+    *out = -20.25;
+    return range_read_result;
+}
+
+static HRESULT WINAPI RangeValue_LargeChange(IRangeValueProvider *iface, double *out)
+{
+    *out = 9.5;
+    return range_read_result;
+}
+
+static HRESULT WINAPI RangeValue_SmallChange(IRangeValueProvider *iface, double *out)
+{
+    *out = 0.25;
+    return range_read_result;
+}
+
+static IRangeValueProviderVtbl range_value_vtbl =
+{
+    RangeValue_QueryInterface, RangeValue_AddRef, RangeValue_Release, RangeValue_SetValue, RangeValue_Value,
+    RangeValue_IsReadOnly, RangeValue_Maximum, RangeValue_Minimum, RangeValue_LargeChange, RangeValue_SmallChange,
+};
+
+static IRangeValueProvider range_value_provider = {&range_value_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -441,6 +518,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     InterlockedIncrement(&poll_pattern_calls);
     queried_pattern = pattern_id;
     *ret_val = NULL;
+    if (pattern_id == UIA_RangeValuePatternId && provider->support_range_value)
+    {
+        *ret_val = (IUnknown *)&range_value_provider;
+        IUnknown_AddRef(*ret_val);
+    }
     if (pattern_id == UIA_ValuePatternId && provider->support_value)
     {
         if (FAILED(pattern_result))
@@ -877,11 +959,19 @@ static void set_tree(HWND hwnd, BOOL with_children)
 }
 
 static unsigned int clicked_count, clicked_id;
+static HWND watched_trackbar;
+static unsigned int trackbar_scroll_calls, trackbar_scroll_code;
 
 static LRESULT WINAPI TestWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     if (msg == WM_GETOBJECT && (LONG)lparam == UiaRootObjectId)
         return UiaReturnRawElementProvider(hwnd, wparam, lparam, &Root.IRawElementProviderSimple_iface);
+
+    if ((msg == WM_HSCROLL || msg == WM_VSCROLL) && (HWND)lparam == watched_trackbar)
+    {
+        trackbar_scroll_calls++;
+        trackbar_scroll_code = LOWORD(wparam);
+    }
 
     if (msg == WM_COMMAND && HIWORD(wparam) == BN_CLICKED && lparam)
     {
@@ -3699,6 +3789,321 @@ static void test_combo_box_expand_collapse(IUIAutomation *uia, HWND hwnd)
     }
 }
 
+static void test_range_value_provider(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_ELEMENTNOTENABLED,
+            UIA_E_INVALIDOPERATION, UIA_E_ELEMENTNOTAVAILABLE};
+    IUIAutomationRangeValuePattern *pattern = NULL;
+    IUIAutomationElement *element = NULL;
+    BOOL read_only;
+    VARIANT v;
+    HRESULT hr;
+    double value;
+    unsigned int i;
+
+    set_tree(hwnd, FALSE);
+    Root.support_range_value = TRUE;
+    range_value = 17.5;
+    range_read_only = FALSE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the RangeValue element returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsRangeValuePatternAvailablePropertyId, &v);
+    ok(hr == S_OK && V_VT(&v) == VT_BOOL && V_BOOL(&v) == VARIANT_TRUE,
+            "RangeValue availability returned %#lx, VT %u\n", hr, V_VT(&v));
+    VariantClear(&v);
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_RangeValuePatternId,
+            &IID_IUIAutomationRangeValuePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting current RangeValue returned %#lx, %p\n", hr, pattern);
+    if (!pattern)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        const BOOL property_error = statuses[i] == UIA_E_INVALIDOPERATION || statuses[i] == UIA_E_ELEMENTNOTAVAILABLE;
+
+        range_set_result = statuses[i];
+        range_read_result = S_OK;
+        range_set_calls = 0;
+        hr = IUIAutomationRangeValuePattern_SetValue(pattern, 123.25);
+        ok(hr == (SUCCEEDED(statuses[i]) ? S_OK : statuses[i]) && range_set_calls == 1 && range_last_set == 123.25,
+                "SetValue for %#lx returned %#lx, calls %u, value %.6f\n", statuses[i], hr, range_set_calls, range_last_set);
+
+        range_set_result = S_OK;
+        range_read_result = statuses[i];
+        range_set_calls = 0;
+        hr = IUIAutomationRangeValuePattern_SetValue(pattern, -37.5);
+        ok(hr == (property_error ? statuses[i] : SUCCEEDED(statuses[i]) ? S_OK : UIA_E_INVALIDOPERATION) &&
+                range_set_calls == SUCCEEDED(statuses[i]),
+                "SetValue with read-only getter status %#lx returned %#lx, calls %u\n", statuses[i], hr, range_set_calls);
+
+        value = 1234;
+        hr = IUIAutomationRangeValuePattern_get_CurrentValue(pattern, &value);
+        ok(hr == (property_error ? statuses[i] : S_OK) && value == (property_error ? 1234 :
+                SUCCEEDED(statuses[i]) ? 17.5 : 0.0), "Current Value for %#lx returned %#lx, %.6f\n", statuses[i], hr, value);
+        read_only = 456;
+        hr = IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+        ok(hr == (property_error ? statuses[i] : S_OK) && read_only == (property_error ? 456 : FAILED(statuses[i])),
+                "Current IsReadOnly for %#lx returned %#lx, %d\n", statuses[i], hr, read_only);
+
+        hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_RangeValueValuePropertyId, &v);
+        ok(hr == (property_error ? statuses[i] : S_OK) && V_VT(&v) == (property_error ? VT_EMPTY : VT_R8) &&
+                (property_error || V_R8(&v) == (SUCCEEDED(statuses[i]) ? 17.5 : 0.0)),
+                "Generic Value for %#lx returned %#lx, VT %u\n", statuses[i], hr, V_VT(&v));
+        VariantClear(&v);
+    }
+
+    range_read_result = range_set_result = S_OK;
+    range_read_only = TRUE;
+    range_set_calls = 0;
+    hr = IUIAutomationRangeValuePattern_SetValue(pattern, 25.0);
+    ok(hr == UIA_E_INVALIDOPERATION && !range_set_calls, "Setting a read-only value returned %#lx, calls %u\n", hr, range_set_calls);
+    IUIAutomationRangeValuePattern_Release(pattern);
+
+done:
+    if (element)
+        IUIAutomationElement_Release(element);
+    Root.support_range_value = FALSE;
+    range_read_result = range_set_result = S_OK;
+}
+
+static void check_range_value_cache(IUIAutomationRangeValuePattern *pattern, BOOL properties_requested)
+{
+    const struct
+    {
+        double expected;
+        HRESULT (WINAPI *current)(IUIAutomationRangeValuePattern *, double *);
+        HRESULT (WINAPI *cached)(IUIAutomationRangeValuePattern *, double *);
+    } properties[] = {
+        {16.25, pattern->lpVtbl->get_CurrentValue, pattern->lpVtbl->get_CachedValue},
+        {100.5, pattern->lpVtbl->get_CurrentMaximum, pattern->lpVtbl->get_CachedMaximum},
+        {-20.25, pattern->lpVtbl->get_CurrentMinimum, pattern->lpVtbl->get_CachedMinimum},
+        {9.5, pattern->lpVtbl->get_CurrentLargeChange, pattern->lpVtbl->get_CachedLargeChange},
+        {0.25, pattern->lpVtbl->get_CurrentSmallChange, pattern->lpVtbl->get_CachedSmallChange},
+    };
+    static const double live[] = {-6.25, 100.5, -20.25, 9.5, 0.25};
+    unsigned int i;
+    BOOL read_only;
+    double value;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(properties); i++)
+    {
+        value = 1234;
+        hr = properties[i].current(pattern, &value);
+        ok(hr == S_OK && value == live[i], "Current range property %u returned %#lx, %.6f\n", i, hr, value);
+        value = 1234;
+        hr = properties[i].cached(pattern, &value);
+        ok(hr == (properties_requested ? S_OK : E_INVALIDARG) && value == (properties_requested ? properties[i].expected : 1234),
+                "Cached range property %u returned %#lx, %.6f\n", i, hr, value);
+    }
+    read_only = 456;
+    hr = IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+    ok(hr == S_OK && read_only == FALSE, "Current RangeValue IsReadOnly returned %#lx, %d\n", hr, read_only);
+    read_only = 456;
+    hr = IUIAutomationRangeValuePattern_get_CachedIsReadOnly(pattern, &read_only);
+    ok(hr == (properties_requested ? S_OK : E_INVALIDARG) && read_only == (properties_requested ? TRUE : 456),
+            "Cached RangeValue IsReadOnly returned %#lx, %d\n", hr, read_only);
+}
+
+static void test_range_value_cache(IUIAutomation *uia, HWND hwnd)
+{
+    static const PROPERTYID properties[] = {UIA_RangeValueValuePropertyId, UIA_RangeValueIsReadOnlyPropertyId,
+            UIA_RangeValueMaximumPropertyId, UIA_RangeValueMinimumPropertyId, UIA_RangeValueLargeChangePropertyId,
+            UIA_RangeValueSmallChangePropertyId};
+    IUIAutomationRangeValuePattern *pattern;
+    IUIAutomationCacheRequest *request;
+    IUIAutomationElement *element = NULL, *cached;
+    unsigned int mode, requested, i;
+    HRESULT hr;
+    double value;
+
+    set_tree(hwnd, FALSE);
+    Root.support_range_value = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the range cache source returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (requested = 0; requested < 2; requested++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_RangeValuePatternId);
+        ok(hr == S_OK, "Requesting RangeValue returned %#lx\n", hr);
+        if (requested)
+        {
+            for (i = 0; i < ARRAY_SIZE(properties); i++)
+            {
+                hr = IUIAutomationCacheRequest_AddProperty(request, properties[i]);
+                ok(hr == S_OK, "Requesting range property %d returned %#lx\n", properties[i], hr);
+            }
+        }
+
+        range_value = 16.25;
+        range_read_only = TRUE;
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Building the range cache returned %#lx, %p\n", hr, cached);
+        if (!cached)
+            continue;
+
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_RangeValuePatternId,
+                &IID_IUIAutomationRangeValuePattern, (void **)&pattern);
+        IUIAutomationElement_Release(cached);
+        ok(hr == S_OK && pattern, "Getting cached RangeValue returned %#lx, %p\n", hr, pattern);
+        if (!pattern)
+            continue;
+
+        range_value = -6.25;
+        range_read_only = FALSE;
+        check_range_value_cache(pattern, requested);
+
+        Root.support_range_value = FALSE;
+        range_set_calls = 0;
+        hr = IUIAutomationRangeValuePattern_SetValue(pattern, 35);
+        ok(hr == UIA_E_INVALIDOPERATION && !range_set_calls, "Setting a missing current RangeValue returned %#lx, calls %u\n",
+                hr, range_set_calls);
+        value = 1234;
+        hr = IUIAutomationRangeValuePattern_get_CurrentValue(pattern, &value);
+        ok(hr == S_OK && value == 0.0, "Default current Value returned %#lx, %.6f\n", hr, value);
+        IUIAutomationRangeValuePattern_Release(pattern);
+        Root.support_range_value = TRUE;
+    }
+    IUIAutomationElement_Release(element);
+
+done:
+    Root.support_range_value = FALSE;
+}
+
+static void test_native_range_value_controls(IUIAutomation *uia, HWND hwnd)
+{
+    static const WCHAR *classes[] = {TRACKBAR_CLASSW, PROGRESS_CLASSW, PROGRESS_CLASSW};
+    static const DWORD styles[] = {TBS_HORZ, 0, PBS_MARQUEE};
+    static const struct
+    {
+        double input;
+        HRESULT status;
+        LONG position;
+        unsigned int messages;
+    } positions[] = {
+        {40.9, S_OK, 28, 1}, {40.5, S_OK, 28, 0}, {100.3, S_OK, 100, 1}, {101, E_INVALIDARG, 100, 0},
+        {-0.9, S_OK, -20, 1}, {-1, E_INVALIDARG, -20, 0},
+    };
+    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_BAR_CLASSES | ICC_PROGRESS_CLASS};
+    IUIAutomationRangeValuePattern *pattern;
+    BOOL (WINAPI *init_controls)(const INITCOMMONCONTROLSEX *);
+    IUIAutomationElement *element;
+    unsigned int i, j;
+    HMODULE comctl;
+    BOOL read_only;
+    double value;
+    HRESULT hr;
+    HWND control;
+
+    comctl = LoadLibraryW(L"comctl32.dll");
+    ok(!!comctl, "Loading comctl32 returned error %lu\n", GetLastError());
+    if (!comctl)
+        return;
+    init_controls = (void *)GetProcAddress(comctl, "InitCommonControlsEx");
+    if (!init_controls || !init_controls(&controls))
+    {
+        ok(FALSE, "Initializing the range controls returned error %lu\n", GetLastError());
+        FreeLibrary(comctl);
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(classes); i++)
+    {
+        const LONG progress_position = i == 1 ? 32 : 0;
+
+        control = CreateWindowW(classes[i], L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | styles[i],
+                0, 0, 120, 32, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+        ok(!!control, "Creating range control %u returned error %lu\n", i, GetLastError());
+        if (!control)
+            continue;
+        if (!i)
+        {
+            watched_trackbar = control;
+            SendMessageW(control, TBM_SETRANGEMIN, FALSE, -20);
+            SendMessageW(control, TBM_SETRANGEMAX, FALSE, 100);
+            SendMessageW(control, TBM_SETLINESIZE, 0, 3);
+            SendMessageW(control, TBM_SETPOS, TRUE, 27);
+        }
+        else if (i == 1)
+        {
+            SendMessageW(control, PBM_SETRANGE32, -20, 100);
+            SendMessageW(control, PBM_SETPOS, progress_position, 0);
+        }
+
+        element = NULL;
+        pattern = NULL;
+        hr = IUIAutomation_ElementFromHandle(uia, control, &element);
+        ok(hr == S_OK && element, "Getting range control %u returned %#lx, %p\n", i, hr, element);
+        if (element)
+        {
+            hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_RangeValuePatternId,
+                    &IID_IUIAutomationRangeValuePattern, (void **)&pattern);
+            ok(hr == S_OK && pattern, "Getting RangeValue from control %u returned %#lx, %p\n", i, hr, pattern);
+            IUIAutomationElement_Release(element);
+        }
+        if (pattern)
+        {
+            read_only = FALSE;
+            hr = IUIAutomationRangeValuePattern_get_CurrentIsReadOnly(pattern, &read_only);
+            ok(hr == S_OK && read_only == !!i, "Control %u read-only returned %#lx, %d\n", i, hr, read_only);
+            value = 1234;
+            hr = IUIAutomationRangeValuePattern_get_CurrentValue(pattern, &value);
+            ok(hr == S_OK && value == (i ? progress_position : 39.0), "Control %u value returned %#lx, %.6f\n", i, hr, value);
+            hr = IUIAutomationRangeValuePattern_get_CurrentMinimum(pattern, &value);
+            ok(hr == S_OK && value == (i == 1 ? -20.0 : 0.0), "Control %u minimum returned %#lx, %.6f\n", i, hr, value);
+            hr = IUIAutomationRangeValuePattern_get_CurrentMaximum(pattern, &value);
+            ok(hr == S_OK && value == 100.0, "Control %u maximum returned %#lx, %.6f\n", i, hr, value);
+            hr = IUIAutomationRangeValuePattern_get_CurrentSmallChange(pattern, &value);
+            ok(hr == S_OK && (i ? isnan(value) : value == 2.5), "Control %u small change returned %#lx, %.6f\n", i, hr, value);
+            hr = IUIAutomationRangeValuePattern_get_CurrentLargeChange(pattern, &value);
+            ok(hr == S_OK && (i ? isnan(value) : value == 0.0), "Control %u large change returned %#lx, %.6f\n", i, hr, value);
+
+            if (!i)
+            {
+                for (j = 0; j < ARRAY_SIZE(positions); j++)
+                {
+                    LONG position;
+
+                    trackbar_scroll_calls = trackbar_scroll_code = 0;
+                    hr = IUIAutomationRangeValuePattern_SetValue(pattern, positions[j].input);
+                    position = SendMessageW(control, TBM_GETPOS, 0, 0);
+                    ok(hr == positions[j].status && position == positions[j].position &&
+                            trackbar_scroll_calls == positions[j].messages &&
+                            (!trackbar_scroll_calls || trackbar_scroll_code == TB_ENDTRACK),
+                            "Trackbar case %u returned %#lx, position %ld, messages %u, code %u\n",
+                            j, hr, position, trackbar_scroll_calls, trackbar_scroll_code);
+                }
+                EnableWindow(control, FALSE);
+                hr = IUIAutomationRangeValuePattern_SetValue(pattern, 36.0);
+                ok(hr == S_OK && SendMessageW(control, TBM_GETPOS, 0, 0) == 23,
+                        "Setting the disabled trackbar returned %#lx\n", hr);
+            }
+            else
+            {
+                hr = IUIAutomationRangeValuePattern_SetValue(pattern, 36.0);
+                ok(hr == UIA_E_INVALIDOPERATION && SendMessageW(control, PBM_GETPOS, 0, 0) == progress_position,
+                        "Setting the progress control returned %#lx\n", hr);
+            }
+            IUIAutomationRangeValuePattern_Release(pattern);
+        }
+        watched_trackbar = NULL;
+        DestroyWindow(control);
+    }
+    FreeLibrary(comctl);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -3753,6 +4158,9 @@ START_TEST(CacheRequest)
     test_expand_collapse_provider(uia, hwnd);
     test_expand_collapse_cache(uia, hwnd);
     test_combo_box_expand_collapse(uia, hwnd);
+    test_range_value_provider(uia, hwnd);
+    test_range_value_cache(uia, hwnd);
+    test_native_range_value_controls(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

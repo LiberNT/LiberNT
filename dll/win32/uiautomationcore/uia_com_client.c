@@ -2195,6 +2195,20 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         variant_init_i4(value, ExpandCollapseState_LeafNode);
         return status;
 
+    case UIA_RangeValueValuePropertyId:
+    case UIA_RangeValueMaximumPropertyId:
+    case UIA_RangeValueMinimumPropertyId:
+    case UIA_RangeValueLargeChangePropertyId:
+    case UIA_RangeValueSmallChangePropertyId:
+        VariantClear(value);
+        V_VT(value) = VT_R8;
+        V_R8(value) = 0.0;
+        return status;
+
+    case UIA_RangeValueIsReadOnlyPropertyId:
+        bool_value = VARIANT_TRUE;
+        break;
+
     case UIA_LabeledByPropertyId:
         VariantClear(value);
         V_VT(value) = VT_UNKNOWN;
@@ -2288,7 +2302,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 
     hr = UiaGetPropertyValue(element->node, prop_id, ret_val);
 #ifdef __REACTOS__
-    if (FAILED(hr) && prop_id == UIA_ExpandCollapseExpandCollapseStatePropertyId)
+    if (FAILED(hr) && (prop_id == UIA_ExpandCollapseExpandCollapseStatePropertyId ||
+            (prop_info->pattern_id == UIA_RangeValuePatternId && prop_info->prop_type == PROP_TYPE_PATTERN_PROP)))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -2789,7 +2804,7 @@ static HRESULT WINAPI uia_expand_collapse_pattern_get_CurrentExpandCollapseState
     else
         hr = IExpandCollapseProvider_get_ExpandCollapseState(pattern->provider, &state);
 
-    if (uia_is_expand_collapse_state_error(hr))
+    if (uia_is_pattern_property_error(hr))
         return hr;
     *out = FAILED(hr) ? ExpandCollapseState_LeafNode : state;
     return S_OK;
@@ -2841,6 +2856,178 @@ static HRESULT create_uia_expand_collapse_pattern(IUnknown *provider, IUIAutomat
     }
 
     pattern->IUIAutomationExpandCollapsePattern_iface.lpVtbl = &uia_expand_collapse_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_range_value_pattern
+{
+    IUIAutomationRangeValuePattern IUIAutomationRangeValuePattern_iface;
+    LONG ref;
+    IRangeValueProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_range_value_pattern *impl_from_IUIAutomationRangeValuePattern(IUIAutomationRangeValuePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_range_value_pattern, IUIAutomationRangeValuePattern_iface);
+}
+
+static HRESULT WINAPI uia_range_value_pattern_QueryInterface(IUIAutomationRangeValuePattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationRangeValuePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationRangeValuePattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_range_value_pattern_AddRef(IUIAutomationRangeValuePattern *iface)
+{
+    struct uia_range_value_pattern *pattern = impl_from_IUIAutomationRangeValuePattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_range_value_pattern_Release(IUIAutomationRangeValuePattern *iface)
+{
+    struct uia_range_value_pattern *pattern = impl_from_IUIAutomationRangeValuePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IRangeValueProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT uia_range_value_pattern_get_property(IUIAutomationRangeValuePattern *iface, PROPERTYID id,
+        BOOL cached, VARIANT *value)
+{
+    struct uia_range_value_pattern *pattern = impl_from_IUIAutomationRangeValuePattern(iface);
+    IUnknown *live_provider;
+    HRESULT hr;
+
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, value);
+
+    VariantInit(value);
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_RangeValuePatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = uia_get_range_value_property((IRangeValueProvider *)live_provider, id, value);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = uia_get_range_value_property(pattern->provider, id, value);
+
+    return uia_is_pattern_property_error(hr) ? hr : S_OK;
+}
+
+#define RANGE_VALUE_GETTER(name, type, variant_type, variant_value, default_value) \
+    static HRESULT WINAPI uia_range_value_pattern_get_Current##name(IUIAutomationRangeValuePattern *iface, type *out) \
+    { \
+        VARIANT value; \
+        HRESULT hr; \
+        if (!out) \
+            return E_POINTER; \
+        hr = uia_range_value_pattern_get_property(iface, UIA_RangeValue##name##PropertyId, FALSE, &value); \
+        if (SUCCEEDED(hr)) \
+            *out = V_VT(&value) == variant_type ? variant_value(&value) : default_value; \
+        VariantClear(&value); \
+        return hr; \
+    } \
+    static HRESULT WINAPI uia_range_value_pattern_get_Cached##name(IUIAutomationRangeValuePattern *iface, type *out) \
+    { \
+        VARIANT value; \
+        HRESULT hr; \
+        if (!out) \
+            return E_POINTER; \
+        hr = uia_range_value_pattern_get_property(iface, UIA_RangeValue##name##PropertyId, TRUE, &value); \
+        if (SUCCEEDED(hr)) \
+            *out = V_VT(&value) == variant_type ? variant_value(&value) : default_value; \
+        VariantClear(&value); \
+        return hr; \
+    }
+
+static BOOL variant_as_bool(VARIANT *value)
+{
+    return V_BOOL(value) != VARIANT_FALSE;
+}
+
+RANGE_VALUE_GETTER(Value, double, VT_R8, V_R8, 0.0)
+RANGE_VALUE_GETTER(IsReadOnly, BOOL, VT_BOOL, variant_as_bool, TRUE)
+RANGE_VALUE_GETTER(Maximum, double, VT_R8, V_R8, 0.0)
+RANGE_VALUE_GETTER(Minimum, double, VT_R8, V_R8, 0.0)
+RANGE_VALUE_GETTER(LargeChange, double, VT_R8, V_R8, 0.0)
+RANGE_VALUE_GETTER(SmallChange, double, VT_R8, V_R8, 0.0)
+
+#undef RANGE_VALUE_GETTER
+
+static HRESULT WINAPI uia_range_value_pattern_SetValue(IUIAutomationRangeValuePattern *iface, double value)
+{
+    struct uia_range_value_pattern *pattern = impl_from_IUIAutomationRangeValuePattern(iface);
+    BOOL read_only;
+    HRESULT hr;
+
+    hr = uia_range_value_pattern_get_CurrentIsReadOnly(iface, &read_only);
+    if (FAILED(hr))
+        return hr;
+    if (read_only)
+        return UIA_E_INVALIDOPERATION;
+    hr = IRangeValueProvider_SetValue(pattern->provider, value);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static const IUIAutomationRangeValuePatternVtbl uia_range_value_pattern_vtbl =
+{
+    uia_range_value_pattern_QueryInterface,
+    uia_range_value_pattern_AddRef,
+    uia_range_value_pattern_Release,
+    uia_range_value_pattern_SetValue,
+    uia_range_value_pattern_get_CurrentValue,
+    uia_range_value_pattern_get_CurrentIsReadOnly,
+    uia_range_value_pattern_get_CurrentMaximum,
+    uia_range_value_pattern_get_CurrentMinimum,
+    uia_range_value_pattern_get_CurrentLargeChange,
+    uia_range_value_pattern_get_CurrentSmallChange,
+    uia_range_value_pattern_get_CachedValue,
+    uia_range_value_pattern_get_CachedIsReadOnly,
+    uia_range_value_pattern_get_CachedMaximum,
+    uia_range_value_pattern_get_CachedMinimum,
+    uia_range_value_pattern_get_CachedLargeChange,
+    uia_range_value_pattern_get_CachedSmallChange,
+};
+
+static HRESULT create_uia_range_value_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_range_value_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IRangeValueProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationRangeValuePattern_iface.lpVtbl = &uia_range_value_pattern_vtbl;
     pattern->ref = 1;
     pattern->element = element;
     pattern->cached_provider = cached_provider;
@@ -3128,6 +3315,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_toggle_pattern(provider, iface, cached_provider, out);
     case UIA_ExpandCollapsePatternId:
         return create_uia_expand_collapse_pattern(provider, iface, cached_provider, out);
+    case UIA_RangeValuePatternId:
+        return create_uia_range_value_pattern(provider, iface, cached_provider, out);
     case UIA_LegacyIAccessiblePatternId:
         return create_uia_legacy_pattern(provider, iface, out);
     default:
@@ -3179,7 +3368,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
     if (!uia_pattern_info_from_id(pattern_id))
         return E_INVALIDARG;
     if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
-            pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId)
+            pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId &&
+            pattern_id != UIA_RangeValuePatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;
