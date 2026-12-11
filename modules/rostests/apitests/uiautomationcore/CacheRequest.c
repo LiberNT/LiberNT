@@ -897,6 +897,142 @@ static ISelectionItemProviderVtbl native_selection_vtbl =
 static ISelectionItemProvider native_selection_provider = {&native_selection_vtbl};
 
 
+static BOOL show_native_text;
+static HRESULT native_text_status;
+static enum SupportedTextSelection native_text_selection;
+static unsigned int native_text_operation, native_range_operation;
+static int native_text_limit;
+static struct UiaPoint native_text_point;
+static LONG native_text_range_refs;
+
+static HRESULT WINAPI NativeRange_QueryInterface(ITextRangeProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ITextRangeProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ITextRangeProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI NativeRange_AddRef(ITextRangeProvider *iface)
+{
+    return InterlockedIncrement(&native_text_range_refs);
+}
+
+static ULONG WINAPI NativeRange_Release(ITextRangeProvider *iface)
+{
+    return InterlockedDecrement(&native_text_range_refs);
+}
+
+static HRESULT WINAPI NativeRange_Clone(ITextRangeProvider *iface, ITextRangeProvider **out)
+{
+    native_range_operation = 1;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = iface;
+        ITextRangeProvider_AddRef(iface);
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_GetText(ITextRangeProvider *iface, int limit, BSTR *out)
+{
+    static const WCHAR text[] = L"Native text";
+    unsigned int length = ARRAY_SIZE(text) - 1;
+
+    native_range_operation = 2;
+    native_text_limit = limit;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        if (limit >= 0 && (unsigned int)limit < length)
+            length = limit;
+        if (!(*out = SysAllocStringLen(text, length)))
+            return E_OUTOFMEMORY;
+    }
+    return native_text_status;
+}
+
+static ITextRangeProviderVtbl native_range_vtbl =
+{
+    .QueryInterface = NativeRange_QueryInterface,
+    .AddRef = NativeRange_AddRef,
+    .Release = NativeRange_Release,
+    .Clone = NativeRange_Clone,
+    .GetText = NativeRange_GetText,
+};
+
+static ITextRangeProvider native_range_provider = {&native_range_vtbl};
+
+static HRESULT WINAPI NativeText_QueryInterface(ITextProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ITextProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ITextProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI NativeText_AddRef(ITextProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI NativeText_Release(ITextProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI NativeText_RangeFromPoint(ITextProvider *iface, struct UiaPoint point,
+        ITextRangeProvider **out)
+{
+    native_text_operation = 2;
+    native_text_point = point;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = &native_range_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeText_get_DocumentRange(ITextProvider *iface, ITextRangeProvider **out)
+{
+    native_text_operation = 3;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = &native_range_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeText_get_SupportedTextSelection(ITextProvider *iface,
+        enum SupportedTextSelection *out)
+{
+    native_text_operation = 1;
+    if (SUCCEEDED(native_text_status))
+        *out = native_text_selection;
+    return native_text_status;
+}
+
+static ITextProviderVtbl native_text_vtbl =
+{
+    .QueryInterface = NativeText_QueryInterface,
+    .AddRef = NativeText_AddRef,
+    .Release = NativeText_Release,
+    .RangeFromPoint = NativeText_RangeFromPoint,
+    .get_DocumentRange = NativeText_get_DocumentRange,
+    .get_SupportedTextSelection = NativeText_get_SupportedTextSelection,
+};
+
+static ITextProvider native_text_provider = {&native_text_vtbl};
+
 static BOOL show_synchronized_input;
 static HRESULT synchronized_input_status;
 static unsigned int synchronized_input_operation;
@@ -1378,6 +1514,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&table_item_provider;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_TextPatternId && show_native_text && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&native_text_provider;
+        ITextProvider_AddRef(&native_text_provider);
     }
     if (pattern_id == UIA_SynchronizedInputPatternId && show_synchronized_input && provider == &Root)
     {
@@ -6923,6 +7064,163 @@ done:
 }
 
 
+static void test_native_text_pattern(HWND hwnd)
+{
+    static const enum SupportedTextSelection selections[] =
+    {
+        SupportedTextSelection_None, SupportedTextSelection_Single, SupportedTextSelection_Multiple,
+    };
+    static const int limits[] = {-1, 0, 3};
+    static const WCHAR *expected[] = {L"Native text", L"", L"Nat"};
+    const struct UiaPoint point = {9.5, -27.25};
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HRESULT (WINAPI *get_selection)(HUIAPATTERNOBJECT, enum SupportedTextSelection *);
+    HRESULT (WINAPI *get_document)(HUIAPATTERNOBJECT, HUIATEXTRANGE *);
+    HRESULT (WINAPI *range_from_point)(HUIAPATTERNOBJECT, struct UiaPoint, HUIATEXTRANGE *);
+    HRESULT (WINAPI *get_text)(HUIATEXTRANGE, int, BSTR *);
+    HRESULT (WINAPI *clone)(HUIATEXTRANGE, HUIATEXTRANGE *);
+    BOOL (WINAPI *release_range)(HUIATEXTRANGE);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    HUIATEXTRANGE range = NULL, copy = NULL, from_point = NULL;
+    enum SupportedTextSelection selection;
+    unsigned int i;
+    BOOL stub = FALSE;
+    HRESULT hr;
+    BSTR text;
+
+    get_selection = (void *)GetProcAddress(module, "TextPattern_get_SupportedTextSelection");
+    get_document = (void *)GetProcAddress(module, "TextPattern_get_DocumentRange");
+    range_from_point = (void *)GetProcAddress(module, "TextPattern_RangeFromPoint");
+    get_text = (void *)GetProcAddress(module, "TextRange_GetText");
+    clone = (void *)GetProcAddress(module, "TextRange_Clone");
+    release_range = (void *)GetProcAddress(module, "UiaTextRangeRelease");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    ok(get_selection && get_document && range_from_point && get_text && clone && release_range &&
+            release_pattern && get_pattern, "Native Text exports are missing.\n");
+    if (!get_selection || !get_document || !range_from_point || !get_text || !clone || !release_range ||
+            !release_pattern || !get_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_native_text = TRUE;
+    native_text_range_refs = 1;
+    native_text_status = S_OK;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Native Text node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = get_pattern(node, UIA_TextPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Native Text pattern returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto done;
+    _SEH2_TRY
+    {
+        selection = SupportedTextSelection_None;
+        hr = get_selection(pattern, &selection);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        stub = TRUE;
+    }
+    _SEH2_END;
+    ok(!stub, "Native Text SupportedTextSelection is a stub.\n");
+    if (stub)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(selections); ++i)
+    {
+        native_text_operation = 0;
+        native_text_selection = selections[i];
+        selection = (enum SupportedTextSelection)-1;
+        hr = get_selection(pattern, &selection);
+        ok(hr == S_OK && selection == selections[i] && native_text_operation == 1,
+                "SupportedTextSelection case %u returned %#lx, %d, operation %u.\n",
+                i, hr, selection, native_text_operation);
+    }
+    native_text_status = E_ACCESSDENIED;
+    native_text_operation = 0;
+    hr = get_selection(pattern, &selection);
+    ok(hr == E_ACCESSDENIED && selection == SupportedTextSelection_None && native_text_operation == 1,
+            "Failing SupportedTextSelection returned %#lx, %d, operation %u.\n",
+            hr, selection, native_text_operation);
+
+    native_text_operation = 0;
+    hr = get_document(pattern, &range);
+    ok(hr == E_ACCESSDENIED && !range && native_text_operation == 3,
+            "Failing DocumentRange returned %#lx, %p, operation %u.\n", hr, range, native_text_operation);
+    hr = range_from_point(pattern, point, &from_point);
+    ok(hr == E_ACCESSDENIED && !from_point && native_text_operation == 2,
+            "Failing RangeFromPoint returned %#lx, %p, operation %u.\n", hr, from_point, native_text_operation);
+
+    native_text_status = S_OK;
+    native_text_operation = 0;
+    hr = get_document(pattern, &range);
+    ok(hr == S_OK && range && native_text_operation == 3,
+            "DocumentRange returned %#lx, %p, operation %u.\n", hr, range, native_text_operation);
+    if (!range)
+        goto done;
+
+    native_text_operation = 0;
+    hr = range_from_point(pattern, point, &from_point);
+    ok(hr == S_OK && from_point && native_text_operation == 2
+            && native_text_point.x == point.x && native_text_point.y == point.y,
+            "RangeFromPoint returned %#lx, %p, operation %u, point %.2f, %.2f.\n",
+            hr, from_point, native_text_operation, native_text_point.x, native_text_point.y);
+
+    native_text_status = E_ACCESSDENIED;
+    native_range_operation = 0;
+    hr = clone(range, &copy);
+    ok(hr == E_ACCESSDENIED && !copy && native_range_operation == 1,
+            "Failing Clone returned %#lx, %p, operation %u.\n", hr, copy, native_range_operation);
+
+    native_text_status = S_OK;
+    native_range_operation = 0;
+    hr = clone(range, &copy);
+    ok(hr == S_OK && copy && native_range_operation == 1,
+            "Clone returned %#lx, %p, operation %u.\n", hr, copy, native_range_operation);
+    if (copy)
+    {
+        ok(release_range(range), "Releasing the document range failed.\n");
+        range = NULL;
+        for (i = 0; i < ARRAY_SIZE(limits); ++i)
+        {
+            native_range_operation = 0;
+            text = NULL;
+            hr = get_text(copy, limits[i], &text);
+            ok(hr == S_OK && text && !wcscmp(text, expected[i]) &&
+                    native_range_operation == 2 && native_text_limit == limits[i],
+                    "GetText limit %d returned %#lx, %s, operation %u, limit %d.\n",
+                    limits[i], hr, wine_dbgstr_w(text), native_range_operation, native_text_limit);
+            SysFreeString(text);
+        }
+        text = NULL;
+        native_text_status = E_ACCESSDENIED;
+        native_range_operation = 0;
+        hr = get_text(copy, -1, &text);
+        ok(hr == E_ACCESSDENIED && !text && native_range_operation == 2,
+                "Failing GetText returned %#lx, %p, operation %u.\n", hr, text, native_range_operation);
+        SysFreeString(text);
+        ok(release_range(copy), "Releasing the cloned range failed.\n");
+    }
+    if (from_point)
+        ok(release_range(from_point), "Releasing the range from a point failed.\n");
+
+done:
+    if (range)
+        release_range(range);
+    if (pattern)
+        release_pattern(pattern);
+    if (node)
+        UiaNodeRelease(node);
+    trace("Range provider references after release %ld.\n", native_text_range_refs);
+    ok(native_text_range_refs == 1, "Expected one range reference after release, got %ld.\n", native_text_range_refs);
+    show_native_text = FALSE;
+}
+
 static void test_native_synchronized_input(HWND hwnd)
 {
     static const enum SynchronizedInputType types[] =
@@ -7719,6 +8017,7 @@ START_TEST(CacheRequest)
     test_native_value_selection(hwnd);
     test_native_scroll_actions(hwnd);
     test_native_synchronized_input(hwnd);
+    test_native_text_pattern(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);

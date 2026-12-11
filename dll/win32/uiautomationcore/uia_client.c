@@ -5002,6 +5002,171 @@ HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern)
     return ISynchronizedInputProvider_Cancel(provider);
 }
 
+struct uia_text_range
+{
+    IUnknown IUnknown_iface;
+    LONG ref;
+    ITextRangeProvider *provider;
+};
+
+static struct uia_text_range *impl_from_text_range(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_text_range, IUnknown_iface);
+}
+
+static HRESULT WINAPI uia_text_range_QueryInterface(IUnknown *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_text_range_AddRef(IUnknown *iface)
+{
+    struct uia_text_range *range = impl_from_text_range(iface);
+
+    return InterlockedIncrement(&range->ref);
+}
+
+static ULONG WINAPI uia_text_range_Release(IUnknown *iface)
+{
+    struct uia_text_range *range = impl_from_text_range(iface);
+    ULONG ref = InterlockedDecrement(&range->ref);
+
+    if (!ref)
+    {
+        ITextRangeProvider_Release(range->provider);
+        free(range);
+    }
+    return ref;
+}
+
+static const IUnknownVtbl uia_text_range_vtbl =
+{
+    uia_text_range_QueryInterface,
+    uia_text_range_AddRef,
+    uia_text_range_Release,
+};
+
+static struct uia_text_range *uia_text_range_from_handle(HUIATEXTRANGE handle)
+{
+    IUnknown *object = (IUnknown *)handle;
+
+    return object && object->lpVtbl == &uia_text_range_vtbl ? impl_from_text_range(object) : NULL;
+}
+
+static HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range;
+
+    if (FAILED(hr) || !provider)
+    {
+        if (provider)
+            ITextRangeProvider_Release(provider);
+        return hr;
+    }
+    if (!(range = calloc(1, sizeof(*range))))
+    {
+        ITextRangeProvider_Release(provider);
+        return E_OUTOFMEMORY;
+    }
+    range->IUnknown_iface.lpVtbl = &uia_text_range_vtbl;
+    range->ref = 1;
+    range->provider = provider;
+    *out = (HUIATEXTRANGE)range;
+    return hr;
+}
+
+HRESULT WINAPI TextPattern_get_SupportedTextSelection(HUIAPATTERNOBJECT pattern,
+        enum SupportedTextSelection *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+
+    enum SupportedTextSelection selection = SupportedTextSelection_None;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = SupportedTextSelection_None;
+    if (!provider)
+        return E_INVALIDARG;
+    hr = ITextProvider_get_SupportedTextSelection(provider, &selection);
+    if (SUCCEEDED(hr))
+        *out = selection;
+    return hr;
+}
+
+HRESULT WINAPI TextPattern_get_DocumentRange(HUIAPATTERNOBJECT pattern, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    hr = ITextProvider_get_DocumentRange(provider, &range);
+    return uia_export_text_range(hr, range, out);
+}
+
+HRESULT WINAPI TextPattern_RangeFromPoint(HUIAPATTERNOBJECT pattern, struct UiaPoint point, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    hr = ITextProvider_RangeFromPoint(provider, point, &range);
+    return uia_export_text_range(hr, range, out);
+}
+
+HRESULT WINAPI TextRange_Clone(HUIATEXTRANGE handle, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    ITextRangeProvider *copy = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+    hr = ITextRangeProvider_Clone(range->provider, &copy);
+    return uia_export_text_range(hr, copy, out);
+}
+
+HRESULT WINAPI TextRange_GetText(HUIATEXTRANGE handle, int max_length, BSTR *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+    return ITextRangeProvider_GetText(range->provider, max_length, out);
+}
+
+BOOL WINAPI UiaTextRangeRelease(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    if (!range)
+        return FALSE;
+    IUnknown_Release(&range->IUnknown_iface);
+    return TRUE;
+}
+
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
 {
     ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);

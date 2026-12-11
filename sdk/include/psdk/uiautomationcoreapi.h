@@ -537,6 +537,12 @@ HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT patter
 HRESULT WINAPI SynchronizedInputPattern_StartListening(HUIAPATTERNOBJECT pattern,
         enum SynchronizedInputType input_type);
 HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI TextPattern_get_SupportedTextSelection(HUIAPATTERNOBJECT pattern,
+        enum SupportedTextSelection *out);
+HRESULT WINAPI TextPattern_get_DocumentRange(HUIAPATTERNOBJECT pattern, HUIATEXTRANGE *out);
+HRESULT WINAPI TextPattern_RangeFromPoint(HUIAPATTERNOBJECT pattern, struct UiaPoint point, HUIATEXTRANGE *out);
+HRESULT WINAPI TextRange_Clone(HUIATEXTRANGE handle, HUIATEXTRANGE *out);
+HRESULT WINAPI TextRange_GetText(HUIATEXTRANGE handle, int max_length, BSTR *out);
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
 HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
 HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);

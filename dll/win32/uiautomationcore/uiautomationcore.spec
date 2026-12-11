@@ -28,11 +28,11 @@
 @ stub TextPattern_GetSelection
 @ stub TextPattern_GetVisibleRanges
 @ stub TextPattern_RangeFromChild
-@ stub TextPattern_RangeFromPoint
-@ stub TextPattern_get_DocumentRange
-@ stub TextPattern_get_SupportedTextSelection
+@ stdcall TextPattern_RangeFromPoint(ptr double double ptr)
+@ stdcall TextPattern_get_DocumentRange(ptr ptr)
+@ stdcall TextPattern_get_SupportedTextSelection(ptr ptr)
 @ stub TextRange_AddToSelection
-@ stub TextRange_Clone
+@ stdcall TextRange_Clone(ptr ptr)
 @ stub TextRange_Compare
 @ stub TextRange_CompareEndpoints
 @ stub TextRange_ExpandToEnclosingUnit
@@ -42,7 +42,7 @@
 @ stub TextRange_GetBoundingRectangles
 @ stub TextRange_GetChildren
 @ stub TextRange_GetEnclosingElement
-@ stub TextRange_GetText
+@ stdcall TextRange_GetText(ptr long ptr)
 @ stub TextRange_Move
 @ stub TextRange_MoveEndpointByRange
 @ stub TextRange_MoveEndpointByUnit
@@ -95,7 +95,7 @@
 @ stdcall UiaRemoveEvent(ptr)
 @ stdcall UiaReturnRawElementProvider(long long long ptr)
 @ stub UiaSetFocus
-@ stub UiaTextRangeRelease
+@ stdcall UiaTextRangeRelease(ptr)
 #@ stub UpdateErrorLoggingCallback
 @ stdcall ValuePattern_SetValue(ptr wstr)
 @ stdcall VirtualizedItemPattern_Realize(ptr)
