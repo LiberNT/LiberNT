@@ -357,6 +357,7 @@ NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppC
     PMSGMEMORY MsgMemoryEntry = FindMsgMemory(Msg);
     SIZE_T Size;
     PBYTE Copy;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     *ppCopy = NULL;
     *pSize = 0;
@@ -370,56 +371,69 @@ NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppC
     if (!Copy)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (Msg == WM_COPYDATA)
+    _SEH2_TRY
     {
-        COPYDATASTRUCT *Source = (COPYDATASTRUCT *)lParam, *Target = (COPYDATASTRUCT *)Copy;
-
-        ASSERT(Size == sizeof(*Source) + (Source->lpData ? Source->cbData : 0));
-        *Target = *Source;
-        if (Source->lpData)
+        if (Msg == WM_COPYDATA)
         {
-            RtlCopyMemory(Target + 1, Source->lpData, Source->cbData);
-            Target->lpData = Target + 1;
-        }
-    }
-    else if (Msg == WM_NCCALCSIZE && wParam)
-    {
-        NCCALCSIZE_PARAMS *Source = (NCCALCSIZE_PARAMS *)lParam, *Target = (NCCALCSIZE_PARAMS *)Copy;
+            COPYDATASTRUCT *Source = (COPYDATASTRUCT *)lParam, *Target = (COPYDATASTRUCT *)Copy;
 
-        ASSERT(Size == sizeof(*Source) + sizeof(WINDOWPOS));
-        *Target = *Source;
-        Target->lppos = (PWINDOWPOS)(Target + 1);
-        if (Source->lppos)
-            *Target->lppos = *Source->lppos;
+            ASSERT(Size == sizeof(*Source) + (Source->lpData ? Source->cbData : 0));
+            *Target = *Source;
+            if (Source->lpData)
+            {
+                RtlCopyMemory(Target + 1, Source->lpData, Source->cbData);
+                Target->lpData = Target + 1;
+            }
+        }
+        else if (Msg == WM_NCCALCSIZE && wParam)
+        {
+            NCCALCSIZE_PARAMS *Source = (NCCALCSIZE_PARAMS *)lParam, *Target = (NCCALCSIZE_PARAMS *)Copy;
+
+            ASSERT(Size == sizeof(*Source) + sizeof(WINDOWPOS));
+            *Target = *Source;
+            Target->lppos = (PWINDOWPOS)(Target + 1);
+            if (Source->lppos)
+                *Target->lppos = *Source->lppos;
+            else
+                RtlZeroMemory(Target->lppos, sizeof(WINDOWPOS));
+        }
+        else if (Msg == WM_MDICREATE)
+        {
+            MDICREATESTRUCTW *Source = (MDICREATESTRUCTW *)lParam, *Target = (MDICREATESTRUCTW *)Copy;
+            PWCHAR Strings = (PWCHAR)(Target + 1);
+            SIZE_T Bytes;
+
+            *Target = *Source;
+            if (Source->szClass && !IS_ATOM(Source->szClass))
+            {
+                Bytes = (wcslen(Source->szClass) + 1) * sizeof(WCHAR);
+                RtlCopyMemory(Strings, Source->szClass, Bytes);
+                Target->szClass = Strings;
+                Strings += Bytes / sizeof(WCHAR);
+            }
+            if (Source->szTitle)
+            {
+                Bytes = (wcslen(Source->szTitle) + 1) * sizeof(WCHAR);
+                RtlCopyMemory(Strings, Source->szTitle, Bytes);
+                Target->szTitle = Strings;
+                Strings += Bytes / sizeof(WCHAR);
+            }
+            ASSERT((PBYTE)Strings <= Copy + Size);
+        }
         else
-            RtlZeroMemory(Target->lppos, sizeof(WINDOWPOS));
-    }
-    else if (Msg == WM_MDICREATE)
-    {
-        MDICREATESTRUCTW *Source = (MDICREATESTRUCTW *)lParam, *Target = (MDICREATESTRUCTW *)Copy;
-        PWCHAR Strings = (PWCHAR)(Target + 1);
-        SIZE_T Bytes;
-
-        *Target = *Source;
-        if (Source->szClass && !IS_ATOM(Source->szClass))
         {
-            Bytes = (wcslen(Source->szClass) + 1) * sizeof(WCHAR);
-            RtlCopyMemory(Strings, Source->szClass, Bytes);
-            Target->szClass = Strings;
-            Strings += Bytes / sizeof(WCHAR);
+            RtlCopyMemory(Copy, (PVOID)lParam, Size);
         }
-        if (Source->szTitle)
-        {
-            Bytes = (wcslen(Source->szTitle) + 1) * sizeof(WCHAR);
-            RtlCopyMemory(Strings, Source->szTitle, Bytes);
-            Target->szTitle = Strings;
-            Strings += Bytes / sizeof(WCHAR);
-        }
-        ASSERT((PBYTE)Strings <= Copy + Size);
     }
-    else
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        RtlCopyMemory(Copy, (PVOID)lParam, Size);
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, TAG_MSG);
+        return Status;
     }
     *ppCopy = Copy;
     *pSize = Size;
@@ -431,17 +445,26 @@ VOID IntReturnSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID pCopy, SI
     ASSERT(pCopy && Size && (ULONG_PTR)lParam >= MmUserProbeAddress);
     if (!(lParamMemoryFlags(Msg) & MMS_FLAG_WRITE))
         return;
-    if (Msg == WM_NCCALCSIZE && wParam)
+    _SEH2_TRY
     {
-        NCCALCSIZE_PARAMS *Original = (NCCALCSIZE_PARAMS *)lParam, *Result = (NCCALCSIZE_PARAMS *)pCopy;
+        if (Msg == WM_NCCALCSIZE && wParam)
+        {
+            NCCALCSIZE_PARAMS *Original = (NCCALCSIZE_PARAMS *)lParam, *Result = (NCCALCSIZE_PARAMS *)pCopy;
 
-        RtlCopyMemory(Original->rgrc, Result->rgrc, sizeof(Original->rgrc));
-        if (Original->lppos)
-            *Original->lppos = *Result->lppos;
-        return;
+            RtlCopyMemory(Original->rgrc, Result->rgrc, sizeof(Original->rgrc));
+            if (Original->lppos)
+                *Original->lppos = *Result->lppos;
+        }
+        else
+        {
+            ASSERT(Msg != WM_COPYDATA && Msg != WM_MDICREATE);
+            RtlCopyMemory((PVOID)lParam, pCopy, Size);
+        }
     }
-    ASSERT(Msg != WM_COPYDATA && Msg != WM_MDICREATE);
-    RtlCopyMemory((PVOID)lParam, pCopy, Size);
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
 }
 
 INT lParamMemoryFlags(UINT Msg)
@@ -464,6 +487,7 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
     PCHAR CsData;
     MDICREATESTRUCTW *UnpackedMdi;
     MDICREATESTRUCTW *PackedMdi;
+    NTSTATUS Status;
 
     *lParamPacked = lParam;
 
@@ -487,7 +511,28 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
         }
         RtlCopyMemory(PackedNcCalcsize, UnpackedNcCalcsize, sizeof(NCCALCSIZE_PARAMS));
         PackedNcCalcsize->lppos = (PWINDOWPOS) (PackedNcCalcsize + 1);
-        RtlCopyMemory(PackedNcCalcsize->lppos, UnpackedNcCalcsize->lppos, sizeof(WINDOWPOS));
+        if (UnpackedNcCalcsize->lppos)
+        {
+            Status = STATUS_SUCCESS;
+            _SEH2_TRY
+            {
+                RtlCopyMemory(PackedNcCalcsize->lppos, UnpackedNcCalcsize->lppos, sizeof(WINDOWPOS));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status))
+            {
+                ExFreePoolWithTag(PackedNcCalcsize, TAG_MSG);
+                return Status;
+            }
+        }
+        else
+        {
+            RtlZeroMemory(PackedNcCalcsize->lppos, sizeof(WINDOWPOS));
+        }
         *lParamPacked = (LPARAM) PackedNcCalcsize;
     }
     else if (WM_CREATE == Msg || WM_NCCREATE == Msg)
@@ -619,7 +664,17 @@ UnpackParam(LPARAM lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL No
         UnpackedWindowPos = UnpackedParams->lppos;
         RtlCopyMemory(UnpackedParams, PackedParams, sizeof(NCCALCSIZE_PARAMS));
         UnpackedParams->lppos = UnpackedWindowPos;
-        RtlCopyMemory(UnpackedWindowPos, PackedParams + 1, sizeof(WINDOWPOS));
+        if (UnpackedWindowPos)
+        {
+            _SEH2_TRY
+            {
+                RtlCopyMemory(UnpackedWindowPos, PackedParams + 1, sizeof(WINDOWPOS));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            _SEH2_END;
+        }
         ExFreePool((PVOID) lParamPacked);
 
         return STATUS_SUCCESS;

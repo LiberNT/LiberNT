@@ -1381,8 +1381,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
       if (!NT_SUCCESS(CaptureStatus))
       {
          ERR("MsqSendMessage(): Not enough memory to copy the parameters\n");
-         InitializeListHead(&Message->ListEntry);
-         FreeUserMessage(Message);
+         /* The message is not on a list yet: FreeUserMessage would unlink it and fail the list check */
+         ExFreeToPagedLookasideList(pgSendMsgLookasideList, Message);
+         ASSERT(UserIsEnteredExclusive());
+         SendMsgCount--;
          if (uResult) *uResult = -1;
          return CaptureStatus;
       }
