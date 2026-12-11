@@ -4,6 +4,7 @@
 /* Type definitions ***********************************************************/
 
 typedef struct _PDEVOBJ *PPDEVOBJ;
+struct _GRAPHICS_DEVICE;
 
 typedef struct _MDEVDISPLAY
 {
@@ -40,6 +41,13 @@ PMDEVOBJ
 MDEVOBJ_Create(
     _In_opt_ PUNICODE_STRING pustrDeviceName,
     _In_opt_ PDEVMODEW pdm);
+
+BOOL
+NTAPI
+MDEVOBJ_bNewDisplayMode(
+    _In_ PMDEVOBJ pmdev,
+    _Inout_ struct _GRAPHICS_DEVICE *pGraphicsDevice,
+    _Inout_ PDEVMODEW pdm);
 
 VOID
 MDEVOBJ_vDestroy(

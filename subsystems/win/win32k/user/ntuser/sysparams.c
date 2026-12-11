@@ -148,7 +148,6 @@ SpiUnscaleFromSystemDpi(INT Value)
 #define SPI_MIN_EFFECTIVE_WIDTH     1280
 #define SPI_MIN_EFFECTIVE_HEIGHT    1000
 
-static
 BOOLEAN
 SpiIsPortableChassis(VOID)
 {

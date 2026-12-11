@@ -1129,7 +1129,40 @@ HasSavedAttachment(PCWSTR DeviceKey)
     return Error == ERROR_SUCCESS;
 }
 
-/* Every monitor joins the desktop at start, next to the others, unless a display was arranged before; the new ones leave again afterwards */
+/* Whether the SMBIOS enclosure is one of a portable computer */
+static BOOL
+IsPortableChassis(void)
+{
+    static const BYTE Portable[] = { 0x08, 0x09, 0x0A, 0x0B, 0x0E, 0x1E, 0x1F, 0x20 };
+    UINT Size = GetSystemFirmwareTable('RSMB', 0, NULL, 0);
+    BYTE *Table, *Entry, *End;
+    BOOL Result = FALSE;
+
+    if (Size <= 8 || (Table = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size)) == NULL)
+        return FALSE;
+    if (GetSystemFirmwareTable('RSMB', 0, Table, Size) == Size)
+    {
+        End = Table + Size;
+        for (Entry = Table + 8; End - Entry >= 6 && Entry[1] >= 4 && Entry[1] < End - Entry && Entry[0] != 127;)
+        {
+            if (Entry[0] == 3)
+            {
+                Result = Entry[1] > 5 && memchr(Portable, Entry[5] & 0x7F, sizeof(Portable)) != NULL;
+                break;
+            }
+            for (Entry += Entry[1]; End - Entry >= 2 && (Entry[0] || Entry[1]); Entry++)
+                ;
+            if (End - Entry < 2)
+                break;
+            Entry += 2;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Table);
+    return Result;
+}
+
+/* Every monitor joins the desktop at start unless a display was arranged before: next to the others, or on a portable computer
+ * also duplicating the main display. The new ones leave again afterwards */
 static void
 TestNewDisplayExtends(void)
 {
@@ -1142,6 +1175,7 @@ TestNewDisplayExtends(void)
     UINT32 PathCount, ModeCount, ActiveCount, ActiveModeCount, Path, Other;
     DEVMODEW Mode;
     ULONG Count = 0, NewCount = 0, Index;
+    BOOL Portable = IsPortableChassis();
     DWORD DeviceIndex;
 
     pGetDisplayConfigBufferSizes = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDisplayConfigBufferSizes");
@@ -1203,7 +1237,9 @@ TestNewDisplayExtends(void)
     for (Index = 0; Index < Count; Index++)
     {
         for (Other = 0; Other < Index; Other++)
-            ok(!IntersectRect(&Overlap, &Rects[Index], &Rects[Other]), "%ls at %s overlaps %ls at %s\n", Names[Index],
+            ok(!IntersectRect(&Overlap, &Rects[Index], &Rects[Other]) ||
+               (Portable && EqualRect(&Rects[Index], &Rects[Other]) && Rects[Index].left == 0 && Rects[Index].top == 0),
+               "%ls at %s overlaps %ls at %s\n", Names[Index],
                wine_dbgstr_rect(&Rects[Index]), Names[Other], wine_dbgstr_rect(&Rects[Other]));
     }
     if (NewCount == 0)
@@ -1237,16 +1273,64 @@ TestNewDisplayDuplicates(void)
     RECTL Two[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 1024 } };
     POINTL Position;
 
-    ok(MultiLayoutPlaceNew(One, 1, 1920, 1080, &Position), "a display showing the primary's size did not duplicate it\n");
+    ok(MultiLayoutPlaceNew(One, 1, 1920, 1080, TRUE, &Position), "a display showing the primary's size did not duplicate it\n");
     ok(Position.x == 0 && Position.y == 0, "a duplicate went to (%ld,%ld)\n", Position.x, Position.y);
-    ok(!MultiLayoutPlaceNew(One, 1, 1280, 1024, &Position), "a display of another size duplicated the primary\n");
+    ok(!MultiLayoutPlaceNew(One, 1, 1280, 1024, TRUE, &Position), "a display of another size duplicated the primary\n");
     ok(Position.x == 1920 && Position.y == 0, "an extended display went to (%ld,%ld)\n", Position.x, Position.y);
-    ok(!MultiLayoutPlaceNew(Two, 2, 1280, 1024, &Position), "a display the size of a secondary duplicated it\n");
+    ok(!MultiLayoutPlaceNew(Two, 2, 1280, 1024, TRUE, &Position), "a display the size of a secondary duplicated it\n");
     ok(Position.x == 3200 && Position.y == 0, "an extended display went to (%ld,%ld)\n", Position.x, Position.y);
-    ok(MultiLayoutPlaceNew(Two, 2, 1920, 1080, &Position), "a display showing the primary's size beside a secondary did not duplicate it\n");
+    ok(MultiLayoutPlaceNew(Two, 2, 1920, 1080, TRUE, &Position), "a display showing the primary's size beside a secondary did not duplicate it\n");
     ok(Position.x == 0 && Position.y == 0, "a duplicate went to (%ld,%ld)\n", Position.x, Position.y);
-    ok(!MultiLayoutPlaceNew(NULL, 0, 1920, 1080, &Position), "a display duplicated an empty desktop\n");
+    ok(!MultiLayoutPlaceNew(NULL, 0, 1920, 1080, TRUE, &Position), "a display duplicated an empty desktop\n");
     ok(Position.x == 0 && Position.y == 0, "the first display went to (%ld,%ld)\n", Position.x, Position.y);
+}
+
+static void
+TestNewDisplayBeside(void)
+{
+    RECTL Displays[3] = { { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 1024 } };
+    POINTL Position;
+
+    ok(!MultiLayoutPlaceNew(Displays, 1, 1920, 1080, FALSE, &Position), "a display of the primary's size duplicated it on a desktop computer\n");
+    ok(Position.x == 1920 && Position.y == 0, "an extended display went to (%ld,%ld)\n", Position.x, Position.y);
+    ok(!MultiLayoutPlaceNew(Displays, 3, 1920, 1080, FALSE, &Position), "a third display duplicated the primary on a desktop computer\n");
+    ok(Position.x == 3200 && Position.y == 0, "an extended display went to (%ld,%ld)\n", Position.x, Position.y);
+    ok(!MultiLayoutPlaceNew(NULL, 0, 1920, 1080, FALSE, &Position), "a display duplicated an empty desktop\n");
+    ok(Position.x == 0 && Position.y == 0, "the first display went to (%ld,%ld)\n", Position.x, Position.y);
+}
+
+static void
+TestCloneModeChoice(void)
+{
+    static const MULTI_LAYOUT_MODE Listed[] =
+    {
+        { 1280, 1024, 32, 60, FALSE },
+        { 1920, 1080, 32, 24, FALSE },
+        { 1920, 1080, 32, 60, TRUE },
+        { 1920, 1080, 16, 60, FALSE },
+        { 1920, 1080, 32, 60, FALSE },
+        { 1920, 1080, 32, 50, FALSE },
+    };
+    static const MULTI_LAYOUT_MODE Interlaced[] = { { 1920, 1080, 32, 60, TRUE }, { 1920, 1080, 32, 30, FALSE } };
+    MULTI_LAYOUT_MODE Main = { 1920, 1080, 32, 60, FALSE };
+    ULONG i, Best, Score;
+
+    for (i = 0, Best = MAXDWORD, Score = 0; i < ARRAYSIZE(Listed); i++)
+    {
+        if (MultiLayoutBetterCloneMode(&Listed[i], &Main, &Score))
+            Best = i;
+    }
+    ok(Best == 4, "the duplicate took listed mode %lu, not 1920x1080 at 60 Hz progressive\n", Best);
+    for (i = 0, Best = MAXDWORD, Score = 0; i < ARRAYSIZE(Interlaced); i++)
+    {
+        if (MultiLayoutBetterCloneMode(&Interlaced[i], &Main, &Score))
+            Best = i;
+    }
+    ok(Best == 1, "the duplicate took listed mode %lu, not the progressive one\n", Best);
+    Score = 0;
+    ok(!MultiLayoutBetterCloneMode(&Listed[0], &Main, &Score), "a mode of another size was taken to duplicate\n");
+    ok(!MultiLayoutBetterCloneMode(&Listed[3], &Main, &Score), "a mode of another depth was taken to duplicate\n");
+    ok(Score == 0, "a refused mode scored %lu\n", Score);
 }
 
 static void
@@ -1401,6 +1485,8 @@ START_TEST(MultiMonitor)
     TestSavedDisplayWithoutMonitor();
     TestBootLayoutRepair();
     TestNewDisplayDuplicates();
+    TestNewDisplayBeside();
+    TestCloneModeChoice();
     TestMonitorLeaves();
     TestSnapEdges();
     TestPickDuplicatedMonitor();

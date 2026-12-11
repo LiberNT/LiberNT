@@ -161,9 +161,35 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
         Displays[i] = Displays[Clone[i]];
 }
 
-/* A display joining the desktop duplicates the display at the origin when it shows the same size, else extends it to the right. */
+typedef struct _MULTI_LAYOUT_MODE
+{
+    LONG Width;
+    LONG Height;
+    ULONG BitsPerPel;
+    ULONG Frequency;
+    BOOL Interlaced;
+} MULTI_LAYOUT_MODE;
+
+#define MULTI_LAYOUT_BEST_CLONE 3
+
+/* A mode that duplicates the main display: its size and depth, progressive before interlaced, its refresh rate first */
 static __inline BOOL
-MultiLayoutPlaceNew(const RECTL *Displays, ULONG Count, LONG Width, LONG Height, POINTL *Position)
+MultiLayoutBetterCloneMode(const MULTI_LAYOUT_MODE *Mode, const MULTI_LAYOUT_MODE *Main, ULONG *BestScore)
+{
+    ULONG Score;
+
+    if (Mode->Width != Main->Width || Mode->Height != Main->Height || Mode->BitsPerPel != Main->BitsPerPel)
+        return FALSE;
+    Score = Mode->Interlaced ? 1 : (Mode->Frequency == Main->Frequency ? MULTI_LAYOUT_BEST_CLONE : 2);
+    if (Score <= *BestScore)
+        return FALSE;
+    *BestScore = Score;
+    return TRUE;
+}
+
+/* A display joining the desktop goes to the right of the others. With bDuplicate it duplicates the display at the origin when it shows the same size. */
+static __inline BOOL
+MultiLayoutPlaceNew(const RECTL *Displays, ULONG Count, LONG Width, LONG Height, BOOL bDuplicate, POINTL *Position)
 {
     LONG Right = 0;
     BOOL Duplicate = FALSE;
@@ -172,7 +198,7 @@ MultiLayoutPlaceNew(const RECTL *Displays, ULONG Count, LONG Width, LONG Height,
     for (i = 0; i < Count; i++)
     {
         Right = max(Right, Displays[i].right);
-        if (Displays[i].left == 0 && Displays[i].top == 0 && Displays[i].right == Width && Displays[i].bottom == Height)
+        if (bDuplicate && Displays[i].left == 0 && Displays[i].top == 0 && Displays[i].right == Width && Displays[i].bottom == Height)
             Duplicate = TRUE;
     }
     Position->x = Duplicate ? 0 : Right;
