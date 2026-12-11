@@ -24,21 +24,30 @@ SVGGeometryElement::SVGGeometryElement(Document* document, ElementID id)
 Rect SVGGeometryElement::strokeBoundingBox() const
 {
     auto strokeBoundingBox = fillBoundingBox();
-    if(m_stroke.isRenderable()) {
-        float capLimit = m_strokeData.lineWidth() / 2.f;
-        if(m_strokeData.lineCap() == LineCap::Square)
-            capLimit *= PLUTOVG_SQRT2;
-        float joinLimit = m_strokeData.lineWidth() / 2.f;
-        if(m_strokeData.lineJoin() == LineJoin::Miter) {
-            joinLimit *= m_strokeData.miterLimit();
-        }
-
-        strokeBoundingBox.inflate(std::max(capLimit, joinLimit));
+    if(m_stroke.isRenderable() && !m_path.isEmpty()) {
+        plutovg_rect_t extents;
+        plutovg_path_stroke_extents(m_path.data(), m_strokeData.lineWidth(), nullptr, &extents);
+        strokeBoundingBox.unite(Rect(extents.x, extents.y, extents.w, extents.h));
     }
 
     for(const auto& markerPosition : m_markerPositions)
         strokeBoundingBox.unite(markerPosition.markerBoundingBox(m_strokeData.lineWidth()));
     return strokeBoundingBox;
+}
+
+Rect SVGGeometryElement::computeGeometryBounds(const Transform& transform) const
+{
+    if(m_path.isEmpty())
+        return Rect::Invalid;
+    plutovg_rect_t extents;
+    plutovg_path_tight_extents(m_path.data(), &transform.matrix(), &extents);
+    Rect bounds(extents.x, extents.y, extents.w, extents.h);
+    if(m_stroke.isRenderable()) {
+        plutovg_path_stroke_extents(m_path.data(), m_strokeData.lineWidth(), &transform.matrix(), &extents);
+        bounds.unite(Rect(extents.x, extents.y, extents.w, extents.h));
+    }
+
+    return bounds;
 }
 
 void SVGGeometryElement::layoutElement(const SVGLayoutState& state)
@@ -209,24 +218,24 @@ SVGRectElement::SVGRectElement(Document* document)
 Rect SVGRectElement::updateShape(Path& path)
 {
     LengthContext lengthContext(this);
-    auto width = lengthContext.valueForLength(m_width);
-    auto height = lengthContext.valueForLength(m_height);
+    auto width = lengthContext.exactValueForLength(m_width);
+    auto height = lengthContext.exactValueForLength(m_height);
     if(width <= 0.f || height <= 0.f) {
         return Rect::Empty;
     }
 
-    auto x = lengthContext.valueForLength(m_x);
-    auto y = lengthContext.valueForLength(m_y);
+    auto x = lengthContext.exactValueForLength(m_x);
+    auto y = lengthContext.exactValueForLength(m_y);
 
-    auto rx = lengthContext.valueForLength(m_rx);
-    auto ry = lengthContext.valueForLength(m_ry);
+    auto rx = lengthContext.exactValueForLength(m_rx);
+    auto ry = lengthContext.exactValueForLength(m_ry);
 
     if(!hasAttribute(PropertyID::Rx)) rx = ry;
     if(!hasAttribute(PropertyID::Ry)) ry = rx;
 
-    rx = std::min(rx, width / 2.f);
-    ry = std::min(ry, height / 2.f);
-    if(rx <= 0.f || ry <= 0.f) rx = ry = 0.f;
+    rx = std::min(rx, width / 2.0);
+    ry = std::min(ry, height / 2.0);
+    if(rx <= 0.f || ry <= 0.f) rx = ry = 0.0;
 
     path.addRoundRect(x, y, width, height, rx, ry);
     return Rect(x, y, width, height);
@@ -248,14 +257,14 @@ SVGEllipseElement::SVGEllipseElement(Document* document)
 Rect SVGEllipseElement::updateShape(Path& path)
 {
     LengthContext lengthContext(this);
-    auto rx = lengthContext.valueForLength(m_rx);
-    auto ry = lengthContext.valueForLength(m_ry);
+    auto rx = lengthContext.exactValueForLength(m_rx);
+    auto ry = lengthContext.exactValueForLength(m_ry);
     if(rx <= 0.f || ry <= 0.f) {
         return Rect::Empty;
     }
 
-    auto cx = lengthContext.valueForLength(m_cx);
-    auto cy = lengthContext.valueForLength(m_cy);
+    auto cx = lengthContext.exactValueForLength(m_cx);
+    auto cy = lengthContext.exactValueForLength(m_cy);
     path.addEllipse(cx, cy, rx, ry);
     return Rect(cx - rx, cy - ry, rx + rx, ry + ry);
 }
@@ -274,13 +283,13 @@ SVGCircleElement::SVGCircleElement(Document* document)
 Rect SVGCircleElement::updateShape(Path& path)
 {
     LengthContext lengthContext(this);
-    auto r = lengthContext.valueForLength(m_r);
+    auto r = lengthContext.exactValueForLength(m_r);
     if(r <= 0.f) {
         return Rect::Empty;
     }
 
-    auto cx = lengthContext.valueForLength(m_cx);
-    auto cy = lengthContext.valueForLength(m_cy);
+    auto cx = lengthContext.exactValueForLength(m_cx);
+    auto cy = lengthContext.exactValueForLength(m_cy);
     path.addEllipse(cx, cy, r, r);
     return Rect(cx - r, cy - r, r + r, r + r);
 }

@@ -9,6 +9,7 @@
 
 #include <plutovg.h>
 
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <new>
@@ -30,7 +31,9 @@ struct WidgetSpec
     bool HasInterior;
     std::string FrameElement;
     std::string InteriorElement;
+    std::string IndicatorElement;
     int Top, Bottom, Left, Right;
+    int IndicatorSize;
 };
 
 bool
@@ -92,6 +95,11 @@ LoadSpec(HLNTWIDGETS Widgets, const std::string &Section)
         Spec.InteriorElement = Value;
     else
         Spec.HasInterior = false;
+    if (LookupValue(Widgets, Section, "indicator.element", Value) && !Value.empty())
+    {
+        Spec.IndicatorElement = Value;
+        Spec.IndicatorSize = IntValue(Widgets, Section, "indicator.size");
+    }
     return Spec;
 }
 
@@ -119,6 +127,7 @@ ResolveElement(HLNTWIDGETS Widgets, std::string Element, std::string &Result)
         return true;
     }
     ReplaceAll(Element, "-toggled", "-normal");
+    ReplaceAll(Element, "-default", "-normal");
     ReplaceAll(Element, "-pressed", "-normal");
     ReplaceAll(Element, "-focused", "-normal");
     if (Widgets->Image.HasElement(Element))
@@ -155,6 +164,14 @@ RenderWidget(HLNTWIDGETS Widgets, const std::string &Section, const std::string 
     if (Spec.HasInterior)
         DrawElement(Widgets, Spec.InteriorElement + Suffix, Target, Left, Top, Width - Left - Right,
                     Height - Top - Bottom);
+    if (!Spec.IndicatorElement.empty())
+    {
+        int Size = Spec.IndicatorSize > 0 ? (int)floor(Spec.IndicatorSize * Scale + 0.5) : min(Width, Height);
+
+        Size = min(Size, (int)min(Width, Height));
+        DrawElement(Widgets, Spec.IndicatorElement + Suffix, Target, (Width - Size) / 2, (Height - Size) / 2, Size,
+                    Size);
+    }
     if (!Spec.HasFrame)
         return;
     /* FIXME: frame expansion, attached frames and frame patterns are not drawn yet */
@@ -210,8 +227,18 @@ LntThemeOpenWidgets(PCWSTR Directory, HLNTWIDGETS *Widgets)
         *Widgets = NULL;
         if (!FindThemeFile(Directory, L".kvconfig", ConfigPath) || !FindThemeFile(Directory, L".svg", ImagePath))
             return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-        if (!Result->Settings.LoadFile(ConfigPath) || !ReadWholeFile(ImagePath, Data) ||
-            !Result->Image.Load(Data, std::string()))
+        if (!Result->Settings.LoadFile(ConfigPath) || !ReadWholeFile(ImagePath, Data))
+            return E_FAIL;
+        {
+            AccentShift Shift;
+
+            if (LoadAccentShift(Result->Settings, Shift))
+            {
+                ShiftConfigColors(Shift, Result->Settings);
+                Data = ShiftSvgColors(Shift, Data);
+            }
+        }
+        if (!Result->Image.Load(Data, std::string()))
             return E_FAIL;
         *Widgets = Result.release();
         return S_OK;
@@ -244,7 +271,8 @@ LntThemeGetWidgetTextColor(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR State, DW
         } Keys[] = { { L"normal", "text.normal" },
                      { L"focused", "text.focus" },
                      { L"pressed", "text.press" },
-                     { L"toggled", "text.toggle" } };
+                     { L"toggled", "text.toggle" },
+                     { L"default", "text.default" } };
         std::string Value, Key;
         plutovg_color_t Parsed;
 
@@ -259,7 +287,8 @@ LntThemeGetWidgetTextColor(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR State, DW
             return S_FALSE;
         if (!((Flags & LNT_WIDGET_INACTIVE) &&
               LookupValue(Widgets, WideToUtf8(Section), Key + ".inactive.color", Value)) &&
-            !LookupValue(Widgets, WideToUtf8(Section), Key + ".color", Value))
+            !LookupValue(Widgets, WideToUtf8(Section), Key + ".color", Value) &&
+            !(Key == "text.default" && LookupValue(Widgets, WideToUtf8(Section), "text.normal.color", Value)))
             return S_FALSE;
         if (Value.empty() || plutovg_color_parse(&Parsed, Value.c_str(), (int)Value.size()) != (int)Value.size())
             return S_FALSE;
@@ -305,12 +334,85 @@ static HRESULT
 RenderToPixels(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR State, DWORD Flags, INT Width, INT Height, UINT Dpi,
                Pixels &Result)
 {
+    Pixels Horizontal = {};
+
     if (!Widgets || !Section || !State || Width <= 0 || Height <= 0 || Width > 16384 || Height > 16384 || !Dpi ||
-        (Flags & ~LNT_WIDGET_INACTIVE))
+        (Flags & ~(LNT_WIDGET_INACTIVE | LNT_WIDGET_VERTICAL)))
         return E_INVALIDARG;
-    RenderWidget(Widgets, WideToUtf8(Section), WideToUtf8(State), (Flags & LNT_WIDGET_INACTIVE) != 0, Width, Height,
-                 Dpi / 96.0, Result);
+    if (!(Flags & LNT_WIDGET_VERTICAL))
+    {
+        RenderWidget(Widgets, WideToUtf8(Section), WideToUtf8(State), (Flags & LNT_WIDGET_INACTIVE) != 0, Width,
+                     Height, Dpi / 96.0, Result);
+        return S_OK;
+    }
+    RenderWidget(Widgets, WideToUtf8(Section), WideToUtf8(State), (Flags & LNT_WIDGET_INACTIVE) != 0, Height, Width,
+                 Dpi / 96.0, Horizontal);
+    Result.Resize(Width, Height);
+    for (INT Y = 0; Y < Height; Y++)
+    {
+        for (INT X = 0; X < Width; X++)
+            Result.Data[(size_t)Y * Width + X] = Horizontal.Data[(size_t)X * Height + Y];
+    }
     return S_OK;
+}
+
+bool
+LntTheme::KvantumGeneralInt(HLNTWIDGETS Widgets, const char *Key, int &Value)
+{
+    std::string Text;
+
+    if (!Widgets || !LookupValue(Widgets, "%General", Key, Text) || Text.empty())
+        return false;
+    Value = atoi(Text.c_str());
+    return true;
+}
+
+bool
+LntTheme::KvantumGeneralBool(HLNTWIDGETS Widgets, const char *Key, bool &Value)
+{
+    std::string Text;
+
+    if (!Widgets || !LookupValue(Widgets, "%General", Key, Text) || (Text != "true" && Text != "false"))
+        return false;
+    Value = Text == "true";
+    return true;
+}
+
+bool
+LntTheme::KvantumHasSection(HLNTWIDGETS Widgets, PCWSTR Section)
+{
+    return Widgets && Section && Widgets->Settings.HasGroup(WideToUtf8(Section));
+}
+
+bool
+LntTheme::KvantumSectionInt(HLNTWIDGETS Widgets, const char *Section, const char *Key, int &Value)
+{
+    std::string Text;
+    char *End = NULL;
+    long Number;
+
+    if (!Widgets || !LookupValue(Widgets, Section, Key, Text) || Text.empty())
+        return false;
+    Number = strtol(Text.c_str(), &End, 10);
+    if (!End || *End || Number < INT_MIN || Number > INT_MAX)
+        return false;
+    Value = (int)Number;
+    return true;
+}
+
+bool
+LntTheme::KvantumWidgetOpaque(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR State, DWORD Flags, UINT Dpi)
+{
+    Pixels Result = {};
+
+    if (FAILED(RenderToPixels(Widgets, Section, State, Flags, 24, 24, Dpi ? Dpi : 96, Result)))
+        return false;
+    for (UINT32 Pixel : Result.Data)
+    {
+        if ((Pixel >> 24) != 0xFF)
+            return false;
+    }
+    return true;
 }
 
 extern "C" HRESULT WINAPI

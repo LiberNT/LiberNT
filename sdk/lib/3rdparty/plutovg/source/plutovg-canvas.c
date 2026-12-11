@@ -1,4 +1,5 @@
 #include "plutovg-private.h"
+#include "plutovg-stroker.h"
 #include "plutovg-utils.h"
 
 int plutovg_version(void)
@@ -593,6 +594,8 @@ void plutovg_canvas_fill_preserve(plutovg_canvas_t* canvas)
 
 void plutovg_canvas_stroke_preserve(plutovg_canvas_t* canvas)
 {
+    if(plutovg_hairline_stroke(canvas, canvas->path))
+        return;
     plutovg_rasterize(&canvas->fill_spans, canvas->path, &canvas->state->matrix, &canvas->clip_rect, &canvas->state->stroke, PLUTOVG_FILL_RULE_NON_ZERO);
     if(canvas->state->clipping) {
         plutovg_span_buffer_intersect(&canvas->clip_spans, &canvas->fill_spans, &canvas->state->clip_spans);

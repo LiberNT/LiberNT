@@ -19,6 +19,7 @@ struct _LNT_WIDGET_STYLE
     HLNTCOLORS Colors;
     LntTheme::BreezePalette Palette;
     HLNTWIDGETS Kvantum;
+    LntTheme::AuroraeDecoration *Aurorae;
 };
 
 using namespace LntTheme;
@@ -32,6 +33,9 @@ struct WidgetPart
     std::string State;
     PCWSTR KvantumSection;
     PCWSTR KvantumState;
+    PCWSTR KvantumUnder;
+    DWORD KvantumFlags;
+    bool KvantumNone;
     int TrueSize;
     int TextRole;
 };
@@ -54,6 +58,9 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
     StateId = Part->StateId;
     Result.KvantumSection = NULL;
     Result.KvantumState = NULL;
+    Result.KvantumUnder = NULL;
+    Result.KvantumFlags = 0;
+    Result.KvantumNone = false;
     Result.TrueSize = 0;
     Result.TextRole = BreezeWindowText;
     if (!lstrcmpiW(Part->ClassName, L"BUTTON"))
@@ -63,7 +70,7 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
             case BP_PUSHBUTTON:
             {
                 static const char *const States[] = { "normal", "hot", "hot-pressed", "disabled", "default", "default" };
-                static const PCWSTR Kvantum[] = { L"normal", L"focused", L"pressed", L"disabled", L"normal", L"normal" };
+                static const PCWSTR Kvantum[] = { L"normal", L"focused", L"pressed", L"disabled", L"default", L"default" };
 
                 if (StateId < PBS_NORMAL || StateId > PBS_DEFAULTED_ANIMATING)
                     return false;
@@ -255,6 +262,8 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
                        : (StateId == HIS_PRESSED || StateId == HIS_SORTEDPRESSED || StateId == HIS_ICONPRESSED)
                            ? "pressed"
                            : "normal";
+        Result.KvantumSection = L"HeaderSection";
+        Result.KvantumState = Result.State == "hot" ? L"focused" : Result.State == "pressed" ? L"pressed" : L"normal";
         if (Part->PartId == HP_HEADERITEMRIGHT)
             Result.State += "-last";
         return true;
@@ -291,6 +300,8 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
             case MENU_POPUPSUBMENU:
                 Result.Control = "arrow";
                 Result.State = StateId == MSM_DISABLED ? "right-disabled" : "right-normal";
+                Result.KvantumSection = L"IndicatorArrow";
+                Result.KvantumState = StateId == MSM_DISABLED ? L"right-disabled" : L"right-normal";
                 return true;
             case MENU_POPUPGUTTER:
             case MENU_POPUPCHECKBACKGROUND:
@@ -360,12 +371,18 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
         switch (Part->PartId)
         {
             case SBP_ARROWBTN:
+            {
+                bool Vertical = (StateId >= ABS_UPNORMAL && StateId <= ABS_DOWNDISABLED) || StateId == ABS_UPHOVER ||
+                                StateId == ABS_DOWNHOVER;
+
                 Result.Control = "scrolltrack";
-                Result.State = ((StateId >= ABS_UPNORMAL && StateId <= ABS_DOWNDISABLED) ||
-                                StateId == ABS_UPHOVER || StateId == ABS_DOWNHOVER)
-                                   ? "vertical-normal"
-                                   : "normal";
+                Result.State = Vertical ? "vertical-normal" : "normal";
+                /* FIXME: the arrow cells keep their place although the Kvantum theme draws no arrows */
+                Result.KvantumSection = L"ScrollbarGroove";
+                Result.KvantumState = L"normal";
+                Result.KvantumFlags = Vertical ? LNT_WIDGET_VERTICAL : 0;
                 return true;
+            }
             case SBP_THUMBBTNHORZ:
             case SBP_THUMBBTNVERT:
             {
@@ -373,8 +390,14 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
 
                 if (StateId < SCRBS_NORMAL || StateId > SCRBS_HOVER)
                     return false;
+                static const PCWSTR Kvantum[] = { L"normal", L"focused", L"pressed", L"disabled", L"normal" };
+
                 Result.Control = "scrollthumb";
                 Result.State = std::string(Part->PartId == SBP_THUMBBTNVERT ? "vertical-" : "") + States[StateId - 1];
+                Result.KvantumSection = L"ScrollbarSlider";
+                Result.KvantumState = Kvantum[StateId - 1];
+                Result.KvantumUnder = L"ScrollbarGroove";
+                Result.KvantumFlags = Part->PartId == SBP_THUMBBTNVERT ? LNT_WIDGET_VERTICAL : 0;
                 return true;
             }
             case SBP_LOWERTRACKHORZ:
@@ -383,16 +406,23 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
             case SBP_UPPERTRACKVERT:
                 Result.Control = "scrolltrack";
                 Result.State = Part->PartId >= SBP_LOWERTRACKVERT ? "vertical-normal" : "normal";
+                Result.KvantumSection = L"ScrollbarGroove";
+                Result.KvantumState = L"normal";
+                Result.KvantumFlags = Part->PartId >= SBP_LOWERTRACKVERT ? LNT_WIDGET_VERTICAL : 0;
                 return true;
             case SBP_GRIPPERHORZ:
             case SBP_GRIPPERVERT:
                 Result.Control = "none";
                 Result.State = "normal";
+                Result.KvantumSection = L"ScrollbarSlider";
+                Result.KvantumNone = true;
                 return true;
             case SBP_SIZEBOX:
             case SBP_SIZEBOXBKGND:
                 Result.Control = "base";
                 Result.State = "normal";
+                Result.KvantumSection = L"ScrollbarGroove";
+                Result.KvantumState = L"normal";
                 return true;
         }
         return false;
@@ -460,6 +490,12 @@ Group(const WidgetPart &Entry)
     return Entry.State.find("disabled") != std::string::npos ? BreezeGroupDisabled : BreezeGroupActive;
 }
 
+bool
+KvantumDefines(const _LNT_WIDGET_STYLE *Style, const WidgetPart &Entry)
+{
+    return Style->Kvantum && Entry.KvantumSection && KvantumHasSection(Style->Kvantum, Entry.KvantumSection);
+}
+
 }
 
 extern "C" HRESULT WINAPI
@@ -477,14 +513,21 @@ LntThemeOpenActiveWidgetStyle(HLNTWIDGETSTYLE *Style)
         Result->Breeze = false;
         Result->Colors = NULL;
         Result->Kvantum = NULL;
+        Result->Aurorae = ReadSelection(LNT_THEME_VALUE_DECORATION, Name) ? OpenAurorae(Name) : NULL;
         Status = LntThemeOpenActiveWidgets(&Result->Kvantum);
         if (Status == S_OK)
         {
             *Style = Result.release();
             return S_OK;
         }
+        Result->Kvantum = NULL;
         if (!ReadSelection(LNT_THEME_VALUE_WIDGETSTYLE, Name) || _wcsicmp(Name.c_str(), L"Breeze"))
-            return S_FALSE;
+        {
+            if (!Result->Aurorae)
+                return S_FALSE;
+            *Style = Result.release();
+            return S_OK;
+        }
         if (LntThemeLoadActiveColorScheme(&Result->Colors) != S_OK)
             Result->Colors = CreateColorScheme(Config());
         if (!Result->Colors)
@@ -511,6 +554,7 @@ LntThemeCloseWidgetStyle(HLNTWIDGETSTYLE Style)
         return;
     LntThemeCloseWidgets(Style->Kvantum);
     LntThemeCloseColorScheme(Style->Colors);
+    CloseAurorae(Style->Aurorae);
     delete Style;
 }
 
@@ -522,6 +566,8 @@ LntThemeDrawWidgetPart(HLNTWIDGETSTYLE Style, HDC Dc, const LNT_MSSTYLES_PART *P
 
     if (!Style || !Dc || !Rect)
         return E_INVALIDARG;
+    if (Style->Aurorae && Part && Part->ClassName && !lstrcmpiW(Part->ClassName, L"WINDOW"))
+        return AuroraeDrawPart(Style->Aurorae, Dc, Part, Rect, Clip);
     if (!FindPart(Part, Entry))
         return S_FALSE;
     try
@@ -533,10 +579,15 @@ LntThemeDrawWidgetPart(HLNTWIDGETSTYLE Style, HDC Dc, const LNT_MSSTYLES_PART *P
 
         if (!Style->Breeze)
         {
-            if (!Entry.KvantumSection)
+            if (!KvantumDefines(Style, Entry))
                 return S_FALSE;
-            return LntThemeDrawWidget(Style->Kvantum, Dc, Rect, Entry.KvantumSection, Entry.KvantumState, 0,
-                                      Part->Dpi ? Part->Dpi : 96);
+            if (Entry.KvantumNone)
+                return S_OK;
+            if (Entry.KvantumUnder)
+                LntThemeDrawWidget(Style->Kvantum, Dc, Rect, Entry.KvantumUnder, L"normal", Entry.KvantumFlags,
+                                   Part->Dpi ? Part->Dpi : 96);
+            return LntThemeDrawWidget(Style->Kvantum, Dc, Rect, Entry.KvantumSection, Entry.KvantumState,
+                                      Entry.KvantumFlags, Part->Dpi ? Part->Dpi : 96);
         }
         if (Entry.TrueSize)
         {
@@ -584,6 +635,8 @@ LntThemeGetWidgetPartColor(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part,
 
     if (!Style || !Color)
         return E_INVALIDARG;
+    if (Style->Aurorae && Part && Part->ClassName && !lstrcmpiW(Part->ClassName, L"WINDOW"))
+        return PropertyId == TMT_TEXTCOLOR ? AuroraeTextColor(Style->Aurorae, Part, Color) : S_FALSE;
     if ((PropertyId != TMT_TEXTCOLOR && PropertyId != TMT_BORDERCOLOR) || !FindPart(Part, Entry))
         return S_FALSE;
     if (PropertyId == TMT_BORDERCOLOR)
@@ -596,7 +649,7 @@ LntThemeGetWidgetPartColor(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part,
     }
     if (!Style->Breeze)
     {
-        if (!Entry.KvantumSection)
+        if (!KvantumDefines(Style, Entry))
             return S_FALSE;
         return LntThemeGetWidgetTextColor(Style->Kvantum, Entry.KvantumSection, Entry.KvantumState, 0, Color);
     }
@@ -621,6 +674,22 @@ LntThemeGetWidgetPartSize(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, 
 }
 
 extern "C" HRESULT WINAPI
+LntThemeGetWidgetFrameGlass(HLNTWIDGETSTYLE Style, BOOL Active, PLNT_FRAME_GLASS Glass)
+{
+    if (!Style || !Glass)
+        return E_INVALIDARG;
+    return Style->Aurorae ? AuroraeFrameGlass(Style->Aurorae, Active, Glass) : S_FALSE;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetWidgetChromeBarMetrics(HLNTWIDGETSTYLE Style, UINT Dpi, PINT BarHeight, PINT ButtonSize)
+{
+    if (!Style || !Dpi || !BarHeight || !ButtonSize)
+        return E_INVALIDARG;
+    return Style->Aurorae ? AuroraeChromeBarMetrics(Style->Aurorae, Dpi, BarHeight, ButtonSize) : S_FALSE;
+}
+
+extern "C" HRESULT WINAPI
 LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont, UINT Dpi, PLNT_CAPTION_METRICS Metrics)
 {
     static const MAT2 Identity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
@@ -632,6 +701,8 @@ LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont
 
     if (!Style || !TitleFont || !Metrics || !Dpi)
         return E_INVALIDARG;
+    if (Style->Aurorae)
+        return AuroraeCaptionMetrics(Style->Aurorae, Dpi, Metrics);
     if (!Style->Breeze)
         return E_NOTIMPL;
     Dc = CreateCompatibleDC(NULL);
@@ -658,6 +729,12 @@ LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont
     Metrics->TopMargin = MulDiv(2 * Small, Dpi, 96);
     Metrics->BottomMargin = MulDiv(2 * Small, Dpi, 96);
     Metrics->Border = 0;
+    Metrics->ButtonWidth = Metrics->ButtonSize;
+    Metrics->TitleMargin = Metrics->SideMargin;
+    Metrics->TitleAlignment = CA_CENTER;
+    Metrics->IconLeft = Metrics->TitleMargin;
+    Metrics->IconWidth = Metrics->ButtonSize;
+    Metrics->IconGap = Metrics->SideMargin;
     return S_OK;
 }
 
@@ -668,6 +745,24 @@ LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *
 
     if (!Style)
         return E_INVALIDARG;
+    if (Style->Aurorae && Part && Part->ClassName && !lstrcmpiW(Part->ClassName, L"WINDOW"))
+        return Part->PartId == WP_CAPTION || Part->PartId == WP_MAXCAPTION || Part->PartId == WP_SMALLCAPTION ||
+                       Part->PartId == WP_SMALLMAXCAPTION
+                   ? S_FALSE
+                   : S_OK;
+    if (!Style->Breeze && Style->Kvantum && FindPart(Part, Entry))
+    {
+        if (!KvantumDefines(Style, Entry))
+            return E_NOTIMPL;
+        if (Entry.KvantumNone)
+            return S_OK;
+        return (Entry.KvantumUnder && LntTheme::KvantumWidgetOpaque(Style->Kvantum, Entry.KvantumUnder, L"normal",
+                                                                    Entry.KvantumFlags, Part->Dpi)) ||
+                       LntTheme::KvantumWidgetOpaque(Style->Kvantum, Entry.KvantumSection, Entry.KvantumState,
+                                                     Entry.KvantumFlags, Part->Dpi)
+                   ? S_FALSE
+                   : S_OK;
+    }
     if (!Style->Breeze || !FindPart(Part, Entry))
         return E_NOTIMPL;
     if (Entry.Control == "progressgroove" || Entry.Control == "progresscontents" || Entry.Control == "slidergroove" ||

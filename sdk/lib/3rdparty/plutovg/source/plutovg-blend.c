@@ -46,13 +46,24 @@ typedef struct {
     bool extended;
 } radial_gradient_values_t;
 
+static inline uint32_t channel_level16(float value)
+{
+    return (uint32_t)(plutovg_clamp(value, 0.f, 1.f) * 65535.f + 0.5f);
+}
+
+static inline uint32_t level16_to_8(uint32_t value)
+{
+    return (value + 128) / 257;
+}
+
 static inline uint32_t premultiply_color_with_opacity(const plutovg_color_t* color, float opacity)
 {
-    uint32_t alpha = lroundf(color->a * opacity * 255);
-    uint32_t pr = lroundf(color->r * alpha);
-    uint32_t pg = lroundf(color->g * alpha);
-    uint32_t pb = lroundf(color->b * alpha);
-    return (alpha << 24) | (pr << 16) | (pg << 8) | (pb);
+    uint32_t level = opacity >= 1.f ? 256 : (uint32_t)(plutovg_max(opacity, 0.f) * 256.f);
+    uint32_t alpha = (channel_level16(color->a) * level * 256) >> 16;
+    uint32_t pr = (channel_level16(color->r) * alpha + 32767) / 65535;
+    uint32_t pg = (channel_level16(color->g) * alpha + 32767) / 65535;
+    uint32_t pb = (channel_level16(color->b) * alpha + 32767) / 65535;
+    return (level16_to_8(alpha) << 24) | (level16_to_8(pr) << 16) | (level16_to_8(pg) << 8) | level16_to_8(pb);
 }
 
 static inline uint32_t INTERPOLATE_PIXEL_255(uint32_t x, uint32_t a, uint32_t y, uint32_t b)
@@ -1028,8 +1039,7 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
         return;
     int i, pos = 0, nstops = gradient->nstops;
     const plutovg_gradient_stop_t *curr, *next, *start, *last;
-    uint32_t curr_color, next_color, last_color;
-    uint32_t dist, idist;
+    uint32_t curr_color, last_color;
     float delta, t, incr, fpos;
     float opacity = state->opacity;
 
@@ -1053,17 +1063,17 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
         if(curr->offset == next->offset)
             continue;
         delta = 1.f / (next->offset - curr->offset);
-        next_color = premultiply_color_with_opacity(&next->color, opacity);
         while(fpos < next->offset && pos < COLOR_TABLE_SIZE) {
+            plutovg_color_t mixed;
             t = (fpos - curr->offset) * delta;
-            dist = (uint32_t)(255 * t);
-            idist = 255 - dist;
-            data.colortable[pos] = INTERPOLATE_PIXEL_255(curr_color, idist, next_color, dist);
+            mixed.r = curr->color.r + (next->color.r - curr->color.r) * t;
+            mixed.g = curr->color.g + (next->color.g - curr->color.g) * t;
+            mixed.b = curr->color.b + (next->color.b - curr->color.b) * t;
+            mixed.a = curr->color.a + (next->color.a - curr->color.a) * t;
+            data.colortable[pos] = premultiply_color_with_opacity(&mixed, opacity);
             ++pos;
             fpos += incr;
         }
-
-        curr_color = next_color;
     }
 
     last = start + nstops - 1;

@@ -145,6 +145,40 @@ static const char FixtureFidelity[] =
     "<g id=\"image-center\"><image x=\"70\" y=\"0\" width=\"3\" height=\"4\" xlink:href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=\"/><rect x=\"73\" y=\"0\" width=\"1\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/></g>\n"
     "</svg>\n";
 
+static const char FixtureParity[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\">\n"
+    "<g id=\"hair-center\"><rect width=\"16\" height=\"12\" fill=\"#f0f0f0\"/><rect x=\"1.5\" y=\"1.5\" width=\"13\" height=\"9\" fill=\"none\" stroke=\"#202020\" stroke-width=\"1\"/><circle cx=\"8\" cy=\"6\" r=\"3.3\" fill=\"none\" stroke=\"#c03030\" stroke-width=\"0.8\"/></g>\n"
+    "<g id=\"join-center\" transform=\"translate(20,0)\"><rect width=\"16\" height=\"12\" fill=\"#f0f0f0\"/><path d=\"M 2.5,6 L 6,9.5 L 13.5,2.5\" fill=\"none\" stroke=\"#1d99f3\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"/></g>\n"
+    "<g id=\"cap-center\" transform=\"translate(40,0)\"><rect width=\"16\" height=\"12\" fill=\"#f0f0f0\"/><path d=\"M 3,3 L 13,9 M 13,3 L 3,9\" fill=\"none\" stroke=\"#232629\" stroke-width=\"1.5\" stroke-linecap=\"round\"/></g>\n"
+    "<g id=\"ellipse-center\" transform=\"translate(60,0)\"><rect width=\"16\" height=\"12\" fill=\"#f0f0f0\"/><circle cx=\"8\" cy=\"6\" r=\"4.7\" fill=\"#3daee9\"/><ellipse cx=\"8\" cy=\"6\" rx=\"6.3\" ry=\"2.1\" fill=\"none\" stroke=\"#da4453\" stroke-width=\"1.3\"/></g>\n"
+    "<g id=\"alpha-center\" transform=\"translate(80,0)\"><rect width=\"16\" height=\"12\" fill=\"#f0f0f0\"/><path d=\"M 3,2 L 12,3 L 9,10 Z\" opacity=\"0.446\" fill=\"#000000\" stroke=\"#000000\" stroke-width=\"0.636\" stroke-linejoin=\"round\"/></g>\n"
+    "<g id=\"tint-center\" transform=\"translate(100,0)\"><rect width=\"16\" height=\"12\" fill=\"#ffffff\" fill-opacity=\"0.3\"/><rect x=\"2\" y=\"2\" width=\"6\" height=\"8\" fill=\"#da4453\" fill-opacity=\"0.446\"/><rect x=\"8\" y=\"2\" width=\"6\" height=\"8\" fill=\"#1d99f3\" opacity=\"0.35\"/><rect x=\"5\" y=\"4\" width=\"6\" height=\"4\" fill=\"#27ae60\" fill-opacity=\"0.75\" opacity=\"0.6\"/></g>\n"
+    "<linearGradient id=\"ramp\" x1=\"0\" y1=\"0\" x2=\"16\" y2=\"0\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"0.6\" stop-color=\"#000000\" stop-opacity=\"0.49803922\"/><stop offset=\"1\" stop-color=\"#1d99f3\" stop-opacity=\"1\"/></linearGradient>\n"
+    "<g id=\"ramp-center\" transform=\"translate(120,0)\"><rect width=\"16\" height=\"12\" fill=\"url(#ramp)\" opacity=\"0.7\"/></g>\n"
+    "<g opacity=\"0.5\"><g id=\"inner-center\" transform=\"translate(140,0)\"><rect width=\"16\" height=\"12\" fill=\"#27ae60\"/><rect x=\"4\" y=\"3\" width=\"8\" height=\"6\" fill=\"#ffffff\"/></g></g>\n"
+    "</svg>\n";
+
+static const char FixtureElements[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"sheet\" width=\"300\" height=\"100\">\n"
+    "<rect id=\"dot\" x=\"0\" y=\"0\" width=\"8\" height=\"8\" fill=\"#da4453\"/>\n"
+    "<rect id=\"16-16-dot\" x=\"10\" y=\"0\" width=\"16\" height=\"16\" fill=\"#27ae60\"/>\n"
+    "<rect id=\"32-32-dot\" x=\"30\" y=\"0\" width=\"32\" height=\"32\" fill=\"#1d99f3\"/>\n"
+    "<g transform=\"rotate(30 80 10)\"><rect id=\"tilt\" x=\"72\" y=\"4\" width=\"16\" height=\"12\" fill=\"#f67400\"/></g>\n"
+    "<g id=\"unknown\" transform=\"translate(100,0)\"><rect width=\"16\" height=\"12\" fill=\"#f0f0f0\"/><foo><rect x=\"3\" y=\"3\" width=\"10\" height=\"6\" fill=\"#9b59b6\"/></foo></g>\n"
+    "<g id=\"hollow\" transform=\"translate(120,0)\"><g/><rect x=\"4\" y=\"2\" width=\"12\" height=\"10\" fill=\"#3daee9\"/></g>\n"
+    "<path id=\"stroked\" d=\"M 143,3 L 155,9 L 143,9\" fill=\"none\" stroke=\"#232629\" stroke-width=\"3\" stroke-linejoin=\"round\"/>\n"
+    "<path id=\"curvy\" d=\"M 162,10 C 162,0 178,0 178,10 Z\" fill=\"#27ae60\"/>\n"
+    "<path id=\"arc\" d=\"M 184,8 A 6,4 20 1 1 196,8 Z\" fill=\"#da4453\" stroke=\"#232629\" stroke-width=\"0.7\"/>\n"
+    "<rect id=\"twin\" x=\"200\" y=\"0\" width=\"10\" height=\"10\" fill=\"#da4453\"/>\n"
+    "<rect id=\"twin\" x=\"212\" y=\"0\" width=\"14\" height=\"10\" fill=\"#1d99f3\"/>\n"
+    "<path id=\"broken\" d=\"M 230,2 L 244,2 L 244,10 L 230,10 Z L 237 x 6\" fill=\"#f67400\"/>\n"
+    "<path id=\"arcfill\" d=\"M 184,28 A 6,4 20 1 1 196,28 Z\" fill=\"#da4453\"/>\n"
+    "<filter id=\"soft\" x=\"-0.2\" y=\"-0.5\" width=\"1.4\" height=\"2\"><feGaussianBlur stdDeviation=\"0.9\"/></filter>\n"
+    "<rect id=\"blurred\" x=\"250\" y=\"5\" width=\"12\" height=\"3\" style=\"fill:#232629;fill-opacity:0.5;filter:url(#soft)\"/>\n"
+    "<rect id=\"turned\" x=\"270\" y=\"5\" width=\"12\" height=\"3\" style=\"fill:#da4453;filter:url(#soft)\" transform=\"matrix(0,1,-1,0,282.5,-264.5)\"/>\n"
+    "<g id=\"precise\" transform=\"translate(-917.46243,-480.01699)\"><rect x=\"910.4624\" y=\"473.017\" width=\"40\" height=\"40\" style=\"opacity:0.005;fill:#717171\"/><circle cx=\"930.4624\" cy=\"493.017\" r=\"17.6055\" style=\"fill:none;stroke:#70767a;stroke-opacity:0.677\"/></g>\n"
+    "</svg>\n";
+
 static const unsigned char FixturePacked[] = {
     0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x6d, 0x8c,
     0x41, 0x0e, 0xc2, 0x30, 0x0c, 0x04, 0xbf, 0x62, 0x2d, 0xf7, 0xda, 0x2a,

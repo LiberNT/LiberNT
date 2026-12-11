@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wingdi.h>
@@ -13,13 +14,21 @@
 #include <winreg.h>
 #include <winnls.h>
 #include <shellapi.h>
+#include <propsys.h>
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <dwmapi.h>
 #include <libernt/lnttheme.h>
+#include <libernt/dwmframe.h>
+#include <libernt/lntspi.h>
+#include <libernt/colorscheme.h>
+#include <dwmapi.h>
+#include <libernt/shelltoast.h>
+#include <libernt/mediasession.h>
 
 #include "fixture.h"
+#include "events.h"
 #include "reference.h"
 #include "breezeref.h"
 #include "defaultref.h"
@@ -114,6 +123,8 @@ CreateFixture(VOID)
            WriteFixtureFile(L"widgets\\stretch.svg", FixtureStretch, sizeof(FixtureStretch) - 1) &&
            WriteFixtureFile(L"widgets\\rules.svg", FixtureRules, sizeof(FixtureRules) - 1) &&
            WriteFixtureFile(L"widgets\\fidelity.svg", FixtureFidelity, sizeof(FixtureFidelity) - 1) &&
+           WriteFixtureFile(L"widgets\\parity.svg", FixtureParity, sizeof(FixtureParity) - 1) &&
+           WriteFixtureFile(L"widgets\\elements.svg", FixtureElements, sizeof(FixtureElements) - 1) &&
            WriteFixtureFile(L"widgets\\packed.svgz", FixturePacked, sizeof(FixturePacked));
 }
 
@@ -265,6 +276,90 @@ TestStyleBlurBehind(VOID)
     DeleteFileW(Path);
 }
 
+typedef HRESULT(WINAPI *PFN_DRAWELEMENT)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, LNT_COLOR_SET, LNT_SVG_STATUS);
+typedef HRESULT(WINAPI *PFN_ELEMENTSIZE)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, SIZE *);
+
+static VOID
+TestElements(VOID)
+{
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_DRAWELEMENT pDrawElement = (PFN_DRAWELEMENT)GetProcAddress(Engine, "LntThemeDrawElement");
+    PFN_ELEMENTSIZE pElementSize = (PFN_ELEMENTSIZE)GetProcAddress(Engine, "LntThemeGetElementSize");
+    HLNTSTYLE Style = NULL;
+    HRESULT Result;
+    HDC Dc;
+
+    ok(pDrawElement && pElementSize, "lnttheme.dll misses the element exports\n");
+    if (!pDrawElement || !pElementSize)
+        return;
+    Result = pOpenStyle(FixtureRoot, NULL, 0, &Style);
+    ok(Result == S_OK && Style, "Opening the style returned 0x%lx\n", Result);
+    if (!Style)
+        return;
+    Dc = CreateCompatibleDC(NULL);
+    for (UINT Case = 0; Case < _countof(ReferenceElements); Case++)
+    {
+        BITMAPINFO Info = { 0 };
+        RECT Rect = { 0, 0, ReferenceElements[Case].Width, ReferenceElements[Case].Height };
+        ULONG *Bits = NULL;
+        HBITMAP Bitmap, Old;
+        UINT Mismatches = 0;
+        SIZE_T Count = (SIZE_T)ReferenceElements[Case].Width * ReferenceElements[Case].Height;
+
+        Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+        Info.bmiHeader.biWidth = ReferenceElements[Case].Width;
+        Info.bmiHeader.biHeight = -ReferenceElements[Case].Height;
+        Info.bmiHeader.biPlanes = 1;
+        Info.bmiHeader.biBitCount = 32;
+        Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+        ok(Bitmap && Bits, "Element %ls: the bitmap could not be created\n", ReferenceElements[Case].Element);
+        if (!Bitmap || !Bits)
+            continue;
+        ZeroMemory(Bits, Count * sizeof(*Bits));
+        Old = SelectObject(Dc, Bitmap);
+        Result = pDrawElement(Style, Dc, &Rect, L"widgets/elements", ReferenceElements[Case].Element, LntColorSetWindow,
+                              LntSvgStatusNormal);
+        ok(Result == S_OK, "Element %ls: drawing returned 0x%lx\n", ReferenceElements[Case].Element, Result);
+        GdiFlush();
+        for (SIZE_T i = 0; i < Count; i++)
+        {
+            ULONG Expected = ReferencePixel(ReferenceElements[Case].Runs, ReferenceElements[Case].Count, i);
+
+            if (ChannelDistance(Bits[i], Expected) > ReferenceElements[Case].Tolerance && Mismatches++ < 4)
+                ok(0, "Element %ls: pixel %Iu,%Iu is 0x%08lx instead of 0x%08lx\n", ReferenceElements[Case].Element,
+                   i % ReferenceElements[Case].Width, i / ReferenceElements[Case].Width, Bits[i], Expected);
+        }
+        ok(Mismatches == 0, "Element %ls: %u pixels differ from KDE\n", ReferenceElements[Case].Element, Mismatches);
+        SelectObject(Dc, Old);
+        DeleteObject(Bitmap);
+    }
+
+    for (UINT Case = 0; Case < _countof(ReferenceElementSizes); Case++)
+    {
+        SIZE Size = { 0, 0 };
+
+        Result = pElementSize(Style, L"widgets/elements", ReferenceElementSizes[Case].Element, 96, &Size);
+        if (ReferenceElementSizes[Case].Width < 0)
+        {
+            ok(Result == S_FALSE, "Element %ls: KDE has no such element, the size query returned 0x%lx\n",
+               ReferenceElementSizes[Case].Element, Result);
+            continue;
+        }
+        ok(Result == S_OK && Size.cx == ReferenceElementSizes[Case].Width && Size.cy == ReferenceElementSizes[Case].Height,
+           "Element %ls: the size is %ldx%ld (0x%lx) instead of %ldx%ld\n", ReferenceElementSizes[Case].Element, Size.cx,
+           Size.cy, Result, ReferenceElementSizes[Case].Width, ReferenceElementSizes[Case].Height);
+    }
+
+    {
+        RECT Rect = { 0, 0, 14, 8 };
+
+        Result = pDrawElement(Style, Dc, &Rect, L"widgets/elements", L"broken", LntColorSetWindow, LntSvgStatusNormal);
+        ok(Result == S_FALSE, "A path KDE rejects was drawn, 0x%lx\n", Result);
+    }
+    DeleteDC(Dc);
+    pCloseStyle(Style);
+}
+
 static VOID
 TestFrames(VOID)
 {
@@ -355,6 +450,31 @@ static const char TaskbarPanel[] =
     "<rect id=\"south-top\" x=\"0\" y=\"0\" width=\"10\" height=\"2\" fill=\"#30c050\"/>\n"
     "</svg>\n";
 
+static const char TranslucentTaskbarPanel[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"south-center\" x=\"0\" y=\"2\" width=\"10\" height=\"8\" fill=\"#336699\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"south-top\" x=\"0\" y=\"0\" width=\"10\" height=\"2\" fill=\"#ffffff\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-topleft\" x=\"20\" y=\"0\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-top\" x=\"24\" y=\"0\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-topright\" x=\"28\" y=\"0\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-right\" x=\"28\" y=\"4\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-bottomright\" x=\"28\" y=\"8\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-bottom\" x=\"24\" y=\"8\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-bottomleft\" x=\"20\" y=\"8\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"shadow-left\" x=\"20\" y=\"4\" width=\"4\" height=\"4\" fill=\"#000000\" fill-opacity=\"0.5\"/>\n"
+    "</svg>\n";
+
+static const char DockTasks[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<g id=\"running\"><rect x=\"10\" y=\"10\" width=\"5\" height=\"5\" fill=\"#ff00ff\"/></g>\n"
+    "<rect id=\"hover-center\" x=\"20\" y=\"10\" width=\"10\" height=\"10\" fill=\"#00ff00\"/>\n"
+    "<rect id=\"stack-center\" x=\"20\" y=\"25\" width=\"10\" height=\"10\" fill=\"#0000ff\"/>\n"
+    "<rect id=\"focus-center\" x=\"0\" y=\"25\" width=\"10\" height=\"10\" fill=\"#ff8000\"/>\n"
+    "</svg>\n";
+
+static const char TaskbarGlassSettings[] =
+    "[BlurBehindEffect]\nenabled=true\n\n[LiberNT:Glass]\nsaturation=1.7\nwidgets/panel-background=40\n";
+
 static const char DialogBackground[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
     "<rect id=\"center\" x=\"0\" y=\"4\" width=\"10\" height=\"6\" fill=\"#5030c0\"/>\n"
@@ -415,6 +535,235 @@ WriteFile2(PCWSTR Path, const void *Data, DWORD Size)
     Ok = WriteFile(File, Data, Size, &Written, NULL) && Written == Size;
     CloseHandle(File);
     return Ok;
+}
+
+static BOOL
+WriteSolidWallpaper(PCWSTR Path, COLORREF Color)
+{
+    BYTE File[54 + 16 * 9 * 3] = { 'B', 'M' };
+    BITMAPFILEHEADER *Header = (BITMAPFILEHEADER *)File;
+    BITMAPINFOHEADER *Info = (BITMAPINFOHEADER *)(File + sizeof(BITMAPFILEHEADER));
+    BYTE *Pixel = File + 54;
+
+    Header->bfSize = sizeof(File);
+    Header->bfOffBits = 54;
+    Info->biSize = sizeof(*Info);
+    Info->biWidth = 16;
+    Info->biHeight = 9;
+    Info->biPlanes = 1;
+    Info->biBitCount = 24;
+    for (UINT i = 0; i < 16 * 9; i++, Pixel += 3)
+    {
+        Pixel[0] = GetBValue(Color);
+        Pixel[1] = GetGValue(Color);
+        Pixel[2] = GetRValue(Color);
+    }
+    return WriteFile2(Path, File, sizeof(File));
+}
+
+static VOID
+TestAdaptiveGlass(VOID)
+{
+    typedef HRESULT(WINAPI *PFN_LUMA)(HLNTSTYLE, const RECT *, PULONG);
+    typedef HRESULT(WINAPI *PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    static const char Tinted[] = "[LiberNT:Glass]\nsaturation=1.7\nwidgets/panel-background=40\ndialogs/background-k=0.5\n"
+                                 "tint-l0=0.5\ntint-l1=1\ntint-a0=0.4\ntint-a1=0.8\ntint-chroma=0\ntint-hue=0\n"
+                                 "mica-a0=0.2\nmica-a1=0.6\n";
+    static const char Dimmed[] = "[LiberNT:Glass]\nwallpaper-dim=true\n";
+    static const struct
+    {
+        PCWSTR Image;
+        ULONG Luma;
+        COLORREF Tint;
+        ULONG Alpha;
+    } Tints[] = {
+        { L"widgets/panel-background", 0, RGB(99, 99, 99), 102 },
+        { L"widgets/panel-background", 500, RGB(174, 174, 174), 153 },
+        { L"widgets/panel-background", 1000, RGB(255, 255, 255), 204 },
+        { L"dialogs/background", 1000, RGB(255, 255, 255), 102 },
+        { L"mica", 500, RGB(174, 174, 174), 102 },
+    };
+    static const struct
+    {
+        COLORREF Color;
+        BOOL Dim;
+        ULONG Luma;
+    } Walls[] = {
+        { RGB(0, 0, 0), FALSE, 0 },
+        { RGB(128, 128, 128), FALSE, 500 },
+        { RGB(255, 255, 255), FALSE, 1000 },
+        { RGB(255, 255, 255), TRUE, 500 },
+        { RGB(128, 128, 128), TRUE, 420 },
+    };
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_LUMA pLuma = (PFN_LUMA)GetProcAddress(Engine, "LntThemeGetWallpaperLuma");
+    PFN_ADAPTIVE pAdaptive = (PFN_ADAPTIVE)GetProcAddress(Engine, "LntThemeGetAdaptiveGlass");
+    WCHAR Saved[MAX_PATH] = L"", Path[MAX_PATH], Temp[MAX_PATH];
+    RECT Band = { 200, 520, 600, 580 };
+    HLNTSTYLE Style = NULL;
+    COLORREF Tint;
+    ULONG Alpha, Luma;
+    HRESULT Result;
+
+    ok(pLuma && pAdaptive, "lnttheme.dll misses the adaptive glass exports\n");
+    if (!pLuma || !pAdaptive)
+        return;
+    ok(WriteFixtureFile(L"plasmarc", Tinted, sizeof(Tinted) - 1), "plasmarc could not be written\n");
+    if (pOpenStyle(FixtureRoot, NULL, 0, &Style) == S_OK && Style)
+    {
+        for (UINT i = 0; i < _countof(Tints); i++)
+        {
+            Tint = CLR_INVALID;
+            Alpha = 0;
+            Result = pAdaptive(Style, Tints[i].Image, Tints[i].Luma, &Tint, &Alpha);
+            ok(Result == S_OK && Tint == Tints[i].Tint && Alpha == Tints[i].Alpha,
+               "Over a backdrop luminance of %lu the %ls glass is 0x%lx, tint 0x%06lx at alpha %lu instead of 0x%06lx at "
+               "%lu\n", Tints[i].Luma, Tints[i].Image, Result, Tint, Alpha, Tints[i].Tint, Tints[i].Alpha);
+        }
+        ok(pAdaptive(Style, L"widgets/panel-background", 1001, &Tint, &Alpha) == E_INVALIDARG,
+           "A luminance past 1 did not fail\n");
+        pCloseStyle(Style);
+        Style = NULL;
+    }
+    ok(WriteFixtureFile(L"plasmarc", Dimmed, sizeof(Dimmed) - 1), "plasmarc could not be written\n");
+    if (pOpenStyle(FixtureRoot, NULL, 0, &Style) == S_OK && Style)
+    {
+        ok(pAdaptive(Style, L"widgets/panel-background", 500, &Tint, &Alpha) == S_FALSE,
+           "A style without tint values gave an adaptive glass\n");
+        SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Saved), Saved, 0);
+        GetTempPathW(_countof(Temp), Temp);
+        for (UINT i = 0; i < _countof(Walls); i++)
+        {
+            wsprintfW(Path, L"%slntwall%u-%06lx.bmp", Temp, i, (ULONG)Walls[i].Color);
+            ok(WriteSolidWallpaper(Path, Walls[i].Color), "The wallpaper %ls could not be written\n", Path);
+            ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_UPDATEINIFILE),
+               "The wallpaper %ls could not be set\n", Path);
+            ok(Walls[i].Dim ? WriteFixtureFile(L"plasmarc", Dimmed, sizeof(Dimmed) - 1) :
+                              WriteFixtureFile(L"plasmarc", Tinted, sizeof(Tinted) - 1),
+               "plasmarc could not be written\n");
+            Luma = 1234;
+            Result = pLuma(Style, &Band, &Luma);
+            ok(Result == S_OK && Luma == Walls[i].Luma,
+               "Over a 0x%06lx wallpaper%s the backdrop luminance is 0x%lx, %lu instead of %lu\n", (ULONG)Walls[i].Color,
+               Walls[i].Dim ? " dimmed in dark mode" : "", Result, Luma, Walls[i].Luma);
+            DeleteFileW(Path);
+        }
+        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Saved, SPIF_UPDATEINIFILE);
+        pCloseStyle(Style);
+    }
+    wsprintfW(Path, L"%s\\plasmarc", FixtureRoot);
+    DeleteFileW(Path);
+}
+
+/* Spec wallpaperSync R(): where app windows cover a sample of a glass surface, the highest one below the surface
+ * counts as luma .95, or .17 when it or the theme is dark */
+static VOID
+TestBackdropLuma(VOID)
+{
+    typedef HRESULT(WINAPI *PFN_BACKDROP)(HLNTSTYLE, const RECT *, HWND, PULONG);
+    static const char Light[] = "[LiberNT:Glass]\ntint-l0=0.9\ntint-l1=1\ntint-a0=0.4\ntint-a1=0.8\ntint-chroma=0\n"
+                                "tint-hue=0\n";
+    PFN_BACKDROP pBackdrop = (PFN_BACKDROP)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeGetBackdropLuma");
+    RECT Surface = { 100, 100, 580, 580 };
+    WCHAR Path[MAX_PATH];
+    HLNTSTYLE Style = NULL;
+    HWND Base, Window;
+    ULONG Luma;
+    BOOL Dark = TRUE;
+
+    ok(pBackdrop != NULL, "lnttheme.dll misses LntThemeGetBackdropLuma\n");
+    if (!pBackdrop)
+        return;
+    ok(WriteFixtureFile(L"plasmarc", Light, sizeof(Light) - 1), "plasmarc could not be written\n");
+    Base = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, Surface.left, Surface.top,
+                           Surface.right - Surface.left, Surface.bottom - Surface.top, NULL, NULL, NULL, NULL);
+    Window = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, Surface.left, Surface.top, 240,
+                             Surface.bottom - Surface.top, NULL, NULL, NULL, NULL);
+    ok(Base != NULL && Window != NULL, "The occluding windows could not be created\n");
+    if (Base && Window)
+    {
+        SetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        ok(DwmSetWindowAttribute(Base, DWMWA_USE_IMMERSIVE_DARK_MODE, &Dark, sizeof(Dark)) == S_OK,
+           "The lower window could not be made dark\n");
+    }
+    if (Base && Window && pOpenStyle(FixtureRoot, NULL, 0, &Style) == S_OK && Style)
+    {
+        Luma = 0;
+        ok(pBackdrop(Style, &Surface, NULL, &Luma) == S_OK && Luma == 560,
+           "A shell surface half over a light window and half over a dark one has luma %lu instead of 560\n", Luma);
+        Luma = 0;
+        ok(pBackdrop(Style, &Surface, Window, &Luma) == S_OK && Luma == 180,
+           "A window's own surface counts the window itself or those above it: luma %lu instead of 180\n", Luma);
+        DwmSetWindowAttribute(Window, DWMWA_USE_IMMERSIVE_DARK_MODE, &Dark, sizeof(Dark));
+        Luma = 0;
+        ok(pBackdrop(Style, &Surface, NULL, &Luma) == S_OK && Luma == 180,
+           "A shell surface over two dark windows has luma %lu instead of 180\n", Luma);
+        pCloseStyle(Style);
+    }
+    if (Window)
+        DestroyWindow(Window);
+    if (Base)
+        DestroyWindow(Base);
+    wsprintfW(Path, L"%s\\plasmarc", FixtureRoot);
+    DeleteFileW(Path);
+}
+
+static VOID
+WriteLayoutThemeScheme(PCWSTR Root, PCWSTR Id, const char *Layout, const char *Scheme)
+{
+    char Defaults[128];
+    WCHAR Path[MAX_PATH];
+
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\%s", Root, Id);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\%s\\metadata.json", Root, Id);
+    WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\%s\\contents", Root, Id);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\%s\\contents\\defaults", Root, Id);
+    wsprintfA(Defaults, "[kdeglobals][General]\nColorScheme=%s\n\n[plasmarc][Theme]\nname=lnttest\n", Scheme);
+    WriteFile2(Path, Defaults, lstrlenA(Defaults));
+    if (!Layout)
+        return;
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\%s\\contents\\layouts", Root, Id);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\%s\\contents\\layouts\\org.kde.plasma.desktop-layout.js", Root, Id);
+    WriteFile2(Path, Layout, lstrlenA(Layout));
+}
+
+static VOID
+WriteLayoutTheme(PCWSTR Root, PCWSTR Id, const char *Layout)
+{
+    WriteLayoutThemeScheme(Root, Id, Layout, "LntTest");
+}
+
+static VOID
+SetGlobalThemeValue(PCWSTR Id)
+{
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    if (Id)
+        RegSetValueExW(Key, LNT_THEME_VALUE_GLOBAL, 0, REG_SZ, (const BYTE *)Id, (lstrlenW(Id) + 1) * sizeof(WCHAR));
+    else
+        RegDeleteValueW(Key, LNT_THEME_VALUE_GLOBAL);
+    RegCloseKey(Key);
+}
+
+static VOID
+WriteLayoutThemes(VOID)
+{
+    WCHAR Root[MAX_PATH], Path[MAX_PATH];
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\plasma", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel", Root);
+    CreateDirectoryW(Path, NULL);
+    WriteLayoutTheme(Root, L"org.lnttest.kickoff", "loadTemplate(\"org.kde.plasma.desktop.defaultPanel\")\n");
+    WriteLayoutTheme(Root, L"org.lnttest.plain", NULL);
 }
 
 static const char TaskFrames[] =
@@ -724,7 +1073,7 @@ TestKickoff(HWND Tray)
     AllowSetForegroundWindow(ASFW_ANY);
     SendMessageW(Tray, WM_USER + 260, 0, 0);
     ok(FindWindowW(L"StartMenu2", NULL) == NULL || !IsWindowVisible(FindWindowW(L"StartMenu2", NULL)),
-       "Under a Plasma style the Start button opened the default Start menu\n");
+       "A global theme whose layout has Kickoff opened the default Start menu\n");
     Menu = FindWindowW(L"PlasmaKickoff", NULL);
     ok(Menu && IsWindowVisible(Menu), "Under a Plasma style the Start button did not open the Kickoff launcher\n");
     if (!Menu || !IsWindowVisible(Menu))
@@ -820,6 +1169,16 @@ TestKickoff(HWND Tray)
     ok(IsWindowVisible(Menu), "The Start button did not reopen the launcher it had just closed\n");
     SendMessageW(Tray, WM_USER + 260, 0, 0);
     ok(!IsWindowVisible(Menu), "The Start button did not close the reopened launcher\n");
+
+    SetGlobalThemeValue(L"org.lnttest.plain");
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Edit = FindWindowW(L"StartMenu2", NULL);
+    ok(Edit && IsWindowVisible(Edit), "A global theme without a layout did not open the default Start menu\n");
+    ok(!IsWindowVisible(Menu), "A global theme without a layout opened the Kickoff launcher\n");
+    if (Edit)
+        SendMessageW(Edit, WM_ACTIVATE, WA_INACTIVE, 0);
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
     RegDeleteValueW(Key, L"Favorites");
     RegCloseKey(Key);
 }
@@ -1205,6 +1564,176 @@ ClickClient(HWND Window, INT X, INT Y)
     SendMessageW(Window, WM_LBUTTONUP, 0, MAKELPARAM(X, Y));
 }
 
+static UINT g_MediaCommands[8];
+static UINT g_cMediaCommands;
+static UINT g_MediaRequestMessage;
+static LPARAM g_MediaRequests[8][2];
+static UINT g_cMediaRequests;
+
+static LRESULT CALLBACK
+MediaSessionProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (g_MediaRequestMessage && Message == g_MediaRequestMessage)
+    {
+        if (g_cMediaRequests < _countof(g_MediaRequests))
+        {
+            g_MediaRequests[g_cMediaRequests][0] = (LPARAM)wParam;
+            g_MediaRequests[g_cMediaRequests++][1] = lParam;
+        }
+        return TRUE;
+    }
+    if (Message == WM_APPCOMMAND)
+    {
+        if (g_cMediaCommands < _countof(g_MediaCommands))
+            g_MediaCommands[g_cMediaCommands++] = GET_APPCOMMAND_LPARAM(lParam);
+        return TRUE;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static VOID
+PumpMediaSession(HWND Session)
+{
+    MSG Message;
+
+    while (PeekMessageW(&Message, Session, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+}
+
+static VOID
+TestPlasmaMedia(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW, INT CellH)
+{
+    WNDCLASSW Class = { 0 };
+    HWND Session;
+    RECT Rect;
+    INT Dpi, Tool, FooterTop, RowLeft, ButtonY;
+    HDC Screen = GetDC(NULL);
+
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Tool = MulDiv(22, Dpi, 96);
+    Class.lpfnWndProc = MediaSessionProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LiberNTMediaSession";
+    RegisterClassW(&Class);
+    Session = CreateWindowExW(0, Class.lpszClassName, L"Sunrise\nLiberNT Ensemble", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL,
+                              Class.hInstance, NULL);
+    ok(Session != NULL, "The media session could not be created\n");
+    if (!Session)
+        return;
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+    SetPropW(Session, L"LiberNTMediaTick", (HANDLE)(ULONG_PTR)GetTickCount());
+    SetPropW(Session, MEDIA_SESSION_CONTROLS,
+             (HANDLE)(ULONG_PTR)(MEDIA_SESSION_CONTROL_PLAY | MEDIA_SESSION_CONTROL_PAUSE | MEDIA_SESSION_CONTROL_STOP |
+                                 MEDIA_SESSION_CONTROL_NEXT | MEDIA_SESSION_CONTROL_PREVIOUS));
+
+    GetClientRect(Popup, &Rect);
+    FooterTop = Rect.bottom - DB - MulDiv(79, Dpi, 96);
+    ButtonY = FooterTop + MulDiv(4 + 26 + 5 + 20, Dpi, 96);
+    RowLeft = DL + (24 * MulDiv(18, Dpi, 96) - MulDiv(244, Dpi, 96)) / 2;
+    ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+    ok(IsWindowVisible(Popup), "The Media Player item closed the system tray\n");
+    g_cMediaCommands = 0;
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 20, Dpi, 96), ButtonY);
+    PumpMediaSession(Session);
+    ok(g_cMediaCommands == 1 && g_MediaCommands[0] == APPCOMMAND_MEDIA_PLAY_PAUSE,
+       "The play button of the Media Player page sent %u commands, the first %u\n", g_cMediaCommands,
+       g_cMediaCommands ? g_MediaCommands[0] : 0);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 20, Dpi, 96), ButtonY);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 40 + 4 + 20, Dpi, 96), ButtonY);
+    ClickClient(Popup, RowLeft + MulDiv(20, Dpi, 96), ButtonY);
+    PumpMediaSession(Session);
+    ok(g_cMediaCommands == 3 && g_MediaCommands[1] == APPCOMMAND_MEDIA_PREVIOUSTRACK &&
+           g_MediaCommands[2] == APPCOMMAND_MEDIA_NEXTTRACK,
+       "Previous, next and the disabled shuffle button sent %u commands: %u, %u\n", g_cMediaCommands,
+       g_MediaCommands[1], g_MediaCommands[2]);
+    {
+        ULONG *Bits;
+        HBITMAP Bitmap;
+        UINT Before[2] = { 0, 0 };
+        INT RowTop = FooterTop + MulDiv(4, Dpi, 96), RowBottom = RowTop + MulDiv(26, Dpi, 96);
+        INT RowLeft2 = DL + (24 * MulDiv(18, Dpi, 96) - MulDiv(372, Dpi, 96)) / 2;
+
+        SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)5);
+        for (UINT Pass = 0; Pass < 2; Pass++)
+        {
+            if (Pass)
+            {
+                SetPropW(Session, L"LiberNTMediaLength", (HANDLE)(ULONG_PTR)225000);
+                SetPropW(Session, L"LiberNTMediaPosition", (HANDLE)(ULONG_PTR)60000);
+                SetPropW(Session, L"LiberNTMediaPositionTick", (HANDLE)(ULONG_PTR)GetTickCount());
+            }
+            SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+            SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+            ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+            GetClientRect(Popup, &Rect);
+            Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+            for (INT Y = RowTop; Bits && Y < RowBottom; Y++)
+            {
+                for (INT X = RowLeft2; X < RowLeft2 + MulDiv(372, Dpi, 96); X++)
+                    Before[Pass] += (Bits[Y * Rect.right + X] & 0xFFFFFF) != (Bits[Y * Rect.right + DL + 2] & 0xFFFFFF);
+            }
+            if (Bitmap)
+                DeleteObject(Bitmap);
+        }
+        ok(Before[0] == 0, "Without a track length the seek row shows %u pixels\n", Before[0]);
+        ok(Before[1] > 0, "A track with a length and a position shows no elapsed time, progress or remaining time\n");
+    }
+    g_MediaRequestMessage = RegisterWindowMessageW(MEDIA_SESSION_REQUEST_MESSAGE);
+    g_cMediaRequests = 0;
+    SetPropW(Session, L"LiberNTMediaShuffle", (HANDLE)(ULONG_PTR)2);
+    SetPropW(Session, L"LiberNTMediaRepeat", (HANDLE)(ULONG_PTR)3);
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+    ClickClient(Popup, RowLeft + MulDiv(20, Dpi, 96), ButtonY);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 40 + 4 + 40 + 18 + 20, Dpi, 96), ButtonY);
+    PumpMediaSession(Session);
+    ok(g_cMediaRequests == 2, "Shuffle and repeat sent %u requests\n", g_cMediaRequests);
+    ok(g_cMediaRequests > 0 && g_MediaRequests[0][0] == MEDIA_SESSION_REQUEST_SHUFFLE && g_MediaRequests[0][1] == FALSE,
+       "Shuffle on asked for kind %Id value %Id instead of shuffle off\n", g_MediaRequests[0][0], g_MediaRequests[0][1]);
+    ok(g_cMediaRequests > 1 && g_MediaRequests[1][0] == MEDIA_SESSION_REQUEST_REPEAT && g_MediaRequests[1][1] == 1,
+       "Repeat list asked for kind %Id value %Id instead of repeat track\n", g_MediaRequests[1][0], g_MediaRequests[1][1]);
+    g_cMediaRequests = 0;
+    SetPropW(Session, L"LiberNTMediaRepeat", (HANDLE)(ULONG_PTR)2);
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 40 + 4 + 40 + 18 + 20, Dpi, 96), ButtonY);
+    SetPropW(Session, L"LiberNTMediaRepeat", (HANDLE)(ULONG_PTR)1);
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 40 + 4 + 40 + 18 + 20, Dpi, 96), ButtonY);
+    PumpMediaSession(Session);
+    ok(g_cMediaRequests == 2 && g_MediaRequests[0][1] == 0 && g_MediaRequests[1][1] == 2,
+       "Repeat track and repeat none asked for %u requests: %Id, %Id instead of none, list\n", g_cMediaRequests,
+       g_MediaRequests[0][1], g_MediaRequests[1][1]);
+    g_MediaRequestMessage = 0;
+    g_cMediaCommands = 0;
+    SetPropW(Session, MEDIA_SESSION_CONTROLS, (HANDLE)(ULONG_PTR)(MEDIA_SESSION_CONTROL_PAUSE | MEDIA_SESSION_CONTROL_NEXT));
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 20, Dpi, 96), ButtonY);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 20, Dpi, 96), ButtonY);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 40 + 4 + 20, Dpi, 96), ButtonY);
+    PumpMediaSession(Session);
+    ok(g_cMediaCommands == 1 && g_MediaCommands[0] == APPCOMMAND_MEDIA_NEXTTRACK,
+       "A paused player that cannot play or go back sent %u commands, the first %u, instead of next only\n",
+       g_cMediaCommands, g_cMediaCommands ? g_MediaCommands[0] : 0);
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+
+    DestroyWindow(Session);
+    g_cMediaCommands = 0;
+    ClickClient(Popup, DL + CellW + 10, GridTop + 2 * CellH + 4);
+    ClickClient(Popup, RowLeft + MulDiv(40 + 18 + 40 + 4 + 20, Dpi, 96), ButtonY);
+    ok(g_cMediaCommands == 0, "Without a media session the system tray still opened a Media Player page\n");
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+}
+
 static VOID
 TestPlasmaPower(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW, INT CellH, INT FontH)
 {
@@ -1476,6 +2005,7 @@ TestPlasmaTray(HWND Tray)
     TestPlasmaPower(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH, H);
     TestPlasmaBluetooth(Popup, DL, DT, RowH, DB, GridTop, CellH);
     TestPlasmaNetworks(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH);
+    TestPlasmaMedia(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH);
     TestPlasmaTrayMessages(Tray, Popup, DL, DT, RowH, DB, H);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
@@ -2330,6 +2860,150 @@ TestKickoffTranslucent(HWND Tray)
     RemoveTranslucentDialog();
 }
 
+typedef struct _SHELL_TOAST_REPLY
+{
+    UINT Calls;
+    ULONG Outcome;
+    WCHAR Key[SHELL_TOAST_KEY_LENGTH];
+    HWND Sender;
+} SHELL_TOAST_REPLY;
+
+static SHELL_TOAST_REPLY g_ShellToastReply;
+
+static LRESULT CALLBACK
+ShellToastReplyProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    const COPYDATASTRUCT *Data = (const COPYDATASTRUCT *)lParam;
+
+    if (Message == WM_COPYDATA && Data && Data->dwData == SHELL_TOAST_RESULT &&
+        Data->cbData == sizeof(SHELL_TOAST_KEY_DATA))
+    {
+        const SHELL_TOAST_KEY_DATA *Result = Data->lpData;
+
+        g_ShellToastReply.Calls++;
+        g_ShellToastReply.Outcome = Result->Outcome;
+        lstrcpynW(g_ShellToastReply.Key, Result->Key, _countof(g_ShellToastReply.Key));
+        g_ShellToastReply.Sender = (HWND)wParam;
+        return TRUE;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static LRESULT
+SendShellToast(HWND Tray, HWND Reply, ULONG_PTR Kind, PCWSTR Key, PCWSTR Title)
+{
+    static SHELL_TOAST_SHOW_DATA Show;
+    SHELL_TOAST_KEY_DATA Close;
+    COPYDATASTRUCT Data;
+
+    ZeroMemory(&Show, sizeof(Show));
+    ZeroMemory(&Close, sizeof(Close));
+    Data.dwData = Kind;
+    if (Kind == SHELL_TOAST_SHOW)
+    {
+        Show.Reply = (ULONG_PTR)Reply;
+        lstrcpynW(Show.Key, Key, _countof(Show.Key));
+        lstrcpyW(Show.App, L"LiberNT API test");
+        lstrcpynW(Show.Title, Title, _countof(Show.Title));
+        lstrcpyW(Show.Text, L"Sent by the notification platform.");
+        Data.cbData = sizeof(Show);
+        Data.lpData = &Show;
+    }
+    else
+    {
+        lstrcpynW(Close.Key, Key, _countof(Close.Key));
+        Data.cbData = sizeof(Close);
+        Data.lpData = &Close;
+    }
+    return SendMessageW(Tray, WM_COPYDATA, (WPARAM)Reply, (LPARAM)&Data);
+}
+
+static UINT
+CountToasts(VOID)
+{
+    HWND Window = NULL;
+    UINT Count = 0;
+
+    while ((Window = FindWindowExW(NULL, Window, L"PlasmaNotificationPopup", NULL)) != NULL)
+        Count += IsWindowVisible(Window) != FALSE;
+    return Count;
+}
+
+static VOID
+TestShellToastHandoff(HWND Tray)
+{
+    static const INT DL = 2;
+    WNDCLASSW Class = { 0 };
+    HWND Reply, Toast;
+    RECT Rect;
+    HDC Screen;
+    INT Dpi, Grid;
+    UINT Before;
+    COPYDATASTRUCT Bad = { SHELL_TOAST_SHOW, 4, L"bad" };
+
+    Screen = GetDC(NULL);
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Grid = MulDiv(18, Dpi, 96);
+    Class.lpfnWndProc = ShellToastReplyProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LntThemeShellToastReply";
+    RegisterClassW(&Class);
+    Reply = CreateWindowExW(0, Class.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, Class.hInstance, NULL);
+    ok(Reply != NULL, "The reply window could not be created\n");
+    if (!Reply)
+        return;
+    ZeroMemory(&g_ShellToastReply, sizeof(g_ShellToastReply));
+
+    ok(SendMessageW(Tray, WM_COPYDATA, (WPARAM)Reply, (LPARAM)&Bad) == FALSE, "A malformed toast was accepted\n");
+    Before = CountToasts();
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-close", L"Backup finished") == TRUE,
+       "The shell did not take the notification platform's toast under a Plasma style\n");
+    Toast = FindToast(NULL);
+    ok(CountToasts() == Before + 1 && Toast != NULL, "The toast is not shown as a Plasma notification pop-up\n");
+    if (Toast)
+    {
+        SendMessageW(Toast, WM_LBUTTONDOWN, MK_LBUTTON,
+                     MAKELPARAM(DL + 18 * Grid + MulDiv(4, Dpi, 96) - MulDiv(15, Dpi, 96), MulDiv(15, Dpi, 96)));
+        SendMessageW(Toast, WM_LBUTTONUP, 0,
+                     MAKELPARAM(DL + 18 * Grid + MulDiv(4, Dpi, 96) - MulDiv(15, Dpi, 96), MulDiv(15, Dpi, 96)));
+        ok(!IsWindow(Toast) || !IsWindowVisible(Toast), "The close button did not close the toast\n");
+        ok(g_ShellToastReply.Calls == 1 && g_ShellToastReply.Outcome == ShellToastClosed &&
+               !lstrcmpW(g_ShellToastReply.Key, L"apitest-close") && g_ShellToastReply.Sender == Tray,
+           "Closing the toast was reported %u times, outcome %lu, key %ls\n", g_ShellToastReply.Calls,
+           g_ShellToastReply.Outcome, g_ShellToastReply.Key);
+    }
+
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-click", L"Update ready") == TRUE,
+       "The second toast was not taken\n");
+    Toast = FindToast(NULL);
+    ok(Toast != NULL, "The second toast is not shown\n");
+    if (Toast)
+    {
+        GetClientRect(Toast, &Rect);
+        SendMessageW(Toast, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(Rect.right / 2, Rect.bottom - MulDiv(10, Dpi, 96)));
+        SendMessageW(Toast, WM_LBUTTONUP, 0, MAKELPARAM(Rect.right / 2, Rect.bottom - MulDiv(10, Dpi, 96)));
+        ok(g_ShellToastReply.Calls == 2 && g_ShellToastReply.Outcome == ShellToastActivated &&
+               !lstrcmpW(g_ShellToastReply.Key, L"apitest-click"),
+           "A click on the toast was reported %u times, outcome %lu, key %ls\n", g_ShellToastReply.Calls,
+           g_ShellToastReply.Outcome, g_ShellToastReply.Key);
+    }
+
+    Before = CountToasts();
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-update", L"Downloading") == TRUE,
+       "The third toast was not taken\n");
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-update", L"Downloaded") == TRUE,
+       "The update of the third toast was not taken\n");
+    ok(CountToasts() == Before + 1, "Updating a toast added a pop-up: %u instead of %u\n", CountToasts(), Before + 1);
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-update", NULL) == TRUE,
+       "The platform could not close its toast\n");
+    ok(CountToasts() == Before, "The platform's close left %u pop-ups instead of %u\n", CountToasts(), Before);
+    ok(g_ShellToastReply.Calls == 2, "The platform's own close was reported back to it\n");
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-update", NULL) == TRUE,
+       "Closing a toast twice failed\n");
+    DestroyWindow(Reply);
+}
+
 static VOID
 TestPlasmaToast(VOID)
 {
@@ -2483,22 +3157,10 @@ Cleanup:
 }
 
 static VOID
-TestTaskbar(VOID)
+WriteTaskbarStyle(VOID)
 {
-    WCHAR Root[MAX_PATH], Path[MAX_PATH], Previous[MAX_PATH] = L"";
-    DWORD PreviousSize = sizeof(Previous);
-    BOOL HadPrevious, Animate;
-    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
-    RECT Rect;
-    HDC Screen;
-    HKEY Key;
-    UINT Border = 0, Center = 0;
+    WCHAR Root[MAX_PATH], Path[MAX_PATH];
 
-    if (!Tray)
-    {
-        skip("No taskbar\n");
-        return;
-    }
     ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
     CreateDirectoryW(Root, NULL);
     lstrcatW(Root, L"\\plasma");
@@ -2513,6 +3175,17 @@ TestTaskbar(VOID)
     ok(WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1), "The style metadata could not be written\n");
     wsprintfW(Path, L"%s\\widgets\\panel-background.svg", Root);
     ok(WriteFile2(Path, TaskbarPanel, sizeof(TaskbarPanel) - 1), "The panel image could not be written\n");
+    wsprintfW(Path, L"%s\\plasmarc", Root);
+    ok(WriteFile2(Path, TaskbarGlassSettings, sizeof(TaskbarGlassSettings) - 1), "The style settings could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\tasks.svg", Root);
+    ok(WriteFile2(Path, DockTasks, sizeof(DockTasks) - 1), "The task image could not be written\n");
+    wsprintfW(Path, L"%s\\translucent", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\translucent\\widgets", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\translucent\\widgets\\panel-background.svg", Root);
+    ok(WriteFile2(Path, TranslucentTaskbarPanel, sizeof(TranslucentTaskbarPanel) - 1),
+       "The translucent panel image could not be written\n");
     wsprintfW(Path, L"%s\\dialogs", Root);
     CreateDirectoryW(Path, NULL);
     wsprintfW(Path, L"%s\\dialogs\\background.svg", Root);
@@ -2531,6 +3204,26 @@ TestTaskbar(VOID)
     ok(WriteFile2(Path, ViewItemImage, sizeof(ViewItemImage) - 1), "The view item image could not be written\n");
     wsprintfW(Path, L"%s\\widgets\\button.svg", Root);
     ok(WriteFile2(Path, ButtonImage, sizeof(ButtonImage) - 1), "The button image could not be written\n");
+}
+
+static VOID
+TestTaskbar(VOID)
+{
+    WCHAR Previous[MAX_PATH] = L"", PreviousGlobal[MAX_PATH] = L"";
+    DWORD PreviousSize = sizeof(Previous), PreviousGlobalSize;
+    BOOL HadPrevious, HadPreviousGlobal, Animate;
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    RECT Rect;
+    HDC Screen;
+    HKEY Key;
+    UINT Border = 0, Center = 0;
+
+    if (!Tray)
+    {
+        skip("No taskbar\n");
+        return;
+    }
+    WriteTaskbarStyle();
 
     ok(RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) ==
            ERROR_SUCCESS,
@@ -2538,6 +3231,11 @@ TestTaskbar(VOID)
     HadPrevious = RegQueryValueExW(Key, LNT_THEME_VALUE_STYLE, NULL, NULL, (LPBYTE)Previous, &PreviousSize) ==
                   ERROR_SUCCESS;
     RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+    PreviousGlobalSize = sizeof(PreviousGlobal);
+    HadPreviousGlobal = RegQueryValueExW(Key, LNT_THEME_VALUE_GLOBAL, NULL, NULL, (LPBYTE)PreviousGlobal,
+                                         &PreviousGlobalSize) == ERROR_SUCCESS;
+    WriteLayoutThemes();
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
     SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
     RedrawWindow(Tray, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
 
@@ -2582,6 +3280,7 @@ TestTaskbar(VOID)
     TestPlasmaTrayTranslucent(Tray);
     TestKickoffTranslucent(Tray);
     TestPlasmaToast();
+    TestShellToastHandoff(Tray);
     TestPlasmaToastTranslucent();
     TestLightPanelText(Tray, Key);
 
@@ -2590,6 +3289,7 @@ TestTaskbar(VOID)
                        (lstrlenW(Previous) + 1) * sizeof(WCHAR));
     else
         RegDeleteValueW(Key, LNT_THEME_VALUE_STYLE);
+    SetGlobalThemeValue(HadPreviousGlobal ? PreviousGlobal : NULL);
     RegCloseKey(Key);
     SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
     RedrawWindow(Tray, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -2598,6 +3298,7 @@ TestTaskbar(VOID)
 static const char WidgetConfig[] =
     "[%General]\n"
     "author=LiberNT tests\n"
+    "scroll_width=14\n"
     "\n"
     "[PanelButtonCommand]\n"
     "frame=true\n"
@@ -2610,15 +3311,34 @@ static const char WidgetConfig[] =
     "interior.element=button\n"
     "text.normal.color=#123456\n"
     "text.press.color=white\n"
+    "text.default.color=#abcdef\n"
+    "\n"
+    "[LntTestTextOnly]\n"
+    "text.normal.color=#654321\n"
     "\n"
     "[PanelButtonTool]\n"
     "inherits=PanelButtonCommand\n"
-    "frame.top=1\n";
+    "frame.top=1\n"
+    "\n"
+    "[ScrollbarGroove]\n"
+    "frame=false\n"
+    "interior=true\n"
+    "interior.element=groove\n"
+    "\n"
+    "[ScrollbarSlider]\n"
+    "frame=false\n"
+    "interior=true\n"
+    "interior.element=slider\n"
+    "\n"
+    "[IndicatorArrow]\n"
+    "indicator.element=arrow\n"
+    "indicator.size=10\n";
 
 static const char WidgetImage[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">\n"
     "<rect id=\"button-normal\" x=\"10\" y=\"10\" width=\"10\" height=\"10\" fill=\"#808080\"/>\n"
     "<rect id=\"button-pressed\" x=\"30\" y=\"10\" width=\"10\" height=\"10\" fill=\"#404040\"/>\n"
+    "<rect id=\"button-default\" x=\"70\" y=\"10\" width=\"10\" height=\"10\" fill=\"#2060c0\"/>\n"
     "<rect id=\"button-normal-top\" x=\"10\" y=\"0\" width=\"10\" height=\"3\" fill=\"#ff0000\"/>\n"
     "<rect id=\"button-normal-bottom\" x=\"10\" y=\"20\" width=\"10\" height=\"4\" fill=\"#00ff00\"/>\n"
     "<rect id=\"button-normal-left\" x=\"8\" y=\"10\" width=\"2\" height=\"10\" fill=\"#0000ff\"/>\n"
@@ -2627,6 +3347,10 @@ static const char WidgetImage[] =
     "<rect id=\"button-normal-topright\" x=\"20\" y=\"0\" width=\"5\" height=\"3\" fill=\"#00ffff\"/>\n"
     "<rect id=\"button-normal-bottomleft\" x=\"8\" y=\"20\" width=\"2\" height=\"4\" fill=\"#800000\"/>\n"
     "<rect id=\"button-normal-bottomright\" x=\"20\" y=\"20\" width=\"5\" height=\"4\" fill=\"#008000\"/>\n"
+    "<rect id=\"groove-normal\" x=\"50\" y=\"30\" width=\"10\" height=\"10\" fill=\"#00ff00\"/>\n"
+    "<g id=\"slider-normal\"><rect x=\"50\" y=\"50\" width=\"10\" height=\"10\" fill=\"#ff0000\"/>"
+    "<rect x=\"60\" y=\"50\" width=\"10\" height=\"10\" fill=\"#0000ff\"/></g>\n"
+    "<rect id=\"arrow-right-normal\" x=\"80\" y=\"80\" width=\"10\" height=\"10\" fill=\"#ff8000\"/>\n"
     "</svg>\n";
 
 typedef HRESULT(WINAPI *PFN_OPENWIDGETS)(PCWSTR, HLNTWIDGETS *);
@@ -2701,6 +3425,24 @@ TestWidgets(VOID)
        "The pressed frame does not fall back to the normal one\n");
     ok(WidgetPixel(pRenderW, Widgets, L"PanelButtonCommand", L"focused", 0, 10, 10) == 0xFF808080,
        "The focused interior does not fall back to the normal one\n");
+    ok(WidgetPixel(pRenderW, Widgets, L"IndicatorArrow", L"right-normal", 0, 15, 10) == 0xFFFF8000,
+       "The arrow indicator is not drawn from its indicator element at the centre\n");
+    ok(WidgetPixel(pRenderW, Widgets, L"IndicatorArrow", L"right-pressed", 0, 10, 5) == 0xFFFF8000 &&
+           WidgetPixel(pRenderW, Widgets, L"IndicatorArrow", L"right-normal", 0, 9, 10) == 0 &&
+           WidgetPixel(pRenderW, Widgets, L"IndicatorArrow", L"right-normal", 0, 20, 10) == 0,
+       "The arrow indicator is not its indicator.size square centred in the widget\n");
+    ok(WidgetPixel(pRenderW, Widgets, L"ScrollbarGroove", L"default", 0, 10, 10) == 0xFF00FF00,
+       "A section without a default element does not draw its normal one for the default state\n");
+    {
+        typedef HRESULT(WINAPI * PFN_TEXTCOLOR)(HLNTWIDGETS, PCWSTR, PCWSTR, DWORD, COLORREF *);
+        PFN_TEXTCOLOR pTextColor = (PFN_TEXTCOLOR)GetProcAddress(Engine, "LntThemeGetWidgetTextColor");
+        COLORREF Text = 0;
+
+        ok(pTextColor && pTextColor(Widgets, L"LntTestTextOnly", L"default", 0, &Text) == S_OK &&
+               Text == RGB(0x65, 0x43, 0x21),
+           "A section without text.default.color gives 0x%06lx for the default state instead of its normal text colour\n",
+           Text);
+    }
     ok(WidgetPixel(pRenderW, Widgets, L"PanelButtonCommand", L"pressed", LNT_WIDGET_INACTIVE, 10, 10) == 0xFF404040,
        "The inactive pressed interior does not fall back to the active one\n");
     ok(WidgetPixel(pRenderW, Widgets, L"PanelButtonTool", L"normal", 0, 10, 0) == 0xFFFF0000,
@@ -2709,7 +3451,70 @@ TestWidgets(VOID)
        "The inherited tool button has a wrong interior\n");
     ok(WidgetPixel(pRenderW, Widgets, L"NoSuchSection", L"normal", 0, 10, 10) == 0,
        "A missing section draws something\n");
+    {
+        static const POINT Probes[] = { { 0, 0 }, { 10, 1 }, { 29, 2 }, { 1, 10 }, { 25, 10 }, { 10, 16 }, { 29, 19 } };
+        HBITMAP Bitmap = NULL;
+        DIBSECTION Dib;
+
+        ok(pRenderW(Widgets, L"PanelButtonCommand", L"normal", LNT_WIDGET_VERTICAL, 20, 30, 96, &Bitmap) == S_OK &&
+               Bitmap && GetObjectW(Bitmap, sizeof(Dib), &Dib) == sizeof(Dib) && Dib.dsBm.bmWidth == 20 &&
+               Dib.dsBm.bmHeight == 30,
+           "A vertical widget could not be rendered at 20x30\n");
+        for (UINT i = 0; Bitmap && i < _countof(Probes); i++)
+        {
+            ULONG Want = WidgetPixel(pRenderW, Widgets, L"PanelButtonCommand", L"normal", 0, Probes[i].x, Probes[i].y);
+            ULONG Got = ((const ULONG *)Dib.dsBm.bmBits)[Probes[i].x * 20 + Probes[i].y];
+
+            ok(Got == Want, "The vertical widget at %ld,%ld is 0x%08lx instead of the transposed 0x%08lx\n",
+               Probes[i].y, Probes[i].x, Got, Want);
+        }
+        if (Bitmap)
+            DeleteObject(Bitmap);
+    }
     pCloseW(Widgets);
+}
+
+static LRESULT CALLBACK
+MagentaParentProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND || Message == WM_PRINTCLIENT || Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        HDC Dc = Message == WM_PAINT ? BeginPaint(Window, &Paint) : (HDC)wParam;
+        HBRUSH Brush = CreateSolidBrush(RGB(255, 0, 255));
+        RECT Client;
+
+        GetClientRect(Window, &Client);
+        FillRect(Dc, &Client, Brush);
+        DeleteObject(Brush);
+        if (Message == WM_PAINT)
+            EndPaint(Window, &Paint);
+        return Message == WM_ERASEBKGND;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static LRESULT CALLBACK
+BlankParentProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+        return 1;
+    if (Message == WM_PRINTCLIENT)
+        return 0;
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static VOID
+ThemeSelectionChanged(VOID)
+{
+    HWND Window = CreateWindowExW(0, L"STATIC", L"Theme change", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL,
+                                  GetModuleHandleW(NULL), NULL);
+
+    if (Window)
+    {
+        SendMessageW(Window, WM_THEMECHANGED, 0, 0);
+        DestroyWindow(Window);
+    }
 }
 
 static VOID
@@ -2744,6 +3549,7 @@ TestUxthemeButton(VOID)
     HadPrevious = RegQueryValueExW(Key, LNT_THEME_VALUE_WIDGETS, NULL, NULL, (LPBYTE)Previous, &PreviousSize) ==
                   ERROR_SUCCESS;
     RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETS, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+    ThemeSelectionChanged();
 
     ZeroMemory(&Info, sizeof(Info));
     Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
@@ -2774,8 +3580,210 @@ TestUxthemeButton(VOID)
             ok(GetThemeColor(Theme, BP_PUSHBUTTON, PBS_PRESSED, TMT_TEXTCOLOR, &Text) == S_OK &&
                    Text == RGB(255, 255, 255),
                "The pressed push button text colour is 0x%06lx instead of the Kvantum one\n", Text);
+            ok(GetThemeColor(Theme, BP_PUSHBUTTON, PBS_DEFAULTED, TMT_TEXTCOLOR, &Text) == S_OK &&
+                   Text == RGB(0xab, 0xcd, 0xef),
+               "The default push button text colour is 0x%06lx instead of the Kvantum text.default colour\n", Text);
         }
+        ok(DrawThemeBackground(Theme, Memory, BP_PUSHBUTTON, PBS_DEFAULTED, &Rect, NULL) == S_OK,
+           "Drawing the default push button failed\n");
+        GdiFlush();
+        ok((Bits[10 * 30 + 10] & 0xFFFFFF) == 0x2060C0 && (Bits[1 * 30 + 10] & 0xFFFFFF) == 0xFF0000,
+           "The default push button is 0x%06lx inside and 0x%06lx on top instead of the Kvantum default interior in the "
+           "normal frame\n", Bits[10 * 30 + 10] & 0xFFFFFF, Bits[1 * 30 + 10] & 0xFFFFFF);
         CloseThemeData(Theme);
+    }
+    Theme = OpenThemeData(NULL, L"SCROLLBAR");
+    ok(Theme != NULL, "No SCROLLBAR theme data\n");
+    if (Theme && Bits)
+    {
+        RECT Vertical = { 0, 0, 10, 20 }, Horizontal = { 0, 0, 20, 10 };
+
+        ok(DrawThemeBackground(Theme, Memory, SBP_THUMBBTNVERT, SCRBS_NORMAL, &Vertical, NULL) == S_OK,
+           "Drawing the vertical thumb failed\n");
+        GdiFlush();
+        ok((Bits[2 * 30 + 5] & 0xFFFFFF) == 0xFF0000 && (Bits[17 * 30 + 5] & 0xFFFFFF) == 0x0000FF,
+           "The vertical thumb is 0x%06lx above and 0x%06lx below instead of the transposed Kvantum slider\n",
+           Bits[2 * 30 + 5] & 0xFFFFFF, Bits[17 * 30 + 5] & 0xFFFFFF);
+        ok(DrawThemeBackground(Theme, Memory, SBP_THUMBBTNHORZ, SCRBS_NORMAL, &Horizontal, NULL) == S_OK,
+           "Drawing the horizontal thumb failed\n");
+        GdiFlush();
+        ok((Bits[5 * 30 + 2] & 0xFFFFFF) == 0xFF0000 && (Bits[5 * 30 + 17] & 0xFFFFFF) == 0x0000FF,
+           "The horizontal thumb is 0x%06lx left and 0x%06lx right instead of the Kvantum slider\n",
+           Bits[5 * 30 + 2] & 0xFFFFFF, Bits[5 * 30 + 17] & 0xFFFFFF);
+        ok(DrawThemeBackground(Theme, Memory, SBP_LOWERTRACKVERT, SCRBS_NORMAL, &Vertical, NULL) == S_OK,
+           "Drawing the track failed\n");
+        GdiFlush();
+        ok((Bits[10 * 30 + 5] & 0xFFFFFF) == 0x00FF00, "The track is 0x%06lx instead of the Kvantum groove\n",
+           Bits[10 * 30 + 5] & 0xFFFFFF);
+        Bits[10 * 30 + 5] = 0x123456;
+        ok(DrawThemeBackground(Theme, Memory, SBP_ARROWBTN, ABS_UPNORMAL, &Vertical, NULL) == S_OK,
+           "Drawing the arrow cell failed\n");
+        GdiFlush();
+        ok((Bits[10 * 30 + 5] & 0xFFFFFF) == 0x00FF00,
+           "The arrow cell is 0x%06lx instead of the groove of an arrowless Kvantum scrollbar\n",
+           Bits[10 * 30 + 5] & 0xFFFFFF);
+        Bits[10 * 30 + 5] = 0x123456;
+        ok(DrawThemeBackground(Theme, Memory, SBP_GRIPPERVERT, SCRBS_NORMAL, &Vertical, NULL) == S_OK,
+           "Drawing the gripper failed\n");
+        GdiFlush();
+        ok((Bits[10 * 30 + 5] & 0xFFFFFF) == 0x123456, "The gripper drew 0x%06lx over the Kvantum slider\n",
+           Bits[10 * 30 + 5] & 0xFFFFFF);
+        ok(!IsThemeBackgroundPartiallyTransparent(Theme, SBP_LOWERTRACKVERT, SCRBS_NORMAL),
+           "The opaque Kvantum groove is reported transparent\n");
+        ok(IsThemeBackgroundPartiallyTransparent(Theme, SBP_GRIPPERVERT, SCRBS_NORMAL),
+           "The gripper the Kvantum theme does not draw is reported opaque\n");
+        CloseThemeData(Theme);
+    }
+    {
+        HWND Host = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 60, 200, NULL, NULL,
+                                    NULL, NULL);
+        HWND Bar = Host ? CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | WS_VISIBLE | SBS_VERT, 0, 0, 20, 200, Host,
+                                          NULL, NULL, NULL)
+                        : NULL;
+        SCROLLINFO Info = { sizeof(Info), SIF_ALL, 0, 99, 20, 0 };
+        SCROLLBARINFO Bar2 = { sizeof(Bar2) };
+
+        ok(Bar != NULL, "The scrollbar control could not be created\n");
+        if (Bar)
+        {
+            HDC Dc;
+            LONG Length;
+            COLORREF Top, Bottom, Track;
+
+            SetScrollInfo(Bar, SB_CTL, &Info, TRUE);
+            RedrawWindow(Bar, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+            GetScrollBarInfo(Bar, OBJID_CLIENT, &Bar2);
+            Length = Bar2.xyThumbBottom - Bar2.xyThumbTop;
+            Dc = GetDC(Bar);
+            Top = GetPixel(Dc, 10, Bar2.xyThumbTop + Length / 4);
+            Bottom = GetPixel(Dc, 10, Bar2.xyThumbBottom - 1 - Length / 4);
+            Track = GetPixel(Dc, 10, Bar2.xyThumbBottom + 10);
+            ReleaseDC(Bar, Dc);
+            ok(Length > 0 && Top == RGB(255, 0, 0) && Bottom == RGB(0, 0, 255),
+               "The scrollbar control thumb (%ld long) is 0x%06lx above and 0x%06lx below instead of the Kvantum "
+               "slider\n", Length, Top, Bottom);
+            ok(Track == RGB(0, 255, 0), "The scrollbar control track is 0x%06lx instead of the Kvantum groove\n", Track);
+        }
+        if (Host)
+            DestroyWindow(Host);
+    }
+    {
+        WNDCLASSW Class = { 0 };
+        HWND Host, Bar;
+        SCROLLINFO Info = { sizeof(Info), SIF_ALL, 0, 99, 20, 0 };
+        SCROLLBARINFO Geometry = { sizeof(Geometry) };
+
+        RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETS, 0, REG_SZ, (const BYTE *)L"Earzu", sizeof(L"Earzu"));
+
+        ThemeSelectionChanged();
+        Class.lpfnWndProc = MagentaParentProc;
+        Class.hInstance = GetModuleHandleW(NULL);
+        Class.lpszClassName = L"LntMagentaParent";
+        RegisterClassW(&Class);
+        Host = CreateWindowExW(WS_EX_TOOLWINDOW, L"LntMagentaParent", L"", WS_POPUP | WS_VISIBLE, 0, 0, 60, 200, NULL,
+                               NULL, GetModuleHandleW(NULL), NULL);
+        Bar = Host ? CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | WS_VISIBLE | SBS_VERT, 0, 0,
+                                     GetSystemMetrics(SM_CXVSCROLL), 200, Host, NULL, NULL, NULL)
+                   : NULL;
+        ok(Bar != NULL, "The Earzu scrollbar control could not be created\n");
+        if (Bar)
+        {
+            HDC Dc;
+            LONG Middle, Lane = GetSystemMetrics(SM_CXVSCROLL) / 2;
+            COLORREF Track, Thumb;
+
+            UpdateWindow(Host);
+            SetScrollInfo(Bar, SB_CTL, &Info, TRUE);
+            RedrawWindow(Bar, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+            GetScrollBarInfo(Bar, OBJID_CLIENT, &Geometry);
+            Middle = (Geometry.xyThumbTop + Geometry.xyThumbBottom) / 2;
+            Dc = GetDC(Bar);
+            Track = GetPixel(Dc, Lane, Geometry.xyThumbBottom + 10);
+            Thumb = GetPixel(Dc, Lane, Middle);
+            ReleaseDC(Bar, Dc);
+            ok(Track == RGB(255, 0, 255), "The transparent Earzu track shows 0x%06lx instead of its parent\n", Track);
+            ok(Thumb == RGB(140, 0, 140), "The Earzu thumb over its parent is 0x%06lx instead of 0x8c008c\n", Thumb);
+        }
+        if (Host)
+        {
+            HWND View = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL, 0, 0, 60, 200,
+                                        Host, NULL, NULL, NULL);
+            SCROLLBARINFO NonClient = { sizeof(NonClient) };
+
+            ok(View != NULL, "The scrolled child could not be created\n");
+            if (View)
+            {
+                RECT Window;
+                HDC Dc;
+                COLORREF Track;
+
+                SetScrollInfo(View, SB_VERT, &Info, TRUE);
+                RedrawWindow(View, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+                GetScrollBarInfo(View, OBJID_VSCROLL, &NonClient);
+                GetWindowRect(View, &Window);
+                Dc = GetWindowDC(View);
+                Track = GetPixel(Dc, (NonClient.rcScrollBar.left + NonClient.rcScrollBar.right) / 2 - Window.left,
+                                 NonClient.rcScrollBar.top - Window.top + NonClient.xyThumbBottom + 10);
+                ReleaseDC(View, Dc);
+                ok(Track == RGB(255, 0, 255),
+                   "The transparent Earzu track of a bordered child window shows 0x%06lx instead of its parent\n", Track);
+                DestroyWindow(View);
+            }
+        }
+        if (Host)
+            DestroyWindow(Host);
+        UnregisterClassW(L"LntMagentaParent", GetModuleHandleW(NULL));
+        RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETS, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+        ThemeSelectionChanged();
+    }
+    {
+        WNDCLASSW Class = { 0 };
+        HWND Host, View;
+
+        RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETS, 0, REG_SZ, (const BYTE *)L"Earzu", sizeof(L"Earzu"));
+
+        ThemeSelectionChanged();
+        Class.lpfnWndProc = BlankParentProc;
+        Class.hInstance = GetModuleHandleW(NULL);
+        Class.lpszClassName = L"LntBlankParent";
+        RegisterClassW(&Class);
+        Host = CreateWindowExW(0, L"LntBlankParent", L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, 0, 0, 300, 200, NULL,
+                               NULL, GetModuleHandleW(NULL), NULL);
+        View = Host ? CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE,
+                                      0, 0, 200, 150, Host, NULL, NULL, NULL)
+                    : NULL;
+        ok(View != NULL, "The edit control in a parent that paints nothing could not be created\n");
+        if (View)
+        {
+            SCROLLBARINFO NonClient = { sizeof(NonClient) };
+            HBRUSH Poison = CreateSolidBrush(RGB(255, 0, 255));
+            RECT Window, Bar;
+            HDC Dc;
+            COLORREF Track;
+
+            ShowWindow(Host, SW_MAXIMIZE);
+            UpdateWindow(Host);
+            GetScrollBarInfo(View, OBJID_VSCROLL, &NonClient);
+            GetWindowRect(View, &Window);
+            Bar = NonClient.rcScrollBar;
+            OffsetRect(&Bar, -Window.left, -Window.top);
+            Dc = GetWindowDC(View);
+            FillRect(Dc, &Bar, Poison);
+            ReleaseDC(View, Dc);
+            DeleteObject(Poison);
+            RedrawWindow(View, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+            Dc = GetWindowDC(View);
+            Track = GetPixel(Dc, (Bar.left + Bar.right) / 2, Bar.top + (Bar.bottom - Bar.top) * 3 / 4);
+            ReleaseDC(View, Dc);
+            ok(Track == GetSysColor(COLOR_WINDOW),
+               "The transparent Earzu track of an edit control whose parent paints nothing is 0x%06lx instead of the "
+               "view background 0x%06lx\n", Track, GetSysColor(COLOR_WINDOW));
+        }
+        if (Host)
+            DestroyWindow(Host);
+        UnregisterClassW(L"LntBlankParent", GetModuleHandleW(NULL));
+        RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETS, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+        ThemeSelectionChanged();
     }
     SelectObject(Memory, Old);
     DeleteObject(Bitmap);
@@ -2785,6 +3793,7 @@ TestUxthemeButton(VOID)
                        (lstrlenW(Previous) + 1) * sizeof(WCHAR));
     else
         RegDeleteValueW(Key, LNT_THEME_VALUE_WIDGETS);
+    ThemeSelectionChanged();
     RegCloseKey(Key);
 }
 
@@ -2845,10 +3854,13 @@ RenderThemeParts(PCWSTR Output)
                     RECT Rect = { 0, 0, RenderSizes[Size].cx, RenderSizes[Size].cy };
                     ULONG Hash = 2166136261u;
 
-                    for (INT i = 0; i < 120 * 64; i++)
-                        Bits[i] = 0x00ABCDEF;
-                    DrawThemeBackground(Theme, Memory, PartId, StateId, &Rect, NULL);
-                    GdiFlush();
+                    for (INT Pass = 0; Pass < 3; Pass++)
+                    {
+                        for (INT i = 0; i < 120 * 64; i++)
+                            Bits[i] = 0x00ABCDEF;
+                        DrawThemeBackground(Theme, Memory, PartId, StateId, &Rect, NULL);
+                        GdiFlush();
+                    }
                     for (INT i = 0; i < 120 * 64; i++)
                         Hash = (Hash ^ Bits[i]) * 16777619u;
                     wsprintfA(Line, "%ls %d %d %u %08lx\r\n", ThemeClasses[Class], PartId, StateId, Size, Hash);
@@ -3091,6 +4103,7 @@ RenderSelectionChange(PCWSTR Output)
         RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
         RegCloseKey(Key);
     }
+    ThemeSelectionChanged();
     Strokes[1] = DrawDwmCloseStroke();
     Strokes[2] = CompareInactiveCloseButton();
     WriteFile(File, Strokes, sizeof(Strokes), &Written, NULL);
@@ -3176,6 +4189,37 @@ RenderBreezeCaption(PCWSTR Output)
     CloseHandle(File);
 }
 
+typedef struct _COLOR_TABLES
+{
+    COLORREF Live[COLOR_MENUBAR + 1];
+    COLORREF Defaults[COLOR_MENUBAR + 1];
+} COLOR_TABLES;
+
+static BOOL
+ReadColorTables(COLOR_TABLES *Tables)
+{
+    typedef BOOL(WINAPI * PFN_GET)(BOOL, INT, COLORREF *);
+    PFN_GET pGet = (PFN_GET)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserGetSysColorTable");
+
+    return pGet && pGet(FALSE, COLOR_MENUBAR + 1, Tables->Live) && pGet(TRUE, COLOR_MENUBAR + 1, Tables->Defaults);
+}
+
+static VOID
+WriteColorTables(const COLOR_TABLES *Tables)
+{
+    typedef BOOL(WINAPI * PFN_SET)(BOOL, INT, const INT *, const COLORREF *);
+    PFN_SET pSet = (PFN_SET)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserSetSysColorTable");
+    INT Elements[COLOR_MENUBAR + 1];
+
+    for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
+        Elements[Index] = Index;
+    if (pSet)
+    {
+        pSet(FALSE, COLOR_MENUBAR + 1, Elements, Tables->Live);
+        pSet(TRUE, COLOR_MENUBAR + 1, Elements, Tables->Defaults);
+    }
+}
+
 static VOID
 RenderThemeMetrics(PCWSTR Output)
 {
@@ -3188,12 +4232,16 @@ RenderThemeMetrics(PCWSTR Output)
     ULONG Before = pCount ? pCount() : 0;
     char Line[64];
     DWORD Written;
-    BOOL Flat = FALSE;
+    BOOL Flat = FALSE, Switch;
+    COLOR_TABLES Saved;
     HRESULT Result;
 
     if (File == INVALID_HANDLE_VALUE || !pReapply)
         ExitProcess(1);
-    if (GetEnvironmentVariableW(L"LNTTHEME_SWITCH", NULL, 0))
+    Switch = GetEnvironmentVariableW(L"LNTTHEME_SWITCH", NULL, 0) != 0;
+    if (Switch && !ReadColorTables(&Saved))
+        ExitProcess(3);
+    if (Switch)
     {
         typedef HRESULT(WINAPI *PFN_SET_STYLE)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD);
         PFN_SET_STYLE pSetStyle =
@@ -3233,6 +4281,8 @@ RenderThemeMetrics(PCWSTR Output)
     wsprintfA(Line, "values %lu\n", pCount ? pCount() - Before : 0);
     WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
     CloseHandle(File);
+    if (Switch)
+        WriteColorTables(&Saved);
 }
 
 static BOOL
@@ -3592,6 +4642,240 @@ TestShippedBreeze(VOID)
        Seen.Light, Seen.DarkScheme);
 }
 
+typedef struct _EARZU_SEEN
+{
+    BOOL Global;
+    BOOL GlobalDark;
+    BOOL Style;
+    BOOL StyleDark;
+    BOOL Scheme;
+    BOOL SchemeDark;
+} EARZU_SEEN;
+
+static BOOL CALLBACK
+CollectEarzu(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
+{
+    EARZU_SEEN *Seen = Context;
+
+    if (Kind == LntThemeKindGlobal && !lstrcmpW(Id, L"org.libernt.earzu") && !lstrcmpW(Name, L"Earzu"))
+        Seen->Global = TRUE;
+    if (Kind == LntThemeKindGlobal && !lstrcmpW(Id, L"org.libernt.earzudark") && !lstrcmpW(Name, L"Earzu Dark"))
+        Seen->GlobalDark = TRUE;
+    if (Kind == LntThemeKindPlasmaStyle && !lstrcmpW(Id, L"earzu"))
+        Seen->Style = TRUE;
+    if (Kind == LntThemeKindPlasmaStyle && !lstrcmpW(Id, L"earzu-dark"))
+        Seen->StyleDark = TRUE;
+    if (Kind == LntThemeKindColorScheme && !lstrcmpW(Id, L"Earzu"))
+        Seen->Scheme = TRUE;
+    if (Kind == LntThemeKindColorScheme && !lstrcmpW(Id, L"EarzuDark"))
+        Seen->SchemeDark = TRUE;
+    return TRUE;
+}
+
+static VOID
+TestShippedEarzu(VOID)
+{
+    typedef HRESULT(WINAPI *PFN_ENUM)(LNT_ENUM_THEME_PROC, PVOID);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_ENUM pEnum = Engine ? (PFN_ENUM)GetProcAddress(Engine, "LntThemeEnumThemes") : NULL;
+    EARZU_SEEN Seen = { FALSE, FALSE, FALSE, FALSE, FALSE, FALSE };
+    static const PCWSTR Files[] = {
+        L"%SystemRoot%\\Resources\\Themes\\KDE\\plasma\\desktoptheme\\earzu\\translucent\\dialogs\\background.svg",
+        L"%SystemRoot%\\Resources\\Themes\\KDE\\plasma\\desktoptheme\\earzu-dark\\opaque\\widgets\\panel-background.svg",
+        L"%SystemRoot%\\Resources\\Themes\\KDE\\plasma\\look-and-feel\\org.libernt.earzu\\contents\\defaults",
+        L"%SystemRoot%\\Resources\\Themes\\KDE\\aurorae\\themes\\earzu\\decoration.svg",
+        L"%SystemRoot%\\Resources\\Themes\\KDE\\aurorae\\themes\\earzu-dark\\close.svg",
+    };
+    WCHAR Path[MAX_PATH];
+
+    ok(pEnum != NULL, "lnttheme.dll misses LntThemeEnumThemes\n");
+    if (!pEnum)
+        return;
+    for (UINT i = 0; i < _countof(Files); i++)
+    {
+        ExpandEnvironmentStringsW(Files[i], Path, _countof(Path));
+        ok(GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES, "The system misses %ls\n", Path);
+    }
+    ok(pEnum(CollectEarzu, &Seen) == S_OK, "The themes could not be listed\n");
+    ok(Seen.Global && Seen.GlobalDark, "The system offers no Earzu (%d) or Earzu Dark (%d) global theme\n", Seen.Global,
+       Seen.GlobalDark);
+    ok(Seen.Style && Seen.StyleDark, "The system offers no earzu (%d) or earzu-dark (%d) Plasma style\n", Seen.Style,
+       Seen.StyleDark);
+    ok(Seen.Scheme && Seen.SchemeDark, "The system offers no Earzu (%d) or EarzuDark (%d) colour scheme\n", Seen.Scheme,
+       Seen.SchemeDark);
+    {
+        typedef HRESULT(WINAPI *PFN_GLASS)(HLNTSTYLE, PCWSTR, PULONG, PULONG);
+        PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetStyleGlass");
+        static const struct
+        {
+            PCWSTR Style;
+            PCWSTR Image;
+            HRESULT Result;
+            ULONG Blur;
+            ULONG Saturation;
+        } Glass[] = {
+            { L"earzu", L"widgets/panel-background", S_OK, 40, 170 },
+            { L"earzu", L"dialogs/background", S_OK, 60, 170 },
+            { L"earzu-dark", L"widgets/tooltip", S_OK, 60, 150 },
+            { L"earzu", L"widgets/button", S_FALSE, 0, 100 },
+        };
+
+        ok(pGlass != NULL, "lnttheme.dll misses LntThemeGetStyleGlass\n");
+        for (UINT i = 0; pGlass && i < _countof(Glass); i++)
+        {
+            WCHAR Template[MAX_PATH];
+            HLNTSTYLE Style = NULL;
+            ULONG Blur = 1, Saturation = 1;
+            HRESULT Result;
+
+            wsprintfW(Template, L"%%SystemRoot%%\\Resources\\Themes\\KDE\\plasma\\desktoptheme\\%s", Glass[i].Style);
+            ExpandEnvironmentStringsW(Template, Path, _countof(Path));
+            if (pOpenStyle(Path, NULL, 0, &Style) != S_OK || !Style)
+            {
+                ok(FALSE, "The %ls style could not be opened\n", Glass[i].Style);
+                continue;
+            }
+            Result = pGlass(Style, Glass[i].Image, &Blur, &Saturation);
+            ok(Result == Glass[i].Result && Blur == Glass[i].Blur && Saturation == Glass[i].Saturation,
+               "The %ls glass behind %ls is 0x%08lx, blur %lu, saturation %lu\n", Glass[i].Style, Glass[i].Image,
+               Result, Blur, Saturation);
+            pCloseStyle(Style);
+        }
+    }
+    {
+        static const struct
+        {
+            PCWSTR Image;
+            INT Width, Height;
+        } Plates[] = {
+            { L"dialogs/background", 320, 200 },
+            { L"widgets/tooltip", 160, 34 },
+        };
+        HLNTSTYLE Style = NULL;
+
+        ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\KDE\\plasma\\desktoptheme\\earzu", Path,
+                                  _countof(Path));
+        ok(pOpenStyle(Path, NULL, LNT_STYLE_TRANSLUCENT, &Style) == S_OK && Style,
+           "The translucent earzu style could not be opened\n");
+        for (UINT i = 0; Style && i < _countof(Plates); i++)
+        {
+            HBITMAP Bitmap = NULL;
+            DIBSECTION Dib;
+            ULONG Pixel = 0xDEADBEEF;
+
+            if (pRender(Style, Plates[i].Image, NULL, LNT_FRAME_BORDER_ALL, Plates[i].Width, Plates[i].Height, 96,
+                        LntColorSetWindow, LntSvgStatusNormal, &Bitmap) == S_OK &&
+                Bitmap && GetObjectW(Bitmap, sizeof(Dib), &Dib) == sizeof(Dib) && Dib.dsBm.bmBits)
+                Pixel = ((const ULONG *)Dib.dsBm.bmBits)[(Plates[i].Height / 2) * Plates[i].Width + Plates[i].Width / 2];
+            if (Bitmap)
+                DeleteObject(Bitmap);
+            ok(Pixel == 0xBDB0B6BC, "The light Earzu %ls plate is 0x%08lx instead of 0xBDB0B6BC\n", Plates[i].Image,
+               Pixel);
+        }
+        if (Style)
+            pCloseStyle(Style);
+    }
+    {
+        static const PCWSTR Styles[] = { L"earzu", L"earzu-dark" };
+
+        for (UINT i = 0; i < _countof(Styles); i++)
+        {
+            WCHAR Template[MAX_PATH];
+            HLNTSTYLE Style = NULL;
+            HBITMAP Bitmap = NULL;
+            DIBSECTION Dib;
+            ULONG Centre = 0, Rim = 0xFFFFFFFF;
+
+            wsprintfW(Template, L"%%SystemRoot%%\\Resources\\Themes\\KDE\\plasma\\desktoptheme\\%s", Styles[i]);
+            ExpandEnvironmentStringsW(Template, Path, _countof(Path));
+            if (pOpenStyle(Path, NULL, 0, &Style) != S_OK || !Style)
+            {
+                ok(FALSE, "The %ls style could not be opened\n", Styles[i]);
+                continue;
+            }
+            if (pRender(Style, L"widgets/tasks", L"focus", LNT_FRAME_BORDER_ALL, 48, 48, 96, LntColorSetWindow,
+                        LntSvgStatusNormal, &Bitmap) == S_OK &&
+                Bitmap && GetObjectW(Bitmap, sizeof(Dib), &Dib) == sizeof(Dib) && Dib.dsBm.bmBits)
+            {
+                Centre = ((const ULONG *)Dib.dsBm.bmBits)[24 * 48 + 24];
+                Rim = ((const ULONG *)Dib.dsBm.bmBits)[0 * 48 + 24];
+            }
+            if (Bitmap)
+                DeleteObject(Bitmap);
+            ok(Centre >> 24 != 0, "The %ls focused dock cell draws no plate (0x%08lx)\n", Styles[i], Centre);
+            ok(Rim >> 24 <= Centre >> 24,
+               "The %ls focused dock cell draws a ring: its rim 0x%08lx is stronger than its plate 0x%08lx\n",
+               Styles[i], Rim, Centre);
+            pCloseStyle(Style);
+        }
+    }
+    {
+        PFN_OPENWIDGETS pOpen = (PFN_OPENWIDGETS)GetProcAddress(Engine, "LntThemeOpenWidgets");
+        PFN_CLOSEWIDGETS pCloseW = (PFN_CLOSEWIDGETS)GetProcAddress(Engine, "LntThemeCloseWidgets");
+        PFN_RENDERWIDGET pRenderW = (PFN_RENDERWIDGET)GetProcAddress(Engine, "LntThemeRenderWidget");
+        static const struct
+        {
+            PCWSTR State;
+            INT X, Y;
+            ULONG Pixel;
+            PCWSTR What;
+        } Button[] = {
+            { L"normal", 10, 10, 0xB8B8B8B8, L"fill-control interior" },
+            { L"normal", 10, 0, 0x12000000, L"stroke-control-top edge" },
+            { L"normal", 0, 10, 0x12000000, L"stroke-control side" },
+            { L"normal", 10, 19, 0x2B000000, L"stroke-control-bottom edge" },
+            { L"pressed", 10, 19, 0x12000000, L"pressed stroke-control bottom edge" },
+            { L"disabled", 10, 0, 0x12000000, L"disabled stroke-control top edge" },
+        };
+        static const struct
+        {
+            PCWSTR Section, State;
+            DWORD Flags;
+            INT Width, Height, X, Y;
+            ULONG Pixel;
+            PCWSTR What;
+        } Scroll[] = {
+            { L"ScrollbarSlider", L"normal", 0, 40, 14, 20, 7, 0x73000000, L"3 px thumb centre" },
+            { L"ScrollbarSlider", L"normal", 0, 40, 14, 20, 4, 0x00000000, L"3 px thumb lane" },
+            { L"ScrollbarSlider", L"focused", 0, 40, 14, 20, 4, 0x73000000, L"6 px hovered thumb" },
+            { L"ScrollbarSlider", L"normal", LNT_WIDGET_VERTICAL, 14, 40, 7, 20, 0x73000000, L"vertical thumb centre" },
+            { L"ScrollbarSlider", L"normal", LNT_WIDGET_VERTICAL, 14, 40, 4, 20, 0x00000000, L"vertical thumb lane" },
+            { L"ScrollbarSlider", L"normal", 0, 40, 14, 2, 7, 0x00000000, L"5.5 px thumb end inset" },
+            { L"ScrollbarGroove", L"normal", 0, 40, 14, 20, 2, 0x00000000, L"transparent groove" },
+        };
+        HLNTWIDGETS Widgets = NULL;
+
+        ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\KDE\\Kvantum\\Earzu", Path, _countof(Path));
+        ok(pOpen && pCloseW && pRenderW && pOpen(Path, &Widgets) == S_OK && Widgets,
+           "The shipped Earzu Kvantum theme could not be opened\n");
+        for (UINT i = 0; Widgets && i < _countof(Button); i++)
+        {
+            ULONG Pixel = WidgetPixel(pRenderW, Widgets, L"PanelButtonCommand", Button[i].State, 0, Button[i].X,
+                                      Button[i].Y);
+
+            ok(Pixel == Button[i].Pixel, "The Earzu push button %ls is 0x%08lx instead of 0x%08lx\n", Button[i].What,
+               Pixel, Button[i].Pixel);
+        }
+        for (UINT i = 0; Widgets && i < _countof(Scroll); i++)
+        {
+            HBITMAP Bitmap = NULL;
+            DIBSECTION Dib;
+            ULONG Pixel = 0xDEADBEEF;
+
+            if (pRenderW(Widgets, Scroll[i].Section, Scroll[i].State, Scroll[i].Flags, Scroll[i].Width, Scroll[i].Height,
+                         96, &Bitmap) == S_OK &&
+                Bitmap && GetObjectW(Bitmap, sizeof(Dib), &Dib) == sizeof(Dib))
+                Pixel = ((const ULONG *)Dib.dsBm.bmBits)[Scroll[i].Y * Scroll[i].Width + Scroll[i].X];
+            if (Bitmap)
+                DeleteObject(Bitmap);
+            ok(Pixel == Scroll[i].Pixel, "The Earzu scrollbar %ls is 0x%08lx instead of 0x%08lx\n", Scroll[i].What,
+               Pixel, Scroll[i].Pixel);
+        }
+        if (Widgets)
+            pCloseW(Widgets);
+    }
+}
+
 static BOOL CALLBACK
 CollectTheme(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
 {
@@ -3616,9 +4900,3560 @@ ReadSelectionValue(PCWSTR Value, PWSTR Buffer, DWORD Size)
 }
 
 static VOID
+TestGlobalThemeLauncher(VOID)
+{
+    static const struct
+    {
+        PCWSTR Id;
+        const char *Layout;
+        LNT_LAUNCHER Expected;
+    } Cases[] = {
+        { L"org.lnttest.kickoff", "loadTemplate(\"org.kde.plasma.desktop.defaultPanel\")\n", LntLauncherKickoff },
+        { L"org.lnttest.kicker",
+          "var panel = new Panel\npanel.location = \"bottom\"\npanel.addWidget(\"org.kde.plasma.kicker\")\n"
+          "panel.addWidget(\"org.kde.plasma.icontasks\")\n",
+          LntLauncherKicker },
+        { L"org.lnttest.dashboard", "var panel = new Panel\npanel.addWidget('org.kde.plasma.kickerdash')\n",
+          LntLauncherDashboard },
+        { L"org.lnttest.plain", NULL, LntLauncherDefault },
+    };
+    typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
+    typedef HRESULT(WINAPI *PFN_LAUNCHER)(LNT_LAUNCHER *);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_APPLY pApply = (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme");
+    PFN_CLEAR pClear = (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection");
+    PFN_LAUNCHER pLauncher = (PFN_LAUNCHER)GetProcAddress(Engine, "LntThemeGetActiveLauncher");
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[MAX_PATH];
+    LNT_LAUNCHER Launcher;
+    BOOL Had;
+
+    ok(pApply && pClear && pLauncher, "lnttheme.dll misses the launcher export\n");
+    if (!pApply || !pClear || !pLauncher)
+        return;
+    Had = ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, Saved, sizeof(Saved));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\plasma", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel", Root);
+    CreateDirectoryW(Path, NULL);
+    for (UINT i = 0; i < _countof(Cases); i++)
+    {
+        WriteLayoutTheme(Root, Cases[i].Id, Cases[i].Layout);
+        ok(pApply(Cases[i].Id) == S_OK, "Applying %ls failed\n", Cases[i].Id);
+        Launcher = (LNT_LAUNCHER)-1;
+        ok(pLauncher(&Launcher) == S_OK, "Reading the launcher of %ls failed\n", Cases[i].Id);
+        ok(Launcher == Cases[i].Expected, "%ls: the launcher is %d instead of %d\n", Cases[i].Id, Launcher,
+           Cases[i].Expected);
+    }
+    ok(pClear() == S_OK, "Clearing the selection failed\n");
+    Launcher = (LNT_LAUNCHER)-1;
+    ok(pLauncher(&Launcher) == S_OK && Launcher == LntLauncherDefault,
+       "Without a global theme the launcher is %d instead of the default start menu\n", Launcher);
+    ok(pLauncher(NULL) == E_INVALIDARG, "A missing output was accepted\n");
+    if (Had)
+        pApply(Saved);
+}
+
+static const char AuroraeDecoration[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"10\">\n"
+    "<rect id=\"decoration-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#3060c0\"/>\n"
+    "<rect id=\"decoration-inactive-center\" x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#808080\"/>\n"
+    "<rect id=\"decoration-maximized-center\" x=\"40\" y=\"0\" width=\"10\" height=\"10\" fill=\"#20a040\"/>\n"
+    "</svg>\n";
+static const char AuroraeClose[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"10\">\n"
+    "<rect id=\"active-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#c02020\"/>\n"
+    "<rect id=\"hover-center\" x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#20c0c0\"/>\n"
+    "</svg>\n";
+static const char AuroraeMinimize[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"10\">\n"
+    "<rect id=\"active-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#a0a000\"/>\n"
+    "</svg>\n";
+static const char AuroraeConfig[] =
+    "[General]\nActiveTextColor=10,20,30\nInactiveTextColor=200,100,50\nTitleAlignment=Right\n\n"
+    "[Layout]\nBorderLeft=0\nBorderRight=0\nBorderBottom=0\nTitleEdgeTop=6\nTitleEdgeBottom=6\nTitleEdgeLeft=6\n"
+    "TitleEdgeRight=6\nTitleBorderLeft=12\nTitleBorderRight=12\nTitleHeight=28\nButtonWidth=40\nButtonHeight=28\n"
+    "ButtonSpacing=0\nButtonMarginTop=0\n";
+
+static ULONG
+DrawDecorationPart(HLNTWIDGETSTYLE Style, INT PartId, INT StateId, INT Width, INT Height, HRESULT *Result)
+{
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTWIDGETSTYLE, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *);
+    PFN_DRAW pDraw = (PFN_DRAW)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeDrawWidgetPart");
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, PartId, StateId, 96 };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, Width, Height };
+    HDC Memory = CreateCompatibleDC(NULL);
+    ULONG *Bits = NULL, Pixel = MAXDWORD;
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    HGDIOBJ Old;
+
+    *Result = E_FAIL;
+    if (pDraw && Bits)
+    {
+        for (INT i = 0; i < Width * Height; i++)
+            Bits[i] = 0x00F0F0F0;
+        Old = SelectObject(Memory, Bitmap);
+        *Result = pDraw(Style, Memory, &Part, &Rect, NULL);
+        GdiFlush();
+        Pixel = Bits[(Height / 2) * Width + Width / 2] & 0x00FFFFFF;
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Pixel;
+}
+
+static ULONG
+DrawDecorationOver(HLNTWIDGETSTYLE Style, INT PartId, INT StateId, INT Width, INT Height, ULONG Backdrop)
+{
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTWIDGETSTYLE, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *);
+    PFN_DRAW pDraw = (PFN_DRAW)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeDrawWidgetPart");
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, PartId, StateId, 96 };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, Width, Height };
+    HDC Memory = CreateCompatibleDC(NULL);
+    ULONG *Bits = NULL, Pixel = 0;
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    HGDIOBJ Old;
+
+    if (pDraw && Bits)
+    {
+        for (INT i = 0; i < Width * Height; i++)
+            Bits[i] = Backdrop;
+        Old = SelectObject(Memory, Bitmap);
+        if (pDraw(Style, Memory, &Part, &Rect, NULL) == S_OK)
+        {
+            GdiFlush();
+            Pixel = Bits[(Height / 2) * Width + Width / 2];
+        }
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Pixel;
+}
+
+static const char AuroraeGlyphClose[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"124\" height=\"30\">\n"
+    "<rect id=\"active-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#203040\"/>\n"
+    "<rect id=\"12-12-active-glyph\" x=\"12\" y=\"0\" width=\"12\" height=\"12\" fill=\"#ff00ff\"/>\n"
+    "<rect id=\"16-16-active-glyph\" x=\"26\" y=\"0\" width=\"16\" height=\"16\" fill=\"#ff0000\"/>\n"
+    "<rect id=\"20-20-active-glyph\" x=\"44\" y=\"0\" width=\"20\" height=\"20\" fill=\"#00ff00\"/>\n"
+    "<rect id=\"24-24-active-glyph\" x=\"66\" y=\"0\" width=\"24\" height=\"24\" fill=\"#0000ff\"/>\n"
+    "<rect id=\"28-28-active-glyph\" x=\"92\" y=\"0\" width=\"28\" height=\"28\" fill=\"#ffff00\"/>\n"
+    "</svg>\n";
+
+static BOOL
+DecorationGlyphBox(HLNTWIDGETSTYLE Style, UINT Dpi, INT Width, INT Height, RECT *Box, ULONG *Ink)
+{
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTWIDGETSTYLE, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *);
+    PFN_DRAW pDraw = (PFN_DRAW)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeDrawWidgetPart");
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, WP_CLOSEBUTTON, CBS_NORMAL, Dpi };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, Width, Height };
+    HDC Memory = CreateCompatibleDC(NULL);
+    ULONG *Bits = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    HGDIOBJ Old;
+    BOOL Found = FALSE;
+
+    SetRect(Box, MAXLONG, MAXLONG, -1, -1);
+    *Ink = 0;
+    if (pDraw && Bits)
+    {
+        for (INT i = 0; i < Width * Height; i++)
+            Bits[i] = 0x00F0F0F0;
+        Old = SelectObject(Memory, Bitmap);
+        pDraw(Style, Memory, &Part, &Rect, NULL);
+        GdiFlush();
+        for (INT y = 0; y < Height; y++)
+        {
+            for (INT x = 0; x < Width; x++)
+            {
+                ULONG Pixel = Bits[y * Width + x] & 0x00FFFFFF;
+
+                if (Pixel == 0x203040 || Pixel == 0xF0F0F0)
+                    continue;
+                if (!Found)
+                    *Ink = Pixel;
+                Found = TRUE;
+                Box->left = min(Box->left, x);
+                Box->top = min(Box->top, y);
+                Box->right = max(Box->right, x + 1);
+                Box->bottom = max(Box->bottom, y + 1);
+            }
+        }
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Found;
+}
+
+static VOID
+TestAuroraeGlyphSizes(VOID)
+{
+    static const char Defaults[] = "[kdeglobals][General]\nColorScheme=LntTest\n\n[plasmarc][Theme]\nname=lnttest\n\n"
+                                   "[kwinrc][org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\n"
+                                   "theme=__aurorae__svg__lntglyph\n";
+    static const PCWSTR Names[] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_WIDGETS,
+                                    LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_GLOBAL, LNT_THEME_VALUE_FONT,
+                                    LNT_THEME_VALUE_DECORATION };
+    static const struct
+    {
+        UINT Dpi;
+        INT Width, Height, Size, Left, Top;
+        ULONG Ink;
+    } Cases[] = {
+        { 96, 40, 28, 16, 12, 6, 0xFF0000 },  { 120, 50, 35, 20, 15, 7, 0x00FF00 },
+        { 144, 60, 42, 24, 18, 9, 0x0000FF }, { 168, 70, 49, 28, 21, 10, 0xFFFF00 },
+        { 192, 80, 56, 28, 26, 14, 0xFFFF00 }, { 96, 40, 14, 12, 14, 1, 0xFF00FF },
+    };
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_OPEN)(HLNTWIDGETSTYLE *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTWIDGETSTYLE);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_APPLY pApply = (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme");
+    PFN_OPEN pOpen = (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
+    PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseWidgetStyle");
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[_countof(Names)][MAX_PATH];
+    HLNTWIDGETSTYLE Style = NULL;
+    BOOL Had[_countof(Names)];
+    HKEY Key;
+
+    ok(pApply && pOpen && pClose, "lnttheme.dll misses the widget style exports\n");
+    if (!pApply || !pOpen || !pClose)
+        return;
+    for (UINT i = 0; i < _countof(Names); i++)
+        Had[i] = ReadSelectionValue(Names[i], Saved[i], sizeof(Saved[i]));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\aurorae", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntglyph", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntglyph\\decoration.svg", Root);
+    WriteFile2(Path, AuroraeDecoration, sizeof(AuroraeDecoration) - 1);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntglyph\\close.svg", Root);
+    WriteFile2(Path, AuroraeGlyphClose, sizeof(AuroraeGlyphClose) - 1);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntglyph\\lntglyphrc", Root);
+    WriteFile2(Path, AuroraeConfig, sizeof(AuroraeConfig) - 1);
+    wsprintfW(Path, L"%s\\plasma", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.glyph", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.glyph\\metadata.json", Root);
+    WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.glyph\\contents", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.glyph\\contents\\defaults", Root);
+    WriteFile2(Path, Defaults, sizeof(Defaults) - 1);
+
+    ok(pApply(L"org.lnttest.glyph") == S_OK, "The glyph decoration global theme could not be applied\n");
+    ok(pOpen(&Style) == S_OK && Style, "No widget style opened for the glyph decoration\n");
+    if (Style)
+    {
+        for (UINT i = 0; i < _countof(Cases); i++)
+        {
+            RECT Box;
+            ULONG Ink;
+            BOOL Found = DecorationGlyphBox(Style, Cases[i].Dpi, Cases[i].Width, Cases[i].Height, &Box, &Ink);
+
+            ok(Found, "No glyph was drawn on a %dx%d close button at %u DPI\n", Cases[i].Width, Cases[i].Height,
+               Cases[i].Dpi);
+            ok(Found && Ink == Cases[i].Ink && Box.left == Cases[i].Left && Box.top == Cases[i].Top &&
+                   Box.right - Box.left == Cases[i].Size && Box.bottom - Box.top == Cases[i].Size,
+               "The %dx%d close button at %u DPI drew glyph 0x%06lx at %ld,%ld %ldx%ld instead of the %d pixel "
+               "variant at %d,%d\n",
+               Cases[i].Width, Cases[i].Height, Cases[i].Dpi, Ink, Box.left, Box.top, Box.right - Box.left,
+               Box.bottom - Box.top, Cases[i].Size, Cases[i].Left, Cases[i].Top);
+        }
+        pClose(Style);
+    }
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        for (UINT i = 0; i < _countof(Names); i++)
+        {
+            if (Had[i])
+                RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+            else
+                RegDeleteValueW(Key, Names[i]);
+        }
+        RegCloseKey(Key);
+    }
+}
+
+static VOID
+TestAuroraeDecoration(VOID)
+{
+    static const char Defaults[] = "[kdeglobals][General]\nColorScheme=LntTest\n\n[plasmarc][Theme]\nname=lnttest\n\n"
+                                   "[kwinrc][org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\n"
+                                   "theme=__aurorae__svg__lnttest\n";
+    static const PCWSTR Names[] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_WIDGETS,
+                                    LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_GLOBAL, LNT_THEME_VALUE_FONT,
+                                    LNT_THEME_VALUE_DECORATION };
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_OPEN)(HLNTWIDGETSTYLE *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTWIDGETSTYLE);
+    typedef HRESULT(WINAPI * PFN_METRICS)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS);
+    typedef HRESULT(WINAPI * PFN_COLOR)(HLNTWIDGETSTYLE, const LNT_MSSTYLES_PART *, INT, COLORREF *);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_APPLY pApply = (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme");
+    PFN_OPEN pOpen = (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
+    PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseWidgetStyle");
+    PFN_METRICS pMetrics = (PFN_METRICS)GetProcAddress(Engine, "LntThemeGetWidgetCaptionMetrics");
+    PFN_COLOR pColor = (PFN_COLOR)GetProcAddress(Engine, "LntThemeGetWidgetPartColor");
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[_countof(Names)][MAX_PATH], Value[MAX_PATH];
+    LNT_MSSTYLES_PART Caption = { NULL, L"WINDOW", NULL, NULL, WP_CAPTION, CS_ACTIVE, 96 };
+    LNT_CAPTION_METRICS Metrics;
+    LOGFONTW Font = { -12 };
+    HLNTWIDGETSTYLE Style = NULL;
+    BOOL Had[_countof(Names)];
+    COLORREF Color;
+    HRESULT Result;
+    ULONG Pixel;
+    HKEY Key;
+
+    ok(pApply && pOpen && pClose && pMetrics && pColor, "lnttheme.dll misses the widget style exports\n");
+    if (!pApply || !pOpen || !pClose || !pMetrics || !pColor)
+        return;
+    for (UINT i = 0; i < _countof(Names); i++)
+        Had[i] = ReadSelectionValue(Names[i], Saved[i], sizeof(Saved[i]));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\aurorae", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\decoration.svg", Root);
+    WriteFile2(Path, AuroraeDecoration, sizeof(AuroraeDecoration) - 1);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\close.svg", Root);
+    WriteFile2(Path, AuroraeClose, sizeof(AuroraeClose) - 1);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\minimize.svg", Root);
+    WriteFile2(Path, AuroraeMinimize, sizeof(AuroraeMinimize) - 1);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
+    WriteFile2(Path, AuroraeConfig, sizeof(AuroraeConfig) - 1);
+    wsprintfW(Path, L"%s\\plasma", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.aurorae", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.aurorae\\metadata.json", Root);
+    WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.aurorae\\contents", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.aurorae\\contents\\defaults", Root);
+    WriteFile2(Path, Defaults, sizeof(Defaults) - 1);
+
+    ok(pApply(L"org.lnttest.aurorae") == S_OK, "The Aurorae global theme could not be applied\n");
+    ok(ReadSelectionValue(LNT_THEME_VALUE_DECORATION, Value, sizeof(Value)) && !lstrcmpW(Value, L"lnttest"),
+       "The global theme selected the decoration '%ls' instead of the Aurorae theme lnttest\n", Value);
+    ok(pOpen(&Style) == S_OK && Style, "No widget style opened for an Aurorae decoration\n");
+    if (Style)
+    {
+        ZeroMemory(&Metrics, sizeof(Metrics));
+        Result = pMetrics(Style, &Font, 96, &Metrics);
+        ok(Result == S_OK, "The Aurorae caption metrics returned 0x%lx\n", Result);
+        ok(Metrics.ButtonSize == 28 && Metrics.ButtonWidth == 40 && Metrics.ButtonSpacing == 0 &&
+               Metrics.SideMargin == 6 && Metrics.TopMargin == 6 && Metrics.BottomMargin == 6 && Metrics.Border == 0 &&
+               Metrics.TitleMargin == 18,
+           "The caption metrics are button %dx%d spacing %d side %d top %d bottom %d border %d title %d\n",
+           Metrics.ButtonWidth, Metrics.ButtonSize, Metrics.ButtonSpacing, Metrics.SideMargin, Metrics.TopMargin,
+           Metrics.BottomMargin, Metrics.Border, Metrics.TitleMargin);
+        ok(Metrics.TitleAlignment == CA_RIGHT, "The caption title alignment is %d instead of right\n",
+           Metrics.TitleAlignment);
+        ok(Metrics.IconLeft == 6 && Metrics.IconWidth == 40 && Metrics.IconGap == 12,
+           "The window icon is at %d, %d wide, %d before the title instead of TitleEdgeLeft 6, ButtonWidth 40 and "
+           "TitleBorderLeft 12\n",
+           Metrics.IconLeft, Metrics.IconWidth, Metrics.IconGap);
+        Pixel = DrawDecorationPart(Style, WP_CAPTION, CS_ACTIVE, 200, 40, &Result);
+        ok(Result == S_OK && Pixel == 0x3060c0, "The active caption drew 0x%06lx (0x%lx)\n", Pixel, Result);
+        Pixel = DrawDecorationPart(Style, WP_CAPTION, CS_INACTIVE, 200, 40, &Result);
+        ok(Result == S_OK && Pixel == 0x808080, "The inactive caption drew 0x%06lx (0x%lx)\n", Pixel, Result);
+        Pixel = DrawDecorationPart(Style, WP_MAXCAPTION, MXCS_ACTIVE, 200, 40, &Result);
+        ok(Result == S_OK && Pixel == 0x20a040, "The maximized caption drew 0x%06lx (0x%lx)\n", Pixel, Result);
+        Pixel = DrawDecorationPart(Style, WP_CLOSEBUTTON, CBS_NORMAL, 40, 28, &Result);
+        ok(Result == S_OK && Pixel == 0xc02020, "The close button drew 0x%06lx (0x%lx)\n", Pixel, Result);
+        Pixel = DrawDecorationPart(Style, WP_CLOSEBUTTON, CBS_HOT, 40, 28, &Result);
+        ok(Result == S_OK && Pixel == 0x20c0c0, "The hot close button drew 0x%06lx (0x%lx)\n", Pixel, Result);
+        Pixel = DrawDecorationPart(Style, WP_MINBUTTON, MINBS_NORMAL, 40, 28, &Result);
+        ok(Result == S_OK && Pixel == 0xa0a000, "The minimize button drew 0x%06lx (0x%lx)\n", Pixel, Result);
+        DrawDecorationPart(Style, WP_MAXBUTTON, MAXBS_NORMAL, 40, 28, &Result);
+        ok(Result == S_FALSE, "A maximize button the theme lacks returned 0x%lx\n", Result);
+        Color = 0;
+        ok(pColor(Style, &Caption, TMT_TEXTCOLOR, &Color) == S_OK && Color == RGB(10, 20, 30),
+           "The active title colour is 0x%06lx\n", Color);
+        Caption.StateId = CS_INACTIVE;
+        Color = 0;
+        ok(pColor(Style, &Caption, TMT_TEXTCOLOR, &Color) == S_OK && Color == RGB(200, 100, 50),
+           "The inactive title colour is 0x%06lx\n", Color);
+        {
+            typedef HRESULT(WINAPI * PFN_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+            PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
+            LNT_FRAME_GLASS Glass;
+
+            ok(pGlass != NULL, "lnttheme.dll misses LntThemeGetWidgetFrameGlass\n");
+            if (pGlass)
+                ok(pGlass(Style, TRUE, &Glass) == S_FALSE, "An opaque decoration without glass reports a frame glass\n");
+        }
+        pClose(Style);
+    }
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        typedef HRESULT(WINAPI * PFN_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+        PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
+        LNT_FRAME_GLASS Glass = { 0 };
+        BOOL Composited = FALSE;
+
+        RegSetValueExW(Key, LNT_THEME_VALUE_DECORATION, 0, REG_SZ, (const BYTE *)L"earzu", sizeof(L"earzu"));
+        Style = NULL;
+        if (pGlass && pOpen(&Style) == S_OK && Style)
+        {
+            Result = pGlass(Style, TRUE, &Glass);
+            ok(Result == S_OK && Glass.Blur96 == 90 && Glass.Saturation == 170 && Glass.Tint == RGB(0xee, 0xf5, 0xfe) &&
+                   abs((INT)Glass.Alpha - 209) <= 1,
+               "The Earzu frame glass is 0x%lx: blur %lu, saturation %lu, tint 0x%06lx at %u\n", Result, Glass.Blur96,
+               Glass.Saturation, Glass.Tint, Glass.Alpha);
+            pClose(Style);
+        }
+        else
+            ok(FALSE, "The Earzu decoration did not open\n");
+        {
+            static const struct
+            {
+                PCWSTR Decoration;
+                BYTE Red, Green, Blue, Slack;
+            } Strips[] = { { L"earzu", 244, 248, 254, 0 }, { L"earzu-dark", 19, 23, 31, 1 } };
+
+            for (UINT i = 0; i < _countof(Strips); i++)
+            {
+                ULONG OverBlack = 0, OverWhite = 0;
+
+                RegSetValueExW(Key, LNT_THEME_VALUE_DECORATION, 0, REG_SZ, (const BYTE *)Strips[i].Decoration,
+                               (lstrlenW(Strips[i].Decoration) + 1) * sizeof(WCHAR));
+                ThemeSelectionChanged();
+                Style = NULL;
+                if (pOpen(&Style) == S_OK && Style)
+                {
+                    OverBlack = DrawDecorationOver(Style, WP_CAPTION, CS_ACTIVE, 200, 28, 0xFF000000);
+                    OverWhite = DrawDecorationOver(Style, WP_CAPTION, CS_ACTIVE, 200, 28, 0xFFFFFFFF);
+                    pClose(Style);
+                }
+                ok(OverBlack == OverWhite && (OverBlack >> 24) == 0xFF &&
+                       abs((INT)((OverBlack >> 16) & 0xFF) - Strips[i].Red) <= Strips[i].Slack &&
+                       abs((INT)((OverBlack >> 8) & 0xFF) - Strips[i].Green) <= Strips[i].Slack &&
+                       abs((INT)(OverBlack & 0xFF) - Strips[i].Blue) <= Strips[i].Slack,
+                   "The %ls title strip is 0x%08lx over black and 0x%08lx over white instead of the spec's opaque "
+                   "%u,%u,%u\n",
+                   Strips[i].Decoration, OverBlack, OverWhite, Strips[i].Red, Strips[i].Green, Strips[i].Blue);
+            }
+            RegSetValueExW(Key, LNT_THEME_VALUE_DECORATION, 0, REG_SZ, (const BYTE *)L"earzu", sizeof(L"earzu"));
+            ThemeSelectionChanged();
+        }
+        if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+        {
+            HWND Window = CreateWindowExW(0, L"STATIC", L"Mica", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL,
+                                          NULL, NULL, NULL);
+            MARGINS Margins = { 0, 0, 40, 0 };
+
+            ok(!GetPropW(Window, DWM_PROP_BACKDROP_REGION) && !GetPropW(Window, DWM_PROP_BACKDROP_COLOR) &&
+                   !GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
+               "A window that keeps its frame has backdrop %Iu over %Iu, glass 0x%Ix, key 0x%Ix instead of the opaque "
+               "title strip of the spec's .app-solid windows\n",
+               (ULONG_PTR)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE),
+               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_REGION), (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
+               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR));
+            ok(DwmExtendFrameIntoClientArea(Window, &Margins) == S_OK, "The frame could not be extended\n");
+            ok((ULONG_PTR)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE) == DWM_BACKDROP_TRANSIENT &&
+                   (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_NONCLIENT &&
+                   (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_GLASS) == DWM_BACKDROP_GLASS(90, 170) &&
+                   (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR) == (ULONG_PTR)RGB(0xee, 0xf5, 0xfe) + 1,
+               "A window that extends its frame has backdrop %Iu over %Iu, glass 0x%Ix, key 0x%Ix instead of the mica\n",
+               (ULONG_PTR)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE),
+               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_REGION), (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
+               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR));
+            {
+                TITLEBARINFOEX Bar = { sizeof(Bar) };
+                WINDOWINFO Info = { sizeof(Info) };
+                COLORREF Key = (COLORREF)((ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR) - 1), Left, Corner;
+                LONG Middle;
+                HDC Dc;
+
+                RedrawWindow(Window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+                GetWindowInfo(Window, &Info);
+                SendMessageW(Window, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Bar);
+                Middle = (LONG)Info.cyWindowBorders + (Info.rcClient.top - Info.rcWindow.top - (LONG)Info.cyWindowBorders) / 2;
+                Dc = GetWindowDC(Window);
+                Left = GetPixel(Dc, (INT)Info.cxWindowBorders + 2, Middle);
+                Corner = GetPixel(Dc, Bar.rgrect[5].left - Info.rcWindow.left + 2, Bar.rgrect[5].top - Info.rcWindow.top + 2);
+                ReleaseDC(Window, Dc);
+                ok(Left == Key && Corner == Key,
+                   "The title bar of a window that extends its frame is %06lx before the icon and %06lx behind the close "
+                   "button instead of the glass key %06lx\n",
+                   Left, Corner, Key);
+            }
+            {
+                static const PCWSTR Props[] = { DWM_PROP_SYSTEM_BACKDROP_TYPE, DWM_PROP_BACKDROP_REGION,
+                                                DWM_PROP_BACKDROP_GLASS, DWM_PROP_BACKDROP_COLOR,
+                                                DWM_PROP_BACKDROP_OPACITY };
+                HKEY Restore;
+                HWND Fresh;
+
+                if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Restore, NULL) ==
+                    ERROR_SUCCESS)
+                {
+                    for (UINT i = 0; i < _countof(Names); i++)
+                    {
+                        if (Had[i])
+                            RegSetValueExW(Restore, Names[i], 0, REG_SZ, (const BYTE *)Saved[i],
+                                           (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+                        else
+                            RegDeleteValueW(Restore, Names[i]);
+                    }
+                    RegCloseKey(Restore);
+                }
+                ThemeSelectionChanged();
+                SendMessageW(Window, WM_THEMECHANGED, 0, 0);
+                Fresh = CreateWindowExW(0, L"STATIC", L"Mica", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL,
+                                        NULL, NULL, NULL);
+                ok(Fresh != NULL && DwmExtendFrameIntoClientArea(Fresh, &Margins) == S_OK,
+                   "The window after the switch could not extend its frame\n");
+                for (UINT i = 0; Fresh && i < _countof(Props); i++)
+                    ok(GetPropW(Window, Props[i]) == GetPropW(Fresh, Props[i]),
+                       "After switching back from Earzu, %ls of a window open across the switch is 0x%Ix instead of the "
+                       "0x%Ix of a window opened after it\n",
+                       Props[i], (ULONG_PTR)GetPropW(Window, Props[i]), (ULONG_PTR)GetPropW(Fresh, Props[i]));
+                if (Fresh)
+                    DestroyWindow(Fresh);
+            }
+            DestroyWindow(Window);
+        }
+        RegCloseKey(Key);
+    }
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        for (UINT i = 0; i < _countof(Names); i++)
+        {
+            if (Had[i])
+                RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+            else
+                RegDeleteValueW(Key, Names[i]);
+        }
+        RegCloseKey(Key);
+    }
+}
+
+
+static const char ShellScheme[] =
+    "[Colors:Window]\nBackgroundNormal=240,241,242\nBackgroundAlternate=230,231,232\nForegroundNormal=20,21,22\n"
+    "ForegroundInactive=100,101,102\n\n[Colors:View]\nBackgroundNormal=250,251,252\nBackgroundAlternate=245,246,247\n"
+    "ForegroundNormal=20,21,22\nForegroundLink=0,90,200\n\n[Colors:Button]\nBackgroundNormal=235,236,237\nForegroundNormal=20,21,22\n\n"
+    "[Colors:Selection]\nBackgroundNormal=0,110,220\nForegroundNormal=255,255,255\n\n"
+    "[General]\nColorScheme=LntShell\nName=Shell Test\n\n[LiberNT:Shell]\nSubtleHover=1,2,3\nCloseHover=200,30,40\n";
+
+static VOID
+TestShellColors(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_SHELL)(PLNT_SHELL_COLORS);
+    PFN_SHELL pShell = (PFN_SHELL)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeGetShellColors");
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[MAX_PATH];
+    LNT_SHELL_COLORS Colors;
+    BOOL Had;
+    HKEY Key;
+
+    ok(pShell != NULL, "lnttheme.dll misses LntThemeGetShellColors\n");
+    if (!pShell)
+        return;
+    Had = ReadSelectionValue(LNT_THEME_VALUE_COLORS, Saved, sizeof(Saved));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\color-schemes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\color-schemes\\LntShell.colors", Root);
+    WriteFile2(Path, ShellScheme, sizeof(ShellScheme) - 1);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(Key, LNT_THEME_VALUE_COLORS, 0, REG_SZ, (const BYTE *)L"LntShell", sizeof(L"LntShell"));
+    ZeroMemory(&Colors, sizeof(Colors));
+    ok(pShell(&Colors) == S_OK, "No shell colours came from the selected colour scheme\n");
+    ok(Colors.Window == RGB(240, 241, 242) && Colors.Text == RGB(20, 21, 22) &&
+           Colors.TextSecondary == RGB(100, 101, 102),
+       "The window, text and secondary text are 0x%06lx 0x%06lx 0x%06lx\n", Colors.Window, Colors.Text,
+       Colors.TextSecondary);
+    ok(Colors.Card == RGB(250, 251, 252) && Colors.ControlFill == RGB(235, 236, 237) &&
+           Colors.Accent == RGB(0, 110, 220) && Colors.AccentText == RGB(255, 255, 255) && !Colors.Dark,
+       "The card, control, accent and accent text are 0x%06lx 0x%06lx 0x%06lx 0x%06lx dark %d\n", Colors.Card,
+       Colors.ControlFill, Colors.Accent, Colors.AccentText, Colors.Dark);
+    ok(Colors.Link == RGB(0, 90, 200), "The accent text is 0x%06lx instead of the view's link colour\n", Colors.Link);
+    ok(Colors.SubtleHover == RGB(1, 2, 3) && Colors.CloseHover == RGB(200, 30, 40),
+       "The [LiberNT:Shell] values gave hover 0x%06lx and close 0x%06lx\n", Colors.SubtleHover, Colors.CloseHover);
+    RegDeleteValueW(Key, LNT_THEME_VALUE_COLORS);
+    ok(pShell(&Colors) == S_FALSE, "Shell colours came without a selected colour scheme\n");
+    if (Had)
+        RegSetValueExW(Key, LNT_THEME_VALUE_COLORS, 0, REG_SZ, (const BYTE *)Saved, (lstrlenW(Saved) + 1) * sizeof(WCHAR));
+    RegCloseKey(Key);
+}
+
+
+static VOID
+TestGlobalThemePanel(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_PANEL)(PLNT_PANEL_LAYOUT);
+    PFN_PANEL pPanel = (PFN_PANEL)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeGetActivePanelLayout");
+    WCHAR Root[MAX_PATH], Saved[MAX_PATH];
+    LNT_PANEL_LAYOUT Layout;
+    BOOL Had;
+    HRESULT Result;
+
+    ok(pPanel != NULL, "lnttheme.dll misses LntThemeGetActivePanelLayout\n");
+    if (!pPanel)
+        return;
+    Had = ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, Saved, sizeof(Saved));
+    WriteLayoutThemes();
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    WriteLayoutTheme(Root, L"org.lnttest.dock",
+                     "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\n"
+                     "dock.lengthMode = \"fit\"\ndock.height = 60\ndock.addWidget(\"org.kde.plasma.kickoff\")\n");
+    SetGlobalThemeValue(L"org.lnttest.dock");
+    ZeroMemory(&Layout, sizeof(Layout));
+    Result = pPanel(&Layout);
+    ok(Result == S_OK, "The dock layout returned 0x%lx\n", Result);
+    ok(Layout.Location == LntPanelBottom && Layout.LengthMode == LntPanelLengthFit &&
+           Layout.Alignment == LntPanelAlignCenter && Layout.Height == 60,
+       "The dock panel is location %d length %d alignment %d height %d\n", Layout.Location, Layout.LengthMode,
+       Layout.Alignment, Layout.Height);
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    ZeroMemory(&Layout, sizeof(Layout));
+    Layout.Height = -1;
+    Result = pPanel(&Layout);
+    ok(Result == S_OK && Layout.Location == LntPanelBottom && Layout.LengthMode == LntPanelLengthFill &&
+           Layout.Height == 0,
+       "The default panel template gave 0x%lx location %d length %d height %d\n", Result, Layout.Location,
+       Layout.LengthMode, Layout.Height);
+    SetGlobalThemeValue(L"org.lnttest.plain");
+    ok(pPanel(&Layout) == S_FALSE, "A global theme without a layout script reported a panel\n");
+    {
+        typedef HRESULT(WINAPI * PFN_WIDGET_PANEL)(PCWSTR, PLNT_PANEL_LAYOUT, PUINT);
+        PFN_WIDGET_PANEL pWidget =
+            (PFN_WIDGET_PANEL)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeGetActiveWidgetPanel");
+        UINT Index;
+
+        ok(pWidget != NULL, "lnttheme.dll misses LntThemeGetActiveWidgetPanel\n");
+        WriteLayoutTheme(Root, L"org.lnttest.docktray",
+                         "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\n"
+                         "dock.lengthMode = \"fit\"\ndock.height = 60\ndock.addWidget(\"org.libernt.earzu.start\")\n"
+                         "dock.addWidget(\"org.kde.plasma.icontasks\")\n\nvar tray = new Panel\n"
+                         "tray.location = \"bottom\"\ntray.alignment = \"right\"\ntray.lengthMode = \"fit\"\n"
+                         "tray.height = 52\ntray.addWidget('org.kde.plasma.systemtray')\n"
+                         "tray.addWidget(\"org.kde.plasma.digitalclock\")\n");
+        SetGlobalThemeValue(L"org.lnttest.docktray");
+        ZeroMemory(&Layout, sizeof(Layout));
+        Result = pPanel(&Layout);
+        ok(Result == S_OK && Layout.Alignment == LntPanelAlignCenter && Layout.Height == 60,
+           "With a second panel the first one gave 0x%lx alignment %d height %d\n", Result, Layout.Alignment,
+           Layout.Height);
+        if (pWidget)
+        {
+            static const struct
+            {
+                PCWSTR Widget;
+                HRESULT Result;
+                UINT Index;
+                LNT_PANEL_ALIGNMENT Alignment;
+                INT Height;
+            } Widgets[] = {
+                { L"org.kde.plasma.systemtray", S_OK, 1, LntPanelAlignRight, 52 },
+                { L"org.kde.plasma.digitalclock", S_OK, 1, LntPanelAlignRight, 52 },
+                { L"org.kde.plasma.icontasks", S_OK, 0, LntPanelAlignCenter, 60 },
+                { L"org.kde.plasma.system", S_FALSE, 0, LntPanelAlignLeft, 0 },
+                { L"org.kde.plasma.pager", S_FALSE, 0, LntPanelAlignLeft, 0 },
+            };
+
+            for (UINT i = 0; i < _countof(Widgets); i++)
+            {
+                ZeroMemory(&Layout, sizeof(Layout));
+                Layout.Height = -1;
+                Index = 7;
+                Result = pWidget(Widgets[i].Widget, &Layout, &Index);
+                if (Widgets[i].Result == S_OK)
+                    ok(Result == S_OK && Index == Widgets[i].Index && Layout.Location == LntPanelBottom &&
+                           Layout.LengthMode == LntPanelLengthFit && Layout.Alignment == Widgets[i].Alignment &&
+                           Layout.Height == Widgets[i].Height,
+                       "%ls is in panel %u (0x%lx) at location %d length %d alignment %d height %d\n",
+                       Widgets[i].Widget, Index, Result, Layout.Location, Layout.LengthMode, Layout.Alignment,
+                       Layout.Height);
+                else
+                    ok(Result == S_FALSE, "%ls, which no panel holds, gave 0x%lx in panel %u\n", Widgets[i].Widget,
+                       Result, Index);
+            }
+            ok(pWidget(NULL, &Layout, &Index) == E_INVALIDARG && pWidget(L"org.kde.plasma.systemtray", NULL, &Index) ==
+                   E_INVALIDARG && pWidget(L"org.kde.plasma.systemtray", &Layout, NULL) == E_INVALIDARG,
+               "A missing widget, layout or index was accepted\n");
+            SetGlobalThemeValue(L"org.lnttest.dock");
+            ok(pWidget(L"org.kde.plasma.systemtray", &Layout, &Index) == S_FALSE,
+               "A dock without a system tray reported one\n");
+            SetGlobalThemeValue(L"org.lnttest.kickoff");
+            ok(pWidget(L"org.kde.plasma.systemtray", &Layout, &Index) == S_FALSE,
+               "The default panel template, whose widgets the script does not name, reported the system tray\n");
+            SetGlobalThemeValue(L"org.lnttest.plain");
+            ok(pWidget(L"org.kde.plasma.systemtray", &Layout, &Index) == S_FALSE,
+               "A global theme without a layout script reported the system tray\n");
+        }
+    }
+    SetGlobalThemeValue(Had ? Saved : NULL);
+}
+
+static VOID
+SetLayoutValue(PCWSTR Id)
+{
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    if (Id)
+        RegSetValueExW(Key, LNT_THEME_VALUE_LAYOUT, 0, REG_SZ, (const BYTE *)Id, (lstrlenW(Id) + 1) * sizeof(WCHAR));
+    else
+        RegDeleteValueW(Key, LNT_THEME_VALUE_LAYOUT);
+    RegCloseKey(Key);
+}
+
+typedef struct _LAYOUT_SEEN
+{
+    BOOL Default;
+    BOOL Classic;
+    BOOL Dock;
+    BOOL Kickoff;
+    BOOL Plain;
+} LAYOUT_SEEN;
+
+static BOOL CALLBACK
+CollectLayouts(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
+{
+    LAYOUT_SEEN *Seen = (LAYOUT_SEEN *)Context;
+
+    if (Kind != LntThemeKindLayout)
+        return TRUE;
+    Seen->Default |= !lstrcmpW(Id, LNT_LAYOUT_DEFAULT);
+    Seen->Classic |= !lstrcmpW(Id, LNT_LAYOUT_CLASSIC);
+    Seen->Dock |= !lstrcmpW(Id, L"org.lnttest.dock");
+    Seen->Kickoff |= !lstrcmpW(Id, L"org.lnttest.kickoff");
+    Seen->Plain |= !lstrcmpW(Id, L"org.lnttest.plain");
+    return TRUE;
+}
+
+static VOID
+TestLayoutChoice(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_SET_PART)(LNT_THEME_KIND, PCWSTR);
+    typedef HRESULT(WINAPI * PFN_ACTIVE_LAYOUT)(LNT_LAYOUT *);
+    typedef HRESULT(WINAPI * PFN_PANEL)(PLNT_PANEL_LAYOUT);
+    typedef HRESULT(WINAPI * PFN_LAUNCHER)(LNT_LAUNCHER *);
+    typedef HRESULT(WINAPI * PFN_ENUM)(LNT_ENUM_THEME_PROC, PVOID);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_SET_PART pSet = (PFN_SET_PART)GetProcAddress(Engine, "LntThemeSetPart");
+    PFN_ACTIVE_LAYOUT pActive = (PFN_ACTIVE_LAYOUT)GetProcAddress(Engine, "LntThemeGetActiveLayout");
+    PFN_PANEL pPanel = (PFN_PANEL)GetProcAddress(Engine, "LntThemeGetActivePanelLayout");
+    PFN_LAUNCHER pLauncher = (PFN_LAUNCHER)GetProcAddress(Engine, "LntThemeGetActiveLauncher");
+    PFN_ENUM pEnum = (PFN_ENUM)GetProcAddress(Engine, "LntThemeEnumThemes");
+    WCHAR Root[MAX_PATH], Saved[MAX_PATH], SavedGlobal[MAX_PATH], Value[MAX_PATH];
+    LAYOUT_SEEN Seen = { FALSE, FALSE, FALSE, FALSE, FALSE };
+    LNT_PANEL_LAYOUT Panel;
+    LNT_LAUNCHER Launcher;
+    LNT_LAYOUT Layout;
+    BOOL Had, HadGlobal;
+    HRESULT Result;
+
+    ok(pActive != NULL, "lnttheme.dll misses LntThemeGetActiveLayout\n");
+    if (!pSet || !pActive || !pPanel || !pLauncher || !pEnum)
+        return;
+    Had = ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Saved, sizeof(Saved));
+    HadGlobal = ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, SavedGlobal, sizeof(SavedGlobal));
+    WriteLayoutThemes();
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    WriteLayoutTheme(Root, L"org.lnttest.dock",
+                     "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\n"
+                     "dock.lengthMode = \"fit\"\ndock.height = 60\ndock.addWidget(\"org.kde.plasma.kickoff\")\n");
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SetLayoutValue(NULL);
+
+    Result = pSet(LntThemeKindLayout, L"org.lnttest.dock");
+    ok(Result == S_OK, "Choosing the dock layout returned 0x%lx\n", Result);
+    ok(ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Value, sizeof(Value)) && !lstrcmpW(Value, L"org.lnttest.dock"),
+       "The layout choice was not stored\n");
+    Layout = (LNT_LAYOUT)-1;
+    ZeroMemory(&Panel, sizeof(Panel));
+    ok(pActive(&Layout) == S_OK && Layout == LntLayoutScript, "The chosen dock layout is layout %d\n", Layout);
+    ok(pPanel(&Panel) == S_OK && Panel.LengthMode == LntPanelLengthFit && Panel.Alignment == LntPanelAlignCenter &&
+           Panel.Height == 60,
+       "The chosen layout's panel did not replace the global theme's: length %d alignment %d height %d\n",
+       Panel.LengthMode, Panel.Alignment, Panel.Height);
+    ok(pLauncher(&Launcher) == S_OK && Launcher == LntLauncherKickoff, "The chosen layout gave launcher %d\n", Launcher);
+
+    ok(pSet(LntThemeKindLayout, LNT_LAYOUT_DEFAULT) == S_OK, "Choosing the default layout failed\n");
+    ok(pActive(&Layout) == S_OK && Layout == LntLayoutDefault, "The default layout is layout %d\n", Layout);
+    ok(pPanel(&Panel) == S_FALSE, "The default layout still reports the global theme's panel\n");
+    ok(pLauncher(&Launcher) == S_OK && Launcher == LntLauncherDefault,
+       "The default layout opens launcher %d instead of the LiberNT start menu\n", Launcher);
+
+    ok(pSet(LntThemeKindLayout, LNT_LAYOUT_CLASSIC) == S_OK, "Choosing the classic layout failed\n");
+    ok(pActive(&Layout) == S_OK && Layout == LntLayoutClassic, "The classic layout is layout %d\n", Layout);
+    ok(pPanel(&Panel) == S_FALSE && pLauncher(&Launcher) == S_OK && Launcher == LntLauncherDefault,
+       "The classic layout reports a panel or launcher %d from the global theme\n", Launcher);
+
+    Result = pSet(LntThemeKindLayout, L"org.lnttest.plain");
+    ok(Result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "A global theme without a layout script was accepted: 0x%lx\n",
+       Result);
+    Result = pSet(LntThemeKindLayout, L"org.lnttest.missing");
+    ok(Result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "A missing layout was accepted: 0x%lx\n", Result);
+    ok(pSet(LntThemeKindLayout, L"..\\org.lnttest.dock") == E_INVALIDARG, "A layout path was accepted\n");
+    ok(ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Value, sizeof(Value)) && !lstrcmpW(Value, LNT_LAYOUT_CLASSIC),
+       "A refused layout changed the stored choice\n");
+
+    ok(pSet(LntThemeKindLayout, NULL) == S_OK, "Clearing the layout choice failed\n");
+    ok(!ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Value, sizeof(Value)), "The cleared layout choice is still stored\n");
+    ok(pActive(&Layout) == S_OK && Layout == LntLayoutScript && pLauncher(&Launcher) == S_OK &&
+           Launcher == LntLauncherKickoff,
+       "Without a choice the global theme's layout is not used: layout %d launcher %d\n", Layout, Launcher);
+    SetGlobalThemeValue(L"org.lnttest.plain");
+    ok(pActive(&Layout) == S_OK && Layout == LntLayoutDefault,
+       "A global theme without a layout script gave layout %d\n", Layout);
+    ok(pActive(NULL) == E_INVALIDARG, "A missing layout pointer was accepted\n");
+
+    ok(pEnum(CollectLayouts, &Seen) == S_OK, "The themes could not be listed\n");
+    ok(Seen.Default && Seen.Classic && Seen.Dock && Seen.Kickoff && !Seen.Plain,
+       "The layouts listed are default %d classic %d dock %d kickoff %d plain %d\n", Seen.Default, Seen.Classic,
+       Seen.Dock, Seen.Kickoff, Seen.Plain);
+    SetLayoutValue(Had ? Saved : NULL);
+    SetGlobalThemeValue(HadGlobal ? SavedGlobal : NULL);
+}
+
+
+static struct
+{
+    DWORD Pid;
+    HWND Window;
+} FindProcessWindow;
+
+static BOOL CALLBACK
+FindWindowOfProcess(HWND Window, LPARAM Param)
+{
+    DWORD Pid = 0;
+
+    GetWindowThreadProcessId(Window, &Pid);
+    if (Pid == FindProcessWindow.Pid && IsWindowVisible(Window) && !GetWindow(Window, GW_OWNER))
+    {
+        FindProcessWindow.Window = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK
+FindDockShadow(HWND Window, LPARAM Param)
+{
+    WCHAR Class[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"PlasmaShadow"))
+    {
+        RECT Shadow, *Dock = (RECT *)Param;
+
+        GetWindowRect(Window, &Shadow);
+        if (Shadow.left < Dock->left && Shadow.right > Dock->right && Shadow.top < Dock->top &&
+            Shadow.bottom > Dock->bottom && Shadow.left > Dock->left - 64)
+        {
+            *Dock = Shadow;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL
+DockShadowAround(const RECT *Dock, LONG Margin)
+{
+    RECT Shadow = *Dock;
+
+    EnumWindows(FindDockShadow, (LPARAM)&Shadow);
+    return Dock->left - Shadow.left == Margin && Shadow.right - Dock->right == Margin && Dock->top - Shadow.top == Margin &&
+           Shadow.bottom - Dock->bottom == Margin;
+}
+
+static BOOL CALLBACK
+FindTaskSwitch(HWND Window, LPARAM Param)
+{
+    WCHAR Class[64];
+
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"MSTaskSwWClass"))
+    {
+        *(HWND *)Param = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK
+FindTrayNotify(HWND Window, LPARAM Param)
+{
+    HWND Notify = FindWindowExW(Window, NULL, L"TrayNotifyWnd", NULL);
+
+    if (Notify && IsWindowVisible(Window))
+    {
+        *(HWND *)Param = Notify;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+typedef struct _SURFACE_INK
+{
+    ULONG Brightest;
+    ULONG BrightestAlpha;
+    ULONG ShadowPixels;
+    ULONG LeftEdgeAlpha;
+} SURFACE_INK;
+
+static BOOL
+ReadSurfaceInk(HWND Window, LONG Exclude, SURFACE_INK *Ink)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER) } };
+    RECT Rect;
+    PULONG Bits = NULL;
+    HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    BOOL Printed = FALSE;
+
+    ZeroMemory(Ink, sizeof(*Ink));
+    GetWindowRect(Window, &Rect);
+    Info.bmiHeader.biWidth = Rect.right - Rect.left;
+    Info.bmiHeader.biHeight = -(Rect.bottom - Rect.top);
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (Bitmap && Bits)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        Printed = PrintWindow(Window, Memory, 0);
+        GdiFlush();
+        for (LONG i = 0; Printed && i < (Rect.right - Rect.left) * (Rect.bottom - Rect.top); i++)
+        {
+            ULONG Red = (Bits[i] >> 16) & 0xFF;
+
+            if (i % (Rect.right - Rect.left) >= Rect.right - Rect.left - Exclude)
+                continue;
+            if (Red > Ink->Brightest)
+            {
+                Ink->Brightest = Red;
+                Ink->BrightestAlpha = Bits[i] >> 24;
+            }
+            Ink->ShadowPixels += (Bits[i] & 0x00FFFFFF) == 0 && (Bits[i] >> 24) != 0;
+            if (i % (Rect.right - Rect.left) == 0)
+                Ink->LeftEdgeAlpha = max(Ink->LeftEdgeAlpha, Bits[i] >> 24);
+        }
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+    return Printed;
+}
+
+static LONG
+DockCellsRight(HWND Tray, UINT Dpi)
+{
+    HWND Rebar = FindWindowExW(Tray, NULL, L"ReBarWindow32", NULL);
+    HWND Tasks = Rebar ? FindWindowExW(Rebar, NULL, L"MSTaskSwWClass", NULL) : NULL;
+    RECT Rect = { 0 };
+
+    if (!Tasks || !GetWindowRect(Tasks, &Rect))
+        return 0;
+    return Rect.right - MulDiv(4, Dpi, 96);
+}
+
+static BOOL
+ReadInkSpan(HWND Window, PLONG Left, PLONG Right, PLONG Hole)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER) } };
+    RECT Rect;
+    PULONG Bits = NULL;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    BOOL Printed = FALSE;
+    LONG Width, Height;
+
+    *Left = MAXLONG;
+    *Right = -1;
+    *Hole = 0;
+    GetWindowRect(Window, &Rect);
+    Width = Rect.right - Rect.left;
+    Height = Rect.bottom - Rect.top;
+    Info.bmiHeader.biWidth = Width;
+    Info.bmiHeader.biHeight = -Height;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (Bitmap && Bits)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        Printed = PrintWindow(Window, Memory, 0);
+        GdiFlush();
+        for (LONG y = 0; Printed && y < Height; y++)
+        {
+            for (LONG x = 0; x < Width; x++)
+            {
+                if ((Bits[y * Width + x] >> 24) >= 0x40)
+                {
+                    *Left = min(*Left, x);
+                    *Right = max(*Right, x);
+                }
+            }
+        }
+        for (LONG x = *Left, Run = 0; Printed && x <= *Right; x++)
+        {
+            BOOL Ink = FALSE;
+
+            for (LONG y = 0; y < Height && !Ink; y++)
+                Ink = (Bits[y * Width + x] >> 24) >= 0x40;
+            Run = Ink ? 0 : Run + 1;
+            *Hole = max(*Hole, Run);
+        }
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Memory);
+    return Printed && *Right >= 0;
+}
+
+static ULONG
+ReadWindowPixel(HWND Window, LONG x, LONG y)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER) } };
+    RECT Rect;
+    PULONG Bits = NULL;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    ULONG Pixel = 0xFFFFFFFF;
+
+    GetWindowRect(Window, &Rect);
+    Info.bmiHeader.biWidth = Rect.right - Rect.left;
+    Info.bmiHeader.biHeight = -(Rect.bottom - Rect.top);
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (Bitmap && Bits && x >= 0 && y >= 0 && x < Rect.right - Rect.left && y < Rect.bottom - Rect.top)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        if (PrintWindow(Window, Memory, 0))
+        {
+            GdiFlush();
+            Pixel = Bits[y * (Rect.right - Rect.left) + x];
+        }
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Pixel;
+}
+
+static ULONG
+BrightestChannelFloor(HWND Window)
+{
+    RECT Client;
+    ULONG Best = 0;
+    HDC Dc;
+
+    GetClientRect(Window, &Client);
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    Dc = GetDC(Window);
+    for (LONG y = 0; Dc && y < Client.bottom; y++)
+    {
+        for (LONG x = 0; x < Client.right; x++)
+        {
+            COLORREF Pixel = GetPixel(Dc, x, y);
+            ULONG Floor = min(GetRValue(Pixel), min(GetGValue(Pixel), GetBValue(Pixel)));
+
+            if (Pixel != CLR_INVALID && Floor > Best)
+                Best = Floor;
+        }
+    }
+    if (Dc)
+        ReleaseDC(Window, Dc);
+    return Best;
+}
+
+static const char DockTrayLayout[] =
+    "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\n"
+    "dock.lengthMode = \"fit\"\ndock.height = 60\ndock.addWidget(\"org.kde.plasma.icontasks\")\n\n"
+    "var tray = new Panel\ntray.location = \"bottom\"\ntray.alignment = \"right\"\n"
+    "tray.lengthMode = \"fit\"\ntray.height = 60\ntray.addWidget(\"org.kde.plasma.systemtray\")\n"
+    "tray.addWidget(\"org.kde.plasma.digitalclock\")\n";
+
+static VOID
+TestTaskbarDockTray(HWND Tray, PCWSTR Root, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HWND Notify = NULL, Host, Desk, Clock;
+    RECT Single, InDock, Split, Rect;
+    BOOL Composited = FALSE;
+
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    GetWindowRect(Tray, &Single);
+    ok(Notify != NULL && IsChild(Tray, Notify), "The single dock does not hold the notification area\n");
+    if (!Notify)
+        return;
+    GetWindowRect(Notify, &InDock);
+    WriteLayoutTheme(Root, L"org.lnttest.docktray", DockTrayLayout);
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Split);
+    {
+        HWND Start = FindWindowExW(Tray, NULL, L"Button", NULL), Rebar = FindWindowExW(Tray, NULL, L"ReBarWindow32", NULL);
+        HWND Tasks = Rebar ? FindWindowExW(Rebar, NULL, L"MSTaskSwWClass", NULL) : NULL;
+        HWND Cells = Tasks ? FindWindowExW(Tasks, NULL, L"ToolbarWindow32", NULL) : NULL;
+        LONG Count = Cells ? (LONG)SendMessageW(Cells, TB_BUTTONCOUNT, 0, 0) : 0;
+        LONG Inset = (Split.bottom - Split.top - MulDiv(48, Dpi, 96)) / 2;
+        LONG Expected = Inset * 2 + MulDiv(48, Dpi, 96);
+        RECT StartRect = { 0 }, CellRect = { 0 };
+
+        if (Count > 0)
+            Expected += MulDiv(2, Dpi, 96) + Count * MulDiv(48, Dpi, 96) + (Count - 1) * MulDiv(2, Dpi, 96);
+        GetWindowRect(Start, &StartRect);
+        GetWindowRect(Cells, &CellRect);
+        ok(StartRect.top - Split.top == Inset, "The split dock's Start cell is %ld below the top instead of %ld\n",
+           StartRect.top - Split.top, Inset);
+        ok(StartRect.left - Split.left == Inset && (!Count || CellRect.left - StartRect.right == MulDiv(2, Dpi, 96)) &&
+               Split.right - Split.left == Expected,
+           "The split dock is %ld wide with Start %ld in and the cells %ld after it instead of cells of 48 with gaps of "
+           "2 and the same %ld inset at both ends as above and below, %ld wide\n",
+           Split.right - Split.left, StartRect.left - Split.left, CellRect.left - StartRect.right, Inset, Expected);
+    }
+    Notify = NULL;
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    ok(Notify != NULL && !IsChild(Tray, Notify), "The notification area stays inside the dock (%p)\n", Notify);
+    ok(abs((Split.left - Monitor->rcMonitor.left) - (Monitor->rcMonitor.right - Split.right)) <= 1 &&
+           Split.bottom - Split.top == MulDiv(60, Dpi, 96) &&
+           Monitor->rcMonitor.bottom - Split.bottom == MulDiv(8, Dpi, 96),
+       "The dock without the tray moved to %ld,%ld-%ld,%ld\n", Split.left, Split.top, Split.right, Split.bottom);
+    if (!Notify || IsChild(Tray, Notify))
+        return;
+    Host = GetAncestor(Notify, GA_ROOT);
+    ok(GetWindow(Host, GW_OWNER) == Tray && (GetWindowLongW(Host, GWL_EXSTYLE) & WS_EX_NOACTIVATE) &&
+           (GetWindowLongW(Host, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
+       "The tray panel %p has owner %p and extended style 0x%lx\n", Host, GetWindow(Host, GW_OWNER),
+       GetWindowLongW(Host, GWL_EXSTYLE));
+    GetWindowRect(Notify, &Rect);
+    ok(Monitor->rcMonitor.right - Rect.right == MulDiv(12, Dpi, 96) + MulDiv(8, Dpi, 96) &&
+           Monitor->rcMonitor.bottom - Rect.bottom == MulDiv(14, Dpi, 96) + MulDiv(6, Dpi, 96) &&
+           Rect.bottom - Rect.top == MulDiv(48, Dpi, 96) - 2 * MulDiv(6, Dpi, 96),
+       "The tray content ends %ld from the right and %ld from the bottom, %ld high, instead of the spec's 20, 20 and 36\n",
+       Monitor->rcMonitor.right - Rect.right, Monitor->rcMonitor.bottom - Rect.bottom, Rect.bottom - Rect.top);
+    {
+        HWND Chevron = FindWindowExW(Notify, NULL, L"TrayChevronButton", NULL);
+        HWND Quick = FindWindowExW(Notify, NULL, L"TrayQuickSettingsButton", NULL);
+        HWND Pager = FindWindowExW(Notify, NULL, L"SysPager", NULL);
+        HWND TrayClock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+        LONG Gap = MulDiv(2, Dpi, 96), Cell = MulDiv(20, Dpi, 96), Pad = MulDiv(10, Dpi, 96), Between = MulDiv(10, Dpi, 96);
+        LONG Width, InkLeft = 0, InkRight = 0, InkHole = 0;
+        RECT C = { 0 }, Q = { 0 }, P = { 0 }, K = { 0 };
+
+        GetWindowRect(Quick, &Q);
+        GetWindowRect(TrayClock, &K);
+        GetWindowRect(Pager, &P);
+        Width = Q.right - Q.left;
+        ok(K.left - Q.right == Gap && K.right == Rect.right,
+           "The clock starts %ld after the control centre and ends %ld before the tray content instead of the spec's gap "
+           "of 2\n", K.left - Q.right, Rect.right - K.right);
+        ok(Width == MulDiv(32, Dpi, 96) || (Width - 2 * Pad + Between) % (Cell + Between) == 0,
+           "The control centre is %ld wide instead of the spec's padding 10 around 20 pixel icons 10 apart\n", Width);
+        if (Chevron && IsWindowVisible(Chevron))
+        {
+            GetWindowRect(Chevron, &C);
+            ok(C.right - C.left == MulDiv(32, Dpi, 96) &&
+                   (P.right > P.left ? P.left - C.right == Gap && Q.left - P.right == Gap : Q.left - C.right == Gap),
+               "The show hidden icons button is %ld wide at %ld, %ld before the control centre, instead of the spec's 32 "
+               "with gaps of 2\n", C.right - C.left, C.left, Q.left - C.right);
+        }
+        ok(TrayClock && ReadInkSpan(TrayClock, &InkLeft, &InkRight, &InkHole) && InkLeft >= Pad - 1 &&
+               InkLeft <= Pad + 3 && (K.right - K.left) - InkRight - 1 >= Pad - 1 &&
+               (K.right - K.left) - InkRight - 1 <= Pad + 2 && InkHole < MulDiv(6, Dpi, 96),
+           "The clock ink spans %ld-%ld with a %ld pixel hole in its %ld pixel button instead of the spec's "
+           "right-aligned lines with padding 10 and no bell\n", InkLeft, InkRight, InkHole, K.right - K.left);
+    }
+    {
+        HRGN Region = CreateRectRgn(0, 0, 0, 0);
+        RECT Window;
+        LONG Box = MulDiv(48, Dpi, 96), Bottom = MulDiv(14, Dpi, 96), Right = MulDiv(12, Dpi, 96);
+        LONG Pad = MulDiv(8, Dpi, 96), Top;
+
+        GetWindowRect(Host, &Window);
+        Top = Monitor->rcMonitor.bottom - Bottom - Box - Window.top;
+        ok(GetWindowRgn(Host, Region) != ERROR, "The tray panel has no window region\n");
+        ok(PtInRegion(Region, Rect.left - Pad - Window.left, Top) &&
+               PtInRegion(Region, Monitor->rcMonitor.right - Right - 1 - Window.left, Top + Box - 1) &&
+               !PtInRegion(Region, Rect.left - Pad - Window.left, Top - 1) &&
+               !PtInRegion(Region, Rect.left - Pad - 1 - Window.left, Top) &&
+               !PtInRegion(Region, Rect.left - Pad - Window.left, Top + Box),
+           "The tray panel region is not the spec's %ld pixel box\n", Box);
+        DeleteObject(Region);
+    }
+    Desk = FindWindowExW(Host, NULL, L"TrayShowDesktopButtonWClass", NULL);
+    ok(Desk != NULL, "The show desktop strip is not on the tray panel\n");
+    if (Desk && IsWindowVisible(Desk))
+    {
+        GetWindowRect(Desk, &Rect);
+        ok(Rect.right == Monitor->rcMonitor.right && Rect.bottom == Monitor->rcMonitor.bottom &&
+               Rect.right - Rect.left == MulDiv(12, Dpi, 96) && Rect.bottom - Rect.top == MulDiv(76, Dpi, 96),
+           "The show desktop strip is %ld,%ld-%ld,%ld instead of the screen's last 12 by 76 pixels\n", Rect.left,
+           Rect.top, Rect.right, Rect.bottom);
+        if (Dpi == 96)
+        {
+            POINT Cursor;
+            COLORREF Pill[5];
+            HDC Dc;
+
+            GetCursorPos(&Cursor);
+            SetCursorPos((Rect.left + Rect.right) / 2, (Rect.top + Rect.bottom) / 2);
+            SendMessageW(Desk, WM_MOUSEMOVE, 0, MAKELPARAM(6, 38));
+            RedrawWindow(Desk, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+            Dc = GetDC(Desk);
+            Pill[0] = GetPixel(Dc, 5, 38);
+            Pill[1] = GetPixel(Dc, 6, 27);
+            Pill[2] = GetPixel(Dc, 5, 25);
+            Pill[3] = GetPixel(Dc, 4, 38);
+            Pill[4] = GetPixel(Dc, 7, 38);
+            ReleaseDC(Desk, Dc);
+            SetCursorPos(Cursor.x, Cursor.y);
+            ok(Pill[0] == RGB(230, 230, 230) && Pill[1] == RGB(230, 230, 230) && Pill[2] == RGB(0, 0, 0) &&
+                   Pill[3] == RGB(0, 0, 0) && Pill[4] == RGB(0, 0, 0),
+               "The hovered strip shows 0x%06lx 0x%06lx inside and 0x%06lx 0x%06lx 0x%06lx outside instead of the "
+               "spec's 2 by 24 #ffffffe6 pill\n", Pill[0], Pill[1], Pill[2], Pill[3], Pill[4]);
+        }
+    }
+    if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+        ok((ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_GLASS) == DWM_BACKDROP_GLASS(0, 100) &&
+               (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_OPACITY) == 1 &&
+               (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW,
+           "The tray panel glass is 0x%Ix at opacity %Iu over region %Iu instead of the bare backdrop\n",
+           (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_GLASS), (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_OPACITY),
+           (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_REGION));
+    Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+    ok(Clock != NULL && BrightestChannelFloor(Clock) >= 240, "The clock over the wallpaper draws no white text\n");
+    {
+        HWND Quick = FindWindowExW(Notify, NULL, L"TrayQuickSettingsButton", NULL);
+        SURFACE_INK Ink;
+
+        ok(Clock && ReadSurfaceInk(Clock, MulDiv(8 + 16, Dpi, 96), &Ink) && Ink.Brightest == 0xF5 &&
+               Ink.BrightestAlpha >= 0xF5 && Ink.ShadowPixels > 0 && Ink.LeftEdgeAlpha > 0,
+           "The clock text is %lu at alpha %lu with %lu shadow pixels and left edge alpha %lu instead of the spec's "
+           "#fffffff5 over its 2 and 24 pixel text shadows\n", Ink.Brightest, Ink.BrightestAlpha, Ink.ShadowPixels,
+           Ink.LeftEdgeAlpha);
+        ok(Quick && ReadSurfaceInk(Quick, 0, &Ink) && Ink.ShadowPixels > 0,
+           "The quick settings glyph has %lu shadow pixels instead of the spec's icon shadow\n", Ink.ShadowPixels);
+        if (Clock)
+        {
+            RECT Panel, Face;
+            HRGN Region = CreateRectRgn(0, 0, 0, 0);
+            LONG Above, Left, Middle;
+            ULONG Over, Beside;
+
+            GetWindowRect(Host, &Panel);
+            GetWindowRect(Clock, &Face);
+            Middle = (Face.left + Face.right) / 2 - Panel.left;
+            Above = Monitor->rcMonitor.bottom - MulDiv(14, Dpi, 96) - MulDiv(48, Dpi, 96) - MulDiv(3, Dpi, 96) - Panel.top;
+            Left = Face.left - MulDiv(4, Dpi, 96) - Panel.left;
+            Over = ReadWindowPixel(Host, Middle, Above);
+            Beside = ReadWindowPixel(Host, Left, (Face.top + Face.bottom) / 2 - Panel.top);
+            GetWindowRgn(Host, Region);
+            ok(Over != 0xFFFFFFFF && (Over >> 24) != 0 && (Over & 0x00FFFFFF) == 0 && PtInRegion(Region, Middle, Above) &&
+                   Beside != 0xFFFFFFFF && (Beside >> 24) != 0 && (Beside & 0x00FFFFFF) == 0,
+               "The clock's 24 pixel text shadow does not spread over the panel: 0x%08lx above the tray box (shown %d), "
+               "0x%08lx beside the clock\n", Over, PtInRegion(Region, Middle, Above), Beside);
+            DeleteObject(Region);
+        }
+    }
+
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    ok(IsChild(Tray, Notify) && !IsWindowVisible(Host),
+       "A filling panel leaves the notification area outside the taskbar (%d) or shows the tray panel (%d)\n",
+       IsChild(Tray, Notify), IsWindowVisible(Host));
+    Desk = FindWindowExW(Notify, NULL, L"TrayShowDesktopButtonWClass", NULL);
+    ok(Desk != NULL, "The show desktop button did not return to the notification area\n");
+}
+
+static BOOL
+TrayQuickSettingsShown(HWND Tray)
+{
+    HWND Notify = NULL, Button;
+
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    Button = Notify ? FindWindowExW(Notify, NULL, L"TrayQuickSettingsButton", NULL) : NULL;
+    return Button && IsWindowVisible(Button);
+}
+
+static VOID
+TestTaskbarLayoutChoice(HWND Tray, const MONITORINFO *Monitor)
+{
+    WCHAR Saved[MAX_PATH];
+    HWND Notify = NULL;
+    BOOL Had = ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Saved, sizeof(Saved));
+    LONG Screen = Monitor->rcMonitor.right - Monitor->rcMonitor.left;
+    RECT Rect;
+
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SetLayoutValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    ok(Rect.right - Rect.left < Screen && Notify && !IsChild(Tray, Notify),
+       "The chosen dock layout over a filling global theme gave a %ld of %ld pixel taskbar holding the tray (%d)\n",
+       Rect.right - Rect.left, Screen, Notify && IsChild(Tray, Notify));
+
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SetLayoutValue(LNT_LAYOUT_DEFAULT);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left >= Screen && TrayQuickSettingsShown(Tray),
+       "The default layout over the dock global theme gave a %ld of %ld pixel taskbar, quick settings shown %d\n",
+       Rect.right - Rect.left, Screen, TrayQuickSettingsShown(Tray));
+
+    SetLayoutValue(LNT_LAYOUT_CLASSIC);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left >= Screen && !TrayQuickSettingsShown(Tray),
+       "The classic layout gave a %ld of %ld pixel taskbar, quick settings shown %d\n", Rect.right - Rect.left, Screen,
+       TrayQuickSettingsShown(Tray));
+
+    SetLayoutValue(NULL);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left < Screen, "Without a layout choice the dock global theme gave a %ld of %ld pixel taskbar\n",
+       Rect.right - Rect.left, Screen);
+
+    SetLayoutValue(Had ? Saved : NULL);
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+}
+
+typedef struct _BAND_CLEAR
+{
+    HWND Tray;
+    LONG Threshold;
+    HWND Minimized[16];
+    UINT Count;
+} BAND_CLEAR;
+
+static BOOL CALLBACK
+ClearBandProc(HWND Window, LPARAM Param)
+{
+    BAND_CLEAR *Clear = (BAND_CLEAR *)Param;
+    LONG ExStyle = GetWindowLongW(Window, GWL_EXSTYLE);
+    RECT Rect;
+
+    if (Window == Clear->Tray || Window == GetShellWindow() || !IsWindowVisible(Window) || IsIconic(Window) ||
+        (ExStyle & WS_EX_TOOLWINDOW) || (GetWindow(Window, GW_OWNER) && !(ExStyle & WS_EX_APPWINDOW)) ||
+        !GetWindowRect(Window, &Rect) || Clear->Count == _countof(Clear->Minimized))
+        return TRUE;
+    if (IsZoomed(Window) || Rect.bottom >= Clear->Threshold)
+    {
+        ShowWindow(Window, SW_MINIMIZE);
+        Clear->Minimized[Clear->Count++] = Window;
+    }
+    return TRUE;
+}
+
+static BOOL s_DrainAsked;
+
+static LRESULT CALLBACK
+DrainTaskProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_GETICON)
+        s_DrainAsked = TRUE;
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* Shell hooks reach the task band as posted messages. The band asks a task it adds for its icon, so a task posted
+ * behind the queued notifications and asked for its icon proves they are all laid out; it is then dropped again */
+static VOID
+DrainTaskBand(HWND TaskSwitch, UINT ShellHook)
+{
+    WNDCLASSW Class = { 0, DrainTaskProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"LntTaskDrain" };
+    HWND Drain;
+    MSG Message;
+
+    RegisterClassW(&Class);
+    Drain = CreateWindowExW(0, Class.lpszClassName, L"Task drain", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL,
+                            Class.hInstance, NULL);
+    ok(Drain != NULL, "The drain task could not be created\n");
+    if (Drain)
+    {
+        static const IID IidPropertyStore = { 0x886d8eeb, 0x8cf2, 0x4446,
+                                              { 0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99 } };
+        static const PROPERTYKEY KeyAppId = { { 0x9f4c2855, 0x9f79, 0x4b39,
+                                                { 0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3 } }, 5 };
+        WCHAR AppId[] = L"LiberNT.Test.TaskDrain";
+        IPropertyStore *Store = NULL;
+        PROPVARIANT Value;
+
+        /* Its own group, so the band asks this window and not a grouped sibling for the icon */
+        if (SUCCEEDED(SHGetPropertyStoreForWindow(Drain, &IidPropertyStore, (void **)&Store)) && Store)
+        {
+            PropVariantInit(&Value);
+            Value.vt = VT_LPWSTR;
+            Value.pwszVal = AppId;
+            Store->lpVtbl->SetValue(Store, &KeyAppId, &Value);
+            Store->lpVtbl->Release(Store);
+        }
+        s_DrainAsked = FALSE;
+        PostMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Drain);
+        while (!s_DrainAsked && GetMessageW(&Message, NULL, 0, 0))
+        {
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+        DestroyWindow(Drain);
+        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Drain);
+    }
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
+static VOID
+TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HWND Window, Notify = NULL, Host, Desk, Clock, Start, TaskSwitch = NULL;
+    RECT Floating, Rect, Work, Content;
+    SURFACE_INK Ink;
+    LONG Screen = Monitor->rcMonitor.right - Monitor->rcMonitor.left, Bottom = Monitor->rcMonitor.bottom;
+    UINT ShellHook = RegisterWindowMessageW(L"SHELLHOOK");
+    BOOL Animate = SetPopupAnimations(FALSE);
+
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    EnumChildWindows(Tray, FindTaskSwitch, (LPARAM)&TaskSwitch);
+    Window = CreateWindowExW(0, L"STATIC", L"Dock touch", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40,
+                             Bottom - MulDiv(100, Dpi, 96) - 200, 300, 200, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "The test window could not be created\n");
+    SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Window);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    GetWindowRect(Tray, &Floating);
+    Start = FindWindowExW(Tray, NULL, L"Button", NULL);
+    ok(Floating.right - Floating.left < Screen && Bottom - Floating.bottom == MulDiv(8, Dpi, 96),
+       "With no window in the band the dock is %ld,%ld-%ld,%ld instead of floating\n", Floating.left, Floating.top,
+       Floating.right, Floating.bottom);
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(50, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    ok(Rect.left == Monitor->rcMonitor.left && Rect.right == Monitor->rcMonitor.right && Rect.bottom == Bottom &&
+           Rect.bottom - Rect.top == MulDiv(60, Dpi, 96),
+       "With a window in the taskbar band the taskbar is %ld,%ld-%ld,%ld instead of the spec's full-width 60 pixel plate\n",
+       Rect.left, Rect.top, Rect.right, Rect.bottom);
+    ok(Bottom - Work.bottom == MulDiv(60, Dpi, 96), "The solid taskbar reserves %ld pixels instead of 60\n",
+       Bottom - Work.bottom);
+    {
+        BOOL Composited = FALSE;
+
+        if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+            ok(GetPropW(Tray, DWM_PROP_CORNER_RADIUS) == NULL && !DockShadowAround(&Rect, MulDiv(4, Dpi, 96)),
+               "The plate keeps the dock's rounded corners (%Iu) or its shadow\n",
+               (ULONG_PTR)GetPropW(Tray, DWM_PROP_CORNER_RADIUS));
+    }
+    GetWindowRect(Start, &Rect);
+    Content.right = DockCellsRight(Tray, Dpi);
+    ok(abs((Rect.left - Monitor->rcMonitor.left) - (Monitor->rcMonitor.right - Content.right)) <= 1 &&
+           Bottom - Rect.bottom == (MulDiv(60, Dpi, 96) - MulDiv(48, Dpi, 96)) / 2,
+       "The dock cells span %ld-%ld at bottom %ld instead of staying centred on the plate's 60 pixel row\n", Rect.left,
+       Content.right, Bottom - Rect.bottom);
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    Host = Notify ? GetAncestor(Notify, GA_ROOT) : NULL;
+    ok(Notify && !IsChild(Tray, Notify), "The solid taskbar took the tray back\n");
+    if (Notify)
+    {
+        GetWindowRect(Notify, &Rect);
+        ok(Monitor->rcMonitor.right - Rect.right == MulDiv(12, Dpi, 96) + MulDiv(8, Dpi, 96) &&
+               Bottom - Rect.bottom == MulDiv(6, Dpi, 96) + MulDiv(6, Dpi, 96),
+           "The solid tray content ends %ld from the right and %ld from the bottom instead of the spec's 20 and 12\n",
+           Monitor->rcMonitor.right - Rect.right, Bottom - Rect.bottom);
+        Desk = FindWindowExW(Host, NULL, L"TrayShowDesktopButtonWClass", NULL);
+        if (Desk && IsWindowVisible(Desk))
+        {
+            GetWindowRect(Desk, &Rect);
+            ok(Rect.bottom == Bottom && Rect.bottom - Rect.top == MulDiv(60, Dpi, 96),
+               "The solid show desktop strip is %ld pixels high instead of 60\n", Rect.bottom - Rect.top);
+        }
+        Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+        ok(Clock && ReadSurfaceInk(Clock, MulDiv(8 + 16, Dpi, 96), &Ink) && Ink.LeftEdgeAlpha == 0,
+           "The clock over the solid plate keeps the wallpaper text shadow (edge alpha %lu)\n", Ink.LeftEdgeAlpha);
+    }
+    {
+        static const IID IidPropertyStore = { 0x886d8eeb, 0x8cf2, 0x4446, { 0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99 } };
+        static const PROPERTYKEY KeyAppId = { { 0x9f4c2855, 0x9f79, 0x4b39, { 0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3 } },
+                                              5 };
+        WCHAR AppId[] = L"LiberNT.Test.SolidPlateTask";
+        IPropertyStore *Store = NULL;
+        PROPVARIANT Value;
+        HWND Second;
+        RECT Band, Grown, Shrunk;
+
+        /* The band eases to a new width: every read below waits for the queued notifications and ends the ease */
+        DrainTaskBand(TaskSwitch, ShellHook);
+        SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+        GetWindowRect(TaskSwitch, &Band);
+        Second = CreateWindowExW(0, L"STATIC", L"Dock task", WS_OVERLAPPEDWINDOW, 40, 40, 200, 100, NULL, NULL, NULL,
+                                 NULL);
+        ok(Second != NULL && SUCCEEDED(SHGetPropertyStoreForWindow(Second, &IidPropertyStore, (void **)&Store)) &&
+               Store != NULL,
+           "The task window or its property store could not be created\n");
+        if (Store)
+        {
+            PropVariantInit(&Value);
+            Value.vt = VT_LPWSTR;
+            Value.pwszVal = AppId;
+            ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &KeyAppId, &Value)), "The task window got no app id\n");
+            Store->lpVtbl->Release(Store);
+        }
+        ShowWindow(Second, SW_SHOWNOACTIVATE);
+        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Second);
+        SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+        GetWindowRect(TaskSwitch, &Grown);
+
+        GetWindowRect(Start, &Rect);
+        Content.right = DockCellsRight(Tray, Dpi);
+        ok(Grown.right - Grown.left > Band.right - Band.left &&
+               abs((Rect.left - Monitor->rcMonitor.left) - (Monitor->rcMonitor.right - Content.right)) <= 1,
+           "A task added on the solid plate left the task band %ld wide (was %ld) and the cells at %ld-%ld\n",
+           Grown.right - Grown.left, Band.right - Band.left, Rect.left, Content.right);
+        DestroyWindow(Second);
+        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Second);
+        SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+        GetWindowRect(TaskSwitch, &Shrunk);
+        ok(Shrunk.right - Shrunk.left == Band.right - Band.left,
+           "Closing the task on the solid plate left the task band %ld wide instead of %ld\n", Shrunk.right - Shrunk.left,
+           Band.right - Band.left);
+    }
+
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    ok(Rect.right - Rect.left < Screen && Bottom - Rect.bottom == MulDiv(8, Dpi, 96) &&
+           Rect.bottom - Rect.top == MulDiv(60, Dpi, 96) && Bottom - Work.bottom == MulDiv(76, Dpi, 96),
+       "Moving the window out of the band left the taskbar %ld,%ld-%ld,%ld reserving %ld pixels\n", Rect.left, Rect.top,
+       Rect.right, Rect.bottom, Bottom - Work.bottom);
+    if (Notify)
+    {
+        Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+        ok(Clock && ReadSurfaceInk(Clock, MulDiv(8 + 16, Dpi, 96), &Ink) && Ink.ShadowPixels > 0,
+           "The clock back over the wallpaper has no shadow\n");
+    }
+
+    ShowWindow(Window, SW_MAXIMIZE);
+    {
+        RECT Maximized;
+        LONG Overhang;
+        MSG Message;
+
+        GetWindowRect(Window, &Maximized);
+        Overhang = Maximized.bottom - (Bottom - MulDiv(76, Dpi, 96));
+        SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        GetWindowRect(Window, &Maximized);
+        ok(Maximized.bottom == Bottom - MulDiv(60, Dpi, 96) + Overhang && IsZoomed(Window),
+           "The maximized window ends at %ld instead of %ld on the solid taskbar's larger work area\n", Maximized.bottom,
+           Bottom - MulDiv(60, Dpi, 96) + Overhang);
+    }
+    {
+        RECT Visible = { 0 };
+        HWND Later;
+
+        GetClientRect(Window, &Visible);
+        MapWindowPoints(Window, NULL, (LPPOINT)&Visible, 2);
+        ok(Visible.bottom == Bottom - MulDiv(60, Dpi, 96),
+           "The window maximized before the solid switch ends its content at %ld instead of the plate top %ld\n",
+           Visible.bottom, Bottom - MulDiv(60, Dpi, 96));
+        Later = CreateWindowExW(0, L"STATIC", L"Dock later", WS_OVERLAPPEDWINDOW, 60, 60, 300, 200, NULL, NULL, NULL,
+                                NULL);
+        ShowWindow(Later, SW_MAXIMIZE);
+        SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+        SetRectEmpty(&Visible);
+        if (Later)
+        {
+            GetClientRect(Later, &Visible);
+            MapWindowPoints(Later, NULL, (LPPOINT)&Visible, 2);
+        }
+        ok(Later && Visible.bottom == Bottom - MulDiv(60, Dpi, 96),
+           "A window maximized over the solid plate ends its content at %ld instead of the plate top %ld\n",
+           Visible.bottom, Bottom - MulDiv(60, Dpi, 96));
+        if (Later)
+            DestroyWindow(Later);
+        SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    }
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left == Screen && Rect.bottom == Bottom, "A maximized window left the dock floating\n");
+    DestroyWindow(Window);
+    SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Window);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left < Screen && Bottom - Rect.bottom == MulDiv(8, Dpi, 96),
+       "Closing the maximized window left the taskbar %ld,%ld-%ld,%ld\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
+    SetPopupAnimations(Animate);
+}
+
+typedef struct _DOCK_GLASS
+{
+    LONG Screen;
+    HWND Plate;
+    HWND Capsule;
+} DOCK_GLASS;
+
+static BOOL CALLBACK
+FindDockGlass(HWND Window, LPARAM Param)
+{
+    DOCK_GLASS *Glass = (DOCK_GLASS *)Param;
+    WCHAR Class[64];
+    RECT Rect;
+
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"PlasmaTaskbarGlass") &&
+        IsWindowVisible(Window) && GetWindowRect(Window, &Rect))
+    {
+        if (Rect.right - Rect.left == Glass->Screen)
+            Glass->Plate = Window;
+        else
+            Glass->Capsule = Window;
+    }
+    return TRUE;
+}
+
+static double
+SpecEaseOut(double x)
+{
+    double Low = 0.0, High = 1.0, t = 0.5;
+
+    for (INT i = 0; i < 48; i++)
+    {
+        t = (Low + High) / 2.0;
+        if (3.0 * (1.0 - t) * (1.0 - t) * t * 0.1 + 3.0 * (1.0 - t) * t * t * 0.2 + t * t * t < x)
+            Low = t;
+        else
+            High = t;
+    }
+    t = (Low + High) / 2.0;
+    return 3.0 * (1.0 - t) * (1.0 - t) * t * 0.9 + 3.0 * (1.0 - t) * t * t + t * t * t;
+}
+
+static ULONG
+OpaqueBlackRows(HWND Window, PULONG LongestRun, PULONG BlackAlpha)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER) } };
+    ULONG_PTR KeyProp = (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR);
+    ULONG Key = KeyProp ? (ULONG)(KeyProp - 1) : 0, Rows = 0;
+    RECT Rect;
+    PULONG Bits = NULL;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    LONG Width, Height;
+
+    *LongestRun = 0;
+    *BlackAlpha = 0;
+    GetWindowRect(Window, &Rect);
+    Width = Rect.right - Rect.left;
+    Height = Rect.bottom - Rect.top;
+    Info.bmiHeader.biWidth = Width;
+    Info.bmiHeader.biHeight = -Height;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (Bitmap && Bits)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        if (PrintWindow(Window, Memory, 0))
+        {
+            GdiFlush();
+            for (LONG y = 0; y < Height; y++)
+            {
+                ULONG Run = 0, Longest = 0;
+
+                for (LONG x = 0; x < Width; x++)
+                {
+                    ULONG Pixel = Bits[y * Width + x];
+
+                    if ((Pixel & 0x00FFFFFF) == 0)
+                        *BlackAlpha = max(*BlackAlpha, Pixel >> 24);
+                    if ((Pixel & 0x00FFFFFF) == 0 && ((Pixel >> 24) >= 0xC0 || ((Pixel >> 24) == 0 && KeyProp && Key != 0)))
+                        Longest = max(Longest, ++Run);
+                    else
+                        Run = 0;
+                }
+                *LongestRun = max(*LongestRun, Longest);
+                Rows += Longest >= 16;
+            }
+        }
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Memory);
+    return Rows;
+}
+
+static VOID
+CheckDockFrames(HWND Tray, HWND Panel, const DOCK_GLASS *Glass, PCSTR Direction, UINT Progress)
+{
+    HWND Windows[4] = { Tray, Panel, Glass->Plate, Glass->Capsule };
+    static const PCSTR Names[4] = { "dock", "tray panel", "plate", "capsule glass" };
+
+    for (UINT i = 0; i < _countof(Windows); i++)
+    {
+        ULONG Longest, Rows, BlackAlpha;
+
+        if (!Windows[i])
+            continue;
+        Rows = OpaqueBlackRows(Windows[i], &Longest, &BlackAlpha);
+        ok(Rows < 8, "Going %s at t=%u.%03u the %s shows an opaque black box (%lu rows, run %lu)\n", Direction,
+           Progress / 1000, Progress % 1000, Names[i], Rows, Longest);
+        trace("Going %s at t=%u.%03u the %s: black pixel alpha up to 0x%02lx\n", Direction, Progress / 1000,
+              Progress % 1000, Names[i], BlackAlpha);
+    }
+}
+
+static VOID
+CheckDockMotion(HWND Tray, HWND Panel, const MONITORINFO *Monitor, UINT Dpi, BOOL Solid, UINT Progress,
+                HANDLE Glass, HANDLE Tint)
+{
+    PCSTR Direction = Solid ? "solid" : "floating";
+    LONG Screen = Monitor->rcMonitor.right - Monitor->rcMonitor.left, Bottom = Monitor->rcMonitor.bottom;
+    LONG Height = MulDiv(60, Dpi, 96), From = MulDiv(Solid ? 76 : 60, Dpi, 96), Target = MulDiv(Solid ? 60 : 76, Dpi, 96);
+    LONG Box = MulDiv(48, Dpi, 96), PadY = MulDiv(6, Dpi, 96), Band, Top;
+    double Level = Solid ? Progress / 1000.0 : 1.0 - Progress / 1000.0;
+    DOCK_GLASS Found = { Screen, NULL, NULL };
+    HWND Notify = NULL;
+    RECT Rect, Plate, Capsule;
+    BYTE PlateAlpha = 0, CapsuleAlpha = 0;
+    DWORD Flags;
+
+    ok(SendMessageW(Tray, WM_APP + 0x105, Progress, 0) != 0, "Going %s the dock took no animation progress %u\n",
+       Direction, Progress);
+    EnumWindows(FindDockGlass, (LPARAM)&Found);
+    if (Panel)
+        Notify = FindWindowExW(Panel, NULL, L"TrayNotifyWnd", NULL);
+    CheckDockFrames(Tray, Panel, &Found, Direction, Progress);
+    GetWindowRect(Tray, &Rect);
+    if (Progress >= 1000)
+    {
+        ok(!Found.Plate && !Found.Capsule, "Going %s the cross-fade windows stay shown after the animation\n", Direction);
+        ok(GetPropW(Tray, DWM_PROP_BACKDROP_GLASS) == Glass, "Going %s the dock does not get its glass back\n",
+           Direction);
+        if (Solid)
+            ok(Rect.left == Monitor->rcMonitor.left && Rect.right == Monitor->rcMonitor.right &&
+                   Rect.bottom == Bottom && Rect.bottom - Rect.top == Height,
+               "The settled solid taskbar is %ld,%ld-%ld,%ld\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
+        else
+            ok(Rect.right - Rect.left < Screen && Bottom - Rect.bottom == MulDiv(8, Dpi, 96) &&
+                   Rect.bottom - Rect.top == Height,
+               "The settled floating dock is %ld,%ld-%ld,%ld\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
+        return;
+    }
+    Band = From + (LONG)floor((Target - From) * SpecEaseOut(Progress / 1000.0) + 0.5);
+    ok(Rect.right - Rect.left < Screen && Rect.bottom - Rect.top == Height && Bottom - Rect.bottom == (Band - Height) / 2,
+       "Going %s at t=%u.%03u the dock is %ld,%ld-%ld,%ld instead of a capsule %ld above the bottom\n", Direction,
+       Progress / 1000, Progress % 1000, Rect.left, Rect.top, Rect.right, Rect.bottom, (Band - Height) / 2);
+    ok(GetPropW(Tray, DWM_PROP_BACKDROP_GLASS) == (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(0, 100) &&
+           GetPropW(Tray, DWM_PROP_BACKDROP_COLOR) == Tint,
+       "Going %s the dock keeps its own glass instead of letting the cross-fade windows show\n", Direction);
+    ok(Found.Plate && Found.Capsule, "Going %s at t=%u.%03u the plate (%p) or capsule glass (%p) is missing\n",
+       Direction, Progress / 1000, Progress % 1000, Found.Plate, Found.Capsule);
+    if (Found.Plate && Found.Capsule)
+    {
+        GetWindowRect(Found.Plate, &Plate);
+        GetWindowRect(Found.Capsule, &Capsule);
+        ok(Plate.left == Monitor->rcMonitor.left && Plate.bottom == Bottom && Plate.bottom - Plate.top == Band,
+           "Going %s at t=%u.%03u the plate is %ld,%ld-%ld,%ld instead of %ld pixels high\n", Direction,
+           Progress / 1000, Progress % 1000, Plate.left, Plate.top, Plate.right, Plate.bottom, Band);
+        ok(EqualRect(&Capsule, &Rect), "Going %s the capsule glass is %ld,%ld-%ld,%ld, not under the dock\n",
+           Direction, Capsule.left, Capsule.top, Capsule.right, Capsule.bottom);
+        ok(GetPropW(Found.Plate, DWM_PROP_BACKDROP_GLASS) == Glass &&
+               GetPropW(Found.Capsule, DWM_PROP_BACKDROP_GLASS) == Glass,
+           "Going %s the cross-fade windows do not carry the panel's theme glass\n", Direction);
+        ok(GetLayeredWindowAttributes(Found.Plate, NULL, &PlateAlpha, &Flags) &&
+               GetLayeredWindowAttributes(Found.Capsule, NULL, &CapsuleAlpha, &Flags),
+           "The cross-fade alphas could not be read, error %lu\n", GetLastError());
+        ok(fabs(PlateAlpha - 255.0 * Level) <= 1.0 && PlateAlpha + CapsuleAlpha == 255,
+           "Going %s at t=%u.%03u the plate is at alpha %u and the capsule glass at %u instead of a linear %.1f\n",
+           Direction, Progress / 1000, Progress % 1000, PlateAlpha, CapsuleAlpha, 255.0 * Level);
+    }
+    if (Notify)
+    {
+        GetWindowRect(Notify, &Rect);
+        Top = (Band - Box) / 2;
+        ok(Bottom - Rect.bottom == Band - Top - Box + PadY,
+           "Going %s at t=%u.%03u the tray content ends %ld above the bottom instead of %ld\n", Direction,
+           Progress / 1000, Progress % 1000, Bottom - Rect.bottom, Band - Top - Box + PadY);
+    }
+}
+
+static VOID
+TestTaskbarDockStepHold(HWND Tray, HWND Panel, HWND Window, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC RecordProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "RecordEventHook") : NULL;
+    HANDLE Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(LNT_TEST_EVENTS),
+                                        LNT_TEST_EVENT_MAPPING);
+    LNT_TEST_EVENTS *Events = Mapping ? MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Events)) : NULL;
+    LONG Bottom = Monitor->rcMonitor.bottom, Moves = 0, Unheld = 0;
+    HHOOK Hook = NULL;
+
+    ok(RecordProc && Events, "The message recorder of lnttheme_hold.dll could not be set up\n");
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(50, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    ok(SendMessageW(Tray, WM_APP + 0x105, 250, 0) != 0, "The switch to solid took no animation progress\n");
+    if (RecordProc && Events)
+    {
+        Events->Count = 0;
+        SetPropW(Tray, LNT_TEST_EVENT_PROP, (HANDLE)1);
+        if (Panel)
+            SetPropW(Panel, LNT_TEST_EVENT_PROP, (HANDLE)4);
+        Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, RecordProc, Hold, GetWindowThreadProcessId(Tray, NULL));
+        ok(Hook != NULL, "The message recorder could not be hooked, error %lu\n", GetLastError());
+    }
+    if (Hook)
+    {
+        ok(SendMessageW(Tray, WM_APP + 0x105, 500, 0) != 0, "The switch to solid took no second step\n");
+        UnhookWindowsHookEx(Hook);
+        for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+        {
+            if (Events->Events[i].Message != WM_WINDOWPOSCHANGED)
+                continue;
+            Moves++;
+            Unheld += !Events->Events[i].Held;
+        }
+        ok(Moves > 0 && Unheld == 0,
+           "An animation step of the dock moved its windows %ld times, %ld of them while the compositor could show "
+           "them unpainted\n", Moves, Unheld);
+        if (Panel && Panel != Tray)
+        {
+            RECT Final = { 0 };
+            LONG Stale = 0;
+
+            GetWindowRgnBox(Panel, &Final);
+            for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+            {
+                const LNT_TEST_EVENT *Event = &Events->Events[i];
+
+                if (Event->Tag == 4 && !Event->Child && Event->Message == WM_WINDOWPOSCHANGED &&
+                    !EqualRect(&Event->Region, &Final))
+                    Stale++;
+            }
+            ok(Stale == 0,
+               "An animation step resized the tray panel %ld times before giving it its region %ld,%ld-%ld,%ld, so a "
+               "frame shows the panel outside its shape\n", Stale, Final.left, Final.top, Final.right, Final.bottom);
+        }
+        ok(GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) == NULL,
+           "An animation step of the dock left the composition held\n");
+        SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+        SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        Events->Count = 0;
+        Moves = Unheld = 0;
+        Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, RecordProc, Hold, GetWindowThreadProcessId(Tray, NULL));
+        ok(Hook != NULL, "The message recorder could not be hooked again, error %lu\n", GetLastError());
+        if (Hook)
+        {
+            SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+            UnhookWindowsHookEx(Hook);
+            for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+            {
+                if (Events->Events[i].Message != WM_WINDOWPOSCHANGED)
+                    continue;
+                Moves++;
+                Unheld += !Events->Events[i].Held;
+            }
+            ok(Moves > 0 && Unheld == 0,
+               "Switching the dock back to floating moved its windows %ld times, %ld of them while the compositor "
+               "could show them half switched\n", Moves, Unheld);
+        }
+        {
+            HDC Screen;
+            COLORREF Solid, Start;
+            POINT Probe = { Monitor->rcMonitor.left + MulDiv(20, Dpi, 96), Bottom - MulDiv(10, Dpi, 96) };
+
+            SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+            SetWindowPos(Window, NULL, 40, Bottom - MulDiv(50, Dpi, 96) - 200, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+            SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+            DwmFlush();
+            DwmFlush();
+            Screen = GetDC(NULL);
+            Solid = GetPixel(Screen, Probe.x, Probe.y);
+            ReleaseDC(NULL, Screen);
+            SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+            DwmFlush();
+            DwmFlush();
+            Screen = GetDC(NULL);
+            Start = GetPixel(Screen, Probe.x, Probe.y);
+            ReleaseDC(NULL, Screen);
+            ok(abs(GetRValue(Start) - GetRValue(Solid)) + abs(GetGValue(Start) - GetGValue(Solid)) +
+                   abs(GetBValue(Start) - GetBValue(Solid)) <= 12,
+               "The first frame of the switch to floating shows 0x%06lx beside the dock instead of the solid bar's "
+               "0x%06lx\n", Start, Solid);
+        }
+    }
+    RemovePropW(Tray, LNT_TEST_EVENT_PROP);
+    if (Panel)
+        RemovePropW(Panel, LNT_TEST_EVENT_PROP);
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+    if (Events)
+        UnmapViewOfFile(Events);
+    if (Mapping)
+        CloseHandle(Mapping);
+    if (Hold)
+        FreeLibrary(Hold);
+}
+
+static VOID
+TestTaskbarDockFloatSettle(HWND Tray, HWND Window, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC RecordProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "RecordEventHook") : NULL;
+    HANDLE Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(LNT_TEST_EVENTS),
+                                        LNT_TEST_EVENT_MAPPING);
+    LNT_TEST_EVENTS *Events = Mapping ? MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Events)) : NULL;
+    LONG Bottom = Monitor->rcMonitor.bottom, Resized = -1, Hidden = -1;
+    DOCK_GLASS Found = { Monitor->rcMonitor.right - Monitor->rcMonitor.left, NULL, NULL };
+    HHOOK Hook = NULL;
+
+    ok(RecordProc && Events, "The message recorder of lnttheme_hold.dll could not be set up\n");
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(50, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    ok(SendMessageW(Tray, WM_APP + 0x105, 750, 0) != 0, "The switch to floating took no animation progress\n");
+    EnumWindows(FindDockGlass, (LPARAM)&Found);
+    ok(Found.Plate != NULL && Found.Capsule != NULL, "The switch to floating shows no plate (%p) or capsule glass (%p)\n",
+       Found.Plate, Found.Capsule);
+    if (RecordProc && Events && Found.Plate && Found.Capsule)
+    {
+        Events->Count = 0;
+        SetPropW(Tray, LNT_TEST_EVENT_PROP, (HANDLE)1);
+        SetPropW(Found.Plate, LNT_TEST_EVENT_PROP, (HANDLE)2);
+        SetPropW(Found.Capsule, LNT_TEST_EVENT_PROP, (HANDLE)3);
+        Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, RecordProc, Hold, GetWindowThreadProcessId(Tray, NULL));
+        ok(Hook != NULL, "The message recorder could not be hooked, error %lu\n", GetLastError());
+    }
+    if (Hook)
+    {
+        ok(SendMessageW(Tray, WM_APP + 0x105, 1000, 0) != 0, "The switch to floating did not settle\n");
+        UnhookWindowsHookEx(Hook);
+        for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+        {
+            const LNT_TEST_EVENT *Event = &Events->Events[i];
+
+            if (Event->Tag == 1 && !Event->Child && Event->Message == WM_SIZE && Resized < 0)
+                Resized = i;
+            if (Event->Tag >= 2 && !Event->Child && Event->Message == WM_WINDOWPOSCHANGED && !Event->Visible &&
+                Hidden < 0)
+                Hidden = i;
+            if (Event->Tag && !Event->Child && Event->Message == WM_WINDOWPOSCHANGED)
+                ok(Event->Held, "Settling the switch to floating moved window %lu at message %ld while the compositor "
+                   "could show it half settled\n", Event->Tag, i);
+        }
+        ok(Hidden >= 0, "Settling the switch to floating never hid the cross-fade glass\n");
+        ok(GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) == NULL,
+           "Settling the switch to floating left the composition held\n");
+        {
+            HWND Notify = FindWindowExW(NULL, NULL, L"Shell_TrayWnd", NULL), Panel = NULL, Scrim;
+            RECT Pending;
+
+            Notify = FindWindowExW(Tray, NULL, L"TrayNotifyWnd", NULL);
+            if (!Notify)
+            {
+                HWND Candidate = NULL;
+
+                while ((Candidate = FindWindowExW(NULL, Candidate, NULL, NULL)) != NULL && !Notify)
+                {
+                    if (GetWindowThreadProcessId(Candidate, NULL) == GetWindowThreadProcessId(Tray, NULL))
+                        Notify = FindWindowExW(Candidate, NULL, L"TrayNotifyWnd", NULL);
+                }
+            }
+            Panel = Notify ? GetAncestor(Notify, GA_ROOT) : NULL;
+            Scrim = FindWindowW(L"PlasmaTaskbarScrim", NULL);
+            ok(!GetUpdateRect(Tray, &Pending, FALSE),
+               "Settling the switch to floating left the taskbar to repaint later at %ld,%ld-%ld,%ld\n", Pending.left,
+               Pending.top, Pending.right, Pending.bottom);
+            ok(!Panel || Panel == Tray || !GetUpdateRect(Panel, &Pending, FALSE),
+               "Settling the switch to floating left the tray panel to repaint later at %ld,%ld-%ld,%ld\n",
+               Pending.left, Pending.top, Pending.right, Pending.bottom);
+            ok(!Notify || !GetUpdateRect(Notify, &Pending, FALSE),
+               "Settling the switch to floating left the tray icons to repaint later at %ld,%ld-%ld,%ld\n",
+               Pending.left, Pending.top, Pending.right, Pending.bottom);
+            ok(Scrim && IsWindowVisible(Scrim), "Settling the switch to floating leaves no scrim shown\n");
+        }
+        trace("Floating settle: taskbar resized at %ld, cross-fade hidden at %ld of %ld\n", Resized, Hidden,
+              Events->Count);
+    }
+    RemovePropW(Tray, LNT_TEST_EVENT_PROP);
+    if (Found.Plate)
+        RemovePropW(Found.Plate, LNT_TEST_EVENT_PROP);
+    if (Found.Capsule)
+        RemovePropW(Found.Capsule, LNT_TEST_EVENT_PROP);
+    if (Events)
+        UnmapViewOfFile(Events);
+    if (Mapping)
+        CloseHandle(Mapping);
+    if (Hold)
+        FreeLibrary(Hold);
+}
+
+static VOID
+TestTaskbarDockSettleGap(HWND Tray, HWND Window, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC RecordProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "RecordEventHook") : NULL;
+    HANDLE Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(LNT_TEST_EVENTS),
+                                        LNT_TEST_EVENT_MAPPING);
+    LNT_TEST_EVENTS *Events = Mapping ? MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Events)) : NULL;
+    LONG Bottom = Monitor->rcMonitor.bottom, Resized = -1, Painted = -1, Hidden = -1;
+    DOCK_GLASS Found = { Monitor->rcMonitor.right - Monitor->rcMonitor.left, NULL, NULL };
+    HHOOK Hook = NULL;
+
+    ok(RecordProc && Events, "The message recorder of lnttheme_hold.dll could not be set up\n");
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(50, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    ok(SendMessageW(Tray, WM_APP + 0x105, 750, 0) != 0, "The switch to solid took no animation progress\n");
+    EnumWindows(FindDockGlass, (LPARAM)&Found);
+    ok(Found.Plate != NULL, "The switch to solid shows no plate glass\n");
+    if (RecordProc && Events && Found.Plate)
+    {
+        Events->Count = 0;
+        SetPropW(Tray, LNT_TEST_EVENT_PROP, (HANDLE)1);
+        SetPropW(Found.Plate, LNT_TEST_EVENT_PROP, (HANDLE)2);
+        Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, RecordProc, Hold, GetWindowThreadProcessId(Tray, NULL));
+        ok(Hook != NULL, "The message recorder could not be hooked, error %lu\n", GetLastError());
+    }
+    if (Hook)
+    {
+        ok(SendMessageW(Tray, WM_APP + 0x105, 1000, 0) != 0, "The switch to solid did not settle\n");
+        UnhookWindowsHookEx(Hook);
+        for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+        {
+            const LNT_TEST_EVENT *Event = &Events->Events[i];
+
+            if (Event->Tag == 1 && !Event->Child && Event->Message == WM_SIZE)
+                Resized = i;
+            else if (Event->Tag == 1 && Event->Child && Event->Message == WM_PAINT && Resized >= 0 && Painted < Resized)
+                Painted = i;
+            else if (Event->Tag == 2 && !Event->Child && Event->Message == WM_WINDOWPOSCHANGED && !Event->Visible &&
+                     Hidden < 0)
+                Hidden = i;
+        }
+        ok(Resized >= 0 && Hidden >= 0 && Painted > Resized && Painted < Hidden,
+           "Settling the switch to solid resized the taskbar at message %ld, hid the plate glass at %ld and painted the "
+           "taskbar's controls at %ld, so a frame shows the unpainted taskbar without its plate\n", Resized, Hidden,
+           Painted);
+    }
+    RemovePropW(Tray, LNT_TEST_EVENT_PROP);
+    if (Found.Plate)
+        RemovePropW(Found.Plate, LNT_TEST_EVENT_PROP);
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+    if (Events)
+        UnmapViewOfFile(Events);
+    if (Mapping)
+        CloseHandle(Mapping);
+    if (Hold)
+        FreeLibrary(Hold);
+}
+
+static VOID
+SetDockWallpaper(HWND Tray, PCWSTR Temp, COLORREF Color)
+{
+    WCHAR Path[MAX_PATH];
+
+    wsprintfW(Path, L"%slntdock%06lx.bmp", Temp, (ULONG)Color);
+    ok(WriteSolidWallpaper(Path, Color) && SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_UPDATEINIFILE),
+       "The 0x%06lx wallpaper could not be set\n", (ULONG)Color);
+    SendMessageW(Tray, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
+}
+
+static VOID
+CheckDockGlassTint(HWND Tray, PCSTR Scene, COLORREF Tint, ULONG Alpha, ULONG_PTR Key)
+{
+    ULONG_PTR Colorization = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLORIZATION) - 1;
+    ULONG_PTR Opacity = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_OPACITY) - 1;
+
+    ok(Colorization == Tint && Opacity == Alpha && (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLOR) == Key,
+       "%s the dock glass tints 0x%06Ix at opacity %Iu over key 0x%06Ix instead of 0x%06lx at %lu over 0x%06Ix\n",
+       Scene, Colorization, Opacity, (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLOR) - 1, (ULONG)Tint, Alpha,
+       Key - 1);
+}
+
+static VOID
+TestTaskbarDockAdaptive(HWND Tray)
+{
+    static const char Adaptive[] = "[BlurBehindEffect]\nenabled=true\n\n[LiberNT:Glass]\nsaturation=1.7\n"
+                                   "widgets/panel-background=40\ntint-l0=0.5\ntint-l1=1\ntint-a0=0.4\ntint-a1=0.8\n"
+                                   "tint-chroma=0\ntint-hue=0\n";
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC HoldProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "HoldMessagesHook") : NULL;
+    WCHAR Settings[MAX_PATH], Saved[MAX_PATH] = L"", Temp[MAX_PATH], Path[MAX_PATH];
+    BOOL Animate = TRUE, Still = FALSE, Composited = FALSE;
+    ULONG_PTR Key;
+    HHOOK Hook = NULL;
+
+    if (FAILED(DwmIsCompositionEnabled(&Composited)) || !Composited)
+    {
+        skip("The adaptive dock glass needs desktop composition\n");
+        return;
+    }
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE\\plasma\\desktoptheme\\lnttest\\plasmarc", Settings,
+                              _countof(Settings));
+    GetTempPathW(_countof(Temp), Temp);
+    SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Saved), Saved, 0);
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Animate, 0);
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)Still, 0);
+    ok(WriteFile2(Settings, Adaptive, sizeof(Adaptive) - 1), "The adaptive style settings could not be written\n");
+    SetDockWallpaper(Tray, Temp, RGB(0, 0, 0));
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    Key = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLOR);
+    ok(Key != 0, "The floating dock has no glass key\n");
+    CheckDockGlassTint(Tray, "Over a black wallpaper", RGB(99, 99, 99), 102, Key);
+    SetDockWallpaper(Tray, Temp, RGB(128, 128, 128));
+    CheckDockGlassTint(Tray, "Over a mid grey wallpaper", RGB(174, 174, 174), 153, Key);
+    SetDockWallpaper(Tray, Temp, RGB(255, 255, 255));
+    CheckDockGlassTint(Tray, "Over a white wallpaper", RGB(255, 255, 255), 204, Key);
+
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)TRUE, 0);
+    if (HoldProc)
+    {
+        SetPropW(Tray, L"LiberNT.Test.HoldTimers", (HANDLE)1);
+        Hook = SetWindowsHookExW(WH_GETMESSAGE, HoldProc, Hold, GetWindowThreadProcessId(Tray, NULL));
+    }
+    ok(Hook != NULL, "The dock timers could not be held, error %lu\n", GetLastError());
+    if (Hook)
+    {
+        SetDockWallpaper(Tray, Temp, RGB(0, 0, 0));
+        CheckDockGlassTint(Tray, "Right after the wallpaper turned black", RGB(255, 255, 255), 204, Key);
+        ok(SendMessageW(Tray, WM_APP + 0x107, 500, 0) != 0, "The dock glass started no transition\n");
+        CheckDockGlassTint(Tray, "Halfway through the 420 ms transition", RGB(174, 174, 174), 153, Key);
+        ok(SendMessageW(Tray, WM_APP + 0x107, 1000, 0) != 0, "The dock glass transition ended early\n");
+        CheckDockGlassTint(Tray, "At the end of the transition", RGB(99, 99, 99), 102, Key);
+        ok(SendMessageW(Tray, WM_APP + 0x107, 500, 0) == 0, "The settled dock glass still takes transition steps\n");
+        UnhookWindowsHookEx(Hook);
+    }
+    RemovePropW(Tray, L"LiberNT.Test.HoldTimers");
+    if (Hold)
+        FreeLibrary(Hold);
+
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)Animate, 0);
+    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Saved, SPIF_UPDATEINIFILE);
+    WriteFile2(Settings, TaskbarGlassSettings, sizeof(TaskbarGlassSettings) - 1);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
+    for (UINT i = 0; i < 3; i++)
+    {
+        static const COLORREF Colors[3] = { RGB(0, 0, 0), RGB(128, 128, 128), RGB(255, 255, 255) };
+
+        wsprintfW(Path, L"%slntdock%06lx.bmp", Temp, (ULONG)Colors[i]);
+        DeleteFileW(Path);
+    }
+}
+
+static VOID
+TestTaskbarDockMotion(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
+{
+    static const UINT Steps[] = { 0, 250, 500, 750, 1000 };
+    HWND Window, Notify = NULL, Panel = NULL, TaskSwitch = NULL;
+    LONG Bottom = Monitor->rcMonitor.bottom;
+    UINT ShellHook = RegisterWindowMessageW(L"SHELLHOOK");
+    HANDLE Glass, Tint;
+    BOOL Composited = FALSE;
+
+    if (FAILED(DwmIsCompositionEnabled(&Composited)) || !Composited)
+    {
+        skip("The cross-fade needs desktop composition\n");
+        return;
+    }
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    EnumChildWindows(Tray, FindTaskSwitch, (LPARAM)&TaskSwitch);
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    Panel = Notify ? GetAncestor(Notify, GA_ROOT) : NULL;
+    Glass = GetPropW(Tray, DWM_PROP_BACKDROP_GLASS);
+    Tint = GetPropW(Tray, DWM_PROP_BACKDROP_COLOR);
+    ok(Glass != NULL && Tint != NULL, "The floating dock has no theme glass to cross-fade\n");
+    Window = CreateWindowExW(0, L"STATIC", L"Dock motion", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40,
+                             Bottom - MulDiv(100, Dpi, 96) - 200, 300, 200, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "The test window could not be created\n");
+    SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Window);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    ok(SendMessageW(Tray, WM_APP + 0x106, TRUE, 0) == FALSE, "The dock animation was already held\n");
+
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(50, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    for (UINT i = 0; i < _countof(Steps); i++)
+        CheckDockMotion(Tray, Panel, Monitor, Dpi, TRUE, Steps[i], Glass, Tint);
+
+    SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    for (UINT i = 0; i < _countof(Steps); i++)
+        CheckDockMotion(Tray, Panel, Monitor, Dpi, FALSE, Steps[i], Glass, Tint);
+
+    TestTaskbarDockSettleGap(Tray, Window, Monitor, Dpi);
+    TestTaskbarDockFloatSettle(Tray, Window, Monitor, Dpi);
+    TestTaskbarDockStepHold(Tray, Panel, Window, Monitor, Dpi);
+
+    ok(SendMessageW(Tray, WM_APP + 0x106, FALSE, 0) == TRUE, "The dock animation hold was lost\n");
+    DestroyWindow(Window);
+    SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Window);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+}
+
+static struct
+{
+    HWND Tray;
+    HWND Scrim;
+    HWND Panel;
+    HANDLE Ready;
+    HANDLE Recorded;
+    LONG Armed;
+    LONG Seen;
+    BOOL Rounded;
+    BOOL ScrimShown;
+    BOOL PanelSolid;
+} WorkAreaProbe;
+
+static LRESULT CALLBACK
+WorkAreaProbeProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA && InterlockedCompareExchange(&WorkAreaProbe.Armed, 0, 0) &&
+        !InterlockedCompareExchange(&WorkAreaProbe.Seen, 0, 0))
+    {
+        WorkAreaProbe.Rounded = GetPropW(WorkAreaProbe.Tray, DWM_PROP_CORNER_RADIUS) != NULL;
+        WorkAreaProbe.ScrimShown = IsWindowVisible(WorkAreaProbe.Scrim);
+        WorkAreaProbe.PanelSolid = GetPropW(WorkAreaProbe.Panel, L"LiberNT.Shell.TrayPanelSolid") != NULL;
+        InterlockedExchange(&WorkAreaProbe.Seen, 1);
+        SetEvent(WorkAreaProbe.Recorded);
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static DWORD WINAPI
+WorkAreaProbeThread(PVOID Parameter)
+{
+    MSG Message;
+    HWND Probe = CreateWindowExW(0, L"LntWorkAreaProbe", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+
+    SetEvent(WorkAreaProbe.Ready);
+    while (Probe && GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    if (Probe)
+        DestroyWindow(Probe);
+    return 0;
+}
+
+static BOOL
+ReadLayerColumn(HWND Window, LONG x, PULONG Top, PULONG Middle, PULONG Bottom)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER) } };
+    RECT Rect;
+    PULONG Bits = NULL;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    LONG Width, Height;
+    BOOL Printed = FALSE;
+
+    GetWindowRect(Window, &Rect);
+    Width = Rect.right - Rect.left;
+    Height = Rect.bottom - Rect.top;
+    Info.bmiHeader.biWidth = Width;
+    Info.bmiHeader.biHeight = -Height;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (Bitmap && Bits && x < Width && Height > 2)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        Printed = PrintWindow(Window, Memory, 0);
+        GdiFlush();
+        *Top = Bits[x];
+        *Middle = Bits[(Height / 2) * Width + x];
+        *Bottom = Bits[(Height - 1) * Width + x];
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Printed;
+}
+
+static VOID
+TestTaskbarDockScrim(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HWND Scrim, Next, Window;
+    RECT Rect;
+    ULONG Top = 0, Middle = 0, Bottom = 0;
+    LONG Edge = Monitor->rcMonitor.bottom;
+    MONITORINFO Now = { sizeof(Now) };
+    BOOL Animate = SetPopupAnimations(FALSE);
+
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    Scrim = FindWindowW(L"PlasmaTaskbarScrim", NULL);
+    ok(Scrim != NULL && IsWindowVisible(Scrim), "The floating dock shows no bottom scrim\n");
+    if (!Scrim)
+    {
+        SetPopupAnimations(Animate);
+        return;
+    }
+    GetWindowRect(Scrim, &Rect);
+    GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTOPRIMARY), &Now);
+    ok(Rect.left == Monitor->rcMonitor.left && Rect.right == Monitor->rcMonitor.right && Rect.bottom == Edge &&
+           Rect.top == Now.rcWork.bottom && Rect.top < Rect.bottom,
+       "The scrim covers %ld,%ld-%ld,%ld instead of only the bar below the work area at %ld\n", Rect.left, Rect.top,
+       Rect.right, Rect.bottom, Now.rcWork.bottom);
+    ok((GetWindowLongW(Scrim, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ==
+           (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+       "The scrim's extended style 0x%lx does not let the pointer through\n", GetWindowLongW(Scrim, GWL_EXSTYLE));
+    for (Next = GetWindow(Tray, GW_HWNDNEXT); Next && Next != Scrim; Next = GetWindow(Next, GW_HWNDNEXT))
+        ;
+    ok(Next == Scrim, "The scrim is not below the dock\n");
+    ok(ReadLayerColumn(Scrim, 10, &Top, &Middle, &Bottom) && (Top >> 24) <= 1 && (Top & 0x00FFFFFF) == 0 &&
+           abs((LONG)(Middle >> 24) - 0x40) <= 1 && (Middle & 0x00FFFFFF) == 0 && abs((LONG)(Bottom >> 24) - 0x80) <= 1 &&
+           (Bottom & 0x00FFFFFF) == 0,
+       "The scrim is 0x%08lx 0x%08lx 0x%08lx at its top, middle and bottom instead of the spec's fade to #00000080\n",
+       Top, Middle, Bottom);
+
+    {
+        WNDCLASSW Class = { 0, WorkAreaProbeProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"LntWorkAreaProbe" };
+        HWND Notify = NULL;
+        HANDLE Thread;
+        DWORD ThreadId = 0;
+
+        RegisterClassW(&Class);
+        EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+        ZeroMemory(&WorkAreaProbe, sizeof(WorkAreaProbe));
+        WorkAreaProbe.Tray = Tray;
+        WorkAreaProbe.Scrim = Scrim;
+        WorkAreaProbe.Panel = Notify ? GetAncestor(Notify, GA_ROOT) : NULL;
+        WorkAreaProbe.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+        WorkAreaProbe.Recorded = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Thread = CreateThread(NULL, 0, WorkAreaProbeThread, NULL, 0, &ThreadId);
+        WaitForSingleObject(WorkAreaProbe.Ready, INFINITE);
+        InterlockedExchange(&WorkAreaProbe.Armed, 1);
+        Window = CreateWindowExW(0, L"STATIC", L"Scrim touch", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40,
+                                 Edge - MulDiv(50, Dpi, 96) - 200, 300, 200, NULL, NULL, NULL, NULL);
+        SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+        WaitForSingleObject(WorkAreaProbe.Recorded, INFINITE);
+        ok(InterlockedCompareExchange(&WorkAreaProbe.Seen, 0, 0) && !WorkAreaProbe.Rounded && !WorkAreaProbe.ScrimShown &&
+               WorkAreaProbe.PanelSolid,
+           "When the solid taskbar announced its work area (%ld) the dock was still rounded (%d), the scrim shown (%d) "
+           "or the tray not solid (%d)\n", WorkAreaProbe.Seen, WorkAreaProbe.Rounded, WorkAreaProbe.ScrimShown,
+           WorkAreaProbe.PanelSolid);
+        InterlockedExchange(&WorkAreaProbe.Armed, 0);
+        PostThreadMessageW(ThreadId, WM_QUIT, 0, 0);
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+        CloseHandle(WorkAreaProbe.Ready);
+        CloseHandle(WorkAreaProbe.Recorded);
+        UnregisterClassW(L"LntWorkAreaProbe", GetModuleHandleW(NULL));
+    }
+    GetWindowRect(Tray, &Rect);
+    ok(!IsWindowVisible(Scrim) && Rect.bottom == Edge,
+       "The solid taskbar at %ld,%ld-%ld,%ld keeps the scrim (shown %d)\n", Rect.left, Rect.top, Rect.right, Rect.bottom,
+       IsWindowVisible(Scrim));
+    DestroyWindow(Window);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(IsWindowVisible(Scrim) && Edge - Rect.bottom == MulDiv(8, Dpi, 96),
+       "The scrim %p (shown %d, now %p shown %d) did not come back with the floating dock at %ld,%ld-%ld,%ld\n", Scrim,
+       IsWindowVisible(Scrim), FindWindowW(L"PlasmaTaskbarScrim", NULL),
+       IsWindowVisible(FindWindowW(L"PlasmaTaskbarScrim", NULL)), Rect.left, Rect.top, Rect.right, Rect.bottom);
+
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    ok(!IsWindow(Scrim) || !IsWindowVisible(Scrim), "A filling panel keeps the dock's scrim\n");
+    SetPopupAnimations(Animate);
+}
+
+static VOID
+TestTaskbarDockLayoutLight(HWND Tray, HKEY Key, const MONITORINFO *Monitor, UINT Dpi)
+{
+    static const char LightColors[] = "[Colors:Window]\nBackgroundNormal=240,240,240\nForegroundNormal=20,20,20\n\n"
+                                      "[General]\nName=Light Test\n";
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[MAX_PATH];
+    BOOL Had = ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Saved, sizeof(Saved));
+    DWORD Scheme = DwmSettingsReadColorScheme();
+    LONG Bottom = Monitor->rcMonitor.bottom;
+    HWND Window, Notify = NULL, Clock = NULL;
+    SURFACE_INK Ink = { 0 };
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\color-schemes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\color-schemes\\LntLight.colors", Root);
+    ok(WriteFile2(Path, LightColors, sizeof(LightColors) - 1), "The light colour scheme could not be written\n");
+    WriteLayoutThemeScheme(Root, L"org.lnttest.docklight",
+                           "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\n"
+                           "dock.lengthMode = \"fit\"\ndock.height = 60\ndock.addWidget(\"org.kde.plasma.icontasks\")\n\n"
+                           "var tray = new Panel\ntray.location = \"bottom\"\ntray.alignment = \"right\"\n"
+                           "tray.lengthMode = \"fit\"\ntray.height = 60\ntray.addWidget(\"org.kde.plasma.systemtray\")\n"
+                           "tray.addWidget(\"org.kde.plasma.digitalclock\")\n",
+                           "LntLight");
+    DwmSettingsWriteColorScheme(DWM_COLOR_SCHEME_DARK);
+    RegDeleteValueW(Key, LNT_THEME_VALUE_STYLE);
+    SetGlobalThemeValue(NULL);
+    SetLayoutValue(L"org.lnttest.docklight");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    Window = CreateWindowExW(0, L"STATIC", L"Dock light", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40,
+                             Bottom - MulDiv(50, Dpi, 96) - 200, 300, 200, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "The test window could not be created\n");
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    if (Notify)
+        Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+    ok(Clock && ReadSurfaceInk(Clock, MulDiv(8 + 16, Dpi, 96), &Ink) && Ink.Brightest < 0x40,
+       "In dark system mode the clock on the light layout style's solid plate is drawn up to %lu instead of in dark "
+       "text\n",
+       Ink.Brightest);
+    DestroyWindow(Window);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    DwmSettingsWriteColorScheme(Scheme);
+    SetLayoutValue(Had ? Saved : NULL);
+    RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+}
+
+static VOID
+TestTaskbarDockAnyAppearance(HWND Tray, HKEY Key, const MONITORINFO *Monitor, UINT Dpi)
+{
+    WCHAR Saved[MAX_PATH];
+    BOOL Had = ReadSelectionValue(LNT_THEME_VALUE_LAYOUT, Saved, sizeof(Saved)), Composited = FALSE;
+    LONG Screen = Monitor->rcMonitor.right - Monitor->rcMonitor.left;
+    RECT Rect;
+
+    RegDeleteValueW(Key, LNT_THEME_VALUE_STYLE);
+    SetGlobalThemeValue(NULL);
+    SetLayoutValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left < Screen && Rect.bottom - Rect.top == MulDiv(60, Dpi, 96) &&
+           Monitor->rcMonitor.bottom - Rect.bottom == MulDiv(8, Dpi, 96) &&
+           abs((Rect.left - Monitor->rcMonitor.left) - (Monitor->rcMonitor.right - Rect.right)) <= 1,
+       "The dock layout without a Plasma style gave a taskbar at %ld,%ld-%ld,%ld instead of the floating dock\n",
+       Rect.left, Rect.top, Rect.right, Rect.bottom);
+    if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+    {
+        ULONG_PTR Tint = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLORIZATION) - 1;
+        ULONG_PTR Opacity = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_OPACITY) - 1;
+
+        ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS) == DWM_BACKDROP_GLASS(40, 170) &&
+               abs((INT)GetRValue(Tint) - 0x33) <= 1 && abs((INT)GetGValue(Tint) - 0x66) <= 1 &&
+               abs((INT)GetBValue(Tint) - 0x99) <= 1 && abs((INT)Opacity - 128) <= 1,
+           "Without a Plasma style the dock glass is 0x%Ix with tint 0x%06Ix at %Iu instead of the layout package's "
+           "panel-background (blur 40, saturation 1.7, #336699 at 0.5)\n",
+           (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS), Tint, Opacity);
+    }
+    SetLayoutValue(Had ? Saved : NULL);
+    RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+}
+
+static COLORREF
+CountLogoPixels(HDC Dc, LONG Cell, COLORREF Back, COLORREF Color, PLONG Count)
+{
+    COLORREF Seen[64];
+    LONG Hits[64], x, y;
+    UINT Used = 0, i, Best = 0;
+
+    *Count = 0;
+    for (y = Cell / 4; y < Cell - Cell / 4; y++)
+    {
+        for (x = Cell / 4; x < Cell - Cell / 4; x++)
+        {
+            COLORREF Pixel = GetPixel(Dc, x, y);
+
+            if (Color != CLR_INVALID)
+            {
+                *Count += Pixel == Color;
+                continue;
+            }
+            if (Pixel == Back)
+                continue;
+            for (i = 0; i < Used && Seen[i] != Pixel; i++)
+                ;
+            if (i == Used && Used < _countof(Seen))
+            {
+                Seen[Used] = Pixel;
+                Hits[Used++] = 0;
+            }
+            if (i < Used)
+                Hits[i]++;
+        }
+    }
+    if (Color != CLR_INVALID)
+        return Color;
+    for (i = 1; i < Used; i++)
+        Best = Hits[i] > Hits[Best] ? i : Best;
+    if (Used == 0)
+        return CLR_INVALID;
+    *Count = Hits[Best];
+    return Seen[Best];
+}
+
+static VOID
+TestTaskbarDockStart(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
+{
+    RECT Rect, Work, Edit;
+    HWND Menu, Search;
+    POINT Cursor, Center;
+    LONG Height, Width, Field;
+
+    HWND Start = FindWindowExW(Tray, NULL, L"Button", NULL);
+    LONG Cell = MulDiv(48, Dpi, 96), Edge = MulDiv(1, Dpi, 96), Corner = MulDiv(2, Dpi, 96);
+    POINT Probe[4] = { { Edge, Cell / 2 }, { Cell / 2, Edge }, { Cell - 1 - Edge, Cell / 2 }, { Corner, Corner } };
+    COLORREF Plain[4], Hover[4], Open[4], Logo = CLR_INVALID;
+    LONG LogoPlain = 0, LogoHover = 0, LogoOpen = 0;
+    HDC Dc;
+    UINT i;
+
+    ok(Start && GetClientRect(Start, &Rect) && Rect.right == Cell && Rect.bottom == Cell,
+       "The Start button of the dock is %ldx%ld instead of the spec's %ld pixel cell\n", Rect.right, Rect.bottom, Cell);
+    if (!Start)
+        return;
+    SendMessageW(Start, WM_MOUSELEAVE, 0, 0);
+    RedrawWindow(Start, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    Dc = GetDC(Start);
+    for (i = 0; i < _countof(Probe); i++)
+        Plain[i] = GetPixel(Dc, Probe[i].x, Probe[i].y);
+    Logo = CountLogoPixels(Dc, Cell, Plain[0], CLR_INVALID, &LogoPlain);
+    ReleaseDC(Start, Dc);
+    GetCursorPos(&Cursor);
+    Center.x = Cell / 2;
+    Center.y = Cell / 2;
+    ClientToScreen(Start, &Center);
+    ok(WindowFromPoint(Center) == Start, "The Start button is not the window under the centre of its cell\n");
+    if (WindowFromPoint(Center) != Start)
+        return;
+    /* Only the hardware move makes the button the tracked window: a sent WM_MOUSEMOVE would post a WM_MOUSELEAVE */
+    SetCursorPos(Center.x + 1, Center.y);
+    SetCursorPos(Center.x, Center.y);
+    while (!(SendMessageW(Start, BM_GETSTATE, 0, 0) & BST_HOT))
+        ;
+    RedrawWindow(Start, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    Dc = GetDC(Start);
+    for (i = 0; i < _countof(Probe); i++)
+        Hover[i] = GetPixel(Dc, Probe[i].x, Probe[i].y);
+    CountLogoPixels(Dc, Cell, Plain[0], Logo, &LogoHover);
+    ReleaseDC(Start, Dc);
+    SetCursorPos(Cursor.x, Cursor.y);
+    SendMessageW(Start, WM_MOUSELEAVE, 0, 0);
+    ok(Hover[0] == RGB(0, 255, 0) && Hover[1] == RGB(0, 255, 0) && Hover[2] == RGB(0, 255, 0) &&
+           Hover[3] == RGB(0, 255, 0),
+       "The hovered Start button shows 0x%06lx 0x%06lx 0x%06lx inside its cell edges and 0x%06lx at its corner (was "
+       "0x%06lx) instead of the style's task hover frame over its whole %ld pixel cell\n", Hover[0], Hover[1], Hover[2],
+       Hover[3], Plain[0], Cell);
+    ok(LogoPlain > 0 && LogoHover == LogoPlain,
+       "The hovered Start button shows %ld of the logo's %ld 0x%06lx pixels instead of keeping its icon\n", LogoHover,
+       LogoPlain, Logo);
+
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Menu = FindWindowW(L"StartMenu2", NULL);
+    ok(Menu && IsWindowVisible(Menu), "The Start button of the dock did not open the Start menu\n");
+    if (!Menu || !IsWindowVisible(Menu))
+        return;
+    RedrawWindow(Start, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    Dc = GetDC(Start);
+    for (i = 0; i < _countof(Probe); i++)
+        Open[i] = GetPixel(Dc, Probe[i].x, Probe[i].y);
+    CountLogoPixels(Dc, Cell, Plain[0], Logo, &LogoOpen);
+    ReleaseDC(Start, Dc);
+    ok(Open[0] == RGB(255, 128, 0) && Open[1] == RGB(255, 128, 0) && Open[2] == RGB(255, 128, 0) &&
+           Open[3] == RGB(255, 128, 0),
+       "The Start button with its menu open shows 0x%06lx 0x%06lx 0x%06lx inside its cell edges and 0x%06lx at its "
+       "corner (was 0x%06lx) instead of the style's task focus frame over its whole %ld pixel cell\n", Open[0], Open[1],
+       Open[2], Open[3], Plain[0], Cell);
+    ok(LogoPlain > 0 && LogoOpen == LogoPlain,
+       "The Start button with its menu open shows %ld of the logo's %ld 0x%06lx pixels instead of keeping its icon\n",
+       LogoOpen, LogoPlain, Logo);
+    GetWindowRect(Menu, &Rect);
+    Width = Rect.right - Rect.left;
+    Height = min(MulDiv(724, Dpi, 96), Work.bottom - Monitor->rcMonitor.top - MulDiv(24, Dpi, 96));
+    ok(Width == MulDiv(660, Dpi, 96) && Rect.bottom - Rect.top == Height,
+       "The Start menu of the dock is %ldx%ld instead of the spec's %dx%ld\n", Width, Rect.bottom - Rect.top,
+       MulDiv(660, Dpi, 96), Height);
+    ok(abs((Rect.left - Monitor->rcMonitor.left) - (Monitor->rcMonitor.right - Rect.right)) <= 1,
+       "The Start menu of the dock is not centred: %ld left and %ld right\n", Rect.left - Monitor->rcMonitor.left,
+       Monitor->rcMonitor.right - Rect.right);
+    ok(Work.bottom - Rect.bottom == MulDiv(4, Dpi, 96),
+       "The Start menu ends %ld pixels above the dock band instead of the spec's 4 pixel flyout gap\n",
+       Work.bottom - Rect.bottom);
+    Search = FindWindowExW(Menu, NULL, L"EDIT", NULL);
+    ok(Search != NULL, "The Start menu of the dock has no search field\n");
+    if (Search)
+    {
+        GetWindowRect(Search, &Edit);
+        MapWindowPoints(NULL, Menu, (LPPOINT)&Edit, 2);
+        Field = MulDiv(8, Dpi, 96) + MulDiv(40, Dpi, 96) / 2;
+        ok(Edit.left == MulDiv(8, Dpi, 96) + MulDiv(13, Dpi, 96) + MulDiv(20, Dpi, 96) + MulDiv(8, Dpi, 96) &&
+               Edit.right == Width - MulDiv(8, Dpi, 96) - MulDiv(13, Dpi, 96) &&
+               abs((Edit.top + Edit.bottom) / 2 - Field) <= 1,
+           "The search text spans %ld-%ld around %ld instead of the spec's 40 pixel pill 8 pixels in, after its 20 "
+           "pixel icon\n", Edit.left, Edit.right, (Edit.top + Edit.bottom) / 2);
+    }
+    SendMessageW(Menu, WM_ACTIVATE, WA_INACTIVE, 0);
+}
+
+static COLORREF g_BackdropFill;
+
+static LRESULT CALLBACK
+BackdropFillProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+    {
+        HBRUSH Brush = CreateSolidBrush(g_BackdropFill);
+        RECT Rect;
+
+        GetClientRect(Window, &Rect);
+        FillRect((HDC)wParam, &Rect, Brush);
+        DeleteObject(Brush);
+        return 1;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static HWND
+CreateBackdropFill(const RECT *Rect)
+{
+    WNDCLASSW Class = { 0 };
+    HWND Window;
+
+    Class.lpfnWndProc = BackdropFillProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LntBackdropFill";
+    RegisterClassW(&Class);
+    g_BackdropFill = RGB(0, 0, 0);
+    Window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, Class.lpszClassName, L"", WS_POPUP, Rect->left,
+                             Rect->top, Rect->right - Rect->left, Rect->bottom - Rect->top, NULL, NULL,
+                             Class.hInstance, NULL);
+    if (Window)
+        ShowWindow(Window, SW_SHOWNOACTIVATE);
+    return Window;
+}
+
+static LONG
+ColorMove(COLORREF First, COLORREF Second)
+{
+    LONG Red = labs((LONG)GetRValue(First) - (LONG)GetRValue(Second));
+    LONG Green = labs((LONG)GetGValue(First) - (LONG)GetGValue(Second));
+    LONG Blue = labs((LONG)GetBValue(First) - (LONG)GetBValue(Second));
+
+    return max(Red, max(Green, Blue));
+}
+
+static VOID
+ReadOverBackdrop(HWND Backdrop, COLORREF Fill, HWND Surface, const POINT *Points, COLORREF *Colors, UINT Count)
+{
+    HDC Screen;
+    UINT i;
+
+    g_BackdropFill = Fill;
+    RedrawWindow(Backdrop, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    DwmFlush();
+    Screen = GetDC(NULL);
+    for (i = 0; i < Count; i++)
+    {
+        POINT Point = Points[i];
+
+        ClientToScreen(Surface, &Point);
+        Colors[i] = GetPixel(Screen, Point.x, Point.y);
+    }
+    ReleaseDC(NULL, Screen);
+}
+
+static VOID
+CheckTileTranslucency(HWND Backdrop, HWND Surface, POINT Glass, POINT Tile, PCSTR Name)
+{
+    POINT Points[2] = { Glass, Tile };
+    COLORREF Black[2], White[2];
+    LONG GlassMove, TileMove;
+
+    ReadOverBackdrop(Backdrop, RGB(0, 0, 0), Surface, Points, Black, 2);
+    ReadOverBackdrop(Backdrop, RGB(255, 255, 255), Surface, Points, White, 2);
+    GlassMove = ColorMove(Black[0], White[0]);
+    TileMove = ColorMove(Black[1], White[1]);
+    ok(GlassMove > 20, "The glass of the %s does not show the backdrop: 0x%06lx over black, 0x%06lx over white\n", Name,
+       Black[0], White[0]);
+    ok(GlassMove > 20 && TileMove * 10 >= GlassMove * 9,
+       "The %s tile moves %ld levels with the backdrop where its glass moves %ld, instead of the spec's translucent "
+       "--fill-tile (0x%06lx over black, 0x%06lx over white)\n", Name, TileMove, GlassMove, Black[1], White[1]);
+}
+
+static VOID
+TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
+{
+    WNDCLASSW Class = { 0 };
+    HWND Flyout, Popup, Session;
+    RECT Rect, Work;
+    LONG Width, Height, Tiles, Display;
+
+    Class.lpfnWndProc = MediaSessionProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LiberNTMediaSession";
+    RegisterClassW(&Class);
+    Session = CreateWindowExW(0, Class.lpszClassName, L"Blue Hour\nLiber Ensemble", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL,
+                              Class.hInstance, NULL);
+    ok(Session != NULL, "The media session could not be created\n");
+    if (Session)
+    {
+        SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+        SetPropW(Session, L"LiberNTMediaTick", (HANDLE)(ULONG_PTR)GetTickCount());
+    }
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
+    Flyout = FindWindowW(L"TrayQuickSettingsFlyout", NULL);
+    Popup = FindWindowW(L"PlasmaSystemTray", NULL);
+    ok(!Popup || !IsWindowVisible(Popup), "Win+A over the dock opened the Plasma system tray\n");
+    ok(Flyout && IsWindowVisible(Flyout), "Win+A over the dock did not open the control centre\n");
+    if (Flyout && IsWindowVisible(Flyout))
+    {
+        GetWindowRect(Flyout, &Rect);
+        Width = Rect.right - Rect.left;
+        Height = Rect.bottom - Rect.top;
+        Tiles = MulDiv(12 + 150 + 8 + 80 + 8 + 76 + 8 + 32 + 12, Dpi, 96);
+        Display = MulDiv(80 + 8, Dpi, 96);
+        ok(Width == MulDiv(384, Dpi, 96), "The control centre is %ld pixels wide instead of the spec's 384\n", Width);
+        ok(Monitor->rcMonitor.right - Rect.right == MulDiv(12, Dpi, 96) &&
+               Work.bottom - Rect.bottom == MulDiv(4, Dpi, 96),
+           "The control centre ends %ld from the right and %ld above the dock band instead of the spec's 12 and 4\n",
+           Monitor->rcMonitor.right - Rect.right, Work.bottom - Rect.bottom);
+        ok(Height == Tiles || Height == Tiles + Display,
+           "The control centre is %ld pixels high instead of the spec's tiles, sound and media cards and footer, %ld, "
+           "or %ld with the display card\n", Height, Tiles, Tiles + Display);
+        if (Session)
+        {
+            g_cMediaCommands = 0;
+            ClickClient(Flyout, Width - MulDiv(12 + 12 + 34 + 16, Dpi, 96),
+                        Height - MulDiv(12 + 32 + 8 + 76 - 22 - 16, Dpi, 96));
+            PumpMediaSession(Session);
+            ok(g_cMediaCommands == 1 && g_MediaCommands[0] == APPCOMMAND_MEDIA_PLAY_PAUSE,
+               "The play button of the control centre's media card sent %u commands, the first %u\n", g_cMediaCommands,
+               g_cMediaCommands ? g_MediaCommands[0] : 0);
+        }
+    }
+    SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
+    if (Session)
+        DestroyWindow(Session);
+}
+
+static VOID
+SetSelectionValue(PCWSTR Name, PCWSTR Value)
+{
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    if (Value)
+        RegSetValueExW(Key, Name, 0, REG_SZ, (const BYTE *)Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        RegDeleteValueW(Key, Name);
+    RegCloseKey(Key);
+}
+
+static VOID CALLBACK
+SettingsShownProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+}
+
+static BOOL
+WaitShown(BOOL (*Shown)(PVOID), PVOID Context)
+{
+    HWINEVENTHOOK Hook;
+    DWORD Start = GetTickCount();
+    BOOL Found;
+    MSG Message;
+
+    if (Shown(Context))
+        return TRUE;
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, NULL, SettingsShownProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+    while (!(Found = Shown(Context)))
+    {
+        DWORD Elapsed = GetTickCount() - Start;
+
+        if (Elapsed >= 20000 ||
+            MsgWaitForMultipleObjects(0, NULL, FALSE, 20000 - Elapsed, QS_ALLINPUT) != WAIT_OBJECT_0)
+            break;
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+    if (Hook)
+        UnhookWinEvent(Hook);
+    return Found;
+}
+
+static BOOL
+WindowHidden(PVOID Context)
+{
+    return !IsWindowVisible((HWND)Context);
+}
+
+static VOID
+CheckAdaptiveGlass(HWND Window, PCSTR Name)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN_ACTIVE)(DWORD, HLNTSTYLE *);
+    typedef HRESULT(WINAPI * PFN_LUMA)(HLNTSTYLE, const RECT *, HWND, PULONG);
+    typedef HRESULT(WINAPI * PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTSTYLE);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN_ACTIVE pOpen = Engine ? (PFN_OPEN_ACTIVE)GetProcAddress(Engine, "LntThemeOpenActiveStyle") : NULL;
+    PFN_LUMA pLuma = Engine ? (PFN_LUMA)GetProcAddress(Engine, "LntThemeGetBackdropLuma") : NULL;
+    PFN_ADAPTIVE pAdaptive = Engine ? (PFN_ADAPTIVE)GetProcAddress(Engine, "LntThemeGetAdaptiveGlass") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseStyle") : NULL;
+    HLNTSTYLE Style = NULL;
+    COLORREF Tint = 0;
+    ULONG Luma = 0, Alpha = 0;
+    ULONG_PTR Colorization = (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLORIZATION) - 1;
+    ULONG_PTR Opacity = (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_OPACITY) - 1;
+    RECT Rect;
+
+    ok(pOpen && pLuma && pAdaptive && pClose, "lnttheme.dll misses the adaptive glass exports\n");
+    if (pOpen && pLuma && pAdaptive && pClose && pOpen(LNT_STYLE_TRANSLUCENT, &Style) == S_OK && Style)
+    {
+        GetWindowRect(Window, &Rect);
+        ok(pLuma(Style, &Rect, NULL, &Luma) == S_OK && pAdaptive(Style, L"dialogs/background", Luma, &Tint, &Alpha) == S_OK,
+           "The Earzu style gives no adaptive glass for the %s\n", Name);
+        ok(Colorization == Tint && Opacity == Alpha,
+           "The %s glass tints 0x%06Ix at opacity %Iu instead of the spec's adaptive 0x%06lx at %lu for luma %lu\n", Name,
+           Colorization, Opacity, (ULONG)Tint, Alpha, Luma);
+        pClose(Style);
+    }
+    if (Engine)
+        FreeLibrary(Engine);
+}
+
+static VOID
+CheckEarzuOpenMotion(HWND Window, PCSTR Name, UINT Dpi)
+{
+    ULONG_PTR Request = (ULONG_PTR)GetPropW(Window, DWM_PROP_TRANSITION);
+    ULONG_PTR From = (ULONG_PTR)GetPropW(Window, DWM_PROP_TRANSITION_FROM_LT);
+    LONG FromX = (LONG)(From & 0xFFFF) - 0x8000, FromY = (LONG)((From >> 16) & 0xFFFF) - 0x8000;
+    RECT Rect;
+
+    GetWindowRect(Window, &Rect);
+    ok(((Request >> 16) & 0xFF) * DWM_TRANSITION_UNIT_MS == 300 && (Request & 0xFF) == 0 &&
+           ((Request >> 8) & 0xFF) == 255,
+       "The %s opens over %lu ms from alpha %lu instead of the spec's flyout-in, 300 ms from transparent\n", Name,
+       (ULONG)(((Request >> 16) & 0xFF) * DWM_TRANSITION_UNIT_MS), (ULONG)(Request & 0xFF));
+    ok(From && FromX == Rect.left && FromY == Rect.top + MulDiv(32, Dpi, 96),
+       "The %s slides in from %ld,%ld instead of 32 px below its place %ld,%ld\n", Name, FromX, FromY, Rect.left,
+       Rect.top);
+    ok((ULONG_PTR)GetPropW(Window, DWM_PROP_TRANSITION_CURVE) == DWM_TRANSITION_CURVE(26, 230, 51, 255),
+       "The %s eases with curve 0x%08Ix instead of the spec's --ease-out cubic-bezier(.1, .9, .2, 1)\n", Name,
+       (ULONG_PTR)GetPropW(Window, DWM_PROP_TRANSITION_CURVE));
+}
+
+static VOID
+WriteDockEarzuTheme(VOID)
+{
+    static const char Defaults[] = "[kdeglobals][General]\nColorScheme=Earzu\n\n[plasmarc][Theme]\nname=earzu\n";
+    static const char Layout[] =
+        "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\ndock.lengthMode = \"fit\"\n"
+        "dock.height = 60\ndock.addWidget(\"org.libernt.earzu.start\")\ndock.addWidget(\"org.kde.plasma.icontasks\")\n\n"
+        "var tray = new Panel\ntray.location = \"bottom\"\ntray.alignment = \"right\"\ntray.lengthMode = \"fit\"\n"
+        "tray.height = 52\ntray.addWidget('org.kde.plasma.systemtray')\ntray.addWidget(\"org.kde.plasma.digitalclock\")\n";
+    WCHAR Root[MAX_PATH], Path[MAX_PATH];
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\plasma", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.dockearzu", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.dockearzu\\metadata.json", Root);
+    WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.dockearzu\\contents", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.dockearzu\\contents\\defaults", Root);
+    WriteFile2(Path, Defaults, sizeof(Defaults) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.dockearzu\\contents\\layouts", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.dockearzu\\contents\\layouts\\org.kde.plasma.desktop-layout.js",
+              Root);
+    WriteFile2(Path, Layout, sizeof(Layout) - 1);
+}
+
+static VOID
+TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    static const PCWSTR Names[3] = { LNT_THEME_VALUE_GLOBAL, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_COLORS };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    ANIMATIONINFO Animation = { sizeof(Animation) }, Still = { sizeof(Still), 0 };
+    NOTIFYICONDATAW Data = { sizeof(Data) };
+    WCHAR Saved[3][MAX_PATH];
+    BOOL Had[3];
+    HWND Backdrop, Flyout, Notify = NULL, Clock = NULL, Center, Owner, Start;
+    RECT Work, Behind;
+    UINT i;
+
+    for (i = 0; i < 3; i++)
+        Had[i] = ReadSelectionValue(Names[i], Saved[i], sizeof(Saved[i]));
+    if (Had[0] && pClear)
+        pClear();
+    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Animation), &Animation, 0);
+    ok(SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0), "The window animations could not be turned off\n");
+    WriteDockEarzuTheme();
+    SetSelectionValue(LNT_THEME_VALUE_GLOBAL, L"org.lnttest.dockearzu");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"earzu");
+    SetSelectionValue(LNT_THEME_VALUE_COLORS, L"Earzu");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    SetRect(&Behind, (Work.left + Work.right) / 2, Work.top, Work.right, Work.bottom);
+    Backdrop = CreateBackdropFill(&Behind);
+    ok(Backdrop != NULL, "The backdrop window could not be created\n");
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
+    Flyout = FindWindowW(L"TrayQuickSettingsFlyout", NULL);
+    ok(Flyout && IsWindowVisible(Flyout), "Win+A under Earzu did not open the control centre\n");
+    if (Backdrop && Flyout && IsWindowVisible(Flyout))
+    {
+        POINT Glass = { MulDiv(12 + 176 + 4, Dpi, 96), MulDiv(12 + 60, Dpi, 96) };
+        POINT Tile = { MulDiv(12 + 176 + 8 + 100, Dpi, 96), MulDiv(12 + 6, Dpi, 96) };
+
+        CheckTileTranslucency(Backdrop, Flyout, Glass, Tile, "control centre");
+        CheckEarzuOpenMotion(Flyout, "control centre", Dpi);
+        CheckAdaptiveGlass(Flyout, "control centre");
+    }
+    SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
+
+    Owner = CreateWindowExW(0, L"STATIC", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    Data.hWnd = Owner;
+    Data.uID = 32;
+    Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    lstrcpyW(Data.szTip, L"lnttheme");
+    lstrcpyW(Data.szInfoTitle, L"Backup finished");
+    lstrcpyW(Data.szInfo, L"All files were copied.");
+    ok(Owner && Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    if (Notify)
+        Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+    ok(Clock != NULL, "The Earzu tray has no clock\n");
+    if (Clock)
+    {
+        AllowSetForegroundWindow(ASFW_ANY);
+        SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        Center = FindWindowW(L"TrayNotificationCenter", NULL);
+        ok(Center && IsWindowVisible(Center), "The Earzu clock opened no notification panel\n");
+        if (Backdrop && Center && IsWindowVisible(Center))
+        {
+            POINT Glass = { MulDiv(200, Dpi, 96), MulDiv(12 + 26 + 4, Dpi, 96) };
+            POINT Tile = { MulDiv(348 - 12 - 40, Dpi, 96), MulDiv(12 + 26 + 6 + 2 + 4, Dpi, 96) };
+
+            CheckTileTranslucency(Backdrop, Center, Glass, Tile, "notification panel");
+            CheckEarzuOpenMotion(Center, "notification panel", Dpi);
+            CheckAdaptiveGlass(Center, "notification panel");
+        }
+        if (FindWindowW(L"TrayCalendar", NULL))
+        {
+            CheckEarzuOpenMotion(FindWindowW(L"TrayCalendar", NULL), "calendar panel", Dpi);
+            CheckAdaptiveGlass(FindWindowW(L"TrayCalendar", NULL), "calendar panel");
+        }
+        SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    }
+    if (Owner)
+    {
+        Shell_NotifyIconW(NIM_DELETE, &Data);
+        DestroyWindow(Owner);
+    }
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Start = FindWindowW(L"StartMenu2", NULL);
+    ok(Start && IsWindowVisible(Start), "The Earzu Start button opened no Start menu\n");
+    if (Start && IsWindowVisible(Start))
+    {
+        CheckEarzuOpenMotion(Start, "Start menu", Dpi);
+        CheckAdaptiveGlass(Start, "Start menu");
+        SendMessageW(Start, WM_ACTIVATE, WA_INACTIVE, 0);
+        ok(WaitShown(WindowHidden, Start), "The Earzu Start menu did not close when it lost activation\n");
+    }
+    if (Backdrop)
+        DestroyWindow(Backdrop);
+    for (i = 0; i < 3; i++)
+        SetSelectionValue(Names[i], Had[i] ? Saved[i] : NULL);
+    if (Had[0] && pApply)
+        pApply(Saved[0]);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animation), &Animation, 0);
+}
+
+static BOOL
+SettingsWindowShown(PVOID Context)
+{
+    *(HWND *)Context = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    return *(HWND *)Context != NULL;
+}
+
+static HWND
+WaitSettingsWindow(VOID)
+{
+    HWND Window = NULL;
+
+    WaitShown(SettingsWindowShown, &Window);
+    return Window;
+}
+
+static VOID
+CloseSettingsWindow(HWND Window)
+{
+    DWORD ProcessId = 0;
+    HANDLE Process;
+
+    GetWindowThreadProcessId(Window, &ProcessId);
+    Process = OpenProcess(SYNCHRONIZE, FALSE, ProcessId);
+    PostMessageW(Window, WM_CLOSE, 0, 0);
+    if (Process)
+    {
+        ok(WaitForSingleObject(Process, 20000) == WAIT_OBJECT_0, "The Settings app did not close\n");
+        CloseHandle(Process);
+    }
+}
+
+static VOID
+ApplyTrayTheme(HWND Tray)
+{
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+}
+
+static VOID
+CheckLauncherSettings(HWND Tray, PCWSTR Class, PCSTR Layout)
+{
+    UINT Message = RegisterWindowMessageW(L"LiberNT.Launcher.SettingsPoint");
+    DWORD_PTR Point = 0;
+    HWND Menu, Settings;
+
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Menu = FindWindowW(Class, NULL);
+    ok(Menu && IsWindowVisible(Menu), "The Start button of the %s layout opened no %ls launcher\n", Layout, Class);
+    if (!Menu || !IsWindowVisible(Menu))
+        return;
+    SendMessageTimeoutW(Menu, Message, 0, 0, SMTO_ABORTIFHUNG, 5000, &Point);
+    ok(Point != 0, "The %s launcher shows no Settings entry\n", Layout);
+    if (!Point)
+    {
+        SendMessageW(Menu, WM_KEYDOWN, VK_ESCAPE, 0);
+        return;
+    }
+    ClickClient(Menu, (SHORT)LOWORD(Point), (SHORT)HIWORD(Point));
+    Settings = WaitSettingsWindow();
+    ok(Settings != NULL, "The Settings entry of the %s launcher did not open the Settings app\n", Layout);
+    if (Settings)
+        CloseSettingsWindow(Settings);
+}
+
+static VOID
+CheckClassicSettings(HWND Tray)
+{
+    WCHAR Path[MAX_PATH];
+    HMODULE Explorer;
+    HMENU Menu = NULL, Submenu = NULL;
+    MENUITEMINFOW Item = { sizeof(Item), MIIM_SUBMENU };
+    HWND Settings;
+    BOOL Present = FALSE;
+
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\explorer.exe", Path, _countof(Path));
+    Explorer = LoadLibraryExW(Path, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    ok(Explorer != NULL, "explorer.exe could not be loaded as data: %lu\n", GetLastError());
+    if (Explorer)
+        Menu = LoadMenuW(Explorer, MAKEINTRESOURCEW(204));
+    if (Menu && GetMenuItemInfoW(GetSubMenu(Menu, 0), 508, FALSE, &Item))
+        Submenu = Item.hSubMenu;
+    ok(Submenu != NULL, "The classic Start menu has no Settings submenu\n");
+    if (Submenu)
+    {
+        Present = GetMenuItemID(Submenu, 0) == 5002;
+        ok(Present && GetMenuDefaultItem(Submenu, FALSE, 0) == 5002,
+           "The classic Settings submenu starts with item %u and defaults to %u instead of the Settings app\n",
+           GetMenuItemID(Submenu, 0), GetMenuDefaultItem(Submenu, FALSE, 0));
+    }
+    if (Menu)
+        DestroyMenu(Menu);
+    if (Explorer)
+        FreeLibrary(Explorer);
+    if (!Present)
+        return;
+
+    AllowSetForegroundWindow(ASFW_ANY);
+    PostMessageW(Tray, WM_COMMAND, 5002, 0);
+    Settings = WaitSettingsWindow();
+    ok(Settings != NULL, "The classic Start menu's Settings command did not open the Settings app\n");
+    if (Settings)
+        CloseSettingsWindow(Settings);
+}
+
+static VOID
+CheckReopenAfterDismiss(HWND Tray)
+{
+    HWND Button = GetDlgItem(Tray, 1140), Menu;
+
+    ok(Button != NULL, "The default layout has no Start button\n");
+    if (!Button)
+        return;
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Menu = FindWindowW(L"StartMenu2", NULL);
+    ok(Menu && (SendMessageW(Button, BM_GETSTATE, 0, 0) & BST_PUSHED), "The Start menu did not open\n");
+    if (!Menu)
+        return;
+    SendMessageW(Menu, WM_ACTIVATE, WA_INACTIVE, 0);
+    ok(!(SendMessageW(Button, BM_GETSTATE, 0, 0) & BST_PUSHED), "Losing activation did not dismiss the Start menu\n");
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    ok(SendMessageW(Button, BM_GETSTATE, 0, 0) & BST_PUSHED,
+       "A keyboard request right after the Start menu lost activation did not open it again\n");
+    SendMessageW(Menu, WM_ACTIVATE, WA_INACTIVE, 0);
+}
+
+static VOID
+TestLauncherSettings(VOID)
+{
+    static const PCWSTR Names[4] = { LNT_THEME_VALUE_GLOBAL, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_COLORS,
+                                     LNT_THEME_VALUE_LAYOUT };
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Old;
+    WCHAR Saved[4][MAX_PATH];
+    BOOL Had[4];
+    HKEY Key = NULL;
+    UINT i;
+
+    ok(Tray != NULL, "Explorer shows no taskbar\n");
+    if (!Tray)
+        return;
+    Old = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    if (Old)
+        CloseSettingsWindow(Old);
+    for (i = 0; i < 4; i++)
+        Had[i] = ReadSelectionValue(Names[i], Saved[i], sizeof(Saved[i]));
+    WriteLayoutThemes();
+    WriteDockEarzuTheme();
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Kickoff", 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        RegDeleteValueW(Key, L"Favorites");
+        RegCloseKey(Key);
+    }
+
+    SetSelectionValue(LNT_THEME_VALUE_GLOBAL, L"org.lnttest.plain");
+    SetSelectionValue(LNT_THEME_VALUE_LAYOUT, NULL);
+    ApplyTrayTheme(Tray);
+    CheckReopenAfterDismiss(Tray);
+    CheckLauncherSettings(Tray, L"StartMenu2", "default");
+
+    SetSelectionValue(LNT_THEME_VALUE_GLOBAL, L"org.lnttest.kickoff");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"default");
+    ApplyTrayTheme(Tray);
+    CheckLauncherSettings(Tray, L"PlasmaKickoff", "KDE panel");
+
+    SetSelectionValue(LNT_THEME_VALUE_GLOBAL, L"org.lnttest.dockearzu");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"earzu");
+    SetSelectionValue(LNT_THEME_VALUE_COLORS, L"Earzu");
+    ApplyTrayTheme(Tray);
+    CheckLauncherSettings(Tray, L"StartMenu2", "Earzu dock");
+
+    SetSelectionValue(LNT_THEME_VALUE_LAYOUT, LNT_LAYOUT_CLASSIC);
+    ApplyTrayTheme(Tray);
+    CheckClassicSettings(Tray);
+
+    for (i = 0; i < 4; i++)
+        SetSelectionValue(Names[i], Had[i] ? Saved[i] : NULL);
+    ApplyTrayTheme(Tray);
+}
+
+static VOID
+TestTaskbarDockCalendar(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
+{
+    NOTIFYICONDATAW Data = { sizeof(Data) };
+    WNDCLASSW Class = { 0 };
+    HWND Notify = NULL, Clock = NULL, Calendar, Center, Owner;
+    RECT Work, Cal, Notes;
+
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    Class.lpfnWndProc = ToastOwnerProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LntToastOwner";
+    RegisterClassW(&Class);
+    Owner = CreateWindowExW(0, L"LntToastOwner", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    ok(Owner != NULL, "The notification owner could not be created\n");
+    if (Owner)
+    {
+        g_cToastEvents = 0;
+        Data.hWnd = Owner;
+        Data.uID = 31;
+        Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO | NIF_MESSAGE;
+        Data.uCallbackMessage = WM_APP + 7;
+        Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+        lstrcpyW(Data.szTip, L"lnttheme");
+        lstrcpyW(Data.szInfoTitle, L"Backup finished");
+        lstrcpyW(Data.szInfo, L"All files were copied.");
+        ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    }
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    EnumWindows(FindTrayNotify, (LPARAM)&Notify);
+    if (Notify)
+        Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
+    ok(Clock != NULL, "The tray of the dock layout has no clock\n");
+    if (Clock)
+    {
+        AllowSetForegroundWindow(ASFW_ANY);
+        SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        Calendar = FindWindowW(L"TrayCalendar", NULL);
+        Center = FindWindowW(L"TrayNotificationCenter", NULL);
+        ok(!IsWindowVisible(FindWindowW(L"PlasmaDigitalClock", NULL)),
+           "The clock of the dock layout opened the Plasma calendar\n");
+        ok(Calendar && IsWindowVisible(Calendar), "The clock of the dock layout opened no calendar panel\n");
+        ok(Center && IsWindowVisible(Center), "The clock of the dock layout opened no notification panel\n");
+        if (Calendar && IsWindowVisible(Calendar))
+        {
+            GetWindowRect(Calendar, &Cal);
+            ok(Cal.right - Cal.left == MulDiv(348, Dpi, 96) && Cal.bottom - Cal.top == MulDiv(389, Dpi, 96),
+               "The calendar panel is %ldx%ld instead of the spec's 348x389\n", Cal.right - Cal.left,
+               Cal.bottom - Cal.top);
+            ok(Monitor->rcMonitor.right - Cal.right == MulDiv(12, Dpi, 96) &&
+                   Work.bottom - Cal.bottom == MulDiv(4, Dpi, 96),
+               "The calendar panel ends %ld from the right and %ld above the dock band instead of the spec's 12 "
+               "and 4\n",
+               Monitor->rcMonitor.right - Cal.right, Work.bottom - Cal.bottom);
+            if (Center && IsWindowVisible(Center))
+            {
+                GetWindowRect(Center, &Notes);
+                ok(Notes.right - Notes.left == MulDiv(348, Dpi, 96) && Notes.right == Cal.right &&
+                       Cal.top - Notes.bottom == MulDiv(12, Dpi, 96) &&
+                       Notes.bottom - Notes.top >= MulDiv(12 + 26 + 6 + 2 + 58 + 12, Dpi, 96),
+                   "The notification panel spans %ld,%ld-%ld,%ld instead of 348 wide, 12 above the calendar panel and "
+                   "at least the spec's empty panel high\n", Notes.left, Notes.top, Notes.right, Notes.bottom);
+                if (Owner)
+                {
+                    ClickClient(Center, MulDiv(12 + 20, Dpi, 96), MulDiv(12 + 26 + 6 + 2 + 20, Dpi, 96));
+                    ok(ToastSaw(31, NIN_BALLOONUSERCLICK),
+                       "A click on the notification card of the split tray's panel is not reported to its owner\n");
+                }
+            }
+        }
+        SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    }
+    if (Owner)
+    {
+        Shell_NotifyIconW(NIM_DELETE, &Data);
+        DestroyWindow(Owner);
+    }
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+}
+
+static VOID
+TestTaskbarDock(VOID)
+{
+    WCHAR Root[MAX_PATH], Previous[MAX_PATH], PreviousGlobal[MAX_PATH];
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    BOOL HadPrevious, HadPreviousGlobal;
+    BAND_CLEAR Clear = { NULL, 0, { NULL }, 0 };
+    RECT Rect, Work;
+    UINT Dpi;
+    HKEY Key;
+
+    if (!Tray)
+    {
+        skip("No taskbar\n");
+        return;
+    }
+    GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTOPRIMARY), &Monitor);
+    Clear.Tray = Tray;
+    Clear.Threshold = Monitor.rcMonitor.bottom - MulDiv(76, GetDpiForWindow(Tray), 96);
+    EnumWindows(ClearBandProc, (LPARAM)&Clear);
+    HadPrevious = ReadSelectionValue(LNT_THEME_VALUE_STYLE, Previous, sizeof(Previous));
+    HadPreviousGlobal = ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, PreviousGlobal, sizeof(PreviousGlobal));
+    WriteTaskbarStyle();
+    WriteLayoutThemes();
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    WriteLayoutTheme(Root, L"org.lnttest.dock",
+                     "var dock = new Panel\ndock.location = \"bottom\"\ndock.alignment = \"center\"\n"
+                     "dock.lengthMode = \"fit\"\ndock.height = 60\n");
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+    SetGlobalThemeValue(L"org.lnttest.dock");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    {
+        HWND TaskSwitch = NULL;
+
+        EnumChildWindows(Tray, FindTaskSwitch, (LPARAM)&TaskSwitch);
+        if (TaskSwitch)
+            SendMessageW(TaskSwitch, WM_THEMECHANGED, 0, 0);
+    }
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTOPRIMARY), &Monitor);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    Dpi = GetDpiForWindow(Tray);
+    ok(Rect.right - Rect.left < Monitor.rcMonitor.right - Monitor.rcMonitor.left,
+       "The dock spans %ld of %ld pixels\n", Rect.right - Rect.left, Monitor.rcMonitor.right - Monitor.rcMonitor.left);
+    ok(abs((Rect.left - Monitor.rcMonitor.left) - (Monitor.rcMonitor.right - Rect.right)) <= 1,
+       "The dock is not centred: %ld left and %ld right\n", Rect.left - Monitor.rcMonitor.left,
+       Monitor.rcMonitor.right - Rect.right);
+    ok(Rect.bottom - Rect.top == MulDiv(60, Dpi, 96), "The dock is %ld pixels high\n", Rect.bottom - Rect.top);
+    ok(Monitor.rcMonitor.bottom - Rect.bottom == MulDiv(8, Dpi, 96), "The dock floats %ld pixels above the edge\n",
+       Monitor.rcMonitor.bottom - Rect.bottom);
+    ok(Monitor.rcMonitor.bottom - Work.bottom == MulDiv(76, Dpi, 96), "The dock reserves %ld pixels\n",
+       Monitor.rcMonitor.bottom - Work.bottom);
+    {
+        HRGN Region = CreateRectRgn(0, 0, 0, 0);
+        int Type = GetWindowRgn(Tray, Region);
+        LONG Radius = (Rect.bottom - Rect.top) / 2;
+        BOOL Composited = FALSE;
+
+        if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited && Radius <= DWM_CORNER_RADIUS_MAX)
+        {
+            ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_CORNER_RADIUS) == (ULONG_PTR)Radius,
+               "The composed dock corner radius is %Iu instead of %ld\n",
+               (ULONG_PTR)GetPropW(Tray, DWM_PROP_CORNER_RADIUS), Radius);
+            ok(Type == ERROR, "The composed dock keeps a window region of type %d over its rounded corners\n", Type);
+            {
+                ULONG_PTR Tint = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLORIZATION) - 1;
+                ULONG_PTR Opacity = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_OPACITY) - 1;
+
+                ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_SYSTEM_BACKDROP_TYPE) == DWM_BACKDROP_TRANSIENT &&
+                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW,
+                   "The composed dock has backdrop %Iu over region %Iu instead of a whole-window glass\n",
+                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_SYSTEM_BACKDROP_TYPE),
+                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_REGION));
+                ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS) == DWM_BACKDROP_GLASS(40, 170),
+                   "The composed dock glass is 0x%Ix instead of the style's blur 40 and saturation 1.7\n",
+                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS));
+                ok(abs((INT)GetRValue(Tint) - 0x33) <= 1 && abs((INT)GetGValue(Tint) - 0x66) <= 1 &&
+                   abs((INT)GetBValue(Tint) - 0x99) <= 1 && abs((INT)Opacity - 128) <= 1,
+                   "The composed dock tint is 0x%06Ix at opacity %Iu instead of the panel's #336699 at 0.5\n", Tint,
+                   Opacity);
+            }
+        }
+        else
+        {
+            ok(Type == COMPLEXREGION, "The dock window region is type %d instead of a rounded shape\n", Type);
+            ok(!PtInRegion(Region, 0, 0) && PtInRegion(Region, (Rect.right - Rect.left) / 2, 0),
+               "The dock region keeps its corner pixel (%d) or drops its top centre (%d)\n", PtInRegion(Region, 0, 0),
+               PtInRegion(Region, (Rect.right - Rect.left) / 2, 0));
+        }
+        DeleteObject(Region);
+    }
+    {
+        HWND TaskSwitch = NULL;
+        UINT ShellHook = RegisterWindowMessageW(L"SHELLHOOK");
+        PROCESS_INFORMATION Process;
+        HWND Window;
+        RECT Grown, Shrunk;
+        BOOL Composited = FALSE;
+
+        EnumChildWindows(Tray, FindTaskSwitch, (LPARAM)&TaskSwitch);
+        ok(TaskSwitch != NULL, "The task band window is missing\n");
+        {
+            STARTUPINFOW Startup = { sizeof(Startup) };
+            WCHAR Command[] = L"notepad.exe";
+
+            Window = NULL;
+            if (CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+            {
+                WaitForInputIdle(Process.hProcess, INFINITE);
+                FindProcessWindow.Pid = Process.dwProcessId;
+                FindProcessWindow.Window = NULL;
+                EnumWindows(FindWindowOfProcess, 0);
+                Window = FindProcessWindow.Window;
+            }
+        }
+        ok(Window != NULL, "Notepad opened no window\n");
+        SetWindowPos(Window, NULL, 20, 20, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Window);
+        GetWindowRect(Tray, &Grown);
+        ok(Grown.right - Grown.left > Rect.right - Rect.left, "A new task left the dock %ld pixels wide (was %ld)\n",
+           Grown.right - Grown.left, Rect.right - Rect.left);
+        if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+            ok(DockShadowAround(&Grown, MulDiv(4, Dpi, 96)), "The grown dock has no panel shadow around it\n");
+        {
+            HWND Toolbar = TaskSwitch ? GetWindow(TaskSwitch, GW_CHILD) : NULL;
+            LONG Cell = MulDiv(48, Dpi, 96), Count = Toolbar ? (LONG)SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0) : 0;
+            DWORD Size = Toolbar ? (DWORD)SendMessageW(Toolbar, TB_GETBUTTONSIZE, 0, 0) : 0;
+            LONG Ideal = (LONG)SendMessageW(TaskSwitch, WM_USER + 9, 0, 0);
+            RECT Bar, Button;
+
+            ok(Toolbar != NULL && Count > 0, "The dock has no task buttons\n");
+            ok(LOWORD(Size) == Cell && HIWORD(Size) == Cell, "Dock cells are %ux%u instead of %ld\n", LOWORD(Size),
+               HIWORD(Size), Cell);
+            ok(Ideal == Count * Cell + (Count - 1) * MulDiv(2, Dpi, 96) + MulDiv(4, Dpi, 96),
+               "%ld dock cells ask for %ld pixels instead of cells of %ld with gaps of 2 and the 4 pixel stack\n", Count,
+               Ideal, Cell);
+            SetRect(&Button, 0, 0, Cell, Cell);
+            if (Toolbar && Count > 0)
+            {
+                HDC Dc;
+                COLORREF Dot;
+
+                GetWindowRect(Toolbar, &Bar);
+                ok(Bar.top - Grown.top == (Grown.bottom - Grown.top - Cell) / 2,
+                   "Dock cells start %ld pixels below the dock top instead of being centred\n", Bar.top - Grown.top);
+                RedrawWindow(Toolbar, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                Dc = GetDC(Toolbar);
+                Dot = GetPixel(Dc, (Button.left + Button.right) / 2, Button.bottom - MulDiv(2, Dpi, 96) - MulDiv(3, Dpi, 96));
+                ReleaseDC(Toolbar, Dc);
+                ok(Dot == RGB(255, 0, 255), "The running mark under the first cell is 0x%06lx instead of the style's dot\n",
+                   Dot);
+            }
+            if (Toolbar && Count > 0)
+            {
+                HWND Own = CreateWindowExW(0, L"STATIC", L"Dock group", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, NULL, NULL,
+                                           NULL, NULL);
+                HWND Own2 = CreateWindowExW(0, L"STATIC", L"Dock group 2", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, NULL, NULL,
+                                            NULL, NULL);
+                LONG Groups;
+                HDC Dc;
+                COLORREF Stack;
+
+                SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Own);
+                SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Own2);
+                SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWACTIVATED, (LPARAM)Own);
+                Groups = (LONG)SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
+                ok(Groups == Count + 1, "Two windows of one process take %ld dock cells instead of one group\n",
+                   Groups - Count);
+                RedrawWindow(Toolbar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+                Dc = GetDC(Toolbar);
+                Stack = GetPixel(Dc, (Groups - 1) * (Cell + MulDiv(2, Dpi, 96)) + Cell + MulDiv(1, Dpi, 96), Cell / 2);
+                ReleaseDC(Toolbar, Dc);
+                ok(Stack == RGB(0, 0, 255), "Beside the active two-window group the dock shows 0x%06lx instead of the "
+                   "style's stack plate\n", Stack);
+                DestroyWindow(Own);
+                DestroyWindow(Own2);
+                SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Own);
+                SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Own2);
+            }
+        }
+        if (Window)
+        {
+            TerminateProcess(Process.hProcess, 0);
+            WaitForSingleObject(Process.hProcess, INFINITE);
+            CloseHandle(Process.hThread);
+            CloseHandle(Process.hProcess);
+        }
+        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Window);
+        GetWindowRect(Tray, &Shrunk);
+        if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
+        {
+            ok(DockShadowAround(&Shrunk, MulDiv(4, Dpi, 96)), "The panel shadow does not follow the shrunk dock\n");
+        }
+        ok(Shrunk.right - Shrunk.left == Rect.right - Rect.left,
+           "Closing the task left the dock %ld pixels wide instead of %ld\n", Shrunk.right - Shrunk.left,
+           Rect.right - Rect.left);
+    }
+    TestTaskbarDockStart(Tray, &Monitor, Dpi);
+    TestTaskbarDockControlCenter(Tray, &Monitor, Dpi);
+    TestTaskbarDockTray(Tray, Root, &Monitor, Dpi);
+    TestTaskbarDockCalendar(Tray, &Monitor, Dpi);
+    TestTaskbarLayoutChoice(Tray, &Monitor);
+    TestTaskbarDockSolid(Tray, &Monitor, Dpi);
+    TestTaskbarDockScrim(Tray, &Monitor, Dpi);
+    TestTaskbarDockAnyAppearance(Tray, Key, &Monitor, Dpi);
+    TestTaskbarDockLayoutLight(Tray, Key, &Monitor, Dpi);
+
+    SetGlobalThemeValue(L"org.lnttest.kickoff");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    GetWindowRect(Tray, &Rect);
+    ok(Rect.right - Rect.left >= Monitor.rcMonitor.right - Monitor.rcMonitor.left,
+       "A filling panel spans %ld of %ld pixels\n", Rect.right - Rect.left,
+       Monitor.rcMonitor.right - Monitor.rcMonitor.left);
+    if (HadPrevious)
+        RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)Previous,
+                       (lstrlenW(Previous) + 1) * sizeof(WCHAR));
+    else
+        RegDeleteValueW(Key, LNT_THEME_VALUE_STYLE);
+    RegCloseKey(Key);
+    SetGlobalThemeValue(HadPreviousGlobal ? PreviousGlobal : NULL);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    while (Clear.Count)
+        ShowWindow(Clear.Minimized[--Clear.Count], SW_RESTORE);
+}
+
+static VOID
 TestThemeSelection(VOID)
 {
     static const char Defaults[] = "[kdeglobals][General]\nColorScheme=LntTest\n\n[plasmarc][Theme]\nname=lnttest\n";
+    static const char KvantumDefaults[] = "[kdeglobals][General]\nColorScheme=LntTest\n\n[kdeglobals][KDE]\n"
+                                          "widgetStyle=kvantum\n\n[Kvantum/kvantum.kvconfig][General]\ntheme=lnttest\n";
     typedef HRESULT(WINAPI *PFN_ENUM)(LNT_ENUM_THEME_PROC, PVOID);
     typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
     typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
@@ -3666,6 +8501,14 @@ TestThemeSelection(VOID)
     CreateDirectoryW(Path, NULL);
     wsprintfW(Path, L"%s\\Kvantum\\lnttest\\lnttest.kvconfig", Root);
     WriteFile2(Path, WidgetConfig, sizeof(WidgetConfig) - 1);
+    wsprintfW(Path, L"%s\\Kvantum\\lnttest\\lnttest.svg", Root);
+    WriteFile2(Path, WidgetImage, sizeof(WidgetImage) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.kvantum", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.kvantum\\contents", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest.kvantum\\contents\\defaults", Root);
+    WriteFile2(Path, KvantumDefaults, sizeof(KvantumDefaults) - 1);
 
     ok(pEnum(CollectTheme, &Seen) == S_OK, "Listing the themes failed\n");
     ok(Seen.Global, "The fixture global theme was not listed with its name\n");
@@ -3728,6 +8571,25 @@ TestThemeSelection(VOID)
        "The global theme selected the Plasma style '%ls'\n", Value);
     ok(ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, Value, sizeof(Value)) && !lstrcmpW(Value, L"org.lnttest"),
        "The applied global theme is recorded as '%ls'\n", Value);
+    {
+        INT Width = GetSystemMetrics(SM_CXVSCROLL), Height = GetSystemMetrics(SM_CYHSCROLL);
+        HDC Screen = GetDC(NULL);
+        INT Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+
+        ReleaseDC(NULL, Screen);
+        ok(pApply(L"org.lnttest.kvantum") == S_OK, "Applying the Kvantum global theme failed\n");
+        ok(ReadSelectionValue(LNT_THEME_VALUE_WIDGETS, Value, sizeof(Value)) && !lstrcmpW(Value, L"lnttest"),
+           "A global theme with the Kvantum widget style did not select its Kvantum theme\n");
+        ok(GetSystemMetrics(SM_CXVSCROLL) == MulDiv(14, Dpi, 96) && GetSystemMetrics(SM_CYHSCROLL) == MulDiv(14, Dpi, 96),
+           "The Kvantum scroll_width of 14 gave scrollbars %d and %d pixels thick\n", GetSystemMetrics(SM_CXVSCROLL),
+           GetSystemMetrics(SM_CYHSCROLL));
+        ok(pApply(L"org.lnttest") == S_OK, "Applying the global theme failed\n");
+        ok(!ReadSelectionValue(LNT_THEME_VALUE_WIDGETS, Value, sizeof(Value)),
+           "A global theme without the Kvantum widget style kept the Kvantum theme '%ls'\n", Value);
+        ok(GetSystemMetrics(SM_CXVSCROLL) == Width && GetSystemMetrics(SM_CYHSCROLL) == Height,
+           "Leaving the Kvantum theme left scrollbars %d and %d pixels thick instead of %d and %d\n",
+           GetSystemMetrics(SM_CXVSCROLL), GetSystemMetrics(SM_CYHSCROLL), Width, Height);
+    }
     ok(pApply(L"no.such.theme") == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "A missing global theme was applied\n");
     ok(pClear() == S_OK, "Clearing the selection failed\n");
     ok(!ReadSelectionValue(LNT_THEME_VALUE_COLORS, Value, sizeof(Value)) &&
@@ -3982,7 +8844,8 @@ TestSelectionChangeInRunningProcess(VOID)
     }
     ok(Read == sizeof(Strokes), "The selection change child wrote %lu bytes\n", Read);
     ok(Strokes[0] != Strokes[1],
-       "A running process kept drawing the old caption button (0x%08lx) after Breeze was selected (0x%08lx)\n",
+       "A running process kept drawing the old caption button (0x%08lx) after Breeze was selected and WM_THEMECHANGED "
+       "arrived (0x%08lx)\n",
        Strokes[0], Strokes[1]);
     ok(Strokes[2] == 0, "The inactive close button differs from Breeze in %lu pixels\n", Strokes[2]);
 }
@@ -4016,7 +8879,7 @@ TestDefaultStyleProperties(VOID)
         ok(Values && strtoul(Values + 7, NULL, 10) > 0, "%s: no property value came from the engine\n",
            Modes[Mode].Name);
         ok(Bitmaps && strtoul(Bitmaps + 8, NULL, 10) > 0, "%s: no bitmap came from the engine\n", Modes[Mode].Name);
-        ok(strstr(Text, "EXPLORERBAR 1 id 210 hr 00000000 h 0 w 700 ") != NULL,
+        ok(strstr(Text, "EXPLORERBAR 1 id 210 hr 00000000 h -11 w 700 ") != NULL,
            "%s: the bold explorer bar header font is read as regular\n", Modes[Mode].Name);
         CompareWithReference(Text, Modes[Mode].Reference, "properties", Modes[Mode].Name);
         HeapFree(GetProcessHeap(), 0, Text);
@@ -4025,16 +8888,35 @@ TestDefaultStyleProperties(VOID)
 }
 
 static VOID
+CheckColorTablesKept(const COLOR_TABLES *Before, PCSTR Step)
+{
+    COLOR_TABLES After;
+    UINT Index;
+
+    ok(ReadColorTables(&After), "%s: the system color tables could not be read\n", Step);
+    for (Index = 0; Index <= COLOR_MENUBAR; Index++)
+    {
+        ok(After.Live[Index] == Before->Live[Index] && After.Defaults[Index] == Before->Defaults[Index],
+           "%s left system color %u at %06lx/%06lx instead of %06lx/%06lx\n", Step, Index, After.Live[Index],
+           After.Defaults[Index], Before->Live[Index], Before->Defaults[Index]);
+    }
+}
+
+static VOID
 CompareDefaultStyleMetrics(BOOL Switch)
 {
     PCSTR Name = Switch ? "switch" : "reapply";
+    COLOR_TABLES Tables;
     WCHAR Path[MAX_PATH];
     char *Text, *Values;
 
     GetTempPathW(_countof(Path), Path);
     lstrcatW(Path, L"lntmetric.txt");
     SetEnvironmentVariableW(L"LNTTHEME_SWITCH", Switch ? L"1" : NULL);
+    ok(ReadColorTables(&Tables), "%s: the system color tables could not be read\n", Name);
     ok(RunChild(L"LNTTHEME_METRICS", Path), "%s: the metric run failed\n", Name);
+    if (Switch)
+        CheckColorTablesKept(&Tables, "The style switch run");
     SetEnvironmentVariableW(L"LNTTHEME_SWITCH", NULL);
     Text = ReadText(Path);
     ok(Text != NULL, "%s: the metric run produced no output\n", Name);
@@ -4126,15 +9008,402 @@ TestMsstylesPngImage(VOID)
     DeleteFileW(Path);
 }
 
+static BOOL
+DrawMsstylesProbe(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, ULONG *Pixels, LONG Width, LONG Height)
+{
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTMSSTYLES, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *, DWORD);
+    PFN_DRAW pDraw = (PFN_DRAW)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeDrawMsstylesBackground");
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, Width, Height };
+    HDC Dc = CreateCompatibleDC(NULL);
+    void *Bits = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    HGDIOBJ Old;
+    HRESULT Result = E_FAIL;
+
+    if (Dc && Bitmap && Bits && pDraw)
+    {
+        Old = SelectObject(Dc, Bitmap);
+        ZeroMemory(Bits, Width * Height * sizeof(ULONG));
+        Result = pDraw(Theme, Dc, Part, &Rect, NULL, 0);
+        GdiFlush();
+        CopyMemory(Pixels, Bits, Width * Height * sizeof(ULONG));
+        SelectObject(Dc, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Dc)
+        DeleteDC(Dc);
+    return Result == S_OK;
+}
+
+static VOID
+TestMsstylesValueCache(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN)(PCWSTR, PCWSTR, PCWSTR, HLNTMSSTYLES *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTMSSTYLES);
+    typedef ULONG(WINAPI * PFN_COUNT)(VOID);
+    typedef HRESULT(WINAPI * PFN_VALUE)(HLNTMSSTYLES, const LNT_MSSTYLES_PART *, PCWSTR, PWSTR, UINT, INT *);
+    enum { Width = 200, Height = 31 };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN pOpen = Engine ? (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenMsstyles") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseMsstyles") : NULL;
+    PFN_COUNT pLookups = Engine ? (PFN_COUNT)GetProcAddress(Engine, "LntThemeGetMsstylesLookupCount") : NULL;
+    PFN_VALUE pValue = Engine ? (PFN_VALUE)GetProcAddress(Engine, "LntThemeGetMsstylesValue") : NULL;
+    LNT_MSSTYLES_PART Active = { NULL, L"WINDOW", L"CAPTION", L"ACTIVE", WP_CAPTION, CS_ACTIVE, 96 };
+    LNT_MSSTYLES_PART Inactive = { NULL, L"WINDOW", L"CAPTION", L"INACTIVE", WP_CAPTION, CS_INACTIVE, 96 };
+    static ULONG First[Width * Height], Again[Width * Height], Other[Width * Height];
+    WCHAR Path[MAX_PATH], Value[MAX_PATH], Repeat[MAX_PATH];
+    HLNTMSSTYLES Theme = NULL;
+    ULONG Before, AfterFirst, AfterAgain, AfterOther, AfterValue;
+    INT Origin = -1, RepeatOrigin = -2;
+
+    ok(pOpen && pClose && pLookups && pValue, "The theme engine exports are missing\n");
+    if (!pOpen || !pClose || !pLookups || !pValue)
+        return;
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\Aero\\aero.msstyles", Path, _countof(Path));
+    ok(pOpen(Path, NULL, NULL, &Theme) == S_OK && Theme, "The default visual style did not open\n");
+    if (!Theme)
+        return;
+    Before = pLookups();
+    ok(DrawMsstylesProbe(Theme, &Active, First, Width, Height), "The active caption was not drawn\n");
+    AfterFirst = pLookups();
+    ok(DrawMsstylesProbe(Theme, &Active, Again, Width, Height), "The active caption was not drawn again\n");
+    AfterAgain = pLookups();
+    ok(AfterFirst > Before, "The first caption draw resolved no property\n");
+    ok(AfterAgain == AfterFirst, "Drawing the same caption again resolved %lu properties again\n",
+       AfterAgain - AfterFirst);
+    ok(!memcmp(First, Again, sizeof(First)), "The caption drawn again differs from the first draw\n");
+    ok(DrawMsstylesProbe(Theme, &Inactive, Other, Width, Height), "The inactive caption was not drawn\n");
+    AfterOther = pLookups();
+    ok(AfterOther > AfterAgain, "The inactive caption reused the properties of the active one\n");
+    ok(memcmp(First, Other, sizeof(First)) != 0, "The inactive caption looks like the active one\n");
+    ok(pValue(Theme, &Active, L"ImageFile", Value, _countof(Value), &Origin) == S_OK,
+       "The caption image file was not found\n");
+    AfterValue = pLookups();
+    ok(pValue(Theme, &Active, L"imagefile", Repeat, _countof(Repeat), &RepeatOrigin) == S_OK,
+       "The caption image file was not found again\n");
+    ok(pLookups() == AfterValue, "Asking for the same property again resolved it again\n");
+    ok(!lstrcmpW(Value, Repeat) && Origin == RepeatOrigin, "The property was %ls (origin %d), then %ls (origin %d)\n",
+       Value, Origin, Repeat, RepeatOrigin);
+    pClose(Theme);
+}
+
+static BOOL
+DrawMsstylesOver(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, LONG Width, LONG Height, BOOL Advanced,
+                 ULONG *Pixels)
+{
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTMSSTYLES, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *, DWORD);
+    PFN_DRAW pDraw = (PFN_DRAW)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeDrawMsstylesBackground");
+    LONG FullWidth = Width + 16, FullHeight = Height + 16;
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), FullWidth, -FullHeight, 1, 32, BI_RGB } };
+    RECT Rect = { 8, 8, 8 + Width, 8 + Height };
+    HDC Dc = CreateCompatibleDC(NULL);
+    ULONG *Bits = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    HGDIOBJ Old;
+    HRESULT Result = E_FAIL;
+    LONG X, Y;
+
+    if (Dc && Bitmap && Bits && pDraw)
+    {
+        Old = SelectObject(Dc, Bitmap);
+        for (Y = 0; Y < FullHeight; Y++)
+        {
+            for (X = 0; X < FullWidth; X++)
+                Bits[Y * FullWidth + X] = 0xFF000000 | ((X * 37) & 0xFF) << 16 | ((Y * 53) & 0xFF) << 8 | ((X ^ Y) & 0xFF);
+        }
+        if (Advanced)
+            SetGraphicsMode(Dc, GM_ADVANCED);
+        Result = pDraw(Theme, Dc, Part, &Rect, NULL, 0);
+        GdiFlush();
+        CopyMemory(Pixels, Bits, FullWidth * FullHeight * sizeof(ULONG));
+        SelectObject(Dc, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Dc)
+        DeleteDC(Dc);
+    return Result == S_OK;
+}
+
+static VOID
+TestMsstylesImageCache(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN)(PCWSTR, PCWSTR, PCWSTR, HLNTMSSTYLES *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTMSSTYLES);
+    typedef ULONG(WINAPI * PFN_COUNT)(VOID);
+    static const struct
+    {
+        LNT_MSSTYLES_PART Part;
+        LONG Width, Height, OtherWidth;
+        BOOL Overflows;
+    } Probes[] = {
+        { { NULL, L"WINDOW", L"CAPTION", L"ACTIVE", WP_CAPTION, CS_ACTIVE, 96 }, 400, 31, 160, FALSE },
+        { { NULL, L"WINDOW", L"CLOSEBUTTON", L"NORMAL", WP_CLOSEBUTTON, CBS_NORMAL, 96 }, 46, 31, 58, FALSE },
+        { { NULL, L"BUTTON", L"PUSHBUTTON", L"NORMAL", BP_PUSHBUTTON, PBS_NORMAL, 96 }, 88, 26, 120, FALSE },
+        { { NULL, L"SCROLLBAR", L"THUMBBTNVERT", L"NORMAL", SBP_THUMBBTNVERT, SCRBS_NORMAL, 96 }, 17, 120, 17, FALSE },
+        { { NULL, L"WINDOW", L"MDIMINBUTTON", NULL, WP_MDIMINBUTTON, 0, 96 }, 41, 23, 7, TRUE },
+    };
+    enum { MaxPixels = (400 + 16) * (120 + 16) };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN pOpen = Engine ? (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenMsstyles") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseMsstyles") : NULL;
+    PFN_COUNT pComposed = Engine ? (PFN_COUNT)GetProcAddress(Engine, "LntThemeGetMsstylesComposeCount") : NULL;
+    static ULONG First[MaxPixels], Again[MaxPixels], Third[MaxPixels], Direct[MaxPixels];
+    WCHAR Path[MAX_PATH];
+    HLNTMSSTYLES Theme = NULL;
+    ULONG Before, AfterFirst, AfterAgain, AfterThird;
+    UINT i;
+
+    ok(pOpen && pClose && pComposed, "The theme engine exports are missing\n");
+    if (!pOpen || !pClose || !pComposed)
+        return;
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\Aero\\aero.msstyles", Path, _countof(Path));
+    ok(pOpen(Path, NULL, NULL, &Theme) == S_OK && Theme, "The default visual style did not open\n");
+    if (!Theme)
+        return;
+    for (i = 0; i < _countof(Probes); i++)
+    {
+        const LNT_MSSTYLES_PART *Part = &Probes[i].Part;
+        LONG Width = Probes[i].Width, Height = Probes[i].Height, Other = Probes[i].OtherWidth;
+        SIZE_T Size = (Width + 16) * (Height + 16) * sizeof(ULONG);
+
+        Before = pComposed();
+        ok(DrawMsstylesOver(Theme, Part, Width, Height, FALSE, First), "%ls was not drawn\n", Part->PartName);
+        AfterFirst = pComposed();
+        ok(DrawMsstylesOver(Theme, Part, Width, Height, FALSE, Again), "%ls was not drawn again\n", Part->PartName);
+        AfterAgain = pComposed();
+        ok(DrawMsstylesOver(Theme, Part, Width, Height, FALSE, Third), "%ls was not drawn a third time\n",
+           Part->PartName);
+        AfterThird = pComposed();
+        ok(DrawMsstylesOver(Theme, Part, Width, Height, TRUE, Direct), "%ls was not drawn directly\n",
+           Part->PartName);
+        ok(AfterFirst == Before + 1, "Drawing %ls once composed %lu images\n", Part->PartName, AfterFirst - Before);
+        ok(AfterAgain > AfterFirst, "Drawing %ls again composed no image\n", Part->PartName);
+        ok(Probes[i].Overflows || AfterThird == AfterAgain, "Drawing %ls a third time composed it again\n",
+           Part->PartName);
+        ok(!memcmp(First, Again, Size), "%ls drawn again differs from the first draw\n", Part->PartName);
+        ok(!memcmp(First, Third, Size), "%ls drawn a third time differs from the first draw\n", Part->PartName);
+        ok(!memcmp(First, Direct, Size), "%ls from the composed image differs from the piece by piece draw\n",
+           Part->PartName);
+        Before = pComposed();
+        ok(DrawMsstylesOver(Theme, Part, Other, Height, FALSE, First), "%ls was not drawn at %ld\n", Part->PartName,
+           Other);
+        AfterFirst = pComposed();
+        ok(DrawMsstylesOver(Theme, Part, Other, Height, TRUE, Direct), "%ls was not drawn directly at %ld\n",
+           Part->PartName, Other);
+        ok(Probes[i].Overflows || AfterFirst == Before + (Other != Width),
+           "Drawing %ls at %ld composed %lu images\n", Part->PartName, Other, AfterFirst - Before);
+        ok(!memcmp(First, Direct, (Other + 16) * (Height + 16) * sizeof(ULONG)),
+           "%ls at %ld from the composed image differs from the piece by piece draw\n", Part->PartName, Other);
+    }
+    pClose(Theme);
+}
+
+static VOID
+TestUnnamedPartsUseEngine(VOID)
+{
+    typedef ULONG(WINAPI * PFN_COUNT)(VOID);
+    PFN_COUNT pDrawn = (PFN_COUNT)GetProcAddress(LoadLibraryW(L"lnttheme.dll"), "LntThemeGetMsstylesDrawCount");
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 40, -24, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, 40, 24 };
+    WCHAR Path[MAX_PATH] = L"";
+    HDC Dc = CreateCompatibleDC(NULL);
+    void *Bits = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    HGDIOBJ Old = SelectObject(Dc, Bitmap);
+    HTHEME Theme;
+    ULONG Before;
+    int Type = -1;
+
+    if (FAILED(GetCurrentThemeName(Path, _countof(Path), NULL, 0, NULL, 0)) || lstrlenW(Path) < 13 ||
+        lstrcmpiW(Path + lstrlenW(Path) - 13, L"aero.msstyles"))
+    {
+        skip("The default visual style is not active: %ls\n", Path);
+    }
+    else if (!(Theme = OpenThemeData(NULL, L"LISTBOX")))
+    {
+        ok(0, "The list box theme data did not open\n");
+    }
+    else
+    {
+        ok(SUCCEEDED(GetThemeEnumValue(Theme, LBCP_BORDER_NOSCROLL, LBPSN_NORMAL, TMT_BGTYPE, &Type)) &&
+           Type == BT_BORDERFILL, "The list box border has background type %d\n", Type);
+        Before = pDrawn ? pDrawn() : 0;
+        ok(DrawThemeBackground(Theme, Dc, LBCP_BORDER_NOSCROLL, LBPSN_NORMAL, &Rect, NULL) == S_OK,
+           "The list box border was not drawn\n");
+        ok(pDrawn && pDrawn() == Before + 1, "The list box border was not drawn by the theme engine\n");
+        CloseThemeData(Theme);
+    }
+    SelectObject(Dc, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+}
+
+static BOOL CALLBACK
+FirstResourceLanguage(HMODULE Module, LPCWSTR Type, LPCWSTR Name, WORD Language, LONG_PTR Param)
+{
+    *(WORD *)Param = Language;
+    return FALSE;
+}
+
+static BOOL
+WriteGradientStyle(PCWSTR Path)
+{
+    static const WCHAR Extra[] = L"\r\n[LntProbe.Vertical]\r\nBgType = BorderFill\r\nBorderSize = 0\r\n"
+                                 L"FillType = VertGradient\r\nGradientColor1 = 255 0 0\r\nGradientColor2 = 0 0 255\r\n"
+                                 L"\r\n[LntProbe.Horizontal]\r\nBgType = BorderFill\r\nBorderSize = 0\r\n"
+                                 L"FillType = HorzGradient\r\nGradientColor1 = 0 255 0\r\nGradientColor2 = 255 255 0\r\n"
+                                 L"\r\n[LntProbe.Radial]\r\nBgType = BorderFill\r\nBorderSize = 1\r\n"
+                                 L"BorderColor = 0 128 255\r\nFillType = RadialGradient\r\n";
+    WCHAR Source[MAX_PATH], Name[MAX_PATH];
+    HMODULE Module;
+    HRSRC Resource;
+    const WCHAR *Names, *Text;
+    DWORD Length;
+    WORD Language = MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
+    WCHAR *Copy;
+    HANDLE Update;
+    BOOL Done = FALSE;
+
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\Aero\\aero.msstyles", Source, _countof(Source));
+    if (!CopyFileW(Source, Path, FALSE))
+        return FALSE;
+    Module = LoadLibraryExW(Source, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    if (!Module)
+        return FALSE;
+    Resource = FindResourceW(Module, MAKEINTRESOURCEW(1), L"FILERESNAMES");
+    Names = Resource ? LockResource(LoadResource(Module, Resource)) : NULL;
+    if (Names && *Names)
+    {
+        lstrcpynW(Name, Names, _countof(Name));
+        EnumResourceLanguagesW(Module, L"TEXTFILE", Name, FirstResourceLanguage, (LONG_PTR)&Language);
+        Resource = FindResourceW(Module, Name, L"TEXTFILE");
+        Text = Resource ? LockResource(LoadResource(Module, Resource)) : NULL;
+        Length = Resource ? SizeofResource(Module, Resource) / sizeof(WCHAR) : 0;
+        while (Length && !Text[Length - 1])
+            Length--;
+        Copy = Text ? HeapAlloc(GetProcessHeap(), 0, (Length + _countof(Extra)) * sizeof(WCHAR)) : NULL;
+        if (Copy)
+        {
+            CopyMemory(Copy, Text, Length * sizeof(WCHAR));
+            CopyMemory(Copy + Length, Extra, sizeof(Extra));
+            Update = BeginUpdateResourceW(Path, FALSE);
+            Done = Update && UpdateResourceW(Update, L"TEXTFILE", Name, Language, Copy,
+                                             (Length + _countof(Extra)) * sizeof(WCHAR)) &&
+                   EndUpdateResourceW(Update, FALSE);
+            HeapFree(GetProcessHeap(), 0, Copy);
+        }
+    }
+    FreeLibrary(Module);
+    return Done;
+}
+
+static HRESULT
+DrawProbePart(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, ULONG *Pixels, BOOL Reference, ULONG Mode,
+              COLORREF First, COLORREF Second)
+{
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTMSSTYLES, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *, DWORD);
+    PFN_DRAW pDraw = (PFN_DRAW)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeDrawMsstylesBackground");
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 40, -24, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, 40, 24 };
+    HDC Dc = CreateCompatibleDC(NULL);
+    ULONG *Bits = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    HGDIOBJ Old = SelectObject(Dc, Bitmap);
+    HRESULT Result = E_FAIL;
+    UINT i;
+
+    for (i = 0; Bits && i < 40 * 24; i++)
+        Bits[i] = 0x00123456;
+    if (Reference)
+    {
+        TRIVERTEX Vertex[2] = { { 0, 0, GetRValue(First) << 8, GetGValue(First) << 8, GetBValue(First) << 8, 0xff00 },
+                                { 40, 24, GetRValue(Second) << 8, GetGValue(Second) << 8, GetBValue(Second) << 8,
+                                  0xff00 } };
+        GRADIENT_RECT Mesh = { 0, 1 };
+
+        Result = GdiGradientFill(Dc, Vertex, 2, &Mesh, 1, Mode) ? S_OK : E_FAIL;
+    }
+    else if (pDraw)
+    {
+        Result = pDraw(Theme, Dc, Part, &Rect, NULL, 0);
+    }
+    GdiFlush();
+    if (Bits)
+        CopyMemory(Pixels, Bits, 40 * 24 * sizeof(ULONG));
+    SelectObject(Dc, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+    return Result;
+}
+
+static VOID
+TestMsstylesFills(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN)(PCWSTR, PCWSTR, PCWSTR, HLNTMSSTYLES *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTMSSTYLES);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN pOpen = Engine ? (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenMsstyles") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseMsstyles") : NULL;
+    LNT_MSSTYLES_PART Vertical = { NULL, L"LntProbe", L"Vertical", NULL, 1, 0, 96 };
+    LNT_MSSTYLES_PART Horizontal = { NULL, L"LntProbe", L"Horizontal", NULL, 2, 0, 96 };
+    LNT_MSSTYLES_PART Radial = { NULL, L"LntProbe", L"Radial", NULL, 3, 0, 96 };
+    LNT_MSSTYLES_PART NoImage = { NULL, L"WINDOW", L"SYSBUTTON", NULL, WP_SYSBUTTON, 0, 96 };
+    static ULONG Drawn[40 * 24], Expected[40 * 24];
+    WCHAR Path[MAX_PATH];
+    HLNTMSSTYLES Theme = NULL;
+    HRESULT Result;
+
+    ok(pOpen && pClose, "The theme engine exports are missing\n");
+    if (!pOpen || !pClose)
+        return;
+    GetTempPathW(_countof(Path), Path);
+    lstrcatW(Path, L"lntfills.msstyles");
+    ok(WriteGradientStyle(Path), "The probe visual style could not be written: %lu\n", GetLastError());
+    ok(pOpen(Path, NULL, NULL, &Theme) == S_OK && Theme, "The probe visual style did not open\n");
+    if (Theme)
+    {
+        Result = DrawProbePart(Theme, &Vertical, Drawn, FALSE, 0, 0, 0);
+        ok(Result == S_OK, "The vertical gradient returned 0x%08lx\n", Result);
+        DrawProbePart(NULL, NULL, Expected, TRUE, GRADIENT_FILL_RECT_V, RGB(255, 0, 0), RGB(0, 0, 255));
+        ok(!memcmp(Drawn, Expected, sizeof(Drawn)), "The vertical gradient differs from GradientFill\n");
+        Result = DrawProbePart(Theme, &Horizontal, Drawn, FALSE, 0, 0, 0);
+        ok(Result == S_OK, "The horizontal gradient returned 0x%08lx\n", Result);
+        DrawProbePart(NULL, NULL, Expected, TRUE, GRADIENT_FILL_RECT_H, RGB(0, 255, 0), RGB(255, 255, 0));
+        ok(!memcmp(Drawn, Expected, sizeof(Drawn)), "The horizontal gradient differs from GradientFill\n");
+        Result = DrawProbePart(Theme, &Radial, Drawn, FALSE, 0, 0, 0);
+        ok(Result == S_OK, "The radial fill returned 0x%08lx\n", Result);
+        ok((Drawn[12 * 40] & 0x00ffffff) == 0x000080ff, "The radial fill border is 0x%08lx\n", Drawn[12 * 40]);
+        ok(Drawn[12 * 40 + 20] == 0x00123456, "The radial fill drew 0x%08lx inside its border\n",
+           Drawn[12 * 40 + 20]);
+        pClose(Theme);
+    }
+    DeleteFileW(Path);
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\Aero\\aero.msstyles", Path, _countof(Path));
+    Theme = NULL;
+    ok(pOpen(Path, NULL, NULL, &Theme) == S_OK && Theme, "The default visual style did not open\n");
+    if (Theme)
+    {
+        Result = DrawProbePart(Theme, &NoImage, Drawn, FALSE, 0, 0, 0);
+        ok(Result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND), "Drawing a part without an image returned 0x%08lx\n", Result);
+        pClose(Theme);
+    }
+}
+
 static VOID
 TestClassicStyle(VOID)
 {
+    COLOR_TABLES Tables;
     WCHAR Path[MAX_PATH];
     char *Text;
 
     GetTempPathW(_countof(Path), Path);
     lstrcatW(Path, L"lntclassic.txt");
+    ok(ReadColorTables(&Tables), "The system color tables could not be read\n");
     ok(RunChild(L"LNTTHEME_CLASSIC", Path), "The classic theme run failed\n");
+    CheckColorTablesKept(&Tables, "The classic theme run");
     Text = ReadText(Path);
     ok(Text != NULL, "The classic theme run produced no output\n");
     if (Text)
@@ -4320,6 +9589,7 @@ RenderClassic(PCWSTR Output)
         (PFN_SET_STYLE)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
     WCHAR Path[MAX_PATH], ColorName[MAX_PATH], SizeName[MAX_PATH];
     NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    COLOR_TABLES Saved;
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -120, 1, 32, BI_RGB } };
     ULONG *Bits = NULL, Hash;
     HDC Memory = CreateCompatibleDC(NULL);
@@ -4337,6 +9607,8 @@ RenderClassic(PCWSTR Output)
     if (!IsAppThemed() || FAILED(GetCurrentThemeName(Path, _countof(Path), ColorName, _countof(ColorName), SizeName,
                                                      _countof(SizeName))))
         ExitProcess(2);
+    if (!ReadColorTables(&Saved))
+        ExitProcess(3);
     pSetStyle(NULL, NULL, NULL, 0);
     wsprintfA(Line, "active %d\n", IsThemeActive());
     WriteLine(File, Line);
@@ -4380,6 +9652,7 @@ RenderClassic(PCWSTR Output)
         DestroyWindow(Window);
     }
     pSetStyle(Path, ColorName, SizeName, 0);
+    WriteColorTables(&Saved);
     wsprintfA(Line, "restored %d\n", IsThemeActive());
     WriteLine(File, Line);
     SelectObject(Memory, Old);
@@ -4388,9 +9661,174 @@ RenderClassic(PCWSTR Output)
     CloseHandle(File);
 }
 
+static VOID
+TestChromeBarMetrics(VOID)
+{
+    static const PCWSTR Names[3] = { LNT_THEME_VALUE_DECORATION, LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
+    static const struct
+    {
+        PCWSTR Value[3];
+        UINT Dpi;
+        HRESULT Result;
+        INT Bar;
+        INT Button;
+        const char *Name;
+    } Cases[] = {
+        { { L"earzu", NULL, NULL }, 96, S_OK, 48, 32, "Earzu at 96 DPI" },
+        { { L"earzu", NULL, NULL }, 144, S_OK, 72, 48, "Earzu at 144 DPI" },
+        { { L"earzu-dark", NULL, NULL }, 120, S_OK, 60, 40, "Earzu Dark at 120 DPI" },
+        { { L"lntchrome", NULL, NULL }, 96, S_FALSE, -1, -1, "An Aurorae theme without a chrome bar" },
+        { { NULL, L"Breeze", NULL }, 96, S_FALSE, -1, -1, "Breeze" },
+        { { NULL, L"kvantum", L"Earzu" }, 96, S_FALSE, -1, -1, "Kvantum" },
+    };
+    typedef HRESULT(WINAPI * PFN_OPEN)(HLNTWIDGETSTYLE *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTWIDGETSTYLE);
+    typedef HRESULT(WINAPI * PFN_CHROME)(HLNTWIDGETSTYLE, UINT, PINT, PINT);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_OPEN pOpen = (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
+    PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseWidgetStyle");
+    PFN_CHROME pChrome = (PFN_CHROME)GetProcAddress(Engine, "LntThemeGetWidgetChromeBarMetrics");
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[3][MAX_PATH];
+    BOOL Had[3];
+    INT Bar, Button;
+    HKEY Key;
+
+    ok(pOpen && pClose && pChrome, "lnttheme.dll misses LntThemeGetWidgetChromeBarMetrics\n");
+    if (!pOpen || !pClose || !pChrome)
+        return;
+    ok(pChrome(NULL, 96, &Bar, &Button) == E_INVALIDARG, "A missing widget style was not refused\n");
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) != ERROR_SUCCESS)
+    {
+        ok(0, "The theme key could not be created\n");
+        return;
+    }
+    for (UINT i = 0; i < 3; i++)
+        Had[i] = ReadSelectionValue(Names[i], Saved[i], sizeof(Saved[i]));
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\aurorae", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntchrome", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntchrome\\decoration.svg", Root);
+    WriteFile2(Path, AuroraeDecoration, sizeof(AuroraeDecoration) - 1);
+    wsprintfW(Path, L"%s\\aurorae\\themes\\lntchrome\\lntchromerc", Root);
+    WriteFile2(Path, AuroraeConfig, sizeof(AuroraeConfig) - 1);
+    for (UINT c = 0; c < _countof(Cases); c++)
+    {
+        HLNTWIDGETSTYLE Style = NULL;
+        HRESULT Result;
+
+        for (UINT i = 0; i < 3; i++)
+        {
+            if (Cases[c].Value[i])
+                RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Cases[c].Value[i],
+                               (lstrlenW(Cases[c].Value[i]) + 1) * sizeof(WCHAR));
+            else
+                RegDeleteValueW(Key, Names[i]);
+        }
+        ok(pOpen(&Style) == S_OK && Style, "%s: no widget style opened\n", Cases[c].Name);
+        if (!Style)
+            continue;
+        if (c == 0)
+        {
+            typedef HRESULT(WINAPI * PFN_METRICS)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS);
+            PFN_METRICS pMetrics = (PFN_METRICS)GetProcAddress(Engine, "LntThemeGetWidgetCaptionMetrics");
+            LNT_CAPTION_METRICS Metrics = { 0 };
+            LOGFONTW Font = { -12 };
+
+            ok(pMetrics && pMetrics(Style, &Font, 96, &Metrics) == S_OK && Metrics.IconLeft == 14 &&
+                   Metrics.IconWidth == 16 && Metrics.IconGap == 10 && Metrics.TitleMargin == 24,
+               "The Earzu title bar puts the icon at %d, %d wide, the title %d after it and %d without an icon instead "
+               "of the spec's 14, 16, 10 and 24\n",
+               Metrics.IconLeft, Metrics.IconWidth, Metrics.IconGap, Metrics.TitleMargin);
+        }
+        Bar = Button = -1;
+        Result = pChrome(Style, Cases[c].Dpi, &Bar, &Button);
+        ok(Result == Cases[c].Result && Bar == Cases[c].Bar && Button == Cases[c].Button,
+           "%s: the chrome bar is 0x%lx, bar %d, button %d instead of 0x%lx, %d, %d\n", Cases[c].Name, Result, Bar,
+           Button, Cases[c].Result, Cases[c].Bar, Cases[c].Button);
+        pClose(Style);
+    }
+    for (UINT i = 0; i < 3; i++)
+    {
+        if (Had[i])
+            RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+        else
+            RegDeleteValueW(Key, Names[i]);
+    }
+    RegCloseKey(Key);
+}
+
+static VOID
+TestDesktopEffects(VOID)
+{
+    typedef HRESULT(WINAPI *PFN_PUBLISH)(VOID);
+    PFN_PUBLISH pPublish = (PFN_PUBLISH)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemePublishDesktopEffects");
+    HWND Desktop = GetDesktopWindow();
+    WCHAR Saved[MAX_PATH];
+    BOOL Had = ReadSelectionValue(LNT_THEME_VALUE_STYLE, Saved, sizeof(Saved));
+
+    ok(pPublish != NULL, "lnttheme.dll misses LntThemePublishDesktopEffects\n");
+    if (!pPublish)
+        return;
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"earzu");
+    ok(pPublish() == S_OK, "The Earzu window animations could not be published\n");
+    ok((ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION) == DWM_OPEN_TRANSITION_PACK(940, 280) &&
+           (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE) == DWM_TRANSITION_CURVE(26, 230, 51, 255),
+       "Earzu publishes the window-open transition 0x%Ix with curve 0x%Ix instead of the spec's win-in (scale 0.94, "
+       "280 ms, cubic-bezier(.1,.9,.2,1))\n", (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION),
+       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE));
+    ok((ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION) == DWM_OPEN_TRANSITION_PACK(950, 160) &&
+           (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE) == DWM_TRANSITION_CURVE(179, 0, 255, 128),
+       "Earzu publishes the window-close transition 0x%Ix with curve 0x%Ix instead of the spec's win-out (scale 0.95, "
+       "160 ms, cubic-bezier(.7,0,1,.5))\n", (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION),
+       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE));
+    ok(!GetPropW(Desktop, DWM_PROP_WALLPAPER_DIM), "The light Earzu style asks the desktop to dim the wallpaper\n");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"earzu-dark");
+    ok(pPublish() == S_OK, "The dark Earzu desktop effects could not be published\n");
+    ok(GetPropW(Desktop, DWM_PROP_WALLPAPER_DIM) != NULL,
+       "The dark Earzu style does not ask the desktop to dim a bright wallpaper (wallpaper-dim=true)\n");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"default");
+    ok(pPublish() == S_OK, "The default window animations could not be published\n");
+    ok(!GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION) && !GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE),
+       "A style without window animations left the open transition 0x%Ix published\n",
+       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION));
+    ok(!GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION) && !GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE),
+       "A style without window animations left the close transition 0x%Ix published\n",
+       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION));
+    ok(!GetPropW(Desktop, DWM_PROP_WALLPAPER_DIM), "A style without wallpaper-dim left the wallpaper dim published\n");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, Had ? Saved : NULL);
+    pPublish();
+}
+
+static VOID
+BeginBuiltinTheme(PWSTR Global, DWORD Size)
+{
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    PFN_CLEAR pClear = (PFN_CLEAR)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeClearSelection");
+
+    if (ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, Global, Size))
+        ok(pClear && pClear() == S_OK, "The global theme '%ls' could not be cleared for the built-in theme\n", Global);
+    else
+        Global[0] = 0;
+}
+
+static VOID
+EndBuiltinTheme(PCWSTR Global)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    PFN_APPLY pApply = (PFN_APPLY)GetProcAddress(GetModuleHandleW(L"lnttheme.dll"), "LntThemeApplyGlobalTheme");
+
+    if (Global[0])
+        ok(pApply && pApply(Global) == S_OK, "The global theme '%ls' could not be applied again\n", Global);
+}
+
 START_TEST(lnttheme)
 {
-    WCHAR RenderOutput[MAX_PATH];
+    WCHAR RenderOutput[MAX_PATH], Global[MAX_PATH];
 
     if (GetEnvironmentVariableW(L"LNTTHEME_RENDER", RenderOutput, _countof(RenderOutput)))
     {
@@ -4434,22 +9872,752 @@ START_TEST(lnttheme)
         ok(0, "The fixture theme could not be written, error %lu\n", GetLastError());
         return;
     }
+    BeginBuiltinTheme(Global, sizeof(Global));
     TestColorScheme();
-    TestFrames();
     TestStyleBlurBehind();
+    TestAdaptiveGlass();
+    TestBackdropLuma();
+    TestDesktopEffects();
+    TestDefaultStyleProperties();
+    TestDefaultStyleMetrics();
+    TestGlobalThemeFont();
+    TestThemeSelection();
+    TestGlobalThemeLauncher();
+    TestShellColors();
+    TestGlobalThemePanel();
+    TestLayoutChoice();
+    TestSelectionChangeInRunningProcess();
+    TestBreezeCaptionLayout();
+    TestChromeBarMetrics();
+    EndBuiltinTheme(Global);
+}
+
+START_TEST(lnttaskbar)
+{
+    if (!LoadEngine())
+        return;
+    if (!CreateFixture())
+    {
+        ok(0, "The fixture theme could not be written, error %lu\n", GetLastError());
+        return;
+    }
+    TestTaskbar();
+}
+
+START_TEST(lntrender)
+{
+    WCHAR Global[MAX_PATH];
+
+    if (!LoadEngine())
+        return;
+    if (!CreateFixture())
+    {
+        ok(0, "The fixture theme could not be written, error %lu\n", GetLastError());
+        return;
+    }
+    BeginBuiltinTheme(Global, sizeof(Global));
+    TestFrames();
+    TestElements();
     TestWidgets();
     TestUxthemeButton();
     TestDefaultStyleFidelity();
     TestMsstylesPngImage();
-    TestDefaultStyleProperties();
-    TestDefaultStyleMetrics();
+    TestMsstylesValueCache();
+    TestMsstylesImageCache();
+    TestUnnamedPartsUseEngine();
+    TestMsstylesFills();
     TestClassicStyle();
-    TestGlobalThemeFont();
     TestBreezeTitleBar();
-    TestThemeSelection();
     TestShippedBreeze();
+    TestShippedEarzu();
+    TestAuroraeDecoration();
+    TestAuroraeGlyphSizes();
     TestBreezeControls();
-    TestSelectionChangeInRunningProcess();
-    TestBreezeCaptionLayout();
-    TestTaskbar();
+    EndBuiltinTheme(Global);
+}
+
+START_TEST(lntdock)
+{
+    TestTaskbarDock();
+}
+
+START_TEST(lntdockmotion)
+{
+    WCHAR Root[MAX_PATH], Previous[MAX_PATH], PreviousGlobal[MAX_PATH];
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    BOOL HadPrevious, HadPreviousGlobal;
+    BAND_CLEAR Clear = { NULL, 0, { NULL }, 0 };
+    HKEY Key;
+
+    if (!Tray)
+    {
+        skip("No taskbar\n");
+        return;
+    }
+    GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTOPRIMARY), &Monitor);
+    Clear.Tray = Tray;
+    Clear.Threshold = Monitor.rcMonitor.bottom - MulDiv(76, GetDpiForWindow(Tray), 96);
+    EnumWindows(ClearBandProc, (LPARAM)&Clear);
+    HadPrevious = ReadSelectionValue(LNT_THEME_VALUE_STYLE, Previous, sizeof(Previous));
+    HadPreviousGlobal = ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, PreviousGlobal, sizeof(PreviousGlobal));
+    WriteTaskbarStyle();
+    WriteLayoutThemes();
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    WriteLayoutTheme(Root, L"org.lnttest.docktray", DockTrayLayout);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
+    SetGlobalThemeValue(L"org.lnttest.docktray");
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+
+    TestTaskbarDockMotion(Tray, &Monitor, GetDpiForWindow(Tray));
+    TestTaskbarDockAdaptive(Tray);
+
+    if (HadPrevious)
+        RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)Previous,
+                       (lstrlenW(Previous) + 1) * sizeof(WCHAR));
+    else
+        RegDeleteValueW(Key, LNT_THEME_VALUE_STYLE);
+    RegCloseKey(Key);
+    SetGlobalThemeValue(HadPreviousGlobal ? PreviousGlobal : NULL);
+    SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
+    SendMessageW(Tray, WM_APP + 0x101, 0, 0);
+    while (Clear.Count)
+        ShowWindow(Clear.Minimized[--Clear.Count], SW_RESTORE);
+}
+
+START_TEST(lntsettings)
+{
+    TestLauncherSettings();
+}
+
+static BOOL
+CloseLevel(BYTE Actual, INT Expected)
+{
+    return abs((INT)Actual - Expected) <= 2;
+}
+
+static INT
+OverLevel(INT Top, INT Alpha, INT Back)
+{
+    return (Top * Alpha + Back * (255 - Alpha) + 127) / 255;
+}
+
+static VOID
+CheckEarzuButtons(PCSTR Mode, COLORREF Accent, COLORREF OnAccent, INT Back, INT FillTop, INT FillAlpha, INT EdgeTop,
+                  INT EdgeAlpha, INT BottomTop, INT BottomAlpha)
+{
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), 64, -32, 1, 32 } };
+    RECT Rect = { 0, 0, 64, 32 };
+    ULONG *Bits = NULL;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0), Old;
+    HBRUSH Brush = CreateSolidBrush(RGB(Back, Back, Back));
+    HTHEME Theme;
+    COLORREF Text = 0, Pixel;
+
+    Old = SelectObject(Memory, Bitmap);
+    Theme = OpenThemeData(NULL, L"BUTTON");
+    ok(Theme && Bits, "%s: no BUTTON theme data\n", Mode);
+    if (Theme && Bits)
+    {
+        FillRect(Memory, &Rect, Brush);
+        DrawThemeBackground(Theme, Memory, BP_PUSHBUTTON, PBS_DEFAULTED, &Rect, NULL);
+        GdiFlush();
+        Pixel = Bits[16 * 64 + 32] & 0xFFFFFF;
+        ok(Pixel == RGB(GetBValue(Accent), GetGValue(Accent), GetRValue(Accent)),
+           "%s: the default push button face is 0x%06lx instead of the spec's .btn-accent 0x%06lx\n", Mode, Pixel,
+           (ULONG)Accent);
+        Pixel = Bits[31 * 64 + 32];
+        ok(CloseLevel((BYTE)(Pixel >> 16), OverLevel(EdgeTop, EdgeAlpha, GetRValue(Accent))) &&
+               CloseLevel((BYTE)(Pixel >> 8), OverLevel(EdgeTop, EdgeAlpha, GetGValue(Accent))) &&
+               CloseLevel((BYTE)Pixel, OverLevel(EdgeTop, EdgeAlpha, GetBValue(Accent))),
+           "%s: the default push button bottom border is 0x%06lx instead of --stroke-on-accent-edge over the accent, "
+           "which runs under the border\n", Mode, Pixel & 0xFFFFFF);
+        ok(GetThemeColor(Theme, BP_PUSHBUTTON, PBS_DEFAULTED, TMT_TEXTCOLOR, &Text) == S_OK && Text == OnAccent,
+           "%s: the default push button label is 0x%06lx instead of --on-accent 0x%06lx\n", Mode, Text,
+           (ULONG)OnAccent);
+
+        FillRect(Memory, &Rect, Brush);
+        DrawThemeBackground(Theme, Memory, BP_PUSHBUTTON, PBS_NORMAL, &Rect, NULL);
+        GdiFlush();
+        Pixel = Bits[16 * 64 + 32];
+        ok(CloseLevel(GetBValue(Pixel), OverLevel(FillTop, FillAlpha, Back)) &&
+               CloseLevel(GetRValue(Pixel), OverLevel(FillTop, FillAlpha, Back)),
+           "%s: the push button face is 0x%06lx instead of --fill-control over the dialog (%d)\n", Mode,
+           Pixel & 0xFFFFFF, OverLevel(FillTop, FillAlpha, Back));
+        Pixel = Bits[31 * 64 + 32];
+        ok(CloseLevel(GetBValue(Pixel), OverLevel(BottomTop, BottomAlpha, Back)),
+           "%s: the push button bottom border is 0x%06lx instead of --stroke-control-bottom over the dialog (%d)\n",
+           Mode, Pixel & 0xFFFFFF, OverLevel(BottomTop, BottomAlpha, Back));
+        ok(GetThemeColor(Theme, BP_PUSHBUTTON, PBS_NORMAL, TMT_TEXTCOLOR, &Text) == S_OK && Text != OnAccent,
+           "%s: the push button label 0x%06lx is the accent label\n", Mode, Text);
+        CloseThemeData(Theme);
+    }
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteObject(Brush);
+    DeleteDC(Memory);
+}
+
+static VOID
+TestEarzuButtons(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+
+    ok(pApply && pClear, "The theme engine exports are missing\n");
+    if (!pApply || !pClear)
+        return;
+    ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme was not applied\n");
+    ThemeSelectionChanged();
+    CheckEarzuButtons("Earzu", RGB(0, 113, 224), RGB(255, 255, 255), 240, 255, 0xB8, 0, 0x4D, 0, 0x2B);
+    ok(pApply(L"org.libernt.earzudark") == S_OK, "The Earzu Dark global theme was not applied\n");
+    ThemeSelectionChanged();
+    CheckEarzuButtons("Earzu Dark", RGB(121, 186, 255), RGB(6, 16, 28), 32, 255, 0x11, 0, 0x29, 255, 0x13);
+    pClear();
+    ThemeSelectionChanged();
+}
+
+static COLORREF
+ShellFrameBlend(BYTE Alpha, COLORREF Fore, COLORREF Back)
+{
+    return RGB((GetRValue(Fore) * Alpha + GetRValue(Back) * (255 - Alpha) + 127) / 255,
+               (GetGValue(Fore) * Alpha + GetGValue(Back) * (255 - Alpha) + 127) / 255,
+               (GetBValue(Fore) * Alpha + GetBValue(Back) * (255 - Alpha) + 127) / 255);
+}
+
+static VOID
+CheckSelectionValue(PCWSTR Value, PCWSTR Expected)
+{
+    WCHAR Text[MAX_PATH];
+
+    ok(ReadSelectionValue(Value, Text, sizeof(Text)) && !lstrcmpW(Text, Expected), "%ls is '%ls' instead of '%ls'\n",
+       Value, Text, Expected);
+}
+
+static ULONG
+HashScrollBarParts(VOID)
+{
+    static const struct
+    {
+        int Part;
+        int State;
+    } Parts[] = { { SBP_ARROWBTN, ABS_DOWNNORMAL }, { SBP_THUMBBTNVERT, SCRBS_NORMAL }, { SBP_LOWERTRACKVERT, SCRBS_NORMAL } };
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), 17, -60, 1, 32 } };
+    RECT Rect = { 0, 0, 17, 60 };
+    ULONG *Bits = NULL, Hash = 2166136261u;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0), Old;
+    HTHEME Theme = OpenThemeData(NULL, L"SCROLLBAR");
+    UINT Index;
+
+    Old = SelectObject(Memory, Bitmap);
+    for (Index = 0; Theme && Bits && Index < _countof(Parts); Index++)
+    {
+        FillRect(Memory, &Rect, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        DrawThemeBackground(Theme, Memory, Parts[Index].Part, Parts[Index].State, &Rect, NULL);
+        GdiFlush();
+        Hash = HashBytes(Hash, Bits, 17 * 60 * sizeof(ULONG));
+    }
+    if (Theme)
+        CloseThemeData(Theme);
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Hash;
+}
+
+static VOID
+TestDefaultPackage(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    typedef HRESULT(WINAPI * PFN_SHELL)(PLNT_SHELL_COLORS);
+    typedef HRESULT(WINAPI * PFN_LAYOUT)(LNT_LAYOUT *);
+    typedef HRESULT(WINAPI * PFN_WIDGET_PANEL)(PCWSTR, PLNT_PANEL_LAYOUT, PUINT);
+    typedef HRESULT(WINAPI * PFN_OPEN_ACTIVE)(DWORD, HLNTSTYLE *);
+    typedef HRESULT(WINAPI * PFN_GLASS)(HLNTSTYLE, PCWSTR, PULONG, PULONG);
+    typedef HRESULT(WINAPI * PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTSTYLE);
+    typedef HRESULT(WINAPI * PFN_OPEN_WIDGET)(HLNTWIDGETSTYLE *);
+    typedef HRESULT(WINAPI * PFN_FRAME_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+    typedef VOID(WINAPI * PFN_CLOSE_WIDGET)(HLNTWIDGETSTYLE);
+    static const WCHAR AccentKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    static const PCWSTR Images[] = { L"widgets/panel-background", L"dialogs/background", L"widgets/tooltip" };
+    const COLORREF White = RGB(255, 255, 255), Black = RGB(0, 0, 0), Window = RGB(32, 32, 32);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    PFN_SHELL pShell = Engine ? (PFN_SHELL)GetProcAddress(Engine, "LntThemeGetShellColors") : NULL;
+    PFN_LAYOUT pLayout = Engine ? (PFN_LAYOUT)GetProcAddress(Engine, "LntThemeGetActiveLayout") : NULL;
+    PFN_WIDGET_PANEL pWidget = Engine ? (PFN_WIDGET_PANEL)GetProcAddress(Engine, "LntThemeGetActiveWidgetPanel") : NULL;
+    PFN_OPEN_ACTIVE pOpen = Engine ? (PFN_OPEN_ACTIVE)GetProcAddress(Engine, "LntThemeOpenActiveStyle") : NULL;
+    PFN_GLASS pGlass = Engine ? (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetStyleGlass") : NULL;
+    PFN_ADAPTIVE pAdaptive = Engine ? (PFN_ADAPTIVE)GetProcAddress(Engine, "LntThemeGetAdaptiveGlass") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseStyle") : NULL;
+    PFN_OPEN_WIDGET pOpenWidget = Engine ? (PFN_OPEN_WIDGET)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle") : NULL;
+    PFN_FRAME_GLASS pFrameGlass = Engine ? (PFN_FRAME_GLASS)GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass") : NULL;
+    PFN_CLOSE_WIDGET pCloseWidget = Engine ? (PFN_CLOSE_WIDGET)GetProcAddress(Engine, "LntThemeCloseWidgetStyle") : NULL;
+    BYTE Before[32], After[32];
+    DWORD BeforeSize = sizeof(Before), AfterSize = sizeof(After);
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    ULONG ScrollBars;
+    BOOL HadAccent, HasAccent;
+    LNT_SHELL_COLORS Colors;
+    LNT_LAYOUT Layout = LntLayoutDefault;
+    LNT_PANEL_LAYOUT Panel;
+    LNT_FRAME_GLASS Frame;
+    HLNTSTYLE Style = NULL;
+    HLNTWIDGETSTYLE Widgets = NULL;
+    ULONG Blur, Saturation, Alpha, Luma;
+    COLORREF Tint;
+    UINT Index;
+
+    ok(pApply && pClear && pShell && pLayout && pWidget && pOpen && pGlass && pAdaptive && pClose && pOpenWidget &&
+           pFrameGlass && pCloseWidget,
+       "The theme engine exports are missing\n");
+    if (!pApply || !pClear || !pShell || !pLayout || !pWidget || !pOpen || !pGlass || !pAdaptive || !pClose ||
+        !pOpenWidget || !pFrameGlass || !pCloseWidget)
+        return;
+    HadAccent = RegGetValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Before,
+                             &BeforeSize) == ERROR_SUCCESS;
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    ScrollBars = HashScrollBarParts();
+    ok(pApply(L"org.libernt.default") == S_OK, "The LiberNT default global theme was not applied\n");
+    ThemeSelectionChanged();
+    ok(HashScrollBarParts() == ScrollBars, "The default package draws its scroll bars unlike the default visual style\n");
+    {
+        LNTSCROLLMETRICS Scroll = { sizeof(Scroll), TRUE, -1 };
+        NONCLIENTMETRICSW Applied = { sizeof(Applied) };
+
+        ok(SystemParametersInfoW(SPI_GETLNTSCROLLMETRICS, sizeof(Scroll), &Scroll, 0) && !Scroll.bNoArrows &&
+               Scroll.iMinThumb == 0,
+           "The default package publishes scroll bars without arrows %d and a minimum thumb of %d instead of the "
+           "system scroll bar\n", Scroll.bNoArrows, Scroll.iMinThumb);
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Applied), &Applied, 0);
+        ok(Applied.iScrollWidth == Metrics.iScrollWidth && Applied.iScrollHeight == Metrics.iScrollHeight,
+           "The default package changed the scroll bar size from %dx%d to %dx%d\n", Metrics.iScrollWidth,
+           Metrics.iScrollHeight, Applied.iScrollWidth, Applied.iScrollHeight);
+    }
+    CheckSelectionValue(LNT_THEME_VALUE_COLORS, L"LiberNT");
+    CheckSelectionValue(LNT_THEME_VALUE_STYLE, L"libernt");
+    CheckSelectionValue(LNT_THEME_VALUE_WIDGETSTYLE, L"kvantum");
+    CheckSelectionValue(LNT_THEME_VALUE_WIDGETS, L"LiberNT");
+    CheckSelectionValue(LNT_THEME_VALUE_DECORATION, L"libernt");
+    HasAccent = RegGetValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", RRF_RT_REG_BINARY, NULL, After,
+                             &AfterSize) == ERROR_SUCCESS;
+    ok(HasAccent == HadAccent && (!HadAccent || (AfterSize == BeforeSize && !memcmp(Before, After, BeforeSize))),
+       "The default package changed the accent palette (before %d, after %d)\n", HadAccent, HasAccent);
+    ZeroMemory(&Colors, sizeof(Colors));
+    ok(pShell(&Colors) == S_OK, "The default package gave no shell colours\n");
+    {
+        const struct
+        {
+            const char *Name;
+            COLORREF Actual;
+            COLORREF Expected;
+        } Palette[] = {
+            { "Window", Colors.Window, Window },
+            { "Text", Colors.Text, White },
+            { "TextSecondary", Colors.TextSecondary, ShellFrameBlend(0xC5, White, Window) },
+            { "TextTertiary", Colors.TextTertiary, ShellFrameBlend(0x8B, White, Window) },
+            { "TextDisabled", Colors.TextDisabled, ShellFrameBlend(0x5D, White, Window) },
+            { "SubtleHover", Colors.SubtleHover, ShellFrameBlend(0x0F, White, Window) },
+            { "SubtlePressed", Colors.SubtlePressed, ShellFrameBlend(0x0A, White, Window) },
+            { "Selected", Colors.Selected, ShellFrameBlend(0x0F, White, Window) },
+            { "Card", Colors.Card, ShellFrameBlend(0x0D, White, Window) },
+            { "CardHover", Colors.CardHover, ShellFrameBlend(0x15, White, Window) },
+            { "CardBorder", Colors.CardBorder, ShellFrameBlend(0x19, Black, Window) },
+            { "Divider", Colors.Divider, ShellFrameBlend(0x15, White, Window) },
+            { "ControlFill", Colors.ControlFill, ShellFrameBlend(0x0F, White, Window) },
+            { "ControlFillFocus", Colors.ControlFillFocus, RGB(0x1F, 0x1F, 0x1F) },
+            { "ControlStroke", Colors.ControlStroke, ShellFrameBlend(0x12, White, Window) },
+            { "ControlStrongStroke", Colors.ControlStrongStroke, ShellFrameBlend(0x8B, White, Window) },
+            { "Accent", Colors.Accent, HadAccent ? RGB(Before[4], Before[5], Before[6]) : RGB(121, 186, 255) },
+            { "AccentText", Colors.AccentText, Black },
+            { "Glyph", Colors.Glyph, White },
+            { "CloseHover", Colors.CloseHover, RGB(0xC4, 0x2B, 0x1C) },
+            { "CloseText", Colors.CloseText, White },
+            { "TabStrip", Colors.TabStrip, RGB(32, 32, 32) },
+            { "TabSelected", Colors.TabSelected, RGB(43, 43, 43) },
+            { "ToolbarBand", Colors.ToolbarBand, RGB(43, 43, 43) },
+            { "Content", Colors.Content, Window },
+            { "Link", Colors.Link, HadAccent ? RGB(Before[0], Before[1], Before[2]) : RGB(179, 212, 246) },
+        };
+
+        for (Index = 0; Index < _countof(Palette); Index++)
+            ok(Palette[Index].Actual == Palette[Index].Expected,
+               "The default package's %s is 0x%06lx instead of the shell frame's dark 0x%06lx\n", Palette[Index].Name,
+               Palette[Index].Actual, Palette[Index].Expected);
+        ok(Colors.Dark, "The default package's shell colours are not dark\n");
+        ok(Colors.AccentFromSystem, "The default package does not take the accent from the system\n");
+    }
+    {
+        BYTE Palette[32];
+
+        for (Index = 0; Index < sizeof(Palette); Index++)
+            Palette[Index] = (BYTE)(0x10 + Index * 7);
+        RegSetKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", REG_BINARY, Palette, sizeof(Palette));
+        ZeroMemory(&Colors, sizeof(Colors));
+        ok(pShell(&Colors) == S_OK && Colors.Accent == RGB(Palette[4], Palette[5], Palette[6]) &&
+               Colors.Link == RGB(Palette[0], Palette[1], Palette[2]),
+           "With a new accent palette the default package's accent is 0x%06lx and link 0x%06lx instead of 0x%06lx "
+           "and 0x%06lx\n", Colors.Accent, Colors.Link, RGB(Palette[4], Palette[5], Palette[6]),
+           RGB(Palette[0], Palette[1], Palette[2]));
+        if (HadAccent)
+            RegSetKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", REG_BINARY, Before, BeforeSize);
+        else
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette");
+    }
+    ok(pLayout(&Layout) == S_OK && Layout == LntLayoutScript, "The default package's layout is %d instead of its script\n",
+       Layout);
+    ZeroMemory(&Panel, sizeof(Panel));
+    ok(pWidget(L"org.libernt.earzu.start", &Panel, &Index) == S_OK && Panel.Location == LntPanelBottom &&
+           Panel.Alignment == LntPanelAlignCenter && Panel.LengthMode == LntPanelLengthFit && Panel.Height == 60,
+       "The Earzu launcher is not on a centred 60 px dock: location %d alignment %d length %d height %d\n",
+       Panel.Location, Panel.Alignment, Panel.LengthMode, Panel.Height);
+    ZeroMemory(&Panel, sizeof(Panel));
+    ok(pWidget(L"org.kde.plasma.systemtray", &Panel, &Index) == S_OK && Panel.Location == LntPanelBottom &&
+           Panel.Alignment == LntPanelAlignRight && Panel.LengthMode == LntPanelLengthFit && Panel.Height == 60,
+       "The tray is not on its own right 60 px panel: location %d alignment %d length %d height %d\n",
+       Panel.Location, Panel.Alignment, Panel.LengthMode, Panel.Height);
+    if (pOpen(LNT_STYLE_TRANSLUCENT, &Style) == S_OK && Style)
+    {
+        for (Index = 0; Index < _countof(Images); Index++)
+        {
+            Blur = Saturation = 0;
+            ok(pGlass(Style, Images[Index], &Blur, &Saturation) == S_OK && Blur == 20 && Saturation == 125,
+               "%ls glass blurs %lu at %lu %% instead of the DWM material's 20 at 125 %%\n", Images[Index], Blur,
+               Saturation);
+            for (Luma = 0; Luma <= 1000; Luma += 500)
+            {
+                Tint = 0;
+                Alpha = 0;
+                ok(pAdaptive(Style, Images[Index], Luma, &Tint, &Alpha) == S_OK && Tint == RGB(20, 20, 22) &&
+                       Alpha == 158,
+                   "%ls at luma %lu tints 0x%06lx at %lu instead of the DWM material's 0x161414 at 158\n",
+                   Images[Index], Luma, Tint, Alpha);
+            }
+        }
+        pClose(Style);
+    }
+    else
+        ok(FALSE, "The default package's Plasma style did not open\n");
+    if (pOpenWidget(&Widgets) == S_OK && Widgets)
+    {
+        ZeroMemory(&Frame, sizeof(Frame));
+        ok(pFrameGlass(Widgets, TRUE, &Frame) == S_OK && Frame.Blur96 == 20 && Frame.Saturation == 125 &&
+               Frame.Tint == RGB(20, 20, 22) && Frame.Alpha == 158,
+           "The default frame glass blurs %lu at %lu %% with tint 0x%06lx at %u instead of the DWM material\n",
+           Frame.Blur96, Frame.Saturation, Frame.Tint, Frame.Alpha);
+        pCloseWidget(Widgets);
+    }
+    else
+        ok(FALSE, "The default package's widget style did not open\n");
+    ok(pApply(L"org.libernt.earzudark") == S_OK, "The Earzu Dark global theme was not applied\n");
+    ZeroMemory(&Colors, sizeof(Colors));
+    ok(pShell(&Colors) == S_OK && Colors.AccentFromSystem, "Earzu Dark does not follow the user's accent\n");
+    pClear();
+    ThemeSelectionChanged();
+}
+
+static VOID
+CheckEarzuMenuGlass(HMODULE Engine)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN_ACTIVE)(DWORD, HLNTSTYLE *);
+    typedef HRESULT(WINAPI * PFN_LUMA)(HLNTSTYLE, const RECT *, PULONG);
+    typedef HRESULT(WINAPI * PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    typedef HRESULT(WINAPI * PFN_GLASS)(HLNTSTYLE, PCWSTR, PULONG, PULONG);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTSTYLE);
+    PFN_OPEN_ACTIVE pOpen = (PFN_OPEN_ACTIVE)GetProcAddress(Engine, "LntThemeOpenActiveStyle");
+    PFN_LUMA pLuma = (PFN_LUMA)GetProcAddress(Engine, "LntThemeGetWallpaperLuma");
+    PFN_ADAPTIVE pAdaptive = (PFN_ADAPTIVE)GetProcAddress(Engine, "LntThemeGetAdaptiveGlass");
+    PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetStyleGlass");
+    PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseStyle");
+    LNTMENUGLASS *Glass = (LNTMENUGLASS *)calloc(1, sizeof(LNTMENUGLASS));
+    HLNTSTYLE Style = NULL;
+    ULONG Blur = 0, Saturation = 0, Alpha = 0, Luma = 0, Level, Mismatch = 0;
+    COLORREF Tint = 0;
+    RECT Cell;
+
+    ok(pOpen && pLuma && pAdaptive && pGlass && pClose && Glass, "The adaptive glass exports are missing\n");
+    if (!pOpen || !pLuma || !pAdaptive || !pGlass || !pClose || !Glass)
+    {
+        free(Glass);
+        return;
+    }
+    Glass->cbSize = sizeof(*Glass);
+    ok(SystemParametersInfoW(SPI_GETLNTMENUGLASS, 0, Glass, 0), "SPI_GETLNTMENUGLASS failed, error %lu\n",
+       GetLastError());
+    if (pOpen(LNT_STYLE_TRANSLUCENT, &Style) == S_OK && Style)
+    {
+        ok(pGlass(Style, L"dialogs/background", &Blur, &Saturation) == S_OK &&
+               Glass->ulGlass == DWM_BACKDROP_GLASS(Blur, Saturation) && Glass->crKey != 0 &&
+               Glass->ulWindowLuma == 950,
+           "Earzu publishes menu glass 0x%08lx over key 0x%06lx with window luma %lu instead of the thick material "
+           "0x%08lx and the spec's .95 for windows\n", Glass->ulGlass, (ULONG)Glass->crKey, Glass->ulWindowLuma,
+           DWM_BACKDROP_GLASS(Blur, Saturation));
+        for (Level = 0; Level < LNT_GLASS_LEVELS; Level++)
+        {
+            if (pAdaptive(Style, L"dialogs/background", Level * 20, &Tint, &Alpha) != S_OK ||
+                Glass->crTint[Level] != Tint || Glass->bAlpha[Level] != Alpha)
+                Mismatch++;
+        }
+        ok(Mismatch == 0, "%lu of the published glass levels differ from the spec's adaptive tint\n", Mismatch);
+        Cell.left = Glass->rcGrid.left + MulDiv(Glass->rcGrid.right - Glass->rcGrid.left, 32, LNT_GLASS_GRID_COLUMNS);
+        Cell.right = Glass->rcGrid.left + MulDiv(Glass->rcGrid.right - Glass->rcGrid.left, 33, LNT_GLASS_GRID_COLUMNS);
+        Cell.top = Glass->rcGrid.top + MulDiv(Glass->rcGrid.bottom - Glass->rcGrid.top, 18, LNT_GLASS_GRID_ROWS);
+        Cell.bottom = Glass->rcGrid.top + MulDiv(Glass->rcGrid.bottom - Glass->rcGrid.top, 19, LNT_GLASS_GRID_ROWS);
+        ok(pLuma(Style, &Cell, &Luma) == S_OK && Glass->bLuma[18][32] == Luma / 4,
+           "The published wallpaper luma at the screen centre is %u instead of %lu\n", Glass->bLuma[18][32] * 4, Luma);
+        pClose(Style);
+    }
+    free(Glass);
+}
+
+/* The spec's --shadow-64 for the active window and --shadow-window-inactive, as "0 y blur alpha" CSS layers */
+static VOID
+CheckWindowShadow(PCSTR Theme, const LNTSHADOWLAYER Expected[2 * LNT_SHADOW_LAYERS])
+{
+    LNTWINDOWSHADOW Shadow;
+    const LNTSHADOWLAYER *Layer = Shadow.Active;
+    UINT Index, Mismatch = 0;
+
+    ZeroMemory(&Shadow, sizeof(Shadow));
+    Shadow.cbSize = sizeof(Shadow);
+    ok(SystemParametersInfoW(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0), "SPI_GETLNTWINDOWSHADOW failed, error %lu\n",
+       GetLastError());
+    for (Index = 0; Index < 2 * LNT_SHADOW_LAYERS; Index++)
+    {
+        if (Layer[Index].iOffsetY != Expected[Index].iOffsetY || Layer[Index].uBlur != Expected[Index].uBlur ||
+            Layer[Index].uAlpha != Expected[Index].uAlpha)
+        {
+            ok(FALSE, "%s publishes window shadow layer %u as 0 %dpx %upx alpha %u instead of 0 %dpx %upx alpha %u\n",
+               Theme, Index, Layer[Index].iOffsetY, Layer[Index].uBlur, Layer[Index].uAlpha, Expected[Index].iOffsetY,
+               Expected[Index].uBlur, Expected[Index].uAlpha);
+            Mismatch++;
+        }
+    }
+    ok(Mismatch == 0, "%s publishes %u window shadow layers that differ from the spec\n", Theme, Mismatch);
+}
+
+static VOID
+TestEarzuMenuMetrics(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    static const LNTSHADOWLAYER LightShadow[] = { { 36, 90, 0x4d }, { 10, 26, 0x24 }, { 14, 36, 0x29 }, { 3, 8, 0x14 } };
+    static const LNTSHADOWLAYER DarkShadow[] = { { 36, 90, 0x99 }, { 10, 26, 0x52 }, { 14, 36, 0x57 }, { 3, 8, 0x33 } };
+    static const LNTSHADOWLAYER SystemShadow[2 * LNT_SHADOW_LAYERS] = { { 0 } };
+    LNTMENUMETRICS Metrics = { sizeof(Metrics) };
+    LNTMENUGLASS *Glass;
+
+    ok(pApply && pClear, "The theme engine exports are missing\n");
+    if (!pApply || !pClear)
+        return;
+    ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme was not applied\n");
+    ok(SystemParametersInfoW(SPI_GETLNTMENUMETRICS, 0, &Metrics, 0), "SPI_GETLNTMENUMETRICS failed, error %lu\n",
+       GetLastError());
+    ok(Metrics.iItemHeight == 32 && Metrics.iItemPadding == 10 && Metrics.iIconGap == 12 && Metrics.iPadding == 4 &&
+           Metrics.iSeparatorHeight == 9 && Metrics.iMinWidth == 192 && Metrics.iRadius == 8 &&
+           Metrics.iItemRadius == 4,
+       "Earzu publishes menu metrics %d/%d/%d/%d/%d/%d/%d/%d instead of the spec's 32 px items, 10 px padding, "
+       "12 px icon gap, 4 px menu padding, 9 px separators, 200 px menus, 8 px corners and 4 px item corners\n",
+       Metrics.iItemHeight, Metrics.iItemPadding, Metrics.iIconGap, Metrics.iPadding, Metrics.iSeparatorHeight,
+       Metrics.iMinWidth, Metrics.iRadius, Metrics.iItemRadius);
+    ok((ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION) == DWM_MENU_TRANSITION_PACK(940, 220, -4) &&
+           (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE) ==
+               DWM_TRANSITION_CURVE(26, 230, 51, 255),
+       "Earzu publishes menu transition 0x%08Ix on curve 0x%08Ix instead of the spec's menu-in: 94%% scale, 220 ms, "
+       "4 px up, on its ease-out\n", (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION),
+       (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE));
+    CheckEarzuMenuGlass(Engine);
+    {
+        LNTMENUARROW *Arrow = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Arrow));
+        INT Size = MulDiv(16, GetDpiForSystem(), 96), Tip, Mid;
+
+        ok(Arrow != NULL, "No memory for the menu arrow\n");
+        if (Arrow)
+        {
+            Arrow->cbSize = sizeof(*Arrow);
+            ok(SystemParametersInfoW(SPI_GETLNTMENUARROW, 0, Arrow, 0) && Arrow->iSize == Size,
+               "Earzu publishes a %d px submenu arrow instead of its Kvantum indicator.size 16 at %d px\n",
+               Arrow->iSize, Size);
+            if (Arrow->iSize == Size)
+            {
+                Tip = MulDiv(10, Size, 16);
+                Mid = Size / 2;
+                ok((Arrow->ulNormal[Mid * Size + Tip] >> 24) != 0 && (Arrow->ulNormal[Mid * Size + Size / 8] >> 24) == 0,
+                   "Earzu's published submenu arrow is not the chevron: alpha 0x%02lx at its tip and 0x%02lx at its "
+                   "left\n", Arrow->ulNormal[Mid * Size + Tip] >> 24, Arrow->ulNormal[Mid * Size + Size / 8] >> 24);
+                ok(Arrow->ulDisabled[Mid * Size + Tip] != Arrow->ulNormal[Mid * Size + Tip],
+                   "Earzu's disabled submenu arrow is drawn like its normal one\n");
+            }
+            HeapFree(GetProcessHeap(), 0, Arrow);
+        }
+    }
+    CheckWindowShadow("Earzu", LightShadow);
+    ok(GetPropW(GetDesktopWindow(), DWM_PROP_GLASS_CLIP) != NULL,
+       "Earzu does not ask for glass that blurs only the backdrop under it, as CSS backdrop-filter does\n");
+    ok(pApply(L"org.libernt.earzudark") == S_OK, "The Earzu Dark global theme was not applied\n");
+    CheckWindowShadow("Earzu Dark", DarkShadow);
+    ok(GetPropW(GetDesktopWindow(), DWM_PROP_GLASS_CLIP) != NULL, "Earzu Dark does not ask for the CSS glass blur\n");
+    ok(pClear() == S_OK, "The selection was not cleared\n");
+    CheckWindowShadow("A selection without a KDE theme", SystemShadow);
+    ok(!GetPropW(GetDesktopWindow(), DWM_PROP_GLASS_CLIP), "Without a KDE theme the CSS glass blur stays requested\n");
+    Glass = (LNTMENUGLASS *)calloc(1, sizeof(LNTMENUGLASS));
+    if (Glass)
+    {
+        Glass->cbSize = sizeof(*Glass);
+        ok(SystemParametersInfoW(SPI_GETLNTMENUGLASS, 0, Glass, 0) && Glass->ulGlass == 0 && Glass->crKey == 0,
+           "Without a KDE theme the menu glass stays 0x%08lx over key 0x%06lx\n", Glass->ulGlass, (ULONG)Glass->crKey);
+        free(Glass);
+    }
+    ok(!GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION) &&
+           !GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE),
+       "Without a KDE theme the menu transition stays published\n");
+    ZeroMemory(&Metrics, sizeof(Metrics));
+    Metrics.cbSize = sizeof(Metrics);
+    ok(SystemParametersInfoW(SPI_GETLNTMENUMETRICS, 0, &Metrics, 0) && Metrics.iItemHeight == 0 &&
+           Metrics.iPadding == 0 && Metrics.iMinWidth == 0,
+       "Without a KDE theme the menu metrics stay %d/%d/%d\n", Metrics.iItemHeight, Metrics.iPadding,
+       Metrics.iMinWidth);
+    {
+        LNTMENUARROW *Arrow = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Arrow));
+
+        if (Arrow)
+        {
+            Arrow->cbSize = sizeof(*Arrow);
+            ok(SystemParametersInfoW(SPI_GETLNTMENUARROW, 0, Arrow, 0) && Arrow->iSize == 0,
+               "Clearing the theme leaves a %d px submenu arrow published\n", Arrow->iSize);
+            HeapFree(GetProcessHeap(), 0, Arrow);
+        }
+    }
+}
+
+static BOOL
+FilesShown(PVOID Context)
+{
+    HWND Files = FindWindowW(L"CabinetWClass", NULL);
+
+    return Files && IsWindowVisible(Files);
+}
+
+static BOOL
+ChooseThemeInSettings(PCWSTR Theme)
+{
+    WCHAR Command[MAX_PATH * 2], Path[MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    DWORD Exit = 1;
+
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\ImmersiveControlPanel\\SystemSettings.exe", Path, ARRAYSIZE(Path));
+    wsprintfW(Command, L"\"%s\" /selftest settings-choose personalization Theme \"%s\"", Path, Theme);
+    if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+        return FALSE;
+    WaitForSingleObject(Process.hProcess, 60000);
+    GetExitCodeProcess(Process.hProcess, &Exit);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    return Exit == 0;
+}
+
+static BOOL CALLBACK
+TraceExplorerWindowProc(HWND Window, LPARAM Param)
+{
+    WCHAR Class[64] = L"", Title[96] = L"";
+    DWORD Pid = 0;
+
+    GetWindowThreadProcessId(Window, &Pid);
+    if (Pid != (DWORD)Param || !IsWindowVisible(Window))
+        return TRUE;
+    GetClassNameW(Window, Class, ARRAYSIZE(Class));
+    InternalGetWindowText(Window, Title, ARRAYSIZE(Title));
+    trace("Explorer window %p '%ls' '%ls'\n", Window, Class, Title);
+    return TRUE;
+}
+
+static HWND
+SyncExplorer(HWND Tray, HWND Files)
+{
+    DWORD_PTR Result = 0;
+
+    SendMessageTimeoutW(Tray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &Result);
+    if (Files)
+        SendMessageTimeoutW(Files, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &Result);
+    return FindWindowW(L"#32770", L"Assertion Failed");
+}
+
+static VOID
+TestScrimTeardown(HWND Tray)
+{
+    static const PCWSTR Steps[] = { L"Earzu", L"Classic", L"Earzu", L"Classic" };
+    DWORD_PTR Result = 0;
+    HWND Files, Assert = NULL;
+    UINT i;
+
+    ok(ChooseThemeInSettings(L"LiberNT"), "Settings did not apply LiberNT\n");
+    ShellExecuteW(NULL, L"open", L"explorer.exe", L"::{450D8FBA-AD25-11D0-98A8-0800361B1103}", NULL, SW_SHOWNORMAL);
+    ok(WaitShown(FilesShown, NULL), "File Explorer did not open\n");
+    Files = FindWindowW(L"CabinetWClass", NULL);
+
+    for (i = 0; i < ARRAYSIZE(Steps) && !Assert; i++)
+    {
+        ok(ChooseThemeInSettings(Steps[i]), "Settings did not apply %ls\n", Steps[i]);
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 10000,
+                            &Result);
+        Assert = SyncExplorer(Tray, Files);
+        ok(Assert == NULL, "Explorer raised an assertion after Settings applied %ls (step %u)\n", Steps[i], i);
+        ok(IsWindow(Tray), "Explorer's taskbar was destroyed after Settings applied %ls (step %u)\n", Steps[i], i);
+        ok((FindWindowW(L"PlasmaTaskbarScrim", NULL) != NULL) == !lstrcmpW(Steps[i], L"Earzu"),
+           "After %ls the taskbar scrim is %s\n", Steps[i], FindWindowW(L"PlasmaTaskbarScrim", NULL) ? "there" : "gone");
+    }
+    ok(IsWindow(Tray), "Explorer's taskbar was destroyed during the theme switches\n");
+    if (IsWindow(Tray) && !SendMessageTimeoutW(Tray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &Result))
+    {
+        DWORD Pid = 0;
+
+        GetWindowThreadProcessId(Tray, &Pid);
+        EnumWindows(TraceExplorerWindowProc, Pid);
+        ok(0, "Explorer stopped responding after the theme switches\n");
+    }
+
+    if (Assert)
+        PostMessageW(Assert, WM_COMMAND, IDIGNORE, 0);
+    if (Files)
+        PostMessageW(Files, WM_CLOSE, 0, 0);
+    ChooseThemeInSettings(L"LiberNT");
+}
+
+START_TEST(lntscrim)
+{
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+
+    ok(Tray != NULL, "Explorer shows no taskbar\n");
+    if (Tray)
+        TestScrimTeardown(Tray);
+}
+
+START_TEST(lntmaterial)
+{
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    HDC Screen = GetDC(NULL);
+    UINT Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+
+    ReleaseDC(NULL, Screen);
+    TestEarzuMenuMetrics();
+    TestEarzuButtons();
+    TestDefaultPackage();
+    ok(Tray != NULL, "Explorer shows no taskbar\n");
+    if (Tray)
+        TestTaskbarDockMaterial(Tray, Dpi);
 }
