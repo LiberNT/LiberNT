@@ -8,6 +8,8 @@
 #pragma once
 
 
+typedef BOOL (*RDP_CLIENT_CHANNEL)(void *Context, void *Data);
+
 typedef struct _RDP_CLIENT
 {
     const char *User;
@@ -31,6 +33,8 @@ typedef struct _RDP_CLIENT
     BYTE *Frame;
     HANDLE FrameReady;
     volatile LONG FrameWanted;
+    RDP_CLIENT_CHANNEL Channel;
+    void *ChannelData;
 } RDP_CLIENT, *PRDP_CLIENT;
 
 typedef struct _RDP_TEST_SETUP
@@ -49,6 +53,7 @@ BOOL RdpTestAddUser(PCWSTR Name);
 BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser);
 BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);
 BOOL RdpClientStartSized(PRDP_CLIENT Client, const char *User, UINT32 Width, UINT32 Height);
+BOOL RdpClientStartWithChannel(PRDP_CLIENT Client, const char *User, RDP_CLIENT_CHANNEL Channel, void *Data);
 BOOL RdpClientWaitConnected(PRDP_CLIENT Client);
 BOOL RdpClientCopyFrame(PRDP_CLIENT Client);
 VOID RdpClientStop(PRDP_CLIENT Client);

@@ -19,6 +19,7 @@
 #define AGENT_CAPTURE 4
 #define AGENT_POINTER 5
 #define AGENT_FRAME   6
+#define AGENT_CLIPBOARD 7
 
 #define AGENT_KEYBOARD 1
 #define AGENT_UNICODE  2
@@ -38,6 +39,13 @@
 #define AGENT_FRAME_NONE    0
 #define AGENT_FRAME_CHANGED 1
 #define AGENT_FRAME_GONE    2
+
+#define AGENT_CLIPBOARD_OFFER 1
+#define AGENT_CLIPBOARD_READ  2
+#define AGENT_CLIPBOARD_DATA  3
+#define AGENT_CLIPBOARD_FAIL  4
+#define AGENT_CLIPBOARD_CHUNK 16384
+#define AGENT_CLIPBOARD_MAX   (16u * 1024 * 1024)
 
 typedef struct AGENT_ATTACH_REQUEST
 {
@@ -90,7 +98,18 @@ typedef struct AGENT_FRAME_REPLY
     RECT Rects[RDPVDD_FRAME_MAX_RECTS];
     ULONG MoveCount;
     RDPVDD_MOVE Moves[RDPVDD_FRAME_MAX_MOVES];
+    ULONG ClipboardSerial;
+    BOOL ClipboardText, ClipboardRender;
 } AGENT_FRAME_REPLY;
+
+typedef struct AGENT_CLIPBOARD_MESSAGE
+{
+    ULONG Code;
+    ULONG Operation;
+    ULONG Total;
+    ULONG Length;
+    BYTE Data[AGENT_CLIPBOARD_CHUNK];
+} AGENT_CLIPBOARD_MESSAGE;
 
 typedef void (*AGENT_LOG)(const char *fmt, ...);
 
