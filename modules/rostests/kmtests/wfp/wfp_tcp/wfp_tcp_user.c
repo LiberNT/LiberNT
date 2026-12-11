@@ -134,6 +134,27 @@ START_TEST(WfpTcp)
 
     if (Server != INVALID_SOCKET)
     {
+        Error = KmtSendToDriver(IOCTL_WFPTCP_ARM_CLONE);
+        ok_eq_int(Error, ERROR_SUCCESS);
+        if (Error == ERROR_SUCCESS)
+        {
+            struct timeval Timeout = {1, 0};
+            fd_set Set;
+            int Ready;
+            Send(Client, "HOLD0001");
+            FD_ZERO(&Set);
+            FD_SET(Server, &Set);
+            Ready = select(0, &Set, NULL, NULL, &Timeout);
+            ok(Ready == 0, "blocked marker: select returned %d\n", Ready);
+            if (Ready == 1)
+                Receive(Server, "HOLD0001");
+            Send(Client, "PASS0002");
+            Receive(Server, "PASS0002");
+            Send(Server, "ACK00002");
+            Receive(Client, "ACK00002");
+            Error = KmtSendToDriver(IOCTL_WFPTCP_CHECK_CLONE);
+            ok_eq_int(Error, ERROR_SUCCESS);
+        }
         ok(shutdown(Client, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
         ReceiveEnd(Server);
         ok(shutdown(Server, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());

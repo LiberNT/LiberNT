@@ -62,6 +62,8 @@
 @ stdcall FwpsInjectTransportSendAsync1(ptr ptr int64 long ptr long long ptr ptr ptr)
 @ stdcall FwpsInjectTransportReceiveAsync0(ptr ptr ptr long long long long long ptr ptr ptr)
 @ stdcall FwpsConstructIpHeaderForTransportPacket0(ptr long long ptr ptr long int64 ptr long long ptr long long)
+@ stdcall FwpsCloneStreamData0(ptr ptr ptr long ptr)
+@ stdcall FwpsDiscardClonedStreamData0(ptr long long)
 @ stdcall FwpsCopyStreamDataToBuffer0(ptr ptr ptr ptr)
 @ stdcall WfpShimRegister(ptr)
 @ stdcall WfpShimDatagramActive()
