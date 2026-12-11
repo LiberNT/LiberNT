@@ -749,6 +749,34 @@ static ULONG addsub_single_underflow_result( ULONG64 left_bits, ULONG64 right_bi
                                      192);
 }
 
+static ULONG64 scale_double_exact_result( ULONG64 result_bits, ULONG exponent_shift )
+{
+    ULONG64 sign = (result_bits >> 63) & 1;
+    ULONG64 significand;
+    int exponent;
+
+    if (!(result_bits & 0x7fffffffffffffffULL))
+        return result_bits;
+
+    decompose_fp64(result_bits, &significand, &exponent);
+    exponent += (int)exponent_shift;
+    return (sign << 63) |
+           ((ULONG64)(exponent + 1023) << 52) |
+           (significand & ((1ULL << 52) - 1));
+}
+
+static ULONG64 addsub_double_underflow_result( ULONG64 left_bits, ULONG64 right_bits,
+                                               BOOL add, ULONG rounding )
+{
+    ULONG64 effective_right = add ? right_bits : (right_bits ^ (1ULL << 63));
+
+    if (!((left_bits ^ effective_right) & (1ULL << 63)))
+        return add_result(left_bits, effective_right, rounding, -1536);
+
+    return scale_double_exact_result(evaluate_addsub_result(left_bits, right_bits, add),
+                                     1536);
+}
+
 static ULONG64 evaluate_muldiv_single_result( ULONG64 left_bits, ULONG64 right_bits, BOOL multiply )
 {
     ULONG64 result = 0;
@@ -1181,14 +1209,16 @@ static void write_packed_double_record( unsigned char *record, ULONG rounding, U
         result = multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
         write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
-    else if (operation == _FpCodeAdd && (cause_flags & 1))
+    else if (operation == _FpCodeAdd && ((cause_flags & 1) || (cause_flags & 2)))
     {
-        result = evaluate_addsub_result(operand1, operand2, TRUE);
+        result = cause_flags == 1 ? evaluate_addsub_result(operand1, operand2, TRUE) :
+                 addsub_double_underflow_result(operand1, operand2, TRUE, rounding);
         write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
-    else if (operation == _FpCodeSubtract && (cause_flags & 1))
+    else if (operation == _FpCodeSubtract && ((cause_flags & 1) || (cause_flags & 2)))
     {
-        result = evaluate_addsub_result(operand1, operand2, FALSE);
+        result = cause_flags == 1 ? evaluate_addsub_result(operand1, operand2, FALSE) :
+                 addsub_double_underflow_result(operand1, operand2, FALSE, rounding);
         write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
     }
     else if (operation == _FpCodeDivide && (cause_flags & 3))
