@@ -1512,6 +1512,233 @@ TestServedByAnotherProcess(VOID)
     CloseHandle(Process.hProcess);
 }
 
+static UINT
+RunStdChild(HANDLE Input, HANDLE Output)
+{
+    CHAR Raw[8] = { 0 };
+    DWORD Count = 0;
+
+    if (GetStdHandle(STD_INPUT_HANDLE) != Input)
+        return 2;
+    if (GetStdHandle(STD_OUTPUT_HANDLE) != Output)
+        return 3;
+    if (!WriteFile(Output, "std", 3, &Count, NULL) || Count != 3)
+        return 4;
+    if (!ReadFile(Input, Raw, sizeof(Raw), &Count, NULL) || Count != 3 || memcmp(Raw, "inp", 3))
+        return 5;
+    return 0;
+}
+
+static NTSTATUS
+WaitIo(HANDLE Server, HANDLE Event, HANDLE Child, PVOID Out, ULONG OutSize, PIO_STATUS_BLOCK Iosb)
+{
+    HANDLE Objects[2] = { Event, Child };
+    NTSTATUS Status;
+
+    Status = NtDeviceIoControlFile(Server, Event, NULL, NULL, Iosb, IOCTL_CONDRV_READ_IO, NULL, 0, Out, OutSize);
+    if (Status != STATUS_PENDING)
+        return Status;
+    if (WaitForMultipleObjects(2, Objects, FALSE, INFINITE) == WAIT_OBJECT_0)
+        return Iosb->Status;
+    CancelIoEx(Server, NULL);
+    WaitForSingleObject(Event, INFINITE);
+    return STATUS_PROCESS_IS_TERMINATING;
+}
+
+static VOID
+TestStandaloneHost(VOID)
+{
+    union
+    {
+        CD_IO_DESCRIPTOR Descriptor;
+        UCHAR Bytes[1024];
+    } Message;
+    CD_IO_SERVER_INFORMATION Information;
+    CD_CONNECTION_INFORMATION Connection;
+    STARTUPINFOEXW Startup = { { sizeof(Startup) } };
+    PROCESS_INFORMATION Process;
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    SERVER_STATE State;
+    IO_STATUS_BLOCK Iosb;
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 96];
+    HANDLE Reference, Hold = NULL, InputEvent, Std[2] = { NULL, NULL }, Bogus = NULL;
+    BOOL Connected = FALSE, Disconnected = FALSE, Wrote = FALSE, Read = FALSE, Success;
+    DWORD ExitCode = 0xffffffff;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    ZeroMemory(&State, sizeof(State));
+    State.Server = OpenConDrv(L"\\Device\\ConDrv\\Server", NULL, GENERIC_ALL, 0);
+    if (!State.Server)
+        return;
+    State.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Reference = OpenConDrv(L"\\Reference", State.Server, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT);
+    InputEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Information.InputAvailableEvent = InputEvent;
+    Status = Ioctl(State.Server, State.Event, IOCTL_CONDRV_SET_SERVER_INFORMATION, &Information, sizeof(Information), NULL, 0, &Iosb);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    Std[0] = OpenConDrv(L"\\Input", State.Server, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT);
+    Std[1] = OpenConDrv(L"\\Output", State.Server, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT);
+    RtlInitUnicodeString(&Name, L"\\Bogus");
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, State.Server, NULL);
+    Status = NtOpenFile(&Bogus, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &Attributes, &Iosb,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_ntstatus(Status, STATUS_NOT_FOUND);
+    if (NT_SUCCESS(Status))
+        NtClose(Bogus);
+    InitializeProcThreadAttributeList(NULL, 2, 0, &Size);
+    Startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, Size);
+    ok(InitializeProcThreadAttributeList(Startup.lpAttributeList, 2, 0, &Size), "InitializeProcThreadAttributeList failed: %lu\n", GetLastError());
+    Success = UpdateProcThreadAttribute(Startup.lpAttributeList, 0, ProcThreadAttributeValue(10, FALSE, TRUE, FALSE),
+                                        &Reference, sizeof(Reference), NULL, NULL);
+    ok(Success, "UpdateProcThreadAttribute(console reference) failed: %lu\n", GetLastError());
+    ok(UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, Std, sizeof(Std), NULL, NULL),
+       "UpdateProcThreadAttribute(handle list) failed: %lu\n", GetLastError());
+    if (!Reference || !Std[0] || !Std[1])
+        Success = FALSE;
+    else
+    {
+        SetHandleInformation(Std[0], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        SetHandleInformation(Std[1], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
+    Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    Startup.StartupInfo.hStdInput = Std[0];
+    Startup.StartupInfo.hStdOutput = Std[1];
+    Startup.StartupInfo.hStdError = Std[1];
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" ConsoleServerProtocol stdchild %Iu %Iu", Path,
+                     (ULONG_PTR)Std[0], (ULONG_PTR)Std[1]);
+    if (Success)
+    {
+        Success = CreateProcessW(NULL, CommandLine, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
+                                 &Startup.StartupInfo, &Process);
+        ok(Success, "CreateProcessW failed: %lu\n", GetLastError());
+    }
+    DeleteProcThreadAttributeList(Startup.lpAttributeList);
+    HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
+    if (Reference)
+    {
+        ok(DuplicateHandle(GetCurrentProcess(), Reference, GetCurrentProcess(), &Hold, 0, FALSE, DUPLICATE_SAME_ACCESS),
+           "DuplicateHandle failed: %lu\n", GetLastError());
+        NtClose(Reference);
+    }
+    Reference = NULL;
+    if (!Success)
+        goto Cleanup;
+    CloseHandle(Process.hThread);
+
+    while (!Disconnected)
+    {
+        PCD_IO_DESCRIPTOR Descriptor = &Message.Descriptor;
+        CHAR Raw[8] = { 0 };
+
+        ZeroMemory(&Message, sizeof(Message));
+        Status = WaitIo(State.Server, State.Event, Process.hProcess, &Message, sizeof(Message), &Iosb);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            break;
+
+        switch (Descriptor->Function)
+        {
+            case CONSOLE_IO_CONNECT:
+                ok(!Connected, "The client connected twice\n");
+                Connected = TRUE;
+                Connection.Process = COOKIE_PROCESS;
+                Connection.Input = COOKIE_INPUT;
+                Connection.Output = COOKIE_OUTPUT;
+                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, STATUS_SUCCESS, sizeof(Connection),
+                                  &Connection, sizeof(Connection));
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                break;
+
+            case CONSOLE_IO_RAW_WRITE:
+                ok(Descriptor->Process == COOKIE_PROCESS, "RAW_WRITE carries process %I64u\n", (ULONGLONG)Descriptor->Process);
+                ok(Descriptor->Object == COOKIE_OUTPUT, "RAW_WRITE carries object %I64u\n", (ULONGLONG)Descriptor->Object);
+                ok_long(Descriptor->InputSize, 3);
+                Status = Transfer(&State, IOCTL_CONDRV_READ_INPUT, Descriptor, 0, Raw, min(Descriptor->InputSize, sizeof(Raw) - 1));
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                ok(!strcmp(Raw, "std"), "RAW_WRITE sent \"%s\"\n", Raw);
+                Wrote = TRUE;
+                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, STATUS_SUCCESS, Descriptor->InputSize, NULL, 0);
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                break;
+
+            case CONSOLE_IO_RAW_READ:
+                ok(Descriptor->Process == COOKIE_PROCESS, "RAW_READ carries process %I64u\n", (ULONGLONG)Descriptor->Process);
+                ok(Descriptor->Object == COOKIE_INPUT, "RAW_READ carries object %I64u\n", (ULONGLONG)Descriptor->Object);
+                Status = Transfer(&State, IOCTL_CONDRV_WRITE_OUTPUT, Descriptor, 0, "inp", 3);
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                Read = TRUE;
+                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, STATUS_SUCCESS, 3, NULL, 0);
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                break;
+
+            case CONSOLE_IO_DISCONNECT:
+                ok(Descriptor->Process == COOKIE_PROCESS, "DISCONNECT carries process %I64u\n", (ULONGLONG)Descriptor->Process);
+                Disconnected = TRUE;
+                break;
+
+            default:
+                ok(Descriptor->Function == CONSOLE_IO_USER_DEFINED, "Unexpected function %lu\n", Descriptor->Function);
+                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, STATUS_NOT_IMPLEMENTED, 0, NULL, 0);
+                ok_ntstatus(Status, STATUS_SUCCESS);
+                break;
+        }
+    }
+
+    ok(Connected, "The client never connected\n");
+    ok(Wrote, "The client never wrote to its standard output\n");
+    ok(Read, "The client never read its standard input\n");
+    ok(Disconnected, "The client never disconnected\n");
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    GetExitCodeProcess(Process.hProcess, &ExitCode);
+    ok_long(ExitCode, 0);
+    CloseHandle(Process.hProcess);
+
+    Status = NtDeviceIoControlFile(State.Server, State.Event, NULL, NULL, &Iosb, IOCTL_CONDRV_READ_IO, NULL, 0, &Message, sizeof(Message));
+    ok_ntstatus(Status, STATUS_PENDING);
+    if (Hold)
+        NtClose(Hold);
+    Hold = NULL;
+    if (Status == STATUS_PENDING)
+    {
+        DWORD Wait = WaitForSingleObject(State.Event, 0);
+
+        ok_long(Wait, WAIT_OBJECT_0);
+        if (Wait == WAIT_OBJECT_0)
+        {
+            ok_ntstatus(Iosb.Status, STATUS_PIPE_DISCONNECTED);
+        }
+        else
+        {
+            CancelIoEx(State.Server, NULL);
+            WaitForSingleObject(State.Event, INFINITE);
+        }
+    }
+    Status = NtDeviceIoControlFile(State.Server, State.Event, NULL, NULL, &Iosb, IOCTL_CONDRV_READ_IO, NULL, 0, &Message, sizeof(Message));
+    ok_ntstatus(Status, STATUS_PIPE_DISCONNECTED);
+    if (Status == STATUS_PENDING)
+    {
+        CancelIoEx(State.Server, NULL);
+        WaitForSingleObject(State.Event, INFINITE);
+    }
+
+Cleanup:
+    if (Reference)
+        NtClose(Reference);
+    if (Hold)
+        NtClose(Hold);
+    if (Std[0])
+        NtClose(Std[0]);
+    if (Std[1])
+        NtClose(Std[1]);
+    CloseHandle(InputEvent);
+    CloseHandle(State.Event);
+    NtClose(State.Server);
+}
+
 START_TEST(ConsoleServerProtocol)
 {
     HANDLE Server;
@@ -1521,6 +1748,12 @@ START_TEST(ConsoleServerProtocol)
     if (Count >= 3 && !strcmp(Arguments[2], "child"))
     {
         ExitProcess(RunChildSteps());
+        return;
+    }
+    if (Count >= 5 && !strcmp(Arguments[2], "stdchild"))
+    {
+        ExitProcess(RunStdChild((HANDLE)(ULONG_PTR)_strtoui64(Arguments[3], NULL, 10),
+                                (HANDLE)(ULONG_PTR)_strtoui64(Arguments[4], NULL, 10)));
         return;
     }
     if (Count >= 4 && !strcmp(Arguments[2], "server"))
@@ -1535,4 +1768,5 @@ START_TEST(ConsoleServerProtocol)
     if (Server)
         RunServer(Server);
     TestServedByAnotherProcess();
+    TestStandaloneHost();
 }

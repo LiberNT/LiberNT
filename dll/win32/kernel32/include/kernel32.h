@@ -13,6 +13,7 @@
 #define nls                     207
 #define kernel32sync            208
 
+#define PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE ProcThreadAttributeValue(10, FALSE, TRUE, FALSE)
 
 typedef struct _BASE_PROC_THREAD_ATTRIBUTE
 {
