@@ -363,6 +363,87 @@ static void TriggerPackedMultiplyDoubleInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerMemoryPackedMultiplyDoubleInexact(int Lane1)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Lane0Left[2] __attribute__((aligned(16))) =
+        { 0x3ff199999999999aULL, 0x4000000000000000ULL };
+    static volatile unsigned long long Lane0Right[2] __attribute__((aligned(16))) =
+        { 0x3ff199999999999aULL, 0x4010000000000000ULL };
+    static volatile unsigned long long Lane1Left[2] __attribute__((aligned(16))) =
+        { 0x4000000000000000ULL, 0x3ff199999999999aULL };
+    static volatile unsigned long long Lane1Right[2] __attribute__((aligned(16))) =
+        { 0x4010000000000000ULL, 0x3ff199999999999aULL };
+    const volatile unsigned long long *Left = Lane1 ? Lane1Left : Lane0Left;
+    const volatile unsigned long long *Right = Lane1 ? Lane1Right : Lane0Right;
+
+    if (Lane1)
+        __asm__ __volatile__("lea %[right], %%r8\n\t"
+                             "movdqa %[left], %%xmm0\n\t"
+                             "mulpd (%%r8), %%xmm0\n\t"
+                             "movdqa %%xmm0, %%xmm1\n\t"
+                             "movhlps %%xmm0, %%xmm1\n\t"
+                             "movsd %%xmm1, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [left] "m" (Left[0]), [right] "m" (Right[0])
+                             : "r8", "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("lea %[right], %%r8\n\t"
+                             "movdqa %[left], %%xmm0\n\t"
+                             "mulpd (%%r8), %%xmm0\n\t"
+                             "movsd %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [left] "m" (Left[0]), [right] "m" (Right[0])
+                             : "r8", "xmm0", "memory");
+#else
+    (void)Lane1;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRexRegisterPackedMultiplyDoubleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left[2] __attribute__((aligned(16))) =
+        { 0x3ff199999999999aULL, 0x4000000000000000ULL };
+    static volatile unsigned long long Right[2] __attribute__((aligned(16))) =
+        { 0x3ff199999999999aULL, 0x4010000000000000ULL };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm8\n\t"
+                         "movdqa %[right], %%xmm9\n\t"
+                         "mulpd %%xmm9, %%xmm8\n\t"
+                         "movsd %%xmm8, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm8", "xmm9", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRexMemoryPackedMultiplyDoubleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left[2] __attribute__((aligned(16))) =
+        { 0x3ff199999999999aULL, 0x4000000000000000ULL };
+    static volatile unsigned long long Right[2] __attribute__((aligned(16))) =
+        { 0x3ff199999999999aULL, 0x4010000000000000ULL };
+
+    __asm__ __volatile__("lea %[right], %%r8\n\t"
+                         "movdqa %[left], %%xmm8\n\t"
+                         "mulpd (%%r8), %%xmm8\n\t"
+                         "movsd %%xmm8, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "r8", "xmm8", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedDivideDoubleInexact(void)
 {
 #if defined(_M_AMD64)
@@ -5562,6 +5643,12 @@ START_TEST(runtime_fpieee_child)
                 {
                     if (strstr(Mode, "underflow") != NULL)
                         TriggerPackedMultiplyDoubleUnderflowInexact();
+                    else if (strstr(Mode, "rexreg") != NULL)
+                        TriggerRexRegisterPackedMultiplyDoubleInexact();
+                    else if (strstr(Mode, "rexmem") != NULL)
+                        TriggerRexMemoryPackedMultiplyDoubleInexact();
+                    else if (MemoryMode)
+                        TriggerMemoryPackedMultiplyDoubleInexact(strstr(Mode, "lane1") != NULL);
                     else
                         TriggerPackedMultiplyDoubleInexact();
                 }
@@ -6694,6 +6781,15 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulpdlane1sdfixinvalidrawresume", "raw:c0000090:0:0:-1:1:60000000100000001c000000100000000000000000000000000000000000000003000000000000000000000000000000000000000000f0ff0000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:4004000000000000:0;");
     RunFpieeeCase(ExePath, "mulpdmultisdfixinvalidrawresume", "raw:c0000090:0:0:-1:2:60000000100000001c000000100000000000000000000080000000000000000003000000000000000000000000000000000000000000f0ff0000000000000000030000000000000000000000000000000000000000000080000000000000000002000000000000000000000000000000:4004000000000000:0;");
     RunFpieeeCase(ExePath, "mulpdsdfixinexactrawresume", "raw:c000008f:0:0:-1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:4004000000000000:0;");
+
+    RunFpieeeCase(ExePath, "mulpdmeminexactrawexecute", "raw:c000008f:0:0:1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpdmeminexactrawkeepresume", "raw:c000008f:0:0:-1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:3ff35c28f5c28f5d:0;");
+    RunFpieeeCase(ExePath, "mulpdmemlane1inexactrawexecute", "raw:c000008f:0:0:1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpdmemlane1inexactrawkeepresume", "raw:c000008f:0:0:-1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:3ff35c28f5c28f5d:0;");
+    RunFpieeeCase(ExePath, "mulpdrexreginexactrawexecute", "raw:c000008f:0:0:1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpdrexreginexactrawkeepresume", "raw:c000008f:0:0:-1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:3ff35c28f5c28f5d:0;");
+    RunFpieeeCase(ExePath, "mulpdrexmeminexactrawexecute", "raw:c000008f:0:0:1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "mulpdrexmeminexactrawkeepresume", "raw:c000008f:0:0:-1:1:600000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999f13f0000000000000000030000000000000000000000000000005d8fc2f5285cf33f000000000000000003000000000000000000000000000000:3ff35c28f5c28f5d:0;");
     RunFpieeeCase(ExePath, "sqrtpdlane1invalidrawexecute", "raw:c0000090:0:0:1:1:a0000000100000001800000010000000000000000000f0bf00000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000840000000000000000002000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "sqrtpdlane1invalidrawkeepresume", "raw:c0000090:0:0:-1:1:a0000000100000001800000010000000000000000000f0bf00000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000840000000000000000002000000000000000000000000000000:4008000000000000:0;");
     RunFpieeeCase(ExePath, "sqrtssrawinexactexecute", "raw:c000008f:0:0:1:1:a000000001000000090000000100000000000040000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f304b53f00000000000000000000000001000000000000000000000000000000:0:1;");
