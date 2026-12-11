@@ -428,6 +428,240 @@ static ULONG64 divide_result( ULONG64 left_bits, ULONG64 right_bits, ULONG round
            (significand & ((1ULL << 52) - 1));
 }
 
+static void decompose_fp32( ULONG bits, ULONG *significand, int *exponent )
+{
+    const ULONG significand_mask = (1UL << 23) - 1;
+    ULONG fraction = bits & significand_mask;
+    ULONG field = (bits >> 23) & 0xff;
+
+    if (field == 0)
+    {
+        unsigned highest = highest_bit64(fraction);
+
+        *significand = fraction << (23 - highest);
+        *exponent = (int)highest - 149;
+    }
+    else
+    {
+        *significand = (1UL << 23) | fraction;
+        *exponent = (int)field - 127;
+    }
+}
+
+static ULONG multiply_single_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
+                                     int exponent_reduction )
+{
+    const ULONG significand_mask = (1UL << 23) - 1;
+    ULONG left_significand;
+    ULONG right_significand;
+    int left_exponent;
+    int right_exponent;
+    ULONG sign = ((((ULONG)left_bits) ^ ((ULONG)right_bits)) >> 31) & 1;
+    ULONG64 product;
+    ULONG64 remainder;
+    unsigned highest;
+    int unbiased_exponent;
+    int shift;
+    ULONG64 significand;
+    ULONG64 halfway;
+    BOOL round_up = FALSE;
+
+    decompose_fp32((ULONG)left_bits, &left_significand, &left_exponent);
+    decompose_fp32((ULONG)right_bits, &right_significand, &right_exponent);
+    product = (ULONG64)left_significand * right_significand;
+    highest = highest_bit64(product);
+
+    unbiased_exponent = left_exponent + right_exponent + (int)highest - 46 -
+                        exponent_reduction;
+    shift = (int)highest - 23;
+    significand = product >> shift;
+    remainder = product - (significand << shift);
+    halfway = 1ULL << (shift - 1);
+
+    if (rounding == _FpRoundNearest)
+        round_up = remainder > halfway || (remainder == halfway && (significand & 1));
+    else if (rounding == _FpRoundMinusInfinity)
+        round_up = sign && remainder != 0;
+    else if (rounding == _FpRoundPlusInfinity)
+        round_up = !sign && remainder != 0;
+
+    if (round_up)
+        significand++;
+    if (significand == (1ULL << 24))
+    {
+        significand >>= 1;
+        unbiased_exponent++;
+    }
+
+    return (sign << 31) |
+           ((ULONG)(unbiased_exponent + 127) << 23) |
+           ((ULONG)significand & significand_mask);
+}
+
+static ULONG add_single_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
+                                int exponent_reduction )
+{
+    ULONG left_significand;
+    ULONG right_significand;
+    ULONG ordered_significand;
+    ULONG64 whole;
+    ULONG integer_part;
+    ULONG remainder;
+    ULONG significand;
+    ULONG sign = (((ULONG)left_bits) >> 31) & 1;
+    int left_exponent;
+    int right_exponent;
+    int ordered_exponent;
+    int result_exponent;
+    int diff;
+    BOOL round_up = FALSE;
+    BOOL round_direction = (rounding == _FpRoundMinusInfinity && sign) ||
+                           (rounding == _FpRoundPlusInfinity && !sign);
+
+    decompose_fp32((ULONG)left_bits, &left_significand, &left_exponent);
+    decompose_fp32((ULONG)right_bits, &right_significand, &right_exponent);
+    if (left_exponent < right_exponent)
+    {
+        ordered_significand = left_significand;
+        ordered_exponent = left_exponent;
+        left_significand = right_significand;
+        left_exponent = right_exponent;
+        right_significand = ordered_significand;
+        right_exponent = ordered_exponent;
+    }
+
+    diff = left_exponent - right_exponent;
+    if (diff == 0)
+    {
+        integer_part = right_significand;
+        remainder = 0;
+    }
+    else if (diff < 24)
+    {
+        integer_part = right_significand >> diff;
+        remainder = right_significand & ((1UL << diff) - 1);
+    }
+    else
+    {
+        integer_part = 0;
+        remainder = right_significand;
+    }
+    whole = left_significand + integer_part;
+
+    if (whole < (1ULL << 24))
+    {
+        int fraction_compare = -1;
+
+        result_exponent = left_exponent;
+        significand = (ULONG)whole;
+        if (remainder != 0 && diff > 0 && diff < 25)
+        {
+            ULONG halfway = 1UL << (diff - 1);
+
+            fraction_compare = remainder > halfway ? 1 : remainder == halfway ? 0 : -1;
+        }
+        if (rounding == _FpRoundNearest)
+            round_up = fraction_compare > 0 || (fraction_compare == 0 && (significand & 1));
+        else if (round_direction)
+            round_up = remainder != 0;
+        if (round_up)
+            significand++;
+        if (significand == (1UL << 24))
+        {
+            significand >>= 1;
+            result_exponent++;
+        }
+    }
+    else
+    {
+        ULONG64 low_bit;
+
+        result_exponent = left_exponent + 1;
+        significand = (ULONG)(whole >> 1);
+        low_bit = whole & 1;
+        if (rounding == _FpRoundNearest)
+            round_up = low_bit && (remainder != 0 || (significand & 1));
+        else if (round_direction)
+            round_up = (low_bit || remainder != 0);
+        if (round_up)
+            significand++;
+        if (significand == (1UL << 24))
+        {
+            significand >>= 1;
+            result_exponent++;
+        }
+    }
+
+    result_exponent -= exponent_reduction;
+    return (sign << 31) |
+           ((ULONG)(result_exponent + 127) << 23) |
+           (significand & ((1UL << 23) - 1));
+}
+
+static ULONG divide_single_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rounding,
+                                   int exponent_reduction )
+{
+    ULONG left_significand;
+    ULONG right_significand;
+    ULONG numerator;
+    ULONG significand;
+    ULONG remainder;
+    ULONG sign = ((((ULONG)left_bits) ^ ((ULONG)right_bits)) >> 31) & 1;
+    int left_exponent;
+    int right_exponent;
+    int result_exponent;
+    int bit;
+    BOOL round_up = FALSE;
+    BOOL round_direction = (rounding == _FpRoundMinusInfinity && sign) ||
+                           (rounding == _FpRoundPlusInfinity && !sign);
+
+    decompose_fp32((ULONG)left_bits, &left_significand, &left_exponent);
+    decompose_fp32((ULONG)right_bits, &right_significand, &right_exponent);
+    numerator = left_significand;
+    result_exponent = left_exponent - right_exponent;
+    if (numerator < right_significand)
+    {
+        numerator <<= 1;
+        result_exponent--;
+    }
+
+    significand = 1UL << 23;
+    remainder = numerator - right_significand;
+    for (bit = 22; bit >= 0; bit--)
+    {
+        remainder <<= 1;
+        if (remainder >= right_significand)
+        {
+            remainder -= right_significand;
+            significand |= 1UL << bit;
+        }
+    }
+
+    if (rounding == _FpRoundNearest)
+    {
+        ULONG twice_remainder = remainder << 1;
+
+        round_up = twice_remainder > right_significand ||
+                   (twice_remainder == right_significand && (significand & 1));
+    }
+    else if (round_direction)
+    {
+        round_up = remainder != 0;
+    }
+    if (round_up)
+        significand++;
+    if (significand == (1UL << 24))
+    {
+        significand >>= 1;
+        result_exponent++;
+    }
+
+    result_exponent -= exponent_reduction;
+    return (sign << 31) |
+           ((ULONG)(result_exponent + 127) << 23) |
+           (significand & ((1UL << 23) - 1));
+}
+
 static ULONG64 evaluate_addsub_result( ULONG64 left_bits, ULONG64 right_bits, BOOL add )
 {
     FP64_BITS left;
@@ -1028,7 +1262,18 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
          operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
         (cause_flags & 4))
     {
-        if (operation == _FpCodeAdd)
+        if (single_float_operands)
+        {
+            if (operation == _FpCodeAdd)
+                result = add_single_result(operand1, operand2, rounding, 192);
+            else if (operation == _FpCodeSubtract)
+                result = add_single_result(operand1, operand2 ^ (1ULL << 31), rounding, 192);
+            else if (operation == _FpCodeDivide)
+                result = divide_single_result(operand1, operand2, rounding, 192);
+            else
+                result = multiply_single_result(operand1, operand2, rounding, 192);
+        }
+        else if (operation == _FpCodeAdd)
             result = add_result(operand1, operand2, rounding, 1536);
         else if (operation == _FpCodeSubtract)
             result = add_result(operand1, operand2 ^ (1ULL << 63), rounding, 1536);
@@ -1036,7 +1281,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             result = divide_result(operand1, operand2, rounding, 1536);
         else
             result = multiply_result(operand1, operand2, rounding, 1536);
-        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE, _FpFormatFp64);
+        write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE,
+                           single_float_operands ? result_format : _FpFormatFp64);
     }
     else if (operation == _FpCodeSquareRoot && (cause_flags & 1))
     {
@@ -1052,11 +1298,17 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeMultiply && (cause_flags & 3))
     {
-        result = single_float_operands && cause_flags == 1 ?
-                 evaluate_muldiv_single_result(operand1, operand2, TRUE) :
-                 multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
+        if (single_float_operands)
+        {
+            result = cause_flags == 1 ? evaluate_muldiv_single_result(operand1, operand2, TRUE) :
+                     multiply_single_result(operand1, operand2, rounding, (cause_flags & 2) ? -192 : 0);
+        }
+        else
+        {
+            result = multiply_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
+        }
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE,
-                           single_float_operands && cause_flags == 1 ? result_format : _FpFormatFp64);
+                           single_float_operands ? result_format : _FpFormatFp64);
     }
     else if (operation == _FpCodeAdd && (cause_flags & 1))
     {
@@ -1072,11 +1324,17 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     else if (operation == _FpCodeDivide && (cause_flags & 3))
     {
-        result = single_float_operands && cause_flags == 1 ?
-                 evaluate_muldiv_single_result(operand1, operand2, FALSE) :
-                 divide_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
+        if (single_float_operands)
+        {
+            result = cause_flags == 1 ? evaluate_muldiv_single_result(operand1, operand2, FALSE) :
+                     divide_single_result(operand1, operand2, rounding, (cause_flags & 2) ? -192 : 0);
+        }
+        else
+        {
+            result = divide_result(operand1, operand2, rounding, (cause_flags & 2) ? -1536 : 0);
+        }
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, TRUE,
-                           single_float_operands && cause_flags == 1 ? result_format : _FpFormatFp64);
+                           single_float_operands ? result_format : _FpFormatFp64);
     }
 
     ret = handler((_FPIEEE_RECORD *)rec.Bytes);
