@@ -41,6 +41,7 @@ HRESULT get_accpropservices_factory(REFIID, void**);
 HRESULT da_wrap_object(HWND, REFIID, void**);
 HRESULT acc_compose_hwnd_identity(HWND, LONG, DWORD, BYTE**, DWORD*);
 HRESULT create_cursor_object(const IID*, void**);
+HRESULT create_caret_object(HWND, const IID*, void**);
 HRESULT acc_load_string(UINT, BSTR*);
 #endif
 

@@ -104,6 +104,8 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     if(!hwnd)
         return idObject == OBJID_CURSOR ? create_cursor_object(riidInterface, ppvObject) : E_FAIL;
 
+    if(idObject == OBJID_CARET)
+        return create_caret_object(hwnd, riidInterface, ppvObject);
 #endif
     switch(idObject) {
     case OBJID_CLIENT:

@@ -2787,6 +2787,176 @@ done:
     SetCurrentDirectoryA(original_dir);
 }
 
+static void check_accessible_caret_location(IAccessible *accessible, VARIANT self, HRESULT expected,
+                                           LONG left, LONG top, LONG width, LONG height)
+{
+    LONG x = -1, y = -1, cx = -1, cy = -1;
+    HRESULT hr;
+
+    hr = IAccessible_accLocation(accessible, &x, &y, &cx, &cy, self);
+    ok(hr == expected, "Got caret location result %#lx, expected %#lx.\n", hr, expected);
+    ok(x == left && y == top && cx == width && cy == height,
+       "Got caret location %ld,%ld %ldx%ld, expected %ld,%ld %ldx%ld.\n",
+       x, y, cx, cy, left, top, width, height);
+}
+
+static void check_accessible_caret_state(IAccessible *accessible, VARIANT self, HRESULT expected, LONG state)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    hr = IAccessible_get_accState(accessible, self, &value);
+    ok(hr == expected, "Got caret state result %#lx, expected %#lx.\n", hr, expected);
+    ok(V_VT(&value) == VT_I4 && V_I4(&value) == state,
+       "Got caret state variant type %u, value %#lx, expected %#lx.\n", V_VT(&value), V_I4(&value), state);
+    VariantClear(&value);
+}
+
+static void check_accessible_caret_hit(IAccessible *accessible, LONG x, LONG y, HRESULT expected)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    hr = IAccessible_accHitTest(accessible, x, y, &value);
+    ok(hr == expected, "Got caret hit result %#lx at %ld,%ld, expected %#lx.\n", hr, x, y, expected);
+    if (expected == S_OK)
+        ok(V_VT(&value) == VT_I4 && V_I4(&value) == CHILDID_SELF,
+           "Got caret hit variant type %u, value %ld.\n", V_VT(&value), V_I4(&value));
+    else
+        ok(V_VT(&value) == VT_EMPTY, "Got caret miss variant type %u.\n", V_VT(&value));
+    VariantClear(&value);
+}
+
+static void test_standard_caret(void)
+{
+    IAccessible *accessible = NULL, *event_object = NULL, *parent = NULL;
+    IAccIdentity *identity = NULL;
+    IDispatch *parent_dispatch = NULL;
+    HWND other, owner = NULL;
+    VARIANT self, value;
+    HWND hwnd;
+    LONG count = -1;
+    BSTR name = NULL;
+    POINT origin = {0, 0};
+    HRESULT hr;
+    BOOL created;
+
+    hwnd = CreateWindowExW(0, L"Static", L"MSAA caret", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                          39, 57, 250, 160, NULL, NULL, NULL, NULL);
+    ok(hwnd != NULL, "Could not create caret test window, error %lu.\n", GetLastError());
+    if (!hwnd)
+        return;
+    SetFocus(hwnd);
+    ClientToScreen(hwnd, &origin);
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+
+    hr = CreateStdAccessibleObject(NULL, OBJID_CARET, &IID_IAccessible, (void **)&accessible);
+    ok(hr == E_FAIL && !accessible, "Creating a windowless caret returned %#lx, %p.\n", hr, accessible);
+    if (accessible)
+    {
+        IAccessible_Release(accessible);
+        accessible = NULL;
+    }
+
+    hr = CreateStdAccessibleObject(hwnd, OBJID_CARET, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible != NULL, "Creating standard caret returned %#lx, %p.\n", hr, accessible);
+    if (!accessible)
+        goto done;
+
+    VariantInit(&value);
+    hr = IAccessible_get_accRole(accessible, self, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ROLE_SYSTEM_CARET,
+       "Got caret role result %#lx, type %u, value %ld.\n", hr, V_VT(&value), V_I4(&value));
+    VariantClear(&value);
+    hr = IAccessible_get_accName(accessible, self, &name);
+    ok(hr == S_OK && name && SysStringLen(name), "Got caret name result %#lx, %s.\n", hr, wine_dbgstr_w(name));
+    SysFreeString(name);
+    hr = IAccessible_get_accChildCount(accessible, &count);
+    ok(hr == S_OK && !count, "Got caret child count result %#lx, %ld.\n", hr, count);
+    hr = IAccessible_get_accParent(accessible, &parent_dispatch);
+    ok(hr == S_OK && parent_dispatch, "Got caret parent result %#lx, %p.\n", hr, parent_dispatch);
+    if (parent_dispatch)
+    {
+        hr = IDispatch_QueryInterface(parent_dispatch, &IID_IAccessible, (void **)&parent);
+        ok(hr == S_OK && parent, "Got caret parent's IAccessible result %#lx, %p.\n", hr, parent);
+        IDispatch_Release(parent_dispatch);
+    }
+    if (parent)
+    {
+        VariantInit(&value);
+        hr = IAccessible_get_accRole(parent, self, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ROLE_SYSTEM_WINDOW,
+           "Got caret parent role result %#lx, type %u, value %ld.\n", hr, V_VT(&value), V_I4(&value));
+        VariantClear(&value);
+        IAccessible_Release(parent);
+    }
+    hr = WindowFromAccessibleObject(accessible, &owner);
+    ok(hr == S_OK && owner == hwnd, "Got caret owner result %#lx, %p, expected %p.\n", hr, owner, hwnd);
+    hr = IAccessible_QueryInterface(accessible, &IID_IAccIdentity, (void **)&identity);
+    ok(hr == S_OK && identity, "Got caret identity interface result %#lx, %p.\n", hr, identity);
+    if (identity)
+        IAccIdentity_Release(identity);
+    check_accessible_caret_state(accessible, self, S_FALSE, STATE_SYSTEM_INVISIBLE);
+    check_accessible_caret_location(accessible, self, S_FALSE, 0, 0, 0, 0);
+
+    created = CreateCaret(hwnd, NULL, 3, 13);
+    ok(created, "Creating caret failed, error %lu.\n", GetLastError());
+    if (!created)
+        goto done;
+    ok(SetCaretPos(11, 17) && ShowCaret(hwnd), "Could not show first caret position.\n");
+    check_accessible_caret_state(accessible, self, S_OK, 0);
+    check_accessible_caret_location(accessible, self, S_OK, origin.x + 11, origin.y + 17, 3, 13);
+    check_accessible_caret_hit(accessible, origin.x + 13, origin.y + 18, S_OK);
+    check_accessible_caret_hit(accessible, origin.x + 14, origin.y + 18, S_FALSE);
+
+    other = CreateWindowExW(0, L"Static", L"Another window", WS_OVERLAPPEDWINDOW,
+                            317, 57, 150, 160, NULL, NULL, NULL, NULL);
+    ok(other != NULL, "Could not create a second caret test window, error %lu.\n", GetLastError());
+    if (other)
+    {
+        hr = AccessibleObjectFromWindow(other, OBJID_CARET, &IID_IAccessible, (void **)&event_object);
+        ok(hr == S_OK && event_object, "Lookup of the second caret object returned %#lx, %p.\n", hr, event_object);
+        if (event_object)
+        {
+            check_accessible_caret_state(event_object, self, S_FALSE, STATE_SYSTEM_INVISIBLE);
+            check_accessible_caret_location(event_object, self, S_FALSE, 0, 0, 0, 0);
+            IAccessible_Release(event_object);
+            event_object = NULL;
+        }
+        DestroyWindow(other);
+    }
+
+    ok(HideCaret(hwnd) && SetCaretPos(21, 29), "Could not hide and move the caret.\n");
+    check_accessible_caret_state(accessible, self, S_OK, STATE_SYSTEM_INVISIBLE);
+    check_accessible_caret_location(accessible, self, S_OK, origin.x + 21, origin.y + 29, 3, 13);
+    check_accessible_caret_hit(accessible, origin.x + 22, origin.y + 30, S_OK);
+    ok(ShowCaret(hwnd), "Could not show moved caret.\n");
+
+    VariantInit(&value);
+    hr = AccessibleObjectFromEvent(hwnd, OBJID_CARET, CHILDID_SELF, &event_object, &value);
+    ok(hr == S_OK && event_object != NULL, "Caret event lookup returned %#lx, %p.\n", hr, event_object);
+    if (event_object)
+    {
+        ok(V_VT(&value) == VT_I4 && V_I4(&value) == CHILDID_SELF,
+           "Got caret event child type %u, value %ld.\n", V_VT(&value), V_I4(&value));
+        check_accessible_caret_location(event_object, self, S_OK, origin.x + 21, origin.y + 29, 3, 13);
+        IAccessible_Release(event_object);
+    }
+    VariantClear(&value);
+
+    ok(DestroyCaret(), "Destroying caret failed, error %lu.\n", GetLastError());
+    check_accessible_caret_state(accessible, self, S_FALSE, STATE_SYSTEM_INVISIBLE);
+    check_accessible_caret_location(accessible, self, S_FALSE, 0, 0, 0, 0);
+
+done:
+    if (accessible)
+        IAccessible_Release(accessible);
+    DestroyWindow(hwnd);
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2833,6 +3003,7 @@ START_TEST(main)
     test_button_default_actions();
     test_split_button_children();
     test_split_button_bounds();
+    test_standard_caret();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();
