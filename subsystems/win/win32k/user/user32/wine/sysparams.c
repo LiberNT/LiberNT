@@ -610,6 +610,35 @@ DisplayConfigStatusToError(
     return ERROR_GEN_FAILURE;
 }
 
+static BOOL
+DisplayConfigEdidPreferredSignal(
+    const BYTE *Edid,
+    DISPLAYCONFIG_VIDEO_SIGNAL_INFO *Signal)
+{
+    const BYTE *Timing = Edid + 54;
+    UINT64 PixelRate = (UINT64)(Timing[0] | (Timing[1] << 8)) * 10000;
+    UINT32 HActive = Timing[2] | ((Timing[4] & 0xF0) << 4);
+    UINT32 HBlank = Timing[3] | ((Timing[4] & 0x0F) << 8);
+    UINT32 VActive = Timing[5] | ((Timing[7] & 0xF0) << 4);
+    UINT32 VBlank = Timing[6] | ((Timing[7] & 0x0F) << 8);
+
+    if (PixelRate == 0 || HActive == 0 || VActive == 0 || (Timing[17] & 0x80))
+        return FALSE;
+    memset(Signal, 0, sizeof(*Signal));
+    Signal->pixelRate = PixelRate;
+    Signal->activeSize.cx = HActive;
+    Signal->activeSize.cy = VActive;
+    Signal->totalSize.cx = HActive + HBlank;
+    Signal->totalSize.cy = VActive + VBlank;
+    Signal->hSyncFreq.Numerator = (UINT32)PixelRate;
+    Signal->hSyncFreq.Denominator = Signal->totalSize.cx;
+    Signal->vSyncFreq.Numerator = (UINT32)PixelRate;
+    Signal->vSyncFreq.Denominator = Signal->totalSize.cx * Signal->totalSize.cy;
+    Signal->videoStandard = 0; /* D3DKMDT_VSS_OTHER */
+    Signal->scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+    return TRUE;
+}
+
 /***********************************************************************
  *              DisplayConfigGetDeviceInfo (USER32.@)
  */
@@ -668,6 +697,8 @@ DisplayConfigAnswerDeviceInfo(
             continue;
         }
         AdapterFound = TRUE;
+        if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME && Paths[Index].GdiDeviceName[0] == 0)
+            continue;
         if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME || Id == packet->id)
         {
             Local = &Paths[Index];
@@ -734,7 +765,14 @@ DisplayConfigAnswerDeviceInfo(
         {
             DISPLAYCONFIG_TARGET_PREFERRED_MODE *Preferred = (DISPLAYCONFIG_TARGET_PREFERRED_MODE *)packet;
 
-            /* TODO: the preferred mode of a target no source drives, from its monitor */
+            if ((Local->TargetFlags & (RXGK_TARGET_INFO_CONNECTED | RXGK_TARGET_INFO_EDID)) ==
+                    (RXGK_TARGET_INFO_CONNECTED | RXGK_TARGET_INFO_EDID) &&
+                DisplayConfigEdidPreferredSignal(Local->Edid, &Preferred->targetMode.targetVideoSignalInfo))
+            {
+                Preferred->width = Preferred->targetMode.targetVideoSignalInfo.activeSize.cx;
+                Preferred->height = Preferred->targetMode.targetVideoSignalInfo.activeSize.cy;
+                return ERROR_SUCCESS;
+            }
             if (!Local->Active)
                 return ERROR_NOT_SUPPORTED;
             Preferred->width = Local->Mode.dmPelsWidth;
