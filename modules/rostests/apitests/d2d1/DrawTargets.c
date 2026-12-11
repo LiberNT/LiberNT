@@ -204,6 +204,53 @@ static void TestTargetInLayer(ID2D1Device *Device, D2D1_ALPHA_MODE Mode, D2D1_LA
     DestroyTarget(&target);
 }
 
+static void TestOpacityMask(ID2D1Device *Device, D2D1_ALPHA_MODE Mode)
+{
+    static const D2D1_COLOR_F red = {1.0f, 0.0f, 0.0f, 1.0f};
+    static const D2D1_BITMAP_PROPERTIES1 mask_props = {{DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED},
+                                                       96.0f, 96.0f, D2D1_BITMAP_OPTIONS_NONE, NULL};
+    D2D1_RECT_F mask_rect = {0, 0, 16, 16}, dst = {8, 8, 24, 24};
+    CONTEXT_TARGET target = {0};
+    D2D1_SIZE_U size = {16, 16};
+    ID2D1Bitmap1 *mask = NULL;
+    BYTE bits[16 * 16];
+    char name[64];
+    HRESULT hr;
+    UINT x, y;
+
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++)
+            bits[y * 16 + x] = x < 8 ? 0xff : 0x00;
+    if (!CreateTargetMode(Device, &target, &red, Mode))
+    {
+        DestroyTarget(&target);
+        return;
+    }
+    hr = ID2D1DeviceContext_CreateBitmap(target.Context, size, bits, 16, &mask_props, &mask);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+    {
+        DestroyTarget(&target);
+        return;
+    }
+
+    ID2D1DeviceContext_BeginDraw(target.Context);
+    Fill(&target, 0, 0, SIZE, SIZE, FALSE);
+    ID2D1DeviceContext_SetAntialiasMode(target.Context, D2D1_ANTIALIAS_MODE_ALIASED);
+    ID2D1RenderTarget_FillOpacityMask((ID2D1RenderTarget *)target.Context, (ID2D1Bitmap *)mask,
+                                      (ID2D1Brush *)target.Mark, D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &dst, &mask_rect);
+    hr = ID2D1DeviceContext_EndDraw(target.Context, NULL, NULL);
+    ok_hr(hr, S_OK);
+    sprintf(name, "opacity mask mode %u opaque half", Mode);
+    CheckPixel(&target, name, 12, 12, 0xff00ff00);
+    sprintf(name, "opacity mask mode %u clear half", Mode);
+    CheckPixel(&target, name, 20, 12, 0xffff0000);
+    sprintf(name, "opacity mask mode %u outside", Mode);
+    CheckPixel(&target, name, 4, 4, 0xffff0000);
+    ID2D1Bitmap1_Release(mask);
+    DestroyTarget(&target);
+}
+
 typedef struct _CONTEXT_SINK
 {
     ID2D1CommandSink ID2D1CommandSink_iface;
@@ -439,6 +486,8 @@ START_TEST(DrawTargets)
         TestTargetInLayer(device, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_LAYER_OPTIONS1_NONE);
         TestTargetInLayer(device, D2D1_ALPHA_MODE_IGNORE,
                           D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND | D2D1_LAYER_OPTIONS1_IGNORE_ALPHA);
+        TestOpacityMask(device, D2D1_ALPHA_MODE_PREMULTIPLIED);
+        TestOpacityMask(device, D2D1_ALPHA_MODE_IGNORE);
         TestListTargetInDraw(device);
     }
 

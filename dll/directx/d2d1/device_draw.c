@@ -1305,13 +1305,65 @@ void STDMETHODCALLTYPE d2d_device_context_FillMesh(ID2D1DeviceContext6 *iface,
         d2d_device_context_fill_mesh(context, unsafe_impl_from_ID2D1Mesh(mesh), unsafe_impl_from_ID2D1Brush(brush));
 }
 
+static void d2d_device_context_fill_opacity_mask(struct d2d_device_context *context, ID2D1Bitmap *mask,
+        struct d2d_brush *brush, const D2D1_RECT_F *dst_rect, const D2D1_RECT_F *src_rect)
+{
+    D2D1_BITMAP_BRUSH_PROPERTIES1 bitmap_brush_desc;
+    ID2D1RectangleGeometry *rectangle;
+    D2D1_BRUSH_PROPERTIES brush_desc;
+    struct d2d_brush *opacity_brush;
+    D2D1_SIZE_F size;
+    D2D1_RECT_F s, d;
+    HRESULT hr;
+
+    size = ID2D1Bitmap_GetSize(mask);
+    d2d_rect_set(&s, 0.0f, 0.0f, size.width, size.height);
+    if (src_rect)
+        s = *src_rect;
+    if (s.left == s.right || s.top == s.bottom)
+        return;
+    if (dst_rect)
+        d = *dst_rect;
+    else
+        d2d_rect_set(&d, 0.0f, 0.0f, s.right - s.left, s.bottom - s.top);
+
+    bitmap_brush_desc.extendModeX = D2D1_EXTEND_MODE_CLAMP;
+    bitmap_brush_desc.extendModeY = D2D1_EXTEND_MODE_CLAMP;
+    bitmap_brush_desc.interpolationMode = D2D1_INTERPOLATION_MODE_LINEAR;
+    brush_desc.opacity = 1.0f;
+    brush_desc.transform._11 = (d.right - d.left) / (s.right - s.left);
+    brush_desc.transform._12 = 0.0f;
+    brush_desc.transform._21 = 0.0f;
+    brush_desc.transform._22 = (d.bottom - d.top) / (s.bottom - s.top);
+    brush_desc.transform._31 = d.left - s.left * brush_desc.transform._11;
+    brush_desc.transform._32 = d.top - s.top * brush_desc.transform._22;
+
+    if (FAILED(hr = d2d_bitmap_brush_create(context->factory, mask, &bitmap_brush_desc, &brush_desc, &opacity_brush)))
+    {
+        ERR("Failed to create opacity mask brush, hr %#lx.\n", hr);
+        d2d_device_context_set_error(context, hr);
+        return;
+    }
+    if (FAILED(hr = ID2D1Factory_CreateRectangleGeometry(context->factory, &d, &rectangle)))
+    {
+        ERR("Failed to create opacity mask geometry, hr %#lx.\n", hr);
+        d2d_device_context_set_error(context, hr);
+        ID2D1Brush_Release(&opacity_brush->ID2D1Brush_iface);
+        return;
+    }
+    d2d_device_context_fill_geometry(context, unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)rectangle),
+            brush, opacity_brush);
+    ID2D1RectangleGeometry_Release(rectangle);
+    ID2D1Brush_Release(&opacity_brush->ID2D1Brush_iface);
+}
+
 void STDMETHODCALLTYPE d2d_device_context_FillOpacityMask(ID2D1DeviceContext6 *iface,
         ID2D1Bitmap *mask, ID2D1Brush *brush, D2D1_OPACITY_MASK_CONTENT content,
         const D2D1_RECT_F *dst_rect, const D2D1_RECT_F *src_rect)
 {
     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
 
-    FIXME("iface %p, mask %p, brush %p, content %#x, dst_rect %s, src_rect %s stub!\n",
+    TRACE("iface %p, mask %p, brush %p, content %#x, dst_rect %s, src_rect %s.\n",
             iface, mask, brush, content, debug_d2d_rect_f(dst_rect), debug_d2d_rect_f(src_rect));
 
     if (FAILED(context->error.code))
@@ -1329,8 +1381,12 @@ void STDMETHODCALLTYPE d2d_device_context_FillOpacityMask(ID2D1DeviceContext6 *i
         return;
     }
 
-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+    if (context->target.type == D2D_TARGET_UNKNOWN)
+        d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+    else if (context->target.type == D2D_TARGET_COMMAND_LIST)
         d2d_command_list_fill_opacity_mask(context->target.command_list, context, mask, brush, dst_rect, src_rect);
+    else
+        d2d_device_context_fill_opacity_mask(context, mask, unsafe_impl_from_ID2D1Brush(brush), dst_rect, src_rect);
 }
 
 static void d2d_device_context_draw_bitmap(struct d2d_device_context *context, ID2D1Bitmap *bitmap,
@@ -1761,7 +1817,7 @@ void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_FillOpacityMask(ID2
 {
     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
 
-    FIXME("iface %p, mask %p, brush %p, dst_rect %s, src_rect %s stub!\n",
+    TRACE("iface %p, mask %p, brush %p, dst_rect %s, src_rect %s.\n",
             iface, mask, brush, debug_d2d_rect_f(dst_rect), debug_d2d_rect_f(src_rect));
 
     if (FAILED(context->error.code))
@@ -1773,8 +1829,12 @@ void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_FillOpacityMask(ID2
         return;
     }
 
-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+    if (context->target.type == D2D_TARGET_UNKNOWN)
+        d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+    else if (context->target.type == D2D_TARGET_COMMAND_LIST)
         d2d_command_list_fill_opacity_mask(context->target.command_list, context, mask, brush, dst_rect, src_rect);
+    else
+        d2d_device_context_fill_opacity_mask(context, mask, unsafe_impl_from_ID2D1Brush(brush), dst_rect, src_rect);
 }
 
 void STDMETHODCALLTYPE d2d_device_context_DrawGeometryRealization(ID2D1DeviceContext6 *iface,
