@@ -206,6 +206,35 @@ MultiLayoutPlaceNew(const RECTL *Displays, ULONG Count, LONG Width, LONG Height,
     return Duplicate;
 }
 
+/* The display nearest the origin moves to it and the others keep their place around it */
+static __inline VOID
+MultiLayoutToOrigin(RECTL *Displays, ULONG Count)
+{
+    ULONGLONG Distance, Nearest = ~0ULL;
+    LONG dx = 0, dy = 0;
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Displays[i].left == 0 && Displays[i].top == 0)
+            return;
+        Distance = (ULONGLONG)((LONGLONG)Displays[i].left * Displays[i].left) + (ULONGLONG)((LONGLONG)Displays[i].top * Displays[i].top);
+        if (Distance < Nearest)
+        {
+            Nearest = Distance;
+            dx = -Displays[i].left;
+            dy = -Displays[i].top;
+        }
+    }
+    for (i = 0; i < Count; i++)
+    {
+        Displays[i].left += dx;
+        Displays[i].right += dx;
+        Displays[i].top += dy;
+        Displays[i].bottom += dy;
+    }
+}
+
 /* Displays whose monitor went away leave the desktop; the others keep or get a valid layout. Returns how many stay. */
 static __inline ULONG
 MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)
@@ -225,6 +254,7 @@ MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)
     }
     if (Stay == 0 || Stay == Count)
         return Stay;
+    MultiLayoutToOrigin(Remaining, Stay);
     if (Stay > 1 && !MultiLayoutValid(Remaining, Stay))
         MultiLayoutRow(Remaining, Stay);
     for (i = 0; i < Stay; i++)

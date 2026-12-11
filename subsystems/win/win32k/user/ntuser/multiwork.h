@@ -93,3 +93,20 @@ MultiWorkSnapArea(const RECT *Monitors, const RECT *Work, ULONG Count, POINT pt,
     *Area = Work[i];
     return TRUE;
 }
+
+/* A maximized window that kept the default size and place fills the work area of its monitor, its borders outside */
+static __inline VOID
+MultiWorkAdaptMaximized(const RECT *Work, const SIZE *Borders, const POINT *DefaultSize, const POINT *DefaultPosition, POINT *Size,
+                        POINT *Position)
+{
+    if (Size->x == DefaultSize->x && Size->y == DefaultSize->y)
+    {
+        Size->x = (Work->right - Work->left) + 2 * Borders->cx;
+        Size->y = (Work->bottom - Work->top) + 2 * Borders->cy;
+    }
+    if (Position->x == DefaultPosition->x && Position->y == DefaultPosition->y)
+    {
+        Position->x = Work->left - Borders->cx;
+        Position->y = Work->top - Borders->cy;
+    }
+}
