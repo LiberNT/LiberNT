@@ -990,6 +990,14 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
 
 static BOOL IntCompositionPaintOpen(_In_ REDIRECT_ENTRY *Entry, _In_ LONGLONG Now);
 
+/* A resized window keeps its old front until its tree has painted: no present can complete it before that paint */
+static BOOL
+IntCompositionFrontAwaitsPaint(_In_ REDIRECT_ENTRY *Entry)
+{
+    ASSERT(UserIsEnteredExclusive());
+    return Entry->Wnd != NULL && Entry->Redirect.FrontHeld && IntCompositionTreeHasPendingPaint(Entry->Wnd);
+}
+
 static BOOLEAN
 IntCompositionHeld(VOID)
 {
@@ -1033,7 +1041,7 @@ IntCompositionDwmFlush(VOID)
         DWM_FLUSH_TARGET *Target = &Targets[Count];
         BOOLEAN Back;
 
-        if (SourceWnd == NULL || SourceWnd->head.pti == NULL)
+        if (SourceWnd == NULL || SourceWnd->head.pti == NULL || IntCompositionFrontAwaitsPaint(Entry))
             continue;
         Back = Entry->Wnd != NULL && Redirect->BackDirtyValid && Redirect->psurfFront != NULL &&
                (Entry->Wnd->style & WS_VISIBLE) && !(Entry->Wnd->style & WS_MINIMIZE) &&
@@ -1104,6 +1112,8 @@ IntCompositionDwmFlush(VOID)
 
             /* Another process that starts a new paint has not submitted it: waiting would tie the caller to that thread */
             if (Target->Foreign && IntCompositionPaintOpen(&g_Redirects[Target->SurfaceId], (LONGLONG)KeQueryInterruptTime()))
+                continue;
+            if (IntCompositionFrontAwaitsPaint(&g_Redirects[Target->SurfaceId]))
                 continue;
             if ((Redirect->DxGeneration == Target->DxGeneration &&
                  Redirect->DxConsumedUpdateId < Target->DxUpdateId) ||
