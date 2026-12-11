@@ -335,6 +335,9 @@ static void init_tty_output( struct console *console )
     {
         /* initialize tty output, but don't flush */
         tty_write( console, "\x1b[2J", 4 ); /* clear screen */
+#ifdef __REACTOS__
+        tty_write( console, "\x1b[?9001h", 8 );
+#endif
         set_tty_attr( console, console->active->attr );
         tty_write( console, "\x1b[H", 3 );  /* move cursor to (0,0) */
     }
@@ -2386,6 +2389,46 @@ static unsigned int process_csi_sequence( struct console *console, const WCHAR *
     }
 }
 
+#ifdef __REACTOS__
+static unsigned int process_win32_input( struct console *console, const WCHAR *buf, size_t size )
+{
+    unsigned int params[6] = { 0, 0, 0, 0, 0, 1 }, params_cnt = 0, count = 1;
+    INPUT_RECORD record;
+
+    if (size < 2 || buf[0] != '[') return 0;
+    for (;;)
+    {
+        BOOL present = FALSE;
+        unsigned int n = 0;
+
+        while (count < size && '0' <= buf[count] && buf[count] <= '9')
+        {
+            if (n > (UINT_MAX - 9) / 10) return 0;
+            n = n * 10 + buf[count++] - '0';
+            present = TRUE;
+        }
+        if (count == size || params_cnt == ARRAY_SIZE(params)) return 0;
+        if (present) params[params_cnt] = n;
+        params_cnt++;
+        if (buf[count] == '_') break;
+        if (buf[count] != ';') return 0;
+        count++;
+    }
+    if (params[0] > 0xffff || params[1] > 0xffff || params[2] > 0xffff || params[3] > 1 || params[5] > 0xffff)
+        return 0;
+
+    record.EventType = KEY_EVENT;
+    record.Event.KeyEvent.wVirtualKeyCode = params[0];
+    record.Event.KeyEvent.wVirtualScanCode = params[1];
+    record.Event.KeyEvent.uChar.UnicodeChar = params[2];
+    record.Event.KeyEvent.bKeyDown = params[3];
+    record.Event.KeyEvent.dwControlKeyState = params[4];
+    record.Event.KeyEvent.wRepeatCount = params[5];
+    write_console_input( console, &record, 1, FALSE );
+    return count + 1;
+}
+#endif
+
 static unsigned int process_input_escape( struct console *console, const WCHAR *buf, size_t size )
 {
     unsigned int vk = 0, count = 0, nlen;
@@ -2425,6 +2468,9 @@ static DWORD WINAPI tty_input( void *param )
     char read_buf[4096];
     WCHAR buf[4096];
     DWORD count, i;
+#ifdef __REACTOS__
+    unsigned int nlen;
+#endif
     BOOL signaled;
     NTSTATUS status;
 
@@ -2492,6 +2538,11 @@ static DWORD WINAPI tty_input( void *param )
                 break;
             case 0x1b:
 #ifdef __REACTOS__
+                if ((nlen = process_win32_input( console, buf + i + 1, count - i - 1 )))
+                {
+                    i += nlen;
+                    break;
+                }
                 if (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)
                 {
                     key_press( console, ch, VK_ESCAPE, 0 );

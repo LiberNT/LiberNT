@@ -333,6 +333,19 @@ Screen::TakeBell()
 }
 
 std::string
+Screen::Win32KeyReport(unsigned int vk, unsigned int scan, wchar_t ch, bool down, unsigned int state,
+                       unsigned int repeat) const
+{
+    char report[80];
+
+    if (!m_Win32Input)
+        return std::string();
+    snprintf(report, sizeof(report), "\x1b[%u;%u;%u;%u;%u;%u_", vk, scan, (unsigned int)ch, down ? 1u : 0u, state,
+             repeat);
+    return report;
+}
+
+std::string
 Screen::SgrMouseReport(SgrMouseEvent event, int column, int row) const
 {
     if (!TracksSgrButtons() || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
@@ -1454,6 +1467,9 @@ Screen::SetMode(bool privateMode, bool set)
                 break;
             case 2004:
                 m_BracketedPaste = set;
+                break;
+            case 9001:
+                m_Win32Input = set;
                 break;
             default:
                 break;

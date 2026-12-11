@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API Tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test that terminal key sequences reach a pseudo console client reading in virtual terminal input mode
+ * PURPOSE:     Test that terminal key sequences reach a pseudo console client reading in virtual terminal
+ *              and classic input modes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -12,7 +13,9 @@ typedef VOID (WINAPI *PCLOSE_PSEUDO_CONSOLE)(HPCON);
 
 static HANDLE OutputPipe;
 static HANDLE ModeBeginEvent;
+static HANDLE ClassicLetterEvent;
 static HANDLE ReadyEvent;
+static HANDLE Win32InputEvent;
 static HANDLE ModeResetEvent;
 static HANDLE AlternateEvent;
 static HANDLE NextEvent;
@@ -23,7 +26,7 @@ static DWORD OutputLength;
 
 /* Collect the characters of the key-down records until Stop arrives or input stays idle. */
 static DWORD
-ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR *ReturnKeys, DWORD ReturnSize)
+ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR Record, WCHAR *ReturnKeys, DWORD ReturnSize)
 {
     DWORD Length = 0, ReturnLength = 0;
 
@@ -40,7 +43,7 @@ ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR *ReturnKe
 
             if (Records[Index].EventType != KEY_EVENT)
                 continue;
-            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 7 <= ReturnSize)
+            if (Key->uChar.UnicodeChar == Record && ReturnLength + 7 <= ReturnSize)
             {
                 ReturnKeys[ReturnLength++] = Key->bKeyDown != FALSE;
                 ReturnKeys[ReturnLength++] = Key->wRepeatCount;
@@ -87,7 +90,7 @@ RunChild(PCSTR Path)
     HANDLE Out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
     HANDLE File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-    WCHAR Chars[64], ReturnKeys[21] = {0};
+    WCHAR Chars[64], ReturnKeys[21] = {0}, ClassicReturn[14] = {0}, ClassicLetter[14] = {0}, Win32Return[14] = {0};
     DWORD Count, Length, Mode;
 
     if (File == INVALID_HANDLE_VALUE)
@@ -98,32 +101,44 @@ RunChild(PCSTR Path)
     if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) || !GetConsoleMode(Out, &Mode) ||
         !SetConsoleMode(Out, Mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
         !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1 ||
-        !WriteFile(Out, EnableMarker, sizeof(EnableMarker) - 1, &Count, NULL) || Count != sizeof(EnableMarker) - 1 ||
-        ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'e')
+        !WriteFile(Out, EnableMarker, sizeof(EnableMarker) - 1, &Count, NULL) || Count != sizeof(EnableMarker) - 1)
         ExitProcess(2);
+    Length = ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), L'\r', ClassicReturn, ARRAYSIZE(ClassicReturn));
+    if (Length != 2 || Chars[0] != L'\r' || Chars[1] != L'e')
+        ExitProcess(2);
+    WriteChars(File, "classic-return-key", ClassicReturn, ARRAYSIZE(ClassicReturn));
+    if (!WriteFile(Out, "classic-letter\r\n", 16, &Count, NULL) ||
+        ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), L'e', ClassicLetter, ARRAYSIZE(ClassicLetter)) != 1)
+        ExitProcess(2);
+    WriteChars(File, "classic-letter-key", ClassicLetter, ARRAYSIZE(ClassicLetter));
     if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT) ||
         !WriteFile(Out, MouseTransitions, sizeof(MouseTransitions) - 1, &Count, NULL) ||
         Count != sizeof(MouseTransitions) - 1 ||
         !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1)
         ExitProcess(3);
     WriteFile(Out, "vt-ready\r\n", 10, &Count, NULL);
-    Length = ReadKeyChars(Input, L'q', Chars, ARRAYSIZE(Chars), ReturnKeys, ARRAYSIZE(ReturnKeys));
+    Length = ReadKeyChars(Input, L'q', Chars, ARRAYSIZE(Chars), L'\r', ReturnKeys, ARRAYSIZE(ReturnKeys));
     WriteChars(File, "keys", Chars, Length);
     WriteChars(File, "return-key", ReturnKeys, ARRAYSIZE(ReturnKeys));
+    if (!WriteFile(Out, "vt-win32\r\n", 10, &Count, NULL))
+        ExitProcess(7);
+    Length = ReadKeyChars(Input, L'x', Chars, ARRAYSIZE(Chars), L'\r', Win32Return, ARRAYSIZE(Win32Return));
+    WriteChars(File, "win32-keys", Chars, Length);
+    WriteChars(File, "win32-return-key", Win32Return, ARRAYSIZE(Win32Return));
     static const CHAR ResetMarker[] = "vt-mode-off\r\n";
     static const CHAR ModesOff[] = "\x1b[?1l\x1b[?1000l\x1b[?1006l";
     if (!WriteFile(Out, ResetMarker, sizeof(ResetMarker) - 1, &Count, NULL) || Count != sizeof(ResetMarker) - 1 ||
-        ReadKeyChars(Input, L'r', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'r' ||
+        ReadKeyChars(Input, L'r', Chars, ARRAYSIZE(Chars), 0, NULL, 0) != 1 || Chars[0] != L'r' ||
         !WriteFile(Out, ModesOff, sizeof(ModesOff) - 1, &Count, NULL) || Count != sizeof(ModesOff) - 1)
         ExitProcess(4);
     static const CHAR AlternateOn[] = "vt-main-before\r\n\x1b[?1049hvt-alternate\r\n";
     static const CHAR AlternateOff[] = "vt-alt-before\r\n\x1b[?1049l";
     if (!WriteFile(Out, AlternateOn, sizeof(AlternateOn) - 1, &Count, NULL) || Count != sizeof(AlternateOn) - 1 ||
-        ReadKeyChars(Input, L'l', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'l' ||
+        ReadKeyChars(Input, L'l', Chars, ARRAYSIZE(Chars), 0, NULL, 0) != 1 || Chars[0] != L'l' ||
         !WriteFile(Out, AlternateOff, sizeof(AlternateOff) - 1, &Count, NULL) || Count != sizeof(AlternateOff) - 1)
         ExitProcess(6);
     WriteFile(Out, "vt-next\r\n", 9, &Count, NULL);
-    Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), NULL, 0);
+    Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), 0, NULL, 0);
     WriteChars(File, "escape", Chars, Length);
     static const CHAR Resets[] = "vt-before-soft\r\n\x1b[!pvt-before-hard\r\n\x1b[?1049hvt-final-alt\r\n\x1b" "c";
     if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) ||
@@ -150,8 +165,12 @@ ReaderThread(PVOID Parameter)
         }
         if (strstr(Output, "vt-mode-on"))
             SetEvent(ModeBeginEvent);
+        if (strstr(Output, "classic-letter"))
+            SetEvent(ClassicLetterEvent);
         if (strstr(Output, "vt-ready"))
             SetEvent(ReadyEvent);
+        if (strstr(Output, "vt-win32"))
+            SetEvent(Win32InputEvent);
         if (strstr(Output, "vt-mode-off"))
             SetEvent(ModeResetEvent);
         if (strstr(Output, "vt-alternate"))
@@ -233,7 +252,9 @@ START_TEST(PseudoConsoleVtInput)
     GetTempPathA(ARRAYSIZE(TempDir), TempDir);
     GetTempFileNameA(TempDir, "vti", 0, Path);
     ModeBeginEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ClassicLetterEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Win32InputEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ModeResetEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     AlternateEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     NextEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -259,11 +280,18 @@ START_TEST(PseudoConsoleVtInput)
                        &Startup.StartupInfo, &Process))
     {
         ok(WaitForChild(ModeBeginEvent, Process.hProcess), "The child did not reach the enable phase\n");
+        ok(WriteFile(InputWrite, "\re", 2, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        ok(WaitForChild(ClassicLetterEvent, Process.hProcess), "The child did not reach the classic letter phase\n");
         ok(WriteFile(InputWrite, "e", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
         ok(WaitForChild(ReadyEvent, Process.hProcess), "The child did not enable its modes\n");
         /* Up, Up in application cursor mode, Delete, Ctrl+Right and Backspace as a terminal sends them. */
         static const CHAR Keys[] = "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7f\rq";
         ok(WriteFile(InputWrite, Keys, sizeof(Keys) - 1, &Written, NULL),
+           "WriteFile failed with %lu\n", GetLastError());
+        ok(WaitForChild(Win32InputEvent, Process.hProcess), "The child did not reach the win32 input phase\n");
+        /* Enter down and up with NumLock on, then 'w' down with the trailing parameters left to their defaults, then a plain x. */
+        static const CHAR Win32Keys[] = "\x1b[13;28;13;1;32;1_\x1b[13;28;13;0;32;1_\x1b[87;17;119;1_x";
+        ok(WriteFile(InputWrite, Win32Keys, sizeof(Win32Keys) - 1, &Written, NULL),
            "WriteFile failed with %lu\n", GetLastError());
         ok(WaitForChild(ModeResetEvent, Process.hProcess), "The child did not reach the reset phase\n");
         ok(WriteFile(InputWrite, "r", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
@@ -285,9 +313,20 @@ START_TEST(PseudoConsoleVtInput)
         ReadResult(Path, "keys", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 0d 71"),
            "The key sequences reached the client as '%s'\n", Line);
+        ReadResult(Path, "classic-return-key", Line, sizeof(Line));
+        /* Windows 11 26100 queues the classic carriage return as a VK_RETURN key-down/key-up pair (LiberNT PR 1865). */
+        ok(!strcmp(Line, " 01 01 0d 1c 0d 00 00 00 01 0d 1c 0d 00 00"),
+           "Classic carriage return input records were '%s'\n", Line);
+        ReadResult(Path, "classic-letter-key", Line, sizeof(Line));
+        trace("Classic letter input records were '%s'\n", Line);
         ReadResult(Path, "return-key", Line, sizeof(Line));
         ok(!strcmp(Line, " 01 01 00 00 0d 00 00 00 01 0d 1c 0d 00 00 00 00 00 00 00 00 00"),
            "VT carriage return input records were '%s'\n", Line);
+        ReadResult(Path, "win32-keys", Line, sizeof(Line));
+        ok(!strcmp(Line, " 0d 77 78"), "The win32-input-mode keys reached the client as '%s'\n", Line);
+        ReadResult(Path, "win32-return-key", Line, sizeof(Line));
+        ok(!strcmp(Line, " 01 01 0d 1c 0d 20 00 00 01 0d 1c 0d 20 00"),
+           "win32-input-mode carriage return input records were '%s'\n", Line);
         ReadResult(Path, "escape", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b"), "Escape reached the client as '%s'\n", Line);
     }
@@ -313,12 +352,14 @@ START_TEST(PseudoConsoleVtInput)
             { "\x1b[?1006h", "\x1b[?1006l" },
         };
         PCSTR Begin = strstr(Output, "vt-mode-on");
+        PCSTR Win32Mode = strstr(Output, "\x1b[?9001h");
         PCSTR Ready = strstr(Output, "vt-ready");
         PCSTR Reset = strstr(Output, "vt-mode-off");
         PCSTR Next = strstr(Output, "vt-next");
         BOOL Ordered = Begin && Ready && Reset && Next && Begin < Ready && Ready < Reset && Reset < Next;
 
         ok(Ordered, "The output markers did not arrive in order\n");
+        ok(Win32Mode && Begin && Win32Mode < Begin, "The pseudo console did not request win32-input-mode at startup\n");
         if (Ordered)
         {
             static const PCSTR MouseTransitions[] = { "\x1b[?9h", "\x1b[?1002h", "\x1b[?1003h", "\x1b[?1003l" };
@@ -384,7 +425,9 @@ START_TEST(PseudoConsoleVtInput)
     CloseHandle(Reader);
     CloseHandle(OutputPipe);
     CloseHandle(ModeBeginEvent);
+    CloseHandle(ClassicLetterEvent);
     CloseHandle(ReadyEvent);
+    CloseHandle(Win32InputEvent);
     CloseHandle(ModeResetEvent);
     CloseHandle(AlternateEvent);
     CloseHandle(NextEvent);

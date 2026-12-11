@@ -181,9 +181,38 @@ static void CheckSgrMouseReports()
     }
 }
 
+static void CheckWin32InputMode()
+{
+    const char Enable[] = "\x1b[?9001h";
+    const char Disable[] = "\x1b[?9001l";
+    const char HardReset[] = "\x1b" "c";
+    const char SoftReset[] = "\x1b[!p";
+    Vt::Screen screen(80, 25, 100);
+
+    ok(!screen.Win32InputMode(), "win32-input-mode was on before the request\n");
+    ok(screen.Win32KeyReport(VK_RETURN, 0x1c, L'\r', true, 0, 1).empty(), "Reported a key record with the mode off\n");
+    screen.Write(Enable, sizeof(Enable) - 1);
+    ok(screen.Win32InputMode(), "win32-input-mode was not enabled\n");
+    ok(screen.Win32KeyReport(VK_RETURN, 0x1c, L'\r', true, NUMLOCK_ON, 1) == "\x1b[13;28;13;1;32;1_",
+       "Incorrect Enter key-down record\n");
+    ok(screen.Win32KeyReport(VK_RETURN, 0x1c, L'\r', false, NUMLOCK_ON, 1) == "\x1b[13;28;13;0;32;1_",
+       "Incorrect Enter key-up record\n");
+    ok(screen.Win32KeyReport(VK_SHIFT, 0x2a, 0, true, SHIFT_PRESSED, 1) == "\x1b[16;42;0;1;16;1_",
+       "Incorrect Shift key-down record\n");
+    ok(screen.Win32KeyReport(VK_PACKET, 0, 0x20ac, true, 0, 3) == "\x1b[231;0;8364;1;0;3_",
+       "Incorrect key record above the ASCII range\n");
+    screen.Write(HardReset, sizeof(HardReset) - 1);
+    screen.Write(SoftReset, sizeof(SoftReset) - 1);
+    ok(screen.Win32InputMode(), "A reset from the client turned win32-input-mode off\n");
+    screen.Write(Disable, sizeof(Disable) - 1);
+    ok(!screen.Win32InputMode(), "win32-input-mode was not disabled\n");
+    ok(screen.Win32KeyReport(VK_RETURN, 0x1c, L'\r', true, 0, 1).empty(), "Reported a key record after the reset\n");
+}
+
 START_TEST(VtScreen)
 {
     CheckSgrMouseReports();
+    CheckWin32InputMode();
     if (!GetConsoleWindow() && !AllocConsole())
         trace("AllocConsole failed with %lu\n", GetLastError());
     for (size_t i = 0; i < ARRAYSIZE(Cases); i++)

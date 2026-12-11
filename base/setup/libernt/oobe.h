@@ -9,6 +9,8 @@
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[128];
+    WCHAR Requires[128];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -42,6 +44,11 @@ SelectOobeAppsForLanguage(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ LANGID LangId);
+
+VOID
+SelectOobeAppRequirements(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
 
 BOOL
 GetSystemDriveSpace(

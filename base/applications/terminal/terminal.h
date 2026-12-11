@@ -128,6 +128,7 @@ public:
     void Refresh(bool all);
     void OnOutput(size_t scrolled);
     bool HandleKey(UINT msg, WPARAM wParam, LPARAM lParam);
+    void SendWin32Key(UINT key, UINT scan, WCHAR ch, bool down, UINT state, UINT repeat);
     void Copy(bool clearSelection);
     void Paste();
     void SelectAll();
@@ -176,6 +177,12 @@ private:
     DWORD m_LastClick = 0;
     POINT m_LastClickPoint = {};
     WCHAR m_HighSurrogate = 0;
+    bool m_Win32KeyPending = false;
+    UINT m_Win32Key = 0;
+    UINT m_Win32Scan = 0;
+    UINT m_Win32State = 0;
+    UINT m_Win32Repeat = 0;
+    WCHAR m_Win32Chars[256] = {};
     HBITMAP m_Buffer = NULL;
     SIZE m_BufferSize = {};
 };

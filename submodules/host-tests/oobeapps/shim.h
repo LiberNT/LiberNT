@@ -8,6 +8,7 @@
 #ifndef OOBEAPPS_TEST_SHIM_H
 #define OOBEAPPS_TEST_SHIM_H
 
+#define _GNU_SOURCE 1
 #include <assert.h>
 #include <stdint.h>
 #include <wchar.h>
@@ -21,6 +22,7 @@
 #define MAX_PATH 260
 #define ASSERT(x) assert(x)
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define _wcsicmp wcscasecmp
 
 typedef void VOID;
 typedef int BOOL;
@@ -30,6 +32,8 @@ typedef wchar_t WCHAR;
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[128];
+    WCHAR Requires[128];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -51,5 +55,10 @@ SelectOobeAppsForLanguage(
     POOBE_APP Apps,
     ULONG Count,
     LANGID LangId);
+
+VOID
+SelectOobeAppRequirements(
+    POOBE_APP Apps,
+    ULONG Count);
 
 #endif
