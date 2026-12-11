@@ -196,7 +196,7 @@ COLORREF SystemAccent(BOOL dark);
 COLORREF AccentSubtle(COLORREF surface, BOOL dark, BOOL hot);
 void FillRoundSmooth(HDC hdc, const RECT &rc, float radius, COLORREF color);
 void MarkGlassContent(HDC hdc, const RECT &rc);
-void ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
+void ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format, UINT contrast);
 void FillRoundGlass(HDC hdc, const RECT &rc, float radius, COLORREF color, BYTE opacity);
 void FillIcon(Gdiplus::Graphics &graphics, LPCWSTR name, const Gdiplus::RectF &rc, COLORREF color);
 
@@ -335,6 +335,7 @@ struct BandPalette
 
 void GetBandPalette(BandPalette *palette);
 BOOL ThemeShellColors(::_LNT_SHELL_COLORS *Colors);
+UINT ThemeGlassTextContrast();
 
 struct TabBandItem
 {
