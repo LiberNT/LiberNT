@@ -13,8 +13,8 @@
 @ stdcall LegacyIAccessiblePattern_GetIAccessible(ptr ptr)
 @ stdcall LegacyIAccessiblePattern_Select(ptr long)
 @ stdcall LegacyIAccessiblePattern_SetValue(ptr wstr)
-@ stub MultipleViewPattern_GetViewName
-@ stub MultipleViewPattern_SetCurrentView
+@ stdcall MultipleViewPattern_GetViewName(ptr long ptr)
+@ stdcall MultipleViewPattern_SetCurrentView(ptr long)
 #@ stub PostTestCheckForLeaks
 @ stdcall RangeValuePattern_SetValue(ptr double)
 @ stdcall ScrollItemPattern_ScrollIntoView(ptr)

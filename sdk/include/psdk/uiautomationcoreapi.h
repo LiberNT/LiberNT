@@ -528,6 +528,8 @@ HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI MultipleViewPattern_GetViewName(HUIAPATTERNOBJECT pattern, int view_id, BSTR *out);
+HRESULT WINAPI MultipleViewPattern_SetCurrentView(HUIAPATTERNOBJECT pattern, int view_id);
 HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value);
 HRESULT WINAPI GridPattern_GetItem(HUIAPATTERNOBJECT pattern, int row, int column, HUIANODE *out);
 HRESULT WINAPI ItemContainerPattern_FindItemByProperty(HUIAPATTERNOBJECT pattern, HUIANODE start_after,

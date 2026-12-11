@@ -4850,6 +4850,29 @@ HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern)
     return IExpandCollapseProvider_Collapse(provider);
 }
 
+HRESULT WINAPI MultipleViewPattern_GetViewName(HUIAPATTERNOBJECT pattern, int view_id, BSTR *out)
+{
+    IMultipleViewProvider *provider = (IMultipleViewProvider *)uia_pattern_object_provider(pattern,
+            UIA_MultipleViewPatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return IMultipleViewProvider_GetViewName(provider, view_id, out);
+}
+
+HRESULT WINAPI MultipleViewPattern_SetCurrentView(HUIAPATTERNOBJECT pattern, int view_id)
+{
+    IMultipleViewProvider *provider = (IMultipleViewProvider *)uia_pattern_object_provider(pattern,
+            UIA_MultipleViewPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IMultipleViewProvider_SetCurrentView(provider, view_id);
+}
+
 HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value)
 {
     IRangeValueProvider *provider = (IRangeValueProvider *)uia_pattern_object_provider(pattern, UIA_RangeValuePatternId);

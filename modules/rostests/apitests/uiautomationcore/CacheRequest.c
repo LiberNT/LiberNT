@@ -5899,6 +5899,92 @@ done:
     show_multiple_view = FALSE;
 }
 
+static void test_native_multiple_view(HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_ELEMENTNOTAVAILABLE,
+            UIA_E_INVALIDOPERATION, S_OK};
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *get_name)(HUIAPATTERNOBJECT, int, BSTR *);
+    HRESULT (WINAPI *set_view)(HUIAPATTERNOBJECT, int);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    BOOL name_stub = FALSE, set_stub = FALSE;
+    unsigned int i;
+    BSTR name;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    get_name = (void *)GetProcAddress(module, "MultipleViewPattern_GetViewName");
+    set_view = (void *)GetProcAddress(module, "MultipleViewPattern_SetCurrentView");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && get_name && set_view && release_pattern, "Missing native MultipleView export.\n");
+    if (!get_pattern || !get_name || !set_view || !release_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_multiple_view = TRUE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Getting a MultipleView node returned %#lx, %p.\n", hr, node);
+    if (FAILED(hr) || !node)
+        goto finish;
+    hr = get_pattern(node, UIA_MultipleViewPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Getting a native MultipleView object returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto finish;
+
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        view_status = statuses[i];
+        supply_view_name = i < 2;
+        seen_view = -1;
+        name = NULL;
+        _SEH2_TRY
+        {
+            hr = get_name(pattern, 29, &name);
+        }
+        _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+        {
+            name_stub = TRUE;
+        }
+        _SEH2_END;
+        ok(!name_stub, "Native MultipleView GetViewName is a stub.\n");
+        if (!name_stub)
+        {
+            ok(hr == statuses[i] && seen_view == 29,
+                    "Native MultipleView GetViewName case %u returned %#lx, view %d.\n", i, hr, seen_view);
+            ok(i < 2 ? name && !wcscmp(name, L"Details") : !name,
+                    "Native MultipleView GetViewName case %u returned %ls.\n", i, name ? name : L"(null)");
+        }
+        SysFreeString(name);
+
+        seen_view = -1;
+        _SEH2_TRY
+        {
+            hr = set_view(pattern, 34);
+        }
+        _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+        {
+            set_stub = TRUE;
+        }
+        _SEH2_END;
+        ok(!set_stub, "Native MultipleView SetCurrentView is a stub.\n");
+        if (!set_stub)
+            ok(hr == statuses[i] && seen_view == 34,
+                    "Native MultipleView SetCurrentView case %u returned %#lx, view %d.\n", i, hr, seen_view);
+        if (name_stub || set_stub)
+            break;
+    }
+
+finish:
+    if (pattern)
+        release_pattern(pattern);
+    if (node)
+        UiaNodeRelease(node);
+    show_multiple_view = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -5966,6 +6052,7 @@ START_TEST(CacheRequest)
     test_item_container_pattern(uia, hwnd);
     test_native_item_container(hwnd);
     test_multiple_view_pattern(uia, hwnd);
+    test_native_multiple_view(hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
