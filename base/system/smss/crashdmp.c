@@ -261,15 +261,9 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName,
     ULONG Length;
     NTSTATUS Status;
     BOOLEAN DumpSaved = FALSE;
-    ACCESS_MASK Access = FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE;
-    ULONG OpenOptions = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING;
 
     if (CanDiscard)
-    {
         *CanDiscard = FALSE;
-        Access |= FILE_READ_ATTRIBUTES;
-        OpenOptions |= FILE_OPEN_REPARSE_POINT;
-    }
 
     if (SmpIsDedicatedCrashDumpActive())
     {
@@ -281,29 +275,11 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName,
     DPRINT("SMSS: Inspecting `%wZ' for a crash dump\n", FileName);
 
     InitializeObjectAttributes(&ObjectAttributes, FileName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtOpenFile(&PageFileHandle,
-                        Access,
-                        &ObjectAttributes,
-                        &IoStatus,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        OpenOptions);
+    Status = NtOpenFile(&PageFileHandle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("SMSS: Failed to open crash dump pagefile `%wZ' (0x%08lx)\n", FileName, Status);
         return FALSE;
-    }
-
-    if (CanDiscard)
-    {
-        FILE_BASIC_INFORMATION BasicInfo;
-        const ULONG RequiredAttributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
-        Status = NtQueryInformationFile(PageFileHandle, &IoStatus, &BasicInfo, sizeof(BasicInfo),
-                                        FileBasicInformation);
-        if (!NT_SUCCESS(Status) || (BasicInfo.FileAttributes & RequiredAttributes) != RequiredAttributes ||
-            (BasicInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-        {
-            goto Cleanup;
-        }
     }
 
     HeaderAllocation = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, DUMP_HEADER64_SIZE + PAGE_SIZE - 1);
