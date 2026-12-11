@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that Earzu draws the Settings navigation labels with the stroke weight of its spec
+ * PURPOSE:     Test that Earzu draws the Settings navigation labels and icons with the weight and tone of its spec
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -32,14 +32,15 @@ ChooseEarzuTextTheme(PCWSTR Option)
 
 /* Coverage of each pixel between its row's background and the ink */
 static VOID
-CountLabelCoverage(const BYTE *Pixels, LONG Width, LONG Height, BYTE Ink, PLONG Inked, PLONG Middle, PLONG Strong)
+CountLabelCoverage(const BYTE *Pixels, LONG Stride, LONG Width, LONG Height, BYTE Ink, PLONG Inked, PLONG Middle,
+                   PLONG Strong)
 {
     LONG x, y;
 
     *Inked = *Middle = *Strong = 0;
     for (y = 0; y < Height; y++)
     {
-        const BYTE *Row = Pixels + (SIZE_T)y * Width * 4;
+        const BYTE *Row = Pixels + (SIZE_T)y * Stride * 4;
         BYTE Back = 0;
 
         for (x = 0; x < Width; x++)
@@ -55,6 +56,20 @@ CountLabelCoverage(const BYTE *Pixels, LONG Width, LONG Height, BYTE Ink, PLONG 
             *Strong += Coverage >= 0xE0;
         }
     }
+}
+
+static BYTE
+DarkestGreen(const BYTE *Pixels, LONG Width, LONG Left, LONG Right, LONG Height)
+{
+    BYTE Darkest = 255;
+    LONG x, y;
+
+    for (y = 0; y < Height; y++)
+    {
+        for (x = Left; x < Right; x++)
+            Darkest = min(Darkest, Pixels[((SIZE_T)y * Width + x) * 4 + 1]);
+    }
+    return Darkest;
 }
 
 START_TEST(SettingsEarzuText)
@@ -85,7 +100,8 @@ START_TEST(SettingsEarzuText)
     if (Tree)
     {
         BITMAPINFO Bits = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
-        LONG Width, Height, Inked = 0, Middle = 0, Strong = 0;
+        LONG Width, Height, Inked = 0, Middle = 0, Strong = 0, LabelLeft, IconLeft, IconRight;
+        BYTE IconDarkest = 0, LabelDarkest = 0;
         COLORREF Ink = (COLORREF)SendMessageW(Tree, TVM_GETTEXTCOLOR, 0, 0);
         LONG ItemHeight = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
         BYTE *Pixels = NULL;
@@ -99,7 +115,9 @@ START_TEST(SettingsEarzuText)
         ok(ItemHeight > 0, "The navigation rows have no height\n");
         Line.top = ItemHeight;
         Line.bottom = 2 * ItemHeight;
-        Line.left += MulDiv(48, Dpi, 96);
+        LabelLeft = MulDiv(48, Dpi, 96);
+        IconLeft = MulDiv(8, Dpi, 96);
+        IconRight = MulDiv(40, Dpi, 96);
         Line.right -= MulDiv(8, Dpi, 96);
         Origin.x = Line.left;
         Origin.y = Line.top;
@@ -119,7 +137,10 @@ START_TEST(SettingsEarzuText)
 
             BitBlt(Memory, 0, 0, Width, Height, Screen, Origin.x, Origin.y, SRCCOPY);
             GdiFlush();
-            CountLabelCoverage(Pixels, Width, Height, GetGValue(Ink), &Inked, &Middle, &Strong);
+            CountLabelCoverage(Pixels + LabelLeft * 4, Width, Width - LabelLeft, Height, GetGValue(Ink), &Inked, &Middle,
+                               &Strong);
+            IconDarkest = DarkestGreen(Pixels, Width, IconLeft, IconRight, Height);
+            LabelDarkest = DarkestGreen(Pixels, Width, LabelLeft, Width, Height);
             SelectObject(Memory, Old);
         }
         if (Bitmap)
@@ -132,6 +153,9 @@ START_TEST(SettingsEarzuText)
         ok(Inked > 0 && Middle * 100 / Inked <= 60,
            "Under Earzu %ld of the second navigation label's %ld inked pixels are half tones: the spec's label has "
            "about half, its strokes are washed out lighter\n", Middle, Inked);
+        ok(IconDarkest >= LabelDarkest + 32,
+           "Under Earzu the second navigation icon reaches %u where its label reaches %u: the spec draws the icons in "
+           "the secondary text tone\n", IconDarkest, LabelDarkest);
     }
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
