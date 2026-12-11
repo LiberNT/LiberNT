@@ -125,6 +125,7 @@ CreateFrameFont(
 
     Font = Metrics.lfMessageFont;
     Font.lfWeight = Weight;
+    Font.lfQuality = ANTIALIASED_QUALITY;
     FaceName = SetupUiFaceName();
     if (FaceName)
     {
@@ -623,7 +624,7 @@ SetupFrameProc(
             Frame.Current = -1;
 
             FrameSetIcons(hwnd);
-            if (!pSetupData->hBodyFont && SetupUiFaceName())
+            if (!pSetupData->hBodyFont)
                 pSetupData->hBodyFont = CreateFrameFont(8, FW_NORMAL);
             if (!pSetupData->hTitleFont)
                 pSetupData->hTitleFont = CreateFrameFont(12, FW_BOLD);
