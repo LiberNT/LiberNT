@@ -423,6 +423,28 @@ static void CheckAltDragEnter(IDropTarget *Target, IDataObject *Data)
     }
 }
 
+static void CheckAltDragOver(IDropTarget *Target, IDataObject *Data)
+{
+    const POINTL Point = {0, 0};
+
+    for (DWORD Allowed : AltDragEffects)
+    {
+        DWORD Effect = Allowed;
+        HRESULT Result = Target->DragEnter(Data, MK_LBUTTON, Point, &Effect);
+        ok_eq_hex(Result, S_OK);
+        if (FAILED(Result))
+            continue;
+        DWORD Initial = Effect;
+        Effect = Allowed;
+        ok_eq_hex(Target->DragOver(MK_LBUTTON | MK_ALT, Point, &Effect), S_OK);
+        ok_eq_ulong(Effect, Allowed & D_LINK);
+        Effect = Allowed;
+        ok_eq_hex(Target->DragOver(MK_LBUTTON, Point, &Effect), S_OK);
+        ok_eq_ulong(Effect, Initial);
+        ok_eq_hex(Target->DragLeave(), S_OK);
+    }
+}
+
 static void TestAltDragDrop(void)
 {
     WCHAR Temp[MAX_PATH], Root[MAX_PATH], Source[MAX_PATH], Destination[MAX_PATH];
@@ -473,6 +495,7 @@ static void TestAltDragDrop(void)
             if (SUCCEEDED(Result))
             {
                 CheckAltDragEnter(Target, Data);
+                CheckAltDragOver(Target, Data);
             }
         }
     }
