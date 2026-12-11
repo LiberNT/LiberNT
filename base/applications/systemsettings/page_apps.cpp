@@ -345,14 +345,14 @@ RegisteredApps()
             DWORD length = _countof(name);
             LSTATUS status = RegEnumValueW(key, index, name, &length, NULL, NULL, NULL, NULL);
             RegisteredApp app;
+            bool duplicate = false;
             if (status == ERROR_MORE_DATA)
                 continue;
             if (status != ERROR_SUCCESS)
                 break;
-            if (std::any_of(apps.begin(), apps.end(),
-                            [&name](const RegisteredApp &other) { return !lstrcmpiW(other.Key.c_str(), name); }))
-                continue;
-            if (LoadRegisteredApp(name, app))
+            for (const RegisteredApp &other : apps)
+                duplicate = duplicate || !lstrcmpiW(other.Key.c_str(), name);
+            if (!duplicate && LoadRegisteredApp(name, app))
                 apps.push_back(app);
         }
         RegCloseKey(key);
