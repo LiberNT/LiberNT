@@ -21,6 +21,7 @@ typedef enum
 typedef struct
 {
     OUTPUT_FORMAT Format;
+    BOOL NoHeader;
 } OPTIONS;
 
 static const WCHAR *const Columns[] =
@@ -41,6 +42,11 @@ ParseOptions(int Count, PWSTR *Arguments, OPTIONS *Options)
 
     for (Index = 1; Index < Count; ++Index)
     {
+        if (!_wcsicmp(Arguments[Index], L"/NH") && !Options->NoHeader)
+        {
+            Options->NoHeader = TRUE;
+            continue;
+        }
         if (_wcsicmp(Arguments[Index], L"/FO") || FormatSpecified || Index + 1 == Count)
             return FALSE;
 
@@ -56,7 +62,7 @@ ParseOptions(int Count, PWSTR *Arguments, OPTIONS *Options)
         Options->Format = (OUTPUT_FORMAT)Format;
         FormatSpecified = TRUE;
     }
-    return TRUE;
+    return Options->Format != ListFormat || !Options->NoHeader;
 }
 
 static VOID
@@ -137,7 +143,7 @@ PrintDrivers(const OPTIONS *Options)
         return ERROR_NOT_ENOUGH_MEMORY;
     }
 
-    if (Options->Format != ListFormat)
+    if (!Options->NoHeader && Options->Format != ListFormat)
     {
         PrintRow(Options->Format, Columns);
         if (Options->Format == TableFormat)
@@ -171,14 +177,14 @@ PrintDrivers(const OPTIONS *Options)
 int
 wmain(int argc, WCHAR **argv)
 {
-    OPTIONS Options = { TableFormat };
+    OPTIONS Options = { TableFormat, FALSE };
     DWORD Error;
 
     ConInitStdStreams();
     if (argc == 2 && !_wcsicmp(argv[1], L"/?"))
     {
-        ConPuts(StdOut, L"DRIVERQUERY [/FO TABLE | LIST | CSV]\n"
-                        L"List locally installed driver services.\n");
+        ConPuts(StdOut, L"DRIVERQUERY [/FO TABLE | LIST | CSV] [/NH]\n"
+                        L"List locally installed driver services. Use /NH with TABLE or CSV to omit the headings.\n");
         return 0;
     }
     if (!ParseOptions(argc, argv, &Options))
