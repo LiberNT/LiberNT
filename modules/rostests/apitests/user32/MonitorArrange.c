@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <winreg.h>
 
 typedef struct _ARRANGE_SET
 {
@@ -503,8 +504,250 @@ TestClosedLayout(ARRANGE_SET *Set, PCSTR Name, LONG SideX, LONG SideY, LONG Clos
     TestPlaced(Name, Set->SideName, &Side, FALSE);
 }
 
+typedef struct _DESKTOP_STATE
+{
+    ULONG Count;
+    WCHAR Names[4][CCHDEVICENAME];
+    DWORD Flags[4];
+    POINTL Positions[4];
+} DESKTOP_STATE;
+
+static void
+TakeDesktopState(DESKTOP_STATE *State)
+{
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Mode;
+    DWORD Index;
+
+    ZeroMemory(State, sizeof(*State));
+    for (Index = 0; State->Count < ARRAYSIZE(State->Names); Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Mode);
+        lstrcpynW(State->Names[State->Count], Device.DeviceName, CCHDEVICENAME);
+        State->Flags[State->Count] = Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE);
+        State->Positions[State->Count] = Mode.dmPosition;
+        State->Count++;
+    }
+}
+
+static const PCWSTR StoredValueNames[] =
+{
+    L"Attach.ToDesktop", L"Attach.RelativeX", L"Attach.RelativeY", L"DefaultSettings.BitsPerPel",
+    L"DefaultSettings.XResolution", L"DefaultSettings.YResolution", L"DefaultSettings.Flags", L"DefaultSettings.VRefresh",
+    L"DefaultSettings.XPanning", L"DefaultSettings.YPanning", L"DefaultSettings.Orientation",
+    L"DefaultSettings.FixedOutput"
+};
+
+typedef struct _STORED_SETTINGS
+{
+    BOOL Known;
+    BOOL Present[ARRAYSIZE(StoredValueNames)];
+    DWORD Values[ARRAYSIZE(StoredValueNames)];
+} STORED_SETTINGS;
+
+static BOOL
+OpenStoredSettings(PCWSTR Name, REGSAM Access, HKEY *Key)
+{
+    static const WCHAR Machine[] = L"\\Registry\\Machine\\";
+    DISPLAY_DEVICEW Device;
+    DWORD Index;
+
+    for (Index = 0;; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            return FALSE;
+        if (!lstrcmpiW(Device.DeviceName, Name))
+            break;
+    }
+    if (_wcsnicmp(Device.DeviceKey, Machine, ARRAYSIZE(Machine) - 1))
+        return FALSE;
+    return RegOpenKeyExW(HKEY_LOCAL_MACHINE, Device.DeviceKey + ARRAYSIZE(Machine) - 1, 0, Access, Key) == ERROR_SUCCESS;
+}
+
+static void
+SaveStoredSettings(PCWSTR Name, STORED_SETTINGS *Stored)
+{
+    DWORD Size, Type;
+    ULONG Index;
+    HKEY Key;
+
+    ZeroMemory(Stored, sizeof(*Stored));
+    if (!OpenStoredSettings(Name, KEY_QUERY_VALUE, &Key))
+        return;
+    for (Index = 0; Index < ARRAYSIZE(StoredValueNames); Index++)
+    {
+        Size = sizeof(Stored->Values[Index]);
+        Stored->Present[Index] = RegQueryValueExW(Key, StoredValueNames[Index], NULL, &Type, (BYTE *)&Stored->Values[Index],
+                                                  &Size) == ERROR_SUCCESS && Type == REG_DWORD;
+    }
+    RegCloseKey(Key);
+    Stored->Known = TRUE;
+}
+
+static void
+RestoreStoredSettings(PCWSTR Name, const STORED_SETTINGS *Stored)
+{
+    ULONG Index;
+    LONG Error;
+    HKEY Key;
+
+    if (!Stored->Known || !OpenStoredSettings(Name, KEY_SET_VALUE, &Key))
+    {
+        skip("the settings stored for %ls cannot be put back\n", Name);
+        return;
+    }
+    for (Index = 0; Index < ARRAYSIZE(StoredValueNames); Index++)
+    {
+        if (Stored->Present[Index])
+        {
+            Error = RegSetValueExW(Key, StoredValueNames[Index], 0, REG_DWORD, (const BYTE *)&Stored->Values[Index],
+                                   sizeof(Stored->Values[Index]));
+        }
+        else
+        {
+            Error = RegDeleteValueW(Key, StoredValueNames[Index]);
+            if (Error == ERROR_FILE_NOT_FOUND)
+                Error = ERROR_SUCCESS;
+        }
+        ok(Error == ERROR_SUCCESS, "putting back %ls of %ls failed with %ld\n", StoredValueNames[Index], Name, Error);
+    }
+    RegCloseKey(Key);
+}
+
+static void
+TestSideLeaves(ARRANGE_SET *Set)
+{
+    STORED_SETTINGS Stored;
+    DEVMODEW Detach, Back;
+    PCWSTR Leaving, Staying;
+    LONG Result;
+
+    Leaving = (DeviceState(Set->MainName) & DISPLAY_DEVICE_PRIMARY_DEVICE) ? Set->SideName : Set->MainName;
+    Staying = Leaving == Set->SideName ? Set->MainName : Set->SideName;
+    SaveStoredSettings(Leaving, &Stored);
+    ZeroMemory(&Back, sizeof(Back));
+    Back.dmSize = sizeof(Back);
+    ok(EnumDisplaySettingsW(Leaving, ENUM_CURRENT_SETTINGS, &Back), "%ls has no current mode\n", Leaving);
+
+    ZeroMemory(&Detach, sizeof(Detach));
+    Detach.dmSize = sizeof(Detach);
+    Detach.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Result = ChangeDisplaySettingsExW(Leaving, &Detach, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "storing %ls off the desktop returned %ld\n", Leaving, Result);
+    Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    PumpMessages();
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "taking %ls off the desktop, beside the main display %ls, returned %ld\n", Leaving,
+       Staying, Result);
+    ok(!(DeviceState(Leaving) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP), "%ls stayed on the desktop: %#lx\n", Leaving,
+       DeviceState(Leaving));
+    ok((DeviceState(Staying) & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) ==
+       (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE),
+       "%ls is no longer the attached main display: %#lx\n", Staying, DeviceState(Staying));
+    ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors after %ls left\n", GetSystemMetrics(SM_CMONITORS), Leaving);
+
+    Back.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    Result = ChangeDisplaySettingsExW(Leaving, &Back, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "storing %ls back on the desktop returned %ld\n", Leaving, Result);
+    Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    PumpMessages();
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "bringing %ls back returned %ld\n", Leaving, Result);
+    RestoreStoredSettings(Leaving, &Stored);
+}
+
+static UINT32
+ActivePathOf(ARRANGE_SET *Set, UINT32 Mode)
+{
+    UINT32 Path;
+
+    for (Path = 0; Path < Set->PathCount; Path++)
+    {
+        if ((Set->Paths[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) && Set->Paths[Path].sourceInfo.modeInfoIdx == Mode)
+            return Path;
+    }
+    return MAXUINT32;
+}
+
+static BOOL
+AtOrigin(PCWSTR Name)
+{
+    DEVMODEW Mode;
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    return (DeviceState(Name) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+           EnumDisplaySettingsW(Name, ENUM_CURRENT_SETTINGS, &Mode) && Mode.dmPosition.x == 0 && Mode.dmPosition.y == 0;
+}
+
+static LONG
+ApplyDuplicated(ARRANGE_SET *Set, UINT32 FirstMode, UINT32 SecondMode)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2];
+    UINT32 First = ActivePathOf(Set, FirstMode), Second = ActivePathOf(Set, SecondMode);
+    LONG Result;
+
+    if (First == MAXUINT32 || Second == MAXUINT32)
+        return ERROR_NOT_FOUND;
+    Paths[0] = Set->Paths[First];
+    Paths[1] = Set->Paths[Second];
+    Set->Modes[FirstMode].sourceMode.position.x = 0;
+    Set->Modes[FirstMode].sourceMode.position.y = 0;
+    Set->Modes[SecondMode].sourceMode.position.x = 0;
+    Set->Modes[SecondMode].sourceMode.position.y = 0;
+    Result = pSetDisplayConfig(ARRAYSIZE(Paths), Paths, Set->ModeCount, Set->Modes,
+                               SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    PumpMessages();
+    return Result;
+}
+
+static void
+TestDuplicatedMain(ARRANGE_SET *Set)
+{
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount;
+    LONG Result;
+
+    if (Set->PathCount != 2 || Set->MainWidth != Set->SideWidth || Set->MainHeight != Set->SideHeight)
+    {
+        skip("the two displays cannot show the same desktop\n");
+        return;
+    }
+    Result = ApplyDuplicated(Set, Set->MainMode, Set->SideMode);
+    if (Result != ERROR_SUCCESS || !AtOrigin(Set->MainName) || !AtOrigin(Set->SideName))
+    {
+        skip("no two displays at the origin: SetDisplayConfig returned %ld\n", Result);
+        return;
+    }
+    ok(DeviceState(Set->MainName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
+       "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->MainName);
+
+    Result = ApplyDuplicated(Set, Set->SideMode, Set->MainMode);
+    ok(Result == ERROR_SUCCESS, "listing %ls first returned %ld\n", Set->SideName, Result);
+    ok(DeviceState(Set->SideName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
+       "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->SideName);
+
+    if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+        return;
+    Result = pSetDisplayConfig(PathCount, Paths, ModeCount, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    PumpMessages();
+    ok(Result == ERROR_SUCCESS, "applying the paths QueryDisplayConfig returned failed with %ld\n", Result);
+    ok(DeviceState(Set->SideName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
+       "applying the paths QueryDisplayConfig returned made %ls main instead of %ls\n", Set->MainName, Set->SideName);
+    FreePaths(Paths, Modes);
+}
+
 START_TEST(MonitorArrange)
 {
+    DESKTOP_STATE Before, After;
+    ULONG Index;
     HMODULE User32 = GetModuleHandleW(L"user32.dll");
     DISPLAYCONFIG_PATH_INFO *Original;
     DISPLAYCONFIG_MODE_INFO *OriginalModes;
@@ -536,6 +779,7 @@ START_TEST(MonitorArrange)
 
     if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Original, &OriginalCount, &OriginalModes, &OriginalModeCount))
         return;
+    TakeDesktopState(&Before);
     GetCursorPos(&Saved);
     if (BuildSet(&Set))
     {
@@ -547,6 +791,8 @@ START_TEST(MonitorArrange)
         TestClosedLayout(&Set, "gap", Set.MainWidth + 64, 0, Set.MainWidth, 0);
         TestClosedLayout(&Set, "overlap", Set.MainWidth / 2, 0, Set.MainWidth, 0);
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
+        TestSideLeaves(&Set);
+        TestDuplicatedMain(&Set);
     }
     FreePaths(Set.Paths, Set.Modes);
 
@@ -554,6 +800,17 @@ START_TEST(MonitorArrange)
                                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
     ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
     FreePaths(Original, OriginalModes);
+    PumpMessages();
+    TakeDesktopState(&After);
+    ok(After.Count == Before.Count, "%lu displays on the desktop after the restore, %lu before\n", After.Count, Before.Count);
+    for (Index = 0; Index < min(Before.Count, After.Count); Index++)
+    {
+        ok(!lstrcmpiW(After.Names[Index], Before.Names[Index]) && After.Flags[Index] == Before.Flags[Index] &&
+           After.Positions[Index].x == Before.Positions[Index].x && After.Positions[Index].y == Before.Positions[Index].y,
+           "restored %ls flags %#lx at (%ld,%ld), it was %ls flags %#lx at (%ld,%ld)\n", After.Names[Index],
+           After.Flags[Index], After.Positions[Index].x, After.Positions[Index].y, Before.Names[Index], Before.Flags[Index],
+           Before.Positions[Index].x, Before.Positions[Index].y);
+    }
     SetCursorPos(Saved.x, Saved.y);
     PumpMessages();
 }

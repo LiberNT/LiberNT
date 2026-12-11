@@ -463,6 +463,7 @@ MakeMainDisplay(const std::wstring &name)
         return ERROR_INVALID_PARAMETER;
     for (PlacedDisplay &placed : layout)
         OffsetRect(&placed.Rect, -origin.x, -origin.y);
+    std::stable_partition(layout.begin(), layout.end(), [&name](const PlacedDisplay &placed) { return placed.Name == name; });
     return ApplyDisplayLayout(layout);
 }
 
