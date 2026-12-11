@@ -7005,6 +7005,8 @@ IntGetRealGlyph(
     LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
     if (!RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)))
         LoadFlags = FT_LOAD_NO_AUTOHINT;
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -7068,6 +7070,8 @@ IntGetRealGlyphAdvance(
     }
 
     LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
