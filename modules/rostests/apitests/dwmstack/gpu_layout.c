@@ -33,4 +33,8 @@ START_TEST(gpu_layout)
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, FALSE), TRUE);
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, TRUE), FALSE);
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(FALSE, FALSE), FALSE);
+    ok(DwmGpuComposesForScanoutDevice(FALSE, 24576), "a GPU with its own memory left the main display it lists to software composition\n");
+    ok_int(DwmGpuComposesForScanoutDevice(FALSE, 0), FALSE);
+    ok_int(DwmGpuComposesForScanoutDevice(TRUE, 24576), FALSE);
+    ok_int(DwmGpuComposesForScanoutDevice(TRUE, 0), FALSE);
 }
