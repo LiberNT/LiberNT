@@ -1391,6 +1391,37 @@ CheckNavSelection(PCWSTR Theme, BOOL Highlight, BOOL Exact)
                    "Under %ls the selected navigation item shows 0x%06lx over the sidebar's 0x%06lx instead of the spec's "
                    "--fill-subtle-selected 0x%06lx\n", Theme, Under, Beside, Want);
             }
+                if (Colors.SpecSelection)
+                {
+                    COLORREF Icon = CLR_INVALID, IconBack;
+                    POINT Origin = { Box.left, Box.top };
+                    LONG Strongest = -1;
+
+                    if (pFlush)
+                        pFlush();
+                    ClientToScreen(Tree, &Origin);
+                    Screen = GetDC(NULL);
+                    IconBack = GetPixel(Screen, Origin.x + DIP(4), Origin.y + (Box.bottom - Box.top) / 2);
+                    for (X = DIP(6); X < DIP(40); X++)
+                    {
+                        LONG Line;
+
+                        for (Line = DIP(4); Line < Box.bottom - Box.top - DIP(4); Line++)
+                        {
+                            COLORREF Pixel = GetPixel(Screen, Origin.x + X, Origin.y + Line);
+
+                            if (Pixel != CLR_INVALID && InkDistance(Pixel, IconBack) > Strongest)
+                            {
+                                Strongest = InkDistance(Pixel, IconBack);
+                                Icon = Pixel;
+                            }
+                        }
+                    }
+                    ReleaseDC(NULL, Screen);
+                    ok(InkDistance(Icon, Colors.Link) <= 48,
+                       "Under %ls the selected navigation icon is drawn in 0x%06lx instead of the spec's --accent-text "
+                       "0x%06lx\n", Theme, Icon, Colors.Link);
+                }
         }
     }
     if (Settings.Window)

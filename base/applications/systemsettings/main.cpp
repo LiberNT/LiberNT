@@ -609,7 +609,8 @@ protected:
             old = m_NavFilledImages;
             m_NavFilledImages = m_Theme.SchemeSelection() ?
                                     GlyphList(icons.data(), icons.size(), m_Theme.Scale(20), m_Theme.Colors().AccentText) :
-                                    GlyphList(filled.data(), filled.size(), m_Theme.Scale(20), Glass(GlassTone::Text));
+                                    GlyphList(filled.data(), filled.size(), m_Theme.Scale(20),
+                                              m_Theme.SpecSelection() ? m_Theme.Colors().Link : Glass(GlassTone::Text));
             if (old)
                 ImageList_Destroy(old);
             SendMessageW(m_NavTree, TVM_SETBKCOLOR, 0,
