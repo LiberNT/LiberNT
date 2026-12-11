@@ -172,6 +172,16 @@ static VOID DxgkHotPlugWorkTestDisplayChangeNotice(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(FALSE, TRUE, TRUE, TRUE, TRUE), "nothing is announced without a committed VidPN");
 }
 
+static VOID DxgkHotPlugWorkTestMonitorDeparture(VOID)
+{
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, FALSE), "an announced monitor that is unplugged is announced as gone");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, TRUE), "a monitor still connected has not left");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(FALSE, FALSE), "a monitor never announced is not announced as gone");
+    ok_bool_true(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(FALSE, TRUE), "an adapter left with no output still tells its session");
+    ok_bool_true(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(TRUE, FALSE), "an adapter with a committed VidPN tells its session");
+    ok_bool_false(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(FALSE, FALSE), "an adapter without a desktop has nothing to tell");
+}
+
 static VOID DxgkHotPlugWorkTestMonitorOnDetachedDisplay(VOID)
 {
     ok_bool_true(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(FALSE), "a monitor on a display the session never opened is announced to the desktop");
@@ -203,6 +213,7 @@ static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
 START_TEST(DxgkHotPlugWork)
 {
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
+    DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestEmptyTopologyCommit();
     DxgkHotPlugWorkTestCoalescing();
     DxgkHotPlugWorkTestDrainWithoutRebuild();

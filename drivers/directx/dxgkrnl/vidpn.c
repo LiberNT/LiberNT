@@ -3905,6 +3905,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN NotifyMonitorEvent = FALSE;
     BOOLEAN PathsChanged = FALSE;
     BOOLEAN MonitorArrived = FALSE;
+    BOOLEAN MonitorDeparted = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -4071,6 +4072,9 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         Adapter->MonitorEventChildUid = Snapshot->ChildUid;
         Adapter->MonitorEventConnectSequence = Snapshot->ChildConnectSequence;
     }
+    MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, Snapshot->Connected);
+    if (MonitorDeparted)
+        Adapter->MonitorEventValid = FALSE;
     DxgkVidPnPublishVsyncTargetMap(Adapter, CommitResult.VidPnCommitted ? Candidate : NULL);
     if (Snapshot->Connected && Snapshot->EdidValid && MatchingChild != NULL)
     {
@@ -4090,7 +4094,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                              MonitorArrived,
                              CommitResult.CommittedWidth != 0 && CommitResult.CommittedHeight != 0,
                              PathsChanged,
-                             CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight);
+                             CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight) ||
+                         MonitorDeparted;
     if (CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight ||
         (!Snapshot->Connected && !CommitResult.HeadlessDesktop))
         DxgkpDestroySharedPrimaryLocked(Adapter);

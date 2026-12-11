@@ -884,7 +884,7 @@ DxgkDisplayNotifyMonitorEvent(
 
     PAGED_CODE();
 
-    if (Adapter == NULL || !Adapter->VidPnCommitted)
+    if (Adapter == NULL || !DxgkHotPlugWorkCoreSessionHearsMonitorEvent(Adapter->VidPnCommitted, Adapter->HeadlessDesktop))
         return;
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
     if (Bridge != NULL)

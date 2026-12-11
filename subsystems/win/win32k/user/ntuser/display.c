@@ -2093,6 +2093,12 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             continue;
         }
 
+        if (gpmdev != NULL && gpmdev->cDev > 1 && EngpDisplayLostMonitor(pGraphicsDevice))
+        {
+            PDEVOBJ_vRelease(ppdev);
+            continue;
+        }
+
         RtlZeroMemory(&ModeInfo, sizeof(ModeInfo));
         if (EngDeviceIoControl((HANDLE)pGraphicsDevice->DeviceObject,
                                IOCTL_VIDEO_QUERY_CURRENT_MODE,

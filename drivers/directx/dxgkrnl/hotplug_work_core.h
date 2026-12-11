@@ -152,6 +152,21 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(
     return !DeliveredToAdapterSession;
 }
 
+/* An unplugged monitor that was announced is announced again as gone, so the desktop can drop its display. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorDeparted(
+    _In_ BOOLEAN MonitorAnnounced,
+    _In_ BOOLEAN Connected)
+{
+    return MonitorAnnounced && !Connected;
+}
+
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSessionHearsMonitorEvent(
+    _In_ BOOLEAN VidPnCommitted,
+    _In_ BOOLEAN HeadlessDesktop)
+{
+    return VidPnCommitted || HeadlessDesktop;
+}
+
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(
     _In_ BOOLEAN VidPnCommitted,
     _In_ BOOLEAN MonitorArrived,
