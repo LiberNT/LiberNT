@@ -11,9 +11,12 @@
 #include <stdlib.h>
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
+#include <libernt/dwmprof.h>
 
 typedef HRESULT(WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT(WINAPI *PFN_BLUR_BEHIND)(HWND, const DWM_BLURBEHIND *);
+typedef HRESULT(WINAPI *PFN_PROFILE_START)(ULONG *);
+typedef HRESULT(WINAPI *PFN_PROFILE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
 
 #define BAND_LEFT     100
 #define BAND_TOP      200
@@ -104,11 +107,11 @@ ExpectedBand(double Level[BAND_HEIGHT])
 }
 
 static BOOL
-ShowTransparent(HWND Window)
+ShowLayer(HWND Window, LONG Left, LONG Top, ULONG Pixel)
 {
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), BAND_WIDTH, -BAND_HEIGHT, 1, 32, BI_RGB } };
     BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-    POINT Destination = { BAND_LEFT, BAND_TOP }, Source = { 0, 0 };
+    POINT Destination = { Left, Top }, Source = { 0, 0 };
     SIZE Size = { BAND_WIDTH, BAND_HEIGHT };
     PVOID Bits = NULL;
     HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
@@ -118,7 +121,11 @@ ShowTransparent(HWND Window)
 
     if (Bitmap && Bits)
     {
-        ZeroMemory(Bits, BAND_WIDTH * BAND_HEIGHT * 4);
+        ULONG *Pixels = Bits;
+        LONG Index;
+
+        for (Index = 0; Index < BAND_WIDTH * BAND_HEIGHT; Index++)
+            Pixels[Index] = Pixel;
         Old = SelectObject(Memory, Bitmap);
         Ok = UpdateLayeredWindow(Window, Screen, &Destination, &Size, Memory, &Source, 0, &Blend, ULW_ALPHA);
         SelectObject(Memory, Old);
@@ -128,6 +135,51 @@ ShowTransparent(HWND Window)
     DeleteDC(Memory);
     ReleaseDC(NULL, Screen);
     return Ok;
+}
+
+static BOOL
+ShowTransparent(HWND Window)
+{
+    return ShowLayer(Window, BAND_LEFT, BAND_TOP, 0);
+}
+
+/* A layer that changes above the band leaves its backdrop as it was: the band must not filter it again */
+static VOID
+CheckCoverReusesBand(PFN_DWM_FLUSH pFlush)
+{
+    HMODULE Profiler = LoadLibraryW(L"dwmprof.dll");
+    PFN_PROFILE_START ProfileStart = Profiler ? (PFN_PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    PFN_PROFILE_STOP ProfileStop = Profiler ? (PFN_PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    HWND Cover = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"STATIC", L"",
+                                 WS_POPUP, BAND_LEFT + 40, BAND_TOP + 20, BAND_WIDTH, BAND_HEIGHT, NULL, NULL, NULL,
+                                 NULL);
+    static DPT_SNAPSHOT Snapshot;
+    ULONG Session = 0, Index;
+
+    ok(Cover != NULL, "The cover could not be created\n");
+    if (!Cover)
+        return;
+    ok(ShowLayer(Cover, BAND_LEFT + 40, BAND_TOP + 20, 0x80400000), "The cover could not be shown\n");
+    ShowWindow(Cover, SW_SHOWNOACTIVATE);
+    pFlush();
+    ok(ProfileStart && ProfileStop && SUCCEEDED(ProfileStart(&Session)), "The compositor profile could not be started\n");
+    for (Index = 1; Index <= 8; Index++)
+    {
+        ShowLayer(Cover, BAND_LEFT + 40, BAND_TOP + 20, 0x80000000 | (Index * 0x1F) << 8);
+        pFlush();
+    }
+    if (Session && ProfileStop && SUCCEEDED(ProfileStop(Session, &Snapshot, sizeof(Snapshot))) && (Snapshot.Available & 1))
+    {
+        ok(Snapshot.Domain[0].Counter[DPT_FRAME].Entered >= 8, "Only %I64u frames composed the 8 cover changes\n",
+           Snapshot.Domain[0].Counter[DPT_FRAME].Entered);
+        ok(Snapshot.Domain[0].Counter[DPT_BLUR_FILTER].Bytes < (ULONGLONG)BAND_WIDTH * BAND_HEIGHT * 4,
+           "The unchanged band was filtered again: %I64u filter passes, %I64u bytes, the band is %u bytes\n",
+           Snapshot.Domain[0].Counter[DPT_BLUR_FILTER].Entered, Snapshot.Domain[0].Counter[DPT_BLUR_FILTER].Bytes,
+           BAND_WIDTH * BAND_HEIGHT * 4);
+    }
+    else
+        ok(0, "The compositor profile could not be read\n");
+    DestroyWindow(Cover);
 }
 
 START_TEST(progressive_blur)
@@ -182,6 +234,7 @@ START_TEST(progressive_blur)
        GetGValue(GetPixel(Dc, BAND_LEFT + BAND_WIDTH / 2, BAND_TOP - 1)),
        GetGValue(GetPixel(Dc, BAND_LEFT - 1, BAND_TOP + 90)));
     ReleaseDC(NULL, Dc);
+    CheckCoverReusesBand(pFlush);
 
     RemovePropW(Band, DWM_PROP_BACKGROUND_EFFECT);
     BlurBehind.fEnable = FALSE;

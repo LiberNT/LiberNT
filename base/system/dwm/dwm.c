@@ -1332,6 +1332,14 @@ DwmApplyBackgroundEffect(const ULONG *Input, ULONG *Composition, LONG Width, LON
 
 static float *g_progressive;
 static SIZE_T g_progressiveCount;
+static ULONG *g_progressiveInput;
+static SIZE_T g_progressiveInputCount;
+static struct
+{
+    BOOL Valid;
+    LONG Width, Height, Band, Row;
+    ULONG Effect, Dpi;
+} g_progressiveKey;
 static BOOL g_glassClip;
 
 static LONG
@@ -1339,6 +1347,8 @@ DwmReflect(LONG Index, LONG Count)
 {
     LONG Period = 2 * Count;
 
+    if (Index >= 0 && Index < Count)
+        return Index;
     Index %= Period;
     if (Index < 0)
         Index += Period;
@@ -1347,7 +1357,8 @@ DwmReflect(LONG Index, LONG Count)
 
 /* One line of a Gaussian with mirrored edges, as CSS backdrop-filter blurs: exact below 8 px, three boxes above */
 static VOID
-DwmProgressiveLine(float *Values, LONG Count, LONG Step, double Sigma, float *Line)
+DwmProgressiveLine(float *Values, LONG Count, LONG Step, double Sigma, const float *Kernel, double Total, LONG First,
+                   LONG Last, float *Line)
 {
     LONG Index, Tap;
 
@@ -1355,18 +1366,24 @@ DwmProgressiveLine(float *Values, LONG Count, LONG Step, double Sigma, float *Li
         Line[Index] = Values[(SIZE_T)Index * Step];
     if (Sigma < 8.0)
     {
-        float Kernel[49];
         LONG Radius = (LONG)ceil(3.0 * Sigma);
-        double Total = 0.0;
 
-        for (Tap = -Radius; Tap <= Radius; ++Tap)
-            Total += Kernel[Tap + Radius] = (float)exp(-0.5 * (Tap / Sigma) * (Tap / Sigma));
-        for (Index = 0; Index < Count; ++Index)
+        for (Index = First; Index < Last; ++Index)
         {
             double Sum = 0.0;
 
-            for (Tap = -Radius; Tap <= Radius; ++Tap)
-                Sum += Kernel[Tap + Radius] * Line[DwmReflect(Index + Tap, Count)];
+            if (Index >= Radius && Index + Radius < Count)
+            {
+                const float *Taps = Line + Index - Radius;
+
+                for (Tap = 0; Tap <= 2 * Radius; ++Tap)
+                    Sum += Kernel[Tap] * Taps[Tap];
+            }
+            else
+            {
+                for (Tap = -Radius; Tap <= Radius; ++Tap)
+                    Sum += Kernel[Tap + Radius] * Line[DwmReflect(Index + Tap, Count)];
+            }
             Values[(SIZE_T)Index * Step] = (float)(Sum / Total);
         }
         return;
@@ -1438,37 +1455,56 @@ DwmProgressiveMask(ULONG Layer, double Fraction)
     return Fraction < Hold + 0.2 ? 1.0 - (Fraction - Hold) / 0.2 : 0.0;
 }
 
-/* The spec's progressive blur: layer t blurs what the layers below it left by Strength / 2^(4 - t) px, inside the
- * window only, under a mask that ramps in over the fifth of the window before its own and holds over the next */
-static VOID
-DwmApplyProgressiveBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
-                        LONG ClipLeft, LONG ClipTop, LONG ClipRight, LONG ClipBottom,
-                        const DWM_WIN *Window, ULONG Alpha)
+/* The band's last backdrop: the filtered planes stay valid while it and the band's geometry are unchanged */
+static BOOL
+DwmProgressiveInputUnchanged(const ULONG *Input, LONG Width, LONG Left, LONG Top, LONG W, LONG H,
+                             const DWM_WIN *Window)
 {
-    LONG Left = max(Window->x - g_originX, 0L), Top = max(Window->y - g_originY, 0L);
-    LONG Right = min(Window->x - g_originX + Window->cx, Width), Bottom = min(Window->y - g_originY + Window->cy, Height);
-    LONG W = Right - Left, H = Bottom - Top, Band = Window->cy, x, y;
+    SIZE_T Plane = (SIZE_T)W * H;
+    LONG Row = Top - (Window->y - g_originY), y;
+    ULONG Dpi = g_shadowDpi > 0 ? g_shadowDpi : 96;
+    BOOL Same = g_progressiveKey.Valid && g_progressiveKey.Width == W && g_progressiveKey.Height == H &&
+                g_progressiveKey.Band == Window->cy && g_progressiveKey.Row == Row &&
+                g_progressiveKey.Effect == Window->ProgressiveBlur && g_progressiveKey.Dpi == Dpi;
+
+    for (y = 0; Same && y < H; ++y)
+        Same = !memcmp(g_progressiveInput + (SIZE_T)y * W, Input + (SIZE_T)(Top + y) * Width + Left, W * sizeof(ULONG));
+    if (Same)
+        return TRUE;
+    g_progressiveKey.Valid = FALSE;
+    if (Plane > g_progressiveInputCount)
+    {
+        ULONG *Buffer = g_progressiveInput ? HeapReAlloc(GetProcessHeap(), 0, g_progressiveInput, Plane * sizeof(ULONG)) :
+                                             HeapAlloc(GetProcessHeap(), 0, Plane * sizeof(ULONG));
+
+        if (!Buffer)
+            return FALSE;
+        g_progressiveInput = Buffer;
+        g_progressiveInputCount = Plane;
+    }
+    for (y = 0; y < H; ++y)
+        memcpy(g_progressiveInput + (SIZE_T)y * W, Input + (SIZE_T)(Top + y) * Width + Left, W * sizeof(ULONG));
+    g_progressiveKey.Width = W;
+    g_progressiveKey.Height = H;
+    g_progressiveKey.Band = Window->cy;
+    g_progressiveKey.Row = Row;
+    g_progressiveKey.Effect = Window->ProgressiveBlur;
+    g_progressiveKey.Dpi = Dpi;
+    g_progressiveKey.Valid = TRUE;
+    return FALSE;
+}
+
+static VOID
+DwmProgressiveFilter(const ULONG *Input, LONG Width, LONG Left, LONG Top, LONG W, LONG H, const DWM_WIN *Window,
+                     float *Current)
+{
+    SIZE_T Plane = (SIZE_T)W * H;
+    LONG Band = Window->cy, x, y;
     double Scale = (g_shadowDpi > 0 ? g_shadowDpi : 96) / 96.0;
     ULONG Strength = DWM_PROGRESSIVE_STRENGTH(Window->ProgressiveBlur), Layer, Channel;
     BOOL Bottomward = DWM_PROGRESSIVE_SIDE(Window->ProgressiveBlur) == DWM_PROGRESSIVE_BOTTOM;
-    SIZE_T Plane, Needed;
-    float *Current, *Blurred, *Line;
+    float *Blurred, *Line;
 
-    if (W <= 0 || H <= 0 || Band <= 0 || Strength == 0 || Alpha == 0)
-        return;
-    Plane = (SIZE_T)W * H;
-    Needed = 6 * Plane + 2 * (SIZE_T)max(W, H);
-    if (Needed > g_progressiveCount)
-    {
-        float *Buffer = g_progressive ? HeapReAlloc(GetProcessHeap(), 0, g_progressive, Needed * sizeof(float)) :
-                                        HeapAlloc(GetProcessHeap(), 0, Needed * sizeof(float));
-
-        if (!Buffer)
-            return;
-        g_progressive = Buffer;
-        g_progressiveCount = Needed;
-    }
-    Current = g_progressive;
     Blurred = Current + 3 * Plane;
     Line = Blurred + 3 * Plane;
     for (y = 0; y < H; ++y)
@@ -1485,16 +1521,46 @@ DwmApplyProgressiveBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG
     for (Layer = 0; Layer < 5; ++Layer)
     {
         double Sigma = Strength * Scale / (double)(1u << (4 - Layer));
+        LONG Radius = Sigma < 8.0 ? (LONG)ceil(3.0 * Sigma) : 0, Tap;
+        float Kernel[49];
+        double Total = 0.0;
 
+        for (Tap = -Radius; Tap <= Radius; ++Tap)
+            Total += Kernel[Tap + Radius] = (float)exp(-0.5 * (Tap / Sigma) * (Tap / Sigma));
+        LONG First = H, Last = 0, RowsFirst = 0, RowsLast = H;
+
+        for (y = 0; y < H; ++y)
+        {
+            LONG Row = Top + y - (Window->y - g_originY);
+
+            if (DwmProgressiveMask(Layer, (Bottomward ? Row + 0.5 : Band - Row - 0.5) / Band) > 0.0)
+            {
+                First = min(First, y);
+                Last = y + 1;
+            }
+        }
+        if (First >= Last)
+            continue;
+        /* An exact layer only feeds the rows its mask keeps, from the rows its kernel reaches */
+        if (Radius > 0 && Radius < H)
+        {
+            RowsFirst = max(First - Radius, 0L);
+            RowsLast = min(Last + Radius, H);
+        }
+        else
+        {
+            First = 0;
+            Last = H;
+        }
         memcpy(Blurred, Current, 3 * Plane * sizeof(float));
         for (Channel = 0; Channel < 3; ++Channel)
         {
             float *Values = Blurred + Channel * Plane;
 
-            for (y = 0; y < H; ++y)
-                DwmProgressiveLine(Values + (SIZE_T)y * W, W, 1, Sigma, Line);
+            for (y = RowsFirst; y < RowsLast; ++y)
+                DwmProgressiveLine(Values + (SIZE_T)y * W, W, 1, Sigma, Kernel, Total, 0, W, Line);
             for (x = 0; x < W; ++x)
-                DwmProgressiveLine(Values + x, H, W, Sigma, Line);
+                DwmProgressiveLine(Values + x, H, W, Sigma, Kernel, Total, First, Last, Line);
         }
         for (y = 0; y < H; ++y)
         {
@@ -1513,6 +1579,44 @@ DwmApplyProgressiveBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG
                     To[x] += (From[x] - To[x]) * Mask;
             }
         }
+    }
+}
+
+/* The spec's progressive blur: layer t blurs what the layers below it left by Strength / 2^(4 - t) px, inside the
+ * window only, under a mask that ramps in over the fifth of the window before its own and holds over the next */
+static VOID
+DwmApplyProgressiveBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
+                        LONG ClipLeft, LONG ClipTop, LONG ClipRight, LONG ClipBottom,
+                        const DWM_WIN *Window, ULONG Alpha)
+{
+    LONG Left = max(Window->x - g_originX, 0L), Top = max(Window->y - g_originY, 0L);
+    LONG Right = min(Window->x - g_originX + Window->cx, Width), Bottom = min(Window->y - g_originY + Window->cy, Height);
+    LONG W = Right - Left, H = Bottom - Top, Band = Window->cy, x, y;
+    ULONG Strength = DWM_PROGRESSIVE_STRENGTH(Window->ProgressiveBlur), Channel;
+    SIZE_T Plane, Needed;
+    float *Current;
+
+    if (W <= 0 || H <= 0 || Band <= 0 || Strength == 0 || Alpha == 0)
+        return;
+    Plane = (SIZE_T)W * H;
+    Needed = 6 * Plane + 2 * (SIZE_T)max(W, H);
+    if (Needed > g_progressiveCount)
+    {
+        float *Buffer = g_progressive ? HeapReAlloc(GetProcessHeap(), 0, g_progressive, Needed * sizeof(float)) :
+                                        HeapAlloc(GetProcessHeap(), 0, Needed * sizeof(float));
+
+        if (!Buffer)
+            return;
+        g_progressive = Buffer;
+        g_progressiveCount = Needed;
+    }
+    Current = g_progressive;
+    if (DwmProgressiveInputUnchanged(Input, Width, Left, Top, W, H, Window))
+        DptCount(&g_DwmPresentTrace, DPT_BLUR_HIT, Plane * 4);
+    else
+    {
+        DwmProgressiveFilter(Input, Width, Left, Top, W, H, Window, Current);
+        DptCount(&g_DwmPresentTrace, DPT_BLUR_FILTER, Plane * 4);
     }
     for (y = max(Top, ClipTop); y < min(Bottom, ClipBottom); ++y)
     {
