@@ -109,8 +109,8 @@ SetPreferredAudio(EDataFlow flow, const std::wstring &id)
                 flow == eRender ? L"DefaultOutput" : L"DefaultInput", id);
 }
 
-static void
-AddAudioGroup(PageBuilder &page, EDataFlow flow)
+static bool
+AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
 {
     std::vector<std::wstring> ids, names;
     IAudioEndpointVolume *volume;
@@ -119,20 +119,9 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
     int selected;
     bool output = flow == eRender;
 
-    page.Group(Str(output ? IDS_OUTPUT : IDS_INPUT));
-    if (page.Indexing)
-    {
-        page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), std::wstring(),
-                    output ? L"speaker_2_20_regular" : L"mic_20_regular", names, -1, nullptr);
-        page.Slider(Str(IDS_VOLUME), std::wstring(), NULL, 0, 100, 0, nullptr);
-        return;
-    }
     AudioDevices(flow, ids, names, &selected);
     if (ids.empty())
-    {
-        page.Text(Str(output ? IDS_NO_OUTPUT : IDS_NO_INPUT));
-        return;
-    }
+        return false;
     page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), Str(output ? IDS_OUTPUT_DESC : IDS_INPUT_DESC),
                 output ? L"speaker_2_20_regular" : L"mic_20_regular", names, selected,
                 [flow, ids](int index) { SetPreferredAudio(flow, ids[index]); });
@@ -159,6 +148,8 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
         row.Enabled = volume != NULL;
         row.Label = [](int value) { return Printf(L"%d", value); };
     }
+    if (!mute)
+        return true;
     page.Toggle(Str(output ? IDS_MUTE_OUTPUT : IDS_MUTE_INPUT), std::wstring(),
                 output ? L"speaker_mute_20_regular" : L"mic_off_20_regular", muted != FALSE,
                 [flow](int value)
@@ -170,6 +161,31 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
                         volume->Release();
                     }
                 }).Enabled = volume != NULL;
+    return true;
+}
+
+static void
+AddAudioGroup(PageBuilder &page, EDataFlow flow)
+{
+    std::vector<std::wstring> names;
+    bool output = flow == eRender;
+
+    page.Group(Str(output ? IDS_OUTPUT : IDS_INPUT));
+    if (page.Indexing)
+    {
+        page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), std::wstring(),
+                    output ? L"speaker_2_20_regular" : L"mic_20_regular", names, -1, nullptr);
+        page.Slider(Str(IDS_VOLUME), std::wstring(), NULL, 0, 100, 0, nullptr);
+        return;
+    }
+    if (!AddAudioRows(page, flow, true))
+        page.Text(Str(output ? IDS_NO_OUTPUT : IDS_NO_INPUT));
+}
+
+bool
+AddOutputAudioRows(PageBuilder &page)
+{
+    return AddAudioRows(page, eRender, false);
 }
 
 struct AudioApp

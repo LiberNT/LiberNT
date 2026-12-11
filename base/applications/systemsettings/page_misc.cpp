@@ -838,6 +838,14 @@ StagedUpdate()
     return name;
 }
 
+std::wstring
+UpdateStatus()
+{
+    std::wstring staged = StagedUpdate();
+
+    return staged.empty() ? Format(IDS_UPDATE_LAST_CHECK, UpdateCheckTime().c_str()) : Str(IDS_UPDATE_RESTART);
+}
+
 void
 BuildUpdate(PageBuilder &page)
 {
