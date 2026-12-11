@@ -40,6 +40,25 @@
 #define IDS_HLP_WINSOCK_SHOW_CATALOG        253
 #define IDS_HLP_WINSOCK_SHOW_CATALOG_EX     254
 
+#define IDS_HLP_WLAN_SHOW                  260
+#define IDS_HLP_WLAN_SHOW_INTERFACES       261
+#define IDS_HLP_WLAN_SHOW_INTERFACES_EX    262
+#define IDS_WLAN_SERVICE_STOPPED           264
+#define IDS_WLAN_NO_INTERFACE              265
+#define IDS_WLAN_INTERFACE_COUNT           266
+#define IDS_WLAN_INTERFACE                 267
+#define IDS_WLAN_PHYSICAL_ADDRESS          268
+#define IDS_WLAN_STATE                     269
+#define IDS_WLAN_UNKNOWN_STATE             270
+#define IDS_WLAN_STATE_NOT_READY           271
+#define IDS_WLAN_STATE_CONNECTED           272
+#define IDS_WLAN_STATE_AD_HOC              273
+#define IDS_WLAN_STATE_DISCONNECTING       274
+#define IDS_WLAN_STATE_DISCONNECTED        275
+#define IDS_WLAN_STATE_ASSOCIATING         276
+#define IDS_WLAN_STATE_DISCOVERING         277
+#define IDS_WLAN_STATE_AUTHENTICATING      278
+
 #define IDS_HLP_IPV6_ADD                        500
 #define IDS_HLP_IPV6_ADD_ADDRESS                501
 #define IDS_HLP_IPV6_ADD_ADDRESS_EX             502
