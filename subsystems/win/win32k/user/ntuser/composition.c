@@ -3001,6 +3001,19 @@ IntCompositionDamageWindow(_In_opt_ PWND Wnd)
 }
 
 VOID
+IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom)
+{
+    ASSERT(UserIsEnteredExclusive());
+    if (Atom == AtomDwmCompositionHold && Wnd == UserGetDesktopWindow())
+    {
+        if (gbCompositionEnabled)
+            IntCompositionDwmWake();
+        return;
+    }
+    IntCompositionDamageWindowMetadata(Wnd);
+}
+
+VOID
 IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
@@ -3401,19 +3414,32 @@ BOOL
 IntCompositionTakeDesktopErase(_In_ HDC hDC)
 {
     PDC pdc;
-    BOOL Display;
+    BOOL Display, Unity;
+    RECTL Exposed;
+    INT ClipType;
 
     ASSERT(UserIsEntered());
     if (!gbCompositionEnabled || !g_DwmAttached)
         return FALSE;
+    ClipType = GdiGetClipBox(hDC, (PRECT)&Exposed);
     pdc = DC_LockDc(hDC);
     if (pdc == NULL)
         return FALSE;
     Display = pdc->dctype == DCTYPE_DIRECT && !(pdc->fs & DC_REDIRECTION);
+    Unity = (DC_pmxWorldToDevice(pdc)->flAccel & (XFORM_SCALE | XFORM_UNITY)) == (XFORM_SCALE | XFORM_UNITY);
+    RECTL_vOffsetRect(&Exposed, pdc->ptlDCOrig.x, pdc->ptlDCOrig.y);
     DC_UnlockDc(pdc);
     if (!Display)
         return FALSE;
-    IntCompositionMarkDamage(TRUE);
+    if (ClipType == NULLREGION)
+        return TRUE;
+    if (ClipType == ERROR || !Unity || RECTL_bIsEmptyRect(&Exposed))
+    {
+        IntCompositionMarkDamage(TRUE);
+        return TRUE;
+    }
+    IntCompositionAccumulatePositionDamage(&Exposed);
+    IntCompositionMarkDamage(FALSE);
     return TRUE;
 }
 
