@@ -100,6 +100,7 @@ library UIA_wine_private
         HRESULT get_supported_patterns([out, retval]ULONGLONG *patterns);
 #endif
         HRESULT get_pattern_provider([in]long pattern_id, [out, retval]IUnknown **out_provider);
+        HRESULT get_raw_provider([out, retval]IRawElementProviderSimple **out_provider);
     }
 
     [
@@ -116,5 +117,6 @@ library UIA_wine_private
         HRESULT get_hwnd([out, retval]ULONG *out_hwnd);
         HRESULT attach_event([in]long proc_id, [in]long event_cookie, [out, retval]IWineUiaEvent **ret_event);
         HRESULT get_pattern_provider([in]long pattern_id, [out, retval]IUnknown **out_provider);
+        HRESULT get_raw_provider([out, retval]IRawElementProviderSimple **out_provider);
     }
 }

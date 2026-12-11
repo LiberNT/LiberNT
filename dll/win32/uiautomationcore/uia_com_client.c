@@ -4099,6 +4099,127 @@ static HRESULT create_uia_table_pattern(PATTERNID id, IUnknown *provider, IUIAut
     return S_OK;
 }
 
+static const IUIAutomationElement9Vtbl uia_element_vtbl;
+
+struct uia_item_container_pattern
+{
+    IUIAutomationItemContainerPattern IUIAutomationItemContainerPattern_iface;
+    LONG ref;
+    IItemContainerProvider *provider;
+    BOOL from_cui8;
+};
+
+static struct uia_item_container_pattern *impl_from_IUIAutomationItemContainerPattern(IUIAutomationItemContainerPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_item_container_pattern, IUIAutomationItemContainerPattern_iface);
+}
+
+static HRESULT WINAPI uia_item_container_pattern_QueryInterface(IUIAutomationItemContainerPattern *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationItemContainerPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationItemContainerPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_item_container_pattern_AddRef(IUIAutomationItemContainerPattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationItemContainerPattern(iface)->ref);
+}
+
+static ULONG WINAPI uia_item_container_pattern_Release(IUIAutomationItemContainerPattern *iface)
+{
+    struct uia_item_container_pattern *pattern = impl_from_IUIAutomationItemContainerPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IItemContainerProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_item_container_pattern_FindItemByProperty(IUIAutomationItemContainerPattern *iface,
+        IUIAutomationElement *start_after, PROPERTYID id, VARIANT value, IUIAutomationElement **out)
+{
+    struct uia_item_container_pattern *pattern = impl_from_IUIAutomationItemContainerPattern(iface);
+    IRawElementProviderSimple *start_provider = NULL, *found = NULL;
+    struct uia_element *start;
+    HUIANODE node;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+
+    if (start_after)
+    {
+        if (start_after->lpVtbl != (const IUIAutomationElementVtbl *)&uia_element_vtbl)
+            return E_POINTER;
+        start = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)start_after);
+        if (!start->node)
+            return E_POINTER;
+
+        hr = IWineUiaNode_get_raw_provider((IWineUiaNode *)start->node, &start_provider);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    hr = IItemContainerProvider_FindItemByProperty(pattern->provider, start_provider, id, value, &found);
+    if (start_provider)
+        IRawElementProviderSimple_Release(start_provider);
+    if (SUCCEEDED(hr))
+    {
+        hr = S_OK;
+        if (found)
+        {
+            hr = UiaNodeFromProvider(found, &node);
+            if (SUCCEEDED(hr))
+            {
+                hr = create_uia_element(out, pattern->from_cui8, node);
+                if (FAILED(hr))
+                    UiaNodeRelease(node);
+            }
+        }
+    }
+    if (found)
+        IRawElementProviderSimple_Release(found);
+    return hr;
+}
+
+static const IUIAutomationItemContainerPatternVtbl uia_item_container_pattern_vtbl =
+{
+    uia_item_container_pattern_QueryInterface,
+    uia_item_container_pattern_AddRef,
+    uia_item_container_pattern_Release,
+    uia_item_container_pattern_FindItemByProperty,
+};
+
+static HRESULT create_uia_item_container_pattern(IUnknown *provider, BOOL from_cui8, IUnknown **out)
+{
+    struct uia_item_container_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+    hr = IUnknown_QueryInterface(provider, &IID_IItemContainerProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationItemContainerPattern_iface.lpVtbl = &uia_item_container_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->from_cui8 = from_cui8;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown *provider, BOOL cached_provider, IUnknown **out)
 {
@@ -4119,6 +4240,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
     case UIA_TablePatternId:
     case UIA_TableItemPatternId:
         return create_uia_table_pattern(pattern_id, provider, iface, cached_provider, out);
+    case UIA_ItemContainerPatternId:
+        return create_uia_item_container_pattern(provider, impl_from_IUIAutomationElement9(iface)->from_cui8, out);
     case UIA_ScrollItemPatternId:
         return create_uia_scroll_item_pattern(provider, out);
     case UIA_VirtualizedItemPatternId:
@@ -4178,7 +4301,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_RangeValuePatternId && pattern_id != UIA_ScrollItemPatternId &&
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
-            pattern_id != UIA_TableItemPatternId)
+            pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

@@ -551,21 +551,8 @@ static ULONG WINAPI uia_node_Release(IWineUiaNode *iface)
     return ref;
 }
 
-static HRESULT WINAPI uia_node_get_provider(IWineUiaNode *iface, int idx, IWineUiaProvider **out_prov)
+static HRESULT uia_node_get_provider_of_type(struct uia_node *node, int prov_type, IWineUiaProvider **out_prov)
 {
-    struct uia_node *node = impl_from_IWineUiaNode(iface);
-    int prov_type;
-
-    TRACE("(%p, %d, %p)\n", iface, idx, out_prov);
-
-    *out_prov = NULL;
-    if (node->disconnected)
-        return UIA_E_ELEMENTNOTAVAILABLE;
-
-    if (idx >= node->prov_count)
-        return E_INVALIDARG;
-
-    prov_type = get_node_provider_type_at_idx(node, idx);
     if (node->git_cookie[prov_type])
     {
         IWineUiaProvider *prov;
@@ -584,6 +571,40 @@ static HRESULT WINAPI uia_node_get_provider(IWineUiaNode *iface, int idx, IWineU
     }
 
     return S_OK;
+}
+
+static HRESULT WINAPI uia_node_get_provider(IWineUiaNode *iface, int idx, IWineUiaProvider **out_prov)
+{
+    struct uia_node *node = impl_from_IWineUiaNode(iface);
+
+    TRACE("(%p, %d, %p)\n", iface, idx, out_prov);
+
+    *out_prov = NULL;
+    if (node->disconnected)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (idx >= node->prov_count)
+        return E_INVALIDARG;
+
+    return uia_node_get_provider_of_type(node, get_node_provider_type_at_idx(node, idx), out_prov);
+}
+
+static HRESULT WINAPI uia_node_get_raw_provider(IWineUiaNode *iface, IRawElementProviderSimple **out)
+{
+    struct uia_node *node = impl_from_IWineUiaNode(iface);
+    IWineUiaProvider *provider;
+    HRESULT hr;
+
+    *out = NULL;
+    if (node->disconnected || !node->prov[node->creator_prov_type])
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    hr = uia_node_get_provider_of_type(node, node->creator_prov_type, &provider);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IWineUiaProvider_get_raw_provider(provider, out);
+    IWineUiaProvider_Release(provider);
+    return hr;
 }
 
 static HRESULT WINAPI uia_node_get_prop_val(IWineUiaNode *iface, const GUID *prop_guid,
@@ -730,6 +751,7 @@ static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_get_hwnd,
     uia_node_attach_event,
     uia_node_get_pattern_provider,
+    uia_node_get_raw_provider,
 };
 
 static struct uia_node *unsafe_impl_from_IWineUiaNode(IWineUiaNode *iface)
@@ -2506,6 +2528,13 @@ static HRESULT WINAPI uia_provider_get_supported_patterns(IWineUiaProvider *ifac
 }
 #endif
 
+static HRESULT WINAPI uia_provider_get_raw_provider(IWineUiaProvider *iface, IRawElementProviderSimple **out)
+{
+    *out = impl_from_IWineUiaProvider(iface)->elprov;
+    IRawElementProviderSimple_AddRef(*out);
+    return S_OK;
+}
+
 static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_QueryInterface,
     uia_provider_AddRef,
@@ -2522,6 +2551,7 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_get_supported_patterns,
 #endif
     uia_provider_get_pattern_provider,
+    uia_provider_get_raw_provider,
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -3058,6 +3088,14 @@ static HRESULT WINAPI uia_nested_node_provider_get_pattern_provider(IWineUiaProv
     return IWineUiaNode_get_pattern_provider(prov->nested_node, pattern_id, out);
 }
 
+static HRESULT WINAPI uia_nested_node_provider_get_raw_provider(IWineUiaProvider *iface,
+        IRawElementProviderSimple **out)
+{
+    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return IWineUiaNode_get_raw_provider(prov->nested_node, out);
+}
+
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_QueryInterface,
     uia_nested_node_provider_AddRef,
@@ -3074,6 +3112,7 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_get_supported_patterns,
 #endif
     uia_nested_node_provider_get_pattern_provider,
+    uia_nested_node_provider_get_raw_provider,
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)

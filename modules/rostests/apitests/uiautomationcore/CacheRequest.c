@@ -755,6 +755,61 @@ static ITableItemProviderVtbl table_item_vtbl =
 };
 static ITableItemProvider table_item_provider = {&table_item_vtbl};
 
+static BOOL show_item_container, item_container_supply;
+static HRESULT item_container_result;
+static LONG item_container_calls;
+static IRawElementProviderSimple *item_seen_start;
+static PROPERTYID item_seen_property;
+static VARTYPE item_seen_type;
+static LONG item_seen_number;
+
+static HRESULT WINAPI ItemContainer_QueryInterface(IItemContainerProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IItemContainerProvider))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IItemContainerProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI ItemContainer_AddRef(IItemContainerProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI ItemContainer_Release(IItemContainerProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI ItemContainer_FindItemByProperty(IItemContainerProvider *iface,
+        IRawElementProviderSimple *start, PROPERTYID property, VARIANT value, IRawElementProviderSimple **out)
+{
+    item_seen_start = start;
+    item_seen_property = property;
+    item_seen_type = V_VT(&value);
+    item_seen_number = V_VT(&value) == VT_I4 ? V_I4(&value) :
+            V_VT(&value) == VT_BSTR && V_BSTR(&value) ? !wcscmp(V_BSTR(&value), L"Target") :
+            V_VT(&value) == VT_BOOL ? V_BOOL(&value) : 0;
+    InterlockedIncrement(&item_container_calls);
+    *out = NULL;
+    if (item_container_supply && SUCCEEDED(item_container_result))
+    {
+        *out = start ? &Child2.IRawElementProviderSimple_iface : &Child1.IRawElementProviderSimple_iface;
+        IRawElementProviderSimple_AddRef(*out);
+    }
+    return item_container_result;
+}
+
+static IItemContainerProviderVtbl item_container_vtbl =
+{
+    ItemContainer_QueryInterface, ItemContainer_AddRef, ItemContainer_Release, ItemContainer_FindItemByProperty,
+};
+
+static IItemContainerProvider item_container_provider = {&item_container_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -786,6 +841,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_GridItemPatternId && provider->support_grid_item)
     {
         *ret_val = (IUnknown *)&grid_item_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_ItemContainerPatternId && show_item_container && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&item_container_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_TablePatternId && show_table && provider == &Root)
@@ -5313,6 +5373,196 @@ done:
     Root.support_grid = Child1.support_grid_item = show_table_item = FALSE;
 }
 
+static IUIAutomationElement *check_find_container_item(IUIAutomationItemContainerPattern *pattern, unsigned int index,
+        IUIAutomationElement *start, PROPERTYID property, VARIANT value, HRESULT provider_result, BOOL supply)
+{
+    static const struct
+    {
+        HRESULT hr;
+        int child;
+        int calls;
+        IRawElementProviderSimple *start;
+        PROPERTYID property;
+        VARTYPE type;
+        LONG value;
+    } expected[] =
+    {
+        {S_OK, 1, 1, NULL, 0, VT_EMPTY, 0},
+        {S_OK, 2, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {S_OK, 2, 1, &Root.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {S_OK, 0, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {S_OK, 2, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {E_ACCESSDENIED, 0, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {UIA_E_ELEMENTNOTAVAILABLE, 0, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {UIA_E_INVALIDOPERATION, 0, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {S_OK, 1, 1, NULL, UIA_NamePropertyId, VT_BSTR, 1},
+        {E_INVALIDARG, 0, 1, NULL, 60777, VT_BSTR, 1},
+        {S_OK, 2, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_BSTR, 1},
+        {S_OK, 2, 1, &Child1.IRawElementProviderSimple_iface, UIA_SelectionItemIsSelectedPropertyId, VT_BOOL, VARIANT_TRUE},
+        {S_OK, 1, 1, NULL, UIA_NamePropertyId, VT_I4, 42},
+        {E_POINTER, 0, 0, NULL, -1, (VARTYPE)-1, -1},
+        {S_OK, 2, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+        {S_OK, 2, 1, &Child1.IRawElementProviderSimple_iface, 0, VT_EMPTY, 0},
+    };
+    IUIAutomationElement *sentinel = (IUIAutomationElement *)(ULONG_PTR)1, *found = sentinel;
+    const WCHAR *expected_name = expected[index].child == 2 ? L"Child2" : L"Child1";
+    LONG calls = item_container_calls;
+    BSTR name = NULL;
+    HRESULT hr;
+
+    item_container_result = provider_result;
+    item_container_supply = supply;
+    item_seen_start = NULL;
+    item_seen_property = -1;
+    item_seen_type = -1;
+    item_seen_number = -1;
+
+    hr = IUIAutomationItemContainerPattern_FindItemByProperty(pattern, start, property, value, &found);
+    if (found && found != sentinel && SUCCEEDED(hr))
+        IUIAutomationElement_get_CurrentName(found, &name);
+    ok(hr == expected[index].hr, "ItemContainer case %u returned %#lx, expected %#lx.\n",
+            index, hr, expected[index].hr);
+    if (expected[index].child)
+        ok(found && found != sentinel && name && !wcscmp(name, expected_name),
+                "ItemContainer case %u returned %p and %s, expected %s.\n", index,
+                found, wine_dbgstr_w(name), wine_dbgstr_w(expected_name));
+    else
+        ok(!found, "ItemContainer case %u returned %p.\n", index, found);
+    ok(item_container_calls - calls == expected[index].calls,
+            "ItemContainer case %u called the provider %ld times.\n", index, item_container_calls - calls);
+    ok(item_seen_start == expected[index].start, "ItemContainer case %u received start provider %p, expected %p.\n",
+            index, item_seen_start, expected[index].start);
+    ok(item_seen_property == expected[index].property && item_seen_type == expected[index].type &&
+            item_seen_number == expected[index].value,
+            "ItemContainer case %u received property %d, type %u and value %ld.\n",
+            index, item_seen_property, item_seen_type, item_seen_number);
+    SysFreeString(name);
+    return SUCCEEDED(hr) && found != sentinel ? found : NULL;
+}
+
+static void test_item_container_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationItemContainerPattern *current = NULL, *cached_pattern = NULL;
+    IUIAutomationElement *root = NULL, *first = NULL, *found, *cached = NULL, *cache_only = NULL;
+    IUIAutomationCacheRequest *request;
+    unsigned int mode;
+    VARIANT value;
+    HRESULT hr;
+
+    set_tree(hwnd, TRUE);
+    show_item_container = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    if (!root)
+        return;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_ItemContainerPatternId,
+            &IID_IUIAutomationItemContainerPattern, (void **)&current);
+    ok(hr == S_OK && current, "ItemContainer current pattern returned %#lx, %p.\n", hr, current);
+
+    VariantInit(&value);
+    if (current)
+    {
+        first = check_find_container_item(current, 0, NULL, 0, value, S_OK, TRUE);
+        found = check_find_container_item(current, 1, first, 0, value, S_OK, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 2, root, 0, value, S_OK, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 3, first, 0, value, S_OK, FALSE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 4, first, 0, value, S_FALSE, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 5, first, 0, value, E_ACCESSDENIED, FALSE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 6, first, 0, value, UIA_E_ELEMENTNOTAVAILABLE, FALSE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 7, first, 0, value, UIA_E_INVALIDOPERATION, FALSE);
+        if (found)
+            IUIAutomationElement_Release(found);
+
+        V_VT(&value) = VT_BSTR;
+        V_BSTR(&value) = SysAllocString(L"Target");
+        found = check_find_container_item(current, 8, NULL, UIA_NamePropertyId, value, S_OK, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 9, NULL, 60777, value, E_INVALIDARG, FALSE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        found = check_find_container_item(current, 10, first, 0, value, S_OK, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        VariantClear(&value);
+
+        V_VT(&value) = VT_BOOL;
+        V_BOOL(&value) = VARIANT_TRUE;
+        found = check_find_container_item(current, 11, first, UIA_SelectionItemIsSelectedPropertyId, value, S_OK, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        V_VT(&value) = VT_I4;
+        V_I4(&value) = 42;
+        found = check_find_container_item(current, 12, NULL, UIA_NamePropertyId, value, S_OK, TRUE);
+        if (found)
+            IUIAutomationElement_Release(found);
+        VariantClear(&value);
+        hr = IUIAutomationItemContainerPattern_FindItemByProperty(current, first, 0, value, NULL);
+        ok(hr == E_POINTER, "ItemContainer null output returned %#lx.\n", hr);
+
+        request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+        if (request)
+        {
+            if (first)
+                IUIAutomationElement_BuildUpdatedCache(first, request, &cache_only);
+            IUIAutomationCacheRequest_Release(request);
+        }
+        if (cache_only)
+        {
+            found = check_find_container_item(current, 13, cache_only, 0, value, S_OK, TRUE);
+            if (found)
+            IUIAutomationElement_Release(found);
+        }
+    }
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+        IUIAutomationCacheRequest_AddPattern(request, UIA_ItemContainerPatternId);
+        hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        if (!cached)
+            continue;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_ItemContainerPatternId,
+                &IID_IUIAutomationItemContainerPattern, (void **)&cached_pattern);
+        ok(hr == S_OK && cached_pattern, "ItemContainer mode %u cached pattern returned %#lx, %p.\n",
+                mode, hr, cached_pattern);
+        IUIAutomationElement_Release(cached);
+        if (cached_pattern)
+        {
+            found = check_find_container_item(cached_pattern, 14 + mode, first, 0, value, S_OK, TRUE);
+            if (found)
+            IUIAutomationElement_Release(found);
+            IUIAutomationItemContainerPattern_Release(cached_pattern);
+            cached_pattern = NULL;
+        }
+        cached = NULL;
+    }
+
+    if (cache_only)
+        IUIAutomationElement_Release(cache_only);
+    if (first)
+        IUIAutomationElement_Release(first);
+    if (current)
+        IUIAutomationItemContainerPattern_Release(current);
+    IUIAutomationElement_Release(root);
+    show_item_container = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -5377,6 +5627,7 @@ START_TEST(CacheRequest)
     test_grid_item_pattern(uia, hwnd);
     test_table_item_cache(uia, hwnd);
     test_table_pattern(uia, hwnd);
+    test_item_container_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);
