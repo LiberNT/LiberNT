@@ -86,9 +86,13 @@ static ULONG WINAPI Simple_Release(IRawElementProviderSimple *iface)
     return InterlockedDecrement(&impl_from_simple(iface)->ref);
 }
 
+static BOOL refuse_test_nonclient_support;
+
 static HRESULT WINAPI Simple_get_ProviderOptions(IRawElementProviderSimple *iface, enum ProviderOptions *ret_val)
 {
     *ret_val = ProviderOptions_ServerSideProvider;
+    if (refuse_test_nonclient_support)
+        *ret_val |= ProviderOptions_RefuseNonClientSupport;
     return S_OK;
 }
 
@@ -6805,6 +6809,166 @@ done:
     show_window_pattern = FALSE;
 }
 
+static unsigned int plain_window_close_messages;
+static LRESULT WINAPI PlainWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (message == WM_CLOSE)
+    {
+        plain_window_close_messages++;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static void drain_plain_window_messages(void)
+{
+    MSG message;
+
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&message);
+}
+
+static void test_hwnd_window_pattern(IUIAutomation *uia, HWND fixture)
+{
+    static const struct
+    {
+        DWORD style, ex_style;
+        BOOL owned, owner_disabled, available;
+        int properties[6];
+    }
+    cases[] =
+    {
+        {WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, FALSE, FALSE, TRUE,
+            {TRUE, TRUE, FALSE, FALSE, WindowVisualState_Normal, WindowInteractionState_ReadyForUserInteraction}},
+        {WS_CAPTION | WS_SYSMENU | WS_VISIBLE, 0, FALSE, FALSE, TRUE,
+            {FALSE, FALSE, FALSE, FALSE, WindowVisualState_Normal, WindowInteractionState_ReadyForUserInteraction}},
+        {WS_POPUP | WS_VISIBLE, 0, FALSE, FALSE, FALSE},
+        {WS_POPUP | WS_CAPTION | WS_VISIBLE, WS_EX_TOPMOST, FALSE, FALSE, TRUE,
+            {FALSE, FALSE, FALSE, TRUE, WindowVisualState_Normal, WindowInteractionState_ReadyForUserInteraction}},
+        {WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, 0, TRUE, TRUE, TRUE,
+            {FALSE, FALSE, TRUE, FALSE, WindowVisualState_Normal, WindowInteractionState_ReadyForUserInteraction}},
+        {WS_CHILD | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, 0, TRUE, FALSE, FALSE},
+        {WS_OVERLAPPEDWINDOW, WS_EX_TOPMOST, FALSE, FALSE, TRUE,
+            {TRUE, TRUE, FALSE, TRUE, WindowVisualState_Normal, WindowInteractionState_ReadyForUserInteraction}},
+        {WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_DISABLED | WS_VISIBLE, 0, FALSE, FALSE, TRUE,
+            {FALSE, FALSE, FALSE, FALSE, WindowVisualState_Normal, WindowInteractionState_Running}},
+    };
+    WNDCLASSW klass = {0};
+    HWND owner, child;
+    IUIAutomationElement *element = NULL;
+    IUIAutomationWindowPattern *window = NULL;
+    BOOL idle;
+    HRESULT hr;
+    unsigned int i, j;
+    int value;
+    VARIANT available;
+
+    klass.lpfnWndProc = PlainWindowProc;
+    klass.hInstance = GetModuleHandleW(NULL);
+    klass.lpszClassName = L"PlainUiaWindowTest";
+    if (!RegisterClassW(&klass))
+    {
+        ok(0, "RegisterClassW failed with %lu.\n", GetLastError());
+        return;
+    }
+    owner = CreateWindowExW(0, klass.lpszClassName, L"owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            80, 100, 320, 240, NULL, NULL, klass.hInstance, NULL);
+    ok(!!owner, "Creating an owner window failed.\n");
+    if (!owner)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        EnableWindow(owner, !cases[i].owner_disabled);
+        child = CreateWindowExW(cases[i].ex_style, klass.lpszClassName, L"test", cases[i].style,
+                300, 200, 280, 190, cases[i].owned ? owner : NULL, NULL, klass.hInstance, NULL);
+        ok(!!child, "Creating a Window pattern fixture %u failed.\n", i);
+        if (!child)
+            continue;
+
+        winetest_push_context("Window pattern fixture %u", i);
+        hr = IUIAutomation_ElementFromHandle(uia, child, &element);
+        ok(hr == S_OK && element, "ElementFromHandle returned %#lx, %p.\n", hr, element);
+        if (element)
+        {
+            hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_WindowPatternId,
+                    &IID_IUIAutomationWindowPattern, (void **)&window);
+            ok(hr == S_OK && !!window == cases[i].available, "Current Window pattern returned %#lx, %p.\n", hr, window);
+            VariantInit(&available);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsWindowPatternAvailablePropertyId, &available);
+            ok(hr == S_OK && V_VT(&available) == VT_BOOL &&
+                    V_BOOL(&available) == (cases[i].available ? VARIANT_TRUE : VARIANT_FALSE),
+                    "Window pattern availability returned %#lx, type %u.\n", hr, V_VT(&available));
+            VariantClear(&available);
+        }
+
+        if (window)
+        {
+            for (j = 0; j < ARRAY_SIZE(cases[i].properties); j++)
+            {
+                value = -1;
+                hr = window_pattern_read(window, j, FALSE, &value);
+                ok(hr == S_OK && value == cases[i].properties[j], "Window attribute %u returned %#lx, %d.\n",
+                        j, hr, value);
+            }
+
+            if (!i)
+            {
+                idle = TRUE;
+                hr = IUIAutomationWindowPattern_WaitForInputIdle(window, 50, &idle);
+                ok(hr == E_NOTIMPL && !idle, "WaitForInputIdle returned %#lx, %d.\n", hr, idle);
+                hr = IUIAutomationWindowPattern_SetWindowVisualState(window, WindowVisualState_Maximized);
+                drain_plain_window_messages();
+                ok(hr == S_OK && IsZoomed(child), "Maximizing the window returned %#lx.\n", hr);
+                hr = IUIAutomationWindowPattern_SetWindowVisualState(window, WindowVisualState_Normal);
+                drain_plain_window_messages();
+                ok(hr == S_OK && !IsZoomed(child), "Restoring the window returned %#lx.\n", hr);
+                plain_window_close_messages = 0;
+                hr = IUIAutomationWindowPattern_Close(window);
+                drain_plain_window_messages();
+                ok(hr == S_OK && plain_window_close_messages == 1, "Close returned %#lx, %u messages.\n",
+                        hr, plain_window_close_messages);
+            }
+            else if (i == 1 || (cases[i].style & WS_DISABLED))
+            {
+                hr = IUIAutomationWindowPattern_SetWindowVisualState(window, WindowVisualState_Maximized);
+                ok(hr == UIA_E_INVALIDOPERATION && !IsZoomed(child), "Restricted maximize returned %#lx.\n", hr);
+                hr = IUIAutomationWindowPattern_SetWindowVisualState(window, WindowVisualState_Minimized);
+                ok(hr == UIA_E_INVALIDOPERATION && !IsIconic(child), "Restricted minimize returned %#lx.\n", hr);
+            }
+            IUIAutomationWindowPattern_Release(window);
+            window = NULL;
+        }
+
+        if (element)
+        {
+            IUIAutomationElement_Release(element);
+            element = NULL;
+        }
+        winetest_pop_context();
+        DestroyWindow(child);
+    }
+    DestroyWindow(owner);
+
+    set_tree(fixture, TRUE);
+    refuse_test_nonclient_support = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, fixture, &element);
+    ok(hr == S_OK && element, "ElementFromHandle for a provider with its own frame returned %#lx, %p.\n", hr, element);
+    if (element)
+    {
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_WindowPatternId, &IID_IUIAutomationWindowPattern,
+                (void **)&window);
+        ok(hr == S_OK && !window, "Window pattern with own frame returned %#lx, %p.\n", hr, window);
+        if (window)
+            IUIAutomationWindowPattern_Release(window);
+        IUIAutomationElement_Release(element);
+    }
+    refuse_test_nonclient_support = FALSE;
+
+done:
+    UnregisterClassW(klass.lpszClassName, klass.hInstance);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -6875,6 +7039,7 @@ START_TEST(CacheRequest)
     test_native_multiple_view(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
+    test_hwnd_window_pattern(uia, hwnd);
     test_dock_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);

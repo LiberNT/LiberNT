@@ -3467,6 +3467,7 @@ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov)
  */
 struct nonclient_provider {
     IRawElementProviderSimple IRawElementProviderSimple_iface;
+    IWindowProvider IWindowProvider_iface;
     LONG refcount;
 
     HWND hwnd;
@@ -3479,11 +3480,16 @@ static inline struct nonclient_provider *impl_from_nonclient_provider(IRawElemen
 
 static HRESULT WINAPI nonclient_provider_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
 {
+    struct nonclient_provider *provider = impl_from_nonclient_provider(iface);
+
     *ppv = NULL;
-    if (!IsEqualIID(riid, &IID_IRawElementProviderSimple) && !IsEqualIID(riid, &IID_IUnknown))
+    if (IsEqualIID(riid, &IID_IRawElementProviderSimple) || IsEqualIID(riid, &IID_IUnknown))
+        *ppv = iface;
+    else if (IsEqualIID(riid, &IID_IWindowProvider))
+        *ppv = &provider->IWindowProvider_iface;
+    else
         return E_NOINTERFACE;
 
-    *ppv = iface;
     IRawElementProviderSimple_AddRef(iface);
     return S_OK;
 }
@@ -3517,12 +3523,183 @@ static HRESULT WINAPI nonclient_provider_get_ProviderOptions(IRawElementProvider
     return S_OK;
 }
 
+static struct nonclient_provider *impl_from_IWindowProvider(IWindowProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct nonclient_provider, IWindowProvider_iface);
+}
+
+static HRESULT WINAPI nonclient_window_QueryInterface(IWindowProvider *iface, REFIID iid, void **out)
+{
+    struct nonclient_provider *provider = impl_from_IWindowProvider(iface);
+
+    return IRawElementProviderSimple_QueryInterface(&provider->IRawElementProviderSimple_iface, iid, out);
+}
+
+static ULONG WINAPI nonclient_window_AddRef(IWindowProvider *iface)
+{
+    struct nonclient_provider *provider = impl_from_IWindowProvider(iface);
+
+    return IRawElementProviderSimple_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI nonclient_window_Release(IWindowProvider *iface)
+{
+    struct nonclient_provider *provider = impl_from_IWindowProvider(iface);
+
+    return IRawElementProviderSimple_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI nonclient_window_SetVisualState(IWindowProvider *iface, enum WindowVisualState state)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+    DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (style & WS_DISABLED)
+        return UIA_E_INVALIDOPERATION;
+
+    switch (state)
+    {
+    case WindowVisualState_Normal:
+        ShowWindowAsync(hwnd, SW_RESTORE);
+        break;
+    case WindowVisualState_Maximized:
+        if (!(style & WS_MAXIMIZEBOX))
+            return UIA_E_INVALIDOPERATION;
+        if (!PostMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0))
+            return HRESULT_FROM_WIN32(GetLastError());
+        break;
+    case WindowVisualState_Minimized:
+        if (!(style & WS_MINIMIZEBOX))
+            return UIA_E_INVALIDOPERATION;
+        if (!PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0))
+            return HRESULT_FROM_WIN32(GetLastError());
+        break;
+    default:
+        break;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_window_Close(IWindowProvider *iface)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    return PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+static HRESULT WINAPI nonclient_window_WaitForInputIdle(IWindowProvider *iface, int milliseconds, BOOL *out)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = FALSE;
+    return E_NOTIMPL;
+}
+
+static HRESULT nonclient_window_get_style(IWindowProvider *iface, int index, DWORD mask, BOOL *out)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = (GetWindowLongW(hwnd, index) & mask) != 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_window_get_CanMaximize(IWindowProvider *iface, BOOL *out)
+{
+    return nonclient_window_get_style(iface, GWL_STYLE, WS_MAXIMIZEBOX, out);
+}
+
+static HRESULT WINAPI nonclient_window_get_CanMinimize(IWindowProvider *iface, BOOL *out)
+{
+    return nonclient_window_get_style(iface, GWL_STYLE, WS_MINIMIZEBOX, out);
+}
+
+static HRESULT WINAPI nonclient_window_get_IsModal(IWindowProvider *iface, BOOL *out)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+    HWND owner;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    owner = GetWindow(hwnd, GW_OWNER);
+    *out = owner && !IsWindowEnabled(owner);
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_window_get_WindowVisualState(IWindowProvider *iface, enum WindowVisualState *out)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (IsIconic(hwnd))
+        *out = WindowVisualState_Minimized;
+    else if (IsZoomed(hwnd))
+        *out = WindowVisualState_Maximized;
+    else
+        *out = WindowVisualState_Normal;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_window_get_WindowInteractionState(IWindowProvider *iface,
+        enum WindowInteractionState *out)
+{
+    HWND hwnd = impl_from_IWindowProvider(iface)->hwnd;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    *out = IsWindowEnabled(hwnd) ? WindowInteractionState_ReadyForUserInteraction : WindowInteractionState_Running;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_window_get_IsTopmost(IWindowProvider *iface, BOOL *out)
+{
+    return nonclient_window_get_style(iface, GWL_EXSTYLE, WS_EX_TOPMOST, out);
+}
+
+static IWindowProviderVtbl nonclient_window_vtbl =
+{
+    nonclient_window_QueryInterface,
+    nonclient_window_AddRef,
+    nonclient_window_Release,
+    nonclient_window_SetVisualState,
+    nonclient_window_Close,
+    nonclient_window_WaitForInputIdle,
+    nonclient_window_get_CanMaximize,
+    nonclient_window_get_CanMinimize,
+    nonclient_window_get_IsModal,
+    nonclient_window_get_WindowVisualState,
+    nonclient_window_get_WindowInteractionState,
+    nonclient_window_get_IsTopmost,
+};
+
 static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderSimple *iface,
         PATTERNID pattern_id, IUnknown **ret_val)
 {
+    struct nonclient_provider *provider = impl_from_nonclient_provider(iface);
+    DWORD style;
+
     TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
-    /* TODO: Window and Transform patterns of the window frame */
+
     *ret_val = NULL;
+    if (pattern_id != UIA_WindowPatternId)
+        return S_OK;
+    if (!IsWindow(provider->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    style = GetWindowLongW(provider->hwnd, GWL_STYLE);
+    if ((style & (WS_CAPTION | WS_CHILD)) == WS_CAPTION)
+    {
+        *ret_val = (IUnknown *)&provider->IWindowProvider_iface;
+        IUnknown_AddRef(*ret_val);
+    }
     return S_OK;
 }
 
@@ -3586,6 +3763,7 @@ HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
         return E_OUTOFMEMORY;
 
     nc_prov->IRawElementProviderSimple_iface.lpVtbl = &nonclient_provider_vtbl;
+    nc_prov->IWindowProvider_iface.lpVtbl = &nonclient_window_vtbl;
     nc_prov->refcount = 1;
     nc_prov->hwnd = hwnd;
     *elprov = &nc_prov->IRawElementProviderSimple_iface;

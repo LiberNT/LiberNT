@@ -4165,9 +4165,16 @@ static HRESULT uia_get_providers_for_hwnd(struct uia_node *node)
 
     if (!node->prov[PROV_TYPE_NONCLIENT])
     {
-        hr = uia_get_clientside_provider(node, ProviderType_NonClientArea, PROV_TYPE_NONCLIENT);
-        if (FAILED(hr))
-            return hr;
+        int options = 0;
+
+        if (node->prov[PROV_TYPE_MAIN])
+            IWineUiaProvider_get_prov_opts(node->prov[PROV_TYPE_MAIN], &options);
+        if (!(options & ProviderOptions_RefuseNonClientSupport))
+        {
+            hr = uia_get_clientside_provider(node, ProviderType_NonClientArea, PROV_TYPE_NONCLIENT);
+            if (FAILED(hr))
+                return hr;
+        }
     }
 
     if (!node->prov[PROV_TYPE_HWND])
