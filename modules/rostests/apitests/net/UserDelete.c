@@ -68,6 +68,7 @@ static void DeleteSilently(const WCHAR *Name)
 START_TEST(UserDelete)
 {
     NET_CHILD_RESULT Result;
+    LPUSER_INFO_2 Info2 = NULL;
     NET_API_STATUS Status;
 
     /* best-effort cleanup of leftovers from a previous interrupted run */
@@ -116,6 +117,38 @@ START_TEST(UserDelete)
            "plain delete: exit code 0 expected, got 0x%lx\n", Result.ExitCode);
     }
     ok(!AccountExists(User1), "plain delete: csa3t1 must be gone\n");
+
+    /*
+     * A validated switch in non-first position must parse its own value,
+     * not the first switch's string. Windows 11 accepts
+     * "/comment:multi /active:no" and applies both; before the parsing fix
+     * the /active branch read the /add string and the command errored out.
+     */
+    if (RunNet("user csa3t2 Passw0rd! /add /comment:multi /active:no", &Result))
+    {
+        ok(Result.ExitCode == 0,
+           "multi-switch add: exit code 0 expected, got 0x%lx\n", Result.ExitCode);
+    }
+    ok(AccountExists(User2), "multi-switch add: csa3t2 must be present\n");
+
+    Status = NetUserGetInfo(NULL, User2, 2, (LPBYTE *)&Info2);
+    ok(Status == NERR_Success && Info2 != NULL,
+       "multi-switch add: level-2 query failed with %lu\n", Status);
+    if (Status == NERR_Success && Info2 != NULL)
+    {
+        ok(Info2->usri2_comment != NULL && wcscmp(Info2->usri2_comment, L"multi") == 0,
+           "multi-switch add: the comment must be stored\n");
+        ok((Info2->usri2_flags & UF_ACCOUNTDISABLE) != 0,
+           "multi-switch add: /active:no must be applied\n");
+        NetApiBufferFree(Info2);
+    }
+
+    /* reversed order with a validated switch first is the preservation control */
+    if (RunNet("user csa3t2 /active:yes /comment:second", &Result))
+    {
+        ok(Result.ExitCode == 0,
+           "reversed modify: exit code 0 expected, got 0x%lx\n", Result.ExitCode);
+    }
 
     DeleteSilently(User1);
     DeleteSilently(User2);
