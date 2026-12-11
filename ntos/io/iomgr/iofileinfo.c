@@ -1757,6 +1757,7 @@ NtQueryVolumeInformationFile(
 
     PAGED_CODE();
 
+    /* FIXME: kernel-mode callers still get the class checks; only user-mode callers should */
     if (FsInformationClass >= FileFsMaximumInformation)
     {
         return STATUS_INVALID_INFO_CLASS;
@@ -1767,14 +1768,14 @@ NtQueryVolumeInformationFile(
         return STATUS_INVALID_INFO_CLASS;
     }
 
-    if (Length < IopQueryFsOperationLength[FsInformationClass] &&
-        IopQueryFsOperationLength[FsInformationClass] != 0xFF)
-    {
-        return STATUS_INFO_LENGTH_MISMATCH;
-    }
-
     if (PreviousMode != KernelMode)
     {
+        if (Length < IopQueryFsOperationLength[FsInformationClass] &&
+            IopQueryFsOperationLength[FsInformationClass] != 0xFF)
+        {
+            return STATUS_INFO_LENGTH_MISMATCH;
+        }
+
         _SEH2_TRY
         {
             ProbeForWrite(FsInformation, Length, sizeof(ULONG));
@@ -1805,7 +1806,10 @@ NtQueryVolumeInformationFile(
 
     if (FsInformationClass == FileFsDeviceInformation)
     {
-        Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
+        if (Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+        else
+            Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
         ObDereferenceObject(FileObject);
         return Status;
     }
