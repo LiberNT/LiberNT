@@ -1642,6 +1642,83 @@ static IDockProviderVtbl DockVtbl =
 
 static IDockProvider Dock = {&DockVtbl};
 
+static BOOL show_spreadsheet;
+static HRESULT spreadsheet_status;
+static unsigned int spreadsheet_revision;
+static int spreadsheet_array_count;
+static const WCHAR *spreadsheet_formula;
+
+static HRESULT WINAPI Spreadsheet_QueryInterface(ISpreadsheetItemProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_ISpreadsheetItemProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    ISpreadsheetItemProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI Spreadsheet_AddRef(ISpreadsheetItemProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI Spreadsheet_Release(ISpreadsheetItemProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI Spreadsheet_get_Formula(ISpreadsheetItemProvider *iface, BSTR *out)
+{
+    if (SUCCEEDED(spreadsheet_status))
+        *out = SysAllocString(spreadsheet_formula);
+    return spreadsheet_status;
+}
+
+static HRESULT WINAPI Spreadsheet_GetAnnotationObjects(ISpreadsheetItemProvider *iface, SAFEARRAY **out)
+{
+    IRawElementProviderSimple *objects[] = {
+        &Child1.IRawElementProviderSimple_iface, &Child2.IRawElementProviderSimple_iface,
+    };
+    LONG i;
+
+    if (FAILED(spreadsheet_status))
+        return spreadsheet_status;
+    *out = NULL;
+    if (spreadsheet_array_count < 0)
+        return spreadsheet_status;
+    *out = SafeArrayCreateVectorEx(VT_UNKNOWN, 0, spreadsheet_array_count, (void *)&IID_IRawElementProviderSimple);
+    if (!*out)
+        return E_OUTOFMEMORY;
+    for (i = 0; i < spreadsheet_array_count; ++i)
+        SafeArrayPutElement(*out, &i, objects[(i + spreadsheet_revision) % ARRAY_SIZE(objects)]);
+    return spreadsheet_status;
+}
+
+static HRESULT WINAPI Spreadsheet_GetAnnotationTypes(ISpreadsheetItemProvider *iface, SAFEARRAY **out)
+{
+    LONG ids[] = {AnnotationType_Comment, AnnotationType_FormulaError};
+    LONG i;
+
+    if (FAILED(spreadsheet_status))
+        return spreadsheet_status;
+    *out = NULL;
+    if (spreadsheet_array_count < 0)
+        return spreadsheet_status;
+    *out = SafeArrayCreateVector(VT_I4, 0, spreadsheet_array_count);
+    if (!*out)
+        return E_OUTOFMEMORY;
+    for (i = 0; i < spreadsheet_array_count; ++i)
+        SafeArrayPutElement(*out, &i, ids + (i + spreadsheet_revision) % ARRAY_SIZE(ids));
+    return spreadsheet_status;
+}
+
+static ISpreadsheetItemProviderVtbl SpreadsheetVtbl = {
+    Spreadsheet_QueryInterface, Spreadsheet_AddRef, Spreadsheet_Release,
+    Spreadsheet_get_Formula, Spreadsheet_GetAnnotationObjects, Spreadsheet_GetAnnotationTypes,
+};
+static ISpreadsheetItemProvider Spreadsheet = {&SpreadsheetVtbl};
+
 static BOOL show_styles;
 static int styles_revision;
 static HRESULT styles_status;
@@ -1914,6 +1991,12 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&Dock;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_SpreadsheetItemPatternId && show_spreadsheet && provider == &Root)
+    {
+        ISpreadsheetItemProvider_AddRef(&Spreadsheet);
+        *ret_val = (IUnknown *)&Spreadsheet;
+        return S_OK;
     }
     if (pattern_id == UIA_StylesPatternId && show_styles && provider == &Root)
     {
@@ -11152,5 +11235,224 @@ done:
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
     if (uia)
         IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
+static void check_spreadsheet_values(IUIAutomationSpreadsheetItemPattern *pattern, BOOL cached, const char *label,
+        HRESULT expected_hr, const WCHAR *expected_formula, int revision, int count)
+{
+    static const WCHAR *const names[] = {L"Child1", L"Child2"};
+    static const LONG ids[] = {AnnotationType_Comment, AnnotationType_FormulaError};
+    IUIAutomationElementArray *object_sentinel = (IUIAutomationElementArray *)(ULONG_PTR)1;
+    SAFEARRAY *type_sentinel = (SAFEARRAY *)(ULONG_PTR)1, *types = type_sentinel;
+    BSTR string_sentinel = (BSTR)(ULONG_PTR)1, formula = string_sentinel, name;
+    IUIAutomationElementArray *objects = object_sentinel;
+    IUIAutomationElement *element, *retained = NULL;
+    LONG lo = 0, hi = -1, i, type;
+    VARTYPE vt = VT_EMPTY;
+    int length;
+    HRESULT hr;
+
+    hr = cached ? IUIAutomationSpreadsheetItemPattern_get_CachedFormula(pattern, &formula)
+            : IUIAutomationSpreadsheetItemPattern_get_CurrentFormula(pattern, &formula);
+    ok(hr == expected_hr, "%s formula returned %#lx.\n", label, hr);
+    if (FAILED(expected_hr))
+        ok(formula == string_sentinel, "%s changed the formula output on error.\n", label);
+    else if (expected_formula)
+        ok(formula && formula != string_sentinel && !lstrcmpW(formula, expected_formula),
+                "%s returned the wrong formula.\n", label);
+    else
+        ok(!formula, "%s returned a non-null formula.\n", label);
+    if (formula != string_sentinel)
+        SysFreeString(formula);
+
+    hr = cached ? IUIAutomationSpreadsheetItemPattern_GetCachedAnnotationObjects(pattern, &objects)
+            : IUIAutomationSpreadsheetItemPattern_GetCurrentAnnotationObjects(pattern, &objects);
+    ok(hr == expected_hr, "%s annotation objects returned %#lx.\n", label, hr);
+    if (FAILED(expected_hr))
+        ok(objects == object_sentinel, "%s changed the objects output on error.\n", label);
+    else
+        ok(objects && objects != object_sentinel, "%s did not return an annotation object collection.\n", label);
+    if (objects && objects != object_sentinel)
+    {
+        length = -1;
+        hr = IUIAutomationElementArray_get_Length(objects, &length);
+        ok(hr == S_OK && length == count, "%s annotation object count returned %#lx, %d.\n", label, hr, length);
+        for (i = 0; SUCCEEDED(hr) && i < length && i < count; ++i)
+        {
+            element = NULL;
+            hr = IUIAutomationElementArray_GetElement(objects, i, &element);
+            ok(hr == S_OK && element, "%s annotation object %ld returned %#lx, %p.\n", label, i, hr, element);
+            if (!element)
+                continue;
+            name = NULL;
+            hr = IUIAutomationElement_get_CurrentName(element, &name);
+            ok(hr == S_OK && name && !lstrcmpW(name, names[(i + revision) % ARRAY_SIZE(names)]),
+                    "%s annotation object %ld name returned %#lx, %s.\n", label, i, hr, wine_dbgstr_w(name));
+            SysFreeString(name);
+            if (!i)
+                retained = element;
+            else
+                IUIAutomationElement_Release(element);
+        }
+        IUIAutomationElementArray_Release(objects);
+    }
+    if (retained)
+    {
+        name = NULL;
+        hr = IUIAutomationElement_get_CurrentName(retained, &name);
+        ok(hr == S_OK && name && !lstrcmpW(name, names[revision]), "%s retained annotation returned %#lx, %s.\n",
+                label, hr, wine_dbgstr_w(name));
+        SysFreeString(name);
+        IUIAutomationElement_Release(retained);
+    }
+
+    hr = cached ? IUIAutomationSpreadsheetItemPattern_GetCachedAnnotationTypes(pattern, &types)
+            : IUIAutomationSpreadsheetItemPattern_GetCurrentAnnotationTypes(pattern, &types);
+    ok(hr == expected_hr, "%s annotation types returned %#lx.\n", label, hr);
+    if (FAILED(expected_hr))
+        ok(types == type_sentinel, "%s changed the types output on error.\n", label);
+    else
+        ok(types && types != type_sentinel, "%s did not return an annotation type array.\n", label);
+    if (types && types != type_sentinel)
+    {
+        hr = SafeArrayGetVartype(types, &vt);
+        ok(hr == S_OK && vt == VT_I4, "%s annotation type array returned %#lx, variant type %u.\n", label, hr, vt);
+        SafeArrayGetLBound(types, 1, &lo);
+        SafeArrayGetUBound(types, 1, &hi);
+        ok(SafeArrayGetDim(types) == 1 && lo == 0 && hi == count - 1,
+                "%s annotation type array had bounds %ld to %ld.\n", label, lo, hi);
+        for (i = 0; vt == VT_I4 && i <= hi && i < count; ++i)
+        {
+            type = -1;
+            hr = SafeArrayGetElement(types, &i, &type);
+            ok(hr == S_OK && type == ids[(i + revision) % ARRAY_SIZE(ids)],
+                    "%s annotation type %ld returned %#lx, %ld.\n", label, i, hr, type);
+        }
+        SafeArrayDestroy(types);
+    }
+}
+
+START_TEST(SpreadsheetItemPattern)
+{
+    static const PROPERTYID properties[] = {
+        UIA_SpreadsheetItemFormulaPropertyId, UIA_SpreadsheetItemAnnotationObjectsPropertyId,
+        UIA_SpreadsheetItemAnnotationTypesPropertyId,
+    };
+    static const VARTYPE types[] = {VT_BSTR, VT_UNKNOWN, VT_I4 | VT_ARRAY};
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL, *cached = NULL, *partial = NULL;
+    IUIAutomationSpreadsheetItemPattern *live = NULL, *snapshot = NULL, *missing = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    WNDCLASSW wc = {0};
+    HWND hwnd = NULL;
+    HRESULT hr;
+    unsigned int i;
+    VARIANT value;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx.\n", hr);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"SpreadsheetItemTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"Spreadsheet item", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating a spreadsheet window failed.\n");
+    if (!hwnd)
+        goto done;
+    set_tree(hwnd, TRUE);
+    show_spreadsheet = TRUE;
+    spreadsheet_status = S_OK;
+    spreadsheet_revision = 0;
+    spreadsheet_formula = L"=1+2";
+    spreadsheet_array_count = 2;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting spreadsheet element returned %#lx.\n", hr);
+    if (!root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_SpreadsheetItemPatternId,
+            &IID_IUIAutomationSpreadsheetItemPattern, (void **)&live);
+    ok(hr == S_OK && live, "Getting current SpreadsheetItem pattern returned %#lx, %p.\n", hr, live);
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+    {
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, properties[i], &value);
+        ok(hr == S_OK && V_VT(&value) == types[i], "Generic spreadsheet property %u returned %#lx, type %u.\n",
+                i, hr, V_VT(&value));
+        VariantClear(&value);
+    }
+    if (live)
+        check_spreadsheet_values(live, FALSE, "initial", S_OK, L"=1+2", 0, 2);
+
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a spreadsheet cache returned %#lx.\n", hr);
+    if (!request)
+        goto done;
+    IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+    IUIAutomationCacheRequest_AddPattern(request, UIA_SpreadsheetItemPatternId);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &partial);
+    ok(hr == S_OK && partial, "Building a pattern-only spreadsheet cache returned %#lx.\n", hr);
+    if (partial)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(partial, UIA_SpreadsheetItemPatternId,
+                &IID_IUIAutomationSpreadsheetItemPattern, (void **)&missing);
+        ok(hr == S_OK && missing, "Getting a pattern-only SpreadsheetItem pattern returned %#lx.\n", hr);
+        if (missing)
+            check_spreadsheet_values(missing, TRUE, "not requested", E_INVALIDARG, NULL, 0, 0);
+    }
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+        IUIAutomationCacheRequest_AddProperty(request, properties[i]);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building a complete spreadsheet cache returned %#lx.\n", hr);
+    if (cached)
+    {
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_SpreadsheetItemPatternId,
+                &IID_IUIAutomationSpreadsheetItemPattern, (void **)&snapshot);
+        ok(hr == S_OK && snapshot, "Getting a cached SpreadsheetItem pattern returned %#lx.\n", hr);
+    }
+    spreadsheet_revision = 1;
+    spreadsheet_formula = L"=4+8";
+    spreadsheet_array_count = 1;
+    if (snapshot)
+    {
+        check_spreadsheet_values(snapshot, TRUE, "snapshot", S_OK, L"=1+2", 0, 2);
+        check_spreadsheet_values(snapshot, FALSE, "live via snapshot", S_OK, L"=4+8", 1, 1);
+    }
+    if (live)
+    {
+        spreadsheet_formula = NULL;
+        spreadsheet_array_count = -1;
+        check_spreadsheet_values(live, FALSE, "null", S_OK, NULL, 0, 0);
+        spreadsheet_formula = L"";
+        spreadsheet_array_count = 0;
+        check_spreadsheet_values(live, FALSE, "empty", S_OK, L"", 0, 0);
+        spreadsheet_formula = L"=9";
+        spreadsheet_array_count = 2;
+        spreadsheet_status = S_FALSE;
+        check_spreadsheet_values(live, FALSE, "S_FALSE", S_OK, L"=9", 1, 2);
+        spreadsheet_status = E_NOTIMPL;
+        check_spreadsheet_values(live, FALSE, "unimplemented", S_OK, L"", 0, 0);
+        spreadsheet_status = E_ACCESSDENIED;
+        check_spreadsheet_values(live, FALSE, "denied", S_OK, L"", 0, 0);
+        spreadsheet_status = UIA_E_ELEMENTNOTAVAILABLE;
+        check_spreadsheet_values(live, FALSE, "unavailable", spreadsheet_status, NULL, 0, 0);
+    }
+
+done:
+    show_spreadsheet = FALSE;
+    if (missing) IUIAutomationSpreadsheetItemPattern_Release(missing);
+    if (snapshot) IUIAutomationSpreadsheetItemPattern_Release(snapshot);
+    if (live) IUIAutomationSpreadsheetItemPattern_Release(live);
+    if (partial) IUIAutomationElement_Release(partial);
+    if (cached) IUIAutomationElement_Release(cached);
+    if (root) IUIAutomationElement_Release(root);
+    if (request) IUIAutomationCacheRequest_Release(request);
+    if (hwnd) DestroyWindow(hwnd);
+    if (wc.lpszClassName) UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (uia) IUIAutomation_Release(uia);
     CoUninitialize();
 }

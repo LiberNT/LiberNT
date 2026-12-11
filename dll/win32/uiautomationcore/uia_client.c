@@ -2268,6 +2268,65 @@ HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIAN
     return hr;
 }
 
+HRESULT uia_get_spreadsheet_item_property(ISpreadsheetItemProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *array = NULL;
+    BSTR formula = NULL;
+    VARTYPE type;
+    HRESULT hr;
+
+    if (id == UIA_SpreadsheetItemFormulaPropertyId)
+    {
+        hr = ISpreadsheetItemProvider_get_Formula(provider, &formula);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = formula;
+        }
+        else
+            SysFreeString(formula);
+        return hr;
+    }
+
+    if (id == UIA_SpreadsheetItemAnnotationObjectsPropertyId)
+    {
+        hr = ISpreadsheetItemProvider_GetAnnotationObjects(provider, &array);
+        if (SUCCEEDED(hr))
+        {
+            if (array)
+                create_uia_node_safearray(array, out);
+            else if ((V_ARRAY(out) = SafeArrayCreateVector(VT_UINT_PTR, 0, 0)))
+                V_VT(out) = VT_UINT_PTR | VT_ARRAY;
+        }
+        SafeArrayDestroy(array);
+        return hr;
+    }
+
+    if (id != UIA_SpreadsheetItemAnnotationTypesPropertyId)
+        return E_INVALIDARG;
+
+    hr = ISpreadsheetItemProvider_GetAnnotationTypes(provider, &array);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(array);
+        return hr;
+    }
+    if (array)
+    {
+        if (FAILED(SafeArrayGetVartype(array, &type)) || type != VT_I4 || SafeArrayGetDim(array) != 1)
+        {
+            SafeArrayDestroy(array);
+            return E_INVALIDARG;
+        }
+    }
+    else if (!(array = SafeArrayCreateVector(VT_I4, 0, 0)))
+        return E_OUTOFMEMORY;
+
+    V_VT(out) = VT_I4 | VT_ARRAY;
+    V_ARRAY(out) = array;
+    return S_OK;
+}
+
 static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
 {
     SAFEARRAY *headers = NULL;
@@ -2460,6 +2519,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     else if (prop_info->pattern_id == UIA_GridItemPatternId)
         hr = uia_get_grid_item_property((IGridItemProvider *)pattern_prov, prop_info->prop_id,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_SpreadsheetItemPatternId)
+        hr = uia_get_spreadsheet_item_property((ISpreadsheetItemProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_StylesPatternId)
         hr = uia_get_styles_property((IStylesProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_AnnotationPatternId)
