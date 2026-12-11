@@ -9,6 +9,8 @@
 #include <apitest.h>
 #include <d3d11.h>
 #include <d2d1_1.h>
+#include <float.h>
+#include <stdio.h>
 
 #define SIZE 32
 
@@ -137,6 +139,71 @@ static void TestInterleavedDraws(ID2D1Device *Device)
     DestroyTarget(&first);
 }
 
+static void TestTargetInLayer(ID2D1Device *Device, D2D1_ALPHA_MODE Mode, D2D1_LAYER_OPTIONS1 Options)
+{
+    static const D2D1_COLOR_F red = {1.0f, 0.0f, 0.0f, 1.0f}, blue = {0.0f, 0.0f, 1.0f, 1.0f};
+    D2D1_LAYER_PARAMETERS1 params = {{-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX}, NULL, D2D1_ANTIALIAS_MODE_ALIASED,
+                                     {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}}, 1.0f, NULL, Options};
+    D2D1_RECT_F mask_rect = {0, 0, 16, 16};
+    ID2D1RectangleGeometry *mask = NULL;
+    ID2D1SolidColorBrush *after = NULL;
+    ID2D1CommandList *list = NULL;
+    CONTEXT_TARGET target = {0};
+    ID2D1Factory *factory;
+    D2D1_RECT_F rect = {24, 24, 28, 28};
+    char name[64];
+    HRESULT hr;
+
+    if (!CreateTargetMode(Device, &target, &red, Mode))
+    {
+        DestroyTarget(&target);
+        return;
+    }
+    ID2D1DeviceContext_GetFactory(target.Context, &factory);
+    hr = ID2D1Factory_CreateRectangleGeometry(factory, &mask_rect, &mask);
+    ok_hr(hr, S_OK);
+    ID2D1Factory_Release(factory);
+    if (SUCCEEDED(hr))
+        hr = ID2D1DeviceContext_CreateCommandList(target.Context, &list);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = ID2D1DeviceContext_CreateSolidColorBrush(target.Context, &blue, NULL, &after);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+    {
+        if (list)
+            ID2D1CommandList_Release(list);
+        if (mask)
+            ID2D1RectangleGeometry_Release(mask);
+        DestroyTarget(&target);
+        return;
+    }
+
+    params.geometricMask = (ID2D1Geometry *)mask;
+    ID2D1DeviceContext_BeginDraw(target.Context);
+    Fill(&target, 0, 0, SIZE, SIZE, FALSE);
+    ID2D1DeviceContext_PushLayer(target.Context, &params, NULL);
+    ID2D1DeviceContext_SetTarget(target.Context, (ID2D1Image *)list);
+    ID2D1DeviceContext_SetTarget(target.Context, (ID2D1Image *)target.Target);
+    Fill(&target, 0, 0, SIZE, SIZE, TRUE);
+    ID2D1DeviceContext_PopLayer(target.Context);
+    ID2D1DeviceContext_FillRectangle(target.Context, &rect, (ID2D1Brush *)after);
+    hr = ID2D1DeviceContext_EndDraw(target.Context, NULL, NULL);
+    ok_hr(hr, S_OK);
+
+    sprintf(name, "layer mode %u options %#x inside the mask", Mode, Options);
+    CheckPixel(&target, name, 4, 4, 0xff00ff00);
+    sprintf(name, "layer mode %u options %#x outside the mask", Mode, Options);
+    CheckPixel(&target, name, 20, 20, 0xffff0000);
+    sprintf(name, "layer mode %u options %#x after the layer", Mode, Options);
+    CheckPixel(&target, name, 26, 26, 0xff0000ff);
+
+    ID2D1SolidColorBrush_Release(after);
+    ID2D1CommandList_Release(list);
+    ID2D1RectangleGeometry_Release(mask);
+    DestroyTarget(&target);
+}
+
 START_TEST(DrawTargets)
 {
     ID2D1Factory1 *factory = NULL;
@@ -166,6 +233,9 @@ START_TEST(DrawTargets)
     if (SUCCEEDED(hr))
     {
         TestInterleavedDraws(device);
+        TestTargetInLayer(device, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_LAYER_OPTIONS1_NONE);
+        TestTargetInLayer(device, D2D1_ALPHA_MODE_IGNORE,
+                          D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND | D2D1_LAYER_OPTIONS1_IGNORE_ALPHA);
     }
 
     if (device)
