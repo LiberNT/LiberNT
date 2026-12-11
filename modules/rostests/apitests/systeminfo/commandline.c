@@ -95,3 +95,27 @@ START_TEST(installation)
     if (Result == 0 && IsEnglish())
         CheckList(Output);
 }
+
+START_TEST(arguments)
+{
+    CHAR Output[8192];
+    DWORD Result;
+
+    Result = RunSystemInfo(L"/FO LIST", Output, sizeof(Output));
+    ok(Result == 0, "systeminfo /FO LIST returned %lu\n", Result);
+    if (Result == 0 && IsEnglish())
+        CheckList(Output);
+
+    Result = RunSystemInfo(L"/fo list", Output, sizeof(Output));
+    ok(Result == 0, "systeminfo /fo list returned %lu\n", Result);
+    if (Result == 0 && IsEnglish())
+        CheckList(Output);
+
+    Result = RunSystemInfo(L"/FO unknown", Output, sizeof(Output));
+    ok(Result == 1, "systeminfo /FO unknown returned %lu\n", Result);
+    ok(*Output != 0, "systeminfo /FO unknown produced no error text\n");
+
+    Result = RunSystemInfo(L"/FO", Output, sizeof(Output));
+    ok(Result == 1, "systeminfo /FO returned %lu\n", Result);
+    ok(*Output != 0, "systeminfo /FO produced no error text\n");
+}

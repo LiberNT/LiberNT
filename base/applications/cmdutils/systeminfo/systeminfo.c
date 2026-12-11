@@ -647,12 +647,11 @@ AllSysInfo(VOID)
 int wmain(int argc, wchar_t *argv[])
 {
     WSADATA WsaData;
+    BOOL ListSpecified = FALSE;
     int i;
 
     /* Initialize the Console Standard Streams */
     ConInitStdStreams();
-
-    WSAStartup(MAKEWORD(2, 2), &WsaData);
 
     for (i = 1; i < argc; ++i)
     {
@@ -661,13 +660,18 @@ int wmain(int argc, wchar_t *argv[])
             Usage();
             return 0;
         }
-        else
+        if (!ListSpecified && !_wcsicmp(argv[i], L"/FO") &&
+            i + 1 < argc && !_wcsicmp(argv[i + 1], L"LIST"))
         {
-            ConPrintf(StdErr, L"Unsupported argument: %s\n", argv[i]);
-            return -1;
+            ListSpecified = TRUE;
+            ++i;
+            continue;
         }
+        ConPrintf(StdErr, L"Unsupported argument: %s\n", argv[i]);
+        return 1;
     }
 
+    WSAStartup(MAKEWORD(2, 2), &WsaData);
     AllSysInfo();
 
     return 0;
