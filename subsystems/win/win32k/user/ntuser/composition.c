@@ -4216,8 +4216,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
              */
             BOOL bDxPublished = e->Redirect.DxGlobalShare != 0 &&
                                 e->Redirect.DxPublishedUpdateId != 0;
-            BOOL bPaintPending = (!e->Redirect.FrontValid && !bBackingDrawn && !bDxPublished) ||
-                                 bTreePending;
+            BOOL bPaintPending = !e->Redirect.FrontValid && ((!bBackingDrawn && !bDxPublished) || bTreePending);
 
             if ((!e->Redirect.FrontValid || bBackingDirty) &&
                 !bBusy && !HiddenMinimized &&
