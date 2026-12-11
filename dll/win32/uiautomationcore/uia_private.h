@@ -296,6 +296,7 @@ HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, B
         BOOL refuse_hwnd_providers, VARIANT *out);
 HRESULT uia_item_container_find_item(IItemContainerProvider *provider, HUIANODE start_after, PROPERTYID id,
         VARIANT value, HUIANODE *out);
+HRESULT uia_get_multiple_view_property(IMultipleViewProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_get_table_headers(IUnknown *provider, PROPERTYID id, SAFEARRAY **headers);
 static inline HRESULT uia_grid_get_count(IGridProvider *provider, BOOL rows, int *out)
 {

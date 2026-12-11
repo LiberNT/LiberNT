@@ -2185,6 +2185,7 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
     case UIA_GridColumnCountPropertyId:
     case UIA_GridItemRowPropertyId:
     case UIA_GridItemColumnPropertyId:
+    case UIA_MultipleViewCurrentViewPropertyId:
         VariantClear(value);
         variant_init_i4(value, 0);
         return status;
@@ -2232,6 +2233,7 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         return status;
 
     case UIA_AnnotationTypesPropertyId:
+    case UIA_MultipleViewSupportedViewsPropertyId:
     {
         SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 0);
 
@@ -2325,7 +2327,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
     if (FAILED(hr) && prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
             (prop_info->pattern_id == UIA_ExpandCollapsePatternId || prop_info->pattern_id == UIA_RangeValuePatternId ||
             prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
-            prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId))
+            prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId ||
+            prop_info->pattern_id == UIA_MultipleViewPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -4203,6 +4206,201 @@ static HRESULT create_uia_item_container_pattern(IUnknown *provider, BOOL from_c
     return S_OK;
 }
 
+struct uia_multiple_view_pattern
+{
+    IUIAutomationMultipleViewPattern IUIAutomationMultipleViewPattern_iface;
+    LONG ref;
+    IMultipleViewProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_multiple_view_pattern *impl_from_IUIAutomationMultipleViewPattern(IUIAutomationMultipleViewPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_multiple_view_pattern, IUIAutomationMultipleViewPattern_iface);
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_QueryInterface(IUIAutomationMultipleViewPattern *iface,
+        REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IUIAutomationMultipleViewPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationMultipleViewPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_multiple_view_pattern_AddRef(IUIAutomationMultipleViewPattern *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationMultipleViewPattern(iface)->ref);
+}
+
+static ULONG WINAPI uia_multiple_view_pattern_Release(IUIAutomationMultipleViewPattern *iface)
+{
+    struct uia_multiple_view_pattern *pattern = impl_from_IUIAutomationMultipleViewPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IMultipleViewProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_GetViewName(IUIAutomationMultipleViewPattern *iface, int id, BSTR *out)
+{
+    struct uia_multiple_view_pattern *pattern = impl_from_IUIAutomationMultipleViewPattern(iface);
+    BSTR name = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+
+    hr = IMultipleViewProvider_GetViewName(pattern->provider, id, &name);
+    if (FAILED(hr))
+    {
+        SysFreeString(name);
+        return hr;
+    }
+
+    *out = name;
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_SetCurrentView(IUIAutomationMultipleViewPattern *iface, int id)
+{
+    struct uia_multiple_view_pattern *pattern = impl_from_IUIAutomationMultipleViewPattern(iface);
+    HRESULT hr = IMultipleViewProvider_SetCurrentView(pattern->provider, id);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT uia_multiple_view_pattern_get_property(IUIAutomationMultipleViewPattern *iface,
+        PROPERTYID id, BOOL cached, VARIANT *out)
+{
+    struct uia_multiple_view_pattern *pattern = impl_from_IUIAutomationMultipleViewPattern(iface);
+    IUnknown *provider;
+    HRESULT hr;
+
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, out);
+
+    VariantInit(out);
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_MultipleViewPatternId, &provider);
+        if (SUCCEEDED(hr) && provider)
+            hr = uia_get_multiple_view_property((IMultipleViewProvider *)provider, id, out);
+        if (provider)
+            IUnknown_Release(provider);
+    }
+    else
+        hr = uia_get_multiple_view_property(pattern->provider, id, out);
+    return uia_is_pattern_property_error(hr) ? hr : S_OK;
+}
+
+static HRESULT uia_multiple_view_pattern_get_view(IUIAutomationMultipleViewPattern *iface, BOOL cached, int *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_multiple_view_pattern_get_property(iface, UIA_MultipleViewCurrentViewPropertyId, cached, &value);
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_I4 ? V_I4(&value) : 0;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_multiple_view_pattern_get_views(IUIAutomationMultipleViewPattern *iface, BOOL cached, SAFEARRAY **out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    hr = uia_multiple_view_pattern_get_property(iface, UIA_MultipleViewSupportedViewsPropertyId, cached, &value);
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&value) == (VT_I4 | VT_ARRAY))
+        {
+            *out = V_ARRAY(&value);
+            VariantInit(&value);
+        }
+        else if (!(*out = SafeArrayCreateVector(VT_I4, 0, 0)))
+            hr = E_OUTOFMEMORY;
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_get_CurrentCurrentView(IUIAutomationMultipleViewPattern *iface, int *out)
+{
+    return uia_multiple_view_pattern_get_view(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_GetCurrentSupportedViews(IUIAutomationMultipleViewPattern *iface,
+        SAFEARRAY **out)
+{
+    return uia_multiple_view_pattern_get_views(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_get_CachedCurrentView(IUIAutomationMultipleViewPattern *iface, int *out)
+{
+    return uia_multiple_view_pattern_get_view(iface, TRUE, out);
+}
+
+static HRESULT WINAPI uia_multiple_view_pattern_GetCachedSupportedViews(IUIAutomationMultipleViewPattern *iface,
+        SAFEARRAY **out)
+{
+    return uia_multiple_view_pattern_get_views(iface, TRUE, out);
+}
+
+static const IUIAutomationMultipleViewPatternVtbl uia_multiple_view_pattern_vtbl =
+{
+    uia_multiple_view_pattern_QueryInterface,
+    uia_multiple_view_pattern_AddRef,
+    uia_multiple_view_pattern_Release,
+    uia_multiple_view_pattern_GetViewName,
+    uia_multiple_view_pattern_SetCurrentView,
+    uia_multiple_view_pattern_get_CurrentCurrentView,
+    uia_multiple_view_pattern_GetCurrentSupportedViews,
+    uia_multiple_view_pattern_get_CachedCurrentView,
+    uia_multiple_view_pattern_GetCachedSupportedViews,
+};
+
+static HRESULT create_uia_multiple_view_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_multiple_view_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IMultipleViewProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationMultipleViewPattern_iface.lpVtbl = &uia_multiple_view_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown *provider, BOOL cached_provider, IUnknown **out)
 {
@@ -4223,6 +4421,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
     case UIA_TablePatternId:
     case UIA_TableItemPatternId:
         return create_uia_table_pattern(pattern_id, provider, iface, cached_provider, out);
+    case UIA_MultipleViewPatternId:
+        return create_uia_multiple_view_pattern(provider, iface, cached_provider, out);
     case UIA_ItemContainerPatternId:
         return create_uia_item_container_pattern(provider, impl_from_IUIAutomationElement9(iface)->from_cui8, out);
     case UIA_ScrollItemPatternId:
@@ -4284,7 +4484,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_RangeValuePatternId && pattern_id != UIA_ScrollItemPatternId &&
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
-            pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId)
+            pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
+            pattern_id != UIA_MultipleViewPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

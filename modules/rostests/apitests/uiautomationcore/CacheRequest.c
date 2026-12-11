@@ -810,6 +810,89 @@ static IItemContainerProviderVtbl item_container_vtbl =
 
 static IItemContainerProvider item_container_provider = {&item_container_vtbl};
 
+static BOOL show_multiple_view, supply_views, supply_view_name;
+static unsigned int supported_view_count;
+static HRESULT view_status;
+static int current_view, seen_view;
+
+static HRESULT WINAPI View_QueryInterface(IMultipleViewProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IMultipleViewProvider))
+        return E_NOINTERFACE;
+    *out = iface;
+    IMultipleViewProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI View_AddRef(IMultipleViewProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI View_Release(IMultipleViewProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI View_GetViewName(IMultipleViewProvider *iface, int id, BSTR *out)
+{
+    *out = NULL;
+    seen_view = id;
+    if (SUCCEEDED(view_status) && supply_view_name)
+    {
+        if (!(*out = SysAllocString(L"Details")))
+            return E_OUTOFMEMORY;
+    }
+    return view_status;
+}
+
+static HRESULT WINAPI View_SetCurrentView(IMultipleViewProvider *iface, int id)
+{
+    seen_view = id;
+    return view_status;
+}
+
+static HRESULT WINAPI View_get_CurrentView(IMultipleViewProvider *iface, int *out)
+{
+    *out = current_view;
+    return view_status;
+}
+
+static HRESULT WINAPI View_GetSupportedViews(IMultipleViewProvider *iface, SAFEARRAY **out)
+{
+    LONG index = -2, view = current_view;
+    HRESULT hr = S_OK;
+
+    *out = NULL;
+    if (FAILED(view_status) || !supply_views)
+        return view_status;
+    if (!(*out = SafeArrayCreateVector(VT_I4, index, supported_view_count)))
+        return E_OUTOFMEMORY;
+    if (supported_view_count)
+        hr = SafeArrayPutElement(*out, &index, &view);
+    if (SUCCEEDED(hr) && supported_view_count > 1)
+    {
+        index++;
+        view += 5;
+        hr = SafeArrayPutElement(*out, &index, &view);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*out);
+        *out = NULL;
+        return hr;
+    }
+    return view_status;
+}
+
+static IMultipleViewProviderVtbl view_vtbl =
+{
+    View_QueryInterface, View_AddRef, View_Release, View_GetViewName, View_SetCurrentView,
+    View_get_CurrentView, View_GetSupportedViews,
+};
+static IMultipleViewProvider view_provider = {&view_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -841,6 +924,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_GridItemPatternId && provider->support_grid_item)
     {
         *ret_val = (IUnknown *)&grid_item_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_MultipleViewPatternId && show_multiple_view && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&view_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_ItemContainerPatternId && show_item_container && provider == &Root)
@@ -5655,6 +5743,162 @@ finish:
     show_item_container = FALSE;
 }
 
+static void check_views(const char *context, unsigned int index, HRESULT hr, SAFEARRAY *array,
+        HRESULT expected_hr, LONG expected_lower, LONG expected_count)
+{
+    LONG lower = -1, upper = -1, first = -1, last = -1;
+    VARTYPE type = VT_EMPTY;
+
+    ok(hr == expected_hr, "MultipleView %s case %u returned %#lx, expected %#lx.\n", context, index, hr, expected_hr);
+    ok(!!array == (expected_count >= 0), "MultipleView %s case %u returned array %p.\n", context, index, array);
+    if (!array)
+        return;
+
+    hr = SafeArrayGetVartype(array, &type);
+    ok(hr == S_OK && type == VT_I4, "MultipleView %s case %u array type %u, status %#lx.\n", context, index, type, hr);
+    hr = SafeArrayGetLBound(array, 1, &lower);
+    ok(hr == S_OK && lower == expected_lower, "MultipleView %s case %u lower bound %ld, status %#lx.\n",
+            context, index, lower, hr);
+    hr = SafeArrayGetUBound(array, 1, &upper);
+    ok(hr == S_OK && upper == expected_lower + expected_count - 1,
+            "MultipleView %s case %u upper bound %ld, status %#lx.\n", context, index, upper, hr);
+    if (expected_count == 2)
+    {
+        hr = SafeArrayGetElement(array, &lower, &first);
+        ok(hr == S_OK && first == 12, "MultipleView %s case %u first value %ld, status %#lx.\n",
+                context, index, first, hr);
+        hr = SafeArrayGetElement(array, &upper, &last);
+        ok(hr == S_OK && last == 17, "MultipleView %s case %u last value %ld, status %#lx.\n",
+                context, index, last, hr);
+    }
+}
+
+static void test_multiple_view_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_ELEMENTNOTAVAILABLE,
+            UIA_E_INVALIDOPERATION, S_OK, S_OK};
+    IUIAutomationMultipleViewPattern *pattern = NULL;
+    IUIAutomationElement *element = NULL, *cached;
+    IUIAutomationCacheRequest *request;
+    static const int expected_views[] = {12, 12, 0, 0, 1234, 1234, 12, 12};
+    static const VARTYPE expected_view_types[] = {VT_I4, VT_I4, VT_UNKNOWN, VT_UNKNOWN, VT_EMPTY, VT_EMPTY, VT_I4, VT_I4};
+    static const LONG expected_lowers[] = {-2, -2, 0, 0, -1, -1, 0, -2};
+    static const LONG expected_counts[] = {2, 2, 0, 0, -1, -1, 0, 0};
+    SAFEARRAY *views;
+    unsigned int i, mode, requested;
+    HRESULT hr, expected_hr, action_hr;
+    VARIANT value;
+    BSTR name;
+    int view;
+
+    set_tree(hwnd, TRUE);
+    show_multiple_view = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    if (!element)
+        goto done;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_MultipleViewPatternId,
+            &IID_IUIAutomationMultipleViewPattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Current MultipleView pattern returned %#lx, %p.\n", hr, pattern);
+    if (pattern)
+    {
+        current_view = 12;
+        for (i = 0; i < ARRAY_SIZE(statuses); i++)
+        {
+            view_status = statuses[i];
+            expected_hr = i == 4 || i == 5 ? view_status : S_OK;
+            action_hr = SUCCEEDED(view_status) ? S_OK : view_status;
+            supply_views = supply_view_name = i != 6;
+            supported_view_count = i == 7 ? 0 : 2;
+            view = 1234;
+            hr = IUIAutomationMultipleViewPattern_get_CurrentCurrentView(pattern, &view);
+            ok(hr == expected_hr && view == expected_views[i],
+                    "Current MultipleView case %u returned %#lx, %d.\n", i, hr, view);
+            views = NULL;
+            hr = IUIAutomationMultipleViewPattern_GetCurrentSupportedViews(pattern, &views);
+            check_views("typed current", i, hr, views, expected_hr, expected_lowers[i], expected_counts[i]);
+            SafeArrayDestroy(views);
+            name = NULL;
+            hr = IUIAutomationMultipleViewPattern_GetViewName(pattern, 29, &name);
+            ok(hr == action_hr && seen_view == 29,
+                    "MultipleView GetViewName case %u returned %#lx, view %d.\n", i, hr, seen_view);
+            if (SUCCEEDED(view_status) && supply_view_name)
+                ok(name && !wcscmp(name, L"Details"), "MultipleView case %u returned name %s.\n", i, wine_dbgstr_w(name));
+            else
+                ok(!name, "MultipleView case %u returned name %s.\n", i, wine_dbgstr_w(name));
+            SysFreeString(name);
+            hr = IUIAutomationMultipleViewPattern_SetCurrentView(pattern, 34);
+            ok(hr == action_hr && seen_view == 34,
+                    "MultipleView SetCurrentView case %u returned %#lx, view %d.\n", i, hr, seen_view);
+
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_MultipleViewCurrentViewPropertyId,
+                    TRUE, &value);
+            ok(hr == expected_hr && V_VT(&value) == expected_view_types[i],
+                    "Generic MultipleView case %u returned %#lx, type %u.\n", i, hr, V_VT(&value));
+            if (V_VT(&value) == VT_I4)
+                ok(V_I4(&value) == expected_views[i], "Generic MultipleView case %u value %ld.\n", i, V_I4(&value));
+            VariantClear(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_MultipleViewSupportedViewsPropertyId,
+                    TRUE, &value);
+            ok(V_VT(&value) == (expected_view_types[i] == VT_I4 ? VT_I4 | VT_ARRAY : expected_view_types[i]),
+                    "Generic MultipleView array case %u returned type %u.\n", i, V_VT(&value));
+            check_views("generic current", i, hr, V_VT(&value) & VT_ARRAY ? V_ARRAY(&value) : NULL,
+                    expected_hr, expected_lowers[i], i == 2 || i == 3 ? -1 : expected_counts[i]);
+            VariantClear(&value);
+        }
+        IUIAutomationMultipleViewPattern_Release(pattern);
+    }
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (requested = 0; requested < 2; requested++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+        IUIAutomationCacheRequest_AddPattern(request, UIA_MultipleViewPatternId);
+        if (requested)
+        {
+            IUIAutomationCacheRequest_AddProperty(request, UIA_MultipleViewCurrentViewPropertyId);
+            IUIAutomationCacheRequest_AddProperty(request, UIA_MultipleViewSupportedViewsPropertyId);
+        }
+        view_status = S_OK;
+        supply_views = TRUE;
+        supported_view_count = 2;
+        current_view = 12;
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        if (!cached)
+            continue;
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_MultipleViewPatternId,
+                &IID_IUIAutomationMultipleViewPattern, (void **)&pattern);
+        IUIAutomationElement_Release(cached);
+        i = 2 * mode + requested;
+        ok(hr == S_OK && pattern, "Cached MultipleView pattern case %u returned %#lx, %p.\n", i, hr, pattern);
+        if (!pattern)
+            continue;
+        current_view = 31;
+        view = 1234;
+        hr = IUIAutomationMultipleViewPattern_get_CurrentCurrentView(pattern, &view);
+        ok(hr == S_OK && view == 31, "Cached MultipleView live case %u returned %#lx, %d.\n", i, hr, view);
+        view = 1234;
+        hr = IUIAutomationMultipleViewPattern_get_CachedCurrentView(pattern, &view);
+        ok(hr == (requested ? S_OK : E_INVALIDARG) && view == (requested ? 12 : 1234),
+                "Cached MultipleView case %u returned %#lx, %d.\n", i, hr, view);
+        views = NULL;
+        hr = IUIAutomationMultipleViewPattern_GetCachedSupportedViews(pattern, &views);
+        check_views("cached", i, hr, views, requested ? S_OK : E_INVALIDARG, -2, requested ? 2 : -1);
+        SafeArrayDestroy(views);
+        IUIAutomationMultipleViewPattern_Release(pattern);
+    }
+    IUIAutomationElement_Release(element);
+
+done:
+    show_multiple_view = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -5721,6 +5965,7 @@ START_TEST(CacheRequest)
     test_table_pattern(uia, hwnd);
     test_item_container_pattern(uia, hwnd);
     test_native_item_container(hwnd);
+    test_multiple_view_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

@@ -2163,6 +2163,44 @@ static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VAR
     return hr;
 }
 
+HRESULT uia_get_multiple_view_property(IMultipleViewProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *views = NULL;
+    VARTYPE type;
+    int view = 0;
+    HRESULT hr;
+
+    if (id == UIA_MultipleViewCurrentViewPropertyId)
+    {
+        hr = IMultipleViewProvider_get_CurrentView(provider, &view);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, view);
+        return hr;
+    }
+
+    hr = IMultipleViewProvider_GetSupportedViews(provider, &views);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(views);
+        return hr;
+    }
+
+    if (views)
+    {
+        if (FAILED(SafeArrayGetVartype(views, &type)) || type != VT_I4)
+        {
+            SafeArrayDestroy(views);
+            return E_INVALIDARG;
+        }
+    }
+    else if (!(views = SafeArrayCreateVector(VT_I4, 0, 0)))
+        return E_OUTOFMEMORY;
+
+    V_VT(out) = VT_I4 | VT_ARRAY;
+    V_ARRAY(out) = views;
+    return S_OK;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2212,6 +2250,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId)
         hr = get_table_pattern_prop_val(pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_MultipleViewPatternId)
+        hr = uia_get_multiple_view_property((IMultipleViewProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;
