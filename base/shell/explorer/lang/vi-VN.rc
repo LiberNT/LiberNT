@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Cài đặt", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Cài đặt", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Bảng điều khiển", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Bảo mật...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

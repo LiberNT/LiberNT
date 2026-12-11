@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Beállítások", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Beállítások", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Vezérlőpult", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Biztonság...", IDM_SECURITY, MFT_STRING, MFS_ENABLED
