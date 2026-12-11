@@ -994,7 +994,8 @@ UserDisplayTopologyChanged(VOID)
 }
 
 static VOID
-UserDisplayChangeDone(VOID);
+UserDisplayChangeDone(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain);
 
 static BOOL
 UserDetachDisplaysRearranged(
@@ -1091,14 +1092,33 @@ UserDetachDisplay(
     UserDetachMonitor((HDEV)ppdevDisplay);
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevRemaining, (HDEV)ppdevGlobal);
-    UserDisplayChangeDone();
+    UserDisplayChangeDone(NULL);
     UserMoveWindowsOntoMonitors(phwndStranded);
     return TRUE;
 }
 
+static PPDEVOBJ
+UserMainDisplayAtOrigin(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
+{
+    RECTL rcl;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; pgdMain != NULL && gpmdev->cDev > 1 && i < gpmdev->cDev; i++)
+    {
+        if (gpmdev->dev[i].ppdev->pGraphicsDevice != pgdMain)
+            continue;
+        MultiDisplayRect(gpmdev->dev[i].ppdev, &rcl);
+        return rcl.left == 0 && rcl.top == 0 ? gpmdev->dev[i].ppdev : NULL;
+    }
+    return NULL;
+}
+
 /* The displays of the desktop changed: update its monitors, metrics and window, and tell the applications */
 static VOID
-UserDisplayChangeDone(VOID)
+UserDisplayChangeDone(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
     PPDEVOBJ ppdevPrimary;
     RECTL rclPrimary;
@@ -1116,7 +1136,9 @@ UserDisplayChangeDone(VOID)
     }
     else
     {
-        ppdevPrimary = MultiPrimaryDisplay(gpmdev);
+        ppdevPrimary = UserMainDisplayAtOrigin(pgdMain);
+        if (ppdevPrimary == NULL)
+            ppdevPrimary = MultiPrimaryDisplay(gpmdev);
         MultiDisplayRect(ppdevPrimary, &rclPrimary);
         if (rclPrimary.left == 0 && rclPrimary.top == 0)
         {
@@ -1136,7 +1158,8 @@ static BOOL
 UserSwitchMultiDisplayMode(
     _In_ ULONG cDisplays,
     _In_reads_(cDisplays) PPDEVOBJ *appdev,
-    _In_reads_(cDisplays) PDEVMODEW *apdm)
+    _In_reads_(cDisplays) PDEVMODEW *apdm,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
     PVOID pvOldCursor;
     BOOL bSuccess;
@@ -1152,7 +1175,7 @@ UserSwitchMultiDisplayMode(
     IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
-    UserDisplayChangeDone();
+    UserDisplayChangeDone(pgdMain);
     return TRUE;
 }
 
@@ -1183,7 +1206,7 @@ UserAttachDisplay(
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevGlobal, (HDEV)gpmdev->dev[0].ppdev);
     UserAttachMonitor((HDEV)ppdevDisplay);
-    UserDisplayChangeDone();
+    UserDisplayChangeDone(NULL);
     return TRUE;
 }
 
@@ -1285,7 +1308,7 @@ UserChangeDisplayTopology(
     if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && !bCurrent)
     {
         if (ppdev == NULL ? !UserAttachDisplay(pGraphicsDevice, newDevMode)
-                          : !UserSwitchMultiDisplayMode(1, &ppdev, &newDevMode))
+                          : !UserSwitchMultiDisplayMode(1, &ppdev, &newDevMode, NULL))
             lResult = DISP_CHANGE_RESTART;
     }
     if (ppdev != NULL)
@@ -1346,12 +1369,27 @@ typedef struct _STORED_DISPLAY
     DEVMODEW dm;
 } STORED_DISPLAY;
 
+/* Of displays duplicated at the origin, the one the caller names first is main */
+static VOID
+UserKeepMainDisplay(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain,
+    _In_ DWORD flags)
+{
+    if (!(flags & (CDS_TEST | CDS_NORESET)) && pgdMain != NULL &&
+        !(pgdMain->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && UserMainDisplayAtOrigin(pgdMain) != NULL)
+    {
+        UserDisplayChangeDone(pgdMain);
+        ASSERT(pgdMain->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    }
+}
+
 /* Displays that all stay on the desktop take their new modes and positions together, with one notification */
 static BOOL
 UserSwitchDesktopDisplays(
     _In_reads_(cStored) const STORED_DISPLAY *aStored,
     _In_ ULONG cStored,
     _In_ DWORD flags,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain,
     _Out_ PLONG plResult)
 {
     PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS], appdevChanged[MULTI_LAYOUT_MAX_DISPLAYS];
@@ -1404,10 +1442,12 @@ UserSwitchDesktopDisplays(
     }
     ASSERT(cChanged <= cStored);
     if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && cChanged != 0 &&
-        !UserSwitchMultiDisplayMode(cChanged, appdevChanged, apdmChanged))
+        !UserSwitchMultiDisplayMode(cChanged, appdevChanged, apdmChanged, pgdMain))
     {
         lResult = DISP_CHANGE_RESTART;
     }
+    if (lResult == DISP_CHANGE_SUCCESSFUL)
+        UserKeepMainDisplay(pgdMain, flags);
     for (i = 0; i < cStored; i++)
     {
         if (apdm[i] != NULL)
@@ -1423,7 +1463,8 @@ static LONG
 UserApplyDisplaySettings(
     _Inout_updates_(cStored) STORED_DISPLAY *aStored,
     _In_ ULONG cStored,
-    _In_ DWORD flags)
+    _In_ DWORD flags,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
     RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
     ULONG aiAttached[MULTI_LAYOUT_MAX_DISPLAYS], aPass[MULTI_LAYOUT_MAX_DISPLAYS];
@@ -1457,7 +1498,7 @@ UserApplyDisplaySettings(
             aStored[aiAttached[i]].dm.dmFields |= DM_POSITION;
         }
     }
-    if (UserSwitchDesktopDisplays(aStored, cStored, flags, &lResult))
+    if (UserSwitchDesktopDisplays(aStored, cStored, flags, pgdMain, &lResult))
         return lResult;
 
     /* Displays join the desktop before the others move or leave, so that the main display can hand over to them */
@@ -1477,6 +1518,8 @@ UserApplyDisplaySettings(
                 lResult = lDisplay;
         }
     }
+    if (lResult == DISP_CHANGE_SUCCESSFUL)
+        UserKeepMainDisplay(pgdMain, flags);
     return lResult;
 }
 
@@ -1520,7 +1563,8 @@ UserApplyStoredDisplaySettings(
             continue;
         }
         if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &pStored->dm)) ||
-            (pStored->dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
+            (pStored->dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT) ||
+            pStored->dm.dmPelsWidth == 0 || pStored->dm.dmPelsHeight == 0)
         {
             RtlZeroMemory(&pStored->dm, sizeof(pStored->dm));
             pStored->dm.dmSize = sizeof(pStored->dm);
@@ -1530,7 +1574,7 @@ UserApplyStoredDisplaySettings(
         pStored->bAttach = TRUE;
         cStored++;
     }
-    lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY);
+    lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY, NULL);
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
 }
@@ -2162,12 +2206,12 @@ UserSetSuppliedDisplayConfig(
     const UINT32 iNoMode = (flags & SDC_VIRTUAL_MODE_AWARE) ? DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID
                                                             : DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
     STORED_DISPLAY *aStored;
-    PGRAPHICS_DEVICE pGraphicsDevice;
+    PGRAPHICS_DEVICE pGraphicsDevice, pgdMain = NULL;
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
     LUID AdapterLuid;
     ULONG VidPnSourceId, i, cStored = 0;
-    UINT32 iPath, iMode, cActive = 0, cMatched = 0;
+    UINT32 iPath, iMode, cActive = 0, cMatched = 0, iMainPath = MAXUINT32;
     LONG lRet = ERROR_SUCCESS, lResult;
 
     ASSERT(gpmdev != NULL);
@@ -2240,6 +2284,12 @@ UserSetSuppliedDisplayConfig(
             {
                 UserSourceModeToDevmode(&aModes[iMode].sourceMode, &pStored->dm);
             }
+            if ((pStored->dm.dmFields & DM_POSITION) && pStored->dm.dmPosition.x == 0 && pStored->dm.dmPosition.y == 0 &&
+                (UINT32)(pPath - aPaths) < iMainPath)
+            {
+                iMainPath = (UINT32)(pPath - aPaths);
+                pgdMain = pGraphicsDevice;
+            }
             pStored->bAttach = TRUE;
             cStored++;
         }
@@ -2251,7 +2301,8 @@ UserSetSuppliedDisplayConfig(
     if (lRet == ERROR_SUCCESS)
     {
         lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST :
-                                                             (flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0);
+                                                             (flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0,
+                                           pgdMain);
         if (lResult == DISP_CHANGE_BADMODE)
             lRet = ERROR_BAD_CONFIGURATION;
         else if (lResult != DISP_CHANGE_SUCCESSFUL && lResult != DISP_CHANGE_RESTART)

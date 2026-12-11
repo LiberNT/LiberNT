@@ -114,9 +114,10 @@ DisplayConfigCollectPaths(
     DISPLAYCONFIG_LOCAL_PATH *Paths,
     UINT32 Capacity)
 {
+    DISPLAYCONFIG_LOCAL_PATH Main;
     DISPLAY_DEVICEW Device;
     DWORD Index;
-    UINT32 Count = 0;
+    UINT32 Count = 0, Primary = 0;
 
     for (Index = 0; Count < Capacity; Index++)
     {
@@ -139,7 +140,16 @@ DisplayConfigCollectPaths(
         if (!DisplayConfigResolveAdapter(Path))
             return -1;
         Path->Active = TRUE;
+        if (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+            Primary = Count;
         Count++;
+    }
+    /* Paths come in priority order, and the main display is the most important */
+    if (Primary != 0)
+    {
+        Main = Paths[Primary];
+        memmove(&Paths[1], &Paths[0], Primary * sizeof(*Paths));
+        Paths[0] = Main;
     }
     return (int)Count;
 }

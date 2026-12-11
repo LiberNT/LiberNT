@@ -421,6 +421,78 @@ Done:
         ok(SelfTest(Path, L"duplicate") == ERROR_SUCCESS, "duplicating the displays again failed\n");
 }
 
+static DWORD
+DisplayFlags(PCWSTR Name)
+{
+    DISPLAY_DEVICEW Device;
+    DWORD Index;
+
+    for (Index = 0;; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            return 0;
+        if (!lstrcmpiW(Device.DeviceName, Name))
+            return Device.StateFlags;
+    }
+}
+
+static void
+TestMainOfDuplicated(void)
+{
+    WCHAR Path[MAX_PATH], Arguments[16], Main[CCHDEVICENAME] = L"", Other[CCHDEVICENAME] = L"";
+    UINT Numbers[ARRANGE_MAX_DISPLAYS], MainNumber = 0, OtherNumber = 0;
+    DISPLAY_DEVICEW Device;
+    ULONG Count, Attached = 0;
+    BOOL Duplicated;
+    DWORD Index;
+
+    GetWindowsDirectoryW(Path, ARRAYSIZE(Path));
+    lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
+    Count = DesktopNumbers(Numbers, &Duplicated);
+    if (Count < 2 || !Duplicated)
+    {
+        skip("no duplicated displays\n");
+        return;
+    }
+    for (Index = 0; Attached < Count; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || (Device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER))
+            continue;
+        if ((Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && MainNumber == 0)
+        {
+            lstrcpynW(Main, Device.DeviceName, ARRAYSIZE(Main));
+            MainNumber = Numbers[Attached];
+        }
+        else if (OtherNumber == 0)
+        {
+            lstrcpynW(Other, Device.DeviceName, ARRAYSIZE(Other));
+            OtherNumber = Numbers[Attached];
+        }
+        Attached++;
+    }
+    ok(MainNumber != 0 && OtherNumber != 0, "no main display beside another one among the duplicated displays\n");
+    if (MainNumber == 0 || OtherNumber == 0)
+        return;
+
+    wsprintfW(Arguments, L"main %u", OtherNumber);
+    ok(SelfTest(Path, Arguments) == ERROR_SUCCESS, "making display %u main failed\n", OtherNumber);
+    ok(DisplayFlags(Other) & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls, display %u, did not become the main display\n", Other,
+       OtherNumber);
+    DesktopNumbers(Numbers, &Duplicated);
+    ok(Duplicated, "the displays are no longer duplicated\n");
+
+    wsprintfW(Arguments, L"main %u", MainNumber);
+    ok(SelfTest(Path, Arguments) == ERROR_SUCCESS, "making display %u main again failed\n", MainNumber);
+    ok(DisplayFlags(Main) & DISPLAY_DEVICE_PRIMARY_DEVICE, "%ls, display %u, did not become the main display again\n", Main,
+       MainNumber);
+}
+
 START_TEST(ArrangeControl)
 {
     WNDCLASSW Class;
@@ -451,4 +523,5 @@ START_TEST(ArrangeControl)
     DestroyWindow(Parent);
 
     TestSettingsPage();
+    TestMainOfDuplicated();
 }
