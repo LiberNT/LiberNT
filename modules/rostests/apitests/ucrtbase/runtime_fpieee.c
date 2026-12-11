@@ -68,6 +68,7 @@ static int SingleFixResultMode;
 static int DoubleFixResultMode;
 static int DoubleFractionFixResultMode;
 static int ConvertFixResultMode;
+static int CompareFixResultMode;
 static int RawRecordMode;
 static int FirstRecordMode;
 static int SecondRecordMode;
@@ -173,6 +174,14 @@ static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
                 memcpy((unsigned char *)Record + FPIEEE_RESULT_VALUE_OFFSET, &FixedResult, sizeof(FixedResult));
                 memcpy((unsigned char *)Record + FPIEEE_RESULT_FLAGS_OFFSET, &ResultFlags, sizeof(ResultFlags));
             }
+            else if (CompareFixResultMode)
+            {
+                unsigned int FixedResult = (unsigned int)(CompareFixResultMode - 1);
+                unsigned int ResultFlags = 1 | (_FpFormatCompare << 1);
+
+                memcpy((unsigned char *)Record + FPIEEE_RESULT_VALUE_OFFSET, &FixedResult, sizeof(FixedResult));
+                memcpy((unsigned char *)Record + FPIEEE_RESULT_FLAGS_OFFSET, &ResultFlags, sizeof(ResultFlags));
+            }
             else if (ConvertMode)
             {
                 Record->Result.Format = _FpFormatI32;
@@ -247,6 +256,138 @@ static void TriggerX87DivideByZero(void)
                          : [left] "m" (Left), [right] "m" (Right)
                          : "memory");
 #else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerScalarCompareSingleInvalid(int Unordered, int QuietNan, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Destination = 0x111111113fc00000ULL;
+    static volatile unsigned int SignalingNanSource = 0x7f800001U;
+    static volatile unsigned int QuietNanSource = 0x7fc00001U;
+    const volatile unsigned int *Source = QuietNan ? &QuietNanSource : &SignalingNanSource;
+
+    if (Memory)
+    {
+        if (Unordered)
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "xorl %%eax, %%eax\n\t"
+                                 "incl %%eax\n\t"
+                                 "ucomiss %[source], %%xmm0\n\t"
+                                 "pushfq\n\t"
+                                 "popq %%rax\n\t"
+                                 "movq %%rax, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (Destination), [source] "m" (*Source)
+                                 : "rax", "xmm0", "memory", "cc");
+        else
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "xorl %%eax, %%eax\n\t"
+                                 "incl %%eax\n\t"
+                                 "comiss %[source], %%xmm0\n\t"
+                                 "pushfq\n\t"
+                                 "popq %%rax\n\t"
+                                 "movq %%rax, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (Destination), [source] "m" (*Source)
+                                 : "rax", "xmm0", "memory", "cc");
+    }
+    else if (Unordered)
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movss %[source], %%xmm1\n\t"
+                             "xorl %%eax, %%eax\n\t"
+                             "incl %%eax\n\t"
+                             "ucomiss %%xmm1, %%xmm0\n\t"
+                             "pushfq\n\t"
+                             "popq %%rax\n\t"
+                             "movq %%rax, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination), [source] "m" (*Source)
+                             : "rax", "xmm0", "xmm1", "memory", "cc");
+    else
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movss %[source], %%xmm1\n\t"
+                             "xorl %%eax, %%eax\n\t"
+                             "incl %%eax\n\t"
+                             "comiss %%xmm1, %%xmm0\n\t"
+                             "pushfq\n\t"
+                             "popq %%rax\n\t"
+                             "movq %%rax, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination), [source] "m" (*Source)
+                             : "rax", "xmm0", "xmm1", "memory", "cc");
+#else
+    (void)Unordered;
+    (void)QuietNan;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerScalarCompareDoubleInvalid(int Unordered, int QuietNan, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Destination = 0x3ff8000000000000ULL;
+    static volatile unsigned long long SignalingNanSource = 0x7ff0000000000001ULL;
+    static volatile unsigned long long QuietNanSource = 0x7ff8000000000001ULL;
+    const volatile unsigned long long *Source = QuietNan ? &QuietNanSource : &SignalingNanSource;
+
+    if (Memory)
+    {
+        if (Unordered)
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "xorl %%eax, %%eax\n\t"
+                                 "incl %%eax\n\t"
+                                 "ucomisd %[source], %%xmm0\n\t"
+                                 "pushfq\n\t"
+                                 "popq %%rax\n\t"
+                                 "movq %%rax, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (Destination), [source] "m" (*Source)
+                                 : "rax", "xmm0", "memory", "cc");
+        else
+            __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                                 "xorl %%eax, %%eax\n\t"
+                                 "incl %%eax\n\t"
+                                 "comisd %[source], %%xmm0\n\t"
+                                 "pushfq\n\t"
+                                 "popq %%rax\n\t"
+                                 "movq %%rax, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (Destination), [source] "m" (*Source)
+                                 : "rax", "xmm0", "memory", "cc");
+    }
+    else if (Unordered)
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movsd %[source], %%xmm1\n\t"
+                             "xorl %%eax, %%eax\n\t"
+                             "incl %%eax\n\t"
+                             "ucomisd %%xmm1, %%xmm0\n\t"
+                             "pushfq\n\t"
+                             "popq %%rax\n\t"
+                             "movq %%rax, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination), [source] "m" (*Source)
+                             : "rax", "xmm0", "xmm1", "memory", "cc");
+    else
+        __asm__ __volatile__("movsd %[destination], %%xmm0\n\t"
+                             "movsd %[source], %%xmm1\n\t"
+                             "xorl %%eax, %%eax\n\t"
+                             "incl %%eax\n\t"
+                             "comisd %%xmm1, %%xmm0\n\t"
+                             "pushfq\n\t"
+                             "popq %%rax\n\t"
+                             "movq %%rax, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination), [source] "m" (*Source)
+                             : "rax", "xmm0", "xmm1", "memory", "cc");
+#else
+    (void)Unordered;
+    (void)QuietNan;
+    (void)Memory;
     StoreDivideSinkBits(0);
 #endif
 }
@@ -6959,6 +7100,10 @@ START_TEST(runtime_fpieee_child)
     DoubleFixResultMode = Mode != NULL && strstr(Mode, "sdfix") != NULL;
     DoubleFractionFixResultMode = Mode != NULL && strstr(Mode, "sdfracfix") != NULL;
     ConvertFixResultMode = Mode != NULL && ConvertMode && strstr(Mode, "fix") != NULL;
+    CompareFixResultMode = Mode != NULL && strstr(Mode, "cmpfixun") != NULL ? 4 :
+                           Mode != NULL && strstr(Mode, "cmpfixlt") != NULL ? 3 :
+                           Mode != NULL && strstr(Mode, "cmpfixgt") != NULL ? 2 :
+                           Mode != NULL && strstr(Mode, "cmpfixeq") != NULL ? 1 : 0;
     RawRecordMode = Mode != NULL && strstr(Mode, "raw") != NULL;
     FirstRecordMode = Mode != NULL && strstr(Mode, "firstrec") != NULL;
     SecondRecordMode = Mode != NULL && strstr(Mode, "secondrec") != NULL;
@@ -6991,6 +7136,16 @@ START_TEST(runtime_fpieee_child)
         else if (strstr(Mode, "x87") != NULL)
         {
             TriggerX87AddInexact(strstr(Mode, "unmask") != NULL);
+        }
+        else if (strstr(Mode, "comis") != NULL)
+        {
+            int Unordered = strstr(Mode, "ucomis") != NULL;
+            int QuietNan = strstr(Mode, "qnan") != NULL;
+
+            if (strstr(Mode, "comiss") != NULL || strstr(Mode, "ucomiss") != NULL)
+                TriggerScalarCompareSingleInvalid(Unordered, QuietNan, MemoryMode);
+            else
+                TriggerScalarCompareDoubleInvalid(Unordered, QuietNan, MemoryMode);
         }
         else if (ConvertMode)
         {
@@ -9240,6 +9395,22 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "sqrtssrexmeminvalidresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:c0000000:0:0:0:0:0:0:1111111100000000:0;");
     RunFpieeeCase(ExePath, "sqrtssrexmemsnaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:5:10:18:10:1:0:7f800001:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtssrexmemsnaninvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:5:10:18:10:1:0:7f800001:0:0:0:0:0:0:1111111100000000:0;");
+    RunFpieeeCase(ExePath, "comissinvalidrawexecute", "raw:c0000090:0:0:1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "comissinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comissqnaninvalidrawexecute", "raw:c0000090:0:0:1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100c07f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "ucomissqnaninvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:247:0;");
+    RunFpieeeCase(ExePath, "ucomissinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "memcomissinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comissinvalidcmpfixeqrawresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comissinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comisdinvalidrawexecute", "raw:c0000090:0:0:1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "comisdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comisdqnaninvalidrawexecute", "raw:c0000090:0:0:1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "ucomisdqnaninvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:247:0;");
+    RunFpieeeCase(ExePath, "ucomisdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "memcomisdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comisdinvalidcmpfixeqrawresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
+    RunFpieeeCase(ExePath, "comisdinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:202:0;");
     RunFpieeeCase(ExePath, "minssinvalidrawexecute", "raw:c0000090:0:0:1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "minssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
     RunFpieeeCase(ExePath, "maxssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:200500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
