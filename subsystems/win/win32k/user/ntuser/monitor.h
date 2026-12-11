@@ -21,6 +21,7 @@ typedef struct _MONITOR
     SHORT   cFullScreen;
     SHORT   cWndStack;
     HDEV    hDev;
+    UINT    Dpi;
 } MONITOR, *PMONITOR;
 
 NTSTATUS NTAPI UserAttachMonitor(IN HDEV hDev);
@@ -37,5 +38,7 @@ UINT NTAPI UserGetMonitorRects(PRECTL,UINT);
 UINT NTAPI UserGetMonitorWorkRects(PRECT,PRECT,UINT);
 BOOL NTAPI UserGetSnapWorkArea(POINT,LONG,PRECT);
 PMONITOR NTAPI UserMonitorFromDevice(PCWSTR,const RECT*);
+VOID NTAPI UserLoadMonitorDpis(VOID);
+BOOL NTAPI UserSetMonitorDpi(PMONITOR,UINT);
 
 /* EOF */

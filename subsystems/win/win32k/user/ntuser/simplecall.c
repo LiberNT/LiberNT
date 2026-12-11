@@ -829,6 +829,22 @@ NtUserCallTwoParam(
             break;
         }
 
+        case TWOPARAM_ROUTINE_ROS_GETMONITORDPI:
+        {
+            PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
+
+            Ret = Monitor != NULL ? Monitor->Dpi : 0;
+            break;
+        }
+
+        case TWOPARAM_ROUTINE_ROS_SETMONITORDPI:
+        {
+            PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
+
+            Ret = Monitor != NULL && UserSetMonitorDpi(Monitor, (UINT)Param2);
+            break;
+        }
+
         case TWOPARAM_ROUTINE_ROS_QUERYMENU:
         {
             PMENU Menu = UserGetMenuObject((HMENU)Param1);

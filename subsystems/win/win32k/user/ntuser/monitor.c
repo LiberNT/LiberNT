@@ -129,6 +129,93 @@ UserGetMonitorFromHDev(HDEV hDev)
     return pMonitor;
 }
 
+#define MONITOR_DPI_KEY L"Control Panel\\Desktop\\PerMonitorSettings"
+
+static BOOL
+IntGetMonitorDpiKey(
+    _In_ PMONITOR pMonitor,
+    _Out_writes_(cchKey) PWSTR pwszKey,
+    _In_ SIZE_T cchKey)
+{
+    PPDEVOBJ ppdev = (PPDEVOBJ)pMonitor->hDev;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    VIDEO_MONITOR_DEVICE MonitorDevice;
+    WCHAR awcHardwareId[64];
+    PCWSTR pwszDisplay, pwszModel = L"Default_Monitor";
+    ULONG cbHardwareId = 0;
+
+    if (ppdev == NULL || ppdev->pGraphicsDevice == NULL)
+        return FALSE;
+    pGraphicsDevice = ppdev->pGraphicsDevice;
+    pwszDisplay = pGraphicsDevice->szWinDeviceName;
+    if (wcsncmp(pwszDisplay, L"\\\\.\\", 4) == 0)
+        pwszDisplay += 4;
+    RtlZeroMemory(awcHardwareId, sizeof(awcHardwareId));
+    if (EngpReferenceMonitorDevice(pGraphicsDevice, 0, &MonitorDevice))
+    {
+        if (NT_SUCCESS(IoGetDeviceProperty(MonitorDevice.pdo, DevicePropertyHardwareID, sizeof(awcHardwareId) - sizeof(WCHAR),
+                                           awcHardwareId, &cbHardwareId)) &&
+            awcHardwareId[0] != UNICODE_NULL)
+        {
+            pwszModel = wcschr(awcHardwareId, L'\\') != NULL ? wcschr(awcHardwareId, L'\\') + 1 : awcHardwareId;
+        }
+        ObDereferenceObject(MonitorDevice.pdo);
+    }
+    /* TODO: tell identical monitors on one output apart by their EDID serial number */
+    return NT_SUCCESS(RtlStringCchPrintfW(pwszKey, cchKey, L"%ws_%ws", pwszModel, pwszDisplay));
+}
+
+static VOID
+IntLoadMonitorDpi(
+    _Inout_ PMONITOR pMonitor)
+{
+    WCHAR awcKey[160];
+    DWORD dwDpi;
+
+    pMonitor->Dpi = UserGetSystemDpi();
+    if (IntGetMonitorDpiKey(pMonitor, awcKey, RTL_NUMBER_OF(awcKey)) &&
+        RegReadUserSetting(MONITOR_DPI_KEY, awcKey, REG_DWORD, &dwDpi, sizeof(dwDpi)) &&
+        dwDpi >= USER_SYSTEM_DPI_MIN && dwDpi <= USER_SYSTEM_DPI_MAX)
+    {
+        pMonitor->Dpi = dwDpi;
+    }
+    ASSERT(pMonitor->Dpi >= USER_SYSTEM_DPI_MIN && pMonitor->Dpi <= USER_SYSTEM_DPI_MAX);
+}
+
+VOID
+NTAPI
+UserLoadMonitorDpis(VOID)
+{
+    PMONITOR pMonitor;
+
+    for (pMonitor = gMonitorList; pMonitor != NULL; pMonitor = pMonitor->pMonitorNext)
+        IntLoadMonitorDpi(pMonitor);
+}
+
+BOOL
+NTAPI
+UserSetMonitorDpi(
+    _Inout_ PMONITOR pMonitor,
+    _In_ UINT Dpi)
+{
+    WCHAR awcKey[160];
+    DWORD dwDpi = Dpi;
+
+    if (Dpi < USER_SYSTEM_DPI_MIN || Dpi > USER_SYSTEM_DPI_MAX)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IntGetMonitorDpiKey(pMonitor, awcKey, RTL_NUMBER_OF(awcKey)) ||
+        !RegWriteUserSetting(MONITOR_DPI_KEY, awcKey, REG_DWORD, &dwDpi, sizeof(dwDpi)))
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    pMonitor->Dpi = Dpi;
+    return TRUE;
+}
+
 /* UserAttachMonitor
  *
  * Creates a new MONITOR and appends it to the list of monitors.
@@ -176,6 +263,7 @@ UserAttachMonitor(IN HDEV hDev)
     }
 
     UserUpdateMonitorSize(hDev);
+    IntLoadMonitorDpi(pMonitor);
 
     return STATUS_SUCCESS;
 }
