@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF",
+                "Email": "arif.ing@outlook.com"
+            }
+        ],
+        "Category": "",
+        "Description": "LiberNT default: the Earzu layout in the LiberNT dark palette",
+        "Id": "org.libernt.default",
+        "License": "GPL-2.0-or-later",
+        "Name": "LiberNT Dark",
+        "Version": "26.11"
+    },
+    "X-Plasma-APIVersion": "2"
+}

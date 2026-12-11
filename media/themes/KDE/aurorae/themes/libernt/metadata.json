@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF",
+                "Email": "arif.ing@outlook.com"
+            }
+        ],
+        "Category": "",
+        "Description": "LiberNT default window decoration",
+        "Id": "libernt",
+        "License": "GPL-2.0-or-later",
+        "Name": "LiberNT Dark",
+        "Version": "26.11"
+    }
+}

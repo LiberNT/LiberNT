@@ -19,7 +19,7 @@ records the icon name, design size, file and SHA-256 of each one.
 | Desktop | `places/user-teal-home` | shell32.dll, -35 |
 | User's Files | `places/user-yellow-home` | windows.storage.dll, -123 |
 | Control Panel | `places/folder-blue-development` | shell32.dll, -137 |
-| Read Me | `mimetypes/text-x-readme` | shell32.dll, -152 |
+| Text document | `mimetypes/text-x-generic` | shell32.dll, -152 |
 | Documents | `places/folder-blue-documents` | shell32.dll, -235; mydocs.dll, 100 |
 | Pictures | `places/folder-cyan-pictures` | shell32.dll, -236; mydocs.dll, 101 |
 | Music | `places/folder-deeporange-music` | shell32.dll, -237 |
