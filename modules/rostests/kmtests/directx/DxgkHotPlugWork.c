@@ -218,6 +218,39 @@ static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
     ok_bool_false(DxgkHotPlugWorkCoreCommitAsksSupport(FALSE, FALSE), "an adapter that is not asked stays unasked");
 }
 
+static ULONG DxgkHotPlugWorkTestEnumNext(_In_reads_(Count) const ULONG *Ids, _In_ ULONG Count, _In_ ULONG Cursor)
+{
+    ULONG Index, Best = MAXULONG;
+    BOOLEAN HaveBest = FALSE;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (DxgkTargetEnumCoreCloser(Ids[Index], Cursor, HaveBest, Best))
+        {
+            Best = Ids[Index];
+            HaveBest = TRUE;
+        }
+    }
+    return HaveBest ? Best : MAXULONG;
+}
+
+static VOID DxgkHotPlugWorkTestTargetEnumCursor(VOID)
+{
+    const ULONG Before[] = { 0x104, 0x101, 0x103 };
+    const ULONG Arrived[] = { 0x100, 0x104, 0x101, 0x103 };
+    const ULONG Left[] = { 0x104, 0x103 };
+    ULONG Id;
+
+    Id = DxgkHotPlugWorkTestEnumNext(Before, RTL_NUMBER_OF(Before), 0);
+    ok_eq_ulong(Id, 0x101UL);
+    Id = DxgkHotPlugWorkTestEnumNext(Arrived, RTL_NUMBER_OF(Arrived), Id + 1);
+    ok_eq_ulong(Id, 0x103UL);
+    Id = DxgkHotPlugWorkTestEnumNext(Left, RTL_NUMBER_OF(Left), Id + 1);
+    ok_eq_ulong(Id, 0x104UL);
+    Id = DxgkHotPlugWorkTestEnumNext(Left, RTL_NUMBER_OF(Left), Id + 1);
+    ok_eq_ulong(Id, MAXULONG);
+}
+
 START_TEST(DxgkHotPlugWork)
 {
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
@@ -238,4 +271,5 @@ START_TEST(DxgkHotPlugWork)
     DxgkHotPlugWorkTestSourcePrimary();
     DxgkHotPlugWorkTestDisplayChangeNotice();
     DxgkHotPlugWorkTestConnectorChangeBeforeStart();
+    DxgkHotPlugWorkTestTargetEnumCursor();
 }

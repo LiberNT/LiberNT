@@ -226,7 +226,7 @@ DisplayConfigCollectInactivePaths(
     RXGK_TARGET_ENUM_PACKET Target;
     UINT32 Count = ActiveCount;
     ULONG Adapter;
-    UINT32 Output, Source;
+    UINT32 Cursor, Source;
 
     memset(&Enum, 0, sizeof(Enum));
     if (!NT_SUCCESS(D3DKMTEnumAdapters2(&Enum)) || Enum.NumAdapters == 0)
@@ -240,18 +240,18 @@ DisplayConfigCollectInactivePaths(
 
     for (Adapter = 0; Adapter < Enum.NumAdapters; Adapter++)
     {
-        for (Output = 0; ; Output++)
+        for (Cursor = 0; ; Cursor = Target.VidPnTargetId + 1)
         {
             memset(&Target, 0, sizeof(Target));
             Target.Size = sizeof(Target);
             Target.Version = RXGK_TARGET_ENUM_VERSION_1;
-            Target.Index = Output;
+            Target.Index = Cursor;
             memset(&Escape, 0, sizeof(Escape));
             Escape.hAdapter = Adapters[Adapter].hAdapter;
             Escape.Type = (D3DKMT_ESCAPETYPE)RXGK_ESCAPE_TARGET_ENUM;
             Escape.pPrivateDriverData = &Target;
             Escape.PrivateDriverDataSize = sizeof(Target);
-            if (!NT_SUCCESS(D3DKMTEscape(&Escape)))
+            if (!NT_SUCCESS(D3DKMTEscape(&Escape)) || Target.VidPnTargetId < Cursor || Target.VidPnTargetId == ~0U)
                 break;
             if (DisplayConfigTargetIsActive(Paths, ActiveCount, Adapters[Adapter].AdapterLuid, Target.VidPnTargetId))
                 continue;

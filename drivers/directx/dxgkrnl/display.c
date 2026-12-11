@@ -2629,7 +2629,6 @@ DxgkTargetEnumEscape(
     D3DKMDT_HVIDPN hVidPn;
     PDXGKP_VIDPN VidPn;
     PLIST_ENTRY Entry;
-    ULONG Index = 0;
     KIRQL OldIrql;
     SIZE_T PathIndex;
 
@@ -2655,10 +2654,10 @@ DxgkTargetEnumEscape(
 
         if (!Child->Present || Child->Joined || Child->Descriptor.ChildDeviceType != TypeVideoOutput)
             continue;
-        if (Index++ == Packet->Index)
+        if (DxgkTargetEnumCoreCloser(Child->Descriptor.ChildUid, Packet->Index, Target != NULL,
+                                     Target != NULL ? Target->Descriptor.ChildUid : 0))
         {
             Target = Child;
-            break;
         }
     }
     if (Target != NULL)
