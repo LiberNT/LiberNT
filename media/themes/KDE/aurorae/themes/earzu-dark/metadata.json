@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF",
+                "Email": "arif.ing@outlook.com"
+            }
+        ],
+        "Category": "",
+        "Description": "LiberNT window decoration by Earzu Chan",
+        "Id": "earzu-dark",
+        "License": "GPL-2.0-or-later",
+        "Name": "Earzu Dark",
+        "Version": "26.11",
+        "Website": "https://liber.earzuchan.me/spec"
+    }
+}

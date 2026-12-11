@@ -1,0 +1,20 @@
+[kdeglobals][General]
+AccentColor=0,113,224
+ColorScheme=Earzu
+font=Segoe UI Variable Text,10
+
+[kdeglobals][KDE]
+widgetStyle=kvantum
+
+[Kvantum/kvantum.kvconfig][General]
+theme=Earzu
+
+[plasmarc][Theme]
+name=earzu
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=__aurorae__svg__earzu
+
+[LiberNT:Accent]
+Dark=121,186,255
