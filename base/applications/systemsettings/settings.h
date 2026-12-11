@@ -92,7 +92,9 @@ enum class PageId
 enum class ChoiceStyle
 {
     List,
-    Swatches
+    Swatches,
+    Gallery,
+    Segmented
 };
 
 enum class RowKind
@@ -261,11 +263,17 @@ struct SettingRow
     std::wstring Value;
     LPCWSTR Icon = NULL;
     HICON Image = NULL;
+    HBITMAP Picture = NULL;
+    std::vector<HBITMAP> Pictures;
     bool Enabled = true;
     bool Checked = false;
     bool Accent = false;
     bool Live = false;
     bool Bar = false;
+    bool Checkbox = false;
+    bool Flow = false;
+    int Lines = 0;
+    int Padding = 0;
     std::vector<std::wstring> Options;
     ChoiceStyle Style = ChoiceStyle::List;
     std::vector<COLORREF> Colors;
@@ -289,6 +297,8 @@ struct SettingGroup
 {
     std::wstring Title;
     std::wstring Footer;
+    bool Panel = false;
+    bool Heading = false;
     std::vector<SettingRow> Rows;
 };
 
@@ -344,6 +354,7 @@ public:
     bool Indexing;
     std::wstring Title;
     std::vector<SettingGroup> Groups;
+    int Width = 800;
 };
 
 typedef void (*PAGE_BUILD)(PageBuilder &page);

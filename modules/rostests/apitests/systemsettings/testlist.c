@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AddAccountMembership(void);
+extern void func_BackgroundGallery(void);
 extern void func_ContentScrollBar(void);
 extern void func_RemoteDesktopPage(void);
 extern void func_SettingsCaption(void);
@@ -13,8 +14,8 @@ extern void func_SettingsCrumbs(void);
 extern void func_SettingsGlassBand(void);
 extern void func_SettingsGlassText(void);
 extern void func_SettingsDefaultBand(void);
-extern void func_SettingsHero(void);
 extern void func_SettingsEarzuText(void);
+extern void func_SettingsHero(void);
 extern void func_SettingsControls(void);
 extern void func_SettingsNavSelection(void);
 extern void func_SettingsRows(void);
@@ -28,6 +29,7 @@ extern void func_SystemPage(void);
 const struct test winetest_testlist[] =
 {
     { "AddAccountMembership", func_AddAccountMembership },
+    { "BackgroundGallery", func_BackgroundGallery },
     { "ContentScrollBar", func_ContentScrollBar },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
     { "SettingsCaption", func_SettingsCaption },
@@ -39,9 +41,9 @@ const struct test winetest_testlist[] =
     { "SettingsGlassBand", func_SettingsGlassBand },
     { "SettingsGlassText", func_SettingsGlassText },
     { "SettingsDefaultBand", func_SettingsDefaultBand },
+    { "SettingsEarzuText", func_SettingsEarzuText },
     { "SettingsHero", func_SettingsHero },
     { "SettingsControls", func_SettingsControls },
-    { "SettingsEarzuText", func_SettingsEarzuText },
     { "SettingsNavSelection", func_SettingsNavSelection },
     { "SettingsRows", func_SettingsRows },
     { "ThemeChoice", func_ThemeChoice },

@@ -394,6 +394,7 @@ MenuMouse(HWND Menu, UINT Message, LONG X, LONG Y)
     RECT Window;
 
     GetWindowRect(Menu, &Window);
+    SetCursorPos(X, Y);
     SendMessageW(Menu, Message, Message == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(X - Window.left, Y - Window.top));
 }
 
@@ -407,22 +408,49 @@ TestMenu(VOID)
     BOOL Animate = TRUE;
     COLORREF Card, Body, Ring, Hot, Pressed;
     LONG Left, Top, Item, Middle, Other;
-    INT Checked, Chosen;
+    INT Checked, Chosen, Count = 0;
+    WCHAR Measure[4] = L"";
     UINT i;
 
-    if (!OpenSettings(L"ms-settings:personalization-background", &Settings))
+    GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, Measure, _countof(Measure));
+    if (!OpenSettings(L"ms-settings:regionformatting", &Settings))
         goto Done;
     Found.Parent = Settings.Window;
     Found.Class = L"ComboBox";
     EnumChildWindows(Settings.Window, FindControls, (LPARAM)&Found);
-    for (i = 0; i < Found.Count; i++)
+    for (i = 0; i < Found.Count && !Select; i++)
     {
-        if (SendMessageW(Found.Item[i], CB_GETCOUNT, 0, 0) == 5)
+        WCHAR First[64] = L"";
+
+        if (SendMessageW(Found.Item[i], CB_GETCOUNT, 0, 0) == 2 &&
+            SendMessageW(Found.Item[i], CB_GETLBTEXTLEN, 0, 0) < _countof(First) &&
+            SendMessageW(Found.Item[i], CB_GETLBTEXT, 0, (LPARAM)First) > 0 && !lstrcmpW(First, L"Metric"))
             Select = Found.Item[i];
     }
-    ok(Select != NULL, "The Background page shows no fit drop-down\n");
+    ok(Select != NULL, "The region page shows no measurement drop-down\n");
     if (!Select || Settings.Dpi != 96)
         goto Done;
+    Count = (INT)SendMessageW(Select, CB_GETCOUNT, 0, 0);
+    Checked = (INT)SendMessageW(Select, CB_GETCURSEL, 0, 0);
+    ok(Checked >= 0 && Checked < Count, "The measurement drop-down shows no current system: %d\n", Checked);
+    if (Checked < 0)
+        goto Done;
+    {
+        MONITORINFO Monitor = { sizeof(Monitor) };
+        HWND Bar = NULL;
+        UINT Step;
+
+        GetMonitorInfoW(MonitorFromWindow(Select, MONITOR_DEFAULTTONEAREST), &Monitor);
+        GetWindowRect(Select, &Box);
+        for (Step = 0; Step < 20 && Box.bottom + 4 + 4 + Count * 32 + 4 > Monitor.rcWork.bottom - 8; Step++)
+        {
+            while ((Bar = FindWindowExW(Settings.Window, Bar, L"ScrollBar", NULL)) != NULL)
+                SendMessageW(Settings.Window, WM_VSCROLL, SB_LINEDOWN, (LPARAM)Bar);
+            GetWindowRect(Select, &Box);
+        }
+        ok(Box.bottom + 4 + 4 + Count * 32 + 4 <= Monitor.rcWork.bottom - 8,
+           "The measurement drop-down could not be scrolled to where its menu opens below it\n");
+    }
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Animate, 0);
     SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)FALSE, 0);
     Leave(Select);
@@ -432,7 +460,7 @@ TestMenu(VOID)
     Item = Top + 4;
     Card = Pixel(Settings.Window, ClientBox(Settings.Window, Select).left - 4, ClientBox(Settings.Window, Select).top + 16);
     Checked = (INT)SendMessageW(Select, CB_GETCURSEL, 0, 0);
-    Other = (Checked + 1) % 5;
+    Other = (Checked + 1) % Count;
     Menu = OpenMenu(Select);
     ok(Menu != NULL && IsWindowVisible(Menu), "Opening the drop-down shows no menu flyout\n");
     ok(SendMessageW(Select, CB_GETDROPPEDSTATE, 0, 0) == TRUE, "The open drop-down does not report itself dropped\n");
@@ -440,6 +468,12 @@ TestMenu(VOID)
         goto Restore;
     ok(GetWindow(Menu, GW_OWNER) == Settings.Window && (GetWindowLongW(Menu, GWL_EXSTYLE) & WS_EX_LAYERED),
        "The menu flyout is not a layered window owned by Settings\n");
+    SendMessageW(Select, CB_SHOWDROPDOWN, FALSE, 0);
+    ok(SendMessageW(Select, CB_GETDROPPEDSTATE, 0, 0) == FALSE && SendMessageW(Select, CB_GETCURSEL, 0, 0) == Checked,
+       "Closing the menu without a choice changed the drop-down\n");
+    Menu = OpenMenu(Select);
+    if (!Menu)
+        goto Restore;
     Body = Screen(Left + 20, Top + 2);
     Ring = Mix(Body, RGB(255, 255, 255), 0x80);
     Hot = Mix(Body, RGB(0, 0, 0), 0x0B);
@@ -455,8 +489,8 @@ TestMenu(VOID)
     ok(Screen(Left + 20, Top) == Mix(Ring, RGB(255, 255, 255), 0xD9) && Screen(Left + 20, Top - 1) != Ring,
        "The menu's top edge reads 0x%06lx at %ld instead of 0x%06lx 4 below the drop-down\n", Screen(Left + 20, Top),
        Top, Mix(Ring, RGB(255, 255, 255), 0xD9));
-    ok(Screen(Left + 20, Top + 4 + 5 * 32 + 3) == Ring && Screen(Left + 20, Top + 4 + 5 * 32 + 4) != Ring,
-       "The menu does not end 4 below its five 32 pixel items\n");
+    ok(Screen(Left + 20, Top + 4 + Count * 32 + 3) == Ring && Screen(Left + 20, Top + 4 + Count * 32 + 4) != Ring,
+       "The menu does not end 4 below its %d 32 pixel items\n", Count);
     ok(Screen(Left + 6, Item + Checked * 32 + 16) == Hot,
        "The keyboard-opened menu does not highlight the checked item: 0x%06lx instead of 0x%06lx\n",
        Screen(Left + 6, Item + Checked * 32 + 16), Hot);
@@ -479,21 +513,10 @@ TestMenu(VOID)
     ok(Chosen == Other, "Clicking item %ld chose %d\n", Other, Chosen);
     ok(!FindWindowW(L"LiberNTSettingsMenu", NULL) && SendMessageW(Select, CB_GETDROPPEDSTATE, 0, 0) == FALSE,
        "The menu flyout stays open after a choice\n");
-    Menu = OpenMenu(Select);
-    if (Menu)
-    {
-        SendMessageW(Select, CB_SHOWDROPDOWN, FALSE, 0);
-        ok(SendMessageW(Select, CB_GETDROPPEDSTATE, 0, 0) == FALSE && SendMessageW(Select, CB_GETCURSEL, 0, 0) == Other,
-           "Closing the menu without a choice changed the drop-down\n");
-    }
 Restore:
-    Menu = FindWindowW(L"LiberNTSettingsMenu", NULL) ? FindWindowW(L"LiberNTSettingsMenu", NULL) : OpenMenu(Select);
-    if (Menu)
-    {
-        MenuMouse(Menu, WM_LBUTTONDOWN, Left + 40, Item + Checked * 32 + 16);
-        MenuMouse(Menu, WM_LBUTTONUP, Left + 40, Item + Checked * 32 + 16);
-    }
-    ok(SendMessageW(Select, CB_GETCURSEL, 0, 0) == Checked, "The fit could not be chosen back\n");
+    if (FindWindowW(L"LiberNTSettingsMenu", NULL))
+        SendMessageW(Select, CB_SHOWDROPDOWN, FALSE, 0);
+    SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, Measure);
     SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)Animate, 0);
 Done:
     CloseSettings(&Settings);

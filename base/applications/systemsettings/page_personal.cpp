@@ -21,6 +21,7 @@ extern "C"
 #define EXPLORER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
 #define ADVANCED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
 #define DESKTOP_KEY L"Control Panel\\Desktop"
+#define PERSONALIZATION_KEY L"Software\\LiberNT\\Personalization"
 
 static void
 NotifyCompositor()
@@ -291,16 +292,20 @@ struct WallpaperStyle
     UINT Name;
     LPCWSTR Style;
     LPCWSTR Tile;
+    DESKTOP_WALLPAPER_POSITION Position;
 };
 
 static const WallpaperStyle WallpaperStyles[] =
 {
-    { IDS_FIT_FILL, L"10", L"0" },
-    { IDS_FIT_FIT, L"6", L"0" },
-    { IDS_FIT_STRETCH, L"2", L"0" },
-    { IDS_FIT_TILE, L"0", L"1" },
-    { IDS_FIT_CENTER, L"0", L"0" },
+    { IDS_FIT_FILL, L"10", L"0", DWPOS_FILL },
+    { IDS_FIT_FIT, L"6", L"0", DWPOS_FIT },
+    { IDS_FIT_STRETCH, L"2", L"0", DWPOS_STRETCH },
+    { IDS_FIT_TILE, L"0", L"1", DWPOS_TILE },
+    { IDS_FIT_CENTER, L"0", L"0", DWPOS_CENTER },
+    { IDS_FIT_SPAN, L"22", L"0", DWPOS_SPAN },
 };
+
+static bool ShowAllWallpapers;
 
 static std::wstring
 CurrentWallpaper()
@@ -313,39 +318,91 @@ CurrentWallpaper()
 
 static void RefreshWallpaperAccent();
 
+static IDesktopWallpaper *
+DesktopWallpaperObject()
+{
+    IDesktopWallpaper *wallpaper = NULL;
+
+    if (FAILED(CoCreateInstance(CLSID_DesktopWallpaper, NULL, CLSCTX_ALL, IID_PPV_ARG(IDesktopWallpaper, &wallpaper))))
+        return NULL;
+    return wallpaper;
+}
+
 static void
 SetWallpaper(HWND owner, const std::wstring &path)
 {
-    if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)path.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
-        ShowError(owner, GetLastError());
+    IDesktopWallpaper *wallpaper = DesktopWallpaperObject();
+    HRESULT hr = wallpaper ? wallpaper->SetWallpaper(NULL, path.c_str()) : REGDB_E_CLASSNOTREG;
+
+    if (wallpaper)
+        wallpaper->Release();
+    if (FAILED(hr))
+        ShowError(owner, HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr);
     else
         RefreshWallpaperAccent();
 }
 
-static HICON
+static bool
+SlideshowActive()
+{
+    IDesktopWallpaper *wallpaper = DesktopWallpaperObject();
+    DESKTOP_SLIDESHOW_STATE state = (DESKTOP_SLIDESHOW_STATE)0;
+    bool active = wallpaper && SUCCEEDED(wallpaper->GetStatus(&state)) && (state & DSS_SLIDESHOW);
+
+    if (wallpaper)
+        wallpaper->Release();
+    return active;
+}
+
+static void
+StartSlideshow(HWND owner, const std::wstring &folder)
+{
+    IDesktopWallpaper *wallpaper = DesktopWallpaperObject();
+    IShellItem *item = NULL;
+    IShellItemArray *items = NULL;
+    HRESULT hr = wallpaper ? S_OK : REGDB_E_CLASSNOTREG;
+
+    if (SUCCEEDED(hr))
+        hr = SHCreateItemFromParsingName(folder.c_str(), NULL, IID_PPV_ARG(IShellItem, &item));
+    if (SUCCEEDED(hr))
+        hr = SHCreateShellItemArrayFromShellItem(item, IID_PPV_ARG(IShellItemArray, &items));
+    if (SUCCEEDED(hr))
+        hr = wallpaper->SetSlideshow(items);
+    if (items)
+        items->Release();
+    if (item)
+        item->Release();
+    if (wallpaper)
+        wallpaper->Release();
+    if (FAILED(hr))
+        ShowError(owner, HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr);
+    else
+        RefreshWallpaperAccent();
+}
+
+static bool
+LockScreenUsesWallpaper()
+{
+    DWORD value = 1, size = sizeof(value);
+
+    RegGetValueW(HKEY_CURRENT_USER, PERSONALIZATION_KEY, L"LockScreenUsesWallpaper", RRF_RT_REG_DWORD, NULL, &value, &size);
+    return value != 0;
+}
+
+static HBITMAP
 Thumbnail(const std::wstring &path, int size)
 {
     IShellItemImageFactory *factory = NULL;
     HBITMAP bitmap = NULL;
-    HICON icon = NULL;
     SIZE extent = { size, size };
 
     if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), NULL, IID_PPV_ARG(IShellItemImageFactory, &factory))))
     {
-        if (SUCCEEDED(factory->GetImage(extent, SIIGBF_BIGGERSIZEOK, &bitmap)))
-        {
-            ICONINFO info = { TRUE };
-            BITMAP data;
-            GetObjectW(bitmap, sizeof(data), &data);
-            info.hbmColor = bitmap;
-            info.hbmMask = CreateBitmap(data.bmWidth, data.bmHeight, 1, 1, NULL);
-            icon = CreateIconIndirect(&info);
-            DeleteObject(info.hbmMask);
-            DeleteObject(bitmap);
-        }
+        if (FAILED(factory->GetImage(extent, SIIGBF_BIGGERSIZEOK, &bitmap)))
+            bitmap = NULL;
         factory->Release();
     }
-    return icon;
+    return bitmap;
 }
 
 static void
@@ -424,34 +481,93 @@ void
 BuildBackground(PageBuilder &page)
 {
     SettingsHost *host = page.Host;
-    std::wstring wallpaper = page.Indexing ? std::wstring() : CurrentWallpaper(), style, tile;
-    std::vector<std::wstring> kinds, fits, colors, images;
-    bool picture = !wallpaper.empty();
-    int fit = -1, colorIndex = -1;
+    std::wstring wallpaper = page.Indexing ? std::wstring() : CurrentWallpaper(), style, tile, folder;
+    std::vector<std::wstring> kinds, fits, colors, images, names;
+    bool picture = !wallpaper.empty(), slideshow = !page.Indexing && SlideshowActive();
+    int fit = -1, colorIndex = -1, current = -1, kind = slideshow ? 2 : picture ? 0 : 1;
     WCHAR windows[MAX_PATH];
 
-    if (!page.Indexing)
+    page.Width = 1032;
+    if (!page.Indexing && GetWindowsDirectoryW(windows, _countof(windows)))
     {
-        SettingRow &hero = page.Hero(picture ? std::wstring(PathFindFileNameW(wallpaper.c_str())) : Str(IDS_SOLID_COLOR),
-                                     picture ? wallpaper : Str(IDS_NO_PICTURE), L"image_20_regular");
+        std::vector<std::wstring> found;
+
+        folder = std::wstring(windows) + L"\\Web\\Wallpaper";
+        CollectImages(folder, 2, found);
+        std::sort(found.begin(), found.end(), [](const std::wstring &a, const std::wstring &b)
+                  { return lstrcmpiW(PathFindFileNameW(a.c_str()), PathFindFileNameW(b.c_str())) < 0; });
+        for (const std::wstring &path : found)
+        {
+            std::wstring name = PathFindFileNameW(path.c_str());
+            size_t same;
+
+            name = name.substr(0, name.rfind(L'.'));
+            for (same = 0; same < names.size() && lstrcmpiW(names[same].c_str(), name.c_str()); same++)
+                ;
+            if (same == names.size())
+            {
+                names.push_back(name);
+                images.push_back(path);
+            }
+            else if (!lstrcmpiW(path.c_str(), wallpaper.c_str()))
+                images[same] = path;
+        }
+        for (size_t i = 0; i < images.size(); i++)
+        {
+            if (!lstrcmpiW(images[i].c_str(), wallpaper.c_str()))
+                current = (int)i;
+        }
+    }
+
+    page.Group().Panel = true;
+    {
+        std::wstring title, detail;
+
         if (picture)
-            hero.Image = Thumbnail(wallpaper, 64);
+        {
+            title = current >= 0 ? names[current] : std::wstring(PathFindFileNameW(wallpaper.c_str()));
+            if (current < 0)
+                title = title.substr(0, title.rfind(L'.'));
+            detail = current >= 0 ? Str(IDS_WALLPAPER_HINT) : wallpaper;
+        }
+        else
+        {
+            title = Str(IDS_SOLID_COLOR);
+            detail = Str(IDS_NO_PICTURE);
+        }
+        SettingRow &hero = page.Hero(title, detail, L"image_20_regular");
+        if (picture && !page.Indexing)
+            hero.Picture = Thumbnail(wallpaper, 512);
+        hero.Colors.push_back(GetSysColor(COLOR_DESKTOP));
     }
     kinds.push_back(Str(IDS_PICTURE));
     kinds.push_back(Str(IDS_SOLID_COLOR));
-    page.Group();
-    page.Choice(Str(IDS_BACKGROUND_KIND), std::wstring(), L"image_20_regular", kinds, picture ? 0 : 1,
-                [host](int index)
-                {
-                    if (index == 1)
-                        SetBackgroundColor(GetSysColor(COLOR_DESKTOP));
-                    else
-                    {
-                        std::wstring path;
-                        if (BrowseImage(host->Window(), path))
-                            SetWallpaper(host->Window(), path);
-                    }
-                });
+    kinds.push_back(Str(IDS_SLIDESHOW));
+    {
+        SettingRow &row = page.Choice(Str(IDS_SHOW_AS), std::wstring(), L"image_20_regular", kinds, kind,
+                                      [host, images, folder, wallpaper](int index)
+                                      {
+                                          if (index == 1)
+                                          {
+                                              SetWallpaper(host->Window(), std::wstring());
+                                              SetBackgroundColor(GetSysColor(COLOR_DESKTOP));
+                                          }
+                                          else if (index == 2)
+                                              StartSlideshow(host->Window(), folder);
+                                          else if (!wallpaper.empty())
+                                              SetWallpaper(host->Window(), wallpaper);
+                                          else if (!images.empty())
+                                              SetWallpaper(host->Window(), images[0]);
+                                          else
+                                          {
+                                              std::wstring path;
+                                              if (BrowseImage(host->Window(), path))
+                                                  SetWallpaper(host->Window(), path);
+                                          }
+                                      });
+        row.Style = ChoiceStyle::Segmented;
+        row.Padding = 14;
+    }
     if (picture || page.Indexing)
     {
         style = ReadString(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle");
@@ -462,48 +578,85 @@ BuildBackground(PageBuilder &page)
             if (style == WallpaperStyles[i].Style && (tile.empty() ? L"0" : tile) == WallpaperStyles[i].Tile)
                 fit = (int)i;
         }
-        page.Choice(Str(IDS_FIT), Str(IDS_FIT_DESC), L"image_edit_20_regular", fits, fit,
-                    [host, wallpaper](int index)
-                    {
-                        WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle", WallpaperStyles[index].Style);
-                        WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"TileWallpaper", WallpaperStyles[index].Tile);
-                        SetWallpaper(host->Window(), wallpaper);
-                    });
-        page.Button(Str(IDS_BROWSE_PHOTOS), Str(IDS_BROWSE_PHOTOS_DESC), L"folder_open_20_regular", Str(IDS_BROWSE),
-                    [host](int)
-                    {
-                        std::wstring path;
-                        if (BrowseImage(host->Window(), path))
-                            SetWallpaper(host->Window(), path);
-                    });
-        if (!page.Indexing && GetWindowsDirectoryW(windows, _countof(windows)))
-            CollectImages(std::wstring(windows) + L"\\Web\\Wallpaper", 2, images);
-        if (!images.empty())
-            page.Group(Str(IDS_GALLERY));
-        for (size_t i = 0; i < images.size(); i++)
+        SettingRow &row = page.Choice(Str(IDS_FIT_SHORT), Str(IDS_FIT_DESC), L"image_edit_20_regular", fits, fit,
+                                      [host, wallpaper](int index)
+                                      {
+                                          WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle", WallpaperStyles[index].Style);
+                                          WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"TileWallpaper", WallpaperStyles[index].Tile);
+                                          if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)wallpaper.c_str(),
+                                                                     SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
+                                              ShowError(host->Window(), GetLastError());
+                                      });
+        row.Style = ChoiceStyle::Segmented;
+        row.Padding = 12;
+    }
+    page.Button(Str(IDS_BROWSE_PHOTOS_BUTTON), Str(IDS_BROWSE_PHOTOS_DESC), L"folder_open_20_regular",
+                Str(IDS_BROWSE_PHOTOS_BUTTON),
+                [host](int)
+                {
+                    std::wstring path;
+                    if (BrowseImage(host->Window(), path))
+                        SetWallpaper(host->Window(), path);
+                });
+    {
+        SettingRow &row = page.Toggle(Str(IDS_LOCKSCREEN_TOO), std::wstring(), L"lock_closed_20_regular",
+                                      page.Indexing || LockScreenUsesWallpaper(),
+                                      [](int on)
+                                      {
+                                          DWORD value = on ? 1 : 0;
+
+                                          RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZATION_KEY, L"LockScreenUsesWallpaper",
+                                                          REG_DWORD, &value, sizeof(value));
+                                      });
+        row.Checkbox = true;
+        row.Flow = true;
+    }
+
+    if (!images.empty() || page.Indexing)
+    {
+        SettingGroup &group = page.Group(Str(IDS_PICK_WALLPAPER));
+        group.Heading = true;
+        SettingRow &gallery = page.Choice(Str(IDS_GALLERY), Str(IDS_FROM_THIS_PC), NULL, names, current,
+                                          [host, images](int index)
+                                          {
+                                              if (index >= 0 && index < (int)images.size())
+                                                  SetWallpaper(host->Window(), images[index]);
+                                          });
+        gallery.Style = ChoiceStyle::Gallery;
+        gallery.Action = Str(IDS_ADD_PHOTO);
+        gallery.Actions.push_back(ShowAllWallpapers ? Str(IDS_SHOW_LESS) : Format(IDS_SHOW_ALL, (UINT)images.size()));
+        gallery.Lines = 2;
+        gallery.Checked = ShowAllWallpapers;
+        gallery.Invoke = [host](int action)
         {
-            std::wstring path = images[i];
-            SettingRow &row = page.Button(PathFindFileNameW(path.c_str()), std::wstring(), NULL,
-                                          Str(lstrcmpiW(path.c_str(), wallpaper.c_str()) ? IDS_USE : IDS_IN_USE),
-                                          [host, path](int) { SetWallpaper(host->Window(), path); });
-            row.Image = Thumbnail(path, 48);
-            row.Enabled = lstrcmpiW(path.c_str(), wallpaper.c_str()) != 0;
+            std::wstring path;
+
+            if (action == 1)
+                ShowAllWallpapers = !ShowAllWallpapers;
+            else if (BrowseImage(host->Window(), path))
+                SetWallpaper(host->Window(), path);
+        };
+        if (!page.Indexing)
+        {
+            for (size_t i = 0; i < images.size(); i++)
+                gallery.Pictures.push_back(Thumbnail(images[i], 256));
         }
     }
     if (!picture || page.Indexing)
     {
-        COLORREF current = GetSysColor(COLOR_DESKTOP);
+        COLORREF color = GetSysColor(COLOR_DESKTOP);
         for (UINT i = 0; i < _countof(BackgroundColors); i++)
         {
             colors.push_back(Str(BackgroundColorNames[i]));
-            if (BackgroundColors[i] == current)
+            if (BackgroundColors[i] == color)
                 colorIndex = (int)i;
         }
         if (colorIndex < 0)
         {
-            colors.push_back(Printf(L"RGB(%u, %u, %u)", GetRValue(current), GetGValue(current), GetBValue(current)));
+            colors.push_back(Printf(L"RGB(%u, %u, %u)", GetRValue(color), GetGValue(color), GetBValue(color)));
             colorIndex = (int)colors.size() - 1;
         }
+        page.Group();
         page.Choice(Str(IDS_BACKGROUND_COLOR), std::wstring(), L"color_20_regular", colors, colorIndex,
                     [](int index)
                     {
