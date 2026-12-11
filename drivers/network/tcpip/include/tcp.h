@@ -171,6 +171,8 @@ NTSTATUS TCPClose( PCONNECTION_ENDPOINT Connection );
 
 NTSTATUS TCPTranslateError( const INT8 err );
 
+WFP_SHIM_INJECT_STREAM LibTCPWfpInjectStream;
+
 UINT TCPAllocatePort( const UINT HintPort );
 
 VOID TCPFreePort( const UINT Port );

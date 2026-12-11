@@ -241,7 +241,7 @@
 @ stub FwpsRequestEndpointDeleteNotification0
 @ stub FwpsSignalIPsecDecryptCompleteIkeV20
 @ stub FwpsStreamContinue0
-@ stub FwpsStreamInjectAsync0
+@ stdcall -thunk FwpsStreamInjectAsync0(ptr ptr long int64 long long long ptr ptr ptr ptr) netio.FwpsStreamInjectAsync0
 @ stub FwpsTcpIpDispatchTableAndGlobalsSet0
 @ stub FwpsTcpIpDispatchTableClear0
 @ stub FwpsVirtualIfTunnelInfoGet0

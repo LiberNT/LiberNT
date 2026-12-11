@@ -1396,7 +1396,8 @@ VOID UDPReceiveUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
 static const WFP_SHIM_DISPATCH UDPWfpDispatch =
 {
     UDPWfpInjectSend,
-    UDPWfpInjectReceive
+    UDPWfpInjectReceive,
+    LibTCPWfpInjectStream
 };
 
 VOID

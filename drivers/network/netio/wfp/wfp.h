@@ -197,6 +197,28 @@ WfpClassify(
     _In_opt_ PVOID LayerDataContext,
     _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
 
+VOID
+WfpClassifyInjected(
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
+    _In_opt_ PVOID LayerDataContext,
+    _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
+
+NTSTATUS
+WfpClassifyStreamInjection(
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _Out_ PULONG64 EndpointId,
+    _Out_ PBOOLEAN Permit);
+
 PWFP_PACKET
 WfpCreatePacket(
     _In_reads_bytes_opt_(HeaderLength) const VOID *Header,

@@ -40,6 +40,7 @@ typedef struct _WFP_SHIM_DATAGRAM
 #define WFP_SHIM_STREAM_SEND       0x1
 #define WFP_SHIM_STREAM_PUSH       0x2
 #define WFP_SHIM_STREAM_DISCONNECT 0x4
+#define WFP_SHIM_STREAM_ABORT      0x8
 
 typedef struct _WFP_SHIM_FLOW
 {
@@ -99,10 +100,22 @@ NTSTATUS
     _In_ PVOID Context);
 typedef WFP_SHIM_INJECT_RECEIVE *PWFP_SHIM_INJECT_RECEIVE;
 
+typedef
+NTSTATUS
+(NTAPI WFP_SHIM_INJECT_STREAM)(
+    _In_ ULONG64 EndpointId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _In_ PWFP_SHIM_COMPLETE Complete,
+    _In_ PVOID Context);
+typedef WFP_SHIM_INJECT_STREAM *PWFP_SHIM_INJECT_STREAM;
+
 typedef struct _WFP_SHIM_DISPATCH
 {
     PWFP_SHIM_INJECT_SEND InjectSend;
     PWFP_SHIM_INJECT_RECEIVE InjectReceive;
+    PWFP_SHIM_INJECT_STREAM InjectStream;
 } WFP_SHIM_DISPATCH, *PWFP_SHIM_DISPATCH;
 
 VOID
