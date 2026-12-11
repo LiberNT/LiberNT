@@ -28,6 +28,7 @@ extern void func_PreAuthSession(void);
 extern void func_RemoteContention(void);
 extern void func_RemoteDisplayOff(void);
 extern void func_RemoteLogonType(void);
+extern void func_DragCapture(void);
 extern void func_EarlyAuthorization(void);
 extern void func_SameUser(void);
 extern void func_SessionStart(void);
@@ -70,6 +71,7 @@ const struct test winetest_testlist[] =
     { "RemoteContention", func_RemoteContention },
     { "RemoteDisplayOff", func_RemoteDisplayOff },
     { "RemoteLogonType", func_RemoteLogonType },
+    { "DragCapture", func_DragCapture },
     { "EarlyAuthorization", func_EarlyAuthorization },
     { "SameUser", func_SameUser },
     { "SessionStart", func_SessionStart },
