@@ -290,6 +290,52 @@ static void TriggerSubtractSingleUnderflow(int Negative)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerAddSingleUnderflowCancel(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long PositiveLeft = 0x1111111100400000ULL;
+    static volatile unsigned long long NegativeLeft = 0x1111111180400000ULL;
+    static volatile unsigned int PositiveSmallBits = 0x00100000U;
+    static volatile unsigned int NegativeSmallBits = 0x80100000U;
+    const volatile unsigned long long *Left = Negative ? &NegativeLeft : &PositiveLeft;
+    const volatile unsigned int *Right = Negative ? &PositiveSmallBits : &NegativeSmallBits;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movss (%[right]), %%xmm1\n\t"
+                         "addss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "r" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(Negative ? 0x1111111180400000ULL : 0x1111111100400000ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerSubtractSingleUnderflowCancel(int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long PositiveLeft = 0x1111111100400000ULL;
+    static volatile unsigned long long NegativeLeft = 0x1111111180400000ULL;
+    static volatile unsigned int PositiveSmallBits = 0x00100000U;
+    static volatile unsigned int NegativeSmallBits = 0x80100000U;
+    const volatile unsigned long long *Left = Negative ? &NegativeLeft : &PositiveLeft;
+    const volatile unsigned int *Right = Negative ? &NegativeSmallBits : &PositiveSmallBits;
+
+    __asm__ __volatile__("movsd (%[left]), %%xmm0\n\t"
+                         "movss (%[right]), %%xmm1\n\t"
+                         "subss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "r" (Left), [right] "r" (Right)
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(Negative ? 0x1111111180400000ULL : 0x1111111100400000ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerMultiplySingleSubnormalUnderflowInexact(int Negative)
 {
 #if defined(_M_AMD64)
@@ -4068,7 +4114,12 @@ START_TEST(runtime_fpieee_child)
                     TriggerAddInvalid();
             }
             else if (strstr(Mode, "addss") != NULL && strstr(Mode, "underflow") != NULL)
-                TriggerAddSingleUnderflow(strstr(Mode, "neg") != NULL);
+            {
+                if (strstr(Mode, "cancel") != NULL)
+                    TriggerAddSingleUnderflowCancel(strstr(Mode, "neg") != NULL);
+                else
+                    TriggerAddSingleUnderflow(strstr(Mode, "neg") != NULL);
+            }
             else if (strstr(Mode, "addss") != NULL && strstr(Mode, "ovf") != NULL)
             {
                 if (strstr(Mode, "round") != NULL || strstr(Mode, "dir") != NULL)
@@ -4172,7 +4223,12 @@ START_TEST(runtime_fpieee_child)
                     TriggerSubtractInvalid();
             }
             else if (strstr(Mode, "subss") != NULL && strstr(Mode, "underflow") != NULL)
-                TriggerSubtractSingleUnderflow(strstr(Mode, "neg") != NULL);
+            {
+                if (strstr(Mode, "cancel") != NULL)
+                    TriggerSubtractSingleUnderflowCancel(strstr(Mode, "neg") != NULL);
+                else
+                    TriggerSubtractSingleUnderflow(strstr(Mode, "neg") != NULL);
+            }
             else if (strstr(Mode, "subss") != NULL && strstr(Mode, "ovf") != NULL)
             {
                 if (strstr(Mode, "round") != NULL || strstr(Mode, "dir") != NULL)
@@ -5054,6 +5110,14 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "subssunderflowkeepresume", "fp:c0000093:0:0:-1:1:0:0:2:2:e:2:1:0:200000:0:0:0:0:0:0:1111111160000000:0;");
     RunFpieeeCase(ExePath, "subssunderflownegexecute", "fp:c0000093:0:0:1:1:0:0:2:2:e:2:1:0:80200000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "subssunderflownegkeepresume", "fp:c0000093:0:0:-1:1:0:0:2:2:e:2:1:0:80200000:0:0:0:0:0:0:11111111e0000000:0;");
+    RunFpieeeCase(ExePath, "addssunderflowcancelexecute", "fp:c0000093:0:0:1:1:0:0:1:2:e:2:1:0:400000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addssunderflowcancelkeepresume", "fp:c0000093:0:0:-1:1:0:0:1:2:e:2:1:0:400000:0:0:0:0:0:0:111111115fc00000:0;");
+    RunFpieeeCase(ExePath, "addssunderflowcancelnegexecute", "fp:c0000093:0:0:1:1:0:0:1:2:e:2:1:0:80400000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "addssunderflowcancelnegkeepresume", "fp:c0000093:0:0:-1:1:0:0:1:2:e:2:1:0:80400000:0:0:0:0:0:0:11111111dfc00000:0;");
+    RunFpieeeCase(ExePath, "subssunderflowcancelexecute", "fp:c0000093:0:0:1:1:0:0:2:2:e:2:1:0:400000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subssunderflowcancelkeepresume", "fp:c0000093:0:0:-1:1:0:0:2:2:e:2:1:0:400000:0:0:0:0:0:0:111111115fc00000:0;");
+    RunFpieeeCase(ExePath, "subssunderflowcancelnegexecute", "fp:c0000093:0:0:1:1:0:0:2:2:e:2:1:0:80400000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "subssunderflowcancelnegkeepresume", "fp:c0000093:0:0:-1:1:0:0:2:2:e:2:1:0:80400000:0:0:0:0:0:0:11111111dfc00000:0;");
     RunFpieeeCase(ExePath, "mulssdirovfdownexecute", "fp:c0000091:0:0:1:1:1:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:0:1;");
     RunFpieeeCase(ExePath, "mulssdirovfdownkeepresume", "fp:c0000091:0:0:-1:1:1:0:3:4:c:5:1:0:7f7fffff:0:0:0:0:6:0:111111111f8ccccc:0;");
     RunFpieeeCase(ExePath, "mulssdirovfdownnegexecute", "fp:c0000091:0:0:1:1:1:0:3:4:c:5:1:0:ff7fffff:0:0:0:1:6:1:0:1;");
