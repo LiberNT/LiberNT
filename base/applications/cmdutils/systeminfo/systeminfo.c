@@ -9,6 +9,7 @@
 
 #include <wchar.h>
 #include <stdio.h>
+#include <limits.h>
 
 #include <windef.h>
 #include <winbase.h>
@@ -26,6 +27,27 @@
 #include "resource.h"
 
 #define BUFFER_SIZE 1024
+
+typedef enum
+{
+    ReportList,
+    ReportCsv
+} REPORT_FORMAT;
+
+typedef struct
+{
+    UINT TitleId;
+    PWSTR Text;
+    SIZE_T Length;
+} REPORT_FIELD;
+
+typedef struct
+{
+    REPORT_FORMAT Format;
+    BOOL Failed;
+    UINT Count;
+    REPORT_FIELD Fields[IDS_NETWORK_CARDS - IDS_HOST_NAME + 1];
+} REPORT;
 
 /* Load string from registry */
 static
@@ -193,7 +215,95 @@ Usage(VOID)
 
 static
 VOID
-PrintRow(UINT nTitleID, BOOL bIndent, PCWSTR pFormat, ...)
+StoreRow(REPORT *Report, UINT TitleId, BOOL Indent, PCWSTR Title, PCWSTR Format, va_list Args)
+{
+    const SIZE_T Limit = INT_MAX / sizeof(WCHAR) - 1;
+    BOOL TopLevel = TitleId && !Indent;
+    SIZE_T Prefix = TopLevel ? 0 : 1 + wcslen(Title);
+    REPORT_FIELD *Field;
+    PWSTR Text, Value;
+    va_list Copy;
+    int Count;
+
+    if (Report->Failed)
+        return;
+    if (TopLevel)
+    {
+        if (Report->Count == ARRAYSIZE(Report->Fields))
+        {
+            Report->Failed = TRUE;
+            return;
+        }
+        Report->Fields[Report->Count++].TitleId = TitleId;
+    }
+    if (!Report->Count)
+        return;
+    Field = &Report->Fields[Report->Count - 1];
+
+    va_copy(Copy, Args);
+    Count = _vscwprintf(Format, Copy);
+    va_end(Copy);
+    if (Count < 0 || (SIZE_T)Count > Limit || Field->Length + Prefix > Limit - (SIZE_T)Count)
+    {
+        Report->Failed = TRUE;
+        return;
+    }
+    Text = realloc(Field->Text, (Field->Length + Prefix + Count + 1) * sizeof(*Text));
+    if (!Text)
+    {
+        Report->Failed = TRUE;
+        return;
+    }
+    Field->Text = Text;
+    Value = Text + Field->Length;
+    if (Prefix)
+    {
+        *Value++ = L' ';
+        memcpy(Value, Title, (Prefix - 1) * sizeof(*Value));
+        Value += Prefix - 1;
+    }
+    if (_vsnwprintf(Value, Count + 1, Format, Args) != Count)
+    {
+        Report->Failed = TRUE;
+        return;
+    }
+    for (; *Value; ++Value)
+        if (*Value == L'\r' || *Value == L'\n' || *Value == L'\t')
+            *Value = L' ';
+    Field->Length += Prefix + Count;
+}
+
+static
+VOID
+PrintCsvLine(const REPORT *Report, BOOL Header)
+{
+    UINT Index;
+
+    for (Index = 0; Index < Report->Count; ++Index)
+    {
+        WCHAR Title[BUFFER_SIZE];
+        PCWSTR Text = Report->Fields[Index].Text, Quote;
+
+        if (Header)
+        {
+            if (!LoadStringW(NULL, Report->Fields[Index].TitleId, Title, ARRAYSIZE(Title)))
+                Title[0] = L'\0';
+            Text = Title;
+        }
+        ConPuts(StdOut, Index ? L",\"" : L"\"");
+        while ((Quote = wcschr(Text, L'"')))
+        {
+            ConPrintf(StdOut, L"%.*s\"\"", (int)(Quote - Text), Text);
+            Text = Quote + 1;
+        }
+        ConPrintf(StdOut, L"%s\"", Text);
+    }
+    ConPuts(StdOut, L"\n");
+}
+
+static
+VOID
+PrintRow(REPORT *Report, UINT nTitleID, BOOL bIndent, PCWSTR pFormat, ...)
 {
     va_list Args;
     UINT c;
@@ -204,12 +314,23 @@ PrintRow(UINT nTitleID, BOOL bIndent, PCWSTR pFormat, ...)
         c = LoadStringW(NULL, nTitleID, Buf, _countof(Buf) - 2);
         if (!c)
             return;
-        wcscpy(Buf + c, L": ");
     }
     else
     {
         Buf[0] = L'\0';
     }
+
+    va_start(Args, pFormat);
+    if (Report->Format != ReportList)
+    {
+        if (nTitleID && bIndent)
+            wcscpy(Buf + c, L": ");
+        StoreRow(Report, nTitleID, bIndent, Buf, pFormat, Args);
+        va_end(Args);
+        return;
+    }
+    if (nTitleID)
+        wcscpy(Buf + c, L": ");
 
     if (!bIndent)
         ConPrintf(StdOut, L"%-32s", Buf);
@@ -218,7 +339,6 @@ PrintRow(UINT nTitleID, BOOL bIndent, PCWSTR pFormat, ...)
     else
         ConPrintf(StdOut, L"%38s", L"");
 
-    va_start(Args, pFormat);
     ConPrintfV(StdOut, pFormat, Args);
     va_end(Args);
 
@@ -227,7 +347,7 @@ PrintRow(UINT nTitleID, BOOL bIndent, PCWSTR pFormat, ...)
 
 /* Print all system information */
 VOID
-AllSysInfo(VOID)
+AllSysInfo(REPORT *Report)
 {
     DWORD dwCharCount, dwTimestamp, dwResult;
     OSVERSIONINFOW VersionInfo;
@@ -258,7 +378,7 @@ AllSysInfo(VOID)
     if (!GetComputerNameW(Buf, &dwCharCount))
         ConPrintf(StdErr, L"Error! GetComputerName failed.\n");
     else
-        PrintRow(IDS_HOST_NAME, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_HOST_NAME, FALSE, L"%s", Buf);
 
     /* Open CurrentVersion key */
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
@@ -273,7 +393,7 @@ AllSysInfo(VOID)
 
     /* Getting OS Name */
     RegGetSZ(hKey, NULL, L"ProductName", Buf, _countof(Buf));
-    PrintRow(IDS_OS_NAME, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_OS_NAME, FALSE, L"%s", Buf);
 
     /* Getting OS Version */
     ZeroMemory(&VersionInfo, sizeof(VersionInfo));
@@ -282,7 +402,7 @@ AllSysInfo(VOID)
 
     if (!LoadStringW(NULL, IDS_BUILD, Tmp, _countof(Tmp)))
         Tmp[0] = L'\0';
-    PrintRow(IDS_OS_VERSION,
+    PrintRow(Report, IDS_OS_VERSION,
              FALSE,
              L"%lu.%lu.%lu %s %s %lu",
              VersionInfo.dwMajorVersion,
@@ -298,24 +418,24 @@ AllSysInfo(VOID)
 
     /* Getting OS Build Type */
     RegGetSZ(hKey, NULL, L"CurrentType", Buf, _countof(Buf));
-    PrintRow(IDS_OS_BUILD_TYPE, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_OS_BUILD_TYPE, FALSE, L"%s", Buf);
 
     /* Getting Registered Owner */
     RegGetSZ(hKey, NULL, L"RegisteredOwner", Buf, _countof(Buf));
-    PrintRow(IDS_REG_OWNER, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_REG_OWNER, FALSE, L"%s", Buf);
 
     /* Getting Registered Organization */
     RegGetSZ(hKey, NULL, L"RegisteredOrganization", Buf, _countof(Buf));
-    PrintRow(IDS_REG_ORG, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_REG_ORG, FALSE, L"%s", Buf);
 
     /* Getting Product ID */
     RegGetSZ(hKey, NULL, L"ProductId", Buf, _countof(Buf));
-    PrintRow(IDS_PRODUCT_ID, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_PRODUCT_ID, FALSE, L"%s", Buf);
 
     /* Getting Install Date */
     RegGetDWORD(hKey, NULL, L"InstallDate", &dwTimestamp);
     FormatDateTime((time_t)dwTimestamp, Buf);
-    PrintRow(IDS_INST_DATE, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_INST_DATE, FALSE, L"%s", Buf);
 
     /* Close Current Version key now */
     RegCloseKey(hKey);
@@ -325,7 +445,7 @@ AllSysInfo(VOID)
     if (!LoadStringW(NULL, IDS_UP_TIME_FORMAT, Tmp, _countof(Tmp)))
         Tmp[0] = L'\0';
     _swprintf(Buf, Tmp, cSeconds / (60*60*24), (cSeconds / (60*60)) % 24, (cSeconds / 60) % 60, cSeconds % 60);
-    PrintRow(IDS_UP_TIME, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_UP_TIME, FALSE, L"%s", Buf);
 
     /* Prepare SMBIOS data */
     SMBiosBuf = LoadSMBiosData(DmiStrings);
@@ -344,7 +464,7 @@ AllSysInfo(VOID)
     {
         GetSMBiosStringW(DmiStrings[SYS_VENDOR], Buf, _countof(Buf), FALSE);
     }
-    PrintRow(IDS_SYS_MANUFACTURER, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_SYS_MANUFACTURER, FALSE, L"%s", Buf);
 
     /* Getting System Model;
      * HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation\Model
@@ -359,7 +479,7 @@ AllSysInfo(VOID)
     {
         GetSMBiosStringW(DmiStrings[SYS_PRODUCT], Buf, _countof(Buf), FALSE);
     }
-    PrintRow(IDS_SYS_MODEL, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_SYS_MODEL, FALSE, L"%s", Buf);
 
     /* Getting System type */
     switch (SysInfo.wProcessorArchitecture)
@@ -377,13 +497,13 @@ AllSysInfo(VOID)
             SysType = L"Unknown";
             break;
     }
-    PrintRow(IDS_SYS_TYPE, FALSE, L"%s", SysType);
+    PrintRow(Report, IDS_SYS_TYPE, FALSE, L"%s", SysType);
 
     /* Getting Processor(s) */
     if (!LoadStringW(NULL, IDS_PROCESSORS_FORMAT, Tmp, _countof(Tmp)))
         Tmp[0] = L'\0';
     _swprintf(Buf, Tmp, (UINT)SysInfo.dwNumberOfProcessors);
-    PrintRow(IDS_PROCESSORS, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_PROCESSORS, FALSE, L"%s", Buf);
     for (i = 0; i < (UINT)SysInfo.dwNumberOfProcessors; i++)
     {
         _swprintf(Tmp, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\%u", i);
@@ -394,7 +514,7 @@ AllSysInfo(VOID)
             Buf[j++] = L' ';
         RegGetSZ(HKEY_LOCAL_MACHINE, Tmp, L"VendorIdentifier", Buf + j, _countof(Buf) - j);
 
-        PrintRow(0, FALSE, L"%s", Buf);
+        PrintRow(Report, 0, FALSE, L"%s", Buf);
     }
 
     /* Getting BIOS Version */
@@ -416,7 +536,7 @@ AllSysInfo(VOID)
                  Buf,
                  _countof(Buf));
     }
-    PrintRow(IDS_BIOS_VERSION, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_BIOS_VERSION, FALSE, L"%s", Buf);
 
     /* Getting BIOS date */
     if (SMBiosBuf)
@@ -431,7 +551,7 @@ AllSysInfo(VOID)
                  Buf,
                  _countof(Buf));
     }
-    PrintRow(IDS_BIOS_DATE, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_BIOS_DATE, FALSE, L"%s", Buf);
 
     /* Clean SMBIOS data */
     FreeSMBiosData(SMBiosBuf);
@@ -440,10 +560,10 @@ AllSysInfo(VOID)
     if (!GetWindowsDirectoryW(Buf, _countof(Buf)))
         ConPrintf(StdErr, L"Error! GetWindowsDirectory failed.");
     else
-        PrintRow(IDS_ROS_DIR, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_ROS_DIR, FALSE, L"%s", Buf);
 
     /* Getting System Directory */
-    PrintRow(IDS_SYS_DIR, 0, L"%s", szSystemDir);
+    PrintRow(Report, IDS_SYS_DIR, 0, L"%s", szSystemDir);
 
     /* Getting Boot Device */
     RegGetSZ(HKEY_LOCAL_MACHINE,
@@ -451,7 +571,7 @@ AllSysInfo(VOID)
              L"SystemPartition",
              Buf,
              _countof(Buf));
-    PrintRow(IDS_BOOT_DEV, FALSE, L"%s", Buf);
+    PrintRow(Report, IDS_BOOT_DEV, FALSE, L"%s", Buf);
 
     /* Getting System Locale */
     if (GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT, LOCALE_ILANGUAGE, Tmp, _countof(Tmp)))
@@ -467,7 +587,7 @@ AllSysInfo(VOID)
             if (pBuffer)
                 SHLoadIndirectString(pBuffer+1, pBuffer+1, _countof(Buf) - (pBuffer-Buf) - 1, NULL);
 
-            PrintRow(IDS_SYS_LOCALE, FALSE, L"%s", Buf);
+            PrintRow(Report, IDS_SYS_LOCALE, FALSE, L"%s", Buf);
         }
     }
 
@@ -489,7 +609,7 @@ AllSysInfo(VOID)
             if (pBuffer)
                 SHLoadIndirectString(pBuffer+1, pBuffer+1, _countof(Buf) - (pBuffer-Buf) - 1, NULL);
 
-            PrintRow(IDS_INPUT_LOCALE, FALSE, L"%s", Buf);
+            PrintRow(Report, IDS_INPUT_LOCALE, FALSE, L"%s", Buf);
         }
     }
 
@@ -514,7 +634,7 @@ AllSysInfo(VOID)
             {
                 RegGetSZ(hKey, Tmp, L"Display", Buf, _countof(Buf));
 
-                PrintRow(IDS_TIME_ZONE, FALSE, L"%s", Buf);
+                PrintRow(Report, IDS_TIME_ZONE, FALSE, L"%s", Buf);
 
                 break;
             }
@@ -530,19 +650,19 @@ AllSysInfo(VOID)
                                  MemoryStatus.CommitLimit - MemoryStatus.CommitTotal : 0;
 
         FormatBytes(Buf, MemoryStatus.PhysicalTotal * PageSize);
-        PrintRow(IDS_TOTAL_PHYS_MEM, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_TOTAL_PHYS_MEM, FALSE, L"%s", Buf);
 
         FormatBytes(Buf, MemoryStatus.PhysicalAvailable * PageSize);
-        PrintRow(IDS_AVAIL_PHISICAL_MEM, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_AVAIL_PHISICAL_MEM, FALSE, L"%s", Buf);
 
         FormatBytes(Buf, MemoryStatus.CommitLimit * PageSize);
-        PrintRow(IDS_VIRT_MEM_MAX, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_VIRT_MEM_MAX, FALSE, L"%s", Buf);
 
         FormatBytes(Buf, AvailableCommit * PageSize);
-        PrintRow(IDS_VIRT_MEM_AVAIL, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_VIRT_MEM_AVAIL, FALSE, L"%s", Buf);
 
         FormatBytes(Buf, MemoryStatus.CommitTotal * PageSize);
-        PrintRow(IDS_VIRT_MEM_INUSE, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_VIRT_MEM_INUSE, FALSE, L"%s", Buf);
     }
 
     /* Getting Page File Location(s) */
@@ -562,14 +682,14 @@ AllSysInfo(VOID)
             }
         }
 
-        PrintRow(IDS_PAGEFILE_LOC, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_PAGEFILE_LOC, FALSE, L"%s", Buf);
     }
 
     /* Getting Domain */
     if (NetGetJoinInformation(NULL, &pBuffer, &NetJoinStatus) == NERR_Success)
     {
         if (NetJoinStatus == NetSetupWorkgroupName || NetJoinStatus == NetSetupDomainName)
-            PrintRow(IDS_DOMAIN, FALSE, L"%s", pBuffer);
+            PrintRow(Report, IDS_DOMAIN, FALSE, L"%s", pBuffer);
 
         NetApiBufferFree(pBuffer);
     }
@@ -602,7 +722,7 @@ AllSysInfo(VOID)
         if (!LoadStringW(NULL, IDS_NETWORK_CARDS_FORMAT, Tmp, _countof(Tmp)))
             Tmp[0] = L'\0';
         _swprintf(Buf, Tmp, cAdapters);
-        PrintRow(IDS_NETWORK_CARDS, FALSE, L"%s", Buf);
+        PrintRow(Report, IDS_NETWORK_CARDS, FALSE, L"%s", Buf);
 
         /* Show information about each adapter */
         pCurrentAdapter = pAdapters;
@@ -612,31 +732,31 @@ AllSysInfo(VOID)
             {
                 PIP_ADAPTER_UNICAST_ADDRESS pAddress;
 
-                PrintRow(0, FALSE, L"[%02u]: %s", i + 1, pCurrentAdapter->Description);
-                PrintRow(IDS_CONNECTION_NAME, TRUE, L"%s", pCurrentAdapter->FriendlyName);
+                PrintRow(Report, 0, FALSE, L"[%02u]: %s", i + 1, pCurrentAdapter->Description);
+                PrintRow(Report, IDS_CONNECTION_NAME, TRUE, L"%s", pCurrentAdapter->FriendlyName);
                 if (!(pCurrentAdapter->Flags & IP_ADAPTER_DHCP_ENABLED))
                 {
                     if (!LoadStringW(NULL, IDS_NO, Buf, _countof(Buf)))
                         Buf[0] = L'\0';
-                    PrintRow(IDS_DHCP_ENABLED, TRUE, Buf);
+                    PrintRow(Report, IDS_DHCP_ENABLED, TRUE, Buf);
                 }
                 if (pCurrentAdapter->OperStatus == IfOperStatusDown)
                 {
                     if (!LoadStringW(NULL, IDS_MEDIA_DISCONNECTED, Buf, _countof(Buf)))
                         Buf[0] = L'\0';
-                    PrintRow(IDS_STATUS, TRUE, Buf);
+                    PrintRow(Report, IDS_STATUS, TRUE, Buf);
                 }
                 else
                 {
                     if (!LoadStringW(NULL, IDS_IP_ADDRESSES, Buf, _countof(Buf)))
                         Buf[0] = L'\0';
-                    PrintRow(0, TRUE, Buf);
+                    PrintRow(Report, 0, TRUE, Buf);
                     pAddress = pCurrentAdapter->FirstUnicastAddress;
                     for (j = 0; pAddress; ++j)
                     {
                         dwCharCount = _countof(Buf);
                         WSAAddressToStringW(pAddress->Address.lpSockaddr, pAddress->Address.iSockaddrLength, NULL, Buf, &dwCharCount);
-                        PrintRow(0, TRUE, L"[%02u]: %s", j + 1, Buf);
+                        PrintRow(Report, 0, TRUE, L"[%02u]: %s", j + 1, Buf);
                         pAddress = pAddress->Next;
                     }
                 }
@@ -651,7 +771,9 @@ AllSysInfo(VOID)
 int wmain(int argc, wchar_t *argv[])
 {
     WSADATA WsaData;
-    BOOL ListSpecified = FALSE;
+    REPORT Report = { ReportList };
+    BOOL FormatSpecified = FALSE;
+    UINT Field;
     int i;
 
     /* Initialize the Console Standard Streams */
@@ -664,19 +786,37 @@ int wmain(int argc, wchar_t *argv[])
             Usage();
             return 0;
         }
-        if (!ListSpecified && !_wcsicmp(argv[i], L"/FO") &&
-            i + 1 < argc && !_wcsicmp(argv[i + 1], L"LIST"))
+        if (!FormatSpecified && !_wcsicmp(argv[i], L"/FO") && i + 1 < argc)
         {
-            ListSpecified = TRUE;
+            if (!_wcsicmp(argv[i + 1], L"LIST"))
+                Report.Format = ReportList;
+            else if (!_wcsicmp(argv[i + 1], L"CSV"))
+                Report.Format = ReportCsv;
+            else
+            {
+                ConPrintf(StdErr, L"Unsupported output format: %s\n", argv[i + 1]);
+                return 1;
+            }
+            FormatSpecified = TRUE;
             ++i;
             continue;
         }
         ConPrintf(StdErr, L"Unsupported argument: %s\n", argv[i]);
         return 1;
     }
-
     WSAStartup(MAKEWORD(2, 2), &WsaData);
-    AllSysInfo();
-
+    AllSysInfo(&Report);
+    if (!Report.Failed && Report.Count)
+    {
+        PrintCsvLine(&Report, TRUE);
+        PrintCsvLine(&Report, FALSE);
+    }
+    for (Field = 0; Field < Report.Count; ++Field)
+        free(Report.Fields[Field].Text);
+    if (Report.Failed)
+    {
+        ConPuts(StdErr, L"Could not prepare the system report.\n");
+        return 1;
+    }
     return 0;
 }

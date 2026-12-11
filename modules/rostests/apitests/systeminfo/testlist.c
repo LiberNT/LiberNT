@@ -9,12 +9,14 @@
 #include <apitest.h>
 
 extern void func_arguments(void);
+extern void func_csv(void);
 extern void func_installation(void);
 extern void func_memory(void);
 
 const struct test winetest_testlist[] =
 {
     { "arguments", func_arguments },
+    { "csv", func_csv },
     { "installation", func_installation },
     { "memory", func_memory },
     { 0, 0 }

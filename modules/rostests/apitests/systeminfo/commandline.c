@@ -12,16 +12,42 @@
 #include <stdio.h>
 #include <string.h>
 
+static HANDLE
+CreateOutputFile(PCWSTR Temp, SECURITY_ATTRIBUTES *Security)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+
+    if (!GetTempFileNameW(Temp, L"sys", 0, Path))
+        return INVALID_HANDLE_VALUE;
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       Security, OPEN_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        DeleteFileW(Path);
+    return File;
+}
+
+static VOID
+ReadOutputFile(HANDLE File, PSTR Output, DWORD OutputSize)
+{
+    LARGE_INTEGER Start;
+    DWORD Length;
+
+    Start.QuadPart = 0;
+    if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) &&
+        ReadFile(File, Output, OutputSize - 1, &Length, NULL))
+        Output[Length] = 0;
+}
+
 static DWORD
 RunSystemInfo(PCWSTR Arguments, PSTR Output, DWORD OutputSize)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
-    WCHAR System[MAX_PATH], Temp[MAX_PATH], Path[MAX_PATH], Command[MAX_PATH + 64];
-    LARGE_INTEGER Start;
-    HANDLE File;
-    DWORD Length, Result = MAXDWORD;
+    WCHAR System[MAX_PATH], Temp[MAX_PATH], Command[MAX_PATH + 64];
+    HANDLE StandardOutput, StandardError;
+    DWORD Result = MAXDWORD;
     UINT Size;
     BOOL Started;
 
@@ -30,14 +56,16 @@ RunSystemInfo(PCWSTR Arguments, PSTR Output, DWORD OutputSize)
     if (!Size || Size >= ARRAYSIZE(System))
         return Result;
     Size = GetTempPathW(ARRAYSIZE(Temp), Temp);
-    if (!Size || Size >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"sys", 0, Path))
+    if (!Size || Size >= ARRAYSIZE(Temp))
         return Result;
 
-    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                       &Security, OPEN_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (File == INVALID_HANDLE_VALUE)
+    StandardOutput = CreateOutputFile(Temp, &Security);
+    if (StandardOutput == INVALID_HANDLE_VALUE)
+        return Result;
+    StandardError = CreateOutputFile(Temp, &Security);
+    if (StandardError == INVALID_HANDLE_VALUE)
     {
-        DeleteFileW(Path);
+        CloseHandle(StandardOutput);
         return Result;
     }
 
@@ -45,7 +73,8 @@ RunSystemInfo(PCWSTR Arguments, PSTR Output, DWORD OutputSize)
     Command[ARRAYSIZE(Command) - 1] = 0;
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    Startup.hStdOutput = Startup.hStdError = File;
+    Startup.hStdOutput = StandardOutput;
+    Startup.hStdError = StandardError;
     Started = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
     if (Started)
     {
@@ -53,16 +82,16 @@ RunSystemInfo(PCWSTR Arguments, PSTR Output, DWORD OutputSize)
         GetExitCodeProcess(Process.hProcess, &Result);
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
-        Start.QuadPart = 0;
-        if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) &&
-            ReadFile(File, Output, OutputSize - 1, &Length, NULL))
-            Output[Length] = 0;
+        ReadOutputFile(StandardOutput, Output, OutputSize);
+        if (Result && !Output[0])
+            ReadOutputFile(StandardError, Output, OutputSize);
     }
     else
     {
         trace("Could not start systeminfo, error %lu\n", GetLastError());
     }
-    CloseHandle(File);
+    CloseHandle(StandardError);
+    CloseHandle(StandardOutput);
     return Result;
 }
 
@@ -174,4 +203,60 @@ START_TEST(memory)
     Actual = ReadMegabytes(Output, "Virtual Memory: Max Size:");
     ok(Actual == CommitLimit || Actual == CommitLimit + 1,
        "Commit limit was %I64u MB, GlobalMemoryStatusEx reported %I64u MiB\n", Actual, CommitLimit);
+}
+
+static UINT
+CountCsvFields(PCSTR *Cursor)
+{
+    PCSTR Text = *Cursor;
+    UINT Count = 0;
+
+    for (;;)
+    {
+        if (*Text++ != '"')
+            return 0;
+        for (;;)
+        {
+            Text = strchr(Text, '"');
+            if (!Text)
+                return 0;
+            if (*++Text != '"')
+                break;
+            ++Text;
+        }
+        ++Count;
+        if (*Text != ',')
+            break;
+        ++Text;
+    }
+    if (*Text == '\r')
+        ++Text;
+    if (*Text == '\n')
+        ++Text;
+    else if (*Text)
+        return 0;
+    *Cursor = Text;
+    return Count;
+}
+
+START_TEST(csv)
+{
+    static const CHAR Heading[] = "\"Host Name\",\"OS Name\"";
+    CHAR Output[32768];
+    PCSTR Text;
+    DWORD Result;
+    UINT Headers, Values;
+
+    Result = RunSystemInfo(L"/fo csv", Output, sizeof(Output));
+    ok_eq_ulong(Result, 0);
+    if (Result != 0)
+        return;
+    if (IsEnglish())
+        ok(!strncmp(Output, Heading, sizeof(Heading) - 1), "The CSV headings are absent\n");
+    Text = Output;
+    Headers = CountCsvFields(&Text);
+    Values = CountCsvFields(&Text);
+    ok(Headers > 3, "The CSV header contains %u quoted fields\n", Headers);
+    ok_eq_uint(Values, Headers);
+    ok(*Text == 0, "The CSV report contains more than two records\n");
 }
