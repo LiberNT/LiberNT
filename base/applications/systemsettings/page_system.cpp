@@ -414,7 +414,61 @@ MakeMainDisplay(const std::wstring &name)
     return ApplyDisplayLayout(layout);
 }
 
-/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|main <n>, n counted from 1 as the page numbers them */
+static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
+
+extern "C" BOOL WINAPI LiberSetDpiForMonitor(HMONITOR Monitor, UINT Dpi);
+
+static BOOL CALLBACK
+FindDisplayMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM param)
+{
+    std::pair<const std::wstring *, HMONITOR> *search = (std::pair<const std::wstring *, HMONITOR> *)param;
+    MONITORINFOEXW info = { };
+
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, (MONITORINFO *)&info) && !lstrcmpiW(info.szDevice, search->first->c_str()))
+    {
+        search->second = monitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HMONITOR
+DisplayMonitor(const std::wstring &name)
+{
+    std::pair<const std::wstring *, HMONITOR> search(&name, NULL);
+
+    EnumDisplayMonitors(NULL, NULL, FindDisplayMonitor, (LPARAM)&search);
+    return search.second;
+}
+
+static UINT
+DisplayDpi(const std::wstring &name)
+{
+    HMONITOR monitor = DisplayMonitor(name);
+    UINT dpiX = 0, dpiY = 0;
+
+    if (monitor == NULL || !GetDpiForMonitorInternal(monitor, 0, &dpiX, &dpiY))
+        return 0;
+    return dpiX;
+}
+
+static LONG
+SetDisplayScale(const std::wstring &name, UINT percent)
+{
+    HMONITOR monitor = DisplayMonitor(name);
+
+    if (monitor == NULL ||
+        std::find(ScaleSteps, ScaleSteps + _countof(ScaleSteps), percent) == ScaleSteps + _countof(ScaleSteps))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    if (!LiberSetDpiForMonitor(monitor, (UINT)MulDiv(96, (int)percent, 100)))
+        return (LONG)GetLastError();
+    return ERROR_SUCCESS;
+}
+
+/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|main <n>|scale <n> <percent>, n counted from 1 as the page numbers them */
 int
 RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
 {
@@ -429,6 +483,9 @@ RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
         return (int)ArrangeDisplays(DisplayArrangement::ShowOnly, index);
     if (argc >= 5 && !lstrcmpiW(argv[3], L"main") && index < displays.size())
         return (int)MakeMainDisplay(displays[index].Name);
+    if (argc >= 6 && !lstrcmpiW(argv[3], L"scale"))
+        return index < displays.size() ? (int)SetDisplayScale(displays[index].Name, (UINT)_wtoi(argv[5]))
+                                       : ERROR_INVALID_PARAMETER;
     return ERROR_INVALID_PARAMETER;
 }
 
@@ -573,11 +630,8 @@ ApplyDisplayMode(HWND owner, const std::wstring &device, DEVMODEW mode)
     }
 }
 
-static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
-
-static void
-DisplayModes(const std::wstring &device, DEVMODEW &current, std::vector<DisplayMode> &modes,
-             std::vector<DisplayMode> &sizes)
+void
+BuildDisplay(PageBuilder &page)
 {
     std::vector<std::wstring> names, labels, options;
     std::vector<DisplayMode> modes, sizes;
@@ -920,8 +974,62 @@ BuildDisplay(PageBuilder &page)
     }
 
     page.Group(Str(IDS_SCALE_LAYOUT));
-    AddScaleRow(page);
-    AddResolutionRow(page, device, current, sizes);
+    logPixels = DisplayDpi(device);
+    if (logPixels == 0)
+        logPixels = GetDpiForSystem();
+    options.clear();
+    for (UINT i = 0; i < _countof(ScaleSteps); i++)
+    {
+        options.push_back(Printf(L"%u%%", ScaleSteps[i]));
+        if (MulDiv(96, ScaleSteps[i], 100) == (int)logPixels)
+            sizeIndex = (int)i;
+    }
+    page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, sizeIndex,
+                [host, device](int index)
+                {
+                    DWORD dpi = (DWORD)MulDiv(96, ScaleSteps[index], 100);
+                    LONG result = SetDisplayScale(device, ScaleSteps[index]);
+
+                    if (result != ERROR_SUCCESS)
+                    {
+                        ShowError(host->Window(), (DWORD)result);
+                        return;
+                    }
+                    if (DisplayMonitor(device) != MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY) || !IsAdmin())
+                    {
+                        host->Refresh();
+                        return;
+                    }
+                    if (!WriteDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
+                                    L"LogPixels", dpi) ||
+                        !WriteDword(HKEY_LOCAL_MACHINE,
+                                    L"SYSTEM\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts",
+                                    L"LogPixels", dpi))
+                    {
+                        ShowError(host->Window(), ERROR_ACCESS_DENIED);
+                        return;
+                    }
+                    WriteDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI", dpi);
+                    PromptRestart(host->Window(), Str(IDS_RESTART_SCALE));
+                }).Enabled = DisplayMonitor(device) != NULL;
+
+    options.clear();
+    sizeIndex = -1;
+    for (size_t i = 0; i < sizes.size(); i++)
+    {
+        options.push_back(Printf(L"%lu \x00D7 %lu", sizes[i].Width, sizes[i].Height));
+        if (sizes[i].Width == current.dmPelsWidth && sizes[i].Height == current.dmPelsHeight)
+            sizeIndex = (int)i;
+    }
+    page.Choice(Str(IDS_RESOLUTION), Str(IDS_RESOLUTION_DESC), L"desktop_20_regular", options, sizeIndex,
+                [host, device, sizes, current](int index)
+                {
+                    DEVMODEW mode = current;
+                    mode.dmPelsWidth = sizes[index].Width;
+                    mode.dmPelsHeight = sizes[index].Height;
+                    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+                    ApplyDisplayMode(host->Window(), device, mode);
+                });
 
     options.clear();
     options.push_back(Str(IDS_LANDSCAPE));
