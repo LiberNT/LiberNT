@@ -4058,6 +4058,57 @@ static void TriggerRexConvertSingleToDwordInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerDirectedConvertDwordToSingleInexact(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Source[4] __attribute__((aligned(16))) =
+        { 0x01000001U, 2U, 3U, 4U };
+    static volatile unsigned int NegativeSource[4] __attribute__((aligned(16))) =
+        { 0xfeffffffU, 0xfffffffeU, 0xfffffffdU, 0xfffffffcU };
+    const volatile unsigned int *Input = Negative ? NegativeSource : Source;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movdqa %[source], %%xmm1\n\t"
+                         "cvtdq2ps %%xmm1, %%xmm1\n\t"
+                         "movq %%xmm1, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [source] "m" (Input[0])
+                         : "xmm1", "memory");
+#else
+    (void)RoundingMode;
+    (void)Negative;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerDirectedConvertSingleToDwordInexact(unsigned int RoundingMode, int Negative)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Source[4] __attribute__((aligned(16))) =
+        { 0x3fc00000U, 0x40000000U, 0x40400000U, 0x40800000U };
+    static volatile unsigned int NegativeSource[4] __attribute__((aligned(16))) =
+        { 0xbfc00000U, 0xc0000000U, 0xc0400000U, 0xc0800000U };
+    static volatile unsigned int Destination[4] __attribute__((aligned(16))) =
+        { 0x11111111U, 0x22222222U, 0x33333333U, 0x44444444U };
+    const volatile unsigned int *Input = Negative ? NegativeSource : Source;
+
+    SetMxcsrRoundingMode(RoundingMode);
+    __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                         "movdqa %[source], %%xmm1\n\t"
+                         "cvtps2dq %%xmm1, %%xmm0\n\t"
+                         "movq %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [destination] "m" (Destination[0]), [source] "m" (Input[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    (void)RoundingMode;
+    (void)Negative;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerConvertTruncSingleToDwordInexact(int LaneMask, int Invalid, int High)
 {
 #if defined(_M_AMD64)
@@ -4100,10 +4151,10 @@ static void TriggerConvertTruncSingleToDwordInexact(int LaneMask, int Invalid, i
 #endif
 }
 
+#if defined(_M_AMD64)
 DECLSPEC_NOINLINE
 static void RunMemoryConvertTruncSingleToDword(const volatile unsigned int *Source)
 {
-#if defined(_M_AMD64)
     static volatile unsigned int Destination[4] __attribute__((aligned(16))) =
         { 0x11111111U, 0x22222222U, 0x33333333U, 0x44444444U };
 
@@ -4114,11 +4165,8 @@ static void RunMemoryConvertTruncSingleToDword(const volatile unsigned int *Sour
                          : [sink] "=m" (DivideSink)
                          : [input] "r" (Source), [destination] "m" (Destination[0])
                          : "rax", "xmm0", "memory");
-#else
-    (void)Source;
-    StoreDivideSinkBits(0);
-#endif
 }
+#endif
 
 DECLSPEC_NOINLINE
 static void TriggerMemoryConvertTruncSingleToDwordInexact(int Invalid)
@@ -6432,6 +6480,19 @@ START_TEST(runtime_fpieee_child)
                 int LaneMask = 1;
                 int Invalid = strstr(Mode, "invalid") != NULL;
 
+                if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                    strstr(Mode, "chop") != NULL)
+                {
+                    unsigned int RoundingMode = 3;
+
+                    if (strstr(Mode, "down") != NULL)
+                        RoundingMode = 1;
+                    else if (strstr(Mode, "up") != NULL)
+                        RoundingMode = 2;
+                    TriggerDirectedConvertSingleToDwordInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+                }
+                else
+                {
                 if (strstr(Mode, "both") != NULL)
                     LaneMask = 3;
                 else if (strstr(Mode, "lane3") != NULL)
@@ -6446,11 +6507,25 @@ START_TEST(runtime_fpieee_child)
                     TriggerRexConvertSingleToDwordInexact();
                 else
                     TriggerConvertSingleToDwordInexact(LaneMask, Invalid, strstr(Mode, "high") != NULL);
+                }
             }
             else if (strstr(Mode, "cvtdq2ps") != NULL)
             {
                 int LaneMask = 1;
 
+                if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
+                    strstr(Mode, "chop") != NULL)
+                {
+                    unsigned int RoundingMode = 3;
+
+                    if (strstr(Mode, "down") != NULL)
+                        RoundingMode = 1;
+                    else if (strstr(Mode, "up") != NULL)
+                        RoundingMode = 2;
+                    TriggerDirectedConvertDwordToSingleInexact(RoundingMode, strstr(Mode, "neg") != NULL);
+                }
+                else
+                {
                 if (strstr(Mode, "both") != NULL)
                     LaneMask = 3;
                 else if (strstr(Mode, "lane3") != NULL)
@@ -6465,6 +6540,7 @@ START_TEST(runtime_fpieee_child)
                     TriggerRexConvertDwordToSingleInexact();
                 else
                     TriggerConvertDwordToSingleInexact(LaneMask, strstr(Mode, "high") != NULL);
+                }
             }
             else if (strstr(Mode, "cvtss2sd") != NULL)
             {
@@ -7922,6 +7998,18 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "cvtps2dqlane3invalidrawkeepresume", "raw:c0000090:0:0:-1:1:000100001000000018000000100000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000:300000002:0;");
     RunFpieeeCase(ExePath, "cvtps2dqlane3highinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000100001000000018000000100000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000:4:0;");
     RunFpieeeCase(ExePath, "memcvtps2dqlane1invalidrawkeepresume", "raw:c0000090:0:0:-1:1:000100001000000018000000100000000100807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000:2:0;");
+    RunFpieeeCase(ExePath, "cvtdq2psdowninexactrawkeepresume", "raw:c000008f:0:0:-1:1:01010000010000000900000001000000010000010000000000000000000000000b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000804b00000000000000000000000001000000000000000000000000000000:4b800000:0;");
+    RunFpieeeCase(ExePath, "cvtdq2psupinexactrawkeepresume", "raw:c000008f:0:0:-1:1:02010000010000000900000001000000010000010000000000000000000000000b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100804b00000000000000000000000001000000000000000000000000000000:4b800001:0;");
+    RunFpieeeCase(ExePath, "cvtdq2pschopinexactrawkeepresume", "raw:c000008f:0:0:-1:1:03010000010000000900000001000000010000010000000000000000000000000b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000804b00000000000000000000000001000000000000000000000000000000:4b800000:0;");
+    RunFpieeeCase(ExePath, "cvtdq2psnegdowninexactrawkeepresume", "raw:c000008f:0:0:-1:1:01010000010000000900000001000000fffffffe0000000000000000000000000b0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010080cb00000000000000000000000001000000000000000000000000000000:cb800001:0;");
+    RunFpieeeCase(ExePath, "cvtdq2psnegupinexactrawkeepresume", "raw:c000008f:0:0:-1:1:02010000010000000900000001000000fffffffe0000000000000000000000000b0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080cb00000000000000000000000001000000000000000000000000000000:cb800000:0;");
+    RunFpieeeCase(ExePath, "cvtdq2psnegchopinexactrawkeepresume", "raw:c000008f:0:0:-1:1:03010000010000000900000001000000fffffffe0000000000000000000000000b0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080cb00000000000000000000000001000000000000000000000000000000:cb800000:0;");
+    RunFpieeeCase(ExePath, "cvtps2dqdowninexactrawkeepresume", "raw:c000008f:0:0:-1:1:010100000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000b000000000000000000000000000000:200000001:0;");
+    RunFpieeeCase(ExePath, "cvtps2dqupinexactrawkeepresume", "raw:c000008f:0:0:-1:1:020100000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000b000000000000000000000000000000:200000002:0;");
+    RunFpieeeCase(ExePath, "cvtps2dqchopinexactrawkeepresume", "raw:c000008f:0:0:-1:1:030100000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000b000000000000000000000000000000:200000001:0;");
+    RunFpieeeCase(ExePath, "cvtps2dqnegdowninexactrawkeepresume", "raw:c000008f:0:0:-1:1:010100000100000009000000010000000000c0bf000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000feffffff0000000000000000000000000b000000000000000000000000000000:fffffffefffffffe:0;");
+    RunFpieeeCase(ExePath, "cvtps2dqnegupinexactrawkeepresume", "raw:c000008f:0:0:-1:1:020100000100000009000000010000000000c0bf000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffff0000000000000000000000000b000000000000000000000000000000:fffffffeffffffff:0;");
+    RunFpieeeCase(ExePath, "cvtps2dqnegchopinexactrawkeepresume", "raw:c000008f:0:0:-1:1:030100000100000009000000010000000000c0bf000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffff0000000000000000000000000b000000000000000000000000000000:fffffffeffffffff:0;");
     RunFpieeeCase(ExePath, "cvttps2dqlane0inexactrawexecute", "raw:c000008f:0:0:1:1:400500000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000b000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "cvttps2dqlane0inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400500000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000b000000000000000000000000000000:300000001:0;");
     RunFpieeeCase(ExePath, "cvttps2dqlane1inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400500000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000b000000000000000000000000000000:100000002:0;");
