@@ -940,6 +940,7 @@ BEGIN
 
     IDS_OPEN_VERB "開く(&O)"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "このフォルダーは空です。"
     IDS_EXPLORE_VERB "エクスプローラーで開く(&X)"
     IDS_RUNAS_VERB "別のユーザーとして実行..."
     IDS_EDIT_VERB "編集"
@@ -1054,4 +1055,17 @@ BEGIN
     IDS_FILE_EXPLORER "エクスプローラー"
     IDS_SEARCHBAND_COMMAND "検索"
     IDS_FOLDERSHORTCUT_TYPE "フォルダー ショートカット"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "大アイコン(&R)"
+    IDS_DESKMENU_MEDIUMICONS "中アイコン(&M)"
+    IDS_DESKMENU_SMALLICONS "小アイコン(&N)"
+    IDS_DESKMENU_AUTOARRANGE "アイコンの自動整列(&A)"
+    IDS_DESKMENU_ALIGNTOGRID "アイコンを等間隔に整列(&I)"
+    IDS_DESKMENU_SHOWICONS "デスクトップ アイコンの表示(&D)"
+    IDS_DESKMENU_SORTBY "並べ替え(&O)"
+    IDS_DESKMENU_DISPLAY "ディスプレイ設定(&D)"
+    IDS_DESKMENU_PERSONALIZE "個人用設定(&R)"
 END

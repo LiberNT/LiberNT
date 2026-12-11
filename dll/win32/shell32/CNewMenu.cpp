@@ -780,6 +780,8 @@ CNewMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
 {
     HRESULT hr = E_FAIL;
 
+    if (!IS_INTRESOURCE(lpici->lpVerb))
+        return lstrcmpiA(lpici->lpVerb, CMDSTR_NEWFOLDERA) ? E_INVALIDARG : CreateNewFolder(lpici);
     if (m_idCmdFirst + LOWORD(lpici->lpVerb) == m_idCmdFolder)
     {
         hr = CreateNewFolder(lpici);
@@ -803,10 +805,20 @@ CNewMenu::GetCommandString(UINT_PTR idCmd,
                            LPSTR pszName,
                            UINT cchMax)
 {
-    FIXME("%p %lu %u %p %p %u\n", this,
-          idCmd, uType, pwReserved, pszName, cchMax );
-
-    return E_NOTIMPL;
+    if (idCmd != 0 || !m_hSubMenu)
+        return E_NOTIMPL;
+    switch (uType)
+    {
+    case GCS_VALIDATEA:
+    case GCS_VALIDATEW:
+        return S_OK;
+    case GCS_VERBA:
+        return StringCchCopyA(pszName, cchMax, "New");
+    case GCS_VERBW:
+        return StringCchCopyW((LPWSTR)pszName, cchMax, L"New");
+    default:
+        return E_NOTIMPL;
+    }
 }
 
 HRESULT

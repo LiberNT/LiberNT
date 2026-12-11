@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Hızlı erişimi göster"
     IDS_CAB_TITLE "Dosya Gezgini"
     IDS_CAB_TITLE_FORMAT "%s - Dosya Gezgini"
+    IDS_CAB_HOME "Giriş"
+    IDS_CAB_PINNED "Sabitlenenler"
+    IDS_CAB_LOCATION "Konum"
+    IDS_CAB_NEW_FOLDER "Yeni klasör"
 END

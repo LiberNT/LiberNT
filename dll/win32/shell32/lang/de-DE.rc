@@ -942,6 +942,7 @@ BEGIN
 
     IDS_OPEN_VERB "Ö&ffnen"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Dieser Ordner ist leer."
     IDS_EXPLORE_VERB "E&xplorer"
     IDS_RUNAS_VERB "Ausführen als..."
     IDS_EDIT_VERB "Bearbeiten"
@@ -1056,4 +1057,17 @@ BEGIN
     IDS_FILE_EXPLORER "Datei-Explorer"
     IDS_SEARCHBAND_COMMAND "Suchen"
     IDS_FOLDERSHORTCUT_TYPE "Ordnerverknüpfung"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "&Große Symbole"
+    IDS_DESKMENU_MEDIUMICONS "&Mittelgroße Symbole"
+    IDS_DESKMENU_SMALLICONS "&Kleine Symbole"
+    IDS_DESKMENU_AUTOARRANGE "Symbole &automatisch anordnen"
+    IDS_DESKMENU_ALIGNTOGRID "Symbole am &Raster ausrichten"
+    IDS_DESKMENU_SHOWICONS "&Desktopsymbole anzeigen"
+    IDS_DESKMENU_SORTBY "S&ortieren nach"
+    IDS_DESKMENU_DISPLAY "Anzeige&einstellungen"
+    IDS_DESKMENU_PERSONALIZE "&Anpassen"
 END

@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Zobraziť Rýchly prístup"
     IDS_CAB_TITLE "Prieskumník"
     IDS_CAB_TITLE_FORMAT "%s - Prieskumník"
+    IDS_CAB_HOME "Domov"
+    IDS_CAB_PINNED "Pripnuté"
+    IDS_CAB_LOCATION "Umiestnenie"
+    IDS_CAB_NEW_FOLDER "Nový priečinok"
 END

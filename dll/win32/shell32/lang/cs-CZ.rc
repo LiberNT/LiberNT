@@ -949,6 +949,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Otevřít"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Tato složka je prázdná."
     IDS_EXPLORE_VERB "&Prozkoumat"
     IDS_RUNAS_VERB "Spustit jako..."
     IDS_EDIT_VERB "Upravit"
@@ -1063,4 +1064,17 @@ BEGIN
     IDS_FILE_EXPLORER "Průzkumník souborů"
     IDS_SEARCHBAND_COMMAND "Hledat"
     IDS_FOLDERSHORTCUT_TYPE "Zástupce složky"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END
