@@ -238,121 +238,85 @@ START_TEST(SettingsFrameSteady)
     DestroyWindow(window);
 }
 
-static BOOL ReadTaskManagerColors(const RECT *rect, struct Bands *bands)
+struct TaskManagerFrame
 {
-    HDC screen = GetDC(NULL);
-    BYTE values[CHANNEL_COUNT][SAMPLE_COUNT];
-    BOOL valid = TRUE;
+    DWORD ProcessId;
+    HWND Window;
+};
 
-    if (!screen)
-        return FALSE;
-    for (UINT band = 0; band < 2 && valid; ++band)
-    {
-        for (UINT index = 0; index < SAMPLE_COUNT; ++index)
-        {
-            LONG column = index % 6, row = index / 6;
-            LONG x = rect->left + (band ? 19 + column : 165 + column * 12);
-            LONG y = rect->top + (band ? 57 : 9) + row;
-            COLORREF value = GetPixel(screen, x, y);
+static BOOL CALLBACK FindTaskManagerFrame(HWND Window, LPARAM Param)
+{
+    struct TaskManagerFrame *Frame = (void *)Param;
+    WCHAR ClassName[32];
+    DWORD ProcessId;
 
-            if (value == CLR_INVALID)
-            {
-                valid = FALSE;
-                break;
-            }
-            values[0][index] = GetRValue(value);
-            values[1][index] = GetGValue(value);
-            values[2][index] = GetBValue(value);
-        }
-        if (valid)
-            for (UINT channel = 0; channel < CHANNEL_COUNT; ++channel)
-                bands->Median[band][channel] = Median(values[channel]);
-    }
-    ReleaseDC(NULL, screen);
-    return valid;
+    GetWindowThreadProcessId(Window, &ProcessId);
+    if (ProcessId != Frame->ProcessId || !GetClassNameW(Window, ClassName, ARRAYSIZE(ClassName)) ||
+        lstrcmpW(ClassName, L"TaskManager11Frame"))
+        return TRUE;
+    Frame->Window = Window;
+    return FALSE;
 }
 
-START_TEST(TaskManagerCaptionPaint)
+START_TEST(TaskManagerFrameOptIn)
 {
-    static const BOOL states[] = {TRUE, FALSE, TRUE};
-    struct Bands bands[ARRAYSIZE(states)];
-    HWND window = NULL, previous = NULL;
-    RECT original = {0};
-    ULONGLONG deadline, stableSince = 0;
+    static const WCHAR AppName[] = L"\\taskmgr11.exe";
+    STARTUPINFOW Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    struct TaskManagerFrame Frame = {0};
+    WCHAR AppPath[MAX_PATH];
+    char **Args;
+    int Argc;
+    UINT Length;
+    DWORD Status;
+    HANDLE Property;
 
-    if (!winetest_interactive || GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    Argc = winetest_get_mainargs(&Args);
+    if (Argc > 2)
     {
-        skip("Requires interactive English (United States) Task Manager at 100%% scale\n");
+        Length = MultiByteToWideChar(CP_ACP, 0, Args[2], -1, AppPath, ARRAYSIZE(AppPath));
+        ok(Length != 0, "Invalid Task Manager executable path.\n");
+        if (!Length)
+            return;
+    }
+    else
+    {
+        Length = GetSystemDirectoryW(AppPath, ARRAYSIZE(AppPath));
+        ok(Length && Length + ARRAYSIZE(AppName) <= ARRAYSIZE(AppPath),
+           "GetSystemDirectoryW returned %u.\n", Length);
+        if (!Length || Length + ARRAYSIZE(AppName) > ARRAYSIZE(AppPath))
+            return;
+        memcpy(AppPath + Length, AppName, sizeof(AppName));
+        if (GetFileAttributesW(AppPath) == INVALID_FILE_ATTRIBUTES)
+        {
+            skip("The LiberNT Task Manager is unavailable.\n");
+            return;
+        }
+    }
+
+    if (!CreateProcessW(AppPath, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    {
+        ok(FALSE, "Could not start Task Manager, error %lu.\n", GetLastError());
         return;
     }
-    trace("Bring dark Task Manager to the foreground. Wait seven seconds, switch focus away, wait eight seconds, then refocus Task Manager.\n");
-    fflush(stdout);
-    deadline = GetTickCount64() + 180000;
-    while (GetTickCount64() < deadline)
-    {
-        HWND current = FindWindowW(NULL, L"Task Manager");
-        if (!current || !IsWindowVisible(current) || GetForegroundWindow() != current)
-            stableSince = 0;
-        else if (!stableSince || current != previous)
-            stableSince = GetTickCount64();
-        else if (GetTickCount64() - stableSince >= 500 && GetWindowRect(current, &original))
-        {
-            window = current;
-            break;
-        }
-        previous = current;
-        Sleep(50);
-    }
-    if (!window || GetDpiForWindow(window) != 96 || IsZoomed(window) || IsIconic(window) ||
-        original.left < 0 || original.top < 0 || original.right > GetSystemMetrics(SM_CXSCREEN) ||
-        original.bottom > GetSystemMetrics(SM_CYSCREEN) || original.right - original.left < 700 ||
-        original.bottom - original.top < 450)
-    {
-        ok(FALSE, "Expected an unobstructed, unmaximized Task Manager window at 100%% scale\n");
-        return;
-    }
 
-    for (UINT phase = 0; phase < ARRAYSIZE(states); ++phase)
+    Status = WaitForInputIdle(Process.hProcess, 10000);
+    ok(Status == WAIT_OBJECT_0, "Task Manager did not reach input-idle state, status %lu.\n", Status);
+    if (Status == WAIT_OBJECT_0)
     {
-        RECT current = original;
-
-        if (phase && (!WaitPhase(window, states[phase], deadline) || !GetWindowRect(window, &current)))
+        Frame.ProcessId = Process.dwProcessId;
+        EnumWindows(FindTaskManagerFrame, (LPARAM)&Frame);
+        ok(!!Frame.Window, "Could not find the launched Task Manager frame.\n");
+        if (Frame.Window)
         {
-            ok(FALSE, "Task Manager did not reach focus phase %u\n", phase + 1);
-            return;
-        }
-        if (!EqualRect(&original, &current))
-        {
-            ok(FALSE, "Task Manager moved during focus phase %u\n", phase + 1);
-            return;
-        }
-        if (!ReadTaskManagerColors(&current, &bands[phase]))
-        {
-            ok(FALSE, "Could not read Task Manager pixels in focus phase %u\n", phase + 1);
-            return;
+            Property = GetPropW(Frame.Window, UXTHEME_PROP_STABLE_DARK_FRAME);
+            ok(Property == (HANDLE)1, "Stable dark frame property was %p.\n", Property);
+            PostMessageW(Frame.Window, WM_CLOSE, 0, 0);
         }
     }
 
-    for (UINT channel = 0; channel < CHANNEL_COUNT; ++channel)
-        if (bands[0].Median[0][channel] >= 128 || bands[0].Median[1][channel] >= 128)
-        {
-            skip("Use the dark Task Manager theme in the reference comparison\n");
-            return;
-        }
-
-    for (UINT phase = 0; phase < ARRAYSIZE(states); ++phase)
-    {
-        BYTE *caption = bands[phase].Median[0];
-        BYTE *rail = bands[phase].Median[1];
-        BOOL matches = TRUE;
-
-        for (UINT channel = 0; channel < CHANNEL_COUNT; ++channel)
-        {
-            int delta = caption[channel] - rail[channel];
-            if (delta < -4 || delta > 4)
-                matches = FALSE;
-        }
-        ok(matches, "Phase %u caption color %u,%u,%u differs from the rail color %u,%u,%u\n",
-           phase + 1, caption[0], caption[1], caption[2], rail[0], rail[1], rail[2]);
-    }
+    if (!Frame.Window || WaitForSingleObject(Process.hProcess, 5000) != WAIT_OBJECT_0)
+        TerminateProcess(Process.hProcess, 0);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
 }
