@@ -1049,6 +1049,9 @@ HRESULT CFSDropTarget::_Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL 
             return hr;
     }
 
+    if (IsAltShortcutDrag(dwKeyState) && !*pdwEffect)
+        return S_OK;
+
     if (*pdwEffect == DROPEFFECT_MOVE && m_site)
     {
         CComPtr<IShellFolderView> psfv;

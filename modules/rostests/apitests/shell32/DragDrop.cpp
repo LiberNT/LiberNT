@@ -445,6 +445,44 @@ static void CheckAltDragOver(IDropTarget *Target, IDataObject *Data)
     }
 }
 
+static void CheckAltDrop(IDropTarget *Target, IDataObject *Data, PCWSTR Source, PCWSTR Destination)
+{
+    const POINTL Point = {0, 0};
+    WCHAR Link[MAX_PATH], Copy[MAX_PATH];
+
+    _snwprintf(Link, ARRAYSIZE(Link), L"%ls\\*.lnk", Destination);
+    _snwprintf(Copy, ARRAYSIZE(Copy), L"%ls\\AltDragSource.txt", Destination);
+
+    for (UINT Index = 0; Index < 2; ++Index)
+    {
+        DWORD Allowed = AltDragEffects[Index], Effect = Allowed;
+        DWORD Expected = Allowed & D_LINK;
+        HRESULT Result = Target->DragEnter(Data, MK_LBUTTON, Point, &Effect);
+        ok_eq_hex(Result, S_OK);
+        if (FAILED(Result))
+            continue;
+        Effect = Allowed;
+        Result = Target->DragOver(MK_LBUTTON | MK_ALT, Point, &Effect);
+        ok_eq_hex(Result, S_OK);
+        ok_eq_ulong(Effect, Expected);
+        if (FAILED(Result) || Effect != Expected)
+        {
+            Target->DragLeave();
+            continue;
+        }
+        Effect = Allowed;
+        ok_eq_hex(Target->Drop(Data, MK_ALT, Point, &Effect), S_OK);
+        ok_eq_ulong(Effect, Expected);
+        ok_eq_int(DoSpecExistsW(Link), !!Expected);
+        ok(PathFileExistsW(Source), "The original file is missing\n");
+        ok(!PathFileExistsW(Copy), "The target contains a copy of the original file\n");
+        DoDeleteSpecW(Link);
+        DeleteFileW(Copy);
+        if (!PathFileExistsW(Source))
+            break;
+    }
+}
+
 static void TestAltDragDrop(void)
 {
     WCHAR Temp[MAX_PATH], Root[MAX_PATH], Source[MAX_PATH], Destination[MAX_PATH];
@@ -496,6 +534,7 @@ static void TestAltDragDrop(void)
             {
                 CheckAltDragEnter(Target, Data);
                 CheckAltDragOver(Target, Data);
+                CheckAltDrop(Target, Data, Source, Destination);
             }
         }
     }
