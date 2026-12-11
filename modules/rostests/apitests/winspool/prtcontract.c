@@ -206,6 +206,78 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
 
     *pnPages = (int)cTypePage;
 
+    /* Lexical validation with stream skipping: outside stream data, the
+     * keywords obj/endobj/endstream/stream must be followed by whitespace, a
+     * delimiter or EOF — never immediately by a letter or digit. A writer
+     * that drops the terminator of its output lines fuses keywords with the
+     * following object numbers ("endobj1 0 obj"), which no PDF reader can
+     * parse; binary stream content is excluded so random image bytes cannot
+     * produce false positives. */
+    {
+        static const char* const apszKeywords[] = { " obj", "endobj", "endstream" };
+        DWORD i;
+        DWORD j;
+        BOOL bInStream = FALSE;
+
+        for (i = 0; i + 8 < cbPdf; i++)
+        {
+            /* Track stream boundaries first: everything between the newline
+             * after a stream keyword and the endstream keyword is binary data. */
+            if (!bInStream && i + 7 <= cbPdf && !memcmp(pbPdf + i, "stream\n", 7) &&
+                !(i >= 3 && !memcmp(pbPdf + i - 3, "end", 3)))
+            {
+                bInStream = TRUE;
+                i += 6;
+                continue;
+            }
+            if (bInStream)
+            {
+                if (i + 9 <= cbPdf && !memcmp(pbPdf + i, "endstream", 9))
+                    bInStream = FALSE;
+                continue;
+            }
+
+            for (j = 0; j < sizeof(apszKeywords) / sizeof(apszKeywords[0]); j++)
+            {
+                size_t cbKeyword = strlen(apszKeywords[j]);
+                BYTE bNext;
+
+                if (i + cbKeyword >= cbPdf || memcmp(pbPdf + i, apszKeywords[j], cbKeyword))
+                    continue;
+
+                bNext = pbPdf[i + cbKeyword];
+                if ((bNext >= '0' && bNext <= '9') || (bNext >= 'a' && bNext <= 'z') || (bNext >= 'A' && bNext <= 'Z'))
+                    return FALSE;
+            }
+        }
+
+        /* The document must end at the EOF marker with nothing but whitespace
+         * behind it. */
+        {
+            const BYTE* pbTail = pbPdf + cbPdf - (cbPdf < 1024 ? cbPdf : 1024);
+            DWORD cbTail = cbPdf < 1024 ? cbPdf : 1024;
+            const BYTE* pbEof = NULL;
+            DWORD k;
+
+            for (k = cbTail - 5; k > 0; k--)
+            {
+                if (!memcmp(pbTail + k, "%%EOF", 5))
+                {
+                    pbEof = pbTail + k + 5;
+                    break;
+                }
+            }
+            if (!pbEof)
+                return FALSE;
+            while (pbEof < pbPdf + cbPdf)
+            {
+                if (*pbEof != ' ' && *pbEof != '\r' && *pbEof != '\n' && *pbEof != '\t')
+                    return FALSE;
+                pbEof++;
+            }
+        }
+    }
+
     /* First MediaBox */
     pbMediaBox = PrtContract_MemMem(pbPdf, cbPdf, "/MediaBox", 9);
     if (pbMediaBox)
