@@ -87,6 +87,7 @@ static const struct column col_bios[] =
     { L"IdentificationCode",             CIM_STRING },
     { L"Manufacturer",                   CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Name",                           CIM_STRING },
+    { L"PrimaryBIOS",                    CIM_BOOLEAN },
     { L"ReleaseDate",                    CIM_DATETIME|COL_FLAG_DYNAMIC },
     { L"SerialNumber",                   CIM_STRING },
     { L"SMBIOSBIOSVersion",              CIM_STRING|COL_FLAG_DYNAMIC },
@@ -982,6 +983,7 @@ struct record_bios
     const WCHAR *identificationcode;
     const WCHAR *manufacturer;
     const WCHAR *name;
+    int          primarybios;
     const WCHAR *releasedate;
     const WCHAR *serialnumber;
     const WCHAR *smbiosbiosversion;
@@ -2416,6 +2418,7 @@ static enum fill_status fill_bios( struct table *table, const struct expr *cond 
     rec->ecminorversion         = get_bios_ec_firmware_minor_release( buf, len );
     rec->manufacturer           = get_bios_manufacturer( buf, len );
     rec->name                   = L"Default System BIOS";
+    rec->primarybios            = VARIANT_TRUE;
     rec->releasedate            = get_bios_releasedate( buf, len );
     rec->serialnumber           = L"Serial number";
     rec->smbiosbiosversion      = get_bios_smbiosbiosversion( buf, len );
