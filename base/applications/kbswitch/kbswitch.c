@@ -110,12 +110,6 @@ UpdateTrayInfo(VOID)
     g_hTrayNotifyWnd = FindWindowEx(g_hTrayWnd, NULL, TEXT("TrayNotifyWnd"), NULL);
 }
 
-typedef struct tagSPECIAL_ID
-{
-    DWORD dwLayoutId;
-    HKL hKL;
-    TCHAR szKLID[CCH_LAYOUT_ID + 1];
-} SPECIAL_ID, *PSPECIAL_ID;
 
 #define MAX_SPECIAL_IDS 256
 
@@ -177,30 +171,7 @@ static VOID LoadSpecialIds(VOID)
 static VOID
 GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
 {
-    szKLID[0] = 0;
-
-    if (IS_IME_HKL(hKL))
-    {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), (DWORD)(DWORD_PTR)hKL);
-        return;
-    }
-
-    if (IS_SPECIAL_HKL(hKL))
-    {
-        INT i;
-        for (i = 0; i < g_cSpecialIds; ++i)
-        {
-            if (g_SpecialIds[i].hKL == hKL)
-            {
-                StringCchCopy(szKLID, KLIDLength, g_SpecialIds[i].szKLID);
-                return;
-            }
-        }
-    }
-    else
-    {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), (DWORD)HIWORD(hKL));
-    }
+    GetKLIDFromHKLAndIds(hKL, g_SpecialIds, g_cSpecialIds, szKLID, KLIDLength);
 }
 
 static HWND
