@@ -1032,6 +1032,7 @@ static void write_packed_single_record( unsigned char *record, ULONG rounding, U
 {
     ULONG reported_cause_flags = cause_flags;
     ULONG64 result;
+    ULONG64 destination_operand = operand1;
 
     if (reported_cause_flags & 2)
         reported_cause_flags &= ~1;
@@ -1047,7 +1048,7 @@ static void write_packed_single_record( unsigned char *record, ULONG rounding, U
                        operation != _FpCodeSquareRoot,
                        operation == _FpCodeSquareRoot ? 0 : _FpFormatFp32);
 
-    result = operation == _FpCodeSquareRoot && (cause_flags & 16) ? 0 : operand1;
+    result = destination_operand;
     write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp32);
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
          operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
@@ -1406,6 +1407,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG64 operand1;
     ULONG64 operand2;
     ULONG64 result;
+    ULONG64 destination_operand;
     ULONG single_flags = 0;
     ULONG single_result = 0;
     ULONG64 single_float_result = 0;
@@ -1453,6 +1455,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     if (single_float_operands)
         operand1 = (ULONG)operand1;
+    destination_operand = operand1;
     if (packed_single_operands)
     {
         ULONG lane_exception_flags[4];
@@ -1556,8 +1559,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
         result_format = integer_destination ? _FpFormatI32 :
                         single_float_operands ? _FpFormatFp32 : _FpFormatFp64;
-        result = integer_destination || (operation == _FpCodeSquareRoot && (cause_flags & 16)) ?
-                 0 : operand1;
+        result = integer_destination ? 0 :
+                 operation == _FpCodeSquareRoot && (cause_flags & 16) ? destination_operand : operand1;
         write_fpieee_value(rec.Bytes, FPIEEE_RESULT_OFFSET, result, FALSE, result_format);
     }
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
