@@ -2201,6 +2201,31 @@ HRESULT uia_get_multiple_view_property(IMultipleViewProvider *provider, PROPERTY
     return S_OK;
 }
 
+HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    BOOL capability = FALSE;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_TransformCanMovePropertyId:
+        hr = ITransformProvider_get_CanMove(provider, &capability);
+        break;
+    case UIA_TransformCanResizePropertyId:
+        hr = ITransformProvider_get_CanResize(provider, &capability);
+        break;
+    case UIA_TransformCanRotatePropertyId:
+        hr = ITransformProvider_get_CanRotate(provider, &capability);
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (SUCCEEDED(hr))
+        variant_init_bool(out, capability);
+    return hr;
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2243,6 +2268,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         if (SUCCEEDED(hr))
             variant_init_i4(ret_val, state);
     }
+    else if (prop_info->pattern_id == UIA_TransformPatternId)
+        hr = uia_get_transform_property((ITransformProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_RangeValuePatternId)
         hr = uia_get_range_value_property((IRangeValueProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_GridPatternId)
@@ -4845,6 +4872,33 @@ HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockP
     if (!provider)
         return E_INVALIDARG;
     return IDockProvider_SetDockPosition(provider, position);
+}
+
+HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
+{
+    ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ITransformProvider_Move(provider, x, y);
+}
+
+HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height)
+{
+    ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ITransformProvider_Resize(provider, width, height);
+}
+
+HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees)
+{
+    ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ITransformProvider_Rotate(provider, degrees);
 }
 
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern)

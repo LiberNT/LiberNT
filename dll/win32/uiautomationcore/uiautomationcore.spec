@@ -50,9 +50,9 @@
 @ stub TextRange_ScrollIntoView
 @ stub TextRange_Select
 @ stdcall TogglePattern_Toggle(ptr)
-@ stub TransformPattern_Move
-@ stub TransformPattern_Resize
-@ stub TransformPattern_Rotate
+@ stdcall TransformPattern_Move(ptr double double)
+@ stdcall TransformPattern_Resize(ptr double double)
+@ stdcall TransformPattern_Rotate(ptr double)
 @ stdcall UiaAddEvent(ptr long ptr long ptr long ptr ptr)
 @ stdcall UiaClientsAreListening()
 @ stdcall UiaDisconnectAllProviders()

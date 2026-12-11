@@ -2226,6 +2226,12 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         V_R8(value) = 0.0;
         return status;
 
+    case UIA_TransformCanMovePropertyId:
+    case UIA_TransformCanResizePropertyId:
+    case UIA_TransformCanRotatePropertyId:
+        bool_value = VARIANT_FALSE;
+        break;
+
     case UIA_RangeValueIsReadOnlyPropertyId:
         bool_value = VARIANT_TRUE;
         break;
@@ -2333,7 +2339,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
             (prop_info->pattern_id == UIA_ExpandCollapsePatternId || prop_info->pattern_id == UIA_RangeValuePatternId ||
             prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
             prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId ||
-            prop_info->pattern_id == UIA_MultipleViewPatternId || prop_info->pattern_id == UIA_DockPatternId))
+            prop_info->pattern_id == UIA_MultipleViewPatternId || prop_info->pattern_id == UIA_DockPatternId ||
+            prop_info->pattern_id == UIA_TransformPatternId))
         VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
@@ -2877,6 +2884,167 @@ static HRESULT create_uia_dock_pattern(IUnknown *provider, IUIAutomationElement9
     }
 
     pattern->IUIAutomationDockPattern_iface.lpVtbl = &uia_dock_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_transform_pattern
+{
+    IUIAutomationTransformPattern IUIAutomationTransformPattern_iface;
+    LONG ref;
+    ITransformProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_transform_pattern *impl_from_IUIAutomationTransformPattern(IUIAutomationTransformPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_transform_pattern, IUIAutomationTransformPattern_iface);
+}
+
+static HRESULT WINAPI uia_transform_pattern_QueryInterface(IUIAutomationTransformPattern *iface, REFIID riid,
+        void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationTransformPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationTransformPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_transform_pattern_AddRef(IUIAutomationTransformPattern *iface)
+{
+    struct uia_transform_pattern *pattern = impl_from_IUIAutomationTransformPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_transform_pattern_Release(IUIAutomationTransformPattern *iface)
+{
+    struct uia_transform_pattern *pattern = impl_from_IUIAutomationTransformPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        ITransformProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_transform_pattern_Move(IUIAutomationTransformPattern *iface, double x, double y)
+{
+    struct uia_transform_pattern *pattern = impl_from_IUIAutomationTransformPattern(iface);
+    HRESULT hr = ITransformProvider_Move(pattern->provider, x, y);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_transform_pattern_Resize(IUIAutomationTransformPattern *iface, double width, double height)
+{
+    struct uia_transform_pattern *pattern = impl_from_IUIAutomationTransformPattern(iface);
+    HRESULT hr = ITransformProvider_Resize(pattern->provider, width, height);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_transform_pattern_Rotate(IUIAutomationTransformPattern *iface, double degrees)
+{
+    struct uia_transform_pattern *pattern = impl_from_IUIAutomationTransformPattern(iface);
+    HRESULT hr = ITransformProvider_Rotate(pattern->provider, degrees);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT uia_transform_pattern_get_capability(IUIAutomationTransformPattern *iface, PROPERTYID id,
+        BOOL cached, BOOL *out)
+{
+    struct uia_transform_pattern *pattern = impl_from_IUIAutomationTransformPattern(iface);
+    IUnknown *live_provider;
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    VariantInit(&value);
+    if (cached)
+        hr = IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, &value);
+    else if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_TransformPatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = uia_get_transform_property((ITransformProvider *)live_provider, id, &value);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = uia_get_transform_property(pattern->provider, id, &value);
+
+    if (!cached && !uia_is_pattern_property_error(hr))
+        hr = S_OK;
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_BOOL && V_BOOL(&value) != VARIANT_FALSE;
+    VariantClear(&value);
+    return hr;
+}
+
+#define TRANSFORM_GETTER(name) \
+    static HRESULT WINAPI uia_transform_pattern_get_Current##name(IUIAutomationTransformPattern *iface, BOOL *out) \
+    { \
+        return uia_transform_pattern_get_capability(iface, UIA_Transform##name##PropertyId, FALSE, out); \
+    } \
+    static HRESULT WINAPI uia_transform_pattern_get_Cached##name(IUIAutomationTransformPattern *iface, BOOL *out) \
+    { \
+        return uia_transform_pattern_get_capability(iface, UIA_Transform##name##PropertyId, TRUE, out); \
+    }
+
+TRANSFORM_GETTER(CanMove)
+TRANSFORM_GETTER(CanResize)
+TRANSFORM_GETTER(CanRotate)
+
+#undef TRANSFORM_GETTER
+
+static const IUIAutomationTransformPatternVtbl uia_transform_pattern_vtbl =
+{
+    uia_transform_pattern_QueryInterface,
+    uia_transform_pattern_AddRef,
+    uia_transform_pattern_Release,
+    uia_transform_pattern_Move,
+    uia_transform_pattern_Resize,
+    uia_transform_pattern_Rotate,
+    uia_transform_pattern_get_CurrentCanMove,
+    uia_transform_pattern_get_CurrentCanResize,
+    uia_transform_pattern_get_CurrentCanRotate,
+    uia_transform_pattern_get_CachedCanMove,
+    uia_transform_pattern_get_CachedCanResize,
+    uia_transform_pattern_get_CachedCanRotate,
+};
+
+static HRESULT create_uia_transform_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_transform_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_ITransformProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationTransformPattern_iface.lpVtbl = &uia_transform_pattern_vtbl;
     pattern->ref = 1;
     pattern->element = element;
     pattern->cached_provider = cached_provider;
@@ -4554,6 +4722,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_toggle_pattern(provider, iface, cached_provider, out);
     case UIA_DockPatternId:
         return create_uia_dock_pattern(provider, iface, cached_provider, out);
+    case UIA_TransformPatternId:
+        return create_uia_transform_pattern(provider, iface, cached_provider, out);
     case UIA_ExpandCollapsePatternId:
         return create_uia_expand_collapse_pattern(provider, iface, cached_provider, out);
     case UIA_RangeValuePatternId:
@@ -4629,7 +4799,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_VirtualizedItemPatternId && pattern_id != UIA_GridPatternId &&
             pattern_id != UIA_GridItemPatternId && pattern_id != UIA_TablePatternId &&
             pattern_id != UIA_TableItemPatternId && pattern_id != UIA_ItemContainerPatternId &&
-            pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId)
+            pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
+            pattern_id != UIA_TransformPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

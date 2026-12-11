@@ -810,6 +810,88 @@ static IItemContainerProviderVtbl item_container_vtbl =
 
 static IItemContainerProvider item_container_provider = {&item_container_vtbl};
 
+static BOOL show_transform;
+static HRESULT transform_status;
+static BOOL transform_capabilities[3];
+static unsigned int transform_operation;
+static double transform_first, transform_second;
+
+static HRESULT WINAPI Transform_QueryInterface(ITransformProvider *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ITransformProvider))
+    {
+        *out = iface;
+        ITransformProvider_AddRef(iface);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI Transform_AddRef(ITransformProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI Transform_Release(ITransformProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI Transform_Move(ITransformProvider *iface, double x, double y)
+{
+    transform_operation = 1;
+    transform_first = x;
+    transform_second = y;
+    return transform_status;
+}
+
+static HRESULT WINAPI Transform_Resize(ITransformProvider *iface, double width, double height)
+{
+    transform_operation = 2;
+    transform_first = width;
+    transform_second = height;
+    return transform_status;
+}
+
+static HRESULT WINAPI Transform_Rotate(ITransformProvider *iface, double degrees)
+{
+    transform_operation = 3;
+    transform_first = degrees;
+    transform_second = 0.0;
+    return transform_status;
+}
+
+static HRESULT WINAPI Transform_get_CanMove(ITransformProvider *iface, BOOL *value)
+{
+    if (SUCCEEDED(transform_status))
+        *value = transform_capabilities[0];
+    return transform_status;
+}
+
+static HRESULT WINAPI Transform_get_CanResize(ITransformProvider *iface, BOOL *value)
+{
+    if (SUCCEEDED(transform_status))
+        *value = transform_capabilities[1];
+    return transform_status;
+}
+
+static HRESULT WINAPI Transform_get_CanRotate(ITransformProvider *iface, BOOL *value)
+{
+    if (SUCCEEDED(transform_status))
+        *value = transform_capabilities[2];
+    return transform_status;
+}
+
+static ITransformProviderVtbl TransformVtbl =
+{
+    Transform_QueryInterface, Transform_AddRef, Transform_Release,
+    Transform_Move, Transform_Resize, Transform_Rotate,
+    Transform_get_CanMove, Transform_get_CanResize, Transform_get_CanRotate,
+};
+
+static ITransformProvider Transform = {&TransformVtbl};
+
 static BOOL show_dock;
 static HRESULT dock_status;
 static enum DockPosition dock_position, seen_dock_position;
@@ -971,6 +1053,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&grid_item_provider;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_TransformPatternId && show_transform && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&Transform;
+        ITransformProvider_AddRef(&Transform);
     }
     if (pattern_id == UIA_DockPatternId && show_dock && provider == &Root)
     {
@@ -6175,6 +6262,189 @@ done:
     show_dock = FALSE;
 }
 
+static void check_transform_action(HRESULT hr, HRESULT expected_status, unsigned int operation, double x, double y)
+{
+    ok(hr == expected_status && transform_operation == operation && transform_first == x && transform_second == y,
+            "Transform operation %u returned %#lx, got operation %u, arguments %.2f, %.2f.\n",
+            operation, hr, transform_operation, transform_first, transform_second);
+}
+
+static void test_transform_pattern(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT statuses[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_INVALIDOPERATION};
+    static const PROPERTYID properties[] = {UIA_TransformCanMovePropertyId, UIA_TransformCanResizePropertyId,
+            UIA_TransformCanRotatePropertyId};
+    typedef HRESULT (WINAPI *get_capability)(IUIAutomationTransformPattern *, BOOL *);
+    get_capability current[3], cached_getter[3];
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HRESULT (WINAPI *move)(HUIAPATTERNOBJECT, double, double);
+    HRESULT (WINAPI *resize)(HUIAPATTERNOBJECT, double, double);
+    HRESULT (WINAPI *rotate)(HUIAPATTERNOBJECT, double);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    IUIAutomationElement *root = NULL, *cached = NULL;
+    IUIAutomationTransformPattern *transform = NULL;
+    IUIAutomationCacheRequest *request;
+    IUnknown *not_supported;
+    HUIANODE node = NULL;
+    HUIAPATTERNOBJECT native = NULL;
+    HRESULT hr, expected_hr, action_hr;
+    BOOL result, expected;
+    unsigned int i, j;
+    VARIANT value;
+
+    set_tree(hwnd, TRUE);
+    show_transform = TRUE;
+    transform_status = S_OK;
+    transform_capabilities[0] = TRUE;
+    transform_capabilities[1] = FALSE;
+    transform_capabilities[2] = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting a Transform element returned %#lx, %p.\n", hr, root);
+    if (FAILED(hr) || !root)
+        goto done;
+    hr = IUIAutomationElement_GetCurrentPatternAs(root, UIA_TransformPatternId, &IID_IUIAutomationTransformPattern,
+            (void **)&transform);
+    ok(hr == S_OK && transform, "Getting a current Transform pattern returned %#lx, %p.\n", hr, transform);
+    if (!transform)
+        goto done;
+    current[0] = transform->lpVtbl->get_CurrentCanMove;
+    current[1] = transform->lpVtbl->get_CurrentCanResize;
+    current[2] = transform->lpVtbl->get_CurrentCanRotate;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    move = (void *)GetProcAddress(module, "TransformPattern_Move");
+    resize = (void *)GetProcAddress(module, "TransformPattern_Resize");
+    rotate = (void *)GetProcAddress(module, "TransformPattern_Rotate");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    ok(get_pattern && move && resize && rotate && release_pattern, "Missing native Transform export.\n");
+    if (get_pattern && move && resize && rotate && release_pattern &&
+            SUCCEEDED(UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node)) && node)
+        get_pattern(node, UIA_TransformPatternId, &native);
+    ok(!!native, "Getting a native Transform object failed.\n");
+    UiaGetReservedNotSupportedValue(&not_supported);
+    for (i = 0; i < ARRAY_SIZE(statuses); i++)
+    {
+        winetest_push_context("Transform provider status %#lx", statuses[i]);
+        transform_status = statuses[i];
+        expected_hr = i < 4 ? S_OK : transform_status;
+        action_hr = SUCCEEDED(transform_status) ? S_OK : transform_status;
+        for (j = 0; j < ARRAY_SIZE(properties); j++)
+        {
+            expected = i < 2 && transform_capabilities[j];
+            result = 77;
+            hr = current[j](transform, &result);
+            ok(hr == expected_hr && result == (i < 4 ? expected : 77),
+                    "Current capability %u returned %#lx, value %d.\n", j, hr, result);
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValue(root, properties[j], &value);
+            ok(hr == expected_hr && (i < 4 ? V_VT(&value) == VT_BOOL &&
+                    V_BOOL(&value) == (expected ? VARIANT_TRUE : VARIANT_FALSE) : V_VT(&value) == VT_EMPTY),
+                    "Generic capability %u returned %#lx, type %u.\n", j, hr, V_VT(&value));
+            VariantClear(&value);
+            hr = IUIAutomationElement_GetCurrentPropertyValueEx(root, properties[j], TRUE, &value);
+            ok(hr == expected_hr && (i < 2 ? V_VT(&value) == VT_BOOL &&
+                    V_BOOL(&value) == (expected ? VARIANT_TRUE : VARIANT_FALSE) :
+                    i < 4 ? V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value) == not_supported : V_VT(&value) == VT_EMPTY),
+                    "Explicit capability %u returned %#lx, type %u.\n", j, hr, V_VT(&value));
+            VariantClear(&value);
+        }
+
+        transform_operation = 0;
+        hr = IUIAutomationTransformPattern_Move(transform, -12.5, 93.25);
+        check_transform_action(hr, action_hr, 1, -12.5, 93.25);
+        transform_operation = 0;
+        hr = IUIAutomationTransformPattern_Resize(transform, 43.75, 20.5);
+        check_transform_action(hr, action_hr, 2, 43.75, 20.5);
+        transform_operation = 0;
+        hr = IUIAutomationTransformPattern_Rotate(transform, -13.75);
+        check_transform_action(hr, action_hr, 3, -13.75, 0.0);
+        if (native)
+        {
+            transform_operation = 0;
+            hr = move(native, 15.25, -10.75);
+            check_transform_action(hr, transform_status, 1, 15.25, -10.75);
+            transform_operation = 0;
+            hr = resize(native, 51.5, 70.25);
+            check_transform_action(hr, transform_status, 2, 51.5, 70.25);
+            transform_operation = 0;
+            hr = rotate(native, 53.75);
+            check_transform_action(hr, transform_status, 3, 53.75, 0.0);
+        }
+        winetest_pop_context();
+    }
+    hr = IUIAutomationTransformPattern_get_CurrentCanMove(transform, NULL);
+    ok(hr == E_POINTER, "Null current capability returned %#lx.\n", hr);
+    hr = IUIAutomationTransformPattern_get_CachedCanMove(transform, NULL);
+    ok(hr == E_POINTER, "Null cached capability returned %#lx.\n", hr);
+    IUIAutomationTransformPattern_Release(transform);
+    transform = NULL;
+
+    transform_status = S_OK;
+    for (i = 0; i < 4; i++)
+    {
+        transform_capabilities[0] = TRUE;
+        transform_capabilities[1] = FALSE;
+        transform_capabilities[2] = TRUE;
+        request = create_cache_request(uia, TreeScope_Element,
+                i < 2 ? AutomationElementMode_None : AutomationElementMode_Full);
+        if (!request)
+            continue;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_TransformPatternId);
+        ok(hr == S_OK, "Adding a Transform pattern returned %#lx.\n", hr);
+        if (i & 1)
+            for (j = 0; j < ARRAY_SIZE(properties); j++)
+            {
+                hr = IUIAutomationCacheRequest_AddProperty(request, properties[j]);
+                ok(hr == S_OK, "Adding capability %u returned %#lx.\n", j, hr);
+            }
+        hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Building a Transform cache returned %#lx, %p.\n", hr, cached);
+        if (FAILED(hr) || !cached)
+            continue;
+        transform_capabilities[0] = FALSE;
+        transform_capabilities[1] = TRUE;
+        transform_capabilities[2] = FALSE;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_TransformPatternId, &IID_IUIAutomationTransformPattern,
+                (void **)&transform);
+        ok(hr == S_OK && transform, "Getting a cached Transform pattern returned %#lx, %p.\n", hr, transform);
+        if (transform)
+        {
+            cached_getter[0] = transform->lpVtbl->get_CachedCanMove;
+            cached_getter[1] = transform->lpVtbl->get_CachedCanResize;
+            cached_getter[2] = transform->lpVtbl->get_CachedCanRotate;
+            for (j = 0; j < ARRAY_SIZE(properties); j++)
+            {
+                result = 77;
+                hr = cached_getter[j](transform, &result);
+                ok(hr == (i & 1 ? S_OK : E_INVALIDARG) && result == (i & 1 ? j != 1 : 77),
+                        "Cached capability %u, request %u returned %#lx, value %d.\n", j, i, hr, result);
+            }
+            result = 77;
+            hr = IUIAutomationTransformPattern_get_CurrentCanResize(transform, &result);
+            ok(hr == S_OK && result == TRUE, "Live capability on cached pattern returned %#lx, value %d.\n", hr, result);
+            transform_operation = 0;
+            hr = IUIAutomationTransformPattern_Rotate(transform, 88.5);
+            check_transform_action(hr, S_OK, 3, 88.5, 0.0);
+            IUIAutomationTransformPattern_Release(transform);
+            transform = NULL;
+        }
+        IUIAutomationElement_Release(cached);
+        cached = NULL;
+    }
+
+done:
+    if (native)
+        release_pattern(native);
+    if (node)
+        UiaNodeRelease(node);
+    if (root)
+        IUIAutomationElement_Release(root);
+    show_transform = FALSE;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -6243,6 +6513,7 @@ START_TEST(CacheRequest)
     test_native_item_container(hwnd);
     test_multiple_view_pattern(uia, hwnd);
     test_native_multiple_view(hwnd);
+    test_transform_pattern(uia, hwnd);
     test_dock_pattern(uia, hwnd);
 
     DestroyWindow(hwnd);
