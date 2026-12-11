@@ -394,7 +394,6 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
     int padding = MulDiv(profile.Padding, (int)m_Dpi, 96);
     size_t lineIndex = FirstVisibleLine() + (size_t)row;
     int y = padding + row * m_Cell.cy;
-    std::wstring text;
     std::vector<int> advances;
     RECT rowRect = { client.left, y, client.right, y + m_Cell.cy };
     bool reverse = screen.ReverseVideo();
@@ -409,21 +408,6 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
 
     const Vt::Line &line = screen.LineAt(lineIndex);
     int cols = (int)line.Cells.size();
-    int col = 0;
-    const auto cellSelected = [&](int column) {
-        return IsSelected(lineIndex, column) ||
-               (line.CellSpan(column) == 2 && IsSelected(lineIndex, column + 1));
-    };
-    const auto cellMatch = [&](int column, bool *current) {
-        bool match = IsMatch(lineIndex, column, current);
-        bool tailCurrent = false;
-        if (line.CellSpan(column) == 2 && IsMatch(lineIndex, column + 1, &tailCurrent))
-        {
-            *current = *current || tailCurrent;
-            match = true;
-        }
-        return match;
-    };
 
     {
         RECT left = { client.left, y, padding, y + m_Cell.cy };
@@ -434,45 +418,24 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
         DeleteObject(brush);
     }
 
-    while (col < cols)
+    for (const Vt::PaintRun &run : Vt::SplitPaintRuns(
+             line, [&](int column) { return IsSelected(lineIndex, column); },
+             [&](int column, bool *current) { return IsMatch(lineIndex, column, current); }))
     {
-        const Vt::Cell &first = line.Cells[col];
-        bool selected = cellSelected(col);
-        bool currentMatch = false;
-        bool match = cellMatch(col, &currentMatch);
-        int start = col;
+        const Vt::Cell &first = line.Cells[run.Start];
+        bool selected = run.Selected;
+        bool currentMatch = run.CurrentMatch;
+        bool match = run.Match;
+        int start = run.Start;
+        int col = run.End;
         COLORREF fore, back;
         uint16_t flags = first.Attr.Flags;
         HFONT font;
         RECT runRect;
 
-        text.clear();
         advances.clear();
-        while (col < cols)
-        {
-            const Vt::Cell &cell = line.Cells[col];
-            bool cellCurrent = false;
-
-            if (cell.Attr != first.Attr || cellSelected(col) != selected ||
-                cellMatch(col, &cellCurrent) != match || cellCurrent != currentMatch)
-            {
-                break;
-            }
-            int span = line.CellSpan(col);
-            char32_t ch = cell.Ch && !(cell.Attr.Flags & Vt::CellWideTail) ? cell.Ch : U' ';
-
-            advances.push_back(m_Cell.cx * span);
-            if (ch >= 0x10000)
-            {
-                ch -= 0x10000;
-                text += (wchar_t)(0xD800 + (ch >> 10));
-                text += (wchar_t)(0xDC00 + (ch & 0x3FF));
-                advances.push_back(0);
-            }
-            else
-                text += (wchar_t)ch;
-            col += span;
-        }
+        for (int span : run.Spans)
+            advances.push_back(span * m_Cell.cx);
 
         fore = ResolveColor(first.Attr.Foreground, true, (flags & Vt::CellBold) != 0);
         back = ResolveColor(first.Attr.Background, false, false);
@@ -509,8 +472,8 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
         runRect.right = padding + col * m_Cell.cx;
         runRect.top = y;
         runRect.bottom = y + m_Cell.cy;
-        ExtTextOutW(hdc, runRect.left, y, ETO_OPAQUE | ETO_CLIPPED, &runRect, text.c_str(), (UINT)text.size(),
-                    advances.data());
+        ExtTextOutW(hdc, runRect.left, y, ETO_OPAQUE | ETO_CLIPPED, &runRect, (const wchar_t *)run.Text.c_str(),
+                    (UINT)run.Text.size(), advances.data());
 
         if (flags & (Vt::CellUnderline | Vt::CellDoubleUnderline | Vt::CellStrike))
         {
