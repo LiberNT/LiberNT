@@ -124,11 +124,26 @@ START_TEST(formats)
     ok(HasTwoLines(First), "CSV output lacks a driver row\n");
     if (IsEnglish())
         ok(!strncmp(First, CsvHeader, sizeof(CsvHeader) - 1), "The CSV header is missing\n");
+
+    Result = RunDriverQuery(L"/FO CSV /NH", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /FO CSV /NH returned %lu\n", Result);
+    First = SkipNewlines(Report);
+    ok(*First == '\"', "Headerless CSV lacks a driver row\n");
+    if (IsEnglish())
+        ok(strncmp(First, CsvHeader, sizeof(CsvHeader) - 1) != 0, "Headerless CSV printed the header\n");
+
+    Result = RunDriverQuery(L"/NH", Report, sizeof(Report));
+    ok(Result == 0, "driverquery /NH returned %lu\n", Result);
+    First = SkipNewlines(Report);
+    ok(*First != 0, "Headerless table lacks a driver row\n");
+    if (IsEnglish())
+        ok(strncmp(First, "Module Name", strlen("Module Name")) != 0,
+           "Headerless table printed the headings\n");
 }
 
 START_TEST(options)
 {
-    static const PCWSTR Invalid[] = { L"/FO", L"/FO unknown" };
+    static const PCWSTR Invalid[] = { L"/FO", L"/FO unknown", L"/FO LIST /NH" };
     DWORD Result;
     ULONG Index;
 
