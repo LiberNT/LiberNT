@@ -1,0 +1,106 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the desktop window's erase reaches the screen only through the compositor
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <libernt/dwmframe.h>
+
+typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
+typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
+
+#define ERASE_COVER RGB(0, 200, 0)
+
+static LRESULT CALLBACK
+EraseWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+    {
+        RECT Client;
+        HBRUSH Brush = CreateSolidBrush(ERASE_COVER);
+
+        GetClientRect(Window, &Client);
+        FillRect((HDC)wParam, &Client, Brush);
+        DeleteObject(Brush);
+        return 1;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static COLORREF
+EraseRead(POINT Point)
+{
+    HDC Screen = GetDC(NULL);
+    COLORREF Color = GetPixel(Screen, Point.x, Point.y);
+
+    ReleaseDC(NULL, Screen);
+    return Color;
+}
+
+START_TEST(desktop_erase)
+{
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled =
+        DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    PFN_DWM_FLUSH Flush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    HWND Desktop = GetDesktopWindow(), Shell = FindWindowW(L"Progman", NULL), Cover = NULL;
+    BOOL ShellShown = Shell != NULL && IsWindowVisible(Shell);
+    RECT Area = { 200, 200, 400, 300 };
+    POINT Point = { 300, 250 };
+    WNDCLASSW Class = { 0 };
+    BOOL Enabled = FALSE;
+    COLORREF Wallpaper, Seen;
+
+    if (!IsCompositionEnabled || !Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Desktop composition is off\n");
+        return;
+    }
+    if (ShellShown)
+        ShowWindow(Shell, SW_HIDE);
+    ok(Flush() == S_OK, "DwmFlush failed\n");
+    ok(WindowFromPoint(Point) == Desktop, "The desktop window does not own the test point\n");
+    Wallpaper = EraseRead(Point);
+    ok(Wallpaper != ERASE_COVER, "The wallpaper has the cover colour\n");
+
+    Class.lpfnWndProc = EraseWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"DwmDesktopErase";
+    RegisterClassW(&Class);
+    Cover = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"DwmDesktopErase", L"",
+                            WS_POPUP, Area.left, Area.top, Area.right - Area.left, Area.bottom - Area.top, NULL, NULL,
+                            Class.hInstance, NULL);
+    ok(Cover != NULL, "Creating the layered window failed\n");
+    if (!Cover)
+        goto Cleanup;
+    SetLayeredWindowAttributes(Cover, 0, 255, LWA_ALPHA);
+    ShowWindow(Cover, SW_SHOWNOACTIVATE);
+    UpdateWindow(Cover);
+    ok(Flush() == S_OK, "DwmFlush failed\n");
+    Seen = EraseRead(Point);
+    ok(Seen == ERASE_COVER, "The layered window shows 0x%06lx instead of 0x%06lx\n", Seen, (ULONG)ERASE_COVER);
+
+    /* The owner's clock can read one tick ahead of the kernel's when the hold starts */
+    ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)((GetTickCount() + 16) | 1)),
+       "The composition hold could not be taken\n");
+    ShowWindow(Cover, SW_HIDE);
+    RedrawWindow(Desktop, &Area, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW);
+    Seen = EraseRead(Point);
+    ok(Seen == ERASE_COVER, "Under the composition hold the desktop erase put 0x%06lx on the screen instead of the held 0x%06lx\n",
+       Seen, (ULONG)ERASE_COVER);
+    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
+    ok(Flush() == S_OK, "DwmFlush after the hold failed\n");
+    Seen = EraseRead(Point);
+    ok(Seen == Wallpaper, "After the hold the screen shows 0x%06lx instead of the wallpaper 0x%06lx\n", Seen, Wallpaper);
+
+Cleanup:
+    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
+    if (Cover)
+        DestroyWindow(Cover);
+    UnregisterClassW(L"DwmDesktopErase", GetModuleHandleW(NULL));
+    if (ShellShown)
+        ShowWindow(Shell, SW_SHOWNA);
+}
