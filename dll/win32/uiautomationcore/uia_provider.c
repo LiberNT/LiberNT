@@ -565,6 +565,7 @@ struct msaa_provider {
     ILegacyIAccessibleProvider ILegacyIAccessibleProvider_iface;
     IInvokeProvider IInvokeProvider_iface;
     IToggleProvider IToggleProvider_iface;
+    IExpandCollapseProvider IExpandCollapseProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
 #ifdef __REACTOS__
     IAccIdentity IAccIdentity_iface;
@@ -628,6 +629,8 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->IInvokeProvider_iface;
     else if (IsEqualIID(riid, &IID_IToggleProvider) && msaa_prov->IToggleProvider_iface.lpVtbl)
         *ppv = &msaa_prov->IToggleProvider_iface;
+    else if (IsEqualIID(riid, &IID_IExpandCollapseProvider) && msaa_prov->IExpandCollapseProvider_iface.lpVtbl)
+        *ppv = &msaa_prov->IExpandCollapseProvider_iface;
     else if (IsEqualIID(riid, &IID_ILegacyIAccessibleProvider))
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
@@ -863,6 +866,83 @@ static const IToggleProviderVtbl hwnd_toggle_provider_vtbl =
     hwnd_toggle_provider_get_ToggleState,
 };
 
+static struct msaa_provider *impl_from_hwnd_expand_collapse_provider(IExpandCollapseProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IExpandCollapseProvider_iface);
+}
+
+static HRESULT WINAPI hwnd_expand_collapse_provider_QueryInterface(IExpandCollapseProvider *iface,
+        REFIID riid, void **out)
+{
+    struct msaa_provider *provider = impl_from_hwnd_expand_collapse_provider(iface);
+
+    return msaa_provider_QueryInterface(&provider->IRawElementProviderSimple_iface, riid, out);
+}
+
+static ULONG WINAPI hwnd_expand_collapse_provider_AddRef(IExpandCollapseProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_expand_collapse_provider(iface);
+
+    return msaa_provider_AddRef(&provider->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI hwnd_expand_collapse_provider_Release(IExpandCollapseProvider *iface)
+{
+    struct msaa_provider *provider = impl_from_hwnd_expand_collapse_provider(iface);
+
+    return msaa_provider_Release(&provider->IRawElementProviderSimple_iface);
+}
+
+static HRESULT hwnd_combo_show_dropdown(HWND hwnd, BOOL expand)
+{
+    LRESULT result;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return UIA_E_ELEMENTNOTENABLED;
+
+    return uia_send_message_timeout(hwnd, CB_SHOWDROPDOWN, expand, 0, UIA_DEFAULT_MSG_TIMEOUT, &result);
+}
+
+static HRESULT WINAPI hwnd_expand_collapse_provider_Expand(IExpandCollapseProvider *iface)
+{
+    return hwnd_combo_show_dropdown(impl_from_hwnd_expand_collapse_provider(iface)->hwnd, TRUE);
+}
+
+static HRESULT WINAPI hwnd_expand_collapse_provider_Collapse(IExpandCollapseProvider *iface)
+{
+    return hwnd_combo_show_dropdown(impl_from_hwnd_expand_collapse_provider(iface)->hwnd, FALSE);
+}
+
+static HRESULT WINAPI hwnd_expand_collapse_provider_get_ExpandCollapseState(IExpandCollapseProvider *iface,
+        enum ExpandCollapseState *out)
+{
+    HWND hwnd = impl_from_hwnd_expand_collapse_provider(iface)->hwnd;
+    LRESULT expanded;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    hr = uia_send_message_timeout(hwnd, CB_GETDROPPEDSTATE, 0, 0, UIA_DEFAULT_MSG_TIMEOUT, &expanded);
+    if (SUCCEEDED(hr))
+        *out = expanded ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+    return hr;
+}
+
+static const IExpandCollapseProviderVtbl hwnd_expand_collapse_provider_vtbl =
+{
+    hwnd_expand_collapse_provider_QueryInterface,
+    hwnd_expand_collapse_provider_AddRef,
+    hwnd_expand_collapse_provider_Release,
+    hwnd_expand_collapse_provider_Expand,
+    hwnd_expand_collapse_provider_Collapse,
+    hwnd_expand_collapse_provider_get_ExpandCollapseState,
+};
+
 HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface,
         PATTERNID pattern_id, IUnknown **ret_val)
 {
@@ -880,6 +960,11 @@ HRESULT WINAPI msaa_provider_GetPatternProvider(IRawElementProviderSimple *iface
 
     case UIA_TogglePatternId:
         if (provider->IToggleProvider_iface.lpVtbl)
+            return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
+        break;
+
+    case UIA_ExpandCollapsePatternId:
+        if (provider->IExpandCollapseProvider_iface.lpVtbl)
             return IRawElementProviderSimple_QueryInterface(iface, &IID_IUnknown, (void **)ret_val);
         break;
 
@@ -2660,6 +2745,13 @@ HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **prov
             msaa->default_control = MSAA_CONTROL_STATIC;
         else if (!lstrcmpiW(name, L"Edit"))
             msaa->default_control = MSAA_CONTROL_EDIT;
+        else if (!lstrcmpiW(name, L"ComboBox"))
+        {
+            DWORD style = GetWindowLongW(hwnd, GWL_STYLE) & CBS_DROPDOWNLIST;
+
+            if (style == CBS_DROPDOWN || style == CBS_DROPDOWNLIST)
+                msaa->IExpandCollapseProvider_iface.lpVtbl = &hwnd_expand_collapse_provider_vtbl;
+        }
     }
     IAccessible_Release(acc);
     return hr;

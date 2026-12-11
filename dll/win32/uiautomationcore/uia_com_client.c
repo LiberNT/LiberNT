@@ -2190,6 +2190,11 @@ static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_i
         variant_init_i4(value, HeadingLevel_None);
         return status;
 
+    case UIA_ExpandCollapseExpandCollapseStatePropertyId:
+        VariantClear(value);
+        variant_init_i4(value, ExpandCollapseState_LeafNode);
+        return status;
+
     case UIA_LabeledByPropertyId:
         VariantClear(value);
         V_VT(value) = VT_UNKNOWN;
@@ -2283,6 +2288,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 
     hr = UiaGetPropertyValue(element->node, prop_id, ret_val);
 #ifdef __REACTOS__
+    if (FAILED(hr) && prop_id == UIA_ExpandCollapseExpandCollapseStatePropertyId)
+        VariantClear(ret_val);
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
     if (FAILED(hr))
@@ -2611,6 +2618,17 @@ static HRESULT WINAPI uia_toggle_pattern_Toggle(IUIAutomationTogglePattern *ifac
     return SUCCEEDED(hr) ? S_OK : hr;
 }
 
+static HRESULT uia_cached_pattern_get_live_provider(IUIAutomationElement9 *iface, PATTERNID id, IUnknown **provider)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    HUIANODE node = element->node ? element->node : element->cached_pattern_node;
+
+    *provider = NULL;
+    if (!node)
+        return E_FAIL;
+    return IWineUiaNode_get_pattern_provider((IWineUiaNode *)node, id, provider);
+}
+
 static HRESULT WINAPI uia_toggle_pattern_get_CurrentToggleState(IUIAutomationTogglePattern *iface,
         enum ToggleState *out)
 {
@@ -2621,12 +2639,9 @@ static HRESULT WINAPI uia_toggle_pattern_get_CurrentToggleState(IUIAutomationTog
 
     if (pattern->cached_provider)
     {
-        struct uia_element *element = impl_from_IUIAutomationElement9(pattern->element);
-        HUIANODE node = element->node ? element->node : element->cached_pattern_node;
-        IUnknown *provider = NULL;
+        IUnknown *provider;
 
-        if (node && SUCCEEDED(IWineUiaNode_get_pattern_provider((IWineUiaNode *)node,
-                UIA_TogglePatternId, &provider)) && provider)
+        if (SUCCEEDED(uia_cached_pattern_get_live_provider(pattern->element, UIA_TogglePatternId, &provider)) && provider)
             IToggleProvider_get_ToggleState((IToggleProvider *)provider, out);
         if (provider)
             IUnknown_Release(provider);
@@ -2680,6 +2695,152 @@ static HRESULT create_uia_toggle_pattern(IUnknown *provider, IUIAutomationElemen
     }
 
     pattern->IUIAutomationTogglePattern_iface.lpVtbl = &uia_toggle_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    pattern->cached_provider = cached_provider;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_expand_collapse_pattern
+{
+    IUIAutomationExpandCollapsePattern IUIAutomationExpandCollapsePattern_iface;
+    LONG ref;
+    IExpandCollapseProvider *provider;
+    IUIAutomationElement9 *element;
+    BOOL cached_provider;
+};
+
+static struct uia_expand_collapse_pattern *impl_from_IUIAutomationExpandCollapsePattern(
+        IUIAutomationExpandCollapsePattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_expand_collapse_pattern, IUIAutomationExpandCollapsePattern_iface);
+}
+
+static HRESULT WINAPI uia_expand_collapse_pattern_QueryInterface(IUIAutomationExpandCollapsePattern *iface,
+        REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationExpandCollapsePattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationExpandCollapsePattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_expand_collapse_pattern_AddRef(IUIAutomationExpandCollapsePattern *iface)
+{
+    struct uia_expand_collapse_pattern *pattern = impl_from_IUIAutomationExpandCollapsePattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_expand_collapse_pattern_Release(IUIAutomationExpandCollapsePattern *iface)
+{
+    struct uia_expand_collapse_pattern *pattern = impl_from_IUIAutomationExpandCollapsePattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IUIAutomationElement9_Release(pattern->element);
+        IExpandCollapseProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_expand_collapse_pattern_Expand(IUIAutomationExpandCollapsePattern *iface)
+{
+    struct uia_expand_collapse_pattern *pattern = impl_from_IUIAutomationExpandCollapsePattern(iface);
+    HRESULT hr = IExpandCollapseProvider_Expand(pattern->provider);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_expand_collapse_pattern_Collapse(IUIAutomationExpandCollapsePattern *iface)
+{
+    struct uia_expand_collapse_pattern *pattern = impl_from_IUIAutomationExpandCollapsePattern(iface);
+    HRESULT hr = IExpandCollapseProvider_Collapse(pattern->provider);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_expand_collapse_pattern_get_CurrentExpandCollapseState(
+        IUIAutomationExpandCollapsePattern *iface, enum ExpandCollapseState *out)
+{
+    struct uia_expand_collapse_pattern *pattern = impl_from_IUIAutomationExpandCollapsePattern(iface);
+    enum ExpandCollapseState state = ExpandCollapseState_LeafNode;
+    IUnknown *live_provider;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    if (pattern->cached_provider)
+    {
+        hr = uia_cached_pattern_get_live_provider(pattern->element, UIA_ExpandCollapsePatternId, &live_provider);
+        if (SUCCEEDED(hr) && live_provider)
+            hr = IExpandCollapseProvider_get_ExpandCollapseState((IExpandCollapseProvider *)live_provider, &state);
+        if (live_provider)
+            IUnknown_Release(live_provider);
+    }
+    else
+        hr = IExpandCollapseProvider_get_ExpandCollapseState(pattern->provider, &state);
+
+    if (uia_is_expand_collapse_state_error(hr))
+        return hr;
+    *out = FAILED(hr) ? ExpandCollapseState_LeafNode : state;
+    return S_OK;
+}
+
+static HRESULT WINAPI uia_expand_collapse_pattern_get_CachedExpandCollapseState(
+        IUIAutomationExpandCollapsePattern *iface, enum ExpandCollapseState *out)
+{
+    struct uia_expand_collapse_pattern *pattern = impl_from_IUIAutomationExpandCollapsePattern(iface);
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+
+    hr = IUIAutomationElement9_GetCachedPropertyValue(pattern->element, UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == VT_I4)
+        *out = V_I4(&value);
+    VariantClear(&value);
+    return hr;
+}
+
+static const IUIAutomationExpandCollapsePatternVtbl uia_expand_collapse_pattern_vtbl =
+{
+    uia_expand_collapse_pattern_QueryInterface,
+    uia_expand_collapse_pattern_AddRef,
+    uia_expand_collapse_pattern_Release,
+    uia_expand_collapse_pattern_Expand,
+    uia_expand_collapse_pattern_Collapse,
+    uia_expand_collapse_pattern_get_CurrentExpandCollapseState,
+    uia_expand_collapse_pattern_get_CachedExpandCollapseState,
+};
+
+static HRESULT create_uia_expand_collapse_pattern(IUnknown *provider, IUIAutomationElement9 *element,
+        BOOL cached_provider, IUnknown **out)
+{
+    struct uia_expand_collapse_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IExpandCollapseProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationExpandCollapsePattern_iface.lpVtbl = &uia_expand_collapse_pattern_vtbl;
     pattern->ref = 1;
     pattern->element = element;
     pattern->cached_provider = cached_provider;
@@ -2965,6 +3126,8 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_invoke_pattern(provider, out);
     case UIA_TogglePatternId:
         return create_uia_toggle_pattern(provider, iface, cached_provider, out);
+    case UIA_ExpandCollapsePatternId:
+        return create_uia_expand_collapse_pattern(provider, iface, cached_provider, out);
     case UIA_LegacyIAccessiblePatternId:
         return create_uia_legacy_pattern(provider, iface, out);
     default:
@@ -3016,7 +3179,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
     if (!uia_pattern_info_from_id(pattern_id))
         return E_INVALIDARG;
     if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
-            pattern_id != UIA_TogglePatternId)
+            pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

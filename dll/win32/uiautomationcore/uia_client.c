@@ -2036,6 +2036,19 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         if (SUCCEEDED(IToggleProvider_get_ToggleState((IToggleProvider *)pattern_prov, &state)))
             variant_init_i4(ret_val, state);
     }
+    else if (prop_info->prop_id == UIA_ExpandCollapseExpandCollapseStatePropertyId)
+    {
+        enum ExpandCollapseState state;
+
+        hr = IExpandCollapseProvider_get_ExpandCollapseState((IExpandCollapseProvider *)pattern_prov, &state);
+        if (SUCCEEDED(hr))
+            variant_init_i4(ret_val, state);
+        if (uia_is_expand_collapse_state_error(hr))
+        {
+            IUnknown_Release(pattern_prov);
+            return hr;
+        }
+    }
     else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
     {
         BOOL read_only;

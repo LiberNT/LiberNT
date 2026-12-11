@@ -25,6 +25,7 @@ struct TestProvider
     const WCHAR *name;
     BOOL provide_strings;
     BOOL support_value, support_invoke, support_toggle, support_legacy, legacy_password;
+    BOOL support_expand_collapse;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -376,6 +377,62 @@ static IToggleProviderVtbl toggle_vtbl =
 
 static IToggleProvider toggle_provider = {&toggle_vtbl};
 
+static HRESULT expand_collapse_action_result, expand_collapse_state_result;
+static LONG expand_calls, collapse_calls, expand_collapse_state_calls;
+static enum ExpandCollapseState supplied_expand_collapse_state;
+
+static HRESULT WINAPI ExpandCollapse_QueryInterface(IExpandCollapseProvider *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IExpandCollapseProvider) && !IsEqualIID(iid, &IID_IUnknown))
+        return E_NOINTERFACE;
+    *out = iface;
+    IExpandCollapseProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI ExpandCollapse_AddRef(IExpandCollapseProvider *iface)
+{
+    return InterlockedIncrement(&poll_pattern_ref);
+}
+
+static ULONG WINAPI ExpandCollapse_Release(IExpandCollapseProvider *iface)
+{
+    return InterlockedDecrement(&poll_pattern_ref);
+}
+
+static HRESULT WINAPI ExpandCollapse_Expand(IExpandCollapseProvider *iface)
+{
+    InterlockedIncrement(&expand_calls);
+    return expand_collapse_action_result;
+}
+
+static HRESULT WINAPI ExpandCollapse_Collapse(IExpandCollapseProvider *iface)
+{
+    InterlockedIncrement(&collapse_calls);
+    return expand_collapse_action_result;
+}
+
+static HRESULT WINAPI ExpandCollapse_get_ExpandCollapseState(IExpandCollapseProvider *iface,
+        enum ExpandCollapseState *out)
+{
+    InterlockedIncrement(&expand_collapse_state_calls);
+    *out = supplied_expand_collapse_state;
+    return expand_collapse_state_result;
+}
+
+static IExpandCollapseProviderVtbl expand_collapse_vtbl =
+{
+    ExpandCollapse_QueryInterface,
+    ExpandCollapse_AddRef,
+    ExpandCollapse_Release,
+    ExpandCollapse_Expand,
+    ExpandCollapse_Collapse,
+    ExpandCollapse_get_ExpandCollapseState,
+};
+
+static IExpandCollapseProvider expand_collapse_provider = {&expand_collapse_vtbl};
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -403,6 +460,11 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_TogglePatternId && provider->support_toggle)
     {
         *ret_val = (IUnknown *)&toggle_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_ExpandCollapsePatternId && provider->support_expand_collapse)
+    {
+        *ret_val = (IUnknown *)&expand_collapse_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_LegacyIAccessiblePatternId && provider->support_legacy)
@@ -3397,6 +3459,246 @@ done:
     IUIAutomationElement_Release(root);
 }
 
+static void test_expand_collapse_provider(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT results[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, E_OUTOFMEMORY, UIA_E_TIMEOUT,
+            UIA_E_INVALIDOPERATION, UIA_E_ELEMENTNOTAVAILABLE};
+    const PROPERTYID property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
+    IUIAutomationExpandCollapsePattern *pattern = NULL;
+    IUIAutomationElement *element = NULL;
+    enum ExpandCollapseState state;
+    VARTYPE type;
+    VARIANT value;
+    unsigned int i;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    Root.support_expand_collapse = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the ExpandCollapse element returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    VariantInit(&value);
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, UIA_IsExpandCollapsePatternAvailablePropertyId, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE,
+            "Reading pattern availability returned %#lx, VT %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_ExpandCollapsePatternId,
+            &IID_IUIAutomationExpandCollapsePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the current ExpandCollapse pattern returned %#lx, %p\n", hr, pattern);
+    if (!pattern)
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(results); i++)
+    {
+        const BOOL state_error = results[i] == UIA_E_INVALIDOPERATION || results[i] == UIA_E_ELEMENTNOTAVAILABLE;
+
+        expand_collapse_action_result = expand_collapse_state_result = results[i];
+        supplied_expand_collapse_state = ExpandCollapseState_Expanded;
+        expand_calls = collapse_calls = expand_collapse_state_calls = 0;
+
+        hr = IUIAutomationExpandCollapsePattern_Expand(pattern);
+        ok(hr == (SUCCEEDED(results[i]) ? S_OK : results[i]) && expand_calls == 1,
+                "Expand for %#lx returned %#lx, calls %ld\n", results[i], hr, expand_calls);
+        hr = IUIAutomationExpandCollapsePattern_Collapse(pattern);
+        ok(hr == (SUCCEEDED(results[i]) ? S_OK : results[i]) && collapse_calls == 1,
+                "Collapse for %#lx returned %#lx, calls %ld\n", results[i], hr, collapse_calls);
+
+        state = 1234;
+        hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(pattern, &state);
+        ok(expand_collapse_state_calls == 1, "Reading the current state made %ld calls\n", expand_collapse_state_calls);
+        if (state_error)
+            ok(hr == results[i] && state == 1234, "Current state error %#lx returned %#lx, %u\n", results[i], hr, state);
+        else
+            ok(hr == S_OK && state == (SUCCEEDED(results[i]) ? ExpandCollapseState_Expanded : ExpandCollapseState_LeafNode),
+                    "Current state for %#lx returned %#lx, %u\n", results[i], hr, state);
+
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, property, TRUE, &value);
+        type = SUCCEEDED(results[i]) ? VT_I4 : state_error ? VT_EMPTY : VT_UNKNOWN;
+        ok(hr == (state_error ? results[i] : S_OK) && V_VT(&value) == type,
+                "Generic state for %#lx returned %#lx, VT %u\n", results[i], hr, V_VT(&value));
+        if (V_VT(&value) == VT_I4)
+            ok(V_I4(&value) == ExpandCollapseState_Expanded, "Unexpected generic state %ld\n", V_I4(&value));
+        VariantClear(&value);
+    }
+    IUIAutomationExpandCollapsePattern_Release(pattern);
+
+    Root.support_expand_collapse = FALSE;
+    VariantInit(&value);
+    hr = IUIAutomationElement_GetCurrentPropertyValue(element, property, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ExpandCollapseState_LeafNode,
+            "Default ExpandCollapse state returned %#lx, VT %u\n", hr, V_VT(&value));
+    VariantClear(&value);
+
+done:
+    if (element)
+        IUIAutomationElement_Release(element);
+    Root.support_expand_collapse = FALSE;
+    expand_collapse_action_result = expand_collapse_state_result = S_OK;
+}
+
+static void test_expand_collapse_cache(IUIAutomation *uia, HWND hwnd)
+{
+    const PROPERTYID property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
+    IUIAutomationExpandCollapsePattern *pattern;
+    IUIAutomationElement *element = NULL, *cached;
+    IUIAutomationCacheRequest *request;
+    enum ExpandCollapseState state;
+    VARIANT value;
+    unsigned int mode, state_requested;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    Root.support_expand_collapse = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the expand cache source returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    for (mode = AutomationElementMode_None; mode <= AutomationElementMode_Full; mode++)
+    for (state_requested = 0; state_requested < 2; state_requested++)
+    {
+        request = create_cache_request(uia, TreeScope_Element, mode);
+        if (!request)
+            continue;
+        hr = IUIAutomationCacheRequest_AddPattern(request, UIA_ExpandCollapsePatternId);
+        ok(hr == S_OK, "Requesting ExpandCollapse returned %#lx\n", hr);
+        if (state_requested)
+        {
+            hr = IUIAutomationCacheRequest_AddProperty(request, property);
+            ok(hr == S_OK, "Requesting the ExpandCollapse state returned %#lx\n", hr);
+        }
+
+        supplied_expand_collapse_state = ExpandCollapseState_PartiallyExpanded;
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Building the ExpandCollapse cache returned %#lx, %p\n", hr, cached);
+        if (!cached)
+            continue;
+
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCachedPatternAs(cached, UIA_ExpandCollapsePatternId,
+                &IID_IUIAutomationExpandCollapsePattern, (void **)&pattern);
+        ok(hr == S_OK && pattern, "Getting cached ExpandCollapse returned %#lx, %p\n", hr, pattern);
+        IUIAutomationElement_Release(cached);
+        if (!pattern)
+            continue;
+
+        supplied_expand_collapse_state = ExpandCollapseState_LeafNode;
+        state = 1234;
+        hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(pattern, &state);
+        ok(hr == S_OK && state == ExpandCollapseState_LeafNode, "Current state on a cached pattern returned %#lx, %u\n", hr, state);
+        state = 1234;
+        hr = IUIAutomationExpandCollapsePattern_get_CachedExpandCollapseState(pattern, &state);
+        ok(hr == (state_requested ? S_OK : E_INVALIDARG) &&
+                state == (state_requested ? ExpandCollapseState_PartiallyExpanded : 1234),
+                "Cached state (mode %u, requested %u) returned %#lx, %u\n", mode, state_requested, hr, state);
+
+        Root.support_expand_collapse = FALSE;
+        state = 1234;
+        hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(pattern, &state);
+        ok(hr == S_OK && state == ExpandCollapseState_LeafNode, "State with no live pattern returned %#lx, %u\n", hr, state);
+        expand_collapse_action_result = S_FALSE;
+        expand_calls = 0;
+        hr = IUIAutomationExpandCollapsePattern_Expand(pattern);
+        ok(hr == S_OK && expand_calls == 1, "Action from cached ExpandCollapse returned %#lx, calls %ld\n", hr, expand_calls);
+        IUIAutomationExpandCollapsePattern_Release(pattern);
+        Root.support_expand_collapse = TRUE;
+    }
+
+    Root.support_expand_collapse = FALSE;
+    request = create_cache_request(uia, TreeScope_Element, AutomationElementMode_None);
+    if (request)
+    {
+        hr = IUIAutomationCacheRequest_AddProperty(request, property);
+        ok(hr == S_OK, "Requesting default ExpandCollapse state returned %#lx\n", hr);
+        cached = NULL;
+        hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+        IUIAutomationCacheRequest_Release(request);
+        ok(hr == S_OK && cached, "Caching default ExpandCollapse state returned %#lx, %p\n", hr, cached);
+        if (cached)
+        {
+            VariantInit(&value);
+            hr = IUIAutomationElement_GetCachedPropertyValue(cached, property, &value);
+            ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ExpandCollapseState_LeafNode,
+                    "Cached default ExpandCollapse state returned %#lx, VT %u\n", hr, V_VT(&value));
+            VariantClear(&value);
+            IUIAutomationElement_Release(cached);
+        }
+    }
+    IUIAutomationElement_Release(element);
+
+done:
+    Root.support_expand_collapse = FALSE;
+    expand_collapse_action_result = S_OK;
+}
+
+static void test_combo_box_expand_collapse(IUIAutomation *uia, HWND hwnd)
+{
+    static const DWORD styles[] = {CBS_SIMPLE, CBS_DROPDOWN, CBS_DROPDOWNLIST};
+    static const BOOL actions[] = {TRUE, TRUE, FALSE, FALSE};
+    IUIAutomationExpandCollapsePattern *pattern;
+    IUIAutomationElement *element;
+    enum ExpandCollapseState state;
+    unsigned int i, j;
+    HWND combo;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(styles); i++)
+    {
+        combo = CreateWindowW(WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | styles[i],
+                0, 0, 120, 120, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+        ok(!!combo, "Creating combo box style %#lx returned error %lu\n", styles[i], GetLastError());
+        if (!combo)
+            continue;
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)L"Item");
+
+        element = NULL;
+        hr = IUIAutomation_ElementFromHandle(uia, combo, &element);
+        ok(hr == S_OK && element, "Getting the combo box style %#lx returned %#lx, %p\n", styles[i], hr, element);
+        if (!element)
+        {
+            DestroyWindow(combo);
+            continue;
+        }
+
+        pattern = NULL;
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_ExpandCollapsePatternId,
+                &IID_IUIAutomationExpandCollapsePattern, (void **)&pattern);
+        ok(hr == S_OK && !!pattern == (styles[i] != CBS_SIMPLE), "Getting the combo box pattern for style %#lx returned %#lx, %p\n",
+                styles[i], hr, pattern);
+        IUIAutomationElement_Release(element);
+        if (pattern)
+        {
+            state = 1234;
+            hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(pattern, &state);
+            ok(hr == S_OK && state == ExpandCollapseState_Collapsed, "Initial combo box state returned %#lx, %u\n", hr, state);
+            for (j = 0; j < ARRAY_SIZE(actions); j++)
+            {
+                hr = actions[j] ? IUIAutomationExpandCollapsePattern_Expand(pattern) :
+                        IUIAutomationExpandCollapsePattern_Collapse(pattern);
+                ok(hr == S_OK && !!SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) == actions[j],
+                        "Combo box action %u returned %#lx\n", j, hr);
+                state = 1234;
+                hr = IUIAutomationExpandCollapsePattern_get_CurrentExpandCollapseState(pattern, &state);
+                ok(hr == S_OK && state == (actions[j] ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed),
+                        "Combo box state after action %u returned %#lx, %u\n", j, hr, state);
+            }
+            EnableWindow(combo, FALSE);
+            hr = IUIAutomationExpandCollapsePattern_Expand(pattern);
+            ok(hr == UIA_E_ELEMENTNOTENABLED, "Expanding the disabled combo box returned %#lx\n", hr);
+            hr = IUIAutomationExpandCollapsePattern_Collapse(pattern);
+            ok(hr == UIA_E_ELEMENTNOTENABLED, "Collapsing the disabled combo box returned %#lx\n", hr);
+            IUIAutomationExpandCollapsePattern_Release(pattern);
+        }
+        DestroyWindow(combo);
+    }
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -3448,6 +3750,9 @@ START_TEST(CacheRequest)
     test_native_pattern_actions(hwnd);
     test_mixed_cached_patterns(uia, hwnd);
     test_pattern_cache_paths(uia, hwnd);
+    test_expand_collapse_provider(uia, hwnd);
+    test_expand_collapse_cache(uia, hwnd);
+    test_combo_box_expand_collapse(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

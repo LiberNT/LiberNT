@@ -179,6 +179,11 @@ static inline void variant_init_i4(VARIANT *v, int val)
     V_I4(v) = val;
 }
 
+static inline BOOL uia_is_expand_collapse_state_error(HRESULT hr)
+{
+    return hr == UIA_E_INVALIDOPERATION || hr == UIA_E_ELEMENTNOTAVAILABLE;
+}
+
 static inline void get_variant_for_node(HUIANODE node, VARIANT *v)
 {
 #ifdef _WIN64
