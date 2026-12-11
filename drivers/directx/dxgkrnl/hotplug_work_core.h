@@ -182,6 +182,14 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSessionHearsMonitorEvent(
     return VidPnCommitted || HeadlessDesktop;
 }
 
+/* A monitor arriving on a source held off the desktop lights nothing, so it is announced for the session to decide whether its display rejoins */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(
+    _In_ BOOLEAN MonitorArrived,
+    _In_ BOOLEAN PathHeldOff)
+{
+    return MonitorArrived && PathHeldOff;
+}
+
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(
     _In_ BOOLEAN VidPnCommitted,
     _In_ BOOLEAN MonitorArrived,

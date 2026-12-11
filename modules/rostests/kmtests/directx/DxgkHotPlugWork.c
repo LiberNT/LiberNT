@@ -170,6 +170,9 @@ static VOID DxgkHotPlugWorkTestDisplayChangeNotice(VOID)
     ok_bool_true(DxgkHotPlugWorkCoreNotifiesDisplayChange(TRUE, FALSE, TRUE, FALSE, TRUE), "a new desktop size is a display change");
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(TRUE, FALSE, FALSE, TRUE, TRUE), "an adapter with no output left keeps its desktop mode without a notice");
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(FALSE, TRUE, TRUE, TRUE, TRUE), "nothing is announced without a committed VidPN");
+    ok_bool_true(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(TRUE, TRUE), "a monitor plugged back into a display taken off the desktop with its monitor is announced");
+    ok_bool_false(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(TRUE, FALSE), "a monitor whose path is committed is announced with the commit");
+    ok_bool_false(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(FALSE, TRUE), "a display held off the desktop is not announced again without a new monitor");
 }
 
 static VOID DxgkHotPlugWorkTestMonitorDeparture(VOID)

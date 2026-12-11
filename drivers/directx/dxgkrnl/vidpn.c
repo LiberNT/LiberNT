@@ -3906,6 +3906,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN PathsChanged = FALSE;
     BOOLEAN MonitorArrived = FALSE;
     BOOLEAN MonitorDeparted = FALSE;
+    BOOLEAN PathHeldOff = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -3984,6 +3985,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                 CandidateObject->Paths[Kept++] = CandidateObject->Paths[Index];
         }
         ASSERT(Kept <= CandidateObject->NumPaths);
+        PathHeldOff = Kept != CandidateObject->NumPaths;
         CandidateObject->NumPaths = Kept;
     }
     KeAcquireSpinLock(&Adapter->ChildListLock, &ChildOldIrql);
@@ -4107,7 +4109,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                              CommitResult.CommittedWidth != 0 && CommitResult.CommittedHeight != 0,
                              PathsChanged,
                              CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight) ||
-                         MonitorDeparted;
+                         MonitorDeparted || DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(MonitorArrived, PathHeldOff);
     if (CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight ||
         (!Snapshot->Connected && !CommitResult.HeadlessDesktop))
         DxgkpDestroySharedPrimaryLocked(Adapter);
