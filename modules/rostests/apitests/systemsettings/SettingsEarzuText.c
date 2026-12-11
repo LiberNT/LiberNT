@@ -111,6 +111,22 @@ CheckSearchOnGlass(HWND Window, HWND Tree)
        Glass);
 }
 
+/* How much lighter than the glass beside it a pixel of the icon gets: anti-aliased edges never exceed the glass */
+static LONG
+IconHalo(const BYTE *Pixels, LONG Width, LONG Left, LONG Right, LONG Beside, LONG Height)
+{
+    LONG Worst = -255, x, y;
+
+    for (y = 0; y < Height; y++)
+    {
+        const BYTE *Row = Pixels + (SIZE_T)y * Width * 4;
+
+        for (x = Left; x < Right; x++)
+            Worst = max(Worst, (LONG)Row[x * 4 + 1] - (LONG)Row[Beside * 4 + 1]);
+    }
+    return Worst;
+}
+
 START_TEST(SettingsEarzuText)
 {
     ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
@@ -141,6 +157,7 @@ START_TEST(SettingsEarzuText)
         BITMAPINFO Bits = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
         LONG Width, Height, Inked = 0, Middle = 0, Strong = 0, LabelLeft, IconLeft, IconRight;
         BYTE IconDarkest = 0, LabelDarkest = 0;
+        LONG Halo = 0;
         COLORREF Ink = (COLORREF)SendMessageW(Tree, TVM_GETTEXTCOLOR, 0, 0);
         LONG ItemHeight = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
         BYTE *Pixels = NULL;
@@ -180,6 +197,7 @@ START_TEST(SettingsEarzuText)
                                &Strong);
             IconDarkest = DarkestGreen(Pixels, Width, IconLeft, IconRight, Height);
             LabelDarkest = DarkestGreen(Pixels, Width, LabelLeft, Width, Height);
+            Halo = IconHalo(Pixels, Width, IconLeft, IconRight, MulDiv(42, Dpi, 96), Height);
             SelectObject(Memory, Old);
         }
         if (Bitmap)
@@ -195,6 +213,8 @@ START_TEST(SettingsEarzuText)
         ok(IconDarkest >= LabelDarkest + 32,
            "Under Earzu the second navigation icon reaches %u where its label reaches %u: the spec draws the icons in "
            "the secondary text tone\n", IconDarkest, LabelDarkest);
+        ok(Halo <= 8, "Under Earzu the second navigation icon has pixels %ld levels lighter than the glass beside it\n",
+           Halo);
         CheckSearchOnGlass(Window, Tree);
     }
     if (Window)

@@ -143,6 +143,7 @@ public:
     void Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void GlassText(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity);
+    void GlassIcon(HIMAGELIST list, int index, int x, int y);
     SIZE MeasureText(LPCWSTR text, HFONT font);
     void Icon(LPCWSTR name, const RECT &rc, COLORREF color);
     void ReplaceColor(const RECT &rc, COLORREF from, COLORREF to);
@@ -178,8 +179,18 @@ private:
 
     GlassTextOp m_GlassText[8];
     UINT m_GlassTextCount;
+    struct GlassIconOp
+    {
+        HIMAGELIST List;
+        int Index;
+        int X;
+        int Y;
+    };
+
     GlassFillOp m_GlassFill[4];
     UINT m_GlassFillCount;
+    GlassIconOp m_GlassIcon[4];
+    UINT m_GlassIconCount;
 };
 
 BOOL Startup();
