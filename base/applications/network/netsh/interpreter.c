@@ -212,7 +212,9 @@ InterpretCommand(
 
                 /* Check for help keywords */
                 if (((dwArgIndex + 1) == (dwArgCount - 1)) &&
-                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
+                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) ||
+                     (_wcsicmp(argv[dwArgIndex + 1], L"/?") == 0) ||
+                     (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
                 {
                     PrintCommandHelp(pTempContext, pGroup, pCommand);
                     State = STATE_DONE;
