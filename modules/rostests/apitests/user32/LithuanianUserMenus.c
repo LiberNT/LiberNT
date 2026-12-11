@@ -73,8 +73,10 @@ CheckLithuanianUserMenus(HMODULE Module)
         { WM_PASTE, L"\u012e&d\u0117ti" },
         { EM_SETSEL, L"Pa\u017eym\u0117ti &visk\u0105" }
     };
+    static const MENU_LABEL System[] = { { SC_CLOSE, L"&U\u017everti\tAlt+F4" } };
 
     CheckMenu(Module, L"EDITMENU", TRUE, Edit, ARRAY_SIZE(Edit));
+    CheckMenu(Module, L"SYSMENU", FALSE, System, ARRAY_SIZE(System));
 }
 
 START_TEST(LithuanianUserMenus)
