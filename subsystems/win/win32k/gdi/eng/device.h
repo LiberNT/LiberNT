@@ -67,6 +67,10 @@ EngpReleaseRemovedGraphicsDevices(VOID);
 
 VOID
 NTAPI
+EngpAnswerRemovalQueries(VOID);
+
+VOID
+NTAPI
 EngpReleaseUnusedGraphicsDevices(VOID);
 
 PGRAPHICS_DEVICE

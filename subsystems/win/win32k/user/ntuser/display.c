@@ -2200,7 +2200,11 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     }
 
     if (gpmdev != NULL && gpmdev->cDev > 1)
+    {
         UserDetachDisplaysRearranged(NULL);
+        EngpReleaseRemovedGraphicsDevices();
+    }
+    EngpAnswerRemovalQueries();
 
     /* A display that appears or gets a monitor after the start extends the desktop */
     if (gpmdev != NULL && UserHasNewDetachedDisplay())

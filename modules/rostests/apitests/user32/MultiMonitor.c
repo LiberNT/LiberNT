@@ -1398,6 +1398,21 @@ TestNewDisplayExtends(void)
 }
 
 static void
+TestRemovedDisplayLeaves(void)
+{
+    ok(EngpRemovalDetachesDisplay(TRUE, 2), "a display whose adapter is removed stayed on a two-display desktop\n");
+    ok(!EngpRemovalDetachesDisplay(FALSE, 2), "a removed adapter outside the desktop took a display off it\n");
+    ok(!EngpRemovalDetachesDisplay(TRUE, 1), "the only display was taken off the desktop\n");
+    ok(EngpRemovalQueryAnswered(TRUE, FALSE), "a removal still waits after the desktop let the display go\n");
+    ok(!EngpRemovalQueryAnswered(TRUE, TRUE), "a removal went on before the desktop saw it\n");
+    ok(!EngpRemovalQueryAnswered(FALSE, FALSE), "a display nobody removes was answered for\n");
+    ok(EngpDisplayLeavesDesktop(TRUE, FALSE, 1), "a removed display whose driver no longer answers stayed on the desktop\n");
+    ok(EngpDisplayLeavesDesktop(FALSE, TRUE, 0), "a display without a monitor stayed on the desktop\n");
+    ok(!EngpDisplayLeavesDesktop(FALSE, TRUE, 1), "a display with a monitor left the desktop\n");
+    ok(!EngpDisplayLeavesDesktop(FALSE, FALSE, 1), "a display whose driver did not answer left the desktop\n");
+}
+
+static void
 TestFirstDisplayAtStart(void)
 {
     ok_int(EngpFirstDisplayJoinsDesktop(FALSE, 0, FALSE), TRUE);
@@ -1674,6 +1689,7 @@ START_TEST(MultiMonitor)
 
     TestSavedDisplayWithoutMonitor();
     TestFirstDisplayAtStart();
+    TestRemovedDisplayLeaves();
     TestBootLayoutToOrigin();
     TestBootLayoutRepair();
     TestNewDisplayDuplicates();
