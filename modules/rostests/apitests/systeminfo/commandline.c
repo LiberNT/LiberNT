@@ -296,3 +296,42 @@ START_TEST(table)
         ok(strstr(Output, "System Directory") != NULL, "The System Directory heading is absent\n");
     }
 }
+
+START_TEST(headers)
+{
+    static const PCWSTR Invalid[] =
+    {
+        L"/nh",
+        L"/FO LIST /NH",
+        L"/FO CSV /FO TABLE",
+        L"/FO CSV /NH /NH"
+    };
+    CHAR Output[32768];
+    PCSTR Text;
+    DWORD Result;
+    UINT Index;
+
+    Result = RunSystemInfo(L"/nh /FO CSV", Output, sizeof(Output));
+    ok_eq_ulong(Result, 0);
+    if (Result == 0)
+    {
+        Text = Output;
+        ok(CountCsvFields(&Text) > 3, "The headerless CSV record is absent\n");
+        ok(*Text == 0, "The headerless CSV contains additional records\n");
+        if (IsEnglish())
+            ok(strncmp(Output, "\"Host Name\"", sizeof("\"Host Name\"") - 1) != 0,
+               "The CSV contains headings with /NH\n");
+    }
+
+    Result = RunSystemInfo(L"/FO TABLE /nh", Output, sizeof(Output));
+    ok_eq_ulong(Result, 0);
+    if (Result == 0)
+        ok_eq_uint(CountTableLines(Output), 1);
+
+    for (Index = 0; Index < ARRAYSIZE(Invalid); ++Index)
+    {
+        Result = RunSystemInfo(Invalid[Index], Output, sizeof(Output));
+        ok_eq_ulong(Result, 1);
+        ok(*Output != 0, "systeminfo %ls produced no error text\n", Invalid[Index]);
+    }
+}

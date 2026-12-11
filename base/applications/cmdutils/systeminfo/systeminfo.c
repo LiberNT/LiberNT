@@ -45,6 +45,7 @@ typedef struct
 typedef struct
 {
     REPORT_FORMAT Format;
+    BOOL HideHeader;
     BOOL Failed;
     UINT Count;
     REPORT_FIELD Fields[IDS_NETWORK_CARDS - IDS_HOST_NAME + 1];
@@ -310,7 +311,7 @@ PrintTable(const REPORT *Report)
     UINT Line, Index;
 
     ConPuts(StdOut, L"\n");
-    for (Line = 0; Line < 3; ++Line)
+    for (Line = Report->HideHeader ? 2 : 0; Line < 3; ++Line)
     {
         for (Index = 0; Index < Report->Count; ++Index)
         {
@@ -841,16 +842,28 @@ int wmain(int argc, wchar_t *argv[])
             ++i;
             continue;
         }
+        if (!Report.HideHeader && !_wcsicmp(argv[i], L"/NH"))
+        {
+            Report.HideHeader = TRUE;
+            continue;
+        }
         ConPrintf(StdErr, L"Unsupported argument: %s\n", argv[i]);
         return 1;
     }
+    if (Report.HideHeader && Report.Format == ReportList)
+    {
+        ConPuts(StdErr, L"The /NH option requires TABLE or CSV output.\n");
+        return 1;
+    }
+
     WSAStartup(MAKEWORD(2, 2), &WsaData);
     AllSysInfo(&Report);
     if (!Report.Failed && Report.Count)
     {
         if (Report.Format == ReportCsv)
         {
-            PrintCsvLine(&Report, TRUE);
+            if (!Report.HideHeader)
+                PrintCsvLine(&Report, TRUE);
             PrintCsvLine(&Report, FALSE);
         }
         else
