@@ -11,6 +11,7 @@ extern void func_ProviderWindowLookup(void);
 extern void func_SpreadsheetItemPattern(void);
 
 extern void func_SpreadsheetNamedItem(void);
+extern void func_DragDropPatterns(void);
 
 const struct test winetest_testlist[] =
 {
@@ -21,5 +22,6 @@ const struct test winetest_testlist[] =
     { "ProviderWindowLookup", func_ProviderWindowLookup },
     { "SpreadsheetItemPattern", func_SpreadsheetItemPattern },
     { "SpreadsheetNamedItem", func_SpreadsheetNamedItem },
+    { "DragDropPatterns", func_DragDropPatterns },
     { 0, 0 }
 };

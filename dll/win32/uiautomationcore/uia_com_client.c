@@ -4965,6 +4965,225 @@ static HRESULT create_uia_spreadsheet_pattern(IUnknown *provider, IUIAutomationE
     return S_OK;
 }
 
+struct uia_dragdrop_pattern
+{
+    union
+    {
+        IUIAutomationDragPattern drag;
+        IUIAutomationDropTargetPattern target;
+    } iface;
+    LONG ref;
+    IUIAutomationElement9 *element;
+};
+
+#define DRAGDROP_INTERFACE(type, name, member) \
+static struct uia_dragdrop_pattern *impl_from_##type(type *iface) \
+{ \
+    return CONTAINING_RECORD(iface, struct uia_dragdrop_pattern, iface.member); \
+} \
+static HRESULT WINAPI name##_QueryInterface(type *iface, REFIID riid, void **out) \
+{ \
+    *out = NULL; \
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_##type)) \
+        return E_NOINTERFACE; \
+    *out = iface; \
+    InterlockedIncrement(&impl_from_##type(iface)->ref); \
+    return S_OK; \
+} \
+static ULONG WINAPI name##_AddRef(type *iface) \
+{ \
+    return InterlockedIncrement(&impl_from_##type(iface)->ref); \
+} \
+static ULONG WINAPI name##_Release(type *iface) \
+{ \
+    struct uia_dragdrop_pattern *pattern = impl_from_##type(iface); \
+    ULONG ref = InterlockedDecrement(&pattern->ref); \
+    if (!ref) \
+    { \
+        IUIAutomationElement9_Release(pattern->element); \
+        free(pattern); \
+    } \
+    return ref; \
+}
+
+DRAGDROP_INTERFACE(IUIAutomationDragPattern, uia_drag_pattern, drag)
+DRAGDROP_INTERFACE(IUIAutomationDropTargetPattern, uia_drop_target_pattern, target)
+
+#undef DRAGDROP_INTERFACE
+
+static HRESULT uia_dragdrop_get_property(struct uia_dragdrop_pattern *pattern, PROPERTYID id, BOOL cached,
+        VARIANT *out)
+{
+    VariantInit(out);
+    if (cached)
+        return IUIAutomationElement9_GetCachedPropertyValue(pattern->element, id, out);
+    return IUIAutomationElement9_GetCurrentPropertyValue(pattern->element, id, out);
+}
+
+static HRESULT uia_dragdrop_get_string(struct uia_dragdrop_pattern *pattern, PROPERTYID id, BOOL cached, BSTR *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_dragdrop_get_property(pattern, id, cached, &value);
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&value) == VT_BSTR && V_BSTR(&value))
+        {
+            *out = V_BSTR(&value);
+            V_VT(&value) = VT_EMPTY;
+        }
+        else if (!(*out = SysAllocString(L"")))
+            hr = E_OUTOFMEMORY;
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_dragdrop_get_strings(struct uia_dragdrop_pattern *pattern, PROPERTYID id, BOOL cached,
+        SAFEARRAY **out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_dragdrop_get_property(pattern, id, cached, &value);
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&value) == (VT_BSTR | VT_ARRAY) && V_ARRAY(&value))
+        {
+            *out = V_ARRAY(&value);
+            V_VT(&value) = VT_EMPTY;
+        }
+        else if (!(*out = SafeArrayCreateVector(VT_BSTR, 0, 0)))
+            hr = E_OUTOFMEMORY;
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT uia_drag_get_grabbed(IUIAutomationDragPattern *iface, BOOL cached, BOOL *out)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_dragdrop_get_property(impl_from_IUIAutomationDragPattern(iface), UIA_DragIsGrabbedPropertyId,
+            cached, &value);
+    if (SUCCEEDED(hr))
+        *out = V_VT(&value) == VT_BOOL && V_BOOL(&value) != VARIANT_FALSE;
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_drag_pattern_get_CurrentIsGrabbed(IUIAutomationDragPattern *iface, BOOL *out)
+{
+    return uia_drag_get_grabbed(iface, FALSE, out);
+}
+
+static HRESULT WINAPI uia_drag_pattern_get_CachedIsGrabbed(IUIAutomationDragPattern *iface, BOOL *out)
+{
+    return uia_drag_get_grabbed(iface, TRUE, out);
+}
+
+#define DRAGDROP_GETTERS(type, prefix, name, property, helper, output) \
+static HRESULT WINAPI prefix##_get_Current##name(type *iface, output *out) \
+{ \
+    return helper(impl_from_##type(iface), property, FALSE, out); \
+} \
+static HRESULT WINAPI prefix##_get_Cached##name(type *iface, output *out) \
+{ \
+    return helper(impl_from_##type(iface), property, TRUE, out); \
+}
+
+DRAGDROP_GETTERS(IUIAutomationDragPattern, uia_drag_pattern, DropEffect,
+        UIA_DragDropEffectPropertyId, uia_dragdrop_get_string, BSTR)
+DRAGDROP_GETTERS(IUIAutomationDragPattern, uia_drag_pattern, DropEffects,
+        UIA_DragDropEffectsPropertyId, uia_dragdrop_get_strings, SAFEARRAY *)
+DRAGDROP_GETTERS(IUIAutomationDropTargetPattern, uia_drop_target_pattern, DropTargetEffect,
+        UIA_DropTargetDropTargetEffectPropertyId, uia_dragdrop_get_string, BSTR)
+DRAGDROP_GETTERS(IUIAutomationDropTargetPattern, uia_drop_target_pattern, DropTargetEffects,
+        UIA_DropTargetDropTargetEffectsPropertyId, uia_dragdrop_get_strings, SAFEARRAY *)
+
+#undef DRAGDROP_GETTERS
+
+static HRESULT WINAPI uia_drag_pattern_GetCurrentGrabbedItems(IUIAutomationDragPattern *iface,
+        IUIAutomationElementArray **out)
+{
+    struct uia_dragdrop_pattern *pattern = impl_from_IUIAutomationDragPattern(iface);
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    hr = uia_dragdrop_get_property(pattern, UIA_DragGrabbedItemsPropertyId, FALSE, &value);
+    if (SUCCEEDED(hr))
+    {
+        hr = E_NOINTERFACE;
+        if (V_VT(&value) == VT_UNKNOWN && V_UNKNOWN(&value))
+            hr = IUnknown_QueryInterface(V_UNKNOWN(&value), &IID_IUIAutomationElementArray, (void **)out);
+        if (hr == E_NOINTERFACE)
+            hr = create_uia_element_array_iface(out, 0);
+    }
+    VariantClear(&value);
+    return hr;
+}
+
+static HRESULT WINAPI uia_drag_pattern_GetCachedGrabbedItems(IUIAutomationDragPattern *iface,
+        IUIAutomationElementArray **out)
+{
+    return get_cached_pattern_element_array(impl_from_IUIAutomationDragPattern(iface)->element,
+            UIA_DragGrabbedItemsPropertyId, out);
+}
+
+static const IUIAutomationDragPatternVtbl uia_drag_pattern_vtbl =
+{
+    uia_drag_pattern_QueryInterface,
+    uia_drag_pattern_AddRef,
+    uia_drag_pattern_Release,
+    uia_drag_pattern_get_CurrentIsGrabbed,
+    uia_drag_pattern_get_CachedIsGrabbed,
+    uia_drag_pattern_get_CurrentDropEffect,
+    uia_drag_pattern_get_CachedDropEffect,
+    uia_drag_pattern_get_CurrentDropEffects,
+    uia_drag_pattern_get_CachedDropEffects,
+    uia_drag_pattern_GetCurrentGrabbedItems,
+    uia_drag_pattern_GetCachedGrabbedItems,
+};
+
+static const IUIAutomationDropTargetPatternVtbl uia_drop_target_pattern_vtbl =
+{
+    uia_drop_target_pattern_QueryInterface,
+    uia_drop_target_pattern_AddRef,
+    uia_drop_target_pattern_Release,
+    uia_drop_target_pattern_get_CurrentDropTargetEffect,
+    uia_drop_target_pattern_get_CachedDropTargetEffect,
+    uia_drop_target_pattern_get_CurrentDropTargetEffects,
+    uia_drop_target_pattern_get_CachedDropTargetEffects,
+};
+
+static HRESULT create_uia_dragdrop_pattern(PATTERNID id, IUIAutomationElement9 *element, IUnknown **out)
+{
+    struct uia_dragdrop_pattern *pattern;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    if (id == UIA_DragPatternId)
+        pattern->iface.drag.lpVtbl = &uia_drag_pattern_vtbl;
+    else
+        pattern->iface.target.lpVtbl = &uia_drop_target_pattern_vtbl;
+    pattern->ref = 1;
+    pattern->element = element;
+    IUIAutomationElement9_AddRef(element);
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_spreadsheet_item_pattern
 {
     IUIAutomationSpreadsheetItemPattern IUIAutomationSpreadsheetItemPattern_iface;
@@ -5788,6 +6007,9 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_annotation_pattern(provider, iface, cached_provider, out);
     case UIA_StylesPatternId:
         return create_uia_styles_pattern(provider, iface, cached_provider, out);
+    case UIA_DragPatternId:
+    case UIA_DropTargetPatternId:
+        return create_uia_dragdrop_pattern(pattern_id, iface, out);
     case UIA_SpreadsheetPatternId:
         return create_uia_spreadsheet_pattern(provider, iface, cached_provider, out);
     case UIA_SpreadsheetItemPatternId:
@@ -5862,7 +6084,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_MultipleViewPatternId && pattern_id != UIA_DockPatternId &&
             pattern_id != UIA_TransformPatternId && pattern_id != UIA_WindowPatternId &&
             pattern_id != UIA_AnnotationPatternId && pattern_id != UIA_StylesPatternId &&
-            pattern_id != UIA_SpreadsheetItemPatternId && pattern_id != UIA_SpreadsheetPatternId)
+            pattern_id != UIA_SpreadsheetItemPatternId && pattern_id != UIA_SpreadsheetPatternId &&
+            pattern_id != UIA_DragPatternId && pattern_id != UIA_DropTargetPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

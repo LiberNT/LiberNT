@@ -2327,6 +2327,80 @@ HRESULT uia_get_spreadsheet_item_property(ISpreadsheetItemProvider *provider, PR
     return S_OK;
 }
 
+static HRESULT uia_get_dragdrop_property(IUnknown *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *array = NULL;
+    BSTR text = NULL;
+    BOOL grabbed = FALSE;
+    VARTYPE type;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_DragIsGrabbedPropertyId:
+        hr = IDragProvider_get_IsGrabbed((IDragProvider *)provider, &grabbed);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, grabbed);
+        return hr;
+    case UIA_DragGrabbedItemsPropertyId:
+        hr = IDragProvider_GetGrabbedItems((IDragProvider *)provider, &array);
+        if (SUCCEEDED(hr))
+        {
+            if (array)
+                create_uia_node_safearray(array, out);
+            else if ((V_ARRAY(out) = SafeArrayCreateVector(VT_UINT_PTR, 0, 0)))
+                V_VT(out) = VT_UINT_PTR | VT_ARRAY;
+        }
+        SafeArrayDestroy(array);
+        return hr;
+    case UIA_DragDropEffectPropertyId:
+        hr = IDragProvider_get_DropEffect((IDragProvider *)provider, &text);
+        break;
+    case UIA_DropTargetDropTargetEffectPropertyId:
+        hr = IDropTargetProvider_get_DropTargetEffect((IDropTargetProvider *)provider, &text);
+        break;
+    case UIA_DragDropEffectsPropertyId:
+        hr = IDragProvider_get_DropEffects((IDragProvider *)provider, &array);
+        break;
+    case UIA_DropTargetDropTargetEffectsPropertyId:
+        hr = IDropTargetProvider_get_DropTargetEffects((IDropTargetProvider *)provider, &array);
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (id == UIA_DragDropEffectPropertyId || id == UIA_DropTargetDropTargetEffectPropertyId)
+    {
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = text;
+        }
+        else
+            SysFreeString(text);
+        return hr;
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        if (!array)
+        {
+            if (!(array = SafeArrayCreateVector(VT_BSTR, 0, 0)))
+                return E_OUTOFMEMORY;
+        }
+        else if (FAILED(SafeArrayGetVartype(array, &type)) || type != VT_BSTR || SafeArrayGetDim(array) != 1)
+            hr = E_INVALIDARG;
+    }
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_BSTR | VT_ARRAY;
+        V_ARRAY(out) = array;
+    }
+    else
+        SafeArrayDestroy(array);
+    return hr;
+}
+
 static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
 {
     SAFEARRAY *headers = NULL;
@@ -2521,6 +2595,8 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
                 prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
     else if (prop_info->pattern_id == UIA_SpreadsheetItemPatternId)
         hr = uia_get_spreadsheet_item_property((ISpreadsheetItemProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_DragPatternId || prop_info->pattern_id == UIA_DropTargetPatternId)
+        hr = uia_get_dragdrop_property(pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_StylesPatternId)
         hr = uia_get_styles_property((IStylesProvider *)pattern_prov, prop_info->prop_id, ret_val);
     else if (prop_info->pattern_id == UIA_AnnotationPatternId)

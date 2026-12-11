@@ -1768,6 +1768,119 @@ static ISpreadsheetItemProviderVtbl SpreadsheetVtbl = {
 };
 static ISpreadsheetItemProvider Spreadsheet = {&SpreadsheetVtbl};
 
+static BOOL show_dragdrop;
+static unsigned int dragdrop_revision;
+
+#define DRAGDROP_PROVIDER_IDENTITY(type, name) \
+static HRESULT WINAPI name##_QueryInterface(type *iface, REFIID iid, void **out) \
+{ \
+    *out = NULL; \
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_##type)) \
+        return E_NOINTERFACE; \
+    *out = iface; \
+    return S_OK; \
+} \
+static ULONG WINAPI name##_AddRef(type *iface) \
+{ \
+    return 2; \
+} \
+static ULONG WINAPI name##_Release(type *iface) \
+{ \
+    return 1; \
+}
+
+DRAGDROP_PROVIDER_IDENTITY(IDragProvider, Drag)
+DRAGDROP_PROVIDER_IDENTITY(IDropTargetProvider, DropTarget)
+
+#undef DRAGDROP_PROVIDER_IDENTITY
+
+static const WCHAR *drag_effects[][2] = {{L"Copy", L"Move"}, {L"Link", L"Copy"}};
+static const WCHAR *target_effects[][2] = {{L"Accept", L"Reject"}, {L"Insert", L"Replace"}};
+
+static HRESULT dragdrop_make_effects(const WCHAR *const *effects, SAFEARRAY **out)
+{
+    BSTR value;
+    LONG i;
+    HRESULT hr = S_OK;
+
+    *out = SafeArrayCreateVector(VT_BSTR, 0, 2);
+    if (!*out)
+        return E_OUTOFMEMORY;
+    for (i = 0; i < 2 && SUCCEEDED(hr); ++i)
+    {
+        value = SysAllocString(effects[i]);
+        hr = value ? SafeArrayPutElement(*out, &i, value) : E_OUTOFMEMORY;
+        SysFreeString(value);
+    }
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*out);
+        *out = NULL;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Drag_get_IsGrabbed(IDragProvider *iface, BOOL *out)
+{
+    *out = !dragdrop_revision;
+    return S_OK;
+}
+
+static HRESULT WINAPI Drag_get_DropEffect(IDragProvider *iface, BSTR *out)
+{
+    *out = SysAllocString(drag_effects[dragdrop_revision][0]);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI Drag_get_DropEffects(IDragProvider *iface, SAFEARRAY **out)
+{
+    return dragdrop_make_effects(drag_effects[dragdrop_revision], out);
+}
+
+static HRESULT WINAPI Drag_GetGrabbedItems(IDragProvider *iface, SAFEARRAY **out)
+{
+    IRawElementProviderSimple *items[] = {
+        &Child1.IRawElementProviderSimple_iface, &Child2.IRawElementProviderSimple_iface
+    };
+    LONG i;
+    HRESULT hr = S_OK;
+
+    *out = SafeArrayCreateVectorEx(VT_UNKNOWN, 0, 2 - dragdrop_revision, (void *)&IID_IRawElementProviderSimple);
+    if (!*out)
+        return E_OUTOFMEMORY;
+    for (i = 0; i < 2 - dragdrop_revision && SUCCEEDED(hr); ++i)
+        hr = SafeArrayPutElement(*out, &i, items[i + dragdrop_revision]);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*out);
+        *out = NULL;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI DropTarget_get_DropTargetEffect(IDropTargetProvider *iface, BSTR *out)
+{
+    *out = SysAllocString(target_effects[dragdrop_revision][0]);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI DropTarget_get_DropTargetEffects(IDropTargetProvider *iface, SAFEARRAY **out)
+{
+    return dragdrop_make_effects(target_effects[dragdrop_revision], out);
+}
+
+static IDragProviderVtbl DragVtbl = {
+    Drag_QueryInterface, Drag_AddRef, Drag_Release, Drag_get_IsGrabbed, Drag_get_DropEffect,
+    Drag_get_DropEffects, Drag_GetGrabbedItems,
+};
+static IDragProvider Drag = {&DragVtbl};
+
+static IDropTargetProviderVtbl DropTargetVtbl = {
+    DropTarget_QueryInterface, DropTarget_AddRef, DropTarget_Release,
+    DropTarget_get_DropTargetEffect, DropTarget_get_DropTargetEffects,
+};
+static IDropTargetProvider DropTarget = {&DropTargetVtbl};
+
 static BOOL show_styles;
 static int styles_revision;
 static HRESULT styles_status;
@@ -2040,6 +2153,18 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     {
         *ret_val = (IUnknown *)&Dock;
         IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_DragPatternId && show_dragdrop && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&Drag;
+        IDragProvider_AddRef(&Drag);
+        return S_OK;
+    }
+    if (pattern_id == UIA_DropTargetPatternId && show_dragdrop && provider == &Root)
+    {
+        *ret_val = (IUnknown *)&DropTarget;
+        IDropTargetProvider_AddRef(&DropTarget);
+        return S_OK;
     }
     if (pattern_id == UIA_SpreadsheetPatternId && show_named_spreadsheet && provider == &Root)
     {
@@ -11646,5 +11771,190 @@ done:
     if (hwnd) DestroyWindow(hwnd);
     if (wc.lpszClassName) UnregisterClassW(wc.lpszClassName, wc.hInstance);
     if (uia) IUIAutomation_Release(uia);
+    CoUninitialize();
+}
+
+static void check_dragdrop_effects(SAFEARRAY *array, const WCHAR *const *expected)
+{
+    BSTR value = NULL;
+    LONG i, lower = -1, upper = -1;
+    VARTYPE type = VT_EMPTY;
+    HRESULT hr;
+
+    ok(!!array, "Missing drop effects.\n");
+    if (!array)
+        return;
+    SafeArrayGetVartype(array, &type);
+    SafeArrayGetLBound(array, 1, &lower);
+    SafeArrayGetUBound(array, 1, &upper);
+    ok(type == VT_BSTR && lower == 0 && upper == 1, "Unexpected array type %u or bounds %ld to %ld.\n",
+            type, lower, upper);
+    for (i = 0; i < 2; ++i)
+    {
+        hr = SafeArrayGetElement(array, &i, &value);
+        ok(hr == S_OK && value && !lstrcmpW(value, expected[i]), "Effect %ld returned %#lx and %s, expected %s.\n",
+                i, hr, wine_dbgstr_w(value), wine_dbgstr_w(expected[i]));
+        SysFreeString(value);
+        value = NULL;
+    }
+    SafeArrayDestroy(array);
+}
+
+static void check_dragdrop_patterns(IUIAutomationElement *element, BOOL cached, unsigned int revision)
+{
+    IUIAutomationDragPattern *drag = NULL;
+    IUIAutomationDropTargetPattern *target = NULL;
+    IUIAutomationElementArray *items = NULL;
+    IUIAutomationElement *item = NULL;
+    SAFEARRAY *array = NULL;
+    BSTR effect = NULL;
+    BOOL grabbed = -1;
+    int length = -1;
+    HRESULT hr;
+
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPatternAs(element, UIA_DragPatternId,
+                &IID_IUIAutomationDragPattern, (void **)&drag);
+    else
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_DragPatternId,
+                &IID_IUIAutomationDragPattern, (void **)&drag);
+    ok(hr == S_OK && drag, "Getting Drag pattern returned %#lx, %p.\n", hr, drag);
+    if (drag)
+    {
+        hr = cached ? IUIAutomationDragPattern_get_CachedIsGrabbed(drag, &grabbed)
+                    : IUIAutomationDragPattern_get_CurrentIsGrabbed(drag, &grabbed);
+        ok(hr == S_OK && !!grabbed == !revision, "IsGrabbed returned %#lx, %d.\n", hr, grabbed);
+        hr = cached ? IUIAutomationDragPattern_get_CachedDropEffect(drag, &effect)
+                    : IUIAutomationDragPattern_get_CurrentDropEffect(drag, &effect);
+        ok(hr == S_OK && effect && !lstrcmpW(effect, drag_effects[revision][0]),
+                "DropEffect returned %#lx, %s.\n", hr, wine_dbgstr_w(effect));
+        SysFreeString(effect);
+        effect = NULL;
+        hr = cached ? IUIAutomationDragPattern_get_CachedDropEffects(drag, &array)
+                    : IUIAutomationDragPattern_get_CurrentDropEffects(drag, &array);
+        ok(hr == S_OK, "DropEffects returned %#lx.\n", hr);
+        check_dragdrop_effects(array, drag_effects[revision]);
+        array = NULL;
+        hr = cached ? IUIAutomationDragPattern_GetCachedGrabbedItems(drag, &items)
+                    : IUIAutomationDragPattern_GetCurrentGrabbedItems(drag, &items);
+        ok(hr == S_OK && items, "GrabbedItems returned %#lx, %p.\n", hr, items);
+        if (items)
+        {
+            hr = IUIAutomationElementArray_get_Length(items, &length);
+            ok(hr == S_OK && length == 2 - revision, "GrabbedItems length returned %#lx, %d.\n", hr, length);
+            hr = IUIAutomationElementArray_GetElement(items, 0, &item);
+            ok(hr == S_OK && item, "Getting a grabbed item returned %#lx, %p.\n", hr, item);
+            if (item)
+                IUIAutomationElement_Release(item);
+            IUIAutomationElementArray_Release(items);
+        }
+        IUIAutomationDragPattern_Release(drag);
+    }
+
+    if (cached)
+        hr = IUIAutomationElement_GetCachedPatternAs(element, UIA_DropTargetPatternId,
+                &IID_IUIAutomationDropTargetPattern, (void **)&target);
+    else
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_DropTargetPatternId,
+                &IID_IUIAutomationDropTargetPattern, (void **)&target);
+    ok(hr == S_OK && target, "Getting DropTarget pattern returned %#lx, %p.\n", hr, target);
+    if (target)
+    {
+        hr = cached ? IUIAutomationDropTargetPattern_get_CachedDropTargetEffect(target, &effect)
+                    : IUIAutomationDropTargetPattern_get_CurrentDropTargetEffect(target, &effect);
+        ok(hr == S_OK && effect && !lstrcmpW(effect, target_effects[revision][0]),
+                "DropTargetEffect returned %#lx, %s.\n", hr, wine_dbgstr_w(effect));
+        SysFreeString(effect);
+        hr = cached ? IUIAutomationDropTargetPattern_get_CachedDropTargetEffects(target, &array)
+                    : IUIAutomationDropTargetPattern_get_CurrentDropTargetEffects(target, &array);
+        ok(hr == S_OK, "DropTargetEffects returned %#lx.\n", hr);
+        check_dragdrop_effects(array, target_effects[revision]);
+        IUIAutomationDropTargetPattern_Release(target);
+    }
+}
+
+START_TEST(DragDropPatterns)
+{
+    static const struct
+    {
+        PROPERTYID id;
+        VARTYPE type;
+    } properties[] = {
+        {UIA_DragIsGrabbedPropertyId, VT_BOOL},
+        {UIA_DragDropEffectPropertyId, VT_BSTR},
+        {UIA_DragDropEffectsPropertyId, VT_BSTR | VT_ARRAY},
+        {UIA_DragGrabbedItemsPropertyId, VT_UNKNOWN},
+        {UIA_DropTargetDropTargetEffectPropertyId, VT_BSTR},
+        {UIA_DropTargetDropTargetEffectsPropertyId, VT_BSTR | VT_ARRAY},
+    };
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL, *cached = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    WNDCLASSW wc = {0};
+    HWND hwnd = NULL;
+    unsigned int i;
+    VARIANT value;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    ok(hr == S_OK && uia, "Creating UI Automation returned %#lx.\n", hr);
+    if (!uia)
+        goto done;
+    wc.lpfnWndProc = TestWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"DragDropPatternsTest";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowW(wc.lpszClassName, L"Drag and drop", WS_POPUP, 40, 40, 120, 100, NULL, NULL,
+            wc.hInstance, NULL);
+    ok(!!hwnd, "Creating a drag and drop window failed.\n");
+    if (!hwnd)
+        goto done;
+    set_tree(hwnd, TRUE);
+    show_dragdrop = TRUE;
+    dragdrop_revision = 0;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+    ok(hr == S_OK && root, "Getting drag and drop element returned %#lx.\n", hr);
+    if (!root)
+        goto done;
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+    {
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValue(root, properties[i].id, &value);
+        ok(hr == S_OK && V_VT(&value) == properties[i].type, "Property %d returned %#lx, type %u.\n",
+                properties[i].id, hr, V_VT(&value));
+        VariantClear(&value);
+    }
+    check_dragdrop_patterns(root, FALSE, 0);
+    hr = IUIAutomation_CreateCacheRequest(uia, &request);
+    ok(hr == S_OK && request, "Creating a drag and drop cache returned %#lx.\n", hr);
+    if (!request)
+        goto done;
+    IUIAutomationCacheRequest_put_AutomationElementMode(request, AutomationElementMode_None);
+    IUIAutomationCacheRequest_AddPattern(request, UIA_DragPatternId);
+    IUIAutomationCacheRequest_AddPattern(request, UIA_DropTargetPatternId);
+    for (i = 0; i < ARRAY_SIZE(properties); ++i)
+        IUIAutomationCacheRequest_AddProperty(request, properties[i].id);
+    hr = IUIAutomationElement_BuildUpdatedCache(root, request, &cached);
+    ok(hr == S_OK && cached, "Building drag and drop cache returned %#lx.\n", hr);
+    dragdrop_revision = 1;
+    check_dragdrop_patterns(root, FALSE, 1);
+    if (cached)
+        check_dragdrop_patterns(cached, TRUE, 0);
+
+done:
+    show_dragdrop = FALSE;
+    if (cached)
+        IUIAutomationElement_Release(cached);
+    if (request)
+        IUIAutomationCacheRequest_Release(request);
+    if (root)
+        IUIAutomationElement_Release(root);
+    if (hwnd)
+        DestroyWindow(hwnd);
+    if (wc.lpszClassName)
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (uia)
+        IUIAutomation_Release(uia);
     CoUninitialize();
 }
