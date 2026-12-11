@@ -5393,6 +5393,109 @@ HRESULT WINAPI TextRange_MoveEndpointByRange(HUIATEXTRANGE handle, enum TextPatt
     return ITextRangeProvider_MoveEndpointByRange(range->provider, endpoint, other->provider, other_endpoint);
 }
 
+HRESULT WINAPI TextRange_FindAttribute(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT value,
+        BOOL backward, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    ITextRangeProvider *match = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_FindAttribute(range->provider, id, value, backward, &match);
+    return uia_export_text_range(hr, match, out);
+}
+
+HRESULT WINAPI TextRange_FindText(HUIATEXTRANGE handle, BSTR text, BOOL backward,
+        BOOL ignore_case, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    ITextRangeProvider *match = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_FindText(range->provider, text, backward, ignore_case, &match);
+    return uia_export_text_range(hr, match, out);
+}
+
+HRESULT WINAPI TextRange_GetAttributeValue(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    VariantInit(out);
+    if (!range)
+        return E_INVALIDARG;
+
+    VariantInit(&value);
+    hr = ITextRangeProvider_GetAttributeValue(range->provider, id, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) != VT_EMPTY)
+    {
+        *out = value;
+        return hr;
+    }
+
+    VariantClear(&value);
+    hr = UiaGetReservedNotSupportedValue(&V_UNKNOWN(out));
+    if (SUCCEEDED(hr))
+        V_VT(out) = VT_UNKNOWN;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_GetBoundingRectangles(HUIATEXTRANGE handle, SAFEARRAY **out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    SAFEARRAY *rectangles = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_GetBoundingRectangles(range->provider, &rectangles);
+    if (SUCCEEDED(hr))
+        *out = rectangles;
+    else
+        SafeArrayDestroy(rectangles);
+    return hr;
+}
+
+HRESULT WINAPI TextRange_GetEnclosingElement(HUIATEXTRANGE handle, HUIANODE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    IRawElementProviderSimple *provider = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_GetEnclosingElement(range->provider, &provider);
+    if (provider)
+    {
+        if (SUCCEEDED(hr))
+            hr = UiaNodeFromProvider(provider, out);
+        IRawElementProviderSimple_Release(provider);
+    }
+    return hr;
+}
+
 HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
 {
     ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);

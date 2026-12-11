@@ -36,12 +36,12 @@
 @ stdcall TextRange_Compare(ptr ptr ptr)
 @ stdcall TextRange_CompareEndpoints(ptr long ptr long ptr)
 @ stdcall TextRange_ExpandToEnclosingUnit(ptr long)
-@ stub TextRange_FindAttribute
-@ stub TextRange_FindText
-@ stub TextRange_GetAttributeValue
-@ stub TextRange_GetBoundingRectangles
+@ stdcall TextRange_FindAttribute(ptr long int64 int64 long ptr)
+@ stdcall TextRange_FindText(ptr ptr long long ptr)
+@ stdcall TextRange_GetAttributeValue(ptr long ptr)
+@ stdcall TextRange_GetBoundingRectangles(ptr ptr)
 @ stub TextRange_GetChildren
-@ stub TextRange_GetEnclosingElement
+@ stdcall TextRange_GetEnclosingElement(ptr ptr)
 @ stdcall TextRange_GetText(ptr long ptr)
 @ stdcall TextRange_Move(ptr long long ptr)
 @ stdcall TextRange_MoveEndpointByRange(ptr long ptr long)

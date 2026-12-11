@@ -1022,6 +1022,91 @@ static HRESULT WINAPI NativeRange_MoveEndpointByRange(ITextRangeProvider *iface,
     return native_text_status;
 }
 
+static const double native_range_rectangle[] = {12.5, -2.75, 43.0, 8.5};
+static BOOL native_range_search_arguments, native_range_no_match, native_range_empty_attribute;
+
+static HRESULT WINAPI NativeRange_FindAttribute(ITextRangeProvider *iface, TEXTATTRIBUTEID id, VARIANT value,
+        BOOL backward, ITextRangeProvider **out)
+{
+    native_range_operation = 9;
+    native_range_search_arguments =
+            id == UIA_IsItalicAttributeId && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE && !backward;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status) && !native_range_no_match)
+    {
+        *out = &native_range_second_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_FindText(ITextRangeProvider *iface, BSTR text, BOOL backward, BOOL ignore_case,
+        ITextRangeProvider **out)
+{
+    native_range_operation = 10;
+    native_range_search_arguments = text && !wcscmp(text, L"N\x00e9" L"edle") && backward && ignore_case;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status) && !native_range_no_match)
+    {
+        *out = &native_range_second_provider;
+        ITextRangeProvider_AddRef(*out);
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_GetAttributeValue(ITextRangeProvider *iface, TEXTATTRIBUTEID id, VARIANT *out)
+{
+    native_range_operation = 11;
+    native_range_search_arguments = id == UIA_FontNameAttributeId;
+    VariantInit(out);
+    if (SUCCEEDED(native_text_status) && !native_range_empty_attribute)
+    {
+        if (!(V_BSTR(out) = SysAllocString(L"Mock face")))
+            return E_OUTOFMEMORY;
+        V_VT(out) = VT_BSTR;
+    }
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_GetBoundingRectangles(ITextRangeProvider *iface, SAFEARRAY **out)
+{
+    SAFEARRAY *array;
+    LONG index;
+    HRESULT hr;
+
+    native_range_operation = 12;
+    *out = NULL;
+    if (FAILED(native_text_status))
+        return native_text_status;
+    array = SafeArrayCreateVector(VT_R8, 0, ARRAY_SIZE(native_range_rectangle));
+    if (!array)
+        return E_OUTOFMEMORY;
+    for (index = 0; index < (LONG)ARRAY_SIZE(native_range_rectangle); ++index)
+    {
+        double position = native_range_rectangle[index];
+        hr = SafeArrayPutElement(array, &index, &position);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(array);
+            return hr;
+        }
+    }
+    *out = array;
+    return native_text_status;
+}
+
+static HRESULT WINAPI NativeRange_GetEnclosingElement(ITextRangeProvider *iface, IRawElementProviderSimple **out)
+{
+    native_range_operation = 13;
+    *out = NULL;
+    if (SUCCEEDED(native_text_status))
+    {
+        *out = &Child1.IRawElementProviderSimple_iface;
+        IRawElementProviderSimple_AddRef(*out);
+    }
+    return native_text_status;
+}
+
 static ITextRangeProviderVtbl native_range_vtbl =
 {
     .QueryInterface = NativeRange_QueryInterface,
@@ -1035,6 +1120,11 @@ static ITextRangeProviderVtbl native_range_vtbl =
     .Move = NativeRange_Move,
     .MoveEndpointByUnit = NativeRange_MoveEndpointByUnit,
     .MoveEndpointByRange = NativeRange_MoveEndpointByRange,
+    .FindAttribute = NativeRange_FindAttribute,
+    .FindText = NativeRange_FindText,
+    .GetAttributeValue = NativeRange_GetAttributeValue,
+    .GetBoundingRectangles = NativeRange_GetBoundingRectangles,
+    .GetEnclosingElement = NativeRange_GetEnclosingElement,
 };
 
 static ITextRangeProvider native_range_provider = {&native_range_vtbl};
@@ -7658,6 +7748,218 @@ done:
     show_native_text = FALSE;
 }
 
+static void test_native_text_inspection(HWND hwnd)
+{
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    HRESULT (WINAPI *get_document)(HUIAPATTERNOBJECT, HUIATEXTRANGE *);
+    HRESULT (WINAPI *find_attribute)(HUIATEXTRANGE, TEXTATTRIBUTEID, VARIANT, BOOL, HUIATEXTRANGE *);
+    HRESULT (WINAPI *find_text)(HUIATEXTRANGE, BSTR, BOOL, BOOL, HUIATEXTRANGE *);
+    HRESULT (WINAPI *get_attribute)(HUIATEXTRANGE, TEXTATTRIBUTEID, VARIANT *);
+    HRESULT (WINAPI *get_rectangles)(HUIATEXTRANGE, SAFEARRAY **);
+    HRESULT (WINAPI *get_enclosing)(HUIATEXTRANGE, HUIANODE *);
+    HRESULT (WINAPI *get_text)(HUIATEXTRANGE, int, BSTR *);
+    BOOL (WINAPI *release_range)(HUIATEXTRANGE);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    HUIANODE node = NULL, enclosing = NULL;
+    HUIAPATTERNOBJECT pattern = NULL;
+    HUIATEXTRANGE document = NULL, matched[2];
+    SAFEARRAY *rectangles = NULL;
+    BSTR needle = NULL, text;
+    VARIANT value, result;
+    VARTYPE type;
+    static const HRESULT attribute_errors[] = {E_ACCESSDENIED, E_NOTIMPL, E_INVALIDARG, E_FAIL};
+    IUnknown *not_supported = NULL;
+    BOOL stub = FALSE;
+    HRESULT hr;
+    LONG lower, upper, index;
+    unsigned int i;
+    double position;
+
+    get_document = (void *)GetProcAddress(module, "TextPattern_get_DocumentRange");
+    find_attribute = (void *)GetProcAddress(module, "TextRange_FindAttribute");
+    find_text = (void *)GetProcAddress(module, "TextRange_FindText");
+    get_attribute = (void *)GetProcAddress(module, "TextRange_GetAttributeValue");
+    get_rectangles = (void *)GetProcAddress(module, "TextRange_GetBoundingRectangles");
+    get_enclosing = (void *)GetProcAddress(module, "TextRange_GetEnclosingElement");
+    get_text = (void *)GetProcAddress(module, "TextRange_GetText");
+    release_range = (void *)GetProcAddress(module, "UiaTextRangeRelease");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    ok(get_document && find_attribute && find_text && get_attribute && get_rectangles && get_enclosing &&
+            get_text && release_range && release_pattern && get_pattern, "Native Text inspection exports are missing.\n");
+    if (!get_document || !find_attribute || !find_text || !get_attribute || !get_rectangles || !get_enclosing ||
+            !get_text || !release_range || !release_pattern || !get_pattern)
+        return;
+
+    set_tree(hwnd, TRUE);
+    show_native_text = TRUE;
+    native_text_range_refs = 1;
+    native_text_status = S_OK;
+    native_range_no_match = native_range_empty_attribute = FALSE;
+    hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK && node, "Text inspection node returned %#lx, %p.\n", hr, node);
+    if (!node)
+        goto done;
+    hr = get_pattern(node, UIA_TextPatternId, &pattern);
+    ok(hr == S_OK && pattern, "Text inspection pattern returned %#lx, %p.\n", hr, pattern);
+    if (!pattern)
+        goto done;
+    hr = get_document(pattern, &document);
+    ok(hr == S_OK && document, "Text inspection document returned %#lx, %p.\n", hr, document);
+    if (!document)
+        goto done;
+
+    VariantInit(&result);
+    _SEH2_TRY
+    {
+        hr = get_attribute(document, UIA_FontNameAttributeId, &result);
+    }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        stub = TRUE;
+    }
+    _SEH2_END;
+    ok(!stub, "Native TextRange_GetAttributeValue is a stub.\n");
+    if (stub)
+        goto done;
+    ok(hr == S_OK && V_VT(&result) == VT_BSTR && V_BSTR(&result) &&
+            !wcscmp(V_BSTR(&result), L"Mock face") && native_range_operation == 11 && native_range_search_arguments,
+            "GetAttributeValue returned %#lx, type %#x, operation %u.\n", hr, V_VT(&result), native_range_operation);
+    VariantClear(&result);
+
+    hr = get_rectangles(document, &rectangles);
+    ok(hr == S_OK && rectangles && native_range_operation == 12,
+            "GetBoundingRectangles returned %#lx, %p, operation %u.\n", hr, rectangles, native_range_operation);
+    if (rectangles)
+    {
+        type = VT_EMPTY;
+        hr = SafeArrayGetVartype(rectangles, &type);
+        trace("Bounding rectangles array type %#x.\n", type);
+        ok(hr == S_OK && type == VT_R8 && SafeArrayGetDim(rectangles) == 1,
+                "Bounding rectangles array returned %#lx, type %#x, dimensions %u.\n",
+                hr, type, SafeArrayGetDim(rectangles));
+        if (type == VT_R8)
+        {
+            SafeArrayGetLBound(rectangles, 1, &lower);
+            SafeArrayGetUBound(rectangles, 1, &upper);
+            ok(lower == 0 && upper == ARRAY_SIZE(native_range_rectangle) - 1,
+                    "Bounding rectangles bounds %ld to %ld.\n", lower, upper);
+            if (lower == 0 && upper == ARRAY_SIZE(native_range_rectangle) - 1)
+            {
+                for (index = lower; index <= upper; ++index)
+                {
+                    position = 0;
+                    hr = SafeArrayGetElement(rectangles, &index, &position);
+                    ok(hr == S_OK && position == native_range_rectangle[index],
+                            "Rectangle position %ld returned %#lx, %.2f.\n", index, hr, position);
+                }
+            }
+        }
+        SafeArrayDestroy(rectangles);
+        rectangles = NULL;
+    }
+
+    hr = get_enclosing(document, &enclosing);
+    ok(hr == S_OK && enclosing && native_range_operation == 13,
+            "GetEnclosingElement returned %#lx, %p, operation %u.\n", hr, enclosing, native_range_operation);
+    if (enclosing)
+    {
+        VariantInit(&result);
+        hr = UiaGetPropertyValue(enclosing, UIA_NamePropertyId, &result);
+        ok(hr == S_OK && V_VT(&result) == VT_BSTR && V_BSTR(&result) && !wcscmp(V_BSTR(&result), L"Child1"),
+                "Enclosing element name returned %#lx, type %#x.\n", hr, V_VT(&result));
+        VariantClear(&result);
+        UiaNodeRelease(enclosing);
+        enclosing = NULL;
+    }
+
+    needle = SysAllocString(L"N\x00e9" L"edle");
+    ok(!!needle, "Could not allocate the search string.\n");
+    if (!needle)
+        goto done;
+    VariantInit(&value);
+    V_VT(&value) = VT_BOOL;
+    V_BOOL(&value) = VARIANT_TRUE;
+    matched[0] = matched[1] = NULL;
+    hr = find_attribute(document, UIA_IsItalicAttributeId, value, FALSE, &matched[0]);
+    ok(hr == S_OK && matched[0] && native_range_operation == 9 && native_range_search_arguments,
+            "FindAttribute returned %#lx, %p, operation %u.\n", hr, matched[0], native_range_operation);
+    hr = find_text(document, needle, TRUE, TRUE, &matched[1]);
+    ok(hr == S_OK && matched[1] && native_range_operation == 10 && native_range_search_arguments,
+            "FindText returned %#lx, %p, operation %u.\n", hr, matched[1], native_range_operation);
+    for (i = 0; i < ARRAY_SIZE(matched); ++i)
+    {
+        if (!matched[i])
+            continue;
+        text = NULL;
+        hr = get_text(matched[i], -1, &text);
+        ok(hr == S_OK && text && !wcscmp(text, L"Second text"),
+                "Matching range %u returned %#lx, %s.\n", i, hr, wine_dbgstr_w(text));
+        SysFreeString(text);
+        ok(release_range(matched[i]), "Releasing matching range %u failed.\n", i);
+        matched[i] = NULL;
+    }
+
+    native_range_no_match = TRUE;
+    hr = find_attribute(document, UIA_IsItalicAttributeId, value, FALSE, &matched[0]);
+    ok(hr == S_OK && !matched[0], "Unmatched FindAttribute returned %#lx, %p.\n", hr, matched[0]);
+    hr = find_text(document, needle, TRUE, TRUE, &matched[1]);
+    ok(hr == S_OK && !matched[1], "Unmatched FindText returned %#lx, %p.\n", hr, matched[1]);
+    native_range_no_match = FALSE;
+
+    hr = UiaGetReservedNotSupportedValue(&not_supported);
+    ok(hr == S_OK && not_supported, "Getting the not-supported marker returned %#lx, %p.\n", hr, not_supported);
+    for (i = 0; i < ARRAY_SIZE(attribute_errors); ++i)
+    {
+        native_text_status = attribute_errors[i];
+        hr = get_attribute(document, UIA_FontNameAttributeId, &result);
+        ok(hr == S_OK && V_VT(&result) == VT_UNKNOWN && V_UNKNOWN(&result) == not_supported,
+                "GetAttributeValue provider error %#lx returned %#lx, type %#x.\n",
+                native_text_status, hr, V_VT(&result));
+        VariantClear(&result);
+    }
+    native_text_status = S_OK;
+    native_range_empty_attribute = TRUE;
+    hr = get_attribute(document, UIA_FontNameAttributeId, &result);
+    ok(hr == S_OK && V_VT(&result) == VT_UNKNOWN && V_UNKNOWN(&result) == not_supported,
+            "Empty GetAttributeValue returned %#lx, type %#x.\n", hr, V_VT(&result));
+    VariantClear(&result);
+    native_range_empty_attribute = FALSE;
+
+    native_text_status = E_ACCESSDENIED;
+    hr = get_rectangles(document, &rectangles);
+    ok(hr == E_ACCESSDENIED && !rectangles, "Failing GetBoundingRectangles returned %#lx, %p.\n", hr, rectangles);
+    SafeArrayDestroy(rectangles);
+    hr = get_enclosing(document, &enclosing);
+    ok(hr == E_ACCESSDENIED && !enclosing, "Failing GetEnclosingElement returned %#lx, %p.\n", hr, enclosing);
+    if (enclosing)
+        UiaNodeRelease(enclosing);
+    hr = find_attribute(document, UIA_IsItalicAttributeId, value, FALSE, &matched[0]);
+    ok(hr == E_ACCESSDENIED && !matched[0], "Failing FindAttribute returned %#lx, %p.\n", hr, matched[0]);
+    hr = find_text(document, needle, TRUE, TRUE, &matched[1]);
+    ok(hr == E_ACCESSDENIED && !matched[1], "Failing FindText returned %#lx, %p.\n", hr, matched[1]);
+    for (i = 0; i < ARRAY_SIZE(matched); ++i)
+    {
+        if (matched[i])
+            release_range(matched[i]);
+    }
+
+done:
+    if (not_supported)
+        IUnknown_Release(not_supported);
+    SysFreeString(needle);
+    if (document)
+        release_range(document);
+    if (pattern)
+        release_pattern(pattern);
+    if (node)
+        UiaNodeRelease(node);
+    ok(native_text_range_refs == 1, "Expected one range reference after inspection, got %ld.\n",
+            native_text_range_refs);
+    show_native_text = FALSE;
+}
+
 static void test_native_synchronized_input(HWND hwnd)
 {
     static const enum SynchronizedInputType types[] =
@@ -8457,6 +8759,7 @@ START_TEST(CacheRequest)
     test_native_text_pattern(hwnd);
     test_native_text_arrays(hwnd);
     test_native_text_range_motion(hwnd);
+    test_native_text_inspection(hwnd);
     test_window_pattern(uia, hwnd);
     test_transform_pattern(uia, hwnd);
     test_hwnd_window_pattern(uia, hwnd);
