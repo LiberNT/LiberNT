@@ -227,6 +227,43 @@ static void TriggerSignedMemoryDivideByZero(int Negative)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerSqrtSingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x1111111100000000ULL;
+    static volatile float Input = 2.0f;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movss %[input], %%xmm1\n\t"
+                         "sqrtss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [input] "m" (Input)
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0x111111113fb504f3ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerMemorySqrtSingleInexact(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x1111111100000000ULL;
+    static volatile float Input = 2.0f;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "sqrtss %[input], %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [input] "m" (Input)
+                         : "xmm0", "memory");
+#else
+    TriggerSqrtSingleInexact();
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerSqrtInexact(void)
 {
 #if defined(_M_AMD64)
@@ -3066,7 +3103,14 @@ START_TEST(runtime_fpieee_child)
         }
         else if (strstr(Mode, "sqrt") != NULL)
         {
-            if (InvalidMode)
+            if (strstr(Mode, "sqrtss") != NULL)
+            {
+                if (MemoryMode)
+                    TriggerMemorySqrtSingleInexact();
+                else
+                    TriggerSqrtSingleInexact();
+            }
+            else if (InvalidMode)
                 TriggerSqrtInvalid();
             else if (strstr(Mode, "down") != NULL || strstr(Mode, "up") != NULL ||
                 strstr(Mode, "chop") != NULL)
@@ -3768,6 +3812,13 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "divssmemneginexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:4:1:9:1:1:0:bf8ccccd:0:0:0:0:0:0:11111111c0b00000:0;");
     RunFpieeeCase(ExePath, "divssmemneginexactresume", "fp:c000008f:0:0:-1:1:0:0:4:1:9:1:1:0:bf8ccccd:0:0:0:0:0:0:11111111c0b00003:0;");
     RunFpieeeCase(ExePath, "divssrawinexactexecute", "raw:c000008f:0:0:1:1:80000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000000000b04000000000000000000000000001000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "sqrtssinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtssinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:111111113fb504f3:0;");
+    RunFpieeeCase(ExePath, "sqrtssinexactresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:111111113fb504e3:0;");
+    RunFpieeeCase(ExePath, "sqrtssmeminexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:0:1;");
+    RunFpieeeCase(ExePath, "sqrtssmeminexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:111111113fb504f3:0;");
+    RunFpieeeCase(ExePath, "sqrtssmeminexactresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:0:40000000:0:0:0:1:9:0:111111113fb504e3:0;");
+    RunFpieeeCase(ExePath, "sqrtssrawinexactexecute", "raw:c000008f:0:0:1:1:a000000001000000090000000100000000000040000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f304b53f00000000000000000000000001000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "sqrtinexactexecute", "fp:c000008f:0:0:1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:0:1;");
     RunFpieeeCase(ExePath, "sqrtinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bcd:0;");
     RunFpieeeCase(ExePath, "sqrtinexactresume", "fp:c000008f:0:0:-1:1:0:0:5:1:9:1:1:1:4000000000000000:0:0:0:1:6:0:3ff6a09e667f3bc3:0;");
