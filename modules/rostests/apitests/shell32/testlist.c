@@ -27,6 +27,7 @@ extern void func_DesktopThisPCFind(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
+extern void func_DesktopWallpaper(void);
 extern void func_DesktopBackgroundMenu(void);
 extern void func_BackgroundStaticVerb(void);
 extern void func_DesktopHideThisPC(void);
@@ -192,6 +193,7 @@ const struct test winetest_testlist[] =
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
+    { "DesktopWallpaper", func_DesktopWallpaper },
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
     { "BackgroundStaticVerb", func_BackgroundStaticVerb },
     { "DesktopHideThisPC", func_DesktopHideThisPC },

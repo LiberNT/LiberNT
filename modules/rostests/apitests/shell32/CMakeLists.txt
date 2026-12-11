@@ -23,6 +23,7 @@ list(APPEND SOURCE
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
     CShellDesktop.cpp
+    DesktopWallpaper.cpp
     DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp

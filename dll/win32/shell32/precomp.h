@@ -378,5 +378,6 @@ HRESULT SHELL32_CountFileOperation(PCWSTR Path, ULONGLONG *Bytes, ULONGLONG *Ite
 EXTERN_C HRESULT SHELL_SingleFileOperation(HWND hWnd, UINT Op, PCWSTR Src, PCWSTR Dest, UINT Flags, PWSTR *ppNewName);
 
 #include "CFileOperation.h"
+#include "CDesktopWallpaper.h"
 
 #endif /* _PRECOMP_H__ */
