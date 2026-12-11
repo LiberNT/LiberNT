@@ -259,7 +259,8 @@ BOOL ThemeIsScrollBarControl(HWND hWnd, DWORD style)
     Error = GetLastError();
     if (!ScrollBarAtom)
         ScrollBarAtom = (ATOM)GetClassInfoExW(NULL, L"ScrollBar", &Class);
-    Result = ScrollBarAtom && (ATOM)GetClassLongPtrW(hWnd, GCW_ATOM) == ScrollBarAtom;
+    Result = ScrollBarAtom && (ATOM)GetClassLongPtrW(hWnd, GCW_ATOM) == ScrollBarAtom &&
+             (HMODULE)GetClassLongPtrW(hWnd, GCLP_HMODULE) == GetModuleHandleW(L"user32.dll");
     SetLastError(Error);
     return Result;
 }
