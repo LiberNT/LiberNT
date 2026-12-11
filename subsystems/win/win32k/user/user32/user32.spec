@@ -830,6 +830,8 @@
 @ stdcall UserRealizePalette(long)
 @ stdcall UserRegisterWowHandlers(ptr ptr)
 @ stdcall UserSetLightColorScheme(long)
+@ stdcall UserSetSysColorTable(long long ptr ptr)
+@ stdcall UserGetSysColorTable(long long ptr)
 # VRipOutput
 # VTagOutput
 @ stdcall ValidateRect(long ptr) NtUserValidateRect
@@ -863,3 +865,4 @@
 2569 stdcall -noname -version=0x602+ GetModernAppWindow(ptr)
 2573 stdcall -noname -version=0x602+ IsShellFrameWindow(ptr)
 2574 stdcall -noname -version=0x602+ IsShellManagedWindow(ptr)
+@ stdcall -private UserTestPropertyWalkHook(long ptr ptr)

@@ -53,6 +53,7 @@ ATOM AtomDwmCaptionRow;
 ATOM AtomDwmCaptionState;
 ATOM AtomDwmSheetOfGlass;
 ATOM AtomDwmCornerRadius;
+ATOM AtomDwmBackdropGlass;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
 ATOM AtomDwmNcRenderingPolicy;
@@ -61,6 +62,18 @@ ATOM AtomDwmBorderColor;
 ATOM AtomDwmCaptionColor;
 ATOM AtomDwmTextColor;
 ATOM AtomDwmTransition;
+ATOM AtomDwmTransitionCurve;
+ATOM AtomDwmTransitionProgress;
+ATOM AtomDwmOpenTransition;
+ATOM AtomDwmOpenTransitionCurve;
+ATOM AtomDwmMenuTransition;
+ATOM AtomDwmMenuTransitionCurve;
+ATOM AtomDwmCompositionHold;
+ATOM AtomDwmWallpaperDim;
+ATOM AtomDwmGlassClip;
+ATOM AtomDwmCloseTransition;
+ATOM AtomDwmCloseTransitionCurve;
+ATOM AtomDwmCloseTransitionProgress;
 ATOM AtomDwmTransitionFromLT;
 ATOM AtomDwmTransitionFromRB;
 ATOM AtomDwmBackgroundEffect;
@@ -160,11 +173,24 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_SHEET_OF_GLASS,
     DWM_PROP_FRAME_EXTEND_TOP,
     DWM_PROP_CORNER_RADIUS,
+    DWM_PROP_BACKDROP_GLASS,
     DWM_PROP_WINDOW_CORNER_PREFERENCE,
     DWM_PROP_THEMED_FRAME,
     DWM_PROP_TRANSITION,
     DWM_PROP_TRANSITION_FROM_LT,
     DWM_PROP_TRANSITION_FROM_RB,
+    DWM_PROP_TRANSITION_CURVE,
+    DWM_PROP_TRANSITION_PROGRESS,
+    DWM_PROP_OPEN_TRANSITION,
+    DWM_PROP_OPEN_TRANSITION_CURVE,
+    DWM_PROP_MENU_TRANSITION,
+    DWM_PROP_MENU_TRANSITION_CURVE,
+    DWM_PROP_COMPOSITION_HOLD,
+    DWM_PROP_WALLPAPER_DIM,
+    DWM_PROP_GLASS_CLIP,
+    DWM_PROP_CLOSE_TRANSITION,
+    DWM_PROP_CLOSE_TRANSITION_CURVE,
+    DWM_PROP_CLOSE_TRANSITION_PROGRESS,
     DWM_PROP_BACKGROUND_EFFECT,
     DWM_PROP_GPU_OUTPUT,
 };
@@ -252,6 +278,7 @@ InitUserAtoms(VOID)
     AtomDwmCaptionState = IntAddUserPropertyAtom(DWM_PROP_CAPTION_STATE);
     AtomDwmSheetOfGlass = IntAddUserPropertyAtom(DWM_PROP_SHEET_OF_GLASS);
     AtomDwmCornerRadius = IntAddUserPropertyAtom(DWM_PROP_CORNER_RADIUS);
+    AtomDwmBackdropGlass = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_GLASS);
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
@@ -260,6 +287,18 @@ InitUserAtoms(VOID)
     AtomDwmCaptionColor = IntAddUserPropertyAtom(DWM_PROP_CAPTION_COLOR);
     AtomDwmTextColor = IntAddUserPropertyAtom(DWM_PROP_TEXT_COLOR);
     AtomDwmTransition = IntAddUserPropertyAtom(DWM_PROP_TRANSITION);
+    AtomDwmTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_CURVE);
+    AtomDwmTransitionProgress = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_PROGRESS);
+    AtomDwmOpenTransition = IntAddUserPropertyAtom(DWM_PROP_OPEN_TRANSITION);
+    AtomDwmOpenTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_OPEN_TRANSITION_CURVE);
+    AtomDwmMenuTransition = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION);
+    AtomDwmMenuTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION_CURVE);
+    AtomDwmCompositionHold = IntAddUserPropertyAtom(DWM_PROP_COMPOSITION_HOLD);
+    AtomDwmWallpaperDim = IntAddUserPropertyAtom(DWM_PROP_WALLPAPER_DIM);
+    AtomDwmGlassClip = IntAddUserPropertyAtom(DWM_PROP_GLASS_CLIP);
+    AtomDwmCloseTransition = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION);
+    AtomDwmCloseTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION_CURVE);
+    AtomDwmCloseTransitionProgress = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION_PROGRESS);
     AtomDwmTransitionFromLT = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_LT);
     AtomDwmTransitionFromRB = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_RB);
     AtomDwmBackgroundEffect = IntAddUserPropertyAtom(DWM_PROP_BACKGROUND_EFFECT);
