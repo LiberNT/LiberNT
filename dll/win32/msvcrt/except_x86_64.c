@@ -910,6 +910,26 @@ static ULONG evaluate_convert_to_single_result( ULONG64 integer_bits, ULONG *exc
     return result;
 }
 
+static void evaluate_packed_add_single_result( const unsigned char *left,
+                                               const unsigned char *right,
+                                               unsigned char *result )
+{
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    __asm__ __volatile__("movups %[left], %%xmm0\n\t"
+                         "movups %[right], %%xmm1\n\t"
+                         "addps %%xmm1, %%xmm0\n\t"
+                         "movups %%xmm0, %[out]"
+                         : [out] "=m" (result[0])
+                         : [left] "m" (left[0]), [right] "m" (right[0])
+                         : "xmm0", "xmm1", "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+}
+
 static ULONG decode_modrm_operand_length( const unsigned char *ip, ULONG pos, ULONG modrm )
 {
     ULONG length = pos + 3;
@@ -989,6 +1009,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   BOOL *integer_destination, BOOL *integer_source,
                                   BOOL *single_integer_source, BOOL *single_float_source,
                                   BOOL *single_float_integer_source, BOOL *single_float_operands,
+                                  BOOL *packed_single_operands, unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
@@ -1007,6 +1028,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *single_float_source = FALSE;
     *single_float_integer_source = FALSE;
     *single_float_operands = FALSE;
+    *packed_single_operands = FALSE;
+    memset(packed_operand2, 0, 16);
     *source_memory = FALSE;
     for (;;)
     {
@@ -1031,11 +1054,13 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         break;
     }
 
-    if ((!have_f2_prefix && !have_f3_prefix) || ip[pos] != 0x0f)
+    if (ip[pos] != 0x0f)
         return FALSE;
 
     *prefix_length = pos;
     opcode = ip[pos + 1];
+    if (!have_f2_prefix && !have_f3_prefix && opcode != 0x58)
+        return FALSE;
     if (opcode == 0x2a)
     {
         *operation = _FpCodeConvert;
@@ -1054,9 +1079,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *integer_destination = TRUE;
         *single_float_integer_source = have_f3_prefix;
     }
-    else if (!have_f2_prefix && !(have_f3_prefix && (opcode == 0x51 || opcode == 0x58 ||
-                                                     opcode == 0x59 || opcode == 0x5c ||
-                                                     opcode == 0x5e)))
+    else if (!have_f2_prefix && opcode != 0x51 && opcode != 0x58 &&
+             opcode != 0x59 && opcode != 0x5c && opcode != 0x5e)
         return FALSE;
     else if (opcode == 0x5a)
     {
@@ -1066,30 +1090,33 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     else if (opcode == 0x51)
     {
         *operation = _FpCodeSquareRoot;
-        *single_float_operands = have_f3_prefix;
+        *single_float_operands = !have_f2_prefix;
     }
     else if (opcode == 0x58)
     {
         *operation = _FpCodeAdd;
-        *single_float_operands = have_f3_prefix;
+        *single_float_operands = !have_f2_prefix;
     }
     else if (opcode == 0x59)
     {
         *operation = _FpCodeMultiply;
-        *single_float_operands = have_f3_prefix;
+        *single_float_operands = !have_f2_prefix;
     }
     else if (opcode == 0x5c)
     {
         *operation = _FpCodeSubtract;
-        *single_float_operands = have_f3_prefix;
+        *single_float_operands = !have_f2_prefix;
     }
     else if (opcode == 0x5e)
     {
         *operation = _FpCodeDivide;
-        *single_float_operands = have_f3_prefix;
+        *single_float_operands = !have_f2_prefix;
     }
     else
         return FALSE;
+
+    if (!have_f2_prefix && !have_f3_prefix && opcode == 0x58)
+        *packed_single_operands = TRUE;
 
     modrm = ip[pos + 2];
     mode = modrm >> 6;
@@ -1112,6 +1139,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         }
         else
             memcpy(operand2, &context->FltSave.XmmRegisters[source].Low, sizeof(*operand2));
+        if (*packed_single_operands)
+            memcpy(packed_operand2, &context->FltSave.XmmRegisters[source].Low, 16);
         return TRUE;
     }
 
@@ -1179,6 +1208,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         }
         else
             memcpy(operand2, (const void *)(ULONG_PTR)address, sizeof(*operand2));
+        if (*packed_single_operands)
+            memcpy(packed_operand2, (const void *)(ULONG_PTR)address, 16);
     }
     return TRUE;
 }
@@ -1200,6 +1231,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL single_float_source;
     BOOL single_float_integer_source;
     BOOL single_float_operands;
+    BOOL packed_single_operands;
+    unsigned char packed_operand2[16];
     BOOL source_memory;
     ULONG prefix_length;
     ULONG result_format;
@@ -1220,7 +1253,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
                               &integer_destination, &integer_source, &single_integer_source,
                               &single_float_source, &single_float_integer_source,
-                              &single_float_operands, &source_memory, &prefix_length))
+                              &single_float_operands, &packed_single_operands, packed_operand2,
+                              &source_memory, &prefix_length))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
@@ -1415,6 +1449,21 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
                 result = continued_result;
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
+            }
+        }
+        else if (packed_single_operands)
+        {
+            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
+            {
+                unsigned char packed_operand1[16];
+                unsigned char packed_result[16];
+
+                memcpy(packed_operand1, &context->FltSave.XmmRegisters[destination].Low,
+                       sizeof(packed_operand1));
+                evaluate_packed_add_single_result(packed_operand1, packed_operand2, packed_result);
+                memcpy(packed_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
+                memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
+                       sizeof(packed_result));
             }
         }
         else if (single_float_operands)
