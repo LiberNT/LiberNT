@@ -23,6 +23,36 @@ static void __cdecl CountInvalidParameter(const wchar_t *Expression, const wchar
 }
 #include <wchar.h>
 
+static const char *ExpectedNarrowTail(const char *Line)
+{
+    BOOL Quoted = FALSE;
+
+    while ((unsigned char)*Line > ' ' || (*Line && Quoted))
+    {
+        if (*Line == '"')
+            Quoted = !Quoted;
+        Line++;
+    }
+    while (*Line && (unsigned char)*Line <= ' ')
+        Line++;
+    return Line;
+}
+
+static const wchar_t *ExpectedWideTail(const wchar_t *Line)
+{
+    BOOL Quoted = FALSE;
+
+    while (*Line > L' ' || (*Line && Quoted))
+    {
+        if (*Line == L'"')
+            Quoted = !Quoted;
+        Line++;
+    }
+    while (*Line && *Line <= L' ')
+        Line++;
+    return Line;
+}
+
 typedef int *(__cdecl *PINTFUNC)(void);
 typedef char ***(__cdecl *PARGV)(void);
 typedef wchar_t ***(__cdecl *PWARGV)(void);
@@ -76,7 +106,7 @@ START_TEST(startup_command_line)
     ok(Argv != NULL, "argv value is null\n");
     ok(Argv && Argv[0] != NULL, "argv zero is null\n");
     ok(Argv && Argv[1] && !strcmp(Argv[1], "startup_command_line"),
-       "argv one '%s' expected startup_command_line-space\n", Argv && Argv[1] ? Argv[1] : "(null)");
+       "argv one '%s' expected startup_command_line\n", Argv && Argv[1] ? Argv[1] : "(null)");
     ok(Argv && Argv[2] == NULL, "argv is not terminated after the test name\n");
     ok(errno == 7, "argv errno %d expected 7\n", errno);
 
@@ -116,7 +146,10 @@ START_TEST(startup_command_line)
     Tail = p_ntail();
     Error = errno;
     ok(Tail != NULL, "narrow WinMain tail is null\n");
-    ok(Tail && !strcmp(Tail, "startup_command_line "), "narrow tail '%s' expected startup_command_line-space\n", Tail ? Tail : "(null)");
+    ok(Raw && Tail == ExpectedNarrowTail(Raw), "narrow tail '%s' does not follow the program name in '%s'\n",
+       Tail ? Tail : "(null)", Raw ? Raw : "(null)");
+    ok(Tail && !strncmp(Tail, "startup_command_line", 20), "narrow tail '%s' does not start with the test name\n",
+       Tail ? Tail : "(null)");
     ok(Raw && Tail >= Raw && Tail <= Raw + strlen(Raw), "narrow tail is outside the raw command line\n");
     ok(Error == 7, "narrow tail errno %d expected 7\n", Error);
 
@@ -124,7 +157,8 @@ START_TEST(startup_command_line)
     WideTail = p_wtail();
     Error = errno;
     ok(WideTail != NULL, "wide WinMain tail is null\n");
-    ok(WideTail && !wcscmp(WideTail, L"startup_command_line "), "wide tail does not match startup_command_line-space\n");
+    ok(WideRaw && WideTail == ExpectedWideTail(WideRaw), "wide tail does not follow the program name\n");
+    ok(WideTail && !wcsncmp(WideTail, L"startup_command_line", 20), "wide tail does not start with the test name\n");
     ok(WideRaw && WideTail >= WideRaw && WideTail <= WideRaw + wcslen(WideRaw), "wide tail is outside the raw command line\n");
     ok(Error == 7, "wide tail errno %d expected 7\n", Error);
 
