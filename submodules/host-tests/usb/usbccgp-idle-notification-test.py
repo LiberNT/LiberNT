@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     A composite function's idle request is held, called back, and completed on D0, cancel, Sx and removal
+# PURPOSE:     A composite function's idle and wait-wake requests are held and completed as the bus contract says
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
 import pathlib
@@ -34,7 +34,7 @@ def extract(name):
     return match.group(0)
 
 names = []
-for match in re.finditer(r'(?m)^(USBCCGP_Pdo\w*Idle\w*)\(', source):
+for match in re.finditer(r'(?m)^(USBCCGP_Pdo\w*(?:Idle|WaitWake)\w*)\(', source):
     if match.group(1) not in names:
         names.append(match.group(1))
 names += ['PDO_HandlePnp', 'PDO_HandleInternalDeviceControl', 'PDO_HandlePower']
@@ -74,6 +74,7 @@ typedef unsigned short LANGID;
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define STATUS_INVALID_BUFFER_SIZE ((NTSTATUS)0xC0000206)
 #define STATUS_DEVICE_DATA_ERROR ((NTSTATUS)0xC000009C)
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define UNREFERENCED_PARAMETER(x) ((void)(x))
 #define DPRINT(...) ((void)0)
@@ -136,7 +137,7 @@ typedef union { SYSTEM_POWER_STATE SystemState; DEVICE_POWER_STATE DeviceState; 
 typedef enum { DelayedWorkQueue = 1 } WORK_QUEUE_TYPE;
 
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY;
-typedef struct { ULONG Size; BOOLEAN Removable, UniqueID, SurpriseRemovalOK; ULONG Address; } DEVICE_CAPABILITIES, *PDEVICE_CAPABILITIES;
+typedef struct { ULONG Size; BOOLEAN Removable, UniqueID, SurpriseRemovalOK; ULONG Address; DEVICE_POWER_STATE DeviceWake; } DEVICE_CAPABILITIES, *PDEVICE_CAPABILITIES;
 typedef struct { UCHAR bLength; UCHAR bDescriptorType; } USB_DEVICE_DESCRIPTOR, *PUSB_DEVICE_DESCRIPTOR;
 typedef struct { UCHAR bLength; UCHAR bDescriptorType; USHORT bString[1]; } USB_STRING_DESCRIPTOR, *PUSB_STRING_DESCRIPTOR;
 typedef struct { UCHAR bLength; } USB_CONFIGURATION_DESCRIPTOR, *PUSB_CONFIGURATION_DESCRIPTOR;
@@ -155,6 +156,7 @@ typedef struct _IO_STACK_LOCATION
         struct { ULONG OutputBufferLength; ULONG InputBufferLength; ULONG IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
         struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; int ShutdownType; } Power;
         struct { PDEVICE_CAPABILITIES Capabilities; } DeviceCapabilities;
+        struct { SYSTEM_POWER_STATE PowerState; } WaitWake;
         struct { PVOID Argument1; } Others;
     } Parameters;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
@@ -360,6 +362,14 @@ static VOID SendPnp(UCHAR Minor)
     CHECK(Irp.Completions == 1);
 }
 
+static NTSTATUS WaitWake(PIRP Irp)
+{
+    InitIrp(Irp, IRP_MJ_POWER, IRP_MN_WAIT_WAKE);
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Irp->Stack.Parameters.WaitWake.PowerState = PowerSystemSleeping3;
+    return PDO_HandlePower(&Pdo, Irp);
+}
+
 static VOID IdleCallback(PVOID Context)
 {
     Callbacks++;
@@ -520,6 +530,43 @@ int main(void)
     CHECK(SubmitIdle(&Idle, &Info) == STATUS_PENDING);
     RunWorkItems();
     SetPower(DevicePowerState, PowerDeviceD0);
+    CHECK(Idle.Completions == 1);
+
+    /* a function's wait-wake is held until it is cancelled or the function goes away */
+    PdoExtension.Capabilities.DeviceWake = PowerDeviceD2;
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        CHECK(WaitWake(&Idle) == STATUS_PENDING);
+        CHECK(Idle.MarkedPending);
+        CHECK(Idle.Completions == 0);
+        SetPower(DevicePowerState, PowerDeviceD2);
+        SetPower(DevicePowerState, PowerDeviceD0);
+        CHECK(Idle.Completions == 0);
+        CHECK(WaitWake(&Busy) == STATUS_DEVICE_BUSY);
+        CHECK(Busy.Completions == 1);
+        CHECK(Busy.IoStatus.Status == STATUS_DEVICE_BUSY);
+        CHECK(Idle.Completions == 0);
+        IoCancelIrp(&Pdo, &Idle);
+        CHECK(Idle.Completions == 1);
+        CHECK(Idle.IoStatus.Status == STATUS_CANCELLED);
+    }
+    CHECK(WaitWake(&Idle) == STATUS_PENDING);
+    SendPnp(IRP_MN_SURPRISE_REMOVAL);
+    CHECK(Idle.Completions == 1);
+    CHECK(Idle.IoStatus.Status == STATUS_CANCELLED);
+    PdoExtension.Present = TRUE;
+    CHECK(WaitWake(&Idle) == STATUS_PENDING);
+    SendPnp(IRP_MN_REMOVE_DEVICE);
+    CHECK(Idle.Completions == 1);
+    CHECK(Idle.IoStatus.Status == STATUS_CANCELLED);
+    PdoExtension.Removed = FALSE;
+    InitIrp(&Idle, IRP_MJ_POWER, IRP_MN_WAIT_WAKE);
+    Idle.Cancel = TRUE;
+    PDO_HandlePower(&Pdo, &Idle);
+    CHECK(Idle.Completions == 1);
+    CHECK(Idle.IoStatus.Status == STATUS_CANCELLED);
+    PdoExtension.Capabilities.DeviceWake = PowerDeviceUnspecified;
+    CHECK(WaitWake(&Idle) == STATUS_NOT_SUPPORTED);
     CHECK(Idle.Completions == 1);
 
     CHECK(WorkItemsAllocated == WorkItemsFreed);
