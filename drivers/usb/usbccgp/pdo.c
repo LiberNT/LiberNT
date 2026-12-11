@@ -444,10 +444,10 @@ USBCCGP_PdoCancelIdleIrp(
 
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
-    KeAcquireSpinLock(&PDODeviceExtension->IdleLock, &OldIrql);
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
     ASSERT(PDODeviceExtension->IdleIrp == Irp);
     CompleteIrp = USBCCGP_PdoTakeIdleIrpLocked(PDODeviceExtension, STATUS_CANCELLED);
-    KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
 
     if (CompleteIrp)
         IoCompleteRequest(CompleteIrp, IO_NO_INCREMENT);
@@ -462,15 +462,15 @@ USBCCGP_PdoCompleteIdleIrp(
     PIRP Irp;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&PDODeviceExtension->IdleLock, &OldIrql);
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
     Irp = PDODeviceExtension->IdleIrp;
     if (Irp != NULL && IoSetCancelRoutine(Irp, NULL) == NULL)
     {
-        KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
         return;
     }
     Irp = USBCCGP_PdoTakeIdleIrpLocked(PDODeviceExtension, Status);
-    KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
 
     if (Irp)
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -491,7 +491,7 @@ USBCCGP_PdoIdleWorker(
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    KeAcquireSpinLock(&PDODeviceExtension->IdleLock, &OldIrql);
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
     if (PDODeviceExtension->IdleIrp != NULL &&
         PDODeviceExtension->IdleWorkItem == WorkItem &&
         !PDODeviceExtension->IdleIrp->Cancel)
@@ -501,14 +501,14 @@ USBCCGP_PdoIdleWorker(
         PDODeviceExtension->IdleCallbackActive = TRUE;
         CallbackInfo = PDODeviceExtension->IdleCallbackInfo;
     }
-    KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
 
     if (CallbackInfo)
     {
         /* TODO: suspend the whole device with an idle request to the hub once every function is idle */
         CallbackInfo->IdleCallback(CallbackInfo->IdleContext);
 
-        KeAcquireSpinLock(&PDODeviceExtension->IdleLock, &OldIrql);
+        KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
         ASSERT(PDODeviceExtension->IdleCallbackActive);
         ASSERT(PDODeviceExtension->IdleWorkItem == WorkItem);
         PDODeviceExtension->IdleCallbackActive = FALSE;
@@ -518,7 +518,7 @@ USBCCGP_PdoIdleWorker(
             Irp = USBCCGP_PdoTakeIdleIrpLocked(PDODeviceExtension, PDODeviceExtension->IdleCompletionStatus);
             ASSERT(Irp != NULL);
         }
-        KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
 
         if (Irp)
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -560,10 +560,10 @@ USBCCGP_PdoSubmitIdleNotification(
         return Status;
     }
 
-    KeAcquireSpinLock(&PDODeviceExtension->IdleLock, &OldIrql);
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
     if (PDODeviceExtension->IdleIrp != NULL)
     {
-        KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
         IoFreeWorkItem(WorkItem);
         Status = STATUS_DEVICE_BUSY;
         Irp->IoStatus.Status = Status;
@@ -582,14 +582,110 @@ USBCCGP_PdoSubmitIdleNotification(
     {
         CancelledIrp = USBCCGP_PdoTakeIdleIrpLocked(PDODeviceExtension, STATUS_CANCELLED);
         ASSERT(CancelledIrp == Irp);
-        KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
         IoFreeWorkItem(WorkItem);
         IoCompleteRequest(CancelledIrp, IO_NO_INCREMENT);
         return STATUS_PENDING;
     }
-    KeReleaseSpinLock(&PDODeviceExtension->IdleLock, OldIrql);
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
 
     IoQueueWorkItem(WorkItem, USBCCGP_PdoIdleWorker, DelayedWorkQueue, WorkItem);
+    return STATUS_PENDING;
+}
+
+static
+VOID
+NTAPI
+USBCCGP_PdoCancelWaitWake(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp)
+{
+    PPDO_DEVICE_EXTENSION PDODeviceExtension = DeviceObject->DeviceExtension;
+    KIRQL OldIrql;
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
+    ASSERT(PDODeviceExtension->WaitWakeIrp == Irp);
+    PDODeviceExtension->WaitWakeIrp = NULL;
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
+
+    PoStartNextPowerIrp(Irp);
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static
+VOID
+USBCCGP_PdoCompleteWaitWake(
+    IN PPDO_DEVICE_EXTENSION PDODeviceExtension,
+    IN NTSTATUS Status)
+{
+    PIRP Irp;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
+    Irp = PDODeviceExtension->WaitWakeIrp;
+    if (Irp == NULL || IoSetCancelRoutine(Irp, NULL) == NULL)
+    {
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
+        return;
+    }
+    PDODeviceExtension->WaitWakeIrp = NULL;
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
+
+    PoStartNextPowerIrp(Irp);
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static
+NTSTATUS
+USBCCGP_PdoWaitWake(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp)
+{
+    PPDO_DEVICE_EXTENSION PDODeviceExtension = DeviceObject->DeviceExtension;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (PDODeviceExtension->Capabilities.DeviceWake == PowerDeviceUnspecified)
+    {
+        Status = STATUS_NOT_SUPPORTED;
+        PoStartNextPowerIrp(Irp);
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
+    KeAcquireSpinLock(&PDODeviceExtension->PowerLock, &OldIrql);
+    if (PDODeviceExtension->WaitWakeIrp != NULL)
+    {
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
+        Status = STATUS_DEVICE_BUSY;
+        PoStartNextPowerIrp(Irp);
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
+    PDODeviceExtension->WaitWakeIrp = Irp;
+    IoMarkIrpPending(Irp);
+    IoSetCancelRoutine(Irp, USBCCGP_PdoCancelWaitWake);
+    if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+    {
+        PDODeviceExtension->WaitWakeIrp = NULL;
+        KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
+        PoStartNextPowerIrp(Irp);
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_PENDING;
+    }
+    KeReleaseSpinLock(&PDODeviceExtension->PowerLock, OldIrql);
+
+    /* TODO: arm remote wake with a wait-wake request to the hub once the whole device is suspended */
     return STATUS_PENDING;
 }
 
@@ -653,6 +749,7 @@ PDO_HandlePnp(
             FDODeviceObject = PDODeviceExtension->NextDeviceObject;
 
             USBCCGP_PdoCompleteIdleIrp(PDODeviceExtension, STATUS_CANCELLED);
+            USBCCGP_PdoCompleteWaitWake(PDODeviceExtension, STATUS_CANCELLED);
             PDODeviceExtension->Removed = TRUE;
             if (PDODeviceExtension->Present && !FDODeviceExtension->Removing)
             {
@@ -689,6 +786,7 @@ PDO_HandlePnp(
         case IRP_MN_SURPRISE_REMOVAL:
         {
             USBCCGP_PdoCompleteIdleIrp(PDODeviceExtension, STATUS_CANCELLED);
+            USBCCGP_PdoCompleteWaitWake(PDODeviceExtension, STATUS_CANCELLED);
             PDODeviceExtension->Present = FALSE;
             Status = STATUS_SUCCESS;
             break;
@@ -1481,6 +1579,9 @@ PDO_HandlePower(
     PPDO_DEVICE_EXTENSION PDODeviceExtension;
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
+
+    if (IoStack->MinorFunction == IRP_MN_WAIT_WAKE)
+        return USBCCGP_PdoWaitWake(DeviceObject, Irp);
 
     if (IoStack->MinorFunction == IRP_MN_SET_POWER)
     {
