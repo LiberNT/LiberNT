@@ -529,6 +529,8 @@ HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value);
+HRESULT WINAPI ScrollItemPattern_ScrollIntoView(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI VirtualizedItemPattern_Realize(HUIAPATTERNOBJECT pattern);
 HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern);
 struct IAccessible;
 HRESULT WINAPI LegacyIAccessiblePattern_GetIAccessible(HUIAPATTERNOBJECT pattern, struct IAccessible **out);

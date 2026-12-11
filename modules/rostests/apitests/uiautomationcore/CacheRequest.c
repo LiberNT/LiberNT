@@ -26,7 +26,7 @@ struct TestProvider
     const WCHAR *name;
     BOOL provide_strings;
     BOOL support_value, support_invoke, support_toggle, support_legacy, legacy_password;
-    BOOL support_expand_collapse, support_range_value;
+    BOOL support_expand_collapse, support_range_value, support_item_actions;
     BOOL provide_integers;
     BOOL provide_relations;
     BOOL provide_structure;
@@ -510,6 +510,40 @@ static IRangeValueProviderVtbl range_value_vtbl =
 
 static IRangeValueProvider range_value_provider = {&range_value_vtbl};
 
+static HRESULT item_action_result;
+static unsigned int action_calls[2];
+
+#define TEST_ITEM_PROVIDER(name, type, method, slot) \
+    static HRESULT WINAPI name##_QueryInterface(type *iface, REFIID iid, void **out) \
+    { \
+        *out = NULL; \
+        if (!IsEqualIID(iid, &IID_##type) && !IsEqualIID(iid, &IID_IUnknown)) \
+            return E_NOINTERFACE; \
+        *out = iface; \
+        IUnknown_AddRef((IUnknown *)iface); \
+        return S_OK; \
+    } \
+    static ULONG WINAPI name##_AddRef(type *iface) \
+    { \
+        return InterlockedIncrement(&poll_pattern_ref); \
+    } \
+    static ULONG WINAPI name##_Release(type *iface) \
+    { \
+        return InterlockedDecrement(&poll_pattern_ref); \
+    } \
+    static HRESULT WINAPI name##_##method(type *iface) \
+    { \
+        action_calls[slot]++; \
+        return item_action_result; \
+    } \
+    static type##Vtbl name##_vtbl = {name##_QueryInterface, name##_AddRef, name##_Release, name##_##method}; \
+    static type name##_provider = {&name##_vtbl};
+
+TEST_ITEM_PROVIDER(scroll_item, IScrollItemProvider, ScrollIntoView, 0)
+TEST_ITEM_PROVIDER(virtual_item, IVirtualizedItemProvider, Realize, 1)
+
+#undef TEST_ITEM_PROVIDER
+
 static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
         IUnknown **ret_val)
 {
@@ -521,6 +555,16 @@ static HRESULT WINAPI Simple_GetPatternProvider(IRawElementProviderSimple *iface
     if (pattern_id == UIA_RangeValuePatternId && provider->support_range_value)
     {
         *ret_val = (IUnknown *)&range_value_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_ScrollItemPatternId && provider->support_item_actions)
+    {
+        *ret_val = (IUnknown *)&scroll_item_provider;
+        IUnknown_AddRef(*ret_val);
+    }
+    if (pattern_id == UIA_VirtualizedItemPatternId && provider->support_item_actions)
+    {
+        *ret_val = (IUnknown *)&virtual_item_provider;
         IUnknown_AddRef(*ret_val);
     }
     if (pattern_id == UIA_ValuePatternId && provider->support_value)
@@ -4235,6 +4279,142 @@ done:
     expand_collapse_action_result = range_read_result = range_set_result = S_OK;
 }
 
+static void test_item_action_patterns(IUIAutomation *uia, HWND hwnd)
+{
+    static const PATTERNID patterns[] = {UIA_ScrollItemPatternId, UIA_VirtualizedItemPatternId};
+    static const IID *iids[] = {&IID_IUIAutomationScrollItemPattern, &IID_IUIAutomationVirtualizedItemPattern};
+    static const PROPERTYID availability[] = {UIA_IsScrollItemPatternAvailablePropertyId,
+            UIA_IsVirtualizedItemPatternAvailablePropertyId};
+    static const char *exports[] = {"ScrollItemPattern_ScrollIntoView", "VirtualizedItemPattern_Realize"};
+    static const HRESULT results[] = {S_OK, S_FALSE, E_ACCESSDENIED, E_NOTIMPL, UIA_E_INVALIDOPERATION,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_E_ELEMENTNOTENABLED};
+    HRESULT (WINAPI *get_pattern)(HUIANODE, PATTERNID, HUIAPATTERNOBJECT *);
+    BOOL (WINAPI *release_pattern)(HUIAPATTERNOBJECT);
+    HRESULT (WINAPI *native_action)(HUIAPATTERNOBJECT);
+    HMODULE module = GetModuleHandleW(L"uiautomationcore.dll");
+    IUIAutomationCacheRequest *request;
+    IUIAutomationElement *element = NULL, *cached;
+    IUnknown *objects[3], *missing;
+    HUIAPATTERNOBJECT native;
+    HUIANODE node;
+    unsigned int i, j, source;
+    VARIANT value;
+    HRESULT hr;
+
+    get_pattern = (void *)GetProcAddress(module, "UiaGetPatternProvider");
+    release_pattern = (void *)GetProcAddress(module, "UiaPatternRelease");
+    set_tree(hwnd, FALSE);
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the item action source returned %#lx, %p\n", hr, element);
+    if (!element)
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(patterns); i++)
+    {
+        memset(objects, 0, sizeof(objects));
+        missing = NULL;
+        Root.support_item_actions = FALSE;
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, patterns[i], iids[i], (void **)&missing);
+        ok(hr == S_OK && !missing, "Getting unsupported pattern %d returned %#lx, %p\n", patterns[i], hr, missing);
+        if (missing)
+            IUnknown_Release(missing);
+
+        Root.support_item_actions = TRUE;
+        hr = IUIAutomationElement_GetCurrentPropertyValue(element, availability[i], &value);
+        ok(hr == S_OK && V_VT(&value) == VT_BOOL && V_BOOL(&value) == VARIANT_TRUE,
+                "Availability of pattern %d returned %#lx, VT %u\n", patterns[i], hr, V_VT(&value));
+        VariantClear(&value);
+        hr = IUIAutomationElement_GetCurrentPatternAs(element, patterns[i], iids[i], (void **)&objects[0]);
+        ok(hr == S_OK && objects[0], "Getting current pattern %d returned %#lx, %p\n", patterns[i], hr, objects[0]);
+
+        for (source = 1; source < ARRAY_SIZE(objects); source++)
+        {
+            request = create_cache_request(uia, TreeScope_Element,
+                    source == 1 ? AutomationElementMode_None : AutomationElementMode_Full);
+            if (!request)
+                continue;
+            hr = IUIAutomationCacheRequest_AddPattern(request, patterns[i]);
+            ok(hr == S_OK, "Requesting item pattern %d returned %#lx\n", patterns[i], hr);
+            cached = NULL;
+            hr = IUIAutomationElement_BuildUpdatedCache(element, request, &cached);
+            IUIAutomationCacheRequest_Release(request);
+            ok(hr == S_OK && cached, "Caching item pattern %d returned %#lx, %p\n", patterns[i], hr, cached);
+            if (!cached)
+                continue;
+            hr = IUIAutomationElement_GetCachedPatternAs(cached, patterns[i], iids[i], (void **)&objects[source]);
+            IUIAutomationElement_Release(cached);
+            ok(hr == S_OK && objects[source], "Getting cached item pattern %d returned %#lx, %p\n",
+                    patterns[i], hr, objects[source]);
+        }
+
+        native_action = (void *)GetProcAddress(module, exports[i]);
+        ok(get_pattern && native_action && release_pattern, "Missing native item pattern export %s\n", exports[i]);
+        native = NULL;
+        if (objects[0] && get_pattern && native_action && release_pattern)
+        {
+            node = NULL;
+            hr = UiaNodeFromProvider(&Root.IRawElementProviderSimple_iface, &node);
+            ok(hr == S_OK && node, "Getting the native element for %d returned %#lx, %p\n", patterns[i], hr, node);
+            if (node)
+            {
+                hr = get_pattern(node, patterns[i], &native);
+                ok(hr == S_OK && native, "Getting native item pattern %d returned %#lx, %p\n", patterns[i], hr, native);
+                UiaNodeRelease(node);
+            }
+        }
+        Root.support_item_actions = FALSE;
+
+        if (native)
+        {
+            item_action_result = S_OK;
+            _SEH2_TRY
+            {
+                hr = native_action(native);
+            }
+            _SEH2_EXCEPT(_SEH2_GetExceptionCode() == 0x80000100 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+            {
+                hr = E_NOTIMPL;
+            }
+            _SEH2_END;
+            ok(hr == S_OK, "Calling the native item action for %d returned %#lx\n", patterns[i], hr);
+            if (hr == E_NOTIMPL)
+            {
+                release_pattern(native);
+                native = NULL;
+            }
+        }
+
+        for (j = 0; j < ARRAY_SIZE(results); j++)
+        {
+            item_action_result = results[j];
+            for (source = 0; source < ARRAY_SIZE(objects); source++)
+            {
+                if (!objects[source])
+                    continue;
+                action_calls[i] = 0;
+                hr = i ? IUIAutomationVirtualizedItemPattern_Realize((IUIAutomationVirtualizedItemPattern *)objects[source]) :
+                        IUIAutomationScrollItemPattern_ScrollIntoView((IUIAutomationScrollItemPattern *)objects[source]);
+                ok(hr == (!i && SUCCEEDED(results[j]) ? S_OK : results[j]) && action_calls[i] == 1,
+                        "Item action %d source %u for %#lx returned %#lx, calls %u\n", patterns[i], source,
+                        results[j], hr, action_calls[i]);
+            }
+            if (native)
+            {
+                action_calls[i] = 0;
+                hr = native_action(native);
+                ok(hr == results[j] && action_calls[i] == 1, "Native item action %d for %#lx returned %#lx, calls %u\n",
+                        patterns[i], results[j], hr, action_calls[i]);
+            }
+        }
+        if (native)
+            ok(release_pattern(native), "Releasing native item pattern %d failed\n", patterns[i]);
+        for (source = 0; source < ARRAY_SIZE(objects); source++)
+            if (objects[source])
+                IUnknown_Release(objects[source]);
+    }
+    IUIAutomationElement_Release(element);
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -4293,6 +4473,7 @@ START_TEST(CacheRequest)
     test_range_value_cache(uia, hwnd);
     test_native_range_value_controls(uia, hwnd);
     test_native_expand_range_actions(hwnd);
+    test_item_action_patterns(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

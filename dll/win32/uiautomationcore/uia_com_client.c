@@ -3036,6 +3036,165 @@ static HRESULT create_uia_range_value_pattern(IUnknown *provider, IUIAutomationE
     return S_OK;
 }
 
+struct uia_scroll_item_pattern
+{
+    IUIAutomationScrollItemPattern IUIAutomationScrollItemPattern_iface;
+    LONG ref;
+    IScrollItemProvider *provider;
+};
+
+static struct uia_scroll_item_pattern *impl_from_IUIAutomationScrollItemPattern(IUIAutomationScrollItemPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_scroll_item_pattern, IUIAutomationScrollItemPattern_iface);
+}
+
+static HRESULT WINAPI uia_scroll_item_pattern_QueryInterface(IUIAutomationScrollItemPattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationScrollItemPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationScrollItemPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_scroll_item_pattern_AddRef(IUIAutomationScrollItemPattern *iface)
+{
+    struct uia_scroll_item_pattern *pattern = impl_from_IUIAutomationScrollItemPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_scroll_item_pattern_Release(IUIAutomationScrollItemPattern *iface)
+{
+    struct uia_scroll_item_pattern *pattern = impl_from_IUIAutomationScrollItemPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IScrollItemProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_scroll_item_pattern_ScrollIntoView(IUIAutomationScrollItemPattern *iface)
+{
+    struct uia_scroll_item_pattern *pattern = impl_from_IUIAutomationScrollItemPattern(iface);
+    HRESULT hr = IScrollItemProvider_ScrollIntoView(pattern->provider);
+
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+
+static const IUIAutomationScrollItemPatternVtbl uia_scroll_item_pattern_vtbl =
+{
+    uia_scroll_item_pattern_QueryInterface,
+    uia_scroll_item_pattern_AddRef,
+    uia_scroll_item_pattern_Release,
+    uia_scroll_item_pattern_ScrollIntoView,
+};
+
+static HRESULT create_uia_scroll_item_pattern(IUnknown *provider, IUnknown **out)
+{
+    struct uia_scroll_item_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IScrollItemProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationScrollItemPattern_iface.lpVtbl = &uia_scroll_item_pattern_vtbl;
+    pattern->ref = 1;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
+struct uia_virtualized_item_pattern
+{
+    IUIAutomationVirtualizedItemPattern IUIAutomationVirtualizedItemPattern_iface;
+    LONG ref;
+    IVirtualizedItemProvider *provider;
+};
+
+static struct uia_virtualized_item_pattern *impl_from_IUIAutomationVirtualizedItemPattern(IUIAutomationVirtualizedItemPattern *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_virtualized_item_pattern, IUIAutomationVirtualizedItemPattern_iface);
+}
+
+static HRESULT WINAPI uia_virtualized_item_pattern_QueryInterface(IUIAutomationVirtualizedItemPattern *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IUIAutomationVirtualizedItemPattern))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUIAutomationVirtualizedItemPattern_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_virtualized_item_pattern_AddRef(IUIAutomationVirtualizedItemPattern *iface)
+{
+    struct uia_virtualized_item_pattern *pattern = impl_from_IUIAutomationVirtualizedItemPattern(iface);
+
+    return InterlockedIncrement(&pattern->ref);
+}
+
+static ULONG WINAPI uia_virtualized_item_pattern_Release(IUIAutomationVirtualizedItemPattern *iface)
+{
+    struct uia_virtualized_item_pattern *pattern = impl_from_IUIAutomationVirtualizedItemPattern(iface);
+    ULONG ref = InterlockedDecrement(&pattern->ref);
+
+    if (!ref)
+    {
+        IVirtualizedItemProvider_Release(pattern->provider);
+        free(pattern);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI uia_virtualized_item_pattern_Realize(IUIAutomationVirtualizedItemPattern *iface)
+{
+    struct uia_virtualized_item_pattern *pattern = impl_from_IUIAutomationVirtualizedItemPattern(iface);
+
+    return IVirtualizedItemProvider_Realize(pattern->provider);
+}
+
+static const IUIAutomationVirtualizedItemPatternVtbl uia_virtualized_item_pattern_vtbl =
+{
+    uia_virtualized_item_pattern_QueryInterface,
+    uia_virtualized_item_pattern_AddRef,
+    uia_virtualized_item_pattern_Release,
+    uia_virtualized_item_pattern_Realize,
+};
+
+static HRESULT create_uia_virtualized_item_pattern(IUnknown *provider, IUnknown **out)
+{
+    struct uia_virtualized_item_pattern *pattern;
+    HRESULT hr;
+
+    if (!(pattern = calloc(1, sizeof(*pattern))))
+        return E_OUTOFMEMORY;
+
+    hr = IUnknown_QueryInterface(provider, &IID_IVirtualizedItemProvider, (void **)&pattern->provider);
+    if (FAILED(hr))
+    {
+        free(pattern);
+        return hr;
+    }
+
+    pattern->IUIAutomationVirtualizedItemPattern_iface.lpVtbl = &uia_virtualized_item_pattern_vtbl;
+    pattern->ref = 1;
+    *out = (IUnknown *)pattern;
+    return S_OK;
+}
+
 struct uia_legacy_pattern
 {
     IUIAutomationLegacyIAccessiblePattern IUIAutomationLegacyIAccessiblePattern_iface;
@@ -3317,6 +3476,10 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
         return create_uia_expand_collapse_pattern(provider, iface, cached_provider, out);
     case UIA_RangeValuePatternId:
         return create_uia_range_value_pattern(provider, iface, cached_provider, out);
+    case UIA_ScrollItemPatternId:
+        return create_uia_scroll_item_pattern(provider, out);
+    case UIA_VirtualizedItemPatternId:
+        return create_uia_virtualized_item_pattern(provider, out);
     case UIA_LegacyIAccessiblePatternId:
         return create_uia_legacy_pattern(provider, iface, out);
     default:
@@ -3369,7 +3532,8 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
         return E_INVALIDARG;
     if (pattern_id != UIA_InvokePatternId && pattern_id != UIA_LegacyIAccessiblePatternId &&
             pattern_id != UIA_TogglePatternId && pattern_id != UIA_ExpandCollapsePatternId &&
-            pattern_id != UIA_RangeValuePatternId)
+            pattern_id != UIA_RangeValuePatternId && pattern_id != UIA_ScrollItemPatternId &&
+            pattern_id != UIA_VirtualizedItemPatternId)
     {
         FIXME("%p: pattern %d stub\n", iface, pattern_id);
         return E_NOTIMPL;

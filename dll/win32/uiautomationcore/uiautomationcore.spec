@@ -17,7 +17,7 @@
 @ stub MultipleViewPattern_SetCurrentView
 #@ stub PostTestCheckForLeaks
 @ stdcall RangeValuePattern_SetValue(ptr double)
-@ stub ScrollItemPattern_ScrollIntoView
+@ stdcall ScrollItemPattern_ScrollIntoView(ptr)
 @ stub ScrollPattern_Scroll
 @ stub ScrollPattern_SetScrollPercent
 @ stub SelectionItemPattern_AddToSelection
@@ -98,7 +98,7 @@
 @ stub UiaTextRangeRelease
 #@ stub UpdateErrorLoggingCallback
 @ stub ValuePattern_SetValue
-@ stub VirtualizedItemPattern_Realize
+@ stdcall VirtualizedItemPattern_Realize(ptr)
 @ stub WindowPattern_Close
 @ stub WindowPattern_SetWindowVisualState
 @ stub WindowPattern_WaitForInputIdle

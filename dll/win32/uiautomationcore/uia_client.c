@@ -4678,6 +4678,24 @@ HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double valu
     return IRangeValueProvider_SetValue(provider, value);
 }
 
+HRESULT WINAPI ScrollItemPattern_ScrollIntoView(HUIAPATTERNOBJECT pattern)
+{
+    IScrollItemProvider *provider = (IScrollItemProvider *)uia_pattern_object_provider(pattern, UIA_ScrollItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IScrollItemProvider_ScrollIntoView(provider);
+}
+
+HRESULT WINAPI VirtualizedItemPattern_Realize(HUIAPATTERNOBJECT pattern)
+{
+    IVirtualizedItemProvider *provider = (IVirtualizedItemProvider *)uia_pattern_object_provider(pattern, UIA_VirtualizedItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IVirtualizedItemProvider_Realize(provider);
+}
+
 HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern)
 {
     ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
