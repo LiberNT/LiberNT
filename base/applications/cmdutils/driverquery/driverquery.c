@@ -68,6 +68,7 @@ ParseOptions(int Count, PWSTR *Arguments, OPTIONS *Options)
             Options->Verbose = TRUE;
             continue;
         }
+        /* TODO: /S, /U and /P remote queries and the /SI signed-driver report are not implemented */
         if (_wcsicmp(Arguments[Index], L"/FO") || FormatSpecified || Index + 1 == Count)
             return FALSE;
 
@@ -321,7 +322,7 @@ wmain(int argc, WCHAR **argv)
     }
     if (!ParseOptions(argc, argv, &Options))
     {
-        ConPuts(StdErr, L"Invalid option. Run DRIVERQUERY /? for usage.\n");
+        ConPuts(StdErr, L"ERROR: Invalid syntax.\nType \"DRIVERQUERY /?\" for usage.\n");
         return 1;
     }
 
