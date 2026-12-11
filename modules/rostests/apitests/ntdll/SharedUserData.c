@@ -11,6 +11,7 @@ START_TEST(SharedUserData)
 {
     PPEB Peb = NtCurrentPeb();
     RTL_OSVERSIONINFOEXW Version;
+    SYSTEM_INFO Info;
 
     ok_dec(SharedUserData->NtMajorVersion, Peb->OSMajorVersion);
     ok_dec(SharedUserData->NtMinorVersion, Peb->OSMinorVersion);
@@ -22,4 +23,11 @@ START_TEST(SharedUserData)
     Version.dwOSVersionInfoSize = sizeof(Version);
     ok_ntstatus(RtlGetVersion((PRTL_OSVERSIONINFOW)&Version), STATUS_SUCCESS);
     ok_hex(Version.wSuiteMask, VER_SUITE_SINGLEUSERTS);
+
+    GetNativeSystemInfo(&Info);
+    ok(Info.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_UNKNOWN, "No native architecture\n");
+    ok_dec(SharedUserData->NativeProcessorArchitecture, Info.wProcessorArchitecture);
+    ok(SharedUserData->NumberOfPhysicalPages != 0, "No physical pages\n");
+    ok(SharedUserData->FullNumberOfPhysicalPages == SharedUserData->NumberOfPhysicalPages, "FullNumberOfPhysicalPages %I64u, NumberOfPhysicalPages %lu\n",
+       SharedUserData->FullNumberOfPhysicalPages, SharedUserData->NumberOfPhysicalPages);
 }

@@ -417,6 +417,7 @@ ExpInitializeImageNumbers(
 
     SharedUserData->ImageNumberLow = Headers->FileHeader.Machine;
     SharedUserData->ImageNumberHigh = Headers->FileHeader.Machine;
+    SharedUserData->NativeProcessorArchitecture = KeProcessorArchitecture;
 }
 
 /*
