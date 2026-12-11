@@ -852,6 +852,8 @@ VWifiEngineWorker(
 
                     VWifiIndicateAssocStart(Adapter, Bss);
                     VWifiIndicateAssocComplete(Adapter, Bss, DOT11_ASSOC_STATUS_FAILURE);
+                    /* Announce the still-unresolved roam again; it also marks the kick sequence complete */
+                    VWifiIndicateRoamingStart(Adapter, DOT11_ASSOC_STATUS_ROAMING_ASSOCIATION_LOST);
                     break;
                 }
 

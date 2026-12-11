@@ -166,6 +166,37 @@ FindEvent(LONG From, DWORD Source, DWORD Code, WLAN_REASON_CODE *Reason)
     return Found;
 }
 
+static LONG
+FindEventIndex(LONG From, DWORD Source, DWORD Code)
+{
+    LONG Index = -1;
+    LONG i;
+
+    EnterCriticalSection(&EventLock);
+    for (i = From; i < EventCount && Index < 0; i++)
+    {
+        if (Events[i].Source == Source && Events[i].Code == Code)
+            Index = i;
+    }
+    LeaveCriticalSection(&EventLock);
+    return Index;
+}
+
+static LONG
+WaitEventIndex(LONG From, DWORD Source, DWORD Code, DWORD TimeoutMs)
+{
+    ULONGLONG Deadline = GetTickCount64() + TimeoutMs;
+    LONG Index;
+
+    for (;;)
+    {
+        Index = FindEventIndex(From, Source, Code);
+        if (Index >= 0 || GetTickCount64() >= Deadline)
+            return Index;
+        WaitForSingleObject(EventSignal, 100);
+    }
+}
+
 static BOOL
 WaitEvent(LONG From, DWORD Source, DWORD Code, DWORD TimeoutMs, WLAN_REASON_CODE *Reason)
 {
@@ -466,6 +497,10 @@ TestReconnectAfterIncompleteRoam(HANDLE Client, const GUID *Interface)
     WLAN_REASON_CODE Reason = WLAN_REASON_CODE_UNKNOWN;
     BOOLEAN Connected;
     LONG Mark;
+    LONG FirstRoam;
+    LONG SecondRoam;
+    LONG RoamEnd;
+    LONG Connect;
 
     Mark = EventMark();
     if (ConnectProfile(Client, Interface, DropProfileXml, L"ReactOS-Drop") != ERROR_SUCCESS)
@@ -474,9 +509,15 @@ TestReconnectAfterIncompleteRoam(HANDLE Client, const GUID *Interface)
     ok(WaitEvent(Mark, WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_connection_complete, 5000, &Reason),
        "ReactOS-Drop did not connect\n");
     ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
-    ok(WaitEvent(Mark, WLAN_NOTIFICATION_SOURCE_MSM, wlan_notification_msm_roaming_start, 5000, NULL),
-       "No roaming start notification\n");
+    FirstRoam = WaitEventIndex(Mark, WLAN_NOTIFICATION_SOURCE_MSM, wlan_notification_msm_roaming_start, 5000);
+    ok(FirstRoam >= 0, "No roaming start notification\n");
+    SecondRoam = (FirstRoam >= 0) ? WaitEventIndex(FirstRoam + 1, WLAN_NOTIFICATION_SOURCE_MSM,
+                                                  wlan_notification_msm_roaming_start, 5000) : -1;
+    ok(SecondRoam >= 0, "The simulated disassociation was not observed before the disconnect\n");
     ok(WlanDisconnect(Client, Interface, NULL) == ERROR_SUCCESS, "WlanDisconnect failed\n");
+    RoamEnd = WaitEventIndex(SecondRoam > FirstRoam ? SecondRoam : FirstRoam, WLAN_NOTIFICATION_SOURCE_MSM,
+                             wlan_notification_msm_roaming_end, 5000);
+    ok(RoamEnd >= 0, "No roaming end notification after the disconnect\n");
 
     Mark = EventMark();
     Reason = WLAN_REASON_CODE_UNKNOWN;
@@ -485,6 +526,9 @@ TestReconnectAfterIncompleteRoam(HANDLE Client, const GUID *Interface)
         Connected = WaitConnectionOutcome(Mark, 5000, &Reason);
         ok(Connected, "ReactOS-Open did not connect after an incomplete roam, reason 0x%lx\n", Reason);
         ok(Reason == WLAN_REASON_CODE_SUCCESS, "Connection completed with reason 0x%lx\n", Reason);
+        Connect = FindEventIndex(Mark, WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_connection_complete);
+        ok(RoamEnd >= 0 && Connect > RoamEnd,
+           "The roaming end did not precede the connection completion\n");
     }
     else
     {
