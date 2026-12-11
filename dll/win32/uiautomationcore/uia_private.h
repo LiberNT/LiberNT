@@ -290,6 +290,9 @@ HRESULT uia_find(HUIANODE node, struct UiaFindParams *find_params, struct UiaCac
 HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache);
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
 IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
+#ifdef __REACTOS__
+HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out);
+#endif
 HRESULT uia_get_window_property(IWindowProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, VARIANT *out);
 HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out);

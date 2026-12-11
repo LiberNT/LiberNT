@@ -5331,7 +5331,10 @@ static struct uia_text_range *uia_text_range_from_handle(HUIATEXTRANGE handle)
     return object && object->lpVtbl == &uia_text_range_vtbl ? impl_from_text_range(object) : NULL;
 }
 
-static HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out)
+#ifndef __REACTOS__
+static
+#endif
+HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out)
 {
     struct uia_text_range *range;
 
