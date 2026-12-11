@@ -709,6 +709,12 @@ BOOL CFSDropTarget::_QueryDrop(DWORD dwKeyState, LPDWORD pdwEffect)
 
     DWORD dwEffect = m_dwDefaultEffect;
 
+    if (IsAltShortcutDrag(dwKeyState))
+    {
+        *pdwEffect &= m_fAcceptFmt ? m_AllowedEffects & D_LINK : D_NONE;
+        return (dwEffect & *pdwEffect) != 0;
+    }
+
     *pdwEffect = DROPEFFECT_NONE;
     if (m_fAcceptFmt) { /* Does our interpretation of the keystate ... */
         *pdwEffect = KeyStateToDropEffect(dwKeyState);
