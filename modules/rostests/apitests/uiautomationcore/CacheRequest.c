@@ -2700,6 +2700,85 @@ done:
     IUIAutomationElement_Release(element);
 }
 
+static void test_native_legacy_selection_property(IUIAutomation *uia, HWND hwnd)
+{
+    IUIAutomationElement *element = NULL;
+    HRESULT hr;
+    HWND button;
+
+    button = CreateWindowW(L"Button", L"Selection test", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, 90, 25, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Creating the native Legacy selection test button failed\n");
+    if (!button)
+        return;
+
+    hr = IUIAutomation_ElementFromHandle(uia, button, &element);
+    ok(hr == S_OK && element, "Getting the native Legacy selection element returned %#lx, %p\n", hr, element);
+    if (element)
+    {
+        check_legacy_selection_property(element, FALSE, 0);
+        IUIAutomationElement_Release(element);
+    }
+    DestroyWindow(button);
+}
+
+static void test_hosted_legacy_toggle_state(IUIAutomation *uia, HWND hwnd)
+{
+    static const HRESULT results[] = {S_OK, S_FALSE, E_ACCESSDENIED};
+    static const DWORD expected_states[] = {0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_MIXED};
+    const DWORD mask = STATE_SYSTEM_CHECKED | STATE_SYSTEM_MIXED;
+    IUIAutomationLegacyIAccessiblePattern *pattern = NULL;
+    IUIAutomationElement *element = NULL;
+    unsigned int i, j;
+    DWORD legacy_state;
+    VARIANT value;
+    HRESULT hr;
+
+    set_tree(hwnd, FALSE);
+    Root.provide_structure = Root.support_toggle = TRUE;
+    hr = IUIAutomation_ElementFromHandle(uia, hwnd, &element);
+    ok(hr == S_OK && element, "Getting the hosted element for Toggle projection returned %#lx, %p\n", hr, element);
+    if (!element)
+        goto done;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(element, UIA_LegacyIAccessiblePatternId,
+            &IID_IUIAutomationLegacyIAccessiblePattern, (void **)&pattern);
+    ok(hr == S_OK && pattern, "Getting the hosted Legacy pattern for Toggle projection returned %#lx, %p\n",
+            hr, pattern);
+
+    for (i = 0; i < ARRAY_SIZE(results); i++)
+    for (j = 0; j < ARRAY_SIZE(expected_states); j++)
+    {
+        DWORD expected = SUCCEEDED(results[i]) ? expected_states[j] : 0;
+
+        toggle_result = results[i];
+        supplied_toggle_state = j;
+        if (pattern)
+        {
+            legacy_state = 0;
+            hr = IUIAutomationLegacyIAccessiblePattern_get_CurrentState(pattern, &legacy_state);
+            ok(hr == S_OK && (legacy_state & mask) == expected,
+                    "Hosted Legacy state for Toggle state %u, provider status %#lx returned %#lx, flags %#lx\n",
+                    j, results[i], hr, legacy_state);
+        }
+        VariantInit(&value);
+        hr = IUIAutomationElement_GetCurrentPropertyValueEx(element, UIA_LegacyIAccessibleStatePropertyId,
+                TRUE, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_I4 && (V_I4(&value) & mask) == expected,
+                "Hosted Legacy state property for Toggle state %u, provider status %#lx returned %#lx, type %u\n",
+                j, results[i], hr, V_VT(&value));
+        VariantClear(&value);
+    }
+
+    if (pattern)
+        IUIAutomationLegacyIAccessiblePattern_Release(pattern);
+    IUIAutomationElement_Release(element);
+
+done:
+    Root.support_toggle = FALSE;
+    toggle_result = S_OK;
+}
+
 START_TEST(CacheRequest)
 {
     IUIAutomation *uia = NULL;
@@ -2744,6 +2823,8 @@ START_TEST(CacheRequest)
     test_cache_request_clone(uia, hwnd);
     test_current_patterns_from_cache(uia, hwnd);
     test_legacy_selection_property(uia, hwnd);
+    test_native_legacy_selection_property(uia, hwnd);
+    test_hosted_legacy_toggle_state(uia, hwnd);
 
     DestroyWindow(hwnd);
     UnregisterClassW(L"CacheRequestTest", wc.hInstance);

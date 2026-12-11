@@ -2079,6 +2079,8 @@ static HRESULT WINAPI hosted_legacy_get_State(ILegacyIAccessibleProvider *iface,
 {
     struct hosted_legacy_provider *provider = impl_from_hosted_legacy(iface);
     BOOL enabled, focused = FALSE;
+    IToggleProvider *toggle;
+    enum ToggleState state = ToggleState_Off;
     GUITHREADINFO gui = {sizeof(gui)};
 
     *out = 0;
@@ -2100,6 +2102,18 @@ static HRESULT WINAPI hosted_legacy_get_State(ILegacyIAccessibleProvider *iface,
         *out |= STATE_SYSTEM_OFFSCREEN;
     if (hosted_legacy_get_boolean(provider, UIA_IsPasswordPropertyId, FALSE))
         *out |= STATE_SYSTEM_PROTECTED;
+    toggle = (IToggleProvider *)uia_query_provider_pattern(provider->raw_provider, UIA_TogglePatternId);
+    if (toggle)
+    {
+        if (SUCCEEDED(IToggleProvider_get_ToggleState(toggle, &state)))
+        {
+            if (state == ToggleState_On)
+                *out |= STATE_SYSTEM_CHECKED;
+            else if (state == ToggleState_Indeterminate)
+                *out |= STATE_SYSTEM_MIXED;
+        }
+        IToggleProvider_Release(toggle);
+    }
     return S_OK;
 }
 
