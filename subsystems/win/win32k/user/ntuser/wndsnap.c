@@ -8,7 +8,6 @@
 
 #include <win32k.h>
 #include <libernt/winsnap.h>
-#include "multiwork.h"
 
 DBG_DEFAULT_CHANNEL(UserWinpos);
 
@@ -235,22 +234,27 @@ UINT
 GetSnapActivationPoint(PWND Wnd, POINT pt)
 {
     // TODO: SPI_GETMOUSEDOCKTHRESHOLD
-    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
-
+    RECT wa;
     if (!GetSnapSetting(bDockMoving))
         return HTNOWHERE;
-    return MultiWorkSnapEdge(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt, 0);
+    if (!UserGetSnapWorkArea(pt, 0, &wa))
+        return HTNOWHERE;
+
+    return UserSnapZone(&wa, pt, (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : 96);
 }
 
 BOOL
 IsPointHoldingSnapEdge(UINT Edge, POINT pt)
 {
-    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+    RECT wa;
 
     if (Edge == HTNOWHERE)
         return FALSE;
-    return MultiWorkSnapEdge(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt,
-                             SNAP_RELEASE_SLACK) == Edge;
+
+    if (!UserGetSnapWorkArea(pt, SNAP_RELEASE_SLACK, &wa))
+        return FALSE;
+
+    return UserSnapZoneHeld(&wa, Edge, pt, (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : 96, SNAP_RELEASE_SLACK);
 }
 
 /* Windows 10 (1903?)

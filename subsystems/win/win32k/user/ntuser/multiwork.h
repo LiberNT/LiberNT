@@ -45,20 +45,21 @@ MultiWorkOtherHolds(const RECT *Monitors, ULONG Count, ULONG Skip, LONG x, LONG 
 }
 
 /* An edge another monitor continues is crossed, not snapped to */
-static __inline UINT
-MultiWorkSnapEdge(const RECT *Monitors, const RECT *Work, ULONG Count, POINT pt, LONG Slack)
+static __inline BOOL
+MultiWorkSnapArea(const RECT *Monitors, const RECT *Work, ULONG Count, POINT pt, LONG Slack, RECT *Area)
 {
     ULONG i;
 
     for (i = 0; i < Count && !MultiWorkHolds(&Monitors[i], pt.x, pt.y); i++)
         ;
     if (i == Count)
-        return HTNOWHERE;
-    if (pt.x <= Work[i].left + Slack && !MultiWorkOtherHolds(Monitors, Count, i, Monitors[i].left - 1, pt.y))
-        return HTLEFT;
-    if (pt.x >= Work[i].right - 1 - Slack && !MultiWorkOtherHolds(Monitors, Count, i, Monitors[i].right, pt.y))
-        return HTRIGHT;
-    if (pt.y <= Work[i].top + Slack && !MultiWorkOtherHolds(Monitors, Count, i, pt.x, Monitors[i].top - 1))
-        return HTTOP;
-    return HTNOWHERE;
+        return FALSE;
+    if (pt.x <= Work[i].left + Slack && MultiWorkOtherHolds(Monitors, Count, i, Monitors[i].left - 1, pt.y))
+        return FALSE;
+    if (pt.x >= Work[i].right - 1 - Slack && MultiWorkOtherHolds(Monitors, Count, i, Monitors[i].right, pt.y))
+        return FALSE;
+    if (pt.y <= Work[i].top + Slack && MultiWorkOtherHolds(Monitors, Count, i, pt.x, Monitors[i].top - 1))
+        return FALSE;
+    *Area = Work[i];
+    return TRUE;
 }

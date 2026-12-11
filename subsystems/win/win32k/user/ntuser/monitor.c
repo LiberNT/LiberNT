@@ -12,6 +12,7 @@ DBG_DEFAULT_CHANNEL(UserMonitor);
 
 #define NDEBUG
 #include <debug.h>
+#include "multiwork.h"
 
 /* GLOBALS *******************************************************************/
 
@@ -380,6 +381,19 @@ UserGetMonitorWorkRects(
         cMonitors++;
     }
     return cMonitors;
+}
+
+BOOL
+NTAPI
+UserGetSnapWorkArea(
+    _In_ POINT pt,
+    _In_ LONG Slack,
+    _Out_ PRECT prcWork)
+{
+    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+
+    return MultiWorkSnapArea(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt, Slack,
+                             prcWork);
 }
 
 /* IntGetMonitorsFromRect

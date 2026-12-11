@@ -1279,6 +1279,22 @@ TestBootLayoutRepair(void)
 
 /* A dragged window crosses an edge another monitor continues and snaps only at the outer edges */
 static void
+CheckSnapArea(const RECT *Monitors, const RECT *Work, LONG x, LONG y, LONG Slack, const RECT *Expected, int Line)
+{
+    RECT Area = { 1, 2, 3, 4 };
+    POINT pt;
+    BOOL Ret;
+
+    pt.x = x;
+    pt.y = y;
+    Ret = MultiWorkSnapArea(Monitors, Work, 2, pt, Slack, &Area);
+    ok_(__FILE__, Line)(Ret == (Expected != NULL), "(%ld,%ld) slack %ld: snaps %d\n", x, y, Slack, Ret);
+    if (Ret && Expected)
+        ok_(__FILE__, Line)(EqualRect(&Area, Expected), "(%ld,%ld): snaps in %s, expected %s\n", x, y,
+                            wine_dbgstr_rect(&Area), wine_dbgstr_rect(Expected));
+}
+
+static void
 TestSnapEdges(void)
 {
     RECT Monitors[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } };
@@ -1287,38 +1303,24 @@ TestSnapEdges(void)
     RECT LeftWork[2] = { { 0, 0, 1920, 1040 }, { -1920, 0, 0, 1080 } };
     RECT Short[2] = { { 0, 0, 1920, 1080 }, { 1920, 0, 2944, 600 } };
     RECT Bounds;
-    POINT pt;
 
-    pt.x = 1919; pt.y = 500;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTNOWHERE);
-    pt.x = 1920;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTNOWHERE);
-    pt.x = 3839;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTRIGHT);
-    pt.x = 0;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTLEFT);
-    pt.x = 2500; pt.y = 0;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTTOP);
-    pt.x = 1910; pt.y = 500;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, SNAP_RELEASE_SLACK_TEST), HTNOWHERE);
-    pt.x = 3830;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, SNAP_RELEASE_SLACK_TEST), HTRIGHT);
-    pt.x = 5000;
-    ok_int(MultiWorkSnapEdge(Monitors, Work, 2, pt, 0), HTNOWHERE);
+    CheckSnapArea(Monitors, Work, 1919, 500, 0, NULL, __LINE__);
+    CheckSnapArea(Monitors, Work, 1920, 500, 0, NULL, __LINE__);
+    CheckSnapArea(Monitors, Work, 3839, 500, 0, &Work[1], __LINE__);
+    CheckSnapArea(Monitors, Work, 0, 500, 0, &Work[0], __LINE__);
+    CheckSnapArea(Monitors, Work, 1000, 500, 0, &Work[0], __LINE__);
+    CheckSnapArea(Monitors, Work, 2500, 0, 0, &Work[1], __LINE__);
+    CheckSnapArea(Monitors, Work, 1910, 500, SNAP_RELEASE_SLACK_TEST, NULL, __LINE__);
+    CheckSnapArea(Monitors, Work, 3830, 500, SNAP_RELEASE_SLACK_TEST, &Work[1], __LINE__);
+    CheckSnapArea(Monitors, Work, 5000, 500, 0, NULL, __LINE__);
 
-    pt.x = -1920; pt.y = 300;
-    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTLEFT);
-    pt.x = -1;
-    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTNOWHERE);
-    pt.x = 0;
-    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTNOWHERE);
-    pt.x = 1919;
-    ok_int(MultiWorkSnapEdge(Left, LeftWork, 2, pt, 0), HTRIGHT);
+    CheckSnapArea(Left, LeftWork, -1920, 300, 0, &LeftWork[1], __LINE__);
+    CheckSnapArea(Left, LeftWork, -1, 300, 0, NULL, __LINE__);
+    CheckSnapArea(Left, LeftWork, 0, 300, 0, NULL, __LINE__);
+    CheckSnapArea(Left, LeftWork, 1919, 300, 0, &LeftWork[0], __LINE__);
 
-    pt.x = 1919; pt.y = 800;
-    ok_int(MultiWorkSnapEdge(Short, Short, 2, pt, 0), HTRIGHT);
-    pt.y = 300;
-    ok_int(MultiWorkSnapEdge(Short, Short, 2, pt, 0), HTNOWHERE);
+    CheckSnapArea(Short, Short, 1919, 800, 0, &Short[0], __LINE__);
+    CheckSnapArea(Short, Short, 1919, 300, 0, NULL, __LINE__);
 
     MultiWorkBounds(LeftWork, 2, &Bounds);
     ok(Bounds.left == -1920 && Bounds.top == 0 && Bounds.right == 1920 && Bounds.bottom == 1080,
