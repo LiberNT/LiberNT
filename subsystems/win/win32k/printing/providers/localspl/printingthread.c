@@ -65,7 +65,10 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     }
 
     // Let other functions use the Print Processor as well while it's opened.
-    pJob->hPrintProcessor = hPrintProcessor;
+    // Published with release ordering: the cancellation handshake relies on
+    // this store being visible before the deleted-flag check below, on every
+    // architecture.
+    InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, hPrintProcessor);
 
     /* If the job was cancelled before printing even started, this is the last
      * checkpoint: the cancelling side publishes JOB_STATUS_DELETED before it
@@ -141,7 +144,7 @@ Cleanup:
         /* The job object keeps a copy of this handle; invalidate it before
          * closing so that no other thread can act on the closed handle. */
         if (LookupElementSkiplist(&GlobalJobList, &OpenData.JobId, NULL) == pJob)
-            pJob->hPrintProcessor = NULL;
+            InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL);
 
         pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
     }

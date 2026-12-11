@@ -1016,7 +1016,7 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
              * is reclaimed by its printing thread at startup. */
             InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
 
-            hPrintProcessor = pJob->hPrintProcessor;
+            hPrintProcessor = InterlockedCompareExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL, NULL);
             if (hPrintProcessor)
                 pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, JOB_CONTROL_CANCEL);
         }
@@ -1029,7 +1029,7 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             else
                 InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PAUSED);
 
-            hPrintProcessor = pJob->hPrintProcessor;
+            hPrintProcessor = InterlockedCompareExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL, NULL);
             if (hPrintProcessor)
                 pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, Command);
         }
