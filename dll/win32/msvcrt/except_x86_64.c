@@ -1371,34 +1371,6 @@ static ULONG64 round_double_to_single_precision_result( ULONG64 source_bits, ULO
     return result;
 }
 
-static ULONG64 evaluate_cvtpd2ps_expanded_result( ULONG64 source_bits, BOOL underflow )
-{
-    FP64_BITS source;
-    FP64_BITS scale;
-    FP64_BITS scaled;
-    FP64_BITS expanded;
-    ULONG64 converted64;
-    ULONG converted32;
-    float converted;
-    ULONG raw_flags;
-
-    source.bits = source_bits;
-    scale.bits = 0x4bf0000000000000ULL;
-    if (underflow)
-        scaled.value = source.value * scale.value;
-    else
-        scaled.value = source.value / scale.value;
-    converted64 = evaluate_double_to_single_result(scaled.bits, 0, &raw_flags);
-    converted32 = (ULONG)converted64;
-    memcpy(&converted, &converted32, sizeof(converted));
-    expanded.value = (double)converted;
-    if (underflow)
-        expanded.value /= scale.value;
-    else
-        expanded.value *= scale.value;
-    return expanded.bits;
-}
-
 static void evaluate_cvtpd2ps_result( const unsigned char *source, unsigned char *result )
 {
     ULONG lane;
@@ -1444,7 +1416,7 @@ static void write_cvtpd2ps_record( unsigned char *record, ULONG rounding, ULONG 
     write_record32(record, 12, status_flags);
     write_fpieee_value(record, FPIEEE_OPERAND1_OFFSET, source, TRUE, _FpFormatFp64);
     write_fpieee_value(record, FPIEEE_OPERAND2_OFFSET, 0, FALSE, 0);
-    write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, TRUE,
+    write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, !(cause_flags & 16),
                        (cause_flags & 6) ? _FpFormatFp64 : _FpFormatFp32);
 }
 
@@ -2262,6 +2234,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         for (lane = 0; lane < 2; lane++)
         {
             ULONG64 lane_source;
+            ULONG64 lane_destination;
             ULONG64 lane_result;
             ULONG lane_result32;
             ULONG lane_cause_flags;
@@ -2270,15 +2243,16 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if (!(lane_mask & (1U << lane)))
                 continue;
             memcpy(&lane_source, packed_operand2 + lane * sizeof(ULONG64), sizeof(lane_source));
+            memcpy(&lane_destination, packed_operand1 + lane * sizeof(ULONG64), sizeof(lane_destination));
             memcpy(&lane_result32, packed_result + lane * sizeof(ULONG), sizeof(lane_result32));
-            lane_result = lane_result32 | (operand1 & 0xffffffff00000000ULL);
+            lane_result = lane_result32 | (lane_destination & 0xffffffff00000000ULL);
             lane_cause_flags = lane_exception_flags[lane] & enable_flags;
             if (!lane_cause_flags)
                 lane_cause_flags = lane_exception_flags[lane];
-            if (lane_cause_flags & 4)
-                lane_result = evaluate_cvtpd2ps_expanded_result(lane_source, FALSE);
-            else if (lane_cause_flags & 2)
-                lane_result = evaluate_cvtpd2ps_expanded_result(lane_source, TRUE);
+            if (lane_cause_flags & 6)
+                lane_result = round_double_to_single_precision_result(lane_source, rounding);
+            else if (lane_cause_flags & 16)
+                lane_result = lane_destination;
             memset(&rec, 0, sizeof(rec));
             write_cvtpd2ps_record(rec.Bytes, rounding, lane_cause_flags, enable_flags,
                                   status_flags | ((lane_cause_flags & 2) ? 1 : 0),
@@ -2291,6 +2265,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 (((result_flags >> 1) & 15) == _FpFormatFp32 ||
                  ((result_flags >> 1) & 15) == _FpFormatFp64))
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
+                       sizeof(ULONG));
+            else if (lane_cause_flags & 16)
+                memcpy(packed_result + lane * sizeof(ULONG), packed_operand1 + lane * sizeof(ULONG),
                        sizeof(ULONG));
         }
         memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
