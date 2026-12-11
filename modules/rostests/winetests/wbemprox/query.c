@@ -670,6 +670,11 @@ static void test_Win32_Bios( IWbemServices *services )
         "SMBIOSPresent returned %#lx, CIM type %#lx, value %s.\n", hr, type, wine_dbgstr_variant( &value ) );
     VariantClear( &value );
 
+    hr = IWbemClassObject_Get( obj, L"PrimaryBIOS", 0, &value, &type, NULL );
+    ok( hr == S_OK && type == CIM_BOOLEAN && V_VT( &value ) == VT_BOOL && V_BOOL( &value ) == VARIANT_TRUE,
+        "PrimaryBIOS returned %#lx, CIM type %#lx, value %s.\n", hr, type, wine_dbgstr_variant( &value ) );
+    VariantClear( &value );
+
     IWbemClassObject_Release( obj );
     IEnumWbemClassObject_Release( result );
     SysFreeString( query );
