@@ -91,6 +91,36 @@ TestDuplicate(ULONG Count)
 }
 
 static void
+TestDuplicateFrom(ULONG Count, ULONG Source)
+{
+    DISPLAY Before[MAX_DISPLAYS], Displays[MAX_DISPLAYS];
+    WCHAR Arguments[32];
+    ULONG Index;
+
+    ok(ConnectedDisplays(Before) == Count, "the connected displays changed\n");
+    wsprintfW(Arguments, L"duplicate %lu", Source + 1);
+    ok(Arrange(Arguments) == ERROR_SUCCESS, "duplicating display %lu failed\n", Source + 1);
+    ok(ConnectedDisplays(Displays) == Count, "the connected displays changed\n");
+    ok(Displays[Source].State & DISPLAY_DEVICE_PRIMARY_DEVICE, "the duplicated display %ls is not the main one\n",
+       Displays[Source].Name);
+    for (Index = 0; Index < Count; Index++)
+    {
+        ok(Displays[Index].Mode.dmPosition.x == 0 && Displays[Index].Mode.dmPosition.y == 0 &&
+           Displays[Index].Mode.dmPelsWidth == Displays[Source].Mode.dmPelsWidth &&
+           Displays[Index].Mode.dmPelsHeight == Displays[Source].Mode.dmPelsHeight,
+           "%ls shows %lux%lu at (%ld,%ld), not the picture of %ls\n", Displays[Index].Name,
+           Displays[Index].Mode.dmPelsWidth, Displays[Index].Mode.dmPelsHeight, Displays[Index].Mode.dmPosition.x,
+           Displays[Index].Mode.dmPosition.y, Displays[Source].Name);
+    }
+    if (Before[Source].State & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+        ok(Displays[Source].Mode.dmPelsWidth == Before[Source].Mode.dmPelsWidth &&
+           Displays[Source].Mode.dmPelsHeight == Before[Source].Mode.dmPelsHeight,
+           "the duplicated display %ls changed from %lux%lu to %lux%lu\n", Displays[Source].Name,
+           Before[Source].Mode.dmPelsWidth, Before[Source].Mode.dmPelsHeight, Displays[Source].Mode.dmPelsWidth,
+           Displays[Source].Mode.dmPelsHeight);
+}
+
+static void
 TestExtend(ULONG Count)
 {
     DISPLAY Displays[MAX_DISPLAYS];
@@ -177,6 +207,10 @@ START_TEST(DisplayArrangement)
     }
 
     TestDuplicate(Count);
+    TestExtend(Count);
+    TestDuplicateFrom(Count, Main == 0 ? 1 : 0);
+    TestExtend(Count);
+    TestDuplicateFrom(Count, Main);
     TestExtend(Count);
     TestMakeMain(Count, Main == 0 ? 1 : 0);
     TestMakeMain(Count, Main);

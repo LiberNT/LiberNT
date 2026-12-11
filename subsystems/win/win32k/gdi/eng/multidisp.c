@@ -90,6 +90,7 @@ PPDEVOBJ
 MultiPrimaryDisplay(
     _In_ PMDEVOBJ pmdev)
 {
+    PPDEVOBJ ppdevOrigin = NULL;
     RECTL rcl;
     ULONG i;
 
@@ -97,10 +98,16 @@ MultiPrimaryDisplay(
     for (i = 0; i < pmdev->cDev; i++)
     {
         MultiDisplayRect(pmdev->dev[i].ppdev, &rcl);
-        if (rcl.left == 0 && rcl.top == 0)
+        if (rcl.left != 0 || rcl.top != 0)
+            continue;
+        /* Of displays duplicated at the origin, the main one stays main */
+        if (pmdev->dev[i].ppdev->pGraphicsDevice != NULL &&
+            (pmdev->dev[i].ppdev->pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
             return pmdev->dev[i].ppdev;
+        if (ppdevOrigin == NULL)
+            ppdevOrigin = pmdev->dev[i].ppdev;
     }
-    return pmdev->dev[0].ppdev;
+    return ppdevOrigin != NULL ? ppdevOrigin : pmdev->dev[0].ppdev;
 }
 
 DHPDEV
