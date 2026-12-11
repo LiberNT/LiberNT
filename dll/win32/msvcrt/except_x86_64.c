@@ -2005,7 +2005,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                         &lane_exception_flags[lane]);
         }
 
-        memcpy(packed_result, &lane_results[0], sizeof(ULONG));
+        for (lane = 0; lane < 2; lane++)
+            memcpy(packed_result + lane * sizeof(ULONG64), &lane_results[lane], sizeof(ULONG));
         ret = EXCEPTION_CONTINUE_EXECUTION;
         for (lane = 0; lane < 2; lane++)
         {
@@ -2020,7 +2021,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if ((lane_cause_flags & 16) && lane == 0)
                 memcpy(&invalid_result, packed_operand1, sizeof(invalid_result));
             if (lane_cause_flags & 16)
-                memcpy(packed_result + lane * sizeof(ULONG), &invalid_result, sizeof(ULONG));
+                memcpy(packed_result + lane * sizeof(ULONG64), &invalid_result, sizeof(ULONG));
             memset(&rec, 0, sizeof(rec));
             write_cvtpd2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
                                   enable_flags, status_flags, source_lane,
@@ -2029,8 +2030,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
-            if ((result_flags & 1) && lane == 0)
-                memcpy(packed_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
+            if (result_flags & 1)
+            {
+                ULONG replacement_format = (result_flags >> 1) & 15;
+
+                memcpy(packed_result + lane * sizeof(ULONG64), rec.Bytes + FPIEEE_RESULT_OFFSET,
+                       replacement_format == _FpFormatFp64 ? sizeof(ULONG64) : sizeof(ULONG));
+            }
         }
         memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
                sizeof(packed_result));
