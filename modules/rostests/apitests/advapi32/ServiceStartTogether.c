@@ -12,6 +12,9 @@
 #define GATE_NEVER    2
 #define NESTED_START  3
 
+/* Longer than the time the service manager gives a process to connect */
+#define START_DEADLINE_MS 90000
+
 /* The first service's process stops before it connects to its control pipe until the test opens its gate, so the
  * second start runs while the first process is still looking for its pipe. In the nested case the first process
  * itself starts the second service before it connects. */
@@ -24,14 +27,6 @@ static WCHAR NestedEventName[80];
 static SERVICE_STATUS_HANDLE StatusHandle;
 static HANDLE StopEvent;
 static ULONG HostedIndex;
-
-typedef struct _START_CALL
-{
-    SC_HANDLE Service;
-    BOOL Result;
-    DWORD Error;
-    DWORD Elapsed;
-} START_CALL, *PSTART_CALL;
 
 static
 VOID
@@ -168,19 +163,36 @@ RunService(
     StartServiceCtrlDispatcherW(Table);
 }
 
+/* In a process of its own, so that the test can end a start that never returns: the exit code is the start's error */
 static
 DWORD
-WINAPI
-StartThread(
-    PVOID Parameter)
+StartFromProcess(
+    DWORD Owner,
+    ULONG Index)
 {
-    PSTART_CALL Call = Parameter;
-    DWORD Begin = GetTickCount();
+    SC_HANDLE Manager, Service;
 
-    Call->Result = StartServiceW(Call->Service, 0, NULL);
-    Call->Error = GetLastError();
-    Call->Elapsed = GetTickCount() - Begin;
-    return 0;
+    MakeNames(Owner);
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    Service = Manager ? OpenServiceW(Manager, ServiceNames[Index], SERVICE_START) : NULL;
+    return Service && StartServiceW(Service, 0, NULL) ? ERROR_SUCCESS : GetLastError();
+}
+
+static
+VOID
+GetTestCommand(
+    PWSTR Command,
+    SIZE_T Count,
+    DWORD Owner,
+    ULONG Index,
+    PCWSTR Mode)
+{
+    WCHAR Suffix[64];
+
+    Command[0] = L'"';
+    GetModuleFileNameW(NULL, Command + 1, MAX_PATH);
+    StringCchPrintfW(Suffix, _countof(Suffix), L"\" ServiceStartTogether %lu %lu%s", Owner, Index, Mode);
+    StringCchCatW(Command, Count, Suffix);
 }
 
 static
@@ -190,30 +202,54 @@ CreateTestService(
     DWORD Owner,
     ULONG Index)
 {
-    WCHAR Command[MAX_PATH + 64], Suffix[64];
+    WCHAR Command[MAX_PATH + 64];
 
-    Command[0] = L'"';
-    GetModuleFileNameW(NULL, Command + 1, MAX_PATH);
-    StringCchPrintfW(Suffix, _countof(Suffix), L"\" ServiceStartTogether %lu %lu", Owner, Index);
-    StringCchCatW(Command, _countof(Command), Suffix);
+    GetTestCommand(Command, _countof(Command), Owner, Index, L"");
     return CreateServiceW(Manager, ServiceNames[Index], ServiceNames[Index], SERVICE_ALL_ACCESS,
                           SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE, Command,
                           NULL, NULL, NULL, NULL, NULL);
 }
 
-/* Joins a start thread for good: its call and the service handle it uses must outlive it */
 static
-VOID
-JoinStart(
-    HANDLE Thread,
+HANDLE
+BeginStart(
+    DWORD Owner,
     ULONG Index)
 {
-    if (!Thread)
-        return;
-    ok(WaitForSingleObject(Thread, 90000) == WAIT_OBJECT_0, "StartServiceW(%S) did not return\n",
-       ServiceNames[Index]);
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION Information;
+    WCHAR Command[MAX_PATH + 64];
+    BOOL Created;
+
+    GetTestCommand(Command, _countof(Command), Owner, Index, L" start");
+    Created = CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &Information);
+    ok(Created, "CreateProcessW failed: %lu\n", GetLastError());
+    if (!Created)
+        return NULL;
+    CloseHandle(Information.hThread);
+    return Information.hProcess;
+}
+
+/* Returns the error of the start, or WAIT_TIMEOUT when it had to be ended */
+static
+DWORD
+EndStart(
+    HANDLE Process,
+    ULONG Index)
+{
+    DWORD Error = WAIT_TIMEOUT;
+    BOOL Returned;
+
+    if (!Process)
+        return ERROR_INVALID_HANDLE;
+    Returned = WaitForSingleObject(Process, START_DEADLINE_MS) == WAIT_OBJECT_0;
+    ok(Returned, "StartServiceW(%S) did not return\n", ServiceNames[Index]);
+    if (Returned)
+        GetExitCodeProcess(Process, &Error);
+    else
+        TerminateProcess(Process, WAIT_TIMEOUT);
+    CloseHandle(Process);
+    return Error;
 }
 
 static
@@ -223,29 +259,25 @@ StartTogether(
     HANDLE StartedEvents[SERVICE_COUNT],
     HANDLE RunningEvents[SERVICE_COUNT],
     HANDLE Gate,
+    DWORD Owner,
     ULONG Mode)
 {
-    START_CALL Calls[SERVICE_COUNT] = { { 0 } };
-    HANDLE Threads[SERVICE_COUNT] = { NULL };
+    HANDLE Starts[SERVICE_COUNT];
+    DWORD Errors[SERVICE_COUNT];
     SERVICE_STATUS_PROCESS Status[SERVICE_COUNT] = { { 0 } };
     BOOL Queried[SERVICE_COUNT] = { FALSE };
     DWORD Needed, Wait;
     ULONG i;
 
-    for (i = 0; i < SERVICE_COUNT; i++)
-        Calls[i].Service = Services[i];
-
     /* The first process starts and stops before its control pipe */
-    Threads[0] = CreateThread(NULL, 0, StartThread, &Calls[0], 0, NULL);
-    ok(Threads[0] != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (!Threads[0])
+    Starts[0] = BeginStart(Owner, 0);
+    if (!Starts[0])
         return;
     ok(WaitForSingleObject(StartedEvents[0], 30000) == WAIT_OBJECT_0, "%S's process did not start\n",
        ServiceNames[0]);
 
     /* A second, unrelated start meanwhile */
-    Threads[1] = CreateThread(NULL, 0, StartThread, &Calls[1], 0, NULL);
-    ok(Threads[1] != NULL, "CreateThread failed: %lu\n", GetLastError());
+    Starts[1] = BeginStart(Owner, 1);
     Wait = WaitForSingleObject(StartedEvents[1], 3000);
     trace("mode %lu: the second process %s while the first had not connected\n", Mode,
           Wait == WAIT_OBJECT_0 ? "started" : "did not start");
@@ -257,16 +289,15 @@ StartTogether(
         SetEvent(Gate);
 
     for (i = 0; i < SERVICE_COUNT; i++)
-        JoinStart(Threads[i], i);
-    trace("mode %lu: StartServiceW took %lu and %lu ms, errors %lu and %lu\n", Mode, Calls[0].Elapsed,
-          Calls[1].Elapsed, Calls[0].Result ? 0 : Calls[0].Error, Calls[1].Result ? 0 : Calls[1].Error);
+        Errors[i] = EndStart(Starts[i], i);
+    trace("mode %lu: StartServiceW errors %lu and %lu\n", Mode, Errors[0], Errors[1]);
 
     if (Mode == GATE_NEVER)
     {
         /* The first start fails at the pipe timeout, and the second one then goes ahead */
-        ok(!Calls[0].Result && Calls[0].Error == ERROR_SERVICE_REQUEST_TIMEOUT,
-           "StartServiceW(%S) returned %d, error %lu\n", ServiceNames[0], Calls[0].Result, Calls[0].Error);
-        ok(Calls[1].Result, "StartServiceW(%S) failed: %lu\n", ServiceNames[1], Calls[1].Error);
+        ok(Errors[0] == ERROR_SERVICE_REQUEST_TIMEOUT, "StartServiceW(%S) returned error %lu\n", ServiceNames[0],
+           Errors[0]);
+        ok(Errors[1] == ERROR_SUCCESS, "StartServiceW(%S) failed: %lu\n", ServiceNames[1], Errors[1]);
         ok(WaitForSingleObject(RunningEvents[1], 5000) == WAIT_OBJECT_0, "%S did not report running\n",
            ServiceNames[1]);
         SetEvent(Gate);
@@ -275,7 +306,7 @@ StartTogether(
 
     for (i = 0; i < SERVICE_COUNT; i++)
     {
-        ok(Calls[i].Result, "StartServiceW(%S) failed: %lu\n", ServiceNames[i], Calls[i].Error);
+        ok(Errors[i] == ERROR_SUCCESS, "StartServiceW(%S) failed: %lu\n", ServiceNames[i], Errors[i]);
         ok(WaitForSingleObject(RunningEvents[i], 5000) == WAIT_OBJECT_0, "%S did not report running\n",
            ServiceNames[i]);
         Queried[i] = QueryServiceStatusEx(Services[i], SC_STATUS_PROCESS_INFO, (LPBYTE)&Status[i], sizeof(Status[i]),
@@ -294,25 +325,20 @@ VOID
 StartNestedCase(
     SC_HANDLE Services[SERVICE_COUNT],
     HANDLE RunningEvents[SERVICE_COUNT],
-    HANDLE Nested)
+    HANDLE Nested,
+    DWORD Owner)
 {
-    START_CALL Call = { 0 };
-    HANDLE Thread;
+    HANDLE Start;
     SERVICE_STATUS_PROCESS Status[SERVICE_COUNT] = { { 0 } };
     BOOL Queried[SERVICE_COUNT];
-    DWORD Needed;
+    DWORD Needed, Error;
     ULONG i;
 
-    Call.Service = Services[0];
-    Thread = CreateThread(NULL, 0, StartThread, &Call, 0, NULL);
-    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (!Thread)
+    Start = BeginStart(Owner, 0);
+    if (!Start)
         return;
-    JoinStart(Thread, 0);
-    trace("mode %lu: StartServiceW took %lu ms, error %lu\n", (ULONG)NESTED_START, Call.Elapsed,
-          Call.Result ? 0 : Call.Error);
-
-    ok(Call.Result, "StartServiceW(%S) failed: %lu\n", ServiceNames[0], Call.Error);
+    Error = EndStart(Start, 0);
+    ok(Error == ERROR_SUCCESS, "StartServiceW(%S) failed: %lu\n", ServiceNames[0], Error);
     ok(WaitForSingleObject(Nested, 5000) == WAIT_OBJECT_0, "%S's process could not start %S\n", ServiceNames[0],
        ServiceNames[1]);
     for (i = 0; i < SERVICE_COUNT; i++)
@@ -356,9 +382,9 @@ RunCase(
     }
 
     if (Ready && Mode == NESTED_START)
-        StartNestedCase(Services, RunningEvents, Nested);
+        StartNestedCase(Services, RunningEvents, Nested, Owner);
     else if (Ready)
-        StartTogether(Services, StartedEvents, RunningEvents, Gate, Mode);
+        StartTogether(Services, StartedEvents, RunningEvents, Gate, Owner, Mode);
     else
         skip("Cannot create the test services: %lu\n", GetLastError());
 
@@ -392,6 +418,8 @@ START_TEST(ServiceStartTogether)
     if (Argc >= 4)
     {
         Index = strtoul(Argv[3], NULL, 10);
+        if (Index < SERVICE_COUNT && Argc >= 5 && !strcmp(Argv[4], "start"))
+            ExitProcess(StartFromProcess(strtoul(Argv[2], NULL, 10), Index));
         if (Index < SERVICE_COUNT)
             RunService(strtoul(Argv[2], NULL, 10), Index);
         return;
