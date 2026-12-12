@@ -121,6 +121,11 @@ CheckEnumerationAll(void)
             CheckEntry32(&Data, Index);
         }
         ++Count;
+        if (Count > 20)
+        {
+            ok(0, "all enumeration did not terminate\n");
+            break;
+        }
         Result = _findnext32(Handle, &Data);
         if (Result != 0)
         {
@@ -164,6 +169,11 @@ CheckTxtEnumeration(void)
         else if (!strcmp(Data.name, "read.txt")) ReadOnly = 1;
         else Other = 1;
         ++Count;
+        if (Count > 20)
+        {
+            ok(0, "txt enumeration did not terminate\n");
+            break;
+        }
         Result = _findnext32(Handle, &Data);
     } while (Result == 0);
     ok(Count == 3, "txt count %d expected 3\n", Count);
@@ -178,10 +188,18 @@ START_TEST(filesearch_narrow)
 {
     struct _finddata32_t Data;
     intptr_t Handle;
+    int SetupOk;
     _invalid_parameter_handler OldHandler;
 
     OldHandler = _set_thread_local_invalid_parameter_handler(FileSearchInvalidHandler);
-    ok(FileSearchSetup(), "file search fixture setup failed\n");
+    SetupOk = FileSearchSetup();
+    ok(SetupOk, "file search fixture setup failed\n");
+    if (!SetupOk)
+    {
+        FileSearchLeave();
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
+    }
 
     CheckFirstFailure("null-pattern", NULL, &Data, EINVAL, 1);
     CheckFirstFailure("null-data", "fsearch\\*", NULL, EINVAL, 1);
@@ -221,5 +239,6 @@ START_TEST(filesearch_narrow)
     ok(errno == EINVAL, "random close errno %d\n", errno);
     ok(FileSearchHandlerCalls == 0, "random close handlers %u\n", FileSearchHandlerCalls);
 
+    FileSearchLeave();
     _set_thread_local_invalid_parameter_handler(OldHandler);
 }

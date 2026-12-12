@@ -31,8 +31,11 @@ START_TEST(filesearch_wide)
     intptr_t Handle;
     int Seen[7]={0},Count=0,Result,EndErrno=0;
     char Narrow[260];
+    int SetupOk;
     _invalid_parameter_handler OldHandler=_set_thread_local_invalid_parameter_handler(FileSearchInvalidHandler);
-    ok(FileSearchSetup(),"wide fixture setup failed\n");
+    SetupOk=FileSearchSetup();
+    ok(SetupOk,"wide fixture setup failed\n");
+    if(!SetupOk){FileSearchLeave();_set_thread_local_invalid_parameter_handler(OldHandler);return;}
 
     CheckWideFailure("null-pattern",NULL,&Data,EINVAL,1);
     CheckWideFailure("null-data",L"fsearch\\*",NULL,EINVAL,1);
@@ -53,6 +56,7 @@ START_TEST(filesearch_wide)
             ok(Index>=0,"wide unexpected entry\n");
             if(Index>=0){ok(!Seen[Index],"wide duplicate entry\n");Seen[Index]=1;}
             ++Count;
+            if(Count>20){ok(0,"wide enumeration did not terminate\n");break;}
             Result=_wfindnext32(Handle,&Data);
             if(Result!=0){EndErrno=errno;break;}
         }
@@ -85,5 +89,6 @@ START_TEST(filesearch_wide)
     ok(_wfindnext32(-1,&Data)==-1,"wide bad next result\n");
     ok(errno==EINVAL,"wide bad next errno %d\n",errno);
     ok(FileSearchHandlerCalls==1,"wide bad next handlers %u\n",FileSearchHandlerCalls);
+    FileSearchLeave();
     _set_thread_local_invalid_parameter_handler(OldHandler);
 }
