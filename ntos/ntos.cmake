@@ -242,6 +242,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdetect.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcompletion.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcontrol.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdevapi.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c

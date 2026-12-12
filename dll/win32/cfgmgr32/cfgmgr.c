@@ -30,6 +30,8 @@
 #include <pseh/pseh2.h>
 
 #include <wine/plugplay.h>
+#include <winioctl.h>
+#include <drivers/cmapi.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(cfgmgr32);
 
@@ -369,63 +371,51 @@ CfgmgrIsDevicePresent(
 }
 
 
+/* The PnP manager answers which interfaces are present to any caller through its device API device, as on Windows:
+ * a sandboxed process cannot reach the PnP service, and still finds its devices */
 PWSTR
 CfgmgrGetPresentInterfaceList(
     _In_ GUID *InterfaceGuid)
 {
-    RPC_BINDING_HANDLE BindingHandle = NULL;
-    PNP_RPC_BUFFER_SIZE BufferLength = 0;
-    PNP_RPC_BUFFER_SIZE AllocatedLength;
-    PWSTR List;
-    CONFIGRET ret;
+    CMAPI_INTERFACE_LIST_REQUEST Request;
+    DWORD Size = 64 * sizeof(WCHAR);
+    DWORD Returned;
+    HANDLE Device;
+    PWSTR List = NULL;
+    BOOL Done = FALSE;
 
-    if (!PnpGetLocalHandles(&BindingHandle))
+    Device = CreateFileW(CMAPI_USER_DEVICE_NAME, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
+                         NULL);
+    if (Device == INVALID_HANDLE_VALUE)
         return NULL;
 
-    RpcTryExcept
+    Request.InterfaceClassGuid = *InterfaceGuid;
+    while (!Done)
     {
-        ret = PNP_GetInterfaceDeviceListSize(BindingHandle,
-                                             &BufferLength,
-                                             InterfaceGuid,
-                                             NULL,
-                                             CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        ret = RpcStatusToCmStatus(RpcExceptionCode());
-    }
-    RpcEndExcept;
+        List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size + 2 * sizeof(WCHAR));
+        if (List == NULL)
+            break;
 
-    if (ret != CR_SUCCESS || BufferLength < sizeof(WCHAR))
-        return NULL;
-
-    AllocatedLength = BufferLength + MAX_PATH * sizeof(WCHAR);
-    List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, AllocatedLength + 2 * sizeof(WCHAR));
-    if (List == NULL)
-        return NULL;
-
-    BufferLength = AllocatedLength;
-    RpcTryExcept
-    {
-        ret = PNP_GetInterfaceDeviceList(BindingHandle,
-                                         InterfaceGuid,
-                                         NULL,
-                                         (PBYTE)List,
-                                         &BufferLength,
-                                         CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        ret = RpcStatusToCmStatus(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (ret != CR_SUCCESS || BufferLength > AllocatedLength)
-    {
-        HeapFree(GetProcessHeap(), 0, List);
-        return NULL;
+        if (DeviceIoControl(Device, IOCTL_CMAPI_GET_PRESENT_INTERFACES, &Request, sizeof(Request), List, Size, &Returned,
+                            NULL))
+        {
+            Done = TRUE;
+        }
+        else if (GetLastError() == ERROR_MORE_DATA && Returned == sizeof(ULONG) && *(PULONG)List > Size)
+        {
+            Size = *(PULONG)List;
+            HeapFree(GetProcessHeap(), 0, List);
+            List = NULL;
+        }
+        else
+        {
+            HeapFree(GetProcessHeap(), 0, List);
+            List = NULL;
+            break;
+        }
     }
 
+    CloseHandle(Device);
     return List;
 }
 
