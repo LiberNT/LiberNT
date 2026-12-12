@@ -13,8 +13,8 @@
 
 /* GLOBALS ********************************************************************/
 
-/* FIXME: a stale CmpEnableLazyFlushDpc from an earlier hold clears a hold asserted since; the flag carries no generation to tell them apart. */
 BOOLEAN CmpHoldLazyFlush = TRUE;
+static volatile LONGLONG CmpLazyFlushHoldDeadline;
 LONG CmpLazyFlushPending = 0;
 ULONG CmpLazyFlushCount = 1;
 ULONG CmpLazyFlushHiveCount = CMP_LAZY_FLUSH_HIVES;
@@ -45,13 +45,17 @@ NTAPI
 CmpDoFlushNextHive(
     _In_ BOOLEAN ForceFlush,
     _Out_opt_ PBOOLEAN Error,
-    _Out_opt_ PULONG DirtyCount)
+    _Out_opt_ PULONG DirtyCount,
+    _Inout_updates_to_(*TriedCapacity, *TriedCount) PCMHIVE *TriedHives,
+    _Inout_ PULONG TriedCount,
+    _In_ ULONG TriedCapacity)
 {
     PLIST_ENTRY Entry;
     PCMHIVE Hive = NULL;
     PCMHIVE Candidate;
     PCMHIVE FailedHive = NULL;
     NTSTATUS Status;
+    ULONG Index;
 
     if (Error != NULL) *Error = FALSE;
     if (DirtyCount != NULL) *DirtyCount = 0;
@@ -60,7 +64,6 @@ CmpDoFlushNextHive(
 
     ExAcquirePushLockShared(&CmpHiveListHeadLock);
 
-    /* FIXME: of the hives whose files failed, the lazy flusher retries only the first; the others wait for an explicit flush */
     for (Entry = CmpHiveListHead.Flink;
          Entry != &CmpHiveListHead;
          Entry = Entry->Flink)
@@ -70,6 +73,13 @@ CmpDoFlushNextHive(
         if (Candidate->Hive.HiveFlags & HIVE_VOLATILE) continue;
         if (Candidate->Hive.HiveFlags & HIVE_NOLAZYFLUSH) continue;
         if (!ForceFlush && Candidate->Hive.DirtyCount == 0) continue;
+
+        for (Index = 0; Index < *TriedCount; Index++)
+        {
+            if (TriedHives[Index] == Candidate) break;
+        }
+        if (Index != *TriedCount) continue;
+
         if (!ForceFlush && Candidate->DiskFileBad)
         {
             if (FailedHive == NULL) FailedHive = Candidate;
@@ -81,7 +91,15 @@ CmpDoFlushNextHive(
     }
 
     if (Hive == NULL) Hive = FailedHive;
-    if (Hive != NULL) CmpReferenceHive(Hive);
+    if (Hive != NULL)
+    {
+        CmpReferenceHive(Hive);
+        if (*TriedCount < TriedCapacity)
+        {
+            TriedHives[*TriedCount] = Hive;
+            (*TriedCount)++;
+        }
+    }
 
     ExReleasePushLockShared(&CmpHiveListHeadLock);
 
@@ -150,11 +168,15 @@ CmpLazyFlushWorker(
 
     CmpFlushSelfHealQueue();
 
-    while (Flushed < CmpLazyFlushHiveCount)
     {
-        if (!CmpDoFlushNextHive(FALSE, &Error, NULL)) break;
-        Flushed++;
-        if (Error) break;
+        PCMHIVE TriedHives[CMP_LAZY_FLUSH_HIVES];
+        ULONG TriedCount = 0;
+
+        while (Flushed < CmpLazyFlushHiveCount)
+        {
+            if (!CmpDoFlushNextHive(FALSE, &Error, NULL, TriedHives, &TriedCount, CMP_LAZY_FLUSH_HIVES)) break;
+            Flushed++;
+        }
     }
 
     InterlockedExchange(&CmpLazyWorkItemActive, 0);
@@ -195,9 +217,12 @@ CmpEnableLazyFlushDpcRoutine(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    CmpHoldLazyFlush = FALSE;
-
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    if ((LONGLONG)KeQueryInterruptTime() >= CmpLazyFlushHoldDeadline)
+    {
+        CmpHoldLazyFlush = FALSE;
+    }
 }
 
 /*
@@ -235,6 +260,8 @@ CmSetLazyFlushState(
         return;
     }
 
+    CmpLazyFlushHoldDeadline = (LONGLONG)KeQueryInterruptTime() -
+                               Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, -10000000);
     CmpHoldLazyFlush = TRUE;
 
     if (!CmpFlusherStarted) return;
