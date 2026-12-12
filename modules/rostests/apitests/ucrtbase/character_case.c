@@ -16,16 +16,20 @@
 
 static void CheckNarrowResult(const char *Label, int Result, int Expected)
 {
+    int Error = errno;
+
     ok(Result == Expected, "%s returned %x, expected %x\n",
        Label, (unsigned int)Result, (unsigned int)Expected);
-    ok(errno == 7, "%s left errno %d\n", Label, errno);
+    ok(Error == 7, "%s left errno %d\n", Label, Error);
 }
 
 static void CheckWideResult(const char *Label, wint_t Result, wint_t Expected)
 {
+    int Error = errno;
+
     ok(Result == Expected, "%s returned %x, expected %x\n",
        Label, (unsigned int)Result, (unsigned int)Expected);
-    ok(errno == 7, "%s left errno %d\n", Label, errno);
+    ok(Error == 7, "%s left errno %d\n", Label, Error);
 }
 
 #define CHECK_NARROW(Call, Expected) \
