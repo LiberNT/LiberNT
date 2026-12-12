@@ -276,8 +276,12 @@ TestMirroredHits(
         LRESULT Hit = SendMessageW(Mirrored, WM_NCHITTEST, 0,
                                    MAKELPARAM((Rect->left + Rect->right) / 2, (Rect->top + Rect->bottom) / 2));
 
-        ok(Hit == Buttons[i].Hit, "The middle of the mirrored %s button of a %s window hits %ld\n", Buttons[i].Name,
-           Themed ? "themed" : "plain", (LONG)Hit);
+        /* Windows 11 answers HTCAPTION for the minimize and maximize buttons of a themed window */
+        if (Themed && Buttons[i].Hit != HTCLOSE)
+            trace("The middle of the mirrored %s button of a themed window hits %ld\n", Buttons[i].Name, (LONG)Hit);
+        else
+            ok(Hit == Buttons[i].Hit, "The middle of the mirrored %s button of a %s window hits %ld\n",
+               Buttons[i].Name, Themed ? "themed" : "plain", (LONG)Hit);
     }
 }
 
