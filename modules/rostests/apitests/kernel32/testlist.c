@@ -53,6 +53,7 @@ extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
+extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
@@ -366,6 +367,7 @@ const struct test winetest_testlist[] =
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
+    { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },

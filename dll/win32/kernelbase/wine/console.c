@@ -945,6 +945,9 @@ static BOOL alloc_console( BOOL headless )
         CloseHandle( pi.hProcess );
         CloseHandle( pi.hThread );
     }
+    /* conhost holds the only server handle from here, so the connection fails if conhost ends before it answers */
+    CloseHandle( server );
+    server = NULL;
 #endif
 
     if (!ret || !create_console_connection_ex( console, !headless )) goto error;
@@ -964,7 +967,9 @@ static BOOL alloc_console( BOOL headless )
 #endif
 
     HeapFree( GetProcessHeap(), 0, console_si.lpAttributeList );
+#ifndef __REACTOS__
     CloseHandle( server );
+#endif
     RtlLeaveCriticalSection( &console_section );
     SetLastError( ERROR_SUCCESS );
     return TRUE;
@@ -973,7 +978,7 @@ error:
     ERR("Can't allocate console\n");
     HeapFree( GetProcessHeap(), 0, console_si.lpAttributeList );
     NtClose( console );
-    NtClose( server );
+    if (server) NtClose( server );
     FreeConsole();
     RtlLeaveCriticalSection( &console_section );
     return FALSE;
