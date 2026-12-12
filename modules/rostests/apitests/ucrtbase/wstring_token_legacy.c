@@ -16,9 +16,12 @@ CheckWideToken(const char *Name, wchar_t *Base, wchar_t *Result, int ExpectedOff
 {
     if (ExpectedOffset >= 0)
     {
-        ok(Result == Base + ExpectedOffset, "%s returned offset %d expected %d\n",
-           Name, Result ? (int)(Result - Base) : -1, ExpectedOffset);
-        ok(Result && wcscmp(Result, ExpectedText) == 0, "%s returned the wrong token\n", Name);
+        int PositionMatches = Result == Base + ExpectedOffset;
+
+        ok(PositionMatches, "%s returned pointer %p, expected offset %d\n",
+           Name, (void *)Result, ExpectedOffset);
+        if (PositionMatches)
+            ok(wcscmp(Result, ExpectedText) == 0, "%s returned the wrong token\n", Name);
     }
     else
     {

@@ -39,9 +39,12 @@ CheckToken(const char *Name, char *Base, char *Result, int ExpectedOffset,
 {
     if (ExpectedOffset >= 0)
     {
-        ok(Result == Base + ExpectedOffset, "%s returned offset %d expected %d\n",
-           Name, Result ? (int)(Result - Base) : -1, ExpectedOffset);
-        ok(Result && strcmp(Result, ExpectedText) == 0, "%s returned the wrong token\n", Name);
+        int PositionMatches = Result == Base + ExpectedOffset;
+
+        ok(PositionMatches, "%s returned pointer %p, expected offset %d\n",
+           Name, (void *)Result, ExpectedOffset);
+        if (PositionMatches)
+            ok(strcmp(Result, ExpectedText) == 0, "%s returned the wrong token\n", Name);
     }
     else
     {

@@ -15,9 +15,12 @@ CheckWideToken(const char *Name, wchar_t *Base, wchar_t *Result, int ExpectedOff
 {
     if (ExpectedOffset >= 0)
     {
-        ok(Result == Base + ExpectedOffset, "%s returned offset %d expected %d\n",
-           Name, Result ? (int)(Result - Base) : -1, ExpectedOffset);
-        ok(Result && wcscmp(Result, ExpectedText) == 0, "%s returned the wrong token\n", Name);
+        int PositionMatches = Result == Base + ExpectedOffset;
+
+        ok(PositionMatches, "%s returned pointer %p, expected offset %d\n",
+           Name, (void *)Result, ExpectedOffset);
+        if (PositionMatches)
+            ok(wcscmp(Result, ExpectedText) == 0, "%s returned the wrong token\n", Name);
     }
     else
     {
@@ -47,13 +50,11 @@ TestWideBasic(void)
 
     Result = WideTok(Buffer, L";", &Context, &Error);
     CheckWideToken("wide first", Buffer, Result, 1, L"one", Error);
-    ok(Context == Buffer + 5, "wide first context offset %d\n",
-       Context ? (int)(Context - Buffer) : -1);
+    ok(Context == Buffer + 5, "wide first context pointer mismatch\n");
 
     Result = WideTok(NULL, L";:", &Context, &Error);
     CheckWideToken("wide second", Buffer, Result, 6, L"two", Error);
-    ok(Context == Buffer + 10, "wide second context offset %d\n",
-       Context ? (int)(Context - Buffer) : -1);
+    ok(Context == Buffer + 10, "wide second context pointer mismatch\n");
 
     Result = WideTok(NULL, L";", &Context, &Error);
     CheckWideToken("wide third", Buffer, Result, 10, L"three", Error);
