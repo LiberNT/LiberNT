@@ -86,7 +86,7 @@ BthSdpElement(
     {
         return 0;
     }
-    if (*ValueOffset + *ValueLength > Length)
+    if (*ValueLength > Length - *ValueOffset)
         return 0;
     return *ValueOffset + *ValueLength;
 }
