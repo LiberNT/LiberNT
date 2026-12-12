@@ -14,6 +14,8 @@
 #include <sys/types.h>
 #include <wchar.h>
 
+#include "filemeta_testlib.h"
+
 static unsigned InvalidParameters;
 
 static void __cdecl
@@ -136,8 +138,17 @@ START_TEST(filemeta_fstat)
     int Fd;
     int PipeFds[2] = {-1, -1};
     int Result;
+    int SetupOk;
+    _invalid_parameter_handler OldHandler;
 
-    _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    SetupOk = FileMetaEnter();
+    ok(SetupOk, "fixture directory setup failed\n");
+    if (!SetupOk)
+    {
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
+    }
 
     _unlink("fmfstat-file.tmp");
     Fd = _open("fmfstat-file.tmp", _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
@@ -177,4 +188,6 @@ START_TEST(filemeta_fstat)
     ok(_close(Fd) == 0, "close failed errno %d\n", errno);
     CheckFstatError("closed", Fd, EBADF, 1);
     _unlink("fmfstat-file.tmp");
+    FileMetaLeave();
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }

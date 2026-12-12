@@ -13,6 +13,8 @@
 #include <sys/stat.h>
 #include <wchar.h>
 
+#include "filemeta_testlib.h"
+
 static unsigned InvalidParameters;
 
 static void __cdecl
@@ -76,8 +78,17 @@ START_TEST(filemeta_access)
     static const int ValidModes[] = {0, 2, 4, 6};
     static const int InvalidModes[] = {-1, 1, 3, 5, 7, 8};
     unsigned int i;
+    int SetupOk;
+    _invalid_parameter_handler OldHandler;
 
-    _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    SetupOk = FileMetaEnter();
+    ok(SetupOk, "fixture directory setup failed\n");
+    if (!SetupOk)
+    {
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
+    }
 
     _unlink("fmaccess-file.tmp");
     _unlink("fmaccess-wide.tmp");
@@ -119,4 +130,6 @@ START_TEST(filemeta_access)
 
     _unlink("fmaccess-file.tmp");
     _unlink("fmaccess-wide.tmp");
+    FileMetaLeave();
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }
