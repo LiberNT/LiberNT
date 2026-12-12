@@ -1624,6 +1624,166 @@ static ULONG select_horizontal_packed_double_lane( const unsigned char *left,
     return 0;
 }
 
+#define EVALUATE_ROUND_SINGLE(immediate) \
+    __asm__ __volatile__("movss %[in], %%xmm0\n\t" \
+                         "roundss $" #immediate ", %%xmm0, %%xmm0\n\t" \
+                         "movsd %%xmm0, %[out]" \
+                         : [out] "=m" (result) \
+                         : [in] "m" (source_bits) \
+                         : "xmm0", "memory")
+
+#define EVALUATE_ROUND_DOUBLE(immediate) \
+    __asm__ __volatile__("movsd %[in], %%xmm0\n\t" \
+                         "roundsd $" #immediate ", %%xmm0, %%xmm0\n\t" \
+                         "movsd %%xmm0, %[out]" \
+                         : [out] "=m" (result) \
+                         : [in] "m" (source_bits) \
+                         : "xmm0", "memory")
+
+static ULONG64 evaluate_round_single_lane( ULONG source_bits, ULONG round_mode,
+                                           ULONG *exception_flags )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG after_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    if (round_mode == 0)
+        EVALUATE_ROUND_SINGLE(0);
+    else if (round_mode == 1)
+        EVALUATE_ROUND_SINGLE(1);
+    else if (round_mode == 2)
+        EVALUATE_ROUND_SINGLE(2);
+    else
+        EVALUATE_ROUND_SINGLE(3);
+    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
+    return result;
+}
+
+static ULONG64 evaluate_round_double_lane( ULONG64 source_bits, ULONG round_mode,
+                                           ULONG *exception_flags )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG after_mxcsr;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    if (round_mode == 0)
+        EVALUATE_ROUND_DOUBLE(0);
+    else if (round_mode == 1)
+        EVALUATE_ROUND_DOUBLE(1);
+    else if (round_mode == 2)
+        EVALUATE_ROUND_DOUBLE(2);
+    else
+        EVALUATE_ROUND_DOUBLE(3);
+    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
+    return result;
+}
+
+static void evaluate_round_packed_single_result( const unsigned char *source, ULONG round_mode,
+                                                 unsigned char *result )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 4; lane++)
+    {
+        ULONG source_lane;
+        ULONG lane_flags = 0;
+        ULONG64 result_lane;
+
+        memcpy(&source_lane, source + lane * sizeof(ULONG), sizeof(source_lane));
+        result_lane = evaluate_round_single_lane(source_lane, round_mode, &lane_flags);
+        memcpy(result + lane * sizeof(ULONG), &result_lane, sizeof(ULONG));
+    }
+}
+
+static void collect_round_packed_single_lane_flags( const unsigned char *source, ULONG round_mode,
+                                                    ULONG *lane_flags )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 4; lane++)
+    {
+        ULONG source_lane;
+
+        memcpy(&source_lane, source + lane * sizeof(ULONG), sizeof(source_lane));
+        lane_flags[lane] = 0;
+        evaluate_round_single_lane(source_lane, round_mode, &lane_flags[lane]);
+    }
+}
+
+static ULONG select_round_packed_single_lane( const unsigned char *source, ULONG round_mode,
+                                              ULONG cause_flags )
+{
+    ULONG lane_flags[4];
+    ULONG lane;
+
+    collect_round_packed_single_lane_flags(source, round_mode, lane_flags);
+    for (lane = 0; lane < 4; lane++)
+    {
+        if (lane_flags[lane] & cause_flags)
+            return lane;
+    }
+    return 0;
+}
+
+static void evaluate_round_packed_double_result( const unsigned char *source, ULONG round_mode,
+                                                 unsigned char *result )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 2; lane++)
+    {
+        ULONG64 source_lane;
+        ULONG lane_flags = 0;
+        ULONG64 result_lane;
+
+        memcpy(&source_lane, source + lane * sizeof(ULONG64), sizeof(source_lane));
+        result_lane = evaluate_round_double_lane(source_lane, round_mode, &lane_flags);
+        memcpy(result + lane * sizeof(ULONG64), &result_lane, sizeof(result_lane));
+    }
+}
+
+static void collect_round_packed_double_lane_flags( const unsigned char *source, ULONG round_mode,
+                                                    ULONG *lane_flags )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 2; lane++)
+    {
+        ULONG64 source_lane;
+
+        memcpy(&source_lane, source + lane * sizeof(ULONG64), sizeof(source_lane));
+        lane_flags[lane] = 0;
+        evaluate_round_double_lane(source_lane, round_mode, &lane_flags[lane]);
+    }
+}
+
+static ULONG select_round_packed_double_lane( const unsigned char *source, ULONG round_mode,
+                                              ULONG cause_flags )
+{
+    ULONG lane_flags[2];
+    ULONG lane;
+
+    collect_round_packed_double_lane_flags(source, round_mode, lane_flags);
+    for (lane = 0; lane < 2; lane++)
+    {
+        if (lane_flags[lane] & cause_flags)
+            return lane;
+    }
+    return 0;
+}
+
 static ULONG64 evaluate_cvtps2pd_lane( ULONG source_bits, ULONG *exception_flags )
 {
     ULONG64 result = 0;
@@ -1898,15 +2058,15 @@ static void write_packed_double_record( unsigned char *record, ULONG rounding, U
     write_record32(record, 4, reported_cause_flags);
     write_record32(record, 8, enable_flags);
     write_record32(record, 12, status_flags);
-    if (operation == _FpCodeSquareRoot)
+    if (operation == _FpCodeSquareRoot || operation == _FpCodeRound)
         operand1 = operand2;
     write_fpieee_value(record, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp64);
     write_fpieee_value(record, FPIEEE_OPERAND2_OFFSET,
-                       operation == _FpCodeSquareRoot ? 0 : operand2,
-                       operation != _FpCodeSquareRoot,
-                       operation == _FpCodeSquareRoot ? 0 : _FpFormatFp64);
+                       operation == _FpCodeSquareRoot || operation == _FpCodeRound ? 0 : operand2,
+                       operation != _FpCodeSquareRoot && operation != _FpCodeRound,
+                       operation == _FpCodeSquareRoot || operation == _FpCodeRound ? 0 : _FpFormatFp64);
 
-    result = destination_operand;
+    result = operation == _FpCodeRound ? operand2 : destination_operand;
     write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp64);
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
          operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
@@ -1966,15 +2126,15 @@ static void write_packed_single_record( unsigned char *record, ULONG rounding, U
     write_record32(record, 4, reported_cause_flags);
     write_record32(record, 8, enable_flags);
     write_record32(record, 12, status_flags);
-    if (operation == _FpCodeSquareRoot)
+    if (operation == _FpCodeSquareRoot || operation == _FpCodeRound)
         operand1 = operand2;
     write_fpieee_value(record, FPIEEE_OPERAND1_OFFSET, operand1, TRUE, _FpFormatFp32);
     write_fpieee_value(record, FPIEEE_OPERAND2_OFFSET,
-                       operation == _FpCodeSquareRoot ? 0 : operand2,
-                       operation != _FpCodeSquareRoot,
-                       operation == _FpCodeSquareRoot ? 0 : _FpFormatFp32);
+                       operation == _FpCodeSquareRoot || operation == _FpCodeRound ? 0 : operand2,
+                       operation != _FpCodeSquareRoot && operation != _FpCodeRound,
+                       operation == _FpCodeSquareRoot || operation == _FpCodeRound ? 0 : _FpFormatFp32);
 
-    result = destination_operand;
+    result = operation == _FpCodeRound ? operand2 : destination_operand;
     write_fpieee_value(record, FPIEEE_RESULT_OFFSET, result, FALSE, _FpFormatFp32);
     if ((operation == _FpCodeAdd || operation == _FpCodeSubtract ||
          operation == _FpCodeMultiply || operation == _FpCodeDivide) &&
@@ -2107,7 +2267,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length,
                                   ULONG *compare_predicate, BOOL *addsub_operands,
-                                  BOOL *horizontal_operands )
+                                  BOOL *horizontal_operands, ULONG *round_mode )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -2119,6 +2279,10 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     unsigned int mode;
     unsigned int rm;
     unsigned int opcode;
+    unsigned int opcode_bytes = 2;
+    unsigned int modrm_pos;
+    BOOL three_byte_opcode;
+    BOOL round_operands;
 
     *integer_destination = FALSE;
     *integer_source = FALSE;
@@ -2134,6 +2298,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *packed_double_operands = FALSE;
     *packed_single_operands = FALSE;
     *compare_predicate = ~0ul;
+    *round_mode = 0;
     *addsub_operands = FALSE;
     *horizontal_operands = FALSE;
     memset(packed_operand2, 0, 16);
@@ -2171,12 +2336,20 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
 
     *prefix_length = pos;
-    opcode = ip[pos + 1];
+    three_byte_opcode = ip[pos + 1] == 0x3a;
+    opcode = three_byte_opcode ? ip[pos + 2] : ip[pos + 1];
+    if (three_byte_opcode)
+    {
+        if (!have_66_prefix || have_f2_prefix || have_f3_prefix)
+            return FALSE;
+        opcode_bytes = 3;
+    }
+    round_operands = three_byte_opcode && opcode >= 0x08 && opcode <= 0x0b;
     if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
         opcode != 0x51 && opcode != 0x58 && opcode != 0xc2 &&
         opcode != 0xd0 && opcode != 0x7c && opcode != 0x7d &&
         opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
-        opcode != 0x5e && opcode != 0x5f && opcode != 0xe6)
+        opcode != 0x5e && opcode != 0x5f && opcode != 0xe6 && !round_operands)
         return FALSE;
     if (opcode == 0x2a)
     {
@@ -2200,8 +2373,18 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
              opcode != 0x51 && opcode != 0x58 && opcode != 0xc2 &&
              opcode != 0xd0 && opcode != 0x7c && opcode != 0x7d &&
              opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
-             opcode != 0x5e && opcode != 0x5f && opcode != 0xe6)
+             opcode != 0x5e && opcode != 0x5f && opcode != 0xe6 && !round_operands)
         return FALSE;
+    else if (round_operands)
+    {
+        *operation = _FpCodeRound;
+        if (opcode == 0x08)
+            *packed_single_operands = TRUE;
+        else if (opcode == 0x09)
+            *packed_double_operands = TRUE;
+        else if (opcode == 0x0a)
+            *single_float_operands = TRUE;
+    }
     else if (opcode == 0x2e || opcode == 0x2f)
     {
         if (have_f2_prefix || have_f3_prefix)
@@ -2332,8 +2515,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     else
         return FALSE;
 
-    if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
-        opcode != 0xc2 && opcode != 0xe6)
+    if (!three_byte_opcode && !have_f2_prefix && !have_f3_prefix &&
+        opcode != 0x2e && opcode != 0x2f && opcode != 0xc2 && opcode != 0xe6)
     {
         if (have_66_prefix)
             *packed_double_operands = TRUE;
@@ -2341,14 +2524,20 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
             *packed_single_operands = TRUE;
     }
 
-    modrm = ip[pos + 2];
+    modrm_pos = pos + opcode_bytes;
+    modrm = ip[modrm_pos];
     mode = modrm >> 6;
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
-    *instruction_length = decode_modrm_operand_length(ip, pos, modrm);
+    *instruction_length = decode_modrm_operand_length(ip, pos + opcode_bytes - 2, modrm);
     if (opcode == 0xc2)
     {
         *compare_predicate = ip[*instruction_length];
+        (*instruction_length)++;
+    }
+    else if (round_operands)
+    {
+        *round_mode = ip[*instruction_length] & 3;
         (*instruction_length)++;
     }
 
@@ -2373,7 +2562,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     }
 
     {
-        ULONG displacement_pos = pos + 3;
+        ULONG displacement_pos = modrm_pos + 1;
         ULONG64 address = 0;
         LONG displacement = 0;
         BOOL rip_relative = FALSE;
@@ -2382,7 +2571,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
 
         if (rm == 4)
         {
-            ULONG sib = ip[pos + 3];
+            ULONG sib = ip[modrm_pos + 1];
             ULONG scale = sib >> 6;
             ULONG index = (sib >> 3) & 7;
             ULONG base = sib & 7;
@@ -2494,6 +2683,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG compare_predicate;
     BOOL addsub_operands;
     BOOL horizontal_operands;
+    ULONG round_mode;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
 
@@ -2508,7 +2698,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                               &packed_double_operands, &packed_single_operands,
                               packed_operand2, &source_memory, &prefix_length,
                               &compare_predicate, &addsub_operands,
-                              &horizontal_operands))
+                              &horizontal_operands, &round_mode))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
@@ -2532,6 +2722,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                       horizontal_operands ?
                       select_horizontal_packed_double_lane(packed_operand1, packed_operand2,
                                                            operation, cause_flags) :
+                      operation == _FpCodeRound ?
+                      select_round_packed_double_lane(packed_operand2, round_mode, cause_flags) :
                       select_packed_double_lane(operation, packed_operand1, packed_operand2,
                                                 cause_flags);
         memcpy(&operand1, packed_operand1 + packed_lane * sizeof(ULONG64), sizeof(operand1));
@@ -2550,6 +2742,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                       horizontal_operands ?
                       select_horizontal_packed_single_lane(packed_operand1, packed_operand2,
                                                            operation, cause_flags) :
+                      operation == _FpCodeRound ?
+                      select_round_packed_single_lane(packed_operand2, round_mode, cause_flags) :
                       select_packed_single_lane(operation, packed_operand1, packed_operand2,
                                                 cause_flags);
         memcpy(&lane_operand1, packed_operand1 + packed_lane * sizeof(ULONG), sizeof(lane_operand1));
@@ -2864,6 +3058,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (horizontal_operands)
             collect_horizontal_packed_double_lane_flags(packed_operand1, packed_operand2,
                                                         operation, lane_exception_flags);
+        else if (operation == _FpCodeRound)
+            collect_round_packed_double_lane_flags(packed_operand2, round_mode,
+                                                   lane_exception_flags);
         else
             collect_packed_double_lane_flags(operation, packed_operand1, packed_operand2,
                                              lane_exception_flags);
@@ -2882,6 +3079,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (horizontal_operands)
             evaluate_horizontal_packed_double_result(packed_operand1, packed_operand2,
                                                      operation, packed_result);
+        else if (operation == _FpCodeRound)
+            evaluate_round_packed_double_result(packed_operand2, round_mode, packed_result);
         else
             evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
@@ -2918,6 +3117,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
             if (!(result_flags & 1))
                 memcpy(packed_result + lane * sizeof(ULONG64),
+                       operation == _FpCodeRound ? rec.Bytes + FPIEEE_RESULT_OFFSET :
                        packed_operand1 + lane * sizeof(ULONG64), sizeof(ULONG64));
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
@@ -2958,6 +3158,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (horizontal_operands)
             collect_horizontal_packed_single_lane_flags(packed_operand1, packed_operand2,
                                                         operation, lane_exception_flags);
+        else if (operation == _FpCodeRound)
+            collect_round_packed_single_lane_flags(packed_operand2, round_mode,
+                                                   lane_exception_flags);
         else
             collect_packed_single_lane_flags(operation, packed_operand1, packed_operand2,
                                              lane_exception_flags);
@@ -2976,6 +3179,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (horizontal_operands)
             evaluate_horizontal_packed_single_result(packed_operand1, packed_operand2,
                                                      operation, packed_result);
+        else if (operation == _FpCodeRound)
+            evaluate_round_packed_single_result(packed_operand2, round_mode, packed_result);
         else
             evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
@@ -3013,6 +3218,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
             if (!(result_flags & 1))
                 memcpy(packed_result + lane * sizeof(ULONG),
+                       operation == _FpCodeRound ? rec.Bytes + FPIEEE_RESULT_OFFSET :
                        packed_operand1 + lane * sizeof(ULONG), sizeof(ULONG));
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
@@ -3091,7 +3297,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
     }
 
-    if (operation == _FpCodeSquareRoot || integer_destination || single_float_source)
+    if (operation == _FpCodeSquareRoot || operation == _FpCodeRound || integer_destination || single_float_source)
         operand1 = operand2;
     else if (single_integer_source)
         operand1 = (ULONG)operand2;
@@ -3120,9 +3326,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                            (single_float_integer_source || single_float_operands) ?
                            _FpFormatFp32 : _FpFormatFp64);
         write_fpieee_value(rec.Bytes, FPIEEE_OPERAND2_OFFSET,
-                           (operation == _FpCodeSquareRoot || integer_destination) ? 0 : operand2,
-                           operation != _FpCodeSquareRoot && !integer_destination,
-                           (operation == _FpCodeSquareRoot || integer_destination) ? 0 :
+                           (operation == _FpCodeSquareRoot || operation == _FpCodeRound || integer_destination) ? 0 : operand2,
+                           operation != _FpCodeSquareRoot && operation != _FpCodeRound && !integer_destination,
+                           (operation == _FpCodeSquareRoot || operation == _FpCodeRound || integer_destination) ? 0 :
                            single_float_operands ? _FpFormatFp32 : _FpFormatFp64);
 
         result_format = integer_destination ? _FpFormatI32 :
@@ -3240,7 +3446,21 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     {
         ULONG result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
 
-        if (integer_destination)
+        if (operation == _FpCodeRound)
+        {
+            if (single_float_operands)
+            {
+                ULONG64 continued_result = 0;
+
+                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
+                memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
+                       sizeof(continued_result));
+            }
+            else
+                memcpy(&context->FltSave.XmmRegisters[destination].Low,
+                       rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+        }
+        else if (integer_destination)
         {
             if ((result_flags & 1) && ((result_flags >> 1) & 15) == result_format)
             {
