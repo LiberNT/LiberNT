@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Setup
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Serbian Latin resources for the LiberNT installer
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ */
+
 LANGUAGE LANG_SERBIAN, SUBLANG_SERBIAN_LATIN
 
 /* Dialogs */
@@ -340,7 +347,7 @@ BEGIN
     IDS_CONFIG_ACCOUNT "Kreiranje vašeg naloga"
     IDS_CONFIG_FINISH "Čuvanje konfiguracije"
     IDS_ERROR_COMPUTERNAME "Ime računara mora da ima od 1 do 15 slova, cifara ili crtica i ne može da sadrži samo cifre."
-    IDS_ERROR_USERNAME "Korisničko ime mora imati 1 do 20 znakova i ne može sadržati nijedan od ovih znakova:\n"""" / \\ [ ] : ; | = , + * ? < > @\nNe može da sadrži samo tačke i razmake."
+    IDS_ERROR_USERNAME "Korisničko ime mora imati 1 do 20 znakova i ne može sadržati nijedan od ovih znakova:\n"" / \\ [ ] : ; | = , + * ? < > @\nNe može da sadrži samo tačke i razmake."
     IDS_ERROR_USEREXISTS "Ovo ime već koristi ugrađeni nalog ili grupa ili računar. Izaberite drugo korisničko ime."
     IDS_ERROR_PASSWORDMATCH "Lozinke se ne poklapaju. Unesite istu lozinku u oba polja."
     IDS_ERROR_PASSWORDHINT "Unesite savet za lozinku."
@@ -534,7 +541,7 @@ BEGIN
     IDS_HOST_NOUEFI "Windows je pokrenuo ovaj računar u zastarelom BIOS režimu. Instalacija može da instalira LiberNT iz Windows samo na računarima koji se pokreću u UEFI režimu. Umesto toga, pokrenite računar sa LiberNT slike."
     IDS_HOST_NOGPT "Windows je na disku koji ne koristi GPT stil particije. Instalacija može da instalira LiberNT iz Windows samo na GPT diskove. Umesto toga, pokrenite računar sa LiberNT slike."
     IDS_HOST_NOESP "Instalacija ne može da pronađe EFI sistemsku particiju koja pokreće Windows (greška %lu)."
-    IDS_HOST_ESPFULL "EFI sistemskoj particiji treba %s slobodnog prostora za datoteke za pokretanje program za instalaciju LiberNT-a-a."
+    IDS_HOST_ESPFULL "Na EFI sistemskoj particiji potrebno je %s slobodnog prostora za datoteke za pokretanje instalacije LiberNT-a."
     IDS_HOST_SECUREBOOT_TITLE "Prvo isključite bezbedno pokretanje"
     IDS_HOST_SECUREBOOT "Bezbedno pokretanje je uključeno. LiberNT program za pokretanje nije potpisan za Secure Boot, tako da bi ovaj računar odbio da ga pokrene. Isključite Secure Boot u podešavanjima firmvera, pokrenite Windows, a zatim ponovo pokrenite program za instalaciju."
     IDS_HOST_FIRMWAREBTN "Ponovo pokrenite podešavanja firmvera"
@@ -548,7 +555,7 @@ BEGIN
     IDS_HOST_NOSTORE "Instalacija ne može da pronađe konfiguraciju pokretanja LiberNT instalacije na %s, tako da ne može da je nadogradi sa Windows. Pokrenite LiberNT i nadogradite ga LiberNT Update-om ili pokrenite računar sa LiberNT slike."
     IDS_HOST_NOTADMIN "Za podešavanje su potrebna administratorska prava. Pokrenite ga ponovo i prihvatite upit administratora."
     IDS_HOST_LOWSPACE "LiberNT particiji na %s treba %s slobodnog prostora za sliku nadogradnje."
-    IDS_HOST_VOLUMEERRORS "%s ima greške u sistemu datoteka, tako da Windows ne može da ga smanji. Pokrenite """"chkdsk %s /f"""" kao administrator, ponovo pokrenite računar tako da Windows popravi disk, a zatim ponovo pokrenite instalaciju."
+    IDS_HOST_VOLUMEERRORS "%s ima greške u sistemu datoteka, tako da Windows ne može da ga smanji. Pokrenite ""chkdsk %s /f"" kao administrator, ponovo pokrenite računar tako da Windows popravi disk, a zatim ponovo pokrenite instalaciju."
     IDS_HOST_CHECKINGSIZE "Windows proverava koliko prostora %s može dati LiberNT-u..."
     IDS_HOST_IMAGENOTE "%s daje deo svog prostora novoj particiji, a program za podešavanje instalira LiberNT tamo sa ove slike. Računar se zatim ponovo pokreće u LiberNT.\n\nOva verzija: %s"
     IDS_HOST_READY_IMAGE "Instalacija instalira LiberNT sa slike (%s) u tu particiju i dodaje je u meni za pokretanje, a zatim ponovo pokreće računar u LiberNT."
