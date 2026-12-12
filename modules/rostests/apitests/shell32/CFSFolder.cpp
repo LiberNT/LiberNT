@@ -195,6 +195,49 @@ START_TEST(CFSFolder)
     TestGetUIObjectOf();
 }
 
+START_TEST(FolderColumnWidths)
+{
+    static const INT Widths[] = {20, 10, 15, 18};
+    WCHAR Path[MAX_PATH];
+    IShellFolder *Desktop = NULL;
+    IShellFolder2 *Folder = NULL;
+    PIDLIST_ABSOLUTE Pidl = NULL;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "CoInitializeEx failed: %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = SHGetDesktopFolder(&Desktop);
+    if (SUCCEEDED(hr))
+    {
+        GetWindowsDirectoryW(Path, ARRAYSIZE(Path));
+        hr = SHParseDisplayName(Path, NULL, &Pidl, 0, NULL);
+        if (SUCCEEDED(hr))
+            hr = Desktop->BindToObject(Pidl, NULL, IID_PPV_ARGS(&Folder));
+    }
+    ok(SUCCEEDED(hr) && Folder, "Could not open the Windows folder: %#lx\n", hr);
+    if (Folder)
+    {
+        for (UINT i = 0; i < ARRAYSIZE(Widths); ++i)
+        {
+            SHELLDETAILS Detail = {};
+            hr = Folder->GetDetailsOf(NULL, i, &Detail);
+            ok(hr == S_OK, "Column %u: GetDetailsOf returned %#lx\n", i, hr);
+            if (FAILED(hr))
+                continue;
+            ok(Detail.cxChar == Widths[i], "Column %u width %d, expected %d\n",
+               i, Detail.cxChar, Widths[i]);
+            if (Detail.str.uType == STRRET_WSTR)
+                CoTaskMemFree(Detail.str.pOleStr);
+        }
+        Folder->Release();
+    }
+    CoTaskMemFree(Pidl);
+    if (Desktop)
+        Desktop->Release();
+    CoUninitialize();
+}
+
 static void CheckPropertiesMnemonic(IShellFolder *folder, PCUITEMID_CHILD child)
 {
     CComPtr<IContextMenu> menu;
