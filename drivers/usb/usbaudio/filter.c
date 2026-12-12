@@ -3785,6 +3785,51 @@ USBAudioInitComponentId(
 }
 
 
+static
+VOID
+UsbAudioFreeFilterDescriptor(
+    IN PDEVICE_EXTENSION DeviceExtension,
+    IN PKSFILTER_DESCRIPTOR FilterDescriptor)
+{
+    PKSPIN_DESCRIPTOR_EX Pins = (PKSPIN_DESCRIPTOR_EX)FilterDescriptor->PinDescriptors;
+    PKSNODE_DESCRIPTOR Nodes = (PKSNODE_DESCRIPTOR)FilterDescriptor->NodeDescriptors;
+    PKSDATARANGE *DataRanges;
+    ULONG Index, Range;
+
+    for (Index = 0; Index < FilterDescriptor->PinDescriptorsCount; Index++)
+    {
+        DataRanges = (PKSDATARANGE *)Pins[Index].PinDescriptor.DataRanges;
+        if (DataRanges == NULL || DataRanges == BridgePinAudioFormats)
+            continue;
+
+        for (Range = 0; Range < Pins[Index].PinDescriptor.DataRangesCount; Range++)
+            FreeFunction(DataRanges[Range]);
+        FreeFunction(DataRanges);
+    }
+    if (Pins)
+        FreeFunction(Pins);
+
+    for (Index = 0; Index < FilterDescriptor->NodeDescriptorsCount; Index++)
+    {
+        if (Nodes[Index].AutomationTable)
+            FreeFunction((PVOID)Nodes[Index].AutomationTable);
+    }
+    if (Nodes)
+        FreeFunction(Nodes);
+
+    if (FilterDescriptor->Connections)
+        FreeFunction((PVOID)FilterDescriptor->Connections);
+    if (DeviceExtension->NodeContext)
+    {
+        FreeFunction(DeviceExtension->NodeContext);
+        DeviceExtension->NodeContext = NULL;
+        DeviceExtension->NodeContextCount = 0;
+    }
+    if (FilterDescriptor->ComponentId)
+        FreeFunction((PVOID)FilterDescriptor->ComponentId);
+    FreeFunction(FilterDescriptor);
+}
+
 NTSTATUS
 NTAPI
 USBAudioCreateFilterContext(
@@ -3815,23 +3860,24 @@ USBAudioCreateFilterContext(
     if (!ComponentId)
     {
         /* no memory */
+        UsbAudioFreeFilterDescriptor(Device->Context, FilterDescriptor);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    FilterDescriptor->ComponentId = ComponentId;
     Status = USBAudioInitComponentId(Device, ComponentId);
     if (!NT_SUCCESS(Status))
     {
         /* failed*/
-        FreeFunction(ComponentId);
+        UsbAudioFreeFilterDescriptor(Device->Context, FilterDescriptor);
         return Status;
     }
-    FilterDescriptor->ComponentId = ComponentId;
 
     /* build pin descriptors */
     Status = USBAudioPinBuildDescriptors(Device, (PKSPIN_DESCRIPTOR_EX *)&FilterDescriptor->PinDescriptors, &FilterDescriptor->PinDescriptorsCount, &FilterDescriptor->PinDescriptorSize);
     if (!NT_SUCCESS(Status))
     {
         /* failed*/
-        FreeFunction(ComponentId);
+        UsbAudioFreeFilterDescriptor(Device->Context, FilterDescriptor);
         return Status;
     }
 
@@ -3840,7 +3886,7 @@ USBAudioCreateFilterContext(
     if (!NT_SUCCESS(Status))
     {
         /* failed*/
-        FreeFunction(ComponentId);
+        UsbAudioFreeFilterDescriptor(Device->Context, FilterDescriptor);
         return Status;
     }
 
