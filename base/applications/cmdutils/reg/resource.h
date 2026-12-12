@@ -46,11 +46,15 @@
 #define STRING_EXPORT_USAGE           155
 #define STRING_IMPORT_USAGE           156
 #define STRING_QUERY_USAGE            157
+#define STRING_LOAD_USAGE             158
+#define STRING_UNLOAD_USAGE           159
 #define STRING_REG_VIEW_USAGE         164
 #define STRING_INVALID_KEY            165
 #define STRING_NO_REMOTE              166
 #define STRING_INVALID_SYSTEM_KEY     167
 #define STRING_INVALID_OPTION         168
+#define STRING_LOAD_FAILED            169
+#define STRING_UNLOAD_FAILED          170
 
 /* add.c */
 #define STRING_MISSING_NUMBER         200
