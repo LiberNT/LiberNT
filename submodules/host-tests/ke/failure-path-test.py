@@ -131,6 +131,7 @@ MUP = r'''
 #define IoGetRelatedDeviceObject(f) ((void *)(f))
 #define MupDereferenceUncProvider(u) ((u)->NodeReferences--)
 #define ExRaiseStatus(s) assert(!"raised")
+#define InterlockedIncrement(p) (++*(p))
 typedef struct { int Dummy; } OBJECT_ATTRIBUTES, OBJECT_HANDLE_INFORMATION;
 typedef struct { NTSTATUS Status; } IO_STATUS_BLOCK;
 typedef struct { UNICODE_STRING FileName; void *FsContext, *FsContext2; } FILE_OBJECT, *PFILE_OBJECT;
