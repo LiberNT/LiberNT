@@ -73,7 +73,7 @@ HKLM,"SOFTWARE\Classes\Applications\wscript.exe","NoOpenWith",0x00000000,""
 HKLM,"SOFTWARE\Classes\Applications\zipfldr.dll","NoOpenWith",0x00000000,""
 
 ; Applications NoStartPage
-HKLM,"SOFTWARE\Classes\Applications\explorer.exe","NoStartPage",0x00000000,""
+HKLM,"SOFTWARE\Classes\Applications\explorer.exe","NoStartPage",0x00000004
 HKLM,"SOFTWARE\Classes\Applications\icwconn1.exe","NoStartPage",0x00000000,""
 HKLM,"SOFTWARE\Classes\Applications\inoculan.exe","NoStartPage",0x00000000,""
 HKLM,"SOFTWARE\Classes\Applications\libernt.exe","NoStartPage",0x00000000,""

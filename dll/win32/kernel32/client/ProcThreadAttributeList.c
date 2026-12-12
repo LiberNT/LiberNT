@@ -60,6 +60,7 @@ K32ValidateAttribute(
             return Size == sizeof(COMPONENT_FILTER) ? ERROR_SUCCESS : ERROR_BAD_LENGTH;
 
         case PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE:
+        case PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE:
             return Size == sizeof(HANDLE) ? ERROR_SUCCESS : ERROR_BAD_LENGTH;
 
         default:

@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the amd64 images with SignPath and upload the images, for a build to publish
+        type: boolean
+        default: false
 
 # Master pushes run one at a time with only the newest waiting, so each run restores the ccache the previous one saved
 concurrency:
@@ -52,12 +57,12 @@ jobs:
             build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
-    environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
+    environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
     env:
       BUILD_TYPE: ${{ matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
-      CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      CCACHE_SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.sign) }}
     steps:
     - name: Free disk space
       run: |
@@ -85,7 +90,7 @@ jobs:
         done
 
     - name: Prepare code signing
-      if: ${{ matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+      if: ${{ matrix.arch == 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master' }}
       env:
         SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
       run: |
@@ -286,7 +291,7 @@ jobs:
       run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
 
   build-msvc:
-    if: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.sign) }}
     strategy:
       matrix:
         arch: [amd64, i386, arm64]

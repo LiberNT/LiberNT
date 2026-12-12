@@ -1215,6 +1215,31 @@ NtQuerySystemInformation(
                 break;
             }
 
+            case SystemBasicPerformanceInformation:
+            {
+                struct
+                {
+                    SIZE_T AvailablePages;
+                    SIZE_T CommittedPages;
+                    SIZE_T CommitLimit;
+                    SIZE_T PeakCommitment;
+                } Information;
+
+                ResultLength = sizeof(Information);
+                if (Length != ResultLength)
+                {
+                    Status = STATUS_INFO_LENGTH_MISMATCH;
+                    break;
+                }
+
+                Information.AvailablePages = MmQueryAvailablePages();
+                Information.CommittedPages = MmQuerySystemCommitCharge(&Information.PeakCommitment);
+                Information.CommitLimit = MmTotalCommitLimit;
+                RtlCopyMemory(SystemInformation, &Information, sizeof(Information));
+                Status = STATUS_SUCCESS;
+                break;
+            }
+
             case SystemInterruptInformation:
             {
                 Status = ExpQueryInterruptInformation(SystemInformation,

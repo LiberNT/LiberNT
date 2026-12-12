@@ -138,6 +138,9 @@ ACCESS_MASK IopSetOperationAccess[FileMaximumInformation] =
     [FileCaseSensitiveInformation] = FILE_WRITE_ATTRIBUTES
 };
 
+C_ASSERT(sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) == 96);
+C_ASSERT(FIELD_OFFSET(FILE_FS_FULL_SIZE_INFORMATION_EX, SectorsPerAllocationUnit) == 88);
+
 UCHAR IopQueryFsOperationLength[FileFsMaximumInformation] =
 {
     [FileFsVolumeInformation] = sizeof(FILE_FS_VOLUME_INFORMATION),
@@ -149,7 +152,8 @@ UCHAR IopQueryFsOperationLength[FileFsMaximumInformation] =
     [FileFsObjectIdInformation] = sizeof(FILE_FS_OBJECTID_INFORMATION),
     [FileFsDriverPathInformation] = sizeof(FILE_FS_DRIVER_PATH_INFORMATION),
     [FileFsVolumeFlagsInformation] = 0xFF,
-    [FileFsSectorSizeInformation] = sizeof(FILE_FS_SECTOR_SIZE_INFORMATION)
+    [FileFsSectorSizeInformation] = sizeof(FILE_FS_SECTOR_SIZE_INFORMATION),
+    [FileFsFullSizeInformationEx] = sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX)
 };
 
 UCHAR IopSetFsOperationLength[FileFsMaximumInformation] =

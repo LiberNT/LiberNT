@@ -272,7 +272,7 @@ ExpWriteProcessInformation(
     Info->QuotaNonPagedPoolUsage = 0;
     Info->PagefileUsage = Process->CommitCharge << PAGE_SHIFT;
     Info->PeakPagefileUsage = Info->PagefileUsage;
-    Info->PrivatePageCount = Process->CommitCharge;
+    Info->PrivatePageCount = Process->CommitCharge << PAGE_SHIFT;
 
     Info->ReadOperationCount = Process->ReadOperationCount;
     Info->WriteOperationCount = Process->WriteOperationCount;

@@ -46,6 +46,7 @@ extern void func_CShellLink(void);
 extern void func_CShellLinkExecuteProcessHandle(void);
 extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
+extern void func_DragDropAlt(void);
 extern void func_DriveOptimizeAvailability(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
@@ -201,6 +202,7 @@ const struct test winetest_testlist[] =
     { "CShellLinkExecuteProcessHandle", func_CShellLinkExecuteProcessHandle },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003
     { "DragDrop", func_DragDrop },
+    { "DragDropAlt", func_DragDropAlt },
     { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },

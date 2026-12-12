@@ -1,9 +1,10 @@
 # PROJECT:     ReactOS
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Build the unchanged Raspberry Pi Windows PWM driver sources
+# PURPOSE:     Build the synchronized Raspberry Pi PWM driver with Pi 4 support
 # COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
 
 set(BCM2836PWM_SOURCE
+    ../../../reactos-compat/pwm/pi4.cpp
     device.cpp
     dma.cpp
     dmaInterrupt.cpp
@@ -28,8 +29,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang
         -Wno-unused-but-set-variable)
 endif()
 
-target_link_libraries(bcm2836pwm libcntpr ${PSEH_LIB})
-add_importlibs(bcm2836pwm ntoskrnl hal)
+target_link_libraries(bcm2836pwm fdtdrv libcntpr ${PSEH_LIB})
+add_importlibs(bcm2836pwm rpimbox ntoskrnl hal)
 
 add_cd_file(TARGET bcm2836pwm DESTINATION reactos/system32/drivers FOR all)
 

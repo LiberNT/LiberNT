@@ -79,7 +79,8 @@ NTSTATUS MiProcessManagerInitializeEx(_Inout_ PMI_SYSTEM System, _Out_ PMI_PROCE
                                       _In_ ULONG AdoptedFrame, _In_ ULONG64 AdoptedSystemVa);
 VOID MiProcessManagerUninitialize(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
 
-NTSTATUS MiProcessCreate(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager, _Out_ PMI_PROCESS Process);
+NTSTATUS MiProcessCreate(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager,
+                         _In_ BOOLEAN MapSharedData, _Out_ PMI_PROCESS Process);
 NTSTATUS MiProcessAdopt(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager, _Out_ PMI_PROCESS Process,
                         _In_ ULONG RootFrame);
 VOID MiProcessDelete(_Inout_ PMI_PROCESS_MANAGER Manager, _Inout_ PMI_PROCESS Process);

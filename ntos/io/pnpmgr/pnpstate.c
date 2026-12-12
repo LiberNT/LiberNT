@@ -1368,7 +1368,7 @@ PiReferenceStackDrivers(
 
     if (Size == 0) return NULL;
 
-    Drivers = ExAllocatePoolWithTag(PagedPool, Size * sizeof(*Drivers), TAG_IO);
+    Drivers = ExAllocatePoolWithTag(NonPagedPool, Size * sizeof(*Drivers), TAG_IO);
     if (Drivers == NULL) return NULL;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);

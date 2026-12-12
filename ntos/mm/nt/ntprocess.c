@@ -178,7 +178,7 @@ MmCreateProcessAddressSpace(
 
     do
     {
-        Status = MiProcessCreate(&MiSystem, &MiProcessManager, Native);
+        Status = MiProcessCreate(&MiSystem, &MiProcessManager, !Process->Minimal, Native);
     } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
     if (!NT_SUCCESS(Status))

@@ -79,6 +79,7 @@ static const struct column col_baseboard[] =
 };
 static const struct column col_bios[] =
 {
+    { L"BIOSVersion",                    CIM_STRING|CIM_FLAG_ARRAY|COL_FLAG_DYNAMIC },
     { L"CurrentLanguage",                CIM_STRING },
     { L"Description",                    CIM_STRING },
     { L"EmbeddedControllerMajorVersion", CIM_UINT8 },
@@ -86,15 +87,17 @@ static const struct column col_bios[] =
     { L"IdentificationCode",             CIM_STRING },
     { L"Manufacturer",                   CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Name",                           CIM_STRING },
+    { L"PrimaryBIOS",                    CIM_BOOLEAN },
     { L"ReleaseDate",                    CIM_DATETIME|COL_FLAG_DYNAMIC },
     { L"SerialNumber",                   CIM_STRING },
     { L"SMBIOSBIOSVersion",              CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SMBIOSMajorVersion",             CIM_UINT16 },
     { L"SMBIOSMinorVersion",             CIM_UINT16 },
+    { L"SMBIOSPresent",                  CIM_BOOLEAN },
     { L"Status",                         CIM_STRING },
     { L"SystemBiosMajorVersion",         CIM_UINT8 },
     { L"SystemBiosMinorVersion",         CIM_UINT8 },
-    { L"Version",                        CIM_STRING|COL_FLAG_KEY },
+    { L"Version",                        CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
 static const struct column col_cache_memory[] =
 {
@@ -972,6 +975,7 @@ struct record_baseboard
 };
 struct record_bios
 {
+    struct array *biosversion;
     const WCHAR *currentlanguage;
     const WCHAR *description;
     UINT8        ecmajorversion;
@@ -979,11 +983,13 @@ struct record_bios
     const WCHAR *identificationcode;
     const WCHAR *manufacturer;
     const WCHAR *name;
+    int          primarybios;
     const WCHAR *releasedate;
     const WCHAR *serialnumber;
     const WCHAR *smbiosbiosversion;
     UINT16       smbiosmajorversion;
     UINT16       smbiosminorversion;
+    int          smbiospresent;
     const WCHAR *status;
     UINT8        systembiosmajorversion;
     UINT8        systembiosminorversion;
@@ -2346,12 +2352,58 @@ static BYTE get_bios_system_bios_minor_release( const char *buf, UINT len )
     else return 0xFF;
 }
 
+static struct array *get_bios_registry_versions( void )
+{
+    const WCHAR *key = L"HARDWARE\\DESCRIPTION\\System";
+    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ;
+    struct array *versions = NULL;
+    WCHAR *buffer, *str, **values;
+    DWORD type, size = 0;
+    UINT i, count = 0;
+
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, key, L"SystemBiosVersion", flags, NULL, NULL, &size ) ||
+        size < sizeof(WCHAR) || !(buffer = malloc( size ))) return NULL;
+
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, key, L"SystemBiosVersion", flags, &type, buffer, &size ))
+        goto done;
+
+    for (str = buffer; *str; str += wcslen( str ) + 1)
+    {
+        ++count;
+        if (type == REG_SZ) break;
+    }
+    if (!count || !(versions = malloc( sizeof(*versions) ))) goto done;
+    if (!(values = calloc( count, sizeof(*values) )))
+    {
+        free( versions );
+        versions = NULL;
+        goto done;
+    }
+    versions->count = count;
+    versions->elem_size = sizeof(*values);
+    versions->ptr = values;
+    for (i = 0, str = buffer; i < count; ++i, str += wcslen( str ) + 1)
+    {
+        if (!(values[i] = wcsdup( str )))
+        {
+            destroy_array( versions, CIM_STRING );
+            versions = NULL;
+            break;
+        }
+    }
+
+done:
+    free( buffer );
+    return versions;
+}
+
 static enum fill_status fill_bios( struct table *table, const struct expr *cond )
 {
     struct record_bios *rec;
     enum fill_status status = FILL_STATUS_UNFILTERED;
     UINT row = 0, len;
     char *buf;
+    const WCHAR *version;
 
     if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
 
@@ -2360,20 +2412,24 @@ static enum fill_status fill_bios( struct table *table, const struct expr *cond 
     GetSystemFirmwareTable( RSMB, 0, buf, len );
 
     rec = (struct record_bios *)table->data;
+    rec->biosversion            = get_bios_registry_versions();
     rec->description            = L"Default System BIOS";
     rec->ecmajorversion         = get_bios_ec_firmware_major_release( buf, len );
     rec->ecminorversion         = get_bios_ec_firmware_minor_release( buf, len );
     rec->manufacturer           = get_bios_manufacturer( buf, len );
     rec->name                   = L"Default System BIOS";
+    rec->primarybios            = VARIANT_TRUE;
     rec->releasedate            = get_bios_releasedate( buf, len );
     rec->serialnumber           = L"Serial number";
     rec->smbiosbiosversion      = get_bios_smbiosbiosversion( buf, len );
     rec->smbiosmajorversion     = get_bios_smbiosmajorversion( buf, len );
     rec->smbiosminorversion     = get_bios_smbiosminorversion( buf, len );
+    rec->smbiospresent          = find_smbios_entry( SMBIOS_TYPE_BIOS, 0, buf, len ) ? VARIANT_TRUE : VARIANT_FALSE;
     rec->status                 = L"OK";
     rec->systembiosmajorversion = get_bios_system_bios_major_release( buf, len );
     rec->systembiosminorversion = get_bios_system_bios_minor_release( buf, len );
-    rec->version                = L"WINE   - 1";
+    version = rec->biosversion ? ((WCHAR **)rec->biosversion->ptr)[0] : rec->smbiosbiosversion;
+    rec->version                = wcsdup( version ? version : L"Default System BIOS" );
     if (!match_row( table, row, cond, &status )) free_row_values( table, row );
     else row++;
 

@@ -1181,6 +1181,11 @@ UINT64
 NtfsVolumeGetReservedClusters(
     _In_ PNtfsVolume DiskVolume);
 
+UINT64
+NtfsVolumeGetReservedClustersEx(
+    _In_ PNtfsVolume DiskVolume,
+    _Out_ UINT64 *StorageReserve);
+
 NTSTATUS
 NtfsVolumeReloadSize(
     _In_ PNtfsVolume DiskVolume);

@@ -89,6 +89,7 @@ PiFreeDeviceCompletionRequest(
     ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
 }
 
+#if DBG
 static
 PNP_DEVNODE_STATE
 PiDeviceRequestPendingState(
@@ -97,6 +98,7 @@ PiDeviceRequestPendingState(
     ASSERT(MinorFunction == IRP_MN_START_DEVICE || MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS);
     return MinorFunction == IRP_MN_START_DEVICE ? DeviceNodeStartPending : DeviceNodeEnumeratePending;
 }
+#endif
 
 /*
  * Sends IRP_MN_START_DEVICE or IRP_MN_QUERY_DEVICE_RELATIONS (BusRelations)

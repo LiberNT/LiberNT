@@ -170,8 +170,9 @@ endif()
 
 include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 
+set(_arm64ec_sdk_libraries ${FEX_SDK_LIBRARIES} libntdll_chpe)
 set(_arm64ec_sdk_library_targets)
-foreach(_library IN LISTS FEX_SDK_LIBRARIES)
+foreach(_library IN LISTS _arm64ec_sdk_libraries)
     if(TARGET ${_library}_implib_target)
         list(APPEND _arm64ec_sdk_library_targets ${_library}_implib_target)
     elseif(TARGET ${_library}_target)
@@ -193,7 +194,7 @@ add_dependencies(fex_arm64ec_runtime fex_arm64ec_configure)
 
 export_sdk_libraries(fex_arm64ec_sdk_libs "${FEX_ARM64EC_SDK_LIBDIR}"
     FROM "${ARM64EC_BINARY_DIR}"
-    LIBRARIES ${FEX_SDK_LIBRARIES}
+    LIBRARIES ${_arm64ec_sdk_libraries}
     FILES "${ARM64EC_BINARY_DIR}/sdk/lib/vcruntime/libchpe.a"
     DEPENDS fex_arm64ec_runtime)
 

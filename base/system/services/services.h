@@ -58,6 +58,8 @@ typedef struct _SERVICE_IMAGE
     ULONG ImageSerial;
     BOOL bProcessWatched;
     BOOL bStopping;
+    BOOL bConnecting;
+    DWORD dwConnectError;
 } SERVICE_IMAGE, *PSERVICE_IMAGE;
 
 
@@ -69,6 +71,7 @@ typedef struct _SERVICE
     PSERVICE_GROUP lpGroup;
     PSERVICE_IMAGE lpImage;
     BOOL bDeleted;
+    BOOL bStartInProgress;
     DWORD dwResumeCount;
     LONG RefCount;
 
@@ -200,6 +203,7 @@ DWORD ScmCreateServiceDatabase(VOID);
 VOID ScmShutdownServiceDatabase(VOID);
 VOID ScmGetBootAndSystemDriverState(VOID);
 VOID ScmAutoStartServices(VOID);
+VOID ScmScheduleDelayedAutoStart(VOID);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,

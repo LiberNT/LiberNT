@@ -30,12 +30,15 @@ ItemsViewColor(HWND hWnd, int Property)
     return Color;
 }
 
+typedef BOOLEAN (WINAPI *PFN_SHOULD_APPS_USE_DARK_MODE)(void);
+
 START_TEST(PreferredAppMode)
 {
     HMODULE hUxTheme = GetModuleHandleW(L"uxtheme.dll");
     PFN_SET_PREFERRED_APP_MODE pSetPreferredAppMode;
     PFN_ALLOW_DARK_MODE_FOR_WINDOW pAllowDarkModeForWindow;
     PFN_IS_DARK_MODE_ALLOWED_FOR_WINDOW pIsDarkModeAllowedForWindow;
+    PFN_SHOULD_APPS_USE_DARK_MODE pShouldAppsUseDarkMode;
     COLORREF DarkText, LightText, DarkFill, LightFill;
     HWND hWnd;
     int OriginalMode, Previous;
@@ -109,6 +112,19 @@ START_TEST(PreferredAppMode)
     else
     {
         skip("Theme not active\n");
+    }
+
+    pShouldAppsUseDarkMode = (PFN_SHOULD_APPS_USE_DARK_MODE)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(132));
+    if (pShouldAppsUseDarkMode)
+    {
+        pSetPreferredAppMode(AppModeForceDark);
+        ok(pShouldAppsUseDarkMode(), "ForceDark did not request dark app colors\n");
+        pSetPreferredAppMode(AppModeForceLight);
+        ok(!pShouldAppsUseDarkMode(), "ForceLight requested dark app colors\n");
+    }
+    else
+    {
+        win_skip("ShouldAppsUseDarkMode is not exported\n");
     }
 
     pSetPreferredAppMode(OriginalMode);

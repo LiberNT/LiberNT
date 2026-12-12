@@ -177,7 +177,11 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
         }
 
         WCHAR szUserChoice[MAX_PATH];
-        if (*pszAssoc == L'.' && HCR_GetUserChoiceProgIdW(pszAssoc, szUserChoice, _countof(szUserChoice)) &&
+        BOOL bChoice = (*pszAssoc == L'.') ?
+                       HCR_GetUserChoiceProgIdW(pszAssoc, szUserChoice, _countof(szUserChoice)) :
+                       (cfFlags & ASSOCF_IS_PROTOCOL) &&
+                       HCR_GetUrlUserChoiceProgIdW(pszAssoc, szUserChoice, _countof(szUserChoice));
+        if (bChoice &&
             RegOpenKeyExW(HKEY_CLASSES_ROOT, szUserChoice, 0, KEY_READ, &this->hkeyProgID) == ERROR_SUCCESS)
         {
             if (RegOpenKeyExW(HKEY_CLASSES_ROOT, pszAssoc, 0, KEY_READ, &this->hkeySource) != ERROR_SUCCESS)

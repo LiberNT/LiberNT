@@ -514,22 +514,40 @@ static LONG GetRegString(HKEY hKey, PCWSTR SubKey, PCWSTR Name, PWSTR Buffer, UI
     return RegGetValueW(hKey, SubKey, Name, RRF_RT_REG_SZ, NULL, Buffer, &cb);
 }
 
+static BOOL GetUserChoiceProgId(PCWSTR szKey, PWSTR szProgId, DWORD cchProgId)
+{
+    HKEY hKey;
+
+    if (GetRegString(HKEY_CURRENT_USER, szKey, L"ProgId", szProgId, cchProgId) != ERROR_SUCCESS || !szProgId[0])
+        return FALSE;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szProgId, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hKey);
+    return TRUE;
+}
+
 BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgId)
 {
     WCHAR key[MAX_PATH];
-    HKEY hKey;
 
     if (szExtension[0] != '.' ||
         FAILED(StringCchPrintfW(key, _countof(key),
                                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice",
                                 szExtension)))
         return FALSE;
-    if (GetRegString(HKEY_CURRENT_USER, key, L"ProgId", szProgId, cchProgId) != ERROR_SUCCESS || !szProgId[0])
+    return GetUserChoiceProgId(key, szProgId, cchProgId);
+}
+
+BOOL HCR_GetUrlUserChoiceProgIdW(PCWSTR szScheme, PWSTR szProgId, DWORD cchProgId)
+{
+    WCHAR key[MAX_PATH];
+
+    if (!szScheme[0] || szScheme[0] == '.' ||
+        FAILED(StringCchPrintfW(key, _countof(key),
+                                L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\%s\\UserChoice",
+                                szScheme)))
         return FALSE;
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szProgId, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
-        return FALSE;
-    RegCloseKey(hKey);
-    return TRUE;
+    return GetUserChoiceProgId(key, szProgId, cchProgId);
 }
 
 HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowFallback)

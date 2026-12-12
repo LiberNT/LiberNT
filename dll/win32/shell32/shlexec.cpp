@@ -2266,6 +2266,13 @@ static UINT_PTR SHELL_execute_url(LPCWSTR lpFile, LPCWSTR wcmd, LPSHELLEXECUTEIN
     if (lProtocolErr != ERROR_SUCCESS)
         return SE_ERR_NOASSOC;
 
+    WCHAR szChoice[MAX_PATH];
+    if (HCR_GetUrlUserChoiceProgIdW(strScheme, szChoice, _countof(szChoice)))
+    {
+        strScheme = szChoice;
+        iSize = strScheme.GetLength();
+    }
+
     /* Looking for ...<protocol>\shell\<lpVerb>\command */
     len = iSize + lstrlenW(L"\\shell\\") + lstrlenW(L"\\command") + 1;
     if (psei->lpVerb && *psei->lpVerb)
@@ -2273,7 +2280,7 @@ static UINT_PTR SHELL_execute_url(LPCWSTR lpFile, LPCWSTR wcmd, LPSHELLEXECUTEIN
     else
         len += lstrlenW(L"open"); // FIXME: Use HCR_GetExecuteCommandW or AssocAPI
     lpstrProtocol.Allocate(len);
-    memcpy(lpstrProtocol, lpFile, iSize * sizeof(WCHAR));
+    memcpy(lpstrProtocol, (LPCWSTR)strScheme, iSize * sizeof(WCHAR));
     lpstrProtocol[iSize] = '\0';
     strcatW(lpstrProtocol, L"\\shell\\");
     strcatW(lpstrProtocol, psei->lpVerb && *psei->lpVerb ? psei->lpVerb : L"open");

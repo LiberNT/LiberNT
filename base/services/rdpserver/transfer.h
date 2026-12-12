@@ -8,8 +8,11 @@
 #pragma once
 #include <windows.h>
 #include <freerdp/freerdp.h>
+#include <freerdp/server/rdpdr.h>
 
 typedef struct RDP_TRANSFER RDP_TRANSFER;
 typedef void (*TRANSFER_LOG)(const char *, ...);
-RDP_TRANSFER *TransferStart(HANDLE vcm, rdpContext *rdp, const WCHAR *root, TRANSFER_LOG log);
+RDP_TRANSFER *TransferStart(HANDLE vcm, rdpContext *rdp, const WCHAR *root, HANDLE token, TRANSFER_LOG log);
 void TransferStop(RDP_TRANSFER *transfer);
+RDP_TRANSFER *TransferAttach(RdpdrServerContext *channel, const WCHAR *root, HANDLE token, TRANSFER_LOG log);
+void TransferDetach(RDP_TRANSFER *transfer);

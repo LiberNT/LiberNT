@@ -1123,12 +1123,26 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
         if((*ppsa)->fFeatures & FADF_HAVEVARTYPE)
             ((DWORD*)(*ppsa))[-1] = vt;
     }
+#ifdef __REACTOS__
+    else if (vt || sftype == SF_HAVEIID)
+    {
+        VARTYPE element_type = vt;
+
+        if (sftype == SF_HAVEIID)
+            element_type = wiresa->fFeatures & FADF_DISPATCH ? VT_DISPATCH : VT_UNKNOWN;
+
+        SafeArrayDestroy(*ppsa);
+        *ppsa = SafeArrayCreateEx(element_type, wiresa->cDims, wiresab, NULL);
+        if (!*ppsa) RpcRaiseException(E_OUTOFMEMORY);
+    }
+#else
     else if(vt)
     {
         SafeArrayDestroy(*ppsa);
         *ppsa = SafeArrayCreateEx(vt, wiresa->cDims, wiresab, NULL);
         if (!*ppsa) RpcRaiseException(E_OUTOFMEMORY);
     }
+#endif
     else
     {
         SafeArrayDestroy(*ppsa);
@@ -1136,6 +1150,15 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
             RpcRaiseException(E_OUTOFMEMORY);
         memcpy((*ppsa)->rgsabound, wiresab, sizeof(SAFEARRAYBOUND) * wiresa->cDims);
     }
+
+#ifdef __REACTOS__
+    if (sftype == SF_HAVEIID)
+    {
+        hr = SafeArraySetIID(*ppsa, &guid);
+        if (FAILED(hr))
+            RpcRaiseException(hr);
+    }
+#endif
 
     /* be careful about which flags we set since they could be a security
      * risk */

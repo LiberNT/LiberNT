@@ -205,6 +205,7 @@ struct dxgi_output
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     WCHAR device_name[CCHDEVICENAME];
     BOOL owned;
+    BOOL gamma_set;
 #else
     struct wined3d_output *wined3d_output;
 #endif

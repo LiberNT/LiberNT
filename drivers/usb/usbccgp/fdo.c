@@ -552,6 +552,7 @@ FDO_CreateChildPdo(
         PDODeviceExtension->ConfigurationHandle = FDODeviceExtension->ConfigurationHandle;
         PDODeviceExtension->ConfigurationDescriptor = FDODeviceExtension->ConfigurationDescriptor;
         PDODeviceExtension->Present = TRUE;
+        KeInitializeSpinLock(&PDODeviceExtension->PowerLock);
         RtlCopyMemory(&PDODeviceExtension->Capabilities, &FDODeviceExtension->Capabilities, sizeof(DEVICE_CAPABILITIES));
         PDODeviceExtension->Capabilities.Removable = FALSE;
         PDODeviceExtension->Capabilities.UniqueID = FALSE;

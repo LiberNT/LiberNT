@@ -45,6 +45,9 @@ Return Value:
     PHYSICAL_ADDRESS highAddress = { 0, 0 };
     PHYSICAL_ADDRESS boundaryAddress = { 0, 0 };
     highAddress.LowPart = 0xffffffff;
+#ifdef __REACTOS__
+    highAddress.LowPart -= DeviceContext->memUncachedOffset;
+#endif
     if (NULL == (DeviceContext->dmaBuffer = (PUINT8)MmAllocateContiguousNodeMemory(DMA_BUFFER_SIZE, lowAddress, highAddress, boundaryAddress, PAGE_READWRITE | PAGE_NOCACHE, MM_ANY_NODE_OK)))
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_INIT, "Could not allocate contiguous memory buffer for DMA");
@@ -278,10 +281,18 @@ Return Value:
 
         deviceContext = GetContext(Device);
 
+#ifdef __REACTOS__
+        ULONG packetSize;
+        status = RpiPwmValidateAudioConfig(deviceContext, bufferConfigIn, &packetSize);
+        if (!NT_SUCCESS(status))
+        {
+            TraceEvents(TRACE_LEVEL_ERROR, TRACE_IO, "Invalid PWM audio configuration: bytes=%lu notifications=%lu range=%lu",
+                bufferConfigIn->RequestedBufferSize, bufferConfigIn->NotificationsPerBuffer, bufferConfigIn->PwmRange);
+            return status;
+        }
+#else
         NT_ASSERT(bufferConfigIn->NotificationsPerBuffer > 0);
         ULONG packetSize = bufferConfigIn->RequestedBufferSize / bufferConfigIn->NotificationsPerBuffer;
-        NT_ASSERT(packetSize > AUDIO_PACKET_LAST_CHUNK_SIZE);
-        ULONG packetFirstChunkSize = packetSize - AUDIO_PACKET_LAST_CHUNK_SIZE;
         deviceContext->dmaNumPackets = DMA_BUFFER_SIZE / packetSize;
         if (deviceContext->dmaMaxPackets < deviceContext->dmaNumPackets)
         {
@@ -290,6 +301,9 @@ Return Value:
                 );
             return STATUS_UNSUCCESSFUL;
         }
+#endif
+        NT_ASSERT(packetSize > AUDIO_PACKET_LAST_CHUNK_SIZE);
+        ULONG packetFirstChunkSize = packetSize - AUDIO_PACKET_LAST_CHUNK_SIZE;
 
         status = WdfRequestRetrieveOutputBuffer(
             Request,
@@ -300,6 +314,20 @@ Return Value:
 
         if (NT_SUCCESS(status))
         {
+#ifdef __REACTOS__
+            if (deviceContext->bcm2711)
+            {
+                if (deviceContext->pwmMode != PWM_MODE_AUDIO ||
+                    PWM_CHANNEL1_IS_RUNNING(deviceContext) || PWM_CHANNEL2_IS_RUNNING(deviceContext))
+                {
+                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_IO, "Pi 4 audio initialization requires idle audio ownership");
+                    return STATUS_OPERATION_IN_PROGRESS;
+                }
+                status = Rpi4PwmAudioClock(deviceContext, TRUE);
+                if (!NT_SUCCESS(status))
+                    return status;
+            }
+#endif
             WdfSpinLockAcquire(deviceContext->pwmLock);
 
             //
@@ -318,14 +346,18 @@ Return Value:
                 //
 
 #ifdef __REACTOS__
-                // PLLC follows the core clock; use the fixed 500 MHz PLLD source.
-                deviceContext->pwmClockConfig.ClockSource = BCM_PWM_CLOCKSOURCE_PLLD;
-                deviceContext->pwmClockConfig.Divisor = 5;
+                if (!deviceContext->bcm2711)
+                {
+                    // PLLC follows the core clock; use the fixed 500 MHz PLLD source.
+                    deviceContext->pwmClockConfig.ClockSource = BCM_PWM_CLOCKSOURCE_PLLD;
+                    deviceContext->pwmClockConfig.Divisor = 5;
+                    SetClockConfig(deviceContext);
+                }
 #else
                 deviceContext->pwmClockConfig.ClockSource = BCM_PWM_CLOCKSOURCE_PLLC;
                 deviceContext->pwmClockConfig.Divisor = 10;
-#endif
                 SetClockConfig(deviceContext);
+#endif
 
                 //
                 // Set audio channel configuration. The audio generation is based on a PWM range
@@ -333,14 +365,20 @@ Return Value:
                 //
                 
                 NT_ASSERT(bufferConfigIn->PwmRange == 2268);
-                deviceContext->pwmChannel1Config.Range = bufferConfigIn->PwmRange;
+                ULONG pwmRange = bufferConfigIn->PwmRange;
+#ifdef __REACTOS__
+                C_ASSERT(2835ull * 100000000 == 2268ull * 125000000);
+                if (deviceContext->bcm2711)
+                    pwmRange = 2835;
+#endif
+                deviceContext->pwmChannel1Config.Range = pwmRange;
                 deviceContext->pwmChannel1Config.DutyMode = BCM_PWM_DUTYMODE_MARKSPACE;
                 deviceContext->pwmChannel1Config.Mode = BCM_PWM_MODE_PWM;
                 deviceContext->pwmChannel1Config.Polarity = BCM_PWM_POLARITY_NORMAL;
                 deviceContext->pwmChannel1Config.Repeat = BCM_PWM_REPEATMODE_OFF;
                 deviceContext->pwmChannel1Config.Silence = BCM_PWM_SILENCELEVEL_LOW;
 
-                deviceContext->pwmChannel2Config.Range = bufferConfigIn->PwmRange;
+                deviceContext->pwmChannel2Config.Range = pwmRange;
                 deviceContext->pwmChannel2Config.DutyMode = BCM_PWM_DUTYMODE_MARKSPACE;
                 deviceContext->pwmChannel2Config.Mode = BCM_PWM_MODE_PWM;
                 deviceContext->pwmChannel2Config.Polarity = BCM_PWM_POLARITY_NORMAL;
@@ -351,7 +389,16 @@ Return Value:
             }
 
             WdfSpinLockRelease(deviceContext->pwmLock);
-            
+
+#ifdef __REACTOS__
+            if (!NT_SUCCESS(status) && deviceContext->bcm2711)
+            {
+                NTSTATUS restoreStatus = Rpi4PwmAudioClock(deviceContext, FALSE);
+                if (!NT_SUCCESS(restoreStatus))
+                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_IO, "Pi 4 audio initialization rollback failed (0x%08x)", restoreStatus);
+            }
+#endif
+
             if (NT_SUCCESS(status))
             {
                 //
@@ -366,8 +413,8 @@ Return Value:
                 //
 
 #ifdef __REACTOS__
-                NT_ASSERT(deviceContext->pwmClockConfig.ClockSource == BCM_PWM_CLOCKSOURCE_PLLD);
-                NT_ASSERT(deviceContext->pwmClockConfig.Divisor == 5);
+                NT_ASSERT(deviceContext->bcm2711 || deviceContext->pwmClockConfig.ClockSource == BCM_PWM_CLOCKSOURCE_PLLD);
+                NT_ASSERT(deviceContext->bcm2711 || deviceContext->pwmClockConfig.Divisor == 5);
 #else
                 NT_ASSERT(deviceContext->pwmClockConfig.ClockSource == BCM_PWM_CLOCKSOURCE_PLLC);
                 NT_ASSERT(deviceContext->pwmClockConfig.Divisor == 10);
@@ -387,7 +434,9 @@ Return Value:
                 // Create control blocks for DMA operation.
                 //
 
+#ifndef __REACTOS__
                 deviceContext->dmaPacketsToPrimePreset = deviceContext->dmaNumPackets / 4;
+#endif
                 deviceContext->dmaPacketsToPrime = deviceContext->dmaPacketsToPrimePreset;
                 TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INIT, "Preset for packet prime: %d packets", deviceContext->dmaPacketsToPrimePreset);
 
@@ -395,7 +444,8 @@ Return Value:
                 // Create for each packet 2 CBs and link them. 
                 //
 
-                ULONG ti = DMA_TI_SRC_INC | DMA_TI_SRC_DREQ | (deviceContext->dmaDreq << DMA_TI_PERMAP_SHIFT) | DMA_TI_BURST_LENGTH_0;
+                ULONG ti = DMA_TI_SRC_INC | DMA_TI_DEST_DREQ | DMA_TI_WAIT_RESP |
+                    (deviceContext->dmaDreq << DMA_TI_PERMAP_SHIFT) | DMA_TI_BURST_LENGTH_0;
 
                 TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INIT, "Build CBs for %d audio packets. CBs @ 0x%p (phys: 0x%08x) Packet size: %d, First chunk size: %d",
                     deviceContext->dmaNumPackets, deviceContext->dmaCb, deviceContext->dmaCbPa.LowPart, packetSize, packetFirstChunkSize
@@ -473,6 +523,7 @@ Return Value:
                     }
                 }
                 bufferConfigOut->DmaNumPackets = deviceContext->dmaNumPackets;
+                bufferConfigOut->PwmRange = deviceContext->pwmChannel1Config.Range;
                 bufferConfigOut->DmaPacketLinkInfo = deviceContext->dmaPacketLinkInfo;
                 bufferConfigOut->DmaPacketsInUse = &deviceContext->dmaPacketsInUse;
                 bufferConfigOut->DmaPacketsToPrime = &deviceContext->dmaPacketsToPrime;

@@ -33,6 +33,7 @@ typedef unsigned short USHORT;
 typedef unsigned int ULONG, UINT;
 typedef int LONG, NTSTATUS;
 typedef long long LONG64, LONGLONG;
+typedef unsigned long long ULONG64;
 typedef unsigned long long ULONGLONG, SIZE_T, ULONG_PTR;
 typedef void VOID, *PVOID;
 typedef const char *PCSTR;
@@ -58,6 +59,7 @@ typedef PVOID HANDLE;
 #define STATUS_INVALID_BUFFER_SIZE ((NTSTATUS)0xC0000206)
 #define STATUS_INVALID_DEVICE_STATE ((NTSTATUS)0xC0000184)
 #define STATUS_GRAPHICS_PRESENT_OCCLUDED ((NTSTATUS)0x401E0006)
+#define STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE ((NTSTATUS)0xC01E0342)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define D3DDDI_FLIPINTERVAL_IMMEDIATE 0
 #define DXGK_DIRTY_RECT_SLOTS 16
@@ -124,7 +126,8 @@ static BOOLEAN DxgkpBootLogHoldsDisplay(void) { return FALSE; }
 static NTSTATUS DxgkpAcquireSharedSurfaceSnapshot(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SNAPSHOT s) { (void)a; *s = Current; return STATUS_SUCCESS; }
 static void DxgkpReleaseSharedSurfaceSnapshot(PDXGKRNL_SHARED_SURFACE_SNAPSHOT s) { (void)s; }
 static NTSTATUS DxgkpCallMiniportShadowPresent(PDXGKRNL_ADAPTER a, DXGKARG_PRESENT_DISPLAYONLY *p, BOOLEAN *h) { (void)a; (void)p; MiniportPresents++; *h = FALSE; return STATUS_NOT_SUPPORTED; }
-static NTSTATUS DxgkpPresentDisplayOnlyToSharedPrimary(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SNAPSHOT s, DXGKARG_PRESENT_DISPLAYONLY *p) { (void)a; (void)s; (void)p; SharedPrimaryPresents++; return STATUS_SUCCESS; }
+static NTSTATUS DxgkpPresentDisplayOnlyToSharedPrimary(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SNAPSHOT s, DXGKARG_PRESENT_DISPLAYONLY *p, ULONG64 g) { (void)a; (void)s; (void)p; (void)g; SharedPrimaryPresents++; return STATUS_SUCCESS; }
+static ULONG64 DxgkVidPnGetCompositorGeneration(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID id) { (void)a; (void)id; return 0; }
 static NTSTATUS DxgkpBlitShadowToGop(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SNAPSHOT s, RECT *r) { (void)a; (void)s; (void)r; GopBlits++; return STATUS_SUCCESS; }
 static BOOLEAN DxgkPostDisplayCoreFirmwareScanout(BOOLEAN DisplayOnlyDriver, BOOLEAN VidPnCommitted) { return DisplayOnlyDriver || !VidPnCommitted; }
 static void DxgkPresentAccountFrame(PDXGKRNL_ADAPTER a, ULONG id) { (void)a; (void)id; }
@@ -152,7 +155,7 @@ static void Present(BOOLEAN Committed, BOOLEAN Headless, NTSTATUS Expected, int 
     Current.VidPnCommitted = Committed;
     Current.HeadlessDesktop = Headless;
     MiniportPresents = SharedPrimaryPresents = GopBlits = 0;
-    Status = DxgkpPresentSourceRects(&Adapter, NULL, 0, 0, &Rect, 1, NULL, 0, "test");
+    Status = DxgkpPresentSourceRects(&Adapter, 0, NULL, 0, 0, &Rect, 1, NULL, 0, 0, "test");
     if (Status != Expected || MiniportPresents != ExpectedPresents || SharedPrimaryPresents != ExpectedPresents)
     {
         printf("FAIL present committed=%d headless=%d: status 0x%08x miniport %d shared-primary %d gop %d\n",

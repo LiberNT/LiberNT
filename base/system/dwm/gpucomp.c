@@ -13,9 +13,21 @@
 #include "presenttrace.h"
 
 BOOL
+DwmGpuComposePrepare(void)
+{
+    return DwmD3dIsActive() || DwmD3dPrepare();
+}
+
+BOOL
+DwmGpuComposePreparing(void)
+{
+    return DwmD3dPreparing();
+}
+
+DWM_GPU_INITIALIZE_RESULT
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
-    return DwmD3dIsActive() || DwmD3dInitialize(Width, Height);
+    return DwmD3dInitialize(Width, Height);
 }
 
 BOOL

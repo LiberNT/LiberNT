@@ -162,12 +162,24 @@ int ShowConsoleStatus(VOID)
     HANDLE hConOut = GetStdHandle(STD_OUTPUT_HANDLE);
     CONSOLE_SCREEN_BUFFER_INFO csbi;
     DWORD dwKbdDelay, dwKbdSpeed;
+    BOOL bHaveInfo;
 
     ConPuts(StdOut, L"\n");
     UnderlinedResPrintf(StdOut, IDS_DEVICE_STATUS_HEADER, L"CON");
     ConPuts(StdOut, L"\n");
 
-    if (GetConsoleScreenBufferInfo(hConOut, &csbi))
+    bHaveInfo = GetConsoleScreenBufferInfo(hConOut, &csbi);
+    if (!bHaveInfo)
+    {
+        hConOut = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+        if (hConOut != INVALID_HANDLE_VALUE)
+        {
+            bHaveInfo = GetConsoleScreenBufferInfo(hConOut, &csbi);
+            CloseHandle(hConOut);
+        }
+    }
+    if (bHaveInfo)
     {
         ConResPrintf(StdOut, IDS_CONSOLE_STATUS_LINES, csbi.dwSize.Y);
         ConResPrintf(StdOut, IDS_CONSOLE_STATUS_COLS , csbi.dwSize.X);

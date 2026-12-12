@@ -3,7 +3,7 @@ Signature = "$Windows NT$"
 Class = System
 ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider = %LiberNT%
-DriverVer = 08/04/2026,1.0.0.0
+DriverVer = 06/21/2006,10.0.26100.1
 
 [ControlFlags]
 ExcludeFromSelect = *

@@ -32,6 +32,7 @@ Chrome.x86
 Firefox.x86
 
 [VCRedist.x64]
+DetectVCRuntime = x64
 Name = "Microsoft Visual C++ Redistributable (x64)"
 Url = "https://aka.ms/vc14/vc_redist.x64.exe"
 File = "vc_redist.x64.exe"
@@ -42,6 +43,7 @@ Signer = "Microsoft Corporation"
 DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64", "Installed"
 
 [VCRedist.x86]
+DetectVCRuntime = x86
 Name = "Microsoft Visual C++ Redistributable (x86)"
 Url = "https://aka.ms/vc14/vc_redist.x86.exe"
 File = "vc_redist.x86.exe"
@@ -97,6 +99,7 @@ Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
 
 [VCRedist.arm64]
+DetectVCRuntime = arm64
 Name = "Microsoft Visual C++ Redistributable (ARM64)"
 Url = "https://aka.ms/vc14/vc_redist.arm64.exe"
 File = "vc_redist.arm64.exe"

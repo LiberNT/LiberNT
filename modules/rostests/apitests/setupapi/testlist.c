@@ -19,6 +19,7 @@ extern void func_KmdfServiceSection(void);
 extern void func_PackageRootDevice(void);
 extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
+extern void func_DriverFilesNeedsSection(void);
 extern void func_DriverInfoDetailIds(void);
 extern void func_DriverPackageSignerScore(void);
 extern void func_DriverStoreDestination(void);
@@ -29,6 +30,7 @@ extern void func_DeviceRemoveVeto(void);
 extern void func_GenericButtonStart(void);
 extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
+extern void func_InboxDriverDate(void);
 extern void func_InterruptAffinityPolicy(void);
 extern void func_SetupDiGetActualModelsSection(void);
 extern void func_InvalidDeviceInfoSet(void);
@@ -81,6 +83,7 @@ const struct test winetest_testlist[] =
     { "PackageRootDevice", func_PackageRootDevice },
     { "DriverFeatureScore", func_DriverFeatureScore },
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
+    { "DriverFilesNeedsSection", func_DriverFilesNeedsSection },
     { "DriverInfoDetailIds", func_DriverInfoDetailIds },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
     { "DriverStoreDestination", func_DriverStoreDestination },
@@ -91,6 +94,7 @@ const struct test winetest_testlist[] =
     { "GenericButtonStart", func_GenericButtonStart },
     { "HostBridgeStart", func_HostBridgeStart },
     { "InboxClasses", func_InboxClasses },
+    { "InboxDriverDate", func_InboxDriverDate },
     { "InterruptAffinityPolicy", func_InterruptAffinityPolicy },
     { "SetupDiGetActualModelsSection", func_SetupDiGetActualModelsSection },
     { "InvalidDeviceInfoSet", func_InvalidDeviceInfoSet },

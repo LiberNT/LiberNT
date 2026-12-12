@@ -46,6 +46,7 @@ const char *RdpTestPassword(VOID);
 BOOL RdpTestStart(PRDP_TEST_SETUP Setup);
 VOID RdpTestEnd(PRDP_TEST_SETUP Setup);
 BOOL RdpTestAddUser(PCWSTR Name);
+BOOL RdpTestCreateJunction(PCWSTR Directory, PCWSTR NtTarget);
 BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser);
 BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);
 BOOL RdpClientStartSized(PRDP_CLIENT Client, const char *User, UINT32 Width, UINT32 Height);
