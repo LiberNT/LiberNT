@@ -10,6 +10,7 @@
 #include <win32k.h>
 #include "dcomposition.h"
 #include <libernt/dwmframe.h>
+#include <libernt/monitordpi.h>
 #include <libernt/usertouch.h>
 #include <libernt/wtssession.h>
 
@@ -865,7 +866,7 @@ NtUserCallTwoParam(
             break;
         }
 
-        case TWOPARAM_ROUTINE_ROS_SETMONITORDPI:
+        case ROS_SET_MONITOR_DPI:
         {
             PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
 

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/monitordpi.h>
 #include <tlhelp32.h>
 #include <strsafe.h>
 
@@ -53,8 +54,13 @@ static LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT3
 static DPI_AWARENESS_CONTEXT (WINAPI *pSetThreadDpiAwarenessContext)(DPI_AWARENESS_CONTEXT);
 
 static BOOL (WINAPI *pGetDpiForMonitorInternal)(HMONITOR, UINT, UINT *, UINT *);
-static BOOL (WINAPI *pLiberSetDpiForMonitor)(HMONITOR, UINT);
 static UINT (WINAPI *pGetDpiForWindow)(HWND);
+
+static BOOL
+SetMonitorScale(HMONITOR Monitor, UINT Dpi)
+{
+    return (BOOL)NtUserCallTwoParam((DWORD_PTR)Monitor, Dpi, ROS_SET_MONITOR_DPI);
+}
 
 static DISPLAYCONFIG_PATH_INFO DisplayPaths[2];
 static WCHAR DisplayNames[2][CCHDEVICENAME];
@@ -407,7 +413,7 @@ ChooseScales(UINT DpiA, UINT DpiB)
     {
         UINT Dpi = DisplayOf(&Set.Infos[Index]) == DISPLAY_A ? DpiA : DpiB;
 
-        ok(pLiberSetDpiForMonitor(Set.Handles[Index], Dpi), "%ls refused %u DPI: %lu\n", Set.Infos[Index].szDevice, Dpi,
+        ok(SetMonitorScale(Set.Handles[Index], Dpi), "%ls refused %u DPI: %lu\n", Set.Infos[Index].szDevice, Dpi,
            GetLastError());
     }
     PumpMessages();
@@ -520,9 +526,8 @@ RunSequence(LAYOUT *Layouts, ULONG Count, UINT DpiA, UINT DpiB)
     pSetDisplayConfig = (void *)GetProcAddress(User32, "SetDisplayConfig");
     pSetThreadDpiAwarenessContext = (void *)GetProcAddress(User32, "SetThreadDpiAwarenessContext");
     pGetDpiForMonitorInternal = (void *)GetProcAddress(User32, "GetDpiForMonitorInternal");
-    pLiberSetDpiForMonitor = (void *)GetProcAddress(User32, "LiberSetDpiForMonitor");
     pGetDpiForWindow = (void *)GetProcAddress(User32, "GetDpiForWindow");
-    if (DpiA != 0 && (!pGetDpiForMonitorInternal || !pLiberSetDpiForMonitor || !pGetDpiForWindow))
+    if (DpiA != 0 && (!pGetDpiForMonitorInternal || !is_reactos() || !pGetDpiForWindow))
     {
         skip("no way to choose a monitor's scale\n");
         return;

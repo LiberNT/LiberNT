@@ -277,7 +277,7 @@ add_executable(user32_apitest
     user32_apitest_1bpp.rc)
 target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
 
-target_link_libraries(user32_apitest wine ${PSEH_LIB})
+target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
 add_importlibs(user32_apitest advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
 add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)

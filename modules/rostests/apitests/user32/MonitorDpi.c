@@ -6,12 +6,18 @@
  */
 
 #include "precomp.h"
+#include <libernt/monitordpi.h>
 
 static BOOL (WINAPI *pGetDpiForMonitorInternal)(HMONITOR, UINT, UINT *, UINT *);
-static BOOL (WINAPI *pLiberSetDpiForMonitor)(HMONITOR, UINT);
 static DPI_AWARENESS_CONTEXT (WINAPI *pSetThreadDpiAwarenessContext)(DPI_AWARENESS_CONTEXT);
 static UINT (WINAPI *pGetDpiForSystem)(VOID);
 static UINT (WINAPI *pGetDpiForWindow)(HWND);
+
+static BOOL
+SetMonitorScale(HMONITOR Monitor, UINT Dpi)
+{
+    return (BOOL)NtUserCallTwoParam((DWORD_PTR)Monitor, Dpi, ROS_SET_MONITOR_DPI);
+}
 
 static UINT DpiChangedCount;
 static WPARAM DpiChangedWParam;
@@ -84,7 +90,7 @@ TestWindowDpi(HMONITOR Monitor, UINT Saved, UINT Chosen, UINT SystemDpi)
     ok(pGetDpiForWindow(Aware) == Saved, "a per-monitor-aware window has %u DPI on a %u DPI monitor\n", pGetDpiForWindow(Aware), Saved);
 
     DpiChangedCount = 0;
-    ok(pLiberSetDpiForMonitor(Monitor, Chosen), "choosing %u DPI failed: %lu\n", Chosen, GetLastError());
+    ok(SetMonitorScale(Monitor, Chosen), "choosing %u DPI failed: %lu\n", Chosen, GetLastError());
     ok(DpiChangedCount == 1, "the window was told %u times about the monitor's new scale\n", DpiChangedCount);
     ok(LOWORD(DpiChangedWParam) == Chosen && HIWORD(DpiChangedWParam) == Chosen,
        "WM_DPICHANGED gave %ux%u DPI, chose %u\n", LOWORD(DpiChangedWParam), HIWORD(DpiChangedWParam), Chosen);
@@ -97,13 +103,13 @@ TestWindowDpi(HMONITOR Monitor, UINT Saved, UINT Chosen, UINT SystemDpi)
     ok(pGetDpiForWindow(SystemAware) == SystemDpi, "a system-aware window has %u DPI\n", pGetDpiForWindow(SystemAware));
 
     DpiChangedCount = 0;
-    ok(pLiberSetDpiForMonitor(Monitor, Saved), "restoring %u DPI failed: %lu\n", Saved, GetLastError());
+    ok(SetMonitorScale(Monitor, Saved), "restoring %u DPI failed: %lu\n", Saved, GetLastError());
     ok(DpiChangedCount == 1 && LOWORD(DpiChangedWParam) == Saved,
        "restoring told the window %u times, last %u DPI\n", DpiChangedCount, LOWORD(DpiChangedWParam));
     ok(pGetDpiForWindow(Aware) == Saved, "the window has %u DPI after restoring %u\n", pGetDpiForWindow(Aware), Saved);
 
     DpiChangedCount = 0;
-    ok(pLiberSetDpiForMonitor(Monitor, Saved), "choosing the same %u DPI failed: %lu\n", Saved, GetLastError());
+    ok(SetMonitorScale(Monitor, Saved), "choosing the same %u DPI failed: %lu\n", Saved, GetLastError());
     ok(DpiChangedCount == 0, "the same scale told the window %u times\n", DpiChangedCount);
 
 Done:
@@ -192,7 +198,7 @@ TestMoveAcrossMonitors(VOID)
     Dpi[0] = CurrentMonitorDpi(Pair.Monitor[0]);
     SavedDpi = CurrentMonitorDpi(Pair.Monitor[1]);
     Dpi[1] = Dpi[0] == 144 ? 120 : 144;
-    ok(pLiberSetDpiForMonitor(Pair.Monitor[1], Dpi[1]), "choosing %u DPI for the second monitor failed\n", Dpi[1]);
+    ok(SetMonitorScale(Pair.Monitor[1], Dpi[1]), "choosing %u DPI for the second monitor failed\n", Dpi[1]);
 
     Class.lpfnWndProc = DpiWndProc;
     Class.hInstance = GetModuleHandleW(NULL);
@@ -227,7 +233,7 @@ Done:
     if (Aware)
         DestroyWindow(Aware);
     UnregisterClassW(L"MonitorDpiTest", GetModuleHandleW(NULL));
-    ok(pLiberSetDpiForMonitor(Pair.Monitor[1], SavedDpi), "restoring %u DPI failed\n", SavedDpi);
+    ok(SetMonitorScale(Pair.Monitor[1], SavedDpi), "restoring %u DPI failed\n", SavedDpi);
     if (Resized)
         ok(ChangeDisplaySettingsExW(Pair.Device[1], &SavedMode, NULL, 0, NULL) == DISP_CHANGE_SUCCESSFUL,
            "restoring the resolution of %ls failed\n", Pair.Device[1]);
@@ -241,7 +247,6 @@ START_TEST(MonitorDpi)
     UINT SystemDpi, Saved, Chosen;
 
     pGetDpiForMonitorInternal = (void *)GetProcAddress(User32, "GetDpiForMonitorInternal");
-    pLiberSetDpiForMonitor = (void *)GetProcAddress(User32, "LiberSetDpiForMonitor");
     pSetThreadDpiAwarenessContext = (void *)GetProcAddress(User32, "SetThreadDpiAwarenessContext");
     pGetDpiForSystem = (void *)GetProcAddress(User32, "GetDpiForSystem");
     pGetDpiForWindow = (void *)GetProcAddress(User32, "GetDpiForWindow");
@@ -250,11 +255,12 @@ START_TEST(MonitorDpi)
         skip("no monitor DPI query\n");
         return;
     }
+    ok(GetProcAddress(User32, "LiberSetDpiForMonitor") == NULL, "user32 exports a function Windows does not have\n");
     SystemDpi = pGetDpiForSystem();
     ok(MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) == SystemDpi, "a system-aware caller does not get the system DPI\n");
     if (SystemDpi == USER_DEFAULT_SCREEN_DPI)
         ok(MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_UNAWARE) == USER_DEFAULT_SCREEN_DPI, "an unaware caller does not get 96\n");
-    if (!pLiberSetDpiForMonitor)
+    if (!is_reactos())
     {
         skip("no way to choose a monitor's scale\n");
         return;
@@ -263,20 +269,20 @@ START_TEST(MonitorDpi)
     Saved = CurrentMonitorDpi(Monitor);
     Chosen = Saved == 144 ? 120 : 144;
     SetLastError(0xdeadbeef);
-    ok(!pLiberSetDpiForMonitor(NULL, Chosen), "a scale was set on no monitor\n");
+    ok(!SetMonitorScale(NULL, Chosen), "a scale was set on no monitor\n");
     SetLastError(0xdeadbeef);
-    ok(!pLiberSetDpiForMonitor(Monitor, 10), "a DPI of 10 was accepted\n");
+    ok(!SetMonitorScale(Monitor, 10), "a DPI of 10 was accepted\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "a DPI of 10 failed with %lu\n", GetLastError());
     ok(CurrentMonitorDpi(Monitor) == Saved, "a refused scale changed the monitor's DPI\n");
 
-    ok(pLiberSetDpiForMonitor(Monitor, Chosen), "choosing %u DPI failed: %lu\n", Chosen, GetLastError());
+    ok(SetMonitorScale(Monitor, Chosen), "choosing %u DPI failed: %lu\n", Chosen, GetLastError());
     ok(CurrentMonitorDpi(Monitor) == Chosen, "a per-monitor-aware caller gets %u DPI, chose %u\n", CurrentMonitorDpi(Monitor), Chosen);
     ok(MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) == SystemDpi, "a system-aware caller sees the monitor's own DPI\n");
     if (SystemDpi == USER_DEFAULT_SCREEN_DPI)
         ok(MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_UNAWARE) == USER_DEFAULT_SCREEN_DPI, "an unaware caller sees the monitor's own DPI\n");
     ok(pGetDpiForSystem() == SystemDpi, "the system DPI followed one monitor's scale\n");
 
-    ok(pLiberSetDpiForMonitor(Monitor, Saved), "restoring %u DPI failed: %lu\n", Saved, GetLastError());
+    ok(SetMonitorScale(Monitor, Saved), "restoring %u DPI failed: %lu\n", Saved, GetLastError());
     ok(CurrentMonitorDpi(Monitor) == Saved, "the monitor kept %u DPI after restoring %u\n", CurrentMonitorDpi(Monitor), Saved);
 
     TestWindowDpi(Monitor, Saved, Chosen, SystemDpi);

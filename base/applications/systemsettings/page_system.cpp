@@ -14,6 +14,10 @@
 #include <winioctl.h>
 #include <ntddvdeo.h>
 #include <algorithm>
+extern "C"
+{
+#include <libernt/monitordpi.h>
+}
 
 #define WINDOWS_NT_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
 
@@ -562,8 +566,6 @@ PlaceDisplay(UINT number, LONG x, LONG y)
 
 static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
 
-extern "C" BOOL WINAPI LiberSetDpiForMonitor(HMONITOR Monitor, UINT Dpi);
-
 static BOOL CALLBACK
 FindDisplayMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM param)
 {
@@ -609,7 +611,7 @@ SetDisplayScale(const std::wstring &name, UINT percent)
     {
         return ERROR_INVALID_PARAMETER;
     }
-    if (!LiberSetDpiForMonitor(monitor, (UINT)MulDiv(96, (int)percent, 100)))
+    if (!NtUserCallTwoParam((DWORD_PTR)monitor, (DWORD_PTR)MulDiv(96, (int)percent, 100), ROS_SET_MONITOR_DPI))
         return (LONG)GetLastError();
     return ERROR_SUCCESS;
 }

@@ -69,7 +69,6 @@ NtUserCallTwoParam(DWORD_PTR Param1, DWORD_PTR Param2, DWORD Routine);
 
 #define HWND_ROUTINE_ROS_ENABLENCDPISCALING 0x1010
 #define TWOPARAM_ROUTINE_ROS_GETMONITORDPI 0x1011
-#define TWOPARAM_ROUTINE_ROS_SETMONITORDPI 0x1012
 #define HWND_ROUTINE_ROS_GETWINDOWDPI 0x1013
 
 static volatile LONG DpiCacheContextSlot = TLS_OUT_OF_INDEXES;
@@ -619,13 +618,6 @@ GetDpiForMonitorInternal(_In_ HMONITOR Monitor, _In_ UINT Type, _Out_ UINT *DpiX
     *DpiX = Dpi;
     *DpiY = Dpi;
     return TRUE;
-}
-
-BOOL
-WINAPI
-LiberSetDpiForMonitor(_In_ HMONITOR Monitor, _In_ UINT Dpi)
-{
-    return (BOOL)NtUserCallTwoParam((DWORD_PTR)Monitor, Dpi, TWOPARAM_ROUTINE_ROS_SETMONITORDPI);
 }
 
 static INT
