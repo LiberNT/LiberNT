@@ -57,17 +57,22 @@ static SOCKET WINAPI TestWSASocket(int af, int type, int protocol,
 static int WINAPI TestCloseSocket(SOCKET Socket)
 {
     UINT Index;
+    int Result;
 
     SocketCloseCalls++;
-    for (Index = 0; Index < TRACKED_SOCKETS; Index++)
+    Result = closesocket(Socket);
+    if (Result == 0)
     {
-        if (CreatedSockets[Index] == Socket && !ClosedSockets[Index])
+        for (Index = 0; Index < TRACKED_SOCKETS; Index++)
         {
-            ClosedSockets[Index] = TRUE;
-            break;
+            if (CreatedSockets[Index] == Socket && !ClosedSockets[Index])
+            {
+                ClosedSockets[Index] = TRUE;
+                break;
+            }
         }
     }
-    return closesocket(Socket);
+    return Result;
 }
 
 static int WINAPI TestWSAIoctl(SOCKET s, DWORD dwIoControlCode,
