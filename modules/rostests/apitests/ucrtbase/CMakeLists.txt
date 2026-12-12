@@ -25,6 +25,10 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    ctype_l_alnum_blank.c
+    ctype_l_print_xdigit.c
+    ctype_l_mask_lead.c
+    ctype_legacy.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
