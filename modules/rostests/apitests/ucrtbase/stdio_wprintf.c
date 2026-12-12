@@ -12,13 +12,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <wchar.h>
-
-typedef struct
-{
-    int Saved;
-    int Capture;
-    int Setup;
-} OUTPUT_REDIRECT;
+#include "stdio_printf_testlib.h"
 
 static int __cdecl CallVWprintf(const wchar_t *Format, ...)
 {
@@ -29,53 +23,6 @@ static int __cdecl CallVWprintf(const wchar_t *Format, ...)
     Result = vwprintf(Format, Arguments);
     va_end(Arguments);
     return Result;
-}
-
-static OUTPUT_REDIRECT BeginOutput(const char *Path)
-{
-    OUTPUT_REDIRECT Redirect = { -1, -1, 0 };
-    int Mode = _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY;
-
-    _unlink(Path);
-    Redirect.Capture = _open(Path, Mode, 0666);
-    if (Redirect.Capture >= 0 && fflush(stdout) == 0)
-    {
-        Redirect.Saved = _dup(_fileno(stdout));
-        if (Redirect.Saved >= 0 && _dup2(Redirect.Capture, _fileno(stdout)) == 0)
-        {
-            _close(Redirect.Capture);
-            Redirect.Capture = -1;
-            Redirect.Setup = 1;
-        }
-    }
-    return Redirect;
-}
-
-static void EndOutput(OUTPUT_REDIRECT *Redirect)
-{
-    fflush(stdout);
-    if (Redirect->Saved >= 0)
-    {
-        _dup2(Redirect->Saved, _fileno(stdout));
-        _close(Redirect->Saved);
-    }
-    clearerr(stdout);
-    if (Redirect->Capture >= 0)
-        _close(Redirect->Capture);
-}
-
-static int ReadCaptured(const char *Path, unsigned char *Output, size_t Capacity)
-{
-    int Fd = _open(Path, _O_RDONLY | _O_BINARY);
-    int Count = -1;
-
-    if (Fd >= 0)
-    {
-        Count = _read(Fd, Output, (unsigned int)Capacity);
-        _close(Fd);
-    }
-    _unlink(Path);
-    return Count;
 }
 
 static size_t WideBytes(wchar_t const *Text, unsigned char *Output)
@@ -90,16 +37,19 @@ static size_t WideBytes(wchar_t const *Text, unsigned char *Output)
     }
     return Count;
 }
-
 START_TEST(stdio_wprintf)
 {
-    OUTPUT_REDIRECT Redirect;
+    STDIO_PRINTF_REDIRECT Redirect = { -1, -1, 0, 0, 1 };
+    char Path[MAX_PATH];
     unsigned char Output[256] = { 1 };
     unsigned char Expected[256];
     size_t ExpectedCount = 0;
     int Results[5] = { -99, -99, -99, -99, -99 };
     int Errnos[5] = { -99, -99, -99, -99, -99 };
-    int Count;
+    char *SavedLocale = SaveNumericLocale();
+    int LocaleSet = SavedLocale && setlocale(LC_NUMERIC, "C") != NULL;
+    int LocaleRestored = 1;
+    int Count = -1;
     int i;
 
     ExpectedCount += WideBytes(L"plain", Expected + ExpectedCount);
@@ -108,27 +58,44 @@ START_TEST(stdio_wprintf)
     ExpectedCount += WideBytes(L"1.23", Expected + ExpectedCount);
     ExpectedCount += WideBytes(L"-1234567890123", Expected + ExpectedCount);
 
-    Redirect = BeginOutput("ucrtbase-wprintf.bin");
-    errno = 7;
-    Results[0] = wprintf(L"plain");
-    Errnos[0] = errno;
-    errno = 7;
-    // cppcheck-suppress invalidPrintfArgType_uint
-    Results[1] = wprintf(L"%ls|%d|%u|%x|%lc|%%", L"abc", -12, 12u, 42, L'Q');
-    Errnos[1] = errno;
-    errno = 7;
-    Results[2] = CallVWprintf(L"%05d|%.3ls", -7, L"abcdef");
-    Errnos[2] = errno;
-    errno = 7;
-    Results[3] = wprintf(L"%.2f", 1.234);
-    Errnos[3] = errno;
-    errno = 7;
-    Results[4] = wprintf(L"%I64d", (long long)-1234567890123LL);
-    Errnos[4] = errno;
-    EndOutput(&Redirect);
-    Count = ReadCaptured("ucrtbase-wprintf.bin", Output, sizeof(Output));
+    ok(LocaleSet, "wide printf numeric locale setup failed\n");
+    if (CreateStdioPrintfPath(Path, sizeof(Path), "wide"))
+    {
+        Redirect = BeginPrintfOutput(Path);
+        if (LocaleSet && Redirect.Setup)
+        {
+            errno = 7;
+            Results[0] = wprintf(L"plain");
+            Errnos[0] = errno;
+            errno = 7;
+            // cppcheck-suppress invalidPrintfArgType_uint
+            Results[1] = wprintf(L"%ls|%d|%u|%x|%lc|%%", L"abc", -12, 12u, 42, L'Q');
+            Errnos[1] = errno;
+            errno = 7;
+            Results[2] = CallVWprintf(L"%05d|%.3ls", -7, L"abcdef");
+            Errnos[2] = errno;
+            errno = 7;
+            Results[3] = wprintf(L"%.2f", 1.234);
+            Errnos[3] = errno;
+            errno = 7;
+            Results[4] = wprintf(L"%I64d", (long long)-1234567890123LL);
+            Errnos[4] = errno;
+        }
+        EndPrintfOutput(&Redirect);
+        if (Redirect.Setup && Redirect.FlushOk)
+            Count = ReadPrintfCapture(Path, Output, sizeof(Output));
+        _unlink(Path);
+    }
+    if (SavedLocale)
+    {
+        LocaleRestored = RestoreNumericLocale(SavedLocale);
+        free(SavedLocale);
+    }
+    ok(LocaleRestored, "wide printf numeric locale restoration failed\n");
 
     ok(Redirect.Setup == 1, "wide printf output setup failed\n");
+    ok(Redirect.FlushOk, "wide printf output flush failed\n");
+    ok(Redirect.RestoreOk, "wide printf stdout restoration failed\n");
     ok(Count == (int)ExpectedCount, "wide printf count %d expected %u\n", Count, (unsigned)ExpectedCount);
     if (Count == (int)ExpectedCount)
         ok(memcmp(Output, Expected, ExpectedCount) == 0, "wide printf bytes differ\n");
