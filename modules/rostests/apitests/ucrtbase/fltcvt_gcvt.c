@@ -8,11 +8,49 @@
 #include <apitest.h>
 
 #include <errno.h>
+#include <locale.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef char *(__cdecl *PFN_GCVT)(double, int, char *);
 
 static PFN_GCVT p_gcvt;
+
+static char *SaveNumericLocale(void)
+{
+    const char *Current = setlocale(LC_NUMERIC, NULL);
+    char *Copy;
+
+    if (!Current)
+        return NULL;
+    Copy = malloc(strlen(Current) + 1);
+    if (Copy)
+        strcpy(Copy, Current);
+    return Copy;
+}
+
+static int RestoreNumericLocale(const char *Saved)
+{
+    return setlocale(LC_NUMERIC, Saved) != NULL;
+}
+
+static void CopyBounded(const char *Input, char *Output, size_t OutputSize)
+{
+    size_t i;
+
+    if (!OutputSize)
+        return;
+    for (i = 0; i + 1 < OutputSize; ++i)
+    {
+        Output[i] = Input[i];
+        if (!Input[i])
+        {
+            ++i;
+            break;
+        }
+    }
+    Output[i < OutputSize ? i : OutputSize - 1] = '\0';
+}
 
 typedef struct _GCVT_CASE {
     double Value;
@@ -80,24 +118,51 @@ static const GCVT_CASE Cases[] =
 START_TEST(fltcvt_gcvt)
 {
     HMODULE Msvcrt = GetModuleHandleA("ucrtbase.dll");
+    char *SavedLocale = SaveNumericLocale();
+    int NumericLocaleSet = 0;
 
     p_gcvt = (PFN_GCVT)GetProcAddress(Msvcrt, "_gcvt");
     ok(p_gcvt != NULL, "_gcvt is not exported\n");
-    if (!p_gcvt)
-        return;
-
-    for (unsigned int i = 0; i < ARRAY_SIZE(Cases); i++)
+    ok(SavedLocale != NULL, "failed to save the incoming LC_NUMERIC locale\n");
+    if (SavedLocale)
     {
-        char Buffer[256];
-        char *Result;
+        NumericLocaleSet = setlocale(LC_NUMERIC, "C") != NULL;
+        ok(NumericLocaleSet, "C numeric locale selection failed\n");
+    }
+    if (p_gcvt && SavedLocale && NumericLocaleSet)
+    {
+        for (unsigned int i = 0; i < ARRAY_SIZE(Cases); i++)
+        {
+            char Buffer[256];
+            char Display[32];
+            char *Result;
+            size_t ExpectedLength = strlen(Cases[i].Expected);
+            int Terminated;
 
-        memset(Buffer, 'X', sizeof(Buffer));
-        errno = 0;
-        Result = p_gcvt(Cases[i].Value, Cases[i].Digits, Buffer);
-        trace("case %u result <%s> expected <%s>\n",
-              i + 1, Result ? Buffer : "<null>", Cases[i].Expected);
-        ok(Result == Buffer && strcmp(Buffer, Cases[i].Expected) == 0,
-           "case %u result <%s>, expected <%s>\n",
-           i + 1, Result ? Buffer : "<null>", Cases[i].Expected);
+            memset(Buffer, 'X', sizeof(Buffer));
+            errno = 0;
+            Result = p_gcvt(Cases[i].Value, Cases[i].Digits, Buffer);
+            CopyBounded(Buffer, Display, sizeof(Display));
+            Terminated = Result == Buffer && Buffer[ExpectedLength] == '\0';
+            ok(Result == Buffer, "case %u returned %p, expected %p\n",
+               i + 1, Result, Buffer);
+            ok(Terminated, "case %u result terminator missing at length %u\n",
+               i + 1, (unsigned int)ExpectedLength);
+            if (Terminated)
+            {
+                ok(strcmp(Buffer, Cases[i].Expected) == 0,
+                   "case %u result <%s>, expected <%s>\n",
+                   i + 1, Display, Cases[i].Expected);
+            }
+            else
+            {
+                trace("case %u unterminated result prefix <%s>\n", i + 1, Display);
+            }
+        }
+    }
+    if (SavedLocale)
+    {
+        ok(RestoreNumericLocale(SavedLocale), "incoming LC_NUMERIC locale restoration failed\n");
+        free(SavedLocale);
     }
 }

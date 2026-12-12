@@ -106,14 +106,16 @@ static void CheckFcvt(PFN_FCVT p_fcvt, unsigned int CaseNumber, double Value, in
 {
     int DecimalPoint = -999;
     int Sign = -999;
+    int Error;
     char *Result;
 
     errno = 0;
     Result = p_fcvt(Value, Digits, &DecimalPoint, &Sign);
+    Error = errno;
     ok(Result != NULL && strcmp(Result, Expected) == 0 &&
-       DecimalPoint == ExpectedDecimalPoint && Sign == ExpectedSign && errno == 0,
+       DecimalPoint == ExpectedDecimalPoint && Sign == ExpectedSign && Error == 0,
        "case %u result <%s> decpt %d sign %d errno %d, expected <%s> decpt %d sign %d\n",
-       CaseNumber, Result ? Result : "<null>", DecimalPoint, Sign, errno,
+       CaseNumber, Result ? Result : "<null>", DecimalPoint, Sign, Error,
        Expected, ExpectedDecimalPoint, ExpectedSign);
 }
 
