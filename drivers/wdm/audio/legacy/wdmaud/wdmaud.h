@@ -28,6 +28,8 @@ typedef struct
 typedef struct
 {
     HANDLE Handle;
+    PFILE_OBJECT FileObject; /* referenced, NULL for a mixer */
+    ACCESS_MASK GrantedAccess;
     SOUND_DEVICE_TYPE Type;
     ULONG DeviceIndex;
     ULONG FilterId;
@@ -38,7 +40,7 @@ typedef struct
 typedef struct
 {
     LIST_ENTRY Entry;
-    HANDLE hProcess;
+    PEPROCESS Process; /* referenced */
     ULONG NumPins;
     WDMAUD_HANDLE * hPins;
 
@@ -231,7 +233,8 @@ NTAPI
 WdmAudGetPosition(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_ PWDMAUD_DEVICE_INFO DeviceInfo);
+    _In_ PWDMAUD_DEVICE_INFO DeviceInfo,
+    _In_ PWDMAUD_CLIENT ClientInfo);
 
 NTSTATUS
 NTAPI
@@ -290,8 +293,16 @@ NTAPI
 WdmAudWaveInitialize(
     IN PDEVICE_OBJECT DeviceObject);
 
+PFILE_OBJECT
+ReferencePin(
+    IN  PDEVICE_OBJECT DeviceObject,
+    IN  PWDMAUD_CLIENT ClientInfo,
+    IN  HANDLE PinHandle,
+    OUT PACCESS_MASK GrantedAccess OPTIONAL);
+
 NTSTATUS
 InsertPinHandle(
+    IN  PWDMAUD_DEVICE_EXTENSION DeviceExtension,
     IN  PWDMAUD_CLIENT ClientInfo,
     IN  ULONG FilterId,
     IN  ULONG PinId,
