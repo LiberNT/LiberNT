@@ -25,6 +25,7 @@ list(APPEND SOURCE
     TrayChevron.c
     TrayPanelFullScreen.c
     VolumeOsd.c
+    ZoomedWorkArea.c
     testlist.c)
 
 add_executable(explorer_apitest ${SOURCE})

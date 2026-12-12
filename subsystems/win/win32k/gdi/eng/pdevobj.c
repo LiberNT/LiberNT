@@ -1199,6 +1199,9 @@ PDEVOBJ_bDetachDisplay(
             SwitchPointer(&ppdevGlobal->ppalSurf, &ppdevSwap->ppalSurf);
             ppdevGlobal->dwAccelerationLevel = ppdevSwap->dwAccelerationLevel;
             ppdevSwap->dwAccelerationLevel = 0;
+            /* A desktop of one display starts at its display */
+            ppdevGlobal->ptlOrigion.x = 0;
+            ppdevGlobal->ptlOrigion.y = 0;
             ASSERT(ppdevSwap->pGraphicsDevice == NULL);
             PDEVOBJ_vReference(ppdevGlobal);
             pmdevNew->dev[0].ppdev = ppdevGlobal;

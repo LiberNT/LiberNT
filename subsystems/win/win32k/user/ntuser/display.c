@@ -1312,7 +1312,7 @@ UserDisplayModeCurrent(
 static BOOL
 UserChangeDisplayTopology(
     _In_opt_ PUNICODE_STRING pustrDevice,
-    _In_ PDEVMODEW pdm,
+    _Inout_ PDEVMODEW pdm,
     _In_ DWORD flags,
     _Out_ PLONG plResult)
 {
@@ -1342,6 +1342,12 @@ UserChangeDisplayTopology(
     {
         PDEVOBJ_vRelease(ppdev);
         return FALSE;
+    }
+    if (!bDetach && bOnDesktop && !(pdm->dmFields & DM_POSITION) && ppdev->pdmwDev != NULL &&
+        (ppdev->pdmwDev->dmFields & DM_POSITION))
+    {
+        pdm->dmPosition = ppdev->pdmwDev->dmPosition;
+        pdm->dmFields |= DM_POSITION;
     }
 
     if (bDetach)
@@ -1749,6 +1755,10 @@ UserNotifyDisplayChange(
 
     if (gpDisplaySession)
         UserForEachSessionDesktop(gpDisplaySession, co_UserResizeDesktopForDisplayChange);
+
+    /* FIXME: the spot Windows gives a pointer whose display is gone is unknown, it goes to the nearest display */
+    if (UserMonitorFromPoint(gpsi->ptCursor, MONITOR_DEFAULTTONULL) == NULL)
+        UserSetCursorPos(gpsi->ptCursor.x, gpsi->ptCursor.y, 0, 0, FALSE);
 
     /* Send WM_DISPLAYCHANGE to all toplevel windows */
     UserSendNotifyMessage(HWND_BROADCAST,
