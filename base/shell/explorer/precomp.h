@@ -82,6 +82,8 @@ ShellScaleForDpi(INT Value)
     return MulDiv(Value, dpi, 96);
 }
 
+#include "desktoplayout.h"
+
 static inline BOOL
 ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL, BOOL *glyphOnly = NULL)
 {

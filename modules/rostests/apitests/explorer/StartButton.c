@@ -8,6 +8,56 @@
 #include <apitest.h>
 #include <windows.h>
 #include <uxtheme.h>
+#include "../../../../base/shell/explorer/desktoplayout.h"
+
+static VOID TestClockFont(BOOL Light, INT Dpi)
+{
+    LOGFONTW Face;
+    SIZE Extent;
+    HDC Dc = CreateCompatibleDC(NULL);
+    HFONT Font, Old;
+    INT Height = MulDiv(12, Dpi, 96);
+
+    ok(!!Dc, "Could not create clock DC\n");
+    if (!Dc)
+        return;
+    Font = ShellCreateClockFont(Height, Light);
+    ok(!!Font, "Could not create clock font at %d DPI\n", Dpi);
+    if (Font)
+    {
+        if (GetObjectW(Font, sizeof(Face), &Face) == sizeof(Face))
+        {
+            ok_eq_int(Face.lfHeight, -Height);
+            ok_eq_int(Face.lfWeight, FW_NORMAL);
+            ok_eq_int(Face.lfQuality, Light ? DEFAULT_QUALITY : ANTIALIASED_QUALITY);
+        }
+        else
+            ok(0, "Could not read the clock font\n");
+        Old = SelectObject(Dc, Font);
+        ok(!!Old, "Could not select the clock font\n");
+        if (Old)
+        {
+            BOOL Measured = GetTextExtentPoint32W(Dc, L"12/12/2026", 10, &Extent);
+            ok(Measured && Extent.cx > 0 && Extent.cy > 0 && 2 * Extent.cy <= MulDiv(40, Dpi, 96),
+               "Two clock lines do not fit at %d DPI\n", Dpi);
+            SelectObject(Dc, Old);
+        }
+        ok(DeleteObject(Font), "The clock font remained selected\n");
+    }
+    DeleteDC(Dc);
+}
+
+START_TEST(ClockFont)
+{
+    static const INT Dpi[] = {96, 120, 144, 192};
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Dpi); ++i)
+    {
+        TestClockFont(TRUE, Dpi[i]);
+        TestClockFont(FALSE, Dpi[i]);
+    }
+}
 
 START_TEST(StartButton)
 {

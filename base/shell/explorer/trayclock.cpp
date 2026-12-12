@@ -209,30 +209,22 @@ CTrayClockWnd::~CTrayClockWnd()
 
 LRESULT CTrayClockWnd::OnThemeChanged()
 {
-    LOGFONTW clockFont;
-    HTHEME clockTheme;
-    HFONT hFont;
+    HTHEME clockTheme = OpenThemeData(m_hWnd, L"Clock");
+    BOOL light = ShellTaskbarIsLight();
 
-    clockTheme = OpenThemeData(m_hWnd, L"Clock");
-
+    textColor = ::GetSysColor(COLOR_BTNTEXT);
     if (clockTheme)
     {
-        GetThemeFont(clockTheme, NULL, CLP_TIME, 0, TMT_FONT, &clockFont);
-
-        clockFont.lfQuality = ANTIALIASED_QUALITY;
-        hFont = CreateFontIndirectW(&clockFont);
-
         GetThemeColor(clockTheme, CLP_TIME, 0, TMT_TEXTCOLOR, &textColor);
-        if (ShellTaskbarIsLight())
-            textColor = RGB(25, 25, 25);
-
-        if (this->hFont != NULL)
-            DeleteObject(this->hFont);
-
-        SetFont(hFont, FALSE);
-
         CloseThemeData(clockTheme);
     }
+    if (light)
+        textColor = RGB(25, 25, 25);
+
+    if (hThemedFont)
+        DeleteObject(hThemedFont);
+    hThemedFont = IsThemeActive() ? ShellCreateClockFont(ShellScaleForDpi(12), light) : NULL;
+    LinesMeasured = MeasureLines();
 
     return TRUE;
 }
@@ -258,8 +250,9 @@ BOOL CTrayClockWnd::MeasureLines()
     hDC = GetDC();
     if (hDC != NULL)
     {
-        if (hFont)
-            hPrevFont = (HFONT) SelectObject(hDC, GetClockFont());
+        HFONT clockFont = GetClockFont();
+        if (clockFont)
+            hPrevFont = (HFONT) SelectObject(hDC, clockFont);
 
         for (i = 0; i < CLOCKWND_FORMAT_COUNT && bRet; i++)
         {
@@ -272,7 +265,7 @@ BOOL CTrayClockWnd::MeasureLines()
             }
         }
 
-        if (hFont)
+        if (hPrevFont)
             SelectObject(hDC, hPrevFont);
 
         ReleaseDC(hDC);
@@ -753,19 +746,7 @@ VOID CTrayClockWnd::SetFont(IN HFONT hNewFont, IN BOOL bRedraw)
 
 HFONT CTrayClockWnd::GetClockFont()
 {
-    if (IsThemeActive())
-    {
-        if (!hThemedFont)
-        {
-            hThemedFont = CreateFontW(-ShellScaleForDpi(12), 0, 0, 0, FW_NORMAL,
-                                      FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        }
-        if (hThemedFont)
-            return hThemedFont;
-    }
-    return hFont;
+    return hThemedFont ? hThemedFont : hFont;
 }
 
 LRESULT CTrayClockWnd::DrawBackground(HDC hdc)
