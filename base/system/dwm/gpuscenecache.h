@@ -209,6 +209,24 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
     return DwmGpuDamageBounds(Bounds, Space->Width, Space->Height, Left, Top, Right, Bottom);
 }
 
+static inline LONGLONG
+DwmGpuOccluderHiddenArea(const DWM_WIN *Windows, ULONG Index,
+                         const DWM_GPU_SCENE_SPACE *Space, const RECT *Visible)
+{
+    LONGLONG Hidden = 0;
+    ULONG Lower;
+
+    for (Lower = 0; Lower < Index; ++Lower)
+    {
+        RECT Bounds, Overlap;
+
+        if (DwmGpuSceneWindowBounds(&Windows[Lower], Space, FALSE, &Bounds) &&
+            IntersectRect(&Overlap, &Bounds, Visible))
+            Hidden += (LONGLONG)(Overlap.right - Overlap.left) * (Overlap.bottom - Overlap.top);
+    }
+    return Hidden;
+}
+
 static inline void
 DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
                       const DWM_GPU_SCENE_SPACE *Space, RECT *Occlusion)

@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AddAccountMembership.c
+    DefaultAppPage.c
     RemoteDesktopPage.c
     SettingsChoiceCommit.c
     SettingsColdFocus.c

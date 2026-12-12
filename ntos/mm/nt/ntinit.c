@@ -682,6 +682,7 @@ MiInitializePhase0(
      * leaving it zero makes them select minimum-memory limits. */
     MmWriteableSharedUserData->NumberOfPhysicalPages =
         (ULONG)min((ULONGLONG)MmNumberOfPhysicalPages, (ULONGLONG)MAXULONG);
+    MmWriteableSharedUserData->FullNumberOfPhysicalPages = MmNumberOfPhysicalPages;
 
     MmWriteableSharedUserData->LargePageMinimum = MiSystem.Arch->SupportsLargePages
         ? (ULONG)MiSystem.Arch->LargePageSize : 0;

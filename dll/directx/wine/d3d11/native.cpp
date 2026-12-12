@@ -7291,6 +7291,9 @@ void STDMETHODCALLTYPE NativeContext::Begin(ID3D11Asynchronous *async)
         D3D10DDI_HQUERY none = {};
         device->functions.pfnSetPredication(device->driver_device, none, predicate_value);
     }
+    /* Begin on a query that has begun restarts it; the driver would count both */
+    if (query->active && device->functions.pfnQueryEnd)
+        device->functions.pfnQueryEnd(device->driver_device, query->handle);
     query->active = true;
     device->functions.pfnQueryBegin(device->driver_device, query->handle);
 }
@@ -7308,6 +7311,8 @@ void STDMETHODCALLTYPE NativeContext::End(ID3D11Asynchronous *async)
     NativeQuery *query = static_cast<NativeQuery *>(static_cast<ID3D11Query *>(async));
     if (query->device != device) return;
     NativeLock guard(device);
+    /* End without Begin never reaches the driver for a query that counts between the two */
+    if (!query->active && query->desc.Query != D3D11_QUERY_EVENT && query->desc.Query != D3D11_QUERY_TIMESTAMP) return;
     device->functions.pfnQueryEnd(device->driver_device, query->handle);
     query->ended = true;
     query->pending_polls = 0;
@@ -7649,7 +7654,7 @@ public:
             RestoreWindow(&windowed_rect);
             fullscreen_desc.Windowed = TRUE;
         }
-        if (target) { target->Release(); target = NULL; }
+        if (target) { target->ReleaseOwnership(); target->Release(); target = NULL; }
         if (factory) { factory->Release(); factory = NULL; }
     }
     HRESULT AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested);
@@ -7767,8 +7772,9 @@ public:
         else
         {
             if (!fullscreen) { output->Release(); output = NULL; }
-            if (target) target->Release();
+            if (target) { target->ReleaseOwnership(); target->Release(); }
             target = output;
+            if (target) target->TakeOwnership(static_cast<IDXGIDevice4 *>(device), TRUE);
         }
         InterlockedExchange(&in_set_fullscreen_state, 0);
         return hr;

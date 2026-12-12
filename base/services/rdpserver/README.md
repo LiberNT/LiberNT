@@ -91,7 +91,9 @@ transfer_root=C:\
 ```
 
 `transfer_root` enables file transfers below that local directory after
-authentication. Leave it out to disable transfers.
+authentication. Leave it out to disable transfers. A transfer acts as the
+connected user, with that user's access to the files; the test controller's
+transfers act as the service.
 
 Authentication, the first frame and disconnects are logged as `RDPTEST`
 lines on the kernel debugger and on stdout. An idle server captures nothing;

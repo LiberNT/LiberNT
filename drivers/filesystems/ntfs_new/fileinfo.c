@@ -3267,6 +3267,16 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         return Status;
     }
 
+    if ((IrpSp->Parameters.SetFile.FileInformationClass == FileEndOfFileInformation ||
+         IrpSp->Parameters.SetFile.FileInformationClass == FileAllocationInformation) &&
+        FileCB->StreamCB)
+    {
+        Status = FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
+        ASSERT(Status != STATUS_PENDING);
+        if (Status != STATUS_SUCCESS)
+            goto Complete;
+    }
+
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     ResourceAcquired = TRUE;

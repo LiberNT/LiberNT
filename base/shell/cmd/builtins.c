@@ -3956,6 +3956,45 @@ RETURN_CODE WCMD_title(const WCHAR *args)
  * Copy a file to standard output.
  */
 
+#ifdef __REACTOS__
+static BOOL WCMD_type_copy(HANDLE in, HANDLE out, BOOL ascii)
+{
+    WCHAR text[MAXSTRING / sizeof(WCHAR)];
+    char converted[MAXSTRING * 2];
+    BYTE *bytes = (BYTE *)text;
+    DWORD have = 0, bytesread, written, count, length;
+    LARGE_INTEGER zero;
+    BOOL ok;
+
+    zero.QuadPart = 0;
+    if (GetFileType(in) != FILE_TYPE_DISK ||
+        !ReadFile(in, text, sizeof(WCHAR), &bytesread, NULL) ||
+        bytesread != sizeof(WCHAR) || text[0] != 0xfeff)
+    {
+        if (GetFileType(in) == FILE_TYPE_DISK)
+            SetFilePointerEx(in, zero, NULL, FILE_BEGIN);
+        return WCMD_copy_loop(in, out, ascii);
+    }
+
+    for (;;)
+    {
+        ok = ReadFile(in, bytes + have, sizeof(text) - have, &bytesread, NULL);
+        if (!ok || !bytesread) break;
+        have += bytesread;
+        count = have / sizeof(WCHAR);
+        if (!count) continue;
+        if (!WriteConsoleW(out, text, count, &written, NULL))
+        {
+            length = WideCharToMultiByte(GetOEMCP(), 0, text, count, converted, sizeof(converted), "?", NULL);
+            WriteFile(out, converted, length, &written, NULL);
+        }
+        have -= count * sizeof(WCHAR);
+        if (have) bytes[0] = bytes[count * sizeof(WCHAR)];
+    }
+    return ok;
+}
+#endif
+
 RETURN_CODE WCMD_type(WCHAR *args)
 {
   RETURN_CODE return_code;
@@ -4063,7 +4102,11 @@ RETURN_CODE WCMD_type(WCHAR *args)
             WCMD_output_stderr(L"\n%1\n\n\n", srcpath);
           }
 
+#ifdef __REACTOS__
+          WCMD_type_copy(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
+#else
           WCMD_copy_loop(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
+#endif
 
           CloseHandle (hIn);
 
@@ -4103,7 +4146,11 @@ RETURN_CODE WCMD_type(WCHAR *args)
             WCMD_output_stderr(L"\n%1\n\n\n", thisArg);
           }
 
+#ifdef __REACTOS__
+          WCMD_type_copy(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
+#else
           WCMD_copy_loop(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
+#endif
 
           CloseHandle (hIn);
       }

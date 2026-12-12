@@ -1373,6 +1373,34 @@ NTSTATUS
 PiIrpStartDevice(
     _In_ PDEVICE_NODE DeviceNode);
 
+CODE_SEG("INIT")
+VOID
+PiInitDeviceCompletionQueue(VOID);
+
+BOOLEAN
+PiDispatchDeviceRequest(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ UCHAR MinorFunction,
+    _In_ BOOLEAN Walk,
+    _Out_ PIO_STATUS_BLOCK IoStatus);
+
+BOOLEAN
+PiHasDispatchedRequests(VOID);
+
+PDEVICE_NODE
+PiWaitForCompletedRequest(
+    _Out_ PUCHAR MinorFunction,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _Out_ PBOOLEAN Walk);
+
+/* AsynchronousOptions under CurrentControlSet\Control\Pnp: which Plug and Play requests are sent without waiting */
+#define PNP_ASYNC_OPTIONS_DEFAULT 0x80000003
+#define PNP_ASYNC_START 0x00000001
+#define PNP_ASYNC_ENUMERATION 0x00000002
+/* TODO: bit 2, new device nodes processed on worker threads for drivers that set PnpAsyncNewDevices, is not implemented */
+
+extern volatile ULONG PnpAsyncOptions;
+
 NTSTATUS
 PiIrpStopDevice(
     _In_ PDEVICE_NODE DeviceNode);

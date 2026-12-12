@@ -76,7 +76,7 @@
 @ stdcall -version=0x601+ CloseTouchInputHandle(ptr)
 @ stdcall CloseWindow(long)
 @ stdcall CloseWindowStation(long) NtUserCloseWindowStation
-@ stdcall ConsoleControl(long ptr long) NtUserConsoleControl
+@ stdcall ConsoleControl(long ptr long)
 @ stdcall CopyAcceleratorTableA(long ptr long)
 @ stdcall CopyAcceleratorTableW(long ptr long) NtUserCopyAcceleratorTable
 @ stdcall CopyIcon(long)
@@ -498,6 +498,7 @@
 @ stdcall IsRectEmpty(ptr)
 @ stdcall IsSETEnabled()
 @ stdcall IsServerSideWindow(long)
+@ stdcall -version=0x600+ IsThreadDesktopComposited()
 @ stdcall -version=0x601+ IsTopLevelWindow(long)
 @ stdcall -version=0x601+ IsTouchWindow(long ptr)
 @ stdcall -version=0xA00+ IsValidDpiAwarenessContext(long)

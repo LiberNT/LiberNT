@@ -55,6 +55,12 @@ VOID
 UdpLogClose(VOID);
 
 VOID
+UdpLogSuspend(VOID);
+
+VOID
+UdpLogResume(VOID);
+
+VOID
 UdpLogWrite(
     _In_ PCSTR Text);
 

@@ -239,7 +239,35 @@ DxgkpPublishChildConnection(
     KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
     if (Found != NULL)
         *Found = ChildFound;
+    if (Changed && NewConnected &&
+        InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0)
+    {
+        IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
+    }
     return Changed;
+}
+
+BOOLEAN
+DxgkPnpHasConnectedMonitor(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Index;
+    BOOLEAN Connected = FALSE;
+
+    ASSERT(Adapter != NULL);
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead && !Connected; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        Connected = Child->Present && Child->Connected && Child->Descriptor.ChildDeviceType == TypeVideoOutput;
+    }
+    for (Index = 0; Index < Adapter->ChildConnectionRecordCount && !Connected; Index++)
+        Connected = Adapter->ChildConnectionRecords[Index].Observed && Adapter->ChildConnectionRecords[Index].Connected;
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    return Connected;
 }
 
 NTSTATUS
@@ -712,8 +740,9 @@ DxgkPnpReadEdidExtensions(
         Descriptor.DescriptorOffset = 128 * (ULONG)(Read + 1);
         Descriptor.DescriptorLength = 128;
         Descriptor.DescriptorBuffer = Extensions[Read];
-        if (!DxgkAcquireKmdCall(Adapter))
+        if (DxgkBeginKmdTransactionWithin(Adapter, DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS) != STATUS_SUCCESS)
             break;
+        ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
         _SEH2_TRY
         {
             Status = QueryDeviceDescriptor(Adapter->MiniportDeviceContext,
@@ -724,7 +753,7 @@ DxgkPnpReadEdidExtensions(
             Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
-        DxgkReleaseKmdCall(Adapter);
+        DxgkEndKmdTransaction(Adapter);
         if (!NT_SUCCESS(Status))
         {
             DXGKRNL_TRACE("DxgkPnpReadEdidExtensions: ChildUid %lu block %u "
@@ -1159,10 +1188,11 @@ DxgkpCreateChildPdo(
     if (ChildExt->Connected &&
         Descriptor->ChildDeviceType == TypeVideoOutput &&
         Adapter->MiniportContext->InitData.s.DxgkDdiQueryDeviceDescriptor != NULL &&
-        DxgkAcquireKmdCall(Adapter))
+        DxgkBeginKmdTransactionWithin(Adapter, DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS) == STATUS_SUCCESS)
     {
         DXGK_DEVICE_DESCRIPTOR DeviceDescriptor;
 
+        ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
         RtlZeroMemory(&DeviceDescriptor, sizeof(DeviceDescriptor));
         DeviceDescriptor.DescriptorOffset = 0;
         DeviceDescriptor.DescriptorLength = sizeof(ChildExt->Edid);
@@ -1172,7 +1202,7 @@ DxgkpCreateChildPdo(
                      Adapter->MiniportDeviceContext,
                      Descriptor->ChildUid,
                      &DeviceDescriptor);
-        DxgkReleaseKmdCall(Adapter);
+        DxgkEndKmdTransaction(Adapter);
 
         if (NT_SUCCESS(Status))
         {
@@ -1375,6 +1405,7 @@ static NTSTATUS
 DxgkpQueryChildConnectionForEnumeration(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGK_CHILD_DESCRIPTOR Descriptor,
+    _Inout_ PBOOLEAN MiniportBusy,
     _Out_ PBOOLEAN ConnectionKnown,
     _Out_ PBOOLEAN Connected)
 {
@@ -1395,16 +1426,25 @@ DxgkpQueryChildConnectionForEnumeration(
     if (!DxgkChildConnectionFromStatusQuery(Descriptor->ChildCapabilities.HpdAwareness))
         return STATUS_SUCCESS;
     QueryChildStatus = DXGK_CB(Adapter, DxgkDdiQueryChildStatus);
-    if (QueryChildStatus == NULL)
+    if (QueryChildStatus == NULL || *MiniportBusy)
         return STATUS_SUCCESS;
     RtlZeroMemory(&ChildStatus, sizeof(ChildStatus));
     ChildStatus.Type = StatusConnection;
     ChildStatus.ChildUid = Descriptor->ChildUid;
-    if (!DxgkAcquireKmdCall(Adapter))
+    Status = DxgkBeginKmdTransactionWithin(Adapter, DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS);
+    if (Status == STATUS_DEVICE_BUSY)
+    {
+        DXGKRNL_WARN("DxgkpQueryBusRelations: ChildUid %lu and the children after it keep their last connection; another call held the miniport for %lu ms\n",
+                     Descriptor->ChildUid, (ULONG)DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS);
+        *MiniportBusy = TRUE;
+        return STATUS_SUCCESS;
+    }
+    if (Status != STATUS_SUCCESS)
     {
         /* A child keeps its last known connection while a GPU reset holds the miniport */
         return DxgkResetHoldsMiniport(Adapter) ? STATUS_SUCCESS : STATUS_DELETE_PENDING;
     }
+    ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
     _SEH2_TRY
     {
         Status = QueryChildStatus(Adapter->MiniportDeviceContext, &ChildStatus, TRUE);
@@ -1414,7 +1454,7 @@ DxgkpQueryChildConnectionForEnumeration(
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    DxgkReleaseKmdCall(Adapter);
+    DxgkEndKmdTransaction(Adapter);
     DXGKRNL_TRACE("CHILD_CONNECTION: adapter=%p uid=%lu hpd=%u nondestructive=%u "
                  "status=0x%08lX connected=%u\n",
                  Adapter, Descriptor->ChildUid,
@@ -1606,6 +1646,7 @@ DxgkpQueryBusRelations(
     NTSTATUS                   Status;
     BOOLEAN                    TopologyChanged = FALSE;
     BOOLEAN                    HaveDescriptors = FALSE;
+    BOOLEAN                    MiniportBusy = FALSE;
 
     PAGED_CODE();
 
@@ -1765,7 +1806,7 @@ DxgkpQueryBusRelations(
         }
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
 
-        Status = DxgkpQueryChildConnectionForEnumeration(Adapter, Desc, &ConnectionKnown, &Connected);
+        Status = DxgkpQueryChildConnectionForEnumeration(Adapter, Desc, &MiniportBusy, &ConnectionKnown, &Connected);
         if (!NT_SUCCESS(Status))
         {
             ExFreePoolWithTag(ChildRelations, TAG_DXGK_RESOURCES);
@@ -2036,6 +2077,11 @@ DxgkpQueryBusRelations(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
 
         *Relations = Rel;
+        if (InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0 &&
+            DxgkPnpHasConnectedMonitor(Adapter))
+        {
+            IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
+        }
     }
 
     return STATUS_SUCCESS;
