@@ -70,7 +70,7 @@ static void CheckAppendWithoutFlag(const char *Label, int Wide)
     ok(errno == 0, "%s _open left errno %d\n", Label, errno);
     if (Fd < 0)
     {
-        remove(Path);
+        RemoveFdopenFixture(Path);
         return;
     }
 
@@ -81,7 +81,7 @@ static void CheckAppendWithoutFlag(const char *Label, int Wide)
     if (!Stream)
     {
         _close(Fd);
-        remove(Path);
+        RemoveFdopenFixture(Path);
         return;
     }
 
@@ -106,7 +106,7 @@ static void CheckAppendWithoutFlag(const char *Label, int Wide)
     ok(CloseResult == 0, "%s close failed\n", Label);
 
     CheckFileBytes(Path, "dbc");
-    remove(Path);
+    RemoveFdopenFixture(Path);
 }
 
 START_TEST(stdio_fdopen_append)

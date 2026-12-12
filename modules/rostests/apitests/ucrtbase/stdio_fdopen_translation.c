@@ -60,7 +60,7 @@ static void CheckTranslation(const char *Label, int OpenBinary, const char *Mode
         ok(errno == 0, "%s binary _open left errno %d\n", Label, errno);
     if (Fd < 0)
     {
-        remove(Path);
+        RemoveFdopenFixture(Path);
         return;
     }
 
@@ -71,7 +71,7 @@ static void CheckTranslation(const char *Label, int OpenBinary, const char *Mode
     if (!Stream)
     {
         _close(Fd);
-        remove(Path);
+        RemoveFdopenFixture(Path);
         return;
     }
 
@@ -82,7 +82,7 @@ static void CheckTranslation(const char *Label, int OpenBinary, const char *Mode
     ok(CloseResult == 0, "%s close failed\n", Label);
 
     CheckFileBytes(Path, Expected, ExpectedLength);
-    remove(Path);
+    RemoveFdopenFixture(Path);
 }
 
 START_TEST(stdio_fdopen_translation)

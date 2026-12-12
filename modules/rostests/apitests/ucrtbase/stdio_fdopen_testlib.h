@@ -15,6 +15,14 @@
 #include <io.h>
 #include <stdio.h>
 
+static inline void RemoveFdopenFixture(const char *Path)
+{
+    int Result = remove(Path);
+    int Error = errno;
+
+    ok(Result == 0, "failed to remove fdopen fixture %s, errno %d\n", Path, Error);
+}
+
 static inline int ReserveFdopenFixture(char *Path, size_t PathSize, const char *Tag)
 {
     unsigned int Attempt;
@@ -30,7 +38,7 @@ static inline int ReserveFdopenFixture(char *Path, size_t PathSize, const char *
         {
             if (_close(Fd) == 0)
                 return 1;
-            remove(Path);
+            RemoveFdopenFixture(Path);
             return 0;
         }
         if (errno != EEXIST)

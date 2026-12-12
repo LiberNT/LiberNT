@@ -38,19 +38,32 @@ static int OpenTestFile(const char *Path)
     return Fd;
 }
 
-static void CheckFailedFdopen(int Fd, const char *Mode, const char *Label,
-                              int ExpectedError, unsigned int ExpectedInvalid)
+static int CheckFailedFdopen(int Fd, const char *Mode, const char *Label,
+                             int ExpectedError, unsigned int ExpectedInvalid)
 {
     FILE *Stream;
     unsigned int Before = InvalidCalls;
+    unsigned int Calls;
+    int Error;
+    int WasNull;
 
     errno = 0;
     Stream = _fdopen(Fd, Mode);
-    ok(Stream == NULL, "%s returned a stream\n", Label);
-    ok(errno == ExpectedError, "%s errno was %d, expected %d\n",
-       Label, errno, ExpectedError);
-    ok(InvalidCalls - Before == ExpectedInvalid, "%s invalid handler count was %u, expected %u\n",
-       Label, InvalidCalls - Before, ExpectedInvalid);
+    Error = errno;
+    Calls = InvalidCalls - Before;
+    WasNull = Stream == NULL;
+    ok(WasNull, "%s returned a stream\n", Label);
+    if (Stream != NULL)
+    {
+        int CloseResult = fclose(Stream);
+
+        ok(CloseResult == 0, "%s unexpected stream close failed\n", Label);
+    }
+    ok(Error == ExpectedError, "%s errno was %d, expected %d\n",
+       Label, Error, ExpectedError);
+    ok(Calls == ExpectedInvalid, "%s invalid handler count was %u, expected %u\n",
+       Label, Calls, ExpectedInvalid);
+    return WasNull;
 }
 
 START_TEST(stdio_fdopen)
@@ -115,21 +128,25 @@ START_TEST(stdio_fdopen)
     Fd = OpenTestFile(Path);
     if (Fd >= 0)
     {
-        CheckFailedFdopen(Fd, NULL, "null mode", EINVAL, 1);
-        errno = 0;
-        Result = _close(Fd);
-        ok(Result == 0, "_close after null mode returned %d\n", Result);
-        ok(errno == 0, "_close after null mode errno was %d\n", errno);
+        if (CheckFailedFdopen(Fd, NULL, "null mode", EINVAL, 1))
+        {
+            errno = 0;
+            Result = _close(Fd);
+            ok(Result == 0, "_close after null mode returned %d\n", Result);
+            ok(errno == 0, "_close after null mode errno was %d\n", errno);
+        }
     }
 
     Fd = OpenTestFile(Path);
     if (Fd >= 0)
     {
-        CheckFailedFdopen(Fd, "q", "invalid mode", EINVAL, 1);
-        errno = 0;
-        Result = _close(Fd);
-        ok(Result == 0, "_close after invalid mode returned %d\n", Result);
-        ok(errno == 0, "_close after invalid mode errno was %d\n", errno);
+        if (CheckFailedFdopen(Fd, "q", "invalid mode", EINVAL, 1))
+        {
+            errno = 0;
+            Result = _close(Fd);
+            ok(Result == 0, "_close after invalid mode returned %d\n", Result);
+            ok(errno == 0, "_close after invalid mode errno was %d\n", errno);
+        }
     }
 
     Fd = OpenTestFile(Path);
@@ -160,6 +177,6 @@ START_TEST(stdio_fdopen)
         _close(Fd);
 
 Cleanup:
-    remove(Path);
+    RemoveFdopenFixture(Path);
     _set_thread_local_invalid_parameter_handler(Previous);
 }
