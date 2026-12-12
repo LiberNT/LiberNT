@@ -648,6 +648,13 @@ MmGetFileNameForSection(
     _In_ PVOID Section,
     _Out_ POBJECT_NAME_INFORMATION *ModuleName);
 
+VOID
+MmRecordStartupDll(_In_ PEPROCESS Process, _In_ BOOLEAN Wow64,
+                   _In_ PVOID BaseAddress, _In_ SIZE_T ViewSize);
+
+VOID
+MmNotifyStartupImages(_In_ PEPROCESS Process);
+
 PFILE_OBJECT
 NTAPI
 MmGetFileObjectForSection(
