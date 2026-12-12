@@ -14,6 +14,7 @@
 
 /* Longer than the time the service manager gives a process to connect */
 #define START_DEADLINE_MS 90000
+#define EXIT_DEADLINE_MS  10000
 
 /* The first service's process stops before it connects to its control pipe until the test opens its gate, so the
  * second start runs while the first process is still looking for its pipe. In the nested case the first process
@@ -245,9 +246,15 @@ EndStart(
     Returned = WaitForSingleObject(Process, START_DEADLINE_MS) == WAIT_OBJECT_0;
     ok(Returned, "StartServiceW(%S) did not return\n", ServiceNames[Index]);
     if (Returned)
+    {
         GetExitCodeProcess(Process, &Error);
+    }
     else
-        TerminateProcess(Process, WAIT_TIMEOUT);
+    {
+        ok(TerminateProcess(Process, WAIT_TIMEOUT), "TerminateProcess failed: %lu\n", GetLastError());
+        ok(WaitForSingleObject(Process, EXIT_DEADLINE_MS) == WAIT_OBJECT_0,
+           "The start of %S did not end after it was terminated\n", ServiceNames[Index]);
+    }
     CloseHandle(Process);
     return Error;
 }
@@ -392,8 +399,10 @@ RunCase(
     {
         if (Services[i])
         {
-            ControlService(Services[i], SERVICE_CONTROL_STOP, &Status);
-            DeleteService(Services[i]);
+            if (!ControlService(Services[i], SERVICE_CONTROL_STOP, &Status))
+                ok(GetLastError() == ERROR_SERVICE_NOT_ACTIVE, "Stopping %S failed: %lu\n",
+                   ServiceNames[i], GetLastError());
+            ok(DeleteService(Services[i]), "Deleting %S failed: %lu\n", ServiceNames[i], GetLastError());
             CloseServiceHandle(Services[i]);
         }
         if (StartedEvents[i])
