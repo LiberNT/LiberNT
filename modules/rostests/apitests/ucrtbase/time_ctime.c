@@ -42,7 +42,7 @@ static void CheckShape(const char *Name, const char *Text)
     static const char *const Days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     static const char *const Months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
-    ok(strlen(Text) == 25, "%s length\n", Name);
+    ok(Text[25] == '\0', "%s terminator\n", Name);
     ok(ValidName(Text, Days, 7), "%s day name\n", Name);
     ok(Text[3] == ' ', "%s day separator\n", Name);
     ok(ValidName(Text + 4, Months, 12), "%s month name\n", Name);
@@ -97,7 +97,7 @@ START_TEST(time_ctime)
     if (Result32 != NULL)
     {
         CheckShape("time32", Result32);
-        strcpy(Copy32, Result32);
+        memcpy(Copy32, Result32, 26);
     }
 
     errno = 7;
@@ -108,7 +108,7 @@ START_TEST(time_ctime)
     if (Result64 != NULL)
     {
         CheckShape("time64", Result64);
-        ok(strcmp(Result64, Copy32) == 0, "time32/time64 strings differ\n");
+        ok(Result32 != NULL && memcmp(Result64, Copy32, 26) == 0, "time32/time64 strings differ\n");
     }
 
     AsctimeResult = asctime(&TmValue);

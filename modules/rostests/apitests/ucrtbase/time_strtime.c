@@ -38,7 +38,7 @@ static void CheckTimeShape8(const char *Name, const char *Text)
     int Minute;
     int Second;
 
-    ok(strlen(Text) == 8, "%s length\n", Name);
+    ok(Text[8] == '\0', "%s terminator\n", Name);
     ok(Digit8(Text[0]) && Digit8(Text[1]), "%s hour digits\n", Name);
     ok(Text[2] == ':', "%s first separator\n", Name);
     ok(Digit8(Text[3]) && Digit8(Text[4]), "%s minute digits\n", Name);
@@ -58,7 +58,7 @@ static void CheckTimeShapeW(const wchar_t *Text)
     int Minute;
     int Second;
 
-    ok(wcslen(Text) == 8, "wide length\n");
+    ok(Text[8] == L'\0', "wide terminator\n");
     ok(DigitW(Text[0]) && DigitW(Text[1]), "wide hour digits\n");
     ok(Text[2] == L':', "wide first separator\n");
     ok(DigitW(Text[3]) && DigitW(Text[4]), "wide minute digits\n");
