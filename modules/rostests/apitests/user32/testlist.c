@@ -44,6 +44,7 @@ extern void func_DesktopCloseWindows(void);
 extern void func_DisplayChangeBroadcast(void);
 extern void func_DisplayChangeDesktops(void);
 extern void func_DisplayChangeMaximized(void);
+extern void func_DisplayDcAfterShrink(void);
 extern void func_DisplayDeviceAttach(void);
 extern void func_DisplayDeviceRemoval(void);
 extern void func_DisplayOrientation(void);
@@ -313,6 +314,7 @@ const struct test winetest_testlist[] =
     { "DisplayChangeBroadcast", func_DisplayChangeBroadcast },
     { "DisplayChangeDesktops", func_DisplayChangeDesktops },
     { "DisplayChangeMaximized", func_DisplayChangeMaximized },
+    { "DisplayDcAfterShrink", func_DisplayDcAfterShrink },
     { "DisplayDeviceAttach", func_DisplayDeviceAttach },
     { "DisplayDeviceRemoval", func_DisplayDeviceRemoval },
     { "DisplayOrientation", func_DisplayOrientation },

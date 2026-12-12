@@ -47,6 +47,7 @@ list(APPEND SOURCE
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c
     DisplayChangeMaximized.c
+    DisplayDcAfterShrink.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
     DisplayOrientation.c

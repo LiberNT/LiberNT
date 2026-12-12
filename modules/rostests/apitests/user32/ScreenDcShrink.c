@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that a screen DC held across a change to a smaller mode stays within the new screen
- * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar
  */
 
 #include "precomp.h"
