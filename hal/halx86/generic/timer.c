@@ -89,11 +89,12 @@ HalpSetTimerRollOver(USHORT RollOver)
 CODE_SEG("INIT")
 VOID
 NTAPI
-HalpInitializeClock(VOID)
+HalpInitializeClock(_In_opt_ PCSTR LoadOptions)
 {
     ULONG Increment;
     USHORT RollOver;
 
+    UNREFERENCED_PARAMETER(LoadOptions);
     DPRINT("HalpInitializeClock()\n");
 
 

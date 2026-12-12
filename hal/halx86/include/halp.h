@@ -302,7 +302,7 @@ HalpRestoreLocalInterrupts(
 extern BOOLEAN HalpProfilingStopped;
 
 /* timer.c */
-CODE_SEG("INIT") VOID NTAPI HalpInitializeClock(VOID);
+CODE_SEG("INIT") VOID NTAPI HalpInitializeClock(_In_opt_ PCSTR LoadOptions);
 VOID __cdecl HalpClockInterrupt(VOID);
 VOID __cdecl HalpClockIpi(VOID);
 VOID __cdecl HalpProfileInterrupt(VOID);
