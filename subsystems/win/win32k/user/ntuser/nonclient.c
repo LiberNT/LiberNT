@@ -424,6 +424,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    for(;;)
    {
       int dx = 0, dy = 0;
+      BOOL finishSize;
       if (!co_IntGetPeekMessage(&msg, 0, 0, 0, PM_REMOVE, TRUE)) break;
       if (msg.message == WM_QUIT)
       {
@@ -435,7 +436,18 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
       if (msg.message == WM_KEYDOWN && (msg.wParam == VK_RETURN || msg.wParam == VK_ESCAPE))
          break; // Exit on Return or Esc
 
-      if (!g_bWindowSnapEnabled && (msg.message == WM_LBUTTONUP ||
+      /* The last motion can be coalesced with button release. Run the
+       * release point through the same bounds and WM_SIZING path once. */
+      finishSize = syscommand == SC_SIZE && bMouseDrag &&
+                   hittest >= HTLEFT && hittest <= HTBOTTOMRIGHT &&
+                   (msg.message == WM_LBUTTONUP ||
+                    (msg.message == WM_MOUSEMOVE &&
+                     !(MsqGetDownKeyState(pti->MessageQueue) & MK_LBUTTON)));
+      if (finishSize)
+      {
+         msg.message = WM_MOUSEMOVE;
+      }
+      else if (!g_bWindowSnapEnabled && (msg.message == WM_LBUTTONUP ||
          (msg.message == WM_MOUSEMOVE && bMouseDrag && (MsqGetDownKeyState(pti->MessageQueue) & MK_LBUTTON) == 0)))
       { // If no WindowSnapEnabled: Exit on button-up immediately
          break;
@@ -694,6 +706,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
               sizingRect = newRect;
         }
       }
+      if (finishSize)
+         break;
    }
 
    pwnd->head.pti->TIF_flags &= ~TIF_MOVESIZETRACKING;
