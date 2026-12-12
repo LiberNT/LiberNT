@@ -3,6 +3,7 @@ Signature = "$Windows NT$"
 
 [Apps.amd64]
 FFmpeg.amd64
+LLVMpipe.amd64
 ICU.amd64
 ICU.x86
 VCRedist.x64
@@ -14,6 +15,7 @@ GJI.x64
 
 [Apps.arm64]
 FFmpeg.arm64
+LLVMpipe.arm64
 ICU.arm64
 ICU.x86
 VCRedist.arm64
@@ -70,6 +72,24 @@ Type = "msi"
 Space = 4
 Sha256 = "bd5e871ca61186a13684e4e0970720b7fd928f6e5236cbc11d6a9f2fca0bf7aa"
 Detect = "%11%\avcodec-62.dll"
+
+[LLVMpipe.amd64]
+Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (x64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
+File = "libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
+Type = "msi"
+Space = 286
+Sha256 = "d97eabd215179f155a271b19464c7a6b512b44e8c46ed1d549e1e6d9f219edef"
+Detect = "%11%\softgpud3d12.dll"
+
+[LLVMpipe.arm64]
+Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (ARM64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
+File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
+Type = "msi"
+Space = 303
+Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
+Detect = "%11%\softgpud3d12.dll"
 
 [ICU.amd64]
 Name = "ICU Unicode support for .NET and Qt programs (x64)"
