@@ -190,6 +190,22 @@ static void Test_UmDriverPrivate(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h
                          "UMDRIVERPRIVATE", sizeof(buf));
 }
 
+static void ExpectUmdInstalled(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h, KMTUMDVERSION Version)
+{
+    D3DKMT_UMDFILENAMEINFO info;
+    WCHAR path[MAX_PATH];
+    NTSTATUS st;
+
+    memset(&info, 0, sizeof(info));
+    info.Version = Version;
+    st = QueryAI(pfn, h, KMTQAITYPE_UMDRIVERNAME, &info, sizeof(info));
+    if (!NT_SUCCESS(st) || info.UmdFileName[0] == L'\0')
+        return;
+    ok(GetFileAttributesW(info.UmdFileName) != INVALID_FILE_ATTRIBUTES ||
+       SearchPathW(NULL, info.UmdFileName, NULL, ARRAYSIZE(path), path, NULL) != 0,
+       "UMDRIVERNAME version %d names %s, which is not installed\n", (int)Version, wine_dbgstr_w(info.UmdFileName));
+}
+
 static void Test_UmDriverName(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h)
 {
     D3DKMT_UMDFILENAMEINFO info;
@@ -207,6 +223,9 @@ static void Test_UmDriverName(PFND3DKMT_QUERYADAPTERINFO pfn, D3DKMT_HANDLE h)
     {
         trace("UMDRIVERNAME not available (0x%08lX)\n", (long)st);
     }
+    ExpectUmdInstalled(pfn, h, KMTUMDVERSION_DX9);
+    ExpectUmdInstalled(pfn, h, KMTUMDVERSION_DX10);
+    ExpectUmdInstalled(pfn, h, KMTUMDVERSION_DX11);
     ExpectRefuseBadBuffers(pfn, h, KMTQAITYPE_UMDRIVERNAME,
                            "UMDRIVERNAME", sizeof(info));
 }
