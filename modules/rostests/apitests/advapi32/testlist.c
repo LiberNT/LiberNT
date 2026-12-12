@@ -15,6 +15,7 @@ extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
 extern void func_CryptCreateHash(void);
+extern void func_CryptSvc(void);
 extern void func_DssSessionKeys(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
@@ -116,6 +117,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
     { "CryptCreateHash", func_CryptCreateHash },
+    { "CryptSvc", func_CryptSvc },
     { "DssSessionKeys", func_DssSessionKeys },
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
