@@ -71,6 +71,7 @@ int gbThunkImports = 0;
 int gbForwardResolution = 0;
 int gbNotPrivateNoWarn = 0;
 int gbTracing = 0;
+int gbWow64Runtime = 0;
 int giArch = ARCH_X86;
 int gbDbgExports = 0;
 char *pszArchString = "i386";
@@ -1236,6 +1237,7 @@ ParseFile(char* pcStart, unsigned *cExports)
     int cLines, nLine;
     EXPORT exp;
     int included;
+    int wow64_only;
     unsigned int i;
 
     *cExports = 0;
@@ -1275,6 +1277,7 @@ ParseFile(char* pcStart, unsigned *cExports)
         exp.nStartVersion = 0;
         exp.nEndVersion = 0xFFFFFFFF;
         exp.bVersionIncluded = 1;
+        wow64_only = 0;
 
         /* Skip white spaces */
         while (*pc == ' ' || *pc == '\t') pc++;
@@ -1411,6 +1414,10 @@ ParseFile(char* pcStart, unsigned *cExports)
             {
                 if (giArch != ARCH_X86) included = 0;
             }
+            else if (CompareToken(pc, "-wow64"))
+            {
+                wow64_only = 1;
+            }
             else if (CompareToken(pc, "-version="))
             {
                 const char *pcVersionStart = pc + 9;
@@ -1545,6 +1552,8 @@ ParseFile(char* pcStart, unsigned *cExports)
         }
 
         //fprintf(stderr, "info: Name:'%.10s'\n", pc);
+
+        if (wow64_only && !gbWow64Runtime) included = 0;
 
         /* If arch didn't match ours, skip this entry */
         if (!included) continue;
@@ -1890,6 +1899,7 @@ void usage(void)
            "  --forward-resolution    with --implib, list only the private and data exports, as code\n"
            "  --no-private-warnings   suppress warnings about symbols that should be -private\n"
            "  -a=<arch>               set architecture to <arch> (i386, x86_64, arm, arm64, arm64ec, riscv64)\n"
+           "  --wow64                 include exports marked as WoW64-runtime-only\n"
            "  --with-tracing          generate wine-like \"+relay\" trace trampolines (needs -s)\n");
 }
 
@@ -1966,6 +1976,10 @@ int main(int argc, char *argv[])
         else if (strcasecmp(argv[i], "--no-private-warnings") == 0)
         {
             gbNotPrivateNoWarn = 1;
+        }
+        else if (strcasecmp(argv[i], "--wow64") == 0)
+        {
+            gbWow64Runtime = 1;
         }
         else if (strcasecmp(argv[i], "--with-tracing") == 0)
         {
