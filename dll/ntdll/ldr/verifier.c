@@ -439,6 +439,7 @@ typedef struct _VERIFIER_PROVIDER
     UNICODE_STRING DllName;
     PVOID BaseAddress;
     PVOID EntryPoint;
+    PLDR_DATA_TABLE_ENTRY LdrEntry;
 
     // Provider data
     PRTL_VERIFIER_DLL_DESCRIPTOR ProviderDlls;
@@ -998,6 +999,19 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
     PRTL_VERIFIER_PROVIDER_DESCRIPTOR Descriptor = NULL;
     PIMAGE_NT_HEADERS ImageNtHeader;
     NTSTATUS Status;
+    ULONG Index;
+
+    /* VerifierDlls accepts simple system-directory provider names only. */
+    for (Index = 0; Index < Provider->DllName.Length / sizeof(WCHAR); Index++)
+    {
+        WCHAR Ch = Provider->DllName.Buffer[Index];
+
+        if (Ch == L'\\' || Ch == L'/' || Ch == L':')
+        {
+            DbgPrint("AVRF: provider %wZ is not a simple file name\n", &Provider->DllName);
+            return STATUS_DLL_INIT_FAILED;
+        }
+    }
 
     RtlInitEmptyUnicodeString(&DllPath, StringBuffer, sizeof(StringBuffer));
     RtlAppendUnicodeToString(&DllPath, SharedUserData->NtSystemRoot);
@@ -1006,7 +1020,15 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
     if (AVrfpDebug & RTL_VRF_DBG_SHOWSNAPS)
         DbgPrint("AVRF: verifier dll `%wZ'\n", &Provider->DllName);
 
-    Status = LdrLoadDll(DllPath.Buffer, NULL, &Provider->DllName, &Provider->BaseAddress);
+    /* Provider process attach is deferred until every provider finishes reason 4. */
+    Status = LdrpLoadDll(FALSE,
+                         DllPath.Buffer,
+                         NULL,
+                         &Provider->DllName,
+                         &Provider->BaseAddress,
+                         FALSE,
+                         LoadReasonDynamicLoad,
+                         NULL);
     if (!NT_SUCCESS(Status))
     {
         DbgPrint("AVRF: %wZ: failed to load provider `%wZ' (status %08X) from %wZ\n",
@@ -1030,7 +1052,13 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
     if (!Provider->EntryPoint)
     {
         DbgPrint("AVRF: cannot find an entry point for provider %wZ\n", &Provider->DllName);
-        return STATUS_PROCEDURE_NOT_FOUND;
+        return STATUS_DLL_INIT_FAILED;
+    }
+
+    if (!LdrpCheckForLoadedDllHandle(Provider->BaseAddress, &Provider->LdrEntry))
+    {
+        DbgPrint("AVRF: cannot find the loader entry for provider %wZ\n", &Provider->DllName);
+        return STATUS_DLL_INIT_FAILED;
     }
 
     _SEH2_TRY
@@ -1061,7 +1089,7 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
             else
             {
                 DbgPrint("AVRF: provider %wZ passed an invalid descriptor @ %p\n", &Provider->DllName, Descriptor);
-                Status = STATUS_INVALID_PARAMETER_4;
+                Status = STATUS_DLL_INIT_FAILED;
             }
         }
         else
@@ -1072,7 +1100,7 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        Status = LdrpArchVerifierExceptionStatus(_SEH2_GetExceptionCode());
     }
     _SEH2_END;
 
@@ -1083,30 +1111,195 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
     if (AVrfpDebug & RTL_VRF_DBG_LISTPROVIDERS)
         DbgPrint("AVRF: initialized provider %wZ (descriptor @ %p)\n", &Provider->DllName, Descriptor);
 
-    /* Done loading providers, allow dll notifications */
-    AVrfpInitialized = TRUE;
+    return Status;
+}
 
-    AVrfpChainDuplicateThunks();
-    AVrfpResnapInitialModules();
+typedef struct _AVRF_DEPENDENCY_VISIT
+{
+    struct _AVRF_DEPENDENCY_VISIT *Next;
+    PLDR_DDAG_NODE Node;
+} AVRF_DEPENDENCY_VISIT, *PAVRF_DEPENDENCY_VISIT;
 
-    /* Manually call with DLL_PROCESS_ATTACH, since the process is not done initializing */
+static
+BOOLEAN
+AVrfpDependencyNodeVisited(PAVRF_DEPENDENCY_VISIT VisitList, PLDR_DDAG_NODE Node)
+{
+    while (VisitList)
+    {
+        if (VisitList->Node == Node)
+            return TRUE;
+        VisitList = VisitList->Next;
+    }
+
+    return FALSE;
+}
+
+static
+NTSTATUS
+AVrfpInvokeDependencyAttach(PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    NTSTATUS Status;
+
+    if (LdrEntry == LdrpNtDllDataTableEntry ||
+        !(LdrEntry->Flags & LDRP_IMAGE_DLL) ||
+        AVrfpIsVerifierProviderDll(LdrEntry->DllBase))
+    {
+        return STATUS_SUCCESS;
+    }
+
     _SEH2_TRY
     {
-        if (!LdrpCallInitRoutine(Provider->EntryPoint,
-                                 Provider->BaseAddress,
-                                 DLL_PROCESS_ATTACH,
-                                 NULL))
-        {
-            DbgPrint("AVRF: provider %wZ did not initialize correctly\n", &Provider->DllName);
-            Status = STATUS_DLL_INIT_FAILED;
-        }
-
+        Status = LdrpInvokeProcessAttach(LdrEntry);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        Status = LdrpArchVerifierExceptionStatus(_SEH2_GetExceptionCode());
     }
     _SEH2_END;
+
+    return Status;
+}
+
+static
+NTSTATUS
+AVrfpInitializeDependencyNode(PLDR_DDAG_NODE Node,
+                              PLDR_DDAG_NODE ProviderNode,
+                              PAVRF_DEPENDENCY_VISIT *VisitList)
+{
+    PAVRF_DEPENDENCY_VISIT Visit;
+    PSINGLE_LIST_ENTRY Tail, Link;
+    PLIST_ENTRY ModuleLink;
+    NTSTATUS Status;
+
+    if (Node == ProviderNode || Node->State == LdrModulesReadyToRun)
+        return STATUS_SUCCESS;
+
+    if (AVrfpDependencyNodeVisited(*VisitList, Node))
+        return STATUS_SUCCESS;
+
+    Visit = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Visit));
+    if (!Visit)
+        return STATUS_NO_MEMORY;
+
+    Visit->Node = Node;
+    Visit->Next = *VisitList;
+    *VisitList = Visit;
+
+    Tail = Node->Dependencies.Tail;
+    if (Tail)
+    {
+        Link = Tail;
+        do
+        {
+            PLDR_DEPENDENCY_RECORD Edge;
+
+            Link = Link->Next;
+            Edge = CONTAINING_RECORD(Link, LDR_DEPENDENCY_RECORD, DependencyLink);
+            Status = AVrfpInitializeDependencyNode(Edge->DependencyNode,
+                                                   ProviderNode,
+                                                   VisitList);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        } while (Link != Tail);
+    }
+
+    for (ModuleLink = Node->Modules.Flink;
+         ModuleLink != &Node->Modules;
+         ModuleLink = ModuleLink->Flink)
+    {
+        PLDR_DATA_TABLE_ENTRY LdrEntry;
+
+        LdrEntry = CONTAINING_RECORD(ModuleLink, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+        Status = AVrfpInvokeDependencyAttach(LdrEntry);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+AVrfpInitializeProviderDependencies(PVERIFIER_PROVIDER Provider)
+{
+    PAVRF_DEPENDENCY_VISIT VisitList = NULL;
+    PAVRF_DEPENDENCY_VISIT Visit;
+    PSINGLE_LIST_ENTRY Tail, Link;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!Provider->LdrEntry || !Provider->LdrEntry->DdagNode)
+        return STATUS_DLL_INIT_FAILED;
+
+    Tail = Provider->LdrEntry->DdagNode->Dependencies.Tail;
+    if (Tail)
+    {
+        Link = Tail;
+        do
+        {
+            PLDR_DEPENDENCY_RECORD Edge;
+
+            Link = Link->Next;
+            Edge = CONTAINING_RECORD(Link, LDR_DEPENDENCY_RECORD, DependencyLink);
+            Status = AVrfpInitializeDependencyNode(Edge->DependencyNode,
+                                                   Provider->LdrEntry->DdagNode,
+                                                   &VisitList);
+            if (!NT_SUCCESS(Status))
+                break;
+        } while (Link != Tail);
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        PLIST_ENTRY ModuleLink;
+
+        for (ModuleLink = Provider->LdrEntry->DdagNode->Modules.Flink;
+             ModuleLink != &Provider->LdrEntry->DdagNode->Modules;
+             ModuleLink = ModuleLink->Flink)
+        {
+            PLDR_DATA_TABLE_ENTRY LdrEntry;
+
+            LdrEntry = CONTAINING_RECORD(ModuleLink, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+            Status = AVrfpInvokeDependencyAttach(LdrEntry);
+            if (!NT_SUCCESS(Status))
+                break;
+        }
+    }
+
+    while (VisitList)
+    {
+        Visit = VisitList;
+        VisitList = VisitList->Next;
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Visit);
+    }
+
+    return Status;
+}
+
+static
+NTSTATUS
+AVrfpAttachProvider(PVERIFIER_PROVIDER Provider)
+{
+    NTSTATUS Status;
+
+    Status = AVrfpInitializeProviderDependencies(Provider);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrint("AVRF: dependencies of provider %wZ did not initialize correctly\n", &Provider->DllName);
+        return Status;
+    }
+
+    _SEH2_TRY
+    {
+        Status = LdrpInvokeProcessAttach(Provider->LdrEntry);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = LdrpArchVerifierExceptionStatus(_SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        DbgPrint("AVRF: provider %wZ did not initialize correctly\n", &Provider->DllName);
 
     return Status;
 }
@@ -1280,6 +1473,7 @@ AVrfInitializeVerifier(BOOLEAN InitializeProviders)
         }
     } while (Next);
 
+    Status = STATUS_SUCCESS;
     Entry = AVrfpVerifierProvidersList.Flink;
     while (Entry != &AVrfpVerifierProvidersList)
     {
@@ -1288,12 +1482,7 @@ AVrfInitializeVerifier(BOOLEAN InitializeProviders)
 
         /* The engine is already initialized through the helper table */
         if (Provider->BaseAddress == AVrfpEngineBase)
-        {
-            AVrfpInitialized = TRUE;
-            AVrfpChainDuplicateThunks();
-            AVrfpResnapInitialModules();
             continue;
-        }
 
         Status = AVrfpLoadAndInitializeProvider(Provider);
         if (!NT_SUCCESS(Status))
@@ -1301,6 +1490,27 @@ AVrfInitializeVerifier(BOOLEAN InitializeProviders)
             RemoveEntryList(&Provider->ListEntry);
             RtlFreeHeap(RtlGetProcessHeap(), 0, Provider);
             break;
+        }
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        AVrfpInitialized = TRUE;
+        AVrfpChainDuplicateThunks();
+        AVrfpResnapInitialModules();
+
+        Entry = AVrfpVerifierProvidersList.Flink;
+        while (Entry != &AVrfpVerifierProvidersList)
+        {
+            Provider = CONTAINING_RECORD(Entry, VERIFIER_PROVIDER, ListEntry);
+            Entry = Entry->Flink;
+
+            if (Provider->BaseAddress == AVrfpEngineBase)
+                continue;
+
+            Status = AVrfpAttachProvider(Provider);
+            if (!NT_SUCCESS(Status))
+                break;
         }
     }
 
