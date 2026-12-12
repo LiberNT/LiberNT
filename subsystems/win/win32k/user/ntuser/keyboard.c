@@ -386,7 +386,9 @@ IntTranslateChar(WORD wVirtKey,
     WORD wCaplokAttr;
 
     dwModBits = pKeyState ? IntGetModBits(pKbdTbl, pKeyState) : 0;
-    bAltGr = pKeyState && (pKbdTbl->fLocaleFlags & KLLF_ALTGR) && IS_KEY_DOWN(pKeyState, VK_RMENU);
+    bAltGr = pKeyState && (pKbdTbl->fLocaleFlags & KLLF_ALTGR) &&
+             (dwModBits & (KBDALT | KBDCTRL)) == (KBDALT | KBDCTRL) &&
+             IS_KEY_DOWN(pKeyState, VK_RMENU);
     wCaplokAttr = bAltGr ? CAPLOKALTGR : CAPLOK;
 
     TRACE("TryToTranslate: %04x %x\n", wVirtKey, dwModBits);
@@ -416,6 +418,8 @@ IntTranslateChar(WORD wVirtKey,
                     if (pVkToVch->Attributes & SGCAPS)
                     {
                         PVK_TO_WCHARS10 CapsRow = (PVK_TO_WCHARS10)((PBYTE)pVkToVch + pVkToVchTbl->cbSize);
+                        if (CapsRow->VirtualKey == 0xff)
+                            CapsRow = (PVK_TO_WCHARS10)((PBYTE)CapsRow + pVkToVchTbl->cbSize);
                         if (CapsRow->VirtualKey == pVkToVch->VirtualKey)
                             pVkToVch = CapsRow;
                     }
@@ -470,7 +474,9 @@ IntTranslateChar(WORD wVirtKey,
        Note: we could add it to layout table, but windows does not have it there */
     if (wVirtKey >= 'A' && wVirtKey <= 'Z' &&
         pKeyState && IS_KEY_DOWN(pKeyState, VK_CONTROL) &&
-        !IS_KEY_DOWN(pKeyState, VK_MENU))
+        !IS_KEY_DOWN(pKeyState, VK_MENU) &&
+        (!(dwModBits & KBDSHIFT) ||
+         pKbdTbl->pCharModifiers->ModNumber[dwModBits] != SHFT_INVALID))
     {
         *pwcTranslatedChar = (wVirtKey - 'A') + 1; /* ASCII control character */
         *pbDead = FALSE;
@@ -496,9 +502,11 @@ IntToUnicodeEx(UINT wVirtKey,
                UINT wFlags,
                PKBDTABLES pKbdTbl)
 {
+    const UINT PreserveKeyboardState = 4;
+    static WCHAR PendingDeadChar;
     WCHAR wchTranslatedChar;
+    WCHAR wchDead = PendingDeadChar;
     BOOL bDead, bLigature;
-    static WCHAR wchDead = 0;
     int iRet = 0;
     DWORD dwModNumber = 0;
 
@@ -513,6 +521,16 @@ IntToUnicodeEx(UINT wVirtKey,
                           pKbdTbl))
     {
         return 0;
+    }
+
+    if (wchDead && !bDead && !bLigature &&
+        wVirtKey >= 'A' && wVirtKey <= 'Z' && wchTranslatedChar == wVirtKey - 'A' + 1 &&
+        pKeyState && IS_KEY_DOWN(pKeyState, VK_CONTROL) && !IS_KEY_DOWN(pKeyState, VK_MENU))
+    {
+        if (cchBuff <= 0)
+            return 0;
+        pwszBuff[0] = wchTranslatedChar;
+        return 1;
     }
 
     if (bLigature)
@@ -530,7 +548,8 @@ IntToUnicodeEx(UINT wVirtKey,
             {
                 if (wchDead && cchBuff > iRet)
                     pwszBuff[iRet++] = wchDead;
-                wchDead = 0;
+                if (!(wFlags & PreserveKeyboardState))
+                    PendingDeadChar = 0;
                 for (i = 0; i < pKbdTbl->nLgMax && cchBuff > iRet; i++)
                 {
                     if (pLigature->wch[i] == WCH_NONE || !pLigature->wch[i])
@@ -559,6 +578,16 @@ IntToUnicodeEx(UINT wVirtKey,
                 wchSecond = pKbdTbl->pDeadKey[i].dwBoth & 0xFFFF;
                 if (wchFirst == wchDead && wchSecond == wchTranslatedChar)
                 {
+                    if (pKbdTbl->pDeadKey[i].uFlags & DKF_DEAD)
+                    {
+                        if (!(wFlags & PreserveKeyboardState))
+                            PendingDeadChar = pKbdTbl->pDeadKey[i].wchComposed;
+                        if (cchBuff <= 0)
+                            return 0;
+                        pwszBuff[0] = 0;
+                        return -1;
+                    }
+
                     wchTranslatedChar = pKbdTbl->pDeadKey[i].wchComposed;
                     wchDead = 0;
                     bDead = FALSE;
@@ -594,7 +623,8 @@ IntToUnicodeEx(UINT wVirtKey,
         pwszBuff[iRet++] = wchTranslatedChar;
 
     /* Save dead character */
-    wchDead = bDead ? wchTranslatedChar : 0;
+    if (!(wFlags & PreserveKeyboardState))
+        PendingDeadChar = bDead ? wchTranslatedChar : 0;
 
     return bDead ? -iRet : iRet;
 }

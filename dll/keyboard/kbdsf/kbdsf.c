@@ -43,16 +43,16 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_TAB,       'Q',          'W',          'E',
   'R',          'T',          'Z',          'U',
   'I',          'O',          'P',
-  VK_OEM_1,     VK_OEM_PLUS,     VK_RETURN,
+  VK_OEM_1,     VK_OEM_3,     VK_RETURN,
   /* - 1d - */
   /* Second Letters Row */
   VK_LCONTROL,
   'A',          'S',          'D',          'F',
   'G',          'H',          'J',          'K',
-  'L',          VK_OEM_3,     VK_OEM_7,     VK_OEM_5,
+  'L',          VK_OEM_7,     VK_OEM_5,     VK_OEM_2,
   /* - 2c - */
   /* Third letters row */
-  VK_LSHIFT,    VK_OEM_2,
+  VK_LSHIFT,    VK_OEM_8,
   'Y',          'X',          'C',          'V',
   'B',          'N',          'M',          VK_OEM_COMMA,
   VK_OEM_PERIOD, VK_OEM_MINUS,     VK_RSHIFT,
@@ -81,8 +81,8 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* Oddities, and the remaining standard F-Keys */
   VK_EMPTY,   VK_OEM_102,     VK_F11,       VK_F12,
   /* - 59 - */
-  VK_CLEAR,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY, /* EREOF */
-  VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY, /* ZOOM */
+  VK_CLEAR,     VK_OEM_WSCTRL, VK_OEM_FINISH, VK_OEM_JUMP, VK_EREOF,
+  VK_OEM_BACKTAB, VK_OEM_AUTO, VK_EMPTY, VK_EMPTY, VK_ZOOM,
   VK_HELP,
   /* - 64 - */
   /* Even more F-Keys (for example, NCR keyboards from the early 90's) */
@@ -90,15 +90,15 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F21, VK_F22, VK_F23,
   /* - 6f - */
   /* Not sure who uses these codes */
-  VK_EMPTY, VK_EMPTY, VK_EMPTY,
+  VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
   /* - 72 - */
-  VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
+  VK_EMPTY, VK_ABNT_C1, VK_EMPTY, VK_EMPTY,
   /* - 76 - */
   /* One more f-key */
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
-  VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY, /* PA1 */
+  VK_OEM_PA1, VK_TAB, VK_EMPTY, VK_ABNT_C2,
 };
 
 ROSDATA VSC_VK extcode0_to_vk[] = {
@@ -168,15 +168,12 @@ ROSDATA MODIFIERS modifier_bits = {
 /* ############################################ */
 
 ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
-  { VK_OEM_5, 0, {0xa7, 0xb0} }, /* � � */
+  { VK_OEM_2, 0, {0xa7, 0xb0} }, /* � � */
 
   /* Normal vs Shifted */
   /* The numbers */
   /* Ctrl-2 generates NUL */
   { 0xff,        0, {0xa7, 0x9B} }, /* what is this for? */
-  { '4',         0, {'4',  0xE7} },
-  { '5',         0, {'5',  '%'} },
-  { '9',         0, {'9',  ')'} },
   { '0',         0, {'0',  '='} },
 
   /* First letter row */
@@ -188,6 +185,7 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { 'I',         CAPLOK,   {'i', 'I'} },
   { 'O',         CAPLOK,   {'o', 'O'} },
   { 'P',         CAPLOK,   {'p', 'P'} },
+  { 'Q',         CAPLOK,   {'q', 'Q'} },
   /* Second letter row */
   { 'A',         CAPLOK,   {'a', 'A'} },
   { 'S',         CAPLOK,   {'s', 'S'} },
@@ -201,14 +199,15 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   /* Third letter row */
   { 'Y',         CAPLOK,   {'y', 'Y'} },
   { 'X',         CAPLOK,   {'x', 'X'} },
+  { 'C',         CAPLOK,   {'c', 'C'} },
   { 'V',         CAPLOK,   {'v', 'V'} },
   { 'B',         CAPLOK,   {'b', 'B'} },
   { 'N',         CAPLOK,   {'n', 'N'} },
+  { 'M',         CAPLOK,   {'m', 'M'} },
 
   /* Specials */
   { VK_OEM_COMMA,  0, {',', ';'} },
   { VK_OEM_PERIOD, 0, {'.', ':'} },
-  { VK_OEM_MINUS,  0, {'-', '_'} },
   { VK_DECIMAL,    0, {'.', '.'} },
   { VK_TAB,        0, {'\t', '\t'} },
   { VK_ADD,        0, {'+', '+'} },
@@ -223,11 +222,7 @@ ROSDATA VK_TO_WCHARS3 key_to_chars_3mod[] = {
   /* Legacy (telnet-style) ascii escapes */
   { VK_OEM_4, 0, {'\''     , '?'     , WCH_DEAD} },          /* ' ? � */
   { 0xff, 0,  {WCH_NONE, WCH_NONE, 0xb4} },
-  { 'Q', CAPLOK, {'q', 'Q', '@'} },
-  { 'C', CAPLOK, {'c', 'C', 0xa9} },    /* c C Copyright-Sign */
   { 'E', CAPLOK, {'e', 'E', 0x20ac} }, /* e E � */
-  { 'M', CAPLOK, {'m', 'M', 0xb5} },   /* m M mu-Sign */
-  { VK_OEM_102, 0, {'<', '>', '\\'} },
   { 0,0 }
 };
 
@@ -244,23 +239,25 @@ ROSDATA VK_TO_WCHARS4 key_to_chars_4mod[] = {
 
 ROSDATA VK_TO_WCHARS5 key_to_chars_5mod[] = {
   /* Normal, Shifted, Alt Gr, Ctrl */
-  { '1', 0, {'1',  '+',  '|',  WCH_NONE, 0x00} },
-  { '2', 0, {'2',  '\"', '@',  WCH_NONE, 0x00} },
-  { '3', 0, {'3',  '*',  '#',  WCH_NONE, 0x00} },
-  { '4', 0, {'4', 0xe7, 0xB0,  WCH_NONE, 0x00} },
-  { '5', 0, {'5',  '%', 0xa7,  WCH_NONE, 0x00} },
-  { '6', 0, {'6',  '&', 0xac, WCH_NONE, 0x00} },
-  { '7', 0, {'7',  '/', 0xa6, WCH_NONE, 0x00} },
-  { '8', 0, {'8',  '(', 0xa2, WCH_NONE, 0x00} },
-  { '9', 0, {'9',  ')',  WCH_NONE, WCH_NONE, 0x00} },
-  { VK_OEM_1, KBDCTRL, {0xe8, 0xfc, 0x5b, 0Xdc, 0xc8} },                    /*    � � [ � �   */
-  { VK_OEM_2, 0, {0x24, 0xa3, 0x7d, WCH_NONE, 0x00} },                    /*    $ � }    */
-  { VK_OEM_3, KBDCTRL, {0xe9, 0xf6, WCH_NONE, 0xd6, 0xc9} },                     /* � � � �*/
-  { VK_OEM_6, 0, {WCH_DEAD, WCH_DEAD, WCH_DEAD,  WCH_NONE, 0x00} },       /*    ^ ` ~    */
-  { 0xff, 0, {0x5e    , 0x27    , 0x7e     , WCH_NONE, 0x00} },
-  { VK_OEM_7, KBDCTRL, {0xe0, 0xe4, 0x7b, 0xc4, 0xc0} },   /* � � { � � */
-  { VK_OEM_PLUS, 0, {WCH_DEAD, 0x21    , 0x5D    , WCH_NONE, 0x00} },    /*    � ! ]    */
-  { 0xff, 0, {0xa8    , WCH_NONE, WCH_NONE, WCH_NONE, 0x00} },
+  { '1', 0, {'1', '+', 0xa6, WCH_NONE, WCH_NONE} },
+  { '2', 0, {'2', '"', '@', WCH_NONE, WCH_NONE} },
+  { '3', 0, {'3', '*', '#', WCH_NONE, WCH_NONE} },
+  { '4', 0, {'4', 0xe7, 0xb0, WCH_NONE, WCH_NONE} },
+  { '5', 0, {'5', '%', 0xa7, WCH_NONE, WCH_NONE} },
+  { '6', 0, {'6', '&', 0xac, WCH_NONE, 0x1e} },
+  { '7', 0, {'7', '/', '|', WCH_NONE, WCH_NONE} },
+  { '8', 0, {'8', '(', 0xa2, WCH_NONE, WCH_NONE} },
+  { '9', 0, {'9', ')', WCH_NONE, WCH_NONE, WCH_NONE} },
+  { VK_OEM_1, 0, {0xe8, 0xfc, '[', 0x1b, WCH_NONE} },
+  { VK_OEM_3, 0, {WCH_DEAD, '!', ']', 0x1d, WCH_NONE} },
+  { 0xff, 0, {0xa8, WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE} },
+  { VK_OEM_5, 0, {0xe0, 0xe4, '{', WCH_NONE, WCH_NONE} },
+  { VK_OEM_6, 0, {WCH_DEAD, WCH_DEAD, WCH_DEAD, WCH_NONE, WCH_NONE} },
+  { 0xff, 0, {'^', '`', '~', WCH_NONE, WCH_NONE} },
+  { VK_OEM_7, 0, {0xe9, 0xf6, WCH_NONE, WCH_NONE, WCH_NONE} },
+  { VK_OEM_8, 0, {'$', 0xa3, '}', 0x1c, WCH_NONE} },
+  { VK_OEM_MINUS, 0, {'-', '_', WCH_NONE, 0x1f, WCH_NONE} },
+  { VK_OEM_102, 0, {'<', '>', '\\', 0x1c, WCH_NONE} },
   { 0, 0 }
 };
 
@@ -419,7 +416,7 @@ ROSDATA DEADKEY dead_key[] = {
   { DEADTRANS(L'O', L'`', 0xd2, 0x00) },
   { DEADTRANS(L'U', L'`', 0xd9, 0x00) },
   { DEADTRANS(L' ', L'`', L'`', 0x00) },
-  { DEADTRANS(L' ', 0xa8, 0xa8, 0x00) }, /* � */
+  { DEADTRANS(L' ', 0xa8, L'"', 0x00) }, /* � */
   { DEADTRANS(L'a', 0xa8, 0xe4, 0x00) },
   { DEADTRANS(L'e', 0xa8, 0xeb, 0x00) },
   { DEADTRANS(L'i', 0xa8, 0xef, 0x00) },

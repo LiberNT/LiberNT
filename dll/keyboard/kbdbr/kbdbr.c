@@ -82,7 +82,7 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_EMPTY,     VK_OEM_102,     VK_F11,       VK_F12,
   /* - 59 - */
   VK_CLEAR,     VK_OEM_WSCTRL,VK_OEM_FINISH,VK_OEM_JUMP,  VK_EREOF, /* EREOF */
-  VK_OEM_BACKTAB,    VK_OEM_AUTO,  VK_EMPTY,    VK_ZOOM,            /* ZOOM */
+  VK_OEM_BACKTAB,    VK_OEM_AUTO,  VK_EMPTY,    VK_EMPTY, VK_ZOOM, /* ZOOM */
   VK_HELP,
   /* - 64 - */
   /* Even more F-Keys (for example, NCR keyboards from the early 90's) */
@@ -92,13 +92,13 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* Not sure who uses these codes */
   VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
   /* - 72 - */
-  VK_EMPTY, 0xc1, VK_EMPTY, VK_EMPTY,
+  VK_EMPTY, VK_ABNT_C1, VK_EMPTY, VK_EMPTY,
   /* - 76 - */
   /* One more f-key */
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
-  VK_OEM_PA1, VK_TAB, 0xc2, VK_EMPTY, /* PA1 */
+  VK_OEM_PA1, VK_TAB, VK_EMPTY, VK_ABNT_C2, /* PA1 */
   VK_EMPTY,
 };
 
