@@ -164,50 +164,172 @@ TestCrossProcessTitleBarInfo(void)
     CloseHandle(ProcessInfo.hProcess);
 }
 
-/* A mirrored window shows the buttons of a plain one the other way around, where a click has to find them */
-static void
-TestMirroredButtons(BOOL Themed)
+static BOOL (WINAPI *pDwmDefWindowProc)(HWND, UINT, WPARAM, LPARAM, LRESULT *);
+static BOOL (WINAPI *pIsThemeActive)(VOID);
+static HRESULT (WINAPI *pSetWindowTheme)(HWND, PCWSTR, PCWSTR);
+static HANDLE (WINAPI *pOpenThemeData)(HWND, PCWSTR);
+static HRESULT (WINAPI *pCloseThemeData)(HANDLE);
+
+static const struct
 {
-    static const struct
+    UINT Index;
+    LRESULT Hit;
+    PCSTR Name;
+} Buttons[] = { { 2, HTMINBUTTON, "minimize" }, { 3, HTMAXBUTTON, "maximize" }, { 5, HTCLOSE, "close" } };
+
+static LRESULT CALLBACK
+FrameWindowProc(
+    HWND hwnd,
+    UINT message,
+    WPARAM wParam,
+    LPARAM lParam)
+{
+    LRESULT Result;
+
+    /* The frame that the compositor draws has its button hit tests there */
+    if (pDwmDefWindowProc && pDwmDefWindowProc(hwnd, message, wParam, lParam, &Result))
+        return Result;
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+static HWND
+CreateFrameWindow(
+    _In_ BOOL Mirrored,
+    _In_ BOOL Themed)
+{
+    HWND hwnd = CreateWindowExW(Mirrored ? WS_EX_LAYOUTRTL : 0, L"MirroredButtonsTestClass", NULL, WS_OVERLAPPEDWINDOW,
+                                100, 100, 400, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    HANDLE Theme;
+    BOOL HasTheme;
+
+    ok(hwnd != NULL, "The window could not be created, error %lu\n", GetLastError());
+    if (!hwnd)
+        return NULL;
+    if (!Themed)
+        ok(pSetWindowTheme(hwnd, L"", L"") == S_OK, "SetWindowTheme failed\n");
+    Theme = pOpenThemeData(hwnd, L"WINDOW");
+    HasTheme = Theme != NULL;
+    if (Theme)
+        pCloseThemeData(Theme);
+    ok(HasTheme == Themed, "The window has %s theme\n", HasTheme ? "a" : "no");
+    if (HasTheme != Themed)
     {
-        UINT Index;
-        LRESULT Hit;
-        PCSTR Name;
-    } Buttons[] = { { 2, HTMINBUTTON, "minimize" }, { 3, HTMAXBUTTON, "maximize" }, { 5, HTCLOSE, "close" } };
-    HRESULT (WINAPI *pSetWindowTheme)(HWND, PCWSTR, PCWSTR) =
-        (PVOID)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), "SetWindowTheme");
+        DestroyWindow(hwnd);
+        return NULL;
+    }
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    return hwnd;
+}
+
+static BOOL
+GetButtons(
+    _In_ HWND hwnd,
+    _Out_ TEST_TITLEBARINFOEX *Info)
+{
+    BOOL Result;
+
+    ZeroMemory(Info, sizeof(*Info));
+    Info->cbSize = sizeof(*Info);
+    Result = SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)Info) != 0;
+    ok(Result, "WM_GETTITLEBARINFOEX failed\n");
+    return Result;
+}
+
+static void
+TestMirroredRectangles(
+    _In_ HWND Plain,
+    _In_ HWND Mirrored,
+    _In_ BOOL Themed)
+{
     TEST_TITLEBARINFOEX Info[2];
     RECT Frame;
-    HWND hwnd;
     UINT i;
 
-    for (i = 0; i < _countof(Info); i++)
+    if (!GetButtons(Plain, &Info[0]) || !GetButtons(Mirrored, &Info[1]))
+        return;
+    GetWindowRect(Mirrored, &Frame);
+    for (i = 0; i < _countof(Buttons); i++)
     {
-        hwnd = CreateWindowExW(i ? WS_EX_LAYOUTRTL : 0, L"Static", NULL, WS_OVERLAPPEDWINDOW, 100, 100, 400, 200,
-                               NULL, NULL, NULL, NULL);
-        ok(hwnd != NULL, "The window could not be created, error %lu\n", GetLastError());
-        if (!Themed && pSetWindowTheme)
-            pSetWindowTheme(hwnd, L"", L"");
-        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        GetWindowRect(hwnd, &Frame);
-        ZeroMemory(&Info[i], sizeof(Info[i]));
-        Info[i].cbSize = sizeof(Info[i]);
-        ok(SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info[i]) != 0, "WM_GETTITLEBARINFOEX failed\n");
-        for (UINT Button = 0; i && Button < _countof(Buttons); Button++)
-        {
-            const RECT *Plain = &Info[0].rgrect[Buttons[Button].Index], *Mirrored = &Info[1].rgrect[Buttons[Button].Index];
-            LONG Middle = (Mirrored->left + Mirrored->right) / 2, Row = (Mirrored->top + Mirrored->bottom) / 2;
-            LRESULT Hit = DefWindowProcW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(Middle, Row));
+        const RECT *Left = &Info[0].rgrect[Buttons[i].Index], *Right = &Info[1].rgrect[Buttons[i].Index];
 
-            ok(Mirrored->left == Frame.left + Frame.right - Plain->right &&
-               Mirrored->right == Frame.left + Frame.right - Plain->left,
-               "The %s button of a %s window spans %ld to %ld, mirrored %ld to %ld\n", Buttons[Button].Name,
-               Themed ? "themed" : "plain", Plain->left, Plain->right, Mirrored->left, Mirrored->right);
-            ok(Hit == Buttons[Button].Hit, "The middle of the mirrored %s button of a %s window hits %ld\n",
-               Buttons[Button].Name, Themed ? "themed" : "plain", (LONG)Hit);
-        }
-        DestroyWindow(hwnd);
+        ok(!IsRectEmpty(Left), "The %s button of a %s window is empty\n", Buttons[i].Name, Themed ? "themed" : "plain");
+        ok(Right->left == Frame.left + Frame.right - Left->right && Right->right == Frame.left + Frame.right - Left->left,
+           "The %s button of a %s window spans %ld to %ld, mirrored %ld to %ld\n", Buttons[i].Name,
+           Themed ? "themed" : "plain", Left->left, Left->right, Right->left, Right->right);
+    }
+}
+
+static void
+TestMirroredHits(
+    _In_ HWND Mirrored,
+    _In_ BOOL Themed)
+{
+    TEST_TITLEBARINFOEX Info;
+    UINT i;
+
+    if (!GetButtons(Mirrored, &Info))
+        return;
+    for (i = 0; i < _countof(Buttons); i++)
+    {
+        const RECT *Rect = &Info.rgrect[Buttons[i].Index];
+        LRESULT Hit = SendMessageW(Mirrored, WM_NCHITTEST, 0,
+                                   MAKELPARAM((Rect->left + Rect->right) / 2, (Rect->top + Rect->bottom) / 2));
+
+        ok(Hit == Buttons[i].Hit, "The middle of the mirrored %s button of a %s window hits %ld\n", Buttons[i].Name,
+           Themed ? "themed" : "plain", (LONG)Hit);
+    }
+}
+
+/* A mirrored window shows the buttons of a plain one the other way around, where a click has to find them */
+static void
+TestMirroredButtons(
+    _In_ BOOL Themed)
+{
+    HWND Plain, Mirrored;
+
+    if (Themed && !pIsThemeActive())
+    {
+        skip("No theme is active\n");
+        return;
+    }
+    Plain = CreateFrameWindow(FALSE, Themed);
+    Mirrored = CreateFrameWindow(TRUE, Themed);
+    if (Plain && Mirrored)
+    {
+        TestMirroredRectangles(Plain, Mirrored, Themed);
+        TestMirroredHits(Mirrored, Themed);
+    }
+    if (Mirrored)
+        DestroyWindow(Mirrored);
+    if (Plain)
+        DestroyWindow(Plain);
+}
+
+static void
+TestMirroredFrames(void)
+{
+    HMODULE Theme = LoadLibraryW(L"uxtheme.dll"), Dwm = LoadLibraryW(L"dwmapi.dll");
+    WNDCLASSW WindowClass = { 0 };
+
+    if (Dwm)
+        pDwmDefWindowProc = (PVOID)GetProcAddress(Dwm, "DwmDefWindowProc");
+    if (Theme)
+    {
+        pIsThemeActive = (PVOID)GetProcAddress(Theme, "IsThemeActive");
+        pSetWindowTheme = (PVOID)GetProcAddress(Theme, "SetWindowTheme");
+        pOpenThemeData = (PVOID)GetProcAddress(Theme, "OpenThemeData");
+        pCloseThemeData = (PVOID)GetProcAddress(Theme, "CloseThemeData");
+    }
+    WindowClass.lpfnWndProc = FrameWindowProc;
+    WindowClass.hInstance = GetModuleHandleW(NULL);
+    WindowClass.lpszClassName = L"MirroredButtonsTestClass";
+    ok(RegisterClassW(&WindowClass) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
+    ok(pIsThemeActive && pSetWindowTheme && pOpenThemeData && pCloseThemeData, "uxtheme lacks a function\n");
+    if (pIsThemeActive && pSetWindowTheme && pOpenThemeData && pCloseThemeData)
+    {
+        TestMirroredButtons(TRUE);
+        TestMirroredButtons(FALSE);
     }
 }
 
@@ -224,6 +346,5 @@ START_TEST(GetTitleBarInfoEx)
     }
 
     TestCrossProcessTitleBarInfo();
-    TestMirroredButtons(TRUE);
-    TestMirroredButtons(FALSE);
+    TestMirroredFrames();
 }
