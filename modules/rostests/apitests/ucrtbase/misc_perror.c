@@ -13,20 +13,23 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "runtime_system_testlib.h"
+
 typedef void (__cdecl *PFN_PERROR)(const char *);
 typedef void (__cdecl *PFN_WPERROR)(const wchar_t *);
 
 static PFN_PERROR Perror;
 static PFN_WPERROR WPerror;
 
-static int CapturePerror(int Wide, int Error, const void *Prefix, unsigned char *Output, int Capacity, int *ErrnoAfter)
+static int CapturePerror(const char *WorkDir, int Wide, int Error, const void *Prefix, unsigned char *Output, int Capacity, int *ErrnoAfter)
 {
     static int Sequence;
-    char Path[64];
+    char Path[MAX_PATH];
     int CaptureFd = -1, SavedFd = -1, ReadFd = -1, Count = -1;
 
     *ErrnoAfter = -9999;
-    snprintf(Path, sizeof(Path), "misc-perror-capture-%d.tmp", ++Sequence);
+    memset(Output, 0, Capacity);
+    snprintf(Path, sizeof(Path), "%s\\misc-perror-capture-%d.tmp", WorkDir, ++Sequence);
     DeleteFileA(Path);
 
     CaptureFd = _open(Path, _O_BINARY | _O_CREAT | _O_TRUNC | _O_WRONLY, _S_IREAD | _S_IWRITE);
@@ -54,7 +57,6 @@ static int CapturePerror(int Wide, int Error, const void *Prefix, unsigned char 
     _close(CaptureFd);
     CaptureFd = -1;
 
-    memset(Output, 0, Capacity);
     ReadFd = _open(Path, _O_BINARY | _O_RDONLY);
     if (ReadFd >= 0)
     {
@@ -88,7 +90,7 @@ static const char *PerrorText(int Error)
     }
 }
 
-static void TestNarrowCase(int Error, const char *Prefix, unsigned PrefixIndex)
+static void TestNarrowCase(const char *WorkDir, int Error, const char *Prefix, unsigned PrefixIndex)
 {
     unsigned char Output[256];
     char Expected[160];
@@ -100,13 +102,13 @@ static void TestNarrowCase(int Error, const char *Prefix, unsigned PrefixIndex)
     else
         snprintf(Expected, sizeof(Expected), "%s: %s\n", Prefix, PerrorText(Error));
 
-    Count = CapturePerror(0, Error, Prefix, Output, sizeof(Output), &ErrnoAfter);
+    Count = CapturePerror(WorkDir, 0, Error, Prefix, Output, sizeof(Output), &ErrnoAfter);
     ok(Count == (int)strlen(Expected) && memcmp(Output, Expected, Count) == 0 && ErrnoAfter == Error,
        "perror errno %d prefix %u: expected count %d/errno %d/text <%s>, got count %d/errno %d/text <%s>\n",
        Error, PrefixIndex, (int)strlen(Expected), Error, Expected, Count, ErrnoAfter, Output);
 }
 
-static void TestWideCase(const wchar_t *Prefix, unsigned PrefixIndex)
+static void TestWideCase(const char *WorkDir, const wchar_t *Prefix, unsigned PrefixIndex)
 {
     unsigned char Output[256];
     char Expected[160];
@@ -124,7 +126,7 @@ static void TestWideCase(const wchar_t *Prefix, unsigned PrefixIndex)
     Narrow[Index] = 0;
     snprintf(Expected, sizeof(Expected), "%s%s%s\n", Narrow, Narrow[0] ? ": " : "", PerrorText(EDOM));
 
-    Count = CapturePerror(1, EDOM, Prefix, Output, sizeof(Output), &ErrnoAfter);
+    Count = CapturePerror(WorkDir, 1, EDOM, Prefix, Output, sizeof(Output), &ErrnoAfter);
     ok(Count == (int)strlen(Expected) && memcmp(Output, Expected, Count) == 0 && ErrnoAfter == EDOM,
        "_wperror prefix %u: expected count %d/errno %d/text <%s>, got count %d/errno %d/text <%s>\n",
        PrefixIndex, (int)strlen(Expected), EDOM, Expected, Count, ErrnoAfter, Output);
@@ -136,6 +138,7 @@ START_TEST(misc_perror)
     static const char *NarrowPrefixes[] = { NULL, "", "x" };
     static const wchar_t *WidePrefixes[] = { NULL, L"", L"x", L"pre fix" };
     HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+    char WorkDir[MAX_PATH];
     size_t ErrorIndex, PrefixIndex;
     unsigned char Output[256];
     int ErrnoAfter, Count;
@@ -151,15 +154,22 @@ START_TEST(misc_perror)
     if (Perror == NULL || WPerror == NULL)
         return;
 
+    if (!CreateRuntimeSystemWorkDir("perror", WorkDir, sizeof(WorkDir)))
+    {
+        ok(0, "failed to create a private perror capture directory, error %lu\n", GetLastError());
+        return;
+    }
+
     for (ErrorIndex = 0; ErrorIndex < ARRAYSIZE(Errors); ++ErrorIndex)
         for (PrefixIndex = 0; PrefixIndex < ARRAYSIZE(NarrowPrefixes); ++PrefixIndex)
-            TestNarrowCase(Errors[ErrorIndex], NarrowPrefixes[PrefixIndex], (unsigned)PrefixIndex);
+            TestNarrowCase(WorkDir, Errors[ErrorIndex], NarrowPrefixes[PrefixIndex], (unsigned)PrefixIndex);
 
     for (PrefixIndex = 0; PrefixIndex < ARRAYSIZE(WidePrefixes); ++PrefixIndex)
-        TestWideCase(WidePrefixes[PrefixIndex], (unsigned)PrefixIndex);
+        TestWideCase(WorkDir, WidePrefixes[PrefixIndex], (unsigned)PrefixIndex);
 
-    Count = CapturePerror(1, EDOM, L"\x20acx", Output, sizeof(Output), &ErrnoAfter);
+    Count = CapturePerror(WorkDir, 1, EDOM, L"\x20acx", Output, sizeof(Output), &ErrnoAfter);
     ok(Count == 0 && ErrnoAfter == EILSEQ,
        "_wperror unconvertible prefix: expected count 0/errno %d, got count %d/errno %d\n",
        EILSEQ, Count, ErrnoAfter);
+    RemoveDirectoryA(WorkDir);
 }

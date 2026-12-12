@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <windows.h>
 
+#include "runtime_system_testlib.h"
+
 static const char *ExecEnvironment[] =
 {
     "EXEC_PROBE=53",
@@ -29,8 +31,12 @@ static void ExecuteReplacement(unsigned Variant)
 {
     char Command[MAX_PATH];
     wchar_t WideCommand[MAX_PATH];
-    char Redirect[64];
-    wchar_t WideRedirect[64];
+    char Redirect[128];
+    wchar_t WideRedirect[128];
+    char Output[64];
+    char Done[64];
+    wchar_t WideOutput[64];
+    wchar_t WideDone[64];
     const char *Arguments[4];
     const wchar_t *WideArguments[4];
 
@@ -38,8 +44,12 @@ static void ExecuteReplacement(unsigned Variant)
     strcat(Command, "\\cmd.exe");
     GetSystemDirectoryW(WideCommand, ARRAYSIZE(WideCommand));
     wcscat(WideCommand, L"\\cmd.exe");
-    snprintf(Redirect, sizeof(Redirect), "echo %%EXEC_PROBE%%>execprobe%u.tmp", Variant);
-    swprintf(WideRedirect, ARRAYSIZE(WideRedirect), L"echo %%EXEC_PROBE%%>execprobe%u.tmp", Variant);
+    snprintf(Output, sizeof(Output), "execprobe%u.tmp", Variant);
+    snprintf(Done, sizeof(Done), "execprobe%u.done", Variant);
+    swprintf(WideOutput, ARRAYSIZE(WideOutput), L"execprobe%u.tmp", Variant);
+    swprintf(WideDone, ARRAYSIZE(WideDone), L"execprobe%u.done", Variant);
+    snprintf(Redirect, sizeof(Redirect), "echo %%EXEC_PROBE%%>%s && echo done>%s", Output, Done);
+    swprintf(WideRedirect, ARRAYSIZE(WideRedirect), L"echo %%EXEC_PROBE%%>%ls && echo done>%ls", WideOutput, WideDone);
     Arguments[0] = "cmd.exe";
     Arguments[1] = "/c";
     Arguments[2] = Redirect;
@@ -111,12 +121,29 @@ static unsigned long DosError(void)
     return Value;
 }
 
+static char *CopyEnvironmentValue(const char *Name)
+{
+    const char *Value = getenv(Name);
+    char *Copy;
+
+    if (!Value)
+        return NULL;
+    Copy = malloc(strlen(Value) + 1);
+    if (Copy)
+        strcpy(Copy, Value);
+    return Copy;
+}
+
 static void CheckReplacement(unsigned Variant, const char *Name)
 {
-    static char VariantEnvironment[64];
+    char VariantValue[16];
+    char *SavedChild;
+    char *SavedProbe;
+    char *SavedVariant;
     char Self[MAX_PATH];
     const char *SpawnArguments[3];
-    char Redirect[64];
+    char Output[64];
+    char Done[64];
     char Contents[128];
     FILE *Probe;
     int Attempt;
@@ -124,17 +151,30 @@ static void CheckReplacement(unsigned Variant, const char *Name)
 
     ok(GetModuleFileNameA(NULL, Self, ARRAYSIZE(Self)) != 0,
        "%s: GetModuleFileNameA failed\n", Name);
-    snprintf(VariantEnvironment, sizeof(VariantEnvironment),
-             "EXEC_VARIANT=%u", Variant);
-    _putenv("EXEC_CHILD=1");
-    _putenv("EXEC_PROBE=53");
-    _putenv(VariantEnvironment);
+    SavedChild = CopyEnvironmentValue("EXEC_CHILD");
+    SavedProbe = CopyEnvironmentValue("EXEC_PROBE");
+    SavedVariant = CopyEnvironmentValue("EXEC_VARIANT");
+    if ((getenv("EXEC_CHILD") && !SavedChild) || (getenv("EXEC_PROBE") && !SavedProbe) ||
+        (getenv("EXEC_VARIANT") && !SavedVariant))
+    {
+        ok(0, "%s: failed to save the exec environment\n", Name);
+        free(SavedChild);
+        free(SavedProbe);
+        free(SavedVariant);
+        return;
+    }
+    snprintf(VariantValue, sizeof(VariantValue), "%u", Variant);
+    _putenv_s("EXEC_CHILD", "1");
+    _putenv_s("EXEC_PROBE", "53");
+    _putenv_s("EXEC_VARIANT", VariantValue);
 
     SpawnArguments[0] = Self;
     SpawnArguments[1] = "runtime_exec";
     SpawnArguments[2] = NULL;
-    snprintf(Redirect, sizeof(Redirect), "execprobe%u.tmp", Variant);
-    remove(Redirect);
+    snprintf(Output, sizeof(Output), "execprobe%u.tmp", Variant);
+    snprintf(Done, sizeof(Done), "execprobe%u.done", Variant);
+    remove(Output);
+    remove(Done);
     errno = 7;
     _set_doserrno(7);
     Result = _spawnv(_P_WAIT, Self, SpawnArguments);
@@ -144,13 +184,12 @@ static void CheckReplacement(unsigned Variant, const char *Name)
        "%s: expected parent errno 7/doserrno 0, got %d/%lu\n",
        Name, errno, DosError());
 
-    Probe = NULL;
-    for (Attempt = 0; Attempt < 250 && Probe == NULL; ++Attempt)
-    {
-        Probe = fopen(Redirect, "rb");
-        if (Probe == NULL)
-            Sleep(20);
-    }
+    for (Attempt = 0; Attempt < 250 && GetFileAttributesA(Done) == INVALID_FILE_ATTRIBUTES; ++Attempt)
+        Sleep(20);
+    ok(GetFileAttributesA(Done) != INVALID_FILE_ATTRIBUTES,
+       "%s: replacement did not complete its output\n", Name);
+
+    Probe = fopen(Output, "rb");
     ok(Probe != NULL, "%s: replacement did not create its output file\n", Name);
     if (Probe != NULL)
     {
@@ -164,18 +203,55 @@ static void CheckReplacement(unsigned Variant, const char *Name)
     {
         ok(0, "%s: replacement output was not read\n", Name);
     }
-    remove(Redirect);
+    remove(Output);
+    remove(Done);
 
-    _putenv("EXEC_CHILD=");
-    _putenv("EXEC_VARIANT=");
+    if (SavedChild)
+        _putenv_s("EXEC_CHILD", SavedChild);
+    else
+        _putenv("EXEC_CHILD=");
+    if (SavedProbe)
+        _putenv_s("EXEC_PROBE", SavedProbe);
+    else
+        _putenv("EXEC_PROBE=");
+    if (SavedVariant)
+        _putenv_s("EXEC_VARIANT", SavedVariant);
+    else
+        _putenv("EXEC_VARIANT=");
+    free(SavedChild);
+    free(SavedProbe);
+    free(SavedVariant);
 }
 
 START_TEST(runtime_exec)
 {
     const char *Variant = getenv("EXEC_VARIANT");
+    char OriginalDir[MAX_PATH];
+    char WorkDir[MAX_PATH];
+    char Path[MAX_PATH];
+    unsigned int Index;
+    DWORD Length;
 
     if (getenv("EXEC_CHILD") != NULL)
         ExecuteReplacement(Variant != NULL ? (unsigned)atoi(Variant) : 99);
+
+    Length = GetCurrentDirectoryA(ARRAYSIZE(OriginalDir), OriginalDir);
+    if (Length == 0 || Length >= ARRAYSIZE(OriginalDir))
+    {
+        ok(0, "failed to save the current directory, error %lu\n", GetLastError());
+        return;
+    }
+    if (!CreateRuntimeSystemWorkDir("exec", WorkDir, sizeof(WorkDir)))
+    {
+        ok(0, "failed to create a private exec directory, error %lu\n", GetLastError());
+        return;
+    }
+    if (!SetCurrentDirectoryA(WorkDir))
+    {
+        ok(0, "failed to enter the private exec directory, error %lu\n", GetLastError());
+        RemoveDirectoryA(WorkDir);
+        return;
+    }
 
     CheckReplacement(0, "_execl");
     CheckReplacement(1, "_execle");
@@ -193,5 +269,15 @@ START_TEST(runtime_exec)
     CheckReplacement(13, "_wexecve");
     CheckReplacement(14, "_wexecvp");
     CheckReplacement(15, "_wexecvpe");
-    _putenv("EXEC_PROBE=");
+
+    if (!SetCurrentDirectoryA(OriginalDir))
+        ok(0, "failed to restore the current directory, error %lu\n", GetLastError());
+    for (Index = 0; Index < 16; ++Index)
+    {
+        snprintf(Path, sizeof(Path), "%s\\execprobe%u.tmp", WorkDir, Index);
+        DeleteFileA(Path);
+        snprintf(Path, sizeof(Path), "%s\\execprobe%u.done", WorkDir, Index);
+        DeleteFileA(Path);
+    }
+    RemoveDirectoryA(WorkDir);
 }

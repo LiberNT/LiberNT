@@ -95,7 +95,8 @@ START_TEST(runtime_os_environment)
         if (CopyAgainLength == CopyLength)
             ok(memcmp(CopyAgain, Copy, CopyLength * sizeof(wchar_t)) == 0,
                "second wide environment copy differs from the first\n");
-        FreeFn(CopyAgain);
+        if (CopyAgain != Copy)
+            FreeFn(CopyAgain);
     }
 
     FreeEnvironmentStringsW(WindowsBlock);
