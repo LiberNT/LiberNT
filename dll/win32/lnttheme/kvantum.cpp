@@ -9,6 +9,7 @@
 
 #include <plutovg.h>
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -166,9 +167,9 @@ RenderWidget(HLNTWIDGETS Widgets, const std::string &Section, const std::string 
                     Height - Top - Bottom);
     if (!Spec.IndicatorElement.empty())
     {
-        int Size = Spec.IndicatorSize > 0 ? (int)floor(Spec.IndicatorSize * Scale + 0.5) : min(Width, Height);
+        int Size = Spec.IndicatorSize > 0 ? (int)floor(Spec.IndicatorSize * Scale + 0.5) : (std::min)(Width, Height);
 
-        Size = min(Size, (int)min(Width, Height));
+        Size = (std::min)(Size, (int)(std::min)(Width, Height));
         DrawElement(Widgets, Spec.IndicatorElement + Suffix, Target, (Width - Size) / 2, (Height - Size) / 2, Size,
                     Size);
     }

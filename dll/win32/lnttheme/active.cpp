@@ -7,6 +7,7 @@
 
 #include "lntthemep.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <winreg.h>
@@ -185,7 +186,7 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         Colors->PaneRadius = (LONG)std::lround(Source.Number("LiberNT:Shell", "PaneRadius", 8));
         Colors->CaptionGlass = Source.Boolean("LiberNT:Shell", "CaptionGlass", true);
         Colors->GlassTextContrast = (LONG)std::lround(Source.Number("LiberNT:Shell", "GlassTextContrast", 8));
-        Colors->GlassTextContrast = Colors->GlassTextContrast < 0 ? 0 : min(Colors->GlassTextContrast, 32L);
+        Colors->GlassTextContrast = Colors->GlassTextContrast < 0 ? 0 : (std::min)(Colors->GlassTextContrast, 32L);
         Colors->InputGlassFillOpacity = Colors->InputGlassStrokeOpacity = 0;
         if (Source.ColorValue("LiberNT:Shell", "InputGlassFill", Value))
         {
