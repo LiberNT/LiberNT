@@ -35,6 +35,12 @@ extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
 extern void func_stdio_vformat_out(void);
+extern void func_stdio_secure_vformat_out(void);
+extern void func_stdio_secure_vformat_in(void);
+extern void func_stdio_secure_counted_in(void);
+extern void func_stdio_secure_vformat_out_locale(void);
+extern void func_stdio_secure_vformat_in_locale(void);
+extern void func_stdio_secure_counted_in_locale(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_bessel_j01(void);
@@ -763,5 +769,11 @@ const struct test winetest_testlist[] =
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },
     { "stdio_vformat_out", func_stdio_vformat_out },
+    { "stdio_secure_vformat_out", func_stdio_secure_vformat_out },
+    { "stdio_secure_vformat_in", func_stdio_secure_vformat_in },
+    { "stdio_secure_counted_in", func_stdio_secure_counted_in },
+    { "stdio_secure_vformat_out_locale", func_stdio_secure_vformat_out_locale },
+    { "stdio_secure_vformat_in_locale", func_stdio_secure_vformat_in_locale },
+    { "stdio_secure_counted_in_locale", func_stdio_secure_counted_in_locale },
     { 0, 0 }
 };
