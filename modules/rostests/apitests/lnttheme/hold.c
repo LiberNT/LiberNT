@@ -58,6 +58,75 @@ RecordEventHook(INT Code, WPARAM wParam, LPARAM lParam)
     return CallNextHookEx(NULL, Code, wParam, lParam);
 }
 
+static LONG SearchCount;
+static ULONG_PTR *SearchImport;
+static HANDLE (WINAPI *RealSearch)(LPCWSTR, LPWIN32_FIND_DATAW);
+
+static HANDLE WINAPI
+CountedSearch(LPCWSTR Name, LPWIN32_FIND_DATAW Data)
+{
+    InterlockedIncrement(&SearchCount);
+    return RealSearch(Name, Data);
+}
+
+static ULONG_PTR *
+FindSearchImport(VOID)
+{
+    PBYTE Base = (PBYTE)GetModuleHandleW(NULL);
+    PIMAGE_NT_HEADERS Headers = (PIMAGE_NT_HEADERS)(Base + ((PIMAGE_DOS_HEADER)Base)->e_lfanew);
+    PIMAGE_IMPORT_DESCRIPTOR Import =
+        (PIMAGE_IMPORT_DESCRIPTOR)(Base + Headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+
+    for (; Import->Name; Import++)
+    {
+        PIMAGE_THUNK_DATA Name = (PIMAGE_THUNK_DATA)(Base + Import->OriginalFirstThunk);
+        PIMAGE_THUNK_DATA Address = (PIMAGE_THUNK_DATA)(Base + Import->FirstThunk);
+
+        for (; Import->OriginalFirstThunk && Name->u1.AddressOfData; Name++, Address++)
+        {
+            if (!IMAGE_SNAP_BY_ORDINAL(Name->u1.Ordinal) &&
+                !lstrcmpA((PCSTR)((PIMAGE_IMPORT_BY_NAME)(Base + Name->u1.AddressOfData))->Name, "FindFirstFileW"))
+            {
+                return (ULONG_PTR *)&Address->u1.Function;
+            }
+        }
+    }
+    return NULL;
+}
+
+static VOID
+WriteSearchImport(ULONG_PTR Value)
+{
+    DWORD Protect;
+
+    if (VirtualProtect(SearchImport, sizeof(Value), PAGE_READWRITE, &Protect))
+    {
+        *SearchImport = Value;
+        VirtualProtect(SearchImport, sizeof(Value), Protect, &Protect);
+    }
+}
+
+LRESULT CALLBACK
+CountSearchesHook(INT Code, WPARAM wParam, LPARAM lParam)
+{
+    CWPSTRUCT *Msg = (CWPSTRUCT *)lParam;
+
+    if (Code == HC_ACTION && Msg->message == WM_NULL && Msg->wParam && GetPropW(Msg->hwnd, LNT_TEST_SEARCH_PROP))
+    {
+        SearchCount = 0;
+        SearchImport = FindSearchImport();
+        if (SearchImport)
+        {
+            RealSearch = (HANDLE (WINAPI *)(LPCWSTR, LPWIN32_FIND_DATAW))*SearchImport;
+            WriteSearchImport((ULONG_PTR)CountedSearch);
+            SendMessageW(Msg->hwnd, WM_TIMER, Msg->wParam, 0);
+            WriteSearchImport((ULONG_PTR)RealSearch);
+            SetPropW(Msg->hwnd, LNT_TEST_SEARCH_PROP, (HANDLE)(ULONG_PTR)(SearchCount + 2));
+        }
+    }
+    return CallNextHookEx(NULL, Code, wParam, lParam);
+}
+
 BOOL WINAPI
 DllMain(HINSTANCE hInstance, DWORD Reason, LPVOID Reserved)
 {
