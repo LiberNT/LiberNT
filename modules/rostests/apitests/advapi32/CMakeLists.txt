@@ -90,6 +90,7 @@ list(APPEND SOURCE
     ServiceRegistryState.c
     ServiceNetwork.c
     ServicePowerSetting.c
+    ServiceStartTogether.c
     StartServiceCtrlDispatcher.c
     TriggerInfo.c
     TokenBnoIsolation.c

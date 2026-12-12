@@ -2455,7 +2455,6 @@ ScmStartUserModeService(PSERVICE Service,
     STARTUPINFOW StartupInfo;
     LPVOID lpEnvironment;
     BOOL Result;
-    BOOL LeftStartLock;
     DWORD dwError = ERROR_SUCCESS;
 
     DPRINT("ScmStartUserModeService(%p)\n", Service);
@@ -2583,11 +2582,11 @@ ScmStartUserModeService(PSERVICE Service,
     ResumeThread(ProcessInformation.hThread);
     CloseHandle(ProcessInformation.hThread);
 
-    /* Connect control pipe */
+    /* Connect control pipe. The start lock stays held: the process finds its pipe through the ServiceCurrent
+     * counter, so no other start may create a pipe before this process has connected to its own. */
+    /* FIXME: one process that never connects still holds back every other start for the pipe timeout */
     ScmSetImageConnecting(Service->lpImage, TRUE, ERROR_SUCCESS);
-    LeftStartLock = ScmLeaveStartLockForWait();
     dwError = ScmWaitForServiceConnect(Service);
-    ScmReenterStartLockAfterWait(LeftStartLock);
     ScmSetImageConnecting(Service->lpImage, FALSE, dwError);
     if (dwError != ERROR_SUCCESS)
     {
