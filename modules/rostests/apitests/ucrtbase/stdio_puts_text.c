@@ -11,13 +11,7 @@
 #include <io.h>
 #include <stdio.h>
 #include <wchar.h>
-
-typedef struct
-{
-    int Saved;
-    int Capture;
-    int Setup;
-} OUTPUT_REDIRECT;
+#include "stdio_puts_testlib.h"
 
 static unsigned InvalidParameters;
 
@@ -27,94 +21,81 @@ static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           unsigned Line,
                                           uintptr_t Reserved)
 {
+    (void)Expression;
+    (void)Function;
+    (void)File;
+    (void)Line;
+    (void)Reserved;
     ++InvalidParameters;
-}
-
-static OUTPUT_REDIRECT BeginOutput(const char *Path, int TextMode)
-{
-    OUTPUT_REDIRECT Redirect = { -1, -1, 0 };
-    int Mode = _O_WRONLY | _O_CREAT | _O_TRUNC | (TextMode ? _O_TEXT : _O_BINARY);
-
-    _unlink(Path);
-    Redirect.Capture = _open(Path, Mode, 0666);
-    if (Redirect.Capture >= 0 && fflush(stdout) == 0)
-    {
-        Redirect.Saved = _dup(_fileno(stdout));
-        if (Redirect.Saved >= 0 && _dup2(Redirect.Capture, _fileno(stdout)) == 0)
-        {
-            _close(Redirect.Capture);
-            Redirect.Capture = -1;
-            Redirect.Setup = 1;
-        }
-    }
-    return Redirect;
-}
-
-static void EndOutput(const char *Path, OUTPUT_REDIRECT *Redirect)
-{
-    fflush(stdout);
-    if (Redirect->Saved >= 0)
-    {
-        _dup2(Redirect->Saved, _fileno(stdout));
-        _close(Redirect->Saved);
-    }
-    clearerr(stdout);
-    if (Redirect->Capture >= 0)
-        _close(Redirect->Capture);
-    (void)Path;
-}
-
-static int ReadCaptured(const char *Path, unsigned char *Output, size_t Capacity)
-{
-    int Fd = _open(Path, _O_RDONLY | _O_BINARY);
-    int Count = -1;
-
-    if (Fd >= 0)
-    {
-        Count = _read(Fd, Output, (unsigned int)Capacity);
-        _close(Fd);
-    }
-    _unlink(Path);
-    return Count;
 }
 
 START_TEST(stdio_puts_text)
 {
     static const unsigned char ExpectedText[] = { 'a', '\r', '\n', 'b', '\r', '\n' };
-    OUTPUT_REDIRECT Redirect;
+    STDIO_PUTS_REDIRECT Redirect = { -1, -1, 0, 0, 1 };
+    char Path[MAX_PATH];
     unsigned char Output[64] = { 1 };
-    int Result;
-    int Error;
-    int Count;
+    int Result = -99;
+    int Error = -99;
+    int Count = -1;
+    _invalid_parameter_handler OldHandler;
 
-    Redirect = BeginOutput("ucrtbase-puts-text.bin", 1);
-    errno = 7;
-    Result = puts("a\nb");
-    Error = errno;
-    EndOutput("ucrtbase-puts-text.bin", &Redirect);
-    Count = ReadCaptured("ucrtbase-puts-text.bin", Output, sizeof(Output));
+    if (CreateStdioPutsPath(Path, sizeof(Path), "text-narrow"))
+    {
+        Redirect = BeginPutsOutput(Path, 1);
+        if (Redirect.Setup)
+        {
+            errno = 7;
+            Result = puts("a\nb");
+            Error = errno;
+        }
+        EndPutsOutput(&Redirect);
+        if (Redirect.Setup && Redirect.FlushOk)
+            Count = ReadPutsCapture(Path, Output, sizeof(Output));
+        _unlink(Path);
+    }
     ok(Redirect.Setup == 1, "text narrow output setup failed\n");
+    ok(Redirect.FlushOk, "text narrow output flush failed\n");
+    ok(Redirect.RestoreOk, "text narrow stdout restoration failed\n");
     ok(Count == sizeof(ExpectedText), "text narrow count %d expected %u\n", Count, (unsigned)sizeof(ExpectedText));
     if (Count == sizeof(ExpectedText))
         ok(memcmp(Output, ExpectedText, sizeof(ExpectedText)) == 0, "text narrow bytes differ\n");
     ok(Result == 0, "text narrow result %d\n", Result);
     ok(Error == 7, "text narrow errno %d\n", Error);
+    if (!Redirect.RestoreOk)
+        return;
 
     memset(Output, 1, sizeof(Output));
-    Redirect = BeginOutput("ucrtbase-putws-text.bin", 1);
-    errno = 7;
-    Result = _putws(L"a\nb");
-    Error = errno;
-    EndOutput("ucrtbase-putws-text.bin", &Redirect);
-    Count = ReadCaptured("ucrtbase-putws-text.bin", Output, sizeof(Output));
+    ResetPutsRedirect(&Redirect);
+    Result = -99;
+    Error = -99;
+    Count = -1;
+    if (CreateStdioPutsPath(Path, sizeof(Path), "text-wide"))
+    {
+        Redirect = BeginPutsOutput(Path, 1);
+        if (Redirect.Setup)
+        {
+            errno = 7;
+            Result = _putws(L"a\nb");
+            Error = errno;
+        }
+        EndPutsOutput(&Redirect);
+        if (Redirect.Setup && Redirect.FlushOk)
+            Count = ReadPutsCapture(Path, Output, sizeof(Output));
+        _unlink(Path);
+    }
     ok(Redirect.Setup == 1, "text wide output setup failed\n");
+    ok(Redirect.FlushOk, "text wide output flush failed\n");
+    ok(Redirect.RestoreOk, "text wide stdout restoration failed\n");
     ok(Count == sizeof(ExpectedText), "text wide count %d expected %u\n", Count, (unsigned)sizeof(ExpectedText));
     if (Count == sizeof(ExpectedText))
         ok(memcmp(Output, ExpectedText, sizeof(ExpectedText)) == 0, "text wide bytes differ\n");
     ok(Result == 0, "text wide result %d\n", Result);
     ok(Error == 7, "text wide errno %d\n", Error);
+    if (!Redirect.RestoreOk)
+        return;
 
-    _set_invalid_parameter_handler(CountInvalidParameter);
+    OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
     errno = 7;
     // cppcheck-suppress nullPointer
     Result = puts(NULL);
@@ -130,4 +111,5 @@ START_TEST(stdio_puts_text)
     ok(Result == (int)WEOF, "null _putws result %d expected WEOF\n", Result);
     ok(Error == EINVAL, "null _putws errno %d\n", Error);
     ok(InvalidParameters == 2, "null _putws handlers %u\n", InvalidParameters);
+    _set_invalid_parameter_handler(OldHandler);
 }
