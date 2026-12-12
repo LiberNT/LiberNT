@@ -404,6 +404,52 @@ static VOID DxgkSyncWaitTestReevaluateOtherRegistry(VOID)
     ok_eq_long(Context.CompletionCount, 1);
 }
 
+static VOID
+DxgkSyncWaitTestPublishKeepsGpuProgress(VOID)
+{
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_UPDATE Update;
+    volatile LONG64 FenceValue = 2;
+    volatile UINT64 PublishedValue = 10;
+    ULONG Object = 1;
+    NTSTATUS Status;
+
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 5 && PublishedValue == 10, "publish below the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 10);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "publish at the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 11);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 11 && PublishedValue == 11, "publish above the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 3);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, TRUE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 3 && PublishedValue == 3, "permitted rewind left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    PublishedValue = 0x0000000100000002ULL;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 0x00000000FFFFFFFFULL);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == (LONG64)0x00000000FFFFFFFFULL && PublishedValue == 0x0000000100000002ULL,
+       "publish below 32-bit boundary left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 0x0000000100000005ULL);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == (LONG64)0x0000000100000005ULL && PublishedValue == 0x0000000100000005ULL,
+       "publish above 32-bit boundary left %I64d/%I64u\n", FenceValue, PublishedValue);
+}
+
 START_TEST(DxgkSyncWait)
 {
     DxgkSyncWaitTestWaitAllAtomicBatch();
@@ -412,4 +458,5 @@ START_TEST(DxgkSyncWait)
     DxgkSyncWaitTestCancelAndShutdown();
     DxgkSyncWaitTestDispatchPublish();
     DxgkSyncWaitTestReevaluateOtherRegistry();
+    DxgkSyncWaitTestPublishKeepsGpuProgress();
 }
