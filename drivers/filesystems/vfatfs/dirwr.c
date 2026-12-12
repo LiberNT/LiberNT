@@ -844,6 +844,7 @@ FATXAddEntry(
     VFAT_DIRENTRY_CONTEXT DirContext;
     PFATX_DIR_ENTRY pFatXDirEntry;
     ULONG Index;
+    NTSTATUS Status;
 
     DPRINT("addEntry: Name='%wZ', Dir='%wZ'\n", NameU, &ParentFcb->PathNameU);
 
@@ -944,8 +945,9 @@ FATXAddEntry(
     }
     else
     {
-        /* FIXME: check status */
-        vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
+        Status = vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
 
     DPRINT("addentry ok\n");

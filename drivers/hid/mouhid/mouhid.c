@@ -827,7 +827,11 @@ MouHid_StartDevice(
     }
 
     DeviceExtension->Report = ExAllocatePoolWithTag(NonPagedPool, DeviceExtension->ReportLength, MOUHID_TAG);
-    ASSERT(DeviceExtension->Report);
+    if (!DeviceExtension->Report)
+    {
+        ExFreePoolWithTag(PreparsedData, MOUHID_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     RtlZeroMemory(DeviceExtension->Report, DeviceExtension->ReportLength);
 
     /* build mdl */
@@ -836,7 +840,11 @@ MouHid_StartDevice(
                                                FALSE,
                                                FALSE,
                                                NULL);
-    ASSERT(DeviceExtension->ReportMDL);
+    if (!DeviceExtension->ReportMDL)
+    {
+        ExFreePoolWithTag(PreparsedData, MOUHID_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     /* init mdl */
     MmBuildMdlForNonPagedPool(DeviceExtension->ReportMDL);

@@ -867,8 +867,10 @@ Fdo_EvtDevicePrepareHardware(
         NTSTATUS status2 = GetSOFTplg(Device, &sofTplg);
         if (NT_SUCCESS(status2) && sofTplg.magic == SOFTPLG_MAGIC) {
             fdoCtx->sofTplg = ExAllocatePoolUninitialized(NonPagedPool, sofTplg.length, SKLHDAUDBUS_POOL_TAG);
-            RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
-            fdoCtx->sofTplgSz = sofTplg.length;
+            if (fdoCtx->sofTplg) {
+                RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
+                fdoCtx->sofTplgSz = sofTplg.length;
+            }
         }
     }
 
