@@ -124,21 +124,36 @@ PspIsJobChainUiRestricted(
     return FALSE;
 }
 
+/* The next job of the tree below Root, or NULL after the last one. Entered with the job hierarchy lock held. */
+static
+PEJOB
+PspNextJobInTree(
+    _In_ PEJOB Root,
+    _In_ PEJOB Job)
+{
+    if (!IsListEmpty(&Job->ChildJobListHead))
+        return CONTAINING_RECORD(Job->ChildJobListHead.Flink, EJOB, SiblingJobLinks);
+
+    for (; Job != Root; Job = Job->ParentJob)
+    {
+        if (Job->SiblingJobLinks.Flink != &Job->ParentJob->ChildJobListHead)
+            return CONTAINING_RECORD(Job->SiblingJobLinks.Flink, EJOB, SiblingJobLinks);
+    }
+
+    return NULL;
+}
+
 /* Whether a job nested below this one restricts the desktop. Entered with the job hierarchy lock held. */
 static
 BOOLEAN
 PspIsJobTreeUiRestricted(
     _In_ PEJOB Job)
 {
-    PLIST_ENTRY Entry;
+    PEJOB Child;
 
-    for (Entry = Job->ChildJobListHead.Flink;
-         Entry != &Job->ChildJobListHead;
-         Entry = Entry->Flink)
+    for (Child = PspNextJobInTree(Job, Job); Child != NULL; Child = PspNextJobInTree(Job, Child))
     {
-        PEJOB Child = CONTAINING_RECORD(Entry, EJOB, SiblingJobLinks);
-
-        if (Child->UIRestrictionsClass != 0 || PspIsJobTreeUiRestricted(Child)) return TRUE;
+        if (Child->UIRestrictionsClass != 0) return TRUE;
     }
 
     return FALSE;
@@ -154,30 +169,26 @@ PspAddRunningJobTimes(
 {
     PLIST_ENTRY Entry;
     PEPROCESS Process;
-    PEJOB Child;
+    PEJOB Member;
 
-    for (Entry = Job->ProcessListHead.Flink;
-         Entry != &Job->ProcessListHead;
-         Entry = Entry->Flink)
+    for (Member = Job; Member != NULL; Member = PspNextJobInTree(Job, Member))
     {
-        Process = CONTAINING_RECORD(Entry, EPROCESS, JobLinks);
+        ExAcquireResourceSharedLite(&Member->JobLock, TRUE);
 
-        /* FIXME: a process that is leaving while this runs is missed until its job takes its account */
-        if ((Process->Flags2 & PSP_JOB_ACCOUNTING_FOLDED) != 0) continue;
+        for (Entry = Member->ProcessListHead.Flink;
+             Entry != &Member->ProcessListHead;
+             Entry = Entry->Flink)
+        {
+            Process = CONTAINING_RECORD(Entry, EPROCESS, JobLinks);
 
-        KernelTime->QuadPart += (LONGLONG)Process->Pcb.KernelTime * KeMaximumIncrement;
-        UserTime->QuadPart += (LONGLONG)Process->Pcb.UserTime * KeMaximumIncrement;
-    }
+            /* FIXME: a process that is leaving while this runs is missed until its job takes its account */
+            if ((Process->Flags2 & PSP_JOB_ACCOUNTING_FOLDED) != 0) continue;
 
-    for (Entry = Job->ChildJobListHead.Flink;
-         Entry != &Job->ChildJobListHead;
-         Entry = Entry->Flink)
-    {
-        Child = CONTAINING_RECORD(Entry, EJOB, SiblingJobLinks);
+            KernelTime->QuadPart += (LONGLONG)Process->Pcb.KernelTime * KeMaximumIncrement;
+            UserTime->QuadPart += (LONGLONG)Process->Pcb.UserTime * KeMaximumIncrement;
+        }
 
-        ExAcquireResourceSharedLite(&Child->JobLock, TRUE);
-        PspAddRunningJobTimes(Child, KernelTime, UserTime);
-        ExReleaseResourceLite(&Child->JobLock);
+        ExReleaseResourceLite(&Member->JobLock);
     }
 }
 
@@ -191,26 +202,23 @@ PspEnumerateJobTree(
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PLIST_ENTRY Entry;
+    PEJOB Member;
 
-    ExAcquireResourceSharedLite(&Job->JobLock, TRUE);
-
-    for (Entry = Job->ProcessListHead.Flink;
-         Entry != &Job->ProcessListHead;
-         Entry = Entry->Flink)
+    for (Member = Job;
+         NT_SUCCESS(Status) && Member != NULL;
+         Member = PspNextJobInTree(Job, Member))
     {
-        Status = Callback(CONTAINING_RECORD(Entry, EPROCESS, JobLinks), Context);
-        if (!NT_SUCCESS(Status)) break;
-    }
+        ExAcquireResourceSharedLite(&Member->JobLock, TRUE);
 
-    ExReleaseResourceLite(&Job->JobLock);
+        for (Entry = Member->ProcessListHead.Flink;
+             Entry != &Member->ProcessListHead;
+             Entry = Entry->Flink)
+        {
+            Status = Callback(CONTAINING_RECORD(Entry, EPROCESS, JobLinks), Context);
+            if (!NT_SUCCESS(Status)) break;
+        }
 
-    for (Entry = Job->ChildJobListHead.Flink;
-         NT_SUCCESS(Status) && Entry != &Job->ChildJobListHead;
-         Entry = Entry->Flink)
-    {
-        Status = PspEnumerateJobTree(CONTAINING_RECORD(Entry, EJOB, SiblingJobLinks),
-                                     Callback,
-                                     Context);
+        ExReleaseResourceLite(&Member->JobLock);
     }
 
     return Status;
@@ -441,7 +449,7 @@ PspDeleteJob(
     ExReleaseResourceLite(&PspJobListLock);
     KeLeaveCriticalRegion();
 
-    if (Parent != NULL) ObDereferenceObject(Parent);
+    if (Parent != NULL) ObDereferenceObjectDeferDelete(Parent);
 
     if (Job->CompletionPort != NULL)
     {
@@ -1289,7 +1297,7 @@ NtCreateJobSet(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PJOB_SET_ARRAY Captured = NULL;
     PEJOB *Jobs = NULL;
-    ULONG Index;
+    ULONG Index, Earlier;
     ULONG Held = 0;
     NTSTATUS Status;
 
@@ -1379,13 +1387,17 @@ NtCreateJobSet(
          * not something a new set may rearrange: the processes inside it
          * are running under the limits it has now.
          */
-        for (Index = 1; Index < NumJob; Index++)
+        for (Index = 1; NT_SUCCESS(Status) && Index < NumJob; Index++)
         {
             if (Jobs[Index]->ParentJob != NULL ||
                 Jobs[Index]->TotalProcesses != 0)
             {
                 Status = STATUS_ACCESS_DENIED;
-                break;
+            }
+
+            for (Earlier = 1; Earlier < Index; Earlier++)
+            {
+                if (Jobs[Earlier] == Jobs[Index]) Status = STATUS_ACCESS_DENIED;
             }
         }
 
