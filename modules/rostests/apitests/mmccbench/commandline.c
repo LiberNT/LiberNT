@@ -20,7 +20,8 @@ RunBench(PCWSTR Arguments, HANDLE Job, PSTR Output, DWORD OutputSize)
     WCHAR Temp[MAX_PATH], Path[MAX_PATH], Command[MAX_PATH];
     LARGE_INTEGER Start;
     HANDLE File;
-    DWORD Length, Result = MAXDWORD;
+    DWORD Length, ExitCode, Wait = WAIT_FAILED, Result = MAXDWORD;
+    BOOL Started = TRUE, Reap = TRUE;
     UINT Size;
 
     Output[0] = 0;
@@ -52,20 +53,36 @@ RunBench(PCWSTR Arguments, HANDLE Job, PSTR Output, DWORD OutputSize)
     if (Job != NULL && !AssignProcessToJobObject(Job, Process.hProcess))
     {
         ok(0, "AssignProcessToJobObject failed, error %lu\n", GetLastError());
-        TerminateProcess(Process.hProcess, MAXDWORD);
+        Started = FALSE;
     }
     else if (ResumeThread(Process.hThread) == (DWORD)-1)
     {
         ok(0, "ResumeThread failed, error %lu\n", GetLastError());
-        TerminateProcess(Process.hProcess, MAXDWORD);
+        Started = FALSE;
     }
-    else
+    if (!Started)
     {
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Result);
-        Start.QuadPart = 0;
-        if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) && ReadFile(File, Output, OutputSize - 1, &Length, NULL))
-            Output[Length] = 0;
+        Reap = TerminateProcess(Process.hProcess, MAXDWORD);
+        ok(Reap, "TerminateProcess failed, error %lu\n", GetLastError());
+    }
+    if (Reap)
+    {
+        Wait = WaitForSingleObject(Process.hProcess, INFINITE);
+        ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject returned %lu, error %lu\n", Wait, GetLastError());
+    }
+    if (Started && Wait == WAIT_OBJECT_0)
+    {
+        if (!GetExitCodeProcess(Process.hProcess, &ExitCode))
+        {
+            ok(0, "GetExitCodeProcess failed, error %lu\n", GetLastError());
+        }
+        else
+        {
+            Result = ExitCode;
+            Start.QuadPart = 0;
+            if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) && ReadFile(File, Output, OutputSize - 1, &Length, NULL))
+                Output[Length] = 0;
+        }
     }
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
