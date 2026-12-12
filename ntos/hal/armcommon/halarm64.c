@@ -7,6 +7,7 @@
  */
 
 #include <ntifs.h>
+#include <ntintsafe.h>
 #include <wdmguid.h>
 #include <arc/arc.h>
 #include <ndk/kefuncs.h>
@@ -1454,12 +1455,13 @@ HalpRecordPciMaxGsi(
 
 static
 VOID
-HalpArm64AddPciIoWindow(
+HalpArm64AddPciWindow(
     _In_ ULONG FirstBus,
     _In_ ULONG LastBus,
     _In_ ULONG64 BusBase,
     _In_ ULONG64 CpuBase,
-    _In_ ULONG64 Size)
+    _In_ ULONG64 Size,
+    _In_ BOOLEAN Io)
 {
     ULONG Count = HalpArm64PciWindowCount;
     ULONG Index;
@@ -1467,16 +1469,28 @@ HalpArm64AddPciIoWindow(
 
     ASSERT(Size != 0);
     ASSERT(FirstBus <= LastBus);
+    ASSERT(LastBus <= 255);
+    ASSERT(Count <= HALP_ARM64_MAX_PCI_WINDOWS);
+    ASSERT(Size - 1 <= (ULONG64)-1 - BusBase);
+    ASSERT(Size - 1 <= (ULONG64)-1 - CpuBase);
 
     for (Index = 0; Index < Count; ++Index)
     {
         Window = &HalpArm64PciWindows[Index];
-        if (Window->Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
+        if (Window->Io == Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
+        {
+            if (Window->CpuBase != CpuBase || Window->Size != Size)
+            {
+                DPRINT1("[arm64][PCI] Conflicting %s window at 0x%I64x for buses %lu-%lu\n",
+                        Io ? "I/O" : "memory", BusBase, FirstBus, LastBus);
+            }
             return;
+        }
     }
     if (Count >= HALP_ARM64_MAX_PCI_WINDOWS)
     {
-        DPRINT1("[arm64][PCI] No room for the I/O window of buses %lu-%lu\n", FirstBus, LastBus);
+        DPRINT1("[arm64][PCI] No room for the %s window of buses %lu-%lu\n",
+                Io ? "I/O" : "memory", FirstBus, LastBus);
         return;
     }
 
@@ -1486,9 +1500,10 @@ HalpArm64AddPciIoWindow(
     Window->BusBase = BusBase;
     Window->CpuBase = CpuBase;
     Window->Size = Size;
-    Window->Io = TRUE;
+    Window->Io = Io;
     WriteRelease((volatile LONG *)&HalpArm64PciWindowCount, (LONG)(Count + 1));
-    DPRINT1("[arm64][PCI]   I/O ports 0x%I64x+0x%I64x decode at CPU 0x%I64x\n", BusBase, Size, CpuBase);
+    DPRINT1("[arm64][PCI]   %s 0x%I64x+0x%I64x decode at CPU 0x%I64x\n",
+            Io ? "I/O ports" : "Memory", BusBase, Size, CpuBase);
 }
 
 VOID
@@ -1499,9 +1514,16 @@ HalpConfigurePciRootBridge(
     PHALP_ARM64_PCI_ROOT_BRIDGE Root = NULL;
     ULONG Index;
     ULONG RootCount;
+    const HAL_ACPI_PCI_WINDOW *Windows[3];
 
     if (!Info)
         return;
+
+    if (Info->BusStart > Info->BusEnd || Info->BusEnd > 255)
+    {
+        DPRINT1("[arm64][PCI] Invalid root bridge bus range %lu-%lu\n", Info->BusStart, Info->BusEnd);
+        return;
+    }
 
     RootCount = HalpArm64PciRootBridgeCount;
     if (RootCount > HAL_ARM64_MAX_PCI_ROOT_BRIDGES)
@@ -1560,13 +1582,33 @@ HalpConfigurePciRootBridge(
         Root->ConfigSpaceBase = Info->ConfigSpaceBase;
     }
 
-    if (Info->IoWindow.Present && Info->IoWindow.HasTranslation && Info->IoWindow.Limit >= Info->IoWindow.Base)
+    Windows[0] = &Info->IoWindow;
+    Windows[1] = &Info->MemoryWindow;
+    Windows[2] = &Info->PrefetchWindow;
+    for (Index = 0; Index < RTL_NUMBER_OF(Windows); ++Index)
     {
-        HalpArm64AddPciIoWindow(Info->BusStart,
-                                Info->BusEnd,
-                                Info->IoWindow.Base,
-                                Info->IoWindow.Base + Info->IoWindow.Translation,
-                                Info->IoWindow.Limit - Info->IoWindow.Base + 1);
+        const HAL_ACPI_PCI_WINDOW *Window = Windows[Index];
+        ULONG64 Size;
+        ULONG64 CpuBase;
+
+        if (!Window->Present || !Window->HasTranslation)
+            continue;
+
+        Size = Window->Limit - Window->Base + 1;
+        CpuBase = Window->Base + Window->Translation;
+        if (Window->Limit < Window->Base || Size == 0 || Size - 1 > (ULONG64)-1 - CpuBase)
+        {
+            DPRINT1("[arm64][PCI] Invalid address window 0x%I64x-0x%I64x translation 0x%I64x\n",
+                    Window->Base, Window->Limit, Window->Translation);
+            continue;
+        }
+
+        HalpArm64AddPciWindow(Info->BusStart,
+                             Info->BusEnd,
+                             Window->Base,
+                             CpuBase,
+                             Size,
+                             Index == 0);
     }
 
     /*
@@ -3324,6 +3366,8 @@ HalpArm64AllocateDmaMemory(
     _In_opt_ PADAPTER_OBJECT AdapterObject,
     _In_ ULONG Length,
     _In_ MEMORY_CACHING_TYPE CacheType,
+    _In_ ULONGLONG MinimumAddress,
+    _In_ ULONGLONG MaximumAddress,
     _Out_ PPHYSICAL_ADDRESS CpuAddress,
     _Out_ PPHYSICAL_ADDRESS DeviceAddress)
 {
@@ -3339,30 +3383,30 @@ HalpArm64AllocateDmaMemory(
     BoundaryAddress.QuadPart = 0;
     DmaAddressLimit = HalpArm64GetDmaAddressLimit(AdapterObject);
 
+    if (!Length || MinimumAddress > MaximumAddress)
+        return NULL;
+
     if (AdapterObject && AdapterObject->Signature == HAL_ARM64_DMA_ADAPTER_SIGNATURE && AdapterObject->DmaWindowCount)
     {
         for (Index = 0; Index < AdapterObject->DmaWindowCount; Index++)
         {
             const HAL_ACPI_DMA_WINDOW *Window = &AdapterObject->DmaWindows[Index];
-            ULONGLONG AccessibleLength = Window->Length;
+            ULONGLONG DeviceLow, DeviceHigh;
 
             if (!Window->Length || Length > Window->Length || Window->CpuBase > MAXULONGLONG - (Window->Length - 1))
                 continue;
             if (Window->DeviceBase > MAXULONGLONG - (Window->Length - 1))
                 continue;
 
+            DeviceLow = max(Window->DeviceBase, MinimumAddress);
+            DeviceHigh = min(Window->DeviceBase + Window->Length - 1, MaximumAddress);
             if (DmaAddressLimit)
-            {
-                if (Window->DeviceBase >= DmaAddressLimit)
-                    continue;
-                if (AccessibleLength > DmaAddressLimit - Window->DeviceBase)
-                    AccessibleLength = DmaAddressLimit - Window->DeviceBase;
-                if (Length > AccessibleLength)
-                    continue;
-            }
+                DeviceHigh = min(DeviceHigh, DmaAddressLimit - 1);
+            if (DeviceLow > DeviceHigh || Length - 1 > DeviceHigh - DeviceLow)
+                continue;
 
-            LowAddress.QuadPart = Window->CpuBase;
-            HighAddress.QuadPart = Window->CpuBase + AccessibleLength - 1;
+            LowAddress.QuadPart = Window->CpuBase + (DeviceLow - Window->DeviceBase);
+            HighAddress.QuadPart = Window->CpuBase + (DeviceHigh - Window->DeviceBase);
             VirtualAddress = MmAllocateContiguousMemorySpecifyCache(Length, LowAddress, HighAddress, BoundaryAddress, CacheType);
             if (!VirtualAddress)
                 continue;
@@ -3377,8 +3421,11 @@ HalpArm64AllocateDmaMemory(
         return NULL;
     }
 
-    LowAddress.QuadPart = 0;
-    HighAddress.QuadPart = DmaAddressLimit ? DmaAddressLimit - 1 : MAXULONGLONG;
+    LowAddress.QuadPart = MinimumAddress;
+    HighAddress.QuadPart = DmaAddressLimit ? min(MaximumAddress, DmaAddressLimit - 1) : MaximumAddress;
+    if ((ULONGLONG)LowAddress.QuadPart > (ULONGLONG)HighAddress.QuadPart ||
+        Length - 1 > (ULONGLONG)HighAddress.QuadPart - (ULONGLONG)LowAddress.QuadPart)
+        return NULL;
     VirtualAddress = MmAllocateContiguousMemorySpecifyCache(Length, LowAddress, HighAddress, BoundaryAddress, CacheType);
     if (!VirtualAddress)
         return NULL;
@@ -3472,13 +3519,14 @@ HalpConfigureDmaAdapter(
  * On ARM64, common buffers must be physically contiguous, cache-line aligned,
  * and mapped appropriately based on CacheEnabled and system coherency.
  */
-PVOID
-NTAPI
-HalAllocateCommonBuffer(
+static PVOID
+HalpArm64AllocateCommonBufferBounded(
     _In_ PADAPTER_OBJECT AdapterObject,
     _In_ ULONG Length,
     _Out_ PPHYSICAL_ADDRESS LogicalAddress,
-    _In_ BOOLEAN CacheEnabled)
+    _In_ BOOLEAN CacheEnabled,
+    _In_ ULONGLONG MinimumAddress,
+    _In_ ULONGLONG MaximumAddress)
 {
     PHYSICAL_ADDRESS CpuAddress;
     MEMORY_CACHING_TYPE CacheType;
@@ -3534,7 +3582,9 @@ HalAllocateCommonBuffer(
     CacheType = HalpArm64DmaCoherent(AdapterObject) ? MmCached : MmNonCached;
 
     /* Allocate from a CPU range reachable through this device's DMA window. */
-    VirtualAddress = HalpArm64AllocateDmaMemory(AdapterObject, Length, CacheType, &CpuAddress, LogicalAddress);
+    VirtualAddress = HalpArm64AllocateDmaMemory(AdapterObject, Length, CacheType,
+                                              MinimumAddress, MaximumAddress,
+                                              &CpuAddress, LogicalAddress);
     if (!VirtualAddress)
     {
         DPRINT1("[arm64][DMA] HalAllocateCommonBuffer: allocation failed (len=%lu)\n", Length);
@@ -3575,6 +3625,18 @@ HalAllocateCommonBuffer(
     KeReleaseSpinLock(&HalpArm64CommonBufferLock, OldIrql);
 
     return VirtualAddress;
+}
+
+PVOID NTAPI
+HalAllocateCommonBuffer(
+    _In_ PADAPTER_OBJECT AdapterObject,
+    _In_ ULONG Length,
+    _Out_ PPHYSICAL_ADDRESS LogicalAddress,
+    _In_ BOOLEAN CacheEnabled)
+{
+    return HalpArm64AllocateCommonBufferBounded(AdapterObject, Length,
+                                               LogicalAddress, CacheEnabled,
+                                               0, MAXULONGLONG);
 }
 
 PVOID
@@ -4376,6 +4438,146 @@ HalFreeCommonBuffer(
  */
 static DMA_OPERATIONS HalpArm64DmaOperations;
 static volatile LONG HalpArm64DmaOperationsState;
+
+typedef struct _HAL_ARM64_COMMON_BUFFER_VECTOR
+{
+    PDMA_ADAPTER Adapter;
+    ULONG NumberOfElements;
+    ULONG Length;
+    BOOLEAN CacheEnabled;
+    struct
+    {
+        PVOID VirtualAddress;
+        PHYSICAL_ADDRESS LogicalAddress;
+    } Elements[ANYSIZE_ARRAY];
+} HAL_ARM64_COMMON_BUFFER_VECTOR, *PHAL_ARM64_COMMON_BUFFER_VECTOR;
+
+static VOID NTAPI
+HalpArm64FreeCommonBufferFromVector(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PDMA_COMMON_BUFFER_VECTOR Vector,
+    _In_ ULONG Index)
+{
+    PHAL_ARM64_COMMON_BUFFER_VECTOR Buffers = (PHAL_ARM64_COMMON_BUFFER_VECTOR)Vector;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Buffers && Buffers->Adapter == DmaAdapter);
+    ASSERT(Index < Buffers->NumberOfElements);
+
+    if (Buffers->Elements[Index].VirtualAddress)
+    {
+        HalFreeCommonBuffer((PADAPTER_OBJECT)DmaAdapter, Buffers->Length,
+                           Buffers->Elements[Index].LogicalAddress,
+                           Buffers->Elements[Index].VirtualAddress,
+                           Buffers->CacheEnabled);
+        Buffers->Elements[Index].VirtualAddress = NULL;
+    }
+}
+
+static VOID NTAPI
+HalpArm64FreeCommonBufferVector(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PDMA_COMMON_BUFFER_VECTOR Vector)
+{
+    PHAL_ARM64_COMMON_BUFFER_VECTOR Buffers = (PHAL_ARM64_COMMON_BUFFER_VECTOR)Vector;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Buffers && Buffers->Adapter == DmaAdapter);
+    for (Index = 0; Index < Buffers->NumberOfElements; ++Index)
+        HalpArm64FreeCommonBufferFromVector(DmaAdapter, Vector, Index);
+    ExFreePoolWithTag(Buffers, TAG_DMA_CMN);
+}
+
+static VOID NTAPI
+HalpArm64GetCommonBufferFromVectorByIndex(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PDMA_COMMON_BUFFER_VECTOR Vector,
+    _In_ ULONG Index,
+    _Out_ PVOID *VirtualAddressOut,
+    _Out_ PPHYSICAL_ADDRESS LogicalAddressOut)
+{
+    PHAL_ARM64_COMMON_BUFFER_VECTOR Buffers = (PHAL_ARM64_COMMON_BUFFER_VECTOR)Vector;
+
+    ASSERT(Buffers && Buffers->Adapter == DmaAdapter);
+    ASSERT(Index < Buffers->NumberOfElements);
+    ASSERT(VirtualAddressOut && LogicalAddressOut);
+    ASSERT(Buffers->Elements[Index].VirtualAddress);
+    *VirtualAddressOut = Buffers->Elements[Index].VirtualAddress;
+    *LogicalAddressOut = Buffers->Elements[Index].LogicalAddress;
+}
+
+static NTSTATUS NTAPI
+HalpArm64AllocateCommonBufferVector(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PHYSICAL_ADDRESS LowAddress,
+    _In_ PHYSICAL_ADDRESS HighAddress,
+    _In_ MEMORY_CACHING_TYPE CacheType,
+    _In_ ULONG IdealNode,
+    _In_ ULONG Flags,
+    _In_ ULONG NumberOfElements,
+    _In_ ULONGLONG SizeOfElements,
+    _Out_ PDMA_COMMON_BUFFER_VECTOR *VectorOut)
+{
+    PHAL_ARM64_COMMON_BUFFER_VECTOR Buffers;
+    SIZE_T Size;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (!VectorOut)
+    {
+        DPRINT1("DMA vector: missing output pointer\n");
+        return STATUS_INVALID_PARAMETER;
+    }
+    *VectorOut = NULL;
+    if (!DmaAdapter ||
+        ((PADAPTER_OBJECT)DmaAdapter)->Signature != HAL_ARM64_DMA_ADAPTER_SIGNATURE ||
+        !NumberOfElements || !SizeOfElements || SizeOfElements > MAXULONG ||
+        (ULONGLONG)LowAddress.QuadPart > (ULONGLONG)HighAddress.QuadPart)
+    {
+        DPRINT1("DMA vector: invalid allocation parameters\n");
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (Flags || (IdealNode != 0 && IdealNode != MM_ANY_NODE_OK) ||
+        (CacheType != MmCached && CacheType != MmNonCached))
+    {
+        DPRINT1("DMA vector: unsupported flags, NUMA node or cache type\n");
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if (!NT_SUCCESS(RtlSIZETMult(NumberOfElements, sizeof(Buffers->Elements[0]), &Size)) ||
+        !NT_SUCCESS(RtlSIZETAdd(Size, FIELD_OFFSET(HAL_ARM64_COMMON_BUFFER_VECTOR, Elements), &Size)))
+    {
+        DPRINT1("DMA vector: allocation size overflow\n");
+        return STATUS_INVALID_PARAMETER;
+    }
+    Buffers = ExAllocatePoolWithTag(NonPagedPool, Size, TAG_DMA_CMN);
+    if (!Buffers)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Buffers, Size);
+    Buffers->Adapter = DmaAdapter;
+    Buffers->Length = (ULONG)SizeOfElements;
+    Buffers->CacheEnabled = CacheType == MmCached;
+
+    for (Index = 0; Index < NumberOfElements; ++Index)
+    {
+        Buffers->Elements[Index].VirtualAddress = HalpArm64AllocateCommonBufferBounded(
+            (PADAPTER_OBJECT)DmaAdapter, Buffers->Length,
+            &Buffers->Elements[Index].LogicalAddress, Buffers->CacheEnabled,
+            LowAddress.QuadPart, HighAddress.QuadPart);
+        if (!Buffers->Elements[Index].VirtualAddress)
+        {
+            HalpArm64FreeCommonBufferVector(DmaAdapter, (PDMA_COMMON_BUFFER_VECTOR)Buffers);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        ++Buffers->NumberOfElements;
+    }
+
+    ASSERT(Buffers->NumberOfElements == NumberOfElements);
+    KeMemoryBarrier();
+    *VectorOut = (PDMA_COMMON_BUFFER_VECTOR)Buffers;
+    return STATUS_SUCCESS;
+}
 
 typedef struct _HAL_ARM64_SCATTER_GATHER_CONTEXT
 {
@@ -5228,6 +5430,10 @@ HalpArm64InitializeDmaOperations(VOID)
         HalpArm64DmaOperations.BuildScatterGatherListEx = HalpArm64BuildScatterGatherListEx;
         HalpArm64DmaOperations.FlushAdapterBuffersEx = HalpArm64FlushAdapterBuffersEx;
         HalpArm64DmaOperations.FreeAdapterObject = HalpArm64FreeAdapterObject;
+        HalpArm64DmaOperations.AllocateCommonBufferVector = HalpArm64AllocateCommonBufferVector;
+        HalpArm64DmaOperations.GetCommonBufferFromVectorByIndex = HalpArm64GetCommonBufferFromVectorByIndex;
+        HalpArm64DmaOperations.FreeCommonBufferFromVector = HalpArm64FreeCommonBufferFromVector;
+        HalpArm64DmaOperations.FreeCommonBufferVector = HalpArm64FreeCommonBufferVector;
         KeMemoryBarrier();
         InterlockedExchange(&HalpArm64DmaOperationsState, 2);
         return;
@@ -7115,7 +7321,8 @@ IoMapTransfer(
             return (PHYSICAL_ADDRESS){0};
         }
 
-        BounceBuffer = HalpArm64AllocateDmaMemory(AdapterObject, TransferLength, MmNonCached, &BounceCpuAddress, &ReturnAddress);
+        BounceBuffer = HalpArm64AllocateDmaMemory(AdapterObject, TransferLength, MmNonCached,
+                                                 0, MAXULONGLONG, &BounceCpuAddress, &ReturnAddress);
         if (!BounceBuffer)
         {
             DPRINT1("[arm64][DMA] IoMapTransfer: Failed to allocate bounce buffer\n");
