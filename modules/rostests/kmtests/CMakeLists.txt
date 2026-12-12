@@ -272,6 +272,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
     ntos_io/IoPciBusFdo.c
+    ntos_io/IoPciRemoveUnstarted.c
     ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
     ntos_io/IoPciDeviceReset.c
