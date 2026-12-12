@@ -97,7 +97,13 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         }
 
         // Write it to the Print Monitor.
-        WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten);
+        if (!WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten) || cbWritten != cbRead)
+        {
+            dwErrorCode = GetLastError();
+            if (dwErrorCode == ERROR_SUCCESS)
+                dwErrorCode = ERROR_WRITE_FAULT;
+            goto Cleanup;
+        }
     }
 
     if (pHandle->lCancelled)
@@ -119,8 +125,8 @@ Cleanup:
     if (hPrintJob)
         ClosePrinter(hPrintJob);
 
-    if (bStartedDoc)
-        EndDocPrinter(hPrintMonitor);
+    if (bStartedDoc && !EndDocPrinter(hPrintMonitor) && dwErrorCode == ERROR_SUCCESS)
+        dwErrorCode = GetLastError();
 
     if (hPrintMonitor)
         ClosePrinter(hPrintMonitor);
