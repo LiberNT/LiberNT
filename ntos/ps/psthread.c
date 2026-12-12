@@ -132,6 +132,7 @@ PspUserThreadStartup(
 {
     PETHREAD Thread = PsGetCurrentThread();
     PEPROCESS Process = THREAD_TO_PROCESS(Thread);
+    BOOLEAN FirstThread;
 
     KeEnterCriticalRegion();
 
@@ -145,13 +146,14 @@ PspUserThreadStartup(
      * The notifications run on the new thread, in its own process, which is
      * what lets a driver touch the new thread's user address space.
      */
+    FirstThread = !(InterlockedOr((PLONG)&Process->Flags, PSF_CREATE_REPORTED_BIT) & PSF_CREATE_REPORTED_BIT);
+    if (FirstThread)
+        PspRunCreateProcessNotifyRoutines(Process, TRUE);
+
     PspRunCreateThreadNotifyRoutines(Thread, TRUE);
 
-    if (!Process->CreateReported)
-    {
-        Process->CreateReported = TRUE;
-        PspRunCreateProcessNotifyRoutines(Process, TRUE);
-    }
+    if (FirstThread)
+        MmNotifyStartupImages(Process);
 
     if (!Thread->HideFromDebugger)
         DbgkCreateThread(Thread, Thread->Win32StartAddress);

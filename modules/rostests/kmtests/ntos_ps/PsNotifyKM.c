@@ -13,6 +13,10 @@ static volatile LONG ProcessNotifications;
 static volatile LONG ProcessNotificationsEx;
 static volatile LONG ThreadNotifications;
 static volatile LONG ImageNotifications;
+static PVOID volatile ImageMapThread;
+static LONG ImageMapNotifications;
+static PVOID ImageMapBase;
+static HANDLE ImageMapProcess;
 
 static
 VOID
@@ -101,9 +105,80 @@ ImageNotify(
     _In_ PIMAGE_INFO ImageInfo)
 {
     UNREFERENCED_PARAMETER(FullImageName);
-    UNREFERENCED_PARAMETER(ProcessId);
-    UNREFERENCED_PARAMETER(ImageInfo);
     InterlockedIncrement(&ImageNotifications);
+
+    if (InterlockedCompareExchangePointer(&ImageMapThread, NULL, NULL) == PsGetCurrentThread())
+    {
+        ImageMapNotifications++;
+        ImageMapBase = ImageInfo->ImageBase;
+        ImageMapProcess = ProcessId;
+    }
+}
+
+static
+VOID
+CheckImageMapNotification(
+    _In_ HANDLE File,
+    _In_ ULONG Attributes,
+    _In_ LONG ExpectedCount)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Section;
+    PVOID Base = NULL;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateSection(&Section, SECTION_MAP_READ,
+                             &ObjectAttributes, NULL, PAGE_READONLY, Attributes, File);
+    ok(NT_SUCCESS(Status), "ZwCreateSection returned %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    ImageMapNotifications = 0;
+    ImageMapBase = NULL;
+    ImageMapProcess = NULL;
+    InterlockedExchangePointer(&ImageMapThread, PsGetCurrentThread());
+    Status = ZwMapViewOfSection(Section, ZwCurrentProcess(), &Base, 0, 0, NULL,
+                                &Size, ViewUnmap, 0, PAGE_READONLY);
+    InterlockedExchangePointer(&ImageMapThread, NULL);
+    ZwClose(Section);
+
+    ok(NT_SUCCESS(Status), "ZwMapViewOfSection returned %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    ok_eq_long(ImageMapNotifications, ExpectedCount);
+    if (ExpectedCount && ImageMapNotifications)
+    {
+        ok_eq_pointer(ImageMapBase, Base);
+        ok_eq_pointer(ImageMapProcess, PsGetCurrentProcessId());
+    }
+    Status = ZwUnmapViewOfSection(ZwCurrentProcess(), Base);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static
+VOID
+TestImageMapNotifications(VOID)
+{
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\ntdll.dll");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    HANDLE File;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+                               NULL, NULL);
+    Status = ZwOpenFile(&File, FILE_READ_DATA | FILE_EXECUTE | SYNCHRONIZE, &Attributes,
+                        &IoStatus, FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    CheckImageMapNotification(File, SEC_IMAGE | SEC_NOCACHE, 0);
+    CheckImageMapNotification(File, SEC_IMAGE, 1);
+    ZwClose(File);
 }
 
 static KEVENT NotifyThreadDone;
@@ -143,6 +218,9 @@ START_TEST(PsNotifyKM)
 
     Status = PsSetLoadImageNotifyRoutine(ImageNotify);
     ok_eq_hex(Status, STATUS_SUCCESS);
+
+    if (NT_SUCCESS(Status))
+        TestImageMapNotifications();
 
     KeInitializeEvent(&NotifyThreadDone, NotificationEvent, FALSE);
     Status = PsCreateSystemThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, NotifyTestThread, NULL);
