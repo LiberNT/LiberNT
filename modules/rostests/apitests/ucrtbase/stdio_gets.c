@@ -10,60 +10,9 @@
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
+#include "stdio_gets_testlib.h"
 
 typedef char *(CDECL *GETS)(char *);
-
-typedef struct
-{
-    int Saved;
-    int Input;
-    int Setup;
-} INPUT_REDIRECT;
-
-static INPUT_REDIRECT BeginInput(const char *Path, const unsigned char *Bytes, size_t Count)
-{
-    INPUT_REDIRECT Redirect = { -1, -1, 0 };
-
-    _unlink(Path);
-    Redirect.Input = _open(Path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0666);
-    if (Redirect.Input >= 0)
-    {
-        if (_write(Redirect.Input, Bytes, (unsigned int)Count) == (int)Count)
-        {
-            _close(Redirect.Input);
-            Redirect.Input = _open(Path, _O_RDONLY | _O_BINARY);
-        }
-        else
-        {
-            _close(Redirect.Input);
-            Redirect.Input = -1;
-        }
-    }
-    if (Redirect.Input >= 0)
-    {
-        Redirect.Saved = _dup(_fileno(stdin));
-        if (Redirect.Saved >= 0 && _dup2(Redirect.Input, _fileno(stdin)) == 0)
-        {
-            _close(Redirect.Input);
-            Redirect.Input = -1;
-            Redirect.Setup = 1;
-        }
-    }
-    return Redirect;
-}
-
-static void EndInput(const char *Path, INPUT_REDIRECT *Redirect)
-{
-    if (Redirect->Saved >= 0)
-    {
-        _dup2(Redirect->Saved, _fileno(stdin));
-        _close(Redirect->Saved);
-    }
-    clearerr(stdin);
-    if (Redirect->Input >= 0)
-        _close(Redirect->Input);
-    _unlink(Path);
-}
 
 START_TEST(stdio_gets)
 {
@@ -72,78 +21,150 @@ START_TEST(stdio_gets)
     static const unsigned char NoNewline[] = "abc";
     HMODULE Module = GetModuleHandleA(TEST_DLL_NAME);
     GETS p_gets = Module ? (GETS)GetProcAddress(Module, "gets") : NULL;
-    INPUT_REDIRECT Redirect;
+    STDIO_GETS_REDIRECT Redirect = { -1, -1, 0, 1 };
+    char Path[MAX_PATH];
     char Buffer[32];
-    char First[32];
-    char *Result1;
-    char *Result2;
-    int Error1;
-    int Error2;
-    int Flags1;
-    int Flags2;
+    char First[32] = "";
+    char *Result1 = NULL;
+    char *Result2 = NULL;
+    int Error1 = -1;
+    int Error2 = -1;
+    int Flags1 = -1;
+    int Flags2 = -1;
+    int Terminated1 = 0;
+    int Terminated2 = 0;
 
     ok(p_gets != NULL, "gets export missing\n");
     if (!p_gets)
         return;
 
-    Redirect = BeginInput("ucrtbase-gets-two.bin", TwoLines, sizeof(TwoLines) - 1);
-    memset(Buffer, 'x', sizeof(Buffer));
-    errno = 7;
-    Result1 = p_gets(Buffer);
-    Error1 = errno;
-    Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
-    strcpy(First, Buffer);
-    errno = 7;
-    Result2 = p_gets(Buffer);
-    Error2 = errno;
-    Flags2 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
-    EndInput("ucrtbase-gets-two.bin", &Redirect);
+    if (CreateStdioGetsPath(Path, sizeof(Path), "two-lines"))
+    {
+        Redirect = BeginGetsInput(Path, TwoLines, sizeof(TwoLines) - 1);
+        if (Redirect.Setup)
+        {
+            memset(Buffer, 'x', sizeof(Buffer));
+            errno = 7;
+            Result1 = p_gets(Buffer);
+            Error1 = errno;
+            Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
+            Terminated1 = NarrowTerminated(Buffer, sizeof(Buffer));
+            if (Terminated1)
+                strcpy(First, Buffer);
+            errno = 7;
+            Result2 = p_gets(Buffer);
+            Error2 = errno;
+            Flags2 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
+            Terminated2 = NarrowTerminated(Buffer, sizeof(Buffer));
+        }
+        EndGetsInput(&Redirect);
+        _unlink(Path);
+    }
     ok(Redirect.Setup == 1, "two-line input setup failed\n");
+    ok(Redirect.RestoreOk, "two-line stdin restoration failed\n");
     ok(Result1 != NULL, "first line returned null\n");
-    ok(strcmp(First, "abc") == 0, "first line text %s\n", First);
+    ok(Terminated1, "first line was not terminated in its buffer\n");
+    if (Result1 && Terminated1)
+        ok(strcmp(First, "abc") == 0, "first line text %s\n", First);
     ok(Error1 == 7, "first line errno %d\n", Error1);
     ok(Flags1 == 0, "first line flags %d\n", Flags1);
     ok(Result2 != NULL, "second line returned null\n");
-    ok(strcmp(Buffer, "xyz") == 0, "second line text %s\n", Buffer);
+    ok(Terminated2, "second line was not terminated in its buffer\n");
+    if (Result2 && Terminated2)
+        ok(strcmp(Buffer, "xyz") == 0, "second line text %s\n", Buffer);
     ok(Error2 == 7, "second line errno %d\n", Error2);
     ok(Flags2 == 1, "second line flags %d expected eof\n", Flags2);
+    if (!Redirect.RestoreOk)
+        return;
 
-    Redirect = BeginInput("ucrtbase-gets-emptyline.bin", EmptyLine, sizeof(EmptyLine) - 1);
-    memset(Buffer, 'x', sizeof(Buffer));
-    errno = 7;
-    Result1 = p_gets(Buffer);
-    Error1 = errno;
-    Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
-    EndInput("ucrtbase-gets-emptyline.bin", &Redirect);
+    ResetGetsRedirect(&Redirect);
+    Result1 = NULL;
+    Error1 = -1;
+    Flags1 = -1;
+    Terminated1 = 0;
+    if (CreateStdioGetsPath(Path, sizeof(Path), "empty-line"))
+    {
+        Redirect = BeginGetsInput(Path, EmptyLine, sizeof(EmptyLine) - 1);
+        if (Redirect.Setup)
+        {
+            memset(Buffer, 'x', sizeof(Buffer));
+            errno = 7;
+            Result1 = p_gets(Buffer);
+            Error1 = errno;
+            Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
+            Terminated1 = NarrowTerminated(Buffer, sizeof(Buffer));
+        }
+        EndGetsInput(&Redirect);
+        _unlink(Path);
+    }
     ok(Redirect.Setup == 1, "empty-line input setup failed\n");
+    ok(Redirect.RestoreOk, "empty-line stdin restoration failed\n");
     ok(Result1 != NULL, "empty line returned null\n");
-    ok(Buffer[0] == '\0', "empty line first character %d\n", (unsigned char)Buffer[0]);
+    ok(Terminated1, "empty line was not terminated in its buffer\n");
+    if (Result1 && Terminated1)
+        ok(Buffer[0] == '\0', "empty line first character %d\n", (unsigned char)Buffer[0]);
     ok(Error1 == 7, "empty line errno %d\n", Error1);
     ok(Flags1 == 0, "empty line flags %d\n", Flags1);
+    if (!Redirect.RestoreOk)
+        return;
 
-    Redirect = BeginInput("ucrtbase-gets-nonewline.bin", NoNewline, sizeof(NoNewline) - 1);
-    memset(Buffer, 'x', sizeof(Buffer));
-    errno = 7;
-    Result1 = p_gets(Buffer);
-    Error1 = errno;
-    Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
-    EndInput("ucrtbase-gets-nonewline.bin", &Redirect);
+    ResetGetsRedirect(&Redirect);
+    Result1 = NULL;
+    Error1 = -1;
+    Flags1 = -1;
+    Terminated1 = 0;
+    if (CreateStdioGetsPath(Path, sizeof(Path), "no-newline"))
+    {
+        Redirect = BeginGetsInput(Path, NoNewline, sizeof(NoNewline) - 1);
+        if (Redirect.Setup)
+        {
+            memset(Buffer, 'x', sizeof(Buffer));
+            errno = 7;
+            Result1 = p_gets(Buffer);
+            Error1 = errno;
+            Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
+            Terminated1 = NarrowTerminated(Buffer, sizeof(Buffer));
+        }
+        EndGetsInput(&Redirect);
+        _unlink(Path);
+    }
     ok(Redirect.Setup == 1, "unterminated input setup failed\n");
+    ok(Redirect.RestoreOk, "unterminated stdin restoration failed\n");
     ok(Result1 != NULL, "unterminated line returned null\n");
-    ok(strcmp(Buffer, "abc") == 0, "unterminated text %s\n", Buffer);
+    ok(Terminated1, "unterminated line was not terminated in its buffer\n");
+    if (Result1 && Terminated1)
+        ok(strcmp(Buffer, "abc") == 0, "unterminated text %s\n", Buffer);
     ok(Error1 == 7, "unterminated errno %d\n", Error1);
     ok(Flags1 == 1, "unterminated flags %d expected eof\n", Flags1);
+    if (!Redirect.RestoreOk)
+        return;
 
-    Redirect = BeginInput("ucrtbase-gets-empty.bin", NoNewline, 0);
-    strcpy(Buffer, "keep");
-    errno = 7;
-    Result1 = p_gets(Buffer);
-    Error1 = errno;
-    Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
-    EndInput("ucrtbase-gets-empty.bin", &Redirect);
+    ResetGetsRedirect(&Redirect);
+    Result1 = NULL;
+    Error1 = -1;
+    Flags1 = -1;
+    Terminated1 = 0;
+    if (CreateStdioGetsPath(Path, sizeof(Path), "empty"))
+    {
+        Redirect = BeginGetsInput(Path, NoNewline, 0);
+        if (Redirect.Setup)
+        {
+            strcpy(Buffer, "keep");
+            errno = 7;
+            Result1 = p_gets(Buffer);
+            Error1 = errno;
+            Flags1 = (feof(stdin) ? 1 : 0) | (ferror(stdin) ? 2 : 0);
+            Terminated1 = NarrowTerminated(Buffer, sizeof(Buffer));
+        }
+        EndGetsInput(&Redirect);
+        _unlink(Path);
+    }
     ok(Redirect.Setup == 1, "empty input setup failed\n");
+    ok(Redirect.RestoreOk, "empty stdin restoration failed\n");
     ok(Result1 == NULL, "empty input result not null\n");
-    ok(strcmp(Buffer, "keep") == 0, "empty input changed buffer to %s\n", Buffer);
+    ok(Terminated1, "empty input buffer was not terminated\n");
+    if (Terminated1)
+        ok(strcmp(Buffer, "keep") == 0, "empty input changed buffer to %s\n", Buffer);
     ok(Error1 == 7, "empty input errno %d\n", Error1);
     ok(Flags1 == 1, "empty input flags %d expected eof\n", Flags1);
 }
