@@ -23,34 +23,88 @@ static char FileTimeRunDirectory[MAX_PATH];
 static char FileTimeOriginalDirectory[MAX_PATH];
 static int FileTimeInside;
 
-static void FileTimeRemoveTree(const char *Path, int Depth)
+static void FileTimeRemoveFile(const char *Path)
 {
-    char Pattern[MAX_PATH];
-    char Child[MAX_PATH];
-    WIN32_FIND_DATAA Data;
-    HANDLE Handle;
-    int Count = 0;
+    DWORD Attributes = GetFileAttributesA(Path);
+    int Removed;
+    DWORD Error;
 
-    if (Depth > 4)
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
         return;
-    snprintf(Pattern, sizeof(Pattern), "%s\\*", Path);
-    Handle = FindFirstFileA(Pattern, &Data);
-    if (Handle != INVALID_HANDLE_VALUE)
+    SetFileAttributesA(Path, FILE_ATTRIBUTE_NORMAL);
+    Removed = DeleteFileA(Path) != 0;
+    Error = GetLastError();
+    ok(Removed, "fixture file %s removal failed with error %lu\n", Path, Error);
+}
+
+static void FileTimeRemoveDirectory(const char *Path)
+{
+    DWORD Attributes = GetFileAttributesA(Path);
+    int Removed;
+    DWORD Error;
+
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+        return;
+    SetFileAttributesA(Path, FILE_ATTRIBUTE_NORMAL);
+    Removed = RemoveDirectoryA(Path) != 0;
+    Error = GetLastError();
+    ok(Removed, "fixture directory %s removal failed with error %lu\n", Path, Error);
+}
+
+static void FileTimeRemoveKnownFixtures(void)
+{
+    static const char *Files[] =
     {
-        do
-        {
-            if (!strcmp(Data.cFileName, ".") || !strcmp(Data.cFileName, ".."))
-                continue;
-            snprintf(Child, sizeof(Child), "%s\\%s", Path, Data.cFileName);
-            SetFileAttributesA(Child, FILE_ATTRIBUTE_NORMAL);
-            if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                FileTimeRemoveTree(Child, Depth + 1);
-            else
-                DeleteFileA(Child);
-        } while (++Count < 100 && FindNextFileA(Handle, &Data));
-        FindClose(Handle);
+        "ftfutime-file.tmp",
+        "ftutime-file.tmp",
+        "ftutime-readonly.tmp",
+        "ftwutime-file.tmp",
+        "ftwutime-readonly.tmp",
+    };
+    char Path[MAX_PATH];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(Files); ++i)
+    {
+        snprintf(Path, sizeof(Path), "%s\\%s", FileTimeRunDirectory, Files[i]);
+        FileTimeRemoveFile(Path);
     }
-    RemoveDirectoryA(Path);
+    snprintf(Path, sizeof(Path), "%s\\ftutime-dir", FileTimeRunDirectory);
+    FileTimeRemoveDirectory(Path);
+    snprintf(Path, sizeof(Path), "%s\\ftwutime-dir", FileTimeRunDirectory);
+    FileTimeRemoveDirectory(Path);
+}
+
+static int FileTimeFilesystemIsFat(void)
+{
+    static int Cached = -1;
+    char CurrentDirectory[MAX_PATH];
+    char VolumePath[MAX_PATH];
+    char FileSystem[32];
+    int Queried;
+    DWORD Error = 0;
+
+    if (Cached >= 0)
+        return Cached;
+    if (!_getcwd(CurrentDirectory, sizeof(CurrentDirectory)))
+    {
+        ok(FALSE, "fixture filesystem current directory query failed with errno %d\n", errno);
+        return 0;
+    }
+    if (!GetVolumePathNameA(CurrentDirectory, VolumePath, sizeof(VolumePath)))
+    {
+        Error = GetLastError();
+        ok(FALSE, "fixture filesystem volume path query failed with error %lu\n", Error);
+        return 0;
+    }
+    Queried = GetVolumeInformationA(VolumePath, NULL, 0, NULL, NULL, NULL,
+                                    FileSystem, sizeof(FileSystem)) != 0;
+    Error = GetLastError();
+    ok(Queried, "fixture filesystem %s query failed with error %lu\n", VolumePath, Error);
+    if (!Queried)
+        return 0;
+    Cached = !_stricmp(FileSystem, "FAT") || !_stricmp(FileSystem, "FAT32");
+    return Cached;
 }
 
 static int FileTimeEnter(void)
@@ -86,11 +140,17 @@ static int FileTimeEnter(void)
 
 static void FileTimeLeave(void)
 {
+    int Restored;
+
     if (!FileTimeInside)
         return;
-    _chdir(FileTimeOriginalDirectory);
-    FileTimeRemoveTree(FileTimeRunDirectory, 0);
+    Restored = _chdir(FileTimeOriginalDirectory) == 0;
+    ok(Restored, "original working directory restoration failed with errno %d\n", errno);
+    if (!Restored)
+        return;
     FileTimeInside = 0;
+    FileTimeRemoveKnownFixtures();
+    FileTimeRemoveDirectory(FileTimeRunDirectory);
 }
 
 #endif

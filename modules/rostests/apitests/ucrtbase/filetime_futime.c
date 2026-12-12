@@ -111,7 +111,8 @@ static void CheckFutime64(int Fd)
     ok(errno == 0, "futime64 errno %d\n", errno);
     ok((unsigned long)_doserrno == 0, "futime64 doserrno %lu\n", (unsigned long)_doserrno);
     ok(InvalidParameters == 0, "futime64 invalid %u\n", InvalidParameters);
-    CheckTimes("futime64", "ftfutime-file.tmp", Times.actime, 1118147698);
+    CheckTimes("futime64", "ftfutime-file.tmp", Times.actime,
+               FileTimeFilesystemIsFat() ? 1118147698 : 1118147697);
 }
 
 static void CheckRejectedTimes(const char *Label, int Fd, __time64_t Value,
@@ -214,8 +215,11 @@ START_TEST(filetime_futime)
             }
 
             CheckFutime32(Fd);
-            CheckRejectedTimes("zero", Fd, 0, 1118147696);
-            CheckRejectedTimes("negative", Fd, -1, 1118147696);
+            if (FileTimeFilesystemIsFat())
+            {
+                CheckRejectedTimes("zero", Fd, 0, 1118147696);
+                CheckRejectedTimes("negative", Fd, -1, 1118147696);
+            }
             CloseResult = _close(Fd);
             ok(CloseResult == 0, "close write fd errno %d\n", errno);
             if (CloseResult == 0)

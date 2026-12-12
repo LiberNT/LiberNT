@@ -176,7 +176,8 @@ START_TEST(filetime_utime)
     if (FixtureOk)
     {
         CheckUtime32("even32", "ftutime-file.tmp", 981201600, 1118147696, 1118147696);
-        CheckUtime32("odd32", "ftutime-file.tmp", 981201601, 1118147697, 1118147698);
+        CheckUtime32("odd32", "ftutime-file.tmp", 981201601, 1118147697,
+                     FileTimeFilesystemIsFat() ? 1118147698 : 1118147697);
         CheckUtime64("even64", "ftutime-file.tmp", 981201600, 1118147696, 1118147696);
 
         Start = _time64(NULL);
@@ -206,8 +207,11 @@ START_TEST(filetime_utime)
         }
 
         CheckUtime32("restore", "ftutime-file.tmp", 981201600, 1118147696, 1118147696);
-        CheckRejectedTimes("zero", "ftutime-file.tmp", 0, 1118147696);
-        CheckRejectedTimes("negative", "ftutime-file.tmp", -1, 1118147696);
+        if (FileTimeFilesystemIsFat())
+        {
+            CheckRejectedTimes("zero", "ftutime-file.tmp", 0, 1118147696);
+            CheckRejectedTimes("negative", "ftutime-file.tmp", -1, 1118147696);
+        }
     }
 
     CheckUtimeError("missing", "ftutime-missing.tmp", ENOENT, ERROR_FILE_NOT_FOUND, 0);

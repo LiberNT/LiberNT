@@ -103,7 +103,8 @@ static void CheckWutime64(const char *Label, const wchar_t *Path, const char *St
     ok(errno == 0, "%s errno %d\n", Label, errno);
     ok((unsigned long)_doserrno == 0, "%s doserrno %lu\n", Label, (unsigned long)_doserrno);
     ok(InvalidParameters == 0, "%s invalid %u\n", Label, InvalidParameters);
-    CheckTimes(Label, StatPath, Times.actime, 1118147698);
+    CheckTimes(Label, StatPath, Times.actime,
+               FileTimeFilesystemIsFat() ? 1118147698 : 1118147697);
 }
 
 static void CheckWutimeError(const char *Label, const wchar_t *Path, int ExpectedErrno,
