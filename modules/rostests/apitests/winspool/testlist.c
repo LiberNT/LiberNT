@@ -9,6 +9,8 @@
 #include <apitest.h>
 
 extern void func_ClosePrinter(void);
+extern void func_DeletePrinter(void);
+extern void func_XcvData(void);
 extern void func_EnumPrinters(void);
 extern void func_EnumPrintProcessorDatatypes(void);
 extern void func_GetDefaultPrinterA(void);
@@ -19,6 +21,7 @@ extern void func_GetPrintProcessorDirectoryA(void);
 extern void func_GetPrintProcessorDirectoryW(void);
 extern void func_IsValidDevmodeA(void);
 extern void func_IsValidDevmodeW(void);
+extern void func_IppPortMonitor(void);
 extern void func_OpenPrinter(void);
 extern void func_OutputContractCancel(void);
 extern void func_OutputContractDevmode(void);
@@ -30,6 +33,8 @@ extern void func_StartDocPrinter(void);
 const struct test winetest_testlist[] =
 {
     { "ClosePrinter", func_ClosePrinter },
+    { "DeletePrinter", func_DeletePrinter },
+    { "XcvData", func_XcvData },
     { "EnumPrinters", func_EnumPrinters },
     { "EnumPrintProcessorDatatypes", func_EnumPrintProcessorDatatypes },
     { "GetDefaultPrinterA", func_GetDefaultPrinterA },
@@ -40,6 +45,7 @@ const struct test winetest_testlist[] =
     { "GetPrintProcessorDirectoryW", func_GetPrintProcessorDirectoryW },
     { "IsValidDevmodeA", func_IsValidDevmodeA },
     { "IsValidDevmodeW", func_IsValidDevmodeW },
+    { "IppPortMonitor", func_IppPortMonitor },
     { "OpenPrinter", func_OpenPrinter },
     { "OutputContractCancel", func_OutputContractCancel },
     { "OutputContractDevmode", func_OutputContractDevmode },

@@ -1,6 +1,8 @@
 
 list(APPEND SOURCE
     ClosePrinter.c
+    DeletePrinter.c
+    XcvData.c
     EnumPrinters.c
     EnumPrintProcessorDatatypes.c
     GetDefaultPrinter.c
@@ -8,6 +10,7 @@ list(APPEND SOURCE
     GetPrinterData.c
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
+    IppPortMonitor.c
     OpenPrinter.c
     PrintJobOutput.c
     prtcontract.c
