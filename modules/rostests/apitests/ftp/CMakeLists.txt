@@ -1,0 +1,5 @@
+add_executable(ftp_apitest CaseMapping.c FtpProc.c GetItOwnership.c LongInput.c testlist.c)
+target_include_directories(ftp_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/network/ftp)
+set_module_type(ftp_apitest win32cui)
+add_importlibs(ftp_apitest ws2_32 msvcrt kernel32)
+add_rostests_file(TARGET ftp_apitest)
