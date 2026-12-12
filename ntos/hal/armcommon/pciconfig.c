@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT HAL
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     ARMv7 mappings of PCI configuration space
+ * PURPOSE:     Persistent mappings of PCI configuration space
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -10,7 +10,7 @@
 #include <halarch.h>
 
 #define HALP_ARM_CONFIG_BUS_SIZE 0x100000ULL
-#define HALP_ARM_CONFIG_MAX_BUSES 64
+#define HALP_ARM_CONFIG_MAX_BUSES 256
 
 typedef struct _HALP_ARM_CONFIG_BUS
 {
@@ -19,7 +19,7 @@ typedef struct _HALP_ARM_CONFIG_BUS
 } HALP_ARM_CONFIG_BUS, *PHALP_ARM_CONFIG_BUS;
 
 /*
- * ARMv7 has no permanent alias of physical memory, and configuration space is
+ * Mapping I/O space is limited to DISPATCH_LEVEL, and configuration space is
  * read at any IRQL. The megabyte of a bus is mapped the first time it is
  * reached, which the bus driver does at PASSIVE_LEVEL, and stays mapped.
  * Entries are only added: Count is published after the entry it covers.
