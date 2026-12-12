@@ -3155,13 +3155,13 @@ SendIrpToThread(IN PDEVICE_OBJECT DeviceObject,
 {
     PIO_WORKITEM WorkItem;
 
-    /* Mark the IRP pending */
-    IoMarkIrpPending(Irp);
-
     /* Allocate a work item */
     WorkItem = IoAllocateWorkItem(DeviceObject);
     if (WorkItem)
     {
+        /* Mark the IRP pending */
+        IoMarkIrpPending(Irp);
+
         /* Queue it up */
         Irp->Tail.Overlay.DriverContext[0] = WorkItem;
         IoQueueWorkItem(WorkItem, RamdiskWorkerThread, DelayedWorkQueue, Irp);
@@ -5752,6 +5752,7 @@ RamdiskScsi(IN PDEVICE_OBJECT DeviceObject,
     Status = SendIrpToThread(DeviceObject, Irp);
     if (Status != STATUS_PENDING)
     {
+        IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
         goto CompleteIRP;
     }
 
