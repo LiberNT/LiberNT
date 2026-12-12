@@ -15,6 +15,12 @@
 #ifndef STATUS_VERIFIER_STOP
 #define STATUS_VERIFIER_STOP ((DWORD)0xC0000421)
 #endif
+#ifndef STATUS_DLL_INIT_FAILED
+#define STATUS_DLL_INIT_FAILED ((DWORD)0xC0000142)
+#endif
+#ifndef STATUS_HEAP_CORRUPTION
+#define STATUS_HEAP_CORRUPTION ((DWORD)0xC0000374)
+#endif
 
 #define AV_IFEO L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\"
 #define AV_MODULE_PRESENT 10
@@ -23,10 +29,23 @@
 #define AV_HPA_BIT_SET 40
 #define AV_HPA_BIT_MISSING 41
 #define AV_UNEXPECTED_STOP_DISPATCH 42
+#define AV_MODULE_PATH_SYSTEM32 50
+#define AV_MODULE_PATH_SYSWOW64 51
+#define AV_MODULE_PATH_OTHER 52
+#define AV_MODULE_PATH_QUERY_FAILED 53
+#define AV_CONFIGURE_STRING_GLOBALFLAG 2
+#define AV_CONFIGURE_NO_GLOBALFLAG 4
 #define AV_FLG_HEAP_PAGE_ALLOCS 0x02000000
+#define AV_SYSTEM_FLAGS_INFORMATION 9
+#ifndef SE_DEBUG_PRIVILEGE
+#define SE_DEBUG_PRIVILEGE 20
+#endif
 #define AV_TIMEOUT_RESULT ((DWORD)0xDEAD0001)
 
 ULONG NTAPI RtlGetNtGlobalFlags(VOID);
+LONG NTAPI NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemInformation, ULONG SystemInformationLength, PULONG ReturnLength);
+LONG NTAPI NtSetSystemInformation(ULONG SystemInformationClass, PVOID SystemInformation, ULONG SystemInformationLength);
+LONG NTAPI RtlAdjustPrivilege(ULONG Privilege, BOOLEAN Enable, BOOLEAN CurrentThread, PBOOLEAN Enabled);
 
 static void
 AvChildOverflow(void)
@@ -69,6 +88,57 @@ AvChildModule(void)
     ExitProcess(GetModuleHandleW(L"verifier.dll") ? AV_MODULE_PRESENT : AV_MODULE_ABSENT);
 }
 
+static BOOL
+AvPathEqualsNoCase(PCWSTR LeftPath, PCWSTR RightPath)
+{
+    SIZE_T Length = wcslen(LeftPath);
+    SIZE_T Index;
+
+    if (Length != wcslen(RightPath))
+        return FALSE;
+
+    for (Index = 0; Index < Length; Index++)
+    {
+        WCHAR Left = LeftPath[Index];
+        WCHAR Right = RightPath[Index];
+
+        if (Left >= L'A' && Left <= L'Z')
+            Left += L'a' - L'A';
+        if (Right >= L'A' && Right <= L'Z')
+            Right += L'a' - L'A';
+        if (Left != Right)
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
+static void
+AvChildModulePath(void)
+{
+    WCHAR ModulePath[MAX_PATH];
+    WCHAR ExpectedPath[MAX_PATH];
+    HMODULE Module = GetModuleHandleW(L"verifier.dll");
+    BOOL Wow64 = FALSE;
+
+    if (!Module)
+        ExitProcess(AV_MODULE_ABSENT);
+    if (!GetModuleFileNameW(Module, ModulePath, ARRAYSIZE(ModulePath)))
+        ExitProcess(AV_MODULE_PATH_QUERY_FAILED);
+    if (!IsWow64Process(GetCurrentProcess(), &Wow64))
+        Wow64 = FALSE;
+    if ((Wow64 && !GetSystemWow64DirectoryW(ExpectedPath, ARRAYSIZE(ExpectedPath))) ||
+        (!Wow64 && !GetSystemDirectoryW(ExpectedPath, ARRAYSIZE(ExpectedPath))) ||
+        wcslen(ExpectedPath) + wcslen(L"\\verifier.dll") >= ARRAYSIZE(ExpectedPath))
+    {
+        ExitProcess(AV_MODULE_PATH_QUERY_FAILED);
+    }
+    wcscat(ExpectedPath, L"\\verifier.dll");
+    if (!AvPathEqualsNoCase(ModulePath, ExpectedPath))
+        ExitProcess(AV_MODULE_PATH_OTHER);
+    ExitProcess(Wow64 ? AV_MODULE_PATH_SYSWOW64 : AV_MODULE_PATH_SYSTEM32);
+}
+
 static void
 AvChildGlobalFlags(void)
 {
@@ -97,8 +167,42 @@ AvWriteDword(HKEY Key, PCWSTR Name, DWORD Value)
     return RegSetValueExW(Key, Name, 0, REG_DWORD, (const BYTE *)&Value, sizeof(Value)) == ERROR_SUCCESS;
 }
 
+static BOOL
+AvQueryKernelGlobalFlags(ULONG *Flags)
+{
+    ULONG ReturnLength = 0;
+
+    *Flags = 0;
+    return NtQuerySystemInformation(AV_SYSTEM_FLAGS_INFORMATION,
+                                    Flags,
+                                    sizeof(*Flags),
+                                    &ReturnLength) >= 0 &&
+           ReturnLength == sizeof(*Flags);
+}
+
+static BOOL
+AvSetKernelGlobalFlags(ULONG Flags)
+{
+    ULONG Input = Flags;
+    ULONG Actual = 0;
+
+    if (NtSetSystemInformation(AV_SYSTEM_FLAGS_INFORMATION, &Input, sizeof(Input)) < 0)
+        return FALSE;
+
+    return AvQueryKernelGlobalFlags(&Actual) &&
+           ((Actual ^ Flags) & AV_FLG_HEAP_PAGE_ALLOCS) == 0;
+}
+
+static BOOL
+AvEnableDebugPrivilege(VOID)
+{
+    BOOLEAN Enabled = FALSE;
+
+    return RtlAdjustPrivilege(SE_DEBUG_PRIVILEGE, TRUE, FALSE, &Enabled) >= 0;
+}
+
 static DWORD
-AvRunChild(PCWSTR ImagePath, PCWSTR Mode, BOOL Configure, DWORD GlobalFlag, const DWORD *VerifierFlags)
+AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, const DWORD *VerifierFlags, PCWSTR VerifierDlls)
 {
     WCHAR KeyName[MAX_PATH + 128];
     WCHAR CommandLine[MAX_PATH + 128];
@@ -125,7 +229,23 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, BOOL Configure, DWORD GlobalFlag, cons
             return AV_TIMEOUT_RESULT;
         }
 
-        if (!AvWriteDword(Key, L"GlobalFlag", GlobalFlag))
+        if (Configure & AV_CONFIGURE_STRING_GLOBALFLAG)
+        {
+            WCHAR GlobalFlagText[16];
+
+            swprintf(GlobalFlagText, ARRAYSIZE(GlobalFlagText), L"0x%08lx", GlobalFlag);
+            if (RegSetValueExW(Key, L"GlobalFlag", 0, REG_SZ,
+                               (const BYTE *)GlobalFlagText,
+                               (DWORD)(wcslen(GlobalFlagText) + 1) * sizeof(WCHAR)) != ERROR_SUCCESS)
+            {
+                RegCloseKey(Key);
+                RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
+                skip("Cannot write string IFEO GlobalFlag for %ls\n", ImageName);
+                return AV_TIMEOUT_RESULT;
+            }
+        }
+        else if (!(Configure & AV_CONFIGURE_NO_GLOBALFLAG) &&
+                 !AvWriteDword(Key, L"GlobalFlag", GlobalFlag))
         {
             RegCloseKey(Key);
             RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
@@ -138,6 +258,17 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, BOOL Configure, DWORD GlobalFlag, cons
             RegCloseKey(Key);
             RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
             skip("Cannot write IFEO VerifierFlags for %ls\n", ImageName);
+            return AV_TIMEOUT_RESULT;
+        }
+
+        if (VerifierDlls &&
+            RegSetValueExW(Key, L"VerifierDlls", 0, REG_SZ,
+                           (const BYTE *)VerifierDlls,
+                           (DWORD)(wcslen(VerifierDlls) + 1) * sizeof(WCHAR)) != ERROR_SUCCESS)
+        {
+            RegCloseKey(Key);
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
+            skip("Cannot write IFEO VerifierDlls for %ls\n", ImageName);
             return AV_TIMEOUT_RESULT;
         }
 
@@ -180,13 +311,14 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, BOOL Configure, DWORD GlobalFlag, cons
 static void
 AvExpectCase(PCWSTR ImagePath,
              PCWSTR Mode,
-             BOOL Configure,
+             DWORD Configure,
              DWORD GlobalFlag,
              const DWORD *VerifierFlags,
+             PCWSTR VerifierDlls,
              DWORD Expected,
              PCSTR CaseName)
 {
-    DWORD ExitCode = AvRunChild(ImagePath, Mode, Configure, GlobalFlag, VerifierFlags);
+    DWORD ExitCode = AvRunChild(ImagePath, Mode, Configure, GlobalFlag, VerifierFlags, VerifierDlls);
 
     if (ExitCode == AV_TIMEOUT_RESULT)
     {
@@ -199,11 +331,69 @@ AvExpectCase(PCWSTR ImagePath,
        CaseName, Mode, ExitCode, Expected);
 }
 
+static void
+AvExpectOrdinaryOverflowCase(PCWSTR ImagePath,
+                             DWORD Configure,
+                             DWORD GlobalFlag,
+                             const DWORD *VerifierFlags,
+                             PCSTR CaseName)
+{
+    DWORD ExitCode = AvRunChild(ImagePath, L"overflow", Configure, GlobalFlag, VerifierFlags, NULL);
+
+    if (ExitCode == AV_TIMEOUT_RESULT)
+    {
+        skip("case %s could not run\n", CaseName);
+        return;
+    }
+
+    /* One byte past the allocation has no layout contract; survival and heap corruption are both ordinary outcomes. */
+    ok(ExitCode == AV_OVERFLOW_SURVIVED || ExitCode == STATUS_HEAP_CORRUPTION,
+       "case %s ordinary overflow exit 0x%08lx, expected 0x%08lx or 0x%08lx\n",
+       CaseName, ExitCode, (DWORD)AV_OVERFLOW_SURVIVED, (DWORD)STATUS_HEAP_CORRUPTION);
+}
+
+static void
+AvRunSystemWideCases(PCWSTR ImagePath)
+{
+    ULONG OriginalFlags = 0;
+    DWORD Two = 2;
+    DWORD FastFill = 0x8000;
+
+    if (!AvQueryKernelGlobalFlags(&OriginalFlags) || !AvEnableDebugPrivilege())
+    {
+        skip("system-wide hpa cases need kernel global-flag access and SeDebugPrivilege\n");
+        return;
+    }
+
+    if (!AvSetKernelGlobalFlags(OriginalFlags | AV_FLG_HEAP_PAGE_ALLOCS))
+    {
+        skip("cannot enable system-wide hpa for the current session\n");
+        return;
+    }
+
+    AvExpectCase(ImagePath, L"overflow", FALSE, 0, NULL, NULL, STATUS_ACCESS_VIOLATION, "syshpa-nokey-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE | AV_CONFIGURE_NO_GLOBALFLAG, 0, &FastFill, NULL, STATUS_ACCESS_VIOLATION, "syshpa-vf8000-overflow");
+    AvExpectOrdinaryOverflowCase(ImagePath, TRUE, 0, NULL, "syshpa-gf0-overflow");
+    AvExpectOrdinaryOverflowCase(ImagePath, TRUE, 0x100, &Two, "syshpa-vrf-vf2-overflow");
+
+    ok(AvSetKernelGlobalFlags(OriginalFlags), "failed to restore kernel global flags\n");
+    AvExpectOrdinaryOverflowCase(ImagePath, FALSE, 0, NULL, "syshpa-restored-overflow");
+}
+
 START_TEST(ApplicationVerifier)
 {
     WCHAR ImagePath[MAX_PATH];
     char **Argv;
+    DWORD Zero = 0;
     DWORD One = 1;
+    DWORD Two = 2;
+    DWORD FastFill = 0x8000;
+    DWORD BothHeapModes = 0x8001;
+    BOOL Wow64 = FALSE;
+    DWORD ExpectedModulePath = AV_MODULE_PATH_SYSTEM32;
+
+    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+        ExpectedModulePath = AV_MODULE_PATH_SYSWOW64;
 
     if (winetest_get_mainargs(&Argv) >= 3)
     {
@@ -213,6 +403,8 @@ START_TEST(ApplicationVerifier)
             AvChildClean();
         if (!strcmp(Argv[2], "module"))
             AvChildModule();
+        if (!strcmp(Argv[2], "modulepath"))
+            AvChildModulePath();
         if (!strcmp(Argv[2], "globalflags"))
             AvChildGlobalFlags();
         if (!strcmp(Argv[2], "stopdispatch"))
@@ -226,24 +418,42 @@ START_TEST(ApplicationVerifier)
     }
 
     /* Negative controls. */
-    AvExpectCase(ImagePath, L"module", FALSE, 0, NULL, AV_MODULE_ABSENT, "baseline-module");
-    AvExpectCase(ImagePath, L"overflow", FALSE, 0, NULL, AV_OVERFLOW_SURVIVED, "baseline-overflow");
+    AvExpectCase(ImagePath, L"module", FALSE, 0, NULL, NULL, AV_MODULE_ABSENT, "baseline-module");
+    AvExpectOrdinaryOverflowCase(ImagePath, FALSE, 0, NULL, "baseline-overflow");
 
     /* FLG_APPLICATION_VERIFIER: engine present, normal verifier heap reports corruption. */
-    AvExpectCase(ImagePath, L"module", TRUE, 0x100, NULL, AV_MODULE_PRESENT, "av-module");
-    AvExpectCase(ImagePath, L"globalflags", TRUE, 0x100, NULL, AV_HPA_BIT_SET, "av-globalflags");
-    AvExpectCase(ImagePath, L"clean", TRUE, 0x100, NULL, 0, "av-clean");
-    AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, NULL, STATUS_VERIFIER_STOP, "av-overflow");
-    AvExpectCase(ImagePath, L"stopdispatch", TRUE, 0x100, NULL, STATUS_VERIFIER_STOP, "av-stop-no-exception-dispatch");
+    AvExpectCase(ImagePath, L"module", TRUE, 0x100, NULL, NULL, AV_MODULE_PRESENT, "av-module");
+    AvExpectCase(ImagePath, L"modulepath", TRUE, 0x100, NULL, NULL, ExpectedModulePath, "av-modulepath");
+    AvExpectCase(ImagePath, L"globalflags", TRUE, 0x100, NULL, NULL, AV_HPA_BIT_SET, "av-globalflags");
+    AvExpectCase(ImagePath, L"clean", TRUE, 0x100, NULL, NULL, 0, "av-clean");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, NULL, NULL, STATUS_VERIFIER_STOP, "av-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE | AV_CONFIGURE_STRING_GLOBALFLAG, 0x100, NULL, NULL, STATUS_VERIFIER_STOP, "av-string-globalflag-overflow");
+    AvExpectCase(ImagePath, L"stopdispatch", TRUE, 0x100, NULL, NULL, STATUS_VERIFIER_STOP, "av-stop-no-exception-dispatch");
 
     /* VerifierFlags=1 requests full page heap even without the global page-heap bit. */
-    AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, &One, STATUS_ACCESS_VIOLATION, "av-full-pageheap-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, &One, NULL, STATUS_ACCESS_VIOLATION, "av-full-pageheap-overflow");
 
     /* FLG_HEAP_PAGE_ALLOCS alone activates the engine and uses full page heap. */
-    AvExpectCase(ImagePath, L"module", TRUE, 0x02000000, NULL, AV_MODULE_PRESENT, "hpa-module");
-    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, NULL, STATUS_ACCESS_VIOLATION, "hpa-overflow");
+    AvExpectCase(ImagePath, L"module", TRUE, 0x02000000, NULL, NULL, AV_MODULE_PRESENT, "hpa-module");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, NULL, NULL, STATUS_ACCESS_VIOLATION, "hpa-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE | AV_CONFIGURE_STRING_GLOBALFLAG, 0x02000000, NULL, NULL, STATUS_ACCESS_VIOLATION, "hpa-string-globalflag-overflow");
 
     /* With both bits and default verifier flags, Windows arbitrates to the
      * verifier-normal heap: the overwrite succeeds and HeapFree raises the verifier stop. */
-    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000100, NULL, STATUS_VERIFIER_STOP, "av-hpa-arbitration-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000100, NULL, NULL, STATUS_VERIFIER_STOP, "av-hpa-arbitration-overflow");
+
+    AvExpectCase(ImagePath, L"module", TRUE, 0x100, &Two, NULL, AV_MODULE_PRESENT, "av-vf2-module");
+    AvExpectOrdinaryOverflowCase(ImagePath, TRUE, 0x100, &Two, "av-vf2-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, &Two, NULL, STATUS_ACCESS_VIOLATION, "hpa-vf2-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000100, &Two, NULL, STATUS_ACCESS_VIOLATION, "av-hpa-vf2-overflow");
+
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, &Zero, NULL, STATUS_ACCESS_VIOLATION, "hpa-vf0-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, &FastFill, NULL, STATUS_VERIFIER_STOP, "hpa-fastfill-overflow");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, &BothHeapModes, NULL, STATUS_VERIFIER_STOP, "av-both-heap-modes-overflow");
+
+    AvExpectCase(ImagePath, L"module", TRUE, 0x02000000, NULL, L"avrf-missing-provider.dll", AV_MODULE_PRESENT, "hpa-missing-provider-module");
+    AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, NULL, L"avrf-missing-provider.dll", STATUS_ACCESS_VIOLATION, "hpa-missing-provider-overflow");
+    AvExpectCase(ImagePath, L"module", TRUE, 0x100, NULL, L"avrf-missing-provider.dll", STATUS_DLL_INIT_FAILED, "av-missing-provider-initfail");
+
+    AvRunSystemWideCases(ImagePath);
 }
