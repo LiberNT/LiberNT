@@ -684,6 +684,7 @@ class CTaskSwitchWnd :
 
     BOOL m_IsGroupingEnabled;
     BOOL m_IsDestroying;
+    UINT m_IconWaits;
 
     INT m_nRudeAppValidationCounter;
     CSimpleArray<HWND> m_MarkedFullscreen;
@@ -728,6 +729,7 @@ public:
         m_ImageList(NULL),
         m_IsGroupingEnabled(FALSE),
         m_IsDestroying(FALSE),
+        m_IconWaits(0),
         m_nRudeAppValidationCounter(0),
         m_bTrayLoweredForRude(FALSE),
         m_bDragging(FALSE),
@@ -933,8 +935,10 @@ public:
             ZeroMemory(&sfi, sizeof(sfi));
             PCWSTR pszIconPath = TaskGroup->szLinkPath[0] ?
                                  TaskGroup->szLinkPath : TaskGroup->szExePath;
+            icon = LoadTaskIcon(pszIconPath, TaskIconSize());
+            *pbDestroy = icon != NULL;
             // Fetch the base image; SHGFI_ICON adds a shortcut arrow for large icons.
-            DWORD_PTR Images = SHGetFileInfoW(pszIconPath, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | (UseSmallTaskIcons() ? SHGFI_SMALLICON : SHGFI_LARGEICON));
+            DWORD_PTR Images = icon ? 0 : SHGetFileInfoW(pszIconPath, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | (UseSmallTaskIcons() ? SHGFI_SMALLICON : SHGFI_LARGEICON));
             if (Images)
             {
                 icon = ImageList_GetIcon((HIMAGELIST)Images, sfi.iIcon, ILD_TRANSPARENT);
@@ -975,10 +979,7 @@ public:
     {
         BOOL bDestroy = FALSE;
         HICON hGroupIcon = GetGroupIcon(TaskGroup, &bDestroy);
-        INT iImage = hGroupIcon ? ImageList_ReplaceIcon(m_ImageList,
-                                                        TaskGroup->IconIndex,
-                                                        hGroupIcon)
-                                : -1;
+        INT iImage = hGroupIcon ? PutTaskIcon(TaskGroup->IconIndex, hGroupIcon) : -1;
         if (bDestroy)
             DestroyIcon(hGroupIcon);
         if (iImage >= 0)
@@ -1995,7 +1996,7 @@ public:
             icon = GetWndIcon(TaskItem->hWnd);
             if (!icon)
                 icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-            TaskItem->IconIndex = ImageList_ReplaceIcon(m_ImageList, -1, icon);
+            TaskItem->IconIndex = PutTaskIcon(-1, icon);
 
             tbBtn.iBitmap = TaskItem->IconIndex;
             tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -2082,6 +2083,16 @@ public:
         return g_TaskbarSettings.bSmallIcons && !IsModernTaskbar();
     }
 
+    INT PutTaskIcon(INT Index, HICON Icon)
+    {
+        HICON Scaled = CreateTaskIcon(Icon, TaskIconSize());
+        INT Image = ImageList_ReplaceIcon(m_ImageList, Index, Scaled ? Scaled : Icon);
+
+        if (Scaled)
+            DestroyIcon(Scaled);
+        return Image;
+    }
+
     LRESULT DockCell()
     {
         return m_Tray ? ::SendMessageW(m_Tray->GetHWND(), TWM_GETDOCKCELL, 0, 0) : 0;
@@ -2139,12 +2150,36 @@ public:
         m_TaskBar.SendMessageW(TB_SETBUTTONSIZE, 0, MAKELPARAM(LOWORD(dwSize), cyWant));
     }
 
+    static VOID CALLBACK IconAnswered(HWND hwnd, UINT uMsg, ULONG_PTR dwData, LRESULT lResult)
+    {
+        ::PostMessageW((HWND)dwData, TSWM_ICONANSWERED, 0, (LPARAM)hwnd);
+    }
+
+    LRESULT OnIconAnswered(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if (!DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            RedrawTask((HWND)lParam);
+        return 0;
+    }
+
+    /* Asking a window for its icon lets other messages in, while the callers still hold task items and groups */
+    BOOL DeferWhileAskingForIcon(UINT uMsg, WPARAM wParam, LPARAM lParam)
+    {
+        return m_IconWaits && PostMessage(uMsg, wParam, lParam);
+    }
+
     HICON GetWndIcon(HWND hwnd)
+    {
+        ++m_IconWaits;
+        HICON hIcon = RequestWndIcon(hwnd);
+        --m_IconWaits;
+        return hIcon;
+    }
+
+    HICON RequestWndIcon(HWND hwnd)
     {
         HICON hIcon = NULL;
         BOOL bSmall = UseSmallTaskIcons();
-
-        /* FIXME: the dock's 36 px cells stretch this 32 px window icon instead of extracting the app icon at 36 px */
 
         /* Retrieve icon by sending a message */
 #define GET_ICON(type) \
@@ -2153,6 +2188,9 @@ public:
         LRESULT bAlive = GET_ICON(bSmall ? ICON_SMALL2 : ICON_BIG);
         if (hIcon)
             return hIcon;
+
+        if (!bAlive)
+            SendMessageCallbackW(hwnd, WM_GETICON, bSmall ? ICON_SMALL2 : ICON_BIG, 0, IconAnswered, (ULONG_PTR)m_hWnd);
 
         if (bAlive)
         {
@@ -2217,7 +2255,7 @@ public:
             icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
         if (icon)
         {
-            INT iImage = ImageList_ReplaceIcon(m_ImageList, TaskItem->IconIndex, icon);
+            INT iImage = PutTaskIcon(TaskItem->IconIndex, icon);
 
             if (iImage >= 0)
                 TaskItem->IconIndex = iImage;
@@ -2390,7 +2428,7 @@ public:
         icon = GetWndIcon(TaskItem->hWnd);
         if (!icon)
             icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-        TaskItem->IconIndex = ImageList_ReplaceIcon(m_ImageList, -1, icon);
+        TaskItem->IconIndex = PutTaskIcon(-1, icon);
 
         tbBtn.iBitmap = TaskItem->IconIndex;
         tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -3272,6 +3310,9 @@ public:
     {
         TRACE("OnThemeChanged\n");
 
+        if (DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            return TRUE;
+
         BOOL bWasModernTaskbar = IsModernTaskbar();
 
         if (m_Theme)
@@ -3454,6 +3495,9 @@ public:
         }
 
         TRACE("Received shell hook message: wParam=%08lx, lParam=%08lx\n", wParam, lParam);
+
+        if (DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            return FALSE;
 
         switch ((INT) wParam)
         {
@@ -4857,25 +4901,25 @@ public:
 
     LRESULT OnTaskbarSettingsChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        BOOL bSettingsChanged = FALSE;
-        BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
         TaskbarSettings* newSettings = (TaskbarSettings*)lParam;
+        BOOL bSettingsChanged = !newSettings;
+        BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
 
-        if (newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
+        if (newSettings && newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
         {
             bSettingsChanged = TRUE;
             g_TaskbarSettings.bGroupButtons = newSettings->bGroupButtons;
-            m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
         }
 
-        if (newSettings->bSmallIcons != g_TaskbarSettings.bSmallIcons)
+        if (newSettings && newSettings->bSmallIcons != g_TaskbarSettings.bSmallIcons)
         {
             bSettingsChanged = TRUE;
             g_TaskbarSettings.bSmallIcons = newSettings->bSmallIcons;
         }
 
-        if (bSettingsChanged)
+        if (bSettingsChanged && !DeferWhileAskingForIcon(uMsg, 0, 0))
         {
+            m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
             UpdateTaskGroupLayout();
             /* Refresh each task item view */
             RefreshWindowList();
@@ -5046,7 +5090,8 @@ public:
     LRESULT OnTaskbarPinChanged(UINT uMsg, WPARAM wParam, LPARAM lParam,
                                 BOOL& bHandled)
     {
-        SyncTaskbarPins();
+        if (!DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            SyncTaskbarPins();
         return 0;
     }
 
@@ -5295,6 +5340,7 @@ public:
         MESSAGE_HANDLER(TSWM_TASKDRAGEND, OnTaskDragEnd)
         MESSAGE_HANDLER(TSWM_MARKFULLSCREEN, OnMarkFullscreen)
         MESSAGE_HANDLER(TSWM_GETIDEALWIDTH, OnGetIdealWidth)
+        MESSAGE_HANDLER(TSWM_ICONANSWERED, OnIconAnswered)
         MESSAGE_HANDLER(WM_COPYDATA, OnCopyData)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
     END_MSG_MAP()
