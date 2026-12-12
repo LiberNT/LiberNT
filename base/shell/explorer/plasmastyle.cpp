@@ -34,6 +34,9 @@ ShellThemeEngine(VOID)
             Engine.StyleColors = (PFN_LNT_STYLE_COLORS)GetProcAddress(Module, "LntThemeGetStyleColors");
             Engine.SchemeColor = (PFN_LNT_SCHEME_COLOR)GetProcAddress(Module, "LntThemeGetSchemeColor");
             Engine.StyleBlurBehind = (PFN_LNT_STYLE_BLUR_BEHIND)GetProcAddress(Module, "LntThemeGetStyleBlurBehind");
+            Engine.ActiveWidgetPanel =
+                (PFN_LNT_ACTIVE_WIDGET_PANEL)GetProcAddress(Module, "LntThemeGetActiveWidgetPanel");
+            Engine.GetOption = (PFN_LNT_GET_OPTION)GetProcAddress(Module, "LntThemeGetOption");
             Engine.StyleGlass = (PFN_LNT_STYLE_GLASS)GetProcAddress(Module, "LntThemeGetStyleGlass");
             Engine.StyleRunningDots =
                 (PFN_LNT_STYLE_RUNNING_DOTS)GetProcAddress(Module, "LntThemeGetStyleRunningDots");
@@ -51,7 +54,8 @@ ShellThemeEngine(VOID)
         !Engine.DrawElement || !Engine.StyleColors || !Engine.SchemeColor || !Engine.StyleBlurBehind || !Engine.StyleGlass ||
         !Engine.StyleRunningDots ||
         !Engine.ActiveLauncher || !Engine.ActivePanelLayout || !Engine.ActiveLayout || !Engine.OpenLayoutStyle ||
-        !Engine.BackdropLuma || !Engine.AdaptiveGlass)
+        !Engine.BackdropLuma || !Engine.AdaptiveGlass ||
+        !Engine.ActiveWidgetPanel || !Engine.GetOption)
         return NULL;
     return &Engine;
 }
@@ -68,7 +72,7 @@ ShellOpenTaskbarStyle(DWORD Flags, HLNTSTYLE *Style)
     if (Engine->OpenActiveStyle(Flags, Style) == S_OK && *Style)
         return S_OK;
     *Style = NULL;
-    if (Engine->ActivePanelLayout(&Layout) != S_OK || !ShellPanelIsDock(&Layout))
+    if (!ShellActiveDock(&Layout))
         return S_FALSE;
     return Engine->OpenLayoutStyle(Flags, Style);
 }

@@ -180,7 +180,10 @@ START_TEST(StartSearchField)
     ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
     HWND Menu, Edit;
     RECT Box;
-    HDC Screen;
+    POINT Origin;
+    HDC Screen, Memory;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
     LONG Darkest = 255, X, Y;
 
     if (!pApply || !pClear || !pFlush)
@@ -205,16 +208,27 @@ START_TEST(StartSearchField)
         goto Close;
     RedrawWindow(Edit, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
     ok(pFlush() == S_OK, "The painted frame could not be flushed\n");
+    Origin.x = Box.left;
+    Origin.y = Box.top;
+    OffsetRect(&Box, -Box.left, -Box.top);
     Screen = GetDC(NULL);
-    for (Y = Box.top; Y < Box.bottom; Y++)
+    Memory = CreateCompatibleDC(Screen);
+    Bitmap = CreateCompatibleBitmap(Screen, Box.right, Box.bottom);
+    ok(Memory != NULL && Bitmap != NULL, "The screen copy could not be created\n");
+    Old = SelectObject(Memory, Bitmap);
+    ok(BitBlt(Memory, 0, 0, Box.right, Box.bottom, Screen, Origin.x, Origin.y, SRCCOPY), "The screen could not be read\n");
+    for (Y = 0; Y < Box.bottom; Y++)
     {
-        for (X = Box.left + (Box.right - Box.left) / 2; X < Box.right - 2; X += 7)
+        for (X = Box.right / 2; X < Box.right - 2; X += 7)
         {
-            COLORREF Pixel = GetPixel(Screen, X, Y);
+            COLORREF Pixel = GetPixel(Memory, X, Y);
 
             Darkest = min(Darkest, min(GetRValue(Pixel), min(GetGValue(Pixel), GetBValue(Pixel))));
         }
     }
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
     ReleaseDC(NULL, Screen);
     ok(Darkest >= 250, "The empty Start search field shows %ld at its darkest instead of its white fill\n", Darkest);
 Close:

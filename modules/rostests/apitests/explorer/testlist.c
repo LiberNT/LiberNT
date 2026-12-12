@@ -4,6 +4,7 @@
 extern void func_AddressCommand(void);
 extern void func_ExplorerPin(void);
 extern void func_FilesChrome(void);
+extern void func_FilesClassicChrome(void);
 extern void func_FilesDefaultChrome(void);
 extern void func_FilesCommands(void);
 extern void func_FilesComputer(void);
@@ -37,6 +38,8 @@ extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
+extern void func_TaskIconScale(void);
+extern void func_TaskIconWait(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
@@ -48,6 +51,7 @@ const struct test winetest_testlist[] =
     { "AddressCommand", func_AddressCommand },
     { "ExplorerPin", func_ExplorerPin },
     { "FilesChrome", func_FilesChrome },
+    { "FilesClassicChrome", func_FilesClassicChrome },
     { "FilesDefaultChrome", func_FilesDefaultChrome },
     { "FilesCommands", func_FilesCommands },
     { "FilesComputer", func_FilesComputer },
@@ -81,6 +85,8 @@ const struct test winetest_testlist[] =
     { "StartSearchField", func_StartSearchField },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
+    { "TaskIconScale", func_TaskIconScale },
+    { "TaskIconWait", func_TaskIconWait },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },

@@ -136,7 +136,8 @@ VOID StartMenu2_LaunchItem(IN SM2ITEM *pItem);
 HICON StartMenu2_LoadItemIcon(IN SM2ITEM *pItem, IN INT cxIcon);
 VOID StartMenu2_OpenPlace(IN INT nCmd);
 
-HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition);
+HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition,
+                      IN BOOL bFromClick);
 BOOL Kickoff_IsVisible(VOID);
 VOID Kickoff_Hide(VOID);
 VOID Kickoff_Destroy(VOID);

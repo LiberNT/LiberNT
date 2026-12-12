@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <uxtheme.h>
 
 static UINT TaskbarCreated;
 static BOOL ShellReady;
@@ -22,6 +23,12 @@ ChevronOwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static VOID CALLBACK
+ChevronShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
 typedef struct _CHEVRON_FIND
@@ -69,11 +76,17 @@ START_TEST(TrayChevronRestart)
     PROCESS_INFORMATION Info = { 0 };
     DWORD Pid = 0;
     HANDLE Shell;
+    HWINEVENTHOOK Hook;
     MSG Message;
 
     if (!Tray)
     {
         skip("No taskbar\n");
+        return;
+    }
+    if (!IsThemeActive())
+    {
+        skip("The Classic taskbar has no overflow chevron\n");
         return;
     }
     TaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -107,7 +120,13 @@ START_TEST(TrayChevronRestart)
     Icon.uFlags = NIF_ICON | NIF_TIP;
     Icon.hIcon = LoadIconW(NULL, (PCWSTR)IDI_APPLICATION);
     lstrcpyW(Icon.szTip, L"Overflow test icon");
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, ChevronShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The shown windows could not be watched: %lu\n", GetLastError());
     ok(Shell_NotifyIconW(NIM_ADD, &Icon), "The overflow icon could not be added\n");
+    while (Hook && (!(Chevron = ChevronFind()) || !IsWindowVisible(Chevron)) && GetMessageW(&Message, NULL, 0, 0))
+        DispatchMessageW(&Message);
+    if (Hook)
+        UnhookWinEvent(Hook);
     Chevron = ChevronFind();
     ok(Chevron != NULL && IsWindowVisible(Chevron),
        "The restarted shell shows no overflow chevron (%p) for an icon in the overflow\n", Chevron);
