@@ -51,6 +51,7 @@ list(APPEND SOURCE
     TokenLogonSid.c
     MachineGuid.c
     NotifyBootConfigStatus.c
+    OpenSystemProcessToken.c
     WindowsVersionValues.c
     OpenTrace.c
     PrivilegeNames.c
