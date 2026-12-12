@@ -135,6 +135,8 @@ START_TEST(locale_info)
     ok(SavedLocale != NULL, "failed to save the incoming locale\n");
     CheckNarrow("initial locale query", setlocale(LC_ALL, NULL), "C");
     CheckLconv("initial", LCONV_C);
+    if (!SavedLocale)
+        return;
 
     if (SetGerman("set German locale"))
     {
