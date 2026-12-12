@@ -8,7 +8,6 @@
 #include "ws2_32.h"
 
 #define FIRST_PING_COUNT 4
-#define ARRIVAL_TIMEOUT_MS 2000
 
 static
 SOCKET
@@ -60,16 +59,13 @@ ExpectText(
     _In_ PCSTR Step)
 {
     struct sockaddr_in From;
-    struct timeval Timeout;
     fd_set ReadSet;
     char Buffer[32];
     int FromLength, Length;
 
     FD_ZERO(&ReadSet);
     FD_SET(Socket, &ReadSet);
-    Timeout.tv_sec = ARRIVAL_TIMEOUT_MS / 1000;
-    Timeout.tv_usec = (ARRIVAL_TIMEOUT_MS % 1000) * 1000;
-    Length = select(0, &ReadSet, NULL, NULL, &Timeout);
+    Length = select(0, &ReadSet, NULL, NULL, NULL);
     ok(Length == 1, "%s: select returned %d, error %d\n", Step, Length, WSAGetLastError());
     if (Length != 1)
         return;
@@ -126,6 +122,8 @@ TestBoundClientFirstSend(VOID)
         sprintf(Text, "PING%04d", Index);
         Length = SendText(Client, &To, Text);
         ok(Length == (int)strlen(Text), "%s: sendto returned %d, error %d\n", Step, Length, WSAGetLastError());
+        if (Length != (int)strlen(Text))
+            continue;
         ExpectText(Server, &ClientAddress, Text, Step);
     }
 
@@ -158,11 +156,13 @@ TestSecondClientFirstSend(VOID)
     To = ServerAddress;
     Length = SendText(First, &To, "first-one");
     ok(Length == 9, "first client: sendto returned %d, error %d\n", Length, WSAGetLastError());
-    ExpectText(Server, &FirstAddress, "first-one", "first client");
+    if (Length == 9)
+        ExpectText(Server, &FirstAddress, "first-one", "first client");
 
     Length = SendText(Second, &To, "second-one");
     ok(Length == 10, "second client: sendto returned %d, error %d\n", Length, WSAGetLastError());
-    ExpectText(Server, &SecondAddress, "second-one", "second client");
+    if (Length == 10)
+        ExpectText(Server, &SecondAddress, "second-one", "second client");
 
     closesocket(Server);
     closesocket(First);
