@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Every first-boot component can be detected once installed
+ * PURPOSE:     Every first-boot component can be detected once installed and declares the space its package needs
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
@@ -171,6 +171,43 @@ CheckSoftwareGraphicsPackage(void)
     rmdir(Directory);
 }
 
+/* The most drive space, in MB, that downloading and installing each pinned package took at once: the download, the
+ * copy Windows Installer keeps, the installed files and its temporary files */
+static const struct
+{
+    const char *Section;
+    unsigned long Needed;
+} PackageSpace[] =
+{
+    { "FFmpeg.amd64", 13 },
+    { "FFmpeg.arm64", 6 },
+    { "ICU.amd64", 93 },
+    { "ICU.arm64", 92 },
+    { "ICU.x86", 93 },
+    { "LLVMpipe.amd64", 499 },
+    { "LLVMpipe.arm64", 565 },
+};
+
+static void
+CheckPackageSpace(void)
+{
+    size_t Index;
+
+    for (Index = 0; Index < sizeof(PackageSpace) / sizeof(PackageSpace[0]); Index++)
+    {
+        int Section = FindSection(PackageSpace[Index].Section);
+        const char *Space = Section < 0 ? NULL : SectionValue(Section, "Space");
+        unsigned long Declared = Space ? strtoul(Space, NULL, 10) : 0;
+
+        if (Declared < PackageSpace[Index].Needed)
+        {
+            printf("%s: declares %lu MB, its installation needs %lu MB\n", PackageSpace[Index].Section, Declared,
+                   PackageSpace[Index].Needed);
+            Failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -220,6 +257,7 @@ main(int argc, char **argv)
         Failures++;
     }
     CheckSoftwareGraphicsPackage();
+    CheckPackageSpace();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

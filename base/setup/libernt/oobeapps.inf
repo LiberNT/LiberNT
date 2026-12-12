@@ -60,7 +60,7 @@ Name = "FFmpeg codecs for H.264 and AAC (x64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-amd64.msi"
 File = "libernt-ffmpeg-n8.1.3-1-amd64.msi"
 Type = "msi"
-Space = 6
+Space = 15
 Sha256 = "c84ece4b981a502ee962672a0efa88f5f644ae74a5c92214d095ef84ab559f96"
 Detect = "%11%\avcodec-62.dll"
 
@@ -69,7 +69,7 @@ Name = "FFmpeg codecs for H.264 and AAC (ARM64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-arm64.msi"
 File = "libernt-ffmpeg-n8.1.3-1-arm64.msi"
 Type = "msi"
-Space = 4
+Space = 10
 Sha256 = "bd5e871ca61186a13684e4e0970720b7fd928f6e5236cbc11d6a9f2fca0bf7aa"
 Detect = "%11%\avcodec-62.dll"
 
@@ -78,7 +78,7 @@ Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapip
 Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
 File = "libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
 Type = "msi"
-Space = 286
+Space = 535
 Sha256 = "d97eabd215179f155a271b19464c7a6b512b44e8c46ed1d549e1e6d9f219edef"
 Detect = "%11%\mesa_llvmpipe.dll"
 
@@ -87,7 +87,7 @@ Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapip
 Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
 File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
 Type = "msi"
-Space = 303
+Space = 575
 Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
 Detect = "%11%\mesa_llvmpipe.dll"
 
@@ -96,7 +96,7 @@ Name = "ICU Unicode support for .NET and Qt programs (x64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-amd64.msi"
 File = "libernt-icu-72.1-1-amd64.msi"
 Type = "msi"
-Space = 36
+Space = 100
 Sha256 = "7f99053d78c36513efac3df8bc67912e26b0f73bdc74f226cd84a37c6417c2d0"
 Detect = "%10%\3rdParty\ICU-LICENSE"
 
@@ -105,7 +105,7 @@ Name = "ICU Unicode support for .NET and Qt programs (ARM64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-arm64.msi"
 File = "libernt-icu-72.1-1-arm64.msi"
 Type = "msi"
-Space = 36
+Space = 100
 Sha256 = "4d4a8f40b28a75d89f04c15ab3dc1cc7f773f25881bf50e0d3871917e8f1d71e"
 Detect = "%10%\3rdParty\ICU-LICENSE"
 
@@ -114,7 +114,7 @@ Name = "ICU Unicode support for .NET and Qt programs (x86)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-i386.msi"
 File = "libernt-icu-72.1-1-i386.msi"
 Type = "msi"
-Space = 36
+Space = 100
 Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
 
