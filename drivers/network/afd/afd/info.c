@@ -93,7 +93,7 @@ AfdGetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
             break;
 
         case AFD_INFO_SEND_WINDOW_SIZE:
-            InfoReq->Information.Ulong = FCB->Send.Size;
+            InfoReq->Information.Ulong = FCB->PendingSendWindowSize ? FCB->PendingSendWindowSize : FCB->Send.Size;
             AFD_DbgPrint(MID_TRACE,("Send window size %u\n", FCB->Send.Size));
             break;
 
@@ -162,7 +162,6 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
     PAFD_INFO InfoReq = LockRequest(Irp, IrpSp, FALSE, NULL);
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
-    PCHAR NewBuffer;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -244,49 +243,8 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                 }
                 break;
             case AFD_INFO_SEND_WINDOW_SIZE:
-                if (FCB->SharedData.State == SOCKET_STATE_CONNECTED ||
-                    FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-                {
-                    if (InfoReq->Information.Ulong > 0 && InfoReq->Information.Ulong < 0xFFFF &&
-                        InfoReq->Information.Ulong != FCB->Send.Size)
-                    {
-                        NewBuffer = ExAllocatePoolWithTag(PagedPool,
-                                                          InfoReq->Information.Ulong * 2,
-                                                          TAG_AFD_DATA_BUFFER);
-
-                        if (NewBuffer)
-                        {
-                            if (FCB->Send.BytesUsed > InfoReq->Information.Ulong * 2)
-                                FCB->Send.BytesUsed = InfoReq->Information.Ulong * 2;
-
-                            if (FCB->Send.Window)
-                            {
-                                RtlCopyMemory(NewBuffer,
-                                              FCB->Send.Window,
-                                              FCB->Send.BytesUsed);
-
-                                ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
-                            }
-
-                            FCB->Send.Size = InfoReq->Information.Ulong;
-                            FCB->Send.Window = NewBuffer;
-
-                            Status = STATUS_SUCCESS;
-                        }
-                        else
-                        {
-                            Status = STATUS_NO_MEMORY;
-                        }
-                    }
-                    else
-                    {
-                        Status = STATUS_SUCCESS;
-                    }
-                }
-                else
-                {
-                    Status = STATUS_SUCCESS;
-                }
+                if (FCB->SharedData.State == SOCKET_STATE_CONNECTED || (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS))
+                    Status = AfdSetSendWindowSize(FCB, InfoReq->Information.Ulong);
                 break;
             default:
                 AFD_DbgPrint(MIN_TRACE,("Unknown request %u\n", InfoReq->InformationClass));
