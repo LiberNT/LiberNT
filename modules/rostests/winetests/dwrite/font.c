@@ -898,8 +898,10 @@ static const struct IDWriteFontFileLoaderVtbl resourcefontfileloadervtbl = {
 
 static IDWriteFontFileLoader rloader = { &resourcefontfileloadervtbl };
 
+static D2D1_BEZIER_SEGMENT g_first_outline_bezier;
+static unsigned int g_outline_bezier_count;
 static D2D1_POINT_2F g_startpoints[2];
-static int g_startpoint_count;
+static int g_startpoint_count, g_outline_line_count;
 
 static HRESULT WINAPI test_geometrysink_QueryInterface(ID2D1SimplifiedGeometrySink *iface, REFIID riid, void **ret)
 {
@@ -948,11 +950,15 @@ static void WINAPI test_geometrysink_BeginFigure(ID2D1SimplifiedGeometrySink *if
 static void WINAPI test_geometrysink_AddLines(ID2D1SimplifiedGeometrySink *iface,
     const D2D1_POINT_2F *points, UINT32 count)
 {
+    g_outline_line_count += count;
 }
 
 static void WINAPI test_geometrysink_AddBeziers(ID2D1SimplifiedGeometrySink *iface,
     const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
 {
+    if (count && !g_outline_bezier_count)
+        g_first_outline_bezier = beziers[0];
+    g_outline_bezier_count += count;
 }
 
 static void WINAPI test_geometrysink_EndFigure(ID2D1SimplifiedGeometrySink *iface, D2D1_FIGURE_END figureEnd)
@@ -5401,7 +5407,9 @@ static void test_GetGlyphRunOutline(void)
     UINT16 glyphs[2];
     WCHAR *path;
     HRESULT hr;
+    unsigned int i;
     ULONG ref;
+    static const float bezier_sizes[] = { 2048.0f, 13.5f };
 
     path = create_testfontfile(test_fontfile);
     factory = create_factory();
@@ -5411,7 +5419,6 @@ static void test_GetGlyphRunOutline(void)
 
     hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0, DWRITE_FONT_SIMULATIONS_NONE, &face);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-    IDWriteFontFile_Release(file);
 
     codepoint = 'A';
     glyphs[0] = 0;
@@ -5436,10 +5443,12 @@ static void test_GetGlyphRunOutline(void)
 
     /* default advances, no offsets */
     memset(g_startpoints, 0, sizeof(g_startpoints));
-    g_startpoint_count = 0;
+    g_startpoint_count = g_outline_line_count = 0;
     SET_EXPECT(setfillmode);
     hr = IDWriteFontFace_GetGlyphRunOutline(face, 1024.0, glyphs, NULL, NULL, 2, FALSE, FALSE, &test_geomsink);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(g_outline_line_count == 12, "Closed glyph outline has %u line endpoints, expected 12.\n",
+            g_outline_line_count);
     ok(g_startpoint_count == 2, "got %d\n", g_startpoint_count);
     if (g_startpoint_count == 2) {
         /* glyph advance of 500 is applied */
@@ -5502,6 +5511,62 @@ static void test_GetGlyphRunOutline(void)
     }
     CHECK_CALLED(setfillmode);
 
+    for (i = 0; i < 2; ++i)
+    {
+        FLOAT expected_x = i ? 23487.0f / 64.0f : 380.0f;
+        IDWriteFontFace *outline_face = face;
+
+        if (i)
+        {
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                    DWRITE_FONT_SIMULATIONS_OBLIQUE, &outline_face);
+            ok(hr == S_OK, "Creating the oblique font face returned %#lx.\n", hr);
+            if (FAILED(hr))
+                break;
+        }
+
+        g_startpoint_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(outline_face, 2048.0f, glyphs, NULL, NULL, 1, TRUE, FALSE, &test_geomsink);
+        ok(hr == S_OK, "Reading the sideways glyph outline (oblique %u) returned %#lx.\n", i, hr);
+        ok(g_startpoint_count == 1, "Sideways glyph outline (oblique %u) has %u contours.\n", i, g_startpoint_count);
+        if (g_startpoint_count == 1)
+            ok(g_startpoints[0].x == expected_x && g_startpoints[0].y == 41.0f,
+                    "Sideways glyph outline (oblique %u) starts at (%.3f, %.3f), expected (%.3f, 41).\n",
+                    i, g_startpoints[0].x, g_startpoints[0].y, expected_x);
+        CHECK_CALLED(setfillmode);
+
+        expected_x = i ? 886.53125f : 459.0f;
+        g_startpoint_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(outline_face, 2048.0f, glyphs, NULL, NULL, 1, FALSE, FALSE,
+                &test_geomsink);
+        ok(hr == S_OK, "Reading the upright glyph outline (oblique %u) returned %#lx.\n", i, hr);
+        ok(g_startpoint_count == 1, "Upright glyph outline (oblique %u) has %u contours.\n", i, g_startpoint_count);
+        if (g_startpoint_count == 1)
+            ok(fabsf(g_startpoints[0].x - expected_x) <= 1.0f / 64.0f && g_startpoints[0].y == -1258.0f,
+                    "Upright glyph outline (oblique %u) starts at (%.3f, %.3f), expected (%.3f, -1258).\n",
+                    i, g_startpoints[0].x, g_startpoints[0].y, expected_x);
+        CHECK_CALLED(setfillmode);
+
+        g_startpoint_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(outline_face, 13.5f, glyphs, NULL, NULL, 1, FALSE, FALSE,
+                &test_geomsink);
+        ok(hr == S_OK, "Reading the fractional outline (oblique %u) returned %#lx.\n", i, hr);
+        ok(g_startpoint_count == 1, "Fractional TrueType outline (oblique %u) has %u contours.\n",
+                i, g_startpoint_count);
+        if (g_startpoint_count == 1)
+            ok(fabsf(g_startpoints[0].x - expected_x * (13.5f / 2048.0f)) < 0.001f &&
+                    fabsf(g_startpoints[0].y + 1258.0f * (13.5f / 2048.0f)) < 0.001f,
+                    "Fractional TrueType outline (oblique %u) starts at (%.5f, %.5f).\n",
+                    i, g_startpoints[0].x, g_startpoints[0].y);
+        CHECK_CALLED(setfillmode);
+        if (i)
+            IDWriteFontFace_Release(outline_face);
+    }
+    IDWriteFontFile_Release(file);
+
     /* 0 glyph count */
     hr = IDWriteFontFace_GetGlyphRunOutline(face, 1024.0, glyphs, NULL, NULL, 0, FALSE, FALSE, &test_geomsink2);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -5517,6 +5582,34 @@ static void test_GetGlyphRunOutline(void)
     hr = IDWriteFontFace_GetGlyphRunOutline(face, 1024.0, glyphs, NULL, NULL, 1, FALSE, FALSE, &test_geomsink2);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
     CHECK_CALLED(setfillmode);
+
+    codepoint = 0x00a8;
+    hr = IDWriteFontFace_GetGlyphIndices(face, &codepoint, 1, glyphs);
+    ok(hr == S_OK && glyphs[0], "Reading the quadratic outline glyph returned %#lx, glyph %u.\n", hr, glyphs[0]);
+
+    for (i = 0; i < ARRAY_SIZE(bezier_sizes); ++i)
+    {
+        float scale = bezier_sizes[i] / 2048.0f;
+        float tolerance = 0.001f * scale;
+        const D2D1_BEZIER_SEGMENT *curve = &g_first_outline_bezier;
+
+        g_outline_bezier_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(face, bezier_sizes[i], glyphs, NULL, NULL, 1, FALSE, FALSE,
+                &test_geomsink);
+        ok(hr == S_OK, "Reading the quadratic outline returned %#lx.\n", hr);
+        CHECK_CALLED(setfillmode);
+        ok(g_outline_bezier_count > 0, "The quadratic outline has no cubic segments.\n");
+        if (!g_outline_bezier_count) continue;
+        ok(fabsf(curve->point1.x - 714.0f * scale) < tolerance &&
+                fabsf(curve->point1.y + (2380.0f / 3.0f) * scale) < tolerance,
+                "Quadratic outline control point 1 at size %.2f is (%.6f, %.6f).\n",
+                bezier_sizes[i], curve->point1.x, curve->point1.y);
+        ok(fabsf(curve->point2.x - (2236.0f / 3.0f) * scale) < tolerance &&
+                fabsf(curve->point2.y + 731.0f * scale) < tolerance,
+                "Quadratic outline control point 2 at size %.2f is (%.6f, %.6f).\n",
+                bezier_sizes[i], curve->point2.x, curve->point2.y);
+    }
 
     IDWriteFactory_Release(factory);
     IDWriteFontFace_Release(face);
@@ -5738,6 +5831,56 @@ static void test_GetKerningPairAdjustments(void)
     DELETE_FONTFILE(path);
 }
 
+static void test_rendering_gamma_limits(IDWriteFactory3 *factory)
+{
+    static const struct
+    {
+        float gamma;
+        HRESULT expected;
+    } cases[] =
+    {
+        {0.0f, E_INVALIDARG}, {0.25f, S_OK}, {255.75f, S_OK}, {256.0f, S_OK},
+        {256.25f, E_INVALIDARG}, {512.0f, E_INVALIDARG},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        IDWriteRenderingParams *params[4] = {0};
+        IDWriteRenderingParams1 *params1 = NULL;
+        IDWriteRenderingParams2 *params2 = NULL;
+        IDWriteRenderingParams3 *params3 = NULL;
+        HRESULT results[4];
+        unsigned int version;
+        float gamma = cases[i].gamma;
+
+        results[0] = IDWriteFactory_CreateCustomRenderingParams((IDWriteFactory *)factory, gamma, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_NATURAL, &params[0]);
+        results[1] = IDWriteFactory1_CreateCustomRenderingParams((IDWriteFactory1 *)factory, gamma, 1.0f, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_NATURAL, &params1);
+        results[2] = IDWriteFactory2_CreateCustomRenderingParams((IDWriteFactory2 *)factory, gamma, 1.0f, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, &params2);
+        results[3] = IDWriteFactory3_CreateCustomRenderingParams(factory, gamma, 1.0f, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, &params3);
+        params[1] = (IDWriteRenderingParams *)params1;
+        params[2] = (IDWriteRenderingParams *)params2;
+        params[3] = (IDWriteRenderingParams *)params3;
+
+        for (version = 0; version < ARRAY_SIZE(results); ++version)
+        {
+            ok(results[version] == cases[i].expected, "Factory %u gamma %.2f returned %#lx, expected %#lx.\n",
+                    version, gamma, results[version], cases[i].expected);
+            if (params[version])
+            {
+                if (results[version] == S_OK && cases[i].expected == S_OK)
+                    ok(IDWriteRenderingParams_GetGamma(params[version]) == gamma,
+                            "Factory %u gamma %.2f was not preserved.\n", version, gamma);
+                IDWriteRenderingParams_Release(params[version]);
+            }
+        }
+    }
+}
+
 static void test_CreateRenderingParams(void)
 {
     IDWriteRenderingParams2 *params2;
@@ -5793,6 +5936,8 @@ static void test_CreateRenderingParams(void)
     if (hr == S_OK) {
         IDWriteRenderingParams3 *params3;
 
+        test_rendering_gamma_limits(factory3);
+
         hr = IDWriteFactory3_CreateCustomRenderingParams(factory3, 1.0f, 0.0f, 0.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_FLAT,
             DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_GRID_FIT_MODE_DEFAULT, &params3);
         ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -5812,6 +5957,801 @@ static void test_CreateRenderingParams(void)
 
     ref = IDWriteFactory_Release(factory);
     ok(ref == 0, "factory not released, %lu\n", ref);
+}
+
+static void test_downsampled_cleartype_analysis(IDWriteFactory3 *factory, const DWRITE_GLYPH_RUN *run)
+{
+    static const DWRITE_RENDERING_MODE1 modes[] =
+    {
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED,
+    };
+    static const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_CLEARTYPE_3x1;
+    IDWriteGlyphRunAnalysis *analysis;
+    DWRITE_GLYPH_RUN sample = *run;
+    RECT bounds[ARRAY_SIZE(modes)];
+    BYTE *textures[ARRAY_SIZE(modes)] = {NULL};
+    UINT32 sizes[ARRAY_SIZE(modes)];
+    unsigned int i;
+    HRESULT hr;
+
+    sample.glyphCount = 1;
+    for (i = 0; i < ARRAY_SIZE(modes); ++i)
+    {
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &sample, NULL, modes[i], DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, 0.25f, 0.5f, &analysis);
+        ok(hr == S_OK, "ClearType analysis for mode %u returned %#lx.\n", modes[i], hr);
+        if (FAILED(hr)) break;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds[i]);
+        ok(hr == S_OK && !IsRectEmpty(&bounds[i]), "ClearType bounds for mode %u returned %#lx.\n", modes[i], hr);
+        if (SUCCEEDED(hr) && !IsRectEmpty(&bounds[i]))
+        {
+            sizes[i] = (bounds[i].right - bounds[i].left) * (bounds[i].bottom - bounds[i].top) * 3;
+            textures[i] = malloc(sizes[i]);
+            ok(!!textures[i], "Could not allocate the ClearType texture.\n");
+            if (textures[i])
+            {
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &bounds[i], textures[i], sizes[i]);
+                ok(hr == S_OK, "ClearType texture for mode %u returned %#lx.\n", modes[i], hr);
+            }
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+        if (FAILED(hr) || !textures[i]) break;
+    }
+    if (i == ARRAY_SIZE(modes))
+    {
+        ok(EqualRect(&bounds[0], &bounds[1]), "Downsampled ClearType bounds differed.\n");
+        ok(sizes[0] == sizes[1] && !memcmp(textures[0], textures[1], sizes[0]),
+                "Downsampled ClearType texture differed.\n");
+    }
+    for (i = 0; i < ARRAY_SIZE(modes); ++i)
+        free(textures[i]);
+}
+
+static void test_sideways_alpha_sample(IDWriteFactory3 *factory, IDWriteFontFace *upright,
+        IDWriteFontFace *sideways, float slope)
+{
+    const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_ALIASED_1x1;
+    IDWriteGlyphRunAnalysis *analysis;
+    const UINT32 character = 'A';
+    UINT16 glyph = 0;
+    DWRITE_GLYPH_RUN sample = { .fontFace = sideways, .fontEmSize = 24.0f, .glyphCount = 1, .glyphIndices = &glyph };
+    DWRITE_FONT_METRICS font_metrics;
+    DWRITE_GLYPH_METRICS glyph_metrics;
+    DWRITE_MATRIX rotation = {slope, -1, 1, 0, 0, 0};
+    const DWRITE_MATRIX *transforms[] = {NULL, &rotation};
+    BYTE textures[ARRAY_SIZE(transforms)][4096];
+    RECT bounds[ARRAY_SIZE(transforms)];
+    unsigned int sizes[ARRAY_SIZE(transforms)];
+    unsigned int i;
+    float scale;
+    HRESULT hr;
+
+    hr = IDWriteFontFace_GetGlyphIndices(sideways, &character, 1, &glyph);
+    ok(hr == S_OK && glyph, "Sideways analysis glyph %u returned %#lx.\n", glyph, hr);
+    if (FAILED(hr) || !glyph) return;
+    IDWriteFontFace_GetMetrics(sample.fontFace, &font_metrics);
+    hr = IDWriteFontFace_GetDesignGlyphMetrics(sample.fontFace, sample.glyphIndices, 1, &glyph_metrics, TRUE);
+    ok(hr == S_OK, "Sideways analysis metrics returned %#lx.\n", hr);
+    if (FAILED(hr) || !font_metrics.designUnitsPerEm) return;
+    scale = sample.fontEmSize / font_metrics.designUnitsPerEm;
+    rotation.dx = glyph_metrics.verticalOriginY * scale;
+    rotation.dy = glyph_metrics.advanceWidth * scale / 2.0f;
+
+    for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+    {
+        sample.isSideways = !i;
+        sample.fontFace = i ? upright : sideways;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &sample, transforms[i],
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.0f, 0.0f, &analysis);
+        ok(hr == S_OK, "Sideways analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) return;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds[i]);
+        ok(hr == S_OK && !IsRectEmpty(&bounds[i]), "Sideways texture bounds %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr) && !IsRectEmpty(&bounds[i]))
+        {
+            sizes[i] = (bounds[i].right - bounds[i].left) * (bounds[i].bottom - bounds[i].top);
+            ok(sizes[i] <= sizeof(textures[i]), "Sideways texture %u was too large (size %u).\n", i, sizes[i]);
+            if (sizes[i] <= sizeof(textures[i]))
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &bounds[i], textures[i], sizes[i]);
+            else
+                hr = E_FAIL;
+            ok(hr == S_OK, "Sideways texture %u returned %#lx.\n", i, hr);
+        }
+        else hr = E_FAIL;
+        IDWriteGlyphRunAnalysis_Release(analysis);
+        if (FAILED(hr)) return;
+    }
+
+    ok(EqualRect(&bounds[0], &bounds[1]), "Sideways texture bounds differed from the rotated glyph.\n");
+    ok(sizes[0] == sizes[1] && !memcmp(textures[0], textures[1], sizes[0]),
+            "Sideways texture differed from the rotated glyph.\n");
+}
+
+static void test_cff_downsampled_origin(IDWriteFactory3 *factory)
+{
+    static const struct
+    {
+        FLOAT em_size, x, y, shift;
+        unsigned int glyph_count;
+        RECT bounds;
+        BYTE first, last;
+    }
+    cases[] =
+    {
+        {44.0f, -0.75f, 0.0f, 0.0f, 1, {1, -18, 20, 0}, 64, 64},
+        {44.0f, -0.25f, 0.0f, 0.0f, 1, {2, -18, 20, 0}, 191, 191},
+        {44.0f, 0.0f, 0.0f, 0.0f, 1, {2, -18, 20, 0}, 191, 191},
+        {44.0f, 0.25f, 0.0f, 0.0f, 1, {2, -18, 21, 0}, 64, 64},
+        {44.0f, 0.75f, 0.0f, 0.0f, 1, {3, -18, 21, 0}, 191, 191},
+        {48.0f, 0.53125f, 0.03125f, 0.0f, 2, {2, -20, 23, 0}, 0, 0},
+        {48.0f, 0.03125f, 0.03125f, 0.5f, 2, {2, -20, 23, 0}, 128, 0},
+        {48.0f, 0.53125f, 0.03125f, 0.5f, 2, {2, -20, 23, 0}, 0, 128},
+        {48.0f, 0.53125f, 0.03125f, 5.25f, 2, {2, -20, 28, 0}, 0, 128},
+        {48.0f, 0.0f, -0.5f, 0.0f, 1, {2, -21, 22, 0}, 64, 128},
+        {48.0f, 0.0f, 0.5f, 0.0f, 1, {2, -20, 22, 1}, 64, 128},
+        {48.0f, 0.03125f, -0.46875f, 0.0f, 2, {2, -21, 22, 0}, 128, 64},
+    };
+    const UINT32 characters[] = {'A', 'B'};
+    const FLOAT advances[] = {0.0f, 0.0f};
+    DWRITE_GLYPH_OFFSET offsets[2] = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    DWRITE_GLYPH_RUN run = {0};
+    BYTE pixels[26 * 21];
+    HRSRC resource;
+    RECT bounds = {0};
+    UINT16 glyphs[2] = {0};
+    unsigned int i, width;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(6), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "CFF fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the CFF loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the CFF fixture face returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+    ok(hr == S_OK && glyphs[0] && glyphs[1], "Getting the CFF glyphs returned %#lx, glyphs %u/%u.\n",
+            hr, glyphs[0], glyphs[1]);
+    if (FAILED(hr) || !glyphs[0] || !glyphs[1]) goto release_face;
+
+    run.fontFace = face;
+    run.glyphIndices = glyphs;
+    run.glyphAdvances = advances;
+    run.glyphOffsets = offsets;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        run.fontEmSize = cases[i].em_size;
+        run.glyphCount = cases[i].glyph_count;
+        offsets[1].advanceOffset = cases[i].shift;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, cases[i].x, cases[i].y, &analysis);
+        ok(hr == S_OK, "Creating the CFF analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds);
+        ok(hr == S_OK && EqualRect(&bounds, &cases[i].bounds),
+                "CFF texture %u returned %#lx, bounds %s, expected %s.\n", i, hr,
+                wine_dbgstr_rect(&bounds), wine_dbgstr_rect(&cases[i].bounds));
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1,
+                &cases[i].bounds, pixels, sizeof(pixels));
+        ok(hr == S_OK, "Reading the CFF texture %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            width = cases[i].bounds.right - cases[i].bounds.left;
+            ok(pixels[width] == cases[i].first && pixels[2 * width - 1] == cases[i].last,
+                    "CFF texture %u had edge alpha %u/%u, expected %u/%u.\n",
+                    i, pixels[width], pixels[2 * width - 1], cases[i].first, cases[i].last);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+
+release_face:
+    IDWriteFontFace_Release(face);
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
+struct cff_grayscale_case
+{
+    UINT32 character;
+    FLOAT emsize, origin_x, origin_y;
+    BOOL downsampled;
+    RECT bounds;
+    unsigned int x, y;
+    BYTE alpha;
+};
+
+static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace *face)
+{
+    static const struct
+    {
+        UINT32 character;
+        FLOAT emsize;
+        LONG top, bottom;
+        BOOL natural;
+    }
+    cases[] =
+    {
+        {0xe000, 16.0f, -8, 0, FALSE},
+        {0xe000, 24.0f, -11, 0, FALSE},
+        {0xe001, 28.0f, -12, 0, FALSE},
+        {0xe001, 32.0f, -14, 0, FALSE},
+        {0xe000, 40.0f, -17, 0, FALSE},
+        {0xe000, 32.0f, -13, -1, TRUE},
+        {0xe002, 46.0f, -18, 1, TRUE},
+    };
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    UINT16 glyph = 0;
+    unsigned int i;
+    RECT bounds = {0};
+    HRESULT hr;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "CFF ClearType glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+                cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                0.03125f, cases[i].natural ? 0.0f : -0.36875f, &analysis);
+        ok(hr == S_OK, "CFF ClearType analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds);
+        ok(hr == S_OK && bounds.top == cases[i].top && bounds.bottom == cases[i].bottom,
+                "CFF ClearType extent %u returned %#lx, top %ld and bottom %ld, expected %ld and %ld.\n",
+                i, hr, bounds.top, bounds.bottom, cases[i].top, cases[i].bottom);
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+}
+
+static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFace *face, BOOL curve)
+{
+    static const DWRITE_MATRIX scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX scale_xy = {1.25f, 0.0f, 0.0f, 0.75f, 0.125f, -0.25f};
+    static const DWRITE_MATRIX scale_y = {1.0f, 0.0f, 0.0f, 0.5f, 0.125f, -0.25f};
+    static const struct cleartype_sampling_case
+    {
+        UINT32 character;
+        FLOAT emsize, origin_x, origin_y;
+        RECT rect;
+        BYTE rgb[3];
+        BOOL natural;
+        const DWRITE_MATRIX *transform;
+    }
+    outlines[] =
+    {
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {163, 163, 163}, FALSE, NULL},
+        {0xe002, 46.0f, 0.0f, -0.6f, {11, -19, 12, -18}, {151, 163, 163}, FALSE, NULL},
+        {0xe000, 28.375f, 0.0f, 0.0f, {8, -2, 9, -1}, {255, 208, 123}, FALSE, NULL},
+        {0xe001, 24.0f, 0.0f, 0.0f, {3, -5, 4, -4}, {255, 213, 128}, FALSE, NULL},
+        {0xe002, 32.0f, 0.0f, -0.8f, {4, -6, 5, -5}, {255, 192, 107}, FALSE, NULL},
+        {0xe000, 32.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}, FALSE, NULL},
+        {0xe000, 32.0f, 0.0f, -0.2f, {8, -1, 9, 0}, {28, 28, 28}, FALSE, NULL},
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {255, 255, 255}, TRUE, NULL},
+        {0xe002, 32.0f, 0.0f, 0.0f, {5, -12, 6, -11}, {85, 170, 255}, TRUE, NULL},
+        {0xe000, 64.0f, 0.0f, 0.0f, {5, -6, 6, -5}, {85, 170, 255}, TRUE, NULL},
+        {0xe001, 16.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {255, 255, 255}, TRUE, &scale},
+        {0xe000, 16.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}, FALSE, &scale},
+        {0xe000, 28.16006f, 0.03125f, 0.03125f, {9, -6, 10, -5}, {43, 0, 0}, FALSE, NULL},
+        {0xe000, 33.28f, 0.03125f, 0.03125f, {10, -7, 11, -6}, {155, 70, 0}, FALSE, NULL},
+        {0xe000, 48.64f, 0.03125f, 0.03125f, {15, -10, 16, -9}, {0, 0, 0}, FALSE, NULL},
+        {0xe000, 11.25f, 0.0f, -0.375f, {4, -2, 5, -1}, {255, 213, 128}, FALSE, &scale_xy},
+        {0xe000, 16.0f, 0.375f, 0.375f, {5, -2, 6, -1}, {255, 170, 85}, FALSE, &scale_y},
+        {0xe000, 66.665367f, 0.0f, 0.5f, {18, -26, 19, -25}, {255, 255, 255}, TRUE, NULL},
+        {0xe000, 68.0f, 0.0f, 0.5f, {20, -1, 21, 0}, {128, 43, 0}, TRUE, NULL},
+        {0xe000, 67.0f, 0.0f, 0.5f, {5, -26, 6, -25}, {85, 170, 255}, TRUE, NULL},
+        {0xe001, 72.0f, 0.0f, 0.0f, {11, -28, 12, -27}, {0, 0, 43}, TRUE, NULL},
+    },
+    rectangles[] =
+    {
+        {0xe000, 18.0f, 0.03125f, 0.03125f, {1, 0, 7, 0}, {0}, FALSE, NULL},
+        {0xe000, 24.0f, 0.53125f, -0.46875f, {1, 0, 9, 0}, {0}, FALSE, NULL},
+        {0xe002, 32.0f, -0.75f, -0.375f, {1, 0, 10, 0}, {0}, FALSE, NULL},
+        {0xe000, 40.0f, -0.25f, 0.125f, {2, 0, 13, 0}, {0}, FALSE, NULL},
+    };
+    const struct cleartype_sampling_case *cases = curve ? outlines : rectangles;
+    unsigned int count = curve ? ARRAY_SIZE(outlines) : ARRAY_SIZE(rectangles);
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    UINT16 glyph = 0;
+    unsigned int i;
+    HRESULT hr;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < count; ++i)
+    {
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "CFF ClearType sampling glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, cases[i].transform,
+                cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                cases[i].origin_x, cases[i].origin_y, &analysis);
+        ok(hr == S_OK, "CFF ClearType sampling analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        if (curve)
+        {
+            BYTE rgb[3] = {0};
+
+            hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &cases[i].rect,
+                    rgb, sizeof(rgb));
+            ok(hr == S_OK, "CFF ClearType sampling texture %u returned %#lx.\n", i, hr);
+            ok(!memcmp(rgb, cases[i].rgb, sizeof(rgb)), "CFF ClearType sampling RGB %u was %u/%u/%u.\n",
+                    i, rgb[0], rgb[1], rgb[2]);
+        }
+        else
+        {
+            RECT bounds = {0};
+
+            hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds);
+            ok(hr == S_OK && bounds.left == cases[i].rect.left && bounds.right == cases[i].rect.right,
+                    "CFF ClearType sampling bounds %u returned %#lx, left %ld and right %ld, expected %ld and %ld.\n",
+                    i, hr, bounds.left, bounds.right, cases[i].rect.left, cases[i].rect.right);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+}
+
+static void test_cff_grayscale_scaling(IDWriteFactory3 *factory, IDWriteFontFace *face)
+{
+    static const DWRITE_MATRIX scale = {1.25f, 0.0f, 0.0f, 1.25f, 0.125f, -0.25f};
+    static const struct
+    {
+        UINT32 character;
+        FLOAT emsize;
+        DWRITE_RENDERING_MODE1 mode;
+        RECT rect;
+        BYTE alpha;
+    }
+    cases[] =
+    {
+        {0xe000, 16.0f, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, {6, -2, 7, -1}, 191},
+        {0xe002, 28.375f, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, {4, 0, 5, 1}, 191},
+    };
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    UINT16 glyph;
+    unsigned int i;
+    HRESULT hr;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BYTE alpha = 0;
+
+        glyph = 0;
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "Scaled CFF glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, &scale, cases[i].mode,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                0.0f, 0.0f, &analysis);
+        ok(hr == S_OK, "Scaled CFF analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1,
+                &cases[i].rect, &alpha, sizeof(alpha));
+        ok(hr == S_OK && alpha == cases[i].alpha, "Scaled CFF alpha %u returned %#lx and %u, expected %u.\n",
+                i, hr, alpha, cases[i].alpha);
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+}
+
+static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_FACE_TYPE type,
+        unsigned int resource_id, unsigned int face_index, const struct cff_grayscale_case *cases, unsigned int count)
+{
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    BYTE pixels[16 * 20];
+    UINT16 glyph = 0;
+    unsigned int i;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(resource_id), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "CFF stem fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the CFF stem loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF stem fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory3_CreateFontFace(factory, type, 1, &file, face_index, DWRITE_FONT_SIMULATIONS_NONE, &face);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the CFF stem fixture face returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < count; ++i)
+    {
+        RECT bounds;
+        unsigned int width = cases[i].bounds.right - cases[i].bounds.left;
+
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "Getting the CFF stem glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, cases[i].downsampled ?
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                cases[i].origin_x, cases[i].origin_y, &analysis);
+        ok(hr == S_OK, "Creating the CFF stem analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds);
+        ok(hr == S_OK && EqualRect(&bounds, &cases[i].bounds),
+                "CFF stem %u returned %#lx, bounds %s, expected %s.\n", i, hr,
+                wine_dbgstr_rect(&bounds), wine_dbgstr_rect(&cases[i].bounds));
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1,
+                &cases[i].bounds, pixels, sizeof(pixels));
+        ok(hr == S_OK, "Reading the CFF stem texture %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            BYTE alpha = pixels[cases[i].y * width + cases[i].x];
+
+            ok(alpha == cases[i].alpha, "CFF stem texture %u had alpha %u, expected %u.\n",
+                    i, alpha, cases[i].alpha);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+
+    if (type == DWRITE_FONT_FACE_TYPE_CFF)
+    {
+        test_cff_cleartype_extents(factory, face);
+        test_cff_grayscale_scaling(factory, face);
+    }
+    test_cff_cleartype_sampling(factory, face, type == DWRITE_FONT_FACE_TYPE_CFF);
+    IDWriteFontFace_Release(face);
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
+static void test_cff_variable_stem_width(IDWriteFactory3 *factory)
+{
+    static const struct
+    {
+        FLOAT weight, emsize, origin_x, origin_y;
+        UINT32 character;
+        DWRITE_TEXT_ANTIALIAS_MODE antialias;
+        RECT rect;
+        BYTE coverage[3];
+    }
+    cases[] =
+    {
+        {100.0f, 24.0f, 0.03125f, 0.03125f, 0xe004, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                {7, -2, 8, -1}, {128}},
+        {900.0f, 24.0f, 0.03125f, 0.03125f, 0xe002, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                {7, -2, 8, -1}, {255, 170, 85}},
+        {400.0f, 24.0f, 0.03125f, 0.03125f, 0xe003, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                {7, -2, 8, -1}, {255, 170, 85}},
+        {325.0f, 16.0f, -0.25f, 0.125f, 0xe007, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                {4, -1, 5, 0}, {250, 165, 80}},
+    };
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteFactory6 *factory6;
+    IDWriteFontResource *font_resource;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory3_QueryInterface(factory, &IID_IDWriteFactory6, (void **)&factory6);
+    if (FAILED(hr))
+    {
+        win_skip("Variable CFF2 font resources are not supported.\n");
+        return;
+    }
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(19), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "CFF2 stem fixture is missing.\n");
+    if (!resource) goto release_factory;
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory6, &rloader);
+    ok(hr == S_OK, "Registering the CFF2 stem loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory6, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF2 stem fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory6_CreateFontResource(factory6, file, 0, &font_resource);
+    ok(hr == S_OK, "Creating the CFF2 stem resource returned %#lx.\n", hr);
+    IDWriteFontFile_Release(file);
+    if (FAILED(hr)) goto unregister_loader;
+
+    run.glyphCount = 1;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, cases[i].weight};
+        DWRITE_TEXTURE_TYPE type = cases[i].antialias == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE ?
+                DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
+        unsigned int channels = type == DWRITE_TEXTURE_ALIASED_1x1 ? 1 : 3;
+        IDWriteGlyphRunAnalysis *analysis;
+        IDWriteFontFace5 *face;
+        BYTE coverage[3] = {0};
+        UINT16 glyph = 0;
+
+        hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+        ok(hr == S_OK, "Creating CFF2 stem face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFontFace5_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "CFF2 stem glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (SUCCEEDED(hr) && glyph)
+        {
+            run.fontFace = (IDWriteFontFace *)face;
+            run.fontEmSize = cases[i].emsize;
+            run.glyphIndices = &glyph;
+            hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                    DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, cases[i].antialias,
+                    cases[i].origin_x, cases[i].origin_y, &analysis);
+            ok(hr == S_OK, "CFF2 stem analysis %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &cases[i].rect, coverage, channels);
+                ok(hr == S_OK, "CFF2 stem texture %u returned %#lx.\n", i, hr);
+                ok(!memcmp(coverage, cases[i].coverage, channels), "CFF2 stem coverage %u was %u/%u/%u.\n",
+                        i, coverage[0], coverage[1], coverage[2]);
+                IDWriteGlyphRunAnalysis_Release(analysis);
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteFontResource_Release(font_resource);
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory6, &rloader);
+release_factory:
+    IDWriteFactory6_Release(factory6);
+}
+
+static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
+{
+    static const struct cff_grayscale_case name_keyed[] =
+    {
+        {0xe000, 18.0f, 0.0f, 0.0f, FALSE, {1, -7, 7, 0}, 4, 1, 191},
+        {0xe000, 32.0f, -0.75f, -0.75f, FALSE, {1, -14, 10, 0}, 7, 1, 255},
+        {0xe000, 32.0f, -0.25f, -0.25f, FALSE, {1, -14, 11, 0}, 8, 2, 175},
+        {0xe000, 32.0f, 0.25f, 0.25f, FALSE, {2, -13, 11, 1}, 7, 1, 255},
+        {0xe000, 40.0f, 0.625f, 0.625f, FALSE, {3, -16, 14, 1}, 9, 1, 223},
+        {0xe003, 24.0f, 0.03125f, -0.46875f, FALSE, {0, -13, 7, 0}, 6, 1, 128},
+        {0xe003, 24.0f, 0.03125f, 0.03125f, FALSE, {0, -12, 7, 0}, 6, 1, 128},
+        {0xe000, 18.0f, 0.0f, 0.0f, TRUE, {1, -7, 7, 0}, 4, 1, 191},
+        {0xe000, 32.0f, -0.75f, -0.75f, TRUE, {1, -14, 10, 0}, 8, 1, 128},
+        {0xe000, 32.0f, -0.25f, -0.25f, TRUE, {2, -13, 11, 0}, 7, 1, 255},
+        {0xe000, 32.0f, 0.25f, 0.25f, TRUE, {2, -13, 11, 1}, 8, 1, 128},
+        {0xe000, 44.0f, 0.875f, 0.875f, TRUE, {4, -17, 15, 1}, 10, 1, 128},
+    };
+    static const struct cff_grayscale_case subfonts[] =
+    {
+        {0xe000, 32.0f, 0.03125f, 0.03125f, FALSE, {3, -13, 10, 0}, 6, 1, 128},
+        {0xe001, 32.0f, 0.03125f, 0.03125f, FALSE, {3, -13, 11, 0}, 6, 1, 239},
+        {0xe002, 32.0f, 0.53125f, -0.46875f, FALSE, {3, -14, 11, 0}, 0, 1, 128},
+        {0xe001, 36.0f, -0.25f, 0.125f, FALSE, {2, -15, 12, 1}, 8, 1, 239},
+        {0xe000, 32.0f, 0.03125f, 0.03125f, TRUE, {3, -13, 10, 0}, 6, 1, 128},
+        {0xe001, 32.0f, 0.03125f, 0.03125f, TRUE, {3, -13, 11, 0}, 6, 1, 255},
+    };
+
+    check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_CFF, 17, 0, name_keyed, ARRAY_SIZE(name_keyed));
+    check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 18, 0, subfonts, ARRAY_SIZE(subfonts));
+    check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 18, 1, subfonts, ARRAY_SIZE(subfonts));
+    test_cff_variable_stem_width(factory);
+}
+
+static void test_rectangle_coverage(IDWriteFactory3 *factory)
+{
+    static const BYTE top[] = {38, 113, 189, 227, 227, 227, 227, 227, 151, 76, 0, 0};
+    static const BYTE bottom[] = {5, 14, 24, 28, 28, 28, 28, 28, 19, 9, 0, 0};
+    static const BYTE body[] = {255, 0, 0};
+    static const BYTE gray_top[] = {48, 191, 191, 48};
+    static const BYTE gray_bottom[] = {16, 64, 64, 16};
+    static const BYTE natural_dot[] = {0, 32};
+    static const BYTE symmetric_dot[] = {0, 0, 16};
+    static const BYTE downsampled_left_top[] = {64, 128, 128, 128};
+    static const BYTE downsampled_right_top[] = {128, 128, 128, 64};
+    static const BYTE downsampled_pair_bottom[] = {64, 128, 128, 64};
+    static const struct
+    {
+        UINT32 character;
+        float origin_x, origin_y;
+        RECT bounds;
+        BYTE row[12];
+        const BYTE *top, *bottom;
+        UINT32 second_character;
+        float second_offset;
+        BOOL natural;
+        BOOL grayscale;
+        float emsize;
+        BOOL gridfit;
+        BOOL downsampled;
+    }
+    cases[] =
+    {
+        {'A', 0.0f, 0.0f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0}},
+        {'A', 0.1875f, 0.0f, {0, -8, 4, 0}, {0, 85, 170, 255, 255, 255, 255, 255, 213, 128, 43, 0}},
+        {'A', 0.75f, 0.0f, {1, -8, 5, 0}, {85, 170, 255, 255, 255, 255, 255, 213, 128, 43, 0, 0}},
+        {'g', 0.03125f, 0.0f, {0, -8, 1, 0}, {85, 85, 85}},
+        {'g', 0.53125f, 0.0f, {0, -8, 2, 0}, {0, 43, 85, 85, 43, 0}},
+        {'A', 0.0f, 0.1875f, {0, -8, 4, 1}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0}, top, bottom},
+        {'A', 0.0f, 0.0f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 255, 170, 85, 0},
+                NULL, NULL, 'g', 2.625f},
+        {'A', 0.0f, -0.5f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0},
+                NULL, NULL, 0, 0.0f, TRUE},
+        {'A', 0.0f, 0.5f, {0, -7, 4, 1}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0},
+                NULL, NULL, 0, 0.0f, TRUE},
+        {'A', -0.5625f, -0.5f, {0, -8, 3, 0}, {255, 255, 128}, NULL, NULL, 0, 0.0f, TRUE, TRUE},
+        {'A', 0.0625f, 0.5f, {0, -7, 4, 1}, {96, 255, 255, 32}, NULL, NULL, 0, 0.0f, TRUE, TRUE},
+        {'g', 0.0f, 0.0f, {0, -16, 2, 0}, {96, 96}, NULL, NULL, 0, 0.0f, TRUE, TRUE, 32.0f},
+        {'A', 0.0625f, 0.0f, {0, -8, 4, 0}, {96, 255, 255, 96}, NULL, NULL, 'g', 2.625f, TRUE, TRUE},
+        {'A', 0.03125f, 0.03125f, {0, -10, 4, 0}, {128, 255, 255, 191},
+                NULL, NULL, 0, 0.0f, FALSE, TRUE, 20.0f},
+        {'A', 0.03125f, 0.03125f, {0, -14, 6, 0}, {64, 255, 255, 255, 255, 64},
+                NULL, NULL, 0, 0.0f, FALSE, TRUE, 28.0f},
+        {'i', 0.0f, 0.0f, {0, -3, 3, 0}, {0}, body, NULL, 0, 0.0f, TRUE, TRUE},
+        {'i', 0.0f, 0.0f, {0, -3, 3, 1}, {0}, body, NULL, 0, 0.0f, FALSE, TRUE},
+        {'A', 0.0625f, 0.5f, {0, -7, 4, 1}, {96, 255, 255, 32}, NULL, NULL, 0, 0.0f, TRUE, TRUE, 16.0f, TRUE},
+        {'A', 0.1875f, 0.1875f, {0, -8, 4, 1}, {64, 255, 255, 64}, gray_top, gray_bottom, 0, 0.0f,
+                FALSE, TRUE, 16.0f, TRUE},
+        {'j', 0.0f, 0.0f, {0, -3, 2, 1}, {0}, body, natural_dot, 0, 0.0f, TRUE, TRUE},
+        {'k', 0.0f, 0.0f, {0, -3, 3, 0}, {0}, body, symmetric_dot, 0, 0.0f, FALSE, TRUE},
+        {'A', 0.03125f, 0.03125f, {0, -12, 4, 0}, {128, 255, 255, 255}, downsampled_left_top,
+                NULL, 0, 0.0f, FALSE, TRUE, 23.0f, FALSE, TRUE},
+        {'A', 0.53125f, 0.03125f, {1, -12, 5, 0}, {255, 255, 255, 128}, downsampled_right_top,
+                NULL, 0, 0.0f, FALSE, TRUE, 23.0f, FALSE, TRUE},
+        {'A', 0.03125f, -0.46875f, {0, -11, 4, 0}, {128, 255, 255, 191}, downsampled_left_top,
+                downsampled_pair_bottom, 'g', 3.1875f, FALSE, TRUE, 20.0f, FALSE, TRUE},
+    };
+    const float advances[2] = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    DWRITE_GLYPH_OFFSET offsets[2] = {{0}};
+    DWRITE_GLYPH_RUN run;
+    unsigned int i, row, width, height;
+    BYTE pixels[108];
+    BOOL match;
+    UINT16 glyphs[2];
+    HRSRC resource;
+    RECT bounds;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(16), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "ClearType rectangle fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the ClearType rectangle loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the ClearType rectangle font returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the ClearType rectangle face returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    run = (DWRITE_GLYPH_RUN){ .fontFace = face, .glyphIndices = glyphs,
+            .glyphAdvances = advances, .glyphOffsets = offsets };
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const UINT32 characters[] = {cases[i].character, cases[i].second_character};
+        DWRITE_RENDERING_MODE1 mode = cases[i].downsampled ? DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED :
+                cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+        DWRITE_TEXT_ANTIALIAS_MODE antialias = cases[i].grayscale ? DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE :
+                DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE;
+        DWRITE_TEXTURE_TYPE type = cases[i].grayscale ? DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
+        DWRITE_GRID_FIT_MODE gridfit = cases[i].gridfit ? DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
+        const char *format = cases[i].downsampled ? "Downsampled grayscale" : cases[i].gridfit ? "Grid-fitted grayscale" :
+                cases[i].grayscale ? "Grayscale" : "ClearType";
+
+        run.fontEmSize = cases[i].emsize ? cases[i].emsize : 16.0f;
+        run.glyphCount = cases[i].second_character ? 2 : 1;
+        offsets[1].advanceOffset = cases[i].second_offset;
+        memset(glyphs, 0, sizeof(glyphs));
+        hr = IDWriteFontFace_GetGlyphIndices(face, characters, run.glyphCount, glyphs);
+        ok(hr == S_OK && glyphs[0] && (run.glyphCount == 1 || glyphs[1]),
+                "%s rectangle case %u glyphs %u and %u returned %#lx.\n", format, i, glyphs[0], glyphs[1], hr);
+        if (FAILED(hr) || !glyphs[0] || (run.glyphCount == 2 && !glyphs[1])) continue;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, mode, DWRITE_MEASURING_MODE_NATURAL,
+                gridfit, antialias, cases[i].origin_x, cases[i].origin_y, &analysis);
+        ok(hr == S_OK, "%s rectangle case %u analysis returned %#lx.\n", format, i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds);
+        ok(hr == S_OK && EqualRect(&bounds, &cases[i].bounds),
+                "%s rectangle case %u bounds %s returned %#lx.\n", format, i, wine_dbgstr_rect(&bounds), hr);
+        width = (cases[i].bounds.right - cases[i].bounds.left) * (cases[i].grayscale ? 1 : 3);
+        height = cases[i].bounds.bottom - cases[i].bounds.top;
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &cases[i].bounds, pixels, width * height);
+        ok(hr == S_OK, "%s rectangle case %u texture returned %#lx.\n", format, i, hr);
+        if (SUCCEEDED(hr))
+        {
+            match = TRUE;
+            for (row = 0; row < height; ++row)
+            {
+                const BYTE *expected = cases[i].row;
+
+                if (!row && cases[i].top) expected = cases[i].top;
+                if (row == height - 1 && cases[i].bottom) expected = cases[i].bottom;
+                match &= !memcmp(pixels + row * width, expected, width);
+            }
+            ok(match, "%s rectangle case %u had unexpected coverage.\n", format, i);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+    IDWriteFontFace_Release(face);
+
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
+static void test_sideways_alpha_analysis(IDWriteFactory3 *factory)
+{
+    IDWriteFontFace *regular, *oblique;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(1), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Sideways analysis fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the sideways analysis font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the sideways analysis font returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_NONE, &regular);
+    ok(hr == S_OK, "Creating the regular analysis face returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        test_sideways_alpha_sample(factory, regular, regular, 0.0f);
+        hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                DWRITE_FONT_SIMULATIONS_OBLIQUE, &oblique);
+        ok(hr == S_OK, "Creating the oblique analysis face returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            test_sideways_alpha_sample(factory, regular, oblique, 87.0f / 256.0f);
+            IDWriteFontFace_Release(oblique);
+        }
+        IDWriteFontFace_Release(regular);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
 }
 
 static void test_CreateGlyphRunAnalysis(void)
@@ -6264,6 +7204,19 @@ static void test_CreateGlyphRunAnalysis(void)
 
         hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &rect, bits, size);
         ok(hr == S_OK, "Failed to get alpha texture, hr %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ULONG pixel;
+
+            for (pixel = 0; pixel < size; ++pixel)
+            {
+                unsigned int samples = (bits[pixel] * 8 + 127) / 255;
+
+                if (bits[pixel] != (samples * 255 + 4) / 8)
+                    break;
+            }
+            ok(pixel == size, "Natural grayscale texture had an unexpected coverage level at pixel %lu.\n", pixel);
+        }
 
         hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &rect, bits, size - 1);
         ok(hr == E_NOT_SUFFICIENT_BUFFER, "Unexpected hr %#lx.\n", hr);
@@ -6278,6 +7231,12 @@ static void test_CreateGlyphRunAnalysis(void)
         free(bits);
 
         IDWriteGlyphRunAnalysis_Release(analysis);
+
+        test_downsampled_cleartype_analysis(factory3, &run);
+        test_sideways_alpha_analysis(factory3);
+        test_rectangle_coverage(factory3);
+        test_cff_downsampled_origin(factory3);
+        test_cff_grayscale_darkening(factory3);
 
         IDWriteFactory3_Release(factory3);
     }
@@ -6883,7 +7842,7 @@ static void test_GetGdiCompatibleGlyphAdvances(void)
     ok(ref == 0, "factory not released, %lu\n", ref);
 }
 
-static WORD get_gasp_flags(IDWriteFontFace *fontface, FLOAT emsize, FLOAT ppdip)
+static WORD get_gasp_flags(IDWriteFontFace *fontface, FLOAT emsize, FLOAT ppdip, WORD *gasp_version)
 {
     WORD num_recs, version;
     const WORD *ptr;
@@ -6895,6 +7854,7 @@ static WORD get_gasp_flags(IDWriteFontFace *fontface, FLOAT emsize, FLOAT ppdip)
 
     emsize *= ppdip;
 
+    if (gasp_version) *gasp_version = 0;
     exists = FALSE;
     hr = IDWriteFontFace_TryGetFontTable(fontface, MS_GASP_TAG,
         (const void**)&ptr, &size, &ctxt, &exists);
@@ -6910,6 +7870,7 @@ static WORD get_gasp_flags(IDWriteFontFace *fontface, FLOAT emsize, FLOAT ppdip)
         goto done;
     }
 
+    if (gasp_version) *gasp_version = version;
     while (num_recs--)
     {
         flags = GET_BE_WORD( *(ptr + 1) );
@@ -6928,12 +7889,11 @@ done:
 #define GASP_SYMMETRIC_SMOOTHING 0x0008
 
 static BOOL g_is_vista;
-static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp, DWRITE_MEASURING_MODE mode,
-    DWRITE_OUTLINE_THRESHOLD threshold)
+static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp, WORD gasp_version,
+    DWRITE_MEASURING_MODE mode, DWRITE_OUTLINE_THRESHOLD threshold)
 {
     static const FLOAT aa_threshold = 100.0f;
     static const FLOAT a_threshold = 350.0f;
-    static const FLOAT naturalemsize = 20.0f;
     FLOAT v;
 
     /* outline threshold */
@@ -6948,7 +7908,7 @@ static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp
     switch (mode)
     {
     case DWRITE_MEASURING_MODE_NATURAL:
-        if (!(gasp & GASP_SYMMETRIC_SMOOTHING) && (emsize <= naturalemsize))
+        if (gasp_version == 1 && !(gasp & GASP_SYMMETRIC_SMOOTHING))
             return DWRITE_RENDERING_MODE_NATURAL;
         else
             return DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
@@ -6964,8 +7924,8 @@ static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp
     return DWRITE_RENDERING_MODE_DEFAULT;
 }
 
-static DWRITE_GRID_FIT_MODE get_expected_gridfit_mode(FLOAT emsize, WORD gasp, DWRITE_MEASURING_MODE mode,
-    DWRITE_OUTLINE_THRESHOLD threshold)
+static DWRITE_GRID_FIT_MODE get_expected_gridfit_mode(FLOAT emsize, WORD gasp, WORD gasp_version,
+    DWRITE_MEASURING_MODE mode, DWRITE_OUTLINE_THRESHOLD threshold)
 {
     static const FLOAT aa_threshold = 100.0f;
     static const FLOAT a_threshold = 350.0f;
@@ -6978,7 +7938,69 @@ static DWRITE_GRID_FIT_MODE get_expected_gridfit_mode(FLOAT emsize, WORD gasp, D
     if (mode == DWRITE_MEASURING_MODE_GDI_CLASSIC || mode == DWRITE_MEASURING_MODE_GDI_NATURAL)
         return DWRITE_GRID_FIT_MODE_ENABLED;
 
-    return (gasp & (GASP_GRIDFIT|GASP_SYMMETRIC_GRIDFIT)) ? DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
+    return !gasp_version || (gasp & GASP_SYMMETRIC_GRIDFIT) ? DWRITE_GRID_FIT_MODE_ENABLED :
+            DWRITE_GRID_FIT_MODE_DISABLED;
+}
+
+static void check_recommended_outline_dpi(IDWriteFontFace1 *face1, IDWriteFontFace2 *face2, IDWriteFontFace3 *face3)
+{
+    static const struct
+    {
+        DWRITE_MATRIX transform;
+        float dpi_x, dpi_y, size;
+        BOOL sideways;
+        DWRITE_OUTLINE_THRESHOLD threshold;
+        DWRITE_RENDERING_MODE mode;
+        DWRITE_GRID_FIT_MODE gridfit;
+    } cases[] =
+    {
+        {{0.5f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f}, 192.0f, 96.0f, 26.0f, FALSE,
+            DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, DWRITE_RENDERING_MODE_GDI_CLASSIC, DWRITE_GRID_FIT_MODE_ENABLED},
+        {{2.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f}, 96.0f, 192.0f, 26.0f, TRUE,
+            DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, DWRITE_RENDERING_MODE_GDI_CLASSIC, DWRITE_GRID_FIT_MODE_ENABLED},
+        {{0.0f, 2.0f, -0.5f, 0.0f, 13.0f, -7.0f}, 192.0f, 96.0f, 98.0f, TRUE,
+            DWRITE_OUTLINE_THRESHOLD_ALIASED, DWRITE_RENDERING_MODE_GDI_CLASSIC, DWRITE_GRID_FIT_MODE_ENABLED},
+        {{0.5f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f}, 192.0f, 96.0f, 50.0f, FALSE,
+            DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, DWRITE_RENDERING_MODE_OUTLINE, DWRITE_GRID_FIT_MODE_DISABLED},
+    };
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        DWRITE_RENDERING_MODE mode = DWRITE_RENDERING_MODE_DEFAULT;
+        DWRITE_RENDERING_MODE1 mode1 = DWRITE_RENDERING_MODE1_DEFAULT;
+        DWRITE_GRID_FIT_MODE gridfit = DWRITE_GRID_FIT_MODE_DEFAULT;
+
+        if (face1)
+        {
+            hr = IDWriteFontFace1_GetRecommendedRenderingMode(face1, cases[i].size, cases[i].dpi_x, cases[i].dpi_y,
+                    &cases[i].transform, cases[i].sideways, cases[i].threshold, DWRITE_MEASURING_MODE_GDI_CLASSIC, &mode);
+            ok(hr == S_OK, "Reading outline DPI face1 mode %u returned %#lx.\n", i, hr);
+            ok(mode == cases[i].mode, "Outline DPI face1 mode %u was %u, expected %u.\n", i, mode, cases[i].mode);
+        }
+
+        if (face2)
+        {
+            hr = IDWriteFontFace2_GetRecommendedRenderingMode(face2, cases[i].size, cases[i].dpi_x, cases[i].dpi_y,
+                    &cases[i].transform, cases[i].sideways, cases[i].threshold, DWRITE_MEASURING_MODE_GDI_CLASSIC,
+                    NULL, &mode, &gridfit);
+            ok(hr == S_OK, "Reading outline DPI face2 mode %u returned %#lx.\n", i, hr);
+            ok(mode == cases[i].mode, "Outline DPI face2 mode %u was %u, expected %u.\n", i, mode, cases[i].mode);
+            ok(gridfit == cases[i].gridfit, "Outline DPI face2 grid fit %u was %u, expected %u.\n", i, gridfit, cases[i].gridfit);
+        }
+
+        if (face3)
+        {
+            hr = IDWriteFontFace3_GetRecommendedRenderingMode(face3, cases[i].size, cases[i].dpi_x, cases[i].dpi_y,
+                    &cases[i].transform, cases[i].sideways, cases[i].threshold, DWRITE_MEASURING_MODE_GDI_CLASSIC,
+                    NULL, &mode1, &gridfit);
+            ok(hr == S_OK, "Reading outline DPI face3 mode %u returned %#lx.\n", i, hr);
+            ok(mode1 == (DWRITE_RENDERING_MODE1)cases[i].mode,
+                    "Outline DPI face3 mode %u was %u, expected %u.\n", i, mode1, cases[i].mode);
+            ok(gridfit == cases[i].gridfit, "Outline DPI face3 grid fit %u was %u, expected %u.\n", i, gridfit, cases[i].gridfit);
+        }
+    }
 }
 
 struct recommendedmode_test
@@ -7142,7 +8164,7 @@ static void test_GetRecommendedRenderingMode(void)
         DWRITE_RENDERING_MODE expected;
         unsigned int i;
         FLOAT ppdip;
-        WORD gasp;
+        WORD gasp, gasp_version;
 
         winetest_push_context("Size %.2f", emsize);
 
@@ -7152,8 +8174,8 @@ static void test_GetRecommendedRenderingMode(void)
 
             ppdip = 1.0f;
             mode = 10;
-            gasp = get_gasp_flags(fontface, emsize, ppdip);
-            expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests[i].measuring, recmode_tests[i].threshold);
+            gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+            expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
             hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
             ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
@@ -7161,8 +8183,8 @@ static void test_GetRecommendedRenderingMode(void)
             /* some ppdip variants */
             ppdip = 0.5f;
             mode = 10;
-            gasp = get_gasp_flags(fontface, emsize, ppdip);
-            expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests[i].measuring, recmode_tests[i].threshold);
+            gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+            expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
             hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
             ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
@@ -7173,16 +8195,16 @@ static void test_GetRecommendedRenderingMode(void)
             {
                 ppdip = 1.5f;
                 mode = 10;
-                gasp = get_gasp_flags(fontface, emsize, ppdip);
-                expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests[i].measuring, recmode_tests[i].threshold);
+                gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
                 hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
                 ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
 
                 ppdip = 2.0f;
                 mode = 10;
-                gasp = get_gasp_flags(fontface, emsize, ppdip);
-                expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests[i].measuring, recmode_tests[i].threshold);
+                gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
                 hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
                 ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
@@ -7203,8 +8225,8 @@ static void test_GetRecommendedRenderingMode(void)
                 ppdip = 1.0f;
                 dpi = 96.0f * ppdip;
                 mode = 10;
-                gasp = get_gasp_flags(fontface, emsize, ppdip);
-                expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi,
                     NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7217,8 +8239,8 @@ static void test_GetRecommendedRenderingMode(void)
                     ppdip = 2.0f;
                     dpi = 96.0f * ppdip;
                     mode = 10;
-                    gasp = get_gasp_flags(fontface, emsize, ppdip);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7227,8 +8249,8 @@ static void test_GetRecommendedRenderingMode(void)
                     ppdip = 0.5f;
                     dpi = 96.0f * ppdip;
                     mode = 10;
-                    gasp = get_gasp_flags(fontface, emsize, ppdip);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7238,8 +8260,8 @@ static void test_GetRecommendedRenderingMode(void)
                     ppdip = 1.0f;
                     dpi = 96.0f * ppdip;
                     mode = 10;
-                    gasp = get_gasp_flags(fontface, emsize, ppdip);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi * 0.5f, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7248,8 +8270,8 @@ static void test_GetRecommendedRenderingMode(void)
                     ppdip = 1.0f;
                     dpi = 96.0f * ppdip;
                     mode = 10;
-                    gasp = get_gasp_flags(fontface, emsize, ppdip);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi * 0.5f,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7258,8 +8280,8 @@ static void test_GetRecommendedRenderingMode(void)
                     ppdip = 2.0f;
                     dpi = 96.0f * ppdip;
                     mode = 10;
-                    gasp = get_gasp_flags(fontface, emsize, ppdip);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi * 0.5f, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7268,8 +8290,8 @@ static void test_GetRecommendedRenderingMode(void)
                     ppdip = 2.0f;
                     dpi = 96.0f * ppdip;
                     mode = 10;
-                    gasp = get_gasp_flags(fontface, emsize, ppdip);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi * 0.5f,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7284,14 +8306,14 @@ static void test_GetRecommendedRenderingMode(void)
         if (fontface2) {
             DWRITE_GRID_FIT_MODE gridfit, expected_gridfit;
 
-            gasp = get_gasp_flags(fontface, emsize, 1.0f);
+            gasp = get_gasp_flags(fontface, emsize, 1.0f, &gasp_version);
             for (i = 0; i < ARRAY_SIZE(recmode_tests1); ++i)
             {
                 winetest_push_context("%u", i);
 
                 mode = 10;
-                expected = get_expected_rendering_mode(emsize, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
-                expected_gridfit = get_expected_gridfit_mode(emsize, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected = get_expected_rendering_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected_gridfit = get_expected_gridfit_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 hr = IDWriteFontFace2_GetRecommendedRenderingMode(fontface2, emsize, 96.0f, 96.0f,
                     NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, params, &mode, &gridfit);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7308,14 +8330,14 @@ static void test_GetRecommendedRenderingMode(void)
             DWRITE_RENDERING_MODE1 mode1;
             unsigned int expected1;
 
-            gasp = get_gasp_flags(fontface, emsize, 1.0f);
+            gasp = get_gasp_flags(fontface, emsize, 1.0f, &gasp_version);
             for (i = 0; i < ARRAY_SIZE(recmode_tests1); ++i)
             {
                 winetest_push_context("%u", i);
 
                 mode1 = 10;
-                expected1 = get_expected_rendering_mode(emsize, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
-                expected_gridfit = get_expected_gridfit_mode(emsize, gasp, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected1 = get_expected_rendering_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected_gridfit = get_expected_gridfit_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 hr = IDWriteFontFace3_GetRecommendedRenderingMode(fontface3, emsize, 96.0f, 96.0f,
                     NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, params, &mode1, &gridfit);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7354,6 +8376,9 @@ static void test_GetRecommendedRenderingMode(void)
         hr = IDWriteFactory2_CreateCustomRenderingParams(factory2, 1.0, 0.0, 0.0, 0.5, DWRITE_PIXEL_GEOMETRY_FLAT,
             DWRITE_RENDERING_MODE_OUTLINE, DWRITE_GRID_FIT_MODE_ENABLED, &params2);
         ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+        gridfit = IDWriteRenderingParams2_GetGridFitMode(params2);
+        ok(gridfit == DWRITE_GRID_FIT_MODE_ENABLED, "Factory2 custom grid-fit was %u, expected enabled.\n", gridfit);
 
         mode = 10;
         gridfit = 10;
@@ -7434,6 +8459,7 @@ static void test_GetRecommendedRenderingMode(void)
         IDWriteFactory3_Release(factory3);
     }
 
+    check_recommended_outline_dpi(fontface1, fontface2, fontface3);
     if (fontface3)
         IDWriteFontFace3_Release(fontface3);
     if (fontface2)
@@ -7456,6 +8482,68 @@ static inline BOOL float_eq(FLOAT left, FLOAT right)
         y = INT_MIN - y;
 
     return abs(x - y) <= 8;
+}
+
+static void test_grayscale_alpha_blend(IDWriteFactory *factory, const DWRITE_GLYPH_RUN *run)
+{
+    static const DWRITE_RENDERING_MODE1 modes[] =
+    {
+        DWRITE_RENDERING_MODE1_ALIASED,
+        DWRITE_RENDERING_MODE1_GDI_CLASSIC,
+        DWRITE_RENDERING_MODE1_GDI_NATURAL,
+        DWRITE_RENDERING_MODE1_NATURAL,
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+    };
+    static const struct
+    {
+        float gamma, contrast, grayscale, level;
+    } settings[] =
+    {
+        {1.5f, 0.25f, 0.75f, 0.5f},
+        {2.0f, 0.5f, 0.125f, 1.0f},
+    };
+    IDWriteRenderingParams3 *params;
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFactory3 *factory3;
+    unsigned int i, j;
+    float gamma, contrast, level, expected;
+    HRESULT hr;
+
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory3, (void **)&factory3);
+    if (FAILED(hr))
+    {
+        win_skip("Factory3 is unavailable.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(settings); ++i)
+    {
+        hr = IDWriteFactory3_CreateCustomRenderingParams(factory3, settings[i].gamma, settings[i].contrast,
+                settings[i].grayscale, settings[i].level, DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE1_DEFAULT,
+                DWRITE_GRID_FIT_MODE_DEFAULT, &params);
+        ok(hr == S_OK, "Grayscale rendering parameters %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        for (j = 0; j < ARRAY_SIZE(modes); ++j)
+        {
+            hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory3, run, NULL, modes[j], DWRITE_MEASURING_MODE_NATURAL,
+                    DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.0f, 0.0f, &analysis);
+            ok(hr == S_OK, "Grayscale analysis for mode %u returned %#lx.\n", modes[j], hr);
+            if (FAILED(hr)) continue;
+            gamma = contrast = level = -1.0f;
+            hr = IDWriteGlyphRunAnalysis_GetAlphaBlendParams(analysis, (IDWriteRenderingParams *)params,
+                    &gamma, &contrast, &level);
+            ok(hr == S_OK, "Grayscale blend for mode %u returned %#lx.\n", modes[j], hr);
+            expected = modes[j] == DWRITE_RENDERING_MODE1_ALIASED ? settings[i].contrast : settings[i].grayscale;
+            ok(gamma == settings[i].gamma, "Grayscale gamma for mode %u was %.8g, expected %.8g.\n",
+                    modes[j], gamma, settings[i].gamma);
+            ok(contrast == expected, "Grayscale contrast for mode %u was %.8g, expected %.8g.\n",
+                    modes[j], contrast, expected);
+            ok(level == 0.0f, "Grayscale ClearType level for mode %u was %.8g.\n", modes[j], level);
+            IDWriteGlyphRunAnalysis_Release(analysis);
+        }
+        IDWriteRenderingParams3_Release(params);
+    }
+    IDWriteFactory3_Release(factory3);
 }
 
 static void test_GetAlphaBlendParams(void)
@@ -7550,13 +8638,33 @@ static void test_GetAlphaBlendParams(void)
     }
 
     IDWriteRenderingParams_Release(params);
+    test_grayscale_alpha_blend(factory, &run);
     IDWriteFontFace_Release(fontface);
     ref = IDWriteFactory_Release(factory);
     ok(ref == 0, "factory not released, %lu\n", ref);
 }
 
+static void test_empty_alpha_texture(IDWriteGlyphRunAnalysis *analysis, DWRITE_TEXTURE_TYPE type)
+{
+    const RECT empty[] = {{11, 12, 11, 13}, {11, 12, 15, 12}, {11, 12, 11, 12}};
+    BYTE texture[16], sentinel[16];
+    unsigned int i;
+    HRESULT hr;
+
+    memset(sentinel, 0xcf, sizeof(sentinel));
+    for (i = 0; i < ARRAY_SIZE(empty); ++i)
+    {
+        memcpy(texture, sentinel, sizeof(texture));
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &empty[i], texture, sizeof(texture));
+        ok(hr == E_INVALIDARG, "Empty alpha texture %u, type %u returned %#lx.\n", i, type, hr);
+        ok(!memcmp(texture, sentinel, sizeof(texture)), "Empty alpha texture %u, type %u changed the buffer.\n", i, type);
+    }
+}
+
 static void test_CreateAlphaTexture(void)
 {
+    static const BYTE zeros[1024];
+    const BOOL allow_unsupported_alias = !is_reactos() && broken(TRUE);
     IDWriteGlyphRunAnalysis *analysis;
     DWRITE_GLYPH_METRICS metrics;
     DWRITE_GLYPH_OFFSET offset;
@@ -7619,17 +8727,25 @@ static void test_CreateAlphaTexture(void)
     ok(hr == E_NOT_SUFFICIENT_BUFFER, "Unexpected hr %#lx.\n", hr);
     ok(buff[0] == 0xcf, "got %1x\n", buff[0]);
 
-    /* vista version allows texture type mismatch, mark it broken for now */
     memset(buff, 0xcf, sizeof(buff));
     hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds, buff, sizeof(buff));
-    ok(hr == DWRITE_E_UNSUPPORTEDOPERATION || broken(hr == S_OK), "Unexpected hr %#lx.\n", hr);
-    ok(buff[0] == 0xcf || broken(buff[0] == 0), "got %1x\n", buff[0]);
+    ok(hr == S_OK || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION), "Unexpected hr %#lx.\n", hr);
+    ok(!memcmp(buff, zeros, sizeof(buff)) || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION && buff[0] == 0xcf),
+            "Aliased request did not clear the supplied buffer.\n");
+
+    memset(buff, 0xcf, sizeof(buff));
+    hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds, buff, size / 3);
+    ok(hr == S_OK || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION), "Unexpected hr %#lx.\n", hr);
+    ok(!memcmp(buff, zeros, size / 3) || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION && buff[0] == 0xcf),
+            "Aliased request did not clear the required bytes.\n");
+    ok(buff[size / 3] == 0xcf, "Aliased request modified the byte after the supplied range.\n");
 
     memset(buff, 0xcf, sizeof(buff));
     hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds, buff, size-1);
     ok(hr == E_NOT_SUFFICIENT_BUFFER, "Unexpected hr %#lx.\n", hr);
     ok(buff[0] == 0xcf, "got %1x\n", buff[0]);
 
+    test_empty_alpha_texture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1);
     IDWriteGlyphRunAnalysis_Release(analysis);
 
     hr = IDWriteFactory_CreateGlyphRunAnalysis(factory, &run, 1.0, NULL,
@@ -7692,6 +8808,7 @@ static void test_CreateAlphaTexture(void)
     ok(hr == DWRITE_E_UNSUPPORTEDOPERATION || broken(hr == S_OK), "Unexpected hr %#lx.\n", hr);
     ok(buff[0] == 0xcf || broken(buff[0] == 0), "got %1x\n", buff[0]);
 
+    test_empty_alpha_texture(analysis, DWRITE_TEXTURE_ALIASED_1x1);
     IDWriteGlyphRunAnalysis_Release(analysis);
     IDWriteFontFace_Release(fontface);
     ref = IDWriteFactory_Release(factory);
@@ -8872,7 +9989,7 @@ static void get_expected_glyph_origins(D2D1_POINT_2F baseline_origin, const DWRI
             if (run->isSideways)
             {
                 origins[i].x += get_scaled_metric(run, glyph_metrics[i].verticalOriginY, &metrics);
-                origins[i].y += metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                origins[i].y += get_scaled_metric(run, glyph_metrics[i].advanceWidth, &metrics) * 0.5f;
             }
 
             origins[i].x -= run->glyphOffsets[i].advanceOffset;
@@ -8890,7 +10007,7 @@ static void get_expected_glyph_origins(D2D1_POINT_2F baseline_origin, const DWRI
             if (run->isSideways)
             {
                 origins[i].x += get_scaled_metric(run, glyph_metrics[i].verticalOriginY, &metrics);
-                origins[i].y += metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                origins[i].y += get_scaled_metric(run, glyph_metrics[i].advanceWidth, &metrics) * 0.5f;
             }
 
             origins[i].x += run->glyphOffsets[i].advanceOffset;
@@ -8910,6 +10027,7 @@ static void test_ComputeGlyphOrigins(void)
         DWRITE_GLYPH_OFFSET offsets[2];
         unsigned int bidi_level;
         unsigned int sideways;
+        FLOAT em_size;
     }
     origins_tests[] =
     {
@@ -8921,6 +10039,8 @@ static void test_ComputeGlyphOrigins(void)
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 0, 1 },
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0 } }, 1, 1 },
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 1, 1 },
+        { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 0, 1, 16.0f },
+        { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 1, 1, 45.0f },
     };
     IDWriteFactory4 *factory;
     DWRITE_GLYPH_RUN run;
@@ -8945,7 +10065,7 @@ static void test_ComputeGlyphOrigins(void)
     for (i = 0; i < ARRAY_SIZE(origins_tests); ++i)
     {
         run.fontFace = fontface;
-        run.fontEmSize = 32.0f;
+        run.fontEmSize = origins_tests[i].em_size ? origins_tests[i].em_size : 32.0f;
         run.glyphCount = 2;
         run.glyphIndices = glyphs;
         run.glyphAdvances = origins_tests[i].advances;
@@ -9216,6 +10336,3533 @@ static void testowner_init(struct testowner_object *object)
 {
     object->IUnknown_iface.lpVtbl = &testownervtbl;
     object->ref = 1;
+}
+
+static void check_gdi_bold_advances(IDWriteFontResource *resource)
+{
+    static const struct
+    {
+        FLOAT size, ppdip;
+        INT32 regular, bold;
+    } cases[] =
+    {
+        {12.0f, 1.0f, 500, 583},
+        {20.0f, 1.0f, 550, 600},
+        {40.0f, 1.0f, 525, 550},
+        {64.0f, 1.0f, 531, 547},
+        {96.0f, 1.0f, 521, 531},
+        {128.0f, 1.0f, 523, 531},
+        {256.0f, 1.0f, 523, 527},
+        {37.0f, 1.5f, 518, 536},
+    };
+    const DWRITE_FONT_AXIS_VALUE width = { DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f };
+    const UINT16 glyph = 1;
+    unsigned int i, bold, natural;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+        ok(hr == S_OK, "Creating GDI advance face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) continue;
+
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            for (natural = 0; natural < 2; ++natural)
+            {
+                INT32 expected = bold ? cases[i].bold : cases[i].regular;
+                DWRITE_GLYPH_METRICS metrics;
+                INT32 advance;
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, cases[i].size, cases[i].ppdip,
+                        NULL, natural, FALSE, 1, &glyph, &advance);
+                ok(hr == S_OK, "Reading GDI advance %u/%u/%u returned %#lx.\n", bold, i, natural, hr);
+                if (SUCCEEDED(hr))
+                    ok(advance == expected, "GDI advance %u/%u/%u was %d, expected %d.\n",
+                            bold, i, natural, advance, expected);
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[i].size, cases[i].ppdip,
+                        NULL, natural, &glyph, 1, &metrics, FALSE);
+                ok(hr == S_OK, "Reading GDI metrics %u/%u/%u returned %#lx.\n", bold, i, natural, hr);
+                if (SUCCEEDED(hr))
+                    ok(metrics.advanceWidth == expected, "GDI metric advance %u/%u/%u was %u, expected %d.\n",
+                            bold, i, natural, metrics.advanceWidth, expected);
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
+static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResource *resource)
+{
+    static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f},
+        {0.0f, 1.5f, -1.5f, 0.0f, 0.0f, 0.0f},
+        {-1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f},
+    };
+    static const INT32 expected_advances[][2] = {{940, 1422}, {952, 1434}};
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    const DWRITE_SCRIPT_ANALYSIS analysis = {0};
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_OFFSET offsets[2];
+    UINT16 clusters[2], glyphs[2];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace5 *face;
+    UINT32 bold, natural, count, i;
+    FLOAT advances[2];
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating a text analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+        ok(hr == S_OK, "Creating the wide advance face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) continue;
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, 2, (IDWriteFontFace *)face, FALSE, FALSE,
+                &analysis, L"en-us", NULL, NULL, NULL, 0, ARRAY_SIZE(glyphs), clusters, text_props,
+                glyphs, glyph_props, &count);
+        ok(hr == S_OK && count == 2, "Shaping the wide glyphs returned %#lx and %u glyphs.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                        2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, NULL, natural,
+                        FALSE, FALSE, &analysis, L"en-us", NULL, NULL, 0, advances, offsets);
+                ok(hr == S_OK, "Reading GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(float_eq(advances[0], (53 + bold) / 1.5f), "Placement %u/%u for A was %.8f.\n",
+                            bold, natural, advances[0]);
+                    ok(float_eq(advances[1], (79 + bold) / 1.5f), "Placement %u/%u for B was %.8f.\n",
+                            bold, natural, advances[1]);
+                }
+
+                for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+                {
+                    DWRITE_GLYPH_METRICS metrics[2];
+                    INT32 design[2];
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 37.0f, 1.5f, &transforms[i], natural,
+                            FALSE, count, glyphs, design);
+                    ok(hr == S_OK, "Transformed GDI advances %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(design[0] == expected_advances[bold][0] && design[1] == expected_advances[bold][1],
+                                "Transformed GDI advances %u/%u/%u were %d and %d.\n", bold, natural, i,
+                                design[0], design[1]);
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 37.0f, 1.5f, &transforms[i], natural,
+                            glyphs, count, metrics, FALSE);
+                    ok(hr == S_OK, "Transformed GDI metrics %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(metrics[0].advanceWidth == expected_advances[bold][0] &&
+                                metrics[1].advanceWidth == expected_advances[bold][1],
+                                "Transformed GDI widths %u/%u/%u were %u and %u.\n", bold, natural, i,
+                                metrics[0].advanceWidth, metrics[1].advanceWidth);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, &transforms[i],
+                            natural, FALSE, FALSE, &analysis, L"en-us", NULL, NULL, 0, advances, offsets);
+                    ok(hr == S_OK, "Transformed GDI placements %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(advances[0], (78 + bold) / 2.25f) && float_eq(advances[1], (118 + bold) / 2.25f),
+                                "Transformed GDI placements %u/%u/%u were %.8f and %.8f.\n", bold, natural, i,
+                                advances[0], advances[1]);
+                }
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void check_gdi_vertical_bearing_rounding(IDWriteFontFace5 *face, BOOL bold)
+{
+    static const struct bearing_case
+    {
+        UINT16 size;
+        UINT16 glyph;
+        INT32 top;
+        INT32 bottom;
+    }
+    regular_cases[] =
+    {
+        {80, 2, 200, 162},
+        {242, 1, 198, 360},
+        {398, 1, 199, 362},
+        {401, 2, 199, 160},
+        {409, 1, 200, 359},
+        {724, 1, 200, 360},
+    },
+    bold_cases[] =
+    {
+        {665, 0, 200, 802},
+        {796, 0, 200, 801},
+    };
+    const struct bearing_case *cases = bold ? bold_cases : regular_cases;
+    unsigned int i, mode, count = bold ? ARRAY_SIZE(bold_cases) : ARRAY_SIZE(regular_cases);
+    DWRITE_GLYPH_METRICS metric;
+    HRESULT hr;
+
+    for (i = 0; i < count; ++i)
+        for (mode = 0; mode < 2; ++mode)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[i].size, 1.0f, NULL, mode,
+                    &cases[i].glyph, 1, &metric, FALSE);
+            ok(hr == S_OK, "Reading GDI vertical bearing rounding %u/%u/%u returned %#lx.\n",
+                    bold, cases[i].size, mode, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(metric.topSideBearing == cases[i].top,
+                        "Rounded GDI top bearing %u/%u/%u was %d, expected %d.\n",
+                        bold, cases[i].size, mode, metric.topSideBearing, cases[i].top);
+                ok(metric.bottomSideBearing == cases[i].bottom,
+                        "Rounded GDI bottom bearing %u/%u/%u was %d, expected %d.\n",
+                        bold, cases[i].size, mode, metric.bottomSideBearing, cases[i].bottom);
+            }
+        }
+}
+
+static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource, unsigned int variant)
+{
+    static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX double_scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const UINT16 glyph_indices[] = {1, 2};
+    static const INT32 design_advances[][2] = {{1400, 1400}, {1200, 900}, {1150, 860}};
+    static const INT32 gdi_advances[][2][2] =
+    {
+        {{1393, 1393}, {1411, 1411}},
+        {{1196, 893}, {1214, 911}},
+        {{1143, 857}, {1161, 875}}
+    };
+    static const INT32 placement_pixels[][2] = {{77, 77}, {66, 50}, {63, 48}};
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    const DWRITE_SCRIPT_ANALYSIS analysis = {0};
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_OFFSET offsets[2];
+    UINT16 clusters[2], glyphs[2];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace5 *face;
+    unsigned int bold, natural, i;
+    INT32 advances[2], blank_advance = -1;
+    FLOAT placements[2];
+    UINT32 count;
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating the sideways text analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+        ok(hr == S_OK, "Creating the sideways face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) continue;
+
+        {
+            static const INT32 vertical_origins[] = {840, 740};
+            static const INT32 bottom_bearings[] = {360, 160};
+            static const UINT16 blank_glyph = 0;
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyph_indices)];
+            INT32 advance;
+
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyph_indices, ARRAY_SIZE(glyph_indices), metrics, TRUE);
+            ok(hr == S_OK, "Reading design vertical bearings %u returned %#lx.\n", bold, hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                {
+                    ok(metrics[i].advanceHeight == design_advances[variant][i] + 20 * bold,
+                            "Design advance height %u/%u/%u was %u.\n", variant, bold, i, metrics[i].advanceHeight);
+                    if (variant == 1)
+                    {
+                        ok(metrics[i].verticalOriginY == vertical_origins[i] + 20 * bold,
+                                "Design vertical origin %u/%u was %d.\n", bold, i, metrics[i].verticalOriginY);
+                        ok(metrics[i].topSideBearing == 200,
+                                "Design top bearing %u/%u was %d.\n", bold, i, metrics[i].topSideBearing);
+                        ok(metrics[i].bottomSideBearing == bottom_bearings[i],
+                                "Design bottom bearing %u/%u was %d.\n", bold, i, metrics[i].bottomSideBearing);
+                    }
+                }
+
+            if (variant == 0 && SUCCEEDED(hr))
+            {
+                static const DWRITE_MATRIX transform = {0.5f, 0.5f, -0.5f, 0.5f, 0.0f, 0.0f};
+                INT32 origins[ARRAYSIZE(metrics)] = {metrics[0].verticalOriginY, metrics[1].verticalOriginY};
+                unsigned int sideways;
+
+                for (sideways = 0; sideways < 2; ++sideways)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, &transform, FALSE,
+                            glyph_indices, ARRAY_SIZE(glyph_indices), metrics, sideways);
+                    ok(hr == S_OK, "Reading fallback affine GDI vertical origins %u/%u returned %#lx.\n",
+                            bold, sideways, hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                        {
+                            ok(metrics[i].verticalOriginY == origins[i],
+                                    "Fallback affine GDI vertical origin %u/%u/%u was %d, expected %d.\n",
+                                    bold, sideways, i, metrics[i].verticalOriginY, origins[i]);
+                            ok(metrics[i].advanceHeight == design_advances[variant][i] + 20 * bold,
+                                    "Fallback affine GDI advance height %u/%u/%u was %u, expected %u.\n",
+                                    bold, sideways, i, metrics[i].advanceHeight, design_advances[variant][i] + 20 * bold);
+                        }
+                }
+            }
+
+            if (variant == 1)
+            {
+                static const DWRITE_MATRIX double_width = {2.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+                static const DWRITE_MATRIX transforms[] =
+                {
+                    {0.5f, 0.5f, -0.5f, 0.5f, 0.0f, 0.0f},
+                    {1.0f, 0.25f, 0.5f, 1.0f, 0.0f, 0.0f},
+                };
+                static const DWRITE_MATRIX shears[] =
+                {
+                    {1.5f, 0.5f, 0.0f, 0.75f, 0.0f, 0.0f},
+                    {1.5f, 0.0f, 0.5f, 0.75f, 0.0f, 0.0f},
+                };
+                static const UINT32 shear_heights[][2][2] =
+                {
+                    {{1190, 903}, {1190, 903}},
+                    {{1231, 944}, {1210, 923}},
+                };
+                static const INT32 expected[2][2] = {{836, 727}, {836, 745}};
+                unsigned int transform, sideways;
+
+                check_gdi_vertical_bearing_rounding(face, bold);
+                if (!bold)
+                {
+                    static const INT32 top[] = {212, 182};
+                    static const INT32 bottom[] = {364, 182};
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.5f, NULL, FALSE,
+                            glyph_indices, ARRAY_SIZE(glyph_indices), metrics, FALSE);
+                    ok(hr == S_OK, "Reading GDI vertical top bearings returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                        {
+                            ok(metrics[i].topSideBearing == top[i], "GDI top bearing %u was %d, expected %d.\n",
+                                    i, metrics[i].topSideBearing, top[i]);
+                            ok(metrics[i].bottomSideBearing == bottom[i],
+                                    "GDI bottom bearing %u was %d, expected %d.\n", i,
+                                    metrics[i].bottomSideBearing, bottom[i]);
+                        }
+                }
+                if (bold)
+                {
+                    static const FLOAT sizes[] = {33.0f, 56.0f, 50.0f, 101.0f, 151.0f, 201.0f};
+                    static const INT32 top[] = {182, 179, 200, 178, 179, 179};
+                    static const INT32 bearings[] = {212, 179};
+                    unsigned int sample, mode;
+
+                    for (sample = 0; sample < ARRAY_SIZE(sizes); ++sample)
+                        for (mode = 0; mode < 2; ++mode)
+                        {
+                            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, sizes[sample], 1.0f, NULL,
+                                    mode, glyph_indices + 1, 1, metrics, FALSE);
+                            ok(hr == S_OK, "Reading bold GDI bottom bearing %u/%u returned %#lx.\n",
+                                    sample, mode, hr);
+                            if (SUCCEEDED(hr))
+                            {
+                                if (sample < ARRAY_SIZE(bearings))
+                                    ok(metrics[0].bottomSideBearing == bearings[sample],
+                                            "Bold GDI bottom bearing %u/%u was %d, expected %d.\n",
+                                            sample, mode, metrics[0].bottomSideBearing, bearings[sample]);
+                                ok(metrics[0].topSideBearing == top[sample],
+                                        "Bold GDI top bearing %u/%u was %d, expected %d.\n",
+                                        sample, mode, metrics[0].topSideBearing, top[sample]);
+                            }
+                        }
+                }
+                for (sideways = 0; sideways < 2; ++sideways)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, &double_width, FALSE,
+                            glyph_indices, ARRAY_SIZE(glyph_indices), metrics, sideways);
+                    ok(hr == S_OK, "Reading GDI vertical origins %u/%u returned %#lx.\n", bold, sideways, hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                            ok(metrics[i].verticalOriginY == expected[sideways][i],
+                                    "GDI vertical origin %u/%u/%u was %d, expected %d.\n",
+                                    bold, sideways, i, metrics[i].verticalOriginY, expected[sideways][i]);
+
+                    for (transform = 0; transform < ARRAY_SIZE(transforms); ++transform)
+                    {
+                        hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f,
+                                &transforms[transform], FALSE, glyph_indices, ARRAY_SIZE(glyph_indices), metrics,
+                                sideways);
+                        ok(hr == S_OK, "Reading affine GDI vertical origins %u/%u/%u returned %#lx.\n",
+                                bold, sideways, transform, hr);
+                        if (SUCCEEDED(hr))
+                            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                            {
+                                ok(metrics[i].verticalOriginY == vertical_origins[i] + 20 * bold,
+                                        "Affine GDI vertical origin %u/%u/%u/%u was %d, expected %d.\n",
+                                        bold, sideways, transform, i, metrics[i].verticalOriginY,
+                                        vertical_origins[i] + 20 * bold);
+                                ok(metrics[i].advanceHeight == design_advances[variant][i] + 20 * bold,
+                                        "Affine GDI advance height %u/%u/%u/%u was %u, expected %u.\n",
+                                        bold, sideways, transform, i, metrics[i].advanceHeight,
+                                        design_advances[variant][i] + 20 * bold);
+                            }
+                    }
+
+                    for (transform = 0; transform < ARRAY_SIZE(shears); ++transform)
+                        for (natural = 0; natural < 2; ++natural)
+                        {
+                            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 26.0f, 1.25f,
+                                    &shears[transform], natural, glyph_indices, ARRAY_SIZE(glyph_indices), metrics, sideways);
+                            ok(hr == S_OK, "Reading sheared GDI advance height %u/%u/%u/%u returned %#lx.\n",
+                                    bold, sideways, transform, natural, hr);
+                            if (SUCCEEDED(hr))
+                                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                                    ok(metrics[i].advanceHeight == shear_heights[bold][sideways][i],
+                                            "Sheared GDI advance height %u/%u/%u/%u/%u was %u, expected %u.\n",
+                                            bold, sideways, transform, natural, i, metrics[i].advanceHeight,
+                                            shear_heights[bold][sideways][i]);
+                        }
+                }
+            }
+
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, 1, &blank_glyph, &advance, TRUE);
+            ok(hr == S_OK, "Reading sideways blank advance %u/%u returned %#lx.\n", variant, bold, hr);
+            if (SUCCEEDED(hr))
+            {
+                if (!bold)
+                    blank_advance = advance;
+                else if (blank_advance >= 0)
+                    ok(advance == blank_advance, "Bold sideways blank advance %u was %d, expected %d.\n",
+                            variant, advance, blank_advance);
+            }
+        }
+
+        hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyph_indices), glyph_indices, advances, TRUE);
+        ok(hr == S_OK, "Reading sideways design advances %u returned %#lx.\n", bold, hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                ok(advances[i] == design_advances[variant][i] + 20 * bold,
+                        "Sideways design advance %u/%u was %d.\n", bold, i, advances[i]);
+
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, 2, (IDWriteFontFace *)face, TRUE, FALSE, &analysis,
+                L"en-us", NULL, NULL, NULL, 0, ARRAY_SIZE(glyphs), clusters, text_props, glyphs, glyph_props, &count);
+        ok(hr == S_OK && count == 2, "Shaping the sideways glyphs returned %#lx and %u glyphs.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            hr = IDWriteTextAnalyzer_GetGlyphPlacements(analyzer, text, clusters, text_props, 2, glyphs,
+                    glyph_props, count, (IDWriteFontFace *)face, 20.0f, TRUE, FALSE, &analysis, L"en-us",
+                    NULL, NULL, 0, placements, offsets);
+            ok(hr == S_OK, "Reading natural sideways placements %u returned %#lx.\n", bold, hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < count; ++i)
+                    ok(float_eq(placements[i], (design_advances[variant][i] + 20 * bold) * 0.02f),
+                            "Natural sideways placement %u/%u was %.8f.\n", bold, i, placements[i]);
+
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 37.0f, 1.5f, NULL, natural, TRUE,
+                        count, glyphs, advances);
+                ok(hr == S_OK, "Reading sideways GDI advances %u/%u returned %#lx.\n", bold, natural, hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < count; ++i)
+                        ok(advances[i] == gdi_advances[variant][bold][i],
+                                "Sideways GDI advance %u/%u/%u was %d.\n", bold, natural, i, advances[i]);
+
+                hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                        2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, NULL, natural,
+                        TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                ok(hr == S_OK, "Reading sideways GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < count; ++i)
+                        ok(float_eq(placements[i], (placement_pixels[variant][i] + bold) / 1.5f),
+                                "Sideways GDI placement %u/%u/%u was %.8f.\n", bold, natural, i, placements[i]);
+
+                if (variant == 1)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 55.0f, 1.0f, NULL, natural, TRUE,
+                            count, glyphs, advances);
+                    ok(hr == S_OK, "Reading half-pixel GDI advances %u/%u returned %#lx.\n", bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[1] == (bold ? 909 : 891), "Half-pixel GDI advance %u/%u was %d.\n",
+                                bold, natural, advances[1]);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 22.0f, 1.25f, &double_scale,
+                            natural, TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                    ok(hr == S_OK, "Reading half-pixel GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(placements[1], (49 + bold) / 2.5f),
+                                "Half-pixel GDI placement %u/%u was %.8f.\n", bold, natural, placements[1]);
+                }
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource,
+        unsigned int variant)
+{
+    static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, -1.5f, 0.0f, 0.0f, 0.0f}
+    };
+    static const struct
+    {
+        INT32 advance;
+        float placement;
+    }
+    expected[][2][2] =
+    {
+        {{{1188, 26.4f}, {1200, 26.136f}}, {{1212, 27.192f}, {1236, 26.664f}}},
+        {{{2036, 22.3974609375f}, {2085, 21.87109375f}}, {{2085, 23.203125f}, {2160, 22.3974609375f}}},
+        {{{1150, 25.3f}, {1150, 25.3f}}, {{1150, 25.3f}, {1150, 25.3f}}},
+        {{{1200, 26.4f}, {1200, 26.4f}}, {{1200, 26.4f}, {1200, 26.4f}}}
+    };
+    static const UINT32 heights[][2][3][2] =
+    {
+        {{{1200, 1188}, {1188, 1200}, {1214, 1214}}, {{1236, 1212}, {1212, 1236}, {1250, 1250}}},
+        {{{2085, 2036}, {2036, 2085}, {2048, 2048}}, {{2160, 2085}, {2085, 2160}, {2121, 2121}}},
+        {{{1150, 1150}, {1150, 1150}, {1150, 1150}}, {{1150, 1150}, {1150, 1150}, {1150, 1150}}},
+        {{{1200, 1200}, {1200, 1200}, {1200, 1200}}, {{1200, 1200}, {1200, 1200}, {1200, 1200}}}
+    };
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    const DWRITE_SCRIPT_ANALYSIS analysis = {0};
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_METRICS metrics[2];
+    DWRITE_GLYPH_OFFSET offsets[2];
+    UINT16 clusters[2], glyphs[2];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace5 *face;
+    unsigned int bold, natural, i, sideways;
+    INT32 advances[2];
+    FLOAT placements[2];
+    UINT32 count;
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating the nonuniform text analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, variant == 3 ? NULL : &width, variant != 3, &face);
+        ok(hr == S_OK, "Creating the nonuniform test face %u/%u returned %#lx.\n", variant, bold, hr);
+        if (FAILED(hr)) continue;
+
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, 2, (IDWriteFontFace *)face, TRUE, FALSE, &analysis,
+                L"en-us", NULL, NULL, NULL, 0, ARRAY_SIZE(glyphs), clusters, text_props, glyphs, glyph_props, &count);
+        ok(hr == S_OK && count == 2, "Shaping the nonuniform test glyphs returned %#lx and %u glyphs.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            if (variant < 2)
+            {
+                static const FLOAT edge_sizes[] = {17.921875f, 12.1875f};
+                static const INT32 edge_heights[][2] = {{1172, 1228}, {2017, 2185}};
+
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, edge_sizes[variant], 1.0f, &transforms[1],
+                            natural, glyphs, 1, metrics, TRUE);
+                    ok(hr == S_OK, "Reading rounded GDI vertical metrics %u/%u/%u returned %#lx.\n",
+                            variant, bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(metrics[0].advanceHeight == edge_heights[variant][bold],
+                                "Rounded GDI vertical height %u/%u/%u was %u.\n",
+                                variant, bold, natural, metrics[0].advanceHeight);
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, edge_sizes[variant], 1.0f, &transforms[1],
+                            natural, TRUE, 1, glyphs, advances);
+                    ok(hr == S_OK, "Reading rounded GDI vertical advances %u/%u/%u returned %#lx.\n",
+                            variant, bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[0] == edge_heights[variant][bold], "Rounded GDI vertical advance %u/%u/%u was %d.\n",
+                                variant, bold, natural, advances[0]);
+                }
+            }
+            for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+            {
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 22.0f, 1.25f, &transforms[i],
+                            natural, TRUE, count, glyphs, advances);
+                    ok(hr == S_OK, "Reading nonuniform GDI advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[0] == expected[variant][bold][i].advance,
+                                "Nonuniform GDI advance %u/%u/%u/%u was %d.\n",
+                                variant, bold, i, natural, advances[0]);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 22.0f, 1.25f, &transforms[i],
+                            natural, TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                    ok(hr == S_OK, "Reading nonuniform GDI placements returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(placements[0], expected[variant][bold][i].placement),
+                                "Nonuniform GDI placement %u/%u/%u/%u was %.8f.\n",
+                                variant, bold, i, natural, placements[0]);
+                }
+            }
+            for (i = 0; i < ARRAY_SIZE(heights[0][0]); ++i)
+            {
+                const DWRITE_MATRIX *transform = i < ARRAY_SIZE(transforms) ? &transforms[i] : NULL;
+
+                for (natural = 0; natural < 2; ++natural)
+                    for (sideways = 0; sideways < 2; ++sideways)
+                    {
+                        hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, transform, natural,
+                                glyphs, count, metrics, sideways);
+                        ok(hr == S_OK, "Reading GDI advance heights returned %#lx.\n", hr);
+                        if (SUCCEEDED(hr))
+                            ok(metrics[0].advanceHeight == heights[variant][bold][i][sideways],
+                                    "GDI advance height %u/%u/%u/%u/%u was %u.\n",
+                                    variant, bold, i, natural, sideways, metrics[0].advanceHeight);
+                    }
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void check_variable_oblique_bearings(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const FLOAT weights[] = {400.0f, 100.0f, 900.0f};
+    static const INT32 right[][2][2] =
+    {
+        {{-192, -158}, {-199, -165}},
+        {{-182, -148}, {-189, -155}},
+        {{-209, -175}, {-216, -182}},
+    };
+    static const UINT16 glyphs[] = {1, 2};
+    IDWriteFontResource *resource;
+    IDWriteFactory6 *factory6;
+    unsigned int i, bold, glyph;
+    HRESULT hr;
+
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory6, (void **)&factory6);
+    if (FAILED(hr))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+    hr = IDWriteFactory6_CreateFontResource(factory6, file, 0, &resource);
+    ok(hr == S_OK, "Creating the variable oblique resource returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+
+    for (i = 0; i < ARRAY_SIZE(weights); ++i)
+    {
+        const DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, weights[i]};
+
+        for (bold = 0; bold < 2; ++bold)
+        {
+            DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            IDWriteFontFace5 *face;
+
+            if (bold) simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+            hr = IDWriteFontResource_CreateFontFace(resource, simulations, &axis, 1, &face);
+            ok(hr == S_OK, "Creating variable oblique face %u/%u returned %#lx.\n", i, bold, hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading variable oblique bearings %u/%u returned %#lx.\n", i, bold, hr);
+            if (SUCCEEDED(hr))
+            {
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(metrics[glyph].rightSideBearing == right[i][bold][glyph],
+                            "Variable oblique right bearing %u/%u/%u was %d, expected %d.\n",
+                            i, bold, glyph, metrics[glyph].rightSideBearing, right[i][bold][glyph]);
+            }
+            IDWriteFontFace5_Release(face);
+        }
+    }
+
+    IDWriteFontResource_Release(resource);
+release_factory:
+    IDWriteFactory6_Release(factory6);
+}
+
+static void test_bold_design_width(DWRITE_FONT_FACE_TYPE type, unsigned int resource_id)
+{
+    static const UINT16 glyph = 1;
+    HRSRC resource;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int bold;
+    UINT32 regular_width = 0;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(resource_id), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the bold width fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the bold width fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the bold width fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_GLYPH_METRICS metrics;
+        IDWriteFontFace *face;
+        IDWriteFontFace1 *face1;
+        INT32 advance;
+
+        hr = IDWriteFactory_CreateFontFace(factory, type, 1, &file, 0,
+                bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the bold width face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) break;
+        hr = IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, FALSE);
+        ok(hr == S_OK, "Reading design width %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr))
+        {
+            IDWriteFontFace_Release(face);
+            break;
+        }
+        if (!bold) regular_width = metrics.advanceWidth;
+        else
+            ok(metrics.advanceWidth == regular_width + 20, "Simulated bold design width %u was %u, expected %u.\n",
+                    type, metrics.advanceWidth, regular_width + 20);
+
+        if (type == DWRITE_FONT_FACE_TYPE_CFF)
+        {
+            ok(metrics.advanceHeight == 1229 + 20 * bold && metrics.verticalOriginY == 487 + 20 * bold,
+                    "CFF bold design height and origin %u were %u and %d.\n",
+                    bold, metrics.advanceHeight, metrics.verticalOriginY);
+        }
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        ok(hr == S_OK, "Querying the bold width face %u returned %#lx.\n", bold, hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, FALSE);
+            ok(hr == S_OK, "Reading design advance %u returned %#lx.\n", bold, hr);
+            if (SUCCEEDED(hr))
+                ok(advance == regular_width + bold * 20, "Design advance %u/%u was %d, expected %u.\n",
+                        type, bold, advance, regular_width + bold * 20);
+            IDWriteFontFace1_Release(face1);
+        }
+        IDWriteFontFace_Release(face);
+    }
+    if (type == DWRITE_FONT_FACE_TYPE_TRUETYPE)
+        check_variable_oblique_bearings(factory, file);
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void test_design_glyph_bearings(void)
+{
+    static const UINT16 glyphs[] = {1, 2, 3, 4};
+    static const INT32 left[] = {20, 20, 34, -120}, right[] = {24, 24, -126, 246};
+    static const INT32 oblique_right[2][4] = {{-193, -159, -343, 29}, {-200, -166, -350, 22}};
+    static const INT32 oblique_top[2][4] = {{85, 185, 113, 24}, {81, 181, 109, 20}};
+    static const INT32 oblique_bottom[2][4] = {{86, 86, 58, 147}, {83, 83, 55, 144}};
+    static const INT32 oblique_origin[2][4] = {{719, 719, 742, 705}, {735, 735, 758, 721}};
+    static const UINT32 widths[] = {600, 600, 465, 683};
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i, simulation, sideways;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(4), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the design bearings fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the design bearings fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the design bearings fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (simulation = 0; simulation < 4; ++simulation)
+    {
+        DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+        BOOL bold = !!(simulation & DWRITE_FONT_SIMULATIONS_BOLD);
+        IDWriteFontFace1 *face1;
+        IDWriteFontFace *face;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                simulation, &face);
+        ok(hr == S_OK, "Creating the design bearings face %u returned %#lx.\n", simulation, hr);
+        if (FAILED(hr)) break;
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            hr = IDWriteFontFace_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+            ok(hr == S_OK, "Reading design bearings %u/%u returned %#lx.\n", simulation, sideways, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+            {
+                UINT32 expected_width = widths[i] + (bold ? 20 : 0);
+
+                ok(metrics[i].advanceWidth == expected_width,
+                        "Static design width %u/%u/%u was %u, expected %u.\n",
+                        simulation, sideways, i, metrics[i].advanceWidth, expected_width);
+                ok(metrics[i].leftSideBearing == left[i], "Static left design bearing %u/%u/%u was %d, expected %d.\n",
+                        simulation, sideways, i, metrics[i].leftSideBearing, left[i]);
+                if (!sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    INT32 expected = oblique_right[!!(simulation & DWRITE_FONT_SIMULATIONS_BOLD)][i];
+
+                    ok(metrics[i].rightSideBearing == expected,
+                            "Static oblique right design bearing %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].rightSideBearing, expected);
+                }
+                else
+                    ok(metrics[i].rightSideBearing == right[i],
+                            "Static right design bearing %u/%u/%u was %d, expected %d.\n",
+                            simulation, sideways, i, metrics[i].rightSideBearing, right[i]);
+
+                if (sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    ok(metrics[i].topSideBearing == oblique_top[bold][i],
+                            "Sideways oblique top %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].topSideBearing, oblique_top[bold][i]);
+                    ok(metrics[i].bottomSideBearing == oblique_bottom[bold][i],
+                            "Sideways oblique bottom %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].bottomSideBearing, oblique_bottom[bold][i]);
+                    ok(metrics[i].verticalOriginY == oblique_origin[bold][i],
+                            "Sideways oblique origin %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].verticalOriginY, oblique_origin[bold][i]);
+                }
+            }
+        }
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        if (SUCCEEDED(hr))
+        {
+            INT32 advances[ARRAY_SIZE(glyphs)];
+
+            hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading static design advances %u returned %#lx.\n", simulation, hr);
+            if (SUCCEEDED(hr))
+            {
+                for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                {
+                    INT32 expected = widths[i] + (bold ? 20 : 0);
+
+                    ok(advances[i] == expected, "Static design advance %u/%u was %d, expected %d.\n",
+                            simulation, i, advances[i], expected);
+                }
+            }
+            IDWriteFontFace1_Release(face1);
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void test_zero_advance_bold_design(void)
+{
+    static const INT32 right[2][2] = {{-616, -616}, {-681, -616}};
+    static const UINT16 glyph = 2;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int oblique, sideways;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(5), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the zero advance fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the zero advance fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the zero advance fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (oblique = 0; oblique < 2; ++oblique)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_BOLD;
+        IDWriteFontFace *face;
+        IDWriteFontFace1 *face1;
+
+        if (oblique) simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0, simulations, &face);
+        ok(hr == S_OK, "Creating zero advance face %u returned %#lx.\n", oblique, hr);
+        if (FAILED(hr)) continue;
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            DWRITE_GLYPH_METRICS metrics;
+
+            hr = IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, sideways);
+            ok(hr == S_OK, "Reading zero advance metrics %u/%u returned %#lx.\n", oblique, sideways, hr);
+            if (FAILED(hr)) continue;
+            ok(!metrics.advanceWidth, "Bold zero advance width %u/%u was %u.\n", oblique, sideways, metrics.advanceWidth);
+            ok(metrics.rightSideBearing == right[oblique][sideways],
+                    "Bold zero advance right bearing %u/%u was %d, expected %d.\n",
+                    oblique, sideways, metrics.rightSideBearing, right[oblique][sideways]);
+        }
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        if (SUCCEEDED(hr))
+        {
+            INT32 advance;
+
+            hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, FALSE);
+            ok(hr == S_OK, "Reading zero design advance %u returned %#lx.\n", oblique, hr);
+            if (SUCCEEDED(hr))
+                ok(!advance, "Bold zero design advance %u was %d.\n", oblique, advance);
+            IDWriteFontFace1_Release(face1);
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void check_cff_gdi_vertical_metrics(IDWriteFontFace5 *face, const UINT16 glyphs[3],
+        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation, BOOL sideways)
+{
+    static const DWRITE_MATRIX affine = {1.5f, 0.25f, -0.5f, 1.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX nonuniform = {1.5f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX rotated = {0.0f, 1.5f, -1.5f, 0.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX *const transforms[] = {&affine, NULL, &nonuniform, &rotated};
+    DWRITE_GLYPH_METRICS metrics[3];
+    unsigned int i, mode, transform, count = ARRAY_SIZE(transforms);
+    HRESULT hr;
+
+    if ((simulation & DWRITE_FONT_SIMULATIONS_BOLD) ||
+            (sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE)))
+        count = 1;
+
+    for (transform = 0; transform < count; ++transform)
+        for (mode = 0; mode < 2; ++mode)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 33.0f, 1.25f, transforms[transform],
+                    mode, glyphs, ARRAY_SIZE(metrics), metrics, sideways);
+            ok(hr == S_OK, "Reading CFF GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                    simulation, sideways, transform, mode, hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                ok(metrics[i].advanceHeight == design[i].advanceHeight &&
+                        metrics[i].verticalOriginY == design[i].verticalOriginY &&
+                        metrics[i].topSideBearing == design[i].topSideBearing &&
+                        metrics[i].bottomSideBearing == design[i].bottomSideBearing,
+                        "CFF GDI vertical metrics %u/%u/%u/%u/%u were %u, %d, %d, %d, expected %u, %d, %d, %d.\n",
+                        simulation, sideways, transform, mode, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
+                        metrics[i].topSideBearing, metrics[i].bottomSideBearing, design[i].advanceHeight,
+                        design[i].verticalOriginY, design[i].topSideBearing, design[i].bottomSideBearing);
+        }
+}
+
+static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 glyphs[3],
+        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation, BOOL cff2)
+{
+    static const DWRITE_MATRIX affine = {0.75f, 0.25f, -0.125f, 1.25f, 0.0f, 0.0f};
+    static const struct
+    {
+        FLOAT size;
+        const DWRITE_MATRIX *transform;
+    }
+    cases[] = {{9.5f, NULL}, {33.0f, NULL}, {100.0f, &affine}};
+    INT32 design_advances[3], advances[3];
+    DWRITE_GLYPH_METRICS metrics[3];
+    unsigned int i, natural, index;
+    INT32 adjustment;
+    HRESULT hr;
+
+    hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(advances), glyphs, design_advances, FALSE);
+    ok(hr == S_OK, "Reading upright CFF design advances %u returned %#lx.\n", simulation, hr);
+    if (FAILED(hr)) return;
+
+    for (index = 0; index < ARRAY_SIZE(cases); ++index)
+        for (natural = 0; natural < 2; ++natural)
+        {
+            adjustment = (simulation & DWRITE_FONT_SIMULATIONS_BOLD) && !cases[index].transform ? 20 : 0;
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, cases[index].size, 1.0f, cases[index].transform,
+                    natural, FALSE, ARRAY_SIZE(advances), glyphs, advances);
+            ok(hr == S_OK, "Reading upright CFF GDI advances %u/%u/%u returned %#lx.\n",
+                    simulation, index, natural, hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                {
+                    INT32 expected = design_advances[i];
+
+                    if (cff2 && i) expected -= adjustment;
+                    if (!cff2 && !i) expected += adjustment;
+                    ok(advances[i] == expected, "Upright CFF GDI advance %u/%u/%u/%u was %d, expected %d.\n",
+                            simulation, index, natural, i, advances[i], expected);
+                }
+
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[index].size, 1.0f, cases[index].transform,
+                    natural, glyphs, ARRAY_SIZE(metrics), metrics, FALSE);
+            ok(hr == S_OK, "Reading upright CFF GDI metrics %u/%u/%u returned %#lx.\n",
+                    simulation, index, natural, hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                {
+                    UINT32 expected = design[i].advanceWidth;
+
+                    if (cff2 && i) expected -= adjustment;
+                    if (!cff2 && !i) expected += adjustment;
+                    ok(metrics[i].advanceWidth == expected, "Upright CFF GDI width %u/%u/%u/%u was %u, expected %u.\n",
+                            simulation, index, natural, i, metrics[i].advanceWidth, expected);
+                }
+        }
+}
+
+static void check_cff_sideways_gdi_widths(IDWriteFontFace5 *face, const UINT16 glyphs[3],
+        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation, BOOL cff2)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.25f, 0.0f, 1.0f, 13.0f, 0.0f},
+        {1.0f, 0.0f, -0.5f, 1.75f, 0.0f, 0.0f},
+        {0.75f, 0.25f, -0.125f, 1.25f, 0.0f, 0.0f},
+    };
+    static const struct
+    {
+        FLOAT size;
+        const DWRITE_MATRIX *transform;
+        BOOL design_bold;
+    } cases[] = {{9.5f, NULL, FALSE}, {33.0f, &transforms[0], FALSE}, {33.0f, &transforms[1], FALSE},
+            {100.0f, &transforms[2], TRUE}};
+    DWRITE_GLYPH_METRICS metrics[3];
+    unsigned int sample, natural, i;
+    BOOL bold = !!(simulation & DWRITE_FONT_SIMULATIONS_BOLD);
+    HRESULT hr;
+
+    for (sample = 0; sample < ARRAY_SIZE(cases); ++sample)
+        for (natural = 0; natural < 2; ++natural)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[sample].size, 1.0f, cases[sample].transform,
+                    natural, glyphs, ARRAY_SIZE(metrics), metrics, TRUE);
+            ok(hr == S_OK, "Reading sideways CFF GDI widths returned %#lx.\n", hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+            {
+                UINT32 expected = design[i].advanceWidth;
+
+                if (bold && !cases[sample].design_bold)
+                {
+                    if (cff2 && i) expected -= 20;
+                    if (!cff2)
+                    {
+                        if (!i) expected += 20;
+                        if (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE) expected += 3;
+                    }
+                }
+                ok(metrics[i].advanceWidth == expected, "Sideways CFF GDI width %u/%u/%u/%u/%u was %u, expected %u.\n",
+                        cff2, simulation, sample, natural, i, metrics[i].advanceWidth, expected);
+            }
+        }
+}
+
+static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOOL variable)
+{
+    static const UINT16 glyphs[] = {0, 1, 2};
+    static const INT32 heights[][3] = {{1000, 1200, 900}, {1000, 1150, 863}};
+    static const INT32 bottoms[][3] = {{1000, 725, 350}, {1000, 675, 313}};
+    static const INT32 origins[] = {0, 475, 550};
+    static const INT32 tops[] = {0, 75, 150};
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    INT32 advances[ARRAY_SIZE(glyphs)];
+    unsigned int simulation, sideways, i;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    for (simulation = 0; simulation < 4; ++simulation)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, simulation, variable ? &width : NULL, variable, &face);
+        ok(hr == S_OK, "Creating CFF vertical design face %u/%u returned %#lx.\n", variable, simulation, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, TRUE);
+        ok(hr == S_OK, "Reading CFF vertical design advances %u/%u returned %#lx.\n", variable, simulation, hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+            {
+                INT32 height = heights[variable][i] + (i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD) ? 20 : 0);
+
+                ok(advances[i] == height, "CFF design vertical advance %u/%u/%u was %d, expected %d.\n",
+                        variable, simulation, i, advances[i], height);
+            }
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+            ok(hr == S_OK, "Reading CFF vertical design glyphs %u/%u/%u returned %#lx.\n",
+                    variable, simulation, sideways, hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+            {
+                BOOL bold = i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD);
+                INT32 height = heights[variable][i] + 20 * bold, origin = origins[i] + 20 * bold;
+                INT32 top = tops[i], bottom = bottoms[variable][i];
+
+                if (i && sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    origin -= 110 + 3 * bold;
+                    top -= 94 + 3 * bold;
+                    bottom -= (variable ? 38 : 42) + 4 * bold;
+                }
+                ok(metrics[i].advanceHeight == height && metrics[i].verticalOriginY == origin &&
+                        metrics[i].topSideBearing == top && metrics[i].bottomSideBearing == bottom,
+                        "CFF vertical design metrics %u/%u/%u/%u were %u, %d, %d, %d, expected %d, %d, %d, %d.\n",
+                        variable, simulation, sideways, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
+                        metrics[i].topSideBearing, metrics[i].bottomSideBearing, height, origin, top, bottom);
+            }
+            check_cff_gdi_vertical_metrics(face, glyphs, metrics, simulation, sideways);
+            if (!sideways)
+                check_cff_upright_gdi_advances(face, glyphs, metrics, simulation, variable);
+            else
+                check_cff_sideways_gdi_widths(face, glyphs, metrics, simulation, variable);
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
+static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyphs[3], unsigned int variant, BOOL oblique)
+{
+    static const struct cff_vertical_metrics
+    {
+        UINT32 height;
+        INT32 origin;
+        INT32 top;
+        INT32 bottom;
+    }
+    expected[][3] =
+    {
+        {{1000, 0, 0, 1000}, {1200, 565, 75, 624}, {900, 640, 150, 249}},
+        {{1000, 0, 0, 1000}, {1150, 494, 75, 645}, {863, 570, 150, 282}},
+        {{950, 650, 650, 300}, {950, 650, 231, 300}, {950, 650, 231, 300}},
+    };
+    static const struct cff_vertical_metrics expected_oblique[][3] =
+    {
+        {{1000, 0, 0, 1000}, {1200, 568, 75, 621}, {900, 643, 150, 246}},
+        {{1000, 0, 0, 1000}, {1150, 497, 75, 642}, {863, 573, 150, 279}},
+        {{950, 650, 650, 300}, {950, 650, 228, 300}, {950, 650, 228, 300}},
+    };
+    const struct cff_vertical_metrics *reference = oblique ? expected_oblique[variant] : expected[variant];
+    static const FLOAT sizes[] = {22.0f, 33.0f};
+    DWRITE_GLYPH_METRICS metrics[3];
+    unsigned int size, sideways, natural, i;
+    HRESULT hr;
+
+    for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+        for (sideways = 0; sideways < (oblique ? 1 : 2); ++sideways)
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.25f, NULL,
+                        natural, glyphs, ARRAY_SIZE(metrics), metrics, sideways);
+                ok(hr == S_OK, "Reading bold CFF GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                        variant, size, sideways, natural, hr);
+                if (FAILED(hr)) continue;
+
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                    ok(metrics[i].advanceHeight == reference[i].height &&
+                            metrics[i].verticalOriginY == reference[i].origin &&
+                            metrics[i].topSideBearing == reference[i].top &&
+                            metrics[i].bottomSideBearing == reference[i].bottom,
+                            "Bold CFF GDI vertical metrics %u/%u/%u/%u/%u/%u were %u, %d, %d, %d.\n",
+                            variant, oblique, size, sideways, natural, i, metrics[i].advanceHeight,
+                            metrics[i].verticalOriginY, metrics[i].topSideBearing, metrics[i].bottomSideBearing);
+            }
+}
+
+static void check_cff_oblique_design_bearings(IDWriteFontResource *resource, unsigned int variant,
+        const DWRITE_FONT_AXIS_VALUE *axis, const UINT16 glyphs[3])
+{
+    static const INT32 expected_right[][2][2] =
+    {
+        {{-161, -161}, {-167, -167}},
+        {{65, 64}, {58, 57}},
+    };
+    DWRITE_GLYPH_METRICS metrics[3];
+    IDWriteFontFace5 *face;
+    unsigned int bold, sideways, i;
+    HRESULT hr;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+        if (bold)
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+        hr = IDWriteFontResource_CreateFontFace(resource, simulations, axis, !!axis, &face);
+        ok(hr == S_OK, "Creating the oblique CFF face %u/%u returned %#lx.\n", variant, bold, hr);
+        if (FAILED(hr)) continue;
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(metrics), metrics, sideways);
+            ok(hr == S_OK, "Reading oblique CFF design bearings %u/%u/%u returned %#lx.\n",
+                    variant, bold, sideways, hr);
+            if (FAILED(hr)) continue;
+
+            ok(!metrics[0].leftSideBearing && metrics[0].advanceWidth == 650 && metrics[0].rightSideBearing == 650,
+                    "Oblique CFF design bearings for the blank glyph were %d, %u, %d.\n",
+                    metrics[0].leftSideBearing, metrics[0].advanceWidth, metrics[0].rightSideBearing);
+            for (i = 1; i < ARRAY_SIZE(metrics); ++i)
+            {
+                INT32 right = sideways ? (variant ? 200 : -1) : expected_right[variant][bold][i - 1];
+
+                ok(metrics[i].leftSideBearing == (sideways ? 50 : 46) &&
+                        metrics[i].advanceWidth == (bold ? 670 : 650) && metrics[i].rightSideBearing == right,
+                        "Oblique CFF design bearings %u/%u/%u/%u were %d, %u, %d, expected right %d.\n",
+                        variant, bold, sideways, i, metrics[i].leftSideBearing, metrics[i].advanceWidth,
+                        metrics[i].rightSideBearing, right);
+            }
+        }
+
+        IDWriteFontFace5_Release(face);
+    }
+}
+
+static void check_cff_oblique_gdi_metrics(IDWriteFontResource *resource, unsigned int variant,
+        const DWRITE_FONT_AXIS_VALUE *axis, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        UINT32 height;
+        INT32 origin, top, bottom;
+    }
+    expected[][2][3] =
+    {
+        {{{1000, 0, 0, 1000}, {1200, 478, 75, 558}, {900, 553, 150, 183}},
+         {{1000, 0, 0, 1000}, {1200, 497, 75, 539}, {900, 572, 150, 164}}},
+        {{{1000, 0, 0, 1000}, {1150, 458, 75, 528}, {863, 534, 150, 165}},
+         {{1000, 0, 0, 1000}, {1150, 477, 75, 509}, {863, 553, 150, 146}}},
+    };
+    DWRITE_GLYPH_METRICS metrics[3];
+    IDWriteFontFace5 *face;
+    unsigned int bold, natural, i;
+    HRESULT hr;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+        if (bold)
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+        hr = IDWriteFontResource_CreateFontFace(resource, simulations, axis, !!axis, &face);
+        ok(hr == S_OK, "Creating the oblique CFF GDI face %u/%u returned %#lx.\n", variant, bold, hr);
+        if (FAILED(hr)) continue;
+
+        for (natural = 0; natural < 2; ++natural)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 33.0f, 1.0f, NULL, natural, glyphs,
+                    ARRAY_SIZE(metrics), metrics, TRUE);
+            ok(hr == S_OK, "Reading sideways oblique CFF GDI metrics %u/%u/%u returned %#lx.\n",
+                    variant, bold, natural, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                ok(metrics[i].advanceHeight == expected[variant][bold][i].height &&
+                        metrics[i].verticalOriginY == expected[variant][bold][i].origin &&
+                        metrics[i].topSideBearing == expected[variant][bold][i].top &&
+                        metrics[i].bottomSideBearing == expected[variant][bold][i].bottom,
+                        "Sideways oblique CFF GDI metrics %u/%u/%u/%u were %u, %d, %d, %d.\n",
+                        variant, bold, natural, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
+                        metrics[i].topSideBearing, metrics[i].bottomSideBearing);
+        }
+
+        IDWriteFontFace5_Release(face);
+    }
+}
+
+struct cff_outline_sink
+{
+    ID2D1SimplifiedGeometrySink iface;
+    D2D1_POINT_2F min, max, points[8];
+    unsigned int count;
+};
+
+static void cff_outline_add_point(ID2D1SimplifiedGeometrySink *iface, D2D1_POINT_2F point)
+{
+    struct cff_outline_sink *sink = CONTAINING_RECORD(iface, struct cff_outline_sink, iface);
+
+    if (sink->count < ARRAY_SIZE(sink->points))
+        sink->points[sink->count] = point;
+    if (!sink->count++)
+        sink->min = sink->max = point;
+    sink->min.x = min(sink->min.x, point.x);
+    sink->min.y = min(sink->min.y, point.y);
+    sink->max.x = max(sink->max.x, point.x);
+    sink->max.y = max(sink->max.y, point.y);
+}
+
+static void WINAPI cff_outline_begin(ID2D1SimplifiedGeometrySink *iface, D2D1_POINT_2F point,
+        D2D1_FIGURE_BEGIN begin)
+{
+    cff_outline_add_point(iface, point);
+}
+
+static void WINAPI cff_outline_add_lines(ID2D1SimplifiedGeometrySink *iface,
+        const D2D1_POINT_2F *points, UINT32 count)
+{
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+        cff_outline_add_point(iface, points[i]);
+}
+
+static void WINAPI cff_outline_add_beziers(ID2D1SimplifiedGeometrySink *iface,
+        const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
+{
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+    {
+        cff_outline_add_point(iface, beziers[i].point1);
+        cff_outline_add_point(iface, beziers[i].point2);
+        cff_outline_add_point(iface, beziers[i].point3);
+    }
+}
+
+static const ID2D1SimplifiedGeometrySinkVtbl cff_outline_vtbl =
+{
+    test_geometrysink_QueryInterface,
+    test_geometrysink_AddRef,
+    test_geometrysink_Release,
+    test_geometrysink_SetFillMode,
+    test_geometrysink_SetSegmentFlags,
+    cff_outline_begin,
+    cff_outline_add_lines,
+    cff_outline_add_beziers,
+    test_geometrysink_EndFigure,
+    test_geometrysink_Close,
+};
+
+static void check_truetype_bold_oblique_outline(IDWriteFontFace *bold, IDWriteFontFace *oblique, UINT16 glyph,
+        float emsize, float upem, BOOL sideways)
+{
+    struct cff_outline_sink regular = {{&cff_outline_vtbl}}, slanted = {{&cff_outline_vtbl}};
+    float scale = emsize / upem, tolerance = scale / 32.0f, offset_x = 0.0f;
+    DWRITE_GLYPH_METRICS metrics;
+    unsigned int i;
+    HRESULT hr;
+
+    if (sideways)
+    {
+        hr = IDWriteFontFace_GetDesignGlyphMetrics(bold, &glyph, 1, &metrics, TRUE);
+        ok(hr == S_OK, "Reading the bold sideways TrueType metrics returned %#lx.\n", hr);
+        if (FAILED(hr)) return;
+        offset_x = (metrics.advanceWidth * (87.0f / 512.0f) - ((metrics.advanceWidth / 2 * 87) >> 8)) * scale;
+    }
+
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace_GetGlyphRunOutline(bold, emsize, &glyph, NULL, NULL, 1, sideways, FALSE, &regular.iface);
+    ok(hr == S_OK, "Reading the reference bold TrueType outline returned %#lx.\n", hr);
+    CHECK_CALLED(setfillmode);
+    if (FAILED(hr)) return;
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace_GetGlyphRunOutline(oblique, emsize, &glyph, NULL, NULL, 1, sideways, FALSE, &slanted.iface);
+    ok(hr == S_OK, "Reading the bold oblique TrueType outline returned %#lx.\n", hr);
+    CHECK_CALLED(setfillmode);
+    if (FAILED(hr)) return;
+
+    ok(slanted.count == regular.count && regular.count && regular.count <= ARRAY_SIZE(regular.points),
+            "Bold oblique TrueType outline %u at %.2f has %u points, expected %u.\n",
+            sideways, emsize, slanted.count, regular.count);
+    if (slanted.count != regular.count || regular.count > ARRAY_SIZE(regular.points)) return;
+    for (i = 0; i < regular.count; ++i)
+    {
+        float expected_x = regular.points[i].x - regular.points[i].y * (87.0f / 256.0f) + offset_x;
+
+        ok(fabsf(slanted.points[i].x - expected_x) <= tolerance &&
+                fabsf(slanted.points[i].y - regular.points[i].y) <= tolerance,
+                "Bold oblique TrueType outline %u at %.2f point %u is (%.6f, %.6f), expected (%.6f, %.6f).\n",
+                sideways, emsize, i, slanted.points[i].x, slanted.points[i].y, expected_x, regular.points[i].y);
+    }
+}
+
+static void test_truetype_bold_outline(void)
+{
+    static const struct
+    {
+        unsigned int resource;
+        float upem, left, top, right, bottom;
+    } fixtures[] =
+    {
+        {3, 1024.0f, 20.0f, -660.0f, 596.0f, 0.0f},
+        {1, 2048.0f, 389.0f, -1855.0f, 650.0f, -1258.0f},
+    };
+    IDWriteFactory *factory = create_factory();
+    unsigned int i, j;
+    HRESULT hr;
+
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the TrueType outline fixture loader returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (i = 0; i < ARRAY_SIZE(fixtures); ++i)
+        {
+            HRSRC resource = FindResourceW(NULL, MAKEINTRESOURCEW(fixtures[i].resource), (LPCWSTR)RT_RCDATA);
+            const UINT32 codepoint = 'A';
+            IDWriteFontFile *file;
+            IDWriteFontFace *face, *oblique;
+            UINT16 glyph;
+
+            ok(!!resource, "Looking up the TrueType outline fixture %u failed.\n", i);
+            if (!resource) continue;
+            hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+            ok(hr == S_OK, "Opening the TrueType outline fixture %u returned %#lx.\n", i, hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                    DWRITE_FONT_SIMULATIONS_BOLD, &face);
+            ok(hr == S_OK, "Creating the bold TrueType face %u returned %#lx.\n", i, hr);
+            if (FAILED(hr))
+            {
+                IDWriteFontFile_Release(file);
+                continue;
+            }
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                    DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, &oblique);
+            ok(hr == S_OK, "Creating the bold oblique TrueType face %u returned %#lx.\n", i, hr);
+            IDWriteFontFile_Release(file);
+            if (FAILED(hr)) oblique = NULL;
+            hr = IDWriteFontFace_GetGlyphIndices(face, &codepoint, 1, &glyph);
+            ok(hr == S_OK && glyph, "Reading the bold TrueType glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+
+            for (j = 0; j < 2 && SUCCEEDED(hr) && glyph; ++j)
+            {
+                struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+                float emsize = j ? 13.5f : fixtures[i].upem;
+                float scale = emsize / fixtures[i].upem;
+                float tolerance = scale / 32.0f;
+
+                SET_EXPECT(setfillmode);
+                hr = IDWriteFontFace_GetGlyphRunOutline(face, emsize, &glyph, NULL, NULL, 1, FALSE, FALSE,
+                        &sink.iface);
+                ok(hr == S_OK, "Reading the bold TrueType outline %u/%u returned %#lx.\n", i, j, hr);
+                CHECK_CALLED(setfillmode);
+                ok(sink.count > 0, "The bold TrueType outline %u/%u is empty.\n", i, j);
+                if (!sink.count) continue;
+                ok(fabsf(sink.min.x - fixtures[i].left * scale) <= tolerance &&
+                        fabsf(sink.max.x - fixtures[i].right * scale) <= tolerance,
+                        "Bold TrueType outline %u/%u has horizontal bounds %.6f, %.6f.\n",
+                        i, j, sink.min.x, sink.max.x);
+                ok(fabsf(sink.min.y - fixtures[i].top * scale) <= tolerance &&
+                        fabsf(sink.max.y - fixtures[i].bottom * scale) <= tolerance,
+                        "Bold TrueType outline %u/%u has vertical bounds %.6f, %.6f.\n",
+                        i, j, sink.min.y, sink.max.y);
+                if (oblique)
+                {
+                    check_truetype_bold_oblique_outline(face, oblique, glyph, emsize, fixtures[i].upem, FALSE);
+                    check_truetype_bold_oblique_outline(face, oblique, glyph, emsize, fixtures[i].upem, TRUE);
+                }
+            }
+            if (oblique) IDWriteFontFace_Release(oblique);
+            IDWriteFontFace_Release(face);
+        }
+        IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+    }
+    IDWriteFactory_Release(factory);
+}
+
+static void test_composite_vertical_metrics(void)
+{
+    static const struct
+    {
+        UINT32 height;
+        INT32 origin, top, bottom;
+    }
+    expected[][2] =
+    {
+        {{1157, 653, 171, 543}, {1177, 673, 171, 543}},
+        {{0, 455, -27, -416}, {0, 455, -68, -416}},
+    };
+    static const UINT32 gdi_heights[][2][3] = {{{1143, 1152, 1157}, {1214, 1182, 1158}}, {{0}, {0}}};
+    static const INT32 gdi_origins[][3] = {{643, 667, 653}, {439, 434, 455}};
+    static const float upem[] = {1000.0f, 2048.0f};
+    const UINT16 glyph = 9;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i, bold, sideways;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(9), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the composite vertical metrics fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the composite vertical metrics loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the composite vertical metrics fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        for (bold = 0; bold < 2; ++bold)
+        {
+            struct cff_outline_sink upright = {{&cff_outline_vtbl}}, rotated = {{&cff_outline_vtbl}};
+            float sizes[] = {13.5f, 33.0f, upem[i]};
+            unsigned int natural, size;
+            IDWriteFontFace1 *face1;
+            IDWriteFontFace *face;
+            INT32 advance;
+
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+            ok(hr == S_OK, "Creating the composite vertical metrics face %u/%u returned %#lx.\n", i, bold, hr);
+            if (FAILED(hr)) continue;
+            for (sideways = 0; sideways < 2; ++sideways)
+            {
+                DWRITE_GLYPH_METRICS metrics;
+
+                hr = IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, sideways);
+                ok(hr == S_OK, "Reading the composite vertical metrics %u/%u/%u returned %#lx.\n",
+                        i, bold, sideways, hr);
+                if (FAILED(hr)) continue;
+                ok(metrics.advanceHeight == expected[i][bold].height && metrics.verticalOriginY == expected[i][bold].origin,
+                        "Composite vertical advance and origin %u/%u/%u were %u and %d.\n",
+                        i, bold, sideways, metrics.advanceHeight, metrics.verticalOriginY);
+                ok(metrics.topSideBearing == expected[i][bold].top && metrics.bottomSideBearing == expected[i][bold].bottom,
+                        "Composite vertical bearings %u/%u/%u were %d and %d.\n",
+                        i, bold, sideways, metrics.topSideBearing, metrics.bottomSideBearing);
+            }
+
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace_GetGlyphRunOutline(face, upem[i], &glyph, NULL, NULL, 1, FALSE, FALSE, &upright.iface);
+            ok(hr == S_OK, "Reading the upright composite outline returned %#lx.\n", hr);
+            CHECK_CALLED(setfillmode);
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace_GetGlyphRunOutline(face, upem[i], &glyph, NULL, NULL, 1, TRUE, FALSE, &rotated.iface);
+            ok(hr == S_OK, "Reading the sideways composite outline returned %#lx.\n", hr);
+            CHECK_CALLED(setfillmode);
+            ok(upright.count && rotated.count && fabsf(rotated.points[0].x - upright.points[0].y -
+                    expected[i][bold].origin) < 0.03125f, "Composite sideways outline origin %u/%u was %.6f.\n",
+                    i, bold, rotated.points[0].x - upright.points[0].y);
+
+            hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+            ok(hr == S_OK, "Querying the composite vertical metrics face returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, TRUE);
+                ok(hr == S_OK, "Reading the composite sideways design advance returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(advance == expected[i][bold].height, "Composite sideways design advance %u/%u was %d.\n",
+                            i, bold, advance);
+
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+                    {
+                        UINT32 height = gdi_heights[i][bold][size];
+                        INT32 origin = gdi_origins[i][size];
+
+                        hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, NULL,
+                                natural, TRUE, 1, &glyph, &advance);
+                        ok(hr == S_OK, "Reading the composite GDI advance returned %#lx.\n", hr);
+                        if (SUCCEEDED(hr))
+                            ok(advance == height, "Composite sideways GDI advance %u/%u/%u/%u was %d.\n",
+                                    i, bold, natural, size, advance);
+
+                        for (sideways = 0; sideways < 2; ++sideways)
+                        {
+                            DWRITE_GLYPH_METRICS metrics;
+
+                            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, NULL,
+                                    natural, &glyph, 1, &metrics, sideways);
+                            ok(hr == S_OK, "Reading the composite GDI metrics returned %#lx.\n", hr);
+                            if (SUCCEEDED(hr))
+                                ok(metrics.advanceHeight == height && metrics.verticalOriginY == origin,
+                                        "Composite GDI height and origin %u/%u/%u/%u/%u were %u and %d.\n",
+                                        i, bold, natural, size, sideways, metrics.advanceHeight, metrics.verticalOriginY);
+                        }
+                    }
+                }
+                IDWriteFontFace1_Release(face1);
+            }
+            IDWriteFontFace_Release(face);
+        }
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void check_variable_composite_vertical_metrics(IDWriteFontResource *resource, unsigned int index)
+{
+    static const UINT16 glyphs[] = {2, 4, 6};
+    static const INT32 widths[] = {520, 550, 580};
+    static const INT32 gdi_at_80_ppem[][2] = {{525, 538}, {550, 563}, {575, 587}};
+    static const UINT32 sheared_widths[][2][2] = {{{519, 521}, {593, 563}}, {{551, 550}, {625, 593}}, {{579, 579}, {653, 622}}};
+    static const INT32 hvar_advances[][3] = {{700, 640, 720}, {765, 640, 773}, {830, 640, 825}};
+    static const struct
+    {
+        INT32 height, origin, top, bottom;
+    } expected[][3] =
+    {
+        {{1200, 630, 200, 630}, {0, 395, -35, -335}, {1300, 699, 234, 696}},
+        {{1300, 663, 220, 702}, {0, 417, -26, -352}, {1395, 744, 248, 769}},
+        {{1400, 695, 240, 775}, {0, 438, -17, -368}, {1490, 788, 263, 842}},
+    };
+    static const INT32 gdi_heights[][2][3] =
+    {
+        {{1214, 0, 1286}, {1286, 0, 1357}},
+        {{1286, 0, 1429}, {1357, 0, 1500}},
+        {{1429, 0, 1500}, {1500, 0, 1571}},
+    };
+    static const DWRITE_MATRIX shears[] =
+    {
+        {1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, -0.5f, 1.75f, 0.0f, 0.0f},
+    };
+    static const DWRITE_MATRIX identity = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX translated = {1.0f, 0.0f, 0.0f, 1.0f, 17.0f, -8.0f};
+    static const DWRITE_MATRIX double_scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX vertical_scale = {1.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const struct
+    {
+        float size, ppdip;
+        const DWRITE_MATRIX *transform;
+        BOOL uses_hvar;
+    } horizontal_gdi_cases[] =
+    {
+        {1000.0f, 1.0f, NULL, TRUE},
+        {1000.0f, 1.0f, &identity, TRUE},
+        {1000.0f, 1.0f, &translated, TRUE},
+        {999.5f, 1.0f, NULL, FALSE},
+        {1000.5f, 1.0f, NULL, FALSE},
+        {500.0f, 2.0f, NULL, FALSE},
+        {500.0f, 1.0f, &double_scale, FALSE},
+        {1000.0f, 1.0f, &vertical_scale, FALSE},
+    };
+    DWRITE_FONT_AXIS_VALUE axis = {DWRITE_MAKE_OPENTYPE_TAG('V','R','T','M'), 0.0f};
+    unsigned int position, bold, sideways, natural, sample, i;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    for (position = 0; position < ARRAY_SIZE(expected); ++position)
+    {
+        axis.value = position * 50.0f;
+        for (bold = 0; bold < 2; ++bold)
+        {
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            INT32 advances[ARRAY_SIZE(glyphs)];
+
+            hr = IDWriteFontResource_CreateFontFace(resource,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+            ok(hr == S_OK, "Creating the variable composite face %u/%u/%u returned %#lx.\n", index, position, bold, hr);
+            if (FAILED(hr)) continue;
+
+            for (sideways = 0; sideways < 2; ++sideways)
+            {
+                hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+                ok(hr == S_OK, "Reading variable composite glyph metrics returned %#lx.\n", hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                {
+                    INT32 height = expected[position][i].height;
+                    INT32 adjustment = height ? 20 * bold : 0;
+                    INT32 origin = expected[position][i].origin + adjustment;
+                    INT32 top = expected[position][i].top - (height ? 0 : 20 * bold);
+
+                    ok(metrics[i].advanceWidth == widths[position] + 20 * bold,
+                            "Variable composite horizontal advance %u/%u/%u/%u/%u was %u.\n",
+                            index, position, bold, sideways, i, metrics[i].advanceWidth);
+                    ok(metrics[i].advanceHeight == height + adjustment && metrics[i].verticalOriginY == origin,
+                            "Variable composite vertical height and origin %u/%u/%u/%u/%u were %u and %d.\n",
+                            index, position, bold, sideways, i, metrics[i].advanceHeight, metrics[i].verticalOriginY);
+                    ok(metrics[i].topSideBearing == top && metrics[i].bottomSideBearing == expected[position][i].bottom,
+                            "Variable composite vertical bearings %u/%u/%u/%u/%u were %d and %d.\n",
+                            index, position, bold, sideways, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing);
+                }
+            }
+
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading variable composite horizontal design advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                {
+                    INT32 expected_width = !index && !bold ? hvar_advances[position][i] : widths[position] + 20 * bold;
+
+                    ok(advances[i] == expected_width,
+                            "Variable composite horizontal design advance %u/%u/%u/%u was %d, expected %d.\n",
+                            index, position, bold, i, advances[i], expected_width);
+                }
+
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, TRUE);
+            ok(hr == S_OK, "Reading variable composite design advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                {
+                    INT32 height = expected[position][i].height;
+
+                    ok(advances[i] == height + (height ? 20 * bold : 0),
+                            "Variable composite vertical design advance %u/%u/%u/%u was %d.\n",
+                            index, position, bold, i, advances[i]);
+                }
+
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 13.5f, 1.0f, NULL, FALSE,
+                    TRUE, ARRAY_SIZE(glyphs), glyphs, advances);
+            ok(hr == S_OK, "Reading variable composite GDI advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(advances[i] == gdi_heights[position][bold][i],
+                            "Variable composite vertical GDI advance %u/%u/%u/%u was %d.\n",
+                            index, position, bold, i, advances[i]);
+            for (natural = 0; natural < 2; ++natural)
+                for (sample = 0; sample < ARRAY_SIZE(horizontal_gdi_cases); ++sample)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, horizontal_gdi_cases[sample].size,
+                            horizontal_gdi_cases[sample].ppdip, horizontal_gdi_cases[sample].transform,
+                            natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading variable composite horizontal GDI advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                        {
+                            INT32 expected_width = !index && !bold && horizontal_gdi_cases[sample].uses_hvar ?
+                                    hvar_advances[position][i] : widths[position] + bold;
+
+                            ok(advances[i] == expected_width,
+                                    "Variable composite horizontal GDI advance %u/%u/%u/%u/%u/%u was %d, expected %d.\n",
+                                    index, position, bold, natural, sample, i, advances[i], expected_width);
+                        }
+                }
+
+            for (natural = 0; natural < 2; ++natural)
+            {
+                for (sideways = 0; sideways < ARRAY_SIZE(shears); ++sideways)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 13.5f, 1.0f, &shears[sideways], natural,
+                            glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+                    ok(hr == S_OK, "Reading variable composite sheared GDI widths returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(metrics[i].advanceWidth == sheared_widths[position][bold][sideways],
+                                    "Variable composite sheared GDI width %u/%u/%u/%u/%u/%u was %u, expected %u.\n",
+                                    index, position, bold, natural, sideways, i,
+                                    metrics[i].advanceWidth, sheared_widths[position][bold][sideways]);
+                }
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 80.0f, 1.0f, NULL, natural,
+                        FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                ok(hr == S_OK, "Reading fractional variable GDI advances returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                        ok(advances[i] == gdi_at_80_ppem[position][bold],
+                                "Fractional variable GDI advance %u/%u/%u/%u/%u was %d, expected %d.\n",
+                                index, position, bold, natural, i, advances[i], gdi_at_80_ppem[position][bold]);
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 80.0f, 1.0f, NULL, natural,
+                        glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+                ok(hr == S_OK, "Reading fractional variable GDI glyph metrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                        ok(metrics[i].advanceWidth == gdi_at_80_ppem[position][bold],
+                                "Fractional variable GDI width %u/%u/%u/%u/%u was %u, expected %d.\n",
+                                index, position, bold, natural, i, metrics[i].advanceWidth, gdi_at_80_ppem[position][bold]);
+            }
+
+            IDWriteFontFace5_Release(face);
+        }
+    }
+}
+
+static void test_variable_composite_vertical_metrics(void)
+{
+    IDWriteFactory6 *factory6;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(12), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the variable composite vertical fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory6, (void **)&factory6);
+    if (FAILED(hr))
+    {
+        win_skip("IDWriteFactory6 is unavailable.\n");
+        goto release_factory;
+    }
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the variable composite vertical loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory6;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the variable composite vertical fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < 2; ++i)
+    {
+        IDWriteFontResource *font_resource;
+
+        hr = IDWriteFactory6_CreateFontResource(factory6, file, i, &font_resource);
+        ok(hr == S_OK, "Creating the variable composite vertical font resource %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        check_variable_composite_vertical_metrics(font_resource, i);
+        IDWriteFontResource_Release(font_resource);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory6:
+    IDWriteFactory6_Release(factory6);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void check_sideways_gdi_transformed_bearings(IDWriteFontFace *face, unsigned int index, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.75f, 0.0f, 0.0f, 0.75f, 17.0f, -8.0f},
+        {1.25f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f},
+        {0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {-1.25f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f},
+    };
+    static const struct
+    {
+        INT32 top, bottom;
+    } expected[][2][6][3] =
+    {
+        {
+            {
+                {{179, 607}, {-107, -333}, {167, 560}},
+                {{167, 600}, {-100, -333}, {167, 617}},
+                {{227, 514}, {-109, -336}, {198, 563}},
+                {{247, 494}, {-99, -329}, {165, 609}},
+                {{225, 510}, {-108, -333}, {196, 559}},
+                {{143, 571}, {-143, -357}, {143, 571}},
+            },
+            {
+                {{179, 679}, {-107, -333}, {167, 631}},
+                {{167, 700}, {-100, -333}, {167, 717}},
+                {{227, 573}, {-109, -336}, {198, 622}},
+                {{247, 593}, {-99, -329}, {165, 708}},
+                {{225, 569}, {-108, -333}, {196, 618}},
+                {{143, 643}, {-143, -357}, {143, 643}},
+            },
+        },
+        {
+            {
+                {{195, 536}, {-98, -341}, {98, 634}},
+                {{273, 512}, {-102, -341}, {68, 717}},
+                {{182, 587}, {-101, -324}, {142, 647}},
+                {{270, 506}, {-101, -337}, {67, 708}},
+                {{181, 582}, {-100, -341}, {141, 643}},
+                {{146, 585}, {-146, -293}, {146, 585}},
+            },
+            {
+                {{195, 683}, {-98, -341}, {98, 780}},
+                {{273, 717}, {-102, -341}, {68, 922}},
+                {{182, 708}, {-101, -324}, {142, 769}},
+                {{270, 708}, {-101, -337}, {67, 910}},
+                {{181, 703}, {-100, -341}, {141, 763}},
+                {{146, 731}, {-146, -293}, {146, 731}},
+            },
+        },
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    unsigned int i, j;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+    {
+        DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 13.5f, 1.0f, &transforms[i],
+                FALSE, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+        ok(hr == S_OK, "Reading transformed sideways GDI metrics %u/%u/%u returned %#lx.\n", index, bold, i, hr);
+        if (FAILED(hr)) continue;
+        for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+            ok(metrics[j].topSideBearing == expected[index][bold][i][j].top &&
+                    metrics[j].bottomSideBearing == expected[index][bold][i][j].bottom,
+                    "Transformed sideways GDI vertical bearings %u/%u/%u/%u were %d and %d.\n",
+                    index, bold, i, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+    }
+}
+
+static void check_mixed_transform_gdi_bearings(IDWriteFactory *factory, IDWriteFontFile *file, unsigned int index)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {0.70710678f, 0.70710678f, -0.70710678f, 0.70710678f, 0.0f, 0.0f},
+        {1.25f, -0.25f, 0.375f, 0.75f, 0.0f, 0.0f},
+    };
+    static const struct
+    {
+        INT32 origin, top, bottom;
+    } expected[][4][2][3] =
+    {
+        {
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}},
+            {{{766, 207, 555}, {-14, -141, -317}, {524, 171, 566}}, {{766, 207, 555}, {-14, -141, -317}, {524, 171, 566}}},
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{643, 113, 547}, {-117, -215, -325}, {401, 77, 558}}},
+            {{{766, 207, 555}, {-14, -141, -317}, {524, 171, 566}}, {{659, 109, 545}, {-121, -239, -327}, {417, 73, 556}}},
+        },
+        {
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}},
+            {{{787, 207, 555}, {-14, -162, -317}, {545, 171, 566}}, {{787, 207, 555}, {-14, -162, -317}, {545, 171, 566}}},
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{643, 113, 547}, {-117, -215, -325}, {401, 77, 558}}},
+            {{{787, 207, 555}, {-14, -162, -317}, {545, 171, 566}}, {{677, 106, 540}, {-124, -263, -332}, {435, 70, 551}}},
+        },
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    unsigned int simulation, matrix, side, i;
+    IDWriteFontFace *face;
+    HRESULT hr;
+
+    for (simulation = 0; simulation < ARRAY_SIZE(expected[index]); ++simulation)
+    {
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, index,
+                simulation, &face);
+        ok(hr == S_OK, "Creating the mixed-transform GDI face %u/%u returned %#lx.\n", index, simulation, hr);
+        if (FAILED(hr)) continue;
+
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+            for (side = 0; side < 2; ++side)
+            {
+                DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 13.5f, 1.0f, &transforms[matrix],
+                        FALSE, glyphs, ARRAY_SIZE(glyphs), metrics, side);
+                ok(hr == S_OK, "Reading mixed-transform GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                        index, simulation, matrix, side, hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].verticalOriginY == expected[index][simulation][side][i].origin &&
+                            metrics[i].topSideBearing == expected[index][simulation][side][i].top &&
+                            metrics[i].bottomSideBearing == expected[index][simulation][side][i].bottom,
+                            "Mixed-transform vertical bearings and origin %u/%u/%u/%u/%u were %d, %d and %d.\n",
+                            index, simulation, matrix, side, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing,
+                            metrics[i].verticalOriginY);
+            }
+        IDWriteFontFace_Release(face);
+    }
+}
+
+static void check_sideways_oblique_gdi_widths(IDWriteFactory *factory, IDWriteFontFile *file, unsigned int index)
+{
+    static const DWRITE_MATRIX diagonal = {0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f};
+    static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
+    static const float sizes[] = {13.5f, 33.5f};
+    static const UINT32 widths[][2][2][2] =
+    {
+        {{{612, 610}, {611, 610}}, {{683, 640}, {670, 634}}},
+        {{{613, 610}, {614, 611}}, {{759, 670}, {736, 660}}},
+    };
+    unsigned int bold, transform, natural, size, i;
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    IDWriteFontFace *face;
+    HRESULT hr;
+
+    for (bold = 0; bold < ARRAY_SIZE(widths[index]); ++bold)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+        if (bold)
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, index,
+                simulations, &face);
+        ok(hr == S_OK, "Creating the sideways oblique GDI face %u/%u returned %#lx.\n", index, bold, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+        ok(hr == S_OK, "Reading sideways oblique GDI glyph indices returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (transform = 0; transform < ARRAY_SIZE(widths[index][bold]); ++transform)
+                for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+                    for (natural = 0; natural < 2; ++natural)
+                    {
+                        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f,
+                                transform ? &diagonal : NULL, natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                        ok(hr == S_OK, "Reading sideways oblique GDI widths %u/%u/%u/%u/%u returned %#lx.\n",
+                                index, bold, transform, size, natural, hr);
+                        if (FAILED(hr)) continue;
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(metrics[i].advanceWidth == widths[index][bold][transform][size],
+                                    "Sideways oblique GDI width %u/%u/%u/%u/%u/%u was %u, expected %u.\n",
+                                    index, bold, transform, size, natural, i, metrics[i].advanceWidth,
+                                    widths[index][bold][transform][size]);
+                    }
+        IDWriteFontFace_Release(face);
+    }
+}
+
+static void check_sheared_sideways_gdi_origins(IDWriteFontFace *face, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.375f, 1.0f, 0.0f, 0.0f},
+        {0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {1.25f, 0.0f, -0.25f, 0.75f, 17.0f, -8.0f},
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    static const float sizes[] = {13.5f, 33.0f, 1000.0f};
+    static const INT32 expected[][3][3] =
+    {
+        {{741, 0, 519}, {758, 0, 515}, {746, -14, 504}},
+        {{741, 0, 519}, {758, 0, 515}, {746, -14, 504}},
+        {{790, 0, 494}, {727, 0, 485}, {747, -13, 504}},
+        {{770, 0, 533}, {752, -24, 509}, {746, -14, 504}},
+    };
+    static const INT32 expected_top[][2][3][3] =
+    {
+        {
+            {{198, -111, 185}, {217, -106, 182}, {207, -121, 171}},
+            {{247, -99, 165}, {189, -108, 155}, {208, -120, 171}},
+        },
+        {
+            {{198, -111, 185}, {217, -106, 182}, {188, -140, 152}},
+            {{247, -99, 165}, {189, -108, 155}, {189, -139, 152}},
+        },
+    };
+    static const INT32 expected_bottom[][2][3][3] =
+    {
+        {
+            {{556, -321, 593}, {561, -328, 556}, {555, -317, 566}},
+            {{510, -313, 626}, {593, -323, 606}, {554, -318, 566}},
+        },
+        {
+            {{630, -321, 667}, {591, -328, 586}, {556, -317, 567}},
+            {{609, -313, 724}, {633, -323, 646}, {556, -318, 568}},
+        },
+    };
+    unsigned int matrix, size, i;
+    HRESULT hr;
+
+    for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+        {
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                    FALSE, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+            ok(hr == S_OK, "Reading sheared sideways GDI metrics %u/%u/%u returned %#lx.\n", bold, matrix, size, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+            {
+                ok(metrics[i].verticalOriginY == expected[matrix][size][i],
+                        "Sheared sideways GDI vertical origin %u/%u/%u/%u was %d.\n",
+                        bold, matrix, size, i, metrics[i].verticalOriginY);
+                if (!transforms[matrix].m21)
+                {
+                    ok(metrics[i].topSideBearing == expected_top[bold][matrix / 2][size][i],
+                            "Sheared sideways GDI top bearing %u/%u/%u/%u was %d.\n",
+                            bold, matrix, size, i, metrics[i].topSideBearing);
+                    ok(metrics[i].bottomSideBearing == expected_bottom[bold][matrix / 2][size][i],
+                            "Sheared sideways GDI bottom bearing %u/%u/%u/%u was %d.\n",
+                            bold, matrix, size, i, metrics[i].bottomSideBearing);
+                }
+            }
+        }
+}
+
+static void check_design_sized_sideways_shear(IDWriteFontFace *face, float upem, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {0.75f, 0.0f, -0.25f, 1.25f, 17.0f, -8.0f},
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    DWRITE_GLYPH_METRICS identity[ARRAY_SIZE(glyphs)], metrics[ARRAY_SIZE(glyphs)];
+    unsigned int natural, matrix, i;
+    HRESULT hr;
+
+    for (natural = 0; natural < 2; ++natural)
+    {
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, upem, 1.0f, NULL,
+                natural, glyphs, ARRAY_SIZE(glyphs), identity, TRUE);
+        ok(hr == S_OK, "Reading design-sized sideways metrics %.0f/%u/%u returned %#lx.\n", upem, bold, natural, hr);
+        if (FAILED(hr)) continue;
+
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, upem / transforms[matrix].m11, 1.0f,
+                    &transforms[matrix], natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+            ok(hr == S_OK, "Reading design-sized sideways shear %.0f/%u/%u/%u returned %#lx.\n",
+                    upem, bold, natural, matrix, hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(metrics[i].topSideBearing == identity[i].topSideBearing &&
+                        metrics[i].bottomSideBearing == identity[i].bottomSideBearing,
+                        "Design-sized sideways shear bearing %.0f/%u/%u/%u/%u was %d, %d, expected %d, %d.\n",
+                        upem, bold, natural, matrix, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing,
+                        identity[i].topSideBearing, identity[i].bottomSideBearing);
+        }
+    }
+}
+
+static void check_design_sized_gdi_advances(IDWriteFactory *factory, IDWriteFontFace *face,
+        IDWriteFontFace1 *face1, const UINT16 *glyphs, unsigned int fixture, BOOL oblique)
+{
+    static const WCHAR text[] = L"ABCD";
+    static const UINT32 fitted_widths[][ARRAY_SIZE(text) - 1] = {{417, 672, 506, 84}, {417, 672, 672, 84}};
+    static const INT32 design_widths[] = {417, 671, 507, 83};
+    DWRITE_MATRIX transform = {1.0f, 0.0f, 0.0f, 1.0f, 17.0f, -8.0f};
+    float size = 2048.0f;
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(design_widths)];
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[ARRAY_SIZE(design_widths)];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[ARRAY_SIZE(design_widths)];
+    UINT16 clusters[ARRAY_SIZE(design_widths)], shaped[ARRAY_SIZE(design_widths)];
+    DWRITE_GLYPH_OFFSET offsets[ARRAY_SIZE(design_widths)];
+    float placements[ARRAY_SIZE(design_widths)];
+    INT32 advances[ARRAY_SIZE(design_widths)];
+    DWRITE_SCRIPT_ANALYSIS script = {0};
+    unsigned int count = 0, i, mode;
+    IDWriteTextAnalyzer *analyzer;
+    HRESULT hr;
+
+    if (!oblique)
+    {
+        transform.m11 = transform.m22 = 2.0f;
+        size /= 2.0f;
+    }
+
+    hr = IDWriteFactory_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating the design-sized advance analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, ARRAY_SIZE(design_widths), face, FALSE, FALSE, &script, NULL,
+            NULL, NULL, NULL, 0, ARRAY_SIZE(shaped), clusters, text_props, shaped, glyph_props, &count);
+    ok(hr == S_OK && count == ARRAY_SIZE(shaped), "Shaping design-sized upright glyphs returned %#lx and %u glyphs.\n", hr, count);
+    if (FAILED(hr) || count != ARRAY_SIZE(shaped)) goto release;
+
+    for (mode = 0; mode < 2; ++mode)
+    {
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, size, 1.0f, &transform, mode, glyphs,
+                ARRAY_SIZE(metrics), metrics, FALSE);
+        ok(hr == S_OK, "Reading design-sized upright metrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+            {
+                UINT32 expected = oblique ? fitted_widths[fixture][i] : design_widths[i];
+
+                ok(metrics[i].advanceWidth == expected,
+                        "Design-sized upright width %u/%u/%u/%u was %u, expected %u.\n",
+                        fixture, oblique, mode, i, metrics[i].advanceWidth, expected);
+            }
+
+        hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, size, 1.0f, &transform, mode, FALSE,
+                ARRAY_SIZE(advances), glyphs, advances);
+        ok(hr == S_OK, "Reading design-sized upright advances returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                ok(advances[i] == design_widths[i], "Design-sized upright advance %u/%u/%u was %d, expected %d.\n",
+                        fixture, mode, i, advances[i], design_widths[i]);
+
+        hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                ARRAY_SIZE(design_widths), shaped, glyph_props, count, face, size, 1.0f, &transform, mode,
+                FALSE, FALSE, &script, NULL, NULL, NULL, 0, placements, offsets);
+        ok(hr == S_OK, "Reading design-sized upright placements returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(placements); ++i)
+            {
+                float expected = design_widths[i] / transform.m11;
+
+                ok(placements[i] == expected, "Design-sized upright placement %u/%u/%u/%u was %.8g, expected %.8g.\n",
+                        fixture, oblique, mode, i, placements[i], expected);
+            }
+    }
+
+release:
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void check_tiny_instructed_gdi_widths(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const struct
+    {
+        UINT32 fixture;
+        UINT32 characters[2];
+        float size;
+        UINT32 widths[2];
+    } cases[] =
+    {
+        {2, {'B', 'C'}, 0.125f, {0, 0}},
+        {2, {'B', 'C'}, 0.25f, {0, 0}},
+        {5, {'A', 'B'}, 1.0f, {0, 1001}},
+    };
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(cases[0].characters)];
+    INT32 advances[ARRAY_SIZE(cases[0].characters)];
+    UINT16 glyphs[ARRAY_SIZE(cases[0].characters)];
+    IDWriteFontFace *face;
+    IDWriteFontFace1 *face1;
+    unsigned int i, size, mode;
+    HRESULT hr;
+
+    for (size = 0; size < ARRAY_SIZE(cases); ++size)
+    {
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, cases[size].fixture,
+                DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating tiny instructed face %u returned %#lx.\n", size, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace_GetGlyphIndices(face, cases[size].characters, ARRAY_SIZE(glyphs), glyphs);
+        ok(hr == S_OK, "Reading tiny instructed glyph indices returned %#lx.\n", hr);
+        if (FAILED(hr))
+        {
+            IDWriteFontFace_Release(face);
+            continue;
+        }
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        if (FAILED(hr)) face1 = NULL;
+        for (mode = 0; mode < 2; ++mode)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, cases[size].size, 1.0f, NULL, mode, glyphs,
+                    ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading tiny instructed widths returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                    ok(metrics[i].advanceWidth == cases[size].widths[mode], "Tiny instructed width %u/%u/%u was %u, expected %u.\n",
+                            size, mode, i, metrics[i].advanceWidth, cases[size].widths[mode]);
+
+            if (!face1) continue;
+            hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, cases[size].size, 1.0f, NULL, mode,
+                    FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+            ok(hr == S_OK, "Reading tiny instructed advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                    ok(advances[i] == (INT32)cases[size].widths[mode], "Tiny instructed advance %u/%u/%u was %d, expected %u.\n",
+                            size, mode, i, advances[i], cases[size].widths[mode]);
+        }
+        if (face1) IDWriteFontFace1_Release(face1);
+        IDWriteFontFace_Release(face);
+    }
+}
+
+static void check_recommended_gasp_gridfit(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const struct
+    {
+        UINT32 fixture;
+        float size;
+        DWRITE_GRID_FIT_MODE expected;
+        BOOL symmetric;
+    } cases[] =
+    {
+        {2, 13.0f, DWRITE_GRID_FIT_MODE_ENABLED, TRUE},
+        {3, 13.0f, DWRITE_GRID_FIT_MODE_ENABLED, FALSE},
+        {3, 17.0f, DWRITE_GRID_FIT_MODE_DISABLED, FALSE},
+        {3, 16.25f, DWRITE_GRID_FIT_MODE_DISABLED, FALSE},
+        {4, 8.0f, DWRITE_GRID_FIT_MODE_ENABLED, TRUE},
+    };
+    IDWriteRenderingParams *params;
+    DWRITE_RENDERING_MODE1 mode;
+    DWRITE_GRID_FIT_MODE gridfit;
+    IDWriteFontFace *face;
+    IDWriteFontFace3 *face3;
+    HRESULT hr;
+    unsigned int i;
+
+    hr = IDWriteFactory_CreateCustomRenderingParams(factory, 2.2f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+            DWRITE_RENDERING_MODE_DEFAULT, &params);
+    ok(hr == S_OK, "Creating default rendering parameters returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file,
+                cases[i].fixture, DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating grid-fit fixture %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+
+        if (cases[i].symmetric)
+        {
+            DWRITE_RENDERING_MODE legacy_mode;
+
+            hr = IDWriteFontFace_GetRecommendedRenderingMode(face, cases[i].size, 1.0f,
+                    DWRITE_MEASURING_MODE_NATURAL, params, &legacy_mode);
+            ok(hr == S_OK, "Reading default legacy rendering mode %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+                ok(legacy_mode == DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                        "Default GASP legacy rendering mode %u was %u.\n", i, legacy_mode);
+        }
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace3, (void **)&face3);
+        IDWriteFontFace_Release(face);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace3_GetRecommendedRenderingMode(face3, cases[i].size, 96.0f, 96.0f, NULL, FALSE,
+                DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, DWRITE_MEASURING_MODE_NATURAL, NULL, &mode, &gridfit);
+        ok(hr == S_OK, "Reading GASP grid fit %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+            ok(gridfit == cases[i].expected, "Recommended GASP grid fit %u was %u, expected %u.\n",
+                    i, gridfit, cases[i].expected);
+        if (SUCCEEDED(hr) && cases[i].symmetric)
+            ok(mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                    "Default GASP rendering mode %u was %u.\n", i, mode);
+        IDWriteFontFace3_Release(face3);
+    }
+    IDWriteRenderingParams_Release(params);
+}
+
+static void check_recommended_gridfit_overrides(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const DWRITE_MATRIX scale = {0.5f, 0.0f, 0.0f, 2.0f, 3.0f, -5.0f};
+    static const struct
+    {
+        UINT32 fixture;
+        float size, dpi_x;
+        const DWRITE_MATRIX *transform;
+        DWRITE_RENDERING_MODE1 mode;
+        DWRITE_MEASURING_MODE measuring;
+        DWRITE_GRID_FIT_MODE requested_gridfit, expected_gridfit;
+    } cases[] =
+    {
+        {3, 13.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_OUTLINE, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_DISABLED},
+        {3, 13.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_OUTLINE, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 50.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_GDI_CLASSIC,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_DISABLED},
+        {3, 174.5f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 99.5f, 192.0f, &scale, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 100.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_ALIASED, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 100.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_GDI_CLASSIC, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 100.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_GDI_NATURAL, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {4, 174.5f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_GRID_FIT_MODE_DISABLED},
+        {4, 174.5f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+    };
+    IDWriteFactory3 *factory3;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory3, (void **)&factory3);
+    if (FAILED(hr))
+    {
+        win_skip("IDWriteFactory3 is unavailable.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        IDWriteRenderingParams3 *params;
+        DWRITE_RENDERING_MODE1 mode;
+        DWRITE_RENDERING_MODE old_mode, expected_old_mode;
+        DWRITE_GRID_FIT_MODE gridfit;
+        IDWriteFontFace *face;
+        IDWriteFontFace3 *face3;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file,
+                cases[i].fixture, DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the grid-fit override face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace3, (void **)&face3);
+        IDWriteFontFace_Release(face);
+        ok(hr == S_OK, "Querying the grid-fit override face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFactory3_CreateCustomRenderingParams(factory3, 2.2f, 1.0f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+                cases[i].mode, cases[i].requested_gridfit, &params);
+        ok(hr == S_OK, "Creating grid-fit override parameters %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            expected_old_mode = cases[i].mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED ?
+                    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC : (DWRITE_RENDERING_MODE)cases[i].mode;
+            hr = IDWriteFontFace2_GetRecommendedRenderingMode((IDWriteFontFace2 *)face3, cases[i].size, cases[i].dpi_x,
+                    96.0f, cases[i].transform, FALSE, DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, cases[i].measuring,
+                    (IDWriteRenderingParams *)params, &old_mode, &gridfit);
+            ok(hr == S_OK, "Reading the Face2 rendering override %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(old_mode == expected_old_mode, "Face2 rendering override %u was %u.\n", i, old_mode);
+                ok(gridfit == cases[i].expected_gridfit, "Face2 grid-fit override %u was %u, expected %u.\n",
+                        i, gridfit, cases[i].expected_gridfit);
+            }
+            hr = IDWriteFontFace3_GetRecommendedRenderingMode(face3, cases[i].size, cases[i].dpi_x,
+                    96.0f, cases[i].transform, FALSE, DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, cases[i].measuring,
+                    (IDWriteRenderingParams *)params, &mode, &gridfit);
+            ok(hr == S_OK, "Reading the Face3 rendering override %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(mode == cases[i].mode, "Face3 rendering override %u was %u.\n", i, mode);
+                ok(gridfit == cases[i].expected_gridfit, "Face3 grid-fit override %u was %u, expected %u.\n",
+                        i, gridfit, cases[i].expected_gridfit);
+            }
+            IDWriteRenderingParams3_Release(params);
+        }
+        IDWriteFontFace3_Release(face3);
+    }
+    IDWriteFactory3_Release(factory3);
+}
+
+static void check_recommended_gasp_orientation(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const struct
+    {
+        DWRITE_MATRIX transform;
+        float size, dpi_x, dpi_y;
+        BOOL sideways;
+        DWRITE_RENDERING_MODE1 mode;
+    } cases[] =
+    {
+        {{1.0f, 0.0f, 0x1.fffffep-17f, 1.0f, 3.0f, -5.0f},
+            13.0f, 96.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL},
+        {{1.0f, 0.0f, 0x1p-16f, 1.0f, 3.0f, -5.0f},
+            13.0f, 96.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC},
+        {{1.0f, 0x1p-17f, 0.0f, 1.0f, 3.0f, -5.0f},
+            13.0f, 192.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL},
+        {{1.0f, 0.0f, 0x1p-17f, 1.0f, 3.0f, -5.0f},
+            13.0f, 192.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC},
+        {{0.0f, 1.0f, -1.0f, 0.0f, 3.0f, -5.0f},
+            13.0f, 96.0f, 96.0f, TRUE, DWRITE_RENDERING_MODE1_NATURAL},
+        {{1.0f, 0.0f, 0.0f, 1.0f, 3.0f, -5.0f},
+            13.0f, 96.0f, 96.0f, TRUE, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC},
+        {{1.0f, 0.0f, 0.0f, 1.0f, 3.0f, -5.0f},
+            20.125f, 192.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL},
+        {{1.0f, 0.0f, 0.0f, 1.0f, 3.0f, -5.0f},
+            40.5f, 96.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC},
+    };
+    static const struct
+    {
+        float size, pixels_per_dip;
+        DWRITE_RENDERING_MODE mode;
+    } legacy_cases[] =
+    {
+        {20.125f, 2.0f, DWRITE_RENDERING_MODE_NATURAL},
+        {40.25f, 1.0f, DWRITE_RENDERING_MODE_NATURAL},
+        {40.5f, 1.0f, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC},
+    };
+    IDWriteRenderingParams *params;
+    IDWriteFontFace *face;
+    IDWriteFontFace3 *face3;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, 6,
+            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    ok(hr == S_OK, "Creating the GASP orientation fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory_CreateCustomRenderingParams(factory, 2.2f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+            DWRITE_RENDERING_MODE_DEFAULT, &params);
+    ok(hr == S_OK, "Creating default legacy GASP size parameters returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (i = 0; i < ARRAY_SIZE(legacy_cases); ++i)
+        {
+            DWRITE_RENDERING_MODE mode;
+
+            hr = IDWriteFontFace_GetRecommendedRenderingMode(face, legacy_cases[i].size, legacy_cases[i].pixels_per_dip,
+                    DWRITE_MEASURING_MODE_NATURAL, params, &mode);
+            ok(hr == S_OK, "Reading legacy GASP size mode %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+                ok(mode == legacy_cases[i].mode, "Recommended legacy GASP size mode %u was %u, expected %u.\n",
+                        i, mode, legacy_cases[i].mode);
+        }
+        IDWriteRenderingParams_Release(params);
+    }
+    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace3, (void **)&face3);
+    IDWriteFontFace_Release(face);
+    if (FAILED(hr)) return;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        DWRITE_RENDERING_MODE1 mode;
+        DWRITE_GRID_FIT_MODE gridfit;
+
+        hr = IDWriteFontFace3_GetRecommendedRenderingMode(face3, cases[i].size, cases[i].dpi_x, cases[i].dpi_y,
+                &cases[i].transform, cases[i].sideways, DWRITE_OUTLINE_THRESHOLD_ANTIALIASED,
+                DWRITE_MEASURING_MODE_NATURAL, NULL, &mode, &gridfit);
+        ok(hr == S_OK, "Reading GASP orientation case %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+            ok(mode == cases[i].mode, "Recommended GASP orientation mode %u was %u, expected %u.\n",
+                    i, mode, cases[i].mode);
+    }
+    IDWriteFontFace3_Release(face3);
+}
+
+static void test_instructed_gdi_widths(void)
+{
+    static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
+    static const struct
+    {
+        DWRITE_MATRIX transform;
+        float size;
+        DWRITE_FONT_SIMULATIONS simulations;
+        BOOL sideways, natural;
+        UINT32 widths[2][ARRAY_SIZE(characters)];
+    } cases[] =
+    {
+        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
+            {{417, 787, 360, 199}, {417, 787, 787, 161}}},
+        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 9.5f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, TRUE,
+            {{418, 835, 296, 243}, {418, 835, 835, 189}}},
+        {{0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f}, 9.5f, DWRITE_FONT_SIMULATIONS_NONE, TRUE, FALSE,
+            {{345, 819, 345, 129}, {345, 819, 819, 86}}},
+        {{1.0f, 0.0f, -0.5f, 1.75f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, TRUE, TRUE,
+            {{417, 737, 423, 146}, {417, 737, 737, 125}}},
+        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, FALSE,
+            {{607, 872, 455, 417}, {607, 872, 872, 379}}},
+        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 9.5f, DWRITE_FONT_SIMULATIONS_BOLD, TRUE, TRUE,
+            {{647, 1024, 431, 377}, {647, 1024, 1024, 323}}},
+        {{0}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, TRUE, FALSE,
+            {{439, 841, 293, 256}, {439, 841, 841, 219}}},
+        {{0}, 9.5f, DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
+            {{422, 832, 307, 243}, {422, 832, 832, 192}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_BOLD, TRUE, FALSE,
+            {{485, 941, 485, 334}, {485, 941, 941, 303}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 33.5f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
+            {{468, 758, 507, 168}, {468, 758, 758, 156}}},
+        {{0}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
+            {{439, 878, 293, 293}, {439, 878, 878, 293}}},
+        {{0}, 14.0f, DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, FALSE,
+            {{439, 878, 293, 293}, {439, 878, 878, 293}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 14.0f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, TRUE,
+            {{585, 975, 585, 390}, {585, 975, 975, 390}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 33.5f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
+            {{489, 815, 489, 245}, {489, 815, 815, 245}}},
+        {{1.46875f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f}, 14.0f, DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, FALSE,
+            {{421, 896, 219, 311}, {421, 896, 896, 238}}},
+        {{1.375f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f}, 14.0f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
+            {{713, 1189, 512, 603}, {713, 1189, 1189, 530}}},
+        {{1.25f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f}, 1638.4f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
+            {{417, 672, 506, 84}, {417, 672, 672, 84}}},
+        {{1.25f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f}, 1638.4f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
+            {{418, 673, 507, 85}, {418, 673, 673, 85}}},
+        {{2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f}, 1024.0f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, FALSE,
+            {{418, 673, 507, 85}, {418, 673, 673, 85}}},
+        {{2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f}, 1024.0f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
+            {{418, 673, 507, 85}, {418, 673, 673, 85}}},
+        {{1.25f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 1638.4f, DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
+            {{417, 672, 506, 84}, {417, 672, 672, 84}}},
+        {{0}, 0.125f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
+            {{0, 0, 0, 0}, {0, 0, 0, 0}}},
+        {{0.5f, 0.0f, 0.0f, 0.5f, -5.0f, 13.0f}, 0.75f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, TRUE,
+            {{0, 0, 0, 0}, {0, 0, 0, 0}}},
+    };
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    unsigned int i, j, simulation, fixture;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(14), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the instructed width fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the instructed width loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the instructed width fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (fixture = 0; fixture < ARRAY_SIZE(cases[0].widths); ++fixture)
+    {
+        for (simulation = 0; simulation < 4; ++simulation)
+        {
+            IDWriteFontFace1 *face1;
+            IDWriteFontFace *face;
+
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, fixture,
+                    simulation, &face);
+            ok(hr == S_OK, "Creating the instructed width face %u/%u returned %#lx.\n", fixture, simulation, hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+            ok(hr == S_OK, "Reading the instructed width glyph indices returned %#lx.\n", hr);
+            if (FAILED(hr))
+            {
+                IDWriteFontFace_Release(face);
+                continue;
+            }
+            hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+            if (FAILED(hr)) face1 = NULL;
+
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                if (cases[i].simulations != simulation) continue;
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, cases[i].size, 1.0f,
+                        cases[i].transform.m11 ? &cases[i].transform : NULL,
+                        cases[i].natural, glyphs, ARRAY_SIZE(glyphs), metrics, cases[i].sideways);
+                ok(hr == S_OK, "Reading instructed GDI widths for case %u returned %#lx.\n", i, hr);
+                if (SUCCEEDED(hr))
+                    for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                        ok(metrics[j].advanceWidth == cases[i].widths[fixture][j],
+                                "Instructed GDI width %u/%u/%u was %u, expected %u.\n", fixture, i, j,
+                                metrics[j].advanceWidth, cases[i].widths[fixture][j]);
+
+                if (face1 && !cases[i].sideways)
+                {
+                    INT32 advances[ARRAY_SIZE(characters)];
+
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, cases[i].size, 1.0f,
+                            cases[i].transform.m11 ? &cases[i].transform : NULL,
+                            cases[i].natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading instructed GDI advances for case %u returned %#lx.\n", i, hr);
+                    if (SUCCEEDED(hr))
+                        for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                            ok(advances[j] == (INT32)cases[i].widths[fixture][j],
+                                    "Instructed GDI advance %u/%u/%u was %d, expected %u.\n", fixture, i, j, advances[j],
+                                    cases[i].widths[fixture][j]);
+                }
+            }
+
+            if (face1 && (simulation == DWRITE_FONT_SIMULATIONS_OBLIQUE || simulation == DWRITE_FONT_SIMULATIONS_NONE))
+                check_design_sized_gdi_advances(factory, face, face1, glyphs, fixture,
+                        simulation == DWRITE_FONT_SIMULATIONS_OBLIQUE);
+            if (face1) IDWriteFontFace1_Release(face1);
+            IDWriteFontFace_Release(face);
+        }
+    }
+
+    check_tiny_instructed_gdi_widths(factory, file);
+    check_recommended_gasp_gridfit(factory, file);
+    check_recommended_gridfit_overrides(factory, file);
+    check_recommended_gasp_orientation(factory, file);
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void check_sheared_gdi_width(IDWriteFontFace *face, unsigned int variant, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {1.0f, 0.0f, -0.5f, 1.75f, -17.0f, 13.0f},
+    };
+    static const UINT16 glyphs[] = {1, 2, 4};
+    static const float sizes[] = {13.5f, 14.0f, 33.5f};
+    static const UINT32 widths[][2][4][3] =
+    {
+        {
+            {{611, 612, 610}, {611, 612, 610}, {611, 613, 609}, {611, 610, 610}},
+            {{685, 683, 640}, {685, 683, 640}, {710, 708, 649}, {653, 651, 627}},
+        },
+        {
+            {{607, 613, 611}, {607, 613, 611}, {607, 610, 611}, {612, 611, 611}},
+            {{759, 759, 672}, {759, 759, 672}, {809, 805, 693}, {699, 695, 646}},
+        },
+    };
+    unsigned int mode, matrix, size, i;
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    IDWriteFontFace1 *face1;
+    HRESULT hr;
+
+    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+    if (FAILED(hr)) face1 = NULL;
+
+    for (mode = 0; mode < 2; ++mode)
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+            for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+            {
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                        mode, glyphs, ARRAY_SIZE(glyphs), metrics, !!(matrix & 1));
+                ok(hr == S_OK, "Reading sheared GDI widths %u/%u/%u/%u/%u returned %#lx.\n",
+                        variant, bold, mode, matrix, size, hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].advanceWidth == widths[variant][bold][matrix][size],
+                            "Sheared GDI width %u/%u/%u/%u/%u/%u was %u, expected %u.\n", variant, bold, mode,
+                            matrix, size, i, metrics[i].advanceWidth, widths[variant][bold][matrix][size]);
+                if (face1 && !(matrix & 1))
+                {
+                    INT32 advances[ARRAY_SIZE(glyphs)];
+
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, &transforms[matrix],
+                            mode, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading upright GDI shear advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(advances[i] == (INT32)widths[variant][bold][matrix][size],
+                                    "Upright GDI shear advance %u/%u/%u/%u/%u/%u was %d, expected %u.\n",
+                                    variant, bold, mode, matrix, size, i, advances[i], widths[variant][bold][matrix][size]);
+                }
+            }
+
+    if (face1) IDWriteFontFace1_Release(face1);
+}
+
+static void check_gdi_width_grid(IDWriteFontFace *face, unsigned int variant, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.75f, 0.0f, -0.375f, 1.25f, 0.0f, 0.0f},
+        {1.0f, -0.5f, 0.0f, 1.75f, -17.0f, 13.0f},
+    };
+    static const UINT16 glyphs[] = {1, 2, 4};
+    static const float sizes[] = {13.5f, 14.0f, 33.5f};
+    static const UINT32 widths[][2][4][2][3] =
+    {
+        {
+            {
+                {{593, 643, 597}, {611, 612, 610}},
+                {{593, 643, 597}, {593, 643, 597}},
+                {{593, 571, 597}, {611, 613, 609}},
+                {{593, 612, 614}, {593, 612, 614}},
+            },
+            {
+                {{667, 714, 627}, {685, 683, 640}},
+                {{667, 714, 627}, {667, 714, 627}},
+                {{691, 667, 637}, {710, 708, 649}},
+                {{635, 653, 631}, {635, 653, 631}},
+            },
+        },
+        {
+            {
+                {{607, 585, 611}, {607, 613, 611}},
+                {{607, 585, 611}, {607, 585, 611}},
+                {{607, 585, 571}, {607, 610, 611}},
+                {{607, 585, 594}, {607, 585, 594}},
+            },
+            {
+                {{759, 731, 672}, {759, 759, 672}},
+                {{759, 731, 672}, {759, 731, 672}},
+                {{809, 780, 652}, {809, 805, 693}},
+                {{694, 669, 629}, {694, 669, 629}},
+            },
+        },
+    };
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    unsigned int matrix, natural, size, i;
+    IDWriteFontFace1 *face1;
+    HRESULT hr;
+
+    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+    if (FAILED(hr)) face1 = NULL;
+
+    for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        for (natural = 0; natural < 2; ++natural)
+            for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+            {
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                        natural, glyphs, ARRAY_SIZE(glyphs), metrics, !!(matrix & 1));
+                ok(hr == S_OK, "Reading GDI width grid %u/%u/%u/%u/%u returned %#lx.\n",
+                        variant, bold, matrix, natural, size, hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].advanceWidth == widths[variant][bold][matrix][natural][size],
+                            "GDI width grid %u/%u/%u/%u/%u/%u was %u, expected %u.\n", variant, bold, matrix, natural,
+                            size, i, metrics[i].advanceWidth, widths[variant][bold][matrix][natural][size]);
+                if (face1 && !(matrix & 1))
+                {
+                    INT32 advances[ARRAY_SIZE(glyphs)];
+
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, &transforms[matrix],
+                            natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading upright GDI shear advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(advances[i] == (INT32)widths[variant][bold][matrix][natural][size],
+                                    "Upright GDI shear advance %u/%u/%u/%u/%u/%u was %d, expected %u.\n",
+                                    variant, bold, natural, matrix, size, i, advances[i], widths[variant][bold][matrix][natural][size]);
+                }
+            }
+
+    if (face1) IDWriteFontFace1_Release(face1);
+}
+
+static void check_gdi_sheared_origin_offset(IDWriteFontFace *face, unsigned int variant)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.25f, 1.0f, 8.0f, -6.0f},
+    };
+    static const UINT16 glyphs[] = {1, 2, 4};
+    static const float sizes[] = {9.5f, 13.0f, 13.5f, 14.0f, 32.5f, 33.0f};
+    static const INT32 origins[][6][3] =
+    {
+        {{631, 736, 0}, {616, 770, 1}, {593, 741, 0}, {643, 714, 0}, {616, 739, 0}, {606, 758, 0}},
+        {{648, 648, 1}, {630, 788, 0}, {606, 758, -1}, {585, 731, -1}, {631, 757, 1}, {621, 745, 0}},
+    };
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    unsigned int mode, matrix, size, i;
+    HRESULT hr;
+
+    for (mode = 0; mode < 2; ++mode)
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+            for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+            {
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                        mode, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                ok(hr == S_OK, "Reading sheared GDI origin offsets returned %#lx.\n", hr);
+                if (FAILED(hr)) continue;
+
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].verticalOriginY == origins[variant][size][i],
+                            "Sheared GDI origin offset %u/%u/%u/%u/%u was %d, expected %d.\n",
+                            variant, mode, matrix, size, i, metrics[i].verticalOriginY, origins[variant][size][i]);
+            }
+}
+
+static void check_scaled_gdi_shear_origins(IDWriteFontFace *face, unsigned int variant)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {0.5f, 0.0f, 0.375f, 0.5f, 0.0f, 0.0f},
+        {0.5f, 0.375f, 0.0f, 0.5f, 0.0f, 0.0f},
+        {2.0f, 0.0f, -0.375f, 2.0f, 0.0f, 0.0f},
+        {2.0f, -0.375f, 0.0f, 2.0f, 0.0f, 0.0f},
+    };
+    static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
+    static const INT32 origins[][4][ARRAY_SIZE(characters)] =
+    {
+        {{632, 843, 843, 1}, {632, 842, 842, 0}, {631, 736, 736, 0}, {632, 737, 737, 0}},
+        {{433, 864, 864, 2}, {431, 862, 862, 0}, {647, 754, 754, 0}, {647, 755, 755, 0}},
+    };
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    unsigned int i, natural, matrix;
+    HRESULT hr;
+
+    hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+    ok(hr == S_OK, "Reading the scaled GDI shear glyph indices returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (natural = 0; natural < 2; ++natural)
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 9.5f, 1.0f, &transforms[matrix],
+                    natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+            ok(hr == S_OK, "Reading scaled GDI shear origins %u/%u/%u returned %#lx.\n",
+                    variant, natural, matrix, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(metrics[i].verticalOriginY == origins[variant][matrix][i],
+                        "Scaled GDI shear origin %u/%u/%u/%u was %d, expected %d.\n",
+                        variant, natural, matrix, i, metrics[i].verticalOriginY, origins[variant][matrix][i]);
+        }
+}
+
+static void check_half_design_size_sideways_shear(IDWriteFontFace *face, float upem, BOOL bold)
+{
+    static const DWRITE_MATRIX shears[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, -0.25f, 1.0f, 0.0f, 0.0f},
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    DWRITE_GLYPH_METRICS diagonal[ARRAY_SIZE(glyphs)], fitted[ARRAY_SIZE(glyphs)];
+    const float size = upem * 0.5f;
+    unsigned int natural, transform, i;
+    HRESULT hr;
+
+    for (natural = 0; natural < 2; ++natural)
+    {
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, size, 1.0f, NULL, natural,
+                glyphs, ARRAY_SIZE(glyphs), diagonal, TRUE);
+        ok(hr == S_OK, "Reading half-design-size sideways metrics returned %#lx.\n", hr);
+        if (FAILED(hr)) continue;
+
+        for (transform = 0; transform < ARRAY_SIZE(shears); ++transform)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, size, 1.0f, &shears[transform], natural,
+                    glyphs, ARRAY_SIZE(glyphs), fitted, TRUE);
+            ok(hr == S_OK, "Reading half-design-size sideways shear returned %#lx.\n", hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(abs(fitted[i].topSideBearing - diagonal[i].topSideBearing) <= 1 &&
+                        fitted[i].bottomSideBearing == diagonal[i].bottomSideBearing,
+                        "Half-design-size sideways shear %.0f/%u/%u/%u/%u was %d, %d, expected %d, %d.\n",
+                        size, bold, natural, transform, i, fitted[i].topSideBearing, fitted[i].bottomSideBearing,
+                        diagonal[i].topSideBearing, diagonal[i].bottomSideBearing);
+        }
+    }
+}
+
+static void test_sideways_gdi_bearings(void)
+{
+    static const struct sideways_bearings
+    {
+        INT32 top, bottom;
+    } expected[][3][2][3] =
+    {
+        {
+            {{{179, 607}, {-107, -333}, {167, 560}}, {{225, 510}, {-108, -333}, {196, 559}}},
+            {{{217, 556}, {-106, -333}, {182, 551}}, {{215, 541}, {-130, -305}, {179, 549}}},
+            {{{207, 555}, {-121, -317}, {171, 566}}, {{207, 555}, {-121, -317}, {171, 566}}},
+        },
+        {
+            {{{195, 536}, {-98, -341}, {98, 634}}, {{181, 582}, {-100, -341}, {141, 643}}},
+            {{{207, 538}, {-103, -331}, {166, 600}}, {{208, 549}, {-108, -333}, {167, 566}}},
+            {{{207, 555}, {-121, -317}, {171, 566}}, {{207, 555}, {-121, -317}, {171, 566}}},
+        },
+    };
+    static const struct sideways_bearings bold_expected[][2][2][3] =
+    {
+        {
+            {{{179, 679}, {-107, -333}, {167, 631}}, {{225, 569}, {-108, -333}, {196, 618}}},
+            {{{217, 586}, {-106, -333}, {182, 581}}, {{215, 565}, {-130, -305}, {179, 573}}},
+        },
+        {
+            {{{195, 683}, {-98, -341}, {98, 780}}, {{181, 703}, {-100, -341}, {141, 763}}},
+            {{{207, 600}, {-103, -331}, {166, 662}}, {{208, 599}, {-108, -333}, {167, 616}}},
+        },
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    static const float upem[] = {1000.0f, 2048.0f};
+    static const float pixels_per_dip[] = {1.0f, 1.25f};
+    unsigned int i, bold, size, scale, natural, j;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(13), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the sideways GDI bearing fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the sideways GDI bearing loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the sideways GDI bearing fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        for (bold = 0; bold < 2; ++bold)
+        {
+            unsigned int size_count = bold ? ARRAY_SIZE(bold_expected[i]) : ARRAY_SIZE(expected[i]);
+            const struct sideways_bearings (*bearings)[2][3] = bold ? bold_expected[i] : expected[i];
+            float sizes[] = {13.5f, 33.0f, upem[i]};
+            IDWriteFontFace *face;
+
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+            ok(hr == S_OK, "Creating the sideways GDI bearing face %u/%u returned %#lx.\n", i, bold, hr);
+            if (FAILED(hr)) continue;
+            for (size = 0; size < size_count; ++size)
+                for (scale = 0; scale < ARRAY_SIZE(pixels_per_dip); ++scale)
+                    for (natural = 0; natural < 2; ++natural)
+                    {
+                        DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+                        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], pixels_per_dip[scale],
+                                NULL, natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                        ok(hr == S_OK, "Reading sideways GDI metrics %u/%u/%u/%u/%u returned %#lx.\n",
+                                i, bold, size, scale, natural, hr);
+                        if (FAILED(hr)) continue;
+                        for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                        {
+                            const struct sideways_bearings *bearing = &bearings[size][scale][j];
+
+                            ok(metrics[j].topSideBearing == bearing->top && metrics[j].bottomSideBearing == bearing->bottom,
+                                    "Sideways GDI vertical bearings %u/%u/%u/%u/%u/%u were %d and %d.\n",
+                                    i, bold, size, scale, natural, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+                        }
+                    }
+            check_sideways_gdi_transformed_bearings(face, i, bold);
+            check_design_sized_sideways_shear(face, upem[i], bold);
+            if (i) check_half_design_size_sideways_shear(face, upem[i], bold);
+            check_sheared_gdi_width(face, i, bold);
+            check_gdi_width_grid(face, i, bold);
+            check_gdi_sheared_origin_offset(face, i);
+            check_scaled_gdi_shear_origins(face, i);
+            if (!i) check_sheared_sideways_gdi_origins(face, bold);
+            IDWriteFontFace_Release(face);
+        }
+        check_mixed_transform_gdi_bearings(factory, file, i);
+        check_sideways_oblique_gdi_widths(factory, file, i);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void check_composite_outline_offsets(unsigned int resource_id, const D2D1_POINT_2F expected[][4])
+{
+    static const float upem[] = {1000.0f, 2048.0f};
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i, size, pair, j;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(resource_id), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the composite outline offset fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the composite outline offset loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the composite outline offset fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(upem); ++i)
+    {
+        IDWriteFontFace *face;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the composite outline offset face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        for (size = 0; size < 2; ++size)
+        {
+            float emsize = size ? 13.5f : upem[i];
+            float scale = emsize / upem[i];
+
+            for (pair = 0; pair < ARRAY_SIZE(expected[i]); ++pair)
+            {
+                struct cff_outline_sink scaled = {{&cff_outline_vtbl}}, unscaled = {{&cff_outline_vtbl}};
+                UINT16 scaled_glyph = 2 + pair * 2, unscaled_glyph = scaled_glyph + 1;
+
+                SET_EXPECT(setfillmode);
+                hr = IDWriteFontFace_GetGlyphRunOutline(face, emsize, &scaled_glyph, NULL, NULL, 1, FALSE, FALSE,
+                        &scaled.iface);
+                ok(hr == S_OK, "Reading the scaled composite outline returned %#lx.\n", hr);
+                CHECK_CALLED(setfillmode);
+                SET_EXPECT(setfillmode);
+                hr = IDWriteFontFace_GetGlyphRunOutline(face, emsize, &unscaled_glyph, NULL, NULL, 1, FALSE, FALSE,
+                        &unscaled.iface);
+                ok(hr == S_OK, "Reading the unscaled composite outline returned %#lx.\n", hr);
+                CHECK_CALLED(setfillmode);
+                ok(scaled.count == 5 && unscaled.count == 5, "Composite outline point counts were %u and %u.\n",
+                        scaled.count, unscaled.count);
+                if (scaled.count != 5 || unscaled.count != 5) continue;
+                for (j = 0; j < scaled.count; ++j)
+                {
+                    float x = scaled.points[j].x - unscaled.points[j].x;
+                    float y = scaled.points[j].y - unscaled.points[j].y;
+
+                    ok(fabsf(x - expected[i][pair].x * scale) <= scale / 64.0f &&
+                            fabsf(y - expected[i][pair].y * scale) <= scale / 64.0f,
+                            "Composite outline offset %u/%u/%u/%u/%u was (%.6f, %.6f).\n",
+                            resource_id, i, size, pair, j, x, y);
+                }
+            }
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
+static void test_composite_outline_offsets(void)
+{
+    static const D2D1_POINT_2F expected[][4] =
+    {
+        {{-38.53125f, 9.5625f}, {38.53125f, -9.5625f}, {-38.53125f, -9.5625f}, {-25.6875f, 14.34375f}},
+        {{-68.4375f, 25.5f}, {68.4375f, -25.5f}, {-68.421875f, -25.5f}, {-68.5f, 25.5f}},
+    };
+    static const D2D1_POINT_2F rounded[][4] =
+    {
+        {{0.25f, -0.375f}, {-0.25f, 0.375f}, {0.5f, -0.5f}, {0.5f, -0.5f}},
+        {{0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, -0.5f}},
+    };
+
+    check_composite_outline_offsets(10, expected);
+    check_composite_outline_offsets(11, rounded);
+}
+
+static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        float left, top, right, bottom;
+    } expected[] =
+    {
+        {50.25f, -470.25f, 650.75f, 10.75f},
+        {50.25f, -399.75f, 449.75f, 10.25f},
+        {50.0f, -400.0f, 450.0f, 0.0f},
+    };
+    struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+    const float scale = 13.5f / 1000.0f;
+    HRESULT hr;
+
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace5_GetGlyphRunOutline(face, 13.5f, glyphs + 1, NULL, NULL, 1, FALSE, FALSE, &sink.iface);
+    ok(hr == S_OK, "Reading the fractional CFF outline %u returned %#lx.\n", variant, hr);
+    CHECK_CALLED(setfillmode);
+    ok(fabsf(sink.min.x - expected[variant].left * scale) < 0.001f &&
+            fabsf(sink.min.y - expected[variant].top * scale) < 0.001f &&
+            fabsf(sink.max.x - expected[variant].right * scale) < 0.001f &&
+            fabsf(sink.max.y - expected[variant].bottom * scale) < 0.001f,
+            "Fractional CFF outline %u has bounds (%.5f, %.5f)-(%.5f, %.5f).\n",
+            variant, sink.min.x, sink.min.y, sink.max.x, sink.max.y);
+}
+
+static void check_cff_fractional_cleartype(IDWriteFactory6 *factory, IDWriteFontFace5 *face,
+        unsigned int variant, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        float emsize;
+        RECT rect;
+        BYTE rgb[3];
+    } cases[] =
+    {
+        {127.0f, {42, -51, 43, -50}, {255, 170, 85}},
+        {80.0f, {34, -33, 35, -32}, {255, 255, 255}},
+    };
+    const FLOAT advance = 0.0f;
+    IDWriteGlyphRunAnalysis *analysis;
+    DWRITE_GLYPH_RUN run = {0};
+    BYTE rgb[3] = {0};
+    HRESULT hr;
+
+    if (variant >= ARRAY_SIZE(cases))
+        return;
+
+    run.fontFace = (IDWriteFontFace *)face;
+    run.fontEmSize = cases[variant].emsize;
+    run.glyphCount = 1;
+    run.glyphIndices = glyphs + 2;
+    run.glyphAdvances = &advance;
+    hr = IDWriteFactory3_CreateGlyphRunAnalysis((IDWriteFactory3 *)factory, &run, NULL,
+            DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED,
+            DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, -0.16666667f, -0.25f, &analysis);
+    ok(hr == S_OK, "CFF ClearType fractional analysis %u returned %#lx.\n", variant, hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1,
+            &cases[variant].rect, rgb, sizeof(rgb));
+    ok(hr == S_OK, "CFF ClearType fractional texture %u returned %#lx.\n", variant, hr);
+    ok(!memcmp(rgb, cases[variant].rgb, sizeof(rgb)), "CFF ClearType fractional coverage %u was %u/%u/%u.\n",
+            variant, rgb[0], rgb[1], rgb[2]);
+    IDWriteGlyphRunAnalysis_Release(analysis);
+}
+
+static void check_cff_extended_outline(IDWriteFontResource *resource, UINT16 glyph)
+{
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 91.6875f};
+    struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    hr = IDWriteFontResource_CreateFontFace(resource, DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+    ok(hr == S_OK, "Creating the extended CFF outline face returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace5_GetGlyphRunOutline(face, 1000.0f, &glyph, NULL, NULL, 1, FALSE, FALSE, &sink.iface);
+    ok(hr == S_OK, "Reading the extended CFF outline returned %#lx.\n", hr);
+    CHECK_CALLED(setfillmode);
+    ok(fabsf(sink.min.y + 399.91748046875f) < 1.0f / 2048.0f,
+            "CFF extended design outline top was %.8f.\n", sink.min.y);
+    IDWriteFontFace5_Release(face);
+}
+
+static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        float left, top, right, bottom;
+    } expected[] =
+    {
+        {50.25f, -490.239f, 670.739f, 10.75f},
+        {50.25f, -419.739f, 469.739f, 10.25f},
+        {50.0f, -419.989f, 469.989f, 0.0f},
+    };
+    static const float sizes[] = {1000.0f, 13.5f};
+    unsigned int i, sideways;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(sizes); ++i)
+    {
+        float scale = sizes[i] / 1000.0f;
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace5_GetGlyphRunOutline(face, sizes[i], glyphs + 1, NULL, NULL, 1,
+                    sideways, FALSE, &sink.iface);
+            ok(hr == S_OK, "Reading the bold CFF outline %u/%u/%u returned %#lx.\n", variant, i, sideways, hr);
+            CHECK_CALLED(setfillmode);
+            ok(sink.count == (variant ? 4 : 5), "Closed CFF outline %u/%u/%u has %u points.\n",
+                    variant, i, sideways, sink.count);
+            if (sideways)
+            {
+                float width = (expected[variant].bottom - expected[variant].top) * scale;
+                float height = (expected[variant].right - expected[variant].left) * scale;
+
+                ok(fabsf(sink.max.x - sink.min.x - width) < 0.02f &&
+                        fabsf(sink.max.y - sink.min.y - height) < 0.02f,
+                        "Bold CFF outline dimensions %u/%u were %.4f x %.4f, expected %.4f x %.4f.\n",
+                        variant, i, sink.max.x - sink.min.x, sink.max.y - sink.min.y, width, height);
+            }
+            else
+            {
+                ok(fabsf(sink.min.x - expected[variant].left * scale) < 0.02f &&
+                        fabsf(sink.min.y - expected[variant].top * scale) < 0.02f &&
+                        fabsf(sink.max.x - expected[variant].right * scale) < 0.02f &&
+                        fabsf(sink.max.y - expected[variant].bottom * scale) < 0.02f,
+                        "Bold CFF outline bounds %u/%u were (%.4f, %.4f)-(%.4f, %.4f).\n",
+                        variant, i, sink.min.x, sink.min.y, sink.max.x, sink.max.y);
+            }
+        }
+    }
+}
+
+static void check_cff_outline_extrema(IDWriteFactory6 *factory)
+{
+    static const struct cff_outline_point
+    {
+        UINT16 glyph;
+        unsigned int point;
+        float x, y;
+    }
+    expected[][3] =
+    {
+        {{1, 2, 721.875f, -731.875f}, {2, 5, 505.0f, -620.0f}, {2, 7, 226.875f, -246.875f}},
+        {{1, 2, 942.7734f, -741.2351f}, {2, 5, 715.7031f, -620.0f}, {2, 7, 282.9492f, -256.2351f}},
+        {{1, 2, 89.625f, 234.7649f}, {2, 5, 155.6211f, 461.0f}, {2, 7, 406.4023f, 729.7649f}},
+    };
+    IDWriteFontFace *face;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+    unsigned int style, i;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(8), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the CFF contour fixture failed.\n");
+    if (!resource) return;
+
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Reading the CFF contour fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (style = 0; style < ARRAY_SIZE(expected); ++style)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_BOLD;
+
+        if (style)
+            simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+        hr = IDWriteFactory6_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0, simulations, &face);
+        ok(hr == S_OK, "Creating the bold CFF contour face %u returned %#lx.\n", style, hr);
+        if (FAILED(hr)) continue;
+
+        for (i = 0; i < ARRAY_SIZE(expected[style]); ++i)
+        {
+            const struct cff_outline_point *want = &expected[style][i];
+            struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+            unsigned int point = want->point;
+
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace_GetGlyphRunOutline(face, 4096.0f, &want->glyph, NULL, NULL, 1, style == 2, FALSE,
+                    &sink.iface);
+            ok(hr == S_OK, "Reading the bold CFF contours %u/%u returned %#lx.\n", style, i, hr);
+            CHECK_CALLED(setfillmode);
+            ok(sink.count > point && fabsf(sink.points[point].x - want->x) < 0.02f &&
+                    fabsf(sink.points[point].y - want->y) < 0.02f,
+                    "Bold CFF contour extremum %u/%u was (%.4f, %.4f), expected (%.4f, %.4f).\n",
+                    style, i, sink.points[point].x, sink.points[point].y, want->x, want->y);
+        }
+
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+}
+
+static void check_cff_gdi_bold_oblique_limits(IDWriteFactory6 *factory)
+{
+    static const UINT16 glyphs[] = {1, 2, 3};
+    static const UINT32 widths[][ARRAY_SIZE(glyphs)] = {{0, 3378, 2112}, {0, 3478, 2174}, {0, 3261, 1956}};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    unsigned int i, j;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(15), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the CFF advance limit fixture failed.\n");
+    if (!resource) return;
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF advance limit fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (i = 0; i < ARRAY_SIZE(widths); ++i)
+    {
+        hr = IDWriteFactory6_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, &face);
+        ok(hr == S_OK, "Creating CFF advance limit face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 13.0f, 1.0f, NULL, FALSE,
+                glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+        ok(hr == S_OK, "Reading CFF advance limit metrics %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+            for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                ok(metrics[j].advanceWidth == widths[i][j], "Sideways CFF GDI width at limit %u/%u was %u, expected %u.\n",
+                        i, j, metrics[j].advanceWidth, widths[i][j]);
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+}
+
+static void test_cff_design_bounds(void)
+{
+    static const UINT16 glyphs[] = {0, 1, 2};
+    static const DWRITE_GLYPH_METRICS expected[][3] =
+    {
+        {{0, 650, 650, 0, 1000, 1000, 0}, {50, 650, -1, 75, 1200, 643, 546}, {50, 650, -1, 150, 900, 268, 621}},
+        {{0, 650, 650, 0, 1000, 1000, 0}, {50, 650, 200, 75, 1150, 664, 475}, {50, 650, 200, 150, 863, 301, 551}},
+        {{0, 650, 650, 650, 950, 300, 650}, {50, 650, 200, 250, 950, 300, 650}, {50, 650, 200, 250, 950, 300, 650}},
+    };
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    IDWriteFactory6 *factory;
+    IDWriteFontFile *file;
+    unsigned int i, j;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(7), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the CFF bounds fixture failed.\n");
+    if (!resource) return;
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the CFF bounds fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Reading the CFF bounds fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        IDWriteFontResource *font_resource;
+        IDWriteFontFace5 *face;
+
+        hr = IDWriteFactory6_CreateFontResource(factory, file, i, &font_resource);
+        ok(hr == S_OK, "Creating the CFF bounds resource %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE,
+                i == 1 ? &width : NULL, i == 1, &face);
+        ok(hr == S_OK, "Creating the CFF bounds face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+        {
+            IDWriteFontResource_Release(font_resource);
+            continue;
+        }
+
+        hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+        ok(hr == S_OK, "Reading the CFF design bounds %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+            for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+            {
+                const DWRITE_GLYPH_METRICS *want = &expected[i][j];
+
+                ok(metrics[j].leftSideBearing == want->leftSideBearing && metrics[j].rightSideBearing == want->rightSideBearing,
+                        "CFF design horizontal bounds %u/%u were %d and %d, expected %d and %d.\n",
+                        i, j, metrics[j].leftSideBearing, metrics[j].rightSideBearing,
+                        want->leftSideBearing, want->rightSideBearing);
+                ok(metrics[j].advanceHeight == want->advanceHeight && metrics[j].verticalOriginY == want->verticalOriginY &&
+                        metrics[j].topSideBearing == want->topSideBearing && metrics[j].bottomSideBearing == want->bottomSideBearing,
+                        "CFF design vertical bounds %u/%u were %u, %d, %d, %d.\n", i, j, metrics[j].advanceHeight,
+                        metrics[j].verticalOriginY, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+            }
+
+        check_cff_gdi_vertical_metrics(face, glyphs, expected[i], 0, FALSE);
+        check_cff_fractional_outline(face, i, glyphs);
+        check_cff_fractional_cleartype(factory, face, i, glyphs);
+        if (i == 1)
+            check_cff_extended_outline(font_resource, glyphs[1]);
+        IDWriteFontFace5_Release(face);
+
+        hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_BOLD,
+                i == 1 ? &width : NULL, i == 1, &face);
+        ok(hr == S_OK, "Creating the bold CFF bounds face %u returned %#lx.\n", i, hr);
+        if (i < 2)
+        {
+            check_cff_oblique_design_bearings(font_resource, i, i ? &width : NULL, glyphs);
+            check_cff_oblique_gdi_metrics(font_resource, i, i ? &width : NULL, glyphs);
+        }
+        if (SUCCEEDED(hr))
+        {
+            check_cff_bold_gdi_metrics(face, glyphs, i, FALSE);
+            check_cff_bold_outline(face, i, glyphs);
+            IDWriteFontFace5_Release(face);
+        }
+        hr = IDWriteFontResource_CreateFontFace(font_resource,
+                DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE,
+                i == 1 ? &width : NULL, i == 1, &face);
+        ok(hr == S_OK, "Creating the bold oblique CFF bounds face %u returned %#lx.\n", i, hr);
+        IDWriteFontResource_Release(font_resource);
+        if (SUCCEEDED(hr))
+        {
+            check_cff_bold_gdi_metrics(face, glyphs, i, TRUE);
+            IDWriteFontFace5_Release(face);
+        }
+    }
+    IDWriteFontFile_Release(file);
+    check_cff_outline_extrema(factory);
+    check_cff_gdi_bold_oblique_limits(factory);
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory6_Release(factory);
+}
+
+static void test_variable_glyph_advances(void)
+{
+    static const float widths[] = {75.0f, 100.0f, 125.0f};
+    static const UINT16 glyphs[] = {1, 2};
+    static const INT32 varied_advances[] = {450, 600, 750};
+    IDWriteInMemoryFontFileLoader *loader;
+    IDWriteFactory6 *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HGLOBAL data_handle;
+    const void *data;
+    DWORD size;
+    unsigned int index, i, glyph;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(2), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the advance fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+    data_handle = LoadResource(NULL, resource);
+    data = data_handle ? LockResource(data_handle) : NULL;
+    size = SizeofResource(NULL, resource);
+    ok(!!data && !!size, "Loading the advance fixture failed.\n");
+    if (!data || !size) return;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+
+    hr = IDWriteFactory6_CreateInMemoryFontFileLoader(factory, &loader);
+    ok(hr == S_OK, "Creating a memory font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+    ok(hr == S_OK, "Registering the memory font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_loader;
+    hr = IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(loader, (IDWriteFactory *)factory,
+            data, size, NULL, &file);
+    ok(hr == S_OK, "Creating the fixture reference returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (index = 0; index < 12; ++index)
+    {
+        IDWriteFontResource *font_resource;
+
+        hr = IDWriteFactory6_CreateFontResource(factory, file, index, &font_resource);
+        ok(hr == S_OK, "Opening fixture face %u returned %#lx.\n", index, hr);
+        if (FAILED(hr)) continue;
+        if (index >= 3)
+        {
+            if (index == 3)
+                check_gdi_wide_placements(factory, font_resource);
+            else if (index < 7)
+                check_sideways_advances(factory, font_resource, index - 4);
+            else if (index == 8 || index == 9)
+                check_sideways_advances(factory, font_resource, index == 8 ? 1 : 2);
+            if (index == 5 || index == 7)
+                check_nonuniform_sideways_advances(factory, font_resource, index == 7);
+            else if (index >= 10)
+            {
+                check_nonuniform_sideways_advances(factory, font_resource, index - 8);
+                check_cff_vertical_design_metrics(font_resource, index == 10);
+            }
+            IDWriteFontResource_Release(font_resource);
+            continue;
+        }
+        for (i = 0; i < ARRAY_SIZE(widths); ++i)
+        {
+            DWRITE_FONT_AXIS_VALUE axis = { DWRITE_FONT_AXIS_TAG_WIDTH, widths[i] };
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            INT32 advances[ARRAY_SIZE(glyphs)];
+            IDWriteFontFace5 *face;
+
+            hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+            ok(hr == S_OK, "Creating face %u at width %.1f returned %#lx.\n", index, widths[i], hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading design advances on face %u returned %#lx.\n", index, hr);
+            if (SUCCEEDED(hr))
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(advances[glyph] == (index ? varied_advances[i] : 600),
+                            "Face %u at width %.1f glyph %u returned design advance %d.\n",
+                            index, widths[i], glyphs[glyph], advances[glyph]);
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading design metrics on face %u returned %#lx.\n", index, hr);
+            if (SUCCEEDED(hr))
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(metrics[glyph].advanceWidth == varied_advances[i],
+                            "Face %u at width %.1f glyph %u returned metric advance %u.\n",
+                            index, widths[i], glyphs[glyph], metrics[glyph].advanceWidth);
+            IDWriteFontFace5_Release(face);
+        }
+        if (index == 2) check_gdi_bold_advances(font_resource);
+        IDWriteFontResource_Release(font_resource);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+release_loader:
+    IDWriteInMemoryFontFileLoader_Release(loader);
+release_factory:
+    IDWriteFactory6_Release(factory);
 }
 
 static void test_inmemory_file_loader(void)
@@ -10832,8 +15479,20 @@ START_TEST(font)
     test_ReadFileFragment();
     test_GetDesignGlyphMetrics();
     test_GetDesignGlyphAdvances();
+    test_variable_glyph_advances();
+    test_cff_design_bounds();
+    test_bold_design_width(DWRITE_FONT_FACE_TYPE_TRUETYPE, 3);
+    test_bold_design_width(DWRITE_FONT_FACE_TYPE_CFF, 6);
+    test_design_glyph_bearings();
+    test_zero_advance_bold_design();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
+    test_truetype_bold_outline();
+    test_composite_vertical_metrics();
+    test_variable_composite_vertical_metrics();
+    test_sideways_gdi_bearings();
+    test_instructed_gdi_widths();
+    test_composite_outline_offsets();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();
     test_GetGlyphCount();

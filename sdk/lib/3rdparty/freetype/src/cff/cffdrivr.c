@@ -553,6 +553,78 @@
   }
 
 
+#ifdef __REACTOS__
+  FT_EXPORT_DEF( FT_Bool )
+  FT_Get_CFF_Standard_Vertical_Width( FT_Face   face,
+                                     FT_UInt   glyph_index,
+                                     FT_Pos*   width,
+                                     FT_UInt*  units_per_em )
+  {
+    CFF_Font     cff;
+    CFF_SubFont  subfont;
+
+
+    if ( (FT_Module)FT_FACE_DRIVER( face ) !=
+         FT_Get_Module( FT_FACE_LIBRARY( face ), "cff" ) )
+      return FALSE;
+
+    cff = (CFF_Font)( (CFF_Face)face )->extra.data;
+    if ( !cff )
+      return FALSE;
+
+    subfont = &cff->top_font;
+    if ( cff->num_subfonts )
+    {
+      FT_Byte  fd_index;
+
+
+      if ( glyph_index && cff->top_font.font_dict.cid_registry != 0xFFFFU &&
+           cff->charset.cids )
+      {
+        glyph_index = cff_charset_cid_to_gindex( &cff->charset, glyph_index );
+        if ( !glyph_index )
+          return FALSE;
+      }
+
+      if ( glyph_index >= cff->num_glyphs )
+        return FALSE;
+
+      fd_index = cff_fd_select_get( &cff->fd_select, glyph_index );
+      if ( fd_index >= cff->num_subfonts )
+        return FALSE;
+
+      subfont = cff->subfonts[fd_index];
+    }
+
+#ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+    if ( cff->cff2 && cff->vstore.dataCount && FT_HAS_MULTIPLE_MASTERS( face ) )
+    {
+      FT_UInt    lenNDV;
+      FT_Fixed*  NDV;
+
+
+      if ( cff_get_var_blend( face, &lenNDV, NULL, &NDV, NULL ) )
+        return FALSE;
+
+      if ( cff_blend_check_vector( &subfont->blend,
+                                   subfont->private_dict.vsindex,
+                                   lenNDV,
+                                   NDV ) )
+      {
+        if ( cff_load_private_dict( cff, subfont, lenNDV, NDV ) )
+          return FALSE;
+        subfont->blend.builtBV = FALSE;
+      }
+    }
+#endif
+
+    *width        = subfont->private_dict.standard_height;
+    *units_per_em = subfont->font_dict.units_per_em;
+    return FT_BOOL( *units_per_em );
+  }
+#endif
+
+
   FT_DEFINE_SERVICE_PSINFOREC(
     cff_service_ps_info,
 
