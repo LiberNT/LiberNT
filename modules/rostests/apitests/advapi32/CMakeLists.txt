@@ -85,6 +85,7 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
+    ServiceProcessAccess.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c
