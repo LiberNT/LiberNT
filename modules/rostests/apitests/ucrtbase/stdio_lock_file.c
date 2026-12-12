@@ -7,8 +7,13 @@
 
 #include <apitest.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <io.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <windows.h>
 
 typedef struct _LOCK_THREAD_DATA
@@ -26,6 +31,25 @@ typedef struct _LOCK_THREAD_DATA
     unsigned int MainLocks;
 } LOCK_THREAD_DATA;
 
+static const char ExpectedChildTrace[] =
+    "child-start\n"
+    "tmpfile:ok\n"
+    "fixture:ok\n"
+    "events:ok\n"
+    "main-recursive:7:7\n"
+    "nolock:120:0:7:7\n"
+    "thread-create:ok\n"
+    "thread-start:0\n"
+    "acquire-call:0\n"
+    "contention-timing:258\n"
+    "acquired:0:7:7\n"
+    "released:0\n"
+    "post-lock:7:7\n"
+    "join:0\n"
+    "thread-exit:0\n"
+    "close:0\n"
+    "done\n";
+
 static unsigned long DosError(void)
 {
     unsigned long Value = 0;
@@ -37,6 +61,28 @@ static void ResetState(void)
 {
     errno = 7;
     _set_doserrno(7);
+}
+
+static void WriteTrace(int TraceFd, const char *Text)
+{
+    if (TraceFd >= 0)
+        _write(TraceFd, Text, (unsigned int)strlen(Text));
+}
+
+static void TraceFormat(int TraceFd, const char *Format, ...)
+{
+    char Text[256];
+    va_list Arguments;
+    int Length;
+
+    va_start(Arguments, Format);
+    Length = vsnprintf(Text, sizeof(Text), Format, Arguments);
+    va_end(Arguments);
+    if (Length < 0)
+        return;
+    if ((size_t)Length >= sizeof(Text))
+        Length = sizeof(Text) - 1;
+    _write(TraceFd, Text, (unsigned int)Length);
 }
 
 static DWORD WINAPI LockThreadProc(LPVOID Parameter)
@@ -78,27 +124,46 @@ static void CloseFixtureEvents(LOCK_THREAD_DATA *Data)
         CloseHandle(Data->Released);
 }
 
-static int CheckLocking(FILE *Stream)
+static void RunLockFileChild(const char *TracePath)
 {
-    LOCK_THREAD_DATA *Data = calloc(1, sizeof(*Data));
+    LOCK_THREAD_DATA *Data = NULL;
+    FILE *Stream = NULL;
     DWORD Wait;
+    DWORD ExitCode = 1;
+    int TraceFd = _open(TracePath, _O_CREAT | _O_TRUNC | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    int Error;
+    int WriteResult;
+    int FlushResult;
+    int CloseResult;
+    int EventsOk;
+    int AbandonWorker = FALSE;
+    unsigned long ThreadDosError;
 
-    ok(Data != NULL, "lock thread fixture allocation failed\n");
+    if (TraceFd < 0)
+        return;
+    WriteTrace(TraceFd, "child-start\n");
+
+    Stream = tmpfile();
+    TraceFormat(TraceFd, "tmpfile:%s\n", Stream != NULL ? "ok" : "null");
+    if (!Stream)
+        goto Done;
+
+    Data = calloc(1, sizeof(*Data));
+    TraceFormat(TraceFd, "fixture:%s\n", Data != NULL ? "ok" : "null");
     if (!Data)
-        return TRUE;
-
+        goto Done;
     Data->Stream = Stream;
+
     Data->Started = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->Contend = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->AtAcquire = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->Acquired = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->AllowUnlock = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->Released = CreateEventA(NULL, TRUE, FALSE, NULL);
-    ok(Data->Started != NULL && Data->Contend != NULL && Data->AtAcquire != NULL &&
-       Data->Acquired != NULL && Data->AllowUnlock != NULL && Data->Released != NULL,
-       "lock thread event creation failed\n");
-    if (!Data->Started || !Data->Contend || !Data->AtAcquire ||
-        !Data->Acquired || !Data->AllowUnlock || !Data->Released)
+    EventsOk = Data->Started != NULL && Data->Contend != NULL && Data->AtAcquire != NULL &&
+               Data->Acquired != NULL && Data->AllowUnlock != NULL && Data->Released != NULL;
+    TraceFormat(TraceFd, "events:%s\n", EventsOk ? "ok" : "bad");
+    if (!EventsOk)
         goto Done;
 
     ResetState();
@@ -108,55 +173,45 @@ static int CheckLocking(FILE *Stream)
     Data->MainLocks++;
     _unlock_file(Stream);
     Data->MainLocks--;
-    ok(errno == 7 && DosError() == 7,
-       "recursive lock: expected errno/doserrno 7, got %d/%lu\n", errno, DosError());
+    Error = errno;
+    ThreadDosError = DosError();
+    TraceFormat(TraceFd, "main-recursive:%d:%lu\n", Error, ThreadDosError);
 
-    ok(_fputc_nolock('x', Stream) == 'x',
-       "locked stream: fputc_nolock did not write x\n");
-    ok(_fflush_nolock(Stream) == 0,
-       "locked stream: fflush_nolock failed\n");
-    ok(errno == 7 && DosError() == 7,
-       "locked stream: nolock operations changed errno/doserrno to %d/%lu\n", errno, DosError());
+    WriteResult = _fputc_nolock('x', Stream);
+    FlushResult = _fflush_nolock(Stream);
+    Error = errno;
+    ThreadDosError = DosError();
+    TraceFormat(TraceFd, "nolock:%d:%d:%d:%lu\n", WriteResult, FlushResult, Error, ThreadDosError);
 
     Data->Thread = CreateThread(NULL, 0, LockThreadProc, Data, 0, NULL);
-    ok(Data->Thread != NULL,
-       "lock thread: CreateThread failed\n");
+    TraceFormat(TraceFd, "thread-create:%s\n", Data->Thread != NULL ? "ok" : "bad");
     if (!Data->Thread)
         goto Done;
 
     Wait = WaitForSingleObject(Data->Started, 5000);
-    ok(Wait == WAIT_OBJECT_0,
-       "lock thread: startup wait result %lu\n", Wait);
+    TraceFormat(TraceFd, "thread-start:%lu\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         goto Done;
 
     SetEvent(Data->Contend);
     Wait = WaitForSingleObject(Data->AtAcquire, 5000);
-    ok(Wait == WAIT_OBJECT_0,
-       "lock thread: acquisition-start wait result %lu\n", Wait);
+    TraceFormat(TraceFd, "acquire-call:%lu\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         goto Done;
 
     Wait = WaitForSingleObject(Data->Acquired, 50);
-    ok(Wait == WAIT_TIMEOUT,
-       "lock thread: acquired while main thread still held the lock, wait %lu\n", Wait);
+    TraceFormat(TraceFd, "contention-timing:%lu\n", Wait);
 
     _unlock_file(Stream);
     Data->MainLocks--;
     Wait = WaitForSingleObject(Data->Acquired, 5000);
-    ok(Wait == WAIT_OBJECT_0,
-       "lock thread: acquire-after-unlock wait result %lu\n", Wait);
+    TraceFormat(TraceFd, "acquired:%lu:%d:%lu\n", Wait, Data->AcquireErrno, Data->AcquireDosError);
     if (Wait != WAIT_OBJECT_0)
         goto Done;
-    ok(Data->AcquireErrno == 7,
-       "lock thread: expected errno 7 after acquire, got %d\n", Data->AcquireErrno);
-    ok(Data->AcquireDosError == 7,
-       "lock thread: expected doserrno 7 after acquire, got %lu\n", Data->AcquireDosError);
 
     SetEvent(Data->AllowUnlock);
     Wait = WaitForSingleObject(Data->Released, 5000);
-    ok(Wait == WAIT_OBJECT_0,
-       "lock thread: release wait result %lu\n", Wait);
+    TraceFormat(TraceFd, "released:%lu\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         goto Done;
 
@@ -165,54 +220,160 @@ static int CheckLocking(FILE *Stream)
     Data->MainLocks++;
     _unlock_file(Stream);
     Data->MainLocks--;
-    ok(errno == 7 && DosError() == 7,
-       "post-thread lock: expected errno/doserrno 7, got %d/%lu\n", errno, DosError());
+    Error = errno;
+    ThreadDosError = DosError();
+    TraceFormat(TraceFd, "post-lock:%d:%lu\n", Error, ThreadDosError);
 
 Done:
-    while (Data->MainLocks != 0)
+    if (Data)
     {
-        _unlock_file(Stream);
-        Data->MainLocks--;
-    }
-    if (Data->Contend)
-        SetEvent(Data->Contend);
-    if (Data->AllowUnlock)
-        SetEvent(Data->AllowUnlock);
-    if (Data->Thread)
-    {
-        Wait = WaitForSingleObject(Data->Thread, 5000);
-        ok(Wait == WAIT_OBJECT_0,
-           "lock thread: thread wait result %lu\n", Wait);
-        if (Wait != WAIT_OBJECT_0)
+        while (Data->MainLocks != 0)
         {
-            CloseHandle(Data->Thread);
-            return FALSE;
+            _unlock_file(Stream);
+            Data->MainLocks--;
         }
-        CloseHandle(Data->Thread);
+        if (Data->Contend)
+            SetEvent(Data->Contend);
+        if (Data->AllowUnlock)
+            SetEvent(Data->AllowUnlock);
+        if (Data->Thread)
+        {
+            Wait = WaitForSingleObject(Data->Thread, 5000);
+            TraceFormat(TraceFd, "join:%lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                if (GetExitCodeThread(Data->Thread, &ExitCode))
+                    TraceFormat(TraceFd, "thread-exit:%lu\n", ExitCode);
+                else
+                    TraceFormat(TraceFd, "thread-exit:bad\n");
+                CloseHandle(Data->Thread);
+            }
+            else
+            {
+                AbandonWorker = TRUE;
+                WriteTrace(TraceFd, "worker-live\n");
+            }
+        }
+        if (!AbandonWorker)
+        {
+            CloseFixtureEvents(Data);
+            free(Data);
+        }
     }
-    CloseFixtureEvents(Data);
-    free(Data);
-    return TRUE;
+    if (!AbandonWorker && Stream)
+    {
+        CloseResult = _fclose_nolock(Stream);
+        TraceFormat(TraceFd, "close:%d\n", CloseResult);
+    }
+    WriteTrace(TraceFd, "done\n");
+    _close(TraceFd);
+}
+
+START_TEST(stdio_lock_file_child)
+{
+    const char *TracePath = getenv("UCRTBASE_LOCKFILE_TRACE");
+
+    if (!TracePath)
+        return;
+    RunLockFileChild(TracePath);
+}
+
+static void RunLockFileCase(void)
+{
+    char ExePath[MAX_PATH];
+    char CommandLine[MAX_PATH * 2];
+    char TraceVar[MAX_PATH + 64];
+    char TracePath[MAX_PATH];
+    char Trace[4096] = { 0 };
+    STARTUPINFOA Startup;
+    PROCESS_INFORMATION Process;
+    SECURITY_ATTRIBUTES Security;
+    HANDLE NullHandle;
+    DWORD Length;
+    DWORD Wait = WAIT_FAILED;
+    DWORD ExitCode = 1;
+    int TraceFd;
+    int TraceLength;
+    int ChildFailed = TRUE;
+    BOOL Created;
+
+    Length = GetModuleFileNameA(NULL, ExePath, ARRAY_SIZE(ExePath));
+    ok(Length != 0 && Length < ARRAY_SIZE(ExePath),
+       "lock child: executable path length %lu\n", Length);
+    if (Length == 0 || Length >= ARRAY_SIZE(ExePath))
+        return;
+
+    GetTempPathA(ARRAY_SIZE(TracePath), TracePath);
+    Length = (DWORD)strlen(TracePath);
+    snprintf(TracePath + Length, ARRAY_SIZE(TracePath) - Length,
+             "ucrtbase-lockfile-%lu.trace", GetCurrentProcessId());
+    _unlink(TracePath);
+
+    memset(&Security, 0, sizeof(Security));
+    Security.nLength = sizeof(Security);
+    Security.bInheritHandle = TRUE;
+    NullHandle = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             &Security, OPEN_EXISTING, 0, NULL);
+    ok(NullHandle != INVALID_HANDLE_VALUE,
+       "lock child: NUL redirection handle open failed\n");
+    if (NullHandle == INVALID_HANDLE_VALUE)
+        return;
+
+    memset(&Startup, 0, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    Startup.hStdOutput = NullHandle;
+    Startup.hStdError = NullHandle;
+    memset(&Process, 0, sizeof(Process));
+    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" stdio_lock_file_child", ExePath);
+    snprintf(TraceVar, sizeof(TraceVar), "UCRTBASE_LOCKFILE_TRACE=%s", TracePath);
+    _putenv(TraceVar);
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
+    SetEnvironmentVariableA("UCRTBASE_LOCKFILE_TRACE", NULL);
+    CloseHandle(NullHandle);
+    ok(Created, "lock child: CreateProcess failed\n");
+    if (!Created)
+        return;
+
+    Wait = WaitForSingleObject(Process.hProcess, 15000);
+    ok(Wait == WAIT_OBJECT_0,
+       "lock child: process wait result %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+    {
+        TerminateProcess(Process.hProcess, 1);
+        WaitForSingleObject(Process.hProcess, 5000);
+    }
+    if (GetExitCodeProcess(Process.hProcess, &ExitCode) && Wait == WAIT_OBJECT_0 && ExitCode == 0)
+        ChildFailed = FALSE;
+    ok(!ChildFailed, "lock child: process exit %lu after wait %lu\n", ExitCode, Wait);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+
+    TraceFd = _open(TracePath, _O_RDONLY | _O_BINARY);
+    ok(TraceFd >= 0, "lock child: trace open failed\n");
+    if (TraceFd >= 0)
+    {
+        TraceLength = _read(TraceFd, Trace, sizeof(Trace) - 1);
+        _close(TraceFd);
+        if (TraceLength < 0)
+            TraceLength = 0;
+        Trace[TraceLength] = '\0';
+        ok(strstr(Trace, "contention-timing:258\n") != NULL,
+           "timing observation: worker acquisition did not complete within 50 ms while the main thread held the lock\n");
+        ok(strcmp(Trace, ExpectedChildTrace) == 0,
+           "lock child: expected trace %s, got %s\n", ExpectedChildTrace, Trace);
+    }
+    _unlink(TracePath);
 }
 
 START_TEST(stdio_lock_file)
 {
-    FILE *Stream = tmpfile();
-
-    ok(Stream != NULL,
-       "tmpfile failed\n");
-    if (Stream == NULL)
-        return;
-
     ResetState();
     _lock_file(stdout);
     _unlock_file(stdout);
     ok(errno == 7 && DosError() == 7,
        "stdout lock: expected errno/doserrno 7, got %d/%lu\n", errno, DosError());
 
-    if (CheckLocking(Stream))
-    {
-        ok(_fclose_nolock(Stream) == 0,
-           "fclose_nolock failed\n");
-    }
+    RunLockFileCase();
 }

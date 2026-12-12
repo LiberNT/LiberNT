@@ -30,6 +30,7 @@ extern void func_stdio_nolock_narrow(void);
 extern void func_stdio_nolock_wide(void);
 extern void func_stdio_nolock_fileops(void);
 extern void func_stdio_lock_file(void);
+extern void func_stdio_lock_file_child(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_lowio_create(void);
@@ -978,6 +979,7 @@ const struct test winetest_testlist[] =
     { "stdio_nolock_wide", func_stdio_nolock_wide },
     { "stdio_nolock_fileops", func_stdio_nolock_fileops },
     { "stdio_lock_file", func_stdio_lock_file },
+    { "stdio_lock_file_child", func_stdio_lock_file_child },
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
     { "stdio_stream_state", func_stdio_stream_state },
