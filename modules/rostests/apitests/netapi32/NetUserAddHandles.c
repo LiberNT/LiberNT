@@ -20,6 +20,7 @@
 #include <ndk/mmfuncs.h>
 #include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
+#include <stdlib.h>
 
 #define WARMUP_ACCOUNTS 5
 #define MEASURED_ACCOUNTS 40
@@ -48,23 +49,6 @@ static DWORD FindProcessId(PCWSTR Name)
     }
     CloseHandle(Snapshot);
     return ProcessId;
-}
-
-static BOOL EnableDebugPrivilege(VOID)
-{
-    TOKEN_PRIVILEGES Privileges;
-    HANDLE Token;
-    BOOL Enabled;
-
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &Token))
-        return FALSE;
-    Privileges.PrivilegeCount = 1;
-    Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    Enabled = LookupPrivilegeValueW(NULL, L"SeDebugPrivilege", &Privileges.Privileges[0].Luid) &&
-              AdjustTokenPrivileges(Token, FALSE, &Privileges, sizeof(Privileges), NULL, NULL) &&
-              GetLastError() == ERROR_SUCCESS;
-    CloseHandle(Token);
-    return Enabled;
 }
 
 static void RemoveStrayAccounts(VOID)
@@ -97,6 +81,9 @@ static BOOL AddAndDeleteAccount(PCWSTR Name)
     NET_API_STATUS Status;
     DWORD ParmErr = 0;
 
+    /* An interrupted earlier run can leave the same account behind */
+    NetUserDel(NULL, Name);
+
     ZeroMemory(&Info, sizeof(Info));
     Info.usri1_name = (PWSTR)Name;
     Info.usri1_password = Password;
@@ -104,6 +91,12 @@ static BOOL AddAndDeleteAccount(PCWSTR Name)
     Info.usri1_flags = UF_SCRIPT | UF_ACCOUNTDISABLE;
 
     Status = NetUserAdd(NULL, 1, (LPBYTE)&Info, &ParmErr);
+    if (Status == NERR_UserExists)
+    {
+        /* A concurrent or interrupted run can still hold the name; drop it and retry once */
+        NetUserDel(NULL, Name);
+        Status = NetUserAdd(NULL, 1, (LPBYTE)&Info, &ParmErr);
+    }
     ok(Status == NERR_Success, "NetUserAdd(%ls) returned %lu, parm %lu\n", Name, Status, ParmErr);
     if (Status != NERR_Success)
         return FALSE;
@@ -133,7 +126,7 @@ static UCHAR FindTypeIndex(PCUNICODE_STRING Name)
 }
 
 /* Count of lsass key handles, or -1 when the enumeration fails and the check must stop. */
-static LONG LsassKeyHandleCount(HANDLE Lsass, DWORD ProcessId, UCHAR KeyTypeIndex)
+static LONG LsassKeyHandleCount(DWORD ProcessId, UCHAR KeyTypeIndex)
 {
     PSYSTEM_HANDLE_INFORMATION_EX Handles = NULL;
     SIZE_T HandlesSize = 8 << 20;
@@ -171,10 +164,9 @@ static LONG LsassKeyHandleCount(HANDLE Lsass, DWORD ProcessId, UCHAR KeyTypeInde
 
 START_TEST(NetUserAddHandles)
 {
-    LARGE_INTEGER Counter;
     ULONGLONG RunId;
+    ULONG RandomHi, RandomLo;
     UNICODE_STRING KeyTypeName = RTL_CONSTANT_STRING(L"Key");
-    HANDLE Lsass;
     DWORD ProcessId;
     UCHAR KeyTypeIndex;
     LONG Reference = -1;
@@ -182,39 +174,26 @@ START_TEST(NetUserAddHandles)
     NTSTATUS Status;
     ULONG Index;
 
-    QueryPerformanceCounter(&Counter);
-    RunId = (ULONGLONG)GetTickCount64() ^ ((ULONGLONG)GetCurrentProcessId() << 32) ^
-            (ULONGLONG)Counter.QuadPart;
+    srand((unsigned)(GetTickCount() ^ GetCurrentProcessId()));
+    RandomHi = (ULONG)rand() ^ ((ULONG)rand() << 16);
+    RandomLo = (ULONG)rand() ^ ((ULONG)rand() << 16);
+    RunId = ((ULONGLONG)RandomHi << 32) | RandomLo;
 
     ProcessId = FindProcessId(L"lsass.exe");
     ok(ProcessId != 0, "lsass.exe not found\n");
     if (!ProcessId)
         return;
 
-    if (!EnableDebugPrivilege())
-    {
-        skip("The caller cannot enable SeDebugPrivilege to query lsass\n");
-        return;
-    }
-    Lsass = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
-    ok(Lsass != NULL, "OpenProcess(lsass) failed with %lu\n", GetLastError());
-    if (!Lsass)
-        return;
-
     Status = NtQueryObject(NULL, ObjectTypesInformation, TypesBuffer, sizeof(TypesBuffer), &Length);
     if (!NT_SUCCESS(Status))
     {
         skip("The object type list is not available; the check stops here\n");
-        CloseHandle(Lsass);
         return;
     }
     KeyTypeIndex = FindTypeIndex(&KeyTypeName);
     ok(KeyTypeIndex != 0, "the Key type is not in the object type list\n");
     if (KeyTypeIndex == 0)
-    {
-        CloseHandle(Lsass);
         return;
-    }
 
     RemoveStrayAccounts();
 
@@ -223,7 +202,7 @@ START_TEST(NetUserAddHandles)
         WCHAR Name[48];
         LONG Count;
 
-        swprintf(Name, ARRAYSIZE(Name), L"%s%llx-%lu", STRAY_PREFIX, RunId, Index);
+        swprintf(Name, ARRAYSIZE(Name), L"%s%08lx%02lu", STRAY_PREFIX, (ULONG)RunId, Index);
         if (!AddAndDeleteAccount(Name))
             break;
 
@@ -232,7 +211,7 @@ START_TEST(NetUserAddHandles)
             continue;
         if (Index == WARMUP_ACCOUNTS)
         {
-            Reference = LsassKeyHandleCount(Lsass, ProcessId, KeyTypeIndex);
+            Reference = LsassKeyHandleCount(ProcessId, KeyTypeIndex);
             if (Reference < 0)
             {
                 skip("The lsass handle enumeration failed; the check stops here\n");
@@ -241,7 +220,7 @@ START_TEST(NetUserAddHandles)
             continue;
         }
 
-        Count = LsassKeyHandleCount(Lsass, ProcessId, KeyTypeIndex);
+        Count = LsassKeyHandleCount(ProcessId, KeyTypeIndex);
         if (Count < 0)
         {
             skip("The lsass handle enumeration failed; the check stops here\n");
@@ -251,5 +230,4 @@ START_TEST(NetUserAddHandles)
            Count - Reference, Index - WARMUP_ACCOUNTS + 1);
     }
 
-    CloseHandle(Lsass);
 }
