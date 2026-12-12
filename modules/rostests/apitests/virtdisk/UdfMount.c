@@ -1211,13 +1211,17 @@ START_TEST(UdfMount)
     trace("section end\n");
 }
 
-static void CheckFileSystem(PCSTR What, const UCHAR *Image, ULONG Size, PCWSTR Expected)
+static void CheckFileSystem(PCSTR What, PCWSTR Path, const UCHAR *Image, ULONG Size, PCWSTR Expected)
 {
-    WCHAR Path[MAX_PATH], Root[] = L"A:\\", FileSystem[32] = L"", Letter;
+    WCHAR Root[] = L"A:\\", FileSystem[32] = L"", Letter;
     HANDLE Handle;
 
-    wsprintfW(Path, L"%lslntbridge.iso", TempDir);
-    ok(WriteImage(Path, Image, Size), "cannot write %ls\n", Path);
+    if (!WriteImage(Path, Image, Size))
+    {
+        ok(FALSE, "%s: cannot write %ls, error %lu\n", What, Path, GetLastError());
+        DeleteFileW(Path);
+        return;
+    }
     if (!MountImage(Path, &Handle, &Letter))
     {
         ok(FALSE, "%s: the image does not attach\n", What);
@@ -1239,6 +1243,7 @@ static void CheckFileSystem(PCSTR What, const UCHAR *Image, ULONG Size, PCWSTR E
 
 START_TEST(UdfBridge)
 {
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
     UCHAR *Bridge, *Iso;
     ULONG Size;
 
@@ -1247,8 +1252,19 @@ START_TEST(UdfBridge)
         ok(FALSE, "virtdisk.dll lacks an export\n");
         return;
     }
-    GetTempPathW(MAX_PATH, TempDir);
-    GetLongPathNameW(TempDir, TempDir, MAX_PATH);
+    Size = GetTempPathW(RTL_NUMBER_OF(Directory), Directory);
+    if (!Size || Size + sizeof("lntbridge4294967295\\bridge.iso") > RTL_NUMBER_OF(Directory))
+    {
+        ok(FALSE, "the temporary directory is missing or too long, length %lu\n", Size);
+        return;
+    }
+    wsprintfW(Directory + Size, L"lntbridge%lu", GetCurrentProcessId());
+    if (!CreateDirectoryW(Directory, NULL))
+    {
+        ok(FALSE, "cannot create %ls, error %lu\n", Directory, GetLastError());
+        return;
+    }
+    wsprintfW(Path, L"%ls\\bridge.iso", Directory);
 
     Bridge = BuildUdf(0x0102, TRUE, HOSTILE_NONE, &Size);
     Iso = malloc(Size);
@@ -1260,10 +1276,11 @@ START_TEST(UdfBridge)
         memset(Iso + 18 * UDF_SECTOR_SIZE, 0, 3 * UDF_SECTOR_SIZE);
 
         /* The ISO 9660 disc loads the CD file system after the UDF one, which puts it later in the queue */
-        CheckFileSystem("bridge disc", Bridge, Size, L"UDF");
-        CheckFileSystem("ISO 9660 disc", Iso, Size, L"CDFS");
-        CheckFileSystem("bridge disc after the ISO 9660 disc", Bridge, Size, L"UDF");
+        CheckFileSystem("bridge disc", Path, Bridge, Size, L"UDF");
+        CheckFileSystem("ISO 9660 disc", Path, Iso, Size, L"CDFS");
+        CheckFileSystem("bridge disc after the ISO 9660 disc", Path, Bridge, Size, L"UDF");
         free(Iso);
     }
     free(Bridge);
+    ok(RemoveDirectoryW(Directory), "cannot remove %ls, error %lu\n", Directory, GetLastError());
 }
