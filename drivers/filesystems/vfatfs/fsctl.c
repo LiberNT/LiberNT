@@ -1292,6 +1292,7 @@ VfatDismountVolume(
     /* Notify we'll dismount. Pass that point there's no reason we fail */
     FsRtlNotifyVolumeEvent(IrpContext->Stack->FileObject, FSRTL_VOLUME_DISMOUNT);
 
+    ExAcquireResourceExclusiveLite(&DeviceExt->DirResource, TRUE);
     ExAcquireResourceExclusiveLite(&DeviceExt->FatResource, TRUE);
 
     /* Flush volume & files */
@@ -1330,6 +1331,7 @@ VfatDismountVolume(
 #endif
 
     ExReleaseResourceLite(&DeviceExt->FatResource);
+    ExReleaseResourceLite(&DeviceExt->DirResource);
 
     return STATUS_SUCCESS;
 }

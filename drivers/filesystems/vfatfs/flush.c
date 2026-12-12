@@ -103,9 +103,11 @@ VfatFlushVolume(
 
     Fcb = (PVFATFCB) DeviceExt->FATFileObject->FsContext;
 
+    ExAcquireResourceExclusiveLite(&DeviceExt->DirResource, TRUE);
     ExAcquireResourceExclusiveLite(&DeviceExt->FatResource, TRUE);
     Status = VfatFlushFile(DeviceExt, Fcb);
     ExReleaseResourceLite(&DeviceExt->FatResource);
+    ExReleaseResourceLite(&DeviceExt->DirResource);
 
     /* Prepare an IRP to flush device buffers */
     Irp = IoBuildSynchronousFsdRequest(IRP_MJ_FLUSH_BUFFERS,
