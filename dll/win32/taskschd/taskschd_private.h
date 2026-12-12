@@ -30,4 +30,9 @@ HRESULT RunningTask_create(const WCHAR *path, const GUID *guid, IRunningTask **o
 
 WCHAR *get_full_path(const WCHAR *parent, const WCHAR *path);
 
+HRESULT dispatch_get_typeinfo(REFIID iid, UINT index, ITypeInfo **info);
+HRESULT dispatch_get_ids_of_names(REFIID iid, LPOLESTR *names, UINT count, DISPID *dispid);
+HRESULT dispatch_invoke(REFIID iid, IDispatch *iface, DISPID dispid, REFIID riid, WORD flags,
+                        DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr);
+
 #endif /* __WINE_TASKSCHD_PRIVATE_H__ */

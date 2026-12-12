@@ -28,6 +28,7 @@
 #include "xmllite.h"
 #include "schrpc.h"
 #include "taskexec.h"
+#include "schedule.h"
 #include "taskschd.h"
 #include "wine/debug.h"
 
@@ -946,18 +947,67 @@ HRESULT __cdecl SchRpcRename(const WCHAR *path, const WCHAR *name, DWORD flags)
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static HRESULT read_task_xml(const WCHAR *path, WCHAR **xml)
+{
+    WCHAR *full_name;
+    HRESULT hr;
+
+    full_name = get_full_name(path, NULL);
+    if (!full_name) return E_OUTOFMEMORY;
+
+    hr = read_xml(full_name, xml);
+    free(full_name);
+    return hr;
+}
+
+#endif
 HRESULT __cdecl SchRpcScheduledRuntimes(const WCHAR *path, SYSTEMTIME *start, SYSTEMTIME *end, DWORD flags,
                                         DWORD n_requested, DWORD *n_runtimes, SYSTEMTIME **runtimes)
 {
+#ifdef __REACTOS__
+    WCHAR *xml;
+    HRESULT hr;
+
+    TRACE("%s,%p,%p,%#lx,%lu,%p,%p\n", debugstr_w(path), start, end, flags,
+          n_requested, n_runtimes, runtimes);
+
+    if (!path || flags || !n_runtimes || !runtimes) return E_INVALIDARG;
+    *n_runtimes = 0;
+    *runtimes = NULL;
+
+    hr = read_task_xml(path, &xml);
+    if (hr != S_OK) return hr;
+    hr = ScheduleRuntimes(xml, start, end, n_requested, n_runtimes, runtimes);
+    free(xml);
+    return hr;
+#else
     FIXME("%s,%p,%p,%#lx,%lu,%p,%p: stub\n", debugstr_w(path), start, end, flags,
           n_requested, n_runtimes, runtimes);
     return E_NOTIMPL;
+#endif
 }
 
 HRESULT __cdecl SchRpcGetLastRunInfo(const WCHAR *path, SYSTEMTIME *last_runtime, DWORD *last_return_code)
 {
+#ifdef __REACTOS__
+    WCHAR *xml;
+    HRESULT hr;
+
+    TRACE("%s,%p,%p\n", debugstr_w(path), last_runtime, last_return_code);
+
+    hr = read_task_xml(path, &xml);
+    if (hr != S_OK) return hr;
+    free(xml);
+
+    /* FIXME: the service records no run history, so every task reports that it has not run */
+    memset(last_runtime, 0, sizeof(*last_runtime));
+    *last_return_code = SCHED_S_TASK_HAS_NOT_RUN;
+    return SCHED_S_TASK_HAS_NOT_RUN;
+#else
     FIXME("%s,%p,%p: stub\n", debugstr_w(path), last_runtime, last_return_code);
     return E_NOTIMPL;
+#endif
 }
 
 HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled, DWORD *task_state)
@@ -988,8 +1038,23 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
 
 HRESULT __cdecl SchRpcGetNumberOfMissedRuns(const WCHAR *path, DWORD *runs)
 {
+#ifdef __REACTOS__
+    WCHAR *xml;
+    HRESULT hr;
+
+    TRACE("%s,%p\n", debugstr_w(path), runs);
+
+    *runs = 0;
+    hr = read_task_xml(path, &xml);
+    if (hr != S_OK) return S_OK;
+    free(xml);
+
+    /* FIXME: the service records no run history, so no task has run or missed a run */
+    return SCHED_S_TASK_HAS_NOT_RUN;
+#else
     FIXME("%s,%p: stub\n", debugstr_w(path), runs);
     return E_NOTIMPL;
+#endif
 }
 
 HRESULT __cdecl SchRpcEnableTask(const WCHAR *path, DWORD enabled)
