@@ -284,3 +284,104 @@ START_TEST(DismountWrite)
     TestDismountWrite(Volume, Path);
     DeleteFileW(Path);
 }
+
+static BOOL
+SignalRemovalReady(_In_ PCWSTR ControlPath)
+{
+    HANDLE Control;
+    DWORD Bytes;
+    BYTE Marker = '1';
+    BOOL Written;
+
+    Control = CreateFileW(ControlPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH, NULL);
+    if (Control == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Written = WriteFile(Control, &Marker, sizeof(Marker), &Bytes, NULL) &&
+              Bytes == sizeof(Marker) && FlushFileBuffers(Control);
+    CloseHandle(Control);
+    return Written;
+}
+
+static BOOL
+TestVolumeVisible(VOID)
+{
+    WCHAR Drive[] = L"?:";
+    WCHAR Target[MAX_PATH];
+
+    Drive[0] = VolumeRoot[0];
+    return QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)) != 0;
+}
+
+START_TEST(SurpriseRemovalWrite)
+{
+    WCHAR ControlPath[MAX_PATH], Path[MAX_PATH];
+    HANDLE File;
+    DWORD Length, Bytes, Error, Attempt;
+    BYTE Block[4096] = {0x41};
+    BOOL Ready, Done, Removed = FALSE;
+
+    Length = GetEnvironmentVariableW(L"NTFS_REMOVE_CONTROL", ControlPath, ARRAYSIZE(ControlPath));
+    if (!Length || Length >= ARRAYSIZE(ControlPath) || !FindTestVolume())
+    {
+        skip("Requires a disposable NTFSTEST volume and an external removal controller.\n");
+        return;
+    }
+    if (Length < 3 || ControlPath[1] != L':' || ControlPath[2] != L'\\' || !_wcsnicmp(ControlPath, VolumeRoot, 2))
+    {
+        skip("NTFS_REMOVE_CONTROL must name an existing control file on a separate drive.\n");
+        return;
+    }
+
+    if (!GetTempFileNameW(VolumeRoot, L"rmv", 0, Path))
+    {
+        ok(0, "Creating the test file failed: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Opening the test file failed: %lu\n", GetLastError());
+        DeleteFileW(Path);
+        return;
+    }
+    Ready = WriteFile(File, Block, sizeof(Block), &Bytes, NULL) && Bytes == sizeof(Block) &&
+            FlushFileBuffers(File) && SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0;
+    ok(Ready, "Priming the cached file failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+
+    Ready = SignalRemovalReady(ControlPath);
+    ok(Ready, "Signalling removal readiness failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+    trace("Waiting for the test volume to disappear\n");
+    for (Attempt = 0; Attempt < 300; ++Attempt)
+    {
+        if (!TestVolumeVisible())
+        {
+            Removed = TRUE;
+            break;
+        }
+        Sleep(100);
+    }
+    ok(Removed, "Timed out waiting for the test volume to disappear.\n");
+    if (Removed)
+    {
+        Sleep(5000); /* Let PnP finish tearing down the removed volume. */
+        Block[0] = 0x42;
+        Bytes = 0;
+        SetLastError(ERROR_SUCCESS);
+        Done = WriteFile(File, Block, sizeof(Block), &Bytes, NULL);
+        Error = GetLastError();
+        ok(!Done, "Old handle write after removal succeeded, %lu bytes, error %lu\n", Bytes, Error);
+        ok(Bytes == 0, "Old handle write after removal reported %lu bytes\n", Bytes);
+        ok(Error == ERROR_NOT_READY, "Old handle write after removal failed with error %lu, expected %lu\n",
+           Error, (DWORD)ERROR_NOT_READY);
+    }
+Cleanup:
+    CloseHandle(File);
+    if (!Removed)
+        DeleteFileW(Path);
+}
