@@ -1528,10 +1528,7 @@ LsapSetPrivileges(
     {
         TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-        Status = LsarOpenPolicy(NULL,
-                                NULL,
-                                0,
-                                &PolicyHandle);
+        Status = LsaIOpenPolicyTrusted(&PolicyHandle);
         if (!NT_SUCCESS(Status))
             return Status;
 
@@ -1643,7 +1640,7 @@ LsapCheckLogonRights(
 
     TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-    Status = LsarOpenPolicy(NULL, NULL, 0, &PolicyHandle);
+    Status = LsaIOpenPolicyTrusted(&PolicyHandle);
     if (!NT_SUCCESS(Status))
         return Status;
 

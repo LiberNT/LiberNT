@@ -721,6 +721,93 @@ LsapCreateDbObject(IN PLSA_DB_OBJECT ParentObject,
 }
 
 
+static
+NTSTATUS
+LsapCheckDbObjectAccess(IN PLSA_DB_OBJECT DbObject,
+                        IN ACCESS_MASK DesiredAccess,
+                        OUT PACCESS_MASK GrantedAccess)
+{
+    PGENERIC_MAPPING Mapping;
+    PSECURITY_DESCRIPTOR Sd = NULL;
+    ULONG SdSize = 0;
+    HANDLE Token = NULL;
+    struct
+    {
+        PRIVILEGE_SET Set;
+        LUID_AND_ATTRIBUTES Extra;
+    } Privileges;
+    ULONG PrivilegeLength = sizeof(Privileges);
+    NTSTATUS AccessStatus;
+    NTSTATUS Status;
+
+    if (DesiredAccess == 0)
+    {
+        *GrantedAccess = 0;
+        return STATUS_SUCCESS;
+    }
+
+    switch (DbObject->ObjectType)
+    {
+        case LsaDbPolicyObject:
+            Mapping = &LsapPolicyMapping;
+            break;
+
+        case LsaDbAccountObject:
+            Mapping = &LsapAccountMapping;
+            break;
+
+        case LsaDbSecretObject:
+            Mapping = &LsapSecretMapping;
+            break;
+
+        default:
+            return STATUS_ACCESS_DENIED;
+    }
+
+    RtlMapGenericMask(&DesiredAccess, Mapping);
+
+    Status = LsapGetObjectAttribute(DbObject, L"SecDesc", NULL, &SdSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Sd = RtlAllocateHeap(RtlGetProcessHeap(), 0, SdSize);
+    if (Sd == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = LsapGetObjectAttribute(DbObject, L"SecDesc", Sd, &SdSize);
+    if (!NT_SUCCESS(Status))
+        goto done;
+
+    Status = I_RpcMapWin32Status(RpcImpersonateClient(NULL));
+    if (!NT_SUCCESS(Status))
+        goto done;
+
+    Status = NtOpenThreadToken(NtCurrentThread(), TOKEN_QUERY, TRUE, &Token);
+    RpcRevertToSelf();
+    if (!NT_SUCCESS(Status))
+        goto done;
+
+    Status = NtAccessCheck(Sd,
+                           Token,
+                           DesiredAccess,
+                           Mapping,
+                           &Privileges.Set,
+                           &PrivilegeLength,
+                           GrantedAccess,
+                           &AccessStatus);
+    if (NT_SUCCESS(Status))
+        Status = AccessStatus;
+
+done:
+    if (Token != NULL)
+        NtClose(Token);
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Sd);
+
+    return Status;
+}
+
+
 NTSTATUS
 LsapOpenDbObject(IN PLSA_DB_OBJECT ParentObject,
                  IN LPWSTR ContainerName,
@@ -824,6 +911,17 @@ LsapOpenDbObject(IN PLSA_DB_OBJECT ParentObject,
     NewObject->KeyHandle = ObjectKeyHandle;
     NewObject->ParentObject = ParentObject;
     NewObject->Trusted = Trusted;
+
+    if (!Trusted)
+    {
+        Status = LsapCheckDbObjectAccess(NewObject, DesiredAccess, &NewObject->Access);
+        if (!NT_SUCCESS(Status))
+        {
+            NtClose(ObjectKeyHandle);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, NewObject);
+            return Status;
+        }
+    }
 
     if (ParentObject != NULL)
         ParentObject->RefCount++;
