@@ -2311,10 +2311,6 @@ co_WinPosActivateEntry(PWND Window)
 {
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
-   /* Handing the foreground to the thread of a no-activate window would leave no window active */
-   if ((Window->ExStyle & WS_EX_NOACTIVATE) && Window->head.pti != pti)
-      return;
-
    if ( pti->MessageQueue->spwndActive != Window ||
         pti->MessageQueue != gpqForeground )
    {
