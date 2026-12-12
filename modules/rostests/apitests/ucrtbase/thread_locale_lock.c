@@ -14,18 +14,29 @@ typedef void (__cdecl *LOCK_LOCALES_FN)(void);
 
 static LOCK_LOCALES_FN LockLocalesFn;
 static LOCK_LOCALES_FN UnlockLocalesFn;
-static volatile LONG ChildState;
+static HANDLE ChildStartedEvent;
+static HANDLE ChildAtAcquireEvent;
+static HANDLE ChildAcquiredEvent;
+static HANDLE ChildReleasedEvent;
+static HANDLE ContendEvent;
+static HANDLE AllowUnlockEvent;
 
 static unsigned __stdcall LocaleLockThread(void *Argument)
 {
     (void)Argument;
-    InterlockedExchange(&ChildState, 1);
-    while (InterlockedCompareExchange(&ChildState, 0, 0) == 1)
-        Sleep(1);
+    SetEvent(ChildStartedEvent);
+    if (WaitForSingleObject(ContendEvent, 5000) != WAIT_OBJECT_0)
+    {
+        SetEvent(ChildReleasedEvent);
+        return 1;
+    }
+
+    SetEvent(ChildAtAcquireEvent);
     LockLocalesFn();
-    InterlockedExchange(&ChildState, 3);
+    SetEvent(ChildAcquiredEvent);
+    WaitForSingleObject(AllowUnlockEvent, 5000);
     UnlockLocalesFn();
-    InterlockedExchange(&ChildState, 4);
+    SetEvent(ChildReleasedEvent);
     return 0;
 }
 
@@ -51,10 +62,9 @@ static void CheckPreservedState(const char *Label)
 START_TEST(thread_locale_lock)
 {
     HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
-    uintptr_t Thread;
+    uintptr_t Thread = 0;
     unsigned ThreadId = 0;
-    unsigned Attempt;
-    long State;
+    unsigned MainLocks = 0;
     DWORD WaitResult;
 
     ok(Ucrtbase != NULL, "ucrtbase.dll is not loaded\n");
@@ -68,55 +78,103 @@ START_TEST(thread_locale_lock)
     if (!LockLocalesFn || !UnlockLocalesFn)
         return;
 
-    InterlockedExchange(&ChildState, 0);
+    ChildStartedEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ChildAtAcquireEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ChildAcquiredEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ChildReleasedEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ContendEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    AllowUnlockEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ok(ChildStartedEvent != NULL && ChildAtAcquireEvent != NULL &&
+       ChildAcquiredEvent != NULL && ChildReleasedEvent != NULL &&
+       ContendEvent != NULL && AllowUnlockEvent != NULL,
+       "creating locale-lock synchronization events failed with %lu\n", GetLastError());
+    if (!ChildStartedEvent || !ChildAtAcquireEvent || !ChildAcquiredEvent ||
+        !ChildReleasedEvent || !ContendEvent || !AllowUnlockEvent)
+        goto done;
+
     Thread = _beginthreadex(NULL, 0, LocaleLockThread, NULL, 0, &ThreadId);
     ok(Thread != 0, "_beginthreadex failed with errno %d\n", errno);
     ok(ThreadId != 0, "_beginthreadex returned a zero thread id\n");
     if (Thread == 0)
-        return;
+        goto done;
 
-    for (Attempt = 0; Attempt < 1000; ++Attempt)
-    {
-        State = InterlockedCompareExchange(&ChildState, 0, 0);
-        if (State != 0)
-            break;
-        Sleep(5);
-    }
-    ok(State == 1, "child initial state is %ld, expected started state 1\n", State);
+    WaitResult = WaitForSingleObject(ChildStartedEvent, 5000);
+    ok(WaitResult == WAIT_OBJECT_0,
+       "waiting for locale-lock child startup returned %lu, expected %lu\n",
+       WaitResult, (DWORD)WAIT_OBJECT_0);
+    if (WaitResult != WAIT_OBJECT_0)
+        goto done;
 
     ResetState();
     LockLocalesFn();
+    MainLocks++;
     CheckPreservedState("first lock");
 
     ResetState();
     LockLocalesFn();
+    MainLocks++;
     CheckPreservedState("recursive lock");
 
-    InterlockedExchange(&ChildState, 2);
-    Sleep(100);
-    State = InterlockedCompareExchange(&ChildState, 0, 0);
-    ok(State == 2, "child state while locked is %ld, expected blocked state 2\n", State);
-
-    ResetState();
-    UnlockLocalesFn();
-    CheckPreservedState("first unlock");
-    Sleep(100);
-    State = InterlockedCompareExchange(&ChildState, 0, 0);
-    ok(State == 2, "child state after one unlock is %ld, expected still blocked state 2\n", State);
-
-    ResetState();
-    UnlockLocalesFn();
-    CheckPreservedState("final unlock");
-
-    WaitResult = WaitForSingleObject((HANDLE)Thread, 5000);
+    SetEvent(ContendEvent);
+    WaitResult = WaitForSingleObject(ChildAtAcquireEvent, 5000);
     ok(WaitResult == WAIT_OBJECT_0,
-       "waiting for the locale-lock child returned %lu, expected %lu\n",
+       "waiting for locale-lock child acquisition returned %lu, expected %lu\n",
        WaitResult, (DWORD)WAIT_OBJECT_0);
     if (WaitResult != WAIT_OBJECT_0)
-        TerminateThread((HANDLE)Thread, 99);
-    ok(CloseHandle((HANDLE)Thread) != 0,
-       "closing the locale-lock child handle failed\n");
+        goto done;
 
-    State = InterlockedCompareExchange(&ChildState, 0, 0);
-    ok(State == 4, "final child state is %ld, expected released state 4\n", State);
+    ResetState();
+    UnlockLocalesFn();
+    MainLocks--;
+    CheckPreservedState("first unlock");
+    WaitResult = WaitForSingleObject(ChildAcquiredEvent, 50);
+    ok(WaitResult == WAIT_TIMEOUT,
+       "child acquisition during contention returned %lu, expected %lu\n",
+       WaitResult, (DWORD)WAIT_TIMEOUT);
+
+    ResetState();
+    UnlockLocalesFn();
+    MainLocks--;
+    CheckPreservedState("final unlock");
+
+    WaitResult = WaitForSingleObject(ChildAcquiredEvent, 5000);
+    ok(WaitResult == WAIT_OBJECT_0,
+       "waiting for contended locale-lock acquisition returned %lu, expected %lu\n",
+       WaitResult, (DWORD)WAIT_OBJECT_0);
+    SetEvent(AllowUnlockEvent);
+
+    WaitResult = WaitForSingleObject(ChildReleasedEvent, 5000);
+    ok(WaitResult == WAIT_OBJECT_0,
+       "waiting for locale-lock child release returned %lu, expected %lu\n",
+       WaitResult, (DWORD)WAIT_OBJECT_0);
+
+done:
+    while (MainLocks != 0)
+    {
+        UnlockLocalesFn();
+        MainLocks--;
+    }
+    SetEvent(ContendEvent);
+    SetEvent(AllowUnlockEvent);
+    if (Thread != 0)
+    {
+        WaitResult = WaitForSingleObject((HANDLE)Thread, 5000);
+        ok(WaitResult == WAIT_OBJECT_0,
+           "waiting for the locale-lock child returned %lu, expected %lu\n",
+           WaitResult, (DWORD)WAIT_OBJECT_0);
+        ok(CloseHandle((HANDLE)Thread) != 0,
+           "closing the locale-lock child handle failed\n");
+    }
+    if (ChildStartedEvent)
+        CloseHandle(ChildStartedEvent);
+    if (ChildAtAcquireEvent)
+        CloseHandle(ChildAtAcquireEvent);
+    if (ChildAcquiredEvent)
+        CloseHandle(ChildAcquiredEvent);
+    if (ChildReleasedEvent)
+        CloseHandle(ChildReleasedEvent);
+    if (ContendEvent)
+        CloseHandle(ContendEvent);
+    if (AllowUnlockEvent)
+        CloseHandle(AllowUnlockEvent);
 }
