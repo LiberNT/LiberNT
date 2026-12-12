@@ -334,7 +334,10 @@ AddThemeMode(PageBuilder &page, const std::vector<std::wstring> &Names)
 
     if (!pMode || pMode(FALSE, Light, _countof(Light)) != S_OK || pMode(TRUE, Dark, _countof(Dark)) != S_OK)
         return;
-    std::vector<std::wstring> Ids = { Light, Dark };
+    std::vector<std::wstring> Ids;
+
+    Ids.push_back(Light);
+    Ids.push_back(Dark);
 
     page.Choice(Str(IDS_THEME_MODE), std::wstring(), L"dark_theme_20_regular", Names,
                 !lstrcmpiW(ThemeSelection(LNT_THEME_VALUE_GLOBAL).c_str(), Dark) ? 1 : 0,
