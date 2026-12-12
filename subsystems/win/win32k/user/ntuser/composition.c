@@ -4989,47 +4989,52 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         /* A publication alone replaces only the client layer; the frame,
          * shadow and placement it is composed with are unchanged. A resized
          * or moved client layer also uncovers base pixels. */
-        if (wasDamaged && DxPending && !EntryDamaged && !BackingChanged &&
-            !(Held && e->Redirect.FrontScaled) &&
-            e->Redirect.DxFrameWidth == e->Redirect.DxInfo.Width &&
-            e->Redirect.DxFrameHeight == e->Redirect.DxInfo.Height &&
-            e->Redirect.DxFrameClientX == e->Redirect.DxClientX &&
-            e->Redirect.DxFrameClientY == e->Redirect.DxClientY)
         {
-            RECTL Bounds;
+            ULONG DxDrawWidth = e->Redirect.DxDrawWidth ? e->Redirect.DxDrawWidth : e->Redirect.DxInfo.Width;
+            ULONG DxDrawHeight = e->Redirect.DxDrawHeight ? e->Redirect.DxDrawHeight : e->Redirect.DxInfo.Height;
 
-            Bounds.left = Shown.left + e->Redirect.DxClientX;
-            Bounds.top = Shown.top + e->Redirect.DxClientY;
-            Bounds.right = Bounds.left + (LONG)e->Redirect.DxInfo.Width;
-            Bounds.bottom = Bounds.top + (LONG)e->Redirect.DxInfo.Height;
-            RECTL_bUnionRect(&rcContent, &rcContent, &Bounds);
-        }
-        else if (wasDamaged)
-        {
-            RECTL Bounds = Shown;
-            PRECTL Damage = &rcDmg;
-
-            /* BACK->FRONT already records the exact pixels published. A small
-             * GDI update must not invalidate its entire top-level window.
-             * Position/metadata damage is accumulated independently above;
-             * DX publications still cover the complete client layer. */
-            if (BackingChanged && !DxPending)
+            if (wasDamaged && DxPending && !EntryDamaged && !BackingChanged &&
+                !(Held && e->Redirect.FrontScaled) &&
+                e->Redirect.DxFrameWidth == DxDrawWidth &&
+                e->Redirect.DxFrameHeight == DxDrawHeight &&
+                e->Redirect.DxFrameClientX == e->Redirect.DxClientX &&
+                e->Redirect.DxFrameClientY == e->Redirect.DxClientY)
             {
-                Bounds = e->Redirect.BaseDirtyRect;
-                /* Only a whole new front can show a window whose shadow is not composed yet. */
-                if (Bounds.left > 0 || Bounds.top > 0 ||
-                    Bounds.right < e->Redirect.FrontCx || Bounds.bottom < e->Redirect.FrontCy)
-                    Damage = &rcContent;
-                RECTL_vOffsetRect(&Bounds, w->rcWindow.left, w->rcWindow.top);
+                RECTL Bounds;
+
+                Bounds.left = Shown.left + e->Redirect.DxClientX;
+                Bounds.top = Shown.top + e->Redirect.DxClientY;
+                Bounds.right = Bounds.left + (LONG)DxDrawWidth;
+                Bounds.bottom = Bounds.top + (LONG)DxDrawHeight;
+                RECTL_bUnionRect(&rcContent, &rcContent, &Bounds);
             }
-            RECTL_bUnionRect(Damage, Damage, &Bounds);
-        }
-        if (wasDamaged)
-        {
-            e->Redirect.DxFrameWidth = e->Redirect.DxInfo.Width;
-            e->Redirect.DxFrameHeight = e->Redirect.DxInfo.Height;
-            e->Redirect.DxFrameClientX = e->Redirect.DxClientX;
-            e->Redirect.DxFrameClientY = e->Redirect.DxClientY;
+            else if (wasDamaged)
+            {
+                RECTL Bounds = Shown;
+                PRECTL Damage = &rcDmg;
+
+                /* BACK->FRONT already records the exact pixels published. A small
+                 * GDI update must not invalidate its entire top-level window.
+                 * Position/metadata damage is accumulated independently above;
+                 * DX publications still cover the complete client layer. */
+                if (BackingChanged && !DxPending)
+                {
+                    Bounds = e->Redirect.BaseDirtyRect;
+                    /* Only a whole new front can show a window whose shadow is not composed yet. */
+                    if (Bounds.left > 0 || Bounds.top > 0 ||
+                        Bounds.right < e->Redirect.FrontCx || Bounds.bottom < e->Redirect.FrontCy)
+                        Damage = &rcContent;
+                    RECTL_vOffsetRect(&Bounds, w->rcWindow.left, w->rcWindow.top);
+                }
+                RECTL_bUnionRect(Damage, Damage, &Bounds);
+            }
+            if (wasDamaged)
+            {
+                e->Redirect.DxFrameWidth = DxDrawWidth;
+                e->Redirect.DxFrameHeight = DxDrawHeight;
+                e->Redirect.DxFrameClientX = e->Redirect.DxClientX;
+                e->Redirect.DxFrameClientY = e->Redirect.DxClientY;
+            }
         }
     }
 
