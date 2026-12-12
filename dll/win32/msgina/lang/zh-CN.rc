@@ -41,7 +41,7 @@ BEGIN
     IDS_LOGONUI_DISABLED "此账户已被禁用。"
     IDS_LOGONUI_LOCKED_OUT "此账户已被锁定。请稍后重试或联系管理员。"
     IDS_LOGONUI_ACCOUNT_EXPIRED "此账户已过期。"
-    IDS_LOGONUI_LOGON_HOURS "此账户当前无法登录。"
+    IDS_LOGONUI_LOGON_HOURS "此账户无法在此时间段登录。"
     IDS_LOGONUI_WORKSTATION "此账户无法在此设备上登录。"
     IDS_LOGONUI_RESTRICTION "此账户当前无法登录。"
     IDS_LOGONUI_FAILED "登录失败。请重试。"
