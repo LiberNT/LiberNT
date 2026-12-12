@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test TdhGetEventMapInformation parameter checks and an event without a schema
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
@@ -28,10 +28,10 @@ START_TEST(TdhEventMap)
     Event.EventHeader.ProviderId = UnregisteredProvider;
     Event.EventHeader.EventDescriptor.Id = 1;
 
-    Size = 0xCCCC;
+    Size = sizeof(Buffer);
     FillMemory(Buffer, sizeof(Buffer), 0xA5);
     ok_long(TdhGetEventMapInformation(&Event, L"NoSuchMap", (PEVENT_MAP_INFO)Buffer, &Size), ERROR_NOT_FOUND);
-    ok_long(Size, 0xCCCC);
+    ok_long(Size, sizeof(Buffer));
     for (i = 0; i < sizeof(Buffer); i++)
         ok_hex(Buffer[i], 0xA5);
 
@@ -49,10 +49,10 @@ START_TEST(TdhEventMap)
     ok_long(TdhGetEventMapInformation(&Event, L"NoSuchMap", NULL, &Size), ERROR_INVALID_PARAMETER);
     ok_long(Size, 1);
 
-    Size = 0xCCCC;
+    Size = sizeof(Buffer);
     ok_long(TdhGetEventMapInformation(NULL, L"NoSuchMap", (PEVENT_MAP_INFO)Buffer, &Size), ERROR_INVALID_PARAMETER);
     ok_long(TdhGetEventMapInformation(&Event, NULL, (PEVENT_MAP_INFO)Buffer, &Size), ERROR_INVALID_PARAMETER);
     ok_long(TdhGetEventMapInformation(&Event, L"NoSuchMap", (PEVENT_MAP_INFO)Buffer, NULL), ERROR_INVALID_PARAMETER);
     ok_long(TdhGetEventMapInformation(&Event, L"", (PEVENT_MAP_INFO)Buffer, &Size), ERROR_NOT_FOUND);
-    ok_long(Size, 0xCCCC);
+    ok_long(Size, sizeof(Buffer));
 }
