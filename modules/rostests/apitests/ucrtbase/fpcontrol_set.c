@@ -9,6 +9,12 @@
 #include <errno.h>
 #include <float.h>
 
+#if defined(_M_IX86)
+#define ALL_SUPPORTED_CONTROL_MASK (_MCW_EM | _MCW_RC | _MCW_PC | _MCW_IC | _MCW_DN)
+#else
+#define ALL_SUPPORTED_CONTROL_MASK 0xffffffffu
+#endif
+
 typedef unsigned int (__cdecl *PFN_CONTROLFP)(unsigned int, unsigned int);
 typedef void (__cdecl *PFN_SET_CONTROLFP)(unsigned int, unsigned int);
 typedef void (__cdecl *PFN_FPRESET)(void);
@@ -70,8 +76,8 @@ START_TEST(fpcontrol_set)
     } Cases[] =
     {
         { 0, 0 },
-        { 0, 0xffffffff },
-        { 0xffffffff, 0xffffffff },
+        { 0, ALL_SUPPORTED_CONTROL_MASK },
+        { 0xffffffff, ALL_SUPPORTED_CONTROL_MASK },
         { _RC_CHOP, _MCW_RC },
         { _RC_UP, _MCW_RC },
         { _EM_OVERFLOW | _EM_ZERODIVIDE, _MCW_EM },
