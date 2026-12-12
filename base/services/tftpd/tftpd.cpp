@@ -2531,7 +2531,10 @@ void getInterfaces(data1 *network)
 
     if (WSAIoctl(sd, SIO_GET_INTERFACE_LIST, 0, 0, &InterfaceList,
                  sizeof(InterfaceList), &nBytesReturned, 0, 0) == SOCKET_ERROR)
+    {
+        closesocket(sd);
         return ;
+    }
 
     int nNumInterfaces = nBytesReturned / sizeof(INTERFACE_INFO);
 
