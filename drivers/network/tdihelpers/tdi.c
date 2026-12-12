@@ -891,7 +891,8 @@ NTSTATUS TdiSetInformationEx(
     SetInfo->ID.toi_type = Type;
     SetInfo->ID.toi_id = Id;
     SetInfo->BufferSize = InputLength;
-    RtlCopyMemory(SetInfo->Buffer, InputBuffer, InputLength);
+    if (InputLength != 0)
+        RtlCopyMemory(SetInfo->Buffer, InputBuffer, InputLength);
 
     Status = TdiQueryDeviceControl(FileObject, IOCTL_TCP_SET_INFORMATION_EX, SetInfo, Length, NULL, 0, &Returned);
     ExFreePoolWithTag(SetInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
