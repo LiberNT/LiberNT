@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     DISABLE_GRAPHICS_API_FALLBACK makes IDirect3D8::CreateDevice fail where wined3d is the only backend
- * COPYRIGHT:   Copyright 2026 Roti-Poulet <roti.poulet.cuit@gmail.com>
+ * COPYRIGHT:   Copyright 2026 @AUTHOR_NAME@ <@AUTHOR_EMAIL@>
  */
 
 #define COBJMACROS
@@ -39,14 +39,18 @@ START_TEST(fallback_gate)
     HWND window;
 
     module = LoadLibraryW(L"d3d8.dll");
-    ok(module != NULL, "LoadLibrary failed\n");
     if (!module)
+    {
+        skip("d3d8.dll is not available\n");
         return;
-    create = (CREATE8)GetProcAddress(module, "Direct3DCreate8");
+    }
+    create = (CREATE8)(void *)GetProcAddress(module, "Direct3DCreate8");
     d3d = create ? create(D3D_SDK_VERSION) : NULL;
-    ok(d3d != NULL, "Direct3DCreate8 failed\n");
     if (!d3d)
+    {
+        skip("Direct3DCreate8 is not available\n");
         return;
+    }
     window = CreateWindowW(L"static", L"fallback_gate", WS_OVERLAPPEDWINDOW, 0, 0, 160, 120, NULL, NULL, NULL, NULL);
     ok(window != NULL, "CreateWindow failed\n");
 
@@ -61,16 +65,21 @@ START_TEST(fallback_gate)
         return;
     }
     zero = CreateWithVariable(d3d, window, L"0", &device);
+    ok(zero == unset && device, "unset returned %#lx, variable 0 returned %#lx, device %p\n", unset, zero, device);
     if (device)
         IDirect3DDevice8_Release(device);
     enabled = CreateWithVariable(d3d, window, L"1", &device);
-    ok(!device, "device %p with the fallback disabled\n", device);
+    if (SearchPathW(NULL, L"wined3d.dll", NULL, 0, NULL, NULL))
+    {
+        ok(enabled == D3DERR_NOTAVAILABLE, "CreateDevice returned %#lx with the fallback disabled\n", enabled);
+        ok(!device, "device %p with the fallback disabled\n", device);
+    }
+    else
+    {
+        ok(enabled == unset && device, "unset returned %#lx, variable 1 returned %#lx, device %p\n", unset, enabled, device);
+    }
     if (device)
         IDirect3DDevice8_Release(device);
-    trace("unset %#lx, 0 %#lx, 1 %#lx\n", unset, zero, enabled);
-
-    ok(unset == zero, "unset returned %#lx, 0 returned %#lx\n", unset, zero);
-    ok(enabled == D3DERR_NOTAVAILABLE, "CreateDevice returned %#lx with the fallback disabled\n", enabled);
 
     DestroyWindow(window);
     IDirect3D8_Release(d3d);

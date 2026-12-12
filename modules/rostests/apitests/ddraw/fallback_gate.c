@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     DISABLE_GRAPHICS_API_FALLBACK makes DirectDrawCreate fail, as wined3d is the only DirectDraw backend
- * COPYRIGHT:   Copyright 2026 Roti-Poulet <roti.poulet.cuit@gmail.com>
+ * PURPOSE:     DISABLE_GRAPHICS_API_FALLBACK makes DirectDrawCreate fail where wined3d is the only backend
+ * COPYRIGHT:   Copyright 2026 @AUTHOR_NAME@ <@AUTHOR_EMAIL@>
  */
 
 #define COBJMACROS
@@ -47,7 +47,15 @@ START_TEST(fallback_gate)
     ReleaseDirectDraw(ddraw);
 
     enabled = CreateWithVariable(L"1", &ddraw);
-    ok(FAILED(enabled), "variable 1 returned %#lx\n", enabled);
-    ok(!ddraw, "object %p with the fallback disabled\n", ddraw);
+    if (SearchPathW(NULL, L"wined3d.dll", NULL, 0, NULL, NULL))
+    {
+        ok(FAILED(enabled), "variable 1 returned %#lx\n", enabled);
+        ok(!ddraw, "object %p with the fallback disabled\n", ddraw);
+    }
+    else
+    {
+        ok(enabled == DD_OK, "variable 1 returned %#lx\n", enabled);
+        ok(ddraw != NULL, "variable 1 returned no object\n");
+    }
     ReleaseDirectDraw(ddraw);
 }

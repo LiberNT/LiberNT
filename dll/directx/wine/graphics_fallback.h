@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT Direct3D runtimes
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     DISABLE_GRAPHICS_API_FALLBACK: turn off the wined3d and vkd3d fallback
- * COPYRIGHT:   Copyright 2026 Roti-Poulet <roti.poulet.cuit@gmail.com>
+ * COPYRIGHT:   Copyright 2026 @AUTHOR_NAME@ <@AUTHOR_EMAIL@>
  */
 
 #ifndef _LIBERNT_GRAPHICS_FALLBACK_H
