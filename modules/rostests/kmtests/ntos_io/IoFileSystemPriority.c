@@ -6,6 +6,7 @@
  */
 
 #include <kmt_test.h>
+#include <ntstrsafe.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -37,6 +38,8 @@ START_TEST(IoFileSystemPriority)
     static const BOOLEAN LowPriority[] = { TRUE, FALSE, TRUE, FALSE, TRUE };
     static const ULONG Expected[] = { 3, 2, 4, 1, 5 };
     NTSTATUS Status;
+    UNICODE_STRING Name;
+    WCHAR Buffer[48];
     ULONG Index, Count;
 
     C_ASSERT(RTL_NUMBER_OF(LowPriority) == RTL_NUMBER_OF(TestDevices));
@@ -46,7 +49,11 @@ START_TEST(IoFileSystemPriority)
     RtlZeroMemory(TestPosition, sizeof(TestPosition));
     for (Count = 0; Count < RTL_NUMBER_OF(TestDevices); Count++)
     {
-        Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_TAPE_FILE_SYSTEM, 0, FALSE, &TestDevices[Count]);
+        Status = RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\Device\\KmtFileSystemPriority%lu", Count);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        RtlInitUnicodeString(&Name, Buffer);
+        Status = IoCreateDevice(KmtDriverObject, 0, &Name, FILE_DEVICE_CD_ROM_FILE_SYSTEM, 0, FALSE,
+                                &TestDevices[Count]);
         ok_eq_hex(Status, STATUS_SUCCESS);
         if (!NT_SUCCESS(Status))
             break;
