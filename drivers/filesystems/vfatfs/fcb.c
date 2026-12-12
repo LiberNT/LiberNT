@@ -656,6 +656,9 @@ vfatMakeRootFCB(
     ASSERT(pVCB->RootFcb == NULL);
 
     FCB = vfatNewFCB(pVCB, &NameU);
+    if (FCB == NULL)
+        return NULL;
+
     if (vfatVolumeIsFatX(pVCB))
     {
         memset(FCB->entry.FatX.Filename, ' ', 42);
@@ -739,6 +742,11 @@ vfatMakeFCBFromDirEntry(
     }
 
     rcFCB = vfatNewFCB(vcb, &NameU);
+    if (rcFCB == NULL)
+    {
+        ExFreePoolWithTag(NameU.Buffer, TAG_FCB);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     vfatInitFCBFromDirEntry(vcb, directoryFCB, rcFCB, DirContext);
 
     rcFCB->RefCount = 1;
@@ -917,7 +925,7 @@ vfatGetFCBForFile(
             *pFCB = FCB;
             *pParentFCB = NULL;
 
-            return (FCB != NULL) ? STATUS_SUCCESS : STATUS_OBJECT_PATH_NOT_FOUND;
+            return (FCB != NULL) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
         }
 
         /* Check for an existing FCB */
@@ -968,6 +976,12 @@ vfatGetFCBForFile(
         if (FCB == NULL)
         {
             FCB = vfatOpenRootFCB(pVCB);
+            if (FCB == NULL)
+            {
+                *pParentFCB = NULL;
+                *pFCB = NULL;
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
             curr = FileNameU.Buffer;
         }
 

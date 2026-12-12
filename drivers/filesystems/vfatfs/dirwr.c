@@ -409,8 +409,8 @@ FATAddEntry(
     IN UCHAR ReqAttr,
     IN PVFAT_MOVE_CONTEXT MoveContext)
 {
-    PVOID Context = NULL;
-    PFAT_DIR_ENTRY pFatEntry;
+    PVOID Context = NULL, SecondContext = NULL;
+    PFAT_DIR_ENTRY pFatEntry, pSecondEntry = NULL;
     slot *pSlots;
     USHORT nbSlots = 0, j;
     PUCHAR Buffer;
@@ -423,7 +423,7 @@ FATAddEntry(
     ULONG CurrentCluster;
     LARGE_INTEGER SystemTime, FileOffset;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG size;
+    ULONG size = 0;
     long i;
 
     OEM_STRING NameA;
@@ -702,20 +702,56 @@ FATAddEntry(
     i = DeviceExt->FatInfo.BytesPerCluster / sizeof(FAT_DIR_ENTRY);
     FileOffset.u.HighPart = 0;
     FileOffset.u.LowPart = DirContext.StartIndex * sizeof(FAT_DIR_ENTRY);
-    if (DirContext.StartIndex / i == DirContext.DirIndex / i)
+    if (DirContext.StartIndex / i != DirContext.DirIndex / i)
     {
-        /* one cluster */
-        _SEH2_TRY
+        /* two clusters */
+        size = DeviceExt->FatInfo.BytesPerCluster -
+               (DirContext.StartIndex * sizeof(FAT_DIR_ENTRY)) % DeviceExt->FatInfo.BytesPerCluster;
+    }
+    Status = STATUS_SUCCESS;
+    _SEH2_TRY
+    {
+        CcPinRead(ParentFcb->FileObject, &FileOffset, size ? size : nbSlots * sizeof(FAT_DIR_ENTRY), PIN_WAIT, &Context, (PVOID*)&pFatEntry);
+        if (size)
         {
-            CcPinRead(ParentFcb->FileObject, &FileOffset, nbSlots * sizeof(FAT_DIR_ENTRY), PIN_WAIT, &Context, (PVOID*)&pFatEntry);
+            FileOffset.u.LowPart += size;
+            CcPinRead(ParentFcb->FileObject, &FileOffset, nbSlots * sizeof(FAT_DIR_ENTRY) - size, PIN_WAIT, &SecondContext, (PVOID*)&pSecondEntry);
         }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            ExFreePoolWithTag(Buffer, TAG_DIRENT);
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
 
+    if (NT_SUCCESS(Status) && MoveContext == NULL)
+    {
+        Status = vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        if (SecondContext != NULL)
+        {
+            CcUnpinData(SecondContext);
+        }
+        if (Context != NULL)
+        {
+            CcUnpinData(Context);
+        }
+        if (IsDirectory && MoveContext == NULL)
+        {
+            WriteCluster(DeviceExt, CurrentCluster, 0);
+            if (DeviceExt->FatInfo.FatType == FAT32)
+            {
+                FAT32UpdateFreeClustersCount(DeviceExt);
+            }
+        }
+        ExFreePoolWithTag(Buffer, TAG_DIRENT);
+        return Status;
+    }
+
+    if (SecondContext == NULL)
+    {
         if (nbSlots > 1)
         {
             RtlCopyMemory(pFatEntry, Buffer, (nbSlots - 1) * sizeof(FAT_DIR_ENTRY));
@@ -724,39 +760,15 @@ FATAddEntry(
     }
     else
     {
-        /* two clusters */
-        size = DeviceExt->FatInfo.BytesPerCluster -
-               (DirContext.StartIndex * sizeof(FAT_DIR_ENTRY)) % DeviceExt->FatInfo.BytesPerCluster;
         i = size / sizeof(FAT_DIR_ENTRY);
-        _SEH2_TRY
-        {
-            CcPinRead(ParentFcb->FileObject, &FileOffset, size, PIN_WAIT, &Context, (PVOID*)&pFatEntry);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            ExFreePoolWithTag(Buffer, TAG_DIRENT);
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
         RtlCopyMemory(pFatEntry, Buffer, size);
-        CcSetDirtyPinnedData(Context, NULL);
-        CcUnpinData(Context);
-        FileOffset.u.LowPart += size;
-        _SEH2_TRY
-        {
-            CcPinRead(ParentFcb->FileObject, &FileOffset, nbSlots * sizeof(FAT_DIR_ENTRY) - size, PIN_WAIT, &Context, (PVOID*)&pFatEntry);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            ExFreePoolWithTag(Buffer, TAG_DIRENT);
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
         if (nbSlots - 1 > i)
         {
-            RtlCopyMemory(pFatEntry, (PVOID)(Buffer + size), (nbSlots - 1 - i) * sizeof(FAT_DIR_ENTRY));
+            RtlCopyMemory(pSecondEntry, (PVOID)(Buffer + size), (nbSlots - 1 - i) * sizeof(FAT_DIR_ENTRY));
         }
-        RtlCopyMemory(pFatEntry + nbSlots - 1 - i, &DirContext.DirEntry.Fat, sizeof(FAT_DIR_ENTRY));
+        RtlCopyMemory(pSecondEntry + nbSlots - 1 - i, &DirContext.DirEntry.Fat, sizeof(FAT_DIR_ENTRY));
+        CcSetDirtyPinnedData(SecondContext, NULL);
+        CcUnpinData(SecondContext);
     }
     CcSetDirtyPinnedData(Context, NULL);
     CcUnpinData(Context);
@@ -765,15 +777,11 @@ FATAddEntry(
     {
         /* We're modifying an existing FCB - likely rename/move */
         Status = vfatUpdateFCB(DeviceExt, *Fcb, &DirContext, ParentFcb);
-    }
-    else
-    {
-        Status = vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Buffer, TAG_DIRENT);
-        return Status;
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Buffer, TAG_DIRENT);
+            return Status;
+        }
     }
 
     DPRINT("new : entry=%11.11s\n", (*Fcb)->entry.Fat.Filename);
@@ -844,6 +852,7 @@ FATXAddEntry(
     VFAT_DIRENTRY_CONTEXT DirContext;
     PFATX_DIR_ENTRY pFatXDirEntry;
     ULONG Index;
+    NTSTATUS Status;
 
     DPRINT("addEntry: Name='%wZ', Dir='%wZ'\n", NameU, &ParentFcb->PathNameU);
 
@@ -932,6 +941,15 @@ FATXAddEntry(
         _SEH2_YIELD(return _SEH2_GetExceptionCode());
     }
     _SEH2_END;
+    if (MoveContext == NULL)
+    {
+        Status = vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
+        if (!NT_SUCCESS(Status))
+        {
+            CcUnpinData(Context);
+            return Status;
+        }
+    }
     RtlCopyMemory(pFatXDirEntry, &DirContext.DirEntry.FatX, sizeof(FATX_DIR_ENTRY));
     CcSetDirtyPinnedData(Context, NULL);
     CcUnpinData(Context);
@@ -941,11 +959,6 @@ FATXAddEntry(
         /* We're modifying an existing FCB - likely rename/move */
         /* FIXME: check status */
         vfatUpdateFCB(DeviceExt, *Fcb, &DirContext, ParentFcb);
-    }
-    else
-    {
-        /* FIXME: check status */
-        vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
     }
 
     DPRINT("addentry ok\n");

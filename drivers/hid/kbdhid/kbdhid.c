@@ -773,6 +773,11 @@ KbdHid_SubmitRequest(
 
 NTSTATUS
 NTAPI
+KbdHid_FreeResources(
+    IN PDEVICE_OBJECT DeviceObject);
+
+NTSTATUS
+NTAPI
 KbdHid_StartDevice(
     IN PDEVICE_OBJECT DeviceObject)
 {
@@ -841,7 +846,11 @@ KbdHid_StartDevice(
     DeviceExtension->ReportLength = Capabilities.InputReportByteLength;
     ASSERT(DeviceExtension->ReportLength);
     DeviceExtension->Report = ExAllocatePoolWithTag(NonPagedPool, DeviceExtension->ReportLength, KBDHID_TAG);
-    ASSERT(DeviceExtension->Report);
+    if (!DeviceExtension->Report)
+    {
+        ExFreePoolWithTag(PreparsedData, KBDHID_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     RtlZeroMemory(DeviceExtension->Report, DeviceExtension->ReportLength);
 
     /* build mdl */
@@ -850,7 +859,12 @@ KbdHid_StartDevice(
                                                FALSE,
                                                FALSE,
                                                NULL);
-    ASSERT(DeviceExtension->ReportMDL);
+    if (!DeviceExtension->ReportMDL)
+    {
+        KbdHid_FreeResources(DeviceObject);
+        ExFreePoolWithTag(PreparsedData, KBDHID_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     /* init mdl */
     MmBuildMdlForNonPagedPool(DeviceExtension->ReportMDL);
@@ -865,6 +879,7 @@ KbdHid_StartDevice(
     if (!Buffer)
     {
         /* no memory */
+        KbdHid_FreeResources(DeviceObject);
         ExFreePoolWithTag(PreparsedData, KBDHID_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
