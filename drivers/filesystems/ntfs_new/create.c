@@ -547,9 +547,8 @@ NtfsCheckTraverseAccess(
         if (Next == CharacterCount && !IncludeFinalDirectory)
             break;
 
-        Status = NtfsMasterFileTableGetFileRecordInDirectory(Mft, Directory,
-                                                             &Name->Buffer[Index], End - Index,
-                                                             &NextDirectory);
+        Status = NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
+            Mft, Directory, &Name->Buffer[Index], End - Index, &NextDirectory);
         if (!NT_SUCCESS(Status))
         {
             if (Status == STATUS_NOT_FOUND || Status == STATUS_OBJECT_NAME_NOT_FOUND)
@@ -1080,7 +1079,7 @@ NtfsLookupInCachedParent(
         return FALSE;
     }
 
-    Status = NtfsMasterFileTableGetFileRecordInDirectory(
+    Status = NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
         Mft,
         VolCB->CachedLookupParent,
         LeafName,
@@ -2608,7 +2607,7 @@ LookupName:
         if (!CachedParentLookup)
         {
             Status =
-                NtfsMasterFileTableGetFileRecordFromQueryEx(
+                NtfsMasterFileTableGetFileRecordFromQueryCanonical(
                     Mft,
                     FileObject->FileName.Buffer,
                     FileObject->FileName.Length /

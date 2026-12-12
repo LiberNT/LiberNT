@@ -1821,7 +1821,8 @@ public:
     NTSTATUS
     FindNextFile(_In_  PFileRecord File,
                  _In_  PWCHAR FileName,
-                 _Out_ PULONGLONG FileRecordNumber);
+                 _Out_ PULONGLONG FileRecordNumber,
+                 _In_  BOOLEAN CanonicalizeName = FALSE);
 
     // ./get.cpp
     NTSTATUS
@@ -2093,7 +2094,8 @@ public:
     NTSTATUS
     GetFileRecordInDirectory(_In_  PFileRecord ParentDirectory,
                              _In_  PWCHAR Name,
-                             _Out_ PFileRecord* File);
+                             _Out_ PFileRecord* File,
+                             _In_  BOOLEAN CanonicalizeName = FALSE);
 
     NTSTATUS
     GetFileRecordFromMFTMirr(_In_  ULONG FileRecordNumber,
@@ -2104,7 +2106,8 @@ public:
                            _Out_ PFileRecord* File,
                            _In_ BOOLEAN ReturnReparse = FALSE,
                            _In_ BOOLEAN OpenFinalReparsePoint = TRUE,
-                           _Out_opt_ PULONG RemainingNameLength = NULL);
+                           _Out_opt_ PULONG RemainingNameLength = NULL,
+                           _In_ BOOLEAN CanonicalizeName = FALSE);
 
     NTSTATUS
     ReadFileRecord(

@@ -26,6 +26,7 @@ FindEntryInNode(
     _In_ PVolume DiskVolume,
     _In_ PUNICODE_STRING FileName,
     _In_ BOOLEAN CaseSensitive,
+    _In_ BOOLEAN CanonicalizeName,
     _In_ PIndexNodeHeader Header,
     _In_ ULONG HeaderBytes,
     _In_opt_ PNtfsIndexEntryTable Table,
@@ -43,7 +44,20 @@ FindEntryInNode(
         return Status;
     if (Exact)
     {
-        *FileReference = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Header) + Offset)->Data.Directory.IndexedFile;
+        PIndexEntry Entry = reinterpret_cast<PIndexEntry>(reinterpret_cast<PUCHAR>(Header) + Offset);
+        PFileNameEx IndexedName = reinterpret_cast<PFileNameEx>(Entry->IndexStream);
+        UNICODE_STRING IndexedNameString = NtfsMakeCountedUnicodeString(
+            IndexedName->Name,
+            IndexedName->NameLength * sizeof(WCHAR));
+
+        ASSERT(FileName->Length == IndexedNameString.Length);
+        if (CanonicalizeName)
+        {
+            RtlCopyMemory(FileName->Buffer,
+                          IndexedNameString.Buffer,
+                          IndexedNameString.Length);
+        }
+        *FileReference = Entry->Data.Directory.IndexedFile;
         return STATUS_SUCCESS;
     }
     return *Descend ? STATUS_SUCCESS : STATUS_NOT_FOUND;
@@ -52,7 +66,8 @@ FindEntryInNode(
 NTSTATUS
 Directory::FindNextFile(_In_  PFileRecord File,
                         _In_  PWCHAR FileName,
-                        _Out_ PULONGLONG FileReference)
+                        _Out_ PULONGLONG FileReference,
+                        _In_  BOOLEAN CanonicalizeName)
 {
     const ULONGLONG MaximumValue = ~(ULONGLONG)0;
     NTSTATUS Status;
@@ -109,6 +124,7 @@ Directory::FindNextFile(_In_  PFileRecord File,
         DiskVolume,
         &FileNameString,
         CaseSensitive,
+        CanonicalizeName,
         &IndexRoot->Header,
         IndexRootAttribute->Resident.DataLength -
             FIELD_OFFSET(IndexRootEx, Header),
@@ -155,6 +171,7 @@ Directory::FindNextFile(_In_  PFileRecord File,
             DiskVolume,
             &FileNameString,
             CaseSensitive,
+            CanonicalizeName,
             &NodeBuffer->IndexHeader,
             IndexRecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader),
             &Slot->Table,
