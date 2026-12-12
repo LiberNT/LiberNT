@@ -8,6 +8,7 @@
 
 KMT_TESTFUNC Test_CddDisplay;
 KMT_TESTFUNC Test_GdiDcAttrEntry;
+KMT_TESTFUNC Test_GdiHandleCount;
 KMT_TESTFUNC Test_CmSecurity;
 KMT_TESTFUNC Test_DxgkDeviceWork;
 KMT_TESTFUNC Test_DxgkHotPlugWork;
@@ -584,6 +585,7 @@ const KMT_TEST TestList[] =
 {
     { "CddDisplay",                         Test_CddDisplay },
     { "GdiDcAttrEntry",                     Test_GdiDcAttrEntry },
+    { "GdiHandleCount",                     Test_GdiHandleCount },
     { "CmSecurity",                         Test_CmSecurity },
     { "DxgkDeviceWork",                    Test_DxgkDeviceWork },
     { "DxgkHotPlugWork",                   Test_DxgkHotPlugWork },

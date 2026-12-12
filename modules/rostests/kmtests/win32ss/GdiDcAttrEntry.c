@@ -11,10 +11,39 @@
 PROCESSINFO TestProcessInfo;
 THREADINFO TestThreadInfo;
 
+#define OTHER_PROCESS_ID UlongToHandle(0x7ffffffc)
+
+static PROCESSINFO OtherProcessInfo;
+static BOOLEAN InOtherProcess;
+LONG ProcessReferences;
+
+HANDLE CurrentProcessId(VOID)
+{
+    return InOtherProcess ? OTHER_PROCESS_ID : PsGetCurrentProcessId();
+}
+
+PVOID CurrentProcessInfo(VOID)
+{
+    return InOtherProcess ? &OtherProcessInfo : &TestProcessInfo;
+}
+
+NTSTATUS LookupProcess(HANDLE ProcessId, PEPROCESS *Process)
+{
+    *Process = (PEPROCESS)(ProcessId == OTHER_PROCESS_ID ? &OtherProcessInfo : &TestProcessInfo);
+    ProcessReferences++;
+    return STATUS_SUCCESS;
+}
+
 #undef PsGetCurrentProcessWin32Process
 #undef PsGetCurrentThreadWin32Thread
-#define PsGetCurrentProcessWin32Process() ((PVOID)&TestProcessInfo)
+#undef PsGetProcessWin32Process
+#undef ObDereferenceObject
+#define PsGetCurrentProcessWin32Process() CurrentProcessInfo()
 #define PsGetCurrentThreadWin32Thread() ((PVOID)&TestThreadInfo)
+#define PsGetProcessWin32Process(Process) ((PVOID)(Process))
+#define PsGetCurrentProcessId CurrentProcessId
+#define PsLookupProcessByProcessId LookupProcess
+#define ObDereferenceObject(Object) ((void)(Object), ProcessReferences--)
 
 #include "gdi/ntgdi/gdiobj.c"
 #include "gdi/ntgdi/dcattr.c"
@@ -129,6 +158,68 @@ START_TEST(GdiDcAttrEntry)
         ok_eq_pointer(gpentHmgr[Index].pUser, NULL);
         ok_eq_ulong(TestFreeCount, 3UL);
     }
+
+Cleanup:
+    if (gpaulRefCount != NULL)
+        ExFreePoolWithTag(gpaulRefCount, TEST_TAG);
+    if (gpentHmgr != NULL)
+        ExFreePoolWithTag(gpentHmgr, TEST_TAG);
+    gpaulRefCount = NULL;
+    gpentHmgr = NULL;
+}
+
+START_TEST(GdiHandleCount)
+{
+    POBJ Object;
+    ULONG Index;
+
+    gpentHmgr = ExAllocatePoolZero(PagedPool, sizeof(GDI_HANDLE_TABLE), TEST_TAG);
+    gpaulRefCount = ExAllocatePoolZero(PagedPool, GDI_HANDLE_COUNT * sizeof(ULONG), TEST_TAG);
+    if (skip(gpentHmgr != NULL && gpaulRefCount != NULL, "No memory for a handle table\n"))
+        goto Cleanup;
+
+    gulFirstFree = 0;
+    gulFirstUnused = RESERVE_ENTRIES_COUNT;
+    TestProcessInfo.GDIHandleCount = 0;
+    OtherProcessInfo.GDIHandleCount = 0;
+    ProcessReferences = 0;
+
+    Object = GDIOBJ_AllocateObject(GDIObjType_SURF_TYPE, sizeof(SURFACE), 0);
+    if (skip(Object != NULL, "No memory for an object\n"))
+        goto Cleanup;
+
+    GDIOBJ_hInsertObject(Object, GDI_OBJ_HMGR_POWNED);
+    GDIOBJ_vUnlockObject(Object);
+    Index = GDI_HANDLE_GET_INDEX(Object->hHmgr);
+    ok_eq_ulong((ULONG)TestProcessInfo.GDIHandleCount, 1UL);
+
+    ok_eq_pointer(GDIOBJ_ReferenceObjectByHandle(Object->hHmgr, GDIObjType_SURF_TYPE), Object);
+    ok_bool_true(GreDeleteObject(Object->hHmgr), "GreDeleteObject returned");
+    ok_eq_ulong((ULONG)TestProcessInfo.GDIHandleCount, 0UL);
+    ok_eq_pointer(gpentHmgr[Index].einfo.pobj, Object);
+
+    InOtherProcess = TRUE;
+    GDIOBJ_vDereferenceObject(Object);
+    InOtherProcess = FALSE;
+    ok_eq_ulong((ULONG)TestProcessInfo.GDIHandleCount, 0UL);
+    ok_eq_ulong((ULONG)OtherProcessInfo.GDIHandleCount, 0UL);
+    ok_eq_ulong(gpaulRefCount[Index] & REF_MASK_INUSE, 0UL);
+
+    Object = GDIOBJ_AllocateObject(GDIObjType_SURF_TYPE, sizeof(SURFACE), 0);
+    if (skip(Object != NULL, "No memory for an object\n"))
+        goto Cleanup;
+
+    GDIOBJ_hInsertObject(Object, GDI_OBJ_HMGR_POWNED);
+    GDIOBJ_vUnlockObject(Object);
+    ok_eq_ulong((ULONG)TestProcessInfo.GDIHandleCount, 1UL);
+    ok_eq_pointer(GDIOBJ_ReferenceObjectByHandle(Object->hHmgr, GDIObjType_SURF_TYPE), Object);
+
+    InOtherProcess = TRUE;
+    GDIOBJ_vDeleteObject(Object);
+    InOtherProcess = FALSE;
+    ok_eq_ulong((ULONG)TestProcessInfo.GDIHandleCount, 0UL);
+    ok_eq_ulong((ULONG)OtherProcessInfo.GDIHandleCount, 0UL);
+    ok_eq_long(ProcessReferences, 0L);
 
 Cleanup:
     if (gpaulRefCount != NULL)
