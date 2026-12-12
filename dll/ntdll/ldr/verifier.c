@@ -34,6 +34,22 @@ static BOOLEAN AVrfpEngineLoaded;
 PULONG RtlpVerifierPageHeapFlags;
 PRTL_VERIFIER_PROVIDER_DESCRIPTOR AVrfpEngineProviderDescriptor;
 
+typedef
+VOID
+(NTAPI *RTLP_APPLICATION_VERIFIER_STOP_ROUTINE)(
+    ULONG_PTR Code,
+    PCSTR Message,
+    PVOID Value1,
+    PCSTR Description1,
+    PVOID Value2,
+    PCSTR Description2,
+    PVOID Value3,
+    PCSTR Description3,
+    PVOID Value4,
+    PCSTR Description4);
+
+extern RTLP_APPLICATION_VERIFIER_STOP_ROUTINE RtlpApplicationVerifierStopRoutine;
+
 /* Case-sensitive byte compare for export names, CRT-free */
 static
 LONG
@@ -367,6 +383,9 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
         goto Failure;
     }
 
+    RtlpApplicationVerifierStopRoutine =
+        (RTLP_APPLICATION_VERIFIER_STOP_ROUTINE)AVrfpFindExport(ViewBase, "VerifierStopMessage", 0);
+
     /* Copy the heap table into this ntdll and remember the engine objects */
     RtlCopyMemory(&RtlpVerifierHeapTable, HelperTable.HeapTable, sizeof(RTL_VERIFIER_HEAP_TABLE));
     RtlpVerifierPageHeapFlags = HelperTable.PageHeapFlags;
@@ -374,6 +393,8 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
     AVrfpEngineBase = ViewBase;
     AVrfpEngineLoaded = TRUE;
     RtlpPageHeapEnabled = TRUE;
+    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+        NtCurrentPeb()->NtGlobalFlag |= FLG_HEAP_PAGE_ALLOCS;
 
     DPRINT("AVRF: verifier engine loaded at %p\n", ViewBase);
     return STATUS_SUCCESS;
@@ -1099,6 +1120,8 @@ AVrfpRegisterEngineModule(VOID)
         (PVOID)((PBYTE)AVrfpEngineBase + NtHeaders->OptionalHeader.AddressOfEntryPoint) : NULL;
     LdrEntry->ObsoleteLoadCount = MAXUSHORT;
     LdrEntry->LoadReason = LoadReasonDynamicLoad;
+
+    LdrpMarkInitializationScheduled(LdrEntry);
 
     LdrpInsertMemoryTableEntry(LdrEntry);
 

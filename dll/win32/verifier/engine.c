@@ -21,6 +21,51 @@ HANDLE AVrfpImageFileOptionsKey;
 PVOID AVrfpNtdllBase;
 RTL_VERIFIER_NTDLLHEAPFREE_CALLBACK AVrfpHelperHeapFreeNotification;
 
+VOID
+NTAPI
+VerifierStopMessage(
+    _In_ ULONG_PTR Code,
+    _In_ PCSTR Message,
+    _In_ PVOID Value1,
+    _In_ PCSTR Description1,
+    _In_ PVOID Value2,
+    _In_ PCSTR Description2,
+    _In_ PVOID Value3,
+    _In_ PCSTR Description3,
+    _In_ PVOID Value4,
+    _In_ PCSTR Description4)
+{
+    NTSTATUS Status;
+
+    DbgPrint("\n\n===========================================================\n");
+    DbgPrint("VERIFIER STOP %p: pid 0x%x: %s \n\n\t%p : %s\n\t%p : %s\n\t%p : %s\n\t%p : %s\n",
+             (PVOID)(Code & 0x0fffffff),
+             HandleToUlong(NtCurrentTeb()->ClientId.UniqueProcess),
+             Message,
+             Value1, Description1,
+             Value2, Description2,
+             Value3, Description3,
+             Value4, Description4);
+    DbgPrint("===========================================================\n%s\n===========================================================\n\n",
+             (Code & APPLICATION_VERIFIER_CONTINUABLE_BREAK) ?
+             "This verifier stop is continuable. \nAfter debugging it use `go' to continue." :
+             "This verifier stop is not continuable. Process will be terminated \nwhen you use the `go' debugger command.");
+
+    if (!(Code & APPLICATION_VERIFIER_NO_BREAK) && NtCurrentPeb()->BeingDebugged)
+        DbgBreakPoint();
+
+    if (!(Code & APPLICATION_VERIFIER_CONTINUABLE_BREAK))
+    {
+        DbgPrint("AVRF: Noncontinuable verifier stop %Ix encountered. Terminating process ... \n",
+                 Code & 0x0fffffff);
+        Status = NtTerminateProcess(NtCurrentProcess(), STATUS_VERIFIER_STOP);
+        if (!NT_SUCCESS(Status))
+        {
+            DbgPrint("AVRF: Terminate process after verifier stop failed with %X \n", Status);
+        }
+    }
+}
+
 /*
  * Heap table entries that the engine does not implement. Windows shares a
  * single stub between the Extend and Zero entries; a failing stub is the
@@ -77,24 +122,22 @@ RTL_VERIFIER_HEAP_TABLE AVrfpHeapTable =
 };
 
 /*
- * Whether a heap being created should become a full page heap. Verifier
- * normal heap semantics (fill patterns checked at free time on top of the
- * backing normal heap) are not implemented yet, so heaps that would use
- * them fall back to plain normal heaps for now.
+ * Whether a heap being created should become a full page heap. Application
+ * verifier uses its normal heap checks unless the full page heap verifier
+ * flag is present; the page heap bit alone selects full page heap only when
+ * application verifier is not active.
  */
 BOOLEAN
 NTAPI
 AVrfpShouldUsePageHeap(VOID)
 {
-    /* The global page heap bit requests full page heap for every heap */
-    if (NtCurrentPeb()->NtGlobalFlag & FLG_HEAP_PAGE_ALLOCS)
-        return TRUE;
-
-    /* So does the full page heap verifier flag */
     if (AVrfpProvider.VerifierFlags & RTL_VRF_FLG_FULL_PAGE_HEAP)
         return TRUE;
 
-    return FALSE;
+    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+        return FALSE;
+
+    return (NtCurrentPeb()->NtGlobalFlag & FLG_HEAP_PAGE_ALLOCS) != 0;
 }
 
 /*
