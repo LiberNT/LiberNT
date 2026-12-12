@@ -710,13 +710,16 @@ ObpBuildAssignedDescriptor(
                                       Type);
     }
 
-    return SeAssignSecurity(ParentDescriptor,
-                            AccessState->SecurityDescriptor,
-                            NewDescriptor,
-                            (Type == ObpDirectoryObjectType),
-                            &AccessState->SubjectSecurityContext,
-                            &Type->TypeInfo.GenericMapping,
-                            PagedPool);
+    /* Only the I/O manager names a device's owner, whatever thread the driver creates it on */
+    return SeAssignSecurityEx(ParentDescriptor,
+                              AccessState->SecurityDescriptor,
+                              NewDescriptor,
+                              NULL,
+                              (Type == ObpDirectoryObjectType),
+                              (Type == IoDeviceObjectType) ? SEF_AVOID_OWNER_CHECK : 0,
+                              &AccessState->SubjectSecurityContext,
+                              &Type->TypeInfo.GenericMapping,
+                              PagedPool);
 }
 
 NTSTATUS
