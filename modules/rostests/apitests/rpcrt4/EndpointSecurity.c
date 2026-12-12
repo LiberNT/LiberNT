@@ -11,6 +11,33 @@
 #include <aclapi.h>
 #include <sddl.h>
 
+/* A server that is no administrator, as one that runs as NetworkService, cannot give its pipe to Administrators */
+static
+VOID
+TestDefaultOwner(VOID)
+{
+    BYTE Admins[SECURITY_MAX_SID_SIZE];
+    SID_AND_ATTRIBUTES Disabled = { Admins, 0 };
+    DWORD Length = sizeof(Admins);
+    HANDLE Token, Restricted = NULL;
+    RPC_STATUS Status;
+
+    ok(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, Admins, &Length), "CreateWellKnownSid failed with %lu\n",
+       GetLastError());
+    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Token), "OpenProcessToken failed with %lu\n", GetLastError());
+    ok(CreateRestrictedToken(Token, DISABLE_MAX_PRIVILEGE, 1, &Disabled, 0, NULL, 0, NULL, &Restricted),
+       "CreateRestrictedToken failed with %lu\n", GetLastError());
+    CloseHandle(Token);
+    if (!Restricted)
+        return;
+    ok(ImpersonateLoggedOnUser(Restricted), "ImpersonateLoggedOnUser failed with %lu\n", GetLastError());
+    Status = RpcServerUseProtseqEpW((RPC_WSTR)L"ncacn_np", RPC_C_PROTSEQ_MAX_REQS_DEFAULT,
+                                    (RPC_WSTR)L"\\pipe\\LiberNTEndpointDefaultOwner", NULL);
+    RevertToSelf();
+    ok(Status == RPC_S_OK, "RpcServerUseProtseqEp without administrator rights returned %ld\n", Status);
+    CloseHandle(Restricted);
+}
+
 START_TEST(EndpointSecurity)
 {
     PSECURITY_DESCRIPTOR Supplied = NULL, Applied = NULL;
@@ -21,6 +48,8 @@ START_TEST(EndpointSecurity)
     RPC_STATUS Status;
     HANDLE Pipe;
     DWORD Error;
+
+    TestDefaultOwner();
 
     ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(
            L"O:BAD:(A;;0x12019b;;;WD)(A;;FA;;;BA)S:(ML;;NW;;;S-1-16-0)", SDDL_REVISION_1, &Supplied, NULL),
