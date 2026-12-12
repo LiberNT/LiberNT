@@ -11,6 +11,7 @@
 #include <io.h>
 #include <stdio.h>
 #include <wchar.h>
+#include "stdio_char_testlib.h"
 
 typedef struct
 {
@@ -19,9 +20,9 @@ typedef struct
     int Errnos[8];
 } TEXT_RESULTS;
 
-static int CaptureTextOutput(int Wide, const void *Chars, size_t Count, TEXT_RESULTS *Results, unsigned char *Output, size_t Capacity)
+static int CaptureTextOutput(int Wide, const void *Chars, size_t Count, TEXT_RESULTS *Results, unsigned char *Output, size_t Capacity, int *FlushOk, int *RestoreOk)
 {
-    const char *Path = "ucrtbase-char-text-out.bin";
+    char Path[MAX_PATH];
     int Capture = -1;
     int Saved = -1;
     int ReadFd = -1;
@@ -29,39 +30,28 @@ static int CaptureTextOutput(int Wide, const void *Chars, size_t Count, TEXT_RES
     int Setup = 0;
     size_t Index;
 
-    _unlink(Path);
-    Capture = _open(Path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_TEXT, 0666);
-    if (Capture >= 0 && fflush(stdout) == 0)
-    {
-        Saved = _dup(_fileno(stdout));
-        if (Saved >= 0 && _dup2(Capture, _fileno(stdout)) == 0)
-        {
-            _close(Capture);
-            Capture = -1;
-            Setup = 1;
-            for (Index = 0; Index < Count; ++Index)
-            {
-                errno = 7;
-                if (Wide)
-                    Results->Wide[Index] = _fputwchar(((const wchar_t *)Chars)[Index]);
-                else
-                    Results->Narrow[Index] = _fputchar(((const int *)Chars)[Index]);
-                Results->Errnos[Index] = errno;
-            }
-            fflush(stdout);
-        }
-    }
-
-    if (Saved >= 0)
-    {
-        _dup2(Saved, _fileno(stdout));
-        _close(Saved);
-    }
-    clearerr(stdout);
-    if (Capture >= 0)
-        _close(Capture);
-
+    *FlushOk = 0;
+    *RestoreOk = 1;
+    if (!CreateStdioCharPath(Path, sizeof(Path), Wide ? "text-wide-out" : "text-narrow-out"))
+        return -100;
+    Setup = BeginStdoutCapture(Path, _O_TEXT, &Capture, &Saved);
     if (Setup)
+    {
+        for (Index = 0; Index < Count; ++Index)
+        {
+            errno = 7;
+            if (Wide)
+                Results->Wide[Index] = _fputwchar(((const wchar_t *)Chars)[Index]);
+            else
+                Results->Narrow[Index] = _fputchar(((const int *)Chars)[Index]);
+            Results->Errnos[Index] = errno;
+        }
+        *FlushOk = fflush(stdout) == 0;
+    }
+
+    *RestoreOk = EndStdioRedirect(stdout, &Capture, &Saved);
+
+    if (Setup && *FlushOk)
     {
         ReadFd = _open(Path, _O_RDONLY | _O_BINARY);
         if (ReadFd >= 0)
@@ -74,38 +64,26 @@ static int CaptureTextOutput(int Wide, const void *Chars, size_t Count, TEXT_RES
     return Setup ? ReadCount : -100;
 }
 
-static int FeedTextInput(int Wide, const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, TEXT_RESULTS *Results)
+static int FeedTextInput(int Wide, const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, TEXT_RESULTS *Results, int *RestoreOk)
 {
-    const char *Path = "ucrtbase-char-text-in.bin";
+    char Path[MAX_PATH];
     int Input = -1;
     int Saved = -1;
     int Setup = 0;
     size_t Index;
 
-    _unlink(Path);
-    Input = _open(Path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0666);
-    if (Input >= 0)
-    {
-        if (_write(Input, Bytes, (unsigned int)ByteCount) == (int)ByteCount)
-        {
-            _close(Input);
-            Input = _open(Path, _O_RDONLY | _O_TEXT);
-        }
-        else
-        {
-            _close(Input);
-            Input = -1;
-        }
-    }
+    *RestoreOk = 1;
+    if (!CreateStdioCharPath(Path, sizeof(Path), Wide ? "text-wide-in" : "text-narrow-in"))
+        return 0;
+    Input = OpenStdioCharInput(Path, Bytes, ByteCount, _O_TEXT);
 
     if (Input >= 0)
     {
-        Saved = _dup(_fileno(stdin));
-        if (Saved >= 0 && _dup2(Input, _fileno(stdin)) == 0)
+        Setup = BeginStdinRedirect(Input, &Saved);
+        if (Setup)
         {
-            _close(Input);
-            Input = -1;
-            Setup = 1;
+            if (_close(Input) == 0)
+                Input = -1;
             for (Index = 0; Index < ReadCount; ++Index)
             {
                 errno = 7;
@@ -118,14 +96,7 @@ static int FeedTextInput(int Wide, const unsigned char *Bytes, size_t ByteCount,
         }
     }
 
-    if (Saved >= 0)
-    {
-        _dup2(Saved, _fileno(stdin));
-        _close(Saved);
-    }
-    clearerr(stdin);
-    if (Input >= 0)
-        _close(Input);
+    *RestoreOk = EndStdioRedirect(stdin, &Input, &Saved);
     _unlink(Path);
     return Setup;
 }
@@ -141,11 +112,13 @@ START_TEST(stdio_char_text)
     static const wint_t ExpectedWideIn[] = { L'A', L'\n', L'B', L'\r', L'C', L'\n', WEOF };
     TEXT_RESULTS Results;
     unsigned char Output[32] = { 1 };
+    int FlushOk = 0;
+    int RestoreOk = 1;
     int Count;
     unsigned int Index;
 
     memset(&Results, 0, sizeof(Results));
-    Count = CaptureTextOutput(0, NarrowOut, ARRAYSIZE(NarrowOut), &Results, Output, sizeof(Output));
+    Count = CaptureTextOutput(0, NarrowOut, ARRAYSIZE(NarrowOut), &Results, Output, sizeof(Output), &FlushOk, &RestoreOk);
     ok(Count == sizeof(ExpectedNarrowOut), "text narrow output count %d expected %u\n", Count, (unsigned)sizeof(ExpectedNarrowOut));
     if (Count == sizeof(ExpectedNarrowOut))
         ok(memcmp(Output, ExpectedNarrowOut, sizeof(ExpectedNarrowOut)) == 0, "text narrow output bytes differ\n");
@@ -154,10 +127,14 @@ START_TEST(stdio_char_text)
         ok(Results.Narrow[Index] == NarrowOut[Index], "text narrow output %u result %d expected %d\n", Index, Results.Narrow[Index], NarrowOut[Index]);
         ok(Results.Errnos[Index] == 7, "text narrow output %u errno %d\n", Index, Results.Errnos[Index]);
     }
+    ok(FlushOk, "text narrow output flush failed\n");
+    ok(RestoreOk, "text narrow stdout restoration failed\n");
+    if (!RestoreOk)
+        return;
 
     memset(&Results, 0, sizeof(Results));
     memset(Output, 1, sizeof(Output));
-    Count = CaptureTextOutput(1, WideOut, ARRAYSIZE(WideOut), &Results, Output, sizeof(Output));
+    Count = CaptureTextOutput(1, WideOut, ARRAYSIZE(WideOut), &Results, Output, sizeof(Output), &FlushOk, &RestoreOk);
     ok(Count == sizeof(ExpectedWideOut), "text wide output count %d expected %u\n", Count, (unsigned)sizeof(ExpectedWideOut));
     if (Count == sizeof(ExpectedWideOut))
         ok(memcmp(Output, ExpectedWideOut, sizeof(ExpectedWideOut)) == 0, "text wide output bytes differ\n");
@@ -166,22 +143,30 @@ START_TEST(stdio_char_text)
         ok(Results.Wide[Index] == WideOut[Index], "text wide output %u result %u expected %u\n", Index, (unsigned)Results.Wide[Index], (unsigned)WideOut[Index]);
         ok(Results.Errnos[Index] == 7, "text wide output %u errno %d\n", Index, Results.Errnos[Index]);
     }
+    ok(FlushOk, "text wide output flush failed\n");
+    ok(RestoreOk, "text wide stdout restoration failed\n");
+    if (!RestoreOk)
+        return;
 
     memset(&Results, 0, sizeof(Results));
-    Count = FeedTextInput(0, InputBytes, sizeof(InputBytes), ARRAYSIZE(ExpectedNarrowIn), &Results);
+    Count = FeedTextInput(0, InputBytes, sizeof(InputBytes), ARRAYSIZE(ExpectedNarrowIn), &Results, &RestoreOk);
     ok(Count == 1, "text narrow input setup %d expected 1\n", Count);
     for (Index = 0; Index < ARRAYSIZE(ExpectedNarrowIn); ++Index)
     {
         ok(Results.Narrow[Index] == ExpectedNarrowIn[Index], "text narrow input %u result %d expected %d\n", Index, Results.Narrow[Index], ExpectedNarrowIn[Index]);
         ok(Results.Errnos[Index] == 7, "text narrow input %u errno %d\n", Index, Results.Errnos[Index]);
     }
+    ok(RestoreOk, "text narrow stdin restoration failed\n");
+    if (!RestoreOk)
+        return;
 
     memset(&Results, 0, sizeof(Results));
-    Count = FeedTextInput(1, InputBytes, sizeof(InputBytes), ARRAYSIZE(ExpectedWideIn), &Results);
+    Count = FeedTextInput(1, InputBytes, sizeof(InputBytes), ARRAYSIZE(ExpectedWideIn), &Results, &RestoreOk);
     ok(Count == 1, "text wide input setup %d expected 1\n", Count);
     for (Index = 0; Index < ARRAYSIZE(ExpectedWideIn); ++Index)
     {
         ok(Results.Wide[Index] == ExpectedWideIn[Index], "text wide input %u result %u expected %u\n", Index, (unsigned)Results.Wide[Index], (unsigned)ExpectedWideIn[Index]);
         ok(Results.Errnos[Index] == 7, "text wide input %u errno %d\n", Index, Results.Errnos[Index]);
     }
+    ok(RestoreOk, "text wide stdin restoration failed\n");
 }
