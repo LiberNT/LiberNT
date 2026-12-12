@@ -47,6 +47,46 @@ static VOID TestClockFont(BOOL Light, INT Dpi)
     DeleteDC(Dc);
 }
 
+static VOID TestCharmClock(INT Dpi)
+{
+    static const WCHAR * const Labels[] = {L"10:25 AM", L"11:59 PM", L"23:59", L"Wednesday", L"September 30"};
+    INT Edge = MulDiv(86, Dpi, 96), Height = Edge * 7 / 5;
+    HDC Dc = CreateCompatibleDC(NULL);
+    UINT i;
+
+    ok(!!Dc, "Could not create Charms DC\n");
+    if (!Dc)
+        return;
+    for (i = 0; i < ARRAYSIZE(Labels); ++i)
+    {
+        BOOL Time = i < 3;
+        RECT Bounds = {0, 0, Time ? Edge * 3 : Edge * 2, Time ? Height : Height / 4};
+        INT Pixels = Time ? Height * 11 / 20 : Height / 5;
+        HFONT Original = GetCurrentObject(Dc, OBJ_FONT);
+        HFONT Font = ShellCreateCharmFont(Dc, Labels[i], &Bounds, Pixels, FW_LIGHT);
+        HFONT Old;
+        RECT Needed = {0, 0, 0, 0};
+
+        ok(!!Font, "Could not create Charms font at %d DPI\n", Dpi);
+        if (!Font)
+            continue;
+        ok(GetCurrentObject(Dc, OBJ_FONT) == Original, "Measuring changed the selected font\n");
+        Old = SelectObject(Dc, Font);
+        ok(!!Old, "Could not select Charms font\n");
+        if (Old)
+        {
+            DrawTextW(Dc, Labels[i], -1, &Needed, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            ok(Needed.right > 0 && Needed.right <= Bounds.right &&
+               Needed.bottom >= Bounds.bottom / 2 && Needed.bottom <= Bounds.bottom,
+               "Charms %s needs %ld x %ld in %ld x %ld at %d DPI\n",
+               wine_dbgstr_w(Labels[i]), Needed.right, Needed.bottom, Bounds.right, Bounds.bottom, Dpi);
+            SelectObject(Dc, Old);
+        }
+        ok(DeleteObject(Font), "Charms font remained selected\n");
+    }
+    DeleteDC(Dc);
+}
+
 START_TEST(ClockFont)
 {
     static const INT Dpi[] = {96, 120, 144, 192};
@@ -56,6 +96,7 @@ START_TEST(ClockFont)
     {
         TestClockFont(TRUE, Dpi[i]);
         TestClockFont(FALSE, Dpi[i]);
+        TestCharmClock(Dpi[i]);
     }
 }
 

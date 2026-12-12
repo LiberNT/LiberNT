@@ -16,6 +16,49 @@ ShellCreateClockFont(INT Height, BOOL Light)
                        DEFAULT_PITCH, L"Segoe UI");
 }
 
+static inline HFONT
+ShellCreateCharmFont(HDC Dc, LPCWSTR Text, const RECT *Bounds, INT Pixels, INT Weight)
+{
+    INT Width = Bounds->right - Bounds->left, Height = Bounds->bottom - Bounds->top;
+
+    if (Width <= 0 || Height <= 0 || Pixels <= 0)
+        return NULL;
+
+    /* Leave space between the clock and the localized day and date. */
+    Width -= min(Width / 8, Pixels / 3);
+    for (;;)
+    {
+        RECT Size = {0, 0, 0, 0};
+        HFONT Font, Old;
+        INT Fit;
+
+        Font = CreateFontW(-Pixels, 0, 0, 0, Weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                           DEFAULT_PITCH, L"Segoe UI");
+        if (!Font)
+            return NULL;
+        Old = (HFONT)SelectObject(Dc, Font);
+        if (!Old)
+        {
+            DeleteObject(Font);
+            return NULL;
+        }
+        DrawTextW(Dc, Text, -1, &Size, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(Dc, Old);
+        if (Pixels == 1 || (Size.right <= Width && Size.bottom <= Height))
+            return Font;
+
+        /* Recheck the fitted size because GDI rounds individual glyph advances. */
+        Fit = Pixels - 1;
+        if (Size.right > Width)
+            Fit = min(Fit, MulDiv(Pixels, Width, Size.right));
+        if (Size.bottom > Height)
+            Fit = min(Fit, MulDiv(Pixels, Height, Size.bottom));
+        DeleteObject(Font);
+        Pixels = max(1, Fit);
+    }
+}
+
 static inline INT
 ShellDesktopButtonWidth(SHELL_DESKTOP_STYLE Style)
 {

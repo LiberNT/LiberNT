@@ -17,8 +17,7 @@ public:
 
     static void Label(HDC dc, LPCWSTR text, RECT rect, int pixels, int weight)
     {
-        HFONT font = CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                 CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HFONT font = ShellCreateCharmFont(dc, text, &rect, pixels, weight);
         HGDIOBJ old = font ? SelectObject(dc, font) : NULL;
         DrawTextW(dc, text, -1, &rect, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS | DT_CENTER);
         if (old)
@@ -44,7 +43,7 @@ public:
         GetDateFormatW(LOCALE_USER_DEFAULT, 0, &now, L"MMMM d", date, _countof(date));
         RECT left = rect;
         left.right = rect.right * 3 / 5;
-        Label(dc, time, left, min(rect.bottom * 11 / 20, left.right / max(lstrlenW(time) * 55 / 100, 1)), FW_LIGHT);
+        Label(dc, time, left, rect.bottom * 11 / 20, FW_LIGHT);
         rect.left = left.right;
         RECT upper = rect;
         upper.top = rect.bottom / 4;
