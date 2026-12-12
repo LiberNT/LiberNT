@@ -43,6 +43,39 @@ FileSearchReset(void)
     _doserrno = 0;
 }
 
+static int
+FileSearchFilesystemIsFat(void)
+{
+    static int Cached = -1;
+    char CurrentDirectory[MAX_PATH];
+    char VolumePath[MAX_PATH];
+    char FileSystem[32];
+    int Queried;
+    DWORD Error = 0;
+
+    if (Cached >= 0)
+        return Cached;
+    if (!_getcwd(CurrentDirectory, sizeof(CurrentDirectory)))
+    {
+        ok(FALSE, "fixture filesystem current directory query failed with errno %d\n", errno);
+        return 0;
+    }
+    if (!GetVolumePathNameA(CurrentDirectory, VolumePath, sizeof(VolumePath)))
+    {
+        Error = GetLastError();
+        ok(FALSE, "fixture filesystem volume path query failed with error %lu\n", Error);
+        return 0;
+    }
+    Queried = GetVolumeInformationA(VolumePath, NULL, 0, NULL, NULL, NULL,
+                                    FileSystem, sizeof(FileSystem)) != 0;
+    Error = GetLastError();
+    ok(Queried, "fixture filesystem %s query failed with error %lu\n", VolumePath, Error);
+    if (!Queried)
+        return 0;
+    Cached = !_stricmp(FileSystem, "FAT") || !_stricmp(FileSystem, "FAT32");
+    return Cached;
+}
+
 static void
 FileSearchUnixFileTime(long long UnixTime, FILETIME *Output)
 {
@@ -98,22 +131,74 @@ FileSearchEnter(void)
 }
 
 static void
+FileSearchRemoveFile(const char *Path)
+{
+    DWORD Attributes = GetFileAttributesA(Path);
+    int Removed;
+    DWORD Error;
+
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+        return;
+    SetFileAttributesA(Path, FILE_ATTRIBUTE_NORMAL);
+    Removed = DeleteFileA(Path) != 0;
+    Error = GetLastError();
+    ok(Removed, "fixture file %s removal failed with error %lu\n", Path, Error);
+}
+
+static void
+FileSearchRemoveDirectory(const char *Path)
+{
+    DWORD Attributes = GetFileAttributesA(Path);
+    int Removed;
+    DWORD Error;
+
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+        return;
+    SetFileAttributesA(Path, FILE_ATTRIBUTE_NORMAL);
+    Removed = RemoveDirectoryA(Path) != 0;
+    Error = GetLastError();
+    ok(Removed, "fixture directory %s removal failed with error %lu\n", Path, Error);
+}
+
+static void
+FileSearchRemoveKnownFixtures(void)
+{
+    static const char *Files[] =
+    {
+        "fsearch\\alpha.txt",
+        "fsearch\\beta.bin",
+        "fsearch\\hidden.txt",
+        "fsearch\\read.txt",
+    };
+    char Path[MAX_PATH];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(Files); ++i)
+    {
+        snprintf(Path, sizeof(Path), "%s\\%s", FileSearchRunDirectory, Files[i]);
+        FileSearchRemoveFile(Path);
+    }
+    snprintf(Path, sizeof(Path), "%s\\fsearch\\dirx", FileSearchRunDirectory);
+    FileSearchRemoveDirectory(Path);
+    snprintf(Path, sizeof(Path), "%s\\fsearch", FileSearchRunDirectory);
+    FileSearchRemoveDirectory(Path);
+}
+
+static void
 FileSearchLeave(void)
 {
+    int Restored;
+
     if (!FileSearchInside)
         return;
 
-    SetFileAttributesA("fsearch\\hidden.txt", FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA("fsearch\\read.txt", FILE_ATTRIBUTE_NORMAL);
-    remove("fsearch\\alpha.txt");
-    remove("fsearch\\beta.bin");
-    remove("fsearch\\hidden.txt");
-    remove("fsearch\\read.txt");
-    _rmdir("fsearch\\dirx");
-    _rmdir("fsearch");
-    _chdir(FileSearchOriginalDirectory);
-    _rmdir(FileSearchRunDirectory);
+    Restored = _chdir(FileSearchOriginalDirectory) == 0;
+    ok(Restored, "original working directory restoration failed with errno %d\n", errno);
+    if (!Restored)
+        return;
     FileSearchInside = 0;
+    FileSearchRemoveKnownFixtures();
+    FileSearchRemoveDirectory(FileSearchRunDirectory);
 }
 
 static int
@@ -153,9 +238,12 @@ static long long
 FileSearchExpectedAccessTime(void)
 {
     __time64_t Input = FS_ACCESS_TIME;
-    struct tm *Local = _localtime64(&Input);
+    struct tm *Local;
     struct tm Midnight;
 
+    if (!FileSearchFilesystemIsFat())
+        return FS_ACCESS_TIME;
+    Local = _localtime64(&Input);
     if (!Local)
         return -1;
     Midnight = *Local;
@@ -164,6 +252,12 @@ FileSearchExpectedAccessTime(void)
     Midnight.tm_sec = 0;
     Midnight.tm_isdst = -1;
     return _mktime64(&Midnight);
+}
+
+static long long
+FileSearchExpectedWriteTime(void)
+{
+    return FileSearchFilesystemIsFat() ? FS_WRITE_FAT : FS_WRITE_TIME;
 }
 
 static int

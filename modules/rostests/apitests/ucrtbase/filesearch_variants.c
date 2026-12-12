@@ -18,7 +18,7 @@ CheckCommon(const char *Label, unsigned int Attrib, long long Size,
     ok(Create == FS_CREATE_TIME, "%s create %lld\n", Label, Create);
     ok(Access == ExpectedAccess, "%s access %lld expected %lld\n",
        Label, Access, ExpectedAccess);
-    ok(Write == FS_WRITE_FAT, "%s write %lld\n", Label, Write);
+    ok(Write == FileSearchExpectedWriteTime(), "%s write %lld\n", Label, Write);
 }
 
 static void
