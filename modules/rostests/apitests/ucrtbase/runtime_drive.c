@@ -114,6 +114,8 @@ START_TEST(runtime_drive)
     ok(CurrentDrive >= 1 && CurrentDrive <= 26 && CurrentDrive == DriveNumberFromCwd() && Error == 7,
        "_getdrive: expected a valid current drive matching the current directory and error 7, got drive %d/cwd %d/error %d\n",
        CurrentDrive, DriveNumberFromCwd(), Error);
+    if (CurrentDrive < 1 || CurrentDrive > 26)
+        return;
 
     errno = 7;
     DriveMask = GetDrivesFn();
@@ -140,52 +142,61 @@ START_TEST(runtime_drive)
                 break;
         }
     }
-    ok(TargetDrive >= 1 && TargetDrive <= 26 && TargetDrive != CurrentDrive &&
-       (DriveMask & (1UL << (TargetDrive - 1))) != 0,
-       "_chdrive: no distinct existing target drive; current %d target %d mask 0x%lx\n",
-       CurrentDrive, TargetDrive, DriveMask);
+    if (TargetDrive < 1 || TargetDrive > 26 || TargetDrive == CurrentDrive ||
+        (DriveMask & (1UL << (TargetDrive - 1))) == 0)
+    {
+        skip("no distinct existing target drive; current %d target %d mask 0x%lx\n",
+             CurrentDrive, TargetDrive, DriveMask);
+    }
+    else
+    {
+        errno = 7;
+        Result = ChDriveFn(TargetDrive);
+        Error = errno;
+        ok(Result == 0 && Error == 7,
+           "_chdrive existing: expected success/error 7, got result %d/error %d\n", Result, Error);
+        After = GetDriveFn();
+        ok(After == TargetDrive && DriveNumberFromCwd() == TargetDrive,
+           "_chdrive existing: expected current drive/cwd target %d, got drive %d/cwd %d\n",
+           TargetDrive, After, DriveNumberFromCwd());
 
-    errno = 7;
-    Result = ChDriveFn(TargetDrive);
-    Error = errno;
-    ok(Result == 0 && Error == 7,
-       "_chdrive existing: expected success/error 7, got result %d/error %d\n", Result, Error);
-    After = GetDriveFn();
-    ok(After == TargetDrive && DriveNumberFromCwd() == TargetDrive,
-       "_chdrive existing: expected current drive/cwd target %d, got drive %d/cwd %d\n",
-       TargetDrive, After, DriveNumberFromCwd());
-
-    errno = 7;
-    Result = ChDriveFn(CurrentDrive);
-    Error = errno;
-    After = GetDriveFn();
-    ok(Result == 0 && Error == 7 && After == CurrentDrive,
-       "_chdrive restore: expected success/error 7/current %d, got result %d/error %d/current %d\n",
-       CurrentDrive, Result, Error, After);
+        errno = 7;
+        Result = ChDriveFn(CurrentDrive);
+        Error = errno;
+        After = GetDriveFn();
+        ok(Result == 0 && Error == 7 && After == CurrentDrive,
+           "_chdrive restore: expected success/error 7/current %d, got result %d/error %d/current %d\n",
+           CurrentDrive, Result, Error, After);
+    }
 
     Missing = (int)MissingDrive(DriveMask);
-    ok(Missing >= 1 && Missing <= 26, "no missing drive in mask 0x%lx\n", DriveMask);
+    if (Missing < 1 || Missing > 26)
+    {
+        skip("no missing drive in mask 0x%lx\n", DriveMask);
+    }
+    else
+    {
+        memset(&Info, 0xcc, sizeof(Info));
+        errno = 7;
+        SetLastError(0xdead);
+        Result = (int)GetDiskFreeFn((unsigned)Missing, &Info);
+        Error = errno;
+        ok(Result == ERROR_PATH_NOT_FOUND && Error == ENOENT && GetLastError() == ERROR_PATH_NOT_FOUND,
+           "_getdiskfree missing: expected result/error/last error 3/2/3, got %d/%d/%lu\n",
+           Result, Error, GetLastError());
+        ok(Info.sectors_per_cluster == 0 && Info.bytes_per_sector == 0 &&
+           Info.avail_clusters == 0 && Info.total_clusters == 0,
+           "_getdiskfree missing: result was not zeroed\n");
 
-    memset(&Info, 0xcc, sizeof(Info));
-    errno = 7;
-    SetLastError(0xdead);
-    Result = (int)GetDiskFreeFn((unsigned)Missing, &Info);
-    Error = errno;
-    ok(Result == ERROR_PATH_NOT_FOUND && Error == ENOENT && GetLastError() == ERROR_PATH_NOT_FOUND,
-       "_getdiskfree missing: expected result/error/last error 3/2/3, got %d/%d/%lu\n",
-       Result, Error, GetLastError());
-    ok(Info.sectors_per_cluster == 0 && Info.bytes_per_sector == 0 &&
-       Info.avail_clusters == 0 && Info.total_clusters == 0,
-       "_getdiskfree missing: result was not zeroed\n");
-
-    errno = 7;
-    Result = ChDriveFn(Missing);
-    Error = errno;
-    _get_doserrno(&DosError);
-    After = GetDriveFn();
-    ok(Result == -1 && Error == ENOENT && DosError == ERROR_PATH_NOT_FOUND,
-       "_chdrive missing: expected result/errno/doserrno -1/2/3, got %d/%d/%lu\n",
-       Result, Error, DosError);
-    ok(After == CurrentDrive,
-       "_chdrive missing: expected current drive %d to be preserved, got %d\n", CurrentDrive, After);
+        errno = 7;
+        Result = ChDriveFn(Missing);
+        Error = errno;
+        _get_doserrno(&DosError);
+        After = GetDriveFn();
+        ok(Result == -1 && Error == ENOENT && DosError == ERROR_PATH_NOT_FOUND,
+           "_chdrive missing: expected result/errno/doserrno -1/2/3, got %d/%d/%lu\n",
+           Result, Error, DosError);
+        ok(After == CurrentDrive,
+           "_chdrive missing: expected current drive %d to be preserved, got %d\n", CurrentDrive, After);
+    }
 }
