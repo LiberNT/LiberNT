@@ -118,6 +118,7 @@ C_ASSERT(sizeof(AdvapiTokenSourceName) == RTL_FIELD_SIZE(TOKEN_SOURCE, SourceNam
 
 HANDLE LsaHandle = NULL;
 ULONG AuthenticationPackage = 0;
+static BOOLEAN LsaHandleTrusted = FALSE;
 
 /* FUNCTIONS ***************************************************************/
 
@@ -151,6 +152,7 @@ OpenLogonLsaHandle(VOID)
     Status = LsaRegisterLogonProcess(&LogonProcessName,
                                      &LsaHandle,
                                      &SecurityMode);
+    LsaHandleTrusted = NT_SUCCESS(Status);
     if (Status == STATUS_PORT_CONNECTION_REFUSED)
         Status = LsaConnectUntrusted(&LsaHandle);
     if (!NT_SUCCESS(Status))
@@ -1405,6 +1407,50 @@ LogonUserExW(
 }
 
 
+static
+NTSTATUS
+GetTokenLogonSid(
+    _In_ HANDLE TokenHandle,
+    _Out_ PSID *LogonSid)
+{
+    PTOKEN_GROUPS Groups;
+    ULONG Length = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    *LogonSid = NULL;
+
+    Status = NtQueryInformationToken(TokenHandle, TokenGroups, NULL, 0, &Length);
+    if (Status != STATUS_BUFFER_TOO_SMALL)
+        return NT_SUCCESS(Status) ? STATUS_NOT_FOUND : Status;
+
+    Groups = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (Groups == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = NtQueryInformationToken(TokenHandle, TokenGroups, Groups, Length, &Length);
+    if (NT_SUCCESS(Status))
+    {
+        Status = STATUS_NOT_FOUND;
+        for (Index = 0; Index < Groups->GroupCount; Index++)
+        {
+            if ((Groups->Groups[Index].Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
+            {
+                Length = RtlLengthSid(Groups->Groups[Index].Sid);
+                *LogonSid = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+                Status = (*LogonSid != NULL) ?
+                         RtlCopySid(Length, *LogonSid, Groups->Groups[Index].Sid) :
+                         STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
+        }
+    }
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
+    return Status;
+}
+
+
 /*
  * @implemented
  */
@@ -1561,67 +1607,70 @@ LogonUserExExW(
                       Password.Buffer,
                       Password.MaximumLength);
 
-    /* Create the Logon SID */
-    AllocateLocallyUniqueId(&LogonId);
-    Status = RtlAllocateAndInitializeSid(&SystemAuthority,
-                                         SECURITY_LOGON_IDS_RID_COUNT,
-                                         SECURITY_LOGON_IDS_RID,
-                                         LogonId.HighPart,
-                                         LogonId.LowPart,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         &LogonSid);
-    if (!NT_SUCCESS(Status))
-        goto done;
-
-    /* Create the Local SID */
-    Status = RtlAllocateAndInitializeSid(&LocalAuthority,
-                                         1,
-                                         SECURITY_LOCAL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         &LocalSid);
-    if (!NT_SUCCESS(Status))
-        goto done;
-
-    /* Allocate and set the token groups */
-    TokenGroups = RtlAllocateHeap(RtlGetProcessHeap(),
-                                  HEAP_ZERO_MEMORY,
-                                  sizeof(TOKEN_GROUPS) + ((2 + ((pTokenGroups != NULL) ? pTokenGroups->GroupCount : 0) - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES)));
-    if (TokenGroups == NULL)
+    if (LsaHandleTrusted)
     {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto done;
-    }
+        /* Create the Logon SID */
+        AllocateLocallyUniqueId(&LogonId);
+        Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                             SECURITY_LOGON_IDS_RID_COUNT,
+                                             SECURITY_LOGON_IDS_RID,
+                                             LogonId.HighPart,
+                                             LogonId.LowPart,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             &LogonSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
 
-    TokenGroups->GroupCount = 2;
-    Groups = TokenGroups->Groups;
-    Groups[0].Sid = LogonSid;
-    Groups[0].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
-                           SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_LOGON_ID;
-    Groups[1].Sid = LocalSid;
-    Groups[1].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
-                           SE_GROUP_ENABLED_BY_DEFAULT;
+        /* Create the Local SID */
+        Status = RtlAllocateAndInitializeSid(&LocalAuthority,
+                                             1,
+                                             SECURITY_LOCAL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             &LocalSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
 
-    /* Append the caller-supplied groups, if any */
-    if (pTokenGroups != NULL)
-    {
-        ULONG GroupIndex;
-
-        for (GroupIndex = 0; GroupIndex < pTokenGroups->GroupCount; GroupIndex++)
+        /* Allocate and set the token groups */
+        TokenGroups = RtlAllocateHeap(RtlGetProcessHeap(),
+                                      HEAP_ZERO_MEMORY,
+                                      sizeof(TOKEN_GROUPS) + ((2 + ((pTokenGroups != NULL) ? pTokenGroups->GroupCount : 0) - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES)));
+        if (TokenGroups == NULL)
         {
-            Groups[2 + GroupIndex].Sid = pTokenGroups->Groups[GroupIndex].Sid;
-            Groups[2 + GroupIndex].Attributes = pTokenGroups->Groups[GroupIndex].Attributes;
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
         }
-        TokenGroups->GroupCount += pTokenGroups->GroupCount;
+
+        TokenGroups->GroupCount = 2;
+        Groups = TokenGroups->Groups;
+        Groups[0].Sid = LogonSid;
+        Groups[0].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
+                               SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_LOGON_ID;
+        Groups[1].Sid = LocalSid;
+        Groups[1].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
+                               SE_GROUP_ENABLED_BY_DEFAULT;
+
+        /* Append the caller-supplied groups, if any */
+        if (pTokenGroups != NULL)
+        {
+            ULONG GroupIndex;
+
+            for (GroupIndex = 0; GroupIndex < pTokenGroups->GroupCount; GroupIndex++)
+            {
+                Groups[2 + GroupIndex].Sid = pTokenGroups->Groups[GroupIndex].Sid;
+                Groups[2 + GroupIndex].Attributes = pTokenGroups->Groups[GroupIndex].Attributes;
+            }
+            TokenGroups->GroupCount += pTokenGroups->GroupCount;
+        }
     }
 
     /* Set the token source */
@@ -1636,7 +1685,7 @@ LogonUserExExW(
                           AuthenticationPackage,
                           (PVOID)AuthInfo,
                           AuthInfoLength,
-                          TokenGroups,
+                          LsaHandleTrusted ? TokenGroups : pTokenGroups,
                           &TokenSource,
                           (PVOID*)&ProfileBuffer,
                           &ProfileBufferLength,
@@ -1648,6 +1697,13 @@ LogonUserExExW(
     {
         ERR("LsaLogonUser failed (Status 0x%08lx)\n", Status);
         goto done;
+    }
+
+    if (ppLogonSid != NULL && LogonSid == NULL)
+    {
+        Status = GetTokenLogonSid(TokenHandle, &LogonSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
     }
 
     if (ProfileBuffer != NULL)
