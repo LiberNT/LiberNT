@@ -1,0 +1,10 @@
+/*
+ * PROJECT:     LiberNT WMI proxies
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Proxies and stubs of the WMI interfaces that cross apartments
+ * COPYRIGHT:   Copyright 2026 Anton Gerber <cagerber@gmail.com>
+ */
+
+#pragma makedep proxy
+
+#include "wbemcli.idl"

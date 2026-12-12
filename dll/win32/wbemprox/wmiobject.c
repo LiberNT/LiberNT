@@ -1223,6 +1223,8 @@ WmiObject_QueryInterface(IWbemClassObject *Iface, REFIID Iid, void **Result)
         IWbemClassObject_AddRef(Iface);
         return S_OK;
     }
+    if (IsEqualGUID(Iid, &IID_IMarshal))
+        return WmiMarshalCreate((IUnknown *)Iface, WmiMarshalObject, Result);
     *Result = NULL;
     return E_NOINTERFACE;
 }

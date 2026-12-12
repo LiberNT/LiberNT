@@ -27,6 +27,10 @@
 
 #include "wine/debug.h"
 #include "wbemprox_private.h"
+#ifdef __REACTOS__
+#include <assert.h>
+#include "wmirepo.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wbemprox);
 
@@ -236,7 +240,11 @@ static struct record *create_record( struct table *table )
     }
     for (i = 0; i < table->num_cols; i++)
     {
+#ifdef __REACTOS__
+        record->fields[i].type    = table->columns[i].type & COL_TYPE_MASK;
+#else
         record->fields[i].type    = table->columns[i].type;
+#endif
         record->fields[i].u.ival  = 0;
 #ifdef __REACTOS__
         record->fields[i].assigned = FALSE;
@@ -339,6 +347,12 @@ static HRESULT WINAPI class_object_QueryInterface(
         *ppvObject = &client_security;
         return S_OK;
     }
+#ifdef __REACTOS__
+    else if (IsEqualGUID( riid, &IID_IMarshal ))
+    {
+        return WmiMarshalCreate( (IUnknown *)&co->IWbemClassObject_iface, WmiMarshalObject, ppvObject );
+    }
+#endif
     else
     {
         FIXME("interface %s not implemented\n", debugstr_guid(riid));
@@ -720,12 +734,107 @@ static HRESULT WINAPI class_object_GetPropertyQualifierSet(
     return WbemQualifierSet_create( co->ns, co->name, wszProperty, (void **)ppQualSet );
 }
 
+#ifdef __REACTOS__
+static HRESULT copy_array( const struct array *src, CIMTYPE type, struct array **dst )
+{
+    struct array *array;
+    UINT i;
+
+    *dst = NULL;
+    if (!src) return S_OK;
+    if (!(array = calloc( 1, sizeof(*array) ))) return E_OUTOFMEMORY;
+    array->elem_size = src->elem_size;
+    array->count = src->count;
+    if (src->count && !(array->ptr = calloc( src->count, src->elem_size )))
+    {
+        free( array );
+        return E_OUTOFMEMORY;
+    }
+    if (src->count) memcpy( array->ptr, src->ptr, (SIZE_T)src->count * src->elem_size );
+    if (type == CIM_STRING || type == CIM_DATETIME || type == CIM_REFERENCE)
+    {
+        WCHAR **strings = array->ptr;
+
+        assert( src->elem_size == sizeof(WCHAR *) );
+        for (i = 0; i < src->count; i++)
+        {
+            if (strings[i] && !(strings[i] = wcsdup( strings[i] )))
+            {
+                while (i--) free( strings[i] );
+                free( array->ptr );
+                free( array );
+                return E_OUTOFMEMORY;
+            }
+        }
+    }
+    *dst = array;
+    return S_OK;
+}
+
+static HRESULT copy_record( const struct record *src, struct record **dst )
+{
+    struct record *record;
+    HRESULT hr;
+    UINT i;
+
+    *dst = NULL;
+    if (!src) return S_OK;
+    if (!(record = create_record( src->table ))) return E_OUTOFMEMORY;
+    assert( record->count == src->count );
+    for (i = 0; i < src->count; i++)
+    {
+        const struct field *field = &src->fields[i];
+
+        assert( record->fields[i].type == field->type );
+        record->fields[i].assigned = field->assigned;
+        if (field->type & CIM_FLAG_ARRAY)
+        {
+            if (FAILED(hr = copy_array( field->u.aval, field->type & CIM_TYPE_MASK, &record->fields[i].u.aval )))
+            {
+                destroy_record( record );
+                return hr;
+            }
+        }
+        else if (field->type == CIM_STRING || field->type == CIM_DATETIME || field->type == CIM_REFERENCE)
+        {
+            if (field->u.sval && !(record->fields[i].u.sval = wcsdup( field->u.sval )))
+            {
+                destroy_record( record );
+                return E_OUTOFMEMORY;
+            }
+        }
+        else record->fields[i].u.ival = field->u.ival;
+    }
+    *dst = record;
+    return S_OK;
+}
+#endif
+
 static HRESULT WINAPI class_object_Clone(
     IWbemClassObject *iface,
     IWbemClassObject **ppCopy )
 {
+#ifdef __REACTOS__
+    struct class_object *co = impl_from_IWbemClassObject( iface );
+    struct record *record;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", iface, ppCopy);
+
+    if (!ppCopy) return WBEM_E_INVALID_PARAMETER;
+    *ppCopy = NULL;
+    if (FAILED(hr = copy_record( co->record, &record ))) return hr;
+    /* FIXME: an object without a record still reads its properties from the shared query row */
+    if (FAILED(hr = create_class_object( co->ns, co->name, co->iter, co->index, record, ppCopy )))
+    {
+        destroy_record( record );
+        return hr;
+    }
+    return S_OK;
+#else
     FIXME("%p, %p\n", iface, ppCopy);
     return E_NOTIMPL;
+#endif
 }
 
 static BSTR get_body_text( const struct table *table, UINT row, UINT *len )

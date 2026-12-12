@@ -211,8 +211,9 @@ endif()
 _emu_amd64_get_target_file(wbemprox _emu_amd64_wbemprox_file)
 _emu_amd64_get_target_file(wbemdisp _emu_amd64_wbemdisp_file)
 _emu_amd64_get_target_file(wmiutils _emu_amd64_wmiutils_file)
+_emu_amd64_get_target_file(wbemsvc _emu_amd64_wbemsvc_file)
 add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_wbemprox_file} ${_emu_amd64_wbemdisp_file} ${_emu_amd64_wmiutils_file}
-    DESTINATION reactos/SystemAMD64/wbem FOR all)
+    ${_emu_amd64_wbemsvc_file} DESTINATION reactos/SystemAMD64/wbem FOR all)
 
 _emu_amd64_get_target_file(comctl32 _emu_amd64_comctl32_file)
 _emu_amd64_get_target_file(comctl32_v6 _emu_amd64_comctl32_v6_file)
