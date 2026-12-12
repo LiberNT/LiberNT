@@ -202,5 +202,7 @@
 @ stdcall DeletePrinterDriverPackageW(wstr wstr wstr)
 @ stdcall InstallPrinterDriverFromPackageA(str str str str long)
 @ stdcall InstallPrinterDriverFromPackageW(wstr wstr wstr wstr long)
+@ stdcall OpenPrinter2A(str ptr ptr ptr)
+@ stdcall OpenPrinter2W(wstr ptr ptr ptr)
 @ stdcall UploadPrinterDriverPackageA(str str str long ptr ptr ptr)
 @ stdcall UploadPrinterDriverPackageW(wstr wstr wstr long ptr ptr ptr)
