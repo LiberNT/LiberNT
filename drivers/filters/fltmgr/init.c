@@ -152,6 +152,8 @@ DriverEntry(
     ExInitializeFastMutex(&FltGlobals.AttachLock);
     FltpInitializeLock(&FltGlobals.ContextLock);
     FltpInitializeLock(&FltGlobals.NameLock);
+    InitializeListHead(&FltGlobals.NameProviderStack);
+    FltpInitializeLock(&FltGlobals.NameProviderLock);
     KeInitializeSpinLock(&FltGlobals.GeneratedLock);
 
     Status = FltpDuplicateString(&FltGlobals.ServiceKey, RegistryPath);
