@@ -114,31 +114,34 @@ START_TEST(string_case)
     ok(CLocale != NULL, "Could not create the C locale\n");
     ok(Cp1252 != NULL, "Could not create the cp1252 locale\n");
     Previous = _set_thread_local_invalid_parameter_handler(IgnoreInvalidParameter);
-    for (i = 0; i < 5; i++)
+    if (CLocale && Cp1252)
     {
-        char Buffer[12];
-        char Hex[25];
-        char *Result;
-        int Error;
-        const char *Names[] = {"_strlwr", "_strupr", "_strlwr_l", "_strupr_l", "_strlwr_cp1252", "_strupr_cp1252"};
-        unsigned int j;
-
-        for (j = 0; j < 6; j++)
+        for (i = 0; i < 5; i++)
         {
-            memset(Buffer, 0xaa, sizeof(Buffer));
-            if (Inputs[i].Text)
-                memcpy(Buffer, Inputs[i].Text, Inputs[i].Length);
-            errno = 7;
-            if (j == 0) Result = _strlwr(Inputs[i].Text ? Buffer : NULL);
-            else if (j == 1) Result = _strupr(Inputs[i].Text ? Buffer : NULL);
-            else if (j == 2) Result = _strlwr_l(Inputs[i].Text ? Buffer : NULL, CLocale);
-            else if (j == 3) Result = _strupr_l(Inputs[i].Text ? Buffer : NULL, CLocale);
-            else if (j == 4) Result = _strlwr_l(Inputs[i].Text ? Buffer : NULL, Cp1252);
-            else Result = _strupr_l(Inputs[i].Text ? Buffer : NULL, Cp1252);
-            Error = errno;
-            if (Inputs[i].Text) BytesToHex(Buffer, sizeof(Buffer), Hex);
-            else strcpy(Hex, "-");
-            CheckRow(Names[j], i, Result == Buffer, Error, Hex);
+            char Buffer[12];
+            char Hex[25];
+            char *Result;
+            int Error;
+            const char *Names[] = {"_strlwr", "_strupr", "_strlwr_l", "_strupr_l", "_strlwr_cp1252", "_strupr_cp1252"};
+            unsigned int j;
+
+            for (j = 0; j < 6; j++)
+            {
+                memset(Buffer, 0xaa, sizeof(Buffer));
+                if (Inputs[i].Text)
+                    memcpy(Buffer, Inputs[i].Text, Inputs[i].Length);
+                errno = 7;
+                if (j == 0) Result = _strlwr(Inputs[i].Text ? Buffer : NULL);
+                else if (j == 1) Result = _strupr(Inputs[i].Text ? Buffer : NULL);
+                else if (j == 2) Result = _strlwr_l(Inputs[i].Text ? Buffer : NULL, CLocale);
+                else if (j == 3) Result = _strupr_l(Inputs[i].Text ? Buffer : NULL, CLocale);
+                else if (j == 4) Result = _strlwr_l(Inputs[i].Text ? Buffer : NULL, Cp1252);
+                else Result = _strupr_l(Inputs[i].Text ? Buffer : NULL, Cp1252);
+                Error = errno;
+                if (Inputs[i].Text) BytesToHex(Buffer, sizeof(Buffer), Hex);
+                else strcpy(Hex, "-");
+                CheckRow(Names[j], i, Result == Buffer, Error, Hex);
+            }
         }
     }
     _set_thread_local_invalid_parameter_handler(Previous);
