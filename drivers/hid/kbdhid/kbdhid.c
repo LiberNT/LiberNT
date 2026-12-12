@@ -773,6 +773,11 @@ KbdHid_SubmitRequest(
 
 NTSTATUS
 NTAPI
+KbdHid_FreeResources(
+    IN PDEVICE_OBJECT DeviceObject);
+
+NTSTATUS
+NTAPI
 KbdHid_StartDevice(
     IN PDEVICE_OBJECT DeviceObject)
 {
@@ -856,6 +861,7 @@ KbdHid_StartDevice(
                                                NULL);
     if (!DeviceExtension->ReportMDL)
     {
+        KbdHid_FreeResources(DeviceObject);
         ExFreePoolWithTag(PreparsedData, KBDHID_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -873,6 +879,7 @@ KbdHid_StartDevice(
     if (!Buffer)
     {
         /* no memory */
+        KbdHid_FreeResources(DeviceObject);
         ExFreePoolWithTag(PreparsedData, KBDHID_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }

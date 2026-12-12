@@ -744,6 +744,11 @@ MouHid_SubmitRequest(
 
 NTSTATUS
 NTAPI
+MouHid_FreeResources(
+    IN PDEVICE_OBJECT DeviceObject);
+
+NTSTATUS
+NTAPI
 MouHid_StartDevice(
     IN PDEVICE_OBJECT DeviceObject)
 {
@@ -842,6 +847,7 @@ MouHid_StartDevice(
                                                NULL);
     if (!DeviceExtension->ReportMDL)
     {
+        MouHid_FreeResources(DeviceObject);
         ExFreePoolWithTag(PreparsedData, MOUHID_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -861,6 +867,7 @@ MouHid_StartDevice(
     if (!Buffer)
     {
         /* no memory */
+        MouHid_FreeResources(DeviceObject);
         ExFreePoolWithTag(PreparsedData, MOUHID_TAG);
         return STATUS_INSUFFICIENT_RESOURCES;
     }

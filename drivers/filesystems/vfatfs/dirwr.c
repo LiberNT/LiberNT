@@ -933,6 +933,15 @@ FATXAddEntry(
         _SEH2_YIELD(return _SEH2_GetExceptionCode());
     }
     _SEH2_END;
+    if (MoveContext == NULL)
+    {
+        Status = vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
+        if (!NT_SUCCESS(Status))
+        {
+            CcUnpinData(Context);
+            return Status;
+        }
+    }
     RtlCopyMemory(pFatXDirEntry, &DirContext.DirEntry.FatX, sizeof(FATX_DIR_ENTRY));
     CcSetDirtyPinnedData(Context, NULL);
     CcUnpinData(Context);
@@ -942,12 +951,6 @@ FATXAddEntry(
         /* We're modifying an existing FCB - likely rename/move */
         /* FIXME: check status */
         vfatUpdateFCB(DeviceExt, *Fcb, &DirContext, ParentFcb);
-    }
-    else
-    {
-        Status = vfatMakeFCBFromDirEntry(DeviceExt, ParentFcb, &DirContext, Fcb);
-        if (!NT_SUCCESS(Status))
-            return Status;
     }
 
     DPRINT("addentry ok\n");
