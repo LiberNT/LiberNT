@@ -195,6 +195,12 @@ AtaReqSmartIoControl(
         Request->DataBuffer = Buffer.CmdIn->bBuffer;
     }
 
+    if ((Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT)) && !Request->Mdl)
+    {
+        if (!AtaReqAllocateMdl(Request))
+            return SRB_STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     Request->Complete = AtaReqCompleteSmartIoControl;
 
     AtaIdeRegsToTaskFile(DevExt, &Buffer.CmdIn->irDriveRegs, Request);
