@@ -130,6 +130,69 @@ TestViewAddressLimit(void)
     FileDestroy(&File);
 }
 
+static
+void
+TestDirtyMarkAllocationFailure(void)
+{
+    ULONG64 Boundary = (ULONG64)CC_LEAF_SLOTS << CC_VIEW_SHIFT;
+    ULONG64 First = Boundary - PAGE_SIZE;
+    TEST_FILE File;
+    CC_CACHE Cache;
+    CC_MAP Map;
+    CC_VIEW_RANGE Range;
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+    ULONG64 Oldest, Newest;
+    ULONG DirtyBcbs;
+    ULONG64 Generation;
+    ULONG Flushed;
+
+    FileCreate(&File, 2 * Boundary);
+    CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
+    CHECK(File.Ops.MakeResident(&File, First, 2 * PAGE_SIZE, File.Size) == STATUS_SUCCESS);
+
+    CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
+    CHECK(CcViewAcquire(&Map, First, PAGE_SIZE, &Range) == STATUS_SUCCESS);
+    CcHostFailAllocationSize = sizeof(CC_LEAF);
+    CHECK(CcDirtyMark(&Map, First, 2 * PAGE_SIZE) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(CcHostFailAllocationSize == 0);
+    CHECK(Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0 && !Map.OnDirtyList);
+    CHECK(!CcDirtyQuery(&Map, 0, (ULONG64)-1));
+    CHECK(!File.Dirty[First >> PAGE_SHIFT] && !File.Dirty[Boundary >> PAGE_SHIFT]);
+
+    CHECK(CcDirtyMark(&Map, First, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Map.DirtyPages == 2 && File.Dirty[First >> PAGE_SHIFT] && File.Dirty[Boundary >> PAGE_SHIFT]);
+    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 2 && Map.DirtyPages == 0 && File.DiskWrites == 2);
+    CcViewRelease(&Range);
+    CHECK(CcMapUninitialize(&Map));
+
+    CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
+    CHECK(CcBcbAcquire(&Map, First, 2 * PAGE_SIZE, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
+    CHECK(Bcb->OwnBase != NULL && Bcb->View == NULL && Map.LeafCount == 0);
+    CcHostFailAllocationSize = sizeof(CC_LEAF);
+    CHECK(CcBcbSetDirty(Bcb, 7) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(CcHostFailAllocationSize == 0);
+    CHECK(!Bcb->Dirty && Bcb->OldestLsn == 0 && Bcb->NewestLsn == 0);
+    CHECK(!CcBcbDirtyLsns(&Map, &Oldest, &Newest, &DirtyBcbs) && DirtyBcbs == 0);
+    CHECK(Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0 && !Map.OnDirtyList);
+    CHECK(!File.Dirty[First >> PAGE_SHIFT] && !File.Dirty[Boundary >> PAGE_SHIFT]);
+
+    CHECK(CcBcbSetDirty(Bcb, 7) == STATUS_SUCCESS);
+    CHECK(Bcb->Dirty && Bcb->OldestLsn == 7 && Bcb->NewestLsn == 7 && Map.DirtyPages == 2);
+    CcBcbDereference(Bcb);
+    Generation = CcBcbBeginFlush(&Map);
+    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 2 && File.DiskWrites == 4);
+    CHECK(!CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
+    CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
+    CHECK(CcMapUninitialize(&Map));
+
+    CHECK(File.MappedViews == 0 && File.Errors == 0);
+    CcCacheUninitialize(&Cache);
+    FileDestroy(&File);
+}
+
 void
 TestDirty(void)
 {
@@ -243,6 +306,8 @@ TestDirty(void)
     CcCacheUninitialize(&Cache);
     FileDestroy(&File);
     free(Data);
+
+    TestDirtyMarkAllocationFailure();
 }
 
 static
@@ -367,6 +432,88 @@ TestBcbPinnedExactRange(void)
     FileDestroy(&File);
 }
 
+typedef struct _FLUSH_THREAD
+{
+    PCC_MAP Map;
+    NTSTATUS Status;
+} FLUSH_THREAD;
+
+static
+void *
+FlushThread(void *Context)
+{
+    FLUSH_THREAD *Flush = Context;
+
+    Flush->Status = CcDirtyFlush(Flush->Map, 0, (ULONG64)-1, ~0u, NULL);
+    return NULL;
+}
+
+static
+void
+TestBcbCompleteFlushDuringFlush(void)
+{
+    TEST_FILE File;
+    CC_CACHE Cache;
+    CC_MAP Map;
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+    FLUSH_THREAD Flush;
+    pthread_t Thread;
+    ULONG64 Generation;
+    ULONG64 Oldest, Newest;
+    ULONG Count;
+    ULONG Flushed;
+
+    FileCreate(&File, 8 * MB);
+    CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
+    CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
+
+    CHECK(CcBcbAcquire(&Map, 3 * PAGE_SIZE + 64, 32, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
+    CHECK(CcBcbMakeResident(Bcb, FALSE) == STATUS_SUCCESS);
+    CcBcbPin(Bcb);
+    CHECK(CcBcbSetDirty(Bcb, 9) == STATUS_SUCCESS);
+    CcBcbUnpin(Bcb);
+    CcBcbDereference(Bcb);
+
+    File.PauseNextFlush = 1;
+    File.FlushFailuresLeft = 1;
+    Flush.Map = &Map;
+    CHECK(pthread_create(&Thread, NULL, FlushThread, &Flush) == 0);
+    while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
+        sched_yield();
+
+    Generation = CcBcbBeginFlush(&Map);
+    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS && Flushed == 0);
+    CHECK(CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 9 && Newest == 9);
+
+    __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(Thread, NULL) == 0);
+    CHECK(Flush.Status == STATUS_UNEXPECTED_IO_ERROR);
+    CHECK(Map.DirtyPages == 1 && File.DiskWrites == 0);
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 9 && Newest == 9);
+
+    Generation = CcBcbBeginFlush(&Map);
+    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS && Flushed == 1);
+    CHECK(!CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
+    CHECK(IsListEmpty(&Map.BcbList) && !CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count));
+    CHECK(Map.DirtyPages == 0 && File.DiskWrites == 1);
+
+    CHECK(CcBcbAcquire(&Map, 3 * PAGE_SIZE + 64, 32, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
+    CcBcbPin(Bcb);
+    CHECK(CcBcbSetDirty(Bcb, 11) == STATUS_SUCCESS);
+    CcBcbUnpin(Bcb);
+    CcBcbDereference(Bcb);
+    File.FlushFailuresLeft = 1;
+    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_UNEXPECTED_IO_ERROR && Map.DirtyPages == 1);
+
+    CHECK(CcMapUninitialize(&Map));
+    CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
+    CHECK(File.MappedViews == 0 && File.Errors == 0);
+    CcCacheUninitialize(&Cache);
+    FileDestroy(&File);
+}
+
 void
 TestBcb(void)
 {
@@ -475,6 +622,7 @@ TestBcb(void)
 
     TestBcbKindOrder();
     TestBcbPinnedExactRange();
+    TestBcbCompleteFlushDuringFlush();
 }
 
 void

@@ -445,6 +445,8 @@ CcBcbSetDirty(
     KIRQL OldIrql;
 
     Status = CcDirtyMark(Map, Bcb->FileOffset, Bcb->Length);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
     CC_ASSERT(Bcb->ReferenceCount > 0);
@@ -504,7 +506,9 @@ CcBcbCompleteFlush(
         if (Bcb->FileOffset < Start || Bcb->FileOffset + Bcb->Length > End)
             continue;
 
-        if (Bcb->Dirty && Bcb->PinCount == 0 && Bcb->DirtyGeneration <= Generation)
+        if (Bcb->Dirty && Bcb->PinCount == 0 && Bcb->DirtyGeneration <= Generation &&
+            CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0 && !CcDirtyQuery(Map, Bcb->FileOffset, Bcb->Length) &&
+            CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0)
         {
             Bcb->Dirty = FALSE;
             Bcb->OldestLsn = 0;

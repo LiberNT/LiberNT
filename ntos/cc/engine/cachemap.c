@@ -60,6 +60,8 @@ CcMapUninitialize(
     if (CcBcbRangeBusy(Map, 0, (ULONG64)-1))
         return FALSE;
 
+    CC_ASSERT(CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0);
+    CcDirtyDiscard(Map, 0, (ULONG64)-1);
     CcBcbCompleteFlush(Map, 0, (ULONG64)-1, (ULONG64)-1);
 
     if (!CcMapDetachViews(Map, 0, (ULONG64)-1))
@@ -70,8 +72,6 @@ CcMapUninitialize(
     CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
     if (Busy)
         return FALSE;
-
-    CcDirtyDiscard(Map, 0, (ULONG64)-1);
 
     for (i = 0; i < CC_PINNED_BCB_HASH_SIZE; i++)
         CC_ASSERT(!IsListEmpty(&Map->BcbList) || Map->PinnedBcbHash[i] == NULL);

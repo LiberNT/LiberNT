@@ -90,6 +90,8 @@ CcDirtyMark(
     _In_ ULONG Length)
 {
     ULONG64 End = FileOffset + Length;
+    ULONG64 First = FileOffset >> CC_VIEW_SHIFT;
+    ULONG64 Last;
     ULONG64 Number;
     LONG64 Added = 0;
     LONG64 Before;
@@ -99,26 +101,31 @@ CcDirtyMark(
     if (Length == 0)
         return STATUS_SUCCESS;
 
+    Last = (End - 1) >> CC_VIEW_SHIFT;
+
+    CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
+    for (Number = First; Number <= Last; Number++)
+    {
+        if (CcMapSlot(Map, Number, TRUE) == NULL)
+        {
+            CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+    CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
+
     Status = Map->Ops.MarkDirty(Map->Context, FileOffset, Length);
     if (!NT_SUCCESS(Status))
         return Status;
 
     CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
 
-    for (Number = FileOffset >> CC_VIEW_SHIFT; Number <= ((End - 1) >> CC_VIEW_SHIFT); Number++)
+    for (Number = First; Number <= Last; Number++)
     {
-        PCC_SLOT Slot = CcMapSlot(Map, Number, TRUE);
+        PCC_SLOT Slot = CcMapSlot(Map, Number, FALSE);
         ULONG64 Bits;
 
-        if (Slot == NULL)
-        {
-            Before = (Added != 0) ? CcDirtyCount(Map, Added) : 0;
-            CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
-            if (Added != 0)
-                CcDirtyPublish(Map, Before, Added);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
+        CC_ASSERT(Slot != NULL);
         Bits = CcDirtySlotBits(Number, FileOffset, End) & ~Slot->DirtyMap;
         Slot->DirtyMap |= Bits;
         Added += CC_POPCOUNT64(Bits);
