@@ -77,6 +77,26 @@ static INT WaitForButtonCount(HWND toolbar, INT expected, BOOL settle)
     return count;
 }
 
+/* The taskbar handles posted messages in order, so one posted now follows all the pending ones. */
+static void FinishTaskbarUpdates(HWND toolbar)
+{
+    const COLORREF color = (COLORREF)SendMessageW(toolbar, TB_GETINSERTMARKCOLOR, 0, 0);
+    MSG message;
+
+    for (UINT i = 0; i < 2; ++i)
+    {
+        const COLORREF wanted = i ? color : color ^ 1;
+
+        ok(PostMessageW(toolbar, TB_SETINSERTMARKCOLOR, 0, wanted), "could not post to the taskbar: %lu\n",
+           GetLastError());
+        while ((COLORREF)SendMessageW(toolbar, TB_GETINSERTMARKCOLOR, 0, 0) != wanted)
+        {
+            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&message);
+        }
+    }
+}
+
 static void SetGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, HKEY key, DWORD grouping)
 {
     DWORD_PTR result;
@@ -90,6 +110,7 @@ static void SetGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, H
         return;
 
     /* Allow the tray to send messages back to our window while handling the notification. */
+    FinishTaskbarUpdates(toolbar);
     IconRequests = 0;
     sent = SendMessageTimeoutW(tray, WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings", SMTO_ABORTIFHUNG, 4000, &result);
     ok(sent, "the tray did not process the settings notification for grouping %lu\n", grouping);
