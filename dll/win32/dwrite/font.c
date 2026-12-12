@@ -5508,6 +5508,67 @@ static UINT64 dwrite_fontface_get_font_object(struct dwrite_fontface *fontface)
     return fontface->font_object;
 }
 
+#ifdef __REACTOS__
+static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
+static const IDWriteFontFileStreamVtbl inmemoryfilestreamvtbl;
+DWORD WINAPI K32GetMappedFileNameW(HANDLE, void *, WCHAR *, DWORD);
+
+static BOOL mapped_font_path(IDWriteFontFileStream *stream, WCHAR *path, DWORD count)
+{
+    const void *data;
+    void *context;
+    DWORD len;
+
+    if (FAILED(IDWriteFontFileStream_ReadFileFragment(stream, &data, 0, 1, &context)))
+        return FALSE;
+    len = K32GetMappedFileNameW(GetCurrentProcess(), (void *)data, path, count);
+    IDWriteFontFileStream_ReleaseFileFragment(stream, context);
+    return len && len < count;
+}
+
+/* A broker may supply a mapped system font to a renderer that cannot
+ * enumerate fonts itself. Use the system image already mapped into this
+ * process to identify the Windows directory in the same NT namespace. */
+static IDWriteLocalizedStrings *get_mapped_system_alias(const struct fontface_desc *desc,
+        IDWriteLocalizedStrings *names)
+{
+    static const WCHAR * const files[] =
+    {
+        L"\\Fonts\\selawk.ttf", L"\\Fonts\\selawkb.ttf", L"\\Fonts\\selawkl.ttf",
+        L"\\Fonts\\selawksb.ttf", L"\\Fonts\\selawksl.ttf"
+    };
+    static const WCHAR system_image[] = L"\\System32\\ntdll.dll";
+    WCHAR path[MAX_PATH], image[MAX_PATH];
+    IDWriteLocalizedStrings *alias;
+    DWORD len, i;
+
+    if (desc->stream->lpVtbl == &localfontfilestreamvtbl ||
+            desc->stream->lpVtbl == &inmemoryfilestreamvtbl ||
+            !names || !localizedstrings_contains(names, L"Selawik") ||
+            !mapped_font_path(desc->stream, path, ARRAY_SIZE(path)))
+        return NULL;
+
+    len = K32GetMappedFileNameW(GetCurrentProcess(), GetModuleHandleW(L"ntdll.dll"), image, ARRAY_SIZE(image));
+    if (len < ARRAY_SIZE(system_image) || len >= ARRAY_SIZE(image))
+        return NULL;
+    len -= ARRAY_SIZE(system_image) - 1;
+    if (wcsicmp(image + len, system_image) || wcsnicmp(path, image, len))
+        return NULL;
+    for (i = 0; i < ARRAY_SIZE(files); ++i)
+    {
+        if (wcsicmp(path + len, files[i]))
+            continue;
+        if (FAILED(create_localizedstrings(&alias)))
+            return NULL;
+        if (SUCCEEDED(add_localizedstring(alias, L"en-US", L"Segoe UI")))
+            return alias;
+        IDWriteLocalizedStrings_Release(alias);
+        break;
+    }
+    return NULL;
+}
+#endif
+
 HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_list, IDWriteFontFace7 **ret)
 {
     struct file_stream_desc stream_desc;
@@ -5584,9 +5645,16 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     fontface->names = font_data->names;
     if (fontface->names)
         IDWriteLocalizedStrings_AddRef(fontface->names);
-    fontface->family_names = desc->system_alias ? desc->system_alias : font_data->family_names;
-    if (fontface->family_names)
-        IDWriteLocalizedStrings_AddRef(fontface->family_names);
+#ifdef __REACTOS__
+    if (!desc->system_alias)
+        fontface->family_names = get_mapped_system_alias(desc, font_data->family_names);
+#endif
+    if (!fontface->family_names)
+    {
+        fontface->family_names = desc->system_alias ? desc->system_alias : font_data->family_names;
+        if (fontface->family_names)
+            IDWriteLocalizedStrings_AddRef(fontface->family_names);
+    }
     memcpy(fontface->info_strings, font_data->info_strings, sizeof(fontface->info_strings));
     for (i = 0; i < ARRAY_SIZE(fontface->info_strings); ++i)
     {
