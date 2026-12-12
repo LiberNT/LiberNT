@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <mbstring.h>
 #include <string.h>
+#include "mbstring_legacy_testlib.h"
 
 static unsigned InvalidParameters;
 
@@ -63,9 +64,16 @@ static void CheckInvalidCompare(const char *Name, int Result, int Error)
 
 START_TEST(mbstring_direct_ops)
 {
+    MBSTRING_LEGACY_STATE State;
     unsigned char Buffer[24];
     unsigned char *ResultPointer;
     int Error;
+
+    if (!EnterMbstringLegacyState(&State, CountInvalidParameter, "mbstring_direct_ops"))
+    {
+        LeaveMbstringLegacyState(&State, "mbstring_direct_ops");
+        return;
+    }
 
     CHECK_COMPARE(_mbscmp((const unsigned char *)"abc", (const unsigned char *)"abc"), 0);
     CHECK_COMPARE(_mbscmp((const unsigned char *)"abc", (const unsigned char *)"abd"), -1);
@@ -147,7 +155,6 @@ START_TEST(mbstring_direct_ops)
        "_mbsspn empty span\n");
     ok(errno == 7, "_mbsspn errno %d\n", errno);
 
-    _set_invalid_parameter_handler(CountInvalidParameter);
     CHECK_INVALID_COMPARE(_mbscmp(NULL, (const unsigned char *)"a"));
     CHECK_INVALID_COMPARE(_mbscoll(NULL, (const unsigned char *)"a"));
 
@@ -158,5 +165,5 @@ START_TEST(mbstring_direct_ops)
     ok(_mbsnset(NULL, 'x', 1) == NULL, "_mbsnset null result\n");
     ok(errno == EINVAL, "_mbsnset null errno %d\n", errno);
     ok(InvalidParameters == 3, "invalid handlers %u expected 3\n", InvalidParameters);
-
+    LeaveMbstringLegacyState(&State, "mbstring_direct_ops");
 }

@@ -12,6 +12,7 @@
 #include <mbstring.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mbstring_legacy_testlib.h"
 
 static unsigned InvalidParameters;
 
@@ -57,12 +58,19 @@ START_TEST(mbstring_direct)
 {
     static const unsigned char Text[] = "abcdef";
     static const unsigned char Empty[] = "";
+    MBSTRING_LEGACY_STATE State;
     unsigned char Copy[4];
     unsigned char Reverse[16];
     unsigned char Tokens[] = " alpha,beta;;gamma";
     unsigned char *Token;
     size_t Result;
     int Error;
+
+    if (!EnterMbstringLegacyState(&State, CountInvalidParameter, "mbstring_direct"))
+    {
+        LeaveMbstringLegacyState(&State, "mbstring_direct");
+        return;
+    }
 
     errno = 7;
     ok(_mbsninc(NULL, 3) == NULL, "_mbsninc null string did not return null\n");
@@ -144,7 +152,6 @@ START_TEST(mbstring_direct)
     ok(Token == NULL, "_mbstok final %s\n", Token ? (char *)Token : "(null)");
     ok(errno == 7, "_mbstok errno %d\n", errno);
 
-    _set_invalid_parameter_handler(CountInvalidParameter);
     errno = 7;
     Result = _mbstrnlen(NULL, 1);
     Error = errno;
@@ -170,4 +177,5 @@ START_TEST(mbstring_direct)
     Error = errno;
     ok(Error == EINVAL, "_mbccpy null destination errno %d\n", Error);
     ok(InvalidParameters == 5, "invalid handlers %u expected 5\n", InvalidParameters);
+    LeaveMbstringLegacyState(&State, "mbstring_direct");
 }
