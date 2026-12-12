@@ -138,6 +138,7 @@ START_TEST(LoadAppInitDlls)
     WCHAR ExePath[MAX_PATH], DllPath[MAX_PATH], ShortPath[MAX_PATH], List[MAX_PATH + 16];
     PWSTR Slash;
     char **Arguments;
+    DWORD Length;
     ULONG Index;
     LONG Error;
     HKEY Key;
@@ -162,12 +163,22 @@ START_TEST(LoadAppInitDlls)
     }
     /* Only the folder is shortened: the loader names a module after the file name it was given */
     Slash[1] = UNICODE_NULL;
-    if (!GetShortPathNameW(DllPath, ShortPath, RTL_NUMBER_OF(ShortPath)))
+    Length = GetShortPathNameW(DllPath, ShortPath, RTL_NUMBER_OF(ShortPath));
+    if (Length == 0 || Length >= RTL_NUMBER_OF(ShortPath))
     {
-        skip("%S is missing (%lu)\n", DllPath, GetLastError());
+        skip("%S has no usable short path, length %lu (%lu)\n", DllPath, Length, GetLastError());
         return;
     }
-    StringCchCatW(ShortPath, RTL_NUMBER_OF(ShortPath), APPINIT_TEST_DLL);
+    if (FAILED(StringCchCatW(ShortPath, RTL_NUMBER_OF(ShortPath), APPINIT_TEST_DLL)))
+    {
+        skip("The path of the test DLL in %S is too long\n", ShortPath);
+        return;
+    }
+    if (wcspbrk(ShortPath, L" ,") != NULL)
+    {
+        skip("AppInit_DLLs cannot name %S, it splits at spaces and commas\n", ShortPath);
+        return;
+    }
     if (GetFileAttributesW(ShortPath) == INVALID_FILE_ATTRIBUTES)
     {
         skip("%S is missing (%lu)\n", ShortPath, GetLastError());
