@@ -211,6 +211,11 @@ struct layout_line
     struct list runs;  /* Runs for this line, used mainly for reordering. */
     float height;      /* height based on content */
     float baseline;    /* baseline based on content */
+    FLOAT width;
+    FLOAT width_with_whitespace;
+    const struct layout_effective_run *vertical_sign;
+    UINT32 trim_position, trim_length;
+    BOOL vertically_trimmed;
     DWRITE_LINE_METRICS1 metrics;
     struct
     {
@@ -619,6 +624,14 @@ static void layout_set_cluster_metrics(struct dwrite_textlayout *layout, const s
 
 #define SCALE_FONT_METRIC(metric, emSize, metrics) ((FLOAT)(metric) * (emSize) / (FLOAT)(metrics)->designUnitsPerEm)
 
+#ifdef __REACTOS__
+static BOOL layout_uses_font_line_gap(const struct dwrite_textlayout *layout, DWRITE_FONT_LINE_GAP_USAGE usage)
+{
+    return usage != DWRITE_FONT_LINE_GAP_USAGE_DISABLED &&
+            (usage != DWRITE_FONT_LINE_GAP_USAGE_DEFAULT || !is_layout_gdi_compatible(layout));
+}
+#endif
+
 static void layout_get_font_metrics(const struct dwrite_textlayout *layout, IDWriteFontFace *fontface, float emsize,
     DWRITE_FONT_METRICS *fontmetrics)
 {
@@ -629,6 +642,10 @@ static void layout_get_font_metrics(const struct dwrite_textlayout *layout, IDWr
     }
     else
         IDWriteFontFace_GetMetrics(fontface, fontmetrics);
+#ifdef __REACTOS__
+    if (!layout_uses_font_line_gap(layout, layout->format.spacing.fontLineGapUsage))
+        fontmetrics->lineGap = 0;
+#endif
 }
 
 static inline void layout_get_font_height(float emsize, const DWRITE_FONT_METRICS *fontmetrics, float *baseline, float *height)
@@ -1669,6 +1686,12 @@ static HRESULT layout_add_effective_run(struct dwrite_textlayout *layout, const 
 
 static void layout_apply_line_spacing(struct dwrite_textlayout *layout, struct layout_line *line)
 {
+#ifdef __REACTOS__
+    FLOAT leading;
+
+    line->metrics.leadingBefore = 0.0f;
+    line->metrics.leadingAfter = 0.0f;
+#endif
     switch (layout->format.spacing.method)
     {
     case DWRITE_LINE_SPACING_METHOD_DEFAULT:
@@ -1682,6 +1705,12 @@ static void layout_apply_line_spacing(struct dwrite_textlayout *layout, struct l
     case DWRITE_LINE_SPACING_METHOD_PROPORTIONAL:
         line->metrics.height = line->height * layout->format.spacing.height;
         line->metrics.baseline = line->baseline * layout->format.spacing.baseline;
+#ifdef __REACTOS__
+        leading = line->metrics.height - (line->metrics.baseline + (line->height - line->baseline));
+        line->metrics.leadingBefore = leading * layout->format.spacing.leadingBefore;
+        line->metrics.leadingAfter = leading - line->metrics.leadingBefore;
+        line->metrics.baseline += line->metrics.leadingBefore;
+#endif
         break;
     default:
         WARN("Unknown spacing method %u\n", layout->format.spacing.method);
@@ -1926,29 +1955,42 @@ static void layout_apply_text_alignment(struct dwrite_textlayout *layout)
     }
 }
 
+static FLOAT layout_get_paragraph_top(const struct dwrite_textlayout *layout, FLOAT height)
+{
+    switch (layout->format.paralign)
+    {
+    case DWRITE_PARAGRAPH_ALIGNMENT_FAR:
+        return layout->metrics.layoutHeight - height;
+    case DWRITE_PARAGRAPH_ALIGNMENT_CENTER:
+        return (layout->metrics.layoutHeight - height) / 2.0f;
+    default:
+        return 0.0f;
+    }
+}
+
+struct layout_vertical_clip
+{
+    const struct layout_line *last_visible;
+    const struct layout_line *first_hidden;
+    UINT32 position;
+    UINT32 trim_position;
+    FLOAT paragraph_top;
+    FLOAT top;
+    FLOAT left;
+};
+
+static BOOL layout_get_vertical_clip(struct dwrite_textlayout *layout, struct layout_vertical_clip *clip);
+
+static BOOL layout_run_is_clipped(const struct layout_vertical_clip *clip, const struct layout_effective_run *run)
+{
+    return run->start_position >= clip->trim_position && run != clip->last_visible->vertical_sign;
+}
+
 static void layout_apply_par_alignment(struct dwrite_textlayout *layout)
 {
     struct layout_effective_run *run;
     struct layout_line *line;
-    FLOAT origin_y = 0.0f;
-
-    /* alignment mode defines origin, after that all run origins are updated
-       the same way */
-
-    switch (layout->format.paralign)
-    {
-    case DWRITE_PARAGRAPH_ALIGNMENT_NEAR:
-        origin_y = 0.0f;
-        break;
-    case DWRITE_PARAGRAPH_ALIGNMENT_FAR:
-        origin_y = layout->metrics.layoutHeight - layout->metrics.height;
-        break;
-    case DWRITE_PARAGRAPH_ALIGNMENT_CENTER:
-        origin_y = (layout->metrics.layoutHeight - layout->metrics.height) / 2.0f;
-        break;
-    default:
-        ;
-    }
+    FLOAT origin_y = layout_get_paragraph_top(layout, layout->metrics.height);
 
     layout->metrics.top = origin_y;
 
@@ -2378,26 +2420,77 @@ static HRESULT layout_add_line_runs(struct dwrite_textlayout *layout, struct lay
     return S_OK;
 }
 
-static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cluster,
-        UINT32 cluster_count, UINT32 *textpos)
+struct layout_line_data
 {
-    BOOL is_rtl = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
-    DWRITE_INLINE_OBJECT_METRICS sign_metrics = { 0 };
-    UINT32 count, trailing_count, pos = *textpos;
-    struct layout_effective_run *line_run;
-    DWRITE_LINE_METRICS1 metrics = { 0 };
-    FLOAT descent, trailingspacewidth;
-    bool append_trimming_run = false;
-    const struct layout_run *run;
-    float width = 0.0f, origin_x, trailing_x;
-    struct layout_line *line;
+    DWRITE_LINE_METRICS1 metrics;
+    DWRITE_INLINE_OBJECT_METRICS sign_metrics;
+    UINT32 first_cluster, cluster_count, content_count, trailing_count;
+    FLOAT width, whitespace_width;
+    BOOL append_sign, horizontally_trimmed, vertically_trimmed;
+};
+
+static void layout_trim_cluster_group(struct dwrite_textlayout *layout, UINT32 first_cluster,
+        UINT32 minimum, UINT32 *count, FLOAT *width, BOOL allow_whitespace)
+{
+    do
+    {
+        const DWRITE_CLUSTER_METRICS *cluster = &layout->clustermetrics[first_cluster + --(*count)];
+        BOOL can_break = cluster->canWrapLineAfter;
+
+        if (allow_whitespace && *count)
+        {
+            const DWRITE_CLUSTER_METRICS *previous = &layout->clustermetrics[first_cluster + *count - 1];
+
+            can_break = !previous->isWhitespace && (cluster->isWhitespace || previous->canWrapLineAfter);
+        }
+
+        *width -= cluster->width;
+        if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_CHARACTER || can_break)
+            break;
+    } while (*count > minimum);
+}
+
+static void layout_trim_line(struct dwrite_textlayout *layout, struct layout_line_data *data)
+{
+#ifdef __REACTOS__
+    /* The first cluster of a line stays even when it and the sign do not fit */
+    const UINT32 minimum = 1;
+#else
+    const UINT32 minimum = 0;
+#endif
+    FLOAT width = data->width;
+    UINT32 count = data->cluster_count;
+    BOOL allow_whitespace = FALSE;
     HRESULT hr;
 
-    if (FAILED(hr = layout_new_line(layout, &line)))
-        return hr;
+#ifdef __REACTOS__
+    allow_whitespace = !layout->format.trimmingsign;
+#endif
+
+    if (layout->format.trimmingsign &&
+            FAILED(hr = IDWriteInlineObject_GetMetrics(layout->format.trimmingsign, &data->sign_metrics)))
+    {
+        WARN("Failed to get trimming sign metrics, lines won't be trimmed, hr %#lx.\n", hr);
+        return;
+    }
+
+    while (count > minimum && width + data->sign_metrics.width > layout->metrics.layoutWidth)
+        layout_trim_cluster_group(layout, data->first_cluster, minimum, &count, &width, allow_whitespace);
+    data->append_sign = layout->format.trimmingsign != NULL;
+    data->cluster_count = count;
+    data->width = width + data->sign_metrics.width;
+}
+
+static void layout_measure_line(struct dwrite_textlayout *layout, UINT32 first_cluster, UINT32 cluster_count,
+        BOOL trimming, struct layout_line_data *data)
+{
+    const struct layout_run *run;
+    UINT32 count;
+    FLOAT descent;
+
+    *data = (struct layout_line_data){.first_cluster = first_cluster, .cluster_count = cluster_count};
 
     /* Set trailing properties for current line */
-    trailingspacewidth = 0.0f;
     count = cluster_count;
     while (count--)
     {
@@ -2412,98 +2505,136 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
            newline character cluster has isNewline set, so go back to original string. */
         ch = layout->text[lc->run->start_position + lc->position];
         if (cluster->length == 1 && lb_is_newline_char(ch))
-            metrics.newlineLength += cluster->length;
+            data->metrics.newlineLength += cluster->length;
 
-        metrics.trailingWhitespaceLength += cluster->length;
-        trailingspacewidth += cluster->width;
+        data->metrics.trailingWhitespaceLength += cluster->length;
+        data->whitespace_width += cluster->width;
     }
 
     /* Line length includes every cluster. */
     for (unsigned int i = first_cluster; i < first_cluster + cluster_count; ++i)
-        metrics.length += layout->clustermetrics[i].length;
+        data->metrics.length += layout->clustermetrics[i].length;
 
     /* Trailing whitespace, newline included, is laid out after the content. */
-    trailing_count = 0;
     while (cluster_count && layout->clustermetrics[first_cluster + cluster_count - 1].isWhitespace)
     {
         --cluster_count;
-        ++trailing_count;
+        ++data->trailing_count;
     }
+    data->cluster_count = data->content_count = cluster_count;
 
     /* Does not include trailing space width */
-    width = get_cluster_range_width(layout, first_cluster, first_cluster + cluster_count);
+    data->width = get_cluster_range_width(layout, first_cluster, first_cluster + cluster_count);
 
-    /* Append trimming run if necessary */
-
-    if (width > layout->metrics.layoutWidth
-            && cluster_count > 1
-            && layout->format.trimmingsign != NULL
-            && layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE)
+    if (trimming && cluster_count > 1 && data->width > layout->metrics.layoutWidth)
     {
-        FLOAT trimmed_width = width;
-
-        hr = IDWriteInlineObject_GetMetrics(layout->format.trimmingsign, &sign_metrics);
-        if (SUCCEEDED(hr))
-        {
-#ifdef __REACTOS__
-            /* The first cluster of a line stays even when it and the sign do not fit */
-            while (cluster_count > 1)
-#else
-            while (cluster_count)
-#endif
-            {
-                if (trimmed_width + sign_metrics.width <= layout->metrics.layoutWidth)
-                    break;
-
-                if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_CHARACTER)
-                {
-                    --cluster_count;
-                    trimmed_width -= layout->clustermetrics[first_cluster + cluster_count].width;
-                }
-                else /* DWRITE_TRIMMING_GRANULARITY_WORD */
-                {
-#ifdef __REACTOS__
-                    while (cluster_count > 1)
-#else
-                    while (cluster_count)
-#endif
-                    {
-                        --cluster_count;
-                        trimmed_width -= layout->clustermetrics[first_cluster + cluster_count].width;
-                        if (layout->clustermetrics[first_cluster + cluster_count].canWrapLineAfter)
-                            break;
-                    }
-                }
-            }
-
-            append_trimming_run = true;
-        }
-        else
-            WARN("Failed to get trimming sign metrics, lines won't be trimmed, hr %#lx.\n", hr);
-
-        width = trimmed_width + sign_metrics.width;
+        layout_trim_line(layout, data);
+        data->horizontally_trimmed = !data->append_sign && data->cluster_count < data->content_count;
     }
 
-    if (FAILED(hr = layout_add_line_runs(layout, line, first_cluster, cluster_count, false, &pos)))
+    /* Look for max baseline and descent for this line */
+    run = layout->clusters[first_cluster].run;
+    data->metrics.baseline = run->baseline;
+    descent = run->height - run->baseline;
+
+    for (unsigned int cluster = first_cluster + 1; cluster < first_cluster + data->cluster_count + data->trailing_count; ++cluster)
+    {
+        run = layout->clusters[cluster].run;
+        data->metrics.baseline = max(data->metrics.baseline, run->baseline);
+        descent = max(descent, run->height - run->baseline);
+    }
+
+    data->metrics.height = descent + data->metrics.baseline;
+    data->metrics.isTrimmed = data->append_sign || data->horizontally_trimmed ||
+#ifdef __REACTOS__
+            (trimming && data->width > layout->metrics.layoutWidth);
+#else
+            data->width > layout->metrics.layoutWidth;
+#endif
+}
+
+static HRESULT layout_add_trimmed_runs(struct dwrite_textlayout *layout, struct layout_line *line,
+        const struct layout_line_data *data, UINT32 position, struct layout_effective_run **first)
+{
+    const UINT8 paragraph_level = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    UINT32 content_end = data->first_cluster + data->content_count;
+    UINT32 trim_end = content_end + data->trailing_count - data->metrics.newlineLength;
+    struct layout_effective_run *run = NULL;
+    UINT32 i;
+
+    for (i = data->first_cluster + data->cluster_count; i < trim_end; ++i)
+    {
+        const struct layout_run *anchor = layout->clusters[i].run;
+        UINT8 level = paragraph_level;
+
+        if (i < content_end)
+            level = anchor->kind == LAYOUT_RUN_INLINE ? anchor->u.object.bidi_level : anchor->u.regular.run.bidiLevel;
+        if (!run || run->bidi_level != level)
+        {
+            if (!(run = calloc(1, sizeof(*run))))
+                return E_OUTOFMEMORY;
+            run->start_position = position;
+            run->bidi_level = level;
+            run->line = line;
+            run->trimming = true;
+            if (!*first)
+                *first = run;
+            layout_line_update_bidi(line, level);
+            list_add_tail(&line->runs, &run->line_entry);
+            list_add_tail(&layout->effective_runs, &run->entry);
+        }
+        run->length += layout->clustermetrics[i].length;
+        position += layout->clustermetrics[i].length;
+    }
+    line->trim_length = position - line->trim_position;
+    return S_OK;
+}
+
+static HRESULT layout_add_line(struct dwrite_textlayout *layout, const struct layout_line_data *data, UINT32 *textpos)
+{
+    BOOL is_rtl = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    struct layout_effective_run *first_trimmed = NULL;
+    UINT32 pos = *textpos;
+    struct layout_effective_run *line_run;
+    FLOAT origin_x, trailing_x;
+    struct layout_line *line;
+    HRESULT hr;
+
+    if (FAILED(hr = layout_new_line(layout, &line)))
         return hr;
 
-    if (append_trimming_run)
+    if (FAILED(hr = layout_add_line_runs(layout, line, data->first_cluster, data->cluster_count, false, &pos)))
+        return hr;
+
+    line->vertically_trimmed = data->vertically_trimmed;
+    line->trim_position = pos;
+    if (data->horizontally_trimmed)
+    {
+        if (FAILED(hr = layout_add_trimmed_runs(layout, line, data, pos, &first_trimmed)))
+            return hr;
+    }
+    else if (data->append_sign)
     {
         struct layout_effective_run *trimming_sign;
+        UINT32 anchor_cluster = min(data->first_cluster + data->cluster_count, layout->cluster_count - 1);
+        const struct layout_run *anchor = layout->clusters[anchor_cluster].run;
 
         if (!(trimming_sign = calloc(1, sizeof(*trimming_sign))))
             return E_OUTOFMEMORY;
 
         trimming_sign->start_position = pos;
-        trimming_sign->length = metrics.length - (pos - *textpos);
+        trimming_sign->length = data->vertically_trimmed ? 0 : data->metrics.length - (pos - *textpos);
         trimming_sign->object = layout->format.trimmingsign;
-        trimming_sign->width = sign_metrics.width;
-        trimming_sign->baseline = sign_metrics.baseline;
+        trimming_sign->width = data->sign_metrics.width;
+        trimming_sign->baseline = data->sign_metrics.baseline;
         trimming_sign->line = line;
 
-        trimming_sign->bidi_level = layout->clusters[first_cluster + cluster_count].run->u.regular.run.bidiLevel;
+        trimming_sign->bidi_level = anchor->kind == LAYOUT_RUN_INLINE ?
+                anchor->u.object.bidi_level : anchor->u.regular.run.bidiLevel;
         layout_line_update_bidi(line, trimming_sign->bidi_level);
         trimming_sign->trimming = true;
+        if (data->vertically_trimmed)
+            line->vertical_sign = trimming_sign;
 
         trimming_sign->effect = layout_get_effect_from_pos(layout, trimming_sign->start_position);
 
@@ -2516,7 +2647,7 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
     layout_reorder_runs(line);
 
     /* Position along baseline, and look for max baseline and descent for this line. */
-    origin_x = is_rtl ? layout->metrics.layoutWidth - width : 0.0f;
+    origin_x = is_rtl ? layout->metrics.layoutWidth - data->width : 0.0f;
     LIST_FOR_EACH_ENTRY(line_run, &line->runs, struct layout_effective_run, line_entry)
     {
         /* Regardless of the paragraph direction, origin location always matches run direction.
@@ -2527,22 +2658,52 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
         origin_x += line_run->width;
     }
 
-    if (append_trimming_run)
+    if (first_trimmed)
     {
-        trailingspacewidth = 0.0f;
+        for (line_run = first_trimmed; line_run; line_run = layout_get_next_effective_run(layout, line_run))
+        {
+            list_remove(&line_run->line_entry);
+            list_add_tail(&line->runs, &line_run->line_entry);
+        }
+        pos += line->trim_length;
     }
-    else
+    if (!data->append_sign || data->vertically_trimmed)
     {
-        struct list *entry = list_tail(&line->runs);
+        UINT32 trailing_count = first_trimmed ? data->metrics.newlineLength : data->trailing_count;
+        struct list *entry;
 
-        if (FAILED(hr = layout_add_line_runs(layout, line, first_cluster + cluster_count, trailing_count, true, &pos)))
+        if (!first_trimmed && data->vertically_trimmed && data->cluster_count < data->content_count)
+        {
+            const struct layout_effective_run *sign = line->vertical_sign;
+            FLOAT edge = is_rtl ? layout->metrics.layoutWidth - data->width : origin_x;
+
+            if (sign)
+                edge = sign->left + (sign->bidi_level & 1 ? 0.0f : sign->width);
+            entry = list_tail(&line->runs);
+            if (FAILED(hr = layout_add_line_runs(layout, line, data->first_cluster + data->cluster_count,
+                    data->content_count - data->cluster_count, false, &pos)))
+                return hr;
+            while ((entry = list_next(&line->runs, entry)))
+            {
+                line_run = LIST_ENTRY(entry, struct layout_effective_run, line_entry);
+                line_run->origin.x = line_run->left = edge;
+                line_run->width = 0.0f;
+                line_run->underlined = false;
+            }
+        }
+
+        entry = list_tail(&line->runs);
+        if (FAILED(hr = layout_add_line_runs(layout, line, data->first_cluster + data->content_count +
+                data->trailing_count - trailing_count, trailing_count, true, &pos)))
             return hr;
 
-        trailing_x = is_rtl ? layout->metrics.layoutWidth - width : origin_x;
+        trailing_x = is_rtl ? layout->metrics.layoutWidth - data->width : origin_x;
         while ((entry = entry ? list_next(&line->runs, entry) : list_head(&line->runs)))
         {
             line_run = LIST_ENTRY(entry, struct layout_effective_run, line_entry);
             assert(line_run->trailing_whitespace);
+            if (data->vertically_trimmed)
+                line_run->width = 0.0f;
             if (is_rtl)
                 trailing_x -= line_run->width;
             line_run->origin.x = line_run->left = trailing_x;
@@ -2551,34 +2712,19 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
             if (!is_rtl)
                 trailing_x += line_run->width;
         }
-        assert(pos - *textpos == metrics.length);
+        assert(pos - *textpos == data->metrics.length);
     }
 
-    /* Look for max baseline and descent for this line */
-    run = layout->clusters[first_cluster].run;
-    metrics.baseline = run->baseline;
-    descent = run->height - run->baseline;
-
-    for (unsigned int cluster = first_cluster + 1; cluster < first_cluster + cluster_count + trailing_count; ++cluster)
-    {
-        run = layout->clusters[cluster].run;
-
-        metrics.baseline = max(metrics.baseline, run->baseline);
-        descent = max(descent, run->height - run->baseline);
-    }
-
-    layout->metrics.width = max(width, layout->metrics.width);
-    layout->metrics.widthIncludingTrailingWhitespace = max(width + trailingspacewidth,
+    line->width = data->width;
+    line->width_with_whitespace = data->width +
+            (data->append_sign || data->horizontally_trimmed || data->vertically_trimmed ? 0.0f : data->whitespace_width);
+    layout->metrics.width = max(line->width, layout->metrics.width);
+    layout->metrics.widthIncludingTrailingWhitespace = max(line->width_with_whitespace,
         layout->metrics.widthIncludingTrailingWhitespace);
 
-    metrics.height = descent + metrics.baseline;
-
-    metrics.isTrimmed = append_trimming_run || width > layout->metrics.layoutWidth;
-
-    *textpos += metrics.length;
-
-    layout_set_line_metrics(layout, line, &metrics);
-    return hr;
+    *textpos += data->metrics.length;
+    layout_set_line_metrics(layout, line, &data->metrics);
+    return S_OK;
 }
 
 static void layout_set_line_positions(struct dwrite_textlayout *layout)
@@ -2609,19 +2755,35 @@ static void layout_set_line_positions(struct dwrite_textlayout *layout)
         layout_apply_par_alignment(layout);
 }
 
+static FLOAT layout_get_spaced_line_height(struct dwrite_textlayout *layout, const struct layout_line_data *data)
+{
+    struct layout_line line = {.height = data->metrics.height, .baseline = data->metrics.baseline};
+
+    layout_apply_line_spacing(layout, &line);
+    return line.metrics.height;
+}
+
 static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
 {
     UINT32 remaining_clusters = layout->cluster_count, cluster_count;
     DWRITE_WORD_WRAPPING wrap_mode = layout->format.wrapping;
+    struct layout_line_data current, previous;
     UINT32 start_cluster, end_cluster, break_cluster;
     UINT32 text_position = 0;
-    float width, max_width;
-    bool trims, wraps;
+    float width, max_width, height = 0.0f;
+    bool trims, wraps, trimming, pending = false, clipped = false;
+#ifdef __REACTOS__
+    bool keep_whole_words;
+#endif
     HRESULT hr = S_OK;
 
     wraps = wrap_mode != DWRITE_WORD_WRAPPING_NO_WRAP;
-    trims = layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE
-            && layout->format.trimmingsign != NULL;
+    trimming = layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE;
+    trims = trimming && layout->format.trimmingsign != NULL;
+#ifdef __REACTOS__
+    keep_whole_words = wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD ||
+            (wrap_mode == DWRITE_WORD_WRAPPING_WRAP && trimming);
+#endif
 
     start_cluster = 0;
     break_cluster = layout->cluster_count;
@@ -2657,7 +2819,12 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
                             next explicit or allowed break;
                CHARACTER - break at any cluster boundary; */
 
+#ifdef __REACTOS__
+            if (!layout->clustermetrics[end_cluster].isWhitespace ||
+                    (keep_whole_words && !layout->clustermetrics[end_cluster].canWrapLineAfter))
+#else
             if (!(layout->clustermetrics[end_cluster].isWhitespace))
+#endif
             {
                 switch (wrap_mode)
                 {
@@ -2670,7 +2837,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
                         {
                             end_cluster = break_cluster;
                         }
-                        else if (trims || wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD)
+                        else if (trimming || wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD)
                         {
                             for (; end_cluster < layout->cluster_count; ++end_cluster)
                             {
@@ -2692,12 +2859,41 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
         while (end_cluster + 1 < layout->cluster_count && !layout->clustermetrics[end_cluster].isNewline
                 && layout->clustermetrics[end_cluster + 1].isWhitespace)
         {
+#ifdef __REACTOS__
+            if (keep_whole_words && layout->clustermetrics[end_cluster].canWrapLineAfter)
+                break;
+#endif
             ++end_cluster;
         }
 
         cluster_count = end_cluster - start_cluster + 1;
-        if (FAILED(hr = layout_add_line(layout, start_cluster, cluster_count, &text_position)))
-            break;
+        layout_measure_line(layout, start_cluster, cluster_count, trimming, &current);
+        if (pending)
+        {
+            if (trimming && !clipped)
+            {
+                height += layout_get_spaced_line_height(layout, &previous);
+                if (height + layout_get_spaced_line_height(layout, &current) > layout->metrics.layoutHeight)
+                {
+                    clipped = true;
+                    if (!previous.metrics.newlineLength)
+                    {
+                        if (!previous.append_sign && !previous.horizontally_trimmed &&
+                                !previous.trailing_count && previous.cluster_count > 1)
+                            layout_trim_cluster_group(layout, previous.first_cluster, 1,
+                                    &previous.cluster_count, &previous.width, FALSE);
+                        if (trims && !previous.append_sign && previous.content_count + previous.trailing_count > 1)
+                            layout_trim_line(layout, &previous);
+                        previous.vertically_trimmed = TRUE;
+                        previous.metrics.isTrimmed = TRUE;
+                    }
+                }
+            }
+            if (FAILED(hr = layout_add_line(layout, &previous, &text_position)))
+                return hr;
+        }
+        previous = current;
+        pending = true;
 
         remaining_clusters -= cluster_count;
 
@@ -2705,7 +2901,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
         break_cluster = layout->cluster_count;
     }
 
-    return hr;
+    return pending ? layout_add_line(layout, &previous, &text_position) : S_OK;
 }
 
 static HRESULT layout_compute_effective_runs(struct dwrite_textlayout *layout)
@@ -4128,8 +4324,10 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     struct layout_effective_run *run;
     struct layout_strikethrough *s;
     struct layout_underline *u;
+    struct layout_vertical_clip clip;
     FLOAT det = 0.0f, ppdip = 0.0f;
     DWRITE_MATRIX m = { 0 };
+    BOOL clipped;
     HRESULT hr;
 
     TRACE("%p, %p, %p, %.8e, %.8e.\n", iface, context, renderer, origin_x, origin_y);
@@ -4137,6 +4335,9 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     hr = layout_compute_effective_runs(layout);
     if (FAILED(hr))
         return hr;
+    clipped = layout_get_vertical_clip(layout, &clip);
+    if (clipped)
+        origin_y += clip.paragraph_top - layout->metrics.top;
 
     hr = IDWriteTextRenderer_IsPixelSnappingDisabled(renderer, context, &disabled);
     if (FAILED(hr))
@@ -4166,9 +4367,15 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     {
         const struct regular_layout_run *regular = &run->run->u.regular;
         UINT32 start_glyph = regular->clustermap[run->start];
+#ifdef __REACTOS__
+        static const UINT16 crlf_clustermap[] = {0, 1};
+        struct layout_effective_run *crlf_end = NULL;
+#endif
         DWRITE_GLYPH_RUN_DESCRIPTION descr;
         DWRITE_GLYPH_RUN glyph_run;
 
+        if (clipped && layout_run_is_clipped(&clip, run))
+            continue;
         /* Everything but cluster map will be reused from nominal run, as we only need
            to adjust some pointers. Cluster map however is rebuilt when effective run is added,
            it can't be reused because it has to start with 0 index for each reported run. */
@@ -4188,6 +4395,27 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
         descr.clusterMap = run->clustermap;
         descr.textPosition += run->start;
 
+#ifdef __REACTOS__
+        if (!run->glyphcount && run->length == 1 && descr.string[0] == '\r')
+        {
+            struct layout_effective_run *next = layout_get_next_text_run(layout, run);
+
+            if (next && !next->glyphcount && next->length == 1 && next->line == run->line &&
+                    next->start_position == run->start_position + 1 && layout->text[next->start_position] == '\n' &&
+                    next->effect == run->effect && next->bidi_level == run->bidi_level &&
+                    next->run->u.regular.run.fontFace == regular->run.fontFace &&
+                    next->run->u.regular.run.fontEmSize == regular->run.fontEmSize &&
+                    get_layout_range_by_pos(layout, run->start_position) ==
+                            get_layout_range_by_pos(layout, next->start_position) &&
+                    (!clipped || !layout_run_is_clipped(&clip, next)))
+            {
+                descr.stringLength = 2;
+                descr.clusterMap = crlf_clustermap;
+                crlf_end = next;
+            }
+        }
+#endif
+
         /* return value is ignored */
         IDWriteTextRenderer_DrawGlyphRun(renderer,
             context,
@@ -4197,11 +4425,17 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
             &glyph_run,
             &descr,
             run->effect);
+#ifdef __REACTOS__
+        if (crlf_end)
+            run = crlf_end;
+#endif
     }
 
     /* 2. Inline objects */
     LIST_FOR_EACH_ENTRY(run, &layout->inlineobjects, struct layout_effective_run, draw_entry)
     {
+        if (clipped && layout_run_is_clipped(&clip, run))
+            continue;
         IDWriteTextRenderer_DrawInlineObject(renderer,
             context,
             run->origin.x + run->align_dx + origin_x,
@@ -4215,6 +4449,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 3. Underlines */
     LIST_FOR_EACH_ENTRY(u, &layout->underlines, struct layout_underline, entry)
     {
+        if (clipped && layout_run_is_clipped(&clip, u->run))
+            continue;
         IDWriteTextRenderer_DrawUnderline(renderer,
             context,
             /* horizontal underline always grows from left to right, width is always added to origin regardless of run direction */
@@ -4227,6 +4463,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 4. Strikethrough */
     LIST_FOR_EACH_ENTRY(s, &layout->strikethrough, struct layout_strikethrough, entry)
     {
+        if (clipped && layout_run_is_clipped(&clip, s->run))
+            continue;
         IDWriteTextRenderer_DrawStrikethrough(renderer,
             context,
             s->run->origin.x + s->run->align_dx + origin_x,
@@ -4239,12 +4477,29 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     return S_OK;
 }
 
+static DWRITE_LINE_METRICS1 layout_get_reported_line_metrics(const struct layout_line *line, BOOL hidden)
+{
+    DWRITE_LINE_METRICS1 metrics = line->metrics;
+
+    if (hidden)
+    {
+        metrics.height = 0.0f;
+        metrics.baseline = 0.0f;
+        metrics.leadingBefore = 0.0f;
+        metrics.leadingAfter = 0.0f;
+        metrics.isTrimmed = metrics.length != 0;
+    }
+    return metrics;
+}
+
 static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
     DWRITE_LINE_METRICS *metrics, UINT32 max_count, UINT32 *count)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_vertical_clip clip = {0};
     unsigned int i = 0, line_count;
     struct layout_line *line;
+    BOOL hidden = FALSE;
     HRESULT hr;
 
     TRACE("%p, %p, %u, %p.\n", iface, metrics, max_count, count);
@@ -4254,11 +4509,16 @@ static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
 
     if (metrics)
     {
+        layout_get_vertical_clip(layout, &clip);
         line_count = min(max_count, layout->metrics.lineCount);
         LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
         {
+            DWRITE_LINE_METRICS1 reported;
+
             if (i >= line_count) break;
-            memcpy(&metrics[i++], &line->metrics, sizeof(*metrics));
+            hidden |= line == clip.first_hidden;
+            reported = layout_get_reported_line_metrics(line, hidden);
+            memcpy(&metrics[i++], &reported, sizeof(*metrics));
         }
     }
 
@@ -4266,21 +4526,58 @@ static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
     return max_count >= layout->metrics.lineCount ? S_OK : E_NOT_SUFFICIENT_BUFFER;
 }
 
-static HRESULT layout_update_metrics(struct dwrite_textlayout *layout)
+static HRESULT layout_get_reported_metrics(struct dwrite_textlayout *layout, DWRITE_TEXT_METRICS1 *metrics)
 {
-    return layout_compute_effective_runs(layout);
+    BOOL rtl = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    struct layout_vertical_clip clip;
+    struct layout_line *line;
+    HRESULT hr;
+
+    if (FAILED(hr = layout_compute_effective_runs(layout)))
+        return hr;
+    *metrics = layout->metrics;
+    if (!layout_get_vertical_clip(layout, &clip))
+        return S_OK;
+
+    metrics->top = clip.paragraph_top;
+    metrics->height = clip.top - clip.paragraph_top;
+    metrics->width = metrics->widthIncludingTrailingWhitespace = 0.0f;
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        if (line == clip.first_hidden)
+            break;
+        metrics->width = max(metrics->width, line->width);
+        metrics->widthIncludingTrailingWhitespace = max(metrics->widthIncludingTrailingWhitespace,
+                line->width_with_whitespace);
+    }
+    switch (layout->format.textalignment)
+    {
+    case DWRITE_TEXT_ALIGNMENT_CENTER:
+        metrics->left = (metrics->layoutWidth - metrics->width) / 2.0f;
+        break;
+    case DWRITE_TEXT_ALIGNMENT_TRAILING:
+        metrics->left = rtl ? 0.0f : metrics->layoutWidth - metrics->width;
+        break;
+    default:
+        metrics->left = rtl ? metrics->layoutWidth - metrics->width : 0.0f;
+        break;
+    }
+    if (rtl)
+        metrics->left -= metrics->widthIncludingTrailingWhitespace - metrics->width;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritetextlayout_GetMetrics(IDWriteTextLayout4 *iface, DWRITE_TEXT_METRICS *metrics)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    DWRITE_TEXT_METRICS1 reported;
     HRESULT hr;
 
     TRACE("%p, %p.\n", iface, metrics);
 
-    hr = layout_update_metrics(layout);
+    hr = layout_get_reported_metrics(layout, &reported);
     if (hr == S_OK)
-        memcpy(metrics, &layout->metrics, sizeof(*metrics));
+        memcpy(metrics, &reported, sizeof(*metrics));
 
     return hr;
 }
@@ -4332,6 +4629,8 @@ static void layout_get_text_run_bbox(struct dwrite_textlayout *layout, struct la
     if (run->bbox.top == run->bbox.bottom)
     {
         struct dwrite_glyphbitmap glyph_bitmap;
+        DWRITE_FONT_METRICS font_metrics;
+        FLOAT scale = 0.0f;
 
         glyph_run = regular->run;
         glyph_run.glyphCount = run->glyphcount;
@@ -4342,6 +4641,13 @@ static void layout_get_text_run_bbox(struct dwrite_textlayout *layout, struct la
         memset(&glyph_bitmap, 0, sizeof(glyph_bitmap));
         glyph_bitmap.simulations = IDWriteFontFace_GetSimulations(glyph_run.fontFace);
         glyph_bitmap.emsize = glyph_run.fontEmSize;
+
+        if (layout->measuringmode == DWRITE_MEASURING_MODE_NATURAL && !glyph_run.isSideways)
+        {
+            IDWriteFontFace_GetMetrics(glyph_run.fontFace, &font_metrics);
+            if (font_metrics.designUnitsPerEm)
+                scale = glyph_run.fontEmSize / font_metrics.designUnitsPerEm;
+        }
 
         if (!(origins = calloc(glyph_run.glyphCount, sizeof(*origins))))
             return;
@@ -4356,14 +4662,26 @@ static void layout_get_text_run_bbox(struct dwrite_textlayout *layout, struct la
         for (i = 0; i < glyph_run.glyphCount; ++i)
         {
             D2D1_RECT_F glyph_bbox;
+            DWRITE_GLYPH_METRICS glyph_metrics;
 
-            glyph_bitmap.glyph = glyph_run.glyphIndices[i];
-            dwrite_fontface_get_glyph_bbox(glyph_run.fontFace, &glyph_bitmap);
-
-            glyph_bbox.left = glyph_bitmap.bbox.left;
-            glyph_bbox.top = glyph_bitmap.bbox.top;
-            glyph_bbox.right = glyph_bitmap.bbox.right;
-            glyph_bbox.bottom = glyph_bitmap.bbox.bottom;
+            if (scale && SUCCEEDED(IDWriteFontFace_GetDesignGlyphMetrics(glyph_run.fontFace,
+                    glyph_run.glyphIndices + i, 1, &glyph_metrics, FALSE)))
+            {
+                glyph_bbox.left = glyph_metrics.leftSideBearing * scale;
+                glyph_bbox.top = ((FLOAT)glyph_metrics.topSideBearing - glyph_metrics.verticalOriginY) * scale;
+                glyph_bbox.right = ((FLOAT)glyph_metrics.advanceWidth - glyph_metrics.rightSideBearing) * scale;
+                glyph_bbox.bottom = ((FLOAT)glyph_metrics.advanceHeight - glyph_metrics.bottomSideBearing -
+                        glyph_metrics.verticalOriginY) * scale;
+            }
+            else
+            {
+                glyph_bitmap.glyph = glyph_run.glyphIndices[i];
+                dwrite_fontface_get_glyph_bbox(glyph_run.fontFace, &glyph_bitmap);
+                glyph_bbox.left = glyph_bitmap.bbox.left;
+                glyph_bbox.top = glyph_bitmap.bbox.top;
+                glyph_bbox.right = glyph_bitmap.bbox.right;
+                glyph_bbox.bottom = glyph_bitmap.bbox.bottom;
+            }
 
             d2d_rect_offset(&glyph_bbox, origins[i].x, origins[i].y);
             d2d_rect_union(&run->bbox, &glyph_bbox);
@@ -4406,7 +4724,10 @@ static HRESULT WINAPI dwritetextlayout_GetOverhangMetrics(IDWriteTextLayout4 *if
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
+    struct layout_vertical_clip clip;
     D2D1_RECT_F bbox = { 0 };
+    FLOAT shift_y = 0.0f;
+    BOOL clipped;
     HRESULT hr;
 
     TRACE("%p, %p.\n", iface, overhangs);
@@ -4423,14 +4744,21 @@ static HRESULT WINAPI dwritetextlayout_GetOverhangMetrics(IDWriteTextLayout4 *if
     if (FAILED(hr))
         return hr;
 
+    clipped = layout_get_vertical_clip(layout, &clip);
+    if (clipped)
+        shift_y = clip.paragraph_top - layout->metrics.top;
     LIST_FOR_EACH_ENTRY(run, &layout->effective_runs, struct layout_effective_run, entry)
     {
         D2D1_RECT_F run_bbox;
 
+        if ((clipped && layout_run_is_clipped(&clip, run)) || (run->trimming && !run->object))
+            continue;
         if (run->object)
             layout_get_inlineobj_bbox(run, &run_bbox);
         else
             layout_get_text_run_bbox(layout, run, &run_bbox);
+        if (clipped)
+            d2d_rect_offset(&run_bbox, 0.0f, shift_y);
         d2d_rect_union(&bbox, &run_bbox);
     }
 
@@ -4521,14 +4849,6 @@ width_done:
     return S_OK;
 }
 
-static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
-    FLOAT pointX, FLOAT pointY, BOOL* is_trailinghit, BOOL* is_inside, DWRITE_HIT_TEST_METRICS *metrics)
-{
-    FIXME("%p, %.8e, %.8e, %p, %p, %p): stub\n", iface, pointX, pointY, is_trailinghit, is_inside, metrics);
-
-    return E_NOTIMPL;
-}
-
 static struct layout_effective_run *layout_get_effective_run_for_position(struct dwrite_textlayout *layout,
         UINT32 position)
 {
@@ -4544,11 +4864,233 @@ static struct layout_effective_run *layout_get_effective_run_for_position(struct
     return NULL;
 }
 
+static FLOAT layout_get_empty_line_left(const struct dwrite_textlayout *layout)
+{
+    BOOL rtl = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    FLOAT width = layout->metrics.layoutWidth;
+
+    if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_CENTER)
+        return width / 2.0f;
+    if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_TRAILING)
+        return rtl ? 0.0f : width;
+    return rtl ? width : 0.0f;
+}
+
+static BOOL layout_get_vertical_clip(struct dwrite_textlayout *layout, struct layout_vertical_clip *clip)
+{
+    struct layout_line *line, *previous = NULL;
+    UINT32 position = 0;
+    FLOAT height = 0.0f;
+
+    if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_NONE)
+        return FALSE;
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        if (previous && height + line->metrics.height > layout->metrics.layoutHeight)
+        {
+            clip->last_visible = previous;
+            clip->first_hidden = line;
+            clip->position = position;
+            clip->trim_position = previous->vertically_trimmed ? previous->trim_position : position;
+            clip->paragraph_top = layout_get_paragraph_top(layout, height);
+            clip->top = clip->paragraph_top + height;
+            clip->left = layout_get_empty_line_left(layout);
+            return TRUE;
+        }
+        previous = line;
+        position += line->metrics.length;
+        height += line->metrics.height;
+    }
+    return FALSE;
+}
+
+static DWRITE_HIT_TEST_METRICS layout_clipped_hit_metrics(struct dwrite_textlayout *layout,
+        const struct layout_vertical_clip *clip, UINT32 position)
+{
+    const struct layout_effective_run *sign = clip->last_visible->vertical_sign;
+    DWRITE_HIT_TEST_METRICS metrics = {0};
+    struct layout_effective_run *run;
+
+    metrics.textPosition = position == layout->length ? position : clip->trim_position;
+    metrics.length = layout->length - metrics.textPosition;
+    metrics.left = clip->left;
+    metrics.top = clip->top;
+    metrics.isText = TRUE;
+    if (clip->position == layout->length)
+    {
+        const struct layout_line *line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
+
+        metrics.top -= line->baseline;
+        metrics.height = line->height;
+        metrics.bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+        return metrics;
+    }
+    if ((sign || clip->trim_position < clip->position) && position < layout->length)
+    {
+        const struct layout_line *line = clip->last_visible;
+
+        metrics.top += line->metrics.baseline - line->baseline - line->metrics.height;
+        metrics.height = line->height;
+    }
+    if (position < clip->position)
+    {
+        run = layout_get_effective_run_for_position(layout, position);
+        if (run)
+            metrics.left = run->left + run->align_dx + (run->bidi_level & 1 ? run->width : 0.0f);
+    }
+    else
+        run = position == layout->length ? layout_get_trailing_effective_run(layout) :
+                layout_get_effective_run_for_position(layout, clip->position);
+    if (sign && position < layout->length)
+    {
+        metrics.left = sign->left + sign->align_dx;
+        metrics.width = sign->width;
+    }
+    metrics.bidiLevel = run ? run->bidi_level : layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    metrics.isTrimmed = TRUE;
+    return metrics;
+}
+
+struct layout_point_hit
+{
+    DWRITE_HIT_TEST_METRICS metrics;
+    FLOAT distance;
+    BOOL found;
+};
+
+static void layout_consider_point_hit(FLOAT x, const DWRITE_HIT_TEST_METRICS *candidate, struct layout_point_hit *hit)
+{
+    FLOAT distance = max(0.0f, max(candidate->left - x, x - (candidate->left + candidate->width)));
+
+    if (hit->found && distance > hit->distance)
+        return;
+    if (hit->found && distance == hit->distance)
+    {
+        BOOL starts_here = candidate->left == x && hit->metrics.left != x;
+        BOOL empty_end = candidate->width == 0.0f && hit->metrics.width > 0.0f && x >= candidate->left;
+
+        if (!starts_here && !empty_end)
+            return;
+    }
+    hit->metrics = *candidate;
+    hit->distance = distance;
+    hit->found = TRUE;
+}
+
+static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
+        FLOAT x, FLOAT y, BOOL *is_trailinghit, BOOL *is_inside, DWRITE_HIT_TEST_METRICS *metrics)
+{
+    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_effective_run *run;
+    DWRITE_HIT_TEST_METRICS candidate = {0};
+    struct layout_point_hit hit = {0};
+    struct layout_line *line;
+    struct layout_vertical_clip clip;
+    FLOAT top, shift_y;
+    BOOL clipped;
+    HRESULT hr;
+
+    TRACE("%p, %.8e, %.8e, %p, %p, %p.\n", iface, x, y, is_trailinghit, is_inside, metrics);
+
+    if (!is_trailinghit || !is_inside || !metrics)
+        return E_INVALIDARG;
+    if (FAILED(hr = layout_compute_effective_runs(layout)))
+        return hr;
+    if (list_empty(&layout->lines))
+        return E_FAIL;
+
+    top = layout->metrics.top;
+    clipped = layout_get_vertical_clip(layout, &clip);
+    if (clipped)
+    {
+        if (y >= clip.top)
+        {
+            *metrics = layout_clipped_hit_metrics(layout, &clip, clip.position);
+            *is_inside = !metrics->isTrimmed && x == metrics->left &&
+                    y >= metrics->top && y <= metrics->top + metrics->height;
+            *is_trailinghit = metrics->isTrimmed &&
+                    ((x >= metrics->left + metrics->width * 0.5f) != !!(metrics->bidiLevel & 1));
+            return S_OK;
+        }
+        top = clip.paragraph_top;
+    }
+    shift_y = top - layout->metrics.top;
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        if (y < top + line->metrics.height || !list_next(&layout->lines, &line->entry))
+            break;
+        top += line->metrics.height;
+    }
+
+    candidate.top = top + line->metrics.baseline - line->baseline;
+    candidate.height = line->height;
+    candidate.isText = TRUE;
+    LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
+    {
+        DWRITE_HIT_TEST_METRICS bounds = candidate;
+        FLOAT left = run->left + run->align_dx, before = 0.0f;
+        UINT32 cluster = run->first_cluster, position = run->start_position;
+
+        if ((run->trimming && !run->object) ||
+                (clipped && line == clip.last_visible && position >= clip.trim_position && run != line->vertical_sign))
+            continue;
+        if (run->object)
+        {
+            DWRITE_HIT_TEST_METRICS object = {0};
+
+            object.textPosition = run->start_position;
+            object.length = run == line->vertical_sign ? layout->length - position : run->length;
+            object.left = left;
+            object.top = run->origin.y + shift_y;
+            object.width = run->width;
+            object.bidiLevel = run->bidi_level;
+            object.isTrimmed = run->trimming;
+            layout_consider_point_hit(x, &object, &hit);
+            continue;
+        }
+#ifdef __REACTOS__
+        bounds.top = run->origin.y + shift_y - run->run->baseline;
+        bounds.height = run->run->height;
+#endif
+        bounds.bidiLevel = run->bidi_level;
+        for (; cluster < layout->cluster_count && position < run->start_position + run->length; ++cluster)
+        {
+            const DWRITE_CLUSTER_METRICS *cluster_metrics = &layout->clustermetrics[cluster];
+
+            bounds.textPosition = position;
+            bounds.length = cluster_metrics->isNewline ? 1 : cluster_metrics->length;
+            bounds.width = cluster_metrics->width;
+            bounds.left = run->bidi_level & 1 ? left + run->width - before - bounds.width : left + before;
+            layout_consider_point_hit(x, &bounds, &hit);
+            position += cluster_metrics->length;
+            before += cluster_metrics->width;
+        }
+    }
+
+    if (hit.found)
+        *metrics = hit.metrics;
+    else
+    {
+        candidate.textPosition = layout->length;
+        candidate.left = layout_get_empty_line_left(layout);
+        candidate.bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+        *metrics = candidate;
+    }
+    *is_inside = x >= metrics->left && x <= metrics->left + metrics->width &&
+            y >= metrics->top && y <= metrics->top + metrics->height;
+    *is_trailinghit = metrics->width > 0.0f &&
+            ((x >= metrics->left + metrics->width * 0.5f) != !!(metrics->bidiLevel & 1));
+    return S_OK;
+}
+
 static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *iface,
         UINT32 position, BOOL is_trailinghit, FLOAT *point_x, FLOAT *point_y, DWRITE_HIT_TEST_METRICS *metrics)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
+    struct layout_vertical_clip clip;
+    FLOAT shift_y = 0.0f;
+    BOOL clipped;
     HRESULT hr;
 
     TRACE("%p, %u, %d, %p, %p, %p.\n", iface, position, is_trailinghit, point_x, point_y, metrics);
@@ -4557,43 +5099,18 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         return hr;
 
     position = min(position, layout->length);
-
-#ifdef __REACTOS__
-    /* Text on lines that do not fit in the layout height is trimmed away and reported as one box */
-    if (layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE && position < layout->length)
+    clipped = layout_get_vertical_clip(layout, &clip);
+    if (clipped)
     {
-        struct layout_line *trim_line;
-        UINT32 line_start = 0;
-        float top = layout->metrics.top;
-        BOOL first = TRUE;
-
-        LIST_FOR_EACH_ENTRY(trim_line, &layout->lines, struct layout_line, entry)
+        if (position >= clip.trim_position)
         {
-            if (!first && top + trim_line->metrics.height > layout->metrics.layoutHeight)
-            {
-                if (position >= line_start)
-                {
-                    metrics->textPosition = line_start;
-                    metrics->length = layout->length - line_start;
-                    metrics->left = 0.0f;
-                    metrics->top = top;
-                    metrics->width = 0.0f;
-                    metrics->height = 0.0f;
-                    metrics->bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT ? 1 : 0;
-                    metrics->isText = TRUE;
-                    metrics->isTrimmed = TRUE;
-                    *point_x = metrics->left;
-                    *point_y = metrics->top;
-                    return S_OK;
-                }
-                break;
-            }
-            first = FALSE;
-            line_start += trim_line->metrics.length;
-            top += trim_line->metrics.height;
+            *metrics = layout_clipped_hit_metrics(layout, &clip, position);
+            *point_x = !!(metrics->bidiLevel & 1) == !!is_trailinghit ? metrics->left : metrics->left + metrics->width;
+            *point_y = metrics->top;
+            return S_OK;
         }
+        shift_y = clip.paragraph_top - layout->metrics.top;
     }
-#endif
 
     if (position == layout->length)
     {
@@ -4601,18 +5118,28 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         UINT8 level;
 
         run = layout_get_trailing_effective_run(layout);
-        level = run->bidi_level;
+        if (run && run->line != line)
+            run = NULL;
+        level = run ? run->bidi_level : layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
 
         metrics->textPosition = position;
         metrics->length = 0;
-        /* Empty box following the last run */
-        metrics->left = run->left + run->align_dx + (level & 1 ? 0.0f : run->width);
-        metrics->top = layout->metrics.height - line->metrics.height;
+        metrics->left = run ? run->left + run->align_dx + (level & 1 ? 0.0f : run->width) :
+                layout_get_empty_line_left(layout);
+        metrics->top = layout->metrics.top + layout->metrics.height - line->metrics.height +
+                line->metrics.baseline - line->baseline;
         metrics->width = 0.0f;
-        metrics->height = line->metrics.height;
+        metrics->height = line->height;
+#ifdef __REACTOS__
+        if (run && !run->object && !run->trimming)
+        {
+            metrics->top = run->origin.y - run->run->baseline;
+            metrics->height = run->run->height;
+        }
+#endif
         metrics->bidiLevel = level;
-        metrics->isText = run->trimming || !run->object;
-        metrics->isTrimmed = run->trimming;
+        metrics->isText = !run || run->trimming || !run->object;
+        metrics->isTrimmed = run && run->trimming;
 
         *point_x = metrics->left;
         *point_y = metrics->top;
@@ -4625,10 +5152,10 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         return E_FAIL;
     }
 
-    if (run->object)
+    if (run->object || run->trimming)
     {
-        metrics->textPosition = run->start_position;
-        metrics->length = run->length;
+        metrics->textPosition = run->object ? run->start_position : run->line->trim_position;
+        metrics->length = run->object ? run->length : run->line->trim_length;
         metrics->left = run->origin.x + run->align_dx;
 #ifdef __REACTOS__
         /* An inline object run's origin is already the top of the object; a trimming sign sits on the line */
@@ -4656,8 +5183,8 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
             cursor += layout->clustermetrics[cluster].length;
         }
 
-        metrics->textPosition = position;
-        metrics->length = layout->clustermetrics[cluster].length;
+        metrics->textPosition = layout->clustermetrics[cluster].isNewline ? position : cursor;
+        metrics->length = layout->clustermetrics[cluster].isNewline ? 1 : layout->clustermetrics[cluster].length;
         metrics->bidiLevel = run->bidi_level;
 
         metrics->width = layout->clustermetrics[cluster].width;
@@ -4672,12 +5199,18 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         {
             metrics->left += get_cluster_range_width(layout, run->first_cluster, cluster);
         }
+#ifdef __REACTOS__
+        metrics->top = run->origin.y - run->run->baseline;
+        metrics->height = run->run->height;
+#else
         metrics->top = run->origin.y - run->line->baseline;
         metrics->height = run->line->height;
+#endif
         metrics->isText = TRUE;
         metrics->isTrimmed = FALSE;
     }
 
+    metrics->top += shift_y;
     *point_x = !!(metrics->bidiLevel & 1) == !!is_trailinghit ? metrics->left : metrics->left + metrics->width;
     *point_y = metrics->top;
 
@@ -4687,17 +5220,33 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 #ifdef __REACTOS__
 /* Finds the cluster of a text run that holds a position, counting from the run's first cluster. */
 static UINT32 layout_get_run_cluster(const struct dwrite_textlayout *layout,
-        const struct layout_effective_run *run, UINT32 position)
+        const struct layout_effective_run *run, UINT32 position, UINT32 *start)
 {
     UINT32 cluster, cursor = run->start_position;
 
     for (cluster = run->first_cluster; cluster < layout->cluster_count; ++cluster)
     {
         if (position < cursor + layout->clustermetrics[cluster].length)
+        {
+            if (start)
+                *start = layout->clustermetrics[cluster].isNewline ? position : cursor;
             break;
+        }
         cursor += layout->clustermetrics[cluster].length;
     }
     return cluster;
+}
+
+static UINT32 layout_get_range_boundary(struct dwrite_textlayout *layout, UINT32 position)
+{
+    struct layout_effective_run *run = layout_get_effective_run_for_position(layout, position);
+
+    if (!run || (run->trimming && !run->object))
+        return position;
+    if (run->object)
+        return run->start_position;
+    layout_get_run_cluster(layout, run, position, &position);
+    return position;
 }
 
 static void layout_add_range_metrics(DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_count, UINT32 *count,
@@ -4717,9 +5266,11 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
     struct layout_line *line;
+    struct layout_vertical_clip clip;
     DWRITE_HIT_TEST_METRICS range;
-    UINT32 end, count = 0;
-    BOOL pending;
+    UINT32 end, count = 0, line_position = 0;
+    FLOAT top;
+    BOOL pending, clipped;
     HRESULT hr;
 
     TRACE("%p, %u, %u, %f, %f, %p, %u, %p.\n", iface, textPosition, textLength, originX, originY, metrics,
@@ -4731,6 +5282,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
 
     if (FAILED(hr = layout_compute_effective_runs(layout)))
         return hr;
+    clipped = layout_get_vertical_clip(layout, &clip);
 
     /* A range starting past the text is the empty box after the last run */
     if (textPosition >= layout->length)
@@ -4739,33 +5291,96 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
 
         if (FAILED(hr = IDWriteTextLayout4_HitTestTextPosition(iface, layout->length, FALSE, &x, &y, &range)))
             return hr;
+        line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
         range.left += originX;
-        range.top += originY;
+        if (clipped)
+        {
+            range.top = originY + clip.top;
+            range.height = 0.0f;
+        }
+        else
+        {
+            range.top = originY + (layout->metrics.top + layout->metrics.height - line->metrics.height);
+            range.height = line->metrics.height;
+        }
         layout_add_range_metrics(metrics, max_metricscount, &count, &range);
         *actual_metricscount = count;
         return count > max_metricscount ? E_NOT_SUFFICIENT_BUFFER : S_OK;
     }
 
     end = textPosition + min(textLength, layout->length - textPosition);
+    if (end < layout->length && (!clipped || end < clip.trim_position))
+        end = layout_get_range_boundary(layout, end);
+    if (!clipped || textPosition < clip.trim_position)
+        textPosition = layout_get_range_boundary(layout, textPosition);
 
     /* One box per line for each stretch of text or inline object with one bidi level */
+    top = clipped ? clip.paragraph_top : layout->metrics.top;
     LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
     {
+        BOOL hidden = clipped && line_position >= clip.position;
+
         pending = FALSE;
         LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
         {
-            UINT32 first = max(run->start_position, textPosition);
-            UINT32 last = min(run->start_position + run->length, end);
+            UINT32 run_end = run->start_position + run->length;
+            UINT32 first = max(run->start_position, textPosition), last = min(run_end, end);
             BOOL is_text = !run->object || run->trimming;
+            BOOL trimmed_without_sign = run->trimming && !run->object;
+            BOOL collapsed = clipped && line == clip.last_visible && run->start_position >= clip.trim_position;
+            BOOL trimmed = hidden || collapsed || run->trimming;
             float left = run->left + run->align_dx, width = run->width;
 
-            if (first >= last)
+            if (run == line->vertical_sign)
+            {
+                DWRITE_HIT_TEST_METRICS sign = {.textPosition = run->start_position, .left = left + originX,
+                        .top = top + originY, .width = width, .height = line->metrics.height, .bidiLevel = run->bidi_level};
+
+                if (textPosition == end && textPosition == run->start_position)
+                {
+                    sign.width = 0.0f;
+                    sign.isTrimmed = TRUE;
+                    layout_add_range_metrics(metrics, max_metricscount, &count, &sign);
+                    break;
+                }
+                if (textPosition <= run->start_position && end > run->start_position)
+                {
+                    if (pending)
+                        layout_add_range_metrics(metrics, max_metricscount, &count, &range);
+                    layout_add_range_metrics(metrics, max_metricscount, &count, &sign);
+                    pending = FALSE;
+                }
+                continue;
+            }
+            if (first >= last &&
+                    (textPosition != end || textPosition < run->start_position || textPosition >= run_end))
                 continue;
 
-            if (!run->object && (first != run->start_position || last != run->start_position + run->length))
+            if (hidden)
             {
-                UINT32 c0 = layout_get_run_cluster(layout, run, first);
-                UINT32 c1 = layout_get_run_cluster(layout, run, last - 1) + 1;
+                first = run->start_position;
+                last = end >= run_end ? run_end : first;
+                left = clip.left;
+                width = 0.0f;
+            }
+            else if (collapsed || trimmed_without_sign)
+            {
+                first = run->start_position;
+                last = end >= run_end ? run_end : first;
+                if (run->bidi_level & 1)
+                    left += width;
+                width = 0.0f;
+            }
+            else if (run->object && first == last)
+            {
+                if (run->bidi_level & 1)
+                    left += width;
+                width = 0.0f;
+            }
+            else if (!run->object && (first != run->start_position || last != run_end))
+            {
+                UINT32 c0 = layout_get_run_cluster(layout, run, first, NULL);
+                UINT32 c1 = first == last ? c0 : layout_get_run_cluster(layout, run, last - 1, NULL) + 1;
                 float before = get_cluster_range_width(layout, run->first_cluster, c0);
 
                 width = get_cluster_range_width(layout, c0, c1);
@@ -4775,8 +5390,8 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
                     left += before;
             }
 
-            if (pending && range.isText == is_text && range.bidiLevel == run->bidi_level &&
-                range.textPosition + range.length == first)
+            if (pending && (!(collapsed || line->trim_length) || range.isTrimmed == trimmed) &&
+                    range.isText == is_text && range.bidiLevel == run->bidi_level && range.textPosition + range.length == first)
             {
                 float right = max(range.left + range.width, originX + left + width);
 
@@ -4792,16 +5407,18 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
             range.textPosition = first;
             range.length = last - first;
             range.left = originX + left;
-            range.top = originY + (run->object && !run->trimming ? run->origin.y : run->origin.y - line->baseline);
+            range.top = originY + (hidden ? clip.top : top);
             range.width = width;
-            range.height = line->metrics.height;
+            range.height = hidden ? 0.0f : line->metrics.height;
             range.bidiLevel = run->bidi_level;
             range.isText = is_text;
-            range.isTrimmed = run->trimming;
+            range.isTrimmed = trimmed;
             pending = TRUE;
         }
         if (pending)
             layout_add_range_metrics(metrics, max_metricscount, &count, &range);
+        top += line->metrics.height;
+        line_position += line->metrics.length;
     }
 
     *actual_metricscount = count;
@@ -4878,14 +5495,10 @@ static HRESULT WINAPI dwritetextlayout1_GetCharacterSpacing(IDWriteTextLayout4 *
 static HRESULT WINAPI dwritetextlayout2_GetMetrics(IDWriteTextLayout4 *iface, DWRITE_TEXT_METRICS1 *metrics)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
-    HRESULT hr;
 
     TRACE("%p, %p.\n", iface, metrics);
 
-    if (SUCCEEDED(hr = layout_update_metrics(layout)))
-        *metrics = layout->metrics;
-
-    return hr;
+    return layout_get_reported_metrics(layout, metrics);
 }
 
 static HRESULT layout_set_vertical_orientation(struct dwrite_textlayout *layout,
@@ -4994,6 +5607,11 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
     BOOL changed;
     HRESULT hr;
 
+#ifdef __REACTOS__
+    BOOL gap_changed = layout_uses_font_line_gap(layout, layout->format.spacing.fontLineGapUsage) !=
+            layout_uses_font_line_gap(layout, spacing->fontLineGapUsage);
+#endif
+
     TRACE("%p, %p.\n", iface, spacing);
 
     hr = format_set_linespacing(&layout->format, spacing, &changed);
@@ -5002,7 +5620,14 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
 
     if (changed)
     {
-        if (!(layout->recompute & RECOMPUTE_LINES))
+#ifdef __REACTOS__
+        if (gap_changed)
+            layout->recompute = RECOMPUTE_EVERYTHING;
+        else
+#endif
+        if (layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE)
+            layout->recompute |= RECOMPUTE_LINES;
+        else if (!(layout->recompute & RECOMPUTE_LINES))
         {
             LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
             {
@@ -5031,8 +5656,10 @@ static HRESULT WINAPI dwritetextlayout3_GetLineMetrics(IDWriteTextLayout4 *iface
     UINT32 max_count, UINT32 *count)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_vertical_clip clip = {0};
     unsigned int i = 0, line_count;
     struct layout_line *line;
+    BOOL hidden = FALSE;
     HRESULT hr;
 
     TRACE("%p, %p, %u, %p.\n", iface, metrics, max_count, count);
@@ -5042,11 +5669,13 @@ static HRESULT WINAPI dwritetextlayout3_GetLineMetrics(IDWriteTextLayout4 *iface
 
     if (metrics)
     {
+        layout_get_vertical_clip(layout, &clip);
         line_count = min(max_count, layout->metrics.lineCount);
         LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
         {
             if (i >= line_count) break;
-            metrics[i++] = line->metrics;
+            hidden |= line == clip.first_hidden;
+            metrics[i++] = layout_get_reported_line_metrics(line, hidden);
         }
     }
 
