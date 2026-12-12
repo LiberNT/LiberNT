@@ -48,6 +48,9 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_global_stream_accessors(void);
+extern void func_global_mode_accessors(void);
+extern void func_global_misc_accessors(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -398,6 +401,9 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "global_stream_accessors", func_global_stream_accessors },
+    { "global_mode_accessors", func_global_mode_accessors },
+    { "global_misc_accessors", func_global_misc_accessors },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
