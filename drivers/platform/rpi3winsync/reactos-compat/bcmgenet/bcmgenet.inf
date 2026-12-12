@@ -1,0 +1,73 @@
+; PROJECT:     LiberNT network drivers
+; LICENSE:     See COPYING in the top-level directory
+; PURPOSE:     Install the BCM2711 GENET NetAdapterCx Ethernet driver
+; COPYRIGHT:   Copyright 2026 LiberNT contributors
+
+[Version]
+Signature = "$Windows NT$"
+Class = Net
+ClassGUID = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 11/30/2026,1.0.0.0
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+bcmgenet.sys = 1,,
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = LiberNT,NTarm64,NTamd64
+
+[LiberNT.NTarm64]
+%DeviceDesc% = Genet_Device, ACPI\BCM6E4E
+
+[LiberNT.NTamd64]
+%DeviceDesc% = Genet_Device, ACPI\BCM6E4E
+
+[Genet_Device.NT]
+CopyFiles = Genet_CopyFiles
+AddReg = Genet_AddReg
+Characteristics = 0x4
+BusType = 15
+*IfType = 6
+*MediaType = 0
+*PhysicalMediaType = 14
+*IfConnectorPresent = 1
+*ConnectionType = 1
+*DirectionType = 0
+*AccessType = 2
+*HardwareLoopback = 0
+
+[Genet_CopyFiles]
+bcmgenet.sys
+
+[Genet_AddReg]
+HKR, Ndi, Service, 0, "bcmgenet"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+
+[Genet_Device.NT.Services]
+AddService = bcmgenet, 0x00000002, Genet_Service
+
+[Genet_Service]
+DisplayName = %DeviceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\bcmgenet.sys
+
+[Genet_Device.NT.Wdf]
+KmdfService = bcmgenet, Genet_WdfSection
+
+[Genet_WdfSection]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+LiberNT = "LiberNT Project"
+DiskName = "LiberNT BCM2711 Ethernet"
+DeviceDesc = "Broadcom BCM2711 GENET Ethernet"

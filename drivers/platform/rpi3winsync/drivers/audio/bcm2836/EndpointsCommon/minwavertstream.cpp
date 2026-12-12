@@ -16,6 +16,9 @@ Copyright (c) Microsoft Corporation All Rights Reserved
 #include "simple.h"
 #include "minwavert.h"
 #include "minwavertstream.h"
+#ifdef __REACTOS__
+#include "rpi_audio_platform.h"
+#endif
 #define MINWAVERTSTREAM_POOLTAG 'SRWM'
 
 //=============================================================================
@@ -138,6 +141,7 @@ Return Value:
     m_DataBuffer = NULL;
     m_PwmState = KSSTATE_STOP;
     m_PwmInitialized = FALSE;
+    m_PwmAcquired = FALSE;
     m_RestartPacketNumber = 0;
     m_RestartInProgress = FALSE;
     m_ulNotificationsPerBuffer = 0;
@@ -837,10 +841,16 @@ Return Value:
 
 --*/
 {
+    ASSERT(m_PwmInitialized);
+    ASSERT(m_PwmAudioConfig.PwmRange >= 2 && m_PwmAudioConfig.PwmRange <= PCMRANGE);
+#ifdef __REACTOS__
+    RpiAudioConvertPcmToPwm(InBuffer, OutBuffer, SampleCount, m_PwmAudioConfig.PwmRange);
+#else
     while (SampleCount--)
     {
         *OutBuffer++ = (*InBuffer++ / PCMTOPWMDIV) + PWMSILENCE;
     }
+#endif
 }
 
 #pragma code_seg()
@@ -869,9 +879,10 @@ Return Value:
 
 --*/
 {
+    ASSERT(m_PwmInitialized);
     while (SampleCount--)
     {
-        *OutBuffer++ = PWMSILENCE;
+        *OutBuffer++ = m_PwmAudioConfig.PwmRange / 2;
     }
 }
 
@@ -1365,6 +1376,25 @@ Return Value:
         case KSSTATE_STOP:
             DPF(D_TERSE, ("[CMiniportWaveRTStream::SetState] KSSTATE_STOP requested"));
 
+            if (m_PwmAcquired)
+            {
+                ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_STOP_AUDIO, NULL, 0, NULL, 0);
+                if (!NT_SUCCESS(ntStatus))
+                {
+                    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                               "RPIWAV: stopping PWM during stream cleanup failed %08lx\n", ntStatus);
+                    return ntStatus;
+                }
+                ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_RELEASE_AUDIO, NULL, 0, NULL, 0);
+                if (!NT_SUCCESS(ntStatus))
+                {
+                    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                               "RPIWAV: releasing PWM during stream cleanup failed %08lx\n", ntStatus);
+                    return ntStatus;
+                }
+                m_PwmAcquired = FALSE;
+            }
+
             if (m_ulPacketsTransferred)
             {
                 DPF(D_TERSE, ("[CMiniportWaveRTStream::SetState] Packets transferred: %d", m_ulPacketsTransferred));
@@ -1397,9 +1427,11 @@ Return Value:
                 ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_AQUIRE_AUDIO, NULL, 0, NULL, 0);
                 if (!NT_SUCCESS(ntStatus))
                 {
-                    DPF(D_ERROR, ("[CMiniportWaveRTStream::SetState] Could not aquire PWM for audio mode (0x%X)", ntStatus));
+                    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                               "RPIWAV: acquiring PWM audio failed %08lx\n", ntStatus);
                     return ntStatus;
                 }
+                m_PwmAcquired = TRUE;
             }
             else if (m_pMiniport->m_PwmDevice && m_KsState == KSSTATE_PAUSE)
             {
@@ -1409,7 +1441,8 @@ Return Value:
                 ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_STOP_AUDIO, NULL, 0, NULL, 0);
                 if (!NT_SUCCESS(ntStatus))
                 {
-                    DPF(D_ERROR, ("[CMiniportWaveRTStream::SetState] Could not stop audio (0x%X)", ntStatus));
+                    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                               "RPIWAV: stopping PWM audio failed %08lx\n", ntStatus);
                     return ntStatus;
                 }
 
@@ -1419,9 +1452,13 @@ Return Value:
                 ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_RELEASE_AUDIO, NULL, 0, NULL, 0);
                 if (!NT_SUCCESS(ntStatus))
                 {
-                    DPF(D_ERROR, ("[CMiniportWaveRTStream::SetState] Could not release PWM audio mode (0x%X)", ntStatus));
+                    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                               "RPIWAV: releasing PWM audio failed %08lx\n", ntStatus);
                     return ntStatus;
                 }
+                m_PwmAcquired = FALSE;
+                m_PwmInitialized = FALSE;
+                m_PwmState = KSSTATE_STOP;
             }
             else
             {
@@ -1461,6 +1498,17 @@ Return Value:
             //
             if (m_pMiniport->m_PwmDevice && m_KsState < KSSTATE_RUN)
             {
+                if (!m_PwmAcquired)
+                {
+                    ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_AQUIRE_AUDIO, NULL, 0, NULL, 0);
+                    if (!NT_SUCCESS(ntStatus))
+                    {
+                        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                                   "RPIWAV: reacquiring PWM audio failed %08lx\n", ntStatus);
+                        return ntStatus;
+                    }
+                    m_PwmAcquired = TRUE;
+                }
                 if (m_PwmInitialized)
                 {
                     //
@@ -1472,7 +1520,8 @@ Return Value:
                         ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_RESUME_AUDIO, NULL, 0, NULL, 0);
                         if (!NT_SUCCESS(ntStatus))
                         {
-                            DPF(D_ERROR, ("[CMiniportWaveRTStream::SetState] Could not resume audio DMA (0x%X)", ntStatus));
+                            DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                                       "RPIWAV: resuming PWM audio failed %08lx\n", ntStatus);
                             return ntStatus;
                         }
                         m_PwmState = KSSTATE_RUN;
@@ -1489,7 +1538,14 @@ Return Value:
                     ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_INITIALIZE_AUDIO, &audioConfig, sizeof(BCM_PWM_AUDIO_CONFIG), &m_PwmAudioConfig, sizeof(BCM_PWM_AUDIO_CONFIG));
                     if (!NT_SUCCESS(ntStatus))
                     {
+#ifdef __REACTOS__
+                        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                            "RPIWAV: InitializeAudio failed %08lx, PWM bytes=%lu notifications=%lu range=%lu\n",
+                            ntStatus, audioConfig.RequestedBufferSize,
+                            audioConfig.NotificationsPerBuffer, audioConfig.PwmRange);
+#else
                         DPF(D_ERROR, ("[CMiniportWaveRTStream::SetState] Could not initialize audio buffer configuration (0x%X)", ntStatus));
+#endif
                         return ntStatus;
                     }
 
