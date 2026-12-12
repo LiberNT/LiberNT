@@ -12,6 +12,7 @@
 #include <netioapi.h>
 #include <mswsock.h>
 #include <iofuncs.h>
+#include <obfuncs.h>
 #include <tcpip_undoc.h>
 #include <stdlib.h>
 #define NDEBUG
@@ -901,50 +902,99 @@ WshCompareDestinations(
     return A->Index < B->Index ? -1 : (A->Index > B->Index ? 1 : 0);
 }
 
+typedef struct _WSH_ROUTE_DEVICES
+{
+    HANDLE Ip;
+    HANDLE Ip6;
+} WSH_ROUTE_DEVICES, *PWSH_ROUTE_DEVICES;
+
+static
+HANDLE
+WshOpenRouteDevice(
+    IN OUT PHANDLE Handle,
+    IN PCWSTR Path)
+{
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb;
+
+    if (!*Handle)
+    {
+        RtlInitUnicodeString(&Name, Path);
+        InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        if (!NT_SUCCESS(NtOpenFile(Handle, SYNCHRONIZE, &Attributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                   FILE_SYNCHRONOUS_IO_NONALERT)))
+        {
+            *Handle = NULL;
+        }
+    }
+    return *Handle;
+}
+
+static
+VOID
+WshCloseRouteDevices(
+    IN PWSH_ROUTE_DEVICES Devices)
+{
+    if (Devices->Ip)
+        NtClose(Devices->Ip);
+    if (Devices->Ip6)
+        NtClose(Devices->Ip6);
+}
+
 static
 BOOLEAN
 WshResolveDestination(
-    IN PGET_BEST_ROUTE2 pGetBestRoute2,
+    IN PWSH_ROUTE_DEVICES Devices,
     IN OUT PWSH_SORT_ENTRY Entry)
 {
-    SOCKADDR_INET Destination, Source;
-    MIB_IPFORWARD_ROW2 Route;
-
-    RtlZeroMemory(&Destination, sizeof(Destination));
-    if (IN6_IS_ADDR_V4MAPPED(&Entry->Destination.sin6_addr))
-    {
-        Destination.Ipv4.sin_family = AF_INET;
-        RtlCopyMemory(&Destination.Ipv4.sin_addr, &Entry->Destination.sin6_addr.u.Byte[12], sizeof(IN_ADDR));
-    }
-    else
-    {
-        Destination.Ipv6 = Entry->Destination;
-    }
-
-    RtlZeroMemory(&Source, sizeof(Source));
-    if (!pGetBestRoute2 || pGetBestRoute2(NULL, 0, NULL, &Destination, 0, &Route, &Source) != NO_ERROR)
-        return FALSE;
+    IO_STATUS_BLOCK Iosb;
+    ULONG InterfaceIndex;
+    HANDLE Device;
 
     RtlZeroMemory(&Entry->Source, sizeof(Entry->Source));
-    if (Source.si_family == AF_INET)
+    if (IN6_IS_ADDR_V4MAPPED(&Entry->Destination.sin6_addr))
     {
+        IP_BEST_SOURCE Query;
+
+        if (!(Device = WshOpenRouteDevice(&Devices->Ip, L"\\Device\\Ip")))
+            return FALSE;
+        RtlZeroMemory(&Query, sizeof(Query));
+        RtlCopyMemory(&Query.Destination, &Entry->Destination.sin6_addr.u.Byte[12], sizeof(Query.Destination));
+        if (!NT_SUCCESS(NtDeviceIoControlFile(Device, NULL, NULL, NULL, &Iosb, IOCTL_IP_GET_BEST_SOURCE,
+                                              &Query, sizeof(Query), &Query, sizeof(Query))))
+        {
+            return FALSE;
+        }
         Entry->Source.u.Byte[10] = 0xff;
         Entry->Source.u.Byte[11] = 0xff;
-        RtlCopyMemory(&Entry->Source.u.Byte[12], &Source.Ipv4.sin_addr, sizeof(IN_ADDR));
-    }
-    else if (Source.si_family == AF_INET6)
-    {
-        Entry->Source = Source.Ipv6.sin6_addr;
+        RtlCopyMemory(&Entry->Source.u.Byte[12], &Query.Source, sizeof(Query.Source));
+        InterfaceIndex = Query.InterfaceIndex;
     }
     else
     {
-        return FALSE;
+        IP6_BEST_ROUTE Query;
+
+        if (Entry->Destination.sin6_scope_id && !IN6_IS_ADDR_LINKLOCAL(&Entry->Destination.sin6_addr))
+            return FALSE;
+        if (!(Device = WshOpenRouteDevice(&Devices->Ip6, L"\\Device\\Ip6")))
+            return FALSE;
+        RtlZeroMemory(&Query, sizeof(Query));
+        RtlCopyMemory(Query.Destination, &Entry->Destination.sin6_addr, sizeof(Query.Destination));
+        Query.ScopeId = Entry->Destination.sin6_scope_id;
+        if (!NT_SUCCESS(NtDeviceIoControlFile(Device, NULL, NULL, NULL, &Iosb, IOCTL_IP6_GET_BEST_ROUTE,
+                                              &Query, sizeof(Query), &Query, sizeof(Query))))
+        {
+            return FALSE;
+        }
+        RtlCopyMemory(&Entry->Source, Query.Source, sizeof(Entry->Source));
+        InterfaceIndex = Query.InterfaceIndex;
     }
 
     if (Entry->Destination.sin6_scope_id == 0 && WshAddressScope(&Entry->Destination.sin6_addr) < 14 &&
         !IN6_IS_ADDR_V4MAPPED(&Entry->Destination.sin6_addr) && !IN6_IS_ADDR_LOOPBACK(&Entry->Destination.sin6_addr))
     {
-        Entry->Destination.sin6_scope_id = Route.InterfaceIndex;
+        Entry->Destination.sin6_scope_id = InterfaceIndex;
     }
     return TRUE;
 }
@@ -959,7 +1009,7 @@ WSHIoctl_AddressListSort(
     OUT LPDWORD NumberOfBytesReturned)
 {
     PSOCKET_ADDRESS_LIST Input = InputBuffer, Output = OutputBuffer;
-    PGET_BEST_ROUTE2 pGetBestRoute2 = WshGetBestRoute2();
+    WSH_ROUTE_DEVICES Devices = { NULL, NULL };
     PWSH_SORT_ENTRY Entries;
     PSOCKADDR_IN6 Addresses;
     ULONG Count, Kept = 0, Index;
@@ -986,6 +1036,7 @@ WSHIoctl_AddressListSort(
         if (!Address || Input->Address[Index].iSockaddrLength < (INT)sizeof(SOCKADDR_IN6) ||
             Address->sin6_family != AF_INET6)
         {
+            WshCloseRouteDevices(&Devices);
             HeapFree(GetProcessHeap(), 0, Entries);
             return WSAEINVAL;
         }
@@ -996,7 +1047,7 @@ WSHIoctl_AddressListSort(
         Entry->Destination = *Address;
         Entry->Index = Index;
         Entry->Original = Address;
-        Entry->Usable = WshResolveDestination(pGetBestRoute2, Entry);
+        Entry->Usable = WshResolveDestination(&Devices, Entry);
         if (!Entry->Usable && Entry->Destination.sin6_scope_id == 0 &&
             (IN6_IS_ADDR_LINKLOCAL(&Entry->Destination.sin6_addr) ||
              IN6_IS_ADDR_SITELOCAL(&Entry->Destination.sin6_addr)))
@@ -1005,6 +1056,7 @@ WSHIoctl_AddressListSort(
         }
         Kept++;
     }
+    WshCloseRouteDevices(&Devices);
 
     qsort(Entries, Kept, sizeof(*Entries), WshCompareDestinations);
 
