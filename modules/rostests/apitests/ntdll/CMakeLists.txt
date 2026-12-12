@@ -65,6 +65,7 @@ list(APPEND SOURCE
     CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
+    ApplicationVerifier.c
     BootLog.c
     ConDrvRelativeOpen.c
     DbgPrintEx.c

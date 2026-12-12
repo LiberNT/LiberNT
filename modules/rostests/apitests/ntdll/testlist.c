@@ -37,6 +37,7 @@ extern void func_wcsstr(void);
 
 extern void func_ApiSetMap(void);
 extern void func_AppendOnlyWrite(void);
+extern void func_ApplicationVerifier(void);
 extern void func_BootLog(void);
 extern void func_ConDrvRelativeOpen(void);
 extern void func_DbgCommandString(void);
@@ -376,6 +377,7 @@ const struct test winetest_testlist[] =
     { "wcsstr", func_wcsstr },
 
     { "AppendOnlyWrite",                func_AppendOnlyWrite },
+    { "ApplicationVerifier",            func_ApplicationVerifier },
     { "BootLog",                        func_BootLog },
     { "ConDrvRelativeOpen",             func_ConDrvRelativeOpen },
     { "DbgCommandString",               func_DbgCommandString },

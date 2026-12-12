@@ -250,6 +250,15 @@ RtlpCloseCommittedRun(PHEAP_SEGMENT Segment,
     return (PHEAP_FREE_ENTRY)FirstEntry;
 }
 
+/* GLOBALS ********************************************************************/
+
+/* Application verifier engine arbitration. When the verifier engine was
+   mini-loaded during process initialization, this table is a copy of the
+   engine heap table and all page heap heaps are dispatched through it.
+   Otherwise it stays zeroed and RtlpPageHeapEnabled is FALSE. */
+BOOLEAN RtlpPageHeapEnabled;
+RTL_VERIFIER_HEAP_TABLE RtlpVerifierHeapTable;
+
 /* FUNCTIONS *****************************************************************/
 
 NTSTATUS NTAPI
@@ -1449,10 +1458,17 @@ RtlCreateHeap(ULONG Flags,
     NTSTATUS Status;
     ULONG MaxBlockSize;
 
-    /* Check for a special heap */
+    /*
+     * Check for a special heap. When the verifier engine is active it owns
+     * heap creation through the heap table it published to ntdll (open
+     * reference: Alex Ionescu, "Hooking Nirvana", RECON 2015 — see
+     * sdk/include/libernt/verifier.h). The fall-through to an ordinary
+     * heap when the engine declines, and the Parameters == -1 backing-heap
+     * recursion bypass, are black-box Windows 11 behavioral parity.
+     */
     if (RtlpPageHeapEnabled && !Addr && !Lock)
     {
-        Heap = RtlpPageHeapCreate(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);
+        Heap = RtlpVerifierHeapTable.CreateHeap(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);
         if (Heap) return Heap;
 
         /* Reset a special Parameters == -1 hack */
@@ -1783,7 +1799,7 @@ RtlDestroyHeap(HANDLE HeapPtr) /* [in] Handle of heap */
     if (!HeapPtr) return NULL;
 
     /* Call page heap routine if required */
-    if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS) return RtlpPageHeapDestroy(HeapPtr);
+    if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS) return RtlpVerifierHeapTable.DestroyHeap(HeapPtr);
 
     /* Call special heap */
     if (RtlpHeapIsSpecial(Heap->Flags))
@@ -3370,7 +3386,7 @@ RtlLockHeap(IN HANDLE HeapPtr)
     /* Check for page heap */
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
     {
-        return RtlpPageHeapLock(Heap);
+        return RtlpVerifierHeapTable.LockHeap(Heap);
     }
 
     /* Check if it's really a heap */
@@ -3407,7 +3423,7 @@ RtlUnlockHeap(HANDLE HeapPtr)
     /* Check for page heap */
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
     {
-        return RtlpPageHeapUnlock(Heap);
+        return RtlpVerifierHeapTable.UnlockHeap(Heap);
     }
 
     /* Check if it's really a heap */
@@ -3986,7 +4002,7 @@ BOOLEAN NTAPI RtlValidateHeap(
 
     /* Check for page heap */
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpDebugPageHeapValidate(HeapPtr, Flags, Block);
+        return RtlpVerifierHeapTable.ValidateHeap(HeapPtr, Flags, Block);
 
     /* Check signature */
     if (Heap->Signature != HEAP_SIGNATURE)
