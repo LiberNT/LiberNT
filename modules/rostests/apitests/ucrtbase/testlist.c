@@ -48,6 +48,15 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_lowio_get_osfhandle(void);
+extern void func_lowio_open_osfhandle(void);
+extern void func_lowio_read(void);
+extern void func_lowio_position(void);
+extern void func_lowio_resize(void);
+extern void func_lowio_open(void);
+extern void func_lowio_locking(void);
+extern void func_lowio_state(void);
+extern void func_lowio_write(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -398,6 +407,15 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "lowio_get_osfhandle", func_lowio_get_osfhandle },
+    { "lowio_open_osfhandle", func_lowio_open_osfhandle },
+    { "lowio_read", func_lowio_read },
+    { "lowio_position", func_lowio_position },
+    { "lowio_resize", func_lowio_resize },
+    { "lowio_open", func_lowio_open },
+    { "lowio_locking", func_lowio_locking },
+    { "lowio_state", func_lowio_state },
+    { "lowio_write", func_lowio_write },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
