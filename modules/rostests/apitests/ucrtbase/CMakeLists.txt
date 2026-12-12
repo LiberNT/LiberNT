@@ -25,6 +25,11 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    time_measure_timespec.c
+    time_measure_clock.c
+    time_measure_ftime.c
+    time_measure_time.c
+    time_measure_timespec.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
