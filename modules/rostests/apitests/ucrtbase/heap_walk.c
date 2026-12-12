@@ -83,11 +83,11 @@ START_TEST(heap_walk)
     ok(Result == _HEAPEND, "walk end result %d expected %d\n", Result, _HEAPEND);
     ok(Found, "walk did not find the allocated block\n");
     ok(FoundSize, "walk allocated block size is below requested size\n");
-    free(Block);
 
     errno = 7;
     Result = p_heapwalk(&Entry);
     Error = errno;
     ok(Result == _HEAPEND, "post-end walk result %d expected %d\n", Result, _HEAPEND);
     ok(Error == 7, "post-end walk errno %d expected 7\n", Error);
+    free(Block);
 }
