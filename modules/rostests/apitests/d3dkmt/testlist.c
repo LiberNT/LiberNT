@@ -12,6 +12,7 @@ extern void func_pagingqueue(void);
 extern void func_residency(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
+extern void func_basicrender(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
 extern void func_softgpu_tdr(void);
@@ -115,6 +116,7 @@ const struct test winetest_testlist[] =
     { "residency",     func_residency },
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
+    { "basicrender", func_basicrender },
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },
     { "softgpu_tdr", func_softgpu_tdr },
