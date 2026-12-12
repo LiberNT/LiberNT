@@ -2007,6 +2007,114 @@ static void test_move(void)
     ok(file_exists("test3.txt"), "Expected test3.txt to exist\n");
 }
 
+static void test_move_cross_volume(void)
+{
+    CHAR system_root[MAX_PATH], root[4], temp[MAX_PATH], drive_temp[MAX_PATH];
+    CHAR source[MAX_PATH], target[MAX_PATH], directory[MAX_PATH], target_directory[MAX_PATH];
+    CHAR file[MAX_PATH], from[MAX_PATH + 1], to[MAX_PATH + 1];
+    CHAR temp_volume[MAX_PATH], target_volume[MAX_PATH];
+    DWORD drives, length;
+    UINT i;
+    BOOL found = FALSE;
+
+    length = GetWindowsDirectoryA(system_root, ARRAY_SIZE(system_root));
+    if (!length || length >= ARRAY_SIZE(system_root) || !PathStripToRootA(system_root))
+        return;
+
+    drives = GetLogicalDrives();
+    for (i = 2; i < 26 && !found; ++i)
+    {
+        if (!(drives & (1u << i)))
+            continue;
+        root[0] = 'A' + i;
+        root[1] = ':';
+        root[2] = '\\';
+        root[3] = 0;
+        if (GetDriveTypeA(root) != DRIVE_FIXED || !lstrcmpiA(root, system_root))
+            continue;
+        wsprintfA(drive_temp, "%slntshfo", root);
+        CreateDirectoryA(drive_temp, NULL);
+        if (GetFileAttributesA(drive_temp) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        if (!GetTempFileNameA(drive_temp, "lnt", 0, target))
+        {
+            RemoveDirectoryA(drive_temp);
+            continue;
+        }
+        DeleteFileA(target);
+        found = TRUE;
+    }
+    if (!found)
+    {
+        skip("A second fixed volume is required\n");
+        return;
+    }
+
+    length = GetTempPathA(ARRAY_SIZE(temp), temp);
+    if (!length || length >= ARRAY_SIZE(temp))
+    {
+        RemoveDirectoryA(drive_temp);
+        return;
+    }
+    if (!GetVolumePathNameA(temp, temp_volume, ARRAY_SIZE(temp_volume)) ||
+        !GetVolumePathNameA(drive_temp, target_volume, ARRAY_SIZE(target_volume)) ||
+        !lstrcmpiA(temp_volume, target_volume))
+    {
+        skip("A second fixed volume is required\n");
+        RemoveDirectoryA(drive_temp);
+        return;
+    }
+
+    if (!GetTempFileNameA(temp, "mvf", 0, source))
+    {
+        RemoveDirectoryA(drive_temp);
+        return;
+    }
+    if (!GetTempFileNameA(drive_temp, "mvt", 0, target))
+    {
+        DeleteFileA(source);
+        RemoveDirectoryA(drive_temp);
+        return;
+    }
+    createTestFile(source);
+    DeleteFileA(target);
+    memset(from, 0, sizeof(from));
+    memset(to, 0, sizeof(to));
+    lstrcpyA(from, source);
+    lstrcpyA(to, target);
+    check_file_operation(FO_MOVE, FOF_NO_UI, from, to, ERROR_SUCCESS, FALSE, FALSE, FALSE);
+    ok(!file_exists(source), "The moved file should not remain at %s\n", source);
+    ok(file_exists(target), "The moved file should exist at %s\n", target);
+    ok(file_has_content(target, source), "The moved file lost its content\n");
+    DeleteFileA(target);
+
+    if (!GetTempFileNameA(temp, "mvd", 0, directory) ||
+        !GetTempFileNameA(drive_temp, "mvd", 0, target_directory))
+    {
+        RemoveDirectoryA(drive_temp);
+        return;
+    }
+    DeleteFileA(directory);
+    DeleteFileA(target_directory);
+    CreateDirectoryA(directory, NULL);
+    lstrcpyA(file, directory);
+    lstrcatA(file, "\\inside.txt");
+    createTestFile(file);
+    memset(from, 0, sizeof(from));
+    memset(to, 0, sizeof(to));
+    lstrcpyA(from, directory);
+    lstrcpyA(to, target_directory);
+    check_file_operation(FO_MOVE, FOF_NO_UI, from, to, ERROR_SUCCESS, FALSE, FALSE, FALSE);
+    ok(!dir_exists(directory), "The moved directory should not remain at %s\n", directory);
+    ok(dir_exists(target_directory), "The moved directory should exist at %s\n", target_directory);
+    lstrcpyA(file, target_directory);
+    lstrcatA(file, "\\inside.txt");
+    ok(file_exists(file), "The moved directory lost its file\n");
+    DeleteFileA(file);
+    RemoveDirectoryA(target_directory);
+    RemoveDirectoryA(drive_temp);
+}
+
 static void test_sh_create_dir(void)
 {
     CHAR path[MAX_PATH];
@@ -3104,6 +3212,8 @@ START_TEST(shlfileop)
     init_shfo_tests();
     test_move();
     clean_after_shfo_tests();
+
+    test_move_cross_volume();
 
     test_sh_create_dir();
     clean_after_shfo_tests();

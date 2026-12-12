@@ -75,13 +75,13 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "剪下(&T)", IDM_CUT
         MENUITEM "複製(&C)", IDM_COPY
-        MENUITEM "貼上", IDM_INSERT
+        MENUITEM "貼上(&P)", IDM_INSERT
         MENUITEM SEPARATOR
-        MENUITEM "建立捷徑(&L)", IDM_CREATELINK
+        MENUITEM "建立捷徑(&S)", IDM_CREATELINK
         MENUITEM "刪除(&D)", IDM_DELETE
-        MENUITEM "重新命名(&R)", IDM_RENAME
+        MENUITEM "重新命名(&M)", IDM_RENAME
         MENUITEM SEPARATOR
-        MENUITEM "內容(&P)", IDM_PROPERTIES
+        MENUITEM "內容(&R)", IDM_PROPERTIES
     END
 END
 
@@ -768,14 +768,14 @@ BEGIN
     IDS_SELECT "選擇"
     IDS_OPEN "開啟"
     IDS_CREATELINK "建立捷徑(&S)"
-    IDS_COPY "複製"
-    IDS_DELETE "刪除"
+    IDS_COPY "複製(&C)"
+    IDS_DELETE "刪除(&D)"
     IDS_PROPERTIES "內容(&R)"
-    IDS_CUT "剪下"
+    IDS_CUT "剪下(&T)"
     IDS_RESTORE "復原"
     IDS_FORMATDRIVE "格式化..."
     IDS_RENAME "重新命名(&M)"
-    IDS_PASTE "插入"
+    IDS_PASTE "貼上(&P)"
     IDS_EJECT "退出"
     IDS_DISCONNECT "中斷"
     IDS_OPENFILELOCATION "開啟檔案位置(&I)"
@@ -949,7 +949,7 @@ BEGIN
     IDS_ANY_FILE "%s-檔案"
 
     IDS_OPEN_VERB "開啟(&O)"
-    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_OPEN_NEW_WINDOW_VERB "在新視窗中開啟"
     IDS_EXPLORE_VERB "檔案總管(&X)"
     IDS_RUNAS_VERB "執行身分..."
     IDS_EDIT_VERB "編輯"

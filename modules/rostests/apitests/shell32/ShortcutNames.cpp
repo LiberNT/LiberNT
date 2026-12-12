@@ -151,6 +151,60 @@ static void TestDriveShortcut(void)
     DeleteFileW(Path);
 }
 
+static void TestNamespaceShortcut(void)
+{
+    static const PCWSTR Items[] =
+    {
+        L"::{845B0FB2-66E0-416B-8F91-314E23F7C12D}",
+        L"::{1C6D6E08-2332-4A7B-A94D-6432DB2B5AE6}"
+    };
+    WCHAR Desktop[MAX_PATH], Name[MAX_PATH], Expected[MAX_PATH];
+    CComHeapPtr<ITEMIDLIST> Computer;
+    CComPtr<IShellFolder> Folder;
+    HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY | CSIDL_FLAG_CREATE, NULL,
+                                  SHGFP_TYPE_CURRENT, Desktop);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = SHGetFolderLocation(NULL, CSIDL_DRIVES, NULL, 0, &Computer);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = SHBindToObject(NULL, Computer, NULL, IID_PPV_ARG(IShellFolder, &Folder));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    for (UINT i = 0; i < _countof(Items); ++i)
+    {
+        CComHeapPtr<ITEMIDLIST> Child;
+        STRRET Str;
+        ULONG Eaten = 0;
+
+        hr = Folder->ParseDisplayName(NULL, NULL, const_cast<LPWSTR>(Items[i]), &Eaten, &Child, NULL);
+        if (FAILED(hr))
+        {
+            skip("%ls is not registered\n", Items[i]);
+            continue;
+        }
+        hr = Folder->GetDisplayNameOf(Child, SHGDN_NORMAL | SHGDN_INFOLDER, &Str);
+        ok_hex(hr, S_OK);
+        if (FAILED(hr) || FAILED(StrRetToBufW(&Str, Child, Name, _countof(Name))))
+            continue;
+
+        StringCchPrintfW(Expected, _countof(Expected), L"%s - Shortcut.lnk", Name);
+        if (FileExists(Desktop, Expected))
+        {
+            skip("The desktop already has %ls\n", Expected);
+            continue;
+        }
+
+        ok_hex(InvokeLink(Folder, Child), S_OK);
+        ok(FileExists(Desktop, Expected), "%ls was not created on the desktop\n", Expected);
+        RemoveFile(Desktop, Expected);
+    }
+}
+
 START_TEST(ShortcutNames)
 {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -158,5 +212,6 @@ START_TEST(ShortcutNames)
     ok_hex(hr, S_OK);
     TestFileShortcut();
     TestDriveShortcut();
+    TestNamespaceShortcut();
     CoUninitialize();
 }
