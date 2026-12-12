@@ -39,8 +39,7 @@ START_TEST(time_measure_ftime)
     Milliseconds32 = (unsigned long long)(__int64)Timeb32.time * 1000 + Timeb32.millitm;
     ok(Error == 7, "ftime32 errno %d\n", Error);
     ok(Timeb32.time > 0, "ftime32 time %ld\n", (long)Timeb32.time);
-    ok(TimeMeasureMillisecondsInBracket(Milliseconds32, &Bracket),
-       "ftime32 outside reference bracket %llu\n", Milliseconds32);
+    TimeMeasureCheckMilliseconds(Milliseconds32, &Bracket, "ftime32");
     ok(Timeb32.millitm < 1000, "ftime32 millis %u\n", Timeb32.millitm);
     ok(Timeb32.timezone == TimezoneSeconds / 60, "ftime32 timezone %d expected %ld\n", Timeb32.timezone, TimezoneSeconds / 60);
     ok(Timeb32.dstflag == 0 || Timeb32.dstflag == 1, "ftime32 dst %d\n", Timeb32.dstflag);
@@ -54,8 +53,7 @@ START_TEST(time_measure_ftime)
     Milliseconds64 = (unsigned long long)Timeb64.time * 1000 + Timeb64.millitm;
     ok(Error == 7, "ftime64 errno %d\n", Error);
     ok(Timeb64.time > 0, "ftime64 time %lld\n", (long long)Timeb64.time);
-    ok(TimeMeasureMillisecondsInBracket(Milliseconds64, &Bracket),
-       "ftime64 outside reference bracket %llu\n", Milliseconds64);
+    TimeMeasureCheckMilliseconds(Milliseconds64, &Bracket, "ftime64");
     ok(Timeb64.millitm < 1000, "ftime64 millis %u\n", Timeb64.millitm);
     ok(Timeb64.timezone == TimezoneSeconds / 60, "ftime64 timezone %d expected %ld\n", Timeb64.timezone, TimezoneSeconds / 60);
     ok(Timeb64.dstflag == 0 || Timeb64.dstflag == 1, "ftime64 dst %d\n", Timeb64.dstflag);
