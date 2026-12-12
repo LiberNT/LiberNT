@@ -27,6 +27,10 @@ PREFIX = r'''
 #define FILE_READ_DATA 1
 #define FILE_WRITE_DATA 2
 #define FILE_ALL_ACCESS 0x1F01FF
+#define SOCKET_STATE_CREATED 0
+#define SOCKET_STATE_BOUND 1
+#define SOCKET_STATE_LISTENING 4
+#define AFD_ENDPOINT_CONNECTIONLESS 1
 #define AFD_EVENT_ACCEPT 0x80
 #define FD_ACCEPT_BIT 3
 #define TAG_AFD_ACCEPT_QUEUE 0
@@ -45,17 +49,17 @@ typedef struct { int Unused; } AFD_DEVICE_EXTENSION, *PAFD_DEVICE_EXTENSION;
 typedef struct { ULONG SequenceNumber; HANDLE ListenHandle; } AFD_ACCEPT_DATA, *PAFD_ACCEPT_DATA;
 typedef struct { ULONG SequenceNumber, ListenHandle; } AFD_ACCEPT_DATA32, *PAFD_ACCEPT_DATA32;
 typedef struct { LIST_ENTRY ListEntry; UINT Seq; } AFD_TDI_OBJECT_QELT, *PAFD_TDI_OBJECT_QELT;
-typedef struct { LIST_ENTRY PendingConnections; ULONG EventSelectDisabled, PollState; NTSTATUS PollStatus[10]; void *DeviceExt; PFILE_OBJECT FileObject; } AFD_FCB, *PAFD_FCB;
+typedef struct { struct { int State; } SharedData; ULONG Flags; PVOID SuperAcceptIrp; BOOLEAN CleanedUp; LIST_ENTRY PendingConnections; ULONG EventSelectDisabled, PollState; NTSTATUS PollStatus[10]; void *DeviceExt; PFILE_OBJECT FileObject; } AFD_FCB, *PAFD_FCB;
 typedef struct { struct { void *SystemBuffer; } AssociatedIrp; char RequestorMode; } IRP, *PIRP;
 typedef struct { PFILE_OBJECT FileObject; struct { struct { ULONG InputBufferLength; } DeviceIoControl; } Parameters; } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 static TYPE FileType, EventType;
 static POBJECT_TYPE FileTypePointer = &FileType, *IoFileObjectType = &FileTypePointer;
-static struct { POBJECT_TYPE Type; ACCESS_MASK Access; PVOID Object; BOOLEAN Kernel; } Handles[8];
+static struct { POBJECT_TYPE Type; ACCESS_MASK Access; PVOID Object; BOOLEAN Kernel; } Handles[11];
 static int References, Accepted, Freed, Locks;
 static NTSTATUS ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJECT_TYPE Type, int Mode, PVOID *Object, PVOID Information)
 {
     uintptr_t i = (uintptr_t)Handle;
-    if (i >= 8 || !Handles[i].Object || (Handles[i].Kernel && Mode != KernelMode)) return STATUS_INVALID_HANDLE;
+    if (i >= 11 || !Handles[i].Object || (Handles[i].Kernel && Mode != KernelMode)) return STATUS_INVALID_HANDLE;
     if (Type && Type != Handles[i].Type) return STATUS_OBJECT_TYPE_MISMATCH;
     if (Mode != KernelMode && (Access & ~Handles[i].Access)) return STATUS_ACCESS_DENIED;
     *Object = Handles[i].Object;
@@ -79,14 +83,16 @@ MAIN = r'''
 int main(int Count, char **Arguments)
 {
     static DEVICE_OBJECT Afd, Other;
-    static AFD_FCB Listener, Fresh;
+    static AFD_FCB Listener = {{SOCKET_STATE_LISTENING}}, Fresh, Bound = {{SOCKET_STATE_BOUND}};
+    static AFD_FCB Datagram = {.Flags = AFD_ENDPOINT_CONNECTIONLESS}, Target = {.SuperAcceptIrp = &Listener};
+    static FILE_OBJECT BoundFile = {&Afd, &Bound}, DatagramFile = {&Afd, &Datagram}, TargetFile = {&Afd, &Target};
     static FILE_OBJECT ListenFile = {&Afd, &Listener}, NewFile = {&Afd, &Fresh}, HelperFile = {&Afd, NULL}, DiskFile = {&Other, &Fresh};
     static TYPE Event[4];
     static AFD_TDI_OBJECT_QELT Pending = {.Seq = 5};
     AFD_ACCEPT_DATA Data = {5, (HANDLE)(uintptr_t)atoi(Arguments[1])};
     IRP Irp = {{&Data}, UserMode};
     IO_STACK_LOCATION Stack = {&ListenFile, {{sizeof(Data)}}};
-    int Good = atoi(Arguments[2]);
+    NTSTATUS Expected = (NTSTATUS)strtoul(Arguments[2], NULL, 0);
     NTSTATUS Status;
 
     Handles[1].Type = &FileType, Handles[1].Access = 0x12019F, Handles[1].Object = &NewFile;
@@ -96,23 +102,32 @@ int main(int Count, char **Arguments)
     Handles[5].Type = &FileType, Handles[5].Access = FILE_ALL_ACCESS, Handles[5].Object = &HelperFile;
     Handles[6].Type = &FileType, Handles[6].Access = FILE_ALL_ACCESS, Handles[6].Object = &NewFile, Handles[6].Kernel = TRUE;
     Handles[7].Type = &FileType, Handles[7].Access = 0x120080, Handles[7].Object = &NewFile;
+    Handles[8].Type = &FileType, Handles[8].Access = FILE_ALL_ACCESS, Handles[8].Object = &BoundFile;
+    Handles[9].Type = &FileType, Handles[9].Access = FILE_ALL_ACCESS, Handles[9].Object = &DatagramFile;
+    Handles[10].Type = &FileType, Handles[10].Access = FILE_ALL_ACCESS, Handles[10].Object = &TargetFile;
     Listener.PendingConnections.Flink = Listener.PendingConnections.Blink = &Pending.ListEntry;
     Pending.ListEntry.Flink = Pending.ListEntry.Blink = &Listener.PendingConnections;
 
     Status = AfdAccept(&Afd, &Irp, &Stack);
     assert(!References && !Locks);
-    if (Good)
+    if (Expected == STATUS_SUCCESS)
         return Status || Accepted != 1 || Freed != 1 || !IsListEmpty(&Listener.PendingConnections);
     if (Accepted)
         puts("FAIL the object was used as a socket");
     else if (IsListEmpty(&Listener.PendingConnections))
         puts("FAIL the pending connection was lost");
-    return NT_SUCCESS(Status) || Accepted || Freed || IsListEmpty(&Listener.PendingConnections);
+    if (Status != Expected)
+        printf("FAIL the accept returned 0x%x\n", Status);
+    return Status != Expected || Accepted || Freed || IsListEmpty(&Listener.PendingConnections);
 }
 '''
 
-CASES = {'new_socket': (1, 1), 'event': (2, 0), 'file_of_another_driver': (3, 0), 'listening_socket': (4, 0),
-         'afd_helper': (5, 0), 'kernel_handle': (6, 0), 'no_data_access': (7, 0), 'closed_handle': (0, 0)}
+INVALID_HANDLE, INVALID_PARAMETER, TYPE_MISMATCH = 0xC0000008, 0xC000000D, 0xC0000024
+CASES = {'new_socket': (1, 0), 'event': (2, TYPE_MISMATCH), 'file_of_another_driver': (3, INVALID_HANDLE),
+         'listening_socket': (4, INVALID_PARAMETER), 'afd_helper': (5, INVALID_PARAMETER),
+         'kernel_handle': (6, INVALID_HANDLE), 'no_data_access': (7, 0), 'closed_handle': (0, INVALID_HANDLE),
+         'bound_socket': (8, INVALID_PARAMETER), 'datagram_socket': (9, INVALID_PARAMETER),
+         'accept_ex_socket': (10, INVALID_PARAMETER)}
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--root', type=Path, required=True)
@@ -120,7 +135,8 @@ parser.add_argument('--cc', required=True)
 parser.add_argument('--case', choices=CASES, required=True)
 options = parser.parse_args()
 source = (options.root / 'drivers/network/afd/afd/listen.c').read_text(errors='replace').replace('\r\n', '\n')
-accept = re.search(r'^NTSTATUS AfdAccept\(.*?^\}\n', source, re.M | re.S).group(0)
+accept = ''.join(re.findall(r'^static BOOLEAN Afd\w+NewStreamSocket\(.*?^\}\n', source, re.M | re.S))
+accept += re.search(r'^NTSTATUS AfdAccept\(.*?^\}\n', source, re.M | re.S).group(0)
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
     path.write_text(PREFIX + accept + MAIN)

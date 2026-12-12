@@ -708,6 +708,20 @@ VOID AfdCancelSuperAcceptFor( PFILE_OBJECT AcceptFileObject ) {
     ObDereferenceObject( Listener );
 }
 
+static BOOLEAN AfdIsNewStreamSocket( PAFD_FCB FCB ) {
+    return FCB && FCB->SharedData.State == SOCKET_STATE_CREATED &&
+           !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
+           !FCB->SuperAcceptIrp && !FCB->CleanedUp;
+}
+
+static BOOLEAN AfdLockNewStreamSocket( PAFD_FCB FCB ) {
+    /* Checked before the lock too: two listeners accepting into each other would deadlock */
+    if( !AfdIsNewStreamSocket( FCB ) || !SocketAcquireStateLock( FCB ) ) return FALSE;
+    if( AfdIsNewStreamSocket( FCB ) ) return TRUE;
+    SocketStateUnlock( FCB );
+    return FALSE;
+}
+
 NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                     PIO_STACK_LOCATION IrpSp ) {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -745,10 +759,11 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
         if( PendingConnObj->Seq == AcceptData->SequenceNumber ) {
             PFILE_OBJECT NewFileObject = NULL;
+            PAFD_FCB NewFCB;
 
             Status = ObReferenceObjectByHandle
                 ( ListenHandle,
-                  FILE_READ_DATA | FILE_WRITE_DATA,
+                  0,
                   *IoFileObjectType,
                   Irp->RequestorMode,
                   (PVOID *)&NewFileObject,
@@ -756,9 +771,13 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
             if( !NT_SUCCESS(Status) ) return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
 
-            if( NewFileObject->DeviceObject != DeviceObject ||
-                NewFileObject == FileObject ||
-                !NewFileObject->FsContext ) {
+            if( NewFileObject->DeviceObject != DeviceObject ) {
+                ObDereferenceObject( NewFileObject );
+                return UnlockAndMaybeComplete( FCB, STATUS_INVALID_HANDLE, Irp, 0 );
+            }
+
+            NewFCB = NewFileObject->FsContext;
+            if( !AfdLockNewStreamSocket( NewFCB ) ) {
                 ObDereferenceObject( NewFileObject );
                 return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
             }
@@ -768,6 +787,7 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
             /* We have a pending connection ... complete this irp right away */
             Status = SatisfyAccept( DeviceExt, Irp, NewFileObject, PendingConnObj );
 
+            SocketStateUnlock( NewFCB );
             ObDereferenceObject( NewFileObject );
 
             AFD_DbgPrint(MID_TRACE,("Completed a wait for accept\n"));

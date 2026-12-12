@@ -42,7 +42,7 @@ if(Python3_Interpreter_FOUND)
                 --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} ${driver})
     endforeach()
     foreach(ACCEPT_CASE new_socket event file_of_another_driver listening_socket afd_helper kernel_handle
-                        no_data_access closed_handle)
+                        no_data_access closed_handle bound_socket datagram_socket accept_ex_socket)
         add_test(NAME afd.accept.${ACCEPT_CASE}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/afd-accept-test.py
                 --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${ACCEPT_CASE})
