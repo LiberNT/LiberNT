@@ -1081,6 +1081,79 @@ TestDwmApiExports(HMODULE DwmApi)
                     &Value, sizeof(Value) - 1);
                 ok_hex(Result, E_INVALIDARG);
             }
+            {
+                static const DWORD ColorAttrs[] =
+                {
+                    DWMWA_BORDER_COLOR,
+                    DWMWA_CAPTION_COLOR,
+                    DWMWA_TEXT_COLOR
+                };
+                ULONG AttrIndex;
+                HWND Framed;
+
+                for (AttrIndex = 0; AttrIndex < ARRAYSIZE(ColorAttrs); ++AttrIndex)
+                {
+                    DWORD Attr = ColorAttrs[AttrIndex];
+                    COLORREF ReadColor = 0x12345678;
+                    COLORREF Black = RGB(0, 0, 0);
+                    COLORREF Custom = RGB(20, 120, 220);
+                    COLORREF None = DWMWA_COLOR_NONE;
+                    COLORREF Default = DWMWA_COLOR_DEFAULT;
+                    COLORREF Invalid = 0x02000000;
+
+                    Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));
+                    ok_hex(Result, S_OK);
+                    ok_hex(ReadColor, DWMWA_COLOR_DEFAULT);
+
+                    Result = SetWindowAttribute(Window, Attr, &Black, sizeof(Black));
+                    ok_hex(Result, S_OK);
+                    Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));
+                    ok_hex(Result, S_OK);
+                    ok_hex(ReadColor, Black);
+
+                    Result = SetWindowAttribute(Window, Attr, &Custom, sizeof(Custom));
+                    ok_hex(Result, S_OK);
+                    Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));
+                    ok_hex(Result, S_OK);
+                    ok_hex(ReadColor, Custom);
+
+                    Result = SetWindowAttribute(Window, Attr, &None, sizeof(None));
+                    if (Attr == DWMWA_BORDER_COLOR)
+                    {
+                        ok_hex(Result, S_OK);
+                        Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));
+                        ok_hex(Result, S_OK);
+                        ok_hex(ReadColor, DWMWA_COLOR_NONE);
+                    }
+                    else
+                    {
+                        ok_hex(Result, E_INVALIDARG);
+                    }
+
+                    Result = SetWindowAttribute(Window, Attr, &Invalid, sizeof(Invalid));
+                    ok_hex(Result, E_INVALIDARG);
+
+                    Result = SetWindowAttribute(Window, Attr, &Default, sizeof(Default));
+                    ok_hex(Result, S_OK);
+                    Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));
+                    ok_hex(Result, S_OK);
+                    ok_hex(ReadColor, DWMWA_COLOR_DEFAULT);
+                }
+
+                Framed = CreateWindowExW(0, L"STATIC", L"dwmstack-framed",
+                                         WS_OVERLAPPEDWINDOW, 0, 0, 160, 120,
+                                         NULL, NULL, GetModuleHandleW(NULL), NULL);
+                ok(Framed != NULL, "CreateWindowExW(framed) failed: %lu\n", GetLastError());
+                if (Framed != NULL)
+                {
+                    DWORD ReadBackdrop = 0xdeadbeef;
+                    Result = GetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE,
+                                                &ReadBackdrop, sizeof(ReadBackdrop));
+                    ok_hex(Result, S_OK);
+                    ok_eq_ulong(ReadBackdrop, DWMSBT_AUTO);
+                    DestroyWindow(Framed);
+                }
+            }
             DestroyWindow(Window);
         }
     }

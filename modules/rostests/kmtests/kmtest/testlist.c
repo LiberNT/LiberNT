@@ -26,6 +26,7 @@ KMT_TESTFUNC Test_SeSecurityDirectory;
 KMT_TESTFUNC Test_SeSaclParts;
 KMT_TESTFUNC Test_FltMgrIo;
 KMT_TESTFUNC Test_FltMgrVolInfo;
+KMT_TESTFUNC Test_FltMgrExtras;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
@@ -35,7 +36,14 @@ KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
+KMT_TESTFUNC Test_IoStartStateOrder;
+KMT_TESTFUNC Test_DxgkAsyncStart;
+KMT_TESTFUNC Test_DisplayClassInstall;
+KMT_TESTFUNC Test_IoAsyncStart;
+KMT_TESTFUNC Test_IoAsyncEnum;
+KMT_TESTFUNC Test_IoFilterMessages;
 KMT_TESTFUNC Test_IoFilterRequirements;
+KMT_TESTFUNC Test_IoFilterReregister;
 KMT_TESTFUNC Test_IoCreateFile;
 KMT_TESTFUNC Test_IoI8042StartInformation;
 KMT_TESTFUNC Test_IoDeviceObject;
@@ -46,10 +54,14 @@ KMT_TESTFUNC Test_IoDeviceTree;
 KMT_TESTFUNC Test_IoDriverDatabase;
 KMT_TESTFUNC Test_IoDriverKey;
 KMT_TESTFUNC Test_IoErrorLogRecord;
+KMT_TESTFUNC Test_EtwWriteIrql;
 KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
+KMT_TESTFUNC Test_IoPciOrphanPdo;
+KMT_TESTFUNC Test_IoMessageRestartBlock;
 KMT_TESTFUNC Test_IoRemovalPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicy;
+KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
 KMT_TESTFUNC Test_ExCpuSetInformation;
@@ -64,8 +76,11 @@ KMT_TESTFUNC Test_KeContextSegments;
 KMT_TESTFUNC Test_KeNonCanonicalReturn;
 KMT_TESTFUNC Test_KeSystemCallInt2E;
 KMT_TESTFUNC Test_IoRemoveChild;
+KMT_TESTFUNC Test_IoClassRemove;
 KMT_TESTFUNC Test_IoRemoveUnload;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
+KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
+KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
 KMT_TESTFUNC Test_NtCreateSection;
 KMT_TESTFUNC Test_NtSystemDebugControl;
@@ -80,6 +95,8 @@ KMT_TESTFUNC Test_PoShutdownPersist;
 KMT_TESTFUNC Test_PoShutdownTime;
 KMT_TESTFUNC Test_PoInitiatePowerAction;
 KMT_TESTFUNC Test_BatteryClassNotify;
+KMT_TESTFUNC Test_KsPinInstances;
+KMT_TESTFUNC Test_KsPinKeepsFilter;
 KMT_TESTFUNC Test_XpdmVersion;
 KMT_TESTFUNC Test_KeWaitTerminate;
 KMT_TESTFUNC Test_PoIrp;
@@ -88,6 +105,10 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_NdisSgDma;
 KMT_TESTFUNC Test_NdisCheckForHang;
+KMT_TESTFUNC Test_NdisMessageDpc;
+KMT_TESTFUNC Test_NdisMessageBlock;
+KMT_TESTFUNC Test_NdisMessageFallback;
+KMT_TESTFUNC Test_NdisMessageHold;
 KMT_TESTFUNC Test_IoDeviceNumaNode;
 KMT_TESTFUNC Test_ExWddmPoFx;
 KMT_TESTFUNC Test_RtlAvlTree;
@@ -135,6 +156,7 @@ const KMT_TEST TestList[] =
     { "SeSaclParts",                  Test_SeSaclParts },
     { "FltMgrIo",                     Test_FltMgrIo },
     { "FltMgrVolInfo",                Test_FltMgrVolInfo },
+    { "FltMgrExtras",                 Test_FltMgrExtras },
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },
@@ -144,7 +166,14 @@ const KMT_TEST TestList[] =
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
+    { "IoStartStateOrder",            Test_IoStartStateOrder },
+    { "DxgkAsyncStart",               Test_DxgkAsyncStart },
+    { "DisplayClassInstall",          Test_DisplayClassInstall },
+    { "IoAsyncStart",                 Test_IoAsyncStart },
+    { "IoAsyncEnum",                  Test_IoAsyncEnum },
+    { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
+    { "IoFilterReregister",           Test_IoFilterReregister },
     { "IoCreateFile",                 Test_IoCreateFile },
     { "IoI8042StartInformation",      Test_IoI8042StartInformation },
     { "IoDeviceObject",               Test_IoDeviceObject },
@@ -155,10 +184,14 @@ const KMT_TEST TestList[] =
     { "-IoDriverDatabase",            Test_IoDriverDatabase },
     { "-IoDriverKey",                 Test_IoDriverKey },
     { "IoErrorLogRecord",             Test_IoErrorLogRecord },
+    { "EtwWriteIrql",                 Test_EtwWriteIrql },
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },
     { "-IoMessageRestart",            Test_IoMessageRestart },
+    { "IoPciOrphanPdo",               Test_IoPciOrphanPdo },
+    { "-IoMessageRestartBlock",       Test_IoMessageRestartBlock },
     { "-IoRemovalPolicy",             Test_IoRemovalPolicy },
     { "-IoAffinityPolicy",            Test_IoAffinityPolicy },
+    { "-IoAffinityPolicyXhci",        Test_IoAffinityPolicyXhci },
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
@@ -170,12 +203,19 @@ const KMT_TEST TestList[] =
     { "KdLiveDump",                   Test_KdLiveDump },
     { "KdPullRemoteFile",             Test_KdPullRemoteFile },
     { "IoRemoveChild",                Test_IoRemoveChild },
+    { "IoClassRemove",                Test_IoClassRemove },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
+    { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
+    { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
     { "NtCreateSection",              Test_NtCreateSection },
     { "NdisSgDma",                    Test_NdisSgDma },
     { "NdisCheckForHang",             Test_NdisCheckForHang },
+    { "NdisMessageDpc",               Test_NdisMessageDpc },
+    { "NdisMessageBlock",             Test_NdisMessageBlock },
+    { "NdisMessageFallback",          Test_NdisMessageFallback },
+    { "NdisMessageHold",              Test_NdisMessageHold },
     { "NtSystemDebugControl",         Test_NtSystemDebugControl },
     { "NtUserPhysicalPages",          Test_NtUserPhysicalPages },
     { "NtProcessClone",               Test_NtProcessClone },
@@ -193,6 +233,8 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",         Test_PoRequestPowerIrpIrql },
     { "IoDeviceNumaNode",              Test_IoDeviceNumaNode },
     { "BatteryClassNotify",           Test_BatteryClassNotify },
+    { "KsPinInstances",               Test_KsPinInstances },
+    { "KsPinKeepsFilter",             Test_KsPinKeepsFilter },
     { "XpdmVersion",                  Test_XpdmVersion },
     { "KeWaitTerminate",              Test_KeWaitTerminate },
     { "PoIrp",                        Test_PoIrp },

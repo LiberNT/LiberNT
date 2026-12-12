@@ -1,6 +1,7 @@
 list(APPEND SOURCE
     common.c
     dirty.c
+    file.c
     fsinfo.c
     fsutil.c
     hardlink.c

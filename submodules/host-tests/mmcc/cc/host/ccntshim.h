@@ -30,6 +30,7 @@
 #define APC_LEVEL 1
 #endif
 #ifdef MM_HOST_TEST
+extern _Thread_local KIRQL MiHostIrql;
 #define KeGetCurrentIrql() MiHostIrql
 #else
 #define KeGetCurrentIrql() 0

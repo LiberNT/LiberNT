@@ -454,6 +454,12 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
         case NwifiNotifyScanComplete:
             if (iface != NULL)
             {
+                if (pNotif->StatusCode != 0)
+                {
+                    WlanSvcIndicateScanFailure(iface, NwifiReasonFromStatus(pNotif->StatusCode));
+                    break;
+                }
+
                 /* Snapshot the driver identity; iface may be freed while the
                  * service lock is dropped for the blocking IOCTL. */
                 interfaceGuid = iface->InterfaceGuid;
@@ -470,12 +476,17 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
                 iface = WlanSvcFindInterface(&interfaceGuid);
                 if (iface != NULL && iface->NwifiIndex == interfaceIndex && iface->UpperLuid == upperLuid && memcmp(&iface->MacAddress, &macAddress, sizeof(macAddress)) == 0)
                 {
-                    if (dwResult == ERROR_SUCCESS && bssList != NULL)
-                        WlanSvcApplyBssCache(iface, bssList);
-                    WlanSvcIndicateAcm(iface, wlan_notification_acm_scan_complete);
-                    WlanSvcSeedLinkState(iface);
-                    if (!iface->Connected)
-                        WlanSvcTryAutoConnect(iface);
+                    if (dwResult == ERROR_SUCCESS)
+                        dwResult = WlanSvcApplyBssCache(iface, bssList);
+                    if (dwResult == ERROR_SUCCESS)
+                    {
+                        WlanSvcIndicateAcm(iface, wlan_notification_acm_scan_complete);
+                        WlanSvcSeedLinkState(iface);
+                        if (!iface->Connected)
+                            WlanSvcTryAutoConnect(iface);
+                    }
+                    else
+                        WlanSvcIndicateScanFailure(iface, WLAN_REASON_CODE_UNKNOWN);
                 }
 
                 if (bssList != NULL)

@@ -151,15 +151,15 @@ SoftGpuReadStablePte(
         LONG64 FlagsAfter;
         LONG64 AddressAfter;
 
-        FlagsBefore = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->Flags, 0, 0);
-        AddressBefore = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->PageAddress, 0, 0);
+        FlagsBefore = ReadAcquire64(
+            (const volatile LONG64 *)&Source->Flags);
+        AddressBefore = ReadAcquire64(
+            (const volatile LONG64 *)&Source->PageAddress);
         KeMemoryBarrier();
-        FlagsAfter = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->Flags, 0, 0);
-        AddressAfter = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->PageAddress, 0, 0);
+        FlagsAfter = ReadAcquire64(
+            (const volatile LONG64 *)&Source->Flags);
+        AddressAfter = ReadAcquire64(
+            (const volatile LONG64 *)&Source->PageAddress);
         if (FlagsBefore == FlagsAfter && AddressBefore == AddressAfter)
         {
             Snapshot->Flags = (ULONGLONG)FlagsBefore;
@@ -169,6 +169,104 @@ SoftGpuReadStablePte(
     }
 
     return FALSE;
+}
+
+BOOLEAN
+SoftGpuPageTableAddressToPhysical(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG SegmentId,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Length,
+    _Out_ PULONGLONG PhysicalAddress)
+{
+    *PhysicalAddress = 0;
+    if (SegmentId == 0)
+    {
+        *PhysicalAddress = Address;
+        return Address != 0;
+    }
+    if (Device == NULL || SegmentId != SOFTGPU_SEGMENT_ID || Length == 0 ||
+        Length > Device->FrameBufferSize ||
+        Address > Device->FrameBufferSize - Length ||
+        (ULONGLONG)Device->FrameBufferPhys.QuadPart > MAXULONGLONG - Address - (Length - 1))
+    {
+        return FALSE;
+    }
+    *PhysicalAddress = (ULONGLONG)Device->FrameBufferPhys.QuadPart + Address;
+    return TRUE;
+}
+
+static VOID
+SoftGpuDiscardLocalPageTable(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG TablePhysical,
+    _In_ ULONG EntryCount,
+    _In_ LONG Level)
+{
+    ULONGLONG TableSize = (ULONGLONG)EntryCount * sizeof(DXGK_PTE);
+    ULONGLONG LocalOffset;
+    DXGK_PTE *Entries;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Level >= 0 && Level < SOFTGPU_GPUVA_LEVELS);
+    ASSERT(EntryCount != 0 && EntryCount <= (1u << SOFTGPU_GPUVA_INDEX_BITS));
+
+    if (Device->FrameBuffer == NULL ||
+        TablePhysical < (ULONGLONG)Device->FrameBufferPhys.QuadPart)
+    {
+        return;
+    }
+    LocalOffset = TablePhysical - (ULONGLONG)Device->FrameBufferPhys.QuadPart;
+    if (TableSize > Device->FrameBufferSize ||
+        LocalOffset > Device->FrameBufferSize - TableSize)
+    {
+        return;
+    }
+    Entries = (DXGK_PTE *)((PUCHAR)Device->FrameBuffer + LocalOffset);
+
+    for (Index = 0; Level != 0 && Index < EntryCount; Index++)
+    {
+        DXGK_PTE Entry = Entries[Index];
+        ULONGLONG ChildPhysical;
+
+        if (!Entry.Valid || Entry.Zero || Entry.LargePage ||
+            Entry.PageTablePageSize != DXGK_PTE_PAGE_TABLE_PAGE_4KB ||
+            Entry.Segment != SOFTGPU_SEGMENT_ID)
+        {
+            continue;
+        }
+        if (SoftGpuPageTableAddressToPhysical(Device,
+                                              Entry.Segment,
+                                              Entry.PageTableAddress << PAGE_SHIFT,
+                                              (1u << SOFTGPU_GPUVA_INDEX_BITS) * sizeof(DXGK_PTE),
+                                              &ChildPhysical))
+        {
+            SoftGpuDiscardLocalPageTable(Device,
+                                         ChildPhysical,
+                                         1u << SOFTGPU_GPUVA_INDEX_BITS,
+                                         Level - 1);
+        }
+    }
+    RtlZeroMemory(Entries, (SIZE_T)TableSize);
+}
+
+VOID
+SoftGpuDiscardLocalPageTables(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG RootPhysical,
+    _In_ ULONG RootEntryCount)
+{
+    ASSERT(Device != NULL);
+    if (RootPhysical == 0 || RootEntryCount == 0 ||
+        RootEntryCount > (1u << SOFTGPU_GPUVA_INDEX_BITS))
+    {
+        return;
+    }
+    SoftGpuDiscardLocalPageTable(Device,
+                                 RootPhysical,
+                                 RootEntryCount,
+                                 SOFTGPU_GPUVA_LEVELS - 1);
 }
 
 static BOOLEAN
@@ -250,8 +348,14 @@ SoftGpuWalkGpuVaPage(
             {
                 return FALSE;
             }
-            TablePhysical =
-                Entry.PageTableAddress << PAGE_SHIFT;
+            if (!SoftGpuPageTableAddressToPhysical(Device,
+                                                   Entry.Segment,
+                                                   Entry.PageTableAddress << PAGE_SHIFT,
+                                                   (1u << SOFTGPU_GPUVA_INDEX_BITS) * sizeof(DXGK_PTE),
+                                                   &TablePhysical))
+            {
+                return FALSE;
+            }
             continue;
         }
 
@@ -1725,8 +1829,9 @@ SoftGpuValidateSurfaceOpen(
 
     RequiredSize = (ULONGLONG)Open->Pitch * Open->Height;
     if (RequiredSize == 0 ||
-        RequiredSize > (ULONGLONG)MAXULONG_PTR ||
-        Open->Size != (SIZE_T)RequiredSize)
+        RequiredSize > (ULONGLONG)MAXULONG_PTR - (PAGE_SIZE - 1) ||
+        (Open->Size != (SIZE_T)RequiredSize &&
+         Open->Size != (((SIZE_T)RequiredSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1))))
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
@@ -2312,10 +2417,14 @@ SoftGpuDdiBuildPagingBuffer(
                 volatile DXGK_PTE *Target = &Entries[Update->StartIndex + Index];
 
                 /* Publish the address before its valid/protection bits.
-                 * Interlocked operations also order CPU table walkers. */
-                InterlockedExchange64((volatile LONG64 *)&Target->Flags, 0);
-                InterlockedExchange64((volatile LONG64 *)&Target->PageAddress, Entry.PageAddress);
-                InterlockedExchange64((volatile LONG64 *)&Target->Flags, Entry.Flags);
+                 * Local-memory page tables may be mapped write-combined, where
+                 * ARM64 LSE atomics fault with STATUS_HARDWARE_MEMORY_ERROR, so
+                 * use ordered plain 64-bit stores instead of RMW atomics. */
+                WriteRelease64((volatile LONG64 *)&Target->Flags, 0);
+                KeMemoryBarrier();
+                WriteRelease64((volatile LONG64 *)&Target->PageAddress, (LONG64)Entry.PageAddress);
+                WriteRelease64((volatile LONG64 *)&Target->Flags, (LONG64)Entry.Flags);
+                KeMemoryBarrier();
             }
             if (BuildPagingBuffer->pDmaBuffer != NULL)
                 SoftGpuEndPagingCommand(BuildPagingBuffer);

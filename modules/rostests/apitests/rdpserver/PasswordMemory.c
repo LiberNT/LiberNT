@@ -47,12 +47,12 @@ CopiesInProcess(DWORD ProcessId, const char *Password, const WCHAR *WidePassword
             {
                 if (Contains(Buffer, Read, Password, Length))
                 {
-                    trace("process %lu holds the password at %p (%Iu bytes)\n", ProcessId, Info.BaseAddress, Info.RegionSize);
+                    trace("process %lu holds the password at %p (%Iu bytes)\n", ProcessId, Info.BaseAddress, (size_t)Info.RegionSize);
                     Copies++;
                 }
                 if (Contains(Buffer, Read, WidePassword, Length * sizeof(WCHAR)))
                 {
-                    trace("process %lu holds the UTF-16 password at %p (%Iu bytes)\n", ProcessId, Info.BaseAddress, Info.RegionSize);
+                    trace("process %lu holds the UTF-16 password at %p (%Iu bytes)\n", ProcessId, Info.BaseAddress, (size_t)Info.RegionSize);
                     Copies++;
                 }
             }

@@ -70,8 +70,7 @@ set(_dxilconv_common_args
     -C "${_dxilconv_cache}"
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_MAKE_PROGRAM:FILEPATH=${DXILCONV_NINJA}
-    -DCMAKE_C_COMPILER_LAUNCHER=
-    -DCMAKE_CXX_COMPILER_LAUNCHER=
+    ${REACTOS_NESTED_COMPILER_LAUNCHER}
     -DENABLE_SPIRV_CODEGEN=OFF
     -DSPIRV_BUILD_TESTS=OFF
     -DHLSL_INCLUDE_TESTS=OFF
@@ -92,8 +91,7 @@ ExternalProject_Add(dxilconv-tablegen
     CMAKE_ARGS
         ${_dxilconv_common_args}
         -DDIRECTX_HEADER_INCLUDE_DIR:PATH=${REACTOS_SOURCE_DIR}/sdk/include/psdk
-    BUILD_COMMAND ${CMAKE_COMMAND} -E env CCACHE_DISABLE=1 SCCACHE_DISABLE=1
-        ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target llvm-tblgen clang-tblgen
+    BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target llvm-tblgen clang-tblgen
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${DXILCONV_HOST_DIR}/bin/llvm-tblgen" "${DXILCONV_HOST_DIR}/bin/clang-tblgen"
     USES_TERMINAL_CONFIGURE TRUE
@@ -133,8 +131,7 @@ ExternalProject_Add(dxilconv-build
         -DCLANG_TABLEGEN:FILEPATH=${DXILCONV_HOST_DIR}/bin/clang-tblgen
         -DD3D12_INCLUDE_DIR:PATH=${REACTOS_BINARY_DIR}/sdk/include/psdk
         -DDXGI_INCLUDE_DIR:PATH=${REACTOS_BINARY_DIR}/sdk/include/psdk
-    BUILD_COMMAND ${CMAKE_COMMAND} -E env CCACHE_DISABLE=1 SCCACHE_DISABLE=1
-        ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target dxilconv
+    BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target dxilconv
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${DXILCONV_BUILD_DLL}"
     USES_TERMINAL_CONFIGURE TRUE

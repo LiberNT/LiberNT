@@ -177,6 +177,8 @@ ConWrite(
             /* Write everything up to \n */
             dwNumBytes = (DWORD)(((PCWCH)p - (PCWCH)szStr) * sizeof(WCHAR));
             WriteFile(Stream->hHandle, szStr, dwNumBytes, &dwNumBytes, NULL);
+            if (p > (LPCVOID)szStr)
+                Stream->PendingCR = (*((PCWCH)p - 1) == L'\r');
 
             /*
              * If we hit a newline and the previous character is not a carriage-return,
@@ -184,10 +186,11 @@ ConWrite(
              */
             if (len > 0 && *(PCWCH)p == L'\n')
             {
-                if (p == (LPCVOID)szStr || (p > (LPCVOID)szStr && *((PCWCH)p - 1) != L'\r'))
+                if (!Stream->PendingCR)
                     WriteFile(Stream->hHandle, L"\r\n", 2 * sizeof(WCHAR), &dwNumBytes, NULL);
                 else
                     WriteFile(Stream->hHandle, L"\n", sizeof(WCHAR), &dwNumBytes, NULL);
+                Stream->PendingCR = FALSE;
 
                 /* Skip \n */
                 p = (LPCVOID)((PCWCH)p + 1);
@@ -261,6 +264,8 @@ ConWrite(
             /* Write everything up to \n */
             dwNumBytes = (DWORD)(((PCCH)p - (PCCH)szStr) * sizeof(CHAR));
             WriteFile(Stream->hHandle, szStr, dwNumBytes, &dwNumBytes, NULL);
+            if (p > (LPCVOID)szStr)
+                Stream->PendingCR = (*((PCCH)p - 1) == '\r');
 
             /*
              * If we hit a newline and the previous character is not a carriage-return,
@@ -268,10 +273,11 @@ ConWrite(
              */
             if (len > 0 && *(PCCH)p == '\n')
             {
-                if (p == (LPCVOID)szStr || (p > (LPCVOID)szStr && *((PCCH)p - 1) != '\r'))
+                if (!Stream->PendingCR)
                     WriteFile(Stream->hHandle, "\r\n", 2, &dwNumBytes, NULL);
                 else
                     WriteFile(Stream->hHandle, "\n", 1, &dwNumBytes, NULL);
+                Stream->PendingCR = FALSE;
 
                 /* Skip \n */
                 p = (LPCVOID)((PCCH)p + 1);

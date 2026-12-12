@@ -34,15 +34,17 @@ static void run_case(const char *name, unsigned char *dst, size_t size,
 {
     int ret;
     int error;
+    int expected_errno;
 
-    *_errno() = 0;
+    *_errno() = 7;
     if (plain)
         ret = pfn_mbscat_s(dst, size, src);
     else
         ret = pfn_mbscat_s_l(dst, size, src, locale);
     error = *_errno();
+    expected_errno = expected_ret == 0 ? 7 : expected_ret;
     ok(ret == expected_ret, "%s ret=%d expected=%d\n", name, ret, expected_ret);
-    ok(error == expected_ret, "%s errno=%d expected=%d\n", name, error, expected_ret);
+    ok(error == expected_errno, "%s errno=%d expected=%d\n", name, error, expected_errno);
     if (expected)
         ok(!memcmp(dst, expected, expected_len), "%s bytes differ\n", name);
 }

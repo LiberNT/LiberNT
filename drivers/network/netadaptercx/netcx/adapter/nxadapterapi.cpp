@@ -574,7 +574,8 @@ NETEXPORT(NetAdapterSetDataPathCapabilities)(
         Verifier_VerifyTypeSize(nxPrivateGlobals, TxCapabilities->DmaCapabilities);
     }
 
-    if (RxCapabilities->DmaCapabilities != nullptr)
+    if (RxCapabilities->AllocationMode == NetRxFragmentBufferAllocationModeSystem &&
+        RxCapabilities->DmaCapabilities != nullptr)
     {
         Verifier_VerifyTypeSize(nxPrivateGlobals, RxCapabilities->DmaCapabilities);
     }
@@ -620,7 +621,8 @@ NETEXPORT(NetAdapterSetDataPathCapabilities)(
             Verifier_VerifyTypeSize(nxPrivateGlobals, TxCapabilities->DmaCapabilities);
         }
 
-        if (RxCapabilities->DmaCapabilities != nullptr)
+        if (RxCapabilities->AllocationMode == NetRxFragmentBufferAllocationModeSystem &&
+            RxCapabilities->DmaCapabilities != nullptr)
         {
             Verifier_VerifyTypeSize(nxPrivateGlobals, RxCapabilities->DmaCapabilities);
         }

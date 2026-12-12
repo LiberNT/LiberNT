@@ -4,6 +4,7 @@ list(APPEND SOURCE
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c
+    GetIfStackTable.c
     GetInterfaceName.c
     GetIpNetEntry2.c
     GetNetworkParams.c
@@ -13,6 +14,7 @@ list(APPEND SOURCE
     GetTcpStatistics.c
     GetUdpStatistics.c
     IcmpEchoTimeChange.c
+    IfPacketCounters.c
     icmp.c
     icmp_echo.c
     icmp6_echo.c

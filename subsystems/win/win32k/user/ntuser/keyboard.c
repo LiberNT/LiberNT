@@ -411,13 +411,16 @@ IntTranslateChar(WORD wVirtKey,
             {
                 dwVkModBits = dwModBits;
 
-                /* If CapsLock is enabled for this key and locked, add SHIFT bit */
-                if ((pVkToVch->Attributes & wCaplokAttr) &&
-                    pKeyState &&
-                    IS_KEY_LOCKED(pKeyState, VK_CAPITAL))
+                if (pKeyState && IS_KEY_LOCKED(pKeyState, VK_CAPITAL))
                 {
-                    /* Note: we use special value here instead of getting VK_SHIFT mod bit - it's verified */
-                    dwVkModBits ^= KBDSHIFT;
+                    if (pVkToVch->Attributes & SGCAPS)
+                    {
+                        PVK_TO_WCHARS10 CapsRow = (PVK_TO_WCHARS10)((PBYTE)pVkToVch + pVkToVchTbl->cbSize);
+                        if (CapsRow->VirtualKey == pVkToVch->VirtualKey)
+                            pVkToVch = CapsRow;
+                    }
+                    else if (pVkToVch->Attributes & wCaplokAttr)
+                        dwVkModBits ^= KBDSHIFT;
                 }
 
                 if (dwVkModBits > pKbdTbl->pCharModifiers->wMaxModBits)
@@ -627,6 +630,16 @@ IntVkToVsc(WORD wVk, PKBDTABLES pKbdTbl)
     {
         if ((pKbdTbl->pVSCtoVK_E1[i].Vk & 0xFF) == wVk)
             return 0xE100 | pKbdTbl->pVSCtoVK_E1[i].Vsc;
+    }
+
+    if ((wVk >= VK_NUMPAD0 && wVk <= VK_NUMPAD9) || wVk == VK_DECIMAL)
+    {
+        for (i = 0; i < pKbdTbl->bMaxVSCtoVK; i++)
+        {
+            WORD entry = pKbdTbl->pusVSCtoVK[i];
+            if ((entry & KBDNUMPAD) && IntTranslateNumpadKey(entry & 0xFF) == wVk)
+                return i;
+        }
     }
 
     /* Virtual key has not been found */
@@ -854,7 +867,7 @@ SnapWindow(HWND hWnd)
 
     /* If no windows is given, make snapshot of desktop window */
     if (!hWnd)
-        hWnd = IntGetDesktopWindow();
+        hWnd = IntGetInputDesktopWindow();
 
     pWnd = UserGetWindowObject(hWnd);
     if (!pWnd)
@@ -1244,6 +1257,9 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     MSG Msg;
     static BOOL bMenuDownRecently = FALSE;
     BOOL bLangToggled = FALSE;
+
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = FALSE;
 
     /* Get virtual key without shifts (VK_(L|R)* -> VK_*) */
     wSimpleVk = IntSimplifyVk(wVk);
@@ -1867,7 +1883,7 @@ NtUserMapVirtualKeyEx(UINT uCode, UINT uType, DWORD keyboardId, HKL dwhkl)
     {
         PKL pKl;
 
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
         if (pKl)
             pKbdTbl = pKl->spkf->pKbdTbl;
     }
@@ -1944,7 +1960,7 @@ NtUserToUnicodeEx(
     BOOLEAN bDom1 = UserDomainLockExclusive(DLT_ASYNCKEYSTATE);
 
     if (dwhkl)
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
 
     if (!pKl)
     {
@@ -2012,7 +2028,7 @@ NtUserGetKeyNameText(LONG lParam, LPWSTR lpString, int cchSize)
 
     /* Get current keyboard layout */
     pti = PsGetCurrentThreadWin32Thread();
-    pKbdTbl = pti ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
+    pKbdTbl = (pti && pti->KeyboardLayout) ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
 
     if (!pKbdTbl || cchSize < 1)
     {
@@ -2138,7 +2154,7 @@ NtUserVkKeyScanEx(
     {
         // Use given keyboard layout
         if (dwhkl)
-            pKl = UserHklToKbl(dwhkl);
+            pKl = UserHklToTranslationKbl(dwhkl);
     }
     else
     {

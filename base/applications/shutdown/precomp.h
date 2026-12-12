@@ -43,6 +43,7 @@ struct CommandLineOptions
     BOOL logoff;
     BOOL restart;
     BOOL shutdown;
+    BOOL poweroff;
     BOOL document_reason;
     BOOL hibernate;
     DWORD shutdown_delay;

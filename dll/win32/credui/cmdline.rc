@@ -1,0 +1,18 @@
+/*
+ * PROJECT:     LiberNT Credentials UI
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Command line credential prompt strings
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_CMDLINE_USERNAME        "Enter the user name for '%s': "
+    IDS_CMDLINE_EXISTING        "To connect %s to %s, press ENTER, or type a new user name: "
+    IDS_CMDLINE_PASSWORD        "Enter the password for %s: "
+    IDS_CMDLINE_USER_PASSWORD   "Enter the password for '%s' to connect to '%s': "
+    IDS_CMDLINE_SAVE            "Remember this password? (Y/N)"
+    IDS_CMDLINE_INVALID_USER    "Invalid user name.\nExamples of valid user names are ""username@domain"" and ""domain\\username"".\n"
+}

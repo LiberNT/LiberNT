@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ItemPropertyStores.cpp
     KnownFolderName.cpp
     LocalizedName.cpp
+    AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
     SHGetDriveMedia.cpp
     DriveBackupAvailability.cpp
@@ -24,9 +25,11 @@ list(APPEND SOURCE
     CShellDesktop.cpp
     CShellDispatch.cpp
     CShellLink.cpp
+    ShellLinkArguments.cpp
     #CUserNotification.cpp # Test is broken on Win 2003
     Control_RunDLLW.cpp
     DragDrop.cpp
+    DriveOptimizeAvailability.cpp
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
@@ -37,6 +40,7 @@ list(APPEND SOURCE
     ImageAssociations.cpp
     LockServer.cpp
     Int64ToString.cpp
+    FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
@@ -49,6 +53,7 @@ list(APPEND SOURCE
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     SHGetFolderPathToken.cpp
+    SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
     RecycleBin.cpp
     RecentDocs.cpp
@@ -58,6 +63,8 @@ list(APPEND SOURCE
     SearchFolder.cpp
     SHAppBarMessage.cpp
     SHChangeNotify.cpp
+    SHChangeNotifyLocalized.cpp
+    SHChangeNotifyWatch.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
@@ -66,6 +73,7 @@ list(APPEND SOURCE
     SHGetUnreadMailCountW.cpp
     SHIsBadInterfacePtr.cpp
     SHParseDisplayName.cpp
+    ShortcutNames.cpp
     SHRestricted.cpp
     SHShouldShowWizards.cpp
     SHEnumerateUnreadMailAccountsW.cpp
@@ -82,9 +90,11 @@ list(APPEND SOURCE
     ShellItemProperties.cpp
     Shell_NotifyIconGetRect.cpp
     ShellState.cpp
+    ShellStateDefaults.cpp
     SHGetAttributesFromDataObject.cpp
     SHGetUserDisplayName.cpp
     SHLimitInputEdit.cpp
+    SHFileOperationRename.cpp
     SHOpenFolderAndSelectItems.cpp
     SHSetUnreadMailCountW.cpp
     StrRStr.cpp
@@ -96,6 +106,7 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
+    ProgressDialog.c
     ModernShell.c
     StartMenuPin.c
     Win81Ordinals.c

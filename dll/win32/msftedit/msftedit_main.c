@@ -35,6 +35,31 @@
 /***********************************************************************
  * DllMain.
  */
+#ifdef __REACTOS__
+static BOOL register_classes(void)
+{
+    WNDCLASSW wcW;
+    WNDCLASSA wcA;
+
+    if (!GetClassInfoW( NULL, RICHEDIT_CLASS20W, &wcW )) return FALSE;
+    wcW.style |= CS_GLOBALCLASS;
+    wcW.hInstance = NULL;
+    wcW.lpszClassName = MSFTEDIT_CLASS;
+    if (!RegisterClassW( &wcW )) return FALSE;
+
+    if (GetClassInfoA( NULL, RICHEDIT_CLASS20A, &wcA ))
+    {
+        wcA.style |= CS_GLOBALCLASS;
+        wcA.hInstance = NULL;
+        wcA.lpszClassName = "RichEdit50A";
+        if (RegisterClassA( &wcA )) return TRUE;
+    }
+
+    UnregisterClassW( MSFTEDIT_CLASS, NULL );
+    return FALSE;
+}
+#endif
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {
     static HMODULE richedit;
@@ -45,8 +70,23 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         /* explicitly load riched20 since it creates the window classes at dll attach time */
         richedit = LoadLibraryW( L"riched20.dll" );
         DisableThreadLibraryCalls(inst);
+#ifdef __REACTOS__
+        if (!richedit) return FALSE;
+        if (!register_classes())
+        {
+            FreeLibrary( richedit );
+            return FALSE;
+        }
+#endif
         break;
     case DLL_PROCESS_DETACH:
+#ifdef __REACTOS__
+        if (!reserved)
+        {
+            UnregisterClassW( MSFTEDIT_CLASS, NULL );
+            UnregisterClassA( "RichEdit50A", NULL );
+        }
+#endif
         FreeLibrary( richedit );
         break;
     }

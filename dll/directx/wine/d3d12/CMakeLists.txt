@@ -1,6 +1,6 @@
 # PROJECT:     ReactOS Direct3D 12
 # LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
-# PURPOSE:     Build the vkd3d-backed Direct3D 12 frontend
+# PURPOSE:     Build the Direct3D 12 runtime frontend over the WDDM user-mode drivers
 # COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
 
 spec2def(d3d12.dll d3d12.spec ADD_IMPORTLIB)
@@ -41,11 +41,11 @@ if(REACTOS_USE_WDDM)
     target_compile_definitions(d3d12 PRIVATE REACTOS_D3D12_NATIVE_UMD __WINESRC__)
     target_link_libraries(d3d12 cpprt)
 endif()
-target_link_libraries(d3d12 dx10guid uuid wine d3d12_runtime)
+target_link_libraries(d3d12 vkd3d_shader_core dx10guid uuid wine d3d12_runtime)
 if(REACTOS_USE_WDDM)
     add_importlibs(d3d12 win32u)
 endif()
-add_importlibs(d3d12 dxgi d3dwine gdi32 user32 ole32 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(d3d12 dxgi gdi32 user32 ole32 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(d3d12 d3d_idl_headers wineheaders)
 add_cd_file(TARGET d3d12 DESTINATION reactos/system32 FOR all)
 

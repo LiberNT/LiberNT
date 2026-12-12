@@ -294,3 +294,75 @@ START_TEST(DriveDesktopShortcut)
     }
     OleUninitialize();
 }
+
+static void TestDesktopThisPCFind()
+{
+    CComHeapPtr<ITEMIDLIST> computer;
+    HRESULT hr = SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &computer);
+    ok(hr == S_OK && computer, "Getting the desktop This PC item returned %#lx\n", hr);
+    if (hr != S_OK || !computer)
+        return;
+
+    CComPtr<IShellFolder> desktop;
+    hr = SHGetDesktopFolder(&desktop);
+    ok(hr == S_OK && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
+    if (hr != S_OK || !desktop)
+        return;
+
+    CComPtr<IContextMenu> context;
+    PCUITEMID_CHILD item = ILFindLastID(computer);
+    hr = desktop->GetUIObjectOf(NULL, 1, &item, IID_IContextMenu, NULL, reinterpret_cast<void **>(&context));
+    ok(hr == S_OK && context, "Getting the This PC context menu returned %#lx\n", hr);
+    if (hr != S_OK || !context)
+        return;
+
+    HMENU menu = CreatePopupMenu();
+    ok(menu != NULL, "Expected a popup menu\n");
+    if (!menu)
+        return;
+
+    hr = context->QueryContextMenu(menu, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        UINT open = 0, manage = 0, find = 0;
+        const int count = GetMenuItemCount(menu);
+        for (int i = 0; i < count; ++i)
+        {
+            WCHAR label[128];
+            if (!GetMenuStringW(menu, i, label, _countof(label), MF_BYPOSITION))
+                continue;
+
+            WCHAR *out = label;
+            for (const WCHAR *in = label; *in && *in != L'\t'; ++in)
+                if (*in != L'&')
+                    *out++ = *in;
+            *out = 0;
+            if (!lstrcmpiW(label, L"Open"))
+                ++open;
+            if (!lstrcmpiW(label, L"Manage"))
+                ++manage;
+            if (!lstrcmpiW(label, L"Find") || !lstrcmpiW(label, L"Search"))
+                ++find;
+        }
+        ok(open == 1, "Expected one Open entry, found %u\n", open);
+        ok(manage == 1, "Expected one Manage entry, found %u\n", manage);
+        ok(find == 0, "Expected no Find or Search entry, found %u\n", find);
+    }
+    DestroyMenu(menu);
+}
+
+START_TEST(DesktopThisPCFind)
+{
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("The This PC menu labels are checked on an English desktop\n");
+        return;
+    }
+    const HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    TestDesktopThisPCFind();
+    OleUninitialize();
+}

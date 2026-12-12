@@ -9,6 +9,7 @@ add_executable(dxgi_apitest
     composition_source.cpp
     hwnd_source.cpp
     hwnd_damage.cpp
+    frameless_present.c
     composition_lifetime.cpp
     completion_event.cpp
     driver_error.cpp
@@ -46,9 +47,10 @@ add_executable(dxgi_apitest
     adapter_topology.cpp
     swapchain_upload.cpp
     tearing_present.cpp
+    factory_media.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
 set_module_type(dxgi_apitest win32cui)
-add_importlibs(dxgi_apitest user32 gdi32 msvcrt kernel32)
+add_importlibs(dxgi_apitest user32 gdi32 advapi32 msvcrt kernel32)
 add_rostests_file(TARGET dxgi_apitest)

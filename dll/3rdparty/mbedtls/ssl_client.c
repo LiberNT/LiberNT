@@ -459,8 +459,11 @@ static int ssl_write_client_hello_body(mbedtls_ssl_context *ssl,
     unsigned char propose_tls12 =
         (handshake->min_tls_version <= MBEDTLS_SSL_VERSION_TLS1_2)
         &&
-        (MBEDTLS_SSL_VERSION_TLS1_2 <= ssl->tls_version);
+        (MBEDTLS_SSL_VERSION_TLS12_FAMILY_MIN <= ssl->tls_version);
 #endif
+    mbedtls_ssl_protocol_version client_version =
+        (ssl->tls_version < MBEDTLS_SSL_VERSION_TLS1_2) ? ssl->tls_version :
+        MBEDTLS_SSL_VERSION_TLS1_2;
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3)
     unsigned char propose_tls13 =
         (handshake->min_tls_version <= MBEDTLS_SSL_VERSION_TLS1_3)
@@ -474,9 +477,11 @@ static int ssl_write_client_hello_body(mbedtls_ssl_context *ssl,
      * In all cases this is the TLS 1.2 version.
      */
     MBEDTLS_SSL_CHK_BUF_PTR(p, end, 2);
-    mbedtls_ssl_write_version(p, ssl->conf->transport,
-                              MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_write_version(p, ssl->conf->transport, client_version);
     p += 2;
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    handshake->client_hello_version = client_version;
+#endif
 
     /* ...
      * Random random;
@@ -645,7 +650,8 @@ static int ssl_write_client_hello_body(mbedtls_ssl_context *ssl,
                         (propose_tls13 && mbedtls_ssl_conf_tls13_is_ephemeral_enabled(ssl));
 #endif
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
-    write_sig_alg_ext = write_sig_alg_ext || propose_tls12;
+    write_sig_alg_ext = write_sig_alg_ext ||
+                        (propose_tls12 && client_version == MBEDTLS_SSL_VERSION_TLS1_2);
 #endif
 
     if (write_sig_alg_ext) {
@@ -719,7 +725,7 @@ static int ssl_generate_random(mbedtls_ssl_context *ssl)
      * TLS 1.3 case:
      * opaque Random[32];
      */
-    if (ssl->tls_version == MBEDTLS_SSL_VERSION_TLS1_2) {
+    if (mbedtls_ssl_version_is_tls12_family(ssl->tls_version)) {
 #if defined(MBEDTLS_HAVE_TIME)
         mbedtls_time_t gmt_unix_time = mbedtls_time(NULL);
         MBEDTLS_PUT_UINT32_BE(gmt_unix_time, randbytes, 0);
@@ -818,7 +824,7 @@ static int ssl_prepare_client_hello(mbedtls_ssl_context *ssl)
     session_id_len = session_negotiate->id_len;
 
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
-    if (ssl->tls_version == MBEDTLS_SSL_VERSION_TLS1_2) {
+    if (mbedtls_ssl_version_is_tls12_family(ssl->tls_version)) {
         if (session_id_len < 16 || session_id_len > 32 ||
 #if defined(MBEDTLS_SSL_RENEGOTIATION)
             ssl->renego_status != MBEDTLS_SSL_INITIAL_HANDSHAKE ||

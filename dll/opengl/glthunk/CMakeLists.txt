@@ -6,7 +6,7 @@ if(ARCH STREQUAL "amd64")
     set_module_type(glthunk win32dll ENTRYPOINT 0 UNICODE)
 endif()
 
-if(NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86 AND TARGET mesa_gallium_build AND
+if(NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86 AND TARGET mesa_host_build AND
         EXISTS "${REACTOS_SOURCE_DIR}/submodules/felix86/src/felix86/v2/recompiler.cpp"))
     return()
 endif()
@@ -33,7 +33,7 @@ if(RV64X_COMPILER_LAUNCHER AND NOT RV64X_SYSTEM)
 endif()
 add_dependencies(glthunk_host psdk xdk)
 
-set(_glthunk_mesa "${CMAKE_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/cmake-build")
+set(_glthunk_mesa "${CMAKE_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/host-build")
 set(_glthunk_sdk "${CMAKE_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/reactos-sdk-lib")
 set(_glthunk_mesa_libraries)
 set(_glthunk_mesa_assert)
@@ -61,7 +61,7 @@ add_custom_command(
         "${_glthunk_sdk}/libmsvcrtex.a" "${_glthunk_sdk}/libuuid.a"
         $<TARGET_FILE:libamd64emu> "${_glthunk_sdk}/libntdll.a"
         "${REACTOS_LIBCXX_ROOT}/lib/windows/libclang_rt.builtins-riscv64.a"
-    DEPENDS mesa_gallium_build glthunk_host libcntpr crtmath vcruntime libamd64emu
+    DEPENDS mesa_host_build glthunk_host libcntpr crtmath vcruntime libamd64emu
     COMMENT "Linking the native OpenGL host mesa_host.dll"
     VERBATIM)
 add_custom_target(mesa_host ALL DEPENDS "${_glthunk_host_dll}")

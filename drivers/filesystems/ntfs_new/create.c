@@ -1292,6 +1292,7 @@ NtfsDestroyStreamContext(
     ASSERT(IsListEmpty(&StreamCB->NativeScb.CcbList));
     ASSERT(IsListEmpty(&StreamCB->NativeScb.ChildLcbList));
     FsRtlUninitializeFileLock(&StreamCB->FileLock);
+    FsRtlUninitializeOplock(&StreamCB->Oplock);
     if (StreamCB->RequestedStream.Buffer)
         ExFreePool(StreamCB->RequestedStream.Buffer);
     ExFreeToNPagedLookasideList(&VolCB->StreamLookaside, StreamCB);
@@ -1378,6 +1379,7 @@ NtfsReferenceStreamContext(
     StreamCB->CommonFCBHeader.PagingIoResource = &StreamCB->PagingIoResource;
     StreamCB->CommonFCBHeader.IsFastIoPossible = FastIoIsPossible;
     FsRtlInitializeFileLock(&StreamCB->FileLock, NULL, NULL);
+    FsRtlInitializeOplock(&StreamCB->Oplock);
     DataAttribute = NtfsFileRecordGetAttribute(File, RequestedType, RequestedStream);
     if (DataAttribute)
     {
@@ -2326,6 +2328,7 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PIO_STACK_LOCATION IrpSp;
     PFileContextBlock FileCB;
     NTSTATUS Status;
+    NTSTATUS OplockStatus = STATUS_SUCCESS;
     PFILE_OBJECT FileObject;
     PNtfsFileRecord CurrentFile = NULL;
     PNtfsCachedRecord CachedRecord = NULL;
@@ -3494,6 +3497,22 @@ LookupName:
                                             : STATUS_SHARING_VIOLATION);
     }
 
+    if (FileExisted && !OpenTargetDirectory &&
+        (NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY)))
+    {
+        OplockStatus = FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
+        ASSERT(OplockStatus != STATUS_PENDING);
+        if (!NT_SUCCESS(OplockStatus))
+        {
+            return NtfsCompleteFailedCreate(VolumeDeviceObject,
+                                            Irp,
+                                            FileCB,
+                                            CurrentFile,
+                                            CachedRecord,
+                                            OplockStatus);
+        }
+    }
+
     if (FileExisted && !NamedDataStream &&
         !OpenTargetDirectory &&
         !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&
@@ -3792,6 +3811,15 @@ LookupName:
         ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
         Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
+        if (NT_SUCCESS(Status))
+        {
+            PFSRTL_ADVANCED_FCB_HEADER OverwriteHeader = NtfsGetCommonFcbHeader(FileCB);
+
+            ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetPagingIoResource(FileCB)));
+            /* A paging write let in once PagingIoResource drops clamps to these sizes */
+            OverwriteHeader->FileSize.QuadPart = 0;
+            OverwriteHeader->ValidDataLength.QuadPart = 0;
+        }
         if (NT_SUCCESS(Status) && !FileCB->RequestedStream)
         {
             NtfsFileBasicInformation OverwriteBasic;
@@ -3861,9 +3889,10 @@ LookupName:
     {
         FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
     }
-    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Status = (OplockStatus == STATUS_OPLOCK_BREAK_IN_PROGRESS) ? OplockStatus : STATUS_SUCCESS;
+    Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 static

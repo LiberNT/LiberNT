@@ -5,9 +5,11 @@
 extern void func_clientimc(void);
 extern void func_coinit(void);
 extern void func_CompositionFollowsFocus(void);
+extern void func_CompositionKeepsAcrossLayouts(void);
 extern void func_cuas(void);
 extern void func_cuascompwnd(void);
 extern void func_himc(void);
+extern void func_ImeProperty(void);
 extern void func_imcc(void);
 extern void func_ImmEnumInputContext(void);
 extern void func_ImmGetImeInfoEx(void);
@@ -21,9 +23,11 @@ const struct test winetest_testlist[] =
     { "clientimc", func_clientimc },
     { "coinit", func_coinit },
     { "CompositionFollowsFocus", func_CompositionFollowsFocus },
+    { "CompositionKeepsAcrossLayouts", func_CompositionKeepsAcrossLayouts },
     { "cuas", func_cuas },
     { "cuascompwnd", func_cuascompwnd },
     { "himc", func_himc },
+    { "ImeProperty", func_ImeProperty },
     { "imcc", func_imcc },
     { "ImmEnumInputContext", func_ImmEnumInputContext },
     { "ImmGetImeInfoEx", func_ImmGetImeInfoEx },

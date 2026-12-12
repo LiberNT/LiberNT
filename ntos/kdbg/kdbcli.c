@@ -863,7 +863,7 @@ KdbpCmdBreakPointSet(
                                   0,
                                   KdbAccessExec,
                                   (Condition[0] != ANSI_NULL) ? Condition : NULL,
-                                  KdbpIsSystemAddress(Address),
+                                  KdbpIsSystemAddress(Address) && !MmIsSessionAddress((PVOID)Address),
                                   &Number);
     if (!NT_SUCCESS(Status))
     {

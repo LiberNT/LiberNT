@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <tlhelp32.h>
 
 typedef DWORD (WINAPI *PWAITSERVICESTATE)(SC_HANDLE, DWORD, DWORD, HANDLE);
 typedef DWORD (WINAPI *PSUBSCRIBE)(SC_HANDLE, SC_EVENT_TYPE, PSC_NOTIFICATION_CALLBACK, PVOID, PSC_NOTIFICATION_REGISTRATION *);
@@ -95,6 +96,117 @@ TestDatabaseNotify(void)
         DeleteService(Created);
         CloseServiceHandle(Created);
     }
+    CloseServiceHandle(Manager);
+}
+
+#define MAX_THREADS 256
+
+static DWORD KnownThreads[MAX_THREADS];
+static ULONG KnownCount;
+
+static void
+RecordThreads(void)
+{
+    HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 Entry = { sizeof(Entry) };
+
+    KnownCount = 0;
+    if (Snapshot == INVALID_HANDLE_VALUE)
+        return;
+    if (Thread32First(Snapshot, &Entry))
+    {
+        do
+        {
+            if (Entry.th32OwnerProcessID == GetCurrentProcessId() && KnownCount < MAX_THREADS)
+                KnownThreads[KnownCount++] = Entry.th32ThreadID;
+        } while (Thread32Next(Snapshot, &Entry));
+    }
+    CloseHandle(Snapshot);
+}
+
+static ULONG
+SuspendNewThreads(HANDLE *Threads, ULONG MaxThreads)
+{
+    HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 Entry = { sizeof(Entry) };
+    ULONG Count = 0, Index;
+
+    if (Snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    if (Thread32First(Snapshot, &Entry))
+    {
+        do
+        {
+            if (Entry.th32OwnerProcessID != GetCurrentProcessId() || Entry.th32ThreadID == GetCurrentThreadId())
+                continue;
+            for (Index = 0; Index < KnownCount && KnownThreads[Index] != Entry.th32ThreadID; Index++);
+            if (Index < KnownCount || Count == MaxThreads)
+                continue;
+            Threads[Count] = OpenThread(THREAD_SUSPEND_RESUME, FALSE, Entry.th32ThreadID);
+            if (Threads[Count] && SuspendThread(Threads[Count]) != (DWORD)-1)
+                Count++;
+            else if (Threads[Count])
+                CloseHandle(Threads[Count]);
+        } while (Thread32Next(Snapshot, &Entry));
+    }
+    CloseHandle(Snapshot);
+    return Count;
+}
+
+static void CALLBACK
+NotificationCallback(DWORD Notify, PVOID Context);
+
+static void
+TestSubscribeArmedOnReturn(SC_HANDLE Scm, PSUBSCRIBE Subscribe, PUNSUBSCRIBE Unsubscribe)
+{
+    PSC_NOTIFICATION_REGISTRATION Sub = NULL;
+    SC_HANDLE Manager, Created;
+    HANDLE Threads[16];
+    DWORD_PTR ProcessMask, SystemMask;
+    ULONG Count, Index;
+    DWORD Status;
+    int Priority;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
+    if (!Manager)
+    {
+        skip("opening the SCM for service creation failed: %lu\n", GetLastError());
+        return;
+    }
+    ok(GetProcessAffinityMask(GetCurrentProcess(), &ProcessMask, &SystemMask), "GetProcessAffinityMask failed: %lu\n", GetLastError());
+    Priority = GetThreadPriority(GetCurrentThread());
+    CallbackEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+
+    /* The subscription thread cannot run until it is resumed, so only what Subscribe armed before returning sees the creation */
+    ok(SetProcessAffinityMask(GetCurrentProcess(), ProcessMask & (~ProcessMask + 1)), "SetProcessAffinityMask failed: %lu\n", GetLastError());
+    ok(SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL), "SetThreadPriority failed: %lu\n", GetLastError());
+    RecordThreads();
+    Status = Subscribe(Scm, SC_EVENT_DATABASE_CHANGE, NotificationCallback, (PVOID)1, &Sub);
+    Count = SuspendNewThreads(Threads, ARRAYSIZE(Threads));
+    SetThreadPriority(GetCurrentThread(), Priority);
+    SetProcessAffinityMask(GetCurrentProcess(), ProcessMask);
+    ok(Status == ERROR_SUCCESS && Sub != NULL, "subscribing to database changes: %lu\n", Status);
+
+    Created = CreateServiceW(Manager, TEST_SERVICE, TEST_SERVICE, DELETE, SERVICE_WIN32_OWN_PROCESS,
+                             SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE, L"C:\\Windows\\System32\\svchost.exe",
+                             NULL, NULL, NULL, NULL, NULL);
+    ok(Created != NULL, "CreateServiceW failed: %lu\n", GetLastError());
+    for (Index = 0; Index < Count; Index++)
+    {
+        ResumeThread(Threads[Index]);
+        CloseHandle(Threads[Index]);
+    }
+    if (Status == ERROR_SUCCESS && Sub && Created)
+        ok(WaitForSingleObject(CallbackEvent, 10000) == WAIT_OBJECT_0, "a service created right after subscribing raised no callback\n");
+    if (Created)
+    {
+        DeleteService(Created);
+        CloseServiceHandle(Created);
+    }
+    if (Status == ERROR_SUCCESS && Sub)
+        Unsubscribe(Sub);
+    CloseHandle(CallbackEvent);
+    CallbackEvent = NULL;
     CloseServiceHandle(Manager);
 }
 
@@ -190,6 +302,7 @@ START_TEST(ServiceWait)
     CloseHandle(CallbackEvent);
     CloseServiceHandle(Service);
     TestDatabaseNotify();
+    TestSubscribeArmedOnReturn(Scm, Subscribe, Unsubscribe);
 done:
     CloseServiceHandle(Scm);
 }

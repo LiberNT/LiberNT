@@ -673,63 +673,110 @@ void COperationsProgressDialog::Layout()
     InvalidateRect(m_Window, NULL, TRUE);
 }
 
+BOOL COperationsProgressDialog::OwnsLock() const
+{
+    return m_Lock.OwningThread == UlongToHandle(GetCurrentThreadId());
+}
+
+void COperationsProgressDialog::CaptureView(ProgressView &view) const
+{
+    ASSERT(OwnsLock());
+    view.Flags = m_Flags;
+    view.Modern = m_Modern;
+    view.Cancelled = m_Cancelled;
+    view.Mode = m_Mode;
+    view.Status = m_Status;
+    view.Action = m_Action;
+    view.Points = m_Points;
+    view.TotalPoints = m_TotalPoints;
+    view.Bytes = m_Bytes;
+    view.TotalBytes = m_TotalBytes;
+    view.Items = m_Items;
+    view.TotalItems = m_TotalItems;
+    view.Remaining = Remaining();
+    view.Speed = m_Speed;
+    C_ASSERT(sizeof(view.History) == sizeof(m_History));
+    CopyMemory(view.History, m_History, sizeof(view.History));
+    view.HistoryCount = m_HistoryCount;
+    view.HistoryNext = m_HistoryNext;
+    ASSERT(view.HistoryCount <= _countof(view.History));
+    ASSERT(view.HistoryNext < _countof(view.History));
+    view.Title = m_Title;
+    for (UINT i = 0; i < _countof(view.Lines); ++i)
+        view.Lines[i] = m_Lines[i];
+    view.CancelText = m_CancelText;
+    view.Source = m_Source;
+    view.Target = m_Target;
+    view.Item = m_Item;
+}
+
 void COperationsProgressDialog::Refresh()
 {
+    ProgressView view;
+    {
+        ProgressLock lock(&m_Lock);
+        CaptureView(view);
+    }
+    Refresh(view);
+}
+
+void COperationsProgressDialog::Refresh(const ProgressView &view)
+{
+    ASSERT(!OwnsLock());
     CStringW percent, line, caption;
-    UINT progress = Percentage(m_Points, m_TotalPoints);
+    UINT progress = Percentage(view.Points, view.TotalPoints);
     percent.Format(Text(IDS_OP_PERCENT), progress);
     caption = percent;
-    if (m_Cancelled) caption = Text(IDS_OP_CANCELLING);
-    else if (m_Status == PDOPS_PAUSED) caption = Text(IDS_OP_PAUSED);
-    else if (m_Mode & PDM_ERRORSBLOCKING) caption = Text(IDS_OP_ERRORS);
-    else if (m_Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE)) caption = Text(IDS_OP_CALCULATING);
-    SetWindowTextW(m_Window, m_Modern || m_Title.IsEmpty() ? (PCWSTR)caption : (PCWSTR)m_Title);
+    if (view.Cancelled) caption = Text(IDS_OP_CANCELLING);
+    else if (view.Status == PDOPS_PAUSED) caption = Text(IDS_OP_PAUSED);
+    else if (view.Mode & PDM_ERRORSBLOCKING) caption = Text(IDS_OP_ERRORS);
+    else if (view.Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE)) caption = Text(IDS_OP_CALCULATING);
+    SetWindowTextW(m_Window, view.Modern || view.Title.IsEmpty() ? (PCWSTR)caption : (PCWSTR)view.Title);
     SetDlgItemTextW(m_Window, IDC_OP_PERCENT, caption);
-    if (m_Modern)
+    if (view.Modern)
     {
-        CStringW count = Number(m_TotalItems);
-        CStringW action = Text(IDS_OP_ACTION + (m_Action <= SPACTION_COPY_MOVING ? m_Action : SPACTION_NONE));
-        BOOL source = !(m_Flags & OPPROGDLG_DONTDISPLAYSOURCEPATH) && !m_Source.IsEmpty();
-        BOOL target = !(m_Flags & OPPROGDLG_DONTDISPLAYDESTPATH) && !m_Target.IsEmpty();
+        CStringW count = Number(view.TotalItems);
+        CStringW action = Text(IDS_OP_ACTION + (view.Action <= SPACTION_COPY_MOVING ? view.Action : SPACTION_NONE));
+        BOOL source = !(view.Flags & OPPROGDLG_DONTDISPLAYSOURCEPATH) && !view.Source.IsEmpty();
+        BOOL target = !(view.Flags & OPPROGDLG_DONTDISPLAYDESTPATH) && !view.Target.IsEmpty();
         if (source) line.Format(Text(IDS_OP_FROM), (PCWSTR)action, (PCWSTR)count, L"");
         else if (target) line.Format(Text(IDS_OP_TO), (PCWSTR)action, (PCWSTR)count, L"");
         else line.Format(Text(IDS_OP_COUNT), (PCWSTR)action, (PCWSTR)count);
-        LayoutLocations(line, source, target);
-        line.Format(Text(IDS_OP_NAME), (PCWSTR)m_Item);
+        LayoutLocations(view, line, source, target);
+        line.Format(Text(IDS_OP_NAME), (PCWSTR)view.Item);
         SetDlgItemTextW(m_Window, IDC_OP_NAME, line);
         WCHAR size[80];
-        ULONGLONG bytes = m_TotalBytes > m_Bytes ? m_TotalBytes - m_Bytes : 0;
+        ULONGLONG bytes = view.TotalBytes > view.Bytes ? view.TotalBytes - view.Bytes : 0;
         StrFormatByteSizeW((LONGLONG)min(bytes, (ULONGLONG)MAXLONGLONG), size, _countof(size));
-        line.Format(Text(IDS_OP_ITEMS), (PCWSTR)Number(m_TotalItems > m_Items ? m_TotalItems - m_Items : 0), size);
+        line.Format(Text(IDS_OP_ITEMS), (PCWSTR)Number(view.TotalItems > view.Items ? view.TotalItems - view.Items : 0), size);
         SetDlgItemTextW(m_Window, IDC_OP_ITEMS, line);
     }
     else
     {
-        LayoutLocations(m_Lines[0], FALSE, FALSE);
-        SetDlgItemTextW(m_Window, IDC_OP_NAME, m_Lines[1]);
-        SetDlgItemTextW(m_Window, IDC_OP_ITEMS, m_Lines[2]);
+        LayoutLocations(view, view.Lines[0], FALSE, FALSE);
+        SetDlgItemTextW(m_Window, IDC_OP_NAME, view.Lines[1]);
+        SetDlgItemTextW(m_Window, IDC_OP_ITEMS, view.Lines[2]);
     }
-    ULONGLONG remaining = Remaining();
     WCHAR time[100];
     CStringW timeText = Text(IDS_OP_CALCULATING);
-    if (m_Points && !(m_Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE)) && (!(m_Flags & OPPROGDLG_NOMULTIDAYESTIMATES) || remaining < 86400000))
+    if (view.Points && !(view.Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE)) && (!(view.Flags & OPPROGDLG_NOMULTIDAYESTIMATES) || view.Remaining < 86400000))
     {
-        StrFromTimeIntervalW(time, _countof(time), (DWORD)min(remaining, (ULONGLONG)MAXDWORD), 2);
+        StrFromTimeIntervalW(time, _countof(time), (DWORD)min(view.Remaining, (ULONGLONG)MAXDWORD), 2);
         timeText = time;
     }
     line.Format(Text(IDS_OP_TIME), (PCWSTR)timeText);
     SetDlgItemTextW(m_Window, IDC_OP_TIME, line);
-    if (m_Cancelled && !m_CancelText.IsEmpty()) SetDlgItemTextW(m_Window, IDC_OP_NAME, m_CancelText);
-    SetDlgItemTextW(m_Window, IDC_OP_PAUSE, Text(m_Status == PDOPS_PAUSED ? IDS_OP_RESUME : IDS_OP_PAUSE));
-    SetDlgItemTextW(m_Window, IDCANCEL, Text((m_Flags & OPPROGDLG_ALLOWUNDO) && !m_Cancelled ? IDS_OP_UNDO : IDS_OP_CANCEL));
-    EnableWindow(GetDlgItem(m_Window, IDC_OP_PAUSE), !m_Cancelled);
-    EnableWindow(GetDlgItem(m_Window, IDCANCEL), !m_Cancelled || m_Status == PDOPS_CANCELLED);
+    if (view.Cancelled && !view.CancelText.IsEmpty()) SetDlgItemTextW(m_Window, IDC_OP_NAME, view.CancelText);
+    SetDlgItemTextW(m_Window, IDC_OP_PAUSE, Text(view.Status == PDOPS_PAUSED ? IDS_OP_RESUME : IDS_OP_PAUSE));
+    SetDlgItemTextW(m_Window, IDCANCEL, Text((view.Flags & OPPROGDLG_ALLOWUNDO) && !view.Cancelled ? IDS_OP_UNDO : IDS_OP_CANCEL));
+    EnableWindow(GetDlgItem(m_Window, IDC_OP_PAUSE), !view.Cancelled);
+    EnableWindow(GetDlgItem(m_Window, IDCANCEL), !view.Cancelled || view.Status == PDOPS_CANCELLED);
     InvalidateRect(GetDlgItem(m_Window, IDC_OP_GRAPH), NULL, FALSE);
 }
 
-void COperationsProgressDialog::LayoutLocations(const CStringW &prefix, BOOL source, BOOL target)
+void COperationsProgressDialog::LayoutLocations(const ProgressView &view, const CStringW &prefix, BOOL source, BOOL target)
 {
-    BOOL visible = !(m_Flags & OPPROGDLG_DONTDISPLAYLOCATIONS);
+    BOOL visible = !(view.Flags & OPPROGDLG_DONTDISPLAYLOCATIONS);
     HDC dc = GetDC(m_Window);
     HGDIOBJ previous = SelectObject(dc, m_Font);
     int width = Scale(496), x = Scale(32), y = Scale(18), height = Scale(22);
@@ -737,12 +784,12 @@ void COperationsProgressDialog::LayoutLocations(const CStringW &prefix, BOOL sou
     CStringW connector = source && target ? Text(IDS_OP_CONNECT) : L"";
     int connectorWidth = min(width - prefixWidth, TextWidth(dc, connector));
     int available = max(0, width - prefixWidth - connectorWidth);
-    int sourceWidth = source ? min(TextWidth(dc, m_Source) + Scale(4), target ? available / 2 : available) : 0;
+    int sourceWidth = source ? min(TextWidth(dc, view.Source) + Scale(4), target ? available / 2 : available) : 0;
     int targetWidth = target ? available - sourceWidth : 0;
     SetDlgItemTextW(m_Window, IDC_OP_LOCATION, prefix);
-    SetDlgItemTextW(m_Window, IDC_OP_SOURCE, LinkText(FitLabel(dc, m_Source, max(0, sourceWidth - Scale(4))), L"source"));
+    SetDlgItemTextW(m_Window, IDC_OP_SOURCE, LinkText(FitLabel(dc, view.Source, max(0, sourceWidth - Scale(4))), L"source"));
     SetDlgItemTextW(m_Window, IDC_OP_TO, connector);
-    SetDlgItemTextW(m_Window, IDC_OP_TARGET, LinkText(FitLabel(dc, m_Target, max(0, targetWidth - Scale(4))), L"target"));
+    SetDlgItemTextW(m_Window, IDC_OP_TARGET, LinkText(FitLabel(dc, view.Target, max(0, targetWidth - Scale(4))), L"target"));
     int ids[] = {IDC_OP_LOCATION, IDC_OP_SOURCE, IDC_OP_TO, IDC_OP_TARGET};
     int widths[] = {prefixWidth, sourceWidth, connectorWidth, targetWidth};
     BOOL show[] = {TRUE, source, source && target, target};
@@ -757,12 +804,12 @@ void COperationsProgressDialog::LayoutLocations(const CStringW &prefix, BOOL sou
     ReleaseDC(m_Window, dc);
 }
 
-void COperationsProgressDialog::PaintGraph(HDC dc, RECT rect)
+void COperationsProgressDialog::PaintGraph(HDC dc, RECT rect, const ProgressView &view)
 {
     BOOL highContrast = HighContrast();
     COLORREF base = highContrast ? GetSysColor(COLOR_HIGHLIGHT) : RGB(6, 176, 37);
-    if (!highContrast && m_Status == PDOPS_PAUSED) base = RGB(234, 181, 0);
-    if (!highContrast && (m_Mode & PDM_ERRORSBLOCKING)) base = RGB(210, 35, 35);
+    if (!highContrast && view.Status == PDOPS_PAUSED) base = RGB(234, 181, 0);
+    if (!highContrast && (view.Mode & PDM_ERRORSBLOCKING)) base = RGB(210, 35, 35);
     COLORREF ink = m_Palette.Material ? Translucent(m_Palette.Back, base, 80) : base;
     COLORREF pale = highContrast ? m_Palette.Back
                                  : m_Palette.Material ? Translucent(m_Palette.Back, base, 28)
@@ -773,8 +820,8 @@ void COperationsProgressDialog::PaintGraph(HDC dc, RECT rect)
     DeleteObject(border);
     InflateRect(&rect, -1, -1);
     RECT filled = rect;
-    filled.right = rect.left + MulDiv(rect.right - rect.left, Percentage(m_Points, m_TotalPoints), 100);
-    if (m_Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE))
+    filled.right = rect.left + MulDiv(rect.right - rect.left, Percentage(view.Points, view.TotalPoints), 100);
+    if (view.Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE))
     {
         int width = rect.right - rect.left;
         filled.left = rect.left + (GetTickCount() / 12) % max(width, 1);
@@ -801,19 +848,19 @@ void COperationsProgressDialog::PaintGraph(HDC dc, RECT rect)
         MoveToEx(dc, rect.left, y, NULL);
         LineTo(dc, rect.right, y);
     }
-    if (m_HistoryCount)
+    if (view.HistoryCount)
     {
         double maximum = 1;
-        for (UINT i = 0; i < m_HistoryCount; ++i) maximum = max(maximum, m_History[i]);
-        POINT samples[_countof(m_History)], curve[3 * (_countof(m_History) - 1)];
+        for (UINT i = 0; i < view.HistoryCount; ++i) maximum = max(maximum, view.History[i]);
+        POINT samples[_countof(view.History)], curve[3 * (_countof(view.History) - 1)];
         int height = rect.bottom - rect.top;
         int width = rect.right - rect.left;
-        UINT count = m_HistoryCount;
+        UINT count = view.HistoryCount;
         for (UINT i = 0; i < count; ++i)
         {
-            UINT index = (m_HistoryNext + _countof(m_History) - count + i) % _countof(m_History);
+            UINT index = (view.HistoryNext + _countof(view.History) - count + i) % _countof(view.History);
             samples[i].x = count > 1 ? rect.left + MulDiv(width, i, count - 1) : rect.right;
-            samples[i].y = rect.bottom - (int)(m_History[index] / maximum * height * 0.82);
+            samples[i].y = rect.bottom - (int)(view.History[index] / maximum * height * 0.82);
         }
         for (UINT i = 0; i + 1 < count; ++i)
         {
@@ -847,7 +894,7 @@ void COperationsProgressDialog::PaintGraph(HDC dc, RECT rect)
     SelectObject(dc, oldPen);
     DeleteObject(grid);
     WCHAR size[80];
-    StrFormatByteSizeW(m_Speed >= (double)MAXLONGLONG ? MAXLONGLONG : (LONGLONG)m_Speed, size, _countof(size));
+    StrFormatByteSizeW(view.Speed >= (double)MAXLONGLONG ? MAXLONGLONG : (LONGLONG)view.Speed, size, _countof(size));
     CStringW speed;
     speed.Format(Text(IDS_OP_SPEED), size);
     SetBkMode(dc, TRANSPARENT);
@@ -859,7 +906,7 @@ void COperationsProgressDialog::PaintGraph(HDC dc, RECT rect)
     SelectObject(dc, font);
 }
 
-void COperationsProgressDialog::PaintButton(DRAWITEMSTRUCT *draw)
+void COperationsProgressDialog::PaintButton(DRAWITEMSTRUCT *draw, const ProgressView &view)
 {
     HDC dc = draw->hDC;
     RECT rect = draw->rcItem;
@@ -891,10 +938,10 @@ void COperationsProgressDialog::PaintButton(DRAWITEMSTRUCT *draw)
     }
     else if (draw->CtlID == IDC_OP_PAUSE)
     {
-        if (glyphs && DrawFluentGlyph(dc, rect, Glyph(m_Status == PDOPS_PAUSED ? IDI_OP_RESUME : IDI_OP_PAUSE), Scale(16), opacity))
+        if (glyphs && DrawFluentGlyph(dc, rect, Glyph(view.Status == PDOPS_PAUSED ? IDI_OP_RESUME : IDI_OP_PAUSE), Scale(16), opacity))
         {
         }
-        else if (m_Status == PDOPS_PAUSED)
+        else if (view.Status == PDOPS_PAUSED)
         {
             POINT triangle[] = {{cx - radius, cy - radius - 1}, {cx + radius, cy}, {cx - radius, cy + radius + 1}};
             HBRUSH brush = CreateSolidBrush(color);
@@ -983,8 +1030,10 @@ INT_PTR CALLBACK COperationsProgressDialog::DialogProc(HWND window, UINT message
     {
         self = reinterpret_cast<COperationsProgressDialog *>(lparam);
         SetWindowLongPtrW(window, DWLP_USER, (LONG_PTR)self);
-        ProgressLock lock(&self->m_Lock);
-        self->m_Window = window;
+        {
+            ProgressLock lock(&self->m_Lock);
+            self->m_Window = window;
+        }
         self->ApplyTheme();
         HDC dc = GetDC(window);
         self->m_Dpi = GetDeviceCaps(dc, LOGPIXELSX);
@@ -1023,6 +1072,8 @@ INT_PTR CALLBACK COperationsProgressDialog::DialogProc(HWND window, UINT message
     {
         TBPFLAG state;
         ULONGLONG points, total;
+        BOOL show;
+        ProgressView view;
         {
             ProgressLock lock(&self->m_Lock);
             ULONGLONG now = GetTickCount64(), interval = now - self->m_SampleTime;
@@ -1048,12 +1099,14 @@ INT_PTR CALLBACK COperationsProgressDialog::DialogProc(HWND window, UINT message
                     sum += self->m_History[(self->m_HistoryNext + _countof(self->m_History) - i) % _countof(self->m_History)];
                 self->m_Speed = window ? sum / window : 0;
             }
-            self->Refresh();
-            if (now - self->m_Start >= 500 && !IsWindowVisible(window)) ShowWindow(window, SW_SHOWNOACTIVATE);
+            self->CaptureView(view);
+            show = now - self->m_Start >= 500;
             state = self->m_Status == PDOPS_PAUSED ? TBPF_PAUSED : self->m_Status == PDOPS_ERRORS ? TBPF_ERROR : (self->m_Mode & (PDM_PREFLIGHT | PDM_INDETERMINATE)) ? TBPF_INDETERMINATE : TBPF_NORMAL;
             points = self->m_Points;
             total = self->m_TotalPoints;
         }
+        self->Refresh(view);
+        if (show && !IsWindowVisible(window)) ShowWindow(window, SW_SHOWNOACTIVATE);
         // Never call another COM object while holding the progress state lock.
         if (self->m_Taskbar)
         {
@@ -1078,23 +1131,25 @@ INT_PTR CALLBACK COperationsProgressDialog::DialogProc(HWND window, UINT message
     }
     if (message == WM_COMMAND || message == WM_CLOSE)
     {
-        ProgressLock lock(&self->m_Lock);
         UINT id = message == WM_CLOSE ? IDCANCEL : LOWORD(wparam);
         if (id == IDC_OP_DETAILS)
         {
             self->m_Expanded = !self->m_Expanded;
             self->Layout();
         }
-        if (id == IDC_OP_PAUSE && !self->m_Cancelled && (self->m_Flags & OPPROGDLG_ENABLEPAUSE))
         {
-            self->m_Status = self->m_Status == PDOPS_PAUSED ? PDOPS_RUNNING : PDOPS_PAUSED;
-            self->Pause(self->m_Status == PDOPS_PAUSED);
-        }
-        if (id == IDCANCEL && !(self->m_Flags & PROGDLG_NOCANCEL))
-        {
-            self->m_Status = self->m_Cancelled ? PDOPS_STOPPED : PDOPS_CANCELLED;
-            self->m_Cancelled = TRUE;
-            self->Pause(FALSE);
+            ProgressLock lock(&self->m_Lock);
+            if (id == IDC_OP_PAUSE && !self->m_Cancelled && (self->m_Flags & OPPROGDLG_ENABLEPAUSE))
+            {
+                self->m_Status = self->m_Status == PDOPS_PAUSED ? PDOPS_RUNNING : PDOPS_PAUSED;
+                self->Pause(self->m_Status == PDOPS_PAUSED);
+            }
+            if (id == IDCANCEL && !(self->m_Flags & PROGDLG_NOCANCEL))
+            {
+                self->m_Status = self->m_Cancelled ? PDOPS_STOPPED : PDOPS_CANCELLED;
+                self->m_Cancelled = TRUE;
+                self->Pause(FALSE);
+            }
         }
         self->Refresh();
         return TRUE;
@@ -1109,7 +1164,6 @@ INT_PTR CALLBACK COperationsProgressDialog::DialogProc(HWND window, UINT message
         (message == WM_SETTINGCHANGE && wparam == SPI_SETHIGHCONTRAST))
     {
         if (self->m_Theming) return TRUE;
-        ProgressLock lock(&self->m_Lock);
         self->ApplyTheme();
         SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)FluentIcon(self->Glyph(IDI_OP_COPY), GetSystemMetrics(SM_CXSMICON)));
         SendMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)FluentIcon(self->Glyph(IDI_OP_COPY), GetSystemMetrics(SM_CXICON)));
@@ -1117,10 +1171,14 @@ INT_PTR CALLBACK COperationsProgressDialog::DialogProc(HWND window, UINT message
     }
     if (message == WM_DRAWITEM)
     {
-        ProgressLock lock(&self->m_Lock);
+        ProgressView view;
+        {
+            ProgressLock lock(&self->m_Lock);
+            self->CaptureView(view);
+        }
         DRAWITEMSTRUCT *draw = reinterpret_cast<DRAWITEMSTRUCT *>(lparam);
-        if (draw->CtlID == IDC_OP_GRAPH) self->PaintGraph(draw->hDC, draw->rcItem);
-        else self->PaintButton(draw);
+        if (draw->CtlID == IDC_OP_GRAPH) self->PaintGraph(draw->hDC, draw->rcItem, view);
+        else self->PaintButton(draw, view);
         return TRUE;
     }
     if (message == WM_PAINT)

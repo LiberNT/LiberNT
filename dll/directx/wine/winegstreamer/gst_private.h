@@ -78,6 +78,9 @@ void wg_parser_disconnect(wg_parser_t parser);
 
 bool wg_parser_get_next_read_offset(wg_parser_t parser, uint64_t *offset, uint32_t *size);
 void wg_parser_push_data(wg_parser_t parser, const void *data, uint32_t size);
+typedef HRESULT (*wg_parser_read_callback)(void *context, uint64_t offset, uint32_t size,
+        void *data, uint32_t *ret_size);
+void wg_parser_set_read_callback(wg_parser_t parser, wg_parser_read_callback callback, void *context);
 
 uint32_t wg_parser_get_stream_count(wg_parser_t parser);
 wg_parser_stream_t wg_parser_get_stream(wg_parser_t parser, uint32_t index);
@@ -109,6 +112,7 @@ HRESULT wg_transform_create_quartz(const AM_MEDIA_TYPE *input_format, const AM_M
 void wg_transform_destroy(wg_transform_t transform);
 HRESULT wg_transform_get_output_type(wg_transform_t transform, IMFMediaType **media_type);
 HRESULT wg_transform_set_output_type(wg_transform_t transform, IMFMediaType *media_type);
+HRESULT wg_transform_read_d3d11(wg_transform_t transform, IMFSample *sample, bool *preserve_timestamps);
 bool wg_transform_get_status(wg_transform_t transform, bool *accepts_input);
 HRESULT wg_transform_drain(wg_transform_t transform);
 HRESULT wg_transform_flush(wg_transform_t transform);
@@ -181,6 +185,9 @@ bool wg_video_format_is_rgb(enum wg_video_format format);
 
 HRESULT aac_decoder_create(REFIID riid, void **ret);
 HRESULT h264_decoder_create(REFIID riid, void **ret);
+#ifdef __REACTOS__
+HRESULT vpx_decoder_create(REFIID riid, void **ret);
+#endif
 HRESULT h264_encoder_create(REFIID riid, void **ret);
 
 extern const GUID MFAudioFormat_RAW_AAC;

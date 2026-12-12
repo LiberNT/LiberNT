@@ -1346,6 +1346,55 @@ int FUNC_NAME(create_positional_ctx)(void *args_ctx, const APICHAR *format, va_l
     return j;
 }
 
+struct FUNC_NAME(secure_str_ctx) {
+    struct FUNC_NAME(_str_ctx) output;
+    BOOL truncated;
+};
+
+static int FUNC_NAME(secure_puts)(void *ctx, int len, const APICHAR *text)
+{
+    struct FUNC_NAME(secure_str_ctx) *state = ctx;
+    int written = FUNC_NAME(puts_clbk_str)(&state->output, len, text);
+
+    if (written < 0)
+        state->truncated = TRUE;
+    return written;
+}
+
+static int FUNC_NAME(secure_vsnprintf)(APICHAR *str, size_t size, size_t count,
+        const APICHAR *format, DWORD options, _locale_t locale, va_list args)
+{
+    size_t capacity = count < size ? count + 1 : size;
+    struct FUNC_NAME(secure_str_ctx) state = {{capacity, str}, FALSE};
+    int ret;
+
+    if (!MSVCRT_CHECK_PMT(format != NULL))
+        return -1;
+    if (!str && !size && !count)
+        return 0;
+    if (!MSVCRT_CHECK_PMT(str != NULL && size != 0))
+        return -1;
+
+    ret = FUNC_NAME(pf_printf)(FUNC_NAME(secure_puts), &state, format, locale,
+            options | MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER, arg_clbk_valist, NULL, &args);
+    str[capacity - 1] = 0;
+    if (ret >= 0 && state.output.len) {
+        *state.output.buf = 0;
+        return ret;
+    }
+    if (ret < 0 && !state.truncated) {
+        str[0] = 0;
+        return -1;
+    }
+    if (count != _TRUNCATE && count >= size) {
+        str[0] = 0;
+        MSVCRT_INVALID_PMT("destination too small", ERANGE);
+    } else if (sizeof(APICHAR) == 1 || ret >= 0) {
+        *_errno() = ERANGE;
+    }
+    return -1;
+}
+
 #undef APICHAR
 #undef CONVCHAR
 #undef FUNC_NAME

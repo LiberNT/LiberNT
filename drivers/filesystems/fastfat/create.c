@@ -100,7 +100,7 @@ FatOpenExistingFcb (
     _In_ PIO_STACK_LOCATION IrpSp,
     _Inout_ PFILE_OBJECT FileObject,
     _Inout_ PVCB Vcb,
-    _Inout_ PFCB Fcb,
+    _Inout_ PFCB *FcbPtr,
     _In_ PACCESS_MASK DesiredAccess,
     _In_ USHORT ShareAccess,
     _In_ ULONG AllocationSize,
@@ -1426,7 +1426,7 @@ Return Value:
                                            IrpSp,
                                            FileObject,
                                            Vcb,
-                                           Fcb,
+                                           &Fcb,
                                            DesiredAccess,
                                            ShareAccess,
                                            AllocationSize,
@@ -3185,7 +3185,7 @@ FatOpenExistingFcb (
     _In_ PIO_STACK_LOCATION IrpSp,
     _Inout_ PFILE_OBJECT FileObject,
     _Inout_ PVCB Vcb,
-    _Inout_ PFCB Fcb,
+    _Inout_ PFCB *FcbPtr,
     _In_ PACCESS_MASK DesiredAccess,
     _In_ USHORT ShareAccess,
     _In_ ULONG AllocationSize,
@@ -3212,7 +3212,7 @@ Arguments:
 
     Vcb - Supplies the Vcb denoting the volume containing the Fcb
 
-    Fcb - Supplies the already existing fcb
+    FcbPtr - Supplies the existing Fcb and receives NULL if the create deletes it
 
     DesiredAccess - Supplies the desired access of the caller
 
@@ -3251,6 +3251,7 @@ Return Value:
 --*/
 
 {
+    PFCB Fcb = *FcbPtr;
     IO_STATUS_BLOCK Iosb = {0};
 
     PBCB DirentBcb = NULL;
@@ -3264,7 +3265,7 @@ Return Value:
 
     BOOLEAN UnwindShareAccess = FALSE;
     PCCB UnwindCcb = NULL;
-    BOOLEAN DecrementFcbOpenCount = FALSE;
+    BOOLEAN DecrementFcbOpenInProgressCount = FALSE;
     BOOLEAN FcbAcquired = FALSE;
 
 
@@ -3277,8 +3278,14 @@ Return Value:
     //  acquire the Vcb.
     //
 
+    NT_ASSERT( FatVcbAcquiredExclusive( IrpContext, Vcb ) );
+
     (VOID)FatAcquireExclusiveFcb( IrpContext, Fcb );
     FcbAcquired = TRUE;
+
+    // A close on this thread may reacquire the volume resource and delete the FCB.
+    Fcb->OpenInProgressCount += 1;
+    DecrementFcbOpenInProgressCount = TRUE;
 
     _SEH2_TRY {
 
@@ -3599,9 +3606,6 @@ Return Value:
 
         if (FlagOn(*DesiredAccess, FILE_WRITE_DATA) || DeleteOnClose) {
 
-            Fcb->OpenCount += 1;
-            DecrementFcbOpenCount = TRUE;
-
             if (!MmFlushImageSection( &Fcb->NonPaged->SectionObjectPointers,
                                       MmFlushForWrite )) {
 
@@ -3894,15 +3898,16 @@ Return Value:
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &Fcb->ShareAccess ); }
         }
 
-        if (DecrementFcbOpenCount) {
+        if (DecrementFcbOpenInProgressCount) {
 
-            Fcb->OpenCount -= 1;
+            Fcb->OpenInProgressCount -= 1;
 
-            if (Fcb->OpenCount == 0) {
+            if ((Fcb->OpenCount == 0) &&
+                (Fcb->OpenInProgressCount == 0)) {
                 if (ARGUMENT_PRESENT( FileObject )) {
                     FileObject->SectionObjectPointer = NULL;
                 }
-                FatDeleteFcb( IrpContext, &Fcb );
+                FatDeleteFcb( IrpContext, FcbPtr );
                 FcbAcquired = FALSE;
             }
         }

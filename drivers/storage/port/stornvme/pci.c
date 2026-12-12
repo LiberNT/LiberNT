@@ -84,6 +84,43 @@ NvmeReportPcieLink(_In_ PNVME_DEVICE_EXTENSION Device)
     }
 }
 
+typedef struct _NVME_PCI_QUIRK
+{
+    USHORT VendorId;
+    USHORT DeviceId;
+    ULONG Quirks;
+} NVME_PCI_QUIRK;
+
+static const NVME_PCI_QUIRK NvmePciQuirks[] =
+{
+    /* Apple T2 storage controller: its function class is 01/80/02, not NVMe's 01/08/02. */
+    { 0x106B, 0x2005, NVME_QUIRK_SINGLE_VECTOR | NVME_QUIRK_128_BYTE_IO_SQES |
+                      NVME_QUIRK_SHARED_COMMAND_IDS | NVME_QUIRK_IDENTIFY_CNS_LIMITED },
+};
+
+static
+ULONG
+NvmeQueryPciQuirks(_In_ PNVME_DEVICE_EXTENSION Device)
+{
+    USHORT Ids[2];
+    ULONG Index;
+
+    if (StorPortGetBusData(Device, PCIConfiguration, Device->SystemIoBusNumber,
+                           Device->SlotNumber, Ids, sizeof(Ids)) < sizeof(Ids))
+    {
+        return 0;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(NvmePciQuirks); Index++)
+    {
+        if (NvmePciQuirks[Index].VendorId == Ids[0] && NvmePciQuirks[Index].DeviceId == Ids[1])
+        {
+            DPRINT1("stornvme: controller %04x:%04x needs quirks 0x%lx\n", Ids[0], Ids[1], NvmePciQuirks[Index].Quirks);
+            return NvmePciQuirks[Index].Quirks;
+        }
+    }
+    return 0;
+}
+
 static
 ULONG
 NTAPI
@@ -103,6 +140,8 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     ULONG CapHigh;
     ULONG QueueCapacity;
     ULONG IoEntries;
+    ULONG IoSqEntryShift;
+    ULONG IoCommandIdBase;
     ULONG SqBytes;
     ULONG CqBytes;
     ULONG Processors;
@@ -124,6 +163,8 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     Device->SlotNumber = ConfigInfo->SlotNumber;
     NvmeMaskDeviceInterrupts(Device, TRUE);
     NvmeReportPcieLink(Device);
+    Device->Quirks = NvmeQueryPciQuirks(Device);
+    Device->IdentifyCnsLimited = (Device->Quirks & NVME_QUIRK_IDENTIFY_CNS_LIMITED) != 0;
 
     Device->Bar0 = (PUCHAR)StorPortGetDeviceBase(Device,
                                                  ConfigInfo->AdapterInterfaceType,
@@ -160,6 +201,16 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
         return SP_RETURN_ERROR;
     }
     IoEntries = min(NVME_IO_QUEUE_ENTRIES, QueueCapacity);
+    IoSqEntryShift = (Device->Quirks & NVME_QUIRK_128_BYTE_IO_SQES) ? NVME_SQES_128_BYTES : NVME_SQES_STANDARD;
+    IoCommandIdBase = 0;
+    if (Device->Quirks & NVME_QUIRK_SHARED_COMMAND_IDS)
+    {
+        /* Identifiers stay unique across the admin queue and the one I/O queue, below the I/O queue size. */
+        IoCommandIdBase = NVME_ADMIN_QUEUE_ENTRIES;
+        IoEntries = max(IoEntries, IoCommandIdBase + 2);
+    }
+    ASSERT(IoEntries <= NVME_IO_QUEUE_ENTRIES);
+    ASSERT(IoCommandIdBase + 1 < IoEntries);
     Device->MaxQueueEntries = IoEntries;
 
     /* One I/O queue pair per processor, bounded by the doorbell window. */
@@ -167,6 +218,8 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     if (Processors == 0)
         Processors = 1;
     Device->IoQueueCount = min(Processors, NVME_MAX_IO_QUEUES);
+    if (Device->Quirks & NVME_QUIRK_SHARED_COMMAND_IDS)
+        Device->IoQueueCount = 1;
     while (Device->IoQueueCount > 1 &&
            AccessRange->RangeLength < NVME_CQ_DOORBELL(Device->DoorbellStride, Device->IoQueueCount) + sizeof(ULONG))
     {
@@ -178,7 +231,7 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
         return SP_RETURN_ERROR;
     }
 
-    SqBytes = (ULONG)ROUND_TO_PAGES(IoEntries * sizeof(NVME_COMMAND));
+    SqBytes = (ULONG)ROUND_TO_PAGES(IoEntries << IoSqEntryShift);
     CqBytes = (ULONG)ROUND_TO_PAGES(IoEntries * sizeof(NVME_COMPLETION));
     UncachedSize = PAGE_SIZE +                                  /* admin SQ */
                    PAGE_SIZE +                                  /* admin CQ */
@@ -218,6 +271,8 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
         Queue->CqPhysical = Device->UncachedPhysical + Offset;
         Offset += CqBytes;
         Queue->Entries = IoEntries;
+        Queue->SqEntryShift = IoSqEntryShift;
+        Queue->CommandIdBase = IoCommandIdBase;
     }
     Device->IdentifyBuffer = Uncached + Offset;
     Device->IdentifyPhysical = Device->UncachedPhysical + Offset;
@@ -228,6 +283,9 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     Device->AdminQueue.QueueId = 0;
     Device->AdminQueue.Vector = 0;
     Device->AdminQueue.Entries = min(NVME_ADMIN_QUEUE_ENTRIES, QueueCapacity);
+    Device->AdminQueue.SqEntryShift = NVME_SQES_STANDARD;
+    Device->AdminQueue.CommandIdBase = 0;
+    ASSERT(IoCommandIdBase == 0 || Device->AdminQueue.Entries <= IoCommandIdBase);
     Device->AdminQueue.Phase = 1;
     Device->AdminQueue.SqDoorbell = NVME_SQ_DOORBELL(Device->DoorbellStride, 0);
     Device->AdminQueue.CqDoorbell = NVME_CQ_DOORBELL(Device->DoorbellStride, 0);
@@ -271,6 +329,8 @@ NvmeHwInitialize(_In_ PVOID DeviceExtension)
             break;
         Device->MessageCount++;
     }
+    if ((Device->Quirks & NVME_QUIRK_SINGLE_VECTOR) && Device->MessageCount > 1)
+        Device->MessageCount = 1;
     Device->MessageInterrupts = Device->MessageCount != 0;
 
     StorPortInitializeDpc(Device, &Device->AdminQueue.Dpc, NvmeAdminDpc);

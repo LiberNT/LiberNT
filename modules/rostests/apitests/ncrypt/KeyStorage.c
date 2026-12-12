@@ -12,6 +12,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winerror.h>
+#include <wincrypt.h>
 #include <bcrypt.h>
 #include <ncrypt.h>
 
@@ -578,6 +579,122 @@ TestLegacySymmetricKey(
     ok(NCryptDeleteKey(Key, 0) == ERROR_SUCCESS, "persisted %ls delete failed\n", Algorithm);
 }
 
+static SECURITY_STATUS
+ImportLegacyKey(
+    _In_ NCRYPT_PROV_HANDLE Provider,
+    _In_opt_ const WCHAR *Name,
+    _In_reads_bytes_(BlobSize) BYTE *Blob,
+    _In_ DWORD BlobSize,
+    _In_ DWORD Flags,
+    _Out_ NCRYPT_KEY_HANDLE *Key)
+{
+    NCryptBuffer Buffer;
+    NCryptBufferDesc Desc;
+
+    Buffer.cbBuffer = Name ? (DWORD)(wcslen(Name) + 1) * sizeof(WCHAR) : 0;
+    Buffer.BufferType = NCRYPTBUFFER_PKCS_KEY_NAME;
+    Buffer.pvBuffer = (void *)Name;
+    Desc.ulVersion = NCRYPTBUFFER_VERSION;
+    Desc.cBuffers = 1;
+    Desc.pBuffers = &Buffer;
+    *Key = 0;
+    return NCryptImportKey(Provider, 0, LEGACY_RSAPRIVATE_BLOB, Name ? &Desc : NULL, Key, Blob, BlobSize, Flags);
+}
+
+static void
+TestNamedImport(
+    _In_ NCRYPT_PROV_HANDLE Provider)
+{
+    static const WCHAR Name[] = L"LiberNTImportTest";
+    static const WCHAR LateName[] = L"LiberNTImportLateTest";
+    HCRYPTPROV CapiProvider;
+    HCRYPTKEY CapiKey;
+    NCRYPT_KEY_HANDLE Key, Opened;
+    SECURITY_STATUS Status;
+    BYTE Blob[2048];
+    DWORD BlobSize = sizeof(Blob), Policy = NCRYPT_ALLOW_EXPORT_FLAG | NCRYPT_ALLOW_PLAINTEXT_EXPORT_FLAG, Size;
+    WCHAR Value[64];
+
+    if (!CryptAcquireContextW(&CapiProvider, NULL, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
+    {
+        skip("no RSA AES provider: %lu\n", GetLastError());
+        return;
+    }
+    ok(CryptGenKey(CapiProvider, AT_KEYEXCHANGE, (1024 << 16) | CRYPT_EXPORTABLE, &CapiKey), "CryptGenKey failed: %lu\n",
+       GetLastError());
+    ok(CryptExportKey(CapiKey, 0, PRIVATEKEYBLOB, 0, Blob, &BlobSize), "CryptExportKey failed: %lu\n", GetLastError());
+    CryptDestroyKey(CapiKey);
+    CryptReleaseContext(CapiProvider, 0);
+
+    if (NCryptOpenKey(Provider, &Opened, Name, 0, 0) == ERROR_SUCCESS)
+        NCryptDeleteKey(Opened, 0);
+    if (NCryptOpenKey(Provider, &Opened, LateName, 0, 0) == ERROR_SUCCESS)
+        NCryptDeleteKey(Opened, 0);
+
+    Status = ImportLegacyKey(Provider, NULL, Blob, BlobSize, 0, &Key);
+    ok(Status == ERROR_SUCCESS, "ephemeral import: %#lx\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        ok(DwordProperty(Key, NCRYPT_LENGTH_PROPERTY) == 1024, "ephemeral length %lu\n",
+           DwordProperty(Key, NCRYPT_LENGTH_PROPERTY));
+        ok(DwordProperty(Key, NCRYPT_EXPORT_POLICY_PROPERTY) == 0, "ephemeral policy %#lx\n",
+           DwordProperty(Key, NCRYPT_EXPORT_POLICY_PROPERTY));
+        Size = 0;
+        Status = NCryptGetProperty(Key, NCRYPT_NAME_PROPERTY, (BYTE *)Value, sizeof(Value), &Size, 0);
+        ok(Status == NTE_NOT_SUPPORTED, "ephemeral name: %#lx\n", Status);
+        NCryptFreeObject(Key);
+    }
+
+    Status = ImportLegacyKey(Provider, Name, Blob, BlobSize, 0, &Key);
+    ok(Status == ERROR_SUCCESS, "named import: %#lx\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        ok(StringProperty(Key, NCRYPT_NAME_PROPERTY, Value, ARRAYSIZE(Value)) && !wcscmp(Value, Name),
+           "named import name %ls\n", Value);
+        NCryptFreeObject(Key);
+    }
+    Status = NCryptOpenKey(Provider, &Opened, Name, 0, 0);
+    ok(Status == ERROR_SUCCESS, "open named import: %#lx\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        ok(DwordProperty(Opened, NCRYPT_LENGTH_PROPERTY) == 1024, "named import length %lu\n",
+           DwordProperty(Opened, NCRYPT_LENGTH_PROPERTY));
+        Status = ImportLegacyKey(Provider, Name, Blob, BlobSize, 0, &Key);
+        ok(Status == NTE_EXISTS, "second named import: %#lx\n", Status);
+        if (Status == ERROR_SUCCESS)
+            NCryptFreeObject(Key);
+        Status = ImportLegacyKey(Provider, Name, Blob, BlobSize, NCRYPT_OVERWRITE_KEY_FLAG, &Key);
+        ok(Status == ERROR_SUCCESS, "overwriting named import: %#lx\n", Status);
+        if (Status == ERROR_SUCCESS)
+            NCryptFreeObject(Key);
+        ok(NCryptDeleteKey(Opened, 0) == ERROR_SUCCESS, "named import delete failed\n");
+    }
+
+    Status = ImportLegacyKey(Provider, LateName, Blob, BlobSize, NCRYPT_DO_NOT_FINALIZE_FLAG, &Key);
+    ok(Status == ERROR_SUCCESS, "unfinalized named import: %#lx\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    Status = NCryptOpenKey(Provider, &Opened, LateName, 0, 0);
+    ok(Status == NTE_BAD_KEYSET, "open before finalize: %#lx\n", Status);
+    if (Status == ERROR_SUCCESS)
+        NCryptFreeObject(Opened);
+    Status = NCryptSetProperty(Key, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&Policy, sizeof(Policy), NCRYPT_PERSIST_FLAG);
+    ok(Status == ERROR_SUCCESS, "policy before finalize: %#lx\n", Status);
+    Status = NCryptFinalizeKey(Key, 0);
+    ok(Status == ERROR_SUCCESS, "finalize named import: %#lx\n", Status);
+    NCryptFreeObject(Key);
+    Status = NCryptOpenKey(Provider, &Opened, LateName, 0, 0);
+    ok(Status == ERROR_SUCCESS, "open after finalize: %#lx\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    ok(DwordProperty(Opened, NCRYPT_EXPORT_POLICY_PROPERTY) == Policy, "persisted policy %#lx\n",
+       DwordProperty(Opened, NCRYPT_EXPORT_POLICY_PROPERTY));
+    Size = 0;
+    Status = NCryptExportKey(Opened, 0, BCRYPT_RSAFULLPRIVATE_BLOB, NULL, NULL, 0, &Size, 0);
+    ok(Status == ERROR_SUCCESS && Size, "export after finalize: %#lx size %lu\n", Status, Size);
+    ok(NCryptDeleteKey(Opened, 0) == ERROR_SUCCESS, "late named import delete failed\n");
+}
+
 START_TEST(KeyStorage)
 {
     NCRYPT_PROV_HANDLE Provider;
@@ -601,6 +718,7 @@ START_TEST(KeyStorage)
     TestPersistedKey(Provider, NCRYPT_RSA_ALGORITHM, 2048, 0);
     TestPersistedKey(Provider, NCRYPT_ECDSA_P256_ALGORITHM, 256, 0);
     TestPersistedKey(Provider, NCRYPT_RSA_ALGORITHM, 2048, NCRYPT_MACHINE_KEY_FLAG);
+    TestNamedImport(Provider);
     NCryptFreeObject(Provider);
 }
 

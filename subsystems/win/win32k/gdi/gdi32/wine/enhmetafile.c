@@ -1714,7 +1714,12 @@ BOOL WINAPI PlayEnhMetaFileRecord(
     case EMR_SETMITERLIMIT:
       {
         const EMRSETMITERLIMIT *lpSetMiterLimit = (const EMRSETMITERLIMIT *)mr;
+#ifdef __REACTOS__
+        /* The limit is stored as an integer */
+        SetMiterLimit( hdc, (FLOAT)*(const DWORD *)&lpSetMiterLimit->eMiterLimit, NULL );
+#else
         SetMiterLimit( hdc, lpSetMiterLimit->eMiterLimit, NULL );
+#endif
         break;
       }
 

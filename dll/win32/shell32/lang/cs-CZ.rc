@@ -948,6 +948,7 @@ BEGIN
     IDS_ANY_FILE "Soubor %s"
 
     IDS_OPEN_VERB "&Otevřít"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "&Prozkoumat"
     IDS_RUNAS_VERB "Spustit jako..."
     IDS_EDIT_VERB "Upravit"
@@ -965,6 +966,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Výchozí alokační velikost"
     IDS_COPY_OF "Kopie "
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Pro otevření tohoto souboru není nakonfigurován žádný program."
 

@@ -46,6 +46,7 @@ public:
     HRESULT Uninitialize();
     HRESULT Cleanup(TfClientId tid);
     HRESULT RequestNotificationLock();
+    HRESULT NotifyLayout();
     HRESULT NotifyTextEdit();
     void AddRange(struct list *entry) { list_add_tail(&m_ranges, entry); }
     HRESULT CheckLock(TfEditCookie ec, BOOL fWrite);
@@ -255,6 +256,8 @@ protected:
     BOOL m_textChanged;
     LONG m_changeStart, m_changeEnd;
     ULONG m_editTransactions;
+    BOOL m_layoutChanged;
+    TsViewCookie m_layoutView;
     struct list m_ranges;
 
     // kept as separate lists to reduce unnecessary iterations
@@ -312,6 +315,8 @@ CContext::CContext()
     , m_changeStart(0)
     , m_changeEnd(0)
     , m_editTransactions(0)
+    , m_layoutChanged(FALSE)
+    , m_layoutView(0)
 {
     ZeroMemory(&m_documentStatus, sizeof(m_documentStatus));
     list_init(&m_ranges);
@@ -1243,23 +1248,30 @@ STDMETHODIMP CContext::OnLayoutChange(
     _In_ TsLayoutCode lcode,
     _In_ TsViewCookie vcView)
 {
-    TfLayoutCode code;
-    switch (lcode)
-    {
-        case TS_LC_CREATE: code = TF_LC_CREATE; break;
-        case TS_LC_CHANGE: code = TF_LC_CHANGE; break;
-        case TS_LC_DESTROY: code = TF_LC_DESTROY; break;
-        default: return E_INVALIDARG;
-    }
+    if (lcode != TS_LC_CREATE && lcode != TS_LC_CHANGE && lcode != TS_LC_DESTROY) return E_INVALIDARG;
     if (!m_pITextStoreACP) return E_UNEXPECTED;
     if (list_empty(&m_pTextLayoutSink)) return S_OK;
+    m_layoutChanged = TRUE;
+    m_layoutView = vcView;
+    if (m_lockFlags || m_currentEditSession) return S_OK;
+    HRESULT session;
+    HRESULT hr = m_pITextStoreACP->RequestLock(TS_LF_READ, &session);
+    return FAILED(hr) ? hr : S_OK;
+}
+
+HRESULT CContext::NotifyLayout()
+{
+    assert(m_layoutChanged);
+    assert(m_lockFlags & TS_LF_READ);
+    m_layoutChanged = FALSE;
+    if (!m_pITextStoreACP) return E_UNEXPECTED;
     CSinkSnapshot sinks;
     HRESULT hr = sinks.Capture(&m_pTextLayoutSink);
     if (FAILED(hr)) return hr;
-    ITfContextView *view = new(cicNoThrow) CContextView(this, m_pITextStoreACP, vcView);
+    ITfContextView *view = new(cicNoThrow) CContextView(this, m_pITextStoreACP, m_layoutView);
     if (!view) return E_OUTOFMEMORY;
     for (ULONG i = 0; i < sinks.Count(); ++i)
-        static_cast<ITfTextLayoutSink *>(sinks[i])->OnLayoutChange(this, code, view);
+        static_cast<ITfTextLayoutSink *>(sinks[i])->OnLayoutChange(this, TF_LC_CHANGE, view);
     view->Release();
     return S_OK;
 }
@@ -1367,6 +1379,8 @@ STDMETHODIMP CContext::OnLockGranted(_In_ DWORD dwLockFlags)
 
     if (m_textChanged || m_selectionChanged)
         NotifyTextEdit();
+    if (m_layoutChanged)
+        NotifyLayout();
 
     m_lockFlags = 0;
     if (m_cPending && !m_currentEditSession)

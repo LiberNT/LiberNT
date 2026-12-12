@@ -95,6 +95,25 @@ MiPageFileWriteFrames(
     return MiPagingIoFrames(PagingFile->FileObject, Slot << PAGE_SHIFT, Frames, PageCount, TRUE, &Transferred);
 }
 
+static
+NTSTATUS
+MiPageFileReadFrames(
+    _In_opt_ PVOID Context,
+    _In_ ULONG64 Slot,
+    _In_ const ULONG *Frames,
+    _In_ ULONG PageCount)
+{
+    PMI_NT_PAGEFILE PagingFile = Context;
+    ULONG Transferred;
+    NTSTATUS Status;
+
+    Status = MiPagingIoFrames(PagingFile->FileObject, Slot << PAGE_SHIFT, Frames, PageCount, FALSE, &Transferred);
+    if (NT_SUCCESS(Status) && Transferred != PageCount * PAGE_SIZE)
+        Status = STATUS_IN_PAGE_ERROR;
+
+    return Status;
+}
+
 BOOLEAN
 NTAPI
 MmIsFileObjectAPagingFile(
@@ -417,7 +436,7 @@ NtCreatePagingFile(
     _In_ ULONG Reserved)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    MI_PAGEFILE_OPS Ops = { MiPageFileRead, MiPageFileWrite, MiPageFileWriteFrames };
+    MI_PAGEFILE_OPS Ops = { MiPageFileRead, MiPageFileWrite, MiPageFileWriteFrames, MiPageFileReadFrames };
     FILE_END_OF_FILE_INFORMATION EndOfFile;
     LARGE_INTEGER SafeMinimum = {0}, SafeMaximum = {0}, AllocationSize;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -548,6 +567,8 @@ NtCreatePagingFile(
     PagingFile->MaximumSlots = (ULONG64)SafeMaximum.QuadPart >> PAGE_SHIFT;
     if (PagingFile->MaximumSlots > (MI_MAXIMUM_PAGEFILE_SIZE >> PAGE_SHIFT))
         PagingFile->MaximumSlots = MI_MAXIMUM_PAGEFILE_SIZE >> PAGE_SHIFT;
+    if (PagingFile->MaximumSlots > MI_PAGEFILE_SLOT_LIMIT)
+        PagingFile->MaximumSlots = MI_PAGEFILE_SLOT_LIMIT;
     if (PagingFile->MaximumSlots < PagingFile->Core.SlotCount)
         PagingFile->MaximumSlots = PagingFile->Core.SlotCount;
 

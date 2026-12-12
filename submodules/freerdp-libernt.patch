@@ -288,6 +288,23 @@ diff -ruN a/include/freerdp/server/rdpdr.h b/include/freerdp/server/rdpdr.h
  	typedef UINT (*psRdpdrDriveCloseFile)(RdpdrServerContext* context, void* callbackData,
  	                                      UINT32 deviceId, UINT32 fileId);
  	typedef UINT (*psRdpdrDriveDeleteFile)(RdpdrServerContext* context, void* callbackData,
+diff -ruN a/libfreerdp/codec/h264_openh264.c b/libfreerdp/codec/h264_openh264.c
+--- a/libfreerdp/codec/h264_openh264.c
++++ b/libfreerdp/codec/h264_openh264.c
+@@ -266,6 +266,13 @@
+ 		sys->EncParamExt.sSpatialLayers[0].iVideoWidth = sys->EncParamExt.iPicWidth;
+ 		sys->EncParamExt.sSpatialLayers[0].iVideoHeight = sys->EncParamExt.iPicHeight;
+ 		sys->EncParamExt.sSpatialLayers[0].iMaxSpatialBitrate = sys->EncParamExt.iMaxBitrate;
++		sys->EncParamExt.sSpatialLayers[0].bVideoSignalTypePresent = true;
++		sys->EncParamExt.sSpatialLayers[0].uiVideoFormat = VF_UNDEF;
++		sys->EncParamExt.sSpatialLayers[0].bFullRange = true;
++		sys->EncParamExt.sSpatialLayers[0].bColorDescriptionPresent = true;
++		sys->EncParamExt.sSpatialLayers[0].uiColorPrimaries = CP_BT709;
++		sys->EncParamExt.sSpatialLayers[0].uiTransferCharacteristics = TRC_BT709;
++		sys->EncParamExt.sSpatialLayers[0].uiColorMatrix = CM_BT709;
+ 
+ 		switch (h264->RateControlMode)
+ 		{
 diff -ruN a/libfreerdp/codec/zgfx.c b/libfreerdp/codec/zgfx.c
 --- a/libfreerdp/codec/zgfx.c
 +++ b/libfreerdp/codec/zgfx.c

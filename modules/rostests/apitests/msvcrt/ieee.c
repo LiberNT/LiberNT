@@ -189,6 +189,42 @@ void test_fpclass(void)
     /* MSDN example */
     class = _fpclass(2.387000);
     ok(class == _FPCLASS_PN, "class = %d\n", class);
+
+#ifdef _M_IX86
+    {
+        static const struct
+        {
+            unsigned int Low;
+            unsigned int High;
+            int Class;
+            unsigned int Status;
+        } BitsCases[] =
+        {
+            { 0x00000001, 0x7FF00000, _FPCLASS_QNAN, _SW_INVALID },
+            { 0xFFFFFFFF, 0xFFF7FFFF, _FPCLASS_QNAN, _SW_INVALID },
+            { 0x00000000, 0x7FF80000, _FPCLASS_QNAN, 0 },
+            { 0x00000000, 0x7FF00000, _FPCLASS_PINF, 0 },
+            { 0x00000001, 0x00000000, _FPCLASS_PD, 0 },
+        };
+        int (__cdecl *FpclassBits)(unsigned int Low, unsigned int High);
+        unsigned int Index;
+        unsigned int Status;
+
+        /* The operand goes on the stack as two integers, so no x87 load quiets a signaling NaN before the call */
+        FpclassBits = (int (__cdecl *)(unsigned int, unsigned int))GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_fpclass");
+        ok(FpclassBits != NULL, "_fpclass not found\n");
+        for (Index = 0; FpclassBits && Index < ARRAYSIZE(BitsCases); Index++)
+        {
+            _clearfp();
+            class = FpclassBits(BitsCases[Index].Low, BitsCases[Index].High);
+            Status = _statusfp();
+            ok(class == BitsCases[Index].Class, "%08x%08x: class = %d\n",
+               BitsCases[Index].High, BitsCases[Index].Low, class);
+            ok(Status == BitsCases[Index].Status, "%08x%08x: status = %x\n",
+               BitsCases[Index].High, BitsCases[Index].Low, Status);
+        }
+    }
+#endif
 }
 
 void test_isnan(void)

@@ -34,6 +34,8 @@ static struct
     int SystemSpace;
 } MiSystem;
 static int Commit, Freed, Discarded, FailCache, NextFrame;
+static ULONG MappedFrame;
+static int ZeroedPages, ZeroedBeforeCache, ZeroedAfterCache;
 
 #define _In_
 #define NTAPI
@@ -58,7 +60,7 @@ static int Commit, Freed, Discarded, FailCache, NextFrame;
 #define NT_SUCCESS(Status) ((Status) >= 0)
 #define BYTES_TO_PAGES(Bytes) (((Bytes) + PAGE_SIZE - 1) >> PAGE_SHIFT)
 #define ASSERT assert
-#define MI_ZERO_PAGE(Page) memset((Page), 0, PAGE_SIZE)
+#define MI_ZERO_PAGE(Page) MiTestZeroPage(Page)
 
 static MI_CACHE_TYPE MiCacheTypeFromNt(MEMORY_CACHING_TYPE Type) { return Type; }
 static int KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
@@ -101,8 +103,17 @@ static ULONG MiPfnAllocatePageInRange(void *Db, ULONG Low, ULONG High, ULONG *Cu
 static unsigned char PageBytes[PAGE_SIZE];
 static void *MiArchMapFrame(ULONG Frame)
 {
-    (void)Frame;
+    MappedFrame = Frame;
     return PageBytes;
+}
+static void MiTestZeroPage(void *Page)
+{
+    memset(Page, 0, PAGE_SIZE);
+    ZeroedPages++;
+    if (MiSystem.Pfn.Pfn[MappedFrame].CacheFlags == 0)
+        ZeroedBeforeCache++;
+    else
+        ZeroedAfterCache++;
 }
 static int MiPfnSetCacheFrames(void *Db, const MI_FRAME_NUMBER *Frames, ULONG Count, ULONG Flags)
 {
@@ -164,5 +175,46 @@ main(void)
         MiReturnCommit(&MiSystem.SystemSpace, 1);
     }
     ExFreePoolWithTag(Mdl, TAG_MDL);
-    return Commit == 0 && Freed == 3 ? 0 : 5;
+    if (Commit != 0 || Freed != 3)
+        return 5;
+
+    NextFrame = 0;
+    Freed = 0;
+    ZeroedPages = ZeroedBeforeCache = ZeroedAfterCache = 0;
+    Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, 3 * PAGE_SIZE, MiCacheWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);
+    if (Mdl == NULL || Mdl->ByteCount != 3 * PAGE_SIZE || Commit != 3)
+        return 6;
+    if (ZeroedPages != 3 || ZeroedAfterCache != 3 || ZeroedBeforeCache != 0)
+        return 7;
+    for (Index = 0; Index < 3; Index++)
+    {
+        if (MiSystem.Pfn.Pfn[Index].CacheFlags != MI_LEAF_WRITECOMBINE)
+            return 8;
+        MiPfnShareDecrement(&MiSystem.Pfn, (ULONG)Mdl->Pages[Index], TRUE);
+        MiReturnCommit(&MiSystem.SystemSpace, 1);
+    }
+    ExFreePoolWithTag(Mdl, TAG_MDL);
+
+    NextFrame = 0;
+    Freed = 0;
+    ZeroedPages = ZeroedBeforeCache = ZeroedAfterCache = 0;
+    Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, 3 * PAGE_SIZE, MiCacheNone, MM_ALLOCATE_FULLY_REQUIRED);
+    if (Mdl == NULL || ZeroedPages != 3 || ZeroedBeforeCache != 3)
+        return 9;
+    for (Index = 0; Index < 3; Index++)
+    {
+        MiPfnShareDecrement(&MiSystem.Pfn, (ULONG)Mdl->Pages[Index], TRUE);
+        MiReturnCommit(&MiSystem.SystemSpace, 1);
+    }
+    ExFreePoolWithTag(Mdl, TAG_MDL);
+
+    NextFrame = 0;
+    Freed = 0;
+    ZeroedPages = 0;
+    FailCache = 1;
+    Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, 3 * PAGE_SIZE, MiCacheWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);
+    FailCache = 0;
+    if (Mdl != NULL || ZeroedPages != 0 || Commit != 0 || Freed != 3)
+        return 10;
+    return 0;
 }

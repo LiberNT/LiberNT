@@ -724,34 +724,12 @@ public:
         return Edit;
     }
 
-    void LoadBlankDefaultUser(PWSTR User, DWORD Count)
-    {
-        HKEY Key;
-        DWORD Value = 0, Type, Size = 2 * sizeof(WCHAR);
-        WCHAR Password[2] = L"";
-
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0,
-                          KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
-            return;
-        if (ReadRegDwordValue(Key, L"AutoAdminLogon", &Value) == ERROR_SUCCESS && Value &&
-            RegQueryValueExW(Key, L"DefaultPassword", NULL, &Type, (PBYTE)Password, &Size) == ERROR_SUCCESS &&
-            Type == REG_SZ && !Password[0])
-        {
-            Size = (Count - 1) * sizeof(WCHAR);
-            if (RegQueryValueExW(Key, L"DefaultUserName", NULL, &Type, (PBYTE)User, &Size) != ERROR_SUCCESS ||
-                Type != REG_SZ)
-                User[0] = UNICODE_NULL;
-        }
-        RegCloseKey(Key);
-    }
-
     void LoadUsers()
     {
         PUSER_INFO_1 Info;
         DWORD Read, Total, Resume = 0, i;
         NET_API_STATUS Status;
         int Default = -1;
-        WCHAR Blank[UNLEN + 1] = L"";
 
         if (Mode == LogonUiUnlock)
         {
@@ -762,7 +740,6 @@ public:
             return;
         }
 
-        LoadBlankDefaultUser(Blank, _countof(Blank));
         do
         {
             Info = NULL;
@@ -776,8 +753,7 @@ public:
                 if (Info[i].usri1_flags & UF_ACCOUNTDISABLE)
                     continue;
                 StringCchCopyW(Users[UserCount], _countof(Users[UserCount]), Info[i].usri1_name);
-                NoPassword[UserCount] = (Blank[0] && !_wcsicmp(Users[UserCount], Blank)) ||
-                                        IsUserPasswordBlank(Users[UserCount]);
+                NoPassword[UserCount] = IsLogonUserPasswordBlank(Users[UserCount]);
                 if (!_wcsicmp(Users[UserCount], Context->UserName))
                     Default = UserCount;
                 UserCount++;

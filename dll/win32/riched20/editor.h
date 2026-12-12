@@ -242,6 +242,9 @@ static inline ME_DisplayItem *para_get_di(ME_Paragraph *para)
 
 /* paint.c */
 void editor_draw( ME_TextEditor *editor, HDC hDC, const RECT *update );
+#ifdef __REACTOS__
+void editor_draw_page( ME_TextEditor *editor, HDC hdc, const RECT *page, int doc_top, int doc_bottom );
+#endif
 void ME_Repaint(ME_TextEditor *editor);
 void ME_RewrapRepaint(ME_TextEditor *editor);
 void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now);

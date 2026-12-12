@@ -38,8 +38,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(dciman);
  */
 HDC WINAPI
 DCIOpenProvider(void) {
+#ifdef __REACTOS__
+    return CreateDCW(L"DISPLAY", NULL, NULL, NULL);
+#else
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return NULL;
+#endif
 }
 
 /***********************************************************************
@@ -47,8 +51,13 @@ DCIOpenProvider(void) {
  */
 void WINAPI
 DCICloseProvider(HDC hdc) {
+#ifdef __REACTOS__
+    if (hdc)
+        DeleteDC(hdc);
+#else
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return;
+#endif
 }
 
 /**************************************************************************
@@ -57,7 +66,13 @@ DCICloseProvider(HDC hdc) {
 int WINAPI 
 DCICreatePrimary(HDC hdc, LPDCISURFACEINFO *pDciSurfaceInfo)
 {
+#ifdef __REACTOS__
+    TRACE("%p %p\n", hdc, pDciSurfaceInfo);
+    if (pDciSurfaceInfo)
+        *pDciSurfaceInfo = NULL;
+#else
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     FIXME("%p %p\n", hdc, pDciSurfaceInfo);
+#endif
     return DCI_FAIL_UNSUPPORTED;
 }

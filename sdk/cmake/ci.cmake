@@ -28,7 +28,8 @@ foreach(_ci_file IN LISTS _ci_optional_files)
 endforeach()
 file(GENERATE OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt" CONTENT "${_ci_optional_inputs}")
 add_custom_command(
-    OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp" "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.always"
+    OUTPUT "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.always"
+    BYPRODUCTS "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
     COMMAND ${CMAKE_COMMAND} -DMODE=stamp
         -DOPTIONAL=${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt
         -DOUTPUT=${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp
@@ -45,7 +46,7 @@ add_custom_command(
         "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
     COMMENT "Cataloging system images for code integrity"
     VERBATIM)
-add_custom_target(ci_catalog DEPENDS "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog.h")
+add_custom_target(ci_catalog DEPENDS "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog.h" "${REACTOS_BINARY_DIR}/sdk/lib/ci/catalog-optional.always")
 foreach(_ci_kernel ntoskrnl nvs_neutral)
     if(TARGET ${_ci_kernel})
         add_dependencies(${_ci_kernel} ci_catalog)

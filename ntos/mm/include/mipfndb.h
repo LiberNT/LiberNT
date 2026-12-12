@@ -37,6 +37,7 @@ typedef ULONG_PTR MI_FRAME_NUMBER, *PMI_FRAME_NUMBER;
 #define MI_ALLOCATE_ZEROED        0x01
 #define MI_ALLOCATE_NO_RECLAIM    0x02
 #define MI_ALLOCATE_HIGH          0x04
+#define MI_ALLOCATE_RESERVE       0x08
 #define MI_PFN_CACHE_UNASSIGNED   (-1L)
 
 typedef enum _MI_PAGE_STATE
@@ -238,6 +239,7 @@ BOOLEAN MiPfnReactivate(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ ULON
 BOOLEAN MiPfnReactivateEx(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ ULONG64 PteAddress,
                           _Inout_opt_ PMI_PTE Slot, _In_ MI_PTE Expected, _In_ MI_PTE NewValue);
 ULONG MiPfnTakeModified(_Inout_ PMI_PFN_DATABASE Db);
+BOOLEAN MiPfnTakeModifiedFrame(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ ULONG64 PteAddress);
 BOOLEAN MiPfnClearModified(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
 BOOLEAN MiPfnWriteComplete(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ MI_PTE NewOriginalPte,
                         _In_ BOOLEAN Success);

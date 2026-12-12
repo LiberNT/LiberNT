@@ -1151,7 +1151,6 @@ GLOBAL_LABEL KiSystemServiceExit
 
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rax], rax
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp], rbp
-    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R9], rbp
     mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsp]
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R8], rax
     mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip]
@@ -1160,6 +1159,7 @@ GLOBAL_LABEL KiSystemServiceExit
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R11], rax
     xor rax, rax
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rdx], rax
+    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R9], rax
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R10], rax
     pxor xmm0, xmm0
     movdqa [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Xmm0], xmm0
@@ -1202,7 +1202,7 @@ SystemServiceInstrumentationDone:
 
     mov r8, rsp
 
-    mov r9, rbp
+    xor r9d, r9d
 
     swapgs
 
@@ -1220,7 +1220,7 @@ SystemServiceIretq:
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip], rcx
     mov word ptr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_SegCs], (KGDT64_R3_CODE OR RPL_MASK)
     mov r8, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsp]
-    mov r9, rbp
+    xor r9d, r9d
     add rsp, MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip
     swapgs
     pxor xmm0, xmm0

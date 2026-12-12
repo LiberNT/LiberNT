@@ -54,7 +54,14 @@ static HRESULT create_effect(const void *data, SIZE_T datasize, const char *file
     if (datasize < sizeof(dxbc) || memcmp(dxbc, data, sizeof(dxbc)))
     {
         if (!profile)
+        {
+            static const char message[] = "Compiling an effect requires a profile.\n";
+
+            /* FIXME: the text of the error message is not known. */
+            if (errors && SUCCEEDED(D3DCreateBlob(sizeof(message), errors)))
+                memcpy(ID3D10Blob_GetBufferPointer(*errors), message, sizeof(message));
             return D3DERR_INVALIDCALL;
+        }
         if (FAILED(hr = D3DCompile(data, datasize, filename, defines, include, "main", profile,
                 shader_flags, effect_flags, &code, errors)))
         {
@@ -115,6 +122,9 @@ HRESULT WINAPI D3DX10CreateEffectFromFileW(const WCHAR *filename, const D3D10_SH
 
     if (!include)
         include = D3D_COMPILE_STANDARD_FILE_INCLUDE;
+
+    if (errors)
+        *errors = NULL;
 
     if (SUCCEEDED((hr = load_file(filename, &buffer, &size))))
     {

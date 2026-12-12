@@ -101,11 +101,11 @@ FsRtlOplockFsctrlEx(
     PAGED_CODE();
 
     if (Flags & ~OPLOCK_FSCTRL_FLAG_ALL_KEYS_MATCH)
-        return STATUS_INVALID_PARAMETER;
+        return FsRtlpFinishOplockFsctrl(Irp, STATUS_INVALID_PARAMETER);
     State = FsRtlpAllocateOplock(Oplock);
     if (State == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    return FsRtlpOplockFsctrlInternal(State, Irp, OpenCount, Flags);
+        return FsRtlpFinishOplockFsctrl(Irp, STATUS_INSUFFICIENT_RESOURCES);
+    return FsRtlpFinishOplockFsctrl(Irp, FsRtlpOplockFsctrlInternal(State, Irp, OpenCount, Flags));
 }
 
 BOOLEAN
@@ -122,7 +122,7 @@ FsRtlCurrentOplock(
         return FALSE;
     ExAcquireFastMutex(&State->Mutex);
     Held = (BOOLEAN)(State->ExclusiveGrant != NULL || !IsListEmpty(&State->SharedGrants) ||
-                     !IsListEmpty(&State->BreakingGrants));
+                     !IsListEmpty(&State->BreakingGrants) || !IsListEmpty(&State->Reservations));
     ExReleaseFastMutex(&State->Mutex);
     return Held;
 }

@@ -72,6 +72,9 @@ struct sample_grabber
     IMFMediaTypeHandler IMFMediaTypeHandler_iface;
     IMFAsyncCallback timer_callback;
     LONG refcount;
+    LONG stream_refcount;
+    LONG object_refcount;
+    BOOL stream_holds_sink;
     IMFSampleGrabberSinkCallback *callback;
     IMFSampleGrabberSinkCallback2 *callback2;
     IMFMediaType *media_type;
@@ -181,10 +184,51 @@ static HRESULT WINAPI sample_grabber_stream_QueryInterface(IMFStreamSink *iface,
     return S_OK;
 }
 
+static void sample_grabber_object_addref(struct sample_grabber *grabber)
+{
+    ULONG refcount = InterlockedIncrement(&grabber->object_refcount);
+
+    assert(refcount > 1);
+}
+
+static void sample_grabber_object_release(struct sample_grabber *grabber);
+
+static BOOL sample_grabber_update_stream_hold(struct sample_grabber *grabber)
+{
+    BOOL hold, release = FALSE;
+
+    EnterCriticalSection(&grabber->cs);
+    hold = !grabber->is_shut_down && InterlockedCompareExchange(&grabber->stream_refcount, 0, 0) > 0;
+    if (hold && !grabber->stream_holds_sink)
+    {
+        IMFMediaSink_AddRef(&grabber->IMFMediaSink_iface);
+        grabber->stream_holds_sink = TRUE;
+    }
+    else if (!hold && grabber->stream_holds_sink)
+    {
+        grabber->stream_holds_sink = FALSE;
+        release = TRUE;
+    }
+    LeaveCriticalSection(&grabber->cs);
+
+    return release;
+}
+
 static ULONG WINAPI sample_grabber_stream_AddRef(IMFStreamSink *iface)
 {
     struct sample_grabber *grabber = impl_from_IMFStreamSink(iface);
-    return IMFMediaSink_AddRef(&grabber->IMFMediaSink_iface);
+    ULONG refcount = InterlockedIncrement(&grabber->stream_refcount);
+
+    TRACE("%p, refcount %lu.\n", iface, refcount);
+
+    if (refcount == 1)
+    {
+        sample_grabber_object_addref(grabber);
+        if (sample_grabber_update_stream_hold(grabber))
+            IMFMediaSink_Release(&grabber->IMFMediaSink_iface);
+    }
+
+    return refcount;
 }
 
 static void stream_release_pending_item(struct sample_grabber *grabber, struct scheduled_item *item)
@@ -206,7 +250,19 @@ static void stream_release_pending_item(struct sample_grabber *grabber, struct s
 static ULONG WINAPI sample_grabber_stream_Release(IMFStreamSink *iface)
 {
     struct sample_grabber *grabber = impl_from_IMFStreamSink(iface);
-    return IMFMediaSink_Release(&grabber->IMFMediaSink_iface);
+    ULONG refcount = InterlockedDecrement(&grabber->stream_refcount);
+
+    TRACE("%p, refcount %lu.\n", iface, refcount);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+    {
+        if (sample_grabber_update_stream_hold(grabber))
+            IMFMediaSink_Release(&grabber->IMFMediaSink_iface);
+        sample_grabber_object_release(grabber);
+    }
+
+    return refcount;
 }
 
 static HRESULT WINAPI sample_grabber_stream_GetEvent(IMFStreamSink *iface, DWORD flags, IMFMediaEvent **event)
@@ -850,8 +906,21 @@ static ULONG WINAPI sample_grabber_sink_Release(IMFMediaSink *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
+    assert(refcount != ~0u);
+    if (!refcount)
+        sample_grabber_object_release(grabber);
+
+    return refcount;
+}
+
+static void sample_grabber_object_release(struct sample_grabber *grabber)
+{
+    ULONG refcount = InterlockedDecrement(&grabber->object_refcount);
+
+    assert(refcount != ~0u);
     if (!refcount)
     {
+        assert(!grabber->stream_holds_sink);
         if (grabber->callback)
             IMFSampleGrabberSinkCallback_Release(grabber->callback);
         if (grabber->callback2)
@@ -878,8 +947,6 @@ static ULONG WINAPI sample_grabber_sink_Release(IMFMediaSink *iface)
         DeleteCriticalSection(&grabber->cs);
         free(grabber);
     }
-
-    return refcount;
 }
 
 static HRESULT WINAPI sample_grabber_sink_GetCharacteristics(IMFMediaSink *iface, DWORD *flags)
@@ -1086,6 +1153,11 @@ static HRESULT WINAPI sample_grabber_sink_Shutdown(IMFMediaSink *iface)
     else
     {
         grabber->is_shut_down = TRUE;
+        if (grabber->stream_holds_sink)
+        {
+            grabber->stream_holds_sink = FALSE;
+            IMFMediaSink_Release(&grabber->IMFMediaSink_iface);
+        }
         sample_grabber_release_pending_items(grabber);
         if (SUCCEEDED(hr = sample_grabber_set_presentation_clock(grabber, NULL)))
             hr = IMFSampleGrabberSinkCallback_OnShutdown(sample_grabber_get_callback(grabber));
@@ -1486,6 +1558,7 @@ static HRESULT sample_grabber_create_object(IMFAttributes *attributes, void *use
     object->IMFMediaTypeHandler_iface.lpVtbl = &sample_grabber_stream_type_handler_vtbl;
     object->timer_callback.lpVtbl = &sample_grabber_stream_timer_callback_vtbl;
     object->refcount = 1;
+    object->object_refcount = 1;
     object->rate = 1.0f;
     if (FAILED(IMFSampleGrabberSinkCallback_QueryInterface(context->callback, &IID_IMFSampleGrabberSinkCallback2,
             (void **)&object->callback2)))

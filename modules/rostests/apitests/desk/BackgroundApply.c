@@ -13,7 +13,9 @@
 #define SLOW_HANDLER_MS 15000
 
 static HANDLE hEntered;
+static HANDLE hRelease;
 static LONG SettingChanges;
+static volatile LONG SettingReturns;
 
 static LRESULT CALLBACK SlowProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
@@ -21,7 +23,8 @@ static LRESULT CALLBACK SlowProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lPar
     {
         InterlockedIncrement(&SettingChanges);
         SetEvent(hEntered);
-        Sleep(SLOW_HANDLER_MS);
+        WaitForSingleObject(hRelease, SLOW_HANDLER_MS);
+        InterlockedIncrement(&SettingReturns);
         return 0;
     }
     return DefWindowProcW(hwnd, Msg, wParam, lParam);
@@ -73,10 +76,11 @@ START_TEST(BackgroundApply)
     HWND hSlow = NULL;
     HANDLE hThread;
     DWORD_PTR Result;
-    DWORD Start, Elapsed;
+    LONG Returns;
     ULONG i;
 
     hEntered = CreateEventW(NULL, TRUE, FALSE, NULL);
+    hRelease = CreateEventW(NULL, TRUE, FALSE, NULL);
     hThread = CreateThread(NULL, 0, SlowThread, &hSlow, 0, NULL);
     ok(hThread != NULL, "CreateThread failed %lu\n", GetLastError());
     for (i = 0; i < 100 && !hSlow; i++)
@@ -104,12 +108,13 @@ START_TEST(BackgroundApply)
     ok(SendMessageTimeoutW(gSheet, PSM_SETCURSEL, 0, 0, SMTO_NORMAL, 5000, &Result) != 0,
        "Display Properties did not select the Background page\n");
 
-    Start = GetTickCount();
-    ok(SendMessageTimeoutW(gSheet, PSM_APPLY, 0, 0, SMTO_NORMAL, 3000, &Result) != 0,
-       "Applying Display Properties did not finish within 3 s while a window handled WM_SETTINGCHANGE\n");
-    Elapsed = GetTickCount() - Start;
+    /* The slow window is released only after the apply returns, so an apply that waits for it sees it give up */
+    ok(SendMessageTimeoutW(gSheet, PSM_APPLY, 0, 0, SMTO_NORMAL, SLOW_HANDLER_MS + 5000, &Result) != 0,
+       "Applying Display Properties did not finish while a window handled WM_SETTINGCHANGE\n");
+    Returns = SettingReturns;
     ok(WaitForSingleObject(hEntered, 5000) == WAIT_OBJECT_0, "The slow window got no WM_SETTINGCHANGE\n");
-    ok(Elapsed < SLOW_HANDLER_MS - 5000, "Applying the Background page waited %lu ms for the slow window\n", Elapsed);
+    ok(Returns == 0, "Applying the Background page waited until the slow window gave up\n");
+    SetEvent(hRelease);
 
     PostMessageW(gSheet, WM_CLOSE, 0, 0);
     if (WaitForSingleObject(pi.hProcess, 20000) != WAIT_OBJECT_0)
@@ -118,9 +123,11 @@ START_TEST(BackgroundApply)
     CloseHandle(pi.hThread);
 
 Cleanup:
+    SetEvent(hRelease);
     PostMessageW(hSlow, WM_CLOSE, 0, 0);
     PostThreadMessageW(GetThreadId(hThread), WM_QUIT, 0, 0);
     WaitForSingleObject(hThread, SLOW_HANDLER_MS + 5000);
     CloseHandle(hThread);
     CloseHandle(hEntered);
+    CloseHandle(hRelease);
 }

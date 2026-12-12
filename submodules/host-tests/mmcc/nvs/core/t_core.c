@@ -575,7 +575,8 @@ TestPageTable(void)
         CHECK(MachineAccessMemory(&World.Machine, 0, Addresses[i] + 5, &Value, 1, MachineWrite, TRUE) == STATUS_SUCCESS);
         CHECK(MachineAccessMemory(&World.Machine, 0, Addresses[i] + 5, &Read, 1, MachineRead, TRUE) == STATUS_SUCCESS);
         CHECK(Read == Value && MachineFrame(&World.Machine, Frames[i])[5] == Value);
-        CHECK(MachineTouch(&World.Machine, 0, Addresses[i], MachineExecute, TRUE) == STATUS_ACCESS_VIOLATION);
+        CHECK(MachineTouch(&World.Machine, 0, Addresses[i], MachineExecute, TRUE) ==
+              (System->Arch->HasExecuteNever ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS));
 
         /* Debugger reads during bootstrap have only the architecture and the
          * loader's root frame, before an MI_ADDRESS_SPACE has been adopted. */

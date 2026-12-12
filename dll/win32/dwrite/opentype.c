@@ -1402,6 +1402,16 @@ HRESULT opentype_try_get_font_table(const struct file_stream_desc *stream_desc, 
                     *table_size = length;
                 hr = IDWriteFontFileStream_ReadFileFragment(stream_desc->stream, table_data, offset,
                         length, table_context);
+                if (FAILED(hr))
+                {
+                    if (found)
+                        *found = FALSE;
+                    if (table_size)
+                        *table_size = 0;
+                    *table_data = NULL;
+                    *table_context = NULL;
+                    hr = DWRITE_E_FILEFORMAT;
+                }
                 break;
             }
             table_record++;
@@ -1457,8 +1467,6 @@ static HRESULT opentype_ttf_analyzer(IDWriteFontFileStream *stream, UINT32 *font
     DWRITE_FONT_FACE_TYPE *face_type)
 {
     struct file_stream_desc stream_desc = { .stream = stream };
-    const struct colr_header *colr_header;
-    struct dwrite_fonttable colr;
     const DWORD *header;
     void *context;
     HRESULT hr;
@@ -1475,13 +1483,6 @@ static HRESULT opentype_ttf_analyzer(IDWriteFontFileStream *stream, UINT32 *font
     if (stream_desc.face_type != DWRITE_FONT_FACE_TYPE_TRUETYPE)
         return S_FALSE;
 
-    opentype_get_font_table(&stream_desc, MS_COLR_TAG, &colr);
-    if (colr.data && (colr_header = table_read_ensure(&colr, 0, sizeof(*header)))
-            && colr_header->version && !colr_header->num_baseglyph_records)
-    {
-        FIXME("COLR version %d, skipping font.\n", GET_BE_WORD(colr_header->version));
-        return S_FALSE;
-    }
     *font_count = 1;
     *file_type = DWRITE_FONT_FILE_TYPE_TRUETYPE;
     *face_type = DWRITE_FONT_FACE_TYPE_TRUETYPE;
@@ -1704,6 +1705,37 @@ static UINT16 opentype_cmap_format4_get_glyph(const struct dwrite_cmap *cmap, un
 static unsigned int opentype_cmap_format4_get_ranges(const struct dwrite_cmap *cmap, unsigned int count,
         DWRITE_UNICODE_RANGE *ranges)
 {
+#ifdef __REACTOS__
+    unsigned int i, n = 0;
+    UINT16 first, last, prev_last = 0;
+
+    /* The 0xffff terminator segment is not a range, and adjacent segments form one range */
+    for (i = 0; i < cmap->u.format4.seg_count; ++i)
+    {
+        first = GET_BE_WORD(cmap->u.format4.starts[i]);
+        last = GET_BE_WORD(cmap->u.format4.ends[i]);
+        if (last == 0xffff)
+            break;
+
+        if (n && first == prev_last + 1)
+        {
+            if (n <= count)
+                ranges[n - 1].last = last;
+        }
+        else
+        {
+            if (n < count)
+            {
+                ranges[n].first = first;
+                ranges[n].last = last;
+            }
+            n++;
+        }
+        prev_last = last;
+    }
+
+    return n;
+#else
     unsigned int i;
 
     count = min(count, cmap->u.format4.seg_count);
@@ -1715,6 +1747,7 @@ static unsigned int opentype_cmap_format4_get_ranges(const struct dwrite_cmap *c
     }
 
     return cmap->u.format4.seg_count;
+#endif
 }
 
 static UINT16 opentype_cmap_format6_10_get_glyph(const struct dwrite_cmap *cmap, unsigned int ch)
@@ -1772,6 +1805,35 @@ static unsigned int opentype_cmap_format12_13_get_ranges(const struct dwrite_cma
 {
     unsigned int i, group_count = cmap->u.format12_13.group_count;
     const UINT32 *groups = cmap->data;
+#ifdef __REACTOS__
+    unsigned int n = 0;
+    UINT32 first, last, prev_last = 0;
+
+    /* Adjacent groups form one range */
+    for (i = 0; i < group_count; ++i)
+    {
+        first = GET_BE_DWORD(groups[3 * i]);
+        last = GET_BE_DWORD(groups[3 * i + 1]);
+
+        if (n && first == prev_last + 1)
+        {
+            if (n <= count)
+                ranges[n - 1].last = last;
+        }
+        else
+        {
+            if (n < count)
+            {
+                ranges[n].first = first;
+                ranges[n].last = last;
+            }
+            n++;
+        }
+        prev_last = last;
+    }
+
+    return n;
+#else
 
     count = min(count, group_count);
 
@@ -1782,6 +1844,7 @@ static unsigned int opentype_cmap_format12_13_get_ranges(const struct dwrite_cma
     }
 
     return group_count;
+#endif
 }
 
 static UINT16 opentype_cmap_format13_get_glyph(const struct dwrite_cmap *cmap, unsigned int ch)
@@ -3120,7 +3183,7 @@ void opentype_colr_next_glyph(const struct dwrite_fonttable *colr, struct dwrite
     }
 }
 
-static BOOL opentype_has_font_table(IDWriteFontFace5 *fontface, UINT32 tag)
+static BOOL opentype_has_font_table(IDWriteFontFace7 *fontface, UINT32 tag)
 {
     BOOL exists = FALSE;
     const void *data;
@@ -3128,17 +3191,17 @@ static BOOL opentype_has_font_table(IDWriteFontFace5 *fontface, UINT32 tag)
     UINT32 size;
     HRESULT hr;
 
-    hr = IDWriteFontFace5_TryGetFontTable(fontface, tag, &data, &size, &context, &exists);
+    hr = IDWriteFontFace7_TryGetFontTable(fontface, tag, &data, &size, &context, &exists);
     if (FAILED(hr))
         return FALSE;
 
     if (exists)
-        IDWriteFontFace5_ReleaseFontTable(fontface, context);
+        IDWriteFontFace7_ReleaseFontTable(fontface, context);
 
     return exists;
 }
 
-static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
+static unsigned int opentype_get_sbix_formats(IDWriteFontFace7 *fontface)
 {
     unsigned int num_strikes, num_glyphs, i, j, ret = 0;
     const struct sbix_header *sbix_header;
@@ -3152,7 +3215,7 @@ static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
 
     num_glyphs = table_read_be_word(&table, FIELD_OFFSET(struct maxp, num_glyphs));
 
-    IDWriteFontFace5_ReleaseFontTable(fontface, table.context);
+    IDWriteFontFace7_ReleaseFontTable(fontface, table.context);
 
     memset(&table, 0, sizeof(table));
     table.exists = TRUE;
@@ -3205,12 +3268,12 @@ static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
         }
     }
 
-    IDWriteFontFace5_ReleaseFontTable(fontface, table.context);
+    IDWriteFontFace7_ReleaseFontTable(fontface, table.context);
 
     return ret;
 }
 
-static unsigned int opentype_get_cblc_formats(IDWriteFontFace5 *fontface)
+static unsigned int opentype_get_cblc_formats(IDWriteFontFace7 *fontface)
 {
     const unsigned int format_mask = DWRITE_GLYPH_IMAGE_FORMATS_PNG |
             DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
@@ -3242,12 +3305,12 @@ static unsigned int opentype_get_cblc_formats(IDWriteFontFace5 *fontface)
         }
     }
 
-    IDWriteFontFace5_ReleaseFontTable(fontface, cblc.context);
+    IDWriteFontFace7_ReleaseFontTable(fontface, cblc.context);
 
     return ret;
 }
 
-UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
+UINT32 opentype_get_glyph_image_formats(IDWriteFontFace7 *fontface)
 {
     UINT32 ret = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
 
@@ -3260,6 +3323,10 @@ UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
 
     if (opentype_has_font_table(fontface, MS_COLR_TAG))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_COLR;
+
+    if (fontface_get_paint_feature_level(fontface, DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE) ==
+            DWRITE_PAINT_FEATURE_LEVEL_COLR_V1)
+        ret |= DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE;
 
     if (opentype_has_font_table(fontface, MS_SVG__TAG))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_SVG;

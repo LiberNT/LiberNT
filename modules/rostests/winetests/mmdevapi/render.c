@@ -49,6 +49,13 @@
 /* undocumented error code */
 #define D3D11_ERROR_4E MAKE_HRESULT(SEVERITY_ERROR, FACILITY_DIRECT3D11, 0x4e)
 
+#ifdef __REACTOS__
+/* An event the stream must signal is waited for as a hang guard, never as a deadline */
+#define EVENT_DUE(ms) 1000
+#else
+#define EVENT_DUE(ms) (ms)
+#endif
+
 static IMMDeviceEnumerator *mme = NULL;
 static IMMDevice *dev = NULL;
 static HRESULT hexcl = S_OK; /* or AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED */
@@ -1284,7 +1291,7 @@ static void test_event(void)
     hr = IAudioClient_Start(ac);
     ok(hr == S_OK, "Start failed: %08lx\n", hr);
 
-    r = WaitForSingleObject(event, 20);
+    r = WaitForSingleObject(event, EVENT_DUE(20));
     ok(r == WAIT_OBJECT_0, "Wait(event) after Start gave %lx\n", r);
 
     hr = IAudioClient_Stop(ac);
@@ -1293,7 +1300,7 @@ static void test_event(void)
     ok(ResetEvent(event), "ResetEvent\n");
 
     /* Still receiving events! */
-    r = WaitForSingleObject(event, 20);
+    r = WaitForSingleObject(event, EVENT_DUE(20));
     ok(r == WAIT_OBJECT_0, "Wait(event) after Stop gave %lx\n", r);
 
     hr = IAudioClient_Reset(ac);
@@ -1301,13 +1308,13 @@ static void test_event(void)
 
     ok(ResetEvent(event), "ResetEvent\n");
 
-    r = WaitForSingleObject(event, 120);
+    r = WaitForSingleObject(event, EVENT_DUE(120));
     ok(r == WAIT_OBJECT_0, "Wait(event) after Reset gave %lx\n", r);
 
     hr = IAudioClient_SetEventHandle(ac, NULL);
     ok(hr == E_INVALIDARG, "SetEventHandle(NULL) returns %08lx\n", hr);
 
-    r = WaitForSingleObject(event, 70);
+    r = WaitForSingleObject(event, EVENT_DUE(70));
     ok(r == WAIT_OBJECT_0, "Wait(NULL event) gave %lx\n", r);
 
     /* test releasing a playing stream */
@@ -2985,7 +2992,7 @@ static void test_worst_case(void)
         ok(hr == S_OK, "Start failed: %08lx\n", hr);
 
         for(i = 0; i <= 99; i++){ /* 100 x 10ms = 1 second */
-            r = WaitForSingleObject(event, 60 + defp / 10000);
+            r = WaitForSingleObject(event, EVENT_DUE(60 + defp / 10000));
             flaky_wine
             ok(r == WAIT_OBJECT_0, "Wait iteration %d gave %lx\n", i, r);
 

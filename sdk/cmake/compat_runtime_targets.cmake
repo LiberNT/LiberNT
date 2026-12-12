@@ -80,6 +80,7 @@ set(COMPAT_RUNTIME_MODULES
     d3d10core
     d3d11
     d3d12
+    d3d12vk
     d3d8
     d3d9
     d2d1
@@ -87,6 +88,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_43
     d3dcompiler_47
     d3dumdrt
+    d3dx9_36
     d3dx9_43
     d3dxof
     dciman32
@@ -299,6 +301,7 @@ set(COMPAT_RUNTIME_MODULES
     powrprof
     printui
     prnfldr
+    prntvpt
     profapi
     propsys
     psapi
@@ -394,9 +397,11 @@ set(COMPAT_RUNTIME_MODULES
     winscard
     wintypes
     winusb
+    windows_data_pdf
     windows_storage
     windows_ui
     windowscodecs
+    winegstreamer
     winhttp
     wininet
     winlangdb

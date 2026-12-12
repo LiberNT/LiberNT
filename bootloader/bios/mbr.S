@@ -8,6 +8,9 @@
 #define MBR_BASE        0x0600
 #define MBR_LOAD        0x7C00
 #define MBR_TABLE       0x01BE
+#define VAR_SPT         0x0500
+#define VAR_HEADS       0x0504
+#define VAR_DRIVE       0x0508
 #define A(x)            ((x) - Mbr + MBR_BASE)
 
     .text
@@ -54,14 +57,15 @@ MbrInvalid:
     jmp MbrFail
 
 MbrRead:
+    movb %dl, VAR_DRIVE
     movb $0x41, %ah
     movw $0x55AA, %bx
     int $0x13
-    jc MbrLoadError
+    jc MbrReadChs
     cmpw $0xAA55, %bx
-    jne MbrLoadError
+    jne MbrReadChs
     testb $0x01, %cl
-    jz MbrLoadError
+    jz MbrReadChs
 
     pushl $0
     pushl 8(%bp)
@@ -74,7 +78,41 @@ MbrRead:
     int $0x13
     jc MbrLoadError
     addw $0x10, %sp
+    jmp MbrLoaded
 
+MbrReadChs:
+    movb $0x08, %ah
+    movb VAR_DRIVE, %dl
+    int $0x13
+    jc MbrLoadError
+    andl $0x3F, %ecx
+    jz MbrLoadError
+    movl %ecx, VAR_SPT
+    movzbl %dh, %ecx
+    incw %cx
+    movl %ecx, VAR_HEADS
+    pushw %ds
+    popw %es
+    movw $MBR_LOAD, %bx
+    movl 8(%bp), %eax
+    xorl %edx, %edx
+    divl VAR_SPT
+    movw %dx, %cx
+    incw %cx
+    xorl %edx, %edx
+    divl VAR_HEADS
+    cmpl $1023, %eax
+    ja MbrLoadError
+    movb %dl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    orb %ah, %cl
+    movb VAR_DRIVE, %dl
+    movw $0x0201, %ax
+    int $0x13
+    jc MbrLoadError
+
+MbrLoaded:
     cmpw $0xAA55, MBR_LOAD + 0x1FE
     jne MbrMissing
 
@@ -82,7 +120,6 @@ MbrRead:
     ljmp $0, $MBR_LOAD
 
 MbrLoadError:
-    /* TODO: read the volume boot record through CHS addressing when the INT 13h extensions are missing */
     movw $A(MbrMessageLoad), %si
     jmp MbrFail
 MbrMissing:

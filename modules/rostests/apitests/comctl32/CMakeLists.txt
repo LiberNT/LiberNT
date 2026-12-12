@@ -3,13 +3,17 @@ list(APPEND SOURCE
     ../include/msgtrace.c
     button.c
     ButtonClickPoint.c
+    ButtonImeContext.c
     ClassModule.c
+    ComboCloseSelect.c
+    ControlBackground.c
     DllGetVersion.c
     EditCreateNotify.c
     EditImeContext.c
     imagelist.c
     ListViewActivate.c
     ListViewGroups.c
+    ListViewHeaderSync.c
     ListViewHover.c
     ListViewIconLabel.c
     ListViewLabelEdit.c
@@ -22,6 +26,8 @@ list(APPEND SOURCE
     propsheet.c
     PropSheetRecalc.c
     PropSheetTitle.c
+    PropSheetWizardInit.c
+    ScrollBarControl.c
     TabControlKeys.c
     StatusBarResize.c
     SysLinkIdealSize.c
@@ -33,6 +39,7 @@ list(APPEND SOURCE
     themestate.c
     toolbar.c
     ToolbarExtras.c
+    ToolbarLayout.c
     tooltip.c)
 
 add_executable(comctl32_apitest

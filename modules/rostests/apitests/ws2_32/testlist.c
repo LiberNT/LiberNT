@@ -7,12 +7,16 @@ extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
 extern void func_OverlappedResultApc(void);
 extern void func_RefusedConnectClose(void);
+extern void func_ConnectPeerName(void);
 extern void func_BusyLoopback(void);
 extern void func_CloseCompletion(void);
 extern void func_UdpDisconnect(void);
 extern void func_DuplicateSocketInherit(void);
 extern void func_GetAddrInfoEx(void);
 extern void func_MulticastInterface(void);
+extern void func_MulticastLoopback(void);
+extern void func_AcceptNullAddress(void);
+extern void func_Wsock32Options(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -61,12 +65,16 @@ const struct test winetest_testlist[] =
     { "SocketHandleInherit", func_SocketHandleInherit },
     { "OverlappedResultApc", func_OverlappedResultApc },
     { "RefusedConnectClose", func_RefusedConnectClose },
+    { "ConnectPeerName", func_ConnectPeerName },
     { "BusyLoopback", func_BusyLoopback },
     { "CloseCompletion", func_CloseCompletion },
     { "UdpDisconnect", func_UdpDisconnect },
     { "DuplicateSocketInherit", func_DuplicateSocketInherit },
     { "GetAddrInfoEx", func_GetAddrInfoEx },
     { "MulticastInterface", func_MulticastInterface },
+    { "MulticastLoopback", func_MulticastLoopback },
+    { "AcceptNullAddress", func_AcceptNullAddress },
+    { "Wsock32Options", func_Wsock32Options },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },

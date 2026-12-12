@@ -4556,6 +4556,67 @@ static void tpf_write_section(struct tpf_compiler *tpf, uint32_t tag, const stru
     add_section(tpf, tag, &buffer);
 }
 
+static void tpf_track_input_read(struct shader_signature *signature, const struct vkd3d_shader_instruction *ins,
+        const struct vsir_src_operand *src, bool masked)
+{
+    uint32_t read = 0;
+    unsigned int i;
+
+    for (i = 0; i < src->reg.idx_count; ++i)
+    {
+        if (src->reg.idx[i].rel_addr)
+            tpf_track_input_read(signature, ins, src->reg.idx[i].rel_addr, false);
+    }
+
+    if (src->reg.type != VKD3DSPR_INPUT || !src->reg.idx_count)
+        return;
+
+    for (i = 0; i < VKD3D_VEC4_SIZE; ++i)
+    {
+        if (src->reg.dimension != VSIR_DIMENSION_VEC4)
+            read |= 1u << i;
+        else if (!masked || (ins->dst[0].write_mask & (1u << i)))
+            read |= 1u << vsir_swizzle_get_component(src->swizzle, i);
+    }
+
+    for (i = 0; i < signature->element_count; ++i)
+    {
+        struct signature_element *e = &signature->elements[i];
+
+        if (e->register_index == ~0u)
+            continue;
+        if (src->reg.idx[0].rel_addr)
+            e->used_mask = e->mask;
+        else if (e->register_index == src->reg.idx[0].offset)
+            e->used_mask |= read & e->mask;
+    }
+}
+
+static void tpf_compute_input_used_masks(struct vsir_program *program)
+{
+    struct vsir_program_iterator it = vsir_program_iterator(&program->instructions);
+    struct shader_signature *signature = &program->input_signature;
+    struct vkd3d_shader_instruction *ins;
+    unsigned int i;
+
+    /* TODO: track input reads of the stages with per-vertex or per-control-point inputs. */
+    if (program->shader_version.type != VKD3D_SHADER_TYPE_VERTEX
+            && program->shader_version.type != VKD3D_SHADER_TYPE_PIXEL)
+        return;
+
+    for (i = 0; i < signature->element_count; ++i)
+    {
+        if (signature->elements[i].register_index != ~0u)
+            signature->elements[i].used_mask = 0;
+    }
+
+    for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it))
+    {
+        for (i = 0; i < ins->src_count; ++i)
+            tpf_track_input_read(signature, ins, &ins->src[i], ins->dst_count && vsir_src_is_masked(ins->opcode, i));
+    }
+}
+
 int tpf_compile(struct vsir_program *program, uint64_t config_flags,
         const struct vkd3d_shader_compile_info *compile_info, const struct vkd3d_shader_code *rdef,
         struct vkd3d_shader_code *out, struct vkd3d_shader_message_context *message_context)
@@ -4574,6 +4635,8 @@ int tpf_compile(struct vsir_program *program, uint64_t config_flags,
 
     if ((ret = vsir_update_dcl_temps(program, message_context)))
         return ret;
+
+    tpf_compute_input_used_masks(program);
 
     tpf.program = program;
     tpf.location.source_name = compile_info->source_name;

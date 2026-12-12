@@ -504,10 +504,10 @@ static HRESULT parse_system(struct splitter *filter, struct mpeg_splitter *mpeg)
 
 static HRESULT parse_audio(struct splitter *filter, struct mpeg_splitter *mpeg)
 {
-    LONGLONG offset = 0, end = filter->file_size;
+    LONGLONG offset = 0, end = filter->file_size, scan_start, scan_end;
     struct mpeg_stream *stream = &mpeg->streams[0];
     struct mpeg_audio_header next;
-    BYTE buffer[10];
+    BYTE buffer[10], *scan = NULL;
     HRESULT hr;
 
     if (FAILED(hr = splitter_read(filter, 0, min((LONGLONG)sizeof(buffer), end), buffer)))
@@ -517,20 +517,47 @@ static HRESULT parse_audio(struct splitter *filter, struct mpeg_splitter *mpeg)
     if (end >= 128 && SUCCEEDED(splitter_read(filter, end - 128, 3, buffer)) && !memcmp(buffer, "TAG", 3))
         end -= 128;
 
-    for (; offset + 4 <= min(end, (LONGLONG)SCAN_SIZE); ++offset)
+    scan_start = offset;
+    scan_end = min(end, (LONGLONG)SCAN_SIZE);
+    if (scan_start + 4 <= scan_end)
     {
-        if (FAILED(hr = splitter_read(filter, offset, 4, buffer)))
+        if (!(scan = malloc((size_t)(scan_end - scan_start))))
+            return E_OUTOFMEMORY;
+        if (FAILED(hr = splitter_read(filter, scan_start, (LONG)(scan_end - scan_start), scan)))
+        {
+            free(scan);
             return hr;
-        if (!parse_audio_header(buffer, &stream->audio))
+        }
+    }
+
+    for (; offset + 4 <= scan_end; ++offset)
+    {
+        LONGLONG next_offset;
+        const BYTE *next_header;
+
+        if (!parse_audio_header(scan + (offset - scan_start), &stream->audio))
             continue;
-        if (offset + stream->audio.frame_size + 4 > end)
+        next_offset = offset + stream->audio.frame_size;
+        if (next_offset + 4 > end)
             break;
-        if (FAILED(hr = splitter_read(filter, offset + stream->audio.frame_size, 4, buffer)))
-            return hr;
-        if (parse_audio_header(buffer, &next) && next.layer == stream->audio.layer
+        if (next_offset + 4 <= scan_end)
+        {
+            next_header = scan + (next_offset - scan_start);
+        }
+        else
+        {
+            if (FAILED(hr = splitter_read(filter, next_offset, 4, buffer)))
+            {
+                free(scan);
+                return hr;
+            }
+            next_header = buffer;
+        }
+        if (parse_audio_header(next_header, &next) && next.layer == stream->audio.layer
                 && next.sample_rate == stream->audio.sample_rate)
             break;
     }
+    free(scan);
     if (offset + 4 > end || !stream->audio.bitrate)
         return VFW_E_INVALID_FILE_FORMAT;
 

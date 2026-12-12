@@ -95,10 +95,14 @@ extern INT ShellIconBPP;
 BOOL WINAPI Shell_GetImageLists(HIMAGELIST * lpBigList, HIMAGELIST * lpSmallList);
 #ifdef __REACTOS__
 HIMAGELIST SIC_GetImageList(INT iImageList);
+HIMAGELIST SIC_AcquireViewImageList(INT size);
+void SIC_ReleaseViewImageList(HIMAGELIST icons);
 #endif
 
 /* Classes Root */
 HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowFallback);
+BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgId);
+BOOL HCR_GetUrlUserChoiceProgIdW(PCWSTR szScheme, PWSTR szProgId, DWORD cchProgId);
 BOOL HCR_MapTypeToValueW(LPCWSTR szExtension, LPWSTR szFileType, LONG len, BOOL bPrependDot) DECLSPEC_HIDDEN;
 BOOL HCR_GetDefaultVerbW( HKEY hkeyClass, LPCWSTR szVerb, LPWSTR szDest, DWORD len ) DECLSPEC_HIDDEN;
 BOOL HCR_GetExecuteCommandW( HKEY hkeyClass, LPCWSTR szClass, LPCWSTR szVerb, LPWSTR szDest, DWORD len ) DECLSPEC_HIDDEN;

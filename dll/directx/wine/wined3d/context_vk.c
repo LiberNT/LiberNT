@@ -3452,6 +3452,7 @@ static bool wined3d_shader_descriptor_writes_vk_add_srv_write(struct wined3d_sha
     {
         struct wined3d_texture_vk *texture_vk = wined3d_texture_vk(texture_from_resource(resource));
 
+        /* TODO: apply the resource min LOD clamp (texture_vk->t.min_lod) to the image view. */
         if (view_vk->u.vk_image_info.imageView)
         {
             image_info = &view_vk->u.vk_image_info;

@@ -18,6 +18,11 @@
 
 #define STATUS_STACK_BUFFER_OVERRUN ((DWORD)0xc0000409)
 #define STATUS_INSTRUCTION_MISALIGNMENT ((DWORD)0xc00000aa)
+#if defined(_M_ARM64)
+#define CFG_MISALIGNED_EXIT STATUS_INSTRUCTION_MISALIGNMENT
+#else
+#define CFG_MISALIGNED_EXIT STATUS_STACK_BUFFER_OVERRUN
+#endif
 
 typedef BOOL (WINAPI *PFN_GET_PROCESS_MITIGATION_POLICY)(HANDLE, DWORD, PVOID, SIZE_T);
 
@@ -47,8 +52,9 @@ static const CFG_CHILD_EXPECTATION ChildExpectations[] =
     {L"notable-interior",  0},
     {L"plain-interior",    0},
     {L"invalid-aligned",   STATUS_STACK_BUFFER_OVERRUN},
-    {L"invalid-misaligned", STATUS_INSTRUCTION_MISALIGNMENT},
+    {L"invalid-misaligned", CFG_MISALIGNED_EXIT},
     {L"dynamic-default",   0},
+    {L"mapped-reserved",   0},
     {L"dynamic-invalid",   STATUS_STACK_BUFFER_OVERRUN},
     {L"dynamic-register",  0},
     {L"dynamic-marked",    0}

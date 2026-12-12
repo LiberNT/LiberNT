@@ -766,6 +766,8 @@ HRESULT CicBridge::Notify(
             switch (dwIndex)
             {
                 case CPS_COMPLETE:
+                    if (!pCicIC->m_fInComposition)
+                        return S_FALSE;
                     pCicIC->EscbCompComplete(imcLock);
                     break;
 
@@ -774,6 +776,8 @@ HRESULT CicBridge::Notify(
                     return E_NOTIMPL;
 
                 case CPS_CANCEL:
+                    if (!pCicIC->m_fInComposition)
+                        return S_FALSE;
                     pCicIC->EscbCompCancel(imcLock);
                     break;
 

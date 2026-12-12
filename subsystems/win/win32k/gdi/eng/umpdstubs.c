@@ -14,19 +14,6 @@ NtGdiUMPDEngFreeUserMem(
 }
 
 __kernel_entry
-BOOL
-APIENTRY
-NtGdiSetPUMPDOBJ(
-    _In_opt_ HUMPD humpd,
-    _In_ BOOL bStoreID,
-    _Inout_opt_ HUMPD *phumpd,
-    _Out_opt_ BOOL *pbWOW64)
-{
-    UNIMPLEMENTED;
-    return FALSE;
-}
-
-__kernel_entry
 HANDLE
 APIENTRY
 NtGdiBRUSHOBJ_hGetColorTransform(
@@ -117,18 +104,6 @@ NtGdiCLIPOBJ_ppoGetPath(
 __kernel_entry
 BOOL
 APIENTRY
-NtGdiEngAssociateSurface(
-    _In_ HSURF hsurf,
-    _In_ HDEV hdev,
-    _In_ FLONG flHooks)
-{
-    UNIMPLEMENTED;
-    return FALSE;
-}
-
-__kernel_entry
-BOOL
-APIENTRY
 NtGdiEngCheckAbort(
     _In_ SURFOBJ *pso)
 {
@@ -161,20 +136,6 @@ NtGdiEngCopyBits(
 {
     UNIMPLEMENTED;
     return FALSE;
-}
-
-__kernel_entry
-HBITMAP
-APIENTRY
-NtGdiEngCreateBitmap(
-    _In_ SIZEL sizl,
-    _In_ LONG lWidth,
-    _In_ ULONG iFormat,
-    _In_ FLONG fl,
-    _In_opt_ PVOID pvBits)
-{
-    UNIMPLEMENTED;
-    return NULL;
 }
 
 __kernel_entry
@@ -229,16 +190,6 @@ NtGdiEngDeletePath(
 {
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
-}
-
-__kernel_entry
-BOOL
-APIENTRY
-NtGdiEngDeleteSurface(
-    _In_ HSURF hsurf)
-{
-    UNIMPLEMENTED;
-    return FALSE;
 }
 
 __kernel_entry

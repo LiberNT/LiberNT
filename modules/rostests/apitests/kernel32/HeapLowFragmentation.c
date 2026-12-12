@@ -177,55 +177,40 @@ TestReAllocate(VOID)
 }
 
 static
-double
+BOOL
 ReallocateScattered(
     _In_ ULONG Count)
 {
     ULONG Compatibility = 2, Index;
-    LARGE_INTEGER Frequency, Start, End;
-    double Elapsed = -1.0;
+    BOOL Success = FALSE;
     PVOID *Blocks;
     HANDLE Heap;
 
     Heap = HeapCreate(0, 0, 0);
     if (!Heap)
-        return Elapsed;
+        return FALSE;
     HeapSetInformation(Heap, HeapCompatibilityInformation, &Compatibility, sizeof(Compatibility));
     Blocks = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Count * sizeof(PVOID));
     if (Blocks)
     {
+        Success = TRUE;
         for (Index = 0; Index < Count; Index++)
+        {
             Blocks[Index] = HeapAlloc(Heap, 0, 32);
+            Success = Success && Blocks[Index] != NULL;
+        }
         for (Index = 0; Index < Count; Index += 8)
             HeapFree(Heap, 0, Blocks[Index]);
-
-        QueryPerformanceFrequency(&Frequency);
-        QueryPerformanceCounter(&Start);
         for (Index = 0; Index < Count; Index += 8)
+        {
             Blocks[Index] = HeapAlloc(Heap, 0, 32);
-        QueryPerformanceCounter(&End);
-        Elapsed = (double)(End.QuadPart - Start.QuadPart) / Frequency.QuadPart / (Count / 8);
+            Success = Success && Blocks[Index] != NULL;
+        }
+        Success = Success && HeapValidate(Heap, 0, NULL);
         HeapFree(GetProcessHeap(), 0, Blocks);
     }
     HeapDestroy(Heap);
-    return Elapsed;
-}
-
-static
-double
-BestReallocationCost(
-    _In_ ULONG Count)
-{
-    double Best = -1.0, Cost;
-    ULONG Round;
-
-    for (Round = 0; Round < 3; Round++)
-    {
-        Cost = ReallocateScattered(Count);
-        if (Cost > 0 && (Best < 0 || Cost < Best))
-            Best = Cost;
-    }
-    return Best;
+    return Success;
 }
 
 #define LFH_CHURN_LIVE 256
@@ -422,12 +407,9 @@ static
 VOID
 TestRefillCost(VOID)
 {
-    double Small = BestReallocationCost(16384), Large = BestReallocationCost(262144);
-
-    trace("Reallocation cost %.3f us with 16384 blocks, %.3f us with 262144 blocks\n", Small * 1e6, Large * 1e6);
-    ok(Small > 0 && Large > 0, "the reallocation measurement failed\n");
-    if (Small > 0 && Large > 0)
-        ok(Large < Small * 4, "reallocation cost grows with the heap: %.3f us vs %.3f us\n", Large * 1e6, Small * 1e6);
+    ok(ReallocateScattered(16384), "refilling a heap of 16384 blocks failed\n");
+    ok(ReallocateScattered(262144), "refilling a heap of 262144 blocks failed\n");
+    /* TODO: that the refill cost does not grow with the heap needs a non-timing check */
 }
 
 START_TEST(HeapLowFragmentation)

@@ -1035,6 +1035,7 @@ static void CBDropDown( LPHEADCOMBO lphc )
    EnableWindow( lphc->hWndLBox, TRUE );
    if (GetCapture() != lphc->self)
       SetCapture(lphc->hWndLBox);
+   SendMessageW( lphc->hWndLBox, LBCB_STARTTRACK, 0, 0 );
 }
 
 /***********************************************************************
@@ -1058,6 +1059,9 @@ static void CBRollUp( LPHEADCOMBO lphc, BOOL ok, BOOL bButton )
        {
 	   RECT	rect;
 
+           SendMessageW( lphc->hWndLBox, LBCB_ENDTRACK, ok, 0 );
+           if( !IsWindow( hWnd ) || !(lphc->wState & CBF_DROPPED) )
+               return;
 	   lphc->wState &= ~CBF_DROPPED;
 	   ShowWindow( lphc->hWndLBox, SW_HIDE );
 

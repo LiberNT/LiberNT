@@ -304,6 +304,36 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
     switch (ulAttribute)
     {
     case SECPKG_ATTR_SUPPORTED_ALGS:
+#ifdef __REACTOS__
+        if (pBuffer)
+        {
+            static const ALG_ID algs[] =
+            {
+                CALG_AES_128, CALG_AES_256, CALG_RC4, CALG_3DES, CALG_DES, CALG_MD5, CALG_SHA1,
+                CALG_SHA_256, CALG_SHA_384, CALG_SHA_512,
+                CALG_RSA_SIGN, CALG_DH_EPHEM, CALG_ECDH_EPHEM, CALG_DSS_SIGN, CALG_ECDSA,
+            };
+            static const DWORD sha2_protocols = SP_PROT_TLS1_2 | SP_PROT_DTLS1_2 | SP_PROT_TLS1_3;
+            SecPkgCred_SupportedAlgs *r = pBuffer;
+            DWORD i, count = 0;
+
+            if (!(r->palgSupportedAlgs = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(algs))))
+                return SEC_E_INSUFFICIENT_MEMORY;
+            for (i = 0; i < ARRAY_SIZE(algs); i++)
+            {
+                if ((algs[i] == CALG_SHA_256 || algs[i] == CALG_SHA_384 || algs[i] == CALG_SHA_512) &&
+                    !(cred->enabled_protocols & sha2_protocols))
+                    continue;
+                r->palgSupportedAlgs[count++] = algs[i];
+            }
+            assert(count <= ARRAY_SIZE(algs));
+            r->cSupportedAlgs = count;
+            ret = SEC_E_OK;
+        }
+        else
+            ret = SEC_E_INTERNAL_ERROR;
+        break;
+#else
         if (pBuffer)
         {
             /* FIXME: get from CryptoAPI */
@@ -313,6 +343,7 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
         else
             ret = SEC_E_INTERNAL_ERROR;
         break;
+#endif
     case SECPKG_ATTR_CIPHER_STRENGTHS:
         if (pBuffer)
         {
@@ -446,13 +477,29 @@ static SECURITY_STATUS get_cert(const void *credentials, CERT_CONTEXT const **ce
         DWORD spec;
         HCRYPTPROV prov;
         BOOL free;
+#ifdef __REACTOS__
+        DWORD size = 0;
+#endif
 
-        if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG, NULL, &prov, &spec, &free))
+        if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG | CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG,
+                                              NULL, &prov, &spec, &free))
         {
-            if (free) CryptReleaseContext(prov, 0);
+            if (free && spec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(prov);
+            else if (free) CryptReleaseContext(prov, 0);
             *cert = cert_list[0];
             status = SEC_E_OK;
         }
+#ifdef __REACTOS__
+        else if (!CertGetCertificateContextProperty(cert_list[0], CERT_KEY_PROV_INFO_PROP_ID, NULL, &size) &&
+                 !CertGetCertificateContextProperty(cert_list[0], CERT_KEY_CONTEXT_PROP_ID, NULL, &size) &&
+                 CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
+                                  cert_list[0]->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId,
+                                  CRYPT_PUBKEY_ALG_OID_GROUP_ID))
+        {
+            *cert = cert_list[0];
+            status = SEC_E_NO_CREDENTIALS;
+        }
+#endif
         else status = SEC_E_UNKNOWN_CREDENTIALS;
     }
 
@@ -507,6 +554,7 @@ static WCHAR *get_key_container_path(const CERT_CONTEXT *ctx)
     if (CertGetCertificateContextProperty(ctx, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size))
     {
         char *str;
+        if (keyctx.dwKeySpec == CERT_NCRYPT_KEY_SPEC) return NULL;
         if (!CryptGetProvParam(keyctx.hCryptProv, PP_CONTAINER, NULL, &size, 0)) return NULL;
         if (!(str = malloc(size))) return NULL;
         if (!CryptGetProvParam(keyctx.hCryptProv, PP_CONTAINER, (BYTE *)str, &size, 0)) return NULL;
@@ -707,6 +755,16 @@ static BYTE *get_key_blob_ncrypt(const CERT_CONTEXT *ctx, DWORD *size)
 }
 
 #ifdef __REACTOS__
+static ULONG_PTR get_ncrypt_key(const CERT_CONTEXT *ctx)
+{
+    CERT_KEY_CONTEXT keyctx;
+    DWORD size = sizeof(keyctx);
+
+    if (!CertGetCertificateContextProperty(ctx, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size)) return 0;
+    if (keyctx.dwKeySpec != CERT_NCRYPT_KEY_SPEC) return 0;
+    return keyctx.hNCryptKey;
+}
+
 static BYTE *get_key_blob_capi(const CERT_CONTEXT *ctx, DWORD *size)
 {
     CERT_KEY_CONTEXT keyctx;
@@ -751,6 +809,11 @@ static SECURITY_STATUS acquire_credentials_handle(ULONG fCredentialUse,
         const unsigned non_dtls_protocols = (SP_PROT_X_CLIENTS | SP_PROT_X_SERVERS) & ~SP_PROT_DTLS1_X;
 
         status = get_cert(schanCred, &cert);
+#ifdef __REACTOS__
+        /* A certificate without its private key fails, no certificate at all does not */
+        if (status == SEC_E_NO_CREDENTIALS && cert)
+            return status;
+#endif
         if (status != SEC_E_OK && status != SEC_E_NO_CREDENTIALS)
             return status;
 
@@ -788,7 +851,9 @@ static SECURITY_STATUS acquire_credentials_handle(ULONG fCredentialUse,
 #ifdef __REACTOS__
     if (cert && !(key_blob = get_key_blob(cert, &key_size))
              && !(key_blob = get_key_blob_capi(cert, &key_size))
-             && !(key_blob = get_key_blob_ncrypt(cert, &key_size))) goto fail;
+             && !(key_blob = get_key_blob_ncrypt(cert, &key_size))
+             && !(params.ncrypt_key = get_ncrypt_key(cert))) goto fail;
+    params.key_cert = cert;
 #else
     if (cert && !(key_blob = get_key_blob(cert, &key_size))
              && !(key_blob = get_key_blob_ncrypt(cert, &key_size))) goto fail;
@@ -869,6 +934,7 @@ static SECURITY_STATUS SEC_ENTRY schan_FreeCredentialsHandle(
     creds = schan_free_handle(phCredential->dwLower, SCHAN_HANDLE_CRED);
     if (!creds) return SEC_E_INVALID_HANDLE;
 
+    /* FIXME: inbound credentials keep their certificate and private key allocated. */
     if (creds->credential_use == SECPKG_CRED_OUTBOUND)
     {
         struct free_certificate_credentials_params params = { creds };
@@ -1720,6 +1786,9 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
     int idx;
     unsigned char *buf_ptr;
     SecBufferDesc input_desc = { 0 };
+#ifdef __REACTOS__
+    SIZE_T header_size;
+#endif
 
     TRACE("context_handle %p, message %p, message_seq_no %ld, quality %p\n",
             context_handle, message, message_seq_no, quality);
@@ -1776,6 +1845,26 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
 
     TRACE("Received %lu bytes\n", received);
 
+#ifdef __REACTOS__
+    header_size = ctx->header_size;
+    if (!is_dtls_context(ctx))
+    {
+        struct session_params iv_params = { ctx->session };
+
+        header_size += GNUTLS_CALL( get_record_iv_size, &iv_params );
+        if (header_size + received > expected_size)
+            header_size = ctx->header_size;
+    }
+
+    memcpy(buf_ptr + header_size, data, received);
+    free(data);
+
+    schan_decrypt_fill_buffer(message, SECBUFFER_DATA,
+        buf_ptr + header_size, received);
+
+    schan_decrypt_fill_buffer(message, SECBUFFER_STREAM_TRAILER,
+        buf_ptr + header_size + received, buffer->cbBuffer - header_size - received);
+#else
     memcpy(buf_ptr + ctx->header_size, data, received);
     free(data);
 
@@ -1784,6 +1873,7 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
 
     schan_decrypt_fill_buffer(message, SECBUFFER_STREAM_TRAILER,
         buf_ptr + ctx->header_size + received, buffer->cbBuffer - ctx->header_size - received);
+#endif
 
     if (status == SEC_I_RENEGOTIATE)
     {
@@ -1795,7 +1885,11 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
             buf_ptr + expected_size, buffer->cbBuffer - expected_size);
 
     buffer->BufferType = SECBUFFER_STREAM_HEADER;
+#ifdef __REACTOS__
+    buffer->cbBuffer = header_size;
+#else
     buffer->cbBuffer = ctx->header_size;
+#endif
 
     return status;
 }

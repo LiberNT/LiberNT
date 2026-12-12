@@ -361,7 +361,7 @@ MiPfnSetCacheFrames(PMI_PFN_DATABASE Db, const MI_FRAME_NUMBER *Frames, ULONG Co
             Index++;
             continue;
         }
-        while (Run < MI_FRAME_CACHE_BATCH && Run < Count - Index && Run < Db->FrameCount - First &&
+        while (Run < Count - Index && Run < Db->FrameCount - First &&
                Frames[Index + Run] == (MI_FRAME_NUMBER)First + Run &&
                (First + Run < Db->DirectFrames) == (First < Db->DirectFrames) &&
                (ULONG)MI_ATOMIC_READ32(&Db->Pfn[First + Run].CacheFlags) != Flags)
@@ -695,7 +695,8 @@ Retry:
             Frame = MiPfnReclaimStandby(Db, Cpu, MI_PFN_SHARDS);
     }
 
-    if (Frame == MI_FRAME_INVALID && Db->ReserveFloor != NULL && !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
+    if (Frame == MI_FRAME_INVALID && !(Flags & MI_ALLOCATE_RESERVE) && Db->ReserveFloor != NULL &&
+        !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
         return MI_FRAME_INVALID;
 
     if (Frame == MI_FRAME_INVALID)
@@ -964,6 +965,9 @@ MiPfnAllocatePageInRange(
         LowestFrame = Db->FirstFrame;
 
     if (LowestFrame > HighestFrame)
+        return MI_FRAME_INVALID;
+
+    if (Db->ReserveFloor != NULL && !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
         return MI_FRAME_INVALID;
 
     Span = HighestFrame - LowestFrame + 1;
@@ -1644,6 +1648,35 @@ MiPfnTakeModified(
     }
 
     return MI_FRAME_INVALID;
+}
+
+BOOLEAN
+MiPfnTakeModifiedFrame(
+    _Inout_ PMI_PFN_DATABASE Db,
+    _In_ ULONG Frame,
+    _In_ ULONG64 PteAddress)
+{
+    PMI_PFN Entry;
+    BOOLEAN Taken = FALSE;
+    KIRQL OldIrql;
+
+    if (!MiPfnTracked(Db, Frame))
+        return FALSE;
+
+    Entry = &Db->Pfn[Frame];
+    OldIrql = MiPfnLock(Db, Frame);
+    if (Entry->PteAddress == PteAddress && !(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) &&
+        Entry->ReferenceCount == 0 && MiPfnListRemove(Db, Frame, MiPageModified))
+    {
+        MI_ASSERT(Entry->ShareCount == 0);
+        MI_ASSERT(!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_IN_FLIGHT));
+        Entry->ReferenceCount++;
+        MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_IN_FLIGHT);
+        MI_ATOMIC_AND8(&Entry->Flags, (UCHAR)~MI_PFN_FLAG_MODIFIED);
+        Taken = TRUE;
+    }
+    MiPfnUnlock(Db, Frame, OldIrql);
+    return Taken;
 }
 
 BOOLEAN

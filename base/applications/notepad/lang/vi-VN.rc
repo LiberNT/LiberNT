@@ -113,18 +113,6 @@ BEGIN
     PUSHBUTTON "&Máy in...", psh3, 310, 170, 50, 14
 END
 
-/* Dialog 'Encoding' */
-DIALOG_ENCODING DIALOGEX 0, 0, 256, 44
-STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Bảng mã"
-BEGIN
-    COMBOBOX ID_ENCODING, 124, 0, 125, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Bảng mã:", 0x155, 65, 2, 41, 12
-    COMBOBOX ID_EOLN, 124, 18, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Kết thúc dòng:", 0x156, 65, 20, 45, 12
-END
-
 /* Dialog 'Go To' */
 DIALOG_GOTO DIALOGEX 0, 0, 165, 50
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
@@ -179,6 +167,8 @@ Hãy đóng một hoặc nhiều ứng dụng để tăng dung lượng bộ nh�
     STRING_CRLF "Windows (CR + LF)"
     STRING_LF "Unix (LF)"
     STRING_CR "Mac (CR)"
+    STRING_ENCODING_LABEL "Bảng mã:"
+    STRING_EOLN_LABEL "Kết thúc dòng:"
     STRING_LINE_COLUMN "Dòng %d, cột %d"
     STRING_PRINTERROR "Không thể in tệp '%s'.\n\nHãy đảm bảo rằng máy in đã được bật và được cấu hình đúng cách."
     STRING_DEFAULTFONT "Lucida Console"

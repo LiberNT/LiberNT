@@ -268,6 +268,7 @@ void RPCRT4_SetThreadCurrentConnection(RpcConnection *Connection);
 void RPCRT4_SetThreadCurrentCallHandle(RpcBinding *Binding);
 RpcBinding *RPCRT4_GetThreadCurrentCallHandle(void);
 #ifdef __REACTOS__
+BOOL RPCRT4_IsClientLocal(RpcConnection *Connection);
 void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext, BOOL locked);
 BOOL RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext);
 NDR_SCONTEXT RPCRT4_PopThreadContextHandle(BOOL *locked);

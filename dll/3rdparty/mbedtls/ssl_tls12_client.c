@@ -1931,8 +1931,13 @@ static int ssl_write_encrypted_pms(mbedtls_ssl_context *ssl,
      *      opaque random[46];
      *  } PreMasterSecret;
      */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    mbedtls_ssl_write_version(p, ssl->conf->transport,
+                              ssl->handshake->client_hello_version);
+#else
     mbedtls_ssl_write_version(p, ssl->conf->transport,
                               MBEDTLS_SSL_VERSION_TLS1_2);
+#endif
 
     if ((ret = ssl->conf->f_rng(ssl->conf->p_rng, p + 2, 46)) != 0) {
         MBEDTLS_SSL_DEBUG_RET(1, "f_rng", ret);
@@ -2401,18 +2406,25 @@ start_processing:
         /*
          * Handle the digitally-signed structure
          */
-        MBEDTLS_SSL_CHK_BUF_READ_PTR(p, end, 2);
-        uint16_t sig_alg = MBEDTLS_GET_UINT16_BE(p, 0);
-        if (ssl_parse_signature_algorithm(ssl, sig_alg, &md_alg, &pk_alg) != 0) {
-            MBEDTLS_SSL_DEBUG_MSG(1,
-                                  ("bad server key exchange message"));
-            mbedtls_ssl_send_alert_message(
-                ssl,
-                MBEDTLS_SSL_ALERT_LEVEL_FATAL,
-                MBEDTLS_SSL_ALERT_MSG_ILLEGAL_PARAMETER);
-            return MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+            pk_alg = mbedtls_ssl_get_ciphersuite_sig_pk_alg(ciphersuite_info);
+        } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+        {
+            MBEDTLS_SSL_CHK_BUF_READ_PTR(p, end, 2);
+            uint16_t sig_alg = MBEDTLS_GET_UINT16_BE(p, 0);
+            if (ssl_parse_signature_algorithm(ssl, sig_alg, &md_alg, &pk_alg) != 0) {
+                MBEDTLS_SSL_DEBUG_MSG(1,
+                                      ("bad server key exchange message"));
+                mbedtls_ssl_send_alert_message(
+                    ssl,
+                    MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+                    MBEDTLS_SSL_ALERT_MSG_ILLEGAL_PARAMETER);
+                return MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
+            }
+            p += 2;
         }
-        p += 2;
 
         if (!mbedtls_pk_can_do(peer_pk, pk_alg)) {
             MBEDTLS_SSL_DEBUG_MSG(1,
@@ -2453,6 +2465,16 @@ start_processing:
         /*
          * Compute the hash that has been signed
          */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+            ret = mbedtls_ssl_get_key_exchange_md_tls1_0(ssl, hash,
+                                                         params, params_len);
+            if (ret != 0) {
+                return ret;
+            }
+            mbedtls_ssl_legacy_sig_hash(pk_alg, hash, &md_alg, &hashlen);
+        } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
         if (md_alg != MBEDTLS_MD_NONE) {
             ret = mbedtls_ssl_get_key_exchange_md_tls1_2(ssl, hash, &hashlen,
                                                          params, params_len,
@@ -2663,6 +2685,12 @@ static int ssl_parse_certificate_request(mbedtls_ssl_context *ssl)
         return MBEDTLS_ERR_SSL_DECODE_ERROR;
     }
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+        sig_alg_len = 0;
+    } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+    {
     /* supported_signature_algorithms */
     sig_alg_len = MBEDTLS_GET_UINT16_BE(buf, mbedtls_ssl_hs_hdr_len(ssl) + 1 + n);
 
@@ -2697,6 +2725,7 @@ static int ssl_parse_certificate_request(mbedtls_ssl_context *ssl)
 #endif
 
     n += 2 + sig_alg_len;
+    }
 
     /* certificate_authorities */
     dn_len = MBEDTLS_GET_UINT16_BE(buf, mbedtls_ssl_hs_hdr_len(ssl) + 1 + n);
@@ -3404,6 +3433,14 @@ sign:
      *         SHA224 in order to satisfy 'weird' needs from the server
      *         side.
      */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+        mbedtls_ssl_legacy_sig_hash(mbedtls_pk_get_type(mbedtls_ssl_own_key(ssl)),
+                                    hash, &md_alg, &hashlen);
+        offset = 0;
+    } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+    {
     if (ssl->handshake->ciphersuite_info->mac == MBEDTLS_MD_SHA384) {
         md_alg = MBEDTLS_MD_SHA384;
         ssl->out_msg[4] = MBEDTLS_SSL_HASH_SHA384;
@@ -3416,6 +3453,7 @@ sign:
     /* Info from md_alg will be used instead */
     hashlen = 0;
     offset = 2;
+    }
 
 #if defined(MBEDTLS_SSL_ECP_RESTARTABLE_ENABLED)
     if (ssl->handshake->ecrs_enabled) {

@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include "quartz_private.h"
 
 #include "wine/debug.h"
@@ -173,6 +174,56 @@ static ULONG WINAPI surface_allocator_Release(IVMRSurfaceAllocator *iface)
     return IVMRImagePresenter_Release(&presenter->IVMRImagePresenter_iface);
 }
 
+static HRESULT vmr7_presenter_attach_surface(IDirectDrawSurface7 *surface, IDirectDrawSurface7 *attachment)
+{
+    IDirectDrawSurface4 *surface4, *attachment4;
+    HRESULT hr;
+
+    if (FAILED(hr = IDirectDrawSurface7_QueryInterface(surface, &IID_IDirectDrawSurface4, (void **)&surface4)))
+        return hr;
+    if (FAILED(hr = IDirectDrawSurface7_QueryInterface(attachment, &IID_IDirectDrawSurface4, (void **)&attachment4)))
+    {
+        IDirectDrawSurface4_Release(surface4);
+        return hr;
+    }
+    hr = IDirectDrawSurface4_AddAttachedSurface(surface4, attachment4);
+    IDirectDrawSurface4_Release(attachment4);
+    IDirectDrawSurface4_Release(surface4);
+    return hr;
+}
+
+static HRESULT vmr7_presenter_create_flip_chain(struct vmr7_presenter *presenter,
+        DDSURFACEDESC2 *surface_desc, DWORD count)
+{
+    IDirectDrawSurface7 *last, *next;
+    HRESULT hr;
+    DWORD i;
+
+    assert(count);
+
+    if (FAILED(hr = IDirectDraw7_CreateSurface(presenter->ddraw, surface_desc, &presenter->frontbuffer, NULL)))
+        return hr;
+
+    last = presenter->frontbuffer;
+    for (i = 1; i < count; ++i)
+    {
+        if (FAILED(hr = IDirectDraw7_CreateSurface(presenter->ddraw, surface_desc, &next, NULL)))
+            break;
+        hr = vmr7_presenter_attach_surface(last, next);
+        IDirectDrawSurface7_Release(next);
+        if (FAILED(hr))
+            break;
+        last = next;
+    }
+
+    if (FAILED(hr))
+    {
+        IDirectDrawSurface7_Release(presenter->frontbuffer);
+        presenter->frontbuffer = NULL;
+    }
+    return hr;
+}
+
 static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *iface,
         DWORD_PTR id, VMRALLOCATIONINFO *info, DWORD *count, IDirectDrawSurface7 **surface)
 {
@@ -188,12 +239,18 @@ static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *if
         return DDERR_INVALIDPIXELFORMAT;
     }
 
-    surface_desc.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+    surface_desc.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_CAPS;
     surface_desc.dwWidth = info->lpHdr->biWidth;
     surface_desc.dwHeight = info->lpHdr->biHeight;
     surface_desc.ddpfPixelFormat.dwSize = sizeof(surface_desc.ddpfPixelFormat);
-    surface_desc.ddsCaps.dwCaps = DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_OFFSCREENPLAIN;
-    surface_desc.dwBackBufferCount = *count;
+    surface_desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    if (info->dwFlags & AMAP_DXVA_TARGET)
+    {
+        surface_desc.dwFlags |= DDSD_BACKBUFFERCOUNT;
+        surface_desc.ddsCaps.dwCaps |= DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        surface_desc.dwBackBufferCount = *count;
+    }
+    /* TODO: AMAP_FORCE_SYSMEM and the AMAP_ALLOW_SYSMEM fallback to system memory. */
 
     if (info->lpHdr->biCompression == BI_RGB || info->lpHdr->biCompression == BI_BITFIELDS)
     {
@@ -236,8 +293,11 @@ static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *if
         surface_desc.ddpfPixelFormat.dwFourCC = info->lpHdr->biCompression;
     }
 
-    if (FAILED(hr = IDirectDraw7_CreateSurface(presenter->ddraw,
-            &surface_desc, &presenter->frontbuffer, NULL)))
+    if (info->dwFlags & AMAP_DXVA_TARGET)
+        hr = IDirectDraw7_CreateSurface(presenter->ddraw, &surface_desc, &presenter->frontbuffer, NULL);
+    else
+        hr = vmr7_presenter_create_flip_chain(presenter, &surface_desc, *count + 1);
+    if (FAILED(hr))
     {
         WARN("Failed to create surface, hr %#lx.\n", hr);
         return hr;

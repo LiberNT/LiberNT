@@ -19,7 +19,7 @@ int note( char *format, ... ) {
 
     va_end( arg_begin );
 
-    DPRINT("NOTE: %s\n", buf);
+    DPRINT1("NOTE: %.*s\n", (int)sizeof(buf), buf);
 
     return ret;
 }
@@ -64,7 +64,7 @@ int warning( char *format, ... ) {
 
     va_end( arg_begin );
 
-    DPRINT("WARNING: %s\n", buf);
+    DPRINT1("WARNING: %.*s\n", (int)sizeof(buf), buf);
 
     return ret;
 }

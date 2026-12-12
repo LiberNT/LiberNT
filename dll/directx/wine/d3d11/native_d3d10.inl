@@ -540,6 +540,7 @@ class NativeD3D10Device final : public ID3D10Device1, public ID3D10Multithread
     NativeDevice *device;
     UINT text_filter_width = 0;
     UINT text_filter_height = 0;
+    UINT so_slots_set = 0;
     NativeStateBypass Context() { return NativeStateBypass(device->context); }
     ID3D11Device5 *Device() { return device; }
 public:
@@ -725,6 +726,7 @@ public:
         if (count > ARRAYSIZE(items)) return;
         NativeFrom10(buffers, count, items, IID_ID3D11Buffer);
         Context()->SOSetTargets(count, buffers ? items : NULL, offsets);
+        so_slots_set |= (1u << count) - 1;
         NativeReleaseAll(items, count);
     }
     void STDMETHODCALLTYPE RSSetState(ID3D10RasterizerState *state) override
@@ -968,7 +970,7 @@ public:
         Context()->SOGetTargets(count, items);
         for (UINT i = 0; i < count; ++i)
         {
-            if (offsets) offsets[i] = items[i] ? ~0u : 0;
+            if (offsets) offsets[i] = (so_slots_set & (1u << i)) ? ~0u : 0;
             if (buffers) buffers[i] = NativeAs<ID3D10Buffer>(items[i], IID_ID3D10Buffer);
         }
         NativeReleaseAll(items, count);
@@ -1023,7 +1025,11 @@ public:
     {
         return Device()->SetPrivateDataInterface(guid, data);
     }
-    void STDMETHODCALLTYPE ClearState() override { Context()->ClearState(); }
+    void STDMETHODCALLTYPE ClearState() override
+    {
+        Context()->ClearState();
+        so_slots_set = 0;
+    }
     void STDMETHODCALLTYPE Flush() override { Context()->Flush(); }
 
     HRESULT STDMETHODCALLTYPE CreateBuffer(const D3D10_BUFFER_DESC *desc, const D3D10_SUBRESOURCE_DATA *data,
@@ -1227,6 +1233,26 @@ public:
     HRESULT CreateBlend(const D3D11_BLEND_DESC *desc, ID3D10BlendState1 **out)
     {
         if (out) *out = NULL;
+        if (desc && desc->IndependentBlendEnable && Device()->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_1)
+        {
+            const D3D11_RENDER_TARGET_BLEND_DESC *first = NULL;
+            BOOL mixed = FALSE;
+            for (UINT i = 0; i < D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            {
+                const D3D11_RENDER_TARGET_BLEND_DESC &target = desc->RenderTarget[i];
+                mixed |= !!target.BlendEnable != !!desc->RenderTarget[0].BlendEnable;
+                if (!target.BlendEnable)
+                    continue;
+                if (!first)
+                    first = &target;
+                else if (target.SrcBlend != first->SrcBlend || target.DestBlend != first->DestBlend
+                        || target.BlendOp != first->BlendOp || target.SrcBlendAlpha != first->SrcBlendAlpha
+                        || target.DestBlendAlpha != first->DestBlendAlpha || target.BlendOpAlpha != first->BlendOpAlpha)
+                    return E_INVALIDARG;
+            }
+            if (mixed && Device()->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0)
+                return E_OUTOFMEMORY;
+        }
         ID3D11BlendState *state = NULL;
         HRESULT hr = Device()->CreateBlendState(desc, out ? &state : NULL);
         if (SUCCEEDED(hr) && out) *out = NativeAsReleasing<ID3D10BlendState1>(state, IID_ID3D10BlendState1);

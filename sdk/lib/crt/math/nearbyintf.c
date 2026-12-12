@@ -6,17 +6,21 @@
  */
 #include <math.h>
 #include <fenv.h>
+#include <stdint.h>
+#include <string.h>
 
 float __cdecl nearbyintf(float x)
 {
-    volatile float Input = x;
     volatile float Result;
     fenv_t Environment;
+    uint32_t Bits;
 
-    if (isnan(x))
+    /* The operand is read as bits: loading a subnormal outside the held environment would leave the denormal exception */
+    memcpy(&Bits, &x, sizeof(Bits));
+    if ((Bits & 0x7fffffffU) > 0x7f800000U)
         return x + x;
     feholdexcept(&Environment);
-    Result = rintf(Input);
+    Result = rintf(x);
     fesetenv(&Environment);
     return Result;
 }

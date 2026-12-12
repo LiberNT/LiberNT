@@ -29,6 +29,7 @@ HKR, , Installer32,    0, "msports.dll,PortsClassInstaller"
 [StdMfg]
 %*PNP0500.DeviceDesc% = ComPort_Inst, *PNP0500, *PNP0501
 %*PNP0501.DeviceDesc% = ComPort_Inst, *PNP0501
+%PciSerial.DeviceDesc% = ComPort_Inst, PCI\CC_070002
 %*PNP0400.DeviceDesc% = LptPort_Inst, *PNP0400, *PNP0401
 %*PNP0401.DeviceDesc% = LptPort_Inst, *PNP0401
 %BthComPort.DeviceDesc% = BthComPort_Inst, BTHENUM\{00001101-0000-1000-8000-00805f9b34fb}
@@ -153,6 +154,7 @@ PortsClassName = "Serial and parallel ports"
 StdMfg = "(Standard ports)"
 *PNP0500.DeviceDesc = "Serial communication port"
 *PNP0501.DeviceDesc = "Serial communication port"
+PciSerial.DeviceDesc = "PCI Serial Port"
 *PNP0400.DeviceDesc = "Standard LPT printer port"
 *PNP0401.DeviceDesc = "ECP printer port"
 BthComPort.DeviceDesc = "Standard Serial over Bluetooth link"

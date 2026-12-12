@@ -89,6 +89,7 @@ typedef struct DESKTOP_CONTEXT
     BOOL Authorized, Active, Suppressed, Refresh, NlaLogon;
     char NlaUser[128], NlaDomain[256], NlaPassword[256];
     BYTE NlaSid[SECURITY_MAX_SID_SIZE];
+    HANDLE NlaToken;
     int Width, Height, ClientWidth, ClientHeight, TileColumns, TileRows;
     HDC ScreenDC, MemoryDC;
     HBITMAP Bitmap;
@@ -387,7 +388,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     {
         ctx->NlaLogon = RemoteLogonAllowed(token) && TokenUserSid(token, ctx->NlaSid, sizeof(ctx->NlaSid));
         if (!ctx->NlaLogon) SetLastError(ERROR_LOGON_TYPE_NOT_GRANTED);
-        CloseHandle(token);
+        if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
+        ctx->NlaToken = ctx->NlaLogon ? token : NULL;
+        if (!ctx->NlaLogon) CloseHandle(token);
     }
     if (ctx->NlaLogon)
     {
@@ -510,7 +513,7 @@ static BOOL OpenH264Ready(void)
 static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
 {
     if (!*TransferRoot || !WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "rdpdr")) return TRUE;
-    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, Log);
+    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, ControllerMode ? NULL : ctx->NlaToken, Log);
     if (!ctx->Transfer) Log("File transfer channel failed to start");
     return ctx->Transfer != NULL;
 }
@@ -722,6 +725,13 @@ static BOOL ComposeMove(DESKTOP_CONTEXT *ctx, const FRAME_MOVE *move)
     return FALSE;
 }
 
+static void QueueMove(DESKTOP_CONTEXT *ctx, FRAME_MOVE *move)
+{
+    if (!FrameMoveClip(move, ctx->Width, ctx->Height) || ComposeMove(ctx, move)) return;
+    if (ctx->MoveCount == RDPVDD_FRAME_MAX_MOVES) memmove(ctx->Moves, ctx->Moves + 1, --ctx->MoveCount * sizeof(*move));
+    ctx->Moves[ctx->MoveCount++] = *move;
+}
+
 static void QueueMoves(DESKTOP_CONTEXT *ctx, const RDPVDD_MOVE *moves, UINT32 count)
 {
     UINT32 i;
@@ -731,9 +741,23 @@ static void QueueMoves(DESKTOP_CONTEXT *ctx, const RDPVDD_MOVE *moves, UINT32 co
         move.SourceLeft = moves[i].SourcePoint.x;
         move.SourceTop = moves[i].SourcePoint.y;
         move.Dest = moves[i].DestRect;
-        if (!FrameMoveClip(&move, ctx->Width, ctx->Height) || ComposeMove(ctx, &move)) continue;
-        if (ctx->MoveCount == RDPVDD_FRAME_MAX_MOVES) memmove(ctx->Moves, ctx->Moves + 1, --ctx->MoveCount * sizeof(move));
-        ctx->Moves[ctx->MoveCount++] = move;
+        QueueMove(ctx, &move);
+    }
+}
+
+/* Windows 11 sends text scrolled inside a window as surface copies; the remote display only reports window moves */
+static void QueueScrolls(DESKTOP_CONTEXT *ctx, const RECT *rects, UINT32 count)
+{
+    UINT32 i, j;
+    for (i = 0; i < count && i < RDPVDD_FRAME_MAX_RECTS; ++i)
+    {
+        FRAME_MOVE move;
+        RECT rect, overlap;
+        BOOL moved = FALSE;
+        if (!IntersectRect(&rect, &rects[i], &(RECT){0, 0, ctx->Width, ctx->Height})) continue;
+        for (j = 0; j < ctx->MoveCount && !moved; ++j) moved = IntersectRect(&overlap, &rect, &ctx->Moves[j].Dest);
+        if (!moved && FrameMoveFindScroll(ctx->Previous, ctx->Pixels, (UINT32)ctx->Width * 4, &rect, &move))
+            QueueMove(ctx, &move);
     }
 }
 
@@ -934,6 +958,7 @@ static BOOL ShowAgentFrame(DESKTOP_CONTEXT *ctx, const AGENT_FRAME_REPLY *frame,
     if (!frame->RectCount && !ctx->Refresh && !ctx->Deferred && IsRectEmpty(&ctx->RefreshRect)) return TRUE;
     for (i = 0; i < frame->RectCount && i < RDPVDD_FRAME_MAX_RECTS; ++i) MarkTiles(ctx, &frame->Rects[i]);
     QueueMoves(ctx, frame->Moves, frame->MoveCount);
+    if (GfxActive(ctx->Gfx) && !ctx->Refresh) QueueScrolls(ctx, frame->Rects, frame->RectCount);
     return SendDesktop(ctx, TRUE);
 }
 
@@ -1008,6 +1033,7 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     (void)peer;
     SecureZeroMemory(ctx->NlaPassword, sizeof(ctx->NlaPassword));
     TransferStop(ctx->Transfer);
+    if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
     disp_server_context_free(ctx->Disp);
     GfxFree(ctx->Gfx);
     freerdp_bitmap_planar_context_free(ctx->Planar);

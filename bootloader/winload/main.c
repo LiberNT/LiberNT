@@ -143,6 +143,9 @@ OslSelectEntry(VOID)
         else if (i - Start == RTL_NUMBER_OF(BM_UNDO_UPDATE_OPTION) - 1 &&
                  _wcsnicmp(&Options[Start], BM_UNDO_UPDATE_OPTION, i - Start) == 0)
             OslStartup.UndoUpdate = TRUE;
+        else if (i - Start == RTL_NUMBER_OF(BM_LAST_START_FAILED_OPTION) - 1 &&
+                 _wcsnicmp(&Options[Start], BM_LAST_START_FAILED_OPTION, i - Start) == 0)
+            OslStartup.LastStartFailed = TRUE;
     }
 
     if (StorePath[0] != UNICODE_NULL)
@@ -162,6 +165,7 @@ OslSelectEntry(VOID)
         if (BcdOpenObject(Id, &OslEntries[0].Object) &&
             OslEntries[0].Object.Type == BCD_OBJECT_OSLOADER)
         {
+            RtlStringCchCopyW(OslEntries[0].Id, RTL_NUMBER_OF(OslEntries[0].Id), Id);
             OslEntries[0].EditedOptions = Override;
             return &OslEntries[0];
         }
@@ -419,6 +423,7 @@ OslMain(VOID)
     PBM_ENTRY Entry;
     KD_BOOT_DEBUGGER Debugger;
     DK_DEVICE OsDevice;
+    UNICODE_STRING EntryId;
     SIZE_T Length;
 
     OslTrace("OS loader: selecting the boot entry");
@@ -537,6 +542,10 @@ OslMain(VOID)
         FwPrint(L"Not enough memory for the loader block.\r\n");
         return;
     }
+
+    RtlInitUnicodeString(&EntryId, Entry->Id);
+    if (!NT_SUCCESS(RtlGUIDFromString(&EntryId, &LoaderBlock->Extension->BootIdentifier)))
+        OslTrace("OS loader: the boot entry %ls has no GUID identifier", Entry->Id);
 
     LoaderBlock->ConfigurationRoot = OslBuildConfigurationTree(LoaderBlock);
 

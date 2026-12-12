@@ -15,7 +15,6 @@ list(APPEND HAL_ACPI_SOURCE
 
 if(ARCH STREQUAL "amd64")
     list(APPEND HAL_ACPI_SOURCE
-        acpi/msi.c
         apic/msivec.c
         acpi/pcidiscovery.c
         acpi/sleep.c

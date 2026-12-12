@@ -1513,7 +1513,7 @@ PopPpmRegister(
     KeInsertQueueDpc(&PopPpmReapplyDpc, NULL, NULL);
     KeReleaseMutex(&PopPpmMutex, FALSE);
 
-    DPRINT1("Processor %lu: class %u, %lu idle states, performance %s (%lu-%lu-%lu, %u states, domain %lu, feedback %s)\n",
+    DPRINT("Processor %lu: class %u, %lu idle states, performance %s (%lu-%lu-%lu, %u states, domain %lu, feedback %s)\n",
             Index,
             Processor->Class,
             Processor->IdleStateCount,

@@ -776,28 +776,16 @@ unsigned char* CDECL _mbsinc(const unsigned char* str)
  */
 unsigned char* CDECL _mbsninc_l(const unsigned char* str, size_t num, _locale_t locale)
 {
+  pthreadmbcinfo mbcinfo;
+
   if(!str)
     return NULL;
 
-  while(num && *str)
-  {
-    str++;
-    num--;
-  }
-  return (unsigned char*)str;
-}
-
-/*********************************************************************
- *		_mbsninc(MSVCRT.@)
- */
-unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
-{
-  if(!str)
-    return NULL;
+  mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
 
   while (num > 0 && *str)
   {
-    if (_ismbblead(*str))
+    if (mbcinfo->ismbcodepage && (mbcinfo->mbctype[*str + 1] & _M1))
     {
       if (!*(str+1))
          break;
@@ -808,6 +796,14 @@ unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
   }
 
   return (unsigned char*)str;
+}
+
+/*********************************************************************
+ *		_mbsninc(MSVCRT.@)
+ */
+unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
+{
+  return _mbsninc_l(str, num, NULL);
 }
 
 /*********************************************************************
@@ -1416,8 +1412,18 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbscoll_l(const unsigned char *str1, const unsigned char *str2, _locale_t locale)
 {
+    pthreadmbcinfo mbcinfo;
+
     if(!MSVCRT_CHECK_PMT(str1 && str2))
         return _NLSCMPERROR;
+
+    if(!locale)
+        mbcinfo = get_mbcinfo();
+    else
+        mbcinfo = locale->mbcinfo;
+
+    if(!mbcinfo->ismbcodepage)
+        return _strcoll_l((const char*)str1, (const char*)str2, locale);
     return _mbsnbcoll_l(str1, str2, INT_MAX, locale);
 }
 
@@ -1438,7 +1444,7 @@ int CDECL _mbscoll(const unsigned char* str, const unsigned char* cmp)
     return CompareStringA(get_mbcinfo()->mblcid, 0,
             (const char*)str, -1, (const char*)cmp, -1)-CSTR_EQUAL;
 #else
-    return _mbsnbcoll_l(str, cmp, INT_MAX, NULL);
+    return _mbscoll_l(str, cmp, NULL);
 #endif
 }
 
@@ -2679,7 +2685,7 @@ int CDECL _mbbtype_l(unsigned char c, int type, _locale_t locale)
         return _ismbbtrail_l(c, locale) ? _MBC_TRAIL : _MBC_ILLEGAL;
     else
         return _ismbblead_l(c, locale) ? _MBC_LEAD
-                : _isprint_l(c, locale) ? _MBC_SINGLE : _MBC_ILLEGAL;
+                : (_isprint_l(c, locale) || _ismbbkana_l(c, locale)) ? _MBC_SINGLE : _MBC_ILLEGAL;
 }
 
 /*********************************************************************
@@ -2708,7 +2714,6 @@ int CDECL _mbsbtype_l(const unsigned char *str, size_t count, _locale_t locale)
 
     if (!mbcinfo->ismbcodepage)
         return _MBC_SINGLE;
-
     do
     {
         if (!count && !*str)
@@ -4502,17 +4507,16 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
     size_t conv;
     int err = 0;
 
-    if(!wcstr && !size) {
-        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
-        if(ret)
-            *ret = conv+1;
-        return 0;
-    }
+    if (!MSVCRT_CHECK_PMT((wcstr && size) || (!wcstr && !size))) return EINVAL;
+    if (ret) *ret = 0;
+    if (wcstr) wcstr[0] = '\0';
+    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
 
-    if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) {
-        if(size) wcstr[0] = '\0';
-        return EINVAL;
+    if (!wcstr) {
+        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
+        if (conv == (size_t)-1) return *_errno();
+        if (ret) *ret = conv + 1;
+        return 0;
     }
 
     if(count==_TRUNCATE || size<count)
@@ -4521,15 +4525,17 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
         conv = count;
 
     conv = _mbstowcs_l(wcstr, mbstr, conv, locale);
-    if(conv<size)
+    if(conv == (size_t)-1) {
+        conv = 0;
+        err = *_errno();
+    }else if(conv<size)
         wcstr[conv++] = '\0';
     else if(conv==size && count==_TRUNCATE && wcstr[conv-1]!='\0') {
         wcstr[conv-1] = '\0';
         err = STRUNCATE;
     }else if(conv==size && wcstr[conv-1]!='\0') {
         MSVCRT_INVALID_PMT("wcstr[size] is too small", ERANGE);
-        if(size)
-            wcstr[0] = '\0';
+        wcstr[0] = '\0';
         return ERANGE;
     }
 

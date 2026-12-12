@@ -12,7 +12,7 @@ carries authenticated file transfers to a configured local directory.
 
 ## Building
 
-`-DENABLE_RDPSERVER=ON` (*Submodules > Remote Desktop server* in rosconfig)
+`-DENABLE_RDPSERVER=ON` (*Submodules > Remote Desktop server* in lntconfig)
 builds the server; it is off by default. It links statically against FreeRDP
 3.32.0 (WinPR, the core library and the server with the `drdynvc` and `rdpdr`
 channels) and OpenSSL 3.5.4 (without assembler and with the legacy provider
@@ -91,7 +91,9 @@ transfer_root=C:\
 ```
 
 `transfer_root` enables file transfers below that local directory after
-authentication. Leave it out to disable transfers.
+authentication. Leave it out to disable transfers. A transfer acts as the
+connected user, with that user's access to the files; the test controller's
+transfers act as the service.
 
 Authentication, the first frame and disconnects are logged as `RDPTEST`
 lines on the kernel debugger and on stdout. An idle server captures nothing;

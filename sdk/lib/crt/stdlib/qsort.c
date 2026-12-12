@@ -35,7 +35,7 @@ swap(char *l, char *r, size_t size)
 
 static void
 small_sort(void *base, size_t nmemb, size_t size,
-           int (__cdecl *compar)(const void *, const void *))
+           int (__cdecl *compar)(void *, const void *, const void *), void *context)
 {
     size_t e, i;
     char *max, *p = NULL;
@@ -46,7 +46,7 @@ small_sort(void *base, size_t nmemb, size_t size,
         for (i = 1; i < e; i++)
         {
             p = (char *)base + i * size;
-            if (compar(p, max) > 0)
+            if (compar(context, p, max) > 0)
                 max = p;
         }
 
@@ -57,7 +57,7 @@ small_sort(void *base, size_t nmemb, size_t size,
 
 static void
 quick_sort(void *base, size_t nmemb, size_t size,
-           int (__cdecl *compar)(const void *, const void *))
+           int (__cdecl *compar)(void *, const void *, const void *), void *context)
 {
     size_t stack_lo[8 * sizeof(size_t)], stack_hi[8 * sizeof(size_t)];
     size_t beg, end, lo, hi, med;
@@ -75,18 +75,18 @@ quick_sort(void *base, size_t nmemb, size_t size,
 
         if (end - beg < 8)
         {
-            small_sort(X(beg), end - beg + 1, size, compar);
+            small_sort(X(beg), end - beg + 1, size, compar, context);
             continue;
         }
 
         lo = beg;
         hi = end;
         med = lo + (hi - lo + 1) / 2;
-        if (compar(X(lo), X(med)) > 0)
+        if (compar(context, X(lo), X(med)) > 0)
             swap(X(lo), X(med), size);
-        if (compar(X(lo), X(hi)) > 0)
+        if (compar(context, X(lo), X(hi)) > 0)
             swap(X(lo), X(hi), size);
-        if (compar(X(med), X(hi)) > 0)
+        if (compar(context, X(med), X(hi)) > 0)
             swap(X(med), X(hi), size);
 
         lo++;
@@ -95,14 +95,14 @@ quick_sort(void *base, size_t nmemb, size_t size,
         {
             while (lo <= hi)
             {
-                if (lo != med && compar(X(lo), X(med)) > 0)
+                if (lo != med && compar(context, X(lo), X(med)) > 0)
                     break;
                 lo++;
             }
 
             while (med != hi)
             {
-                if (compar(X(hi), X(med)) <= 0)
+                if (compar(context, X(hi), X(med)) <= 0)
                     break;
                 hi--;
             }
@@ -119,7 +119,7 @@ quick_sort(void *base, size_t nmemb, size_t size,
 
         while (hi > beg)
         {
-            if (hi != med && compar(X(hi), X(med)) != 0)
+            if (hi != med && compar(context, X(hi), X(med)) != 0)
                 break;
             hi--;
         }
@@ -142,6 +142,14 @@ quick_sort(void *base, size_t nmemb, size_t size,
 #undef X
 }
 
+static
+int
+__cdecl
+qsort_thunk(void *context, const void *left, const void *right)
+{
+    return ((int (__cdecl *)(const void *, const void *))context)(left, right);
+}
+
 void
 __cdecl
 qsort(void *base, size_t nmemb, size_t size,
@@ -154,5 +162,20 @@ qsort(void *base, size_t nmemb, size_t size,
     if (!compar) return;
     if (total_size / size != nmemb) return;
     if (nmemb < 2) return;
-    quick_sort(base, nmemb, size, compar);
+    quick_sort(base, nmemb, size, qsort_thunk, (void *)compar);
+}
+
+void
+__cdecl
+qsort_s(void *base, size_t nmemb, size_t size,
+        int (__cdecl *compar)(void *, const void *, const void *), void *context)
+{
+    const size_t total_size = nmemb * size;
+
+    if (!base && nmemb) return;
+    if (!size) return;
+    if (!compar) return;
+    if (total_size / size != nmemb) return;
+    if (nmemb < 2) return;
+    quick_sort(base, nmemb, size, compar, context);
 }

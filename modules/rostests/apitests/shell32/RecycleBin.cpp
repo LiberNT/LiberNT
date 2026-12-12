@@ -249,3 +249,151 @@ START_TEST(RecycleBin)
     if (InfoPath[0])
         ok(DeleteFileW(InfoPath), "Cannot delete %ls (%lu)\n", InfoPath, GetLastError());
 }
+
+struct ConflictPrompt
+{
+    HWND Check, Skip;
+};
+
+struct ConflictObserver
+{
+    HANDLE Done;
+    HWND LastPrompt;
+    UINT Prompts;
+    UINT ApplyToAll;
+};
+
+static BOOL CALLBACK FindConflictButton(HWND window, LPARAM parameter)
+{
+    auto prompt = reinterpret_cast<ConflictPrompt *>(parameter);
+    WCHAR name[128], type[16];
+    if (!IsWindowVisible(window) || !GetClassNameW(window, type, _countof(type)) ||
+        wcscmp(type, L"Button") || !GetWindowTextW(window, name, _countof(name)))
+        return TRUE;
+    if (wcsstr(name, L"conflicts"))
+        prompt->Check = window;
+    if (GetDlgCtrlID(window) == IDNO || !_wcsicmp(name, L"&Skip") || !_wcsicmp(name, L"Skip"))
+        prompt->Skip = window;
+    return TRUE;
+}
+
+static BOOL CALLBACK AnswerConflict(HWND window, LPARAM parameter)
+{
+    auto observer = reinterpret_cast<ConflictObserver *>(parameter);
+    DWORD pid;
+    GetWindowThreadProcessId(window, &pid);
+    WCHAR type[16];
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(window) || window == observer->LastPrompt ||
+        !GetClassNameW(window, type, _countof(type)) || wcscmp(type, L"#32770"))
+        return TRUE;
+
+    ConflictPrompt prompt = {};
+    EnumChildWindows(window, FindConflictButton, reinterpret_cast<LPARAM>(&prompt));
+    if (!prompt.Skip)
+        return TRUE;
+    observer->LastPrompt = window;
+    ++observer->Prompts;
+    if (prompt.Check && SendMessageTimeoutW(prompt.Check, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 1000, NULL))
+        ++observer->ApplyToAll;
+    SendMessageTimeoutW(prompt.Skip, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 1000, NULL);
+    return TRUE;
+}
+
+static DWORD WINAPI ObserveCopyConflicts(void *parameter)
+{
+    auto observer = static_cast<ConflictObserver *>(parameter);
+    while (WaitForSingleObject(observer->Done, 50) == WAIT_TIMEOUT)
+        EnumDesktopWindows(GetThreadDesktop(GetCurrentThreadId()), AnswerConflict, reinterpret_cast<LPARAM>(observer));
+    return 0;
+}
+
+static void CheckQueuedCopyConflicts(PCWSTR root)
+{
+    CComPtr<IShellItem> folder;
+    CComPtr<IFileOperation> operation;
+    HRESULT hr = SHCreateItemFromParsingName(root, NULL, IID_IShellItem, reinterpret_cast<void **>(&folder));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr)) return;
+    hr = CoCreateInstance(CLSID_FileOperation, NULL, CLSCTX_INPROC_SERVER, IID_IFileOperation, reinterpret_cast<void **>(&operation));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr)) return;
+
+    WCHAR source[3][MAX_PATH] = {}, target[3][MAX_PATH] = {};
+    hr = operation->SetOperationFlags(FOF_SILENT | FOF_NOERRORUI);
+    for (UINT i = 0; i < _countof(source) && SUCCEEDED(hr); ++i)
+    {
+        WCHAR name[16];
+        StringCchPrintfW(name, _countof(name), L"to%u.txt", i);
+        hr = StringCchPrintfW(source[i], _countof(source[i]), L"%s\\from%u.txt", root, i);
+        if (SUCCEEDED(hr))
+            hr = StringCchPrintfW(target[i], _countof(target[i]), L"%s\\%s", root, name);
+        if (FAILED(hr)) break;
+        if (!WriteTestFile(source[i], 1, (BYTE)('a' + i)) ||
+            (i < 2 && !WriteTestFile(target[i], 1, (BYTE)('A' + i))))
+        {
+            hr = E_FAIL;
+            break;
+        }
+
+        CComPtr<IShellItem> item;
+        hr = SHCreateItemFromParsingName(source[i], NULL, IID_IShellItem, reinterpret_cast<void **>(&item));
+        if (SUCCEEDED(hr))
+            hr = operation->CopyItem(item, folder, name, NULL);
+    }
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        ConflictObserver observer = { CreateEventW(NULL, TRUE, FALSE, NULL) };
+        HANDLE thread = observer.Done ? CreateThread(NULL, 0, ObserveCopyConflicts, &observer, 0, NULL) : NULL;
+        ok(thread != NULL, "Could not start the conflict dialog observer\n");
+        if (thread)
+        {
+            hr = operation->PerformOperations();
+            SetEvent(observer.Done);
+            WaitForSingleObject(thread, INFINITE);
+            CloseHandle(thread);
+            ok_hex(hr, S_OK);
+            BOOL aborted = FALSE;
+            hr = operation->GetAnyOperationsAborted(&aborted);
+            ok(hr == S_OK && aborted, "GetAnyOperationsAborted returned %#lx, %d\n", hr, aborted);
+            ok(observer.Prompts == 1 && observer.ApplyToAll == 1,
+               "Saw %u conflict prompts, with %u batch choices\n", observer.Prompts, observer.ApplyToAll);
+            for (UINT i = 0; i < _countof(source); ++i)
+            {
+                ok(CheckTestFile(source[i], 1, (BYTE)('a' + i)), "Source %u changed\n", i);
+                ok(CheckTestFile(target[i], 1, (BYTE)((i < 2 ? 'A' : 'a') + i)), "Unexpected target %u\n", i);
+            }
+        }
+        if (observer.Done) CloseHandle(observer.Done);
+    }
+    for (UINT i = 0; i < _countof(source); ++i)
+    {
+        if (source[i][0]) DeleteFileW(source[i]);
+        if (target[i][0]) DeleteFileW(target[i]);
+    }
+}
+
+START_TEST(QueuedCopyConflicts)
+{
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("Requires an English file-conflict dialog\n");
+        return;
+    }
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr)) return;
+    WCHAR temp[MAX_PATH], root[MAX_PATH], name[40];
+    GUID guid;
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    BOOL created = length && length < _countof(temp) && SUCCEEDED(CoCreateGuid(&guid)) &&
+                   StringFromGUID2(guid, name, _countof(name)) && PathCombineW(root, temp, name) &&
+                   CreateDirectoryW(root, NULL);
+    ok(created, "Could not create the temporary directory\n");
+    if (created)
+    {
+        CheckQueuedCopyConflicts(root);
+        ok(RemoveDirectoryW(root), "Could not remove the temporary directory\n");
+    }
+    OleUninitialize();
+}

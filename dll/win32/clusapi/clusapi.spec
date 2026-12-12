@@ -1,115 +1,115 @@
-@ stub AddClusterResourceDependency
-@ stub AddClusterResourceNode
-@ stub BackupClusterDatabase
-@ stub CanResourceBeDependent
-@ stub ChangeClusterResourceGroup
+@ stdcall AddClusterResourceDependency(ptr ptr)
+@ stdcall AddClusterResourceNode(ptr ptr)
+@ stdcall BackupClusterDatabase(ptr wstr)
+@ stdcall CanResourceBeDependent(ptr ptr)
+@ stdcall ChangeClusterResourceGroup(ptr ptr)
 @ stdcall CloseCluster(ptr)
-@ stub CloseClusterGroup
-@ stub CloseClusterNetInterface
-@ stub CloseClusterNetwork
-@ stub CloseClusterNode
-@ stub CloseClusterNotifyPort
-@ stub CloseClusterResource
+@ stdcall CloseClusterGroup(ptr)
+@ stdcall CloseClusterNetInterface(ptr)
+@ stdcall CloseClusterNetwork(ptr)
+@ stdcall CloseClusterNode(ptr)
+@ stdcall CloseClusterNotifyPort(ptr)
+@ stdcall CloseClusterResource(ptr)
 @ stdcall ClusterCloseEnum(ptr)
-@ stub ClusterControl
+@ stdcall ClusterControl(ptr ptr long ptr long ptr long ptr)
 @ stdcall ClusterEnum(ptr long ptr ptr ptr)
-@ stub ClusterGetEnumCount
-@ stub ClusterGroupCloseEnum
-@ stub ClusterGroupControl
-@ stub ClusterGroupEnum
-@ stub ClusterGroupGetEnumCount
-@ stub ClusterGroupOpenEnum
-@ stub ClusterNetInterfaceControl
-@ stub ClusterNetworkCloseEnum
-@ stub ClusterNetworkControl
-@ stub ClusterNetworkEnum
-@ stub ClusterNetworkGetEnumCount
-@ stub ClusterNetworkOpenEnum
-@ stub ClusterNodeCloseEnum
-@ stub ClusterNodeControl
-@ stub ClusterNodeEnum
-@ stub ClusterNodeGetEnumCount
-@ stub ClusterNodeOpenEnum
+@ stdcall ClusterGetEnumCount(ptr)
+@ stdcall ClusterGroupCloseEnum(ptr)
+@ stdcall ClusterGroupControl(ptr ptr long ptr long ptr long ptr)
+@ stdcall ClusterGroupEnum(ptr long ptr ptr ptr)
+@ stdcall ClusterGroupGetEnumCount(ptr)
+@ stdcall ClusterGroupOpenEnum(ptr long)
+@ stdcall ClusterNetInterfaceControl(ptr ptr long ptr long ptr long ptr)
+@ stdcall ClusterNetworkCloseEnum(ptr)
+@ stdcall ClusterNetworkControl(ptr ptr long ptr long ptr long ptr)
+@ stdcall ClusterNetworkEnum(ptr long ptr ptr ptr)
+@ stdcall ClusterNetworkGetEnumCount(ptr)
+@ stdcall ClusterNetworkOpenEnum(ptr long)
+@ stdcall ClusterNodeCloseEnum(ptr)
+@ stdcall ClusterNodeControl(ptr ptr long ptr long ptr long ptr)
+@ stdcall ClusterNodeEnum(ptr long ptr ptr ptr)
+@ stdcall ClusterNodeGetEnumCount(ptr)
+@ stdcall ClusterNodeOpenEnum(ptr long)
 @ stdcall ClusterOpenEnum(ptr long)
-@ stub ClusterRegCloseKey
-@ stub ClusterRegCreateKey
-@ stub ClusterRegDeleteKey
-@ stub ClusterRegDeleteValue
-@ stub ClusterRegEnumKey
-@ stub ClusterRegEnumValue
-@ stub ClusterRegGetKeySecurity
-@ stub ClusterRegOpenKey
-@ stub ClusterRegQueryInfoKey
-@ stub ClusterRegQueryValue
-@ stub ClusterRegSetKeySecurity
-@ stub ClusterRegSetValue
-@ stub ClusterResourceCloseEnum
-@ stub ClusterResourceControl
-@ stub ClusterResourceEnum
-@ stub ClusterResourceGetEnumCount
-@ stub ClusterResourceOpenEnum
-@ stub ClusterResourceTypeCloseEnum
-@ stub ClusterResourceTypeControl
-@ stub ClusterResourceTypeEnum
-@ stub ClusterResourceTypeGetEnumCount
-@ stub ClusterResourceTypeOpenEnum
-@ stub CreateClusterGroup
-@ stub CreateClusterNotifyPort
-@ stub CreateClusterResource
-@ stub CreateClusterResourceType
-@ stub DeleteClusterGroup
-@ stub DeleteClusterResource
-@ stub DeleteClusterResourceType
-@ stub EvictClusterNode
-@ stub EvictClusterNodeEx
-@ stub FailClusterResource
-@ stub GetClusterFromGroup
-@ stub GetClusterFromNetInterface
-@ stub GetClusterFromNetwork
-@ stub GetClusterFromNode
-@ stub GetClusterFromResource
-@ stub GetClusterGroupKey
-@ stub GetClusterGroupState
+@ stdcall ClusterRegCloseKey(ptr)
+@ stdcall ClusterRegCreateKey(ptr wstr long long ptr ptr ptr)
+@ stdcall ClusterRegDeleteKey(ptr wstr)
+@ stdcall ClusterRegDeleteValue(ptr wstr)
+@ stdcall ClusterRegEnumKey(ptr long ptr ptr ptr)
+@ stdcall ClusterRegEnumValue(ptr long ptr ptr ptr ptr ptr)
+@ stdcall ClusterRegGetKeySecurity(ptr long ptr ptr)
+@ stdcall ClusterRegOpenKey(ptr wstr long ptr)
+@ stdcall ClusterRegQueryInfoKey(ptr ptr ptr ptr ptr ptr ptr ptr)
+@ stdcall ClusterRegQueryValue(ptr wstr ptr ptr ptr)
+@ stdcall ClusterRegSetKeySecurity(ptr long ptr)
+@ stdcall ClusterRegSetValue(ptr wstr long ptr long)
+@ stdcall ClusterResourceCloseEnum(ptr)
+@ stdcall ClusterResourceControl(ptr ptr long ptr long ptr long ptr)
+@ stdcall ClusterResourceEnum(ptr long ptr ptr ptr)
+@ stdcall ClusterResourceGetEnumCount(ptr)
+@ stdcall ClusterResourceOpenEnum(ptr long)
+@ stdcall ClusterResourceTypeCloseEnum(ptr)
+@ stdcall ClusterResourceTypeControl(ptr wstr ptr long ptr long ptr long ptr)
+@ stdcall ClusterResourceTypeEnum(ptr long ptr ptr ptr)
+@ stdcall ClusterResourceTypeGetEnumCount(ptr)
+@ stdcall ClusterResourceTypeOpenEnum(ptr wstr long)
+@ stdcall CreateClusterGroup(ptr wstr)
+@ stdcall CreateClusterNotifyPort(ptr ptr long ptr)
+@ stdcall CreateClusterResource(ptr wstr wstr long)
+@ stdcall CreateClusterResourceType(ptr wstr wstr wstr long long)
+@ stdcall DeleteClusterGroup(ptr)
+@ stdcall DeleteClusterResource(ptr)
+@ stdcall DeleteClusterResourceType(ptr wstr)
+@ stdcall EvictClusterNode(ptr)
+@ stdcall EvictClusterNodeEx(ptr long ptr)
+@ stdcall FailClusterResource(ptr)
+@ stdcall GetClusterFromGroup(ptr)
+@ stdcall GetClusterFromNetInterface(ptr)
+@ stdcall GetClusterFromNetwork(ptr)
+@ stdcall GetClusterFromNode(ptr)
+@ stdcall GetClusterFromResource(ptr)
+@ stdcall GetClusterGroupKey(ptr long)
+@ stdcall GetClusterGroupState(ptr ptr ptr)
 @ stdcall GetClusterInformation(ptr ptr ptr ptr)
-@ stub GetClusterKey
-@ stub GetClusterNetInterface
-@ stub GetClusterNetInterfaceKey
-@ stub GetClusterNetInterfaceState
-@ stub GetClusterNetworkId
-@ stub GetClusterNetworkKey
-@ stub GetClusterNetworkState
-@ stub GetClusterNodeId
-@ stub GetClusterNodeKey
-@ stub GetClusterNodeState
-@ stub GetClusterNotify
-@ stub GetClusterQuorumResource
-@ stub GetClusterResourceKey
-@ stub GetClusterResourceNetworkName
-@ stub GetClusterResourceState
-@ stub GetClusterResourceTypeKey
+@ stdcall GetClusterKey(ptr long)
+@ stdcall GetClusterNetInterface(ptr wstr wstr ptr ptr)
+@ stdcall GetClusterNetInterfaceKey(ptr long)
+@ stdcall GetClusterNetInterfaceState(ptr)
+@ stdcall GetClusterNetworkId(ptr ptr ptr)
+@ stdcall GetClusterNetworkKey(ptr long)
+@ stdcall GetClusterNetworkState(ptr)
+@ stdcall GetClusterNodeId(ptr ptr ptr)
+@ stdcall GetClusterNodeKey(ptr long)
+@ stdcall GetClusterNodeState(ptr)
+@ stdcall GetClusterNotify(ptr ptr ptr ptr ptr long)
+@ stdcall GetClusterQuorumResource(ptr ptr ptr ptr ptr ptr)
+@ stdcall GetClusterResourceKey(ptr long)
+@ stdcall GetClusterResourceNetworkName(ptr ptr ptr)
+@ stdcall GetClusterResourceState(ptr ptr ptr ptr ptr)
+@ stdcall GetClusterResourceTypeKey(ptr wstr long)
 @ stdcall GetNodeClusterState(wstr ptr)
-@ stub MoveClusterGroup
-@ stub OfflineClusterGroup
-@ stub OfflineClusterResource
-@ stub OnlineClusterGroup
-@ stub OnlineClusterResource
+@ stdcall MoveClusterGroup(ptr ptr)
+@ stdcall OfflineClusterGroup(ptr)
+@ stdcall OfflineClusterResource(ptr)
+@ stdcall OnlineClusterGroup(ptr ptr)
+@ stdcall OnlineClusterResource(ptr)
 @ stdcall OpenCluster(wstr)
-@ stub OpenClusterGroup
-@ stub OpenClusterNetInterface
-@ stub OpenClusterNetwork
-@ stub OpenClusterNode
-@ stub OpenClusterResource
-@ stub PauseClusterNode
-@ stub RegisterClusterNotify
-@ stub RemoveClusterResourceDependency
-@ stub RemoveClusterResourceNode
-@ stub RestoreClusterDatabase
-@ stub ResumeClusterNode
-@ stub SetClusterGroupName
-@ stub SetClusterGroupNodeList
-@ stub SetClusterName
-@ stub SetClusterNetworkName
-@ stub SetClusterNetworkPriorityOrder
-@ stub SetClusterQuorumResource
-@ stub SetClusterResourceName
-@ stub SetClusterServiceAccountPassword
+@ stdcall OpenClusterGroup(ptr wstr)
+@ stdcall OpenClusterNetInterface(ptr wstr)
+@ stdcall OpenClusterNetwork(ptr wstr)
+@ stdcall OpenClusterNode(ptr wstr)
+@ stdcall OpenClusterResource(ptr wstr)
+@ stdcall PauseClusterNode(ptr)
+@ stdcall RegisterClusterNotify(ptr long ptr ptr)
+@ stdcall RemoveClusterResourceDependency(ptr ptr)
+@ stdcall RemoveClusterResourceNode(ptr ptr)
+@ stdcall RestoreClusterDatabase(wstr long wstr)
+@ stdcall ResumeClusterNode(ptr)
+@ stdcall SetClusterGroupName(ptr wstr)
+@ stdcall SetClusterGroupNodeList(ptr long ptr)
+@ stdcall SetClusterName(ptr wstr)
+@ stdcall SetClusterNetworkName(ptr wstr)
+@ stdcall SetClusterNetworkPriorityOrder(ptr long ptr)
+@ stdcall SetClusterQuorumResource(ptr wstr long)
+@ stdcall SetClusterResourceName(ptr wstr)
+@ stdcall SetClusterServiceAccountPassword(wstr wstr long ptr ptr)

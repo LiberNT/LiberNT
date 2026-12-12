@@ -5,4 +5,58 @@
 ## To take care of an area, add a line with its path and your GitHub
 ## handle in a pull request.
 
-*                                       @ahmedarif193 @osbre @enginelesscc @mikuta0407
+*                                         @ahmedarif193
+
+/dll/                                     @ahmedarif193 @lpi
+/sdk/                                     @ahmedarif193 @lpi
+
+/ntos/mm/                                 @ahmedarif193 @enginelesscc
+/ntos/ke/                                 @ahmedarif193 @enginelesscc
+/ntos/ex/                                 @ahmedarif193 @enginelesscc
+/ntos/include/internal/                   @ahmedarif193 @enginelesscc
+/dll/win32/kernel32/                      @ahmedarif193 @lpi @enginelesscc
+/submodules/host-tests/                   @ahmedarif193 @enginelesscc
+
+/subsystems/win/win32k/                   @ahmedarif193 @enginelesscc @mikuta0407
+
+/dll/win32/msvcrt/                        @ahmedarif193 @lpi
+/dll/win32/ucrtbase/                      @ahmedarif193 @lpi
+/sdk/lib/crt/                             @ahmedarif193 @lpi
+/modules/rostests/apitests/ucrtbase/      @ahmedarif193 @lpi
+/modules/rostests/apitests/msvcrt/        @ahmedarif193 @lpi
+/modules/rostests/apitests/crt/           @ahmedarif193 @lpi @enginelesscc
+
+/dll/win32/shell32/                       @ahmedarif193 @lpi @mikuta0407
+/modules/rostests/apitests/shell32/       @ahmedarif193 @lpi @mikuta0407
+/dll/win32/shlwapi/                       @ahmedarif193 @lpi
+/modules/rostests/apitests/shlwapi/       @ahmedarif193 @lpi @enginelesscc
+/base/shell/explorer/                     @ahmedarif193 @lpi
+/dll/cpl/desk/                            @ahmedarif193 @lpi
+/dll/cpl/sysdm/                           @ahmedarif193 @lpi
+
+/base/services/rdpserver/                 @ahmedarif193 @mikuta0407
+/modules/rostests/apitests/rdpserver/     @ahmedarif193 @mikuta0407
+/base/system/winlogon/                    @ahmedarif193 @mikuta0407
+/dll/win32/msgina/                        @ahmedarif193 @lpi @mikuta0407
+/base/ctf/msctf/                          @ahmedarif193 @mikuta0407
+/modules/rostests/apitests/msctf/         @ahmedarif193 @mikuta0407
+/modules/rostests/apitests/user32/        @ahmedarif193 @mikuta0407
+/base/applications/notepad/               @ahmedarif193 @mikuta0407
+/subsystems/linux/lxcore/                 @ahmedarif193 @mikuta0407
+
+/drivers/directx/hdgfx/                   @ahmedarif193 @osbre
+/drivers/network/tcpip/                   @ahmedarif193 @osbre
+/drivers/wdm/audio/                       @ahmedarif193 @osbre
+/dll/win32/mmdevapi/                      @ahmedarif193 @lpi @osbre
+/modules/rostests/apitests/mmdevapi/      @ahmedarif193 @osbre
+/dll/win32/mshtml/                        @ahmedarif193 @lpi @osbre
+/modules/rostests/winetests/mshtml/       @ahmedarif193 @osbre
+/dll/win32/jscript/                       @ahmedarif193 @lpi @osbre
+
+/dll/directx/wine/                        @ahmedarif193 @lpi @EarzuChan @osbre @eitan3
+/dll/directx/d2d1/                        @ahmedarif193 @lpi @EarzuChan
+/drivers/directx/softgpu/                 @ahmedarif193 @EarzuChan
+/drivers/directx/dxgkrnl/                 @ahmedarif193 @EarzuChan @eitan3 @mikuta0407 @osbre
+/base/system/dwm/                         @ahmedarif193 @EarzuChan @eitan3
+/modules/rostests/apitests/dcomp/         @ahmedarif193 @EarzuChan
+/modules/rostests/apitests/d3d11/         @ahmedarif193 @eitan3 @EarzuChan

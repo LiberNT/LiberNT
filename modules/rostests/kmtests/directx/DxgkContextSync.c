@@ -403,6 +403,12 @@ DxgkContextSyncTestCreateRollback(VOID)
     ok(!DxgkContextCreateCoreRollbackDestroysMiniport(STATUS_INVALID_PARAMETER), "a refused create must not reach DxgkDdiDestroyContext\n");
     ok(!DxgkContextCreateCoreRollbackDestroysMiniport(STATUS_GRAPHICS_NO_VIDEO_MEMORY), "an out-of-memory create must not reach DxgkDdiDestroyContext\n");
     ok(DxgkContextCreateCoreRollbackDestroysMiniport(STATUS_SUCCESS), "a created context is destroyed through the miniport\n");
+    ok(!DxgkContextCreateCoreCddUsesVirtualAddressing(FALSE, FALSE, TRUE, TRUE, TRUE), "CDD without GpuMmu or IoMmu must use physical context\n");
+    ok(!DxgkContextCreateCoreCddUsesVirtualAddressing(TRUE, FALSE, FALSE, TRUE, TRUE), "CDD without valid GpuMmu caps must use physical context\n");
+    ok(!DxgkContextCreateCoreCddUsesVirtualAddressing(TRUE, FALSE, TRUE, FALSE, TRUE), "CDD without valid page table levels must use physical context\n");
+    ok(!DxgkContextCreateCoreCddUsesVirtualAddressing(TRUE, FALSE, TRUE, TRUE, FALSE), "CDD without an aperture segment for virtual DMA backing must use physical context\n");
+    ok(DxgkContextCreateCoreCddUsesVirtualAddressing(TRUE, FALSE, TRUE, TRUE, TRUE), "CDD with GpuMmu, page tables and aperture segment uses virtual context\n");
+    ok(DxgkContextCreateCoreCddUsesVirtualAddressing(FALSE, TRUE, TRUE, TRUE, TRUE), "CDD with IoMmu, page tables and aperture segment uses virtual context\n");
 }
 
 START_TEST(DxgkContextSync)

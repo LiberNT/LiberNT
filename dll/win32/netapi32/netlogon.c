@@ -271,7 +271,7 @@ DsAddressToSiteNamesW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -530,7 +530,7 @@ DsAddressToSiteNamesExW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -627,7 +627,7 @@ DsDeregisterDnsHostRecordsW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -795,6 +795,9 @@ DsEnumerateDomainTrustsW(
     TRACE("DsEnumerateDomainTrustsW(%s, %x, %p, %p)\n",
           debugstr_w(ServerName), Flags, Domains, DomainCount);
 
+    *Domains = NULL;
+    *DomainCount = 0;
+
     RpcTryExcept
     {
         status = DsrEnumerateDomainTrusts(ServerName,
@@ -808,7 +811,7 @@ DsEnumerateDomainTrustsW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1148,6 +1151,8 @@ DsGetDcNameWithAccountW(
           debugstr_w(DomainName), debugstr_guid(DomainGuid),
           debugstr_w(SiteName), Flags, DomainControllerInfo);
 
+    *DomainControllerInfo = NULL;
+
     RpcTryExcept
     {
         status = DsrGetDcNameEx2((PWSTR)ComputerName,
@@ -1161,9 +1166,13 @@ DsGetDcNameWithAccountW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
+
+    /* FIXME: no domain controller locator runs outside the netlogon service: every domain is reported missing */
+    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
+        status = ERROR_NO_SUCH_DOMAIN;
 
     return status;
 }
@@ -1274,7 +1283,6 @@ DsGetDcSiteCoverageW(
     TRACE("DsGetDcSiteCoverageW(%s, %p, %p)\n",
           debugstr_w(ServerName), EntryCount, SiteNames);
 
-    *EntryCount = 0;
     *SiteNames = NULL;
 
     RpcTryExcept
@@ -1319,7 +1327,7 @@ DsGetDcSiteCoverageW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1350,7 +1358,7 @@ DsGetForestTrustInformationW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1414,6 +1422,8 @@ DsGetSiteNameW(
     TRACE("DsGetSiteNameW(%s, %p)\n",
           debugstr_w(ComputerName), SiteName);
 
+    *SiteName = NULL;
+
     RpcTryExcept
     {
         status = DsrGetSiteName((PWSTR)ComputerName,
@@ -1421,9 +1431,12 @@ DsGetSiteNameW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
+
+    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
+        status = ERROR_NO_SITENAME;
 
     return status;
 }
@@ -1518,7 +1531,7 @@ NetGetAnyDCName(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = I_RpcMapWin32Status(RpcExceptionCode());
+        Status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1594,7 +1607,7 @@ NetLogonGetTimeServiceParentDomain(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = I_RpcMapWin32Status(RpcExceptionCode());
+        Status = RpcExceptionCode();
     }
     RpcEndExcept;
 

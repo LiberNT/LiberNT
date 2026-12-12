@@ -296,6 +296,14 @@ struct strmbase_renderer
     REFERENCE_TIME last_left, avg_duration, avg_pt;
     double avg_rate;
 
+    IQualProp IQualProp_iface;
+    /* Rendering statistics, protected by eos_cs. */
+    int frames_drawn;
+    REFERENCE_TIME first_draw_time, last_draw_time;
+    LONGLONG interval_sum, interval_sq_sum;
+    LONGLONG sync_sum, sync_sq_sum;
+    int sync_count;
+
     const struct strmbase_renderer_ops *ops;
 
     BOOL eos;
@@ -316,6 +324,7 @@ struct strmbase_renderer_ops
     void (*renderer_destroy)(struct strmbase_renderer *iface);
     HRESULT (*renderer_query_interface)(struct strmbase_renderer *iface, REFIID iid, void **out);
     HRESULT (*renderer_pin_query_interface)(struct strmbase_renderer *iface, REFIID iid, void **out);
+    struct strmbase_pin *(*renderer_get_pin)(struct strmbase_renderer *iface, unsigned int index);
 };
 
 void strmbase_renderer_init(struct strmbase_renderer *filter, IUnknown *outer,

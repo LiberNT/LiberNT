@@ -18,6 +18,7 @@ list(APPEND SOURCE
     main.c
     mirror.c
     opentype.c
+    paint.c
     scripts.c
     shape.c
     shapers/arabic.c

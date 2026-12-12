@@ -19,6 +19,9 @@
 
 #include <stdarg.h>
 #include <math.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 
 #define COBJMACROS
 
@@ -93,6 +96,9 @@ typedef struct FormatConverter {
     WICBitmapDitherType dither;
     double alpha_threshold;
     IWICPalette *palette;
+#ifdef __REACTOS__
+    BOOL generic;
+#endif
     CRITICAL_SECTION lock; /* must be held when initialized */
 } FormatConverter;
 
@@ -2253,6 +2259,52 @@ static HRESULT copypixels_to_64bppRGBA(struct FormatConverter *This, const WICRe
     }
 }
 
+static HRESULT copypixels_to_64bppPRGBA(struct FormatConverter *This, const WICRect *prc,
+    UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer, enum pixelformat source_format)
+{
+    HRESULT hr;
+
+    switch (source_format)
+    {
+        case format_64bppPRGBA:
+            if (prc)
+                return IWICBitmapSource_CopyPixels(This->source, prc, cbStride, cbBufferSize, pbBuffer);
+            return S_OK;
+        case format_32bppPBGRA:
+        case format_32bppBGRA:
+        {
+            hr = copypixels_to_64bppRGBA(This, prc, cbStride, cbBufferSize, pbBuffer, source_format);
+            if (SUCCEEDED(hr) && prc)
+            {
+                WORD *dstrow;
+                INT x, y;
+
+                for (y=0; y<prc->Height; y++)
+                {
+                    dstrow = (WORD *)&pbBuffer[cbStride*y];
+                    for (x=0; x<prc->Width; x++)
+                    {
+                        WORD alpha = dstrow[4*x+3];
+
+                        if (alpha != 65535)
+                        {
+                            dstrow[4*x] = (dstrow[4*x] * alpha) / 65536;
+                            dstrow[4*x+1] = (dstrow[4*x+1] * alpha) / 65536;
+                            dstrow[4*x+2] = (dstrow[4*x+2] * alpha) / 65536;
+                        }
+                    }
+                }
+            }
+            return hr;
+        }
+        default:
+        {
+            FIXME("Unimplemented conversion path %d.\n", source_format);
+            return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+        }
+    }
+}
+
 static HRESULT copypixels_to_128bppRGBAFloat(struct FormatConverter *This, const WICRect *prc,
     UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer, enum pixelformat source_format)
 {
@@ -2350,6 +2402,104 @@ static HRESULT copypixels_to_128bppRGBAFloat(struct FormatConverter *This, const
         free(srcdata);
         return hr;
     }
+    case format_64bppPRGBA:
+    {
+        UINT srcstride, srcdatasize;
+        const WORD *srcpixel;
+        const BYTE *srcrow;
+        float *dstpixel;
+        BYTE *srcdata;
+        BYTE *dstrow;
+        INT x, y;
+
+        if (!prc)
+            return S_OK;
+
+        srcstride = 8 * prc->Width;
+        srcdatasize = srcstride * prc->Height;
+
+        srcdata = malloc(srcdatasize);
+        if (!srcdata) return E_OUTOFMEMORY;
+
+        hr = IWICBitmapSource_CopyPixels(This->source, prc, srcstride, srcdatasize, srcdata);
+        if (SUCCEEDED(hr))
+        {
+            srcrow = srcdata;
+            dstrow = pbBuffer;
+            for (y = 0; y < prc->Height; y++)
+            {
+                srcpixel = (WORD *)srcrow;
+                dstpixel= (float *)dstrow;
+                for (x = 0; x < prc->Width; x++)
+                {
+                    float alpha = srcpixel[3];
+                    if (alpha != 0)
+                    {
+                        *dstpixel++ = from_sRGB_component(srcpixel[0] / alpha);
+                        *dstpixel++ = from_sRGB_component(srcpixel[1] / alpha);
+                        *dstpixel++ = from_sRGB_component(srcpixel[2] / alpha);
+                    }
+                    else
+                    {
+                        *dstpixel++ = from_sRGB_component(srcpixel[0] / 65535.0f);
+                        *dstpixel++ = from_sRGB_component(srcpixel[1] / 65535.0f);
+                        *dstpixel++ = from_sRGB_component(srcpixel[2] / 65535.0f);
+                    }
+                    *dstpixel++ = alpha / 65535.0f;
+
+                    srcpixel += 4;
+                }
+                srcrow += srcstride;
+                dstrow += cbStride;
+            }
+        }
+
+        free(srcdata);
+        return hr;
+    }
+    default:
+        FIXME("Unimplemented conversion path %d.\n", source_format);
+        return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+    }
+}
+
+static HRESULT copypixels_to_128bppPRGBAFloat(struct FormatConverter *This, const WICRect *prc,
+    UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer, enum pixelformat source_format)
+{
+    HRESULT hr;
+
+    switch (source_format)
+    {
+    case format_128bppPRGBAFloat:
+        if (prc)
+            return IWICBitmapSource_CopyPixels(This->source, prc, cbStride, cbBufferSize, pbBuffer);
+        return S_OK;
+    case format_64bppPRGBA:
+        {
+            hr = copypixels_to_128bppRGBAFloat(This, prc, cbStride, cbBufferSize, pbBuffer, source_format);
+            if (SUCCEEDED(hr) && prc)
+            {
+                float *dstrow;
+                INT x, y;
+
+                for (y=0; y<prc->Height; y++)
+                {
+                    dstrow = (float *)&pbBuffer[cbStride*y];
+                    for (x=0; x<prc->Width; x++)
+                    {
+                        float alpha = dstrow[4*x+3];
+
+                        if (alpha != 65535)
+                        {
+                            dstrow[4*x] = dstrow[4*x] * alpha;
+                            dstrow[4*x+1] = dstrow[4*x+1] * alpha;
+                            dstrow[4*x+2] = dstrow[4*x+2] * alpha;
+                        }
+                    }
+                }
+            }
+            return hr;
+        }
     default:
         FIXME("Unimplemented conversion path %d.\n", source_format);
         return WINCODEC_ERR_UNSUPPORTEDOPERATION;
@@ -2544,6 +2694,541 @@ static HRESULT copypixels_to_128bppRGBFloat(struct FormatConverter *This, const 
     }
 }
 
+#ifdef __REACTOS__
+static UINT generic_format_bpp(enum pixelformat format)
+{
+    switch (format)
+    {
+    case format_1bppIndexed:
+    case format_BlackWhite:
+        return 1;
+    case format_2bppIndexed:
+    case format_2bppGray:
+        return 2;
+    case format_4bppIndexed:
+    case format_4bppGray:
+        return 4;
+    case format_8bppIndexed:
+    case format_8bppGray:
+    case format_8bppAlpha:
+        return 8;
+    case format_16bppGray:
+    case format_16bppBGR555:
+    case format_16bppBGR565:
+    case format_16bppBGRA5551:
+        return 16;
+    case format_24bppBGR:
+    case format_24bppRGB:
+        return 24;
+    case format_32bppGrayFloat:
+    case format_32bppBGR:
+    case format_32bppRGB:
+    case format_32bppBGRA:
+    case format_32bppRGBA:
+    case format_32bppPBGRA:
+    case format_32bppPRGBA:
+    case format_32bppBGR101010:
+    case format_32bppR10G10B10A2:
+        return 32;
+    case format_48bppRGB:
+    case format_48bppBGR:
+        return 48;
+    case format_64bppRGB:
+    case format_64bppRGBA:
+    case format_64bppBGRA:
+    case format_64bppPRGBA:
+    case format_64bppPBGRA:
+        return 64;
+    case format_96bppRGBFloat:
+        return 96;
+    case format_128bppRGBAFloat:
+    case format_128bppPRGBAFloat:
+    case format_128bppRGBFloat:
+        return 128;
+    default:
+        return 0;
+    }
+}
+
+static BOOL generic_source_format(enum pixelformat format)
+{
+    return generic_format_bpp(format) != 0;
+}
+
+static BOOL generic_dest_format(enum pixelformat format)
+{
+    return generic_format_bpp(format) != 0 && format != format_32bppR10G10B10A2;
+}
+
+static BOOL is_generic_indexed(enum pixelformat format)
+{
+    return format == format_1bppIndexed || format == format_2bppIndexed ||
+           format == format_4bppIndexed || format == format_8bppIndexed;
+}
+
+static BOOL conversion_refused(enum pixelformat src, enum pixelformat dst)
+{
+    if (dst != format_32bppRGB && dst != format_32bppRGBA && dst != format_32bppPRGBA)
+        return FALSE;
+
+    return src == format_32bppCMYK || src == format_48bppRGBHalf || src == format_16bppGrayHalf;
+}
+
+static inline float generic_unorm(UINT value, UINT max)
+{
+    return (float)value / (float)max;
+}
+
+static inline UINT generic_to_unorm(float value, UINT max)
+{
+    if (!(value > 0.0f)) return 0;
+    if (value >= 1.0f) return max;
+    return (UINT)floorf(value * (float)max + 0.5f);
+}
+
+static inline UINT generic_bits(const BYTE *row, UINT x, UINT bpp)
+{
+    UINT bit = x * bpp;
+    return (row[bit / 8] >> (8 - bpp - bit % 8)) & ((1u << bpp) - 1);
+}
+
+static inline void generic_set_bits(BYTE *row, UINT x, UINT bpp, UINT value)
+{
+    UINT bit = x * bpp;
+    UINT shift = 8 - bpp - bit % 8;
+    BYTE mask = (BYTE)(((1u << bpp) - 1) << shift);
+
+    row[bit / 8] = (BYTE)((row[bit / 8] & ~mask) | ((value << shift) & mask));
+}
+
+static inline void generic_unpremultiply(float *px)
+{
+    if (px[3] > 0.0f)
+    {
+        px[0] /= px[3];
+        px[1] /= px[3];
+        px[2] /= px[3];
+    }
+}
+
+static void generic_linear_to_nominal(float *px)
+{
+    px[0] = to_sRGB_component(px[0]);
+    px[1] = to_sRGB_component(px[1]);
+    px[2] = to_sRGB_component(px[2]);
+}
+
+static void generic_decode_row(enum pixelformat format, const BYTE *row, UINT width,
+    const WICColor *colors, UINT color_count, float *out)
+{
+    const WORD *w = (const WORD *)row;
+    const DWORD *d = (const DWORD *)row;
+    const float *f = (const float *)row;
+    UINT x, value;
+
+    for (x = 0; x < width; x++, out += 4)
+    {
+        out[3] = 1.0f;
+
+        switch (format)
+        {
+        case format_1bppIndexed:
+        case format_2bppIndexed:
+        case format_4bppIndexed:
+        case format_8bppIndexed:
+        {
+            WICColor color = 0;
+
+            value = generic_bits(row, x, generic_format_bpp(format));
+            if (value < color_count) color = colors[value];
+            out[0] = generic_unorm((color >> 16) & 0xff, 255);
+            out[1] = generic_unorm((color >> 8) & 0xff, 255);
+            out[2] = generic_unorm(color & 0xff, 255);
+            out[3] = generic_unorm(color >> 24, 255);
+            break;
+        }
+        case format_BlackWhite:
+            out[0] = out[1] = out[2] = (float)generic_bits(row, x, 1);
+            break;
+        case format_2bppGray:
+            out[0] = out[1] = out[2] = generic_unorm(generic_bits(row, x, 2), 3);
+            break;
+        case format_4bppGray:
+            out[0] = out[1] = out[2] = generic_unorm(generic_bits(row, x, 4), 15);
+            break;
+        case format_8bppGray:
+            out[0] = out[1] = out[2] = generic_unorm(row[x], 255);
+            break;
+        case format_16bppGray:
+            out[0] = out[1] = out[2] = generic_unorm(w[x], 65535);
+            break;
+        case format_8bppAlpha:
+            /* FIXME: the color channels of an alpha-only source are taken as black. */
+            out[0] = out[1] = out[2] = 0.0f;
+            out[3] = generic_unorm(row[x], 255);
+            break;
+        case format_16bppBGR555:
+        case format_16bppBGRA5551:
+            out[0] = generic_unorm((w[x] >> 10) & 0x1f, 31);
+            out[1] = generic_unorm((w[x] >> 5) & 0x1f, 31);
+            out[2] = generic_unorm(w[x] & 0x1f, 31);
+            if (format == format_16bppBGRA5551) out[3] = (float)(w[x] >> 15);
+            break;
+        case format_16bppBGR565:
+            out[0] = generic_unorm(w[x] >> 11, 31);
+            out[1] = generic_unorm((w[x] >> 5) & 0x3f, 63);
+            out[2] = generic_unorm(w[x] & 0x1f, 31);
+            break;
+        case format_24bppBGR:
+            out[0] = generic_unorm(row[3 * x + 2], 255);
+            out[1] = generic_unorm(row[3 * x + 1], 255);
+            out[2] = generic_unorm(row[3 * x], 255);
+            break;
+        case format_24bppRGB:
+            out[0] = generic_unorm(row[3 * x], 255);
+            out[1] = generic_unorm(row[3 * x + 1], 255);
+            out[2] = generic_unorm(row[3 * x + 2], 255);
+            break;
+        case format_32bppBGR:
+        case format_32bppBGRA:
+        case format_32bppPBGRA:
+            out[0] = generic_unorm(row[4 * x + 2], 255);
+            out[1] = generic_unorm(row[4 * x + 1], 255);
+            out[2] = generic_unorm(row[4 * x], 255);
+            if (format != format_32bppBGR) out[3] = generic_unorm(row[4 * x + 3], 255);
+            if (format == format_32bppPBGRA) generic_unpremultiply(out);
+            break;
+        case format_32bppRGB:
+        case format_32bppRGBA:
+        case format_32bppPRGBA:
+            out[0] = generic_unorm(row[4 * x], 255);
+            out[1] = generic_unorm(row[4 * x + 1], 255);
+            out[2] = generic_unorm(row[4 * x + 2], 255);
+            if (format != format_32bppRGB) out[3] = generic_unorm(row[4 * x + 3], 255);
+            if (format == format_32bppPRGBA) generic_unpremultiply(out);
+            break;
+        case format_32bppGrayFloat:
+            out[0] = out[1] = out[2] = to_sRGB_component(f[x]);
+            break;
+        case format_32bppBGR101010:
+            out[0] = generic_unorm((d[x] >> 20) & 0x3ff, 1023);
+            out[1] = generic_unorm((d[x] >> 10) & 0x3ff, 1023);
+            out[2] = generic_unorm(d[x] & 0x3ff, 1023);
+            break;
+        case format_32bppR10G10B10A2:
+            out[0] = generic_unorm(d[x] & 0x3ff, 1023);
+            out[1] = generic_unorm((d[x] >> 10) & 0x3ff, 1023);
+            out[2] = generic_unorm((d[x] >> 20) & 0x3ff, 1023);
+            out[3] = generic_unorm(d[x] >> 30, 3);
+            break;
+        case format_48bppRGB:
+            out[0] = generic_unorm(w[3 * x], 65535);
+            out[1] = generic_unorm(w[3 * x + 1], 65535);
+            out[2] = generic_unorm(w[3 * x + 2], 65535);
+            break;
+        case format_48bppBGR:
+            out[0] = generic_unorm(w[3 * x + 2], 65535);
+            out[1] = generic_unorm(w[3 * x + 1], 65535);
+            out[2] = generic_unorm(w[3 * x], 65535);
+            break;
+        case format_64bppRGB:
+        case format_64bppRGBA:
+        case format_64bppPRGBA:
+            out[0] = generic_unorm(w[4 * x], 65535);
+            out[1] = generic_unorm(w[4 * x + 1], 65535);
+            out[2] = generic_unorm(w[4 * x + 2], 65535);
+            if (format != format_64bppRGB) out[3] = generic_unorm(w[4 * x + 3], 65535);
+            if (format == format_64bppPRGBA) generic_unpremultiply(out);
+            break;
+        case format_64bppBGRA:
+        case format_64bppPBGRA:
+            out[0] = generic_unorm(w[4 * x + 2], 65535);
+            out[1] = generic_unorm(w[4 * x + 1], 65535);
+            out[2] = generic_unorm(w[4 * x], 65535);
+            out[3] = generic_unorm(w[4 * x + 3], 65535);
+            if (format == format_64bppPBGRA) generic_unpremultiply(out);
+            break;
+        case format_96bppRGBFloat:
+            out[0] = f[3 * x];
+            out[1] = f[3 * x + 1];
+            out[2] = f[3 * x + 2];
+            generic_linear_to_nominal(out);
+            break;
+        case format_128bppRGBFloat:
+        case format_128bppRGBAFloat:
+        case format_128bppPRGBAFloat:
+            out[0] = f[4 * x];
+            out[1] = f[4 * x + 1];
+            out[2] = f[4 * x + 2];
+            if (format != format_128bppRGBFloat) out[3] = f[4 * x + 3];
+            if (format == format_128bppPRGBAFloat) generic_unpremultiply(out);
+            generic_linear_to_nominal(out);
+            break;
+        default:
+            assert(0);
+            break;
+        }
+    }
+}
+
+static float generic_luminance(const float *px)
+{
+    return to_sRGB_component(px[0] * 0.2126f + px[1] * 0.7152f + px[2] * 0.0722f);
+}
+
+static BYTE generic_gray8(const float *px)
+{
+    float gray = generic_luminance(px);
+
+    if (!(gray > 0.0f)) return 0;
+    if (gray >= 1.0f) return 0xff;
+    return (BYTE)floorf(gray * 255.0f + 0.51f);
+}
+
+static void generic_encode_row(enum pixelformat format, const float *in, UINT width,
+    const WICColor *colors, UINT color_count, BYTE *row)
+{
+    WORD *w = (WORD *)row;
+    DWORD *d = (DWORD *)row;
+    float *f = (float *)row;
+    UINT x;
+
+    for (x = 0; x < width; x++, in += 4)
+    {
+        float a = in[3] > 1.0f ? 1.0f : (in[3] < 0.0f ? 0.0f : in[3]);
+
+        switch (format)
+        {
+        case format_1bppIndexed:
+        case format_2bppIndexed:
+        case format_4bppIndexed:
+        case format_8bppIndexed:
+        {
+            BYTE bgr[3];
+
+            bgr[0] = generic_to_unorm(in[2], 255);
+            bgr[1] = generic_to_unorm(in[1], 255);
+            bgr[2] = generic_to_unorm(in[0], 255);
+            generic_set_bits(row, x, generic_format_bpp(format),
+                color_count ? rgb_to_palette_index(bgr, (WICColor *)colors, color_count) : 0);
+            break;
+        }
+        case format_BlackWhite:
+        {
+            UINT r = generic_to_unorm(in[0], 255), g = generic_to_unorm(in[1], 255), b = generic_to_unorm(in[2], 255);
+
+            generic_set_bits(row, x, 1, (r * 77 + g * 150 + b * 29) >= 128 * 256);
+            break;
+        }
+        case format_2bppGray:
+            generic_set_bits(row, x, 2, generic_gray8(in) >> 6);
+            break;
+        case format_4bppGray:
+            generic_set_bits(row, x, 4, generic_gray8(in) >> 4);
+            break;
+        case format_8bppGray:
+            row[x] = generic_gray8(in);
+            break;
+        case format_16bppGray:
+            w[x] = generic_to_unorm(generic_luminance(in), 65535);
+            break;
+        case format_32bppGrayFloat:
+            f[x] = in[0] * 0.2126f + in[1] * 0.7152f + in[2] * 0.0722f;
+            break;
+        case format_8bppAlpha:
+            row[x] = generic_to_unorm(a, 255);
+            break;
+        case format_16bppBGR555:
+        case format_16bppBGRA5551:
+            w[x] = (generic_to_unorm(in[0], 31) << 10) | (generic_to_unorm(in[1], 31) << 5) | generic_to_unorm(in[2], 31);
+            if (format == format_16bppBGRA5551 && a >= 0.5f) w[x] |= 0x8000;
+            break;
+        case format_16bppBGR565:
+            w[x] = (generic_to_unorm(in[0], 31) << 11) | (generic_to_unorm(in[1], 63) << 5) | generic_to_unorm(in[2], 31);
+            break;
+        case format_24bppBGR:
+            row[3 * x] = generic_to_unorm(in[2], 255);
+            row[3 * x + 1] = generic_to_unorm(in[1], 255);
+            row[3 * x + 2] = generic_to_unorm(in[0], 255);
+            break;
+        case format_24bppRGB:
+            row[3 * x] = generic_to_unorm(in[0], 255);
+            row[3 * x + 1] = generic_to_unorm(in[1], 255);
+            row[3 * x + 2] = generic_to_unorm(in[2], 255);
+            break;
+        case format_32bppBGR:
+        case format_32bppBGRA:
+        case format_32bppPBGRA:
+        {
+            float m = format == format_32bppPBGRA ? a : 1.0f;
+
+            row[4 * x] = generic_to_unorm(in[2] * m, 255);
+            row[4 * x + 1] = generic_to_unorm(in[1] * m, 255);
+            row[4 * x + 2] = generic_to_unorm(in[0] * m, 255);
+            row[4 * x + 3] = format == format_32bppBGR ? 0xff : generic_to_unorm(a, 255);
+            break;
+        }
+        case format_32bppRGB:
+        case format_32bppRGBA:
+        case format_32bppPRGBA:
+        {
+            float m = format == format_32bppPRGBA ? a : 1.0f;
+
+            row[4 * x] = generic_to_unorm(in[0] * m, 255);
+            row[4 * x + 1] = generic_to_unorm(in[1] * m, 255);
+            row[4 * x + 2] = generic_to_unorm(in[2] * m, 255);
+            row[4 * x + 3] = format == format_32bppRGB ? 0xff : generic_to_unorm(a, 255);
+            break;
+        }
+        case format_32bppBGR101010:
+            d[x] = (generic_to_unorm(in[0], 1023) << 20) | (generic_to_unorm(in[1], 1023) << 10) | generic_to_unorm(in[2], 1023);
+            break;
+        case format_48bppRGB:
+            w[3 * x] = generic_to_unorm(in[0], 65535);
+            w[3 * x + 1] = generic_to_unorm(in[1], 65535);
+            w[3 * x + 2] = generic_to_unorm(in[2], 65535);
+            break;
+        case format_48bppBGR:
+            w[3 * x] = generic_to_unorm(in[2], 65535);
+            w[3 * x + 1] = generic_to_unorm(in[1], 65535);
+            w[3 * x + 2] = generic_to_unorm(in[0], 65535);
+            break;
+        case format_64bppRGB:
+        case format_64bppRGBA:
+        case format_64bppPRGBA:
+        {
+            float m = format == format_64bppPRGBA ? a : 1.0f;
+
+            w[4 * x] = generic_to_unorm(in[0] * m, 65535);
+            w[4 * x + 1] = generic_to_unorm(in[1] * m, 65535);
+            w[4 * x + 2] = generic_to_unorm(in[2] * m, 65535);
+            w[4 * x + 3] = format == format_64bppRGB ? 0xffff : generic_to_unorm(a, 65535);
+            break;
+        }
+        case format_64bppBGRA:
+        case format_64bppPBGRA:
+        {
+            float m = format == format_64bppPBGRA ? a : 1.0f;
+
+            w[4 * x] = generic_to_unorm(in[2] * m, 65535);
+            w[4 * x + 1] = generic_to_unorm(in[1] * m, 65535);
+            w[4 * x + 2] = generic_to_unorm(in[0] * m, 65535);
+            w[4 * x + 3] = generic_to_unorm(a, 65535);
+            break;
+        }
+        case format_96bppRGBFloat:
+            f[3 * x] = from_sRGB_component(in[0]);
+            f[3 * x + 1] = from_sRGB_component(in[1]);
+            f[3 * x + 2] = from_sRGB_component(in[2]);
+            break;
+        case format_128bppRGBFloat:
+        case format_128bppRGBAFloat:
+        case format_128bppPRGBAFloat:
+        {
+            float m = format == format_128bppPRGBAFloat ? a : 1.0f;
+
+            f[4 * x] = from_sRGB_component(in[0]) * m;
+            f[4 * x + 1] = from_sRGB_component(in[1]) * m;
+            f[4 * x + 2] = from_sRGB_component(in[2]) * m;
+            f[4 * x + 3] = format == format_128bppRGBFloat ? 1.0f : a;
+            break;
+        }
+        default:
+            assert(0);
+            break;
+        }
+    }
+}
+
+static HRESULT generic_get_colors(IWICBitmapSource *source, IWICPalette *palette,
+    WICColor *colors, UINT *count)
+{
+    IWICPalette *source_palette;
+    HRESULT hr;
+
+    *count = 0;
+
+    if (palette)
+        return IWICPalette_GetColors(palette, 256, colors, count);
+
+    hr = PaletteImpl_Create(&source_palette);
+    if (FAILED(hr)) return hr;
+
+    hr = IWICBitmapSource_CopyPalette(source, source_palette);
+    if (SUCCEEDED(hr))
+        hr = IWICPalette_GetColors(source_palette, 256, colors, count);
+
+    IWICPalette_Release(source_palette);
+    return hr;
+}
+
+static HRESULT copypixels_generic(struct FormatConverter *This, const WICRect *prc,
+    UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
+{
+    enum pixelformat src = This->src_format->format, dst = This->dst_format->format;
+    WICColor src_colors[256], dst_colors[256];
+    UINT src_count = 0, dst_count = 0;
+    UINT src_bpp, dst_bpp, src_stride, y;
+    BYTE *src_data;
+    float *pixels;
+    HRESULT hr;
+
+    assert(generic_source_format(src));
+    assert(generic_dest_format(dst));
+
+    src_bpp = generic_format_bpp(src);
+    dst_bpp = generic_format_bpp(dst);
+
+    if (prc->Width <= 0 || prc->Height <= 0)
+        return E_INVALIDARG;
+    if (cbStride < ((UINT64)dst_bpp * prc->Width + 7) / 8)
+        return E_INVALIDARG;
+    if ((UINT64)cbStride * (prc->Height - 1) + ((UINT64)dst_bpp * prc->Width + 7) / 8 > cbBufferSize)
+        return E_INVALIDARG;
+    if ((UINT64)src_bpp * prc->Width > (UINT64)UINT_MAX - 7)
+        return E_INVALIDARG;
+
+    if (is_generic_indexed(src))
+    {
+        hr = generic_get_colors(This->source, NULL, src_colors, &src_count);
+        if (FAILED(hr)) return hr;
+    }
+
+    if (is_generic_indexed(dst))
+    {
+        if (!This->palette) return WINCODEC_ERR_WRONGSTATE;
+        hr = generic_get_colors(This->source, This->palette, dst_colors, &dst_count);
+        if (FAILED(hr)) return hr;
+    }
+
+    src_stride = (src_bpp * prc->Width + 7) / 8;
+    src_data = malloc(src_stride);
+    pixels = malloc((SIZE_T)prc->Width * 4 * sizeof(float));
+    if (!src_data || !pixels)
+    {
+        free(src_data);
+        free(pixels);
+        return E_OUTOFMEMORY;
+    }
+
+    hr = S_OK;
+    for (y = 0; y < (UINT)prc->Height && SUCCEEDED(hr); y++)
+    {
+        WICRect rc = { prc->X, prc->Y + (INT)y, prc->Width, 1 };
+
+        hr = IWICBitmapSource_CopyPixels(This->source, &rc, src_stride, src_stride, src_data);
+        if (FAILED(hr)) break;
+
+        generic_decode_row(src, src_data, prc->Width, src_colors, src_count, pixels);
+        generic_encode_row(dst, pixels, prc->Width, dst_colors, dst_count, pbBuffer + (SIZE_T)cbStride * y);
+    }
+
+    free(pixels);
+    free(src_data);
+    return hr;
+}
+#endif /* __REACTOS__ */
+
 static const struct pixelformatinfo supported_formats[] = {
     {format_1bppIndexed, &GUID_WICPixelFormat1bppIndexed, copypixels_to_1bppIndexed, TRUE},
     {format_2bppIndexed, &GUID_WICPixelFormat2bppIndexed, NULL, TRUE},
@@ -2574,12 +3259,12 @@ static const struct pixelformatinfo supported_formats[] = {
     {format_48bppBGR, &GUID_WICPixelFormat48bppBGR, NULL},
     {format_64bppRGB, &GUID_WICPixelFormat64bppRGB, NULL},
     {format_64bppBGRA, &GUID_WICPixelFormat64bppBGRA, NULL},
-    {format_64bppPRGBA, &GUID_WICPixelFormat64bppPRGBA, NULL},
+    {format_64bppPRGBA, &GUID_WICPixelFormat64bppPRGBA, copypixels_to_64bppPRGBA},
     {format_64bppPBGRA, &GUID_WICPixelFormat64bppPBGRA, NULL},
     {format_32bppBGR101010, &GUID_WICPixelFormat32bppBGR101010, NULL},
     {format_96bppRGBFloat, &GUID_WICPixelFormat96bppRGBFloat, NULL},
     {format_128bppRGBAFloat, &GUID_WICPixelFormat128bppRGBAFloat, copypixels_to_128bppRGBAFloat },
-    {format_128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat, NULL},
+    {format_128bppPRGBAFloat, &GUID_WICPixelFormat128bppPRGBAFloat, copypixels_to_128bppPRGBAFloat},
     {format_128bppRGBFloat, &GUID_WICPixelFormat128bppRGBFloat, copypixels_to_128bppRGBFloat },
     {format_32bppR10G10B10A2, &GUID_WICPixelFormat32bppR10G10B10A2, NULL},
     {format_48bppRGBHalf, &GUID_WICPixelFormat48bppRGBHalf},
@@ -2731,6 +3416,10 @@ static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
             prc = &rc;
         }
 
+#ifdef __REACTOS__
+        if (This->generic)
+            return copypixels_generic(This, prc, cbStride, cbBufferSize, pbBuffer);
+#endif
         return This->dst_format->copy_function(This, prc, cbStride, cbBufferSize,
             pbBuffer, This->src_format->format);
     }
@@ -2829,7 +3518,19 @@ static HRESULT WINAPI FormatConverter_Initialize(IWICFormatConverter *iface,
         goto end;
     }
 
+#ifdef __REACTOS__
+    This->generic = FALSE;
+    if (!conversion_refused(srcinfo->format, dstinfo->format) &&
+        (!dstinfo->copy_function ||
+         FAILED(dstinfo->copy_function(This, NULL, 0, 0, NULL, srcinfo->format))) &&
+        generic_source_format(srcinfo->format) && generic_dest_format(dstinfo->format))
+        This->generic = TRUE;
+
+    if (!conversion_refused(srcinfo->format, dstinfo->format) &&
+        (dstinfo->copy_function || This->generic))
+#else
     if (dstinfo->copy_function)
+#endif
     {
         IWICBitmapSource_AddRef(source);
         This->src_format = srcinfo;
@@ -2879,6 +3580,22 @@ static HRESULT WINAPI FormatConverter_CanConvert(IWICFormatConverter *iface,
         return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
     }
 
+#ifdef __REACTOS__
+    if (conversion_refused(srcinfo->format, dstinfo->format))
+    {
+        *pfCanConvert = FALSE;
+        return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+    }
+
+    if ((!dstinfo->copy_function ||
+         FAILED(dstinfo->copy_function(This, NULL, 0, 0, NULL, srcinfo->format))) &&
+        generic_source_format(srcinfo->format) && generic_dest_format(dstinfo->format))
+    {
+        *pfCanConvert = TRUE;
+        return S_OK;
+    }
+#endif
+
     if (!dstinfo->copy_function ||
         FAILED(dstinfo->copy_function(This, NULL, 0, 0, NULL, srcinfo->format)))
     {
@@ -2922,6 +3639,9 @@ HRESULT FormatConverter_CreateInstance(REFIID iid, void** ppv)
     This->ref = 1;
     This->source = NULL;
     This->palette = NULL;
+#ifdef __REACTOS__
+    This->generic = FALSE;
+#endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": FormatConverter.lock");
 

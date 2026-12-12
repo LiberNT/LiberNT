@@ -5149,7 +5149,12 @@ static LRESULT CALLBACK EDIT_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     case WM_IME_COMPOSITION:
         EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
         if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
+        {
             EDIT_ImeComposition(hwnd, lParam, es);
+#ifdef __REACTOS__
+            return 0;
+#endif
+        }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
 
     case WM_IME_SELECT:

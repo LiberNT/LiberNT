@@ -519,6 +519,210 @@ void WINAPIV NdrMesProcEncodeDecode(handle_t Handle, const MIDL_STUB_DESC * pStu
         NdrFullPointerXlatFree(pEsMsg->StubMsg.FullPtrXlatTables);
 }
 
+#ifdef __REACTOS__
+#define MES_TYPE_HEADER_DONE 0x01
+#define MES_TYPE_COMMON_HEADER_SIZE 8
+#define MES_TYPE_PRIVATE_HEADER_SIZE 8
+
+static void * __RPC_USER mes_type_alloc(SIZE_T size)
+{
+    return HeapAlloc(GetProcessHeap(), 0, size);
+}
+
+static void __RPC_USER mes_type_free(void *ptr)
+{
+    HeapFree(GetProcessHeap(), 0, ptr);
+}
+
+static void mes_type_init(MIDL_ES_MESSAGE *pEsMsg, RPC_MESSAGE *rpcMsg, const MIDL_STUB_DESC *pStubDesc)
+{
+    memset(&pEsMsg->StubMsg, 0, sizeof(pEsMsg->StubMsg));
+    memset(rpcMsg, 0, sizeof(*rpcMsg));
+    rpcMsg->DataRepresentation = NDR_LOCAL_DATA_REPRESENTATION;
+    pEsMsg->StubMsg.RpcMsg = rpcMsg;
+    pEsMsg->StubMsg.StubDesc = pStubDesc;
+    pEsMsg->StubMsg.IsClient = TRUE;
+    pEsMsg->StubMsg.pfnAllocate = mes_type_alloc;
+    pEsMsg->StubMsg.pfnFree = mes_type_free;
+}
+
+static ULONG mes_type_data_size(MIDL_ES_MESSAGE *pEsMsg, PFORMAT_STRING pFormat, const void *pObject)
+{
+    NDR_BUFFERSIZE sizer = NdrBufferSizer[*pFormat & 127];
+
+    if (!sizer)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+    pEsMsg->StubMsg.BufferLength = 0;
+    sizer(&pEsMsg->StubMsg, (unsigned char *)pObject, pFormat);
+    return (pEsMsg->StubMsg.BufferLength + 7) & ~7;
+}
+
+static ULONG mes_type_header_size(MIDL_ES_MESSAGE *pEsMsg)
+{
+    return (pEsMsg->HandleFlags & MES_TYPE_HEADER_DONE) ? 0 : MES_TYPE_COMMON_HEADER_SIZE;
+}
+
+SIZE_T RPC_ENTRY NdrMesTypeAlignSize2(handle_t Handle, const MIDL_TYPE_PICKLING_INFO *pPicklingInfo,
+    const MIDL_STUB_DESC *pStubDesc, PFORMAT_STRING pFormatString, const void *pObject)
+{
+    MIDL_ES_MESSAGE *pEsMsg = Handle;
+    RPC_MESSAGE rpcMsg;
+
+    TRACE("(%p, %p, %p, %p, %p)\n", Handle, pPicklingInfo, pStubDesc, pFormatString, pObject);
+
+    if (!pEsMsg || pEsMsg->Operation != MES_ENCODE)
+        RpcRaiseException(RPC_S_INVALID_ARG);
+    mes_type_init(pEsMsg, &rpcMsg, pStubDesc);
+    return mes_type_header_size(pEsMsg) + MES_TYPE_PRIVATE_HEADER_SIZE +
+           mes_type_data_size(pEsMsg, pFormatString, pObject);
+}
+
+void RPC_ENTRY NdrMesTypeEncode2(handle_t Handle, const MIDL_TYPE_PICKLING_INFO *pPicklingInfo,
+    const MIDL_STUB_DESC *pStubDesc, PFORMAT_STRING pFormatString, const void *pObject)
+{
+    MIDL_ES_MESSAGE *pEsMsg = Handle;
+    NDR_MARSHALL marshaller = NdrMarshaller[*pFormatString & 127];
+    ULONG header, data, total, offset = pEsMsg ? pEsMsg->IncrDataSize : 0;
+    unsigned char *buffer, *grown;
+    unsigned int allocated;
+    RPC_MESSAGE rpcMsg;
+
+    TRACE("(%p, %p, %p, %p, %p)\n", Handle, pPicklingInfo, pStubDesc, pFormatString, pObject);
+
+    if (!pEsMsg || pEsMsg->Operation != MES_ENCODE || !marshaller)
+        RpcRaiseException(RPC_S_INVALID_ARG);
+    mes_type_init(pEsMsg, &rpcMsg, pStubDesc);
+    header = mes_type_header_size(pEsMsg);
+    data = mes_type_data_size(pEsMsg, pFormatString, pObject);
+    total = header + MES_TYPE_PRIVATE_HEADER_SIZE + data;
+
+    switch (pEsMsg->HandleStyle)
+    {
+    case MES_FIXED_BUFFER_HANDLE:
+        if (offset > pEsMsg->BufferSize || pEsMsg->BufferSize - offset < total)
+            RpcRaiseException(RPC_S_BUFFER_TOO_SMALL);
+        buffer = pEsMsg->Buffer + offset;
+        break;
+    case MES_DYNAMIC_BUFFER_HANDLE:
+        grown = HeapAlloc(GetProcessHeap(), 0, offset + total);
+        if (!grown)
+            RpcRaiseException(RPC_S_OUT_OF_MEMORY);
+        if (offset)
+        {
+            memcpy(grown, *pEsMsg->pDynBuffer, offset);
+            HeapFree(GetProcessHeap(), 0, *pEsMsg->pDynBuffer);
+        }
+        *pEsMsg->pDynBuffer = grown;
+        buffer = grown + offset;
+        break;
+    case MES_INCREMENTAL_HANDLE:
+        allocated = total;
+        buffer = NULL;
+        pEsMsg->Alloc(pEsMsg->UserState, (char **)&buffer, &allocated);
+        if (!buffer || allocated < total)
+            RpcRaiseException(RPC_S_OUT_OF_MEMORY);
+        break;
+    default:
+        RpcRaiseException(RPC_S_INVALID_ARG);
+        return;
+    }
+
+    memset(buffer, 0, total);
+    if (header)
+    {
+        buffer[0] = 1;
+        buffer[1] = NDR_LOCAL_ENDIAN;
+        *(USHORT *)(buffer + 2) = MES_TYPE_COMMON_HEADER_SIZE;
+        *(ULONG *)(buffer + 4) = 0xcccccccc;
+    }
+    *(ULONG *)(buffer + header) = data;
+    pEsMsg->StubMsg.Buffer = pEsMsg->StubMsg.BufferStart = buffer + header + MES_TYPE_PRIVATE_HEADER_SIZE;
+    pEsMsg->StubMsg.BufferEnd = pEsMsg->StubMsg.Buffer + data;
+    pEsMsg->StubMsg.BufferLength = data;
+    rpcMsg.Buffer = pEsMsg->StubMsg.Buffer;
+    rpcMsg.BufferLength = data;
+    marshaller(&pEsMsg->StubMsg, (unsigned char *)pObject, pFormatString);
+
+    if (pEsMsg->HandleStyle == MES_INCREMENTAL_HANDLE)
+        pEsMsg->Write(pEsMsg->UserState, (char *)buffer, total);
+    pEsMsg->HandleFlags |= MES_TYPE_HEADER_DONE;
+    pEsMsg->IncrDataSize = offset + total;
+    if (pEsMsg->pEncodedSize)
+        *pEsMsg->pEncodedSize = pEsMsg->IncrDataSize;
+}
+
+static unsigned char *mes_type_read(MIDL_ES_MESSAGE *pEsMsg, ULONG size)
+{
+    unsigned char *data;
+    unsigned int read;
+
+    if (pEsMsg->HandleStyle == MES_INCREMENTAL_HANDLE)
+    {
+        read = size;
+        data = NULL;
+        pEsMsg->Read(pEsMsg->UserState, (char **)&data, &read);
+        if (!data || read < size)
+            RpcRaiseException(RPC_X_BAD_STUB_DATA);
+        return data;
+    }
+    if (!pEsMsg->Buffer || pEsMsg->BufferSize < size)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+    data = pEsMsg->Buffer;
+    pEsMsg->Buffer += size;
+    pEsMsg->BufferSize -= size;
+    return data;
+}
+
+void RPC_ENTRY NdrMesTypeDecode2(handle_t Handle, const MIDL_TYPE_PICKLING_INFO *pPicklingInfo,
+    const MIDL_STUB_DESC *pStubDesc, PFORMAT_STRING pFormatString, void *pObject)
+{
+    MIDL_ES_MESSAGE *pEsMsg = Handle;
+    NDR_UNMARSHALL unmarshaller = NdrUnmarshaller[*pFormatString & 127];
+    unsigned char *header, *memory = pObject;
+    RPC_MESSAGE rpcMsg;
+    ULONG data;
+
+    TRACE("(%p, %p, %p, %p, %p)\n", Handle, pPicklingInfo, pStubDesc, pFormatString, pObject);
+
+    if (!pEsMsg || pEsMsg->Operation != MES_DECODE || !unmarshaller)
+        RpcRaiseException(RPC_S_INVALID_ARG);
+    mes_type_init(pEsMsg, &rpcMsg, pStubDesc);
+    if (!(pEsMsg->HandleFlags & MES_TYPE_HEADER_DONE))
+    {
+        header = mes_type_read(pEsMsg, MES_TYPE_COMMON_HEADER_SIZE);
+        if (header[0] != 1 || header[1] != NDR_LOCAL_ENDIAN ||
+            *(USHORT *)(header + 2) != MES_TYPE_COMMON_HEADER_SIZE)
+            RpcRaiseException(RPC_X_BAD_STUB_DATA);
+        pEsMsg->HandleFlags |= MES_TYPE_HEADER_DONE;
+    }
+    header = mes_type_read(pEsMsg, MES_TYPE_PRIVATE_HEADER_SIZE);
+    data = *(ULONG *)header;
+    if (data & 7)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+    pEsMsg->StubMsg.Buffer = pEsMsg->StubMsg.BufferStart = mes_type_read(pEsMsg, data);
+    pEsMsg->StubMsg.BufferEnd = pEsMsg->StubMsg.Buffer + data;
+    pEsMsg->StubMsg.BufferLength = data;
+    rpcMsg.Buffer = pEsMsg->StubMsg.Buffer;
+    rpcMsg.BufferLength = data;
+    unmarshaller(&pEsMsg->StubMsg, &memory, pFormatString, FALSE);
+}
+
+void RPC_ENTRY NdrMesTypeFree2(handle_t Handle, const MIDL_TYPE_PICKLING_INFO *pPicklingInfo,
+    const MIDL_STUB_DESC *pStubDesc, PFORMAT_STRING pFormatString, void *pObject)
+{
+    MIDL_ES_MESSAGE *pEsMsg = Handle;
+    NDR_FREE freer = NdrFreer[*pFormatString & 127];
+    RPC_MESSAGE rpcMsg;
+
+    TRACE("(%p, %p, %p, %p, %p)\n", Handle, pPicklingInfo, pStubDesc, pFormatString, pObject);
+
+    if (!pEsMsg)
+        RpcRaiseException(RPC_S_INVALID_ARG);
+    mes_type_init(pEsMsg, &rpcMsg, pStubDesc);
+    if (freer)
+        freer(&pEsMsg->StubMsg, pObject, pFormatString);
+}
+#else
 void RPC_ENTRY NdrMesTypeDecode2(handle_t Handle, const MIDL_TYPE_PICKLING_INFO *pPicklingInfo,
     const MIDL_STUB_DESC *pStubDesc, PFORMAT_STRING pFormatString, void *pObject)
 {
@@ -536,3 +740,4 @@ void RPC_ENTRY NdrMesTypeFree2(handle_t Handle, const MIDL_TYPE_PICKLING_INFO *p
 {
     FIXME("(%p, %p, %p, %p, %p)\n", Handle, pPicklingInfo, pStubDesc, pFormatString, pObject);
 }
+#endif

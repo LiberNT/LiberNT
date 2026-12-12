@@ -126,6 +126,15 @@ static VOID TestPinning(VOID)
     { NTSTATUS Observed = DxgkVidPnCorePinMode(&ModeSet, 0xFFFFFFFFUL); ok_eq_hex(Observed, STATUS_INVALID_PARAMETER); }
 }
 
+static VOID TestSharedShadowAction(VOID)
+{
+    ok_eq_int(DxgkVidPnCoreSharedShadowAction(FALSE, FALSE, FALSE), DxgkSharedShadowCreate);
+    ok_eq_int(DxgkVidPnCoreSharedShadowAction(TRUE, FALSE, TRUE), DxgkSharedShadowCreate);
+    ok_eq_int(DxgkVidPnCoreSharedShadowAction(TRUE, FALSE, FALSE), DxgkSharedShadowCreate);
+    ok_eq_int(DxgkVidPnCoreSharedShadowAction(TRUE, TRUE, TRUE), DxgkSharedShadowReuse);
+    ok_eq_int(DxgkVidPnCoreSharedShadowAction(TRUE, TRUE, FALSE), DxgkSharedShadowMakeResident);
+}
+
 static VOID TestDesktopSurfaceFormat(VOID)
 {
     ok_eq_int(DxgkVidPnCoreDesktopSurfaceFormat(D3DDDIFMT_A8R8G8B8), D3DDDIFMT_A8R8G8B8);
@@ -140,6 +149,7 @@ START_TEST(DxgkVidPnModeSet)
     TestModeSet();
     TestPinning();
     TestDesktopSurfaceFormat();
+    TestSharedShadowAction();
 }
 
 /* EOF */

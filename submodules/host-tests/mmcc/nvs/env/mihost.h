@@ -206,6 +206,10 @@ static inline PVOID MiHostAllocate(SIZE_T Bytes)
 #define MI_ATOMIC_AND32(v, m)           __sync_fetch_and_and((v), (LONG)(m))
 static inline __attribute__((no_sanitize("thread"))) ULONG64 MiHostPeek(const void *Value, SIZE_T Size)
 {
+    if (Size == 1)
+        return *(const volatile UCHAR *)Value;
+    if (Size == 2)
+        return *(const volatile USHORT *)Value;
     return (Size == 8) ? *(const volatile ULONG64 *)Value : *(const volatile ULONG *)Value;
 }
 

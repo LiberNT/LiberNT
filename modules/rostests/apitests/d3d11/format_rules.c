@@ -89,7 +89,9 @@ START_TEST(format_rules)
         hr = Support2(device, DXGI_FORMAT_BC1_UNORM, &support2);
         ok(hr == S_OK && (support2 & D3D11_FORMAT_SUPPORT2_SHAREABLE), "BC1_UNORM: %#lx, %#x\n", hr, support2);
         hr = Support2(device, DXGI_FORMAT_BC7_UNORM, &support2);
-        ok(SUCCEEDED(hr) && !(support2 & D3D11_FORMAT_SUPPORT2_SHAREABLE), "BC7_UNORM: %#lx, %#x\n", hr, support2);
+        /* Without tiled resources BC7 has no second support flag, and the query fails. */
+        ok((hr == S_OK || (hr == E_FAIL && !support2)) && !(support2 & D3D11_FORMAT_SUPPORT2_SHAREABLE),
+           "BC7_UNORM: %#lx, %#x\n", hr, support2);
     }
     else
         skip("the device does not share textures\n");

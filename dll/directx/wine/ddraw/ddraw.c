@@ -419,6 +419,8 @@ static void ddraw_destroy_swapchain(struct ddraw *ddraw)
 static void ddraw_destroy(struct ddraw *This)
 {
     struct d3d_device *device;
+
+    This->flags |= DDRAW_DESTROYING;
     IDirectDraw7_SetCooperativeLevel(&This->IDirectDraw7_iface, NULL, DDSCL_NORMAL);
     IDirectDraw7_RestoreDisplayMode(&This->IDirectDraw7_iface);
 
@@ -952,7 +954,7 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
         ddraw_destroy_swapchain(ddraw);
     }
 
-    if (FAILED(hr = ddraw_create_swapchain(ddraw, window, cooplevel)))
+    if (!(ddraw->flags & DDRAW_DESTROYING) && FAILED(hr = ddraw_create_swapchain(ddraw, window, cooplevel)))
         ERR("Failed to create swapchain, hr %#lx.\n", hr);
 
     if (restore_state)

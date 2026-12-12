@@ -272,6 +272,7 @@ static const TEST_ENTRY Tests[] =
     { "bcb", TestBcb },
     { "ntpin", TestNtPin },
     { "ntcopy", TestNtCopy },
+    { "throttle", TestNtCanIWrite },
     { "ntlayout", TestNtLayout },
     { "readahead", TestReadAhead },
     { "coherency", TestCoherency },

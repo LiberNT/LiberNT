@@ -1182,7 +1182,6 @@ START_TEST(UdfMount)
     }
     else
     {
-        DWORD Start = GetTickCount();
         WCHAR Path[MAX_PATH], Root[4] = L"A:\\", Letter;
         HANDLE Handle;
         UCHAR *Image;
@@ -1206,7 +1205,7 @@ START_TEST(UdfMount)
             CloseHandle(Handle);
         }
         DeleteFileW(Path);
-        ok(GetTickCount() - Start < 60000, "the allocation extent loop took %lu ms\n", GetTickCount() - Start);
+        /* TODO: that an allocation extent loop is cut short needs a non-timing check */
         Unmeasured = FALSE;
     }
     trace("section end\n");

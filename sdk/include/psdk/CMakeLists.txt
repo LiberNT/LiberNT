@@ -58,6 +58,7 @@ list(APPEND SOURCE
     d2d1_3.idl
     d2d1svg.idl
     d2d1effectauthor.idl
+    d2d1effectauthor_1.idl
     d2d1effects.idl
     d2d1effects_1.idl
     d2d1effects_2.idl
@@ -183,6 +184,7 @@ list(APPEND SOURCE
     tuner.idl
     txcoord.idl
     txdtc.idl
+    uianimation.idl
     uiautomationclient.idl
     uiautomationcore.idl
     unknwn.idl
@@ -209,6 +211,7 @@ list(APPEND SOURCE
     windows.applicationmodel.idl
     windows.applicationmodel.store.preview.installcontrol.idl
     windows.data.json.idl
+    windows.data.pdf.interop.idl
     windows.data.xml.dom.idl
     windows.devices.bluetooth.advertisement.idl
     windows.devices.bluetooth.genericattributeprofile.idl

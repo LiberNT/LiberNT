@@ -905,6 +905,7 @@ SdBusHardwareAttach(
     static const PCWSTR StarfiveJh7110Ids[] = { L"starfive_jh7110-mmc" };
     static const PCWSTR Bcm2835SdHostIds[] = { L"BCM2855", L"brcm_bcm2835-sdhost" };
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
+    static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
     PDEVICE_OBJECT Pdo;
@@ -964,6 +965,13 @@ SdBusHardwareAttach(
         {
             DPRINT("SdBusHardwareAttach: BCM2847 hardware ops attached\n");
         }
+        return STATUS_SUCCESS;
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, Bcm2711Emmc2Ids, RTL_NUMBER_OF(Bcm2711Emmc2Ids)))
+    {
+        ASSERT(!FdoExtension->PciDevice);
+        FdoExtension->Adma2ViaAdapter = TRUE;
         return STATUS_SUCCESS;
     }
 

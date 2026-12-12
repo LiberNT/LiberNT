@@ -147,15 +147,24 @@ NtfsGetDeviceInfo(PVolumeContextBlock VolCB,
     return STATUS_SUCCESS;
 }
 
+typedef struct _NTFS_ALLOCATION_RESERVES
+{
+    ULONGLONG Total;
+    ULONGLONG Storage;
+} NTFS_ALLOCATION_RESERVES, *PNTFS_ALLOCATION_RESERVES;
+
 static
 NTSTATUS
 NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
                 PFILE_FS_SIZE_INFORMATION Buffer,
-                PULONG Length)
+                PULONG Length,
+                _Out_opt_ PNTFS_ALLOCATION_RESERVES Reserves)
 {
     PVolumeContextBlock VolCB = (PVolumeContextBlock)DeviceObject->DeviceExtension;
     PNtfsVolume DiskVolume;
-    ULONGLONG Reserved;
+    LARGE_INTEGER FreeClusters;
+    ULONGLONG Reserved, StorageReserve;
+    NTSTATUS Status;
 
     if (*Length < sizeof(FILE_FS_SIZE_INFORMATION))
         return STATUS_BUFFER_OVERFLOW;
@@ -167,15 +176,23 @@ NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    NtfsVolumeGetFreeClusters(DiskVolume, &Buffer->AvailableAllocationUnits);
+    Status = NtfsVolumeGetFreeClusters(DiskVolume, &FreeClusters);
     Buffer->TotalAllocationUnits.QuadPart = NtfsVolumeGetClustersInVolume(DiskVolume);
-    Reserved = NtfsVolumeGetReservedClusters(DiskVolume);
+    Reserved = NtfsVolumeGetReservedClustersEx(DiskVolume, &StorageReserve);
     NtfsReleaseMetadata(VolCB);
-    Buffer->AvailableAllocationUnits.QuadPart =
-        (ULONGLONG)Buffer->AvailableAllocationUnits.QuadPart > Reserved
-        ? (LONGLONG)((ULONGLONG)Buffer->AvailableAllocationUnits.QuadPart - Reserved)
-        : 0;
     KeLeaveCriticalRegion();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (FreeClusters.QuadPart < 0 || FreeClusters.QuadPart > Buffer->TotalAllocationUnits.QuadPart)
+        return STATUS_FILE_CORRUPT_ERROR;
+
+    Reserved = min(Reserved, (ULONGLONG)FreeClusters.QuadPart);
+    Buffer->AvailableAllocationUnits.QuadPart = FreeClusters.QuadPart - (LONGLONG)Reserved;
+    if (Reserves)
+    {
+        Reserves->Total = Reserved;
+        Reserves->Storage = min(Reserved, StorageReserve);
+    }
     Buffer->SectorsPerAllocationUnit = NtfsVolumeGetSectorsPerCluster(DiskVolume);
     Buffer->BytesPerSector = NtfsVolumeGetBytesPerSector(DiskVolume);
 
@@ -197,7 +214,7 @@ NtfsGetFullSizeInfo(PDEVICE_OBJECT DeviceObject,
     if (*Length < sizeof(FILE_FS_FULL_SIZE_INFORMATION))
         return STATUS_BUFFER_OVERFLOW;
 
-    Status = NtfsGetSizeInfo(DeviceObject, &SizeInfo, &SizeLength);
+    Status = NtfsGetSizeInfo(DeviceObject, &SizeInfo, &SizeLength, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -209,6 +226,45 @@ NtfsGetFullSizeInfo(PDEVICE_OBJECT DeviceObject,
 
     *Length -= sizeof(FILE_FS_FULL_SIZE_INFORMATION);
 
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NtfsGetFullSizeInfoEx(PDEVICE_OBJECT DeviceObject,
+                      PFILE_FS_FULL_SIZE_INFORMATION_EX Buffer,
+                      PULONG Length)
+{
+    FILE_FS_FULL_SIZE_INFORMATION_EX Info;
+    FILE_FS_SIZE_INFORMATION SizeInfo;
+    ULONG SizeLength = sizeof(SizeInfo);
+    NTFS_ALLOCATION_RESERVES Reserves;
+    NTSTATUS Status;
+
+    Status = NtfsGetSizeInfo(DeviceObject, &SizeInfo, &SizeLength, &Reserves);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.ActualTotalAllocationUnits = SizeInfo.TotalAllocationUnits.QuadPart;
+    Info.ActualAvailableAllocationUnits = SizeInfo.AvailableAllocationUnits.QuadPart;
+    Info.CallerTotalAllocationUnits = Info.ActualTotalAllocationUnits;
+    Info.CallerAvailableAllocationUnits = Info.ActualAvailableAllocationUnits;
+    Info.UsedAllocationUnits = Info.ActualTotalAllocationUnits - Info.ActualAvailableAllocationUnits - Reserves.Total;
+    Info.TotalReservedAllocationUnits = Reserves.Total;
+    Info.VolumeStorageReserveAllocationUnits = Reserves.Storage;
+    Info.SectorsPerAllocationUnit = SizeInfo.SectorsPerAllocationUnit;
+    Info.BytesPerSector = SizeInfo.BytesPerSector;
+
+    if (*Length < sizeof(Info))
+    {
+        RtlCopyMemory(Buffer, &Info, *Length);
+        *Length = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    RtlCopyMemory(Buffer, &Info, sizeof(Info));
+    *Length -= sizeof(Info);
     return STATUS_SUCCESS;
 }
 
@@ -347,7 +403,7 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         case FileFsSizeInformation:
             Status = NtfsGetSizeInfo(VolumeDeviceObject,
                                      (PFILE_FS_SIZE_INFORMATION)SystemBuffer,
-                                     &BufferLength);
+                                     &BufferLength, NULL);
             break;
         case FileFsAttributeInformation:
             Status = NtfsGetAttributeInfo(VolCB->DiskVolume,
@@ -358,6 +414,11 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Status = NtfsGetFullSizeInfo(VolumeDeviceObject,
                                          (PFILE_FS_FULL_SIZE_INFORMATION)SystemBuffer,
                                          &BufferLength);
+            break;
+        case FileFsFullSizeInformationEx:
+            Status = NtfsGetFullSizeInfoEx(VolumeDeviceObject,
+                                           (PFILE_FS_FULL_SIZE_INFORMATION_EX)SystemBuffer,
+                                           &BufferLength);
             break;
         case FileFsDeviceInformation:
             Status = NtfsGetDeviceInfo(VolCB,

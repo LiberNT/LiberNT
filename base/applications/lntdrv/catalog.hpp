@@ -20,6 +20,13 @@
 namespace lntdrv
 {
 
+struct CatalogFile
+{
+    std::wstring Url;
+    std::wstring FileName;
+    std::vector<BYTE> Sha1;
+};
+
 struct CatalogUpdate
 {
     std::wstring Id;
@@ -35,20 +42,17 @@ struct CatalogUpdate
     std::wstring DriverVersion;
     std::vector<std::wstring> HardwareIds;
     std::wstring Query;
+    std::wstring Revision;  /* Windows Update revision of the update; empty for a catalog update */
+    std::vector<CatalogFile> Files;
     int Fit = 1;
     int Match = 0;      /* HardwareIdMatch of the device it was found for */
     bool Detailed = false;
 };
 
-struct CatalogFile
-{
-    std::wstring Url;
-    std::wstring FileName;
-    std::vector<BYTE> Sha1;
-};
-
 struct SystemTarget
 {
+    ULONG Major = 0;
+    ULONG Minor = 0;
     ULONG Build = 0;
     bool Server = false;
 };
@@ -57,6 +61,8 @@ struct SearchPlan
 {
     std::vector<std::wstring> Terms;
     std::vector<std::wstring> Ids;
+    std::vector<std::wstring> HardwareIds;
+    std::vector<std::wstring> CompatibleIds;
     std::vector<CatalogUpdate> Updates;
     std::wstring OtherArchitectures;
     std::wstring OtherModel;
@@ -72,6 +78,9 @@ struct SearchPlan
     bool Rows = false;
     bool Fits = false;
     bool Supported = false;
+    size_t OtherMakers = 0;
+    size_t Unfit = 0;
+    bool Offered = false;
 };
 
 class ProgressCallback
@@ -106,8 +115,10 @@ public:
     DWORD QueryDetails(CatalogUpdate &update);
     DWORD QueryAllDetails(std::vector<CatalogUpdate> &updates);
     DWORD Advance(SearchPlan &plan);
-    DWORD FindUpdates(const std::vector<std::wstring> &queries, std::vector<CatalogUpdate> &updates);
+    DWORD FindUpdates(const SearchPlan &seed, std::vector<CatalogUpdate> &updates);
     DWORD QueryFiles(const std::wstring &id, std::vector<CatalogFile> &files);
+    DWORD QueryFiles(const CatalogUpdate &update, std::vector<CatalogFile> &files);
+    DWORD QueryOffers(SearchPlan &plan);
     DWORD Download(const CatalogFile &file, const std::wstring &path, ProgressCallback *progress);
     const std::wstring &OtherArchitectures() const;
     const std::wstring &OtherModel() const;
@@ -140,9 +151,13 @@ private:
     DWORD NextTerm(SearchPlan &plan) const;
     DWORD LockSearches(bool &locked);
     DWORD WaitThrottle(ULONGLONG delay);
-    DWORD SendOnce(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink, DWORD &status);
-    DWORD Send(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink);
-    DWORD Fetch(LPCWSTR verb, const std::wstring &url, const std::string &body, std::string &text);
+    DWORD SendOnce(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink, DWORD &status,
+                   LPCWSTR headers);
+    DWORD Send(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink, LPCWSTR headers = NULL);
+    DWORD Fetch(LPCWSTR verb, const std::wstring &url, const std::string &body, std::string &text,
+                LPCWSTR headers = NULL);
+    DWORD CallService(const std::wstring &url, const char *action, const std::string &body, std::string &text);
+    DWORD OpenServiceSession();
     DWORD OpenRequest(LPCWSTR verb, const std::wstring &url, HINTERNET &connection, HINTERNET &request);
     DWORD QuerySize(const std::wstring &url, ULONGLONG &size, bool &ranges);
     DWORD FetchRange(Segment &segment, HANDLE file, DWORD &status);
@@ -159,6 +174,7 @@ private:
     std::wstring m_OtherModel;
     ThrottleCallback *m_Throttle;
     HANDLE m_Lock;
+    std::string m_Cookie;
     unsigned m_Searches;
     unsigned m_DetailWorkers;
     bool m_Wait;
@@ -170,6 +186,9 @@ DWORD ParseResults(const std::string &html, const std::wstring &query, std::vect
 std::wstring EncodeSearchPage(const std::vector<CatalogUpdate> &updates, bool last, ULONGLONG time);
 bool DecodeSearchPage(const std::wstring &text, const std::wstring &query, ULONGLONG now,
                       std::vector<CatalogUpdate> &updates, bool &last);
+std::string XmlText(const std::string &xml);
+DWORD ParseUpdateOffers(const std::string &xml, std::vector<CatalogUpdate> &updates);
+DWORD ParseFileLocations(const std::string &xml, const CatalogUpdate &update, std::vector<CatalogFile> &files);
 void UseDriverVersion(CatalogUpdate &update);
 std::wstring HardwareIdCore(const std::wstring &id);
 std::wstring OfferedName(const CatalogUpdate &update);
@@ -177,6 +196,10 @@ std::vector<std::wstring> CatalogNarrowerTerms(const std::wstring &term, const s
 std::vector<std::wstring> CatalogSearchTerms(const std::vector<std::wstring> &ids);
 bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 int HardwareIdMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
+bool IsUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId);
+DWORD RememberUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId);
+DWORD RememberUnfitMatch(HKEY root, const std::wstring &matchingId, const std::wstring &hardwareId);
+bool IsUnfitOffer(HKEY root, const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 void RankUpdates(std::vector<CatalogUpdate> &updates);
 std::vector<std::pair<ULONGLONG, ULONGLONG>> DownloadRanges(ULONGLONG size);
 ULONGLONG ThrottleDelay(ULONGLONG windowStart, ULONGLONG now);

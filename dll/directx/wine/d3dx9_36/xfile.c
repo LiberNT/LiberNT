@@ -292,14 +292,81 @@ static const ID3DXFileDataVtbl d3dx9_file_data_vtbl =
     d3dx9_file_data_GetChild,
 };
 
-static HRESULT d3dx9_file_data_create(IDirectXFileObject *dxfile_object, ID3DXFileData **ret_iface)
+struct d3dx9_file_data_list
 {
-    struct d3dx9_file_data *object;
+    struct d3dx9_file_data **objects;
+    unsigned int count, size;
+};
+
+static BOOL d3dx9_file_data_is_object(IDirectXFileData *data, IDirectXFileData *target)
+{
+    DWORD data_size, target_size;
+    void *data_ptr, *target_ptr;
+    const GUID *data_type, *target_type;
+
+    if (FAILED(IDirectXFileData_GetData(data, NULL, &data_size, &data_ptr))
+            || FAILED(IDirectXFileData_GetData(target, NULL, &target_size, &target_ptr))
+            || FAILED(IDirectXFileData_GetType(data, &data_type))
+            || FAILED(IDirectXFileData_GetType(target, &target_type)))
+        return FALSE;
+    return data_ptr == target_ptr && data_size == target_size && IsEqualGUID(data_type, target_type);
+}
+
+static struct d3dx9_file_data *d3dx9_file_data_list_find(const struct d3dx9_file_data_list *list,
+        IDirectXFileData *target)
+{
+    unsigned int i;
+
+    for (i = 0; i < list->count; ++i)
+    {
+        if (d3dx9_file_data_is_object(list->objects[i]->dxfile_data, target))
+            return list->objects[i];
+    }
+    return NULL;
+}
+
+static void d3dx9_file_data_list_add(struct d3dx9_file_data_list *list, struct d3dx9_file_data *object)
+{
+    struct d3dx9_file_data **objects;
+    unsigned int size;
+
+    if (list->count == list->size)
+    {
+        size = list->size ? list->size * 2 : 16;
+        if (!(objects = realloc(list->objects, size * sizeof(*objects))))
+            return;
+        list->objects = objects;
+        list->size = size;
+    }
+    list->objects[list->count++] = object;
+}
+
+static HRESULT d3dx9_file_data_share_children(struct d3dx9_file_data *object, const struct d3dx9_file_data *target)
+{
+    unsigned int i;
+
+    if (!target->child_count)
+        return S_OK;
+    if (!(object->children = malloc(target->child_count * sizeof(*object->children))))
+        return E_OUTOFMEMORY;
+    for (i = 0; i < target->child_count; ++i)
+    {
+        object->children[i] = target->children[i];
+        object->children[i]->lpVtbl->AddRef(object->children[i]);
+    }
+    object->child_count = target->child_count;
+    return S_OK;
+}
+
+static HRESULT d3dx9_file_data_create(IDirectXFileObject *dxfile_object, struct d3dx9_file_data_list *list,
+        ID3DXFileData **ret_iface)
+{
+    struct d3dx9_file_data *object, *target = NULL;
     IDirectXFileObject *data_object;
     unsigned int children_array_size = 0;
     HRESULT ret;
 
-    TRACE("dxfile_object %p, ret_iface %p.\n", dxfile_object, ret_iface);
+    TRACE("dxfile_object %p, list %p, ret_iface %p.\n", dxfile_object, list, ret_iface);
 
     *ret_iface = NULL;
 
@@ -326,6 +393,8 @@ static HRESULT d3dx9_file_data_create(IDirectXFileObject *dxfile_object, ID3DXFi
                 return E_FAIL;
             }
             object->reference = TRUE;
+            /* FIXME: a reference to an object declared later still enumerates one level of children. */
+            target = d3dx9_file_data_list_find(list, object->dxfile_data);
         }
         else
         {
@@ -333,6 +402,18 @@ static HRESULT d3dx9_file_data_create(IDirectXFileObject *dxfile_object, ID3DXFi
             free(object);
             return E_FAIL;
         }
+    }
+
+    /* A resolved reference only enumerates one level of children: reuse the target's tree. */
+    if (target)
+    {
+        if (FAILED(ret = d3dx9_file_data_share_children(object, target)))
+        {
+            (&object->ID3DXFileData_iface)->lpVtbl->Release(&object->ID3DXFileData_iface);
+            return ret;
+        }
+        *ret_iface = &object->ID3DXFileData_iface;
+        return S_OK;
     }
 
     while (SUCCEEDED(ret = IDirectXFileData_GetNextObject(object->dxfile_data, &data_object)))
@@ -350,7 +431,7 @@ static HRESULT d3dx9_file_data_create(IDirectXFileObject *dxfile_object, ID3DXFi
             }
             object->children = new_children;
         }
-        ret = d3dx9_file_data_create(data_object, &object->children[object->child_count]);
+        ret = d3dx9_file_data_create(data_object, list, &object->children[object->child_count]);
         IUnknown_Release(data_object);
         if (FAILED(ret))
             break;
@@ -372,6 +453,8 @@ static HRESULT d3dx9_file_data_create(IDirectXFileObject *dxfile_object, ID3DXFi
 
     TRACE("Found %u children.\n", object->child_count);
 
+    if (!object->reference)
+        d3dx9_file_data_list_add(list, object);
     *ret_iface = &object->ID3DXFileData_iface;
 
     return S_OK;
@@ -546,6 +629,7 @@ static HRESULT WINAPI d3dx9_file_CreateEnumObject(ID3DXFile *iface, const void *
     DXFILELOADOPTIONS dxfile_options;
     DXFILELOADRESOURCE dxfile_resource;
     DXFILELOADMEMORY dxfile_memory;
+    struct d3dx9_file_data_list list = {0};
     IDirectXFileData *data_object;
     unsigned children_array_size = 0;
     HRESULT ret;
@@ -618,7 +702,7 @@ static HRESULT WINAPI d3dx9_file_CreateEnumObject(ID3DXFile *iface, const void *
             }
             object->children = new_children;
         }
-        ret = d3dx9_file_data_create((IDirectXFileObject*)data_object,
+        ret = d3dx9_file_data_create((IDirectXFileObject*)data_object, &list,
                 &object->children[object->child_count]);
         IUnknown_Release(data_object);
         if (FAILED(ret))
@@ -635,6 +719,7 @@ static HRESULT WINAPI d3dx9_file_CreateEnumObject(ID3DXFile *iface, const void *
     }
 
     IDirectXFileEnumObject_Release(dxfile_enum_object);
+    free(list.objects);
 
     if (ret != DXFILEERR_NOMOREOBJECTS)
         WARN("Cannot get all top level data objects\n");

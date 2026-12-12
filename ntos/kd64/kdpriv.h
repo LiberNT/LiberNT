@@ -303,6 +303,11 @@ KdpSetFilterState(
 
 VOID
 NTAPI
+KdpLogPrintMessage(
+    _In_ const STRING *String);
+
+VOID
+NTAPI
 KdpAcquireLock(
     _In_ PKSPIN_LOCK SpinLock,
     _Out_ PKIRQL OldIrql);

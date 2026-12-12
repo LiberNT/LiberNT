@@ -208,6 +208,8 @@ typedef DWORD (WINAPI *QUERYREMOTEFONTS) (DWORD,DWORD,DWORD);
 
 extern CLOSEPRINTER fpClosePrinter;
 extern OPENPRINTERW fpOpenPrinterW;
+extern DOCUMENTPROPERTIESW fpDocumentPropertiesW;
+extern GETPRINTERDRIVERW fpGetPrinterDriverW;
 extern HANDLE hProcessHeap;
 
 /* FUNCTIONS *****************************************************************/
@@ -401,6 +403,20 @@ HGDIOBJ FASTCALL hGetPEBHandle(HANDLECACHETYPE,COLORREF);
 int FASTCALL DocumentEventEx(PVOID,HANDLE,HDC,int,ULONG,PVOID,ULONG,PVOID);
 BOOL FASTCALL EndPagePrinterEx(PVOID,HANDLE);
 BOOL FASTCALL LoadTheSpoolerDrv(VOID);
+
+HDC
+WINAPI
+UMPD_hCreatePrinterDC(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_opt_ LPCWSTR pwszOutput,
+    _In_opt_ PDEVMODEW pdmInit,
+    _In_ ULONG iType);
+
+BOOL
+WINAPI
+UMPD_bDeletePrinterDC(
+    _In_ HDC hdc,
+    _In_ PLDC pldc);
 
 FORCEINLINE
 PVOID
@@ -888,6 +904,7 @@ extern BOOL EMFDC_SetDIBitsToDevice( LDC *dc_attr, INT x_dest, INT y_dest, DWORD
 extern BOOL EMFDC_SetLayout( LDC *dc_attr, DWORD layout ) DECLSPEC_HIDDEN;
 extern BOOL EMFDC_SetMapMode( LDC *dc_attr, INT mode ) DECLSPEC_HIDDEN;
 extern BOOL EMFDC_SetICMMode( LDC *dc_attr, DWORD mode ) DECLSPEC_HIDDEN;
+extern BOOL EMFDC_SetMiterLimit( LDC *dc_attr, FLOAT limit ) DECLSPEC_HIDDEN;
 extern BOOL EMFDC_SetMapperFlags( LDC *dc_attr, DWORD flags ) DECLSPEC_HIDDEN;
 extern BOOL EMFDC_SetPixel( LDC *dc_attr, INT x, INT y, COLORREF color ) DECLSPEC_HIDDEN;
 extern BOOL EMFDC_SetPolyFillMode( LDC *dc_attr, INT mode ) DECLSPEC_HIDDEN;

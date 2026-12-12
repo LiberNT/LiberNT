@@ -1,0 +1,41 @@
+; LNTPRINT.INF
+
+; Installation of the LiberNT Print to File printer driver.
+
+[Version]
+Signature = "$Windows NT$"
+Class     = Printer
+ClassGUID = {4D36E979-E325-11CE-BFC1-08002BE10318}
+Provider  = %LiberNT%
+DriverVer = 12/08/2026,1.0.0.0
+
+[Manufacturer]
+%LiberNT% = LiberNT
+
+[LiberNT]
+"LiberNT Print to File" = LNTFILE
+
+[LNTFILE]
+CopyFiles       = LNTFILE_Files
+DriverFile      = lntfile.dll
+ConfigFile      = lntfileui.dll
+DataFile        = lntfile.dll
+DefaultDataType = RAW
+
+[LNTFILE_Files]
+lntfile.dll
+lntfileui.dll
+
+[DestinationDirs]
+DefaultDestDir = 66000
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+lntfile.dll   = 1
+lntfileui.dll = 1
+
+[Strings]
+LiberNT  = "LiberNT"
+DiskName = "LiberNT Printer Driver Files"

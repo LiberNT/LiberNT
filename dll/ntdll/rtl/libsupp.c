@@ -902,8 +902,6 @@ PVOID NTAPI
 RtlPcToFileHeader(IN PVOID PcValue,
                   PVOID* BaseOfImage)
 {
-    PLIST_ENTRY ModuleListHead;
-    PLIST_ENTRY Entry;
     PLDR_DATA_TABLE_ENTRY Module;
     PVOID ImageBase = NULL;
     BOOLEAN Shared = !LdrpOwnsLoaderLock();
@@ -911,26 +909,9 @@ RtlPcToFileHeader(IN PVOID PcValue,
     if (Shared)
         RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
 
-    if (LdrpFindImageByAddress(PcValue, &Module))
-    {
-        if (Module != NULL)
-            ImageBase = Module->DllBase;
-    }
-    else
-    {
-        ModuleListHead = &NtCurrentPeb()->Ldr->InLoadOrderModuleList;
-        for (Entry = ModuleListHead->Flink; Entry != ModuleListHead; Entry = Entry->Flink)
-        {
-            Module = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
-
-            if ((ULONG_PTR)PcValue >= (ULONG_PTR)Module->DllBase &&
-                    (ULONG_PTR)PcValue < (ULONG_PTR)Module->DllBase + Module->SizeOfImage)
-            {
-                ImageBase = Module->DllBase;
-                break;
-            }
-        }
-    }
+    Module = LdrpFindImageByAddress(PcValue);
+    if (Module != NULL)
+        ImageBase = Module->DllBase;
 
     if (Shared)
         RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);

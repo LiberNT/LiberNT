@@ -166,7 +166,7 @@ static void fenv_hw_set(const unsigned int* ctl, const unsigned int* stat)
         case FE_DOWNWARD: env |= FPSCR_RMODE_RM; break;
         case FE_TOWARDZERO: env |= FPSCR_RMODE_RZ; break;
     }
-    if (ctl[0] & FENV_DN_FLUSH) env |= FPSCR_FZ;
+    if (ctl[0] & FENV_DN_EXTRA) env |= FPSCR_FZ;
     env |= bits_from_flags(stat[0]);
     __setfpenv(env);
 }

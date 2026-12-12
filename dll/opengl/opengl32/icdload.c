@@ -52,6 +52,52 @@ RosOpenGLIsDriverInitializing(VOID)
            IntIsPixelFormatInitializing();
 }
 
+/* A WARP adapter renders with the registered software ICD whatever display driver owns its windows */
+static const WCHAR SoftwareWindowProp[] = L"LiberNT.OpenGL.SoftwareIcd";
+
+BOOL WINAPI
+RosOpenGLUseSoftwareIcd(HWND hwnd)
+{
+    if (hwnd == NULL)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    return SetPropW(hwnd, SoftwareWindowProp, (HANDLE)1);
+}
+
+BOOL
+IntIsSoftwareIcdDc(HDC hdc)
+{
+    HWND hwnd = WindowFromDC(hdc);
+
+    return hwnd != NULL && GetPropW(hwnd, SoftwareWindowProp) != NULL;
+}
+
+/* The software ICD picks its rasterizer when it first describes a DC's formats; ask it for the CPU one */
+static CRITICAL_SECTION SoftwareIcdEnvCs = {NULL, -1, 0, 0, 0, 0};
+static WCHAR SoftwareIcdEnvSaved[16];
+static BOOL SoftwareIcdEnvWasSet;
+
+/* FIXME: the software ICD keeps one rasterizer per process; one it already created for a display DC is reused */
+VOID
+IntBeginSoftwareIcdDc(VOID)
+{
+    DWORD Size;
+
+    EnterCriticalSection(&SoftwareIcdEnvCs);
+    Size = GetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", SoftwareIcdEnvSaved, ARRAYSIZE(SoftwareIcdEnvSaved));
+    SoftwareIcdEnvWasSet = Size > 0 && Size < ARRAYSIZE(SoftwareIcdEnvSaved);
+    SetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", L"1");
+}
+
+VOID
+IntEndSoftwareIcdDc(VOID)
+{
+    SetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", SoftwareIcdEnvWasSet ? SoftwareIcdEnvSaved : NULL);
+    LeaveCriticalSection(&SoftwareIcdEnvCs);
+}
+
 /* WineD3D must identify the ICD bound to its probe DC, which can differ from
  * the adapter owning the monitor. Query only captured state; probing here
  * would recurse into ICD initialization. */
@@ -724,8 +770,6 @@ IntPresentGpuSurface(HDC hdc,
     }
 
     Result = DwmDxGetWindowGpuSurface(Window, CallbackData->AdapterLuid, &SharedSurface);
-    if (Result == S_FALSE || Result == E_PENDING)
-        return TRUE;
     if (FAILED(Result) || SharedSurface == NULL)
     {
         if (Unavailable != NULL)
@@ -835,6 +879,7 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
 
     /* The compositor takes a redirected window's frames from a texture the adapter's D3D driver shares with it;
      * an OS-created surface only serves an adapter without one. */
+    if (InterlockedCompareExchange(&IcdData->PreferGpuSurface, 0, 0) != 0)
     {
         BOOL GpuSurfaceUnavailable;
         BOOL Presented = IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, &GpuSurfaceUnavailable);
@@ -875,7 +920,10 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     if (FAILED(Result))
     {
         if (Result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        {
+            InterlockedExchange(&IcdData->PreferGpuSurface, 1);
             return IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, NULL);
+        }
         IntReportDwmDxPresentFailure("get_surface", Result);
         if (Result == HRESULT_FROM_WIN32(ERROR_NOT_READY) ||
             Result == DWM_E_COMPOSITIONDISABLED)
@@ -950,8 +998,28 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     }
     if (FAILED(Result))
     {
+        BOOL GpuSurfaceUnavailable;
+        BOOL Presented;
+
+        if (AsyncPresent != NULL)
+        {
+            IntReleaseDwmDxPublishRecord(AsyncPresent);
+            AsyncPresent = NULL;
+        }
+        (void)DwmDxUpdateWindowSharedSurface(Window,
+                                             UpdateId,
+                                             DWM_DX_UPDATE_CANCEL |
+                                             (SurfaceFlags & DWM_DX_REDIRECTION_GDI_SURFACE),
+                                             NULL,
+                                             NULL);
+        Presented = IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, &GpuSurfaceUnavailable);
+        if (!GpuSurfaceUnavailable)
+        {
+            InterlockedExchange(&IcdData->PreferGpuSurface, 1);
+            return Presented;
+        }
         IntReportDwmDxPresentFailure("icd_present", E_FAIL);
-        goto Cancel;
+        return FALSE;
     }
     if (Redirected)
     {
@@ -1115,6 +1183,46 @@ IntGetWddmIcdInfo(
     }
 
     if (!Found)
+    {
+        D3DKMT_ENUMADAPTERS2 EnumAdapters;
+        D3DKMT_ADAPTERINFO Infos[16];
+        ULONG Index;
+
+        memset(&EnumAdapters, 0, sizeof(EnumAdapters));
+        memset(Infos, 0, sizeof(Infos));
+        EnumAdapters.NumAdapters = ARRAYSIZE(Infos);
+        EnumAdapters.pAdapters = Infos;
+        if (NT_SUCCESS(D3DKMTEnumAdapters2(&EnumAdapters)))
+        {
+            for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Infos); ++Index)
+            {
+                if (!Found)
+                {
+                    D3DKMT_ADAPTERTYPE AdapterType;
+                    D3DKMT_QUERYADAPTERINFO QueryInfo;
+
+                    memset(&AdapterType, 0, sizeof(AdapterType));
+                    memset(&QueryInfo, 0, sizeof(QueryInfo));
+                    QueryInfo.hAdapter = Infos[Index].hAdapter;
+                    QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
+                    QueryInfo.pPrivateDriverData = &AdapterType;
+                    QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
+                    if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) &&
+                        AdapterType.SoftwareDevice &&
+                        AdapterType.RenderSupported &&
+                        IntQueryWddmOpenGlInfo(Infos[Index].hAdapter, &OpenGlInfo))
+                    {
+                        if (SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
+                            SelectedLuid = Infos[Index].AdapterLuid;
+                        Found = TRUE;
+                    }
+                }
+                IntCloseAdapter(Infos[Index].hAdapter);
+            }
+        }
+    }
+
+    if (!Found)
         return FALSE;
 
     lstrcpynW(DllName, OpenGlInfo.UmdOpenGlIcdFileName, MAX_PATH);
@@ -1153,6 +1261,7 @@ struct ICD_Data* IntGetIcdData(
     WCHAR WddmDllName[MAX_PATH];
     DWORD WddmFlags = 0;
     BOOL WddmIcd = FALSE;
+    BOOL SoftwareIcd;
     LUID WddmLuid = {0, 0};
     BOOL (WINAPI *DrvValidateVersion)(DWORD);
     void (WINAPI *DrvSetCallbackProcs)(int nProcs, PROC* pProcs);
@@ -1231,7 +1340,9 @@ custom_end:
     {
         memset(&DrvInfo, 0, sizeof(DrvInfo));
         memset(WddmDllName, 0, sizeof(WddmDllName));
-        WddmIcd = IntGetWddmIcdInfo(hdc, &DrvInfo, WddmDllName, &WddmFlags,
+        SoftwareIcd = IntIsSoftwareIcdDc(hdc);
+        WddmIcd = !SoftwareIcd &&
+                  IntGetWddmIcdInfo(hdc, &DrvInfo, WddmDllName, &WddmFlags,
                                     &WddmLuid);
         if (WddmIcd)
         {
@@ -1244,7 +1355,7 @@ custom_end:
         {
             /* XPDM ICD discovery through the display driver's escape. */
             dwInput = OPENGL_GETINFO;
-            ret = ExtEscape(hdc, QUERYESCSUPPORT, sizeof(DWORD), (LPCSTR)&dwInput, 0, NULL);
+            ret = SoftwareIcd ? 0 : ExtEscape(hdc, QUERYESCSUPPORT, sizeof(DWORD), (LPCSTR)&dwInput, 0, NULL);
 
             if (ret > 0)
             {
@@ -1402,6 +1513,7 @@ custom_end:
     }
     data->ProcTable = NULL;
     data->MakeContextCurrentARB = NULL;
+    data->PreferGpuSurface = 0;
 
     /* Load the library */
     data->hModule = LoadLibraryW(DllName);

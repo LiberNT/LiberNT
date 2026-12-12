@@ -767,6 +767,43 @@ FdoStartDevice(
 }
 
 
+static
+VOID
+FdoDeleteChildren(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    LIST_ENTRY Children;
+    PLIST_ENTRY Entry;
+    PPCI_DEVICE Device;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    InitializeListHead(&Children);
+    KeEnterCriticalRegion();
+    KeWaitForSingleObject(&PciGlobalLock, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&DeviceExtension->DeviceListLock, &OldIrql);
+    while (!IsListEmpty(&DeviceExtension->DeviceListHead))
+    {
+        Entry = RemoveHeadList(&DeviceExtension->DeviceListHead);
+        InsertTailList(&Children, Entry);
+    }
+    DeviceExtension->DeviceListCount = 0;
+    KeReleaseSpinLock(&DeviceExtension->DeviceListLock, OldIrql);
+    KeSetEvent(&PciGlobalLock, IO_NO_INCREMENT, FALSE);
+    KeLeaveCriticalRegion();
+
+    while (!IsListEmpty(&Children))
+    {
+        Entry = RemoveHeadList(&Children);
+        Device = CONTAINING_RECORD(Entry, PCI_DEVICE, ListEntry);
+        ASSERT(Device->Pdo == NULL ||
+               ((PPDO_DEVICE_EXTENSION)Device->Pdo->DeviceExtension)->Fdo == DeviceObject);
+        PdoDeleteForParentRemoval(Device);
+    }
+}
+
 /*** PUBLIC ******************************************************************/
 
 NTSTATUS
@@ -915,6 +952,7 @@ FdoPnpControl(
         case IRP_MN_REMOVE_DEVICE:
             PciBeginStateTransition(DeviceExtension, PciDeleted);
             FdoUnregisterSlotNotifications(DeviceExtension);
+            FdoDeleteChildren(DeviceObject, DeviceExtension);
             if (DeviceExtension->ListEntry.Flink != NULL)
             {
                 KIRQL OldIrql;

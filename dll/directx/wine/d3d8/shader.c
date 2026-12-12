@@ -100,6 +100,12 @@ HRESULT d3d8_vertex_shader_init(struct d3d8_vertex_shader *shader, struct d3d8_d
         token += parse_token(token);
     }
 
+    if (byte_code && d3d8_validate_vs_registers(byte_code, declaration, NULL))
+    {
+        WARN("The shader reads an input register the declaration does not provide.\n");
+        return D3DERR_INVALIDCALL;
+    }
+
     hr = d3d8_vertexshader_create_vertexdeclaration(device, declaration, shader_handle, &shader->vertex_declaration);
     if (FAILED(hr))
     {

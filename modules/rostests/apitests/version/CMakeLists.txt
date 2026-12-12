@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    RedistributableVersion.c
     VerQueryValue.c
     precomp.h)
 

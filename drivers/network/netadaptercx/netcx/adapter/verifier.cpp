@@ -1057,7 +1057,8 @@ Verifier_VerifyNetAdapterRxCapabilities(
 #endif
 
     // If the mapping requirement is DMA, the adapter has to provide the DMA capabilities
-    if (RxCapabilities->MappingRequirement == NetMemoryMappingRequirementDmaMapped &&
+    if (RxCapabilities->AllocationMode == NetRxFragmentBufferAllocationModeSystem &&
+        RxCapabilities->MappingRequirement == NetMemoryMappingRequirementDmaMapped &&
         ((RxCapabilities->DmaCapabilities == nullptr) || (RxCapabilities->DmaCapabilities->DmaEnabler == nullptr)))
     {
         Verifier_ReportViolation(
@@ -1070,7 +1071,8 @@ Verifier_VerifyNetAdapterRxCapabilities(
 
 #if NETCX_KMDF
     // If the mapping requirement is DMA, the adapter has to provide the DMA v3 inteface
-    if (RxCapabilities->MappingRequirement == NetMemoryMappingRequirementDmaMapped)
+    if (RxCapabilities->AllocationMode == NetRxFragmentBufferAllocationModeSystem &&
+        RxCapabilities->MappingRequirement == NetMemoryMappingRequirementDmaMapped)
     {
         PDMA_ADAPTER dmaAdapter =
             WdfDmaEnablerWdmGetDmaAdapter(RxCapabilities->DmaCapabilities->DmaEnabler,

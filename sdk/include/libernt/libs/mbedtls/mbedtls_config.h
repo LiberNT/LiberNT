@@ -559,7 +559,7 @@
  *
  * This option is independent of \c MBEDTLS_AES_FEWER_TABLES.
  */
-//#define MBEDTLS_AES_ROM_TABLES
+#define MBEDTLS_AES_ROM_TABLES
 
 /**
  * \def MBEDTLS_AES_FEWER_TABLES
@@ -1853,6 +1853,18 @@
  * Comment this macro to disable support for TLS 1.2 / DTLS 1.2
  */
 #define MBEDTLS_SSL_PROTO_TLS1_2
+
+/**
+ * \def MBEDTLS_SSL_PROTO_TLS1_LEGACY
+ *
+ * Enable support for TLS 1.0 and TLS 1.1 (RFC 2246, RFC 4346) on top of the
+ * TLS 1.2 state machine: MD5/SHA-1 PRF and handshake hash, signatures without
+ * SignatureAndHashAlgorithm, implicit CBC IV in TLS 1.0.
+ *
+ * Requires: MBEDTLS_SSL_PROTO_TLS1_2, MBEDTLS_MD5_C, MBEDTLS_SHA1_C,
+ *           !MBEDTLS_USE_PSA_CRYPTO
+ */
+#define MBEDTLS_SSL_PROTO_TLS1_LEGACY
 
 /**
  * \def MBEDTLS_SSL_PROTO_TLS1_3

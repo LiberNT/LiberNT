@@ -9,7 +9,9 @@ add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
+    CommReadTimeout.c
     HeapGrowInPlace.c
+    LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
     IsValidRelativeSecurityDescriptor.c
@@ -31,6 +33,7 @@ list(APPEND SOURCE
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
     ConsoleAlias.c
+    ConsoleAllocHandles.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c
@@ -46,6 +49,7 @@ list(APPEND SOURCE
     CheckElevationEnabled.c
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
+    Arm64X86ProcessorFeatures.c
     ProcessorFeatures.c
     PrefetchVirtualMemory.c
     ProcessAddressSpaceIsolation.c
@@ -54,17 +58,22 @@ list(APPEND SOURCE
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
     ConsoleInputSignal.c
+    ConsoleRepaintRate.c
     ConsoleRequestStress.c
+    ConsoleServerProtocol.c
     ConsoleDbcsCells.c
+    ConsoleEchoAfterOutput.c
     ConsoleEchoWide.c
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
     ZeroFillExtend.c
     OplockCreate.c
+    OplockLevel2Break.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -75,6 +84,7 @@ list(APPEND SOURCE
     FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c
+    ProcessIdToSessionId.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
@@ -102,6 +112,7 @@ list(APPEND SOURCE
     FindFileNames.c
     FileInfoByHandleEx.c
     FileObjectId.c
+    FiberFloatSwitch.c
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c
@@ -126,6 +137,7 @@ list(APPEND SOURCE
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
+    GetThreadSelectorEntry.c
     GetThreadTimes.c
     GetUILanguageInfo.c
     GetVolumeInformation.c
@@ -147,6 +159,7 @@ list(APPEND SOURCE
     KnownDlls.c
     LCMapString.c
     LoadLibraryAlteredSearchPath.c
+    LoadLibraryEmptyName.c
     LoadLibraryExW.c
     LockFileClose.c
     LockFileEx.c
@@ -170,6 +183,7 @@ list(APPEND SOURCE
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
     StdHandleInheritance.c
+    StdHandleStartupFlags.c
     StreamRename.c
     StrippedImageLayout.c
     PosixRename.c
@@ -193,8 +207,11 @@ list(APPEND SOURCE
     ParentHandleList.c
     PixeloramaCompat.c
     ProcessAffinityUpdateMode.c
+    ProcessIdReuse.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleDuplexPipe.c
+    PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
     PssSnapshot.c
@@ -235,6 +252,7 @@ list(APPEND SOURCE
     SystemFirmwareAcpi.c
     AcpiRegistryTables.c
     ProcessTokenSession.c
+    IsProcessCritical.c
     LimitedProcessQueries.c
     SystemFileCacheSize.c
     SecureBootFlag.c
@@ -242,6 +260,9 @@ list(APPEND SOURCE
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
+    ToolhelpSnapshot.c
+    ProgramFilesShortName.c
+    ThreadAbsolutePriority.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
@@ -260,11 +281,13 @@ list(APPEND SOURCE
     TransactedFileApis.c
     ProcessorEfficiency.c
     TunnelCache.c
+    UEFIBootOption.c
     UEFIFirmware.c
     VolumeMountPoints.c
     WaitFileHandle.c
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
+    WorkItemException.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
@@ -294,7 +317,7 @@ add_executable(kernel32_apitest
 target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
 add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
-add_importlibs(kernel32_apitest advapi32 netapi32 user32 msvcrt kernel32 ntdll)
+add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 msvcrt kernel32 ntdll)
 add_dependencies(kernel32_apitest FormatMessage)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET kernel32_apitest)

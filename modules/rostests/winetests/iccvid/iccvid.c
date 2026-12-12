@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <stdlib.h>
 #include <windef.h>
 #include <wingdi.h>
 #include <vfw.h>
@@ -183,6 +184,196 @@ static void test_formats(void)
     ok(!ret, "Got %Id.\n", (ptrdiff_t)ret);
 }
 
+#ifdef __REACTOS__
+/* One 8 x 4 key frame: two V1 codebook entries (gray 0x20 and 0xc0) and one V1 index per 4 x 4 block. */
+static const BYTE cvid_gray_frame[] =
+{
+    0x00, 0x00, 0x00, 0x2c, 0x00, 0x08, 0x00, 0x04, 0x00, 0x01,
+    0x10, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x08,
+    0x22, 0x00, 0x00, 0x10,
+    0x20, 0x20, 0x20, 0x20, 0x00, 0x00,
+    0xc0, 0xc0, 0xc0, 0xc0, 0x00, 0x00,
+    0x32, 0x00, 0x00, 0x06, 0x00, 0x01,
+};
+
+static const BYTE cvid_gray_rgb8[4][8] =
+{
+    { 11,  11,  19,  11, 212, 196, 212, 196},
+    { 19,  11,  11,  11, 212, 196, 212, 196},
+    { 11,  19,  11,  11, 196, 212, 196, 212},
+    { 11,  11,  11,  19, 196, 212, 196, 212},
+};
+
+/* One 8 x 8 key frame: four colour V4 and two colour V1 codebook entries, blocks V4, V1, V4, V1. */
+static const BYTE cvid_colour_frame[] =
+{
+    0x00, 0x00, 0x00, 0x54, 0x00, 0x08, 0x00, 0x08, 0x00, 0x01,
+    0x10, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08,
+    0x20, 0x00, 0x00, 0x1c,
+    10, 60, 110, 160, 0xc4, 40,
+    200, 150, 100, 50, 30, 0xba,
+    240, 20, 128, 90, 100, 90,
+    5, 250, 75, 180, 0x88, 0x88,
+    0x22, 0x00, 0x00, 0x10,
+    30, 90, 150, 210, 10, 0xf6,
+    128, 128, 64, 192, 0xa6, 110,
+    0x30, 0x00, 0x00, 0x12,
+    0xa0, 0x00, 0x00, 0x00,
+    0, 1, 2, 3, 0, 3, 2, 1, 0, 1,
+};
+
+static const BYTE cvid_colour_rgb8[8][8] =
+{
+    { 10,  17, 214, 160,  11,  13,  53,  57},
+    { 94, 148,  80,  21,  19,  13,  53,  57},
+    {229,  12,  10, 230, 131, 157, 222, 223},
+    {114,  64,  28, 184, 161, 157, 222, 223},
+    { 10, 230, 230,  12,  94,  94, 119,  94},
+    { 47, 184, 114,  64, 119,  94,  94,  94},
+    {214, 160,  10,  31,  32,  32, 186, 203},
+    { 85,  21,  69, 167,  32,  32, 186, 203},
+};
+
+static void test_decompress_rgb24(void)
+{
+    BITMAPINFOHEADER in = {sizeof(BITMAPINFOHEADER), 8, 4, 1, 24, mmioFOURCC('c','v','i','d'), sizeof(cvid_gray_frame)};
+    BITMAPINFOHEADER out = {sizeof(BITMAPINFOHEADER), 8, 4, 1, 24, BI_RGB, 8 * 4 * 3};
+    BYTE pixels[8 * 4 * 3];
+    LRESULT ret;
+    HIC hic;
+    UINT i;
+
+    hic = ICOpen(ICTYPE_VIDEO, mmioFOURCC('c','v','i','d'), ICMODE_DECOMPRESS);
+    ok(!!hic, "Failed to open codec.\n");
+    if (!hic) return;
+    ret = ICDecompressBegin(hic, &in, &out);
+    ok(ret == ICERR_OK, "Begin got %Id.\n", (ptrdiff_t)ret);
+    memset(pixels, 0xcc, sizeof(pixels));
+    ret = ICDecompress(hic, 0, &in, (void *)cvid_gray_frame, &out, pixels);
+    ok(ret == ICERR_OK, "Decompress got %Id.\n", (ptrdiff_t)ret);
+    for (i = 0; i < sizeof(pixels); ++i)
+        ok(pixels[i] == ((i / 3) % 8 < 4 ? 0x20 : 0xc0), "RGB24 byte %u is %#x.\n", i, pixels[i]);
+    ICDecompressEnd(hic);
+    ICClose(hic);
+}
+
+static void test_decompress_rgb8_frame(const BYTE *frame, DWORD size, LONG width, LONG height,
+        const BYTE *expect, BOOL reversed)
+{
+    BITMAPINFOHEADER in = {sizeof(BITMAPINFOHEADER), width, labs(height), 1, 24, mmioFOURCC('c','v','i','d'), size};
+    char out_buffer[offsetof(BITMAPINFO, bmiColors[256])];
+    BITMAPINFO *out = (BITMAPINFO *)out_buffer;
+    BYTE pixels[8 * 8];
+    LONG x, y, row;
+    LRESULT ret;
+    HIC hic;
+    UINT i;
+
+    winetest_push_context("%ldx%ld %s palette", width, height, reversed ? "reversed" : "gray");
+    memset(out_buffer, 0, sizeof(out_buffer));
+    out->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    out->bmiHeader.biWidth = width;
+    out->bmiHeader.biHeight = height;
+    out->bmiHeader.biPlanes = 1;
+    out->bmiHeader.biBitCount = 8;
+    out->bmiHeader.biCompression = BI_RGB;
+    out->bmiHeader.biSizeImage = width * labs(height);
+    out->bmiHeader.biClrUsed = 256;
+    for (i = 0; i < 256; ++i)
+    {
+        BYTE level = reversed ? 255 - i : i;
+        out->bmiColors[i].rgbRed = out->bmiColors[i].rgbGreen = out->bmiColors[i].rgbBlue = level;
+    }
+
+    hic = ICOpen(ICTYPE_VIDEO, mmioFOURCC('c','v','i','d'), ICMODE_DECOMPRESS);
+    ok(!!hic, "Failed to open codec.\n");
+    if (!hic)
+    {
+        winetest_pop_context();
+        return;
+    }
+    ret = ICDecompressQuery(hic, &in, out);
+    ok(ret == ICERR_OK, "Query got %Id.\n", (ptrdiff_t)ret);
+    ret = ICDecompressBegin(hic, &in, out);
+    ok(ret == ICERR_OK, "Begin got %Id.\n", (ptrdiff_t)ret);
+    if (ret == ICERR_OK)
+    {
+        memset(pixels, 0xcc, sizeof(pixels));
+        ret = ICDecompress(hic, 0, &in, (void *)frame, &out->bmiHeader, pixels);
+        ok(ret == ICERR_OK, "Decompress got %Id.\n", (ptrdiff_t)ret);
+        for (y = 0; y < labs(height); ++y)
+        {
+            row = height < 0 ? y : labs(height) - 1 - y;
+            for (x = 0; x < width; ++x)
+                ok(pixels[row * width + x] == expect[y * width + x], "Pixel (%ld,%ld) is %u, expected %u.\n",
+                        x, y, pixels[row * width + x], expect[y * width + x]);
+        }
+        ret = ICDecompressEnd(hic);
+        ok(ret == ICERR_OK, "End got %Id.\n", (ptrdiff_t)ret);
+    }
+    ICClose(hic);
+    winetest_pop_context();
+}
+
+static void test_decompress_get_palette(void)
+{
+    static const struct
+    {
+        UINT index;
+        BYTE red, green, blue;
+    }
+    colours[] =
+    {
+        {  0, 0x00, 0x00, 0x00}, {  1, 0x80, 0x00, 0x00}, {  7, 0xc0, 0xc0, 0xc0}, {  9, 0xa6, 0xca, 0xf0},
+        { 10, 0x02, 0x02, 0x02}, { 11, 0x19, 0x19, 0x19}, { 12, 0x47, 0x02, 0x19}, { 19, 0x2e, 0x2e, 0x2e},
+        { 65, 0x03, 0xb5, 0x09}, {127, 0x8c, 0x8c, 0x8c}, {196, 0xba, 0xba, 0xba}, {212, 0xc8, 0xc8, 0xc8},
+        {230, 0xf8, 0xf8, 0xf8}, {231, 0x00, 0x00, 0x01}, {245, 0x00, 0x00, 0x0f}, {246, 0xff, 0xfb, 0xf0},
+        {247, 0xa0, 0xa0, 0xa4}, {248, 0x80, 0x80, 0x80}, {255, 0xff, 0xff, 0xff},
+    };
+    BITMAPINFOHEADER in = {sizeof(BITMAPINFOHEADER), 8, 4, 1, 24, mmioFOURCC('c','v','i','d'), sizeof(cvid_gray_frame)};
+    char out_buffer[offsetof(BITMAPINFO, bmiColors[256])];
+    BITMAPINFO *out = (BITMAPINFO *)out_buffer;
+    LRESULT ret;
+    HIC hic;
+    UINT i;
+
+    memset(out_buffer, 0, sizeof(out_buffer));
+    out->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    out->bmiHeader.biWidth = 8;
+    out->bmiHeader.biHeight = 4;
+    out->bmiHeader.biPlanes = 1;
+    out->bmiHeader.biBitCount = 8;
+    out->bmiHeader.biCompression = BI_RGB;
+    hic = ICOpen(ICTYPE_VIDEO, mmioFOURCC('c','v','i','d'), ICMODE_DECOMPRESS);
+    ok(!!hic, "Failed to open codec.\n");
+    if (!hic) return;
+    ret = ICDecompressGetPalette(hic, &in, out);
+    ok(ret == ICERR_OK, "GetPalette got %Id.\n", (ptrdiff_t)ret);
+    ok(out->bmiHeader.biClrUsed == 256, "Got %lu colours.\n", out->bmiHeader.biClrUsed);
+    ok(out->bmiHeader.biClrImportant == 0, "Got %lu important colours.\n", out->bmiHeader.biClrImportant);
+    ok(out->bmiHeader.biBitCount == 8, "Got bit count %u.\n", out->bmiHeader.biBitCount);
+    for (i = 0; i < ARRAY_SIZE(colours); ++i)
+    {
+        const RGBQUAD *c = &out->bmiColors[colours[i].index];
+
+        ok(c->rgbRed == colours[i].red && c->rgbGreen == colours[i].green && c->rgbBlue == colours[i].blue,
+                "Colour %u is %02x%02x%02x.\n", colours[i].index, c->rgbRed, c->rgbGreen, c->rgbBlue);
+    }
+    ICClose(hic);
+}
+
+static void test_decompress_rgb8(void)
+{
+    test_decompress_rgb24();
+    test_decompress_rgb8_frame(cvid_gray_frame, sizeof(cvid_gray_frame), 8, 4, &cvid_gray_rgb8[0][0], FALSE);
+    test_decompress_rgb8_frame(cvid_gray_frame, sizeof(cvid_gray_frame), 8, 4, &cvid_gray_rgb8[0][0], TRUE);
+    test_decompress_rgb8_frame(cvid_gray_frame, sizeof(cvid_gray_frame), 8, -4, &cvid_gray_rgb8[0][0], FALSE);
+    test_decompress_rgb8_frame(cvid_colour_frame, sizeof(cvid_colour_frame), 8, 8, &cvid_colour_rgb8[0][0], FALSE);
+    test_decompress_rgb8_frame(cvid_colour_frame, sizeof(cvid_colour_frame), 8, -8, &cvid_colour_rgb8[0][0], FALSE);
+    test_decompress_get_palette();
+}
+#endif
+
 START_TEST(iccvid)
 {
     BITMAPINFOHEADER in = {.biSize = sizeof(BITMAPINFOHEADER), .biCompression = mmioFOURCC('c','v','i','d')};
@@ -196,4 +387,7 @@ START_TEST(iccvid)
     ICClose(hic);
 
     test_formats();
+#ifdef __REACTOS__
+    test_decompress_rgb8();
+#endif
 }

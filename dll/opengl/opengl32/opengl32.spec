@@ -369,4 +369,5 @@
 @ stdcall wglUseFontOutlinesW(long long long long long long long ptr)
 
 @ stdcall -private RosOpenGLIsDriverInitializing()
+@ stdcall -private RosOpenGLUseSoftwareIcd(ptr)
 @ stdcall -private RosOpenGLGetAdapterLuid(ptr ptr)

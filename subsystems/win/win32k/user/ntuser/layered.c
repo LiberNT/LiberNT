@@ -46,8 +46,12 @@ IntGetLayeredProp(PWND pWnd, BOOL Create)
 BOOL FASTCALL
 IntLayeredIsInputTransparent(PWND pWnd)
 {
-   PLRD_PROP pLrdProp = UserGetProp(pWnd, AtomLayer, TRUE);
+   PLRD_PROP pLrdProp;
 
+   if (!(pWnd->ExStyle & WS_EX_LAYERED))
+      return FALSE;
+
+   pLrdProp = UserGetProp(pWnd, AtomLayer, TRUE);
    return pLrdProp && pLrdProp->InputTransparent;
 }
 
@@ -74,6 +78,7 @@ SetLayeredStatus(PWND pWnd, BYTE set)
          pLrdProp->PixelAlpha = FALSE;
          pLrdProp->UpdateLayered = FALSE;
          pLrdProp->Flags = 0;
+         pLrdProp->InputTransparent = FALSE;
       }
       return TRUE;
    }

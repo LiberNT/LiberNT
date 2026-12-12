@@ -5,12 +5,16 @@ list(APPEND SOURCE
     SocketHandleInherit.c
     OverlappedResultApc.c
     RefusedConnectClose.c
+    ConnectPeerName.c
     BusyLoopback.c
     CloseCompletion.c
     UdpDisconnect.c
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
+    MulticastLoopback.c
+    AcceptNullAddress.c
+    Wsock32Options.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c

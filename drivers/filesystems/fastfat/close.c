@@ -1115,13 +1115,15 @@ Return Value:
         //
 
         if (((NodeType(Fcb) == FAT_NTC_FCB) &&
-             (Fcb->OpenCount == 0))
+             (Fcb->OpenCount == 0) &&
+             (Fcb->OpenInProgressCount == 0))
 
                 ||
 
              ((NodeType(Fcb) == FAT_NTC_DCB) &&
               (IsListEmpty(&Fcb->Specific.Dcb.ParentDcbQueue)) &&
               (Fcb->OpenCount == 0) &&
+              (Fcb->OpenInProgressCount == 0) &&
               (Fcb->Specific.Dcb.DirectoryFileOpenCount == 0))) {
 
             ParentDcb = Fcb->ParentDcb;

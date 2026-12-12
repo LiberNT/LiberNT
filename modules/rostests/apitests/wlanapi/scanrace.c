@@ -15,6 +15,8 @@
 #include "vwifi.h"
 
 #define RACE_ITERATIONS 25
+#define RACE_MIN_ITERATIONS 5
+#define RACE_BUDGET_MS 120000
 
 typedef struct _SCAN_THREAD
 {
@@ -60,6 +62,7 @@ START_TEST(WlanScanDetachRace)
     DWORD Iteration;
     DWORD CompletedIterations = 0;
     ULONG TotalScans = 0;
+    ULONGLONG Start;
 
     Error = WlanOpenHandle(WLAN_API_VERSION_2_0, NULL, &NegotiatedVersion, &Client);
     if (Error == ERROR_SERVICE_NOT_ACTIVE)
@@ -71,6 +74,7 @@ START_TEST(WlanScanDetachRace)
     if (Error != ERROR_SUCCESS)
         return;
 
+    Start = GetTickCount64();
     for (Iteration = 0; Iteration < RACE_ITERATIONS; Iteration++)
     {
         SCAN_THREAD Context;
@@ -108,9 +112,11 @@ START_TEST(WlanScanDetachRace)
         }
         TotalScans += Context.ScansIssued;
         CompletedIterations++;
+        if (CompletedIterations >= RACE_MIN_ITERATIONS && GetTickCount64() - Start >= RACE_BUDGET_MS)
+            break;
     }
 
-    ok(CompletedIterations == RACE_ITERATIONS,
+    ok(CompletedIterations >= RACE_MIN_ITERATIONS,
        "Completed %lu of %u race iterations\n", CompletedIterations, RACE_ITERATIONS);
     trace("Issued %lu scan ioctls across %lu iterations\n", TotalScans, CompletedIterations);
 

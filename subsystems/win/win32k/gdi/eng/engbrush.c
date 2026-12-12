@@ -23,6 +23,63 @@ static const ULONG gaulHatchBrushes[HS_DDI_MAX][8] =
 
 HSURF gahsurfHatch[HS_DDI_MAX];
 
+/* clip((i / 255 - 0.055) / 0.915) ^ 1.325 in millionths, the halftone transfer of a 1bpp target */
+static const ULONG gaulHalftoneTransfer[256] =
+{
+          0,       0,       0,       0,       0,       0,       0,       0,
+          0,       0,       0,       0,       0,       0,       0,     704,
+       1794,    3089,    4534,    6105,    7782,    9553,   11409,   13342,
+      15346,   17417,   19550,   21742,   23990,   26290,   28642,   31042,
+      33487,   35978,   38511,   41087,   43702,   46357,   49049,   51777,
+      54543,   57342,   60175,   63041,   65941,   68871,   71832,   74825,
+      77845,   80896,   83975,   87082,   90216,   93377,   96565,   99778,
+     103017,  106282,  109571,  112885,  116223,  119584,  122968,  126377,
+     129807,  133259,  136734,  140231,  143749,  147288,  150849,  154430,
+     158031,  161654,  165295,  168957,  172638,  176339,  180058,  183797,
+     187555,  191331,  195125,  198937,  202768,  206616,  210482,  214366,
+     218267,  222185,  226120,  230072,  234040,  238026,  242027,  246045,
+     250080,  254130,  258196,  262277,  266376,  270488,  274616,  278760,
+     282919,  287093,  291281,  295486,  299703,  303936,  308185,  312446,
+     316722,  321012,  325317,  329635,  333968,  338315,  342674,  347048,
+     351434,  355836,  360249,  364677,  369119,  373572,  378039,  382519,
+     387011,  391516,  396035,  400566,  405109,  409666,  414234,  418815,
+     423408,  428015,  432631,  437261,  441904,  446558,  451224,  455900,
+     460591,  465291,  470004,  474730,  479465,  484213,  488971,  493743,
+     498524,  503317,  508123,  512937,  517764,  522600,  527450,  532309,
+     537180,  542062,  546953,  551856,  556770,  561695,  566629,  571574,
+     576531,  581497,  586474,  591461,  596459,  601466,  606485,  611514,
+     616551,  621601,  626659,  631728,  636806,  641896,  646993,  652102,
+     657221,  662349,  667487,  672633,  677792,  682958,  688134,  693322,
+     698516,  703721,  708936,  714160,  719393,  724636,  729889,  735149,
+     740420,  745700,  750989,  756286,  761595,  766912,  772236,  777570,
+     782914,  788267,  793627,  798998,  804378,  809765,  815163,  820567,
+     825982,  831403,  836837,  842277,  847725,  853184,  858649,  864124,
+     869606,  875099,  880599,  886107,  891625,  897150,  902684,  908226,
+     913776,  919334,  924901,  930478,  936060,  941652,  947252,  952860,
+     958475,  964100,  969732,  975371,  981020,  986676,  992340,  998011,
+    1000000, 1000000, 1000000, 1000000, 1000000, 1000000, 1000000, 1000000,
+};
+
+static const BYTE gajHalftoneCell[16][16] =
+{
+    {255, 127, 223,  95, 246, 119, 215,  87, 253, 125, 221,  93, 244, 117, 212,  85},
+    { 63, 191,  31, 159,  55, 183,  23, 151,  61, 189,  29, 157,  53, 181,  21, 149},
+    {207,  79, 239, 111, 199,  71, 231, 103, 205,  77, 237, 109, 197,  69, 228, 101},
+    { 15, 143,  47, 175,   7, 135,  39, 167,  13, 141,  45, 173,   5, 133,  37, 165},
+    {242, 115, 210,  83, 251, 123, 219,  91, 240, 113, 208,  81, 249, 121, 217,  89},
+    { 51, 178,  19, 147,  59, 187,  27, 155,  49, 176,  17, 144,  57, 185,  25, 153},
+    {194,  67, 226,  99, 203,  75, 235, 107, 192,  65, 224,  97, 201,  73, 233, 105},
+    {  3, 131,  35, 163,  11, 139,  43, 171,   1, 129,  33, 160,   9, 137,  41, 169},
+    {252, 124, 220,  92, 243, 116, 211,  84, 254, 126, 222,  94, 245, 118, 214,  86},
+    { 60, 188,  28, 156,  52, 180,  20, 148,  62, 190,  30, 158,  54, 182,  22, 150},
+    {204,  76, 236, 108, 195,  68, 227, 100, 206,  78, 238, 110, 198,  70, 229, 102},
+    { 12, 140,  44, 172,   4, 132,  36, 164,  14, 142,  46, 174,   6, 134,  38, 166},
+    {240, 112, 208,  80, 248, 120, 216,  88, 241, 114, 209,  82, 250, 122, 218,  90},
+    { 48, 176,  16, 144,  56, 184,  24, 152,  50, 177,  18, 146,  58, 186,  26, 154},
+    {192,  64, 224,  96, 200,  72, 232, 104, 193,  66, 225,  98, 202,  74, 234, 106},
+    {  1, 128,  32, 160,   8, 136,  40, 168,   2, 130,  34, 161,  10, 138,  42, 170},
+};
+
 static const BYTE gajBayer8x8[8][8] =
 {
     {  0, 32,  8, 40,  2, 34, 10, 42 },
@@ -79,6 +136,17 @@ InitBrushImpl(VOID)
     return STATUS_SUCCESS;
 }
 
+static
+COLORREF
+EBRUSHOBJ_crResolve(
+    _In_ EBRUSHOBJ *pebo,
+    _In_ COLORREF crColor)
+{
+    ASSERT(pebo->ppalDC);
+    ASSERT(pebo->ppalSurf);
+    return PALETTE_crResolveColor(pebo->ppalDC, pebo->ppalSurf, crColor);
+}
+
 VOID
 NTAPI
 EBRUSHOBJ_vInit(EBRUSHOBJ *pebo,
@@ -122,8 +190,6 @@ EBRUSHOBJ_vInit(EBRUSHOBJ *pebo,
     pebo->ppalDIB = NULL;
 
     pebo->ulDCPalTime = pebo->ppalDC->ulTime;
-    pebo->crCurrentBack = PALETTE_crResolveColor(pebo->ppalDC, pebo->ppalSurf, crBackgroundClr);
-    pebo->crCurrentText = PALETTE_crResolveColor(pebo->ppalDC, pebo->ppalSurf, crForegroundClr);
 
     if (pbrush->flAttrs & BR_IS_NULL)
     {
@@ -142,7 +208,7 @@ EBRUSHOBJ_vInit(EBRUSHOBJ *pebo,
 
         /* Use foreground color of hatch brushes */
         if (pbrush->flAttrs & BR_IS_HATCH)
-            pebo->crCurrentText = PALETTE_crResolveColor(pebo->ppalDC, pebo->ppalSurf, pbrush->BrushAttr.lbColor);
+            pebo->crCurrentText = pbrush->BrushAttr.lbColor;
     }
 }
 
@@ -219,15 +285,16 @@ EBRUSHOBJ_vSetSolidRGBColor(EBRUSHOBJ *pebo, COLORREF crColor)
         }
 
         /* Determine the indices for back and fore color */
+        COLORREF crBack = EBRUSHOBJ_crResolve(pebo, pebo->crCurrentBack);
         ULONG iBackIndex =
-            PALETTE_ulGetNearestPaletteIndex(pebo->ppalSurf, pebo->crCurrentBack);
+            PALETTE_ulGetNearestPaletteIndex(pebo->ppalSurf, crBack);
         ULONG iForeIndex = iBackIndex ^ 1;
 
         /* Get the translated back color */
         ULONG rgbBack = PALETTE_ulGetRGBColorFromIndex(pebo->ppalSurf, iBackIndex);
 
         /* Match the pen color against RGB and translated background color */
-        if ((crColor == rgbBack) || (crOriginal == pebo->crCurrentBack))
+        if ((crColor == rgbBack) || (crOriginal == crBack))
                 pebo->BrushObject.iSolidColor = iBackIndex;
         else
             pebo->BrushObject.iSolidColor = iForeIndex;
@@ -240,7 +307,7 @@ EBRUSHOBJ_vSetSolidRGBColor(EBRUSHOBJ *pebo, COLORREF crColor)
         EXLATEOBJ_vInitialize(&exlo,
                               &gpalRGB,
                               pebo->ppalSurf,
-                              pebo->crCurrentBack,
+                              EBRUSHOBJ_crResolve(pebo, pebo->crCurrentBack),
                               0,
                               0);
 
@@ -433,14 +500,17 @@ EBRUSHOBJ_bRealizeDitheredBrush(
 
     if (psurfHatch)
     {
-        iBack = PALETTE_ulGetNearestPaletteIndex(pebo->ppalSurf, pebo->crCurrentBack);
-        if (pebo->crCurrentText == PALETTE_ulGetRGBColorFromIndex(pebo->ppalSurf, 0))
+        COLORREF crText = EBRUSHOBJ_crResolve(pebo, pebo->crCurrentText);
+        COLORREF crBack = EBRUSHOBJ_crResolve(pebo, pebo->crCurrentBack);
+
+        iBack = PALETTE_ulGetNearestPaletteIndex(pebo->ppalSurf, crBack);
+        if (crText == PALETTE_ulGetRGBColorFromIndex(pebo->ppalSurf, 0))
             iFore = 0;
-        else if (pebo->crCurrentText == PALETTE_ulGetRGBColorFromIndex(pebo->ppalSurf, 1))
+        else if (crText == PALETTE_ulGetRGBColorFromIndex(pebo->ppalSurf, 1))
             iFore = 1;
         else
-            iFore = (pebo->crCurrentText == pebo->crCurrentBack) ? iBack : !iBack;
-        iBack = (pebo->crCurrentText != pebo->crCurrentBack) ? !iFore : iFore;
+            iFore = (crText == crBack) ? iBack : !iBack;
+        iBack = (crText != crBack) ? !iFore : iFore;
         pfnGetPixel = DibFunctionsForBitmapFormat[BMF_1BPP].DIB_GetPixel;
     }
 
@@ -507,6 +577,213 @@ EBRUSHOBJ_bRealizeDitheredBrush(
 
     SURFACE_ShareUnlockSurface(psurfDither);
     EngDeleteSurface((HSURF)hbmDither);
+
+    return bResult;
+}
+
+static
+BYTE
+EBRUSHOBJ_jHalftoneGray(
+    _In_ COLORREF crColor)
+{
+    static const ULONG aulWeight[3] = {19595, 38469, 7471};
+    ULONG i, ulLevel = 0;
+
+    C_ASSERT(19595 + 38469 + 7471 == 0xFFFF);
+
+    for (i = 0; i < 3; i++)
+    {
+        ULONGLONG ullTerm = (ULONGLONG)gaulHalftoneTransfer[(crColor >> (i * 8)) & 0xFF] * aulWeight[i];
+        ulLevel += (ULONG)((ullTerm + 500000) / 1000000);
+    }
+
+    ASSERT(ulLevel <= 0xFFFF);
+    return (BYTE)(ulLevel >> 8);
+}
+
+static
+const BYTE *
+EBRUSHOBJ_pjHalftoneGrayRow(
+    _In_ const BYTE *pjGray,
+    _In_ LONG cjRow,
+    _In_ LONG cy,
+    _In_ LONG y)
+{
+    ASSERT(cy >= 2);
+    ASSERT(y >= -1 && y <= cy + 1);
+
+    if (y < 0)
+        y = -y;
+    else if (y >= cy)
+        y = (y == cy) ? cy - 2 : cy - 1;
+
+    ASSERT(y >= 0 && y < cy);
+    return pjGray + (SIZE_T)y * cjRow;
+}
+
+static
+VOID
+EBRUSHOBJ_vFixupHalftoneGray(
+    _In_ const BYTE *pjGray,
+    _Inout_ PBYTE pjOut,
+    _In_ LONG cx,
+    _In_ LONG cy)
+{
+    LONG cjRow = cx + 2;
+    LONG x, y;
+
+    ASSERT(cx >= 2);
+    ASSERT(cy >= 2);
+
+    for (y = 0; y < cy; y++)
+    {
+        const BYTE *pjUp = EBRUSHOBJ_pjHalftoneGrayRow(pjGray, cjRow, cy, y - 1);
+        const BYTE *pjA = EBRUSHOBJ_pjHalftoneGrayRow(pjGray, cjRow, cy, y);
+        const BYTE *pjB = EBRUSHOBJ_pjHalftoneGrayRow(pjGray, cjRow, cy, y + 1);
+        const BYTE *pjDown = EBRUSHOBJ_pjHalftoneGrayRow(pjGray, cjRow, cy, y + 2);
+        PBYTE pjOutA = pjOut + (SIZE_T)y * cjRow;
+        PBYTE pjOutB = pjOutA + cjRow;
+
+        if (y + 1 == cy)
+            RtlCopyMemory(pjOutB, pjB, cjRow);
+
+        for (x = 1; x < cx; x++)
+        {
+            ULONG a = pjA[x];
+            ULONG b = pjA[x + 1];
+
+            if ((a == b) || (pjB[x] != b) || (pjB[x + 1] != a))
+                continue;
+
+            if (((pjA[x - 1] == b) && (pjA[x + 2] == a) && (pjB[x - 1] == a) && (pjB[x + 2] == b)) ||
+                ((pjUp[x] == b) && (pjUp[x + 1] == a) && (pjDown[x] == a) && (pjDown[x + 1] == b)))
+            {
+                BYTE jMean = (BYTE)((a + b + 1) >> 1);
+
+                pjOutA[x] = pjOutA[x + 1] = pjOutB[x] = pjOutB[x + 1] = jMean;
+            }
+            else if (a < b)
+            {
+                pjOutA[x + 1] = (BYTE)((12 * pjOutA[x + 1] + a + a + pjA[x - 1] + pjDown[x + 1] + 8) >> 4);
+                pjOutB[x] = (BYTE)((12 * pjOutB[x] + a + a + pjB[x + 2] + pjUp[x] + 8) >> 4);
+            }
+            else
+            {
+                pjOutA[x] = (BYTE)((12 * pjOutA[x] + b + b + pjA[x + 2] + pjDown[x] + 8) >> 4);
+                pjOutB[x + 1] = (BYTE)((12 * pjOutB[x + 1] + b + b + pjB[x - 1] + pjUp[x + 1] + 8) >> 4);
+            }
+        }
+    }
+}
+
+static
+BOOL
+EBRUSHOBJ_bRealizeHalftonedBrush(
+    _In_ EBRUSHOBJ *pebo,
+    _In_ PFN_DrvRealizeBrush pfnRealizeBrush,
+    _In_opt_ SURFOBJ *psoMask,
+    _In_ PSURFACE psurfPattern)
+{
+    SIZEL sizl = psurfPattern->SurfObj.sizlBitmap;
+    HBITMAP hbmHalftone;
+    PSURFACE psurfHalftone;
+    EXLATEOBJ exlo;
+    PFN_DIB_GetPixel pfnGetPixel = DibFunctionsForBitmapFormat[BMF_1BPP].DIB_GetPixel;
+    PFN_DIB_PutPixel pfnPutPixel = DibFunctionsForBitmapFormat[BMF_1BPP].DIB_PutPixel;
+    ULONG iWhite, iBlack, ulShift;
+    BYTE ajGray[2];
+    PBYTE pjGray, pjOut;
+    LONG cjRow, x, y;
+    ULONGLONG cjBuffer;
+    BOOL bResult;
+
+    ASSERT(psurfPattern->SurfObj.iBitmapFormat == BMF_1BPP);
+    ASSERT(pebo->psurfTrg->SurfObj.iBitmapFormat == BMF_1BPP);
+    ASSERT(sizl.cx > 0 && sizl.cy > 0);
+
+    cjRow = sizl.cx + 2;
+    cjBuffer = (ULONGLONG)cjRow * ((ULONGLONG)sizl.cy * 2 + 1);
+    if (cjBuffer > MAXULONG)
+        return FALSE;
+
+    pjGray = EngAllocMem(0, (ULONG)cjBuffer, GDITAG_RBRUSH);
+    if (!pjGray)
+        return FALSE;
+    pjOut = pjGray + (SIZE_T)cjRow * sizl.cy;
+
+    if (pebo->ppalSurf->flFlags & PAL_DIBSECTION)
+    {
+        ajGray[0] = EBRUSHOBJ_jHalftoneGray(pebo->crCurrentText);
+        ajGray[1] = EBRUSHOBJ_jHalftoneGray(pebo->crCurrentBack);
+    }
+    else
+    {
+        ajGray[0] = EBRUSHOBJ_jHalftoneGray(PALETTE_ulGetRGBColorFromIndex(psurfPattern->ppal, 0));
+        ajGray[1] = EBRUSHOBJ_jHalftoneGray(PALETTE_ulGetRGBColorFromIndex(psurfPattern->ppal, 1));
+    }
+
+    for (y = 0; y < sizl.cy; y++)
+    {
+        PBYTE pjRow = pjGray + (SIZE_T)y * cjRow;
+
+        for (x = 0; x < sizl.cx; x++)
+            pjRow[x + 1] = ajGray[pfnGetPixel(&psurfPattern->SurfObj, x, y) ? 1 : 0];
+
+        pjRow[0] = pjRow[(sizl.cx >= 2) ? 2 : 1];
+        pjRow[sizl.cx + 1] = pjRow[(sizl.cx >= 2) ? sizl.cx - 1 : 1];
+    }
+
+    RtlCopyMemory(pjOut, pjGray, (SIZE_T)cjRow * sizl.cy);
+    if ((sizl.cx >= 2) && (sizl.cy >= 2))
+        EBRUSHOBJ_vFixupHalftoneGray(pjGray, pjOut, sizl.cx, sizl.cy);
+
+    hbmHalftone = EngCreateBitmap(sizl, 0, BMF_1BPP, BMF_TOPDOWN, NULL);
+    if (!hbmHalftone)
+    {
+        EngFreeMem(pjGray);
+        return FALSE;
+    }
+
+    psurfHalftone = SURFACE_ShareLockSurface(hbmHalftone);
+    if (!psurfHalftone)
+    {
+        EngDeleteSurface((HSURF)hbmHalftone);
+        EngFreeMem(pjGray);
+        return FALSE;
+    }
+
+    iWhite = PALETTE_ulGetNearestPaletteIndex(pebo->ppalSurf, RGB(0xFF, 0xFF, 0xFF));
+    iBlack = PALETTE_ulGetNearestPaletteIndex(pebo->ppalSurf, RGB(0, 0, 0));
+    /* FIXME: cell alignment only established for 8 and 16 pixel wide patterns */
+    ulShift = (ULONG)(16 - sizl.cx % 16);
+
+    for (y = 0; y < sizl.cy; y++)
+    {
+        const BYTE *pjRow = pjOut + (SIZE_T)y * cjRow + 1;
+
+        for (x = 0; x < sizl.cx; x++)
+        {
+            BYTE jThreshold = gajHalftoneCell[y % 16][((ULONG)x + ulShift) % 16];
+
+            pfnPutPixel(&psurfHalftone->SurfObj, x, y, (pjRow[x] >= jThreshold) ? iWhite : iBlack);
+        }
+    }
+
+    EngFreeMem(pjGray);
+
+    EXLATEOBJ_vInitialize(&exlo, pebo->ppalSurf, pebo->ppalSurf, 0, 0, 0);
+
+    bResult = pfnRealizeBrush(&pebo->BrushObject,
+                              &pebo->psurfTrg->SurfObj,
+                              &psurfHalftone->SurfObj,
+                              psoMask,
+                              &exlo.xlo,
+                              -1);
+
+    EXLATEOBJ_vCleanup(&exlo);
+
+    SURFACE_ShareUnlockSurface(psurfHalftone);
+    EngDeleteSurface((HSURF)hbmHalftone);
 
     return bResult;
 }
@@ -606,6 +883,16 @@ EBRUSHOBJ_bRealizeBrush(EBRUSHOBJ *pebo, BOOL bCallDriver)
     }
 
     if ((pebo->psurfTrg->SurfObj.iBitmapFormat == BMF_1BPP) &&
+        (pbr->flAttrs & BR_IS_BITMAP) &&
+        (psurfPattern->SurfObj.iBitmapFormat == BMF_1BPP) &&
+        !(psurfPattern->ppal->flFlags & PAL_DIBSECTION))
+    {
+        bResult = EBRUSHOBJ_bRealizeHalftonedBrush(pebo, pfnRealizeBrush, psoMask, psurfPattern);
+        SURFACE_ShareUnlockSurface(psurfPattern);
+        return bResult;
+    }
+
+    if ((pebo->psurfTrg->SurfObj.iBitmapFormat == BMF_1BPP) &&
         (pbr->flAttrs & (BR_IS_BITMAP | BR_IS_DIB)) &&
         (psurfPattern->SurfObj.iBitmapFormat >= BMF_1BPP) &&
         (psurfPattern->SurfObj.iBitmapFormat <= BMF_32BPP) &&
@@ -623,8 +910,8 @@ EBRUSHOBJ_bRealizeBrush(EBRUSHOBJ *pebo, BOOL bCallDriver)
                           ppalPattern,
                           pebo->psurfTrg->ppal,
                           0,
-                          pebo->crCurrentBack,
-                          pebo->crCurrentText);
+                          EBRUSHOBJ_crResolve(pebo, pebo->crCurrentBack),
+                          EBRUSHOBJ_crResolve(pebo, pebo->crCurrentText));
 
     /* Create the realization */
     bResult = pfnRealizeBrush(&pebo->BrushObject,

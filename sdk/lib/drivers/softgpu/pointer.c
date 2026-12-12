@@ -37,6 +37,22 @@ SoftGpuPointerBlendPixel(
     return 0xFF000000 | (Red << 16) | (Green << 8) | Blue;
 }
 
+static ULONG
+SoftGpuPointerSprite(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG X,
+    _In_ ULONG Y)
+{
+    ASSERT(X < Device->PointerWidth);
+    ASSERT(Y < Device->PointerHeight);
+    if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
+    {
+        X = Device->PointerWidth - 1 - X;
+        Y = Device->PointerHeight - 1 - Y;
+    }
+    return Device->PointerPixels[Y * SOFTGPU_POINTER_MAX_WIDTH + X];
+}
+
 static BOOLEAN
 SoftGpuPointerClip(
     _In_ PSOFTGPU_DEVICE Device,
@@ -46,8 +62,20 @@ SoftGpuPointerClip(
 {
     LONGLONG Left = (LONGLONG)Device->PointerX - Device->PointerHotX;
     LONGLONG Top = (LONGLONG)Device->PointerY - Device->PointerHotY;
-    LONGLONG Right = Left + Device->PointerWidth;
-    LONGLONG Bottom = Top + Device->PointerHeight;
+    LONGLONG Right;
+    LONGLONG Bottom;
+    LONGLONG OriginX;
+    LONGLONG OriginY;
+
+    if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
+    {
+        Left = (LONGLONG)Device->Width - Left - Device->PointerWidth;
+        Top = (LONGLONG)Device->Height - Top - Device->PointerHeight;
+    }
+    OriginX = Left;
+    OriginY = Top;
+    Right = Left + Device->PointerWidth;
+    Bottom = Top + Device->PointerHeight;
 
     *SourceX = 0;
     *SourceY = 0;
@@ -72,8 +100,8 @@ SoftGpuPointerClip(
     Clipped->top = (LONG)Top;
     Clipped->right = (LONG)Right;
     Clipped->bottom = (LONG)Bottom;
-    *SourceX = (ULONG)(Left - ((LONGLONG)Device->PointerX - Device->PointerHotX));
-    *SourceY = (ULONG)(Top - ((LONGLONG)Device->PointerY - Device->PointerHotY));
+    *SourceX = (ULONG)(Left - OriginX);
+    *SourceY = (ULONG)(Top - OriginY);
     return TRUE;
 }
 
@@ -137,19 +165,19 @@ SoftGpuPointerDrawLocked(
     Width = (ULONG)(Clipped.right - Clipped.left);
     Height = (ULONG)(Clipped.bottom - Clipped.top);
     Device->PointerSavedRect = Clipped;
-    Device->PointerOriginX = Device->PointerX - (LONG)Device->PointerHotX;
-    Device->PointerOriginY = Device->PointerY - (LONG)Device->PointerHotY;
+    Device->PointerOriginX = Clipped.left - (LONG)SourceX;
+    Device->PointerOriginY = Clipped.top - (LONG)SourceY;
     for (Y = 0; Y < Height; ++Y)
     {
         PULONG Destination = (PULONG)((PUCHAR)Device->Scanout +
             ((SIZE_T)(Clipped.top + (LONG)Y) * Device->ScanoutPitch) +
             ((SIZE_T)Clipped.left * sizeof(ULONG)));
-        PULONG Source = &Device->PointerPixels[(SourceY + Y) * SOFTGPU_POINTER_MAX_WIDTH + SourceX];
 
         for (X = 0; X < Width; ++X)
         {
             Device->PointerBacking[Y * SOFTGPU_POINTER_MAX_WIDTH + X] = Destination[X];
-            Destination[X] = SoftGpuPointerBlendPixel(Destination[X], Source[X]);
+            Destination[X] = SoftGpuPointerBlendPixel(Destination[X],
+                                                      SoftGpuPointerSprite(Device, SourceX + X, SourceY + Y));
         }
     }
     SoftGpuPlatformScanoutWritten(Device, &Clipped);
@@ -179,14 +207,17 @@ SoftGpuPointerCompositeStage(
     {
         PULONG Row = Stage + (SIZE_T)(Y - Chunk->top) * StageWidth;
         PULONG Backing = &Device->PointerBacking[(Y - Device->PointerSavedRect.top) * SOFTGPU_POINTER_MAX_WIDTH];
-        const ULONG *Sprite = &Device->PointerPixels[(Y - Device->PointerOriginY) * SOFTGPU_POINTER_MAX_WIDTH];
 
         for (X = Inter.left; X < Inter.right; ++X)
         {
             ULONG Pixel = Row[X - Chunk->left];
 
             Backing[X - Device->PointerSavedRect.left] = Pixel;
-            Row[X - Chunk->left] = SoftGpuPointerBlendPixel(Pixel, Sprite[X - Device->PointerOriginX]);
+            Row[X - Chunk->left] = SoftGpuPointerBlendPixel(
+                Pixel,
+                SoftGpuPointerSprite(Device,
+                                     (ULONG)(X - Device->PointerOriginX),
+                                     (ULONG)(Y - Device->PointerOriginY)));
         }
     }
 }

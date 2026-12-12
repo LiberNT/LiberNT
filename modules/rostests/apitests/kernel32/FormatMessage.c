@@ -11,6 +11,23 @@
 WCHAR First[] = L"This is a test message.\r\n";
 WCHAR Second[] = L"This is a second test message.\r\n";
 
+static void TestSystemMessageBranding(void)
+{
+    static const DWORD Ids[] = { ERROR_NETWORK_UNREACHABLE, ERROR_HOST_UNREACHABLE, ERROR_PROTOCOL_UNREACHABLE, ERROR_HOST_DOWN };
+    WCHAR Buffer[512];
+    DWORD Written;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Ids); i++)
+    {
+        Written = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                 NULL, Ids[i], 0, Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Written != 0, "Message %lu: error %lu\n", Ids[i], GetLastError());
+        if (Written)
+            ok(wcsstr(Buffer, L"ReactOS") == NULL, "Message %lu names ReactOS: %S\n", Ids[i], Buffer);
+    }
+}
+
 START_TEST(FormatMessage)
 {
     PWSTR Buffer;
@@ -48,4 +65,6 @@ START_TEST(FormatMessage)
     ok(Written == 0, "Unexpected success: %ld\n", Written);
     ok(Buffer == NULL, "Unexpected success: %p\n", Buffer);
     ok(GetLastError() == 0x13d, "Unexpected error: %lx\n", GetLastError());
+
+    TestSystemMessageBranding();
 }

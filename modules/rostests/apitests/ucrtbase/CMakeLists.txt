@@ -16,7 +16,65 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    bessel.c
+    memory_casecmp.c
+    fenv_flags.c
+    fenv_update.c
+    fenv_rounding.c
+    math_edge.c
+    startup_command_line.c
+    startup_argv_config.c
+    startup_environment.c
+    string_casecmp.c
+    string_ncasecmp.c
+    mbstring_search.c
+    math_norm.c
     memset.c
+    runtime_fma3.c
+    fpclass_helpers_classify.c
+    fpclass_helpers_sign.c
+    fpclass_float_sign.c
+    legacy_dll_load.c
+    legacy_dll_proc.c
+    mbstring_collate.c
+    mbstring_ncollate.c
+    mbstring_nbcollate.c
+    mbstring_icollate.c
+    mbstring_nicollate.c
+    mbstring_nbicollate.c
+    mbstring_byteclass.c
+    mbstring_kanabyteclass.c
+    mbstring_leadtrail.c
+    mbstring_mbctype.c
+    mbstring_plainbyteclass.c
+    mbstring_stringtype.c
+    mbstring_plainkanaconv.c
+    mbstring_jisconv.c
+    mbstring_kanaconv.c
+    mbstring_mbccase.c
+    mbstring_nlength.c
+    mbstring_strlen.c
+    mbstring_ninc.c
+    mbstring_bytecopy.c
+    mbstring_bytecat.c
+    mbstring_charcopy.c
+    mbstring_lowercase.c
+    mbstring_uppercase.c
+    mbstring_plaincase.c
+    mbstring_charinspect.c
+    mbstring_forward.c
+    mbstring_backward.c
+    mbstring_plaintraversal.c
+    mbstring_ctypecategory.c
+    mbstring_jcategory.c
+    mbstring_plaincategory.c
+    mbstring_plainclass.c
+    mbstring_mbcblank.c
+    mbstring_mbcclass.c
+    string_collate.c
+    wstring_collate.c
+    string_xfrm.c
+    wstring_xfrm.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
@@ -43,6 +101,8 @@ list(APPEND SOURCE
     ../crt/wcstombs.c
     ../crt/acos.c
     bsearch_s.c
+    lfind_s.c
+    lsearch_s.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -74,6 +134,8 @@ list(APPEND SOURCE
     _ismbbalpha_l.c
     iswcntrl.c
     minmax.c
+    fabs_special.c
+    remainder_special.c
     strcmp.c
     wcsset_s.c
     wcsnset_s.c
@@ -85,6 +147,7 @@ list(APPEND SOURCE
     wcsrtombs_s.c
     exp2_range.c
     exp_pow_status.c
+    nan_domain_status.c
     strspn.c
     mbrtoc16.c
     hypot.c
@@ -105,6 +168,10 @@ list(APPEND SOURCE
     ../crt/ldexp.c
     _wcsnicoll_l.c
     gmtime32.c
+    heap_alloc.c
+    heap_resize.c
+    heap_aligned_alloc.c
+    heap_aligned_realloc.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
@@ -122,13 +189,39 @@ list(APPEND SOURCE
     modf.c
     strrchr.c
     wcstol_status.c
+    numeric_convert.c
+    numeric_atof.c
+    numeric_float.c
+    numeric_imax.c
+    numeric_simple.c
     lround_boundary.c
+    lrint_modes.c
+    lrint_edges.c
+    lround_edges.c
     _ismbbpunct_l.c
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    ordinal_compare.c
     strftime_week.c
     scalbn.c
+    string_search.c
+    wstring_search.c
+    string_copy.c
+    wstring_copy.c
+    string_duplicate.c
+    string_set.c
+    wstring_set.c
+    mbstring_length.c
+    mbstring_span.c
+    mbstring_fill.c
+    mbstring_bytefill.c
+    mbstring_reverse.c
+    mbstring_token.c
+    mbstring_compare.c
+    mbstring_bytecompare.c
+    mbstring_casecompare.c
+    mbstring_bytecasecompare.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
@@ -153,6 +246,7 @@ list(APPEND SOURCE
     strpbrk.c
     mbtowc.c
     splitpath_s.c
+    strcat_s.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c
@@ -181,6 +275,7 @@ list(APPEND SOURCE
     round_mode.c
     _ismbbtrail_l.c
     difftime64.c
+    time_format.c
     trunc.c
     _wcreate_locale.c
     crt_error_state.c
@@ -189,6 +284,7 @@ list(APPEND SOURCE
     wcstoll_range.c
     ../crt/wcsstr.c
     ../crt/wctomb.c
+    strcpy_s.c
     strncpy_s.c
     wcstod_subject.c
     wcscspn.c
@@ -197,24 +293,94 @@ list(APPEND SOURCE
     _ismbbgraph_l.c
     wcsicmp.c
     nextafter.c
+    strlwr_s.c
+    strupr_s.c
+    wcslwr_s.c
+    strnset_s.c
+    strset_s.c
+    intcvt_s.c
+    wintcvt_s.c
+    secure_fltcvt.c
+    secure_path.c
+    secure_env.c
+    secure_ftime.c
+    secure_mbscase.c
+    secure_mbstring.c
+    secure_file.c
+    secure_runtime.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
     makepath_s.c
+    splitpath.c
+    makepath.c
+    fullpath.c
+    searchenv.c
+    cwd.c
+    directory.c
+    environment.c
+    stdio_position.c
+    stdio_block_transfer.c
+    stdio_character_transfer.c
+    stdio_wide_transfer.c
+    stdio_buffering.c
+    stdio_file_reopen.c
+    stdio_open_close.c
+    stdio_file_management.c
+    stdio_stream_state.c
+    tempname_mktemp.c
+    tempname_wmktemp.c
+    tempname_tempnam.c
+    tempname_tmpnam.c
+    stdio_format_out.c
+    stdio_format_in.c
+    stdio_wformat_out.c
+    stdio_wformat_in.c
+    stdio_vformat_in.c
+    stdio_vformat_out.c
     wcschr.c
     wcscat_s.c
+    secure_dupenv.c
+    secure_time.c
+    secure_charcvt.c
+    secure_wcsrtombs.c
+    secure_localtime.c
+    secure_fread.c
+    secure_caselocale.c
+    secure_fmtout.c
+    secure_strtime.c
+    secure_streamout.c
+    secure_searchenv.c
+    secure_bulkcvt.c
+    secure_filemisc.c
+    secure_scanstr.c
+    secure_streamin.c
+    secure_mbstok.c
+    secure_mktemp.c
+    secure_mbsset.c
+    secure_vfmtout.c
+    secure_mbslocale.c
+    secure_mbscopy.c
+    secure_mbscat.c
+    secure_mbccpy.c
+    secure_controlfp.c
     testlist.c
     _mbctohira_l.c
 )
 
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
+        i386/fabs_bits.s
         ../crt/i386/setjmp_helper.s
     )
 elseif(ARCH STREQUAL "amd64")
     add_asm_files(ucrtbase_apitest_asm
         ../crt/amd64/setjmp_helper.s
     )
+endif()
+
+if(NOT ARCH STREQUAL "i386")
+    list(APPEND SOURCE fabs_bits.c)
 endif()
 
 add_executable(ucrtbase_apitest ${SOURCE} ${ucrtbase_apitest_asm})

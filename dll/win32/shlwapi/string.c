@@ -97,16 +97,18 @@ static int FormatInt(LONGLONG qdwValue, LPWSTR pszBuf, int cchBuf)
   WCHAR buf[24];
   WCHAR *c;
   BOOL neg = (qdwValue < 0);
+  ULONGLONG magnitude = neg ? -(ULONGLONG)qdwValue : (ULONGLONG)qdwValue;
 
   FillNumberFmt(&fmt, decimal, ARRAY_SIZE(decimal), thousand, ARRAY_SIZE(thousand));
 
-  c = &buf[24];
+  fmt.NegativeOrder = 0; /* Parenthesize negative integer sizes. */
+  c = &buf[ARRAY_SIZE(buf)];
   *(--c) = 0;
   do
   {
-    *(--c) = '0' + (qdwValue%10);
-    qdwValue /= 10;
-  } while (qdwValue > 0);
+    *(--c) = '0' + (magnitude % 10);
+    magnitude /= 10;
+  } while (magnitude);
   if (neg)
     *(--c) = '-';
   
@@ -456,13 +458,24 @@ HRESULT WINAPI StrRetToBSTR(STRRET *lpStrRet, LPCITEMIDLIST pidl, BSTR* pBstrOut
  */
 LPSTR WINAPI StrFormatKBSizeA(LONGLONG llBytes, LPSTR lpszDest, UINT cchMax)
 {
-  WCHAR wszBuf[256];
-  
-  if (!StrFormatKBSizeW(llBytes, wszBuf, 256))
+  WCHAR wide[256];
+  CHAR formatted[ARRAY_SIZE(wide) * 4];
+  int count;
+
+  if (!lpszDest)
     return NULL;
-  if (!WideCharToMultiByte(CP_ACP, 0, wszBuf, -1, lpszDest, cchMax, NULL, NULL))
+  if ((int)cchMax <= 0)
+  {
+    if (cchMax) *lpszDest = 0;
+    return lpszDest;
+  }
+  if (!StrFormatKBSizeW(llBytes, wide, ARRAY_SIZE(wide)))
     return NULL;
-  return lpszDest;
+
+  count = WideCharToMultiByte(CP_ACP, 0, wide, -1, formatted, ARRAY_SIZE(formatted), NULL, NULL);
+  if (!count)
+    return NULL;
+  return lstrcpynA(lpszDest, formatted, min(cchMax, (UINT)count));
 }
 
 /*************************************************************************
@@ -472,19 +485,26 @@ LPSTR WINAPI StrFormatKBSizeA(LONGLONG llBytes, LPSTR lpszDest, UINT cchMax)
  */
 LPWSTR WINAPI StrFormatKBSizeW(LONGLONG llBytes, LPWSTR lpszDest, UINT cchMax)
 {
-  LONGLONG llKB = (llBytes + 1023) >> 10;
-  int len;
+  static const WCHAR suffix[] = L" KB";
+  LONGLONG llKB = (LONGLONG)((ULONGLONG)llBytes + 1023) / 1024;
+  WCHAR formatted[256];
+  int count;
 
   TRACE("(0x%s,%p,%d)\n", wine_dbgstr_longlong(llBytes), lpszDest, cchMax);
 
-  if (!FormatInt(llKB, lpszDest, cchMax))
+  if (!lpszDest)
+    return NULL;
+  if ((int)cchMax <= 0)
+  {
+    if (cchMax) *lpszDest = 0;
+    return lpszDest;
+  }
+  count = FormatInt(llKB, formatted, ARRAY_SIZE(formatted) - ARRAY_SIZE(suffix) + 1);
+  if (!count)
     return NULL;
 
-  len = lstrlenW(lpszDest);
-  if (cchMax - len < 4)
-      return NULL;
-  lstrcatW(lpszDest, L" KB");
-  return lpszDest;
+  memcpy(formatted + count - 1, suffix, sizeof(suffix));
+  return StrCpyNW(lpszDest, formatted, min(cchMax, (UINT)ARRAY_SIZE(formatted)));
 }
 
 /*************************************************************************

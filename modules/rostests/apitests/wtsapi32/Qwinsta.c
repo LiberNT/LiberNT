@@ -274,3 +274,86 @@ START_TEST(Qwinsta)
     Code = RunQwinsta("/?", Output, sizeof(Output));
     ok(Code == 0, "qwinsta /? exited with %lu\n", Code);
 }
+
+typedef struct _COUNTER
+{
+    DWORD Id;
+    BOOLEAN Result;
+    DWORD Value;
+    LARGE_INTEGER StartTime;
+} COUNTER;
+
+typedef BOOLEAN (WINAPI *GET_COUNTERS)(HANDLE, ULONG, COUNTER *);
+
+/* The three totals of /COUNTER follow the list; their text is localized, so only the numbers are read */
+static DWORD
+ParseTotals(const char *Output, DWORD *Totals)
+{
+    const char *Line = Output, *End, *Colon;
+    DWORD Found = 0;
+
+    while (*Line)
+    {
+        End = strchr(Line, '\n');
+        Colon = strchr(Line, ':');
+        if (Colon && (!End || Colon < End) && Colon[1] == ' ' && Colon[2] >= '0' && Colon[2] <= '9')
+        {
+            if (Found < 3)
+                Totals[Found] = strtoul(Colon + 2, NULL, 10);
+            Found++;
+        }
+        if (!End)
+            break;
+        Line = End + 1;
+    }
+    return Found;
+}
+
+START_TEST(QwinstaCounter)
+{
+    static char Output[16384];
+    COUNTER Counters[4];
+    GET_COUNTERS GetCounters;
+    DWORD Totals[3] = { 0 }, Code, Row, Listed = 0, Disconnected = 0;
+    ROWS Rows;
+
+    Code = RunQwinsta("/counter", Output, sizeof(Output));
+    ok(Code == 0, "qwinsta /counter exited with %lu\n", Code);
+    ParseRows(Output, &Rows);
+    ok(Rows.Count > 0, "qwinsta /counter shows no session\n");
+    ok(ParseTotals(Output, Totals) == 3, "qwinsta /counter does not end with three totals:\n%s\n", Output);
+    for (Row = 0; Row < Rows.Count; Row++)
+    {
+        if (Rows.Id[Row] >= 65536)
+            continue;
+        Listed++;
+        if (Rows.Id[Row] && !strcmp(Rows.State[Row], "Disc"))
+            Disconnected++;
+    }
+    ok(Totals[0] >= Listed, "%lu sessions were created, %lu are listed\n", Totals[0], Listed);
+    ok(Totals[1] >= Disconnected, "%lu sessions were disconnected, %lu are listed as disconnected\n", Totals[1],
+       Disconnected);
+
+    GetCounters = (GET_COUNTERS)(void *)GetProcAddress(LoadLibraryW(L"winsta.dll"), "WinStationGetTermSrvCountersValue");
+    ok(GetCounters != NULL, "winsta.dll has no WinStationGetTermSrvCountersValue\n");
+    if (!GetCounters)
+        return;
+    ZeroMemory(Counters, sizeof(Counters));
+    Counters[0].Id = 1;
+    Counters[1].Id = 2;
+    Counters[2].Id = 3;
+    Counters[3].Id = 0x63;
+    Counters[3].Result = TRUE;
+    ok(GetCounters(NULL, ARRAYSIZE(Counters), Counters), "WinStationGetTermSrvCountersValue failed: %lu\n",
+       GetLastError());
+    for (Row = 0; Row < 3; Row++)
+    {
+        ok(Counters[Row].Id == Row + 1 && Counters[Row].Result, "counter %lu: ID %lu, result %d\n", Row + 1,
+           Counters[Row].Id, Counters[Row].Result);
+        ok(Counters[Row].Value >= Totals[Row], "counter %lu is %lu, qwinsta showed %lu\n", Row + 1,
+           Counters[Row].Value, Totals[Row]);
+        ok(!Counters[Row].StartTime.QuadPart, "counter %lu has a start time\n", Row + 1);
+    }
+    ok(Counters[3].Id == 0x63 && !Counters[3].Result, "an unknown counter comes back as ID %lu, result %d\n",
+       Counters[3].Id, Counters[3].Result);
+}

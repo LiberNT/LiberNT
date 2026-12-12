@@ -206,6 +206,125 @@ SeclStartService(VOID)
     return dwError;
 }
 
+/* What both functions hand to the service besides the logon (CreateProcessWithLogonW, CreateProcessWithTokenW) */
+static
+BOOL
+SeclCreateProcess(
+    _Inout_ PSECL_REQUEST Request,
+    _In_ DWORD dwLogonFlags,
+    _In_opt_ LPCWSTR lpApplicationName,
+    _Inout_opt_ LPWSTR lpCommandLine,
+    _In_ DWORD dwCreationFlags,
+    _In_opt_ LPVOID lpEnvironment,
+    _In_opt_ LPCWSTR lpCurrentDirectory,
+    _In_ LPSTARTUPINFOW lpStartupInfo,
+    _Out_ LPPROCESS_INFORMATION lpProcessInformation)
+{
+    WCHAR Desktop[MAX_PATH * 2];
+    SECL_RESPONSE Response;
+    DWORD dwError;
+
+    ASSERT(lpStartupInfo != NULL);
+    ASSERT(lpProcessInformation != NULL);
+
+    ZeroMemory(&Response, sizeof(Response));
+
+    /* A process with no desktop of its own goes where the caller is */
+    if (lpStartupInfo->lpDesktop != NULL && lpStartupInfo->lpDesktop[0] != UNICODE_NULL)
+        Request->Desktop = lpStartupInfo->lpDesktop;
+    else if (SeclCallerDesktop(Desktop, ARRAYSIZE(Desktop)))
+        Request->Desktop = Desktop;
+
+    /* These three are on whatever the caller asks for */
+    dwCreationFlags |= CREATE_DEFAULT_ERROR_MODE | CREATE_NEW_PROCESS_GROUP | CREATE_NEW_CONSOLE;
+
+    if (lpStartupInfo->dwFlags & STARTF_USESTDHANDLES)
+    {
+        Request->dwStartupFlags = STARTF_USESTDHANDLES;
+        Request->hStdInput = (DWORD_PTR)lpStartupInfo->hStdInput;
+        Request->hStdOutput = (DWORD_PTR)lpStartupInfo->hStdOutput;
+        Request->hStdError = (DWORD_PTR)lpStartupInfo->hStdError;
+    }
+
+    Request->ApplicationName = (LPWSTR)lpApplicationName;
+    Request->CommandLine = lpCommandLine;
+    Request->CurrentDirectory = (LPWSTR)lpCurrentDirectory;
+    Request->Environment = lpEnvironment;
+    Request->dwEnvironmentSize = SeclEnvironmentSize(lpEnvironment, dwCreationFlags);
+    Request->dwLogonFlags = dwLogonFlags;
+    Request->dwCreationFlags = dwCreationFlags;
+    Request->dwProcessId = GetCurrentProcessId();
+
+    dwError = SeclCall(Request, &Response);
+    if (dwError == RPC_S_SERVER_UNAVAILABLE && SeclStartService() == ERROR_SUCCESS)
+    {
+        ZeroMemory(&Response, sizeof(Response));
+        dwError = SeclCall(Request, &Response);
+    }
+
+    if (dwError != ERROR_SUCCESS)
+    {
+        SetLastError(dwError);
+        return FALSE;
+    }
+
+    lpProcessInformation->hProcess = (HANDLE)Response.hProcess;
+    lpProcessInformation->hThread = (HANDLE)Response.hThread;
+    lpProcessInformation->dwProcessId = Response.dwProcessId;
+    lpProcessInformation->dwThreadId = Response.dwThreadId;
+
+    return TRUE;
+}
+
+BOOL
+WINAPI
+CreateProcessWithLogonW(
+    _In_ LPCWSTR lpUsername,
+    _In_opt_ LPCWSTR lpDomain,
+    _In_ LPCWSTR lpPassword,
+    _In_ DWORD dwLogonFlags,
+    _In_opt_ LPCWSTR lpApplicationName,
+    _Inout_opt_ LPWSTR lpCommandLine,
+    _In_ DWORD dwCreationFlags,
+    _In_opt_ LPVOID lpEnvironment,
+    _In_opt_ LPCWSTR lpCurrentDirectory,
+    _In_ LPSTARTUPINFOW lpStartupInfo,
+    _Out_ LPPROCESS_INFORMATION lpProcessInformation)
+{
+    WCHAR Directory[MAX_PATH];
+    SECL_REQUEST Request;
+
+    TRACE("%s %s %p 0x%lx %s %s 0x%lx %p %s %p %p\n", debugstr_w(lpUsername), debugstr_w(lpDomain), lpPassword,
+          dwLogonFlags, debugstr_w(lpApplicationName), debugstr_w(lpCommandLine), dwCreationFlags, lpEnvironment,
+          debugstr_w(lpCurrentDirectory), lpStartupInfo, lpProcessInformation);
+
+    if (lpUsername == NULL || lpPassword == NULL || lpStartupInfo == NULL || lpProcessInformation == NULL ||
+        (dwCreationFlags & (DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS | DETACHED_PROCESS)))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    /* TODO: refuse a LocalSystem caller, whose token has no logon SID; the error it gets is not known */
+
+    /* Without a directory of its own, the process starts in the caller's */
+    if (lpCurrentDirectory == NULL)
+    {
+        DWORD Length = GetCurrentDirectoryW(ARRAYSIZE(Directory), Directory);
+
+        if (Length != 0 && Length < ARRAYSIZE(Directory))
+            lpCurrentDirectory = Directory;
+    }
+
+    ZeroMemory(&Request, sizeof(Request));
+    Request.Username = (LPWSTR)lpUsername;
+    Request.Domain = (LPWSTR)lpDomain;
+    Request.Password = (LPWSTR)lpPassword;
+
+    return SeclCreateProcess(&Request, dwLogonFlags, lpApplicationName, lpCommandLine, dwCreationFlags,
+                             lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
+}
+
 BOOL
 WINAPI
 CreateProcessWithTokenW(
@@ -219,10 +338,8 @@ CreateProcessWithTokenW(
     _In_ LPSTARTUPINFOW lpStartupInfo,
     _Out_ LPPROCESS_INFORMATION lpProcessInformation)
 {
-    WCHAR Desktop[MAX_PATH * 2], Directory[MAX_PATH], User[MAX_PATH], Domain[MAX_PATH];
+    WCHAR Directory[MAX_PATH], User[MAX_PATH], Domain[MAX_PATH];
     SECL_REQUEST Request;
-    SECL_RESPONSE Response;
-    DWORD dwError = ERROR_SUCCESS;
 
     TRACE("%p 0x%lx %s %s 0x%lx %p %s %p %p\n", hToken, dwLogonFlags, debugstr_w(lpApplicationName),
           debugstr_w(lpCommandLine), dwCreationFlags, lpEnvironment, debugstr_w(lpCurrentDirectory),
@@ -242,13 +359,6 @@ CreateProcessWithTokenW(
     }
 
     ZeroMemory(&Request, sizeof(Request));
-    ZeroMemory(&Response, sizeof(Response));
-
-    /* A process with no desktop of its own goes where the caller is */
-    if (lpStartupInfo->lpDesktop != NULL && lpStartupInfo->lpDesktop[0] != UNICODE_NULL)
-        Request.Desktop = lpStartupInfo->lpDesktop;
-    else if (SeclCallerDesktop(Desktop, ARRAYSIZE(Desktop)))
-        Request.Desktop = Desktop;
 
     /* Without a directory of its own, the process starts in the system directory */
     if (lpCurrentDirectory == NULL)
@@ -266,44 +376,8 @@ CreateProcessWithTokenW(
         Request.Domain = Domain;
     }
 
-    /* These three are on whatever the caller asks for (CreateProcessWithTokenW) */
-    dwCreationFlags |= CREATE_DEFAULT_ERROR_MODE | CREATE_NEW_PROCESS_GROUP | CREATE_NEW_CONSOLE;
-
-    if (lpStartupInfo->dwFlags & STARTF_USESTDHANDLES)
-    {
-        Request.dwStartupFlags = STARTF_USESTDHANDLES;
-        Request.hStdInput = (DWORD_PTR)lpStartupInfo->hStdInput;
-        Request.hStdOutput = (DWORD_PTR)lpStartupInfo->hStdOutput;
-        Request.hStdError = (DWORD_PTR)lpStartupInfo->hStdError;
-    }
-
-    Request.ApplicationName = (LPWSTR)lpApplicationName;
-    Request.CommandLine = lpCommandLine;
-    Request.CurrentDirectory = (LPWSTR)lpCurrentDirectory;
-    Request.Environment = lpEnvironment;
-    Request.dwEnvironmentSize = SeclEnvironmentSize(lpEnvironment, dwCreationFlags);
-    Request.dwLogonFlags = dwLogonFlags;
-    Request.dwCreationFlags = dwCreationFlags;
-    Request.dwProcessId = GetCurrentProcessId();
     Request.hToken = (DWORD_PTR)hToken;
 
-    dwError = SeclCall(&Request, &Response);
-    if (dwError == RPC_S_SERVER_UNAVAILABLE && SeclStartService() == ERROR_SUCCESS)
-    {
-        ZeroMemory(&Response, sizeof(Response));
-        dwError = SeclCall(&Request, &Response);
-    }
-
-    if (dwError != ERROR_SUCCESS)
-    {
-        SetLastError(dwError);
-        return FALSE;
-    }
-
-    lpProcessInformation->hProcess = (HANDLE)Response.hProcess;
-    lpProcessInformation->hThread = (HANDLE)Response.hThread;
-    lpProcessInformation->dwProcessId = Response.dwProcessId;
-    lpProcessInformation->dwThreadId = Response.dwThreadId;
-
-    return TRUE;
+    return SeclCreateProcess(&Request, dwLogonFlags, lpApplicationName, lpCommandLine, dwCreationFlags,
+                             lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
 }

@@ -28,7 +28,8 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_DISKLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 106
-    LTEXT "", IDC_DISKINFO, 0, 110, 290, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_DISKINFO, 0, 110, 200, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    AUTOCHECKBOX "Show external disks", IDC_DISKSHOWEXT, 205, 109, 85, 10
     PUSHBUTTON "새로 만들기(&W)", IDC_DISKNEW, 0, 123, 54, 14
     PUSHBUTTON "삭제(&D)", IDC_DISKDELETE, 56, 123, 32, 14
     PUSHBUTTON "포맷(&F)", IDC_DISKFORMAT, 90, 123, 32, 14
@@ -261,6 +262,7 @@ BEGIN
     IDS_FORMAT_FAILED "%s 파티션을 %s 형식으로 포맷하지 못했습니다.\n%s"
     IDS_CHECK_FAILED "%s에서 복구할 수 없는 오류를 발견했습니다(상태 0x%08lx). 설치를 계속합니다."
     IDS_SETUPLIB_MISSING "%s 파일을 로드할 수 없습니다. system32 폴더와 txtsetup.sif가 있는 폴더에서 libernt.exe를 실행하세요."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE
@@ -272,6 +274,16 @@ BEGIN
     IDS_APPS_COL_NAME "구성 요소"
     IDS_APPS_COL_SOURCE "다운로드 출처"
     IDS_APPS_INSTALLED "%s (설치됨)"
+    IDS_PKGQ_QUEUED "Waiting"
+    IDS_PKGQ_DOWNLOADING "Downloading"
+    IDS_PKGQ_PERCENT "Downloading %lu%%"
+    IDS_PKGQ_DOWNLOADED "Waiting to install"
+    IDS_PKGQ_INSTALLING "Installing..."
+    IDS_PKGQ_INSTALLED "Installed"
+    IDS_PKGQ_FAILED "Could not install"
+    IDS_PKGQ_CANCELLED "Skipped"
+    IDS_PKGQ_SUMMARY "%lu of %lu installed"
+    IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "LiberNT 준비 중"
     IDS_OOBE_FINISHSUBTITLE "몇 분 정도 걸릴 수 있습니다. 컴퓨터 전원을 끄지 마세요."
     IDS_OOBE_APPLY_REGION "언어 및 키보드 적용 중..."

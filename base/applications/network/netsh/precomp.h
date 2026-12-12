@@ -271,10 +271,15 @@ ShowHelperCommand(
 /* interpreter.c */
 
 DWORD
+InterpretArguments(
+    _In_ LPWSTR *Arguments,
+    _In_ DWORD Count);
+
+DWORD
 InterpretLine(
     _In_ LPWSTR pszFileName);
 
-VOID
+DWORD
 InterpretInteractive(VOID);
 
 /* netsh.c */

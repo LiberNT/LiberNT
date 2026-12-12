@@ -522,7 +522,9 @@ static VOID TestEmulatedSystemInfo(VOID)
 static VOID TestNativeTlsBitmap(VOID)
 {
     char **Arguments;
-    char ReadyName[80], ContinueName[80], CommandLine[MAX_PATH + 256];
+    char ReadyName[80], ContinueName[80], CommandLine[MAX_PATH + 256], Wow64Test[MAX_PATH];
+    PCSTR TestPath;
+    UINT Length;
     STARTUPINFOA Startup = {sizeof(Startup)};
     PROCESS_INFORMATION Process;
     PROCESS_BASIC_INFORMATION Info;
@@ -534,10 +536,21 @@ static VOID TestNativeTlsBitmap(VOID)
     BOOL Created;
     NTSTATUS Status;
 
-    if (winetest_get_mainargs(&Arguments) != 3)
+    if (winetest_get_mainargs(&Arguments) == 3)
     {
-        skip("Pass the path to the x86 ntdll_apitest executable\n");
-        return;
+        TestPath = Arguments[2];
+    }
+    else
+    {
+        Length = GetSystemWow64DirectoryA(Wow64Test, sizeof(Wow64Test));
+        if (!Length || Length >= sizeof(Wow64Test) ||
+            FAILED(StringCbCatA(Wow64Test, sizeof(Wow64Test), "\\ntdll_apitest.exe")) ||
+            GetFileAttributesA(Wow64Test) == INVALID_FILE_ATTRIBUTES)
+        {
+            skip("No x86 ntdll_apitest in the WoW64 system directory\n");
+            return;
+        }
+        TestPath = Wow64Test;
     }
     StringCbPrintfA(ReadyName, sizeof(ReadyName), "Local\\wow64_tls_%lu_ready", GetCurrentProcessId());
     StringCbPrintfA(ContinueName, sizeof(ContinueName), "Local\\wow64_tls_%lu_continue", GetCurrentProcessId());
@@ -546,12 +559,12 @@ static VOID TestNativeTlsBitmap(VOID)
     ok(Ready && Continue, "Cannot create native inspection events\n");
     if (!Ready || !Continue) goto Done;
     if (FAILED(StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" wow64_startup %s %s",
-                               Arguments[2], ReadyName, ContinueName)))
+                               TestPath, ReadyName, ContinueName)))
     {
         ok(0, "Child command line is too long\n");
         goto Done;
     }
-    Created = CreateProcessA(Arguments[2], CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+    Created = CreateProcessA(TestPath, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW,
                              NULL, NULL, &Startup, &Process);
     ok(Created, "Cannot start x86 test: %lu\n", GetLastError());
     if (!Created) goto Done;

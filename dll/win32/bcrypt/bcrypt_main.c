@@ -4587,6 +4587,12 @@ NTSTATUS WINAPI BCryptDeriveKeyPBKDF2( BCRYPT_ALG_HANDLE handle, UCHAR *pwd, ULO
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+#define TLS_PRF_OUTPUT_LENGTH 48
+#define TLS_PRF_LEGACY_PROTOCOL 0x0301
+#endif
+
+#ifndef __REACTOS__
 static const struct algorithm *get_hash_from_desc( const BCryptBufferDesc *desc )
 {
     const struct algorithm *alg = get_alg_object( BCRYPT_SHA1_ALG_HANDLE );
@@ -4640,6 +4646,8 @@ static NTSTATUS derive_key_hash( const struct secret *secret, const BCryptBuffer
     return STATUS_SUCCESS;
 }
 
+#endif
+
 static NTSTATUS derive_key_raw( const struct secret *secret, UCHAR *output, ULONG output_len, ULONG *ret_len )
 {
     ULONG i, len = secret->derived_key_len;
@@ -4657,21 +4665,226 @@ static NTSTATUS derive_key_raw( const struct secret *secret, UCHAR *output, ULON
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+struct kdf_params
+{
+    BCRYPT_ALG_HANDLE hash;
+    BCRYPT_ALG_HANDLE hmac;
+    BOOL hash_given;
+    const BCryptBuffer *prepend;
+    const BCryptBuffer *append;
+    const BCryptBuffer *hmac_key;
+    const BCryptBuffer *label;
+    const BCryptBuffer *seed;
+    const BCryptBuffer *protocol;
+};
+
+static NTSTATUS get_kdf_params( const BCryptBufferDesc *desc, struct kdf_params *params )
+{
+    static const struct
+    {
+        const WCHAR *name;
+        BCRYPT_ALG_HANDLE hash;
+        BCRYPT_ALG_HANDLE hmac;
+    }
+    hashes[] =
+    {
+        { BCRYPT_MD5_ALGORITHM, BCRYPT_MD5_ALG_HANDLE, BCRYPT_HMAC_MD5_ALG_HANDLE },
+        { BCRYPT_SHA1_ALGORITHM, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_HMAC_SHA1_ALG_HANDLE },
+        { BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_HMAC_SHA256_ALG_HANDLE },
+        { BCRYPT_SHA384_ALGORITHM, BCRYPT_SHA384_ALG_HANDLE, BCRYPT_HMAC_SHA384_ALG_HANDLE },
+        { BCRYPT_SHA512_ALGORITHM, BCRYPT_SHA512_ALG_HANDLE, BCRYPT_HMAC_SHA512_ALG_HANDLE },
+    };
+    ULONG i, j;
+
+    memset( params, 0, sizeof(*params) );
+    params->hash = BCRYPT_SHA1_ALG_HANDLE;
+    params->hmac = BCRYPT_HMAC_SHA1_ALG_HANDLE;
+    if (!desc) return STATUS_SUCCESS;
+    for (i = 0; i < desc->cBuffers; i++)
+    {
+        const BCryptBuffer *buf = &desc->pBuffers[i];
+
+        switch (buf->BufferType)
+        {
+        case KDF_HASH_ALGORITHM:
+            for (j = 0; j < ARRAY_SIZE(hashes); j++)
+                if (buf->pvBuffer && !wcscmp( buf->pvBuffer, hashes[j].name )) break;
+            if (j == ARRAY_SIZE(hashes)) return STATUS_NOT_SUPPORTED;
+            params->hash = hashes[j].hash;
+            params->hmac = hashes[j].hmac;
+            params->hash_given = TRUE;
+            break;
+        case KDF_SECRET_PREPEND: params->prepend = buf; break;
+        case KDF_SECRET_APPEND: params->append = buf; break;
+        case KDF_HMAC_KEY: params->hmac_key = buf; break;
+        case KDF_TLS_PRF_LABEL: params->label = buf; break;
+        case KDF_TLS_PRF_SEED: params->seed = buf; break;
+        case KDF_TLS_PRF_PROTOCOL: params->protocol = buf; break;
+        default: break;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static UCHAR *kdf_concat( const BCryptBuffer *first, const UCHAR *middle, ULONG middle_len, const BCryptBuffer *last,
+                          ULONG *len )
+{
+    ULONG first_len = first ? first->cbBuffer : 0, last_len = last ? last->cbBuffer : 0;
+    UCHAR *data;
+
+    *len = first_len + middle_len + last_len;
+    if (!(data = malloc( *len + 1 ))) return NULL;
+    if (first_len) memcpy( data, first->pvBuffer, first_len );
+    if (middle_len) memcpy( data + first_len, middle, middle_len );
+    if (last_len) memcpy( data + first_len + middle_len, last->pvBuffer, last_len );
+    return data;
+}
+
+static NTSTATUS kdf_hash( BCRYPT_ALG_HANDLE handle, const UCHAR *key, ULONG key_len, UCHAR *data, ULONG data_len,
+                          UCHAR *output )
+{
+    static UCHAR empty;
+
+    return hash_single( get_alg_object( handle ), key_len ? (UCHAR *)key : &empty, key_len, data, data_len, output );
+}
+
+static NTSTATUS derive_key_hash_hmac( const struct secret *secret, const BCryptBufferDesc *desc, BOOL hmac,
+                                      ULONG flags, UCHAR *output, ULONG output_len, ULONG *ret_len )
+{
+    struct kdf_params params;
+    const UCHAR *key = NULL;
+    ULONG len, data_len, key_len = 0;
+    UCHAR hash[MAX_HASH_OUTPUT_BYTES], *data;
+    BCRYPT_ALG_HANDLE handle;
+    NTSTATUS status;
+
+    if ((status = get_kdf_params( desc, &params ))) return status;
+    handle = hmac ? params.hmac : params.hash;
+    if (hmac)
+    {
+        BOOL use_secret = !!(flags & KDF_USE_SECRET_AS_HMAC_KEY_FLAG);
+
+        if (use_secret == !!params.hmac_key) return STATUS_INVALID_PARAMETER;
+        key = use_secret ? secret->derived_key : params.hmac_key->pvBuffer;
+        key_len = use_secret ? secret->derived_key_len : params.hmac_key->cbBuffer;
+    }
+    len = builtin_algorithms[get_alg_object( handle )->id].hash_length;
+    if (!output)
+    {
+        *ret_len = len;
+        return STATUS_SUCCESS;
+    }
+
+    if (!(data = kdf_concat( params.prepend, secret->derived_key, secret->derived_key_len, params.append, &data_len )))
+        return STATUS_NO_MEMORY;
+    status = kdf_hash( handle, key, key_len, data, data_len, hash );
+    free( data );
+    if (status) return status;
+
+    len = min( len, output_len );
+    memcpy( output, hash, len );
+    *ret_len = len;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS tls_p_hash( BCRYPT_ALG_HANDLE hmac, const UCHAR *secret, ULONG secret_len, const UCHAR *label_seed,
+                            ULONG label_seed_len, UCHAR *output, ULONG output_len )
+{
+    UCHAR a[MAX_HASH_OUTPUT_BYTES], block[MAX_HASH_OUTPUT_BYTES], *data;
+    ULONG hash_len = builtin_algorithms[get_alg_object( hmac )->id].hash_length, done, chunk;
+    NTSTATUS status;
+
+    if (!(data = malloc( hash_len + label_seed_len ))) return STATUS_NO_MEMORY;
+    memcpy( data, label_seed, label_seed_len );
+    status = kdf_hash( hmac, secret, secret_len, data, label_seed_len, a );
+    for (done = 0; !status && done < output_len; done += chunk)
+    {
+        memcpy( data, a, hash_len );
+        memcpy( data + hash_len, label_seed, label_seed_len );
+        if ((status = kdf_hash( hmac, secret, secret_len, data, hash_len + label_seed_len, block ))) break;
+        chunk = min( hash_len, output_len - done );
+        memcpy( output + done, block, chunk );
+        status = kdf_hash( hmac, secret, secret_len, a, hash_len, a );
+    }
+    free( data );
+    return status;
+}
+
+static NTSTATUS derive_key_tls_prf( const struct secret *secret, const BCryptBufferDesc *desc, UCHAR *output,
+                                    ULONG output_len, ULONG *ret_len )
+{
+    struct kdf_params params;
+    ULONG protocol = TLS_PRF_LEGACY_PROTOCOL, label_seed_len, i;
+    UCHAR *label_seed, md5[TLS_PRF_OUTPUT_LENGTH], sha1[TLS_PRF_OUTPUT_LENGTH];
+    NTSTATUS status;
+
+    if ((status = get_kdf_params( desc, &params ))) return status;
+    if (!params.label || !params.seed || !params.seed->cbBuffer) return STATUS_INVALID_PARAMETER;
+    if (params.protocol)
+    {
+        if (params.protocol->cbBuffer != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+        protocol = *(const ULONG *)params.protocol->pvBuffer;
+    }
+    if (!output)
+    {
+        *ret_len = TLS_PRF_OUTPUT_LENGTH;
+        return STATUS_SUCCESS;
+    }
+    if (output_len != TLS_PRF_OUTPUT_LENGTH) return STATUS_INVALID_PARAMETER;
+
+    if (!(label_seed = kdf_concat( params.label, params.seed->pvBuffer, params.seed->cbBuffer, NULL, &label_seed_len )))
+        return STATUS_NO_MEMORY;
+    if (protocol == 0x0300 || protocol == 0x0301 || protocol == 0x0302 || protocol == 0xfeff)
+    {
+        ULONG half = (secret->derived_key_len + 1) / 2;
+
+        status = tls_p_hash( BCRYPT_HMAC_MD5_ALG_HANDLE, secret->derived_key, half, label_seed, label_seed_len, md5,
+                             TLS_PRF_OUTPUT_LENGTH );
+        if (!status)
+            status = tls_p_hash( BCRYPT_HMAC_SHA1_ALG_HANDLE, secret->derived_key + secret->derived_key_len - half,
+                                 half, label_seed, label_seed_len, sha1, TLS_PRF_OUTPUT_LENGTH );
+        if (!status)
+            for (i = 0; i < TLS_PRF_OUTPUT_LENGTH; i++) output[i] = md5[i] ^ sha1[i];
+    }
+    else
+    {
+        status = tls_p_hash( params.hash_given ? params.hmac : BCRYPT_HMAC_SHA256_ALG_HANDLE, secret->derived_key,
+                             secret->derived_key_len, label_seed, label_seed_len, output, TLS_PRF_OUTPUT_LENGTH );
+    }
+    free( label_seed );
+    if (status) return status;
+    *ret_len = TLS_PRF_OUTPUT_LENGTH;
+    return STATUS_SUCCESS;
+}
+#endif
+
 NTSTATUS WINAPI BCryptDeriveKey( BCRYPT_SECRET_HANDLE handle, const WCHAR *kdf, BCryptBufferDesc *desc, UCHAR *output,
                                  ULONG output_len, ULONG *ret_len, ULONG flags )
 {
     const struct secret *secret = get_secret_object( handle );
 
     TRACE( "%p, %s, %p, %p, %lu, %p, %#lx\n", secret, debugstr_w(kdf), desc, output, output_len, ret_len, flags );
+#ifndef __REACTOS__
     if (flags) FIXME( "ignoring flags %#lx\n", flags );
+#endif
 
     if (!secret) return STATUS_INVALID_HANDLE;
     if (!kdf || !ret_len) return STATUS_INVALID_PARAMETER;
 
+#ifdef __REACTOS__
+    if (!wcscmp( kdf, BCRYPT_KDF_HASH ))
+        return derive_key_hash_hmac( secret, desc, FALSE, flags, output, output_len, ret_len );
+    if (!wcscmp( kdf, BCRYPT_KDF_HMAC ))
+        return derive_key_hash_hmac( secret, desc, TRUE, flags, output, output_len, ret_len );
+    if (!wcscmp( kdf, BCRYPT_KDF_TLS_PRF ))
+        return derive_key_tls_prf( secret, desc, output, output_len, ret_len );
+#else
     if (!wcscmp( kdf, BCRYPT_KDF_HASH ))
     {
         return derive_key_hash( secret, desc, output, output_len, ret_len );
     }
+#endif
     if (!wcscmp( kdf, BCRYPT_KDF_RAW_SECRET ))
     {
         return derive_key_raw( secret, output, output_len, ret_len );
@@ -5321,6 +5534,524 @@ NTSTATUS WINAPI BCryptEnumRegisteredProviders( ULONG *buflen, CRYPT_PROVIDERS **
     }
     status = return_string_list( names, buflen, (void **)buffer );
     free( names );
+    return status;
+}
+
+struct resolved_property
+{
+    WCHAR *name;
+    BYTE *data;
+    ULONG size;
+};
+
+struct resolved_provider
+{
+    WCHAR *function;
+    WCHAR *provider;
+    WCHAR *image[2];
+    ULONG image_flags[2];
+    struct resolved_property *props;
+    ULONG prop_count;
+};
+
+static BOOL multi_sz_contains( const WCHAR *strings, const WCHAR *name )
+{
+    for (; *strings; strings += wcslen( strings ) + 1)
+        if (!wcsicmp( strings, name )) return TRUE;
+    return FALSE;
+}
+
+static WCHAR *duplicate_string( const WCHAR *string )
+{
+    WCHAR *copy = malloc( (wcslen( string ) + 1) * sizeof(WCHAR) );
+
+    if (copy) wcscpy( copy, string );
+    return copy;
+}
+
+/* returns the image registered for the provider in a mode when it implements the function */
+static BOOL registered_image( const WCHAR *provider, const WCHAR *mode, ULONG iface, const WCHAR *function,
+                              WCHAR **image, ULONG *flags )
+{
+    WCHAR path[512], name[MAX_PATH], *functions;
+    DWORD type, size = sizeof(name), value = 0, value_size = sizeof(value);
+    BOOL found;
+    HKEY key;
+
+    *image = NULL;
+    *flags = 0;
+    swprintf( path, ARRAY_SIZE(path), L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Providers\\%s\\%s", provider, mode );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return FALSE;
+    found = !RegQueryValueExW( key, L"Image", NULL, &type, (BYTE *)name, &size ) && type == REG_SZ;
+    RegCloseKey( key );
+    if (!found) return FALSE;
+    name[ARRAY_SIZE(name) - 1] = 0;
+    swprintf( path + wcslen( path ), ARRAY_SIZE(path) - wcslen( path ), L"\\%08lx", iface );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return FALSE;
+    functions = read_multi_sz( key, L"Functions" );
+    RegQueryValueExW( key, L"Flags", NULL, NULL, (BYTE *)&value, &value_size );
+    RegCloseKey( key );
+    found = functions && multi_sz_contains( functions, function );
+    free( functions );
+    if (!found || !(*image = duplicate_string( name ))) return FALSE;
+    *flags = value;
+    return TRUE;
+}
+
+static NTSTATUS read_function_properties( HKEY function_key, struct resolved_provider *entry )
+{
+    WCHAR name[256];
+    DWORD name_len, size, index;
+    struct resolved_property *grown;
+    HKEY key;
+
+    if (RegOpenKeyExW( function_key, L"Properties", 0, KEY_READ, &key )) return STATUS_SUCCESS;
+    for (index = 0; ; index++)
+    {
+        name_len = ARRAY_SIZE(name);
+        size = 0;
+        if (RegEnumValueW( key, index, name, &name_len, NULL, NULL, NULL, &size )) break;
+        if (!(grown = realloc( entry->props, (entry->prop_count + 1) * sizeof(*grown) ))) break;
+        entry->props = grown;
+        grown += entry->prop_count;
+        grown->name = duplicate_string( name );
+        grown->data = malloc( size ? size : 1 );
+        grown->size = size;
+        name_len = ARRAY_SIZE(name);
+        if (!grown->name || !grown->data ||
+            RegEnumValueW( key, index, name, &name_len, NULL, NULL, grown->data, &grown->size ))
+        {
+            free( grown->name );
+            free( grown->data );
+            RegCloseKey( key );
+            return STATUS_NO_MEMORY;
+        }
+        entry->prop_count++;
+    }
+    RegCloseKey( key );
+    return STATUS_SUCCESS;
+}
+
+static void free_resolved_entry( struct resolved_provider *entry )
+{
+    ULONG i;
+
+    free( entry->function );
+    free( entry->provider );
+    free( entry->image[0] );
+    free( entry->image[1] );
+    for (i = 0; i < entry->prop_count; i++)
+    {
+        free( entry->props[i].name );
+        free( entry->props[i].data );
+    }
+    free( entry->props );
+}
+
+static void free_resolved( struct resolved_provider *entries, ULONG count )
+{
+    ULONG i;
+
+    for (i = 0; i < count; i++) free_resolved_entry( &entries[i] );
+    free( entries );
+}
+
+#define RESOLVE_ALIGN(x) (((x) + sizeof(void *) - 1) & ~(ULONG)(sizeof(void *) - 1))
+
+static ULONG resolved_size( const struct resolved_provider *entries, ULONG count )
+{
+    ULONG size = RESOLVE_ALIGN( sizeof(CRYPT_PROVIDER_REFS) ) + count * sizeof(CRYPT_PROVIDER_REF *), i, j, mode;
+
+    for (i = 0; i < count; i++)
+    {
+        size = RESOLVE_ALIGN( size ) + sizeof(CRYPT_PROVIDER_REF);
+        size += entries[i].prop_count * (sizeof(CRYPT_PROPERTY_REF *) + sizeof(CRYPT_PROPERTY_REF));
+        for (mode = 0; mode < 2; mode++)
+            if (entries[i].image[mode]) size += sizeof(CRYPT_IMAGE_REF);
+    }
+    for (i = 0; i < count; i++)
+    {
+        size += (wcslen( entries[i].function ) + wcslen( entries[i].provider ) + 2) * sizeof(WCHAR);
+        for (mode = 0; mode < 2; mode++)
+            if (entries[i].image[mode]) size += (wcslen( entries[i].image[mode] ) + 1) * sizeof(WCHAR);
+        for (j = 0; j < entries[i].prop_count; j++)
+            size += (wcslen( entries[i].props[j].name ) + 1) * sizeof(WCHAR) + entries[i].props[j].size;
+    }
+    return size;
+}
+
+static WCHAR *place_string( BYTE **strings, const WCHAR *string )
+{
+    WCHAR *out = (WCHAR *)*strings;
+    ULONG size = (wcslen( string ) + 1) * sizeof(WCHAR);
+
+    memcpy( out, string, size );
+    *strings += size;
+    return out;
+}
+
+static void write_resolved( const struct resolved_provider *entries, ULONG count, ULONG iface, ULONG size, BYTE *out )
+{
+    CRYPT_PROVIDER_REFS *refs = (CRYPT_PROVIDER_REFS *)out;
+    BYTE *cursor = out + RESOLVE_ALIGN( sizeof(*refs) ), *strings;
+    ULONG i, j, mode;
+
+    memset( out, 0, size );
+    refs->cProviders = count;
+    refs->rgpProviders = (CRYPT_PROVIDER_REF **)cursor;
+    cursor += count * sizeof(CRYPT_PROVIDER_REF *);
+    for (i = 0; i < count; i++)
+    {
+        CRYPT_PROVIDER_REF *ref;
+
+        cursor = out + RESOLVE_ALIGN( cursor - out );
+        ref = (CRYPT_PROVIDER_REF *)cursor;
+        refs->rgpProviders[i] = ref;
+        cursor += sizeof(*ref);
+        ref->dwInterface = iface;
+        ref->cProperties = entries[i].prop_count;
+        ref->rgpProperties = entries[i].prop_count ? (CRYPT_PROPERTY_REF **)cursor : NULL;
+        cursor += entries[i].prop_count * sizeof(CRYPT_PROPERTY_REF *);
+        for (j = 0; j < entries[i].prop_count; j++)
+        {
+            ref->rgpProperties[j] = (CRYPT_PROPERTY_REF *)cursor;
+            cursor += sizeof(CRYPT_PROPERTY_REF);
+        }
+        for (mode = 0; mode < 2; mode++)
+        {
+            if (!entries[i].image[mode]) continue;
+            if (mode) ref->pKM = (CRYPT_IMAGE_REF *)cursor;
+            else ref->pUM = (CRYPT_IMAGE_REF *)cursor;
+            cursor += sizeof(CRYPT_IMAGE_REF);
+        }
+    }
+    strings = cursor;
+    for (i = 0; i < count; i++)
+    {
+        CRYPT_PROVIDER_REF *ref = refs->rgpProviders[i];
+
+        ref->pszFunction = place_string( &strings, entries[i].function );
+        ref->pszProvider = place_string( &strings, entries[i].provider );
+        if (ref->pUM)
+        {
+            ref->pUM->pszImage = place_string( &strings, entries[i].image[0] );
+            ref->pUM->dwFlags = entries[i].image_flags[0];
+        }
+        if (ref->pKM)
+        {
+            ref->pKM->pszImage = place_string( &strings, entries[i].image[1] );
+            ref->pKM->dwFlags = entries[i].image_flags[1];
+        }
+        for (j = 0; j < entries[i].prop_count; j++)
+        {
+            ref->rgpProperties[j]->pszProperty = place_string( &strings, entries[i].props[j].name );
+            ref->rgpProperties[j]->cbValue = entries[i].props[j].size;
+            ref->rgpProperties[j]->pbValue = strings;
+            memcpy( strings, entries[i].props[j].data, entries[i].props[j].size );
+            strings += entries[i].props[j].size;
+        }
+    }
+    assert( strings - out == size );
+}
+
+NTSTATUS WINAPI BCryptResolveProviders( const WCHAR *ctx, ULONG iface, const WCHAR *function, const WCHAR *provider,
+                                        ULONG mode, ULONG flags, ULONG *buflen, CRYPT_PROVIDER_REFS **buffer )
+{
+    static const WCHAR *mode_names[2] = { L"UM", L"KM" };
+    struct resolved_provider *entries = NULL, *grown, entry;
+    WCHAR path[512], *functions, *providers, *func, *prov;
+    ULONG count = 0, size, slot;
+    NTSTATUS status = STATUS_SUCCESS;
+    BOOL any;
+    HKEY key;
+
+    TRACE( "%s, %#lx, %s, %s, %#lx, %#lx, %p, %p\n", debugstr_w(ctx), iface, debugstr_w(function),
+           debugstr_w(provider), mode, flags, buflen, buffer );
+
+    if (!valid_interface( iface ) || mode < CRYPT_UM || mode > CRYPT_MM ||
+        (flags & ~(CRYPT_ALL_FUNCTIONS | CRYPT_ALL_PROVIDERS)) || !buflen)
+        return STATUS_INVALID_PARAMETER;
+    if (!ctx) ctx = L"Default";
+    if (!valid_name( ctx ) || (function && !valid_name( function )) || (provider && !*provider))
+        return STATUS_INVALID_PARAMETER;
+
+    interface_path( path, ARRAY_SIZE(path), CRYPT_LOCAL, ctx, iface );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return STATUS_NOT_FOUND;
+    functions = read_multi_sz( key, L"Functions" );
+    RegCloseKey( key );
+    if (!functions) return STATUS_NO_MEMORY;
+
+    for (func = functions; *func && !status; func += wcslen( func ) + 1)
+    {
+        if (function ? wcsicmp( func, function ) : (count && !(flags & CRYPT_ALL_FUNCTIONS))) continue;
+        function_path( path, ARRAY_SIZE(path), CRYPT_LOCAL, ctx, iface, func );
+        if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) continue;
+        if (!(providers = read_multi_sz( key, L"Providers" )))
+        {
+            RegCloseKey( key );
+            status = STATUS_NO_MEMORY;
+            break;
+        }
+        for (prov = providers, any = FALSE; *prov && !status; prov += wcslen( prov ) + 1)
+        {
+            if ((provider && wcsicmp( prov, provider )) || (any && !(flags & CRYPT_ALL_PROVIDERS))) continue;
+            memset( &entry, 0, sizeof(entry) );
+            for (slot = 0; slot < 2; slot++)
+            {
+                if (!(mode & (slot ? CRYPT_KM : CRYPT_UM))) continue;
+                registered_image( prov, mode_names[slot], iface, func, &entry.image[slot], &entry.image_flags[slot] );
+            }
+            if (!entry.image[0] && !entry.image[1]) continue;
+            entry.function = duplicate_string( func );
+            entry.provider = duplicate_string( prov );
+            if (!entry.function || !entry.provider || (status = read_function_properties( key, &entry )) ||
+                !(grown = realloc( entries, (count + 1) * sizeof(*grown) )))
+            {
+                free_resolved_entry( &entry );
+                if (!status) status = STATUS_NO_MEMORY;
+                break;
+            }
+            entries = grown;
+            entries[count++] = entry;
+            any = TRUE;
+        }
+        free( providers );
+        RegCloseKey( key );
+        if (function) break;
+    }
+    free( functions );
+
+    if (!status && !count) status = STATUS_NOT_FOUND;
+    if (status)
+    {
+        free_resolved( entries, count );
+        return status;
+    }
+
+    size = resolved_size( entries, count );
+    if (!buffer)
+        *buflen = size;
+    else if (*buffer && *buflen < size)
+    {
+        *buflen = size;
+        status = STATUS_BUFFER_TOO_SMALL;
+    }
+    else
+    {
+        if (!*buffer && !(*buffer = malloc( size ))) status = STATUS_NO_MEMORY;
+        else
+        {
+            write_resolved( entries, count, iface, size, (BYTE *)*buffer );
+            *buflen = size;
+        }
+    }
+    free_resolved( entries, count );
+    return status;
+}
+
+struct registered_interface
+{
+    ULONG iface;
+    ULONG flags;
+    WCHAR *functions;
+};
+
+struct registered_image
+{
+    WCHAR *image;
+    struct registered_interface *ifaces;
+    ULONG count;
+};
+
+static void free_registered_image( struct registered_image *image )
+{
+    ULONG i;
+
+    for (i = 0; i < image->count; i++) free( image->ifaces[i].functions );
+    free( image->ifaces );
+    free( image->image );
+}
+
+static NTSTATUS read_registered_image( const WCHAR *provider, const WCHAR *mode, ULONG iface,
+                                       struct registered_image *image )
+{
+    WCHAR path[512], name[MAX_PATH];
+    DWORD type, size = sizeof(name), len, flags, flags_size, index;
+    struct registered_interface *grown;
+    ULONG number;
+    HKEY key, sub;
+
+    memset( image, 0, sizeof(*image) );
+    swprintf( path, ARRAY_SIZE(path), L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Providers\\%s\\%s", provider, mode );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return STATUS_SUCCESS;
+    if (RegQueryValueExW( key, L"Image", NULL, &type, (BYTE *)name, &size ) || type != REG_SZ)
+    {
+        RegCloseKey( key );
+        return STATUS_SUCCESS;
+    }
+    name[ARRAY_SIZE(name) - 1] = 0;
+    for (index = 0; ; index++)
+    {
+        WCHAR sub_name[16], *end;
+
+        len = ARRAY_SIZE(sub_name);
+        if (RegEnumKeyExW( key, index, sub_name, &len, NULL, NULL, NULL, NULL )) break;
+        number = wcstoul( sub_name, &end, 16 );
+        if (*end || (iface && number != iface)) continue;
+        if (RegOpenKeyExW( key, sub_name, 0, KEY_READ, &sub )) continue;
+        flags = 0;
+        flags_size = sizeof(flags);
+        RegQueryValueExW( sub, L"Flags", NULL, NULL, (BYTE *)&flags, &flags_size );
+        if (!(grown = realloc( image->ifaces, (image->count + 1) * sizeof(*grown) )))
+        {
+            RegCloseKey( sub );
+            RegCloseKey( key );
+            return STATUS_NO_MEMORY;
+        }
+        image->ifaces = grown;
+        grown[image->count].iface = number;
+        grown[image->count].flags = flags;
+        grown[image->count].functions = read_multi_sz( sub, L"Functions" );
+        RegCloseKey( sub );
+        if (!grown[image->count].functions)
+        {
+            RegCloseKey( key );
+            return STATUS_NO_MEMORY;
+        }
+        image->count++;
+    }
+    RegCloseKey( key );
+    if (image->count && !(image->image = duplicate_string( name ))) return STATUS_NO_MEMORY;
+    return STATUS_SUCCESS;
+}
+
+static ULONG multi_sz_count( const WCHAR *strings )
+{
+    ULONG count = 0;
+
+    for (; *strings; strings += wcslen( strings ) + 1) count++;
+    return count;
+}
+
+/* measures the registration when out is NULL, writes it otherwise */
+static ULONG layout_registration( const WCHAR *aliases, const struct registered_image *images, BYTE *out )
+{
+    CRYPT_PROVIDER_REG *reg = (CRYPT_PROVIDER_REG *)out;
+    ULONG size = RESOLVE_ALIGN( sizeof(*reg) ), strings, slot, i, n;
+    CRYPT_IMAGE_REG *image_refs[2] = { NULL, NULL };
+    const WCHAR *str;
+
+    n = multi_sz_count( aliases );
+    if (out)
+    {
+        memset( reg, 0, sizeof(*reg) );
+        reg->cAliases = n;
+        reg->rgpszAliases = n ? (WCHAR **)(out + size) : NULL;
+    }
+    size += n * sizeof(WCHAR *);
+    for (slot = 0; slot < 2; slot++)
+    {
+        if (!images[slot].image) continue;
+        size = RESOLVE_ALIGN( size );
+        if (out)
+        {
+            image_refs[slot] = (CRYPT_IMAGE_REG *)(out + size);
+            image_refs[slot]->cInterfaces = images[slot].count;
+            image_refs[slot]->rgpInterfaces = (CRYPT_INTERFACE_REG **)(out + size + sizeof(CRYPT_IMAGE_REG));
+            if (slot) reg->pKM = image_refs[slot];
+            else reg->pUM = image_refs[slot];
+        }
+        size += sizeof(CRYPT_IMAGE_REG) + images[slot].count * sizeof(CRYPT_INTERFACE_REG *);
+        for (i = 0; i < images[slot].count; i++)
+        {
+            CRYPT_INTERFACE_REG *iface_ref = (CRYPT_INTERFACE_REG *)(out + size);
+
+            n = multi_sz_count( images[slot].ifaces[i].functions );
+            if (out)
+            {
+                image_refs[slot]->rgpInterfaces[i] = iface_ref;
+                iface_ref->dwInterface = images[slot].ifaces[i].iface;
+                iface_ref->dwFlags = images[slot].ifaces[i].flags;
+                iface_ref->cFunctions = n;
+                iface_ref->rgpszFunctions = (WCHAR **)(iface_ref + 1);
+            }
+            size += sizeof(CRYPT_INTERFACE_REG) + n * sizeof(WCHAR *);
+        }
+    }
+
+    strings = size;
+    for (str = aliases, i = 0; *str; str += wcslen( str ) + 1, i++)
+    {
+        if (out) reg->rgpszAliases[i] = (WCHAR *)(out + strings);
+        if (out) wcscpy( (WCHAR *)(out + strings), str );
+        strings += (wcslen( str ) + 1) * sizeof(WCHAR);
+    }
+    for (slot = 0; slot < 2; slot++)
+    {
+        if (!images[slot].image) continue;
+        if (out) image_refs[slot]->pszImage = wcscpy( (WCHAR *)(out + strings), images[slot].image );
+        strings += (wcslen( images[slot].image ) + 1) * sizeof(WCHAR);
+        for (i = 0; i < images[slot].count; i++)
+        {
+            ULONG k = 0;
+
+            for (str = images[slot].ifaces[i].functions; *str; str += wcslen( str ) + 1, k++)
+            {
+                if (out) image_refs[slot]->rgpInterfaces[i]->rgpszFunctions[k] = wcscpy( (WCHAR *)(out + strings), str );
+                strings += (wcslen( str ) + 1) * sizeof(WCHAR);
+            }
+        }
+    }
+    return strings;
+}
+
+NTSTATUS WINAPI BCryptQueryProviderRegistration( const WCHAR *provider, ULONG mode, ULONG iface, ULONG *buflen,
+                                                 CRYPT_PROVIDER_REG **buffer )
+{
+    static const WCHAR *mode_names[2] = { L"UM", L"KM" };
+    struct registered_image images[2];
+    WCHAR path[512], *aliases;
+    NTSTATUS status = STATUS_SUCCESS;
+    ULONG size, slot;
+    HKEY key;
+
+    TRACE( "%s, %#lx, %#lx, %p, %p\n", debugstr_w(provider), mode, iface, buflen, buffer );
+
+    if (!valid_name( provider ) || mode < CRYPT_UM || mode > CRYPT_ANY || (iface && !valid_interface( iface )) || !buflen)
+        return STATUS_INVALID_PARAMETER;
+    swprintf( path, ARRAY_SIZE(path), L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Providers\\%s", provider );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return STATUS_NOT_FOUND;
+    aliases = read_multi_sz( key, L"Aliases" );
+    RegCloseKey( key );
+    if (!aliases) return STATUS_NO_MEMORY;
+
+    memset( images, 0, sizeof(images) );
+    for (slot = 0; slot < 2 && !status; slot++)
+    {
+        if (mode == CRYPT_ANY || (mode & (slot ? CRYPT_KM : CRYPT_UM)))
+            status = read_registered_image( provider, mode_names[slot], iface, &images[slot] );
+    }
+    if (!status)
+    {
+        size = layout_registration( aliases, images, NULL );
+        if (!buffer)
+            *buflen = size;
+        else if (*buffer && *buflen < size)
+        {
+            *buflen = size;
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        else if (!*buffer && !(*buffer = malloc( size )))
+            status = STATUS_NO_MEMORY;
+        else
+        {
+            layout_registration( aliases, images, (BYTE *)*buffer );
+            *buflen = size;
+        }
+    }
+    free_registered_image( &images[0] );
+    free_registered_image( &images[1] );
+    free( aliases );
     return status;
 }
 

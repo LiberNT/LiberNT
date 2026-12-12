@@ -71,6 +71,9 @@ BOOLEAN
 KdpTerminalPollBreakIn(VOID);
 
 BOOLEAN
+KdpTerminalHasAnswered(VOID);
+
+BOOLEAN
 KdpUpdateTerminalSize(
     _Out_ PSIZE TermSize);
 

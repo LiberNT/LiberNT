@@ -349,7 +349,7 @@ START_TEST(softgpu_occlusion)
     adapter = OpenAdapterFromDisplay1();
     if (!adapter) { skip("No display adapter\n"); return; }
     /* Never pass software miniport private data to a vendor driver. */
-    filename.Version = KMTUMDVERSION_DX9;
+    filename.Version = KMTUMDVERSION_DX11;
     query.hAdapter = adapter;
     query.Type = KMTQAITYPE_UMDRIVERNAME;
     query.pPrivateDriverData = &filename;
@@ -359,7 +359,7 @@ START_TEST(softgpu_occlusion)
     base = filename.UmdFileName;
     for (cursor = base; *cursor; ++cursor)
         if (*cursor == L'\\' || *cursor == L'/') base = cursor + 1;
-    if (!NT_SUCCESS(status) || lstrcmpiW(base, L"softgpuum.dll"))
+    if (!NT_SUCCESS(status) || lstrcmpiW(base, L"softgpud3d.dll"))
     {
         skip("Requires the ReactOS software GPU\n");
         goto cleanup;

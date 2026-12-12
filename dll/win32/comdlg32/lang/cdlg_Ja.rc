@@ -264,7 +264,11 @@ FONT 9, "MS UI Gothic"
 		    CBS_AUTOHSCROLL |  WS_BORDER | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "サンプル",grp2,98,92,120,36,WS_GROUP
     CTEXT           "",stc5,103,101,109,24,SS_NOPREFIX | NOT WS_VISIBLE
+#ifdef __REACTOS__
+    LTEXT           "文字セット(&I):",stc7 ,98,134,120,9
+#else
     LTEXT           "文字セット(&I):",stc7 ,98,134,40,9
+#endif
     COMBOBOX        cmb5,98,144,120,90,CBS_DROPDOWNLIST | CBS_HASSTRINGS |
 		    CBS_AUTOHSCROLL |   WS_VSCROLL | WS_TABSTOP
 }

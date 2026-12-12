@@ -775,6 +775,14 @@ PciAcpiSendWaitWake(
     return IoCallDriver(AcpiInterfaceDeviceObject, Irp);
 }
 
+/* nvlddmkm takes only this status from a PCI function without an ACPI namespace node */
+static NTSTATUS
+PciAcpiPdoRequestStatus(
+    _In_ NTSTATUS Status)
+{
+    return (Status == STATUS_NOT_FOUND) ? STATUS_INVALID_DEVICE_REQUEST : Status;
+}
+
 static NTSTATUS
 NTAPI
 PciDispatchDeviceControl(
@@ -842,6 +850,7 @@ PciDispatchDeviceControl(
                     OutputBuffer,
                     OutputBufferSize,
                     &BytesReturned);
+                Status = PciAcpiPdoRequestStatus(Status);
 
                 /* ACPI returns a valid fixed header on STATUS_BUFFER_OVERFLOW;
                  * preserve its byte count so METHOD_BUFFERED completion copies
@@ -870,6 +879,7 @@ PciDispatchDeviceControl(
                                                    Irp->AssociatedIrp.SystemBuffer,
                                                    IrpSp->Parameters.DeviceIoControl.OutputBufferLength,
                                                    &BytesReturned);
+                Status = PciAcpiPdoRequestStatus(Status);
                 Irp->IoStatus.Information = BytesReturned;
                 break;
             }
@@ -979,6 +989,7 @@ PciDispatchDeviceControl(
                         Irp->AssociatedIrp.SystemBuffer,
                     OutputLength,
                     &BytesReturned);
+                Status = PciAcpiPdoRequestStatus(Status);
                 Irp->IoStatus.Information = BytesReturned;
                 break;
             }

@@ -10893,7 +10893,7 @@ static enum vkd3d_result vsir_program_insert_vertex_fog(struct vsir_program *pro
  * E.g. "add r0.yz, r1.xyzw, r2.xyzw" uses the .yz components of r1 and r2, and
  * therefore those sources are considered "masked", but
  * "dp3 r0.y, r1.xyzw, r2.xyzw" uses the .xyz components. */
-static bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx)
+bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx)
 {
     switch (opcode)
     {

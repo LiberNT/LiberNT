@@ -249,6 +249,83 @@ TestTableSnapshot(VOID)
     ok_eq_int(DxgkGpuVaCoreTableSnapshot(FALSE, FALSE, FALSE, FALSE), DxgkGpuVaTableSnapshotNone);
 }
 
+static VOID
+TestResizableTwoLevelRoot(VOID)
+{
+    DXGK_GPUVA_GEOMETRY Geometry;
+    ULONGLONG Entries = 0;
+    ULONGLONG Coverage = 0;
+    ULONG FullRootBits = 0xDEADBEEF;
+    ULONG Shift = 0;
+    ULONG Index = 0;
+
+    /* Bare-metal NVIDIA Kepler GK208 (GT 730) geometry: 40-bit VA, 2 levels,
+     * 14 leaf index bits, and a resizable root declared with 0 bits / 0 bytes. */
+    ok_bool_true(DxgkGpuVaCoreResizableRootIndexBits(2, 40, 14, 0, &FullRootBits),
+                 "2-level 40-bit VA with 14 leaf bits and 0 declared root bits");
+    ok_eq_ulong(FullRootBits, 14UL);
+
+    /* Partial initial root width and full-width declarations resolve to 14 bits. */
+    FullRootBits = 0;
+    ok_bool_true(DxgkGpuVaCoreResizableRootIndexBits(2, 40, 14, 4, &FullRootBits),
+                 "partial initial root bit count");
+    ok_eq_ulong(FullRootBits, 14UL);
+
+    FullRootBits = 0;
+    ok_bool_true(DxgkGpuVaCoreResizableRootIndexBits(2, 40, 14, 14, &FullRootBits),
+                 "full declared root bit count");
+    ok_eq_ulong(FullRootBits, 14UL);
+
+    /* Invalid configurations must fail and clear *FullRootIndexBitCount. */
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(1, 40, 14, 0, &FullRootBits), "1 level");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(3, 40, 14, 0, &FullRootBits), "3 levels");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(4, 48, 9, 0, &FullRootBits), "4 levels");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(2, 40, 0, 0, &FullRootBits), "zero leaf bits");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(2, 40, 32, 0, &FullRootBits), "32 leaf bits");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(2, 26, 14, 0, &FullRootBits), "no bits above leaf");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(2, 60, 14, 0, &FullRootBits), "remaining >= 32");
+    ok_eq_ulong(FullRootBits, 0UL);
+    FullRootBits = 99;
+    ok_bool_false(DxgkGpuVaCoreResizableRootIndexBits(2, 40, 14, 15, &FullRootBits), "declared > remaining");
+    ok_eq_ulong(FullRootBits, 0UL);
+
+    /* Validate the resolved 2-level 40-bit geometry end-to-end. */
+    RtlZeroMemory(&Geometry, sizeof(Geometry));
+    Geometry.LevelCount = 2;
+    Geometry.Levels[0].IndexBitCount = 14;
+    Geometry.Levels[0].TableSizeInBytes = 0x20000;
+    Geometry.Levels[1].IndexBitCount = 14;
+    Geometry.Levels[1].TableSizeInBytes = 0x20000;
+    Geometry.VirtualAddressBitCount = 40;
+
+    ok_eq_hex(DxgkGpuVaCoreValidateGeometry(&Geometry), STATUS_SUCCESS);
+    ok_bool_true(DxgkGpuVaCoreLevelShift(&Geometry, 0, &Shift), "2-level leaf shift");
+    ok_eq_ulong(Shift, 12UL);
+    ok_bool_true(DxgkGpuVaCoreLevelShift(&Geometry, 1, &Shift), "2-level root shift");
+    ok_eq_ulong(Shift, 26UL);
+    ok_bool_true(DxgkGpuVaCoreEntriesPerTable(&Geometry, 1, &Entries), "2-level root entries");
+    ok_eq_ulonglong(Entries, 16384ULL);
+    ok_bool_true(DxgkGpuVaCoreCoveragePerEntry(&Geometry, 1, &Coverage), "2-level root entry coverage");
+    ok_eq_ulonglong(Coverage, 0x4000000ULL);
+    ok_bool_true(DxgkGpuVaCorePteIndex(&Geometry, 0x4000000ULL, 1, &Index), "64MB root index");
+    ok_eq_ulong(Index, 1UL);
+    ok_bool_true(DxgkGpuVaCorePteIndex(&Geometry, 0x4000000ULL, 0, &Index), "64MB leaf index");
+    ok_eq_ulong(Index, 0UL);
+}
+
 START_TEST(DxgkGpuVaPageTable)
 {
     TestTableSnapshot();
@@ -259,6 +336,7 @@ START_TEST(DxgkGpuVaPageTable)
     TestGeometryValidation();
     TestShiftsAndIndexing();
     TestRepresentableAndTableCount();
+    TestResizableTwoLevelRoot();
 }
 
 /* EOF */

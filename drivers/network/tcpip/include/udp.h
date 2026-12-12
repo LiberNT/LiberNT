@@ -7,6 +7,8 @@
 
 #pragma once
 
+#define DG_QUEUE_LIMIT 0x10000
+
 #define UDP_STARTING_PORT 0x8000
 #define UDP_DYNAMIC_PORTS 0x8000
 

@@ -392,24 +392,23 @@ D3DUmdRtSetContextSchedulingPriority(HANDLE hRuntimeDevice, INT Priority)
     PD3DUMDRT_CONTEXT Context;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (Device == NULL || Priority < -7 || Priority > 7)
+    if (Device == NULL)
         return E_INVALIDARG;
     if (pfnSetContextSchedulingPriority == NULL)
         return E_NOTIMPL;
     EnterCriticalSection(&D3DUmdRtDeviceLock);
-    Device->SchedulingPriority = Priority;
-    for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
+    for (Context = Device->Contexts; Context != NULL && Status >= 0; Context = Context->Next)
     {
-        NTSTATUS ContextStatus;
-
         if (Context->Destroying)
             continue;
         Set.hContext = Context->hContext;
         Set.Priority = Priority;
-        ContextStatus = pfnSetContextSchedulingPriority(&Set);
-        if (ContextStatus < 0 && Status >= 0)
-            Status = ContextStatus;
+        Status = pfnSetContextSchedulingPriority(&Set);
+        if (Status == STATUS_DEVICE_REMOVED)
+            Status = STATUS_SUCCESS;
     }
+    if (Status >= 0)
+        Device->SchedulingPriority = Priority;
     LeaveCriticalSection(&D3DUmdRtDeviceLock);
     return D3DUmdRtStatusToHresult(Status);
 }
@@ -521,6 +520,8 @@ static HRESULT D3DUmdRtStatusToHresult(NTSTATUS Status)
             return E_NOTIMPL;
         case STATUS_DEVICE_BUSY:
             return DXGI_DDI_ERR_WASSTILLDRAWING;
+        case STATUS_ACCESS_DENIED:
+            return (HRESULT)0x8876086AL;
         case STATUS_DEVICE_REMOVED:
             /* The DDI's own device-removed code.  A driver treats this as
              * terminal for the device and recreates rather than retrying, so it
@@ -1166,6 +1167,7 @@ static HRESULT APIENTRY D3DUmdRtLockCb(HANDLE hDevice, D3DDDICB_LOCK *pData)
     ZeroMemory(&Lock, sizeof(Lock));
     Lock.hDevice = Device->hDevice;
     Lock.hAllocation = pData->hAllocation;
+    Lock.PrivateDriverData = pData->PrivateDriverData;
     Lock.NumPages = pData->NumPages;
     Lock.pPages = (UINT *)pData->pPages;
     Lock.Flags = *(D3DDDICB_LOCKFLAGS *)&pData->Flags;
@@ -1178,6 +1180,7 @@ static HRESULT APIENTRY D3DUmdRtLockCb(HANDLE hDevice, D3DDDICB_LOCK *pData)
         return D3DUmdRtStatusToHresult(Status);
     }
 
+    pData->hAllocation = Lock.hAllocation;
     pData->pData = Lock.pData;
 #if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WIN7)
     pData->GpuVirtualAddress = Lock.GpuVirtualAddress;

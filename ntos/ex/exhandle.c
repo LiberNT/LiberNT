@@ -166,9 +166,10 @@ ExpFreeList(
 
 static
 ULONG
-ExpCurrentFreeList(VOID)
+ExpCurrentFreeList(
+    _In_ PHANDLE_TABLE HandleTable)
 {
-    if (ExpFreeListCount <= 1)
+    if (ExpFreeListCount <= 1 || HandleTable->StrictFIFO)
     {
         return 0;
     }
@@ -613,7 +614,7 @@ ExpAllocateHandleTableEntry(
     _Inout_ PHANDLE_TABLE HandleTable,
     _Out_ PEXHANDLE Handle)
 {
-    ULONG ListIndex = ExpCurrentFreeList();
+    ULONG ListIndex = ExpCurrentFreeList(HandleTable);
     PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, ListIndex);
     PHANDLE_TABLE_ENTRY Entry;
 
@@ -648,7 +649,7 @@ ExpFreeHandleTableEntry(
     _Inout_ PHANDLE_TABLE HandleTable,
     _In_ PHANDLE_TABLE_ENTRY Entry)
 {
-    ULONG ListIndex = ExpCurrentFreeList();
+    ULONG ListIndex = ExpCurrentFreeList(HandleTable);
     PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, ListIndex);
     PULONG Cached = ExpHandleCachedReference(Entry);
     PHANDLE_TABLE_ENTRY_INFO Audit = ExpHandleAuditMask(Entry);

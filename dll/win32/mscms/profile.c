@@ -665,7 +665,12 @@ static BOOL match_profile( PENUMTYPEW rec, PPROFILEHEADER hdr )
     }
     if (rec->dwFields & ET_DEVICECLASS)
     {
+#ifdef __REACTOS__
+        TRACE( "ET_DEVICECLASS: %s\n", debugstr_fourcc(rec->dwDeviceClass) );
+        if (rec->dwDeviceClass != hdr->phClass) return FALSE;
+#else
         FIXME( "ET_DEVICECLASS: %s\n", debugstr_fourcc(rec->dwMediaType) );
+#endif
     }
     if (rec->dwFields & ET_CMMTYPE)
     {
@@ -877,6 +882,97 @@ exit:
  *  Success: TRUE
  *  Failure: FALSE
  */
+#ifdef __REACTOS__
+static BOOL is_icc_profile( const WCHAR *name )
+{
+    const WCHAR *ext = wcsrchr( name, '.' );
+
+    return ext && !wcsicmp( ext, L".icm" );
+}
+
+static int __cdecl compare_profile_names( const void *a, const void *b )
+{
+    return wcsicmp( *(const WCHAR * const *)b, *(const WCHAR * const *)a );
+}
+
+BOOL WINAPI EnumColorProfilesW( PCWSTR machine, PENUMTYPEW record, PBYTE buffer,
+                                PDWORD size, PDWORD number )
+{
+    BOOL ret = FALSE;
+    WCHAR colordir[MAX_PATH], glob[MAX_PATH], **profiles = NULL, **grown;
+    DWORD i, len = sizeof(colordir), count = 0, totalsize = 0;
+    PROFILEHEADER header;
+    WIN32_FIND_DATAW data;
+    HANDLE find;
+
+    TRACE( "( %p, %p, %p, %p, %p )\n", machine, record, buffer, size, number );
+
+    if (machine || !record || !size ||
+        record->dwSize != sizeof(ENUMTYPEW) ||
+        record->dwVersion != ENUM_TYPE_VERSION) return FALSE;
+
+    ret = GetColorDirectoryW( machine, colordir, &len );
+    if (!ret || len + ARRAY_SIZE(L"\\*") > MAX_PATH)
+    {
+        WARN( "Can't retrieve color directory\n" );
+        return FALSE;
+    }
+
+    lstrcpyW( glob, colordir );
+    lstrcatW( glob, L"\\*" );
+
+    find = FindFirstFileW( glob, &data );
+    if (find == INVALID_HANDLE_VALUE) return FALSE;
+
+    ret = FALSE;
+    do
+    {
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        /* FIXME: valid WCS device, appearance and gamut map profiles are not listed */
+        if (!is_icc_profile( data.cFileName ) || !header_from_file( data.cFileName, &header ) ||
+            !match_profile( record, &header )) continue;
+
+        if (!(grown = realloc( profiles, sizeof(WCHAR *) * (count + 1) ))) goto exit;
+        profiles = grown;
+        len = sizeof(WCHAR) * (lstrlenW( data.cFileName ) + 1);
+        if (!(profiles[count] = malloc( len ))) goto exit;
+        TRACE( "matching profile: %s\n", debugstr_w(data.cFileName) );
+        lstrcpyW( profiles[count], data.cFileName );
+        totalsize += len;
+        count++;
+    } while (FindNextFileW( find, &data ));
+
+    if (count) qsort( profiles, count, sizeof(*profiles), compare_profile_names );
+    totalsize += sizeof(WCHAR);
+    if (buffer && *size >= totalsize)
+    {
+        WCHAR *p = (WCHAR *)buffer;
+
+        for (i = 0; i < count; i++)
+        {
+            lstrcpyW( p, profiles[i] );
+            p += lstrlenW( profiles[i] ) + 1;
+        }
+        *p = 0;
+        ret = TRUE;
+    }
+    else
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        ret = FALSE;
+    }
+
+    *size = totalsize;
+    if (number) *number = count;
+
+exit:
+    for (i = 0; i < count; i++) free( profiles[i] );
+    free( profiles );
+    FindClose( find );
+
+    return ret;
+}
+#else
 BOOL WINAPI EnumColorProfilesW( PCWSTR machine, PENUMTYPEW record, PBYTE buffer,
                                 PDWORD size, PDWORD number )
 {
@@ -975,6 +1071,7 @@ exit:
 
     return ret;
 }
+#endif
 
 /******************************************************************************
  * InstallColorProfileA               [MSCMS.@]
@@ -1450,12 +1547,55 @@ BOOL WINAPI WcsGetUsePerUserProfiles( const WCHAR* name, DWORD class, BOOL* use_
 /******************************************************************************
  * WcsEnumColorProfilesSize               [MSCMS.@]
  */
+#ifdef __REACTOS__
+static BOOL wcs_valid_enum( WCS_PROFILE_MANAGEMENT_SCOPE scope, const ENUMTYPEW *record )
+{
+    return (scope == WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE || scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER) &&
+           record && record->dwSize == sizeof(ENUMTYPEW) && record->dwVersion == ENUM_TYPE_VERSION;
+}
+
+BOOL WINAPI WcsEnumColorProfilesSize( WCS_PROFILE_MANAGEMENT_SCOPE scope, ENUMTYPEW *record, DWORD *size )
+{
+    DWORD needed = 0;
+
+    TRACE( "%d %p %p\n", scope, record, size );
+
+    if (!wcs_valid_enum( scope, record ) || !size)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (!EnumColorProfilesW( NULL, record, NULL, &needed, NULL ) && GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        return FALSE;
+    *size = needed;
+    return TRUE;
+}
+
+BOOL WINAPI WcsEnumColorProfiles( WCS_PROFILE_MANAGEMENT_SCOPE scope, ENUMTYPEW *record, BYTE *buffer, DWORD size,
+                                  DWORD *number )
+{
+    DWORD count = 0;
+    BOOL ret;
+
+    TRACE( "%d %p %p %lu %p\n", scope, record, buffer, size, number );
+
+    if (!wcs_valid_enum( scope, record ) || !buffer)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    ret = EnumColorProfilesW( NULL, record, buffer, &size, &count );
+    if (number) *number = count;
+    return ret;
+}
+#else
 BOOL WINAPI WcsEnumColorProfilesSize( WCS_PROFILE_MANAGEMENT_SCOPE scope, ENUMTYPEW *record, DWORD *size )
 {
     FIXME( "%d %p %p\n", scope, record, size );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
 }
+#endif
 
 /******************************************************************************
  * WcsGetDefaultColorProfile         [MSCMS.@]

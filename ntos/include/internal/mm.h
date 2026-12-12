@@ -776,6 +776,10 @@ NTAPI
 MmQuerySystemCommitCharge(
     _Out_opt_ PSIZE_T PeakCommitment);
 
+PFN_NUMBER
+NTAPI
+MmQueryAvailablePages(VOID);
+
 VOID
 NTAPI
 MmZeroPageThread(VOID);

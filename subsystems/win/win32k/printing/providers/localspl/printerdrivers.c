@@ -85,47 +85,254 @@ static const DWORD di_sizeof[] = {0, sizeof(DRIVER_INFO_1W), sizeof(DRIVER_INFO_
 
 static WCHAR wszScratchPad[MAX_PATH] = L"";
 
-static WCHAR wszLocalSplFile[MAX_PATH] = L"";
-static WCHAR wszPrintUiFile[MAX_PATH] = L"";
-static WCHAR wszDriverPath[MAX_PATH] = L"";
+typedef struct _LOCAL_DRIVER_INFO
+{
+    PCWSTR pwszName;
+    PCWSTR pwszEnvironment;
+    DWORD dwVersion;
+    PWSTR pwszDriverPath;
+    PWSTR pwszDataFile;
+    PWSTR pwszConfigFile;
+    PWSTR pwszHelpFile;
+    PWSTR pwszDependentFiles;
+    PWSTR pwszMonitorName;
+    PWSTR pwszDefaultDatatype;
+    PWSTR pwszPrintProcessor;
+} LOCAL_DRIVER_INFO, *PLOCAL_DRIVER_INFO;
+
+static PWSTR
+_AllocDriverFilePath(PCWSTR pwszDriverDirectory, PCWSTR pwszFile)
+{
+    DWORD cchPath;
+    PWSTR pwszPath;
+
+    if (!pwszFile || !pwszFile[0])
+        return NULL;
+
+    cchPath = wcslen(pwszDriverDirectory) + 1 + wcslen(pwszFile) + 1;
+    pwszPath = DllAllocSplMem(cchPath * sizeof(WCHAR));
+    if (!pwszPath)
+        return NULL;
+
+    StringCchPrintfW(pwszPath, cchPath, L"%s\\%s", pwszDriverDirectory, pwszFile);
+    return pwszPath;
+}
+
+static PWSTR
+_AllocDriverValuePath(HKEY hDriverKey, PCWSTR pwszDriverDirectory, PCWSTR pwszValueName)
+{
+    PWSTR pwszFile;
+    PWSTR pwszPath;
+
+    pwszFile = AllocAndRegQueryWSZ(hDriverKey, pwszValueName);
+    if (!pwszFile)
+        return NULL;
+
+    pwszPath = _AllocDriverFilePath(pwszDriverDirectory, pwszFile);
+    DllFreeSplMem(pwszFile);
+    return pwszPath;
+}
+
+static PWSTR
+_AllocDriverValueString(HKEY hDriverKey, PCWSTR pwszValueName)
+{
+    PWSTR pwszValue;
+
+    pwszValue = AllocAndRegQueryWSZ(hDriverKey, pwszValueName);
+    if (pwszValue && !pwszValue[0])
+    {
+        DllFreeSplMem(pwszValue);
+        pwszValue = NULL;
+    }
+
+    return pwszValue;
+}
+
+static PWSTR
+_AllocDependentFiles(HKEY hDriverKey, PCWSTR pwszDriverDirectory)
+{
+    DWORD cbData = 0;
+    DWORD cchDirectory;
+    DWORD cchList = 0;
+    DWORD dwType;
+    PWSTR pwszFiles;
+    PWSTR pwszList;
+    PWSTR pwszOut;
+    PCWSTR pwszFile;
+
+    if (RegQueryValueExW(hDriverKey, L"Dependent Files", NULL, &dwType, NULL, &cbData) != ERROR_SUCCESS ||
+        dwType != REG_MULTI_SZ || cbData < sizeof(WCHAR))
+    {
+        return NULL;
+    }
+
+    pwszFiles = DllAllocSplMem(cbData + 2 * sizeof(WCHAR));
+    if (!pwszFiles)
+        return NULL;
+
+    if (RegQueryValueExW(hDriverKey, L"Dependent Files", NULL, NULL, (PBYTE)pwszFiles, &cbData) != ERROR_SUCCESS)
+    {
+        DllFreeSplMem(pwszFiles);
+        return NULL;
+    }
+
+    cchDirectory = wcslen(pwszDriverDirectory);
+    for (pwszFile = pwszFiles; *pwszFile; pwszFile += wcslen(pwszFile) + 1)
+        cchList += cchDirectory + 1 + wcslen(pwszFile) + 1;
+
+    if (!cchList)
+    {
+        DllFreeSplMem(pwszFiles);
+        return NULL;
+    }
+
+    pwszList = DllAllocSplMem((cchList + 1) * sizeof(WCHAR));
+    if (!pwszList)
+    {
+        DllFreeSplMem(pwszFiles);
+        return NULL;
+    }
+
+    pwszOut = pwszList;
+    for (pwszFile = pwszFiles; *pwszFile; pwszFile += wcslen(pwszFile) + 1)
+    {
+        StringCchPrintfW(pwszOut, cchList + 1 - (pwszOut - pwszList), L"%s\\%s|", pwszDriverDirectory, pwszFile);
+        pwszOut += wcslen(pwszOut);
+    }
+
+    ASSERT((DWORD)(pwszOut - pwszList) == cchList);
+    DllFreeSplMem(pwszFiles);
+    return pwszList;
+}
+
+static VOID
+_FreeLocalDriverInfo(PLOCAL_DRIVER_INFO pInfo)
+{
+    DllFreeSplMem(pInfo->pwszDriverPath);
+    DllFreeSplMem(pInfo->pwszDataFile);
+    DllFreeSplMem(pInfo->pwszConfigFile);
+    DllFreeSplMem(pInfo->pwszHelpFile);
+    DllFreeSplMem(pInfo->pwszDependentFiles);
+    DllFreeSplMem(pInfo->pwszMonitorName);
+    DllFreeSplMem(pInfo->pwszDefaultDatatype);
+    DllFreeSplMem(pInfo->pwszPrintProcessor);
+    ZeroMemory(pInfo, sizeof(*pInfo));
+}
+
+static DWORD
+_LoadLocalDriverInfo(PCWSTR pwszEnvironment, PCWSTR pwszDriverName, PLOCAL_DRIVER_INFO pInfo)
+{
+    DWORD cbData;
+    DWORD cbDirectory;
+    DWORD dwErrorCode;
+    HKEY hDriversKey;
+    HKEY hDriverKey;
+    PPRINTENV_T pEnv;
+    WCHAR wszDriverDirectory[MAX_PATH];
+
+    ZeroMemory(pInfo, sizeof(*pInfo));
+
+    pEnv = validate_envW(pwszEnvironment);
+    if (!pEnv)
+        return ERROR_INVALID_ENVIRONMENT;
+
+    if (!pwszDriverName || !pwszDriverName[0])
+        return ERROR_UNKNOWN_PRINTER_DRIVER;
+
+    hDriversKey = open_driver_reg(pEnv->envname);
+    if (!hDriversKey)
+        return ERROR_UNKNOWN_PRINTER_DRIVER;
+
+    dwErrorCode = (DWORD)RegOpenKeyExW(hDriversKey, pwszDriverName, 0, KEY_READ, &hDriverKey);
+    RegCloseKey(hDriversKey);
+    if (dwErrorCode != ERROR_SUCCESS)
+        return ERROR_UNKNOWN_PRINTER_DRIVER;
+
+    cbDirectory = sizeof(wszDriverDirectory) - (wcslen(pEnv->versionsubdir) + 1) * sizeof(WCHAR);
+    if (!LocalGetPrinterDriverDirectory(NULL, (PWSTR)pEnv->envname, 1, (PBYTE)wszDriverDirectory, cbDirectory, &cbDirectory))
+    {
+        dwErrorCode = GetLastError();
+        RegCloseKey(hDriverKey);
+        return dwErrorCode;
+    }
+
+    StringCbCatW(wszDriverDirectory, sizeof(wszDriverDirectory), pEnv->versionsubdir);
+
+    pInfo->pwszName = pwszDriverName;
+    pInfo->pwszEnvironment = pEnv->envname;
+
+    cbData = sizeof(DWORD);
+    if (RegQueryValueExW(hDriverKey, L"Version", NULL, NULL, (PBYTE)&pInfo->dwVersion, &cbData) != ERROR_SUCCESS)
+        pInfo->dwVersion = pEnv->driverversion;
+
+    pInfo->pwszDriverPath = _AllocDriverValuePath(hDriverKey, wszDriverDirectory, L"Driver");
+    pInfo->pwszDataFile = _AllocDriverValuePath(hDriverKey, wszDriverDirectory, L"Data File");
+    pInfo->pwszConfigFile = _AllocDriverValuePath(hDriverKey, wszDriverDirectory, L"Configuration File");
+    pInfo->pwszHelpFile = _AllocDriverValuePath(hDriverKey, wszDriverDirectory, L"Help File");
+    pInfo->pwszDependentFiles = _AllocDependentFiles(hDriverKey, wszDriverDirectory);
+    pInfo->pwszMonitorName = _AllocDriverValueString(hDriverKey, L"Monitor");
+    pInfo->pwszDefaultDatatype = _AllocDriverValueString(hDriverKey, L"Datatype");
+    pInfo->pwszPrintProcessor = _AllocDriverValueString(hDriverKey, L"Print Processor");
+
+    RegCloseKey(hDriverKey);
+
+    if (!pInfo->pwszDriverPath || !pInfo->pwszDataFile || !pInfo->pwszConfigFile)
+    {
+        _FreeLocalDriverInfo(pInfo);
+        return ERROR_UNKNOWN_PRINTER_DRIVER;
+    }
+
+    return ERROR_SUCCESS;
+}
 
 BOOL
-InitializePrinterDrivers(VOID)
+IsPrinterDriverInstalled(PCWSTR pwszDriverName)
 {
-    WCHAR szSysDir[MAX_PATH];
-    DWORD cbBuf;
+    LOCAL_DRIVER_INFO Info;
 
-    if (wszLocalSplFile[0] && wszPrintUiFile[0])
-        return TRUE;
-
-    if (!GetSystemDirectoryW(szSysDir, _countof(szSysDir)))
-    {
-        ERR("GetSystemDirectoryW failed\n");
+    if (_LoadLocalDriverInfo(NULL, pwszDriverName, &Info) != ERROR_SUCCESS)
         return FALSE;
-    }
 
-    StringCbCopyW(wszLocalSplFile, sizeof(wszLocalSplFile), szSysDir);
-    StringCbCatW(wszLocalSplFile, sizeof(wszLocalSplFile), L"\\localspl.dll");
-
-    StringCbCopyW(wszPrintUiFile, sizeof(wszPrintUiFile), szSysDir);
-    StringCbCatW(wszPrintUiFile, sizeof(wszPrintUiFile), L"\\printui.dll");
-
-    if (!LocalGetPrinterDriverDirectory(NULL, (PWSTR)wszCurrentEnvironment, 1, (PBYTE)szSysDir, (DWORD)sizeof(szSysDir), &cbBuf))
-    {
-        ERR("LocalGetPrinterDriverDirectory failed\n");
-        return FALSE;
-    }
-
-    StringCbCopyW(wszDriverPath, sizeof(wszDriverPath), szSysDir);
-    StringCbCatW(wszDriverPath, sizeof(wszDriverPath), version3_subdirW);
-    StringCbCatW(wszDriverPath, sizeof(wszDriverPath), backslashW);
-
-    // HAX! need to get it from the Reg Key L"Driver"!
-    StringCbCatW(wszDriverPath, sizeof(wszDriverPath), L"UniDrv.dll");
-
-    TRACE("DriverPath : %S\n",wszDriverPath);
-
+    _FreeLocalDriverInfo(&Info);
     return TRUE;
+}
+
+PDEVMODEW
+GetPrinterDriverDefaultDevMode(PCWSTR pwszPrinterName, PCWSTR pwszDriverName)
+{
+    BOOL (WINAPI *pfnDrvConvertDevMode)(LPWSTR, PDEVMODEW, PDEVMODEW, PLONG, DWORD);
+    HMODULE hConfig;
+    LOCAL_DRIVER_INFO Info;
+    LONG cbNeeded = 0;
+    PDEVMODEW pDevMode = NULL;
+
+    if (_LoadLocalDriverInfo(NULL, pwszDriverName, &Info) != ERROR_SUCCESS)
+        return NULL;
+
+    hConfig = LoadLibraryW(Info.pwszConfigFile);
+    _FreeLocalDriverInfo(&Info);
+    if (!hConfig)
+        return NULL;
+
+    pfnDrvConvertDevMode = (PVOID)GetProcAddress(hConfig, "DrvConvertDevMode");
+    if (pfnDrvConvertDevMode &&
+        !pfnDrvConvertDevMode((LPWSTR)pwszPrinterName, NULL, NULL, &cbNeeded, CDM_DRIVER_DEFAULT) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        cbNeeded >= (LONG)FIELD_OFFSET(DEVMODEW, dmFields))
+    {
+        pDevMode = DllAllocSplMem(cbNeeded);
+        if (pDevMode &&
+            (!pfnDrvConvertDevMode((LPWSTR)pwszPrinterName, NULL, pDevMode, &cbNeeded, CDM_DRIVER_DEFAULT) ||
+             pDevMode->dmSize < FIELD_OFFSET(DEVMODEW, dmFields) ||
+             (LONG)(pDevMode->dmSize + pDevMode->dmDriverExtra) != cbNeeded))
+        {
+            DllFreeSplMem(pDevMode);
+            pDevMode = NULL;
+        }
+    }
+
+    FreeLibrary(hConfig);
+    return pDevMode;
 }
 
 // Local Constants
@@ -223,6 +430,9 @@ static DWORD dwDriverInfo8Offsets[] = {
 static void
 ToMultiSz(LPWSTR pString)
 {
+    if (!pString)
+        return;
+
     while (*pString)
     {
         if (*pString == '|')
@@ -232,304 +442,223 @@ ToMultiSz(LPWSTR pString)
 }
 
 static void
-_LocalGetPrinterDriverLevel1(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_1W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_AddDriverStringSizes(PCWSTR* pwszStrings, DWORD cStrings, PDWORD pcbNeeded)
 {
     DWORD n;
+
+    for (n = 0; n < cStrings; ++n)
+    {
+        if (pwszStrings[n])
+            *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
+    }
+}
+
+static void
+_LocalGetPrinterDriverLevel1(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_1W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+{
     PCWSTR pwszStrings[1];
 
-    /* This value is only here to send something, I have not verified if it is actually correct */
-    pwszStrings[0] = pPrinter->pwszPrinterDriver;
+    pwszStrings[0] = pInfo->pwszName;
 
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_1W);
         return;
     }
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo1Offsets, *ppDriverInfoEnd);
     (*ppDriverInfo)++;
 }
 
 static void
-_LocalGetPrinterDriverLevel2(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_2W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_LocalGetPrinterDriverLevel2(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_2W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
 {
-    DWORD n;
     PCWSTR pwszStrings[5];
 
-    pwszStrings[0] = pPrinter->pwszPrinterDriver;  // pName
-    pwszStrings[1] = wszCurrentEnvironment;  // pEnvironment
-    pwszStrings[2] = wszDriverPath;          // pDriverPath
-    pwszStrings[3] = wszLocalSplFile;        // pDataFile
-    pwszStrings[4] = wszPrintUiFile;         // pConfigFile
+    pwszStrings[0] = pInfo->pwszName;
+    pwszStrings[1] = pInfo->pwszEnvironment;
+    pwszStrings[2] = pInfo->pwszDriverPath;
+    pwszStrings[3] = pInfo->pwszDataFile;
+    pwszStrings[4] = pInfo->pwszConfigFile;
 
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            if (pwszStrings[n])
-            {
-                *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-            }
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_2W);
         return;
     }
 
-    (*ppDriverInfo)->cVersion = 3;
+    (*ppDriverInfo)->cVersion = pInfo->dwVersion;
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo2Offsets, *ppDriverInfoEnd);
     (*ppDriverInfo)++;
 }
 
 static void
-_LocalGetPrinterDriverLevel3(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_3W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_LocalGetPrinterDriverLevel3(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_3W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
 {
-    DWORD n;
     PCWSTR pwszStrings[9];
 
-    pwszStrings[0] = pPrinter->pwszPrinterDriver;  // pName
-    pwszStrings[1] = wszCurrentEnvironment;  // pEnvironment
-    pwszStrings[2] = wszDriverPath;          // pDriverPath
-    pwszStrings[3] = wszLocalSplFile;        // pDataFile
-    pwszStrings[4] = wszPrintUiFile;         // pConfigFile
-    pwszStrings[5] = L"";  // pHelpFile
-    pwszStrings[6] = L"localspl.dll|printui.dll|";  // pDependentFiles, | is separator and terminator!
-    pwszStrings[7] = NULL;
-    if (pPrinter->pPort && pPrinter->pPort->pPrintMonitor)
-    {
-        pwszStrings[7]  = pPrinter->pPort->pPrintMonitor->pwszName;
-    }
-    pwszStrings[8] = pPrinter->pwszDefaultDatatype;
+    pwszStrings[0] = pInfo->pwszName;
+    pwszStrings[1] = pInfo->pwszEnvironment;
+    pwszStrings[2] = pInfo->pwszDriverPath;
+    pwszStrings[3] = pInfo->pwszDataFile;
+    pwszStrings[4] = pInfo->pwszConfigFile;
+    pwszStrings[5] = pInfo->pwszHelpFile;
+    pwszStrings[6] = pInfo->pwszDependentFiles;
+    pwszStrings[7] = pInfo->pwszMonitorName;
+    pwszStrings[8] = pInfo->pwszDefaultDatatype;
 
-
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            if (pwszStrings[n])
-            {
-                *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-            }
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_3W);
         return;
     }
 
-    (*ppDriverInfo)->cVersion = 3;
+    (*ppDriverInfo)->cVersion = pInfo->dwVersion;
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo3Offsets, *ppDriverInfoEnd);
     ToMultiSz((*ppDriverInfo)->pDependentFiles);
     (*ppDriverInfo)++;
 }
 
 static void
-_LocalGetPrinterDriverLevel4(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_4W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_LocalGetPrinterDriverLevel4(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_4W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
 {
-    DWORD n;
     PCWSTR pwszStrings[10];
 
-    pwszStrings[0] = pPrinter->pwszPrinterDriver;  // pName
-    pwszStrings[1] = wszCurrentEnvironment;  // pEnvironment
-    pwszStrings[2] = wszDriverPath;          // pDriverPath
-    pwszStrings[3] = wszLocalSplFile;        // pDataFile
-    pwszStrings[4] = wszPrintUiFile;         // pConfigFile
-    pwszStrings[5] = L"";  // pHelpFile
-    pwszStrings[6] = L"localspl.dll|printui.dll|";  // pDependentFiles, | is separator and terminator!
-    pwszStrings[7] = NULL;
-    if (pPrinter->pPort && pPrinter->pPort->pPrintMonitor)
-    {
-        pwszStrings[7] = pPrinter->pPort->pPrintMonitor->pwszName;
-    }
-    pwszStrings[8] = pPrinter->pwszDefaultDatatype;
-    pwszStrings[9] = NULL; // pszzPreviousNames
+    pwszStrings[0] = pInfo->pwszName;
+    pwszStrings[1] = pInfo->pwszEnvironment;
+    pwszStrings[2] = pInfo->pwszDriverPath;
+    pwszStrings[3] = pInfo->pwszDataFile;
+    pwszStrings[4] = pInfo->pwszConfigFile;
+    pwszStrings[5] = pInfo->pwszHelpFile;
+    pwszStrings[6] = pInfo->pwszDependentFiles;
+    pwszStrings[7] = pInfo->pwszMonitorName;
+    pwszStrings[8] = pInfo->pwszDefaultDatatype;
+    pwszStrings[9] = NULL; /* TODO: pszzPreviousNames from the "Previous Names" value */
 
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            if (pwszStrings[n])
-            {
-                *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-            }
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_4W);
         return;
     }
 
-    (*ppDriverInfo)->cVersion = 3;
+    (*ppDriverInfo)->cVersion = pInfo->dwVersion;
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo4Offsets, *ppDriverInfoEnd);
     ToMultiSz((*ppDriverInfo)->pDependentFiles);
     (*ppDriverInfo)++;
 }
 
 static void
-_LocalGetPrinterDriverLevel5(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_5W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_LocalGetPrinterDriverLevel5(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_5W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
 {
-    DWORD n;
     PCWSTR pwszStrings[5];
 
-    pwszStrings[0] = pPrinter->pwszPrinterDriver;  // pName
-    pwszStrings[1] = wszCurrentEnvironment;  // pEnvironment
-    pwszStrings[2] = wszDriverPath;          // pDriverPath UniDrv.dll
-    pwszStrings[3] = wszLocalSplFile;        // pDataFile.ppd
-    pwszStrings[4] = wszPrintUiFile;         // pConfigFile UniDrvUI.dll
+    pwszStrings[0] = pInfo->pwszName;
+    pwszStrings[1] = pInfo->pwszEnvironment;
+    pwszStrings[2] = pInfo->pwszDriverPath;
+    pwszStrings[3] = pInfo->pwszDataFile;
+    pwszStrings[4] = pInfo->pwszConfigFile;
 
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            if (pwszStrings[n])
-            {
-                *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-            }
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_5W);
         return;
     }
 
-    (*ppDriverInfo)->cVersion = 3;
-    // Driver attributes, like UMPD/KMPD.
-    (*ppDriverInfo)->dwDriverAttributes = 0; // UMPD/KMPD, So where are they?
-    // Number of times the configuration file for this driver has been upgraded or downgraded since the last spooler restart.
+    (*ppDriverInfo)->cVersion = pInfo->dwVersion;
+    (*ppDriverInfo)->dwDriverAttributes = 0; /* TODO: report the user-mode driver attribute */
     (*ppDriverInfo)->dwConfigVersion = 1;
-    // Number of times the driver file for this driver has been upgraded or downgraded since the last spooler restart.
     (*ppDriverInfo)->dwDriverVersion = 1;
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo5Offsets, *ppDriverInfoEnd);
     (*ppDriverInfo)++;
 }
 
-
 static void
-_LocalGetPrinterDriverLevel6(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_6W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_LocalGetPrinterDriverLevel6(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_6W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
 {
-    DWORD n;
     PCWSTR pwszStrings[14];
 
-    StringCbCopyW(wszScratchPad, sizeof(wszPrintProviderInfo[1]), wszPrintProviderInfo[1]); // Provider Name
+    StringCbCopyW(wszScratchPad, sizeof(wszScratchPad), wszPrintProviderInfo[1]);
 
-    pwszStrings[0]  = pPrinter->pwszPrinterDriver;  // pName
-    pwszStrings[1]  = wszCurrentEnvironment;  // pEnvironment
-    pwszStrings[2]  = wszDriverPath;          // pDriverPath
-    pwszStrings[3]  = wszLocalSplFile;        // pDataFile
-    pwszStrings[4]  = wszPrintUiFile;         // pConfigFile
-    pwszStrings[5]  = L"";  // pHelpFile
-    pwszStrings[6]  = L"localspl.dll|printui.dll|";  // pDependentFiles, | is separator and terminator!
-    pwszStrings[7]  = NULL;
-    if (pPrinter->pPort && pPrinter->pPort->pPrintMonitor)
-    {
-        pwszStrings[7] = pPrinter->pPort->pPrintMonitor->pwszName;
-    }
-    pwszStrings[8]  = pPrinter->pwszDefaultDatatype;
-    pwszStrings[9]  = NULL; // pszzPreviousNames
-    pwszStrings[10] = NULL; // pszMfgName
-    pwszStrings[11] = NULL; // pszOEMUrl
-    pwszStrings[12] = NULL; // pszHardwareID
+    pwszStrings[0]  = pInfo->pwszName;
+    pwszStrings[1]  = pInfo->pwszEnvironment;
+    pwszStrings[2]  = pInfo->pwszDriverPath;
+    pwszStrings[3]  = pInfo->pwszDataFile;
+    pwszStrings[4]  = pInfo->pwszConfigFile;
+    pwszStrings[5]  = pInfo->pwszHelpFile;
+    pwszStrings[6]  = pInfo->pwszDependentFiles;
+    pwszStrings[7]  = pInfo->pwszMonitorName;
+    pwszStrings[8]  = pInfo->pwszDefaultDatatype;
+    pwszStrings[9]  = NULL;
+    pwszStrings[10] = NULL;
+    pwszStrings[11] = NULL;
+    pwszStrings[12] = NULL;
     pwszStrings[13] = wszScratchPad;
 
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            if (pwszStrings[n])
-            {
-                *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-            }
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_6W);
         return;
     }
 
-    (*ppDriverInfo)->cVersion = 3;
+    (*ppDriverInfo)->cVersion = pInfo->dwVersion;
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo6Offsets, *ppDriverInfoEnd);
     ToMultiSz((*ppDriverInfo)->pDependentFiles);
     (*ppDriverInfo)++;
 }
 
 static void
-_LocalGetPrinterDriverLevel8(PLOCAL_PRINTER pPrinter, PDRIVER_INFO_8W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
+_LocalGetPrinterDriverLevel8(PLOCAL_DRIVER_INFO pInfo, PDRIVER_INFO_8W* ppDriverInfo, PBYTE* ppDriverInfoEnd, PDWORD pcbNeeded)
 {
-    DWORD n;
     PCWSTR pwszStrings[19];
 
-    StringCbCopyW(wszScratchPad, sizeof(wszPrintProviderInfo[1]), wszPrintProviderInfo[1]); // Provider Name
+    StringCbCopyW(wszScratchPad, sizeof(wszScratchPad), wszPrintProviderInfo[1]);
 
-    pwszStrings[0]  = pPrinter->pwszPrinterDriver;  // pName
-    pwszStrings[1]  = wszCurrentEnvironment;  // pEnvironment
-    pwszStrings[2]  = wszDriverPath;          // pDriverPath
-    pwszStrings[3]  = wszLocalSplFile;        // pDataFile
-    pwszStrings[4]  = wszPrintUiFile;         // pConfigFile
-    pwszStrings[5]  = L"";  // pHelpFile
-    pwszStrings[6]  = L"localspl.dll|printui.dll|";  // pDependentFiles, | is separator and terminator!
-    pwszStrings[7]  = NULL;
-    if (pPrinter->pPort && pPrinter->pPort->pPrintMonitor)
-    {
-        pwszStrings[7] = pPrinter->pPort->pPrintMonitor->pwszName;
-    }
-    pwszStrings[8]  = pPrinter->pwszDefaultDatatype;
-    pwszStrings[9]  = NULL; // pszzPreviousNames
-    pwszStrings[10] = NULL; // pszMfgName
-    pwszStrings[11] = NULL; // pszOEMUrl
-    pwszStrings[12] = NULL; // pszHardwareID
+    pwszStrings[0]  = pInfo->pwszName;
+    pwszStrings[1]  = pInfo->pwszEnvironment;
+    pwszStrings[2]  = pInfo->pwszDriverPath;
+    pwszStrings[3]  = pInfo->pwszDataFile;
+    pwszStrings[4]  = pInfo->pwszConfigFile;
+    pwszStrings[5]  = pInfo->pwszHelpFile;
+    pwszStrings[6]  = pInfo->pwszDependentFiles;
+    pwszStrings[7]  = pInfo->pwszMonitorName;
+    pwszStrings[8]  = pInfo->pwszDefaultDatatype;
+    pwszStrings[9]  = NULL;
+    pwszStrings[10] = NULL;
+    pwszStrings[11] = NULL;
+    pwszStrings[12] = NULL;
     pwszStrings[13] = wszScratchPad;
-    pwszStrings[14] = NULL;
-    if ( pPrinter->pPrintProcessor )
-    {
-        pwszStrings[14] = pPrinter->pPrintProcessor->pwszName;
-    }
-    pwszStrings[15] = NULL; // pszVendorSetup
-    pwszStrings[16] = NULL; // pszzColorProfiles
-    pwszStrings[17] = NULL; // pszInfPath
-    pwszStrings[18] = NULL; // pszzCoreDriverDependencies
+    pwszStrings[14] = pInfo->pwszPrintProcessor;
+    pwszStrings[15] = NULL;
+    pwszStrings[16] = NULL;
+    pwszStrings[17] = NULL;
+    pwszStrings[18] = NULL;
 
-    // Calculate the string lengths.
     if (!ppDriverInfo)
     {
-        for (n = 0; n < _countof(pwszStrings); ++n)
-        {
-            if (pwszStrings[n])
-            {
-                *pcbNeeded += (wcslen(pwszStrings[n]) + 1) * sizeof(WCHAR);
-            }
-        }
-
+        _AddDriverStringSizes(pwszStrings, _countof(pwszStrings), pcbNeeded);
         *pcbNeeded += sizeof(DRIVER_INFO_8W);
         return;
     }
 
-    (*ppDriverInfo)->cVersion = 3;
+    (*ppDriverInfo)->cVersion = pInfo->dwVersion;
 
-    // Finally copy the structure and advance to the next one in the output buffer.
     *ppDriverInfoEnd = PackStrings(pwszStrings, (PBYTE)(*ppDriverInfo), dwDriverInfo8Offsets, *ppDriverInfoEnd);
     ToMultiSz((*ppDriverInfo)->pDependentFiles);
     (*ppDriverInfo)++;
 }
 
-typedef void (*PLocalPrinterDriverLevelFunc)(PLOCAL_PRINTER, PVOID, PBYTE*, PDWORD);
+typedef void (*PLocalPrinterDriverLevelFunc)(PLOCAL_DRIVER_INFO, PVOID, PBYTE*, PDWORD);
 
 static const PLocalPrinterDriverLevelFunc pfnPrinterDriverLevels[] = {
     NULL,
@@ -543,56 +672,62 @@ static const PLocalPrinterDriverLevelFunc pfnPrinterDriverLevels[] = {
     (PLocalPrinterDriverLevelFunc)&_LocalGetPrinterDriverLevel8
 };
 
+static BOOL
+_IsValidPrinterDriverLevel(DWORD Level)
+{
+    return (Level >= 1 && Level < _countof(pfnPrinterDriverLevels) && pfnPrinterDriverLevels[Level]);
+}
+
 BOOL WINAPI LocalGetPrinterDriver(HANDLE hPrinter, LPWSTR pEnvironment, DWORD Level, LPBYTE pDriverInfo, DWORD cbBuf, LPDWORD pcbNeeded)
 {
     DWORD dwErrorCode;
-    PBYTE pEnd = &pDriverInfo[cbBuf];
+    PBYTE pEnd;
     PLOCAL_HANDLE pHandle;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
+    LOCAL_DRIVER_INFO Info;
 
-    TRACE("LocalGetPrinterDriver(%p, %lu, %lu, %p, %lu, %p)\n", hPrinter, pEnvironment, Level, pDriverInfo, cbBuf, pcbNeeded);
+    TRACE("LocalGetPrinterDriver(%p, %S, %lu, %p, %lu, %p)\n", hPrinter, pEnvironment, Level, pDriverInfo, cbBuf, pcbNeeded);
 
-    // Check if this is a printer handle.
     pHandle = (PLOCAL_HANDLE)hPrinter;
-    if (pHandle->HandleType != HandleType_Printer)
+    if (!pHandle || pHandle->HandleType != HandleType_Printer)
     {
-        dwErrorCode = ERROR_INVALID_HANDLE;
-        goto Cleanup;
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    if (!_IsValidPrinterDriverLevel(Level))
+    {
+        SetLastError(ERROR_INVALID_LEVEL);
+        return FALSE;
     }
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+    ASSERT(pPrinterHandle);
+    ASSERT(pPrinterHandle->pPrinter);
 
-    // Only support 8 levels and not 7
-    if (Level < 1 || Level == 7 || Level > 8)
+    dwErrorCode = _LoadLocalDriverInfo(pEnvironment, pPrinterHandle->pPrinter->pwszPrinterDriver, &Info);
+    if (dwErrorCode != ERROR_SUCCESS)
     {
-        // The caller supplied an invalid level.
-        dwErrorCode = ERROR_INVALID_LEVEL;
-        goto Cleanup;
+        SetLastError(dwErrorCode);
+        return FALSE;
     }
 
-    // Count the required buffer size.
     *pcbNeeded = 0;
+    pfnPrinterDriverLevels[Level](&Info, NULL, NULL, pcbNeeded);
 
-    pfnPrinterDriverLevels[Level](pPrinterHandle->pPrinter, NULL, NULL, pcbNeeded);
-
-    // Check if the supplied buffer is large enough.
-    if (cbBuf < *pcbNeeded)
+    if (cbBuf < *pcbNeeded || !pDriverInfo)
     {
-        ERR("Insuffisient Buffer size\n");
-        dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
-        goto Cleanup;
+        _FreeLocalDriverInfo(&Info);
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
     }
 
-    // Copy over the information.
     pEnd = &pDriverInfo[*pcbNeeded];
+    pfnPrinterDriverLevels[Level](&Info, &pDriverInfo, &pEnd, NULL);
 
-    pfnPrinterDriverLevels[Level](pPrinterHandle->pPrinter, &pDriverInfo, &pEnd, NULL);
-
-    dwErrorCode = ERROR_SUCCESS;
-
-Cleanup:
-    SetLastError(dwErrorCode);
-    return (dwErrorCode == ERROR_SUCCESS);
+    _FreeLocalDriverInfo(&Info);
+    SetLastError(ERROR_SUCCESS);
+    return TRUE;
 }
 
 BOOL WINAPI LocalGetPrinterDriverEx(
@@ -612,58 +747,77 @@ BOOL WINAPI LocalGetPrinterDriverEx(
     return LocalGetPrinterDriver( hPrinter, pEnvironment, Level, pDriverInfo, cbBuf, pcbNeeded );
 }
 
+static VOID
+_EnumLocalDrivers(HKEY hDriversKey, PCWSTR pwszEnvironment, DWORD Level, PBYTE* ppDriverInfo, PBYTE* ppEnd, PDWORD pcbNeeded, PDWORD pcReturned)
+{
+    DWORD cchName;
+    DWORD dwIndex;
+    LOCAL_DRIVER_INFO Info;
+    WCHAR wszName[MAX_PATH];
+
+    for (dwIndex = 0; ; dwIndex++)
+    {
+        cchName = _countof(wszName);
+        if (RegEnumKeyExW(hDriversKey, dwIndex, wszName, &cchName, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+
+        if (_LoadLocalDriverInfo(pwszEnvironment, wszName, &Info) != ERROR_SUCCESS)
+            continue;
+
+        pfnPrinterDriverLevels[Level](&Info, ppDriverInfo, ppEnd, pcbNeeded);
+        if (pcReturned)
+            (*pcReturned)++;
+
+        _FreeLocalDriverInfo(&Info);
+    }
+}
+
 BOOL WINAPI
 LocalEnumPrinterDrivers(PWSTR pName, PWSTR pEnvironment, DWORD Level, PBYTE pDriverInfo, DWORD cbBuf, PDWORD pcbNeeded, PDWORD pcReturned)
 {
-    DWORD dwErrorCode;
-    PSKIPLIST_NODE pNode;
+    DWORD cReturned = 0;
+    HKEY hDriversKey;
     PBYTE pEnd;
-    PLOCAL_PRINTER pPrinter;
+    PPRINTENV_T pEnv;
 
-    FIXME("LocalEnumPrinterDrivers(%S, %S, %lu, %p, %lu, %p, %p)\n", pName, pEnvironment, Level, pDriverInfo, cbBuf, pcbNeeded, pcReturned);
+    TRACE("LocalEnumPrinterDrivers(%S, %S, %lu, %p, %lu, %p, %p)\n", pName, pEnvironment, Level, pDriverInfo, cbBuf, pcbNeeded, pcReturned);
 
-    // Only support 8 levels and not 7
-    if (Level < 1 || Level == 7 || Level > 8)
+    *pcReturned = 0;
+
+    if (!_IsValidPrinterDriverLevel(Level))
     {
-        // The caller supplied an invalid level.
-        dwErrorCode = ERROR_INVALID_LEVEL;
-        goto Cleanup;
+        SetLastError(ERROR_INVALID_LEVEL);
+        return FALSE;
     }
 
-    // Count the required buffer size.
+    pEnv = validate_envW(pEnvironment);
+    if (!pEnv)
+        return FALSE;
+
+    hDriversKey = open_driver_reg(pEnv->envname);
+    if (!hDriversKey)
+    {
+        SetLastError(ERROR_UNKNOWN_PRINTER_DRIVER);
+        return FALSE;
+    }
+
     *pcbNeeded = 0;
+    _EnumLocalDrivers(hDriversKey, pEnv->envname, Level, NULL, NULL, pcbNeeded, NULL);
 
-    // Count the required buffer size and the number of printers.
-    for (pNode = PrinterList.Head.Next[0]; pNode; pNode = pNode->Next[0])
+    if (cbBuf < *pcbNeeded || (*pcbNeeded && !pDriverInfo))
     {
-        pPrinter = (PLOCAL_PRINTER)pNode->Element;
-
-        pfnPrinterDriverLevels[Level](pPrinter, NULL, NULL, pcbNeeded);
+        RegCloseKey(hDriversKey);
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
     }
 
-    // Check if the supplied buffer is large enough.
-    if (cbBuf < *pcbNeeded)
-    {
-        dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
-        goto Cleanup;
-    }
-
-    // Copy over the Printer information.
     pEnd = &pDriverInfo[*pcbNeeded];
+    _EnumLocalDrivers(hDriversKey, pEnv->envname, Level, &pDriverInfo, &pEnd, NULL, &cReturned);
+    RegCloseKey(hDriversKey);
 
-    for (pNode = PrinterList.Head.Next[0]; pNode; pNode = pNode->Next[0])
-    {
-        pPrinter = (PLOCAL_PRINTER)pNode->Element;
-
-        pfnPrinterDriverLevels[Level](pPrinter, &pDriverInfo, &pEnd, NULL);
-        (*pcReturned)++;
-    }
-
-    dwErrorCode = ERROR_SUCCESS;
-
-Cleanup:
-    SetLastError(dwErrorCode);
-    return (dwErrorCode == ERROR_SUCCESS);
+    *pcReturned = cReturned;
+    SetLastError(ERROR_SUCCESS);
+    return TRUE;
 }
 
 /******************************************************************

@@ -2693,6 +2693,7 @@ NTAPI
 USBH_PdoQueryDeviceText(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
                         IN PIRP Irp)
 {
+    PUSBHUB_FDO_EXTENSION HubExtension;
     PDEVICE_OBJECT DeviceObject;
     PIO_STACK_LOCATION IoStack;
     DEVICE_TEXT_TYPE DeviceTextType;
@@ -2719,8 +2720,12 @@ USBH_PdoQueryDeviceText(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
 
     if (DeviceTextType == DeviceTextLocationInformation)
     {
-        ASSERT(PortExtension->HubExtension);
-        ASSERT(PortExtension->HubExtension->HubNumber != 0);
+        HubExtension = PortExtension->HubExtension;
+        if (!HubExtension)
+            HubExtension = PortExtension->RootHubExtension;
+        ASSERT(HubExtension != NULL);
+        ASSERT(HubExtension->HubNumber != 0);
+        ASSERT(PortExtension->PortNumber > 0);
 
         Length = 32 * sizeof(WCHAR);
         DeviceText = ExAllocatePoolWithTag(PagedPool, Length, USB_HUB_TAG);
@@ -2734,7 +2739,7 @@ USBH_PdoQueryDeviceText(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
                                     Length,
                                     L"Port_#%04u.Hub_#%04lu",
                                     PortExtension->PortNumber,
-                                    PortExtension->HubExtension->HubNumber);
+                                    HubExtension->HubNumber);
 
         if (!NT_SUCCESS(Status))
         {

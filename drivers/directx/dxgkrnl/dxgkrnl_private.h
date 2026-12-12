@@ -385,6 +385,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
      * miniport-visible contract is attached to it. */
     BOOLEAN                     IsBasicDisplayFallback;
     BOOLEAN                     BasicDisplayNegotiatesModes;
+    BOOLEAN                     IsBasicRenderAdapter;
 
     /*
      * Copy of the miniport's RegistryPath (NUL-terminated buffer
@@ -448,6 +449,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     PDXGKVMM_ALLOCATION        *OpenBindingReferenceList;
     UINT                        OpenBindingReferenceCount;
     PDXGKVMM_ALLOCATION        *AllocationReferenceList;
+    PBOOLEAN                    AllocationWriteList;
     UINT                        AllocationReferenceCount;
     /* Paging packets need object lifetime without pretending the allocation
      * is render-admitted at its not-yet-committed placement. */
@@ -676,6 +678,11 @@ struct _DXGKRNL_ADAPTER
     ULONG                       PowerMemoryRefreshComponent;
     BOOLEAN                     PowerD3TransitionTwoStates;
     volatile LONG               PowerManagementStarted;
+    UNICODE_STRING              GraphicsPowerInterfaceName;
+    BOOLEAN                     GraphicsPowerInterfaceEnabled;
+    BOOLEAN                     SharedPowerOpen;
+    KSPIN_LOCK                  SharedPowerLock;
+    LIST_ENTRY                  SharedPowerRegistrations;
     WORK_QUEUE_ITEM             PowerFStateWorkItem;
     volatile LONG               PowerFStateWorkQueued;
     /* Held by a queued F-state worker until its final component-table access,
@@ -771,6 +778,8 @@ struct _DXGKRNL_ADAPTER
     ULONG                       AdapterStartGeneration;
     ULONG                       AdapterStartCompletedGeneration;
     NTSTATUS                    AdapterStartStatus;
+    KEVENT                      PnpStartIdleEvent;
+    volatile LONG               PnpStartFailed;
 
     /*
      * A real miniport can stop BasicDisplay while acquiring the firmware
@@ -782,6 +791,7 @@ struct _DXGKRNL_ADAPTER
     PDXGKRNL_ADAPTER           PostDisplayFallbackAdapter;
     PDEVICE_OBJECT             PostDisplayFallbackDeviceObject;
     BOOLEAN                    PostDisplayFallbackRemoveRundownHeld;
+    volatile LONG              PostDisplayTakeOverDeferred;
 
     /*
      * Native dxgkrnl disables its Basic Display fallback while a real
@@ -1132,10 +1142,8 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryChildRelations.  Entries are DXGK_CHILD_PDO_EXTENSION
      * nodes linked via their ListEntry field.
      *
-     * Protected by ChildListLock.  Must be acquired at PASSIVE_LEVEL only
-     * (the lock is used with KeAcquireInStackQueuedSpinLock, which means
-     * callers must not be at DISPATCH_LEVEL unless they hold no other
-     * spinlocks that conflict with the IRQL ordering).
+     * Protected by ChildListLock, an ordinary spin lock: take it only with
+     * KeAcquireSpinLock, never as a queued spin lock.
      */
     KSPIN_LOCK                  ChildListLock;
     LIST_ENTRY                  ChildListHead;
@@ -1431,6 +1439,9 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  SubmitDmaListHead;
     LIST_ENTRY                  SubmitDmaRetireListHead;
     LIST_ENTRY                  DmaBufferDestroyListHead;
+    FAST_MUTEX                  RetiredBackingLock;
+    LIST_ENTRY                  RetiredBackingListHead;
+    SIZE_T                      RetiredBackingBytes;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;
@@ -1474,6 +1485,7 @@ struct _DXGKRNL_ADAPTER
     struct _DXGKRNL_CDD_CAPTURE *CddCapture;
     BOOLEAN CddCaptureUnsupported;
     BOOLEAN                     GdiHardwareAcceleration;
+    BOOLEAN                     SupportSoftwareDeviceBitmaps;
     KMUTEX                      GdiBltTextureMutex;
     LIST_ENTRY                  GdiBltTextureList;
     /* Set by an adapter reset and by a miniport Present that rejects the
@@ -1731,6 +1743,7 @@ struct _DXGKRNL_CONTEXT
     UINT                        NodeOrdinal;
     UINT                        EngineAffinity;
     volatile LONG               SchedulingPriority;
+    volatile LONG               AbsoluteSchedulingPriority;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     volatile LONG               InProcessSchedulingPriority;
 #endif
@@ -2764,6 +2777,13 @@ BOOLEAN
 DxgkBeginKmdTransaction(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+NTSTATUS
+DxgkBeginKmdTransactionWithin(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs);
+
+#define DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS 5000
+
 BOOLEAN
 DxgkBeginKmdTransactionAfterReset(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -3126,6 +3146,7 @@ DxgkGpuVaFindAllocationMapping(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ HANDLE AllocationHandle,
     _In_ ULONGLONG Size,
+    _In_ D3DGPU_VIRTUAL_ADDRESS CreationAddress,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
@@ -3204,6 +3225,15 @@ DxgkGpuVaRootPageTableNeedsUpdate(
 
 NTSTATUS
 DxgkGpuVaInitializePageTablePool(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkGpuVaMarkProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process);
+
+VOID
+DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS
@@ -3807,6 +3837,10 @@ VOID
 DxgkpDisarmTdrDdiDeadline(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkpRequestAdapterTimeoutRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 BOOLEAN
 DxgkTdrIsTestMode(VOID);
 
@@ -4151,6 +4185,10 @@ VOID
 DxgkDisplayRegisterSourceDisplays(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkDisplayUnregisterSourceDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkDisplayResolveVideoDevice(
     _In_ PCUNICODE_STRING DeviceName,
@@ -4197,6 +4235,10 @@ DxgkDisplayDispatchPnp(
 
 NTSTATUS
 DxgkDisplayCommitVidPn(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
+DxgkpIsRemoteDisplayAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
@@ -4356,6 +4398,17 @@ DxgkDisplayPresentRect(
     _In_opt_ const RECT *DirtyRect);
 
 NTSTATUS
+DxgkDisplayPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ PVOID Source,
+    _In_ ULONG SourcePitch,
+    _In_ SIZE_T SourceSize,
+    _In_reads_opt_(RectCount) const RECT *Rects,
+    _In_ ULONG RectCount,
+    _In_ ULONG64 CompositorGeneration);
+
+NTSTATUS
 DxgkPresentQueryVidPnSourceStats(
     _In_  PDXGKRNL_ADAPTER               Adapter,
     _In_  D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
@@ -4414,6 +4467,14 @@ DxgkPresentCancelAllStopped(
 /* ========================================================================
  * Function prototypes — d3dkmt.c  (D3DKMT IOCTL dispatch table)
  * ====================================================================== */
+/* sharedpower.c */
+VOID DxgkpSharedPowerRegisterInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerEnableInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerShutdown(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerNotifyFState(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Component,
+                                  _In_ ULONG FState, _In_ BOOLEAN PreNotification);
+NTSTATUS DxgkpSharedPowerRegister(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PIRP Irp);
+
 
 NTSTATUS
 NTAPI
@@ -4555,6 +4616,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKVMM_ALLOCATION const      *AllocationReferences;
     UINT                            AllocationReferenceCount;
     const BOOLEAN                  *AllocationCpuDirty;
+    const BOOLEAN                  *AllocationWriteOperations;
     PDXGKVMM_ALLOCATION const      *LifetimeAllocationReferences;
     UINT                            LifetimeAllocationReferenceCount;
 } DXGKRNL_TRACK_DMA_ARGS, *PDXGKRNL_TRACK_DMA_ARGS;

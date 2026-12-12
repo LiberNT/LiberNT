@@ -9,14 +9,19 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 float __cdecl truncf(float x)
 {
-    union { float f; uint32_t i; } u = { x };
-    uint32_t mag = u.i & 0x7fffffffU;
-    unsigned int e = mag >> 23;
+    union { float f; uint32_t i; } u;
+    uint32_t mag;
+    unsigned int e;
     uint32_t m;
     int sh;
+
+    memcpy(&u.i, &x, sizeof(u.i));
+    mag = u.i & 0x7fffffffU;
+    e = mag >> 23;
 
     if (e == 0xff)
     {

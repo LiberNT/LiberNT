@@ -35,6 +35,9 @@ CheckLevel(PFN_CREATE_DEVICE Create, D3D_FEATURE_LEVEL Level)
     ok(Obtained == Level, "Got level %#x, expected %#x\n", Obtained, Level);
     ok(Device->GetFeatureLevel() == Level, "Device reports level %#x, expected %#x\n", Device->GetFeatureLevel(), Level);
 
+    Format = ~0u;
+    ok_hex(Device->CheckFormatSupport(DXGI_FORMAT_UNKNOWN, &Format), E_FAIL);
+    ok(Format == 0, "UNKNOWN reports support %#x\n", Format);
     for (Format = 0; Format <= LAST_FORMAT; ++Format)
     {
         UINT Value = Support(Device, (DXGI_FORMAT)Format);

@@ -1855,8 +1855,10 @@ WSPAccept(
     }
     if (!SocketAddressLength)
         SocketAddress = NULL;
-    if ((SocketAddressLength && !SocketAddress) ||
-        (SocketAddressLength && *SocketAddressLength < sizeof(SOCKADDR)))
+    /* A buffer too small for a peer address of the socket's family fails before a connection is taken */
+    if (SocketAddress &&
+        (*SocketAddressLength < sizeof(SOCKADDR) ||
+         *SocketAddressLength < Socket->SharedData->SizeOfRemoteAddress))
     {
        if (lpErrno) *lpErrno = WSAEFAULT;
        return INVALID_SOCKET;
@@ -2772,7 +2774,9 @@ WSPShutdown(SOCKET Handle,
             break;
     }
 
-    DisconnectInfo.Timeout.QuadPart = -1000000LL;
+    /* A stream half-close starts the FIN after accepted data has drained. */
+    DisconnectInfo.Timeout.QuadPart = HowTo == SD_SEND && Socket->SharedData->SocketType == SOCK_STREAM
+                                    ? 0 : -1000000LL;
 
     /* Send IOCTL */
     Status = NtDeviceIoControlFile((HANDLE)Handle,
@@ -2917,6 +2921,40 @@ WSPGetSockName(IN SOCKET Handle,
 }
 
 
+static
+BOOLEAN
+MsafdAfdReportsConnected(
+    _In_ PSOCKET_INFORMATION Socket)
+{
+    IO_STATUS_BLOCK IOSB;
+    SOCK_SHARED_INFO SharedData;
+    HANDLE SockEvent;
+    NTSTATUS Status;
+
+    Status = NtCreateEvent(&SockEvent, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    Status = NtDeviceIoControlFile((HANDLE)Socket->Handle,
+                                   SockEvent,
+                                   NULL,
+                                   NULL,
+                                   &IOSB,
+                                   IOCTL_AFD_GET_CONTEXT,
+                                   NULL,
+                                   0,
+                                   &SharedData,
+                                   sizeof(SharedData));
+    if (Status == STATUS_PENDING)
+    {
+        MsafdWaitForAlert(SockEvent);
+        Status = IOSB.Status;
+    }
+    NtClose(SockEvent);
+
+    return NT_SUCCESS(Status) && SharedData.State == SocketConnected;
+}
+
 INT
 WSPAPI
 WSPGetPeerName(IN SOCKET s,
@@ -2939,7 +2977,8 @@ WSPGetPeerName(IN SOCKET s,
         return SOCKET_ERROR;
     }
 
-    if (Socket->SharedData->State != SocketConnected)
+    /* A nonblocking connect completes in AFD before its completion reaches this thread */
+    if (Socket->SharedData->State != SocketConnected && !MsafdAfdReportsConnected(Socket))
     {
         if (lpErrno) *lpErrno = WSAENOTCONN;
         return SOCKET_ERROR;
@@ -3263,6 +3302,7 @@ WSPIoctl(IN  SOCKET Handle,
                 }
                 else
                 {
+                    /* TODO: WSAID_TRANSMITFILE and WSAID_TRANSMITPACKETS need an AFD transmit request; they fail with WSAEOPNOTSUPP. */
                     ERR("Querying unknown extension function: %x\n", ((GUID*)lpvInBuffer)->Data1);
                     Errno = WSAEOPNOTSUPP;
                 }

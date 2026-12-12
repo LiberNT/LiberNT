@@ -162,6 +162,12 @@ void Test_CreateDialogW()
     HMODULE hMod;
     DWORD exstyle;
     WNDCLASSW wc;
+    MSG Msg;
+    INPUT KeyInput[2] = { { INPUT_KEYBOARD }, { INPUT_KEYBOARD } };
+
+    KeyInput[0].ki.wVk = VK_SHIFT;
+    KeyInput[1].ki.wVk = VK_SHIFT;
+    KeyInput[1].ki.dwFlags = KEYEVENTF_KEYUP;
 
     hMod = GetModuleHandle(NULL);
     ok(hMod != NULL, "\n");
@@ -183,6 +189,10 @@ void Test_CreateDialogW()
          ok(FALSE, "Error registering Window-Class\n");
          return;
     }
+    /* UIS_INITIALIZE follows the last input event: the expected list needs a keyboard one */
+    ok(SendInput(ARRAYSIZE(KeyInput), KeyInput, sizeof(INPUT)) == ARRAYSIZE(KeyInput), "SendInput failed, error %lu\n", GetLastError());
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
     hWnd = CreateDialogW(hMod, L"TESTDIALOG", 0, Test_CreateDialogW_DLGPROC);
     ok(hWnd != NULL, "Error: %lu\n", GetLastError());
     if (hWnd != NULL)

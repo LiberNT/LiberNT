@@ -400,12 +400,14 @@ DWORD WlanSvcSetProfile(PWLANSVC_INTERFACE Iface, DWORD dwFlags, LPCWSTR Xml,
 DWORD WlanSvcGetProfile(PWLANSVC_INTERFACE Iface, LPCWSTR Name,
                         BOOL bPlaintextKey, LPWSTR *ppXml, PDWORD pdwFlags);
 DWORD WlanSvcDeleteProfile(PWLANSVC_INTERFACE Iface, LPCWSTR Name);
+DWORD WlanSvcSetProfilePosition(PWLANSVC_INTERFACE Iface, LPCWSTR Name, DWORD Position);
 VOID WlanSvcLoadProfiles(PWLANSVC_INTERFACE Iface);
 VOID WlanSvcLoadRadioState(PWLANSVC_INTERFACE Iface);
 VOID WlanSvcStoreRadioState(PWLANSVC_INTERFACE Iface);
 VOID  WlanSvcFreeProfile(PWLANSVC_PROFILE Profile);
 
 /* notify.c */
+VOID WlanSvcIndicateScanFailure(PWLANSVC_INTERFACE Iface, WLAN_REASON_CODE Reason);
 VOID WlanSvcIndicateAcm(PWLANSVC_INTERFACE Iface, DWORD NotificationCode);
 VOID WlanSvcIndicateRadioState(PWLANSVC_INTERFACE Iface);
 VOID WlanSvcIndicateMsm(PWLANSVC_INTERFACE Iface, DWORD NotificationCode, WLAN_REASON_CODE Reason);

@@ -66,6 +66,7 @@ list(APPEND SOURCE
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
+    ConDrvRelativeOpen.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
@@ -80,6 +81,7 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
+    LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
@@ -163,10 +165,14 @@ list(APPEND SOURCE
     NtQuerySecurityAttributesToken.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectStatus.c
+    PageFileReadAhead.c
+    SectionCommitRelease.c
     PipeMailslotSecurity.c
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
     NtQuerySystemInformation.c
+    NativeProcessorArchitecture.c
+    SystemMemoryStatistics.c
     NtQuerySystemMemoryInformation.c
     NtQueryValueKey.c
     NtQueryVolumeInformationFile.c
@@ -184,12 +190,15 @@ list(APPEND SOURCE
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
     NtStartProfile.c
+    NtTerminateProcess.c
     NtTerminateThread.c
     NtUnloadDriver.c
     NtWnfState.c
     NtWriteFile.c
     NtWriteFileNonCached.c
+    NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
+    PsAttributeProbe.c
     probelib.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
@@ -206,6 +215,7 @@ list(APPEND SOURCE
     RtlDebugInformation.c
     RtlDeleteAce.c
     RtlDetermineDosPathNameType.c
+    RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
     MemoryImageInformation.c
@@ -274,6 +284,7 @@ list(APPEND SOURCE
     RtlReAllocateHeap.c
     RtlSRWLock.c
     RtlRemovePrivileges.c
+    RtlReportSilentProcessExit.c
     SehHandlerLocals.c
     RtlUnhandledExceptionFilter.c
     RtlUnicodeStringToAnsiString.c
@@ -311,7 +322,7 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/LdrScp.S
@@ -321,7 +332,8 @@ elseif(ARCH STREQUAL "amd64")
         amd64/x87Exception.S
     )
 elseif(ARCH STREQUAL "arm64")
-    list(APPEND SOURCE RtlVirtualUnwindEcContext.c)
+    list(APPEND SOURCE RtlRestoreContextArm64.c RtlVirtualUnwindEcContext.c)
+    add_asm_files(ntdll_apitest_asm arm64/RtlRestoreContext.S)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE InstructionCacheMigration.c)
 endif()
@@ -363,6 +375,9 @@ add_executable(emulation_apitest EXCLUDE_FROM_ALL
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_asm_files(emulation_apitest_asm ${ARCH}/NtContinue.S)
     target_sources(emulation_apitest PRIVATE NtContinue.c UserModeException.c ${emulation_apitest_asm})
+elseif(ARCH STREQUAL "arm64")
+    add_asm_files(emulation_apitest_asm arm64/RtlRestoreContext.S)
+    target_sources(emulation_apitest PRIVATE RtlRestoreContextArm64.c ${emulation_apitest_asm})
 endif()
 target_link_libraries(emulation_apitest wine ${PSEH_LIB})
 set_module_type(emulation_apitest win32cui)

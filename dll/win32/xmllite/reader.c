@@ -1080,9 +1080,19 @@ static HRESULT reader_more(xmlreader *reader)
     /* just copy for UTF-16 case */
     if (cp == 1200)
     {
+#ifdef __REACTOS__
+        len &= ~1;
+        readerinput_grow(readerinput, len / sizeof(WCHAR));
+        memcpy(dest->data + dest->written, src->data + src->cur, len);
+        dest->written += len;
+        src->cur += len;
+        if (src->cur == src->written)
+            src->cur = src->written = 0;
+#else
         readerinput_grow(readerinput, len);
         memcpy(dest->data + dest->written, src->data + src->cur, len);
         dest->written += len;
+#endif
     }
     else
     {

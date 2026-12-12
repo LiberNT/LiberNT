@@ -13,10 +13,12 @@ double __cdecl acosh(double x)
 
 	/* x < 1 domain error is handled in the called functions */
 
+	if ((u.i & (uint64_t)-1/2) > 0x7ff0000000000000ULL)
+		return x;
 	if (x < 1)
 	{
 		errno = EDOM;
-		return NAN;
+		return fabs((x-x)/0.0);
 	}
 	if (e < 0x3ff + 1)
 		/* |x| < 2, up to 2ulp error in [1,1.125] */

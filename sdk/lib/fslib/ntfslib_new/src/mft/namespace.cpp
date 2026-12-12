@@ -2473,9 +2473,14 @@ MasterFileTable::GetLinkShortName(
                              &NameAttribute, &NameValue, &AliasAttribute, &AliasValue);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (NameValue->NameType != NAME_TYPE_DOS)
+    if (NameValue->NameType != NAME_TYPE_DOS &&
+        NameValue->NameType != NAME_TYPE_WIN32_AND_DOS)
+    {
         NameValue = AliasValue;
-    if (NameValue && NameValue->NameType == NAME_TYPE_DOS)
+    }
+    if (NameValue &&
+        (NameValue->NameType == NAME_TYPE_DOS ||
+         NameValue->NameType == NAME_TYPE_WIN32_AND_DOS))
     {
         *ShortName = NtfsMakeCountedUnicodeString(NameValue->Name,
                                                  NameValue->NameLength * sizeof(WCHAR));

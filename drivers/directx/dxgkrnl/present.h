@@ -355,6 +355,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     PDXGKVMM_ALLOCATION             MmioPendingAllocation;
     D3DKMT_HANDLE                   MmioCurrentHandle;
     D3DKMT_HANDLE                   MmioPendingHandle;
+    BOOLEAN                         DmaFlipActive;
     DXGKRNL_SCANOUT_OWNER           MmioCurrentOwner;
     DXGKRNL_SCANOUT_OWNER           MmioPendingOwner;
     /* Pinned overlay planes of the scanned and the armed flip. */
@@ -544,7 +545,8 @@ NTSTATUS
 DxgkpPresentDisplayOnlyToSharedPrimary(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _In_ const DXGKRNL_SHARED_SURFACE_SNAPSHOT *SharedSurface,
-    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly);
+    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly,
+    _In_ ULONG64 CompositorGeneration);
 
 struct _DXGK_DESKTOP_CAPTURE;
 NTSTATUS

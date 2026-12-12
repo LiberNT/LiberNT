@@ -9,6 +9,7 @@
 
 #include <winsock2.h>
 #include <windows.h>
+#include <remoteconsole.h>
 
 #define BROKER_DISPLAY_PREFIX L"RdpVdd_RemoteDisplay&NewSession_"
 #define AGENT_TIMEOUT 10000
@@ -48,3 +49,6 @@ BOOL AgentWrite(AGENT *agent, const void *message, DWORD size);
 BOOL AgentRead(AGENT *agent, void *buffer, DWORD capacity, DWORD *size, DWORD timeout);
 void AgentAbandon(AGENT *agent);
 HANDLE AgentDuplicate(AGENT *agent, ULONG64 handle, DWORD access);
+
+BOOL ProcessIsSystem(DWORD id, DWORD session, const WCHAR *image);
+DWORD WinlogonCall(DWORD session, REMOTE_CONSOLE_MESSAGE *message);

@@ -2120,6 +2120,22 @@ RPC_STATUS WINAPI I_RpcBindingInqLocalClientPID(RPC_BINDING_HANDLE ClientBinding
 }
 
 #ifdef __REACTOS__
+RPC_STATUS WINAPI I_RpcBindingIsClientLocal(RPC_BINDING_HANDLE BindingHandle, unsigned int *ClientLocalFlag)
+{
+  RpcBinding *binding;
+
+  TRACE("%p %p\n", BindingHandle, ClientLocalFlag);
+
+  binding = BindingHandle ? BindingHandle : RPCRT4_GetThreadCurrentCallHandle();
+  if (!binding)
+    return RPC_S_NO_CALL_ACTIVE;
+  if (!binding->server || !binding->FromConn)
+    return RPC_S_INVALID_BINDING;
+
+  *ClientLocalFlag = RPCRT4_IsClientLocal(binding->FromConn);
+  return RPC_S_OK;
+}
+
 RPC_STATUS WINAPI I_RpcOpenClientProcess(RPC_BINDING_HANDLE Binding, ULONG DesiredAccess, void **ClientProcess)
 {
     RPC_STATUS status;

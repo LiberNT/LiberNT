@@ -154,7 +154,7 @@ typedef struct _DESKTOPINFO
         UINT Dummy;
         struct
         {
-            UINT LastInputWasKbd:1;
+            UINT LastInputWasMouse:1;
         };
     };
 
@@ -839,6 +839,8 @@ typedef struct _WND
     ULONG DpiHostingBehavior; /* DPI_HOSTING_BEHAVIOR of the creating thread. */
     ULONG DialogDpiChangeBehavior;
     ULONG DialogControlDpiChangeBehavior;
+    ULONG ConsoleOwnerProcessId;
+    ULONG ConsoleOwnerThreadId;
 } WND, *PWND;
 
 #define PWND_BOTTOM ((PWND)1)
@@ -1771,9 +1773,7 @@ enum SimpleCallRoutines
     TWOPARAM_ROUTINE_REMOTESHADOWSTART,
     TWOPARAM_ROUTINE_SETCARETPOS,
     TWOPARAM_ROUTINE_SETCURSORPOS,
-#if (WIN32K_VERSION >= NTDDI_VISTA)
     TWOPARAM_ROUTINE_SETPHYSCURSORPOS,
-#endif
     TWOPARAM_ROUTINE_UNHOOKWINDOWSHOOK,
     TWOPARAM_ROUTINE_WOWCLEANUP,
     HWND_ROUTINE_ROS_GETDIALOGPOINTER,
@@ -1950,6 +1950,29 @@ typedef struct _CONSOLESETFOREGROUND
     HANDLE hProcess;
     BOOL bForeground;
 } CONSOLESETFOREGROUND, *PCONSOLESETFOREGROUND;
+
+typedef struct _CONSOLEWINDOWOWNER
+{
+    HWND hwnd;
+    ULONG ProcessId;
+    ULONG ThreadId;
+} CONSOLEWINDOWOWNER, *PCONSOLEWINDOWOWNER;
+
+typedef struct _CONSOLEENDTASK
+{
+    HANDLE ProcessId;
+    HWND hwnd;
+    ULONG ConsoleEventCode;
+    ULONG ConsoleFlags;
+} CONSOLEENDTASK, *PCONSOLEENDTASK;
+
+#define CPI_NEWPROCESSWINDOW 0x0001
+
+typedef struct _CONSOLE_PROCESS_INFO
+{
+    DWORD dwProcessID;
+    DWORD dwFlags;
+} CONSOLE_PROCESS_INFO, *PCONSOLE_PROCESS_INFO;
 
 NTSTATUS
 APIENTRY
@@ -3861,6 +3884,7 @@ NtUserYieldTask(VOID);
 #define ONEPARAM_ROUTINE_DWMSETGPUOUTPUT           0xfffe0019
 #define ONEPARAM_ROUTINE_DWMFLUSH                  0xfffe001b
 #define ONEPARAM_ROUTINE_DWMPRESENTED              0xfffe001c
+#define ONEPARAM_ROUTINE_DWMDCOMP                  0xfffe0022
 #define ONEPARAM_ROUTINE_ISJOBUILIMITED            0xfffe001a
 #define ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS    0xfffe001d
 #define ONEPARAM_ROUTINE_ROS_GETDESKTOPWINDOW     0xfffe001e

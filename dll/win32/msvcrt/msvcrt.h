@@ -358,7 +358,7 @@ struct fpnum {
     enum fpmod mod;
 };
 struct fpnum fpnum_parse(wchar_t (*)(void*), void (*)(void*),
-        void*, pthreadlocinfo, BOOL);
+        void*, pthreadlocinfo, BOOL, BOOL);
 int fpnum_double(struct fpnum*, double*);
 /* Maybe one day we'll enable the invalid parameter handlers with the full set of information (msvcrXXd)
  *      #define MSVCRT_INVALID_PMT(x) MSVCRT_call_invalid_parameter_handler(x, __FUNCTION__, __FILE__, __LINE__, 0)

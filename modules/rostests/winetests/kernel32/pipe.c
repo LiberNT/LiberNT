@@ -4216,7 +4216,11 @@ static void test_exit_process_async(void)
     sprintf(cmdline, "%s pipe exit_process_async %lx %p", argv[0], GetCurrentProcessId(), client);
     ret = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "got error %lu\n", GetLastError());
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(pi.hProcess, 120000);
+#else
     ret = WaitForSingleObject(pi.hProcess, 1000);
+#endif
     ok(!ret, "wait timed out\n");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

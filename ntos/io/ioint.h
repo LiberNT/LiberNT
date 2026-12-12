@@ -86,8 +86,6 @@ typedef struct _IOP_DEVICE_INTERFACE
     BOOLEAN Announced;
     BOOLEAN Announcing;
     ULONG Unannounced;
-    ULONG Toggles;
-    ULONG LinkedToggle;
     LIST_ENTRY PendedLinks;
     BOOLEAN Pended;
 } IOP_DEVICE_INTERFACE, *PIOP_DEVICE_INTERFACE;
@@ -269,7 +267,7 @@ NTSTATUS IopOpenLinkOrRenameTarget(_Out_ PHANDLE Handle,
 
 /* ioparse.c */
 
-NTSTATUS IopCheckTopDeviceHint(_In_ PEXTENDED_DEVOBJ_EXTENSION DeviceExtension,
+NTSTATUS IopCheckTopDeviceHint(_In_ PDEVICE_OBJECT StackBase,
                                _Inout_ PDEVICE_OBJECT *DeviceObject,
                                _In_ POPEN_PACKET OpenPacket);
 
@@ -300,7 +298,8 @@ NTSTATUS IopQueryAttributesFile(_In_ POBJECT_ATTRIBUTES ObjectAttributes,
                                 _In_ FILE_INFORMATION_CLASS FileInformationClass,
                                 _In_ ULONG FileInformationSize,
                                 _Out_ PVOID FileInformation,
-                                _In_ KPROCESSOR_MODE AccessMode);
+                                _In_ KPROCESSOR_MODE AccessMode,
+                                _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext);
 
 /* iordwr.c */
 
@@ -516,16 +515,12 @@ USHORT IopGetBusTypeGuidIndex(_In_ LPGUID BusTypeGuid);
 
 extern LIST_ENTRY IopDeviceInterfaceListHead;
 extern KGUARDED_MUTEX IopDeviceInterfaceLock;
-extern KMUTEX IopInterfaceLinkedLock;
+extern PDEVICE_NODE IopDeviceNodeAddingDrivers;
 
 NTSTATUS IopOpenInterfaceClassKey(_In_ CONST GUID *ClassGuid,
                                   _In_ BOOLEAN Create,
                                   _Out_ PHANDLE KeyHandle);
 
-VOID IopWriteInterfaceLinked(_In_ PIOP_DEVICE_INTERFACE Interface,
-                             _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-                             _In_ BOOLEAN Linked,
-                             _In_ ULONG Toggle);
 
 VOID IopDropInterfaceLink(_In_ PIOP_DEVICE_INTERFACE Interface);
 

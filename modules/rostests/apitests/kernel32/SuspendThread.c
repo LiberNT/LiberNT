@@ -64,6 +64,67 @@ static void test_suspend_waiting_thread(void)
     CloseHandle(waiter_started);
 }
 
+typedef LONG (NTAPI *RTL_CREATE_USER_THREAD)(HANDLE, PVOID, BOOLEAN, ULONG, SIZE_T, SIZE_T,
+                                             LPTHREAD_START_ROUTINE, PVOID, PHANDLE, PVOID);
+
+static volatile LONG unstarted_ran;
+
+static DWORD WINAPI unstarted(void *arg)
+{
+    InterlockedExchange(&unstarted_ran, 1);
+    return 0;
+}
+
+/* A thread resumed before it ever ran still holds its first suspension, and a new suspension must stop it */
+static void test_suspend_unstarted_thread(void)
+{
+    RTL_CREATE_USER_THREAD pRtlCreateUserThread;
+    HANDLE thread = NULL;
+    DWORD result, previous;
+    DWORD_PTR process_mask = 0, system_mask, first = 0, old_affinity = 0, client_id[2];
+    int old_priority = GetThreadPriority(GetCurrentThread());
+    LONG status;
+
+    pRtlCreateUserThread = (RTL_CREATE_USER_THREAD)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlCreateUserThread");
+    ok(pRtlCreateUserThread != NULL, "RtlCreateUserThread is missing\n");
+    if (!pRtlCreateUserThread) return;
+
+    /* Keep the new thread behind the caller on one CPU so that it cannot start before the suspension */
+    if (GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask))
+    {
+        first = process_mask & (0-process_mask);
+        ok(SetProcessAffinityMask(GetCurrentProcess(), first), "SetProcessAffinityMask failed %lu\n", GetLastError());
+        old_affinity = SetThreadAffinityMask(GetCurrentThread(), first);
+    }
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+
+    status = pRtlCreateUserThread(GetCurrentProcess(), NULL, TRUE, 0, 0, 0, unstarted, NULL, &thread, client_id);
+    ok(status == 0, "RtlCreateUserThread failed %#lx\n", status);
+    if (status == 0)
+    {
+        previous = ResumeThread(thread);
+        ok(previous == 1, "Resume of the unstarted thread returned %lu\n", previous);
+        previous = SuspendThread(thread);
+        ok(previous == 0, "Suspend of the unstarted thread returned %lu\n", previous);
+    }
+
+    SetThreadPriority(GetCurrentThread(), old_priority);
+    if (first) SetProcessAffinityMask(GetCurrentProcess(), process_mask);
+    if (old_affinity) SetThreadAffinityMask(GetCurrentThread(), old_affinity);
+    if (status != 0) return;
+
+    result = WaitForSingleObject(thread, 100);
+    ok(result == WAIT_TIMEOUT, "The suspended thread ran to its end: %#lx\n", result);
+    ok(unstarted_ran == 0, "The suspended thread ran\n");
+
+    previous = ResumeThread(thread);
+    ok(previous == 1, "Final resume of the unstarted thread returned %lu\n", previous);
+    result = WaitForSingleObject(thread, 5000);
+    ok(result == WAIT_OBJECT_0, "The resumed thread did not finish: %#lx\n", result);
+    ok(unstarted_ran == 1, "The resumed thread did not run\n");
+    CloseHandle(thread);
+}
+
 START_TEST(SuspendThread)
 {
     HANDLE thread;
@@ -138,4 +199,5 @@ START_TEST(SuspendThread)
     CloseHandle(ready);
 
     test_suspend_waiting_thread();
+    test_suspend_unstarted_thread();
 }

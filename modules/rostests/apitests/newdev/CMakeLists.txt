@@ -2,6 +2,7 @@ add_executable(newdev_apitest
     protocol.c
     UninstallDriver.c
     UpdateDriver.c
+    UpdateDriverRanking.c
     testlist.c)
 
 set_module_type(newdev_apitest win32cui)

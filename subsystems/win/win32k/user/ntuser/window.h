@@ -51,6 +51,7 @@ COLORREF FASTCALL UserCaptureExcludedPixel(_In_ LONG x, _In_ LONG y);
 PWND FASTCALL ValidateHwndNoErr(HWND);
 BOOL FASTCALL UserUpdateUiState(PWND Wnd, WPARAM wParam);
 BOOL FASTCALL IntIsWindow(HWND hWnd);
+BOOL FASTCALL IntIsTrayWindow(PWND Window);
 WNDPROC FASTCALL IntGetWindowProc(PWND pWnd, BOOL Ansi);
 HWND* FASTCALL IntWinListChildren(PWND Window);
 HWND* FASTCALL IntWinListOwnedPopups(PWND Window);

@@ -1,43 +1,74 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Cover bounded wide string append
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests for wcsncat_s
  * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
-#include <apitest.h>
-#include <errno.h>
-#include <string.h>
-#include <wchar.h>
+#include "secure_wstring_copy_append.h"
+
+typedef errno_t (__cdecl *AppendFn)(wchar_t *, size_t, const wchar_t *, size_t);
+static AppendFn Append;
+
+static void CheckCountedAppend(const char *Name,
+                               int NullDestination,
+                               size_t Size,
+                               int NullSource,
+                               const wchar_t *Source,
+                               size_t Count,
+                               int NoTerminator,
+                               int ExpectedResult,
+                               int ExpectedErrno,
+                               unsigned ExpectedInvalidParameters,
+                               const char *ExpectedHex)
+{
+    wchar_t Destination[12];
+    size_t Index;
+    int Result;
+    int Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Destination); ++Index)
+        Destination[Index] = 0x5555;
+    Destination[0] = L'a';
+    Destination[1] = L'b';
+    if (!NoTerminator)
+        Destination[2] = 0;
+
+    InvalidParameters = 0;
+    errno = 7;
+    Result = Append(NullDestination ? NULL : Destination,
+                    Size,
+                    NullSource ? NULL : Source,
+                    Count);
+    Error = errno;
+
+    ok_int(Result, ExpectedResult);
+    ok(Error == ExpectedErrno, "%s errno=%d expected=%d\n", Name, Error, ExpectedErrno);
+    ok(InvalidParameters == ExpectedInvalidParameters,
+       "%s invalid parameter count=%u expected=%u\n",
+       Name, InvalidParameters, ExpectedInvalidParameters);
+    CheckWords(Name, Destination, ExpectedHex);
+}
 
 START_TEST(wcsncat_s)
 {
-    static const struct
-    {
-        size_t capacity;
-        const wchar_t *source;
-        size_t count;
-        errno_t status;
-        const wchar_t *expected;
-    } cases[] =
-    {
-        {6, L"abcd", 3, 0, L"Goabc"},
-        {6, L"\x03a9", 4, 0, L"Go\x03a9"},
-        {3, L"ignored", 0, 0, L"Go"},
-        {5, L"abcd", _TRUNCATE, STRUNCATE, L"Goab"},
-        {4, L"x", _TRUNCATE, 0, L"Gox"},
-    };
+    HMODULE Module = GetModuleHandleW(L"ucrtbase.dll");
+    _invalid_parameter_handler Previous;
 
-    for (unsigned int i = 0; i < _countof(cases); ++i)
-    {
-        wchar_t storage[7] = {L'G', L'o', 0};
-        const size_t capacity = cases[i].capacity;
-        const size_t bytes = (wcslen(cases[i].expected) + 1) * sizeof(*storage);
-        storage[capacity] = L'#';
+    Append = (AppendFn)GetProcAddress(Module, "wcsncat_s");
+    ok(Append != NULL, "wcsncat_s export is missing\n");
+    if (!Append)
+        return;
 
-        errno_t result = wcsncat_s(storage, capacity, cases[i].source, cases[i].count);
-        ok(result == cases[i].status, "Case %u returned %d, expected %d\n", i, result, cases[i].status);
-        ok(!memcmp(storage, cases[i].expected, bytes), "Case %u has unexpected text or terminator\n", i);
-        ok(storage[capacity] == L'#', "Case %u modified the buffer boundary\n", i);
-    }
+    Previous = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    CheckCountedAppend("counted", 0, 7, 0, L"cdef", 2, 0, 0, 7, 0, "00610062006300640000555555555555");
+    CheckCountedAppend("count0-null", 1, 4, 1, L"cdef", 0, 0, EINVAL, EINVAL, 1, "00610062000055555555555555555555");
+    CheckCountedAppend("nulldest", 1, 6, 0, L"cdef", 1, 0, EINVAL, EINVAL, 1, "00610062000055555555555555555555");
+    CheckCountedAppend("nullsrc", 0, 6, 1, L"cdef", 2, 0, EINVAL, EINVAL, 1, "00000062000055555555555555555555");
+    CheckCountedAppend("size0", 0, ZeroSize, 0, L"cdef", 1, 0, EINVAL, EINVAL, 1, "00610062000055555555555555555555");
+    CheckCountedAppend("noterm", 0, 4, 0, L"cdef", 2, 1, EINVAL, EINVAL, 1, "00000062555555555555555555555555");
+    CheckCountedAppend("tight", 0, 4, 0, L"cdef", 2, 0, ERANGE, ERANGE, 1, "00000062006300645555555555555555");
+    CheckCountedAppend("truncate", 0, 5, 0, L"cdef", _TRUNCATE, 0, STRUNCATE, 7, 0, "00610062006300640000555555555555");
+    CheckCountedAppend("longcount", 0, 8, 0, L"cd", 5, 0, 0, 7, 0, "00610062006300640000555555555555");
+    _set_thread_local_invalid_parameter_handler(Previous);
 }

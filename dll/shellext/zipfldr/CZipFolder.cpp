@@ -620,12 +620,12 @@ STDMETHODIMP CZipFolder::GetAttributesOf(UINT cidl, PCUITEMID_CHILD_ARRAY apidl,
     if (!rgfInOut || !cidl || !apidl)
         return E_INVALIDARG;
 
+    SFGAOF requested = *rgfInOut;
     *rgfInOut = 0;
 
-    //static DWORD dwFileAttrs = SFGAO_STREAM | SFGAO_HASPROPSHEET | SFGAO_CANDELETE | SFGAO_CANCOPY | SFGAO_CANMOVE;
-    //static DWORD dwFolderAttrs = SFGAO_FOLDER | SFGAO_DROPTARGET | SFGAO_HASPROPSHEET | SFGAO_CANDELETE | SFGAO_STORAGE | SFGAO_CANCOPY | SFGAO_CANMOVE;
-    static DWORD dwFileAttrs = SFGAO_CANCOPY | SFGAO_CANDELETE | SFGAO_STREAM;
-    static DWORD dwFolderAttrs = SFGAO_CANCOPY | SFGAO_CANDELETE | SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_BROWSABLE | SFGAO_DROPTARGET;
+    /* FIXME: no cut out of the archive, item property sheet or BindToStorage backs SFGAO_CANMOVE, SFGAO_HASPROPSHEET and SFGAO_STORAGE yet */
+    static const DWORD dwFileAttrs = SFGAO_STREAM | SFGAO_HASPROPSHEET | SFGAO_CANDELETE | SFGAO_CANCOPY | SFGAO_CANMOVE;
+    static const DWORD dwFolderAttrs = SFGAO_FOLDER | SFGAO_DROPTARGET | SFGAO_HASPROPSHEET | SFGAO_CANDELETE | SFGAO_STORAGE | SFGAO_CANCOPY | SFGAO_CANMOVE;
 
     while (cidl > 0 && *apidl)
     {
@@ -636,7 +636,7 @@ STDMETHODIMP CZipFolder::GetAttributesOf(UINT cidl, PCUITEMID_CHILD_ARRAY apidl,
             if (zipEntry->ZipType == ZIP_PIDL_FILE)
                 *rgfInOut |= dwFileAttrs;
             else
-                *rgfInOut |= dwFolderAttrs;
+                *rgfInOut |= dwFolderAttrs | (requested & SFGAO_HASSUBFOLDER);
         }
         else
         {
@@ -805,10 +805,6 @@ STDMETHODIMP CZipFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl, DWORD dwFlags, L
         return S_OK;
     }
 
-    SHFILEINFOW fi;
-    DWORD attr = zipEntry->IsDirectory() ? FILE_ATTRIBUTE_DIRECTORY : 0;
-    if (SHGetFileInfoW(zipEntry->Name, attr, &fi, sizeof(fi), SHGFI_DISPLAYNAME | SHGFI_USEFILEATTRIBUTES))
-        return SHSetStrRet(strRet, fi.szDisplayName);
     return SHSetStrRet(strRet, zipEntry->Name);
 }
 

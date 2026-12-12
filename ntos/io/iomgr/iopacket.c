@@ -620,34 +620,33 @@ IoRetrievePriorityInfo(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    PriorityInfo->ThreadPriority = 0xFFFF;
+    PriorityInfo->ThreadPriority = MAXULONG;
+    PriorityInfo->PagePriority = MAXULONG;
     PriorityInfo->IoPriority = IoPriorityNormal;
-    /* TODO: no Mm page-priority query; report the normal band */
-    PriorityInfo->PagePriority = 0;
 
     if (Thread != NULL)
     {
-        PriorityInfo->ThreadPriority = KeQueryPriorityThread(&Thread->Tcb);
+        PriorityInfo->ThreadPriority = (ULONG)Thread->Tcb.BasePriority;
+        PriorityInfo->PagePriority = Thread->ThreadPagePriority;
+        PriorityInfo->IoPriority = (IO_PRIORITY_HINT)Thread->ThreadIoPriority;
     }
 
-    if (FileObject != NULL)
+    if (FileObject != NULL && (FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION))
     {
-        PFILE_OBJECT_EXTENSION Extension;
+        PFILE_OBJECT_EXTENSION Extension = FileObject->FileObjectExtension;
 
-        if (FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION)
-        {
-            Extension = FileObject->FileObjectExtension;
-            if (Extension != NULL &&
-                (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_PRIORITY_HINT))
-            {
-                PriorityInfo->IoPriority = Extension->PriorityHint;
-            }
-        }
+        if (Extension != NULL && (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_PRIORITY_HINT))
+            PriorityInfo->IoPriority = Extension->PriorityHint;
     }
 
     if (Irp != NULL)
     {
-        if (Irp->Flags & IRP_PAGING_IO)
+        if (Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK)
+        {
+            PriorityInfo->IoPriority =
+                (IO_PRIORITY_HINT)(((Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK) >> IOP_IRP_PRIORITY_HINT_SHIFT) - 1);
+        }
+        else if (Irp->Flags & IRP_PAGING_IO)
         {
             PriorityInfo->IoPriority =
                 (Irp->Flags & IRP_SYNCHRONOUS_PAGING_IO) ? IoPriorityHigh
@@ -655,6 +654,7 @@ IoRetrievePriorityInfo(
         }
     }
 
+    ASSERT((ULONG)PriorityInfo->IoPriority < MaxIoPriorityTypes);
     return STATUS_SUCCESS;
 }
 
@@ -848,6 +848,41 @@ IoSetIoPriorityHint(
 
 NTSTATUS
 NTAPI
+IoSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    if ((ULONG)PriorityHint >= MaxIoPriorityTypes)
+        return STATUS_INVALID_PARAMETER;
+    PspSetThreadIoPriority(Thread, PriorityHint);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    PFILE_OBJECT_EXTENSION Extension;
+    NTSTATUS Status;
+
+    if ((ULONG)PriorityHint >= MaxIoPriorityTypes)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = IopAllocateFileObjectExtension(FileObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Extension = FileObject->FileObjectExtension;
+    ASSERT(Extension != NULL);
+    Extension->PriorityHint = PriorityHint;
+    Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
 IoSetFsZeroingOffsetRequired(
     _Inout_ PIRP Irp)
 {
@@ -985,11 +1020,55 @@ IoGetIoAttributionHandle(
 
     if (IoAttributionHandle == NULL)
         return STATUS_INVALID_PARAMETER;
-    *IoAttributionHandle = NULL;
     if (Extension == NULL)
         return STATUS_NOT_FOUND;
     *IoAttributionHandle = (PVOID)(ULONG_PTR)Extension->DiskIoAttributionHandle;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoPropagateIrpExtensionEx(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ LONGLONG Offset,
+    _In_ ULONG Flags)
+{
+    PIOP_IRP_EXTENSION Source = IopGetIrpExtension(SourceIrp, FALSE);
+    PIO_IRP_EXT_TRACK_OFFSET_HEADER Header;
+    NTSTATUS Status;
+
+    if (Source == NULL)
+        return STATUS_SUCCESS;
+
+    if ((Flags & IOP_PROPAGATE_ACTIVITY_ID) && (Source->TypesAllocated & IOP_IRP_EXTENSION_ACTIVITY_ID))
+    {
+        Status = IoSetActivityIdIrp(TargetIrp, &Source->ActivityId);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    if ((Flags & IOP_PROPAGATE_TRACK_OFFSET) && (Source->TypesAllocated & IOP_IRP_EXTENSION_TRACK_OFFSET))
+    {
+        Header = Source->FsTrackOffsetBlob;
+        Status = IoSetFsTrackOffsetState(TargetIrp, Header, Source->FsTrackedOffset + Offset);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Header != NULL && Header->TrackedOffsetCallback != NULL)
+            Header->TrackedOffsetCallback(Header, Header, Offset);
+    }
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoPropagateIrpExtension(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ ULONG Flags)
+{
+    return IoPropagateIrpExtensionEx(SourceIrp, TargetIrp, 0, Flags);
 }
 
 NTSTATUS
@@ -1113,7 +1192,7 @@ IoApplyPriorityInfoThread(
     _Out_opt_ PIO_PRIORITY_INFO OutputPriorityInfo,
     _In_ PETHREAD Thread)
 {
-    ULONG Old, New, OldIo, OldPage;
+    ULONG OldIo, OldPage;
     LONG OldThread = -1;
 
     ASSERT(InputPriorityInfo != NULL && Thread != NULL);
@@ -1121,23 +1200,11 @@ IoApplyPriorityInfoThread(
     if (InputPriorityInfo->ThreadPriority == 0xFFFF)
         return STATUS_INVALID_PARAMETER_1;
 
-    do
-    {
-        Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
-        New = (Old & ~0x00000E00UL) | (((ULONG)InputPriorityInfo->IoPriority & 7) << 9);
-    } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
-    OldIo = (Old >> 9) & 7;
-    OldPage = (Old >> 12) & 7;
-
+    OldIo = PspSetCrossThreadField(Thread, CT_THREAD_IO_PRIORITY_SHIFT, (ULONG)InputPriorityInfo->IoPriority & 7);
+    OldPage = Thread->ThreadPagePriority;
     if (InputPriorityInfo->PagePriority != MAXULONG)
-    {
-        do
-        {
-            Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
-            New = (Old & ~0x00007000UL) | ((InputPriorityInfo->PagePriority & 7) << 12);
-        } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
-        OldPage = (Old >> 12) & 7;
-    }
+        OldPage = PspSetCrossThreadField(Thread, CT_THREAD_PAGE_PRIORITY_SHIFT, InputPriorityInfo->PagePriority & 7);
+    ASSERT(Thread->ThreadIoPriority == ((ULONG)InputPriorityInfo->IoPriority & 7));
 
     if (InputPriorityInfo->ThreadPriority != MAXULONG)
         OldThread = KeSetActualBasePriorityThread(&Thread->Tcb, (LONG)InputPriorityInfo->ThreadPriority);

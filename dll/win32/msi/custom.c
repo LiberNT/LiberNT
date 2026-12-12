@@ -992,17 +992,22 @@ static DWORD WINAPI custom_client_thread(void *arg)
         EnterCriticalSection(&custom_action_cs);
         if (WriteFile(pipe, &info->guid, sizeof(info->guid), &size, NULL) && size == sizeof(info->guid))
         {
-            if (!ReadFile(pipe, &thread64, sizeof(thread64), &size, NULL) || size != sizeof(thread64))
+            if (ReadFile(pipe, &thread64, sizeof(thread64), &size, NULL) && size == sizeof(thread64))
             {
-                rc = GetLastError();
+                LeaveCriticalSection(&custom_action_cs);
+                break;
+            }
+            /* A server that is still exiting can take the request into its pipe and close it unanswered */
+            rc = GetLastError();
+            if (attempt || rc != ERROR_BROKEN_PIPE)
+            {
                 ERR("failed to read from custom action client pipe: %lu\n", rc);
                 LeaveCriticalSection(&custom_action_cs);
                 return rc;
             }
-            LeaveCriticalSection(&custom_action_cs);
-            break;
         }
-        rc = GetLastError();
+        else
+            rc = GetLastError();
         LeaveCriticalSection(&custom_action_cs);
         if (attempt || (rc != ERROR_NO_DATA && rc != ERROR_BROKEN_PIPE && rc != ERROR_PIPE_NOT_CONNECTED))
         {

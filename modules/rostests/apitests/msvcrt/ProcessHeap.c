@@ -44,9 +44,8 @@ CheckBlock(const char *What, void *Block, SIZE_T Size)
     ok((Heap == GetProcessHeap()) == CRT_USES_PROCESS_HEAP, "%s block is %sa block of the process heap\n", What,
        (Heap == GetProcessHeap()) ? "" : "not ");
     if (Heap)
-        ok(HeapSize(Heap, 0, Block) == Size, "%s block has size %Iu in its heap, expected %Iu\n", What,
-           HeapSize(Heap, 0, Block), Size);
-    ok(_msize(Block) == Size, "%s block has _msize %Iu, expected %Iu\n", What, _msize(Block), Size);
+        ok_eq_size(HeapSize(Heap, 0, Block), Size);
+    ok_eq_size(_msize(Block), Size);
 }
 
 START_TEST(ProcessHeap)
@@ -75,7 +74,7 @@ START_TEST(ProcessHeap)
     ok(FromHeap != NULL, "HeapAlloc failed\n");
     if (FromHeap)
     {
-        ok(_msize(FromHeap) == 40, "_msize of a process heap block is %Iu\n", _msize(FromHeap));
+        ok_eq_size(_msize(FromHeap), 40);
         free(FromHeap);
         ok(HeapValidate(GetProcessHeap(), 0, NULL), "The process heap is not valid after free of one of its blocks\n");
     }

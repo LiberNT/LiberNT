@@ -74,6 +74,7 @@ HRESULT Context_ReplaceText(ITfContext *context, DWORD dwFlags, LONG start, LONG
 void ThreadMgr_OnDocumentMgrDestruction(ITfThreadMgr *tm, ITfDocumentMgr *mgr);
 void ThreadMgr_CleanupContextSinks(ITfThreadMgrEx *tm, TfClientId tid);
 struct list *ThreadMgr_GetTextServices(ITfThreadMgrEx *tm, UINT **ppActivated);
+void ThreadMgr_NotifyProfileActivation(ITfThreadMgrEx *tm, const TF_LANGUAGEPROFILE *profile, DWORD flags);
 HRESULT TF_SELECTION_to_TS_SELECTION_ACP(const TF_SELECTION *tf, TS_SELECTION_ACP *tsAcp);
 
 /* cookie function */

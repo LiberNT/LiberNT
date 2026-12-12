@@ -964,6 +964,7 @@ ExpInitializeExecutive(
 
     SharedUserData->NtProductType = NtProductWinNt;
     SharedUserData->ProductTypeIsValid = TRUE;
+    SharedUserData->NativeProcessorArchitecture = KeProcessorArchitecture;
     SharedUserData->NtMajorVersion = NtMajorVersion;
     SharedUserData->NtMinorVersion = NtMinorVersion;
     SharedUserData->NtBuildNumber = NtBuildNumber & 0xFFFF;

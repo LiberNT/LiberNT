@@ -190,8 +190,9 @@ START_TEST(IoDriverDatabase)
 
     StagePackage();
 
+    /* TODO: cover the installed-service rule with a device a bus reports; a root device is never configured */
     RegisterDevice(L"KmtestDrvDbPresent", L"ROOT\\KMTDRVDBPRESENT", Service, RTL_NUMBER_OF(Service));
-    ok(_wcsicmp(Service, PRESENT_SERVICE) == 0, "device with an installed service got service '%ls'\n", Service);
+    ok(Service[0] == UNICODE_NULL, "root device with an installed service got service '%ls'\n", Service);
 
     RegisterDevice(L"KmtestDrvDbMissing", L"ROOT\\KMTDRVDBMISSING", Service, RTL_NUMBER_OF(Service));
     ok(Service[0] == UNICODE_NULL, "device whose service is not installed got service '%ls'\n", Service);

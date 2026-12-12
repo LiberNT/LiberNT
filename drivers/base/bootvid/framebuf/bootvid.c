@@ -18,6 +18,11 @@
 /* GLOBALS ********************************************************************/
 
 #define TAG_BOOTVID_BACKBUFFER 'bdiV'
+#define TAG_BOOTVID_FRONTBUFFER 'fdiV'
+
+/* A front buffer index no palette entry uses: the screen may show anything there */
+#define FRONT_UNKNOWN 0xFF
+C_ASSERT(BV_MAX_COLORS <= FRONT_UNKNOWN);
 
 #define BOOTVID_FALLBACK_FONT_SCALE 2
 #define BOOTVID_FALLBACK_CELL_WIDTH (BOOTCHAR_WIDTH * BOOTVID_FALLBACK_FONT_SCALE)
@@ -44,6 +49,20 @@ static UCHAR BytesPerPixel;
 static PUCHAR BackBuffer = NULL;
 static SIZE_T BackBufferSize;
 
+/* What the frame buffer shows, as back buffer indices, so a flush stores only the pixels that change */
+static PUCHAR FrontBuffer = NULL;
+static SIZE_T FrontBufferSize;
+static volatile LONG FrontBufferGeneration;
+static LONG FrontBufferShownGeneration;
+
+/* A flush compares and stores the back buffer in square tiles of this many pixels */
+#define BV_FLUSH_TILE 16
+#define BV_TILES(Width, Height) \
+    ((SIZE_T)(((Width) + BV_FLUSH_TILE - 1) / BV_FLUSH_TILE) * (((Height) + BV_FLUSH_TILE - 1) / BV_FLUSH_TILE))
+/* One byte per tile of the last flush: set when the tile was stored */
+static PUCHAR DirtyTiles;
+static SIZE_T DirtyTilesSize;
+
 static RGBQUAD CachedPalette[BV_MAX_COLORS];
 static ULONG NativePalette[BV_MAX_COLORS];
 static UCHAR CachedBlendPalette[BV_MAX_COLORS][BV_MAX_COLORS][MAXUCHAR + 1];
@@ -60,6 +79,13 @@ static URECT TextDamage;
 
 static PVID_DISPLAY_WRITE_ROUTINE DisplayWriteRoutine;
 
+static VOID
+ForgetShownScreen(VOID)
+{
+    if (FrontBuffer)
+        RtlFillMemory(FrontBuffer, FrontBufferSize, FRONT_UNKNOWN);
+}
+
 NTSTATUS
 NTAPI
 VidSetVirtualFrameBuffer(
@@ -69,6 +95,9 @@ VidSetVirtualFrameBuffer(
                                VirtualFrameBuffer != NULL ?
                                    VirtualFrameBuffer :
                                    (PVOID)PhysicalFrameBufferStart);
+
+    /* The other frame buffer holds whatever its owner left there: the next flush draws everything */
+    InterlockedIncrement(&FrontBufferGeneration);
     return STATUS_SUCCESS;
 }
 
@@ -78,6 +107,9 @@ VidSetDisplayWriteRoutine(
     _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine)
 {
     InterlockedExchangePointer((PVOID volatile *)&DisplayWriteRoutine, (PVOID)Routine);
+
+    /* The new target never received what was drawn before it */
+    InterlockedIncrement(&FrontBufferGeneration);
     return STATUS_SUCCESS;
 }
 
@@ -228,15 +260,37 @@ PhysicalPixel(
 }
 
 static VOID
+FlushPhysicalRect(
+    _In_ ULONG X0,
+    _In_ ULONG Y0,
+    _In_ ULONG X1,
+    _In_ ULONG Y1)
+{
+    PVID_DISPLAY_WRITE_ROUTINE DisplayWrite;
+    PVOID Start;
+
+    ASSERT(X0 <= X1);
+    ASSERT(Y0 <= Y1);
+    ASSERT(X1 < FrameBufferWidth);
+    ASSERT(Y1 < FrameBufferHeight);
+    Start = (PVOID)(FrameBufferStart + (ULONG_PTR)Y0 * BytesPerScanLine + (ULONG_PTR)X0 * BytesPerPixel);
+
+    if (FrameBufferStart == PhysicalFrameBufferStart)
+        VidpFlushFrameBuffer(Start, (X1 - X0 + 1) * BytesPerPixel, Y1 - Y0 + 1, BytesPerScanLine);
+
+    DisplayWrite = DisplayWriteRoutine;
+    if (DisplayWrite != NULL)
+        DisplayWrite(Start, BytesPerScanLine, X0, Y0, X1 - X0 + 1, Y1 - Y0 + 1);
+}
+
+static VOID
 FlushFrameRect(
     _In_ ULONG Left,
     _In_ ULONG Top,
     _In_ ULONG Right,
     _In_ ULONG Bottom)
 {
-    PVID_DISPLAY_WRITE_ROUTINE DisplayWrite;
     ULONG_PTR First, Last;
-    PVOID Start;
     ULONG X0, Y0, X1, Y1, Swap;
 
     if ((Left >= Right) || (Top >= Bottom))
@@ -263,107 +317,255 @@ FlushFrameRect(
         Y1 = Swap;
     }
 
-    ASSERT((X1 < FrameBufferWidth) && (Y1 < FrameBufferHeight));
-    Start = (PVOID)(FrameBufferStart + (ULONG_PTR)Y0 * BytesPerScanLine + (ULONG_PTR)X0 * BytesPerPixel);
-
-    if (FrameBufferStart == PhysicalFrameBufferStart)
-        VidpFlushFrameBuffer(Start, (X1 - X0 + 1) * BytesPerPixel, Y1 - Y0 + 1, BytesPerScanLine);
-
-    DisplayWrite = DisplayWriteRoutine;
-    if (DisplayWrite != NULL)
-        DisplayWrite(Start, BytesPerScanLine, X0, Y0, X1 - X0 + 1, Y1 - Y0 + 1);
+    FlushPhysicalRect(X0, Y0, X1, Y1);
 }
 
-static VOID
-FlushBackBufferRect(
+static BOOLEAN
+TileDiffers(
     _In_ ULONG Left,
     _In_ ULONG Top,
     _In_ ULONG Width,
     _In_ ULONG Height)
 {
     ULONG x, y;
-    ULONG NativeLeft, NativeRight;
 
-    if (!Width || !Height || (Left >= VidpDisplayWidth) || (Top >= VidpDisplayHeight))
-    {
-        return;
-    }
+    if (!FrontBuffer)
+        return TRUE;
 
-    Width = min(Width, VidpDisplayWidth - Left);
-    Height = min(Height, VidpDisplayHeight - Top);
-    if ((FrameBufferRotation == LoaderFramebufferRotationIdentity) &&
-        (VidpDisplayWidth == ScreenWidth) &&
-        (VidpDisplayHeight == ScreenHeight))
+    for (y = Top; y < Top + Height; ++y)
     {
-        for (y = Top; y < Top + Height; ++y)
+        PUCHAR Back = BB_PIXEL(Left, y);
+        PUCHAR Front = FrontBuffer + (Back - BackBuffer);
+
+        x = 0;
+        if ((((ULONG_PTR)Back | (ULONG_PTR)Front) & (sizeof(ULONG64) - 1)) == 0)
         {
-            PUCHAR Back = BB_PIXEL(Left, y);
-            PULONG Pixel = FramePixel(Left, y);
-
-            for (x = 0; x < Width; ++x)
-                Pixel[x] = NativePalette[Back[x]];
+            for (; x + sizeof(ULONG64) <= Width; x += sizeof(ULONG64))
+            {
+                if (*(PULONG64)(Back + x) != *(PULONG64)(Front + x))
+                    return TRUE;
+            }
         }
-        FlushFrameRect(Left, Top, Left + Width, Top + Height);
-        return;
+
+        for (; x < Width; ++x)
+        {
+            if (Back[x] != Front[x])
+                return TRUE;
+        }
     }
+
+    return FALSE;
+}
+
+/* Takes the tiles of the rectangle that differ from the screen as shown, records them in DirtyTiles and returns their bounds */
+static BOOLEAN
+MarkChangedTiles(
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG Right,
+    _In_ ULONG Bottom,
+    _Out_ URECT* Changed)
+{
+    ULONG TilesX = (VidpDisplayWidth + BV_FLUSH_TILE - 1) / BV_FLUSH_TILE;
+    ULONG TileLeft, TileTop, y;
+
+    ASSERT(Left < Right);
+    ASSERT(Top < Bottom);
+    ASSERT(Right <= VidpDisplayWidth);
+    ASSERT(Bottom <= VidpDisplayHeight);
+
+    Changed->Left = MAXULONG;
+    Changed->Top = MAXULONG;
+    Changed->Right = 0;
+    Changed->Bottom = 0;
+
+    for (TileTop = Top - Top % BV_FLUSH_TILE; TileTop < Bottom; TileTop += BV_FLUSH_TILE)
+    {
+        ULONG Y0 = max(TileTop, Top);
+        ULONG Y1 = min(TileTop + BV_FLUSH_TILE, Bottom);
+
+        for (TileLeft = Left - Left % BV_FLUSH_TILE; TileLeft < Right; TileLeft += BV_FLUSH_TILE)
+        {
+            ULONG X0 = max(TileLeft, Left);
+            ULONG X1 = min(TileLeft + BV_FLUSH_TILE, Right);
+            BOOLEAN Dirty = TileDiffers(X0, Y0, X1 - X0, Y1 - Y0);
+
+            if (DirtyTiles)
+            {
+                SIZE_T Tile = (SIZE_T)(TileTop / BV_FLUSH_TILE) * TilesX + TileLeft / BV_FLUSH_TILE;
+
+                ASSERT(Tile < DirtyTilesSize);
+                DirtyTiles[Tile] = Dirty;
+            }
+
+            if (!Dirty)
+                continue;
+
+            for (y = Y0; FrontBuffer && (y < Y1); ++y)
+            {
+                ULONG_PTR Row = (ULONG_PTR)y * VidpDisplayWidth + X0;
+
+                RtlCopyMemory(FrontBuffer + Row, BackBuffer + Row, X1 - X0);
+            }
+
+            Changed->Left = min(Changed->Left, X0);
+            Changed->Top = min(Changed->Top, Y0);
+            Changed->Right = max(Changed->Right, X1);
+            Changed->Bottom = max(Changed->Bottom, Y1);
+        }
+    }
+
+    return Changed->Left != MAXULONG;
+}
+
+static __inline BOOLEAN
+TileChanged(
+    _In_ ULONG TileX,
+    _In_ ULONG TileY,
+    _In_ ULONG TilesX)
+{
+    SIZE_T Tile = (SIZE_T)TileY * TilesX + TileX;
+
+    if (!DirtyTiles)
+        return TRUE;
+
+    ASSERT(TileX < TilesX);
+    ASSERT(Tile < DirtyTilesSize);
+    return DirtyTiles[Tile];
+}
+
+/* Stores the changed tiles one frame buffer scanline after the other, so the stores follow the address order on every rotation */
+static VOID
+StoreChangedTiles(
+    _In_ const URECT* Changed,
+    _In_ ULONG Scale)
+{
+    ULONG TilesX = (VidpDisplayWidth + BV_FLUSH_TILE - 1) / BV_FLUSH_TILE;
+    const ULONG* Palette = NativePalette;
+    URECT Physical;
+    ULONG y;
+
+    ASSERT(Scale != 0);
+    ASSERT(Changed->Right * Scale <= ScreenWidth);
+    ASSERT(Changed->Bottom * Scale <= ScreenHeight);
+
+    RotatedRect(Changed->Left * Scale, Changed->Top * Scale, Changed->Right * Scale, Changed->Bottom * Scale, &Physical);
+    ASSERT(Physical.Left < Physical.Right);
+    ASSERT(Physical.Top < Physical.Bottom);
+    ASSERT(Physical.Right <= FrameBufferWidth);
+    ASSERT(Physical.Bottom <= FrameBufferHeight);
+
+    for (y = Physical.Top; y < Physical.Bottom; ++y)
+    {
+        PULONG Pixel = PhysicalPixel(Physical.Left, y);
+        PUCHAR Source;
+        LONG_PTR Index, Step, EndIndex;
+        LONG StepX, StepY, EndStepX, EndStepY, Direction, Position;
+        ULONG NativeX, NativeY, EndX, EndY, Along, Across, Count, i, x;
+
+        RotatedPixel(Physical.Left, y, &NativeX, &NativeY, &StepX, &StepY);
+        RotatedPixel(Physical.Right - 1, y, &EndX, &EndY, &EndStepX, &EndStepY);
+        ASSERT(NativeX / Scale >= Changed->Left);
+        ASSERT(NativeX / Scale < Changed->Right);
+        ASSERT(NativeY / Scale >= Changed->Top);
+        ASSERT(NativeY / Scale < Changed->Bottom);
+        ASSERT(EndX / Scale >= Changed->Left);
+        ASSERT(EndX / Scale < Changed->Right);
+        ASSERT(EndY / Scale >= Changed->Top);
+        ASSERT(EndY / Scale < Changed->Bottom);
+        ASSERT((StepX == 0) != (StepY == 0));
+        ASSERT(EndStepX == StepX);
+        ASSERT(EndStepY == StepY);
+
+        Index = (LONG_PTR)(NativeY / Scale) * VidpDisplayWidth + NativeX / Scale;
+        EndIndex = (LONG_PTR)(EndY / Scale) * VidpDisplayWidth + EndX / Scale;
+        Step = (LONG_PTR)StepY * VidpDisplayWidth + StepX;
+        Direction = StepX + StepY;
+        Along = StepX ? NativeX : NativeY;
+        Across = (StepX ? NativeY : NativeX) / Scale / BV_FLUSH_TILE;
+        Position = (LONG)(Along / Scale);
+        ASSERT(Along % Scale == ((Direction > 0) ? 0 : Scale - 1));
+        ASSERT((Physical.Right - Physical.Left) % Scale == 0);
+
+        /* Each pass covers the part of one tile on this scanline: a tile the screen shows is skipped whole */
+        for (Count = (Physical.Right - Physical.Left) / Scale; Count != 0; Count -= i)
+        {
+            ULONG Tile = (ULONG)Position / BV_FLUSH_TILE;
+            ULONG Logical = (Direction > 0) ? (Tile + 1) * BV_FLUSH_TILE - (ULONG)Position :
+                                              (ULONG)Position - Tile * BV_FLUSH_TILE + 1;
+
+            ASSERT(Position >= 0);
+            Logical = min(Logical, Count);
+            if (!TileChanged(StepX ? Tile : Across, StepX ? Across : Tile, TilesX))
+            {
+                Pixel += Logical * Scale;
+                Index += (LONG_PTR)Logical * Step;
+                Position += Direction * (LONG)Logical;
+                i = Logical;
+                continue;
+            }
+
+            Source = BackBuffer + Index;
+            Index += (LONG_PTR)Logical * Step;
+            if (Scale == 1)
+            {
+                for (i = 0; i < Logical; ++i, Source += Step)
+                    *Pixel++ = Palette[*Source];
+            }
+            else
+            {
+                for (i = 0; i < Logical; ++i, Source += Step)
+                {
+                    ULONG Color = Palette[*Source];
+
+                    for (x = 0; x < Scale; ++x)
+                        *Pixel++ = Color;
+                }
+            }
+            Position += Direction * (LONG)Logical;
+        }
+
+        ASSERT(Index - Step == EndIndex);
+        ASSERT(Pixel == PhysicalPixel(Physical.Right, y));
+    }
+}
+
+/* Stores the tiles of the rectangle the screen does not show yet and passes on only the part that changed */
+static VOID
+WriteBackBufferRect(
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    ULONG x, y;
+    ULONG Scale = PixelScale;
+    ULONG NativeLeft, NativeRight;
+    URECT Changed;
+
+    ASSERT(Width != 0);
+    ASSERT(Height != 0);
+    ASSERT(Left + Width <= VidpDisplayWidth);
+    ASSERT(Top + Height <= VidpDisplayHeight);
 
     if ((VidpDisplayWidth == ScreenWidth) && (VidpDisplayHeight == ScreenHeight))
     {
-        URECT Physical;
+        ASSERT(PixelScale <= 1);
+        Scale = 1;
+    }
 
-        RotatedRect(Left, Top, Left + Width, Top + Height, &Physical);
-        for (y = Physical.Top; y < Physical.Bottom; ++y)
-        {
-            PULONG Pixel = PhysicalPixel(Physical.Left, y);
-            LONG_PTR Index, Step;
-            LONG StepX, StepY;
-            ULONG BackX, BackY;
+    if (Scale != 0)
+    {
+        if (!MarkChangedTiles(Left, Top, Left + Width, Top + Height, &Changed))
+            return;
 
-            RotatedPixel(Physical.Left, y, &BackX, &BackY, &StepX, &StepY);
-            Index = (LONG_PTR)BackY * VidpDisplayWidth + BackX;
-            Step = (LONG_PTR)StepY * VidpDisplayWidth + StepX;
-            for (x = Physical.Left; x < Physical.Right; ++x)
-            {
-                *Pixel++ = NativePalette[BackBuffer[Index]];
-                Index += Step;
-            }
-        }
-        FlushFrameRect(Left, Top, Left + Width, Top + Height);
+        StoreChangedTiles(&Changed, Scale);
+        FlushFrameRect(Changed.Left * Scale, Changed.Top * Scale, Changed.Right * Scale, Changed.Bottom * Scale);
         return;
     }
 
     NativeLeft = LogicalToPhysicalX(Left);
     NativeRight = LogicalToPhysicalX(Left + Width);
-
-    if (FrameBufferRotation == LoaderFramebufferRotationIdentity)
-    {
-        for (y = Top; y < Top + Height; ++y)
-        {
-            PUCHAR Back = BB_PIXEL(Left, y);
-            ULONG NativeTop = LogicalToPhysicalY(y);
-            ULONG NativeBottom = LogicalToPhysicalY(y + 1);
-            ULONG NativeY;
-
-            for (NativeY = NativeTop; NativeY < NativeBottom; ++NativeY)
-            {
-                PULONG Pixel = FramePixel(NativeLeft, NativeY);
-                ULONG NativeX = NativeLeft;
-
-                for (x = 0; x < Width; ++x)
-                {
-                    ULONG NextNativeX = (x + 1 == Width) ? NativeRight : LogicalToPhysicalX(Left + x + 1);
-
-                    while (NativeX < NextNativeX)
-                    {
-                        *Pixel++ = NativePalette[Back[x]];
-                        ++NativeX;
-                    }
-                }
-            }
-        }
-        FlushFrameRect(NativeLeft, LogicalToPhysicalY(Top), NativeRight, LogicalToPhysicalY(Top + Height));
-        return;
-    }
 
     for (y = 0; y < Height; ++y)
     {
@@ -387,6 +589,60 @@ FlushBackBufferRect(
         }
     }
     FlushFrameRect(NativeLeft, LogicalToPhysicalY(Top), NativeRight, LogicalToPhysicalY(Top + Height));
+
+    for (y = Top; FrontBuffer && (y < Top + Height); ++y)
+    {
+        ULONG_PTR Row = (ULONG_PTR)y * VidpDisplayWidth + Left;
+
+        RtlCopyMemory(FrontBuffer + Row, BackBuffer + Row, Width);
+    }
+}
+
+static VOID
+FlushBackBufferRect(
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    LONG Generation;
+
+    if (!Width || !Height || (Left >= VidpDisplayWidth) || (Top >= VidpDisplayHeight))
+    {
+        return;
+    }
+
+    Width = min(Width, VidpDisplayWidth - Left);
+    Height = min(Height, VidpDisplayHeight - Top);
+
+    /* A frame buffer switch is seen here, where drawing is serialized, so a flush it interrupted is repaired */
+    Generation = ReadAcquire(&FrontBufferGeneration);
+    if (Generation != FrontBufferShownGeneration)
+    {
+        ForgetShownScreen();
+        FrontBufferShownGeneration = Generation;
+    }
+
+    ASSERT(!FrontBuffer || ((SIZE_T)VidpDisplayWidth * VidpDisplayHeight <= FrontBufferSize));
+    WriteBackBufferRect(Left, Top, Width, Height);
+}
+
+static VOID
+ForgetShownRect(
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG Right,
+    _In_ ULONG Bottom)
+{
+    ULONG y;
+
+    if (!FrontBuffer)
+        return;
+
+    Right = min(Right, VidpDisplayWidth);
+    Bottom = min(Bottom, VidpDisplayHeight);
+    for (y = Top; (y < Bottom) && (Left < Right); ++y)
+        RtlFillMemory(FrontBuffer + (ULONG_PTR)y * VidpDisplayWidth + Left, Right - Left, FRONT_UNKNOWN);
 }
 
 static VOID
@@ -446,6 +702,7 @@ static VOID
 ApplyPalette(VOID)
 {
     /* Screen redraw */
+    ForgetShownScreen();
     FlushBackBufferRect(0, 0, VidpDisplayWidth, VidpDisplayHeight);
 }
 
@@ -654,7 +911,7 @@ VidInitialize(
     ULONG Dpi, ReadableDpi, MaximumDpi, Scale;
     ULONG LogicalWidth, LogicalHeight, ScrollWidth;
     ULONG CompactPixelHeight, CompactCellHeight;
-    SIZE_T BackBufferHeight, CompactBackBufferSize;
+    SIZE_T BackBufferHeight, CompactBackBufferSize, TilesSize;
     NTSTATUS Status;
 
     /* Find boot-time framebuffer display information from the LoaderBlock */
@@ -937,6 +1194,32 @@ VidInitialize(
 
     RtlZeroMemory(BackBuffer, BackBufferSize);
 
+    /* The compact font switches the display to the native resolution: the tile map covers both */
+    TilesSize = max(BV_TILES(VidpDisplayWidth, VidpDisplayHeight), BV_TILES(ScreenWidth, ScreenHeight));
+    if (FrontBuffer && ((FrontBufferSize < BackBufferSize) || (DirtyTilesSize < TilesSize)))
+    {
+        ExFreePoolWithTag(FrontBuffer, TAG_BOOTVID_FRONTBUFFER);
+        FrontBuffer = NULL;
+        DirtyTiles = NULL;
+        FrontBufferSize = 0;
+        DirtyTilesSize = 0;
+    }
+
+    /* Without it every flush stores all of its pixels */
+    if (!FrontBuffer)
+    {
+        FrontBuffer = ExAllocatePoolWithTag(NonPagedPool, BackBufferSize + TilesSize, TAG_BOOTVID_FRONTBUFFER);
+        if (FrontBuffer)
+        {
+            FrontBufferSize = BackBufferSize;
+            DirtyTiles = FrontBuffer + BackBufferSize;
+            DirtyTilesSize = TilesSize;
+        }
+    }
+    ASSERT((FrontBuffer == NULL) == (DirtyTiles == NULL));
+
+    ForgetShownScreen();
+
     /* Reset the video mode if requested */
     if (SetMode)
         VidResetDisplay(TRUE);
@@ -1075,6 +1358,7 @@ VidUseCompactFont(VOID)
     VidpCurrentX = 0;
     VidpCurrentY = 0;
     RtlZeroMemory(BackBuffer, BackBufferSize);
+    ForgetShownScreen();
     return TRUE;
 }
 
@@ -1092,6 +1376,7 @@ ResetDisplay(
 {
     RtlZeroMemory(BackBuffer, BackBufferSize);
     RtlZeroMemory((PVOID)FrameBufferStart, FrameBufferSize);
+    ForgetShownScreen();
     FlushFrameRect(0, 0, ScreenWidth, ScreenHeight);
 
     /* Re-initialize the palette and fill the screen black */
@@ -1156,6 +1441,12 @@ VidBufferToScreenBltNative(
         Width = ScreenWidth - Left;
     if (Height > ScreenHeight - Top)
         Height = ScreenHeight - Top;
+
+    if (PixelScale)
+        ForgetShownRect(Left / PixelScale, Top / PixelScale,
+                        (Left + Width + PixelScale - 1) / PixelScale, (Top + Height + PixelScale - 1) / PixelScale);
+    else
+        ForgetShownScreen();
 
     if (FrameBufferRotation == LoaderFramebufferRotationIdentity)
     {
@@ -1232,6 +1523,33 @@ PreserveRow(
     {
         DamageBackBufferRect(0, CurrentTop, VidpDisplayWidth, Height);
     }
+}
+
+VOID
+RestoreRegionRow(
+    _In_ ULONG CurrentTop,
+    _In_ ULONG Height)
+{
+    ULONG Width, Row;
+
+    ASSERT(VidpScrollRegion.Left <= VidpScrollRegion.Right);
+    ASSERT(VidpScrollRegion.Right < VidpDisplayWidth);
+
+    if ((CurrentTop >= VidpDisplayHeight) || !Height || (VidpScrollRegion.Right >= VidpDisplayWidth))
+        return;
+
+    Height = min(Height, VidpDisplayHeight - CurrentTop);
+    Height = min(Height, VidpCharacterHeight);
+    Width = VidpScrollRegion.Right - VidpScrollRegion.Left + 1;
+
+    for (Row = 0; Row < Height; ++Row)
+    {
+        RtlCopyMemory(BB_PIXEL(VidpScrollRegion.Left, CurrentTop + Row),
+                      BB_PIXEL(VidpScrollRegion.Left, VidpDisplayHeight + Row),
+                      Width);
+    }
+
+    DamageBackBufferRect(VidpScrollRegion.Left, CurrentTop, Width, Height);
 }
 
 VOID
@@ -1373,6 +1691,7 @@ VidSolidColorFill(
 
     if (FrameBufferRotation != LoaderFramebufferRotationIdentity)
     {
+        ForgetShownRect(Left, Top, Right + 1, Bottom + 1);
         FlushBackBufferRect(Left, Top, Width, Bottom - Top + 1);
         return;
     }
@@ -1388,6 +1707,9 @@ VidSolidColorFill(
         RtlFillMemoryUlong(FramePixel(NativeLeft, y), NativeWidth, NativeColor);
     }
     FlushFrameRect(NativeLeft, NativeTop, NativeRight, NativeBottom);
+
+    for (y = Top; FrontBuffer && (y <= Bottom); ++y)
+        RtlFillMemory(FrontBuffer + (ULONG_PTR)y * VidpDisplayWidth + Left, Width, Color);
 }
 
 VOID

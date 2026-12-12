@@ -1618,6 +1618,7 @@ int main(int argc, char* argv[])
     unsigned char* gpt_entries = NULL;
     OUTPUT_FORMAT output_format = OUTPUT_FORMAT_RAW;
     FILE* f_output = NULL;
+    char* temp_path = NULL;
     FILE* f_final = NULL;
     FILE* f_mbr = NULL;
     unsigned char mbr_sector[SECTOR_SIZE];
@@ -2054,7 +2055,13 @@ int main(int argc, char* argv[])
     }
     else
     {
-        f_output = tmpfile();
+        temp_path = malloc(strlen(output_path) + sizeof(".raw.tmp"));
+        if (temp_path)
+        {
+            strcpy(temp_path, output_path);
+            strcat(temp_path, ".raw.tmp");
+            f_output = fopen(temp_path, "w+b");
+        }
         if (!f_output)
         {
             fprintf(stderr, "Error: Cannot create temporary raw image for VHD output.\n");
@@ -2161,6 +2168,11 @@ int main(int argc, char* argv[])
 cleanup:
     if (f_final) fclose(f_final);
     if (f_output) fclose(f_output);
+    if (temp_path)
+    {
+        remove(temp_path);
+        free(temp_path);
+    }
     if (f_mbr) fclose(f_mbr);
     for (index = 0; index < partition_count; index++)
     {

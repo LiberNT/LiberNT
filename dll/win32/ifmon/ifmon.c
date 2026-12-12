@@ -30,6 +30,8 @@ InitHelperDll(
         dwError = RegisterIpv6Helper();
     if (dwError == ERROR_SUCCESS)
         dwError = RegisterWinsockHelper();
+    if (dwError == ERROR_SUCCESS)
+        dwError = RegisterWlanHelper();
 
     return dwError;
 }

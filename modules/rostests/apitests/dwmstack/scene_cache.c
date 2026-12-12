@@ -91,5 +91,84 @@ START_TEST(scene_cache)
     ++Windows[0].DxUpdateId;
     DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Same);
     ok(!Same[1], "Overlapping client updates must refresh taskbar blur\n");
+
+    {
+        DWM_BACKDROP_PLAN Plan;
+        DWM_WIN BackdropWin = {0};
+        RECT Damage;
+        ULONG CaptureRadius = 0;
+
+        BackdropWin.x = 100;
+        BackdropWin.y = 100;
+        BackdropWin.cx = 300;
+        BackdropWin.cy = 200;
+        BackdropWin.Alpha = 255;
+        BackdropWin.LayerFlags = DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_ACTIVE;
+        BackdropWin.BackdropType = DWM_BACKDROP_MAIN;
+        BackdropWin.BackdropRegion = DWM_BACKDROP_REGION_WINDOW;
+
+        DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicyFullBlur);
+        ok_eq_int(Plan.Source, DwmBackdropSourceWallpaper);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectMica);
+        ok(!DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, 16, &CaptureRadius),
+           "Mica samples wallpaper and must not capture lower scene\n");
+
+        SetRect(&Damage, 120, 120, 140, 140);
+        DwmGpuDamageExpandBlur(&Damage, 1280, 720, &BackdropWin, 1, 0, 0, 16, NULL);
+        ok(Damage.left == 120 && Damage.right == 140,
+           "Mica expanded lower-scene blur damage\n");
+
+        BackdropWin.LayerFlags &= ~DWM_WINDOW_ACTIVE;
+        DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicySolidFallback);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectSolidFallback);
+
+        BackdropWin.LayerFlags |= DWM_WINDOW_ACTIVE;
+        BackdropWin.BackdropType = DWM_BACKDROP_TRANSIENT;
+        DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicyFullBlur);
+        ok_eq_int(Plan.Source, DwmBackdropSourceLowerScene);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectGaussianAcrylic);
+        ok(DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, 16, &CaptureRadius) &&
+           CaptureRadius > 0,
+           "Acrylic under FullBlur must capture lower scene\n");
+
+        BackdropWin.BlurFlags |= DWM_BLUR_DISABLE_FILTER;
+        DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicySolidFallback);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectSolidFallback);
+        ok(!DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, 16, &CaptureRadius),
+           "Acrylic under SolidFallback policy must not capture lower scene\n");
+    }
+
+    {
+        DWM_WIN Stack[3];
+        RECT Wallpaper = {0, 0, 1280, 720};
+        RECT Client = {340, 280, 540, 430};
+        RECT Beside = {900, 500, 1000, 600};
+        LONGLONG Hidden;
+
+        ZeroMemory(Stack, sizeof(Stack));
+        Stack[0].cx = 1280; Stack[0].cy = 720;
+        Stack[1].x = 300; Stack[1].y = 250; Stack[1].cx = 500; Stack[1].cy = 300;
+        Stack[2].x = 330; Stack[2].y = 250; Stack[2].cx = 220; Stack[2].cy = 190;
+        for (ULONG Index = 0; Index < ARRAYSIZE(Stack); ++Index)
+        {
+            Stack[Index].SurfaceId = 3 + Index;
+            Stack[Index].Generation = 1;
+            Stack[Index].BaseUpdateId = 1;
+            Stack[Index].Alpha = 255;
+        }
+
+        Hidden = DwmGpuOccluderHiddenArea(Stack, 0, &Space, &Wallpaper);
+        ok(Hidden == 0, "The bottom window hides %I64d pixels of lower layers\n", Hidden);
+        Hidden = DwmGpuOccluderHiddenArea(Stack, 2, &Space, &Client);
+        ok(Hidden == 2 * 200 * 150, "A client over two layers hides %I64d pixels\n", Hidden);
+        Hidden = DwmGpuOccluderHiddenArea(Stack, 2, &Space, &Beside);
+        ok(Hidden == 100 * 100, "A rectangle over the wallpaper alone hides %I64d pixels\n", Hidden);
+        Hidden = DwmGpuOccluderHiddenArea(Stack, 1, &Space, &Client);
+        ok(Hidden == 200 * 150, "A rectangle over one layer hides %I64d pixels\n", Hidden);
+    }
 #undef SAME
 }

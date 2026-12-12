@@ -45,18 +45,6 @@ FsRtlpVolumeEventGuid(
 }
 
 static
-PVPB
-FsRtlpVpbOf(
-    _In_ PFILE_OBJECT FileObject)
-{
-    if (FileObject->Vpb != NULL) return FileObject->Vpb;
-
-    if (FileObject->DeviceObject != NULL) return FileObject->DeviceObject->Vpb;
-
-    return NULL;
-}
-
-static
 VOID
 NTAPI
 FsRtlpVolumeEventComplete(
@@ -156,25 +144,27 @@ FsRtlNotifyVolumeEvent(
     _In_ ULONG EventCode)
 {
     PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
+    PDEVICE_OBJECT Target;
     const GUID *Event;
-    PVPB Vpb;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
     Event = FsRtlpVolumeEventGuid(EventCode);
     if (Event == NULL) return STATUS_INVALID_PARAMETER;
 
-    Vpb = FsRtlpVpbOf(FileObject);
-    if ((Vpb == NULL) || (Vpb->RealDevice == NULL))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
+    Status = IoGetRelatedTargetDevice(FileObject, &Target);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Notification = ExAllocatePoolWithTag(NonPagedPool,
                                          sizeof(*Notification),
                                          FSRTL_VOLUME_TAG);
 
-    if (Notification == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    if (Notification == NULL)
+    {
+        ObDereferenceObject(Target);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     RtlZeroMemory(Notification, sizeof(*Notification));
     Notification->Version = 1;
@@ -183,10 +173,16 @@ FsRtlNotifyVolumeEvent(
     Notification->FileObject = FileObject;
     Notification->NameBufferOffset = -1;
 
-    IoReportTargetDeviceChangeAsynchronous(Vpb->RealDevice,
-                                           Notification,
-                                           FsRtlpVolumeEventComplete,
-                                           Notification);
+    Status = IoReportTargetDeviceChangeAsynchronous(Target,
+                                                    Notification,
+                                                    FsRtlpVolumeEventComplete,
+                                                    Notification);
+    ObDereferenceObject(Target);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Notification, FSRTL_VOLUME_TAG);
+        return Status;
+    }
 
     return STATUS_SUCCESS;
 }

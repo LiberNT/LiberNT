@@ -9,12 +9,14 @@ list(APPEND SOURCE
     capsuse.cpp
     cmdsig.cpp
     committed.cpp
+    composition.cpp
     createlayout.cpp
     ddibuild.cpp
     descheap.cpp
     device.cpp
     devlevel.cpp
     dred.cpp
+    emptyclient.cpp
     factory.cpp
     fencekill.cpp
     mesh.cpp
@@ -48,6 +50,7 @@ list(APPEND SOURCE
     swapchain.cpp
     swapformat.cpp
     swizzle.cpp
+    tier_dispatch.cpp
     topology.cpp
     uav.cpp
     uavclear.cpp

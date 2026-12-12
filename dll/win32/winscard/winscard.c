@@ -196,6 +196,7 @@ LONG WINAPI SCardIsValidContext( SCARDCONTEXT context )
     return ret;
 }
 
+#ifndef __REACTOS__
 LONG WINAPI SCardListCardsA( SCARDCONTEXT context, const BYTE *atr, const GUID *interfaces, DWORD interface_count,
                              char *cards, DWORD *cards_len )
 {
@@ -203,6 +204,7 @@ LONG WINAPI SCardListCardsA( SCARDCONTEXT context, const BYTE *atr, const GUID *
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return SCARD_F_INTERNAL_ERROR;
 }
+#endif
 
 LONG WINAPI SCardReleaseContext( SCARDCONTEXT context )
 {

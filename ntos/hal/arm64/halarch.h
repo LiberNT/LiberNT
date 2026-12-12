@@ -33,5 +33,9 @@ HalpLoaderDeviceTree(
     return *Blob != NULL;
 }
 
-#define HalpArchMapConfigSpace(PhysicalPage) MmMapIoSpace((PhysicalPage), PAGE_SIZE, MmNonCached)
-#define HalpArchUnmapConfigSpace(Mapping) MmUnmapIoSpace((Mapping), PAGE_SIZE)
+/* Configuration space stays mapped: it is read at any IRQL and mapping I/O space is not. */
+PVOID
+HalpArchMapConfigSpace(
+    _In_ PHYSICAL_ADDRESS PhysicalPage);
+
+#define HalpArchUnmapConfigSpace(Mapping) ((VOID)(Mapping))

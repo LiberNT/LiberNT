@@ -3,6 +3,7 @@ spec2def(ncrypt.dll ncrypt.spec ADD_IMPORTLIB)
 add_library(ncrypt MODULE
     keystore.c
     main.c
+    protect.c
     ${CMAKE_CURRENT_BINARY_DIR}/ncrypt_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/ncrypt.def)
 

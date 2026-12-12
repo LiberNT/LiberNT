@@ -55,6 +55,101 @@ static IAudioEndpointVolume *activate_volume(IMMDeviceEnumerator *enumerator)
     return volume;
 }
 
+struct state_watch
+{
+    IMMNotificationClient IMMNotificationClient_iface;
+    WCHAR id[MAX_PATH];
+    DWORD expected;
+    HANDLE event;
+};
+
+static struct state_watch *impl_from_IMMNotificationClient(IMMNotificationClient *iface)
+{
+    return CONTAINING_RECORD(iface, struct state_watch, IMMNotificationClient_iface);
+}
+
+static HRESULT WINAPI watch_QueryInterface(IMMNotificationClient *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IMMNotificationClient))
+    {
+        *out = iface;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI watch_AddRef(IMMNotificationClient *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI watch_Release(IMMNotificationClient *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI watch_OnDeviceStateChanged(IMMNotificationClient *iface, const WCHAR *id, DWORD state)
+{
+    struct state_watch *watch = impl_from_IMMNotificationClient(iface);
+
+    if (!wcscmp(id, watch->id) && state == watch->expected)
+        SetEvent(watch->event);
+    return S_OK;
+}
+
+static HRESULT WINAPI watch_OnDeviceAdded(IMMNotificationClient *iface, const WCHAR *id)
+{
+    return S_OK;
+}
+
+static HRESULT WINAPI watch_OnDeviceRemoved(IMMNotificationClient *iface, const WCHAR *id)
+{
+    return S_OK;
+}
+
+static HRESULT WINAPI watch_OnDefaultDeviceChanged(IMMNotificationClient *iface, EDataFlow flow, ERole role,
+                                                   const WCHAR *id)
+{
+    return S_OK;
+}
+
+static HRESULT WINAPI watch_OnPropertyValueChanged(IMMNotificationClient *iface, const WCHAR *id,
+                                                   const PROPERTYKEY key)
+{
+    return S_OK;
+}
+
+static const IMMNotificationClientVtbl watch_vtbl =
+{
+    watch_QueryInterface,
+    watch_AddRef,
+    watch_Release,
+    watch_OnDeviceStateChanged,
+    watch_OnDeviceAdded,
+    watch_OnDeviceRemoved,
+    watch_OnDefaultDeviceChanged,
+    watch_OnPropertyValueChanged,
+};
+
+static void check_endpoint_state(IMMDeviceEnumerator *enumerator, struct state_watch *watch, DWORD expected,
+                                 const char *when)
+{
+    IMMDevice *device;
+    DWORD state = 0;
+    HRESULT hr;
+
+    ok(WaitForSingleObject(watch->event, 5000) == WAIT_OBJECT_0, "no state %#lx notified %s\n", expected, when);
+    hr = IMMDeviceEnumerator_GetDevice(enumerator, watch->id, &device);
+    ok(hr == S_OK, "GetDevice %s %#lx\n", when, hr);
+    if (FAILED(hr))
+        return;
+    hr = IMMDevice_GetState(device, &state);
+    ok(hr == S_OK, "GetState %s %#lx\n", when, hr);
+    ok(state == expected, "state %s %#lx, expected %#lx\n", when, state, expected);
+    IMMDevice_Release(device);
+}
+
 static void open_wave_out(void)
 {
     WAVEFORMATEX format = { WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0 };
@@ -74,6 +169,9 @@ START_TEST(deviceremoval)
     PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
     WCHAR id[MAX_DEVICE_ID_LEN], name[MAX_PATH];
     ULONG status = 0, problem = 0, i;
+    struct state_watch watch;
+    IMMDevice *endpoint;
+    WCHAR *endpoint_id;
     DEVINST adapter;
     CONFIGRET cr;
     float level;
@@ -96,6 +194,25 @@ START_TEST(deviceremoval)
         return;
     }
     trace("adapter %ls\n", id);
+    watch.IMMNotificationClient_iface.lpVtbl = &watch_vtbl;
+    watch.event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    watch.id[0] = 0;
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &endpoint);
+    ok(hr == S_OK, "GetDefaultAudioEndpoint %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IMMDevice_GetId(endpoint, &endpoint_id);
+        ok(hr == S_OK, "GetId %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            lstrcpynW(watch.id, endpoint_id, ARRAYSIZE(watch.id));
+            CoTaskMemFree(endpoint_id);
+        }
+        IMMDevice_Release(endpoint);
+    }
+    watch.expected = DEVICE_STATE_NOTPRESENT;
+    hr = IMMDeviceEnumerator_RegisterEndpointNotificationCallback(enumerator, &watch.IMMNotificationClient_iface);
+    ok(hr == S_OK, "RegisterEndpointNotificationCallback %#lx\n", hr);
     hr = IAudioEndpointVolume_GetMasterVolumeLevelScalar(held, &level);
     ok(hr == S_OK, "GetMasterVolumeLevelScalar before removal %#lx\n", hr);
     open_wave_out();
@@ -105,18 +222,23 @@ START_TEST(deviceremoval)
     if (cr == CR_ACCESS_DENIED)
     {
         skip("Removing a device needs administrator rights\n");
+        IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(enumerator, &watch.IMMNotificationClient_iface);
+        CloseHandle(watch.event);
         IAudioEndpointVolume_Release(held);
         IMMDeviceEnumerator_Release(enumerator);
         return;
     }
     ok(cr == CR_SUCCESS, "CM_Query_And_Remove_SubTreeW %lu, veto %d %ls\n", cr, veto, name);
     ok(veto == PNP_VetoTypeUnknown, "veto %d %ls\n", veto, name);
+    check_endpoint_state(enumerator, &watch, DEVICE_STATE_NOTPRESENT, "after the removal");
+    watch.expected = DEVICE_STATE_ACTIVE;
 
     cr = CM_Setup_DevNode(adapter, CM_SETUP_DEVNODE_READY);
     ok(cr == CR_SUCCESS, "CM_Setup_DevNode %lu\n", cr);
     cr = CM_Get_DevNode_Status(&status, &problem, adapter, 0);
     ok(cr == CR_SUCCESS, "CM_Get_DevNode_Status %lu\n", cr);
     ok(status & DN_STARTED, "adapter not started: status %#lx problem %lu\n", status, problem);
+    check_endpoint_state(enumerator, &watch, DEVICE_STATE_ACTIVE, "after the restart");
 
     for (i = 0; i < 100 && !volume; i++)
     {
@@ -135,6 +257,9 @@ START_TEST(deviceremoval)
     hr = IAudioEndpointVolume_GetMasterVolumeLevelScalar(held, &level);
     ok(hr == S_OK, "GetMasterVolumeLevelScalar on the volume held across the restart %#lx\n", hr);
 
+    hr = IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(enumerator, &watch.IMMNotificationClient_iface);
+    ok(hr == S_OK, "UnregisterEndpointNotificationCallback %#lx\n", hr);
+    CloseHandle(watch.event);
     IAudioEndpointVolume_Release(held);
     IMMDeviceEnumerator_Release(enumerator);
     CoUninitialize();

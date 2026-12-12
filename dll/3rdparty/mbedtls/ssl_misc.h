@@ -1033,6 +1033,11 @@ struct mbedtls_ssl_handshake_params {
     mbedtls_md_context_t fin_sha384;
 #endif
 #endif
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    mbedtls_md5_context fin_md5;
+    mbedtls_sha1_context fin_sha1;
+    mbedtls_ssl_protocol_version client_hello_version;
+#endif
 
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3)
     uint16_t offered_group_id; /* The NamedGroup value for the group
@@ -1907,6 +1912,28 @@ int mbedtls_ssl_get_key_exchange_md_tls1_2(mbedtls_ssl_context *ssl,
                                            mbedtls_md_type_t md_alg);
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+MBEDTLS_CHECK_RETURN_CRITICAL
+int mbedtls_ssl_get_key_exchange_md_tls1_0(mbedtls_ssl_context *ssl,
+                                           unsigned char *hash,
+                                           unsigned char *data, size_t data_len);
+
+static inline void mbedtls_ssl_legacy_sig_hash(mbedtls_pk_type_t pk_alg,
+                                               unsigned char *md5_sha1,
+                                               mbedtls_md_type_t *md_alg,
+                                               size_t *hashlen)
+{
+    if (pk_alg == MBEDTLS_PK_ECDSA || pk_alg == MBEDTLS_PK_ECKEY) {
+        memmove(md5_sha1, md5_sha1 + 16, 20);
+        *md_alg = MBEDTLS_MD_SHA1;
+        *hashlen = 20;
+    } else {
+        *md_alg = MBEDTLS_MD_NONE;
+        *hashlen = 36;
+    }
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
 #ifdef __cplusplus
 }
 #endif
@@ -2003,11 +2030,30 @@ static inline int mbedtls_ssl_conf_is_tls13_only(const mbedtls_ssl_config *conf)
 
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+#define MBEDTLS_SSL_VERSION_TLS12_FAMILY_MIN MBEDTLS_SSL_VERSION_TLS1_0
+#else
+#define MBEDTLS_SSL_VERSION_TLS12_FAMILY_MIN MBEDTLS_SSL_VERSION_TLS1_2
+#endif
+
+static inline int mbedtls_ssl_version_is_tls12_family(mbedtls_ssl_protocol_version tls_version)
+{
+    return tls_version >= MBEDTLS_SSL_VERSION_TLS12_FAMILY_MIN &&
+           tls_version <= MBEDTLS_SSL_VERSION_TLS1_2;
+}
+
+static inline int mbedtls_ssl_version_is_legacy(mbedtls_ssl_protocol_version tls_version)
+{
+    return tls_version >= MBEDTLS_SSL_VERSION_TLS12_FAMILY_MIN &&
+           tls_version < MBEDTLS_SSL_VERSION_TLS1_2;
+}
+
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
 static inline int mbedtls_ssl_conf_is_tls12_only(const mbedtls_ssl_config *conf)
 {
-    return conf->min_tls_version == MBEDTLS_SSL_VERSION_TLS1_2 &&
-           conf->max_tls_version == MBEDTLS_SSL_VERSION_TLS1_2;
+    return mbedtls_ssl_version_is_tls12_family(conf->min_tls_version) &&
+           mbedtls_ssl_version_is_tls12_family(conf->max_tls_version) &&
+           conf->min_tls_version <= conf->max_tls_version;
 }
 
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
@@ -2027,7 +2073,7 @@ static inline int mbedtls_ssl_conf_is_tls12_enabled(const mbedtls_ssl_config *co
 {
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
     return conf->min_tls_version <= MBEDTLS_SSL_VERSION_TLS1_2 &&
-           conf->max_tls_version >= MBEDTLS_SSL_VERSION_TLS1_2;
+           conf->max_tls_version >= MBEDTLS_SSL_VERSION_TLS12_FAMILY_MIN;
 #else
     ((void) conf);
     return 0;
@@ -2037,7 +2083,7 @@ static inline int mbedtls_ssl_conf_is_tls12_enabled(const mbedtls_ssl_config *co
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
 static inline int mbedtls_ssl_conf_is_hybrid_tls12_tls13(const mbedtls_ssl_config *conf)
 {
-    return conf->min_tls_version == MBEDTLS_SSL_VERSION_TLS1_2 &&
+    return mbedtls_ssl_version_is_tls12_family(conf->min_tls_version) &&
            conf->max_tls_version == MBEDTLS_SSL_VERSION_TLS1_3;
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 && MBEDTLS_SSL_PROTO_TLS1_3 */

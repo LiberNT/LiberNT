@@ -24,6 +24,12 @@ VIS_ComputeVisibleRegion(
       return NULL;
    }
 
+   /* Only the input desktop is on the screen, and only while the screen has a surface */
+   if (Wnd->head.rpdesk != gpdeskInputDesktop || ScreenDeviceContext == NULL)
+   {
+      return NULL;
+   }
+
    VisRgn = NULL;
 
    if (ClientArea)

@@ -5249,12 +5249,56 @@ D3DKMTCreateKeyedMutex(
     return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_CREATEKEYEDMUTEX, pData, sizeof(*pData), TRUE));
 }
 
+static NTSTATUS
+WddmBridgeCaptureRuntimeData(
+    _In_opt_ CONST VOID *UserBuffer,
+    _In_ UINT Size,
+    _Outptr_result_maybenull_ PVOID *Captured)
+{
+    SIZE_T CapturedSize;
+    NTSTATUS Status;
+
+    Status = WddmBridgeCaptureArray(UserBuffer, Size, sizeof(UCHAR), D3DKMT_BRIDGE_MAX_PRIVATE_BYTES, TRUE, FALSE, Captured, &CapturedSize);
+    ASSERT(!NT_SUCCESS(Status) || (*Captured == NULL) == (Size == 0));
+    return WddmBridgeRejectBadBuffer(Status);
+}
+
 NTSTATUS
 APIENTRY
 D3DKMTCreateKeyedMutex2(
     _Inout_ D3DKMT_CREATEKEYEDMUTEX2 *pData)
 {
-    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_CREATEKEYEDMUTEX2, pData, sizeof(*pData), TRUE));
+    D3DKMT_CREATEKEYEDMUTEX2 Captured;
+    PVOID UserPrivateData;
+    PVOID PrivateData = NULL;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    if (pData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(pData, sizeof(*pData)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    UserPrivateData = Captured.pPrivateRuntimeData;
+    Status = WddmBridgeCaptureRuntimeData(UserPrivateData, Captured.PrivateRuntimeDataSize, &PrivateData);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Captured.pPrivateRuntimeData = PrivateData;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_CREATEKEYEDMUTEX2, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    if (NT_SUCCESS(Status) && Information != sizeof(Captured))
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status))
+    {
+        Captured.pPrivateRuntimeData = UserPrivateData;
+        Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
+    }
+    return Status;
 }
 
 NTSTATUS
@@ -5270,7 +5314,40 @@ APIENTRY
 D3DKMTOpenKeyedMutex2(
     _Inout_ D3DKMT_OPENKEYEDMUTEX2 *pData)
 {
-    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_OPENKEYEDMUTEX2, pData, sizeof(*pData), TRUE));
+    D3DKMT_OPENKEYEDMUTEX2 Captured;
+    PVOID UserPrivateData;
+    PVOID PrivateData = NULL;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    if (pData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(pData, sizeof(*pData)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    UserPrivateData = Captured.pPrivateRuntimeData;
+    Status = WddmBridgeCaptureRuntimeData(UserPrivateData, Captured.PrivateRuntimeDataSize, &PrivateData);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
+    /* Windows reads the opener's data only for a mutex created without any, so an unreadable buffer is dxgkrnl's call. */
+    if (!NT_SUCCESS(Status))
+        PrivateData = NULL;
+
+    Captured.pPrivateRuntimeData = PrivateData;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENKEYEDMUTEX2, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    if (NT_SUCCESS(Status) && Information != sizeof(Captured))
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status))
+    {
+        Captured.pPrivateRuntimeData = UserPrivateData;
+        Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
+    }
+    return Status;
 }
 
 NTSTATUS
@@ -5379,9 +5456,24 @@ APIENTRY
 D3DKMTReleaseKeyedMutex2(
     _Inout_ D3DKMT_RELEASEKEYEDMUTEX2 *pData)
 {
+    D3DKMT_RELEASEKEYEDMUTEX2 Captured;
+    PVOID PrivateData = NULL;
+    NTSTATUS Status;
+
     if (pData == NULL)
         return STATUS_INVALID_PARAMETER;
-    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_RELEASEKEYEDMUTEX2, pData, sizeof(*pData), FALSE));
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeCaptureRuntimeData(Captured.pPrivateRuntimeData, Captured.PrivateRuntimeDataSize, &PrivateData);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Captured.pPrivateRuntimeData = PrivateData;
+    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_RELEASEKEYEDMUTEX2, &Captured, sizeof(Captured), NULL, 0);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    return Status;
 }
 
 

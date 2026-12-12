@@ -53,6 +53,9 @@ struct d3dx9_sprite
     IDirect3DStateBlock9 *stateblock;
     D3DXMATRIX transform;
     D3DXMATRIX view;
+    D3DXMATRIX world;
+    D3DXMATRIX world_view;
+    BOOL right_handed;
     DWORD flags;
     BOOL ready;
 
@@ -176,20 +179,44 @@ static HRESULT WINAPI d3dx9_sprite_SetTransform(ID3DXSprite *iface, const D3DXMA
     return D3D_OK;
 }
 
+static void sprite_set_world_view(struct d3dx9_sprite *sprite, const D3DXMATRIX *world,
+        const D3DXMATRIX *view, BOOL right_handed)
+{
+    if (world)
+        sprite->world = *world;
+    else
+        D3DXMatrixIdentity(&sprite->world);
+    if (view)
+        sprite->world_view = *view;
+    else
+        D3DXMatrixIdentity(&sprite->world_view);
+    sprite->right_handed = right_handed;
+}
+
 static HRESULT WINAPI d3dx9_sprite_SetWorldViewRH(ID3DXSprite *iface,
         const D3DXMATRIX *world, const D3DXMATRIX *view)
 {
-    FIXME("iface %p, world %p, view %p stub!\n", iface, world, view);
+    struct d3dx9_sprite *sprite = impl_from_ID3DXSprite(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, world %p, view %p.\n", iface, world, view);
+
+    /* TODO: use the world and view transforms for D3DXSPRITE_BILLBOARD and the depth sort flags. */
+    sprite_set_world_view(sprite, world, view, TRUE);
+
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_sprite_SetWorldViewLH(ID3DXSprite *iface,
         const D3DXMATRIX *world, const D3DXMATRIX *view)
 {
-    FIXME("iface %p, world %p, view %p stub!\n", iface, world, view);
+    struct d3dx9_sprite *sprite = impl_from_ID3DXSprite(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, world %p, view %p.\n", iface, world, view);
+
+    /* TODO: use the world and view transforms for D3DXSPRITE_BILLBOARD and the depth sort flags. */
+    sprite_set_world_view(sprite, world, view, FALSE);
+
+    return D3D_OK;
 }
 
 /* Helper function */
@@ -413,13 +440,9 @@ static HRESULT WINAPI d3dx9_sprite_Flush(ID3DXSprite *iface)
     if(!This->ready) return D3DERR_INVALIDCALL;
     if(!This->sprite_count) return D3D_OK;
 
-/* TODO: use of a vertex buffer here */
-#ifdef __REACTOS__
+    /* TODO: use a vertex buffer */
     if (!(vertices = malloc(sizeof(*vertices) * 6 * This->sprite_count)))
-        return D3DERR_INVALIDCALL;
-#else
-    vertices = malloc(sizeof(*vertices) * 6 * This->sprite_count);
-#endif
+        return E_OUTOFMEMORY;
 
     for(start=0;start<This->sprite_count;start+=count,count=0) {
         i=start;
@@ -595,6 +618,8 @@ HRESULT WINAPI D3DXCreateSprite(struct IDirect3DDevice9 *device, struct ID3DXSpr
 
     D3DXMatrixIdentity(&object->transform);
     D3DXMatrixIdentity(&object->view);
+    D3DXMatrixIdentity(&object->world);
+    D3DXMatrixIdentity(&object->world_view);
 
     IDirect3DDevice9_GetDeviceCaps(device, &caps);
     object->texfilter_caps=caps.TextureFilterCaps;

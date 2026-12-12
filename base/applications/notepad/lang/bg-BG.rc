@@ -106,18 +106,6 @@ BEGIN
     PUSHBUTTON "P&rinter...", psh3, 310, 170, 50, 14
 END
 
-/* Dialog 'Encoding' */
-DIALOG_ENCODING DIALOGEX 0, 0, 256, 44
-STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Знаков набор"
-BEGIN
-    COMBOBOX ID_ENCODING, 124, 0, 125, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Знаков набор:", 0x155, 65, 2, 60, 12
-    COMBOBOX ID_EOLN, 124, 18, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Знак за нов ред:", 0x156, 65, 20, 60, 12
-END
-
 /* Dialog 'Go To' */
 DIALOG_GOTO DIALOGEX 0, 0, 165, 50
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
@@ -172,6 +160,8 @@ BEGIN
     STRING_CRLF "Уьиндоуьс (CR + LF)"
     STRING_LF "Юникс (LF)"
     STRING_CR "Мак (CR)"
+    STRING_ENCODING_LABEL "Знаков набор:"
+    STRING_EOLN_LABEL "Знак за нов ред:"
     STRING_LINE_COLUMN "Ред %d, стълб %d"
     STRING_PRINTERROR "Cannot print the file '%s'.\n\nMake sure that the printer is turned on and is configured properly."
     STRING_DEFAULTFONT "Lucida Console"

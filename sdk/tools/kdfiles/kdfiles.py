@@ -14,6 +14,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 
 PACKET_LEADER = b'0000'
 PACKET_TYPE_KD_FILE_IO = 11
@@ -135,6 +136,7 @@ class Demux:
         self.write_target = write_target
         self.write_text = write_text
         self.buffer = b''
+        self.requested = False
 
     def feed(self, data):
         self.buffer += data
@@ -164,6 +166,7 @@ class Demux:
                 self.buffer = self.buffer[1:]
                 continue
             self.buffer = self.buffer[end:]
+            self.requested = True
             self.write_target(packet(self.server.handle(body[:FILE_IO_SIZE], body[FILE_IO_SIZE:]), packet_id))
 
 
@@ -213,6 +216,7 @@ def main():
     source, sink, connection = connect(args.connection)
     demux = Demux(Server(entries, log, args.verbose), lambda data: os.write(sink, data), write_text)
     inputs = [source, sys.stdin.fileno()]
+    announced = 0.0
     while True:
         ready, _, _ = select.select(inputs, [], [])
         if source in ready:
@@ -220,6 +224,10 @@ def main():
             if not data:
                 break
             demux.feed(data)
+            # The target asks only a line that has sent it something; a NUL is dropped by its prompt
+            if not demux.requested and time.monotonic() - announced >= 1.0:
+                announced = time.monotonic()
+                os.write(sink, b'\0')
         if sys.stdin.fileno() in ready:
             data = os.read(sys.stdin.fileno(), 4096)
             if data:

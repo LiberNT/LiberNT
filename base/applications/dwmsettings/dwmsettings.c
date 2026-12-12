@@ -75,12 +75,12 @@ DwmSettingsCheckControls(HWND Dialog, const DWM_SETTINGS_UI_STATE *State)
 static void
 DwmSettingsNotify(HWND Dialog, const DWM_SETTINGS_UI_STATE *State, BOOL Reload)
 {
-    HWND Compositor = FindWindowExW(HWND_MESSAGE, NULL, DWM_SETTINGS_CLASS, NULL);
+    HWND Compositor = FindWindowW(DWM_SETTINGS_CLASS, NULL);
     DWORD_PTR Reply = 0;
     UINT String;
 
-    /* Message-only windows do not receive HWND_BROADCAST. Registry handles
-     * are already closed before this bounded call into the render thread. */
+    /* Registry handles are already closed before this bounded call into the
+     * render thread. */
     if (Compositor == NULL ||
         !SendMessageTimeoutW(Compositor, Reload ? WM_SETTINGCHANGE : DWM_SETTINGS_QUERY, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &Reply) ||
         (Reply & 0xffff0000u) != DWM_SETTINGS_REPLY)

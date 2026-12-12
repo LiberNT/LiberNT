@@ -82,6 +82,7 @@ struct console_window
     BOOL              title_pending;
     BOOL              size_from_window;
     BOOL              in_size_move;
+    DWORD             last_update;
 #endif
 };
 
@@ -697,6 +698,9 @@ static void update_window( struct console *console )
     RECT r;
 
     console->window->update_state = UPDATE_BUSY;
+#ifdef __REACTOS__
+    console->window->last_update = GetTickCount();
+#endif
 
     if (console->window->sb_width != console->active->width ||
         console->window->sb_height != console->active->height ||
@@ -3262,9 +3266,17 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
 void update_window_config( struct console *console, BOOL delay )
 {
+#ifdef __REACTOS__
+    /* One 60 Hz frame: Windows 11 shows continuous output within every 50 ms */
+    const int delay_timeout = 16;
+#else
     const int delay_timeout = 50;
+#endif
 
     if (!console->window || console->window->update_state != UPDATE_NONE) return;
+#ifdef __REACTOS__
+    if (delay && GetTickCount() - console->window->last_update >= delay_timeout) delay = FALSE;
+#endif
     console->window->update_state = UPDATE_PENDING;
     if (delay)
         SetTimer( console->win, 1, delay_timeout, NULL );

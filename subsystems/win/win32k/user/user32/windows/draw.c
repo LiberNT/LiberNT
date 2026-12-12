@@ -1578,29 +1578,27 @@ FlashWindow(HWND hWnd, BOOL bInvert)
 INT WINAPI
 FillRect(HDC hDC, CONST RECT *lprc, HBRUSH hbr)
 {
-    BOOL Ret;
-    HBRUSH prevhbr = NULL;
+    PATRECT PatRect;
 
-    /* Select brush if specified */
-    if (hbr)
+    if (!hbr)
     {
-        /* Handle system colors */
-        if (hbr <= (HBRUSH)(COLOR_MENUBAR + 1))
-            hbr = GetSysColorBrush(PtrToUlong(hbr) - 1);
-
-        prevhbr = SelectObject(hDC, hbr);
-        if (prevhbr == NULL)
-            return (INT)FALSE;
+        return (INT)PatBlt(hDC, lprc->left, lprc->top, lprc->right - lprc->left,
+                           lprc->bottom - lprc->top, PATCOPY);
     }
 
-    Ret = PatBlt(hDC, lprc->left, lprc->top, lprc->right - lprc->left,
-                 lprc->bottom - lprc->top, PATCOPY);
+    /* Handle system colors */
+    if (hbr <= (HBRUSH)(COLOR_MENUBAR + 1))
+        hbr = GetSysColorBrush(PtrToUlong(hbr) - 1);
 
-    /* Select old brush */
-    if (prevhbr)
-        SelectObject(hDC, prevhbr);
+    if (GetObjectType(hbr) != OBJ_BRUSH)
+        return (INT)FALSE;
 
-    return (INT)Ret;
+    PatRect.r.left = lprc->left;
+    PatRect.r.top = lprc->top;
+    PatRect.r.right = lprc->right - lprc->left;
+    PatRect.r.bottom = lprc->bottom - lprc->top;
+    PatRect.hBrush = hbr;
+    return (INT)PolyPatBlt(hDC, PATCOPY, &PatRect, 1, 0);
 }
 
 /*

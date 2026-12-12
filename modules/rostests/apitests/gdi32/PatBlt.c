@@ -153,6 +153,28 @@ void Test_BrushOrigin()
     ok_long(gpulTargetBits[18], 0);
 }
 
+void Test_FillRectDcBrush()
+{
+    RECT rc = {0, 0, 2, 1};
+    HGDIOBJ hOldBrush = SelectObject(hdcTarget, GetStockObject(WHITE_BRUSH));
+
+    gpulTargetBits[0] = 0;
+    gpulTargetBits[1] = 0;
+    SetDCBrushColor(hdcTarget, RGB(255, 0, 255));
+    ok_int(FillRect(hdcTarget, &rc, GetStockObject(DC_BRUSH)), TRUE);
+    GdiFlush();
+    ok_long(gpulTargetBits[0], 0xff00ff);
+    ok_long(gpulTargetBits[1], 0xff00ff);
+
+    SetDCBrushColor(hdcTarget, RGB(0, 0, 255));
+    ok_int(FillRect(hdcTarget, &rc, GetStockObject(DC_BRUSH)), TRUE);
+    GdiFlush();
+    ok_long(gpulTargetBits[0], 0x0000ff);
+    ok(GetCurrentObject(hdcTarget, OBJ_BRUSH) == GetStockObject(WHITE_BRUSH), "FillRect selected the DC brush\n");
+
+    SelectObject(hdcTarget, hOldBrush);
+}
+
 START_TEST(PatBlt)
 {
     BITMAPINFO bmi;
@@ -196,4 +218,6 @@ START_TEST(PatBlt)
     Test_PatBlt_Params();
 
     Test_BrushOrigin();
+
+    Test_FillRectDcBrush();
 }

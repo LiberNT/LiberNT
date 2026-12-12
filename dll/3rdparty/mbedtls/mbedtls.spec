@@ -72,6 +72,7 @@
 @ cdecl mbedtls_pk_setup(ptr ptr)
 @ cdecl mbedtls_pk_info_from_type(long)
 @ cdecl mbedtls_pk_get_type(ptr)
+@ cdecl mbedtls_pk_setup_rsa_alt(ptr ptr ptr ptr ptr)
 @ cdecl mbedtls_rsa_import_raw(ptr ptr long ptr long ptr long ptr long ptr long)
 @ cdecl mbedtls_rsa_complete(ptr)
 @ cdecl mbedtls_ssl_conf_sig_algs(ptr ptr)

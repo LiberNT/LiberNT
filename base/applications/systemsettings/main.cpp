@@ -250,10 +250,14 @@ protected:
     {
         WCHAR cue[64];
 
-        m_SmallIcon = CreateGlyphIcon(L"settings_20_regular", GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
-                                      m_Theme.Colors().Accent);
-        m_BigIcon = CreateGlyphIcon(L"settings_24_regular", GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
-                                    m_Theme.Colors().Accent);
+        SetPropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
+
+        m_SmallIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                        GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
+                                        GetSystemMetricsForDpi(SM_CYSMICON, m_Theme.Dpi()), 0);
+        m_BigIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                      GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
+                                      GetSystemMetricsForDpi(SM_CYICON, m_Theme.Dpi()), 0);
         SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)m_SmallIcon);
         SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)m_BigIcon);
 
@@ -692,6 +696,7 @@ protected:
                 return result;
             }
             case WM_DESTROY:
+                RemovePropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
                 if (m_AddressNotify)
                     CancelMibChangeNotify2(m_AddressNotify);
                 if (m_InterfaceNotify)
@@ -1684,14 +1689,13 @@ private:
             pill.bottom -= m_Theme.Scale(2);
             pill.right -= m_Theme.Scale(4);
             if (selected || hot)
-                FillRoundSmooth(hdc, pill, m_Theme.ScaleF(6.0f), GlassTint(selected ? 26 : 13));
+                FillRoundGlass(hdc, pill, m_Theme.ScaleF(6.0f), Glass(GlassTone::Text), selected ? 24 : 13);
             ImageList_Draw(m_NavImages, data.iImage, hdc, pill.left + m_Theme.Scale(14), (rc.top + rc.bottom - size) / 2,
                            ILD_TRANSPARENT);
             label = pill;
             label.left += m_Theme.Scale(46);
-            SetBkMode(hdc, TRANSPARENT);
-            DrawLabel(hdc, title, label, GlassFont(TextStyle::Body), Glass(GlassTone::Text),
-                     DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+            canvas.Text(title, label, GlassFont(TextStyle::Body), Glass(GlassTone::Text),
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             if ((draw->nmcd.uItemState & CDIS_FOCUS) && GetFocus() == m_NavTree &&
                 !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
                 DrawFocusRect(hdc, &pill);
@@ -2338,6 +2342,28 @@ DumpSettingRows(VOID)
     return 0;
 }
 
+static int
+DumpDefaultApp(LPCWSTR name, bool set)
+{
+    DumpHost host;
+    PageBuilder page(&host, name, false);
+
+    BuildDefaultApp(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            if (set && row.Kind == RowKind::Button && row.Invoke)
+                row.Invoke(0);
+            OutputDebugStringW(Printf(L"SETDUMP: defaultapp | %s | %s | %s | %s\r\n", group.Title.c_str(),
+                                      row.Title.c_str(), row.Detail.c_str(), row.Value.c_str()).c_str());
+        }
+    }
+    OutputDebugStringW(Printf(L"SETDUMP: defaultapp title | %s\r\n", page.Title.c_str()).c_str());
+    OutputDebugStringW(L"SETDUMP: DONE\r\n");
+    return 0;
+}
+
 int WINAPI
 wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd)
 {
@@ -2363,6 +2389,12 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = DumpSettingRows();
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"default-app") && argc >= 4)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
             CoUninitialize();
         }
         else

@@ -5654,6 +5654,151 @@ GpStatus WINGDIPAPI GdipGetImageEncoders(UINT numEncoders, UINT size, ImageCodec
     return Ok;
 }
 
+#ifdef __REACTOS__
+struct encoder_parameter_desc
+{
+    const GUID *guid;
+    ULONG type;
+    ULONG count;
+    const LONG *values;
+};
+
+static const LONG jpeg_transformations[] = { 13, 14, 15, 16, 17 };
+static const LONG jpeg_quality[] = { 0, 100 };
+static const LONG multi_frame[] = { EncoderValueMultiFrame };
+static const LONG tiff_compressions[] = { 2, 3, 5, 4, 6 };
+static const LONG tiff_depths[] = { 1, 4, 8, 24, 32 };
+static const LONG tiff_cmyk[] = { 1 };
+
+static const struct encoder_parameter_desc jpeg_parameters[] =
+{
+    { &EncoderTransformation, EncoderParameterValueTypeLong, 5, jpeg_transformations },
+    { &EncoderQuality, EncoderParameterValueTypeLongRange, 1, jpeg_quality },
+    { &EncoderLuminanceTable, EncoderParameterValueTypeShort, 0, NULL },
+    { &EncoderChrominanceTable, EncoderParameterValueTypeShort, 0, NULL },
+    { &EncoderImageItems, EncoderParameterValueTypePointer, 0, NULL },
+};
+
+static const struct encoder_parameter_desc gif_parameters[] =
+{
+    { &EncoderImageItems, EncoderParameterValueTypePointer, 0, NULL },
+    { &EncoderSaveFlag, EncoderParameterValueTypeLong, 1, multi_frame },
+};
+
+static const struct encoder_parameter_desc tiff_parameters[] =
+{
+    { &EncoderCompression, EncoderParameterValueTypeLong, 5, tiff_compressions },
+    { &EncoderColorDepth, EncoderParameterValueTypeLong, 5, tiff_depths },
+    { &EncoderSaveFlag, EncoderParameterValueTypeLong, 1, multi_frame },
+    { &EncoderSaveAsCMYK, EncoderParameterValueTypeLong, 1, tiff_cmyk },
+};
+
+static const struct encoder_parameter_desc png_parameters[] =
+{
+    { &EncoderImageItems, EncoderParameterValueTypePointer, 0, NULL },
+};
+
+static GpStatus get_encoder_parameters(GDIPCONST CLSID *clsid, const struct encoder_parameter_desc **descs,
+                                       UINT *count, UINT *size)
+{
+    const GUID *format = NULL;
+    UINT i;
+
+    for (i = 0; i < NUM_CODECS; i++)
+    {
+        if ((codecs[i].info.Flags & ImageCodecFlagsEncoder) && IsEqualCLSID(clsid, &codecs[i].info.Clsid))
+            format = &codecs[i].info.FormatID;
+    }
+    if (!format)
+        return FileNotFound;
+    if (IsEqualGUID(format, &ImageFormatJPEG))
+    {
+        *descs = jpeg_parameters;
+        *count = ARRAY_SIZE(jpeg_parameters);
+    }
+    else if (IsEqualGUID(format, &ImageFormatGIF))
+    {
+        *descs = gif_parameters;
+        *count = ARRAY_SIZE(gif_parameters);
+    }
+    else if (IsEqualGUID(format, &ImageFormatTIFF))
+    {
+        *descs = tiff_parameters;
+        *count = ARRAY_SIZE(tiff_parameters);
+    }
+    else if (IsEqualGUID(format, &ImageFormatPNG))
+    {
+        *descs = png_parameters;
+        *count = ARRAY_SIZE(png_parameters);
+    }
+    else
+    {
+        return NotImplemented;
+    }
+    *size = FIELD_OFFSET(EncoderParameters, Parameter[*count]);
+    for (i = 0; i < *count; i++)
+        *size += (*descs)[i].count * ((*descs)[i].type == EncoderParameterValueTypeLongRange ? 2 : 1) * sizeof(LONG);
+    *size = (*size + sizeof(void *) - 1) & ~(UINT)(sizeof(void *) - 1);
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipGetEncoderParameterListSize(GpImage *image,
+    GDIPCONST CLSID* clsidEncoder, UINT *size)
+{
+    const struct encoder_parameter_desc *descs;
+    UINT count, needed;
+    GpStatus status;
+
+    TRACE("(%p,%s,%p)\n", image, debugstr_guid(clsidEncoder), size);
+
+    if (!image || !clsidEncoder)
+        return InvalidParameter;
+    status = get_encoder_parameters(clsidEncoder, &descs, &count, &needed);
+    if (status == FileNotFound)
+        return status;
+    if (!size)
+        return InvalidParameter;
+    *size = status == Ok ? needed : 0;
+    return status;
+}
+
+GpStatus WINGDIPAPI GdipGetEncoderParameterList(GpImage *image, GDIPCONST CLSID *clsidEncoder, UINT size,
+                                                EncoderParameters *buffer)
+{
+    const struct encoder_parameter_desc *descs;
+    UINT count, needed, i, bytes;
+    BYTE *values;
+    GpStatus status;
+
+    TRACE("(%p,%s,%u,%p)\n", image, debugstr_guid(clsidEncoder), size, buffer);
+
+    if (!image || !clsidEncoder)
+        return InvalidParameter;
+    status = get_encoder_parameters(clsidEncoder, &descs, &count, &needed);
+    if (status != Ok)
+        return status;
+    if (!buffer || size != needed)
+        return InvalidParameter;
+    buffer->Count = count;
+    values = (BYTE *)&buffer->Parameter[count];
+    for (i = 0; i < count; i++)
+    {
+        buffer->Parameter[i].Guid = *descs[i].guid;
+        buffer->Parameter[i].NumberOfValues = descs[i].count;
+        buffer->Parameter[i].Type = descs[i].type;
+        if (!descs[i].count)
+        {
+            buffer->Parameter[i].Value = NULL;
+            continue;
+        }
+        bytes = descs[i].count * (descs[i].type == EncoderParameterValueTypeLongRange ? 2 : 1) * sizeof(LONG);
+        memcpy(values, descs[i].values, bytes);
+        buffer->Parameter[i].Value = values;
+        values += bytes;
+    }
+    return Ok;
+}
+#else
 GpStatus WINGDIPAPI GdipGetEncoderParameterListSize(GpImage *image,
     GDIPCONST CLSID* clsidEncoder, UINT *size)
 {
@@ -5668,6 +5813,8 @@ GpStatus WINGDIPAPI GdipGetEncoderParameterListSize(GpImage *image,
 
     return NotImplemented;
 }
+
+#endif
 
 static PixelFormat get_16bpp_format(HBITMAP hbm)
 {

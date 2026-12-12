@@ -4,6 +4,7 @@
 extern void func_DiskImageWmi(void);
 extern void func_IsoMount(void);
 extern void func_IsoScsi(void);
+extern void func_NtfsLogMount(void);
 extern void func_ShellImageEvents(void);
 extern void func_ShellMount(void);
 extern void func_SentProbeChild(void);
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
     { "DiskImageWmi", func_DiskImageWmi },
     { "IsoMount", func_IsoMount },
     { "IsoScsi", func_IsoScsi },
+    { "NtfsLogMount", func_NtfsLogMount },
     { "ShellImageEvents", func_ShellImageEvents },
     { "ShellMount", func_ShellMount },
     { "SentProbeChild", func_SentProbeChild },

@@ -480,6 +480,20 @@ RawInputNextHandle(VOID)
     return (HRAWINPUT)(ULONG_PTR)(ULONG)Sequence;
 }
 
+/* Without a foreground window, input that follows the keyboard focus goes to the focus of the process on the input desktop */
+static PWND
+RawInputFocusOnInputDesktop(PPROCESSINFO ppi)
+{
+    PTHREADINFO pti;
+
+    for (pti = ppi->ptiList; pti; pti = pti->ptiSibling)
+    {
+        if (pti->rpdesk == gpdeskInputDesktop && pti->MessageQueue && pti->MessageQueue->spwndFocus)
+            return pti->MessageQueue->spwndFocus;
+    }
+    return NULL;
+}
+
 static VOID
 RawInputDispatch(const RAWINPUT *Template, USHORT UsagePage, USHORT Usage, ULONG_PTR ExtraInfo, BOOL bInjected, DWORD dwTime)
 {
@@ -494,13 +508,11 @@ RawInputDispatch(const RAWINPUT *Template, USHORT UsagePage, USHORT Usage, ULONG
     MSG Msg;
 
     pqFocus = IntGetFocusMessageQueue();
-    if (!pqFocus)
+    pwndForeground = pqFocus ? (pqFocus->spwndFocus ? pqFocus->spwndFocus : pqFocus->spwndActive) : NULL;
+    if (pqFocus && !pwndForeground)
         return;
-    pwndForeground = pqFocus->spwndFocus ? pqFocus->spwndFocus : pqFocus->spwndActive;
-    if (!pwndForeground)
-        return;
-    ppiForeground = pwndForeground->head.pti->ppi;
-    bForegroundRegistered = RawInputFindRegistration(ppiForeground, UsagePage, Usage) != NULL;
+    ppiForeground = pwndForeground ? pwndForeground->head.pti->ppi : NULL;
+    bForegroundRegistered = ppiForeground && RawInputFindRegistration(ppiForeground, UsagePage, Usage) != NULL;
 
     if (Template->header.dwType == RIM_TYPEMOUSE)
         Source.deviceType = IMDT_MOUSE;
@@ -522,6 +534,11 @@ RawInputDispatch(const RAWINPUT *Template, USHORT UsagePage, USHORT Usage, ULONG
         {
             wParam = RIM_INPUT;
             pwnd = Device->hwndTarget ? ValidateHwndNoErr(Device->hwndTarget) : pqFocus->spwndFocus;
+        }
+        else if (!pqFocus && !Device->hwndTarget)
+        {
+            wParam = RIM_INPUT;
+            pwnd = RawInputFocusOnInputDesktop(ppi);
         }
         else
         {
@@ -720,6 +737,8 @@ RawInputGetHidTargets(PRAWINPUT_HID_TARGET Targets, ULONG MaxTargets)
         Targets[Count].Path.MaximumLength = Device->Path.MaximumLength;
         Targets[Count].hDevice = UserHMGetHandle(Device);
         Targets[Count].ReportLength = Device->InputLength;
+        Targets[Count].UsagePage = Device->Info.hid.usUsagePage;
+        Targets[Count].Usage = Device->Info.hid.usUsage;
         Count++;
     }
     return Count;
@@ -978,13 +997,14 @@ NtUserGetRegisteredRawInputDevices(
         }
 
         Count = ppi->cRawInputDevices;
-        *puiNumDevices = Count;
         if (!pRawInputDevices)
         {
+            *puiNumDevices = Count;
             Ret = 0;
         }
         else if (Capacity < Count)
         {
+            *puiNumDevices = Count;
             EngSetLastError(ERROR_INSUFFICIENT_BUFFER);
         }
         else
@@ -1140,7 +1160,8 @@ NtUserGetRawInputDeviceInfo(
             ProbeForWrite(pData, cbCopy, 1);
             RtlCopyMemory(pData, pSource, cbCopy);
         }
-        *pcbSize = Len;
+        if (!pData || cbData < Len)
+            *pcbSize = Len;
 
         if (!pData)
             Ret = 0;

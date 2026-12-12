@@ -14,16 +14,21 @@
 extern HINSTANCE g_hInst;
 
 
+class CLangBarItemMgr;
+class CLangBarItemSinkProxy;
+
 struct LangBarItemEntry
 {
     ITfLangBarItem *item;
     TF_LANGBARITEMINFO info;
+    CLangBarItemSinkProxy *proxy;
+    DWORD sourceCookie;
 };
 
 class CLangBarItemSinkProxy final : public ITfLangBarItemSink
 {
 public:
-    CLangBarItemSinkProxy(ITfLangBarItemSink *pTarget) : m_cRefs(1), m_pTarget(pTarget) { m_pTarget->AddRef(); }
+    CLangBarItemSinkProxy(CLangBarItemMgr *pMgr, ITfLangBarItem *pItem) : m_cRefs(1), m_pMgr(pMgr), m_pItem(pItem) { }
 
     STDMETHODIMP QueryInterface(REFIID riid, void **ppvObj) override
     {
@@ -49,32 +54,25 @@ public:
         }
         return refs;
     }
-    STDMETHODIMP OnUpdate(DWORD dwFlags) override
-    {
-        return m_pTarget ? m_pTarget->OnUpdate(dwFlags) : S_OK;
-    }
+    STDMETHODIMP OnUpdate(DWORD dwFlags) override;
 
     void Disconnect()
     {
-        if (m_pTarget)
-        {
-            m_pTarget->Release();
-            m_pTarget = NULL;
-        }
+        m_pMgr = NULL;
+        m_pItem = NULL;
     }
 
 private:
     LONG m_cRefs;
-    ITfLangBarItemSink *m_pTarget;
+    CLangBarItemMgr *m_pMgr;
+    ITfLangBarItem *m_pItem;
 };
 
 struct LangBarItemSinkEntry
 {
     DWORD cookie;
     ITfLangBarItem *item;
-    ITfSource *source;
-    DWORD sourceCookie;
-    CLangBarItemSinkProxy *proxy;
+    ITfLangBarItemSink *sink;
 };
 
 class CEnumLangBarItems final : public IEnumTfLangBarItems
@@ -712,7 +710,7 @@ class CLangBarItemMgr final : public ITfLangBarItemMgr
 {
 public:
     CLangBarItemMgr()
-        : m_refs(1), m_items(NULL), m_cItems(0), m_sinks(NULL), m_cSinks(0), m_nextCookie(1)
+        : m_refs(1), m_items(NULL), m_cItems(0), m_sinks(NULL), m_cSinks(0)
         , m_dwThreadId(GetCurrentThreadId()), m_pNext(NULL), m_pIndicator(NULL)
     {
     }
@@ -822,6 +820,8 @@ public:
         m_items = items;
         m_items[m_cItems].item = punk;
         m_items[m_cItems].info = info;
+        m_items[m_cItems].proxy = NULL;
+        m_items[m_cItems].sourceCookie = 0;
         punk->AddRef();
         ++m_cItems;
         if (info.guidItem == GUID_LBI_INPUTMODE && !m_pIndicator)
@@ -855,6 +855,7 @@ public:
                 m_pIndicator = NULL;
             }
             ReleaseItemSinks(punk);
+            ReleaseItemProxy(&m_items[i]);
             m_items[i].item->Release();
             MoveMemory(&m_items[i], &m_items[i + 1], (m_cItems - i - 1) * sizeof(*m_items));
             --m_cItems;
@@ -871,11 +872,54 @@ public:
         LONG index = Find(rguidItem);
         if (index < 0)
             return E_FAIL;
-        ITfSource *source = NULL;
-        HRESULT hr = m_items[index].item->QueryInterface(IID_ITfSource, (void **)&source);
+        HRESULT hr = AdviseItemProxy(&m_items[index]);
         if (FAILED(hr))
             return hr;
-        CLangBarItemSinkProxy *proxy = new(cicNoThrow) CLangBarItemSinkProxy(punk);
+        LangBarItemSinkEntry *sinks =
+            static_cast<LangBarItemSinkEntry *>(cicMemReAlloc(m_sinks, (m_cSinks + 1) * sizeof(*sinks)));
+        if (!sinks)
+            return E_OUTOFMEMORY;
+        m_sinks = sinks;
+        DWORD cookie = 1;
+        while (FindSink(cookie) >= 0)
+            ++cookie;
+        m_sinks[m_cSinks].cookie = cookie;
+        m_sinks[m_cSinks].item = m_items[index].item;
+        m_sinks[m_cSinks].sink = punk;
+        punk->AddRef();
+        *pdwCookie = cookie;
+        ++m_cSinks;
+        return S_OK;
+    }
+
+    STDMETHODIMP UnadviseItemSink(DWORD dwCookie) override
+    {
+        LONG index = FindSink(dwCookie);
+        if (index < 0)
+            return E_FAIL;
+        ReleaseSinkAt((ULONG)index);
+        return S_OK;
+    }
+
+    LONG FindSink(DWORD dwCookie) const
+    {
+        for (ULONG i = 0; i < m_cSinks; ++i)
+        {
+            if (dwCookie && m_sinks[i].cookie == dwCookie)
+                return (LONG)i;
+        }
+        return -1;
+    }
+
+    HRESULT AdviseItemProxy(LangBarItemEntry *pEntry)
+    {
+        if (pEntry->proxy)
+            return S_OK;
+        ITfSource *source = NULL;
+        HRESULT hr = pEntry->item->QueryInterface(IID_ITfSource, (void **)&source);
+        if (FAILED(hr))
+            return hr;
+        CLangBarItemSinkProxy *proxy = new(cicNoThrow) CLangBarItemSinkProxy(this, pEntry->item);
         if (!proxy)
         {
             source->Release();
@@ -883,52 +927,67 @@ public:
         }
         DWORD sourceCookie = 0;
         hr = source->AdviseSink(IID_ITfLangBarItemSink, static_cast<ITfLangBarItemSink *>(proxy), &sourceCookie);
+        source->Release();
         if (FAILED(hr))
         {
+            proxy->Disconnect();
             proxy->Release();
-            source->Release();
             return hr;
         }
-        LangBarItemSinkEntry *sinks =
-            static_cast<LangBarItemSinkEntry *>(cicMemReAlloc(m_sinks, (m_cSinks + 1) * sizeof(*sinks)));
-        if (!sinks)
-        {
-            source->UnadviseSink(sourceCookie);
-            proxy->Release();
-            source->Release();
-            return E_OUTOFMEMORY;
-        }
-        m_sinks = sinks;
-        m_sinks[m_cSinks].cookie = m_nextCookie++;
-        m_sinks[m_cSinks].item = m_items[index].item;
-        m_sinks[m_cSinks].proxy = proxy;
-        m_sinks[m_cSinks].source = source;
-        m_sinks[m_cSinks].sourceCookie = sourceCookie;
-        *pdwCookie = m_sinks[m_cSinks].cookie;
-        ++m_cSinks;
+        pEntry->proxy = proxy;
+        pEntry->sourceCookie = sourceCookie;
         return S_OK;
     }
 
-    STDMETHODIMP UnadviseItemSink(DWORD dwCookie) override
+    void ReleaseItemProxy(LangBarItemEntry *pEntry)
     {
+        if (!pEntry->proxy)
+            return;
+        ITfSource *source = NULL;
+        if (SUCCEEDED(pEntry->item->QueryInterface(IID_ITfSource, (void **)&source)))
+        {
+            source->UnadviseSink(pEntry->sourceCookie);
+            source->Release();
+        }
+        pEntry->proxy->Disconnect();
+        pEntry->proxy->Release();
+        pEntry->proxy = NULL;
+        pEntry->sourceCookie = 0;
+    }
+
+    HRESULT DispatchUpdate(ITfLangBarItem *item, DWORD dwFlags)
+    {
+        ITfLangBarItemSink **targets;
+        ULONG cTargets = 0;
+
+        if (!m_cSinks)
+            return S_OK;
+        targets = static_cast<ITfLangBarItemSink **>(cicMemAlloc(m_cSinks * sizeof(*targets)));
+        if (!targets)
+            return E_OUTOFMEMORY;
         for (ULONG i = 0; i < m_cSinks; ++i)
         {
-            if (!dwCookie || m_sinks[i].cookie != dwCookie)
+            if (m_sinks[i].item != item)
                 continue;
-            m_sinks[i].proxy->Disconnect();
-            m_sinks[i].cookie = 0;
-            return S_OK;
+            targets[cTargets] = m_sinks[i].sink;
+            targets[cTargets]->AddRef();
+            ++cTargets;
         }
-        return CONNECT_E_NOCONNECTION;
+        for (ULONG i = 0; i < cTargets; ++i)
+        {
+            targets[i]->OnUpdate(dwFlags);
+            targets[i]->Release();
+        }
+        cicMemFree(targets);
+        return S_OK;
     }
 
     void ReleaseSinkAt(ULONG i)
     {
-        m_sinks[i].source->UnadviseSink(m_sinks[i].sourceCookie);
-        m_sinks[i].source->Release();
-        m_sinks[i].proxy->Release();
+        ITfLangBarItemSink *sink = m_sinks[i].sink;
         MoveMemory(&m_sinks[i], &m_sinks[i + 1], (m_cSinks - i - 1) * sizeof(*m_sinks));
         --m_cSinks;
+        sink->Release();
     }
 
     void ReleaseItemSinks(ITfLangBarItem *item)
@@ -1026,7 +1085,10 @@ private:
             ReleaseSinkAt(m_cSinks - 1);
         cicMemFree(m_sinks);
         for (ULONG i = 0; i < m_cItems; ++i)
+        {
+            ReleaseItemProxy(&m_items[i]);
             m_items[i].item->Release();
+        }
         cicMemFree(m_items);
     }
 
@@ -1055,11 +1117,15 @@ private:
     ULONG m_cItems;
     LangBarItemSinkEntry *m_sinks;
     ULONG m_cSinks;
-    DWORD m_nextCookie;
     DWORD m_dwThreadId;
     CLangBarItemMgr *m_pNext;
     CTipInputModeIndicator *m_pIndicator;
 };
+
+STDMETHODIMP CLangBarItemSinkProxy::OnUpdate(DWORD dwFlags)
+{
+    return m_pMgr ? m_pMgr->DispatchUpdate(m_pItem, dwFlags) : S_OK;
+}
 
 EXTERN_C
 HRESULT LangBarItemMgr_Constructor(ITfLangBarItemMgr **ppOut)

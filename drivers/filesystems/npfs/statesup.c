@@ -207,6 +207,7 @@ NpSetListeningPipeState(IN PNP_CCB Ccb,
                 if (!NT_SUCCESS(Status)) return Status;
             }
 
+            ASSERT(ExIsResourceAcquiredExclusiveLite(&NpVcb->Lock));
             RemoveEntryList(&Ccb->CcbEntry);
             InsertTailList(&Ccb->Fcb->CcbList, &Ccb->CcbEntry);
 

@@ -1,3 +1,4 @@
+include(${REACTOS_SOURCE_DIR}/submodules/ffmpeg.cmake)
 
 add_subdirectory(3rdparty)
 add_subdirectory(appcompat)

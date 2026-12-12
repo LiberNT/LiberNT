@@ -1,8 +1,50 @@
-diff --git a/loader/loader_windows.c b/loader/loader_windows.c
-index e4d617a..e9cbdb4 100644
 --- a/loader/loader_windows.c
 +++ b/loader/loader_windows.c
-@@ -452,5 +452,18 @@ VkResult windows_get_registry_files(const struct loader_instance *inst, char *lo
+@@ -171,14 +171,39 @@
+     }
+ 
+     for (char *curr_filename = json_path; curr_filename[0] != '\0'; curr_filename += strlen(curr_filename) + 1) {
++        const char *resolved_filename = curr_filename;
++#ifdef __REACTOS__
++        /* LiberNT adapter manifest expansion */
++        char expanded_filename[2048];
++        if (strchr(curr_filename, '%') != NULL) {
++            DWORD expanded_size = ExpandEnvironmentStringsA(curr_filename, expanded_filename, sizeof(expanded_filename));
++            if (expanded_size > 0 && expanded_size <= sizeof(expanded_filename)) {
++                resolved_filename = expanded_filename;
++            }
++        }
++#endif
+         size_t cur_len = strlen(*reg_data);
++        size_t add_len = strlen(resolved_filename);
++        if (cur_len + add_len + 2 > *total_size) {
++            DWORD new_size = *total_size * 2;
++            while (cur_len + add_len + 2 > new_size) {
++                new_size *= 2;
++            }
++            void *new_ptr = loader_instance_heap_realloc(inst, *reg_data, *total_size, new_size, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
++            if (NULL == new_ptr) {
++                *result = VK_ERROR_OUT_OF_HOST_MEMORY;
++                return false;
++            }
++            *reg_data = new_ptr;
++            *total_size = new_size;
++        }
+         if (cur_len == 0) {
+-            (void)snprintf(*reg_data, *total_size, "%s", curr_filename);
++            (void)snprintf(*reg_data, *total_size, "%s", resolved_filename);
+         } else {
+-            (void)snprintf(*reg_data + cur_len, *total_size - cur_len, "%c%s", PATH_SEPARATOR, curr_filename);
++            (void)snprintf(*reg_data + cur_len, *total_size - cur_len, "%c%s", PATH_SEPARATOR, resolved_filename);
+         }
+         loader_log(inst, VULKAN_LOADER_INFO_BIT, 0, "%s: Located json file \"%s\" from PnP registry: %s", __FUNCTION__,
+-                   curr_filename, key_name);
++                   resolved_filename, key_name);
+ 
+         if (key_type == REG_SZ) {
+             break;
+@@ -452,6 +477,19 @@
+                  (rtn_value = RegEnumValue(key, idx++, name, &name_size, NULL, NULL, (LPBYTE)&value, &value_size)) == ERROR_SUCCESS;
                   name_size = sizeof(name), value_size = sizeof(value)) {
                  if (value_size == sizeof(value) && value == 0) {
 +#ifdef __REACTOS__
@@ -21,3 +63,25 @@ index e4d617a..e9cbdb4 100644
                      if (NULL == *reg_data) {
                          *reg_data = loader_instance_heap_alloc(inst, *reg_data_size, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
                          if (NULL == *reg_data) {
+@@ -662,10 +700,11 @@
+             continue;
+         }
+ 
++        bool needs_copy = true;
+         while (status == STATUS_SUCCESS &&
+                ((LoaderQueryRegistryInfo *)query_info.private_data)->status == LOADER_QUERY_REGISTRY_STATUS_BUFFER_OVERFLOW) {
+-            bool needs_copy = (full_info == NULL);
+-            size_t full_size = sizeof(LoaderQueryRegistryInfo) + filename_info.output_value_size;
++            size_t full_size = sizeof(LoaderQueryRegistryInfo) +
++                               ((LoaderQueryRegistryInfo *)query_info.private_data)->output_value_size;
+             void *buffer =
+                 loader_instance_heap_realloc(inst, full_info, full_info_size, full_size, VK_SYSTEM_ALLOCATION_SCOPE_COMMAND);
+             if (buffer == NULL) {
+@@ -677,6 +716,7 @@
+ 
+             if (needs_copy) {
+                 memcpy(full_info, &filename_info, sizeof(LoaderQueryRegistryInfo));
++                needs_copy = false;
+             }
+             query_info.private_data = full_info;
+             query_info.private_data_size = (UINT)full_info_size;

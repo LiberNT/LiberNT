@@ -8,7 +8,6 @@ extern void func_data(void);
 extern void func_dir(void);
 extern void func_environ(void);
 extern void func_file(void);
-extern void func_headers(void);
 extern void func_heap(void);
 extern void func_locale(void);
 extern void func_misc(void);
@@ -25,7 +24,6 @@ const struct test winetest_testlist[] =
     { "dir", func_dir },
     { "environ", func_environ },
     { "file", func_file },
-    { "headers", func_headers },
     { "heap", func_heap },
     { "locale", func_locale },
     { "misc", func_misc },

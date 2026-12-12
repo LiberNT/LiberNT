@@ -8,7 +8,7 @@
 #include "precomp.h"
 
 #include "devutils.h"
-#include "bcddev.h"
+#include "bcdpart.h"
 
 BOOLEAN
 IsBcdPartitionElementPresent(

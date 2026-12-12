@@ -33,6 +33,7 @@ extern void func_composition(void);
 extern void func_composition_damage(void);
 extern void func_composition_source(void);
 extern void func_hwnd_source(void);
+extern void func_frameless_present(void);
 extern void func_hwnd_damage(void);
 extern void func_composition_lifetime(void);
 extern void func_texture_dimensions(void);
@@ -51,6 +52,7 @@ extern void func_first_adapter(void);
 extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
+extern void func_factory_media(void);
 
 const struct test winetest_testlist[] =
 {
@@ -86,6 +88,7 @@ const struct test winetest_testlist[] =
     { "composition_damage", func_composition_damage },
     { "composition_source", func_composition_source },
     { "hwnd_source", func_hwnd_source },
+    { "frameless_present", func_frameless_present },
     { "hwnd_damage", func_hwnd_damage },
     { "composition_lifetime", func_composition_lifetime },
     { "texture_dimensions", func_texture_dimensions },
@@ -104,5 +107,6 @@ const struct test winetest_testlist[] =
     { "adapter_topology", func_adapter_topology },
     { "swapchain_upload", func_swapchain_upload },
     { "tearing_present", func_tearing_present },
+    { "factory_media", func_factory_media },
     { 0, 0 }
 };

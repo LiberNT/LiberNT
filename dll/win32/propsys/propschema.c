@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <assert.h>
 #include <winreg.h>
 #include <shlwapi.h>
 #include <propvarutil.h>
@@ -690,16 +691,270 @@ desc_GetEnumTypeList(IPropertyDescription *iface, REFIID riid, void **ppv)
     return hr;
 }
 
+typedef struct _CANONICAL_STRINGS
+{
+    LPWSTR *Items;
+    ULONG Count;
+    ULONG Capacity;
+    BOOL Trimmed;
+    BOOL Dropped;
+} CANONICAL_STRINGS;
+
+static VOID
+TrimRange(LPCWSTR Text, SIZE_T Length, SIZE_T *Start, SIZE_T *Count)
+{
+    SIZE_T First = 0, Last = Length;
+
+    while (First < Last && iswspace(Text[First]))
+        First++;
+    while (Last > First && iswspace(Text[Last - 1]))
+        Last--;
+    *Start = First;
+    *Count = Last - First;
+}
+
+static HRESULT
+CopyRange(LPCWSTR Text, SIZE_T Count, LPWSTR *Out)
+{
+    if (!(*Out = CoTaskMemAlloc((Count + 1) * sizeof(WCHAR))))
+        return E_OUTOFMEMORY;
+    memcpy(*Out, Text, Count * sizeof(WCHAR));
+    (*Out)[Count] = 0;
+    return S_OK;
+}
+
+static HRESULT
+CanonicalAdd(CANONICAL_STRINGS *Strings, LPCWSTR Text, SIZE_T Length)
+{
+    SIZE_T Start, Count;
+    LPWSTR *Items;
+    HRESULT hr;
+
+    TrimRange(Text, Length, &Start, &Count);
+    if (Count != Length)
+        Strings->Trimmed = TRUE;
+    if (!Count)
+    {
+        Strings->Dropped = TRUE;
+        return S_OK;
+    }
+    if (Strings->Count == Strings->Capacity)
+    {
+        ULONG Capacity = max(4, Strings->Capacity * 2);
+
+        if (!(Items = CoTaskMemRealloc(Strings->Items, Capacity * sizeof(*Items))))
+            return E_OUTOFMEMORY;
+        Strings->Items = Items;
+        Strings->Capacity = Capacity;
+    }
+    if (FAILED(hr = CopyRange(Text + Start, Count, &Strings->Items[Strings->Count])))
+        return hr;
+    Strings->Count++;
+    return S_OK;
+}
+
+static HRESULT
+CanonicalAddVector(CANONICAL_STRINGS *Strings, const PROPVARIANT *Value)
+{
+    LPCWSTR Text;
+    ULONG Index;
+    HRESULT hr = S_OK;
+
+    assert(Value->vt == (VT_VECTOR | VT_LPWSTR));
+    for (Index = 0; Index < Value->calpwstr.cElems && SUCCEEDED(hr); Index++)
+    {
+        Text = Value->calpwstr.pElems[Index] ? Value->calpwstr.pElems[Index] : L"";
+        hr = CanonicalAdd(Strings, Text, wcslen(Text));
+    }
+    return hr;
+}
+
+static VOID
+CanonicalFree(CANONICAL_STRINGS *Strings)
+{
+    while (Strings->Count)
+        CoTaskMemFree(Strings->Items[--Strings->Count]);
+    CoTaskMemFree(Strings->Items);
+    Strings->Items = NULL;
+}
+
+static HRESULT
+CoerceToStringVector(PROPVARIANT *Value)
+{
+    CANONICAL_STRINGS Strings = { 0 };
+    PROPVARIANT Converted;
+    LPCWSTR Text, Next;
+    BOOL Truncated;
+    HRESULT hr;
+
+    if (Value->vt == VT_LPWSTR || Value->vt == VT_BSTR)
+    {
+        Text = Value->pwszVal ? Value->pwszVal : L"";
+        if (!*Text)
+        {
+            PropVariantClear(Value);
+            return S_OK;
+        }
+        for (hr = S_OK; SUCCEEDED(hr); Text = Next + 1)
+        {
+            if (!(Next = wcschr(Text, L';')))
+                Next = Text + wcslen(Text);
+            hr = CanonicalAdd(&Strings, Text, Next - Text);
+            if (!*Next)
+                break;
+        }
+        Truncated = !Strings.Count;
+    }
+    else if (Value->vt == (VT_VECTOR | VT_LPWSTR))
+    {
+        hr = CanonicalAddVector(&Strings, Value);
+        Truncated = Strings.Trimmed || Strings.Dropped;
+    }
+    else
+    {
+        PropVariantInit(&Converted);
+        hr = PropVariantChangeType(&Converted, Value, 0, VT_VECTOR | VT_LPWSTR);
+        if (FAILED(hr))
+            return hr;
+        hr = CanonicalAddVector(&Strings, &Converted);
+        PropVariantClear(&Converted);
+        Truncated = Strings.Trimmed || Strings.Dropped;
+    }
+    if (FAILED(hr))
+    {
+        CanonicalFree(&Strings);
+        return hr;
+    }
+    PropVariantClear(Value);
+    if (Strings.Count)
+    {
+        Value->vt = VT_VECTOR | VT_LPWSTR;
+        Value->calpwstr.cElems = Strings.Count;
+        Value->calpwstr.pElems = Strings.Items;
+    }
+    else
+        CoTaskMemFree(Strings.Items);
+    return Truncated ? INPLACE_S_TRUNCATED : S_OK;
+}
+
+static HRESULT
+CoerceToString(PROPVARIANT *Value)
+{
+    CANONICAL_STRINGS Strings = { 0 };
+    PROPVARIANT Converted;
+    SIZE_T Start, Count, Length;
+    LPWSTR Joined, Out;
+    BOOL Truncated;
+    ULONG Index;
+    HRESULT hr;
+
+    if (Value->vt == (VT_VECTOR | VT_LPWSTR))
+    {
+        if (FAILED(hr = CanonicalAddVector(&Strings, Value)))
+        {
+            CanonicalFree(&Strings);
+            return hr;
+        }
+        Truncated = Strings.Trimmed || Strings.Dropped;
+        for (Index = 0, Length = 0; Index < Strings.Count; Index++)
+            Length += wcslen(Strings.Items[Index]) + (Index ? 2 : 0);
+        Joined = NULL;
+        if (Strings.Count && !(Joined = CoTaskMemAlloc((Length + 1) * sizeof(WCHAR))))
+        {
+            CanonicalFree(&Strings);
+            return E_OUTOFMEMORY;
+        }
+        for (Index = 0, Out = Joined; Index < Strings.Count; Index++)
+        {
+            if (Index)
+            {
+                *Out++ = L';';
+                *Out++ = L' ';
+            }
+            Count = wcslen(Strings.Items[Index]);
+            memcpy(Out, Strings.Items[Index], Count * sizeof(WCHAR));
+            Out += Count;
+        }
+        if (Joined)
+            *Out = 0;
+        CanonicalFree(&Strings);
+        PropVariantClear(Value);
+        if (Joined)
+        {
+            Value->vt = VT_LPWSTR;
+            Value->pwszVal = Joined;
+        }
+        return Truncated ? INPLACE_S_TRUNCATED : S_OK;
+    }
+    PropVariantInit(&Converted);
+    if (FAILED(hr = PropVariantChangeType(&Converted, Value, 0, VT_LPWSTR)))
+        return hr;
+    assert(Converted.vt == VT_LPWSTR);
+    Length = Converted.pwszVal ? wcslen(Converted.pwszVal) : 0;
+    TrimRange(Converted.pwszVal, Length, &Start, &Count);
+    Truncated = Count != Length;
+    Joined = NULL;
+    if (Count && FAILED(hr = CopyRange(Converted.pwszVal + Start, Count, &Joined)))
+    {
+        PropVariantClear(&Converted);
+        return hr;
+    }
+    PropVariantClear(&Converted);
+    PropVariantClear(Value);
+    if (Joined)
+    {
+        Value->vt = VT_LPWSTR;
+        Value->pwszVal = Joined;
+    }
+    return Truncated ? INPLACE_S_TRUNCATED : S_OK;
+}
+
 static HRESULT WINAPI
 desc_CoerceToCanonicalValue(IPropertyDescription *iface, PROPVARIANT *propvar)
 {
-    VARTYPE Type = impl_from_description(iface)->Entry->Type;
+    const PROPSCHEMA_ENTRY *Entry = impl_from_description(iface)->Entry;
+    PROPVARIANT Converted;
+    UINT Index;
+    HRESULT hr;
 
     if (!propvar)
         return E_POINTER;
-    if (propvar->vt == VT_EMPTY || propvar->vt == Type)
+    if (propvar->vt == VT_EMPTY)
         return S_OK;
-    return PropVariantChangeType(propvar, propvar, 0, Type);
+    if (Entry->Type == VT_LPWSTR)
+        hr = CoerceToString(propvar);
+    else if (Entry->Type == (VT_VECTOR | VT_LPWSTR))
+        hr = CoerceToStringVector(propvar);
+    else if ((propvar->vt == VT_LPWSTR || propvar->vt == VT_BSTR) && (!propvar->pwszVal || !*propvar->pwszVal))
+    {
+        PropVariantClear(propvar);
+        return S_OK;
+    }
+    else
+    {
+        hr = S_OK;
+        if (propvar->vt != Entry->Type)
+        {
+            PropVariantInit(&Converted);
+            if (SUCCEEDED(hr = PropVariantChangeType(&Converted, propvar, 0, Entry->Type)))
+            {
+                PropVariantClear(propvar);
+                *propvar = Converted;
+            }
+        }
+        if (SUCCEEDED(hr) && Entry->EnumCount && FAILED(EnumFindMatch(Entry, propvar, &Index)))
+        {
+            PropVariantClear(propvar);
+            return INPLACE_S_TRUNCATED;
+        }
+    }
+    if (FAILED(hr))
+    {
+        PropVariantClear(propvar);
+        if (hr != E_OUTOFMEMORY)
+            hr = TYPE_E_TYPEMISMATCH;
+    }
+    return hr;
 }
 
 static HRESULT
@@ -838,7 +1093,11 @@ FormatValue(const PROPSCHEMA_ENTRY *Entry, const PROPVARIANT *propvar, PROPDESC_
     WCHAR Buffer[64];
 
     if (propvar->vt == VT_EMPTY)
-        return DupString(L"", display);
+    {
+        HRESULT hr = DupString(L"", display);
+
+        return FAILED(hr) ? hr : S_FALSE;
+    }
     if (Entry->DisplayType == PDDT_ENUMERATED && Entry->EnumCount)
         return FormatEnumerated(Entry, propvar, display);
     if (propvar->vt == VT_FILETIME)
@@ -846,7 +1105,9 @@ FormatValue(const PROPSCHEMA_ENTRY *Entry, const PROPVARIANT *propvar, PROPDESC_
     if (!wcscmp(Entry->CanonicalName, L"System.Size"))
     {
         ULONGLONG Size;
-        if (SUCCEEDED(PropVariantToUInt64(propvar, &Size)) && StrFormatByteSizeW((LONGLONG)Size, Buffer, ARRAY_SIZE(Buffer)))
+        if (SUCCEEDED(PropVariantToUInt64(propvar, &Size)) &&
+            ((flags & PDFF_ALWAYSKB) ? StrFormatKBSizeW((LONGLONG)Size, Buffer, ARRAY_SIZE(Buffer))
+                                     : StrFormatByteSizeW((LONGLONG)Size, Buffer, ARRAY_SIZE(Buffer))))
             return DupString(Buffer, display);
     }
     if (!wcscmp(Entry->CanonicalName, L"System.FileAttributes"))

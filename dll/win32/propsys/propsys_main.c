@@ -330,6 +330,22 @@ HRESULT WINAPI PSGetPropertyDescription(REFPROPERTYKEY propkey, REFIID riid, voi
     return hr;
 }
 
+#ifdef __REACTOS__
+HRESULT WINAPI PSCoerceToCanonicalValue(REFPROPERTYKEY key, PROPVARIANT *propvar)
+{
+    IPropertyDescription *desc;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", key, propvar);
+
+    if (FAILED(PSGetPropertyDescription(key, &IID_IPropertyDescription, (void **)&desc)))
+        return S_FALSE;
+    hr = IPropertyDescription_CoerceToCanonicalValue(desc, propvar);
+    IPropertyDescription_Release(desc);
+    return hr;
+}
+#endif
+
 HRESULT WINAPI PSGetPropertyDescriptionListFromString(LPCWSTR proplist, REFIID riid, void **ppv)
 {
 #ifdef __REACTOS__

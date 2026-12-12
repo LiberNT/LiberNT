@@ -2298,6 +2298,9 @@ int set_selection( ME_TextEditor *editor, int to, int from )
 
     if (!editor->bHideSelection) ME_InvalidateSelection( editor );
     end = set_selection_cursors( editor, to, from );
+#ifdef __REACTOS__
+    if (editor->bHaveFocus || !(editor->props & TXTBIT_HIDESELECTION))
+#endif
     editor_ensure_visible( editor, &editor->pCursors[0] );
     if (!editor->bHideSelection) ME_InvalidateSelection( editor );
     update_caret( editor );
@@ -2464,6 +2467,9 @@ static BOOL paste_special(ME_TextEditor *editor, UINT cf, REPASTESPECIAL *ps, BO
     for (format = paste_formats; format->fmt.cfFormat; format++)
     {
         if (cf && cf != format->fmt.cfFormat) continue;
+#ifdef __REACTOS__
+        if (!cf && (editor->mode & TM_PLAINTEXT) && format->fmt.cfFormat != CF_UNICODETEXT) continue;
+#endif
         hr = IDataObject_QueryGetData( data, &format->fmt );
         if (hr == S_OK)
         {
@@ -3165,6 +3171,9 @@ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
   ed->nUDArrowX = -1;
   ed->nEventMask = 0;
   ed->nModifyStep = 0;
+#ifdef __REACTOS__
+  ed->has_char_format_runs = FALSE;
+#endif
   ed->nTextLimit = TEXT_LIMIT_DEFAULT;
   list_init( &ed->undo_stack );
   list_init( &ed->redo_stack );
@@ -3379,7 +3388,14 @@ static void ME_SetText(ME_TextEditor *editor, void *text, BOOL unicode)
   int textLen;
 
   LPWSTR wszText = ME_ToUnicode(codepage, text, &textLen);
+#ifdef __REACTOS__
+  ME_Cursor start;
+
+  ME_SetCursorToStart(editor, &start);
+  ME_InsertTextFromCursor(editor, 0, wszText, textLen, start.run->style);
+#else
   ME_InsertTextFromCursor(editor, 0, wszText, textLen, editor->pBuffer->pDefaultStyle);
+#endif
   ME_EndToUnicode(codepage, wszText);
 }
 
@@ -3402,11 +3418,17 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
             ME_SetCursorToStart( editor, &start );
             ME_SetCharFormat( editor, &start, NULL, &fmt );
             editor->nModifyStep = 1;
+#ifdef __REACTOS__
+            editor->has_char_format_runs = TRUE;
+#endif
         }
     }
     else if (flags & SCF_SELECTION)
     {
         if (editor->mode & TM_PLAINTEXT) return 0;
+#ifdef __REACTOS__
+        editor->has_char_format_runs = TRUE;
+#endif
         if (flags & SCF_WORD)
         {
             end = editor->pCursors[0];
@@ -3421,6 +3443,16 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
     }
     else /* SCF_DEFAULT */
     {
+#ifdef __REACTOS__
+        /* Once text carries its own character formats, the format goes to the whole text as an undoable change */
+        /* TODO: track the formats RTF input and other formatting paths give text, and their removal */
+        if (!(editor->mode & TM_PLAINTEXT) && editor->has_char_format_runs)
+        {
+            ME_SetCursorToStart( editor, &start );
+            ME_SetCharFormat( editor, &start, NULL, &fmt );
+            editor->nModifyStep = 1;
+        }
+#endif
         ME_SetDefaultCharFormat( editor, &fmt );
     }
 
@@ -3439,6 +3471,85 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
     *phresult = S_FALSE;   \
     return 0;
 
+#ifdef __REACTOS__
+static LRESULT editor_format_range( ME_TextEditor *editor, BOOL render, FORMATRANGE *fr )
+{
+  HDC target;
+  ME_Cursor cursor;
+  ME_Row *row;
+  int saved_avail_width, dpi_x, dpi_y, page_height, doc_top, doc_bottom, end_ofs, limit;
+  BOOL saved_word_wrap;
+
+  if (!fr)
+    return ME_GetTextLength( editor );
+
+  target = fr->hdcTarget ? fr->hdcTarget : fr->hdc;
+  if (!target || fr->rc.right <= fr->rc.left || fr->rc.bottom <= fr->rc.top)
+    return fr->chrg.cpMin;
+
+  dpi_x = GetDeviceCaps( target, LOGPIXELSX );
+  dpi_y = GetDeviceCaps( target, LOGPIXELSY );
+  assert(dpi_x > 0);
+  assert(dpi_y > 0);
+  page_height = MulDiv( fr->rc.bottom - fr->rc.top, dpi_y, 1440 );
+
+  saved_avail_width = editor->nAvailWidth;
+  saved_word_wrap = editor->bWordWrap;
+  editor->nAvailWidth = fr->rc.right - fr->rc.left;
+  editor->bWordWrap = TRUE;
+  editor_mark_rewrap_all( editor );
+  wrap_marked_paras_dc( editor, target, FALSE );
+
+  limit = ME_GetTextLength( editor ) + 1;
+  if (fr->chrg.cpMax >= 0 && fr->chrg.cpMax < limit)
+    limit = fr->chrg.cpMax;
+
+  cursor_from_char_ofs( editor, max( fr->chrg.cpMin, 0 ), &cursor );
+  row = row_from_cursor( &cursor );
+  doc_top = row_para( row )->pt.y + row->pt.y;
+  doc_bottom = doc_top;
+  end_ofs = max( fr->chrg.cpMin, 0 );
+
+  /* FIXME: a row taller than the page is still placed on it, so every call makes progress */
+  while (row && end_ofs < limit)
+  {
+    int row_top = row_para( row )->pt.y + row->pt.y;
+
+    if (doc_bottom > doc_top && row_top + row->nHeight - doc_top > page_height)
+      break;
+    doc_bottom = row_top + row->nHeight;
+    row_end_cursor( row, &cursor, TRUE );
+    end_ofs = min( ME_GetCursorOfs( &cursor ), limit );
+    row = row_next_all_paras( row );
+  }
+  assert(doc_bottom >= doc_top);
+
+  fr->rc.bottom = fr->rc.top + MulDiv( doc_bottom - doc_top, 1440, dpi_y );
+
+  if (render && fr->hdc)
+  {
+    RECT page;
+    int hdc_dpi_x = GetDeviceCaps( fr->hdc, LOGPIXELSX );
+    int hdc_dpi_y = GetDeviceCaps( fr->hdc, LOGPIXELSY );
+
+    /* FIXME: rows are laid out for hdcTarget and drawn unscaled when hdc has another resolution */
+    page.left = MulDiv( fr->rc.left, hdc_dpi_x, 1440 );
+    page.top = MulDiv( fr->rc.top, hdc_dpi_y, 1440 );
+    page.right = MulDiv( fr->rc.right, hdc_dpi_x, 1440 );
+    page.bottom = MulDiv( fr->rc.bottom, hdc_dpi_y, 1440 );
+    editor_draw_page( editor, fr->hdc, &page, doc_top, doc_bottom );
+  }
+
+  editor->nAvailWidth = saved_avail_width;
+  editor->bWordWrap = saved_word_wrap;
+  editor_mark_rewrap_all( editor );
+  ME_WrapMarkedParagraphs( editor );
+  ME_UpdateScrollBar( editor );
+
+  return end_ofs;
+}
+#endif
+
 /* Handle messages for windowless and windowed richedit controls.
  *
  * The LRESULT that is returned is a return value for window procs,
@@ -3452,9 +3563,13 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   switch(msg) {
 
   UNSUPPORTED_MSG(EM_DISPLAYBAND)
+#ifndef __REACTOS__
   UNSUPPORTED_MSG(EM_FINDWORDBREAK)
+#endif
   UNSUPPORTED_MSG(EM_FMTLINES)
+#ifndef __REACTOS__
   UNSUPPORTED_MSG(EM_FORMATRANGE)
+#endif
 #ifndef __REACTOS__
   UNSUPPORTED_MSG(EM_GETBIDIOPTIONS)
 #endif
@@ -3835,6 +3950,9 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     ME_Cursor cursor;
     ME_SetCursorToStart(editor, &cursor);
     ME_InternalDeleteText(editor, &cursor, ME_GetTextLength(editor), FALSE);
+#ifdef __REACTOS__
+    editor->has_char_format_runs = FALSE;
+#endif
     if (lParam)
     {
       TRACE("WM_SETTEXT lParam==%Ix\n",lParam);
@@ -3879,6 +3997,10 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     how.codepage = CP_UNICODE;
     return ME_GetTextLengthEx(editor, &how);
   }
+#ifdef __REACTOS__
+  case EM_FORMATRANGE:
+    return editor_format_range( editor, wParam != 0, (FORMATRANGE *)lParam );
+#endif
   case EM_GETTEXTLENGTHEX:
     return ME_GetTextLengthEx(editor, (GETTEXTLENGTHEX *)wParam);
   case WM_GETTEXT:
@@ -4101,8 +4223,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   {
     ME_Cursor cursor;
     POINTL *pt = (POINTL *)lParam;
+#ifdef __REACTOS__
+    RECT client;
+    LONG x = pt->x;
 
+    /* FIXME: RichEdit 5.0 windows return other indexes for points above or below the client area */
+    if (SUCCEEDED(ITextHost_TxGetClientRect( editor->texthost, &client )) &&
+        (pt->y < client.top || pt->y > client.bottom))
+      x = client.left;
+    cursor_from_coords(editor, x, pt->y, &cursor);
+#else
     cursor_from_coords(editor, pt->x, pt->y, &cursor);
+#endif
     return ME_GetCursorOfs(&cursor);
   }
   case EM_POSFROMCHAR:
@@ -4467,6 +4599,30 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     editor->pfnWordBreak = (EDITWORDBREAKPROCW)lParam;
     return (LRESULT)pfnOld;
   }
+#ifdef __REACTOS__
+  case EM_FINDWORDBREAK:
+  {
+    ME_Cursor cursor;
+    WCHAR ch;
+
+    if (wParam != WB_ISDELIMITER)
+    {
+      /* TODO: WB_CLASSIFY, WB_LEFT, WB_LEFTBREAK, WB_MOVEWORDLEFT, WB_MOVEWORDRIGHT, WB_RIGHT and WB_RIGHTBREAK */
+      FIXME("EM_FINDWORDBREAK %Id: stub\n", wParam);
+      return 0;
+    }
+    if (lParam < 0 || lParam >= ME_GetTextLength(editor))
+      return FALSE;
+
+    cursor_from_char_ofs( editor, lParam, &cursor );
+    if (editor->pfnWordBreak)
+      return ME_CallWordBreakProc( editor, get_text( cursor.run, 0 ), cursor.run->len, cursor.nOffset, WB_ISDELIMITER );
+
+    ch = *get_text( cursor.run, cursor.nOffset );
+    /* TODO: delimiter class of the characters other than U+0020 and U+F020 */
+    return ch == ' ' || ch == 0xf020;
+  }
+#endif
 #ifdef __REACTOS__
   case EM_GETEDITSTYLE:
     return editor->edit_style;

@@ -1,0 +1,5 @@
+add_library(ntfscase_drv MODULE ntfscase.c)
+set_module_type(ntfscase_drv kernelmodedriver)
+target_link_libraries(ntfscase_drv ${PSEH_LIB})
+add_importlibs(ntfscase_drv fltmgr ntoskrnl hal)
+add_rostests_file(TARGET ntfscase_drv)

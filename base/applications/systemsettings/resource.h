@@ -438,6 +438,10 @@
 #define IDS_RIGHT_OF_MAIN              919
 #define IDS_BELOW_MAIN                 920
 #define IDS_RESTART_DISPLAYS           921
+#define IDS_DEFAULTS_FOR_APPS          922
+#define IDS_MAKE_DEFAULT_BROWSER       923
+#define IDS_SET_DEFAULT_APP            924
+#define IDS_APP_DEFAULT_TYPES          925
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
 #define IDS_REQUIRE_SIGNIN_DESC        513

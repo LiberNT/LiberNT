@@ -143,6 +143,42 @@ FwpmFilterDeleteByKey0(
 
 DWORD
 WINAPI
+FwpmFilterGetById0(
+    _In_ HANDLE engineHandle,
+    _In_ UINT64 id,
+    _Outptr_ FWPM_FILTER0 **filter);
+
+DWORD
+WINAPI
+FwpmFilterGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_FILTER0 **filter);
+
+DWORD
+WINAPI
+FwpmFilterCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle);
+
+DWORD
+WINAPI
+FwpmFilterEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_result_buffer_(*numEntriesReturned) FWPM_FILTER0 ***entries,
+    _Out_ UINT32 *numEntriesReturned);
+
+DWORD
+WINAPI
+FwpmFilterDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle);
+
+DWORD
+WINAPI
 FwpmGetAppIdFromFileName0(
     _In_ PCWSTR fileName,
     _Outptr_ FWP_BYTE_BLOB **appId);

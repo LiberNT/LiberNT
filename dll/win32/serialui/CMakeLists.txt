@@ -8,5 +8,5 @@ list(APPEND SOURCE
 
 add_library(serialui MODULE ${SOURCE})
 set_module_type(serialui win32dll UNICODE)
-add_importlibs(serialui user32 shlwapi msvcrt kernel32)
+add_importlibs(serialui user32 advapi32 shlwapi msvcrt kernel32)
 add_cd_file(TARGET serialui DESTINATION reactos/system32 FOR all)

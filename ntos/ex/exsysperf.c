@@ -147,7 +147,7 @@ ExpQueryPerformanceInformation(
 
     ExpSumProcessorCounters(Info);
 
-    Info->AvailablePages = (ULONG)MmAvailablePages;
+    Info->AvailablePages = (ULONG)MmQueryAvailablePages();
     Info->CommittedPages = (ULONG)MmQuerySystemCommitCharge(&PeakCommitment);
     Info->CommitLimit = (ULONG)MmTotalCommitLimit;
     Info->PeakCommitment = (ULONG)PeakCommitment;

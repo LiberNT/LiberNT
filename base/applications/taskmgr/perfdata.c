@@ -38,6 +38,7 @@ static LARGE_INTEGER                       liOldPerCpuIdle[PERF_MAX_CPUS];
 static LARGE_INTEGER                       liOldPerCpuKernel[PERF_MAX_CPUS];
 static LARGE_INTEGER                       liOldPerCpuUser[PERF_MAX_CPUS];
 static BYTE                                PerCpuUsage[PERF_MAX_CPUS];
+static BYTE                                PerCpuKernelUsage[PERF_MAX_CPUS];
 
 typedef BOOL (WINAPI *PFN_GetProcessInformation)(HANDLE, PROCESS_INFORMATION_CLASS, PVOID, DWORD);
 static PFN_GetProcessInformation pGetProcessInformation;
@@ -310,6 +311,7 @@ void PerfDataRefresh(void)
 
         if (liOldPerCpuKernel[Idx].QuadPart != 0 && TotalDelta > 0) {
             LONGLONG BusyDelta = TotalDelta - IdleDelta;
+            LONGLONG KernelBusyDelta = KernelDelta - IdleDelta;
             LONGLONG Usage;
 
             if (BusyDelta < 0)
@@ -318,8 +320,16 @@ void PerfDataRefresh(void)
             if (Usage > 100)
                 Usage = 100;
             PerCpuUsage[Idx] = (BYTE)Usage;
+
+            if (KernelBusyDelta < 0)
+                KernelBusyDelta = 0;
+            Usage = (KernelBusyDelta * 100) / TotalDelta;
+            if (Usage > PerCpuUsage[Idx])
+                Usage = PerCpuUsage[Idx];
+            PerCpuKernelUsage[Idx] = (BYTE)Usage;
         } else {
             PerCpuUsage[Idx] = 0;
+            PerCpuKernelUsage[Idx] = 0;
         }
 
         liOldPerCpuKernel[Idx] = SystemProcessorTimeInfo[Idx].KernelTime;
@@ -571,6 +581,17 @@ ULONG PerfDataGetProcessorUsagePerCpu(ULONG Cpu)
     EnterCriticalSection(&PerfDataCriticalSection);
     if (Cpu < PERF_MAX_CPUS)
         Result = PerCpuUsage[Cpu];
+    LeaveCriticalSection(&PerfDataCriticalSection);
+    return Result;
+}
+
+ULONG PerfDataGetProcessorSystemUsagePerCpu(ULONG Cpu)
+{
+    ULONG Result = 0;
+
+    EnterCriticalSection(&PerfDataCriticalSection);
+    if (Cpu < PERF_MAX_CPUS)
+        Result = PerCpuKernelUsage[Cpu];
     LeaveCriticalSection(&PerfDataCriticalSection);
     return Result;
 }

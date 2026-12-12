@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     IsoMount.c
     IsoScsi.c
+    NtfsLogMount.c
     ShellMount.c
     VhdMount.c
     UdfMount.c

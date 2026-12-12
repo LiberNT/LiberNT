@@ -63,6 +63,7 @@ static const PageInfo Pages[] =
       L"appsfeatures;appsfeatures-app" },
     { PageId::DefaultApps, IDS_PAGE_DEFAULT_APPS, L"apps_add_in_20_regular", PageId::Apps, BuildDefaultApps,
       L"defaultapps" },
+    { PageId::DefaultApp, IDS_PAGE_DEFAULT_APPS, L"apps_20_regular", PageId::DefaultApps, BuildDefaultApp, NULL },
     { PageId::Startup, IDS_PAGE_STARTUP, L"rocket_20_regular", PageId::Apps, BuildStartup, L"startupapps" },
     { PageId::SignIn, IDS_PAGE_SIGNIN, L"key_20_regular", PageId::Accounts, BuildSignIn, L"signinoptions" },
     { PageId::OtherUsers, IDS_PAGE_OTHER_USERS, L"people_20_regular", PageId::Accounts, BuildOtherUsers,

@@ -1,0 +1,13 @@
+/*
+ * PROJECT:     LiberNT .NET Framework shim
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_NO_RUNTIME "This application needs the .NET Framework 4.8. Install it from Optional apps in Settings, then start the application again."
+END

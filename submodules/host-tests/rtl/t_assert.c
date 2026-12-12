@@ -20,7 +20,7 @@ static unsigned long Checks, Failures;
 static const char *Script;
 static ULONG GlobalFlags;
 static BOOLEAN DebuggerEnabled = TRUE;
-static ULONG Reports, Prompts, Breaks, ContextHints, ProcessEnds, ThreadEnds;
+static ULONG Reports, Prompts, Breaks, ContextHints, ProcessEnds, ThreadEnds, NoAnswers;
 static ULONG PromptBufferSize;
 static NTSTATUS Raised;
 static char LastReport[256];
@@ -43,6 +43,10 @@ static ULONG RecordPrint(const char *Format, va_list Arguments)
     {
         ContextHints++;
     }
+    else if (strncmp(Format, "*** No answer", 13) == 0)
+    {
+        NoAnswers++;
+    }
     return 0;
 }
 
@@ -60,8 +64,8 @@ ULONG DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...)
 {
     va_list Arguments;
 
-    (void)ComponentId;
-    (void)Level;
+    CHECK(ComponentId == DPFLTR_DEFAULT_ID);
+    CHECK(Level == DPFLTR_ERROR_LEVEL);
     va_start(Arguments, Format);
     RecordPrint(Format, Arguments);
     va_end(Arguments);
@@ -134,7 +138,7 @@ static int Fail(const char *Answers, ULONG Flags, char *Message)
 
     Script = Answers;
     GlobalFlags = Flags;
-    Reports = Prompts = Breaks = ContextHints = ProcessEnds = ThreadEnds = 0;
+    Reports = Prompts = Breaks = ContextHints = ProcessEnds = ThreadEnds = NoAnswers = 0;
     PromptBufferSize = 0;
     Raised = 0;
     LastReport[0] = '\0';
@@ -153,6 +157,7 @@ int main(void)
     CHECK(Reports == 1);
     CHECK(Prompts == 1);
     CHECK(Breaks == 0);
+    CHECK(NoAnswers == 1);
     CHECK(ContextHints == 0);
     CHECK(PromptBufferSize == 2);
     CHECK(strcmp(LastReport, "\n*** Assertion failed: Count == 0\n***   Source File: driver.c, line 42\n\n") == 0);
@@ -194,6 +199,7 @@ int main(void)
     CHECK(Fail("x", 0, NULL) == 0);
     CHECK(Prompts == 2);
     CHECK(Breaks == 0);
+    CHECK(NoAnswers == 1);
 
     /* Terminations that come back ask again */
     CHECK(Fail("pi", 0, NULL) == 0);

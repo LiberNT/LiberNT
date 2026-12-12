@@ -14,7 +14,7 @@ struct dxgi_output_duplication
 {
     IDXGIOutputDuplication IDXGIOutputDuplication_iface;
     LONG refcount;
-    struct wined3d_private_store private_store;
+    struct dxgi_private_store private_store;
     IDXGIOutput *output;
     ID3D11Device *device;
     DXGI_OUTDUPL_DESC desc;
@@ -91,7 +91,7 @@ static ULONG STDMETHODCALLTYPE dxgi_output_duplication_Release(IDXGIOutputDuplic
         free(duplication->previous);
         ID3D11Device_Release(duplication->device);
         IDXGIOutput_Release(duplication->output);
-        wined3d_private_store_cleanup(&duplication->private_store);
+        dxgi_private_store_cleanup(&duplication->private_store);
         free(duplication);
     }
 
@@ -623,7 +623,7 @@ HRESULT dxgi_output_duplication_create(IDXGIOutput *output, IUnknown *device_unk
     }
     duplication->IDXGIOutputDuplication_iface.lpVtbl = &dxgi_output_duplication_vtbl;
     duplication->refcount = 1;
-    wined3d_private_store_init(&duplication->private_store);
+    dxgi_private_store_init(&duplication->private_store);
     duplication->output = output;
     IDXGIOutput_AddRef(output);
     duplication->device = device;

@@ -9,6 +9,7 @@
 /* INCLUDES *******************************************************************/
 
 #include <k32.h>
+#include <compat_undoc.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -363,6 +364,30 @@ BaseCheckRunApp(IN HANDLE FileHandle,
     return Continue;
 }
 
+/* A process started without anything to shim still gets shim data, empty */
+static
+NTSTATUS
+BasepCreateEmptyAppCompatData(
+    _Out_ PVOID *AppCompatData,
+    _Out_opt_ PULONG AppCompatDataSize)
+{
+    ReactOS_ShimData *pShimData;
+
+    pShimData = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*pShimData));
+    if (!pShimData)
+        return STATUS_NO_MEMORY;
+
+    pShimData->dwSize = sizeof(*pShimData);
+    pShimData->dwMagic = REACTOS_SHIMDATA_MAGIC;
+    ASSERT(pShimData->dwExeCount == 0);
+    ASSERT(pShimData->dwLayerCount == 0);
+
+    *AppCompatData = pShimData;
+    if (AppCompatDataSize)
+        *AppCompatDataSize = sizeof(*pShimData);
+    return STATUS_SUCCESS;
+}
+
 /*
  * @implemented
  */
@@ -402,6 +427,9 @@ BasepCheckBadapp(IN HANDLE FileHandle,
             }
         }
     }
+
+    if (NT_SUCCESS(Status) && (*SdbQueryAppCompatData == NULL))
+        Status = BasepCreateEmptyAppCompatData(SdbQueryAppCompatData, SdbQueryAppCompatDataSize);
 
     /* Return caller the status */
     return Status;

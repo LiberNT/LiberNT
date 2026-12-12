@@ -15,6 +15,8 @@ extern void func_gpuva_parallel(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
 extern void func_softgpu_tdr(void);
+extern void func_softgpu_tdr_held_lock(void);
+extern void func_softgpu_tdr_gpuva(void);
 extern void func_hwqueue(void);
 extern void func_sync2(void);
 extern void func_syncver(void);
@@ -95,6 +97,7 @@ extern void func_terminalstubs(void);
 extern void func_public27(void);
 extern void func_cle(void);
 extern void func_v3dsmoke(void);
+extern void func_soft_icd(void);
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
 extern void func_vc4kmt_smoke(void);
 #endif
@@ -115,6 +118,8 @@ const struct test winetest_testlist[] =
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },
     { "softgpu_tdr", func_softgpu_tdr },
+    { "softgpu_tdr_held_lock", func_softgpu_tdr_held_lock },
+    { "softgpu_tdr_gpuva", func_softgpu_tdr_gpuva },
     { "hwqueue",       func_hwqueue },
     { "sync2",         func_sync2 },
     { "syncver",       func_syncver },
@@ -195,6 +200,7 @@ const struct test winetest_testlist[] =
     { "public27",      func_public27 },
     { "cle",           func_cle },
     { "v3dsmoke",      func_v3dsmoke },
+    { "soft_icd",      func_soft_icd },
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
     { "vc4kmt_smoke",  func_vc4kmt_smoke },
 #endif

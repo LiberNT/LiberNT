@@ -376,15 +376,13 @@ AddAccount(HWND owner)
     info.usri1_priv = USER_PRIV_USER;
     info.usri1_flags = UF_SCRIPT | UF_NORMAL_ACCOUNT | UF_DONT_EXPIRE_PASSWD | (values[1].empty() ? UF_PASSWD_NOTREQD : 0);
     status = NetUserAdd(NULL, 1, (LPBYTE)&info, &error);
-    if (status == NERR_Success && !values[1].empty())
-        SetPasswordHint(values[0], values[3]);
-    ClearSecrets(values, 3);
-    if (status != NERR_Success)
+    if (status == NERR_Success)
     {
-        ShowError(owner, status);
-        return;
+        if (!values[1].empty())
+            SetPasswordHint(values[0], values[3]);
+        status = SetGroupMembership(values[0], WinBuiltinUsersSid, true);
     }
-    status = SetGroupMembership(values[0], WinBuiltinUsersSid, true);
+    ClearSecrets(values, 3);
     if (status != NERR_Success)
         ShowError(owner, status);
 }

@@ -868,7 +868,8 @@ static int ssl_ciphersuite_match(mbedtls_ssl_context *ssl, int suite_id,
     /* If the ciphersuite requires signing, check whether
      * a suitable hash algorithm is present. */
     sig_type = mbedtls_ssl_get_ciphersuite_sig_alg(suite_info);
-    if (sig_type != MBEDTLS_PK_NONE &&
+    if (ssl->tls_version == MBEDTLS_SSL_VERSION_TLS1_2 &&
+        sig_type != MBEDTLS_PK_NONE &&
         mbedtls_ssl_tls12_get_preferred_hash_for_sig_alg(
             ssl, mbedtls_ssl_sig_from_pk_alg(sig_type)) == MBEDTLS_SSL_HASH_NONE) {
         MBEDTLS_SSL_DEBUG_MSG(3, ("ciphersuite mismatch: no suitable hash algorithm "
@@ -1026,10 +1027,26 @@ static int ssl_parse_client_hello(mbedtls_ssl_context *ssl)
 
     ssl->tls_version = (mbedtls_ssl_protocol_version) mbedtls_ssl_read_version(buf,
                                                                                ssl->conf->transport);
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    ssl->handshake->client_hello_version = ssl->tls_version;
+    if (ssl->conf->transport == MBEDTLS_SSL_TRANSPORT_STREAM &&
+        ssl->tls_version >= MBEDTLS_SSL_VERSION_TLS1_0) {
+        mbedtls_ssl_protocol_version max_version = ssl->conf->max_tls_version;
+        if (max_version > MBEDTLS_SSL_VERSION_TLS1_2) {
+            max_version = MBEDTLS_SSL_VERSION_TLS1_2;
+        }
+        if (ssl->tls_version > max_version) {
+            ssl->tls_version = max_version;
+        }
+        if (ssl->tls_version < ssl->conf->min_tls_version) {
+            ssl->tls_version = MBEDTLS_SSL_VERSION_UNKNOWN;
+        }
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
     ssl->session_negotiate->tls_version = ssl->tls_version;
     ssl->session_negotiate->endpoint = ssl->conf->endpoint;
 
-    if (ssl->tls_version != MBEDTLS_SSL_VERSION_TLS1_2) {
+    if (!mbedtls_ssl_version_is_tls12_family(ssl->tls_version)) {
         MBEDTLS_SSL_DEBUG_MSG(1, ("server only supports TLS 1.2"));
         mbedtls_ssl_send_alert_message(ssl, MBEDTLS_SSL_ALERT_LEVEL_FATAL,
                                        MBEDTLS_SSL_ALERT_MSG_PROTOCOL_VERSION);
@@ -2103,6 +2120,11 @@ static int ssl_write_server_hello(mbedtls_ssl_context *ssl)
 
         memcpy(p, magic_tls12_downgrade_string,
                sizeof(magic_tls12_downgrade_string));
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+            p[7] = 0;
+        }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
     } else
 #endif
     {
@@ -2350,6 +2372,11 @@ static int ssl_write_certificate_request(mbedtls_ssl_context *ssl)
 
     sa_len = 0;
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+    } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+    {
     /*
      * Add signature_algorithms for verify (TLS 1.2)
      *
@@ -2390,6 +2417,7 @@ static int ssl_write_certificate_request(mbedtls_ssl_context *ssl)
     MBEDTLS_PUT_UINT16_BE(sa_len, p, 0);
     sa_len += 2;
     p += sa_len;
+    }
 
     /*
      * DistinguishedName certificate_authorities<0..2^16-1>;
@@ -3007,6 +3035,36 @@ curve_matching_done:
         mbedtls_pk_type_t sig_alg =
             mbedtls_ssl_get_ciphersuite_sig_pk_alg(ciphersuite_info);
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+            mbedtls_md_type_t legacy_md_alg;
+
+            ret = mbedtls_ssl_get_key_exchange_md_tls1_0(ssl, hash, dig_signed,
+                                                         dig_signed_len);
+            if (ret != 0) {
+                return ret;
+            }
+            mbedtls_ssl_legacy_sig_hash(sig_alg, hash, &legacy_md_alg, &hashlen);
+
+            if (mbedtls_ssl_own_key(ssl) == NULL) {
+                MBEDTLS_SSL_DEBUG_MSG(1, ("got no private key"));
+                return MBEDTLS_ERR_SSL_PRIVATE_KEY_REQUIRED;
+            }
+
+            ret = mbedtls_pk_sign(mbedtls_ssl_own_key(ssl),
+                                  legacy_md_alg, hash, hashlen,
+                                  ssl->out_msg + ssl->out_msglen + 2,
+                                  out_buf_len - ssl->out_msglen - 2,
+                                  signature_len,
+                                  ssl->conf->f_rng,
+                                  ssl->conf->p_rng);
+            if (ret != 0) {
+                MBEDTLS_SSL_DEBUG_RET(1, "mbedtls_pk_sign", ret);
+            }
+            return ret;
+        }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
         unsigned char sig_hash =
             (unsigned char) mbedtls_ssl_tls12_get_preferred_hash_for_sig_alg(
                 ssl, mbedtls_ssl_sig_from_pk_alg(sig_alg));
@@ -3429,8 +3487,13 @@ static int ssl_parse_encrypted_pms(mbedtls_ssl_context *ssl,
     }
 #endif /* MBEDTLS_SSL_ASYNC_PRIVATE */
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    mbedtls_ssl_write_version(ver, ssl->conf->transport,
+                              ssl->handshake->client_hello_version);
+#else
     mbedtls_ssl_write_version(ver, ssl->conf->transport,
                               ssl->session_negotiate->tls_version);
+#endif
 
     /* Avoid data-dependent branches while checking for invalid
      * padding, to protect against timing-based Bleichenbacher-type
@@ -4048,6 +4111,13 @@ static int ssl_parse_certificate_verify(mbedtls_ssl_context *ssl)
         return MBEDTLS_ERR_SSL_DECODE_ERROR;
     }
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+        pk_alg = mbedtls_pk_can_do(peer_pk, MBEDTLS_PK_ECDSA) ? MBEDTLS_PK_ECDSA :
+                 MBEDTLS_PK_RSA;
+    } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+    {
     /*
      * Hash
      */
@@ -4089,6 +4159,7 @@ static int ssl_parse_certificate_verify(mbedtls_ssl_context *ssl)
     }
 
     i++;
+    }
 
     if (i + 2 > ssl->in_hslen) {
         MBEDTLS_SSL_DEBUG_MSG(1, ("bad certificate verify message"));
@@ -4112,6 +4183,12 @@ static int ssl_parse_certificate_verify(mbedtls_ssl_context *ssl)
             return ret;
         }
     }
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+        mbedtls_ssl_legacy_sig_hash(pk_alg, hash, &md_alg, &hashlen);
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
     if ((ret = mbedtls_pk_verify(peer_pk,
                                  md_alg, hash_start, hashlen,

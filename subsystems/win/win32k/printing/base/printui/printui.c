@@ -39,7 +39,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(printui);
 /* ################################# */
 
 /* Must be in order with OPT_*      */
-static const WCHAR optionsW[OPT_MAX+1]={'a','b','c','f','h','j','l','m','n','t','r','v',0};
+static const WCHAR optionsW[OPT_MAX+1]={'a','b','c','f','h','j','l','m','n','r','t','v',0};
 
 /* Must be in order with FLAG_*     */
 static const WCHAR flagsW[FLAG_MAX+1]={'q','w','y','z','Z',0};
@@ -180,8 +180,8 @@ static BOOL parse_rundll(context_t * cx)
                     c = get_next_wchar(cx, FALSE);
 
                     /* Some commands use two wchar */
-                    if ((cx->command == 'd') || (cx->command == 'g') || (cx->command == 'i') ||
-                        (cx->command == 'S') || (cx->command == 'X') ){
+                    if (!ptr && ((cx->command == 'd') || (cx->command == 'g') || (cx->command == 'i') ||
+                        (cx->command == 'S') || (cx->command == 'X')) ){
                         cx->subcommand = c;
                         txtW[0] = c;
                         TRACE(" sub: %s\n", debugstr_w(txtW));
@@ -234,9 +234,16 @@ void WINAPI PrintUIEntryW(HWND hWnd, HINSTANCE hInst, LPCWSTR pCommand, DWORD nC
         res = parse_rundll(&cx);
     }
 
-    if (res && cx.command) {
+    if (res && !cx.command && cx.flags[FLAG_Y]) {
+        res = printui_set_default(&cx);
+        cx.command = 'y';
+    }
+    else if (res && cx.command) {
         switch (cx.command)
         {
+            case 'i':
+                res = printui_install(&cx);
+                break;
 
             default:
             {

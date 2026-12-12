@@ -14,7 +14,8 @@ list(APPEND SOURCE
 
 add_library(vcruntime140 MODULE
     ${SOURCE}
-    ${CMAKE_CURRENT_BINARY_DIR}/vcruntime140.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/vcruntime140.def
+    version.rc)
 
 set_module_type(vcruntime140 win32dll ENTRYPOINT 0)
 target_link_libraries(vcruntime140 wine)

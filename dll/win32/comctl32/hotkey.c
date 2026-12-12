@@ -257,10 +257,14 @@ HOTKEY_EraseBackground (const HOTKEY_INFO *infoPtr, HDC hdc)
         hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrBtnFace);
     else
     {
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrWindow);
+#else
         hBrush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLOREDIT,
                                       (WPARAM)hdc, (LPARAM)infoPtr->hwndSelf);
         if (!hBrush)
             hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrWindow);
+#endif
     }
 
     GetClientRect (infoPtr->hwndSelf, &rc);

@@ -7,6 +7,9 @@
  */
 
 #include <user32.h>
+#include <winioctl.h>
+#include <ndk/iofuncs.h>
+#include <drivers/condrv/condrvhost.h>
 
 VOID
 WINAPI
@@ -542,4 +545,42 @@ UnregisterPowerSettingNotification(
     _In_ HPOWERNOTIFY Handle)
 {
     return (BOOL)NtUserCallOneParam((DWORD_PTR)Handle, ONEPARAM_ROUTINE_ROS_UNREGISTERPOWERSETTING);
+}
+
+static
+NTSTATUS
+RequestConsoleEndTask(
+    _In_ const CONSOLEENDTASK *EndTask)
+{
+    static const UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\ConDrv\\Connection");
+    OBJECT_ATTRIBUTES Attributes;
+    CONDRV_END_TASK Request;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE Connection;
+    NTSTATUS Status;
+
+    Request.ProcessId = HandleToUlong(EndTask->ProcessId);
+    Request.Event = EndTask->ConsoleEventCode;
+    InitializeObjectAttributes(&Attributes, (PUNICODE_STRING)&Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(&Connection, FILE_READ_PROPERTIES | FILE_WRITE_PROPERTIES | SYNCHRONIZE, &Attributes, &Iosb,
+                          NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                          NULL, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = NtDeviceIoControlFile(Connection, NULL, NULL, NULL, &Iosb, IOCTL_CONDRV_END_TASK, &Request, sizeof(Request),
+                                   NULL, 0);
+    NtClose(Connection);
+    return Status;
+}
+
+NTSTATUS
+WINAPI
+ConsoleControl(
+    _In_ CONSOLECONTROL Command,
+    _In_reads_bytes_opt_(Length) PVOID Information,
+    _In_ DWORD Length)
+{
+    if (Command == ConsoleEndTask)
+        return RequestConsoleEndTask(Information);
+    return NtUserConsoleControl(Command, Information, Length);
 }

@@ -269,6 +269,76 @@ HalppDumpInterruptRouting(
 
 CODE_SEG("INIT")
 static
+BOOLEAN
+HalppIsOnDebugPath(
+    _In_ PBUS_HANDLER BusHandler,
+    _In_ PCI_SLOT_NUMBER PciSlot,
+    _In_ PPCI_COMMON_CONFIG PciData)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(HalpPciDebuggingDevice); i++)
+    {
+        PPCI_TYPE1_CFG_CYCLE_BITS Debug = &HalpPciDebuggingDevice[i];
+
+        if (!Debug->InUse)
+            continue;
+
+        if (Debug->BusNumber == BusHandler->BusNumber &&
+            Debug->DeviceNumber == PciSlot.u.bits.DeviceNumber &&
+            Debug->FunctionNumber == PciSlot.u.bits.FunctionNumber)
+        {
+            return TRUE;
+        }
+
+        if (PCI_CONFIGURATION_TYPE(PciData) == PCI_BRIDGE_TYPE &&
+            Debug->BusNumber >= PciData->u.type1.SecondaryBus &&
+            Debug->BusNumber <= PciData->u.type1.SubordinateBus)
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* With decoding on, the function would claim the all-ones address until the original value is back */
+CODE_SEG("INIT")
+static
+ULONG
+HalppProbeBarRegister(
+    _In_ PBUS_HANDLER BusHandler,
+    _In_ PCI_SLOT_NUMBER PciSlot,
+    _In_ PPCI_COMMON_CONFIG PciData,
+    _In_ ULONG Offset,
+    _In_ ULONG Original,
+    _In_ USHORT Decode)
+{
+    USHORT Command = PciData->Command;
+    USHORT QuietCommand = Command & ~Decode;
+    ULONG Probe = 0xFFFFFFFF;
+
+    /* The debugger keeps using this device, or a bridge above it, from every processor: report no size */
+    if (HalppIsOnDebugPath(BusHandler, PciSlot, PciData))
+        return 0;
+
+    /* A host bridge carries the processor's own accesses and keeps decoding */
+    if (PciData->BaseClass == PCI_CLASS_BRIDGE_DEV && PciData->SubClass == PCI_SUBCLASS_BR_HOST)
+        QuietCommand = Command;
+
+    if (QuietCommand != Command)
+        HalpWritePCIConfig(BusHandler, PciSlot, &QuietCommand, FIELD_OFFSET(PCI_COMMON_HEADER, Command), sizeof(QuietCommand));
+    HalpWritePCIConfig(BusHandler, PciSlot, &Probe, Offset, sizeof(ULONG));
+    HalpReadPCIConfig(BusHandler, PciSlot, &Probe, Offset, sizeof(ULONG));
+    HalpWritePCIConfig(BusHandler, PciSlot, &Original, Offset, sizeof(ULONG));
+    if (QuietCommand != Command)
+        HalpWritePCIConfig(BusHandler, PciSlot, &Command, FIELD_OFFSET(PCI_COMMON_HEADER, Command), sizeof(Command));
+
+    return Probe;
+}
+
+CODE_SEG("INIT")
+static
 VOID
 HalppDumpBars(
     _In_ PBUS_HANDLER BusHandler,
@@ -304,10 +374,8 @@ HalppDumpBars(
         BarOffset = FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.BaseAddresses[b]);
 
         /* Probe BAR size */
-        PciBar = 0xFFFFFFFF;
-        HalpWritePCIConfig(BusHandler, PciSlot, &PciBar, BarOffset, sizeof(ULONG));
-        HalpReadPCIConfig(BusHandler, PciSlot, &PciBar, BarOffset, sizeof(ULONG));
-        HalpWritePCIConfig(BusHandler, PciSlot, &Mem, BarOffset, sizeof(ULONG));
+        PciBar = HalppProbeBarRegister(BusHandler, PciSlot, PciData, BarOffset, Mem,
+                                       (Mem & PCI_ADDRESS_IO_SPACE) ? PCI_ENABLE_IO_SPACE : PCI_ENABLE_MEMORY_SPACE);
 
         if (Mem & PCI_ADDRESS_IO_SPACE)
         {
@@ -332,19 +400,8 @@ HalppDumpBars(
                 Address64 = ((ULONGLONG)OriginalHigh << 32) | (Mem & PCI_ADDRESS_MEMORY_ADDRESS_MASK);
 
                 /* Probe high BAR */
-                PciBarHigh = 0xFFFFFFFF;
-                HalpWritePCIConfig(BusHandler, PciSlot,
-                                   &PciBarHigh,
-                                   BarOffset + sizeof(ULONG),
-                                   sizeof(ULONG));
-                HalpReadPCIConfig(BusHandler, PciSlot,
-                                  &PciBarHigh,
-                                  BarOffset + sizeof(ULONG),
-                                  sizeof(ULONG));
-                HalpWritePCIConfig(BusHandler, PciSlot,
-                                   &OriginalHigh,
-                                   BarOffset + sizeof(ULONG),
-                                   sizeof(ULONG));
+                PciBarHigh = HalppProbeBarRegister(BusHandler, PciSlot, PciData, BarOffset + sizeof(ULONG),
+                                                   OriginalHigh, PCI_ENABLE_MEMORY_SPACE);
 
                 Size64 = ((ULONGLONG)PciBarHigh << 32) | (PciBar & ~(ULONG)0xF);
                 Size64 = ~Size64 + 1;

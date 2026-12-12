@@ -26,6 +26,7 @@ list(APPEND SOURCE
     travellog.cpp)
 
 list(APPEND PCH_SKIP_SOURCE
+    cabinet/automation.cpp
     cabinet/bands.cpp
     cabinet/entry.cpp
     cabinet/reuse.cpp

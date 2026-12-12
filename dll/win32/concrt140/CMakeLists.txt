@@ -29,7 +29,8 @@ endif()
 
 add_library(concrt140 MODULE
     ${SOURCE}
-    ${CMAKE_CURRENT_BINARY_DIR}/concrt140.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/concrt140.def
+    version.rc)
 
 set_module_type(concrt140 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(concrt140 wine ${PSEH_LIB})

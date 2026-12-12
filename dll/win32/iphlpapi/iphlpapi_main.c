@@ -2154,6 +2154,30 @@ DWORD WINAPI GetIfTable2( MIB_IF_TABLE2 **table )
 }
 
 /******************************************************************
+ *    GetIfStackTable (IPHLPAPI.@)
+ */
+DWORD WINAPI GetIfStackTable( MIB_IFSTACK_TABLE **table )
+{
+    TRACE( "table %p\n", table );
+
+    if (!table) return ERROR_INVALID_PARAMETER;
+    /* TODO: report the NDIS filter module stacks once NSI exposes filter interfaces */
+    return ERROR_NOT_FOUND;
+}
+
+/******************************************************************
+ *    GetInvertedIfStackTable (IPHLPAPI.@)
+ */
+DWORD WINAPI GetInvertedIfStackTable( MIB_INVERTEDIFSTACK_TABLE **table )
+{
+    TRACE( "table %p\n", table );
+
+    if (!table) return ERROR_INVALID_PARAMETER;
+    /* TODO: report the NDIS filter module stacks once NSI exposes filter interfaces */
+    return ERROR_NOT_FOUND;
+}
+
+/******************************************************************
  *    GetInterfaceInfo (IPHLPAPI.@)
  *
  * Get a list of network interface adapters.

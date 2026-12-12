@@ -85,6 +85,8 @@ enum FileRecordNumbers
 #define FILE_PERM_ENCRYPTED  0x4000
 #define FILE_PERM_RECALL_ON_OPEN 0x00040000
 #define FILE_PERM_EA             0x00040000
+#define FILE_PERM_PINNED         0x00080000
+#define FILE_PERM_UNPINNED       0x00100000
 
 typedef struct
 {
@@ -1178,6 +1180,11 @@ NtfsVolumeGetClustersInVolume(
 UINT64
 NtfsVolumeGetReservedClusters(
     _In_ PNtfsVolume DiskVolume);
+
+UINT64
+NtfsVolumeGetReservedClustersEx(
+    _In_ PNtfsVolume DiskVolume,
+    _Out_ UINT64 *StorageReserve);
 
 NTSTATUS
 NtfsVolumeReloadSize(

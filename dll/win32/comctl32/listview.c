@@ -211,6 +211,7 @@ typedef struct tagITEM_INFO
 #endif
 #ifdef __REACTOS__
   GROUP_INFO *group;
+  BOOL position_pending;
 #endif
 } ITEM_INFO;
 
@@ -296,6 +297,7 @@ typedef struct tagLISTVIEW_INFO
   /* item metrics */
   BOOL bNoItemMetrics;		/* flags if item metrics are not yet computed */
 #ifdef __REACTOS__
+  BOOL scroll_pending;
   BOOL bListWidthExplicit;
   INT nExplicitListWidth;
   BOOL bListWidthFitted;
@@ -304,11 +306,16 @@ typedef struct tagLISTVIEW_INFO
 #endif
   INT nItemHeight;
   INT nItemWidth;
+  INT tileItemsPerRow;
 
   /* style */
   DWORD dwStyle;		/* the cached window GWL_STYLE */
   DWORD dwLvExStyle;		/* extended listview style */
   DWORD uView;			/* current view available through LVM_[G,S]ETVIEW */
+
+#if __WINE_COMCTL32_VERSION == 6
+  LVTILEVIEWINFO tileView;
+#endif
 
   /* edit item */
   HWND hwndEdit;
@@ -464,6 +471,9 @@ typedef struct tagLISTVIEW_INFO
 
 /* Padding between image and label */
 #define IMAGE_PADDING  2
+#define TILE_INSET_X 2
+#define TILE_INSET_Y 1
+#define TILE_IMAGE_PADDING 6
 
 /* Padding behind the label */
 #define TRAILING_LABEL_PADDING  12
@@ -526,6 +536,10 @@ static BOOL LISTVIEW_GetItemRect(const LISTVIEW_INFO *, INT, LPRECT);
 static void LISTVIEW_GetOrigin(const LISTVIEW_INFO *, LPPOINT);
 static BOOL LISTVIEW_GetViewRect(const LISTVIEW_INFO *, LPRECT);
 static void LISTVIEW_UpdateSize(LISTVIEW_INFO *);
+static inline void LISTVIEW_UpdateItemSize(LISTVIEW_INFO *);
+#if __WINE_COMCTL32_VERSION == 6
+static void LISTVIEW_UpdateTileViewSize(LISTVIEW_INFO *);
+#endif
 static LRESULT LISTVIEW_Command(LISTVIEW_INFO *, WPARAM, LPARAM);
 static INT LISTVIEW_GetStringWidthT(const LISTVIEW_INFO *, LPCWSTR, BOOL);
 static BOOL LISTVIEW_KeySelection(LISTVIEW_INFO *, INT, DWORD);
@@ -1601,6 +1615,35 @@ static BOOL iterator_frameditems_absolute(ITERATOR* i, const LISTVIEW_INFO* info
 	}
 	return TRUE;
     }
+    else if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        INT columns = infoPtr->tileItemsPerRow;
+        INT firstRow, lastRow, firstColumn, lastColumn, row;
+
+        if (frame->right <= TILE_INSET_X || frame->bottom <= TILE_INSET_Y)
+            return TRUE;
+        firstRow = (max(frame->top, TILE_INSET_Y) - TILE_INSET_Y) / infoPtr->nItemHeight;
+        lastRow = min((frame->bottom - TILE_INSET_Y - 1) / infoPtr->nItemHeight,
+                      (infoPtr->nItemCount - 1) / columns);
+        firstColumn = (max(frame->left, TILE_INSET_X) - TILE_INSET_X) / infoPtr->nItemWidth;
+        lastColumn = min((frame->right - TILE_INSET_X - 1) / infoPtr->nItemWidth, columns - 1);
+        if (firstRow > lastRow || firstColumn > lastColumn)
+            return TRUE;
+        if (!(ranges = ranges_create(lastRow - firstRow + 1))) return FALSE;
+        iterator_rangesitems(i, ranges);
+        for (row = firstRow; row <= lastRow; ++row)
+        {
+            INT lower = row * columns;
+            INT remaining = infoPtr->nItemCount - lower;
+            RANGE range;
+
+            if (remaining <= firstColumn) break;
+            range.lower = lower + firstColumn;
+            range.upper = lower + min(remaining, lastColumn + 1);
+            ranges_add(i->ranges, range);
+        }
+        return TRUE;
+    }
     else if (infoPtr->uView == LV_VIEW_DETAILS)
     {
 	RANGE range;
@@ -2374,6 +2417,21 @@ static void LISTVIEW_UpdateScroll(LISTVIEW_INFO *infoPtr)
 {
     INT dx, dy, pass;
 
+#ifdef __REACTOS__
+    if (infoPtr->scroll_pending)
+    {
+        INT i;
+
+        infoPtr->scroll_pending = FALSE;
+        for (i = 0; i < infoPtr->nItemCount; i++)
+        {
+            HDPA hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, i);
+            ITEM_INFO *lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
+
+            if (lpItem) lpItem->position_pending = FALSE;
+        }
+    }
+#endif
     if ((infoPtr->dwStyle & LVS_NOSCROLL) || !is_redrawing(infoPtr)) return;
 
     /* Setting the horizontal scroll can change the listview size
@@ -2524,6 +2582,14 @@ static void LISTVIEW_GetItemOrigin(const LISTVIEW_INFO *infoPtr, INT nItem, LPPO
 	lpptPosition->x = (LONG_PTR)DPA_GetPtr(infoPtr->hdpaPosX, nItem);
 	lpptPosition->y = (LONG_PTR)DPA_GetPtr(infoPtr->hdpaPosY, nItem);
     }
+    else if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        INT columns = infoPtr->tileItemsPerRow;
+        lpptPosition->x = min((LONGLONG)(nItem % columns) * infoPtr->nItemWidth + TILE_INSET_X,
+                              LONG_MAX - infoPtr->nItemWidth);
+        lpptPosition->y = min((LONGLONG)(nItem / columns) * infoPtr->nItemHeight + TILE_INSET_Y,
+                              LONG_MAX - infoPtr->nItemHeight);
+    }
     else if (infoPtr->uView == LV_VIEW_LIST)
     {
         INT nCountPerColumn = LISTVIEW_GetCountPerColumn(infoPtr);
@@ -2592,6 +2658,24 @@ static void LISTVIEW_GetItemMetrics(const LISTVIEW_INFO *infoPtr, const LVITEMW 
     SIZE labelSize = { 0, 0 };
 
     TRACE("(lpLVItem=%s)\n", debuglvitem_t(lpLVItem, TRUE));
+
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        INT stateWidth = infoPtr->himlState ? infoPtr->iconStateSize.cx : 0;
+        INT imageWidth = infoPtr->himlNormal ? infoPtr->iconSize.cx + TILE_IMAGE_PADDING : 0;
+
+        SetRect(&Box, 0, 0, max(infoPtr->nItemWidth - 2 * TILE_INSET_X, 1),
+                max(infoPtr->nItemHeight - 2 * TILE_INSET_Y, 1));
+        SetRect(&Icon, min(stateWidth, Box.right), Box.top,
+                min(stateWidth + imageWidth, Box.right), Box.bottom);
+        SetRect(&Label, Icon.right, Box.top, Box.right, Box.bottom);
+        if (lprcBox) *lprcBox = Box;
+        if (lprcSelectBox) *lprcSelectBox = Box;
+        if (lprcIcon) *lprcIcon = Icon;
+        if (lprcStateIcon) SetRect(lprcStateIcon, Box.left, Box.top, Icon.left, Box.bottom);
+        if (lprcLabel) *lprcLabel = Label;
+        return;
+    }
 
     /* Be smart and try to figure out the minimum we have to do */
     if (lpLVItem->iSubItem) assert(infoPtr->uView == LV_VIEW_DETAILS);
@@ -3145,6 +3229,16 @@ static BOOL LISTVIEW_Arrange(LISTVIEW_INFO *infoPtr, INT nAlignCode)
     POINT pos;
     INT i;
 
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        if (nAlignCode != LVA_DEFAULT && nAlignCode != LVA_ALIGNTOP &&
+            nAlignCode != LVA_ALIGNLEFT && nAlignCode != LVA_SNAPTOGRID)
+            return FALSE;
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_UpdateScroll(infoPtr);
+        LISTVIEW_InvalidateList(infoPtr);
+        return TRUE;
+    }
     if (infoPtr->uView != LV_VIEW_ICON && infoPtr->uView != LV_VIEW_SMALLICON) return FALSE;
   
     TRACE("nAlignCode=%d\n", nAlignCode);
@@ -3279,6 +3373,18 @@ static void LISTVIEW_GetAreaRect(const LISTVIEW_INFO *infoPtr, LPRECT lprcView)
 	}
 	break;
 
+    case LV_VIEW_TILE:
+        if (infoPtr->nItemCount)
+        {
+            INT columns = min(infoPtr->nItemCount, infoPtr->tileItemsPerRow);
+            INT rows = (infoPtr->nItemCount - 1) / infoPtr->tileItemsPerRow + 1;
+
+            lprcView->left = TILE_INSET_X;
+            lprcView->right = min((LONGLONG)columns * infoPtr->nItemWidth + TILE_INSET_X, LONG_MAX);
+            lprcView->bottom = min((LONGLONG)rows * infoPtr->nItemHeight + 2 * TILE_INSET_Y, LONG_MAX);
+        }
+        break;
+
     case LV_VIEW_LIST:
 	y = LISTVIEW_GetCountPerColumn(infoPtr);
 	x = infoPtr->nItemCount / y;
@@ -3369,6 +3475,10 @@ static INT LISTVIEW_CalculateItemWidth(const LISTVIEW_INFO *infoPtr)
 
     if (infoPtr->uView == LV_VIEW_ICON)
 	nItemWidth = infoPtr->iconSpacing.cx;
+#if __WINE_COMCTL32_VERSION == 6
+    else if (infoPtr->uView == LV_VIEW_TILE)
+        nItemWidth = max(infoPtr->tileView.sizeTile.cx, 1);
+#endif
     else if (infoPtr->uView == LV_VIEW_DETAILS)
     {
 	if (DPA_GetPtrCount(infoPtr->hdpaColumns) > 0)
@@ -3493,6 +3603,10 @@ static INT LISTVIEW_CalculateItemHeight(const LISTVIEW_INFO *infoPtr)
 
     if (infoPtr->uView == LV_VIEW_ICON)
 	nItemHeight = infoPtr->iconSpacing.cy;
+#if __WINE_COMCTL32_VERSION == 6
+    else if (infoPtr->uView == LV_VIEW_TILE)
+        nItemHeight = infoPtr->tileView.sizeTile.cy;
+#endif
     else
     {
 	nItemHeight = infoPtr->ntmHeight;
@@ -3522,6 +3636,12 @@ static inline void LISTVIEW_UpdateItemSize(LISTVIEW_INFO *infoPtr)
 {
     infoPtr->nItemWidth = LISTVIEW_CalculateItemWidth(infoPtr);
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        RECT client;
+        GetClientRect(infoPtr->hwndSelf, &client);
+        infoPtr->tileItemsPerRow = max(client.right / infoPtr->nItemWidth, 1);
+    }
 }
 
 
@@ -5333,8 +5453,48 @@ static BOOL LISTVIEW_FillBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc, const RECT
     return TRUE;
 }
 
+#if __WINE_COMCTL32_VERSION == 6
+static BOOL LISTVIEW_DrawTileLabel(const LISTVIEW_INFO *infoPtr, const LVITEMW *item,
+                                   HDC hdc, RECT label, UINT format)
+{
+    LVITEMW details = {0};
+    INT height = max(infoPtr->ntmHeight, 1);
+    INT available = max((label.bottom - label.top) / height - 1, 0);
+    UINT lines = min((UINT)available, item->cColumns);
+
+    if (!lines)
+    {
+        DrawTextW(hdc, item->pszText, -1, &label, format);
+        return TRUE;
+    }
+
+    label.top += (label.bottom - label.top - (lines + 1) * height) / 2;
+    label.bottom = label.top + height;
+    DrawTextW(hdc, item->pszText, -1, &label, format);
+    details.mask = LVIF_TEXT;
+    details.iItem = item->iItem;
+    for (UINT line = 0; line < lines; ++line)
+    {
+        WCHAR text[DISP_TEXT_SIZE] = {0};
+
+        if (!item->puColumns[line] || item->puColumns[line] >= DPA_GetPtrCount(infoPtr->hdpaColumns))
+            continue;
+
+        details.iSubItem = item->puColumns[line];
+        details.pszText = text;
+        details.cchTextMax = ARRAY_SIZE(text);
+        OffsetRect(&label, 0, height);
+        if (!LISTVIEW_GetItemW(infoPtr, &details))
+            return FALSE;
+        if (is_text(details.pszText))
+            DrawTextW(hdc, details.pszText, -1, &label, format);
+    }
+    return TRUE;
+}
+#endif
+
 /* Draw main item or subitem */
-static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const NMLVCUSTOMDRAW *nmlvcd, const POINT *pos)
+static BOOL LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const NMLVCUSTOMDRAW *nmlvcd, const POINT *pos)
 {
     RECT rcSelect, rcLabel, rcBox, rcStateIcon, rcIcon;
     const RECT *background;
@@ -5473,7 +5633,7 @@ static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
     }
 
     /* item icons */
-    himl = (infoPtr->uView == LV_VIEW_ICON ? infoPtr->himlNormal : infoPtr->himlSmall);
+    himl = (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_TILE) ? infoPtr->himlNormal : infoPtr->himlSmall;
     if (himl && item->iImage >= 0 && !IsRectEmpty(&rcIcon))
     {
         UINT style;
@@ -5490,6 +5650,14 @@ static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
         else
             style = ILD_NORMAL;
 
+        if (infoPtr->uView == LV_VIEW_TILE)
+        {
+            rcIcon.left += max((rcIcon.right - rcIcon.left - infoPtr->iconSize.cx) / 2, 0);
+            rcIcon.top += max((rcIcon.bottom - rcIcon.top - infoPtr->iconSize.cy) / 2, 0);
+            rcIcon.right = rcIcon.left + min(rcIcon.right - rcIcon.left, infoPtr->iconSize.cx);
+            rcIcon.bottom = rcIcon.top + min(rcIcon.bottom - rcIcon.top, infoPtr->iconSize.cy);
+        }
+
         ImageList_DrawEx(himl, item->iImage, nmlvcd->nmcd.hdc, rcIcon.left, rcIcon.top,
                          rcIcon.right - rcIcon.left, rcIcon.bottom - rcIcon.top, infoPtr->clrBk,
                          item->state & LVIS_CUT ? RGB(255, 255, 255) : CLR_DEFAULT,
@@ -5497,7 +5665,7 @@ static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
     }
 
     /* Don't bother painting item being edited */
-    if (infoPtr->hwndEdit && item->iItem == infoPtr->nEditLabelItem && item->iSubItem == 0) return;
+    if (infoPtr->hwndEdit && item->iItem == infoPtr->nEditLabelItem && item->iSubItem == 0) return TRUE;
 
     /* figure out the text drawing flags */
     format = (infoPtr->uView == LV_VIEW_ICON ? (focus ? LV_FL_DT_FLAGS : LV_ML_DT_FLAGS) : LV_SL_DT_FLAGS);
@@ -5519,11 +5687,24 @@ static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
     }
     else if (format & DT_RIGHT) rcLabel.right -= LABEL_HOR_PADDING;
 
+#if __WINE_COMCTL32_VERSION == 6
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        const RECT *margin = &infoPtr->tileView.rcLabelMargin;
+        rcLabel.left += min(max(margin->left, 0), rcLabel.right - rcLabel.left);
+        rcLabel.top += min(max(margin->top, 0), rcLabel.bottom - rcLabel.top);
+        rcLabel.right -= min(max(margin->right, 0), rcLabel.right - rcLabel.left);
+        rcLabel.bottom -= min(max(margin->bottom, 0), rcLabel.bottom - rcLabel.top);
+        return LISTVIEW_DrawTileLabel(infoPtr, item, nmlvcd->nmcd.hdc, rcLabel, format);
+    }
+#endif
+
     /* for GRIDLINES reduce the bottom so the text formats correctly */
     if (infoPtr->uView == LV_VIEW_DETAILS && infoPtr->dwLvExStyle & LVS_EX_GRIDLINES)
         rcLabel.bottom--;
 
     DrawTextW(nmlvcd->nmcd.hdc, item->pszText, -1, &rcLabel, format);
+    return TRUE;
 }
 
 /***
@@ -5550,8 +5731,27 @@ static BOOL LISTVIEW_DrawItem(LISTVIEW_INFO *infoPtr, HDC hdc, INT nItem, ITERAT
     RECT *focus, rcBox;
     NMLVCUSTOMDRAW nmlvcd;
     LVITEMW lvItem;
+#if __WINE_COMCTL32_VERSION == 6
+    UINT columns[MAX_TILE_COLUMNS] = {0}, lines = 0;
+    BOOL tile = infoPtr->uView == LV_VIEW_TILE;
+#endif
 
     TRACE("(hdc=%p, nItem=%d, subitems=%p, pos=%s)\n", hdc, nItem, subitems, wine_dbgstr_point(&pos));
+
+#if __WINE_COMCTL32_VERSION == 6
+    if (tile && infoPtr->tileView.cLines > 0)
+    {
+        LVITEMW details = {0};
+        details.mask = LVIF_COLUMNS;
+        details.iItem = nItem;
+        details.cColumns = ARRAY_SIZE(columns);
+        details.puColumns = columns;
+        if (!LISTVIEW_GetItemW(infoPtr, &details))
+            return FALSE;
+        if (details.puColumns == columns && details.cColumns <= ARRAY_SIZE(columns))
+            lines = min((UINT)infoPtr->tileView.cLines, details.cColumns);
+    }
+#endif
 
     /* get information needed for drawing the item */
     lvItem.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM | LVIF_STATE;
@@ -5564,6 +5764,10 @@ static BOOL LISTVIEW_DrawItem(LISTVIEW_INFO *infoPtr, HDC hdc, INT nItem, ITERAT
     lvItem.cchTextMax = DISP_TEXT_SIZE;
     lvItem.pszText = szDispText;
     if (!LISTVIEW_GetItemW(infoPtr, &lvItem)) return FALSE;
+#if __WINE_COMCTL32_VERSION == 6
+    lvItem.cColumns = lines;
+    lvItem.puColumns = columns;
+#endif
     if (lvItem.pszText == LPSTR_TEXTCALLBACKW) lvItem.pszText = callbackW;
     TRACE("   lvItem=%s\n", debuglvitem_t(&lvItem, TRUE));
 
@@ -5633,8 +5837,8 @@ static BOOL LISTVIEW_DrawItem(LISTVIEW_INFO *infoPtr, HDC hdc, INT nItem, ITERAT
             else if (!(infoPtr->dwLvExStyle & LVS_EX_FULLROWSELECT))
                 prepaint_setup(infoPtr, hdc, &nmlvcd, TRUE);
 
-            if (!(subitemstage & CDRF_SKIPDEFAULT))
-                LISTVIEW_DrawItemPart(infoPtr, &lvItem, &nmlvcd, &pos);
+            if (!(subitemstage & CDRF_SKIPDEFAULT) && !LISTVIEW_DrawItemPart(infoPtr, &lvItem, &nmlvcd, &pos))
+                return FALSE;
 
             if (subitemstage & CDRF_NOTIFYPOSTPAINT)
                 subitemstage = notify_customdraw(infoPtr, CDDS_SUBITEM | CDDS_ITEMPOSTPAINT, &nmlvcd);
@@ -5643,7 +5847,8 @@ static BOOL LISTVIEW_DrawItem(LISTVIEW_INFO *infoPtr, HDC hdc, INT nItem, ITERAT
     else
     {
         prepaint_setup(infoPtr, hdc, &nmlvcd, FALSE);
-        LISTVIEW_DrawItemPart(infoPtr, &lvItem, &nmlvcd, &pos);
+        if (!LISTVIEW_DrawItemPart(infoPtr, &lvItem, &nmlvcd, &pos))
+            return FALSE;
     }
 
 postpaint:
@@ -5928,8 +6133,9 @@ static void LISTVIEW_RefreshReportGrid(LISTVIEW_INFO *infoPtr, HDC hdc)
  * RETURN:
  * None
  */
-static void LISTVIEW_RefreshList(LISTVIEW_INFO *infoPtr, ITERATOR *i, HDC hdc, DWORD cdmode)
+static BOOL LISTVIEW_RefreshList(LISTVIEW_INFO *infoPtr, ITERATOR *i, HDC hdc, DWORD cdmode)
 {
+    HWND hwnd = infoPtr->hwndSelf;
     POINT Origin, Position;
 
     /* Get scroll info once before loop */
@@ -5942,8 +6148,11 @@ static void LISTVIEW_RefreshList(LISTVIEW_INFO *infoPtr, ITERATOR *i, HDC hdc, D
 	Position.x += Origin.x;
 	Position.y += Origin.y;
 
-        LISTVIEW_DrawItem(infoPtr, hdc, i->nItem, NULL, Position, cdmode);
+        if (!LISTVIEW_DrawItem(infoPtr, hdc, i->nItem, NULL, Position, cdmode) &&
+            (LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) != infoPtr)
+            return FALSE;
     }
+    return TRUE;
 }
 
 
@@ -6057,8 +6266,11 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
     {
 	if (infoPtr->uView == LV_VIEW_DETAILS)
             LISTVIEW_RefreshReport(infoPtr, &i, hdc, cdmode);
-	else /* LV_VIEW_LIST, LV_VIEW_ICON or LV_VIEW_SMALLICON */
-	    LISTVIEW_RefreshList(infoPtr, &i, hdc, cdmode);
+        else if (!LISTVIEW_RefreshList(infoPtr, &i, hdc, cdmode))
+        {
+            iterator_destroy(&i);
+            goto cleanup;
+        }
 #ifdef __REACTOS__
 	LISTVIEW_DrawGroupHeaders(infoPtr, hdc);
 #endif
@@ -6091,17 +6303,19 @@ enddraw:
                infoPtr->rcList.right - infoPtr->rcList.left,
                infoPtr->rcList.bottom - infoPtr->rcList.top,
                hdc, infoPtr->rcList.left, infoPtr->rcList.top, SRCCOPY);
+    }
 
-        DeleteObject(hbmp);
+    infoPtr->bIsDrawing = FALSE;
+cleanup:
+    if (hbmp) {
         DeleteDC(hdc);
+        DeleteObject(hbmp);
     } else {
         SelectObject(hdc, hOldFont);
         SetBkMode(hdc, oldBkMode);
         SetBkColor(hdc, oldBkColor);
         SetTextColor(hdc, oldTextColor);
     }
-
-    infoPtr->bIsDrawing = FALSE;
 }
 
 
@@ -6272,6 +6486,7 @@ static LRESULT LISTVIEW_CancelEditLabel(LISTVIEW_INFO *infoPtr)
  */
 static HIMAGELIST LISTVIEW_CreateDragImage(LISTVIEW_INFO *infoPtr, INT iItem, LPPOINT lppt)
 {
+    HWND hwnd = infoPtr->hwndSelf;
     RECT rcItem;
     SIZE size;
     POINT pos;
@@ -6316,7 +6531,7 @@ static HIMAGELIST LISTVIEW_CreateDragImage(LISTVIEW_INFO *infoPtr, INT iItem, LP
     SelectObject(hdc, hOldFont);
     DeleteObject(hbmp);
     DeleteDC(hdc);
-    ReleaseDC(infoPtr->hwndSelf, hdcOrig);
+    ReleaseDC(hwnd, hdcOrig);
 
     TRACE("ret=%p\n", dragList);
 
@@ -6595,10 +6810,25 @@ static void LISTVIEW_ScrollOnInsert(LISTVIEW_INFO *infoPtr, INT nItem, INT dir)
 	if (arrange) LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
     }
 
+#ifdef __REACTOS__
+    if (dir > 0 && !is_autoarrange(infoPtr) &&
+        (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON))
+    {
+        infoPtr->scroll_pending = TRUE;
+        return;
+    }
+#endif
+
     /* scrollbars need updating */
     LISTVIEW_UpdateScroll(infoPtr);
 
-    /* figure out the item's position */ 
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        LISTVIEW_InvalidateList(infoPtr);
+        return;
+    }
+
+    /* figure out the item's position */
     if (infoPtr->uView == LV_VIEW_DETAILS)
 	nPerCol = infoPtr->nItemCount + 1;
     else if (infoPtr->uView == LV_VIEW_LIST)
@@ -7064,7 +7294,8 @@ static BOOL LISTVIEW_EnsureVisible(LISTVIEW_INFO *infoPtr, INT nItem, BOOL bPart
         /* scroll left/right, but in LV_VIEW_DETAILS mode */
         if (infoPtr->uView == LV_VIEW_LIST)
             nScrollPosWidth = infoPtr->nItemWidth;
-        else if ((infoPtr->uView == LV_VIEW_SMALLICON) || (infoPtr->uView == LV_VIEW_ICON))
+        else if (infoPtr->uView == LV_VIEW_SMALLICON || infoPtr->uView == LV_VIEW_ICON ||
+                 infoPtr->uView == LV_VIEW_TILE)
             nScrollPosWidth = 1;
 
 	if (rcItem.left < infoPtr->rcList.left)
@@ -7084,7 +7315,8 @@ static BOOL LISTVIEW_EnsureVisible(LISTVIEW_INFO *infoPtr, INT nItem, BOOL bPart
 	/* scroll up/down, but not in LVS_LIST mode */
         if (infoPtr->uView == LV_VIEW_DETAILS)
             nScrollPosHeight = infoPtr->nItemHeight;
-        else if ((infoPtr->uView == LV_VIEW_ICON) || (infoPtr->uView == LV_VIEW_SMALLICON))
+        else if (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON ||
+                 infoPtr->uView == LV_VIEW_TILE)
             nScrollPosHeight = 1;
 
 	if (rcItem.top < infoPtr->rcList.top)
@@ -7579,6 +7811,11 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
 	    if (dispInfo.item.mask)
 	    {
 	        notify_dispinfoT(infoPtr, LVN_GETDISPINFOW, &dispInfo, isW);
+#if __WINE_COMCTL32_VERSION == 6
+                if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwndSelf, 0) != infoPtr ||
+                    lpLVItem->iItem >= infoPtr->nItemCount)
+                    return FALSE;
+#endif
 	        dispInfo.item.stateMask = lpLVItem->stateMask;
 	        if (lpLVItem->mask & (LVIF_GROUPID|LVIF_COLUMNS))
 	        {
@@ -7715,9 +7952,9 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
 	dispInfo.item.lParam = lpItem->lParam;
 	notify_dispinfoT(infoPtr, LVN_GETDISPINFOW, &dispInfo, isW);
 #if __WINE_COMCTL32_VERSION == 6
-        if (tileRequest && ((LISTVIEW_INFO *)GetWindowLongPtrW(hwndSelf, 0) != infoPtr ||
+        if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwndSelf, 0) != infoPtr ||
             DPA_GetPtr(infoPtr->hdpaItems, lpLVItem->iItem) != hdpaSubItems ||
-            DPA_GetPtr(hdpaSubItems, 0) != lpItem))
+            DPA_GetPtr(hdpaSubItems, 0) != lpItem)
             return FALSE;
 
         if ((tileRequest & LVIF_COLUMNS) && dispInfo.item.cColumns > tileCapacity)
@@ -7917,6 +8154,15 @@ static BOOL LISTVIEW_GetItemPosition(const LISTVIEW_INFO *infoPtr, INT nItem, LP
         lpptPosition->x += (infoPtr->nItemWidth - infoPtr->iconSize.cx) / 2;
         lpptPosition->y += ICON_TOP_PADDING;
     }
+#ifdef __REACTOS__
+    else if (infoPtr->uView == LV_VIEW_DETAILS && DPA_GetPtrCount(infoPtr->hdpaColumns) > 0)
+    {
+        RECT rcHeader;
+
+        if (SendMessageW(infoPtr->hwndHeader, HDM_GETITEMRECT, 0, (LPARAM)&rcHeader))
+            lpptPosition->x = REPORT_MARGINX + rcHeader.left;
+    }
+#endif
     lpptPosition->x += Origin.x;
     lpptPosition->y += Origin.y;
     
@@ -8250,6 +8496,45 @@ static BOOL LISTVIEW_IsFocusedSingleton(const LISTVIEW_INFO *infoPtr, INT item)
            !infoPtr->bGroupView && !(infoPtr->dwStyle & LVS_OWNERDATA) &&
            !(infoPtr->uCallbackMask & (LVIS_FOCUSED | LVIS_SELECTED));
 }
+
+static INT LISTVIEW_GetNextTileItem(const LISTVIEW_INFO *infoPtr, INT item, UINT direction, UINT mask)
+{
+    HWND window = infoPtr->hwndSelf;
+    INT columns = infoPtr->tileItemsPerRow, count = infoPtr->nItemCount;
+    INT column, row, dx = 0, dy = 0;
+
+    if (item < 0 || columns <= 0) return -1;
+    column = item % columns;
+    row = item / columns;
+    if (direction & LVNI_ABOVE) dy = -1;
+    else if (direction & LVNI_BELOW) dy = 1;
+    else if (direction & LVNI_TORIGHT) dx = 1;
+    else dx = -1;
+
+    for (;;)
+    {
+        LONGLONG next;
+        UINT state;
+
+        column += dx;
+        row += dy;
+        if (column < 0 || column >= columns || row < 0) return -1;
+        next = (LONGLONG)row * columns + column;
+        if (next >= count)
+        {
+            if (dx != 1 || !row) return -1;
+            --row;
+            next -= columns;
+        }
+        if (!mask) return (INT)next;
+        state = LISTVIEW_GetItemState(infoPtr, (INT)next, mask);
+        if ((LISTVIEW_INFO *)GetWindowLongPtrW(window, 0) != infoPtr ||
+            infoPtr->uView != LV_VIEW_TILE || infoPtr->tileItemsPerRow != columns ||
+            infoPtr->nItemCount != count)
+            return -1;
+        if ((state & mask) == mask) return (INT)next;
+    }
+}
 #endif
 
 /***
@@ -8291,6 +8576,11 @@ static INT LISTVIEW_GetNextItem(const LISTVIEW_INFO *infoPtr, INT nItem, UINT uF
 
     if (uFlags & LVNI_SELECTED)
       uMask |= LVIS_SELECTED;
+
+#ifdef __REACTOS__
+    if (infoPtr->uView == LV_VIEW_TILE && (uFlags & LVNI_DIRECTIONMASK) && !LISTVIEW_IsGroupLayout(infoPtr))
+        return LISTVIEW_GetNextTileItem(infoPtr, nItem, uFlags, uMask);
+#endif
 
     /* if we're asked for the focused item, that's only one, 
      * so it's worth optimizing */
@@ -8945,6 +9235,9 @@ static INT LISTVIEW_InsertItemT(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem,
 	    LISTVIEW_NextIconPosTop(infoPtr, &pt);
 
 	LISTVIEW_MoveIconTo(infoPtr, nItem, &pt, TRUE);
+#ifdef __REACTOS__
+	lpItem->position_pending = !is_autoarrange(infoPtr);
+#endif
     }
 
     /* now is the invalidation fun */
@@ -9930,7 +10223,11 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
     case LVSIL_NORMAL:
         himlOld = infoPtr->himlNormal;
         infoPtr->himlNormal = himl;
-        if (infoPtr->uView == LV_VIEW_ICON) set_icon_size(&infoPtr->iconSize, himl, FALSE);
+        if (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_TILE)
+            set_icon_size(&infoPtr->iconSize, himl, FALSE);
+#if __WINE_COMCTL32_VERSION == 6
+        if (infoPtr->uView == LV_VIEW_TILE) LISTVIEW_UpdateTileViewSize(infoPtr);
+#endif
         if (infoPtr->autoSpacing)
             LISTVIEW_SetIconSpacing(infoPtr, -1, -1);
     break;
@@ -9938,7 +10235,8 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
     case LVSIL_SMALL:
         himlOld = infoPtr->himlSmall;
         infoPtr->himlSmall = himl;
-        if (infoPtr->uView != LV_VIEW_ICON) set_icon_size(&infoPtr->iconSize, himl, TRUE);
+        if (infoPtr->uView != LV_VIEW_ICON && infoPtr->uView != LV_VIEW_TILE)
+            set_icon_size(&infoPtr->iconSize, himl, TRUE);
         if (infoPtr->hwndHeader)
             SendMessageW(infoPtr->hwndHeader, HDM_SETIMAGELIST, 0, (LPARAM)himl);
     break;
@@ -9962,8 +10260,21 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
                                (infoPtr->himlState ? infoPtr->iconStateSize.cx : 0) - oldImages;
 
 #endif
+
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_UpdateScroll(infoPtr);
+        LISTVIEW_InvalidateList(infoPtr);
+        return himlOld;
+    }
+
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
+#ifdef __REACTOS__
+    if (infoPtr->nItemHeight != oldHeight && infoPtr->nItemCount > 0)
+#else
     if (infoPtr->nItemHeight != oldHeight)
+#endif
         LISTVIEW_UpdateScroll(infoPtr);
 
     return himlOld;
@@ -10114,6 +10425,14 @@ static BOOL LISTVIEW_SetItemPosition(LISTVIEW_INFO *infoPtr, INT nItem, const PO
         LISTVIEW_SnapToGrid(infoPtr, &Pt);
 #endif
 
+#ifdef __REACTOS__
+    {
+        HDPA hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, nItem);
+        ITEM_INFO *lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
+
+        if (lpItem) lpItem->position_pending = FALSE;
+    }
+#endif
     return LISTVIEW_MoveIconTo(infoPtr, nItem, &Pt, FALSE);
 }
 
@@ -10421,11 +10740,9 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
   if (infoPtr->uView == nView) return 1;
 
   if ((INT)nView < 0 || nView > LV_VIEW_MAX) return -1;
-  if (nView == LV_VIEW_TILE)
-  {
-      FIXME("View LV_VIEW_TILE unimplemented\n");
-      return -1;
-  }
+#if __WINE_COMCTL32_VERSION != 6
+  if (nView == LV_VIEW_TILE) return -1;
+#endif
 
 #ifdef __REACTOS__
 #if __WINE_COMCTL32_VERSION != 6
@@ -10434,6 +10751,13 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
       infoPtr->bListWidthFitted = TRUE;
 #endif
   infoPtr->uView = nView;
+#if __WINE_COMCTL32_VERSION == 6
+  if (nView == LV_VIEW_TILE)
+  {
+      LISTVIEW_UpdateTileViewSize(infoPtr);
+      LISTVIEW_UpdateItemSize(infoPtr);
+  }
+#endif
 
   SendMessageW(infoPtr->hwndEdit, WM_KILLFOCUS, 0, 0);
 #ifdef __REACTOS__
@@ -10451,8 +10775,8 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
 #endif
   SetRectEmpty(&infoPtr->rcFocus);
 
-  himl = (nView == LV_VIEW_ICON ? infoPtr->himlNormal : infoPtr->himlSmall);
-  set_icon_size(&infoPtr->iconSize, himl, nView != LV_VIEW_ICON);
+  himl = (nView == LV_VIEW_ICON || nView == LV_VIEW_TILE) ? infoPtr->himlNormal : infoPtr->himlSmall;
+  set_icon_size(&infoPtr->iconSize, himl, nView != LV_VIEW_ICON && nView != LV_VIEW_TILE);
 
   switch (nView)
   {
@@ -10480,6 +10804,7 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
       break;
   }
   case LV_VIEW_LIST:
+  case LV_VIEW_TILE:
       break;
   }
 
@@ -10536,6 +10861,75 @@ static BOOL LISTVIEW_SetTileInfo(LISTVIEW_INFO *infoPtr, const LVTILEINFO *tile)
         item.piColFmt = tile->piColFmt;
     }
     return LISTVIEW_SetItemT(infoPtr, &item, TRUE);
+}
+
+static void LISTVIEW_UpdateTileViewSize(LISTVIEW_INFO *infoPtr)
+{
+    LVTILEVIEWINFO *tile = &infoPtr->tileView;
+    INT iconWidth = 0, iconHeight = 0;
+
+    if (infoPtr->himlNormal)
+        ImageList_GetIconSize(infoPtr->himlNormal, &iconWidth, &iconHeight);
+    if (!(tile->dwFlags & LVTVIF_FIXEDWIDTH))
+    {
+        LONGLONG labelWidth = LISTVIEW_GetStringWidthT(infoPtr, L"mmmmmmmmmmmmmmmmmmmm", TRUE);
+        LONGLONG width = labelWidth + ICON_LR_HALF + iconWidth
+                         + tile->rcLabelMargin.left + tile->rcLabelMargin.right;
+        tile->sizeTile.cx = min(max(width, 0), LONG_MAX);
+    }
+    if (!(tile->dwFlags & LVTVIF_FIXEDHEIGHT))
+    {
+        LONGLONG textHeight = (max((LONGLONG)tile->cLines, 0) + 1) * infoPtr->ntmHeight;
+        LONGLONG height = max(textHeight + 2 * TILE_INSET_Y, iconHeight) + HEIGHT_PADDING
+                          + tile->rcLabelMargin.top + tile->rcLabelMargin.bottom;
+        tile->sizeTile.cy = min(max(height, 0), LONG_MAX);
+    }
+}
+
+static BOOL LISTVIEW_GetTileViewInfo(const LISTVIEW_INFO *infoPtr, LVTILEVIEWINFO *tile)
+{
+    if (!tile || tile->cbSize != sizeof(*tile))
+        return TRUE;
+
+    if (tile->dwMask & LVTVIM_TILESIZE)
+    {
+        tile->dwFlags = infoPtr->tileView.dwFlags;
+        tile->sizeTile = infoPtr->tileView.sizeTile;
+    }
+    if (tile->dwMask & LVTVIM_COLUMNS)
+        tile->cLines = infoPtr->tileView.cLines;
+    if (tile->dwMask & LVTVIM_LABELMARGIN)
+        tile->rcLabelMargin = infoPtr->tileView.rcLabelMargin;
+    return TRUE;
+}
+
+static BOOL LISTVIEW_SetTileViewInfo(LISTVIEW_INFO *infoPtr, const LVTILEVIEWINFO *tile)
+{
+    LVTILEVIEWINFO *settings = &infoPtr->tileView;
+
+    if (!tile || tile->cbSize != sizeof(*tile))
+        return FALSE;
+
+    if (tile->dwMask & LVTVIM_TILESIZE)
+    {
+        settings->dwFlags = tile->dwFlags;
+        settings->sizeTile = tile->sizeTile;
+    }
+    if (tile->dwMask & LVTVIM_COLUMNS)
+        settings->cLines = tile->cLines;
+    if (tile->dwMask & LVTVIM_LABELMARGIN)
+        settings->rcLabelMargin = tile->rcLabelMargin;
+    if (tile->dwMask & (LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN))
+    {
+        LISTVIEW_UpdateTileViewSize(infoPtr);
+        if (infoPtr->uView == LV_VIEW_TILE)
+        {
+            LISTVIEW_UpdateItemSize(infoPtr);
+            LISTVIEW_UpdateScroll(infoPtr);
+            LISTVIEW_InvalidateList(infoPtr);
+        }
+    }
+    return TRUE;
 }
 #endif
 
@@ -10854,6 +11248,9 @@ static LRESULT LISTVIEW_Create(HWND hwnd, const CREATESTRUCTW *lpcs)
 
   infoPtr->dwStyle = lpcs->style;
   map_style_view(infoPtr);
+#if __WINE_COMCTL32_VERSION == 6
+  infoPtr->tileView.cLines = 1;
+#endif
 
   infoPtr->notifyFormat = SendMessageW(infoPtr->hwndNotify, WM_NOTIFYFORMAT,
                                        (WPARAM)infoPtr->hwndSelf, NF_QUERY);
@@ -11247,6 +11644,7 @@ static LRESULT LISTVIEW_MouseWheel(LISTVIEW_INFO *infoPtr, INT wheelDelta)
     {
     case LV_VIEW_ICON:
     case LV_VIEW_SMALLICON:
+    case LV_VIEW_TILE:
        /*
         *  listview should be scrolled by a multiple of 37 dependently on its dimension or its visible item number
         *  should be fixed in the future.
@@ -11939,9 +12337,15 @@ static LRESULT LISTVIEW_Notify(LISTVIEW_INFO *infoPtr, NMHDR *lpnmhdr)
 		        right.right = infoPtr->rcList.right;
 
 		        LISTVIEW_InvalidateRect(infoPtr, &right);
+#ifdef __REACTOS__
+		        UpdateWindow(infoPtr->hwndSelf);
+#endif
 		    }
 
 		    LISTVIEW_InvalidateRect(infoPtr, &rcCol);
+#ifdef __REACTOS__
+		    UpdateWindow(infoPtr->hwndSelf);
+#endif
 		}
 	    }
 #ifdef __REACTOS__
@@ -12080,6 +12484,8 @@ static LRESULT LISTVIEW_NotifyFormat(LISTVIEW_INFO *infoPtr, HWND hwndFrom, INT 
  */
 static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
 {
+    HWND hwnd = infoPtr->hwndSelf;
+
     TRACE("(hdc=%p)\n", hdc);
 
     if (infoPtr->bNoItemMetrics && infoPtr->nItemCount)
@@ -12111,11 +12517,12 @@ static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
 	if (!hdc) return 1;
 #ifdef __REACTOS__
 	LISTVIEW_Refresh(infoPtr, hdc, (ps.fErase || infoPtr->bEraseDeferred) ? &ps.rcPaint : NULL);
-	infoPtr->bEraseDeferred = FALSE;
+	if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) == infoPtr)
+	    infoPtr->bEraseDeferred = FALSE;
 #else
 	LISTVIEW_Refresh(infoPtr, hdc, ps.fErase ? &ps.rcPaint : NULL);
 #endif
-	EndPaint(infoPtr->hwndSelf, &ps);
+	EndPaint(hwnd, &ps);
     }
 
     return 0;
@@ -12364,6 +12771,17 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
     
     LISTVIEW_SaveTextMetrics(infoPtr);
 
+#if __WINE_COMCTL32_VERSION == 6
+    if (infoPtr->uView == LV_VIEW_TILE)
+    {
+        LISTVIEW_UpdateTileViewSize(infoPtr);
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_UpdateScroll(infoPtr);
+        if (fRedraw) LISTVIEW_InvalidateList(infoPtr);
+        return 0;
+    }
+#endif
+
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
 
     if (infoPtr->uView == LV_VIEW_DETAILS)
@@ -12447,6 +12865,13 @@ static LRESULT LISTVIEW_Size(LISTVIEW_INFO *infoPtr, int Width, int Height)
 	LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
 
     LISTVIEW_UpdateScroll(infoPtr);
+
+    if (infoPtr->uView == LV_VIEW_TILE && IsWindowVisible(infoPtr->hwndSelf))
+    {
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_UpdateScroll(infoPtr);
+        LISTVIEW_InvalidateList(infoPtr);
+    }
 
     /* refresh all only for lists whose height changed significantly */
     if ((infoPtr->uView == LV_VIEW_LIST) &&
@@ -13356,6 +13781,31 @@ static void LISTVIEW_DrawGroupHeaders(const LISTVIEW_INFO *infoPtr, HDC hdc)
  * Window procedure of the listview control.
  *
  */
+#ifdef __REACTOS__
+static void LISTVIEW_FlushPendingScroll(LISTVIEW_INFO *infoPtr, UINT uMsg, WPARAM wParam)
+{
+    HDPA hdpaSubItems;
+    ITEM_INFO *lpItem;
+
+    switch (uMsg)
+    {
+    case LVM_GETITEMPOSITION:
+    case LVM_GETITEMRECT:
+    case LVM_GETSUBITEMRECT:
+        if ((INT)wParam < 0 || (INT)wParam >= infoPtr->nItemCount) return;
+        hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, (INT)wParam);
+        lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
+        if (lpItem && lpItem->position_pending) LISTVIEW_UpdateScroll(infoPtr);
+        return;
+    case WM_PAINT:
+    case WM_PRINTCLIENT:
+        /* FIXME: the scroll bars are updated at paint time instead of when the positions are assigned */
+        LISTVIEW_UpdateScroll(infoPtr);
+        return;
+    }
+}
+
+#endif
 static LRESULT WINAPI
 LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -13365,6 +13815,11 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
   if (!infoPtr && (uMsg != WM_NCCREATE))
     return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+
+#ifdef __REACTOS__
+  if (infoPtr && infoPtr->scroll_pending)
+    LISTVIEW_FlushPendingScroll(infoPtr, uMsg, wParam);
+#endif
 
   switch (uMsg)
   {
@@ -13594,7 +14049,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_GetTileInfo(infoPtr, (LVTILEINFO *)lParam);
 #endif
 
-  /* case LVM_GETTILEVIEWINFO: */
+#if __WINE_COMCTL32_VERSION == 6
+  case LVM_GETTILEVIEWINFO:
+    return LISTVIEW_GetTileViewInfo(infoPtr, (LVTILEVIEWINFO *)lParam);
+#endif
 
   case LVM_GETTOOLTIPS:
     if( !infoPtr->hwndToolTip )
@@ -13829,7 +14287,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_SetTileInfo(infoPtr, (const LVTILEINFO *)lParam);
 #endif
 
-  /* case LVM_SETTILEVIEWINFO: */
+#if __WINE_COMCTL32_VERSION == 6
+  case LVM_SETTILEVIEWINFO:
+    return LISTVIEW_SetTileViewInfo(infoPtr, (const LVTILEVIEWINFO *)lParam);
+#endif
 
   /* case LVM_SETTILEWIDTH: */
 

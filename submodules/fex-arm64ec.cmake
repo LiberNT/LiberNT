@@ -88,6 +88,7 @@ export_sdk_libraries(fex_wow64_sdk_libs "${FEX_WOW64_SDK_LIBDIR}"
     DEPENDS ${FEX_SDK_LIBRARIES} ucrtoldnames_target)
 set(_fex_sdk_cmake_args
     -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${REACTOS_SOURCE_DIR}/submodules/reactos-sdk.cmake
+    -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=OFF
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_SDK_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
     -DREACTOS_SDK_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
@@ -217,6 +218,17 @@ ExternalProject_Add(fex-wow64-build
 ExternalProject_Add_StepDependencies(fex-arm64ec-build configure fex_arm64ec_sdk_libs)
 ExternalProject_Add_StepDependencies(fex-wow64-build configure fex_wow64_sdk_libs)
 
+if(VALIDATE_COMPAT_BINARIES)
+    find_program(FEX_LLVM_READOBJ llvm-readobj HINTS "${REACTOS_CLANG_LLVM_MINGW_ROOT}/bin" REQUIRED)
+    ExternalProject_Add_Step(fex-arm64ec-build validate
+        COMMAND ${CMAKE_COMMAND}
+            -DLLVM_READOBJ:FILEPATH=${FEX_LLVM_READOBJ}
+            -P "${REACTOS_SOURCE_DIR}/sdk/cmake/arm64ec-validate.cmake" -- "${FEX_DLL_SOURCE}"
+        DEPENDEES build
+        DEPENDERS install
+        ALWAYS TRUE)
+endif()
+
 # Deploy uncompressed so ntdll can load the emulator during process startup.
 add_cd_file(
     TARGET fex-arm64ec-build
@@ -224,7 +236,6 @@ add_cd_file(
     DESTINATION reactos/system32
     NAME_ON_CD arm64ecfex.dll
     NO_CAB
-    OPTIONAL
     FOR all)
 
 add_cd_file(
@@ -233,7 +244,6 @@ add_cd_file(
     DESTINATION reactos/system32
     NAME_ON_CD wow64fex.dll
     NO_CAB
-    OPTIONAL
     FOR all)
 add_dependencies(submodules fex-arm64ec-build fex-wow64-build)
 

@@ -118,6 +118,48 @@ void editor_draw( ME_TextEditor *editor, HDC hDC, const RECT *update )
   }
 }
 
+#ifdef __REACTOS__
+void editor_draw_page( ME_TextEditor *editor, HDC hdc, const RECT *page, int doc_top, int doc_bottom )
+{
+  ME_Paragraph *para;
+  ME_Context c;
+  HRGN oldRgn;
+  HBRUSH brush;
+  int ys, ye;
+
+  assert(doc_top <= doc_bottom);
+  ME_InitContext( &c, editor, hdc );
+  c.rcView = *page;
+  c.pt.x = page->left;
+  c.pt.y = page->top - doc_top;
+
+  oldRgn = CreateRectRgn( 0, 0, 0, 0 );
+  if (!GetClipRgn( hdc, oldRgn ))
+  {
+    DeleteObject( oldRgn );
+    oldRgn = NULL;
+  }
+  IntersectClipRect( hdc, page->left, page->top, page->right, page->top + (doc_bottom - doc_top) );
+
+  brush = SelectObject( hdc, CreateSolidBrush( ITextHost_TxGetSysColor( editor->texthost, COLOR_WINDOW ) ) );
+  SetBkMode( hdc, TRANSPARENT );
+
+  /* FIXME: the selection highlight is drawn into the page as on screen */
+  for (para = editor_first_para( editor ); para_next( para ); para = para_next( para ))
+  {
+    ys = para->pt.y;
+    ye = ys + para->nHeight;
+    if (ys < doc_bottom && ye > doc_top)
+      draw_paragraph( &c, para );
+  }
+
+  DeleteObject( SelectObject( hdc, brush ) );
+  SelectClipRgn( hdc, oldRgn );
+  if (oldRgn) DeleteObject( oldRgn );
+  ME_DestroyContext( &c );
+}
+#endif
+
 void ME_Repaint(ME_TextEditor *editor)
 {
   if (ME_WrapMarkedParagraphs(editor))
@@ -139,6 +181,9 @@ void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now)
     ME_UpdateScrollBar(editor);
 
   /* Ensure that the cursor is visible */
+#ifdef __REACTOS__
+  if (editor->bHaveFocus || !(editor->props & TXTBIT_HIDESELECTION))
+#endif
   editor_ensure_visible( editor, &editor->pCursors[0] );
 
   update_caret( editor );
@@ -150,8 +195,16 @@ void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now)
 
   if(editor->nEventMask & ENM_CHANGE)
   {
+#ifdef __REACTOS__
+    /* FIXME: CN_NEWUNDO and CN_NEWREDO are not reported */
+    struct CHANGENOTIFY change = { CN_TEXTCHANGED, NULL };
+
+    editor->nEventMask &= ~ENM_CHANGE;
+    ITextHost_TxNotify( editor->texthost, EN_CHANGE, &change );
+#else
     editor->nEventMask &= ~ENM_CHANGE;
     ITextHost_TxNotify( editor->texthost, EN_CHANGE, NULL );
+#endif
     editor->nEventMask |= ENM_CHANGE;
   }
 }

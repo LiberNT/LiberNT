@@ -667,11 +667,23 @@ TestVBlankWaitResult(VOID)
     ok_eq_hex(DxgkPresentVBlankWaitResult(TRUE), STATUS_SUCCESS);
     ok_eq_hex(DxgkPresentVBlankWaitResult(FALSE), STATUS_TIMEOUT);
     ok_eq_hex(DxgkPresentVBlankSourceStatus(TRUE, TRUE, TRUE), STATUS_SUCCESS);
-    ok_eq_hex(DxgkPresentVBlankSourceStatus(TRUE, TRUE, FALSE), STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    ok_eq_hex(DxgkPresentVBlankSourceStatus(TRUE, TRUE, FALSE), STATUS_SUCCESS);
     ok_eq_hex(DxgkPresentVBlankSourceStatus(TRUE, FALSE, TRUE), STATUS_GRAPHICS_PRESENT_OCCLUDED);
     ok_eq_hex(DxgkPresentVBlankSourceStatus(TRUE, FALSE, FALSE), STATUS_GRAPHICS_PRESENT_OCCLUDED);
-    ok_eq_hex(DxgkPresentVBlankSourceStatus(FALSE, TRUE, TRUE), STATUS_NOT_SUPPORTED);
-    ok_eq_hex(DxgkPresentVBlankSourceStatus(FALSE, FALSE, FALSE), STATUS_NOT_SUPPORTED);
+    ok_eq_hex(DxgkPresentVBlankSourceStatus(FALSE, TRUE, TRUE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkPresentVBlankSourceStatus(FALSE, FALSE, FALSE), STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    ok_eq_bool(DxgkPresentVBlankSourceSynthesized(TRUE, TRUE, TRUE), FALSE);
+    ok_eq_bool(DxgkPresentVBlankSourceSynthesized(TRUE, TRUE, FALSE), TRUE);
+    ok_eq_bool(DxgkPresentVBlankSourceSynthesized(FALSE, TRUE, TRUE), TRUE);
+    ok_eq_bool(DxgkPresentVBlankSourceSynthesized(FALSE, TRUE, FALSE), TRUE);
+    ok_eq_bool(DxgkPresentVBlankSourceSynthesized(TRUE, FALSE, FALSE), FALSE);
+    ok_eq_bool(DxgkPresentVBlankSourceSynthesized(FALSE, FALSE, TRUE), FALSE);
+    ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(60000, 1000), 166666ULL);
+    ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(60, 1), 166666ULL);
+    ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(144, 1), 69444ULL);
+    ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(0, 1), 166666ULL);
+    ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(60, 0), 166666ULL);
+    ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(1, 1), DXGK_VBLANK_WAIT_TIMEOUT_100NS);
 }
 
 static VOID

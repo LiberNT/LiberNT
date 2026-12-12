@@ -169,7 +169,7 @@ HvPostMessage(
     }
 
     DPRINT1("VMBUS: HvPostMessage failed with status 0x%I64x\n", Status);
-    return STATUS_UNSUCCESSFUL;
+    return Status == HV_STATUS_INVALID_CONNECTION_ID ? STATUS_CONNECTION_INVALID : STATUS_UNSUCCESSFUL;
 }
 
 VOID

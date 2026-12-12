@@ -546,6 +546,115 @@ done:
     return Mask;
 }
 
+/* An oversized stretch extent fails only when its span, added with 32-bit wraparound, reaches the clip bounds */
+static
+BOOL
+IntStretchSpanReaches(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lOrigin,
+    _In_ LONG lClipStart,
+    _In_ LONG lClipEnd)
+{
+    LONG lFirst, lLast;
+
+    IntWrapStretchSpan((LONG)((ULONG)lStart + (ULONG)lOrigin), lExtent, &lFirst, &lLast);
+    return IntStretchSpanOverlaps(lFirst, lLast, lClipStart, lClipEnd);
+}
+
+/* A source span is used when its wrapped width stays below the stretch limit and it overlaps the source */
+static
+BOOL
+IntStretchSourceSpanValid(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lSize)
+{
+    LONG lFirst, lLast;
+
+    IntWrapStretchSpan(lStart, lExtent, &lFirst, &lLast);
+    return (IntStretchSpanWidth(lFirst, lLast) <= MAX_STRETCH_EXTENT) &&
+           IntStretchSpanOverlaps(lFirst, lLast, 0, lSize);
+}
+
+/* RLE8 bits copied unstretched into a 1 bpp destination keep the low bit of each index; only index 0 is translated */
+static
+HBITMAP
+IntCreateMonoSourceFromRle8(
+    _In_ SURFOBJ *psoDecoded,
+    _In_ const BYTE *pjRle,
+    _In_ ULONG cjRle,
+    _In_ ULONG iIndexZero)
+{
+    HBITMAP hbmMask, hbmMono;
+    SURFOBJ *psoMask, *psoMono;
+    LONG x, y;
+    ULONG iIndex;
+
+    ASSERT(psoDecoded->iBitmapFormat == BMF_8BPP);
+    ASSERT(iIndexZero <= 1);
+
+    hbmMask = IntGdiCreateMaskFromRLE(psoDecoded->sizlBitmap.cx, psoDecoded->sizlBitmap.cy, BI_RLE8, pjRle, cjRle);
+    if (!hbmMask)
+        return NULL;
+    psoMask = EngLockSurface((HSURF)hbmMask);
+    if (!psoMask)
+    {
+        GreDeleteObject(hbmMask);
+        return NULL;
+    }
+
+    hbmMono = GreCreateBitmapEx(psoDecoded->sizlBitmap.cx, psoDecoded->sizlBitmap.cy, 0, BMF_1BPP, 0, 0, NULL, 0);
+    psoMono = hbmMono ? EngLockSurface((HSURF)hbmMono) : NULL;
+    if (psoMono)
+    {
+        ASSERT(psoMono->pvBits != NULL);
+        RtlZeroMemory(psoMono->pvBits, psoMono->cjBits);
+        for (y = 0; y < psoDecoded->sizlBitmap.cy; y++)
+        {
+            for (x = 0; x < psoDecoded->sizlBitmap.cx; x++)
+            {
+                if (!DIB_1BPP_GetPixel(psoMask, x, y))
+                    continue;
+                iIndex = DIB_8BPP_GetPixel(psoDecoded, x, y);
+                DIB_1BPP_PutPixel(psoMono, x, y, iIndex ? (iIndex & 1) : iIndexZero);
+            }
+        }
+        EngUnlockSurface(psoMono);
+    }
+    else if (hbmMono)
+    {
+        GreDeleteObject(hbmMono);
+        hbmMono = NULL;
+    }
+
+    EngUnlockSurface(psoMask);
+    GreDeleteObject(hbmMask);
+    return hbmMono;
+}
+
+static
+VOID
+IntWrapDeviceCoordinate(_Inout_ FLOATOBJ *pfo)
+{
+    FLOATOBJ foRange;
+
+    if (!FLOATOBJ_LessThanLong(pfo, 1L << 28) || !FLOATOBJ_GreaterThanLong(pfo, -(1L << 28)))
+    {
+        FLOATOBJ_SetLong(pfo, 0);
+        return;
+    }
+    FLOATOBJ_SetLong(&foRange, 1L << 28);
+    if (!FLOATOBJ_LessThanLong(pfo, 1L << 27))
+    {
+        FLOATOBJ_Sub(pfo, &foRange);
+    }
+    else if (FLOATOBJ_LessThanLong(pfo, -(1L << 27)))
+    {
+        FLOATOBJ_Add(pfo, &foRange);
+    }
+}
+
 /* SetDIBitsToDevice maps only the destination origin and rounds fractional
  * device coordinates to the nearest pixel. */
 static
@@ -577,6 +686,12 @@ IntLPtoDP_RoundOrigin(PDC pdc, PPOINTL ppt)
     FLOATOBJ_DivLong(&foTmp, 2);
     FLOATOBJ_Add(&foX, &foTmp);
     FLOATOBJ_Add(&foY, &foTmp);
+    if ((pmx->flAccel & (XFORM_SCALE | XFORM_UNITY)) != (XFORM_SCALE | XFORM_UNITY))
+    {
+        /* A scaled origin goes through the 28.4 device coordinate range */
+        IntWrapDeviceCoordinate(&foX);
+        IntWrapDeviceCoordinate(&foY);
+    }
     if (FLOATOBJ_GreaterThanLong(&foX, MAX_COORD)) FLOATOBJ_SetLong(&foX, MAX_COORD);
     if (FLOATOBJ_LessThanLong(&foX, MIN_COORD)) FLOATOBJ_SetLong(&foX, MIN_COORD);
     if (FLOATOBJ_GreaterThanLong(&foY, MAX_COORD)) FLOATOBJ_SetLong(&foY, MAX_COORD);
@@ -1616,9 +1731,17 @@ NtGdiStretchDIBitsInternal(
     RECTL rcSrc, rcDst;
     PDC pdc;
     HBITMAP hbmTmp = 0, hbmMask = 0;
-    PSURFACE psurfTmp = 0, psurfDst = 0;
+    PSURFACE psurfTmp = 0, psurfDst = 0, psurfMono = NULL;
     SURFOBJ *psoMask = NULL;
+    HBITMAP hbmMono = NULL;
+    EXLATEOBJ exloMono;
     BOOL bRleMask = FALSE;
+    BOOL bRle8Unstretched = FALSE;
+    BOOL bHugeDst;
+    BOOL bNoDraw;
+    BOOL bMirrorDstX = FALSE, bMirrorDstY = FALSE, bMirrorSrcX = FALSE, bMirrorSrcY = FALSE;
+    RECTL rcDstEng, rcSrcEng;
+    BOOL bSampled;
     POINTL ptlMask;
     PPALETTE ppalDIB = 0;
     EXLATEOBJ exlo;
@@ -1691,25 +1814,27 @@ NtGdiStretchDIBitsInternal(
         return 0;
     }
 
-    if (pbmiSafe->bmiHeader.biHeight == LONG_MIN ||
-        xSrc < MIN_COORD || xSrc > MAX_COORD || ySrc < MIN_COORD || ySrc > MAX_COORD ||
-        cxSrc < -MAX_STRETCH_EXTENT || cxSrc > MAX_STRETCH_EXTENT ||
-        cySrc < -MAX_STRETCH_EXTENT || cySrc > MAX_STRETCH_EXTENT ||
-        cxDst < -MAX_STRETCH_EXTENT || cxDst > MAX_STRETCH_EXTENT ||
-        cyDst < -MAX_STRETCH_EXTENT || cyDst > MAX_STRETCH_EXTENT)
+    if (pbmiSafe->bmiHeader.biHeight == LONG_MIN)
     {
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return 0;
     }
 
-    if (((cxSrc < 0) && (((xSrc + cxSrc) < 0) ||
-                         (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
-        ((cySrc < 0) && (((ySrc + cySrc) < 0) ||
-                         (ySrc > abs(pbmiSafe->bmiHeader.biHeight)))))
+    /* The vertical source span is counted from the last scan line, whatever the DIB orientation */
+    if (!IntStretchSourceSpanValid(xSrc, cxSrc, pbmiSafe->bmiHeader.biWidth) ||
+        !IntStretchSourceSpanValid((LONG)((ULONG)abs(pbmiSafe->bmiHeader.biHeight) - (ULONG)ySrc - (ULONG)cySrc),
+                                   cySrc, abs(pbmiSafe->bmiHeader.biHeight)))
     {
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return 0;
     }
+
+    /* Accepted spans the blit cannot address draw nothing */
+    bNoDraw = xSrc < MIN_COORD || xSrc > MAX_COORD || ySrc < MIN_COORD || ySrc > MAX_COORD ||
+              cxSrc < -MAX_STRETCH_EXTENT || cxSrc > MAX_STRETCH_EXTENT ||
+              cySrc < -MAX_STRETCH_EXTENT || cySrc > MAX_STRETCH_EXTENT ||
+              ((cxSrc < 0) && (((xSrc + cxSrc) < 0) || (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
+              ((cySrc < 0) && (((ySrc + cySrc) < 0) || (ySrc > abs(pbmiSafe->bmiHeader.biHeight))));
 
     if (!(pdc = DC_LockDc(hdc)))
     {
@@ -1739,7 +1864,31 @@ NtGdiStretchDIBitsInternal(
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return LinesCopied;
     }
+
+    bHugeDst = cxDst < -MAX_STRETCH_EXTENT || cxDst > MAX_STRETCH_EXTENT ||
+               cyDst < -MAX_STRETCH_EXTENT || cyDst > MAX_STRETCH_EXTENT;
+    if (bHugeDst)
+    {
+        /* FIXME: the span rule is measured with the identity mapping only */
+        if (pdc->fs & DC_DIRTY_RAO)
+            CLIPPING_UpdateGCRegion(pdc);
+        if (IntStretchSpanReaches(xDst, cxDst, pdc->ptlDCOrig.x,
+                                  pdc->co.rclBounds.left, pdc->co.rclBounds.right) &&
+            IntStretchSpanReaches(yDst, cyDst, pdc->ptlDCOrig.y,
+                                  pdc->co.rclBounds.top, pdc->co.rclBounds.bottom))
+        {
+            LinesCopied = 0;
+        }
+        DC_UnlockDc(pdc);
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return LinesCopied;
+    }
     DC_UnlockDc(pdc);
+    if (bNoDraw)
+    {
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return LinesCopied;
+    }
 
     if (pjInit && (cjMaxBits > 0))
     {
@@ -1808,6 +1957,7 @@ NtGdiStretchDIBitsInternal(
             bNonStretch = (srcX == 0) && (srcY == 0) &&
                           (srcW == dstW) && (srcH == dstH);
 
+            bRle8Unstretched = bNonStretch && (pbmiSafe->bmiHeader.biCompression == BI_RLE8);
             bRleMask = bNonStretch && (dwRop == SRCCOPY) &&
                        (pbmiSafe->bmiHeader.biCompression == BI_RLE8 ||
                         pbmiSafe->bmiHeader.biCompression == BI_RLE4);
@@ -1846,6 +1996,10 @@ NtGdiStretchDIBitsInternal(
                 rcSrc.bottom = srcY + lAdjust;
             }
 
+            bMirrorDstX = (dstW < 0);
+            bMirrorDstY = (dstH < 0);
+            bMirrorSrcX = (srcW < 0);
+            bMirrorSrcY = (srcH < 0);
             if (dstW >= 0)
             {
                 rcDst.left = dstX;
@@ -1929,28 +2083,82 @@ NtGdiStretchDIBitsInternal(
                               pdc->pdcattr->crBackgroundClr,
                               pdc->pdcattr->crForegroundClr);
 
+        if (bRle8Unstretched && psurfDst->SurfObj.iBitmapFormat == BMF_1BPP && pvBits &&
+            psurfTmp->SurfObj.iBitmapFormat == BMF_8BPP)
+        {
+            hbmMono = IntCreateMonoSourceFromRle8(&psurfTmp->SurfObj, pvBits, cjMaxBits,
+                                                  XLATEOBJ_iXlate(&exlo.xlo, 0) & 1);
+            psurfMono = hbmMono ? SURFACE_ShareLockSurface(hbmMono) : NULL;
+            if (psurfMono)
+            {
+                EXLATEOBJ_vInitialize(&exloMono, psurfDst->ppal, psurfDst->ppal, 0, 0, 0);
+                ASSERT(exloMono.xlo.flXlate & XO_TRIVIAL);
+            }
+        }
+
+        /* The engine takes a negative extent as a reversed rectangle */
+        rcDstEng = rcDst;
+        rcSrcEng = rcSrc;
+        if (bMirrorDstX)
+        {
+            rcDstEng.left = rcDst.right;
+            rcDstEng.right = rcDst.left;
+        }
+        if (bMirrorDstY)
+        {
+            rcDstEng.top = rcDst.bottom;
+            rcDstEng.bottom = rcDst.top;
+        }
+        if (bMirrorSrcX)
+        {
+            rcSrcEng.left = rcSrc.right;
+            rcSrcEng.right = rcSrc.left;
+        }
+        if (bMirrorSrcY)
+        {
+            rcSrcEng.top = rcSrc.bottom;
+            rcSrcEng.bottom = rcSrc.top;
+        }
+
+        /* A source reaching outside the DIB draws only its clipped piece; nothing when no pixel is sampled */
+        /* TODO: clip masked RLE stretches too */
+        bSampled = psoMask ||
+                   (IntClipStretchSourceSpan(&rcDstEng.left, &rcDstEng.right, &rcSrcEng.left, &rcSrcEng.right,
+                                             psurfTmp->SurfObj.sizlBitmap.cx) &&
+                    IntClipStretchSourceSpan(&rcDstEng.top, &rcDstEng.bottom, &rcSrcEng.top, &rcSrcEng.bottom,
+                                             psurfTmp->SurfObj.sizlBitmap.cy));
+
         /* Perform the stretch operation (equal extents delegate to the fast
          * IntEngBitBlt path inside IntEngStretchBlt). */
-        IntEngStretchBlt(&psurfDst->SurfObj,
-                         &psurfTmp->SurfObj,
-                         psoMask,
-                         (CLIPOBJ *)&pdc->co,
-                         &exlo.xlo,
-                         &pdc->dclevel.ca,
-                         &rcDst,
-                         &rcSrc,
-                         psoMask ? &ptlMask : NULL,
-                         &pdc->eboFill.BrushObject,
-                         NULL,
-                         pdc->pdcattr->jStretchBltMode,
-                         psoMask ? ROP4_MASK : WIN32_ROP3_TO_ENG_ROP4(dwRop),
-                         TRUE);
+        if (bSampled)
+        {
+            IntEngStretchBlt(&psurfDst->SurfObj,
+                             psurfMono ? &psurfMono->SurfObj : &psurfTmp->SurfObj,
+                             psoMask,
+                             (CLIPOBJ *)&pdc->co,
+                             psurfMono ? &exloMono.xlo : &exlo.xlo,
+                             &pdc->dclevel.ca,
+                             &rcDstEng,
+                             &rcSrcEng,
+                             psoMask ? &ptlMask : NULL,
+                             &pdc->eboFill.BrushObject,
+                             NULL,
+                             pdc->pdcattr->jStretchBltMode,
+                             psoMask ? ROP4_MASK : WIN32_ROP3_TO_ENG_ROP4(dwRop),
+                             TRUE);
+        }
 
         /* Cleanup */
         DC_vFinishBlit(pdc, NULL);
+        if (psurfMono)
+        {
+            EXLATEOBJ_vCleanup(&exloMono);
+            SURFACE_ShareUnlockSurface(psurfMono);
+        }
         EXLATEOBJ_vCleanup(&exlo);
 
     cleanup:
+        if (hbmMono) GreDeleteObject(hbmMono);
         if (ppalDIB) PALETTE_ShareUnlockPalette(ppalDIB);
         if (psurfTmp) SURFACE_ShareUnlockSurface(psurfTmp);
         if (hbmTmp) GreDeleteObject(hbmTmp);

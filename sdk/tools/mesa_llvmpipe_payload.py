@@ -82,9 +82,8 @@ def build_mesa(source, mesa_build_dir, work, llvm_root, directx_headers, lavapip
     targets = ["mesa_gallium"]
     if lavapipe:
         targets += ["vulkan_lvp", "lvp_icd"]
-    env = dict(os.environ, CCACHE_DISABLE="1", SCCACHE_DISABLE="1")
     print("+ ninja -C %s %s" % (work, " ".join(targets)), flush=True)
-    subprocess.run([cache["CMAKE_MAKE_PROGRAM"][1], "-C", work] + targets, check=True, env=env)
+    subprocess.run([cache["CMAKE_MAKE_PROGRAM"][1], "-C", work] + targets, check=True)
     return cache
 
 

@@ -5,6 +5,7 @@
 extern void func_CertControlStore(void);
 extern void func_CertEnumSystemStoreLocation(void);
 extern void func_CertSystemStores(void);
+extern void func_CertImplicitProperties(void);
 extern void func_CertUpdateStore(void);
 extern void func_ChainNotBefore(void);
 extern void func_ChainRevocation(void);
@@ -23,7 +24,11 @@ extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
+extern void func_SerializedStore(void);
 extern void func_SystemStoreService(void);
+extern void func_SystemStoreLowIntegrity(void);
+extern void func_SystemStoreLowIntegrityChild(void);
+extern void func_SystemStoreReadOnly(void);
 
 extern void func_MessageKeys(void);
 const struct test winetest_testlist[] =
@@ -31,6 +36,7 @@ const struct test winetest_testlist[] =
     { "CertControlStore", func_CertControlStore },
     { "CertEnumSystemStoreLocation", func_CertEnumSystemStoreLocation },
     { "CertSystemStores", func_CertSystemStores },
+    { "CertImplicitProperties", func_CertImplicitProperties },
     { "CertUpdateStore", func_CertUpdateStore },
     { "ChainNotBefore", func_ChainNotBefore },
     { "ChainRevocation", func_ChainRevocation },
@@ -49,7 +55,11 @@ const struct test winetest_testlist[] =
     { "RootProgram", func_RootProgram },
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
+    { "SerializedStore", func_SerializedStore },
     { "SystemStoreService", func_SystemStoreService },
+    { "SystemStoreLowIntegrity", func_SystemStoreLowIntegrity },
+    { "SystemStoreLowIntegrityChild", func_SystemStoreLowIntegrityChild },
+    { "SystemStoreReadOnly", func_SystemStoreReadOnly },
 
     { "MessageKeys", func_MessageKeys },
     { 0, 0 }

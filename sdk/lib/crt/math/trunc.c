@@ -9,14 +9,20 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 double __cdecl trunc(double x)
 {
-    union { double f; uint64_t i; } u = { x };
-    uint64_t mag = u.i & 0x7fffffffffffffffULL;
-    unsigned int e = (unsigned int)(mag >> 52);
+    union { double f; uint64_t i; } u;
+    uint64_t mag;
+    unsigned int e;
     uint64_t m;
     int sh;
+
+    /* The operand is read as bits: loading a subnormal into the x87 stack raises the denormal exception */
+    memcpy(&u.i, &x, sizeof(u.i));
+    mag = u.i & 0x7fffffffffffffffULL;
+    e = (unsigned int)(mag >> 52);
 
     if (e == 0x7ff)
     {

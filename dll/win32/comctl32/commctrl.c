@@ -116,6 +116,9 @@ classes[] =
     {L"msctls_updown32", UPDOWN_Register},
     {L"NativeFontCtl", NATIVEFONT_Register},
     {L"ReBarWindow32", REBAR_Register},
+#ifdef __REACTOS__
+    {L"ScrollBar", SCROLLBAR_Register},
+#endif
     {L"Static", STATIC_Register},
     {L"SysAnimate32", ANIMATE_Register},
     {L"SysDateTimePick32", DATETIME_Register},

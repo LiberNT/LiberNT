@@ -284,6 +284,7 @@ static int MSVCRT_umask = 0;
 /* INTERNAL: static data for tmpnam and _wtmpname functions */
 static LONG tmpnam_unique;
 static LONG tmpnam_s_unique;
+static LONG wtmpnam_s_unique;
 
 #define TOUL(x) (ULONGLONG)(x)
 static const ULONGLONG WCEXE = TOUL('e') << 32 | TOUL('x') << 16 | TOUL('e');
@@ -1004,7 +1005,7 @@ int CDECL _access(const char *filename, int mode)
 int CDECL _access_s(const char *filename, int mode)
 {
   if (!MSVCRT_CHECK_PMT(filename != NULL)) return *_errno();
-  if (!MSVCRT_CHECK_PMT((mode & ~(MSVCRT_R_OK | MSVCRT_W_OK)) == 0)) return *_errno();
+  if (!MSVCRT_CHECK_PMT(mode >= 0)) return *_errno();
 
   if (_access(filename, mode) == -1)
     return *_errno();
@@ -1039,7 +1040,7 @@ int CDECL _waccess(const wchar_t *filename, int mode)
 int CDECL _waccess_s(const wchar_t *filename, int mode)
 {
   if (!MSVCRT_CHECK_PMT(filename != NULL)) return *_errno();
-  if (!MSVCRT_CHECK_PMT((mode & ~(MSVCRT_R_OK | MSVCRT_W_OK)) == 0)) return *_errno();
+  if (!MSVCRT_CHECK_PMT(mode >= 0)) return *_errno();
 
   if (_waccess(filename, mode) == -1)
     return *_errno();
@@ -1637,7 +1638,9 @@ int CDECL _chsize_s(int fd, __int64 size)
 
 
     info = get_ioinfo(fd);
-    if (info->handle != INVALID_HANDLE_VALUE)
+    if (info->handle == INVALID_HANDLE_VALUE)
+        *_errno() = EBADF;
+    else
     {
         /* save the current file pointer */
         cur = _lseeki64(fd, 0, SEEK_CUR);
@@ -2147,8 +2150,10 @@ int CDECL _mktemp_s(char *pattern, size_t size)
     }
 
     for(xno=1; xno<=6; xno++)
-        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X'))
+        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X')) {
+            pattern[0] = 0;
             return EINVAL;
+        }
 
     id = GetCurrentProcessId();
     for(xno=1; xno<6; xno++) {
@@ -2237,8 +2242,10 @@ int CDECL _wmktemp_s(wchar_t *pattern, size_t size)
     }
 
     for(xno=1; xno<=6; xno++)
-        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X'))
+        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X')) {
+            pattern[0] = 0;
             return EINVAL;
+        }
 
     id = GetCurrentProcessId();
     for(xno=1; xno<6; xno++) {
@@ -2412,6 +2419,16 @@ int CDECL _wsopen_dispatch( const wchar_t* path, int oflags, int shflags, int pm
   *fd = -1;
   if (!MSVCRT_CHECK_PMT(path != NULL)) return EINVAL;
 
+  if (secure)
+  {
+    if (!MSVCRT_CHECK_PMT((oflags & _O_ACCMODE) != _O_ACCMODE))
+      return EINVAL;
+    if (!MSVCRT_CHECK_PMT(!(oflags & _O_TRUNC) || (oflags & (_O_WRONLY | _O_RDWR))))
+      return EINVAL;
+    if (!MSVCRT_CHECK_PMT(!(pmode & ~(_S_IREAD | _S_IWRITE))))
+      return EINVAL;
+  }
+
   wxflag = split_oflags(oflags);
   switch (oflags & (_O_RDONLY | _O_WRONLY | _O_RDWR))
   {
@@ -2422,9 +2439,6 @@ int CDECL _wsopen_dispatch( const wchar_t* path, int oflags, int shflags, int pm
 
   if (oflags & _O_CREAT)
   {
-    if (secure && !MSVCRT_CHECK_PMT(!(pmode & ~(_S_IREAD | _S_IWRITE))))
-      return EINVAL;
-
     if (oflags & _O_EXCL)
       creation = CREATE_NEW;
     else if (oflags & _O_TRUNC)
@@ -2459,6 +2473,10 @@ int CDECL _wsopen_dispatch( const wchar_t* path, int oflags, int shflags, int pm
       break;
     default:
       ERR( "Unhandled shflags %#x\n", shflags );
+      if (secure)
+        MSVCRT_INVALID_PMT(0, EINVAL);
+      else
+        *_errno() = EINVAL;
       return EINVAL;
   }
 
@@ -4337,6 +4355,7 @@ int CDECL fopen_s(FILE** pFile,
         const char *filename, const char *mode)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(filename != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
 
@@ -4362,6 +4381,7 @@ int CDECL _wfopen_s(FILE** pFile, const wchar_t *filename,
         const wchar_t *mode)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(filename != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
 
@@ -4624,7 +4644,9 @@ int CDECL _wfreopen_s(FILE** pFile,
         const wchar_t *path, const wchar_t *mode, FILE* file)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(path != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(path[0] != 0)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
 
@@ -4665,7 +4687,9 @@ errno_t CDECL freopen_s(FILE** pFile,
         const char *path, const char *mode, FILE* file)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(path != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(path[0] != '\0')) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
 
@@ -5191,7 +5215,7 @@ static int wtmpnam_helper(wchar_t *s, size_t size, LONG *tmpnam_unique, int tmp_
  */
 int CDECL _wtmpnam_s(wchar_t *s, size_t size)
 {
-    return wtmpnam_helper(s, size, &tmpnam_s_unique, TMP_MAX_S);
+    return wtmpnam_helper(s, size, &wtmpnam_s_unique, TMP_MAX_S);
 }
 
 /*********************************************************************
@@ -5216,13 +5240,14 @@ wchar_t * CDECL _wtmpnam(wchar_t *s)
  */
 FILE* CDECL tmpfile(void)
 {
-  char *filename = _tempnam(",", "t");
+  char *tmpname = tmpnam(NULL);
+  char *filename = tmpname ? _strdup(tmpname) : NULL;
   int fd;
   FILE* file = NULL;
 
   LOCK_FILES();
-  fd = _open(filename, _O_CREAT | _O_BINARY | _O_RDWR | _O_TEMPORARY,
-          _S_IREAD | _S_IWRITE);
+  fd = filename ? _open(filename, _O_CREAT | _O_BINARY | _O_RDWR | _O_TEMPORARY,
+          _S_IREAD | _S_IWRITE) : -1;
   if (fd != -1 && (file = msvcrt_alloc_fp()))
   {
     if (msvcrt_init_fp(file, fd, _IORW) == -1)

@@ -43,6 +43,7 @@ typedef struct
     IKsFilter * Filter;
     KMUTEX ProcessingMutex;
     PFILE_OBJECT FileObject;
+    PFILE_OBJECT FilterFileObject;
 
     PKSGATE AttachedGate;
     BOOL OrGate;
@@ -2748,6 +2749,7 @@ IKsPin_Close(
     PIO_STACK_LOCATION IoStack;
     PKSIOBJECT_HEADER ObjectHeader;
     PKSOBJECT_CREATE_ITEM CreateItems;
+    PFILE_OBJECT FilterFileObject;
     IKsPinImpl * This;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -2788,6 +2790,7 @@ IKsPin_Close(
         This->Filter->lpVtbl->RemoveProcessPin(This->Filter, &This->ProcessPin);
     }
 
+    /* FIXME: the pin list of the filter is changed without its control mutex */
     /* remove pin from filter pin list and decrement reference count */
     IKsFilter_RemovePin(This->Filter->lpVtbl->GetStruct(This->Filter), &This->Pin);
 
@@ -2811,8 +2814,10 @@ IKsPin_Close(
     CompleteRequest(Irp, IO_NO_INCREMENT);
 
     CreateItems = This->CreateItems;
+    FilterFileObject = This->FilterFileObject;
     KsFreeObjectHeader(ObjectHeader);
     FreeItem(CreateItems);
+    ObDereferenceObject(FilterFileObject);
 
     return Status;
 }
@@ -2950,6 +2955,7 @@ KspCreatePin(
     IN KSPIN_DESCRIPTOR_EX* Descriptor)
 {
     IKsPinImpl * This;
+    PFILE_OBJECT FilterFileObject;
     PIO_STACK_LOCATION IoStack;
     IKsDevice * Device;
     PDEVICE_EXTENSION DeviceExtension;
@@ -3297,6 +3303,11 @@ KspCreatePin(
 
     }
 
+    ASSERT(IoStack->FileObject->RelatedFileObject != NULL);
+    FilterFileObject = IoStack->FileObject->RelatedFileObject;
+    ObReferenceObject(FilterFileObject);
+    This->FilterFileObject = FilterFileObject;
+
     /* FIXME add pin instance to filter instance */
     IKsFilter_AddPin(Filter->lpVtbl->GetStruct(Filter), &This->Pin);
 
@@ -3325,6 +3336,7 @@ KspCreatePin(
         KsFreeObjectBag((KSOBJECT_BAG)This->Pin.Bag);
         KsFreeObjectHeader((KSOBJECT_HEADER)This->ObjectHeader);
         FreeItem(CreateItem);
+        ObDereferenceObject(FilterFileObject);
 
         /* return failure code */
         return Status;

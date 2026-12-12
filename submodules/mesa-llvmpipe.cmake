@@ -8,8 +8,8 @@ endif()
 if(CMAKE_VERSION VERSION_LESS 3.24)
     message(FATAL_ERROR "The optional Mesa LLVMpipe build requires CMake 3.24 or newer.")
 endif()
-if(NOT ARCH MATCHES "^(amd64|arm64)$")
-    message(FATAL_ERROR "Mesa LLVMpipe requires an amd64 or arm64 ReactOS target.")
+if(NOT ARCH MATCHES "^(amd64|arm64|i386|riscv64)$")
+    message(FATAL_ERROR "Mesa LLVMpipe requires an amd64, arm64, i386 or riscv64 ReactOS target.")
 endif()
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
     message(FATAL_ERROR "Mesa LLVMpipe requires the RosBE Clang toolchain.")
@@ -32,6 +32,14 @@ if(ARCH STREQUAL "amd64")
     set(MESA_CPU x86_64)
     set(MESA_LLVM_TARGET X86)
     set(MESA_ARCH_FLAGS -mlong-double-64)
+elseif(ARCH STREQUAL "i386")
+    set(MESA_CPU i686)
+    set(MESA_LLVM_TARGET X86)
+    set(MESA_ARCH_FLAGS -mlong-double-64)
+elseif(ARCH STREQUAL "riscv64")
+    set(MESA_CPU riscv64)
+    set(MESA_LLVM_TARGET RISCV)
+    set(MESA_ARCH_FLAGS -march=${OARCH} -mabi=lp64 -mcmodel=medany -mno-relax)
 else()
     set(MESA_CPU aarch64)
     set(MESA_LLVM_TARGET AArch64)
@@ -39,6 +47,9 @@ endif()
 if(ARM64EC_RUNTIME)
     set(MESA_SDK_ARCH arm64ec)
     set(MESA_TRIPLE arm64ec-w64-mingw32)
+elseif(ARCH STREQUAL "i386")
+    set(MESA_SDK_ARCH i386)
+    set(MESA_TRIPLE i686-w64-mingw32)
 else()
     set(MESA_SDK_ARCH ${MESA_CPU})
     set(MESA_TRIPLE "${MESA_CPU}-w64-mingw32")
@@ -78,6 +89,8 @@ set(_mesa_sdk_targets
     libshell32 libole32 liboleaut32 uuid libcomdlg32 libadvapi32 libcfgmgr32 libpsapi libws2_32)
 if(ARM64EC_RUNTIME)
     list(APPEND _mesa_sdk_targets chpe)
+elseif(ARCH STREQUAL "arm64")
+    list(APPEND _mesa_sdk_targets setjmp loadconfig)
 endif()
 export_sdk_libraries(mesa_llvmpipe_sdk_libs "${MESA_SDK_LIBDIR}"
     LIBRARIES ${_mesa_sdk_targets}
@@ -85,6 +98,7 @@ export_sdk_libraries(mesa_llvmpipe_sdk_libs "${MESA_SDK_LIBDIR}"
 string(JOIN " " _mesa_sdk_arch_flags ${MESA_ARCH_FLAGS})
 set(MESA_SDK_CMAKE_ARGS
     -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${REACTOS_SOURCE_DIR}/submodules/reactos-sdk.cmake
+    -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=OFF
     -DCMAKE_MAKE_PROGRAM:FILEPATH=${MESA_NINJA}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_SDK_ARCH:STRING=${MESA_SDK_ARCH}
@@ -148,14 +162,13 @@ else()
         CMAKE_ARGS
             ${MESA_SDK_CMAKE_ARGS}
             -DCMAKE_TRY_COMPILE_TARGET_TYPE:STRING=EXECUTABLE
-            -DCMAKE_C_COMPILER_LAUNCHER=
-            -DCMAKE_CXX_COMPILER_LAUNCHER=
+            ${REACTOS_NESTED_COMPILER_LAUNCHER}
             -DCMAKE_BUILD_TYPE=Release
             -DCMAKE_INSTALL_PREFIX=${MESA_LLVM_PREFIX}
             -DLLVM_HOST_TRIPLE=${MESA_TRIPLE}
             -DLLVM_DEFAULT_TARGET_TRIPLE=${MESA_TRIPLE}
             -DLLVM_TARGETS_TO_BUILD=${MESA_LLVM_TARGET}
-            -DLLVM_TARGET_ARCH=${MESA_LLVM_TARGET}
+            -DLLVM_TARGET_ARCH=${MESA_CPU}
             ${_mesa_llvm_abi_args}
             -DLLVM_ENABLE_PROJECTS=
             -DLLVM_ENABLE_RUNTIMES=
@@ -177,12 +190,17 @@ else()
             -DLLVM_BUILD_LLVM_DYLIB=OFF
             -DLLVM_LINK_LLVM_DYLIB=OFF
             -DBUILD_SHARED_LIBS=OFF
-        BUILD_COMMAND ${CMAKE_COMMAND} -E env CCACHE_DISABLE=1 SCCACHE_DISABLE=1 ${REACTOS_NESTED_BUILD} <BINARY_DIR>
+        BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR>
         INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR>
         USES_TERMINAL_CONFIGURE TRUE
         USES_TERMINAL_BUILD TRUE)
     ExternalProject_Add_StepDependencies(mesa-llvm configure mesa_llvmpipe_sdk_libs)
     set(_mesa_llvm_dependency mesa-llvm)
+endif()
+
+if(NOT (ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME))
+    message(STATUS "Modern Mesa: LLVMpipe ${MESA_CPU}, source ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")
+    return()
 endif()
 
 # Keep the loader and headers on the same release as Mesa's Vulkan API files.
@@ -216,6 +234,7 @@ ExternalProject_Add(directx-headers-build
     CMAKE_GENERATOR Ninja
     CMAKE_ARGS
         ${MESA_SDK_CMAKE_ARGS}
+        ${REACTOS_NESTED_COMPILER_LAUNCHER}
         -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_INSTALL_PREFIX=${DIRECTX_HEADERS_PREFIX}
         -DBUILD_TESTING=OFF
@@ -247,6 +266,7 @@ ExternalProject_Add(vulkan-loader-build
     CMAKE_GENERATOR Ninja
     CMAKE_ARGS
         ${MESA_SDK_CMAKE_ARGS}
+        ${REACTOS_NESTED_COMPILER_LAUNCHER}
         -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_PREFIX_PATH=${VULKAN_HEADERS_PREFIX}
         -DUSE_GAS=ON
@@ -286,11 +306,11 @@ add_custom_command(
 
 add_custom_target(mesa-llvmpipe DEPENDS "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${VULKAN_LOADER_DLL}" "${MESA_LICENSES}")
 add_dependencies(mesa-llvmpipe mesa_gallium)
-add_cd_file(FILE "${MESA_LAVAPIPE_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 OPTIONAL FOR all)
-add_cd_file(FILE "${MESA_LAVAPIPE_MANIFEST}" TARGET mesa-llvmpipe DESTINATION reactos/system32 OPTIONAL FOR all)
-add_cd_file(FILE "${VULKAN_LOADER_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 OPTIONAL FOR all)
-add_cd_file(FILE "${MESA_LICENSES}" TARGET mesa-llvmpipe DESTINATION reactos/3rdParty OPTIONAL FOR all)
-add_optional_registry_inf(INF "${REACTOS_SOURCE_DIR}/submodules/mesa-llvmpipe.inf" REQUIRES "${MESA_LAVAPIPE_MANIFEST}")
+add_cd_file(FILE "${MESA_LAVAPIPE_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${MESA_LAVAPIPE_MANIFEST}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${VULKAN_LOADER_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${MESA_LICENSES}" TARGET mesa-llvmpipe DESTINATION reactos/3rdParty FOR all)
+add_registry_inf(mesa-llvmpipe.inf)
 add_dependencies(submodules mesa-llvmpipe)
 if(ARCH STREQUAL "arm64")
     set(_mesa_wgl_profile "VC4/V3D/LLVMpipe WGL")

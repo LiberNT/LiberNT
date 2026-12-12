@@ -642,6 +642,7 @@ public:
 
     ULONGLONG AllocationLimit = 0;
     ULONGLONG ReservedClusters = 0;
+    ULONGLONG StorageReserveClusters = 0;
     BOOLEAN ReservedClustersKnown = FALSE;
 
     /* Clear bits of $Bitmap, counted once and kept by every allocation and release */
@@ -781,10 +782,10 @@ public:
         _Out_ PNtfsVolumeInformation Information);
 
     ULONGLONG
-    GetReservedClusters();
+    GetReservedClusters(_Out_opt_ PULONGLONG StorageReserve = nullptr);
 
     ULONGLONG
-    ComputeReservedClusters();
+    ComputeReservedClusters(_Out_ PULONGLONG StorageReserve);
 
     ULONGLONG
     GetJournalReserveClusters();

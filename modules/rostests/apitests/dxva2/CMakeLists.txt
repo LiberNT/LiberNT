@@ -1,0 +1,5 @@
+add_executable(dxva2_apitest decoderservice.c testlist.c)
+target_link_libraries(dxva2_apitest wine uuid dxguid)
+set_module_type(dxva2_apitest win32cui)
+add_importlibs(dxva2_apitest dxva2 d3d9 ole32 user32 msvcrt kernel32)
+add_rostests_file(TARGET dxva2_apitest)

@@ -81,6 +81,8 @@ typedef struct _USER_MESSAGE_QUEUE
 
   /* Extra message information */
   LPARAM ExtraInfo;
+  /* Extra information of the last pointer message retrieved, naming its pointer frame */
+  LPARAM PointerExtraInfo;
 
   /* State of each key */
   BYTE afKeyRecentDown[256 / 8]; // 1 bit per key
@@ -128,6 +130,7 @@ enum internal_event_message
 #define POSTEVENT_DAW 4
 #define POSTEVENT_SAW 5
 #define POSTEVENT_NWE 14
+#define POSTEVENT_CMT 0x100
 #define POSTEVENT_NONE 0xFFFF
 
 extern LIST_ENTRY usmList;

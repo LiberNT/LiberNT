@@ -190,6 +190,7 @@ struct _SC_NOTIFICATION_REGISTRATION
     PSC_NOTIFICATION_CALLBACK callback;
     void *context;
     HANDLE stop;
+    HANDLE armed;
     HANDLE thread;
     DWORD thread_id;
     LONG unsubscribed;
@@ -226,6 +227,7 @@ static void free_subscription(struct _SC_NOTIFICATION_REGISTRATION *sub)
     if (sub->service) CloseServiceHandle(sub->service);
     if (sub->scm) CloseServiceHandle(sub->scm);
     if (sub->stop) CloseHandle(sub->stop);
+    if (sub->armed) CloseHandle(sub->armed);
     if (sub->thread) CloseHandle(sub->thread);
     free(sub);
 }
@@ -250,6 +252,7 @@ static DWORD WINAPI subscription_thread(void *param)
             free(pending);
             break;
         }
+        SetEvent(sub->armed);
         result = WaitForSingleObjectEx(sub->stop, INFINITE, TRUE);
         if (result != WAIT_IO_COMPLETION)
         {
@@ -289,7 +292,8 @@ DWORD WINAPI SubscribeServiceChangeNotifications(SC_HANDLE hService, SC_EVENT_TY
         sub->service = OpenSCManagerW(NULL, NULL, SC_MANAGER_ENUMERATE_SERVICE);
     else
         sub->service = open_private_service(hService, &sub->scm);
-    if (!sub->service || !(sub->stop = CreateEventW(NULL, TRUE, FALSE, NULL)))
+    if (!sub->service || !(sub->stop = CreateEventW(NULL, TRUE, FALSE, NULL)) ||
+        !(sub->armed = CreateEventW(NULL, TRUE, FALSE, NULL)))
     {
         DWORD err = GetLastError();
         free_subscription(sub);
@@ -300,6 +304,10 @@ DWORD WINAPI SubscribeServiceChangeNotifications(SC_HANDLE hService, SC_EVENT_TY
         DWORD err = GetLastError();
         free_subscription(sub);
         return err;
+    }
+    {
+        HANDLE ready[2] = { sub->armed, sub->thread };
+        WaitForMultipleObjects(ARRAY_SIZE(ready), ready, FALSE, INFINITE);
     }
     *pSubscription = sub;
     return ERROR_SUCCESS;

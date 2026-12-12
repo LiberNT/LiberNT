@@ -62,6 +62,13 @@ NTAPI
 InbvGetGopFrameBufferTransform(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER_TRANSFORM Transform);
 
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address);
+
 PUCHAR
 NTAPI
 InbvGetResourceAddress(

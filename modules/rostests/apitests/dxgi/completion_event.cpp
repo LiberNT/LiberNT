@@ -4,7 +4,49 @@
 #include <initguid.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <d3dcompiler.h>
 #include "virtio3d.h"
+
+/* A full-screen triangle, drawn often enough that a renderer still busy with it is caught. */
+static void DrawFullScreen(ID3D11Device *Device, ID3D11DeviceContext *Context, ID3D11RenderTargetView *Target,
+                           UINT Width, UINT Height, UINT Count)
+{
+    static const char Source[] =
+        "float4 vs(uint id : SV_VertexID) : SV_Position\n"
+        "{ return float4(float2((id << 1) & 2, id & 2) * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
+        "float4 ps() : SV_Target { return float4(0.25, 0.5, 0.75, 1); }\n";
+    typedef HRESULT (WINAPI *COMPILE)(const void *, SIZE_T, const char *, const D3D_SHADER_MACRO *,
+        ID3DInclude *, const char *, const char *, UINT, UINT, ID3DBlob **, ID3DBlob **);
+    HMODULE Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
+    COMPILE Compile = Compiler ? reinterpret_cast<COMPILE>(GetProcAddress(Compiler, "D3DCompile")) : NULL;
+    ID3DBlob *VsCode = NULL, *PsCode = NULL;
+    ID3D11VertexShader *Vs = NULL;
+    ID3D11PixelShader *Ps = NULL;
+
+    if (Compile &&
+        SUCCEEDED(Compile(Source, sizeof(Source) - 1, NULL, NULL, NULL, "vs", "vs_4_0", 0, 0, &VsCode, NULL)) &&
+        SUCCEEDED(Compile(Source, sizeof(Source) - 1, NULL, NULL, NULL, "ps", "ps_4_0", 0, 0, &PsCode, NULL)) &&
+        SUCCEEDED(Device->CreateVertexShader(VsCode->GetBufferPointer(), VsCode->GetBufferSize(), NULL, &Vs)) &&
+        SUCCEEDED(Device->CreatePixelShader(PsCode->GetBufferPointer(), PsCode->GetBufferSize(), NULL, &Ps)))
+    {
+        D3D11_VIEWPORT Viewport = {0, 0, (FLOAT)Width, (FLOAT)Height, 0, 1};
+        Context->IASetInputLayout(NULL);
+        Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        Context->VSSetShader(Vs, NULL, 0);
+        Context->PSSetShader(Ps, NULL, 0);
+        Context->RSSetViewports(1, &Viewport);
+        Context->OMSetRenderTargets(1, &Target, NULL);
+        for (UINT Index = 0; Index < Count; ++Index)
+            Context->Draw(3, 0);
+    }
+    else
+        skip("No shaders to draw with\n");
+    if (Vs) Vs->Release();
+    if (Ps) Ps->Release();
+    if (VsCode) VsCode->Release();
+    if (PsCode) PsCode->Release();
+    if (Compiler) FreeLibrary(Compiler);
+}
 
 START_TEST(completion_event)
 {
@@ -29,7 +71,7 @@ START_TEST(completion_event)
         ID3D11RenderTargetView *Target = NULL;
         ID3D11Query *Query = NULL;
         D3D11_TEXTURE2D_DESC Desc = {};
-        Desc.Width = 800; Desc.Height = 600; Desc.MipLevels = 1; Desc.ArraySize = 1;
+        Desc.Width = 2048; Desc.Height = 2048; Desc.MipLevels = 1; Desc.ArraySize = 1;
         Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; Desc.SampleDesc.Count = 1;
         Desc.Usage = D3D11_USAGE_DEFAULT; Desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         Hr = Device->CreateTexture2D(&Desc, NULL, &Texture);
@@ -107,6 +149,7 @@ START_TEST(completion_event)
                         FLOAT Color[4] = {Frame / 2.0f, Draw / 32.0f, 0.5f, 1.0f};
                         Context->ClearRenderTargetView(Target, Color);
                     }
+                    DrawFullScreen(Device, Context, Target, 2048, 2048, 64);
                     Context->End(Query);
                     HANDLE Modify = NULL;
                     BOOL Duplicated = DuplicateHandle(GetCurrentProcess(), Event, GetCurrentProcess(),

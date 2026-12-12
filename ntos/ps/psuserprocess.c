@@ -53,6 +53,34 @@ PspCaptureAttributeValue(
 
 static
 NTSTATUS
+PspProbeAttributeBuffer(
+    _In_ PVOID Buffer,
+    _In_ SIZE_T Size,
+    _In_ BOOLEAN Write,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PAGED_CODE();
+
+    if (PreviousMode == KernelMode) return STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        if (Write)
+            ProbeForWrite(Buffer, Size, 1);
+        else
+            ProbeForRead(Buffer, Size, 1);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 PspCaptureHandleList(
     _In_reads_(HandleCount) const HANDLE *HandleList,
     _In_ SIZE_T HandleCount,
@@ -225,16 +253,22 @@ PspCaptureAttributes(
             case PsAttributeClientId:
                 if (Safe[Index].Size != sizeof(CLIENT_ID))
                     return STATUS_INVALID_PARAMETER;
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, sizeof(CLIENT_ID), TRUE, PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->ClientId = Safe[Index].ValuePtr;
                 break;
 
             case PsAttributeTebAddress:
                 if (Safe[Index].Size != sizeof(PVOID))
                     return STATUS_INVALID_PARAMETER;
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, sizeof(PVOID), TRUE, PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->TebAddress = Safe[Index].ValuePtr;
                 break;
 
             case PsAttributeImageName:
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, (USHORT)Safe[Index].Size, FALSE, PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->CapturedImageName.Buffer = Safe[Index].ValuePtr;
                 Attributes->CapturedImageName.Length = (USHORT)Safe[Index].Size;
                 Attributes->CapturedImageName.MaximumLength =
@@ -245,6 +279,9 @@ PspCaptureAttributes(
             case PsAttributeImageInfo:
                 if (Safe[Index].Size != sizeof(SECTION_IMAGE_INFORMATION))
                     return STATUS_INVALID_PARAMETER;
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, sizeof(SECTION_IMAGE_INFORMATION), TRUE,
+                                                 PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->ImageInfo = Safe[Index].ValuePtr;
                 break;
 
@@ -1465,6 +1502,8 @@ NtCreateUserProcess(
     ULONG RemoteParameters32 = 0;
     PEPROCESS Process = NULL;
     SECTION_IMAGE_INFORMATION ImageInformation;
+    UNICODE_STRING ImageName;
+    PWCHAR NameBuffer = NULL;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1505,11 +1544,37 @@ NtCreateUserProcess(
 
     if (Attributes.ImageName == NULL) return STATUS_INVALID_PARAMETER;
 
-    Status = PspOpenImageSection(Attributes.ImageName,
+    ImageName = *Attributes.ImageName;
+    if (PreviousMode != KernelMode && ImageName.Length != 0)
+    {
+        NameBuffer = ExAllocatePoolWithTag(PagedPool, ImageName.Length, TAG_PS_IMAGE_NAME);
+        if (NameBuffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+        _SEH2_TRY
+        {
+            RtlCopyMemory(NameBuffer, ImageName.Buffer, ImageName.Length);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(NameBuffer, TAG_PS_IMAGE_NAME);
+            return Status;
+        }
+        ImageName.Buffer = NameBuffer;
+    }
+    ASSERT(PreviousMode == KernelMode || ImageName.Length == 0 || ImageName.Buffer == NameBuffer);
+
+    Status = PspOpenImageSection(&ImageName,
                                  Info.InitState.AdditionalFileAccess,
                                  &FileHandle,
                                  &Section,
                                  &FailState);
+    if (NameBuffer != NULL) ExFreePoolWithTag(NameBuffer, TAG_PS_IMAGE_NAME);
     if (!NT_SUCCESS(Status))
     {
         /*

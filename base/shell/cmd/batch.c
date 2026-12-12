@@ -274,7 +274,33 @@ WCHAR *WCMD_parameter (WCHAR *s, int n, WCHAR **start, BOOL raw,
  *       NULL on error or EOF
  */
 
+#ifdef __REACTOS__
+static void WCMD_skip_past_eol(HANDLE h, LARGE_INTEGER *pos, BOOL crlf)
+{
+    char block[256];
+    DWORD got, i;
+    BOOL cr = FALSE;
+
+    while (SetFilePointerEx(h, *pos, NULL, FILE_BEGIN) &&
+           ReadFile(h, block, sizeof(block), &got, NULL) && got)
+    {
+        for (i = 0; i < got; i++)
+        {
+            if (block[i] == '\n' && (!crlf || cr))
+            {
+                pos->QuadPart += i + 1;
+                return;
+            }
+            cr = (block[i] == '\r');
+        }
+        pos->QuadPart += got;
+    }
+}
+
+static WCHAR *WCMD_fgets_helper(WCHAR *buf, DWORD noChars, HANDLE h, UINT code_page, BOOL join_after_nul)
+#else
 static WCHAR *WCMD_fgets_helper(WCHAR *buf, DWORD noChars, HANDLE h, UINT code_page)
+#endif
 {
     DWORD charsRead;
 
@@ -289,6 +315,61 @@ static WCHAR *WCMD_fgets_helper(WCHAR *buf, DWORD noChars, HANDLE h, UINT code_p
         filepos.QuadPart = 0;
         if (GetFileType(h) == FILE_TYPE_DISK && SetFilePointerEx(h, filepos, &filepos, FILE_CURRENT))
         {
+#ifdef __REACTOS__
+            DWORD len = 0;
+            char *start;
+
+            while (len < noChars)
+            {
+                start = bufA + len;
+                if (!ReadFile(h, start, noChars - len, &charsRead, NULL) || charsRead == 0)
+                {
+                    if (!len)
+                    {
+                        free(bufA);
+                        return NULL;
+                    }
+                    break;
+                }
+
+                for (p = start; p < start + charsRead && p[0] != '\n' && p[0] != '\0'; p = CharNextExA(code_page, p, 0))
+                {
+                }
+                if (p >= start + charsRead)
+                {
+                    len += charsRead;
+                    break;
+                }
+                if (p[0] == '\n')
+                {
+                    filepos.QuadPart += p - start + 1;
+                    SetFilePointerEx(h, filepos, NULL, FILE_BEGIN);
+                    len += p - start;
+                    break;
+                }
+                if (p == start)
+                {
+                    /* A line starting with NUL ends the file */
+                    filepos.QuadPart = 0;
+                    SetFilePointerEx(h, filepos, NULL, FILE_END);
+                    if (!len)
+                    {
+                        free(bufA);
+                        return NULL;
+                    }
+                    break;
+                }
+
+                /* NUL drops the rest of the line; batch lines then continue past the next CRLF */
+                filepos.QuadPart += p - start;
+                len += p - start;
+                WCMD_skip_past_eol(h, &filepos, join_after_nul);
+                SetFilePointerEx(h, filepos, NULL, FILE_BEGIN);
+                if (!join_after_nul)
+                    break;
+            }
+            p = bufA + len;
+#else
             if (!ReadFile(h, bufA, noChars, &charsRead, NULL) || charsRead == 0)
             {
                 free(bufA);
@@ -306,6 +387,7 @@ static WCHAR *WCMD_fgets_helper(WCHAR *buf, DWORD noChars, HANDLE h, UINT code_p
                 filepos.QuadPart += p - bufA + 1;
                 SetFilePointerEx(h, filepos, NULL, FILE_BEGIN);
             }
+#endif
         }
         else
         {
@@ -339,7 +421,11 @@ static UINT get_current_code_page(void)
 
 WCHAR *WCMD_fgets(WCHAR *buf, DWORD noChars, HANDLE h)
 {
+#ifdef __REACTOS__
+    return WCMD_fgets_helper(buf, noChars, h, get_current_code_page(), TRUE);
+#else
     return WCMD_fgets_helper(buf, noChars, h, get_current_code_page());
+#endif
 }
 
 /****************************************************************************
@@ -726,7 +812,11 @@ void WCMD_set_label_end(WCHAR *string)
 
 static BOOL find_next_label(HANDLE h, ULONGLONG end, WCHAR candidate[MAXSTRING], UINT code_page)
 {
+#ifdef __REACTOS__
+    while (WCMD_fgets_helper(candidate, MAXSTRING, h, code_page, FALSE))
+#else
     while (WCMD_fgets_helper(candidate, MAXSTRING, h, code_page))
+#endif
     {
         WCHAR *str = candidate;
 

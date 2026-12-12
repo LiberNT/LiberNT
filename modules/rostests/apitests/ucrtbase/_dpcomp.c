@@ -10,7 +10,13 @@
 #include <math.h>
 #include <string.h>
 
-#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | _SW_DENORMAL)
+#if defined(_M_IX86) || defined(_M_AMD64)
+#define DENORMAL_STATUS _SW_DENORMAL
+#else
+/* ARM and RISC-V raise no denormal-operand exception */
+#define DENORMAL_STATUS 0
+#endif
+#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | DENORMAL_STATUS)
 
 static double DoubleFromBits(unsigned long long Bits)
 {
@@ -45,7 +51,7 @@ START_TEST(_dpcomp)
         { "signed zeros", 0x8000000000000000ULL, 0x0000000000000000ULL, _FP_EQ, 0 },
         { "equal infinities", 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, _FP_EQ, 0 },
         { "negative infinity", 0xfff0000000000000ULL, 0xffefffffffffffffULL, _FP_LT, 0 },
-        { "subnormal", 0x0000000000000001ULL, 0x0000000000000000ULL, _FP_GT, 0 },
+        { "subnormal", 0x0000000000000001ULL, 0x0000000000000000ULL, _FP_GT, _SW_DENORMAL },
         { "quiet NaN left", 0x7ff8000000000000ULL, 0x3ff0000000000000ULL, 0, 0 },
         { "quiet NaN right", 0x3ff0000000000000ULL, 0x7ff8000000000000ULL, 0, 0 },
         { "two quiet NaNs", 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0, 0 },
@@ -65,7 +71,7 @@ START_TEST(_dpcomp)
         { "equal", 0x3f800000, 0x3f800000, _FP_EQ, 0 },
         { "signed zeros", 0x80000000, 0x00000000, _FP_EQ, 0 },
         { "negative infinity", 0xff800000, 0xff7fffff, _FP_LT, 0 },
-        { "subnormal", 0x00000001, 0x00000000, _FP_GT, 0 },
+        { "subnormal", 0x00000001, 0x00000000, _FP_GT, _SW_DENORMAL },
         { "quiet NaN left", 0x7fc00000, 0x3f800000, 0, 0 },
         { "quiet NaN right", 0x3f800000, 0x7fc00000, 0, 0 },
         { "signaling NaN", 0x7f800001, 0x3f800000, 0, 0 },
@@ -86,8 +92,8 @@ START_TEST(_dpcomp)
         Status = _statusfp() & STATUS_MASK;
         ok(Result == Cases[Index].Expected, "_dpcomp(%s) returned %d, expected %d\n",
            Cases[Index].Name, Result, Cases[Index].Expected);
-        ok(Status == Cases[Index].Status, "_dpcomp(%s) left status %#x, expected %#x\n",
-           Cases[Index].Name, Status, Cases[Index].Status);
+        ok(Status == (Cases[Index].Status & STATUS_MASK), "_dpcomp(%s) left status %#x, expected %#x\n",
+           Cases[Index].Name, Status, Cases[Index].Status & STATUS_MASK);
     }
 
     for (Index = 0; Index < ARRAYSIZE(CasesF); Index++)
@@ -102,8 +108,8 @@ START_TEST(_dpcomp)
         Status = _statusfp() & STATUS_MASK;
         ok(Result == CasesF[Index].Expected, "_fdpcomp(%s) returned %d, expected %d\n",
            CasesF[Index].Name, Result, CasesF[Index].Expected);
-        ok(Status == CasesF[Index].Status, "_fdpcomp(%s) left status %#x, expected %#x\n",
-           CasesF[Index].Name, Status, CasesF[Index].Status);
+        ok(Status == (CasesF[Index].Status & STATUS_MASK), "_fdpcomp(%s) left status %#x, expected %#x\n",
+           CasesF[Index].Name, Status, CasesF[Index].Status & STATUS_MASK);
     }
     _clearfp();
 }

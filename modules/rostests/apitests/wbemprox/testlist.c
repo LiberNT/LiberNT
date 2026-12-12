@@ -11,6 +11,7 @@
 extern void func_Decoupled(void);
 extern void func_Firmware(void);
 extern void func_PhysicalMemory(void);
+extern void func_ProcessCommandLine(void);
 extern void func_Projection(void);
 extern void func_Repository(void);
 
@@ -19,6 +20,7 @@ const struct test winetest_testlist[] =
     { "Decoupled", func_Decoupled },
     { "Firmware", func_Firmware },
     { "PhysicalMemory", func_PhysicalMemory },
+    { "ProcessCommandLine", func_ProcessCommandLine },
     { "Projection", func_Projection },
     { "Repository", func_Repository },
     { 0, 0 }

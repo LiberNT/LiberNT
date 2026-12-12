@@ -36,6 +36,21 @@ static DWORD ServiceTag = 0;
 
 /* The critical section synchronizes service control requests */
 static CRITICAL_SECTION ControlServiceCriticalSection;
+/* Serializes service starts; a start waiting for its process does not hold back controls to other services. */
+static CRITICAL_SECTION StartServiceCriticalSection;
+
+typedef struct _SCM_START_BATCH
+{
+    HANDLE hDone;
+    LONG Pending;
+} SCM_START_BATCH, *PSCM_START_BATCH;
+
+typedef struct _SCM_START_WORK
+{
+    PSCM_START_BATCH Batch;
+    PSERVICE Service;
+} SCM_START_WORK, *PSCM_START_WORK;
+
 static DWORD PipeTimeout = 30000; /* 30 Seconds */
 
 
@@ -2141,6 +2156,84 @@ ScmControlService(
 }
 
 
+static
+BOOL
+ScmIsStartLockOwned(VOID)
+{
+    return StartServiceCriticalSection.OwningThread == (HANDLE)(ULONG_PTR)GetCurrentThreadId();
+}
+
+/* A start waiting on another process lets the other starts run meanwhile */
+static
+BOOL
+ScmLeaveStartLockForWait(VOID)
+{
+    if (!ScmIsStartLockOwned())
+        return FALSE;
+    ASSERT(StartServiceCriticalSection.RecursionCount == 1);
+    LeaveCriticalSection(&StartServiceCriticalSection);
+    return TRUE;
+}
+
+static
+VOID
+ScmReenterStartLockAfterWait(
+    _In_ BOOL LeftStartLock)
+{
+    if (LeftStartLock)
+        EnterCriticalSection(&StartServiceCriticalSection);
+}
+
+static
+VOID
+ScmSetStartInProgress(
+    _In_ PSERVICE Service,
+    _In_ BOOL StartInProgress)
+{
+    EnterCriticalSection(&ScmStatusChangeLock);
+    ASSERT(Service->bStartInProgress != StartInProgress);
+    Service->bStartInProgress = StartInProgress;
+    if (!StartInProgress)
+        WakeAllConditionVariable(&ScmStatusChanged);
+    LeaveCriticalSection(&ScmStatusChangeLock);
+}
+
+static
+VOID
+ScmSetImageConnecting(
+    _In_ PSERVICE_IMAGE Image,
+    _In_ BOOL Connecting,
+    _In_ DWORD dwConnectError)
+{
+    EnterCriticalSection(&ScmStatusChangeLock);
+    ASSERT(Image->bConnecting != Connecting);
+    Image->bConnecting = Connecting;
+    Image->dwConnectError = dwConnectError;
+    if (!Connecting)
+        WakeAllConditionVariable(&ScmStatusChanged);
+    LeaveCriticalSection(&ScmStatusChangeLock);
+}
+
+static
+DWORD
+ScmWaitForImageConnect(
+    _In_ PSERVICE_IMAGE Image)
+{
+    BOOL LeftStartLock;
+    DWORD dwError;
+
+    ASSERT(Image->dwImageRunCount > 1);
+    LeftStartLock = ScmLeaveStartLockForWait();
+    EnterCriticalSection(&ScmStatusChangeLock);
+    while (Image->bConnecting)
+        SleepConditionVariableCS(&ScmStatusChanged, &ScmStatusChangeLock, INFINITE);
+    dwError = Image->dwConnectError;
+    LeaveCriticalSection(&ScmStatusChangeLock);
+    ScmReenterStartLockAfterWait(LeftStartLock);
+    return dwError;
+}
+
+
 static DWORD
 ScmWaitForServiceConnect(PSERVICE Service)
 {
@@ -2362,13 +2455,19 @@ ScmStartUserModeService(PSERVICE Service,
     STARTUPINFOW StartupInfo;
     LPVOID lpEnvironment;
     BOOL Result;
+    BOOL LeftStartLock;
     DWORD dwError = ERROR_SUCCESS;
 
     DPRINT("ScmStartUserModeService(%p)\n", Service);
 
     /* If the image is already running, just send a start command */
     if (Service->lpImage->dwImageRunCount > 1)
+    {
+        dwError = ScmWaitForImageConnect(Service->lpImage);
+        if (dwError != ERROR_SUCCESS)
+            return dwError;
         goto Quit;
+    }
 
     /* Otherwise start its process */
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
@@ -2485,7 +2584,11 @@ ScmStartUserModeService(PSERVICE Service,
     CloseHandle(ProcessInformation.hThread);
 
     /* Connect control pipe */
+    ScmSetImageConnecting(Service->lpImage, TRUE, ERROR_SUCCESS);
+    LeftStartLock = ScmLeaveStartLockForWait();
     dwError = ScmWaitForServiceConnect(Service);
+    ScmReenterStartLockAfterWait(LeftStartLock);
+    ScmSetImageConnecting(Service->lpImage, FALSE, dwError);
     if (dwError != ERROR_SUCCESS)
     {
         DPRINT1("Connecting control pipe failed! (Error %lu)\n", dwError);
@@ -2521,9 +2624,10 @@ Quit:
 
 
 static DWORD
-ScmLoadService(PSERVICE Service,
-               DWORD argc,
-               const PCWSTR* argv);
+ScmLoadServiceAtDepth(PSERVICE Service,
+                      DWORD argc,
+                      const PCWSTR* argv,
+                      ULONG Depth);
 
 
 DWORD
@@ -2533,17 +2637,20 @@ ScmWaitForDependency(
     ULONGLONG Deadline = GetTickCount64() + PipeTimeout;
     ULONGLONG Now;
     DWORD dwState;
+    BOOL LeftStartLock;
 
+    LeftStartLock = ScmLeaveStartLockForWait();
     EnterCriticalSection(&ScmStatusChangeLock);
     for (;;)
     {
         dwState = Dependency->Status.dwCurrentState;
         Now = GetTickCount64();
-        if (dwState != SERVICE_START_PENDING || Now >= Deadline)
+        if ((dwState != SERVICE_START_PENDING && !Dependency->bStartInProgress) || Now >= Deadline)
             break;
         SleepConditionVariableCS(&ScmStatusChanged, &ScmStatusChangeLock, (DWORD)(Deadline - Now));
     }
     LeaveCriticalSection(&ScmStatusChangeLock);
+    ScmReenterStartLockAfterWait(LeftStartLock);
 
     if (dwState == SERVICE_RUNNING)
         return ERROR_SUCCESS;
@@ -2555,9 +2662,9 @@ ScmWaitForDependency(
 static
 DWORD
 ScmStartDependencies(
-    _In_ PSERVICE Service)
+    _In_ PSERVICE Service,
+    _In_ ULONG Depth)
 {
-    static ULONG Depth;
     PSERVICE Dependency;
     LPWSTR lpServices = NULL;
     LPWSTR lpName;
@@ -2572,7 +2679,7 @@ ScmStartDependencies(
         return ERROR_SUCCESS;
 
     /* TODO: DependOnGroup is not checked before a start. */
-    if (++Depth > 32)
+    if (Depth >= 32)
     {
         dwError = ERROR_CIRCULAR_DEPENDENCY;
         goto Done;
@@ -2596,7 +2703,7 @@ ScmStartDependencies(
                 break;
             }
             Dependency->dwStartReason = Service->dwStartReason;
-            dwError = ScmLoadService(Dependency, 0, NULL);
+            dwError = ScmLoadServiceAtDepth(Dependency, 0, NULL, Depth + 1);
             if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
             {
                 dwError = dwError == ERROR_CIRCULAR_DEPENDENCY ? dwError : ERROR_SERVICE_DEPENDENCY_FAIL;
@@ -2609,16 +2716,16 @@ ScmStartDependencies(
     }
 
 Done:
-    --Depth;
     HeapFree(GetProcessHeap(), 0, lpServices);
     return dwError;
 }
 
 
 static DWORD
-ScmLoadService(PSERVICE Service,
-               DWORD argc,
-               const PCWSTR* argv)
+ScmLoadServiceAtDepth(PSERVICE Service,
+                      DWORD argc,
+                      const PCWSTR* argv,
+                      ULONG Depth)
 {
     PSERVICE_GROUP Group = Service->lpGroup;
     DWORD dwError = ERROR_SUCCESS;
@@ -2628,7 +2735,9 @@ ScmLoadService(PSERVICE Service,
     DPRINT("ScmLoadService() called\n");
     DPRINT("Start Service %p (%S)\n", Service, Service->lpServiceName);
 
-    if (Service->Status.dwCurrentState != SERVICE_STOPPED)
+    ASSERT(ScmIsStartLockOwned());
+
+    if (Service->Status.dwCurrentState != SERVICE_STOPPED || Service->bStartInProgress)
     {
         DPRINT("Service %S is already running\n", Service->lpServiceName);
         return ERROR_SERVICE_ALREADY_RUNNING;
@@ -2643,7 +2752,8 @@ ScmLoadService(PSERVICE Service,
 
     DPRINT("Service->Type: %lu\n", Service->Status.dwServiceType);
 
-    dwError = ScmStartDependencies(Service);
+    ScmSetStartInProgress(Service, TRUE);
+    dwError = ScmStartDependencies(Service, Depth);
     if (dwError != ERROR_SUCCESS)
     {
         DPRINT1("Service %S cannot start, its dependencies failed: %lu\n", Service->lpServiceName, dwError);
@@ -2695,6 +2805,8 @@ ScmLoadService(PSERVICE Service,
         }
     }
 
+    ScmSetStartInProgress(Service, FALSE);
+    ASSERT(ScmIsStartLockOwned());
     DPRINT("ScmLoadService() done (Error %lu)\n", dwError);
 
     if (dwError == ERROR_SERVICE_ALREADY_RUNNING)
@@ -2754,6 +2866,109 @@ ScmLoadService(PSERVICE Service,
 }
 
 
+static DWORD
+ScmLoadService(PSERVICE Service,
+               DWORD argc,
+               const PCWSTR* argv)
+{
+    return ScmLoadServiceAtDepth(Service, argc, argv, 0);
+}
+
+
+static
+VOID
+ScmFinishStartWork(
+    _In_ PSCM_START_WORK Work)
+{
+    PSCM_START_BATCH Batch = Work->Batch;
+    LONG Pending;
+
+    ScmLockDatabaseExclusive();
+    ScmDereferenceService(Work->Service);
+    ScmUnlockDatabase();
+    HeapFree(GetProcessHeap(), 0, Work);
+
+    Pending = InterlockedDecrement(&Batch->Pending);
+    ASSERT(Pending >= 0);
+    if (Pending == 0)
+        SetEvent(Batch->hDone);
+}
+
+
+static
+VOID
+CALLBACK
+ScmAutoStartCallback(
+    _Inout_ PTP_CALLBACK_INSTANCE Instance,
+    _Inout_opt_ PVOID Context)
+{
+    PSCM_START_WORK Work = (PSCM_START_WORK)Context;
+
+    ASSERT(Work != NULL);
+    CallbackMayRunLong(Instance);
+    EnterCriticalSection(&StartServiceCriticalSection);
+    ScmLoadService(Work->Service, 0, NULL);
+    LeaveCriticalSection(&StartServiceCriticalSection);
+    ScmFinishStartWork(Work);
+}
+
+
+/* The services of one start set start together, each on its own pool thread */
+static
+VOID
+ScmAutoStartSubmit(
+    _Inout_ PSCM_START_BATCH Batch,
+    _In_ PSERVICE Service)
+{
+    PSCM_START_WORK Work;
+    LONG Pending;
+
+    ASSERT(ScmIsStartLockOwned());
+
+    Work = HeapAlloc(GetProcessHeap(), 0, sizeof(*Work));
+    if (Work == NULL)
+    {
+        ScmLoadService(Service, 0, NULL);
+        return;
+    }
+    Work->Batch = Batch;
+    Work->Service = Service;
+    ScmReferenceService(Service);
+    Pending = InterlockedIncrement(&Batch->Pending);
+    ASSERT(Pending > 1);
+
+    if (Batch->hDone == NULL ||
+        !TrySubmitThreadpoolCallback(ScmAutoStartCallback, Work, NULL))
+    {
+        ScmLoadService(Service, 0, NULL);
+        ScmFinishStartWork(Work);
+    }
+}
+
+
+static
+VOID
+ScmAutoStartWait(
+    _Inout_ PSCM_START_BATCH Batch)
+{
+    LONG Pending;
+
+    ASSERT(ScmIsStartLockOwned());
+    Pending = InterlockedDecrement(&Batch->Pending);
+    ASSERT(Pending >= 0);
+    if (Pending != 0)
+    {
+        LeaveCriticalSection(&StartServiceCriticalSection);
+        WaitForSingleObject(Batch->hDone, INFINITE);
+        EnterCriticalSection(&StartServiceCriticalSection);
+    }
+    if (Batch->hDone != NULL)
+        ResetEvent(Batch->hDone);
+    Pending = InterlockedExchange(&Batch->Pending, 1);
+    ASSERT(Pending == 0);
+}
+
+
 DWORD
 ScmStartService(PSERVICE Service,
                 DWORD argc,
@@ -2764,13 +2979,13 @@ ScmStartService(PSERVICE Service,
     DPRINT("ScmStartService() called\n");
     DPRINT("Start Service %p (%S)\n", Service, Service->lpServiceName);
 
-    /* Acquire the service control critical section, to synchronize starts */
-    EnterCriticalSection(&ControlServiceCriticalSection);
+    /* Acquire the service start critical section, to synchronize starts */
+    EnterCriticalSection(&StartServiceCriticalSection);
 
     /* Really start the service */
     dwError = ScmLoadService(Service, argc, argv);
 
-    LeaveCriticalSection(&ControlServiceCriticalSection);
+    LeaveCriticalSection(&StartServiceCriticalSection);
 
     DPRINT("ScmStartService() done (Error %lu)\n", dwError);
 
@@ -2804,6 +3019,136 @@ ScmIsDeferredDuringSetup(
 }
 
 
+static
+BOOL
+ScmIsDelayedAutoStart(
+    _In_ PSERVICE Service)
+{
+    HKEY hServiceKey;
+    DWORD dwValue = 0;
+    DWORD dwSize = sizeof(dwValue);
+    DWORD dwType;
+
+    if (Service->dwStartType != SERVICE_AUTO_START ||
+        !(Service->Status.dwServiceType & SERVICE_WIN32))
+        return FALSE;
+    if (ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
+        return FALSE;
+    if (RegQueryValueExW(hServiceKey, L"DelayedAutostart", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) != ERROR_SUCCESS ||
+        dwType != REG_DWORD)
+        dwValue = 0;
+    RegCloseKey(hServiceKey);
+    return dwValue != 0;
+}
+
+
+static
+DWORD
+ScmGetAutostartDelay(VOID)
+{
+    HKEY hControlKey;
+    DWORD dwDelay = 120000;
+    DWORD dwValue;
+    DWORD dwSize = sizeof(dwValue);
+    DWORD dwType;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control", 0, KEY_READ, &hControlKey) != ERROR_SUCCESS)
+        return dwDelay;
+    if (RegQueryValueExW(hControlKey, L"AutostartDelay", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) == ERROR_SUCCESS &&
+        dwType == REG_DWORD)
+        dwDelay = dwValue;
+    RegCloseKey(hControlKey);
+    return dwDelay;
+}
+
+
+/* Delayed auto-start services start once the system has finished starting, never during the auto-start pass */
+static
+VOID
+ScmStartDelayedAutoStartServices(VOID)
+{
+    PLIST_ENTRY ServiceEntry;
+    PSERVICE CurrentService;
+    PSERVICE *Services;
+    ULONG Count = 0;
+    ULONG Index;
+
+    ScmLockDatabaseShared();
+    for (ServiceEntry = ServiceListHead.Flink; ServiceEntry != &ServiceListHead; ServiceEntry = ServiceEntry->Flink)
+        Count++;
+    Services = Count != 0 ? HeapAlloc(GetProcessHeap(), 0, Count * sizeof(*Services)) : NULL;
+    Count = 0;
+    if (Services != NULL)
+    {
+        for (ServiceEntry = ServiceListHead.Flink; ServiceEntry != &ServiceListHead; ServiceEntry = ServiceEntry->Flink)
+        {
+            CurrentService = CONTAINING_RECORD(ServiceEntry, SERVICE, ServiceListEntry);
+            ScmReferenceService(CurrentService);
+            Services[Count++] = CurrentService;
+        }
+    }
+    ScmUnlockDatabase();
+
+    EnterCriticalSection(&StartServiceCriticalSection);
+    for (Index = 0; Index < Count; Index++)
+    {
+        CurrentService = Services[Index];
+        if (CurrentService->bDeleted ||
+            CurrentService->Status.dwCurrentState != SERVICE_STOPPED ||
+            !ScmIsDelayedAutoStart(CurrentService))
+            continue;
+        CurrentService->dwStartReason = SERVICE_START_REASON_DELAYEDAUTO;
+        ScmLoadService(CurrentService, 0, NULL);
+    }
+    LeaveCriticalSection(&StartServiceCriticalSection);
+
+    ScmLockDatabaseExclusive();
+    for (Index = 0; Index < Count; Index++)
+        ScmDereferenceService(Services[Index]);
+    ScmUnlockDatabase();
+
+    if (Services != NULL)
+        HeapFree(GetProcessHeap(), 0, Services);
+}
+
+
+static
+VOID
+CALLBACK
+ScmDelayedAutoStartCallback(
+    _Inout_ PTP_CALLBACK_INSTANCE Instance,
+    _Inout_opt_ PVOID Context,
+    _Inout_ PTP_TIMER Timer)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    CallbackMayRunLong(Instance);
+    ScmStartDelayedAutoStartServices();
+    CloseThreadpoolTimer(Timer);
+}
+
+
+VOID
+ScmScheduleDelayedAutoStart(VOID)
+{
+    PTP_TIMER Timer;
+    ULARGE_INTEGER DueTime;
+    FILETIME FileDueTime;
+
+    Timer = CreateThreadpoolTimer(ScmDelayedAutoStartCallback, NULL, NULL);
+    if (Timer == NULL)
+    {
+        DPRINT1("Delayed auto-start services cannot be scheduled (Error %lu)\n", GetLastError());
+        return;
+    }
+
+    DueTime.QuadPart = (ULONGLONG)(-(LONGLONG)ScmGetAutostartDelay() * 10000);
+    FileDueTime.dwLowDateTime = DueTime.LowPart;
+    FileDueTime.dwHighDateTime = DueTime.HighPart;
+    SetThreadpoolTimer(Timer, &FileDueTime, 0, 0);
+}
+
+
 VOID
 ScmAutoStartServices(VOID)
 {
@@ -2814,6 +3159,7 @@ ScmAutoStartServices(VOID)
     PSERVICE CurrentService;
     DWORD SafeBootEnabled;
     HKEY hSafeBootKey = NULL;
+    SCM_START_BATCH Batch;
     ULONG i;
 
     /*
@@ -2831,8 +3177,11 @@ ScmAutoStartServices(VOID)
             DPRINT1("WARNING: Could not open the associated Safe Boot key\n");
     }
 
-    /* Acquire the service control critical section, to synchronize starts */
-    EnterCriticalSection(&ControlServiceCriticalSection);
+    Batch.hDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Batch.Pending = 1;
+
+    /* Acquire the service start critical section, to synchronize starts */
+    EnterCriticalSection(&StartServiceCriticalSection);
 
     /* Clear 'ServiceVisited' flag (or set if not to start in Safe Mode) */
     ServiceEntry = ServiceListHead.Flink;
@@ -2843,7 +3192,8 @@ ScmAutoStartServices(VOID)
         CurrentService->ServiceVisited =
             ((SafeBootEnabled != 0) &&
              !ScmIsSafeBootServiceAllowed(CurrentService, hSafeBootKey)) ||
-            ScmIsDeferredDuringSetup(CurrentService);
+            ScmIsDeferredDuringSetup(CurrentService) ||
+            ScmIsDelayedAutoStart(CurrentService);
 
         ServiceEntry = ServiceEntry->Flink;
     }
@@ -2890,7 +3240,7 @@ ScmAutoStartServices(VOID)
                 {
                     CurrentService->ServiceVisited = TRUE;
                     CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
-                    ScmLoadService(CurrentService, 0, NULL);
+                    ScmAutoStartSubmit(&Batch, CurrentService);
                 }
 
                 ServiceEntry = ServiceEntry->Flink;
@@ -2909,12 +3259,13 @@ ScmAutoStartServices(VOID)
             {
                 CurrentService->ServiceVisited = TRUE;
                 CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
-                ScmLoadService(CurrentService, 0, NULL);
+                ScmAutoStartSubmit(&Batch, CurrentService);
             }
 
             ServiceEntry = ServiceEntry->Flink;
         }
 
+        ScmAutoStartWait(&Batch);
         GroupEntry = GroupEntry->Flink;
     }
 
@@ -2930,11 +3281,13 @@ ScmAutoStartServices(VOID)
         {
             CurrentService->ServiceVisited = TRUE;
             CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
-            ScmLoadService(CurrentService, 0, NULL);
+            ScmAutoStartSubmit(&Batch, CurrentService);
         }
 
         ServiceEntry = ServiceEntry->Flink;
     }
+
+    ScmAutoStartWait(&Batch);
 
     /* Start all services which are not a member of any group */
     ServiceEntry = ServiceListHead.Flink;
@@ -2948,11 +3301,13 @@ ScmAutoStartServices(VOID)
         {
             CurrentService->ServiceVisited = TRUE;
             CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
-            ScmLoadService(CurrentService, 0, NULL);
+            ScmAutoStartSubmit(&Batch, CurrentService);
         }
 
         ServiceEntry = ServiceEntry->Flink;
     }
+
+    ScmAutoStartWait(&Batch);
 
     /* Clear 'ServiceVisited' flag again */
     ServiceEntry = ServiceListHead.Flink;
@@ -2964,7 +3319,10 @@ ScmAutoStartServices(VOID)
     }
 
     /* Release the critical section */
-    LeaveCriticalSection(&ControlServiceCriticalSection);
+    LeaveCriticalSection(&StartServiceCriticalSection);
+
+    if (Batch.hDone != NULL)
+        CloseHandle(Batch.hDone);
 }
 
 
@@ -3045,6 +3403,7 @@ ScmInitNamedPipeCriticalSection(VOID)
     DWORD dwError;
 
     InitializeCriticalSection(&ControlServiceCriticalSection);
+    InitializeCriticalSection(&StartServiceCriticalSection);
 
     dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
                             L"SYSTEM\\CurrentControlSet\\Control",
@@ -3068,6 +3427,7 @@ ScmInitNamedPipeCriticalSection(VOID)
 VOID
 ScmDeleteNamedPipeCriticalSection(VOID)
 {
+    DeleteCriticalSection(&StartServiceCriticalSection);
     DeleteCriticalSection(&ControlServiceCriticalSection);
 }
 

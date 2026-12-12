@@ -3199,7 +3199,11 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
 #endif
         return LISTBOX_HandleSystemTimer( descr );
     case WM_ERASEBKGND:
+#ifdef __REACTOS__
+        if (!(descr->style & LBS_DISPLAYCHANGED))
+#else
         if ((IS_OWNERDRAW(descr)) && !(descr->style & LBS_DISPLAYCHANGED))
+#endif
         {
             RECT rect;
             HBRUSH hbrush = (HBRUSH)SendMessageW( descr->owner, WM_CTLCOLORLISTBOX,

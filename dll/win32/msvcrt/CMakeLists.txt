@@ -252,6 +252,11 @@ if(ARCH STREQUAL "arm64" AND ARM64EC_RUNTIME)
     set_source_files_properties(arm64ec_memory.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 endif()
 
+if(ARCH STREQUAL "i386")
+    add_asm_files(msvcrt_x87_asm i386/x87.s)
+    target_sources(msvcrt PRIVATE i386/math_x87.c ${msvcrt_x87_asm})
+endif()
+
 target_compile_definitions(msvcrt PRIVATE _MSVCR_VER=0)
 set_module_type(msvcrt win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcrt msvcrt_static crtmath dbgrpt vcruntime wine chkstk ${PSEH_LIB})

@@ -415,6 +415,40 @@ static void DoTestEntry(HDC hDC, const TEST_ENTRY *entry)
     }
 }
 
+static void Test_ScaledCoordinateRange(void)
+{
+    static const struct
+    {
+        int line;
+        FLOAT eScale;
+        LONG x, y;
+        LONG xDev, yDev;
+    } s_cases[] =
+    {
+        { __LINE__, 1.0f, 1000000000, 5, 1000000000, 5 },
+        { __LINE__, 2.0f, 67108864, 5, -134217728, 10 },
+        { __LINE__, 2.0f, 134217728, 5, 0, 10 },
+        { __LINE__, 2.0f, -134217728, 5, 0, 10 },
+        { __LINE__, 1.5f, 100000000, 5, -118435456, 8 },
+        { __LINE__, 1.5f, 200000000, 5, 0, 8 },
+    };
+    HDC hDC = CreateCompatibleDC(NULL);
+    size_t i;
+
+    SetGraphicsMode(hDC, GM_ADVANCED);
+    for (i = 0; i < _countof(s_cases); ++i)
+    {
+        XFORM xform = { s_cases[i].eScale, 0, 0, s_cases[i].eScale, 0, 0 };
+        POINT pt = { s_cases[i].x, s_cases[i].y };
+
+        ok_(__FILE__, s_cases[i].line)(SetWorldTransform(hDC, &xform), "SetWorldTransform failed\n");
+        ok_(__FILE__, s_cases[i].line)(LPtoDP(hDC, &pt, 1), "LPtoDP failed\n");
+        ok_(__FILE__, s_cases[i].line)(pt.x == s_cases[i].xDev && pt.y == s_cases[i].yDev,
+                                       "got (%ld, %ld), expected (%ld, %ld)\n", pt.x, pt.y, s_cases[i].xDev, s_cases[i].yDev);
+    }
+    DeleteDC(hDC);
+}
+
 START_TEST(LPtoDP)
 {
     size_t i;
@@ -494,4 +528,6 @@ START_TEST(LPtoDP)
     }
 
     DeleteDC(hDC);
+
+    Test_ScaledCoordinateRange();
 }

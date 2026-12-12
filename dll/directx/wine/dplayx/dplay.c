@@ -2918,6 +2918,9 @@ static void DP_KillEnumSessionThread( IDirectPlayImpl *This )
     /* Request that the thread kill itself nicely */
     SetEvent( This->dp2->hKillEnumSessionThreadEvent );
     CloseHandle( This->dp2->hKillEnumSessionThreadEvent );
+#ifdef __REACTOS__
+    WaitForSingleObject( This->dp2->hEnumSessionThread, INFINITE );
+#endif
 
     /* We no longer need to know about the thread */
     CloseHandle( This->dp2->hEnumSessionThread );

@@ -9,6 +9,7 @@ extern void func_HString(void);
 extern void func_HttpClient(void);
 extern void func_NotificationData(void);
 extern void func_PackageManager(void);
+extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
 extern void func_RoRegistration(void);
 extern void func_ToastCallback(void);
@@ -16,6 +17,7 @@ extern void func_ToastHistory(void);
 extern void func_ToastHistoryChild(void);
 extern void func_ToastNotification(void);
 extern void func_ValueSet(void);
+extern void func_XmlDocument(void);
 
 const struct test winetest_testlist[] =
 {
@@ -27,6 +29,7 @@ const struct test winetest_testlist[] =
     { "HttpClient", func_HttpClient },
     { "NotificationData", func_NotificationData },
     { "PackageManager", func_PackageManager },
+    { "PdfRenderer", func_PdfRenderer },
     { "PenDevice", func_PenDevice },
     { "RoRegistration", func_RoRegistration },
     { "ToastCallback", func_ToastCallback },
@@ -34,6 +37,7 @@ const struct test winetest_testlist[] =
     { "ToastHistoryChild", func_ToastHistoryChild },
     { "ToastNotification", func_ToastNotification },
     { "ValueSet", func_ValueSet },
+    { "XmlDocument", func_XmlDocument },
 
     { 0, 0 }
 };

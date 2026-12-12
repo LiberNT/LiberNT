@@ -43,8 +43,6 @@ PspCatchCriticalBreak(
     _In_ PVOID Object,
     _In_ PCSTR ImageName)
 {
-    UNREFERENCED_PARAMETER(Object);
-
     if (!KdDebuggerEnabled || KdDebuggerNotPresent)
     {
         KeBugCheckEx(CRITICAL_PROCESS_DIED,
@@ -54,7 +52,7 @@ PspCatchCriticalBreak(
                      0);
     }
 
-    DbgPrint(Message, ImageName);
+    DbgPrint(Message, Object, ImageName);
     DbgBreakPoint();
 }
 
@@ -329,7 +327,8 @@ PspExitThread(
     if (Teb != NULL)
     {
         /* The last thread's stack and TEB went with the address space PspExitProcess cleaned */
-        if (!LastThread)
+        /* A thread the process exit ended keeps them for the DLL_PROCESS_DETACH code that still reaches them */
+        if (!LastThread && !Process->ProcessExiting)
         {
             PspReleaseUserStack(Teb);
             MmDeleteTeb(Process, Teb);
@@ -576,7 +575,9 @@ PspTerminateProcessThreads(
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
-    if (Process->ExitStatus == STATUS_PENDING) Process->ExitStatus = ExitStatus;
+    /* A process that never had a thread has no exit to report */
+    if (Process->ExitStatus == STATUS_PENDING && (!IsListEmpty(&Process->ThreadListHead) || Process->PicoCreated))
+        Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
     Process->ProcessExiting = TRUE;
     ExReleasePushLockExclusive(&Process->ProcessLock);
@@ -601,6 +602,13 @@ PspTerminateProcessThreads(
     /* No last thread will tell the provider that a pico process with none has ended */
     if (Status == STATUS_NOTHING_TO_TERMINATE && !WasExiting && Process->PicoCreated)
         PspPicoProcessExit(Process);
+
+    /* With no last thread to run its exit, the process gives up its handles and is signalled here */
+    if (Status == STATUS_NOTHING_TO_TERMINATE && !WasExiting)
+    {
+        ObClearProcessHandleTable(Process);
+        KeSetProcess(&Process->Pcb, 0, FALSE);
+    }
 
     if (EndCaller && THREAD_TO_PROCESS(Self) == Process)
     {
@@ -709,6 +717,8 @@ PspDeleteProcess(
     PAGED_CODE();
 
     Process->ProcessDelete = TRUE;
+
+    /* FIXME: a process deleted without ever having had a thread keeps the handles it inherited open */
 
     /* A process deleted without having exited leaves its jobs while it still has its identifier */
     PspRemoveProcessFromJob(Process);
@@ -942,9 +952,6 @@ NtTerminateProcess(
 
     /* The caller does not come back, so it ends only once this call holds nothing */
     if (EndCaller) PspTerminateThreadByPointer(PsGetCurrentThread(), ExitStatus, TRUE);
-
-    /* Nothing was running in it, so there was nothing to end */
-    if (Status == STATUS_NOTHING_TO_TERMINATE) return STATUS_SUCCESS;
 
     return Status;
 }

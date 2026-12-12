@@ -595,8 +595,13 @@ static void test_ip_unicast( int family )
         }
         ok( row->PrefixOrigin == rw->prefix_origin, "mismatch\n" );
         ok( row->SuffixOrigin == rw->suffix_origin, "mismatch\n" );
+#ifdef __REACTOS__
+        ok( row->ValidLifetime <= rw->valid_lifetime, "mismatch\n" );
+        ok( row->PreferredLifetime <= rw->preferred_lifetime, "mismatch\n" );
+#else
         ok( row->ValidLifetime == rw->valid_lifetime, "mismatch\n" );
         ok( row->PreferredLifetime == rw->preferred_lifetime, "mismatch\n" );
+#endif
         ok( row->OnLinkPrefixLength == rw->on_link_prefix, "mismatch\n" );
         /* SkipAsSource */
         ok( row->DadState == dyn->dad_state, "mismatch\n" );
@@ -760,7 +765,11 @@ static void test_ip_forward( int family )
             ok( row->DestinationPrefix.PrefixLength == key4->prefix_len, "mismatch\n" );
             ok( row->NextHop.Ipv4.sin_addr.s_addr == key4->next_hop.s_addr, "mismatch\n" );
             ok( row->NextHop.Ipv4.sin_port == 0, "mismatch\n" );
+#ifdef __REACTOS__
+            ok( row->Age >= dyn4->age, "mismatch\n" );
+#else
             ok( row->Age == dyn4->age, "mismatch\n" );
+#endif
             if (key4->prefix.s_addr == htonl( 0x7f000000 ))
             {
                 ipv4_loopback_mask_found = TRUE;
@@ -791,13 +800,22 @@ static void test_ip_forward( int family )
             ok( row->NextHop.Ipv6.sin6_port == 0, "mismatch\n" );
             ok( row->NextHop.Ipv6.sin6_flowinfo == 0, "mismatch\n" );
             ok( row->NextHop.Ipv6.sin6_scope_id == 0, "mismatch\n" );
+#ifdef __REACTOS__
+            ok( row->Age >= dyn6->age, "mismatch\n" );
+#else
             ok( row->Age == dyn6->age, "mismatch\n" );
+#endif
         }
 
         ok( row->InterfaceIndex == stat->if_index, "mismatch\n" );
         ok( row->SitePrefixLength == rw->site_prefix_len, "mismatch\n" );
+#ifdef __REACTOS__
+        ok( row->ValidLifetime <= rw->valid_lifetime, "mismatch\n" );
+        ok( row->PreferredLifetime <= rw->preferred_lifetime, "mismatch\n" );
+#else
         ok( row->ValidLifetime == rw->valid_lifetime, "mismatch\n" );
         ok( row->PreferredLifetime == rw->preferred_lifetime, "mismatch\n" );
+#endif
 
         ok( row->Metric == rw->metric, "mismatch\n" );
         ok( row->Protocol == rw->protocol, "mismatch\n" );

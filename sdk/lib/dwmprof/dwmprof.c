@@ -78,6 +78,8 @@ HRESULT WINAPI DwmPresentationTraceControl(const DPT_REQUEST *Request,
         UnregisterClassW(ClassName, Class.hInstance);
         return Error;
     }
+    /* The compositor may run at a lower integrity level than this process. */
+    ChangeWindowMessageFilterEx(Reply, WM_COPYDATA, MSGFLT_ALLOW, NULL);
     Data.dwData = DPT_COPYDATA;
     Data.cbData = sizeof(*Request);
     Data.lpData = (PVOID)Request;

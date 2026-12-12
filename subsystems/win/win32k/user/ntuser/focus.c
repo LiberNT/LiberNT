@@ -208,6 +208,9 @@ co_IntUpdateFullscreenState(PWND Window)
 VOID FASTCALL
 UpdateShellHook(PWND Window)
 {
+   /* The shell reads the layout of a window it is told was activated */
+   ghKLSentToShell = Window->head.pti->KeyboardLayout ? Window->head.pti->KeyboardLayout->hkl : NULL;
+
    if (IntCheckFullscreen(Window))
        return;
 
@@ -1274,6 +1277,13 @@ co_IntSetActiveWindow(
 
    /* set the current thread active window */
    ThreadQueue->spwndActive = Wnd;
+   if (ThreadQueue == gpqForeground && WndPrev != Wnd)
+   {
+      if (WndPrev)
+         IntCompositionDamageWindowMetadata(WndPrev);
+      if (Wnd)
+         IntCompositionDamageWindowMetadata(Wnd);
+   }
 
    if (ThreadQueue == gpqForeground && hWnd != ghwndForeground)
    {

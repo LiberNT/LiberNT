@@ -128,7 +128,6 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
                     WARN("Failed to obtain the WARP adapter, hr %#lx.\n", hr);
                     return hr;
                 }
-
                 hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory, (void **)&factory);
                 if (FAILED(hr))
                 {
@@ -150,8 +149,24 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
             }
 
             case D3D10_DRIVER_TYPE_NULL:
+#ifdef __REACTOS__
+            {
+                HRESULT (WINAPI *create_null_adapter)(REFIID iid, void **adapter);
+
+                create_null_adapter = (void *)GetProcAddress(GetModuleHandleW(L"dxgi.dll"), "RosDxgiCreateNullAdapter");
+                hr = create_null_adapter ? create_null_adapter(&IID_IDXGIAdapter, (void **)&adapter) : E_FAIL;
+                if (FAILED(hr))
+                {
+                    WARN("Failed to create a null adapter, hr %#lx.\n", hr);
+                    IDXGIFactory_Release(factory);
+                    return hr;
+                }
+                break;
+            }
+#else
                 FIXME("NULL device not implemented, falling back to refrast.\n");
                 /* Fall through, for now. */
+#endif
             case D3D10_DRIVER_TYPE_REFERENCE:
             {
                 HMODULE refrast;

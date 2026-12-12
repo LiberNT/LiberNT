@@ -181,10 +181,13 @@ struct rtl_heap_entry
 #define RTL_HEAP_ENTRY_LFH          0x8000
 
 
+#define HEAP_THREAD_WAIT 5000
+
 struct heap_thread_params
 {
     HANDLE ready_event;
     HANDLE start_event;
+    HANDLE entered_event;
     BOOL done;
 
     HANDLE heap;
@@ -203,6 +206,7 @@ DWORD WINAPI heap_thread_proc( void *arg )
 
     while (!(res = WaitForSingleObject( params->start_event, INFINITE )) && !params->done)
     {
+        SetEvent( params->entered_event );
         if (params->lock)
         {
             ret = HeapLock( params->heap );
@@ -247,6 +251,8 @@ static void test_HeapCreate(void)
     ok( !!thread_params.ready_event, "CreateEventW failed, error %lu\n", GetLastError() );
     thread_params.start_event = CreateEventW( NULL, FALSE, FALSE, NULL );
     ok( !!thread_params.start_event, "CreateEventW failed, error %lu\n", GetLastError() );
+    thread_params.entered_event = CreateEventW( NULL, TRUE, FALSE, NULL );
+    ok( !!thread_params.entered_event, "CreateEventW failed, error %lu\n", GetLastError() );
     thread = CreateThread( NULL, 0, heap_thread_proc, &thread_params, 0, NULL );
     ok( !!thread, "CreateThread failed, error %lu\n", GetLastError() );
     res = WaitForSingleObject( thread_params.ready_event, INFINITE );
@@ -1358,7 +1364,7 @@ static void test_HeapCreate(void)
     thread_params.lock = TRUE;
     thread_params.flags = 0;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
@@ -1369,7 +1375,7 @@ static void test_HeapCreate(void)
     thread_params.lock = FALSE;
     thread_params.flags = 0;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
@@ -1389,12 +1395,15 @@ static void test_HeapCreate(void)
     thread_params.heap = heap;
     thread_params.lock = TRUE;
     thread_params.flags = 0;
+    ResetEvent( thread_params.entered_event );
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.entered_event, HEAP_THREAD_WAIT );
+    ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
+    res = WaitForSingleObject( thread_params.ready_event, 0 );
     ok( res == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
 
     ret = HeapLock( heap );
@@ -1402,12 +1411,15 @@ static void test_HeapCreate(void)
     thread_params.heap = heap;
     thread_params.lock = FALSE;
     thread_params.flags = 0;
+    ResetEvent( thread_params.entered_event );
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.entered_event, HEAP_THREAD_WAIT );
+    ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
+    res = WaitForSingleObject( thread_params.ready_event, 0 );
     ok( res == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
 
     ret = HeapLock( heap );
@@ -1416,7 +1428,7 @@ static void test_HeapCreate(void)
     thread_params.lock = FALSE;
     thread_params.flags = HEAP_NO_SERIALIZE;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
@@ -1457,12 +1469,15 @@ static void test_HeapCreate(void)
     thread_params.heap = heap;
     thread_params.lock = TRUE;
     thread_params.flags = 0;
+    ResetEvent( thread_params.entered_event );
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.entered_event, HEAP_THREAD_WAIT );
+    ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
+    res = WaitForSingleObject( thread_params.ready_event, 0 );
     ok( res == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
 
     /* but allocation is not */
@@ -1473,14 +1488,14 @@ static void test_HeapCreate(void)
     thread_params.lock = FALSE;
     thread_params.flags = 0;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
 #ifdef __REACTOS__
     if (GetNTVersion() >= _WIN32_WINNT_VISTA)
 #endif
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    if (res) res = WaitForSingleObject( thread_params.ready_event, 100 );
+    if (res) res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
 
     ret = HeapDestroy( heap );
     ok( ret, "HeapDestroy failed, error %lu\n", GetLastError() );
@@ -1492,6 +1507,7 @@ static void test_HeapCreate(void)
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     CloseHandle( thread_params.start_event );
     CloseHandle( thread_params.ready_event );
+    CloseHandle( thread_params.entered_event );
     CloseHandle( thread );
 }
 
@@ -2226,15 +2242,29 @@ static void test_GlobalAlloc(void)
         tmp_mem = GlobalReAlloc( mem, 10, flags );
         if (flags & GMEM_MODIFY) ok( tmp_mem == mem, "GlobalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         else if (flags & GMEM_DISCARDABLE) ok( !tmp_mem, "GlobalReAlloc succeeded\n" );
+#ifdef __REACTOS__
+        /* A small block does not change size in place, even when it shrinks */
+        else if (!(flags & GMEM_MOVEABLE)) ok( !tmp_mem, "GlobalReAlloc succeeded\n" );
+#endif
         else ok( tmp_mem == mem, "GlobalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & GMEM_DISCARDABLE) && (flags & GMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags == GMEM_MOVEABLE) ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = GlobalSize( mem );
         if (flags & (GMEM_DISCARDABLE | GMEM_MODIFY)) ok( size == small_size, "GlobalSize returned %Iu\n", (size_t)size );
+#ifdef __REACTOS__
+        else if (flags & GMEM_MOVEABLE) ok( size == 10, "GlobalSize returned %Iu\n", (size_t)size );
+        else ok( size == small_size, "GlobalSize returned %Iu\n", (size_t)size );
+#else
         else ok( size == 10, "GlobalSize returned %Iu\n", (size_t)size );
+#endif
 
         ret = GlobalUnlock( mem );
         ok( !ret, "GlobalUnlock succeeded\n" );
@@ -2304,7 +2334,12 @@ static void test_GlobalAlloc(void)
         else ok( tmp_mem == mem, "GlobalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & GMEM_DISCARDABLE) && (flags & GMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags & (GMEM_DISCARDABLE | GMEM_MODIFY)) ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = GlobalSize( mem );
@@ -2949,15 +2984,29 @@ static void test_LocalAlloc(void)
         tmp_mem = LocalReAlloc( mem, 10, flags );
         if (flags & LMEM_MODIFY) ok( tmp_mem == mem, "LocalReAlloc returned %p\n", tmp_mem );
         else if (flags & LMEM_DISCARDABLE) ok( !tmp_mem, "LocalReAlloc succeeded\n" );
+#ifdef __REACTOS__
+        /* A small block does not change size in place, even when it shrinks */
+        else if (!(flags & LMEM_MOVEABLE)) ok( !tmp_mem, "LocalReAlloc succeeded\n" );
+#endif
         else ok( tmp_mem == mem, "LocalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & LMEM_DISCARDABLE) && (flags & LMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags == LMEM_MOVEABLE) ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = LocalSize( mem );
         if (flags & (LMEM_DISCARDABLE | LMEM_MODIFY)) ok( size == small_size, "LocalSize returned %Iu\n", (size_t)size );
+#ifdef __REACTOS__
+        else if (flags & LMEM_MOVEABLE) ok( size == 10, "LocalSize returned %Iu\n", (size_t)size );
+        else ok( size == small_size, "LocalSize returned %Iu\n", (size_t)size );
+#else
         else ok( size == 10, "LocalSize returned %Iu\n", (size_t)size );
+#endif
 
         ret = LocalUnlock( mem );
         ok( !ret, "LocalUnlock succeeded\n" );
@@ -3099,7 +3148,12 @@ static void test_LocalAlloc(void)
         else ok( tmp_mem == mem, "LocalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & LMEM_DISCARDABLE) && (flags & LMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags & (LMEM_DISCARDABLE | LMEM_MODIFY)) ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = LocalSize( mem );

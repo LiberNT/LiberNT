@@ -680,6 +680,146 @@ KiStopExceptionContext(
     return &Copy;
 }
 
+#define KI_BOOT_CRASH_VARIABLE   L"BootCrashDriver"
+#define KI_EFI_VARIABLE_NV_BS_RT 7
+
+typedef ULONG_PTR (*PKI_EFI_SET_VARIABLE)(PWSTR VariableName,
+                                          LPCGUID VendorGuid,
+                                          ULONG Attributes,
+                                          ULONG_PTR DataSize,
+                                          PVOID Data);
+
+typedef struct _KI_BOOT_CRASH_RECORD
+{
+    ULONG BugCheckCode;
+    WCHAR Driver[KE_BOOT_CRASH_DRIVER_CHARS];
+} KI_BOOT_CRASH_RECORD, *PKI_BOOT_CRASH_RECORD;
+
+static const GUID KiBootCrashGuid =
+    {0x84247ccf, 0x244a, 0x4440, {0x97, 0x3d, 0x74, 0x3b, 0x7b, 0xd7, 0x37, 0xf1}};
+static PKI_EFI_SET_VARIABLE KiEfiSetVariable;
+
+static
+BOOLEAN
+KiIsBootCrashCandidate(
+    _In_ PVOID Address,
+    _Out_ PKLDR_DATA_TABLE_ENTRY *Driver)
+{
+    PKLDR_DATA_TABLE_ENTRY LdrEntry;
+    BOOLEAN InKernel;
+
+    *Driver = NULL;
+    if (KiPcToFileHeader(Address, &LdrEntry, FALSE, &InKernel) == NULL || InKernel)
+        return FALSE;
+
+    ASSERT(PsLoadedModuleList.Flink != NULL);
+    if (&LdrEntry->InLoadOrderLinks == PsLoadedModuleList.Flink->Flink)
+        return FALSE;
+
+    *Driver = LdrEntry;
+    return TRUE;
+}
+
+/*
+ * Keeps the name of the driver a stop is blamed on in a firmware variable, the
+ * only store that can be written from here. The next start reads it back.
+ */
+static
+VOID
+KiRecordBootCrashDriver(
+    _In_ ULONG BugCheckCode,
+    _In_opt_ PCONTEXT Context)
+{
+    static CONTEXT Walk;
+    static KI_BOOT_CRASH_RECORD Record;
+    PKLDR_DATA_TABLE_ENTRY Driver = NULL;
+    ULONG Index, Chars;
+    CHAR AnsiName[32];
+    ULONG_PTR Status;
+
+    ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
+
+    if (KiEfiSetVariable == NULL || KeBugCheckOwnerRecursionCount != 0)
+        return;
+
+    if (Context != NULL)
+    {
+        Walk = *Context;
+        for (Index = 0; Index < KI_BUGCHECK_FRAMES; Index++)
+        {
+            if ((Index != 0) && !KiUnwindFrame(&Walk, (Index != 1)))
+                break;
+            if (KiIsBootCrashCandidate((PVOID)KeGetContextPc(&Walk), &Driver))
+                break;
+        }
+    }
+
+    for (Index = 1; Driver == NULL && Index <= 4; Index++)
+        KiIsBootCrashCandidate((PVOID)KiBugCheckData[Index], &Driver);
+
+    if (Driver == NULL)
+        return;
+
+    Chars = Driver->BaseDllName.Length / sizeof(WCHAR);
+    if (Chars == 0 || Chars >= KE_BOOT_CRASH_DRIVER_CHARS)
+        return;
+
+    RtlZeroMemory(&Record, sizeof(Record));
+    Record.BugCheckCode = BugCheckCode;
+    RtlCopyMemory(Record.Driver, Driver->BaseDllName.Buffer, Chars * sizeof(WCHAR));
+    ASSERT(Record.Driver[Chars] == UNICODE_NULL);
+
+    Status = KiEfiSetVariable(KI_BOOT_CRASH_VARIABLE,
+                              &KiBootCrashGuid,
+                              KI_EFI_VARIABLE_NV_BS_RT,
+                              FIELD_OFFSET(KI_BOOT_CRASH_RECORD, Driver) + (Chars + 1) * sizeof(WCHAR),
+                              &Record);
+
+    KeBugCheckUnicodeToAnsi(&Driver->BaseDllName, AnsiName, sizeof(AnsiName));
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "\r\nBoot recovery: the stop is blamed on %s (firmware status 0x%Ix)\r\n",
+               AnsiName, Status);
+}
+
+/*
+ * Takes the driver the previous start's stop was blamed on and forgets it, so
+ * one stop is acted on once.
+ */
+BOOLEAN
+NTAPI
+KeTakeBootCrashDriver(
+    _Out_writes_z_(KE_BOOT_CRASH_DRIVER_CHARS) PWSTR Driver,
+    _Out_ PULONG BugCheckCode)
+{
+    KI_BOOT_CRASH_RECORD Record;
+    ULONG Length = sizeof(Record);
+    ULONG Chars;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Driver[0] = UNICODE_NULL;
+    *BugCheckCode = 0;
+
+    RtlZeroMemory(&Record, sizeof(Record));
+    Status = HalGetEnvironmentVariableEx(KI_BOOT_CRASH_VARIABLE, &KiBootCrashGuid, &Record, &Length, NULL);
+    if (Status == STATUS_VARIABLE_NOT_FOUND || Status == STATUS_NOT_IMPLEMENTED)
+        return FALSE;
+
+    HalSetEnvironmentVariableEx(KI_BOOT_CRASH_VARIABLE, &KiBootCrashGuid, NULL, 0, KI_EFI_VARIABLE_NV_BS_RT);
+
+    if (!NT_SUCCESS(Status) || Length <= FIELD_OFFSET(KI_BOOT_CRASH_RECORD, Driver) || (Length % sizeof(WCHAR)) != 0)
+        return FALSE;
+
+    Chars = (Length - FIELD_OFFSET(KI_BOOT_CRASH_RECORD, Driver)) / sizeof(WCHAR);
+    ASSERT(Chars <= KE_BOOT_CRASH_DRIVER_CHARS);
+    if (Record.Driver[Chars - 1] != UNICODE_NULL || Record.Driver[0] == UNICODE_NULL)
+        return FALSE;
+
+    RtlCopyMemory(Driver, Record.Driver, Chars * sizeof(WCHAR));
+    *BugCheckCode = Record.BugCheckCode;
+    return TRUE;
+}
+
 static
 VOID
 KiReportBugCheckBackTrace(
@@ -1010,6 +1150,8 @@ KeBugCheckWithTf(
 #endif
 
     KiReportBugCheck(BugCheckCode, TrapFrame, ContextPointer);
+
+    KiRecordBootCrashDriver(BugCheckCode, ContextPointer);
 
     KdpWriteCrashDump();
 
@@ -1591,6 +1733,14 @@ KiInitializeBugCheck(VOID)
     PIMAGE_RESOURCE_DATA_ENTRY DataEntry;
     ULONG Size;
     NTSTATUS Status;
+
+    if ((KeLoaderBlock != NULL) &&
+        KeLoaderBlock->FirmwareInformation.FirmwareTypeEfi &&
+        (KeLoaderBlock->FirmwareInformation.u.EfiInformation.VirtualEfiRuntimeServices != NULL))
+    {
+        KiEfiSetVariable = (PKI_EFI_SET_VARIABLE)
+            KeLoaderBlock->FirmwareInformation.u.EfiInformation.VirtualEfiRuntimeServices->SetVariable;
+    }
 
     if (PsLoadedModuleList.Flink == NULL)
         return;

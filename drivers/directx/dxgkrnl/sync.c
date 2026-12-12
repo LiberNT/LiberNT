@@ -1752,7 +1752,7 @@ DxgkpSyncValidatePeriodicTarget(
 {
     PDXGKRNL_ADAPTER TargetAdapter;
     PLIST_ENTRY Entry;
-    KLOCK_QUEUE_HANDLE LockHandle;
+    KIRQL OldIrql;
     NTSTATUS Status;
 
     Status = DxgkReferenceAdapterByHandle(
@@ -1767,7 +1767,7 @@ DxgkpSyncValidatePeriodicTarget(
         /* Target IDs are miniport child UIDs, not ordinal array indices.
          * Reject a nonexistent output before allocating a GPU fence or
          * passing an invalid target to CreatePeriodicFrameNotification. */
-        KeAcquireInStackQueuedSpinLock(&TargetAdapter->ChildListLock, &LockHandle);
+        KeAcquireSpinLock(&TargetAdapter->ChildListLock, &OldIrql);
         for (Entry = TargetAdapter->ChildListHead.Flink;
              Entry != &TargetAdapter->ChildListHead;
              Entry = Entry->Flink)
@@ -1781,7 +1781,7 @@ DxgkpSyncValidatePeriodicTarget(
                 break;
             }
         }
-        KeReleaseInStackQueuedSpinLock(&LockHandle);
+        KeReleaseSpinLock(&TargetAdapter->ChildListLock, OldIrql);
     }
     DxgkDereferenceAdapter(TargetAdapter);
     return Status;
