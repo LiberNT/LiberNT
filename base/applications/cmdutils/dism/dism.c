@@ -123,8 +123,9 @@ static const DISM_COMMAND DismCommands[] =
     { L"Commit-Wim", 0, DismNotSupported, NULL },
     { L"Remount-Image", 0, DismNotSupported, NULL },
     { L"Remount-Wim", 0, DismNotSupported, NULL },
-    { L"Online", 0, DismNotSupported, NULL },
-    { L"Image", 0, DismNotSupported, NULL },
+    { L"Online", IDS_HELP_SERVICING, DismNotSupported, NULL },
+    { L"Image", IDS_HELP_SERVICING, DismNotSupported, NULL },
+    { L"Cleanup-Image", IDS_HELP_SERVICING, DismNotSupported, NULL },
     { L"Capture-Ffu", 0, DismNotSupported, NULL },
     { L"Apply-Ffu", 0, DismNotSupported, NULL },
     { L"Split-Ffu", 0, DismNotSupported, NULL },
@@ -292,6 +293,7 @@ DismPrintErrorText(DWORD Error)
         case IDS_MISSING_OPTION:
         case IDS_UNKNOWN_OPTION:
         case IDS_UNRECOGNIZED_TOKEN:
+        case IDS_UNSUPPORTED_COMMAND:
             ConResPrintf(StdOut, DismErrorTextId, DismErrorArg1);
             break;
 
@@ -1413,7 +1415,8 @@ DismCleanupMountpoints(VOID)
 static DWORD
 DismNotSupported(VOID)
 {
-    return ERROR_NOT_SUPPORTED;
+    StringCchCopyW(DismErrorArg1, ARRAYSIZE(DismErrorArg1), DismCommand->Name);
+    return DismFail(ERROR_NOT_SUPPORTED, IDS_UNSUPPORTED_COMMAND);
 }
 
 static DWORD
@@ -1498,6 +1501,22 @@ DismFinish(DWORD Error)
     return Error;
 }
 
+static VOID
+DismPrintHelp(VOID)
+{
+    if (DismQuiet)
+        return;
+
+    if (DismCommand && DismCommand->HelpId)
+    {
+        ConResPuts(StdOut, DismCommand->HelpId);
+        return;
+    }
+
+    ConResPuts(StdOut, IDS_HELP_GENERAL);
+    ConResPuts(StdOut, IDS_HELP_SERVICING);
+}
+
 int
 wmain(int argc, WCHAR *argv[])
 {
@@ -1527,8 +1546,7 @@ wmain(int argc, WCHAR *argv[])
 
     if (DismHasOption(L"?"))
     {
-        if (!DismQuiet)
-            ConResPuts(StdOut, (DismCommand && DismCommand->HelpId) ? DismCommand->HelpId : IDS_HELP_GENERAL);
+        DismPrintHelp();
         return 0;
     }
 
@@ -1538,8 +1556,7 @@ wmain(int argc, WCHAR *argv[])
 
     if (!DismCommand)
     {
-        if (!DismQuiet)
-            ConResPuts(StdOut, IDS_HELP_GENERAL);
+        DismPrintHelp();
         return 0;
     }
 

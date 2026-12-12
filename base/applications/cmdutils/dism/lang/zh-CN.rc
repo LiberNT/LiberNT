@@ -20,6 +20,7 @@ BEGIN
     IDS_OPTION_REQUIRED "命令行中缺少必需的选项。\n请确保指定了 %s 或 %s。\n"
     IDS_IMAGE_NOT_FOUND "指定的映像在指定的映像容器中不存在。\n请先检查映像容器中现有的映像。\n"
     IDS_INVALID_ARGUMENTS "处理命令时出错。\n请确保命令行参数有效。有关详细信息，请查看日志文件。\n"
+    IDS_UNSUPPORTED_COMMAND "LiberNT DISM 无法使用 /%s 命令。\n"
 END
 
 STRINGTABLE
@@ -239,5 +240,12 @@ DISM 选项:\n\
 \n\
     示例:\n\
       DISM.exe /Cleanup-Mountpoints\n\
+\n"
+    IDS_HELP_SERVICING "\n\
+WINDOWS 服务选项（在 LIBERNT 中不可用）：\n\
+\n\
+  /Image:<path>            - 选择脱机 Windows 安装。\n\
+  /Online                  - 选择正在运行的 Windows 安装。\n\
+  /Cleanup-Image           - 检查或修复 Windows 组件存储。\n\
 \n"
 END
