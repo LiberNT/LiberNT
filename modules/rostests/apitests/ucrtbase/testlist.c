@@ -73,6 +73,7 @@ extern void func_locale_create(void);
 extern void func_locale_accessors(void);
 extern void func_thread_locale_config(void);
 extern void func_thread_locale_lock(void);
+extern void func_thread_locale_lock_child(void);
 extern void func_thread_locale_current(void);
 extern void func_thread_locale_wide(void);
 extern void func__ismbchira_l(void);
@@ -1004,6 +1005,7 @@ const struct test winetest_testlist[] =
     { "locale_accessors", func_locale_accessors },
     { "thread_locale_config", func_thread_locale_config },
     { "thread_locale_lock", func_thread_locale_lock },
+    { "thread_locale_lock_child", func_thread_locale_lock_child },
     { "thread_locale_current", func_thread_locale_current },
     { "thread_locale_wide", func_thread_locale_wide },
     { "math_scale", func_math_scale },
