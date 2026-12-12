@@ -1233,6 +1233,26 @@ public:
     HRESULT CreateBlend(const D3D11_BLEND_DESC *desc, ID3D10BlendState1 **out)
     {
         if (out) *out = NULL;
+        if (desc && desc->IndependentBlendEnable && Device()->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_1)
+        {
+            const D3D11_RENDER_TARGET_BLEND_DESC *first = NULL;
+            BOOL mixed = FALSE;
+            for (UINT i = 0; i < D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            {
+                const D3D11_RENDER_TARGET_BLEND_DESC &target = desc->RenderTarget[i];
+                mixed |= !!target.BlendEnable != !!desc->RenderTarget[0].BlendEnable;
+                if (!target.BlendEnable)
+                    continue;
+                if (!first)
+                    first = &target;
+                else if (target.SrcBlend != first->SrcBlend || target.DestBlend != first->DestBlend
+                        || target.BlendOp != first->BlendOp || target.SrcBlendAlpha != first->SrcBlendAlpha
+                        || target.DestBlendAlpha != first->DestBlendAlpha || target.BlendOpAlpha != first->BlendOpAlpha)
+                    return E_INVALIDARG;
+            }
+            if (mixed && Device()->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0)
+                return E_OUTOFMEMORY;
+        }
         ID3D11BlendState *state = NULL;
         HRESULT hr = Device()->CreateBlendState(desc, out ? &state : NULL);
         if (SUCCEEDED(hr) && out) *out = NativeAsReleasing<ID3D10BlendState1>(state, IID_ID3D10BlendState1);

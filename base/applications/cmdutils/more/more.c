@@ -1090,7 +1090,7 @@ int wmain(int argc, WCHAR* argv[])
         GetFullPathNameW(argv[i], ARRAYSIZE(szFullPath), szFullPath, NULL);
         hFile = CreateFileW(szFullPath,
                             GENERIC_READ,
-                            FILE_SHARE_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE,
                             NULL,
                             OPEN_EXISTING,
                             0, // FILE_ATTRIBUTE_NORMAL,

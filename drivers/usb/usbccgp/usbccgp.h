@@ -66,6 +66,14 @@ typedef struct
     PFDO_DEVICE_EXTENSION FDODeviceExtension;                // pointer to fdo's pdo list
     BOOLEAN Present;                                         // reported in bus relations
     BOOLEAN Removed;                                         // remove irp processed
+    KSPIN_LOCK PowerLock;
+    PIRP IdleIrp;
+    PUSB_IDLE_CALLBACK_INFO IdleCallbackInfo;
+    PIO_WORKITEM IdleWorkItem;
+    BOOLEAN IdleCallbackActive;
+    BOOLEAN IdleCompletionDeferred;
+    NTSTATUS IdleCompletionStatus;
+    PIRP WaitWakeIrp;
 }PDO_DEVICE_EXTENSION, *PPDO_DEVICE_EXTENSION;
 
 /* descriptor.c */

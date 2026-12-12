@@ -144,6 +144,16 @@ DxgkPostDisplayCoreClaim(
     return DxgkPostDisplayClaimEmpty;
 }
 
+/* A takeover leaves the desktop on the boot display until a monitor is connected to the claimant */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreTakeOverReady(
+    _In_ DXGK_POST_DISPLAY_CLAIM Claim,
+    _In_ BOOLEAN ClaimantHasMonitor)
+{
+    return Claim != DxgkPostDisplayClaimTakeOver || ClaimantHasMonitor;
+}
+
 FORCEINLINE
 BOOLEAN
 DxgkPostDisplayCoreReportsPostDevice(

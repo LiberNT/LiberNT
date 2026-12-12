@@ -212,7 +212,9 @@ InterpretCommand(
 
                 /* Check for help keywords */
                 if (((dwArgIndex + 1) == (dwArgCount - 1)) &&
-                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) || (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
+                    ((_wcsicmp(argv[dwArgIndex + 1], L"?") == 0) ||
+                     (_wcsicmp(argv[dwArgIndex + 1], L"/?") == 0) ||
+                     (_wcsicmp(argv[dwArgIndex + 1], L"help") == 0)))
                 {
                     PrintCommandHelp(pTempContext, pGroup, pCommand);
                     State = STATE_DONE;
@@ -370,9 +372,32 @@ InterpretCommand(
         }
     }
 
-    /* Done */
-    return ERROR_SUCCESS;
+    return dwError;
 } 
+
+DWORD
+InterpretArguments(
+    _In_ LPWSTR *Arguments,
+    _In_ DWORD Count)
+{
+    BOOL Done = FALSE;
+    DWORD Error = InterpretCommand(Arguments, Count, &Done);
+
+    if (Error != ERROR_SUCCESS && Error != ERROR_SUPPRESS_OUTPUT)
+    {
+        PWSTR Command = MergeStrings(Arguments, Count);
+        if (Command)
+        {
+            PrintError(NULL, Error, Command);
+            HeapFree(GetProcessHeap(), 0, Command);
+        }
+        else
+        {
+            PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
+        }
+    }
+    return Error;
+}
 
 
 /*
@@ -386,10 +411,8 @@ InterpretLine(
     LPWSTR args_vector[MAX_ARGS_COUNT];
     DWORD dwArgCount = 0, i, len;
     BOOL bWhiteSpace = TRUE;
-    BOOL bDone = FALSE;
     BOOL bInQuotes = FALSE;
     LPWSTR ptr, pStartQuote, pEndQuote;
-    DWORD dwError;
 
     memset(args_vector, 0, sizeof(args_vector));
 
@@ -434,14 +457,7 @@ InterpretLine(
         }
     }
 
-    dwError = InterpretCommand(args_vector, dwArgCount, &bDone);
-    if ((dwError != ERROR_SUCCESS) && (dwError != ERROR_SUPPRESS_OUTPUT))
-    {
-        PWSTR pszCommandString = MergeStrings(args_vector, dwArgCount);
-        PrintError(NULL, dwError, pszCommandString);
-        HeapFree(GetProcessHeap(), 0, pszCommandString);
-    }
-    return dwError;
+    return InterpretArguments(args_vector, dwArgCount);
 }
 
 
@@ -459,22 +475,24 @@ PrintPrompt(
 }
 
 
-VOID
+DWORD
 InterpretInteractive(VOID)
 {
     WCHAR input_line[MAX_STRING_SIZE];
     LPWSTR args_vector[MAX_ARGS_COUNT];
     DWORD dwArgCount = 0, i, len;
-    BOOL bWhiteSpace = TRUE;
+    BOOL bWhiteSpace;
     BOOL bDone = FALSE;
-    BOOL bInQuotes = FALSE;
+    BOOL bInQuotes;
     LPWSTR ptr, pStartQuote, pEndQuote;
-    DWORD dwError = ERROR_SUCCESS;
+    DWORD dwError, dwExitError = ERROR_SUCCESS;
 
     for (;;)
     {
         dwArgCount = 0;
         memset(args_vector, 0, sizeof(args_vector));
+        bWhiteSpace = TRUE;
+        bInQuotes = FALSE;
 
         /* Shown just before the input where the user places commands */
         if (g_pszMachine)
@@ -483,7 +501,8 @@ InterpretInteractive(VOID)
         ConPuts(StdOut, L">");
 
         /* Get input from the user. */
-        fgetws(input_line, MAX_STRING_SIZE, stdin);
+        if (!fgetws(input_line, MAX_STRING_SIZE, stdin))
+            break;
 
         ptr = input_line;
         while (*ptr != 0)
@@ -524,10 +543,15 @@ InterpretInteractive(VOID)
             }
         }
 
+        if (!dwArgCount)
+            continue;
+
         dwError = InterpretCommand(args_vector, dwArgCount, &bDone);
         if ((dwError != ERROR_SUCCESS) && (dwError != ERROR_SUPPRESS_OUTPUT))
         {
             PWSTR pszCommandString = MergeStrings(args_vector, dwArgCount);
+
+            dwExitError = dwError;
             PrintError(NULL, dwError, pszCommandString);
             HeapFree(GetProcessHeap(), 0, pszCommandString);
         }
@@ -537,4 +561,6 @@ InterpretInteractive(VOID)
         if (bDone)
             break;
     }
+
+    return dwExitError;
 }

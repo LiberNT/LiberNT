@@ -141,6 +141,14 @@ NtfsVolumeGetReservedClusters(
     return reinterpret_cast<PVolume>(DiskVolume)->GetReservedClusters();
 }
 
+UINT64
+NtfsVolumeGetReservedClustersEx(
+    _In_ PNtfsVolume DiskVolume,
+    _Out_ UINT64 *StorageReserve)
+{
+    return reinterpret_cast<PVolume>(DiskVolume)->GetReservedClusters(StorageReserve);
+}
+
 NTSTATUS
 NtfsVolumeReloadSize(
     _In_ PNtfsVolume DiskVolume)

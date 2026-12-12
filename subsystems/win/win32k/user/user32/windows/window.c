@@ -2482,6 +2482,14 @@ GetProcessUIContextInformation(HANDLE hProcess, PVOID Information)
     return TRUE;
 }
 
+BOOL
+WINAPI
+IsThreadDesktopComposited(VOID)
+{
+    /* FIXME: reports the global composition state instead of the calling thread's desktop */
+    return NtUserCallOneParam(0, ONEPARAM_ROUTINE_DWMISENABLED) != 0;
+}
+
 typedef struct _WINDOW_COMPOSITION_ATTRIBUTE_DATA
 {
     ULONG Attribute;
