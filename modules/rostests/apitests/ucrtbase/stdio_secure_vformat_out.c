@@ -13,6 +13,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "stdio_secure_format_testlib.h"
+
 static unsigned HandlerCalls;
 
 static void __cdecl InvalidHandler(const wchar_t *Expression,
@@ -320,19 +322,27 @@ static void TestVfprintfS(void)
     unsigned char Buffer[16];
     size_t ReadSize;
     long Position;
+    int CloseResult;
+    char Path[MAX_PATH];
 
-    _unlink("stdio-secure-vformat.tmp");
-    Stream = fopen("stdio-secure-vformat.tmp", "wb");
+    if (!CreateSecureFormatTempFile("vformat-out", Path, sizeof(Path)))
+    {
+        ok(0, "failed to create the vfprintf/vfwprintf test stream fixture\n");
+        return;
+    }
+    Stream = fopen(Path, "wb");
     ok(Stream != NULL, "failed to open the vfprintf_s test stream\n");
     if (!Stream)
         return;
 
     CHECK_STATE_LL("vfprintf_s returns the byte count", CallVfprintfS(Stream, "A%04d%s", 7, "zy"), 7, 7, 7, 0);
     Position = ftell(Stream);
-    fclose(Stream);
+    CloseResult = fclose(Stream);
+    if (CloseResult != 0)
+        ok(0, "formatted output fixture close failed\n");
     ok(Position == 7, "vfprintf_s position is %ld, expected 7\n", Position);
 
-    Stream = fopen("stdio-secure-vformat.tmp", "rb");
+    Stream = fopen(Path, "rb");
     ok(Stream != NULL, "failed to reopen the vfprintf_s test stream\n");
     if (!Stream)
         return;
@@ -342,7 +352,7 @@ static void TestVfprintfS(void)
     ok(ReadSize == 7, "vfprintf_s byte read length is %lu, expected 7\n", (unsigned long)ReadSize);
     ok(memcmp(Buffer, "A0007zy", 7) == 0, "vfprintf_s wrote incorrect bytes\n");
 
-    Stream = fopen("stdio-secure-vformat.tmp", "rb");
+    Stream = fopen(Path, "rb");
     ok(Stream != NULL, "failed to open the read-only vfprintf_s test stream\n");
     if (!Stream)
         return;
@@ -351,13 +361,13 @@ static void TestVfprintfS(void)
 
     CHECK_STATE_LL("vfprintf_s rejects a null stream", CallVfprintfS(NULL, "x"), -1, EINVAL, 7, 1);
 
-    Stream = fopen("stdio-secure-vformat.tmp", "wb");
+    Stream = fopen(Path, "wb");
     ok(Stream != NULL, "failed to reopen the vfprintf_s null-format stream\n");
     if (!Stream)
         return;
     CHECK_STATE_LL("vfprintf_s rejects a null format", CallVfprintfS(Stream, NULL), -1, EINVAL, 7, 1);
     fclose(Stream);
-    _unlink("stdio-secure-vformat.tmp");
+    _unlink(Path);
 }
 
 static void TestVsnwprintfS(void)
@@ -390,19 +400,27 @@ static void TestVfwprintfS(void)
     unsigned char Buffer[32];
     size_t ReadSize;
     long Position;
+    int CloseResult;
+    char Path[MAX_PATH];
 
-    _unlink("stdio-secure-vformat.tmp");
-    Stream = fopen("stdio-secure-vformat.tmp", "wb");
+    if (!CreateSecureFormatTempFile("vformat-out", Path, sizeof(Path)))
+    {
+        ok(0, "failed to create the vfprintf/vfwprintf test stream fixture\n");
+        return;
+    }
+    Stream = fopen(Path, "wb");
     ok(Stream != NULL, "failed to open the vfwprintf_s test stream\n");
     if (!Stream)
         return;
 
     CHECK_STATE_LL("vfwprintf_s returns the wide-character count", CallVfwprintfS(Stream, L"A%04d%s", 7, "zy"), 7, 7, 7, 0);
     Position = ftell(Stream);
-    fclose(Stream);
+    CloseResult = fclose(Stream);
+    if (CloseResult != 0)
+        ok(0, "formatted output fixture close failed\n");
     ok(Position == 14, "vfwprintf_s byte position is %ld, expected 14\n", Position);
 
-    Stream = fopen("stdio-secure-vformat.tmp", "rb");
+    Stream = fopen(Path, "rb");
     ok(Stream != NULL, "failed to reopen the vfwprintf_s test stream\n");
     if (!Stream)
         return;
@@ -414,7 +432,7 @@ static void TestVfwprintfS(void)
     ok(memcmp(Buffer, ExpectedBytes, sizeof(ExpectedBytes)) == 0,
        "vfwprintf_s wrote incorrect binary bytes\n");
 
-    Stream = fopen("stdio-secure-vformat.tmp", "rb");
+    Stream = fopen(Path, "rb");
     ok(Stream != NULL, "failed to open the read-only vfwprintf_s test stream\n");
     if (!Stream)
         return;
@@ -423,25 +441,25 @@ static void TestVfwprintfS(void)
 
     CHECK_STATE_LL("vfwprintf_s rejects a null stream", CallVfwprintfS(NULL, L"x"), -1, EINVAL, 7, 1);
 
-    Stream = fopen("stdio-secure-vformat.tmp", "wb");
+    Stream = fopen(Path, "wb");
     ok(Stream != NULL, "failed to reopen the vfwprintf_s null-format stream\n");
     if (!Stream)
         return;
     CHECK_STATE_LL("vfwprintf_s rejects a null format", CallVfwprintfS(Stream, NULL), -1, EINVAL, 7, 1);
     fclose(Stream);
-    _unlink("stdio-secure-vformat.tmp");
+    _unlink(Path);
 }
 
 START_TEST(stdio_secure_vformat_out)
 {
     _invalid_parameter_handler OldHandler;
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    OldHandler = _set_thread_local_invalid_parameter_handler(InvalidHandler);
     TestVsnprintfS();
     TestVsprintfS();
     TestVfprintfS();
     TestVsnwprintfS();
     TestVswprintfS();
     TestVfwprintfS();
-    _set_invalid_parameter_handler(OldHandler);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }

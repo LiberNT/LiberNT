@@ -154,7 +154,7 @@ START_TEST(stdio_secure_counted_in_locale)
     wchar_t WideEmbedded[6] = { L'1', L'2', L',', L'5', L'\0', L'x' };
     wchar_t WideNoNull[3] = { L'a', L'b', L'c' };
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    OldHandler = _set_thread_local_invalid_parameter_handler(InvalidHandler);
     CLocale = _create_locale(LC_ALL, "C");
     German = _create_locale(LC_ALL, "de-DE");
     ok(CLocale != NULL, "failed to create the C locale\n");
@@ -215,5 +215,5 @@ START_TEST(stdio_secure_counted_in_locale)
         _free_locale(German);
     if (CLocale)
         _free_locale(CLocale);
-    _set_invalid_parameter_handler(OldHandler);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }

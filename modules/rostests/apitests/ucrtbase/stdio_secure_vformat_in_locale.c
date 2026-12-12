@@ -14,6 +14,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "stdio_secure_format_testlib.h"
+
 static unsigned HandlerCalls;
 
 static void __cdecl InvalidHandler(const wchar_t *Expression,
@@ -180,30 +182,16 @@ static void CheckWideMixed(const char *Label, _locale_t Locale,
        Label, (unsigned)Next[0], (unsigned)ExpectedNext);
 }
 
+static char InputPath[MAX_PATH];
+
 static FILE *OpenInput(const char *Text)
 {
-    FILE *Stream;
-
-    _unlink("stdio-secure-locale-in.tmp");
-    Stream = fopen("stdio-secure-locale-in.tmp", "wb");
-    if (!Stream)
-        return NULL;
-    fwrite(Text, 1, strlen(Text), Stream);
-    fclose(Stream);
-    return fopen("stdio-secure-locale-in.tmp", "rb");
+    return OpenSecureFormatInputFile("locale-in", Text, 1, strlen(Text), InputPath, sizeof(InputPath));
 }
 
 static FILE *OpenWideInput(const wchar_t *Text)
 {
-    FILE *Stream;
-
-    _unlink("stdio-secure-locale-in.tmp");
-    Stream = fopen("stdio-secure-locale-in.tmp", "wb");
-    if (!Stream)
-        return NULL;
-    fwrite(Text, sizeof(wchar_t), wcslen(Text), Stream);
-    fclose(Stream);
-    return fopen("stdio-secure-locale-in.tmp", "rb");
+    return OpenSecureFormatInputFile("locale-in", Text, sizeof(wchar_t), wcslen(Text), InputPath, sizeof(InputPath));
 }
 
 static void TestNarrowStream(_locale_t German)
@@ -239,7 +227,7 @@ static void TestNarrowStream(_locale_t German)
     ok(Count == 6, "locale vfscanf_s count is %d, expected 6\n", Count);
     ok(Next[0] == 'x', "locale vfscanf_s next character is %#x\n", (unsigned char)Next[0]);
     ok(Position == 7, "locale vfscanf_s position is %ld, expected 7\n", Position);
-    _unlink("stdio-secure-locale-in.tmp");
+    _unlink(InputPath);
 }
 
 static void TestWideStream(_locale_t German)
@@ -275,7 +263,7 @@ static void TestWideStream(_locale_t German)
     ok(Count == 6, "locale vfwscanf_s count is %d, expected 6\n", Count);
     ok(Next[0] == L'x', "locale vfwscanf_s next character is %#x\n", (unsigned)Next[0]);
     ok(Position == 14, "locale vfwscanf_s position is %ld, expected 14\n", Position);
-    _unlink("stdio-secure-locale-in.tmp");
+    _unlink(InputPath);
 }
 
 static void CheckInvalidState(const char *Label, int Result)
@@ -289,7 +277,7 @@ START_TEST(stdio_secure_vformat_in_locale)
     _locale_t CLocale;
     _locale_t German;
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    OldHandler = _set_thread_local_invalid_parameter_handler(InvalidHandler);
     CLocale = _create_locale(LC_ALL, "C");
     German = _create_locale(LC_ALL, "de-DE");
     ok(CLocale != NULL, "failed to create the C locale\n");
@@ -353,5 +341,5 @@ START_TEST(stdio_secure_vformat_in_locale)
         _free_locale(German);
     if (CLocale)
         _free_locale(CLocale);
-    _set_invalid_parameter_handler(OldHandler);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }
