@@ -97,12 +97,11 @@ typedef struct _NLS_FORMAT_NODE
 {
   LCID  lcid;         /* Locale Id */
   DWORD dwFlags;      /* 0 or LOCALE_NOUSEROVERRIDE */
+  WCHAR LocaleName[LOCALE_NAME_MAX_LENGTH];
   DWORD dwCodePage;   /* Default code page (if LOCALE_USE_ANSI_CP not given) */
   NUMBERFMTW   fmt;   /* Default format for numbers */
   CURRENCYFMTW cyfmt; /* Default format for currencies */
   LPWSTR lppszStrings[NLS_NUM_CACHED_STRINGS]; /* Default formats,day/month names */
-  WCHAR szShortAM[2]; /* Short 'AM' marker */
-  WCHAR szShortPM[2]; /* Short 'PM' marker */
   struct _NLS_FORMAT_NODE *next;
 } NLS_FORMAT_NODE;
 
@@ -132,18 +131,138 @@ static CRITICAL_SECTION_DEBUG NLS_FormatsCS_debug =
 };
 static CRITICAL_SECTION NLS_FormatsCS = { &NLS_FormatsCS_debug, -1, 0, 0, 0, 0 };
 
+static BOOL NLS_GetFormatLocaleName(LCID lcid, LPCWSTR requested,
+                                    WCHAR name[LOCALE_NAME_MAX_LENGTH])
+{
+  name[0] = 0;
+  if (lcid != LOCALE_CUSTOM_UNSPECIFIED)
+    return TRUE;
+
+  if (requested)
+    return GetLocaleInfoEx(requested, LOCALE_SNAME, name, LOCALE_NAME_MAX_LENGTH) != 0;
+  return LCIDToLocaleName(lcid, name, LOCALE_NAME_MAX_LENGTH, 0) != 0;
+}
+
+static INT NLS_QueryFormatField(LCID lcid, LPCWSTR name, LCTYPE type,
+                                LPWSTR value, INT size)
+{
+  if (name[0])
+    return GetLocaleInfoEx(name, type, value, size);
+  return GetLocaleInfoW(lcid, type, value, size);
+}
+
+#ifdef __REACTOS__
+static INT NLS_QueryCalendarField(LCID lcid, LPCWSTR name, CALID calendar, CALTYPE type,
+                                  LPWSTR value, INT size, LPDWORD number)
+{
+  if (name[0])
+  {
+    DWORD error = GetLastError();
+    INT length = GetCalendarInfoEx(name, calendar, NULL, type, value, size, number);
+
+    if (!length && (calendar == CAL_GREGORIAN || calendar == CAL_HIJRI || calendar == CAL_HEBREW ||
+                    calendar == CAL_PERSIAN || calendar == CAL_UMALQURA) &&
+        lcid == LOCALE_CUSTOM_UNSPECIFIED &&
+        GetLastError() == ERROR_INVALID_PARAMETER)
+    {
+      WCHAR resolved[LOCALE_NAME_MAX_LENGTH];
+
+      if (ResolveLocaleName(name, resolved, ARRAY_SIZE(resolved)) > 1 &&
+          strcmpW(name, resolved))
+      {
+        SetLastError(error);
+        return GetCalendarInfoEx(resolved, calendar, NULL, type, value, size, number);
+      }
+      SetLastError(ERROR_INVALID_PARAMETER);
+    }
+    return length;
+  }
+  return GetCalendarInfoW(lcid, calendar, type, value, size, number);
+}
+
+void NLS_FormatHebrewNumber(WCHAR *buffer, unsigned int value)
+{
+  static const WCHAR ones[] = L"\x05d0\x05d1\x05d2\x05d3\x05d4\x05d5\x05d6\x05d7\x05d8";
+  static const WCHAR tens[] = L"\x05d9\x05db\x05dc\x05de\x05e0\x05e1\x05e2\x05e4\x05e6";
+  static const WCHAR hundreds[] = L"\x05e7\x05e8\x05e9\x05ea";
+  WCHAR *end = buffer;
+
+  while (value >= 400)
+  {
+    *end++ = hundreds[3];
+    value -= 400;
+  }
+  if (value >= 100)
+  {
+    *end++ = hundreds[value / 100 - 1];
+    value %= 100;
+  }
+  if (value == 15 || value == 16)
+  {
+    *end++ = ones[8];
+    *end++ = ones[value - 10];
+  }
+  else
+  {
+    if (value >= 10)
+    {
+      *end++ = tens[value / 10 - 1];
+      value %= 10;
+    }
+    if (value)
+      *end++ = ones[value - 1];
+  }
+
+  if (end == buffer)
+    *end++ = '0';
+  else if (end == buffer + 1)
+    *end++ = '\'';
+  else
+  {
+    end[0] = end[-1];
+    end[-1] = '"';
+    ++end;
+  }
+  *end = 0;
+}
+#endif
+
+static NLS_FORMAT_NODE *NLS_FindFormats(NLS_FORMAT_NODE *node, LCID lcid,
+                                        DWORD flags, LPCWSTR name)
+{
+  for (; node; node = node->next)
+  {
+    if (node->lcid == lcid && node->dwFlags == flags && !strcmpW(node->LocaleName, name))
+      return node;
+  }
+  return NULL;
+}
+
+static void NLS_FreeFormats(NLS_FORMAT_NODE *node)
+{
+  DWORD i;
+  for (i = 0; i < ARRAY_SIZE(node->lppszStrings); i++)
+    HeapFree(GetProcessHeap(), 0, node->lppszStrings[i]);
+  HeapFree(GetProcessHeap(), 0, node->fmt.lpDecimalSep);
+  HeapFree(GetProcessHeap(), 0, node->fmt.lpThousandSep);
+  HeapFree(GetProcessHeap(), 0, node->cyfmt.lpDecimalSep);
+  HeapFree(GetProcessHeap(), 0, node->cyfmt.lpThousandSep);
+  HeapFree(GetProcessHeap(), 0, node->cyfmt.lpCurrencySymbol);
+  HeapFree(GetProcessHeap(), 0, node);
+}
+
 /**************************************************************************
  * NLS_GetLocaleNumber <internal>
  *
  * Get a numeric locale format value.
  */
-static DWORD NLS_GetLocaleNumber(LCID lcid, DWORD dwFlags)
+static DWORD NLS_GetLocaleNumber(LCID lcid, LPCWSTR name, DWORD dwFlags)
 {
   WCHAR szBuff[80];
   DWORD dwVal = 0;
 
   szBuff[0] = '\0';
-  GetLocaleInfoW(lcid, dwFlags, szBuff, ARRAY_SIZE(szBuff));
+  NLS_QueryFormatField(lcid, name, dwFlags, szBuff, ARRAY_SIZE(szBuff));
 
   if (szBuff[0] && szBuff[1] == ';' && szBuff[2] != '0')
     dwVal = (szBuff[0] - '0') * 10 + (szBuff[2] - '0');
@@ -162,13 +281,13 @@ static DWORD NLS_GetLocaleNumber(LCID lcid, DWORD dwFlags)
  *
  * Get a string locale format value.
  */
-static WCHAR* NLS_GetLocaleString(LCID lcid, DWORD dwFlags)
+static WCHAR* NLS_GetLocaleString(LCID lcid, LPCWSTR name, DWORD dwFlags)
 {
   WCHAR szBuff[80], *str;
   DWORD dwLen;
 
   szBuff[0] = '\0';
-  GetLocaleInfoW(lcid, dwFlags, szBuff, ARRAY_SIZE(szBuff));
+  NLS_QueryFormatField(lcid, name, dwFlags, szBuff, ARRAY_SIZE(szBuff));
   dwLen = strlenW(szBuff) + 1;
   str = HeapAlloc(GetProcessHeap(), 0, dwLen * sizeof(WCHAR));
   if (str)
@@ -176,10 +295,10 @@ static WCHAR* NLS_GetLocaleString(LCID lcid, DWORD dwFlags)
   return str;
 }
 
-#define GET_LOCALE_NUMBER(num, type) num = NLS_GetLocaleNumber(lcid, type|dwFlags); \
+#define GET_LOCALE_NUMBER(num, type) num = NLS_GetLocaleNumber(lcid, name, type|dwFlags); \
   TRACE( #type ": %d (%08x)\n", (DWORD)num, (DWORD)num)
 
-#define GET_LOCALE_STRING(str, type) str = NLS_GetLocaleString(lcid, type|dwFlags); \
+#define GET_LOCALE_STRING(str, type) str = NLS_GetLocaleString(lcid, name, type|dwFlags); \
   TRACE( #type ": %s\n", debugstr_w(str))
 
 /**************************************************************************
@@ -187,7 +306,7 @@ static WCHAR* NLS_GetLocaleString(LCID lcid, DWORD dwFlags)
  *
  * Calculate (and cache) the number formats for a locale.
  */
-static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
+static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags, LPCWSTR name)
 {
   /* GetLocaleInfo() identifiers for cached formatting strings */
   static const LCTYPE NLS_LocaleIndices[] = {
@@ -223,24 +342,25 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
     LOCALE_SYEARMONTH
   };
   static NLS_FORMAT_NODE *NLS_CachedFormats = NULL;
-  NLS_FORMAT_NODE *node = NLS_CachedFormats;
+  NLS_FORMAT_NODE *node;
 
   dwFlags &= LOCALE_NOUSEROVERRIDE;
 
   TRACE("(0x%04x,0x%08x)\n", lcid, dwFlags);
 
   /* See if we have already cached the locales number format */
-  while (node && (node->lcid != lcid || node->dwFlags != dwFlags) && node->next)
-    node = node->next;
+  RtlEnterCriticalSection(&NLS_FormatsCS);
+  node = NLS_FindFormats(NLS_CachedFormats, lcid, dwFlags, name);
+  RtlLeaveCriticalSection(&NLS_FormatsCS);
 
-  if (!node || node->lcid != lcid || node->dwFlags != dwFlags)
+  if (!node)
   {
     NLS_FORMAT_NODE *new_node;
     DWORD i;
 
     TRACE("Creating new cache entry\n");
 
-    if (!(new_node = HeapAlloc(GetProcessHeap(), 0, sizeof(NLS_FORMAT_NODE))))
+    if (!(new_node = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(NLS_FORMAT_NODE))))
       return NULL;
 
     GET_LOCALE_NUMBER(new_node->dwCodePage, LOCALE_IDEFAULTANSICODEPAGE);
@@ -248,7 +368,7 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
     /* Number Format */
     new_node->lcid = lcid;
     new_node->dwFlags = dwFlags;
-    new_node->next = NULL;
+    strcpyW(new_node->LocaleName, name);
 
     GET_LOCALE_NUMBER(new_node->fmt.NumDigits, LOCALE_IDIGITS);
     GET_LOCALE_NUMBER(new_node->fmt.LeadingZero, LOCALE_ILZERO);
@@ -300,6 +420,15 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
     for (i = 0; i < ARRAY_SIZE(NLS_LocaleIndices); i++)
     {
       GET_LOCALE_STRING(new_node->lppszStrings[i], NLS_LocaleIndices[i]);
+      if (!new_node->lppszStrings[i])
+        break;
+    }
+    if (i != ARRAY_SIZE(NLS_LocaleIndices) || !new_node->fmt.lpDecimalSep ||
+        !new_node->fmt.lpThousandSep || !new_node->cyfmt.lpDecimalSep ||
+        !new_node->cyfmt.lpThousandSep || !new_node->cyfmt.lpCurrencySymbol)
+    {
+      NLS_FreeFormats(new_node);
+      return NULL;
     }
     /* Save some memory if month genitive name is the same or not present */
     for (i = 0; i < 12; i++)
@@ -311,45 +440,22 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
       }
     }
 
-    new_node->szShortAM[0] = GetAM(new_node)[0]; new_node->szShortAM[1] = '\0';
-    new_node->szShortPM[0] = GetPM(new_node)[0]; new_node->szShortPM[1] = '\0';
-
     /* Now add the computed format to the cache */
     RtlEnterCriticalSection(&NLS_FormatsCS);
 
     /* Search again: We may have raced to add the node */
-    node = NLS_CachedFormats;
-    while (node && (node->lcid != lcid || node->dwFlags != dwFlags) && node->next)
-      node = node->next;
-
+    node = NLS_FindFormats(NLS_CachedFormats, lcid, dwFlags, name);
     if (!node)
     {
-      node = NLS_CachedFormats = new_node; /* Empty list */
-      new_node = NULL;
-    }
-    else if (node->lcid != lcid || node->dwFlags != dwFlags)
-    {
-      node->next = new_node; /* Not in the list, add to end */
-      node = new_node;
+      new_node->next = NLS_CachedFormats;
+      node = NLS_CachedFormats = new_node;
       new_node = NULL;
     }
 
     RtlLeaveCriticalSection(&NLS_FormatsCS);
 
     if (new_node)
-    {
-      /* We raced and lost: The node was already added by another thread.
-       * node points to the currently cached node, so free new_node.
-       */
-      for (i = 0; i < ARRAY_SIZE(NLS_LocaleIndices); i++)
-        HeapFree(GetProcessHeap(), 0, new_node->lppszStrings[i]);
-      HeapFree(GetProcessHeap(), 0, new_node->fmt.lpDecimalSep);
-      HeapFree(GetProcessHeap(), 0, new_node->fmt.lpThousandSep);
-      HeapFree(GetProcessHeap(), 0, new_node->cyfmt.lpDecimalSep);
-      HeapFree(GetProcessHeap(), 0, new_node->cyfmt.lpThousandSep);
-      HeapFree(GetProcessHeap(), 0, new_node->cyfmt.lpCurrencySymbol);
-      HeapFree(GetProcessHeap(), 0, new_node);
-    }
+      NLS_FreeFormats(new_node);
   }
   return node;
 }
@@ -360,7 +466,12 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
  */
 DWORD NLS_GetAnsiCodePage(LCID lcid, DWORD dwFlags)
 {
-    const NLS_FORMAT_NODE *node = NLS_GetFormats(lcid, dwFlags);
+    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+    const NLS_FORMAT_NODE *node;
+
+    if (!NLS_GetFormatLocaleName(lcid, NULL, name))
+        return 0;
+    node = NLS_GetFormats(lcid, dwFlags, name);
     return node ? node->dwCodePage : 0;
 }
 
@@ -407,7 +518,21 @@ BOOL NLS_IsUnicodeOnlyLcid(LCID lcid)
 #define TIME_PUBLIC_FLAGS  (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER | \
                             TIME_FORCE24HOURFORMAT | LOCALE_USE_CP_ACP | LOCALE_NOUSEROVERRIDE)
 
-static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
+static LPCWSTR NLS_NextDayContext(LPCWSTR format)
+{
+  BOOL literal = FALSE;
+
+  for (; *format; ++format)
+  {
+    if (IsLiteralMarker(*format))
+      literal = !literal;
+    else if (!literal && *format != 'M' && IsDateFmtChar(*format))
+      break;
+  }
+  return format;
+}
+
+static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD dwKind,
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
                                   LPWSTR lpStr, INT cchOut);
 
@@ -430,38 +555,51 @@ static BOOL NLS_IsValidDateTimeFlags(DWORD dwFlags, DWORD dwKind, BOOL bFormat)
   return !(bFormat && dwDateKind);
 }
 
-static BOOL NLS_ContainsRtlText(LPCWSTR lpStr)
+static BOOL NLS_ContainsRtlText(LPCWSTR lpStr, BOOL hebrew_only)
 {
   for (; *lpStr; lpStr++)
   {
-    if ((*lpStr >= 0x0590 && *lpStr <= 0x08FF) ||
-        (*lpStr >= 0xFB1D && *lpStr <= 0xFDFF) ||
-        (*lpStr >= 0xFE70 && *lpStr <= 0xFEFE))
+    if ((*lpStr >= 0x0590 && *lpStr <= 0x05FF) ||
+        (*lpStr >= 0xFB1D && *lpStr <= 0xFB4F) ||
+        (!hebrew_only && ((*lpStr >= 0x0600 && *lpStr <= 0x08FF) ||
+                          (*lpStr >= 0xFB50 && *lpStr <= 0xFDFF) ||
+                          (*lpStr >= 0xFE70 && *lpStr <= 0xFEFE))))
       return TRUE;
   }
   return FALSE;
 }
 
 /* The reading flag DATE_AUTOLAYOUT stands for, 0 with the last error set on failure */
-static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime, LPCWSTR lpFormat)
+static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
+                                      const SYSTEMTIME* lpTime, LPCWSTR lpFormat)
 {
   DWORD dwLayout = 0;
   LPWSTR lpPlain;
   INT cchPlain;
   BOOL bRtlText;
+  BOOL hebrew_name = name[0] == 'h' && name[1] == 'e' && name[2] == '-';
 
   ASSERT(dwFlags & DATE_AUTOLAYOUT);
 
-  lcid = ConvertDefaultLocale(lcid);
-  if (!GetLocaleInfoW(lcid, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
-                      (LPWSTR)&dwLayout, sizeof(dwLayout) / sizeof(WCHAR)) || dwLayout != 1)
-    return DATE_LTRREADING;
-  if (PRIMARYLANGID(LANGIDFROMLCID(lcid)) != LANG_HEBREW)
-    return DATE_RTLREADING;
+  if (hebrew_name)
+  {
+    if (dwFlags & DATE_USE_ALT_CALENDAR)
+      return DATE_RTLREADING;
+  }
+  else
+  {
+    if (!name[0])
+      lcid = ConvertDefaultLocale(lcid);
+    if (!NLS_QueryFormatField(lcid, name, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
+                              (LPWSTR)&dwLayout, sizeof(dwLayout) / sizeof(WCHAR)) || dwLayout != 1)
+      return DATE_LTRREADING;
+    if (PRIMARYLANGID(LANGIDFROMLCID(lcid)) != LANG_HEBREW)
+      return DATE_RTLREADING;
+  }
 
   /* Windows 11 marks a Hebrew date right-to-left only when it shows Hebrew text */
   dwFlags &= ~DATE_READING_FLAGS;
-  cchPlain = NLS_GetDateTimeFormatW(lcid, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, NULL, 0);
+  cchPlain = NLS_GetDateTimeFormatW(lcid, name, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, NULL, 0);
   if (!cchPlain)
     return 0;
   lpPlain = HeapAlloc(GetProcessHeap(), 0, cchPlain * sizeof(WCHAR));
@@ -470,15 +608,50 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return 0;
   }
-  if (NLS_GetDateTimeFormatW(lcid, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, lpPlain, cchPlain) != cchPlain)
+  if (NLS_GetDateTimeFormatW(lcid, name, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, lpPlain, cchPlain) != cchPlain)
   {
     HeapFree(GetProcessHeap(), 0, lpPlain);
     return 0;
   }
   ASSERT(lpPlain[cchPlain - 1] == '\0');
-  bRtlText = NLS_ContainsRtlText(lpPlain);
+  bRtlText = NLS_ContainsRtlText(lpPlain, hebrew_name);
   HeapFree(GetProcessHeap(), 0, lpPlain);
   return bRtlText ? DATE_RTLREADING : DATE_LTRREADING;
+}
+
+static LPCWSTR NLS_FindTerminalTimeLiteral(LPCWSTR format, DWORD flags)
+{
+  LPCWSTR gap = format, suffix = NULL;
+  BOOL quoted = FALSE, has_quote = FALSE;
+
+  while (*format)
+  {
+    WCHAR field = *format++;
+
+    if (IsLiteralMarker(field))
+    {
+      quoted = !quoted;
+      has_quote = TRUE;
+    }
+    else if (!quoted && IsTimeFmtChar(field))
+    {
+      if (suffix || (field == 't' && (flags & TIME_NOTIMEMARKER)))
+        return NULL;
+
+      if ((field == 'm' && (flags & TIME_NOMINUTESORSECONDS)) ||
+          (field == 's' && (flags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS))))
+      {
+        if (!has_quote)
+          return NULL;
+        suffix = gap;
+      }
+      while (*format == field)
+        format++;
+      gap = format;
+      has_quote = FALSE;
+    }
+  }
+  return suffix;
 }
 
 /******************************************************************************
@@ -490,32 +663,123 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME
  * DATE_USE_ALT_CALENDAR           - Requires GetCalendarInfo to work first.
  */
 /* TODO: serve GetDateFormat and GetTimeFormat from kernelbase as Windows 11 does, once its get_date_format handles DATE_USE_ALT_CALENDAR and Japanese era years */
-static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
+static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD dwKind,
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
                                   LPWSTR lpStr, INT cchOut)
 {
   const NLS_FORMAT_NODE *node;
+  LPCWSTR time_marker = NULL, shortest_time_marker = NULL, terminal_time_literal = NULL;
+  WCHAR time_marker_buffer[80], shortest_time_marker_buffer[80];
+  WCHAR genitive_month_buffer[80];
+  LPCWSTR next_day_context = NULL;
+  DWORD time_locale_flags = dwFlags & LOCALE_NOUSEROVERRIDE;
   SYSTEMTIME st;
   INT cchWritten = 0;
   INT lastFormatPos = 0;
-  BOOL bSkipping = FALSE; /* Skipping text around marker? */
+  WCHAR skipped_time_field = 0;
   BOOL d_dd_formatted = FALSE; /* previous formatted part was for d or dd */
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
+  BOOL defer_time_overrun = dwKind == TIME_TIMEVARSONLY && cchOut > 0 &&
+      (dwFlags & (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER));
+  WCHAR builtin_format[80];
+#ifdef __REACTOS__
+  LCID calendar_lcid = dwKind == DATE_DATEVARSONLY ? ConvertDefaultLocale(lcid) : lcid;
+  BOOL thai_locale = dwKind == DATE_DATEVARSONLY && PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_THAI;
+  BOOL arabic_locale = PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ARABIC ||
+                       (name[0] == 'a' && name[1] == 'r' && name[2] == '-');
+  BOOL thai_alternate_picture = thai_locale && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR);
+  BOOL korean_locale = PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_KOREAN ||
+                       (name[0] == 'k' && name[1] == 'o' && name[2] == '-');
+  LANGID calendar_language = LANGIDFROMLCID(calendar_lcid);
+  BOOL malaysian_hijri_locale = calendar_language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
+                               calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
+  BOOL lunar_date, persian_date, hebrew_date;
+  BOOL gregorian_alternate = FALSE, us_gregorian_alternate = FALSE;
+  BOOL japanese_locale = IS_LCID_JAPANESE(calendar_lcid), japanese_era;
+  PCJAPANESE_ERA era = NULL;
+  DWORD calendar = 0, korean_year_offset = 0;
+  WORD calendar_month;
+#endif
 
   ASSERT(dwKind == DATE_DATEVARSONLY || dwKind == TIME_TIMEVARSONLY);
 
   /* Verify our arguments */
-  if ((cchOut && !lpStr) || !(node = NLS_GetFormats(lcid, dwFlags)))
+  if ((cchOut && !lpStr) || !(node = NLS_GetFormats(lcid, dwFlags, name)))
     goto invalid_parameter;
 
   if (!NLS_IsValidDateTimeFlags(dwFlags, dwKind, lpFormat != NULL))
     goto invalid_flags;
 
+  if (dwKind == TIME_TIMEVARSONLY && name[0] && !time_locale_flags)
+  {
+    WCHAR user_name[LOCALE_NAME_MAX_LENGTH];
+    DWORD error = GetLastError();
+
+    if (!GetUserDefaultLocaleName(user_name, ARRAY_SIZE(user_name)) || strcmpiW(name, user_name))
+      time_locale_flags = LOCALE_NOUSEROVERRIDE;
+    SetLastError(error);
+  }
+
+#ifdef __REACTOS__
+  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR))
+  {
+    DWORD error = GetLastError();
+    DWORD optional_calendar = 0;
+
+    if (NLS_QueryFormatField(lcid, name, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                             (LPWSTR)&optional_calendar, sizeof(optional_calendar) / sizeof(WCHAR)))
+    {
+      if (optional_calendar == CAL_GREGORIAN_US)
+      {
+        calendar = CAL_GREGORIAN_US;
+        us_gregorian_alternate = TRUE;
+      }
+      else if (korean_locale)
+        calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
+      else if (optional_calendar == CAL_JAPAN)
+        japanese_locale = TRUE;
+      else if (optional_calendar == CAL_GREGORIAN && !thai_locale)
+      {
+        DWORD default_calendar;
+
+        if (NLS_QueryFormatField(lcid, name, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                                 (LPWSTR)&default_calendar, sizeof(default_calendar) / sizeof(WCHAR)) &&
+            default_calendar == CAL_PERSIAN)
+        {
+          calendar = CAL_GREGORIAN;
+          gregorian_alternate = TRUE;
+        }
+      }
+      else if (optional_calendar == CAL_HIJRI || optional_calendar == CAL_HEBREW ||
+               optional_calendar == CAL_UMALQURA)
+        calendar = optional_calendar;
+      else if (!optional_calendar)
+      {
+        DWORD active_calendar;
+
+        if (NLS_QueryFormatField(lcid, name, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER |
+                                 (dwFlags & LOCALE_NOUSEROVERRIDE), (LPWSTR)&active_calendar,
+                                 sizeof(active_calendar) / sizeof(WCHAR)) &&
+            active_calendar == CAL_GREGORIAN)
+          calendar = CAL_GREGORIAN;
+      }
+    }
+    SetLastError(error);
+  }
+#endif
+
   if (dwFlags & DATE_AUTOLAYOUT)
   {
     ASSERT(dwKind == DATE_DATEVARSONLY);
-    dwReading = NLS_GetAutoLayoutReading(lcid, dwFlags, lpTime, lpFormat);
+#ifdef __REACTOS__
+    if (us_gregorian_alternate)
+      dwReading = DATE_LTRREADING;
+    else if (calendar == CAL_HEBREW && (dwFlags & DATE_USE_ALT_CALENDAR))
+      dwReading = DATE_RTLREADING;
+    else
+#endif
+      dwReading = NLS_GetAutoLayoutReading(lcid, name, dwFlags, lpTime, lpFormat);
     if (!dwReading)
       return 0;
     dwFlags = (dwFlags & ~DATE_AUTOLAYOUT) | dwReading;
@@ -526,20 +790,126 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
     wcMark = 0x200F;
   dwFlags |= dwKind;
 
+#ifdef __REACTOS__
+  if (dwKind == DATE_DATEVARSONLY && (!(dwFlags & DATE_USE_ALT_CALENDAR) || thai_alternate_picture))
+  {
+    DWORD error = GetLastError();
+
+    if (!NLS_QueryFormatField(lcid, name,
+                              LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
+                              (LPWSTR)&calendar, sizeof(calendar) / sizeof(WCHAR)))
+      calendar = 0;
+    if (thai_alternate_picture)
+      calendar = calendar == CAL_THAI ? CAL_GREGORIAN : 0;
+    SetLastError(error);
+  }
+
+  lunar_date = (calendar == CAL_HIJRI &&
+                ((dwFlags & DATE_USE_ALT_CALENDAR) || malaysian_hijri_locale || arabic_locale)) ||
+               (calendar == CAL_UMALQURA && (arabic_locale || (dwFlags & DATE_USE_ALT_CALENDAR)));
+
+  persian_date = calendar == CAL_PERSIAN;
+  hebrew_date = calendar == CAL_HEBREW && (dwFlags & DATE_USE_ALT_CALENDAR);
+
+  if (calendar == CAL_KOREA)
+  {
+    DWORD error = GetLastError();
+
+    NLS_QueryCalendarField(lcid, name, calendar, CAL_IYEAROFFSETRANGE | CAL_RETURN_NUMBER,
+                           NULL, 0, &korean_year_offset);
+    SetLastError(error);
+  }
+
+  japanese_era = dwKind == DATE_DATEVARSONLY && japanese_locale &&
+                 (calendar == CAL_JAPAN || (dwFlags & DATE_USE_ALT_CALENDAR));
+
+  if (!lpFormat && dwKind == DATE_DATEVARSONLY)
+  {
+    CALID picture_calendar = 0;
+
+    if ((dwFlags & DATE_USE_ALT_CALENDAR) && japanese_locale)
+      picture_calendar = CAL_JAPAN;
+    else if (lunar_date && ((dwFlags & DATE_USE_ALT_CALENDAR) ||
+                            (calendar == CAL_UMALQURA && ((dwFlags & LOCALE_NOUSEROVERRIDE) ||
+                                                          calendar_lcid != GetUserDefaultLCID()))))
+      picture_calendar = calendar;
+    else if (hebrew_date)
+      picture_calendar = CAL_HEBREW;
+    else if (persian_date && ((dwFlags & LOCALE_NOUSEROVERRIDE) || calendar_lcid != GetUserDefaultLCID()))
+      picture_calendar = CAL_PERSIAN;
+    else if (calendar == CAL_KOREA && ((dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE)) ||
+                                       calendar_lcid != GetUserDefaultLCID()))
+      picture_calendar = CAL_KOREA;
+    else if (thai_locale)
+    {
+      if (dwFlags & DATE_USE_ALT_CALENDAR)
+        picture_calendar = CAL_GREGORIAN;
+      else if (calendar == CAL_THAI && ((dwFlags & LOCALE_NOUSEROVERRIDE) || calendar_lcid != GetUserDefaultLCID()))
+        picture_calendar = CAL_THAI;
+    }
+    else if (gregorian_alternate)
+      picture_calendar = CAL_GREGORIAN;
+    else if (us_gregorian_alternate)
+      picture_calendar = CAL_GREGORIAN_US;
+
+    if (picture_calendar)
+    {
+      DWORD error = GetLastError();
+      CALTYPE type = CAL_SSHORTDATE;
+
+      if (dwFlags & DATE_YEARMONTH)
+        type = CAL_SYEARMONTH;
+      else if (dwFlags & DATE_LONGDATE)
+        type = CAL_SLONGDATE;
+      if (NLS_QueryCalendarField(lcid, name, picture_calendar, type | CAL_NOUSEROVERRIDE,
+                                 builtin_format, ARRAY_SIZE(builtin_format), NULL) > 1)
+        lpFormat = builtin_format;
+      SetLastError(error);
+    }
+  }
+#endif
+
   if (!lpFormat)
   {
+    LCTYPE type;
+
     /* Use the appropriate default format */
     if (dwFlags & DATE_DATEVARSONLY)
     {
       if (dwFlags & DATE_YEARMONTH)
+      {
+        type = LOCALE_SYEARMONTH;
         lpFormat = GetYearMonth(node);
+      }
       else if (dwFlags & DATE_LONGDATE)
+      {
+        type = LOCALE_SLONGDATE;
         lpFormat = GetLongDate(node);
+      }
       else
+      {
+        type = LOCALE_SSHORTDATE;
         lpFormat = GetShortDate(node);
+      }
+
+      if (dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE))
+        type = 0;
     }
     else
+    {
+      type = (dwFlags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS)) ? LOCALE_SSHORTTIME : LOCALE_STIMEFORMAT;
+      type |= time_locale_flags;
       lpFormat = GetTime(node);
+    }
+
+    if (type)
+    {
+      DWORD error = GetLastError();
+
+      if (NLS_QueryFormatField(lcid, name, type, builtin_format, ARRAY_SIZE(builtin_format)))
+        lpFormat = builtin_format;
+      SetLastError(error);
+    }
   }
 
   if (!lpTime)
@@ -569,14 +939,72 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
     if (dwFlags & TIME_TIMEVARSONLY)
     {
       /* Verify the time */
-      if (lpTime->wHour > 24 || lpTime->wMinute > 59 || lpTime->wSecond > 59)
+      if (lpTime->wHour > 23 || lpTime->wMinute > 59 ||
+          lpTime->wSecond > 60 || lpTime->wMilliseconds > 999)
         goto invalid_parameter;
     }
+  }
+
+#ifdef __REACTOS__
+  calendar_month = us_gregorian_alternate ? lpTime->wMonth : 0;
+  if (lunar_date || persian_date || hebrew_date)
+  {
+    DWORD error = GetLastError();
+
+    if (!NLS_ConvertDateFields(&st, calendar, &calendar_month))
+      goto invalid_parameter;
+    SetLastError(error);
+  }
+
+  if (japanese_era)
+  {
+    DWORD error = GetLastError();
+
+    era = JapaneseEra_Find(lpTime);
+    SetLastError(error);
+  }
+#endif
+
+  if (dwKind == TIME_TIMEVARSONLY)
+  {
+    BOOL morning = lpTime->wHour < 12;
+
+    if ((dwFlags & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS)) && wcschr(lpFormat, '\''))
+      terminal_time_literal = NLS_FindTerminalTimeLiteral(lpFormat, dwFlags);
+
+    time_marker = morning ? GetAM(node) : GetPM(node);
+    if (!(dwFlags & TIME_NOTIMEMARKER))
+    {
+      DWORD error = GetLastError();
+      LCTYPE type = (morning ? LOCALE_S1159 : LOCALE_S2359) | time_locale_flags;
+
+      if (wcsstr(lpFormat, L"ttt"))
+      {
+        LCTYPE shortest_type = morning ? LOCALE_SSHORTESTAM : LOCALE_SSHORTESTPM;
+
+        shortest_time_marker = time_marker;
+        if (NLS_QueryFormatField(lcid, name, shortest_type | LOCALE_NOUSEROVERRIDE,
+                                 shortest_time_marker_buffer, ARRAY_SIZE(shortest_time_marker_buffer)))
+          shortest_time_marker = shortest_time_marker_buffer;
+      }
+      if ((name[0] || (!time_locale_flags && ConvertDefaultLocale(lcid) == GetUserDefaultLCID())) &&
+          NLS_QueryFormatField(lcid, name, type, time_marker_buffer, ARRAY_SIZE(time_marker_buffer)))
+        time_marker = time_marker_buffer;
+      SetLastError(error);
+    }
+    if (cchOut > 0 && !(dwFlags & TIME_NOTIMEMARKER) &&
+        (!*time_marker || (shortest_time_marker && !*shortest_time_marker)))
+      defer_time_overrun = TRUE;
   }
 
   /* Format the output */
   while (*lpFormat)
   {
+    BOOL terminal_literal = terminal_time_literal && lpFormat >= terminal_time_literal;
+
+    if (terminal_literal && IsTimeFmtChar(*lpFormat))
+      break;
+
     if (IsLiteralMarker(*lpFormat))
     {
       if (wcMark)
@@ -602,13 +1030,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
             break; /* Terminating literal marker */
         }
 
-        if (!cchOut)
-          cchWritten++;   /* Count size only */
-        else if (cchWritten >= cchOut)
-          goto overrun;
-        else if (!bSkipping)
+        if (!skipped_time_field && (!terminal_literal || !IsLiteralMarker(*lpFormat)))
         {
-          lpStr[cchWritten] = *lpFormat;
+          if (cchOut && cchWritten < cchOut)
+            lpStr[cchWritten] = *lpFormat;
+          else if (cchOut && !defer_time_overrun)
+            goto overrun;
           cchWritten++;
         }
         lpFormat++;
@@ -622,7 +1049,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
       DWORD dwVal = 0;
       int   count = 0, dwLen;
 
-      bSkipping = FALSE;
+      skipped_time_field = 0;
 
       if (wcMark)
       {
@@ -646,6 +1073,26 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
       switch(fmtChar)
       {
       case 'd':
+#ifdef __REACTOS__
+        if (hebrew_date && count < 3)
+        {
+          NLS_FormatHebrewNumber(buff, lpTime->wDay);
+          szAdd = buff;
+          break;
+        }
+        if ((lunar_date || persian_date || hebrew_date || us_gregorian_alternate) && count >= 3)
+        {
+          DWORD error = GetLastError();
+          CALTYPE type = count >= 4 ? CAL_SDAYNAME1 : CAL_SABBREVDAYNAME1;
+
+          if (!NLS_QueryCalendarField(lcid, name, calendar, type + (lpTime->wDayOfWeek + 6) % 7,
+                                      buff, ARRAY_SIZE(buff), NULL))
+            goto invalid_parameter;
+          SetLastError(error);
+          szAdd = buff;
+          break;
+        }
+#endif
         if (count >= 4)
           szAdd = GetLongDay(node, (lpTime->wDayOfWeek + 6) % 7);
         else if (count == 3)
@@ -659,128 +1106,161 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
         break;
 
       case 'M':
-        if (count >= 4)
+      {
+        BOOL previous_numeric_day = d_dd_formatted;
+
+        d_dd_formatted = FALSE;
+#ifdef __REACTOS__
+        if (hebrew_date && count < 3)
         {
-          LPCWSTR genitive = GetGenitiveMonth(node, lpTime->wMonth - 1);
-          if (genitive)
+          NLS_FormatHebrewNumber(buff, lpTime->wMonth);
+          szAdd = buff;
+          break;
+        }
+        if ((lunar_date || persian_date || hebrew_date || us_gregorian_alternate) && count >= 3)
+        {
+          DWORD error = GetLastError();
+          CALTYPE type = count >= 4 ? CAL_SMONTHNAME1 : CAL_SABBREVMONTHNAME1;
+
+          if (!NLS_QueryCalendarField(lcid, name, calendar, type + calendar_month - 1, buff, ARRAY_SIZE(buff), NULL))
+            goto invalid_parameter;
+          SetLastError(error);
+          szAdd = buff;
+          break;
+        }
+#endif
+        if (count >= 3)
+        {
+          unsigned int month = lpTime->wMonth - 1;
+          BOOL use_genitive = previous_numeric_day;
+
+          szAdd = count >= 4 ? GetLongMonth(node, month) : GetShortMonth(node, month);
+          if (!use_genitive)
           {
-            if (d_dd_formatted)
+            if (!next_day_context || next_day_context < lpFormat)
+              next_day_context = NLS_NextDayContext(lpFormat);
+            use_genitive = *next_day_context == 'd' &&
+                           (next_day_context[1] != 'd' || next_day_context[2] != 'd');
+          }
+          if (use_genitive)
+          {
+            if (count >= 4)
             {
-              szAdd = genitive;
-              break;
+              LPCWSTR genitive = GetGenitiveMonth(node, month);
+
+              if (genitive && *genitive) szAdd = genitive;
             }
             else
             {
-              LPCWSTR format = lpFormat;
-              /* Look forward now, if next format pattern is for day genitive
-                 name should be used */
-              while (*format)
-              {
-                /* Skip parts within markers */
-                if (IsLiteralMarker(*format))
-                {
-                  ++format;
-                  while (*format)
-                  {
-                    if (IsLiteralMarker(*format))
-                    {
-                      ++format;
-                      if (!IsLiteralMarker(*format)) break;
-                    }
-                  }
-                }
-                if (*format != ' ') break;
-                ++format;
-              }
-              /* Only numeric day form matters */
-              if (*format == 'd')
-              {
-                INT dcount = 1;
-                while (*++format == 'd') dcount++;
-                if (dcount < 3)
-                {
-                  szAdd = genitive;
-                  break;
-                }
-              }
+              DWORD error = GetLastError();
+              LCTYPE type = (LOCALE_SABBREVMONTHNAME1 + month) | LOCALE_RETURN_GENITIVE_NAMES |
+                            (dwFlags & LOCALE_NOUSEROVERRIDE);
+
+              if (NLS_QueryFormatField(lcid, name, type, genitive_month_buffer,
+                                       ARRAY_SIZE(genitive_month_buffer)) && *genitive_month_buffer)
+                szAdd = genitive_month_buffer;
+              SetLastError(error);
             }
           }
-          szAdd = GetLongMonth(node, lpTime->wMonth - 1);
         }
-        else if (count == 3)
-          szAdd = GetShortMonth(node, lpTime->wMonth - 1);
         else
         {
           dwVal = lpTime->wMonth;
           szAdd = buff;
         }
         break;
+      }
 
       case 'y':
 #ifdef __REACTOS__
-        if (IS_LCID_JAPANESE(lcid) && (dwFlags & DATE_USE_ALT_CALENDAR))
+        if (hebrew_date)
         {
-            PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
-            if (pEra)
-            {
-                if (count >= 2)
-                {
-                    count = 2;
-                }
-
-                dwVal = lpTime->wYear - pEra->wYear + 1;
-
-                if (dwVal == 1 && JapaneseEra_IsFirstYearGannen())
-                {
-                    // Gan of 'Gannen'
-                    buff[0] = 0x5143;
-                    buff[1] = 0;
-                }
-                szAdd = buff;
-                break;
-            }
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return 0;
+          NLS_FormatHebrewNumber(buff, lpTime->wYear % 1000);
+          szAdd = buff;
+          break;
+        }
+        if (era)
+        {
+          if (count >= 2)
+            count = 2;
+          dwVal = lpTime->wYear - era->wYear + 1;
+          if (dwVal == 1 && (*lpFormat == 0x5e74 || (IsLiteralMarker(*lpFormat) && lpFormat[1] == 0x5e74)) &&
+              JapaneseEra_IsFirstYearGannen())
+          {
+            buff[0] = 0x5143;
+            buff[1] = 0;
+          }
+          szAdd = buff;
+          break;
         }
 #endif
-        if (count >= 4)
+        dwVal = lpTime->wYear;
+#ifdef __REACTOS__
+        if (calendar == CAL_THAI)
+          dwVal += NLS_THAI_YEAR_OFFSET;
+        else if (calendar == CAL_KOREA)
+          dwVal += korean_year_offset;
+#endif
+        if (count >= 3)
         {
+#ifdef __REACTOS__
+          count = persian_date ? 1 : 4;
+#else
           count = 4;
-          dwVal = lpTime->wYear;
+#endif
         }
         else
         {
           count = count > 2 ? 2 : count;
-          dwVal = lpTime->wYear % 100;
+          dwVal %= 100;
         }
         szAdd = buff;
         break;
 
       case 'g':
 #ifdef __REACTOS__
-        if (IS_LCID_JAPANESE(lcid))
+        if (calendar == CAL_THAI || calendar == CAL_KOREA || lunar_date || persian_date || hebrew_date ||
+            us_gregorian_alternate || calendar == CAL_GREGORIAN ||
+            (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US) ||
+            ((!calendar || calendar == CAL_GREGORIAN_US) &&
+             PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ENGLISH))
         {
-            if (dwFlags & DATE_USE_ALT_CALENDAR)
-            {
-                PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
-                if (pEra)
-                {
-                    RtlStringCbCopyW(buff, sizeof(buff), pEra->szEraName);
-                    szAdd = buff;
-                    break;
-                }
-                SetLastError(ERROR_INVALID_PARAMETER);
-                return 0;
-            }
-            else
-            {
-                /* Seireki */
-                buff[0] = 0x897F;
-                buff[1] = 0x66A6;
-                buff[2] = 0;
-                szAdd = buff;
-                break;
-            }
+          DWORD error = GetLastError();
+          CALID era_calendar = calendar ? calendar : CAL_GREGORIAN;
+          CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
+          INT size = NLS_QueryCalendarField(lcid, name, era_calendar, type, buff, ARRAY_SIZE(buff), NULL);
+          SetLastError(error);
+          if (size > 1)
+          {
+            szAdd = buff;
+            break;
+          }
+        }
+        if (japanese_era)
+        {
+          PCJAPANESE_ERA name_era = era;
+
+          if (!name_era)
+          {
+            DWORD count, error = GetLastError();
+
+            name_era = JapaneseEra_GetTable(&count);
+            SetLastError(error);
+          }
+          if (!name_era)
+            goto invalid_parameter;
+
+          RtlStringCbCopyW(buff, sizeof(buff), name_era->szEraName);
+          szAdd = buff;
+          break;
+        }
+        if (IS_LCID_JAPANESE(calendar_lcid))
+        {
+          buff[0] = 0x897F;
+          buff[1] = 0x66A6;
+          buff[2] = 0;
+          szAdd = buff;
+          break;
         }
 #endif
         if (count == 2)
@@ -819,7 +1299,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
         if (dwFlags & TIME_NOMINUTESORSECONDS)
         {
           cchWritten = lastFormatPos; /* Skip */
-          bSkipping = TRUE;
+          skipped_time_field = fmtChar;
         }
         else
         {
@@ -833,7 +1313,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
         if (dwFlags & (TIME_NOSECONDS|TIME_NOMINUTESORSECONDS))
         {
           cchWritten = lastFormatPos; /* Skip */
-          bSkipping = TRUE;
+          skipped_time_field = fmtChar;
         }
         else
         {
@@ -847,15 +1327,20 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
         if (dwFlags & TIME_NOTIMEMARKER)
         {
           cchWritten = lastFormatPos; /* Skip */
-          bSkipping = TRUE;
+          skipped_time_field = fmtChar;
+        }
+        else if (count == 3 && shortest_time_marker && *shortest_time_marker)
+          szAdd = shortest_time_marker;
+        else if (count == 3 || !*time_marker)
+          cchWritten = lastFormatPos;
+        else if (count == 1)
+        {
+          buff[0] = *time_marker;
+          buff[1] = 0;
+          szAdd = buff;
         }
         else
-        {
-          if (count == 1)
-            szAdd = lpTime->wHour < 12 ? node->szShortAM : node->szShortPM;
-          else
-            szAdd = lpTime->wHour < 12 ? GetAM(node) : GetPM(node);
-        }
+          szAdd = time_marker;
         break;
       }
 
@@ -870,13 +1355,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
 
       if (cchOut && dwLen)
       {
-        if (cchWritten + dwLen < cchOut)
-          memcpy(lpStr + cchWritten, szAdd, dwLen * sizeof(WCHAR));
-        else
-        {
-          memcpy(lpStr + cchWritten, szAdd, (cchOut - cchWritten) * sizeof(WCHAR));
+        INT available = cchWritten < cchOut ? cchOut - cchWritten : 0;
+
+        if (available)
+          memcpy(lpStr + cchWritten, szAdd, min(dwLen, available) * sizeof(WCHAR));
+        if (dwLen >= available && !defer_time_overrun)
           goto overrun;
-        }
       }
       cchWritten += dwLen;
       lastFormatPos = cchWritten; /* Save position of last output format text */
@@ -884,18 +1368,20 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
     else
     {
       /* Literal character */
-      if (!cchOut)
-        cchWritten++;   /* Count size only */
-      else if (cchWritten >= cchOut)
-        goto overrun;
-      else if (!bSkipping || *lpFormat == ' ')
+      if (!terminal_literal && (!skipped_time_field || (skipped_time_field != 't' && *lpFormat == ' ')))
       {
-        lpStr[cchWritten] = *lpFormat;
+        if (cchOut && cchWritten < cchOut)
+          lpStr[cchWritten] = *lpFormat;
+        else if (cchOut && !defer_time_overrun)
+          goto overrun;
         cchWritten++;
       }
       lpFormat++;
     }
   }
+
+  if (skipped_time_field)
+    cchWritten = lastFormatPos;
 
   /* Final string terminator and sanity check */
   if (cchOut)
@@ -934,13 +1420,13 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
                                   LPCSTR lpFormat, LPSTR lpStr, INT cchOut)
 {
   DWORD cp = CP_ACP;
-  WCHAR szFormat[128], szOut[128];
+  WCHAR szFormat[128], szOut[128], name[LOCALE_NAME_MAX_LENGTH];
   INT iRet;
 
   TRACE("(0x%04x,0x%08x,%p,%s,%p,%d)\n", lcid, dwFlags, lpTime,
         debugstr_a(lpFormat), lpStr, cchOut);
 
-  if (NLS_IsUnicodeOnlyLcid(lcid))
+  if (NLS_IsUnicodeOnlyLcid(lcid) || !NLS_GetFormatLocaleName(lcid, NULL, name))
   {
     SetLastError(ERROR_INVALID_PARAMETER);
     return 0;
@@ -948,7 +1434,7 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
 
   if (!(dwFlags & LOCALE_USE_CP_ACP))
   {
-    const NLS_FORMAT_NODE *node = NLS_GetFormats(lcid, dwFlags);
+    const NLS_FORMAT_NODE *node = NLS_GetFormats(lcid, dwFlags, name);
     if (!node)
     {
       SetLastError(ERROR_INVALID_PARAMETER);
@@ -964,21 +1450,40 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
     return 0;
   }
 
-  /* An ANSI string cannot carry the explicit reading-order marks */
   if (dwKind == DATE_DATEVARSONLY && (dwFlags & (DATE_LTRREADING | DATE_RTLREADING)))
   {
-    SetLastError(ERROR_INVALID_FLAGS);
-    return 0;
+    DWORD error = GetLastError();
+    WCHAR mark = dwFlags & DATE_RTLREADING ? 0x200F : 0x200E;
+    WCHAR decoded;
+    CHAR encoded[8];
+    INT len = WideCharToMultiByte(cp, 0, &mark, 1, encoded, ARRAY_SIZE(encoded), NULL, NULL);
+
+    if (!len || MultiByteToWideChar(cp, 0, encoded, len, &decoded, 1) != 1 || decoded != mark)
+    {
+      SetLastError(ERROR_INVALID_FLAGS);
+      return 0;
+    }
+    SetLastError(error);
   }
 
   if (lpFormat)
     MultiByteToWideChar(cp, 0, lpFormat, -1, szFormat, ARRAY_SIZE(szFormat));
 
-  iRet = NLS_GetDateTimeFormatW(lcid, dwFlags, dwKind, lpTime, lpFormat ? szFormat : NULL,
+  iRet = NLS_GetDateTimeFormatW(lcid, name, dwFlags, dwKind, lpTime, lpFormat ? szFormat : NULL,
                                 szOut, ARRAY_SIZE(szOut));
   if (iRet)
     iRet = WideCharToMultiByte(cp, 0, szOut, -1, lpStr, cchOut, 0, 0);
   return iRet;
+}
+
+static INT NLS_FormatDateTimeW(LCID lcid, LPCWSTR requested, DWORD flags, DWORD kind,
+                               const SYSTEMTIME *time, LPCWSTR picture, LPWSTR output, INT count)
+{
+  WCHAR name[LOCALE_NAME_MAX_LENGTH];
+
+  if (!NLS_GetFormatLocaleName(lcid, requested, name))
+    return 0;
+  return NLS_GetDateTimeFormatW(lcid, name, flags, kind, time, picture, output, count);
 }
 
 /******************************************************************************
@@ -1059,6 +1564,8 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
                            const SYSTEMTIME* date, LPCWSTR format,
                            LPWSTR outbuf, INT bufsize, LPCWSTR calendar)
 {
+  LCID lcid;
+
   TRACE("(%s,0x%08x,%p,%s,%p,%d,%s)\n", debugstr_w(localename), flags,
         date, debugstr_w(format), outbuf, bufsize, debugstr_w(calendar));
 
@@ -1069,9 +1576,30 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
     return 0;
   }
 
-  return NLS_GetDateTimeFormatW(LocaleNameToLCID(localename, 0),
-                                flags, DATE_DATEVARSONLY, date, format,
-                                outbuf, bufsize);
+  lcid = LocaleNameToLCID(localename, 0);
+#ifdef __REACTOS__
+  if (localename)
+  {
+    LANGID language = PRIMARYLANGID(LANGIDFROMLCID(lcid));
+    DWORD error = GetLastError();
+    DWORD active_calendar = 0;
+    INT size = GetLocaleInfoEx(localename, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER |
+                               (flags & LOCALE_NOUSEROVERRIDE), (LPWSTR)&active_calendar,
+                               sizeof(active_calendar) / sizeof(WCHAR));
+
+    SetLastError(error);
+    if (size && active_calendar == CAL_PERSIAN)
+      return NLS_GetDateTimeFormatW(lcid, localename, flags, DATE_DATEVARSONLY, date,
+                                    format, outbuf, bufsize);
+
+    if ((language == LANG_JAPANESE || language == LANG_KOREAN) &&
+        LocaleNameToLCID(localename, LOCALE_ALLOW_NEUTRAL_NAMES) ==
+        MAKELCID(MAKELANGID(language, SUBLANG_NEUTRAL), SORT_DEFAULT))
+      return NLS_GetDateTimeFormatW(lcid, language == LANG_JAPANESE ? L"ja" : L"ko",
+                                    flags, DATE_DATEVARSONLY, date, format, outbuf, bufsize);
+  }
+#endif
+  return NLS_FormatDateTimeW(lcid, localename, flags, DATE_DATEVARSONLY, date, format, outbuf, bufsize);
 }
 
 /******************************************************************************
@@ -1085,7 +1613,7 @@ INT WINAPI GetDateFormatW(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime,
   TRACE("(0x%04x,0x%08x,%p,%s,%p,%d)\n", lcid, dwFlags, lpTime,
         debugstr_w(lpFormat), lpDateStr, cchOut);
 
-  return NLS_GetDateTimeFormatW(lcid, dwFlags, DATE_DATEVARSONLY, lpTime,
+  return NLS_FormatDateTimeW(lcid, NULL, dwFlags, DATE_DATEVARSONLY, lpTime,
                                 lpFormat, lpDateStr, cchOut);
 }
 
@@ -1167,8 +1695,8 @@ INT WINAPI GetTimeFormatEx(LPCWSTR localename, DWORD flags,
   TRACE("(%s,0x%08x,%p,%s,%p,%d)\n", debugstr_w(localename), flags, time,
         debugstr_w(format), outbuf, bufsize);
 
-  return NLS_GetDateTimeFormatW(LocaleNameToLCID(localename, 0),
-                                flags, TIME_TIMEVARSONLY, time, format,
+  return NLS_FormatDateTimeW(LocaleNameToLCID(localename, 0), localename,
+                             flags, TIME_TIMEVARSONLY, time, format,
                                 outbuf, bufsize);
 }
 
@@ -1183,7 +1711,7 @@ INT WINAPI GetTimeFormatW(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime,
   TRACE("(0x%04x,0x%08x,%p,%s,%p,%d)\n",lcid, dwFlags, lpTime,
         debugstr_w(lpFormat), lpTimeStr, cchOut);
 
-  return NLS_GetDateTimeFormatW(lcid, dwFlags, TIME_TIMEVARSONLY, lpTime,
+  return NLS_FormatDateTimeW(lcid, NULL, dwFlags, TIME_TIMEVARSONLY, lpTime,
                                 lpFormat, lpTimeStr, cchOut);
 }
 
@@ -1371,7 +1899,7 @@ static INT NLS_ReturnFormatted(const WCHAR *num, WCHAR *buffer, int len)
     return ret;
 }
 
-INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
+static INT NLS_FormatNumberW(LCID lcid, LPCWSTR name, DWORD dwFlags,
                             LPCWSTR lpszValue,  const NUMBERFMTW *lpFormat,
                             LPWSTR lpNumberStr, int cchOut)
 {
@@ -1394,14 +1922,14 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
 
     if (!lpFormat)
     {
-        GetLocaleInfoW(lcid, LOCALE_SGROUPING | dwFlags, grouping, ARRAY_SIZE(grouping));
-        GetLocaleInfoW(lcid, LOCALE_SDECIMAL | dwFlags, fmt_decimal, ARRAY_SIZE(fmt_decimal));
-        GetLocaleInfoW(lcid, LOCALE_STHOUSAND | dwFlags, fmt_thousand, ARRAY_SIZE(fmt_thousand));
-        GetLocaleInfoW(lcid, LOCALE_IDIGITS | LOCALE_RETURN_NUMBER | dwFlags,
+        NLS_QueryFormatField(lcid, name, LOCALE_SGROUPING | dwFlags, grouping, ARRAY_SIZE(grouping));
+        NLS_QueryFormatField(lcid, name, LOCALE_SDECIMAL | dwFlags, fmt_decimal, ARRAY_SIZE(fmt_decimal));
+        NLS_QueryFormatField(lcid, name, LOCALE_STHOUSAND | dwFlags, fmt_thousand, ARRAY_SIZE(fmt_thousand));
+        NLS_QueryFormatField(lcid, name, LOCALE_IDIGITS | LOCALE_RETURN_NUMBER | dwFlags,
                        (WCHAR *)&digits, sizeof(DWORD) / sizeof(WCHAR));
-        GetLocaleInfoW(lcid, LOCALE_ILZERO | LOCALE_RETURN_NUMBER | dwFlags,
+        NLS_QueryFormatField(lcid, name, LOCALE_ILZERO | LOCALE_RETURN_NUMBER | dwFlags,
                        (WCHAR *)&lzero, sizeof(DWORD) / sizeof(WCHAR));
-        GetLocaleInfoW(lcid, LOCALE_INEGNUMBER | LOCALE_RETURN_NUMBER | dwFlags,
+        NLS_QueryFormatField(lcid, name, LOCALE_INEGNUMBER | LOCALE_RETURN_NUMBER | dwFlags,
                        (WCHAR *)&order, sizeof(DWORD) / sizeof(WCHAR));
     }
     else
@@ -1430,7 +1958,7 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
         if (strchrW(lpszValue, '0') && !lpszValue[strspnW(lpszValue, L"0.")])
             negative = FALSE;
         else
-            GetLocaleInfoW(lcid, LOCALE_SNEGATIVESIGN | dwFlags, fmt_neg, ARRAY_SIZE(fmt_neg));
+            NLS_QueryFormatField(lcid, name, LOCALE_SNEGATIVESIGN | dwFlags, fmt_neg, ARRAY_SIZE(fmt_neg));
     }
 
     if (!(num = NLS_FormatNumber(output + ARRAY_SIZE(output) - 6, lpszValue,
@@ -1469,6 +1997,16 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
     return NLS_ReturnFormatted(num, lpNumberStr, cchOut);
 }
 
+INT WINAPI GetNumberFormatW(LCID lcid, DWORD flags, LPCWSTR value,
+                            const NUMBERFMTW *format, LPWSTR buffer, INT count)
+{
+  WCHAR name[LOCALE_NAME_MAX_LENGTH];
+
+  if (!NLS_GetFormatLocaleName(lcid, NULL, name))
+    return 0;
+  return NLS_FormatNumberW(lcid, name, flags, value, format, buffer, count);
+}
+
 /**************************************************************************
  *              GetNumberFormatEx	(KERNEL32.@)
  */
@@ -1477,15 +2015,16 @@ INT WINAPI GetNumberFormatEx(LPCWSTR name, DWORD flags,
                              LPWSTR number, int numout)
 {
   LCID lcid;
+  WCHAR resolved[LOCALE_NAME_MAX_LENGTH];
 
   TRACE("(%s,0x%08x,%s,%p,%p,%d)\n", debugstr_w(name), flags,
         debugstr_w(value), format, number, numout);
 
   lcid = LocaleNameToLCID(name, 0);
-  if (!lcid)
+  if (!lcid || !NLS_GetFormatLocaleName(lcid, name, resolved))
     return 0;
 
-  return GetNumberFormatW(lcid, flags, value, format, number, numout);
+  return NLS_FormatNumberW(lcid, resolved, flags, value, format, number, numout);
 }
 
 /* Formatting states for Currencies. We use flags to avoid code duplication. */
@@ -1736,13 +2275,16 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
 {
 #ifdef __REACTOS__
     WCHAR ValueNameBuffer[11];
-    WCHAR DataBuffer[11];
+    WCHAR DataBuffer[11], YearText[5];
     UNICODE_STRING ValueName;
     UNICODE_STRING Data;
     HANDLE Key;
     NTSTATUS Status;
     ULONG Value = 0;
     SIZE_T i;
+    const BOOL UseBoundedYear = (Calendar >= CAL_GREGORIAN && Calendar <= CAL_GREGORIAN_US) ||
+                                (Calendar >= CAL_KOREA && Calendar <= CAL_GREGORIAN_XLIT_FRENCH) ||
+                                Calendar == CAL_PERSIAN || Calendar == CAL_UMALQURA;
 
     if ((CalType & ~CAL_USE_CP_ACP) != CAL_ITWODIGITYEARMAX)
     {
@@ -1750,11 +2292,21 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         return 0;
     }
 
-    if (!lpCalData || !lpCalData[0] ||
+    if (Calendar == CAL_JAPAN || Calendar == CAL_TAIWAN || !lpCalData || !lpCalData[0] ||
         !GetCalendarInfoW(Locale, Calendar, CAL_ITWODIGITYEARMAX, NULL, 0, NULL))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
+    }
+
+    if (UseBoundedYear)
+    {
+        if (!NT_SUCCESS(RtlStringCchCopyW(YearText, ARRAYSIZE(YearText), lpCalData)))
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+        lpCalData = YearText;
     }
 
     for (i = 0; lpCalData[i]; i++)
@@ -1768,16 +2320,27 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         Value = Value * 10 + (ULONG)(lpCalData[i] - L'0');
     }
 
+    if (UseBoundedYear && Value < 99)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
     RtlInitEmptyUnicodeString(&ValueName, ValueNameBuffer, sizeof(ValueNameBuffer));
     RtlInitEmptyUnicodeString(&Data, DataBuffer, sizeof(DataBuffer));
     Status = RtlIntegerToUnicodeString(Calendar, 10, &ValueName);
     if (NT_SUCCESS(Status))
-        Status = RtlIntegerToUnicodeString(Value, 10, &Data);
+    {
+        if (UseBoundedYear)
+            RtlInitUnicodeString(&Data, YearText);
+        else
+            Status = RtlIntegerToUnicodeString(Value, 10, &Data);
+    }
     if (NT_SUCCESS(Status))
         Status = NLS_CreateTwoDigitYearMaxKey(&Key);
     if (NT_SUCCESS(Status))
     {
-        Status = NtSetValueKey(Key, &ValueName, 0, REG_SZ, DataBuffer, Data.Length + sizeof(WCHAR));
+        Status = NtSetValueKey(Key, &ValueName, 0, REG_SZ, Data.Buffer, Data.Length + sizeof(WCHAR));
         NtClose(Key);
     }
     if (!NT_SUCCESS(Status))
