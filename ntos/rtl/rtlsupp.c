@@ -371,6 +371,340 @@ RtlpHandleDpcStackException(
     return TRUE;
 }
 
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_ENTRY, FunctionTable) == 0x00);
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_ENTRY, DynamicTable) == 0x00);
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_ENTRY, ImageBase) == sizeof(PVOID));
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_ENTRY, SizeOfImage) == (2 * sizeof(PVOID)));
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_ENTRY, SizeOfTable) == (2 * sizeof(PVOID) + sizeof(ULONG)));
+C_ASSERT(sizeof(INVERTED_FUNCTION_TABLE_ENTRY) == (2 * sizeof(PVOID) + 2 * sizeof(ULONG)));
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_KERNEL_MODE, CurrentSize) == 0x00);
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_KERNEL_MODE, MaximumSize) == 0x04);
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_KERNEL_MODE, Epoch) == 0x08);
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_KERNEL_MODE, Overflow) == 0x0C);
+C_ASSERT(FIELD_OFFSET(INVERTED_FUNCTION_TABLE_KERNEL_MODE, TableEntry) == 0x10);
+C_ASSERT(sizeof(INVERTED_FUNCTION_TABLE_KERNEL_MODE) ==
+         (0x10 + INVERTED_FUNCTION_TABLE_KERNEL_SIZE * sizeof(INVERTED_FUNCTION_TABLE_ENTRY)));
+
+INVERTED_FUNCTION_TABLE_KERNEL_MODE PsInvertedFunctionTable =
+{
+    0,
+    INVERTED_FUNCTION_TABLE_KERNEL_SIZE,
+    0,
+    FALSE,
+    { { { NULL }, NULL, 0, 0 } }
+};
+
+VOID
+NTAPI
+RtlQueryImageFunctionTable(
+    _In_ PVOID ImageBase,
+    _In_ ULONG SizeOfImage,
+    _Out_ PVOID *FunctionTable,
+    _Out_ PULONG SizeOfTable)
+{
+    PVOID Table;
+    ULONG Size = 0;
+    ULONG_PTR Base;
+    ULONG_PTR Addr;
+
+    *FunctionTable = NULL;
+    *SizeOfTable = 0;
+
+    if (ImageBase == NULL || SizeOfImage == 0)
+        return;
+
+    Table = RtlImageDirectoryEntryToData(ImageBase, TRUE, IMAGE_DIRECTORY_ENTRY_EXCEPTION, &Size);
+    if (Table == NULL || Size == 0)
+        return;
+
+    Base = (ULONG_PTR)ImageBase;
+    Addr = (ULONG_PTR)Table;
+    if (Addr < Base ||
+        (Addr - Base) >= (ULONG_PTR)SizeOfImage ||
+        Size > SizeOfImage - (ULONG)(Addr - Base) ||
+        !MmIsAddressValid(Table) ||
+        !MmIsAddressValid((PUCHAR)Table + Size - 1))
+    {
+        return;
+    }
+
+    *FunctionTable = Table;
+    *SizeOfTable = Size;
+}
+
+VOID
+NTAPI
+RtlInsertInvertedFunctionTableEntry(
+    _In_ PVOID ImageBase,
+    _In_ ULONG SizeOfImage,
+    _In_opt_ PVOID FunctionTable,
+    _In_ ULONG SizeOfTable)
+{
+    PINVERTED_FUNCTION_TABLE_KERNEL_MODE Table = &PsInvertedFunctionTable;
+    ULONG Count;
+    ULONG Low;
+    ULONG High;
+    ULONG Mid;
+    ULONG Epoch;
+
+    ASSERT(ExpInitializationPhase == 0 ||
+           ExIsResourceAcquiredExclusiveLite(&PsLoadedModuleResource));
+
+    if (ImageBase == NULL || SizeOfImage == 0)
+        return;
+
+    ASSERT(Table->MaximumSize == INVERTED_FUNCTION_TABLE_KERNEL_SIZE);
+    ASSERT(Table->CurrentSize <= Table->MaximumSize);
+    ASSERT((Table->Epoch & 1) == 0);
+
+    Count = Table->CurrentSize;
+    Low = 0;
+    High = Count;
+    while (Low < High)
+    {
+        Mid = Low + ((High - Low) >> 1);
+        if ((ULONG_PTR)Table->TableEntry[Mid].ImageBase < (ULONG_PTR)ImageBase)
+            Low = Mid + 1;
+        else
+            High = Mid;
+    }
+
+    if (Low < Count && Table->TableEntry[Low].ImageBase == ImageBase)
+    {
+        Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+        ASSERT((Epoch & 1) != 0);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+        WritePointerNoFence(&Table->TableEntry[Low].FunctionTable, FunctionTable);
+        WriteULongNoFence(&Table->TableEntry[Low].SizeOfImage, SizeOfImage);
+        WriteULongNoFence(&Table->TableEntry[Low].SizeOfTable, SizeOfTable);
+        Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+        ASSERT((Epoch & 1) == 0);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+        return;
+    }
+
+    if (Count >= Table->MaximumSize)
+    {
+        Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+        ASSERT((Epoch & 1) != 0);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+        WriteUCharNoFence(&Table->Overflow, TRUE);
+        Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+        ASSERT((Epoch & 1) == 0);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+        return;
+    }
+
+    Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+    ASSERT((Epoch & 1) != 0);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+
+    if (Low < Count)
+    {
+        RtlMoveMemory(&Table->TableEntry[Low + 1],
+                      &Table->TableEntry[Low],
+                      (SIZE_T)(Count - Low) * sizeof(INVERTED_FUNCTION_TABLE_ENTRY));
+    }
+
+    WritePointerNoFence(&Table->TableEntry[Low].FunctionTable, FunctionTable);
+    WritePointerNoFence(&Table->TableEntry[Low].ImageBase, ImageBase);
+    WriteULongNoFence(&Table->TableEntry[Low].SizeOfImage, SizeOfImage);
+    WriteULongNoFence(&Table->TableEntry[Low].SizeOfTable, SizeOfTable);
+    WriteULongNoFence(&Table->CurrentSize, Count + 1);
+
+    Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+    ASSERT(Table->CurrentSize <= Table->MaximumSize);
+    ASSERT((Epoch & 1) == 0);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+}
+
+VOID
+NTAPI
+RtlInsertInvertedFunctionTable(
+    _In_ PVOID ImageBase,
+    _In_ ULONG SizeOfImage)
+{
+    PVOID FunctionTable;
+    ULONG SizeOfTable;
+
+    RtlQueryImageFunctionTable(ImageBase, SizeOfImage, &FunctionTable, &SizeOfTable);
+    RtlInsertInvertedFunctionTableEntry(ImageBase, SizeOfImage, FunctionTable, SizeOfTable);
+}
+
+VOID
+NTAPI
+RtlRemoveInvertedFunctionTable(
+    _In_ PVOID ImageBase)
+{
+    PINVERTED_FUNCTION_TABLE_KERNEL_MODE Table = &PsInvertedFunctionTable;
+    ULONG Count;
+    ULONG Low;
+    ULONG High;
+    ULONG Mid;
+    ULONG Epoch;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&PsLoadedModuleResource));
+
+    if (ImageBase == NULL)
+        return;
+
+    ASSERT(Table->MaximumSize == INVERTED_FUNCTION_TABLE_KERNEL_SIZE);
+    ASSERT(Table->CurrentSize <= Table->MaximumSize);
+    ASSERT((Table->Epoch & 1) == 0);
+
+    Count = Table->CurrentSize;
+    Low = 0;
+    High = Count;
+    while (Low < High)
+    {
+        Mid = Low + ((High - Low) >> 1);
+        if ((ULONG_PTR)Table->TableEntry[Mid].ImageBase < (ULONG_PTR)ImageBase)
+            Low = Mid + 1;
+        else
+            High = Mid;
+    }
+
+    if (Low >= Count || Table->TableEntry[Low].ImageBase != ImageBase)
+        return;
+
+    Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+    ASSERT((Epoch & 1) != 0);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+
+    if (Low + 1 < Count)
+    {
+        RtlMoveMemory(&Table->TableEntry[Low],
+                      &Table->TableEntry[Low + 1],
+                      (SIZE_T)(Count - Low - 1) * sizeof(INVERTED_FUNCTION_TABLE_ENTRY));
+    }
+
+    RtlZeroMemory(&Table->TableEntry[Count - 1], sizeof(INVERTED_FUNCTION_TABLE_ENTRY));
+    WriteULongNoFence(&Table->CurrentSize, Count - 1);
+
+    Epoch = (ULONG)InterlockedIncrement((volatile LONG *)&Table->Epoch);
+    ASSERT((Epoch & 1) == 0);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Epoch);
+}
+
+BOOLEAN
+NTAPI
+RtlLookupInvertedFunctionTable(
+    _In_ PVOID PcValue,
+    _Out_ PVOID *ImageBase,
+    _Out_opt_ PVOID *FunctionTable,
+    _Out_opt_ PULONG SizeOfTable,
+    _Out_ PBOOLEAN Complete)
+{
+    PINVERTED_FUNCTION_TABLE_KERNEL_MODE Table = &PsInvertedFunctionTable;
+    ULONG_PTR Pc = (ULONG_PTR)PcValue;
+    BOOLEAN HighIrql;
+    ULONG Attempt;
+
+    *ImageBase = NULL;
+    if (FunctionTable != NULL)
+        *FunctionTable = NULL;
+    if (SizeOfTable != NULL)
+        *SizeOfTable = 0;
+    *Complete = FALSE;
+
+    if (Pc <= (ULONG_PTR)MmHighestUserAddress)
+    {
+        *Complete = TRUE;
+        return FALSE;
+    }
+
+    HighIrql = (KeGetCurrentIrql() > DISPATCH_LEVEL);
+
+    for (Attempt = 0; Attempt < (HighIrql ? 1u : 1024u); Attempt++)
+    {
+        ULONG Epoch1;
+        ULONG Epoch2;
+        ULONG Count;
+        UCHAR Overflow;
+        ULONG Low;
+        ULONG High;
+        PVOID FoundBase = NULL;
+        PVOID FoundTable = NULL;
+        ULONG FoundTableSize = 0;
+
+        Epoch1 = ReadULongAcquire(&Table->Epoch);
+        if ((Epoch1 & 1) != 0)
+        {
+            if (HighIrql)
+                return FALSE;
+            YieldProcessor();
+            continue;
+        }
+
+        Count = ReadULongNoFence(&Table->CurrentSize);
+        Overflow = ReadUCharNoFence(&Table->Overflow);
+        if (Count == 0 || Count > Table->MaximumSize)
+        {
+            KeMemoryBarrier();
+            if (ReadULongNoFence(&Table->Epoch) != Epoch1)
+            {
+                if (HighIrql)
+                    return FALSE;
+                YieldProcessor();
+                continue;
+            }
+            return FALSE;
+        }
+
+        Low = 0;
+        High = Count;
+        while (Low < High)
+        {
+            ULONG Mid = Low + ((High - Low) >> 1);
+            ULONG_PTR EntryBase = (ULONG_PTR)ReadPointerNoFence(&Table->TableEntry[Mid].ImageBase);
+            ULONG EntrySize = ReadULongNoFence(&Table->TableEntry[Mid].SizeOfImage);
+
+            if (Pc < EntryBase)
+            {
+                High = Mid;
+            }
+            else if ((Pc - EntryBase) < (ULONG_PTR)EntrySize)
+            {
+                FoundBase = (PVOID)EntryBase;
+                FoundTable = ReadPointerNoFence(&Table->TableEntry[Mid].FunctionTable);
+                FoundTableSize = ReadULongNoFence(&Table->TableEntry[Mid].SizeOfTable);
+                break;
+            }
+            else
+            {
+                Low = Mid + 1;
+            }
+        }
+
+        /* Pair with writer's release fence so all entry loads finish before the closing epoch read */
+        KeMemoryBarrier();
+        Epoch2 = ReadULongNoFence(&Table->Epoch);
+        if (Epoch1 != Epoch2)
+        {
+            if (HighIrql)
+                return FALSE;
+            YieldProcessor();
+            continue;
+        }
+
+        if (FoundBase != NULL)
+        {
+            *ImageBase = FoundBase;
+            if (FunctionTable != NULL)
+                *FunctionTable = FoundTable;
+            if (SizeOfTable != NULL)
+                *SizeOfTable = FoundTableSize;
+            *Complete = TRUE;
+            return TRUE;
+        }
+
+        *Complete = (Overflow == FALSE);
+        return FALSE;
+    }
+
+    return FALSE;
+}
+
 PVOID
 NTAPI
 RtlPcToFileHeader(
@@ -379,13 +713,19 @@ RtlPcToFileHeader(
 {
     PKLDR_DATA_TABLE_ENTRY Entry;
     BOOLEAN InSystem;
+    BOOLEAN Complete;
     KIRQL OldIrql;
 
     *BaseOfImage = NULL;
     if ((ULONG_PTR)PcValue <= (ULONG_PTR)MmHighestUserAddress)
         return NULL;
 
-    /* FIXME: above DISPATCH_LEVEL a held module lock makes the lookup fail; Windows reads an inverted function table there */
+    if (RtlLookupInvertedFunctionTable(PcValue, BaseOfImage, NULL, NULL, &Complete))
+        return *BaseOfImage;
+
+    if (Complete)
+        return NULL;
+
     if (KeGetCurrentIrql() > DISPATCH_LEVEL)
     {
         if (!KeTryToAcquireSpinLockAtDpcLevel(&PsLoadedModuleSpinLock))
