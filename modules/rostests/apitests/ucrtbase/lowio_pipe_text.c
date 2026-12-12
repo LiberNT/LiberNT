@@ -16,12 +16,23 @@ START_TEST(lowio_pipe_text)
     unsigned char Buffer[16];
     int Fds[2];
     int Count;
+    int Result;
     DWORD Done;
     HANDLE OsHandle;
 
     Fds[0] = Fds[1] = -1;
-    ok(_pipe(Fds, 4096, _O_TEXT | _O_NOINHERIT) == 0, "text pipe creation failed\n");
-    ok(_write(Fds[1], "a\nb", 3) == 3, "text pipe write failed\n");
+    Result = _pipe(Fds, 4096, _O_TEXT | _O_NOINHERIT);
+    ok(Result == 0, "text pipe creation failed\n");
+    if (Result != 0)
+        return;
+    Result = _write(Fds[1], "a\nb", 3);
+    ok(Result == 3, "text pipe write failed\n");
+    if (Result != 3)
+    {
+        _close(Fds[1]);
+        _close(Fds[0]);
+        return;
+    }
     OsHandle = (HANDLE)_get_osfhandle(Fds[0]);
     memset(Buffer, 0x55, sizeof(Buffer));
     Done = 0;
@@ -33,11 +44,21 @@ START_TEST(lowio_pipe_text)
     ok(_close(Fds[1]) == 0, "text write close failed\n");
 
     Fds[0] = Fds[1] = -1;
-    ok(_pipe(Fds, 4096, _O_TEXT | _O_NOINHERIT) == 0, "second text pipe creation failed\n");
+    Result = _pipe(Fds, 4096, _O_TEXT | _O_NOINHERIT);
+    ok(Result == 0, "second text pipe creation failed\n");
+    if (Result != 0)
+        return;
     OsHandle = (HANDLE)_get_osfhandle(Fds[1]);
     Done = 0;
-    ok(WriteFile(OsHandle, "x\r\ny", 4, &Done, NULL) != 0, "raw pipe write failed\n");
+    Result = WriteFile(OsHandle, "x\r\ny", 4, &Done, NULL) != 0;
+    ok(Result, "raw pipe write failed\n");
     ok(Done == 4, "raw pipe write count %lu\n", (unsigned long)Done);
+    if (!Result || Done != 4)
+    {
+        _close(Fds[1]);
+        _close(Fds[0]);
+        return;
+    }
     memset(Buffer, 0x55, sizeof(Buffer));
     Count = _read(Fds[0], Buffer, 8);
     ok(Count == 3, "text translated read count %d\n", Count);
@@ -46,8 +67,18 @@ START_TEST(lowio_pipe_text)
     ok(_close(Fds[1]) == 0, "second text write close failed\n");
 
     Fds[0] = Fds[1] = -1;
-    ok(_pipe(Fds, 4096, _O_NOINHERIT) == 0, "default pipe creation failed\n");
-    ok(_write(Fds[1], "z\n", 2) == 2, "default pipe write failed\n");
+    Result = _pipe(Fds, 4096, _O_NOINHERIT);
+    ok(Result == 0, "default pipe creation failed\n");
+    if (Result != 0)
+        return;
+    Result = _write(Fds[1], "z\n", 2);
+    ok(Result == 2, "default pipe write failed\n");
+    if (Result != 2)
+    {
+        _close(Fds[1]);
+        _close(Fds[0]);
+        return;
+    }
     OsHandle = (HANDLE)_get_osfhandle(Fds[0]);
     memset(Buffer, 0x55, sizeof(Buffer));
     Done = 0;
