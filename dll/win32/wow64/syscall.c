@@ -244,6 +244,7 @@ void     (WINAPI *pBTCpuProcessTerm)( HANDLE, BOOL, NTSTATUS ) = NULL;
 void     (WINAPI *pBTCpuThreadTerm)( HANDLE, LONG ) = NULL;
 #ifdef __REACTOS__
 static NTSTATUS (WINAPI *pBTCpuSuspendLocalThread)( HANDLE, ULONG * );
+static NTSTATUS (WINAPI *pBTCpuTurboThunkControl)( ULONG );
 #endif
 
 BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, void *reserved )
@@ -1006,6 +1007,60 @@ NTSTATUS WINAPI wow64_NtWow64IsProcessorFeaturePresent( UINT *args )
 }
 
 
+#ifdef __REACTOS__
+
+#define Wow64Function64Nop                    0
+#define Wow64FunctionQueryProcessDebugInfo    1
+#define Wow64FunctionTurboThunkControl        2
+#define Wow64FunctionCfgDispatchControl       3
+#define Wow64FunctionOptimizeChpeImportThunks 4
+
+/**********************************************************************
+ *           wow64_NtWow64CallFunction64
+ *
+ * Windows 11 x64 black-box behavior, pinned by probe runs:
+ * - Wow64Function64Nop ignores every parameter and returns STATUS_SUCCESS.
+ * - Wow64FunctionTurboThunkControl requires Flags == 0, InputBufferLength == 4,
+ *   a non-NULL InputBuffer (a NULL buffer raises STATUS_ACCESS_VIOLATION) and no
+ *   output buffer (OutputBufferLength must be 0 and OutputBuffer must be NULL,
+ *   while ReturnLength is accepted and receives 0).  Input value 0 disables
+ *   turbo thunks (STATUS_SUCCESS), 1 fails with STATUS_NOT_SUPPORTED and any
+ *   other value is STATUS_INVALID_PARAMETER.
+ * - Functions 1, 3, 4 are internal plumbing and values above 4 are
+ *   STATUS_NOT_IMPLEMENTED on Windows.
+ */
+NTSTATUS WINAPI wow64_NtWow64CallFunction64( UINT *args )
+{
+    ULONG function = get_ulong( &args );
+    ULONG flags = get_ulong( &args );
+    ULONG input_length = get_ulong( &args );
+    ULONG *input = get_ptr( &args );
+    ULONG output_length = get_ulong( &args );
+    void *output = get_ptr( &args );
+    ULONG *return_length = get_ptr( &args );
+
+    switch (function)
+    {
+    case Wow64Function64Nop:
+        return STATUS_SUCCESS;
+
+    case Wow64FunctionTurboThunkControl:
+        if (return_length) *return_length = 0;
+        if (flags || output_length || output) return STATUS_INVALID_PARAMETER;
+        if (input_length != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+        if (!input) return STATUS_ACCESS_VIOLATION;
+        if (*input > 1) return STATUS_INVALID_PARAMETER;
+        if (pBTCpuTurboThunkControl) return pBTCpuTurboThunkControl( *input );
+        return *input ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS;
+
+    default:
+        return STATUS_NOT_IMPLEMENTED;
+    }
+}
+
+#endif
+
+
 /**********************************************************************
  *           init_image_mapping
  */
@@ -1192,6 +1247,7 @@ static DWORD WINAPI process_init( RTL_RUN_ONCE *once, void *param, void **contex
     GET_PTR( BTCpuThreadTerm );
 #ifdef __REACTOS__
     GET_PTR( BTCpuSuspendLocalThread );
+    GET_PTR( BTCpuTurboThunkControl );
 #else
     GET_PTR( __wine_get_unix_opcode );
 #endif
