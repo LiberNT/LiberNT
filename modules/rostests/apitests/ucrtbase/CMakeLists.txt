@@ -103,6 +103,10 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
+    wctype_alpha_digit_l.c
+    wctype_space_print_l.c
+    wctype_mask_symbol_l.c
+    wctype_case_ascii_l.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
