@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     An AddReg line with FLG_ADDREG_DELVAL for a value the key does not hold leaves the key as it was,
 #              and the hive maker reads no uninitialized memory on the way
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
