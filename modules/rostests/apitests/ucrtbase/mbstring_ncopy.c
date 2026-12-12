@@ -119,7 +119,13 @@ START_TEST(mbstring_ncopy)
     ok(CLocale != NULL, "C locale creation failed\n");
     ok(Japanese != NULL, "CP932 locale creation failed\n");
     if (!CLocale || !Japanese)
+    {
+        if (Japanese)
+            _free_locale(Japanese);
+        if (CLocale)
+            _free_locale(CLocale);
         return;
+    }
 
     NcpyBuf(30, 1, Japanese, Abc, 0);
     NcpyBuf(31, 1, Japanese, Abc, 1);
