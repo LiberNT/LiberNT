@@ -366,6 +366,11 @@ endfunction()
 
 function(generate_import_lib _libname _dllname _spec_file __version_arg __dbg_arg)
 
+    set(_spec2def_wow64_arg)
+    if(WOW64_I386_RUNTIME)
+        set(_spec2def_wow64_arg --wow64)
+    endif()
+
     set(_def_file ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def)
     set(_asm_stubs_file ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_stubs.asm)
     set(_asm_impalias_file ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_impalias.asm)
@@ -373,7 +378,7 @@ function(generate_import_lib _libname _dllname _spec_file __version_arg __dbg_ar
     # Generate the def, asm stub and alias files
     add_custom_command(
         OUTPUT ${_asm_stubs_file} ${_def_file} ${_asm_impalias_file}
-        COMMAND native-spec2def --ms ${__version_arg} ${__dbg_arg} -a=${SPEC2DEF_ARCH} --implib -n=${_dllname} -d=${_def_file} -l=${_asm_stubs_file} -i=${_asm_impalias_file} ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file}
+        COMMAND native-spec2def --ms ${__version_arg} ${__dbg_arg} -a=${SPEC2DEF_ARCH} ${_spec2def_wow64_arg} --implib -n=${_dllname} -d=${_def_file} -l=${_asm_stubs_file} -i=${_asm_impalias_file} ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file} native-spec2def)
 
     # Compile the generated asm stub file
@@ -448,10 +453,15 @@ function(spec2def _dllname _spec_file)
         set(__dbg_arg "--dbg")
     endif()
 
+    set(_spec2def_wow64_arg)
+    if(WOW64_I386_RUNTIME)
+        set(_spec2def_wow64_arg --wow64)
+    endif()
+
     # Generate exports def and C stubs file for the DLL
     add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${_file}.def ${CMAKE_CURRENT_BINARY_DIR}/${_file}_stubs.c
-        COMMAND native-spec2def --ms -a=${SPEC2DEF_ARCH} -n=${_dllname} -d=${CMAKE_CURRENT_BINARY_DIR}/${_file}.def -s=${CMAKE_CURRENT_BINARY_DIR}/${_file}_stubs.c ${__with_relay_arg} ${__version_arg} ${__dbg_arg} ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file}
+        COMMAND native-spec2def --ms -a=${SPEC2DEF_ARCH} -n=${_dllname} -d=${CMAKE_CURRENT_BINARY_DIR}/${_file}.def -s=${CMAKE_CURRENT_BINARY_DIR}/${_file}_stubs.c ${__with_relay_arg} ${__version_arg} ${__dbg_arg} ${_spec2def_wow64_arg} ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file} native-spec2def)
 
     # Do not use precompiled headers for the stub file
@@ -511,6 +521,10 @@ function(_spec2def_forward_import_lib _target _kind _libname _dir _spec)
     get_property(_dllname GLOBAL PROPERTY _SPEC2DEF_DLLNAME_${_target})
     get_property(_version_arg GLOBAL PROPERTY _SPEC2DEF_VERSIONARG_${_target})
     get_property(_dbg_arg GLOBAL PROPERTY _SPEC2DEF_DBGARG_${_target})
+    set(_spec2def_wow64_arg)
+    if(WOW64_I386_RUNTIME)
+        set(_spec2def_wow64_arg --wow64)
+    endif()
 
     file(MAKE_DIRECTORY ${_dir})
     set(_def_file ${_dir}/${_libname}_implib.def)
@@ -519,7 +533,7 @@ function(_spec2def_forward_import_lib _target _kind _libname _dir _spec)
 
     add_custom_command(
         OUTPUT ${_asm_stubs_file} ${_def_file}
-        COMMAND native-spec2def --ms ${_version_arg} ${_dbg_arg} -a=${SPEC2DEF_ARCH} --implib ${_mode_arg} -n=${_dllname} -d=${_def_file} -l=${_asm_stubs_file} ${_spec}
+        COMMAND native-spec2def --ms ${_version_arg} ${_dbg_arg} -a=${SPEC2DEF_ARCH} ${_spec2def_wow64_arg} --implib ${_mode_arg} -n=${_dllname} -d=${_def_file} -l=${_asm_stubs_file} ${_spec}
         DEPENDS ${_spec} native-spec2def)
 
     if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")

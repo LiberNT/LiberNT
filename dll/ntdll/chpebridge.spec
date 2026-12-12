@@ -400,7 +400,7 @@
 157 stdcall LdrSetAppCompatDllRedirectionCallback(long ptr ptr) ChpeAutoLdrSetAppCompatDllRedirectionCallback
 158 stdcall -version=0x600+ LdrSetDefaultDllDirectories(long) ChpeAutoLdrSetDefaultDllDirectories
 159 stdcall -version=0x600+ LdrSetDllDirectory(ptr) ChpeAutoLdrSetDllDirectory
-160 stdcall LdrSetDllManifestProber(ptr) ChpeAutoLdrSetDllManifestProber
+160 stdcall LdrSetDllManifestProber(ptr ptr ptr) ChpeAutoLdrSetDllManifestProber
 161 stdcall -version=0x600+ LdrSetMUICacheType(long) ChpeStubLdrSetMUICacheType
 162 stdcall LdrShutdownProcess() ChpeAutoLdrShutdownProcess
 163 stdcall LdrShutdownThread() ChpeAutoLdrShutdownThread
