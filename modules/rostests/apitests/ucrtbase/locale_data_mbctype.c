@@ -26,7 +26,7 @@ static void CheckInitialTables(const unsigned char *Types, const unsigned char *
     ok(CaseMap['0'] == 0, "%s zero casemap %u\n", Name, CaseMap['0']);
 }
 
-START_TEST(locale_data_mbctype)
+static void RunLocaleDataMbctype(void)
 {
     unsigned char *Types = __p__mbctype();
     unsigned char *CaseMap = __p__mbcasemap();
@@ -50,18 +50,37 @@ START_TEST(locale_data_mbctype)
     ok(Error == 7, "setmbcp errno %d\n", Error);
     Types = __p__mbctype();
     CaseMap = __p__mbcasemap();
-    ok(Types[1 + 0x81] == 0x0c, "cp932 81 type %x\n", Types[1 + 0x81]);
-    ok(Types[1 + 0x9f] == 0x0c, "cp932 9f type %x\n", Types[1 + 0x9f]);
-    ok(Types[1 + 0xe0] == 0x0c, "cp932 e0 type %x\n", Types[1 + 0xe0]);
-    ok(Types[1 + 0xfc] == 0x0c, "cp932 fc type %x\n", Types[1 + 0xfc]);
-    ok(Types[1 + 0xa6] == 0x09, "cp932 a6 type %x\n", Types[1 + 0xa6]);
-    ok(Types[1 + 0xa1] == 0x0a, "cp932 a1 type %x\n", Types[1 + 0xa1]);
-    ok(Types[1 + 'A'] == 0x18, "cp932 A type %x\n", Types[1 + 'A']);
-    ok(Types[1 + 'a'] == 0x28, "cp932 a type %x\n", Types[1 + 'a']);
-    ok(Types[1 + 0xfd] == 0, "cp932 fd type %x\n", Types[1 + 0xfd]);
-    ok(CaseMap['A'] == 'a', "cp932 A casemap %u\n", CaseMap['A']);
-    ok(CaseMap['a'] == 'A', "cp932 a casemap %u\n", CaseMap['a']);
+    ok(Types != NULL, "cp932 type table null\n");
+    ok(CaseMap != NULL, "cp932 casemap null\n");
+    if (Types != NULL && CaseMap != NULL)
+    {
+        ok(Types[1 + 0x81] == 0x0c, "cp932 81 type %x\n", Types[1 + 0x81]);
+        ok(Types[1 + 0x9f] == 0x0c, "cp932 9f type %x\n", Types[1 + 0x9f]);
+        ok(Types[1 + 0xe0] == 0x0c, "cp932 e0 type %x\n", Types[1 + 0xe0]);
+        ok(Types[1 + 0xfc] == 0x0c, "cp932 fc type %x\n", Types[1 + 0xfc]);
+        ok(Types[1 + 0xa6] == 0x09, "cp932 a6 type %x\n", Types[1 + 0xa6]);
+        ok(Types[1 + 0xa1] == 0x0a, "cp932 a1 type %x\n", Types[1 + 0xa1]);
+        ok(Types[1 + 'A'] == 0x18, "cp932 A type %x\n", Types[1 + 'A']);
+        ok(Types[1 + 'a'] == 0x28, "cp932 a type %x\n", Types[1 + 'a']);
+        ok(Types[1 + 0xfd] == 0, "cp932 fd type %x\n", Types[1 + 0xfd]);
+        ok(CaseMap['A'] == 'a', "cp932 A casemap %u\n", CaseMap['A']);
+        ok(CaseMap['a'] == 'A', "cp932 a casemap %u\n", CaseMap['a']);
+    }
 
     ok(_setmbcp(_MB_CP_SBCS) == 0, "restore sbcs\n");
-    CheckInitialTables(__p__mbctype(), __p__mbcasemap(), "restored");
+    Types = __p__mbctype();
+    CaseMap = __p__mbcasemap();
+    ok(Types != NULL, "restored type table null\n");
+    ok(CaseMap != NULL, "restored casemap null\n");
+    if (Types != NULL && CaseMap != NULL)
+        CheckInitialTables(Types, CaseMap, "restored");
+}
+START_TEST(locale_data_mbctype)
+{
+    int PreviousCodePage = _getmbcp();
+
+    ok(_setmbcp(_MB_CP_SBCS) == 0, "initial sbcs setup failed\n");
+    if (_getmbcp() == _MB_CP_SBCS)
+        RunLocaleDataMbctype();
+    ok(_setmbcp(PreviousCodePage) == 0, "incoming code page restore failed\n");
 }
