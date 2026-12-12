@@ -50,6 +50,17 @@ RestoreValue(
 }
 
 static
+BOOL
+IsSecureBootEnabled(VOID)
+{
+    DWORD Enabled = 0, Size = sizeof(Enabled);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State",
+                        L"UEFISecureBootEnabled", RRF_RT_REG_DWORD, NULL, &Enabled, &Size) == ERROR_SUCCESS &&
+           Enabled != 0;
+}
+
+static
 VOID
 SetConfiguration(
     _In_ HKEY Key,
@@ -153,7 +164,17 @@ START_TEST(LoadAppInitDlls)
         return;
     }
 
-    GetModuleFileNameW(NULL, ExePath, RTL_NUMBER_OF(ExePath));
+    if (IsSecureBootEnabled())
+    {
+        skip("Secure Boot is on, which turns AppInit_DLLs off\n");
+        return;
+    }
+    Length = GetModuleFileNameW(NULL, ExePath, RTL_NUMBER_OF(ExePath));
+    if (Length == 0 || Length >= RTL_NUMBER_OF(ExePath))
+    {
+        skip("The path of this program is not usable, length %lu (%lu)\n", Length, GetLastError());
+        return;
+    }
     StringCchCopyW(DllPath, RTL_NUMBER_OF(DllPath), ExePath);
     Slash = wcsrchr(DllPath, L'\\');
     if (!Slash)
