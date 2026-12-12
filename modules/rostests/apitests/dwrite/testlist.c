@@ -5,6 +5,7 @@ extern void func_BidiLevels(void);
 extern void func_ColrPaintTree(void);
 extern void func_FontFallbackLocale(void);
 extern void func_FontFallbackSource(void);
+extern void func_FontFamilySubstitution(void);
 extern void func_FontListOrder(void);
 extern void func_FontSetMatchingFonts(void);
 extern void func_GlyphJustification(void);
@@ -20,6 +21,7 @@ const struct test winetest_testlist[] =
     { "ColrPaintTree", func_ColrPaintTree },
     { "FontFallbackLocale", func_FontFallbackLocale },
     { "FontFallbackSource", func_FontFallbackSource },
+    { "FontFamilySubstitution", func_FontFamilySubstitution },
     { "FontListOrder", func_FontListOrder },
     { "FontSetMatchingFonts", func_FontSetMatchingFonts },
     { "GlyphJustification", func_GlyphJustification },

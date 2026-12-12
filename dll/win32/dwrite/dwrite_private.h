@@ -168,6 +168,7 @@ struct glyphrunanalysis_desc
 
 struct fontface_desc
 {
+    IDWriteLocalizedStrings *system_alias;
     IDWriteFactory7 *factory;
     DWRITE_FONT_FACE_TYPE face_type;
     IDWriteFontFile *file;
@@ -187,6 +188,7 @@ struct dwrite_fonttable
 
 struct fontfacecached
 {
+    BOOL system_alias;
     struct list entry;
     IDWriteFontFace7 *fontface;
 };
@@ -360,12 +362,12 @@ extern HRESULT create_matching_font(IDWriteFontCollection *collection, const WCH
 extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 face_index,
         DWRITE_FONT_SIMULATIONS simulations, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 axis_values_count,
         IDWriteFontFaceReference1 **reference);
-extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile * const *files, UINT32 num_files,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cache, REFIID riid, void **obj);
+extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile * const *files, UINT32 index,
+        DWRITE_FONT_SIMULATIONS simulations, BOOL system_alias, struct list **cache, REFIID riid, void **obj);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
-        IDWriteFontFace7 *fontface);
+        IDWriteFontFace7 *fontface, BOOL system_alias);
 extern IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font);
 extern void    get_logfont_from_font(IDWriteFont*,LOGFONTW*);
 extern void    get_logfont_from_fontface(IDWriteFontFace*,LOGFONTW*);

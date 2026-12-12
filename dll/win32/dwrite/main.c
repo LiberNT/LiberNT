@@ -996,7 +996,7 @@ void factory_unlock(IDWriteFactory7 *iface)
 }
 
 HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * const *font_files, UINT32 index,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cached_list, REFIID riid, void **obj)
+        DWRITE_FONT_SIMULATIONS simulations, BOOL system_alias, struct list **cached_list, REFIID riid, void **obj)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
@@ -1049,6 +1049,10 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
         cached_face_index = IDWriteFontFace7_GetIndex(cached->fontface);
         cached_simulations = IDWriteFontFace7_GetSimulations(cached->fontface);
 
+        /* A system alias and a direct face can share the very same file key. */
+        if (cached->system_alias != system_alias)
+            continue;
+
         /* skip earlier */
         if (cached_face_index != index || cached_simulations != simulations)
             continue;
@@ -1078,7 +1082,7 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
 }
 
 struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct list *fontfaces,
-        IDWriteFontFace7 *fontface)
+        IDWriteFontFace7 *fontface, BOOL system_alias)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
@@ -1093,6 +1097,7 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
         return NULL;
 
     cached->fontface = fontface;
+    cached->system_alias = system_alias;
     EnterCriticalSection(&factory->cs);
     list_add_tail(fontfaces, &cached->entry);
     LeaveCriticalSection(&factory->cs);
@@ -1153,7 +1158,7 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
         goto failed;
     }
 
-    hr = factory_get_cached_fontface(iface, font_files, index, simulations, &fontfaces,
+    hr = factory_get_cached_fontface(iface, font_files, index, simulations, FALSE, &fontfaces,
             &IID_IDWriteFontFace, (void **)fontface);
     if (hr != S_FALSE)
         goto failed;
@@ -1165,6 +1170,7 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
     desc.index = index;
     desc.simulations = simulations;
     desc.font_data = NULL;
+    desc.system_alias = NULL;
     hr = create_fontface(&desc, fontfaces, (IDWriteFontFace7 **)fontface);
 
 failed:
