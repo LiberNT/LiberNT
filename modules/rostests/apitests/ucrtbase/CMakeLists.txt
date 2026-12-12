@@ -222,6 +222,9 @@ list(APPEND SOURCE
     mbstring_bytecompare.c
     mbstring_casecompare.c
     mbstring_bytecasecompare.c
+    string_case.c
+    character_case.c
+    wstring_case.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
