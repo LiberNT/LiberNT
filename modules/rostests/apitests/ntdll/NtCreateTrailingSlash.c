@@ -130,6 +130,10 @@ START_TEST(NtCreateTrailingSlash)
     WCHAR DosWin32Parent[TEST_PATH_CHARS];
     WCHAR DosWin32Leaf[TEST_PATH_CHARS];
     WCHAR DosWin32LeafTrailing[TEST_PATH_CHARS];
+    WCHAR NtFileLeafTrailing[TEST_PATH_CHARS];
+    WCHAR DosFileParent[TEST_PATH_CHARS];
+    WCHAR DosFileLeaf[TEST_PATH_CHARS];
+    WCHAR DosFileLeafTrailing[TEST_PATH_CHARS];
     UNICODE_STRING NtRootString;
     FILE_STANDARD_INFORMATION StandardInformation;
     IO_STATUS_BLOCK IoStatus;
@@ -151,6 +155,9 @@ START_TEST(NtCreateTrailingSlash)
     StringCchPrintfW(DosWin32Parent, RTL_NUMBER_OF(DosWin32Parent), L"%s\\win32-parent", DosRoot);
     StringCchPrintfW(DosWin32Leaf, RTL_NUMBER_OF(DosWin32Leaf), L"%s\\win32-parent\\leaf", DosRoot);
     StringCchPrintfW(DosWin32LeafTrailing, RTL_NUMBER_OF(DosWin32LeafTrailing), L"%s\\win32-parent\\leaf\\", DosRoot);
+    StringCchPrintfW(DosFileParent, RTL_NUMBER_OF(DosFileParent), L"%s\\file-parent", DosRoot);
+    StringCchPrintfW(DosFileLeaf, RTL_NUMBER_OF(DosFileLeaf), L"%s\\file-parent\\leaf", DosRoot);
+    StringCchPrintfW(DosFileLeafTrailing, RTL_NUMBER_OF(DosFileLeafTrailing), L"%s\\file-parent\\leaf\\", DosRoot);
 
     if (!RtlDosPathNameToNtPathName_U(DosRoot, &NtRootString, NULL, NULL))
     {
@@ -167,6 +174,7 @@ START_TEST(NtCreateTrailingSlash)
     StringCchPrintfW(NtMissingTrailing, RTL_NUMBER_OF(NtMissingTrailing), L"%s\\nonexist\\pkg\\0\\", NtRoot);
     StringCchPrintfW(NtNativeParent, RTL_NUMBER_OF(NtNativeParent), L"%s\\native-parent", NtRoot);
     StringCchPrintfW(NtNativeLeafTrailing, RTL_NUMBER_OF(NtNativeLeafTrailing), L"%s\\native-parent\\leaf\\", NtRoot);
+    StringCchPrintfW(NtFileLeafTrailing, RTL_NUMBER_OF(NtFileLeafTrailing), L"%s\\file-parent\\leaf\\", NtRoot);
 
     Status = CreateNativeDirectory(NtMissingTrailing, NULL);
     ok_ntstatus(Status, STATUS_OBJECT_PATH_NOT_FOUND);
@@ -222,6 +230,85 @@ START_TEST(NtCreateTrailingSlash)
         ok(Success, "CreateDirectoryW(%ls) failed with %lu\n", DosWin32LeafTrailing, Error);
     }
 
+    /* Existing regular file as the leaf of a trailing-separator create:
+     * the create must fail, no directory may appear, and the file must
+     * stay byte-intact. Windows 11 answers STATUS_OBJECT_NAME_COLLISION
+     * and ERROR_ALREADY_EXISTS here; both LiberNT drivers currently
+     * answer STATUS_NOT_A_DIRECTORY and ERROR_INVALID_NAME instead, a
+     * pre-existing divergence outside this branch's scope, so only the
+     * failure itself is pinned and the status is traced. */
+    Success = CreateDirectoryW(DosFileParent, NULL);
+    Error = GetLastError();
+    ok(Success, "CreateDirectoryW(%ls) failed with %lu\n", DosFileParent, Error);
+    if (Success)
+    {
+        static const CHAR FileContent[] = "trailing-leaf-content";
+        CHAR ReadBack[sizeof(FileContent)];
+        DWORD BytesDone;
+        DWORD Attributes;
+        HANDLE FileHandle;
+
+        FileHandle = CreateFileW(DosFileLeaf,
+                                 GENERIC_WRITE,
+                                 0,
+                                 NULL,
+                                 CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL,
+                                 NULL);
+        ok(FileHandle != INVALID_HANDLE_VALUE,
+           "CreateFileW(%ls) failed with %lu\n", DosFileLeaf, GetLastError());
+        if (FileHandle != INVALID_HANDLE_VALUE)
+        {
+            Success = WriteFile(FileHandle, FileContent, sizeof(FileContent), &BytesDone, NULL);
+            ok(Success && BytesDone == sizeof(FileContent),
+               "WriteFile(%ls) wrote %lu of %lu bytes\n",
+               DosFileLeaf, BytesDone, (DWORD)sizeof(FileContent));
+            CloseHandle(FileHandle);
+        }
+
+        Status = CreateNativeDirectory(NtFileLeafTrailing, NULL);
+        trace("NtCreateFile(%ls) -> 0x%08lx\n", NtFileLeafTrailing, Status);
+        ok(!NT_SUCCESS(Status),
+           "NtCreateFile unexpectedly created a directory over the existing file %ls\n",
+           NtFileLeafTrailing);
+
+        SetLastError(ERROR_SUCCESS);
+        Success = CreateDirectoryW(DosFileLeafTrailing, NULL);
+        Error = GetLastError();
+        trace("CreateDirectoryW(%ls) error %lu\n", DosFileLeafTrailing, Error);
+        ok(!Success,
+           "CreateDirectoryW unexpectedly created a directory over the existing file %ls\n",
+           DosFileLeafTrailing);
+
+        Attributes = GetFileAttributesW(DosFileLeaf);
+        ok(Attributes != INVALID_FILE_ATTRIBUTES,
+           "GetFileAttributesW(%ls) failed with %lu\n", DosFileLeaf, GetLastError());
+        if (Attributes != INVALID_FILE_ATTRIBUTES)
+        {
+            ok(!(Attributes & FILE_ATTRIBUTE_DIRECTORY),
+               "%ls became a directory (attributes 0x%lx)\n", DosFileLeaf, Attributes);
+        }
+
+        FileHandle = CreateFileW(DosFileLeaf,
+                                 GENERIC_READ,
+                                 0,
+                                 NULL,
+                                 OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL,
+                                 NULL);
+        ok(FileHandle != INVALID_HANDLE_VALUE,
+           "Reopening %ls failed with %lu\n", DosFileLeaf, GetLastError());
+        if (FileHandle != INVALID_HANDLE_VALUE)
+        {
+            RtlZeroMemory(ReadBack, sizeof(ReadBack));
+            Success = ReadFile(FileHandle, ReadBack, sizeof(ReadBack), &BytesDone, NULL);
+            ok(Success && BytesDone == sizeof(FileContent) &&
+               RtlCompareMemory(ReadBack, FileContent, sizeof(FileContent)) == sizeof(FileContent),
+               "The existing file was not byte-intact after the refused creates\n");
+            CloseHandle(FileHandle);
+        }
+    }
+
 Cleanup:
     if (LeafHandle)
         NtClose(LeafHandle);
@@ -231,6 +318,9 @@ Cleanup:
     DeleteFileW(DosWin32Leaf);
     RemoveDirectoryW(DosWin32Leaf);
     RemoveDirectoryW(DosWin32Parent);
+    DeleteFileW(DosFileLeaf);
+    RemoveDirectoryW(DosFileLeaf);
+    RemoveDirectoryW(DosFileParent);
     DeleteFileW(DosMissingPlain);
     RemoveDirectoryW(DosMissingPlain);
     RemoveDirectoryW(DosMissingParent);
