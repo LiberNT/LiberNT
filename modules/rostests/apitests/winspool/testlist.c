@@ -20,6 +20,7 @@ extern void func_GetPrintProcessorDirectoryW(void);
 extern void func_IsValidDevmodeA(void);
 extern void func_IsValidDevmodeW(void);
 extern void func_OpenPrinter(void);
+extern void func_OpenPrinter2(void);
 extern void func_StartDocPrinter(void);
 
 const struct test winetest_testlist[] =
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "IsValidDevmodeA", func_IsValidDevmodeA },
     { "IsValidDevmodeW", func_IsValidDevmodeW },
     { "OpenPrinter", func_OpenPrinter },
+    { "OpenPrinter2", func_OpenPrinter2 },
     { "StartDocPrinter", func_StartDocPrinter },
 
     { 0, 0 }
