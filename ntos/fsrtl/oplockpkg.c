@@ -1709,11 +1709,23 @@ FsRtlpLegacyExclusiveLoss(
 {
     ULONG Disposition;
 
-    if (ForcedLoss != 0 || Stack->MajorFunction != IRP_MJ_CREATE || State->ExclusiveGrant == NULL ||
-        !FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_LEVEL_1 | FSRTL_OPLOCK_BATCH))
-    {
+    if (ForcedLoss != 0 || Stack->MajorFunction != IRP_MJ_CREATE || State->ExclusiveGrant == NULL)
         return 0;
+
+    if (FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_FILTER))
+    {
+        if (Stack->Parameters.Create.SecurityContext == NULL ||
+            !FlagOn(Stack->Parameters.Create.SecurityContext->DesiredAccess,
+                    ~(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | FILE_READ_DATA | FILE_READ_EA | FILE_EXECUTE |
+                      SYNCHRONIZE | READ_CONTROL)))
+        {
+            return 0;
+        }
+        return OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE;
     }
+
+    if (!FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_LEVEL_1 | FSRTL_OPLOCK_BATCH))
+        return 0;
 
     Disposition = (Stack->Parameters.Create.Options >> 24) & 0xFF;
     if (Disposition == FILE_SUPERSEDE || Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)
