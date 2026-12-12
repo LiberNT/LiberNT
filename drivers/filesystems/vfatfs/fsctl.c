@@ -384,6 +384,8 @@ ReadVolumeLabel(
         ExAcquireResourceExclusiveLite(&DeviceExt->DirResource, TRUE);
         pFcb = vfatOpenRootFCB(DeviceExt);
         ExReleaseResourceLite(&DeviceExt->DirResource);
+        if (pFcb == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
 
         _SEH2_TRY
         {
