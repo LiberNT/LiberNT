@@ -421,6 +421,17 @@ DWORD
 WINAPI
 BaseSetLastNTError(IN NTSTATUS Status);
 
+DWORD
+BaseTimeZoneId(
+    _In_ const TIME_ZONE_INFORMATION *Zone);
+
+BOOL
+BaseGetTimeZoneInformationForYear(
+    _In_ USHORT wYear,
+    _In_opt_ CONST DYNAMIC_TIME_ZONE_INFORMATION *pdtzi,
+    _Out_ LPTIME_ZONE_INFORMATION ptzi,
+    _In_ BOOL ForConversion);
+
 #ifndef PAGE_ENCLAVE_UNVALIDATED
 #define PAGE_ENCLAVE_UNVALIDATED 0x20000000
 #endif
