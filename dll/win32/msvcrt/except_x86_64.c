@@ -21,6 +21,10 @@
 #if defined(__x86_64__) && !defined(__arm64ec__)
 
 #include <stdarg.h>
+#include <intrin.h>
+#include <xmmintrin.h>
+#include <emmintrin.h>
+#include <smmintrin.h>
 #include "include/fpieee.h"
 #define longjmp ms_longjmp  /* avoid prototype mismatch */
 #include <setjmp.h>
@@ -38,6 +42,85 @@
 #include "cppexcept.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(seh);
+
+static ULONG fpieee_get_mxcsr( void )
+{
+    return (ULONG)_mm_getcsr();
+}
+
+static void fpieee_set_mxcsr( ULONG value )
+{
+    _mm_setcsr(value);
+}
+
+static __m128 fpieee_fp32_vector32( ULONG bits )
+{
+    return _mm_castsi128_ps(_mm_cvtsi32_si128((int)bits));
+}
+
+static __m128 fpieee_fp32_vector64( ULONG64 bits )
+{
+    return _mm_castsi128_ps(_mm_cvtsi64_si128((long long)bits));
+}
+
+static __m128d fpieee_fp64_vector( ULONG64 bits )
+{
+    return _mm_castsi128_pd(_mm_cvtsi64_si128((long long)bits));
+}
+
+static ULONG fpieee_fp32_low32( __m128 value )
+{
+    return (ULONG)_mm_cvtsi128_si32(_mm_castps_si128(value));
+}
+
+static ULONG64 fpieee_fp32_low64( __m128 value )
+{
+    return (ULONG64)_mm_cvtsi128_si64(_mm_castps_si128(value));
+}
+
+static ULONG64 fpieee_fp64_low64( __m128d value )
+{
+    return (ULONG64)_mm_cvtsi128_si64(_mm_castpd_si128(value));
+}
+
+#if defined(__clang__)
+#define FPIEEE_SSE41_TARGET __attribute__((target("sse4.1")))
+#else
+#define FPIEEE_SSE41_TARGET
+#endif
+
+typedef struct
+{
+    ULONG64 low;
+    ULONG64 high;
+} FP64_PRODUCT128;
+
+static FP64_PRODUCT128 multiply_u64_wide( ULONG64 left, ULONG64 right )
+{
+    FP64_PRODUCT128 product;
+
+#if defined(_MSC_VER)
+    product.low = (ULONG64)_umul128((unsigned long long)left, (unsigned long long)right,
+                                    (unsigned long long *)&product.high);
+#else
+    unsigned __int128 value = (unsigned __int128)left * right;
+
+    product.low = (ULONG64)value;
+    product.high = (ULONG64)(value >> 64);
+#endif
+    return product;
+}
+
+static ULONG64 shift_product128_low( FP64_PRODUCT128 product, unsigned shift )
+{
+    if (!shift)
+        return product.low;
+    if (shift < 64)
+        return (product.low >> shift) | (product.high << (64 - shift));
+    if (shift == 64)
+        return product.high;
+    return product.high >> (shift - 64);
+}
 
 extern void *call_exc_handler( void *handler, ULONG_PTR frame, UINT flags );
 __ASM_GLOBAL_FUNC( call_exc_handler,
@@ -208,8 +291,8 @@ static ULONG64 multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rou
     int left_exponent;
     int right_exponent;
     ULONG sign = ((left_bits ^ right_bits) >> 63) & 1;
-    unsigned __int128 product;
-    unsigned __int128 remainder;
+    FP64_PRODUCT128 product;
+    ULONG64 remainder;
     unsigned highest;
     int unbiased_exponent;
     int shift;
@@ -219,18 +302,18 @@ static ULONG64 multiply_result( ULONG64 left_bits, ULONG64 right_bits, ULONG rou
 
     decompose_fp64(left_bits, &left_significand, &left_exponent);
     decompose_fp64(right_bits, &right_significand, &right_exponent);
-    product = (unsigned __int128)left_significand * right_significand;
+    product = multiply_u64_wide(left_significand, right_significand);
 
-    if ((ULONG64)(product >> 64))
-        highest = 64 + highest_bit64((ULONG64)(product >> 64));
+    if (product.high)
+        highest = 64 + highest_bit64(product.high);
     else
-        highest = highest_bit64((ULONG64)product);
+        highest = highest_bit64(product.low);
 
     unbiased_exponent = left_exponent + right_exponent + (int)highest - 104 -
                         exponent_reduction;
     shift = (int)highest - 52;
-    significand = (ULONG64)(product >> shift);
-    remainder = product - ((unsigned __int128)significand << shift);
+    significand = shift_product128_low(product, shift);
+    remainder = product.low & ((1ULL << shift) - 1);
     halfway = 1ULL << (shift - 1);
 
     if (rounding == _FpRoundNearest)
@@ -673,52 +756,36 @@ static ULONG divide_single_result( ULONG64 left_bits, ULONG64 right_bits, ULONG 
 
 static ULONG64 evaluate_addsub_result( ULONG64 left_bits, ULONG64 right_bits, BOOL add )
 {
-    FP64_BITS left;
-    FP64_BITS right;
-    FP64_BITS result;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128d left = fpieee_fp64_vector(left_bits);
+    __m128d right = fpieee_fp64_vector(right_bits);
+    __m128d result;
 
-    left.bits = left_bits;
-    right.bits = right_bits;
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (add)
-        result.value = left.value + right.value;
+        result = _mm_add_sd(left, right);
     else
-        result.value = left.value - right.value;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
-    return result.bits;
+        result = _mm_sub_sd(left, right);
+    fpieee_set_mxcsr(saved_mxcsr);
+    return fpieee_fp64_low64(result);
 }
 
 static ULONG64 evaluate_addsub_single_result( ULONG64 left_bits, ULONG64 right_bits, BOOL add )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128 left = fpieee_fp32_vector64(left_bits);
+    __m128 right = fpieee_fp32_vector32((ULONG)right_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (add)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "addss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_add_ss(left, right);
     else
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "subss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
-    return (ULONG)result;
+        result = _mm_sub_ss(left, right);
+    fpieee_set_mxcsr(saved_mxcsr);
+    return fpieee_fp32_low32(result);
 }
 
 static ULONG scale_single_exact_result( ULONG result_bits, ULONG exponent_shift )
@@ -779,124 +846,76 @@ static ULONG64 addsub_double_underflow_result( ULONG64 left_bits, ULONG64 right_
 
 static ULONG64 evaluate_muldiv_single_result( ULONG64 left_bits, ULONG64 right_bits, BOOL multiply )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128 left = fpieee_fp32_vector64(left_bits);
+    __m128 right = fpieee_fp32_vector32((ULONG)right_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (multiply)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "mulss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_mul_ss(left, right);
     else
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "divss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
-    return (ULONG)result;
+        result = _mm_div_ss(left, right);
+    fpieee_set_mxcsr(saved_mxcsr);
+    return fpieee_fp32_low32(result);
 }
 
 static ULONG64 evaluate_sqrt_single_result( ULONG64 operand_bits )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128 operand = fpieee_fp32_vector32((ULONG)operand_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    __asm__ __volatile__("movss %[in], %%xmm0\n\t"
-                         "sqrtss %%xmm0, %%xmm0\n\t"
-                         "movsd %%xmm0, %[out]"
-                         : [out] "=m" (result)
-                         : [in] "m" (operand_bits)
-                         : "xmm0", "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
-    return (ULONG)result;
+    fpieee_set_mxcsr(masked_mxcsr);
+    result = _mm_sqrt_ss(operand);
+    fpieee_set_mxcsr(saved_mxcsr);
+    return fpieee_fp32_low32(result);
 }
 
 static ULONG64 evaluate_sqrt_result( ULONG64 operand_bits )
 {
-    FP64_BITS operand;
-    FP64_BITS result;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128d operand = fpieee_fp64_vector(operand_bits);
+    __m128d result;
 
-    operand.bits = operand_bits;
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
-                         "sqrtsd %%xmm0, %%xmm0\n\t"
-                         "movsd %%xmm0, %[out]"
-                         : [out] "=m" (result.value)
-                         : [in] "m" (operand.value)
-                         : "xmm0", "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
-    return result.bits;
+    fpieee_set_mxcsr(masked_mxcsr);
+    result = _mm_sqrt_sd(operand, operand);
+    fpieee_set_mxcsr(saved_mxcsr);
+    return fpieee_fp64_low64(result);
 }
 
 static ULONG64 evaluate_convert_result( ULONG64 operand_bits, BOOL truncate )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128d operand = fpieee_fp64_vector(operand_bits);
+    ULONG result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (truncate)
-        __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
-                             "cvttsd2si %%xmm0, %%eax\n\t"
-                             "movq %%rax, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (operand_bits)
-                             : "rax", "xmm0", "memory");
+        result = (ULONG)_mm_cvttsd_si32(operand);
     else
-        __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
-                             "cvtsd2si %%xmm0, %%eax\n\t"
-                             "movq %%rax, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (operand_bits)
-                             : "rax", "xmm0", "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = (ULONG)_mm_cvtsd_si32(operand);
+    fpieee_set_mxcsr(saved_mxcsr);
     return result;
 }
 
 static ULONG64 evaluate_convert_single_result( ULONG operand_bits, BOOL truncate )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128 operand = fpieee_fp32_vector32(operand_bits);
+    ULONG result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = saved_mxcsr | 0x1f80;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (truncate)
-        __asm__ __volatile__("movss %[in], %%xmm0\n\t"
-                             "cvttss2si %%xmm0, %%eax\n\t"
-                             "movq %%rax, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (operand_bits)
-                             : "rax", "xmm0", "memory");
+        result = (ULONG)_mm_cvttss_si32(operand);
     else
-        __asm__ __volatile__("movss %[in], %%xmm0\n\t"
-                             "cvtss2si %%xmm0, %%eax\n\t"
-                             "movq %%rax, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (operand_bits)
-                             : "rax", "xmm0", "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = (ULONG)_mm_cvtss_si32(operand);
+    fpieee_set_mxcsr(saved_mxcsr);
     return result;
 }
 
@@ -904,132 +923,124 @@ static ULONG64 evaluate_double_to_single_result( ULONG64 operand_bits,
                                                   ULONG64 destination_bits,
                                                   ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128 destination = fpieee_fp32_vector64(destination_bits);
+    __m128d operand = fpieee_fp64_vector(operand_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    __asm__ __volatile__("movsd %[dest], %%xmm0\n\t"
-                         "movsd %[in], %%xmm1\n\t"
-                         "cvtsd2ss %%xmm1, %%xmm0\n\t"
-                         "movsd %%xmm0, %[out]"
-                         : [out] "=m" (result)
-                         : [dest] "m" (destination_bits), [in] "m" (operand_bits)
-                         : "xmm0", "xmm1", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
+    result = _mm_cvtsd_ss(destination, operand);
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = after_mxcsr & 0x3f;
-    return result;
+    return fpieee_fp32_low64(result);
 }
 
 static ULONG evaluate_convert_to_single_result( ULONG64 integer_bits, ULONG *exception_flags )
 {
-    ULONG result = 0;
     ULONG input = (ULONG)integer_bits;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    __asm__ __volatile__("cvtsi2ss %[input], %%xmm0\n\t"
-                         "movd %%xmm0, %[out]"
-                         : [out] "=m" (result)
-                         : [input] "m" (input)
-                         : "xmm0", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
+    result = _mm_cvtsi32_ss(_mm_setzero_ps(), (int)input);
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = after_mxcsr & 0x3f;
-    return result;
+    return fpieee_fp32_low32(result);
 }
-
-#define CMPSS_EVAL_CASE(value, instruction) \
-    case value: \
-        __asm__ __volatile__("movss %[left], %%xmm0\n\t" \
-                             "movss %[right], %%xmm1\n\t" \
-                             #instruction " %%xmm1, %%xmm0\n\t" \
-                             "movss %%xmm0, %[out]" \
-                             : [out] "=m" (result) \
-                             : [left] "m" (left_bits), [right] "m" (right_bits) \
-                             : "xmm0", "xmm1", "memory"); \
-        break
 
 static ULONG evaluate_cmp_single_lane( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits,
                                        ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
-    ULONG evaluated_mxcsr = 0;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    ULONG evaluated_mxcsr;
+    __m128 left = fpieee_fp32_vector32((ULONG)left_bits);
+    __m128 right = fpieee_fp32_vector32((ULONG)right_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     switch (predicate & 7)
     {
-    CMPSS_EVAL_CASE(0, cmpeqss);
-    CMPSS_EVAL_CASE(1, cmpltss);
-    CMPSS_EVAL_CASE(2, cmpless);
-    CMPSS_EVAL_CASE(3, cmpunordss);
-    CMPSS_EVAL_CASE(4, cmpneqss);
-    CMPSS_EVAL_CASE(5, cmpnltss);
-    CMPSS_EVAL_CASE(6, cmpnless);
+    case 0:
+        result = _mm_cmpeq_ss(left, right);
+        break;
+    case 1:
+        result = _mm_cmplt_ss(left, right);
+        break;
+    case 2:
+        result = _mm_cmple_ss(left, right);
+        break;
+    case 3:
+        result = _mm_cmpunord_ss(left, right);
+        break;
+    case 4:
+        result = _mm_cmpneq_ss(left, right);
+        break;
+    case 5:
+        result = _mm_cmpnlt_ss(left, right);
+        break;
+    case 6:
+        result = _mm_cmpnle_ss(left, right);
+        break;
     default:
-    CMPSS_EVAL_CASE(7, cmpordss);
+        result = _mm_cmpord_ss(left, right);
+        break;
     }
-    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    evaluated_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(evaluated_mxcsr);
-    return (ULONG)result;
+    return fpieee_fp32_low32(result);
 }
-
-#undef CMPSS_EVAL_CASE
-
-#define CMPSD_EVAL_CASE(value, instruction) \
-    case value: \
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t" \
-                             "movsd %[right], %%xmm1\n\t" \
-                             #instruction " %%xmm1, %%xmm0\n\t" \
-                             "movsd %%xmm0, %[out]" \
-                             : [out] "=m" (result) \
-                             : [left] "m" (left_bits), [right] "m" (right_bits) \
-                             : "xmm0", "xmm1", "memory"); \
-        break
 
 static ULONG64 evaluate_cmp_double_lane( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits,
                                          ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
-    ULONG evaluated_mxcsr = 0;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    ULONG evaluated_mxcsr;
+    __m128d left = fpieee_fp64_vector(left_bits);
+    __m128d right = fpieee_fp64_vector(right_bits);
+    __m128d result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     switch (predicate & 7)
     {
-    CMPSD_EVAL_CASE(0, cmpeqsd);
-    CMPSD_EVAL_CASE(1, cmpltsd);
-    CMPSD_EVAL_CASE(2, cmplesd);
-    CMPSD_EVAL_CASE(3, cmpunordsd);
-    CMPSD_EVAL_CASE(4, cmpneqsd);
-    CMPSD_EVAL_CASE(5, cmpnltsd);
-    CMPSD_EVAL_CASE(6, cmpnlesd);
+    case 0:
+        result = _mm_cmpeq_sd(left, right);
+        break;
+    case 1:
+        result = _mm_cmplt_sd(left, right);
+        break;
+    case 2:
+        result = _mm_cmple_sd(left, right);
+        break;
+    case 3:
+        result = _mm_cmpunord_sd(left, right);
+        break;
+    case 4:
+        result = _mm_cmpneq_sd(left, right);
+        break;
+    case 5:
+        result = _mm_cmpnlt_sd(left, right);
+        break;
+    case 6:
+        result = _mm_cmpnle_sd(left, right);
+        break;
     default:
-    CMPSD_EVAL_CASE(7, cmpordsd);
+        result = _mm_cmpord_sd(left, right);
+        break;
     }
-    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    evaluated_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(evaluated_mxcsr);
-    return result;
+    return fpieee_fp64_low64(result);
 }
-
-#undef CMPSD_EVAL_CASE
 
 static void evaluate_cmp_packed_single_result( ULONG predicate, const unsigned char *left,
                                                const unsigned char *right, unsigned char *result )
@@ -1134,73 +1145,32 @@ static ULONG select_cmp_packed_double_lane( ULONG predicate, const unsigned char
 static ULONG evaluate_packed_single_lane( ULONG operation, ULONG64 left_bits, ULONG64 right_bits,
                                           ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
-    ULONG evaluated_mxcsr = 0;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    ULONG evaluated_mxcsr;
+    __m128 left = fpieee_fp32_vector64(left_bits);
+    __m128 right = fpieee_fp32_vector32((ULONG)right_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (operation == _FpCodeSquareRoot)
-        __asm__ __volatile__("movss %[right], %%xmm0\n\t"
-                             "sqrtss %%xmm0, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [right] "m" (right_bits)
-                             : "xmm0", "memory");
+        result = _mm_sqrt_ss(right);
     else if (operation == _FpCodeAdd)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "addss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_add_ss(left, right);
     else if (operation == _FpCodeSubtract)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "subss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_sub_ss(left, right);
     else if (operation == _FpCodeMultiply)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "mulss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_mul_ss(left, right);
     else if (operation == _FpCodeFmin)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "minss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_min_ss(left, right);
     else if (operation == _FpCodeFmax)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "maxss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_max_ss(left, right);
     else
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movss %[right], %%xmm1\n\t"
-                             "divss %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = _mm_div_ss(left, right);
+    evaluated_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(evaluated_mxcsr);
-    return (ULONG)result;
+    return fpieee_fp32_low32(result);
 }
 
 static void evaluate_packed_single_result( ULONG operation, const unsigned char *left,
@@ -1257,73 +1227,32 @@ static ULONG select_packed_single_lane( ULONG operation, const unsigned char *le
 static ULONG64 evaluate_packed_double_lane( ULONG operation, ULONG64 left_bits, ULONG64 right_bits,
                                             ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
-    ULONG evaluated_mxcsr = 0;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    ULONG evaluated_mxcsr;
+    __m128d left = fpieee_fp64_vector(left_bits);
+    __m128d right = fpieee_fp64_vector(right_bits);
+    __m128d result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (operation == _FpCodeSquareRoot)
-        __asm__ __volatile__("movsd %[right], %%xmm0\n\t"
-                             "sqrtsd %%xmm0, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [right] "m" (right_bits)
-                             : "xmm0", "memory");
+        result = _mm_sqrt_sd(right, right);
     else if (operation == _FpCodeAdd)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movsd %[right], %%xmm1\n\t"
-                             "addsd %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_add_sd(left, right);
     else if (operation == _FpCodeSubtract)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movsd %[right], %%xmm1\n\t"
-                             "subsd %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_sub_sd(left, right);
     else if (operation == _FpCodeMultiply)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movsd %[right], %%xmm1\n\t"
-                             "mulsd %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_mul_sd(left, right);
     else if (operation == _FpCodeFmin)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movsd %[right], %%xmm1\n\t"
-                             "minsd %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_min_sd(left, right);
     else if (operation == _FpCodeFmax)
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movsd %[right], %%xmm1\n\t"
-                             "maxsd %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
+        result = _mm_max_sd(left, right);
     else
-        __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
-                             "movsd %[right], %%xmm1\n\t"
-                             "divsd %%xmm1, %%xmm0\n\t"
-                             "movsd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [left] "m" (left_bits), [right] "m" (right_bits)
-                             : "xmm0", "xmm1", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = _mm_div_sd(left, right);
+    evaluated_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(evaluated_mxcsr);
-    return result;
+    return fpieee_fp64_low64(result);
 }
 
 static void evaluate_packed_double_result( ULONG operation, const unsigned char *left,
@@ -1624,70 +1553,52 @@ static ULONG select_horizontal_packed_double_lane( const unsigned char *left,
     return 0;
 }
 
-#define EVALUATE_ROUND_SINGLE(immediate) \
-    __asm__ __volatile__("movss %[in], %%xmm0\n\t" \
-                         "roundss $" #immediate ", %%xmm0, %%xmm0\n\t" \
-                         "movsd %%xmm0, %[out]" \
-                         : [out] "=m" (result) \
-                         : [in] "m" (source_bits) \
-                         : "xmm0", "memory")
-
-#define EVALUATE_ROUND_DOUBLE(immediate) \
-    __asm__ __volatile__("movsd %[in], %%xmm0\n\t" \
-                         "roundsd $" #immediate ", %%xmm0, %%xmm0\n\t" \
-                         "movsd %%xmm0, %[out]" \
-                         : [out] "=m" (result) \
-                         : [in] "m" (source_bits) \
-                         : "xmm0", "memory")
-
-static ULONG64 evaluate_round_single_lane( ULONG source_bits, ULONG round_mode,
+FPIEEE_SSE41_TARGET static ULONG64 evaluate_round_single_lane( ULONG source_bits, ULONG round_mode,
                                            ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128 source = fpieee_fp32_vector32(source_bits);
+    __m128 result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (round_mode == 0)
-        EVALUATE_ROUND_SINGLE(0);
+        result = _mm_round_ss(source, source, 0);
     else if (round_mode == 1)
-        EVALUATE_ROUND_SINGLE(1);
+        result = _mm_round_ss(source, source, 1);
     else if (round_mode == 2)
-        EVALUATE_ROUND_SINGLE(2);
+        result = _mm_round_ss(source, source, 2);
     else
-        EVALUATE_ROUND_SINGLE(3);
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = _mm_round_ss(source, source, 3);
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
-    return result;
+    return fpieee_fp32_low64(result);
 }
 
-static ULONG64 evaluate_round_double_lane( ULONG64 source_bits, ULONG round_mode,
+FPIEEE_SSE41_TARGET static ULONG64 evaluate_round_double_lane( ULONG64 source_bits, ULONG round_mode,
                                            ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128d source = fpieee_fp64_vector(source_bits);
+    __m128d result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (round_mode == 0)
-        EVALUATE_ROUND_DOUBLE(0);
+        result = _mm_round_sd(source, source, 0);
     else if (round_mode == 1)
-        EVALUATE_ROUND_DOUBLE(1);
+        result = _mm_round_sd(source, source, 1);
     else if (round_mode == 2)
-        EVALUATE_ROUND_DOUBLE(2);
+        result = _mm_round_sd(source, source, 2);
     else
-        EVALUATE_ROUND_DOUBLE(3);
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = _mm_round_sd(source, source, 3);
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
-    return result;
+    return fpieee_fp64_low64(result);
 }
 
 static void evaluate_round_packed_single_result( const unsigned char *source, ULONG round_mode,
@@ -1786,24 +1697,18 @@ static ULONG select_round_packed_double_lane( const unsigned char *source, ULONG
 
 static ULONG64 evaluate_cvtps2pd_lane( ULONG source_bits, ULONG *exception_flags )
 {
-    ULONG64 result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128 source = fpieee_fp32_vector32(source_bits);
+    __m128d result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
-    __asm__ __volatile__("movss %[in], %%xmm1\n\t"
-                         "cvtss2sd %%xmm1, %%xmm0\n\t"
-                         "movsd %%xmm0, %[out]"
-                         : [out] "=m" (result)
-                         : [in] "m" (source_bits)
-                         : "xmm0", "xmm1", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
+    result = _mm_cvtss_sd(_mm_setzero_pd(), source);
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
-    return result;
+    return fpieee_fp64_low64(result);
 }
 
 static void evaluate_cvtps2pd_result( const unsigned char *source, unsigned char *result )
@@ -1873,32 +1778,21 @@ static void write_cvtdq2ps_record( unsigned char *record, ULONG rounding, ULONG 
 
 static ULONG evaluate_cvtps2dq_lane( ULONG source_bits, BOOL truncate, ULONG *exception_flags )
 {
-    ULONG result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128i source = _mm_cvtsi32_si128((int)source_bits);
+    __m128i result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (truncate)
-        __asm__ __volatile__("movd %[in], %%xmm0\n\t"
-                             "cvttps2dq %%xmm0, %%xmm0\n\t"
-                             "movd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (source_bits)
-                             : "xmm0", "memory");
+        result = _mm_cvttps_epi32(_mm_castsi128_ps(source));
     else
-        __asm__ __volatile__("movd %[in], %%xmm0\n\t"
-                             "cvtps2dq %%xmm0, %%xmm0\n\t"
-                             "movd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (source_bits)
-                             : "xmm0", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = _mm_cvtps_epi32(_mm_castsi128_ps(source));
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
-    return result;
+    return (ULONG)_mm_cvtsi128_si32(result);
 }
 
 static void write_cvtps2dq_record( unsigned char *record, ULONG rounding, ULONG operation,
@@ -1916,32 +1810,21 @@ static void write_cvtps2dq_record( unsigned char *record, ULONG rounding, ULONG 
 
 static ULONG evaluate_cvtpd2dq_lane( ULONG64 source_bits, BOOL truncate, ULONG *exception_flags )
 {
-    ULONG result = 0;
-    ULONG saved_mxcsr;
-    ULONG masked_mxcsr;
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
     ULONG after_mxcsr;
+    __m128d source = fpieee_fp64_vector(source_bits);
+    __m128i result;
 
-    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
-    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    fpieee_set_mxcsr(masked_mxcsr);
     if (truncate)
-        __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
-                             "cvttpd2dq %%xmm0, %%xmm0\n\t"
-                             "movd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (source_bits)
-                             : "xmm0", "memory");
+        result = _mm_cvttpd_epi32(source);
     else
-        __asm__ __volatile__("movsd %[in], %%xmm0\n\t"
-                             "cvtpd2dq %%xmm0, %%xmm0\n\t"
-                             "movd %%xmm0, %[out]"
-                             : [out] "=m" (result)
-                             : [in] "m" (source_bits)
-                             : "xmm0", "memory");
-    __asm__ __volatile__("stmxcsr %0" : "=m" (after_mxcsr) :: "memory");
-    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+        result = _mm_cvtpd_epi32(source);
+    after_mxcsr = fpieee_get_mxcsr();
+    fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(after_mxcsr & 0x3f);
-    return result;
+    return (ULONG)_mm_cvtsi128_si32(result);
 }
 
 static void write_cvtpd2dq_record( unsigned char *record, ULONG rounding, ULONG operation,
