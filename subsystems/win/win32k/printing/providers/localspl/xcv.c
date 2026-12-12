@@ -7,10 +7,36 @@
 
 #include "precomp.h"
 
-static DWORD
-_HandleAddPort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdwStatus)
+/**
+ * Validates that the input buffer holds a non-empty Unicode string whose
+ * terminator lies inside the supplied byte count.  The port name handlers
+ * consume the input as a C string, so an unterminated client buffer must
+ * never be scanned past its end.
+ */
+static BOOL
+_XcvInputStringValid(PBYTE pInputData, DWORD cbInputData)
+{
+    DWORD i;
+    DWORD cchInput = cbInputData / sizeof(WCHAR);
+    PCWSTR pwszInput = (PCWSTR)pInputData;
+
+    if (!pInputData || !cchInput)
+        return FALSE;
+
+    for (i = 0; i < cchInput; i++)
+    {
+        if (!pwszInput[i])
+            return (i != 0);
+    }
+
+    return FALSE;
+}
+
+static BOOL
+_HandleAddPort(HANDLE hXcv, PBYTE pInputData, DWORD cbInputData, PDWORD pcbOutputNeeded, DWORD* pdwStatus)
 {
     DWORD res = ERROR_INVALID_FUNCTION;
+    BOOL bInvoked = FALSE;
     PLOCAL_PRINT_MONITOR pPrintMonitor;
     PLOCAL_XCV_HANDLE pXcv;
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hXcv;
@@ -19,7 +45,7 @@ _HandleAddPort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdw
     FIXME("LocalXcvAddPort : %s\n", debugstr_w( pPortName ) );
 
     // Check if this is a printer handle.
-    if (pHandle->HandleType != HandleType_Xcv)
+    if (!pHandle || pHandle->HandleType != HandleType_Xcv)
     {
         ERR("LocalXcvAddPort : Invalid XCV Handle\n");
         res = ERROR_INVALID_HANDLE;
@@ -36,7 +62,7 @@ _HandleAddPort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdw
     }
 
     // Sanity checks
-    if (!pInputData || !pcbOutputNeeded)
+    if (!pInputData || !pcbOutputNeeded || !_XcvInputStringValid(pInputData, cbInputData))
     {
         res = ERROR_INVALID_PARAMETER;
         goto Cleanup;
@@ -45,11 +71,13 @@ _HandleAddPort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdw
     pPrintMonitor->refcount++;
     if ( pPrintMonitor->bIsLevel2 && ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort )
     {
-        res = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort(pXcv->hXcv, L"AddPort", pInputData, 0, NULL, 0, pcbOutputNeeded);
+        bInvoked = TRUE;
+        res = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort(pXcv->hXcv, L"AddPort", pInputData, cbInputData, NULL, 0, pcbOutputNeeded);
     }
     else if ( !pPrintMonitor->bIsLevel2 && ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort )
     {
-        res = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort(pXcv->hXcv, L"AddPort", pInputData, 0, NULL, 0, pcbOutputNeeded);
+        bInvoked = TRUE;
+        res = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort(pXcv->hXcv, L"AddPort", pInputData, cbInputData, NULL, 0, pcbOutputNeeded);
     }
     pPrintMonitor->refcount--;
 
@@ -61,14 +89,24 @@ _HandleAddPort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdw
     FIXME("=> %u\n", res);
 
 Cleanup:
-    if (pdwStatus) *pdwStatus = res;
-    return res;
+    if (pdwStatus)
+        *pdwStatus = res;
+
+    if (bInvoked)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
+    }
+
+    SetLastError(res);
+    return FALSE;
 }
 
-static DWORD
-_HandleDeletePort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdwStatus)
+static BOOL
+_HandleDeletePort(HANDLE hXcv, PBYTE pInputData, DWORD cbInputData, PDWORD pcbOutputNeeded, DWORD* pdwStatus)
 {
     DWORD res = ERROR_INVALID_FUNCTION;
+    BOOL bInvoked = FALSE;
     PLOCAL_PRINT_MONITOR pPrintMonitor;
     PLOCAL_XCV_HANDLE pXcv;
     PLOCAL_PORT pPort;
@@ -78,7 +116,7 @@ _HandleDeletePort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* 
     FIXME("LocalXcvDeletePort : %s\n", debugstr_w( pPortName ) );
 
     // Check if this is a printer handle.
-    if (pHandle->HandleType != HandleType_Xcv)
+    if (!pHandle || pHandle->HandleType != HandleType_Xcv)
     {
         ERR("LocalXcvDeletePort : Invalid XCV Handle\n");
         res = ERROR_INVALID_HANDLE;
@@ -95,7 +133,7 @@ _HandleDeletePort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* 
     }
 
     // Sanity checks
-    if (!pInputData || !pcbOutputNeeded)
+    if (!pInputData || !pcbOutputNeeded || !_XcvInputStringValid(pInputData, cbInputData))
     {
         res = ERROR_INVALID_PARAMETER;
         goto Cleanup;
@@ -108,11 +146,13 @@ _HandleDeletePort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* 
     //
     if ( pPrintMonitor->bIsLevel2 && ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort )
     {
-        res = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort(pXcv->hXcv, L"DeletePort", pInputData, 0, NULL, 0, pcbOutputNeeded);
+        bInvoked = TRUE;
+        res = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort(pXcv->hXcv, L"DeletePort", pInputData, cbInputData, NULL, 0, pcbOutputNeeded);
     }
     else if ( !pPrintMonitor->bIsLevel2 && ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort )
     {
-        res = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort(pXcv->hXcv, L"DeletePort", pInputData, 0, NULL, 0, pcbOutputNeeded);
+        bInvoked = TRUE;
+        res = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort(pXcv->hXcv, L"DeletePort", pInputData, cbInputData, NULL, 0, pcbOutputNeeded);
     }
     pPrintMonitor->refcount--;
     //
@@ -132,14 +172,24 @@ _HandleDeletePort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* 
     }
 
 Cleanup:
-    if (pdwStatus) *pdwStatus = res;
-    return res;
+    if (pdwStatus)
+        *pdwStatus = res;
+
+    if (bInvoked)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
+    }
+
+    SetLastError(res);
+    return FALSE;
 }
 
 BOOL WINAPI
 LocalXcvData(HANDLE hXcv, const WCHAR* pszDataName, BYTE* pInputData, DWORD cbInputData, BYTE* pOutputData, DWORD cbOutputData, DWORD* pcbOutputNeeded, DWORD* pdwStatus)
 {
     DWORD res = ERROR_INVALID_FUNCTION;
+    BOOL bInvoked = FALSE;
     PLOCAL_PRINT_MONITOR pPrintMonitor;
     PLOCAL_XCV_HANDLE pXcv;
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hXcv;
@@ -155,17 +205,17 @@ LocalXcvData(HANDLE hXcv, const WCHAR* pszDataName, BYTE* pInputData, DWORD cbIn
 
     // Call the appropriate handler for the requested data name.
     if (wcscmp(pszDataName, L"AddPort") == 0)
-        return _HandleAddPort(hXcv, pInputData, pcbOutputNeeded, pdwStatus);
+        return _HandleAddPort(hXcv, pInputData, cbInputData, pcbOutputNeeded, pdwStatus);
 
     if (wcscmp(pszDataName, L"DeletePort") == 0)
-        return _HandleDeletePort(hXcv, pInputData, pcbOutputNeeded, pdwStatus);
+        return _HandleDeletePort(hXcv, pInputData, cbInputData, pcbOutputNeeded, pdwStatus);
 
     //
     // After the two Intercept Handlers, defer call back to Monitor.
     //
 
     // Check if this is a printer handle.
-    if (pHandle->HandleType != HandleType_Xcv)
+    if (!pHandle || pHandle->HandleType != HandleType_Xcv)
     {
         ERR("LocalXcvData : Invalid XCV Handle\n");
         res = ERROR_INVALID_HANDLE;
@@ -184,16 +234,26 @@ LocalXcvData(HANDLE hXcv, const WCHAR* pszDataName, BYTE* pInputData, DWORD cbIn
     pPrintMonitor->refcount++;
     if ( pPrintMonitor->bIsLevel2 && ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort )
     {
+        bInvoked = TRUE;
         res = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvDataPort(pXcv->hXcv, pszDataName, pInputData, cbInputData, pOutputData, cbOutputData, pcbOutputNeeded);
     }
     else if ( !pPrintMonitor->bIsLevel2 && ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort )
     {
+        bInvoked = TRUE;
         res = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvDataPort(pXcv->hXcv, pszDataName, pInputData, cbInputData, pOutputData, cbOutputData, pcbOutputNeeded);
     }
     pPrintMonitor->refcount--;
 
 Cleanup:
+    if (pdwStatus)
+        *pdwStatus = res;
+
+    if (bInvoked)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
+    }
+
     SetLastError(res);
-    if (pdwStatus) *pdwStatus = res;
-    return res;
+    return FALSE;
 }
