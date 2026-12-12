@@ -102,7 +102,7 @@ BthUsbConfigure(
     if (!Config)
         return STATUS_INSUFFICIENT_RESOURCES;
     Status = BthUsbGetDescriptor(Dev, USB_CONFIGURATION_DESCRIPTOR_TYPE, Config, Header.wTotalLength, &Returned);
-    if (!NT_SUCCESS(Status) || Returned != Header.wTotalLength)
+    if (!NT_SUCCESS(Status) || Returned != Header.wTotalLength || Config->wTotalLength != Header.wTotalLength)
     {
         ExFreePoolWithTag(Config, BTHUSB_TAG);
         return NT_SUCCESS(Status) ? STATUS_DEVICE_DATA_ERROR : Status;
