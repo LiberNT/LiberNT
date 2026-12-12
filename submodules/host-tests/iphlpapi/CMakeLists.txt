@@ -22,3 +22,5 @@ endfunction()
 
 iphlpapi_function_test(interface_snapshot dll/win32/iphlpapi/ifenum_reactos.c
                        "typedef struct _INTERFACE_SNAPSHOT" "InterfaceIndexTable *getInterfaceIndexTable(void) {")
+iphlpapi_function_test(interface_set dll/win32/iphlpapi/ifenum_reactos.c
+                       "static NTSTATUS getInterfaceInfoSet(" "typedef struct _INTERFACE_SNAPSHOT")

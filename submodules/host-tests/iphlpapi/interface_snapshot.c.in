@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test that per-index interface lookups share one TDI interface walk per snapshot
+ * PURPOSE:     Test that per-index interface lookups share one TDI interface walk per snapshot and query only their
+ *              own interface outside one
  * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
  */
 #undef NDEBUG
@@ -23,6 +24,10 @@ enum { FALSE, TRUE };
 #define TLS_OUT_OF_INDEXES ((DWORD)0xFFFFFFFF)
 #define HEAP_ZERO_MEMORY 8
 #define INADDR_ANY 0
+#define IF_ENTITY 0x200
+#define CL_NL_ENTITY 0x301
+#define CO_TL_ENTITY 0x400
+#define CL_TL_ENTITY 0x401
 
 typedef struct { DWORD tei_entity, tei_instance; } TDIEntityID;
 typedef struct
@@ -48,8 +53,8 @@ typedef struct
 } InterfaceIndexTable;
 
 static int Outstanding, TlsSlots;
-static unsigned InfoSetCalls, TcpOpens, TcpCloses;
-static NTSTATUS InfoSetStatus = STATUS_SUCCESS;
+static unsigned InfoSetCalls, TcpOpens, TcpCloses, EntityListCalls, MibCalls, AddrCalls;
+static NTSTATUS InfoSetStatus = STATUS_SUCCESS, EntityListStatus = STATUS_SUCCESS;
 static void *TlsValue;
 
 #define GetProcessHeap() NULL
@@ -117,11 +122,22 @@ static void closeTcpFile(HANDLE file)
     assert(file == (HANDLE)0x10);
     TcpCloses++;
 }
+static const TDIEntityID Entities[] =
+{
+    { IF_ENTITY, 0 }, { CL_NL_ENTITY, 0 }, { IF_ENTITY, 1 }, { CL_NL_ENTITY, 1 }, { IF_ENTITY, 2 },
+    { CL_NL_ENTITY, 2 }, { CL_TL_ENTITY, 0 }, { CO_TL_ENTITY, 0 }, { CL_TL_ENTITY, 1 },
+};
+static const DWORD InstanceIndex[] = { 1, 7, 9 };
+
 static NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, PDWORD count)
 {
-    (void)file;
-    *set = HeapAlloc(NULL, HEAP_ZERO_MEMORY, sizeof(TDIEntityID));
-    *count = 1;
+    assert(file == (HANDLE)0x10);
+    EntityListCalls++;
+    if (!NT_SUCCESS(EntityListStatus))
+        return EntityListStatus;
+    *set = HeapAlloc(NULL, 0, sizeof(Entities));
+    memcpy(*set, Entities, sizeof(Entities));
+    *count = sizeof(Entities) / sizeof(Entities[0]);
     return STATUS_SUCCESS;
 }
 static void tdiFreeThingSet(PVOID things)
@@ -130,8 +146,12 @@ static void tdiFreeThingSet(PVOID things)
 }
 static BOOL isInterface(TDIEntityID *entity)
 {
-    (void)entity;
-    return TRUE;
+    return entity->tei_entity == IF_ENTITY;
+}
+static BOOL isIpEntity(HANDLE file, TDIEntityID *entity)
+{
+    (void)file;
+    return entity->tei_entity == CL_NL_ENTITY;
 }
 static BOOL isLoopback(HANDLE file, TDIEntityID *entity)
 {
@@ -149,6 +169,39 @@ static void SetEntry(IFInfo *info, DWORD index, DWORD type, DWORD mtu, const cha
     info->if_info.ent.if_descrlen = (DWORD)strlen(description);
     memcpy(info->if_info.ent.if_descr, description, strlen(description));
     info->ip_addr.iae_addr = 0x0100000a + (index << 24);
+    info->ip_addr.iae_index = index;
+}
+
+static void SetEntryForInstance(IFInfo *info, DWORD instance)
+{
+    static const char *const Names[] = { "loopback", "ethernet", "wireless" };
+    static const DWORD Types[] = { 24, 6, 71 }, Mtus[] = { 1500, 1500, 1400 };
+
+    SetEntry(info, InstanceIndex[instance], Types[instance], Mtus[instance], Names[instance]);
+}
+
+static NTSTATUS tdiGetMibForIfEntity(HANDLE file, TDIEntityID *entity, IFEntrySafelySized *entry)
+{
+    IFInfo info;
+
+    assert(file == (HANDLE)0x10 && entity->tei_entity == IF_ENTITY && entity->tei_instance < 3);
+    MibCalls++;
+    SetEntryForInstance(&info, entity->tei_instance);
+    *entry = info.if_info;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS tdiGetIpAddrsForIpEntity(HANDLE file, TDIEntityID *entity, IPAddrEntry **addrs, PDWORD count)
+{
+    IFInfo info;
+
+    assert(file == (HANDLE)0x10 && entity->tei_entity == CL_NL_ENTITY && entity->tei_instance < 3);
+    AddrCalls++;
+    SetEntryForInstance(&info, entity->tei_instance);
+    *addrs = HeapAlloc(NULL, 0, sizeof(**addrs));
+    **addrs = info.ip_addr;
+    *count = 1;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS getInterfaceInfoSet(HANDLE file, IFInfo **set, PDWORD count)
@@ -160,9 +213,9 @@ static NTSTATUS getInterfaceInfoSet(HANDLE file, IFInfo **set, PDWORD count)
     if (!NT_SUCCESS(InfoSetStatus))
         return InfoSetStatus;
     info = HeapAlloc(NULL, 0, 3 * sizeof(*info));
-    SetEntry(&info[0], 1, 24, 1500, "loopback");
-    SetEntry(&info[1], 7, 6, 1500, "ethernet");
-    SetEntry(&info[2], 9, 71, 1400, "wireless");
+    SetEntryForInstance(&info[0], 0);
+    SetEntryForInstance(&info[1], 1);
+    SetEntryForInstance(&info[2], 2);
     *set = info;
     *count = 3;
     return STATUS_SUCCESS;
@@ -190,7 +243,14 @@ int main(void)
     DWORD index;
 
     assert(MtuOf(7) == 1500 && MtuOf(9) == 1400 && MtuOf(5) == 0);
-    assert(InfoSetCalls == 3 && Outstanding == 0);
+    assert(InfoSetCalls == 0 && Outstanding == 0);
+    assert(EntityListCalls == 3);
+    assert(MibCalls == 2 + 3 + 3);
+    assert(AddrCalls == 2 + 3);
+
+    EntityListStatus = STATUS_UNSUCCESSFUL;
+    assert(MtuOf(7) == 0 && Outstanding == 0);
+    EntityListStatus = STATUS_SUCCESS;
 
     InfoSetCalls = 0;
     enterInterfaceSnapshot();
@@ -213,7 +273,7 @@ int main(void)
     leaveInterfaceSnapshot();
     assert(TlsValue == NULL && Outstanding == 0);
 
-    assert(MtuOf(9) == 1400 && InfoSetCalls == 2);
+    assert(MtuOf(9) == 1400 && InfoSetCalls == 1);
 
     InfoSetCalls = 0;
     InfoSetStatus = STATUS_UNSUCCESSFUL;
@@ -227,7 +287,7 @@ int main(void)
 
     InfoSetStatus = STATUS_SUCCESS;
     leaveInterfaceSnapshot();
-    assert(TlsValue == NULL && MtuOf(7) == 1500 && InfoSetCalls == 2);
+    assert(TlsValue == NULL && MtuOf(7) == 1500 && InfoSetCalls == 1);
 
     assert(TcpOpens == TcpCloses);
     freeInterfaceSnapshotTls();
