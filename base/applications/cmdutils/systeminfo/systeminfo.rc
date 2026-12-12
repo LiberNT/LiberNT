@@ -1,0 +1,41 @@
+#include <windef.h>
+#include <winuser.h>
+#include "resource.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_HOST_NAME           "Host Name"
+    IDS_OS_NAME             "OS Name"
+    IDS_OS_VERSION          "OS Version"
+    IDS_REGISTERED_OWNER    "Registered Owner"
+    IDS_ORGANIZATION        "Registered Organization"
+    IDS_PRODUCT_ID          "Product ID"
+    IDS_INSTALL_DATE        "Original Install Date"
+    IDS_BOOT_TIME           "System Boot Time"
+    IDS_SYSTEM_VENDOR       "System Manufacturer"
+    IDS_SYSTEM_MODEL        "System Model"
+    IDS_SYSTEM_TYPE         "System Type"
+    IDS_PROCESSORS          "Processor(s)"
+    IDS_BIOS_VERSION        "BIOS Version"
+    IDS_WINDOWS_DIRECTORY   "Windows Directory"
+    IDS_SYSTEM_DIRECTORY    "System Directory"
+    IDS_SYSTEM_LOCALE       "System Locale"
+    IDS_INPUT_LOCALE        "Input Locale"
+    IDS_TIME_ZONE           "Time Zone"
+    IDS_PHYSICAL_TOTAL      "Total Physical Memory"
+    IDS_PHYSICAL_AVAILABLE  "Available Physical Memory"
+    IDS_COMMIT_LIMIT        "Virtual Memory: Max Size"
+    IDS_COMMIT_AVAILABLE    "Virtual Memory: Available"
+    IDS_COMMIT_IN_USE       "Virtual Memory: In Use"
+    IDS_PAGE_FILES          "Page File Location(s)"
+    IDS_NETWORK_ADAPTERS    "Network Card(s)"
+
+    IDS_USAGE               "SYSTEMINFO [/S system [/U username [/P [password]]]] [/FO format] [/NH]\r\n\r\nDisplays configuration and memory information about the local computer.\r\nThe /NH option suppresses headers in TABLE and CSV formats.\r\n"
+    IDS_BAD_ARGUMENT        "ERROR: Invalid syntax.\r\n"
+    IDS_LIST_HEADER         "ERROR: Invalid syntax. /NH option is allowed only for ""TABLE"" and ""CSV"" formats.\r\n"
+    IDS_USAGE_HINT          "Type ""SYSTEMINFO /?"" for usage.\r\n"
+    IDS_BAD_FORMAT          "ERROR: Invalid syntax. '%ls' value is not allowed for '/FO' option.\r\n"
+    IDS_NOT_AVAILABLE       "N/A"
+END
