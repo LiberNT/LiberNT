@@ -25,6 +25,10 @@ extern void func_stdio_file_reopen(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_stdio_stream_state(void);
+extern void func_tempname_mktemp(void);
+extern void func_tempname_wmktemp(void);
+extern void func_tempname_tempnam(void);
+extern void func_tempname_tmpnam(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -41,6 +45,9 @@ extern void func_fenv_flags(void);
 extern void func_fenv_update(void);
 extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
+extern void func_startup_command_line(void);
+extern void func_startup_argv_config(void);
+extern void func_startup_environment(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -388,6 +395,9 @@ const struct test winetest_testlist[] =
     { "fenv_update", func_fenv_update },
     { "fenv_rounding", func_fenv_rounding },
     { "math_edge", func_math_edge },
+    { "startup_command_line", func_startup_command_line },
+    { "startup_argv_config", func_startup_argv_config },
+    { "startup_environment", func_startup_environment },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
@@ -743,6 +753,10 @@ const struct test winetest_testlist[] =
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
     { "stdio_stream_state", func_stdio_stream_state },
+    { "tempname_mktemp", func_tempname_mktemp },
+    { "tempname_wmktemp", func_tempname_wmktemp },
+    { "tempname_tempnam", func_tempname_tempnam },
+    { "tempname_tmpnam", func_tempname_tmpnam },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },

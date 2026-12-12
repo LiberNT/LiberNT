@@ -1263,6 +1263,7 @@ IntCompositionUpdateCursorSuppression(_In_ BOOL Composed)
     PSYSTEM_CURSORINFO CurInfo;
     LONG Suppress = Composed ? 1 : 0;
 
+    ASSERT(UserIsEnteredExclusive());
     if (g_DwmPointerComposed == Composed)
         return;
     g_DwmPointerComposed = Composed;
@@ -1284,7 +1285,8 @@ IntCompositionUpdateCursorSuppression(_In_ BOOL Composed)
 
     hdcScreen = IntGetScreenDC();
     CurInfo = IntGetSysCursorInfo();
-    if (hdcScreen != NULL && CurInfo != NULL && CurInfo->CurrentCursorObject != NULL)
+    if (hdcScreen != NULL && CurInfo != NULL && CurInfo->CurrentCursorObject != NULL &&
+        CurInfo->ShowingCursor >= 0)
         IntSetPointerShape(hdcScreen, CurInfo->CurrentCursorObject);
 }
 
