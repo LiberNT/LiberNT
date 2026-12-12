@@ -153,6 +153,26 @@ static void TraceFormat(int TraceFd, const char *Format, ...)
     _write(TraceFd, Text, (unsigned int)Length);
 }
 
+static size_t WriteTraceEnvironmentEntry(wchar_t *Destination, const char *TracePath, int PathChars)
+{
+    static const wchar_t TracePrefix[] = L"UCRTBASE_LOCKFILE_TRACE=";
+    const size_t TracePrefixLength = sizeof(TracePrefix) / sizeof(TracePrefix[0]) - 1;
+
+    memcpy(Destination, TracePrefix, TracePrefixLength * sizeof(*Destination));
+    MultiByteToWideChar(CP_ACP, 0, TracePath, -1, Destination + TracePrefixLength, PathChars);
+    return TracePrefixLength + (size_t)PathChars;
+}
+
+static int CompareEntryWithTraceName(const wchar_t *Entry)
+{
+    static const wchar_t TraceName[] = L"UCRTBASE_LOCKFILE_TRACE";
+    const size_t TraceNameLength = sizeof(TraceName) / sizeof(TraceName[0]) - 1;
+    const wchar_t *Equals = wcschr(Entry, L'=');
+    size_t EntryLength = Equals ? (size_t)(Equals - Entry) : wcslen(Entry);
+
+    return CompareStringOrdinal(Entry, (int)EntryLength, TraceName, (int)TraceNameLength, TRUE);
+}
+
 static wchar_t *BuildChildEnvironment(const char *TracePath)
 {
     static const wchar_t TracePrefix[] = L"UCRTBASE_LOCKFILE_TRACE=";
@@ -164,6 +184,7 @@ static wchar_t *BuildChildEnvironment(const char *TracePath)
     size_t Offset = 0;
     size_t Length;
     int PathChars;
+    int TraceInserted = 0;
 
     Original = GetEnvironmentStringsW();
     if (!Original)
@@ -190,15 +211,18 @@ static wchar_t *BuildChildEnvironment(const char *TracePath)
         {
             if (_wcsnicmp(Cursor, TracePrefix, TracePrefixLength) != 0)
             {
+                if (!TraceInserted && CompareEntryWithTraceName(Cursor) == CSTR_GREATER_THAN)
+                {
+                    Offset += WriteTraceEnvironmentEntry(Block + Offset, TracePath, PathChars);
+                    TraceInserted = 1;
+                }
                 Length = wcslen(Cursor) + 1;
                 memcpy(Block + Offset, Cursor, Length * sizeof(*Block));
                 Offset += Length;
             }
         }
-        memcpy(Block + Offset, TracePrefix, TracePrefixLength * sizeof(*Block));
-        Offset += TracePrefixLength;
-        MultiByteToWideChar(CP_ACP, 0, TracePath, -1, Block + Offset, PathChars);
-        Offset += (size_t)PathChars;
+        if (!TraceInserted)
+            Offset += WriteTraceEnvironmentEntry(Block + Offset, TracePath, PathChars);
         Block[Offset] = L'\0';
     }
 
