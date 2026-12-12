@@ -217,11 +217,24 @@ std::wstring TemporaryDirectory()
     return value;
 }
 
+std::wstring ExtendedPath(const std::wstring &path)
+{
+    if (path.compare(0, 4, L"\\\\?\\") == 0 || path.compare(0, 4, L"\\\\.\\") == 0)
+        return path;
+    std::wstring normalized(path);
+    std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
+    if (normalized.size() >= 3 && normalized[1] == L':' && normalized[2] == L'\\')
+        return L"\\\\?\\" + normalized;
+    if (normalized.compare(0, 2, L"\\\\") == 0)
+        return L"\\\\?\\UNC\\" + normalized.substr(2);
+    return path;
+}
+
 Status EnsureDirectory(const std::wstring &path)
 {
     if (path.empty())
         return Status::Ok();
-    const DWORD attributes = GetFileAttributesW(path.c_str());
+    const DWORD attributes = GetFileAttributesW(ExtendedPath(path).c_str());
     if (attributes != INVALID_FILE_ATTRIBUTES)
         return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? Status::Ok() : Status::Fail(ERROR_ALREADY_EXISTS, "path exists but is not a directory");
 
@@ -232,7 +245,7 @@ Status EnsureDirectory(const std::wstring &path)
         if (!status)
             return status;
     }
-    if (CreateDirectoryW(path.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS)
+    if (CreateDirectoryW(ExtendedPath(path).c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS)
         return Status::Ok();
     const DWORD error = GetLastError();
     return Status::Fail(error, "cannot create directory: " + WindowsErrorMessage(error));
@@ -359,11 +372,11 @@ Status WriteFileBytes(const std::wstring &path, const std::vector<uint8_t> &byte
     Status status = EnsureDirectory(ParentPath(path));
     if (!status)
         return status;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = CreateFileW(ExtendedPath(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
     {
         const DWORD error = GetLastError();
-        return Status::Fail(error, "cannot create file: " + WindowsErrorMessage(error));
+        return Status::Fail(error, "cannot create file " + Utf8FromWide(path) + ": " + WindowsErrorMessage(error));
     }
     std::size_t offset = 0;
     while (offset < bytes.size())
