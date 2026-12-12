@@ -719,10 +719,10 @@ const MUI_LANGUAGE MUILanguageList[] =
     {L"0000044F", 0, 1, 2, L"Sanskrit", 113, saINLayouts},
 #endif
 #ifdef LANGUAGE_SR_SP
-    {L"00000C1A", 1251, 855, 10007, L"Serbian (Cyrillic)", 271, srSPLayouts},
+    {L"00000C1A", 1251, 855, 10007, L"Serbian (Cyrillic)", 271, srSPCyrillicLayouts},
 #endif
 #ifdef LANGUAGE_SR_SP
-    {L"0000081A", 1250, 852, 10029, L"Serbian (Latin)", 271, srSPLayouts},
+    {L"0000081A", 1250, 852, 10029, L"Serbian (Latin)", 271, srSPLatinLayouts},
 #endif
 #ifdef LANGUAGE_SK_SK
     {L"0000041B", 1250, 852, 10029, L"Slovak", 143, skSKLayouts},
