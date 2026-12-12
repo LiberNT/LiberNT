@@ -26,6 +26,7 @@ list(APPEND SOURCE
     EnumerateTraceGuidsEx.c
     LsaLookupPolicy.c
     LsaPipeSecurity.c
+    LsaPolicyAccess.c
     SechostExports.c
     WmiInstanceName.c
     ServiceDynamic.c

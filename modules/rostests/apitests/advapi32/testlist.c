@@ -76,6 +76,7 @@ extern void func_ServiceDisplay(void);
 extern void func_LsaLookupPolicy(void);
 extern void func_LsaPipeSecurity(void);
 extern void func_LsaPipeSecurityChild(void);
+extern void func_LsaPolicyAccess(void);
 extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
@@ -176,6 +177,7 @@ const struct test winetest_testlist[] =
     { "LsaLookupPolicy", func_LsaLookupPolicy },
     { "LsaPipeSecurity", func_LsaPipeSecurity },
     { "LsaPipeSecurityChild", func_LsaPipeSecurityChild },
+    { "LsaPolicyAccess", func_LsaPolicyAccess },
     { "SechostExports", func_SechostExports },
     { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
