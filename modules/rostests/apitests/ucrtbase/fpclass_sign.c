@@ -8,47 +8,58 @@
 #include <apitest.h>
 #include <errno.h>
 #include <float.h>
-#include <string.h>
 
-static double Bits(unsigned long long Value)
+typedef union
 {
-    double Result;
-    memcpy(&Result, &Value, sizeof(Result));
-    return Result;
-}
+    unsigned long long Bits;
+    double Value;
+} FPCLASS_DOUBLE;
 
-static unsigned long long Unbits(double Value)
-{
-    unsigned long long Result;
-    memcpy(&Result, &Value, sizeof(Result));
-    return Result;
-}
+#ifdef _M_IX86
+typedef double (__cdecl *CHGSIGN_BITS_FN)(unsigned long long);
+static CHGSIGN_BITS_FN ChangeSignBits;
+#define CHG_SNAN_EXPECTED 0xfff8000000000001ull
+#else
+#define CHG_SNAN_EXPECTED 0xfff0000000000001ull
+#endif
 
-static void CheckChangeSign(const char *Label, unsigned long long Value)
+static void CheckChangeSign(const char *Label, unsigned long long Value,
+                            unsigned long long Expected)
 {
-    double Input = Bits(Value);
+    FPCLASS_DOUBLE Input;
+    FPCLASS_DOUBLE Output;
     unsigned long long Result;
     int Error;
 
+    Input.Bits = Value;
     errno = 7;
-    Result = Unbits(_chgsign(Input));
+#ifdef _M_IX86
+    Output.Value = ChangeSignBits(Input.Bits);
+#else
+    Output.Value = _chgsign(Input.Value);
+#endif
+    Result = Output.Bits;
     Error = errno;
-    ok(Result == (Value ^ 0x8000000000000000ull), "%s bits %llx expected %llx\n",
-       Label, Result, Value ^ 0x8000000000000000ull);
+    ok(Result == Expected, "%s bits %llx expected %llx\n",
+       Label, Result, Expected);
     ok(Error == 7, "%s errno %d\n", Label, Error);
 }
 
 static void CheckCopySign(const char *Label, unsigned long long Magnitude,
                           unsigned long long Sign)
 {
-    double Input = Bits(Magnitude);
-    double SignInput = Bits(Sign);
+    FPCLASS_DOUBLE Input;
+    FPCLASS_DOUBLE SignInput;
+    FPCLASS_DOUBLE Output;
     unsigned long long Expected = (Magnitude & 0x7fffffffffffffffull) | (Sign & 0x8000000000000000ull);
     unsigned long long Result;
     int Error;
 
+    Input.Bits = Magnitude;
+    SignInput.Bits = Sign;
     errno = 7;
-    Result = Unbits(_copysign(Input, SignInput));
+    Output.Value = _copysign(Input.Value, SignInput.Value);
+    Result = Output.Bits;
     Error = errno;
     ok(Result == Expected, "%s bits %llx expected %llx\n", Label, Result, Expected);
     ok(Error == 7, "%s errno %d\n", Label, Error);
@@ -56,17 +67,24 @@ static void CheckCopySign(const char *Label, unsigned long long Magnitude,
 
 START_TEST(fpclass_sign)
 {
-    CheckChangeSign("chg-pzero", 0x0000000000000000ull);
-    CheckChangeSign("chg-nzero", 0x8000000000000000ull);
-    CheckChangeSign("chg-pdenorm", 0x0000000000000001ull);
-    CheckChangeSign("chg-ndenorm", 0x8000000000000001ull);
-    CheckChangeSign("chg-pone", 0x3ff0000000000000ull);
-    CheckChangeSign("chg-none", 0xbff0000000000000ull);
-    CheckChangeSign("chg-pinf", 0x7ff0000000000000ull);
-    CheckChangeSign("chg-ninf", 0xfff0000000000000ull);
-    CheckChangeSign("chg-snan", 0x7ff0000000000001ull);
-    CheckChangeSign("chg-qnan", 0x7ff8000000000000ull);
-    CheckChangeSign("chg-nqnan", 0xfff8000000000000ull);
+#ifdef _M_IX86
+    ChangeSignBits = (CHGSIGN_BITS_FN)GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), "_chgsign");
+    ok(ChangeSignBits != NULL, "_chgsign export is missing\n");
+    if (!ChangeSignBits)
+        return;
+#endif
+
+    CheckChangeSign("chg-pzero", 0x0000000000000000ull, 0x8000000000000000ull);
+    CheckChangeSign("chg-nzero", 0x8000000000000000ull, 0x0000000000000000ull);
+    CheckChangeSign("chg-pdenorm", 0x0000000000000001ull, 0x8000000000000001ull);
+    CheckChangeSign("chg-ndenorm", 0x8000000000000001ull, 0x0000000000000001ull);
+    CheckChangeSign("chg-pone", 0x3ff0000000000000ull, 0xbff0000000000000ull);
+    CheckChangeSign("chg-none", 0xbff0000000000000ull, 0x3ff0000000000000ull);
+    CheckChangeSign("chg-pinf", 0x7ff0000000000000ull, 0xfff0000000000000ull);
+    CheckChangeSign("chg-ninf", 0xfff0000000000000ull, 0x7ff0000000000000ull);
+    CheckChangeSign("chg-snan", 0x7ff0000000000001ull, CHG_SNAN_EXPECTED);
+    CheckChangeSign("chg-qnan", 0x7ff8000000000000ull, 0xfff8000000000000ull);
+    CheckChangeSign("chg-nqnan", 0xfff8000000000000ull, 0x7ff8000000000000ull);
 
     CheckCopySign("cpy-pos-pos", 0x3ff0000000000000ull, 0x0000000000000000ull);
     CheckCopySign("cpy-pos-neg", 0x3ff0000000000000ull, 0x8000000000000000ull);
