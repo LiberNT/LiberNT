@@ -102,6 +102,7 @@ START_TEST(fltcvt_ecvt)
         const char *Expected = Cases[i].Expected;
         int DecimalPoint = -999;
         int Sign = -999;
+        int Error;
         char *Result;
 
         if (!Expected)
@@ -112,10 +113,11 @@ START_TEST(fltcvt_ecvt)
 
         errno = 0;
         Result = p_ecvt(Cases[i].Value, Cases[i].Digits, &DecimalPoint, &Sign);
+        Error = errno;
         ok(Result != NULL && strcmp(Result, Expected) == 0 &&
-           DecimalPoint == Cases[i].DecimalPoint && Sign == Cases[i].Sign && errno == 0,
+           DecimalPoint == Cases[i].DecimalPoint && Sign == Cases[i].Sign && Error == 0,
            "case %u result <%s> decpt %d sign %d errno %d, expected <%s> decpt %d sign %d\n",
-           i + 1, Result ? Result : "<null>", DecimalPoint, Sign, errno,
+           i + 1, Result ? Result : "<null>", DecimalPoint, Sign, Error,
            Expected, Cases[i].DecimalPoint, Cases[i].Sign);
     }
 }
