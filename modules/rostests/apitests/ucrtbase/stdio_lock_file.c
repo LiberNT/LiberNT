@@ -21,7 +21,7 @@ typedef struct _LOCK_THREAD_DATA
     FILE *Stream;
     HANDLE Started;
     HANDLE Contend;
-    HANDLE AtAcquire;
+    HANDLE BeforeAcquire;
     HANDLE Acquired;
     HANDLE AllowUnlock;
     HANDLE Released;
@@ -40,7 +40,7 @@ static const char ExpectedChildTrace[] =
     "nolock:120:0:7:7\n"
     "thread-create:ok\n"
     "thread-start:0\n"
-    "acquire-call:0\n"
+    "before-acquire:0\n"
     "contention-timing:258\n"
     "acquired:0:7:7\n"
     "released:0\n"
@@ -85,6 +85,51 @@ static void TraceFormat(int TraceFd, const char *Format, ...)
     _write(TraceFd, Text, (unsigned int)Length);
 }
 
+static char *BuildChildEnvironment(const char *TracePath)
+{
+    static const char TracePrefix[] = "UCRTBASE_LOCKFILE_TRACE=";
+    char *Original;
+    char *Block = NULL;
+    const char *Cursor;
+    size_t Total = 1;
+    size_t Offset = 0;
+    size_t Length;
+
+    Original = GetEnvironmentStringsA();
+    if (!Original)
+        return NULL;
+
+    for (Cursor = Original; *Cursor; Cursor += strlen(Cursor) + 1)
+    {
+        if (_strnicmp(Cursor, TracePrefix, sizeof(TracePrefix) - 1) != 0)
+            Total += strlen(Cursor) + 1;
+    }
+    Total += sizeof(TracePrefix) - 1 + strlen(TracePath) + 1;
+
+    Block = malloc(Total);
+    if (Block)
+    {
+        for (Cursor = Original; *Cursor; Cursor += strlen(Cursor) + 1)
+        {
+            if (_strnicmp(Cursor, TracePrefix, sizeof(TracePrefix) - 1) != 0)
+            {
+                Length = strlen(Cursor) + 1;
+                memcpy(Block + Offset, Cursor, Length);
+                Offset += Length;
+            }
+        }
+        memcpy(Block + Offset, TracePrefix, sizeof(TracePrefix) - 1);
+        Offset += sizeof(TracePrefix) - 1;
+        Length = strlen(TracePath) + 1;
+        memcpy(Block + Offset, TracePath, Length);
+        Offset += Length;
+        Block[Offset] = '\0';
+    }
+
+    FreeEnvironmentStringsA(Original);
+    return Block;
+}
+
 static DWORD WINAPI LockThreadProc(LPVOID Parameter)
 {
     LOCK_THREAD_DATA *Data = Parameter;
@@ -97,7 +142,7 @@ static DWORD WINAPI LockThreadProc(LPVOID Parameter)
     }
 
     ResetState();
-    SetEvent(Data->AtAcquire);
+    SetEvent(Data->BeforeAcquire);
     _lock_file(Data->Stream);
     Data->AcquireErrno = errno;
     Data->AcquireDosError = DosError();
@@ -114,8 +159,8 @@ static void CloseFixtureEvents(LOCK_THREAD_DATA *Data)
         CloseHandle(Data->Started);
     if (Data->Contend)
         CloseHandle(Data->Contend);
-    if (Data->AtAcquire)
-        CloseHandle(Data->AtAcquire);
+    if (Data->BeforeAcquire)
+        CloseHandle(Data->BeforeAcquire);
     if (Data->Acquired)
         CloseHandle(Data->Acquired);
     if (Data->AllowUnlock)
@@ -156,11 +201,11 @@ static void RunLockFileChild(const char *TracePath)
 
     Data->Started = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->Contend = CreateEventA(NULL, TRUE, FALSE, NULL);
-    Data->AtAcquire = CreateEventA(NULL, TRUE, FALSE, NULL);
+    Data->BeforeAcquire = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->Acquired = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->AllowUnlock = CreateEventA(NULL, TRUE, FALSE, NULL);
     Data->Released = CreateEventA(NULL, TRUE, FALSE, NULL);
-    EventsOk = Data->Started != NULL && Data->Contend != NULL && Data->AtAcquire != NULL &&
+    EventsOk = Data->Started != NULL && Data->Contend != NULL && Data->BeforeAcquire != NULL &&
                Data->Acquired != NULL && Data->AllowUnlock != NULL && Data->Released != NULL;
     TraceFormat(TraceFd, "events:%s\n", EventsOk ? "ok" : "bad");
     if (!EventsOk)
@@ -194,8 +239,8 @@ static void RunLockFileChild(const char *TracePath)
         goto Done;
 
     SetEvent(Data->Contend);
-    Wait = WaitForSingleObject(Data->AtAcquire, 5000);
-    TraceFormat(TraceFd, "acquire-call:%lu\n", Wait);
+    Wait = WaitForSingleObject(Data->BeforeAcquire, 5000);
+    TraceFormat(TraceFd, "before-acquire:%lu\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         goto Done;
 
@@ -282,8 +327,8 @@ static void RunLockFileCase(void)
 {
     char ExePath[MAX_PATH];
     char CommandLine[MAX_PATH * 2];
-    char TraceVar[MAX_PATH + 64];
     char TracePath[MAX_PATH];
+    char *ChildEnvironment;
     char Trace[4096] = { 0 };
     STARTUPINFOA Startup;
     PROCESS_INFORMATION Process;
@@ -292,6 +337,7 @@ static void RunLockFileCase(void)
     DWORD Length;
     DWORD Wait = WAIT_FAILED;
     DWORD ExitCode = 1;
+    unsigned int Attempt;
     int TraceFd;
     int TraceLength;
     int ChildFailed = TRUE;
@@ -303,11 +349,29 @@ static void RunLockFileCase(void)
     if (Length == 0 || Length >= ARRAY_SIZE(ExePath))
         return;
 
-    GetTempPathA(ARRAY_SIZE(TracePath), TracePath);
-    Length = (DWORD)strlen(TracePath);
-    snprintf(TracePath + Length, ARRAY_SIZE(TracePath) - Length,
-             "ucrtbase-lockfile-%lu.trace", GetCurrentProcessId());
-    _unlink(TracePath);
+    Length = GetTempPathA(ARRAY_SIZE(TracePath), TracePath);
+    ok(Length != 0 && Length < ARRAY_SIZE(TracePath),
+       "lock child: temporary path length %lu\n", Length);
+    if (Length == 0 || Length >= ARRAY_SIZE(TracePath))
+        return;
+
+    TraceFd = -1;
+    for (Attempt = 0; Attempt < 16 && TraceFd < 0; ++Attempt)
+    {
+        int Needed = snprintf(TracePath + Length, ARRAY_SIZE(TracePath) - Length,
+                              "ucrtbase-lockfile-%lu-%lu-%u.trace",
+                              GetCurrentProcessId(), GetTickCount(), Attempt);
+        ok(Needed >= 0 && Length + (DWORD)Needed < ARRAY_SIZE(TracePath),
+           "lock child: trace path length %d after temporary length %lu\n", Needed, Length);
+        if (Needed < 0 || Length + (DWORD)Needed >= ARRAY_SIZE(TracePath))
+            return;
+        TraceFd = _open(TracePath, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                        _S_IREAD | _S_IWRITE);
+    }
+    ok(TraceFd >= 0, "lock child: exclusive trace creation failed\n");
+    if (TraceFd < 0)
+        return;
+    _close(TraceFd);
 
     memset(&Security, 0, sizeof(Security));
     Security.nLength = sizeof(Security);
@@ -317,7 +381,10 @@ static void RunLockFileCase(void)
     ok(NullHandle != INVALID_HANDLE_VALUE,
        "lock child: NUL redirection handle open failed\n");
     if (NullHandle == INVALID_HANDLE_VALUE)
+    {
+        _unlink(TracePath);
         return;
+    }
 
     memset(&Startup, 0, sizeof(Startup));
     Startup.cb = sizeof(Startup);
@@ -327,14 +394,23 @@ static void RunLockFileCase(void)
     Startup.hStdError = NullHandle;
     memset(&Process, 0, sizeof(Process));
     snprintf(CommandLine, sizeof(CommandLine), "\"%s\" stdio_lock_file_child", ExePath);
-    snprintf(TraceVar, sizeof(TraceVar), "UCRTBASE_LOCKFILE_TRACE=%s", TracePath);
-    _putenv(TraceVar);
-    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
-    SetEnvironmentVariableA("UCRTBASE_LOCKFILE_TRACE", NULL);
+    ChildEnvironment = BuildChildEnvironment(TracePath);
+    ok(ChildEnvironment != NULL, "lock child: environment block creation failed\n");
+    if (!ChildEnvironment)
+    {
+        CloseHandle(NullHandle);
+        _unlink(TracePath);
+        return;
+    }
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, ChildEnvironment, NULL, &Startup, &Process);
+    free(ChildEnvironment);
     CloseHandle(NullHandle);
     ok(Created, "lock child: CreateProcess failed\n");
     if (!Created)
+    {
+        _unlink(TracePath);
         return;
+    }
 
     Wait = WaitForSingleObject(Process.hProcess, 15000);
     ok(Wait == WAIT_OBJECT_0,
