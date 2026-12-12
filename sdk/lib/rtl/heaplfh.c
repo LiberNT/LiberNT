@@ -193,6 +193,17 @@ RtlpLfhSetSlotOffset(PRTLP_LFH_USER_BLOCK Block, PHEAP_ENTRY Entry)
 }
 
 static
+BOOLEAN
+RtlpLfhSlotOffsetIsValid(PRTLP_LFH_USER_BLOCK Block, PHEAP_ENTRY Entry)
+{
+    ULONG Offset = (ULONG)(((PUCHAR)Entry - (PUCHAR)Block) >> HEAP_ENTRY_SHIFT);
+
+    return Entry->SegmentOffset == HEAP_LFH_INDEX &&
+           Entry->Size == (USHORT)Offset &&
+           Entry->PreviousSize == (USHORT)(Offset >> 16);
+}
+
+static
 ULONG
 RtlpLfhFreeCount(LONG State)
 {
@@ -560,6 +571,11 @@ RtlpLfhCreateUserBlock(PHEAP Heap, ULONG Bucket, SIZE_T SlotSize)
         RtlpLfhSetSlotOffset(Block, Entry);
     }
 
+    /* The reserved boundary entry makes final-slot overflows corrupt validatable metadata. */
+    Entry = RtlpLfhSlotEntry(Block, Count);
+    RtlZeroMemory(Entry, sizeof(HEAP_ENTRY));
+    RtlpLfhSetSlotOffset(Block, Entry);
+
     Block->Signature = RTLP_LFH_BLOCK_SIGNATURE;
     return Block;
 }
@@ -575,6 +591,11 @@ RtlpLfhPopSlot(PRTLP_LFH_USER_BLOCK Block, SIZE_T Size, ULONG Flags, PULONG Coll
         return NULL;
 
     Entry = RtlpLfhSlotEntry(Block, RtlpLfhClaimSlot(Block, Cursor, Free, Collisions));
+    if (!RtlpLfhSlotOffsetIsValid(Block, Entry))
+    {
+        RtlpReportHeapCorruption(Block->Heap, Entry);
+        return NULL;
+    }
     ASSERT(RtlpLfhUsableSize(Block) >= Size + RtlpLfhExtraSize(Flags));
     ASSERT(RtlpLfhUsableSize(Block) - Size <= MAXUCHAR);
     if (Flags & HEAP_SETTABLE_USER_VALUE)
@@ -812,6 +833,16 @@ RtlpLfhFree(PVOID Ptr, PRTLP_LFH_SLOT Slot)
     ULONG Free;
 
     ASSERT(Index < Block->SlotCount);
+    if (!RtlpLfhSlotOffsetIsValid(Block, Entry))
+    {
+        RtlpReportHeapCorruption(Block->Heap, Entry);
+        return FALSE;
+    }
+    if (!RtlpLfhSlotOffsetIsValid(Block, RtlpLfhSlotEntry(Block, Index + 1)))
+    {
+        RtlpReportHeapCorruption(Block->Heap, RtlpLfhSlotEntry(Block, Index + 1));
+        return FALSE;
+    }
     if (!RtlpLfhReleaseEntry(Entry) ||
         !InterlockedBitTestAndReset(&Block->BusyBitmap[Index / 32], (LONG)(Index % 32)))
     {

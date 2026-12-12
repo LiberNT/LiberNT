@@ -510,6 +510,9 @@ NTAPI
 RtlInitializeHeapManager(VOID);
 
 VOID
+RtlpReportHeapCorruption(PHEAP Heap, PHEAP_ENTRY HeapEntry);
+
+VOID
 RtlpLfhInitializeHeap(PHEAP Heap, ULONG Flags, PRTL_HEAP_PARAMETERS Parameters, PVOID UsageData);
 
 SIZE_T

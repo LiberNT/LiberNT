@@ -51,6 +51,17 @@ RtlApplicationVerifierStop(
 {
     PTEB Teb = NtCurrentTeb();
 
+    if (RtlpApplicationVerifierStopRoutine)
+    {
+        RtlpApplicationVerifierStopRoutine(Code,
+                                           Message,
+                                           Value1, Description1,
+                                           Value2, Description2,
+                                           Value3, Description3,
+                                           Value4, Description4);
+        return;
+    }
+
     if ((NtCurrentPeb()->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS)) ==
         FLG_HEAP_PAGE_ALLOCS)
     {
@@ -63,16 +74,5 @@ RtlApplicationVerifierStop(
         DbgPrint("    %p : %s\n", Value4, Description4);
         DbgPrint("**************************************************\n");
         DbgBreakPoint();
-        return;
-    }
-
-    if (RtlpApplicationVerifierStopRoutine)
-    {
-        RtlpApplicationVerifierStopRoutine(Code,
-                                           Message,
-                                           Value1, Description1,
-                                           Value2, Description2,
-                                           Value3, Description3,
-                                           Value4, Description4);
     }
 }
