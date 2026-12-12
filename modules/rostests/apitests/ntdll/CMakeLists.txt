@@ -164,6 +164,7 @@ list(APPEND SOURCE
     NtQuerySectionImageNoExecute.c
     NtQuerySecurityAttributesToken.c
     NtQuerySecurityObject.c
+    NtSetSecurityObjectOwner.c
     NtSetSecurityObjectStatus.c
     PageFileReadAhead.c
     SectionCommitRelease.c

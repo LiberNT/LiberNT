@@ -472,26 +472,46 @@ SepBuildPartSacl(
 }
 
 static
+BOOLEAN
+SepTokenCanOwn(
+    _In_ PTOKEN Token,
+    _In_ PSID Owner)
+{
+    PSID_AND_ATTRIBUTES Entry;
+    ULONG Index;
+
+    for (Index = 0; Index < Token->UserAndGroupCount; Index++)
+    {
+        Entry = &Token->UserAndGroups[Index];
+        if (!RtlEqualSid(Entry->Sid, Owner)) continue;
+        if (Entry->Attributes & SE_GROUP_USE_FOR_DENY_ONLY) return FALSE;
+        return Index == 0 || (Entry->Attributes & SE_GROUP_OWNER) != 0;
+    }
+
+    return FALSE;
+}
+
+static
 NTSTATUS
 SepCheckNewOwner(
     _In_opt_ PTOKEN Token,
     _In_ PSID Owner,
     _In_ ULONG AutoInheritFlags)
 {
-    LUID_AND_ATTRIBUTES TakeOwnership;
+    LUID_AND_ATTRIBUTES Restore;
 
-    if (AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK) return STATUS_SUCCESS;
+    if (AutoInheritFlags & (SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK)) return STATUS_SUCCESS;
     if (Token == NULL) return STATUS_INVALID_OWNER;
-    if (SepSidInToken((PACCESS_TOKEN)Token, Owner)) return STATUS_SUCCESS;
+    if (SepTokenCanOwn(Token, Owner)) return STATUS_SUCCESS;
 
-    TakeOwnership.Luid = SeTakeOwnershipPrivilege;
-    TakeOwnership.Attributes = 0;
+    Restore.Luid = SeRestorePrivilege;
+    Restore.Attributes = 0;
 
     if (SepPrivilegeCheck(Token,
-                          &TakeOwnership,
+                          &Restore,
                           1,
                           PRIVILEGE_SET_ALL_NECESSARY,
-                          KernelMode))
+                          ExGetPreviousMode()))
     {
         return STATUS_SUCCESS;
     }
@@ -1208,6 +1228,20 @@ SeSetSecurityDescriptorInfoEx(
         {
             Control |= SE_SACL_AUTO_INHERITED;
         }
+    }
+
+    if (NT_SUCCESS(Status) && (Wanted & OWNER_SECURITY_INFORMATION) &&
+        ExGetPreviousMode() != KernelMode)
+    {
+        SECURITY_SUBJECT_CONTEXT Subject;
+
+        SeCaptureSubjectContext(&Subject);
+        SeLockSubjectContext(&Subject);
+        Status = SepCheckNewOwner((PTOKEN)SeQuerySubjectContextToken(&Subject),
+                                  Next.Owner,
+                                  AutoInheritFlags);
+        SeUnlockSubjectContext(&Subject);
+        SeReleaseSubjectContext(&Subject);
     }
 
     if (NT_SUCCESS(Status))
