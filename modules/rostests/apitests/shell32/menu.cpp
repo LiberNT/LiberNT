@@ -603,47 +603,115 @@ public:
     }
 };
 
-/* The "(Empty)" line of a menu without items stands for no item of the folder */
-START_TEST(MenuBandEmptyFolder)
+static void TestEmptyLine(HWND toolbar, const CEmptyFolder &folder)
 {
     const UINT changeTrackedItem = WM_APP + 42, hotTrackTimer = 1;
-    HRESULT initialization = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    HWND parent = CreateWindowExW(0, L"EDIT", NULL, WS_POPUP, 0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
-    CDummyWindow *site = new CDummyWindow(parent);
-    CEmptyFolder folder;
-    IShellMenu *menu = NULL;
-    IDockingWindow *window = NULL;
-    IObjectWithSite *withSite = NULL;
-    HWND toolbar = NULL;
+    WCHAR text[128] = L"";
+    TBBUTTON button = { 0 };
+    int count = (int)SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0);
 
-    site->AddRef();
-    ok(parent != NULL, "No parent window: %lu\n", GetLastError());
-    if (!CreateCShellMenu(&menu, &window, &withSite) || !menu || !window || !withSite)
+    ok(count == 1, "The empty menu has %d lines\n", count);
+    if (count != 1 || !SendMessageW(toolbar, TB_GETBUTTON, 0, (LPARAM)&button))
     {
-        skip("The menu band could not be created\n");
+        ok(count != 1, "The line of the empty menu could not be read\n");
         return;
     }
-    ok_hr(menu->Initialize(NULL, 0, ANCESTORDEFAULT, SMINIT_TOPLEVEL | SMINIT_VERTICAL), S_OK);
-    ok_hr(menu->SetShellFolder(&folder, NULL, NULL, 0), S_OK);
-    ok_hr(withSite->SetSite(site), S_OK);
-    ok_hr(window->ShowDW(TRUE), S_FALSE);
-    ok_hr(window->GetWindow(&toolbar), S_OK);
-    ok(toolbar != NULL, "The menu has no window\n");
-    ok(SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0) == 1, "The empty menu has %d lines\n",
-       (int)SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0));
+    ok(!(button.fsState & TBSTATE_ENABLED), "The empty line is enabled, state %#x\n", button.fsState);
+    count = (int)SendMessageW(toolbar, TB_GETBUTTONTEXTW, button.idCommand, 0);
+    ok(count > 0 && count < (int)_countof(text), "The text of the empty line has %d characters\n", count);
+    if (count > 0 && count < (int)_countof(text))
+    {
+        SendMessageW(toolbar, TB_GETBUTTONTEXTW, button.idCommand, (LPARAM)text);
+        trace("The empty line is %s\n", wine_dbgstr_w(text));
+    }
+    ok(folder.m_nullItems == 0, "Filling the menu asked the folder about %u items that do not exist\n",
+       folder.m_nullItems);
 
+    /* LiberNT's own messages for a pointer that rests on the line */
     SendMessageW(toolbar, changeTrackedItem, 0, MAKELPARAM(FALSE, TRUE));
     SendMessageW(toolbar, WM_TIMER, hotTrackTimer, 0);
     ok(folder.m_nullItems == 0, "Resting on the empty line asked the folder about %u items that do not exist\n",
        folder.m_nullItems);
+}
 
-    window->CloseDW(0);
-    withSite->SetSite(NULL);
-    withSite->Release();
-    window->Release();
-    menu->Release();
-    site->Release();
-    DestroyWindow(parent);
+/* The "(Empty)" line of a menu without items stands for no item of the folder */
+START_TEST(MenuBandEmptyFolder)
+{
+    HRESULT initialization = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HWND parent = CreateWindowExW(0, L"EDIT", NULL, WS_POPUP, 0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    CEmptyFolder folder;
+    CDummyWindow *site = NULL;
+    IShellMenu *menu = NULL;
+    IDockingWindow *window = NULL;
+    IObjectWithSite *withSite = NULL;
+    HWND toolbar = NULL;
+    BOOL shown = FALSE;
+    HRESULT hr;
+
+    ok(SUCCEEDED(initialization), "CoInitializeEx returned 0x%lx\n", initialization);
+    ok(parent != NULL, "No parent window: %lu\n", GetLastError());
+    if (FAILED(initialization) || !parent)
+        goto cleanup;
+    site = new CDummyWindow(parent);
+    site->AddRef();
+
+    hr = CoCreateInstance(CLSID_MenuBand, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&menu));
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = menu->QueryInterface(IID_PPV_ARGS(&window));
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = menu->QueryInterface(IID_PPV_ARGS(&withSite));
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+
+    hr = menu->Initialize(NULL, 0, ANCESTORDEFAULT, SMINIT_TOPLEVEL | SMINIT_VERTICAL);
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = menu->SetShellFolder(&folder, NULL, NULL, 0);
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = withSite->SetSite(site);
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = window->ShowDW(TRUE);
+    ok_hr(hr, S_FALSE);
+    shown = SUCCEEDED(hr);
+    if (!shown)
+        goto cleanup;
+    hr = window->GetWindow(&toolbar);
+    ok_hr(hr, S_OK);
+    ok(toolbar != NULL, "The menu has no window\n");
+    if (hr != S_OK || !toolbar)
+        goto cleanup;
+
+    if (CheckWindowClass(toolbar, TOOLBARCLASSNAMEW))
+        TestEmptyLine(toolbar, folder);
+    else
+        win_skip("The menu is not a toolbar\n");
+
+cleanup:
+    if (shown)
+        window->CloseDW(0);
+    if (withSite)
+    {
+        withSite->SetSite(NULL);
+        withSite->Release();
+    }
+    if (window)
+        window->Release();
+    if (menu)
+        menu->Release();
+    if (site)
+        site->Release();
+    if (parent)
+        DestroyWindow(parent);
     if (SUCCEEDED(initialization))
         CoUninitialize();
 }
