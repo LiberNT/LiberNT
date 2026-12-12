@@ -7723,7 +7723,7 @@ DxgkDisplayDispatchPnp(
 
     if (Display != NULL)
     {
-        (VOID)DxgkpSourceDisplayPnp(Display, Irp);
+        *Status = DxgkpSourceDisplayPnp(Display, Irp);
         return TRUE;
     }
     if (DxgkpDisplayBridgeFromDevice(DeviceObject) == NULL)
