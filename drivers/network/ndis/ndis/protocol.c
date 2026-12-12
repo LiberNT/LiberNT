@@ -426,6 +426,7 @@ ProRequest(
 
   MacBlock->Binding = &AdapterBinding->NdisOpenBlock;
 
+  /* TODO: merge an NDIS 5 open's OID_GEN_CURRENT_PACKET_FILTER into the union the NDIS 6 opens program */
   Status = MiniStartRequest(Adapter, NdisRequest);
 
   if (Status != NDIS_STATUS_PENDING)
