@@ -266,7 +266,7 @@ VOID ARPReceive(
     }
 
     DataSize = (2 * Header->HWAddrLen) + (2 * Header->ProtoAddrLen);
-    DataBuffer = ExAllocatePool(PagedPool,
+    DataBuffer = ExAllocatePool(NonPagedPool,
                                 DataSize);
     if (!DataBuffer)
     {
