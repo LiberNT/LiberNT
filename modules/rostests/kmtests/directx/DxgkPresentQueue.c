@@ -686,6 +686,36 @@ TestVBlankWaitResult(VOID)
     ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(1, 1), DXGK_VBLANK_WAIT_TIMEOUT_100NS);
 }
 
+/* A synchronized frame shown through another adapter waits for its v-blank in the queue, not in the presenter. */
+static VOID
+TestCrossAdapterPresent(VOID)
+{
+    DXGK_PRESENT_LIMIT_CORE Limit;
+    ULONG Interval;
+
+    ok_eq_ulong(DxgkPresentCrossAdapterAction(0, TRUE), DxgkCrossPresentCopy);
+    ok_eq_ulong(DxgkPresentCrossAdapterAction(0, FALSE), DxgkCrossPresentCopy);
+    for (Interval = 1; Interval <= 4; ++Interval)
+    {
+        ok_eq_ulong(DxgkPresentCrossAdapterAction(Interval, TRUE), DxgkCrossPresentQueue);
+        ok_eq_ulong(DxgkPresentCrossAdapterAction(Interval, FALSE), DxgkCrossPresentCopyThenWait);
+        ok_eq_bool(DxgkPresentIntervalElapsed(100 + Interval - 1, 100, Interval), FALSE);
+        ok_eq_bool(DxgkPresentIntervalElapsed(100 + Interval, 100, Interval), TRUE);
+        ok_eq_bool(DxgkPresentIntervalElapsed(1000, 100, Interval), TRUE);
+    }
+    ok_eq_bool(DxgkPresentIntervalElapsed(100, 100, 0), TRUE);
+
+    /* The second frame is admitted only once the first one left the queue */
+    DxgkPresentLimitCoreInitialize(&Limit, DXGK_CROSS_PRESENT_QUEUE_LIMIT);
+    ok_eq_bool(DxgkPresentLimitCoreTryReserve(&Limit), TRUE);
+    ok_eq_bool(DxgkPresentLimitCoreTryReserve(&Limit), FALSE);
+    ok_eq_long(KeReadStateEvent(&Limit.AvailableEvent), 0L);
+    DxgkPresentLimitCoreRelease(&Limit);
+    ok(KeReadStateEvent(&Limit.AvailableEvent) != 0, "the presenter is not woken\n");
+    ok_eq_bool(DxgkPresentLimitCoreTryReserve(&Limit), TRUE);
+    DxgkPresentLimitCoreRelease(&Limit);
+}
+
 static VOID
 TestAdapterStartDeferral(VOID)
 {
@@ -788,6 +818,7 @@ START_TEST(DxgkPresentQueue)
 
     TestGdiCommandDdi();
     TestVBlankWaitResult();
+    TestCrossAdapterPresent();
     TestAdapterStartDeferral();
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();

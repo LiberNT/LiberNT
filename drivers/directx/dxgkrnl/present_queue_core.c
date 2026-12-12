@@ -219,3 +219,24 @@ DxgkPresentVBlankSynthesizedPeriod(
         return 1;
     return Period < DXGK_VBLANK_WAIT_TIMEOUT_100NS ? Period : DXGK_VBLANK_WAIT_TIMEOUT_100NS;
 }
+
+DXGK_CROSS_PRESENT_ACTION
+DxgkPresentCrossAdapterAction(
+    _In_ ULONG FlipInterval,
+    _In_ BOOLEAN VBlankDelivered)
+{
+    if (FlipInterval == 0)
+        return DxgkCrossPresentCopy;
+    /* TODO: queue on a source whose v-blank is synthesized; nothing pulses its queue, so the presenter waits */
+    return VBlankDelivered ? DxgkCrossPresentQueue : DxgkCrossPresentCopyThenWait;
+}
+
+BOOLEAN
+DxgkPresentIntervalElapsed(
+    _In_ LONG64 VBlankCount,
+    _In_ LONG64 LastPresentVBlank,
+    _In_ ULONG FlipInterval)
+{
+    ASSERT(VBlankCount >= LastPresentVBlank);
+    return FlipInterval == 0 || VBlankCount - LastPresentVBlank >= (LONG64)FlipInterval;
+}
