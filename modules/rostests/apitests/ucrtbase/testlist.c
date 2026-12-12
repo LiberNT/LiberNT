@@ -48,6 +48,30 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_runtime_error_mode(void);
+extern void func_runtime_abort_behavior(void);
+extern void func_runtime_assert(void);
+extern void func_runtime_controlfp_secure(void);
+extern void func_runtime_handler_state(void);
+extern void func_runtime_terminate(void);
+extern void func_runtime_terminate_invoke(void);
+extern void func_runtime_terminate_invoke_child(void);
+extern void func_runtime_watson(void);
+extern void func_runtime_watson_child(void);
+extern void func_runtime_se_translator(void);
+extern void func_runtime_handlers(void);
+extern void func_runtime_onexit_table(void);
+extern void func_runtime_exit_modes(void);
+extern void func_runtime_exit_child(void);
+extern void func_runtime_quick_exit(void);
+extern void func_runtime_quick_exit_child(void);
+extern void func_runtime_fpieee(void);
+extern void func_runtime_fpieee_child(void);
+extern void func_runtime_fpreset(void);
+extern void func_runtime_purecall(void);
+extern void func_runtime_purecall_child(void);
+extern void func_runtime_resetstkoflw(void);
+extern void func_runtime_resetstkoflw_child(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -398,6 +422,30 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "runtime_error_mode", func_runtime_error_mode },
+    { "runtime_abort_behavior", func_runtime_abort_behavior },
+    { "runtime_assert", func_runtime_assert },
+    { "runtime_controlfp_secure", func_runtime_controlfp_secure },
+    { "runtime_handler_state", func_runtime_handler_state },
+    { "runtime_terminate", func_runtime_terminate },
+    { "runtime_terminate_invoke", func_runtime_terminate_invoke },
+    { "runtime_terminate_invoke_child", func_runtime_terminate_invoke_child },
+    { "runtime_watson", func_runtime_watson },
+    { "runtime_watson_child", func_runtime_watson_child },
+    { "runtime_se_translator", func_runtime_se_translator },
+    { "runtime_handlers", func_runtime_handlers },
+    { "runtime_onexit_table", func_runtime_onexit_table },
+    { "runtime_exit_modes", func_runtime_exit_modes },
+    { "runtime_exit_child", func_runtime_exit_child },
+    { "runtime_quick_exit", func_runtime_quick_exit },
+    { "runtime_purecall", func_runtime_purecall },
+    { "runtime_purecall_child", func_runtime_purecall_child },
+    { "runtime_quick_exit_child", func_runtime_quick_exit_child },
+    { "runtime_fpieee", func_runtime_fpieee },
+    { "runtime_fpieee_child", func_runtime_fpieee_child },
+    { "runtime_fpreset", func_runtime_fpreset },
+    { "runtime_resetstkoflw", func_runtime_resetstkoflw },
+    { "runtime_resetstkoflw_child", func_runtime_resetstkoflw_child },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
