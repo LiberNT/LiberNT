@@ -69,6 +69,7 @@ ATOM AtomDwmOpenTransitionCurve;
 ATOM AtomDwmMenuTransition;
 ATOM AtomDwmMenuTransitionCurve;
 ATOM AtomDwmCompositionHold;
+ATOM AtomDwmAnimationScale;
 ATOM AtomDwmWallpaperDim;
 ATOM AtomDwmGlassClip;
 ATOM AtomDwmCloseTransition;
@@ -186,6 +187,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_MENU_TRANSITION,
     DWM_PROP_MENU_TRANSITION_CURVE,
     DWM_PROP_COMPOSITION_HOLD,
+    DWM_PROP_ANIMATION_SCALE,
     DWM_PROP_WALLPAPER_DIM,
     DWM_PROP_GLASS_CLIP,
     DWM_PROP_CLOSE_TRANSITION,
@@ -294,6 +296,7 @@ InitUserAtoms(VOID)
     AtomDwmMenuTransition = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION);
     AtomDwmMenuTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION_CURVE);
     AtomDwmCompositionHold = IntAddUserPropertyAtom(DWM_PROP_COMPOSITION_HOLD);
+    AtomDwmAnimationScale = IntAddUserPropertyAtom(DWM_PROP_ANIMATION_SCALE);
     AtomDwmWallpaperDim = IntAddUserPropertyAtom(DWM_PROP_WALLPAPER_DIM);
     AtomDwmGlassClip = IntAddUserPropertyAtom(DWM_PROP_GLASS_CLIP);
     AtomDwmCloseTransition = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION);

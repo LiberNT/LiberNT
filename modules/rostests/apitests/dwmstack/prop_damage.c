@@ -41,7 +41,7 @@ static const DAMAGE_CASE DamageCases[] =
     { "backdrop region", DWM_PROP_BACKDROP_REGION, 0, DWM_BACKDROP_REGION_WINDOW, 350, 350, FALSE },
     { "backdrop opacity", DWM_PROP_BACKDROP_OPACITY, 80 + 1, 200 + 1, 350, 350, FALSE },
     { "backdrop colour", DWM_PROP_BACKDROP_COLOR, DAMAGE_TINT + 1, DAMAGE_RED + 1, 350, 350, FALSE },
-    { "backdrop colorization", DWM_PROP_BACKDROP_COLORIZATION, DAMAGE_TINT + 1, DAMAGE_RED + 1, 350, 350, TRUE },
+    { "backdrop colorization", DWM_PROP_BACKDROP_COLORIZATION, DAMAGE_TINT + 1, DAMAGE_RED + 1, 350, 350, FALSE },
 };
 
 static PFN_DWM_FLUSH g_DamageFlush;

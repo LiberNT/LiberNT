@@ -9,8 +9,20 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_composition_effects(void);
+extern void func_composition_info(void);
+extern void func_dcomp_detach(void);
+extern void func_destroy_frames(void);
+extern void func_motion_cost(void);
+extern void func_opaque_layers(void);
+extern void func_present_cost(void);
+extern void func_resize_frames(void);
 extern void func_background_effect(void);
+extern void func_blur_shader(void);
 extern void func_blur_finish(void);
+extern void func_blur_reuse(void);
+extern void func_flush_wait(void);
+extern void func_blur_scale(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_rim_light(void);
@@ -33,7 +45,6 @@ extern void func_flush_remote(void);
 extern void func_flush_undrawn(void);
 extern void func_flush_tree(void);
 extern void func_flush_desktop(void);
-extern void func_flush_wait(void);
 extern void func_frame_content(void);
 extern void func_frame_buttons(void);
 extern void func_frame_outline(void);
@@ -56,6 +67,7 @@ extern void func_theme_glass(void);
 extern void func_theme_tint(void);
 extern void func_wallpaper_dim(void);
 extern void func_window_shadow(void);
+extern void func_window_thread(void);
 extern void func_progressive_blur(void);
 extern void func_glass_adaptive(void);
 extern void func_glass_edge(void);
@@ -63,8 +75,20 @@ extern void func_window_region(void);
 
 const struct test winetest_testlist[] =
 {
+    { "composition_effects", func_composition_effects },
+    { "composition_info", func_composition_info },
+    { "dcomp_detach", func_dcomp_detach },
+    { "destroy_frames", func_destroy_frames },
+    { "motion_cost", func_motion_cost },
+    { "opaque_layers", func_opaque_layers },
+    { "present_cost", func_present_cost },
+    { "resize_frames", func_resize_frames },
     { "background_effect", func_background_effect },
+    { "blur_shader", func_blur_shader },
     { "blur_finish", func_blur_finish },
+    { "blur_reuse", func_blur_reuse },
+    { "flush_wait", func_flush_wait },
+    { "blur_scale", func_blur_scale },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },
     { "caption_cache", func_caption_cache },
@@ -86,7 +110,6 @@ const struct test winetest_testlist[] =
     { "flush_undrawn", func_flush_undrawn },
     { "flush_tree", func_flush_tree },
     { "flush_desktop", func_flush_desktop },
-    { "flush_wait", func_flush_wait },
     { "frame_content", func_frame_content },
     { "frame_buttons", func_frame_buttons },
     { "frame_outline", func_frame_outline },
@@ -108,6 +131,7 @@ const struct test winetest_testlist[] =
     { "theme_tint", func_theme_tint },
     { "wallpaper_dim", func_wallpaper_dim },
     { "window_shadow", func_window_shadow },
+    { "window_thread", func_window_thread },
     { "progressive_blur", func_progressive_blur },
     { "glass_adaptive", func_glass_adaptive },
     { "glass_edge", func_glass_edge },
