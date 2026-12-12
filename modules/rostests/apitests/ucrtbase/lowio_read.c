@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -67,7 +68,7 @@ static void RunReadMode(int Flags, unsigned Count, const unsigned char *Expected
     DeleteFileA(Path);
 }
 
-START_TEST(lowio_read)
+static void RunLowioRead(void)
 {
     static const unsigned char TextOutput[] = { 'a', '\n', 'b', '\r', 'c', '\n' };
     static const unsigned char ShortOutput[] = { 'a', '\n', 'b' };
@@ -91,4 +92,17 @@ START_TEST(lowio_read)
         ok(_close(Fd) == 0, "write-only close failed\n");
     }
     DeleteFileA(Path);
+}
+
+START_TEST(lowio_read)
+{
+    char OriginalDirectory[MAX_PATH];
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    RunLowioRead();
+    EndLowioWorkDir(OriginalDirectory);
 }

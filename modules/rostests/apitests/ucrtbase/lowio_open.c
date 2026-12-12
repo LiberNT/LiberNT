@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -431,7 +432,7 @@ static void TestAppendInitialPosition(void)
     DeleteFileA(Path);
 }
 
-START_TEST(lowio_open)
+static void RunLowioOpen(void)
 {
     _set_invalid_parameter_handler(InvalidHandler);
     TestValidation();
@@ -441,4 +442,20 @@ START_TEST(lowio_open)
     TestSharing();
     TestAppendInitialPosition();
     _set_invalid_parameter_handler(NULL);
+}
+
+START_TEST(lowio_open)
+{
+    char OriginalDirectory[MAX_PATH];
+    _invalid_parameter_handler OldHandler;
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    RunLowioOpen();
+    _set_invalid_parameter_handler(OldHandler);
+    EndLowioWorkDir(OriginalDirectory);
 }

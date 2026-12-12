@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -39,7 +40,7 @@ static int CreateFileWithBytes(const char *Path, const char *Bytes, unsigned int
     return Fd;
 }
 
-START_TEST(lowio_state)
+static void RunLowioState(void)
 {
     const char *Path = "ls_state.tmp";
     const char *OtherPath = "ls_state_other.tmp";
@@ -112,4 +113,17 @@ START_TEST(lowio_state)
 
     DeleteFileA(Path);
     DeleteFileA(OtherPath);
+}
+
+START_TEST(lowio_state)
+{
+    char OriginalDirectory[MAX_PATH];
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    RunLowioState();
+    EndLowioWorkDir(OriginalDirectory);
 }
