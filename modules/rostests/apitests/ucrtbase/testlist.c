@@ -52,6 +52,7 @@ extern void func_stdio_nolock_narrow(void);
 extern void func_stdio_nolock_wide(void);
 extern void func_stdio_nolock_fileops(void);
 extern void func_stdio_lock_file(void);
+extern void func_stdio_lock_file_child(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -406,6 +407,7 @@ const struct test winetest_testlist[] =
     { "stdio_nolock_wide", func_stdio_nolock_wide },
     { "stdio_nolock_fileops", func_stdio_nolock_fileops },
     { "stdio_lock_file", func_stdio_lock_file },
+    { "stdio_lock_file_child", func_stdio_lock_file_child },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
