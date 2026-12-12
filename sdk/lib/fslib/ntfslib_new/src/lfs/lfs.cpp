@@ -294,10 +294,22 @@ LogFileService::InitializeLFS()
 
         if (Area->ClientInUseList != 0xffff && !(Area->Flags & LFS_RESTART_AREA_CLEAN))
         {
-            DPRINT1("Log %ld.%ld was not closed cleanly and cannot be replayed\n",
-                    ClientMajorVersion, ClientMinorVersion);
-            Status = STATUS_VOLUME_DIRTY;
-            goto Done;
+            /*
+             * A log older than 2.0 is never replayed, so the volume's own
+             * dirty flag is what says whether it was closed cleanly. Windows
+             * leaves a freshly formatted removable volume with a 1.1 log
+             * whose restart area is not marked clean, and mounts it
+             * read-write; refusing that made every such volume read-only.
+             */
+            USHORT VolumeFlags = 0;
+            if (!NT_SUCCESS(DiskVolume->QueryVolumeFlags(&VolumeFlags)) ||
+                (VolumeFlags & VOL_DIRTY))
+            {
+                DPRINT1("Log %ld.%ld was not closed cleanly and cannot be replayed\n",
+                        ClientMajorVersion, ClientMinorVersion);
+                Status = STATUS_VOLUME_DIRTY;
+                goto Done;
+            }
         }
     }
 
