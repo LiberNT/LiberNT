@@ -8,6 +8,11 @@
 #
 
 add_subdirectory(dc21x4)
+if(ARCH_64BIT)
+    add_subdirectory(
+        ${REACTOS_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/net/bcm2711/bcmgenet
+        bcmgenet)
+endif()
 math(EXPR _E1000E_NT_NUM "${REACTOS_TARGET_NT} + 0")
 if(_E1000E_NT_NUM GREATER_EQUAL 1536)
     add_subdirectory(e1000e)
@@ -43,10 +48,6 @@ if(ENABLE_RTW8852BS AND (_E1000E_NT_NUM GREATER_EQUAL 1536))
     add_subdirectory(rtw8852bs)
 endif()
 if(ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm")
-    if(RPI3_SUPPORT OR RPI5_SUPPORT)
-        add_subdirectory(cyw43455sdio)
-    endif()
-    if(RPI3_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
-        add_subdirectory(cyw43455)
-    endif()
+    add_subdirectory(cyw43455sdio)
+    add_subdirectory(cyw43455)
 endif()
