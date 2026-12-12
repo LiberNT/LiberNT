@@ -356,7 +356,9 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
         if (argc > 3) goto invalid;
 
         output_message(op_help);
-        output_message(STRING_REG_VIEW_USAGE);
+        /* LOAD and UNLOAD take no registry-view switches, so do not advertise them */
+        if (op != REG_LOAD && op != REG_UNLOAD)
+            output_message(STRING_REG_VIEW_USAGE);
         return 0;
     }
 
