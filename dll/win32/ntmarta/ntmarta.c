@@ -1458,8 +1458,12 @@ AccpPropagateFileDacl(HANDLE DirectoryHandle,
         if (!NT_SUCCESS(Status)) goto Failed;
         if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
         {
-            Ret = ERROR_NOT_SUPPORTED;
-            break;
+            /* Reparse points are not propagated into: inheritance must not
+               escape the tree through a link, and the link target is either
+               outside it or reached through its own path. */
+            NtClose(ChildHandle);
+            ChildHandle = NULL;
+            continue;
         }
         Status = NtQueryInformationFile(ChildHandle, &IoStatus, &Standard,
                                         sizeof(Standard), FileStandardInformation);
@@ -3488,7 +3492,13 @@ AccpTreeFileType(PACCP_TREE_FRAME Frame)
 
     Status = NtQueryInformationFile(Frame->Handle, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
     if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
-    if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return ERROR_NOT_SUPPORTED;
+    if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+    {
+        /* A reparse point is never traversed: inheritance must not escape the
+           tree through a link. The link itself is still processed as a leaf. */
+        Frame->Container = FALSE;
+        return ERROR_SUCCESS;
+    }
     Status = NtQueryInformationFile(Frame->Handle, &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
     if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
     Frame->Container = Standard.Directory;
