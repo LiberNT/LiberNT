@@ -479,6 +479,25 @@ static void CredDialogCommandOk(HWND hwndDlg, struct cred_dialog_params *params)
     EndDialog(hwndDlg, IDOK);
 }
 
+/* the "Show password" box: ES_PASSWORD off shows the typed text; the text is set again because the style change alone leaves the drawn characters */
+static void CredDialogTogglePassword(HWND hwndDlg)
+{
+    HWND hwndPassword = GetDlgItem(hwndDlg, IDC_PASSWORD);
+    LONG_PTR Style = GetWindowLongPtrW(hwndPassword, GWL_STYLE);
+    WCHAR Text[CREDUI_MAX_PASSWORD_LENGTH + 1];
+    DWORD Start = 0, End = 0;
+
+    SendMessageW(hwndPassword, EM_GETSEL, (WPARAM)&Start, (LPARAM)&End);
+    if (IsDlgButtonChecked(hwndDlg, IDC_SHOW) == BST_CHECKED)
+        SetWindowLongPtrW(hwndPassword, GWL_STYLE, Style & ~ES_PASSWORD);
+    else
+        SetWindowLongPtrW(hwndPassword, GWL_STYLE, Style | ES_PASSWORD);
+    GetWindowTextW(hwndPassword, Text, ARRAY_SIZE(Text));
+    SetWindowTextW(hwndPassword, Text);
+    SendMessageW(hwndPassword, EM_SETSEL, Start, End);
+    SecureZeroMemory(Text, sizeof(Text));
+}
+
 static INT_PTR CALLBACK CredDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam,
                                        LPARAM lParam)
 {
@@ -502,6 +521,9 @@ static INT_PTR CALLBACK CredDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam,
                 }
                 case MAKELONG(IDCANCEL, BN_CLICKED):
                     EndDialog(hwndDlg, IDCANCEL);
+                    return TRUE;
+                case MAKELONG(IDC_SHOW, BN_CLICKED):
+                    CredDialogTogglePassword(hwndDlg);
                     return TRUE;
                 case MAKELONG(IDC_PASSWORD, EN_SETFOCUS):
                     if (CredDialogCapsLockOn())

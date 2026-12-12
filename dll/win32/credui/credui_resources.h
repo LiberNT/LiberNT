@@ -24,6 +24,7 @@
 #define IDC_PASSWORD        102
 #define IDC_MESSAGE         103
 #define IDC_SAVE            104
+#define IDC_SHOW            105
 
 #define IDB_BANNER          200
 

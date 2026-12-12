@@ -136,6 +136,15 @@ int main(void)
     Buf[4] = SMBC_CRED_ANSWER_GUEST + 1;
     CHECK(SmbcCredAnswerDecode(Buf, SMBC_CRED_ANSWER_SIZE, &B) == 0, "answer: an unknown result on the wire is refused");
 
+    /* ---- the prompt's share of a connect: the budget left less the logon's reserve ---- */
+    CHECK(SMBC_CRED_LOGON_RESERVE_MS == 30000, "prompt wait: the logon's reserve is the command budget");
+    CHECK(SmbcCredPromptWait(95000, 0) == 65000, "prompt wait: the whole budget less the reserve (60 s of prompt and the slack)");
+    CHECK(SmbcCredPromptWait(95000, 45000) == 20000, "prompt wait: what a refused logon spent comes off the prompt, not off the reserve");
+    CHECK(SmbcCredPromptWait(95000, 64000) == 15500, "prompt wait: at the reserve's edge the rest is split in half");
+    CHECK(SmbcCredPromptWait(95000, 63999) == 1001, "prompt wait: one millisecond before the edge keeps the reserve");
+    CHECK(SmbcCredPromptWait(95000, 95000) == 0 && SmbcCredPromptWait(95000, 96000) == 0, "prompt wait: nothing left is nothing, also past the budget");
+    CHECK(SmbcCredPromptWait(30000, 0) == 15000, "prompt wait: a budget that cannot hold the reserve is split in half");
+
     printf("%s: %d failures\n", Failures ? "FAIL" : "PASS", Failures);
     return Failures ? 1 : 0;
 }

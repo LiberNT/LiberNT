@@ -46,6 +46,8 @@ BEGIN
     EDITTEXT        IDC_PASSWORD,80,80,126,12,ES_PASSWORD | ES_AUTOHSCROLL
     CONTROL         "זכור את הסיסמה שלי",IDC_SAVE,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,80,98,126,12
+    CONTROL         "הצג סיסמה",IDC_SHOW,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,80,113,126,12
     DEFPUSHBUTTON   "אישור",IDOK,97,128,50,14
     PUSHBUTTON      "ביטול",IDCANCEL,156,128,50,14
 END

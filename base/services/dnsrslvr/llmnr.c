@@ -12,6 +12,8 @@
 #include <iphlpapi.h>
 #include <netioapi.h>
 
+#include "llmnr_core.h"   /* the packet: the matcher here, the query and the parser in the SMB engine */
+
 #define NDEBUG
 #include <debug.h>
 
@@ -94,24 +96,6 @@ static VOID LlmnrJoinInterfaces(PLLMNR_STATE State)
         }
     }
     HeapFree(GetProcessHeap(), 0, Addresses);
-}
-
-static BOOL LlmnrNameMatches(const UCHAR *Packet, int Length, int *Offset, const char *Host)
-{
-    int Position = *Offset, HostLength = (int)strlen(Host);
-    UCHAR Label;
-
-    if (Position >= Length)
-        return FALSE;
-    Label = Packet[Position];
-    if (Label == 0 || Label > 63 || Position + 1 + Label >= Length)
-        return FALSE;
-    if (Packet[Position + 1 + Label] != 0)
-        return FALSE;
-    if (Label != HostLength || _strnicmp((const char *)Packet + Position + 1, Host, HostLength))
-        return FALSE;
-    *Offset = Position + 1 + Label + 1;
-    return TRUE;
 }
 
 static BOOL LlmnrInterfaceAddress(ULONG Index, ADDRESS_FAMILY Family, BOOL LinkLocal, SOCKADDR_INET *Result)

@@ -7529,6 +7529,9 @@ RxLowIoNotifyChangeDirectoryCompletion(
     PAGED_CODE();
 
     DPRINT("Completing NCD with: %lx, %lx\n", RxContext->IoStatusBlock.Status, RxContext->IoStatusBlock.Information);
+    DPRINT1("rdbss: notify completion %p: status %08lX, information %lu, cancelled %d\n", RxContext,
+            (ULONG)RxContext->IoStatusBlock.Status, (ULONG)RxContext->IoStatusBlock.Information,
+            BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED));
 
     /* Just copy back the IO_STATUS to the IRP */
     RxSetIoStatusStatus(RxContext, RxContext->IoStatusBlock.Status);

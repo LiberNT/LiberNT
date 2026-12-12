@@ -334,6 +334,10 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
         Entry->Status = Status;
         Entry->Information = Information;
         Entry->DataLength = DataLength;
+        /* a completion that reports a count but sends no data (the output is the entry's data section) */
+        if (Entry->DataCapacity != 0 && Information != 0 && Information != DataLength)
+            DPRINT1("mrxsmb: completion xid %I64u opcode %lu: status %08lX, information %lu, data %lu (capacity %lu)\n",
+                    Xid, Entry->Opcode, (ULONG)Status, Information, DataLength, Entry->DataCapacity);
         Entry->State = Smb2EntryCompleted;
         ExReleaseFastMutex(&Channel->Lock);
 
@@ -344,6 +348,42 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
 
     /* late completion for an abandoned upcall, or an unknown xid: dropped */
     return STATUS_NOT_FOUND;
+}
+
+/* Complete every in-flight upcall of Owner with STATUS_CANCELLED: the mini-redirector's cancel routine
+ * calls this for a request its caller cancelled (the IRP's cancel, CancelIo, or the handle's cleanup);
+ * the waiter returns STATUS_CANCELLED at once. An entry the engine already fetched is announced
+ * cancelled, as a wait that ran out is (Smb2ChannelWait), so the engine drops its late answer. The
+ * entries are gone when this returns; the owner's own completion does the rest. Returns how many. */
+ULONG
+Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner)
+{
+    PLIST_ENTRY ListEntry, Next;
+    PSMB2_UPCALL_ENTRY Entry;
+    ULONGLONG Announced[8];
+    ULONG Count = 0, Announce = 0, i;
+
+    ExAcquireFastMutex(&Channel->Lock);
+    for (ListEntry = Channel->InFlight.Flink; ListEntry != &Channel->InFlight; ListEntry = Next)
+    {
+        Next = ListEntry->Flink;
+        Entry = CONTAINING_RECORD(ListEntry, SMB2_UPCALL_ENTRY, ListEntry);
+        if (Entry->Owner != Owner)
+            continue;
+        RemoveEntryList(ListEntry);
+        if (Entry->State == Smb2EntryFetched && Announce < 8)
+            Announced[Announce++] = Entry->Xid;
+        Entry->Status = STATUS_CANCELLED;
+        Entry->Information = 0;
+        Entry->DataLength = 0;
+        Entry->State = Smb2EntryCompleted;
+        KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
+        Count++;
+    }
+    ExReleaseFastMutex(&Channel->Lock);
+    for (i = 0; i < Announce; i++)
+        Smb2ChannelAnnounceCancel(Channel, Announced[i]);
+    return Count;
 }
 
 /* the caller's logon LUID, as nfs41 gets it (nfs41_driver.c:2972-2992) */
@@ -491,6 +531,7 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
     Entry = Smb2AllocateEntry(DataOffset, Request->DataCapacity);
     if (Entry == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
+    Entry->Owner = Request->Owner;
     Header = Entry->Buffer;
     Base = Entry->Buffer;
     Params = (PSMB2_UPCALL_PARAMS)(Header + 1);

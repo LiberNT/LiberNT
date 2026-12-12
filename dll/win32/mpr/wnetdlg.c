@@ -207,11 +207,11 @@ ConnectDialogProc(
                         return TRUE;
                     }
                     TRACE( "connected %s to %s\n", wine_dbgstr_w(Context->LocalName), wine_dbgstr_w(Context->RemoteName) );
-                    EndDialog( Dialog, NO_ERROR );
+                    EndDialog( Dialog, IDOK );
                     return TRUE;
 
                 case IDCANCEL:
-                    EndDialog( Dialog, (INT_PTR)-1 );
+                    EndDialog( Dialog, IDCANCEL );
                     return TRUE;
 
                 default:
@@ -220,7 +220,7 @@ ConnectDialogProc(
             break;
 
         case WM_CLOSE:
-            EndDialog( Dialog, (INT_PTR)-1 );
+            EndDialog( Dialog, IDCANCEL );
             return TRUE;
 
         default:
@@ -261,15 +261,16 @@ DWORD WINAPI MPR_ConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
         Context.Resource.lpProvider = lpConnDlgStruct->lpConnRes->lpProvider;
     }
 
-    SetLastError( 0 );
     Result = DialogBoxParamW( GetModuleHandleW( L"mpr.dll" ), MAKEINTRESOURCEW( IDD_MAPDRIVE ),
                               lpConnDlgStruct->hwndOwner, ConnectDialogProc, (LPARAM)&Context );
-    if (Result == -1 && GetLastError() != 0)
+    if (Result == IDCANCEL)
+        return (DWORD)-1;
+    if (Result != IDOK)
     {
         ERR( "the Map Network Drive dialog could not be created: %lu\n", GetLastError() );
         return WN_OUT_OF_MEMORY;
     }
-    return (DWORD)Result;
+    return NO_ERROR;
 }
 
 /* Fills the list with the connected drive letters and their remote names */
@@ -366,11 +367,11 @@ DisconnectDialogProc(
                             return TRUE;
                         }
                     }
-                    EndDialog( Dialog, NO_ERROR );
+                    EndDialog( Dialog, IDOK );
                     return TRUE;
 
                 case IDCANCEL:
-                    EndDialog( Dialog, (INT_PTR)-1 );
+                    EndDialog( Dialog, IDCANCEL );
                     return TRUE;
 
                 default:
@@ -379,7 +380,7 @@ DisconnectDialogProc(
             break;
 
         case WM_CLOSE:
-            EndDialog( Dialog, (INT_PTR)-1 );
+            EndDialog( Dialog, IDCANCEL );
             return TRUE;
 
         default:
@@ -430,13 +431,14 @@ DWORD WINAPI MPR_DisconnectDialog1W( LPDISCDLGSTRUCTW lpDiscDlgStruct )
 
     Context.Disconnect = lpDiscDlgStruct;
     Context.Flags = lpDiscDlgStruct->dwFlags;
-    SetLastError( 0 );
     Result = DialogBoxParamW( GetModuleHandleW( L"mpr.dll" ), MAKEINTRESOURCEW( IDD_DISCONNECTDRIVE ),
                               lpDiscDlgStruct->hwndOwner, DisconnectDialogProc, (LPARAM)&Context );
-    if (Result == -1 && GetLastError() != 0)
+    if (Result == IDCANCEL)
+        return (DWORD)-1;
+    if (Result != IDOK)
     {
         ERR( "the Disconnect Network Drive dialog could not be created: %lu\n", GetLastError() );
         return WN_OUT_OF_MEMORY;
     }
-    return (DWORD)Result;
+    return NO_ERROR;
 }

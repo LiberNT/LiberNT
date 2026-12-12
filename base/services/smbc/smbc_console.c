@@ -19,6 +19,7 @@
 #include <string.h>
 #include <errno.h>
 #include <stdint.h>
+#include <wchar.h>
 
 /* winioctl.h (through windows.h) defines these two as well, with the same values */
 #undef FILE_DEVICE_CD_ROM
@@ -30,10 +31,17 @@
 
 #include "smbc.h"
 #include "servers.h"
+#include "creds.h"
+#include "mapping_control.h"   /* the control channel's payload: SmbcSharesControl */
 
-#define SMBC_SHARES_CONNECT_MS  15000
-#define SMBC_CONSOLE_PROMPT_MS   30000   /* no driver budget here: the connect budget of a session */
+#define SMBC_SHARES_CONNECT_MS          9000   /* the control channel's command is answered within 10 s */
+#define SMBC_SHARES_CONNECT_CONSOLE_MS 15000   /* no driver budget in a console: the connect budget of a session */
+#define SMBC_CONSOLE_PROMPT_MS         30000
 #define SMBC_SHARES_SHARE       "ipc$"   /* the tree the share enumeration runs on */
+#define SMBC_SHARES_TEXT_MAX  65536    /* the console's listing, bytes of UTF-8 */
+#ifndef ERROR_BAD_NET_PATH               /* this tree's winerror.h does not define it */
+#define ERROR_BAD_NET_PATH  53
+#endif
 
 typedef struct _SMBC_SHARES_CB
 {
@@ -139,9 +147,9 @@ SmbcSharesWait(struct smb2_context *Ctx, PSMBC_SHARES_CB Cb, DWORD TimeoutMs)
     return Cb->Status;
 }
 
-/* the context set up as the engine sets up a session, connected to the server's IPC$ tree */
+/* the context set up as the engine sets up a session, connected to Target's IPC$ tree */
 static struct smb2_context *
-SmbcSharesConnect(const WCHAR *Server, const SMBC_SETTINGS *Settings, char *Error, size_t ErrorSize)
+SmbcSharesConnect(const WCHAR *Target, const SMBC_SETTINGS *Settings, DWORD TimeoutMs, char *Error, size_t ErrorSize)
 {
     struct smb2_context *Ctx = smb2_init_context();
     SMBC_SHARES_CB Cb;
@@ -154,7 +162,7 @@ SmbcSharesConnect(const WCHAR *Server, const SMBC_SETTINGS *Settings, char *Erro
         snprintf(Error, ErrorSize, "out of memory");
         return NULL;
     }
-    WideCharToMultiByte(CP_UTF8, 0, Server, -1, Host, sizeof(Host), NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, Target, -1, Host, sizeof(Host), NULL, NULL);
     smb2_set_sign(Ctx, Settings->Sign);
     smb2_set_timeout(Ctx, (int)Settings->TimeoutS);
     smb2_set_user(Ctx, Settings->User[0] != 0 ? Settings->User : "Guest");
@@ -175,59 +183,87 @@ SmbcSharesConnect(const WCHAR *Server, const SMBC_SETTINGS *Settings, char *Erro
     return Ctx;
 }
 
-static int
-SmbcConsoleShares(const WCHAR *Server)
+/* the server's shares as "share<TAB>type<TAB>remark\n" lines (UTF-8) in Text: 0 with the lines
+ * written, else a Win32 error (5 the server refused the account, 53 it was not reached or not
+        Status = SmbcSharesWait(Ctx, &Cb, TimeoutMs);
+ * the engine's CONNECT would use (round 4b, item b): the stored record (`net use /user:`,
+ * `smbc --cred-add`; inside the engine the session account `net use` left is among them), then - a
+ * console only, never the service's control channel - the prompt in this session, then the guest */
+static DWORD
+SmbcSharesLines(const WCHAR *Server, char *Text, size_t TextSize, char *Error, size_t ErrorSize, BOOL Prompt)
 {
     SMBC_SETTINGS Settings;
     struct smb2_context *Ctx;
     struct smb2_share_enum_reply *Reply;
-    char Error[256], SourceText[96], Host[SMBC_MAX_NAME * 3 + 1];
+    WCHAR Target[SMBC_MAX_NAME + 1], Name[SMBC_MAX_NAME + 1];
+    char SourceText[96], Host[SMBC_MAX_NAME * 3 + 1];
     const char *Source;
     SMBC_CRED_RECORD Record;
     BOOL ViaStore, Found;
     UINT32 i;
+    ULONG Listed;
+    size_t Used = 0, NameLength;
+    DWORD Status = 0;
+    INT Length;
+
+    /* the server's name as a UNC names it: without the leading separators and a trailing one */
+    Text[0] = 0;
+    Error[0] = 0;
+    while (Server[0] == L'\\' || Server[0] == L'/')
+        Server++;
+    NameLength = wcslen(Server);
+    while (NameLength > 0 && (Server[NameLength - 1] == L'\\' || Server[NameLength - 1] == L'/'))
+        NameLength--;
+    if (NameLength == 0 || NameLength >= ARRAYSIZE(Name))
+        return ERROR_BAD_NET_PATH;
+    CopyMemory(Name, Server, NameLength * sizeof(WCHAR));
+    Name[NameLength] = 0;
+    Server = Name;
 
     memset(&Settings, 0, sizeof(Settings));
     Settings.Sign = TRUE;
-    Settings.TimeoutS = 30;
-    /* the account the engine's CONNECT would use (round 4b, item b): the stored record, then the
-     * prompt in this session, then the guest account */
+    Settings.TimeoutS = Prompt ? 30 : 8;   /* a control channel's command is answered within 10 s */
     Source = "as the guest account";
     WideCharToMultiByte(CP_UTF8, 0, Server, -1, Host, sizeof(Host), NULL, NULL);
     ViaStore = SmbcCredsLookup(Host, &Record);
-    Found = ViaStore || SmbcCredsPromptSelf(Host, SMBC_CONSOLE_PROMPT_MS, &Record) == SMBC_PROMPT_ANSWERED;
+    Found = ViaStore || (Prompt && SmbcCredsPromptSelf(Host, SMBC_CONSOLE_PROMPT_MS, &Record) == SMBC_PROMPT_ANSWERED);
     if (Found)
     {
-        ULONG Length = Record.PasswordLength < sizeof(Settings.Password) ? (ULONG)Record.PasswordLength : sizeof(Settings.Password) - 1;
+        ULONG SecretLength = Record.PasswordLength < sizeof(Settings.Password) ? (ULONG)Record.PasswordLength : sizeof(Settings.Password) - 1;
 
         lstrcpynA(Settings.User, Record.User, sizeof(Settings.User));
-        memcpy(Settings.Password, Record.Password, Length);
+        memcpy(Settings.Password, Record.Password, SecretLength);
+        Settings.Password[SecretLength] = 0;
         lstrcpynA(Settings.Domain, Record.Domain, sizeof(Settings.Domain));
         _snprintf(SourceText, sizeof(SourceText) - 1, "as %s %s", ViaStore ? "the stored account" : "the prompt's account", Record.User);
         SourceText[sizeof(SourceText) - 1] = 0;
         Source = SourceText;
         RtlZeroMemory(&Record, sizeof(Record));
     }
-    fprintf(stderr, "smbc: \\%ws: %s\n", Server, Source);
-    Ctx = SmbcSharesConnect(Server, &Settings, Error, sizeof(Error));
+    if (Prompt)
+        fprintf(stderr, "smbc: \\%ws: %s\n", Server, Source);
+    /* the resolver and the known-servers cache name the server, as the engine's CONNECT does */
+    SmbcResolveServer(Server);
+    if (!SmbcServersAddress(Server, Target, ARRAYSIZE(Target)))
+        lstrcpynW(Target, Server, ARRAYSIZE(Target));
+    Ctx = SmbcSharesConnect(Target, &Settings, Prompt ? SMBC_SHARES_CONNECT_CONSOLE_MS : SMBC_SHARES_CONNECT_MS,
+                            Error, ErrorSize);
     if (Ctx == NULL)
     {
-        SmbcConsoleWrite(stderr, L"smbc: \\\\");
-        SmbcConsoleWrite(stderr, Server);
-        SmbcConsoleWrite(stderr, L": ");
-        fprintf(stderr, "%s\n", Error);
-        return 1;
+        Status = strstr(Error, "LOGON_FAILURE") != NULL ? ERROR_ACCESS_DENIED : ERROR_BAD_NET_PATH;
+        RtlZeroMemory(&Settings, sizeof(Settings));
+        return Status;
     }
     Reply = smb2_share_enum_sync(Ctx, SMB2_SHARE_INFO_1);
     if (Reply == NULL)
     {
-        SmbcConsoleWrite(stderr, L"smbc: \\\\");
-        SmbcConsoleWrite(stderr, Server);
-        fprintf(stderr, ": %s\n", smb2_get_error(Ctx));
+        snprintf(Error, ErrorSize, "%s", smb2_get_error(Ctx));
         smb2_destroy_context(Ctx);
-        return 1;
+        RtlZeroMemory(&Settings, sizeof(Settings));
+        return strstr(Error, "LOGON_FAILURE") != NULL ? ERROR_ACCESS_DENIED : ERROR_BAD_NET_PATH;
     }
-    for (i = 0; i < Reply->entries_read; i++)
+    Listed = Reply->entries_read;
+    for (i = 0; i < Listed; i++)
     {
         struct smb2_share_info_1 *Info = &Reply->share_info.info_1[i];
         ULONG Type = Info->type & ~(SMB2_SHARE_TYPE_TEMPORARY | SMB2_SHARE_TYPE_HIDDEN);
@@ -236,11 +272,89 @@ SmbcConsoleShares(const WCHAR *Server)
                                Type == SMB2_SHARE_TYPE_DEVICE ? "Comm" :
                                Type == SMB2_SHARE_TYPE_IPC ? "IPC" : "Unknown";
 
-        printf("%s\t%s\t%s\n", Info->netname ? Info->netname : "", TypeText, Info->remark ? Info->remark : "");
+        Length = _snprintf(Text + Used, TextSize - Used, "%s\t%s\t%s\n", Info->netname ? Info->netname : "",
+                           TypeText, Info->remark ? Info->remark : "");
+        if (Length < 0 || (size_t)Length >= TextSize - Used)
+        {
+            Text[Used] = 0;
+            Status = ERROR_MORE_DATA;
+            break;
+        }
+        Used += (size_t)Length;
     }
-    fflush(stdout);
     smb2_destroy_context(Ctx);
+    SmbcLog("smbc: shares \\\\%S: %lu listed, %s%s%s\n", Server, Listed, Source,
+            Status == ERROR_MORE_DATA ? " (truncated)" : "",
+            wcscmp(Target, Server) != 0 ? " (reached by the known-servers cache)" : "");
+    RtlZeroMemory(&Settings, sizeof(Settings));
+    return Status;
+}
+
+/* `smbc --shares \\server`: the lines on stdout, the failure on stderr; the exit code is the command's */
+static int
+SmbcConsoleShares(const WCHAR *Server)
+{
+    char *Text = HeapAlloc(GetProcessHeap(), 0, SMBC_SHARES_TEXT_MAX), Error[256];
+    DWORD Status;
+
+    if (Text == NULL)
+        return 1;
+    Status = SmbcSharesLines(Server, Text, SMBC_SHARES_TEXT_MAX, Error, sizeof(Error), TRUE);
+    if (Status != 0 && Text[0] == 0)
+    {
+        SmbcConsoleWrite(stderr, L"smbc: \\\\");
+        SmbcConsoleWrite(stderr, Server);
+        fprintf(stderr, ": %s\n", Error);
+        HeapFree(GetProcessHeap(), 0, Text);
+        return 1;
+    }
+    fputs(Text, stdout);
+    fflush(stdout);
+    HeapFree(GetProcessHeap(), 0, Text);
     return 0;
+}
+
+/* The control channel's SHARES command (netapi32 asks it through the redirector, as the provider
+ * asks the mapping commands): the reply is "<status>\\n" and then the lines, or the status alone:
+ * 0 listed, 5 the server refused the account, 53 not reached or not listed, 234 not every line
+ * fit the channel's payload. Returns the reply's length with its NUL, 0 when it does not fit. */
+ULONG
+SmbcSharesControl(const WCHAR *Server, WCHAR *Reply, ULONG ReplyChars)
+{
+    char Text[SMBC_CTL_MAX_PAYLOAD], Error[128];
+    WCHAR Lines[SMBC_CTL_MAX_PAYLOAD];
+    DWORD Status;
+    INT Chars, Used = 4;      /* the verdict line is at most "234\n" */
+    WCHAR *Line;
+
+    if (ReplyChars < 8)
+        return 0;
+    Status = SmbcSharesLines(Server, Text, sizeof(Text), Error, sizeof(Error), FALSE);
+    Chars = MultiByteToWideChar(CP_UTF8, 0, Text, -1, Lines, ARRAYSIZE(Lines));
+    if (Chars <= 0)
+        Lines[0] = 0;
+    /* whole lines only: the listing is cut before the first line that does not fit (234) */
+    for (Line = Lines; *Line != 0; )
+    {
+        size_t Length = wcscspn(Line, L"\n");
+        BOOL Last = Line[Length] == 0;
+
+        if (Used + (INT)Length + 1 >= (INT)ReplyChars)
+        {
+            Status = ERROR_MORE_DATA;
+            Line[0] = 0;
+            break;
+        }
+        Used += (INT)Length + 1;
+        Line += Length + (Last ? 0 : 1);
+    }
+    Chars = _snwprintf(Reply, ReplyChars - 1, L"%lu\n%ls", Status, Lines);
+    if (Chars < 0 || Chars >= (INT)ReplyChars - 1)
+    {
+        Reply[0] = 0;
+        return 0;
+    }
+    return (ULONG)Chars + 1;
 }
 
 /* "\\\\server" or "//server/" into the server's name; FALSE when it is not a UNC server */

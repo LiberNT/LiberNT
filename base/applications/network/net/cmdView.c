@@ -9,11 +9,11 @@
 
 #include "net.h"
 
-/* `net view` lists the known-servers cache and `net view \\server` the server's shares, both
- * through the SMB client engine's console modes (`smbc --servers`, `smbc --shares \\server`):
- * the same snapshot WNetEnumResource lists, the same share enumeration the shell uses. The
- * engine writes "name<TAB>comment" and "share<TAB>type<TAB>remark" lines in UTF-8; its exit
- * code is the command's, its diagnostics (stderr) are shown as they are. */
+/* `net view` lists the known-servers cache through the SMB client engine's console mode
+ * (`smbc --servers`: the same snapshot WNetEnumResource lists) and `net view \\server` the
+ * server's shares through netapi32's NetShareEnum, which has the engine enumerate them (the
+ * same call the shell's \\server folder uses). The engine writes "name<TAB>comment" lines in
+ * UTF-8; its exit code is the command's, its diagnostics (stderr) are shown as they are. */
 
 #define NET_VIEW_OUTPUT_MAX  65536
 
@@ -182,61 +182,35 @@ NetViewServers(VOID)
     return 0;
 }
 
-/* "share<TAB>type<TAB>remark" lines: the shares of one server */
+/* the server's shares, SHARE_INFO_1 by SHARE_INFO_1: the table Windows prints; a server the
+ * engine could not reach is an error (53), as Windows has it */
 static INT
 NetViewShares(const WCHAR *Server)
 {
-    WCHAR Arguments[1024];
-    PWSTR Output = NULL, Diagnostics = NULL, Line, Next, Fields[3];
-    DWORD Code;
-    ULONG Count = 0;
+    PSHARE_INFO_1 Info = NULL;
+    DWORD Read = 0, Total = 0, Status, i;
 
-    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"--shares %s", Server);
-    Code = NetViewRunEngine(Arguments, &Output, &Diagnostics);
-    NetViewShowDiagnostics(Diagnostics);
-    if (Code != 0 || Output == NULL)
+    Status = NetShareEnum((LMSTR)Server, 1, (LPBYTE *)&Info, MAX_PREFERRED_LENGTH, &Read, &Total, NULL);
+    if (Status != NERR_Success)
     {
-        NetViewShowFailure(Output, Code);
-        HeapFree(GetProcessHeap(), 0, Output);
+        PrintErrorMessage(Status);
         return 1;
     }
     ConPrintf(StdOut, L"Shared resources at %s\n\n", Server);
     ConPuts(StdOut, L"Share name            Type  Comment\n");
     ConPuts(StdOut, L"-------------------------------------------\n");
-    for (Line = Output; Line != NULL && *Line != 0; Line = Next)
+    for (i = 0; i < Read; i++)
     {
-        INT i;
-        PWSTR Field;
+        const WCHAR *Type = (Info[i].shi1_type & ~STYPE_SPECIAL) == STYPE_PRINTQ ? L"Print" :
+                            (Info[i].shi1_type & ~STYPE_SPECIAL) == STYPE_DEVICE ? L"Comm" :
+                            (Info[i].shi1_type & ~STYPE_SPECIAL) == STYPE_IPC ? L"IPC" : L"Disk";
 
-        Next = wcschr(Line, L'\n');
-        if (Next != NULL)
-            *Next++ = 0;
-        while (*Line == L'\r')
-            Line++;
-        if (*Line == 0)
-            continue;
-        Field = Line;
-        for (i = 0; i < 3; i++)
-        {
-            PWSTR Tab = wcschr(Field, L'\t');
-
-            if (Tab != NULL)
-                *Tab = 0;
-            Fields[i] = Field;
-            if (Tab == NULL)
-            {
-                i++;
-                break;
-            }
-            Field = Tab + 1;
-        }
-        for (; i < 3; i++)
-            Fields[i] = L"";
-        ConPrintf(StdOut, L"%-20s %-4s  %s\n", Fields[0], Fields[1], Fields[2]);
-        Count++;
+        ConPrintf(StdOut, L"%-20s %-4s  %s\n", Info[i].shi1_netname, Type,
+                  Info[i].shi1_remark != NULL ? Info[i].shi1_remark : L"");
     }
-    ConPuts(StdOut, Count != 0 ? L"The command completed successfully.\n\n" : L"There are no entries in the list.\n\n");
-    HeapFree(GetProcessHeap(), 0, Output);
+    if (Info != NULL)
+        NetApiBufferFree(Info);
+    ConPuts(StdOut, Read != 0 ? L"The command completed successfully.\n\n" : L"There are no entries in the list.\n\n");
     return 0;
 }
 

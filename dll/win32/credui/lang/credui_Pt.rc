@@ -45,6 +45,8 @@ BEGIN
     EDITTEXT        IDC_PASSWORD,80,80,126,12,ES_PASSWORD | ES_AUTOHSCROLL
     CONTROL         "&Lembrar a senha",IDC_SAVE,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,80,98,126,12
+    CONTROL         "&Mostrar palavra-passe",IDC_SHOW,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,80,113,126,12
     DEFPUSHBUTTON   "OK",IDOK,97,128,50,14
     PUSHBUTTON      "Cancelar",IDCANCEL,156,128,50,14
 END
@@ -75,6 +77,8 @@ BEGIN
     EDITTEXT        IDC_PASSWORD,80,80,126,12,ES_PASSWORD | ES_AUTOHSCROLL
     CONTROL         "&Lembrar a password",IDC_SAVE,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,80,98,126,12
+    CONTROL         "&Mostrar senha",IDC_SHOW,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,80,113,126,12
     DEFPUSHBUTTON   "OK",IDOK,97,128,50,14
     PUSHBUTTON      "Cancelar",IDCANCEL,156,128,50,14
 END
