@@ -2487,6 +2487,9 @@ static DWORD WINAPI tty_input( void *param )
             case '\n':
                 key_press( console, '\n', VK_RETURN, LEFT_CTRL_PRESSED );
                 break;
+            case '\r':
+                key_press( console, ch, VK_RETURN, 0 );
+                break;
             case '\b':
                 key_press( console, ch, 'H', LEFT_CTRL_PRESSED );
                 break;
