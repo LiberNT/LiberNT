@@ -124,7 +124,7 @@ typedef struct { ULONG FirstCluster, FileSize; USHORT CreationDate, CreationTime
 typedef struct { ULONG VolumeLabelLength; WCHAR VolumeLabel[1]; } FILE_FS_LABEL_INFORMATION, *PFILE_FS_LABEL_INFORMATION;
 static BOOLEAN FatX;
 static DIR_ENTRY Page[2];
-static int Released;
+static int Released, Dirty, Pinned;
 static BOOLEAN vfatVolumeIsFatX(PDEVICE_EXTENSION e) { return FatX; }
 static PVFATFCB vfatNewFCB(PDEVICE_EXTENSION e, PUNICODE_STRING n) { return ExAllocatePoolWithTag(NonPagedPool, sizeof(VFATFCB), TAG_FCB); }
 static NTSTATUS NextCluster(PDEVICE_EXTENSION e, ULONG f, PULONG c, BOOLEAN x) { *c = 0xffffffff; return STATUS_SUCCESS; }
@@ -147,10 +147,10 @@ static void RtlAppendUnicodeStringToString(PUNICODE_STRING a, PUNICODE_STRING b)
 static NTSTATUS RtlUnicodeStringToOemString(OEM_STRING *o, PUNICODE_STRING s, BOOLEAN a) { for (o->Length = 0; o->Length < s->Length / 2; o->Length++) o->Buffer[o->Length] = (CHAR)s->Buffer[o->Length]; return STATUS_SUCCESS; }
 static NTSTATUS RtlOemStringToUnicodeString(PUNICODE_STRING s, OEM_STRING *o, BOOLEAN a) { s->Length = 2; return STATUS_SUCCESS; }
 static void vfat8Dot3ToString(FAT_DIR_ENTRY *e, PUNICODE_STRING s) { s->Length = 2; }
-static void CcMapData(void *f, LARGE_INTEGER *o, ULONG n, ULONG w, PVOID *c, PVOID *b) { *c = *b = Page; }
+static void CcMapData(void *f, LARGE_INTEGER *o, ULONG n, ULONG w, PVOID *c, PVOID *b) { *c = *b = Page; Pinned++; }
 #define CcPinRead CcMapData
-static void CcSetDirtyPinnedData(PVOID c, PVOID l) { }
-static void CcUnpinData(PVOID c) { }
+static void CcSetDirtyPinnedData(PVOID c, PVOID l) { Dirty++; }
+static void CcUnpinData(PVOID c) { Pinned--; }
 static BOOLEAN vfatFindDirSpace(PDEVICE_EXTENSION e, PVFATFCB f, ULONG n, PULONG i) { *i = 0; return TRUE; }
 static NTSTATUS VfatReadDisk(PDEVICE_OBJECT d, LARGE_INTEGER *o, ULONG n, PUCHAR b, BOOLEAN x) { return STATUS_SUCCESS; }
 static void ExAcquireResourceExclusiveLite(int *r, BOOLEAN w) { }
@@ -226,25 +226,28 @@ static NTSTATUS HidP_GetCaps(PVOID p, HIDP_CAPS *c) { memset(c, 0, sizeof(*c)); 
 static ULONG HidP_MaxUsageListLength(int t, USAGE p, PVOID d) { return 3; }
 static NTSTATUS HidP_GetSpecificValueCaps(int t, USAGE p, USHORT l, USAGE u, HIDP_VALUE_CAPS *v, USHORT *n, PVOID d) { return 0; }
 static PVOID IoAllocateMdl(PVOID v, ULONG n, BOOLEAN s, BOOLEAN q, PVOID i) { return ExAllocatePoolWithTag(NonPagedPool, 64, 0); }
+static void IoFreeMdl(PVOID m) { ExFreePoolWithTag(m, 0); }
 static void MmBuildMdlForNonPagedPool(PVOID m) { *(volatile char *)m = 1; }
 '''
 
 
 def hid(driver, prefix, fail):
     def build(read):
-        return HID + function(read(f'drivers/hid/{driver}/{driver}.c'), prefix + '_StartDevice') + r'''
+        source = read(f'drivers/hid/{driver}/{driver}.c')
+        return HID + function(source, prefix + '_FreeResources') + function(source, prefix + '_StartDevice') + r'''
 int main(void)
 {
     static EXTENSION Extension;
     DEVICE_OBJECT Device = {&Extension};
-    int Kept;
+    int Good;
 
     FailAt = %d;
-    NTSTATUS Status = %s_StartDevice(&Device);
-    Kept = (Extension.Report != NULL) + (Extension.ReportMDL != NULL);
-    return Report(Status == STATUS_INSUFFICIENT_RESOURCES && Outstanding == Kept && !Extension.PreparsedData);
+    Good = %s_StartDevice(&Device) == STATUS_INSUFFICIENT_RESOURCES && !Outstanding && !Extension.Report && !Extension.ReportMDL && !Extension.PreparsedData;
+    Good = Good && NT_SUCCESS(%s_StartDevice(&Device)) && Outstanding == 4 && Extension.Report && Extension.ReportMDL && Extension.UsageListBuffer && Extension.PreparsedData;
+    %s_FreeResources(&Device);
+    return Report(Good && !Outstanding);
 }
-''' % (fail, prefix)
+''' % (fail, prefix, prefix, prefix)
     return build
 
 
@@ -283,7 +286,10 @@ CASES = {
     VFATFCB Directory = {.Flags = FCB_CACHE_INITIALIZED}, *File = NULL;
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"file");
     NTSTATUS Status = FATXAddEntry(&Volume, &Name, &File, &Directory, 0, 0, NULL);
-    return Report(Status == STATUS_INSUFFICIENT_RESOURCES && !File);
+    const DIR_ENTRY Unused = {0};
+    int Good = Status == STATUS_INSUFFICIENT_RESOURCES && !File && !Dirty && !Pinned && !memcmp(&Page[0], &Unused, sizeof(Unused));
+    Status = FATXAddEntry(&Volume, &Name, &File, &Directory, 0, 0, NULL);
+    return Report(Good && Status == STATUS_SUCCESS && File && Dirty == 1 && !Pinned && Page[0].FatX.FilenameLength == 4);
 ''', 2),
     'vfat_read_label': vfat('fsctl.c', 'ReadVolumeLabel', r'''
     WCHAR Text[12];
@@ -300,8 +306,10 @@ CASES = {
     'pcix_failed_table': pcix(1, 0, '!NT_SUCCESS(Status) && !PciHackTable && !Outstanding'),
     'kbdhid_report': hid('kbdhid', 'KbdHid', 2),
     'kbdhid_mdl': hid('kbdhid', 'KbdHid', 3),
+    'kbdhid_usages': hid('kbdhid', 'KbdHid', 4),
     'mouhid_report': hid('mouhid', 'MouHid', 2),
     'mouhid_mdl': hid('mouhid', 'MouHid', 3),
+    'mouhid_usages': hid('mouhid', 'MouHid', 4),
     'hdaudbus_topology': sound_topology,
 }
 

@@ -17,8 +17,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ke.empty_yield_pacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/empty-yield-pacing-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     foreach(FAILED_CASE vfat_open_root vfat_open_path vfat_directory_entry vfat_create_fatx_entry vfat_read_label
-                        vfat_write_label pcix_value_buffer pcix_failed_table kbdhid_report kbdhid_mdl mouhid_report
-                        mouhid_mdl hdaudbus_topology)
+                        vfat_write_label pcix_value_buffer pcix_failed_table kbdhid_report kbdhid_mdl kbdhid_usages
+                        mouhid_report mouhid_mdl mouhid_usages hdaudbus_topology)
         add_test(NAME ke.failed_allocation.${FAILED_CASE}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/failed-allocation-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${FAILED_CASE})
