@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_KeyboardPreviewLog(void);
 extern void func_BcdPartitionPresent(void);
 extern void func_ForeignBootManager(void);
 extern void func_IsValidInstallDirectory(void);
@@ -11,6 +12,7 @@ extern void func_KeyboardLayoutCatalog(void);
 
 const struct test winetest_testlist[] =
 {
+    { "KeyboardPreviewLog", func_KeyboardPreviewLog },
     { "BcdPartitionPresent", func_BcdPartitionPresent },
     { "ForeignBootManager", func_ForeignBootManager },
     { "IsValidInstallDirectory", func_IsValidInstallDirectory },
