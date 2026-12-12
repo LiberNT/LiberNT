@@ -57,6 +57,7 @@ list(APPEND SOURCE
     RealShellExecuteEx.cpp
     RecycleBin.cpp
     RecentDocs.cpp
+    QuickAccessPins.cpp
     RunFileDlg.cpp
     RegItemDisplayName.cpp
     RegItemParse.cpp

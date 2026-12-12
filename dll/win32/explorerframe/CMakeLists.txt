@@ -29,6 +29,7 @@ list(APPEND PCH_SKIP_SOURCE
     cabinet/automation.cpp
     cabinet/bands.cpp
     cabinet/entry.cpp
+    cabinet/pins.cpp
     cabinet/reuse.cpp
     cabinet/site.cpp
     cabinet/window.cpp

@@ -16,6 +16,7 @@
 #include <shellapi.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <tchar.h>
 #include <strsafe.h>
 #include <propkey.h>
 #include "cabinet_res.h"
@@ -25,6 +26,7 @@
 #endif
 
 #include "bands.h"
+#include "pins.h"
 
 #define CABINET_CLASS L"CabinetWClass"
 #define CABINET_MAX_TABS 32
@@ -116,6 +118,8 @@ public:
     HRESULT OnDefaultCommand(IShellView *view);
     void OnNavigationItem(IShellItem *item, BOOL newTab);
     void PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    int NavigationPinSlot(HWND tree, POINT screen) const;
+    HRESULT InsertNavigationPins(const CabinetPinKeys &folders, int index);
     void OnViewEvent(DISPID dispid);
 
     void OnTabSelect(int index) override;
@@ -179,7 +183,12 @@ private:
     void CreateBands();
     void CreateNavigationPane();
     void LoadNavigationRoots();
-    void ReloadNavigationRoots();
+    void LoadNavigationPins();
+    void ReloadNavigationRoots(BOOL force = FALSE);
+    void RevokeNavigationDrop();
+    BOOL ShowNavigationPinMenu(HWND tree, LPARAM coordinates);
+    static LRESULT CALLBACK NavigationPinSubclass(HWND tree, UINT msg, WPARAM wParam, LPARAM lParam,
+                                                   UINT_PTR id, DWORD_PTR data);
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
@@ -252,9 +261,10 @@ private:
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
-    IShellItem *m_NavigationRoots[8];
-    UINT m_NavigationRootCount;
-    UINT m_PinnedCount;
+    IShellItem *m_NavigationSeparator;
+    HWND m_NavigationDropWindow;
+    IDropTarget *m_NavigationDropTarget;
+    CabinetPinKeys m_NavigationPins;
     BOOL m_QuickAccess;
     HWND m_FocusSave;
     RECT m_PanelRect;
@@ -273,6 +283,7 @@ private:
     ULONG m_NavigationDepth;
     BOOL m_ClosePending;
     ULONG m_ChangeNotify;
+    ULONG m_PinNotify;
     BOOL m_NavigationVisible;
     IExplorerBrowser *m_SearchBrowser;
     WCHAR m_SearchQuery[MAX_PATH];
