@@ -2003,7 +2003,8 @@ E1000RecognizeHardware(
 
     if (E1000IgcRecognize(Adapter))
     {
-        DPRINT1("E1000: Device recognized: Intel I225/I226 DeviceId=0x%04x\n", Adapter->DeviceId);
+        DPRINT1("E1000: Device recognized: Intel %s DeviceId=0x%04x\n",
+                Adapter->IsIgb ? "82576" : "I225/I226", Adapter->DeviceId);
         return TRUE;
     }
 
@@ -2224,7 +2225,7 @@ E1000UpdateLinkStatus(
     /* Link speed */
     SpeedIndex = (DeviceStatus & E1000_STATUS_SPEEDMASK) >> E1000_STATUS_SPEEDSHIFT;
     Adapter->LinkSpeed = SpeedValues[SpeedIndex];
-    if (Adapter->IsIgc && (DeviceStatus & E1000_IGC_STATUS_SPEED_2500))
+    if (Adapter->IsIgc && !Adapter->IsIgb && (DeviceStatus & E1000_IGC_STATUS_SPEED_2500))
         Adapter->LinkSpeed = E1000_LINK_SPEED_2500MBPS;
 
     /* Duplex mode */
