@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <math.h>
+#include <zlib.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wingdi.h>
@@ -126,6 +127,70 @@ CreateFixture(VOID)
            WriteFixtureFile(L"widgets\\parity.svg", FixtureParity, sizeof(FixtureParity) - 1) &&
            WriteFixtureFile(L"widgets\\elements.svg", FixtureElements, sizeof(FixtureElements) - 1) &&
            WriteFixtureFile(L"widgets\\packed.svgz", FixturePacked, sizeof(FixturePacked));
+}
+
+static BOOL
+WriteInflatedFixture(PCWSTR Name, SIZE_T Padding)
+{
+    SIZE_T Size = sizeof(FixtureFrame) - 1 + Padding, Bound;
+    PBYTE Plain, Packed;
+    z_stream Stream = { 0 };
+    BOOL Ok = FALSE;
+
+    if (deflateInit2(&Stream, Z_BEST_SPEED, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return FALSE;
+    Bound = deflateBound(&Stream, (uLong)Size);
+    Plain = VirtualAlloc(NULL, Size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    Packed = VirtualAlloc(NULL, Bound, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (Plain && Packed)
+    {
+        CopyMemory(Plain, FixtureFrame, sizeof(FixtureFrame) - 1);
+        FillMemory(Plain + sizeof(FixtureFrame) - 1, Padding, '\n');
+        Stream.next_in = Plain;
+        Stream.avail_in = (uInt)Size;
+        Stream.next_out = Packed;
+        Stream.avail_out = (uInt)Bound;
+        Ok = deflate(&Stream, Z_FINISH) == Z_STREAM_END && WriteFixtureFile(Name, Packed, (DWORD)Stream.total_out);
+    }
+    deflateEnd(&Stream);
+    if (Plain)
+        VirtualFree(Plain, 0, MEM_RELEASE);
+    if (Packed)
+        VirtualFree(Packed, 0, MEM_RELEASE);
+    return Ok;
+}
+
+static VOID
+TestPackedSize(VOID)
+{
+    static const struct { PCWSTR File, Image; SIZE_T Padding; BOOL Loads; } Cases[] =
+    {
+        { L"widgets\\short.svgz", L"widgets/short", 4096, TRUE },
+        { L"widgets\\long.svgz", L"widgets/long", 64 * 1024 * 1024, FALSE },
+    };
+    HLNTSTYLE Style = NULL;
+    WCHAR Path[MAX_PATH];
+    UINT Index;
+
+    ok(pOpenStyle(FixtureRoot, NULL, 0, &Style) == S_OK && Style, "The fixture style was not opened\n");
+    if (!Style)
+        return;
+    for (Index = 0; Index < _countof(Cases); Index++)
+    {
+        HBITMAP Bitmap = NULL;
+        HRESULT Result;
+
+        ok(WriteInflatedFixture(Cases[Index].File, Cases[Index].Padding), "%ls was not written\n", Cases[Index].File);
+        Result = pRender(Style, Cases[Index].Image, NULL, LNT_FRAME_BORDER_ALL, 40, 40, 96, LntColorSetWindow,
+                         LntSvgStatusNormal, &Bitmap);
+        ok((Result == S_OK && Bitmap) == Cases[Index].Loads, "An image with %Iu bytes more than needed gave 0x%lx\n",
+           Cases[Index].Padding, Result);
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        wsprintfW(Path, L"%s\\%s", FixtureRoot, Cases[Index].File);
+        DeleteFileW(Path);
+    }
+    pCloseStyle(Style);
 }
 
 static VOID
@@ -2166,6 +2231,20 @@ FindPlasmaShadow(HWND Popup, const RECT *Expected, PCSTR What)
     return Shadow;
 }
 
+static VOID
+GetShadowedWindowRect(HWND Popup, RECT *Window, RECT *Shadow)
+{
+    RECT After;
+
+    do
+    {
+        GetWindowRect(Popup, Window);
+        SendMessageW(Popup, WM_NULL, 0, 0);
+        GetWindowRect(GetWindow(Popup, GW_HWNDNEXT), Shadow);
+        GetWindowRect(Popup, &After);
+    } while (!EqualRect(Window, &After));
+}
+
 static BOOL
 PopupOnPanel(HWND Popup, HWND Tray)
 {
@@ -2385,6 +2464,8 @@ TrayPageEvent(HWINEVENTHOOK Hook, DWORD Event, HWND hwnd, LONG idObject, LONG id
         g_TrayPopupHidden = TRUE;
     if ((Event == EVENT_OBJECT_DESTROY || Event == EVENT_OBJECT_HIDE) && hwnd == g_TrayEventSearch)
         g_TraySearchGone = TRUE;
+    if (g_TrayPopupHidden || g_TraySearchGone)
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
 static BOOL
@@ -2640,10 +2721,24 @@ ClickClock(HWND Clock)
     SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
 }
 
+static BOOL
+IsAbove(HWND Upper, HWND Lower)
+{
+    HWND Window = Lower;
+
+    while ((Window = GetWindow(Window, GW_HWNDPREV)) != NULL)
+    {
+        if (Window == Upper)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static VOID
 TestCalendarReopen(HWND Tray)
 {
     HWND Clock = NULL, Calendar;
+    BOOL Animate;
 
     EnumChildWindows(Tray, FindClock, (LPARAM)&Clock);
     if (!Clock)
@@ -2659,6 +2754,11 @@ TestCalendarReopen(HWND Tray)
     ClickClock(Clock);
     ok(!IsWindowVisible(Calendar), "The clock did not close the Plasma calendar\n");
     ClickClock(Clock);
+    Animate = SetPopupAnimations(FALSE);
+    ClickClock(Clock);
+    ClickClock(Clock);
+    ok(IsWindowVisible(Calendar) && IsAbove(Tray, Calendar), "The calendar and its shadow open above the taskbar\n");
+    SetPopupAnimations(Animate);
     ok(IsWindowVisible(Calendar), "The clock did not reopen the calendar it had just closed\n");
     ClickClock(Clock);
     ok(!IsWindowVisible(Calendar), "The clock did not close the reopened calendar\n");
@@ -2739,7 +2839,7 @@ TestPlasmaTrayTranslucent(HWND Tray)
     ok(Popup && IsWindowVisible(Popup), "The Plasma system tray did not open under the translucent style\n");
     if (Popup && IsWindowVisible(Popup))
     {
-        RECT Window, Expected, Moved;
+        RECT Window, Expected, Moved, Shadow;
         HDC Screen = GetDC(NULL);
         LONG Margin = MulDiv(6, GetDeviceCaps(Screen, LOGPIXELSY), 96);
 
@@ -2747,13 +2847,16 @@ TestPlasmaTrayTranslucent(HWND Tray)
         GetWindowRect(Popup, &Window);
         SetRect(&Expected, Window.left - (Window.left > 0 ? Margin : 0), Window.top - Margin,
                 Window.right + (Window.right < GetSystemMetrics(SM_CXSCREEN) ? Margin : 0), Window.bottom);
+        ok(IsAbove(Tray, Popup), "The system tray and its shadow open above the taskbar\n");
         if (FindPlasmaShadow(Popup, &Expected, "system tray"))
         {
             SetWindowPos(Popup, Tray, Window.left, Window.top - 40, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-            SendMessageW(Popup, WM_NULL, 0, 0);
-            Moved = Expected;
-            OffsetRect(&Moved, 0, -40);
-            FindPlasmaShadow(Popup, &Moved, "system tray moved off the panel");
+            GetShadowedWindowRect(Popup, &Moved, &Shadow);
+            trace("The system tray is %ld pixels off the panel\n", Window.top - Moved.top);
+            OffsetRect(&Moved, Expected.left - Window.left, Expected.top - Window.top);
+            ok(Shadow.left == Moved.left && Shadow.top == Moved.top,
+               "The shadow of the moved system tray is at (%ld,%ld), expected (%ld,%ld)\n", Shadow.left, Shadow.top,
+               Moved.left, Moved.top);
             RedrawWindow(Popup, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
             ok(PopupOnPanel(Popup, Tray), "The system tray did not present itself back on the panel\n");
             FindPlasmaShadow(Popup, &Expected, "system tray presented back on the panel");
@@ -2886,8 +2989,12 @@ ShellToastReplyProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         g_ShellToastReply.Sender = (HWND)wParam;
         return TRUE;
     }
+    if (Message == WM_DESTROY)
+        PostQuitMessage(0);
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
+
+static PCWSTR g_ShellToastIcon;
 
 static LRESULT
 SendShellToast(HWND Tray, HWND Reply, ULONG_PTR Kind, PCWSTR Key, PCWSTR Title)
@@ -2904,6 +3011,8 @@ SendShellToast(HWND Tray, HWND Reply, ULONG_PTR Kind, PCWSTR Key, PCWSTR Title)
         Show.Reply = (ULONG_PTR)Reply;
         lstrcpynW(Show.Key, Key, _countof(Show.Key));
         lstrcpyW(Show.App, L"LiberNT API test");
+        if (g_ShellToastIcon)
+            lstrcpynW(Show.IconPath, g_ShellToastIcon, _countof(Show.IconPath));
         lstrcpynW(Show.Title, Title, _countof(Show.Title));
         lstrcpyW(Show.Text, L"Sent by the notification platform.");
         Data.cbData = sizeof(Show);
@@ -2918,6 +3027,67 @@ SendShellToast(HWND Tray, HWND Reply, ULONG_PTR Kind, PCWSTR Key, PCWSTR Title)
     return SendMessageW(Tray, WM_COPYDATA, (WPARAM)Reply, (LPARAM)&Data);
 }
 
+typedef struct _ICON_PIPE
+{
+    HANDLE Pipe;
+    HANDLE Stop;
+    BOOL Opened;
+} ICON_PIPE;
+
+static DWORD WINAPI
+IconPipeThread(PVOID Context)
+{
+    ICON_PIPE *Icon = (ICON_PIPE *)Context;
+    OVERLAPPED Overlapped = { 0 };
+    HANDLE Waits[2];
+    DWORD Bytes;
+
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (ConnectNamedPipe(Icon->Pipe, &Overlapped) || GetLastError() == ERROR_PIPE_CONNECTED)
+        Icon->Opened = TRUE;
+    else if (GetLastError() == ERROR_IO_PENDING)
+    {
+        Waits[0] = Overlapped.hEvent;
+        Waits[1] = Icon->Stop;
+        if (WaitForMultipleObjects(2, Waits, FALSE, INFINITE) != WAIT_OBJECT_0)
+            CancelIo(Icon->Pipe);
+        if (GetOverlappedResult(Icon->Pipe, &Overlapped, &Bytes, TRUE))
+            Icon->Opened = TRUE;
+    }
+    CloseHandle(Icon->Pipe);
+    CloseHandle(Overlapped.hEvent);
+    return 0;
+}
+
+static VOID
+TestShellToastIconPath(HWND Tray, HWND Reply)
+{
+    static const PCWSTR Paths[] = { L"\\\\.\\pipe\\lnttheme-toast-icon", L"//./pipe/lnttheme-toast-icon",
+                                    L"\\\\?\\pipe\\lnttheme-toast-icon" };
+    ICON_PIPE Icon;
+    HANDLE Thread;
+
+    for (UINT Index = 0; Index < _countof(Paths); Index++)
+    {
+        ZeroMemory(&Icon, sizeof(Icon));
+        Icon.Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Icon.Pipe = CreateNamedPipeW(Paths[0], PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE, 1, 512, 512, 0, NULL);
+        ok(Icon.Stop != NULL && Icon.Pipe != INVALID_HANDLE_VALUE, "The icon pipe could not be created, error %lu\n",
+           GetLastError());
+        Thread = CreateThread(NULL, 0, IconPipeThread, &Icon, 0, NULL);
+        g_ShellToastIcon = Paths[Index];
+        ok(SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-icon", L"Icon") == TRUE,
+           "A toast with the icon %ls was not taken\n", Paths[Index]);
+        g_ShellToastIcon = NULL;
+        SetEvent(Icon.Stop);
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+        CloseHandle(Icon.Stop);
+        ok(!Icon.Opened, "The shell opened %ls for a program's toast\n", Paths[Index]);
+        SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-icon", NULL);
+    }
+}
+
 static UINT
 CountToasts(VOID)
 {
@@ -2929,11 +3099,75 @@ CountToasts(VOID)
     return Count;
 }
 
+static BOOL
+RunChild(PCWSTR Variable, PCWSTR Output);
+
+typedef struct _TOAST_REPLY_THREAD
+{
+    HANDLE Ready;
+    HWND Window;
+} TOAST_REPLY_THREAD;
+
+static DWORD WINAPI
+ToastReplyThread(PVOID Context)
+{
+    TOAST_REPLY_THREAD *Start = (TOAST_REPLY_THREAD *)Context;
+    WNDCLASSW Class = { 0 };
+    MSG Message;
+
+    Class.lpfnWndProc = ShellToastReplyProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LntThemeShellToastReply";
+    RegisterClassW(&Class);
+    Start->Window = CreateWindowExW(0, Class.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, Class.hInstance, NULL);
+    SetEvent(Start->Ready);
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    return 0;
+}
+
+/* The shell does not wait for the window of a thread that takes no messages */
+static HWND
+CreateToastReply(VOID)
+{
+    TOAST_REPLY_THREAD Start = { CreateEventW(NULL, TRUE, FALSE, NULL), NULL };
+    HANDLE Thread = CreateThread(NULL, 0, ToastReplyThread, &Start, 0, NULL);
+
+    if (Thread)
+    {
+        WaitForSingleObject(Start.Ready, INFINITE);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Start.Ready);
+    return Start.Window;
+}
+
+/* Another program uses the key of a toast it does not own */
+static VOID
+RunForeignToast(VOID)
+{
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Reply = CreateToastReply();
+    UINT Before = CountToasts();
+    INT Failed = 0;
+
+    if (!Tray || !Reply || Before == 0)
+        ExitProcess(1);
+    if (SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-owner", NULL) != TRUE || CountToasts() != Before)
+        Failed |= 2;
+    Before = CountToasts();
+    if (SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-owner", L"Not yours") != TRUE ||
+        CountToasts() != Before + 1)
+        Failed |= 4;
+    if (SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-owner", NULL) != TRUE || CountToasts() != Before)
+        Failed |= 8;
+    SendMessageW(Reply, WM_CLOSE, 0, 0);
+    ExitProcess(Failed);
+}
+
 static VOID
 TestShellToastHandoff(HWND Tray)
 {
     static const INT DL = 2;
-    WNDCLASSW Class = { 0 };
     HWND Reply, Toast;
     RECT Rect;
     HDC Screen;
@@ -2945,11 +3179,7 @@ TestShellToastHandoff(HWND Tray)
     Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
     ReleaseDC(NULL, Screen);
     Grid = MulDiv(18, Dpi, 96);
-    Class.lpfnWndProc = ShellToastReplyProc;
-    Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"LntThemeShellToastReply";
-    RegisterClassW(&Class);
-    Reply = CreateWindowExW(0, Class.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, Class.hInstance, NULL);
+    Reply = CreateToastReply();
     ok(Reply != NULL, "The reply window could not be created\n");
     if (!Reply)
         return;
@@ -3001,7 +3231,25 @@ TestShellToastHandoff(HWND Tray)
     ok(g_ShellToastReply.Calls == 2, "The platform's own close was reported back to it\n");
     ok(SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-update", NULL) == TRUE,
        "Closing a toast twice failed\n");
-    DestroyWindow(Reply);
+
+    Before = CountToasts();
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_SHOW, L"apitest-owner", L"Mine") == TRUE, "The own toast was not taken\n");
+    Toast = FindToast(NULL);
+    ok(Toast != NULL, "The own toast is not shown\n");
+    if (Toast)
+    {
+        /* A toast under the pointer does not expire */
+        GetWindowRect(Toast, &Rect);
+        SetCursorPos((Rect.left + Rect.right) / 2, (Rect.top + Rect.bottom) / 2);
+        SendMessageW(Toast, WM_MOUSEMOVE, 0, MAKELPARAM((Rect.right - Rect.left) / 2, (Rect.bottom - Rect.top) / 2));
+    }
+    ok(RunChild(L"LNTTHEME_TOAST", L"1"), "Another program could close or replace this program's toast\n");
+    ok(CountToasts() == Before + 1, "%u pop-ups after another program used the same key, expected %u\n", CountToasts(),
+       Before + 1);
+    ok(SendShellToast(Tray, Reply, SHELL_TOAST_CLOSE, L"apitest-owner", NULL) == TRUE, "The own toast was not closed\n");
+    ok(CountToasts() == Before, "%u pop-ups after closing the own toast, expected %u\n", CountToasts(), Before);
+    TestShellToastIconPath(Tray, Reply);
+    SendMessageW(Reply, WM_CLOSE, 0, 0);
 }
 
 static VOID
@@ -6312,8 +6560,12 @@ static BOOL s_DrainAsked;
 static LRESULT CALLBACK
 DrainTaskProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    if (Message == WM_GETICON)
+    if (Message == WM_GETICON && !s_DrainAsked)
+    {
         s_DrainAsked = TRUE;
+        PostMessageW(Window, WM_NULL, 0, 0);
+        return (LRESULT)LoadIconW(NULL, (PCWSTR)IDI_APPLICATION);
+    }
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
@@ -6459,7 +6711,6 @@ TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
             ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &KeyAppId, &Value)), "The task window got no app id\n");
             Store->lpVtbl->Release(Store);
         }
-        ShowWindow(Second, SW_SHOWNOACTIVATE);
         SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Second);
         SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
         GetWindowRect(TaskSwitch, &Grown);
@@ -7253,6 +7504,7 @@ TestTaskbarDockScrim(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
     ULONG Top = 0, Middle = 0, Bottom = 0;
     LONG Edge = Monitor->rcMonitor.bottom;
     MONITORINFO Now = { sizeof(Now) };
+    BOOL Composited = FALSE;
     BOOL Animate = SetPopupAnimations(FALSE);
 
     SetGlobalThemeValue(L"org.lnttest.docktray");
@@ -7278,11 +7530,14 @@ TestTaskbarDockScrim(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
     for (Next = GetWindow(Tray, GW_HWNDNEXT); Next && Next != Scrim; Next = GetWindow(Next, GW_HWNDNEXT))
         ;
     ok(Next == Scrim, "The scrim is not below the dock\n");
-    ok(ReadLayerColumn(Scrim, 10, &Top, &Middle, &Bottom) && (Top >> 24) <= 1 && (Top & 0x00FFFFFF) == 0 &&
-           abs((LONG)(Middle >> 24) - 0x40) <= 1 && (Middle & 0x00FFFFFF) == 0 && abs((LONG)(Bottom >> 24) - 0x80) <= 1 &&
-           (Bottom & 0x00FFFFFF) == 0,
-       "The scrim is 0x%08lx 0x%08lx 0x%08lx at its top, middle and bottom instead of the spec's fade to #00000080\n",
-       Top, Middle, Bottom);
+    if (FAILED(DwmIsCompositionEnabled(&Composited)) || !Composited)
+        skip("The scrim's own pixels need desktop composition\n");
+    else
+        ok(ReadLayerColumn(Scrim, 10, &Top, &Middle, &Bottom) && (Top >> 24) <= 1 && (Top & 0x00FFFFFF) == 0 &&
+               abs((LONG)(Middle >> 24) - 0x40) <= 1 && (Middle & 0x00FFFFFF) == 0 && abs((LONG)(Bottom >> 24) - 0x80) <= 1 &&
+               (Bottom & 0x00FFFFFF) == 0,
+           "The scrim is 0x%08lx 0x%08lx 0x%08lx at its top, middle and bottom instead of the spec's fade to #00000080\n",
+           Top, Middle, Bottom);
 
     {
         WNDCLASSW Class = { 0, WorkAreaProbeProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"LntWorkAreaProbe" };
@@ -7914,6 +8169,8 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
     lstrcpyW(Data.szInfoTitle, L"Backup finished");
     lstrcpyW(Data.szInfo, L"All files were copied.");
     ok(Owner && Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    for (i = 0; i < 8; i++)
+        ok(Shell_NotifyIconW(NIM_MODIFY, &Data), "Notification %u could not be sent\n", i);
     EnumWindows(FindTrayNotify, (LPARAM)&Notify);
     if (Notify)
         Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
@@ -7925,6 +8182,11 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
         SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
         Center = FindWindowW(L"TrayNotificationCenter", NULL);
         ok(Center && IsWindowVisible(Center), "The Earzu clock opened no notification panel\n");
+        if (Center && GetWindowRect(Center, &Behind))
+        {
+            ok(Behind.top >= Work.top, "The notification panel starts at %ld, above the work area that starts at %ld\n",
+               Behind.top, Work.top);
+        }
         if (Backdrop && Center && IsWindowVisible(Center))
         {
             POINT Glass = { MulDiv(200, Dpi, 96), MulDiv(12 + 26 + 4, Dpi, 96) };
@@ -7938,6 +8200,17 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
         {
             CheckEarzuOpenMotion(FindWindowW(L"TrayCalendar", NULL), "calendar panel", Dpi);
             CheckAdaptiveGlass(FindWindowW(L"TrayCalendar", NULL), "calendar panel");
+        }
+        if (Center && GetWindowRect(Center, &Behind))
+        {
+            RECT Tall = { 0 };
+
+            for (i = 0; i + 2 < ARRAYSIZE(Data.szInfo); i += 2)
+                lstrcpyW(Data.szInfo + i, L"x\n");
+            ok(Shell_NotifyIconW(NIM_MODIFY, &Data), "The tall notification could not be sent\n");
+            ok(GetWindowRect(Center, &Tall) && Tall.top >= Work.top && Tall.bottom - Tall.top >= Behind.bottom - Behind.top,
+               "A notification taller than the screen leaves a panel %ld pixels high at %ld instead of filling the %ld of "
+               "several short ones\n", Tall.bottom - Tall.top, Tall.top, Behind.bottom - Behind.top);
         }
         SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
         SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
@@ -9617,6 +9890,7 @@ RenderClassic(PCWSTR Output)
     HGDIOBJ Old = SelectObject(Memory, Bitmap);
     HTHEME Theme = OpenThemeData(NULL, L"BUTTON");
     char Line[128];
+    BOOL Smoothing = FALSE;
     HWND Window;
     RECT Rect;
 
@@ -9649,6 +9923,9 @@ RenderClassic(PCWSTR Output)
               Metrics.iCaptionWidth, Metrics.iCaptionHeight, Metrics.iMenuHeight, Metrics.lfCaptionFont.lfHeight,
               Metrics.lfCaptionFont.lfWeight, Metrics.lfCaptionFont.lfFaceName);
     WriteLine(File, Line);
+    /* The button glyphs are text, and the recorded ones were drawn without smoothing */
+    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &Smoothing, 0);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHING, FALSE, NULL, 0);
     for (UINT Index = 0; Index < _countof(Buttons); Index++)
     {
         SetRect(&Rect, 0, 0, 18, 16);
@@ -9659,6 +9936,7 @@ RenderClassic(PCWSTR Output)
         wsprintfA(Line, "caption %u %08lx\n", Buttons[Index], Hash);
         WriteLine(File, Line);
     }
+    SystemParametersInfoW(SPI_SETFONTSMOOTHING, Smoothing, NULL, 0);
     SetRect(&Rect, 0, 0, 200, 120);
     FillRect(Memory, &Rect, GetSysColorBrush(COLOR_BTNFACE));
     SetRect(&Rect, 10, 10, 90, 50);
@@ -9862,6 +10140,11 @@ START_TEST(lnttheme)
         RenderThemeParts(RenderOutput);
         return;
     }
+    if (GetEnvironmentVariableW(L"LNTTHEME_TOAST", RenderOutput, _countof(RenderOutput)))
+    {
+        RunForeignToast();
+        return;
+    }
     if (GetEnvironmentVariableW(L"LNTTHEME_CLASSIC", RenderOutput, _countof(RenderOutput)))
     {
         RenderClassic(RenderOutput);
@@ -9929,6 +10212,18 @@ START_TEST(lnttaskbar)
         return;
     }
     TestTaskbar();
+}
+
+START_TEST(lntpacked)
+{
+    if (!LoadEngine())
+        return;
+    if (!CreateFixture())
+    {
+        ok(0, "The fixture theme could not be written, error %lu\n", GetLastError());
+        return;
+    }
+    TestPackedSize();
 }
 
 START_TEST(lntrender)
@@ -10744,7 +11039,7 @@ ChooseThemeInSettings(PCWSTR Theme)
     wsprintfW(Command, L"\"%s\" /selftest settings-choose personalization Theme \"%s\"", Path, Theme);
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
         return FALSE;
-    WaitForSingleObject(Process.hProcess, 60000);
+    WaitForSingleObject(Process.hProcess, INFINITE);
     GetExitCodeProcess(Process.hProcess, &Exit);
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);

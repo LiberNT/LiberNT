@@ -9,6 +9,16 @@ extern void func_lnttaskbar(void);
 extern void func_lntmaterial(void);
 extern void func_lntsettings(void);
 extern void func_lntscrim(void);
+extern void func_lntoptions(void);
+extern void func_lntoptionstaskbar(void);
+extern void func_lntoptionspopups(void);
+extern void func_lntstartpins(void);
+extern void func_lntstartrefresh(void);
+extern void func_lntpacked(void);
+extern void func_lntreads(void);
+extern void func_lntbusywindow(void);
+extern void func_lntchildwindow(void);
+extern void func_lntcaptionwidth(void);
 
 const struct test winetest_testlist[] =
 {
@@ -20,5 +30,15 @@ const struct test winetest_testlist[] =
     { "lntmaterial", func_lntmaterial },
     { "lntsettings", func_lntsettings },
     { "lntscrim", func_lntscrim },
+    { "lntoptions", func_lntoptions },
+    { "lntoptionstaskbar", func_lntoptionstaskbar },
+    { "lntoptionspopups", func_lntoptionspopups },
+    { "lntstartpins", func_lntstartpins },
+    { "lntstartrefresh", func_lntstartrefresh },
+    { "lntpacked", func_lntpacked },
+    { "lntreads", func_lntreads },
+    { "lntbusywindow", func_lntbusywindow },
+    { "lntchildwindow", func_lntchildwindow },
+    { "lntcaptionwidth", func_lntcaptionwidth },
     { 0, 0 }
 };
