@@ -107,19 +107,31 @@ START_TEST(lowio_descriptors)
         CheckLowioCall("pipe-write", PipeWrite, 3, 7, 7, 0);
         if (PipeWrite == 3)
         {
-            memset(Buffer, 0xcc, sizeof(Buffer));
+            int PipeClose;
+
             ResetLowioState();
-            CheckLowioCall("pipe-read-two", _read(PipeFds[0], Buffer, 2), 2, 7, 7, 0);
-            CheckPipeData(Buffer, (const unsigned char *)"ab", 2);
-            memset(Buffer, 0xcc, sizeof(Buffer));
-            ResetLowioState();
-            CheckLowioCall("pipe-read-rest", _read(PipeFds[0], Buffer, 2), 1, 7, 7, 0);
-            CheckPipeData(Buffer, (const unsigned char *)"c", 1);
+            PipeClose = _close(PipeFds[1]);
+            CheckLowioCall("pipe-close-out-before-read", PipeClose, 0, 7, 7, 0);
+            if (PipeClose == 0)
+            {
+                PipeFds[1] = -1;
+                memset(Buffer, 0xcc, sizeof(Buffer));
+                ResetLowioState();
+                CheckLowioCall("pipe-read-two", _read(PipeFds[0], Buffer, 2), 2, 7, 7, 0);
+                CheckPipeData(Buffer, (const unsigned char *)"ab", 2);
+                memset(Buffer, 0xcc, sizeof(Buffer));
+                ResetLowioState();
+                CheckLowioCall("pipe-read-rest", _read(PipeFds[0], Buffer, 2), 1, 7, 7, 0);
+                CheckPipeData(Buffer, (const unsigned char *)"c", 1);
+            }
         }
         ResetLowioState();
         CheckLowioCall("pipe-close-in", _close(PipeFds[0]), 0, 7, 7, 0);
-        ResetLowioState();
-        CheckLowioCall("pipe-close-out", _close(PipeFds[1]), 0, 7, 7, 0);
+        if (PipeFds[1] >= 0)
+        {
+            ResetLowioState();
+            CheckLowioCall("pipe-close-out", _close(PipeFds[1]), 0, 7, 7, 0);
+        }
     }
 
     TextPipeFds[0] = TextPipeFds[1] = -1;

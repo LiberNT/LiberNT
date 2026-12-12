@@ -36,12 +36,16 @@ static inline void CheckLowioResult(const char *Label, long long Result, long lo
                                     int ExpectedErrno, unsigned long ExpectedDosErrno,
                                     unsigned ExpectedHandlerCalls)
 {
+    int ActualErrno = errno;
+    unsigned long ActualDosErrno = (unsigned long)_doserrno;
+    unsigned ActualHandlerCalls = LowioHandlerCalls;
+
     ok(Result == ExpectedResult, "%s result=%lld expected=%lld\n", Label, Result, ExpectedResult);
-    ok(errno == ExpectedErrno, "%s errno=%d expected=%d\n", Label, errno, ExpectedErrno);
-    ok((unsigned long)_doserrno == ExpectedDosErrno, "%s doserrno=%lu expected=%lu\n",
-       Label, (unsigned long)_doserrno, ExpectedDosErrno);
-    ok(LowioHandlerCalls == ExpectedHandlerCalls, "%s handler=%u expected=%u\n",
-       Label, LowioHandlerCalls, ExpectedHandlerCalls);
+    ok(ActualErrno == ExpectedErrno, "%s errno=%d expected=%d\n", Label, ActualErrno, ExpectedErrno);
+    ok(ActualDosErrno == ExpectedDosErrno, "%s doserrno=%lu expected=%lu\n",
+       Label, ActualDosErrno, ExpectedDosErrno);
+    ok(ActualHandlerCalls == ExpectedHandlerCalls, "%s handler=%u expected=%u\n",
+       Label, ActualHandlerCalls, ExpectedHandlerCalls);
 }
 
 #define CheckLowioCall(Label, Result, ExpectedResult, ExpectedErrno, ExpectedDosErrno, ExpectedHandlerCalls) \
