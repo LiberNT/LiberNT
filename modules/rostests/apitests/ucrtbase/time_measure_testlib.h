@@ -24,7 +24,7 @@ TimeMeasureNow100ns(void)
     FILETIME FileTime;
     ULARGE_INTEGER Value;
 
-    GetSystemTimeAsFileTime(&FileTime);
+    GetSystemTimePreciseAsFileTime(&FileTime);
     Value.LowPart = FileTime.dwLowDateTime;
     Value.HighPart = FileTime.dwHighDateTime;
     return Value.QuadPart;
@@ -55,6 +55,7 @@ TimeMeasureUnixMilliseconds100ns(unsigned long long Value100ns)
     return (Value100ns - TIME_MEASURE_EPOCH_OFFSET_100NS) / 10000ULL;
 }
 
+
 static inline int
 TimeMeasureSecondsInBracket(unsigned long long Value, const TIME_MEASURE_BRACKET *Bracket)
 {
@@ -72,5 +73,32 @@ TimeMeasureMillisecondsInBracket(unsigned long long Value, const TIME_MEASURE_BR
 
     return Value + 1 >= Before && Value <= After + 1;
 }
+
+static inline int
+TimeMeasureDiscontinuous(const TIME_MEASURE_BRACKET *Bracket)
+{
+    return Bracket->After100ns < Bracket->Before100ns;
+}
+
+static inline void
+TimeMeasureCheckSeconds(unsigned long long Value, const TIME_MEASURE_BRACKET *Bracket, const char *Label)
+{
+    if (TimeMeasureDiscontinuous(Bracket))
+        skip("%s wall-clock reference stepped backward\n", Label);
+    else
+        ok(TimeMeasureSecondsInBracket(Value, Bracket),
+           "%s outside reference bracket %llu\n", Label, Value);
+}
+
+static inline void
+TimeMeasureCheckMilliseconds(unsigned long long Value, const TIME_MEASURE_BRACKET *Bracket, const char *Label)
+{
+    if (TimeMeasureDiscontinuous(Bracket))
+        skip("%s wall-clock reference stepped backward\n", Label);
+    else
+        ok(TimeMeasureMillisecondsInBracket(Value, Bracket),
+           "%s outside reference bracket %llu\n", Label, Value);
+}
+
 
 #endif

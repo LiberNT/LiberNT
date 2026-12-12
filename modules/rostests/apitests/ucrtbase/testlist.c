@@ -430,7 +430,6 @@ extern void func__ismbbtrail_l(void);
 extern void func_difftime64(void);
 extern void func_time_measure_clock(void);
 extern void func_time_measure_timespec(void);
-extern void func_time_measure_timespec(void);
 extern void func_time_measure_ftime(void);
 extern void func_time_measure_time(void);
 extern void func_time_mktime64(void);
@@ -882,7 +881,6 @@ const struct test winetest_testlist[] =
     { "_ismbbtrail_l", func__ismbbtrail_l },
     { "difftime64", func_difftime64 },
     { "time_measure_clock", func_time_measure_clock },
-    { "time_measure_timespec", func_time_measure_timespec },
     { "time_measure_timespec", func_time_measure_timespec },
     { "time_measure_ftime", func_time_measure_ftime },
     { "time_measure_time", func_time_measure_time },

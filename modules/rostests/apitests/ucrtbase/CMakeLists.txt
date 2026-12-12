@@ -371,7 +371,6 @@ search_lfind.c
     difftime64.c
     time_measure_clock.c
     time_measure_timespec.c
-    time_measure_timespec.c
     time_measure_ftime.c
     time_measure_time.c
     time_mktime64.c
