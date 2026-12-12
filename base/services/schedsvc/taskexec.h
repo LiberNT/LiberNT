@@ -7,5 +7,9 @@
 
 #pragma once
 
-HRESULT TaskExecRun(const WCHAR *Xml, DWORD ArgCount, const WCHAR **Args, DWORD Flags, DWORD SessionId, GUID *Guid);
-HRESULT TaskExecLogon(const WCHAR *Xml, DWORD SessionId);
+HRESULT TaskExecRun(const WCHAR *Path, const WCHAR *Xml, DWORD ArgCount, const WCHAR **Args, DWORD Flags,
+                    DWORD SessionId, GUID *Guid);
+HRESULT TaskExecLogon(const WCHAR *Path, const WCHAR *Xml, DWORD SessionId);
+HRESULT TaskExecGetLastRun(const WCHAR *Path, SYSTEMTIME *Time, DWORD *Result);
+HRESULT TaskExecMissedRuns(const WCHAR *Path, const WCHAR *Xml, DWORD *Runs);
+void TaskExecForget(const WCHAR *Path);

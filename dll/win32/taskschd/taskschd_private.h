@@ -29,5 +29,14 @@ HRESULT RegisteredTaskCollection_create(const WCHAR *path, IRegisteredTaskCollec
 HRESULT RunningTask_create(const WCHAR *path, const GUID *guid, IRunningTask **obj);
 
 WCHAR *get_full_path(const WCHAR *parent, const WCHAR *path);
+#ifdef __REACTOS__
+HRESULT Trigger_create(TASK_TRIGGER_TYPE2 type, ITrigger **trigger);
+HRESULT taskschd_create_repetition(IRepetitionPattern **pattern);
+#endif
+
+HRESULT dispatch_get_typeinfo(REFIID iid, UINT index, ITypeInfo **info);
+HRESULT dispatch_get_ids_of_names(REFIID iid, LPOLESTR *names, UINT count, DISPID *dispid);
+HRESULT dispatch_invoke(REFIID iid, IDispatch *iface, DISPID dispid, REFIID riid, WORD flags,
+                        DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr);
 
 #endif /* __WINE_TASKSCHD_PRIVATE_H__ */
