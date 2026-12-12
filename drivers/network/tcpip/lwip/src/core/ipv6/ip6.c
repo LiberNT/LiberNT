@@ -1066,7 +1066,7 @@ netif_found:
           break;
         }
 
-        /* Returned p point to IPv6 header.
+        /* Returned p points to IPv6 header.
          * Update all our variables and pointers and continue. */
         ip6hdr = (struct ip6_hdr *)p->payload;
         ip_data.current_ip6_header = ip6hdr;
