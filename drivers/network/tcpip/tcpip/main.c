@@ -125,6 +125,50 @@ static BOOLEAN TiIsDualStackAddress(
            (((PTDI_ADDRESS_IP)Next->Address)->in_addr == 0);
 }
 
+static BOOLEAN TiIsAppContainerCaller(
+    PIO_STACK_LOCATION IrpSp)
+{
+    PIO_SECURITY_CONTEXT SecurityContext;
+    PACCESS_TOKEN Token;
+    HANDLE TokenHandle;
+    ULONG IsAppContainer = 0;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(IrpSp->MajorFunction == IRP_MJ_CREATE);
+
+    SecurityContext = IrpSp->Parameters.Create.SecurityContext;
+    ASSERT(SecurityContext != NULL);
+    ASSERT(SecurityContext->AccessState != NULL);
+
+    Token = SeQuerySubjectContextToken(&SecurityContext->AccessState->SubjectSecurityContext);
+    ASSERT(Token != NULL);
+
+    Status = ObOpenObjectByPointer(Token,
+                                   OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   TOKEN_QUERY,
+                                   *SeTokenObjectType,
+                                   KernelMode,
+                                   &TokenHandle);
+    /* An unreadable token is treated as an app container: the handle then stays query-only */
+    if (!NT_SUCCESS(Status))
+        return TRUE;
+
+    Status = ZwQueryInformationToken(TokenHandle,
+                                     TokenIsAppContainer,
+                                     &IsAppContainer,
+                                     sizeof(IsAppContainer),
+                                     &Length);
+    ZwClose(TokenHandle);
+    if (!NT_SUCCESS(Status))
+        return TRUE;
+
+    ASSERT(Length == sizeof(IsAppContainer));
+    return (IsAppContainer != 0);
+}
+
 /*
  * FUNCTION: Creates a file object
  * ARGUMENTS:
@@ -169,6 +213,13 @@ NTSTATUS TiCreateFileObject(
     Context->CancelIrps = FALSE;
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    Context->QueryOnly = (BOOLEAN)((Irp->RequestorMode == UserMode) && TiIsAppContainerCaller(IrpSp));
+    if (Context->QueryOnly && EaInfo)
+    {
+        ExFreePoolWithTag(Context, TRANS_CONTEXT_TAG);
+        return STATUS_ACCESS_DENIED;
+    }
+
     IrpSp->FileObject->FsContext = Context;
     Request.RequestContext       = Irp;
 
@@ -657,6 +708,14 @@ TiDispatch(
         return IRPFinish(Irp, STATUS_ACCESS_DENIED);
     }
 
+    ASSERT(IrpSp->FileObject->FsContext != NULL);
+    if (((PTRANSPORT_CONTEXT)IrpSp->FileObject->FsContext)->QueryOnly &&
+        IrpSp->Parameters.DeviceIoControl.IoControlCode != IOCTL_TCP_QUERY_INFORMATION_EX)
+    {
+        ASSERT((ULONG_PTR)IrpSp->FileObject->FsContext2 == TDI_CONTROL_CHANNEL_FILE);
+        return IRPFinish(Irp, STATUS_ACCESS_DENIED);
+    }
+
 #if 0
     Status = TdiMapUserRequest(DeviceObject, Irp, IrpSp);
     if (NT_SUCCESS(Status))
@@ -933,13 +992,30 @@ static
 NTSTATUS TiCreateSecurityDescriptor(
     _In_ ACCESS_MASK WorldAccess,
     _In_ ACCESS_MASK RestrictedAccess,
+    _In_ ACCESS_MASK AppPackageAccess,
     _Out_ PSECURITY_DESCRIPTOR *SecurityDescriptor)
 {
+    static SID_IDENTIFIER_AUTHORITY PackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    static const ULONG PackageRids[] = {SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE,
+                                        SECURITY_BUILTIN_PACKAGE_ANY_RESTRICTED_PACKAGE};
+    ULONG PackageSidBuffer[RTL_NUMBER_OF(PackageRids)][(sizeof(SID) + sizeof(ULONG)) / sizeof(ULONG)];
     NTSTATUS Status;
     SECURITY_DESCRIPTOR AbsSD;
     ULONG DaclSize, RelSDSize = 0;
     PSECURITY_DESCRIPTOR RelSD = NULL;
     PACL Dacl = NULL;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(PackageRids); i++)
+    {
+        ASSERT(RtlLengthRequiredSid(2) <= sizeof(PackageSidBuffer[i]));
+        Status = RtlInitializeSid((PSID)PackageSidBuffer[i], &PackageAuthority, 2);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        *RtlSubAuthoritySid((PSID)PackageSidBuffer[i], 0) = SECURITY_APP_PACKAGE_BASE_RID;
+        *RtlSubAuthoritySid((PSID)PackageSidBuffer[i], 1) = PackageRids[i];
+        ASSERT(RtlValidSid((PSID)PackageSidBuffer[i]));
+    }
 
     /* Setup a SD */
     Status = RtlCreateSecurityDescriptor(&AbsSD,
@@ -956,6 +1032,11 @@ NTSTATUS TiCreateSecurityDescriptor(
                sizeof(ACCESS_ALLOWED_ACE) + RtlLengthSid(SeExports->SeLocalSystemSid) +
                sizeof(ACCESS_ALLOWED_ACE) + RtlLengthSid(SeExports->SeAliasAdminsSid) +
                sizeof(ACCESS_ALLOWED_ACE) + RtlLengthSid(SeExports->SeRestrictedSid);
+    if (AppPackageAccess != 0)
+    {
+        for (i = 0; i < RTL_NUMBER_OF(PackageRids); i++)
+            DaclSize += sizeof(ACCESS_ALLOWED_ACE) + RtlLengthSid((PSID)PackageSidBuffer[i]);
+    }
     Dacl = ExAllocatePoolWithTag(PagedPool,
                                  DaclSize,
                                  DEVICE_OBJ_SECURITY_TAG);
@@ -1014,6 +1095,22 @@ NTSTATUS TiCreateSecurityDescriptor(
     {
         TI_DbgPrint(MIN_TRACE, ("Failed to add access allowed ACE for Restricted SID (0x%X)\n", Status));
         goto Quit;
+    }
+
+    if (AppPackageAccess != 0)
+    {
+        for (i = 0; i < RTL_NUMBER_OF(PackageRids); i++)
+        {
+            Status = RtlAddAccessAllowedAce(Dacl,
+                                            ACL_REVISION,
+                                            AppPackageAccess,
+                                            (PSID)PackageSidBuffer[i]);
+            if (!NT_SUCCESS(Status))
+            {
+                TI_DbgPrint(MIN_TRACE, ("Failed to add access allowed ACE for app package SID (0x%X)\n", Status));
+                goto Quit;
+            }
+        }
     }
 
     /* Assign security data to SD */
@@ -1099,14 +1196,15 @@ static
 NTSTATUS TiSetupTcpDeviceSD(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ ACCESS_MASK WorldAccess,
-    _In_ ACCESS_MASK RestrictedAccess)
+    _In_ ACCESS_MASK RestrictedAccess,
+    _In_ ACCESS_MASK AppPackageAccess)
 {
     NTSTATUS Status;
     PSECURITY_DESCRIPTOR Sd = NULL;
     SECURITY_INFORMATION Info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
 
     /* Obtain a security descriptor */
-    Status = TiCreateSecurityDescriptor(WorldAccess, RestrictedAccess, &Sd);
+    Status = TiCreateSecurityDescriptor(WorldAccess, RestrictedAccess, AppPackageAccess, &Sd);
     if (!NT_SUCCESS(Status))
     {
         TI_DbgPrint(MIN_TRACE, ("Failed to create a security descriptor for the device object\n"));
@@ -1135,6 +1233,7 @@ NTSTATUS TiSecurityStartup(
     /* Set security data for the TCP and IP device objects */
     Status = TiSetupTcpDeviceSD(TCPDeviceObject,
                                 FILE_GENERIC_EXECUTE,
+                                FILE_GENERIC_EXECUTE,
                                 FILE_GENERIC_EXECUTE);
     if (!NT_SUCCESS(Status))
     {
@@ -1144,7 +1243,8 @@ NTSTATUS TiSecurityStartup(
 
     Status = TiSetupTcpDeviceSD(IPDeviceObject,
                                 FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE,
-                                FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+                                FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+                                0);
     if (!NT_SUCCESS(Status))
     {
         TI_DbgPrint(MIN_TRACE, ("Failed to set security data for IP device object\n"));
