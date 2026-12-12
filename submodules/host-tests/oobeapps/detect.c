@@ -7,7 +7,9 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MAX_LINES 1024
 #define MAX_LINE 512
@@ -60,6 +62,115 @@ SectionHasKey(int Section, const char *Key)
     return 0;
 }
 
+static const char *
+SectionValue(int Section, const char *Key)
+{
+    size_t Length = strlen(Key);
+    int Index;
+
+    for (Index = Section + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
+    {
+        const char *Line = Lines[Index];
+
+        if (strncmp(Line, Key, Length) == 0 && (Line[Length] == '=' || isspace((unsigned char)Line[Length])))
+        {
+            Line = strchr(Line, '=');
+            if (!Line)
+                return NULL;
+            Line++;
+            while (isspace((unsigned char)*Line) || *Line == '"')
+                Line++;
+            return Line;
+        }
+    }
+    return NULL;
+}
+
+static void
+TouchFile(const char *Directory, const char *Name)
+{
+    char Path[MAX_LINE];
+    FILE *File;
+
+    snprintf(Path, sizeof(Path), "%s/%s", Directory, Name);
+    File = fopen(Path, "w");
+    if (File)
+        fclose(File);
+}
+
+static int
+DetectedIn(const char *Directory, const char *Detect)
+{
+    char Path[MAX_LINE];
+    size_t Length;
+
+    if (strncmp(Detect, "%11%\\", 5) != 0)
+        return -1;
+    snprintf(Path, sizeof(Path), "%s/%s", Directory, Detect + 5);
+    Length = strlen(Path);
+    while (Length && (Path[Length - 1] == '"' || isspace((unsigned char)Path[Length - 1])))
+        Path[--Length] = '\0';
+    return access(Path, F_OK) == 0;
+}
+
+/* An image that ships the Basic Render Direct3D drivers without the software graphics package still offers it */
+static void
+CheckSoftwareGraphicsPackage(void)
+{
+    char Directory[] = "/tmp/oobeapps-system32-XXXXXX";
+    char Path[MAX_LINE];
+    int Index, Found = 0;
+
+    if (!mkdtemp(Directory))
+    {
+        printf("cannot create a temporary system directory\n");
+        Failures++;
+        return;
+    }
+    TouchFile(Directory, "softgpud3d.dll");
+    TouchFile(Directory, "softgpud3d12.dll");
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        const char *Detect;
+
+        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
+            continue;
+        Found++;
+        Detect = SectionValue(Index, "Detect");
+        if (!Detect || DetectedIn(Directory, Detect) != 0)
+        {
+            printf("%s: detected as installed with only the base Direct3D drivers present\n", Lines[Index]);
+            Failures++;
+        }
+    }
+    TouchFile(Directory, "mesa_llvmpipe.dll");
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        const char *Detect;
+
+        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
+            continue;
+        Detect = SectionValue(Index, "Detect");
+        if (!Detect || DetectedIn(Directory, Detect) != 1)
+        {
+            printf("%s: not detected once the package is installed\n", Lines[Index]);
+            Failures++;
+        }
+    }
+    if (!Found)
+    {
+        printf("no software graphics package entry found\n");
+        Failures++;
+    }
+    snprintf(Path, sizeof(Path), "%s/softgpud3d.dll", Directory);
+    unlink(Path);
+    snprintf(Path, sizeof(Path), "%s/softgpud3d12.dll", Directory);
+    unlink(Path);
+    snprintf(Path, sizeof(Path), "%s/mesa_llvmpipe.dll", Directory);
+    unlink(Path);
+    rmdir(Directory);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -108,6 +219,7 @@ main(int argc, char **argv)
         printf("no components found\n");
         Failures++;
     }
+    CheckSoftwareGraphicsPackage();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

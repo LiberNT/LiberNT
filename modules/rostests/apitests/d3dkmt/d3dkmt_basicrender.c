@@ -91,9 +91,13 @@ SoftwarePackageMissing(const WCHAR *Name)
     if (_wcsnicmp(Base, L"softgpud3d", 10) != 0)
         return FALSE;
     Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
-    if (!Length || Length + 20 >= ARRAYSIZE(Path))
+    if (!Length || Length + 1 + wcslen(Base) >= ARRAYSIZE(Path) || Length + 20 >= ARRAYSIZE(Path))
         return FALSE;
-    wcscat(Path, L"\\mesa_llvmpipe.dll");
+    Path[Length] = L'\\';
+    wcscpy(Path + Length + 1, Base);
+    if (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+    wcscpy(Path + Length, L"\\mesa_llvmpipe.dll");
     return GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES;
 }
 
@@ -195,6 +199,7 @@ START_TEST(basicrender)
     PFN_D3DKMTOpenAdapterFromLuid OpenFromLuid;
     WCHAR Name[MAX_PATH];
     HMODULE Driver;
+    BOOL Found, Named;
     LUID Luid;
     UINT i;
 
@@ -205,8 +210,9 @@ START_TEST(basicrender)
         skip("D3DKMTQueryAdapterInfo or D3DKMTOpenAdapterFromLuid is not exported\n");
         return;
     }
-    ok(FindSoftwareRenderAdapter(&Luid), "no adapter reports a software render device\n");
-    if (!FindSoftwareRenderAdapter(&Luid))
+    Found = FindSoftwareRenderAdapter(&Luid);
+    ok(Found, "no adapter reports a software render device\n");
+    if (!Found)
         return;
     memset(&Open, 0, sizeof(Open));
     Open.AdapterLuid = Luid;
@@ -215,7 +221,9 @@ START_TEST(basicrender)
         return;
     for (i = 0; i < ARRAYSIZE(Versions); i++)
     {
-        if (!QueryDriverName(Open.hAdapter, Versions[i], Name))
+        Named = QueryDriverName(Open.hAdapter, Versions[i], Name);
+        ok(Named, "the software render adapter names no version %u user-mode driver\n", (unsigned)Versions[i]);
+        if (!Named)
             continue;
         trace("software render adapter, version %u: %S\n", (unsigned)Versions[i], Name);
         if (SoftwarePackageMissing(Name))

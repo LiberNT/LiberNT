@@ -69,7 +69,7 @@ add_registry_inf("${CMAKE_CURRENT_LIST_DIR}/mesa-llvmpipe-payload.inf")
 set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES
     "${_payload_extract}/system32/mesa_llvmpipe.dll" "${_payload_extract}/system32/vulkan_lvp.dll")
 foreach(_payload_file softgpud3d.dll softgpud3d12.dll)
-    if(EXISTS "${_payload_extract}/system32/${_payload_file}")
+    if(NOT MESA_SOFTGPU_D3D AND EXISTS "${_payload_extract}/system32/${_payload_file}")
         add_cd_file(FILE "${_payload_extract}/system32/${_payload_file}" DESTINATION reactos/system32 FOR all)
         set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${_payload_extract}/system32/${_payload_file}")
     endif()

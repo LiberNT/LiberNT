@@ -80,7 +80,7 @@ File = "libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
 Type = "msi"
 Space = 286
 Sha256 = "d97eabd215179f155a271b19464c7a6b512b44e8c46ed1d549e1e6d9f219edef"
-Detect = "%11%\softgpud3d12.dll"
+Detect = "%11%\mesa_llvmpipe.dll"
 
 [LLVMpipe.arm64]
 Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (ARM64)"
@@ -89,7 +89,7 @@ File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
 Type = "msi"
 Space = 303
 Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
-Detect = "%11%\softgpud3d12.dll"
+Detect = "%11%\mesa_llvmpipe.dll"
 
 [ICU.amd64]
 Name = "ICU Unicode support for .NET and Qt programs (x64)"
