@@ -3372,6 +3372,20 @@ HKLM,"SYSTEM\CurrentControlSet\Services\wuauserv","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\wuauserv","Type",0x00010001,0x00000020
 HKLM,"SYSTEM\CurrentControlSet\Services\wuauserv\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\wuauserv.dll"
 
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","DependOnService",0x00010000,"RpcSs"
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","Description",0x00000000,"Provides the catalog database, protected root certificate and key services."
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","DisplayName",0x00000000,"Cryptographic Services"
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k NetworkService -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","ObjectName",0x00000000,"NT Authority\NetworkService"
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","RequiredPrivileges",0x00010000,"SeChangeNotifyPrivilege","SeCreateGlobalPrivilege","SeImpersonatePrivilege"
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","ServiceSidType",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc","Type",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\cryptsvc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\CryptSvc\Parameters","ServiceMain",0x00000000,"CryptServiceMain"
+
 ; DCOMLAUNCH Service
 HKLM,"SYSTEM\CurrentControlSet\Services\DcomLaunch","DisplayName",0x00000000,%DCOMLAUNCH_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\DcomLaunch","Description",0x00000000,%DCOMLAUNCH_SERVICE_DESCRIPTION%

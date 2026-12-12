@@ -6361,7 +6361,7 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","Schedule",0x0001000
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","LocalService",0x00010000,"W32Time"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","LocalServiceAndNoImpersonation",0x00010000,"QWAVE"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","LocalServiceNetworkRestricted",0x00010000,"EventLog"
-HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","NetworkService",0x00010000,"DnsCache","LanmanWorkstation"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","NetworkService",0x00010000,"CryptSvc","DnsCache","LanmanWorkstation"
 
 ; Win32 config
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows",,0x00000012

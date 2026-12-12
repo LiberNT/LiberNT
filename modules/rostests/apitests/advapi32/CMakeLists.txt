@@ -20,6 +20,7 @@ list(APPEND SOURCE
     CreateProcessWithTokenChild.c
     CreateService.c
     CryptCreateHash.c
+    CryptSvc.c
     DssSessionKeys.c
     DuplicateTokenEx.c
     EnableTraceEx.c
