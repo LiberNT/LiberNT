@@ -23,12 +23,12 @@ typedef struct
 
 static const EXPECTED_ROW ExpectedRows[] =
 {
-    {"_strlwr", 0, 0, 22, "-"},
-    {"_strupr", 0, 0, 22, "-"},
-    {"_strlwr_l", 0, 0, 22, "-"},
-    {"_strupr_l", 0, 0, 22, "-"},
-    {"_strlwr_cp1252", 0, 0, 22, "-"},
-    {"_strupr_cp1252", 0, 0, 22, "-"},
+    {"_strlwr", 0, 1, 22, "-"},
+    {"_strupr", 0, 1, 22, "-"},
+    {"_strlwr_l", 0, 1, 22, "-"},
+    {"_strupr_l", 0, 1, 22, "-"},
+    {"_strlwr_cp1252", 0, 1, 22, "-"},
+    {"_strupr_cp1252", 0, 1, 22, "-"},
     {"_strlwr", 1, 1, 7, "00aaaaaaaaaaaaaaaaaaaaaa"},
     {"_strupr", 1, 1, 7, "00aaaaaaaaaaaaaaaaaaaaaa"},
     {"_strlwr_l", 1, 1, 7, "00aaaaaaaaaaaaaaaaaaaaaa"},
@@ -140,7 +140,7 @@ START_TEST(string_case)
                 Error = errno;
                 if (Inputs[i].Text) BytesToHex(Buffer, sizeof(Buffer), Hex);
                 else strcpy(Hex, "-");
-                CheckRow(Names[j], i, Result == Buffer, Error, Hex);
+                CheckRow(Names[j], i, Inputs[i].Text ? Result == Buffer : Result == NULL, Error, Hex);
             }
         }
     }
