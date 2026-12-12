@@ -148,7 +148,7 @@ AddThemeOption(PageBuilder &page, UINT Title, UINT Detail, LPCWSTR Icon, LNT_THE
     {
         Selected = (int)Options.size();
         Values.push_back(Current);
-        Options.push_back(std::to_wstring(Current));
+        Options.push_back(Printf(L"%lu", Current));
     }
     SettingRow &Row = page.Choice(Str(Title), Detail ? Str(Detail) : std::wstring(), Icon, Options, Selected,
                                   [Option, Values](int index)
@@ -167,23 +167,45 @@ AddThemeOption(PageBuilder &page, UINT Title, UINT Detail, LPCWSTR Icon, LNT_THE
     Row.Keywords = Str(IDS_OPT_OPTION_KEYWORDS);
 }
 
+typedef struct _THEME_CHOICE
+{
+    ULONG Value;
+    UINT Text;
+} THEME_CHOICE;
+
+static std::vector<std::pair<ULONG, std::wstring>>
+NamedChoices(const THEME_CHOICE *Choices, size_t Count)
+{
+    std::vector<std::pair<ULONG, std::wstring>> Named;
+
+    for (size_t Index = 0; Index < Count; Index++)
+        Named.push_back(std::make_pair(Choices[Index].Value, Str(Choices[Index].Text)));
+    return Named;
+}
+
 static void
 AddThemeLookOptions(PageBuilder &page)
 {
+    static const THEME_CHOICE Tints[] = {
+        { LntSurfaceTintOff, IDS_OPT_TINT_OFF },
+        { LntSurfaceTintSoft, IDS_OPT_TINT_SOFT },
+        { LntSurfaceTintStrong, IDS_OPT_TINT_STRONG },
+    };
+    static const THEME_CHOICE Speeds[] = {
+        { 50, IDS_OPT_ANIMATION_FAST },
+        { 100, IDS_OPT_ANIMATION_NORMAL },
+        { 200, IDS_OPT_ANIMATION_SLOW },
+    };
     std::vector<std::pair<ULONG, std::wstring>> Levels;
 
     AddThemeOption(page, IDS_OPT_SURFACE_TINT, IDS_OPT_SURFACE_TINT_DESC, L"color_20_regular", LntOptionSurfaceTint,
-                   { { LntSurfaceTintOff, Str(IDS_OPT_TINT_OFF) },
-                     { LntSurfaceTintSoft, Str(IDS_OPT_TINT_SOFT) },
-                     { LntSurfaceTintStrong, Str(IDS_OPT_TINT_STRONG) } });
+                   NamedChoices(Tints, _countof(Tints)));
     for (ULONG Level = 0; Level <= LNT_BLUR_STRENGTH_MAX; Level += 25)
         Levels.push_back({ Level, FormatOption(IDS_OPT_PERCENT, Level) });
     AddThemeOption(page, IDS_OPT_BLUR_STRENGTH, IDS_OPT_BLUR_STRENGTH_DESC, L"window_apps_20_regular",
                    LntOptionBlurStrength, Levels);
     AddThemeOption(page, IDS_OPT_ANIMATION, IDS_OPT_ANIMATION_DESC, L"top_speed_20_regular", LntOptionAnimationDuration,
-                   { { 50, Str(IDS_OPT_ANIMATION_FAST) },
-                     { 100, Str(IDS_OPT_ANIMATION_NORMAL) },
-                     { 200, Str(IDS_OPT_ANIMATION_SLOW) } });
+                   NamedChoices(Speeds, _countof(Speeds)));
 }
 
 static void
@@ -205,33 +227,43 @@ AddThemeReset(PageBuilder &page)
 static void
 AddTaskbarLayout(PageBuilder &page)
 {
+    static const THEME_CHOICE Sides[] = {
+        { LntPanelAlignLeft, IDS_OPT_SIDE_LEFT },
+        { LntPanelAlignCenter, IDS_OPT_SIDE_CENTER },
+        { LntPanelAlignRight, IDS_OPT_SIDE_RIGHT },
+    };
+    static const THEME_CHOICE Shapes[] = {
+        { LntPanelLengthFill, IDS_OPT_SHAPE_FULL },
+        { LntPanelLengthFit, IDS_OPT_SHAPE_FLOATING },
+    };
+    static const THEME_CHOICE Places[] = {
+        { LntTrayJoined, IDS_OPT_TRAY_JOINED },
+        { LntTrayRightCorner, IDS_OPT_TRAY_RIGHT },
+        { LntTrayLeftCorner, IDS_OPT_TRAY_LEFT },
+    };
     static const ULONG Heights[] = { 48, 52, 56, 60, 66, 72, 80, 88, 96 };
     std::vector<std::pair<ULONG, std::wstring>> Sizes, Columns, Rows;
 
     page.Group(Str(IDS_OPT_LAYOUT_GROUP));
     AddThemeOption(page, IDS_OPT_PANEL_ALIGN, IDS_OPT_PANEL_ALIGN_DESC, L"arrow_move_20_regular",
                    LntOptionPanelAlignment,
-                   { { LntPanelAlignLeft, Str(IDS_OPT_SIDE_LEFT) },
-                     { LntPanelAlignCenter, Str(IDS_OPT_SIDE_CENTER) },
-                     { LntPanelAlignRight, Str(IDS_OPT_SIDE_RIGHT) } });
+                   NamedChoices(Sides, _countof(Sides)));
     AddThemeOption(page, IDS_OPT_PANEL_SHAPE, IDS_OPT_PANEL_SHAPE_DESC, L"arrow_autofit_width_20_regular",
                    LntOptionPanelLength,
-                   { { LntPanelLengthFill, Str(IDS_OPT_SHAPE_FULL) }, { LntPanelLengthFit, Str(IDS_OPT_SHAPE_FLOATING) } });
+                   NamedChoices(Shapes, _countof(Shapes)));
     for (ULONG Height : Heights)
         Sizes.push_back({ Height, FormatOption(IDS_OPT_PIXELS, Height) });
     AddThemeOption(page, IDS_OPT_PANEL_HEIGHT, 0, L"resize_20_regular", LntOptionPanelHeight, Sizes);
     AddThemeOption(page, IDS_OPT_TRAY_PLACE, IDS_OPT_TRAY_PLACE_DESC, L"panel_bottom_20_regular",
                    LntOptionTrayPlacement,
-                   { { LntTrayJoined, Str(IDS_OPT_TRAY_JOINED) },
-                     { LntTrayRightCorner, Str(IDS_OPT_TRAY_RIGHT) },
-                     { LntTrayLeftCorner, Str(IDS_OPT_TRAY_LEFT) } });
+                   NamedChoices(Places, _countof(Places)));
     AddThemeReset(page);
 
     page.Group(Str(IDS_OPT_START_GROUP));
     for (ULONG Count = LNT_START_COLUMNS_MIN; Count <= LNT_START_COLUMNS_MAX; Count++)
-        Columns.push_back({ Count, std::to_wstring(Count) });
+        Columns.push_back({ Count, Printf(L"%lu", Count) });
     for (ULONG Count = LNT_START_ROWS_MIN; Count <= LNT_START_ROWS_MAX; Count++)
-        Rows.push_back({ Count, std::to_wstring(Count) });
+        Rows.push_back({ Count, Printf(L"%lu", Count) });
     AddThemeOption(page, IDS_OPT_START_COLUMNS, 0, L"column_triple_20_regular", LntOptionStartColumns, Columns);
     AddThemeOption(page, IDS_OPT_START_ROWS, 0, L"grid_20_regular", LntOptionStartRows, Rows);
 }
