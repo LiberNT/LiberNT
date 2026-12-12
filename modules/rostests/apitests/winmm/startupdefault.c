@@ -22,6 +22,7 @@ struct endpoint
 
 static IMMNotificationClient *winmm_client;
 static ULONG enumerators_created;
+static BOOL fail_capture;
 static const struct endpoint *opened;
 
 static struct endpoint *impl_from_device(IMMDevice *iface)
@@ -237,6 +238,11 @@ static HRESULT WINAPI enumerator_EnumAudioEndpoints(IMMDeviceEnumerator *iface, 
 {
     if (flow != eRender && flow != eCapture)
         return E_INVALIDARG;
+    if (flow == eCapture && fail_capture)
+    {
+        *devices = NULL;
+        return E_FAIL;
+    }
     *devices = &collections[flow].IMMDeviceCollection_iface;
     return S_OK;
 }
@@ -374,6 +380,20 @@ static void check_default(const struct endpoint *out, const struct endpoint *in)
     ok(opened == in, "WAVE_MAPPER selected %ls, expected %ls\n", opened ? opened->name : L"no input", in->name);
 }
 
+/* winmm found the outputs, but not the inputs, so it starts over the next time it is used */
+static void check_failed_start(void)
+{
+    WCHAR id[128];
+    MMRESULT mr;
+
+    ok(waveInGetNumDevs() == 0, "waveInGetNumDevs returned devices after a failed start\n");
+    ok(winmm_client == NULL, "winmm left its notification client registered\n");
+    mr = waveOutMessage((HWAVEOUT)0, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, sizeof(id));
+    ok(mr == MMSYSERR_INVALHANDLE, "output 0 after a failed start: %u\n", mr);
+    mr = waveInMessage((HWAVEIN)0, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, sizeof(id));
+    ok(mr == MMSYSERR_INVALHANDLE, "input 0 after a failed start: %u\n", mr);
+}
+
 START_TEST(startupdefault)
 {
     DWORD cookie;
@@ -393,7 +413,17 @@ START_TEST(startupdefault)
         return;
     }
 
+    fail_capture = TRUE;
     count = waveOutGetNumDevs();
+    if (enumerators_created)
+    {
+        ok(count == 0, "waveOutGetNumDevs %u after a failed start\n", count);
+        check_failed_start();
+        fail_capture = FALSE;
+        enumerators_created = 0;
+        count = waveOutGetNumDevs();
+        ok(enumerators_created == 1, "winmm created %lu device enumerators for the retry\n", enumerators_created);
+    }
     if (!enumerators_created)
     {
         skip("winmm does not create its device enumerator through COM in this process\n");

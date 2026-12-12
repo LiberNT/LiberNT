@@ -15,6 +15,8 @@
 
 /* mmdevapi watches the key of its audio driver, and Drivers itself when no driver could be loaded */
 static const WCHAR *DriverKeys[] = { L"Software\\Wine\\Drivers\\wdmaud.drv", L"Software\\Wine\\Drivers" };
+#define MANUAL_CHANGE_TIMEOUT 120000
+
 static const WCHAR UnknownId[] = L"{0.0.0.00000000}.{6a5f0c3e-9b1d-4f6e-8c2a-3d7e1b9f0a44}";
 
 struct watch_client
@@ -299,6 +301,7 @@ static void manual(const char *exe)
 {
     struct watch_client watch = { { &watch_vtbl }, NULL };
     IMMDeviceEnumerator *devenum;
+    BOOL changed;
     HRESULT hr;
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -309,13 +312,17 @@ static void manual(const char *exe)
     if (devenum)
     {
         check_first_output(devenum);
-        printf("Choose another default output device now.\n");
+        printf("Choose another default output device within %d seconds.\n", MANUAL_CHANGE_TIMEOUT / 1000);
         fflush(stdout);
-        WaitForSingleObject(watch.changed, INFINITE);
-        trace("after the change, in a process that used winmm before it:\n");
-        check_first_output(devenum);
-        trace("after the change, in a new process:\n");
-        run_child(exe, "first");
+        changed = WaitForSingleObject(watch.changed, MANUAL_CHANGE_TIMEOUT) == WAIT_OBJECT_0;
+        ok(changed, "no default output change was told\n");
+        if (changed)
+        {
+            trace("after the change, in a process that used winmm before it:\n");
+            check_first_output(devenum);
+            trace("after the change, in a new process:\n");
+            run_child(exe, "first");
+        }
         watch_stop(&watch, devenum);
     }
     CoUninitialize();
