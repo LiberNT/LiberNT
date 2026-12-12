@@ -676,6 +676,44 @@ typedef struct _DnsRRSet {
     _prrset->pLastRR->pNext = NULL;  \
 }
 
+#if !defined(USE_PRIVATE_DNS_ADDR) || defined(MIDL_PASS)
+#ifndef __WIDL__
+
+#define DNS_QUERY_RESULTS_VERSION1 0x1
+
+typedef struct _DNS_QUERY_RESULT {
+  ULONG Version;
+  DNS_STATUS QueryStatus;
+  ULONG64 QueryOptions;
+  PDNS_RECORD pQueryRecords;
+  PVOID Reserved;
+} DNS_QUERY_RESULT, *PDNS_QUERY_RESULT;
+
+typedef VOID (WINAPI DNS_QUERY_COMPLETION_ROUTINE)(
+  _In_ PVOID pQueryContext,
+  _Inout_ PDNS_QUERY_RESULT pQueryResults);
+typedef DNS_QUERY_COMPLETION_ROUTINE *PDNS_QUERY_COMPLETION_ROUTINE;
+
+#define DNS_QUERY_REQUEST_VERSION1 0x1
+
+typedef struct _DNS_QUERY_REQUEST {
+  ULONG Version;
+  PCWSTR QueryName;
+  WORD QueryType;
+  ULONG64 QueryOptions;
+  PDNS_ADDR_ARRAY pDnsServerList;
+  ULONG InterfaceIndex;
+  PDNS_QUERY_COMPLETION_ROUTINE pQueryCompletionCallback;
+  PVOID pQueryContext;
+} DNS_QUERY_REQUEST, *PDNS_QUERY_REQUEST;
+
+typedef struct DECLSPEC_ALIGN(8) _DNS_QUERY_CANCEL {
+  CHAR Reserved[32];
+} DNS_QUERY_CANCEL, *PDNS_QUERY_CANCEL;
+
+#endif
+#endif
+
 #ifndef __WIDL__
 // HACK
 
@@ -778,6 +816,18 @@ DnsQuery_UTF8(
   _Inout_opt_ PVOID pExtra,
   _Outptr_result_maybenull_ PDNS_RECORD *ppQueryResults,
   _Outptr_opt_result_maybenull_ PVOID *pReserved);
+
+DNS_STATUS
+WINAPI
+DnsQueryEx(
+  _In_ PDNS_QUERY_REQUEST pQueryRequest,
+  _Inout_ PDNS_QUERY_RESULT pQueryResults,
+  _Inout_opt_ PDNS_QUERY_CANCEL pCancelHandle);
+
+DNS_STATUS
+WINAPI
+DnsCancelQuery(
+  _In_ PDNS_QUERY_CANCEL pCancelHandle);
 
 DNS_STATUS
 WINAPI
@@ -1296,15 +1346,6 @@ typedef struct _DNS_QUERY_RAW_RESULT DNS_QUERY_RAW_RESULT;
 
 typedef void (WINAPI *DNS_QUERY_RAW_COMPLETION_ROUTINE)(void *, DNS_QUERY_RAW_RESULT *);
 
-typedef struct _DNS_QUERY_RESULT
-{
-    ULONG Version;
-    DNS_STATUS QueryStatus;
-    ULONG64 QueryOptions;
-    PDNS_RECORD pQueryRecords;
-    PVOID Reserved;
-} DNS_QUERY_RESULT, *PDNS_QUERY_RESULT;
-
 #if (!defined(__midl))
 typedef void WINAPI DNS_SERVICE_REGISTER_COMPLETE(DWORD, PVOID, PDNS_SERVICE_INSTANCE);
 
@@ -1531,10 +1572,6 @@ struct _DNS_QUERY_RAW_REQUEST
 };
 
 #if (!defined ( USE_PRIVATE_DNS_ADDR ) || defined (MIDL_PASS))
-typedef void WINAPI DNS_QUERY_COMPLETION_ROUTINE(PVOID, PDNS_QUERY_RESULT);
-
-typedef DNS_QUERY_COMPLETION_ROUTINE *PDNS_QUERY_COMPLETION_ROUTINE;
-
 struct _DNS_QUERY_REQUEST3
 {
     ULONG Version;

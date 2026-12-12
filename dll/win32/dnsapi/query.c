@@ -581,6 +581,290 @@ QueryLocalName(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
     return ERROR_SUCCESS;
 }
 
+#define DNS_ASYNC_QUERY_MAGIC 0x31535144
+
+typedef struct _DNS_ASYNC_QUERY_CONTEXT
+{
+    ULONG Magic;
+    struct _DNS_ASYNC_QUERY_CONTEXT *Next;
+    LONG RefCount;
+    ULONGLONG Cookie;
+    DNS_QUERY_REQUEST Request;
+    PDNS_QUERY_RESULT Results;
+    PWSTR QueryName;
+    PDNS_ADDR_ARRAY ServerList;
+    BOOLEAN CompletionSelected;
+} DNS_ASYNC_QUERY_CONTEXT, *PDNS_ASYNC_QUERY_CONTEXT;
+
+static RTL_SRWLOCK DnsAsyncQueryLock = RTL_SRWLOCK_INIT;
+static PDNS_ASYNC_QUERY_CONTEXT DnsAsyncQueryList;
+static LONG64 DnsAsyncQueryCookie;
+
+static
+VOID
+DnsAsyncQueryRelease(PDNS_ASYNC_QUERY_CONTEXT Context)
+{
+    if (InterlockedDecrement(&Context->RefCount) == 0)
+    {
+        if (Context->QueryName)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Context->QueryName);
+        if (Context->ServerList)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Context->ServerList);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
+    }
+}
+
+static
+VOID
+DnsAsyncQueryRemoveLocked(PDNS_ASYNC_QUERY_CONTEXT Context)
+{
+    PDNS_ASYNC_QUERY_CONTEXT *Link = &DnsAsyncQueryList;
+
+    while (*Link)
+    {
+        if (*Link == Context)
+        {
+            *Link = Context->Next;
+            Context->Next = NULL;
+            return;
+        }
+        Link = &(*Link)->Next;
+    }
+}
+
+static
+VOID
+DnsAsyncQueryDeliverCompletion(PDNS_ASYNC_QUERY_CONTEXT Context,
+                               DNS_STATUS Status,
+                               PDNS_RECORD Records)
+{
+    Context->Results->QueryStatus = Status;
+    Context->Results->QueryOptions = Context->Request.QueryOptions;
+    Context->Results->pQueryRecords = Records;
+    Context->Results->Reserved = NULL;
+
+    Context->Request.pQueryCompletionCallback(Context->Request.pQueryContext,
+                                              Context->Results);
+
+    RtlAcquireSRWLockExclusive(&DnsAsyncQueryLock);
+    DnsAsyncQueryRemoveLocked(Context);
+    RtlReleaseSRWLockExclusive(&DnsAsyncQueryLock);
+
+    DnsAsyncQueryRelease(Context);
+    DnsAsyncQueryRelease(Context);
+}
+
+static
+DWORD
+WINAPI
+DnsAsyncQueryWorker(PVOID Parameter)
+{
+    PDNS_ASYNC_QUERY_CONTEXT Context = Parameter;
+    PDNS_RECORD Records = NULL;
+    DNS_STATUS Status;
+    BOOLEAN Deliver = FALSE;
+
+    Status = DnsQuery_W(Context->QueryName ? Context->QueryName : L"",
+                        Context->Request.QueryType,
+                        (DWORD)Context->Request.QueryOptions,
+                        Context->ServerList,
+                        &Records,
+                        NULL);
+
+    RtlAcquireSRWLockExclusive(&DnsAsyncQueryLock);
+    if (!Context->CompletionSelected)
+    {
+        Context->CompletionSelected = TRUE;
+        Deliver = TRUE;
+    }
+    RtlReleaseSRWLockExclusive(&DnsAsyncQueryLock);
+
+    if (Deliver)
+        DnsAsyncQueryDeliverCompletion(Context, Status, Records);
+    else if (Records)
+    {
+        DnsIntFreeRecordList(Records);
+    }
+
+    DnsAsyncQueryRelease(Context);
+    return 0;
+}
+
+static
+BOOL
+DnsQueryExIsImmediate(PCWSTR Name,
+                      WORD Type)
+{
+    IN_ADDR Ip4Address;
+    IN6_ADDR Ip6Address;
+
+    if (!Name || !Name[0])
+        return TRUE;
+    if (ParseIpv4Address(Name, &Ip4Address) || ParseIpv6Address(Name, &Ip6Address))
+        return TRUE;
+    if (Type != DNS_TYPE_A && Type != DNS_TYPE_AAAA)
+        return FALSE;
+    return !_wcsicmp(Name, L"localhost") || !_wcsicmp(Name, L"localhost.") || IsLocalHostName(Name);
+}
+
+static
+DNS_STATUS
+DnsQueryExSynchronous(PDNS_QUERY_REQUEST QueryRequest,
+                      PDNS_QUERY_RESULT QueryResults)
+{
+    PDNS_RECORD Records = NULL;
+    DNS_STATUS Status;
+
+    Status = DnsQuery_W(QueryRequest->QueryName ? QueryRequest->QueryName : L"",
+                        QueryRequest->QueryType,
+                        (DWORD)QueryRequest->QueryOptions,
+                        QueryRequest->pDnsServerList,
+                        &Records,
+                        NULL);
+    QueryResults->QueryStatus = Status;
+    QueryResults->QueryOptions = QueryRequest->QueryOptions;
+    QueryResults->pQueryRecords = Records;
+    QueryResults->Reserved = NULL;
+    return Status;
+}
+
+DNS_STATUS
+WINAPI
+DnsQueryEx(PDNS_QUERY_REQUEST QueryRequest,
+           PDNS_QUERY_RESULT QueryResults,
+           PDNS_QUERY_CANCEL CancelHandle)
+{
+    PDNS_ASYNC_QUERY_CONTEXT Context;
+    PDNS_ADDR_ARRAY ServerList = NULL;
+    SIZE_T ServerListSize;
+    DWORD QueueError;
+
+    if (!QueryRequest || !QueryResults || !QueryRequest->QueryName)
+        return ERROR_INVALID_PARAMETER;
+    if (QueryRequest->Version != DNS_QUERY_REQUEST_VERSION1 ||
+        QueryResults->Version != DNS_QUERY_RESULTS_VERSION1)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!QueryRequest->pQueryCompletionCallback ||
+        DnsQueryExIsImmediate(QueryRequest->QueryName, QueryRequest->QueryType))
+    {
+        return DnsQueryExSynchronous(QueryRequest, QueryResults);
+    }
+
+    if (QueryRequest->pDnsServerList)
+    {
+        if (QueryRequest->pDnsServerList->AddrCount > QueryRequest->pDnsServerList->MaxCount)
+            return ERROR_INVALID_PARAMETER;
+        if (QueryRequest->pDnsServerList->AddrCount >
+            ((SIZE_T)MAXULONG - FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray)) / sizeof(DNS_ADDR))
+            return ERROR_INVALID_PARAMETER;
+        ServerListSize = FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray) +
+                         QueryRequest->pDnsServerList->AddrCount * sizeof(DNS_ADDR);
+        ServerList = RtlAllocateHeap(RtlGetProcessHeap(), 0, ServerListSize);
+        if (!ServerList)
+            return ERROR_OUTOFMEMORY;
+        RtlCopyMemory(ServerList, QueryRequest->pDnsServerList, ServerListSize);
+    }
+
+    Context = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Context));
+    if (!Context)
+    {
+        if (ServerList)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, ServerList);
+        return ERROR_OUTOFMEMORY;
+    }
+
+    Context->Magic = DNS_ASYNC_QUERY_MAGIC;
+    Context->RefCount = 3;
+    Context->Cookie = (ULONGLONG)InterlockedIncrement64(&DnsAsyncQueryCookie);
+    Context->Request = *QueryRequest;
+    Context->Results = QueryResults;
+    Context->ServerList = ServerList;
+    Context->Request.pDnsServerList = ServerList;
+
+    if (QueryRequest->QueryName)
+    {
+        Context->QueryName = dns_strdup_w(QueryRequest->QueryName);
+        if (!Context->QueryName)
+        {
+            DnsAsyncQueryRelease(Context);
+            DnsAsyncQueryRelease(Context);
+            DnsAsyncQueryRelease(Context);
+            return ERROR_OUTOFMEMORY;
+        }
+        Context->Request.QueryName = Context->QueryName;
+    }
+
+    InterlockedIncrement(&Context->RefCount);
+    if (!QueueUserWorkItem(DnsAsyncQueryWorker, Context, 0))
+    {
+        QueueError = GetLastError();
+        DnsAsyncQueryRelease(Context);
+        DnsAsyncQueryRelease(Context);
+        DnsAsyncQueryRelease(Context);
+        DnsAsyncQueryRelease(Context);
+        return QueueError ? QueueError : ERROR_OUTOFMEMORY;
+    }
+
+    RtlAcquireSRWLockExclusive(&DnsAsyncQueryLock);
+    if (!Context->CompletionSelected)
+    {
+        Context->Next = DnsAsyncQueryList;
+        DnsAsyncQueryList = Context;
+    }
+    RtlReleaseSRWLockExclusive(&DnsAsyncQueryLock);
+
+    if (CancelHandle)
+    {
+        RtlZeroMemory(CancelHandle, sizeof(*CancelHandle));
+        RtlCopyMemory(CancelHandle->Reserved, &Context, sizeof(Context));
+        RtlCopyMemory(CancelHandle->Reserved + sizeof(Context), &Context->Cookie, sizeof(Context->Cookie));
+    }
+
+    DnsAsyncQueryRelease(Context);
+    return DNS_REQUEST_PENDING;
+}
+
+DNS_STATUS
+WINAPI
+DnsCancelQuery(PDNS_QUERY_CANCEL CancelHandle)
+{
+    PDNS_ASYNC_QUERY_CONTEXT Context = NULL;
+    PDNS_ASYNC_QUERY_CONTEXT Entry;
+    ULONGLONG Cookie;
+    DNS_STATUS Status = ERROR_INVALID_PARAMETER;
+    BOOLEAN Deliver = FALSE;
+
+    if (!CancelHandle)
+        return ERROR_INVALID_PARAMETER;
+
+    RtlCopyMemory(&Context, CancelHandle->Reserved, sizeof(Context));
+    RtlCopyMemory(&Cookie, CancelHandle->Reserved + sizeof(Context), sizeof(Cookie));
+    if (!Context)
+        return ERROR_INVALID_PARAMETER;
+
+    RtlAcquireSRWLockExclusive(&DnsAsyncQueryLock);
+    for (Entry = DnsAsyncQueryList; Entry; Entry = Entry->Next)
+    {
+        if (Entry == Context && Entry->Cookie == Cookie)
+        {
+            if (!Entry->CompletionSelected)
+            {
+                Entry->CompletionSelected = TRUE;
+                Status = ERROR_SUCCESS;
+                Deliver = TRUE;
+            }
+            break;
+        }
+    }
+    RtlReleaseSRWLockExclusive(&DnsAsyncQueryLock);
+
+    if (Deliver)
+        DnsAsyncQueryDeliverCompletion(Context, ERROR_CANCELLED, NULL);
+
+    return Status;
+}
+
 DNS_STATUS
 WINAPI
 Query_Main(LPCWSTR Name,
