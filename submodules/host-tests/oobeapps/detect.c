@@ -6,6 +6,8 @@
  */
 
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -171,8 +173,8 @@ CheckSoftwareGraphicsPackage(void)
     rmdir(Directory);
 }
 
-/* The most drive space, in MB, that downloading and installing each pinned package took at once: the download, the
- * copy Windows Installer keeps, the installed files and its temporary files */
+/* The most drive space that downloading and installing each pinned package took at once, in units of 1048576 bytes
+ * as Setup counts it: the download, the copy Windows Installer keeps, the installed files and its temporary files */
 static const struct
 {
     const char *Section;
@@ -188,6 +190,20 @@ static const struct
     { "LLVMpipe.arm64", 565 },
 };
 
+/* A whole, positive decimal number that fits the 32-bit value Setup reads it into, or 0 */
+static unsigned long
+ParseSpace(const char *Text)
+{
+    unsigned long long Value;
+    char *End;
+
+    if (!Text || !isdigit((unsigned char)*Text))
+        return 0;
+    errno = 0;
+    Value = strtoull(Text, &End, 10);
+    return errno || *End || Value > UINT32_MAX ? 0 : (unsigned long)Value;
+}
+
 static void
 CheckPackageSpace(void)
 {
@@ -197,12 +213,11 @@ CheckPackageSpace(void)
     {
         int Section = FindSection(PackageSpace[Index].Section);
         const char *Space = Section < 0 ? NULL : SectionValue(Section, "Space");
-        unsigned long Declared = Space ? strtoul(Space, NULL, 10) : 0;
 
-        if (Declared < PackageSpace[Index].Needed)
+        if (ParseSpace(Space) < PackageSpace[Index].Needed)
         {
-            printf("%s: declares %lu MB, its installation needs %lu MB\n", PackageSpace[Index].Section, Declared,
-                   PackageSpace[Index].Needed);
+            printf("%s: declares Space = %s, its installation needs %lu\n", PackageSpace[Index].Section,
+                   Space ? Space : "nothing", PackageSpace[Index].Needed);
             Failures++;
         }
     }
