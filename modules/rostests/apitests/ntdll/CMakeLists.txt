@@ -120,6 +120,7 @@ list(APPEND SOURCE
     LdrTlsSlots.c
     LdrTlsVector.c
     LoaderLockTerminatedThread.c
+    LdrSetDllManifestProber.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
@@ -270,6 +271,7 @@ list(APPEND SOURCE
     NtWriteFileNonCached.c
     NtWriteFileNonCachedLarge.c
     NtWriteVirtualMemory.c
+    NtWow64Services64.c
     NtdllDefWindowProc.c
     PsAttributeProbe.c
     probelib.c
