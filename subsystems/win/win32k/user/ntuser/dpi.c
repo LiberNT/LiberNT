@@ -973,3 +973,21 @@ co_UserDpiMonitorChanged(VOID)
     }
     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
 }
+
+VOID
+UserDpiDisplaysChanged(_In_opt_ PWND Desktop)
+{
+    HWND *List;
+    PWND Wnd;
+    ULONG i;
+
+    if (Desktop == NULL || !(List = IntWinListChildren(Desktop)))
+        return;
+    for (i = 0; List[i]; i++)
+    {
+        Wnd = ValidateHwndNoErr(List[i]);
+        if (Wnd != NULL && !(Wnd->style & WS_MINIMIZE))
+            co_IntSendMessageNoWait(List[i], WM_ASYNC_UPDATEDPI, 0, 0);
+    }
+    ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}

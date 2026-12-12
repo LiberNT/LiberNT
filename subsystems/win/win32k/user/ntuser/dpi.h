@@ -60,3 +60,4 @@ VOID UserDpiInitWindow(_Inout_ PWND Wnd);
 UINT UserDpiGetWindowDpi(_In_ PWND Wnd);
 VOID co_UserDpiFollowMonitor(_In_ PWND Wnd);
 VOID co_UserDpiMonitorChanged(VOID);
+VOID UserDpiDisplaysChanged(_In_opt_ PWND Desktop);

@@ -52,8 +52,13 @@ static LONG (WINAPI *pDisplayConfigGetDeviceInfo)(DISPLAYCONFIG_DEVICE_INFO_HEAD
 static LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT32, DISPLAYCONFIG_MODE_INFO *, UINT32);
 static DPI_AWARENESS_CONTEXT (WINAPI *pSetThreadDpiAwarenessContext)(DPI_AWARENESS_CONTEXT);
 
+static BOOL (WINAPI *pGetDpiForMonitorInternal)(HMONITOR, UINT, UINT *, UINT *);
+static BOOL (WINAPI *pLiberSetDpiForMonitor)(HMONITOR, UINT);
+static UINT (WINAPI *pGetDpiForWindow)(HWND);
+
 static DISPLAYCONFIG_PATH_INFO DisplayPaths[2];
 static WCHAR DisplayNames[2][CCHDEVICENAME];
+static UINT ChosenDpi[2];
 
 static void
 PumpMessages(void)
@@ -354,6 +359,60 @@ CheckWindow(PCSTR Step, PCSTR What, HWND Wnd, const MONITOR_SET *Set)
        wine_dbgstr_rect(&Set->Infos[Index].rcWork));
 }
 
+static UINT
+MonitorDpi(HMONITOR Monitor)
+{
+    UINT DpiX = 0, DpiY = 0;
+
+    return pGetDpiForMonitorInternal(Monitor, 0, &DpiX, &DpiY) && DpiX == DpiY ? DpiX : 0;
+}
+
+static ULONG
+DisplayOf(const MONITORINFOEXW *Info)
+{
+    return !lstrcmpiW(Info->szDevice, DisplayNames[DISPLAY_A]) ? DISPLAY_A : DISPLAY_B;
+}
+
+static void
+CheckScales(PCSTR Step, const LAYOUT *Layout, const MONITOR_SET *Set, HWND Normal, HWND Maximized, HWND Other)
+{
+    HWND Windows[] = { Normal, Maximized, Other };
+    ULONG Index;
+
+    if (ChosenDpi[DISPLAY_A] == 0)
+        return;
+    for (Index = 0; Index < Set->Count; Index++)
+    {
+        UINT Chosen = ChosenDpi[DisplayOf(&Set->Infos[Index])], Dpi = MonitorDpi(Set->Handles[Index]);
+
+        ok(Dpi == Chosen, "%s: %ls has %u DPI, its scale was set to %u\n", Step, Set->Infos[Index].szDevice, Dpi, Chosen);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Windows) && !Layout->Duplicated; Index++)
+    {
+        UINT Dpi = MonitorDpi(MonitorFromWindow(Windows[Index], MONITOR_DEFAULTTONULL));
+
+        ok(pGetDpiForWindow(Windows[Index]) == Dpi, "%s: window %lu has %u DPI on a monitor with %u\n", Step, Index,
+           pGetDpiForWindow(Windows[Index]), Dpi);
+    }
+}
+
+static void
+ChooseScales(UINT DpiA, UINT DpiB)
+{
+    MONITOR_SET Set = { 0 };
+    ULONG Index;
+
+    EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&Set);
+    for (Index = 0; Index < Set.Count; Index++)
+    {
+        UINT Dpi = DisplayOf(&Set.Infos[Index]) == DISPLAY_A ? DpiA : DpiB;
+
+        ok(pLiberSetDpiForMonitor(Set.Handles[Index], Dpi), "%ls refused %u DPI: %lu\n", Set.Infos[Index].szDevice, Dpi,
+           GetLastError());
+    }
+    PumpMessages();
+}
+
 static void
 CheckPointer(PCSTR Step, const MONITOR_SET *Set)
 {
@@ -432,24 +491,14 @@ SwitchTo(const LAYOUT *From, const LAYOUT *To, HWND Normal, HWND Maximized, HWND
     CheckWindow(Step, "maximized", Maximized, &Set);
     CheckWindow(Step, "other thread's", Other, &Set);
     ok(IsZoomed(Maximized), "%s: the maximized window is no longer maximized\n", Step);
+    CheckScales(Step, To, &Set, Normal, Maximized, Other);
     CheckPainting(Step, &Set);
     CheckPointer(Step, &Set);
 }
 
-START_TEST(MonitorSequence)
+static void
+RunSequence(LAYOUT *Layouts, ULONG Count, UINT DpiA, UINT DpiB)
 {
-    LAYOUT Layouts[] =
-    {
-        { "B right", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 1024, 0, 1024, 768 } } },
-        { "B left", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, -1024, 0, 1024, 768 } } },
-        { "B above", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 0, -768, 1024, 768 } } },
-        { "B main", DISPLAY_B, FALSE, TRUE, { { TRUE, 1024, 0, 1024, 768 }, { TRUE, 0, 0, 1024, 768 } } },
-        { "duplicated", DISPLAY_A, TRUE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 0, 0, 1024, 768 } } },
-        { "only A", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { FALSE } } },
-        { "only B", DISPLAY_B, FALSE, TRUE, { { FALSE }, { TRUE, 0, 0, 1024, 768 } } },
-        { "B smaller", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 1024, 0, 800, 600 } } },
-        { "A smaller", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 800, 600 }, { TRUE, 800, 0, 1024, 768 } } },
-    };
     HMODULE User32 = GetModuleHandleW(L"user32.dll");
     DISPLAYCONFIG_PATH_INFO *Original;
     DISPLAYCONFIG_MODE_INFO *OriginalModes;
@@ -459,6 +508,8 @@ START_TEST(MonitorSequence)
     OTHER_THREAD Other = { 0 };
     HANDLE Thread = NULL;
     const LAYOUT *At = &Layouts[0];
+    const LAYOUT_DISPLAY *Start = &Layouts[0].Displays[DISPLAY_B];
+    UINT SavedDpi[2] = { 0 };
     ULONG Round, First, Second;
     POINT Pointer;
     LONG Result;
@@ -468,6 +519,14 @@ START_TEST(MonitorSequence)
     pDisplayConfigGetDeviceInfo = (void *)GetProcAddress(User32, "DisplayConfigGetDeviceInfo");
     pSetDisplayConfig = (void *)GetProcAddress(User32, "SetDisplayConfig");
     pSetThreadDpiAwarenessContext = (void *)GetProcAddress(User32, "SetThreadDpiAwarenessContext");
+    pGetDpiForMonitorInternal = (void *)GetProcAddress(User32, "GetDpiForMonitorInternal");
+    pLiberSetDpiForMonitor = (void *)GetProcAddress(User32, "LiberSetDpiForMonitor");
+    pGetDpiForWindow = (void *)GetProcAddress(User32, "GetDpiForWindow");
+    if (DpiA != 0 && (!pGetDpiForMonitorInternal || !pLiberSetDpiForMonitor || !pGetDpiForWindow))
+    {
+        skip("no way to choose a monitor's scale\n");
+        return;
+    }
     if (pGetDisplayConfigBufferSizes == NULL || pQueryDisplayConfig == NULL || pDisplayConfigGetDeviceInfo == NULL ||
         pSetDisplayConfig == NULL)
     {
@@ -488,7 +547,7 @@ START_TEST(MonitorSequence)
     Shell = ProcessOf(L"explorer.exe");
     Tray = FindWindowW(L"Shell_TrayWnd", NULL);
 
-    for (First = ARRAYSIZE(Layouts); First-- > 0;)
+    for (First = Count; First-- > 0;)
     {
         Result = ApplyLayout(&Layouts[First]);
         Layouts[First].Usable = Result == ERROR_SUCCESS;
@@ -499,17 +558,29 @@ START_TEST(MonitorSequence)
     }
     if (!Layouts[0].Usable)
         goto Restore;
+    if (DpiA != 0)
+    {
+        MONITOR_SET Set = { 0 };
 
-    SetRect(&Other.Place, 1024, 0, 2048, 768);
+        EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)&Set);
+        for (First = 0; First < Set.Count; First++)
+            SavedDpi[DisplayOf(&Set.Infos[First])] = MonitorDpi(Set.Handles[First]);
+        ChooseScales(DpiA, DpiB);
+        ChosenDpi[DISPLAY_A] = DpiA;
+        ChosenDpi[DISPLAY_B] = DpiB;
+    }
+
+    SetRect(&Other.Place, Start->x, Start->y, Start->x + Start->Width, Start->y + Start->Height);
     Other.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     Thread = CreateThread(NULL, 0, OtherThread, &Other, 0, &ThreadId);
     ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (Thread == NULL)
         goto Restore;
     WaitForSingleObject(Other.Ready, INFINITE);
-    Normal = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 1124, 100, 300, 200, NULL, NULL, NULL,
-                             NULL);
-    Maximized = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 1144, 120, 300, 200, NULL, NULL, NULL, NULL);
+    Normal = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, Start->x + 100,
+                             Start->y + 100, 300, 200, NULL, NULL, NULL, NULL);
+    Maximized = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, Start->x + 120, Start->y + 120, 300, 200,
+                                NULL, NULL, NULL, NULL);
     ok(Normal != NULL && Maximized != NULL && Other.Window != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
     if (Normal == NULL || Maximized == NULL || Other.Window == NULL)
         goto Restore;
@@ -522,14 +593,14 @@ START_TEST(MonitorSequence)
     {
         GdiBefore = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
         UserBefore = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
-        for (First = 0; First < ARRAYSIZE(Layouts); First++)
+        for (First = 0; First < Count; First++)
         {
             if (!Layouts[First].Usable)
                 continue;
             if (At != &Layouts[First])
                 SwitchTo(At, &Layouts[First], Normal, Maximized, Other.Window);
             At = &Layouts[First];
-            for (Second = First + 1; Second < ARRAYSIZE(Layouts); Second++)
+            for (Second = First + 1; Second < Count; Second++)
             {
                 if (!Layouts[Second].Usable)
                     continue;
@@ -548,6 +619,12 @@ START_TEST(MonitorSequence)
     CheckSizeOnly("size of A beside the main B", &Layouts[3], DISPLAY_A);
 
 Restore:
+    if (ChosenDpi[DISPLAY_A] != 0)
+    {
+        ApplyLayout(&Layouts[0]);
+        ChosenDpi[DISPLAY_A] = ChosenDpi[DISPLAY_B] = 0;
+        ChooseScales(SavedDpi[DISPLAY_A], SavedDpi[DISPLAY_B]);
+    }
     if (Normal != NULL)
         DestroyWindow(Normal);
     if (Maximized != NULL)
@@ -570,4 +647,56 @@ Restore:
     ok(ProcessOf(L"explorer.exe") == Shell, "the shell %lu was replaced by %lu\n", Shell, ProcessOf(L"explorer.exe"));
     ok(FindWindowW(L"Shell_TrayWnd", NULL) == Tray, "the taskbar %p was replaced by %p\n", Tray,
        FindWindowW(L"Shell_TrayWnd", NULL));
+}
+
+START_TEST(MonitorSequence)
+{
+    LAYOUT Layouts[] =
+    {
+        { "B right", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 1024, 0, 1024, 768 } } },
+        { "B left", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, -1024, 0, 1024, 768 } } },
+        { "B above", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 0, -768, 1024, 768 } } },
+        { "B main", DISPLAY_B, FALSE, TRUE, { { TRUE, 1024, 0, 1024, 768 }, { TRUE, 0, 0, 1024, 768 } } },
+        { "duplicated", DISPLAY_A, TRUE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 0, 0, 1024, 768 } } },
+        { "only A", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { FALSE } } },
+        { "only B", DISPLAY_B, FALSE, TRUE, { { FALSE }, { TRUE, 0, 0, 1024, 768 } } },
+        { "B smaller", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, 1024, 0, 800, 600 } } },
+        { "A smaller", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 800, 600 }, { TRUE, 800, 0, 1024, 768 } } },
+    };
+
+    RunSequence(Layouts, ARRAYSIZE(Layouts), 0, 0);
+}
+
+START_TEST(MonitorMixedModes)
+{
+    LAYOUT Layouts[] =
+    {
+        { "small B low right", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1920, 1080 }, { TRUE, 1920, 360, 1280, 720 } } },
+        { "tall B high left", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1280, 800 }, { TRUE, -1280, -224, 1280, 1024 } } },
+        { "wide B above", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, -448, -1080, 1920, 1080 } } },
+        { "small A low right", DISPLAY_B, FALSE, TRUE, { { TRUE, 1920, 480, 800, 600 }, { TRUE, 0, 0, 1920, 1080 } } },
+        { "wide B below", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1280, 1024 }, { TRUE, 200, 1024, 1600, 900 } } },
+        { "duplicated", DISPLAY_A, TRUE, TRUE, { { TRUE, 0, 0, 1280, 800 }, { TRUE, 0, 0, 1280, 800 } } },
+        { "only a wide A", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1920, 1080 }, { FALSE } } },
+        { "only a small B", DISPLAY_B, FALSE, TRUE, { { FALSE }, { TRUE, 0, 0, 800, 600 } } },
+    };
+
+    RunSequence(Layouts, ARRAYSIZE(Layouts), 0, 0);
+}
+
+START_TEST(MonitorMixedScales)
+{
+    LAYOUT Layouts[] =
+    {
+        { "small B low right", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1920, 1080 }, { TRUE, 1920, 360, 1280, 720 } } },
+        { "tall B high left", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1280, 800 }, { TRUE, -1280, -224, 1280, 1024 } } },
+        { "wide B above", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1024, 768 }, { TRUE, -448, -1080, 1920, 1080 } } },
+        { "small A low right", DISPLAY_B, FALSE, TRUE, { { TRUE, 1920, 480, 800, 600 }, { TRUE, 0, 0, 1920, 1080 } } },
+        { "wide B below", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1280, 1024 }, { TRUE, 200, 1024, 1600, 900 } } },
+        { "duplicated", DISPLAY_A, TRUE, TRUE, { { TRUE, 0, 0, 1280, 800 }, { TRUE, 0, 0, 1280, 800 } } },
+        { "only a wide A", DISPLAY_A, FALSE, TRUE, { { TRUE, 0, 0, 1920, 1080 }, { FALSE } } },
+        { "only a small B", DISPLAY_B, FALSE, TRUE, { { FALSE }, { TRUE, 0, 0, 800, 600 } } },
+    };
+
+    RunSequence(Layouts, ARRAYSIZE(Layouts), 144, 96);
 }

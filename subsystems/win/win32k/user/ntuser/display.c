@@ -1739,6 +1739,7 @@ UserNotifyDesktopDisplayChange(
                                    gpsi->BitCount,
                                    MAKELONG(gpsi->aiSysMet[SM_CXSCREEN], gpsi->aiSysMet[SM_CYSCREEN]));
     IntUpdateMaximizedWindows(pdesk->pDeskInfo->spwnd);
+    UserDpiDisplaysChanged(pdesk->pDeskInfo->spwnd);
 }
 
 static
@@ -1766,6 +1767,7 @@ UserNotifyDisplayChange(
                           gpsi->BitCount,
                           MAKELONG(gpsi->aiSysMet[SM_CXSCREEN], gpsi->aiSysMet[SM_CYSCREEN]));
     IntUpdateMaximizedWindows(UserGetInputDesktopWindow());
+    UserDpiDisplaysChanged(UserGetInputDesktopWindow());
 
     ERR("BitCount New %d Orig %d\n", gpsi->BitCount, OrigBC);
 

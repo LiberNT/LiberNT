@@ -167,6 +167,8 @@ extern void func_PointerRect(void);
 extern void func_MinimizedPosition(void);
 extern void func_ModernUser32(void);
 extern void func_MonitorFromRect(void);
+extern void func_MonitorMixedModes(void);
+extern void func_MonitorMixedScales(void);
 extern void func_MonitorSequence(void);
 extern void func_NestedActivation(void);
 extern void func_NestedWindowPos(void);
@@ -434,6 +436,8 @@ const struct test winetest_testlist[] =
     { "MinimizedPosition", func_MinimizedPosition },
     { "ModernUser32", func_ModernUser32 },
     { "MonitorFromRect", func_MonitorFromRect },
+    { "MonitorMixedModes", func_MonitorMixedModes },
+    { "MonitorMixedScales", func_MonitorMixedScales },
     { "MonitorSequence", func_MonitorSequence },
     { "NestedActivation", func_NestedActivation },
     { "NestedWindowPos", func_NestedWindowPos },
