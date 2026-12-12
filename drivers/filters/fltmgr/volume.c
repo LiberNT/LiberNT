@@ -369,7 +369,7 @@ FltpEnumerateFileSystemVolumes(
     }
 
     Count += 8;
-    Devices = ExAllocatePoolWithTag(PagedPool, Count * sizeof(PDEVICE_OBJECT), FLT_TAG_GENERAL);
+    Devices = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(PDEVICE_OBJECT), FLT_TAG_GENERAL);
     if (Devices == NULL)
     {
         return;

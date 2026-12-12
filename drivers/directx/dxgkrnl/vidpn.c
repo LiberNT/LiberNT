@@ -3913,7 +3913,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     {
         return STATUS_NOT_SUPPORTED;
     }
-    Snapshot = ExAllocatePoolWithTag(PagedPool, sizeof(*Snapshot), TAG_DXGK_VIDPN);
+    Snapshot = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Snapshot), TAG_DXGK_VIDPN);
     if (Snapshot == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     OldPaths = ExAllocatePoolWithTag(NonPagedPool, 2 * DXGKP_MAX_PATHS * sizeof(*OldPaths), TAG_DXGK_VIDPN);
@@ -9479,10 +9479,12 @@ DxgkVidPnSetVideoMode(
         Status = DxgkPresentApplyPendingModeChange(Adapter, Cache->SourceId);
     if (NT_SUCCESS(Status))
     {
+        LONG64 CacheGeneration = Cache->HotPlugGeneration;
+
         (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
         KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
         if (Adapter->VidPn == (HANDLE)Current &&
-            Cache->HotPlugGeneration == InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0))
+            CacheGeneration == InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0))
         {
             Detached = (PDXGKP_VIDPN)Adapter->VidPn;
             Adapter->VidPn = (HANDLE)Candidate;

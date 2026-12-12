@@ -14,6 +14,18 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME ke.pnp_stack_drivers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/pnp-stack-drivers-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    foreach(RESIDENCY_CASE pnp_driver_list pnp_related_device mountmgr_online mountmgr_reconcile
+                           touchpad_parent_id fltmgr_volumes sdbus_relations storport_relations
+                           dxgkrnl_poll dxgkrnl_relations dxgkrnl_monitors dxgkrnl_hotplug dxgkrnl_mode_change)
+        add_test(NAME ke.spinlock_residency.${RESIDENCY_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/spinlock-residency-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${RESIDENCY_CASE})
+    endforeach()
+    foreach(CAPTURE_CASE object_by_name paging_file_name)
+        add_test(NAME ke.user_name_capture.${CAPTURE_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/user-name-capture-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${CAPTURE_CASE})
+    endforeach()
     add_test(NAME ke.empty_yield_pacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/empty-yield-pacing-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME ke.arm64_ttbr_switch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm64-ttbr-switch-test.py

@@ -1018,7 +1018,7 @@ PortFdoQueryBusRelations(
 
     Size = FIELD_OFFSET(DEVICE_RELATIONS, Objects) +
            Count * sizeof(PDEVICE_OBJECT);
-    Relations = ExAllocatePoolWithTag(PagedPool,
+    Relations = ExAllocatePoolWithTag(NonPagedPool,
                                       Size,
                                       TAG_DEVICE_RELATION);
     if (Relations == NULL)
