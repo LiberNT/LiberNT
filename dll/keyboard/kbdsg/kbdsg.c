@@ -168,6 +168,8 @@ ROSDATA MODIFIERS modifier_bits = {
 /* ############################################ */
 
 ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
+  { VK_OEM_3, SGCAPS, {0x00f6, 0x00e9} },
+  { VK_OEM_3, 0, {0x00d6, 0x00c9} },
   { VK_OEM_5, 0, {0xa7, 0xb0} }, /* § ° */
 
   /* Normal vs Shifted */
@@ -219,6 +221,8 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
 };
 
 ROSDATA VK_TO_WCHARS3 key_to_chars_3mod[] = {
+  { VK_OEM_7, SGCAPS, {0x00e4, 0x00e0, 0x007b} },
+  { VK_OEM_7, 0, {0x00c4, 0x00c0, 0x007b} },
   /* Normal, Shifted, Alt Gr */
   /* Legacy (telnet-style) ascii escapes */
   { VK_OEM_4, 0, {'\''     , '?'     , WCH_DEAD} },          /* ' ? ´ */
@@ -232,6 +236,8 @@ ROSDATA VK_TO_WCHARS3 key_to_chars_3mod[] = {
 };
 
 ROSDATA VK_TO_WCHARS4 key_to_chars_4mod[] = {
+  { VK_OEM_1, SGCAPS, {0x00fc, 0x00e8, 0x005b, 0x001b} },
+  { VK_OEM_1, 0, {0x00dc, 0x00c8, 0x005b, 0x001b} },
   /* Normal, Shifted, Alt Gr, C-S-x */
   /* Legacy Ascii generators */
   { VK_BACK, 0, {'\b', '\b', WCH_NONE, 0x7f} },
@@ -250,12 +256,9 @@ ROSDATA VK_TO_WCHARS5 key_to_chars_5mod[] = {
   { '6', 0, {'6', '&',  0xac, WCH_NONE, 0x00} },
   { '7', 0, {'7', '/',  0xa6, WCH_NONE, 0x00} },
   { '8', 0, {'8', '(',  0xa2, WCH_NONE, 0x00} },
-  { VK_OEM_1, KBDCTRL, {0xfc, 0xe8, 0x5b, 0Xdc, 0xc8} },                    /*    ü è [ Ü È   */
   { VK_OEM_2, 0, {0x24, 0xa3, 0x7d, WCH_NONE, 0x00} },                    /*    $ £ }    */
-  { VK_OEM_3, KBDCTRL, {0xf6, 0xe9, WCH_NONE, 0xd6, 0xc9} },                     /* ö é Ö É*/
   { VK_OEM_6, 0, {WCH_DEAD, WCH_DEAD, WCH_DEAD,  WCH_NONE, 0x00} },       /*    ^ ` ~    */
       { 0xff, 0, {0x5e    , 0x27    , 0x7e     , WCH_NONE, 0x00} },
-  { VK_OEM_7, KBDCTRL, {0xe4, 0xe0, 0x7b, 0xc4, 0xc0} },   /* ä à { Ä À */
   { VK_OEM_PLUS, 0, {WCH_DEAD, 0x21    , 0x5D    , WCH_NONE, 0x00} },    /*    ¨ ! ]    */
          { 0xff, 0, {0xa8    , WCH_NONE, WCH_NONE, WCH_NONE, 0x00} },
   { 0, 0 }

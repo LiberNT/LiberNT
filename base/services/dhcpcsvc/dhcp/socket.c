@@ -22,17 +22,25 @@ ssize_t send_packet( struct interface_info *ip,
 
     if (setsockopt(ip->wfdesc, IPPROTO_IP, IP_UNICAST_IF,
                    (const char *)&InterfaceIndex, sizeof(InterfaceIndex)) == SOCKET_ERROR)
+    {
+        int error = WSAGetLastError();
+        note("IP_UNICAST_IF on %s (index %lu) failed: %d",
+             ip->name, Adapter->IfMib.dwIndex, error);
+        WSASetLastError(error);
         return SOCKET_ERROR;
+    }
 
     result =
         sendto( ip->wfdesc, (char *)p, (int)size, 0,
                 (struct sockaddr *)broadcast, sizeof(*broadcast) );
 
     if (result < 0) {
-        note ("send_packet: %x", result);
-        if (result == WSAENETUNREACH)
+        int error = WSAGetLastError();
+        note ("send_packet on %s failed: %d", ip->name, error);
+        if (error == WSAENETUNREACH)
             note ("send_packet: please consult README file%s",
                   " regarding broadcast address.");
+        WSASetLastError(error);
     }
 
     return result;

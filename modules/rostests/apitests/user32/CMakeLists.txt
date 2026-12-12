@@ -114,6 +114,7 @@ list(APPEND SOURCE
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
+    IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
     JobUiWindowAccess.c
@@ -130,6 +131,7 @@ list(APPEND SOURCE
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c

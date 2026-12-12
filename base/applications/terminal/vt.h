@@ -67,6 +67,12 @@ struct Line
 {
     std::vector<Cell> Cells;
     bool Wrapped = false;
+
+    int CellSpan(size_t column) const
+    {
+        return column + 1 < Cells.size() && (Cells[column].Attr.Flags & CellWide) &&
+               (Cells[column + 1].Attr.Flags & CellWideTail) ? 2 : 1;
+    }
 };
 
 enum class CursorShape
@@ -265,9 +271,82 @@ private:
     bool m_PaletteSet[256] = {};
 };
 
+struct PaintRun
+{
+    int Start = 0;
+    int End = 0;
+    Attributes Attr;
+    bool Selected = false;
+    bool Match = false;
+    bool CurrentMatch = false;
+    std::basic_string<char16_t> Text;
+    std::vector<int> Spans;
+};
+
 int CharWidth(char32_t ch);
 std::string EncodeUtf8(const std::basic_string<char32_t> &text);
 std::basic_string<char32_t> DecodeUtf16(const char16_t *text, size_t length);
 std::basic_string<char16_t> EncodeUtf16(const std::basic_string<char32_t> &text);
+
+template <typename SelectedTest, typename MatchTest>
+std::vector<PaintRun>
+SplitPaintRuns(const Line &line, const SelectedTest &isSelected, const MatchTest &isMatch)
+{
+    std::vector<PaintRun> runs;
+    int cols = (int)line.Cells.size();
+    int col = 0;
+    const auto cellSelected = [&](int column) {
+        return isSelected(column) || (line.CellSpan(column) == 2 && isSelected(column + 1));
+    };
+    const auto cellMatch = [&](int column, bool *current) {
+        bool match = isMatch(column, current);
+        bool tailCurrent = false;
+        if (line.CellSpan(column) == 2 && isMatch(column + 1, &tailCurrent))
+        {
+            *current = *current || tailCurrent;
+            match = true;
+        }
+        return match;
+    };
+
+    while (col < cols)
+    {
+        runs.push_back(PaintRun());
+        PaintRun &run = runs.back();
+
+        run.Start = col;
+        run.Attr = line.Cells[col].Attr;
+        run.Selected = cellSelected(col);
+        run.Match = cellMatch(col, &run.CurrentMatch);
+        while (col < cols)
+        {
+            const Cell &cell = line.Cells[col];
+            bool cellCurrent = false;
+            int span;
+            char32_t ch;
+
+            if (cell.Attr != run.Attr || cellSelected(col) != run.Selected ||
+                cellMatch(col, &cellCurrent) != run.Match || cellCurrent != run.CurrentMatch)
+            {
+                break;
+            }
+            span = line.CellSpan(col);
+            ch = cell.Ch && !(cell.Attr.Flags & CellWideTail) ? cell.Ch : U' ';
+            run.Spans.push_back(span);
+            if (ch >= 0x10000)
+            {
+                ch -= 0x10000;
+                run.Text += (char16_t)(0xD800 + (ch >> 10));
+                run.Text += (char16_t)(0xDC00 + (ch & 0x3FF));
+                run.Spans.push_back(0);
+            }
+            else
+                run.Text += (char16_t)ch;
+            col += span;
+        }
+        run.End = col;
+    }
+    return runs;
+}
 
 }

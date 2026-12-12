@@ -29,12 +29,18 @@ float nextafterf(float x, float y)
 		ux.i--;
 	else
 		ux.i++;
+	if (ax != 0 && ax < 0x00800000U)
+		FORCE_EVAL(fp_barrierf(x) * fp_barrierf(0x1p126f));
 	e = ux.i & 0x7f800000;
 	/* raise overflow if ux.f is infinite and x is finite */
-	if (e == 0x7f800000)
+	if (e == 0x7f800000) {
+		errno = ERANGE;
 		FORCE_EVAL(x+x);
+	}
 	/* raise underflow if ux.f is subnormal or zero */
-	if (e == 0)
-		FORCE_EVAL(x*x + ux.f*ux.f);
+	if (e == 0) {
+		errno = ERANGE;
+		FORCE_EVAL(fp_barrierf(FLT_MIN) * fp_barrierf(FLT_MIN));
+	}
 	return ux.f;
 }
