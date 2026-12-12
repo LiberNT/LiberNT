@@ -172,6 +172,7 @@ extern void func_NtQueryValueKey(void);
 extern void func_NtQueryVolumeInformationFile(void);
 extern void func_FileFsFullSizeInformationEx(void);
 extern void func_VolumeDeviceOpen(void);
+extern void func_QueryPadding(void);
 extern void func_NtRaiseException(void);
 extern void func_NtReadFile(void);
 extern void func_NtReadFileAsync(void);
@@ -506,6 +507,7 @@ const struct test winetest_testlist[] =
     { "NtQueryVolumeInformationFile",   func_NtQueryVolumeInformationFile },
     { "FileFsFullSizeInformationEx",    func_FileFsFullSizeInformationEx },
     { "VolumeDeviceOpen",               func_VolumeDeviceOpen },
+    { "QueryPadding",                   func_QueryPadding },
     { "NtRaiseException",               func_NtRaiseException },
     { "NtReadFile",                     func_NtReadFile },
     { "NtReadFileAsync",                func_NtReadFileAsync },
