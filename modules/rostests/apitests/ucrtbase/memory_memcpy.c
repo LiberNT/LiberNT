@@ -9,6 +9,8 @@
 #include <string.h>
 #include "memory_copy_testlib.h"
 
+typedef void *(__cdecl *PFN_MEMCPY)(void *, const void *, size_t);
+
 #define MC_BUFFER_SIZE 2100
 #define MC_GUARD_SIZE 32
 
@@ -18,6 +20,8 @@ static unsigned char Expected[MC_BUFFER_SIZE];
 
 START_TEST(memory_memcpy)
 {
+    HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+    PFN_MEMCPY Memcpy;
     static const size_t Counts[] =
     {
         0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17,
@@ -27,6 +31,15 @@ START_TEST(memory_memcpy)
     size_t CountIndex;
     size_t DestinationOffset;
     size_t SourceOffset;
+
+    ok(Ucrtbase != NULL, "ucrtbase.dll is not loaded\n");
+    if (Ucrtbase == NULL)
+        return;
+
+    Memcpy = (PFN_MEMCPY)GetProcAddress(Ucrtbase, "memcpy");
+    ok(Memcpy != NULL, "memcpy is not exported\n");
+    if (Memcpy == NULL)
+        return;
 
     for (CountIndex = 0; CountIndex < ARRAY_SIZE(Counts); ++CountIndex)
     {
@@ -45,7 +58,7 @@ START_TEST(memory_memcpy)
                 McFillPattern(Expected, MC_BUFFER_SIZE, (unsigned int)(CountIndex + 1));
                 McFillByte(Destination, MC_BUFFER_SIZE, 0xa5);
 
-                Result = memcpy(Destination + DestinationOffset,
+                Result = Memcpy(Destination + DestinationOffset,
                                 Source + SourceOffset,
                                 Count);
 
