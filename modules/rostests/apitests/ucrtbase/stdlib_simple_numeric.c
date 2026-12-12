@@ -71,6 +71,24 @@ static void ResetState(void)
     _doserrno = 7;
 }
 
+static char *SaveNumericLocale(void)
+{
+    const char *Current = setlocale(LC_NUMERIC, NULL);
+    char *Copy;
+
+    if (!Current)
+        return NULL;
+    Copy = malloc(strlen(Current) + 1);
+    if (Copy)
+        strcpy(Copy, Current);
+    return Copy;
+}
+
+static int RestoreNumericLocale(const char *Saved)
+{
+    return setlocale(LC_NUMERIC, Saved) != NULL;
+}
+
 static _locale_t SelectLocale(LocaleChoice Choice, _locale_t CLocale, _locale_t German)
 {
     if (Choice == LocaleC)
@@ -103,118 +121,170 @@ static void WideInput(const char *Input, wchar_t *Output, size_t Count)
 static void CheckNarrowDouble(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     double Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _atof_l(Case->Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok(GetDoubleBits(Value) == Case->DoubleBits, "%s: _atof_l bits are %llx, expected %llx\n",
        Case->Label, GetDoubleBits(Value), Case->DoubleBits);
-    ok(errno == Case->DoubleErrno, "%s: _atof_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->DoubleErrno);
+    ok(ErrnoValue == Case->DoubleErrno, "%s: _atof_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->DoubleErrno);
+    ok(DosValue == 7, "%s: _atof_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckNarrowInt(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     int Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _atoi_l(Case->Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok((unsigned long long)(unsigned)Value == Case->IntBits, "%s: _atoi_l bits are %llx, expected %llx\n",
        Case->Label, (unsigned long long)(unsigned)Value, Case->IntBits);
-    ok(errno == Case->IntErrno, "%s: _atoi_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->IntErrno);
+    ok(ErrnoValue == Case->IntErrno, "%s: _atoi_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->IntErrno);
+    ok(DosValue == 7, "%s: _atoi_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckNarrowLong(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     long Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _atol_l(Case->Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok((unsigned long long)(unsigned long)Value == Case->LongBits, "%s: _atol_l bits are %llx, expected %llx\n",
        Case->Label, (unsigned long long)(unsigned long)Value, Case->LongBits);
-    ok(errno == Case->LongErrno, "%s: _atol_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->LongErrno);
+    ok(ErrnoValue == Case->LongErrno, "%s: _atol_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->LongErrno);
+    ok(DosValue == 7, "%s: _atol_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckNarrowI64(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     long long Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _atoi64_l(Case->Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok((unsigned long long)Value == Case->I64Bits, "%s: _atoi64_l bits are %llx, expected %llx\n",
        Case->Label, (unsigned long long)Value, Case->I64Bits);
-    ok(errno == Case->I64Errno, "%s: _atoi64_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->I64Errno);
+    ok(ErrnoValue == Case->I64Errno, "%s: _atoi64_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->I64Errno);
+    ok(DosValue == 7, "%s: _atoi64_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckWideDouble(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     wchar_t Input[64];
     double Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wtof_l(Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok(GetDoubleBits(Value) == Case->DoubleBits, "%s: _wtof_l bits are %llx, expected %llx\n",
        Case->Label, GetDoubleBits(Value), Case->DoubleBits);
-    ok(errno == Case->DoubleErrno, "%s: _wtof_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->DoubleErrno);
+    ok(ErrnoValue == Case->DoubleErrno, "%s: _wtof_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->DoubleErrno);
+    ok(DosValue == 7, "%s: _wtof_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckWideInt(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     wchar_t Input[64];
     int Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wtoi_l(Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok((unsigned long long)(unsigned)Value == Case->IntBits, "%s: _wtoi_l bits are %llx, expected %llx\n",
        Case->Label, (unsigned long long)(unsigned)Value, Case->IntBits);
-    ok(errno == Case->IntErrno, "%s: _wtoi_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->IntErrno);
+    ok(ErrnoValue == Case->IntErrno, "%s: _wtoi_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->IntErrno);
+    ok(DosValue == 7, "%s: _wtoi_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckWideLong(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     wchar_t Input[64];
     long Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wtol_l(Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok((unsigned long long)(unsigned long)Value == Case->LongBits, "%s: _wtol_l bits are %llx, expected %llx\n",
        Case->Label, (unsigned long long)(unsigned long)Value, Case->LongBits);
-    ok(errno == Case->LongErrno, "%s: _wtol_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->LongErrno);
+    ok(ErrnoValue == Case->LongErrno, "%s: _wtol_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->LongErrno);
+    ok(DosValue == 7, "%s: _wtol_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 static void CheckWideI64(const SimpleCase *Case, _locale_t CLocale, _locale_t German)
 {
     wchar_t Input[64];
     long long Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wtoi64_l(Input, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok((unsigned long long)Value == Case->I64Bits, "%s: _wtoi64_l bits are %llx, expected %llx\n",
        Case->Label, (unsigned long long)Value, Case->I64Bits);
-    ok(errno == Case->I64Errno, "%s: _wtoi64_l errno is %d, expected %d\n",
-       Case->Label, errno, Case->I64Errno);
+    ok(ErrnoValue == Case->I64Errno, "%s: _wtoi64_l errno is %d, expected %d\n",
+       Case->Label, ErrnoValue, Case->I64Errno);
+    ok(DosValue == 7, "%s: _wtoi64_l doserrno is %lu, expected 7\n",
+       Case->Label, DosValue);
 }
 
 START_TEST(stdlib_simple_numeric)
 {
     _locale_t CLocale;
     _locale_t German;
+    char *SavedLocale = SaveNumericLocale();
+    int LocaleSet = SavedLocale && setlocale(LC_NUMERIC, "C") != NULL;
+    int LocaleRestored = 1;
     size_t Index;
 
     CLocale = _create_locale(LC_ALL, "C");
     German = _create_locale(LC_ALL, "de-DE");
     ok(CLocale != NULL, "failed to create the C locale\n");
     ok(German != NULL, "failed to create the German locale\n");
-    if (CLocale && German)
+    ok(LocaleSet, "failed to select the C numeric locale\n");
+    if (CLocale && German && LocaleSet)
     {
         for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); ++Index)
         {
@@ -232,4 +302,10 @@ START_TEST(stdlib_simple_numeric)
         _free_locale(German);
     if (CLocale)
         _free_locale(CLocale);
+    if (SavedLocale)
+    {
+        LocaleRestored = RestoreNumericLocale(SavedLocale);
+        free(SavedLocale);
+    }
+    ok(LocaleRestored, "failed to restore the numeric locale\n");
 }
