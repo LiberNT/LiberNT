@@ -1,5 +1,5 @@
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Check that drivers stop what they started, keep to their locks and refuse unknown scopes
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
