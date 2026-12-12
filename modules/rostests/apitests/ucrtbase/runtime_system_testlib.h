@@ -36,4 +36,11 @@ static inline int CreateRuntimeSystemWorkDir(const char *Tag, char *Path, size_t
     return FALSE;
 }
 
+static inline int JoinRuntimeSystemPath(char *Output, size_t Capacity, const char *Directory, const char *Name)
+{
+    int Length = snprintf(Output, Capacity, "%s\\%s", Directory, Name);
+
+    return Length >= 0 && (size_t)Length < Capacity;
+}
+
 #endif

@@ -274,7 +274,11 @@ static void CheckCloseErrors(const char *WorkDir)
     ok(HandlerCalls == 1,
        "null close: expected one invalid-parameter event, got %u\n", HandlerCalls);
 
-    snprintf(RegularPath, sizeof(RegularPath), "%s\\popen-regular.bin", WorkDir);
+    if (!JoinRuntimeSystemPath(RegularPath, sizeof(RegularPath), WorkDir, "popen-regular.bin"))
+    {
+        ok(0, "regular close: file path is too long for the private directory\n");
+        return;
+    }
     Regular = fopen(RegularPath, "wb");
     ok(Regular != NULL,
        "regular close: expected a regular file stream\n");
