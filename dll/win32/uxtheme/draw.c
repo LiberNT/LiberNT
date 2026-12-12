@@ -422,7 +422,13 @@ static inline BOOL UXTHEME_StretchBlt(HDC hdcDst, int nXOriginDst, int nYOriginD
     POINT old_brush_org;
 
     old_stretch_mode = SetStretchBltMode(hdcDst, HALFTONE);
-    SetBrushOrgEx(hdcDst, nXOriginDst, nYOriginDst, &old_brush_org);
+    if (!old_stretch_mode)
+        return FALSE;
+    if (!SetBrushOrgEx(hdcDst, nXOriginDst, nYOriginDst, &old_brush_org))
+    {
+        SetStretchBltMode(hdcDst, old_stretch_mode);
+        return FALSE;
+    }
 
     if (transparent == ALPHABLEND_BINARY) {
         /* Ensure we don't pass any negative values to TransparentBlt */

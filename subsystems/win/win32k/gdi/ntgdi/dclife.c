@@ -477,7 +477,10 @@ DC_vSetOwner(PDC pdc, ULONG ulOwner)
     if (ulOwner == GDI_OBJ_HMGR_PUBLIC || ulOwner == GDI_OBJ_HMGR_NONE)
     {
         if (pdc->pdcattr != &pdc->dcattr)
+        {
+            GDIOBJ_vSetObjectAttr(&pdc->BaseObject, NULL);
             DC_vFreeDcAttr(pdc);
+        }
     }
     else if (ulOwner == GDI_OBJ_HMGR_POWNED)
     {
@@ -782,12 +785,17 @@ GreOpenDCW(
 
     /* Lock ppdev and initialize the new DC */
     DC_vInitDc(pdc, iType, ppdev);
-    if (pUMdhpdev) *pUMdhpdev = ppdev->dhpdev;
     /* FIXME: HACK! */
     DC_InitHack(pdc);
 
-    DC_bAllocDcAttr(pdc);
+    if (!DC_bAllocDcAttr(pdc))
+    {
+        GDIOBJ_vDeleteObject(&pdc->BaseObject);
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
 
+    if (pUMdhpdev) *pUMdhpdev = ppdev->dhpdev;
     DC_UnlockDc(pdc);
 
     DPRINT("Returning hdc = %p\n", hdc);
@@ -1020,7 +1028,12 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
     DC_InitHack(pdcNew);
 
     /* Allocate a dc attribute */
-    DC_bAllocDcAttr(pdcNew);
+    if (!DC_bAllocDcAttr(pdcNew))
+    {
+        GDIOBJ_vDeleteObject(&pdcNew->BaseObject);
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
 
     DC_UnlockDc(pdcNew);
 

@@ -94,6 +94,58 @@ TestRestoreDC(
 }
 
 static VOID
+CheckInvalidDc(
+    _In_ const char *Tag,
+    _In_ HDC Dc)
+{
+    POINT Origin = {19, 37};
+    BOOL Result;
+    DWORD Error;
+
+    SetLastError(0xdeadbeef);
+    Result = GetBrushOrgEx(Dc, &Origin);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_INVALID_PARAMETER, "%s: GetBrushOrgEx %d, error %lu\n",
+       Tag, Result, Error);
+    ok(Origin.x == 19 && Origin.y == 37, "%s: returned (%ld,%ld)\n", Tag, Origin.x, Origin.y);
+
+    SetLastError(0xdeadbeef);
+    Result = SetBrushOrgEx(Dc, -11, 42, &Origin);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_INVALID_HANDLE, "%s: SetBrushOrgEx %d, error %lu\n",
+       Tag, Result, Error);
+    ok(Origin.x == 19 && Origin.y == 37, "%s: changed (%ld,%ld)\n", Tag, Origin.x, Origin.y);
+}
+
+static VOID
+TestMemoryDcReuse(VOID)
+{
+    HDC Dc, Next;
+
+    Dc = CreateCompatibleDC(NULL);
+    ok(Dc != NULL, "CreateCompatibleDC failed\n");
+    if (!Dc)
+        return;
+
+    ok(SetBrushOrgEx(Dc, 25351, 0, NULL), "SetBrushOrgEx failed\n");
+    GdiFlush();
+    CheckInvalidDc("different generation", (HDC)UlongToHandle(HandleToUlong(Dc) ^ 0x01000000));
+    CheckOrigin("live DC", Dc, 25351);
+
+    ok(DeleteDC(Dc), "DeleteDC failed\n");
+    Next = CreateCompatibleDC(NULL);
+    ok(Next != NULL, "CreateCompatibleDC failed\n");
+    if (!Next)
+        return;
+
+    CheckInvalidDc("deleted DC", Dc);
+    CheckOrigin("new DC", Next, 0);
+    ok(SetBrushOrgEx(Next, 4, 0, NULL), "SetBrushOrgEx on new DC failed\n");
+    CheckOrigin("updated DC", Next, 4);
+    DeleteDC(Next);
+}
+
+static VOID
 TestWindowDcReuse(
     _In_ HBRUSH Brush)
 {
@@ -111,6 +163,7 @@ TestWindowDcReuse(
     SetBrushOrgEx(Dc, 4, 0, NULL);
     ok(FillAndRead(Dc, Brush) == RGB(255, 255, 255), "window DC: shifted origin was not used\n");
     ReleaseDC(Window, Dc);
+    CheckInvalidDc("released DC", Dc);
 
     Dc = GetDC(Window);
     CheckOrigin("window DC reuse", Dc, 0);
@@ -126,6 +179,7 @@ START_TEST(BrushOrgState)
 
     if (Brush == NULL)
         return;
+    TestMemoryDcReuse();
     TestRestoreDC(Brush);
     TestWindowDcReuse(Brush);
     DeleteObject(Brush);

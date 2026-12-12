@@ -66,9 +66,6 @@ DC_vFreeDcAttr(PDC pdc)
         return;
     }
 
-    /* Reset the object attribute in the handle table */
-    GDIOBJ_vSetObjectAttr(&pdc->BaseObject, NULL);
-
     ppi = PsGetCurrentProcessWin32Process();
     ASSERT(ppi);
     GdiPoolFree(ppi->pPoolDcAttr, pdc->pdcattr);

@@ -768,12 +768,14 @@ GdiQueryTable(VOID)
 
 BOOL GdiGetHandleUserData(HGDIOBJ hGdiObj, DWORD ObjectType, PVOID *UserData)
 {
-    PGDI_TABLE_ENTRY Entry = GdiHandleTable + GDI_HANDLE_GET_INDEX(hGdiObj);
+    const volatile GDI_TABLE_ENTRY *Entry = GdiHandleTable + GDI_HANDLE_GET_INDEX(hGdiObj);
+    USHORT Unique = (USHORT)(HandleToUlong(hGdiObj) >> GDI_ENTRY_UPPER_SHIFT);
+    DWORD Type = Entry->Type;
+    PVOID Data;
 
-    /* Check if twe have the correct type */
     if (GDI_HANDLE_GET_TYPE(hGdiObj) != ObjectType ||
-        ((Entry->Type << GDI_ENTRY_UPPER_SHIFT) & GDI_HANDLE_TYPE_MASK) != ObjectType ||
-        (Entry->Type & GDI_ENTRY_BASETYPE_MASK) != (ObjectType & GDI_ENTRY_BASETYPE_MASK))
+        (USHORT)Type != Unique ||
+        (Type & GDI_ENTRY_BASETYPE_MASK) != (ObjectType & GDI_ENTRY_BASETYPE_MASK))
     {
         return FALSE;
     }
@@ -784,11 +786,11 @@ BOOL GdiGetHandleUserData(HGDIOBJ hGdiObj, DWORD ObjectType, PVOID *UserData)
         return FALSE;
     }
 
-#ifdef WOW64_I386_RUNTIME
-    *UserData = (PVOID)(ULONG_PTR)Entry->UserData;
-#else
-    *UserData = Entry->UserData;
-#endif
+    Data = (PVOID)(ULONG_PTR)Entry->UserData;
+    if (!Data || Entry->FullUnique != Unique)
+        return FALSE;
+
+    *UserData = Data;
     return TRUE;
 }
 
