@@ -91,6 +91,11 @@ static void FinishTaskbarUpdates(HWND toolbar)
            GetLastError());
         while ((COLORREF)SendMessageW(toolbar, TB_GETINSERTMARKCOLOR, 0, 0) != wanted)
         {
+            if (!IsWindow(toolbar))
+            {
+                ok(FALSE, "the taskbar is gone\n");
+                return;
+            }
             while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
                 DispatchMessageW(&message);
         }
