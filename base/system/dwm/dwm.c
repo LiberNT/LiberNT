@@ -1109,6 +1109,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         return;
     }
 
+    SetThreadDescription(GetCurrentThread(), DWM_DRAWING_THREAD_NAME);
+
     primW = GetSystemMetrics(SM_CXSCREEN);
     primH = GetSystemMetrics(SM_CYSCREEN);
     vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);

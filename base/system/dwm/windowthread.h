@@ -7,6 +7,8 @@
 
 #pragma once
 
+#define DWM_DRAWING_THREAD_NAME L"DWM drawing"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
