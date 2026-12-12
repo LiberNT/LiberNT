@@ -5252,21 +5252,27 @@ NTSTATUS nfs41_QuerySecurityInformation(
             current_time.QuadPart, nfs41_fobx->time.QuadPart);
 #endif
         if (current_time.QuadPart - nfs41_fobx->time.QuadPart <= 20*1000) {
-            PSECURITY_DESCRIPTOR sec_desc = (PSECURITY_DESCRIPTOR)
-                RxContext->CurrentIrp->UserBuffer;
-            RtlCopyMemory(sec_desc, nfs41_fobx->acl, nfs41_fobx->acl_len);
-            RxContext->IoStatusBlock.Information =
-                RxContext->InformationToReturn = nfs41_fobx->acl_len;
-            RxContext->IoStatusBlock.Status = status = STATUS_SUCCESS;
+            if (RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length >=
+                    nfs41_fobx->acl_len) {
+                PSECURITY_DESCRIPTOR sec_desc = (PSECURITY_DESCRIPTOR)
+                    RxContext->CurrentIrp->UserBuffer;
+                RtlCopyMemory(sec_desc, nfs41_fobx->acl, nfs41_fobx->acl_len);
+                RxContext->IoStatusBlock.Information =
+                    RxContext->InformationToReturn = nfs41_fobx->acl_len;
+                RxContext->IoStatusBlock.Status = status = STATUS_SUCCESS;
 #ifdef ENABLE_TIMINGS
-            InterlockedIncrement(&getacl.sops);
-            InterlockedAdd64(&getacl.size, nfs41_fobx->acl_len);
+                InterlockedIncrement(&getacl.sops);
+                InterlockedAdd64(&getacl.size, nfs41_fobx->acl_len);
 #endif
+            } else {
+                status = STATUS_BUFFER_OVERFLOW;
+                RxContext->InformationToReturn = nfs41_fobx->acl_len;
+            }
         } else status = 1;
         RxFreePool(nfs41_fobx->acl);
         nfs41_fobx->acl = NULL;
         nfs41_fobx->acl_len = 0;
-        if (!status)
+        if (status != 1)
             goto out;
     }
 
@@ -5283,6 +5289,11 @@ NTSTATUS nfs41_QuerySecurityInformation(
 
     status = nfs41_UpcallWaitForReply(entry, pVNetRootContext->timeout);
     if (status) goto out;
+
+    if (entry->status == STATUS_SUCCESS &&
+            entry->buf_len >
+                RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length)
+        entry->status = STATUS_BUFFER_TOO_SMALL;
 
     if (entry->status == STATUS_BUFFER_TOO_SMALL) {
 #ifdef DEBUG_ACL_QUERY
