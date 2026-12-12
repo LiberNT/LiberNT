@@ -13,6 +13,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "stdio_secure_format_testlib.h"
+
 static unsigned HandlerCalls;
 
 static void __cdecl InvalidHandler(const wchar_t *Expression,
@@ -85,30 +87,16 @@ static int CallVfwscanfS(FILE *Stream, const wchar_t *Format, ...)
     return Result;
 }
 
+static char InputPath[MAX_PATH];
+
 static FILE *OpenInput(const char *Text)
 {
-    FILE *Stream;
-
-    _unlink("stdio-secure-vformat-in.tmp");
-    Stream = fopen("stdio-secure-vformat-in.tmp", "wb");
-    if (!Stream)
-        return NULL;
-    fwrite(Text, 1, strlen(Text), Stream);
-    fclose(Stream);
-    return fopen("stdio-secure-vformat-in.tmp", "rb");
+    return OpenSecureFormatInputFile("vformat-in", Text, 1, strlen(Text), InputPath, sizeof(InputPath));
 }
 
 static FILE *OpenWideInput(const wchar_t *Text)
 {
-    FILE *Stream;
-
-    _unlink("stdio-secure-vformat-in.tmp");
-    Stream = fopen("stdio-secure-vformat-in.tmp", "wb");
-    if (!Stream)
-        return NULL;
-    fwrite(Text, sizeof(wchar_t), wcslen(Text), Stream);
-    fclose(Stream);
-    return fopen("stdio-secure-vformat-in.tmp", "rb");
+    return OpenSecureFormatInputFile("vformat-in", Text, sizeof(wchar_t), wcslen(Text), InputPath, sizeof(InputPath));
 }
 
 #define CHECK_STATE(label, expression, expected_result, expected_errno, expected_handler) \
@@ -370,6 +358,7 @@ static void TestStreamInput(void)
         Result = CallVfscanfS(Stream, "%d%9s", &Value, NarrowBuffer, (unsigned)sizeof(NarrowBuffer));
         Position = ftell(Stream);
         fclose(Stream);
+        _unlink(InputPath);
         ok(Result == 2, "basic vfscanf_s returned %d, expected 2\n", Result);
         ok(errno == 7, "basic vfscanf_s errno is %d\n", errno);
         ok(HandlerCalls == 0, "basic vfscanf_s invoked the handler %u times\n", HandlerCalls);
@@ -387,6 +376,7 @@ static void TestStreamInput(void)
         Result = CallVfscanfS(Stream, "%d", &Value);
         Position = ftell(Stream);
         fclose(Stream);
+        _unlink(InputPath);
         ok(Result == 0, "vfscanf_s mismatch returned %d, expected 0\n", Result);
         ok(errno == 7, "vfscanf_s mismatch errno is %d\n", errno);
         ok(Value == 7, "vfscanf_s mismatch modified the value\n");
@@ -402,6 +392,7 @@ static void TestStreamInput(void)
         Value = 7;
         CHECK_STATE("vfscanf_s rejects a null format", CallVfscanfS(Stream, NULL, &Value), EOF, EINVAL, 1);
         fclose(Stream);
+        _unlink(InputPath);
     }
 
     Stream = OpenWideInput(L"123 abc");
@@ -414,6 +405,7 @@ static void TestStreamInput(void)
         Result = CallVfwscanfS(Stream, L"%d%5ls", &Value, WideBuffer, (unsigned)16);
         Position = ftell(Stream);
         fclose(Stream);
+        _unlink(InputPath);
         ok(Result == 2, "basic vfwscanf_s returned %d, expected 2\n", Result);
         ok(errno == 7, "basic vfwscanf_s errno is %d\n", errno);
         ok(HandlerCalls == 0, "basic vfwscanf_s invoked the handler %u times\n", HandlerCalls);
@@ -431,6 +423,7 @@ static void TestStreamInput(void)
         Result = CallVfwscanfS(Stream, L"%d", &Value);
         Position = ftell(Stream);
         fclose(Stream);
+        _unlink(InputPath);
         ok(Result == 0, "vfwscanf_s mismatch returned %d, expected 0\n", Result);
         ok(errno == 7, "vfwscanf_s mismatch errno is %d\n", errno);
         ok(Value == 7, "vfwscanf_s mismatch modified the value\n");
@@ -446,18 +439,19 @@ static void TestStreamInput(void)
         Value = 7;
         CHECK_STATE("vfwscanf_s rejects a null format", CallVfwscanfS(Stream, NULL, &Value), EOF, EINVAL, 1);
         fclose(Stream);
+        _unlink(InputPath);
     }
-    _unlink("stdio-secure-vformat-in.tmp");
+    _unlink(InputPath);
 }
 
 START_TEST(stdio_secure_vformat_in)
 {
     _invalid_parameter_handler OldHandler;
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    OldHandler = _set_thread_local_invalid_parameter_handler(InvalidHandler);
     TestNarrowStringInput();
     TestNarrowCharactersAndInvalidInput();
     TestWideStringInput();
     TestStreamInput();
-    _set_invalid_parameter_handler(OldHandler);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }

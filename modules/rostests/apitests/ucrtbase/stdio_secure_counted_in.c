@@ -282,8 +282,8 @@ START_TEST(stdio_secure_counted_in)
 {
     _invalid_parameter_handler OldHandler;
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    OldHandler = _set_thread_local_invalid_parameter_handler(InvalidHandler);
     TestNarrowCountedInput();
     TestWideCountedInput();
-    _set_invalid_parameter_handler(OldHandler);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }

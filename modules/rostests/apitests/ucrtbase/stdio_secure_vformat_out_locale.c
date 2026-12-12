@@ -14,6 +14,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "stdio_secure_format_testlib.h"
+
 static unsigned HandlerCalls;
 
 static void __cdecl InvalidHandler(const wchar_t *Expression,
@@ -254,9 +256,15 @@ static void TestNarrowStreamOutput(_locale_t German)
     long Position;
     int Result;
     int SavedErrno;
+    int CloseResult;
+    char Path[MAX_PATH];
 
-    _unlink("stdio-secure-locale-out.tmp");
-    Stream = fopen("stdio-secure-locale-out.tmp", "wb+");
+    if (!CreateSecureFormatTempFile("locale-narrow-out", Path, sizeof(Path)))
+    {
+        ok(0, "failed to create the locale vfprintf_s stream fixture\n");
+        return;
+    }
+    Stream = fopen(Path, "wb+");
     ok(Stream != NULL, "failed to open the locale vfprintf_s stream\n");
     if (!Stream)
         return;
@@ -265,14 +273,16 @@ static void TestNarrowStreamOutput(_locale_t German)
     Result = CallVfprintfSL(Stream, "%d|%.1f", German, 7, 12.5);
     Position = ftell(Stream);
     SavedErrno = errno;
-    fclose(Stream);
+    CloseResult = fclose(Stream);
+    if (CloseResult != 0)
+        ok(0, "locale formatted output fixture close failed\n");
     ok(Result == 6, "locale vfprintf_s returned %d, expected 6\n", Result);
     ok(SavedErrno == 7, "locale vfprintf_s errno is %d, expected 7\n", SavedErrno);
     ok(HandlerCalls == 0, "locale vfprintf_s invoked the handler %u times\n", HandlerCalls);
     ok(Position == 6, "locale vfprintf_s position is %ld, expected 6\n", Position);
 
     FillMemoryWithSentinel(Buffer, sizeof(Buffer));
-    Stream = fopen("stdio-secure-locale-out.tmp", "rb");
+    Stream = fopen(Path, "rb");
     ok(Stream != NULL, "failed to reopen the locale vfprintf_s stream\n");
     if (Stream)
     {
@@ -281,7 +291,7 @@ static void TestNarrowStreamOutput(_locale_t German)
         ok(Size == 6, "locale vfprintf_s byte read length is %lu, expected 6\n", (unsigned long)Size);
         ok(memcmp(Buffer, "7|12,5", 6) == 0, "locale vfprintf_s wrote incorrect bytes\n");
     }
-    _unlink("stdio-secure-locale-out.tmp");
+    _unlink(Path);
 }
 
 static void TestWideStreamOutput(_locale_t German)
@@ -296,9 +306,15 @@ static void TestWideStreamOutput(_locale_t German)
     long Position;
     int Result;
     int SavedErrno;
+    int CloseResult;
+    char Path[MAX_PATH];
 
-    _unlink("stdio-secure-locale-out.tmp");
-    Stream = fopen("stdio-secure-locale-out.tmp", "wb+");
+    if (!CreateSecureFormatTempFile("locale-wide-out", Path, sizeof(Path)))
+    {
+        ok(0, "failed to create the locale vfwprintf_s stream fixture\n");
+        return;
+    }
+    Stream = fopen(Path, "wb+");
     ok(Stream != NULL, "failed to open the locale vfwprintf_s stream\n");
     if (!Stream)
         return;
@@ -307,14 +323,16 @@ static void TestWideStreamOutput(_locale_t German)
     Result = CallVfwprintfSL(Stream, L"%d|%.1f", German, 7, 12.5);
     Position = ftell(Stream);
     SavedErrno = errno;
-    fclose(Stream);
+    CloseResult = fclose(Stream);
+    if (CloseResult != 0)
+        ok(0, "locale formatted output fixture close failed\n");
     ok(Result == 6, "locale vfwprintf_s returned %d, expected 6\n", Result);
     ok(SavedErrno == 7, "locale vfwprintf_s errno is %d, expected 7\n", SavedErrno);
     ok(HandlerCalls == 0, "locale vfwprintf_s invoked the handler %u times\n", HandlerCalls);
     ok(Position == 12, "locale vfwprintf_s position is %ld, expected 12\n", Position);
 
     FillMemoryWithSentinel(Buffer, sizeof(Buffer));
-    Stream = fopen("stdio-secure-locale-out.tmp", "rb");
+    Stream = fopen(Path, "rb");
     ok(Stream != NULL, "failed to reopen the locale vfwprintf_s stream\n");
     if (Stream)
     {
@@ -324,7 +342,7 @@ static void TestWideStreamOutput(_locale_t German)
            (unsigned long)Size, (unsigned long)sizeof(Expected));
         ok(memcmp(Buffer, Expected, sizeof(Expected)) == 0, "locale vfwprintf_s wrote incorrect bytes\n");
     }
-    _unlink("stdio-secure-locale-out.tmp");
+    _unlink(Path);
 }
 
 START_TEST(stdio_secure_vformat_out_locale)
@@ -333,7 +351,7 @@ START_TEST(stdio_secure_vformat_out_locale)
     _locale_t CLocale;
     _locale_t German;
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    OldHandler = _set_thread_local_invalid_parameter_handler(InvalidHandler);
     CLocale = _create_locale(LC_ALL, "C");
     German = _create_locale(LC_ALL, "de-DE");
     ok(CLocale != NULL, "failed to create the C locale\n");
@@ -349,5 +367,5 @@ START_TEST(stdio_secure_vformat_out_locale)
         _free_locale(German);
     if (CLocale)
         _free_locale(CLocale);
-    _set_invalid_parameter_handler(OldHandler);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }
