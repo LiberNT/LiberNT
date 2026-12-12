@@ -10,6 +10,38 @@
 // Local Variables
 static LIST_ENTRY _PortList;
 
+static DWORD dwLocalPortInfo1Offsets[] =
+{
+    FIELD_OFFSET(PORT_INFO_1W, pName),
+    MAXDWORD
+};
+
+static DWORD dwLocalPortInfo2Offsets[] =
+{
+    FIELD_OFFSET(PORT_INFO_2W, pPortName),
+    FIELD_OFFSET(PORT_INFO_2W, pMonitorName),
+    FIELD_OFFSET(PORT_INFO_2W, pDescription),
+    MAXDWORD
+};
+
+typedef struct _LOCAL_MONITOR_PORT_ENUM
+{
+    PLOCAL_PRINT_MONITOR PrintMonitor;
+    DWORD Needed;
+    DWORD Returned;
+    PBYTE Buffer;
+} LOCAL_MONITOR_PORT_ENUM, *PLOCAL_MONITOR_PORT_ENUM;
+
+static BOOL
+_EnumPortsForMonitor(PLOCAL_PRINT_MONITOR pPrintMonitor, PWSTR pName, DWORD Level,
+                     PBYTE pPorts, DWORD cbBuf, PDWORD pcbNeeded, PDWORD pcReturned)
+{
+    if (pPrintMonitor->bIsLevel2)
+        return ((PMONITOR2)pPrintMonitor->pMonitor)->pfnEnumPorts(pPrintMonitor->hMonitor, pName, Level, pPorts, cbBuf, pcbNeeded, pcReturned);
+
+    return ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnEnumPorts(pName, Level, pPorts, cbBuf, pcbNeeded, pcReturned);
+}
+
 
 PLOCAL_PORT
 FindPort(PCWSTR pwszName)
@@ -163,54 +195,168 @@ Cleanup:
 BOOL WINAPI
 LocalEnumPorts(PWSTR pName, DWORD Level, PBYTE pPorts, DWORD cbBuf, PDWORD pcbNeeded, PDWORD pcReturned)
 {
-    BOOL bReturnValue = TRUE;
-    DWORD cbCallBuffer;
-    DWORD cbNeeded;
-    DWORD dwReturned;
-    PBYTE pCallBuffer;
-    PLOCAL_PRINT_MONITOR pPrintMonitor;
+    DWORD dwErrorCode = ERROR_SUCCESS;
+    DWORD dwMonitorCount = 0;
+    DWORD dwTotalNeeded = 0;
+    DWORD dwTotalReturned = 0;
+    DWORD i;
+    DWORD j;
     PLIST_ENTRY pEntry;
+    PLOCAL_MONITOR_PORT_ENUM pParts = NULL;
+    PLOCAL_PRINT_MONITOR pPrintMonitor;
+    PBYTE pOutStruct;
+    PBYTE pStringEnd;
 
     TRACE("LocalEnumPorts(%S, %lu, %p, %lu, %p, %p)\n", pName, Level, pPorts, cbBuf, pcbNeeded, pcReturned);
 
-    // Begin counting.
+    if (!pcbNeeded || !pcReturned)
+    {
+        dwErrorCode = ERROR_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     *pcbNeeded = 0;
     *pcReturned = 0;
 
-    // At the beginning, we have the full buffer available.
-    cbCallBuffer = cbBuf;
-    pCallBuffer = pPorts;
-
-    // Loop through all Print Monitors.
-    for (pEntry = PrintMonitorList.Flink; pEntry != &PrintMonitorList; pEntry = pEntry->Flink)
+    if (Level != 1 && Level != 2)
     {
-        pPrintMonitor = CONTAINING_RECORD(pEntry, LOCAL_PRINT_MONITOR, Entry);
-
-        // Call the EnumPorts function of this Print Monitor.
-        cbNeeded = 0;
-        dwReturned = 0;
-
-        if (pPrintMonitor->bIsLevel2)
-            bReturnValue = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnEnumPorts(pPrintMonitor->hMonitor, pName, Level, pCallBuffer, cbCallBuffer, &cbNeeded, &dwReturned);
-        else
-            bReturnValue = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnEnumPorts(pName, Level, pCallBuffer, cbCallBuffer, &cbNeeded, &dwReturned);
-
-        // Add the returned counts to the total values.
-        *pcbNeeded += cbNeeded;
-        *pcReturned += dwReturned;
-
-        // Reduce the available buffer size for the next call without risking an underflow.
-        if (cbNeeded < cbCallBuffer)
-            cbCallBuffer -= cbNeeded;
-        else
-            cbCallBuffer = 0;
-
-        // Advance the buffer if the caller provided it.
-        if (pCallBuffer)
-            pCallBuffer += cbNeeded;
+        dwErrorCode = ERROR_INVALID_LEVEL;
+        goto Cleanup;
     }
 
-    return bReturnValue;
+    for (pEntry = PrintMonitorList.Flink; pEntry != &PrintMonitorList; pEntry = pEntry->Flink)
+        dwMonitorCount++;
+
+    if (!dwMonitorCount)
+        goto Cleanup;
+
+    pParts = DllAllocSplMem(dwMonitorCount * sizeof(*pParts));
+    if (!pParts)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto Cleanup;
+    }
+
+    i = 0;
+    for (pEntry = PrintMonitorList.Flink; pEntry != &PrintMonitorList; pEntry = pEntry->Flink, i++)
+    {
+        DWORD cbNeeded = 0;
+        DWORD dwReturned = 0;
+        BOOL bReturnValue;
+
+        pPrintMonitor = CONTAINING_RECORD(pEntry, LOCAL_PRINT_MONITOR, Entry);
+        bReturnValue = _EnumPortsForMonitor(pPrintMonitor, pName, Level, NULL, 0, &cbNeeded, &dwReturned);
+        if (!bReturnValue && GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        {
+            dwErrorCode = GetLastError();
+            goto Cleanup;
+        }
+        if (cbNeeded > MAXDWORD - dwTotalNeeded)
+        {
+            dwErrorCode = ERROR_INVALID_DATA;
+            goto Cleanup;
+        }
+
+        pParts[i].PrintMonitor = pPrintMonitor;
+        pParts[i].Needed = cbNeeded;
+        dwTotalNeeded += cbNeeded;
+    }
+
+    *pcbNeeded = dwTotalNeeded;
+    if (cbBuf < dwTotalNeeded || (!pPorts && dwTotalNeeded))
+    {
+        dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
+        goto Cleanup;
+    }
+
+    i = 0;
+    for (pEntry = PrintMonitorList.Flink; pEntry != &PrintMonitorList; pEntry = pEntry->Flink, i++)
+    {
+        DWORD cbNeeded = 0;
+        DWORD dwReturned = 0;
+
+        if (!pParts[i].Needed)
+            continue;
+
+        pParts[i].Buffer = DllAllocSplMem(pParts[i].Needed);
+        if (!pParts[i].Buffer)
+        {
+            dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+            goto Cleanup;
+        }
+
+        if (!_EnumPortsForMonitor(pParts[i].PrintMonitor, pName, Level, pParts[i].Buffer,
+                                  pParts[i].Needed, &cbNeeded, &dwReturned))
+        {
+            dwErrorCode = GetLastError();
+            goto Cleanup;
+        }
+        if (cbNeeded > pParts[i].Needed)
+        {
+            dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
+            goto Cleanup;
+        }
+        pParts[i].Returned = dwReturned;
+    }
+
+    if (dwTotalNeeded)
+    {
+        ZeroMemory(pPorts, dwTotalNeeded);
+        pOutStruct = pPorts;
+        pStringEnd = pPorts + dwTotalNeeded;
+    }
+    else
+    {
+        pOutStruct = NULL;
+        pStringEnd = NULL;
+    }
+
+    for (i = 0; i < dwMonitorCount; i++)
+    {
+        for (j = 0; j < pParts[i].Returned; j++)
+        {
+            if (Level == 1)
+            {
+                PPORT_INFO_1W pSource = (PPORT_INFO_1W)pParts[i].Buffer + j;
+                PCWSTR pwszStrings[1];
+
+                pwszStrings[0] = pSource->pName;
+                pStringEnd = PackStrings(pwszStrings, pOutStruct, dwLocalPortInfo1Offsets, pStringEnd);
+                pOutStruct += sizeof(PORT_INFO_1W);
+            }
+            else
+            {
+                PPORT_INFO_2W pSource = (PPORT_INFO_2W)pParts[i].Buffer + j;
+                PPORT_INFO_2W pDestination = (PPORT_INFO_2W)pOutStruct;
+                PCWSTR pwszStrings[3];
+
+                pDestination->fPortType = pSource->fPortType;
+                pDestination->Reserved = pSource->Reserved;
+                pwszStrings[0] = pSource->pPortName;
+                pwszStrings[1] = pSource->pMonitorName;
+                pwszStrings[2] = pSource->pDescription;
+                pStringEnd = PackStrings(pwszStrings, pOutStruct, dwLocalPortInfo2Offsets, pStringEnd);
+                pOutStruct += sizeof(PORT_INFO_2W);
+            }
+            dwTotalReturned++;
+        }
+    }
+
+    *pcReturned = dwTotalReturned;
+
+Cleanup:
+    if (pParts)
+    {
+        for (i = 0; i < dwMonitorCount; i++)
+        {
+            if (pParts[i].Buffer)
+                DllFreeSplMem(pParts[i].Buffer);
+        }
+        DllFreeSplMem(pParts);
+    }
+
+    SetLastError(dwErrorCode);
+    return (dwErrorCode == ERROR_SUCCESS);
 }
 
 BOOL WINAPI
@@ -449,9 +595,11 @@ LocalDeletePort(PWSTR pName, HWND hWnd, PWSTR pPortName)
         res = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnDeletePort(pName, hWnd, pPortName);
     }
 
-    RemoveEntryList(&pPrintPort->Entry);
-
-    DllFreeSplMem(pPrintPort);
+    if (res)
+    {
+        RemoveEntryList(&pPrintPort->Entry);
+        DllFreeSplMem(pPrintPort);
+    }
 
     return res;
 }
