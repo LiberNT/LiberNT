@@ -24,6 +24,8 @@ BOOLEAN LdrpShowRecursiveLoads, LdrpBreakOnRecursiveDllLoads;
 UNICODE_STRING LdrApiDefaultExtension = RTL_CONSTANT_STRING(L".DLL");
 ULONG AlternateResourceModuleCount;
 extern PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
+extern PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE LdrpCreateActCtxLanguageW;
+extern PLDR_RELEASE_ACTCTX_ROUTINE LdrpReleaseActCtxW;
 
 /* FUNCTIONS *****************************************************************/
 
@@ -210,9 +212,13 @@ LdrAccessOutOfProcessResource(IN PVOID Unknown,
 VOID
 NTAPI
 LdrSetDllManifestProber(
-    _In_ PLDR_MANIFEST_PROBER_ROUTINE Routine)
+    _In_opt_ PLDR_MANIFEST_PROBER_ROUTINE ManifestProberRoutine,
+    _In_opt_ PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE CreateActCtxLanguageRoutine,
+    _In_opt_ PLDR_RELEASE_ACTCTX_ROUTINE ReleaseActCtxRoutine)
 {
-    LdrpManifestProberRoutine = Routine;
+    LdrpManifestProberRoutine = ManifestProberRoutine;
+    LdrpCreateActCtxLanguageW = CreateActCtxLanguageRoutine;
+    LdrpReleaseActCtxW = ReleaseActCtxRoutine;
 }
 
 BOOLEAN

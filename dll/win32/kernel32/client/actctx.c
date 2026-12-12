@@ -187,6 +187,89 @@ BasepProbeForDllManifest(IN PVOID DllHandle,
     return Status;
 }
 
+NTSTATUS
+NTAPI
+BasepRegenerateActCtxWithLanguage(IN HANDLE ActCtx,
+                                  IN LANGID LanguageId,
+                                  OUT PHANDLE NewActCtx)
+{
+    ACTIVATION_CONTEXT_QUERY_INDEX QueryIndex = { 1, 0 };
+    ACTIVATION_CONTEXT_ASSEMBLY_DETAILED_INFORMATION *Info;
+    ACTCTXW Context;
+    PVOID Result;
+    PCWSTR Extension;
+    ULONG ResourceName = 0;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    if (!NewActCtx) return STATUS_INVALID_PARAMETER;
+    *NewActCtx = NULL;
+    if (ActCtx == INVALID_HANDLE_VALUE) return STATUS_INVALID_PARAMETER;
+
+    Status = RtlQueryInformationActivationContext(0,
+                                                  ActCtx,
+                                                  &QueryIndex,
+                                                  AssemblyDetailedInformationInActivationContext,
+                                                  NULL,
+                                                  0,
+                                                  &Size);
+    if (Status != STATUS_BUFFER_TOO_SMALL) return Status;
+
+    Info = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
+    if (!Info) return STATUS_NO_MEMORY;
+
+    Status = RtlQueryInformationActivationContext(0,
+                                                  ActCtx,
+                                                  &QueryIndex,
+                                                  AssemblyDetailedInformationInActivationContext,
+                                                  Info,
+                                                  Size,
+                                                  &Size);
+    if (!NT_SUCCESS(Status)) goto Quit;
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    Context.cbSize = sizeof(Context);
+    if (ActCtx == (HANDLE)(LONG_PTR)-4)
+    {
+        Context.dwFlags |= ACTCTX_FLAG_SOURCE_IS_ASSEMBLYREF;
+        Context.lpSource = Info->lpAssemblyEncodedAssemblyIdentity;
+    }
+    else
+    {
+        Context.lpSource = Info->lpAssemblyManifestPath;
+        if (Context.lpSource)
+        {
+            Extension = wcsrchr(Context.lpSource, L'.');
+            if (!Extension || _wcsicmp(Extension, L".Manifest"))
+            {
+                ResourceName = 0;
+                Status = RtlQueryInformationActivationContext(0,
+                                                              ActCtx,
+                                                              NULL,
+                                                              ActivationContextManifestResourceName,
+                                                              &ResourceName,
+                                                              sizeof(ResourceName),
+                                                              &Size);
+                if (!NT_SUCCESS(Status)) goto Quit;
+                if (ResourceName)
+                {
+                    Context.dwFlags |= ACTCTX_FLAG_RESOURCE_NAME_VALID;
+                    Context.lpResourceName = MAKEINTRESOURCEW(ResourceName);
+                }
+            }
+        }
+    }
+
+    Context.dwFlags |= ACTCTX_FLAG_LANGID_VALID;
+    Context.wLangId = LanguageId;
+    Status = RtlCreateActivationContext(0, (PVOID)&Context, 0, NULL, NULL, &Result);
+    if (NT_SUCCESS(Status)) *NewActCtx = Result;
+
+Quit:
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Info);
+    return Status;
+}
+
 /* PUBLIC FUNCTIONS **********************************************************/
 
 /*
