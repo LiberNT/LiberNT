@@ -21,57 +21,59 @@ typedef struct _ICU_CODEPAGE
 {
     const char *Name;
     UINT CodePage;
+    int32_t Ccsid;
     const char *Mime;
     const char *Iana;
     const char *Aliases;
+    const char *DefaultSubstitution;
 } ICU_CODEPAGE;
 
 /* Aliases are NUL separated; names compare without case or punctuation. */
 static const ICU_CODEPAGE IcuCodePages[] =
 {
-    { "UTF-8", CP_UTF8, "UTF-8", "UTF-8", "unicode-1-1-utf-8\0" },
-    { "US-ASCII", 20127, "US-ASCII", "US-ASCII", "ascii\0ansi_x3.4-1968\0iso646-us\0us\0csascii\0" },
-    { "ISO-8859-1", 28591, "ISO-8859-1", "ISO-8859-1", "latin1\0l1\0iso_8859-1:1987\0csisolatin1\0" },
-    { "ISO-8859-2", 28592, "ISO-8859-2", "ISO-8859-2", "latin2\0l2\0iso_8859-2:1987\0csisolatin2\0" },
-    { "ISO-8859-3", 28593, "ISO-8859-3", "ISO-8859-3", "latin3\0l3\0iso_8859-3:1988\0csisolatin3\0" },
-    { "ISO-8859-4", 28594, "ISO-8859-4", "ISO-8859-4", "latin4\0l4\0iso_8859-4:1988\0csisolatin4\0" },
-    { "ISO-8859-5", 28595, "ISO-8859-5", "ISO-8859-5", "cyrillic\0iso_8859-5:1988\0csisolatincyrillic\0" },
-    { "ISO-8859-6", 28596, "ISO-8859-6", "ISO-8859-6", "arabic\0iso_8859-6:1987\0csisolatinarabic\0" },
-    { "ISO-8859-7", 28597, "ISO-8859-7", "ISO-8859-7", "greek\0greek8\0iso_8859-7:1987\0csisolatingreek\0" },
-    { "ISO-8859-8", 28598, "ISO-8859-8", "ISO-8859-8", "hebrew\0iso_8859-8:1988\0csisolatinhebrew\0" },
-    { "ISO-8859-9", 28599, "ISO-8859-9", "ISO-8859-9", "latin5\0l5\0iso_8859-9:1989\0csisolatin5\0" },
-    { "ISO-8859-13", 28603, NULL, "ISO-8859-13", "latin7\0" },
-    { "ISO-8859-15", 28605, "ISO-8859-15", "ISO-8859-15", "latin9\0latin-9\0" },
-    { "windows-1250", 1250, "windows-1250", "windows-1250", "" },
-    { "windows-1251", 1251, "windows-1251", "windows-1251", "" },
-    { "windows-1252", 1252, "windows-1252", "windows-1252", "" },
-    { "windows-1253", 1253, "windows-1253", "windows-1253", "" },
-    { "windows-1254", 1254, "windows-1254", "windows-1254", "" },
-    { "windows-1255", 1255, "windows-1255", "windows-1255", "" },
-    { "windows-1256", 1256, "windows-1256", "windows-1256", "" },
-    { "windows-1257", 1257, "windows-1257", "windows-1257", "" },
-    { "windows-1258", 1258, "windows-1258", "windows-1258", "" },
-    { "windows-874", 874, NULL, "windows-874", "tis-620\0" },
-    { "IBM437", 437, NULL, "IBM437", "cspc8codepage437\0" },
-    { "IBM850", 850, NULL, "IBM850", "cspc850multilingual\0" },
-    { "IBM852", 852, NULL, "IBM852", "cspcp852\0" },
-    { "IBM855", 855, NULL, "IBM855", "csibm855\0" },
-    { "IBM857", 857, NULL, "IBM857", "csibm857\0" },
-    { "IBM860", 860, NULL, "IBM860", "csibm860\0" },
-    { "IBM861", 861, NULL, "IBM861", "csibm861\0" },
-    { "IBM862", 862, NULL, "IBM862", "cspc862latinhebrew\0" },
-    { "IBM863", 863, NULL, "IBM863", "csibm863\0" },
-    { "IBM864", 864, NULL, "IBM864", "csibm864\0" },
-    { "IBM865", 865, NULL, "IBM865", "csibm865\0" },
-    { "IBM866", 866, NULL, "IBM866", "csibm866\0" },
-    { "IBM869", 869, NULL, "IBM869", "cp-gr\0csibm869\0" },
-    { "KOI8-R", 20866, "KOI8-R", "KOI8-R", "cskoi8r\0" },
-    { "KOI8-U", 21866, "KOI8-U", "KOI8-U", "" },
-    { "macintosh", 10000, NULL, "macintosh", "mac\0csmacintosh\0macroman\0" },
-    { "Shift_JIS", 932, "Shift_JIS", "Shift_JIS", "ms_kanji\0csshiftjis\0windows-31j\0cswindows31j\0sjis\0" },
-    { "GBK", 936, "GBK", "GBK", "gb2312\0csgb2312\0" },
-    { "windows-949", 949, NULL, "KS_C_5601-1987", "ks_c_5601-1989\0korean\0csksc56011987\0uhc\0" },
-    { "Big5", 950, "Big5", "Big5", "csbig5\0x-big5\0" },
+    { "UTF-8", CP_UTF8, 1208, "UTF-8", "UTF-8", "unicode-1-1-utf-8\0", "\xef\xbf\xbd" },
+    { "US-ASCII", 20127, 367, "US-ASCII", "ANSI_X3.4-1968", "ascii\0ansi_x3.4-1968\0iso646-us\0us\0csascii\0", "\x1a" },
+    { "ISO-8859-1", 28591, 819, "ISO-8859-1", "ISO_8859-1:1987", "latin1\0l1\0iso_8859-1:1987\0csisolatin1\0", "\x1a" },
+    { "ISO-8859-2", 28592, 912, "ISO-8859-2", "ISO_8859-2:1987", "latin2\0l2\0iso_8859-2:1987\0csisolatin2\0", "\x1a" },
+    { "ISO-8859-3", 28593, 913, "ISO-8859-3", "ISO_8859-3:1988", "latin3\0l3\0iso_8859-3:1988\0csisolatin3\0", "\x1a" },
+    { "ISO-8859-4", 28594, 914, "ISO-8859-4", "ISO_8859-4:1988", "latin4\0l4\0iso_8859-4:1988\0csisolatin4\0", "\x1a" },
+    { "ISO-8859-5", 28595, 915, "ISO-8859-5", "ISO_8859-5:1988", "cyrillic\0iso_8859-5:1988\0csisolatincyrillic\0", "\x1a" },
+    { "ISO-8859-6", 28596, 1089, "ISO-8859-6", "ISO_8859-6:1987", "arabic\0iso_8859-6:1987\0csisolatinarabic\0", "\x1a" },
+    { "ISO-8859-7", 28597, 9005, "ISO-8859-7", "ISO_8859-7:1987", "greek\0greek8\0iso_8859-7:1987\0csisolatingreek\0", "\x1a" },
+    { "ISO-8859-8", 28598, 5012, "ISO-8859-8", "ISO_8859-8:1988", "hebrew\0iso_8859-8:1988\0csisolatinhebrew\0", "\x1a" },
+    { "ISO-8859-9", 28599, 920, "ISO-8859-9", "ISO_8859-9:1989", "latin5\0l5\0iso_8859-9:1989\0csisolatin5\0", "\x1a" },
+    { "ISO-8859-13", 28603, 921, "ISO-8859-13", "ISO-8859-13", "latin7\0", "\x1a" },
+    { "ISO-8859-15", 28605, 923, "ISO-8859-15", "ISO-8859-15", "latin9\0latin-9\0", "\x1a" },
+    { "windows-1250", 1250, 5346, NULL, "windows-1250", "", "\x1a" },
+    { "windows-1251", 1251, 5347, NULL, "windows-1251", "", "\x1a" },
+    { "windows-1252", 1252, 5348, NULL, "windows-1252", "", "\x1a" },
+    { "windows-1253", 1253, 5349, NULL, "windows-1253", "", "\x1a" },
+    { "windows-1254", 1254, 5350, NULL, "windows-1254", "", "\x1a" },
+    { "windows-1255", 1255, 9447, NULL, "windows-1255", "", "\x1a" },
+    { "windows-1256", 1256, 9448, NULL, "windows-1256", "", "\x1a" },
+    { "windows-1257", 1257, 9449, NULL, "windows-1257", "", "\x1a" },
+    { "windows-1258", 1258, 5354, NULL, "windows-1258", "", "\x1a" },
+    { "windows-874", 874, 0, NULL, "windows-874", "tis-620\0", "\x3f" },
+    { "IBM437", 437, 437, NULL, "IBM437", "cspc8codepage437\0", "\x7f" },
+    { "IBM850", 850, 850, NULL, "IBM850", "cspc850multilingual\0", "\x7f" },
+    { "IBM852", 852, 852, NULL, "IBM852", "cspcp852\0", "\x7f" },
+    { "IBM855", 855, 855, NULL, "IBM855", "csibm855\0", "\x7f" },
+    { "IBM857", 857, 857, NULL, "IBM857", "csibm857\0", "\x7f" },
+    { "IBM860", 860, 860, NULL, "IBM860", "csibm860\0", "\x7f" },
+    { "IBM861", 861, 861, NULL, "IBM861", "csibm861\0", "\x7f" },
+    { "IBM862", 862, 862, NULL, "IBM862", "cspc862latinhebrew\0", "\x7f" },
+    { "IBM863", 863, 863, NULL, "IBM863", "csibm863\0", "\x7f" },
+    { "IBM864", 864, 864, NULL, "IBM864", "csibm864\0", "\x7f" },
+    { "IBM865", 865, 865, NULL, "IBM865", "csibm865\0", "\x7f" },
+    { "IBM866", 866, 866, NULL, "IBM866", "csibm866\0", "\x7f" },
+    { "IBM869", 869, 869, NULL, "IBM869", "cp-gr\0csibm869\0", "\x7f" },
+    { "KOI8-R", 20866, 878, "KOI8-R", "KOI8-R", "cskoi8r\0", "\x1a" },
+    { "KOI8-U", 21866, 1168, "KOI8-U", "KOI8-U", "", "\x1a" },
+    { "macintosh", 10000, 0, NULL, "macintosh", "mac\0csmacintosh\0macroman\0", "\x3f" },
+    { "Shift_JIS", 932, 943, "Shift_JIS", "Shift_JIS", "ms_kanji\0csshiftjis\0windows-31j\0cswindows31j\0sjis\0", "\xfc\xfc" },
+    { "GBK", 936, 0, "GBK", "GBK", "gb2312\0csgb2312\0", "\x3f" },
+    { "windows-949", 949, 0, NULL, "KS_C_5601-1987", "ks_c_5601-1989\0korean\0csksc56011987\0uhc\0", "\x3f" },
+    { "Big5", 950, 0, "Big5", "Big5", "csbig5\0x-big5\0", "\x3f" },
 };
 
 struct UConverter
@@ -98,6 +100,7 @@ struct UConverter
 };
 
 #define ICU_NAME_MAX 64
+#define UCNV_MAX_CONVERTER_NAME_LENGTH 60
 
 #define IcuTestBit(Map, Byte) (((Map)[(Byte) >> 3] >> ((Byte) & 7)) & 1)
 #define IcuSetBit(Map, Byte) ((Map)[(Byte) >> 3] |= (BYTE)(1 << ((Byte) & 7)))
@@ -115,6 +118,7 @@ struct UConverter
 
 static const ICU_CODEPAGE *IcuAvailable[sizeof(IcuCodePages) / sizeof(IcuCodePages[0])];
 static int32_t IcuAvailableCount;
+static PVOID volatile IcuDefaultConverter;
 
 void U_EXPORT2 UCNV_TO_U_CALLBACK_SUBSTITUTE(const void *Context, UConverterToUnicodeArgs *Args,
                                             const char *CodeUnits, int32_t Length,
@@ -129,21 +133,57 @@ void U_EXPORT2 UCNV_FROM_U_CALLBACK_STOP(const void *Context, UConverterFromUnic
                                         const UChar *CodeUnits, int32_t Length, UChar32 CodePoint,
                                         UConverterCallbackReason Reason, UErrorCode *Err);
 
-static BOOL IcuNormalizeName(const char *Name, char *Buffer)
+static char IcuReadAliasChar(const char **Name, BOOL *PreviousDigit, char Terminator)
+{
+    while (**Name && **Name != Terminator)
+    {
+        char Character = **Name;
+
+        ++(*Name);
+        if (Character >= '0' && Character <= '9')
+        {
+            if (Character == '0' && !*PreviousDigit && **Name >= '0' && **Name <= '9')
+                continue;
+            *PreviousDigit = TRUE;
+            return Character;
+        }
+
+        *PreviousDigit = FALSE;
+        if (Character >= 'A' && Character <= 'Z')
+            return Character + ('a' - 'A');
+        if (Character >= 'a' && Character <= 'z')
+            return Character;
+    }
+    return 0;
+}
+
+int U_EXPORT2 ucnv_compareNames(const char *Left, const char *Right)
+{
+    BOOL LeftDigit = FALSE, RightDigit = FALSE;
+    char LeftChar, RightChar;
+
+    do
+    {
+        LeftChar = IcuReadAliasChar(&Left, &LeftDigit, 0);
+        RightChar = IcuReadAliasChar(&Right, &RightDigit, 0);
+        if (LeftChar != RightChar)
+            return LeftChar - RightChar;
+    } while (LeftChar);
+
+    return 0;
+}
+
+static BOOL IcuNormalizeName(const char *Name, char *Buffer, char Terminator)
 {
     size_t Length = 0;
+    BOOL PreviousDigit = FALSE;
+    char Character;
 
-    for (; *Name; Name++)
+    while ((Character = IcuReadAliasChar(&Name, &PreviousDigit, Terminator)) != 0)
     {
-        char c = *Name;
-
-        if (c >= 'A' && c <= 'Z')
-            c += 'a' - 'A';
-        if ((c < 'a' || c > 'z') && (c < '0' || c > '9'))
-            continue;
         if (Length + 1 >= ICU_NAME_MAX)
             return FALSE;
-        Buffer[Length++] = c;
+        Buffer[Length++] = Character;
     }
     Buffer[Length] = '\0';
     return TRUE;
@@ -153,7 +193,7 @@ static BOOL IcuNameMatches(const char *Normalized, const char *Candidate)
 {
     char Buffer[ICU_NAME_MAX];
 
-    return Candidate && IcuNormalizeName(Candidate, Buffer) && !strcmp(Normalized, Buffer);
+    return Candidate && IcuNormalizeName(Candidate, Buffer, 0) && !strcmp(Normalized, Buffer);
 }
 
 static const ICU_CODEPAGE *IcuFindByNumber(UINT CodePage)
@@ -168,15 +208,11 @@ static const ICU_CODEPAGE *IcuFindByNumber(UINT CodePage)
     return NULL;
 }
 
-static const ICU_CODEPAGE *IcuFindCodePage(const char *Name)
+static const ICU_CODEPAGE *IcuFindNormalizedCodePage(const char *Normalized)
 {
     static const char *const Prefixes[] = { "cp", "windows", "ibm", "ms", "" };
-    char Normalized[ICU_NAME_MAX];
     const char *Alias;
     int32_t i;
-
-    if (!IcuNormalizeName(Name, Normalized) || !Normalized[0])
-        return NULL;
 
     for (i = 0; i < IcuAvailableCount; i++)
     {
@@ -211,6 +247,23 @@ static const ICU_CODEPAGE *IcuFindCodePage(const char *Name)
     return NULL;
 }
 
+static const ICU_CODEPAGE *IcuFindCodePage(const char *Name, char Terminator, UErrorCode *Err)
+{
+    char Normalized[ICU_NAME_MAX];
+    const ICU_CODEPAGE *Info;
+
+    if (!IcuNormalizeName(Name, Normalized, Terminator) || !Normalized[0])
+        return NULL;
+
+    Info = IcuFindNormalizedCodePage(Normalized);
+    if (Info && ((Info->CodePage >= 1250 && Info->CodePage <= 1258 &&
+                 IcuNameMatches(Normalized, Info->Name)) ||
+                 (Info->CodePage == 932 &&
+                  (IcuNameMatches(Normalized, Info->Name) || !strcmp(Normalized, "cp932")))))
+        *Err = U_AMBIGUOUS_ALIAS_WARNING;
+    return Info;
+}
+
 static BOOL IcuInitializeConverter(UConverter *Cnv, const ICU_CODEPAGE *Info)
 {
     CPINFOEXA CpInfo;
@@ -219,13 +272,13 @@ static BOOL IcuInitializeConverter(UConverter *Cnv, const ICU_CODEPAGE *Info)
     Cnv->Info = Info;
     Cnv->ToUAction = UCNV_TO_U_CALLBACK_SUBSTITUTE;
     Cnv->FromUAction = UCNV_FROM_U_CALLBACK_SUBSTITUTE;
+    Cnv->SubCharLength = (int8_t)strlen(Info->DefaultSubstitution);
+    memcpy(Cnv->SubChars, Info->DefaultSubstitution, Cnv->SubCharLength);
 
     if (Info->CodePage == CP_UTF8)
     {
         Cnv->Kind = IcuUtf8;
         Cnv->MaxCharSize = 3;
-        memcpy(Cnv->SubChars, "\xEF\xBF\xBD", 3);
-        Cnv->SubCharLength = 3;
         return TRUE;
     }
 
@@ -234,13 +287,6 @@ static BOOL IcuInitializeConverter(UConverter *Cnv, const ICU_CODEPAGE *Info)
 
     Cnv->Kind = (CpInfo.MaxCharSize == 1) ? IcuSingleByte : IcuDoubleByte;
     Cnv->MaxCharSize = (int8_t)CpInfo.MaxCharSize;
-    Cnv->SubChars[0] = (char)CpInfo.DefaultChar[0];
-    Cnv->SubCharLength = 1;
-    if (Cnv->Kind == IcuDoubleByte && CpInfo.DefaultChar[1])
-    {
-        Cnv->SubChars[1] = (char)CpInfo.DefaultChar[1];
-        Cnv->SubCharLength = 2;
-    }
 
     for (i = 0; i + 1 < MAX_LEADBYTES && CpInfo.LeadByte[i]; i += 2)
     {
@@ -690,6 +736,35 @@ static BOOL IcuStopsOnReason(const void *Context, UConverterCallbackReason Reaso
     return Context && !(*(const char *)Context == UCNV_SUB_STOP_ON_ILLEGAL[0] && Reason == UCNV_UNASSIGNED);
 }
 
+static const ICU_CODEPAGE *IcuGetDefaultCodePage(void)
+{
+    const ICU_CODEPAGE *Info = InterlockedCompareExchangePointer(&IcuDefaultConverter, NULL, NULL);
+
+    return Info ? Info : IcuFindByNumber(GetACP());
+}
+
+const char * U_EXPORT2 ucnv_getDefaultName(void)
+{
+    const ICU_CODEPAGE *Info = IcuGetDefaultCodePage();
+
+    return Info ? Info->Name : NULL;
+}
+
+void U_EXPORT2 ucnv_setDefaultName(const char *Name)
+{
+    const ICU_CODEPAGE *Info = NULL;
+    UErrorCode Error = U_ZERO_ERROR;
+
+    if (Name)
+    {
+        Info = IcuFindCodePage(Name, 0, &Error);
+        if (!Info)
+            return;
+    }
+
+    InterlockedExchangePointer(&IcuDefaultConverter, (PVOID)Info);
+}
+
 UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
 {
     const ICU_CODEPAGE *Info;
@@ -698,7 +773,18 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
     if (!Err || U_FAILURE(*Err))
         return NULL;
 
-    Info = (Name && *Name) ? IcuFindCodePage(Name) : IcuFindByNumber(GetACP());
+    if (Name)
+    {
+        size_t Length = strcspn(Name, ",");
+
+        if (!Length || Length >= UCNV_MAX_CONVERTER_NAME_LENGTH)
+        {
+            *Err = U_ILLEGAL_ARGUMENT_ERROR;
+            return NULL;
+        }
+    }
+
+    Info = Name ? IcuFindCodePage(Name, ',', Err) : IcuGetDefaultCodePage();
     if (!Info)
     {
         *Err = U_FILE_ACCESS_ERROR;
@@ -720,6 +806,28 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
     return Cnv;
 }
 
+UConverter * U_EXPORT2 ucnv_openU(const UChar *Name, UErrorCode *Err)
+{
+    char Narrow[UCNV_MAX_CONVERTER_NAME_LENGTH];
+    size_t Index;
+
+    if (!Err || U_FAILURE(*Err))
+        return NULL;
+    if (!Name)
+        return ucnv_open(NULL, Err);
+
+    for (Index = 0; Index < sizeof(Narrow) - 1 && Name[Index]; ++Index)
+        Narrow[Index] = Name[Index] <= 0x7f ? (char)Name[Index] : '-';
+    if (Name[Index])
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return NULL;
+    }
+
+    Narrow[Index] = '\0';
+    return ucnv_open(Narrow, Err);
+}
+
 void U_EXPORT2 ucnv_close(UConverter *Cnv)
 {
     if (!Cnv)
@@ -739,9 +847,62 @@ void U_EXPORT2 ucnv_reset(UConverter *Cnv)
     Cnv->FromUOverflowLength = 0;
 }
 
+int8_t U_EXPORT2 ucnv_getMinCharSize(const UConverter *Cnv)
+{
+    return Cnv ? 1 : 0;
+}
+
 int8_t U_EXPORT2 ucnv_getMaxCharSize(const UConverter *Cnv)
 {
     return Cnv ? Cnv->MaxCharSize : 0;
+}
+
+UConverterType U_EXPORT2 ucnv_getType(const UConverter *Cnv)
+{
+    if (!Cnv)
+        return UCNV_UNSUPPORTED_CONVERTER;
+
+    switch (Cnv->Info->CodePage)
+    {
+        case CP_UTF8: return UCNV_UTF8;
+        case 20127: return UCNV_US_ASCII;
+        case 28591: return UCNV_LATIN_1;
+        default: return Cnv->Kind == IcuDoubleByte ? UCNV_MBCS : UCNV_SBCS;
+    }
+}
+
+UBool U_EXPORT2 ucnv_isFixedWidth(const UConverter *Cnv, UErrorCode *Err)
+{
+    UConverterType Type;
+
+    if (!Err || U_FAILURE(*Err))
+        return FALSE;
+    if (!Cnv)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return FALSE;
+    }
+
+    Type = ucnv_getType(Cnv);
+    return Type == UCNV_SBCS || Type == UCNV_US_ASCII;
+}
+
+int32_t U_EXPORT2 ucnv_getCCSID(const UConverter *Cnv, UErrorCode *Err)
+{
+    if (!Err || U_FAILURE(*Err))
+        return -1;
+    if (!Cnv)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return -1;
+    }
+
+    return Cnv->Info->Ccsid;
+}
+
+UConverterPlatform U_EXPORT2 ucnv_getPlatform(const UConverter *Cnv, UErrorCode *Err)
+{
+    return ucnv_getCCSID(Cnv, Err) > 0 ? UCNV_IBM : UCNV_UNKNOWN;
 }
 
 const char * U_EXPORT2 ucnv_getName(const UConverter *Cnv, UErrorCode *Err)
@@ -769,8 +930,8 @@ const char * U_EXPORT2 ucnv_getStandardName(const char *Name, const char *Standa
         return NULL;
     }
 
-    Info = IcuFindCodePage(Name);
-    if (!Info || !IcuNormalizeName(Standard, Normalized))
+    Info = IcuFindCodePage(Name, 0, Err);
+    if (!Info || !IcuNormalizeName(Standard, Normalized, 0))
         return NULL;
     if (!strcmp(Normalized, "mime"))
         return Info->Mime;
@@ -787,6 +948,39 @@ int32_t U_EXPORT2 ucnv_countAvailable(void)
 const char * U_EXPORT2 ucnv_getAvailableName(int32_t Index)
 {
     return (Index >= 0 && Index < IcuAvailableCount) ? IcuAvailable[Index]->Name : NULL;
+}
+
+void U_EXPORT2 ucnv_getSubstChars(const UConverter *Cnv, char *Bytes, int8_t *Length, UErrorCode *Err)
+{
+    if (!Err || U_FAILURE(*Err))
+        return;
+    if (!Cnv || !Bytes || !Length)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return;
+    }
+    if (*Length < Cnv->SubCharLength)
+    {
+        *Err = U_INDEX_OUTOFBOUNDS_ERROR;
+        return;
+    }
+
+    memcpy(Bytes, Cnv->SubChars, Cnv->SubCharLength);
+    *Length = Cnv->SubCharLength;
+}
+
+void U_EXPORT2 ucnv_setSubstChars(UConverter *Cnv, const char *Bytes, int8_t Length, UErrorCode *Err)
+{
+    if (!Err || U_FAILURE(*Err))
+        return;
+    if (!Cnv || !Bytes || Length < 1 || Length > Cnv->MaxCharSize)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return;
+    }
+
+    memcpy(Cnv->SubChars, Bytes, Length);
+    Cnv->SubCharLength = Length;
 }
 
 void U_EXPORT2 ucnv_setToUCallBack(UConverter *Cnv, UConverterToUCallback NewAction, const void *NewContext,
@@ -1037,13 +1231,23 @@ const char * U_EXPORT2 u_errorName(UErrorCode Code)
         "U_FILE_ACCESS_ERROR", "U_INTERNAL_PROGRAM_ERROR", "U_MESSAGE_PARSE_ERROR", "U_MEMORY_ALLOCATION_ERROR",
         "U_INDEX_OUTOFBOUNDS_ERROR", "U_PARSE_ERROR", "U_INVALID_CHAR_FOUND", "U_TRUNCATED_CHAR_FOUND",
         "U_ILLEGAL_CHAR_FOUND", "U_INVALID_TABLE_FORMAT", "U_INVALID_TABLE_FILE", "U_BUFFER_OVERFLOW_ERROR",
-        "U_UNSUPPORTED_ERROR"
+        "U_UNSUPPORTED_ERROR", "U_RESOURCE_TYPE_MISMATCH", "U_ILLEGAL_ESCAPE_SEQUENCE",
+        "U_UNSUPPORTED_ESCAPE_SEQUENCE", "U_NO_SPACE_AVAILABLE", "U_CE_NOT_FOUND_ERROR",
+        "U_PRIMARY_TOO_LONG_ERROR", "U_STATE_TOO_OLD_ERROR", "U_TOO_MANY_ALIASES_ERROR",
+        "U_ENUM_OUT_OF_SYNC_ERROR", "U_INVARIANT_CONVERSION_ERROR", "U_INVALID_STATE_ERROR",
+        "U_COLLATOR_VERSION_MISMATCH", "U_USELESS_COLLATOR_ERROR", "U_NO_WRITE_PERMISSION",
+        "U_INPUT_TOO_LONG_ERROR"
     };
 
-    if (Code == U_USING_DEFAULT_WARNING)
-        return "U_USING_DEFAULT_WARNING";
-    if (Code == U_AMBIGUOUS_ALIAS_WARNING)
-        return "U_AMBIGUOUS_ALIAS_WARNING";
+    static const char *const Warnings[] =
+    {
+        "U_USING_FALLBACK_WARNING", "U_USING_DEFAULT_WARNING", "U_SAFECLONE_ALLOCATED_WARNING",
+        "U_STATE_OLD_WARNING", "U_STRING_NOT_TERMINATED_WARNING", "U_SORT_KEY_TOO_SHORT_WARNING",
+        "U_AMBIGUOUS_ALIAS_WARNING", "U_DIFFERENT_UCA_VERSION", "U_PLUGIN_CHANGED_LEVEL_WARNING"
+    };
+
+    if (Code >= U_USING_FALLBACK_WARNING && Code < U_USING_FALLBACK_WARNING + (int32_t)ARRAYSIZE(Warnings))
+        return Warnings[Code - U_USING_FALLBACK_WARNING];
     if (Code >= U_ZERO_ERROR && Code < (int32_t)ARRAYSIZE(Errors))
         return Errors[Code];
     return "[BOGUS UErrorCode]";
