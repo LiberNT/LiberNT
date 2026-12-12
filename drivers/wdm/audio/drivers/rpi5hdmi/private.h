@@ -126,8 +126,11 @@ class CRpi5HdmiAdapter : public CUnknownImpl<IUnknown>
     VOID ProcessHotPlugInterrupt();
     BOOLEAN GetDmaBufferOffset(PULONGLONG Offset);
     BOOLEAN IsAudioPathReady();
+    ULONG ReadCore(ULONG Offset);
+    VOID WriteCore(ULONG Offset, ULONG Value);
 
     PDEVICE_OBJECT m_DeviceObject;
+    BOOLEAN m_Bcm2711;
     PVOID m_CoreRegisters;
     ULONG m_CoreRegistersLength;
     PVOID m_PacketRegisters;
