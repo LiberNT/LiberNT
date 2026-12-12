@@ -592,6 +592,107 @@ static void TriggerPackedCmpDoubleInvalid(int Predicate, int Kind, int Memory)
 #endif
 }
 
+
+#define TRIGGER_PACKED_ADDSUB_SINGLE(instruction) \
+    do \
+    { \
+        if (Memory) \
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t" \
+                                 #instruction " %[source], %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "memory"); \
+        else \
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t" \
+                                 "movdqa %[source], %%xmm1\n\t" \
+                                 #instruction " %%xmm1, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "xmm1", "memory"); \
+    } while (0)
+
+DECLSPEC_NOINLINE
+static void TriggerPackedAddsubSingleInvalid(int Kind, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int Lane0InvalidDestination[4] __attribute__((aligned(16))) =
+        { 0x7f800000U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Lane0InvalidSource[4] __attribute__((aligned(16))) =
+        { 0x7f800000U, 0x40400000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Lane1InvalidDestination[4] __attribute__((aligned(16))) =
+        { 0x3fc00000U, 0x7f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int Lane1InvalidSource[4] __attribute__((aligned(16))) =
+        { 0x40400000U, 0xff800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int BothInvalidDestination[4] __attribute__((aligned(16))) =
+        { 0x7f800000U, 0x7f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int BothInvalidSource[4] __attribute__((aligned(16))) =
+        { 0x7f800000U, 0xff800000U, 0x3f800000U, 0x3f800000U };
+    const volatile unsigned int *D = Kind == 1 ? Lane1InvalidDestination :
+                                     Kind == 2 ? BothInvalidDestination : Lane0InvalidDestination;
+    const volatile unsigned int *S = Kind == 1 ? Lane1InvalidSource :
+                                     Kind == 2 ? BothInvalidSource : Lane0InvalidSource;
+
+    TRIGGER_PACKED_ADDSUB_SINGLE(addsubps);
+#else
+    (void)Kind;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+#define TRIGGER_PACKED_ADDSUB_DOUBLE(instruction) \
+    do \
+    { \
+        if (Memory) \
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t" \
+                                 #instruction " %[source], %%xmm0\n\t" \
+                                 "pshufd $0xd, %%xmm0, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "memory"); \
+        else \
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t" \
+                                 "movdqa %[source], %%xmm1\n\t" \
+                                 #instruction " %%xmm1, %%xmm0\n\t" \
+                                 "pshufd $0xd, %%xmm0, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "xmm1", "memory"); \
+    } while (0)
+
+DECLSPEC_NOINLINE
+static void TriggerPackedAddsubDoubleInvalid(int Kind, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Lane0InvalidDestination[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000000ULL, 0x4000000000000000ULL };
+    static volatile unsigned long long Lane0InvalidSource[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000000ULL, 0x4008000000000000ULL };
+    static volatile unsigned long long Lane1InvalidDestination[2] __attribute__((aligned(16))) =
+        { 0x3ff8000000000000ULL, 0x7ff0000000000000ULL };
+    static volatile unsigned long long Lane1InvalidSource[2] __attribute__((aligned(16))) =
+        { 0x4008000000000000ULL, 0xfff0000000000000ULL };
+    static volatile unsigned long long BothInvalidDestination[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000000ULL, 0x7ff0000000000000ULL };
+    static volatile unsigned long long BothInvalidSource[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000000ULL, 0xfff0000000000000ULL };
+    const volatile unsigned long long *D = Kind == 1 ? Lane1InvalidDestination :
+                                           Kind == 2 ? BothInvalidDestination : Lane0InvalidDestination;
+    const volatile unsigned long long *S = Kind == 1 ? Lane1InvalidSource :
+                                           Kind == 2 ? BothInvalidSource : Lane0InvalidSource;
+
+    TRIGGER_PACKED_ADDSUB_DOUBLE(addsubpd);
+#else
+    (void)Kind;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
 DECLSPEC_NOINLINE
 static void TriggerPackedMinMaxSingleInvalid(int Max, int Kind, int Memory)
 {
@@ -7372,6 +7473,16 @@ START_TEST(runtime_fpieee_child)
             else
                 TriggerScalarCmpDoubleInvalid(Predicate, QuietNan, MemoryMode);
         }
+        else if (strstr(Mode, "addsubps") != NULL || strstr(Mode, "addsubpd") != NULL)
+        {
+            int Kind = strstr(Mode, "lane1") != NULL ? 1 :
+                       strstr(Mode, "both") != NULL ? 2 : 0;
+
+            if (strstr(Mode, "addsubps") != NULL)
+                TriggerPackedAddsubSingleInvalid(Kind, MemoryMode);
+            else
+                TriggerPackedAddsubDoubleInvalid(Kind, MemoryMode);
+        }
         else if (ConvertMode)
         {
             int TruncMode = strstr(Mode, "trunc") != NULL;
@@ -9660,6 +9771,16 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "cmpsdltinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000003:0;");
     RunFpieeeCase(ExePath, "cmppsltinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:ffffffff00000003:0;");
     RunFpieeeCase(ExePath, "cmppdltinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:ffffffff3ff80000:0;");
+    RunFpieeeCase(ExePath, "addsubpslane0invalidrawexecute", "raw:c0000090:0:0:1:1:40000000100000001c000000100000000000807f000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "addsubpslane1invalidrawexecute", "raw:c0000090:0:0:1:1:20000000100000001c000000100000000000807f00000000000000000000000001000000000000000000000000000000000080ff000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "addsubpsbothinvalidrawkeepresume", "raw:c0000090:0:0:-1:2:20000000100000001c000000100000000000807f00000000000000000000000001000000000000000000000000000000000080ff000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:7f8000007f800000:0;");
+    RunFpieeeCase(ExePath, "memaddsubpslane0invalidrawkeepresume", "raw:c0000090:0:0:-1:1:400000001000000018000000100000000000807f000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:40a000007f800000:0;");
+    RunFpieeeCase(ExePath, "addsubpslane0invalidssfixrawresume", "raw:c0000090:0:0:-1:1:40000000100000001c000000100000000000807f000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:40a0000040600000:0;");
+    RunFpieeeCase(ExePath, "addsubpdlane0invalidrawexecute", "raw:c0000090:0:0:1:1:40000000100000001c00000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "addsubpdlane1invalidrawexecute", "raw:c0000090:0:0:1:1:20000000100000001c00000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f0ff000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "addsubpdbothinvalidrawkeepresume", "raw:c0000090:0:0:-1:2:20000000100000001c00000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f0ff000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:7ff000007ff00000:0;");
+    RunFpieeeCase(ExePath, "memaddsubpdlane0invalidrawkeepresume", "raw:c0000090:0:0:-1:1:40000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:401400007ff00000:0;");
+    RunFpieeeCase(ExePath, "addsubpdlane0invalidsdfixrawresume", "raw:c0000090:0:0:-1:1:40000000100000001c00000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:4014000040040000:0;");
     RunFpieeeCase(ExePath, "cmpssltinvalidrawexecute", "raw:c0000090:0:0:1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "cmpssltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
     RunFpieeeCase(ExePath, "cmpssltqnaninvalidrawexecute", "raw:c0000090:0:0:1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100c07f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
