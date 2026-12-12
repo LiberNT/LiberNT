@@ -70,6 +70,24 @@ static void ResetState(void)
     _doserrno = 7;
 }
 
+static char *SaveNumericLocale(void)
+{
+    const char *Current = setlocale(LC_NUMERIC, NULL);
+    char *Copy;
+
+    if (!Current)
+        return NULL;
+    Copy = malloc(strlen(Current) + 1);
+    if (Copy)
+        strcpy(Copy, Current);
+    return Copy;
+}
+
+static int RestoreNumericLocale(const char *Saved)
+{
+    return setlocale(LC_NUMERIC, Saved) != NULL;
+}
+
 static unsigned long long DoubleBits(double Value)
 {
     unsigned long long Bits;
@@ -105,50 +123,62 @@ static _locale_t SelectLocale(LocaleChoice Choice, _locale_t CLocale, _locale_t 
 
 static void CheckResult(const char *Label, const char *Api,
                         unsigned long long Bits, unsigned long long ExpectedBits,
-                        long EndOffset, long ExpectedEndOffset, int ErrnoValue,
-                        int ExpectedErrno)
+                        const void *End, const void *ExpectedEnd,
+                        int ErrnoValue, unsigned long DosValue, int ExpectedErrno)
 {
     ok(Bits == ExpectedBits, "%s %s bits are %llx, expected %llx\n",
        Label, Api, Bits, ExpectedBits);
-    ok(EndOffset == ExpectedEndOffset, "%s %s end offset is %ld, expected %ld\n",
-       Label, Api, EndOffset, ExpectedEndOffset);
+    ok(End == ExpectedEnd, "%s %s end is %p, expected %p\n",
+       Label, Api, End, ExpectedEnd);
     ok(ErrnoValue == ExpectedErrno, "%s %s errno is %d, expected %d\n",
        Label, Api, ErrnoValue, ExpectedErrno);
-    ok((unsigned long)_doserrno == 7, "%s %s doserrno is %lu, expected 7\n",
-       Label, Api, (unsigned long)_doserrno);
+    ok(DosValue == 7, "%s %s doserrno is %lu, expected 7\n",
+       Label, Api, DosValue);
 }
 
 static void CheckNarrowDouble(const NumericCase *Case, _locale_t CLocale, _locale_t German)
 {
     char *End = NULL;
     double Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _strtod_l(Case->Input, &End, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     CheckResult(Case->Label, "_strtod_l", DoubleBits(Value), Case->DoubleBits,
-                End ? (long)(End - Case->Input) : -1L, Case->EndOffset, errno, Case->ExpectedErrno);
+                End, Case->Input + Case->EndOffset, ErrnoValue, DosValue, Case->ExpectedErrno);
 }
 
 static void CheckNarrowFloat(const NumericCase *Case, _locale_t CLocale, _locale_t German)
 {
     char *End = NULL;
     float Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _strtof_l(Case->Input, &End, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     CheckResult(Case->Label, "_strtof_l", FloatBits(Value), Case->FloatBits,
-                End ? (long)(End - Case->Input) : -1L, Case->EndOffset, errno, Case->ExpectedErrno);
+                End, Case->Input + Case->EndOffset, ErrnoValue, DosValue, Case->ExpectedErrno);
 }
 
 static void CheckNarrowLongDouble(const NumericCase *Case, _locale_t CLocale, _locale_t German)
 {
     char *End = NULL;
     long double Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     Value = _strtold_l(Case->Input, &End, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     CheckResult(Case->Label, "_strtold_l", LongDoubleBits(Value), Case->DoubleBits,
-                End ? (long)(End - Case->Input) : -1L, Case->EndOffset, errno, Case->ExpectedErrno);
+                End, Case->Input + Case->EndOffset, ErrnoValue, DosValue, Case->ExpectedErrno);
 }
 
 static void WideInput(const char *Input, wchar_t *Output, size_t Count)
@@ -168,12 +198,16 @@ static void CheckWideDouble(const NumericCase *Case, _locale_t CLocale, _locale_
     wchar_t Input[64];
     wchar_t *End = NULL;
     double Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wcstod_l(Input, &End, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     CheckResult(Case->Label, "_wcstod_l", DoubleBits(Value), Case->DoubleBits,
-                End ? (long)(End - Input) : -1L, Case->EndOffset, errno, Case->ExpectedErrno);
+                End, Input + Case->EndOffset, ErrnoValue, DosValue, Case->ExpectedErrno);
 }
 
 static void CheckWideFloat(const NumericCase *Case, _locale_t CLocale, _locale_t German)
@@ -181,12 +215,16 @@ static void CheckWideFloat(const NumericCase *Case, _locale_t CLocale, _locale_t
     wchar_t Input[64];
     wchar_t *End = NULL;
     float Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wcstof_l(Input, &End, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     CheckResult(Case->Label, "_wcstof_l", FloatBits(Value), Case->FloatBits,
-                End ? (long)(End - Input) : -1L, Case->EndOffset, errno, Case->ExpectedErrno);
+                End, Input + Case->EndOffset, ErrnoValue, DosValue, Case->ExpectedErrno);
 }
 
 static void CheckWideLongDouble(const NumericCase *Case, _locale_t CLocale, _locale_t German)
@@ -194,12 +232,16 @@ static void CheckWideLongDouble(const NumericCase *Case, _locale_t CLocale, _loc
     wchar_t Input[64];
     wchar_t *End = NULL;
     long double Value;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     WideInput(Case->Input, Input, 64);
     ResetState();
     Value = _wcstold_l(Input, &End, SelectLocale(Case->Locale, CLocale, German));
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     CheckResult(Case->Label, "_wcstold_l", LongDoubleBits(Value), Case->DoubleBits,
-                End ? (long)(End - Input) : -1L, Case->EndOffset, errno, Case->ExpectedErrno);
+                End, Input + Case->EndOffset, ErrnoValue, DosValue, Case->ExpectedErrno);
 }
 
 static void CheckNullEndPointers(_locale_t German)
@@ -207,37 +249,45 @@ static void CheckNullEndPointers(_locale_t German)
     wchar_t Input[64];
     double NarrowValue;
     double WideValue;
+    int ErrnoValue;
+    unsigned long DosValue;
 
     ResetState();
     NarrowValue = _strtod_l("123,5x", NULL, German);
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok(DoubleBits(NarrowValue) == 0x405ee00000000000ULL,
        "_strtod_l with a null end pointer bits are %llx\n", DoubleBits(NarrowValue));
-    ok(errno == 7, "_strtod_l with a null end pointer errno is %d\n", errno);
-    ok((unsigned long)_doserrno == 7, "_strtod_l with a null end pointer doserrno is %lu\n",
-       (unsigned long)_doserrno);
+    ok(ErrnoValue == 7, "_strtod_l with a null end pointer errno is %d\n", ErrnoValue);
+    ok(DosValue == 7, "_strtod_l with a null end pointer doserrno is %lu\n", DosValue);
 
     WideInput("123,5x", Input, 64);
     ResetState();
     WideValue = _wcstod_l(Input, NULL, German);
+    ErrnoValue = errno;
+    DosValue = (unsigned long)_doserrno;
     ok(DoubleBits(WideValue) == 0x405ee00000000000ULL,
        "_wcstod_l with a null end pointer bits are %llx\n", DoubleBits(WideValue));
-    ok(errno == 7, "_wcstod_l with a null end pointer errno is %d\n", errno);
-    ok((unsigned long)_doserrno == 7, "_wcstod_l with a null end pointer doserrno is %lu\n",
-       (unsigned long)_doserrno);
+    ok(ErrnoValue == 7, "_wcstod_l with a null end pointer errno is %d\n", ErrnoValue);
+    ok(DosValue == 7, "_wcstod_l with a null end pointer doserrno is %lu\n", DosValue);
 }
 
 START_TEST(stdlib_numeric_locale)
 {
     _locale_t CLocale;
     _locale_t German;
+    char *SavedLocale = SaveNumericLocale();
+    int LocaleSet = SavedLocale && setlocale(LC_NUMERIC, "C") != NULL;
+    int LocaleRestored = 1;
     size_t Index;
 
     CLocale = _create_locale(LC_ALL, "C");
     German = _create_locale(LC_ALL, "de-DE");
     ok(CLocale != NULL, "failed to create the C locale\n");
     ok(German != NULL, "failed to create the German locale\n");
+    ok(LocaleSet, "failed to select the C numeric locale\n");
     ok(sizeof(long double) == 8, "long double size is %u, expected 8\n", (unsigned)sizeof(long double));
-    if (CLocale && German)
+    if (CLocale && German && LocaleSet)
     {
         for (Index = 0; Index < sizeof(LocaleCases) / sizeof(LocaleCases[0]); ++Index)
         {
@@ -259,4 +309,10 @@ START_TEST(stdlib_numeric_locale)
         _free_locale(German);
     if (CLocale)
         _free_locale(CLocale);
+    if (SavedLocale)
+    {
+        LocaleRestored = RestoreNumericLocale(SavedLocale);
+        free(SavedLocale);
+    }
+    ok(LocaleRestored, "failed to restore the numeric locale\n");
 }
