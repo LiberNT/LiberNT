@@ -112,6 +112,8 @@ static const char DwmD3dShaderSource[] =
     "      return float4(s.rgb * wAlpha, s.a * wAlpha);\n"
     "    }\n"
     "  }\n"
+    "  if (flags.x != 0 && extra.x > 0 && p.x >= frameClient.x && p.x < frameClient.z &&\n"
+    "      p.y >= frameClient.y - extra.x && p.y < frameClient.y) return float4(s.rgb*wAlpha,wAlpha);\n"
     "  if (flags.x != 0 && (flags.y != 0 || p.x < clientRect.x || p.x >= clientRect.z ||\n"
     "                       p.y < clientRect.y || p.y >= clientRect.w)) {\n"
     "    float3 key = distanceRGB(s.rgb,brush.rgb) < distanceRGB(s.rgb,colorization.rgb) ? brush.rgb : colorization.rgb;\n"

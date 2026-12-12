@@ -26,7 +26,7 @@ typedef struct _DWM_FRAME_BUTTON
     ULONG Height;
     ULONG Flags;
     ULONG Stamp;
-    LONG ThemeGeneration;
+    ULONG ThemeGeneration;
     ULONG *Pixels;
 } DWM_FRAME_BUTTON;
 
@@ -34,12 +34,22 @@ static DWM_FRAME_BUTTON g_frameButtons[DWM_FRAME_BUTTON_CACHE];
 static ULONG g_frameButtonStamp;
 static PFN_DRAW_CAPTION_BUTTON g_drawCaptionButton;
 static BOOL g_drawCaptionButtonLoaded;
-static volatile LONG g_frameThemeGeneration;
+static volatile LONG g_frameThemeChanged;
+static ULONG g_frameThemeGeneration;
 
 void CDECL
 DwmInvalidateCaptionTheme(void)
 {
-    InterlockedIncrement(&g_frameThemeGeneration);
+    InterlockedExchange(&g_frameThemeChanged, TRUE);
+}
+
+BOOL
+DwmFrameBeginCaptionTheme(BOOL SettingsChanged)
+{
+    if (!InterlockedExchange(&g_frameThemeChanged, FALSE) && !SettingsChanged)
+        return FALSE;
+    ++g_frameThemeGeneration;
+    return TRUE;
 }
 
 static ULONG
@@ -264,7 +274,7 @@ DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button)
     DWM_FRAME_BUTTON *Entry, *Oldest = &g_frameButtons[0];
     const RECTL *Rect;
     ULONG Width, Height, State, Flags, Index;
-    LONG Generation = InterlockedCompareExchange(&g_frameThemeGeneration, 0, 0);
+    ULONG Generation = g_frameThemeGeneration;
 
     if (Button >= DWM_CAPTION_BUTTONS)
         return NULL;
@@ -317,7 +327,7 @@ DwmFrameInterior(const DWM_WIN *Window, RECTL *Interior)
     LONG Bottom = Window->ClientY + Window->ClientHeight;
 
     Interior->left = min(Window->ClientX + (LONG)Window->BackdropNcExtendLeft, Right);
-    Interior->top = min(Window->ClientY - Window->MenuBarHeight + (LONG)Window->BackdropNcExtend, Bottom);
+    Interior->top = min(Window->ClientY + (LONG)Window->BackdropNcExtend, Bottom);
     Interior->right = max(Right - (LONG)Window->BackdropNcExtendRight, Interior->left);
     Interior->bottom = max(Bottom - (LONG)Window->BackdropNcExtendBottom, Interior->top);
 }
@@ -334,7 +344,7 @@ DwmFrameButtonSignature(const DWM_WIN *Window)
         Hash = (Hash ^ (ULONG)Window->CaptionButtons[Button].right) * 16777619u;
         Hash = (Hash ^ (ULONG)Window->CaptionButtons[Button].bottom) * 16777619u;
     }
-    Hash = (Hash ^ (ULONG)InterlockedCompareExchange(&g_frameThemeGeneration, 0, 0)) * 16777619u;
+    Hash = (Hash ^ g_frameThemeGeneration) * 16777619u;
     Hash = (Hash ^ Window->CaptionState) * 16777619u;
     return (Hash ^ (Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK))) * 16777619u;
 }
@@ -377,11 +387,17 @@ DwmFrameButtonAtlas(const DWM_WIN *Window, RECTL *Bounds)
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
     {
         const RECTL *Rect = &Window->CaptionButtons[Button];
-        const ULONG *Image = DwmFrameButtonImage(Window, Button);
+        const ULONG *Image;
         ULONG ButtonWidth;
 
-        if (Image == NULL)
+        if (Rect->right <= Rect->left || Rect->bottom <= Rect->top)
             continue;
+        Image = DwmFrameButtonImage(Window, Button);
+        if (!Image)
+        {
+            HeapFree(GetProcessHeap(), 0, Pixels);
+            return NULL;
+        }
         ButtonWidth = (ULONG)(Rect->right - Rect->left);
         for (Row = Rect->top; Row < Rect->bottom; ++Row)
         {

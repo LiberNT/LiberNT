@@ -16,6 +16,7 @@
 
 #include "backdrop.h"
 #include "dxsurface.h"
+#include "framebuttons.h"
 #include "gpucomp.h"
 #include "gpupointer.h"
 #include "gpuretry.h"
@@ -946,7 +947,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         DwmSettingsUpdateRemote(&Settings);
-        if (Settings.Changed)
+        if (DwmFrameBeginCaptionTheme(Settings.Changed))
         {
             forceFull = TRUE;
             Settings.Changed = FALSE;

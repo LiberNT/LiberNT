@@ -69,6 +69,21 @@ typedef struct _DWM_BACKDROP_CUSTOM_SLOT
     ULONG Flags;
 } DWM_BACKDROP_CUSTOM_SLOT;
 
+static inline COLORREF
+DwmBackdropMaterialTint(const DWM_WIN *Window)
+{
+    return ((Window->LayerFlags & DWM_WINDOW_AERO_GLASS) &&
+            Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT) ?
+           Window->BackdropColorization : Window->BackdropColor;
+}
+
+static inline COLORREF
+DwmBackdropSecondKey(const DWM_WIN *Window)
+{
+    return Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT ?
+           Window->BackdropColor : Window->BackdropColorization;
+}
+
 static inline ULONG
 DwmGpuMaterialBlurRadius(const DWM_WIN *Window)
 {

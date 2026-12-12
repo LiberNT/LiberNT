@@ -1955,8 +1955,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     {
         Data.Flags[0] = 1.0f;
         Data.Flags[1] = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW;
+        Data.Extra[0] = (FLOAT)Window->MenuBarHeight;
         SetColor(Data.Brush, Window->BackdropColor);
-        SetColor(Data.Colorization, Window->BackdropColorization);
+        SetColor(Data.Colorization, DwmBackdropSecondKey(Window));
     }
     if (Frame || Glass)
     {

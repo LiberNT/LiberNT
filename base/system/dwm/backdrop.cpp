@@ -486,7 +486,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         Data.CaptureRect[1] = (FLOAT)Blur.Bounds.top;
         Data.CaptureRect[2] = 1.0f / CapW;
         Data.CaptureRect[3] = 1.0f / CapH;
-        SetBrushColor(Data.Brush, (COLORREF)Window->BackdropColor, TintAlpha);
+        SetBrushColor(Data.Brush, DwmBackdropMaterialTint(Window), TintAlpha);
         DwmGpuInternalSetSampleExtent(Data, *Blur.Texture, Blur.Width, Blur.Height);
         BackdropSrv = Blur.Texture->View;
     }

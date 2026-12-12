@@ -79,8 +79,30 @@ static void TestUpdate(void)
     ok(Settings.Changed, "a session state change did not mark the settings changed\n");
 }
 
+static BOOL TestGpuActive(void)
+{
+    return TRUE;
+}
+
+static void TestThemeInvalidation(void)
+{
+    DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, TestGpuActive, FALSE};
+    HWND Window = DwmSettingsCreateWindow(GetModuleHandleW(NULL), &Settings);
+    ok(Window != NULL, "Settings window creation failed %lu\n", GetLastError());
+    if (!Window)
+        return;
+    Settings.Changed = FALSE;
+    SendMessageW(Window, DWM_SETTINGS_QUERY, 0, 0);
+    ok(!Settings.Changed, "Query invalidated composition\n");
+    SendMessageW(Window, WM_THEMECHANGED, 0, 0);
+    ok(Settings.Changed, "Theme change did not invalidate composition\n");
+    ok_eq_int(Settings.Effects, DWM_EFFECT_ALL);
+    DestroyWindow(Window);
+}
+
 START_TEST(remote_materials)
 {
+    TestThemeInvalidation();
     TestBackdrop(FALSE, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectMica);
     TestBackdrop(FALSE, DWM_BACKDROP_TABBED, DWM_BACKDROP_REGION_NONCLIENT, DwmBackdropEffectMicaAlt);
     TestBackdrop(FALSE, DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectGaussianAcrylic);

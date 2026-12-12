@@ -10,8 +10,16 @@ typedef struct _DWM_CAPTION_CACHE
     RECTL Buttons[DWM_CAPTION_BUTTONS];
     ULONG State;
     ULONG Generation;
+    LONG MenuBarHeight;
     BOOL Valid;
 } DWM_CAPTION_CACHE;
+
+static BOOL
+IntCompositionNeedsCaptionLayout(const DWM_WIN *Window, BOOL Themed)
+{
+    return Themed || (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
+           (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION);
+}
 
 static VOID
 IntCompositionCaptionCache(DWM_CAPTION_CACHE *Cache, BOOL Held, ULONG Generation, DWM_WIN *Window)
@@ -23,6 +31,7 @@ IntCompositionCaptionCache(DWM_CAPTION_CACHE *Cache, BOOL Held, ULONG Generation
 
         RtlCopyMemory(Window->CaptionButtons, Cache->Buttons, sizeof(Cache->Buttons));
         Window->CaptionState = Cache->State;
+        Window->MenuBarHeight = Cache->MenuBarHeight;
         if ((State & DWM_CAPTION_STATE_VALID) && (Cache->State & DWM_CAPTION_STATE_VALID))
             Window->CaptionState = (Cache->State & ~InteractionMask) | (State & InteractionMask);
     }
@@ -30,6 +39,7 @@ IntCompositionCaptionCache(DWM_CAPTION_CACHE *Cache, BOOL Held, ULONG Generation
     {
         RtlCopyMemory(Cache->Buttons, Window->CaptionButtons, sizeof(Cache->Buttons));
         Cache->State = Window->CaptionState;
+        Cache->MenuBarHeight = Window->MenuBarHeight;
         Cache->Generation = Generation;
         Cache->Valid = TRUE;
     }

@@ -456,7 +456,7 @@ IntCompositionFallbackCaptionButtons(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
 }
 
 static VOID
-IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
+IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window, _In_ BOOL Themed)
 {
     if (IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha) != 0 &&
         (UserHasWindowEdge(Wnd->style, Wnd->ExStyle) ||
@@ -469,8 +469,7 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
         Window->BackdropNcExtendBottom = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendBottom);
     }
 
-    if ((Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_AERO_GLASS)) ||
-        (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION))
+    if (IntCompositionNeedsCaptionLayout(Window, Themed))
     {
         IntCompositionReadCaptionButtons(Wnd, Window);
         if (!(Window->CaptionState & DWM_CAPTION_STATE_VALID) &&
@@ -538,8 +537,8 @@ IntCompositionCornerRadius(_In_ PWND Wnd, ULONG_PTR AeroGlass)
         return 0;
     if (AtomDwmCornerPreference != 0)
         Preference = (ULONG_PTR)UserGetProp(Wnd, AtomDwmCornerPreference, FALSE);
-    ClassicFrame = (Wnd->style & WS_CAPTION) == WS_CAPTION &&
-                   (AtomDwmThemedFrame == 0 || UserGetProp(Wnd, AtomDwmThemedFrame, FALSE) == NULL);
+    ULONG_PTR Style = AtomDwmThemedFrame ? (ULONG_PTR)UserGetProp(Wnd, AtomDwmThemedFrame, FALSE) : 0;
+    ClassicFrame = (Wnd->style & WS_CAPTION) == WS_CAPTION && !Style;
     switch (Preference)
     {
         case DWM_CORNER_DONOTROUND:
@@ -549,7 +548,7 @@ IntCompositionCornerRadius(_In_ PWND Wnd, ULONG_PTR AeroGlass)
         case DWM_CORNER_ROUNDSMALL:
             return ClassicFrame ? 0 : DWM_CORNER_RADIUS_SMALL_96 * Dpi / 96;
         default:
-            if (Wnd->fnid == FNID_MENU)
+            if (Wnd->fnid == FNID_MENU || Style == DWM_THEMED_FRAME_SQUARE)
                 return 0;
             return (Wnd->style & WS_CAPTION) == WS_CAPTION && !ClassicFrame ?
                    (AeroGlass && AeroGlass <= 33 ? (ULONG)AeroGlass - 1 : DWM_CORNER_RADIUS_96) * Dpi / 96 : 0;
@@ -4575,7 +4574,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                     IntCompositionFrameExtent(w, AtomDwmBackdropNcExtendLeft);
             }
         }
-        IntCompositionReadFrameExtension(w, &g_DwmFrameWindows[count]);
+        IntCompositionReadFrameExtension(w, &g_DwmFrameWindows[count], AeroGlass != 0);
         IntCompositionCaptionCache(&e->FrontCaption, Held, e->Redirect.Generation,
                                    &g_DwmFrameWindows[count]);
         if (e->Redirect.FrontGlobalShare != 0)

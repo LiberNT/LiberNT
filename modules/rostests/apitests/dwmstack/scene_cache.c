@@ -134,6 +134,30 @@ START_TEST(scene_cache)
            CaptureRadius > 0,
            "Acrylic under FullBlur must capture lower scene\n");
 
+        BackdropWin.BackdropColor = RGB(120, 122, 124);
+        BackdropWin.BackdropColorization = RGB(108, 155, 201);
+        ok_eq_int(DwmBackdropMaterialTint(&BackdropWin), BackdropWin.BackdropColor);
+        BackdropWin.LayerFlags = DWM_WINDOW_AERO_GLASS;
+        ok_eq_int(DwmBackdropSecondKey(&BackdropWin), BackdropWin.BackdropColorization);
+        BackdropWin.BackdropRegion = DWM_BACKDROP_REGION_NONCLIENT;
+        ok_eq_int(DwmBackdropMaterialTint(&BackdropWin), BackdropWin.BackdropColorization);
+        ok_eq_int(DwmBackdropSecondKey(&BackdropWin), BackdropWin.BackdropColor);
+        BackdropWin.BaseUpdateId = 1;
+        BackdropWin.LayerFlags = DWM_WINDOW_AERO_GLASS;
+        BackdropWin.CaptionColor = DWM_COLOR_DEFAULT;
+        BackdropWin.BackdropRegion = DWM_BACKDROP_REGION_NONCLIENT;
+        DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
+        ok_eq_int(Plan.Mask, DwmBackdropMaskNonClient);
+        ok_eq_int(Plan.Source, DwmBackdropSourceLowerScene);
+        ok_eq_int(Plan.BlurRadius, 12);
+        BackdropWin.LayerFlags |= DWM_WINDOW_ACTIVE;
+        ok(DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, 16, &CaptureRadius) &&
+           CaptureRadius == DwmGpuMaterialBlurRadius(&BackdropWin),
+           "Aero damage and filter radii must agree\n");
+        BackdropWin.LayerFlags &= ~DWM_WINDOW_AERO_GLASS;
+        DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicyDisabled);
+        BackdropWin.LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
         BackdropWin.BlurFlags |= DWM_BLUR_DISABLE_FILTER;
         DwmBackdropEvaluatePlan(&BackdropWin, 16, &Plan);
         ok_eq_int(Plan.Policy, DwmBackdropPolicySolidFallback);

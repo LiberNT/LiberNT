@@ -123,6 +123,11 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)Settings);
         return TRUE;
     }
+    if (Settings && Message == WM_THEMECHANGED)
+    {
+        Settings->Changed = TRUE;
+        return 0;
+    }
     if (Settings != NULL && (Message == WM_SETTINGCHANGE || Message == DWM_SETTINGS_QUERY))
     {
         if (Message == WM_SETTINGCHANGE)

@@ -11,6 +11,12 @@
 extern "C" {
 #endif
 
+void CDECL
+DwmInvalidateCaptionTheme(void);
+
+BOOL
+DwmFrameBeginCaptionTheme(BOOL SettingsChanged);
+
 const ULONG *
 DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button);
 
