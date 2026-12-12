@@ -70,6 +70,8 @@ extern void func_video(void);
 extern void func_viewinst(void);
 extern void func_vrs(void);
 
+extern void func_fallback_gate(void);
+
 const struct test winetest_testlist[] =
 {
     { "allocator", func_allocator },
@@ -133,5 +135,6 @@ const struct test winetest_testlist[] =
     { "video", func_video },
     { "viewinst", func_viewinst },
     { "vrs", func_vrs },
+    { "fallback_gate", func_fallback_gate },
     { 0, 0 }
 };
