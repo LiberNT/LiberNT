@@ -1097,6 +1097,7 @@ struct ipv4_interface_addresses
     DWORD *addresses;
     DWORD *masks;
     DWORD count;
+    BOOL disconnected;
     NET_LUID luid;
 };
 
@@ -1144,8 +1145,22 @@ static DWORD enumerate_ipv4_forward(struct nsi_enumerate_all_ex *params)
     capacity = table ? table->numRoutes : 0;
     for (i = 0; i < if_count; i++)
     {
-        ifaddrs[i].count = interface_ipv4_addresses(indexes->indexes[i], &ifaddrs[i].addresses, &ifaddrs[i].masks);
-        ifaddrs[i].luid = interface_luid(indexes->indexes[i]);
+        DWORD index = indexes->indexes[i];
+        MIB_IFROW row;
+
+        if (!getInterfaceEntryByIndex(index, &row))
+        {
+            if (oper_status(row.dwOperStatus) == NET_IF_OPER_STATUS_DOWN)
+            {
+                ifaddrs[i].disconnected = TRUE;
+                continue;
+            }
+            ifaddrs[i].luid = make_luid(index, row.dwType);
+        }
+        else
+            ifaddrs[i].luid = interface_luid(index);
+
+        ifaddrs[i].count = interface_ipv4_addresses(index, &ifaddrs[i].addresses, &ifaddrs[i].masks);
         capacity += ifaddrs[i].count * 3 + 2;
     }
 
@@ -1186,7 +1201,7 @@ static DWORD enumerate_ipv4_forward(struct nsi_enumerate_all_ex *params)
 
         for (j = 0; j < if_count; j++)
             if (indexes->indexes[j] == row->ifIndex) break;
-        if (j == if_count) continue;
+        if (j == if_count || ifaddrs[j].disconnected) continue;
         if (row->gateway == INADDR_ANY || ipv4_interface_has_address(&ifaddrs[j], row->gateway))
         {
             if (ipv4_interface_has_local_route(&ifaddrs[j], ifaddrs[j].count, row->dest, row->mask))
