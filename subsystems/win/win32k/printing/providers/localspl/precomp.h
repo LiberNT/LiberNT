@@ -75,6 +75,7 @@ struct _LOCAL_PRINT_MONITOR
     PWSTR pwszName;                             /** Name of the Print Monitor as read from the registry. */
     PWSTR pwszFileName;                         /** DLL File Name of the Print Monitor. */
     HMODULE hModule;
+    HKEY hRegistryKey;
     BOOL bIsLevel2;                             /** Whether this Print Monitor supplies an InitializePrintMonitor2 API (preferred) instead of InitializePrintMonitor. */
     PVOID pMonitor;                             /** For bIsLevel2 == TRUE:  LPMONITOR2 pointer returned by InitializePrintMonitor2.
                                                     For bIsLevel2 == FALSE: LPMONITOREX pointer returned by InitializePrintMonitor. */
@@ -118,6 +119,11 @@ struct _LOCAL_PRINTER
     // This sort key must be the first element for LookupElementSkiplist to work!
     PWSTR pwszPrinterName;
 
+    LONG dwReferences;
+    LONG dwOpenJobHandles;
+    BOOL bDeletePending;
+    BOOL bDeleteFinalized;
+    BOOL bInPrinterList;
     DWORD dwAttributes;
     DWORD dwStatus;
     PWSTR pwszLocation;
@@ -127,6 +133,8 @@ struct _LOCAL_PRINTER
     PDEVMODEW pDefaultDevMode;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;
     PLOCAL_PORT pPort;
+    HKEY hPrinterKey;
+    PWSTR pwszZombieKeyName;
     SKIPLIST JobList;
 };
 
@@ -143,6 +151,10 @@ struct _LOCAL_JOB
     HANDLE hPrintProcessor;                     /** Handle returned by OpenPrintProcessor while the Job is printing. */
     PLOCAL_PRINTER pPrinter;                    /** Associated Printer to this Job */
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;     /** Associated Print Processor to this Job */
+    LONG dwReferences;
+    BOOL bInJobLists;
+    LONG dwJobHandleCount;                      /** Number of handles opened for this existing Job. */
+    LONG dwDeleteRequested;                     /** Nonzero when the printing thread must reclaim this Job. */
     DWORD dwPriority;                           /** Priority of this Job from MIN_PRIORITY to MAX_PRIORITY, default being DEF_PRIORITY */
     SYSTEMTIME stSubmitted;                     /** Time of the submission of this Job */
     PWSTR pwszUserName;                         /** Optional; User that submitted the Job */
@@ -167,6 +179,7 @@ struct _LOCAL_JOB
 struct _LOCAL_PRINTER_HANDLE
 {
     UINT bStartedDoc : 1;                       /** Whether StartDocPrinter has already been called. */
+    UINT bJobHandle : 1;                        /** Whether this handle was opened for an existing print job. */
     HANDLE hSPLFile;                            /** Handle to an opened SPL file for Printer Job handles. */
     PLOCAL_PRINTER pPrinter;                    /** Printer associated with this handle. */
     PLOCAL_JOB pJob;                            /** Print Job associated with this handle. This can be the specified Job if this is a Print Job handle or the started job through LocalStartDocPrinter. */
@@ -253,10 +266,17 @@ BOOL WINAPI LocalEnumForms(HANDLE hPrinter, DWORD Level, PBYTE pForm, DWORD cbBu
 BOOL WINAPI LocalGetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pForm, DWORD cbBuf, PDWORD pcbNeeded);
 BOOL WINAPI LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pForm);
 
+// printers.c
+DWORD FinalizeDeletePendingPrinterLocked(PLOCAL_PRINTER pPrinter, PBOOL pbReleaseListReference);
+
 // jobs.c
 extern SKIPLIST GlobalJobList;
+BOOL IsJobHiddenForDeletion(PLOCAL_JOB pJob);
+DWORD CountVisibleJobs(PLOCAL_PRINTER pPrinter);
 DWORD WINAPI CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle);
-void FreeJob(PLOCAL_JOB pJob);
+VOID ReferenceJob(PLOCAL_JOB pJob);
+VOID ReleaseJob(PLOCAL_JOB pJob);
+void RemoveJob(PLOCAL_JOB pJob);
 DWORD GetJobFilePath(PCWSTR pwszExtension, DWORD dwJobID, PWSTR pwszOutput);
 BOOL InitializeGlobalJobList(VOID);
 void InitializePrinterJobList(PLOCAL_PRINTER pPrinter);
@@ -333,8 +353,12 @@ PPRINTENV_T validate_envW(LPCWSTR env);
 
 // printers.c
 extern SKIPLIST PrinterList;
+extern CRITICAL_SECTION PrinterListLock;
 BOOL InitializePrinterList(void);
 HANDLE WINAPI LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter);
+BOOL WINAPI LocalDeletePrinter(HANDLE hPrinter);
+VOID ReferencePrinter(PLOCAL_PRINTER pPrinter);
+VOID ReleasePrinter(PLOCAL_PRINTER pPrinter);
 BOOL WINAPI LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DWORD cbBuf, LPDWORD pcbNeeded, LPDWORD pcReturned);
 BOOL WINAPI LocalGetPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter, DWORD cbBuf, LPDWORD pcbNeeded);
 BOOL WINAPI LocalOpenPrinter(PWSTR lpPrinterName, HANDLE* phPrinter, PPRINTER_DEFAULTSW pDefault);
