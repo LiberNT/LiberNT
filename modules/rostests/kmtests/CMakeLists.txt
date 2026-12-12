@@ -26,6 +26,7 @@ add_subdirectory(ntos_ps)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
 add_subdirectory(wfp)
+add_subdirectory(win32ss)
 
 list(APPEND COMMON_SOURCE
     example/GuardedMemory.c
@@ -664,7 +665,7 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
+target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
 add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)

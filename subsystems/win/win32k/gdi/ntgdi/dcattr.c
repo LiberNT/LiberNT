@@ -66,8 +66,9 @@ DC_vFreeDcAttr(PDC pdc)
         return;
     }
 
-    /* Reset the object attribute in the handle table */
-    GDIOBJ_vSetObjectAttr(&pdc->BaseObject, NULL);
+    /* Reset the object attribute in the handle table, unless the deleted DC already gave its entry up for reuse */
+    if (!(pdc->BaseObject.BaseFlags & BASEFLAG_READY_TO_DIE))
+        GDIOBJ_vSetObjectAttr(&pdc->BaseObject, NULL);
 
     ppi = PsGetCurrentProcessWin32Process();
     ASSERT(ppi);
