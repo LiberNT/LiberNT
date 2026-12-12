@@ -7,6 +7,7 @@ extern void func_composition_present(void);
 extern void func_dwm_exports(void);
 extern void func_noredirection_style(void);
 extern void func_noredirection_transparency(void);
+extern void func_noredirection_caption(void);
 extern void func_noredirection_chrome_and_backdrop(void);
 extern void func_surface_handle(void);
 extern void func_target_lifetime(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "dwm_exports", func_dwm_exports },
     { "noredirection_style", func_noredirection_style },
     { "noredirection_transparency", func_noredirection_transparency },
+    { "noredirection_caption", func_noredirection_caption },
     { "noredirection_chrome_and_backdrop", func_noredirection_chrome_and_backdrop },
     { "surface_handle", func_surface_handle },
     { "target_lifetime", func_target_lifetime },
