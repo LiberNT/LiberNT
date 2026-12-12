@@ -9,6 +9,9 @@
 #include <ctype.h>
 #include <errno.h>
 #include <locale.h>
+#include <string.h>
+
+typedef int (__cdecl *CONFIGTHREADLOCALE)(int);
 
 static void CheckNarrowInitial(const unsigned short *Table, const char *Name)
 {
@@ -40,7 +43,7 @@ static void CheckWideInitial(const unsigned short *Table, const char *Name)
     ok(Table[0x7f] == 32, "%s delete %u\n", Name, Table[0x7f]);
 }
 
-START_TEST(locale_data_ctype)
+static void RunLocaleDataCtype(void)
 {
     const unsigned short *Narrow = __pctype_func();
     const unsigned short *Wide = __pwctype_func();
@@ -71,4 +74,47 @@ START_TEST(locale_data_ctype)
         ok(Narrow['A'] == 897, "cp1252 A %u\n", Narrow['A']);
     }
     ok(setlocale(LC_CTYPE, "C") != NULL, "restore C locale\n");
+}
+START_TEST(locale_data_ctype)
+{
+    HMODULE Ucrt = GetModuleHandleA(TEST_DLL_NAME);
+    CONFIGTHREADLOCALE ConfigThreadLocale = (CONFIGTHREADLOCALE)GetProcAddress(Ucrt, "_configthreadlocale");
+    char IncomingLocale[256];
+    const char *CurrentLocale;
+    const char *Restore;
+    int PreviousConfig;
+
+    ok(ConfigThreadLocale != NULL, "_configthreadlocale export is missing\n");
+    if (!ConfigThreadLocale)
+        return;
+    CurrentLocale = setlocale(LC_CTYPE, NULL);
+    ok(CurrentLocale != NULL, "incoming LC_CTYPE query failed\n");
+    if (!CurrentLocale)
+        return;
+    ok(strlen(CurrentLocale) < sizeof(IncomingLocale), "incoming LC_CTYPE is too long\n");
+    if (strlen(CurrentLocale) >= sizeof(IncomingLocale))
+        return;
+    strcpy(IncomingLocale, CurrentLocale);
+
+    PreviousConfig = ConfigThreadLocale(0);
+    ok(PreviousConfig == _ENABLE_PER_THREAD_LOCALE || PreviousConfig == _DISABLE_PER_THREAD_LOCALE,
+       "initial thread locale state %d\n", PreviousConfig);
+    if (PreviousConfig != _ENABLE_PER_THREAD_LOCALE && PreviousConfig != _DISABLE_PER_THREAD_LOCALE)
+        return;
+    ok(ConfigThreadLocale(_ENABLE_PER_THREAD_LOCALE) == PreviousConfig,
+       "enable per-thread locale failed\n");
+    Restore = setlocale(LC_CTYPE, "C");
+    ok(Restore != NULL, "C locale setup failed\n");
+    if (Restore == NULL)
+    {
+        ConfigThreadLocale(PreviousConfig);
+        return;
+    }
+
+    RunLocaleDataCtype();
+
+    Restore = setlocale(LC_CTYPE, IncomingLocale);
+    ok(Restore != NULL, "incoming LC_CTYPE restore failed\n");
+    ok(ConfigThreadLocale(PreviousConfig) == _ENABLE_PER_THREAD_LOCALE,
+       "thread locale state restore failed\n");
 }
