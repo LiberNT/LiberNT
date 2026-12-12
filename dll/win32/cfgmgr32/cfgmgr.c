@@ -379,6 +379,10 @@ CfgmgrGetPresentInterfaceList(
     PWSTR List;
     CONFIGRET ret;
 
+    List = CfgmgrKernelPresentInterfaceList(InterfaceGuid);
+    if (List != NULL)
+        return List;
+
     if (!PnpGetLocalHandles(&BindingHandle))
         return NULL;
 

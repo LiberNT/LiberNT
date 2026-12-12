@@ -43,6 +43,8 @@
 
 #include <wine/debug.h>
 
+PWSTR CfgmgrKernelPresentInterfaceList(_In_ GUID *InterfaceGuid);
+
 #define CMP_MAGIC 0x01234567
 
 RPC_STATUS PnpBindRpc(LPCWSTR pszMachine,

@@ -507,7 +507,9 @@ NtPlugPlayControl(
 
     PAGED_CODE();
 
-    if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+    /* The interfaces of present devices are readable by any caller, sandboxed ones included, as their registry keys are */
+    if (PlugPlayControlClass != PlugPlayControlGetInterfaceDeviceList &&
+        !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
     {
         return STATUS_PRIVILEGE_NOT_HELD;
     }

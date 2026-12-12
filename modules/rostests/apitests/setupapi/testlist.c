@@ -5,6 +5,7 @@
 extern void func_ClassAddProperty(void);
 extern void func_AcpiDeviceCapabilities(void);
 extern void func_CfgMgr32EnumSubkeys(void);
+extern void func_LowIntegrityInterfaces(void);
 extern void func_ClassInstallParams(void);
 extern void func_NewClassInstall(void);
 extern void func_devclass(void);
@@ -69,6 +70,7 @@ const struct test winetest_testlist[] =
     { "ClassAddProperty", func_ClassAddProperty },
     { "AcpiDeviceCapabilities", func_AcpiDeviceCapabilities },
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
+    { "LowIntegrityInterfaces", func_LowIntegrityInterfaces },
     { "ClassInstallParams", func_ClassInstallParams },
     { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },

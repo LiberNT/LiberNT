@@ -4,6 +4,7 @@ list(APPEND SOURCE
     AcpiDeviceCapabilities.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
+    LowIntegrityInterfaces.c
     ClassInstallParams.c
     devclass.c
     DeviceClassName.c
