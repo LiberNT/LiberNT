@@ -2625,6 +2625,106 @@ Leave:
     return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
 }
 
+
+static BOOL
+MsafdIssueTransmit(SOCKET Socket, PAFD_TPACKETS_INFO Request, LPOVERLAPPED Overlapped)
+{
+    IO_STATUS_BLOCK LocalStatus, *IoStatus = &LocalStatus;
+    HANDLE Event = NULL;
+    PVOID Context = NULL;
+    NTSTATUS Status;
+
+    if (!GetSocketStructure(Socket))
+    {
+        SetLastError(WSAENOTSOCK);
+        return FALSE;
+    }
+    if (Overlapped)
+    {
+        Event = (HANDLE)((ULONG_PTR)Overlapped->hEvent & ~(ULONG_PTR)1);
+        if (!((ULONG_PTR)Overlapped->hEvent & 1))
+            Context = Overlapped;
+        IoStatus = (PIO_STATUS_BLOCK)Overlapped;
+    }
+    else
+    {
+        Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            SetLastError(TranslateNtStatusError(Status));
+            return FALSE;
+        }
+    }
+
+    IoStatus->Information = 0;
+    IoStatus->Status = STATUS_PENDING;
+    Status = NtDeviceIoControlFile((HANDLE)Socket, Event, NULL, Context, IoStatus,
+                                   IOCTL_AFD_TRANSMIT_PACKETS, Request, sizeof(*Request), NULL, 0);
+    if (!Overlapped)
+    {
+        if (Status == STATUS_PENDING)
+        {
+            Status = NtWaitForSingleObject(Event, FALSE, NULL);
+            if (NT_SUCCESS(Status))
+                Status = IoStatus->Status;
+        }
+        NtClose(Event);
+    }
+    if (Status == STATUS_SUCCESS)
+        return TRUE;
+    SetLastError(TranslateNtStatusError(Status));
+    return FALSE;
+}
+
+BOOL
+PASCAL
+WSPTransmitFile(SOCKET Socket, HANDLE File, DWORD Length, DWORD SendSize,
+                LPOVERLAPPED Overlapped, LPTRANSMIT_FILE_BUFFERS Buffers, DWORD Flags)
+{
+    TRANSMIT_PACKETS_ELEMENT Elements[3] = {0};
+    AFD_TPACKETS_INFO Request = { Elements, 0, SendSize, Flags };
+    PTRANSMIT_PACKETS_ELEMENT Element;
+
+    if (Buffers && Buffers->HeadLength)
+    {
+        Element = &Elements[Request.ElementCount++];
+        Element->dwElFlags = TP_ELEMENT_MEMORY;
+        Element->pBuffer = Buffers->Head;
+        Element->cLength = Buffers->HeadLength;
+    }
+    if (File)
+    {
+        Element = &Elements[Request.ElementCount++];
+        Element->dwElFlags = TP_ELEMENT_FILE;
+        Element->hFile = File;
+        Element->cLength = Length;
+        if (Overlapped)
+        {
+            Element->nFileOffset.LowPart = Overlapped->Offset;
+            Element->nFileOffset.HighPart = Overlapped->OffsetHigh;
+        }
+        else
+            Element->nFileOffset.QuadPart = -1;
+    }
+    if (Buffers && Buffers->TailLength)
+    {
+        Element = &Elements[Request.ElementCount++];
+        Element->dwElFlags = TP_ELEMENT_MEMORY;
+        Element->pBuffer = Buffers->Tail;
+        Element->cLength = Buffers->TailLength;
+    }
+    return MsafdIssueTransmit(Socket, &Request, Overlapped);
+}
+
+BOOL
+PASCAL
+WSPTransmitPackets(SOCKET Socket, LPTRANSMIT_PACKETS_ELEMENT Elements, DWORD Count,
+                   DWORD SendSize, LPOVERLAPPED Overlapped, DWORD Flags)
+{
+    AFD_TPACKETS_INFO Request = { Elements, Count, SendSize, Flags };
+    return MsafdIssueTransmit(Socket, &Request, Overlapped);
+}
+
 BOOL
 WSPAPI
 WSPConnectEx(
@@ -3251,6 +3351,8 @@ WSPIoctl(IN  SOCKET Handle,
             }
 
             {
+                GUID TransmitFileGUID = WSAID_TRANSMITFILE;
+                GUID TransmitPacketsGUID = WSAID_TRANSMITPACKETS;
                 GUID AcceptExGUID = WSAID_ACCEPTEX;
                 GUID ConnectExGUID = WSAID_CONNECTEX;
                 GUID DisconnectExGUID = WSAID_DISCONNECTEX;
@@ -3258,7 +3360,21 @@ WSPIoctl(IN  SOCKET Handle,
                 GUID RecvMsgGUID = WSAID_WSARECVMSG;
                 GUID SendMsgGUID = WSAID_WSASENDMSG;
 
-                if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
+                if (IsEqualGUID(&TransmitFileGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitFile;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
+                else if (IsEqualGUID(&TransmitPacketsGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitPackets;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
+                else if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
                 {
                     *((PVOID *)lpvOutBuffer) = WSPAcceptEx;
                     cbRet = sizeof(PVOID);
