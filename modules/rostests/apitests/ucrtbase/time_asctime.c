@@ -65,6 +65,7 @@ static void CheckInvalid(const char *Name, struct tm *Value)
 START_TEST(time_asctime)
 {
     static const char Expected[] = "Mon Jan  2 03:04:05 2023\n";
+    static const wchar_t WideExpected[] = L"Mon Jan  2 03:04:05 2023\n";
     struct tm Value;
     struct tm Bad;
     char *Result;
@@ -84,8 +85,8 @@ START_TEST(time_asctime)
     ok(InvalidParameters == 0, "narrow handlers %u\n", InvalidParameters);
     if (Result != NULL)
     {
-        ok(strcmp(Result, Expected) == 0, "narrow string mismatch\n");
-        ok(strlen(Result) == 25, "narrow length %Iu\n", strlen(Result));
+        ok(Result[25] == '\0', "narrow result is not terminated at byte 25\n");
+        ok(memcmp(Result, Expected, sizeof(Expected)) == 0, "narrow string mismatch\n");
     }
 
     ResetState();
@@ -102,8 +103,8 @@ START_TEST(time_asctime)
     ok(InvalidParameters == 0, "wide handlers %u\n", InvalidParameters);
     if (WideResult != NULL)
     {
-        ok(wcscmp(WideResult, L"Mon Jan  2 03:04:05 2023\n") == 0, "wide string mismatch\n");
-        ok(wcslen(WideResult) == 25, "wide length %Iu\n", wcslen(WideResult));
+        ok(WideResult[25] == L'\0', "wide result is not terminated at character 25\n");
+        ok(memcmp(WideResult, WideExpected, sizeof(WideExpected)) == 0, "wide string mismatch\n");
     }
 
     ResetState();
