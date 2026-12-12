@@ -37,7 +37,7 @@ static void CheckDateShape8(const char *Name, const char *Text)
     int Month;
     int Day;
 
-    ok(strlen(Text) == 8, "%s length\n", Name);
+    ok(Text[8] == '\0', "%s terminator\n", Name);
     ok(Digit8(Text[0]) && Digit8(Text[1]), "%s month digits\n", Name);
     ok(Text[2] == '/', "%s first separator\n", Name);
     ok(Digit8(Text[3]) && Digit8(Text[4]), "%s day digits\n", Name);
@@ -54,7 +54,7 @@ static void CheckDateShapeW(const wchar_t *Text)
     int Month;
     int Day;
 
-    ok(wcslen(Text) == 8, "wide length\n");
+    ok(Text[8] == L'\0', "wide terminator\n");
     ok(DigitW(Text[0]) && DigitW(Text[1]), "wide month digits\n");
     ok(Text[2] == L'/', "wide first separator\n");
     ok(DigitW(Text[3]) && DigitW(Text[4]), "wide day digits\n");

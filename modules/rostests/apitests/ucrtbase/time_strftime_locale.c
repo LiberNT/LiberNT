@@ -58,6 +58,20 @@ static const STRFTIME_ROW FormatRows[] =
     FORMAT_ROW(0, "%#d|%#m|%#Y", "29|2|2020"),
 };
 
+static int WideTextMatches(const wchar_t *Text, const wchar_t *Expected, size_t Length)
+{
+    size_t Index;
+
+    if (Text[Length] != 0)
+        return 0;
+    for (Index = 0; Index < Length; ++Index)
+    {
+        if (Text[Index] != Expected[Index])
+            return 0;
+    }
+    return 1;
+}
+
 static void RunFormatRows(_locale_t Locale)
 {
     size_t Index;
@@ -71,6 +85,9 @@ static void RunFormatRows(_locale_t Locale)
         size_t ExpectedLength = strlen(FormatRows[Index].Expected);
         int NarrowError;
         int WideError;
+        int NarrowTerminator;
+        int NarrowMatches;
+        int WideMatches;
 
         memset(Narrow, 0x55, sizeof(Narrow));
         errno = 7;
@@ -78,12 +95,14 @@ static void RunFormatRows(_locale_t Locale)
         NarrowResult = _strftime_l(Narrow, sizeof(Narrow), FormatRows[Index].Format,
                                    &Times[FormatRows[Index].TimeIndex], Locale);
         NarrowError = errno;
+        NarrowTerminator = Narrow[ExpectedLength] == 0;
+        NarrowMatches = NarrowTerminator && memcmp(Narrow, FormatRows[Index].Expected, ExpectedLength) == 0;
         ok(NarrowResult == ExpectedLength &&
            NarrowError == 7 && InvalidParameters == 0 &&
-           !strcmp(Narrow, FormatRows[Index].Expected) &&
+           NarrowMatches &&
            (unsigned char)Narrow[ExpectedLength + 1] == 0x55,
-           "format row %Iu narrow result %Iu error %d handler %u text %s\n",
-           Index, NarrowResult, NarrowError, InvalidParameters, Narrow);
+           "format row %Iu narrow result %Iu error %d handler %u text %.*s\n",
+           Index, NarrowResult, NarrowError, InvalidParameters, (int)ExpectedLength, Narrow);
 
         memset(Wide, 0x55, sizeof(Wide));
         errno = 7;
@@ -91,9 +110,10 @@ static void RunFormatRows(_locale_t Locale)
         WideResult = _wcsftime_l(Wide, ARRAYSIZE(Wide), FormatRows[Index].WideFormat,
                                  &Times[FormatRows[Index].TimeIndex], Locale);
         WideError = errno;
+        WideMatches = WideTextMatches(Wide, FormatRows[Index].WideExpected, ExpectedLength);
         ok(WideResult == ExpectedLength &&
            WideError == 7 && InvalidParameters == 0 &&
-           !wcscmp(Wide, FormatRows[Index].WideExpected) &&
+           WideMatches &&
            Wide[ExpectedLength + 1] == 0x5555,
            "format row %Iu wide result %Iu error %d handler %u\n",
            Index, WideResult, WideError, InvalidParameters);
