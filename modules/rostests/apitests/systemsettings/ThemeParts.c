@@ -325,7 +325,8 @@ TestRows(HMODULE Engine)
     ok(DumpPersonalization(), "The Settings rows could not be listed\n");
     ok_shows(L"Themes | Theme mode | Light");
     ok_shows(L"Themes | Theme | LiberNT");
-    ShowsRows(L"Themes | Theme\nThemes | Theme mode\nColor | Accent color\nVisual effects | Transparency effects\n"
+    ShowsRows(L"Themes | Theme\nThemes | Theme mode\nColor | Accent color\nTheme options | Surface tint\n"
+              L"Theme options | Blur strength\nTheme options | Animation speed\nVisual effects | Transparency effects\n"
               L"Visual effects | Animation effects\nVisual effects | Window shadows\n"
               L"Visual effects | Blur behind content\nTaskbar & desktop | Taskbar style\n");
     ok_shows(L"Color | Accent color | Azure");
