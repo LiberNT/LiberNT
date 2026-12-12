@@ -31,7 +31,9 @@ typedef int32_t LONG, NTSTATUS;
 typedef uint32_t ULONG;
 typedef int64_t LONG64;
 typedef uint64_t UINT64, *PUINT64;
-typedef size_t SIZE_T;
+typedef size_t SIZE_T, ULONG_PTR;
+
+#define C_ASSERT(e) typedef char __C_ASSERT__[(e) ? 1 : -1]
 
 #define FALSE 0
 #define TRUE 1
@@ -86,6 +88,15 @@ static inline VOID InsertTailList(PLIST_ENTRY Head, PLIST_ENTRY Entry)
     Entry->Blink = Blink;
     Blink->Flink = Entry;
     Head->Blink = Entry;
+}
+
+static inline VOID InsertHeadList(PLIST_ENTRY Head, PLIST_ENTRY Entry)
+{
+    PLIST_ENTRY Flink = Head->Flink;
+    Entry->Flink = Flink;
+    Entry->Blink = Head;
+    Flink->Blink = Entry;
+    Head->Flink = Entry;
 }
 
 static inline VOID RemoveEntryList(PLIST_ENTRY Entry)

@@ -1360,7 +1360,7 @@ static void Test_MonitoredFence_CpuBatchSemantics(void)
         skip("legacy mutex create refused; wrong-type FromCpu case skipped\n");
     }
 
-Cleanup:
+    Cleanup:
     if (DuplicateEvent != NULL)
         CloseHandle(DuplicateEvent);
     if (Event != NULL)
@@ -1664,6 +1664,133 @@ Cleanup:
     CloseAdapter(hAdapter);
 }
 
+/* Repeated async waits on one event must stay independent and honor target order. */
+static void
+Test_MonitoredFence_RepeatedAsyncEventWaits(void)
+{
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_0)
+    PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2 pCreate;
+    PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT pDestroy;
+    PFND3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU pWait;
+    PFND3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU pSignal;
+    D3DKMT_HANDLE hAdapter = 0;
+    D3DKMT_HANDLE hDevice = 0;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 FenceCreate;
+    D3DKMT_HANDLE FenceHandle;
+    HANDLE AutoEvent = NULL;
+    HANDLE ManualEvent = NULL;
+    UINT64 TargetValue;
+    DWORD Waited;
+    NTSTATUS Status;
+
+    pCreate = (PFND3DKMT_CREATESYNCHRONIZATIONOBJECT2)LoadD3DKMTProc("D3DKMTCreateSynchronizationObject2");
+    pDestroy = (PFND3DKMT_DESTROYSYNCHRONIZATIONOBJECT)LoadD3DKMTProc("D3DKMTDestroySynchronizationObject");
+    pWait = (PFND3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU)LoadD3DKMTProc("D3DKMTWaitForSynchronizationObjectFromCpu");
+    pSignal = (PFND3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU)LoadD3DKMTProc("D3DKMTSignalSynchronizationObjectFromCpu");
+    if (pCreate == NULL || pDestroy == NULL || pWait == NULL || pSignal == NULL)
+    {
+        skip("FromCpu D3DKMT entrypoints missing\n");
+        return;
+    }
+
+    hAdapter = OpenAdapterFromDisplay1();
+    if (hAdapter == 0)
+    {
+        skip("No adapter on \\\\.\\DISPLAY1\n");
+        return;
+    }
+    hDevice = CreateTestDevice(hAdapter);
+    if (hDevice == 0)
+    {
+        skip("CreateDevice failed\n");
+        CloseAdapter(hAdapter);
+        return;
+    }
+
+    memset(&FenceCreate, 0, sizeof(FenceCreate));
+    FenceCreate.hDevice = hDevice;
+    FenceCreate.Info.Type = D3DDDI_MONITORED_FENCE;
+    FenceCreate.Info.MonitoredFence.InitialFenceValue = 0;
+    Status = pCreate(&FenceCreate);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("monitored fence create refused 0x%08lX\n", (long)Status);
+        DestroyTestDevice(hDevice);
+        CloseAdapter(hAdapter);
+        return;
+    }
+    FenceHandle = FenceCreate.hSyncObject;
+
+    AutoEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ManualEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(AutoEvent != NULL && ManualEvent != NULL, "CreateEvent failed %lu\n", GetLastError());
+    if (AutoEvent != NULL && ManualEvent != NULL)
+    {
+        /* Register higher target 15 before 10 on the same auto-reset event. */
+        TargetValue = 15;
+        Status = D3dkmtTestWaitFromCpu(pWait, hDevice, &FenceHandle, &TargetValue, 1, AutoEvent, FALSE);
+        ok_succeeded(Status, "wait 15 failed 0x%08lX\n", (long)Status);
+        TargetValue = 10;
+        Status = D3dkmtTestWaitFromCpu(pWait, hDevice, &FenceHandle, &TargetValue, 1, AutoEvent, FALSE);
+        ok_succeeded(Status, "wait 10 failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(AutoEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_TIMEOUT);
+
+        TargetValue = 10;
+        Status = D3dkmtTestSignalFromCpu(pSignal, hDevice, &FenceHandle, &TargetValue, 1, FALSE);
+        ok_succeeded(Status, "signal 10 failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(AutoEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_OBJECT_0);
+        Waited = WaitForSingleObject(AutoEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_TIMEOUT);
+
+        TargetValue = 15;
+        Status = D3dkmtTestSignalFromCpu(pSignal, hDevice, &FenceHandle, &TargetValue, 1, FALSE);
+        ok_succeeded(Status, "signal 15 failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(AutoEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_OBJECT_0);
+
+        /* Manual-reset event stays unsignaled after ResetEvent with repeated waits. */
+        TargetValue = 20;
+        Status = D3dkmtTestWaitFromCpu(pWait, hDevice, &FenceHandle, &TargetValue, 1, ManualEvent, FALSE);
+        ok_succeeded(Status, "first manual wait 20 failed 0x%08lX\n", (long)Status);
+        Status = D3dkmtTestWaitFromCpu(pWait, hDevice, &FenceHandle, &TargetValue, 1, ManualEvent, FALSE);
+        ok_succeeded(Status, "second manual wait 20 failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(ManualEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_TIMEOUT);
+
+        Status = D3dkmtTestSignalFromCpu(pSignal, hDevice, &FenceHandle, &TargetValue, 1, FALSE);
+        ok_succeeded(Status, "signal 20 failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(ManualEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_OBJECT_0);
+        ResetEvent(ManualEvent);
+        Waited = WaitForSingleObject(ManualEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_TIMEOUT);
+
+        /* Satisfied repeated waits for the same target still signal each call. */
+        TargetValue = 20;
+        Status = D3dkmtTestWaitFromCpu(pWait, hDevice, &FenceHandle, &TargetValue, 1, AutoEvent, FALSE);
+        ok_succeeded(Status, "first satisfied wait failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(AutoEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_OBJECT_0);
+        Status = D3dkmtTestWaitFromCpu(pWait, hDevice, &FenceHandle, &TargetValue, 1, AutoEvent, FALSE);
+        ok_succeeded(Status, "second satisfied wait failed 0x%08lX\n", (long)Status);
+        Waited = WaitForSingleObject(AutoEvent, 0);
+        ok_eq_ulong(Waited, (DWORD)WAIT_OBJECT_0);
+    }
+
+    if (ManualEvent != NULL)
+        CloseHandle(ManualEvent);
+    if (AutoEvent != NULL)
+        CloseHandle(AutoEvent);
+    D3dkmtTestDestroySyncObject(pDestroy, FenceHandle);
+    DestroyTestDevice(hDevice);
+    CloseAdapter(hAdapter);
+#else
+    skip("Monitored fences need WDDM 2.0 headers\n");
+#endif
+}
+
 START_TEST(sync2)
 {
     Test_CreateSyncObject2_NullArg();
@@ -1679,6 +1806,7 @@ START_TEST(sync2)
     Test_MonitoredFence_AccessFlags();
     Test_MonitoredFence_CpuBatchSemantics();
     Test_MonitoredFence_GpuMonotonicityAndRewindBatch();
+    Test_MonitoredFence_RepeatedAsyncEventWaits();
     Test_SignalSyncObject2_FenceValueWithoutFence();
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_0)
     Test_KmdCpuEvent_LifecycleAndKnownEscape();

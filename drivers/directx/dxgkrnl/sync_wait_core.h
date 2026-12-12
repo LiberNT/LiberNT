@@ -55,10 +55,14 @@ struct _DXGK_SYNC_WAIT_CORE_REQUEST
     PVOID CompletionContext;
 };
 
+#define DXGK_SYNC_WAIT_CORE_BUCKETS 64
+
 typedef struct _DXGK_SYNC_WAIT_CORE_REGISTRY
 {
     KSPIN_LOCK Lock;
     LIST_ENTRY RequestList;
+    LIST_ENTRY SingleBuckets[DXGK_SYNC_WAIT_CORE_BUCKETS];
+    ULONG SingleCount;
     BOOLEAN ShuttingDown;
     NTSTATUS ShutdownStatus;
 } DXGK_SYNC_WAIT_CORE_REGISTRY, *PDXGK_SYNC_WAIT_CORE_REGISTRY;
