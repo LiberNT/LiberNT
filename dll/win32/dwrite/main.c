@@ -629,6 +629,11 @@ struct dwritefactory
     struct list collection_loaders;
     struct list file_loaders;
 
+    IDWriteFontDownloadListener **download_listeners;
+    UINT32 download_listener_count;
+    size_t download_listener_capacity;
+    UINT64 download_generation;
+
     CRITICAL_SECTION cs;
 };
 
@@ -694,6 +699,13 @@ static void release_dwritefactory(struct dwritefactory *factory)
         IDWriteFontCollection1_Release(factory->eudc_collection);
     if (factory->fallback)
         release_system_fontfallback(factory->fallback);
+
+    for (i = 0; i < factory->download_listener_count; ++i)
+    {
+        if (factory->download_listeners[i])
+            IDWriteFontDownloadListener_Release(factory->download_listeners[i]);
+    }
+    free(factory->download_listeners);
 
     factory->cs.DebugInfo->Spare[0] = 0;
     DeleteCriticalSection(&factory->cs);
@@ -2341,38 +2353,122 @@ static ULONG WINAPI dwritefontdownloadqueue_Release(IDWriteFontDownloadQueue *if
 static HRESULT WINAPI dwritefontdownloadqueue_AddListener(IDWriteFontDownloadQueue *iface,
         IDWriteFontDownloadListener *listener, UINT32 *token)
 {
-    FIXME("%p, %p, %p stub!\n", iface, listener, token);
-    return E_NOTIMPL;
+    struct dwritefactory *factory = impl_from_IDWriteFontDownloadQueue(iface);
+    HRESULT hr = S_OK;
+    UINT32 i;
+
+    TRACE("%p, %p, %p.\n", iface, listener, token);
+
+    if (!listener || !token)
+        return E_INVALIDARG;
+
+    IDWriteFontDownloadListener_AddRef(listener);
+    EnterCriticalSection(&factory->cs);
+    for (i = 0; i < factory->download_listener_count && factory->download_listeners[i]; ++i)
+        ;
+
+    if (i == factory->download_listener_count)
+    {
+        if (i == ~(UINT32)0 || !dwrite_array_reserve((void **)&factory->download_listeners,
+                &factory->download_listener_capacity, (size_t)i + 1, sizeof(*factory->download_listeners)))
+            hr = E_OUTOFMEMORY;
+        else
+            ++factory->download_listener_count;
+    }
+    if (SUCCEEDED(hr))
+    {
+        factory->download_listeners[i] = listener;
+        *token = i + 1;
+    }
+    LeaveCriticalSection(&factory->cs);
+    if (FAILED(hr))
+        IDWriteFontDownloadListener_Release(listener);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontdownloadqueue_RemoveListener(IDWriteFontDownloadQueue *iface, UINT32 token)
 {
-    FIXME("%p, %#x stub!\n", iface, token);
-    return E_NOTIMPL;
+    struct dwritefactory *factory = impl_from_IDWriteFontDownloadQueue(iface);
+    IDWriteFontDownloadListener *listener = NULL;
+
+    TRACE("%p, %#x.\n", iface, token);
+
+    EnterCriticalSection(&factory->cs);
+    if (token && token <= factory->download_listener_count)
+    {
+        listener = factory->download_listeners[token - 1];
+        factory->download_listeners[token - 1] = NULL;
+    }
+    LeaveCriticalSection(&factory->cs);
+
+    if (!listener)
+        return E_INVALIDARG;
+    IDWriteFontDownloadListener_Release(listener);
+    return S_OK;
 }
 
 static BOOL WINAPI dwritefontdownloadqueue_IsEmpty(IDWriteFontDownloadQueue *iface)
 {
-    FIXME("%p stub!\n", iface);
+    TRACE("%p.\n", iface);
     return TRUE;
 }
 
 static HRESULT WINAPI dwritefontdownloadqueue_BeginDownload(IDWriteFontDownloadQueue *iface, IUnknown *context)
 {
-    FIXME("%p, %p stub!\n", iface, context);
-    return E_NOTIMPL;
+    struct dwritefactory *factory = impl_from_IDWriteFontDownloadQueue(iface);
+    IDWriteFontDownloadListener *listener;
+    UINT32 count, i;
+
+    TRACE("%p, %p.\n", iface, context);
+
+    IDWriteFontDownloadQueue_AddRef(iface);
+    EnterCriticalSection(&factory->cs);
+    ++factory->download_generation;
+    count = factory->download_listener_count;
+    LeaveCriticalSection(&factory->cs);
+
+    if (context && SUCCEEDED(IUnknown_QueryInterface(context, &IID_IDWriteFontDownloadListener, (void **)&listener)))
+    {
+        IDWriteFontDownloadListener_DownloadCompleted(listener, iface, context, S_OK);
+        IDWriteFontDownloadListener_Release(listener);
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        EnterCriticalSection(&factory->cs);
+        listener = factory->download_listeners[i];
+        if (listener)
+            IDWriteFontDownloadListener_AddRef(listener);
+        LeaveCriticalSection(&factory->cs);
+
+        if (listener)
+        {
+            IDWriteFontDownloadListener_DownloadCompleted(listener, iface, context, S_OK);
+            IDWriteFontDownloadListener_Release(listener);
+        }
+    }
+
+    IDWriteFontDownloadQueue_Release(iface);
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontdownloadqueue_CancelDownload(IDWriteFontDownloadQueue *iface)
 {
-    FIXME("%p stub!\n", iface);
-    return E_NOTIMPL;
+    TRACE("%p.\n", iface);
+    return S_OK;
 }
 
 static UINT64 WINAPI dwritefontdownloadqueue_GetGenerationCount(IDWriteFontDownloadQueue *iface)
 {
-    FIXME("%p stub!\n", iface);
-    return 0;
+    struct dwritefactory *factory = impl_from_IDWriteFontDownloadQueue(iface);
+    UINT64 generation;
+
+    TRACE("%p.\n", iface);
+
+    EnterCriticalSection(&factory->cs);
+    generation = factory->download_generation;
+    LeaveCriticalSection(&factory->cs);
+    return generation;
 }
 
 static const struct IDWriteFontDownloadQueueVtbl dwritefontdownloadqueue_vtbl =
