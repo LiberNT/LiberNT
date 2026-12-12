@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <errno.h>
 #include <process.h>
+#include <stdlib.h>
 
 typedef uintptr_t (__cdecl *BEGINTHREAD)(void (__cdecl *)(void *), unsigned, void *);
 typedef void (__cdecl *ENDTHREAD)(void);
@@ -16,7 +17,9 @@ typedef struct _BEGIN_ARGS
 {
     HANDLE Started;
     HANDLE Finish;
+    HANDLE Release;
     HANDLE Done;
+    HANDLE Trailing;
     int Input;
     int Seen;
     int Completed;
@@ -49,37 +52,182 @@ static void __cdecl ExplicitThread(void *Context)
 {
     BEGIN_ARGS *Args = (BEGIN_ARGS *)Context;
     Args->Seen = Args->Input;
+    SetEvent(Args->Started);
+    WaitForSingleObject(Args->Release, INFINITE);
     Args->Completed = 1;
     SetEvent(Args->Done);
     p_endthread();
     Args->Completed = 99;
-    SetEvent(Args->Started);
+    SetEvent(Args->Trailing);
 }
 
 static void CloseEvents(BEGIN_ARGS *Args)
 {
     CloseHandle(Args->Started);
     CloseHandle(Args->Finish);
+    CloseHandle(Args->Release);
     CloseHandle(Args->Done);
+    CloseHandle(Args->Trailing);
 }
 
-static void CreateEvents(BEGIN_ARGS *Args)
+static int CreateEvents(BEGIN_ARGS *Args)
 {
     Args->Started = CreateEventW(NULL, TRUE, FALSE, NULL);
     Args->Finish = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Args->Release = CreateEventW(NULL, TRUE, FALSE, NULL);
     Args->Done = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Args->Started != NULL && Args->Finish != NULL && Args->Done != NULL,
+    Args->Trailing = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Args->Started != NULL && Args->Finish != NULL && Args->Release != NULL &&
+       Args->Done != NULL && Args->Trailing != NULL,
        "event creation failed\n");
+    return Args->Started != NULL && Args->Finish != NULL && Args->Release != NULL &&
+           Args->Done != NULL && Args->Trailing != NULL;
+}
+
+static void ReleaseThread(BEGIN_ARGS *Args)
+{
+    if (Args->Finish)
+        SetEvent(Args->Finish);
+    if (Args->Release)
+        SetEvent(Args->Release);
+}
+
+static int JoinThread(HANDLE JoinHandle, const char *Name)
+{
+    DWORD WaitResult = WaitForSingleObject(JoinHandle, 5000);
+
+    ok(WaitResult == WAIT_OBJECT_0, "%s thread join wait %lu\n", Name, WaitResult);
+    return WaitResult == WAIT_OBJECT_0;
+}
+
+static void RetireFixture(BEGIN_ARGS *Args)
+{
+    CloseEvents(Args);
+    free(Args);
+}
+
+static int DuplicateThreadHandle(uintptr_t Handle, HANDLE *JoinHandle, const char *Name)
+{
+    BOOL Duplicated = DuplicateHandle(GetCurrentProcess(), (HANDLE)Handle,
+                                      GetCurrentProcess(), JoinHandle,
+                                      0, FALSE, DUPLICATE_SAME_ACCESS);
+
+    ok(Duplicated, "%s thread handle duplication failed\n", Name);
+    return Duplicated;
+}
+
+static void CheckImplicit(void)
+{
+    BEGIN_ARGS *Args = calloc(1, sizeof(*Args));
+    HANDLE JoinHandle = NULL;
+    uintptr_t Handle;
+    DWORD WaitResult;
+    int Error;
+
+    ok(Args != NULL, "implicit fixture allocation failed\n");
+    if (!Args)
+        return;
+    if (!CreateEvents(Args))
+    {
+        CloseEvents(Args);
+        free(Args);
+        return;
+    }
+    Args->Input = 1234;
+    errno = 7;
+    Handle = p_beginthread(ImplicitThread, 0, Args);
+    Error = errno;
+    ok(Handle != (uintptr_t)-1, "implicit create failed\n");
+    ok(Error == 7, "implicit create errno %d expected 7\n", Error);
+    if (Handle == (uintptr_t)-1)
+    {
+        CloseEvents(Args);
+        free(Args);
+        return;
+    }
+
+    WaitResult = WaitForSingleObject(Args->Started, 5000);
+    ok(WaitResult == WAIT_OBJECT_0, "implicit started wait %lu\n", WaitResult);
+    if (WaitResult != WAIT_OBJECT_0 || !DuplicateThreadHandle(Handle, &JoinHandle, "implicit"))
+    {
+        ReleaseThread(Args);
+        if (JoinHandle)
+            CloseHandle(JoinHandle);
+        return;
+    }
+
+    ok(GetThreadId((HANDLE)Handle) != 0, "implicit thread id is zero\n");
+    SetEvent(Args->Finish);
+    WaitResult = WaitForSingleObject(Args->Done, 5000);
+    ok(WaitResult == WAIT_OBJECT_0, "implicit done wait %lu\n", WaitResult);
+    if (JoinThread(JoinHandle, "implicit"))
+    {
+        ok(Args->Seen == 1234, "implicit argument %d expected 1234\n", Args->Seen);
+        ok(Args->Completed == 1, "implicit completed %d expected 1\n", Args->Completed);
+        RetireFixture(Args);
+    }
+    CloseHandle(JoinHandle);
+}
+
+static void CheckExplicit(void)
+{
+    BEGIN_ARGS *Args = calloc(1, sizeof(*Args));
+    HANDLE JoinHandle = NULL;
+    uintptr_t Handle;
+    DWORD WaitResult;
+    int Error;
+
+    ok(Args != NULL, "explicit fixture allocation failed\n");
+    if (!Args)
+        return;
+    if (!CreateEvents(Args))
+    {
+        CloseEvents(Args);
+        free(Args);
+        return;
+    }
+    Args->Input = 4321;
+    errno = 7;
+    Handle = p_beginthread(ExplicitThread, 0, Args);
+    Error = errno;
+    ok(Handle != (uintptr_t)-1, "explicit create failed\n");
+    ok(Error == 7, "explicit create errno %d expected 7\n", Error);
+    if (Handle == (uintptr_t)-1)
+    {
+        CloseEvents(Args);
+        free(Args);
+        return;
+    }
+
+    WaitResult = WaitForSingleObject(Args->Started, 5000);
+    ok(WaitResult == WAIT_OBJECT_0, "explicit started wait %lu\n", WaitResult);
+    if (WaitResult != WAIT_OBJECT_0 || !DuplicateThreadHandle(Handle, &JoinHandle, "explicit"))
+    {
+        ReleaseThread(Args);
+        if (JoinHandle)
+            CloseHandle(JoinHandle);
+        return;
+    }
+
+    SetEvent(Args->Release);
+    WaitResult = WaitForSingleObject(Args->Done, 5000);
+    ok(WaitResult == WAIT_OBJECT_0, "explicit done wait %lu\n", WaitResult);
+    if (JoinThread(JoinHandle, "explicit"))
+    {
+        ok(Args->Seen == 4321, "explicit argument %d expected 4321\n", Args->Seen);
+        ok(Args->Completed == 1, "explicit end returned to procedure\n");
+        ok(WaitForSingleObject(Args->Trailing, 0) == WAIT_TIMEOUT,
+           "explicit end executed trailing statements\n");
+        RetireFixture(Args);
+    }
+    CloseHandle(JoinHandle);
 }
 
 START_TEST(thread_begin)
 {
     HMODULE Ucrt = GetModuleHandleA(TEST_DLL_NAME);
     _invalid_parameter_handler OldHandler;
-    BEGIN_ARGS Args;
     uintptr_t Handle;
-    DWORD WaitResult;
-    DWORD ThreadId;
     int Error;
 
     p_beginthread = (BEGINTHREAD)GetProcAddress(Ucrt, "_beginthread");
@@ -89,47 +237,8 @@ START_TEST(thread_begin)
     if (!p_beginthread || !p_endthread)
         return;
 
-    memset(&Args, 0, sizeof(Args));
-    CreateEvents(&Args);
-    Args.Input = 1234;
-    errno = 7;
-    Handle = p_beginthread(ImplicitThread, 0, &Args);
-    Error = errno;
-    ok(Handle != (uintptr_t)-1, "implicit create failed\n");
-    ok(Error == 7, "implicit create errno %d expected 7\n", Error);
-    if (Handle != (uintptr_t)-1)
-    {
-        WaitResult = WaitForSingleObject(Args.Started, 5000);
-        ok(WaitResult == WAIT_OBJECT_0, "implicit started wait %lu\n", WaitResult);
-        ThreadId = GetThreadId((HANDLE)Handle);
-        ok(ThreadId != 0, "implicit thread id is zero\n");
-        ok(Args.Seen == 1234, "implicit argument %d expected 1234\n", Args.Seen);
-        SetEvent(Args.Finish);
-        WaitResult = WaitForSingleObject(Args.Done, 5000);
-        ok(WaitResult == WAIT_OBJECT_0, "implicit done wait %lu\n", WaitResult);
-        ok(Args.Completed == 1, "implicit completed %d expected 1\n", Args.Completed);
-    }
-    CloseEvents(&Args);
-
-    memset(&Args, 0, sizeof(Args));
-    CreateEvents(&Args);
-    Args.Input = 4321;
-    errno = 7;
-    Handle = p_beginthread(ExplicitThread, 0, &Args);
-    Error = errno;
-    ok(Handle != (uintptr_t)-1, "explicit create failed\n");
-    ok(Error == 7, "explicit create errno %d expected 7\n", Error);
-    if (Handle != (uintptr_t)-1)
-    {
-        WaitResult = WaitForSingleObject(Args.Done, 5000);
-        ok(WaitResult == WAIT_OBJECT_0, "explicit done wait %lu\n", WaitResult);
-        ok(Args.Seen == 4321, "explicit argument %d expected 4321\n", Args.Seen);
-        Sleep(20);
-        ok(Args.Completed == 1, "explicit end returned to procedure\n");
-        ok(WaitForSingleObject(Args.Started, 0) == WAIT_TIMEOUT,
-           "explicit end executed trailing statements\n");
-    }
-    CloseEvents(&Args);
+    CheckImplicit();
+    CheckExplicit();
 
     OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
     errno = 7;
