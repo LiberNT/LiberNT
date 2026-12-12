@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <mbstring.h>
+#include "mbstring_locale_testlib.h"
 
 static const unsigned char Strings[][8] =
 {
@@ -45,14 +46,24 @@ static void TestLengths(const char *LocaleLabel)
 
 START_TEST(mbstring_plainlength)
 {
-    const char *LocaleName;
+    char *SavedLocale = SaveCTypeLocale();
+    int CLocaleSet;
+    int JapaneseLocaleSet;
 
-    LocaleName = setlocale(LC_CTYPE, "C");
-    ok(LocaleName != NULL, "C locale is unavailable\n");
-    TestLengths("C");
-    LocaleName = setlocale(LC_CTYPE, ".932");
-    ok(LocaleName != NULL, "CP932 locale is unavailable\n");
-    TestLengths("CP932");
-    LocaleName = setlocale(LC_CTYPE, "C");
-    ok(LocaleName != NULL, "C locale restore failed\n");
+    ok(SavedLocale != NULL, "failed to save the incoming LC_CTYPE locale\n");
+    if (SavedLocale)
+    {
+        CLocaleSet = setlocale(LC_CTYPE, "C") != NULL;
+        ok(CLocaleSet, "C locale is unavailable\n");
+        if (CLocaleSet)
+            TestLengths("C");
+
+        JapaneseLocaleSet = setlocale(LC_CTYPE, ".932") != NULL;
+        ok(JapaneseLocaleSet, "CP932 locale is unavailable\n");
+        if (JapaneseLocaleSet)
+            TestLengths("CP932");
+
+        ok(RestoreCTypeLocale(SavedLocale), "incoming LC_CTYPE locale restoration failed\n");
+        free(SavedLocale);
+    }
 }

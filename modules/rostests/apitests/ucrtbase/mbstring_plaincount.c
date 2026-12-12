@@ -10,6 +10,7 @@
 #include <locale.h>
 #include <mbctype.h>
 #include <mbstring.h>
+#include "mbstring_locale_testlib.h"
 
 static const unsigned char Strings[][12] =
 {
@@ -122,32 +123,50 @@ static const PCT_ROW Rows[] =
 
 START_TEST(mbstring_plaincount)
 {
-    const char *LocaleName;
+    char *SavedLocale = SaveCTypeLocale();
+    int OriginalMbcp = _getmbcp();
+    int LocaleSet = 0;
+    int MbcpSet = 0;
+    int MbcpRestored = 1;
     int i;
 
-    LocaleName = setlocale(LC_CTYPE, "Japanese_Japan.932");
-    ok(LocaleName != NULL, "Japanese locale is unavailable\n");
-    ok(_getmbcp() == 0, "_getmbcp returned %d\n", _getmbcp());
-    ok(_ismbblead(0x82) == 0, "plain lead classification changed\n");
-    for (i = 0; i < (int)(sizeof(Rows) / sizeof(Rows[0])); ++i)
+    ok(SavedLocale != NULL, "failed to save the incoming LC_CTYPE locale\n");
+    if (SavedLocale)
     {
-        const unsigned char *String;
-        size_t ByteCount;
-        size_t CharCount;
-        int ByteError;
-        int CharError;
+        LocaleSet = setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL;
+        ok(LocaleSet, "Japanese locale is unavailable\n");
+        MbcpSet = _setmbcp(0) == 0;
+        ok(MbcpSet, "single-byte multibyte code page selection failed\n");
+        if (LocaleSet && MbcpSet)
+        {
+            ok(_getmbcp() == 0, "_getmbcp returned %d\n", _getmbcp());
+            ok(_ismbblead(0x82) == 0, "plain lead classification changed\n");
+            for (i = 0; i < (int)(sizeof(Rows) / sizeof(Rows[0])); ++i)
+            {
+                const unsigned char *String;
+                size_t ByteCount;
+                size_t CharCount;
+                int ByteError;
+                int CharError;
 
-        String = Rows[i].IsNull ? NULL : Strings[Rows[i].String];
-        errno = 7;
-        ByteCount = _mbsnbcnt(String, Rows[i].Count);
-        ByteError = errno;
-        errno = 7;
-        CharCount = _mbsnccnt(String, Rows[i].Count);
-        CharError = errno;
-        ok(ByteCount == Rows[i].ByteCount, "row %d byte count %u expected %u\n", i, (unsigned int)ByteCount, (unsigned int)Rows[i].ByteCount);
-        ok(ByteError == Rows[i].ByteError, "row %d byte errno %d expected %d\n", i, ByteError, Rows[i].ByteError);
-        ok(CharCount == Rows[i].CharCount, "row %d char count %u expected %u\n", i, (unsigned int)CharCount, (unsigned int)Rows[i].CharCount);
-        ok(CharError == Rows[i].CharError, "row %d char errno %d expected %d\n", i, CharError, Rows[i].CharError);
+                String = Rows[i].IsNull ? NULL : Strings[Rows[i].String];
+                errno = 7;
+                ByteCount = _mbsnbcnt(String, Rows[i].Count);
+                ByteError = errno;
+                errno = 7;
+                CharCount = _mbsnccnt(String, Rows[i].Count);
+                CharError = errno;
+                ok(ByteCount == Rows[i].ByteCount, "row %d byte count %u expected %u\n", i, (unsigned int)ByteCount, (unsigned int)Rows[i].ByteCount);
+                ok(ByteError == Rows[i].ByteError, "row %d byte errno %d expected %d\n", i, ByteError, Rows[i].ByteError);
+                ok(CharCount == Rows[i].CharCount, "row %d char count %u expected %u\n", i, (unsigned int)CharCount, (unsigned int)Rows[i].CharCount);
+                ok(CharError == Rows[i].CharError, "row %d char errno %d expected %d\n", i, CharError, Rows[i].CharError);
+            }
+        }
+
+        ok(RestoreCTypeLocale(SavedLocale), "incoming LC_CTYPE locale restoration failed\n");
+        free(SavedLocale);
     }
-    setlocale(LC_CTYPE, "C");
+    if (MbcpSet)
+        MbcpRestored = _setmbcp(OriginalMbcp) == 0;
+    ok(MbcpRestored, "incoming multibyte code page restoration failed\n");
 }
