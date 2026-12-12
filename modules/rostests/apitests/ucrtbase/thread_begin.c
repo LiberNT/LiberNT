@@ -63,11 +63,16 @@ static void __cdecl ExplicitThread(void *Context)
 
 static void CloseEvents(BEGIN_ARGS *Args)
 {
-    CloseHandle(Args->Started);
-    CloseHandle(Args->Finish);
-    CloseHandle(Args->Release);
-    CloseHandle(Args->Done);
-    CloseHandle(Args->Trailing);
+    if (Args->Started)
+        CloseHandle(Args->Started);
+    if (Args->Finish)
+        CloseHandle(Args->Finish);
+    if (Args->Release)
+        CloseHandle(Args->Release);
+    if (Args->Done)
+        CloseHandle(Args->Done);
+    if (Args->Trailing)
+        CloseHandle(Args->Trailing);
 }
 
 static int CreateEvents(BEGIN_ARGS *Args)
@@ -146,13 +151,20 @@ static void CheckImplicit(void)
         return;
     }
 
-    WaitResult = WaitForSingleObject(Args->Started, 5000);
-    ok(WaitResult == WAIT_OBJECT_0, "implicit started wait %lu\n", WaitResult);
-    if (WaitResult != WAIT_OBJECT_0 || !DuplicateThreadHandle(Handle, &JoinHandle, "implicit"))
+    if (!DuplicateThreadHandle(Handle, &JoinHandle, "implicit"))
     {
         ReleaseThread(Args);
-        if (JoinHandle)
-            CloseHandle(JoinHandle);
+        return;
+    }
+
+    WaitResult = WaitForSingleObject(Args->Started, 5000);
+    ok(WaitResult == WAIT_OBJECT_0, "implicit started wait %lu\n", WaitResult);
+    if (WaitResult != WAIT_OBJECT_0)
+    {
+        ReleaseThread(Args);
+        if (JoinThread(JoinHandle, "implicit"))
+            RetireFixture(Args);
+        CloseHandle(JoinHandle);
         return;
     }
 
@@ -199,13 +211,20 @@ static void CheckExplicit(void)
         return;
     }
 
-    WaitResult = WaitForSingleObject(Args->Started, 5000);
-    ok(WaitResult == WAIT_OBJECT_0, "explicit started wait %lu\n", WaitResult);
-    if (WaitResult != WAIT_OBJECT_0 || !DuplicateThreadHandle(Handle, &JoinHandle, "explicit"))
+    if (!DuplicateThreadHandle(Handle, &JoinHandle, "explicit"))
     {
         ReleaseThread(Args);
-        if (JoinHandle)
-            CloseHandle(JoinHandle);
+        return;
+    }
+
+    WaitResult = WaitForSingleObject(Args->Started, 5000);
+    ok(WaitResult == WAIT_OBJECT_0, "explicit started wait %lu\n", WaitResult);
+    if (WaitResult != WAIT_OBJECT_0)
+    {
+        ReleaseThread(Args);
+        if (JoinThread(JoinHandle, "explicit"))
+            RetireFixture(Args);
+        CloseHandle(JoinHandle);
         return;
     }
 
