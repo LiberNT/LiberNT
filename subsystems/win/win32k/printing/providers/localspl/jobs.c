@@ -998,15 +998,40 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
         if (Command == JOB_CONTROL_SENT_TO_PRINTER)
         {
             // This indicates the end of the Print Job.
-
-            // Cancel the Job at the Print Processor.
-            if (pJob->hPrintProcessor)
-                pJob->pPrintProcessor->pfnControlPrintProcessor(pJob->hPrintProcessor, JOB_CONTROL_CANCEL);
-
             FreeJob(pJob);
 
             // TODO: All open handles associated with the job need to be invalidated.
             // This certainly needs handle tracking...
+        }
+        else if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
+        {
+            HANDLE hPrintProcessor;
+
+            /* Mark the job as deleted first: the printing thread checks this
+             * flag right after publishing its print processor handle, so a
+             * cancellation can never pass both checkpoints unnoticed. If the
+             * job is already being printed, signal its print processor; the
+             * copy loop then unwinds and the job is freed through the normal
+             * port completion path. A job that has not started printing yet
+             * is reclaimed by its printing thread at startup. */
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
+
+            hPrintProcessor = InterlockedCompareExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL, NULL);
+            if (hPrintProcessor)
+                pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, JOB_CONTROL_CANCEL);
+        }
+        else if (Command == JOB_CONTROL_PAUSE || Command == JOB_CONTROL_RESUME)
+        {
+            HANDLE hPrintProcessor;
+
+            if (Command == JOB_CONTROL_PAUSE)
+                InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
+            else
+                InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PAUSED);
+
+            hPrintProcessor = InterlockedCompareExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL, NULL);
+            if (hPrintProcessor)
+                pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, Command);
         }
         else
         {
@@ -1459,10 +1484,18 @@ FreeJob(PLOCAL_JOB pJob)
     DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
     DeleteElementSkiplist(&GlobalJobList, pJob);
 
-    // Try to delete the corresponding .SHD file.
+    /* Delete the spool artifacts of the job. Once the job object is gone they
+     * are orphaned for good: jobs that are merely waiting for an operator,
+     * such as jobs in the error state, are never freed. This also covers the
+     * cancellation paths, where the printing thread no longer reaches its own
+     * spool file deletion. */
     pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
     if (pwszSHDFile && GetJobFilePath(L"SHD", pJob->dwJobID, pwszSHDFile))
+    {
         DeleteFileW(pwszSHDFile);
+        wcscpy(wcsrchr(pwszSHDFile, L'.'), L".SPL");
+        DeleteFileW(pwszSHDFile);
+    }
 
     // Free memory for the mandatory fields.
     DllFreeSplMem(pJob->pDevMode);

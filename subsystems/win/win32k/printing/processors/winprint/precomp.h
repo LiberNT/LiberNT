@@ -32,6 +32,11 @@ typedef struct _WINPRINT_HANDLE
     PWSTR pwszDocumentName;
     PWSTR pwszOutputFile;
     PWSTR pwszPrinterPort;
+
+    /* Written by ControlPrintProcessor on the caller's thread, read by the
+     * copy loop of PrintRawJob on the printing thread. */
+    volatile LONG lCancelled;
+    volatile LONG lPaused;
 }
 WINPRINT_HANDLE, *PWINPRINT_HANDLE;
 
