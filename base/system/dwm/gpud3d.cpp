@@ -31,6 +31,7 @@
 #include "gpublurdamage.h"
 #include "gpuscenecache.h"
 #include "gpuquery.h"
+#include "compinfo.h"
 
 extern "C" {
 #include "presenttrace.h"
@@ -221,6 +222,7 @@ struct Compositor
     LONG Width, Height;
     char Renderer[160];
     LUID AdapterLuid;
+    BOOL Software;
     ID3D11Device *Device;
     ID3D11DeviceContext *Context;
     IDXGISwapChain1 *SwapChain;
@@ -415,7 +417,8 @@ BOOL Draw(Texture &Target,
           BOOL Blend = FALSE,
           BOOL Premultiplied = FALSE,
           ID3D11ShaderResourceView *Buttons = NULL,
-          ID3D11BlendState *BlendOverride = NULL)
+          ID3D11BlendState *BlendOverride = NULL,
+          BOOL Exact = FALSE)
 {
     if (Clip.left >= Clip.right || Clip.top >= Clip.bottom)
         return TRUE;
@@ -476,7 +479,7 @@ BOOL Draw(Texture &Target,
     State.Context->PSSetShader(State.PixelShaders[Program], NULL, 0);
     State.Context->VSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetConstantBuffers(0, 1, &Upload->Resource);
-    State.Context->PSSetSamplers(0, 1, &State.Sampler);
+    State.Context->PSSetSamplers(0, 1, Exact ? &State.VisualDraw.Point : &State.Sampler);
     if (Program == Visual)
     {
         State.Context->UpdateSubresource(State.VisualDraw.Constants, 0, NULL, &State.VisualData, 0, 0);
@@ -783,6 +786,29 @@ BOOL CreateShaders()
            Result(State.Device->CreateQuery(&Query, &State.ClientCopies), "CreateQuery client copies");
 }
 
+BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
+{
+    D3DKMT_OPENADAPTERFROMLUID Open = {};
+    Open.AdapterLuid = Luid;
+    if (D3DKMTOpenAdapterFromLuid(&Open) >= 0)
+    {
+        D3DKMT_ADAPTERTYPE Type = {};
+        D3DKMT_QUERYADAPTERINFO Query = {};
+        Query.hAdapter = Open.hAdapter;
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+        D3DKMT_CLOSEADAPTER Close = {};
+        Close.hAdapter = Open.hAdapter;
+        D3DKMTCloseAdapter(&Close);
+        if (Status >= 0)
+            return Type.SoftwareDevice != 0;
+    }
+    return (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+           (Desc.VendorId == 0x1414 && Desc.DeviceId == 0x008c);
+}
+
 BOOL HasNativeDriver(const LUID &Luid)
 {
     D3DKMT_OPENADAPTERFROMLUID Open = {};
@@ -994,6 +1020,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 WideCharToMultiByte(CP_UTF8, 0, Desc.Description, -1, State.Renderer, sizeof(State.Renderer), NULL, NULL);
                 State.Renderer[sizeof(State.Renderer) - 1] = 0;
                 State.AdapterLuid = Desc.AdapterLuid;
+                State.Software = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
                 IDXGIDevice1 *DxgiDevice = NULL;
                 if (SUCCEEDED(State.Device->QueryInterface(IID_IDXGIDevice1, (void **)&DxgiDevice)))
                 {
@@ -1879,6 +1906,12 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Premultiplied;
     /* An opaque layer without glass or colour key is its source unchanged. */
     Shader Program = !Blend && !Glass && !Frame && Data.Flags[3] == 0 ? Copy : Shader::Window;
+    ULONGLONG TexelsX = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceWidth : Window->DxWidth) :
+                        Program == Copy ? Window->BaseWidth : (ULONGLONG)Window->cx;
+    ULONGLONG TexelsY = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceHeight : Window->DxHeight) :
+                        Program == Copy ? Window->BaseHeight : (ULONGLONG)Window->cy;
+    BOOL Exact = !Glass && !(Window->BlurFlags & DWM_BLUR_ENABLE) && Width > 0 && Height > 0 &&
+                 TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
     return Draw(State.Canvas,
                 Program,
                 ClipDraw(Bounds),
@@ -1887,7 +1920,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                 Blur ? Blur->Result.View : NULL,
                 Blend,
                 Premultiplied,
-                Buttons);
+                Buttons,
+                NULL,
+                Exact);
 }
 
 BOOL DrawReplaced(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
@@ -1922,6 +1957,16 @@ BOOL DrawReplaced(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
     return DrawLayer(&Old, NULL, FALSE, OriginX, OriginY, &Source->Image, &Limit);
 }
 } // namespace
+
+static void PublishCompositionInfo(void)
+{
+    WCHAR Renderer[ARRAYSIZE(State.Renderer)];
+    if (!MultiByteToWideChar(CP_UTF8, 0, State.Renderer, -1, Renderer, ARRAYSIZE(Renderer)))
+        Renderer[0] = 0;
+    Renderer[ARRAYSIZE(Renderer) - 1] = 0;
+    DwmPublishCompositionInfo(HKEY_CURRENT_USER, Renderer, (DWORD)State.Device->GetFeatureLevel(), State.Software,
+                              State.AdapterLuid);
+}
 
 BOOL
 DwmD3dInitialize(LONG Width, LONG Height)
@@ -1995,6 +2040,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
     OutputDebugStringA(Message);
+    PublishCompositionInfo();
     return TRUE;
 }
 
@@ -2004,6 +2050,8 @@ const char *DwmD3dRendererName(void) { return State.Active ? State.Renderer : NU
 void
 DwmD3dShutdown(void)
 {
+    if (State.Active)
+        DwmRemoveCompositionInfo(HKEY_CURRENT_USER);
     if (State.TraceProvider)
         DwmPresentTraceSetIcd(NULL);
     if (State.Context != NULL)
@@ -2118,6 +2166,7 @@ DwmD3dResize(LONG Width, LONG Height)
         HWND Window;
         char Renderer[sizeof(State.Renderer)];
         LUID AdapterLuid;
+        BOOL Software;
         ID3D11Device *Device;
         ID3D11DeviceContext *Context;
         IDXGISwapChain1 *SwapChain;
@@ -2138,6 +2187,7 @@ DwmD3dResize(LONG Width, LONG Height)
     Kept.Window = State.Window;
     CopyMemory(Kept.Renderer, State.Renderer, sizeof(Kept.Renderer));
     Kept.AdapterLuid = State.AdapterLuid;
+    Kept.Software = State.Software;
     Kept.Device = State.Device;
     Kept.Context = State.Context;
     Kept.SwapChain = State.SwapChain;
@@ -2162,6 +2212,7 @@ DwmD3dResize(LONG Width, LONG Height)
     State.Window = Kept.Window;
     CopyMemory(State.Renderer, Kept.Renderer, sizeof(State.Renderer));
     State.AdapterLuid = Kept.AdapterLuid;
+    State.Software = Kept.Software;
     State.Device = Kept.Device;
     State.Context = Kept.Context;
     State.SwapChain = Kept.SwapChain;
@@ -2597,7 +2648,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
         if (!Success)
             return FALSE;
     }
-    return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View);
+    return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View, NULL, FALSE, FALSE, NULL, NULL, TRUE);
 }
 
 static BOOL
