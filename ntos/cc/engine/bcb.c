@@ -592,6 +592,47 @@ CcBcbRetireWritten(
     }
 }
 
+VOID
+CcBcbDiscard(
+    _Inout_ PCC_MAP Map)
+{
+    LIST_ENTRY Retired;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+    KIRQL OldIrql;
+
+    CC_ASSERT(CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0);
+    InitializeListHead(&Retired);
+    CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+
+    for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Next)
+    {
+        PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+        Next = Entry->Flink;
+        CC_ASSERT(Bcb->Map == Map && Bcb->ReferenceCount >= 0);
+        CC_ASSERT(Bcb->ReferenceCount != 0 || Bcb->Dirty);
+        CC_ASSERT(Bcb->PinCount <= (ULONG)Bcb->ReferenceCount);
+        if (Bcb->ReferenceCount != 0)
+            continue;
+
+        Bcb->Dirty = FALSE;
+        Bcb->OldestLsn = 0;
+        Bcb->NewestLsn = 0;
+        CcBcbUnlink(Map, Bcb);
+        InsertTailList(&Retired, Entry);
+    }
+
+    CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+
+    while (!IsListEmpty(&Retired))
+    {
+        Entry = Retired.Flink;
+        RemoveEntryList(Entry);
+        CcBcbDestroy(CONTAINING_RECORD(Entry, CC_BCB, Link));
+    }
+}
+
 BOOLEAN
 CcBcbRangeBusy(
     _Inout_ PCC_MAP Map,
