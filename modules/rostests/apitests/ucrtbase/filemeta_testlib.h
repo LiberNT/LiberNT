@@ -23,34 +23,55 @@ static char FileMetaRunDirectory[MAX_PATH];
 static char FileMetaOriginalDirectory[MAX_PATH];
 static int FileMetaInside;
 
-static void FileMetaRemoveTree(const char *Path, int Depth)
+static void FileMetaRemoveFile(const char *Path)
 {
-    char Pattern[MAX_PATH];
-    char Child[MAX_PATH];
-    WIN32_FIND_DATAA Data;
-    HANDLE Handle;
-    int Count = 0;
+    DWORD Attributes = GetFileAttributesA(Path);
+    int Removed;
+    DWORD Error;
 
-    if (Depth > 4)
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
         return;
-    snprintf(Pattern, sizeof(Pattern), "%s\\*", Path);
-    Handle = FindFirstFileA(Pattern, &Data);
-    if (Handle != INVALID_HANDLE_VALUE)
+    SetFileAttributesA(Path, FILE_ATTRIBUTE_NORMAL);
+    Removed = DeleteFileA(Path) != 0;
+    Error = GetLastError();
+    ok(Removed, "fixture file %s removal failed with error %lu\n", Path, Error);
+}
+
+static void FileMetaRemoveDirectory(const char *Path)
+{
+    DWORD Attributes = GetFileAttributesA(Path);
+    int Removed;
+    DWORD Error;
+
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+        return;
+    SetFileAttributesA(Path, FILE_ATTRIBUTE_NORMAL);
+    Removed = RemoveDirectoryA(Path) != 0;
+    Error = GetLastError();
+    ok(Removed, "fixture directory %s removal failed with error %lu\n", Path, Error);
+}
+
+static void FileMetaRemoveKnownFixtures(void)
+{
+    static const char *Files[] =
     {
-        do
-        {
-            if (!strcmp(Data.cFileName, ".") || !strcmp(Data.cFileName, ".."))
-                continue;
-            snprintf(Child, sizeof(Child), "%s\\%s", Path, Data.cFileName);
-            SetFileAttributesA(Child, FILE_ATTRIBUTE_NORMAL);
-            if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                FileMetaRemoveTree(Child, Depth + 1);
-            else
-                DeleteFileA(Child);
-        } while (++Count < 100 && FindNextFileA(Handle, &Data));
-        FindClose(Handle);
+        "fmaccess-file.tmp",
+        "fmaccess-wide.tmp",
+        "fmchmod-file.tmp",
+        "fmchmod-wide.tmp",
+        "fmfstat-file.tmp",
+        "fmstat-file.tmp",
+    };
+    char Path[MAX_PATH];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(Files); ++i)
+    {
+        snprintf(Path, sizeof(Path), "%s\\%s", FileMetaRunDirectory, Files[i]);
+        FileMetaRemoveFile(Path);
     }
-    RemoveDirectoryA(Path);
+    snprintf(Path, sizeof(Path), "%s\\fmstat-dir", FileMetaRunDirectory);
+    FileMetaRemoveDirectory(Path);
 }
 
 static int FileMetaEnter(void)
@@ -86,11 +107,17 @@ static int FileMetaEnter(void)
 
 static void FileMetaLeave(void)
 {
+    int Restored;
+
     if (!FileMetaInside)
         return;
-    _chdir(FileMetaOriginalDirectory);
-    FileMetaRemoveTree(FileMetaRunDirectory, 0);
+    Restored = _chdir(FileMetaOriginalDirectory) == 0;
+    ok(Restored, "original working directory restoration failed with errno %d\n", errno);
+    if (!Restored)
+        return;
     FileMetaInside = 0;
+    FileMetaRemoveKnownFixtures();
+    FileMetaRemoveDirectory(FileMetaRunDirectory);
 }
 
 #endif
