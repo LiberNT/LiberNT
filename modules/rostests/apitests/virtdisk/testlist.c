@@ -13,6 +13,7 @@ extern void func_VhdForeign(void);
 extern void func_VhdLog(void);
 extern void func_VhdMount(void);
 extern void func_VhdScsi(void);
+extern void func_UdfBridge(void);
 extern void func_UdfMount(void);
 extern void func_VdiskDiskpart(void);
 extern void func_VirtDiskApi(void);
@@ -33,6 +34,7 @@ const struct test winetest_testlist[] =
     { "VhdLog", func_VhdLog },
     { "VhdMount", func_VhdMount },
     { "VhdScsi", func_VhdScsi },
+    { "UdfBridge", func_UdfBridge },
     { "UdfMount", func_UdfMount },
     { "VdiskDiskpart", func_VdiskDiskpart },
     { "VirtDiskApi", func_VirtDiskApi },
