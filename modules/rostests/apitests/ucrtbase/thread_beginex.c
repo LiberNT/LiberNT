@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <errno.h>
 #include <process.h>
+#include <stdlib.h>
 
 typedef uintptr_t (__cdecl *BEGINTHREADEX)(void *, unsigned, unsigned (__stdcall *)(void *), void *, unsigned, unsigned *);
 typedef void (__cdecl *ENDTHREADEX)(unsigned);
@@ -46,7 +47,7 @@ START_TEST(thread_beginex)
 {
     HMODULE Ucrt = GetModuleHandleA(TEST_DLL_NAME);
     _invalid_parameter_handler OldHandler;
-    BEGINEX_ARGS Args;
+    BEGINEX_ARGS *Args;
     uintptr_t HandleValue;
     HANDLE Handle;
     DWORD WaitResult;
@@ -61,10 +62,13 @@ START_TEST(thread_beginex)
     if (!p_beginthreadex || !p_endthreadex)
         return;
 
-    memset(&Args, 0, sizeof(Args));
-    Args.Input = 2468;
+    Args = calloc(1, sizeof(*Args));
+    ok(Args != NULL, "worker state allocation failed\n");
+    if (!Args)
+        return;
+    Args->Input = 2468;
     errno = 7;
-    HandleValue = p_beginthreadex(NULL, 0, ExplicitExitThread, &Args, 0, &ThreadId);
+    HandleValue = p_beginthreadex(NULL, 0, ExplicitExitThread, Args, 0, &ThreadId);
     Error = errno;
     Handle = (HANDLE)HandleValue;
     ok(Handle != NULL, "create failed\n");
@@ -75,11 +79,19 @@ START_TEST(thread_beginex)
         ok(GetThreadId(Handle) == ThreadId, "handle thread id %lu expected %u\n", GetThreadId(Handle), ThreadId);
         WaitResult = WaitForSingleObject(Handle, 5000);
         ok(WaitResult == WAIT_OBJECT_0, "wait result %lu\n", WaitResult);
-        ok(GetExitCodeThread(Handle, &ExitCode) && ExitCode == 55,
-           "exit code %lu expected 55\n", ExitCode);
-        ok(Args.Seen == 2468, "argument %d expected 2468\n", Args.Seen);
-        ok(Args.Completed == 1, "endthreadex returned to procedure\n");
+        if (WaitResult == WAIT_OBJECT_0)
+        {
+            ok(GetExitCodeThread(Handle, &ExitCode) && ExitCode == 55,
+               "exit code %lu expected 55\n", ExitCode);
+            ok(Args->Seen == 2468, "argument %d expected 2468\n", Args->Seen);
+            ok(Args->Completed == 1, "endthreadex returned to procedure\n");
+            free(Args);
+        }
         ok(CloseHandle(Handle), "close handle failed\n");
+    }
+    else
+    {
+        free(Args);
     }
 
     OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
