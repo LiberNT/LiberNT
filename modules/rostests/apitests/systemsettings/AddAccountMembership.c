@@ -239,6 +239,8 @@ START_TEST(AddAccountMembership)
     for (i = 0; i < 100 && IsWindow(Search.Dialog); i++)
         Sleep(100);
     ok(!IsWindow(Search.Dialog), "the Add account dialog did not close\n");
+    /* The page adds the account on its window's thread: this returns once that thread takes messages again */
+    SendMessageW(FindWindowW(L"LiberNTSettingsWindow", NULL), WM_NULL, 0, 0);
 
     Search.Dialog = NULL;
     EnumWindows(FindDialog, (LPARAM)&Search);
