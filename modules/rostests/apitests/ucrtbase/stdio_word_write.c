@@ -57,7 +57,7 @@ START_TEST(stdio_word_write)
         ok(feof(Stream) == 0, "row %u eof after write %d\n", Index, feof(Stream));
         ok(ferror(Stream) == 0, "row %u error after write %d\n", Index, ferror(Stream));
 
-        FixtureReady = Result == Rows[Index].Value;
+        FixtureReady = Result == Rows[Index].Value && ferror(Stream) == 0;
         if (FixtureReady)
         {
             FixtureReady = fflush(Stream) == 0;
@@ -72,8 +72,11 @@ START_TEST(stdio_word_write)
         {
             ReadCount = fread(Actual, 1, sizeof(Actual), Stream);
             ok(ReadCount == sizeof(Actual), "row %u read count %lu expected 4\n", Index, (unsigned long)ReadCount);
-            for (Byte = 0; Byte < 4; ++Byte)
-                ok(Actual[Byte] == Rows[Index].Bytes[Byte], "row %u byte %u %u expected %u\n", Index, Byte, Actual[Byte], Rows[Index].Bytes[Byte]);
+            if (ReadCount == sizeof(Actual))
+            {
+                for (Byte = 0; Byte < 4; ++Byte)
+                    ok(Actual[Byte] == Rows[Index].Bytes[Byte], "row %u byte %u %u expected %u\n", Index, Byte, Actual[Byte], Rows[Index].Bytes[Byte]);
+            }
         }
 
         CloseResult = fclose(Stream);
