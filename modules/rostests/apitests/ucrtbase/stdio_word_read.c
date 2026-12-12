@@ -32,8 +32,22 @@ static FILE *MakeFile(const unsigned char *Bytes, size_t Size)
     ok(Stream != NULL, "tmpfile failed\n");
     if (!Stream)
         return NULL;
-    ok(fwrite(Bytes, 1, Size, Stream) == Size, "input write failed\n");
-    ok(fseek(Stream, 0, SEEK_SET) == 0, "input rewind failed\n");
+    size_t Written = fwrite(Bytes, 1, Size, Stream);
+    int SeekResult;
+
+    ok(Written == Size, "input write failed\n");
+    if (Written != Size)
+    {
+        fclose(Stream);
+        return NULL;
+    }
+    SeekResult = fseek(Stream, 0, SEEK_SET);
+    ok(SeekResult == 0, "input rewind failed\n");
+    if (SeekResult != 0)
+    {
+        fclose(Stream);
+        return NULL;
+    }
     return Stream;
 }
 
