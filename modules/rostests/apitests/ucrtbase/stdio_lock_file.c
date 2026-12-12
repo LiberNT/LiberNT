@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <wchar.h>
 #include <windows.h>
 
 typedef struct _LOCK_THREAD_DATA
@@ -33,6 +34,7 @@ typedef struct _LOCK_THREAD_DATA
 
 static const char ExpectedChildTrace[] =
     "child-start\n"
+    "sentinel:1\n"
     "tmpfile:ok\n"
     "fixture:ok\n"
     "events:ok\n"
@@ -63,6 +65,72 @@ static void ResetState(void)
     _set_doserrno(7);
 }
 
+typedef struct _SAVED_ENVIRONMENT_VARIABLE
+{
+    wchar_t *Value;
+    DWORD Length;
+    int Exists;
+} SAVED_ENVIRONMENT_VARIABLE;
+
+static const wchar_t SentinelName[] = L"UCRTBASE_LOCKFILE_SENTINEL";
+static const wchar_t SentinelValue[] = L"euro-\x20ac";
+
+static int SaveEnvironmentVariable(const wchar_t *Name, SAVED_ENVIRONMENT_VARIABLE *Saved)
+{
+    DWORD Capacity = 64;
+    DWORD Copied;
+
+    memset(Saved, 0, sizeof(*Saved));
+    for (;;)
+    {
+        wchar_t *Buffer = malloc(Capacity * sizeof(wchar_t));
+
+        if (!Buffer)
+            return 0;
+        SetLastError(0);
+        Copied = GetEnvironmentVariableW(Name, Buffer, Capacity);
+        if (Copied == 0)
+        {
+            if (GetLastError() == ERROR_ENVVAR_NOT_FOUND)
+            {
+                free(Buffer);
+                return 1;
+            }
+            if (GetLastError() == ERROR_SUCCESS)
+            {
+                Buffer[0] = L'\0';
+                Saved->Value = Buffer;
+                Saved->Exists = 1;
+                return 1;
+            }
+            free(Buffer);
+            return 0;
+        }
+        if (Copied < Capacity)
+        {
+            Saved->Value = Buffer;
+            Saved->Length = Copied;
+            Saved->Exists = 1;
+            return 1;
+        }
+        free(Buffer);
+        Capacity = Copied + 1;
+    }
+}
+
+static int RestoreEnvironmentVariable(const wchar_t *Name, SAVED_ENVIRONMENT_VARIABLE *Saved)
+{
+    int Ok;
+
+    if (Saved->Exists)
+        Ok = SetEnvironmentVariableW(Name, Saved->Value);
+    else
+        Ok = SetEnvironmentVariableW(Name, NULL);
+    free(Saved->Value);
+    memset(Saved, 0, sizeof(*Saved));
+    return Ok;
+}
+
 static void WriteTrace(int TraceFd, const char *Text)
 {
     if (TraceFd >= 0)
@@ -85,48 +153,56 @@ static void TraceFormat(int TraceFd, const char *Format, ...)
     _write(TraceFd, Text, (unsigned int)Length);
 }
 
-static char *BuildChildEnvironment(const char *TracePath)
+static wchar_t *BuildChildEnvironment(const char *TracePath)
 {
-    static const char TracePrefix[] = "UCRTBASE_LOCKFILE_TRACE=";
-    char *Original;
-    char *Block = NULL;
-    const char *Cursor;
+    static const wchar_t TracePrefix[] = L"UCRTBASE_LOCKFILE_TRACE=";
+    const size_t TracePrefixLength = sizeof(TracePrefix) / sizeof(TracePrefix[0]) - 1;
+    wchar_t *Original;
+    wchar_t *Block = NULL;
+    const wchar_t *Cursor;
     size_t Total = 1;
     size_t Offset = 0;
     size_t Length;
+    int PathChars;
 
-    Original = GetEnvironmentStringsA();
+    Original = GetEnvironmentStringsW();
     if (!Original)
         return NULL;
 
-    for (Cursor = Original; *Cursor; Cursor += strlen(Cursor) + 1)
+    PathChars = MultiByteToWideChar(CP_ACP, 0, TracePath, -1, NULL, 0);
+    if (PathChars <= 0)
     {
-        if (_strnicmp(Cursor, TracePrefix, sizeof(TracePrefix) - 1) != 0)
-            Total += strlen(Cursor) + 1;
+        FreeEnvironmentStringsW(Original);
+        return NULL;
     }
-    Total += sizeof(TracePrefix) - 1 + strlen(TracePath) + 1;
 
-    Block = malloc(Total);
+    for (Cursor = Original; *Cursor; Cursor += wcslen(Cursor) + 1)
+    {
+        if (_wcsnicmp(Cursor, TracePrefix, TracePrefixLength) != 0)
+            Total += wcslen(Cursor) + 1;
+    }
+    Total += TracePrefixLength + (size_t)PathChars;
+
+    Block = malloc(Total * sizeof(*Block));
     if (Block)
     {
-        for (Cursor = Original; *Cursor; Cursor += strlen(Cursor) + 1)
+        for (Cursor = Original; *Cursor; Cursor += wcslen(Cursor) + 1)
         {
-            if (_strnicmp(Cursor, TracePrefix, sizeof(TracePrefix) - 1) != 0)
+            if (_wcsnicmp(Cursor, TracePrefix, TracePrefixLength) != 0)
             {
-                Length = strlen(Cursor) + 1;
-                memcpy(Block + Offset, Cursor, Length);
+                Length = wcslen(Cursor) + 1;
+                memcpy(Block + Offset, Cursor, Length * sizeof(*Block));
                 Offset += Length;
             }
         }
-        memcpy(Block + Offset, TracePrefix, sizeof(TracePrefix) - 1);
-        Offset += sizeof(TracePrefix) - 1;
-        Length = strlen(TracePath) + 1;
-        memcpy(Block + Offset, TracePath, Length);
-        Offset += Length;
-        Block[Offset] = '\0';
+        memcpy(Block + Offset, TracePrefix, TracePrefixLength * sizeof(*Block));
+        Offset += TracePrefixLength;
+        MultiByteToWideChar(CP_ACP, 0, TracePath, -1, Block + Offset, PathChars);
+        Offset += (size_t)PathChars;
+        Block[Offset] = L'\0';
     }
 
-    FreeEnvironmentStringsA(Original);
+    FreeEnvironmentStringsW(Original);
     return Block;
 }
 
@@ -186,7 +262,13 @@ static void RunLockFileChild(const char *TracePath)
 
     if (TraceFd < 0)
         return;
-    WriteTrace(TraceFd, "child-start\n");
+    {
+        const wchar_t *Sentinel = _wgetenv(SentinelName);
+
+        WriteTrace(TraceFd, "child-start\n");
+        TraceFormat(TraceFd, "sentinel:%d\n",
+                    Sentinel != NULL && wcscmp(Sentinel, SentinelValue) == 0 ? 1 : 0);
+    }
 
     Stream = tmpfile();
     TraceFormat(TraceFd, "tmpfile:%s\n", Stream != NULL ? "ok" : "null");
@@ -328,7 +410,7 @@ static void RunLockFileCase(void)
     char ExePath[MAX_PATH];
     char CommandLine[MAX_PATH * 2];
     char TracePath[MAX_PATH];
-    char *ChildEnvironment;
+    wchar_t *ChildEnvironment;
     char Trace[4096] = { 0 };
     STARTUPINFOA Startup;
     PROCESS_INFORMATION Process;
@@ -342,6 +424,7 @@ static void RunLockFileCase(void)
     int TraceLength;
     int ChildFailed = TRUE;
     BOOL Created;
+    SAVED_ENVIRONMENT_VARIABLE SentinelSave;
 
     Length = GetModuleFileNameA(NULL, ExePath, ARRAY_SIZE(ExePath));
     ok(Length != 0 && Length < ARRAY_SIZE(ExePath),
@@ -394,7 +477,24 @@ static void RunLockFileCase(void)
     Startup.hStdError = NullHandle;
     memset(&Process, 0, sizeof(Process));
     snprintf(CommandLine, sizeof(CommandLine), "\"%s\" stdio_lock_file_child", ExePath);
+    if (!SaveEnvironmentVariable(SentinelName, &SentinelSave))
+    {
+        ok(FALSE, "lock child: sentinel environment save failed\n");
+        CloseHandle(NullHandle);
+        _unlink(TracePath);
+        return;
+    }
+    if (!SetEnvironmentVariableW(SentinelName, SentinelValue))
+    {
+        ok(FALSE, "lock child: sentinel environment setup failed\n");
+        RestoreEnvironmentVariable(SentinelName, &SentinelSave);
+        CloseHandle(NullHandle);
+        _unlink(TracePath);
+        return;
+    }
     ChildEnvironment = BuildChildEnvironment(TracePath);
+    if (!RestoreEnvironmentVariable(SentinelName, &SentinelSave))
+        ok(FALSE, "lock child: sentinel environment restore failed\n");
     ok(ChildEnvironment != NULL, "lock child: environment block creation failed\n");
     if (!ChildEnvironment)
     {
@@ -402,7 +502,7 @@ static void RunLockFileCase(void)
         _unlink(TracePath);
         return;
     }
-    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, ChildEnvironment, NULL, &Startup, &Process);
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, ChildEnvironment, NULL, &Startup, &Process);
     free(ChildEnvironment);
     CloseHandle(NullHandle);
     ok(Created, "lock child: CreateProcess failed\n");
