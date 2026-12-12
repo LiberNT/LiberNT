@@ -972,7 +972,7 @@ static BOOL AttachPermanent(PWSTR Path)
 {
     HANDLE Handle;
     ULONG Size;
-    DWORD Error;
+    DWORD Error, Detach;
 
     Error = OpenIso(IsoPath, VIRTUAL_DISK_ACCESS_READ, &Handle);
     if (Error != ERROR_SUCCESS)
@@ -984,7 +984,10 @@ static BOOL AttachPermanent(PWSTR Path)
         memset(Path, 0, Size);
         Error = pGetVirtualDiskPhysicalPath(Handle, &Size, Path);
         if (Error != ERROR_SUCCESS)
-            pDetachVirtualDisk(Handle, DETACH_VIRTUAL_DISK_FLAG_NONE, 0);
+        {
+            Detach = pDetachVirtualDisk(Handle, DETACH_VIRTUAL_DISK_FLAG_NONE, 0);
+            ok(Detach == ERROR_SUCCESS, "%ls stays attached, detach error %lu\n", IsoPath, Detach);
+        }
     }
     CloseHandle(Handle);
     return Error == ERROR_SUCCESS;
