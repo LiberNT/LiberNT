@@ -43,6 +43,7 @@ list(APPEND SOURCE
     TreeViewItemRect.c
     TreeViewLabelEdit.c
     testlist.c
+    ThemeChangeColors.c
     themestate.c
     toolbar.c
     ToolbarExtras.c
