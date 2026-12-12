@@ -37,6 +37,7 @@ START_TEST(stdio_word_write)
         int Result;
         int Error;
         int CloseResult;
+        int FixtureReady;
         unsigned int Byte;
 
         errno = 7;
@@ -56,12 +57,24 @@ START_TEST(stdio_word_write)
         ok(feof(Stream) == 0, "row %u eof after write %d\n", Index, feof(Stream));
         ok(ferror(Stream) == 0, "row %u error after write %d\n", Index, ferror(Stream));
 
-        ok(fflush(Stream) == 0, "row %u flush failed\n", Index);
-        ok(fseek(Stream, 0, SEEK_SET) == 0, "row %u rewind failed\n", Index);
-        ReadCount = fread(Actual, 1, sizeof(Actual), Stream);
-        ok(ReadCount == sizeof(Actual), "row %u read count %lu expected 4\n", Index, (unsigned long)ReadCount);
-        for (Byte = 0; Byte < 4; ++Byte)
-            ok(Actual[Byte] == Rows[Index].Bytes[Byte], "row %u byte %u %u expected %u\n", Index, Byte, Actual[Byte], Rows[Index].Bytes[Byte]);
+        FixtureReady = Result == Rows[Index].Value;
+        if (FixtureReady)
+        {
+            FixtureReady = fflush(Stream) == 0;
+            ok(FixtureReady, "row %u flush failed\n", Index);
+        }
+        if (FixtureReady)
+        {
+            FixtureReady = fseek(Stream, 0, SEEK_SET) == 0;
+            ok(FixtureReady, "row %u rewind failed\n", Index);
+        }
+        if (FixtureReady)
+        {
+            ReadCount = fread(Actual, 1, sizeof(Actual), Stream);
+            ok(ReadCount == sizeof(Actual), "row %u read count %lu expected 4\n", Index, (unsigned long)ReadCount);
+            for (Byte = 0; Byte < 4; ++Byte)
+                ok(Actual[Byte] == Rows[Index].Bytes[Byte], "row %u byte %u %u expected %u\n", Index, Byte, Actual[Byte], Rows[Index].Bytes[Byte]);
+        }
 
         CloseResult = fclose(Stream);
         ok(CloseResult == 0, "row %u close %d\n", Index, CloseResult);
