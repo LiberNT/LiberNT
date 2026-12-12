@@ -27,6 +27,7 @@ extern void func__wcsupr(void);
 extern void func__memicmp(void);
 extern void func_mbstowcs(void);
 extern void func_setjmp(void);
+extern void func_SecurePrintf(void);
 extern void func_sprintf(void);
 extern void func_strcpy(void);
 extern void func_strlen(void);
@@ -347,6 +348,7 @@ const struct test winetest_testlist[] =
     { "_memicmp", func__memicmp },
     { "mbstowcs", func_mbstowcs },
     { "setjmp", func_setjmp },
+    { "SecurePrintf", func_SecurePrintf },
     { "sprintf", func_sprintf },
     { "strcpy", func_strcpy },
     { "strlen", func_strlen },

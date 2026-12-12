@@ -30,7 +30,6 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_memicmp.c
     ../crt/mbstowcs.c
     ../crt/setjmp.c
-    ../crt/secure_printf.c
     ../crt/sprintf.c
     ../crt/strcpy.c
     ../crt/strlen.c
@@ -108,6 +107,7 @@ list(APPEND SOURCE
     NtConvertAuxiliaryCounter.c
     NtCopyFileChunk.c
     NtCreateFile.c
+    SecurePrintf.c
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
