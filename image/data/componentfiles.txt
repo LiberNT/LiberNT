@@ -114,6 +114,7 @@ windows/notepad.exe
 windows/regedit.exe
 windows/resources/themes/aero/aero.msstyles
 windows/resources/themes/vista/vista.msstyles
+windows/resources/themes/vistabasic/vistabasic.msstyles
 windows/system32/acledit.dll
 windows/system32/aclui.dll
 windows/system32/acppage.dll

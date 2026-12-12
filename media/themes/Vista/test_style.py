@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check a built Vista.msstyles on Windows without activating it. Pass its path as argv[1]."""
+"""Check a packaged desktop style on Windows without activating it. Pass its path as argv[1]."""
 
 import configparser
 import zipfile
@@ -11,7 +11,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 
-class VistaStyle(unittest.TestCase):
+class StylePackage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -38,11 +38,90 @@ class VistaStyle(unittest.TestCase):
 
     def resource(self, name, kind):
         entry = self.find(self.module, name, kind)
-        self.assertTrue(entry, name)
+        self.assertTrue(entry, str(name))
         address = self.lock(self.read(self.module, entry))
         self.assertTrue(address, name)
         return ctypes.string_at(address, self.size(self.module, entry))
 
+    def resource_list(self, kind):
+        name = ctypes.cast(ctypes.c_void_p(1), wintypes.LPCWSTR)
+        data = self.resource(name, ctypes.cast(ctypes.c_wchar_p(kind), ctypes.c_void_p))
+        text = data.decode("utf-16le")
+        self.assertTrue(text.endswith("\0\0"))
+        return text.rstrip("\0").split("\0")
+
+    def ini(self, size):
+        kind = ctypes.c_wchar_p("TEXTFILE")
+        style = configparser.RawConfigParser()
+        style.read_string(self.resource(size + "_INI", ctypes.cast(kind, ctypes.c_void_p)).decode("utf-16"))
+        return style
+
+
+class DesktopStyle(StylePackage):
+    def test_variations(self):
+        names = self.resource_list("COLORNAMES")
+        sizes = self.resource_list("SIZENAMES")
+        entries = self.resource_list("FILERESNAMES")
+        self.assertEqual(sizes, ["Normal Size", "Large Fonts", "Extra Large Fonts"])
+        self.assertEqual(len(entries), len(sizes) * len(names))
+        self.assertEqual(names, ["Normal Color"])
+
+    def test_desktop(self):
+        names = {"vista": "Vista Aero", "vistabasic": "Vista Basic"}
+        key = style_key
+        glass = key == "vista"
+        buffer = ctypes.create_unicode_buffer(80)
+        load = ctypes.WinDLL("user32").LoadStringW
+        load.argtypes = [wintypes.HMODULE, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int]
+        self.assertGreater(load(self.module, 5000, buffer, len(buffer)), 0)
+        self.assertEqual(buffer.value, names[key])
+        self.assertGreater(load(self.module, 5008, buffer, len(buffer)), 0)
+        self.assertEqual(buffer.value, "Aurora.png")
+        for size in ("NORMALNORMAL", "LARGEFONTSNORMAL", "EXTRALARGENORMAL"):
+            with self.subTest(size=size):
+                style = self.ini(size)
+                metrics = style["SysMetrics"]
+                self.assertEqual(metrics["WindowFrame"], "100 100 100")
+                self.assertEqual(metrics["HotTracking"], "0 102 204")
+                self.assertEqual(metrics["MenuHilight"], "51 153 255")
+                self.assertEqual(metrics.getint("PaddedBorderWidth"), 4)
+                self.assertEqual(metrics.getint("ScrollbarWidth"), 17)
+                self.assertEqual(metrics.getint("ScrollbarHeight"), 17)
+                if size == "NORMALNORMAL":
+                    self.assertEqual(metrics.getint("CaptionBarWidth"), 19)
+                    self.assertEqual(metrics.getint("SMCaptionBarHeight"), 17)
+                for role in ("Taskbar", "TaskbarLight"):
+                    bar = style[role + "::Liquid"]
+                    self.assertEqual(bar["MinSize"], "0, 30")
+                    self.assertEqual(bar.getboolean("GlyphOnly"), False)
+                for role in ("NonClient", "NonClientLight"):
+                    material = style[role + "::Liquid"]
+                    self.assertEqual(material.getint("Opacity") < 255, glass)
+                    self.assertEqual(material.getint("RoundCornerWidth"), 12)
+                for prefix in ("", "ContentLight::"):
+                    cap = style[prefix + "Window.Caption"]
+                    self.assertEqual(cap.getboolean("Composited"), glass)
+                    self.assertEqual(cap["ContentAlignment"], "Left")
+                    self.assertEqual(style[prefix + "Window.MaxCaption"].getboolean("Composited"),
+                                     False)
+                    if key == "vistabasic":
+                        self.assertEqual(cap["ImageFile"], "Vista\\BasicCaption.bmp")
+                    self.assertEqual(style[prefix+"Progress.Chunk"]["ImageFile"], "Vista\\Progress.bmp")
+                    self.assertEqual(style[prefix+"Tab.TabItem"]["ImageFile"], "Vista\\Tab.bmp")
+                for name in style.sections():
+                    part = style[name]
+                    image = part.get("imagefile", "")
+                    if not image.startswith("Vista\\"):
+                        continue
+                    dib = self.resource(image.upper().replace("\\","_").replace(".","_"), 2)
+                    w,h = struct.unpack_from("<ii", dib, 4)
+                    frames = part.getint("ImageCount", fallback=1)
+                    self.assertGreater(w, 0, name)
+                    self.assertGreater(h, 0, name)
+                    self.assertEqual(h % frames, 0, name)
+
+
+class VistaStyle(StylePackage):
     def test_picker_name(self):
         buffer = ctypes.create_unicode_buffer(80)
         load_string = ctypes.WinDLL("user32").LoadStringW
@@ -165,4 +244,7 @@ class VistaStyle(unittest.TestCase):
 
 if __name__ == "__main__":
     package = Path(sys.argv.pop(1)).resolve()
+    style_key = package.stem.lower()
+    if style_key != "vista":
+        del VistaStyle
     unittest.main()

@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build a native VistaThemePlasma visual style for each supported font size."""
+"""Build the Aero and Basic desktop styles for each supported font size."""
 import configparser
+import copy
 import io
 import sys
 import zipfile
 from pathlib import Path
 
 
-def update_style(style, size):
+from controls import surfaces
+
+
+def update_style(style, size, variant):
     def set_part(part, **properties):
         if not style.has_section(part):
             style.add_section(part)
@@ -116,9 +120,66 @@ def update_style(style, size):
             set_part(section.replace(panel, "Basic::StartPanel."), **dict(style[section]))
     set_part("Basic::StartPanel.PlacesList", ImageFile="Vista\\BasicPlaces.bmp")
 
+    basic = variant == "VistaBasic"
+    set_part("Globals", EdgeDkShadowColor="105 105 105", EdgeFillColor="240 240 240",
+             EdgeHighLightColor="255 255 255", EdgeLightColor="227 227 227", EdgeShadowColor="160 160 160")
+    set_part("SysMetrics", WindowFrame="100 100 100", ActiveBorder="180 180 180", InactiveBorder="244 247 252",
+             HotTracking="0 102 204", MenuHilight="51 153 255", GradientActiveCaption="185 209 234",
+             GradientInactiveCaption="215 228 242", ScrollbarWidth="17", ScrollbarHeight="17",
+             PaddedBorderWidth="4", Background="58 110 165", ActiveCaption="153 180 209",
+             InactiveCaption="191 205 219", InactiveCaptionText="0 0 0")
+    if size == "NormalNormal":
+        set_part("SysMetrics", CaptionBarWidth="19", SMCaptionBarWidth="17", SMCaptionBarHeight="17",
+                 SmallCaptionFont="Segoe UI, 8", MenuBarWidth="19", MenuBarHeight="19")
+    else:
+        font = "Segoe UI, 11" if size == "LargeFontsNormal" else "Segoe UI, 13"
+        set_part("SysMetrics", CaptionFont=font, MenuFont=font, StatusFont=font, MsgBoxFont=font,
+                 IconTitleFont=font, SmallCaptionFont=font)
+    for prefix in ("", "ContentLight::"):
+        for edge in ("NoScroll", "HScroll", "VScroll", "HVScroll"):
+            part = prefix + "Edit.EditBorder_" + edge
+            for state, color in (("", "171 173 179"), ("(Hot)", "126 180 234"),
+                                 ("(Focused)", "86 157 229"), ("(Disabled)", "219 223 230")):
+                set_part(part + state, BgType="BorderFill", BorderColor=color, BorderSize="1",
+                         FillColor="240 240 240" if state == "(Disabled)" else "255 255 255")
+        for state, color, edge in (("Hot", "229 243 255", "184 214 251"),
+                                   ("Selected", "204 232 255", "125 162 206"),
+                                   ("HotSelected", "190 224 254", "105 187 237"),
+                                   ("SelectedNotFocus", "235 235 235", "217 217 217")):
+            set_part(prefix + "ListView.ListItem(" + state + ")", BgType="BorderFill",
+                     BorderSize="1", BorderColor=edge, FillColor=color, TextColor="0 0 0")
+        for orientation in ("", "Vert"):
+            margins = "2, 2, 2, 2"
+            picture(prefix + "Progress.Bar" + orientation, "Track" + orientation, 1, margins)
+            for part in ("Chunk", "Fill"):
+                picture(prefix + "Progress." + part + orientation, "Progress" + orientation, 1, margins)
+            suffix = "Vert" if orientation else "Horz"
+            picture(prefix + "ScrollBar.ThumbBtn" + suffix, "Thumb" + orientation, 4, margins)
+            for state, color in (("Error", "218 42 39"), ("Paused", "255 185 0")):
+                set_part(prefix + "Progress.Fill" + orientation + "(" + state + ")",
+                         BgType="BorderFill", BorderSize="0", FillColor=color)
+        for stem in ("TabItem", "TopTabItem"):
+            for edge in ("", "BothEdge", "LeftEdge", "RightEdge"):
+                tab = prefix + "Tab." + stem + edge
+                set_part(tab, TextShadowType="None", TextColor="0 0 0")
+                picture(tab, "Tab", 5, "3, 3, 3, 3", Transparent="False")
+
+    if basic:
+        for section in style.sections():
+            if section.startswith("Basic::Window."):
+                for prefix in ("", "ContentLight::"):
+                    part = prefix + section[len("Basic::"):]
+                    style.remove_section(part)
+                    set_part(part, **dict(style[section]))
+            elif section.startswith("Basic::StartPanel."):
+                set_part(section.replace("Basic::", "StartMenu::"), **dict(style[section]))
+        for role in ("NonClient", "NonClientLight", "Taskbar", "TaskbarLight", "StartMenu"):
+            set_part(role + "::Liquid", Opacity="255", ColorizationOpacity="255")
+
 
 def main():
-    source, output = map(Path, sys.argv[1:])
+    source, output = map(Path, sys.argv[1:3])
+    variants = sys.argv[3:] or ["Vista"]
     glass = output / "glass"
     glass.mkdir(exist_ok=True, parents=True)
     with zipfile.ZipFile(Path(__file__).with_name("bitmaps.zip")) as archive:
@@ -128,18 +189,23 @@ def main():
                 raise ValueError(image)
             (glass / image).write_bytes(archive.read(image))
             definitions.append(f'VISTA_{Path(image).stem.upper()}_BMP BITMAP "glass/{image}"')
+    for name, data in surfaces():
+        (glass / (name + ".bmp")).write_bytes(data)
+        definitions.append(f'VISTA_{name.upper()}_BMP BITMAP "glass/{name}.bmp"')
     (output / "vista-art.rcinc").write_text("\n".join(definitions) + "\n", encoding="ascii")
-    textfiles = output / "textfiles"
-    textfiles.mkdir(exist_ok=True)
-    for name in ("NormalNormal","LargeFontsNormal","ExtraLargeNormal"):
-        style = configparser.RawConfigParser(strict=False)
+    for name in ("NormalNormal", "LargeFontsNormal", "ExtraLargeNormal"):
+        original = configparser.RawConfigParser(strict=False)
         with (source / (name + ".INI")).open(encoding="utf-8-sig") as file:
-            style.read_file(file)
-        update_style(style, name)
-        text = io.StringIO()
-        style.write(text)
-        (textfiles / (name + "_utf16.INI")).write_bytes(
-            b"\xff\xfe" + text.getvalue().replace("\n","\r\n").encode("utf-16le"))
+            original.read_file(file)
+        for variant in variants:
+            textfiles = output / variant / "textfiles"
+            textfiles.mkdir(exist_ok=True, parents=True)
+            style = copy.deepcopy(original)
+            update_style(style, name, variant)
+            text = io.StringIO()
+            style.write(text)
+            (textfiles / (name + "_utf16.INI")).write_bytes(
+                b"\xff\xfe" + text.getvalue().replace("\n", "\r\n").encode("utf-16le"))
 
 
 if __name__ == "__main__":

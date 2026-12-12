@@ -2904,6 +2904,7 @@ ChangePos:
         }
 
         CheckTrayWndPosition();
+        AlignControls(NULL);
         g_TaskbarSettings.sr.Size.cy = m_TraySize.cy;
         g_TaskbarSettings.Save();
         return 0;

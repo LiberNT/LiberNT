@@ -1054,6 +1054,14 @@ public:
         int h = RowH() * m_cItems + Sc(10);
         int x = prcAnchor->right - w;
         int y = prcAnchor->top - h - Sc(4);
+        MONITORINFO info = { sizeof(info) };
+        if (GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &info))
+        {
+            if (y < info.rcMonitor.top)
+                y = prcAnchor->bottom + Sc(4);
+            x = max(info.rcMonitor.left, min(info.rcMonitor.right - w, x));
+            y = max(info.rcMonitor.top, min(info.rcMonitor.bottom - h, y));
+        }
 
         if (!Create(hwndOwner, CWindow::rcDefault, NULL))
             return FALSE;
@@ -1432,7 +1440,12 @@ public:
     int LeftW() const { return Sc(m_hLiquidTheme ? 264 : 250); }
     int RecentRowH() const { return Sc(m_hLiquidTheme ? 38 : 40); }
     int ListRowH() const { return Sc(26); }
-    int RightRowH() const { return Sc(m_hLiquidTheme ? 35 : 30); }
+    int RightRowH() const
+    {
+        if (!m_hLiquidTheme)
+            return Sc(30);
+        return max(1, min(Sc(35), ((int)m_size.cy - Sc(84)) / 12));
+    }
 
     BOOL Init(ITrayWindow *pTray, HWND hwndTray)
     {
@@ -2498,19 +2511,24 @@ public:
     {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(&ps);
-        RECT rc;
-        GetClientRect(&rc);
-
-        HDC hdcMem = CreateCompatibleDC(hdc);
-        HBITMAP hbm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ hbmOld = SelectObject(hdcMem, hbm);
-
-        DrawMenu(hdcMem);
-        BitBlt(hdc, 0, 0, rc.right, rc.bottom, hdcMem, 0, 0, SRCCOPY);
-
-        SelectObject(hdcMem, hbmOld);
-        DeleteObject(hbm);
-        DeleteDC(hdcMem);
+        RECT rc = ps.rcPaint;
+        int w = rc.right - rc.left, h = rc.bottom - rc.top;
+        HDC buffer = w > 0 && h > 0 ? CreateCompatibleDC(hdc) : NULL;
+        HBITMAP image = buffer ? CreateCompatibleBitmap(hdc, w, h) : NULL;
+        HGDIOBJ old = image ? SelectObject(buffer, image) : NULL;
+        if (old)
+        {
+            SetViewportOrgEx(buffer, -rc.left, -rc.top, NULL);
+            DrawMenu(buffer);
+            BitBlt(hdc, rc.left, rc.top, w, h, buffer, rc.left, rc.top, SRCCOPY);
+            SelectObject(buffer, old);
+        }
+        else if (w > 0 && h > 0)
+            DrawMenu(hdc);
+        if (image)
+            DeleteObject(image);
+        if (buffer)
+            DeleteDC(buffer);
         EndPaint(&ps);
         return 0;
     }
@@ -2588,8 +2606,13 @@ public:
         RefreshLiquidMaterial();
         RebuildData();
 
+        MONITORINFO mi = { sizeof(mi) };
+        if (!GetMonitorInfoW(MonitorFromRect(prcBtn, MONITOR_DEFAULTTONEAREST), &mi))
+            return E_FAIL;
+        int overhang = m_hLiquidTheme ? Sc(28) : 0;
         m_RightW = MeasureRightW();
-        int w = MenuW(), h = MenuH();
+        int w = MenuW();
+        int h = min(MenuH(), mi.rcWork.bottom - mi.rcWork.top - overhang);
         m_size.cx = w;
         m_size.cy = h;
         INT diameter = 8;
@@ -2610,11 +2633,6 @@ public:
         if (m_MenuOutline) outline = NULL;
         if (!SetWindowRgn(outline, FALSE) && outline)
             DeleteObject(outline);
-
-        MONITORINFO mi;
-        mi.cbSize = sizeof(mi);
-        POINT ptRef = { prcBtn->left, prcBtn->top };
-        GetMonitorInfoW(MonitorFromPoint(ptRef, MONITOR_DEFAULTTONEAREST), &mi);
 
         int x, y;
         m_dxSlide = 0;
@@ -2646,7 +2664,7 @@ public:
         if (x + w > mi.rcMonitor.right) x = mi.rcMonitor.right - w;
         if (x < mi.rcMonitor.left) x = mi.rcMonitor.left;
         if (y + h > mi.rcMonitor.bottom) y = mi.rcMonitor.bottom - h;
-        if (y < mi.rcMonitor.top + Sc(60)) y = mi.rcMonitor.top + Sc(60);
+        if (y < mi.rcMonitor.top + overhang) y = mi.rcMonitor.top + overhang;
 
         m_ptFinal.x = x;
         m_ptFinal.y = y;
@@ -3259,11 +3277,11 @@ public:
         }
 
         BuildResults(szText);
+        ClearHotAnims();
         if (m_nView != SM2V_SEARCH)
         {
             m_nView = SM2V_SEARCH;
             ClearViewAnim();
-            ClearHotAnims();
         }
         m_nScroll = 0;
         LayoutRows();
