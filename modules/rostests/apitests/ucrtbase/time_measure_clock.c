@@ -10,6 +10,19 @@
 #include <time.h>
 #include <windows.h>
 
+static unsigned long long
+TickResolution(void)
+{
+    unsigned long long First = GetTickCount64();
+    unsigned long long Second;
+
+    do
+    {
+        Second = GetTickCount64();
+    } while (Second == First);
+    return Second - First;
+}
+
 static void
 BusyWork(void)
 {
@@ -28,10 +41,17 @@ START_TEST(time_measure_clock)
     clock_t AfterSleep;
     clock_t AfterBusy;
     long SleepDelta;
-    unsigned long long ReferenceBefore;
-    unsigned long long ReferenceAfter;
+    unsigned long long ReferenceBeforeStart;
+    unsigned long long ReferenceBeforeEnd;
+    unsigned long long ReferenceAfterStart;
+    unsigned long long ReferenceAfterEnd;
     unsigned long long ReferenceDelta;
     unsigned long long ClockReferenceDelta;
+    unsigned long long BeforeBracket;
+    unsigned long long AfterBracket;
+    unsigned long long TickResolutionValue;
+    unsigned long long ClockResolution;
+    unsigned long long AllowedDelta;
     int Error;
 
     ok(CLOCKS_PER_SEC == 1000, "clocks per sec %ld\n", (long)CLOCKS_PER_SEC);
@@ -47,13 +67,18 @@ START_TEST(time_measure_clock)
     ok(Second != (clock_t)-1, "clock second %ld\n", (long)Second);
     ok(Second >= First, "clock order %ld then %ld\n", (long)First, (long)Second);
 
+    TickResolutionValue = TickResolution();
+    ReferenceBeforeStart = GetTickCount64();
     BeforeSleep = clock();
-    ReferenceBefore = GetTickCount64();
+    ReferenceBeforeEnd = GetTickCount64();
     Sleep(50);
-    ReferenceAfter = GetTickCount64();
+    ReferenceAfterStart = GetTickCount64();
     AfterSleep = clock();
+    ReferenceAfterEnd = GetTickCount64();
     SleepDelta = (long)(AfterSleep - BeforeSleep);
-    ReferenceDelta = ReferenceAfter - ReferenceBefore;
+    ReferenceDelta = ReferenceAfterStart - ReferenceBeforeEnd;
+    BeforeBracket = ReferenceBeforeEnd - ReferenceBeforeStart;
+    AfterBracket = ReferenceAfterEnd - ReferenceAfterStart;
     if (SleepDelta < 0)
         ClockReferenceDelta = ReferenceDelta + 1;
     else if ((unsigned long long)SleepDelta >= ReferenceDelta)
@@ -65,7 +90,12 @@ START_TEST(time_measure_clock)
     ok(ReferenceDelta != 0, "clock monotonic sleep delta %llu\n", ReferenceDelta);
     ok(SleepDelta > 0 && (unsigned long long)SleepDelta * 2 >= ReferenceDelta,
        "clock sleep advancement %ld/%llu\n", SleepDelta, ReferenceDelta);
-    ok(ClockReferenceDelta <= 250, "clock/reference sleep delta %ld/%llu\n", SleepDelta, ReferenceDelta);
+    ClockResolution = (1000ULL + CLOCKS_PER_SEC - 1) / CLOCKS_PER_SEC;
+    AllowedDelta = BeforeBracket + AfterBracket + TickResolutionValue + ClockResolution;
+    ok(ClockReferenceDelta <= AllowedDelta,
+       "clock/reference sleep delta %ld/%llu brackets %llu/%llu resolutions %llu/%llu limit %llu\n",
+       SleepDelta, ReferenceDelta, BeforeBracket, AfterBracket,
+       TickResolutionValue, ClockResolution, AllowedDelta);
 
     BusyWork();
     AfterBusy = clock();
