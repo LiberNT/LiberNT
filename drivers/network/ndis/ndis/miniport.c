@@ -2587,6 +2587,7 @@ NdisIPnPStartDevice(
         {
           NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources\n"));
 	  ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+          ZwClose(WrapperContext.RegistryHandle);
           return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -2596,7 +2597,9 @@ NdisIPnPStartDevice(
       {
           NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources\n"));
           ExFreePool(Adapter->NdisMiniportBlock.AllocatedResources);
+          Adapter->NdisMiniportBlock.AllocatedResources = NULL;
           ExInterlockedRemoveEntryList(&Adapter->ListEntry, &AdapterListLock);
+          ZwClose(WrapperContext.RegistryHandle);
           return STATUS_INSUFFICIENT_RESOURCES;
       }
 
@@ -2623,6 +2626,7 @@ NdisIPnPStartDevice(
         {
           NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources\n"));
 	  ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+          ZwClose(WrapperContext.RegistryHandle);
           return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -2641,6 +2645,7 @@ NdisIPnPStartDevice(
   {
       NDIS_DbgPrint(MIN_TRACE, ("Failed to open configuration key\n"));
       ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+      ZwClose(WrapperContext.RegistryHandle);
       return NdisStatus;
   }
 
