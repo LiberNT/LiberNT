@@ -194,8 +194,9 @@ START_TEST(mbstring_plainncopy)
         }
 
         ok(RestoreCTypeLocale(SavedLocale), "incoming LC_CTYPE locale restoration failed\n");
-        free(SavedLocale);
     }
+    if (SavedLocale)
+        free(SavedLocale);
     if (ThreadLocaleSet)
         ok(_configthreadlocale(PreviousThreadLocale) != -1, "thread-locale mode restoration failed\n");
     ok(CheckedRows == ARRAYSIZE(ExpectedRows), "Expected %u rows, checked %u\n",
