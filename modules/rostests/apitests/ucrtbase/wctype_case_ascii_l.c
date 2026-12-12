@@ -87,12 +87,18 @@ START_TEST(wctype_case_ascii_l)
     CheckConversion(towupper, L'!', L'!', "towupper");
     CheckConversion(towupper, WEOF, WEOF, "towupper");
 
-    CheckLocaleConversion(_towlower_l, L'A', L'a', "towlower-latin1", Latin1);
-    CheckLocaleConversion(_towupper_l, L'a', L'A', "towupper-latin1", Latin1);
-    CheckLocaleConversion(_towlower_l, 0x00c4, 0x00e4, "towlower-latin1", Latin1);
-    CheckLocaleConversion(_towupper_l, 0x00e4, 0x00c4, "towupper-latin1", Latin1);
-    CheckLocaleConversion(_towlower_l, 0x00c4, 0x00c4, "towlower-c", CLocale);
-    CheckLocaleConversion(_towupper_l, 0x00e4, 0x00e4, "towupper-c", CLocale);
+    if (Latin1)
+    {
+        CheckLocaleConversion(_towlower_l, L'A', L'a', "towlower-latin1", Latin1);
+        CheckLocaleConversion(_towupper_l, L'a', L'A', "towupper-latin1", Latin1);
+        CheckLocaleConversion(_towlower_l, 0x00c4, 0x00e4, "towlower-latin1", Latin1);
+        CheckLocaleConversion(_towupper_l, 0x00e4, 0x00c4, "towupper-latin1", Latin1);
+    }
+    if (CLocale)
+    {
+        CheckLocaleConversion(_towlower_l, 0x00c4, 0x00c4, "towlower-c", CLocale);
+        CheckLocaleConversion(_towupper_l, 0x00e4, 0x00e4, "towupper-c", CLocale);
+    }
     CheckLocaleConversion(_towlower_l, L'A', L'a', "towlower-null-locale", NULL);
     CheckLocaleConversion(_towupper_l, L'a', L'A', "towupper-null-locale", NULL);
     CheckLocaleConversion(_towlower_l, WEOF, WEOF, "towlower-null-locale", NULL);

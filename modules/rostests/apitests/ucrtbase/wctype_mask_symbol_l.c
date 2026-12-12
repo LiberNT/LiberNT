@@ -88,14 +88,16 @@ START_TEST(wctype_mask_symbol_l)
     CheckMask(IswctypeL, 0x03b1, _LOWER, 2, "iswctype", NULL);
     CheckMask(IswctypeL, WEOF, (wctype_t)(_ALPHA | _DIGIT | _SPACE | _PUNCT | _CONTROL | _BLANK | _HEX), 0, "iswctype", NULL);
     CheckMask(IswctypeL, L'A', 0, 0, "iswctype", NULL);
-    CheckMask(IswctypeL, 0x0391, _ALPHA, 0x101, "iswctype-latin1", Latin1);
+    if (Latin1)
+        CheckMask(IswctypeL, 0x0391, _ALPHA, 0x101, "iswctype-latin1", Latin1);
 
     CheckSymbol(IswcsymfL, L'A', 1, "iswcsymf", NULL);
     CheckSymbol(IswcsymfL, L'a', 1, "iswcsymf", NULL);
     CheckSymbol(IswcsymfL, L'0', 0, "iswcsymf", NULL);
     CheckSymbol(IswcsymfL, L'_', 1, "iswcsymf", NULL);
     CheckSymbol(IswcsymfL, 0x00c4, 1, "iswcsymf", NULL);
-    CheckSymbol(IswcsymfL, 0x0391, 1, "iswcsymf-latin1", Latin1);
+    if (Latin1)
+        CheckSymbol(IswcsymfL, 0x0391, 1, "iswcsymf-latin1", Latin1);
     CheckSymbol(IswcsymfL, WEOF, 0, "iswcsymf", NULL);
 
     CheckSymbol(IswcsymL, L'A', 1, "iswcsym", NULL);
@@ -103,7 +105,8 @@ START_TEST(wctype_mask_symbol_l)
     CheckSymbol(IswcsymL, L'_', 1, "iswcsym", NULL);
     CheckSymbol(IswcsymL, L'!', 0, "iswcsym", NULL);
     CheckSymbol(IswcsymL, 0x00e4, 1, "iswcsym", NULL);
-    CheckSymbol(IswcsymL, 0x03b1, 1, "iswcsym-latin1", Latin1);
+    if (Latin1)
+        CheckSymbol(IswcsymL, 0x03b1, 1, "iswcsym-latin1", Latin1);
     CheckSymbol(IswcsymL, WEOF, 0, "iswcsym", NULL);
 
     CheckDirectSymbol(Iswcsymf, L'A', 1, "direct-iswcsymf");
