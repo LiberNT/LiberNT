@@ -83,6 +83,7 @@ START_TEST(locale_data_ctype)
     const char *CurrentLocale;
     const char *Restore;
     int PreviousConfig;
+    int EnableResult;
 
     ok(ConfigThreadLocale != NULL, "_configthreadlocale export is missing\n");
     if (!ConfigThreadLocale)
@@ -101,8 +102,11 @@ START_TEST(locale_data_ctype)
        "initial thread locale state %d\n", PreviousConfig);
     if (PreviousConfig != _ENABLE_PER_THREAD_LOCALE && PreviousConfig != _DISABLE_PER_THREAD_LOCALE)
         return;
-    ok(ConfigThreadLocale(_ENABLE_PER_THREAD_LOCALE) == PreviousConfig,
+    EnableResult = ConfigThreadLocale(_ENABLE_PER_THREAD_LOCALE);
+    ok(EnableResult == PreviousConfig,
        "enable per-thread locale failed\n");
+    if (EnableResult != PreviousConfig)
+        return;
     Restore = setlocale(LC_CTYPE, "C");
     ok(Restore != NULL, "C locale setup failed\n");
     if (Restore == NULL)
