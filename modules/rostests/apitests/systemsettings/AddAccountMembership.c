@@ -211,7 +211,33 @@ RunApiContract(void)
     ok(NetUserDel(NULL, UserName) == NERR_Success, "NetUserDel failed\n");
 }
 
-START_TEST(AddAccountMembership)
+/* Uses nothing that the test learned about the account, so it also works when the completion event never came */
+static void
+EndSettings(HANDLE Process, PCWSTR SubmittedUser)
+{
+    BOOL Terminated = TerminateProcess(Process, 0);
+    DWORD Error = Terminated ? ERROR_SUCCESS : GetLastError();
+    DWORD Wait = WaitForSingleObject(Process, 30000);
+    NET_API_STATUS Status;
+
+    ok(Wait == WAIT_OBJECT_0, "Settings did not end, wait %lu, TerminateProcess error %lu\n", Wait, Error);
+    if (!SubmittedUser)
+        return;
+    if (Wait != WAIT_OBJECT_0)
+        trace("Settings can still add the account %ls\n", SubmittedUser);
+
+    Status = FindUser(SubmittedUser);
+    if (Status == NERR_Success)
+    {
+        Status = NetUserDel(NULL, SubmittedUser);
+        ok(Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
+        Status = FindUser(SubmittedUser);
+    }
+    ok(Status == NERR_UserNotFound, "looking for %ls after the cleanup returned %lu\n", SubmittedUser, Status);
+}
+
+static void
+RunSettings(BOOL LoseCompletion)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH + 64], UserName[UNLEN + 1], Text[256];
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -223,14 +249,8 @@ START_TEST(AddAccountMembership)
     BOOL Submitted = FALSE;
     HWINEVENTHOOK Hook;
 
-    if (!IsAdmin())
-    {
-        skip("requires administrator rights\n");
-        return;
-    }
-
-    RunApiContract();
-
+    AddButton = ErrorDialog = NULL;
+    PageRebuilt = FALSE;
     Length = GetEnvironmentVariableW(L"LIBERNT_SETTINGS_PATH", Path, _countof(Path));
     if (!Length || Length >= _countof(Path))
     {
@@ -299,12 +319,18 @@ START_TEST(AddAccountMembership)
     ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
     if (!Hook)
         goto done;
-    Submitted = TRUE;
-    PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
-                 (LPARAM)GetDlgItem(Search.Dialog, IDOK));
-    WaitForAddAccount(Info.hProcess);
+    Submitted = PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
+                             (LPARAM)GetDlgItem(Search.Dialog, IDOK));
+    ok(Submitted, "the Add command was not posted: %lu\n", GetLastError());
+    if (Submitted)
+        WaitForAddAccount(Info.hProcess);
     UnhookWinEvent(Hook);
+    if (!Submitted)
+        goto done;
     ok(PageRebuilt, "Settings did not finish adding the account\n");
+    /* The account exists now. Leave as if the event had been missed, so only the cleanup can find it */
+    if (LoseCompletion)
+        goto done;
     ok(!IsWindow(Search.Dialog), "the Add account dialog did not close\n");
 
     Search.Dialog = NULL;
@@ -324,14 +350,20 @@ START_TEST(AddAccountMembership)
         ok(InUsersGroup(UserName), "%ls is not a member of the Users group\n", UserName);
 
 done:
-    TerminateProcess(Info.hProcess, 0);
-    WaitForSingleObject(Info.hProcess, INFINITE);
-    /* Settings is gone, so it cannot add the account after this check, not even when the wait for it ran out */
-    if (Submitted && FindUser(UserName) == NERR_Success)
-    {
-        Status = NetUserDel(NULL, UserName);
-        ok(Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
-    }
+    EndSettings(Info.hProcess, Submitted ? UserName : NULL);
     CloseHandle(Info.hProcess);
     CloseHandle(Info.hThread);
+}
+
+START_TEST(AddAccountMembership)
+{
+    if (!IsAdmin())
+    {
+        skip("requires administrator rights\n");
+        return;
+    }
+
+    RunApiContract();
+    RunSettings(FALSE);
+    RunSettings(TRUE);
 }
