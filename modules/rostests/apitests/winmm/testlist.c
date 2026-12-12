@@ -10,10 +10,12 @@
 
 extern void func_defaultchange(void);
 extern void func_mapper(void);
+extern void func_openfirst(void);
 
 const struct test winetest_testlist[] =
 {
     { "defaultchange", func_defaultchange },
     { "mapper", func_mapper },
+    { "openfirst", func_openfirst },
     { 0, 0 }
 };
