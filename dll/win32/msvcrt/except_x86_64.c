@@ -3080,7 +3080,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             evaluate_horizontal_packed_double_result(packed_operand1, packed_operand2,
                                                      operation, packed_result);
         else if (operation == _FpCodeRound)
-            evaluate_round_packed_double_result(packed_operand2, round_mode, packed_result);
+            evaluate_round_packed_double_result(packed_operand2, _FpRoundNearest, packed_result);
         else
             evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
@@ -3180,7 +3180,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             evaluate_horizontal_packed_single_result(packed_operand1, packed_operand2,
                                                      operation, packed_result);
         else if (operation == _FpCodeRound)
-            evaluate_round_packed_single_result(packed_operand2, round_mode, packed_result);
+            evaluate_round_packed_single_result(packed_operand2, _FpRoundNearest, packed_result);
         else
             evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
