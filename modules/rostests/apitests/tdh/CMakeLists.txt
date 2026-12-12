@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    TdhEventMap.c
     TdhProperty.c
     testlist.c)
 
