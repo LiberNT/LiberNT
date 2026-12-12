@@ -264,6 +264,8 @@ ScmCreateNewControlPipe(
         dwServiceCurrent = 0;
     }
 
+    pServiceImage->dwControlPipeNumber = dwServiceCurrent;
+
     /* Create '\\.\pipe\net\NtControlPipeXXX' instance */
     StringCchPrintfW(szControlPipeName, ARRAYSIZE(szControlPipeName),
                      L"\\\\.\\pipe\\net\\NtControlPipe%lu", dwServiceCurrent);
@@ -290,6 +292,48 @@ ScmCreateNewControlPipe(
     }
 
     return ERROR_SUCCESS;
+}
+
+
+/* Each process reads its own pipe number: ServiceCurrent changes when another start runs before it connects */
+static DWORD
+ScmPublishControlPipe(
+    _In_ PSERVICE_IMAGE pServiceImage,
+    _In_ DWORD dwProcessId,
+    _In_ BOOL bPublish)
+{
+    WCHAR szValueName[16];
+    HKEY hServiceCurrentKey;
+    DWORD dwError;
+
+    ASSERT(dwProcessId != 0);
+    ASSERT(pServiceImage->dwControlPipeNumber != 0);
+
+    dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                            L"SYSTEM\\CurrentControlSet\\Control\\ServiceCurrent",
+                            0,
+                            KEY_SET_VALUE,
+                            &hServiceCurrentKey);
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
+    StringCchPrintfW(szValueName, ARRAYSIZE(szValueName), L"%lu", dwProcessId);
+    if (bPublish)
+    {
+        dwError = RegSetValueExW(hServiceCurrentKey,
+                                 szValueName,
+                                 0,
+                                 REG_DWORD,
+                                 (BYTE*)&pServiceImage->dwControlPipeNumber,
+                                 sizeof(pServiceImage->dwControlPipeNumber));
+    }
+    else
+    {
+        dwError = RegDeleteValueW(hServiceCurrentKey, szValueName);
+    }
+
+    RegCloseKey(hServiceCurrentKey);
+    return dwError;
 }
 
 
@@ -2579,6 +2623,19 @@ ScmStartUserModeService(PSERVICE Service,
     Service->lpImage->hProcess = ProcessInformation.hProcess;
     Service->lpImage->dwProcessId = ProcessInformation.dwProcessId;
 
+    if (!ScmIsSecurityService(Service->lpImage))
+    {
+        dwError = ScmPublishControlPipe(Service->lpImage, ProcessInformation.dwProcessId, TRUE);
+        if (dwError != ERROR_SUCCESS)
+        {
+            DPRINT1("Publishing the control pipe of '%S' failed (Error %lu)\n", Service->lpServiceName, dwError);
+            TerminateProcess(ProcessInformation.hProcess, dwError);
+            CloseHandle(ProcessInformation.hThread);
+            Service->lpImage->dwProcessId = 0;
+            return dwError;
+        }
+    }
+
     /* Resume the main thread and close its handle */
     ResumeThread(ProcessInformation.hThread);
     CloseHandle(ProcessInformation.hThread);
@@ -2588,6 +2645,8 @@ ScmStartUserModeService(PSERVICE Service,
     LeftStartLock = ScmLeaveStartLockForWait();
     dwError = ScmWaitForServiceConnect(Service);
     ScmReenterStartLockAfterWait(LeftStartLock);
+    if (!ScmIsSecurityService(Service->lpImage))
+        ScmPublishControlPipe(Service->lpImage, ProcessInformation.dwProcessId, FALSE);
     ScmSetImageConnecting(Service->lpImage, FALSE, dwError);
     if (dwError != ERROR_SUCCESS)
     {

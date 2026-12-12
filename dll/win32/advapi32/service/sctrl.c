@@ -215,6 +215,7 @@ ScConnectControlPipe(HANDLE *hPipe)
     DWORD dwServiceCurrent = 1;
     NTSTATUS Status;
     WCHAR NtControlPipeName[MAX_PATH + 1];
+    WCHAR ProcessValueName[16];
     RTL_QUERY_REGISTRY_TABLE QueryTable[2];
     DWORD dwProcessId;
 
@@ -224,9 +225,10 @@ ScConnectControlPipe(HANDLE *hPipe)
     /* Get the service number and create the named pipe */
     if (bSecurityServiceProcess == FALSE)
     {
+        _swprintf(ProcessValueName, L"%lu", GetCurrentProcessId());
         RtlZeroMemory(&QueryTable, sizeof(QueryTable));
 
-        QueryTable[0].Name = L"";
+        QueryTable[0].Name = ProcessValueName;
         QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
         QueryTable[0].EntryContext = &dwServiceCurrent;
 
@@ -235,6 +237,15 @@ ScConnectControlPipe(HANDLE *hPipe)
                                         QueryTable,
                                         NULL,
                                         NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            QueryTable[0].Name = L"";
+            Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL,
+                                            L"ServiceCurrent",
+                                            QueryTable,
+                                            NULL,
+                                            NULL);
+        }
         if (!NT_SUCCESS(Status))
         {
             ERR("RtlQueryRegistryValues() failed (Status %lx)\n", Status);
