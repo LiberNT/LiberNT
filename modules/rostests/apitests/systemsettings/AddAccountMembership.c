@@ -146,6 +146,26 @@ InUsersGroup(PCWSTR UserName)
     return Found;
 }
 
+static BOOL
+ChooseUnusedName(WCHAR (*UserName)[UNLEN + 1])
+{
+    DWORD Number = GetTickCount() & 0xFFFFF, Last = Number + 16;
+    USER_INFO_0 *User;
+    NET_API_STATUS Status;
+
+    for (; Number < Last; Number++)
+    {
+        wsprintfW(*UserName, L"LntTest%lu", Number);
+        User = NULL;
+        Status = NetUserGetInfo(NULL, *UserName, 0, (LPBYTE *)&User);
+        if (User)
+            NetApiBufferFree(User);
+        if (Status == NERR_UserNotFound)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static void
 RunApiContract(void)
 {
@@ -197,8 +217,6 @@ START_TEST(AddAccountMembership)
     int i;
     BOOL Created = FALSE;
     HWINEVENTHOOK Hook;
-
-    UserName[0] = UNICODE_NULL;
 
     if (!IsAdmin())
     {
@@ -260,8 +278,11 @@ START_TEST(AddAccountMembership)
     ok(Search.Dialog != NULL, "the Add account dialog was not found\n");
     if (!Search.Dialog)
         goto done;
-    _snwprintf(UserName, _countof(UserName) - 1, L"LntTest%lu", GetTickCount() & 0xFFFFF);
-    UserName[_countof(UserName) - 1] = UNICODE_NULL;
+    if (!ChooseUnusedName(&UserName))
+    {
+        ok(FALSE, "no unused account name was found\n");
+        goto done;
+    }
     TypeText(Search.Dialog, 200, UserName);
     TypeText(Search.Dialog, 201, L"Test1234!");
     TypeText(Search.Dialog, 202, L"Test1234!");
@@ -271,6 +292,8 @@ START_TEST(AddAccountMembership)
     Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, NULL, SettingsEvent, Search.ProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
+    if (!Hook)
+        goto done;
     PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
                  (LPARAM)GetDlgItem(Search.Dialog, IDOK));
     WaitForAddAccount(Info.hProcess);
@@ -302,16 +325,17 @@ START_TEST(AddAccountMembership)
         Sleep(100);
     }
     ok(Status == NERR_Success, "NetUserGetInfo(%ls) failed: %lu\n", UserName, Status);
-    Created = (Status == NERR_Success);
+    /* The name was unused, so an account that exists once Settings handled the command is this run's own */
+    Created = (Status == NERR_Success) && (PageRebuilt || ErrorDialog);
 
-    if (Created)
+    if (Status == NERR_Success)
         ok(InUsersGroup(UserName), "%ls is not a member of the Users group\n", UserName);
 
 done:
-    if (UserName[0])
+    if (Created)
     {
         Status = NetUserDel(NULL, UserName);
-        ok(!Created || Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
+        ok(Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
     }
     TerminateProcess(Info.hProcess, 0);
     WaitForSingleObject(Info.hProcess, 5000);
