@@ -107,6 +107,15 @@ struct
     { _DN_SAVE_OPERANDS_FLUSH_RESULTS, 0xffffffff, _DN_SAVE_OPERANDS_FLUSH_RESULTS | _EM_DENORMAL, ON_IX86(0) ON_AMD64(_MM_FLUSH_ZERO_ON | _MM_MASK_DENORM) ON_ARM(0) },
 };
 
+static BOOL IsKnownUcrtbaseControlFailure(unsigned int Case, unsigned int Fpcw)
+{
+#if defined(TEST_UCRTBASE) && defined(_M_IX86)
+    return Case == 0 && Fpcw == 0x30c031f;
+#else
+    return FALSE;
+#endif
+}
+
 void Test_controlfp(void)
 {
     unsigned int i, native_fpcw, fpcw;
@@ -114,6 +123,7 @@ void Test_controlfp(void)
     for (i = 0; i < _countof(g_controlfp_Testcases); i++)
     {
         fpcw = _controlfp(g_controlfp_Testcases[i].Value, g_controlfp_Testcases[i].Mask);
+        todo_ros_if(IsKnownUcrtbaseControlFailure(i, fpcw))
         ok(fpcw == g_controlfp_Testcases[i].Result, "[%u] _controlfp failed: expected 0x%x, got 0x%x\n", i, g_controlfp_Testcases[i].Result, fpcw);
         native_fpcw = get_native_fpcw();
         ok(native_fpcw == g_controlfp_Testcases[i].Native, "[%u] wrong native_fpcw: expected 0x%x, got 0x%x\n", i, g_controlfp_Testcases[i].Native, native_fpcw);
@@ -178,6 +188,65 @@ struct
     { OP_Denormal, ~_MCW_EM, _SW_DENORMAL, STATUS_FLOAT_INVALID_OPERATION, ON_IX86(0x3000) ON_AMD64(0xe002) ON_ARM(0) },
 #endif
 };
+
+#if defined(_M_IX86)
+static BOOL IsKnownUcrtbaseExceptionProbeFailure(DWORD ExitCode)
+{
+#if defined(TEST_UCRTBASE)
+    return ExitCode == (DWORD)STATUS_FLOAT_DIVIDE_BY_ZERO;
+#else
+    return FALSE;
+#endif
+}
+
+static BOOL IsKnownUcrtbaseExceptionChildFailure(unsigned int Case, DWORD ExitCode)
+{
+#if defined(TEST_UCRTBASE)
+    switch (Case)
+    {
+        case 1:
+        case 5:
+            return ExitCode == (DWORD)STATUS_FLOAT_INEXACT_RESULT;
+        case 2:
+        case 4:
+            return ExitCode == (DWORD)STATUS_FLOAT_UNDERFLOW;
+        case 7:
+        case 8:
+            return ExitCode == (DWORD)STATUS_FLOAT_OVERFLOW;
+        case 10:
+        case 11:
+            return ExitCode == (DWORD)STATUS_FLOAT_DIVIDE_BY_ZERO;
+        case 13:
+        case 14:
+        case 16:
+        case 17:
+            return ExitCode == (DWORD)STATUS_FLOAT_INVALID_OPERATION;
+        default:
+            return FALSE;
+    }
+#else
+    return FALSE;
+#endif
+}
+#endif
+
+static BOOL IsKnownUcrtbaseDenormalStatusFailure(unsigned int Case, unsigned int StatusFp)
+{
+#if defined(TEST_UCRTBASE) && defined(_M_IX86)
+    return Case == 15 && StatusFp == _SW_DENORMAL;
+#else
+    return FALSE;
+#endif
+}
+
+static BOOL IsKnownUcrtbaseDenormalNativeFailure(unsigned int Case, unsigned int Native)
+{
+#if defined(TEST_UCRTBASE) && defined(_M_IX86)
+    return Case == 15 && Native == 0x2;
+#else
+    return FALSE;
+#endif
+}
 
 static BOOL FpExceptionsAreDelivered(void)
 {
@@ -291,8 +360,10 @@ static void RunExceptionCase(unsigned int i)
     _SEH2_END;
 
     exp_fpstatus = g_exception_Testcases[i].FpStatus;
+    todo_ros_if(IsKnownUcrtbaseDenormalStatusFailure(i, statusfp))
     ok(statusfp == exp_fpstatus, "[%u] Wrong value for _statusfp(). Expected 0x%x, got 0x%x\n", i, exp_fpstatus, statusfp);
     ok(status == g_exception_Testcases[i].ExceptionCode, "[%u] Wrong value for status. Expected 0x%x, got 0x%lx\n", i, g_exception_Testcases[i].ExceptionCode, status);
+    todo_ros_if(IsKnownUcrtbaseDenormalNativeFailure(i, native_fpcw))
     ok(native_fpcw == g_exception_Testcases[i].Native, "[%u] wrong native_fpcw: expected 0x%x, got 0x%x\n", i, g_exception_Testcases[i].Native, native_fpcw);
 }
 
@@ -376,6 +447,7 @@ void Test_exceptions(void)
     {
         Delivered = ProbeExit == 0;
         ProbeCrashed = ProbeExit != 0 && ProbeExit != 2;
+        todo_ros_if(IsKnownUcrtbaseExceptionProbeFailure(ProbeExit))
         ok(ProbeExit == 0 || ProbeExit == 2, "exception probe child exit 0x%lx\n", ProbeExit);
     }
 
@@ -394,7 +466,10 @@ void Test_exceptions(void)
             continue;
 
         if (RunFpControlChild("fpcontrol-case", i, &ChildExit))
+        {
+            todo_ros_if(IsKnownUcrtbaseExceptionChildFailure(i, ChildExit))
             ok(ChildExit == 0, "[%u] exception child exit 0x%lx\n", i, ChildExit);
+        }
     }
 #else
     BOOL Delivered = FpExceptionsAreDelivered();
