@@ -204,7 +204,7 @@ IntDuplicateUnicodeString(
     return Status;
 }
 
-VOID
+BOOL
 FASTCALL
 IntEngFillBox(
     IN OUT PDC dc,
@@ -212,7 +212,9 @@ IntEngFillBox(
     IN INT Y,
     IN INT Width,
     IN INT Height,
-    IN BRUSHOBJ *BrushObj)
+    IN BRUSHOBJ *BrushObj,
+    _In_ CLIPOBJ *ClipObj,
+    _In_opt_ const RECTL *Clip)
 {
     RECTL DestRect;
     SURFACE *psurf = dc->dclevel.pSurface;
@@ -236,26 +238,30 @@ IntEngFillBox(
     DestRect.right = X + Width;
     DestRect.top = Y;
     DestRect.bottom = Y + Height;
+    if (!Width || !Height || (Clip && !RECTL_bIntersectRect(&DestRect, &DestRect, Clip)))
+        return TRUE;
 
-    IntEngBitBlt(&psurf->SurfObj,
-                 NULL,
-                 NULL,
-                 (CLIPOBJ *)&dc->co,
-                 NULL,
-                 &DestRect,
-                 NULL,
-                 NULL,
-                 BrushObj,
-                 &g_PointZero,
-                 ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY));
+    return IntEngBitBlt(&psurf->SurfObj,
+                        NULL,
+                        NULL,
+                        ClipObj,
+                        NULL,
+                        &DestRect,
+                        NULL,
+                        NULL,
+                        BrushObj,
+                        &g_PointZero,
+                        ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY));
 }
 
-VOID APIENTRY
+BOOL APIENTRY
 IntEngFillPolygon(
     IN OUT PDC dc,
     IN POINTL *pPoints,
     IN UINT cPoints,
-    IN BRUSHOBJ *BrushObj)
+    IN BRUSHOBJ *BrushObj,
+    _In_ CLIPOBJ *ClipObj,
+    _In_opt_ const RECTL *Clip)
 {
     SURFACE *psurf = dc->dclevel.pSurface;
     RECT Rect;
@@ -282,5 +288,5 @@ IntEngFillPolygon(
             Rect.bottom = y;
     }
 
-    IntFillPolygon(dc, dc->dclevel.pSurface, BrushObj, pPoints, cPoints, Rect, &g_PointZero);
+    return IntFillPolygon(ClipObj, dc->dclevel.pSurface, BrushObj, pPoints, cPoints, Rect, &g_PointZero, Clip);
 }

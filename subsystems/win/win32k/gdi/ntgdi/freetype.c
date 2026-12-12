@@ -3288,23 +3288,6 @@ IntEnableFontRendering(BOOL Enable)
     g_RenderingEnabled = Enable;
 }
 
-static FT_Int32
-IntGetGlyphLoadFlags(FT_Face face)
-{
-    FT_ULong Length = 0;
-
-    if (FT_Load_Sfnt_Table(face, TTAG_glyf, 0, NULL, &Length) != 0)
-        return FT_LOAD_NO_AUTOHINT;
-    Length = 0;
-    if (FT_Load_Sfnt_Table(face, TTAG_fpgm, 0, NULL, &Length) == 0)
-        return FT_LOAD_NO_AUTOHINT;
-    Length = 0;
-    if (FT_Load_Sfnt_Table(face, TTAG_prep, 0, NULL, &Length) == 0)
-        return FT_LOAD_NO_AUTOHINT;
-    /* FIXME: GDI never autohints; fonts without a hinting program are autohinted here until they ship their own */
-    return FT_LOAD_FORCE_AUTOHINT | FT_LOAD_TARGET_LIGHT;
-}
-
 FT_Render_Mode FASTCALL
 IntGetFontRenderMode(LOGFONTW *logfont)
 {
@@ -4832,58 +4815,70 @@ IntScaleGlyphBitmap(
     return 0;
 }
 
-/*
- * ClearType coverage: each pixel row holds five sample rows and each subpixel
- * two sample columns; a sample is set when its centre is inside the outline.
- * A subpixel's alpha counts the set samples under the three subpixels centred
- * on it and is rounded to sixths.
- */
-static BOOL
-IntRenderClearTypeGlyph(
-    _In_ FT_Library Library,
-    _In_ const FT_Outline *pOutline,
+static FT_Error
+IntSampleGlyph(
+    _In_ FT_GlyphSlot Slot,
+    _In_ FT_Render_Mode Mode,
     _Out_ FT_Bitmap *pBitmap,
     _Out_ FT_Int *pLeft,
     _Out_ FT_Int *pTop)
 {
+    const FT_Outline *pOutline = &Slot->outline;
+    FT_Library Library = Slot->library;
     FT_BBox Box;
     FT_Outline Copy;
     FT_Bitmap Mono;
-    FT_Matrix Scale = { 6 << 16, 0, 0, 5 << 16 };
-    LONG Left, Right, Top, Bottom, Width, Height, MonoWidth, MonoHeight, MonoPitch, x, y, s;
-    PBYTE MonoBuffer, LcdBuffer;
+    const BOOL Lcd = (Mode == FT_RENDER_MODE_LCD);
+    const BOOL Gray = (Mode == FT_RENDER_MODE_NORMAL);
+    const LONG ScaleX = Lcd ? 6 : Gray ? 4 : 1;
+    const LONG ScaleY = Lcd ? 5 : Gray ? 4 : 1;
+    FT_Matrix Scale = { ScaleX << 16, 0, 0, ScaleY << 16 };
+    static const BYTE PairInk[] = { 0, 1, 1, 2 };
+    static const BYTE RowWeights[] = { 1, 2, 3, 2, 1 };
+    LONG Left, Right, Top, Bottom, Width, Height, MonoWidth, MonoHeight, MonoPitch, x, y;
+    FT_Error Error;
+    static const BYTE FourInk[] = { 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4 };
+    LONG Stride;
+    PBYTE MonoBuffer, CoverageBuffer;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
     FT_Outline_Get_CBox(pOutline, &Box);
-    Left = (LONG)((Box.xMin & -64) / 64) - 1;
-    Right = (LONG)(((Box.xMax + 63) & -64) / 64) + 1;
+    Left = (LONG)((Box.xMin & -64) / 64) - Lcd;
+    Right = (LONG)(((Box.xMax + 63) & -64) / 64) + Lcd;
     Bottom = (LONG)((Box.yMin & -64) / 64);
     Top = (LONG)(((Box.yMax + 63) & -64) / 64);
     Width = Right - Left;
     Height = Top - Bottom;
     if (Width <= 0 || Height <= 0 || Width > 4096 || Height > 4096)
-        return FALSE;
+        return FT_Err_Cannot_Render_Glyph;
 
-    MonoWidth = Width * 6;
-    MonoHeight = Height * 5;
+    MonoWidth = Width * ScaleX;
+    MonoHeight = Height * ScaleY;
+    Stride = Lcd ? Width * 3 : Width;
     MonoPitch = ((MonoWidth + 31) >> 5) << 2;
     MonoBuffer = ExAllocatePoolZero(PagedPool, (SIZE_T)MonoPitch * MonoHeight, GDITAG_TEXT);
     if (!MonoBuffer)
-        return FALSE;
-    LcdBuffer = ExAllocatePoolZero(PagedPool, (SIZE_T)Width * 3 * Height, GDITAG_TEXT);
-    if (!LcdBuffer)
+        return FT_Err_Out_Of_Memory;
+    CoverageBuffer = ExAllocatePoolWithTag(PagedPool, (SIZE_T)Stride * Height, GDITAG_TEXT);
+    if (!CoverageBuffer)
     {
         ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
-        return FALSE;
+        return FT_Err_Out_Of_Memory;
     }
-    if (FT_Outline_New(Library, pOutline->n_points, pOutline->n_contours, &Copy))
+    Error = FT_Outline_New(Library, pOutline->n_points, pOutline->n_contours, &Copy);
+    if (Error)
     {
-        ExFreePoolWithTag(LcdBuffer, GDITAG_TEXT);
+        ExFreePoolWithTag(CoverageBuffer, GDITAG_TEXT);
         ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
-        return FALSE;
+        return Error;
     }
     FT_Outline_Copy(pOutline, &Copy);
+    if (!Lcd && !Slot->control_len && (Copy.flags & FT_OUTLINE_IGNORE_DROPOUTS))
+    {
+        Copy.flags &= ~(FT_OUTLINE_IGNORE_DROPOUTS | FT_OUTLINE_SMART_DROPOUTS);
+        Copy.flags |= FT_OUTLINE_INCLUDE_STUBS;
+    }
     FT_Outline_Translate(&Copy, -(FT_Pos)Left * 64, -(FT_Pos)Bottom * 64);
     FT_Outline_Transform(&Copy, &Scale);
 
@@ -4894,43 +4889,74 @@ IntRenderClearTypeGlyph(
     Mono.pixel_mode = FT_PIXEL_MODE_MONO;
     Mono.num_grays = 2;
     Mono.buffer = MonoBuffer;
-    FT_Outline_Get_Bitmap(Library, &Copy, &Mono);
+    Error = FT_Outline_Get_Bitmap(Library, &Copy, &Mono);
     FT_Outline_Done(Library, &Copy);
-
-    for (y = 0; y < Height; y++)
+    if (Error)
     {
-        for (x = 0; x < Width; x++)
+        ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
+        ExFreePoolWithTag(CoverageBuffer, GDITAG_TEXT);
+        return Error;
+    }
+
+    for (y = 0; y < Height; ++y)
+    {
+        const BYTE *Row = MonoBuffer + (SIZE_T)y * ScaleY * MonoPitch;
+        BYTE *Dest = CoverageBuffer + (SIZE_T)y * Stride;
+        UINT LeftInk = 0, MiddleInk = 0;
+
+        if (Gray)
         {
-            for (s = 0; s < 3; s++)
+            for (x = 0; x < Width; ++x)
             {
-                LONG First = x * 6 + s * 2 - 2, Last = First + 5, Count = 0, sx, sy;
-
-                First = max(First, 0);
-                Last = min(Last, MonoWidth - 1);
-                for (sy = y * 5; sy < y * 5 + 5; sy++)
-                {
-                    const BYTE *Row = MonoBuffer + (SIZE_T)sy * MonoPitch;
-
-                    for (sx = First; sx <= Last; sx++)
-                        Count += (Row[sx >> 3] >> (7 - (sx & 7))) & 1;
-                }
-                ASSERT(Count >= 0 && Count <= 30);
-                LcdBuffer[(SIZE_T)y * Width * 3 + x * 3 + s] = (BYTE)(((2 * Count + 5) / 10) * 255 / 6);
+                const BYTE *Samples = Row + (x >> 1);
+                UINT Shift = (x & 1) ? 0 : 4;
+                UINT Ink = 0, Sample;
+                for (Sample = 0; Sample < 4; ++Sample)
+                    Ink += FourInk[(Samples[Sample * MonoPitch] >> Shift) & 15];
+                Dest[x] = (BYTE)(Ink * 255 / 16);
             }
+            continue;
+        }
+        if (!Lcd)
+        {
+            for (x = 0; x < Width; ++x)
+                Dest[x] = (Row[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
+            continue;
+        }
+
+        for (x = 0; x <= Width * 3; ++x)
+        {
+            UINT RightInk = 0, Sample;
+
+            if (x != Width * 3)
+            {
+                const BYTE *Pair = Row + (x >> 2);
+                UINT Shift = 6 - 2 * (x & 3);
+                for (Sample = 0; Sample < _countof(RowWeights); ++Sample)
+                    RightInk += RowWeights[Sample] * PairInk[(Pair[Sample * MonoPitch] >> Shift) & 3];
+            }
+            if (x)
+            {
+                UINT Coverage = (LeftInk + MiddleInk + RightInk + 4) / 9;
+                ASSERT(Coverage <= 6);
+                Dest[x - 1] = (BYTE)(Coverage * 255 / 6);
+            }
+            LeftInk = MiddleInk;
+            MiddleInk = RightInk;
         }
     }
     ExFreePoolWithTag(MonoBuffer, GDITAG_TEXT);
 
     RtlZeroMemory(pBitmap, sizeof(*pBitmap));
-    pBitmap->width = Width * 3;
+    pBitmap->width = Stride;
     pBitmap->rows = Height;
-    pBitmap->pitch = Width * 3;
-    pBitmap->pixel_mode = FT_PIXEL_MODE_LCD;
+    pBitmap->pitch = Stride;
+    pBitmap->pixel_mode = Lcd ? FT_PIXEL_MODE_LCD : FT_PIXEL_MODE_GRAY;
     pBitmap->num_grays = 256;
-    pBitmap->buffer = LcdBuffer;
+    pBitmap->buffer = CoverageBuffer;
     *pLeft = Left;
     *pTop = Top;
-    return TRUE;
+    return FT_Err_Ok;
 }
 
 static FT_BitmapGlyph
@@ -4943,63 +4969,68 @@ IntGetBitmapGlyphWithCache(
     FT_Glyph GlyphCopy;
     INT error;
     PFONT_CACHE_ENTRY NewEntry;
-    FT_Bitmap AlignedBitmap, ClearType;
+    FT_Bitmap AlignedBitmap, Sampled;
     FT_BitmapGlyph BitmapGlyph;
-    FT_Int ClearTypeLeft = 0, ClearTypeTop = 0;
-    BOOL bClearType = FALSE;
+    FT_Int Left = 0, Top = 0;
+    FT_Render_Mode Mode = Cache->Hashed.Aspect.RenderMode;
+    BOOL HasSamples;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
-    error = FT_Get_Glyph(GlyphSlot, &GlyphCopy);
-    if (error)
-    {
-        DPRINT1("Failure caching glyph.\n");
+    if (GlyphSlot->advance.x <= -0x8000L * 64 || GlyphSlot->advance.x >= 0x8000L * 64 ||
+        GlyphSlot->advance.y <= -0x8000L * 64 || GlyphSlot->advance.y >= 0x8000L * 64)
         return NULL;
-    };
 
-    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD &&
-        GlyphCopy->format == FT_GLYPH_FORMAT_OUTLINE &&
-        ((FT_OutlineGlyph)GlyphCopy)->outline.n_points > 0)
+    HasSamples = FALSE;
+    if (GlyphSlot->format == FT_GLYPH_FORMAT_OUTLINE && GlyphSlot->outline.n_points &&
+        (Mode == FT_RENDER_MODE_LCD || Mode == FT_RENDER_MODE_NORMAL || Mode == FT_RENDER_MODE_MONO))
     {
-        bClearType = IntRenderClearTypeGlyph(GlyphSlot->library, &((FT_OutlineGlyph)GlyphCopy)->outline,
-                                             &ClearType, &ClearTypeLeft, &ClearTypeTop);
+        error = IntSampleGlyph(GlyphSlot, Mode, &Sampled, &Left, &Top);
+        if (error == FT_Err_Out_Of_Memory)
+            return NULL;
+        HasSamples = !error;
     }
-
-    error = FT_Glyph_To_Bitmap(&GlyphCopy, Cache->Hashed.Aspect.RenderMode, 0, 1);
-    if (error && GlyphCopy->format == FT_GLYPH_FORMAT_OUTLINE)
+    if (HasSamples)
     {
-        ((FT_OutlineGlyph)GlyphCopy)->outline.n_points = 0;
-        ((FT_OutlineGlyph)GlyphCopy)->outline.n_contours = 0;
-        error = FT_Glyph_To_Bitmap(&GlyphCopy, Cache->Hashed.Aspect.RenderMode, 0, 1);
+        if (FT_New_Glyph(GlyphSlot->library, FT_GLYPH_FORMAT_BITMAP, &GlyphCopy))
+        {
+            ExFreePoolWithTag(Sampled.buffer, GDITAG_TEXT);
+            return NULL;
+        }
+        GlyphCopy->advance.x = GlyphSlot->advance.x * 1024;
+        GlyphCopy->advance.y = GlyphSlot->advance.y * 1024;
     }
-    if (error)
+    else
     {
-        if (bClearType)
-            ExFreePoolWithTag(ClearType.buffer, GDITAG_TEXT);
-        FT_Done_Glyph(GlyphCopy);
-        DPRINT1("Failure rendering glyph.\n");
-        return NULL;
+        if (FT_Get_Glyph(GlyphSlot, &GlyphCopy))
+            return NULL;
+        if (FT_Glyph_To_Bitmap(&GlyphCopy, Mode, 0, 1))
+        {
+            FT_Done_Glyph(GlyphCopy);
+            return NULL;
+        }
     }
 
     NewEntry = ExAllocatePoolWithTag(PagedPool, sizeof(FONT_CACHE_ENTRY), TAG_FONT);
     if (!NewEntry)
     {
         DPRINT1("Alloc failure caching glyph.\n");
-        if (bClearType)
-            ExFreePoolWithTag(ClearType.buffer, GDITAG_TEXT);
+        if (HasSamples)
+            ExFreePoolWithTag(Sampled.buffer, GDITAG_TEXT);
         FT_Done_Glyph(GlyphCopy);
         return NULL;
     }
 
     BitmapGlyph = (FT_BitmapGlyph)GlyphCopy;
     FT_Bitmap_New(&AlignedBitmap);
-    error = FT_Bitmap_Convert_ReactOS_Hack(GlyphSlot->library, bClearType ? &ClearType : &BitmapGlyph->bitmap,
-                                           &AlignedBitmap, 4, TRUE);
-    if (bClearType)
+    error = FT_Bitmap_Convert_ReactOS_Hack(GlyphSlot->library,
+                                          HasSamples ? &Sampled : &BitmapGlyph->bitmap,
+                                          &AlignedBitmap, 4, TRUE);
+    if (HasSamples)
     {
-        ExFreePoolWithTag(ClearType.buffer, GDITAG_TEXT);
-        BitmapGlyph->left = ClearTypeLeft;
-        BitmapGlyph->top = ClearTypeTop;
+        ExFreePoolWithTag(Sampled.buffer, GDITAG_TEXT);
+        BitmapGlyph->left = Left;
+        BitmapGlyph->top = Top;
     }
     if (error)
     {
@@ -5011,7 +5042,7 @@ IntGetBitmapGlyphWithCache(
     }
 
     /* Preserve the LCD layout tag; embedded bitmap strikes can stay gray or mono. */
-    if (bClearType || BitmapGlyph->bitmap.pixel_mode == FT_PIXEL_MODE_LCD)
+    if ((HasSamples ? Sampled.pixel_mode : BitmapGlyph->bitmap.pixel_mode) == FT_PIXEL_MODE_LCD)
         AlignedBitmap.pixel_mode = FT_PIXEL_MODE_LCD;
 
     FT_Bitmap_Done(GlyphSlot->library, &BitmapGlyph->bitmap);
@@ -6206,7 +6237,7 @@ FontLink_Chain_FindGlyph(
 
     // No target glyph found in the chain: use default glyph
     code = s_chFontLinkDefaultChar;
-    index = get_glyph_index(*pFace, code);
+    index = get_glyph_index(pChain->pDefFace, code);
     DPRINT("code: 0x%08X, index: 0x%08X\n", code, index);
     pCache->Hashed.Face = *pFace = pChain->pDefFace;
     return index;
@@ -6400,6 +6431,7 @@ ftGdiGetGlyphOutline(
     BOOL bVertical = FALSE;
     LONG OtmDescent;
     BOOL bEmuBold;
+    FT_Render_Mode RenderMode;
     INT orientation;
     LONG aveWidth;
     INT adv, lsb, bbx; /* These three hold to widths of the unrotated chars */
@@ -6453,17 +6485,15 @@ ftGdiGetGlyphOutline(
     Size = IntGetOutlineTextMetrics(FontGDI, Size, potm, TRUE);
     if (!Size)
     {
-        IntUnLockFreeType();
-        ExFreePoolWithTag(potm, GDITAG_TEXT);
-        TEXTOBJ_UnlockText(TextObj);
         EngSetLastError(ERROR_GEN_FAILURE);
-        return GDI_ERROR;
+        goto Failure;
     }
     OtmDescent = potm->otmDescent;
     IntMatrixFromMx(&mat, DC_pmxWorldToDevice(dc));
     FT_Set_Transform(ft_face, &mat, NULL);
-
-    TEXTOBJ_UnlockText(TextObj);
+    RenderMode = IntApplyGaspRenderMode(ft_face, IntGetFontRenderModeForTransform(plf, &mat));
+    if (!dc->dclevel.pSurface || BitsPerFormat(dc->dclevel.pSurface->SurfObj.iBitmapFormat) <= 8)
+        RenderMode = FT_RENDER_MODE_MONO;
 
     glyph_index = get_glyph_index_flagged(ft_face, wch, (iFormat & GGO_GLYPH_INDEX));
     if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index && FT_IS_SCALABLE(ft_face))
@@ -6494,9 +6524,7 @@ ftGdiGetGlyphOutline(
     if (error)
     {
         DPRINT1("WARNING: Failed to load and render glyph! [index: %u]\n", glyph_index);
-        IntUnLockFreeType();
-        if (potm) ExFreePoolWithTag(potm, GDITAG_TEXT);
-        return GDI_ERROR;
+        goto Failure;
     }
 #ifdef __REACTOS__
     /* Some glyphs exceed the boundaries set by the text metrics;
@@ -6516,8 +6544,6 @@ ftGdiGetGlyphOutline(
         pmetrics->height = top - bottom;
     }
 #endif
-
-    IntUnLockFreeType();
 
     FLOATOBJ_Set1(&widthRatio);
     if (aveWidth && potm && potm->otmTextMetrics.tmHeight > 0 &&
@@ -6557,8 +6583,6 @@ ftGdiGetGlyphOutline(
     bbx = (right - left) >> 6;
 
     DPRINT("Advance = %d, lsb = %d, bbx = %d\n",adv, lsb, bbx);
-
-    IntLockFreeType();
 
     /* Width scaling transform */
     if (!FLOATOBJ_Equal1(&widthRatio))
@@ -6628,8 +6652,6 @@ ftGdiGetGlyphOutline(
         needsTransform = TRUE;
     }
 
-    if (potm) ExFreePoolWithTag(potm, GDITAG_TEXT); /* It looks like we are finished with potm ATM. */
-
     if (!needsTransform)
     {
         DPRINT("No Need to be Transformed!\n");
@@ -6698,7 +6720,21 @@ ftGdiGetGlyphOutline(
     }
     boxLeft = left;
     boxTop = top;
-    if (iFormat == GGO_METRICS || iFormat == GGO_BITMAP)
+    if (iFormat == GGO_METRICS && !needsTransform && RenderMode != FT_RENDER_MODE_MONO &&
+        ft_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && ft_face->glyph->outline.n_points)
+    {
+        FT_BBox Box;
+        INT XBias = RenderMode == FT_RENDER_MODE_LCD ? 5 : 7;
+        INT YBias = RenderMode == FT_RENDER_MODE_LCD ? 6 : XBias;
+        FT_Outline_Get_CBox(&ft_face->glyph->outline, &Box);
+        left = (Box.xMin + XBias) & -64;
+        right = (Box.xMax + 63 - XBias) & -64;
+        top = min(top, (Box.yMax + 63 - YBias) & -64);
+        bottom = max(bottom, (Box.yMin + YBias) & -64);
+        if (bottom > top)
+            bottom = top;
+    }
+    else if (iFormat == GGO_METRICS || iFormat == GGO_BITMAP)
     {
         IntGetMonoInkBox(ft_face->glyph, needsTransform ? &transMat : NULL,
                          &left, &right, &top, &bottom);
@@ -6735,8 +6771,6 @@ ftGdiGetGlyphOutline(
            gm.gmBlackBoxX, gm.gmBlackBoxY,
            gm.gmptGlyphOrigin.x, gm.gmptGlyphOrigin.y);
 
-    IntUnLockFreeType();
-
     if (iFormat == GGO_METRICS)
     {
 #ifdef __REACTOS__
@@ -6745,22 +6779,21 @@ ftGdiGetGlyphOutline(
            gdi32:GetGlyphOutline apitest) */
 #define GGO_METRICS_SIZE_STEP 8
         DPRINT("GGO_METRICS Exit!\n");
-        *pgm = gm;
-        return sizeof(GLYPHMETRICS) +
+        needed = sizeof(GLYPHMETRICS) +
                ((gm.gmBlackBoxX > GGO_METRICS_SIZE_STEP) ? GGO_METRICS_SIZE_STEP : 0) +
                ((gm.gmBlackBoxY > GGO_METRICS_SIZE_STEP) ? GGO_METRICS_SIZE_STEP : 0);
 #undef GGO_METRICS_SIZE_STEP
 #else
         DPRINT("GGO_METRICS Exit!\n");
-        *pgm = gm;
-        return 1; /* FIXME */
+        needed = 1;
 #endif
+        goto Success;
     }
 
     if (ft_face->glyph->format != ft_glyph_format_outline && iFormat != GGO_BITMAP)
     {
         DPRINT1("Loaded a bitmap\n");
-        return GDI_ERROR;
+        goto Failure;
     }
 
     switch (iFormat)
@@ -6773,9 +6806,8 @@ ftGdiGetGlyphOutline(
         needed = pitch * height;
 
         if (!pvBuf || !cjBuf) break;
-        if (!needed) return GDI_ERROR;  /* empty glyph */
-        if (needed > cjBuf)
-            return GDI_ERROR;
+        if (!needed || needed > cjBuf)
+            goto Failure;
 
         switch (ft_face->glyph->format)
         {
@@ -6810,7 +6842,6 @@ ftGdiGetGlyphOutline(
             ft_bitmap.pixel_mode = FT_PIXEL_MODE_MONO;
             ft_bitmap.buffer = pvBuf;
 
-            IntLockFreeType();
             if (needsTransform)
             {
                 FT_Outline_Transform(&ft_face->glyph->outline, &transMat);
@@ -6818,14 +6849,14 @@ ftGdiGetGlyphOutline(
             FT_Outline_Translate(&ft_face->glyph->outline, -left, -bottom );
             /* Note: FreeType will only set 'black' bits for us. */
             RtlZeroMemory(pvBuf, needed);
-            FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &ft_face->glyph->outline, &ft_bitmap);
-            IntUnLockFreeType();
+            if (FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &ft_face->glyph->outline, &ft_bitmap))
+                goto Failure;
             break;
         }
 
         default:
             DPRINT1("Loaded glyph format %x\n", ft_face->glyph->format);
-            return GDI_ERROR;
+            goto Failure;
         }
 
         break;
@@ -6844,9 +6875,8 @@ ftGdiGetGlyphOutline(
         needed = pitch * height;
 
         if (!pvBuf || !cjBuf) break;
-        if (!needed) return GDI_ERROR;  /* empty glyph */
-        if (needed > cjBuf)
-            return GDI_ERROR;
+        if (!needed || needed > cjBuf)
+            goto Failure;
 
         switch (ft_face->glyph->format)
         {
@@ -6877,15 +6907,14 @@ ftGdiGetGlyphOutline(
             ft_bitmap.pixel_mode = FT_PIXEL_MODE_GRAY;
             ft_bitmap.buffer = pvBuf;
 
-            IntLockFreeType();
             if (needsTransform)
             {
                 FT_Outline_Transform(&ft_face->glyph->outline, &transMat);
             }
             FT_Outline_Translate(&ft_face->glyph->outline, -left, -bottom );
-            RtlZeroMemory(ft_bitmap.buffer, cjBuf);
-            FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &ft_face->glyph->outline, &ft_bitmap);
-            IntUnLockFreeType();
+            RtlZeroMemory(ft_bitmap.buffer, needed);
+            if (FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &ft_face->glyph->outline, &ft_bitmap))
+                goto Failure;
 
             if (iFormat == GGO_GRAY2_BITMAP)
                 mult = 4;
@@ -6895,7 +6924,7 @@ ftGdiGetGlyphOutline(
                 mult = 64;
             else
             {
-                return GDI_ERROR;
+                goto Failure;
             }
 
             start = pvBuf;
@@ -6913,7 +6942,7 @@ ftGdiGetGlyphOutline(
         }
         default:
             DPRINT1("Loaded glyph format %x\n", ft_face->glyph->format);
-            return GDI_ERROR;
+            goto Failure;
         }
 
         break;
@@ -6925,23 +6954,15 @@ ftGdiGetGlyphOutline(
 
         if (cjBuf == 0) pvBuf = NULL; /* This is okay, need cjBuf to allocate. */
 
-        IntLockFreeType();
         if (needsTransform && pvBuf) FT_Outline_Transform(outline, &transMat);
 
         needed = get_native_glyph_outline(outline, cjBuf, NULL);
 
         if (!pvBuf || !cjBuf)
-        {
-            IntUnLockFreeType();
             break;
-        }
         if (needed > cjBuf)
-        {
-            IntUnLockFreeType();
-            return GDI_ERROR;
-        }
+            goto Failure;
         get_native_glyph_outline(outline, cjBuf, pvBuf);
-        IntUnLockFreeType();
         break;
     }
 
@@ -6952,16 +6973,14 @@ ftGdiGetGlyphOutline(
 
         if (needsTransform && pvBuf)
         {
-            IntLockFreeType();
             FT_Outline_Transform(outline, &transMat);
-            IntUnLockFreeType();
         }
         needed = get_bezier_glyph_outline(outline, cjBuf, NULL);
 
         if (!pvBuf || !cjBuf)
             break;
         if (needed > cjBuf)
-            return GDI_ERROR;
+            goto Failure;
 
         get_bezier_glyph_outline(outline, cjBuf, pvBuf);
         break;
@@ -6969,7 +6988,7 @@ ftGdiGetGlyphOutline(
 
     default:
         DPRINT1("Unsupported format %u\n", iFormat);
-        return GDI_ERROR;
+        goto Failure;
     }
 
     DPRINT("ftGdiGetGlyphOutline END and needed %lu\n", needed);
@@ -6979,7 +6998,18 @@ ftGdiGetGlyphOutline(
     if (gm.gmBlackBoxY == 0)
         gm.gmBlackBoxY = 1;
 
-    *pgm = gm;
+Success:
+    if (pgm)
+        *pgm = gm;
+    goto Cleanup;
+
+Failure:
+    needed = GDI_ERROR;
+
+Cleanup:
+    IntUnLockFreeType();
+    ExFreePoolWithTag(potm, GDITAG_TEXT);
+    TEXTOBJ_UnlockText(TextObj);
     return needed;
 }
 
@@ -6992,7 +7022,7 @@ IntGetRealGlyph(
     FT_BitmapGlyph realglyph;
     FT_WinFNT_HeaderRec WinFNT;
     LONG ScaleX = 1, ScaleY = 1;
-    FT_Int32 LoadFlags;
+    const FT_Int32 LoadFlags = FT_LOAD_NO_AUTOHINT;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
@@ -7002,9 +7032,6 @@ IntGetRealGlyph(
     if (realglyph)
         return realglyph;
 
-    LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
-    if (!RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)))
-        LoadFlags = FT_LOAD_NO_AUTOHINT;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -7051,7 +7078,7 @@ IntGetRealGlyphAdvance(
     FT_GlyphSlot glyph;
     FT_WinFNT_HeaderRec WinFNT;
     LONG ScaleX = 1, ScaleY = 1;
-    FT_Int32 LoadFlags;
+    const FT_Int32 LoadFlags = FT_LOAD_NO_AUTOHINT;
     INT error;
 
     ASSERT_FREETYPE_LOCK_HELD();
@@ -7067,7 +7094,6 @@ IntGetRealGlyphAdvance(
         return TRUE;
     }
 
-    LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -9234,6 +9260,42 @@ NtGdiGetFontFamilyInfo(
 }
 
 
+static inline VOID
+IntAdvanceText(
+    _Inout_ LONGLONG *X64,
+    _Inout_ LONGLONG *Y64,
+    _In_ FT_BitmapGlyph Glyph,
+    _In_opt_ const INT *Dx,
+    _In_ UINT Index,
+    _In_ UINT Options,
+    _In_ const FT_Vector *Extra,
+    _In_opt_ const FT_Matrix *Transform)
+{
+    FT_Vector Step;
+
+    if (!Dx)
+    {
+        *X64 += (LONGLONG)(Glyph->root.advance.x >> 10) + Extra->x;
+        *Y64 -= (LONGLONG)(Glyph->root.advance.y >> 10) + Extra->y;
+        return;
+    }
+
+    if (Options & ETO_PDY)
+    {
+        Step.x = (FT_Pos)((ULONG)Dx[2 * Index] << 6);
+        Step.y = (FT_Pos)((ULONG)Dx[2 * Index + 1] << 6);
+    }
+    else
+    {
+        Step.x = (FT_Pos)((ULONG)Dx[Index] << 6);
+        Step.y = 0;
+    }
+    if (Transform)
+        FT_Vector_Transform(&Step, Transform);
+    *X64 += (LONGLONG)Step.x + Extra->x;
+    *Y64 -= (LONGLONG)Step.y + Extra->y;
+}
+
 /*
  * Calculate X and Y disposition of the text.
  * NOTE: The disposition can be negative.
@@ -9247,14 +9309,14 @@ IntGetTextDisposition(
     _In_opt_ const INT *Dx,
     _Inout_ PFONT_CACHE_ENTRY Cache,
     _In_ UINT fuOptions,
-    _In_ BOOL bNoTransform,
+    _In_ const FT_Vector *Extra,
+    _In_opt_ const FT_Matrix *Transform,
     _Inout_ PFONTLINK_CHAIN pChain)
 {
     LONGLONG X64 = 0, Y64 = 0;
     INT i, glyph_index;
     FT_BitmapGlyph realglyph;
     FT_Face face = Cache->Hashed.Face;
-    FT_Vector vec;
     DWORD ch0, ch1;
 
     ASSERT_FREETYPE_LOCK_HELD();
@@ -9281,29 +9343,7 @@ IntGetTextDisposition(
         if (!realglyph)
             return FALSE;
 
-        if (NULL == Dx)
-        {
-            X64 += realglyph->root.advance.x >> 10;
-            Y64 -= realglyph->root.advance.y >> 10;
-        }
-        else if (fuOptions & ETO_PDY)
-        {
-            vec.x = (FT_Pos)((ULONG)Dx[2 * i + 0] << 6);
-            vec.y = (FT_Pos)((ULONG)Dx[2 * i + 1] << 6);
-            if (!bNoTransform)
-                FT_Vector_Transform(&vec, &Cache->Hashed.matTransform);
-            X64 += vec.x;
-            Y64 -= vec.y;
-        }
-        else
-        {
-            vec.x = (FT_Pos)((ULONG)Dx[i] << 6);
-            vec.y = 0;
-            if (!bNoTransform)
-                FT_Vector_Transform(&vec, &Cache->Hashed.matTransform);
-            X64 += vec.x;
-            Y64 -= vec.y;
-        }
+        IntAdvanceText(&X64, &Y64, realglyph, Dx, i, fuOptions, Extra, Transform);
     }
 
     *pX64 = X64;
@@ -9383,6 +9423,88 @@ IntVerticalLayoutAdvance(
 }
 
 
+static ULONG
+IntClipTextEdge(
+    _In_reads_(Count) const POINT *Input,
+    _In_ ULONG Count,
+    _Out_writes_(8) POINT *Output,
+    _In_ BOOL Vertical,
+    _In_ LONG Limit,
+    _In_ BOOL Minimum)
+{
+    ULONG i, Written = 0;
+    for (i = 0; i < Count; ++i)
+    {
+        POINT A = Input[i ? i - 1 : Count - 1], B = Input[i];
+        LONGLONG From = Vertical ? A.x : A.y, To = Vertical ? B.x : B.y;
+        if ((From < Limit && To > Limit) || (From > Limit && To < Limit))
+        {
+            LONGLONG Start = Vertical ? A.y : A.x;
+            LONGLONG Delta = (Vertical ? B.y : B.x) - Start;
+            ULONGLONG Span = From > To ? From - To : To - From;
+            ULONGLONG Offset = From > Limit ? From - Limit : Limit - From;
+            LONGLONG Step = (Offset * (Delta < 0 ? -Delta : Delta) + Span / 2) / Span;
+            LONG Cross = (LONG)(Start + (Delta < 0 ? -Step : Step));
+
+            if (Written >= 8)
+                return 0;
+            Output[Written].x = Vertical ? Limit : Cross;
+            Output[Written++].y = Vertical ? Cross : Limit;
+        }
+        if (Minimum ? To >= Limit : To <= Limit)
+        {
+            if (Written >= 8)
+                return 0;
+            Output[Written++] = B;
+        }
+    }
+    return Written;
+}
+
+static BOOL
+IntCreateTextClip(
+    _In_ PDC dc,
+    _Inout_ RECTL *Rect,
+    _Inout_ XCLIPOBJ *Clip)
+{
+    POINT Points[8] = {
+        { Rect->left, Rect->top }, { Rect->right, Rect->top },
+        { Rect->right, Rect->bottom }, { Rect->left, Rect->bottom }
+    };
+    POINT Buffer[8];
+    ULONG Count = 4;
+    PREGION Visible = dc->prgnRao ? dc->prgnRao : dc->prgnVis;
+    const RECTL *Bounds = &Visible->rdh.rcBound;
+    PREGION Region;
+    BOOL Result = FALSE;
+
+    if ((dc->fs & DC_DIRTY_RAO) || !IntLPtoDP(dc, Points, Count))
+        return FALSE;
+    Count = IntClipTextEdge(Points, Count, Buffer, TRUE, Bounds->left, TRUE);
+    Count = IntClipTextEdge(Buffer, Count, Points, TRUE, Bounds->right, FALSE);
+    Count = IntClipTextEdge(Points, Count, Buffer, FALSE, Bounds->top, TRUE);
+    Count = IntClipTextEdge(Buffer, Count, Points, FALSE, Bounds->bottom, FALSE);
+    if (Count < 3)
+    {
+        RECTL_vSetEmptyRect(Rect);
+        return TRUE;
+    }
+    Region = IntSysCreateRectpRgn(0, 0, 0, 0);
+    if (!Region)
+        return FALSE;
+    if (REGION_SetPolyPolygonRgn(Region, Points, &Count, 1, ALTERNATE) &&
+        IntGdiCombineRgn(Region, Region, Visible, RGN_AND) != ERROR &&
+        REGION_bOffsetRgn(Region, dc->ptlDCOrig.x, dc->ptlDCOrig.y))
+    {
+        IntEngUpdateClipRegion(Clip, Region->rdh.nCount, Region->Buffer, &Region->rdh.rcBound);
+        *Rect = Region->rdh.rcBound;
+        Result = Region->rdh.nCount <= 1 || Clip->RectCount == Region->rdh.nCount;
+    }
+    REGION_Delete(Region);
+    return Result;
+}
+
+
 BOOL
 APIENTRY
 IntExtTextOutW(
@@ -9418,18 +9540,21 @@ IntExtTextOutW(
     EXLATEOBJ exloRGB2Dst, exloDst2RGB;
     POINT Start;
     PMATRIX pmxWorldToDevice;
-    FT_Vector vecAscent64, vecDescent64, vec;
+    FT_Vector vecAscent64, vecDescent64, Extra = { 0, 0 };
+    const FT_Matrix *Transform;
+    const RECTL *Clip = (fuOptions & ETO_CLIPPED) ? lprc : NULL;
+    CLIPOBJ *ClipObj = (CLIPOBJ *)&dc->co;
+    XCLIPOBJ TransformedClip;
     LOGFONTW *plf;
-    BOOL bResult, DoBreak;
+    BOOL bResult;
     FONT_CACHE_ENTRY Cache;
     FT_Matrix mat;
-    BOOL bNoTransform, bSubpixel, bStandardSmoothing;
+    BOOL bSubpixel, bStandardSmoothing;
     DWORD ch0, ch1;
     const DWORD del = 0x7f, nbsp = 0xa0; // DEL is ASCII DELETE and nbsp is a non-breaking space
     FONTLINK_CHAIN Chain;
-    SIZE spaceWidth;
     FONT_DC_SCALE Scale;
-    PINT pDxDevice = NULL;
+    FT_Matrix AdvanceMatrix;
     BOOL bVertLayout;
     FT_Vector vecEsc, vecOrient, vecGlyphOffset = { 0, 0 }, vecGlyphStep = { 0, 0 };
     FT_Pos VertStep64 = 0, VertSum64 = 0;
@@ -9463,23 +9588,6 @@ IntExtTextOutW(
     pdcattr = dc->pdcattr;
 
     IntFontInitDcScale(dc, &Scale);
-    if (Scale.bScaled && Dx && Count > 0)
-    {
-        INT cDx = (fuOptions & ETO_PDY) ? Count * 2 : Count;
-
-        pDxDevice = ExAllocatePoolWithTag(PagedPool, cDx * sizeof(INT), GDITAG_TEXT);
-        if (!pDxDevice)
-        {
-            bResult = FALSE;
-            goto Cleanup;
-        }
-        for (i = 0; i < cDx; i++)
-        {
-            pDxDevice[i] = IntFontScaleValue(&Scale, Dx[i],
-                                             !(fuOptions & ETO_PDY) || !(i & 1), TRUE);
-        }
-        Dx = pDxDevice;
-    }
 
     if (pdcattr->flTextAlign & TA_UPDATECP)
     {
@@ -9492,7 +9600,11 @@ IntExtTextOutW(
         Start.y = YStart;
     }
 
-    IntLPtoDP(dc, &Start, 1);
+    if (!IntLPtoDP(dc, &Start, 1))
+    {
+        bResult = FALSE;
+        goto Cleanup;
+    }
     RealXStart64 = ((LONGLONG)Start.x + dc->ptlDCOrig.x) * 64;
     RealYStart64 = ((LONGLONG)Start.y + dc->ptlDCOrig.y) * 64;
 
@@ -9512,20 +9624,46 @@ IntExtTextOutW(
 
     if (lprc && (fuOptions & (ETO_CLIPPED | ETO_OPAQUE)))
     {
-        IntLPtoDP(dc, (POINT*)lprc, 2);
-        RECTL_vMakeWellOrdered((PRECTL)lprc);
-        lprc->left   += dc->ptlDCOrig.x;
-        lprc->top    += dc->ptlDCOrig.y;
-        lprc->right  += dc->ptlDCOrig.x;
-        lprc->bottom += dc->ptlDCOrig.y;
+        if (pmxWorldToDevice->flAccel & XFORM_SCALE)
+        {
+            if (!IntLPtoDP(dc, (POINT*)lprc, 2))
+            {
+                bResult = FALSE;
+                goto Cleanup;
+            }
+            RECTL_vMakeWellOrdered(lprc);
+            RECTL_vOffsetRect(lprc, dc->ptlDCOrig.x, dc->ptlDCOrig.y);
+        }
+        else
+        {
+            RtlZeroMemory(&TransformedClip, sizeof(TransformedClip));
+            IntEngInitClipObj(&TransformedClip);
+            ClipObj = (CLIPOBJ *)&TransformedClip;
+            if (!IntCreateTextClip(dc, lprc, &TransformedClip))
+            {
+                bResult = FALSE;
+                goto Cleanup;
+            }
+        }
     }
 
     if (lprc && (fuOptions & ETO_OPAQUE))
     {
-        IntEngFillBox(dc,
-                      lprc->left, lprc->top,
-                      lprc->right - lprc->left, lprc->bottom - lprc->top,
-                      &dc->eboBackground.BrushObject);
+        if (lprc->left < lprc->right && lprc->top < lprc->bottom)
+        {
+            if (!IntEngFillBox(dc, lprc->left, lprc->top,
+                               lprc->right - lprc->left, lprc->bottom - lprc->top,
+                               &dc->eboBackground.BrushObject, ClipObj, NULL))
+            {
+                bResult = FALSE;
+                goto Cleanup;
+            }
+        }
+        if (!Clip && ClipObj != (CLIPOBJ *)&dc->co)
+        {
+            IntEngFreeClipResources(&TransformedClip);
+            ClipObj = (CLIPOBJ *)&dc->co;
+        }
         fuOptions &= ~ETO_OPAQUE;
     }
     else
@@ -9547,15 +9685,6 @@ IntExtTextOutW(
     ASSERT(FontObj);
     FontGDI = ObjToGDI(FontObj, FONT);
     ASSERT(FontGDI);
-
-    if (pdcattr->flTextAlign & TA_UPDATECP)
-    {
-        if (!TextIntGetTextExtentPoint(dc, TextObj, L" ", 1, 0, NULL, NULL, &spaceWidth, 0))
-        {
-            bResult = FALSE;
-            goto Cleanup;
-        }
-    }
 
     IntLockFreeType();
     Cache.Hashed.Face = face = FontGDI->SharedFace->Face;
@@ -9604,9 +9733,22 @@ IntExtTextOutW(
     bStandardSmoothing = (Cache.Hashed.Aspect.RenderMode == FT_RENDER_MODE_NORMAL &&
                           IntGetFontRenderMode(plf) == FT_RENDER_MODE_NORMAL);
 
-    /* Is there no transformation? */
-    bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
-                    (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    AdvanceMatrix = Cache.Hashed.matTransform;
+    if (Scale.bScaled && (Dx || pdcattr->lTextExtra))
+    {
+        FT_Matrix ScaleMatrix;
+        IntMatrixFromMx(&ScaleMatrix, &Scale.mxWorldToDevice);
+        ScaleMatrix.xx = abs(ScaleMatrix.xx);
+        ScaleMatrix.yy = abs(ScaleMatrix.yy);
+        FT_Matrix_Multiply(&ScaleMatrix, &AdvanceMatrix);
+    }
+    Transform = RtlEqualMemory(&AdvanceMatrix, &identityMat, sizeof(identityMat)) ? NULL : &AdvanceMatrix;
+    if (pdcattr->lTextExtra)
+    {
+        Extra.x = (FT_Pos)((ULONG)pdcattr->lTextExtra << 6);
+        if (Transform)
+            FT_Vector_Transform(&Extra, Transform);
+    }
 
     /* Calculate the ascent point and the descent point */
     vecAscent64.x = 0;
@@ -9666,7 +9808,7 @@ IntExtTextOutW(
     else if ((fuOptions & ETO_OPAQUE) || (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT)))
     {
         if (!IntGetTextDisposition(&DeltaX64, &DeltaY64, String, Count, Dx, &Cache,
-                                   fuOptions, bNoTransform, &Chain))
+                                   fuOptions, &Extra, Transform, &Chain))
         {
             FontLink_Chain_Destroy(&Chain);
             IntUnLockFreeType();
@@ -9695,7 +9837,7 @@ IntExtTextOutW(
             if (Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0)
             {
                 INT CY = (vecAscent64.y - vecDescent64.y + 32) >> 6;
-                IntEngFillBox(dc, X0, Y0, DX, CY, &dc->eboBackground.BrushObject);
+                bResult = IntEngFillBox(dc, X0, Y0, DX, CY, &dc->eboBackground.BrushObject, ClipObj, Clip);
             }
             else
             {
@@ -9709,7 +9851,13 @@ IntExtTextOutW(
                     { X1 + DX,  Y1 + DY },
                     { X1,       Y1      },
                 };
-                IntEngFillPolygon(dc, Points, 4, &dc->eboBackground.BrushObject);
+                bResult = IntEngFillPolygon(dc, Points, 4, &dc->eboBackground.BrushObject, ClipObj, Clip);
+            }
+            if (!bResult)
+            {
+                FontLink_Chain_Destroy(&Chain);
+                IntUnLockFreeType();
+                goto Cleanup;
             }
         }
     }
@@ -9725,7 +9873,6 @@ IntExtTextOutW(
      */
     X64 = RealXStart64;
     Y64 = RealYStart64;
-    DoBreak = FALSE;
     bResult = TRUE; /* Assume success */
     for (i = 0; i < Count; ++i)
     {
@@ -9776,16 +9923,6 @@ IntExtTextOutW(
                     face->family_name, ch0);
         }
 
-        /* Don't ignore spaces or non-breaking spaces when computing offset.
-         * This completes the fix of CORE-11787. */
-        if ((pdcattr->flTextAlign & TA_UPDATECP) && glyphSize.cx == 0 &&
-            (ch0 == L' ' || ch0 == nbsp)) // Space chars needing x-dim widths
-        { 
-            /* Get the width of the space character */
-            glyphSize.cx = IntFontScaleValue(&Scale, spaceWidth.cx, TRUE, TRUE);
-            realglyph->left = 0;
-        }
-
         MaskRect.left = 0;
         MaskRect.top = 0;
         MaskRect.right = realglyph->bitmap.width;
@@ -9797,7 +9934,9 @@ IntExtTextOutW(
         DestRect.bottom = DestRect.top + glyphSize.cy;
 
         /* Check if the bitmap has any pixels */
-        if ((maskSize.cx != 0) && (maskSize.cy != 0))
+        if (maskSize.cx && maskSize.cy &&
+            (!Clip || (DestRect.left < Clip->right && DestRect.right > Clip->left &&
+                       DestRect.top < Clip->bottom && DestRect.bottom > Clip->top)))
         {
             /*
              * We should create the bitmap out of the loop at the biggest possible
@@ -9827,39 +9966,20 @@ IntExtTextOutW(
              * Use the font data as a mask to paint onto the DCs surface using a
              * brush.
              */
-            if (lprc && (fuOptions & ETO_CLIPPED))
+            if (Clip)
             {
-                // We do the check '>=' instead of '>' to possibly save an iteration
-                // through this loop, since it's breaking after the drawing is done,
-                // and x is always incremented.
-                if (DestRect.right >= lprc->right)
-                {
-                    DestRect.right = lprc->right;
-                    DoBreak = TRUE;
-                }
-
-                if (DestRect.bottom >= lprc->bottom)
-                {
-                    DestRect.bottom = lprc->bottom;
-                }
-
-                if (DestRect.left < lprc->left)
-                {
-                    MaskRect.left = lprc->left - DestRect.left;
-                    DestRect.left = lprc->left;
-                }
-
-                if (DestRect.top < lprc->top)
-                {
-                    MaskRect.top = lprc->top - DestRect.top;
-                    DestRect.top = lprc->top;
-                }
+                MaskRect.left = max(DestRect.left, Clip->left) - DestRect.left;
+                MaskRect.top = max(DestRect.top, Clip->top) - DestRect.top;
+                DestRect.left += MaskRect.left;
+                DestRect.top += MaskRect.top;
+                DestRect.right = min(DestRect.right, Clip->right);
+                DestRect.bottom = min(DestRect.bottom, Clip->bottom);
             }
 
             if ((DestRect.right > DestRect.left) && (DestRect.bottom > DestRect.top) &&
                 !IntEngMaskBlt(psoDest,
                                psoGlyph,
-                               (CLIPOBJ *)&dc->co,
+                               ClipObj,
                                &exloRGB2Dst.xlo,
                                &exloDst2RGB.xlo,
                                &DestRect,
@@ -9870,13 +9990,14 @@ IntExtTextOutW(
                                bStandardSmoothing))
             {
                 DPRINT1("Failed to MaskBlt a glyph!\n");
+                bResult = FALSE;
             }
 
             EngUnlockSurface(psoGlyph);
             EngDeleteSurface((HSURF)hbmGlyph);
         }
 
-        if (DoBreak)
+        if (!bResult)
             break;
 
         if (bVertLayout)
@@ -9885,37 +10006,14 @@ IntExtTextOutW(
             X64 += vecGlyphStep.x;
             Y64 -= vecGlyphStep.y;
         }
-        else if (NULL == Dx)
-        {
-            X64 += realglyph->root.advance.x >> 10;
-            Y64 -= realglyph->root.advance.y >> 10;
-        }
-        else if (fuOptions & ETO_PDY)
-        {
-            vec.x = (FT_Pos)((ULONG)Dx[2 * i + 0] << 6);
-            vec.y = (FT_Pos)((ULONG)Dx[2 * i + 1] << 6);
-            if (!bNoTransform)
-                FT_Vector_Transform(&vec, &Cache.Hashed.matTransform);
-            X64 += vec.x;
-            Y64 -= vec.y;
-        }
         else
         {
-            vec.x = (FT_Pos)((ULONG)Dx[i] << 6);
-            vec.y = 0;
-            if (!bNoTransform)
-                FT_Vector_Transform(&vec, &Cache.Hashed.matTransform);
-            X64 += vec.x;
-            Y64 -= vec.y;
+            IntAdvanceText(&X64, &Y64, realglyph, Dx, i, fuOptions, &Extra, Transform);
         }
 
         DPRINT("New X64, New Y64: %I64d, %I64d\n", X64, Y64);
     }
-    /* Don't update position if String == NULL. Fixes CORE-19721. */
-    if ((pdcattr->flTextAlign & TA_UPDATECP) && String)
-        pdcattr->ptlCurrent.x = DestRect.right - dc->ptlDCOrig.x;
-
-    if (plf->lfUnderline || plf->lfStrikeOut) /* Underline or strike-out? */
+    if (bResult && (plf->lfUnderline || plf->lfStrikeOut))
     {
         /* Calculate the position and the thickness */
         INT underline_position, thickness;
@@ -9954,7 +10052,7 @@ IntExtTextOutW(
                 if (Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0)
                 {
                     INT CY = (vecB64.y - vecA64.y + 32) >> 6;
-                    IntEngFillBox(dc, X0, Y0, DX, CY, &dc->eboText.BrushObject);
+                    bResult = IntEngFillBox(dc, X0, Y0, DX, CY, &dc->eboText.BrushObject, ClipObj, Clip);
                 }
                 else
                 {
@@ -9968,12 +10066,12 @@ IntExtTextOutW(
                         { X1 + DX,  Y1 + DY },
                         { X1,       Y1      },
                     };
-                    IntEngFillPolygon(dc, Points, 4, &dc->eboText.BrushObject);
+                    bResult = IntEngFillPolygon(dc, Points, 4, &dc->eboText.BrushObject, ClipObj, Clip);
                 }
             }
         }
 
-        if (plf->lfStrikeOut) /* Draw strike-out */
+        if (bResult && plf->lfStrikeOut) /* Draw strike-out */
         {
             vecA64.x = 0;
             vecA64.y = -(FontGDI->tmAscent << 6) / 3;
@@ -9988,7 +10086,7 @@ IntExtTextOutW(
                 if (Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0)
                 {
                     INT CY = (vecB64.y - vecA64.y + 32) >> 6;
-                    IntEngFillBox(dc, X0, Y0, DX, CY, &dc->eboText.BrushObject);
+                    bResult = IntEngFillBox(dc, X0, Y0, DX, CY, &dc->eboText.BrushObject, ClipObj, Clip);
                 }
                 else
                 {
@@ -10002,10 +10100,25 @@ IntExtTextOutW(
                         { X1 + DX,  Y1 + DY },
                         { X1,       Y1      },
                     };
-                    IntEngFillPolygon(dc, Points, 4, &dc->eboText.BrushObject);
+                    bResult = IntEngFillPolygon(dc, Points, 4, &dc->eboText.BrushObject, ClipObj, Clip);
                 }
             }
         }
+    }
+
+    if (bResult && (pdcattr->flTextAlign & TA_UPDATECP) && String && Count)
+    {
+        UINT Alignment = pdcattr->flTextAlign & TA_CENTER;
+        LONG Direction = Alignment == TA_CENTER ? 0 : Alignment == TA_RIGHT ? -1 : 1;
+        LONGLONG StepX = Direction * (X64 - RealXStart64);
+        LONGLONG StepY = Y64 - RealYStart64;
+
+        if (!(fuOptions & ETO_PDY) || plf->lfEscapement ||
+            mat.xy || mat.yx || mat.xx < 0 || mat.yy < 0)
+            StepY *= Direction;
+        Start.x = (LONG)(Start.x + ((StepX + 32) >> 6));
+        Start.y = (LONG)(Start.y + ((StepY + 32) >> 6));
+        bResult = IntDPtoLP(dc, &Start, 1) && IntGdiMoveToEx(dc, Start.x, Start.y, NULL);
     }
 
     FontLink_Chain_Destroy(&Chain);
@@ -10015,13 +10128,12 @@ IntExtTextOutW(
     EXLATEOBJ_vCleanup(&exloDst2RGB);
 
 Cleanup:
+    if (ClipObj != (CLIPOBJ *)&dc->co)
+        IntEngFreeClipResources(&TransformedClip);
     DC_vFinishBlit(dc, NULL);
 
     if (TextObj != NULL)
         TEXTOBJ_UnlockText(TextObj);
-
-    if (pDxDevice)
-        ExFreePoolWithTag(pDxDevice, GDITAG_TEXT);
 
     return bResult;
 }
@@ -10365,8 +10477,8 @@ GreGetCharABCWidthsW(
         else
             glyph_index = get_glyph_index_flagged(face, i, (fl & GCABCW_INDICES));
 
-        if (FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face)))
-            FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face) | FT_LOAD_NO_HINTING);
+        if (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_AUTOHINT))
+            FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_HINTING);
 
         left = (INT)face->glyph->metrics.horiBearingX  & -64;
         right = (INT)((face->glyph->metrics.horiBearingX + face->glyph->metrics.width) + 63) & -64;
@@ -10487,8 +10599,8 @@ GreGetCharWidthW(
         else
             glyph_index = get_glyph_index_flagged(face, i, (fl & GCW_INDICES));
 
-        if (FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face)))
-            FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face) | FT_LOAD_NO_HINTING);
+        if (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_AUTOHINT))
+            FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_HINTING);
 
         Width = ((IntGetGlyphAdvance64(face->glyph) + 32) >> 6) * RasterScaleX;
         if (EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight))

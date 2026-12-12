@@ -92,13 +92,13 @@ IntGdiPolygon(PDC    dc,
         if (!(pbrFill->flAttrs & BR_IS_NULL))
         {
             BrushOrigin = dc->ptlFillOrigin;
-            ret = IntFillPolygon (dc,
+            ret = IntFillPolygon ((CLIPOBJ *)&dc->co,
                                   psurf,
                                   &dc->eboFill.BrushObject,
                                   Points,
                                   Count,
                                   DestRect,
-                                  &BrushOrigin);
+                                  &BrushOrigin, NULL);
         }
 
         // Draw the Polygon Edges with the current pen ( if not a NULL pen )

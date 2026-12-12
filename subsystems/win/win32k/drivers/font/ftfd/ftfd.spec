@@ -145,3 +145,4 @@
   @ cdecl FT_Vector_Rotate ()
   @ cdecl FT_Vector_Transform ()
   @ cdecl FT_Vector_Unit ()
+  @ cdecl FT_New_Glyph (ptr long ptr)

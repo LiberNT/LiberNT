@@ -49,7 +49,7 @@ Utf32FromSurrogatePair(_In_ DWORD ch0, _In_ DWORD ch1)
     return ((ch0 - HIGH_SURROGATE_MIN) << 10) + (ch1 - LOW_SURROGATE_MIN) + 0x10000;
 }
 
-VOID
+BOOL
 FASTCALL
 IntEngFillBox(
     IN OUT PDC dc,
@@ -57,14 +57,18 @@ IntEngFillBox(
     IN INT Y,
     IN INT Width,
     IN INT Height,
-    IN BRUSHOBJ *BrushObj);
+    IN BRUSHOBJ *BrushObj,
+    _In_ CLIPOBJ *ClipObj,
+    _In_opt_ const RECTL *Clip);
 
-VOID APIENTRY
+BOOL APIENTRY
 IntEngFillPolygon(
     IN OUT PDC dc,
     IN POINTL *pPoints,
     IN UINT cPoints,
-    IN BRUSHOBJ *BrushObj);
+    IN BRUSHOBJ *BrushObj,
+    _In_ CLIPOBJ *ClipObj,
+    _In_opt_ const RECTL *Clip);
 
 static inline
 LONG

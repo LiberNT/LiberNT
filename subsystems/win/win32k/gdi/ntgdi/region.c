@@ -3446,8 +3446,7 @@ REGION_SetPolyPolygonRgn(
         }
     }
 
-    REGION_PtsToRegion(numFullPtBlocks, iPts, &FirstPtBlock, prgn);
-    bResult = TRUE;
+    bResult = REGION_PtsToRegion(numFullPtBlocks, iPts, &FirstPtBlock, prgn);
 
 Cleanup:
     REGION_FreeStorage(SLLBlock.next);

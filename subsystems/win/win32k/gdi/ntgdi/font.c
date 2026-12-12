@@ -998,6 +998,24 @@ NtGdiGetGlyphOutline(
   GLYPHMETRICS gm;
   NTSTATUS Status = STATUS_SUCCESS;
 
+  MAT2 Matrix;
+  if (pmat2)
+  {
+     _SEH2_TRY
+     {
+         ProbeForRead(pmat2, sizeof(Matrix), 1);
+         Matrix = *pmat2;
+         pmat2 = &Matrix;
+     }
+     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+     {
+         Status = _SEH2_GetExceptionCode();
+     }
+     _SEH2_END
+     if (!NT_SUCCESS(Status))
+         return GDI_ERROR;
+  }
+
   dc = DC_LockDc(hdc);
   if (!dc)
   {

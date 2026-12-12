@@ -35,6 +35,10 @@ extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
 extern void func_ExtCreateRegion(void);
 extern void func_ExtTextOut(void);
+extern void func_TextCoverage(void);
+extern void func_TextPosition(void);
+extern void func_TextClip(void);
+extern void func_GlyphConsistency(void);
 extern void func_FrameRgn(void);
 extern void func_GdiBatch(void);
 extern void func_GdiConvertBitmap(void);
@@ -135,6 +139,10 @@ const struct test winetest_testlist[] =
     { "ExtCreatePen", func_ExtCreatePen },
     { "ExtCreateRegion", func_ExtCreateRegion },
     { "ExtTextOut", func_ExtTextOut },
+    { "TextCoverage", func_TextCoverage },
+    { "TextPosition", func_TextPosition },
+    { "TextClip", func_TextClip },
+    { "GlyphConsistency", func_GlyphConsistency },
     { "FrameRgn", func_FrameRgn },
     { "GdiBatch", func_GdiBatch },
     { "GdiConvertBitmap", func_GdiConvertBitmap },

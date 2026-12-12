@@ -588,13 +588,14 @@ FillPolygon(
 
 BOOL FASTCALL
 IntFillPolygon(
-    PDC dc,
+    CLIPOBJ *ClipObj,
     SURFACE *psurf,
     BRUSHOBJ *BrushObj,
     CONST PPOINT Points,
     int Count,
     RECTL DestRect,
-    POINTL *BrushOrigin)
+    POINTL *BrushOrigin,
+    _In_opt_ const RECTL *Clip)
 {
     FILL_EDGE_LIST *list = 0;
     FILL_EDGE *ActiveHead = 0;
@@ -602,6 +603,17 @@ IntFillPolygon(
     int ScanLine;
 
     //DPRINT("IntFillPolygon\n");
+
+    if (DestRect.top >= DestRect.bottom || DestRect.left >= DestRect.right)
+        return TRUE;
+
+    if (Clip)
+    {
+        if (DestRect.top >= Clip->bottom || DestRect.bottom <= Clip->top ||
+            DestRect.left >= Clip->right || DestRect.right <= Clip->left)
+            return TRUE;
+        DestRect.bottom = min(DestRect.bottom, Clip->bottom);
+    }
 
     /* Create Edge List. */
     list = POLYGONFILL_MakeEdgeList(Points, Count);
@@ -621,6 +633,9 @@ IntFillPolygon(
             return FALSE;
         }
 
+        if (Clip && ScanLine < Clip->top)
+            continue;
+
         pLeft = ActiveHead;
         pRight = pLeft->pNext;
         ASSERT(pRight);
@@ -630,6 +645,12 @@ IntFillPolygon(
             int x1 = pLeft->XIntercept[0];
             int x2 = pRight->XIntercept[1];
 
+            if (Clip)
+            {
+                x1 = max(x1, Clip->left);
+                x2 = min(x2, Clip->right);
+            }
+
             if (x2 > x1)
             {
                 RECTL LineRect;
@@ -638,17 +659,21 @@ IntFillPolygon(
                 LineRect.left = x1;
                 LineRect.right = x2;
 
-                IntEngBitBlt(&psurf->SurfObj,
-                             NULL,
-                             NULL,
-                             (CLIPOBJ *)&dc->co,
-                             NULL,
-                             &LineRect,
-                             NULL,
-                             NULL,
-                             BrushObj,
-                             BrushOrigin,
-                             ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY));
+                if (!IntEngBitBlt(&psurf->SurfObj,
+                                  NULL,
+                                  NULL,
+                                  ClipObj,
+                                  NULL,
+                                  &LineRect,
+                                  NULL,
+                                  NULL,
+                                  BrushObj,
+                                  BrushOrigin,
+                                  ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY)))
+                {
+                    POLYGONFILL_DestroyEdgeList(list);
+                    return FALSE;
+                }
             }
 
             pLeft = pRight->pNext;
