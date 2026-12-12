@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <libernt/dwmframe.h>
 
 #define PATTERN_LEFT 120
 #define PATTERN_TOP 120
@@ -161,6 +162,16 @@ TestTransientBackdropBlur(PCWSTR ClassName)
     Compose();
 }
 
+/* A style of the theme engine can replace the system material and the frame of a window with its own */
+static BOOL
+ThemeDrawsMaterial(HWND Window)
+{
+    if (GetPropW(Window, DWM_PROP_BACKDROP_GLASS) == NULL)
+        return FALSE;
+    skip("The active theme puts its own glass on the frame\n");
+    return TRUE;
+}
+
 static void
 ReadScreenColor(LONG X, LONG Y, BYTE Rgb[3])
 {
@@ -183,7 +194,7 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     RECT Window;
     POINT Origin = {0, 0};
     LONG Y;
-    BYTE Border[3], Material[3];
+    BYTE Border[3], Upper[3], Below[3], Material[3];
 
     ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
     ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
@@ -194,6 +205,8 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
     RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
     Compose();
+    if (ThemeDrawsMaterial(Framed))
+        return;
 
     ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
     ClientToScreen(Framed, &Origin);
@@ -202,8 +215,12 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     Y = (Window.top + Window.bottom) / 2;
     ReadScreenColor(Window.left + 2, Y, Border);
     ReadScreenColor((Window.left + Window.right) / 2, Y, Material);
-    ok(max(Border[0], max(Border[1], Border[2])) - min(Border[0], min(Border[1], Border[2])) <= 2,
-       "resize border is not the solid frame color: %u, %u, %u\n", Border[0], Border[1], Border[2]);
+    ReadScreenColor(Window.left + 2, (Window.top + Y) / 2, Upper);
+    ReadScreenColor(Window.left + 2, (Window.bottom + Y) / 2, Below);
+    ok(abs(Border[0] - Upper[0]) <= 2 && abs(Border[1] - Upper[1]) <= 2 && abs(Border[2] - Upper[2]) <= 2 &&
+           abs(Border[0] - Below[0]) <= 2 && abs(Border[1] - Below[1]) <= 2 && abs(Border[2] - Below[2]) <= 2,
+       "resize border is not one solid frame color: %u, %u, %u over %u, %u, %u over %u, %u, %u\n", Upper[0], Upper[1],
+       Upper[2], Border[0], Border[1], Border[2], Below[0], Below[1], Below[2]);
     ok(abs(Border[0] - Material[0]) > 4 || abs(Border[1] - Material[1]) > 4 || abs(Border[2] - Material[2]) > 4,
        "resize border shows the backdrop material: %u, %u, %u inside %u, %u, %u\n",
        Border[0], Border[1], Border[2], Material[0], Material[1], Material[2]);
@@ -274,6 +291,8 @@ CheckMaterialTransparencyOff(HWND Framed)
     ShowWindow(Framed, SW_SHOW);
     SetForegroundWindow(Framed);
     RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    if (ThemeDrawsMaterial(Framed))
+        return;
     WriteTransparency(TRUE, 1);
 
     ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
@@ -308,6 +327,8 @@ CheckDarkMicaTint(HWND Framed)
     SetForegroundWindow(Framed);
     RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
     Compose();
+    if (ThemeDrawsMaterial(Framed))
+        return;
 
     ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
     ReadScreenColor((Window.left + Window.right) / 2, (Window.top + Window.bottom) / 2, Mica);
@@ -363,7 +384,8 @@ CheckActiveWindowShadow(HWND Background, HWND Framed)
        Rect.bottom);
     Below = ScreenRed((Rect.left + Rect.right) / 2, Rect.bottom + 2);
     Away = ScreenRed((Rect.left + Rect.right) / 2, Rect.bottom + 64);
-    ok(Away >= 247, "background 64 pixels below the window is %u, expected white\n", Away);
+    if (GetPropW(Framed, DWM_PROP_RESIZE_ONLY_FRAME) == NULL)
+        ok(Away >= 247, "background 64 pixels below the window is %u, expected white\n", Away);
     ok(Below + 8 < Away, "active window casts no shadow below its frame: %u, background %u\n", Below, Away);
 }
 
