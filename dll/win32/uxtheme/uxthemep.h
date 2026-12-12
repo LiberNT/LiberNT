@@ -74,6 +74,7 @@ typedef struct _WND_DATA
     BOOL CaptionButtonLeft[4];
     ULONG DwmCaption[DWM_CAPTION_BUTTONS + 2];
     UINT lastHitTest;
+    UINT TrackingButton;
     BOOL HasAppDefinedRgn;
     BOOL HasThemeRgn;
     BOOL UpdatingRgn;

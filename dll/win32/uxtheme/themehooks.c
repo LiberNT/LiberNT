@@ -396,7 +396,10 @@ int OnPostWinPosChanged(HWND hWnd, WINDOWPOS* pWinPos)
     {
         /* Basic owns its caption shape even when DWM presents the window. */
         PTHEME_CLASS frame = GetNCCaptionTheme(hWnd, style);
-        Clear = !frame || lstrcmpiW(frame->szAppName, L"Basic") != 0;
+        BOOL composed, transparent;
+        Clear = !frame ||
+                FAILED(GetThemeBool(frame, WP_CAPTION, FS_ACTIVE, TMT_COMPOSITED, &composed)) || composed ||
+                FAILED(GetThemeBool(frame, WP_CAPTION, FS_ACTIVE, TMT_TRANSPARENT, &transparent)) || !transparent;
     }
     AcquireSRWLockExclusive(&g_WndDataLock);
     if (!ThemeWndDataCurrentLocked(Entry))
@@ -536,8 +539,13 @@ ThemeDwmUpdateThemedFrame(HWND hWnd)
     if (GetAncestor(hWnd, GA_PARENT) != GetDesktopWindow())
         return;
 
-    if (UXTHEME_IsAppThemed() && GetNCCaptionTheme(hWnd, GetWindowLongW(hWnd, GWL_STYLE)))
-        SetPropW(hWnd, DWM_PROP_THEMED_FRAME, (HANDLE)1);
+    HTHEME frame = UXTHEME_IsAppThemed() ? GetNCCaptionTheme(hWnd, GetWindowLongW(hWnd, GWL_STYLE)) : NULL;
+    if (frame)
+    {
+        INT width;
+        BOOL square = SUCCEEDED(GetThemeInt(frame, WP_CAPTION, FS_ACTIVE, TMT_ROUNDCORNERWIDTH, &width)) && width == 0;
+        SetPropW(hWnd, DWM_PROP_THEMED_FRAME, (HANDLE)(ULONG_PTR)(square ? DWM_THEMED_FRAME_SQUARE : DWM_THEMED_FRAME_DEFAULT));
+    }
     else
         RemovePropW(hWnd, DWM_PROP_THEMED_FRAME);
 }
@@ -615,14 +623,15 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"EnableTransparency") &&
                 GetAncestor(hWnd, GA_ROOT) == hWnd)
             {
-                PTHEME_CLASS basic = MSSTYLES_OpenThemeClass(L"Basic", L"Window", 96);
-                if (basic && !lstrcmpiW(basic->szAppName, L"Basic"))
+                INT width;
+                PTHEME_CLASS liquid = MSSTYLES_OpenThemeClass(L"NonClient", L"Liquid", 96);
+                if (liquid && SUCCEEDED(GetThemeInt(liquid, 0, 0, TMT_ROUNDCORNERWIDTH, &width)))
                 {
                     ThemeNotifyColorScheme(hWnd, 0);
                     EnumChildWindows(hWnd, ThemeNotifyColorScheme, 0);
                 }
-                if (basic)
-                    MSSTYLES_CloseThemeClass(basic);
+                if (liquid)
+                    MSSTYLES_CloseThemeClass(liquid);
             }
             else if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") &&
                 UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))

@@ -4,6 +4,8 @@ list(APPEND SOURCE
     CaptionGlyphs.c
     ClassList.c
     CloseThemeData.c
+    CaptionTracking.c
+    DesktopStyle.c
     ColorPreference.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c

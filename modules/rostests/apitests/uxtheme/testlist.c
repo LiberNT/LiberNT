@@ -6,6 +6,8 @@ extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CloseThemeData(void);
+extern void func_CaptionTracking(void);
+extern void func_DesktopStyle(void);
 extern void func_ColorPreference(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
@@ -27,6 +29,7 @@ extern void func_SettingsFrameSteady(void);
 extern void func_TaskManagerFrameOptIn(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
+extern void func_WindowThemeAttribute(void);
 extern void func_StatusBarTheme(void);
 extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
@@ -44,6 +47,8 @@ const struct test winetest_testlist[] =
     { "CaptionGlyphs", func_CaptionGlyphs },
     { "ClassList", func_ClassList },
     { "CloseThemeData", func_CloseThemeData },
+    { "CaptionTracking", func_CaptionTracking },
+    { "DesktopStyle", func_DesktopStyle },
     { "ColorPreference", func_ColorPreference },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
@@ -64,6 +69,7 @@ const struct test winetest_testlist[] =
     { "SettingsFrameSteady", func_SettingsFrameSteady },
     { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },
     { "SetWindowTheme", func_SetWindowTheme },
+    { "WindowThemeAttribute", func_WindowThemeAttribute },
     { "StatusBarTheme", func_StatusBarTheme },
     { "TabPageParts", func_TabPageParts },
     { "TextScaling",    func_TextScaling },

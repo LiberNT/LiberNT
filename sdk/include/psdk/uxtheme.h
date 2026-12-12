@@ -374,6 +374,12 @@ typedef struct _WTA_OPTIONS {
   DWORD dwMask;
 } WTA_OPTIONS, *PWTA_OPTIONS;
 
+static __inline HRESULT SetWindowThemeNonClientAttributes(HWND hwnd, DWORD mask, DWORD attributes)
+{
+    WTA_OPTIONS options = { attributes, mask };
+    return SetWindowThemeAttribute(hwnd, WTA_NONCLIENT, &options, sizeof(options));
+}
+
 typedef struct TA_TIMINGFUNCTION {
   TA_TIMINGFUNCTION_TYPE eTimingFunctionType;
 } TA_TIMINGFUNCTION, *PTA_TIMINGFUNCTION;
@@ -439,7 +445,6 @@ BOOL WINAPI EndPanningFeedback(HWND hwnd, BOOL fAnimateBack);
 HRESULT GetThemeAnimationProperty(HTHEME hTheme, int iStoryboardId, int iTargetId, TA_PROPERTY eProperty, void *pvProperty, DWORD cbSize, DWORD *pcbSizeOut);
 HRESULT GetThemeAnimationTransform(HTHEME hTheme, int iStoryboardId, int iTargetId, DWORD dwTransformIndex, TA_TRANSFORM *pTransform, DWORD cbSize, DWORD *pcbSizeOut);
 HRESULT GetThemeTimingFunction(HTHEME hTheme, int iTimingFunctionId, TA_TIMINGFUNCTION *pTimingFunction, DWORD cbSize, DWORD *pcbSizeOut);
-HRESULT SetWindowThemeNonClientAttributes(HWND hwnd, DWORD dwMask, DWORD dwAttributes);
 BOOL WINAPI UpdatePanningFeedback(HWND hwnd, LONG lTotalOverpanOffsetX, LONG lTotalOverpanOffsetY, BOOL fInInertia);
 
 #ifdef __cplusplus

@@ -7,6 +7,8 @@
  */
 
 #include "uxthemep.h"
+#include "desktopstyle.h"
+#include "captioninput.h"
 #include <libernt/dwmframe.h>
 #include <libernt/colorscheme.h>
 #include <math.h>
@@ -801,7 +803,7 @@ ThemeFillSolidRect(HDC hDC, const RECT *rect, COLORREF color)
 }
 
 static BOOL
-ThemeDrawCaptionGlyph(HDC hDC, const RECT *rect, UINT baseId, INT shade, UINT dpi)
+ThemeDrawCaptionGlyph(HWND hwnd, HDC hDC, const RECT *rect, UINT baseId, INT shade, UINT dpi)
 {
     static const struct
     {
@@ -824,7 +826,9 @@ ThemeDrawCaptionGlyph(HDC hDC, const RECT *rect, UINT baseId, INT shade, UINT dp
         return FALSE;
 
     return DrawIconEx(hDC, (rect->left + rect->right - size) / 2, (rect->top + rect->bottom - size) / 2,
-                      icon, size, size, 0, NULL, DI_NORMAL);
+                      icon, size, size, 0, NULL, DI_NORMAL |
+                      (baseId == IDI_CAPTION_HELP && hwnd && (UXTHEME_NonClientAttributes(hwnd) & WTNCA_NOMIRRORHELP)
+                           ? DI_NOMIRROR : 0));
 }
 
 static void
@@ -893,7 +897,7 @@ ThemeDrawCaptionGlyphButton(PDRAW_CONTEXT pcontext,
     default:
         break;
     }
-    if (glyphId && ThemeDrawCaptionGlyph(pcontext->hDC, rect, glyphId, shade, dpi))
+    if (glyphId && ThemeDrawCaptionGlyph(pcontext->hWnd, pcontext->hDC, rect, glyphId, shade, dpi))
         return;
 
     centerX = (rect->left + rect->right) / 2;
@@ -964,8 +968,7 @@ ThemeUseCaptionGlyphs(HTHEME hTheme, INT iPartId, INT iStateId, COLORREF *backgr
     COLORREF fill;
 
     BOOL composited = FALSE;
-    if (dpi <= 96 ||
-        (SUCCEEDED(GetThemeBool(hTheme, iPartId, iStateId, TMT_COMPOSITED, &composited)) && composited))
+    if (ThemeRetainCaptionArtwork(dpi, GetThemeBool(hTheme, iPartId, iStateId, TMT_COMPOSITED, &composited)))
         return FALSE;
     if (SUCCEEDED(GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_IMAGESELECTTYPE, &selectType)) &&
         selectType == IST_DPI)
@@ -1183,19 +1186,7 @@ ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi)
            !ThemeDwmHasCaptionButtons(hWnd, wi);
 }
 
-static VOID
-ThemeDwmSetCaptionProperty(HWND hWnd, PWND_DATA pwndData, UINT Slot, LPCWSTR Name, ULONG Value)
-{
-    if (pwndData->DwmCaption[Slot] == Value)
-        return;
-    pwndData->DwmCaption[Slot] = Value;
-    if (Value)
-        SetPropW(hWnd, Name, (HANDLE)(ULONG_PTR)Value);
-    else
-        RemovePropW(hWnd, Name);
-}
-
-static VOID
+static BOOL
 ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWORD htDown)
 {
     static const CAPTIONBUTTON Buttons[DWM_CAPTION_BUTTONS] = { CLOSEBUTTON, MAXBUTTON, MINBUTTON };
@@ -1207,14 +1198,15 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
     ULONG Spans[DWM_CAPTION_BUTTONS] = { 0 };
     ULONG Row = 0, State = 0;
     PWND_DATA pwndData;
+    ULONG *Cache;
     const RECT *Rect;
     HMENU SysMenu;
     UINT i;
 
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
-        return;
-
+        return FALSE;
+    Cache = pwndData->DwmCaption;
     if (ThemeDwmHasCaptionButtons(hWnd, wi) || ThemeDwmNativeButtons(hWnd, wi))
     {
         if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
@@ -1265,22 +1257,48 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
             State |= DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MINIMIZE);
     }
 
+    if (!Row || !Spans[DWM_CAPTION_BUTTON_CLOSE])
+        State = 0;
+    if (Cache[DWM_CAPTION_BUTTONS + 1] &&
+        (!State || Cache[DWM_CAPTION_BUTTONS] != Row || memcmp(Cache, Spans, sizeof(Spans))) &&
+        !ThemeCaptionCommitProperty(hWnd, &Cache[DWM_CAPTION_BUTTONS + 1], DWM_PROP_CAPTION_STATE, 0))
+        return FALSE;
     for (i = 0; i < DWM_CAPTION_BUTTONS; i++)
-        ThemeDwmSetCaptionProperty(hWnd, pwndData, i, Names[i], Spans[i]);
-    ThemeDwmSetCaptionProperty(hWnd, pwndData, DWM_CAPTION_BUTTONS, DWM_PROP_CAPTION_ROW, Row);
-    ThemeDwmSetCaptionProperty(hWnd, pwndData, DWM_CAPTION_BUTTONS + 1, DWM_PROP_CAPTION_STATE, State);
+    {
+        if (!ThemeCaptionCommitProperty(hWnd, &Cache[i], Names[i], Spans[i]))
+            return FALSE;
+    }
+    if (!ThemeCaptionCommitProperty(hWnd, &Cache[DWM_CAPTION_BUTTONS], DWM_PROP_CAPTION_ROW, Row))
+        return FALSE;
+    if (!ThemeCaptionCommitProperty(hWnd, &Cache[DWM_CAPTION_BUTTONS + 1], DWM_PROP_CAPTION_STATE, State))
+    {
+        ThemeCaptionCommitProperty(hWnd, &Cache[DWM_CAPTION_BUTTONS + 1], DWM_PROP_CAPTION_STATE, 0);
+        return FALSE;
+    }
+    return State != 0;
+}
+
+static THEME_CAPTION_INPUT
+ThemeCurrentCaptionInput(HWND Window)
+{
+    PWND_DATA Data = ThemeGetWndData(Window);
+
+    if (!Data)
+        return ThemeCaptionInput(HTNOWHERE, HTNOWHERE, FALSE);
+    return ThemeCaptionInput(Data->lastHitTest, Data->TrackingButton,
+                             Data->TrackingButton && GetCapture() == Window);
 }
 
 void
 ThemeDwmUpdateCaptionButtons(HWND hWnd)
 {
     WINDOWINFO wi = { sizeof(wi) };
-    PWND_DATA pwndData;
+    THEME_CAPTION_INPUT Input;
 
-    pwndData = ThemeGetWndData(hWnd);
-    if (!pwndData || !GetWindowInfo(hWnd, &wi))
+    if (!GetWindowInfo(hWnd, &wi))
         return;
-    ThemeDwmPublishCaptionButtons(hWnd, &wi, HT_ISBUTTON(pwndData->lastHitTest) ? pwndData->lastHitTest : 0, 0);
+    Input = ThemeCurrentCaptionInput(hWnd);
+    ThemeDwmPublishCaptionButtons(hWnd, &wi, Input.Hot, Input.Down);
 }
 
 void
@@ -1453,14 +1471,17 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
 {
     RECT rcCurrent = pcontext->wi.rcWindow;
 
-    if (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) || ThemeDwmNativeButtons(pcontext->hWnd, &pcontext->wi))
+    if ((ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
+         ThemeDwmNativeButtons(pcontext->hWnd, &pcontext->wi)) &&
+        ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, htHot, htDown))
     {
-        ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, htHot, htDown);
         if (!(pcontext->wi.dwExStyle & WS_EX_CONTEXTHELP))
             return;
         pcontext->CompositorButtons = TRUE;
     }
 
+    if (!pcontext->hDC)
+        return;
     OffsetRect(&rcCurrent, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
     ThemeStartBufferedPaint(pcontext, rcCurrent.right, pcontext->CaptionHeight);
     ThemeDrawCaption(pcontext, &rcCurrent, htHot, htDown);
@@ -1474,12 +1495,14 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     RECT rcPart, rcContent;
     int iPart, iState;
     HICON hIcon;
+    DWORD attributes = UXTHEME_NonClientAttributes(pcontext->hWnd);
     BOOL frameActive = pcontext->Active || UXTHEME_HasStableDarkFrame(pcontext->hWnd);
     POINT offset;
 
     // See also win32ss/user/ntuser/nonclient.c!UserDrawCaptionBar
     // and win32ss/user/ntuser/nonclient.c!UserDrawCaption
-    if ((pcontext->wi.dwStyle & WS_SYSMENU) && !(pcontext->wi.dwExStyle & WS_EX_TOOLWINDOW))
+    if ((pcontext->wi.dwStyle & WS_SYSMENU) && !(pcontext->wi.dwExStyle & WS_EX_TOOLWINDOW) &&
+        !(attributes & WTNCA_NODRAWICON))
         hIcon = UserGetWindowIcon(pcontext);
     else
         hIcon = NULL;
@@ -1516,6 +1539,16 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
                 ThemeFillSolidRect(pcontext->hDC, &rcPart, fill);
             DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart,
                                 frameActive ? FS_ACTIVE : FS_INACTIVE, &rcPart, NULL);
+            if ((attributes & WTNCA_NODRAWCAPTION) && GetPropW(pcontext->hWnd, DWM_PROP_AERO_GLASS))
+            {
+                RECT join;
+                INT inset = max(0, pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left);
+                if (ThemeCaptionJoin(&rcPart, &join, inset, ThemeCaptionDpi(pcontext),
+                                     (ULONG_PTR)GetPropW(pcontext->hWnd, DWM_PROP_BACKDROP_NC_EXTEND),
+                                     GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL) &&
+                    SUCCEEDED(GetThemeColor(pcontext->theme, iPart, iState, TMT_FILLCOLORHINT, &fill)))
+                    ThemeFillSolidRect(pcontext->hDC, &join, fill);
+            }
         }
 
         if (ThemeHasCustomCaptionInset(pcontext->hWnd, &pcontext->wi) || customTopCaption)
@@ -1565,7 +1598,8 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     rcContent.right -= 4;
 
     /* Draw the caption */
-    ThemeDrawCaptionText(pcontext, &rcContent, iPart, iState);
+    if (!(attributes & WTNCA_NODRAWCAPTION))
+        ThemeDrawCaptionText(pcontext, &rcContent, iPart, iState);
 }
 
 static void
@@ -1765,21 +1799,21 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
 
     if ((pcontext->wi.dwStyle & WS_CAPTION)==WS_CAPTION)
     {
-        pcontext->CompositorButtons = bDoDoubleBuffering && (ThemeDwmNativeButtons(pcontext->hWnd, &pcontext->wi) ||
-            (GetPropW(pcontext->hWnd, DWM_PROP_AERO_GLASS) && ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi)));
-        if (pcontext->CompositorButtons)
-        {
-            PWND_DATA data = ThemeGetWndData(pcontext->hWnd);
-            if (data)
-            {
-                DWORD hit = HT_ISBUTTON(data->lastHitTest) ? data->lastHitTest : 0;
-                BOOL pressed = GetCapture() == pcontext->hWnd && (GetKeyState(VK_LBUTTON) & 0x8000);
-                ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, pressed ? 0 : hit, pressed ? hit : 0);
-            }
-        }
+        THEME_CAPTION_INPUT Input = { HTNOWHERE, HTNOWHERE };
+
         if (bDoDoubleBuffering)
+        {
+            Input = ThemeCurrentCaptionInput(pcontext->hWnd);
+            if (ThemeDwmNativeButtons(pcontext->hWnd, &pcontext->wi) ||
+                (GetPropW(pcontext->hWnd, DWM_PROP_AERO_GLASS) &&
+                 ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi)))
+            {
+                pcontext->CompositorButtons = ThemeDwmPublishCaptionButtons(
+                    pcontext->hWnd, &pcontext->wi, Input.Hot, Input.Down);
+            }
             ThemeStartBufferedPaint(pcontext, prcCurrent->right, pcontext->CaptionHeight);
-        ThemeDrawCaption(pcontext, prcCurrent, 0, 0);
+        }
+        ThemeDrawCaption(pcontext, prcCurrent, Input.Hot, Input.Down);
         if (bDoDoubleBuffering)
             ThemeEndBufferedPaint(pcontext, 0, 0, prcCurrent->right, pcontext->CaptionHeight);
         ThemeDrawBorders(pcontext, prcCurrent);
@@ -1940,14 +1974,30 @@ ThemeHandleNcMouseLeave(HWND hWnd)
 }
 
 static VOID
+ThemeRedrawTrackedButton(HWND Window, UINT Hit, UINT Tracking)
+{
+    DRAW_CONTEXT Context;
+    PWND_DATA Data;
+    THEME_CAPTION_INPUT Input;
+
+    if (!IsWindow(Window) || !(Data = ThemeGetWndData(Window)))
+        return;
+    Data->lastHitTest = Hit;
+    Data->TrackingButton = Tracking;
+    Input = ThemeCaptionInput(Hit, Tracking, GetCapture() == Window);
+    ThemeInitDrawContext(&Context, Window, 0);
+    ThemeDrawCaptionButtons(&Context, Input.Hot, Input.Down);
+    ThemeCleanupDrawContext(&Context);
+}
+
+static VOID
 ThemeHandleButton(HWND hWnd, WPARAM wParam)
 {
     MSG Msg;
-    BOOL Pressed = TRUE;
-    WPARAM SCMsg, ht;
+    BOOL Activate = FALSE;
+    WPARAM SCMsg;
     ULONG Style;
-    DRAW_CONTEXT context;
-    PWND_DATA pwndData;
+    UINT Hit = (UINT)wParam;
 
     Style = GetWindowLongW(hWnd, GWL_STYLE);
     if (!((Style & WS_CAPTION) && (Style & WS_SYSMENU)))
@@ -1975,48 +2025,53 @@ ThemeHandleButton(HWND hWnd, WPARAM wParam)
             return;
     }
 
-    /* Get theme data for this window */
-    pwndData = ThemeGetWndData(hWnd);
-    if (pwndData == NULL)
+    SetCapture(hWnd);
+    if (GetCapture() != hWnd)
         return;
 
-    ThemeInitDrawContext(&context, hWnd, 0);
-    ThemeDrawCaptionButtons(&context, 0,  wParam);
-    pwndData->lastHitTest = wParam;
-
-    SetCapture(hWnd);
-
-    ht = wParam;
-
-    for (;;)
+    ThemeRedrawTrackedButton(hWnd, Hit, (UINT)wParam);
+    while (GetCapture() == hWnd)
     {
-        if (GetMessageW(&Msg, 0, WM_MOUSEFIRST, WM_MOUSELAST) <= 0)
-            break;
+        UINT Next;
 
-        if (Msg.message == WM_LBUTTONUP)
+        if (PeekMessageW(&Msg, NULL, WM_QUIT, WM_QUIT, PM_NOREMOVE) || GetCapture() != hWnd)
             break;
-
-        if (Msg.message != WM_MOUSEMOVE)
+        if (!PeekMessageW(&Msg, hWnd, WM_CANCELMODE, WM_CANCELMODE, PM_REMOVE) &&
+            !PeekMessageW(&Msg, hWnd, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE))
+        {
+            if (GetCapture() != hWnd || !WaitMessage())
+                break;
+            continue;
+        }
+        if (Msg.message == WM_QUIT)
+        {
+            PostQuitMessage((int)Msg.wParam);
+            break;
+        }
+        if (GetCapture() != hWnd || Msg.message == WM_CANCELMODE)
+            break;
+        if (Msg.message != WM_MOUSEMOVE && Msg.message != WM_LBUTTONUP)
             continue;
 
-        ht = SendMessage(hWnd, WM_NCHITTEST, 0, MAKELPARAM(Msg.pt.x, Msg.pt.y));
-        Pressed = (ht == wParam);
-
-        /* Only draw the buttons if the hit test changed */
-        if (ht != pwndData->lastHitTest &&
-            (HT_ISBUTTON(ht) || HT_ISBUTTON(pwndData->lastHitTest)))
+        Next = (UINT)SendMessageW(hWnd, WM_NCHITTEST, 0, MAKELPARAM(Msg.pt.x, Msg.pt.y));
+        if (GetCapture() != hWnd)
+            break;
+        if (Msg.message == WM_LBUTTONUP)
         {
-            ThemeDrawCaptionButtons(&context, 0, Pressed ? wParam: 0);
-            pwndData->lastHitTest = ht;
+            Activate = Next == wParam;
+            Hit = Next;
+            break;
+        }
+
+        if (Hit != Next)
+        {
+            Hit = Next;
+            ThemeRedrawTrackedButton(hWnd, Hit, (UINT)wParam);
         }
     }
 
-    ThemeDrawCaptionButtons(&context, ht, 0);
-    ThemeCleanupDrawContext(&context);
-
-    ReleaseCapture();
-
-    if (Pressed)
+    ThemeRedrawTrackedButton(hWnd, Activate ? Hit : HTNOWHERE, HTNOWHERE);
+    if (GetCapture() == hWnd && ReleaseCapture() && Activate && IsWindow(hWnd))
         SendMessageW(hWnd, WM_SYSCOMMAND, SCMsg, 0);
 }
 
@@ -2155,7 +2210,8 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
                         return HTHELP;
                 }
             }
-            if (ThemeWindowPoint(&wi, Point).x < WindowRect.left - wi.rcWindow.left)
+            if (ThemeWindowPoint(&wi, Point).x < WindowRect.left - wi.rcWindow.left &&
+                !(UXTHEME_NonClientAttributes(hWnd) & WTNCA_NOSYSMENU))
                 return HTSYSMENU;
             return HTCAPTION;
         }

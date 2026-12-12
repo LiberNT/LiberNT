@@ -37,6 +37,7 @@
 #include <dwmapi.h>
 #include <stdlib.h>
 #include "immersive.h"
+#include "desktopstyle.h"
 #endif
 
 #include "uxthemedll.h"
@@ -907,7 +908,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     GetThemeInt(liquid, 0, 0, TMT_ROUNDCORNERWIDTH, &cornerWidth);
     if (cornerWidth >= 0)
         backdropType = DWM_BACKDROP_TRANSIENT;
-    if (cornerWidth >= 0 && UXTHEME_UseBasicFrame())
+    if (cornerWidth >= 0 && ThemeHasOpaqueMaterial(cornerWidth, opacity, UXTHEME_UseBasicFrame()))
     {
         HRESULT fill = GetThemeColor(liquid, 0, 0, TMT_FILLCOLORHINT, &color);
         MSSTYLES_CloseThemeClass(liquid);
@@ -1184,8 +1185,29 @@ HRESULT WINAPI SetWindowTheme(HWND hwnd, LPCWSTR pszSubAppName,
 HRESULT WINAPI SetWindowThemeAttribute(HWND hwnd, enum WINDOWTHEMEATTRIBUTETYPE type,
                                        PVOID attribute, DWORD size)
 {
-   FIXME("(%p,%d,%p,%ld): stub\n", hwnd, type, attribute, size);
-   return E_NOTIMPL;
+    WTA_OPTIONS options;
+    DWORD current, next;
+
+    if (type != WTA_NONCLIENT || size != sizeof(options) || !attribute)
+        return E_INVALIDARG;
+    if (!IsWindow(hwnd))
+        return E_FAIL;
+
+    memcpy(&options, attribute, sizeof(options));
+    current = UXTHEME_NonClientAttributes(hwnd);
+    next = (current & ~options.dwMask) | (options.dwFlags & options.dwMask & WTNCA_VALIDBITS);
+    if (next != current)
+    {
+        if (next)
+        {
+            if (!SetPropW(hwnd, UXTHEME_PROP_NC_ATTRIBUTES, (HANDLE)(ULONG_PTR)next))
+                return E_FAIL;
+        }
+        else if (!RemovePropW(hwnd, UXTHEME_PROP_NC_ATTRIBUTES))
+            return E_FAIL;
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_NOCHILDREN);
+    }
+    return S_OK;
 }
 
 /***********************************************************************
@@ -1407,6 +1429,24 @@ HRESULT WINAPI CloseThemeFile(HTHEMEFILE hThemeFile)
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static void UXTHEME_ApplyWallpaper(LPCWSTR previous)
+{
+    WCHAR name[MAX_PATH], current[MAX_PATH], root[MAX_PATH], path[MAX_PATH];
+    UINT length;
+
+    if (!previous[0] || !MSSTYLES_GetActiveWallpaper(name, ARRAY_SIZE(name)) ||
+        !lstrcmpiW(previous, name))
+        return;
+    length = GetWindowsDirectoryW(root, ARRAY_SIZE(root));
+    if (length && length < ARRAY_SIZE(root) &&
+        SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAY_SIZE(current), current, 0) &&
+        ThemeSelectWallpaper(path, root, current, previous, name) &&
+        GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+#endif
+
 /**********************************************************************
  *      ApplyTheme                                         (UXTHEME.4)
  *
@@ -1439,12 +1479,18 @@ HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, char *unknown, HWND hWnd)
 {
     HRESULT hr;
 #ifdef __REACTOS__
+    WCHAR previous[MAX_PATH];
+
+    if (!MSSTYLES_GetActiveWallpaper(previous, ARRAY_SIZE(previous)))
+        previous[0] = 0;
     TRACE("(%p,%#x,%p)\n", hThemeFile, flags, hWnd);
 #else
     TRACE("(%p,%s,%p)\n", hThemeFile, unknown, hWnd);
 #endif
     hr = UXTHEME_SetActiveTheme(hThemeFile);
 #ifdef __REACTOS__
+    if (SUCCEEDED(hr))
+        UXTHEME_ApplyWallpaper(previous);
     UXTHEME_broadcast_theme_changed(NULL, hThemeFile != NULL);
 #else
     UXTHEME_broadcast_msg (NULL, WM_THEMECHANGED);

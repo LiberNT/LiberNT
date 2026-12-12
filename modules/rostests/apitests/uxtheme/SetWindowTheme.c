@@ -89,3 +89,48 @@ START_TEST(SetWindowTheme)
 
     DestroyWindow(hwnd);
 }
+
+START_TEST(WindowThemeAttribute)
+{
+    WNDCLASSW Class = {0};
+    WTA_OPTIONS Options = {WTNCA_NODRAWICON | WTNCA_NODRAWCAPTION, WTNCA_VALIDBITS};
+    HWND Window;
+    RECT Bounds, Frame = {0};
+    LPARAM Point;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    Class.lpszClassName = L"ThemeAttributeTest";
+    ok(RegisterClassW(&Class) != 0, "Could not register test class\n");
+    Window = CreateWindowW(Class.lpszClassName, L"Title", WS_OVERLAPPEDWINDOW, 100, 100, 460, 180,
+                           NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "Could not create test window\n");
+    if (Window)
+    {
+        AdjustWindowRectEx(&Frame, WS_OVERLAPPEDWINDOW, FALSE, 0);
+        GetWindowRect(Window, &Bounds);
+        Point = MAKELPARAM(Bounds.left - Frame.left + 4,
+                          Bounds.top - Frame.top - GetSystemMetrics(SM_CYCAPTION) / 2);
+        ok_eq_int(SetWindowThemeAttribute(NULL, WTA_NONCLIENT, &Options, sizeof(Options)), E_FAIL);
+        ok_eq_int(SetWindowThemeAttribute(Window, 0, &Options, sizeof(Options)), E_INVALIDARG);
+        ok_eq_int(SetWindowThemeAttribute(Window, WTA_NONCLIENT, &Options, sizeof(DWORD)), E_INVALIDARG);
+        ok_eq_int(SetWindowThemeAttribute(Window, WTA_NONCLIENT, NULL, 0), E_INVALIDARG);
+        ok_eq_int(SendMessageW(Window, WM_NCHITTEST, 0, Point), HTSYSMENU);
+        ok_eq_int(SetWindowThemeAttribute(Window, WTA_NONCLIENT, &Options, sizeof(Options)), S_OK);
+        ok_eq_int(SendMessageW(Window, WM_NCHITTEST, 0, Point), HTSYSMENU);
+        Options.dwFlags = Options.dwMask = WTNCA_NOSYSMENU;
+        ok_eq_int(SetWindowThemeAttribute(Window, WTA_NONCLIENT, &Options, sizeof(Options)), S_OK);
+        ok(SendMessageW(Window, WM_NCHITTEST, 0, Point) != HTSYSMENU, "System menu still active\n");
+        Options.dwFlags = Options.dwMask = 0;
+        ok_eq_int(SetWindowThemeAttribute(Window, WTA_NONCLIENT, &Options, sizeof(Options)), S_OK);
+        ok(SendMessageW(Window, WM_NCHITTEST, 0, Point) != HTSYSMENU, "Empty mask cleared other flags\n");
+        Options.dwMask = WTNCA_NOSYSMENU;
+        ok_eq_int(SetWindowThemeAttribute(Window, WTA_NONCLIENT, &Options, sizeof(Options)), S_OK);
+        ok_eq_int(SendMessageW(Window, WM_NCHITTEST, 0, Point), HTSYSMENU);
+        ok_eq_int(GetWindowTextLengthW(Window), 5);
+        ok((GetWindowLongW(Window, GWL_STYLE) & WS_SYSMENU) != 0, "Window style changed\n");
+        DestroyWindow(Window);
+    }
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}

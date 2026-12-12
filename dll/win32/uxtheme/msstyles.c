@@ -34,6 +34,7 @@
 #include "vssym32.h"
 
 #include "msstyles.h"
+#include "desktopstyle.h"
 
 #include "wine/debug.h"
 
@@ -76,6 +77,21 @@ static PTHEME_FILE MSSTYLES_ReferenceActiveTheme(void)
         InterlockedIncrement(&tf->refcount);
     LeaveCriticalSection(&handles_cs);
     return tf;
+}
+
+BOOL MSSTYLES_GetActiveWallpaper(LPWSTR name, int count)
+{
+    PTHEME_FILE tf = MSSTYLES_ReferenceActiveTheme();
+    int length;
+
+    if (!tf)
+    {
+        lstrcpynW(name, L"BlueHorizon.png", count);
+        return TRUE;
+    }
+    length = LoadStringW(tf->hTheme, THEME_WALLPAPER_RESOURCE, name, count);
+    MSSTYLES_CloseThemeFile(tf);
+    return length > 0 && length < count - 1;
 }
 
 BOOL MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSizeName,
