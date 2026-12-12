@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     reg load and unload mount and unmount a hive file
- * COPYRIGHT:   Copyright 2026 Mahmoud Ahmed <74079303+waltuhtab@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 Mahmoud Ahmed <petv11@hotmail.com>
  */
 
 #include <apitest.h>
@@ -166,10 +166,24 @@ START_TEST(LoadUnload)
     if (Error == ERROR_SUCCESS)
         RegCloseKey(hKey);
 
-    /* A missing file and a key outside HKLM and HKU are both refused */
+    /* A missing hive file is created rather than refused, as RegLoadKeyW documents */
     StringCchPrintfW(Command, ARRAYSIZE(Command), L"load HKLM\\%s \"%s\\missing.hiv\"", KeyName, WorkDir);
     ExitCode = RunReg(Command);
-    ok(ExitCode != 0, "reg load of a missing file exit code %#lx, output: %s\n", ExitCode, Output);
+    ok(ExitCode == 0, "reg load of a missing file exit code %#lx, output: %s\n", ExitCode, Output);
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, KEY_READ, &hKey);
+    ok(Error == ERROR_SUCCESS, "reg load of a missing file did not create %ls: %lu\n", KeyName, Error);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(hKey);
+
+    StringCchPrintfW(Command, ARRAYSIZE(Command), L"unload HKLM\\%s", KeyName);
+    ExitCode = RunReg(Command);
+    ok(ExitCode == 0, "reg unload of the created key exit code %#lx, output: %s\n", ExitCode, Output);
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, KEY_READ, &hKey);
+    ok(Error == ERROR_FILE_NOT_FOUND, "the created key %ls is still there after unload: %lu\n", KeyName, Error);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(hKey);
 
     StringCchPrintfW(Command, ARRAYSIZE(Command), L"load HKCU\\%s \"%s\"", KeyName, HiveFile);
     ExitCode = RunReg(Command);
@@ -178,5 +192,7 @@ START_TEST(LoadUnload)
     /* Clean up the scratch key and the hive file */
     RegDeleteKeyW(HKEY_CURRENT_USER, Scratch);
     DeleteFileW(HiveFile);
+    StringCchPrintfW(Command, ARRAYSIZE(Command), L"%s\\missing.hiv", WorkDir);
+    DeleteFileW(Command);
     RemoveDirectoryW(WorkDir);
 }
