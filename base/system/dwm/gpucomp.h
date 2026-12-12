@@ -86,6 +86,8 @@ BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
  * Draws the window base and optional shared client content. Supply the raw
  * GDI FRONT section pixels only when NeedsSurfacePixels requests an update.
  */
+BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
+                             LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
 
