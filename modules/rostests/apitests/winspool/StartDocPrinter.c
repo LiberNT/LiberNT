@@ -88,21 +88,69 @@ Test_StartDocPrinter_DefaultPrinter(void)
     ok(ClosePrinter(hPrinter), "ClosePrinter failed with error %lu\n", GetLastError());
 }
 
+static void
+Test_StartDocPrinter_ValidationOrder(void)
+{
+    DOC_INFO_1W DocInfo1 = { L"StartDocPrinter validation", L"NUL", L"RAW" };
+    DWORD cchPrinterName;
+    DWORD dwResult;
+    HANDLE hPrinter;
+    WCHAR wszPrinterName[MAX_PATH];
+
+    /* Windows 11 checks the document information pointer before anything
+     * else: a valid handle with a NULL DOC_INFO_1 is ERROR_INVALID_PARAMETER. */
+    cchPrinterName = _countof(wszPrinterName);
+    if (!GetDefaultPrinterW(wszPrinterName, &cchPrinterName))
+    {
+        skip("No default printer\n");
+        return;
+    }
+
+    if (!OpenPrinterW(wszPrinterName, &hPrinter, NULL))
+    {
+        skip("OpenPrinterW failed with error %lu\n", GetLastError());
+        return;
+    }
+
+    SetLastError(0xDEADBEEF);
+    dwResult = StartDocPrinterW(hPrinter, 1, NULL);
+    ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "StartDocPrinter returns error %lu!\n", GetLastError());
+
+    /* The handle is validated before the level. */
+    SetLastError(0xDEADBEEF);
+    dwResult = StartDocPrinterW(hPrinter, 0, (LPBYTE)&DocInfo1);
+    ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
+    ok(GetLastError() == ERROR_INVALID_LEVEL, "StartDocPrinter returns error %lu!\n", GetLastError());
+
+    SetLastError(0xDEADBEEF);
+    dwResult = StartDocPrinterW(hPrinter, 2, (LPBYTE)&DocInfo1);
+    ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
+    ok(GetLastError() == ERROR_INVALID_LEVEL, "StartDocPrinter returns error %lu!\n", GetLastError());
+
+    ok(ClosePrinter(hPrinter), "ClosePrinter failed with error %lu\n", GetLastError());
+}
+
 START_TEST(StartDocPrinter)
 {
     DWORD dwResult;
     DOCINFOW docInfo = { 0 };
 
+    /* Windows 11 validates the document information pointer before the
+     * printer handle, so even a NULL handle yields ERROR_INVALID_PARAMETER
+     * when the DOC_INFO_1 pointer is NULL. */
     SetLastError(0xDEADBEEF);
     dwResult = StartDocPrinterW(NULL, 0, NULL);
     ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
-    ok(GetLastError() == ERROR_INVALID_HANDLE, "StartDocPrinter returns error %lu!\n", GetLastError());
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "StartDocPrinter returns error %lu!\n", GetLastError());
 
     SetLastError(0xDEADBEEF);
     dwResult = StartDocPrinterW(NULL, 1, NULL);
     ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
-    ok(GetLastError() == ERROR_INVALID_HANDLE, "StartDocPrinter returns error %lu!\n", GetLastError());
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "StartDocPrinter returns error %lu!\n", GetLastError());
 
+    /* With a non-NULL document information pointer the handle is validated
+     * first, before the level. */
     SetLastError(0xDEADBEEF);
     dwResult = StartDocPrinterW(NULL, 0, (LPBYTE)&docInfo);
     ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
@@ -113,7 +161,6 @@ START_TEST(StartDocPrinter)
     ok(dwResult == 0, "StartDocPrinterW returns %lu!\n", dwResult);
     ok(GetLastError() == ERROR_INVALID_HANDLE, "StartDocPrinter returns error %lu!\n", GetLastError());
 
-    /// ERROR_INVALID_LEVEL with correct handle but invalid Level
-
+    Test_StartDocPrinter_ValidationOrder();
     Test_StartDocPrinter_DefaultPrinter();
 }
