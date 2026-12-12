@@ -64,6 +64,7 @@ list(APPEND SOURCE
     CUserNotification.cpp
     CUserAssist.cpp
     CDiscImageMount.cpp
+    CQuickAccess.cpp
     explorercommand.cpp
     COperationsProgressDialog.cpp
     CISFBand.cpp

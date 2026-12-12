@@ -73,6 +73,7 @@ extern void func_OpenAs_RunDLL(void);
 extern void func_PathIsEqualOrSubFolder(void);
 extern void func_PathIsSlow(void);
 extern void func_RecycleBin(void);
+extern void func_QuickAccessPins(void);
 extern void func_PathIsTemporary(void);
 extern void func_PathMakeUniqueName(void);
 extern void func_PathProcessCommand(void);
@@ -229,6 +230,7 @@ const struct test winetest_testlist[] =
     { "PathIsEqualOrSubFolder", func_PathIsEqualOrSubFolder },
     { "PathIsSlow", func_PathIsSlow },
     { "RecycleBin", func_RecycleBin },
+    { "QuickAccessPins", func_QuickAccessPins },
     { "PathIsTemporary", func_PathIsTemporary },
     { "PathMakeUniqueName", func_PathMakeUniqueName },
     { "PathProcessCommand", func_PathProcessCommand },

@@ -743,6 +743,9 @@ BEGIN
     IDS_DESKTOP "Desktop"
     IDS_MYCOMPUTER "This PC"
     IDS_RECYCLEBIN_FOLDER_NAME "Recycle Bin"
+    IDS_QUICKACCESS_NAME "Quick access"
+    IDS_QUICKACCESS_PIN "Pin to Quick access"
+    IDS_QUICKACCESS_UNPIN "Unpin from Quick access"
     IDS_CONTROLPANEL "Control Panel"
     IDS_ADMINISTRATIVETOOLS "Administrative Tools"
 

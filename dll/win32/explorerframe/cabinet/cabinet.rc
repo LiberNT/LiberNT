@@ -50,6 +50,7 @@ BEGIN
     IDS_CAB_SHOW_EXTENSIONS "File name extensions"
     IDS_CAB_SHOW_HIDDEN "Hidden items"
     IDS_CAB_SHOW_QUICK_ACCESS "Show Quick access"
+    IDS_CAB_UNPIN_QUICK_ACCESS "Unpin from Quick access"
     IDS_CAB_CUT "Cut"
     IDS_CAB_COPY "Copy"
     IDS_CAB_PASTE "Paste"

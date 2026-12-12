@@ -115,6 +115,7 @@
 #include "regtreeoptions.h"
 #include "CUserAssist.h"
 #include "CDiscImageMount.h"
+#include "CQuickAccess.h"
 HRESULT SHELL_GetExplorerCommandTitle(HKEY hkVerb, IDataObject *pDataObj, PCIDLIST_ABSOLUTE pidlFolder, PWSTR pszBuf, SIZE_T cchMax);
 #include "COperationsProgressDialog.h"
 #include "CISFBand.h"
