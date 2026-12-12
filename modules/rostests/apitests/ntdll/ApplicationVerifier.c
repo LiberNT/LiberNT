@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <wine/test.h>
 #include <stdio.h>
+#include <string.h>
 
 #ifndef STATUS_ACCESS_VIOLATION
 #define STATUS_ACCESS_VIOLATION ((DWORD)0xC0000005)
@@ -45,6 +46,7 @@
 ULONG NTAPI RtlGetNtGlobalFlags(VOID);
 LONG NTAPI NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemInformation, ULONG SystemInformationLength, PULONG ReturnLength);
 LONG NTAPI NtSetSystemInformation(ULONG SystemInformationClass, PVOID SystemInformation, ULONG SystemInformationLength);
+BOOL extract_resource(const WCHAR *Filename, LPCWSTR ResourceName);
 LONG NTAPI RtlAdjustPrivilege(ULONG Privilege, BOOLEAN Enable, BOOLEAN CurrentThread, PBOOLEAN Enabled);
 
 static void
@@ -308,6 +310,213 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, con
     return ExitCode;
 }
 
+static DWORD WINAPI
+AvProviderMarkerThread(PVOID Parameter)
+{
+    (void)Parameter;
+    return 0;
+}
+
+static void
+AvChildProvider(BOOL CreateMarkerThread)
+{
+    HANDLE Thread;
+
+    if (!CreateMarkerThread)
+        ExitProcess(0);
+
+    Thread = CreateThread(NULL, 0, AvProviderMarkerThread, NULL, 0, NULL);
+    if (!Thread)
+        ExitProcess(2);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+    ExitProcess(0);
+}
+
+static BOOL
+AvReadProviderLog(PSTR Buffer, DWORD Capacity, DWORD *Length)
+{
+    HANDLE File;
+    DWORD ReadLength = 0;
+    BOOL Success = FALSE;
+
+    *Length = 0;
+    Buffer[0] = 0;
+    File = CreateFileA("C:\\avrf-provider-test.log", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+
+    if (ReadFile(File, Buffer, Capacity - 1, &ReadLength, NULL))
+    {
+        Buffer[ReadLength] = 0;
+        *Length = ReadLength;
+        Success = TRUE;
+    }
+
+    CloseHandle(File);
+    return Success;
+}
+
+static BOOL
+AvExtractProviderDll(PCWSTR SystemDirectory, PCWSTR FileName, ULONG ResourceId)
+{
+    WCHAR FilePath[MAX_PATH];
+
+    if (wcslen(SystemDirectory) + 1 + wcslen(FileName) >= ARRAYSIZE(FilePath))
+        return FALSE;
+
+    wcscpy(FilePath, SystemDirectory);
+    wcscat(FilePath, L"\\");
+    wcscat(FilePath, FileName);
+    DeleteFileW(FilePath);
+    return extract_resource(FilePath, (LPCWSTR)(ULONG_PTR)ResourceId);
+}
+
+static BOOL
+AvExtractProviderDlls(VOID)
+{
+    WCHAR SystemDirectory[MAX_PATH];
+    BOOL Wow64 = FALSE;
+    UINT Length;
+
+    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+        Length = GetSystemWow64DirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
+    else
+        Length = GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
+
+    if (!Length || Length >= ARRAYSIZE(SystemDirectory))
+    {
+        skip("cannot query the system directory, error %lu\n", GetLastError());
+        return FALSE;
+    }
+
+    if (!AvExtractProviderDll(SystemDirectory, L"avrfap1.dll", 106) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfap2.dll", 107) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfaf4.dll", 108) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfa1.dll", 109))
+    {
+        skip("cannot extract verifier-provider test DLLs\n");
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+static VOID
+AvDeleteProviderDlls(VOID)
+{
+    WCHAR SystemDirectory[MAX_PATH];
+    WCHAR FilePath[MAX_PATH];
+    static PCWSTR Names[] = { L"avrfap1.dll", L"avrfap2.dll", L"avrfaf4.dll", L"avrfa1.dll" };
+    BOOL Wow64 = FALSE;
+    UINT Length;
+    ULONG Index;
+
+    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+        Length = GetSystemWow64DirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
+    else
+        Length = GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
+    if (!Length || Length >= ARRAYSIZE(SystemDirectory))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        if (wcslen(SystemDirectory) + 1 + wcslen(Names[Index]) >= ARRAYSIZE(FilePath))
+            continue;
+        wcscpy(FilePath, SystemDirectory);
+        wcscat(FilePath, L"\\");
+        wcscat(FilePath, Names[Index]);
+        DeleteFileW(FilePath);
+    }
+}
+
+static void
+AvExpectProviderCase(PCWSTR ImagePath,
+                     PCWSTR Mode,
+                     DWORD GlobalFlag,
+                     PCWSTR VerifierDlls,
+                     DWORD ExpectedExit,
+                     PCSTR ExpectedLog,
+                     PCSTR CaseName)
+{
+    CHAR Log[512];
+    DWORD LogLength = 0;
+    DWORD ExitCode;
+
+    DeleteFileA("C:\\avrf-provider-test.log");
+    ExitCode = AvRunChild(ImagePath, Mode, TRUE, GlobalFlag, NULL, VerifierDlls);
+    if (ExitCode == AV_TIMEOUT_RESULT)
+    {
+        skip("case %s could not run\n", CaseName);
+        DeleteFileA("C:\\avrf-provider-test.log");
+        return;
+    }
+    ok(ExitCode == ExpectedExit,
+       "case %s mode %ls exit 0x%08lx, expected 0x%08lx\n",
+       CaseName, Mode, ExitCode, ExpectedExit);
+
+    if (!AvReadProviderLog(Log, sizeof(Log), &LogLength))
+    {
+        Log[0] = 0;
+        LogLength = 0;
+    }
+    DeleteFileA("C:\\avrf-provider-test.log");
+
+    ok(strcmp(Log, ExpectedLog) == 0,
+       "case %s provider log length %lu is \"%s\", expected \"%s\"\n",
+       CaseName, LogLength, Log, ExpectedLog);
+}
+
+static void
+AvRunProviderCases(PCWSTR ImagePath)
+{
+    WCHAR SystemDirectory[MAX_PATH];
+    WCHAR FullProviderPath[MAX_PATH];
+    BOOL Wow64 = FALSE;
+    UINT Length;
+
+    if (!AvExtractProviderDlls())
+        return;
+
+    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+        Length = GetSystemWow64DirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
+    else
+        Length = GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
+    if (!Length || Length >= ARRAYSIZE(SystemDirectory))
+    {
+        skip("cannot query the provider system directory, error %lu\n", GetLastError());
+        AvDeleteProviderDlls();
+        return;
+    }
+    swprintf(FullProviderPath, ARRAYSIZE(FullProviderPath), L"%ls\\avrfap1.dll", SystemDirectory);
+
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap1.dll", 0,
+                         "1V\n1A\n1D\n", "provider-single-attach");
+    AvExpectProviderCase(ImagePath, L"providerthread", 0x100, L"avrfap1.dll", 0,
+                         "1V\n1A\n1T\n1t\n1D\n", "provider-thread-notifications");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap1", 0,
+                         "1V\n1A\n1D\n", "provider-no-extension");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, FullProviderPath, STATUS_DLL_INIT_FAILED,
+                         "", "provider-full-path-rejected");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap1.dll avrfap2.dll", 0,
+                         "1V\n2V\n1A\n2A\n2D\n1D\n", "provider-two-phase-order");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap2.dll avrfap1.dll", 0,
+                         "2V\n1V\n2A\n1A\n1D\n2D\n", "provider-two-phase-reverse");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap1.dll avrf-missing-provider.dll", STATUS_DLL_INIT_FAILED,
+                         "1V\n", "provider-missing-last-no-attach");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap1.dll avrfaf4.dll", STATUS_DLL_INIT_FAILED,
+                         "1V\nFV\n", "provider-fail4-last-no-attach");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfap1.dll avrfa1.dll", STATUS_DLL_INIT_FAILED,
+                         "1V\nAV\n1A\nAA\n", "provider-attachfail-last");
+    AvExpectProviderCase(ImagePath, L"provider", 0x100, L"avrfa1.dll avrfap1.dll", STATUS_DLL_INIT_FAILED,
+                         "AV\n1V\nAA\n", "provider-attachfail-first");
+    AvExpectProviderCase(ImagePath, L"provider", 0x02000000, L"avrfap1.dll", 0,
+                         "", "provider-hpa-only-ignored");
+
+    AvDeleteProviderDlls();
+}
+
 static void
 AvExpectCase(PCWSTR ImagePath,
              PCWSTR Mode,
@@ -409,6 +618,10 @@ START_TEST(ApplicationVerifier)
             AvChildGlobalFlags();
         if (!strcmp(Argv[2], "stopdispatch"))
             AvChildStopDispatch();
+        if (!strcmp(Argv[2], "provider"))
+            AvChildProvider(FALSE);
+        if (!strcmp(Argv[2], "providerthread"))
+            AvChildProvider(TRUE);
     }
 
     if (!GetModuleFileNameW(NULL, ImagePath, ARRAYSIZE(ImagePath)))
@@ -455,5 +668,6 @@ START_TEST(ApplicationVerifier)
     AvExpectCase(ImagePath, L"overflow", TRUE, 0x02000000, NULL, L"avrf-missing-provider.dll", STATUS_ACCESS_VIOLATION, "hpa-missing-provider-overflow");
     AvExpectCase(ImagePath, L"module", TRUE, 0x100, NULL, L"avrf-missing-provider.dll", STATUS_DLL_INIT_FAILED, "av-missing-provider-initfail");
 
+    AvRunProviderCases(ImagePath);
     AvRunSystemWideCases(ImagePath);
 }
