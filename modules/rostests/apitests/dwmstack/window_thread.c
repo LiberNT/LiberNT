@@ -46,6 +46,7 @@ FindDrawingThread(DWORD Process, DWORD *DrawingThread)
         return 0;
     for (More = Thread32First(Snapshot, &Entry); More; More = Thread32Next(Snapshot, &Entry))
     {
+        PWSTR Name = NULL;
         HANDLE Thread;
 
         if (Entry.th32OwnerProcessID != Process)
@@ -53,12 +54,12 @@ FindDrawingThread(DWORD Process, DWORD *DrawingThread)
         Thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, Entry.th32ThreadID);
         if (Thread == NULL)
             continue;
-        /* The compose loop is the only compositor thread that raises its priority. */
-        if (GetThreadPriority(Thread) == THREAD_PRIORITY_ABOVE_NORMAL)
+        if (SUCCEEDED(GetThreadDescription(Thread, &Name)) && !lstrcmpW(Name, DWM_DRAWING_THREAD_NAME))
         {
             *DrawingThread = Entry.th32ThreadID;
             ++Count;
         }
+        LocalFree(Name);
         CloseHandle(Thread);
     }
     CloseHandle(Snapshot);
