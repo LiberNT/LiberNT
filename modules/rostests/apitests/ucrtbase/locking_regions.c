@@ -49,6 +49,8 @@ START_TEST(locking_regions)
     int fd;
     int fd2;
     int dupfd;
+    int UnlinkResult;
+    int UnlinkError;
 
     memset(Data, 'x', sizeof(Data));
     fd = CreateLockingFile("regions", Data, sizeof(Data), Path, sizeof(Path));
@@ -60,37 +62,26 @@ START_TEST(locking_regions)
     dupfd = _dup(fd);
     ok(dupfd >= 0, "_dup failed with errno %d\n", errno);
     if (fd2 < 0 || dupfd < 0)
-    {
-        if (dupfd >= 0)
-            _close(dupfd);
-        if (fd2 >= 0)
-            _close(fd2);
-        _close(fd);
-        _unlink(Path);
-        return;
-    }
+        goto cleanup;
 
     if (CheckLock(fd, 0, _LK_NBLCK, 10, 0, 7, "base lock") != 0)
-    {
-        _close(dupfd);
-        _close(fd2);
-        _close(fd);
-        _unlink(Path);
-        return;
-    }
+        goto cleanup;
     CheckLock(fd, 5, _LK_NBLCK, 2, -1, EACCES, "same fd overlap");
     CheckLock(fd, 10, _LK_NBLCK, 2, 0, 7, "same fd adjacent");
     CheckLock(fd, 10, _LK_UNLCK, 2, 0, 7, "same fd adjacent unlock");
     CheckLock(fd, 0, _LK_UNLCK, 10, 0, 7, "base unlock");
 
-    CheckLock(fd, 40, _LK_NBLCK, 10, 0, 7, "dup base lock");
+    if (CheckLock(fd, 40, _LK_NBLCK, 10, 0, 7, "dup base lock") != 0)
+        goto cleanup;
     CheckLock(dupfd, 45, _LK_NBLCK, 2, -1, EACCES, "dup overlap");
     CheckLock(dupfd, 60, _LK_NBLCK, 2, 0, 7, "dup nonoverlap");
     CheckLock(fd, 40, _LK_UNLCK, 10, 0, 7, "dup base unlock");
     CheckLock(dupfd, 60, _LK_UNLCK, 2, 0, 7, "dup nonoverlap unlock");
-    _close(dupfd);
+    if (_close(dupfd) == 0)
+        dupfd = -1;
 
-    CheckLock(fd, 100, _LK_NBLCK, 10, 0, 7, "independent base lock");
+    if (CheckLock(fd, 100, _LK_NBLCK, 10, 0, 7, "independent base lock") != 0)
+        goto cleanup;
     CheckLock(fd2, 105, _LK_NBLCK, 2, -1, EACCES, "independent overlap");
     CheckLock(fd2, 120, _LK_NBLCK, 2, 0, 7, "independent nonoverlap");
     CheckLock(fd, 100, _LK_UNLCK, 5, -1, EACCES, "partial unlock");
@@ -98,19 +89,31 @@ START_TEST(locking_regions)
     CheckLock(fd, 100, _LK_UNLCK, 10, 0, 7, "exact unlock");
     CheckLock(fd2, 120, _LK_UNLCK, 2, 0, 7, "independent nonoverlap unlock");
 
-    CheckLock(fd, 150, _LK_NBLCK, 5, 0, 7, "split first lock");
-    CheckLock(fd, 155, _LK_NBLCK, 5, 0, 7, "split second lock");
+    if (CheckLock(fd, 150, _LK_NBLCK, 5, 0, 7, "split first lock") != 0)
+        goto cleanup;
+    if (CheckLock(fd, 155, _LK_NBLCK, 5, 0, 7, "split second lock") != 0)
+        goto cleanup;
     CheckLock(fd, 150, _LK_UNLCK, 10, -1, EACCES, "combined unlock");
     CheckLock(fd, 150, _LK_NBLCK, 10, -1, EACCES, "combined overlap");
     CheckLock(fd, 150, _LK_UNLCK, 5, 0, 7, "split first unlock");
     CheckLock(fd, 155, _LK_UNLCK, 5, 0, 7, "split second unlock");
 
-    CheckLock(fd, 200, _LK_NBLCK, 5, 0, 7, "close base lock");
+    if (CheckLock(fd, 200, _LK_NBLCK, 5, 0, 7, "close base lock") != 0)
+        goto cleanup;
     CheckLock(fd2, 200, _LK_NBLCK, 5, -1, EACCES, "close overlap before");
-    _close(fd);
+    if (_close(fd) == 0)
+        fd = -1;
     CheckLock(fd2, 200, _LK_NBLCK, 5, 0, 7, "close overlap after");
     CheckLock(fd2, 200, _LK_UNLCK, 5, 0, 7, "close cleanup unlock");
 
-    _close(fd2);
-    _unlink(Path);
+cleanup:
+    if (dupfd >= 0)
+        _close(dupfd);
+    if (fd2 >= 0)
+        _close(fd2);
+    if (fd >= 0)
+        _close(fd);
+    UnlinkResult = _unlink(Path);
+    UnlinkError = errno;
+    ok(UnlinkResult == 0, "locking_regions fixture deletion failed with errno %d\n", UnlinkError);
 }
