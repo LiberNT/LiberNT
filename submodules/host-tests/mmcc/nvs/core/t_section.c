@@ -779,11 +779,24 @@ SectionReservedPageFile(void)
     Old = 0;
     CHECK(MiProtectVirtualMemory(&A, &Commit, &CommitSize, MI_PROT_READWRITE, &Old) == STATUS_SECTION_PROTECTION);
     CHECK(Old == MI_PROT_NOACCESS);
-    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READWRITE)));
-    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READWRITE) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_READONLY) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 10);
     CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Limited + 12 * 4096, &Info)));
-    CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == 4096 && Info.Protect == MI_PROT_EXECUTE_READWRITE);
-    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Limited + 12 * 4096, 0x5EC000000000000CULL)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    Commit = Base + 13 * 4096;
+    CommitSize = 4096;
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READ) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + 13 * 4096, &Info)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    Commit = Limited + 12 * 4096;
+    CommitSize = 4096;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_NOACCESS)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 12 * 4096, 0x5EC000000000000CULL)));
     CHECK(UserRead64(&World, 0, Base + 12 * 4096, &Status) == 0x5EC000000000000CULL);
     Commit = Limited + 2 * 4096;
     CommitSize = 4096;
