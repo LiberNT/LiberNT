@@ -366,6 +366,12 @@ StartNestedCase(
        "The services run in processes %lu and %lu\n", Status[0].dwProcessId, Status[1].dwProcessId);
 }
 
+typedef struct _REMOVAL_WAIT
+{
+    SERVICE_NOTIFYW Notify;
+    BOOL Notified;
+} REMOVAL_WAIT, *PREMOVAL_WAIT;
+
 static
 VOID
 CALLBACK
@@ -384,22 +390,24 @@ DWORD
 WaitUntilRemoved(
     ULONG Index)
 {
-    static SERVICE_NOTIFYW Notify;
-    static BOOL Notified;
+    PREMOVAL_WAIT Wait;
     SC_HANDLE Manager, Service;
     ULONGLONG Now, Deadline = GetTickCount64() + STOP_DEADLINE_MS;
-    DWORD Error;
+    DWORD Error = ERROR_SUCCESS;
 
     Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
-    Error = Manager ? ERROR_SUCCESS : GetLastError();
+    if (!Manager)
+        return GetLastError();
+    Wait = LocalAlloc(LMEM_FIXED, sizeof(*Wait));
+    if (!Wait)
+        Error = ERROR_NOT_ENOUGH_MEMORY;
     while (Error == ERROR_SUCCESS)
     {
-        Notified = FALSE;
-        ZeroMemory(&Notify, sizeof(Notify));
-        Notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
-        Notify.pfnNotifyCallback = DeletedCallback;
-        Notify.pContext = &Notified;
-        Error = NotifyServiceStatusChangeW(Manager, SERVICE_NOTIFY_DELETED, &Notify);
+        ZeroMemory(Wait, sizeof(*Wait));
+        Wait->Notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
+        Wait->Notify.pfnNotifyCallback = DeletedCallback;
+        Wait->Notify.pContext = &Wait->Notified;
+        Error = NotifyServiceStatusChangeW(Manager, SERVICE_NOTIFY_DELETED, &Wait->Notify);
         if (Error != ERROR_SUCCESS)
             break;
         /* Asked after the registration, so that a removal in between is not missed */
@@ -408,16 +416,18 @@ WaitUntilRemoved(
         if (!Service)
             break;
         CloseServiceHandle(Service);
-        while (!Notified && (Now = GetTickCount64()) < Deadline)
+        while (!Wait->Notified && (Now = GetTickCount64()) < Deadline)
             SleepEx((DWORD)(Deadline - Now), TRUE);
-        Error = Notified ? Notify.dwNotificationStatus : WAIT_TIMEOUT;
+        Error = Wait->Notified ? Wait->Notify.dwNotificationStatus : WAIT_TIMEOUT;
         /* The notification can also arrive during the calls above */
         if (Error == ERROR_SUCCESS && GetTickCount64() >= Deadline)
             Error = WAIT_TIMEOUT;
     }
-    if (Manager)
-        ok(CloseServiceHandle(Manager), "Closing the service manager failed: %lu\n", GetLastError());
+    /* Closing the handle cancels a pending notification. If that fails, its buffer has to stay */
+    if (!CloseServiceHandle(Manager))
+        return GetLastError();
     SleepEx(0, TRUE);
+    LocalFree(Wait);
     return Error;
 }
 
