@@ -178,6 +178,9 @@ struct package_disk
 {
     MSIPACKAGE *package;
     UINT        id;
+#ifdef __REACTOS__
+    INT_PTR     file;
+#endif
 };
 
 static struct package_disk package_disk;
@@ -238,6 +241,14 @@ static UINT CDECL cabinet_read_stream( INT_PTR hf, void *pv, UINT cb )
 static int CDECL cabinet_close_stream( INT_PTR hf )
 {
     IStream *stm = (IStream *)hf;
+#ifdef __REACTOS__
+    /* FDICopy also closes the file it was extracting when it fails */
+    if (hf == package_disk.file)
+    {
+        package_disk.file = 0;
+        return cabinet_close( hf );
+    }
+#endif
     IStream_Release( stm );
     return 0;
 }
@@ -550,9 +561,17 @@ static INT_PTR CDECL cabinet_notify_stream( FDINOTIFICATIONTYPE fdint, PFDINOTIF
         return cabinet_next_cabinet_stream( fdint, pfdin );
 
     case fdintCOPY_FILE:
+#ifdef __REACTOS__
+        package_disk.file = cabinet_copy_file( fdint, pfdin );
+        return package_disk.file;
+#else
         return cabinet_copy_file( fdint, pfdin );
+#endif
 
     case fdintCLOSE_FILE_INFO:
+#ifdef __REACTOS__
+        package_disk.file = 0;
+#endif
         return cabinet_close_file_info( fdint, pfdin );
 
     case fdintCABINET_INFO:
@@ -623,6 +642,9 @@ static BOOL extract_cabinet_stream( MSIPACKAGE *package, MSIMEDIAINFO *mi, LPVOI
 
     package_disk.package = package;
     package_disk.id      = mi->disk_id;
+#ifdef __REACTOS__
+    package_disk.file    = 0;
+#endif
 
     ret = FDICopy( hfdi, filename, NULL, 0, cabinet_notify_stream, NULL, data );
     if (!ret) ERR("FDICopy failed\n");
