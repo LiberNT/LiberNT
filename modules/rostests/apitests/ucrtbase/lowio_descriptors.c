@@ -147,13 +147,23 @@ START_TEST(lowio_descriptors)
         CheckLowioCall("textpipe-write", PipeWrite, 3, 7, 7, 0);
         if (PipeWrite == 3)
         {
-            memset(Buffer, 0xcc, sizeof(Buffer));
+            int TextPipeClose;
+
             ResetLowioState();
-            CheckLowioCall("textpipe-read", _read(TextPipeFds[0], Buffer, 8), 3, 7, 7, 0);
-            CheckPipeData(Buffer, (const unsigned char *)"a\nb", 3);
+            TextPipeClose = _close(TextPipeFds[1]);
+            CheckLowioCall("textpipe-close-out-before-read", TextPipeClose, 0, 7, 7, 0);
+            if (TextPipeClose == 0)
+            {
+                TextPipeFds[1] = -1;
+                memset(Buffer, 0xcc, sizeof(Buffer));
+                ResetLowioState();
+                CheckLowioCall("textpipe-read", _read(TextPipeFds[0], Buffer, 8), 3, 7, 7, 0);
+                CheckPipeData(Buffer, (const unsigned char *)"a\nb", 3);
+            }
         }
         _close(TextPipeFds[0]);
-        _close(TextPipeFds[1]);
+        if (TextPipeFds[1] >= 0)
+            _close(TextPipeFds[1]);
     }
 
     ResetLowioState();
