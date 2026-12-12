@@ -473,6 +473,13 @@ ScmCheckAccess(SC_HANDLE Handle,
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
+        /* MAXIMUM_ALLOWED is a request for the object's maximum access, not a
+           right that can remain in the granted mask.  This server currently
+           grants every requested right, so resolve it to the full object-specific
+           mask. */
+        if (dwDesiredAccess & MAXIMUM_ALLOWED)
+            dwDesiredAccess = ScmManagerMapping.GenericAll;
+
         RtlMapGenericMask(&dwDesiredAccess,
                           &ScmManagerMapping);
 
@@ -482,6 +489,10 @@ ScmCheckAccess(SC_HANDLE Handle,
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
     {
+        /* See the manager case above. */
+        if (dwDesiredAccess & MAXIMUM_ALLOWED)
+            dwDesiredAccess = ScmServiceMapping.GenericAll;
+
         RtlMapGenericMask(&dwDesiredAccess,
                           &ScmServiceMapping);
 
