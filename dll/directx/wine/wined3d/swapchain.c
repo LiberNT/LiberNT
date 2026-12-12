@@ -1836,6 +1836,11 @@ done:
 }
 
 #ifdef __REACTOS__
+static BOOL swapchain_gdi_is_rgba(enum wined3d_format_id format)
+{
+    return format == WINED3DFMT_R8G8B8A8_UNORM || format == WINED3DFMT_R8G8B8A8_UNORM_SRGB;
+}
+
 static BOOL swapchain_gdi_copy_rgba(struct wined3d_texture *front, struct wined3d_texture *back,
         const RECT *rects, unsigned int count)
 {
@@ -1930,7 +1935,7 @@ static void swapchain_gdi_present(struct wined3d_swapchain *swapchain, const REC
 #ifdef __REACTOS__
     const struct wined3d_resource *front_resource = &swapchain->front_buffer->resource;
     const struct wined3d_resource *back_resource = &swapchain->back_buffers[0]->resource;
-    BOOL rgba = back_resource->format->id == WINED3DFMT_R8G8B8A8_UNORM;
+    BOOL rgba = swapchain_gdi_is_rgba(back_resource->format->id);
 #endif
 
     swapchain_present_bounds(src_rects, dst_rects, rect_count, scroll_rect, &src_bounds, &dst_bounds);
@@ -2208,14 +2213,14 @@ static HRESULT swapchain_create_texture(struct wined3d_swapchain *swapchain,
 #ifdef __REACTOS__
     if (!depth && swapchain->swapchain_ops == &swapchain_no3d_ops)
     {
-        if (texture_desc.format == WINED3DFMT_R8G8B8A8_UNORM)
+        if (swapchain_gdi_is_rgba(texture_desc.format))
         {
             if (swapchain_desc->flags & WINED3D_SWAPCHAIN_GDI_COMPATIBLE)
                 return WINED3DERR_INVALIDCALL;
             if (front)
                 texture_desc.format = WINED3DFMT_B8G8R8A8_UNORM;
         }
-        if (texture_desc.format != WINED3DFMT_R8G8B8A8_UNORM)
+        if (!swapchain_gdi_is_rgba(texture_desc.format))
             texture_desc.usage |= WINED3DUSAGE_OWNDC;
     }
 #else
