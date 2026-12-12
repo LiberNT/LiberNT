@@ -17,12 +17,23 @@ START_TEST(lowio_pipe_binary)
     unsigned char Buffer[8];
     int Fds[2];
     int Count;
+    int Result;
 
     Fds[0] = Fds[1] = -1;
     errno = 7;
-    ok(_pipe(Fds, 4096, _O_BINARY | _O_NOINHERIT) == 0, "pipe creation failed\n");
+    Result = _pipe(Fds, 4096, _O_BINARY | _O_NOINHERIT);
+    ok(Result == 0, "pipe creation failed\n");
     ok(errno == 7, "pipe creation errno %d\n", errno);
-    ok(_write(Fds[1], Input, sizeof(Input)) == (int)sizeof(Input), "pipe write failed\n");
+    if (Result != 0)
+        return;
+    Result = _write(Fds[1], Input, sizeof(Input));
+    ok(Result == (int)sizeof(Input), "pipe write failed\n");
+    if (Result != (int)sizeof(Input))
+    {
+        _close(Fds[1]);
+        _close(Fds[0]);
+        return;
+    }
 
     memset(Buffer, 0x55, sizeof(Buffer));
     Count = _read(Fds[0], Buffer, 2);
@@ -38,13 +49,17 @@ START_TEST(lowio_pipe_binary)
     ok(Buffer[3] == 0x55, "second read guard %02x\n", Buffer[3]);
 
     errno = 7;
-    ok(_close(Fds[1]) == 0, "write close failed\n");
+    Result = _close(Fds[1]);
+    ok(Result == 0, "write close failed\n");
     ok(errno == 7, "write close errno %d\n", errno);
-    Count = _read(Fds[0], Buffer, sizeof(Buffer));
-    ok(Count == 0, "eof read count %d\n", Count);
-    ok(errno == 7, "eof read errno %d\n", errno);
-    Count = _read(Fds[0], Buffer, sizeof(Buffer));
-    ok(Count == 0, "repeated eof read count %d\n", Count);
-    ok(errno == 7, "repeated eof read errno %d\n", errno);
+    if (Result == 0)
+    {
+        Count = _read(Fds[0], Buffer, sizeof(Buffer));
+        ok(Count == 0, "eof read count %d\n", Count);
+        ok(errno == 7, "eof read errno %d\n", errno);
+        Count = _read(Fds[0], Buffer, sizeof(Buffer));
+        ok(Count == 0, "repeated eof read count %d\n", Count);
+        ok(errno == 7, "repeated eof read errno %d\n", errno);
+    }
     ok(_close(Fds[0]) == 0, "read close failed\n");
 }
