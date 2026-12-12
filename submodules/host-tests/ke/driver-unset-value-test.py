@@ -203,6 +203,116 @@ int main(void)
 '''
 
 
+DELETE = r'''
+#include <setjmp.h>
+#define ASSERT(x) ((void)0)
+#define DPRINT(...) ((void)0)
+#define PIN_WAIT 1
+#define OUT
+#define _SEH2_TRY if (1)
+#define _SEH2_EXCEPT(x) else
+#define _SEH2_YIELD(x) x
+#define _SEH2_END
+#define _SEH2_GetExceptionCode() STATUS_IO_DEVICE_ERROR
+#define STATUS_IO_DEVICE_ERROR ((NTSTATUS)0xC0000185)
+#define STATUS_FILE_CORRUPT_ERROR ((NTSTATUS)0xC0000102)
+#define VFAT_BREAK_ON_CORRUPTION 1
+#define FAT32 3
+typedef ULONG *PULONG;
+typedef LONG *PLONG;
+typedef union { struct { ULONG LowPart; LONG HighPart; } u; long long QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER;
+typedef struct { UCHAR Filename[11], Pad[9]; ULONG FileSize, First; USHORT CreationTime, CreationDate; } FAT_DIR_ENTRY, *PFAT_DIR_ENTRY;
+typedef struct { UCHAR FilenameLength, Pad[19]; ULONG FileSize, First; USHORT CreationTime, CreationDate; } FATX_DIR_ENTRY, *PFATX_DIR_ENTRY;
+typedef union { FAT_DIR_ENTRY Fat; FATX_DIR_ENTRY FatX; } DIR_ENTRY, *PDIR_ENTRY;
+typedef struct _FCB { struct _FCB *parentFcb; void *FileObject; ULONG startIndex, dirIndex; } VFATFCB, *PVFATFCB;
+typedef struct { ULONG FirstCluster, FileSize; USHORT CreationTime, CreationDate; } VFAT_MOVE_CONTEXT, *PVFAT_MOVE_CONTEXT;
+typedef struct _EXT { struct { ULONG FatType; } FatInfo; int FatResource, AvailableClustersValid; ULONG AvailableClusters;
+    NTSTATUS (*GetNextCluster)(struct _EXT *, ULONG, PULONG); NTSTATUS (*WriteCluster)(struct _EXT *, ULONG, ULONG, PULONG); } DEVICE_EXTENSION, *PDEVICE_EXTENSION;
+static struct { ULONG Flags; } Global, *VfatGlobalData = &Global;
+static DIR_ENTRY Page;
+static ULONG Fat[32];
+static int Held, Locked, Reads, Foreign, GoodReads, GoodWrites;
+static jmp_buf Endless;
+#define vfatFCBInitializeCacheFromVolume(e, f) STATUS_SUCCESS
+#define vfatVolumeIsFatX(e) TRUE
+#define vfatDirEntryGetFirstCluster(e, d) (Page.Fat.First)
+#define FAT32UpdateFreeClustersCount(e) ((void)0)
+#define CcPinRead(f, o, n, w, c, p) (Held++, *(c) = &Page, *(p) = &Page)
+#define CcSetDirtyPinnedData(c, l) ((void)0)
+#define CcUnpinData(c) (Held--)
+#define ExAcquireResourceSharedLite(r, w) (Locked++)
+#define ExAcquireResourceExclusiveLite(r, w) (Locked++)
+#define ExReleaseResourceLite(r) (Locked--)
+#define InterlockedIncrement(p) (++*(p))
+#define InterlockedDecrement(p) (--*(p))
+static NTSTATUS ReadFat(PDEVICE_EXTENSION e, ULONG c, PULONG n)
+{
+    if (++Reads > 100) longjmp(Endless, 1);
+    if (Reads > GoodReads) return STATUS_IO_DEVICE_ERROR;
+    *n = Fat[c];
+    return Fat[c] ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR;
+}
+static NTSTATUS WriteFat(PDEVICE_EXTENSION e, ULONG c, ULONG v, PULONG o)
+{
+    if (c < 4 || c > 7) { Foreign++; return STATUS_IO_DEVICE_ERROR; }
+    if (GoodWrites-- <= 0) return STATUS_IO_DEVICE_ERROR;
+    *o = Fat[c];
+    Fat[c] = v;
+    return STATUS_SUCCESS;
+}
+'''
+
+DELETE_MAIN = r'''
+static void Delete(NTSTATUS (*Routine)(PDEVICE_EXTENSION, PVFATFCB, PVFAT_MOVE_CONTEXT), const char *Kind, int Read, int Write, int Freed, const char *What)
+{
+    char Text[160];
+    volatile int Ended = FALSE;
+    int i, Empty = 0;
+    DEVICE_EXTENSION Device = {{FAT32}};
+    VFATFCB Parent = {0}, File = {&Parent};
+
+    Device.AvailableClustersValid = TRUE;
+    Device.AvailableClusters = 10;
+    Device.GetNextCluster = ReadFat;
+    Device.WriteCluster = WriteFat;
+    for (i = 0; i < 32; i++) Fat[i] = 0xffffffff;
+    for (i = 4; i < 7; i++) Fat[i] = i + 1;
+    Page.Fat.First = 4;
+    Held = Locked = Reads = Foreign = 0;
+    GoodReads = Read;
+    GoodWrites = Write;
+    if (!setjmp(Endless))
+    {
+        Routine(&Device, &File, NULL);
+        Ended = TRUE;
+    }
+    for (i = 4; i < 8; i++) Empty += Fat[i] == 0;
+
+    snprintf(Text, sizeof(Text), "%s, %s: the delete ends", Kind, What);
+    Check(Ended && Held == 0 && Locked == 0, Text);
+    snprintf(Text, sizeof(Text), "%s, %s: only clusters of the file are freed", Kind, What);
+    Check(Foreign == 0 && Empty == Freed, Text);
+    snprintf(Text, sizeof(Text), "%s, %s: the free cluster count matches", Kind, What);
+    Check(Device.AvailableClusters == 10 + Freed, Text);
+}
+
+int main(void)
+{
+    int i;
+    for (i = 0; i < 2; i++)
+    {
+        NTSTATUS (*Routine)(PDEVICE_EXTENSION, PVFATFCB, PVFAT_MOVE_CONTEXT) = i ? FATXDelEntry : FATDelEntry;
+        const char *Kind = i ? "FATX" : "FAT";
+        Delete(Routine, Kind, 100, 100, 4, "a disk that works");
+        Delete(Routine, Kind, 0, 100, 1, "no cluster can be read");
+        Delete(Routine, Kind, 2, 100, 3, "the third cluster cannot be read");
+        Delete(Routine, Kind, 2, 2, 2, "the disk is gone after two clusters");
+    }
+    return Done();
+}
+'''
+
+
 def read(path):
     return (ROOT / path).read_text(encoding='latin-1').replace('\r\n', '\n')
 
@@ -223,6 +333,13 @@ def vfatfs_fatx_walk():
     return FATX % (entry, macros) + function(read('drivers/filesystems/vfatfs/direntry.c'), 'FATXGetNextDirEntry') + FATX_MAIN
 
 
+def vfatfs_delete():
+    fat = read('drivers/filesystems/vfatfs/fat.c')
+    directory = read('drivers/filesystems/vfatfs/dirwr.c')
+    return (DELETE + function(fat, 'GetNextCluster') + function(fat, 'WriteCluster') +
+            function(directory, 'FATDelEntry') + function(directory, 'FATXDelEntry') + DELETE_MAIN)
+
+
 def pcix_arbiters():
     return ARBITERS + function(read('drivers/bus/pcix/arb/arb_comn.c'), 'PciInitializeArbiters') + ARBITERS_MAIN
 
@@ -235,7 +352,7 @@ ROOT = args.root
 
 failed = 0
 with tempfile.TemporaryDirectory() as temporary:
-    for case in (vfatfs_fatx_walk, pcix_arbiters):
+    for case in (vfatfs_fatx_walk, vfatfs_delete, pcix_arbiters):
         source = Path(temporary) / (case.__name__ + '.c')
         program = source.with_suffix('')
         source.write_text(PREFIX + case(), encoding='latin-1')
