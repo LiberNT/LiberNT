@@ -188,9 +188,19 @@ WmipIoControlQueryAllData(
 
     ObDereferenceObject(GuidObject);
 
-    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
+    if (NT_SUCCESS(Status))
     {
         Irp->IoStatus.Information = Size;
+        return Status;
+    }
+
+    if (Status == STATUS_BUFFER_TOO_SMALL &&
+        Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(ULONG) &&
+        Irp->AssociatedIrp.SystemBuffer != NULL)
+    {
+        *(PULONG)Irp->AssociatedIrp.SystemBuffer = Size;
+        Irp->IoStatus.Information = sizeof(ULONG);
+        return STATUS_SUCCESS;
     }
 
     return Status;

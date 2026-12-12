@@ -12,6 +12,7 @@ list(APPEND SOURCE
     miniport.c
     misc.c
     pdo.c
+    protocol.c
     storport.c
     stubs.c)
 

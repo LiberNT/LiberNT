@@ -212,5 +212,73 @@ START_TEST(Firmware)
     }
 
     IWbemServices_Release(Services);
+
+    Services = WmiConnect(L"ROOT\\WMI", &hr);
+    ok_hex(hr, S_OK);
+    if (Services)
+    {
+        LONG Count = -1;
+
+        hr = WmiQuery(Services, L"SELECT * FROM MSAcpi_ThermalZoneTemperature", &Count);
+        if (hr == WBEM_E_NOT_SUPPORTED || hr == WBEM_E_ACCESS_DENIED)
+        {
+            skip("MSAcpi_ThermalZoneTemperature unavailable: hr %#lx\n", hr);
+        }
+        else
+        {
+            ok(hr == S_OK, "MSAcpi_ThermalZoneTemperature query hr %#lx\n", hr);
+            ok(Count >= 0, "MSAcpi_ThermalZoneTemperature count %ld\n", Count);
+        }
+        if (hr == S_OK && Count > 0)
+        {
+            static const WCHAR *ScalarNames[] =
+            {
+                L"ThermalStamp",
+                L"ThermalConstant1",
+                L"ThermalConstant2",
+                L"Reserved",
+                L"SamplingPeriod",
+                L"CurrentTemperature",
+                L"PassiveTripPoint",
+                L"CriticalTripPoint",
+                L"ActiveTripPointCount",
+            };
+            ULONG Index;
+
+            Object = FirstInstance(Services, L"SELECT * FROM MSAcpi_ThermalZoneTemperature");
+            ok(Object != NULL, "no MSAcpi_ThermalZoneTemperature instance\n");
+            if (Object)
+            {
+                VARIANT Value;
+                CIMTYPE Type;
+
+                for (Index = 0; Index < RTL_NUMBER_OF(ScalarNames); Index++)
+                {
+                    VariantInit(&Value);
+                    hr = IWbemClassObject_Get(Object, ScalarNames[Index], 0, &Value, &Type, NULL);
+                    ok(hr == S_OK, "%ls: hr %#lx\n", ScalarNames[Index], hr);
+                    ok(Type == CIM_UINT32, "%ls: type %ld\n", ScalarNames[Index], Type);
+                    VariantClear(&Value);
+                }
+
+                VariantInit(&Value);
+                hr = IWbemClassObject_Get(Object, L"ActiveTripPoint", 0, &Value, &Type, NULL);
+                ok(hr == S_OK, "ActiveTripPoint: hr %#lx\n", hr);
+                ok(Type == (CIM_UINT32 | CIM_FLAG_ARRAY), "ActiveTripPoint: type %ld\n", Type);
+                VariantClear(&Value);
+
+                VariantInit(&Value);
+                hr = IWbemClassObject_Get(Object, L"InstanceName", 0, &Value, &Type, NULL);
+                ok(hr == S_OK, "InstanceName: hr %#lx\n", hr);
+                ok(Type == CIM_STRING, "InstanceName: type %ld\n", Type);
+                ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && V_BSTR(&Value)[0],
+                   "InstanceName: vt %u\n", V_VT(&Value));
+                VariantClear(&Value);
+                IWbemClassObject_Release(Object);
+            }
+        }
+        IWbemServices_Release(Services);
+    }
+
     HeapFree(GetProcessHeap(), 0, Smbios);
 }

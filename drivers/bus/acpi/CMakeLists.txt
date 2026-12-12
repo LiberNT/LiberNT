@@ -213,6 +213,7 @@ list(APPEND ACPI_SOURCE
     pnp.c
     power.c
     thermal.c
+    thermalwmi.c
     wake.c
     buspdo.c
     procids.c
@@ -232,7 +233,7 @@ if(ARCH STREQUAL "arm64")
     target_compile_options(acpi PRIVATE -mstrict-align)
 endif()
 target_link_libraries(acpi wdmguid acpica memcmp strtol ${PSEH_LIB})
-add_importlibs(acpi ntoskrnl hal)
+add_importlibs(acpi ntoskrnl hal wmilib)
 add_pch(acpi precomp.h ACPI_SOURCE)
 set_source_files_properties(gpioint.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 add_cd_file(TARGET acpi DESTINATION reactos/system32/drivers NO_CAB FOR all)

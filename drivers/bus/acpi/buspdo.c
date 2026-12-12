@@ -3352,6 +3352,10 @@ Bus_PDO_PnP (
             NTSTATUS ThermalStatus = AcpiThermalStart(DeviceData);
             if (!NT_SUCCESS(ThermalStatus))
                 DPRINT1("ACPI: Failed to start thermal notifications: 0x%lx\n", ThermalStatus);
+
+            ThermalStatus = AcpiThermalWmiRegister(DeviceData);
+            if (!NT_SUCCESS(ThermalStatus))
+                DPRINT1("ACPI: Failed to register thermal WMI: 0x%lx\n", ThermalStatus);
         }
 
         state.DeviceState = PowerDeviceD0;
@@ -3363,6 +3367,7 @@ Bus_PDO_PnP (
 
     case IRP_MN_STOP_DEVICE:
 
+        AcpiThermalWmiUnregister(DeviceData);
         AcpiThermalStop(DeviceData);
 
         if (DeviceData->InterfaceName.Length != 0)
@@ -3404,6 +3409,7 @@ Bus_PDO_PnP (
         break;
 
     case IRP_MN_REMOVE_DEVICE:
+        AcpiThermalWmiUnregister(DeviceData);
         AcpiThermalStop(DeviceData);
         if (DeviceData->AcpiHandle)
             AcpiWakeCancelDevice(DeviceData->AcpiHandle);

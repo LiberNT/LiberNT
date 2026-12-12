@@ -79,11 +79,15 @@ WmipTransfer(
     }
     if (DeviceIoControl(Device, IoControlCode, Input, InputSize, Output, OutputSize, &Returned, NULL))
     {
-        if (Returned > Capacity)
+        if (Returned >= sizeof(ULONG))
         {
-            if (BufferSize != NULL)
-                *BufferSize = Returned;
-            return ERROR_INSUFFICIENT_BUFFER;
+            ULONG Needed = *(PULONG)Output;
+            if (Needed > Capacity)
+            {
+                if (BufferSize != NULL)
+                    *BufferSize = Needed;
+                return ERROR_INSUFFICIENT_BUFFER;
+            }
         }
         if (Output == &Scratch && Returned != 0)
             RtlCopyMemory(Buffer, &Scratch, Returned);
@@ -91,14 +95,7 @@ WmipTransfer(
             *BufferSize = Returned;
         return ERROR_SUCCESS;
     }
-    Error = GetLastError();
-    if (Error == ERROR_MORE_DATA && Returned >= sizeof(ULONG))
-    {
-        if (BufferSize != NULL)
-            *BufferSize = *(PULONG)Output;
-        return ERROR_INSUFFICIENT_BUFFER;
-    }
-    return Error;
+    return GetLastError();
 }
 
 static PWNODE_HEADER

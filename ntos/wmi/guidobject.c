@@ -28,7 +28,10 @@ GENERIC_MAPPING WmipGenericMapping =
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+#define WMIP_GUID_PREFIX_LENGTH 9
+
 /* Reads one hexadecimal figure, or says the character was not one */
+
 static
 BOOLEAN
 WmipHexFigure(
@@ -95,6 +98,21 @@ WmipGuidFromName(
     RtlZeroMemory(Guid, sizeof(*Guid));
 
     if (Text == NULL) return FALSE;
+
+    if (Length > WMIP_GUID_PREFIX_LENGTH &&
+        ((Text[0] == L'\\' &&
+          (Text[1] == L'W' || Text[1] == L'w') &&
+          (Text[2] == L'm' || Text[2] == L'M') &&
+          (Text[3] == L'i' || Text[3] == L'I') &&
+          (Text[4] == L'G' || Text[4] == L'g') &&
+          (Text[5] == L'u' || Text[5] == L'U') &&
+          (Text[6] == L'i' || Text[6] == L'I') &&
+          (Text[7] == L'd' || Text[7] == L'D') &&
+          Text[8] == L'\\')))
+    {
+        Text += WMIP_GUID_PREFIX_LENGTH;
+        Length -= WMIP_GUID_PREFIX_LENGTH;
+    }
 
     if (Length == GUID_STRING_LENGTH + 2 && Text[0] == L'{' &&
         Text[Length - 1] == L'}')
@@ -287,7 +305,7 @@ WmipOpenGuidObjectByName(
         }
         _SEH2_END;
 
-        if (Name.Length == 0 || Name.Length > (GUID_STRING_LENGTH + 2) * sizeof(WCHAR))
+        if (Name.Length == 0 || Name.Length > (GUID_STRING_LENGTH + 11) * sizeof(WCHAR))
         {
             return STATUS_OBJECT_NAME_INVALID;
         }
