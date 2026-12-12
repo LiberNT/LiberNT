@@ -48,8 +48,13 @@ TestViews(void)
     CC_CACHE Cache;
     CC_MAP Map;
     CC_VIEW_RANGE Range;
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+    ULONG64 Oldest, Newest;
+    ULONG64 Generation;
     LONG64 Writes;
     ULONG Flushed;
+    ULONG Count;
     ULONG i;
 
     FileCreate(&File, 64 * MB);
@@ -81,16 +86,34 @@ TestViews(void)
     for (i = 0; i < CC_MIN_VIEWS; i++)
         CHECK(CcViewAcquire(&Map, (ULONG64)i * CC_VIEW_SIZE, 1, &Held[i]) == STATUS_SUCCESS);
     CHECK(CcViewAcquire(&Map, (ULONG64)200 * CC_VIEW_SIZE, 1, &Held[CC_MIN_VIEWS]) == STATUS_INSUFFICIENT_RESOURCES);
-    CHECK(CcDirtyMark(&Map, 0, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(CcBcbAcquire(&Map, 64, 32, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
+    CHECK(Bcb->View == Held[0].View);
+    CHECK(CcBcbMakeResident(Bcb, FALSE) == STATUS_SUCCESS);
+    CcBcbPin(Bcb);
+    CHECK(CcBcbSetDirty(Bcb, 5) == STATUS_SUCCESS);
+    CcBcbUnpin(Bcb);
+    CcBcbDereference(Bcb);
     CHECK(!CcMapDetachViews(&Map, 0, (ULONG64)-1));
     CHECK(!CcMapUninitialize(&Map));
     CHECK(CcDirtyQuery(&Map, 0, PAGE_SIZE));
     CHECK(Map.DirtyPages == 1 && Cache.TotalDirtyPages == 1 && Map.OnDirtyList);
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 5 && Newest == 5);
     for (i = 0; i < CC_MIN_VIEWS; i++)
         CcViewRelease(&Held[i]);
+
+    Map.ReclaimsInProgress = 1;
+    CHECK(!CcMapUninitialize(&Map));
+    Map.ReclaimsInProgress = 0;
+    CHECK(CcDirtyQuery(&Map, 0, PAGE_SIZE));
+    CHECK(Map.DirtyPages == 1 && Cache.TotalDirtyPages == 1 && Map.OnDirtyList);
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 5 && Newest == 5);
+
     Writes = File.DiskWrites;
+    Generation = CcBcbBeginFlush(&Map);
     CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS);
     CHECK(Flushed == 1 && File.DiskWrites == Writes + 1 && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
+    CHECK(!CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
+    CHECK(IsListEmpty(&Map.BcbList) && !CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 0);
 
     CHECK(CcCacheTrim(&Cache, 10) == 10);
     CHECK(File.MappedViews == (LONG)Cache.ViewCount - 10);
