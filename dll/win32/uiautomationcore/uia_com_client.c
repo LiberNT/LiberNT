@@ -27,121 +27,184 @@ static HRESULT get_uia_condition_struct_from_iface(IUIAutomationCondition *condi
 /*
  * IUIAutomationOrCondition interface.
  */
-struct uia_or_condition {
-    IUIAutomationOrCondition IUIAutomationOrCondition_iface;
+struct uia_and_or_condition {
+    union {
+        IUIAutomationAndCondition and_iface;
+        IUIAutomationOrCondition or_iface;
+    } u;
     LONG ref;
 
     IUIAutomationCondition **child_ifaces;
-    int child_count;
-
     struct UiaAndOrCondition condition;
 };
 
-static inline struct uia_or_condition *impl_from_IUIAutomationOrCondition(IUIAutomationOrCondition *iface)
+static HRESULT and_or_condition_query_interface(struct uia_and_or_condition *condition, REFIID interface_id,
+        REFIID riid, void **out)
 {
-    return CONTAINING_RECORD(iface, struct uia_or_condition, IUIAutomationOrCondition_iface);
-}
-
-static HRESULT WINAPI uia_or_condition_QueryInterface(IUIAutomationOrCondition *iface, REFIID riid, void **ppv)
-{
-    *ppv = NULL;
-    if (IsEqualIID(riid, &IID_IUIAutomationOrCondition) || IsEqualIID(riid, &IID_IUIAutomationCondition) ||
-            IsEqualIID(riid, &IID_IUnknown))
-        *ppv = iface;
-    else
+    *out = NULL;
+    if (!IsEqualIID(riid, interface_id) && !IsEqualIID(riid, &IID_IUIAutomationCondition) &&
+            !IsEqualIID(riid, &IID_IUnknown))
         return E_NOINTERFACE;
 
-    IUIAutomationOrCondition_AddRef(iface);
+    *out = &condition->u;
+    InterlockedIncrement(&condition->ref);
     return S_OK;
+}
+
+static ULONG and_or_condition_release(struct uia_and_or_condition *condition)
+{
+    ULONG ref = InterlockedDecrement(&condition->ref);
+    int i;
+
+    if (!ref)
+    {
+        for (i = 0; i < condition->condition.cConditions; i++)
+            IUIAutomationCondition_Release(condition->child_ifaces[i]);
+        free(condition->child_ifaces);
+        free(condition->condition.ppConditions);
+        free(condition);
+    }
+    return ref;
+}
+
+static HRESULT and_or_condition_get_count(struct uia_and_or_condition *condition, int *count)
+{
+    if (!count)
+        return E_POINTER;
+
+    *count = condition->condition.cConditions;
+    return S_OK;
+}
+
+static HRESULT and_or_condition_get_native_array(struct uia_and_or_condition *condition,
+        IUIAutomationCondition ***out, int *count)
+{
+    IUIAutomationCondition **children;
+    int i;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!count)
+        return E_POINTER;
+
+    if (!(children = CoTaskMemAlloc(condition->condition.cConditions * sizeof(*children))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < condition->condition.cConditions; i++)
+    {
+        children[i] = condition->child_ifaces[i];
+        IUIAutomationCondition_AddRef(children[i]);
+    }
+    *out = children;
+    *count = condition->condition.cConditions;
+    return S_OK;
+}
+
+static HRESULT and_or_condition_get_array(struct uia_and_or_condition *condition, SAFEARRAY **out)
+{
+    SAFEARRAY *array;
+    HRESULT hr;
+    LONG i;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!(array = SafeArrayCreateVector(VT_UNKNOWN, 0, condition->condition.cConditions)))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < condition->condition.cConditions; i++)
+    {
+        hr = SafeArrayPutElement(array, &i, condition->child_ifaces[i]);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(array);
+            return hr;
+        }
+    }
+    *out = array;
+    return S_OK;
+}
+
+static inline struct uia_and_or_condition *impl_from_IUIAutomationAndCondition(IUIAutomationAndCondition *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_and_or_condition, u.and_iface);
+}
+
+static HRESULT WINAPI uia_and_condition_QueryInterface(IUIAutomationAndCondition *iface, REFIID riid, void **out)
+{
+    return and_or_condition_query_interface(impl_from_IUIAutomationAndCondition(iface), &IID_IUIAutomationAndCondition, riid, out);
+}
+
+static ULONG WINAPI uia_and_condition_AddRef(IUIAutomationAndCondition *iface)
+{
+    return InterlockedIncrement(&impl_from_IUIAutomationAndCondition(iface)->ref);
+}
+
+static ULONG WINAPI uia_and_condition_Release(IUIAutomationAndCondition *iface)
+{
+    return and_or_condition_release(impl_from_IUIAutomationAndCondition(iface));
+}
+
+static HRESULT WINAPI uia_and_condition_get_ChildCount(IUIAutomationAndCondition *iface, int *count)
+{
+    return and_or_condition_get_count(impl_from_IUIAutomationAndCondition(iface), count);
+}
+
+static HRESULT WINAPI uia_and_condition_GetChildrenAsNativeArray(IUIAutomationAndCondition *iface,
+        IUIAutomationCondition ***out, int *count)
+{
+    return and_or_condition_get_native_array(impl_from_IUIAutomationAndCondition(iface), out, count);
+}
+
+static HRESULT WINAPI uia_and_condition_GetChildren(IUIAutomationAndCondition *iface, SAFEARRAY **out)
+{
+    return and_or_condition_get_array(impl_from_IUIAutomationAndCondition(iface), out);
+}
+
+static const IUIAutomationAndConditionVtbl uia_and_condition_vtbl = {
+    uia_and_condition_QueryInterface,
+    uia_and_condition_AddRef,
+    uia_and_condition_Release,
+    uia_and_condition_get_ChildCount,
+    uia_and_condition_GetChildrenAsNativeArray,
+    uia_and_condition_GetChildren,
+};
+
+static inline struct uia_and_or_condition *impl_from_IUIAutomationOrCondition(IUIAutomationOrCondition *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_and_or_condition, u.or_iface);
+}
+
+static HRESULT WINAPI uia_or_condition_QueryInterface(IUIAutomationOrCondition *iface, REFIID riid, void **out)
+{
+    return and_or_condition_query_interface(impl_from_IUIAutomationOrCondition(iface), &IID_IUIAutomationOrCondition, riid, out);
 }
 
 static ULONG WINAPI uia_or_condition_AddRef(IUIAutomationOrCondition *iface)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-    ULONG ref = InterlockedIncrement(&uia_or_condition->ref);
-
-    TRACE("%p, refcount %ld\n", uia_or_condition, ref);
-    return ref;
+    return InterlockedIncrement(&impl_from_IUIAutomationOrCondition(iface)->ref);
 }
 
 static ULONG WINAPI uia_or_condition_Release(IUIAutomationOrCondition *iface)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-    ULONG ref = InterlockedDecrement(&uia_or_condition->ref);
-
-    TRACE("%p, refcount %ld\n", uia_or_condition, ref);
-
-    if (!ref)
-    {
-        if (uia_or_condition->child_ifaces)
-        {
-            int i;
-
-            for (i = 0; i < uia_or_condition->child_count; i++)
-            {
-                if (uia_or_condition->child_ifaces[i])
-                    IUIAutomationCondition_Release(uia_or_condition->child_ifaces[i]);
-            }
-        }
-
-        free(uia_or_condition->child_ifaces);
-        free(uia_or_condition->condition.ppConditions);
-        free(uia_or_condition);
-    }
-
-    return ref;
+    return and_or_condition_release(impl_from_IUIAutomationOrCondition(iface));
 }
 
-static HRESULT WINAPI uia_or_condition_get_ChildCount(IUIAutomationOrCondition *iface, int *child_count)
+static HRESULT WINAPI uia_or_condition_get_ChildCount(IUIAutomationOrCondition *iface, int *count)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-
-    TRACE("%p, %p\n", iface, child_count);
-
-    if (!child_count)
-        return E_POINTER;
-
-    *child_count = uia_or_condition->child_count;
-
-    return S_OK;
+    return and_or_condition_get_count(impl_from_IUIAutomationOrCondition(iface), count);
 }
 
 static HRESULT WINAPI uia_or_condition_GetChildrenAsNativeArray(IUIAutomationOrCondition *iface,
-        IUIAutomationCondition ***out_children, int *out_children_count)
+        IUIAutomationCondition ***out, int *count)
 {
-    struct uia_or_condition *uia_or_condition = impl_from_IUIAutomationOrCondition(iface);
-    IUIAutomationCondition **children;
-    int i;
-
-    TRACE("%p, %p, %p\n", iface, out_children, out_children_count);
-
-    if (!out_children)
-        return E_POINTER;
-
-    *out_children = NULL;
-
-    if (!out_children_count)
-        return E_POINTER;
-
-    if (!(children = CoTaskMemAlloc(uia_or_condition->child_count * sizeof(*children))))
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < uia_or_condition->child_count; i++)
-    {
-        children[i] = uia_or_condition->child_ifaces[i];
-        IUIAutomationCondition_AddRef(uia_or_condition->child_ifaces[i]);
-    }
-
-    *out_children = children;
-    *out_children_count = uia_or_condition->child_count;
-
-    return S_OK;
+    return and_or_condition_get_native_array(impl_from_IUIAutomationOrCondition(iface), out, count);
 }
 
-static HRESULT WINAPI uia_or_condition_GetChildren(IUIAutomationOrCondition *iface, SAFEARRAY **out_children)
+static HRESULT WINAPI uia_or_condition_GetChildren(IUIAutomationOrCondition *iface, SAFEARRAY **out)
 {
-    FIXME("%p, %p: stub\n", iface, out_children);
-    return E_NOTIMPL;
+    return and_or_condition_get_array(impl_from_IUIAutomationOrCondition(iface), out);
 }
 
 static const IUIAutomationOrConditionVtbl uia_or_condition_vtbl = {
@@ -153,57 +216,117 @@ static const IUIAutomationOrConditionVtbl uia_or_condition_vtbl = {
     uia_or_condition_GetChildren,
 };
 
-static HRESULT create_uia_or_condition_iface(IUIAutomationCondition **out_cond, IUIAutomationCondition **in_conds,
-        int in_cond_count)
+static HRESULT create_uia_and_or_condition(IUIAutomationCondition **children, int count, enum ConditionType type,
+        IUIAutomationCondition **out)
 {
-    struct uia_or_condition *uia_or_condition;
+    struct uia_and_or_condition *condition;
+    HRESULT hr;
     int i;
 
-    if (!out_cond)
+    if (!out)
         return E_POINTER;
+    *out = NULL;
+    if (count < 0)
+        return E_INVALIDARG;
 
-    *out_cond = NULL;
-
-    uia_or_condition = calloc(1, sizeof(*uia_or_condition));
-    if (!uia_or_condition)
+    if (!(condition = calloc(1, sizeof(*condition))))
         return E_OUTOFMEMORY;
 
-    uia_or_condition->IUIAutomationOrCondition_iface.lpVtbl = &uia_or_condition_vtbl;
-    uia_or_condition->ref = 1;
-
-    uia_or_condition->child_ifaces = calloc(in_cond_count, sizeof(*in_conds));
-    if (!uia_or_condition->child_ifaces)
+    condition->ref = 1;
+    condition->condition.ConditionType = type;
+    if (count)
     {
-        IUIAutomationOrCondition_Release(&uia_or_condition->IUIAutomationOrCondition_iface);
-        return E_OUTOFMEMORY;
+        condition->child_ifaces = calloc(count, sizeof(*condition->child_ifaces));
+        condition->condition.ppConditions = calloc(count, sizeof(*condition->condition.ppConditions));
+        if (!condition->child_ifaces || !condition->condition.ppConditions)
+        {
+            and_or_condition_release(condition);
+            return E_OUTOFMEMORY;
+        }
     }
 
-    uia_or_condition->condition.ppConditions = calloc(in_cond_count, sizeof(*uia_or_condition->condition.ppConditions));
-    if (!uia_or_condition->condition.ppConditions)
+    for (i = 0; i < count; i++)
     {
-        IUIAutomationOrCondition_Release(&uia_or_condition->IUIAutomationOrCondition_iface);
-        return E_OUTOFMEMORY;
-    }
-
-    uia_or_condition->condition.ConditionType = ConditionType_Or;
-    uia_or_condition->child_count = uia_or_condition->condition.cConditions = in_cond_count;
-    for (i = 0; i < in_cond_count; i++)
-    {
-        HRESULT hr;
-
-        hr = get_uia_condition_struct_from_iface(in_conds[i], &uia_or_condition->condition.ppConditions[i]);
+        hr = get_uia_condition_struct_from_iface(children[i], &condition->condition.ppConditions[i]);
         if (FAILED(hr))
         {
-            IUIAutomationOrCondition_Release(&uia_or_condition->IUIAutomationOrCondition_iface);
+            and_or_condition_release(condition);
             return hr;
         }
 
-        uia_or_condition->child_ifaces[i] = in_conds[i];
-        IUIAutomationCondition_AddRef(in_conds[i]);
+        condition->child_ifaces[i] = children[i];
+        IUIAutomationCondition_AddRef(children[i]);
+        condition->condition.cConditions++;
     }
 
-    *out_cond = (IUIAutomationCondition *)&uia_or_condition->IUIAutomationOrCondition_iface;
+    if (type == ConditionType_And)
+        condition->u.and_iface.lpVtbl = &uia_and_condition_vtbl;
+    else
+        condition->u.or_iface.lpVtbl = &uia_or_condition_vtbl;
+    *out = (IUIAutomationCondition *)&condition->u;
     return S_OK;
+}
+
+static HRESULT create_uia_and_or_condition_from_native_array(IUIAutomationCondition **children, int count,
+        enum ConditionType type, IUIAutomationCondition **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (!children)
+    {
+        *out = NULL;
+        return E_POINTER;
+    }
+
+    return create_uia_and_or_condition(children, count, type, out);
+}
+
+static HRESULT create_uia_and_or_condition_from_array(SAFEARRAY *array, enum ConditionType type,
+        IUIAutomationCondition **out)
+{
+    IUIAutomationCondition **children;
+    LONG lower, count, i;
+    VARTYPE vartype;
+    HRESULT hr;
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!array)
+        return E_POINTER;
+    if (FAILED(SafeArrayGetVartype(array, &vartype)) || vartype != VT_UNKNOWN ||
+            FAILED(get_safearray_bounds(array, &lower, &count)) || count < 0)
+        return E_INVALIDARG;
+
+    if (!count)
+        return create_uia_and_or_condition(NULL, 0, type, out);
+    if (!(children = calloc(count, sizeof(*children))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < count; i++)
+    {
+        LONG index = lower + i;
+        IUnknown *child;
+
+        hr = SafeArrayGetElement(array, &index, &child);
+        if (FAILED(hr))
+            break;
+        if (!child)
+        {
+            hr = E_INVALIDARG;
+            break;
+        }
+        hr = IUnknown_QueryInterface(child, &IID_IUIAutomationCondition, (void **)&children[i]);
+        IUnknown_Release(child);
+        if (FAILED(hr))
+            break;
+    }
+    if (i == count)
+        hr = create_uia_and_or_condition(children, count, type, out);
+    while (i)
+        IUIAutomationCondition_Release(children[--i]);
+    free(children);
+    return hr == E_NOINTERFACE ? E_INVALIDARG : hr;
 }
 
 /*
@@ -420,6 +543,7 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
 {
     const struct uia_prop_info *prop_info = uia_prop_info_from_id(prop_id);
     struct uia_property_condition *uia_property_condition;
+    HRESULT hr;
 
     if (!out_cond)
         return E_POINTER;
@@ -434,6 +558,18 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
         if (V_VT(&val) != VT_BOOL)
             return E_INVALIDARG;
         break;
+
+#ifdef __REACTOS__
+    case UIAutomationType_Int:
+        if (V_VT(&val) != VT_I4)
+            return E_INVALIDARG;
+        break;
+
+    case UIAutomationType_String:
+        if (V_VT(&val) != VT_BSTR)
+            return E_INVALIDARG;
+        break;
+#endif
 
     case UIAutomationType_IntArray:
         if (V_VT(&val) != (VT_I4 | VT_ARRAY))
@@ -452,7 +588,12 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
     uia_property_condition->IUIAutomationPropertyCondition_iface.lpVtbl = &uia_property_condition_vtbl;
     uia_property_condition->condition.ConditionType = ConditionType_Property;
     uia_property_condition->condition.PropertyId = prop_id;
-    VariantCopy(&uia_property_condition->condition.Value, &val);
+    hr = VariantCopy(&uia_property_condition->condition.Value, &val);
+    if (FAILED(hr))
+    {
+        free(uia_property_condition);
+        return hr;
+    }
     uia_property_condition->condition.Flags = prop_flags;
     uia_property_condition->ref = 1;
 
@@ -579,9 +720,16 @@ static HRESULT get_uia_condition_struct_from_iface(IUIAutomationCondition *condi
         cond = impl_from_IUIAutomationNotCondition((IUIAutomationNotCondition *)condition);
         *cond_struct = (struct UiaCondition *)&cond->condition;
     }
+    else if (condition->lpVtbl == (IUIAutomationConditionVtbl *)&uia_and_condition_vtbl)
+    {
+        struct uia_and_or_condition *cond;
+
+        cond = impl_from_IUIAutomationAndCondition((IUIAutomationAndCondition *)condition);
+        *cond_struct = (struct UiaCondition *)&cond->condition;
+    }
     else if (condition->lpVtbl == (IUIAutomationConditionVtbl *)&uia_or_condition_vtbl)
     {
-        struct uia_or_condition *cond;
+        struct uia_and_or_condition *cond;
 
         cond = impl_from_IUIAutomationOrCondition((IUIAutomationOrCondition *)condition);
         *cond_struct = (struct UiaCondition *)&cond->condition;
@@ -594,7 +742,7 @@ static HRESULT get_uia_condition_struct_from_iface(IUIAutomationCondition *condi
 
 static HRESULT create_control_view_condition_iface(IUIAutomationCondition **out_condition)
 {
-    IUIAutomationCondition *prop_cond, *not_cond;
+    IUIAutomationCondition *prop_cond;
     HRESULT hr;
     VARIANT v;
 
@@ -603,23 +751,43 @@ static HRESULT create_control_view_condition_iface(IUIAutomationCondition **out_
 
     *out_condition = NULL;
 
-    VariantInit(&v);
     V_VT(&v) = VT_BOOL;
     V_BOOL(&v) = VARIANT_FALSE;
     hr = create_uia_property_condition_iface(&prop_cond, UIA_IsControlElementPropertyId, v, PropertyConditionFlags_None);
     if (FAILED(hr))
         return hr;
 
-    hr = create_uia_not_condition_iface(&not_cond, prop_cond);
+    hr = create_uia_not_condition_iface(out_condition, prop_cond);
+    IUIAutomationCondition_Release(prop_cond);
+    return hr;
+}
+
+static HRESULT create_content_view_condition_iface(IUIAutomationCondition **out_condition)
+{
+    IUIAutomationCondition *props[2], *excluded;
+    HRESULT hr;
+    VARIANT v;
+
+    *out_condition = NULL;
+    V_VT(&v) = VT_BOOL;
+    V_BOOL(&v) = VARIANT_FALSE;
+    hr = create_uia_property_condition_iface(&props[0], UIA_IsControlElementPropertyId, v, PropertyConditionFlags_None);
     if (FAILED(hr))
-    {
-        IUIAutomationCondition_Release(prop_cond);
         return hr;
+
+    hr = create_uia_property_condition_iface(&props[1], UIA_IsContentElementPropertyId, v, PropertyConditionFlags_None);
+    if (SUCCEEDED(hr))
+    {
+        hr = create_uia_and_or_condition(props, ARRAY_SIZE(props), ConditionType_Or, &excluded);
+        IUIAutomationCondition_Release(props[1]);
+        if (SUCCEEDED(hr))
+        {
+            hr = create_uia_not_condition_iface(out_condition, excluded);
+            IUIAutomationCondition_Release(excluded);
+        }
     }
-
-    *out_condition = not_cond;
-
-    return S_OK;
+    IUIAutomationCondition_Release(props[0]);
+    return hr;
 }
 
 /*
@@ -976,7 +1144,6 @@ static int uia_com_event_handler_id_compare(const void *key, const struct rb_ent
 struct uia_com_event {
     DWORD git_cookie;
     HUIAEVENT event;
-    BOOL from_cui8;
 
     struct rb_tree focus_hwnd_map;
     struct list event_handler_map_list_entry;
@@ -1435,7 +1602,7 @@ static void uia_event_handlers_remove_handlers(IUnknown *handler_iface, SAFEARRA
     LeaveCriticalSection(&com_event_handlers_cs);
 }
 
-static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct);
 static HRESULT uia_com_event_callback(struct uia_event *event, struct uia_event_args *args,
         SAFEARRAY *cache_req, BSTR tree_struct)
@@ -1451,7 +1618,7 @@ static HRESULT uia_com_event_callback(struct uia_event *event, struct uia_event_
 
     /* create_uia_element_from_cache_req frees the passed in BSTR. */
     tree_struct2 = SysAllocString(tree_struct);
-    hr = create_uia_element_from_cache_req(&elem, com_event->from_cui8, &event->u.clientside.cache_req, 0, cache_req,
+    hr = create_uia_element_from_cache_req(&elem, &event->u.clientside.cache_req, 0, cache_req,
             tree_struct2);
     if (FAILED(hr))
         return hr;
@@ -1602,7 +1769,7 @@ static HRESULT create_uia_element_array_iface(IUIAutomationElementArray **iface,
     element_arr->IUIAutomationElementArray_iface.lpVtbl = &uia_element_array_vtbl;
     element_arr->ref = 1;
     element_arr->elements_count = elements_count;
-    if (!(element_arr->elements = calloc(elements_count, sizeof(*element_arr->elements))))
+    if (elements_count && !(element_arr->elements = calloc(elements_count, sizeof(*element_arr->elements))))
     {
         free(element_arr);
         return E_OUTOFMEMORY;
@@ -1620,11 +1787,18 @@ struct uia_cache_property {
 /*
  * IUIAutomationElement interface.
  */
+#ifdef __REACTOS__
+struct uia_msaa_identity {
+    LONG ref;
+    DWORD git_cookie;
+    int child_id;
+};
+#endif
+
 struct uia_element {
     IUIAutomationElement9 IUIAutomationElement9_iface;
     LONG ref;
 
-    BOOL from_cui8;
     HUIANODE node;
 
     struct uia_cache_property *cached_props;
@@ -1632,6 +1806,10 @@ struct uia_element {
 #ifdef __REACTOS__
     IUIAutomationElement **cached_children;
     int cached_children_count;
+    IUIAutomationElement *cached_parent;
+    struct uia_element *cache_root;
+    struct uia_msaa_identity *msaa_identity;
+    BOOL cache_only_msaa;
 #endif
 
     IUnknown *marshal;
@@ -1646,25 +1824,67 @@ static HRESULT WINAPI uia_element_QueryInterface(IUIAutomationElement9 *iface, R
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
 
-    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationElement) || (element->from_cui8 &&
-            (IsEqualIID(riid, &IID_IUIAutomationElement2) || IsEqualIID(riid, &IID_IUIAutomationElement3) ||
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationElement) ||
+            IsEqualIID(riid, &IID_IUIAutomationElement2) || IsEqualIID(riid, &IID_IUIAutomationElement3) ||
             IsEqualIID(riid, &IID_IUIAutomationElement4) || IsEqualIID(riid, &IID_IUIAutomationElement5) ||
             IsEqualIID(riid, &IID_IUIAutomationElement6) || IsEqualIID(riid, &IID_IUIAutomationElement7) ||
-            IsEqualIID(riid, &IID_IUIAutomationElement8) || IsEqualIID(riid, &IID_IUIAutomationElement9))))
+            IsEqualIID(riid, &IID_IUIAutomationElement8) || IsEqualIID(riid, &IID_IUIAutomationElement9))
         *ppv = iface;
     else if (IsEqualIID(riid, &IID_IMarshal))
         return IUnknown_QueryInterface(element->marshal, riid, ppv);
     else
+    {
+        *ppv = NULL;
         return E_NOINTERFACE;
+    }
 
     IUIAutomationElement9_AddRef(iface);
     return S_OK;
 }
 
+static void free_uia_element(struct uia_element *element)
+{
+    int i;
+
+    for (i = 0; i < element->cached_props_count; i++)
+        VariantClear(&element->cached_props[i].prop_val);
+
+#ifdef __REACTOS__
+    for (i = 0; i < element->cached_children_count; i++)
+    {
+        IUIAutomationElement *child = element->cached_children[i];
+
+        if (element->cache_root)
+            free_uia_element(impl_from_IUIAutomationElement9((IUIAutomationElement9 *)child));
+        else
+            IUIAutomationElement_Release(child);
+    }
+    free(element->cached_children);
+    if (element->msaa_identity && !InterlockedDecrement(&element->msaa_identity->ref))
+    {
+        unregister_interface_in_git(element->msaa_identity->git_cookie);
+        free(element->msaa_identity);
+    }
+#endif
+    IUnknown_Release(element->marshal);
+    free(element->cached_props);
+    UiaNodeRelease(element->node);
+    free(element);
+}
+
+static struct uia_element *uia_element_ref_owner(struct uia_element *element)
+{
+#ifdef __REACTOS__
+    if (element->cache_root)
+        return element->cache_root;
+#endif
+    return element;
+}
+
 static ULONG WINAPI uia_element_AddRef(IUIAutomationElement9 *iface)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
-    ULONG ref = InterlockedIncrement(&element->ref);
+    ULONG ref = InterlockedIncrement(&uia_element_ref_owner(element)->ref);
 
     TRACE("%p, refcount %ld\n", element, ref);
     return ref;
@@ -1673,47 +1893,80 @@ static ULONG WINAPI uia_element_AddRef(IUIAutomationElement9 *iface)
 static ULONG WINAPI uia_element_Release(IUIAutomationElement9 *iface)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
-    ULONG ref = InterlockedDecrement(&element->ref);
+    struct uia_element *owner = uia_element_ref_owner(element);
+    ULONG ref = InterlockedDecrement(&owner->ref);
 
     TRACE("%p, refcount %ld\n", element, ref);
     if (!ref)
-    {
-        if (element->cached_props_count)
-        {
-            int i;
-
-            for (i = 0; i < element->cached_props_count; i++)
-                VariantClear(&element->cached_props[i].prop_val);
-        }
-
-#ifdef __REACTOS__
-        {
-            int i;
-
-            for (i = 0; i < element->cached_children_count; i++)
-                IUIAutomationElement_Release(element->cached_children[i]);
-            free(element->cached_children);
-        }
-#endif
-        IUnknown_Release(element->marshal);
-        free(element->cached_props);
-        UiaNodeRelease(element->node);
-        free(element);
-    }
+        free_uia_element(owner);
 
     return ref;
 }
 
 static HRESULT WINAPI uia_element_SetFocus(IUIAutomationElement9 *iface)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    if (!element->node)
+        return E_FAIL;
+    hr = UiaSetFocus(element->node);
+    return SUCCEEDED(hr) ? S_OK : hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __REACTOS__
+static int __cdecl uia_cached_property_id_compare(const void *a, const void *b);
+#endif
 
 static HRESULT WINAPI uia_element_GetRuntimeId(IUIAutomationElement9 *iface, SAFEARRAY **runtime_id)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    const PROPERTYID property = UIA_RuntimeIdPropertyId;
+    const struct uia_cache_property *cached;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", iface, runtime_id);
+
+    if (!runtime_id)
+        return E_POINTER;
+
+    *runtime_id = NULL;
+    if (element->node)
+    {
+        hr = UiaGetRuntimeId(element->node, runtime_id);
+        if (SUCCEEDED(hr) && !*runtime_id && element->msaa_identity)
+        {
+            *runtime_id = SafeArrayCreateVector(VT_I4, 0, 0);
+            if (!*runtime_id)
+                return E_OUTOFMEMORY;
+        }
+        return hr;
+    }
+
+    if (element->cache_only_msaa)
+        return E_FAIL;
+
+    if (!element->cached_props)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    cached = bsearch(&property, element->cached_props, element->cached_props_count,
+            sizeof(*cached), uia_cached_property_id_compare);
+    if (!cached || V_VT(&cached->prop_val) != (VT_I4 | VT_ARRAY) || !V_ARRAY(&cached->prop_val))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    return SafeArrayCopy(V_ARRAY(&cached->prop_val), runtime_id);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_FindFirst(IUIAutomationElement9 *iface, enum TreeScope scope,
@@ -1761,7 +2014,7 @@ static HRESULT WINAPI uia_element_FindAll(IUIAutomationElement9 *iface, enum Tre
 }
 
 static HRESULT set_find_params_struct(struct UiaFindParams *params, IUIAutomationCondition *cond, int scope,
-        BOOL find_first)
+        BOOL find_first, const struct uia_search_options *options)
 {
     HRESULT hr;
 
@@ -1769,10 +2022,11 @@ static HRESULT set_find_params_struct(struct UiaFindParams *params, IUIAutomatio
     if (FAILED(hr))
         return hr;
 
-    if (!scope || (scope & (~TreeScope_Subtree)))
+    if (!options && (!scope || (scope & ~TreeScope_Subtree)))
         return E_INVALIDARG;
 
     params->FindFirst = find_first;
+
     if (scope & TreeScope_Element)
         params->ExcludeRoot = FALSE;
     else
@@ -1788,8 +2042,9 @@ static HRESULT set_find_params_struct(struct UiaFindParams *params, IUIAutomatio
     return S_OK;
 }
 
-static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
-        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElement **found)
+static HRESULT find_first_with_cache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
+        const struct uia_search_options *options, IUIAutomationElement **found)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     LONG lbound_offsets, lbound_tree_structs, elems_count, offset_idx;
@@ -1810,12 +2065,12 @@ static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *ifa
     if (FAILED(hr))
         return hr;
 
-    hr = set_find_params_struct(&find_params, condition, scope, TRUE);
+    hr = set_find_params_struct(&find_params, condition, scope, TRUE, options);
     if (FAILED(hr))
         return hr;
 
     sa = offsets = tree_structs = NULL;
-    hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
+    hr = uia_find(element->node, &find_params, cache_req_struct, options, &sa, &offsets, &tree_structs);
     if (FAILED(hr) || !sa)
         goto exit;
 
@@ -1835,7 +2090,7 @@ static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *ifa
     if (FAILED(hr))
         goto exit;
 
-    hr = create_uia_element_from_cache_req(&elem, element->from_cui8, cache_req_struct, offset_idx, sa, tree_struct_str);
+    hr = create_uia_element_from_cache_req(&elem, cache_req_struct, offset_idx, sa, tree_struct_str);
     if (SUCCEEDED(hr))
         *found = elem;
 
@@ -1847,8 +2102,15 @@ exit:
     return hr;
 }
 
-static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
-        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElementArray **found)
+static HRESULT WINAPI uia_element_FindFirstBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElement **found)
+{
+    return find_first_with_cache(iface, scope, condition, cache_req, NULL, found);
+}
+
+static HRESULT find_all_with_cache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
+        const struct uia_search_options *options, IUIAutomationElementArray **found)
 {
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
     LONG lbound_offsets, lbound_tree_structs, elems_count;
@@ -1870,12 +2132,16 @@ static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface
     if (FAILED(hr))
         return hr;
 
-    hr = set_find_params_struct(&find_params, condition, scope, FALSE);
+    hr = set_find_params_struct(&find_params, condition, scope, FALSE, options);
     if (FAILED(hr))
         return hr;
 
     sa = offsets = tree_structs = NULL;
-    hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
+    hr = uia_find(element->node, &find_params, cache_req_struct, options, &sa, &offsets, &tree_structs);
+#ifdef __REACTOS__
+    if (SUCCEEDED(hr) && !sa)
+        hr = create_uia_element_array_iface(found, 0);
+#endif
     if (FAILED(hr) || !sa)
         goto exit;
 
@@ -1907,7 +2173,7 @@ static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface
         if (FAILED(hr))
             goto exit;
 
-        hr = create_uia_element_from_cache_req(&element_array_data->elements[i], element->from_cui8,
+        hr = create_uia_element_from_cache_req(&element_array_data->elements[i],
                 cache_req_struct, offset_idx, sa, tree_struct_str);
         if (FAILED(hr))
             goto exit;
@@ -1924,6 +2190,12 @@ exit:
     SafeArrayDestroy(sa);
 
     return hr;
+}
+
+static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
+        IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req, IUIAutomationElementArray **found)
+{
+    return find_all_with_cache(iface, scope, condition, cache_req, NULL, found);
 }
 
 static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface, IUIAutomationCacheRequest *cache_req,
@@ -1956,12 +2228,32 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
     if (FAILED(hr))
         return hr;
 
-    hr = create_uia_element_from_cache_req(&cache_elem, element->from_cui8, cache_req_struct, 0, sa, tree_struct);
+    hr = create_uia_element_from_cache_req(&cache_elem, cache_req_struct, 0, sa, tree_struct);
     if (SUCCEEDED(hr))
+    {
+#ifdef __REACTOS__
+        struct uia_element *updated = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)cache_elem);
+
+        if (element->msaa_identity)
+        {
+            if (updated->node)
+            {
+                updated->msaa_identity = element->msaa_identity;
+                InterlockedIncrement(&updated->msaa_identity->ref);
+            }
+            else
+                updated->cache_only_msaa = TRUE;
+        }
+#endif
         *updated_elem = cache_elem;
+    }
 
     SafeArrayDestroy(sa);
+#ifdef __REACTOS__
+    return hr;
+#else
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI uia_element_GetCurrentPropertyValue(IUIAutomationElement9 *iface, PROPERTYID prop_id,
@@ -1971,8 +2263,8 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValue(IUIAutomationElement9 
     return E_NOTIMPL;
 }
 
-static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, HUIANODE node);
-static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui8, int prop_type)
+static HRESULT create_uia_element(IUIAutomationElement **iface, HUIANODE node);
+static HRESULT get_element_variant_from_node_variant(VARIANT *var, int prop_type)
 {
     HUIANODE node;
     HRESULT hr;
@@ -2009,7 +2301,7 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
             if (FAILED(hr))
                 break;
 
-            hr = create_uia_element(&elem_arr_data->elements[i], from_cui8, node);
+            hr = create_uia_element(&elem_arr_data->elements[i], node);
             if (FAILED(hr))
             {
                 UiaNodeRelease(node);
@@ -2035,7 +2327,7 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
         if (FAILED(hr))
             return hr;
 
-        hr = create_uia_element(&out_elem, from_cui8, node);
+        hr = create_uia_element(&out_elem, node);
         if (SUCCEEDED(hr))
         {
             V_VT(var) = VT_UNKNOWN;
@@ -2077,7 +2369,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
         return hr;
 
     if ((prop_info->type == UIAutomationType_Element) || (prop_info->type == UIAutomationType_ElementArray))
-        hr = get_element_variant_from_node_variant(ret_val, element->from_cui8, prop_info->type);
+        hr = get_element_variant_from_node_variant(ret_val, prop_info->type);
 
     return hr;
 }
@@ -2153,8 +2445,20 @@ static HRESULT WINAPI uia_element_GetCachedPattern(IUIAutomationElement9 *iface,
 
 static HRESULT WINAPI uia_element_GetCachedParent(IUIAutomationElement9 *iface, IUIAutomationElement **parent)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+
+    if (!parent)
+        return E_POINTER;
+
+    *parent = element->cached_parent;
+    if (*parent)
+        IUIAutomationElement_AddRef(*parent);
+    return S_OK;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __REACTOS__
@@ -2745,10 +3049,102 @@ static HRESULT WINAPI uia_element_get_CachedProviderDescription(IUIAutomationEle
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_point_matches_element(POINT point, SAFEARRAY *runtime_id, BOOL *match)
+{
+    HUIANODE target;
+    SAFEARRAY *target_id = NULL;
+    HRESULT hr;
+
+    *match = FALSE;
+    hr = uia_node_from_point(point, &target);
+    if (FAILED(hr))
+        return hr;
+    hr = UiaGetRuntimeId(target, &target_id);
+    UiaNodeRelease(target);
+    if (SUCCEEDED(hr) && target_id)
+        *match = !uia_compare_safearrays(runtime_id, target_id, UIAutomationType_IntArray);
+    SafeArrayDestroy(target_id);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI uia_element_GetClickablePoint(IUIAutomationElement9 *iface, POINT *clickable, BOOL *got_clickable)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    SAFEARRAY *runtime_id = NULL;
+    POINT point = {0};
+    LONGLONG width, height;
+    LONG x[3], y[3], first = 0, second = 1;
+    double coordinates[2];
+    RECT bounds;
+    VARIANT value;
+    HRESULT hr;
+    unsigned int i, j;
+
+    TRACE("%p, %p, %p\n", iface, clickable, got_clickable);
+
+    if (!got_clickable)
+        return E_POINTER;
+    *got_clickable = FALSE;
+    if (!clickable)
+        return E_POINTER;
+    *clickable = point;
+    if (!element->node)
+        return E_FAIL;
+
+    hr = UiaGetRuntimeId(element->node, &runtime_id);
+    if (FAILED(hr) || !runtime_id)
+        goto done;
+
+    VariantInit(&value);
+    hr = UiaGetPropertyValue(element->node, UIA_ClickablePointPropertyId, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) == (VT_R8 | VT_ARRAY) &&
+        SUCCEEDED(SafeArrayGetElement(V_ARRAY(&value), &first, &coordinates[0])) &&
+        SUCCEEDED(SafeArrayGetElement(V_ARRAY(&value), &second, &coordinates[1])))
+    {
+        point.x = coordinates[0];
+        point.y = coordinates[1];
+        hr = uia_point_matches_element(point, runtime_id, got_clickable);
+    }
+    VariantClear(&value);
+    if (FAILED(hr) || *got_clickable)
+        goto done;
+
+    hr = uia_element_get_CurrentBoundingRectangle(iface, &bounds);
+    if (FAILED(hr) || IsRectEmpty(&bounds))
+        goto done;
+
+    width = (LONGLONG)bounds.right - bounds.left;
+    height = (LONGLONG)bounds.bottom - bounds.top;
+    x[0] = bounds.left + width / 2;
+    x[1] = bounds.left + (width > 2);
+    x[2] = bounds.right - 1 - (width > 2);
+    y[0] = bounds.top + height / 2;
+    y[1] = bounds.top + (height > 2);
+    y[2] = bounds.bottom - 1 - (height > 2);
+    for (i = 0; i < ARRAY_SIZE(y); i++)
+    {
+        for (j = 0; j < ARRAY_SIZE(x); j++)
+        {
+            point.x = x[j];
+            point.y = y[i];
+            hr = uia_point_matches_element(point, runtime_id, got_clickable);
+            if (FAILED(hr) || *got_clickable)
+                goto done;
+        }
+    }
+
+done:
+    if (*got_clickable)
+        *clickable = point;
+    SafeArrayDestroy(runtime_id);
+    return hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentOptimizeForVisualContent(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2790,8 +3186,21 @@ static HRESULT WINAPI uia_element_get_CachedFlowsFrom(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_ShowContextMenu(IUIAutomationElement9 *iface)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    if (!element->node)
+        return E_FAIL;
+
+    hr = uia_show_context_menu((IWineUiaNode *)element->node);
+    return hr == S_FALSE ? S_OK : hr;
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentIsPeripheral(IUIAutomationElement9 *iface, BOOL *ret_val)
@@ -2904,43 +3313,128 @@ static HRESULT WINAPI uia_element_get_CachedFullDescription(IUIAutomationElement
     return E_NOTIMPL;
 }
 
+static const IUIAutomationElement9Vtbl uia_element_vtbl;
+
+static HRESULT init_search_options(IUIAutomationElement9 *iface, enum TreeTraversalOptions order,
+        IUIAutomationElement *root, struct uia_search_options *options)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+
+    if (!element->node)
+        return E_FAIL;
+
+    options->boundary = NULL;
+    options->order = order;
+    if (root)
+    {
+        if (root->lpVtbl != (IUIAutomationElementVtbl *)&uia_element_vtbl)
+            return E_INVALIDARG;
+        options->boundary = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)root)->node;
+        if (!options->boundary)
+            return E_POINTER;
+    }
+    return S_OK;
+}
+
 static HRESULT WINAPI uia_element_FindFirstWithOptions(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root,
         IUIAutomationElement **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    IUIAutomationCacheRequest *cache_req;
+    HRESULT hr;
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = create_uia_cache_request_iface(&cache_req);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement9_FindFirstWithOptionsBuildCache(iface, scope, condition, cache_req, traversal_opts, root, found);
+    IUIAutomationCacheRequest_Release(cache_req);
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_FindAllWithOptions(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root,
         IUIAutomationElementArray **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    IUIAutomationCacheRequest *cache_req;
+    HRESULT hr;
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = create_uia_cache_request_iface(&cache_req);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement9_FindAllWithOptionsBuildCache(iface, scope, condition, cache_req, traversal_opts, root, found);
+    IUIAutomationCacheRequest_Release(cache_req);
+    return hr;
 }
 
 static HRESULT WINAPI uia_element_FindFirstWithOptionsBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
         enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root, IUIAutomationElement **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_search_options options;
+    HRESULT hr;
+
+    TRACE("%p, %#x, %p, %p, %#x, %p, %p\n", iface, scope, condition, cache_req, traversal_opts, root, found);
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = init_search_options(iface, traversal_opts, root, &options);
+    if (FAILED(hr))
+        return hr;
+
+    return find_first_with_cache(iface, scope, condition, cache_req, &options, found);
 }
 
 static HRESULT WINAPI uia_element_FindAllWithOptionsBuildCache(IUIAutomationElement9 *iface, enum TreeScope scope,
         IUIAutomationCondition *condition, IUIAutomationCacheRequest *cache_req,
         enum TreeTraversalOptions traversal_opts, IUIAutomationElement *root, IUIAutomationElementArray **found)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_search_options options;
+    HRESULT hr;
+
+    TRACE("%p, %#x, %p, %p, %#x, %p, %p\n", iface, scope, condition, cache_req, traversal_opts, root, found);
+
+    if (!found)
+        return E_POINTER;
+    *found = NULL;
+    hr = init_search_options(iface, traversal_opts, root, &options);
+    if (FAILED(hr))
+        return hr;
+
+    return find_all_with_cache(iface, scope, condition, cache_req, &options, found);
 }
 
 static HRESULT WINAPI uia_element_GetCurrentMetadataValue(IUIAutomationElement9 *iface, int target_id,
         METADATAID metadata_id, VARIANT *ret_val)
 {
+#ifdef __REACTOS__
+    struct uia_element *element = impl_from_IUIAutomationElement9(iface);
+    static const PROPERTYID last_standard_property = 30175;
+
+    TRACE("%p, %d, %d, %p\n", iface, target_id, metadata_id, ret_val);
+
+    if (!ret_val)
+        return E_POINTER;
+    VariantInit(ret_val);
+    if (!element->node)
+        return E_FAIL;
+    if (target_id < UIA_RuntimeIdPropertyId || target_id > last_standard_property ||
+            metadata_id != UIA_SayAsInterpretAsMetadataId)
+        return E_INVALIDARG;
+
+    return uia_get_metadata_value((IWineUiaNode *)element->node, target_id, metadata_id, ret_val);
+#else
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_element_get_CurrentHeadingLevel(IUIAutomationElement9 *iface, HEADINGLEVELID *ret_val)
@@ -3089,7 +3583,7 @@ static const IUIAutomationElement9Vtbl uia_element_vtbl = {
     uia_element_get_CachedIsDialog,
 };
 
-static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, HUIANODE node)
+static HRESULT create_uia_element(IUIAutomationElement **iface, HUIANODE node)
 {
     struct uia_element *element = calloc(1, sizeof(*element));
     HRESULT hr;
@@ -3100,7 +3594,6 @@ static HRESULT create_uia_element(IUIAutomationElement **iface, BOOL from_cui8, 
 
     element->IUIAutomationElement9_iface.lpVtbl = &uia_element_vtbl;
     element->ref = 1;
-    element->from_cui8 = from_cui8;
     element->node = node;
 
     hr = CoCreateFreeThreadedMarshaler((IUnknown *)&element->IUIAutomationElement9_iface, &element->marshal);
@@ -3123,7 +3616,7 @@ static int __cdecl uia_compare_cache_props(const void *a, const void *b)
 }
 
 #ifdef __REACTOS__
-static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data)
 {
     IUIAutomationElement *element = NULL;
@@ -3151,7 +3644,7 @@ static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, B
         VariantClear(&v);
     }
 
-    hr = create_uia_element(&element, from_cui8, node);
+    hr = create_uia_element(&element, node);
     if (FAILED(hr))
         goto exit;
 
@@ -3182,7 +3675,7 @@ static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, B
 
             if ((prop_info->type == UIAutomationType_Element) || (prop_info->type == UIAutomationType_ElementArray))
             {
-                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val, from_cui8,
+                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val,
                         prop_info->type);
                 if (FAILED(hr))
                     goto exit;
@@ -3224,11 +3717,10 @@ static HRESULT append_cached_child(struct uia_element *elem_data, IUIAutomationE
 }
 
 /*
- * Each entry of the tree structure is an optional 'P' for a row of the
- * cache, an optional '(' followed by the entries of its children, and a
- * closing ')'.
+ * A cached row begins with 'P'. A root with no row begins with '('.
+ * The child entries precede the closing ')'.
  */
-static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, SAFEARRAY *req_data, const WCHAR *tree_struct, int *pos, LONG *row)
 {
     IUIAutomationElement *element = NULL;
@@ -3238,24 +3730,25 @@ static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, 
     *iface = NULL;
     if (tree_struct[*pos] == 'P')
     {
-        hr = create_uia_element_from_cache_row(&element, from_cui8, cache_req, *row, req_data);
+        hr = create_uia_element_from_cache_row(&element, cache_req, *row, req_data);
         (*pos)++;
         (*row)++;
     }
     else
-        hr = create_uia_element(&element, from_cui8, NULL);
+        hr = create_uia_element(&element, NULL);
     if (FAILED(hr))
         return hr;
 
     elem_data = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)element);
     if (tree_struct[*pos] == '(')
-    {
         (*pos)++;
-        while (SUCCEEDED(hr) && tree_struct[*pos] && tree_struct[*pos] != ')')
+    if (tree_struct[*pos] == 'P')
+    {
+        while (SUCCEEDED(hr) && tree_struct[*pos] == 'P')
         {
             IUIAutomationElement *child;
 
-            hr = create_uia_element_from_cache_tree(&child, from_cui8, cache_req, req_data, tree_struct, pos, row);
+            hr = create_uia_element_from_cache_tree(&child, cache_req, req_data, tree_struct, pos, row);
             if (SUCCEEDED(hr))
             {
                 hr = append_cached_child(elem_data, child);
@@ -3283,24 +3776,44 @@ static HRESULT create_uia_element_from_cache_tree(IUIAutomationElement **iface, 
     return S_OK;
 }
 
-static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
+static void attach_uia_cache_tree(IUIAutomationElement *iface, IUIAutomationElement *parent,
+        struct uia_element *root)
+{
+    struct uia_element *element = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)iface);
+    int i;
+
+    /* References to any member keep the whole snapshot alive. Links within it are borrowed. */
+    element->cache_root = root;
+    element->cached_parent = parent;
+    for (i = 0; i < element->cached_children_count; i++)
+        attach_uia_cache_tree(element->cached_children[i], iface, root);
+}
+
+static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct)
 {
+    struct uia_element *root;
     LONG row = start_idx;
     int pos = 0;
     HRESULT hr;
 
     *iface = NULL;
     if (!tree_struct)
-        hr = create_uia_element_from_cache_row(iface, from_cui8, cache_req, start_idx, req_data);
+        hr = create_uia_element_from_cache_row(iface, cache_req, start_idx, req_data);
     else
-        hr = create_uia_element_from_cache_tree(iface, from_cui8, cache_req, req_data, tree_struct, &pos, &row);
+        hr = create_uia_element_from_cache_tree(iface, cache_req, req_data, tree_struct, &pos, &row);
 
     SysFreeString(tree_struct);
+    if (SUCCEEDED(hr))
+    {
+        root = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)*iface);
+        if (root->cached_children_count)
+            attach_uia_cache_tree(*iface, NULL, root);
+    }
     return hr;
 }
 #else
-static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, BOOL from_cui8,
+static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data, BSTR tree_struct)
 {
     IUIAutomationElement *element = NULL;
@@ -3324,7 +3837,7 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
         goto exit;
     VariantClear(&v);
 
-    hr = create_uia_element(&element, from_cui8, node);
+    hr = create_uia_element(&element, node);
     if (FAILED(hr))
         goto exit;
 
@@ -3355,7 +3868,7 @@ static HRESULT create_uia_element_from_cache_req(IUIAutomationElement **iface, B
 
             if ((prop_info->type == UIAutomationType_Element) || (prop_info->type == UIAutomationType_ElementArray))
             {
-                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val, from_cui8,
+                hr = get_element_variant_from_node_variant(&elem_data->cached_props[i].prop_val,
                         prop_info->type);
                 if (FAILED(hr))
                     goto exit;
@@ -3492,12 +4005,16 @@ static HRESULT WINAPI uia_tree_walker_GetPreviousSiblingElement(IUIAutomationTre
 static HRESULT WINAPI uia_tree_walker_NormalizeElement(IUIAutomationTreeWalker *iface, IUIAutomationElement *elem,
         IUIAutomationElement **normalized)
 {
-    FIXME("%p, %p, %p: stub\n", iface, elem, normalized);
-    return E_NOTIMPL;
+    struct uia_tree_walker *tree_walker = impl_from_IUIAutomationTreeWalker(iface);
+
+    TRACE("%p, %p, %p\n", iface, elem, normalized);
+
+    return IUIAutomationTreeWalker_NormalizeElementBuildCache(iface, elem, tree_walker->default_cache_req, normalized);
 }
 
-static HRESULT uia_tree_walker_navigate(IUIAutomationTreeWalker *walker, IUIAutomationCacheRequest *cache_req,
-        IUIAutomationElement *start_elem, int nav_dir, IUIAutomationElement **out_elem)
+static HRESULT uia_tree_walker_get_element(IUIAutomationTreeWalker *walker, IUIAutomationCacheRequest *cache_req,
+        IUIAutomationElement *start_elem, enum NavigateDirection direction, BOOL normalize,
+        IUIAutomationElement **out_elem)
 {
     struct uia_tree_walker *tree_walker = impl_from_IUIAutomationTreeWalker(walker);
     struct UiaCacheRequest *cache_req_struct;
@@ -3518,16 +4035,33 @@ static HRESULT uia_tree_walker_navigate(IUIAutomationTreeWalker *walker, IUIAuto
         return hr;
 
     element = impl_from_IUIAutomationElement9((IUIAutomationElement9 *)start_elem);
-    hr = UiaNavigate(element->node, nav_dir, tree_walker->cond_struct, cache_req_struct, &sa, &tree_struct);
+    if (normalize)
+    {
+        if (!element->node)
+            return E_POINTER;
+
+        hr = UiaGetUpdatedCache(element->node, cache_req_struct, NormalizeState_Custom, tree_walker->cond_struct,
+                &sa, &tree_struct);
+        if (SUCCEEDED(hr) && !sa)
+            hr = UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    else
+        hr = UiaNavigate(element->node, direction, tree_walker->cond_struct, cache_req_struct, &sa, &tree_struct);
     if (SUCCEEDED(hr) && sa)
     {
-        hr = create_uia_element_from_cache_req(out_elem, element->from_cui8, cache_req_struct, 0, sa, tree_struct);
+        hr = create_uia_element_from_cache_req(out_elem, cache_req_struct, 0, sa, tree_struct);
         tree_struct = NULL;
     }
 
     SysFreeString(tree_struct);
     SafeArrayDestroy(sa);
     return hr;
+}
+
+static HRESULT uia_tree_walker_navigate(IUIAutomationTreeWalker *walker, IUIAutomationCacheRequest *cache_req,
+        IUIAutomationElement *start_elem, enum NavigateDirection direction, IUIAutomationElement **out_elem)
+{
+    return uia_tree_walker_get_element(walker, cache_req, start_elem, direction, FALSE, out_elem);
 }
 
 static HRESULT WINAPI uia_tree_walker_GetParentElementBuildCache(IUIAutomationTreeWalker *iface,
@@ -3573,8 +4107,9 @@ static HRESULT WINAPI uia_tree_walker_GetPreviousSiblingElementBuildCache(IUIAut
 static HRESULT WINAPI uia_tree_walker_NormalizeElementBuildCache(IUIAutomationTreeWalker *iface,
         IUIAutomationElement *elem, IUIAutomationCacheRequest *cache_req, IUIAutomationElement **normalized)
 {
-    FIXME("%p, %p, %p, %p: stub\n", iface, elem, cache_req, normalized);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p, %p\n", iface, elem, cache_req, normalized);
+
+    return uia_tree_walker_get_element(iface, cache_req, elem, NavigateDirection_Parent, TRUE, normalized);
 }
 
 static HRESULT WINAPI uia_tree_walker_get_Condition(IUIAutomationTreeWalker *iface,
@@ -3650,11 +4185,20 @@ static HRESULT create_uia_tree_walker(IUIAutomationTreeWalker **out_tree_walker,
 /*
  * IUIAutomation interface.
  */
+enum uia_view
+{
+    UIA_VIEW_RAW,
+    UIA_VIEW_CONTROL,
+    UIA_VIEW_CONTENT,
+    UIA_VIEW_COUNT
+};
+
 struct uia_iface {
     IUIAutomation6 IUIAutomation6_iface;
     LONG ref;
 
     BOOL is_cui8;
+    IUIAutomationCondition *view_conditions[UIA_VIEW_COUNT];
 };
 
 static inline struct uia_iface *impl_from_IUIAutomation6(IUIAutomation6 *iface)
@@ -3699,27 +4243,110 @@ static ULONG WINAPI uia_iface_Release(IUIAutomation6 *iface)
 
     TRACE("%p, refcount %ld\n", uia_iface, ref);
     if (!ref)
+    {
+        unsigned int i;
+
+        for (i = 0; i < ARRAY_SIZE(uia_iface->view_conditions); i++)
+            if (uia_iface->view_conditions[i])
+                IUIAutomationCondition_Release(uia_iface->view_conditions[i]);
         free(uia_iface);
+    }
     return ref;
 }
+
+#ifdef __REACTOS__
+static struct uia_msaa_identity *get_msaa_identity(IUIAutomationElement *iface)
+{
+    if (iface->lpVtbl != (IUIAutomationElementVtbl *)&uia_element_vtbl)
+        return NULL;
+    return impl_from_IUIAutomationElement9((IUIAutomationElement9 *)iface)->msaa_identity;
+}
+
+static HRESULT compare_msaa_identities(struct uia_msaa_identity *left, struct uia_msaa_identity *right, BOOL *match)
+{
+    IUnknown *left_object, *right_object;
+    HRESULT hr;
+
+    if (!left || !right || left->child_id != right->child_id)
+        return S_OK;
+
+    hr = get_interface_in_git(&IID_IUnknown, left->git_cookie, &left_object);
+    if (FAILED(hr))
+        return hr;
+    hr = get_interface_in_git(&IID_IUnknown, right->git_cookie, &right_object);
+    if (SUCCEEDED(hr))
+    {
+        *match = left_object == right_object;
+        IUnknown_Release(right_object);
+    }
+    IUnknown_Release(left_object);
+    return hr;
+}
+#endif
 
 static HRESULT WINAPI uia_iface_CompareElements(IUIAutomation6 *iface, IUIAutomationElement *elem1,
         IUIAutomationElement *elem2, BOOL *match)
 {
+#ifdef __REACTOS__
+    struct uia_msaa_identity *msaa1, *msaa2;
+    SAFEARRAY *id1 = NULL, *id2 = NULL;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %p\n", iface, elem1, elem2, match);
+
+    if (!elem1 || !elem2 || !match)
+        return E_POINTER;
+
+    *match = FALSE;
+    hr = IUIAutomationElement_GetRuntimeId(elem1, &id1);
+    if (SUCCEEDED(hr))
+        hr = IUIAutomationElement_GetRuntimeId(elem2, &id2);
+    if (SUCCEEDED(hr))
+    {
+        msaa1 = get_msaa_identity(elem1);
+        msaa2 = get_msaa_identity(elem2);
+        if ((msaa1 || msaa2) && id1 && id2 && SafeArrayGetDim(id1) == 1 && SafeArrayGetDim(id2) == 1 &&
+                !id1->rgsabound[0].cElements && !id2->rgsabound[0].cElements)
+            hr = compare_msaa_identities(msaa1, msaa2, match);
+        else
+            hr = IUIAutomation6_CompareRuntimeIds(iface, id1, id2, match);
+    }
+    SafeArrayDestroy(id2);
+    SafeArrayDestroy(id1);
+    return hr;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, elem1, elem2, match);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_CompareRuntimeIds(IUIAutomation6 *iface, SAFEARRAY *rt_id1, SAFEARRAY *rt_id2,
         BOOL *match)
 {
+#ifdef __REACTOS__
+    VARTYPE type1, type2;
+
+    TRACE("%p, %p, %p, %p\n", iface, rt_id1, rt_id2, match);
+
+    if (!rt_id1 || !rt_id2 || !match)
+        return E_POINTER;
+
+    *match = FALSE;
+    if (FAILED(SafeArrayGetVartype(rt_id1, &type1)) || type1 != VT_I4 ||
+        FAILED(SafeArrayGetVartype(rt_id2, &type2)) || type2 != VT_I4 ||
+        SafeArrayGetDim(rt_id1) != 1 || SafeArrayGetDim(rt_id2) != 1)
+        return E_INVALIDARG;
+
+    *match = !uia_compare_safearrays(rt_id1, rt_id2, UIAutomationType_IntArray);
+    return S_OK;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, rt_id1, rt_id2, match);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_GetRootElement(IUIAutomation6 *iface, IUIAutomationElement **root)
 {
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     HUIANODE node;
     HRESULT hr;
 
@@ -3733,12 +4360,11 @@ static HRESULT WINAPI uia_iface_GetRootElement(IUIAutomation6 *iface, IUIAutomat
     if (FAILED(hr))
         return hr;
 
-    return create_uia_element(root, uia_iface->is_cui8, node);
+    return create_uia_element(root, node);
 }
 
 static HRESULT WINAPI uia_iface_ElementFromHandle(IUIAutomation6 *iface, UIA_HWND hwnd, IUIAutomationElement **out_elem)
 {
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     HUIANODE node;
     HRESULT hr;
 
@@ -3748,19 +4374,38 @@ static HRESULT WINAPI uia_iface_ElementFromHandle(IUIAutomation6 *iface, UIA_HWN
     if (FAILED(hr))
         return hr;
 
-    return create_uia_element(out_elem, uia_iface->is_cui8, node);
+    return create_uia_element(out_elem, node);
 }
 
 static HRESULT WINAPI uia_iface_ElementFromPoint(IUIAutomation6 *iface, POINT pt, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    HUIANODE node;
+    HRESULT hr;
+
+    TRACE("%p, %s, %p\n", iface, wine_dbgstr_point(&pt), out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+
+    *out_elem = NULL;
+    hr = uia_node_from_point(pt, &node);
+    if (FAILED(hr))
+        return hr;
+
+    hr = create_uia_element(out_elem, node);
+    if (FAILED(hr))
+        UiaNodeRelease(node);
+    return hr;
+#else
     FIXME("%p, %s, %p: stub\n", iface, wine_dbgstr_point(&pt), out_elem);
     return E_NOTIMPL;
+#endif
 }
 
-static HRESULT uia_get_focused_element(IUIAutomation6 *iface, IUIAutomationCacheRequest *cache_req,
+static HRESULT uia_get_focused_element(IUIAutomationCacheRequest *cache_req,
         BOOL use_default_cache_req, IUIAutomationElement **out_elem)
 {
-    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
     struct UiaCacheRequest *cache_req_struct;
     BSTR tree_struct;
     SAFEARRAY *sa;
@@ -3796,7 +4441,7 @@ static HRESULT uia_get_focused_element(IUIAutomation6 *iface, IUIAutomationCache
             goto exit;
         }
 
-        hr = create_uia_element_from_cache_req(out_elem, uia_iface->is_cui8, cache_req_struct, 0, sa, tree_struct);
+        hr = create_uia_element_from_cache_req(out_elem, cache_req_struct, 0, sa, tree_struct);
         SafeArrayDestroy(sa);
     }
 
@@ -3811,28 +4456,91 @@ static HRESULT WINAPI uia_iface_GetFocusedElement(IUIAutomation6 *iface, IUIAuto
 {
     TRACE("%p, %p\n", iface, out_elem);
 
-    return uia_get_focused_element(iface, NULL, TRUE, out_elem);
+    return uia_get_focused_element(NULL, TRUE, out_elem);
 }
 
 static HRESULT WINAPI uia_iface_GetRootElementBuildCache(IUIAutomation6 *iface, IUIAutomationCacheRequest *cache_req,
         IUIAutomationElement **out_root)
 {
-    FIXME("%p, %p, %p: stub\n", iface, cache_req, out_root);
-    return E_NOTIMPL;
+    IUIAutomationElement *root;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p\n", iface, cache_req, out_root);
+
+    if (!out_root)
+        return E_POINTER;
+
+    *out_root = NULL;
+    if (!cache_req)
+        return E_POINTER;
+
+    hr = uia_iface_GetRootElement(iface, &root);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(root, cache_req, out_root);
+    IUIAutomationElement_Release(root);
+    return hr;
 }
 
 static HRESULT WINAPI uia_iface_ElementFromHandleBuildCache(IUIAutomation6 *iface, UIA_HWND hwnd,
         IUIAutomationCacheRequest *cache_req, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    IUIAutomationElement *element;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %p\n", iface, hwnd, cache_req, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+
+    *out_elem = NULL;
+    if (!cache_req)
+        return E_POINTER;
+    if (!hwnd)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    hr = uia_iface_ElementFromHandle(iface, hwnd, &element);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, cache_req, out_elem);
+    IUIAutomationElement_Release(element);
+    return hr;
+#else
     FIXME("%p, %p, %p, %p: stub\n", iface, hwnd, cache_req, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_ElementFromPointBuildCache(IUIAutomation6 *iface, POINT pt,
         IUIAutomationCacheRequest *cache_req, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    IUIAutomationElement *element;
+    HRESULT hr;
+
+    TRACE("%p, %s, %p, %p\n", iface, wine_dbgstr_point(&pt), cache_req, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+
+    *out_elem = NULL;
+    if (!cache_req)
+        return E_POINTER;
+
+    hr = uia_iface_ElementFromPoint(iface, pt, &element);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, cache_req, out_elem);
+    IUIAutomationElement_Release(element);
+    return hr;
+#else
     FIXME("%p, %s, %p, %p: stub\n", iface, wine_dbgstr_point(&pt), cache_req, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_GetFocusedElementBuildCache(IUIAutomation6 *iface,
@@ -3840,7 +4548,7 @@ static HRESULT WINAPI uia_iface_GetFocusedElementBuildCache(IUIAutomation6 *ifac
 {
     TRACE("%p, %p, %p\n", iface, cache_req, out_elem);
 
-    return uia_get_focused_element(iface, cache_req, FALSE, out_elem);
+    return uia_get_focused_element(cache_req, FALSE, out_elem);
 }
 
 static HRESULT WINAPI uia_iface_CreateTreeWalker(IUIAutomation6 *iface, IUIAutomationCondition *cond,
@@ -3851,42 +4559,107 @@ static HRESULT WINAPI uia_iface_CreateTreeWalker(IUIAutomation6 *iface, IUIAutom
     return create_uia_tree_walker(out_walker, cond);
 }
 
+static HRESULT uia_iface_get_view_condition(IUIAutomation6 *iface, enum uia_view view,
+        IUIAutomationCondition **out_condition)
+{
+    struct uia_iface *uia_iface = impl_from_IUIAutomation6(iface);
+    IUIAutomationCondition **slot = &uia_iface->view_conditions[view];
+    IUIAutomationCondition *condition, *created;
+    HRESULT hr;
+
+    if (!out_condition)
+        return E_POINTER;
+
+    *out_condition = NULL;
+    condition = InterlockedCompareExchangePointer((void **)slot, NULL, NULL);
+    if (!condition)
+    {
+        switch (view)
+        {
+        case UIA_VIEW_RAW:
+            hr = create_uia_bool_condition_iface(&created, ConditionType_True);
+            break;
+        case UIA_VIEW_CONTROL:
+            hr = create_control_view_condition_iface(&created);
+            break;
+        default:
+            hr = create_content_view_condition_iface(&created);
+            break;
+        }
+        if (FAILED(hr))
+            return hr;
+
+        condition = InterlockedCompareExchangePointer((void **)slot, created, NULL);
+        if (condition)
+            IUIAutomationCondition_Release(created);
+        else
+            condition = created;
+    }
+
+    IUIAutomationCondition_AddRef(condition);
+    *out_condition = condition;
+    return S_OK;
+}
+
+static HRESULT uia_iface_get_view_walker(IUIAutomation6 *iface, enum uia_view view,
+        IUIAutomationTreeWalker **out_walker)
+{
+    IUIAutomationCondition *condition;
+    HRESULT hr;
+
+    if (!out_walker)
+        return E_POINTER;
+
+    *out_walker = NULL;
+    hr = uia_iface_get_view_condition(iface, view, &condition);
+    if (FAILED(hr))
+        return hr;
+
+    hr = create_uia_tree_walker(out_walker, condition);
+    IUIAutomationCondition_Release(condition);
+    return hr;
+}
+
 static HRESULT WINAPI uia_iface_get_ControlViewWalker(IUIAutomation6 *iface, IUIAutomationTreeWalker **out_walker)
 {
-    FIXME("%p, %p: stub\n", iface, out_walker);
-    return E_NOTIMPL;
+    TRACE("%p, %p\n", iface, out_walker);
+
+    return uia_iface_get_view_walker(iface, UIA_VIEW_CONTROL, out_walker);
 }
 
 static HRESULT WINAPI uia_iface_get_ContentViewWalker(IUIAutomation6 *iface, IUIAutomationTreeWalker **out_walker)
 {
-    FIXME("%p, %p: stub\n", iface, out_walker);
-    return E_NOTIMPL;
+    TRACE("%p, %p\n", iface, out_walker);
+
+    return uia_iface_get_view_walker(iface, UIA_VIEW_CONTENT, out_walker);
 }
 
 static HRESULT WINAPI uia_iface_get_RawViewWalker(IUIAutomation6 *iface, IUIAutomationTreeWalker **out_walker)
 {
-    FIXME("%p, %p: stub\n", iface, out_walker);
-    return E_NOTIMPL;
+    TRACE("%p, %p\n", iface, out_walker);
+
+    return uia_iface_get_view_walker(iface, UIA_VIEW_RAW, out_walker);
 }
 
 static HRESULT WINAPI uia_iface_get_RawViewCondition(IUIAutomation6 *iface, IUIAutomationCondition **out_condition)
 {
     TRACE("%p, %p\n", iface, out_condition);
 
-    return create_uia_bool_condition_iface(out_condition, ConditionType_True);
+    return uia_iface_get_view_condition(iface, UIA_VIEW_RAW, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_get_ControlViewCondition(IUIAutomation6 *iface, IUIAutomationCondition **out_condition)
 {
     TRACE("%p, %p\n", iface, out_condition);
 
-    return create_control_view_condition_iface(out_condition);
+    return uia_iface_get_view_condition(iface, UIA_VIEW_CONTROL, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_get_ContentViewCondition(IUIAutomation6 *iface, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p: stub\n", iface, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p\n", iface, out_condition);
+
+    return uia_iface_get_view_condition(iface, UIA_VIEW_CONTENT, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateCacheRequest(IUIAutomation6 *iface, IUIAutomationCacheRequest **out_cache_req)
@@ -3934,29 +4707,36 @@ static HRESULT WINAPI uia_iface_CreatePropertyCondition(IUIAutomation6 *iface, P
 static HRESULT WINAPI uia_iface_CreatePropertyConditionEx(IUIAutomation6 *iface, PROPERTYID prop_id, VARIANT val,
         enum PropertyConditionFlags flags, IUIAutomationCondition **out_condition)
 {
+#ifdef __REACTOS__
+    TRACE("%p, %d, %s, %#x, %p\n", iface, prop_id, debugstr_variant(&val), flags, out_condition);
+    return create_uia_property_condition_iface(out_condition, prop_id, val, flags);
+#else
     FIXME("%p, %d, %s, %#x, %p: stub\n", iface, prop_id, debugstr_variant(&val), flags, out_condition);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_CreateAndCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond1,
         IUIAutomationCondition *cond2, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %p, %p: stub\n", iface, cond1, cond2, out_condition);
-    return E_NOTIMPL;
+    IUIAutomationCondition *children[] = {cond1, cond2};
+
+    TRACE("%p, %p, %p, %p\n", iface, cond1, cond2, out_condition);
+    return create_uia_and_or_condition(children, ARRAY_SIZE(children), ConditionType_And, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateAndConditionFromArray(IUIAutomation6 *iface, SAFEARRAY *conds,
         IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %p: stub\n", iface, conds, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p\n", iface, conds, out_condition);
+    return create_uia_and_or_condition_from_array(conds, ConditionType_And, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateAndConditionFromNativeArray(IUIAutomation6 *iface, IUIAutomationCondition **conds,
         int conds_count, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %d, %p: stub\n", iface, conds, conds_count, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %d, %p\n", iface, conds, conds_count, out_condition);
+    return create_uia_and_or_condition_from_native_array(conds, conds_count, ConditionType_And, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateOrCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond1,
@@ -3966,21 +4746,21 @@ static HRESULT WINAPI uia_iface_CreateOrCondition(IUIAutomation6 *iface, IUIAuto
 
     TRACE("%p, %p, %p, %p\n", iface, cond1, cond2, out_condition);
 
-    return create_uia_or_condition_iface(out_condition, cond_arr, ARRAY_SIZE(cond_arr));
+    return create_uia_and_or_condition(cond_arr, ARRAY_SIZE(cond_arr), ConditionType_Or, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateOrConditionFromArray(IUIAutomation6 *iface, SAFEARRAY *conds,
         IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %p: stub\n", iface, conds, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p\n", iface, conds, out_condition);
+    return create_uia_and_or_condition_from_array(conds, ConditionType_Or, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateOrConditionFromNativeArray(IUIAutomation6 *iface, IUIAutomationCondition **conds,
         int conds_count, IUIAutomationCondition **out_condition)
 {
-    FIXME("%p, %p, %d, %p: stub\n", iface, conds, conds_count, out_condition);
-    return E_NOTIMPL;
+    TRACE("%p, %p, %d, %p\n", iface, conds, conds_count, out_condition);
+    return create_uia_and_or_condition_from_native_array(conds, conds_count, ConditionType_Or, out_condition);
 }
 
 static HRESULT WINAPI uia_iface_CreateNotCondition(IUIAutomation6 *iface, IUIAutomationCondition *cond,
@@ -4025,7 +4805,6 @@ static HRESULT uia_add_com_event_handler(IUIAutomation6 *iface, EVENTID event_id
         goto exit;
     }
 
-    com_event->from_cui8 = element->from_cui8;
     list_init(&com_event->event_handler_map_list_entry);
     uia_hwnd_map_init(&com_event->focus_hwnd_map);
 
@@ -4407,15 +5186,100 @@ static HRESULT WINAPI uia_iface_get_ReservedMixedAttributeValue(IUIAutomation6 *
 static HRESULT WINAPI uia_iface_ElementFromIAccessible(IUIAutomation6 *iface, IAccessible *acc, int cid,
         IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    struct uia_msaa_identity *identity = NULL;
+    IRawElementProviderSimple *provider;
+    IUIAutomationElement *element;
+    HUIANODE node;
+    ULONG hwnd;
+    HRESULT hr;
+
+    TRACE("%p, %p, %d, %p\n", iface, acc, cid, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+    *out_elem = NULL;
+    if (!acc)
+        return E_POINTER;
+
+    hr = UiaProviderFromIAccessible(acc, cid, UIA_PFIA_DEFAULT, &provider);
+    if (FAILED(hr))
+        return hr;
+    hr = UiaNodeFromProvider(provider, &node);
+    IRawElementProviderSimple_Release(provider);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IWineUiaNode_get_hwnd((IWineUiaNode *)node, &hwnd);
+    if (FAILED(hr))
+        goto failed;
+
+    if (!hwnd)
+    {
+        IUnknown *object;
+
+        if (!(identity = calloc(1, sizeof(*identity))))
+        {
+            hr = E_OUTOFMEMORY;
+            goto failed;
+        }
+        identity->ref = 1;
+        identity->child_id = cid;
+        hr = IAccessible_QueryInterface(acc, &IID_IUnknown, (void **)&object);
+        if (FAILED(hr))
+            goto failed;
+        hr = register_interface_in_git(object, &IID_IUnknown, &identity->git_cookie);
+        IUnknown_Release(object);
+        if (FAILED(hr))
+            goto failed;
+    }
+
+    hr = create_uia_element(&element, node);
+    if (FAILED(hr))
+        goto failed;
+
+    impl_from_IUIAutomationElement9((IUIAutomationElement9 *)element)->msaa_identity = identity;
+    *out_elem = element;
+    return S_OK;
+
+failed:
+    if (identity && identity->git_cookie)
+        unregister_interface_in_git(identity->git_cookie);
+    free(identity);
+    UiaNodeRelease(node);
+    return hr;
+#else
     FIXME("%p, %p, %d, %p: stub\n", iface, acc, cid, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI uia_iface_ElementFromIAccessibleBuildCache(IUIAutomation6 *iface, IAccessible *acc, int cid,
         IUIAutomationCacheRequest *cache_req, IUIAutomationElement **out_elem)
 {
+#ifdef __REACTOS__
+    IUIAutomationElement *element;
+    HRESULT hr;
+
+    TRACE("%p, %p, %d, %p, %p\n", iface, acc, cid, cache_req, out_elem);
+
+    if (!out_elem)
+        return E_POINTER;
+    *out_elem = NULL;
+    if (!cache_req)
+        return E_POINTER;
+
+    hr = uia_iface_ElementFromIAccessible(iface, acc, cid, &element);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IUIAutomationElement_BuildUpdatedCache(element, cache_req, out_elem);
+    IUIAutomationElement_Release(element);
+    return hr;
+#else
     FIXME("%p, %p, %d, %p, %p: stub\n", iface, acc, cid, cache_req, out_elem);
     return E_NOTIMPL;
+#endif
 }
 
 /* IUIAutomation2 methods */

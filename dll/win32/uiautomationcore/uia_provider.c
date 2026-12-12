@@ -1238,6 +1238,18 @@ static const IRawElementProviderFragmentRootVtbl msaa_fragment_root_vtbl = {
     msaa_fragment_root_ElementProviderFromPoint,
     msaa_fragment_root_GetFocus,
 };
+#ifdef __REACTOS__
+BOOL is_msaa_provider(IRawElementProviderSimple *provider)
+{
+    return provider->lpVtbl == &msaa_provider_vtbl;
+}
+
+BOOL is_msaa_fragment_root(IRawElementProviderFragmentRoot *root)
+{
+    return root->lpVtbl == &msaa_fragment_root_vtbl;
+}
+#endif
+
 
 /*
  * ILegacyIAccessibleProvider interface for UiaProviderFromIAccessible
@@ -1798,7 +1810,7 @@ HRESULT WINAPI UiaProviderFromIAccessible(IAccessible *acc, LONG child_id, DWORD
     return create_msaa_provider(acc, child_id, hwnd, FALSE, FALSE, elprov);
 }
 
-static HRESULT uia_get_hr_for_last_error(void)
+HRESULT uia_get_hr_for_last_error(void)
 {
     DWORD last_err = GetLastError();
 

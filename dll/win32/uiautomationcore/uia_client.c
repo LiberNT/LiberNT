@@ -17,6 +17,10 @@
  */
 
 #include "uia_private.h"
+#ifdef __REACTOS__
+#include "libloaderapi.h"
+#include <limits.h>
+#endif
 
 #include "wine/debug.h"
 
@@ -27,8 +31,13 @@ static const struct UiaCondition UiaFalseCondition = { ConditionType_False };
 static const struct UiaCondition UiaTrueCondition = { ConditionType_True };
 #endif
 
+struct uia_node_entry {
+    HUIANODE node;
+    int depth;
+};
+
 struct uia_node_array {
-    HUIANODE *nodes;
+    struct uia_node_entry *nodes;
     int node_count;
     SIZE_T node_arr_size;
 };
@@ -40,7 +49,7 @@ static void clear_node_array(struct uia_node_array *nodes)
         int i;
 
         for (i = 0; i < nodes->node_count; i++)
-            UiaNodeRelease(nodes->nodes[i]);
+            UiaNodeRelease(nodes->nodes[i].node);
 
         free(nodes->nodes);
     }
@@ -48,14 +57,15 @@ static void clear_node_array(struct uia_node_array *nodes)
     memset(nodes, 0, sizeof(*nodes));
 }
 
-static HRESULT add_node_to_node_array(struct uia_node_array *out_nodes, HUIANODE node)
+static HRESULT add_node_to_node_array(struct uia_node_array *out_nodes, HUIANODE node, int depth)
 {
     if (!uia_array_reserve((void **)&out_nodes->nodes, &out_nodes->node_arr_size, out_nodes->node_count + 1,
-                sizeof(node)))
+                sizeof(*out_nodes->nodes)))
         return E_OUTOFMEMORY;
 
     IWineUiaNode_AddRef((IWineUiaNode *)node);
-    out_nodes->nodes[out_nodes->node_count] = node;
+    out_nodes->nodes[out_nodes->node_count].node = node;
+    out_nodes->nodes[out_nodes->node_count].depth = depth;
     out_nodes->node_count++;
 
     return S_OK;
@@ -397,6 +407,96 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
 
     return hr;
 }
+
+#ifdef __REACTOS__
+static HRESULT uia_set_focus_on_node(IWineUiaNode *node, BOOL *handled)
+{
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    *handled = FALSE;
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_set_focus(provider, handled);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr) || *handled)
+            return hr;
+    }
+    return S_OK;
+}
+
+HRESULT uia_show_context_menu(IWineUiaNode *node)
+{
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_show_context_menu(provider);
+        IWineUiaProvider_Release(provider);
+        if (hr != S_FALSE)
+            return hr;
+    }
+    return S_FALSE;
+}
+
+HRESULT uia_get_metadata_value(IWineUiaNode *node, int target_id, METADATAID metadata_id, VARIANT *out_val)
+{
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    VariantInit(out_val);
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_get_metadata_value(provider, target_id, metadata_id, out_val);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr))
+        {
+            VariantClear(out_val);
+            return hr;
+        }
+        if (V_VT(out_val) != VT_EMPTY)
+            break;
+    }
+    return S_OK;
+}
+
+static HRESULT get_point_from_node_provider(IWineUiaNode *node, int idx, LONG x, LONG y, VARIANT *ret_val)
+{
+    IWineUiaProvider *prov;
+    HRESULT hr;
+
+    VariantInit(ret_val);
+    hr = IWineUiaNode_get_provider(node, idx, &prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IWineUiaProvider_get_element_at_point(prov, x, y, ret_val);
+    IWineUiaProvider_Release(prov);
+    return hr;
+}
+#endif
 
 static HRESULT attach_event_to_node_provider(IWineUiaNode *node, int idx, HUIAEVENT huiaevent)
 {
@@ -1125,6 +1225,11 @@ HRESULT navigate_uia_node(struct uia_node *node, int nav_dir, HUIANODE *out_node
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT navigate_uia_node_in_view(struct uia_node *node, int direction, struct UiaCondition *condition,
+        HUIANODE *out_node);
+#endif
+
 static HRESULT conditional_navigate_uia_node(struct uia_node *node, int nav_dir, struct UiaCondition *cond,
         HUIANODE *out_node)
 {
@@ -1171,8 +1276,12 @@ static HRESULT conditional_navigate_uia_node(struct uia_node *node, int nav_dir,
     case NavigateDirection_LastChild:
         if (cond->ConditionType != ConditionType_True)
         {
+#ifdef __REACTOS__
+            return navigate_uia_node_in_view(node, nav_dir, cond, out_node);
+#else
             FIXME("ConditionType %d based navigation for dir %d is not implemented.\n", cond->ConditionType, nav_dir);
             return E_NOTIMPL;
+#endif
         }
 
         hr = navigate_uia_node(node, nav_dir, out_node);
@@ -1307,7 +1416,7 @@ static HRESULT traverse_uia_node_tree(HUIANODE huianode, struct UiaCondition *vi
 
                 if (uia_condition_matched(hr))
                 {
-                    hr = add_node_to_node_array(out_nodes, node);
+                    hr = add_node_to_node_array(out_nodes, node, *cur_depth);
                     if (FAILED(hr))
                         break;
 
@@ -1371,6 +1480,42 @@ static HRESULT traverse_uia_node_tree(HUIANODE huianode, struct UiaCondition *vi
 
     return hr;
 }
+
+#ifdef __REACTOS__
+static HRESULT navigate_uia_node_in_view(struct uia_node *node, int direction, struct UiaCondition *condition,
+        HUIANODE *out_node)
+{
+    BOOL siblings = direction == NavigateDirection_NextSibling || direction == NavigateDirection_PreviousSibling;
+    BOOL reverse = direction == NavigateDirection_LastChild || direction == NavigateDirection_PreviousSibling;
+    struct uia_node_array matches = { 0 };
+    HUIANODE start = NULL;
+    BOOL root_found = TRUE;
+    int depth = 0;
+    HRESULT hr;
+
+    if (condition->ConditionType == ConditionType_False)
+        return S_OK;
+
+    if (siblings)
+        hr = traverse_uia_node_tree_siblings((HUIANODE)&node->IWineUiaNode_iface, condition, direction, TRUE, &start);
+    else
+        hr = navigate_uia_node(node, direction, &start);
+    if (FAILED(hr) || !start)
+        return hr;
+
+    hr = traverse_uia_node_tree(start, condition, (struct UiaCondition *)&UiaTrueCondition,
+            (struct UiaCondition *)&UiaFalseCondition, condition,
+            reverse ? TreeTraversalOptions_LastToFirstOrder : TreeTraversalOptions_Default,
+            siblings, TRUE, &root_found, 0, &depth, &matches);
+    if (SUCCEEDED(hr) && matches.node_count)
+    {
+        *out_node = matches.nodes[0].node;
+        matches.node_count = 0;
+    }
+    clear_node_array(&matches);
+    return SUCCEEDED(hr) ? S_OK : hr;
+}
+#endif
 
 static HRESULT bstrcat_realloc(BSTR *bstr, const WCHAR *cat_str)
 {
@@ -1669,6 +1814,56 @@ exit:
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_get_clickable_point_property(IRawElementProviderSimple *provider, VARIANT *out_val)
+{
+    double coordinates[2] = {0};
+    LONG index, count, lower;
+    HRESULT hr;
+    VARIANT value;
+    SAFEARRAY *array;
+    unsigned int i;
+
+    VariantInit(&value);
+    hr = IRawElementProviderSimple_GetPropertyValue(provider, UIA_ClickablePointPropertyId, &value);
+    if (FAILED(hr) || V_VT(&value) != (VT_R8 | VT_ARRAY) || !V_ARRAY(&value) ||
+        FAILED(get_safearray_bounds(V_ARRAY(&value), &lower, &count)) || count <= 0)
+    {
+        VariantClear(&value);
+        return S_OK;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(coordinates) && i < count; i++)
+    {
+        index = lower + i;
+        hr = SafeArrayGetElement(V_ARRAY(&value), &index, &coordinates[i]);
+        if (FAILED(hr) || !(coordinates[i] >= LONG_MIN && coordinates[i] <= LONG_MAX))
+        {
+            VariantClear(&value);
+            return S_OK;
+        }
+        coordinates[i] = (LONG)coordinates[i];
+    }
+    VariantClear(&value);
+
+    array = SafeArrayCreateVector(VT_R8, 0, ARRAY_SIZE(coordinates));
+    if (!array)
+        return E_OUTOFMEMORY;
+    for (index = 0; index < ARRAY_SIZE(coordinates); index++)
+    {
+        hr = SafeArrayPutElement(array, &index, &coordinates[index]);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(array);
+            return hr;
+        }
+    }
+    V_VT(out_val) = VT_R8 | VT_ARRAY;
+    V_ARRAY(out_val) = array;
+    return S_OK;
+}
+#endif
+
 static SAFEARRAY *append_uia_runtime_id(SAFEARRAY *sa, HWND hwnd, enum ProviderOptions root_opts);
 static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
@@ -1677,6 +1872,11 @@ static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
 
     switch (prop_info->prop_id)
     {
+#ifdef __REACTOS__
+    case UIA_ClickablePointPropertyId:
+        return uia_get_clickable_point_property(prov->elprov, ret_val);
+#endif
+
     case UIA_RuntimeIdPropertyId:
     {
         IRawElementProviderFragment *elfrag;
@@ -2170,6 +2370,139 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
     return get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_set_hwnd_focus(HWND hwnd)
+{
+    DWORD thread_id = GetWindowThreadProcessId(hwnd, NULL);
+    DWORD current_id = GetCurrentThreadId();
+    HRESULT hr;
+
+    if (!thread_id)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!IsWindowEnabled(hwnd))
+        return S_OK;
+
+    if (thread_id != current_id && !AttachThreadInput(current_id, thread_id, TRUE))
+        return uia_get_hr_for_last_error();
+
+    SetLastError(ERROR_SUCCESS);
+    SetFocus(hwnd);
+    hr = GetFocus() == hwnd ? S_OK : uia_get_hr_for_last_error();
+
+    if (thread_id != current_id)
+        AttachThreadInput(current_id, thread_id, FALSE);
+    return hr;
+}
+
+static HRESULT WINAPI uia_provider_set_focus(IWineUiaProvider *iface, BOOL *handled)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderFragment *fragment;
+    HRESULT hr;
+
+    *handled = FALSE;
+    if (provider->hwnd)
+    {
+        enum ProviderOptions opts;
+
+        hr = IRawElementProviderSimple_get_ProviderOptions(provider->elprov, &opts);
+        if (FAILED(hr))
+            return hr;
+
+        *handled = TRUE;
+        if ((opts & ProviderOptions_ServerSideProvider) && !is_msaa_provider(provider->elprov))
+            return S_OK;
+        return uia_set_hwnd_focus(provider->hwnd);
+    }
+
+    hr = IRawElementProviderSimple_QueryInterface(provider->elprov, &IID_IRawElementProviderFragment, (void **)&fragment);
+    if (hr == E_NOINTERFACE)
+        return S_OK;
+    if (FAILED(hr))
+        return hr;
+
+    *handled = TRUE;
+    hr = IRawElementProviderFragment_SetFocus(fragment);
+    IRawElementProviderFragment_Release(fragment);
+    return hr;
+}
+
+static HRESULT WINAPI uia_provider_show_context_menu(IWineUiaProvider *iface)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderSimple2 *simple;
+    HRESULT hr;
+
+    hr = IRawElementProviderSimple_QueryInterface(provider->elprov, &IID_IRawElementProviderSimple2, (void **)&simple);
+    if (hr == E_NOINTERFACE)
+        return S_FALSE;
+    if (FAILED(hr))
+        return hr;
+
+    hr = IRawElementProviderSimple2_ShowContextMenu(simple);
+    IRawElementProviderSimple2_Release(simple);
+    return SUCCEEDED(hr) || hr == E_NOTIMPL ? S_OK : hr;
+}
+
+static HRESULT WINAPI uia_provider_get_metadata_value(IWineUiaProvider *iface, int target_id,
+        METADATAID metadata_id, VARIANT *out_val)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderSimple3 *simple;
+    HRESULT hr;
+
+    VariantInit(out_val);
+    hr = IRawElementProviderSimple_QueryInterface(provider->elprov, &IID_IRawElementProviderSimple3, (void **)&simple);
+    if (hr == E_NOINTERFACE)
+        return S_OK;
+    if (FAILED(hr))
+        return hr;
+
+    hr = IRawElementProviderSimple3_GetMetadataValue(simple, target_id, metadata_id, out_val);
+    IRawElementProviderSimple3_Release(simple);
+    return hr;
+}
+
+static HRESULT WINAPI uia_provider_get_element_at_point(IWineUiaProvider *iface, LONG x, LONG y, VARIANT *out_val)
+{
+    struct uia_provider *prov = impl_from_IWineUiaProvider(iface);
+    IRawElementProviderFragmentRoot *root;
+    IRawElementProviderFragment *fragment = NULL;
+    IRawElementProviderSimple *elprov;
+    HRESULT hr;
+
+    VariantInit(out_val);
+    hr = IRawElementProviderSimple_QueryInterface(prov->elprov, &IID_IRawElementProviderFragmentRoot, (void **)&root);
+    if (hr == E_NOINTERFACE)
+        return S_OK;
+    if (FAILED(hr))
+        return hr;
+
+    hr = IRawElementProviderFragmentRoot_ElementProviderFromPoint(root, x, y, &fragment);
+    if (hr == E_NOTIMPL && is_msaa_fragment_root(root))
+        hr = S_OK;
+    IRawElementProviderFragmentRoot_Release(root);
+    if (FAILED(hr))
+    {
+        if (fragment)
+            IRawElementProviderFragment_Release(fragment);
+        return hr;
+    }
+    if (!fragment)
+        return S_OK;
+
+    hr = IRawElementProviderFragment_QueryInterface(fragment, &IID_IRawElementProviderSimple, (void **)&elprov);
+    IRawElementProviderFragment_Release(fragment);
+    if (FAILED(hr))
+        return hr;
+
+    hr = get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, out_val);
+    if (SUCCEEDED(hr) && V_VT(out_val) == VT_EMPTY)
+        return E_FAIL;
+    return hr;
+}
+#endif
+
 static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_QueryInterface,
     uia_provider_AddRef,
@@ -2182,6 +2515,12 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_provider_get_element_at_point,
+    uia_provider_get_metadata_value,
+    uia_provider_show_context_menu,
+    uia_provider_set_focus,
+#endif
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -2701,6 +3040,49 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_nested_node_provider_set_focus(IWineUiaProvider *iface, BOOL *handled)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_set_focus_on_node(provider->nested_node, handled);
+}
+
+static HRESULT WINAPI uia_nested_node_provider_show_context_menu(IWineUiaProvider *iface)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_show_context_menu(provider->nested_node);
+}
+
+static HRESULT WINAPI uia_nested_node_provider_get_metadata_value(IWineUiaProvider *iface, int target_id,
+        METADATAID metadata_id, VARIANT *out_val)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_get_metadata_value(provider->nested_node, target_id, metadata_id, out_val);
+}
+
+static HRESULT WINAPI uia_nested_node_provider_get_element_at_point(IWineUiaProvider *iface, LONG x, LONG y,
+        VARIANT *out_val)
+{
+    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+    HUIANODE node;
+    HRESULT hr;
+    VARIANT v;
+
+    VariantInit(out_val);
+    hr = get_point_from_node_provider(prov->nested_node, 0, x, y, &v);
+    if (FAILED(hr) || V_VT(&v) == VT_EMPTY)
+        return hr;
+
+    hr = uia_node_from_lresult((LRESULT)V_I4(&v), &node, 0);
+    if (SUCCEEDED(hr))
+        get_variant_for_node(node, out_val);
+    return hr;
+}
+#endif
+
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_QueryInterface,
     uia_nested_node_provider_AddRef,
@@ -2713,6 +3095,12 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_nested_node_provider_get_element_at_point,
+    uia_nested_node_provider_get_metadata_value,
+    uia_nested_node_provider_show_context_menu,
+    uia_nested_node_provider_set_focus,
+#endif
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)
@@ -3000,6 +3388,94 @@ HRESULT WINAPI UiaGetRootNode(HUIANODE *huianode)
     return UiaNodeFromHandle(GetDesktopWindow(), huianode);
 }
 
+#ifdef __REACTOS__
+static HWND uia_hwnd_from_point(POINT pt)
+{
+    HWND desktop = GetDesktopWindow(), parent = desktop, child;
+    POINT relative;
+
+    for (;;)
+    {
+        relative = pt;
+        if (parent != desktop && !ScreenToClient(parent, &relative))
+            break;
+        child = ChildWindowFromPointEx(parent, relative, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+        if (!child || child == parent)
+            break;
+        parent = child;
+    }
+
+    if (parent != desktop && !IsWindowEnabled(parent))
+        return parent;
+    return WindowFromPhysicalPoint(pt);
+}
+
+HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node)
+{
+    HWND hwnd = uia_hwnd_from_point(pt);
+    struct uia_node *node;
+    HUIANODE hwnd_node;
+    HRESULT hr;
+    int i;
+
+    *out_node = NULL;
+    if (!hwnd || hwnd == GetDesktopWindow())
+        return UiaGetRootNode(out_node);
+
+    hr = UiaNodeFromHandle(hwnd, &hwnd_node);
+    if (FAILED(hr))
+        return hr;
+
+    node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)hwnd_node);
+    for (i = 0; i < node->prov_count; i++)
+    {
+        int type = get_node_provider_type_at_idx(node, i);
+        VARIANT hit;
+
+        if (type != PROV_TYPE_OVERRIDE && type != PROV_TYPE_MAIN)
+            continue;
+
+        hr = get_point_from_node_provider(&node->IWineUiaNode_iface, i, pt.x, pt.y, &hit);
+        if (FAILED(hr) || V_VT(&hit) != VT_EMPTY)
+        {
+            if (SUCCEEDED(hr))
+                hr = UiaHUiaNodeFromVariant(&hit, out_node);
+            VariantClear(&hit);
+            UiaNodeRelease(hwnd_node);
+            return hr;
+        }
+    }
+
+    *out_node = hwnd_node;
+    return S_OK;
+}
+
+HRESULT WINAPI UiaNodeFromPoint(double x, double y, struct UiaCacheRequest *cache_req, SAFEARRAY **out_req,
+        BSTR *tree_struct)
+{
+    HUIANODE node;
+    POINT point;
+    HRESULT hr;
+
+    if (!cache_req || !out_req || !tree_struct)
+        return E_INVALIDARG;
+    *out_req = NULL;
+    *tree_struct = NULL;
+    if (!(x >= (LONG)MINLONG && x <= MAXLONG && y >= (LONG)MINLONG && y <= MAXLONG))
+        return E_INVALIDARG;
+
+    point.x = (LONG)x;
+    point.y = (LONG)y;
+    hr = uia_node_from_point(point, &node);
+    if (SUCCEEDED(hr))
+    {
+        hr = UiaGetUpdatedCache(node, cache_req, NormalizeState_View, NULL, out_req, tree_struct);
+        UiaNodeRelease(node);
+    }
+    return hr;
+}
+#endif
+
 /***********************************************************************
  *          UiaHasServerSideProvider (uiautomationcore.@)
  */
@@ -3109,6 +3585,24 @@ BOOL WINAPI UiaNodeRelease(HUIANODE huianode)
 
     IWineUiaNode_Release(&node->IWineUiaNode_iface);
     return TRUE;
+}
+
+HRESULT WINAPI UiaSetFocus(HUIANODE huianode)
+{
+#ifdef __REACTOS__
+    struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
+    BOOL handled;
+
+    TRACE("%p\n", huianode);
+
+    if (!node)
+        return E_INVALIDARG;
+
+    return uia_set_focus_on_node(&node->IWineUiaNode_iface, &handled);
+#else
+    FIXME("%p: stub\n", huianode);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT get_prop_val_from_node(struct uia_node *node,
@@ -3654,6 +4148,22 @@ BOOL uia_condition_matched(HRESULT hr)
         return TRUE;
 }
 
+#ifdef __REACTOS__
+static BOOL uia_string_condition_matches(BSTR text, BSTR value, enum PropertyConditionFlags flags)
+{
+    UINT text_length = SysStringLen(text), value_length = SysStringLen(value);
+    BOOL ignore_case = !!(flags & PropertyConditionFlags_IgnoreCase);
+
+    if (!value_length)
+        return !text_length || (flags & PropertyConditionFlags_MatchSubstring);
+    if (text_length < value_length)
+        return FALSE;
+    if (flags & PropertyConditionFlags_MatchSubstring)
+        return FindStringOrdinal(FIND_FROMSTART, text, text_length, value, value_length, ignore_case) >= 0;
+    return CompareStringOrdinal(text, text_length, value, value_length, ignore_case) == CSTR_EQUAL;
+}
+#endif
+
 static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCondition *prop_cond)
 {
     const struct uia_prop_info *prop_info = uia_prop_info_from_id(prop_cond->PropertyId);
@@ -3666,6 +4176,10 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
     switch (prop_info->type)
     {
     case UIAutomationType_Bool:
+#ifdef __REACTOS__
+    case UIAutomationType_Int:
+    case UIAutomationType_String:
+#endif
     case UIAutomationType_IntArray:
         break;
 
@@ -3674,9 +4188,41 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
         return E_NOTIMPL;
     }
 
-    hr = UiaGetPropertyValue(node, prop_info->prop_id, &v);
-    if (FAILED(hr) || V_VT(&v) == VT_UNKNOWN)
+#ifdef __REACTOS__
+    if ((prop_cond->Flags & PropertyConditionFlags_MatchSubstring) && prop_info->type != UIAutomationType_String)
         return S_FALSE;
+#endif
+
+    hr = UiaGetPropertyValue(node, prop_info->prop_id, &v);
+    if (FAILED(hr))
+        return S_FALSE;
+#ifdef __REACTOS__
+    if (V_VT(&v) == VT_UNKNOWN)
+    {
+        if (prop_info->type == UIAutomationType_String)
+        {
+            VariantClear(&v);
+            V_VT(&v) = VT_BSTR;
+            V_BSTR(&v) = NULL;
+        }
+        else if (prop_info->type == UIAutomationType_Int && prop_info->prop_type == PROP_TYPE_ELEM_PROP)
+        {
+            LONG default_value = 0;
+
+            if (prop_info->prop_id == UIA_HeadingLevelPropertyId)
+                default_value = HeadingLevel_None;
+            else if (prop_info->prop_id == UIA_ControlTypePropertyId)
+                default_value = UIA_CustomControlTypeId;
+            VariantClear(&v);
+            variant_init_i4(&v, default_value);
+        }
+    }
+#endif
+    if (V_VT(&v) == VT_UNKNOWN)
+    {
+        VariantClear(&v);
+        return S_FALSE;
+    }
 
     if (V_VT(&v) == V_VT(&prop_cond->Value))
     {
@@ -3688,6 +4234,16 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
             else
                 hr = S_FALSE;
             break;
+
+#ifdef __REACTOS__
+        case UIAutomationType_Int:
+            hr = V_I4(&v) == V_I4(&prop_cond->Value) ? S_OK : S_FALSE;
+            break;
+
+        case UIAutomationType_String:
+            hr = uia_string_condition_matches(V_BSTR(&v), V_BSTR(&prop_cond->Value), prop_cond->Flags) ? S_OK : S_FALSE;
+            break;
+#endif
 
         case UIAutomationType_IntArray:
             if (!uia_compare_safearrays(V_ARRAY(&v), V_ARRAY(&prop_cond->Value), prop_info->type))
@@ -3813,135 +4369,129 @@ static HRESULT uia_node_normalize(HUIANODE huianode, struct UiaCondition *cond, 
     return S_OK;
 }
 
-#ifdef __REACTOS__
-static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int columns, SAFEARRAY **out_req);
+static HRESULT uia_write_cache_row(HUIANODE node, struct UiaCacheRequest *request, BOOL include_node,
+        SAFEARRAY *data, LONG row)
+{
+    LONG index[2] = {row, 0};
+    VARIANT value;
+    HRESULT hr;
+    int i;
 
-static HRESULT uia_get_children_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req, SAFEARRAY **out_req,
+    if (include_node)
+    {
+        get_variant_for_node(node, &value);
+        hr = SafeArrayPutElement(data, index, &value);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    for (i = 0; i < request->cProperties; i++)
+    {
+        VariantInit(&value);
+        hr = UiaGetPropertyValue(node, request->pProperties[i], &value);
+        if (SUCCEEDED(hr) || hr == E_NOTIMPL)
+        {
+            index[1] = 1 + i;
+            hr = SafeArrayPutElement(data, index, &value);
+        }
+        VariantClear(&value);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    return S_OK;
+}
+
+#ifdef __REACTOS__
+static HRESULT uia_get_tree_cache(HUIANODE root, struct UiaCacheRequest *request, SAFEARRAY **out_req,
         BSTR *tree_struct)
 {
-    struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
-    struct UiaCacheRequest elem_req = *cache_req;
-    struct uia_node_array nodes = { 0 };
-    SAFEARRAY **reqs = NULL;
-    HUIANODE child = NULL;
-    BOOL root_found = TRUE;
-    int i, cur_depth = 0;
-    BSTR str = NULL;
+    struct uia_node *root_node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)root);
+    BOOL include_root = !!(request->Scope & TreeScope_Element), root_found = TRUE;
+    BOOL include_node = (request->automationElementMode == AutomationElementMode_Full);
+    struct UiaCondition *true_condition = (struct UiaCondition *)&UiaTrueCondition;
+    struct UiaCondition *false_condition = (struct UiaCondition *)&UiaFalseCondition;
+    struct UiaCondition *view = request->pViewCondition ? request->pViewCondition : true_condition;
+    int max_depth = (request->Scope & TreeScope_Descendants) ? -1 : 1;
+    struct uia_node_array nodes = {0};
+    SAFEARRAYBOUND bounds[2];
+    int depth = 1, i;
+    HUIANODE child;
+    SAFEARRAY *data = NULL;
+    WCHAR *cursor;
+    BSTR tree = NULL;
     HRESULT hr;
 
-    assert(cache_req->Scope == TreeScope_Children);
-
-    hr = navigate_uia_node(node, NavigateDirection_FirstChild, &child);
+    if (include_root)
+    {
+        hr = add_node_to_node_array(&nodes, root, 0);
+        if (FAILED(hr))
+            goto done;
+    }
+    hr = navigate_uia_node(root_node, NavigateDirection_FirstChild, &child);
     if (SUCCEEDED(hr) && child)
-        hr = traverse_uia_node_tree(child, cache_req->pViewCondition, (struct UiaCondition *)&UiaTrueCondition,
-                (struct UiaCondition *)&UiaFalseCondition, (struct UiaCondition *)&UiaFalseCondition,
-                TreeTraversalOptions_Default, FALSE, FALSE, &root_found, 0, &cur_depth, &nodes);
+        hr = traverse_uia_node_tree(child, view, true_condition, false_condition, false_condition,
+                TreeTraversalOptions_Default, FALSE, FALSE, &root_found, max_depth, &depth, &nodes);
     if (FAILED(hr))
-        goto exit;
+        goto done;
 
     if (!nodes.node_count)
     {
-        /* FIXME: the tree structure returned for an element without children is not known */
-        *tree_struct = SysAllocString(L"");
+        *tree_struct = SysAllocString(L"()");
         hr = *tree_struct ? S_OK : E_OUTOFMEMORY;
-        goto exit;
+        goto done;
     }
 
-    if (!(reqs = calloc(nodes.node_count, sizeof(*reqs))) || !(str = SysAllocString(L"(")))
+    bounds[0].lLbound = bounds[1].lLbound = 0;
+    bounds[0].cElements = nodes.node_count;
+    bounds[1].cElements = 1 + request->cProperties + request->cPatterns;
+    data = SafeArrayCreate(VT_VARIANT, 2, bounds);
+    tree = SysAllocStringLen(NULL, 2u * nodes.node_count + (include_root ? 0 : 2));
+    if (!data || !tree)
     {
         hr = E_OUTOFMEMORY;
-        goto exit;
+        goto done;
     }
 
-    elem_req.Scope = TreeScope_Element;
+    /* Rows follow preorder. Each P opens a cached element and each ) closes it. */
+    cursor = tree;
+    depth = 0;
+    if (!include_root)
+    {
+        *cursor++ = '(';
+        depth = 1;
+    }
     for (i = 0; i < nodes.node_count; i++)
     {
-        BSTR elem_struct = NULL;
-
-        hr = UiaGetUpdatedCache(nodes.nodes[i], &elem_req, NormalizeState_None, NULL, &reqs[i], &elem_struct);
-        if (SUCCEEDED(hr))
-            hr = bstrcat_realloc(&str, elem_struct);
-        SysFreeString(elem_struct);
+        while (depth > nodes.nodes[i].depth)
+        {
+            *cursor++ = ')';
+            depth--;
+        }
+        *cursor++ = 'P';
+        depth++;
+        hr = uia_write_cache_row(nodes.nodes[i].node, request, include_node, data, i);
         if (FAILED(hr))
-            goto exit;
+            goto done;
     }
+    while (depth--)
+        *cursor++ = ')';
+    *cursor = 0;
 
-    hr = bstrcat_realloc(&str, L")");
-    if (FAILED(hr))
-        goto exit;
-
-    hr = uia_combine_cache_requests(reqs, nodes.node_count, 1 + cache_req->cProperties + cache_req->cPatterns, out_req);
-    if (FAILED(hr))
-        goto exit;
-
-    *tree_struct = str;
-    str = NULL;
-
-exit:
-    if (reqs)
-    {
+    /* Full mode transfers the node references stored in the completed rows. */
+    if (include_node)
         for (i = 0; i < nodes.node_count; i++)
-            SafeArrayDestroy(reqs[i]);
-        free(reqs);
-    }
-    SysFreeString(str);
+            IWineUiaNode_AddRef((IWineUiaNode *)nodes.nodes[i].node);
+
+    *out_req = data;
+    *tree_struct = tree;
+    data = NULL;
+    tree = NULL;
+
+done:
+    SafeArrayDestroy(data);
+    SysFreeString(tree);
     clear_node_array(&nodes);
-    return hr;
-}
-
-static HRESULT uia_get_element_and_children_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req,
-        SAFEARRAY **out_req, BSTR *tree_struct)
-{
-    struct UiaCacheRequest req = *cache_req;
-    BSTR elem_struct = NULL, children_struct = NULL;
-    SAFEARRAY *reqs[2] = { NULL, NULL };
-    HRESULT hr;
-
-    assert(cache_req->Scope == (TreeScope_Element | TreeScope_Children));
-
-    req.Scope = TreeScope_Element;
-    hr = UiaGetUpdatedCache(huianode, &req, NormalizeState_None, NULL, &reqs[0], &elem_struct);
-    if (FAILED(hr))
-        goto exit;
-
-    req.Scope = TreeScope_Children;
-    hr = uia_get_children_cache(huianode, &req, &reqs[1], &children_struct);
-    if (FAILED(hr))
-        goto exit;
-
-    if (!reqs[1])
-    {
-        *out_req = reqs[0];
-        *tree_struct = elem_struct;
-        reqs[0] = NULL;
-        elem_struct = NULL;
-        goto exit;
-    }
-
-    hr = uia_combine_cache_requests(reqs, ARRAY_SIZE(reqs), 1 + cache_req->cProperties + cache_req->cPatterns, out_req);
-    if (FAILED(hr))
-        goto exit;
-
-    /* The element entry "P)" takes the children group in place of its closing parenthesis. */
-    assert(elem_struct && !wcscmp(elem_struct, L"P)"));
-    *tree_struct = SysAllocString(L"P");
-    if (!*tree_struct)
-        hr = E_OUTOFMEMORY;
-    if (SUCCEEDED(hr))
-        hr = bstrcat_realloc(tree_struct, children_struct);
-    if (FAILED(hr))
-    {
-        SysFreeString(*tree_struct);
-        *tree_struct = NULL;
-        SafeArrayDestroy(*out_req);
-        *out_req = NULL;
-    }
-
-exit:
-    SafeArrayDestroy(reqs[0]);
-    SafeArrayDestroy(reqs[1]);
-    SysFreeString(elem_struct);
-    SysFreeString(children_struct);
     return hr;
 }
 #endif
@@ -3956,10 +4506,10 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     struct UiaCondition *cond;
     SAFEARRAYBOUND sabound[2];
     HUIANODE ret_node;
+    BOOL include_node = TRUE;
     SAFEARRAY *sa;
-    LONG idx[2];
+    BSTR tree = NULL;
     HRESULT hr;
-    VARIANT v;
     int i;
 
     TRACE("(%p, %p, %u, %p, %p, %p)\n", huianode, cache_req, normalize_state, normalize_cond, out_req, tree_struct);
@@ -3971,8 +4521,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     *out_req = NULL;
 
 #ifdef __REACTOS__
-    if (cache_req->Scope != TreeScope_Element && cache_req->Scope != TreeScope_Children &&
-            cache_req->Scope != (TreeScope_Element | TreeScope_Children))
+    if (!cache_req->Scope || (cache_req->Scope & ~TreeScope_Subtree))
 #else
     if (cache_req->Scope != TreeScope_Element)
 #endif
@@ -4019,68 +4568,44 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     if (!ret_node)
     {
         *tree_struct = SysAllocString(L"");
-        return S_OK;
+        return *tree_struct ? S_OK : E_OUTOFMEMORY;
     }
 
 #ifdef __REACTOS__
-    if (cache_req->Scope == TreeScope_Children)
+    if (cache_req->Scope != TreeScope_Element)
     {
-        hr = uia_get_children_cache(ret_node, cache_req, out_req, tree_struct);
+        hr = uia_get_tree_cache(ret_node, cache_req, out_req, tree_struct);
         UiaNodeRelease(ret_node);
         return hr;
     }
-
-    if (cache_req->Scope == (TreeScope_Element | TreeScope_Children))
-    {
-        hr = uia_get_element_and_children_cache(ret_node, cache_req, out_req, tree_struct);
-        UiaNodeRelease(ret_node);
-        return hr;
-    }
+    include_node = (cache_req->automationElementMode == AutomationElementMode_Full);
 #endif
 
     sabound[0].cElements = 1;
     sabound[1].cElements = 1 + cache_req->cProperties;
     sabound[0].lLbound = sabound[1].lLbound = 0;
-    if (!(sa = SafeArrayCreate(VT_VARIANT, 2, sabound)))
+    sa = SafeArrayCreate(VT_VARIANT, 2, sabound);
+    tree = SysAllocString(L"P)");
+    if (!sa || !tree)
     {
-        WARN("Failed to create safearray\n");
-        hr = E_FAIL;
-        goto exit;
+        hr = E_OUTOFMEMORY;
+        goto failed;
     }
 
-    get_variant_for_node(ret_node, &v);
-    idx[0] = idx[1] = 0;
-
-    hr = SafeArrayPutElement(sa, idx, &v);
+    hr = uia_write_cache_row(ret_node, cache_req, include_node, sa, 0);
     if (FAILED(hr))
-        goto exit;
-
-    idx[0] = 0;
-    VariantClear(&v);
-    for (i = 0; i < cache_req->cProperties; i++)
-    {
-        hr = UiaGetPropertyValue(ret_node, cache_req->pProperties[i], &v);
-        /* Don't fail on unimplemented properties. */
-        if (FAILED(hr) && hr != E_NOTIMPL)
-            goto exit;
-
-        idx[1] = 1 + i;
-        hr = SafeArrayPutElement(sa, idx, &v);
-        VariantClear(&v);
-        if (FAILED(hr))
-            goto exit;
-    }
+        goto failed;
 
     *out_req = sa;
-    *tree_struct = SysAllocString(L"P)");
-
-exit:
-    if (FAILED(hr))
-    {
-        SafeArrayDestroy(sa);
+    *tree_struct = tree;
+    if (!include_node)
         UiaNodeRelease(ret_node);
-    }
+    return S_OK;
 
+failed:
+    SysFreeString(tree);
+    SafeArrayDestroy(sa);
+    UiaNodeRelease(ret_node);
     return hr;
 }
 
@@ -4113,6 +4638,168 @@ HRESULT WINAPI UiaNavigate(HUIANODE huianode, enum NavigateDirection dir, struct
     }
 
     return hr;
+}
+
+struct uia_ordered_search {
+    HUIANODE boundary;
+    struct UiaPropertyCondition boundary_id;
+    struct UiaCondition *view, *condition;
+    struct uia_node_array *matches;
+    BOOL find_first, postorder;
+    enum NavigateDirection child_direction, sibling_direction;
+};
+
+static HRESULT add_ordered_match(const struct uia_ordered_search *search, HUIANODE node, int depth)
+{
+    HRESULT hr;
+
+    hr = uia_condition_check(node, search->condition);
+    if (FAILED(hr))
+        return hr;
+    if (!uia_condition_matched(hr))
+        return S_OK;
+
+    hr = add_node_to_node_array(search->matches, node, depth);
+    if (SUCCEEDED(hr) && search->find_first)
+        return S_FALSE;
+    return hr;
+}
+
+static BOOL is_search_boundary(const struct uia_ordered_search *search, HUIANODE node)
+{
+    return node == search->boundary || (V_ARRAY(&search->boundary_id.Value) &&
+            uia_condition_check(node, (struct UiaCondition *)&search->boundary_id) == S_OK);
+}
+
+static HRESULT find_ordered_subtree(const struct uia_ordered_search *search, HUIANODE node, int depth,
+        int max_depth, BOOL include_root)
+{
+    struct uia_node *data = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)node);
+    BOOL in_view, match_here;
+    HUIANODE child;
+    HRESULT hr;
+
+    hr = uia_condition_check(node, search->view);
+    if (FAILED(hr))
+        return hr;
+
+    in_view = uia_condition_matched(hr);
+    match_here = in_view && include_root;
+    if (match_here && !search->postorder)
+    {
+        hr = add_ordered_match(search, node, depth);
+        if (hr != S_OK)
+            return hr;
+    }
+
+    if (max_depth < 0 || depth + in_view <= max_depth)
+    {
+        hr = navigate_uia_node(data, search->child_direction, &child);
+        while (SUCCEEDED(hr) && child)
+        {
+            HUIANODE next = NULL;
+
+            hr = find_ordered_subtree(search, child, depth + in_view, max_depth, TRUE);
+            if (hr == S_OK)
+                hr = navigate_uia_node(unsafe_impl_from_IWineUiaNode((IWineUiaNode *)child),
+                        search->sibling_direction, &next);
+            UiaNodeRelease(child);
+            if (hr != S_OK)
+                return hr;
+            child = next;
+        }
+        if (FAILED(hr))
+            return hr;
+    }
+
+    if (match_here && search->postorder)
+    {
+        hr = add_ordered_match(search, node, depth);
+        if (hr != S_OK)
+            return hr;
+    }
+
+    return is_search_boundary(search, node) ? S_FALSE : S_OK;
+}
+
+static HRESULT find_ordered_nodes(HUIANODE start, const struct UiaFindParams *params, struct UiaCondition *view,
+        const struct uia_search_options *options, struct uia_node_array *matches)
+{
+    struct uia_ordered_search search = {0};
+    HUIANODE node = start, next;
+    HRESULT hr;
+
+    search.boundary = options->boundary;
+    search.view = view;
+    search.condition = params->pFindCondition;
+    search.matches = matches;
+    search.find_first = params->FindFirst;
+    search.postorder = !!(options->order & TreeTraversalOptions_PostOrder);
+    if (options->order & TreeTraversalOptions_LastToFirstOrder)
+    {
+        search.child_direction = NavigateDirection_LastChild;
+        search.sibling_direction = NavigateDirection_PreviousSibling;
+    }
+    else
+    {
+        search.child_direction = NavigateDirection_FirstChild;
+        search.sibling_direction = NavigateDirection_NextSibling;
+    }
+
+    if (search.boundary)
+    {
+        search.boundary_id.ConditionType = ConditionType_Property;
+        search.boundary_id.PropertyId = UIA_RuntimeIdPropertyId;
+        V_VT(&search.boundary_id.Value) = VT_I4 | VT_ARRAY;
+        hr = UiaGetRuntimeId(search.boundary, &V_ARRAY(&search.boundary_id.Value));
+        if (FAILED(hr))
+        {
+            VariantClear(&search.boundary_id.Value);
+            return hr;
+        }
+    }
+
+    IWineUiaNode_AddRef((IWineUiaNode *)node);
+    hr = find_ordered_subtree(&search, node, 0, params->MaxDepth, !params->ExcludeRoot);
+    while (hr == S_OK)
+    {
+        struct uia_node *data = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)node);
+        BOOL sibling;
+
+        hr = navigate_uia_node(data, search.sibling_direction, &next);
+        if (FAILED(hr))
+            break;
+        sibling = !!next;
+        if (!sibling)
+        {
+            hr = navigate_uia_node(data, NavigateDirection_Parent, &next);
+            if (FAILED(hr) || !next)
+                break;
+        }
+
+        UiaNodeRelease(node);
+        node = next;
+        if (sibling)
+            hr = find_ordered_subtree(&search, node, 0, -1, TRUE);
+        else
+        {
+            if (search.postorder)
+            {
+                hr = uia_condition_check(node, search.view);
+                if (FAILED(hr))
+                    break;
+                if (uia_condition_matched(hr))
+                    hr = add_ordered_match(&search, node, 0);
+                else
+                    hr = S_OK;
+            }
+            if (hr == S_OK && is_search_boundary(&search, node))
+                hr = S_FALSE;
+        }
+    }
+    UiaNodeRelease(node);
+    VariantClear(&search.boundary_id.Value);
+    return SUCCEEDED(hr) ? S_OK : hr;
 }
 
 /* Combine multiple cache requests into a single SAFEARRAY. */
@@ -4162,47 +4849,30 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
     return S_OK;
 }
 
-#ifdef __REACTOS__
-static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int columns, SAFEARRAY **out_req)
+static HRESULT find_default_nodes(HUIANODE node, const struct UiaFindParams *params, struct UiaCondition *view,
+        struct uia_node_array *nodes)
 {
-    SAFEARRAYBOUND sabound[2];
-    LONG lbound, elems;
-    SAFEARRAY *sa;
+    struct UiaPropertyCondition property = {ConditionType_Property, UIA_RuntimeIdPropertyId};
+    struct UiaCondition *stop = (struct UiaCondition *)&UiaFalseCondition;
+    BOOL include_root = !params->ExcludeRoot;
+    SAFEARRAY *runtime_id;
+    int depth = 0;
     HRESULT hr;
-    int i;
 
-    *out_req = NULL;
-    sabound[0].lLbound = sabound[1].lLbound = 0;
-    sabound[0].cElements = 0;
-    sabound[1].cElements = columns;
-    for (i = 0; i < count; i++)
+    hr = UiaGetRuntimeId(node, &runtime_id);
+    if (SUCCEEDED(hr) && runtime_id)
     {
-        if (!reqs[i])
-            continue;
-
-        hr = get_safearray_dim_bounds(reqs[i], 1, &lbound, &elems);
-        if (FAILED(hr))
-            return hr;
-        sabound[0].cElements += elems;
+        V_VT(&property.Value) = VT_I4 | VT_ARRAY;
+        V_ARRAY(&property.Value) = runtime_id;
+        stop = (struct UiaCondition *)&property;
     }
 
-    if (!sabound[0].cElements)
-        return S_OK;
-
-    if (!(sa = SafeArrayCreate(VT_VARIANT, 2, sabound)))
-        return E_OUTOFMEMORY;
-
-    hr = uia_cache_request_combine(reqs, count, sa);
-    if (FAILED(hr))
-    {
-        SafeArrayDestroy(sa);
-        return hr;
-    }
-
-    *out_req = sa;
-    return S_OK;
+    IWineUiaNode_AddRef((IWineUiaNode *)node);
+    hr = traverse_uia_node_tree(node, view, params->pFindCondition, stop, view, TreeTraversalOptions_Default, TRUE,
+            params->FindFirst, &include_root, params->MaxDepth, &depth, nodes);
+    VariantClear(&property.Value);
+    return hr;
 }
-#endif
 
 /***********************************************************************
  *          UiaFind (uiautomationcore.@)
@@ -4210,16 +4880,19 @@ static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int colum
 HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
         SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
 {
-    struct UiaPropertyCondition prop_cond = { ConditionType_Property, UIA_RuntimeIdPropertyId };
+    return uia_find(huianode, find_params, cache_req, NULL, out_req, out_offsets, out_tree_structs);
+}
+
+HRESULT uia_find(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+        const struct uia_search_options *options, SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
+{
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
-    SAFEARRAY *runtime_id, *req, *offsets, *tree_structs, **tmp_reqs;
-    struct UiaCondition *sibling_stop_cond;
+    SAFEARRAY *req, *offsets, *tree_structs, **tmp_reqs;
     struct uia_node_array nodes = { 0 };
     LONG idx, lbound, elems, cur_offset;
     SAFEARRAYBOUND sabound[2];
-    int i, cur_depth = 0;
     BSTR tree_struct;
-    BOOL root_found;
+    int i;
     HRESULT hr;
 
     TRACE("(%p, %p, %p, %p, %p, %p)\n", huianode, find_params, cache_req, out_req, out_offsets, out_tree_structs);
@@ -4230,29 +4903,10 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
     *out_tree_structs = *out_offsets = *out_req = tree_structs = offsets = req = NULL;
     tmp_reqs = NULL;
 
-    /*
-     * If the initial node has a runtime ID, we'll use it as a stop
-     * condition.
-     */
-    hr = UiaGetRuntimeId(huianode, &runtime_id);
-    if (SUCCEEDED(hr) && runtime_id)
-    {
-        V_VT(&prop_cond.Value) = VT_I4 | VT_ARRAY;
-        V_ARRAY(&prop_cond.Value) = runtime_id;
-        sibling_stop_cond = (struct UiaCondition *)&prop_cond;
-    }
+    if (options)
+        hr = find_ordered_nodes(huianode, find_params, cache_req->pViewCondition, options, &nodes);
     else
-        sibling_stop_cond =  (struct UiaCondition *)&UiaFalseCondition;
-
-    if (find_params->ExcludeRoot)
-        root_found = FALSE;
-    else
-        root_found = TRUE;
-
-    IWineUiaNode_AddRef(&node->IWineUiaNode_iface);
-    hr = traverse_uia_node_tree(huianode, cache_req->pViewCondition, find_params->pFindCondition, sibling_stop_cond,
-            cache_req->pViewCondition, TreeTraversalOptions_Default, TRUE, find_params->FindFirst, &root_found,
-            find_params->MaxDepth, &cur_depth, &nodes);
+        hr = find_default_nodes(huianode, find_params, cache_req->pViewCondition, &nodes);
     if (FAILED(hr) || !nodes.node_count)
         goto exit;
 
@@ -4281,7 +4935,7 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
      */
     for (i = cur_offset = 0; i < nodes.node_count; i++)
     {
-        hr = UiaGetUpdatedCache(nodes.nodes[i], cache_req, NormalizeState_None, NULL, &tmp_reqs[i], &tree_struct);
+        hr = UiaGetUpdatedCache(nodes.nodes[i].node, cache_req, NormalizeState_None, NULL, &tmp_reqs[i], &tree_struct);
         if (FAILED(hr))
             goto exit;
 
@@ -4332,15 +4986,13 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
     *out_req = req;
 
 exit:
-    VariantClear(&prop_cond.Value);
-    clear_node_array(&nodes);
-
     if (tmp_reqs)
     {
         for (i = 0; i < nodes.node_count; i++)
             SafeArrayDestroy(tmp_reqs[i]);
         free(tmp_reqs);
     }
+    clear_node_array(&nodes);
 
     if (FAILED(hr))
     {
