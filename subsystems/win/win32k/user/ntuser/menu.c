@@ -3837,6 +3837,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   ITEM *Item;
   HDC Dc;
   PWND pWnd;
+  USER_REFERENCE_ENTRY MenuRef, OwnerRef;
+  BOOLEAN MenuValid, OwnerValid;
 
   TRACE("owner=%x menu=%p 0x%04x\n", WndOwner, Menu, SelectFirst);
 
@@ -3854,12 +3856,28 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* Send WM_INITMENUPOPUP message only if TPM_NONOTIFY flag is not specified */
   if (!(Flags & TPM_NONOTIFY))
   {
+      UserRefObjectCo(Menu, &MenuRef);
+      UserRefObjectCo(WndOwner, &OwnerRef);
       co_IntSendMessage(UserHMGetHandle(WndOwner), WM_INITMENUPOPUP,
                         (WPARAM) UserHMGetHandle(Item->spSubMenu),
                          MAKELPARAM(Menu->iItem, IS_SYSTEM_MENU(Menu)));
+      MenuValid = VerifyMenu(Menu) != NULL;
+      OwnerValid = VerifyWnd(WndOwner) != NULL;
+      UserDerefObjectCo(WndOwner);
+      UserDerefObjectCo(Menu);
+      if (!MenuValid)
+          return NULL;
+      if (!OwnerValid)
+          return Menu;
   }
 
+  if (Menu->iItem == NO_SELECTED_ITEM || Menu->iItem >= Menu->cItems)
+      return Menu;
+
   Item = &Menu->rgItems[Menu->iItem];
+  if (!(Item->spSubMenu) || (Item->fState & (MF_GRAYED | MF_DISABLED)))
+      return Menu;
+
   //Rect = ItemInfo.Rect;
   Rect.left   = Item->xItem;
   Rect.top    = Item->yItem;
@@ -3867,6 +3885,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   Rect.bottom = Item->cyItem;
 
   pWnd = ValidateHwndNoErr(Menu->hWnd);
+  if (!pWnd)
+      return Menu;
 
   /* Grab the rect of our (entire) parent menu, so we can try to not overlap it */
   if (Menu->fFlags & MNF_POPUP)

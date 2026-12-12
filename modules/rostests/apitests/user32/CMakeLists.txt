@@ -194,6 +194,7 @@ list(APPEND SOURCE
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
     SystemMenu.c
+    SystemMenuDestroy.c
     TopmostBand.c
     SystemParametersInfo.c
     TrackMouseEvent.c
@@ -207,6 +208,7 @@ list(APPEND SOURCE
     WaitForInputIdle.c
     WindowBand.c
     WindowStationErrors.c
+    WindowStationNull.c
     WindowStationAttributes.c
     WindowStationSecurity.c
     WindowPosInsertAfter.c
