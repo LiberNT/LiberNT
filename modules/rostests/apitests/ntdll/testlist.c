@@ -336,9 +336,11 @@ extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
+extern void func_ImageRelocationPages(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
+    { "ImageRelocationPages", func_ImageRelocationPages },
     { "InformationClassWin11", func_InformationClassWin11 },
     { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
     { "ThreadLastSystemCall", func_ThreadLastSystemCall },
