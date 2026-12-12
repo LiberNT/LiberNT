@@ -163,6 +163,19 @@ static CRITICAL_SECTION_DEBUG g_devthread_lock_debug =
       0, 0, { (DWORD_PTR)(__FILE__ ": g_devthread_lock") }
 };
 static CRITICAL_SECTION g_devthread_lock = { &g_devthread_lock_debug, -1, 0, 0, 0, 0 };
+
+/* Taken inside g_devthread_lock, and alone by WINMM_InitMMDevices */
+static CRITICAL_SECTION g_map_lock;
+static CRITICAL_SECTION_DEBUG g_map_lock_debug =
+{
+    0, 0, &g_map_lock,
+    { &g_map_lock_debug.ProcessLocksList, &g_map_lock_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": g_map_lock") }
+};
+static CRITICAL_SECTION g_map_lock = { &g_map_lock_debug, -1, 0, 0, 0, 0 };
+static BOOL g_maps_published;
+static WCHAR *g_out_startup_default, *g_in_startup_default;
+
 static LONG g_devthread_token;
 static HANDLE g_devices_thread;
 static HWND g_devices_hwnd;
@@ -266,6 +279,10 @@ void WINMM_DeleteWaveform(void)
     free(g_device_handles);
     free(g_handle_devices);
 
+    free(g_out_startup_default);
+    free(g_in_startup_default);
+
+    DeleteCriticalSection(&g_map_lock);
     DeleteCriticalSection(&g_devthread_lock);
 }
 
@@ -626,10 +643,11 @@ static const WCHAR *mmdevice_id(const void *entry)
     return ((const WINMM_MMDevice *)entry)->dev_id;
 }
 
-static HRESULT update_mapping(WINMM_MMDevice ***map, const UINT *published,
-        const WCHAR *default_id)
+static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
+        UINT *voicecom_id, const WCHAR *default_id)
 {
-    UINT count = ReadAcquire((const LONG *)published);
+    WINMM_MMDevice *voicecom;
+    UINT i;
 
     if(!default_id)
         return S_OK;
@@ -639,12 +657,41 @@ static HRESULT update_mapping(WINMM_MMDevice ***map, const UINT *published,
         return S_FALSE;
 #endif
 
-    if(WINMM_DevMapSetDefault((void **)*map, count, default_id, mmdevice_id))
+    voicecom = *voicecom_id < count ? (*map)[*voicecom_id] : NULL;
+    if(WINMM_DevMapSetDefault((void **)*map, count, default_id, mmdevice_id)){
+        for(i = 0; voicecom && i < count; ++i)
+            if((*map)[i] == voicecom)
+                *voicecom_id = i;
         return S_OK;
+    }
 
     if(count)
-        WARN("Couldn't find new default device! Rearranged map for no reason.\n");
+        WARN("Couldn't find new default device!\n");
     return S_FALSE;
+}
+
+static void change_default_device(EDataFlow flow, const WCHAR *default_id)
+{
+    WCHAR **startup_default = flow == eRender ? &g_out_startup_default : &g_in_startup_default;
+    WCHAR *copy;
+
+    EnterCriticalSection(&g_map_lock);
+
+    if(g_maps_published){
+        if(flow == eRender)
+            update_mapping(&g_out_map, g_outmmdevices_count, &g_out_voicecom_id, default_id);
+        else
+            update_mapping(&g_in_map, g_inmmdevices_count, &g_in_voicecom_id, default_id);
+    }else if(default_id){
+        copy = wcsdup(default_id);
+        if(copy){
+            free(*startup_default);
+            *startup_default = copy;
+        }else
+            WARN("Lost the default device set during startup\n");
+    }
+
+    LeaveCriticalSection(&g_map_lock);
 }
 
 static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
@@ -753,10 +800,7 @@ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
 
     EnterCriticalSection(&g_devthread_lock);
 
-    if(flow == eRender)
-        update_mapping(&g_out_map, &g_outmmdevices_count, device_id);
-    else
-        update_mapping(&g_in_map, &g_inmmdevices_count, device_id);
+    change_default_device(flow, device_id);
 
     for(i = 0; i < MAX_DEVICES && g_out_mapper_devices[i]; ++i)
         reroute_mapper_device(g_out_mapper_devices[i], TRUE);
@@ -798,6 +842,13 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
 
     init_hr = CoInitialize(NULL);
 
+    EnterCriticalSection(&g_map_lock);
+    g_maps_published = FALSE;
+    free(g_out_startup_default);
+    free(g_in_startup_default);
+    g_out_startup_default = g_in_startup_default = NULL;
+    LeaveCriticalSection(&g_map_lock);
+
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL,
             CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator, (void**)&g_devenum);
     if(FAILED(hr))
@@ -817,17 +868,22 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
     if(FAILED(hr))
         in_count = 0;
 
-    /* The count publishes the map: the starter of this thread can hold g_devthread_lock and wait for us */
+    /* Not g_devthread_lock: the starter of this thread can hold it and wait for us */
+    EnterCriticalSection(&g_map_lock);
     g_out_mmdevices = out_mmdevices;
     g_out_map = out_map;
     g_out_voicecom_id = out_voicecom_id;
-    InterlockedExchange((LONG *)&g_outmmdevices_count, out_count);
+    g_outmmdevices_count = out_count;
+    update_mapping(&g_out_map, g_outmmdevices_count, &g_out_voicecom_id, g_out_startup_default);
     if(SUCCEEDED(hr)){
         g_in_mmdevices = in_mmdevices;
         g_in_map = in_map;
         g_in_voicecom_id = in_voicecom_id;
-        InterlockedExchange((LONG *)&g_inmmdevices_count, in_count);
+        g_inmmdevices_count = in_count;
+        update_mapping(&g_in_map, g_inmmdevices_count, &g_in_voicecom_id, g_in_startup_default);
     }
+    g_maps_published = TRUE;
+    LeaveCriticalSection(&g_map_lock);
 
 exit:
     if(FAILED(hr) && g_devenum){

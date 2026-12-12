@@ -1,0 +1,417 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The wave mapper selects a default device that was set while winmm enumerated the wave devices
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#define COBJMACROS
+#include <apitest.h>
+#include <windows.h>
+#include <mmdeviceapi.h>
+#include <mmsystem.h>
+#include <mmddk.h>
+
+struct endpoint
+{
+    IMMDevice IMMDevice_iface;
+    IPropertyStore IPropertyStore_iface;
+    const WCHAR *id;
+    const WCHAR *name;
+};
+
+static IMMNotificationClient *winmm_client;
+static ULONG enumerators_created;
+static const struct endpoint *opened;
+
+static struct endpoint *impl_from_device(IMMDevice *iface)
+{
+    return CONTAINING_RECORD(iface, struct endpoint, IMMDevice_iface);
+}
+
+static struct endpoint *impl_from_store(IPropertyStore *iface)
+{
+    return CONTAINING_RECORD(iface, struct endpoint, IPropertyStore_iface);
+}
+
+static HRESULT copy_string(const WCHAR *string, WCHAR **copy)
+{
+    SIZE_T size = (wcslen(string) + 1) * sizeof(WCHAR);
+
+    *copy = CoTaskMemAlloc(size);
+    if (!*copy)
+        return E_OUTOFMEMORY;
+    memcpy(*copy, string, size);
+    return S_OK;
+}
+
+static HRESULT WINAPI store_QueryInterface(IPropertyStore *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI store_AddRef(IPropertyStore *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI store_Release(IPropertyStore *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI store_GetCount(IPropertyStore *iface, DWORD *count)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_GetAt(IPropertyStore *iface, DWORD index, PROPERTYKEY *key)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_GetValue(IPropertyStore *iface, REFPROPERTYKEY key, PROPVARIANT *value)
+{
+    value->vt = VT_LPWSTR;
+    return copy_string(impl_from_store(iface)->name, &value->pwszVal);
+}
+
+static HRESULT WINAPI store_SetValue(IPropertyStore *iface, REFPROPERTYKEY key, REFPROPVARIANT value)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_Commit(IPropertyStore *iface)
+{
+    return E_NOTIMPL;
+}
+
+static IPropertyStoreVtbl store_vtbl =
+{
+    store_QueryInterface,
+    store_AddRef,
+    store_Release,
+    store_GetCount,
+    store_GetAt,
+    store_GetValue,
+    store_SetValue,
+    store_Commit,
+};
+
+static HRESULT WINAPI device_QueryInterface(IMMDevice *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI device_AddRef(IMMDevice *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI device_Release(IMMDevice *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI device_Activate(IMMDevice *iface, REFIID riid, DWORD context, PROPVARIANT *params, void **ppv)
+{
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static HRESULT WINAPI device_OpenPropertyStore(IMMDevice *iface, DWORD access, IPropertyStore **store)
+{
+    *store = &impl_from_device(iface)->IPropertyStore_iface;
+    return S_OK;
+}
+
+static HRESULT WINAPI device_GetId(IMMDevice *iface, WCHAR **id)
+{
+    return copy_string(impl_from_device(iface)->id, id);
+}
+
+static HRESULT WINAPI device_GetState(IMMDevice *iface, DWORD *state)
+{
+    *state = DEVICE_STATE_ACTIVE;
+    return S_OK;
+}
+
+static IMMDeviceVtbl device_vtbl =
+{
+    device_QueryInterface,
+    device_AddRef,
+    device_Release,
+    device_Activate,
+    device_OpenPropertyStore,
+    device_GetId,
+    device_GetState,
+};
+
+/* Indexed by EDataFlow: the first endpoint is the default until the second one replaces it */
+static struct endpoint endpoints[2][2] =
+{
+    {
+        { { &device_vtbl }, { &store_vtbl }, L"{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}", L"Output 1" },
+        { { &device_vtbl }, { &store_vtbl }, L"{0.0.0.00000000}.{00000000-0000-0000-0000-000000000002}", L"Output 2" },
+    },
+    {
+        { { &device_vtbl }, { &store_vtbl }, L"{0.0.1.00000000}.{00000000-0000-0000-0000-000000000003}", L"Input 1" },
+        { { &device_vtbl }, { &store_vtbl }, L"{0.0.1.00000000}.{00000000-0000-0000-0000-000000000004}", L"Input 2" },
+    },
+};
+
+struct collection
+{
+    IMMDeviceCollection IMMDeviceCollection_iface;
+    EDataFlow flow;
+};
+
+static HRESULT WINAPI collection_QueryInterface(IMMDeviceCollection *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI collection_AddRef(IMMDeviceCollection *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI collection_Release(IMMDeviceCollection *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI collection_GetCount(IMMDeviceCollection *iface, UINT *count)
+{
+    *count = ARRAYSIZE(endpoints[0]);
+    return S_OK;
+}
+
+static HRESULT WINAPI collection_Item(IMMDeviceCollection *iface, UINT index, IMMDevice **device)
+{
+    struct collection *collection = CONTAINING_RECORD(iface, struct collection, IMMDeviceCollection_iface);
+
+    if (index >= ARRAYSIZE(endpoints[0]))
+        return E_INVALIDARG;
+    *device = &endpoints[collection->flow][index].IMMDevice_iface;
+    return S_OK;
+}
+
+static IMMDeviceCollectionVtbl collection_vtbl =
+{
+    collection_QueryInterface,
+    collection_AddRef,
+    collection_Release,
+    collection_GetCount,
+    collection_Item,
+};
+
+static struct collection collections[2] = { { { &collection_vtbl }, eRender }, { { &collection_vtbl }, eCapture } };
+
+static HRESULT WINAPI enumerator_QueryInterface(IMMDeviceEnumerator *iface, REFIID riid, void **ppv)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IMMDeviceEnumerator))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI enumerator_AddRef(IMMDeviceEnumerator *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI enumerator_Release(IMMDeviceEnumerator *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI enumerator_EnumAudioEndpoints(IMMDeviceEnumerator *iface, EDataFlow flow, DWORD mask,
+                                                    IMMDeviceCollection **devices)
+{
+    if (flow != eRender && flow != eCapture)
+        return E_INVALIDARG;
+    *devices = &collections[flow].IMMDeviceCollection_iface;
+    return S_OK;
+}
+
+static HRESULT WINAPI enumerator_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role,
+                                                         IMMDevice **device)
+{
+    if (flow != eRender && flow != eCapture)
+        return E_INVALIDARG;
+    *device = &endpoints[flow][0].IMMDevice_iface;
+    /* winmm has already looked up the console default here, and has not published its devices yet */
+    if (role == eCommunications && winmm_client)
+        IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, flow, eConsole, endpoints[flow][1].id);
+    return S_OK;
+}
+
+static HRESULT WINAPI enumerator_GetDevice(IMMDeviceEnumerator *iface, const WCHAR *id, IMMDevice **device)
+{
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(endpoints) * ARRAYSIZE(endpoints[0]); i++)
+    {
+        const struct endpoint *endpoint = &endpoints[i / ARRAYSIZE(endpoints[0])][i % ARRAYSIZE(endpoints[0])];
+
+        if (!wcscmp(endpoint->id, id))
+            opened = endpoint;
+    }
+    *device = NULL;
+    return E_FAIL;
+}
+
+static HRESULT WINAPI enumerator_Register(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
+{
+    winmm_client = client;
+    return S_OK;
+}
+
+static HRESULT WINAPI enumerator_Unregister(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
+{
+    winmm_client = NULL;
+    return S_OK;
+}
+
+static IMMDeviceEnumeratorVtbl enumerator_vtbl =
+{
+    enumerator_QueryInterface,
+    enumerator_AddRef,
+    enumerator_Release,
+    enumerator_EnumAudioEndpoints,
+    enumerator_GetDefaultAudioEndpoint,
+    enumerator_GetDevice,
+    enumerator_Register,
+    enumerator_Unregister,
+};
+
+static IMMDeviceEnumerator enumerator = { &enumerator_vtbl };
+
+static HRESULT WINAPI factory_QueryInterface(IClassFactory *iface, REFIID riid, void **ppv)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IClassFactory))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI factory_AddRef(IClassFactory *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI factory_Release(IClassFactory *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv)
+{
+    enumerators_created++;
+    return IMMDeviceEnumerator_QueryInterface(&enumerator, riid, ppv);
+}
+
+static HRESULT WINAPI factory_LockServer(IClassFactory *iface, BOOL lock)
+{
+    return S_OK;
+}
+
+static IClassFactoryVtbl factory_vtbl =
+{
+    factory_QueryInterface,
+    factory_AddRef,
+    factory_Release,
+    factory_CreateInstance,
+    factory_LockServer,
+};
+
+static IClassFactory factory = { &factory_vtbl };
+
+static void check_default(const struct endpoint *out, const struct endpoint *in)
+{
+    DWORD voice, flags;
+    WAVEFORMATEX format = { WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0 };
+    WAVEOUTCAPSW out_caps;
+    WAVEINCAPSW in_caps;
+    HWAVEOUT wave_out;
+    HWAVEIN wave_in;
+    MMRESULT mr;
+
+    mr = waveOutGetDevCapsW(0, &out_caps, sizeof(out_caps));
+    ok(mr == MMSYSERR_NOERROR, "waveOutGetDevCaps %u\n", mr);
+    if (mr == MMSYSERR_NOERROR)
+        ok(!wcscmp(out_caps.szPname, out->name), "output 0 is %ls, expected %ls\n", out_caps.szPname, out->name);
+    mr = waveInGetDevCapsW(0, &in_caps, sizeof(in_caps));
+    ok(mr == MMSYSERR_NOERROR, "waveInGetDevCaps %u\n", mr);
+    if (mr == MMSYSERR_NOERROR)
+        ok(!wcscmp(in_caps.szPname, in->name), "input 0 is %ls, expected %ls\n", in_caps.szPname, in->name);
+
+    /* The default device for communications never changes */
+    voice = 0xdeadbeef;
+    mr = waveOutMessage((HWAVEOUT)(UINT_PTR)WAVE_MAPPER, DRVM_MAPPER_CONSOLEVOICECOM_GET, (DWORD_PTR)&voice, (DWORD_PTR)&flags);
+    ok(mr == MMSYSERR_NOERROR && voice == (out == &endpoints[eRender][0] ? 0 : 1), "voice output %u, device %ld\n", mr, (LONG)voice);
+    voice = 0xdeadbeef;
+    mr = waveInMessage((HWAVEIN)(UINT_PTR)WAVE_MAPPER, DRVM_MAPPER_CONSOLEVOICECOM_GET, (DWORD_PTR)&voice, (DWORD_PTR)&flags);
+    ok(mr == MMSYSERR_NOERROR && voice == (in == &endpoints[eCapture][0] ? 0 : 1), "voice input %u, device %ld\n", mr, (LONG)voice);
+
+    opened = NULL;
+    mr = waveOutOpen(&wave_out, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+    ok(mr == MMSYSERR_NODRIVER, "waveOutOpen %u\n", mr);
+    ok(opened == out, "WAVE_MAPPER selected %ls, expected %ls\n", opened ? opened->name : L"no output", out->name);
+    opened = NULL;
+    mr = waveInOpen(&wave_in, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+    ok(mr == MMSYSERR_NODRIVER, "waveInOpen %u\n", mr);
+    ok(opened == in, "WAVE_MAPPER selected %ls, expected %ls\n", opened ? opened->name : L"no input", in->name);
+}
+
+START_TEST(startupdefault)
+{
+    DWORD cookie;
+    HRESULT hr;
+    UINT count;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx %08lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoRegisterClassObject(&CLSID_MMDeviceEnumerator, (IUnknown *)&factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE,
+                               &cookie);
+    ok(hr == S_OK, "CoRegisterClassObject %08lx\n", hr);
+    if (FAILED(hr))
+    {
+        CoUninitialize();
+        return;
+    }
+
+    count = waveOutGetNumDevs();
+    if (!enumerators_created)
+    {
+        skip("winmm does not create its device enumerator through COM in this process\n");
+    }
+    else
+    {
+        ok(count == 2, "waveOutGetNumDevs %u\n", count);
+        ok(waveInGetNumDevs() == 2, "waveInGetNumDevs %u\n", waveInGetNumDevs());
+        ok(winmm_client != NULL, "winmm registered no notification client\n");
+        if (count == 2 && winmm_client)
+        {
+            check_default(&endpoints[eRender][1], &endpoints[eCapture][1]);
+            IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eRender, eConsole, endpoints[eRender][0].id);
+            IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eCapture, eConsole, endpoints[eCapture][0].id);
+            check_default(&endpoints[eRender][0], &endpoints[eCapture][0]);
+        }
+    }
+
+    CoRevokeClassObject(cookie);
+    CoUninitialize();
+}
