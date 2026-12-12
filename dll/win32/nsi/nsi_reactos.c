@@ -1727,6 +1727,22 @@ DWORD nsi_reactos_get_parameter(struct nsi_get_parameter_ex *params)
         memcpy(params->data, (BYTE *)&luid + params->data_offset, params->data_size);
         return ERROR_SUCCESS;
     }
+    if (module_equal(params->module, &NPI_MS_NDIS_MODULEID) && params->table == NSI_NDIS_IFINFO_TABLE &&
+        params->param_type == NSI_PARAM_TYPE_STATIC &&
+        (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index)) < sizeof(UINT) &&
+        params->data_size <= sizeof(UINT) - (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index)))
+    {
+        UINT start = (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index));
+        const NET_LUID *key = params->key;
+        UINT index = key->Info.NetLuidIndex;
+        MIB_IFROW row;
+
+        memset(&row, 0, sizeof(row));
+        if (getInterfaceEntryByIndex(index, &row) || make_luid(index, row.dwType).Value != key->Value)
+            return ERROR_FILE_NOT_FOUND;
+        memcpy(params->data, (BYTE *)&index + start, params->data_size);
+        return ERROR_SUCCESS;
+    }
     if (!(block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size))) return ERROR_OUTOFMEMORY;
     memset(&get, 0, sizeof(get));
     get.module = params->module;
