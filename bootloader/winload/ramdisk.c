@@ -927,10 +927,11 @@ OslBuildRamdisk(
 
         File.Size = FileSize;
         OslTrace("RAM disk: %ls is %lu bytes", Path, FileSize);
-        if (File.Memory)
-            HaveMedium = FALSE;
-        else if (!HaveMedium || !RdLoadIsoFile(&Medium, Descriptor, Path, &File))
+        if (!File.Memory &&
+            (!HaveMedium || !RdLoadIsoFile(&Medium, Descriptor, Path, &File)))
+        {
             File.Size = 0;
+        }
     }
 
     if (Path[0] == UNICODE_NULL && !HaveMedium && DkOpenBcdDevice(&Parent, Device))
