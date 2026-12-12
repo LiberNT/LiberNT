@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Opening a wave device returns when it is the first winmm call of the process
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include <apitest.h>
@@ -39,6 +39,7 @@ START_TEST(openfirst)
     int argc = winetest_get_mainargs(&argv);
     STARTUPINFOA si = { sizeof(si) };
     PROCESS_INFORMATION pi;
+    BOOL started;
     UINT i;
 
     if (argc >= 3)
@@ -50,7 +51,10 @@ START_TEST(openfirst)
     for (i = 0; i < 2; i++)
     {
         sprintf(cmd, "\"%s\" openfirst %s", argv[0], i ? "in" : "out");
-        ok(CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "CreateProcess %lu\n", GetLastError());
+        started = CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+        ok(started, "CreateProcess %lu\n", GetLastError());
+        if (!started)
+            continue;
         winetest_wait_child_process(pi.hProcess);
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hProcess);
