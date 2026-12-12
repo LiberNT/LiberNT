@@ -386,6 +386,7 @@ PspExitProcess(
     }
 
     ObKillProcess(Process);
+    ExpWnfExitProcess(Process);
 
     if (Process->DebugPort != NULL) DbgkExitProcess(Process->ExitStatus);
 
