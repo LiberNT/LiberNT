@@ -8,26 +8,25 @@
 #include <apitest.h>
 #include <errno.h>
 #include <float.h>
-#include <string.h>
 
-static double Bits(unsigned long long Value)
+typedef union
 {
-    double Result;
-    memcpy(&Result, &Value, sizeof(Result));
-    return Result;
-}
+    unsigned long long Bits;
+    double Value;
+} FPCLASS_DOUBLE;
 
 static void CheckPredicate(const char *Label, unsigned long long Value,
                            int ExpectedFinite, int ExpectedNan)
 {
-    double Input = Bits(Value);
+    FPCLASS_DOUBLE Input;
     int Finite;
     int Nan;
     int Error;
 
+    Input.Bits = Value;
     errno = 7;
-    Finite = _finite(Input);
-    Nan = _isnan(Input);
+    Finite = _finite(Input.Value);
+    Nan = _isnan(Input.Value);
     Error = errno;
     ok(Finite == ExpectedFinite, "%s finite %d expected %d\n", Label, Finite, ExpectedFinite);
     ok(Nan == ExpectedNan, "%s isnan %d expected %d\n", Label, Nan, ExpectedNan);
