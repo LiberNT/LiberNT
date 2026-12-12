@@ -80,12 +80,14 @@ static void CheckResult(const char *Name,
                         int Error)
 {
     size_t Length = strlen(Expected);
+    int TerminatorMatches = Buffer[Length] == 0;
+    int StringMatches = TerminatorMatches && memcmp(Buffer, Expected, Length) == 0;
 
-    ok(Result == Buffer && strcmp(Buffer, Expected) == 0 && Error == 7 &&
-       Buffer[Length] == 0 && (unsigned char)Buffer[Length + 1] == 0x55,
-       "%s: expected same/<%s>/7, got %s/<%s>/%d, tail %02x %02x\n",
+    ok(Result == Buffer && StringMatches && Error == 7 &&
+       (unsigned char)Buffer[Length + 1] == 0x55,
+       "%s: expected same/<%s>/7, got %s/<%.*s>/%d, tail %02x %02x\n",
        Name, Expected, Result == Buffer ? "same" : Result ? "other" : "null",
-       Result ? Buffer : "(null)", Error, (unsigned char)Buffer[Length],
+       (int)Length, Buffer, Error, (unsigned char)Buffer[Length],
        (unsigned char)Buffer[Length + 1]);
 }
 

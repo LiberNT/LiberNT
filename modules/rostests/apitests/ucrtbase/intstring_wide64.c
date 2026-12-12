@@ -58,9 +58,24 @@ static void CheckResult(const char *Name,
                         int Error)
 {
     size_t Length = wcslen(Expected);
+    int TerminatorMatches = Buffer[Length] == 0;
+    int StringMatches = TerminatorMatches;
+    size_t Index;
 
-    ok(Result == Buffer && wcscmp(Buffer, Expected) == 0 && Error == 7 &&
-       Buffer[Length] == 0 && (unsigned int)Buffer[Length + 1] == 0x5555,
+    if (TerminatorMatches)
+    {
+        for (Index = 0; Index < Length; ++Index)
+        {
+            if (Buffer[Index] != Expected[Index])
+            {
+                StringMatches = 0;
+                break;
+            }
+        }
+    }
+
+    ok(Result == Buffer && StringMatches && Error == 7 &&
+       (unsigned int)Buffer[Length + 1] == 0x5555,
        "%s: expected same wide result/7, got %s/%d, tail %04x %04x\n",
        Name, Result == Buffer ? "same" : Result ? "other" : "null", Error,
        (unsigned int)Buffer[Length], (unsigned int)Buffer[Length + 1]);
