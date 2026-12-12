@@ -250,7 +250,7 @@ static void TestWideLocaleOutput(_locale_t CLocale, _locale_t German)
 
 static void TestNarrowStreamOutput(_locale_t German)
 {
-    FILE *Stream;
+    FILE *Stream = NULL;
     char Buffer[16];
     size_t Size;
     long Position;
@@ -267,15 +267,19 @@ static void TestNarrowStreamOutput(_locale_t German)
     Stream = fopen(Path, "wb+");
     ok(Stream != NULL, "failed to open the locale vfprintf_s stream\n");
     if (!Stream)
-        return;
+        goto Cleanup;
 
     ResetState();
     Result = CallVfprintfSL(Stream, "%d|%.1f", German, 7, 12.5);
     Position = ftell(Stream);
     SavedErrno = errno;
     CloseResult = fclose(Stream);
+    Stream = NULL;
     if (CloseResult != 0)
+    {
         ok(0, "locale formatted output fixture close failed\n");
+        goto Cleanup;
+    }
     ok(Result == 6, "locale vfprintf_s returned %d, expected 6\n", Result);
     ok(SavedErrno == 7, "locale vfprintf_s errno is %d, expected 7\n", SavedErrno);
     ok(HandlerCalls == 0, "locale vfprintf_s invoked the handler %u times\n", HandlerCalls);
@@ -288,15 +292,20 @@ static void TestNarrowStreamOutput(_locale_t German)
     {
         Size = fread(Buffer, 1, sizeof(Buffer), Stream);
         fclose(Stream);
+        Stream = NULL;
         ok(Size == 6, "locale vfprintf_s byte read length is %lu, expected 6\n", (unsigned long)Size);
         ok(memcmp(Buffer, "7|12,5", 6) == 0, "locale vfprintf_s wrote incorrect bytes\n");
     }
+
+Cleanup:
+    if (Stream)
+        fclose(Stream);
     _unlink(Path);
 }
 
 static void TestWideStreamOutput(_locale_t German)
 {
-    FILE *Stream;
+    FILE *Stream = NULL;
     unsigned char Buffer[24];
     static const unsigned char Expected[] =
     {
@@ -317,15 +326,19 @@ static void TestWideStreamOutput(_locale_t German)
     Stream = fopen(Path, "wb+");
     ok(Stream != NULL, "failed to open the locale vfwprintf_s stream\n");
     if (!Stream)
-        return;
+        goto Cleanup;
 
     ResetState();
     Result = CallVfwprintfSL(Stream, L"%d|%.1f", German, 7, 12.5);
     Position = ftell(Stream);
     SavedErrno = errno;
     CloseResult = fclose(Stream);
+    Stream = NULL;
     if (CloseResult != 0)
+    {
         ok(0, "locale formatted output fixture close failed\n");
+        goto Cleanup;
+    }
     ok(Result == 6, "locale vfwprintf_s returned %d, expected 6\n", Result);
     ok(SavedErrno == 7, "locale vfwprintf_s errno is %d, expected 7\n", SavedErrno);
     ok(HandlerCalls == 0, "locale vfwprintf_s invoked the handler %u times\n", HandlerCalls);
@@ -338,10 +351,15 @@ static void TestWideStreamOutput(_locale_t German)
     {
         Size = fread(Buffer, 1, sizeof(Buffer), Stream);
         fclose(Stream);
+        Stream = NULL;
         ok(Size == sizeof(Expected), "locale vfwprintf_s byte read length is %lu, expected %lu\n",
            (unsigned long)Size, (unsigned long)sizeof(Expected));
         ok(memcmp(Buffer, Expected, sizeof(Expected)) == 0, "locale vfwprintf_s wrote incorrect bytes\n");
     }
+
+Cleanup:
+    if (Stream)
+        fclose(Stream);
     _unlink(Path);
 }
 
