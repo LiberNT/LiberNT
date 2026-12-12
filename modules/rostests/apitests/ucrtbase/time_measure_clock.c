@@ -47,11 +47,11 @@ START_TEST(time_measure_clock)
     ok(Second != (clock_t)-1, "clock second %ld\n", (long)Second);
     ok(Second >= First, "clock order %ld then %ld\n", (long)First, (long)Second);
 
-    ReferenceBefore = GetTickCount64();
     BeforeSleep = clock();
+    ReferenceBefore = GetTickCount64();
     Sleep(50);
-    AfterSleep = clock();
     ReferenceAfter = GetTickCount64();
+    AfterSleep = clock();
     SleepDelta = (long)(AfterSleep - BeforeSleep);
     ReferenceDelta = ReferenceAfter - ReferenceBefore;
     if (SleepDelta < 0)
@@ -63,6 +63,8 @@ START_TEST(time_measure_clock)
     ok(AfterSleep != (clock_t)-1, "clock after sleep %ld\n", (long)AfterSleep);
     ok(AfterSleep >= BeforeSleep, "clock sleep order %ld then %ld\n", (long)BeforeSleep, (long)AfterSleep);
     ok(ReferenceDelta != 0, "clock monotonic sleep delta %llu\n", ReferenceDelta);
+    ok(SleepDelta > 0 && (unsigned long long)SleepDelta * 2 >= ReferenceDelta,
+       "clock sleep advancement %ld/%llu\n", SleepDelta, ReferenceDelta);
     ok(ClockReferenceDelta <= 250, "clock/reference sleep delta %ld/%llu\n", SleepDelta, ReferenceDelta);
 
     BusyWork();

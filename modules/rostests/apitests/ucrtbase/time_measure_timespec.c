@@ -68,8 +68,7 @@ START_TEST(time_measure_timespec)
     ok(Result == TIME_UTC, "ts32 utc result %d\n", Result);
     ok(Error == 7, "ts32 utc errno %d\n", Error);
     ok(Ts32.tv_sec > 0, "ts32 utc sec %ld\n", (long)Ts32.tv_sec);
-    ok(TimeMeasureMillisecondsInBracket(Milliseconds32, &Bracket),
-       "ts32 utc outside reference bracket %llu\n", Milliseconds32);
+    TimeMeasureCheckMilliseconds(Milliseconds32, &Bracket, "ts32 utc");
     ok(Ts32.tv_nsec >= 0 && Ts32.tv_nsec < 1000000000, "ts32 utc nsec %ld\n", Ts32.tv_nsec);
 
     Ts64.tv_sec = 0;
@@ -83,8 +82,7 @@ START_TEST(time_measure_timespec)
     ok(Result == TIME_UTC, "ts64 utc result %d\n", Result);
     ok(Error == 7, "ts64 utc errno %d\n", Error);
     ok(Ts64.tv_sec > 0, "ts64 utc sec %lld\n", (long long)Ts64.tv_sec);
-    ok(TimeMeasureMillisecondsInBracket(Milliseconds64, &Bracket),
-       "ts64 utc outside reference bracket %llu\n", Milliseconds64);
+    TimeMeasureCheckMilliseconds(Milliseconds64, &Bracket, "ts64 utc");
     ok(Ts64.tv_nsec >= 0 && Ts64.tv_nsec < 1000000000, "ts64 utc nsec %ld\n", Ts64.tv_nsec);
 
     CheckInvalidBase32(0);
