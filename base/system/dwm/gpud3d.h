@@ -20,6 +20,7 @@ BOOL DwmD3dPrepare(void);
 BOOL DwmD3dPreparing(void);
 BOOL DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
+BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
 BOOL DwmD3dResize(LONG Width, LONG Height);

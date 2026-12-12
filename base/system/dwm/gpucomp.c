@@ -1534,6 +1534,16 @@ DwmGpuComposeWindow(const DWM_WIN *Window, const BYTE *Pixels,
     return Result;
 }
 
+BOOL
+DwmGpuComposeVisualTree(const DWM_WIN *Window, BOOL Topmost,
+                        LONG OriginX, LONG OriginY)
+{
+    /* TODO: the CPU compositor draws no DirectComposition content */
+    if (!DwmD3dIsActive())
+        return TRUE;
+    return DwmD3dVisualTree(Window, Topmost, OriginX, OriginY);
+}
+
 static BOOL
 DwmGpuComposeEndMeasured(void)
 {
