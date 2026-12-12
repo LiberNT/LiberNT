@@ -343,7 +343,7 @@ LdrpInitializeApplicationVerifierPackage(IN HANDLE KeyHandle,
                                          IN BOOLEAN ReadAdvancedOptions);
 
 NTSTATUS NTAPI
-AVrfInitializeVerifier(VOID);
+AVrfInitializeVerifier(BOOLEAN InitializeProviders);
 
 VOID NTAPI
 AVrfDllLoadNotification(IN PLDR_DATA_TABLE_ENTRY LdrEntry);

@@ -15,6 +15,7 @@
 
 extern PLDR_DATA_TABLE_ENTRY LdrpImageEntry;
 extern RTL_VERIFIER_HEAP_TABLE RtlpVerifierHeapTable;
+extern IMAGE_DOS_HEADER __ImageBase;
 
 VOID NTAPI AVrfInternalHeapFreeNotification(PVOID AllocationBase, SIZE_T AllocationSize);
 
@@ -31,6 +32,11 @@ LIST_ENTRY AVrfpVerifierProvidersList;
    heap exists, so everything involved in loading it is static storage. */
 static PVOID AVrfpEngineBase;
 static BOOLEAN AVrfpEngineLoaded;
+static BOOLEAN AVrfpEngineModuleRegistered;
+static const WCHAR AVrfpEngineFileName[] = L"\\SystemRoot\\System32\\verifier.dll";
+static const WCHAR AVrfpEngineFileNameWow64[] = L"\\SystemRoot\\SysWOW64\\verifier.dll";
+static const WCHAR AVrfpEngineSystem32Tail[] = L"\\System32\\verifier.dll";
+static const WCHAR AVrfpEngineSysWow64Tail[] = L"\\SysWOW64\\verifier.dll";
 PULONG RtlpVerifierPageHeapFlags;
 PRTL_VERIFIER_PROVIDER_DESCRIPTOR AVrfpEngineProviderDescriptor;
 
@@ -244,7 +250,6 @@ NTSTATUS
 NTAPI
 AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
 {
-    static const WCHAR EngineFileName[] = L"\\SystemRoot\\System32\\verifier.dll";
     UNICODE_STRING EnginePath;
     OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK IoStatusBlock;
@@ -252,16 +257,19 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
     NTSTATUS Status;
     PVOID ViewBase = NULL;
     SIZE_T ViewSize = 0;
-    PIMAGE_NT_HEADERS NtHeaders;
+    PIMAGE_NT_HEADERS NtHeaders, NtDllHeaders;
     RTL_VERIFIER_HELPER_TABLE HelperTable;
     PRTL_VERIFIER_HELPER_TABLE HelperTablePointer;
     PDLL_INIT_ROUTINE EntryPoint;
+    PCWSTR EngineFileName;
     BOOLEAN Initialized = FALSE;
 
     if (AVrfpEngineLoaded)
         return STATUS_SUCCESS;
 
     /* Open, create the section and map the engine manually */
+    EngineFileName = (sizeof(PVOID) == sizeof(ULONG) && NtCurrentTeb()->WowTebOffset) ?
+                     AVrfpEngineFileNameWow64 : AVrfpEngineFileName;
     RtlInitUnicodeString(&EnginePath, EngineFileName);
     InitializeObjectAttributes(&ObjectAttributes,
                                &EnginePath,
@@ -313,8 +321,17 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
     }
 
     NtHeaders = RtlImageNtHeader(ViewBase);
-    if (!NtHeaders)
+    NtDllHeaders = RtlImageNtHeader((PVOID)&__ImageBase);
+    if (!NtHeaders || !NtDllHeaders ||
+        NtHeaders->FileHeader.Machine != NtDllHeaders->FileHeader.Machine ||
+        NtHeaders->OptionalHeader.Magic != NtDllHeaders->OptionalHeader.Magic)
     {
+        DPRINT1("AVRF: %wZ has the wrong image type for this process (machine %04x/%04x, magic %04x/%04x)\n",
+                &EnginePath,
+                NtHeaders ? NtHeaders->FileHeader.Machine : 0,
+                NtDllHeaders ? NtDllHeaders->FileHeader.Machine : 0,
+                NtHeaders ? NtHeaders->OptionalHeader.Magic : 0,
+                NtDllHeaders ? NtDllHeaders->OptionalHeader.Magic : 0);
         Status = STATUS_INVALID_IMAGE_FORMAT;
         goto Failure;
     }
@@ -324,22 +341,28 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
     {
         ULONG RelocateStatus;
 
+        Status = LdrpSetProtection(ViewBase, FALSE);
+        if (!NT_SUCCESS(Status))
+            goto Failure;
+
         RelocateStatus = LdrRelocateImageWithBias(ViewBase,
                                                   0,
                                                   NULL,
                                                   STATUS_SUCCESS,
                                                   STATUS_IMAGE_NOT_AT_BASE,
                                                   STATUS_INVALID_IMAGE_FORMAT);
-        if (RelocateStatus != STATUS_SUCCESS)
+        Status = LdrpSetProtection(ViewBase, TRUE);
+        if (NT_SUCCESS(Status) && RelocateStatus != STATUS_SUCCESS)
         {
             DPRINT1("AVRF: unable to relocate verifier.dll, status 0x%lx\n", RelocateStatus);
             Status = STATUS_INVALID_IMAGE_FORMAT;
-            goto Failure;
         }
+        if (!NT_SUCCESS(Status))
+            goto Failure;
     }
 
     /* Resolve its imports against this ntdll instance only */
-    Status = AVrfpSnapEngineImports(ViewBase, NtDllBase);
+    Status = AVrfpSnapEngineImports(ViewBase, &__ImageBase);
     if (!NT_SUCCESS(Status))
         goto Failure;
 
@@ -349,8 +372,9 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
     HelperTable.Length = sizeof(HelperTable);
     HelperTable.AvrfInternalHeapFreeNotification = AVrfInternalHeapFreeNotification;
     HelperTable.ImagePathName = ImagePathName;
+    HelperTable.RtlQueryImageFileExecutionOptions = (PVOID)LdrQueryImageFileExecutionOptionsEx;
     HelperTable.ImageFileOptionsKey = KeyHandle;
-    HelperTable.NtdllBase = NtDllBase;
+    HelperTable.NtdllBase = &__ImageBase;
     HelperTablePointer = &HelperTable;
 
     /* Initialize the engine */
@@ -398,8 +422,6 @@ AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
     AVrfpEngineBase = ViewBase;
     AVrfpEngineLoaded = TRUE;
     RtlpPageHeapEnabled = TRUE;
-    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
-        NtCurrentPeb()->NtGlobalFlag |= FLG_HEAP_PAGE_ALLOCS;
 
     DPRINT("AVRF: verifier engine loaded at %p\n", ViewBase);
     return STATUS_SUCCESS;
@@ -450,7 +472,7 @@ AVrfReadIFEO(HANDLE KeyHandle)
                                         &AVrfpVerifierFlags,
                                         sizeof(AVrfpVerifierFlags),
                                         NULL);
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) || !AVrfpVerifierFlags)
         AVrfpVerifierFlags = RTL_VRF_FLG_HANDLE_CHECKS | RTL_VRF_FLG_FAST_FILL_HEAP | RTL_VRF_FLG_LOCK_CHECKS;
 
     Status = LdrQueryImageFileKeyOption(KeyHandle,
@@ -643,13 +665,28 @@ AVrfpSnapDllImports(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
 }
 
 
+static
+BOOLEAN
+AVrfpImageBitnessMatches(PVOID DllBase)
+{
+    PIMAGE_NT_HEADERS NtHeaders = RtlImageNtHeader(DllBase);
+
+    if (!NtHeaders)
+        return FALSE;
+
+    if (sizeof(PVOID) == sizeof(ULONG))
+        return NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC;
+
+    return NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+}
+
 VOID
 AvrfpResolveThunks(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
 {
     PLIST_ENTRY Entry;
     PVERIFIER_PROVIDER Provider;
 
-    if (!AVrfpInitialized)
+    if (!AVrfpInitialized || !AVrfpImageBitnessMatches(LdrEntry->DllBase))
         return;
 
     for (Entry = AVrfpVerifierProvidersList.Flink; Entry != &AVrfpVerifierProvidersList; Entry = Entry->Flink)
@@ -977,7 +1014,7 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
                  &Provider->DllName,
                  Status,
                  &DllPath);
-        return Status;
+        return STATUS_DLL_INIT_FAILED;
     }
 
     /* Prevent someone funny from specifying his own application as provider */
@@ -1085,37 +1122,58 @@ static
 NTSTATUS
 AVrfpRegisterEngineModule(VOID)
 {
-    static const WCHAR EngineFullPath[] = L"\\SystemRoot\\System32\\verifier.dll";
     PLDR_DATA_TABLE_ENTRY LdrEntry;
     PIMAGE_NT_HEADERS NtHeaders;
-    UNICODE_STRING FullName;
+    UNICODE_STRING FullName, SystemRoot;
+    PCWSTR SystemDirectoryTail;
+    ULONG SystemDirectoryTailBytes, FullNameBytes;
     PWCHAR NameBuffer;
 
     if (!AVrfpEngineLoaded)
         return STATUS_DLL_NOT_FOUND;
 
-    /* Already registered? */
-    if (AVrfpIsVerifierProviderDll(AVrfpEngineBase))
+    if (AVrfpEngineModuleRegistered)
         return STATUS_SUCCESS;
 
-    LdrEntry = LdrpAllocateDataTableEntry(AVrfpEngineBase);
-    if (!LdrEntry)
-        return STATUS_NO_MEMORY;
+    RtlInitUnicodeString(&SystemRoot, SharedUserData->NtSystemRoot);
+    if (sizeof(PVOID) == sizeof(ULONG) && NtCurrentTeb()->WowTebOffset)
+    {
+        SystemDirectoryTail = AVrfpEngineSysWow64Tail;
+        SystemDirectoryTailBytes = sizeof(AVrfpEngineSysWow64Tail) - sizeof(WCHAR);
+    }
+    else
+    {
+        SystemDirectoryTail = AVrfpEngineSystem32Tail;
+        SystemDirectoryTailBytes = sizeof(AVrfpEngineSystem32Tail) - sizeof(WCHAR);
+    }
+    FullNameBytes = SystemRoot.Length + SystemDirectoryTailBytes + sizeof(WCHAR);
+    ASSERT(SystemRoot.Length != 0);
+    ASSERT(FullNameBytes <= UNICODE_STRING_MAX_CHARS * sizeof(WCHAR));
 
     /* Copy the full name into the loader heap */
-    NameBuffer = RtlAllocateHeap(RtlGetProcessHeap(),
+    NameBuffer = RtlAllocateHeap(LdrpHeap,
                                  HEAP_ZERO_MEMORY,
-                                 sizeof(EngineFullPath));
+                                 FullNameBytes);
     if (!NameBuffer)
         return STATUS_NO_MEMORY;
 
-    RtlCopyMemory(NameBuffer, EngineFullPath, sizeof(EngineFullPath));
+    LdrEntry = LdrpAllocateDataTableEntry(AVrfpEngineBase);
+    if (!LdrEntry)
+    {
+        RtlFreeHeap(LdrpHeap, 0, NameBuffer);
+        return STATUS_NO_MEMORY;
+    }
+
+    RtlCopyMemory(NameBuffer, SystemRoot.Buffer, SystemRoot.Length);
+    RtlCopyMemory((PBYTE)NameBuffer + SystemRoot.Length,
+                  SystemDirectoryTail,
+                  SystemDirectoryTailBytes);
     FullName.Buffer = NameBuffer;
-    FullName.Length = sizeof(EngineFullPath) - sizeof(WCHAR);
-    FullName.MaximumLength = sizeof(EngineFullPath);
+    FullName.Length = (USHORT)(FullNameBytes - sizeof(WCHAR));
+    FullName.MaximumLength = (USHORT)FullNameBytes;
 
     LdrEntry->FullDllName = FullName;
-    LdrEntry->BaseDllName.Buffer = NameBuffer + (sizeof(EngineFullPath) / sizeof(WCHAR)) -
+    LdrEntry->BaseDllName.Buffer = NameBuffer + (FullNameBytes / sizeof(WCHAR)) -
                                    (sizeof(L"verifier.dll") / sizeof(WCHAR));
     LdrEntry->BaseDllName.Length = sizeof(L"verifier.dll") - sizeof(WCHAR);
     LdrEntry->BaseDllName.MaximumLength = sizeof(L"verifier.dll");
@@ -1129,13 +1187,14 @@ AVrfpRegisterEngineModule(VOID)
     LdrpMarkInitializationScheduled(LdrEntry);
 
     LdrpInsertMemoryTableEntry(LdrEntry);
+    AVrfpEngineModuleRegistered = TRUE;
 
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 NTAPI
-AVrfInitializeVerifier(VOID)
+AVrfInitializeVerifier(BOOLEAN InitializeProviders)
 {
     NTSTATUS Status;
     PVERIFIER_PROVIDER Provider;
@@ -1154,13 +1213,26 @@ AVrfInitializeVerifier(VOID)
     /* Make the engine visible to module enumeration */
     AVrfpRegisterEngineModule();
 
+    if (!AVrfpEngineLoaded)
+    {
+        DbgPrint("AVRF: the verifier engine is not loaded, application verifier unavailable\n");
+        return STATUS_DLL_NOT_FOUND;
+    }
+
+    if (!InitializeProviders)
+        return STATUS_SUCCESS;
+
+
+    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+        NtCurrentPeb()->NtGlobalFlag |= FLG_HEAP_PAGE_ALLOCS;
+
     /* The first provider is the verifier engine itself. It was mini-loaded
        before the process heap existed and is not part of the loader lists,
        so it is registered from the objects it published through the helper
        table instead of being loaded and initialized as a normal provider. */
-    if (!AVrfpEngineLoaded || !AVrfpEngineProviderDescriptor)
+    if (!AVrfpEngineProviderDescriptor)
     {
-        DbgPrint("AVRF: the verifier engine is not loaded, application verifier unavailable\n");
+        DbgPrint("AVRF: the verifier engine did not publish a provider descriptor\n");
         return STATUS_DLL_NOT_FOUND;
     }
 
@@ -1228,6 +1300,7 @@ AVrfInitializeVerifier(VOID)
         {
             RemoveEntryList(&Provider->ListEntry);
             RtlFreeHeap(RtlGetProcessHeap(), 0, Provider);
+            break;
         }
     }
 

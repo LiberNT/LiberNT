@@ -2043,7 +2043,7 @@ NTAPI
 LdrpInitializeExecutionOptions(PUNICODE_STRING ImagePathName, PPEB Peb, PHANDLE OptionsKey)
 {
     NTSTATUS Status;
-    HANDLE KeyHandle;
+    HANDLE KeyHandle = NULL;
     ULONG ExecuteOptions, MinimumStackCommit = 0, GlobalFlag;
 
     /* Return error if we were not provided a pointer where to save the options key handle */
@@ -3261,6 +3261,18 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         LdrpLdrDatabaseIsSetup = TRUE;
         RtlpInitializeActCtx(&OldShimData);
         RtlpInitializeThreadPooling();
+
+        if (Peb->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS))
+        {
+            Status = AVrfInitializeVerifier((Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER) != 0);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("LDR: AVrfInitializeVerifier failed (ntstatus 0x%x)\n", Status);
+                if (OptionsKey) NtClose(OptionsKey);
+                return Status;
+            }
+        }
+
         Status = LdrpInitializeWow64(Context);
         if (OptionsKey) NtClose(OptionsKey);
         if (NT_SUCCESS(Status) && Peb->BeingDebugged) LdrpDoDebuggerBreak();
@@ -3268,12 +3280,9 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 #endif
 
-    /* Check if the Application Verifier was enabled. The engine is also
-       mini-loaded for the global page heap bit alone, and it initializes
-       its providers in both cases. */
     if (Peb->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS))
     {
-        Status = AVrfInitializeVerifier();
+        Status = AVrfInitializeVerifier((Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER) != 0);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("LDR: AVrfInitializeVerifier failed (ntstatus 0x%x)\n", Status);
