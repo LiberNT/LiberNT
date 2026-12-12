@@ -85,6 +85,9 @@ def run(tool, directory):
     filler = read_file("filler.bin")
     if not megabyte:
         raise RuntimeError("No successful append before the volume-full condition")
+    expected_filler_size = megabyte * chunk_size
+    if len(filler) != expected_filler_size:
+        raise RuntimeError(f"Filler size after the refused append is {len(filler)}, expected {expected_filler_size}")
     for index in range(megabyte):
         if filler[index * chunk_size:(index + 1) * chunk_size] != chunk(index):
             raise RuntimeError(f"Acknowledged chunk {index} changed after the later write failed")
