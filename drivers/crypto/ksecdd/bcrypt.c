@@ -700,7 +700,7 @@ BCryptOpenAlgorithmProvider(
     if (Implementation != NULL &&
         !KsecEqualWideString(Implementation, MS_PRIMITIVE_PROVIDER))
         return STATUS_NOT_SUPPORTED;
-    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG))
+    if (Flags & ~(BCRYPT_PROV_DISPATCH | BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG))
         return STATUS_NOT_SUPPORTED;
 
     Id = KsecAlgorithmIdFromName(AlgorithmId);
