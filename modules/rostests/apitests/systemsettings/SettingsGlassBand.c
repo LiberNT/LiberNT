@@ -73,7 +73,7 @@ START_TEST(SettingsGlassBand)
     ok(Window != NULL, "The Settings window is missing\n");
     if (Window)
     {
-        ULONG_PTR Key = (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR);
+        UINT_PTR Key = (UINT_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR);
         RECT Client;
         POINT Probe;
         COLORREF Surface, Screen;
@@ -108,7 +108,7 @@ START_TEST(SettingsGlassBand)
                "The Settings navigation list is missing\n");
             ok(!Tree || SendMessageW(Tree, TVM_GETBKCOLOR, 0, 0) == RGB(0, 0, 0),
                "The navigation list erases with 0x%06Ix instead of black on the glass sidebar\n",
-               Tree ? (ULONG_PTR)SendMessageW(Tree, TVM_GETBKCOLOR, 0, 0) : 0);
+               Tree ? (UINT_PTR)SendMessageW(Tree, TVM_GETBKCOLOR, 0, 0) : 0);
             if (Tree && Row > 0 && TreeClient.bottom > 2 * Row)
             {
                 Item.x = TreeClient.right - MulDiv(3, GetDpiForWindow(Window), 96);
