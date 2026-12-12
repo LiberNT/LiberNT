@@ -945,7 +945,7 @@ private:
 
                     SchemeHighlight(Draw->nmcd.uItemState, &Fill, &Ink);
                 }
-                if (Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
+                if (Amount && IsAppThemed() && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
                     RoundTreeHighlight(Draw->nmcd.hdc, Draw->nmcd.rc, Fill, TreeBackColor());
                 for (Position = m_Events.GetHeadPosition(); Position;)
                 {
