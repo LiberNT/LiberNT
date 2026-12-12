@@ -61,9 +61,7 @@ IKsDevice_fnRelease(
 {
     PKSIDEVICE_HEADER This = (PKSIDEVICE_HEADER)CONTAINING_RECORD(iface, KSIDEVICE_HEADER, BasicHeader.OuterUnknown);
 
-    InterlockedDecrement(&This->ref);
-
-    return This->ref;
+    return InterlockedDecrement(&This->ref);
 }
 
 
