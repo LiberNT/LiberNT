@@ -207,8 +207,11 @@ Apply these rules equally to new code, features and bug fixes.
   cppcheck --project=/tmp/compdb.json --file-filter='*/ntos/alpc/alpcport.c' \
       -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
       '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
+      --library=sdk/tools/cppcheck/libernt.cfg --addon=sdk/tools/cppcheck/libernt_checks.py \
       --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet
   ```
+
+  `sdk/tools/cppcheck/cppcheck-libernt.sh [build-dir] file...` runs the same invocation for a list of changed files.
 
   Read only the findings in the changed files, and treat each one as a claim to verify in the source. A confirmed defect is a bug found on the way and is fixed under "Fixing bugs"; a false positive stays as it is, without a suppression.
 
