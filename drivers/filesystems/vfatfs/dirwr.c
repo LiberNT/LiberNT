@@ -1042,9 +1042,12 @@ FATDelEntry(
     {
         while (CurrentCluster && CurrentCluster != 0xffffffff)
         {
-            GetNextCluster(DeviceExt, CurrentCluster, &NextCluster);
-            /* FIXME: check status */
+            Status = GetNextCluster(DeviceExt, CurrentCluster, &NextCluster);
             WriteCluster(DeviceExt, CurrentCluster, 0);
+            if (!NT_SUCCESS(Status))
+            {
+                break;
+            }
             CurrentCluster = NextCluster;
         }
 
@@ -1121,9 +1124,12 @@ FATXDelEntry(
     {
         while (CurrentCluster && CurrentCluster != 0xffffffff)
         {
-            GetNextCluster(DeviceExt, CurrentCluster, &NextCluster);
-            /* FIXME: check status */
+            Status = GetNextCluster(DeviceExt, CurrentCluster, &NextCluster);
             WriteCluster(DeviceExt, CurrentCluster, 0);
+            if (!NT_SUCCESS(Status))
+            {
+                break;
+            }
             CurrentCluster = NextCluster;
         }
     }
