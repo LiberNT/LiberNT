@@ -21,6 +21,7 @@ option(HOST_TEST_FASTFAT_LIFETIME "Build the native FastFAT lifetime test" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
 option(HOST_TEST_WSHTCPIP "Build native TCP/IP Winsock helper tests" ON)
 option(HOST_TEST_NSI "Build native network store interface tests" ON)
+option(HOST_TEST_TCPIP "Build native TCP/IP driver tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
@@ -218,6 +219,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NSI)
     add_subdirectory(nsi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_TCPIP)
+    add_subdirectory(tcpip)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTEXPAND)
