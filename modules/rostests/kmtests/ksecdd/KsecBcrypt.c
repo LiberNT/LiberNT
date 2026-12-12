@@ -13,6 +13,27 @@
 static const WCHAR AesCmacAlgorithm[] = L"AES-CMAC";
 static const WCHAR Sp800108Algorithm[] = L"SP800_108_CTR_HMAC";
 
+static const UCHAR Sha1Empty[] =
+{
+    0xda, 0x39, 0xa3, 0xee, 0x5e, 0x6b, 0x4b, 0x0d,
+    0x32, 0x55, 0xbf, 0xef, 0x95, 0x60, 0x18, 0x90,
+    0xaf, 0xd8, 0x07, 0x09
+};
+
+static const UCHAR Sha1Abc[] =
+{
+    0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a,
+    0xba, 0x3e, 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c,
+    0x9c, 0xd0, 0xd8, 0x9d
+};
+
+static const UCHAR HmacSha1QuickFox[] =
+{
+    0xde, 0x7c, 0x9b, 0x85, 0xb8, 0xb7, 0x8a, 0xa6,
+    0xbc, 0x8a, 0x7a, 0x36, 0xf7, 0x0a, 0x90, 0x70,
+    0x1c, 0x9d, 0xb4, 0xd9
+};
+
 static const UCHAR Sha256Abc[] =
 {
     0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
@@ -60,6 +81,150 @@ CheckBytes(
 {
     ok(RtlCompareMemory(Actual, Expected, Size) == Size,
        "%s known-answer mismatch\n", Name);
+}
+
+static VOID
+TestSha1(VOID)
+{
+    static const UCHAR Input[] = {'a', 'b', 'c'};
+    BCRYPT_ALG_HANDLE Algorithm = NULL;
+    BCRYPT_HASH_HANDLE Hash = NULL;
+    PUCHAR Object = NULL;
+    UCHAR Output[sizeof(Sha1Abc)];
+    ULONG ObjectSize = 0, ResultSize = 0, Value = 0;
+    NTSTATUS Status;
+
+    Status = BCryptOpenAlgorithmProvider(&Algorithm,
+                                         BCRYPT_SHA1_ALGORITHM,
+                                         NULL,
+                                         BCRYPT_HASH_REUSABLE_FLAG);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Status = BCryptGetProperty(Algorithm, BCRYPT_HASH_LENGTH,
+                               (PUCHAR)&Value, sizeof(Value),
+                               &ResultSize, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(ResultSize, sizeof(Value));
+    ok_eq_ulong(Value, sizeof(Sha1Abc));
+    Value = 0;
+    Status = BCryptGetProperty(Algorithm, BCRYPT_HASH_BLOCK_LENGTH,
+                               (PUCHAR)&Value, sizeof(Value),
+                               &ResultSize, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(ResultSize, sizeof(Value));
+    ok_eq_ulong(Value, 64);
+
+    Status = BCryptGetProperty(Algorithm, BCRYPT_OBJECT_LENGTH,
+                               (PUCHAR)&ObjectSize, sizeof(ObjectSize),
+                               &ResultSize, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(ResultSize, sizeof(ObjectSize));
+    ok(ObjectSize != 0, "zero SHA-1 object size\n");
+    Object = ExAllocatePoolWithTag(NonPagedPoolNx, ObjectSize, TEST_TAG);
+    ok(Object != NULL, "SHA-1 object allocation failed\n");
+    if (Object == NULL)
+        goto Cleanup;
+
+    Status = BCryptCreateHash(Algorithm, &Hash, Object, ObjectSize,
+                              NULL, 0, BCRYPT_HASH_REUSABLE_FLAG);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
+    Status = BCryptHashData(Hash, (PUCHAR)Input, sizeof(Input), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = BCryptFinishHash(Hash, Output, sizeof(Output), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    CheckBytes("SHA-1", Output, Sha1Abc, sizeof(Output));
+
+    Status = BCryptHashData(Hash, (PUCHAR)Input, sizeof(Input), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = BCryptFinishHash(Hash, Output, sizeof(Output), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    CheckBytes("reusable SHA-1", Output, Sha1Abc, sizeof(Output));
+
+Cleanup:
+    if (Hash != NULL)
+    {
+        Status = BCryptDestroyHash(Hash);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    if (Object != NULL)
+        ExFreePoolWithTag(Object, TEST_TAG);
+    Status = BCryptCloseAlgorithmProvider(Algorithm, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static VOID
+TestHmacSha1(VOID)
+{
+    static const UCHAR Key[] = {'k', 'e', 'y'};
+    static const UCHAR Input[] = "The quick brown fox jumps over the lazy dog";
+    BCRYPT_ALG_HANDLE Algorithm = NULL;
+    BCRYPT_HASH_HANDLE Hash = NULL;
+    UCHAR Output[sizeof(HmacSha1QuickFox)];
+    NTSTATUS Status;
+
+    Status = BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_SHA1_ALGORITHM,
+                                         NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = BCryptCreateHash(Algorithm, &Hash, NULL, 0,
+                              (PUCHAR)Key, sizeof(Key), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = BCryptHashData(Hash, (PUCHAR)Input, sizeof(Input) - 1, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = BCryptFinishHash(Hash, Output, sizeof(Output), 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        CheckBytes("HMAC-SHA-1", Output, HmacSha1QuickFox, sizeof(Output));
+        Status = BCryptDestroyHash(Hash);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    Status = BCryptCloseAlgorithmProvider(Algorithm, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static VOID
+TestSha1PseudoHandles(VOID)
+{
+    static const UCHAR Key[] = {'k', 'e', 'y'};
+    static const UCHAR Input[] = "The quick brown fox jumps over the lazy dog";
+    BCRYPT_HASH_HANDLE Hash = NULL;
+    UCHAR Output[sizeof(Sha1Empty)];
+    NTSTATUS Status;
+
+    Status = BCryptCreateHash(BCRYPT_SHA1_ALG_HANDLE, &Hash, NULL, 0,
+                              NULL, 0, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = BCryptHashData(Hash, NULL, 0, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = BCryptFinishHash(Hash, Output, sizeof(Output), 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        CheckBytes("empty SHA-1 pseudo-handle", Output, Sha1Empty, sizeof(Output));
+        Status = BCryptDestroyHash(Hash);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+
+    Hash = NULL;
+    Status = BCryptCreateHash(BCRYPT_HMAC_SHA1_ALG_HANDLE, &Hash, NULL, 0,
+                              (PUCHAR)Key, sizeof(Key), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = BCryptHashData(Hash, (PUCHAR)Input, sizeof(Input) - 1, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = BCryptFinishHash(Hash, Output, sizeof(Output), 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        CheckBytes("HMAC-SHA-1 pseudo-handle", Output, HmacSha1QuickFox, sizeof(Output));
+        Status = BCryptDestroyHash(Hash);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
 }
 
 static VOID
@@ -390,6 +555,9 @@ START_TEST(KsecBcrypt)
     LONG SuccessesBefore = ResultBuffer->Successes;
     LONG FailuresBefore = ResultBuffer->Failures;
 
+    TestSha1();
+    TestHmacSha1();
+    TestSha1PseudoHandles();
     TestSha256();
     TestHmacSha256();
     TestAesCmac();
