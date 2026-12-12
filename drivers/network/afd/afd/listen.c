@@ -746,20 +746,24 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
         if( PendingConnObj->Seq == AcceptData->SequenceNumber ) {
             PFILE_OBJECT NewFileObject = NULL;
 
-            RemoveEntryList( PendingConn );
-
             Status = ObReferenceObjectByHandle
                 ( ListenHandle,
-                  FILE_ALL_ACCESS,
-                  NULL,
-                  KernelMode,
+                  FILE_READ_DATA | FILE_WRITE_DATA,
+                  *IoFileObjectType,
+                  Irp->RequestorMode,
                   (PVOID *)&NewFileObject,
                   NULL );
 
             if( !NT_SUCCESS(Status) ) return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
 
-            ASSERT(NewFileObject != FileObject);
-            ASSERT(NewFileObject->FsContext != FCB);
+            if( NewFileObject->DeviceObject != DeviceObject ||
+                NewFileObject == FileObject ||
+                !NewFileObject->FsContext ) {
+                ObDereferenceObject( NewFileObject );
+                return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
+            }
+
+            RemoveEntryList( PendingConn );
 
             /* We have a pending connection ... complete this irp right away */
             Status = SatisfyAccept( DeviceExt, Irp, NewFileObject, PendingConnObj );
