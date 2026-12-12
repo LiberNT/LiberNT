@@ -54,8 +54,8 @@ CheckAlpha32(const char *Label, const struct _finddata32_t *Data)
        Label, (long)Data->time_create, (long)FS_CREATE_TIME);
     ok(Data->time_access == ExpectedAccess, "%s alpha access %ld expected %ld\n",
        Label, (long)Data->time_access, (long)ExpectedAccess);
-    ok(Data->time_write == FS_WRITE_FAT, "%s alpha write %ld expected %ld\n",
-       Label, (long)Data->time_write, (long)FS_WRITE_FAT);
+    ok(Data->time_write == FileSearchExpectedWriteTime(), "%s alpha write %ld expected %ld\n",
+       Label, (long)Data->time_write, (long)FileSearchExpectedWriteTime());
 }
 
 static void
