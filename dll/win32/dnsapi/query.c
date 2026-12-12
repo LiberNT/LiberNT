@@ -387,7 +387,11 @@ DnsQuery_W(LPCWSTR Name,
     RpcEndExcept;
 
     if (Status == RPC_S_SERVER_UNAVAILABLE || Status == RPC_S_UNKNOWN_IF || Status == EPT_S_NOT_REGISTERED)
-        Status = Query_Main(Name, Type, Options, QueryResultSet);
+    {
+        Status = DnsIntQueryHosts(Name, Type, Options, (PDNS_RECORDW *)QueryResultSet);
+        if (Status == ERROR_FILE_NOT_FOUND)
+            Status = Query_Main(Name, Type, Options, QueryResultSet);
+    }
 
     return Status;
 }
