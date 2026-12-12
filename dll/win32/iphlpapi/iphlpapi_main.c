@@ -4992,7 +4992,12 @@ DWORD WINAPI ConvertInterfaceAliasToLuid( const WCHAR *alias, NET_LUID *luid )
     err = ERROR_INVALID_PARAMETER;
     for (i = 0; i < count; i++)
     {
+#ifdef __REACTOS__
+        if (!RtlCompareUnicodeStrings( data[i].alias.String, data[i].alias.Length / sizeof(WCHAR),
+                                       alias, len, TRUE ))
+#else
         if (data[i].alias.Length == len * 2 && !memcmp( data[i].alias.String, alias, len * 2 ))
+#endif
         {
             luid->Value = keys[i].Value;
             err = ERROR_SUCCESS;
