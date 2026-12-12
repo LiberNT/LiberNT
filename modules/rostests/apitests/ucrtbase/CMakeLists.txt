@@ -175,6 +175,11 @@ list(APPEND SOURCE
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
+    ../crt/_ui64toa.c
+    ../crt/_i64toa.c
+    ../crt/_ultoa.c
+    ../crt/_ltoa.c
+    ../crt/_itoa.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
