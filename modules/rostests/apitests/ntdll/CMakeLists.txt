@@ -150,6 +150,7 @@ list(APPEND SOURCE
     NtProtectVirtualMemory.c
     NtOpenMaximumAllowed.c
     ObDosDevicesLuid.c
+    ObCreateAccess.c
     ObTraverse.c
     NtOpenFileBackupIntent.c
     NtQueryAttributesFile.c
