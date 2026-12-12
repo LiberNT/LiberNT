@@ -1852,6 +1852,19 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
 
     switch (prop_info->prop_id)
     {
+    case UIA_ValueValuePropertyId:
+    {
+        BSTR val;
+
+        hr = IValueProvider_get_Value((IValueProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = val;
+        }
+        break;
+    }
+
     case UIA_ValueIsReadOnlyPropertyId:
     {
         BOOL val;
@@ -1882,11 +1895,118 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         break;
     }
 
+    case UIA_ScrollHorizontalScrollPercentPropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_HorizontalScrollPercent((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollVerticalScrollPercentPropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_VerticalScrollPercent((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollHorizontalViewSizePropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_HorizontalViewSize((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollVerticalViewSizePropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_VerticalViewSize((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollHorizontallyScrollablePropertyId:
+    {
+        BOOL val;
+
+        hr = IScrollProvider_get_HorizontallyScrollable((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+            variant_init_bool(ret_val, val);
+        break;
+    }
+
+    case UIA_ScrollVerticallyScrollablePropertyId:
+    {
+        BOOL val;
+
+        hr = IScrollProvider_get_VerticallyScrollable((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+            variant_init_bool(ret_val, val);
+        break;
+    }
+
+    case UIA_SelectionItemIsSelectedPropertyId:
+    {
+        BOOL val;
+
+        hr = ISelectionItemProvider_get_IsSelected((ISelectionItemProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+            variant_init_bool(ret_val, val);
+        break;
+    }
+
     default:
         break;
     }
 
     IUnknown_Release(pattern_prov);
+    return S_OK;
+}
+
+static HRESULT uia_provider_get_pattern_prov(struct uia_provider *prov,
+        const struct uia_prop_info *prop_info, VARIANT *ret_val)
+{
+    const struct uia_pattern_info *pattern_info = uia_pattern_info_from_id(prop_info->pattern_id);
+    IUnknown *unk, *pattern_prov;
+    HRESULT hr;
+
+    unk = pattern_prov = NULL;
+    hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, prop_info->pattern_id, &unk);
+    if (FAILED(hr) || !unk)
+        return S_OK;
+
+    hr = IUnknown_QueryInterface(unk, pattern_info->pattern_iid, (void **)&pattern_prov);
+    IUnknown_Release(unk);
+    if (FAILED(hr) || !pattern_prov)
+    {
+        WARN("Failed to get pattern interface from object\n");
+        return S_OK;
+    }
+
+    V_VT(ret_val) = VT_UNKNOWN;
+    V_UNKNOWN(ret_val) = pattern_prov;
     return S_OK;
 }
 
@@ -1908,6 +2028,9 @@ static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,
 
     case PROP_TYPE_PATTERN_PROP:
         return uia_provider_get_pattern_prop_val(prov, prop_info, ret_val);
+
+    case PROP_TYPE_PATTERN_PROV:
+        return uia_provider_get_pattern_prov(prov, prop_info, ret_val);
 
     default:
         break;
@@ -2544,6 +2667,12 @@ static HRESULT WINAPI uia_nested_node_provider_get_prop_val(IWineUiaProvider *if
         return E_NOTIMPL;
     }
 
+    if (prop_info->prop_type == PROP_TYPE_PATTERN_PROV)
+    {
+        FIXME("Pattern providers currently unsupported for nested nodes.\n");
+        return S_OK;
+    }
+
     hr = IWineUiaNode_get_prop_val(prov->nested_node, prop_info->guid, &v);
     if (FAILED(hr))
         return hr;
@@ -3128,6 +3257,36 @@ static HRESULT get_prop_val_from_node(struct uia_node *node,
     return hr;
 }
 
+HRESULT uia_node_get_pattern_prov(HUIANODE huianode, PATTERNID pattern_id, IUnknown **out_prov)
+{
+    struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
+    struct uia_prop_info prop_info = { 0 };
+    VARIANT v;
+    HRESULT hr;
+    int i;
+
+    *out_prov = NULL;
+    if (!node)
+        return E_INVALIDARG;
+
+    prop_info.prop_type = PROP_TYPE_PATTERN_PROV;
+    prop_info.pattern_id = pattern_id;
+
+    for (i = 0; i < node->prov_count; i++)
+    {
+        VariantInit(&v);
+        hr = get_prop_val_from_node_provider(&node->IWineUiaNode_iface, &prop_info, i, &v);
+        if (SUCCEEDED(hr) && V_VT(&v) == VT_UNKNOWN && V_UNKNOWN(&v))
+        {
+            *out_prov = V_UNKNOWN(&v);
+            return S_OK;
+        }
+        VariantClear(&v);
+    }
+
+    return E_NOINTERFACE;
+}
+
 /***********************************************************************
  *          UiaGetPropertyValue (uiautomationcore.@)
  */
@@ -3666,6 +3825,8 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
     switch (prop_info->type)
     {
     case UIAutomationType_Bool:
+    case UIAutomationType_Int:
+    case UIAutomationType_String:
     case UIAutomationType_IntArray:
         break;
 
@@ -3684,6 +3845,22 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
         {
         case UIAutomationType_Bool:
             if (V_BOOL(&v) == V_BOOL(&prop_cond->Value))
+                hr = S_OK;
+            else
+                hr = S_FALSE;
+            break;
+
+        case UIAutomationType_Int:
+            if (V_I4(&v) == V_I4(&prop_cond->Value))
+                hr = S_OK;
+            else
+                hr = S_FALSE;
+            break;
+
+        case UIAutomationType_String:
+            if (CompareStringOrdinal(V_BSTR(&v) ? V_BSTR(&v) : L"", -1,
+                                     V_BSTR(&prop_cond->Value) ? V_BSTR(&prop_cond->Value) : L"", -1,
+                                     FALSE) == CSTR_EQUAL)
                 hr = S_OK;
             else
                 hr = S_FALSE;
