@@ -165,6 +165,7 @@ jobs:
         [ "${{matrix.compiler}}" = "clang" ] && FLAGS="$FLAGS --clang"
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
+        [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64) FLAGS="$FLAGS -DMESA_SOFTGPU_D3D=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"

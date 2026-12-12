@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ahmed ARIF
 # Optional modern Mesa build. Upstream sources retain their original licenses.
 
-if(NOT ENABLE_MESA_LLVMPIPE)
+if(NOT ENABLE_MESA_LLVMPIPE AND NOT MESA_SOFTGPU_D3D)
     return()
 endif()
 if(CMAKE_VERSION VERSION_LESS 3.24)
@@ -14,8 +14,8 @@ endif()
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
     message(FATAL_ERROR "Mesa LLVMpipe requires the RosBE Clang toolchain.")
 endif()
-if(NOT TARGET mesa_gallium OR NOT TARGET mesa_gallium_build)
-    message(FATAL_ERROR "Mesa LLVMpipe requires MESA_GALLIUM_FROM_SOURCE so LLVMpipe is built into the shared WGL ICD.")
+if(NOT TARGET mesa_gallium_build)
+    message(FATAL_ERROR "Mesa LLVMpipe requires MESA_GALLIUM_FROM_SOURCE or MESA_SOFTGPU_D3D, which build Mesa.")
 endif()
 
 set(MESA_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/mesa")
@@ -198,6 +198,24 @@ else()
     set(_mesa_llvm_dependency mesa-llvm)
 endif()
 
+if(NOT (ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE AND TARGET mesa_gallium))
+    # Only the Basic Render Direct3D drivers: they carry Mesa and LLVM, so their licenses ship with them
+    set(MESA_SOFTGPU_LICENSES "${MESA_WORK_DIR}/mesa-softgpu-licenses.zip")
+    add_custom_command(
+        OUTPUT "${MESA_SOFTGPU_LICENSES}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${MESA_WORK_DIR}/softgpu-license-bundle"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_SOURCE_DIR}/docs/license.rst" "${MESA_WORK_DIR}/softgpu-license-bundle/Mesa-LICENSE.rst"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MESA_SOURCE_DIR}/licenses" "${MESA_WORK_DIR}/softgpu-license-bundle/mesa"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LLVM_LICENSE_FILE}" "${MESA_WORK_DIR}/softgpu-license-bundle/LLVM-LICENSE.TXT"
+        COMMAND ${CMAKE_COMMAND} -E chdir "${MESA_WORK_DIR}/softgpu-license-bundle" ${CMAKE_COMMAND} -E tar cf "${MESA_SOFTGPU_LICENSES}" --format=zip Mesa-LICENSE.rst mesa LLVM-LICENSE.TXT
+        DEPENDS mesa_gallium_build ${_mesa_llvm_dependency}
+        VERBATIM)
+    add_custom_target(mesa-softgpu-licenses DEPENDS "${MESA_SOFTGPU_LICENSES}")
+    add_cd_file(FILE "${MESA_SOFTGPU_LICENSES}" TARGET mesa-softgpu-licenses DESTINATION reactos/3rdParty FOR all)
+    add_dependencies(submodules mesa-softgpu-licenses)
+    message(STATUS "Modern Mesa: Basic Render Direct3D drivers on LLVMpipe ${MESA_CPU}, Windows LLVM ${MESA_LLVM_PREFIX}")
+    return()
+endif()
 if(NOT (ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME))
     message(STATUS "Modern Mesa: LLVMpipe ${MESA_CPU}, source ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")
     return()
