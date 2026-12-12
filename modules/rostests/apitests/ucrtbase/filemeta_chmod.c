@@ -13,6 +13,8 @@
 #include <sys/stat.h>
 #include <wchar.h>
 
+#include "filemeta_testlib.h"
+
 static unsigned InvalidParameters;
 
 static void __cdecl
@@ -102,7 +104,19 @@ static void CheckUmask(const char *Label, int Mode, int ExpectedOld)
 
 START_TEST(filemeta_chmod)
 {
-    _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    int SetupOk;
+    int SavedUmask;
+    _invalid_parameter_handler OldHandler;
+
+    OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    SetupOk = FileMetaEnter();
+    ok(SetupOk, "fixture directory setup failed\n");
+    if (!SetupOk)
+    {
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
+    }
+    SavedUmask = _umask(0);
 
     _unlink("fmchmod-file.tmp");
     _unlink("fmchmod-wide.tmp");
@@ -142,4 +156,7 @@ START_TEST(filemeta_chmod)
     _chmod("fmchmod-wide.tmp", _S_IREAD | _S_IWRITE);
     _unlink("fmchmod-file.tmp");
     _unlink("fmchmod-wide.tmp");
+    _umask(SavedUmask);
+    FileMetaLeave();
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }

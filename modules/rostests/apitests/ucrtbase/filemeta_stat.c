@@ -15,6 +15,8 @@
 #include <sys/types.h>
 #include <wchar.h>
 
+#include "filemeta_testlib.h"
+
 static unsigned InvalidParameters;
 
 static void __cdecl
@@ -180,8 +182,17 @@ static void CheckStatError(const char *Label, const char *Path, int ExpectedErrn
 START_TEST(filemeta_stat)
 {
     int Result;
+    int SetupOk;
+    _invalid_parameter_handler OldHandler;
 
-    _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    SetupOk = FileMetaEnter();
+    ok(SetupOk, "fixture directory setup failed\n");
+    if (!SetupOk)
+    {
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
+    }
 
     _unlink("fmstat-file.tmp");
     _rmdir("fmstat-dir");
@@ -195,7 +206,7 @@ START_TEST(filemeta_stat)
     CheckStatVariants("dir-slash", "fmstat-dir/", _S_IFDIR | 0777, 0);
     CheckWideVariants(L"fmstat-file.tmp");
 
-    CheckStatError("file-slash", "fmstat-file/", ENOENT, ERROR_FILE_NOT_FOUND, 0);
+    CheckStatError("file-slash", "fmstat-file.tmp/", ENOENT, ERROR_FILE_NOT_FOUND, 0);
     CheckStatError("empty", "", ENOENT, ERROR_FILE_NOT_FOUND, 0);
     CheckStatError("missing", "fmstat-missing.tmp", ENOENT, ERROR_FILE_NOT_FOUND, 0);
     CheckStatError("null-path", NULL, EINVAL, 0, 1);
@@ -221,4 +232,6 @@ START_TEST(filemeta_stat)
 
     _unlink("fmstat-file.tmp");
     _rmdir("fmstat-dir");
+    FileMetaLeave();
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }
