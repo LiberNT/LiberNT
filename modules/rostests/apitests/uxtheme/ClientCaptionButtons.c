@@ -126,7 +126,7 @@ START_TEST(ClientCaptionButtons)
         }
         Screen = GetDC(NULL);
         Back = GetPixel(Screen, Info.rcWindow.left + Shown.right - DIP(3), Info.rcWindow.top + Shown.top + DIP(3));
-        for (Y = Info.rcWindow.top; Y < Info.rcWindow.top + DIP(48); Y++)
+        for (Y = Info.rcWindow.top + Shown.top; Y < Info.rcWindow.top + DIP(48); Y++)
         {
             for (X = Info.rcWindow.left + Shown.right - DIP(30); X < Info.rcWindow.left + Shown.right - DIP(10); X++)
             {

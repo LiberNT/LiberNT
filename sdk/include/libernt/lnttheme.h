@@ -355,7 +355,65 @@ typedef struct _LNT_PANEL_LAYOUT
     LNT_PANEL_LENGTH LengthMode;
     LNT_PANEL_ALIGNMENT Alignment;
     INT Height;
+    DWORD Flags;
 } LNT_PANEL_LAYOUT, *PLNT_PANEL_LAYOUT;
+
+#define LNT_PANEL_THEME_DOCK 0x1
+#define LNT_PANEL_CUSTOMIZED 0x2
+
+static inline BOOL
+LntPanelIsDock(const LNT_PANEL_LAYOUT *Layout)
+{
+    return Layout->Location == LntPanelBottom && Layout->Height > 0 &&
+           (Layout->LengthMode == LntPanelLengthFit || (Layout->Flags & LNT_PANEL_CUSTOMIZED));
+}
+
+typedef enum _LNT_TRAY_PLACEMENT
+{
+    LntTrayJoined,
+    LntTrayRightCorner,
+    LntTrayLeftCorner
+} LNT_TRAY_PLACEMENT;
+
+typedef enum _LNT_SURFACE_TINT
+{
+    LntSurfaceTintOff,
+    LntSurfaceTintSoft,
+    LntSurfaceTintStrong
+} LNT_SURFACE_TINT;
+
+typedef enum _LNT_THEME_OPTION
+{
+    LntOptionPanelAlignment,
+    LntOptionPanelLength,
+    LntOptionPanelHeight,
+    LntOptionTrayPlacement,
+    LntOptionSurfaceTint,
+    LntOptionBlurStrength,
+    LntOptionStartColumns,
+    LntOptionStartRows,
+    LntOptionAnimationDuration,
+    LntOptionCount
+} LNT_THEME_OPTION;
+
+#define LNT_PANEL_HEIGHT_DEFAULT 60
+#define LNT_PANEL_HEIGHT_MIN 48
+#define LNT_PANEL_HEIGHT_MAX 96
+#define LNT_BLUR_STRENGTH_MAX 200
+#define LNT_START_COLUMNS_MIN 3
+#define LNT_START_COLUMNS_MAX 7
+#define LNT_START_ROWS_MIN 1
+#define LNT_START_ROWS_MAX 4
+#define LNT_THEME_OPTIONS_KEY LNT_THEME_KEY L"\\Options"
+#define LNT_THEME_OPTIONS_NONE L"(none)"
+
+HRESULT WINAPI LntThemeGetOption(LNT_THEME_OPTION Option, PULONG Value);
+HRESULT WINAPI LntThemeSetOption(LNT_THEME_OPTION Option, ULONG Value);
+HRESULT WINAPI LntThemeClearOption(LNT_THEME_OPTION Option);
+HRESULT WINAPI LntThemeResetOptions(VOID);
+
+/* A theme may name its light and dark versions in [LiberNT:Mode] of its defaults; the two share their options */
+HRESULT WINAPI LntThemeGetModeTheme(BOOL Dark, PWSTR Id, UINT Length);
 
 HRESULT WINAPI LntThemeGetActivePanelLayout(PLNT_PANEL_LAYOUT Layout);
 HRESULT WINAPI LntThemeGetActiveWidgetPanel(PCWSTR Widget, PLNT_PANEL_LAYOUT Layout, PUINT Index);
