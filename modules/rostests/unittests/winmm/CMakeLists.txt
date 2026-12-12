@@ -1,5 +1,5 @@
 
-add_definitions(-D_WINE -D_WINMM_)
+add_definitions(-D_WINE -D_WINMM_ -DWINETEST_USE_WINE_DEBUG)
 include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
 include_directories(
     ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
