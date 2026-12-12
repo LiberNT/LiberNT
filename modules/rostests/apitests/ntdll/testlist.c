@@ -137,6 +137,7 @@ extern void func_NtOpenThreadToken(void);
 extern void func_NtPowerInformation(void);
 extern void func_NtProtectVirtualMemory(void);
 extern void func_NtOpenMaximumAllowed(void);
+extern void func_ObDosDevicesLuid(void);
 extern void func_ObTraverse(void);
 extern void func_DbgPrintEx(void);
 extern void func_NtOpenFileBackupIntent(void);
@@ -472,6 +473,7 @@ const struct test winetest_testlist[] =
     { "NtPowerInformation",             func_NtPowerInformation },
     { "NtProtectVirtualMemory",         func_NtProtectVirtualMemory },
     { "NtOpenMaximumAllowed",           func_NtOpenMaximumAllowed },
+    { "ObDosDevicesLuid",                func_ObDosDevicesLuid },
     { "ObTraverse",                     func_ObTraverse },
     { "DbgPrintEx",                     func_DbgPrintEx },
     { "NtOpenFileBackupIntent",         func_NtOpenFileBackupIntent },
