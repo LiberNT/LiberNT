@@ -14,6 +14,7 @@ static const GUID SystemClass = { 0x4d36e97d, 0xe325, 0x11ce, { 0xbf, 0xc1, 0x08
 START_TEST(ClassInstallParams)
 {
     SP_REMOVEDEVICE_PARAMS Params, Read;
+    SP_PROPCHANGE_PARAMS Change, ReadChange;
     SP_DEVINFO_DATA Device;
     HDEVINFO Set;
     DWORD Required = 0;
@@ -61,6 +62,28 @@ START_TEST(ClassInstallParams)
     Ret = SetupDiGetClassInstallParamsW(Set, &Device, &Read.ClassInstallHeader, sizeof(Read), NULL);
     ok(Ret && Read.Scope == DI_REMOVEDEVICE_CONFIGSPECIFIC && Read.HwProfile == 1,
        "Second read: ret %d Scope %lu HwProfile %lu\n", Ret, Read.Scope, Read.HwProfile);
+
+    memset(&Change, 0, sizeof(Change));
+    Change.ClassInstallHeader.cbSize = sizeof(Change.ClassInstallHeader);
+    Change.ClassInstallHeader.InstallFunction = DIF_PROPERTYCHANGE;
+    Change.StateChange = DICS_DISABLE;
+    Change.Scope = DICS_FLAG_CONFIGSPECIFIC;
+    Ret = SetupDiSetClassInstallParamsA(Set, &Device, &Change.ClassInstallHeader, sizeof(Change));
+    ok(Ret, "SetupDiSetClassInstallParamsA(DIF_PROPERTYCHANGE): %lu\n", GetLastError());
+    if (Ret)
+    {
+        memset(&ReadChange, 0, sizeof(ReadChange));
+        ReadChange.ClassInstallHeader.cbSize = sizeof(ReadChange.ClassInstallHeader);
+        Required = 0;
+        Ret = SetupDiGetClassInstallParamsW(Set, &Device, &ReadChange.ClassInstallHeader,
+                                            sizeof(ReadChange), &Required);
+        ok(Ret && Required == sizeof(ReadChange), "Read property change: ret %d size %lu\n", Ret, Required);
+        ok(ReadChange.ClassInstallHeader.InstallFunction == DIF_PROPERTYCHANGE &&
+           ReadChange.StateChange == DICS_DISABLE && ReadChange.Scope == DICS_FLAG_CONFIGSPECIFIC &&
+           ReadChange.HwProfile == 0, "Property change: function %u state %lu scope %lu profile %lu\n",
+           ReadChange.ClassInstallHeader.InstallFunction, ReadChange.StateChange,
+           ReadChange.Scope, ReadChange.HwProfile);
+    }
 
     SetupDiDestroyDeviceInfoList(Set);
 }
