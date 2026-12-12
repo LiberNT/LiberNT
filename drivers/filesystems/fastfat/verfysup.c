@@ -520,6 +520,18 @@ Return Value:
 }
 
 
+static
+VOID
+FatRetryCleanVolume (
+    IN PVCB Vcb
+    )
+{
+    LARGE_INTEGER Interval;
+    Interval.QuadPart = -2 * 1000 * 1000 * 10;
+    KeSetTimer( &Vcb->CleanVolumeTimer, Interval, &Vcb->CleanVolumeDpc );
+}
+
+
 VOID
 NTAPI
 FatDeferredCleanVolume (
@@ -607,11 +619,22 @@ Return Value:
     //  If the vcb is good then mark it clean.  Ignore any problems.
     //
 
-    if ( VcbExists &&
-         (Vcb->VcbCondition == VcbGood) &&
-         !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN) ) {
+    if (VcbExists && !FatData.ShutdownStarted) {
+        (VOID)FatAcquireExclusiveVcb( &IrpContext, Vcb );
 
         _SEH2_TRY {
+            if (FatData.ShutdownStarted || Vcb->VcbCondition != VcbGood ||
+                FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN) ||
+                !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY) ||
+                CcIsThereDirtyData(Vcb->Vpb)) {
+                _SEH2_LEAVE;
+            }
+
+            ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+            if (!NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject ))) {
+                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                _SEH2_LEAVE;
+            }
 
             if (!FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
 
@@ -642,8 +665,15 @@ Return Value:
         } _SEH2_EXCEPT( FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
                   EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
 
-              NOTHING;
+              SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
         } _SEH2_END;
+
+        if (!FatData.ShutdownStarted && Vcb->VcbCondition == VcbGood &&
+            !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN) &&
+            FlagOn(Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY)) {
+            FatRetryCleanVolume( Vcb );
+        }
+        FatReleaseVcb( &IrpContext, Vcb );
     }
 
     //
@@ -710,6 +740,9 @@ Return Value:
     UNREFERENCED_PARAMETER( SystemArgument2 );
     UNREFERENCED_PARAMETER( Dpc );
 
+    if (FatData.ShutdownStarted)
+        return;
+
     Vcb = (PVCB)DeferredContext;
 
 
@@ -720,13 +753,7 @@ Return Value:
 
     if (CcIsThereDirtyData(Vcb->Vpb)) {
 
-        LARGE_INTEGER TwoSecondsFromNow;
-
-        TwoSecondsFromNow.QuadPart = (LONG)-2*1000*1000*10;
-
-        KeSetTimer( &Vcb->CleanVolumeTimer,
-                    TwoSecondsFromNow,
-                    &Vcb->CleanVolumeDpc );
+        FatRetryCleanVolume( Vcb );
 
         return;
     }
@@ -741,12 +768,6 @@ Return Value:
 
         Packet->Vcb = Vcb;
         Packet->Irp = NULL;
-
-        //
-        //  Clear the dirty flag now since we cannot synchronize after this point.
-        //
-
-        ClearFlag( Packet->Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
 
         ExInitializeWorkItem( &Packet->Item, &FatDeferredCleanVolume, Packet );
 
