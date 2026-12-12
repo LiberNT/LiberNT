@@ -146,24 +146,27 @@ InUsersGroup(PCWSTR UserName)
     return Found;
 }
 
-static BOOL
-ChooseUnusedName(WCHAR (*UserName)[UNLEN + 1])
+static NET_API_STATUS
+FindUser(PCWSTR UserName)
 {
-    DWORD Number = GetTickCount() & 0xFFFFF, Last = Number + 16;
-    USER_INFO_0 *User;
-    NET_API_STATUS Status;
+    USER_INFO_0 *User = NULL;
+    NET_API_STATUS Status = NetUserGetInfo(NULL, UserName, 0, (LPBYTE *)&User);
 
-    for (; Number < Last; Number++)
-    {
-        wsprintfW(*UserName, L"LntTest%lu", Number);
-        User = NULL;
-        Status = NetUserGetInfo(NULL, *UserName, 0, (LPBYTE *)&User);
-        if (User)
-            NetApiBufferFree(User);
-        if (Status == NERR_UserNotFound)
-            return TRUE;
-    }
-    return FALSE;
+    if (User)
+        NetApiBufferFree(User);
+    return Status;
+}
+
+/* No two runs get the same name, so an account that has it later belongs to this run */
+static BOOL
+ChooseUniqueName(WCHAR (*UserName)[UNLEN + 1])
+{
+    LUID Id;
+
+    if (!AllocateLocallyUniqueId(&Id))
+        return FALSE;
+    wsprintfW(*UserName, L"Lnt%lx%08lx", Id.HighPart, Id.LowPart);
+    return FindUser(*UserName) == NERR_UserNotFound;
 }
 
 static void
@@ -177,8 +180,11 @@ RunApiContract(void)
     DWORD NameSize = _countof(Group), DomainSize = _countof(Domain);
     NET_API_STATUS Status;
 
-    _snwprintf(UserName, _countof(UserName) - 1, L"LntApi%lu", GetTickCount() & 0xFFFFF);
-    UserName[_countof(UserName) - 1] = UNICODE_NULL;
+    if (!ChooseUniqueName(&UserName))
+    {
+        ok(FALSE, "no unused account name was found\n");
+        return;
+    }
     Info.usri1_name = UserName;
     Info.usri1_password = L"Test1234!";
     Info.usri1_priv = USER_PRIV_USER;
@@ -211,11 +217,10 @@ START_TEST(AddAccountMembership)
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
     SEARCH Search = { 0 };
-    USER_INFO_1 *User = NULL;
-    NET_API_STATUS Status = NERR_Success;
+    NET_API_STATUS Status;
     DWORD Length;
     int i;
-    BOOL Created = FALSE;
+    BOOL Submitted = FALSE;
     HWINEVENTHOOK Hook;
 
     if (!IsAdmin())
@@ -278,7 +283,7 @@ START_TEST(AddAccountMembership)
     ok(Search.Dialog != NULL, "the Add account dialog was not found\n");
     if (!Search.Dialog)
         goto done;
-    if (!ChooseUnusedName(&UserName))
+    if (!ChooseUniqueName(&UserName))
     {
         ok(FALSE, "no unused account name was found\n");
         goto done;
@@ -294,6 +299,7 @@ START_TEST(AddAccountMembership)
     ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
     if (!Hook)
         goto done;
+    Submitted = TRUE;
     PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
                  (LPARAM)GetDlgItem(Search.Dialog, IDOK));
     WaitForAddAccount(Info.hProcess);
@@ -312,33 +318,20 @@ START_TEST(AddAccountMembership)
         ok(FALSE, "an error dialog appeared: %ls\n", Text);
     }
 
-    for (i = 0; i < 50; i++)
-    {
-        Status = NetUserGetInfo(NULL, UserName, 1, (LPBYTE *)&User);
-        if (User)
-        {
-            NetApiBufferFree(User);
-            User = NULL;
-        }
-        if (Status == NERR_Success)
-            break;
-        Sleep(100);
-    }
+    Status = FindUser(UserName);
     ok(Status == NERR_Success, "NetUserGetInfo(%ls) failed: %lu\n", UserName, Status);
-    /* The name was unused, so an account that exists once Settings handled the command is this run's own */
-    Created = (Status == NERR_Success) && (PageRebuilt || ErrorDialog);
-
     if (Status == NERR_Success)
         ok(InUsersGroup(UserName), "%ls is not a member of the Users group\n", UserName);
 
 done:
-    if (Created)
+    TerminateProcess(Info.hProcess, 0);
+    WaitForSingleObject(Info.hProcess, INFINITE);
+    /* Settings is gone, so it cannot add the account after this check, not even when the wait for it ran out */
+    if (Submitted && FindUser(UserName) == NERR_Success)
     {
         Status = NetUserDel(NULL, UserName);
         ok(Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
     }
-    TerminateProcess(Info.hProcess, 0);
-    WaitForSingleObject(Info.hProcess, 5000);
     CloseHandle(Info.hProcess);
     CloseHandle(Info.hThread);
 }
