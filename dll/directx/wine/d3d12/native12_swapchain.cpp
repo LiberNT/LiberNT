@@ -203,6 +203,7 @@ public:
     UINT64 release_values[NATIVE12_SWAPCHAIN_SURFACES] = {};
     Native12ReleaseWait release_waits[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE tearing_release = NULL;
+    UINT64 tearing_armed[NATIVE12_SWAPCHAIN_TEARING] = {};
     UINT tearing_next = 0;
     SRWLOCK lock = SRWLOCK_INIT;
     UINT current = 0;
@@ -249,6 +250,7 @@ public:
     HRESULT RecordReadBack(UINT slot, UINT buffer);
     HRESULT OpenRecordList(UINT slot);
     HRESULT PresentToDriver(UINT slot, UINT buffer, ID3D12Resource *source);
+    bool TryTakeTearingSurface(UINT slot, UINT *surface);
     HRESULT AcquireTearingSurface(UINT *surface);
     HRESULT ConvertReadBack(ID3D12Resource *readback, UINT width_limit, UINT height_limit, BYTE *target, UINT target_pitch,
             UINT target_width, UINT target_height);
@@ -1786,6 +1788,16 @@ void Native12SwapChain::WorkerLoop()
     }
 }
 
+bool Native12SwapChain::TryTakeTearingSurface(UINT slot, UINT *surface)
+{
+    UINT index = NATIVE12_SWAPCHAIN_BUFFERS + slot;
+    if (release_fences[index] && release_fences[index]->GetCompletedValue() < release_values[index])
+        return false;
+    tearing_next = (slot + 1) % NATIVE12_SWAPCHAIN_TEARING;
+    *surface = index;
+    return true;
+}
+
 /* Tearing presents publish a copy, so the compositor never holds a back buffer and the next one is free at once. */
 HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
 {
@@ -1795,21 +1807,23 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
     {
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_TEARING; ++i)
         {
-            UINT index = NATIVE12_SWAPCHAIN_BUFFERS + (tearing_next + i) % NATIVE12_SWAPCHAIN_TEARING;
-            if (!buffers[index]) return DXGI_ERROR_INVALID_CALL;
-            if (!release_fences[index] || release_fences[index]->GetCompletedValue() >= release_values[index])
-            {
-                tearing_next = (index - NATIVE12_SWAPCHAIN_BUFFERS + 1) % NATIVE12_SWAPCHAIN_TEARING;
-                *surface = index;
-                return S_OK;
-            }
+            UINT slot = (tearing_next + i) % NATIVE12_SWAPCHAIN_TEARING;
+            if (!buffers[NATIVE12_SWAPCHAIN_BUFFERS + slot]) return DXGI_ERROR_INVALID_CALL;
+            if (TryTakeTearingSurface(slot, surface)) return S_OK;
         }
         if (!tearing_release && !(tearing_release = CreateEventW(NULL, FALSE, FALSE, NULL))) break;
+        ResetEvent(tearing_release);
         bool armed = true;
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_TEARING && armed; ++i)
         {
-            UINT index = NATIVE12_SWAPCHAIN_BUFFERS + i;
-            armed = SUCCEEDED(release_fences[index]->SetEventOnCompletion(release_values[index], tearing_release));
+            UINT slot = (tearing_next + i) % NATIVE12_SWAPCHAIN_TEARING;
+            UINT index = NATIVE12_SWAPCHAIN_BUFFERS + slot;
+            if (TryTakeTearingSurface(slot, surface)) return S_OK;
+            if (tearing_armed[slot] != release_values[index])
+            {
+                armed = SUCCEEDED(release_fences[index]->SetEventOnCompletion(release_values[index], tearing_release));
+                if (armed) tearing_armed[slot] = release_values[index];
+            }
         }
         DWORD elapsed = GetTickCount() - start;
         if (!armed || elapsed >= NATIVE12_SWAPCHAIN_WAIT
