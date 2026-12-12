@@ -1458,7 +1458,14 @@ RtlCreateHeap(ULONG Flags,
     NTSTATUS Status;
     ULONG MaxBlockSize;
 
-    /* Check for a special heap */
+    /*
+     * Check for a special heap. When the verifier engine is active it owns
+     * heap creation through the heap table it published to ntdll (open
+     * reference: Alex Ionescu, "Hooking Nirvana", RECON 2015 — see
+     * sdk/include/libernt/verifier.h). The fall-through to an ordinary
+     * heap when the engine declines, and the Parameters == -1 backing-heap
+     * recursion bypass, are black-box Windows 11 behavioral parity.
+     */
     if (RtlpPageHeapEnabled && !Addr && !Lock)
     {
         Heap = RtlpVerifierHeapTable.CreateHeap(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);

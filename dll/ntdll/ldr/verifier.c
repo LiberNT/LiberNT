@@ -234,6 +234,11 @@ AVrfpSnapEngineImports(PVOID EngineBase, PVOID NtdllBase)
  * is not part of the loader lists and no heap memory is used anywhere on
  * this path. On success the engine heap table is copied into this ntdll
  * and page heap arbitration is armed.
+ *
+ * The mini-load architecture and the helper-table/heap-table exchange are
+ * documented in open publications: Alex Ionescu, "Hooking Nirvana",
+ * RECON 2015 (see sdk/include/libernt/verifier.h for full references).
+ * Mechanism details were confirmed by black-box Windows 11 observation.
  */
 NTSTATUS
 NTAPI

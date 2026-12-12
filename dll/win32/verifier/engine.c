@@ -146,6 +146,11 @@ AVrfpShouldUsePageHeap(VOID)
  * validates the table, captures what it needs and publishes its own
  * objects back through it. This runs before the process heap exists, so
  * it must not allocate memory or use the CRT.
+ *
+ * The helper-table-in/heap-table-out handshake is published in open
+ * sources (Alex Ionescu, "Hooking Nirvana", RECON 2015 — full references
+ * in sdk/include/libernt/verifier.h); the population details were
+ * established by black-box observation of Windows 11 behavior.
  */
 BOOL
 NTAPI

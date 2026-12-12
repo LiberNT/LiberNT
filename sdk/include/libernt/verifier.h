@@ -1,6 +1,31 @@
 #ifndef REACTOS_VERIFIER_H
 #define REACTOS_VERIFIER_H
 
+/*
+ * Application Verifier contract provenance (open sources only):
+ *
+ * - DLL_PROCESS_VERIFIER (4), the provider descriptor contract and the
+ *   thunk/dll descriptor layouts are published in:
+ *   Pavel Yosifovich, "Building a Verifier DLL",
+ *   https://scorpiosoftware.net/2024/06/01/building-a-verifier-dll/
+ *   and in the public Application Verifier custom-provider references
+ *   (kernelmode.info forum thread t=3418, ReactOS public headers).
+ *
+ * - The verifier engine handshake architecture (ntdll mini-loads
+ *   verifier.dll through AvrfMiniLoadDll before other DLLs, passes an
+ *   RTL_VERIFIER_HELPER_TABLE in, and receives an RTL_VERIFIER_HEAP_TABLE
+ *   back through which heap operations are hooked) is published in:
+ *   Alex Ionescu, "Hooking Nirvana: Stealthy Instrumentation Techniques",
+ *   RECON 2015,
+ *   https://publications.alex-ionescu.com/Recon/Recon%202015%20-%20Hooking%20Nirvana%20-%20Stealthy%20Instrumentation%20Techniques.pdf
+ *
+ * - Details not covered by the open literature (exact table population
+ *   order, stop dispatch semantics, heap arbitration) were established
+ *   by black-box observation of Windows 11 behavior only (documented in
+ *   Microsoft Learn Application Verifier stop-code references and
+ *   validated by the ApplicationVerifier apitest matrix on both OSes).
+ *   No disassembly of Microsoft binaries was used.
+ */
 #define DLL_PROCESS_VERIFIER 4
 #define DLL_PROCESS_VERIFIER_TABLE 5
 
