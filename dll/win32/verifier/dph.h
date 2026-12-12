@@ -97,6 +97,7 @@ AVrfInternalHeapFreeNotification(PVOID AllocationBase, SIZE_T AllocationSize)
 
 /* Engine arbitration implemented in engine.c */
 BOOLEAN NTAPI AVrfpShouldUsePageHeap(VOID);
+BOOLEAN NTAPI AVrfpVerifierHeapEnabledForProcess(VOID);
 
 /* Engine heap table entry points implemented in dph.c */
 HANDLE NTAPI AVrfDebugPageHeapCreate(ULONG Flags, PVOID Addr, SIZE_T TotalSize, SIZE_T CommitSize, PVOID Lock, PRTL_HEAP_PARAMETERS Parameters);

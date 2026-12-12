@@ -21,6 +21,24 @@ HANDLE AVrfpImageFileOptionsKey;
 PVOID AVrfpNtdllBase;
 RTL_VERIFIER_NTDLLHEAPFREE_CALLBACK AVrfpHelperHeapFreeNotification;
 
+#ifndef REG_DWORD
+#define REG_DWORD 4
+#endif
+
+typedef NTSTATUS (NTAPI *AVRF_QUERY_IMAGE_FILE_EXECUTION_OPTIONS_EX)(
+    PUNICODE_STRING ImageFile,
+    PCWSTR ValueName,
+    ULONG Type,
+    PVOID Buffer,
+    ULONG BufferSize,
+    PULONG ReturnedLength,
+    BOOLEAN Wow64);
+
+static AVRF_QUERY_IMAGE_FILE_EXECUTION_OPTIONS_EX AVrfpQueryImageFileExecutionOptions;
+static PUNICODE_STRING AVrfpImagePathName;
+static BOOLEAN AVrfpVerifierHeapEnabled;
+static BOOLEAN AVrfpUseFullPageHeap;
+
 VOID
 NTAPI
 VerifierStopMessage(
@@ -127,17 +145,96 @@ RTL_VERIFIER_HEAP_TABLE AVrfpHeapTable =
  * flag is present; the page heap bit alone selects full page heap only when
  * application verifier is not active.
  */
+static
+BOOLEAN
+AVrfpQueryImageFileDword(PCWSTR ValueName, PULONG Value)
+{
+    NTSTATUS Status;
+
+    if (!AVrfpQueryImageFileExecutionOptions || !AVrfpImagePathName)
+        return FALSE;
+
+    Status = AVrfpQueryImageFileExecutionOptions(AVrfpImagePathName,
+                                                 ValueName,
+                                                 REG_DWORD,
+                                                 Value,
+                                                 sizeof(*Value),
+                                                 NULL,
+                                                 FALSE);
+    return NT_SUCCESS(Status);
+}
+
+static
+VOID
+AVrfpResolveHeapPolicy(VOID)
+{
+    ULONG ImageGlobalFlags = 0;
+    ULONG RawVerifierFlags = 0;
+    ULONG PageHeapFlags = 0;
+    BOOLEAN HasImageGlobalFlags;
+    BOOLEAN HasPageHeapFlags;
+    BOOLEAN ImageFilePageHeap;
+    BOOLEAN SystemWidePageHeap;
+
+    HasImageGlobalFlags = AVrfpQueryImageFileDword(L"GlobalFlag", &ImageGlobalFlags);
+    AVrfpQueryImageFileDword(L"VerifierFlags", &RawVerifierFlags);
+    HasPageHeapFlags = AVrfpQueryImageFileDword(L"PageHeapFlags", &PageHeapFlags);
+    if (HasPageHeapFlags)
+        RtlpDphGlobalFlags = PageHeapFlags;
+
+    ImageFilePageHeap = HasImageGlobalFlags &&
+                        (ImageGlobalFlags & FLG_HEAP_PAGE_ALLOCS) != 0;
+    SystemWidePageHeap = !ImageFilePageHeap &&
+                         (NtCurrentPeb()->NtGlobalFlag & FLG_HEAP_PAGE_ALLOCS) != 0;
+
+    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+    {
+        if (RawVerifierFlags)
+        {
+            if (RawVerifierFlags & RTL_VRF_FLG_FAST_FILL_HEAP)
+            {
+                AVrfpVerifierHeapEnabled = TRUE;
+            }
+            else if (RawVerifierFlags & RTL_VRF_FLG_FULL_PAGE_HEAP)
+            {
+                AVrfpVerifierHeapEnabled = TRUE;
+                AVrfpUseFullPageHeap = TRUE;
+            }
+            else if (ImageFilePageHeap)
+            {
+                AVrfpVerifierHeapEnabled = TRUE;
+                AVrfpUseFullPageHeap = TRUE;
+            }
+        }
+        else
+        {
+            AVrfpVerifierHeapEnabled = TRUE;
+        }
+    }
+    else if (ImageFilePageHeap)
+    {
+        AVrfpVerifierHeapEnabled = TRUE;
+        AVrfpUseFullPageHeap = !(RawVerifierFlags & RTL_VRF_FLG_FAST_FILL_HEAP);
+    }
+    else if (SystemWidePageHeap)
+    {
+        AVrfpVerifierHeapEnabled = TRUE;
+        AVrfpUseFullPageHeap = TRUE;
+    }
+}
+
+BOOLEAN
+NTAPI
+AVrfpVerifierHeapEnabledForProcess(VOID)
+{
+    return AVrfpVerifierHeapEnabled;
+}
+
 BOOLEAN
 NTAPI
 AVrfpShouldUsePageHeap(VOID)
 {
-    if (AVrfpProvider.VerifierFlags & RTL_VRF_FLG_FULL_PAGE_HEAP)
-        return TRUE;
-
-    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
-        return FALSE;
-
-    return (NtCurrentPeb()->NtGlobalFlag & FLG_HEAP_PAGE_ALLOCS) != 0;
+    return AVrfpUseFullPageHeap;
 }
 
 /*
@@ -168,7 +265,12 @@ AVrfpInitializeEngine(_Inout_ PRTL_VERIFIER_HELPER_TABLE *HelperTablePointer)
     /* Capture what the engine needs from ntdll */
     AVrfpImageFileOptionsKey = HelperTable->ImageFileOptionsKey;
     AVrfpNtdllBase = HelperTable->NtdllBase;
+    AVrfpImagePathName = HelperTable->ImagePathName;
+    AVrfpQueryImageFileExecutionOptions =
+        (AVRF_QUERY_IMAGE_FILE_EXECUTION_OPTIONS_EX)HelperTable->RtlQueryImageFileExecutionOptions;
     AVrfpHelperHeapFreeNotification = HelperTable->AvrfInternalHeapFreeNotification;
+
+    AVrfpResolveHeapPolicy();
 
     /* Publish the engine objects back to ntdll */
     HelperTable->PageHeapFlags = &RtlpDphGlobalFlags;

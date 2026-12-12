@@ -1854,6 +1854,8 @@ AVrfDebugPageHeapCreate(ULONG Flags,
     /* Check for a DPH bypass flag */
     if ((ULONG_PTR)Parameters == -1) return NULL;
 
+    if (!AVrfpVerifierHeapEnabledForProcess()) return NULL;
+
     /* Make sure no user-allocated stuff was provided */
     if (Addr || Lock) return NULL;
 
