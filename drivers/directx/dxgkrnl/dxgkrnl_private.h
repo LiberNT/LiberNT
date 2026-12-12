@@ -3837,6 +3837,10 @@ VOID
 DxgkpDisarmTdrDdiDeadline(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkpRequestAdapterTimeoutRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 BOOLEAN
 DxgkTdrIsTestMode(VOID);
 
