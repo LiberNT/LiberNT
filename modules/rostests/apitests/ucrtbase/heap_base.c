@@ -31,6 +31,7 @@ START_TEST(heap_base)
     unsigned char *ZeroA;
     unsigned char *ZeroB;
     unsigned char *Grown;
+    unsigned char *Shrunk;
     unsigned char *ReallocZeroMalloc;
     unsigned char *HugeOriginal;
     void *Result;
@@ -81,7 +82,10 @@ START_TEST(heap_base)
     ok(Grown != NULL, "_realloc_base growth returned null\n");
     CheckErrno7("_realloc_base growth", Error);
     if (!Grown)
+    {
+        p_free_base(Block);
         return;
+    }
     for (Index = 0; Index < 17; ++Index)
     {
         if (Grown[Index] != (unsigned char)(0x40 + Index))
@@ -92,12 +96,16 @@ START_TEST(heap_base)
         Grown[Index] = (unsigned char)Index;
 
     errno = 7;
-    Block = (unsigned char *)p_realloc_base(Grown, 8);
+    Shrunk = (unsigned char *)p_realloc_base(Grown, 8);
     Error = errno;
-    ok(Block != NULL, "_realloc_base shrink returned null\n");
+    ok(Shrunk != NULL, "_realloc_base shrink returned null\n");
     CheckErrno7("_realloc_base shrink", Error);
-    if (!Block)
+    if (!Shrunk)
+    {
+        p_free_base(Grown);
         return;
+    }
+    Block = Shrunk;
     for (Index = 0; Index < 8; ++Index)
     {
         if (Block[Index] != (unsigned char)(0x40 + Index))
@@ -172,10 +180,17 @@ START_TEST(heap_base)
         Result = p_realloc_base(HugeOriginal, (size_t)-1);
         Error = errno;
         ok(Result == NULL, "huge _realloc_base result %p\n", Result);
-        ok(Error == ENOMEM, "huge _realloc_base errno %d expected %d\n", Error, ENOMEM);
-        ok(HugeOriginal[0] == 0x5a && HugeOriginal[12] == 0x5a,
-           "huge _realloc_base did not preserve the original block\n");
-        p_free_base(HugeOriginal);
+        if (Result == NULL)
+        {
+            ok(Error == ENOMEM, "huge _realloc_base errno %d expected %d\n", Error, ENOMEM);
+            ok(HugeOriginal[0] == 0x5a && HugeOriginal[12] == 0x5a,
+               "huge _realloc_base did not preserve the original block\n");
+            p_free_base(HugeOriginal);
+        }
+        else
+        {
+            p_free_base(Result);
+        }
     }
 
     errno = 7;
