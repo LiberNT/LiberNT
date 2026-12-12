@@ -87,32 +87,43 @@ static BOOL GetMarkerColor(HWND toolbar, DWORD timeout, COLORREF *color)
     return TRUE;
 }
 
+static BOOL WaitForMarker(HWND toolbar, COLORREF wanted, ULONGLONG start, DWORD timeout)
+{
+    COLORREF color;
+    ULONGLONG elapsed;
+    MSG message;
+    BOOL dispatched;
+
+    for (;;)
+    {
+        elapsed = GetTickCount64() - start;
+        if (elapsed >= timeout)
+            return FALSE;
+        dispatched = PeekMessageW(&message, NULL, 0, 0, PM_REMOVE);
+        if (dispatched)
+            DispatchMessageW(&message);
+        else if (!GetMarkerColor(toolbar, (DWORD)(timeout - elapsed), &color))
+            return FALSE;
+        else if (color == wanted)
+            return TRUE;
+    }
+}
+
 /* The taskbar handles posted messages in order, so one posted now follows all the pending ones. */
 static BOOL FinishTaskbarUpdates(HWND toolbar, DWORD timeout)
 {
     const ULONGLONG start = GetTickCount64();
-    COLORREF original, color;
-    ULONGLONG elapsed;
-    MSG message;
+    COLORREF original;
+    BOOL applied, restoring;
 
-    if (!GetMarkerColor(toolbar, timeout, &original))
-        return FALSE;
-    for (UINT i = 0; i < 2; ++i)
+    if (!GetMarkerColor(toolbar, timeout, &original) ||
+        !PostMessageW(toolbar, TB_SETINSERTMARKCOLOR, 0, original ^ 1))
     {
-        const COLORREF wanted = i ? original : original ^ 1;
-
-        if (!PostMessageW(toolbar, TB_SETINSERTMARKCOLOR, 0, wanted))
-            return FALSE;
-        do
-        {
-            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&message);
-            elapsed = GetTickCount64() - start;
-            if (elapsed >= timeout || !GetMarkerColor(toolbar, (DWORD)(timeout - elapsed), &color))
-                return FALSE;
-        } while (color != wanted);
+        return FALSE;
     }
-    return TRUE;
+    applied = WaitForMarker(toolbar, original ^ 1, start, timeout);
+    restoring = PostMessageW(toolbar, TB_SETINSERTMARKCOLOR, 0, original);
+    return applied && restoring && WaitForMarker(toolbar, original, start, timeout);
 }
 
 typedef struct
@@ -133,15 +144,35 @@ static DWORD WINAPI SilentToolbarThread(PVOID parameter)
     return 0;
 }
 
+static struct
+{
+    enum { MARKER_IGNORE, MARKER_HOLD, MARKER_FLOOD, MARKER_APPLY } mode;
+    COLORREF color, held;
+    UINT holding;
+} Marker;
+
 static LRESULT CALLBACK MarkerProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
-    static COLORREF color;
-
     if (message == TB_GETINSERTMARKCOLOR)
-        return color;
-    if (message == TB_SETINSERTMARKCOLOR && GetWindowLongPtrW(hwnd, GWLP_USERDATA))
-        color = (COLORREF)lParam;
+        return Marker.color;
+    if (message == TB_SETINSERTMARKCOLOR && Marker.mode == MARKER_HOLD)
+    {
+        Marker.held = (COLORREF)lParam;
+        Marker.holding++;
+    }
+    if (message == TB_SETINSERTMARKCOLOR && Marker.mode == MARKER_APPLY)
+        Marker.color = (COLORREF)lParam;
+    if ((message == TB_SETINSERTMARKCOLOR || message == WM_APP) && Marker.mode == MARKER_FLOOD)
+        PostMessageW(hwnd, WM_APP, 0, 0);
     return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+static void DispatchPending(HWND window)
+{
+    MSG message;
+
+    while (PeekMessageW(&message, window, 0, 0, PM_REMOVE))
+        DispatchMessageW(&message);
 }
 
 static void TestFinishTaskbarUpdates(void)
@@ -154,8 +185,23 @@ static void TestFinishTaskbarUpdates(void)
     if (window)
     {
         SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)MarkerProc);
+        Marker.mode = MARKER_IGNORE;
         ok(!FinishTaskbarUpdates(window, 100), "a toolbar that ignores the marker was accepted\n");
-        SetWindowLongPtrW(window, GWLP_USERDATA, TRUE);
+        DispatchPending(window);
+
+        Marker.mode = MARKER_HOLD;
+        ok(!FinishTaskbarUpdates(window, 100), "a toolbar that holds the marker back was accepted\n");
+        ok(Marker.holding == 1, "the toolbar holds %u markers back\n", Marker.holding);
+        Marker.mode = MARKER_APPLY;
+        SendMessageW(window, TB_SETINSERTMARKCOLOR, 0, Marker.held);
+        DispatchPending(window);
+        ok(Marker.color == 0, "a marker applied after the timeout leaves the color %#lx\n", Marker.color);
+
+        Marker.mode = MARKER_FLOOD;
+        ok(!FinishTaskbarUpdates(window, 100), "a toolbar that never finishes its messages was accepted\n");
+        Marker.mode = MARKER_APPLY;
+        DispatchPending(window);
+
         ok(FinishTaskbarUpdates(window, 30000), "a toolbar that applies the marker was refused\n");
         DestroyWindow(window);
         ok(!FinishTaskbarUpdates(window, 30000), "a toolbar that is gone was accepted\n");
