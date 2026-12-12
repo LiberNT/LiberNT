@@ -25,6 +25,7 @@ START_TEST(global_stream_accessors)
     FILE *In = __acrt_iob_func(0);
     FILE *Out = __acrt_iob_func(1);
     FILE *Err = __acrt_iob_func(2);
+    _invalid_parameter_handler OldHandler;
     char **Base = (char **)(uintptr_t)1;
     char **Ptr = (char **)(uintptr_t)1;
     int *Count = (int *)(uintptr_t)1;
@@ -43,22 +44,28 @@ START_TEST(global_stream_accessors)
     Error = errno;
     ok(Error == 7, "stream accessor errno %d\n", Error);
 
-    errno = 7;
-    Result = _get_stream_buffer_pointers(Out, NULL, NULL, NULL);
-    Error = errno;
-    ok(Result == 0, "null-output stream buffer query result %d\n", Result);
-    ok(Error == 7, "null-output stream buffer query errno %d\n", Error);
+    if (Out)
+    {
+        errno = 7;
+        Result = _get_stream_buffer_pointers(Out, NULL, NULL, NULL);
+        Error = errno;
+        ok(Result == 0, "null-output stream buffer query result %d\n", Result);
+        ok(Error == 7, "null-output stream buffer query errno %d\n", Error);
 
-    errno = 7;
-    Result = _get_stream_buffer_pointers(Out, &Base, &Ptr, &Count);
-    Error = errno;
-    ok(Result == 0, "stream buffer query result %d\n", Result);
-    ok(Error == 7, "stream buffer query errno %d\n", Error);
-    ok(Base != NULL && Base != (char **)(uintptr_t)1, "stream base pointer not returned\n");
-    ok(Ptr != NULL && Ptr != (char **)(uintptr_t)1, "stream position pointer not returned\n");
-    ok(Count != NULL && Count != (int *)(uintptr_t)1, "stream count pointer not returned\n");
+        errno = 7;
+        Result = _get_stream_buffer_pointers(Out, &Base, &Ptr, &Count);
+        Error = errno;
+        ok(Result == 0, "stream buffer query result %d\n", Result);
+        ok(Error == 7, "stream buffer query errno %d\n", Error);
+        if (Result == 0)
+        {
+            ok(Base != NULL && Base != (char **)(uintptr_t)1, "stream base pointer not returned\n");
+            ok(Ptr != NULL && Ptr != (char **)(uintptr_t)1, "stream position pointer not returned\n");
+            ok(Count != NULL && Count != (int *)(uintptr_t)1, "stream count pointer not returned\n");
+        }
+    }
 
-    _set_invalid_parameter_handler(CountInvalidParameter);
+    OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
     Base = (char **)(uintptr_t)1;
     Ptr = (char **)(uintptr_t)1;
     Count = (int *)(uintptr_t)1;
@@ -71,4 +78,5 @@ START_TEST(global_stream_accessors)
     ok(Base == (char **)(uintptr_t)1, "null stream changed base output\n");
     ok(Ptr == (char **)(uintptr_t)1, "null stream changed pointer output\n");
     ok(Count == (int *)(uintptr_t)1, "null stream changed count output\n");
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }
