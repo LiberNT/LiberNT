@@ -65,4 +65,15 @@ SoftGpuVsyncCanDeliverNotification(
            NotifyInterruptAvailable && QueueDpcAvailable;
 }
 
+/* A v-sync request names one source of the adapter, or every one of them with D3DDDI_ID_ALL. */
+FORCEINLINE
+BOOLEAN
+SoftGpuVsyncControlSourceValid(
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ ULONG SourceCount)
+{
+    ASSERT(SourceCount != 0);
+    return VidPnSourceId == D3DDDI_ID_ALL || VidPnSourceId < SourceCount;
+}
+
 #endif /* _SOFTGPU_VSYNC_POLICY_CORE_H_ */

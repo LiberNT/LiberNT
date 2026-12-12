@@ -3747,7 +3747,7 @@ SoftGpuDdiControlInterrupt3(
 
     if (InterruptControl->InterruptType == DXGK_INTERRUPT_CRTC_VSYNC)
     {
-        if (InterruptControl->VidPnSourceId != 0)
+        if (!SoftGpuVsyncControlSourceValid(InterruptControl->VidPnSourceId, 1))
             return STATUS_INVALID_PARAMETER;
         return SoftGpuSetVsyncState(Device, InterruptControl->CrtcVsyncState);
     }
