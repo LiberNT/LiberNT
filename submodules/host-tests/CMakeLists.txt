@@ -56,6 +56,7 @@ option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 option(HOST_TEST_WINED3D "Build native Direct3D runtime tests" ON)
+option(HOST_TEST_D3D12 "Build native Direct3D 12 runtime tests" ON)
 option(HOST_TEST_BUILDSYS "Run build system helper tests" ON)
 option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 
@@ -127,6 +128,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINED3D)
     add_subdirectory(wined3d)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_D3D12)
+    add_subdirectory(d3d12)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NDIS)
