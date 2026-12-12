@@ -1,0 +1,174 @@
+/*
+ * PROJECT:     LiberNT Kernel
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The device API device: the configuration manager's queries that any process may make
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <ntoskrnl.h>
+#include "../ioint.h"
+#include <drivers/cmapi.h>
+#define NDEBUG
+#include <debug.h>
+
+/* Any process opens it, sandboxed ones included: its requests only read the PnP manager's state */
+/* FIXME: a low-integrity caller asking for write access is refused, Windows 11 lets it open the device for writing */
+#define PNP_DEVAPI_SDDL L"D:P(A;;GA;;;SY)(A;;GA;;;WD)(A;;GA;;;AC)"
+
+static const UNICODE_STRING PnpDevApiDriverName = RTL_CONSTANT_STRING(L"\\Driver\\DeviceApi");
+
+static
+NTSTATUS
+NTAPI
+PnpDevApiCreateClose(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+PnpDevApiGetPresentInterfaces(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack)
+{
+    ULONG InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG OutputLength = Stack->Parameters.DeviceIoControl.OutputBufferLength;
+    CMAPI_INTERFACE_LIST_REQUEST Request;
+    PZZWSTR List = NULL;
+    PCWSTR Entry;
+    ULONG Size;
+    NTSTATUS Status;
+
+    if (InputLength < sizeof(Request)) return STATUS_INVALID_PARAMETER;
+    RtlCopyMemory(&Request, Irp->AssociatedIrp.SystemBuffer, sizeof(Request));
+
+    Status = IoGetDeviceInterfaces(&Request.InterfaceClassGuid, NULL, 0, &List);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    for (Entry = List; *Entry != UNICODE_NULL; Entry += wcslen(Entry) + 1);
+    Size = (ULONG)((Entry - List) + 1) * sizeof(WCHAR);
+
+    if (OutputLength < Size)
+    {
+        if (OutputLength < sizeof(ULONG))
+        {
+            Status = STATUS_BUFFER_TOO_SMALL;
+        }
+        else
+        {
+            *(PULONG)Irp->AssociatedIrp.SystemBuffer = Size;
+            Irp->IoStatus.Information = sizeof(ULONG);
+            Status = STATUS_BUFFER_OVERFLOW;
+        }
+    }
+    else
+    {
+        RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, List, Size);
+        Irp->IoStatus.Information = Size;
+        Status = STATUS_SUCCESS;
+    }
+
+    ExFreePool(List);
+    return Status;
+}
+
+static
+NTSTATUS
+NTAPI
+PnpDevApiDeviceControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    PAGED_CODE();
+
+    Irp->IoStatus.Information = 0;
+    switch (Stack->Parameters.DeviceIoControl.IoControlCode)
+    {
+        case IOCTL_CMAPI_GET_PRESENT_INTERFACES:
+            Status = PnpDevApiGetPresentInterfaces(Irp, Stack);
+            break;
+
+        /* TODO: the other configuration manager queries (device properties, the device tree, notifications) */
+        default:
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            break;
+    }
+
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static
+NTSTATUS
+NTAPI
+PnpDevApiDriverInit(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_opt_ PUNICODE_STRING RegistryPath)
+{
+    UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(CMAPI_DEVICE_NAME);
+    UNICODE_STRING Sddl = RTL_CONSTANT_STRING(PNP_DEVAPI_SDDL);
+    PDEVICE_OBJECT DeviceObject;
+    ULONG Index;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+
+    for (Index = 0; Index <= IRP_MJ_MAXIMUM_FUNCTION; Index++)
+    {
+        DriverObject->MajorFunction[Index] = IopInvalidDeviceRequest;
+    }
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = PnpDevApiCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = PnpDevApiCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = PnpDevApiDeviceControl;
+
+    Status = IoCreateDeviceSecure(DriverObject,
+                                  0,
+                                  &DeviceName,
+                                  FILE_DEVICE_UNKNOWN,
+                                  FILE_DEVICE_SECURE_OPEN,
+                                  FALSE,
+                                  &Sddl,
+                                  NULL,
+                                  &DeviceObject);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+/* PUBLIC FUNCTIONS ***********************************************************/
+
+NTSTATUS
+PnpDevApiInitialize(VOID)
+{
+    UNICODE_STRING DirectoryName = RTL_CONSTANT_STRING(L"\\Device\\DeviceApi");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Directory;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &DirectoryName,
+                               OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               SePublicDefaultUnrestrictedSd);
+    Status = ZwCreateDirectoryObject(&Directory, DIRECTORY_ALL_ACCESS, &ObjectAttributes);
+    if (!NT_SUCCESS(Status)) return Status;
+    ZwClose(Directory);
+
+    return IoCreateDriver((PUNICODE_STRING)&PnpDevApiDriverName, PnpDevApiDriverInit);
+}

@@ -490,6 +490,11 @@ VOID PiEnumerationFinished(_In_opt_ PDEVICE_NODE DeviceNode);
 /* pnpquery.c */
 
 NTSTATUS NTAPI IopInvalidDeviceRequest(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
+NTSTATUS NTAPI IoCreateDeviceSecure(_In_ PDRIVER_OBJECT DriverObject, _In_ ULONG DeviceExtensionSize,
+                                    _In_opt_ PUNICODE_STRING DeviceName, _In_ DEVICE_TYPE DeviceType,
+                                    _In_ ULONG DeviceCharacteristics, _In_ BOOLEAN Exclusive,
+                                    _In_ PCUNICODE_STRING DefaultSDDLString, _In_opt_ LPCGUID DeviceClassGuid,
+                                    _Outptr_ PDEVICE_OBJECT *DeviceObject);
 
 /* pnpregutil.c */
 
