@@ -302,6 +302,76 @@ TestSpan(
         RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
 }
 
+/* PaintDesktop places the wallpaper by the screen, whatever window the DC belongs to */
+static
+VOID
+TestPaintDesktopScreenAligned(
+    _In_ PCWSTR Path)
+{
+    struct GdiplusStartupInput Input = { 1, NULL, FALSE, FALSE };
+    WCHAR Style[16], Tile[16];
+    DWORD StyleSize = sizeof(Style), TileSize = sizeof(Tile);
+    BOOL HadStyle, HadTile, Saved = FALSE;
+    GpBitmap* Bitmap = NULL;
+    ULONG_PTR Token;
+    HKEY Key;
+    HWND Wnd;
+    HDC Dc;
+    int Width = GetSystemMetrics(SM_CXSCREEN), x, y;
+    COLORREF Left, Right;
+
+    if (GdiplusStartup(&Token, &Input, NULL) != Ok)
+    {
+        skip("no GDI+\n");
+        return;
+    }
+    if (GdipCreateBitmapFromScan0(64, 48, 0, PixelFormat32bppRGB, NULL, &Bitmap) == Ok)
+    {
+        for (y = 0; y < 48; y++)
+            for (x = 0; x < 64; x++)
+                GdipBitmapSetPixel(Bitmap, x, y, x < 32 ? 0xFFFF0000 : 0xFF0000FF);
+        Saved = SaveImage(Bitmap, L"image/bmp", Path);
+        GdipDisposeImage((GpImage*)Bitmap);
+    }
+    GdiplusShutdown(Token);
+    if (!Saved || RegOpenKeyExW(HKEY_CURRENT_USER, DesktopKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+    {
+        skip("cannot prepare a stretched wallpaper\n");
+        return;
+    }
+    HadStyle = RegQueryValueExW(Key, L"WallpaperStyle", NULL, NULL, (BYTE*)Style, &StyleSize) == ERROR_SUCCESS;
+    HadTile = RegQueryValueExW(Key, L"TileWallpaper", NULL, NULL, (BYTE*)Tile, &TileSize) == ERROR_SUCCESS;
+    RegSetValueExW(Key, L"WallpaperStyle", 0, REG_SZ, (const BYTE*)L"2", sizeof(L"2"));
+    RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE*)L"0", sizeof(L"0"));
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) failed\n", Path);
+
+    Wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE,
+                          Width / 2 - 200, 40, 400, 40, NULL, NULL, NULL, NULL);
+    ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    if (Wnd != NULL)
+    {
+        UpdateWindow(Wnd);
+        Dc = GetDC(Wnd);
+        ok(PaintDesktop(Dc), "PaintDesktop failed\n");
+        Left = GetPixel(Dc, 20, 20);
+        Right = GetPixel(Dc, 380, 20);
+        ok(Left == RGB(0xFF, 0, 0), "the window's left side, left of the screen's middle, shows 0x%06lx, expected red\n", Left);
+        ok(Right == RGB(0, 0, 0xFF), "the window's right side, right of the screen's middle, shows 0x%06lx, expected blue\n", Right);
+        ReleaseDC(Wnd, Dc);
+        DestroyWindow(Wnd);
+    }
+
+    if (HadStyle)
+        RegSetValueExW(Key, L"WallpaperStyle", 0, REG_SZ, (const BYTE*)Style, StyleSize);
+    else
+        RegDeleteValueW(Key, L"WallpaperStyle");
+    if (HadTile)
+        RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE*)Tile, TileSize);
+    else
+        RegDeleteValueW(Key, L"TileWallpaper");
+    RegCloseKey(Key);
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -336,6 +406,7 @@ START_TEST(DeskWallpaper)
     printf("TranscodedImageCount went from %lu to %lu\n", CountBefore, CountAfter);
     TestGetBuffer(Bmp);
     TestSpan(Bmp);
+    TestPaintDesktopScreenAligned(Bmp);
 
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Original, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     DeleteFileW(Png);
