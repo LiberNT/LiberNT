@@ -77,7 +77,7 @@ START_TEST(filesearch_wide)
         ok(Data.size==3,"wide alpha size %lu\n",(unsigned long)Data.size);
         ok(Data.time_create==FS_CREATE_TIME,"wide alpha create %ld\n",(long)Data.time_create);
         ok(Data.time_access==ExpectedAccess,"wide alpha access %ld expected %ld\n",(long)Data.time_access,(long)ExpectedAccess);
-        ok(Data.time_write==FS_WRITE_FAT,"wide alpha write %ld\n",(long)Data.time_write);
+        ok(Data.time_write==FileSearchExpectedWriteTime(),"wide alpha write %ld\n",(long)Data.time_write);
         FileSearchReset();
         ok(_wfindnext32(Handle,NULL)==-1,"wide null next result\n");
         ok(errno==EINVAL,"wide null next errno %d\n",errno);
