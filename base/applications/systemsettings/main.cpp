@@ -198,8 +198,11 @@ ShadowKernel(double blur)
         std::vector<double> first(width, 1.0 / width), last(width + (width % 2 ? 0 : 1), 1.0 / (width + (width % 2 ? 0 : 1)));
 
         kernel.assign(1, 1.0);
-        for (const std::vector<double> *box : { &first, &first, &last })
+        const std::vector<double> *boxes[] = { &first, &first, &last };
+
+        for (size_t pass = 0; pass < _countof(boxes); pass++)
         {
+            const std::vector<double> *box = boxes[pass];
             std::vector<double> next(kernel.size() + box->size() - 1, 0.0);
 
             for (size_t i = 0; i < kernel.size(); i++)
