@@ -47,7 +47,7 @@ START_TEST(thread_locale_current)
     ok(Second != First, "current locale objects are not independently allocated\n");
     ok(Error == 7, "second errno %d expected 7\n", Error);
 
-    if (Second)
+    if (Second && Second != First)
         p_free_locale(Second);
     errno = 7;
     if (First)
