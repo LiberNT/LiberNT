@@ -131,6 +131,7 @@ extern void func_MaximizedCaptionDrag(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
 extern void func_MenuBarBackground(void);
+extern void func_MenuFontLifetime(void);
 extern void func_MenuWindowBarInfo(void);
 extern void func_LithuanianUserMenus(void);
 extern void func_LithuanianUserLabels(void);
@@ -349,6 +350,7 @@ const struct test winetest_testlist[] =
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
     { "MenuBarBackground", func_MenuBarBackground },
+    { "MenuFontLifetime", func_MenuFontLifetime },
     { "MenuWindowBarInfo", func_MenuWindowBarInfo },
     { "LithuanianUserMenus", func_LithuanianUserMenus },
     { "LithuanianUserLabels", func_LithuanianUserLabels },

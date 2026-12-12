@@ -374,6 +374,27 @@ IntDestroyMenuObject(PMENU Menu, BOOL bRecurse)
    return FALSE;
 }
 
+static VOID
+MenuDeleteFont(HFONT Handle)
+{
+    PLFONT Font;
+
+    if (!Handle)
+        return;
+
+    Font = LFONT_ShareLockFont(Handle);
+    ASSERT(Font != NULL);
+    if (!Font)
+        return;
+    if (GDI_HANDLE_IS_STOCKOBJ(Handle) || GreGetObjectOwner(Handle) != GDI_OBJ_HMGR_PUBLIC)
+    {
+        ASSERT(FALSE);
+        LFONT_ShareUnlockFont(Font);
+        return;
+    }
+    GDIOBJ_vDeleteObject(&Font->BaseObject);
+}
+
 BOOL
 MenuUpdateFont(VOID)
 {
@@ -404,25 +425,26 @@ MenuUpdateFont(VOID)
     return FALSE;
   }
 
-  GreSetObjectOwner(hMenuFont, GDI_OBJ_HMGR_PUBLIC);
-  GreSetObjectOwner(hMenuFontBold, GDI_OBJ_HMGR_PUBLIC);
+  if (!GreSetObjectOwner(hMenuFont, GDI_OBJ_HMGR_PUBLIC))
+  {
+    GreDeleteObject(hMenuFont);
+    GreDeleteObject(hMenuFontBold);
+    return FALSE;
+  }
+  if (!GreSetObjectOwner(hMenuFontBold, GDI_OBJ_HMGR_PUBLIC))
+  {
+    MenuDeleteFont(hMenuFont);
+    GreDeleteObject(hMenuFontBold);
+    return FALSE;
+  }
 
   hOldMenuFont = ghMenuFont;
   hOldMenuFontBold = ghMenuFontBold;
   ghMenuFont = hMenuFont;
   ghMenuFontBold = hMenuFontBold;
 
-  if (hOldMenuFont)
-  {
-    GreSetObjectOwner(hOldMenuFont, GDI_OBJ_HMGR_POWNED);
-    GreDeleteObject(hOldMenuFont);
-  }
-
-  if (hOldMenuFontBold)
-  {
-    GreSetObjectOwner(hOldMenuFontBold, GDI_OBJ_HMGR_POWNED);
-    GreDeleteObject(hOldMenuFontBold);
-  }
+  MenuDeleteFont(hOldMenuFont);
+  MenuDeleteFont(hOldMenuFontBold);
 
   return TRUE;
 }

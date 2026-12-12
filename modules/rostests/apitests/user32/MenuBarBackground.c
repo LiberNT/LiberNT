@@ -13,6 +13,8 @@
 #define ITEM_COLOR RGB(0, 0, 255)
 
 static UINT DrawCount;
+static HDC FontDc;
+static HGDIOBJ PreviousFont;
 
 static LRESULT CALLBACK
 WndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
@@ -39,6 +41,8 @@ WndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
             {
                 HBRUSH Brush = CreateSolidBrush(ITEM_COLOR);
 
+                if (FontDc && !PreviousFont)
+                    PreviousFont = SelectObject(FontDc, GetCurrentObject(pdis->hDC, OBJ_FONT));
                 FillRect(pdis->hDC, &pdis->rcItem, Brush);
                 DeleteObject(Brush);
                 DrawCount++;
@@ -129,4 +133,64 @@ START_TEST(MenuBarBackground)
     DestroyWindow(hWnd);
     DeleteObject(Brush);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
+START_TEST(MenuFontLifetime)
+{
+    WNDCLASSW Class = {0};
+    NONCLIENTMETRICSW Metrics = {sizeof(Metrics)};
+    HANDLE Process = GetCurrentProcess();
+    DWORD Before, During, After;
+    HMENU Menu;
+    HWND Window;
+
+    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0))
+    {
+        ok(0, "Could not read non-client metrics: %lu\n", GetLastError());
+        return;
+    }
+    Class.lpfnWndProc = WndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"MenuFontLifetime";
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
+    Window = CreateWindowW(Class.lpszClassName, NULL, WS_OVERLAPPEDWINDOW, 0, 0, 400, 200,
+                           NULL, NULL, Class.hInstance, NULL);
+    Menu = CreateMenu();
+    FontDc = CreateCompatibleDC(NULL);
+    PreviousFont = NULL;
+    ok(Window && Menu && FontDc, "Could not create menu fixture\n");
+    if (Window && Menu && FontDc)
+    {
+        ok(AppendMenuW(Menu, MF_OWNERDRAW, ID_OWNERDRAW, (LPCWSTR)ID_OWNERDRAW), "AppendMenuW failed\n");
+        ok(SetMenu(Window, Menu), "Could not attach the menu\n");
+        ShowWindow(Window, SW_SHOWNOACTIVATE);
+        SendMessageW(Window, WM_NCPAINT, 1, 0);
+        SetMenu(Window, NULL);
+        ok(PreviousFont != NULL, "Did not retain the system menu font during WM_DRAWITEM\n");
+    }
+    if (Menu)
+        DestroyMenu(Menu);
+    if (Window)
+        DestroyWindow(Window);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+
+    if (PreviousFont)
+    {
+        GdiFlush();
+        Before = GetGuiResources(Process, GR_GDIOBJECTS);
+        ok(Before != 0, "Missing GDI handle count\n");
+        ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0),
+           "Could not reapply the current non-client metrics: %lu\n", GetLastError());
+        GdiFlush();
+        During = GetGuiResources(Process, GR_GDIOBJECTS);
+        ok(SelectObject(FontDc, PreviousFont) != NULL, "Could not release the menu font\n");
+        GdiFlush();
+        After = GetGuiResources(Process, GR_GDIOBJECTS);
+        ok(During == After, "Releasing the system font changed the process GDI count from %lu to %lu (initially %lu)\n",
+           During, After, Before);
+        PreviousFont = NULL;
+    }
+    if (FontDc)
+        DeleteDC(FontDc);
+    FontDc = NULL;
 }
