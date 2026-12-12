@@ -11,6 +11,37 @@
 #include <string.h>
 #include <time.h>
 
+typedef struct
+{
+    char *Value;
+    int Exists;
+} TIMEZONE_STATE;
+
+static int SaveTimezone(TIMEZONE_STATE *State)
+{
+    const char *Value = getenv("TZ");
+
+    memset(State, 0, sizeof(*State));
+    if (!Value)
+        return 1;
+    State->Value = malloc(strlen(Value) + 1);
+    if (!State->Value)
+        return 0;
+    strcpy(State->Value, Value);
+    State->Exists = 1;
+    return 1;
+}
+
+static int RestoreTimezone(TIMEZONE_STATE *State)
+{
+    errno_t Result = _putenv_s("TZ", State->Exists ? State->Value : "");
+
+    free(State->Value);
+    memset(State, 0, sizeof(*State));
+    _tzset();
+    return Result == 0;
+}
+
 static void SetTime(struct tm *Value, int Month, int Day, int Hour, int IsDst)
 {
     memset(Value, 0, sizeof(*Value));
@@ -28,8 +59,12 @@ static void RunCase(const char *Tz, int Month, int Day, int Hour, int IsDst,
     struct tm Value;
     __time64_t Result;
     int Error;
+    int TimezoneSet;
 
-    ok(_putenv((char *)Tz) == 0, "%s could not set timezone\n", Name);
+    TimezoneSet = _putenv((char *)Tz);
+    ok(TimezoneSet == 0, "%s could not set timezone\n", Name);
+    if (TimezoneSet != 0)
+        return;
     _tzset();
     SetTime(&Value, Month, Day, Hour, IsDst);
     errno = 7;
@@ -46,6 +81,13 @@ static void RunCase(const char *Tz, int Month, int Day, int Hour, int IsDst,
 
 START_TEST(time_mktime_zone)
 {
+    TIMEZONE_STATE Timezone;
+    int TimezoneSaved;
+
+    TimezoneSaved = SaveTimezone(&Timezone);
+    ok(TimezoneSaved, "Could not save incoming timezone\n");
+    if (!TimezoneSaved)
+        return;
     RunCase("TZ=ABC8", 0, 1, 0, 0, 28800, 0, 0, 4, 0, "west-utc");
     RunCase("TZ=DEF-8", 0, 2, 12, 0, 100800, 12, 0, 5, 1, "east-utc");
     RunCase("TZ=PST8PDT", 0, 1, 12, -1, 72000, 12, 0, 4, 0, "winter-auto-dst");
@@ -59,13 +101,20 @@ START_TEST(time_mktime_zone)
         __time64_t Result;
         int Error;
 
-        ok(_putenv("TZ=DEF-8") == 0, "negative east result could not set timezone\n");
-        _tzset();
-        SetTime(&Value, 0, 1, 0, 0);
-        errno = 7;
-        Result = _mktime64(&Value);
-        Error = errno;
-        ok(Result == (__time64_t)-1, "negative east result %I64d expected -1\n", Result);
-        ok(Error == EINVAL, "negative east errno %d expected %d\n", Error, EINVAL);
+        int TimezoneSet = _putenv("TZ=DEF-8");
+
+        ok(TimezoneSet == 0, "negative east result could not set timezone\n");
+        if (TimezoneSet == 0)
+        {
+            _tzset();
+            SetTime(&Value, 0, 1, 0, 0);
+            errno = 7;
+            Result = _mktime64(&Value);
+            Error = errno;
+            ok(Result == (__time64_t)-1, "negative east result %I64d expected -1\n", Result);
+            ok(Error == EINVAL, "negative east errno %d expected %d\n", Error, EINVAL);
+        }
     }
+
+    ok(RestoreTimezone(&Timezone), "Could not restore incoming timezone\n");
 }

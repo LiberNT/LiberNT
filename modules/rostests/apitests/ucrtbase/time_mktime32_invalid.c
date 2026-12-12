@@ -11,6 +11,37 @@
 #include <string.h>
 #include <time.h>
 
+typedef struct
+{
+    char *Value;
+    int Exists;
+} TIMEZONE_STATE;
+
+static int SaveTimezone(TIMEZONE_STATE *State)
+{
+    const char *Value = getenv("TZ");
+
+    memset(State, 0, sizeof(*State));
+    if (!Value)
+        return 1;
+    State->Value = malloc(strlen(Value) + 1);
+    if (!State->Value)
+        return 0;
+    strcpy(State->Value, Value);
+    State->Exists = 1;
+    return 1;
+}
+
+static int RestoreTimezone(TIMEZONE_STATE *State)
+{
+    errno_t Result = _putenv_s("TZ", State->Exists ? State->Value : "");
+
+    free(State->Value);
+    memset(State, 0, sizeof(*State));
+    _tzset();
+    return Result == 0;
+}
+
 static unsigned InvalidParameters;
 
 static void __cdecl CountInvalidParameter(const wchar_t *Expression, const wchar_t *Function, const wchar_t *File, unsigned int Line, uintptr_t Reserved)
@@ -66,11 +97,28 @@ static void RunInvalid(const char *Name, int Year, int Month, int Day, int Hour,
 START_TEST(time_mktime32_invalid)
 {
     _invalid_parameter_handler Previous = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    TIMEZONE_STATE Timezone;
     struct tm Value;
+    int TimezoneSaved;
+    int TimezoneSet;
     __time32_t Result;
     int Error;
 
-    ok(_putenv("TZ=UTC0") == 0, "Could not set UTC timezone\n");
+    TimezoneSaved = SaveTimezone(&Timezone);
+    ok(TimezoneSaved, "Could not save incoming timezone\n");
+    if (!TimezoneSaved)
+    {
+        _set_thread_local_invalid_parameter_handler(Previous);
+        return;
+    }
+    TimezoneSet = _putenv("TZ=UTC0");
+    ok(TimezoneSet == 0, "Could not set UTC timezone\n");
+    if (TimezoneSet != 0)
+    {
+        RestoreTimezone(&Timezone);
+        _set_thread_local_invalid_parameter_handler(Previous);
+        return;
+    }
     _tzset();
 
     RunValid("mktime32-epoch", 70, 0, 1, 0, 0, 0, 0);
@@ -96,5 +144,6 @@ START_TEST(time_mktime32_invalid)
     ok(Value.tm_year == 68 && Value.tm_mon == 0 && Value.tm_mday == 1,
        "low-year input was modified\n");
 
+    ok(RestoreTimezone(&Timezone), "Could not restore incoming timezone\n");
     _set_thread_local_invalid_parameter_handler(Previous);
 }
