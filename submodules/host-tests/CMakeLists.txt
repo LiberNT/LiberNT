@@ -37,6 +37,7 @@ option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
+option(HOST_TEST_KDNET "Run native network debugger transport tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
 option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
@@ -55,6 +56,10 @@ option(HOST_TEST_BUILDSYS "Run build system helper tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_KDNET)
+    add_subdirectory(kdnet)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NLASVC)
