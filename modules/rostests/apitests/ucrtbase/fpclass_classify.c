@@ -8,23 +8,31 @@
 #include <apitest.h>
 #include <errno.h>
 #include <float.h>
-#include <string.h>
 
-static double Bits(unsigned long long Value)
+typedef union
 {
-    double Result;
-    memcpy(&Result, &Value, sizeof(Result));
-    return Result;
-}
+    unsigned long long Bits;
+    double Value;
+} FPCLASS_DOUBLE;
+
+#ifdef _M_IX86
+typedef int (__cdecl *FPCLASS_BITS_FN)(unsigned long long);
+static FPCLASS_BITS_FN FpclassBits;
+#endif
 
 static void CheckClass(const char *Label, unsigned long long Value, int Expected)
 {
-    double Input = Bits(Value);
+    FPCLASS_DOUBLE Input;
     int Result;
     int Error;
 
+    Input.Bits = Value;
     errno = 7;
-    Result = _fpclass(Input);
+#ifdef _M_IX86
+    Result = FpclassBits(Input.Bits);
+#else
+    Result = _fpclass(Input.Value);
+#endif
     Error = errno;
     ok(Result == Expected, "%s class %x expected %x\n", Label, Result, Expected);
     ok(Error == 7, "%s errno %d\n", Label, Error);
@@ -32,6 +40,13 @@ static void CheckClass(const char *Label, unsigned long long Value, int Expected
 
 START_TEST(fpclass_classify)
 {
+#ifdef _M_IX86
+    FpclassBits = (FPCLASS_BITS_FN)GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), "_fpclass");
+    ok(FpclassBits != NULL, "_fpclass export is missing\n");
+    if (!FpclassBits)
+        return;
+#endif
+
     CheckClass("pzero", 0x0000000000000000ull, _FPCLASS_PZ);
     CheckClass("nzero", 0x8000000000000000ull, _FPCLASS_NZ);
     CheckClass("pdenorm-min", 0x0000000000000001ull, _FPCLASS_PD);
