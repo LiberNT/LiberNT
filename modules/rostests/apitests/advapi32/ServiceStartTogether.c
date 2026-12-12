@@ -15,6 +15,7 @@
 /* Longer than the time the service manager gives a process to connect */
 #define START_DEADLINE_MS 90000
 #define EXIT_DEADLINE_MS  5000
+#define STOP_DEADLINE_MS  30000
 
 /* The first service's process stops before it connects to its control pipe until the test opens its gate, so the
  * second start runs while the first process is still looking for its pipe. In the nested case the first process
@@ -172,11 +173,17 @@ StartFromProcess(
     ULONG Index)
 {
     SC_HANDLE Manager, Service;
+    DWORD Error;
 
     MakeNames(Owner);
     Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     Service = Manager ? OpenServiceW(Manager, ServiceNames[Index], SERVICE_START) : NULL;
-    return Service && StartServiceW(Service, 0, NULL) ? ERROR_SUCCESS : GetLastError();
+    Error = Service && StartServiceW(Service, 0, NULL) ? ERROR_SUCCESS : GetLastError();
+    if (Service)
+        CloseServiceHandle(Service);
+    if (Manager)
+        CloseServiceHandle(Manager);
+    return Error;
 }
 
 static
@@ -361,6 +368,76 @@ StartNestedCase(
 
 static
 VOID
+CALLBACK
+DeletedCallback(
+    PVOID Parameter)
+{
+    PSERVICE_NOTIFYW Notify = Parameter;
+
+    *(PBOOL)Notify->pContext = TRUE;
+    LocalFree(Notify->pszServiceNames);
+}
+
+/* The service manager removes a deleted service some time after it stopped, and tells when */
+static
+BOOL
+WaitUntilRemoved(
+    ULONG Index)
+{
+    static SERVICE_NOTIFYW Notify;
+    static BOOL Deleted;
+    SC_HANDLE Manager, Service;
+    DWORD Error = ERROR_SUCCESS;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
+    while (Manager)
+    {
+        Deleted = FALSE;
+        ZeroMemory(&Notify, sizeof(Notify));
+        Notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
+        Notify.pfnNotifyCallback = DeletedCallback;
+        Notify.pContext = &Deleted;
+        Error = NotifyServiceStatusChangeW(Manager, SERVICE_NOTIFY_DELETED, &Notify);
+        if (Error != ERROR_SUCCESS)
+            break;
+        /* Asked after the registration, so that a removal in between is not missed */
+        Service = OpenServiceW(Manager, ServiceNames[Index], SERVICE_QUERY_STATUS);
+        Error = Service ? ERROR_SUCCESS : GetLastError();
+        if (!Service)
+            break;
+        CloseServiceHandle(Service);
+        while (!Deleted && SleepEx(STOP_DEADLINE_MS, TRUE) == WAIT_IO_COMPLETION);
+        if (!Deleted)
+            break;
+    }
+    if (Manager)
+        CloseServiceHandle(Manager);
+    SleepEx(0, TRUE);
+    return Error == ERROR_SERVICE_DOES_NOT_EXIST;
+}
+
+/* Waits until the service really stopped: the stop control returns while it may still be stopping */
+static
+VOID
+RemoveTestService(
+    SC_HANDLE Service,
+    ULONG Index)
+{
+    DWORD (WINAPI *WaitState)(SC_HANDLE, DWORD, DWORD, HANDLE);
+    SERVICE_STATUS Status;
+
+    WaitState = (PVOID)GetProcAddress(GetModuleHandleW(L"sechost.dll"), "WaitServiceState");
+    ok(ControlService(Service, SERVICE_CONTROL_STOP, &Status) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE,
+       "Stopping %S failed: %lu\n", ServiceNames[Index], GetLastError());
+    ok(WaitState && WaitState(Service, SERVICE_NOTIFY_STOPPED, STOP_DEADLINE_MS, NULL) == SERVICE_STOPPED,
+       "%S did not stop: %lu\n", ServiceNames[Index], GetLastError());
+    ok(DeleteService(Service), "DeleteService(%S) failed: %lu\n", ServiceNames[Index], GetLastError());
+    CloseServiceHandle(Service);
+    ok(WaitUntilRemoved(Index), "%S is still registered\n", ServiceNames[Index]);
+}
+
+static
+VOID
 RunCase(
     SC_HANDLE Manager,
     ULONG Mode)
@@ -368,7 +445,6 @@ RunCase(
     SC_HANDLE Services[SERVICE_COUNT] = { NULL };
     HANDLE StartedEvents[SERVICE_COUNT] = { NULL }, RunningEvents[SERVICE_COUNT] = { NULL };
     HANDLE Gate, Nested;
-    SERVICE_STATUS Status;
     DWORD Owner = GetCurrentProcessId() * 4 + Mode;
     BOOL Ready;
     ULONG i;
@@ -396,10 +472,7 @@ RunCase(
     {
         if (Services[i])
         {
-            ok(ControlService(Services[i], SERVICE_CONTROL_STOP, &Status) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE,
-               "Stopping %S failed: %lu\n", ServiceNames[i], GetLastError());
-            ok(DeleteService(Services[i]), "DeleteService(%S) failed: %lu\n", ServiceNames[i], GetLastError());
-            CloseServiceHandle(Services[i]);
+            RemoveTestService(Services[i], i);
         }
         if (StartedEvents[i])
             CloseHandle(StartedEvents[i]);
