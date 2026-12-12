@@ -48,3 +48,21 @@
 #define IDS_STATE_ALERT_HIGH        0x101d
 #define IDS_STATE_PROTECTED         0x101e
 #define IDS_STATE_HASPOPUP          0x101f
+
+#ifdef __REACTOS__
+#define IDS_CURSOR_UNKNOWN          0x2000
+#define IDS_CURSOR_NORMAL           0x2001
+#define IDS_CURSOR_EDIT             0x2002
+#define IDS_CURSOR_WAIT             0x2003
+#define IDS_CURSOR_GRAPHIC          0x2004
+#define IDS_CURSOR_UP               0x2005
+#define IDS_CURSOR_NWSE_SIZE        0x2006
+#define IDS_CURSOR_NESW_SIZE        0x2007
+#define IDS_CURSOR_HORIZONTAL_SIZE  0x2008
+#define IDS_CURSOR_VERTICAL_SIZE    0x2009
+#define IDS_CURSOR_MOVE             0x200a
+#define IDS_CURSOR_FORBIDDEN        0x200b
+#define IDS_CURSOR_APP_START        0x200c
+#define IDS_CURSOR_HELP             0x200d
+#define IDS_CURSOR_PEN              0x200e
+#endif

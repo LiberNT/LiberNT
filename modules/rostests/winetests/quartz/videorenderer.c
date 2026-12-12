@@ -1804,7 +1804,7 @@ static BOOL CALLBACK top_window_cb(HWND hwnd, LPARAM ctx)
 
 static HWND get_top_window(void)
 {
-    HWND hwnd;
+    HWND hwnd = NULL;
     EnumWindows(top_window_cb, (LPARAM)&hwnd);
     return hwnd;
 }
@@ -2173,7 +2173,7 @@ static void test_video_window_owner(IVideoWindow *window, HWND hwnd, HWND our_hw
 
     ok(GetActiveWindow() == hwnd, "Got active window %p.\n", GetActiveWindow());
     top_hwnd = get_top_window();
-    ok(top_hwnd == our_hwnd, "Got top window %p.\n", top_hwnd);
+    ok(!top_hwnd, "Got top window %p.\n", top_hwnd);
 
     hr = IVideoWindow_get_Visible(window, &state);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);

@@ -243,7 +243,8 @@ static NTSTATUS SmpQueryDumpFilePath(_Out_ PUNICODE_STRING NtPath)
 
 BOOLEAN
 NTAPI
-SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
+SmpCheckForCrashDump(IN PUNICODE_STRING FileName,
+                     OUT PBOOLEAN CanDiscard OPTIONAL)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     FILE_STANDARD_INFORMATION StandardInfo;
@@ -261,8 +262,15 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
     NTSTATUS Status;
     BOOLEAN DumpSaved = FALSE;
 
+    if (CanDiscard)
+        *CanDiscard = FALSE;
+
     if (SmpIsDedicatedCrashDumpActive())
+    {
+        if (CanDiscard)
+            *CanDiscard = TRUE;
         return FALSE;
+    }
 
     DPRINT("SMSS: Inspecting `%wZ' for a crash dump\n", FileName);
 
@@ -297,6 +305,8 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
          (Header->DumpType != DUMP_TYPE_BITMAP_KERNEL)) ||
         (Header->RequiredDumpSpace.QuadPart < DUMP_HEADER64_SIZE))
     {
+        if (CanDiscard)
+            *CanDiscard = TRUE;
         DPRINT("SMSS: No valid crash dump in `%wZ' (%08lx/%08lx, type %lu, size %I64d)\n", FileName, Header->Signature, Header->ValidDump, Header->DumpType, Header->RequiredDumpSpace.QuadPart);
         goto Cleanup;
     }
@@ -384,6 +394,8 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
     DPRINT1("SMSS: Saved crash dump from `%wZ' to `%wZ'\n", FileName, &DumpPath);
 
 Cleanup:
+    if (CanDiscard && DumpSaved)
+        *CanDiscard = TRUE;
     if (DumpSaved && Header->Attributes.InsufficientDumpfileSize)
         SmpRecordInsufficientDumpFile();
     if (BufferAllocation)

@@ -138,19 +138,40 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
   HTREEITEM nextSibling;    /* handle to next item in list, 0 if last */
   HTREEITEM firstChild;     /* handle to first child or 0 if no child */
 
+#ifdef __REACTOS__
+  LPWSTR    pszText;
+  LPARAM    lParam;
+#if __WINE_COMCTL32_VERSION == 6
+  HTREEITEM lastChild;
+  UINT      callbackMask;
+#endif
+  UINT      state;
+  WORD      reserved;
+  WORD      textCellWidth;
+#if __WINE_COMCTL32_VERSION != 6
+  UINT      callbackMask;
+  HTREEITEM lastChild;
+#endif
+  UINT      stateMask;
+#else
   UINT      callbackMask;
   UINT      state;
   UINT      stateMask;
   LPWSTR    pszText;
+#endif
   int       cchTextMax;
   int       iImage;
   int       iSelectedImage;
   int       iExpandedImage;
   int       cChildren;
+#ifndef __REACTOS__
   LPARAM    lParam;
+#endif
   int       iIntegral;      /* item height multiplier (1 is normal) */
   int       iLevel;         /* indentation level:0=root level */
+#ifndef __REACTOS__
   HTREEITEM lastChild;
+#endif
   HTREEITEM prevSibling;    /* handle to prev item in list, 0 if first */
   RECT      rect;
   LONG      linesOffset;
@@ -167,6 +188,14 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
   BOOL      childrenSet;
 #endif
 } TREEVIEW_ITEM;
+
+#ifdef __REACTOS__
+#if __WINE_COMCTL32_VERSION == 6
+C_ASSERT(FIELD_OFFSET(TREEVIEW_ITEM, textCellWidth) == 6 * sizeof(void *) + 2 * sizeof(DWORD) + sizeof(WORD));
+#else
+C_ASSERT(FIELD_OFFSET(TREEVIEW_ITEM, textCellWidth) == 5 * sizeof(void *) + sizeof(DWORD) + sizeof(WORD));
+#endif
+#endif
 
 /******** Defines that TREEVIEW_ProcessLetterKeys uses ****************/
 #define KEY_DELAY       450
@@ -970,6 +999,9 @@ TREEVIEW_ComputeTextWidth(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item, HDC
 
     GetTextExtentPoint32W(hdc, item->pszText, lstrlenW(item->pszText), &sz);
     item->textWidth = sz.cx;
+#ifdef __REACTOS__
+    item->textCellWidth = (WORD)min(item->textWidth + 4, 0xffff);
+#endif
 
     if (hDC == 0)
     {

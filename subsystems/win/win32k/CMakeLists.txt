@@ -217,6 +217,7 @@ list(APPEND SOURCE
     gdi/ntgdi/wingl.c
     gdi/ntgdi/xformobj.c
     gdi/eng/stubs.c
+    gdi/eng/umpd.c
     gdi/eng/umpdstubs.c
     pch.h)
 

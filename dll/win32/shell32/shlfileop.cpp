@@ -1514,29 +1514,28 @@ static void destroy_file_list(FILE_LIST *flList)
     HeapFree(GetProcessHeap(), 0, flList->feFiles);
 }
 
-static CStringW try_find_new_name(LPCWSTR szDestPath)
+static CStringW try_find_new_name(LPCWSTR szDestPath, BOOL IsDir)
 {
-    CStringW mask(szDestPath);
-    CStringW ext(PathFindExtensionW(szDestPath));
+    CStringW base(szDestPath);
+    CStringW ext(IsDir ? L"" : PathFindExtensionW(szDestPath));
+    CStringW format;
 
-    // cut off extension before inserting a "new file" mask
     if (!ext.IsEmpty())
+        base = base.Left(base.GetLength() - ext.GetLength());
+    if (!format.LoadString(IDS_COPY_NAME))
+        return CStringW();
+
+    CStringW first;
+    first.Format(format, (LPCWSTR)base);
+    CStringW newName = first + ext;
+    if (!PathFileExistsW(newName))
+        return newName;
+
+    for (int i = 2; i < NEW_FILENAME_ON_COPY_TRIES; i++)
     {
-        mask = mask.Left(mask.GetLength() - ext.GetLength());
-    }
-    mask += L" (%d)" + ext;
-
-    CStringW newName;
-
-    // trying to find new file name
-    for (int i = 1; i < NEW_FILENAME_ON_COPY_TRIES; i++)
-    {
-        newName.Format(mask, i);
-
+        newName.Format(L"%s (%d)%s", (LPCWSTR)first, i, (LPCWSTR)ext);
         if (!PathFileExistsW(newName))
-        {
             return newName;
-        }
     }
 
     return CStringW();
@@ -1662,7 +1661,7 @@ static DWORD copy_move_item(FILE_OPERATION *op, const FILE_ENTRY *feFrom, const 
 
         if (op->req->fFlags & FOF_RENAMEONCOLLISION)
         {
-            CStringW NewPath = try_find_new_name(szTarget);
+            CStringW NewPath = try_find_new_name(szTarget, TargetIsDir);
             if (!NewPath.IsEmpty())
                 StringCchCopyW(szTarget, _countof(szTarget), NewPath);
         }

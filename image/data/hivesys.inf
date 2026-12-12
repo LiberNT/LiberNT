@@ -513,6 +513,112 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{9D6D66A6-0B0C-4563-9077-A0E9A7955A
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{9D6D66A6-0B0C-4563-9077-A0E9A7955AE4}","Icon",0x00000000,"-5"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{9D6D66A6-0B0C-4563-9077-A0E9A7955AE4}","IconPath",0x00010000,"%SystemRoot%\System32\setupapi.dll,-5"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5175D334-C371-4806-B3BA-71FD53C9258D}",,0x00000000,"Sensors"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5175D334-C371-4806-B3BA-71FD53C9258D}","Class",0x00000000,"Sensor"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{CA3E7AB9-B4C3-4AE6-8251-579EF933890F}",,0x00000000,"Cameras"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{CA3E7AB9-B4C3-4AE6-8251-579EF933890F}","Class",0x00000000,"Camera"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{D94EE5D8-D189-4994-83D2-F68D7D41B0E6}",,0x00000000,"Security devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{D94EE5D8-D189-4994-83D2-F68D7D41B0E6}","Class",0x00000000,"SecurityDevices"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{53D29EF7-377C-4D14-864B-EB3A85769359}",,0x00000000,"Biometric devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{53D29EF7-377C-4D14-864B-EB3A85769359}","Class",0x00000000,"Biometric"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{53D29EF7-377C-4D14-864B-EB3A85769359}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{62F9C741-B25A-46CE-B54C-9BCCCE08B6F2}",,0x00000000,"Software devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{62F9C741-B25A-46CE-B54C-9BCCCE08B6F2}","Class",0x00000000,"SoftwareDevice"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{62F9C741-B25A-46CE-B54C-9BCCCE08B6F2}","NoInstallClass",0x00000000,"1"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{62F9C741-B25A-46CE-B54C-9BCCCE08B6F2}","SilentInstall",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{E6F1AA1C-7F3B-4473-B2E8-C97D8AC71D53}",,0x00000000,"USB Connector Managers"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{E6F1AA1C-7F3B-4473-B2E8-C97D8AC71D53}","Class",0x00000000,"UCM"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{E6F1AA1C-7F3B-4473-B2E8-C97D8AC71D53}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{F01A9D53-3FF6-48D2-9F97-C8A7004BE10C}",,0x00000000,"Neural processors"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{F01A9D53-3FF6-48D2-9F97-C8A7004BE10C}","Class",0x00000000,"ComputeAccelerator"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5099944A-F6B9-4057-A056-8C550228544C}",,0x00000000,"Memory devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5099944A-F6B9-4057-A056-8C550228544C}","Class",0x00000000,"Memory"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5099944A-F6B9-4057-A056-8C550228544C}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E971-E325-11CE-BFC1-08002BE10318}",,0x00000000,"Multifunction adapters"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E971-E325-11CE-BFC1-08002BE10318}","Class",0x00000000,"MultiFunction"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E971-E325-11CE-BFC1-08002BE10318}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E96D-E325-11CE-BFC1-08002BE10318}",,0x00000000,"Modems"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E96D-E325-11CE-BFC1-08002BE10318}","Class",0x00000000,"Modem"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{6BDD1FC5-810F-11D0-BEC7-08002BE2092F}",,0x00000000,"Infrared devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{6BDD1FC5-810F-11D0-BEC7-08002BE2092F}","Class",0x00000000,"Infrared"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{990A2BD7-E738-46C7-B26F-1CF8FB9F1391}",,0x00000000,"Smart cards"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{990A2BD7-E738-46C7-B26F-1CF8FB9F1391}","Class",0x00000000,"SmartCard"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{DB4F6DDD-9C0E-45E4-9597-78DBBAD0F412}",,0x00000000,"Smart card filters"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{DB4F6DDD-9C0E-45E4-9597-78DBBAD0F412}","Class",0x00000000,"SmartCardFilter"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{DB4F6DDD-9C0E-45E4-9597-78DBBAD0F412}","NoInstallClass",0x00000000,"1"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{DB4F6DDD-9C0E-45E4-9597-78DBBAD0F412}","NoDisplayClass",0x00000000,"1"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{DB4F6DDD-9C0E-45E4-9597-78DBBAD0F412}","SilentInstall",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5630831C-06C9-4856-B327-F5D32586E060}",,0x00000000,"Proximity devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5630831C-06C9-4856-B327-F5D32586E060}","Class",0x00000000,"Proximity"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{50906CB8-BA12-11D1-BF5D-0000F805F530}",,0x00000000,"Multi-port serial adapters"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{50906CB8-BA12-11D1-BF5D-0000F805F530}","Class",0x00000000,"MultiPortSerial"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E977-E325-11CE-BFC1-08002BE10318}",,0x00000000,"PCMCIA adapters"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E977-E325-11CE-BFC1-08002BE10318}","Class",0x00000000,"PCMCIA"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{6BDD1FC1-810F-11D0-BEC7-08002BE2092F}",,0x00000000,"IEEE 1394 host controllers"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{6BDD1FC1-810F-11D0-BEC7-08002BE2092F}","Class",0x00000000,"1394"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{D48179BE-EC20-11D1-B6B8-00C04FA372A7}",,0x00000000,"SBP2 IEEE 1394 devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{D48179BE-EC20-11D1-B6B8-00C04FA372A7}","Class",0x00000000,"SBP2"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{7EBEFBC0-3200-11D2-B4C2-00A0C9697D07}",,0x00000000,"61883 devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{7EBEFBC0-3200-11D2-B4C2-00A0C9697D07}","Class",0x00000000,"61883"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{7EBEFBC0-3200-11D2-B4C2-00A0C9697D07}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{C06FF265-AE09-48F0-812C-16753D7CBA83}",,0x00000000,"Audio/video control devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{C06FF265-AE09-48F0-812C-16753D7CBA83}","Class",0x00000000,"AVC"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{C06FF265-AE09-48F0-812C-16753D7CBA83}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E970-E325-11CE-BFC1-08002BE10318}",,0x00000000,"Memory technology devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E970-E325-11CE-BFC1-08002BE10318}","Class",0x00000000,"MTD"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5989FCE8-9CD0-467D-8A6A-5419E31529D4}",,0x00000000,"Audio Processing Objects (APOs)"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5989FCE8-9CD0-467D-8A6A-5419E31529D4}","Class",0x00000000,"AudioProcessingObject"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5989FCE8-9CD0-467D-8A6A-5419E31529D4}","NoInstallClass",0x00000000,"1"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{5989FCE8-9CD0-467D-8A6A-5419E31529D4}","SilentInstall",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{D612553D-06B1-49CA-8938-E39EF80EB16F}",,0x00000000,"Mixed Reality devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{D612553D-06B1-49CA-8938-E39EF80EB16F}","Class",0x00000000,"Holographic"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{75416E63-5912-4DFA-AE8F-3EFACCAFFB14}",,0x00000000,"NVMe disk drives"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{75416E63-5912-4DFA-AE8F-3EFACCAFFB14}","Class",0x00000000,"NvmeDisk"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{75416E63-5912-4DFA-AE8F-3EFACCAFFB14}","NoInstallClass",0x00000000,"1"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{75416E63-5912-4DFA-AE8F-3EFACCAFFB14}","SilentInstall",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{CE5939AE-EBDE-11D0-B181-0000F8753EC4}",,0x00000000,"Medium Changer devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{CE5939AE-EBDE-11D0-B181-0000F8753EC4}","Class",0x00000000,"MediumChanger"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{CE5939AE-EBDE-11D0-B181-0000F8753EC4}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{48721B56-6795-11D2-B1A8-0080C72E74A2}",,0x00000000,"IEEE 1284.4 devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{48721B56-6795-11D2-B1A8-0080C72E74A2}","Class",0x00000000,"Dot4"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{49CE6AC8-6F86-11D2-B1E5-0080C72E74A2}",,0x00000000,"IEEE 1284.4 compatible printers"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{49CE6AC8-6F86-11D2-B1E5-0080C72E74A2}","Class",0x00000000,"Dot4Print"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{25DBCE51-6C8F-4A72-8A6D-B54C2B4FC835}",,0x00000000,"Mobile devices"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{25DBCE51-6C8F-4A72-8A6D-B54C2B4FC835}","Class",0x00000000,"WCEUSBS"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{25DBCE51-6C8F-4A72-8A6D-B54C2B4FC835}","NoInstallClass",0x00000000,"1"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{533C5B84-EC70-11D2-9505-00C04F79DEAF}",,0x00000000,"Storage volume shadow copies"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{533C5B84-EC70-11D2-9505-00C04F79DEAF}","Class",0x00000000,"VolumeSnapshot"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{533C5B84-EC70-11D2-9505-00C04F79DEAF}","NoInstallClass",0x00000000,"1"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{533C5B84-EC70-11D2-9505-00C04F79DEAF}","SilentInstall",0x00000000,"1"
+
 ; Class Co-Installers
 HKLM,"SYSTEM\CurrentControlSet\Control\CoDeviceInstallers",,0x00000012
 HKLM,"SYSTEM\CurrentControlSet\Control\CoDeviceInstallers","{4D36E965-E325-11CE-BFC1-08002BE10318}",0x00010000,"syssetup.dll,StorageCoInstaller"

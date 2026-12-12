@@ -333,25 +333,19 @@ DxgkPostDisplayTestClaim(VOID)
     ok_bool_false(DxgkPostDisplayCoreOutranks(Miniport, None), "an owner without a miniport is never replaced");
     ok_bool_false(DxgkPostDisplayCoreOutranks(None, Fallback), "a claimant without a miniport replaces nothing");
 
-    ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, FALSE, None), DxgkPostDisplayClaimFramebuffer);
-    ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Basic, FALSE, TRUE, FALSE, Fallback), DxgkPostDisplayClaimFramebuffer);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, FALSE, Basic), DxgkPostDisplayClaimTakeOver);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, FALSE, Fallback), DxgkPostDisplayClaimTakeOver);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, FALSE, Miniport), DxgkPostDisplayClaimEmpty);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, FALSE, None), DxgkPostDisplayClaimEmpty);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Basic, TRUE, TRUE, FALSE, Fallback), DxgkPostDisplayClaimEmpty);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, TRUE, Miniport), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimFramebuffer);
+    ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimFramebuffer);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Fallback), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Miniport), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, Miniport), DxgkPostDisplayClaimEmpty);
 
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Basic) == DxgkPostDisplayClaimEmpty, "a second full adapter with no connected output leaves the desktop to Basic Display on the POST controller\n");
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, FALSE, Basic) == DxgkPostDisplayClaimTakeOver, "a second full adapter driving a connected output takes the desktop from Basic Display\n");
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Fallback) == DxgkPostDisplayClaimEmpty, "a non-POST full adapter with no connected output leaves the desktop to the root fallback\n");
-    ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, FALSE, None) == DxgkPostDisplayClaimFramebuffer, "a POST GPU with no connected output still takes the boot display\n");
-    ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, TRUE, FALSE, FALSE, None) == DxgkPostDisplayClaimFramebuffer, "a POST GPU with a connected output takes the boot display\n");
-    ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, TRUE, FALSE, Fallback) == DxgkPostDisplayClaimFramebuffer, "a POST GPU takes the boot display from the root fallback\n");
-    ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, TRUE, TRUE, TRUE, Miniport) == DxgkPostDisplayClaimFramebuffer, "a POST GPU that already owns the boot display keeps it\n");
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Miniport) == DxgkPostDisplayClaimEmpty, "a render-only discrete GPU leaves the desktop to the integrated GPU that POSTed\n");
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, FALSE, Miniport) == DxgkPostDisplayClaimEmpty, "a discrete GPU with an output never replaces the full driver of the integrated GPU\n");
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Basic) == DxgkPostDisplayClaimEmpty, "a render-only discrete GPU leaves the desktop to Basic Display on the integrated GPU\n");
+    ok_bool_false(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimTakeOver, FALSE), "a full adapter with no monitor leaves the desktop on the boot display");
+    ok_bool_true(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimTakeOver, TRUE), "a full adapter takes the desktop once a monitor is connected to it");
+    ok_bool_true(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimFramebuffer, FALSE), "the POST device keeps its framebuffer without a monitor");
+    ok_bool_true(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimEmpty, FALSE), "an empty claim has nothing to wait for");
 
     ok_bool_true(DxgkPostDisplayCoreReportsPostDevice(TRUE, Miniport), "a full adapter that owns the boot display is the POST device");
     ok_bool_false(DxgkPostDisplayCoreReportsPostDevice(TRUE, Basic), "Basic Display is not reported as the POST device even while it owns the boot display");
@@ -430,6 +424,18 @@ DxgkPostDisplayTestResetTakesDisplay(VOID)
     ok(DxgkPostDisplayCoreResetTakesDisplay(HIGH_LEVEL), "A stop at HIGH_LEVEL must take the display\n");
 }
 
+static
+VOID
+DxgkPostDisplayTestStopsMiniportFirst(VOID)
+{
+    ok(!DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, FALSE, FALSE), "An idle stop must clean the devices before the miniport stops\n");
+    ok(!DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, TRUE, FALSE), "A handoff with no client devices must clean before the miniport stops\n");
+    ok(!DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, FALSE, TRUE), "A PnP stop with client devices must clean before the miniport stops\n");
+    ok(DxgkPostDisplayCoreStopsMiniportFirst(FALSE, FALSE, TRUE, TRUE), "A handoff with client devices must stop the miniport before removing them\n");
+    ok(DxgkPostDisplayCoreStopsMiniportFirst(TRUE, FALSE, FALSE, FALSE), "An uncertain TDR ownership must stop the miniport first\n");
+    ok(DxgkPostDisplayCoreStopsMiniportFirst(FALSE, TRUE, FALSE, FALSE), "A pinned scanout must stop the miniport first\n");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
@@ -448,4 +454,5 @@ START_TEST(DxgkPostDisplayHandoff)
     DxgkPostDisplayTestUefiRangeSegment();
     DxgkPostDisplayTestFirmwareRequest();
     DxgkPostDisplayTestFirmwareWireFormat();
+    DxgkPostDisplayTestStopsMiniportFirst();
 }

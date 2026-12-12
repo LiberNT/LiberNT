@@ -884,7 +884,7 @@ User32DefWindowProc(HWND hWnd,
                 if (Desk == NULL)
                     break;
 
-                Action = Desk->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+                Action = Desk->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
                 Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
 
                 /* We need to update wParam in case we need to send out messages */
@@ -966,7 +966,7 @@ User32DefWindowProc(HWND hWnd,
                 if (Desk == NULL)
                     break;
 
-                Action = Desk->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+                Action = Desk->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
                 Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
 
                 /* We need to update wParam for broadcasting the update */

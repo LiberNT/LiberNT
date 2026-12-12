@@ -1417,6 +1417,7 @@ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_GetBounds(ID2D1Transfo
 {
     struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
     D2D1_MATRIX_3X2_F g;
+    HRESULT hr;
 
     TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
 
@@ -1424,7 +1425,16 @@ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_GetBounds(ID2D1Transfo
     if (transform)
         d2d_matrix_multiply(&g, transform);
 
-    return ID2D1Geometry_GetBounds(geometry->u.transformed.src_geometry, &g, bounds);
+    /* A transformed geometry of a path that holds no figures yet is empty. */
+    if ((hr = ID2D1Geometry_GetBounds(geometry->u.transformed.src_geometry, &g, bounds)) == D2DERR_WRONG_STATE)
+    {
+        bounds->left = INFINITY;
+        bounds->top = INFINITY;
+        bounds->right = FLT_MAX;
+        bounds->bottom = FLT_MAX;
+        return S_OK;
+    }
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_GetWidenedBounds(ID2D1TransformedGeometry *iface,
@@ -1544,6 +1554,7 @@ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeArea(ID2D1Trans
 {
     struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
     D2D1_MATRIX_3X2_F g;
+    HRESULT hr;
 
     TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
 
@@ -1551,7 +1562,12 @@ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeArea(ID2D1Trans
     if (transform)
         d2d_matrix_multiply(&g, transform);
 
-    return ID2D1Geometry_ComputeArea(geometry->u.transformed.src_geometry, &g, tolerance, area);
+    if ((hr = ID2D1Geometry_ComputeArea(geometry->u.transformed.src_geometry, &g, tolerance, area)) == D2DERR_WRONG_STATE)
+    {
+        *area = 0.0f;
+        return S_OK;
+    }
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeLength(ID2D1TransformedGeometry *iface,

@@ -187,9 +187,12 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
 static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromRenderTarget(ID2D1Bitmap1 *iface,
         const D2D1_POINT_2U *dst_point, ID2D1RenderTarget *render_target, const D2D1_RECT_U *src_rect)
 {
+    struct d2d_bitmap *dst_bitmap = impl_from_ID2D1Bitmap1(iface), *src_bitmap;
     ID2D1DeviceContext *device_context;
     ID2D1Bitmap *target_bitmap = NULL;
     ID2D1Image *target = NULL;
+    D2D1_RECT_U fit;
+    UINT32 x, y;
     HRESULT hr;
 
     TRACE("iface %p, dst_point %s, render_target %p, src_rect %s.\n", iface,
@@ -212,6 +215,27 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromRenderTarget(ID2D1Bitmap1 *i
 
     if (!target_bitmap)
         return D2DERR_RECREATE_TARGET;
+
+    /* TODO: a target of another device's resource domain fails with D2DERR_WRONG_RESOURCE_DOMAIN */
+    if (!src_rect)
+    {
+        /* Without a source rectangle, the part of the target that fits in the bitmap is copied. */
+        src_bitmap = unsafe_impl_from_ID2D1Bitmap(target_bitmap);
+        x = dst_point ? dst_point->x : 0;
+        y = dst_point ? dst_point->y : 0;
+        fit.left = 0;
+        fit.top = 0;
+        fit.right = x < dst_bitmap->pixel_size.width
+                ? min(src_bitmap->pixel_size.width, dst_bitmap->pixel_size.width - x) : 0;
+        fit.bottom = y < dst_bitmap->pixel_size.height
+                ? min(src_bitmap->pixel_size.height, dst_bitmap->pixel_size.height - y) : 0;
+        if (!fit.right || !fit.bottom)
+        {
+            ID2D1Bitmap_Release(target_bitmap);
+            return S_OK;
+        }
+        src_rect = &fit;
+    }
 
     hr = ID2D1Bitmap1_CopyFromBitmap(iface, dst_point, target_bitmap, src_rect);
     ID2D1Bitmap_Release(target_bitmap);

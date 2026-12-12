@@ -1653,7 +1653,11 @@ BOOL WINAPI GetScrollBarInfo( _In_ HWND hwnd, _In_ LONG idObject, _Inout_ LPSCRO
     BOOL Ret;
 #ifdef WOW64_I386_RUNTIME
     RECT rcWindow;
+    ROS_WINDOWINFO Info;
     TRACE("hwnd=%p idObject=%d info=%p\n", hwnd, idObject, info);
+    if (!NtUserCallHwndParam(hwnd, (DWORD_PTR)&Info, HWNDPARAM_ROUTINE_ROS_GETWINDOWINFO)) return FALSE;
+    if (idObject == OBJID_CLIENT && Info.fnid != FNID_SCROLLBAR)
+        return (BOOL)SendMessageW(hwnd, SBM_GETSCROLLBARINFO, 0, (LPARAM)info);
     if (!GetWindowRect(hwnd, &rcWindow)) return FALSE;
     Ret = NtUserGetScrollBarInfo(hwnd, idObject, info);
     OffsetRect( &(info->rcScrollBar), rcWindow.left, rcWindow.top );
@@ -1661,6 +1665,8 @@ BOOL WINAPI GetScrollBarInfo( _In_ HWND hwnd, _In_ LONG idObject, _Inout_ LPSCRO
     PWND pWnd = ValidateHwnd(hwnd);
     TRACE("hwnd=%p idObject=%d info=%p\n", hwnd, idObject, info);
     if (!pWnd) return FALSE;
+    if (idObject == OBJID_CLIENT && pWnd->fnid != FNID_SCROLLBAR)
+        return (BOOL)SendMessageW(hwnd, SBM_GETSCROLLBARINFO, 0, (LPARAM)info);
     Ret = NtUserGetScrollBarInfo(hwnd, idObject, info); // This will be fixed once SB is server side.
     /* rcScrollBar needs to be in screen coordinates */
     if (User32IsDpiVirtualThread())

@@ -252,10 +252,12 @@ protected:
 
         SetPropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
 
-        m_SmallIcon = CreateGlyphIcon(L"settings_20_regular", GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
-                                      m_Theme.Colors().Accent);
-        m_BigIcon = CreateGlyphIcon(L"settings_24_regular", GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
-                                    m_Theme.Colors().Accent);
+        m_SmallIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                        GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
+                                        GetSystemMetricsForDpi(SM_CYSMICON, m_Theme.Dpi()), 0);
+        m_BigIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                      GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
+                                      GetSystemMetricsForDpi(SM_CYICON, m_Theme.Dpi()), 0);
         SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)m_SmallIcon);
         SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)m_BigIcon);
 
@@ -2340,6 +2342,28 @@ DumpSettingRows(VOID)
     return 0;
 }
 
+static int
+DumpDefaultApp(LPCWSTR name, bool set)
+{
+    DumpHost host;
+    PageBuilder page(&host, name, false);
+
+    BuildDefaultApp(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            if (set && row.Kind == RowKind::Button && row.Invoke)
+                row.Invoke(0);
+            OutputDebugStringW(Printf(L"SETDUMP: defaultapp | %s | %s | %s | %s\r\n", group.Title.c_str(),
+                                      row.Title.c_str(), row.Detail.c_str(), row.Value.c_str()).c_str());
+        }
+    }
+    OutputDebugStringW(Printf(L"SETDUMP: defaultapp title | %s\r\n", page.Title.c_str()).c_str());
+    OutputDebugStringW(L"SETDUMP: DONE\r\n");
+    return 0;
+}
+
 int WINAPI
 wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd)
 {
@@ -2365,6 +2389,12 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = DumpSettingRows();
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"default-app") && argc >= 4)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
             CoUninitialize();
         }
         else

@@ -95,6 +95,16 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     TRACE("%p %ld %s %p\n", hwnd, idObject,
           debugstr_guid( riidInterface ), ppvObject );
 
+#ifdef __REACTOS__
+    if(!ppvObject)
+        return E_INVALIDARG;
+    *ppvObject = NULL;
+
+    /* Only the cursor object exists without a window. */
+    if(!hwnd)
+        return idObject == OBJID_CURSOR ? create_cursor_object(riidInterface, ppvObject) : E_FAIL;
+
+#endif
     switch(idObject) {
     case OBJID_CLIENT:
         return create_client_object(hwnd, riidInterface, ppvObject);
@@ -276,6 +286,40 @@ LRESULT WINAPI LresultFromObject( REFIID riid, WPARAM wParam, LPUNKNOWN pAcc )
     return atom;
 }
 
+#ifdef __REACTOS__
+HRESULT acc_load_string(UINT id, BSTR *out)
+{
+    WCHAR buf[256];
+    int len;
+
+    *out = NULL;
+    len = LoadStringW(oleacc_handle, id, buf, ARRAY_SIZE(buf));
+    if(!len)
+        return E_OUTOFMEMORY;
+
+    *out = SysAllocStringLen(buf, len);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+HRESULT acc_compose_hwnd_identity(HWND hwnd, LONG object_id, DWORD child_id, BYTE **str, DWORD *len)
+{
+    DWORD *key;
+
+    *str = NULL;
+    *len = 0;
+    if(!(key = CoTaskMemAlloc(4 * sizeof(DWORD))))
+        return E_OUTOFMEMORY;
+
+    key[0] = ACC_HWND_IDENTITY_MARKER;
+    key[1] = HandleToUlong(hwnd);
+    key[2] = object_id;
+    key[3] = child_id;
+    *str = (BYTE *)key;
+    *len = 4 * sizeof(DWORD);
+    return S_OK;
+}
+
+#endif
 static void variant_init_i4( VARIANT *v, int val )
 {
     V_VT(v) = VT_I4;
@@ -398,6 +442,35 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
         return E_INVALIDARG;
     *ppvObject = NULL;
 
+#ifdef __REACTOS__
+    {
+        HRESULT hr;
+
+        hr = S_FALSE;
+        if(IsWindow(hwnd)) {
+            LRESULT lres;
+
+            lres = SendMessageW(hwnd, WM_GETOBJECT, 0xffffffff, dwObjectID);
+            if(FAILED(lres))
+                return lres;
+            else if(lres)
+                hr = ObjectFromLresult(lres, riid, 0, ppvObject);
+        }
+
+        if(hr == S_FALSE)
+            hr = CreateStdAccessibleObject(hwnd, dwObjectID, riid, ppvObject);
+        if(hr != S_OK || !*ppvObject)
+            return hr;
+
+        hr = da_wrap_object(hwnd, riid, ppvObject);
+        if(FAILED(hr))
+        {
+            IUnknown_Release((IUnknown *)*ppvObject);
+            *ppvObject = NULL;
+        }
+        return hr;
+    }
+#else
     if(IsWindow(hwnd)) {
         LRESULT lres;
 
@@ -409,6 +482,7 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
     }
 
     return CreateStdAccessibleObject(hwnd, dwObjectID, riid, ppvObject);
+#endif
 }
 
 HRESULT WINAPI WindowFromAccessibleObject(IAccessible *acc, HWND *phwnd)
@@ -541,6 +615,119 @@ HANDLE WINAPI GetProcessHandleFromHwnd(HWND hwnd)
             PROCESS_VM_READ | PROCESS_VM_WRITE | SYNCHRONIZE, TRUE, proc_id);
 }
 
+#ifdef __REACTOS__
+static UINT load_accessibility_text(UINT id, const WCHAR **text)
+{
+    DWORD error = GetLastError();
+    UINT length = 0;
+
+    if (id != (UINT)-1)
+        length = LoadStringW(oleacc_handle, id, (WCHAR *)text, 0);
+    if (!length)
+    {
+        *text = L"";
+        SetLastError(error);
+    }
+    return length;
+}
+
+static UINT get_accessibility_text_w(UINT id, WCHAR *buffer, UINT capacity)
+{
+    const WCHAR *text;
+    UINT length = load_accessibility_text(id, &text);
+
+    if (!buffer)
+        return length;
+
+    if (!capacity)
+    {
+        memcpy(buffer, &text, sizeof(text));
+        return length;
+    }
+
+    length = min(length, capacity - 1);
+    memcpy(buffer, text, length * sizeof(*buffer));
+    buffer[length] = 0;
+    return length;
+}
+
+static UINT get_accessibility_text_a(UINT id, CHAR *buffer, UINT capacity)
+{
+    const WCHAR *text;
+    UINT length = load_accessibility_text(id, &text);
+    int bytes;
+
+    if (buffer && capacity)
+        buffer[0] = 0;
+
+    if (!length)
+        return 0;
+
+    if (buffer && !capacity)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+
+    bytes = WideCharToMultiByte(CP_ACP, 0, text, length, NULL, 0, NULL, NULL);
+    if (!buffer || !bytes)
+        return bytes;
+
+    if (capacity <= (UINT)bytes)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    bytes = WideCharToMultiByte(CP_ACP, 0, text, length, buffer, bytes, NULL, NULL);
+    buffer[bytes] = 0;
+    return bytes;
+}
+
+static UINT state_text_resource(DWORD state)
+{
+    UINT id = IDS_STATE_NORMAL;
+
+    if (state & ~(STATE_SYSTEM_VALID | STATE_SYSTEM_HASPOPUP))
+        return (UINT)-1;
+
+    while (state)
+    {
+        id++;
+        state >>= 1;
+    }
+    return id;
+}
+
+UINT WINAPI GetRoleTextW(DWORD role, LPWSTR lpRole, UINT rolemax)
+{
+    TRACE("%lu %p %u\n", role, lpRole, rolemax);
+
+    return get_accessibility_text_w(role, lpRole, rolemax);
+}
+
+UINT WINAPI GetRoleTextA(DWORD role, LPSTR lpRole, UINT rolemax)
+{
+    TRACE("%lu %p %u\n", role, lpRole, rolemax);
+
+    return get_accessibility_text_a(role, lpRole, rolemax);
+}
+
+UINT WINAPI GetStateTextW(DWORD state_bit, WCHAR *state_str, UINT state_str_len)
+{
+    TRACE("%lx %p %u\n", state_bit, state_str, state_str_len);
+
+    return get_accessibility_text_w(state_text_resource(state_bit), state_str, state_str_len);
+}
+
+UINT WINAPI GetStateTextA(DWORD state_bit, CHAR *state_str, UINT state_str_len)
+{
+    TRACE("%lx %p %u\n", state_bit, state_str, state_str_len);
+
+    return get_accessibility_text_a(state_text_resource(state_bit), state_str, state_str_len);
+}
+
+#else
 UINT WINAPI GetRoleTextW(DWORD role, LPWSTR lpRole, UINT rolemax)
 {
     INT ret;
@@ -670,6 +857,8 @@ UINT WINAPI GetStateTextA(DWORD state_bit, CHAR *state_str, UINT state_str_len)
         return LoadStringA(oleacc_handle, state_id, tmp, sizeof(tmp));
     }
 }
+
+#endif
 
 HRESULT WINAPI AccessibleChildren(IAccessible *container,
         LONG start, LONG count, VARIANT *children, LONG *children_cnt)

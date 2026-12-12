@@ -55,13 +55,7 @@ IntCreateDICW(
     // Handle Print device or something else.
     if (!Display)
     {
-        if ( !ghSpooler && !LoadTheSpoolerDrv())
-        {
-            DPRINT1("WinSpooler.Drv Did not load!\n");
-        }
-        // WIP - GDI Print Commit coming in soon.
-        DPRINT1("Not a DISPLAY device! %wZ\n", &Device);
-        return NULL; // Return NULL until then.....
+        return UMPD_hCreatePrinterDC(&Device, lpwszOutput, lpInitData, iType);
     }
 
     hdc = NtGdiOpenDCW((Default ? NULL : &Device),

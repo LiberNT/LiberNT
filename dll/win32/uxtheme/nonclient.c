@@ -39,6 +39,16 @@ ThemeHasCompositedFrame(void)
     return composited;
 }
 
+static POINT
+ThemeWindowPoint(const WINDOWINFO *wi, POINT Point)
+{
+    POINT pt;
+
+    pt.x = (wi->dwExStyle & WS_EX_LAYOUTRTL) ? wi->rcWindow.right - 1 - Point.x : Point.x - wi->rcWindow.left;
+    pt.y = Point.y - wi->rcWindow.top;
+    return pt;
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
@@ -50,8 +60,7 @@ ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return HTNOWHERE;
-    pt.x = Point.x - wi->rcWindow.left;
-    pt.y = Point.y - wi->rcWindow.top;
+    pt = ThemeWindowPoint(wi, Point);
     if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
         return HTCLOSE;
     if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
@@ -857,6 +866,8 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
     if (!pwndData)
         return;
+    if (buttonId > HELPBUTTON || IsRectEmpty(&pwndData->rcCaptionButtons[buttonId]))
+        return;
 
     switch(buttonId)
     {
@@ -896,8 +907,6 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
         break;
 
     case HELPBUTTON:
-        if (IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]))
-            return;
         iPartId = WP_HELPBUTTON;
         break;
 
@@ -1045,8 +1054,9 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
                 LONG Width = wi->rcWindow.right - wi->rcWindow.left;
 
                 Spans[i] = DWM_CAPTION_PACK(Width - Rect->right, Width - Rect->left);
-                State |= DWM_CAPTION_STATE_RIGHT(i);
             }
+            if (!pwndData->CaptionButtonLeft[Buttons[i]] != !!(wi->dwExStyle & WS_EX_LAYOUTRTL))
+                State |= DWM_CAPTION_STATE_RIGHT(i);
             if (htHot == HitTest[i])
                 State |= DWM_CAPTION_STATE_HOT(i);
             if (htDown == HitTest[i])
@@ -1228,6 +1238,20 @@ ThemeDwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT
 static void
 ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD htDown);
 
+static BOOL
+ThemeHasCustomTopCaption(const WINDOWINFO *wi)
+{
+    return !(wi->dwStyle & WS_MINIMIZE) &&
+           wi->rcClient.top - wi->rcWindow.top <= (LONG)wi->cyWindowBorders;
+}
+
+static BOOL
+ThemeHasGlassFrame(PDRAW_CONTEXT pcontext)
+{
+    return GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL &&
+           ThemeHasCustomTopCaption(&pcontext->wi);
+}
+
 /* Used only from mouse event handlers */
 static void
 ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
@@ -1276,13 +1300,12 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
 
     /* Draw the caption background */
     {
-        BOOL customTopCaption = !(pcontext->wi.dwStyle & WS_MINIMIZE) &&
-                                pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top <= (LONG)pcontext->wi.cyWindowBorders;
+        BOOL customTopCaption = ThemeHasCustomTopCaption(&pcontext->wi);
 
         rcPart = *prcCurrent;
         rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
         prcCurrent->top = rcPart.bottom;
-        if (GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL && customTopCaption)
+        if (ThemeHasGlassFrame(pcontext))
             FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
         else if (pcontext->DarkMode)
             ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(frameActive));
@@ -1343,7 +1366,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
                   UXTHEME_HasStableDarkFrame(pcontext->hWnd);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
     COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
-    BOOL transparentBorder = GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL;
+    BOOL transparentBorder = ThemeHasGlassFrame(pcontext);
 
     /* Draw the bottom border */
     rcPart = *prcCurrent;
@@ -1897,7 +1920,7 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
 
                 if (pwndData)
                 {
-                    POINT pt = {Point.x - wi.rcWindow.left, Point.y - wi.rcWindow.top};
+                    POINT pt = ThemeWindowPoint(&wi, Point);
                     if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
                         return HTCLOSE;
                     if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
@@ -1908,7 +1931,7 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
                         return HTHELP;
                 }
             }
-            if (Point.x < WindowRect.left)
+            if (ThemeWindowPoint(&wi, Point).x < WindowRect.left - wi.rcWindow.left)
                 return HTSYSMENU;
             return HTCAPTION;
         }

@@ -20,6 +20,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
+
 #include "quartz_private.h"
 
 #include "uuids.h"
@@ -54,6 +56,27 @@ static const BITMAPINFOHEADER *get_bitmap_header(const AM_MEDIA_TYPE *mt)
         return &((VIDEOINFOHEADER2 *)mt->pbFormat)->bmiHeader;
 }
 
+static void get_aspect_ratio(const AM_MEDIA_TYPE *mt, SIZE *size)
+{
+    const BITMAPINFOHEADER *bitmap_header = get_bitmap_header(mt);
+
+    if (IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo))
+    {
+        const RECT *target = &((VIDEOINFOHEADER *)mt->pbFormat)->rcTarget;
+
+        if (!IsRectEmpty(target))
+        {
+            size->cx = target->right - target->left;
+            size->cy = target->bottom - target->top;
+            return;
+        }
+    }
+
+    /* TODO: use the picture aspect ratio of VIDEOINFOHEADER2 formats */
+    size->cx = bitmap_header->biWidth;
+    size->cy = bitmap_header->biHeight;
+}
+
 struct quartz_vmr
 {
     struct strmbase_renderer renderer;
@@ -64,6 +87,7 @@ struct quartz_vmr
     IVMRAspectRatioControl9 IVMRAspectRatioControl9_iface;
     IVMRFilterConfig9 IVMRFilterConfig9_iface;
     IVMRMixerBitmap9 IVMRMixerBitmap9_iface;
+    IVMRDeinterlaceControl9 IVMRDeinterlaceControl9_iface;
     IVMRMixerControl9 IVMRMixerControl9_iface;
     IVMRMonitorConfig9 IVMRMonitorConfig9_iface;
     IVMRSurfaceAllocatorNotify9 IVMRSurfaceAllocatorNotify9_iface;
@@ -82,7 +106,9 @@ struct quartz_vmr
     IVMRImagePresenter9 *presenter;
 
     DWORD stream_count;
+    struct strmbase_sink *mixer_sinks;
     DWORD mixing_prefs;
+    DWORD deinterlace_prefs;
 
     /*
      * The Video Mixing Renderer supports 3 modes, renderless, windowless and windowed
@@ -103,6 +129,8 @@ struct quartz_vmr
     HWND clipping_window;
 
     VMR9AspectRatioMode aspect_mode;
+
+    struct vmr9_sample_allocator *sample_allocator;
 };
 
 static const BITMAPINFOHEADER *get_filter_bitmap_header(const struct quartz_vmr *filter)
@@ -217,6 +245,43 @@ static void copy_plane(BYTE **dstp, unsigned int dst_pitch, unsigned int dst_hei
     *dstp += dst_pitch * dst_height;
 }
 
+static const struct
+{
+    const GUID *subtype;
+    D3DFORMAT format;
+    DWORD flags;
+}
+surface_formats[] =
+{
+    {&MEDIASUBTYPE_ARGB1555, D3DFMT_A1R5G5B5, VMR9AllocFlag_TextureSurface},
+    {&MEDIASUBTYPE_ARGB32, D3DFMT_A8R8G8B8, VMR9AllocFlag_TextureSurface},
+    {&MEDIASUBTYPE_ARGB4444, D3DFMT_A4R4G4B4, VMR9AllocFlag_TextureSurface},
+
+    {&MEDIASUBTYPE_RGB24, D3DFMT_R8G8B8, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
+    {&MEDIASUBTYPE_RGB32, D3DFMT_X8R8G8B8, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
+    {&MEDIASUBTYPE_RGB555, D3DFMT_X1R5G5B5, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
+    {&MEDIASUBTYPE_RGB565, D3DFMT_R5G6B5, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
+
+    {&MEDIASUBTYPE_NV12, MAKEFOURCC('N','V','1','2'), VMR9AllocFlag_OffscreenSurface},
+    {&MEDIASUBTYPE_UYVY, D3DFMT_UYVY, VMR9AllocFlag_OffscreenSurface},
+    {&MEDIASUBTYPE_YUY2, D3DFMT_YUY2, VMR9AllocFlag_OffscreenSurface},
+    {&MEDIASUBTYPE_YV12, MAKEFOURCC('Y','V','1','2'), VMR9AllocFlag_OffscreenSurface},
+};
+
+static BOOL is_surface_subtype(const GUID *subtype)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(surface_formats); ++i)
+    {
+        if (IsEqualGUID(subtype, surface_formats[i].subtype))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static HRESULT allocate_surfaces(struct quartz_vmr *filter, const AM_MEDIA_TYPE *mt, DWORD count);
+
 static HRESULT vmr_render(struct strmbase_renderer *iface, IMediaSample *sample)
 {
     struct quartz_vmr *filter = impl_from_IBaseFilter(&iface->filter.IBaseFilter_iface);
@@ -240,16 +305,16 @@ static HRESULT vmr_render(struct strmbase_renderer *iface, IMediaSample *sample)
         return S_FALSE;
     }
 
-    info.dwFlags = VMR9Sample_SrcDstRectsValid;
+    if (!filter->num_surfaces && FAILED(hr = allocate_surfaces(filter, &filter->renderer.sink.pin.mt, 1)))
+        return hr;
+    if (!filter->num_surfaces)
+        return S_FALSE;
 
     if (SUCCEEDED(hr = IMediaSample_GetTime(sample, &start_time, &end_time)))
         info.dwFlags |= VMR9Sample_TimeValid;
 
     if (IMediaSample_IsDiscontinuity(sample) == S_OK)
         info.dwFlags |= VMR9Sample_Discontinuity;
-
-    if (IMediaSample_IsPreroll(sample) == S_OK)
-        info.dwFlags |= VMR9Sample_Preroll;
 
     if (IMediaSample_IsSyncPoint(sample) == S_OK)
         info.dwFlags |= VMR9Sample_SyncPoint;
@@ -273,8 +338,7 @@ static HRESULT vmr_render(struct strmbase_renderer *iface, IMediaSample *sample)
 
     info.rtStart = start_time;
     info.rtEnd = end_time;
-    info.szAspectRatio.cx = width;
-    info.szAspectRatio.cy = height;
+    get_aspect_ratio(&filter->renderer.sink.pin.mt, &info.szAspectRatio);
     info.lpSurf = filter->surfaces[(++filter->cur_surface) % filter->num_surfaces];
 
     if (FAILED(hr = IDirect3DSurface9_GetDesc(info.lpSurf, &dst_desc)))
@@ -347,7 +411,7 @@ static HRESULT vmr_query_accept(struct strmbase_renderer *iface, const AM_MEDIA_
             && !IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo2))
         return S_FALSE;
 
-    if (IsEqualGUID(&mt->subtype, &MEDIASUBTYPE_RGB8))
+    if (IsEqualGUID(&mt->subtype, &MEDIASUBTYPE_RGB8) || IsEqualGUID(&mt->subtype, &GUID_NULL))
         return S_FALSE;
 
     return S_OK;
@@ -355,6 +419,7 @@ static HRESULT vmr_query_accept(struct strmbase_renderer *iface, const AM_MEDIA_
 
 static HRESULT initialize_device(struct quartz_vmr *filter, VMR9AllocationInfo *info, DWORD count)
 {
+    IDirect3DSurface9 **surfaces;
     HRESULT hr;
     DWORD i;
 
@@ -365,52 +430,38 @@ static HRESULT initialize_device(struct quartz_vmr *filter, VMR9AllocationInfo *
         return hr;
     }
 
+    if (!count || !(surfaces = calloc(count, sizeof(*surfaces))))
+    {
+        IVMRSurfaceAllocator9_TerminateDevice(filter->allocator, filter->cookie);
+        return count ? E_OUTOFMEMORY : E_FAIL;
+    }
+
     for (i = 0; i < count; ++i)
     {
         if (FAILED(hr = IVMRSurfaceAllocator9_GetSurface(filter->allocator,
-                filter->cookie, i, 0, &filter->surfaces[i])))
+                filter->cookie, i, 0, &surfaces[i])))
         {
             ERR("Failed to get surface %lu, hr %#lx.\n", i, hr);
             while (i--)
-                IDirect3DSurface9_Release(filter->surfaces[i]);
+                IDirect3DSurface9_Release(surfaces[i]);
+            free(surfaces);
             IVMRSurfaceAllocator9_TerminateDevice(filter->allocator, filter->cookie);
             return hr;
         }
     }
 
+    filter->surfaces = surfaces;
+    filter->num_surfaces = count;
+    filter->cur_surface = 0;
     return hr;
 }
 
-static HRESULT allocate_surfaces(struct quartz_vmr *filter, const AM_MEDIA_TYPE *mt)
+static HRESULT allocate_surfaces(struct quartz_vmr *filter, const AM_MEDIA_TYPE *mt, DWORD count)
 {
     VMR9AllocationInfo info = {};
     HRESULT hr = E_FAIL;
-    DWORD count = 1;
     unsigned int i;
     const BITMAPINFOHEADER *bmiheader = get_bitmap_header(mt);
-
-    static const struct
-    {
-        const GUID *subtype;
-        D3DFORMAT format;
-        DWORD flags;
-    }
-    formats[] =
-    {
-        {&MEDIASUBTYPE_ARGB1555, D3DFMT_A1R5G5B5, VMR9AllocFlag_TextureSurface},
-        {&MEDIASUBTYPE_ARGB32, D3DFMT_A8R8G8B8, VMR9AllocFlag_TextureSurface},
-        {&MEDIASUBTYPE_ARGB4444, D3DFMT_A4R4G4B4, VMR9AllocFlag_TextureSurface},
-
-        {&MEDIASUBTYPE_RGB24, D3DFMT_R8G8B8, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
-        {&MEDIASUBTYPE_RGB32, D3DFMT_X8R8G8B8, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
-        {&MEDIASUBTYPE_RGB555, D3DFMT_X1R5G5B5, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
-        {&MEDIASUBTYPE_RGB565, D3DFMT_R5G6B5, VMR9AllocFlag_TextureSurface | VMR9AllocFlag_OffscreenSurface},
-
-        {&MEDIASUBTYPE_NV12, MAKEFOURCC('N','V','1','2'), VMR9AllocFlag_OffscreenSurface},
-        {&MEDIASUBTYPE_UYVY, D3DFMT_UYVY, VMR9AllocFlag_OffscreenSurface},
-        {&MEDIASUBTYPE_YUY2, D3DFMT_YUY2, VMR9AllocFlag_OffscreenSurface},
-        {&MEDIASUBTYPE_YV12, MAKEFOURCC('Y','V','1','2'), VMR9AllocFlag_OffscreenSurface},
-    };
 
     TRACE("Initializing in mode %u, our window %p, clipping window %p.\n",
             filter->mode, filter->window.hwnd, filter->clipping_window);
@@ -420,28 +471,24 @@ static HRESULT allocate_surfaces(struct quartz_vmr *filter, const AM_MEDIA_TYPE 
 
     info.Pool = D3DPOOL_DEFAULT;
     info.MinBuffers = count;
-    info.dwWidth = info.szAspectRatio.cx = info.szNativeSize.cx = bmiheader->biWidth;
-    info.dwHeight = info.szAspectRatio.cy = info.szNativeSize.cy = bmiheader->biHeight;
+    info.dwWidth = info.szNativeSize.cx = bmiheader->biWidth;
+    info.dwHeight = info.szNativeSize.cy = bmiheader->biHeight;
+    get_aspect_ratio(mt, &info.szAspectRatio);
 
-    if (!(filter->surfaces = calloc(count, sizeof(IDirect3DSurface9 *))))
-        return E_OUTOFMEMORY;
-    filter->num_surfaces = count;
-    filter->cur_surface = 0;
-
-    for (i = 0; i < ARRAY_SIZE(formats); ++i)
+    for (i = 0; i < ARRAY_SIZE(surface_formats); ++i)
     {
-        if (IsEqualGUID(&mt->subtype, formats[i].subtype))
+        if (IsEqualGUID(&mt->subtype, surface_formats[i].subtype))
         {
-            info.Format = formats[i].format;
+            info.Format = surface_formats[i].format;
 
-            if (formats[i].flags & VMR9AllocFlag_TextureSurface)
+            if (surface_formats[i].flags & VMR9AllocFlag_TextureSurface)
             {
                 info.dwFlags = VMR9AllocFlag_TextureSurface;
                 if (SUCCEEDED(hr = initialize_device(filter, &info, count)))
                     return hr;
             }
 
-            if (formats[i].flags & VMR9AllocFlag_OffscreenSurface)
+            if (surface_formats[i].flags & VMR9AllocFlag_OffscreenSurface)
             {
                 info.dwFlags = VMR9AllocFlag_OffscreenSurface;
                 if (SUCCEEDED(hr = initialize_device(filter, &info, count)))
@@ -450,8 +497,7 @@ static HRESULT allocate_surfaces(struct quartz_vmr *filter, const AM_MEDIA_TYPE 
         }
     }
 
-    free(filter->surfaces);
-    return VFW_E_TYPE_NOT_ACCEPTED;
+    return hr == E_FAIL ? VFW_E_TYPE_NOT_ACCEPTED : hr;
 }
 
 static void vmr_init_stream(struct strmbase_renderer *iface)
@@ -484,7 +530,6 @@ static HRESULT vmr_connect(struct strmbase_renderer *iface, const AM_MEDIA_TYPE 
     struct quartz_vmr *filter = impl_from_IBaseFilter(&iface->filter.IBaseFilter_iface);
     const BITMAPINFOHEADER *bitmap_header = get_bitmap_header(mt);
     HWND window = filter->window.hwnd;
-    HRESULT hr;
     RECT rect;
 
     SetRect(&rect, 0, 0, bitmap_header->biWidth, bitmap_header->biHeight);
@@ -496,11 +541,12 @@ static HRESULT vmr_connect(struct strmbase_renderer *iface, const AM_MEDIA_TYPE 
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     GetClientRect(window, &filter->window.dst);
 
-    if (filter->mode
-            || SUCCEEDED(hr = IVMRFilterConfig9_SetRenderingMode(&filter->IVMRFilterConfig9_iface, VMR9Mode_Windowed)))
-        hr = allocate_surfaces(filter, mt);
+    if (!is_surface_subtype(&mt->subtype))
+        return VFW_E_TYPE_NOT_ACCEPTED;
 
-    return hr;
+    if (filter->mode)
+        return S_OK;
+    return IVMRFilterConfig9_SetRenderingMode(&filter->IVMRFilterConfig9_iface, VMR9Mode_Windowed);
 }
 
 static void deallocate_surfaces(struct quartz_vmr *filter)
@@ -512,15 +558,174 @@ static void deallocate_surfaces(struct quartz_vmr *filter)
         for (i = 0; i < filter->num_surfaces; ++i)
             IDirect3DSurface9_Release(filter->surfaces[i]);
         free(filter->surfaces);
+        filter->surfaces = NULL;
 
         IVMRSurfaceAllocator9_TerminateDevice(filter->allocator, filter->cookie);
         filter->num_surfaces = 0;
     }
 }
 
+struct vmr9_sample_allocator
+{
+    IMemAllocator IMemAllocator_iface;
+    LONG refcount;
+    IMemAllocator *inner;
+    struct quartz_vmr *filter;
+};
+
+static struct vmr9_sample_allocator *impl_from_IMemAllocator(IMemAllocator *iface)
+{
+    return CONTAINING_RECORD(iface, struct vmr9_sample_allocator, IMemAllocator_iface);
+}
+
+static HRESULT WINAPI sample_allocator_QueryInterface(IMemAllocator *iface, REFIID iid, void **out)
+{
+    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+
+    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IMemAllocator))
+    {
+        IMemAllocator_AddRef(iface);
+        *out = iface;
+        return S_OK;
+    }
+
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI sample_allocator_AddRef(IMemAllocator *iface)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+    ULONG refcount = InterlockedIncrement(&allocator->refcount);
+
+    assert(refcount > 1);
+    TRACE("%p increasing refcount to %lu.\n", allocator, refcount);
+    return refcount;
+}
+
+static ULONG WINAPI sample_allocator_Release(IMemAllocator *iface)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+    ULONG refcount = InterlockedDecrement(&allocator->refcount);
+
+    assert(refcount != (ULONG)-1);
+    TRACE("%p decreasing refcount to %lu.\n", allocator, refcount);
+    if (!refcount)
+    {
+        assert(!allocator->filter);
+        IMemAllocator_Release(allocator->inner);
+        free(allocator);
+    }
+    return refcount;
+}
+
+static HRESULT WINAPI sample_allocator_SetProperties(IMemAllocator *iface,
+        ALLOCATOR_PROPERTIES *req_props, ALLOCATOR_PROPERTIES *ret_props)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+    struct quartz_vmr *filter = allocator->filter;
+    HRESULT hr;
+
+    TRACE("allocator %p, req_props %p, ret_props %p.\n", allocator, req_props, ret_props);
+
+    if (FAILED(hr = IMemAllocator_SetProperties(allocator->inner, req_props, ret_props)))
+        return hr;
+
+    if (!filter)
+        return hr;
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+    if (filter->renderer.sink.pin.peer)
+    {
+        deallocate_surfaces(filter);
+        hr = allocate_surfaces(filter, &filter->renderer.sink.pin.mt, max(req_props->cBuffers, 1));
+    }
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+    return hr;
+}
+
+static HRESULT WINAPI sample_allocator_GetProperties(IMemAllocator *iface, ALLOCATOR_PROPERTIES *props)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+
+    return IMemAllocator_GetProperties(allocator->inner, props);
+}
+
+static HRESULT WINAPI sample_allocator_Commit(IMemAllocator *iface)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+
+    return IMemAllocator_Commit(allocator->inner);
+}
+
+static HRESULT WINAPI sample_allocator_Decommit(IMemAllocator *iface)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+
+    return IMemAllocator_Decommit(allocator->inner);
+}
+
+static HRESULT WINAPI sample_allocator_GetBuffer(IMemAllocator *iface, IMediaSample **sample,
+        REFERENCE_TIME *start, REFERENCE_TIME *end, DWORD flags)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+
+    return IMemAllocator_GetBuffer(allocator->inner, sample, start, end, flags);
+}
+
+static HRESULT WINAPI sample_allocator_ReleaseBuffer(IMemAllocator *iface, IMediaSample *sample)
+{
+    struct vmr9_sample_allocator *allocator = impl_from_IMemAllocator(iface);
+
+    return IMemAllocator_ReleaseBuffer(allocator->inner, sample);
+}
+
+static const IMemAllocatorVtbl sample_allocator_vtbl =
+{
+    sample_allocator_QueryInterface,
+    sample_allocator_AddRef,
+    sample_allocator_Release,
+    sample_allocator_SetProperties,
+    sample_allocator_GetProperties,
+    sample_allocator_Commit,
+    sample_allocator_Decommit,
+    sample_allocator_GetBuffer,
+    sample_allocator_ReleaseBuffer,
+};
+
+static HRESULT sample_allocator_create(struct quartz_vmr *filter, struct vmr9_sample_allocator **out)
+{
+    struct vmr9_sample_allocator *allocator;
+    IUnknown *unk;
+    HRESULT hr;
+
+    if (!(allocator = calloc(1, sizeof(*allocator))))
+        return E_OUTOFMEMORY;
+
+    if (FAILED(hr = mem_allocator_create(NULL, &unk)))
+    {
+        free(allocator);
+        return hr;
+    }
+    hr = IUnknown_QueryInterface(unk, &IID_IMemAllocator, (void **)&allocator->inner);
+    IUnknown_Release(unk);
+    if (FAILED(hr))
+    {
+        free(allocator);
+        return hr;
+    }
+
+    allocator->IMemAllocator_iface.lpVtbl = &sample_allocator_vtbl;
+    allocator->refcount = 1;
+    allocator->filter = filter;
+    *out = allocator;
+    return S_OK;
+}
+
 static void vmr_disconnect(struct strmbase_renderer *This)
 {
     struct quartz_vmr *filter = impl_from_IBaseFilter(&This->filter.IBaseFilter_iface);
+    IMemAllocator_Decommit(filter->sample_allocator->inner);
     deallocate_surfaces(filter);
 }
 
@@ -551,6 +756,25 @@ static void vmr_destroy(struct strmbase_renderer *iface)
     }
 
     FreeLibrary(filter->hD3d9);
+    if (filter->sample_allocator)
+        filter->sample_allocator->filter = NULL;
+    if (filter->mixer_sinks)
+    {
+        DWORD i;
+
+        assert(filter->stream_count > 1);
+        for (i = 0; i < filter->stream_count - 1; ++i)
+        {
+            struct strmbase_sink *sink = &filter->mixer_sinks[i];
+
+            if (sink->pin.peer)
+                IPin_Disconnect(sink->pin.peer);
+            IPin_Disconnect(&sink->pin.IPin_iface);
+            strmbase_sink_cleanup(sink);
+        }
+        free(filter->mixer_sinks);
+        filter->mixer_sinks = NULL;
+    }
     strmbase_renderer_cleanup(&filter->renderer);
     if (!filter->IVMRSurfaceAllocatorNotify9_refcount)
         free(filter);
@@ -562,8 +786,13 @@ static HRESULT vmr_query_interface(struct strmbase_renderer *iface, REFIID iid, 
 
     if (IsEqualGUID(iid, &IID_IVideoWindow) && filter->mode != VMR9Mode_Windowless && filter->mode != VMR9Mode_Renderless)
         *out = &filter->window.IVideoWindow_iface;
-    else if (IsEqualGUID(iid, &IID_IBasicVideo) && filter->mode != VMR9Mode_Windowless && filter->mode != VMR9Mode_Renderless)
+    else if ((IsEqualGUID(iid, &IID_IBasicVideo) || IsEqualGUID(iid, &IID_IBasicVideo2))
+            && filter->mode != VMR9Mode_Windowless && filter->mode != VMR9Mode_Renderless)
         *out = &filter->window.IBasicVideo_iface;
+    else if (IsEqualGUID(iid, &IID_IKsPropertySet))
+        *out = &filter->window.IKsPropertySet_iface;
+    else if (IsEqualGUID(iid, &IID_IQualProp))
+        *out = &filter->renderer.IQualProp_iface;
     else if (IsEqualGUID(iid, &IID_IAMCertifiedOutputProtection))
         *out = &filter->IAMCertifiedOutputProtection_iface;
     else if (IsEqualGUID(iid, &IID_IAMFilterMiscFlags))
@@ -572,6 +801,8 @@ static HRESULT vmr_query_interface(struct strmbase_renderer *iface, REFIID iid, 
         *out = &filter->IVMRAspectRatioControl9_iface;
     else if (IsEqualGUID(iid, &IID_IVMRFilterConfig9))
         *out = &filter->IVMRFilterConfig9_iface;
+    else if (IsEqualGUID(iid, &IID_IVMRDeinterlaceControl9))
+        *out = &filter->IVMRDeinterlaceControl9_iface;
     else if (IsEqualGUID(iid, &IID_IVMRMixerBitmap9))
         *out = &filter->IVMRMixerBitmap9_iface;
     else if (IsEqualGUID(iid, &IID_IVMRMixerControl9) && filter->stream_count)
@@ -604,6 +835,59 @@ static HRESULT vmr_pin_query_interface(struct strmbase_renderer *iface, REFIID i
     return S_OK;
 }
 
+static struct strmbase_pin *vmr_get_pin(struct strmbase_renderer *iface, unsigned int index)
+{
+    struct quartz_vmr *filter = impl_from_IBaseFilter(&iface->filter.IBaseFilter_iface);
+
+    if (!filter->mixer_sinks || index >= filter->stream_count)
+        return NULL;
+    assert(index >= 1);
+    return &filter->mixer_sinks[index - 1].pin;
+}
+
+static HRESULT vmr_mixer_sink_query_accept(struct strmbase_pin *pin, const AM_MEDIA_TYPE *mt)
+{
+    struct quartz_vmr *filter = impl_from_IBaseFilter(&pin->filter->IBaseFilter_iface);
+
+    return vmr_query_accept(&filter->renderer, mt);
+}
+
+static HRESULT vmr_mixer_sink_query_interface(struct strmbase_pin *pin, REFIID iid, void **out)
+{
+    struct strmbase_sink *sink = CONTAINING_RECORD(pin, struct strmbase_sink, pin);
+
+    if (IsEqualGUID(iid, &IID_IMemInputPin))
+        *out = &sink->IMemInputPin_iface;
+    else if (IsEqualGUID(iid, &IID_IQualityControl))
+        *out = &sink->IQualityControl_iface;
+    else
+        return E_NOINTERFACE;
+
+    IUnknown_AddRef((IUnknown *)*out);
+    return S_OK;
+}
+
+static HRESULT WINAPI vmr_mixer_sink_receive(struct strmbase_sink *sink, IMediaSample *sample)
+{
+    struct quartz_vmr *filter = impl_from_IBaseFilter(&sink->pin.filter->IBaseFilter_iface);
+
+    TRACE("filter %p, pin %s, sample %p.\n", filter, debugstr_w(sink->pin.name), sample);
+
+    if (filter->renderer.filter.state == State_Stopped)
+        return VFW_E_WRONG_STATE;
+    if (sink->flushing)
+        return S_FALSE;
+    /* FIXME: samples of the secondary mixer streams are accepted but not composited */
+    return S_OK;
+}
+
+static const struct strmbase_sink_ops mixer_sink_ops =
+{
+    .base.pin_query_accept = vmr_mixer_sink_query_accept,
+    .base.pin_query_interface = vmr_mixer_sink_query_interface,
+    .pfnReceive = vmr_mixer_sink_receive,
+};
+
 static const struct strmbase_renderer_ops renderer_ops =
 {
     .renderer_query_accept = vmr_query_accept,
@@ -616,6 +900,7 @@ static const struct strmbase_renderer_ops renderer_ops =
     .renderer_destroy = vmr_destroy,
     .renderer_query_interface = vmr_query_interface,
     .renderer_pin_query_interface = vmr_pin_query_interface,
+    .renderer_get_pin = vmr_get_pin,
 };
 
 static void vmr_get_default_rect(struct video_window *iface, RECT *rect)
@@ -1041,8 +1326,11 @@ static HRESULT WINAPI VMR9FilterConfig_SetImageCompositor(IVMRFilterConfig9 *ifa
 static HRESULT WINAPI VMR9FilterConfig_SetNumberOfStreams(IVMRFilterConfig9 *iface, DWORD count)
 {
     struct quartz_vmr *filter = impl_from_IVMRFilterConfig9(iface);
+    struct strmbase_sink *sinks = NULL;
+    WCHAR name[32];
+    DWORD i;
 
-    FIXME("iface %p, count %lu, stub!\n", iface, count);
+    TRACE("filter %p, count %lu.\n", filter, count);
 
     if (!count)
     {
@@ -1059,7 +1347,25 @@ static HRESULT WINAPI VMR9FilterConfig_SetNumberOfStreams(IVMRFilterConfig9 *ifa
         return VFW_E_WRONG_STATE;
     }
 
+    if (count > 1)
+    {
+        if (!(sinks = calloc(count - 1, sizeof(*sinks))))
+        {
+            LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < count - 1; ++i)
+        {
+            swprintf(name, ARRAY_SIZE(name), L"VMR Input%lu", i + 1);
+            strmbase_sink_init(&sinks[i], &filter->renderer.filter, name, &mixer_sink_ops, NULL);
+        }
+    }
+
+    assert(!filter->mixer_sinks);
+    filter->mixer_sinks = sinks;
     filter->stream_count = count;
+    if (sinks)
+        BaseFilterImpl_IncrementPinVersion(&filter->renderer.filter);
 
     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
     return S_OK;
@@ -1499,8 +1805,10 @@ static HRESULT WINAPI VMR9SurfaceAllocatorNotify_ChangeD3DDevice(IVMRSurfaceAllo
 
     if (This->surfaces)
     {
+        DWORD count = This->num_surfaces;
+
         deallocate_surfaces(This);
-        allocate_surfaces(This, &This->renderer.sink.pin.mt);
+        allocate_surfaces(This, &This->renderer.sink.pin.mt, count);
     }
 
     return S_OK;
@@ -1528,6 +1836,19 @@ static HRESULT WINAPI VMR9SurfaceAllocatorNotify_AllocateSurfaceHelper(IVMRSurfa
         return E_INVALIDARG;
     }
 
+    if (!This->allocator_d3d9_dev)
+    {
+        WARN("No Direct3D device; returning E_FAIL.\n");
+        return E_FAIL;
+    }
+
+    if (*numbuffers < allocinfo->MinBuffers)
+    {
+        WARN("%lu surfaces requested (minimum %lu).\n", *numbuffers, allocinfo->MinBuffers);
+        *numbuffers = 0;
+        return S_OK;
+    }
+
     if (!allocinfo->Format)
     {
         IDirect3DSurface9 *backbuffer;
@@ -1540,17 +1861,10 @@ static HRESULT WINAPI VMR9SurfaceAllocatorNotify_AllocateSurfaceHelper(IVMRSurfa
         allocinfo->Format = desc.Format;
     }
 
-    if (!*numbuffers || *numbuffers < allocinfo->MinBuffers)
+    if (!*numbuffers)
     {
-        WARN("%lu surfaces requested (minimum %lu); returning E_INVALIDARG.\n",
-                *numbuffers, allocinfo->MinBuffers);
+        WARN("No surfaces requested; returning E_INVALIDARG.\n");
         return E_INVALIDARG;
-    }
-
-    if (!This->allocator_d3d9_dev)
-    {
-        WARN("No Direct3D device; returning VFW_E_WRONG_STATE.\n");
-        return VFW_E_WRONG_STATE;
     }
 
     if (allocinfo->dwFlags == VMR9AllocFlag_OffscreenSurface)
@@ -1787,6 +2101,109 @@ static HRESULT WINAPI mixer_control9_GetProcAmpControlRange(IVMRMixerControl9 *i
 
     return E_NOTIMPL;
 }
+
+static struct quartz_vmr *impl_from_IVMRDeinterlaceControl9(IVMRDeinterlaceControl9 *iface)
+{
+    return CONTAINING_RECORD(iface, struct quartz_vmr, IVMRDeinterlaceControl9_iface);
+}
+
+static HRESULT WINAPI deinterlace_control9_QueryInterface(IVMRDeinterlaceControl9 *iface, REFIID iid, void **out)
+{
+    struct quartz_vmr *filter = impl_from_IVMRDeinterlaceControl9(iface);
+    return IUnknown_QueryInterface(filter->renderer.filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI deinterlace_control9_AddRef(IVMRDeinterlaceControl9 *iface)
+{
+    struct quartz_vmr *filter = impl_from_IVMRDeinterlaceControl9(iface);
+    return IUnknown_AddRef(filter->renderer.filter.outer_unk);
+}
+
+static ULONG WINAPI deinterlace_control9_Release(IVMRDeinterlaceControl9 *iface)
+{
+    struct quartz_vmr *filter = impl_from_IVMRDeinterlaceControl9(iface);
+    return IUnknown_Release(filter->renderer.filter.outer_unk);
+}
+
+/* TODO: deinterlacing modes of the presenting device are not queried or applied */
+static HRESULT WINAPI deinterlace_control9_GetNumberOfDeinterlaceModes(IVMRDeinterlaceControl9 *iface,
+        VMR9VideoDesc *desc, DWORD *count, GUID *modes)
+{
+    FIXME("iface %p, desc %p, count %p, modes %p, stub!\n", iface, desc, count, modes);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI deinterlace_control9_GetDeinterlaceModeCaps(IVMRDeinterlaceControl9 *iface,
+        GUID *mode, VMR9VideoDesc *desc, VMR9DeinterlaceCaps *caps)
+{
+    FIXME("iface %p, mode %s, desc %p, caps %p, stub!\n", iface, debugstr_guid(mode), desc, caps);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI deinterlace_control9_GetDeinterlaceMode(IVMRDeinterlaceControl9 *iface,
+        DWORD stream, GUID *mode)
+{
+    FIXME("iface %p, stream %lu, mode %p, stub!\n", iface, stream, mode);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI deinterlace_control9_SetDeinterlaceMode(IVMRDeinterlaceControl9 *iface,
+        DWORD stream, GUID *mode)
+{
+    FIXME("iface %p, stream %lu, mode %s, stub!\n", iface, stream, debugstr_guid(mode));
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI deinterlace_control9_GetDeinterlacePrefs(IVMRDeinterlaceControl9 *iface, DWORD *prefs)
+{
+    struct quartz_vmr *filter = impl_from_IVMRDeinterlaceControl9(iface);
+
+    TRACE("filter %p, prefs %p.\n", filter, prefs);
+
+    if (!prefs)
+        return E_POINTER;
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+    *prefs = filter->deinterlace_prefs;
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+    return S_OK;
+}
+
+static HRESULT WINAPI deinterlace_control9_SetDeinterlacePrefs(IVMRDeinterlaceControl9 *iface, DWORD prefs)
+{
+    struct quartz_vmr *filter = impl_from_IVMRDeinterlaceControl9(iface);
+
+    TRACE("filter %p, prefs %#lx.\n", filter, prefs);
+
+    if (!prefs || (prefs & ~DeinterlacePref9_Mask))
+        return E_INVALIDARG;
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+    filter->deinterlace_prefs = prefs;
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+    return S_OK;
+}
+
+static HRESULT WINAPI deinterlace_control9_GetActualDeinterlaceMode(IVMRDeinterlaceControl9 *iface,
+        DWORD stream, GUID *mode)
+{
+    FIXME("iface %p, stream %lu, mode %p, stub!\n", iface, stream, mode);
+    return E_NOTIMPL;
+}
+
+static const IVMRDeinterlaceControl9Vtbl deinterlace_control9_vtbl =
+{
+    deinterlace_control9_QueryInterface,
+    deinterlace_control9_AddRef,
+    deinterlace_control9_Release,
+    deinterlace_control9_GetNumberOfDeinterlaceModes,
+    deinterlace_control9_GetDeinterlaceModeCaps,
+    deinterlace_control9_GetDeinterlaceMode,
+    deinterlace_control9_SetDeinterlaceMode,
+    deinterlace_control9_GetDeinterlacePrefs,
+    deinterlace_control9_SetDeinterlacePrefs,
+    deinterlace_control9_GetActualDeinterlaceMode,
+};
 
 static const IVMRMixerControl9Vtbl mixer_control9_vtbl =
 {
@@ -2178,11 +2595,20 @@ HRESULT vmr9_create(IUnknown *outer, IUnknown **out)
     }
 
     strmbase_renderer_init(&object->renderer, outer, &CLSID_VideoMixingRenderer9, L"VMR Input0", &renderer_ops);
+    if (FAILED(hr = sample_allocator_create(object, &object->sample_allocator)))
+    {
+        strmbase_renderer_cleanup(&object->renderer);
+        FreeLibrary(object->hD3d9);
+        free(object);
+        return hr;
+    }
+    object->renderer.sink.preferred_allocator = &object->sample_allocator->IMemAllocator_iface;
     object->IAMCertifiedOutputProtection_iface.lpVtbl = &IAMCertifiedOutputProtection_Vtbl;
     object->IAMFilterMiscFlags_iface.lpVtbl = &IAMFilterMiscFlags_Vtbl;
     object->IVMRAspectRatioControl9_iface.lpVtbl = &aspect_ratio_control9_vtbl;
     object->IVMRFilterConfig9_iface.lpVtbl = &VMR9_FilterConfig_Vtbl;
     object->IVMRMixerBitmap9_iface.lpVtbl = &mixer_bitmap9_vtbl;
+    object->IVMRDeinterlaceControl9_iface.lpVtbl = &deinterlace_control9_vtbl;
     object->IVMRMixerControl9_iface.lpVtbl = &mixer_control9_vtbl;
     object->IVMRMonitorConfig9_iface.lpVtbl = &VMR9_MonitorConfig_Vtbl;
     object->IVMRSurfaceAllocatorNotify9_iface.lpVtbl = &VMR9_SurfaceAllocatorNotify_Vtbl;
@@ -2197,12 +2623,14 @@ HRESULT vmr9_create(IUnknown *outer, IUnknown **out)
     if (FAILED(hr = video_window_create_window(&object->window)))
     {
         video_window_cleanup(&object->window);
+        object->sample_allocator->filter = NULL;
         strmbase_renderer_cleanup(&object->renderer);
         FreeLibrary(object->hD3d9);
         free(object);
         return hr;
     }
 
+    object->deinterlace_prefs = DeinterlacePref9_NextBest;
     object->mixing_prefs = MixerPref9_NoDecimation | MixerPref9_ARAdjustXorY
             | MixerPref9_BiLinearFiltering | MixerPref9_RenderTargetRGB;
 

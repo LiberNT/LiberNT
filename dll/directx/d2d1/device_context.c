@@ -157,6 +157,7 @@ static ULONG STDMETHODCALLTYPE d2d_device_context_inner_Release(IUnknown *iface)
             ID3D11Buffer_Release(context->ib_stream.buffer);
         ID3D11Buffer_Release(context->vb);
         ID3D11Buffer_Release(context->ib);
+        d2d_effect_renderer_release(context);
         ID3D11Buffer_Release(context->ps_cb);
         ID3D11PixelShader_Release(context->ps);
         ID3D11Buffer_Release(context->vs_cb);
@@ -1388,6 +1389,13 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetImageLocalBounds(ID2D1Dev
         ID2D1Bitmap_Release(bitmap);
 
         return S_OK;
+    }
+    else if (d2d_effect_from_image(image))
+    {
+        if (context->drawing_state.unitMode != D2D1_UNIT_MODE_DIPS)
+            /* FIXME: effect bounds are given in DIPs in the pixel unit mode too */
+            FIXME("Unit mode %#x is not implemented for effect bounds.\n", context->drawing_state.unitMode);
+        return d2d_effect_image_get_bounds(context, image, local_bounds);
     }
     else
     {

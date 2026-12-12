@@ -628,6 +628,11 @@ static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
 
     if(!default_id)
         return S_OK;
+#ifdef __REACTOS__
+    /* TODO: enumerate endpoints that appear after initialization; the device list stays as first enumerated */
+    if(!count)
+        return S_FALSE;
+#endif
 
     prev = (*map)[0];
     for(i = 0; i < count; ++i){

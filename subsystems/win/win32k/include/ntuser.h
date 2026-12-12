@@ -154,7 +154,7 @@ typedef struct _DESKTOPINFO
         UINT Dummy;
         struct
         {
-            UINT LastInputWasKbd:1;
+            UINT LastInputWasMouse:1;
         };
     };
 
@@ -839,6 +839,8 @@ typedef struct _WND
     ULONG DpiHostingBehavior; /* DPI_HOSTING_BEHAVIOR of the creating thread. */
     ULONG DialogDpiChangeBehavior;
     ULONG DialogControlDpiChangeBehavior;
+    ULONG ConsoleOwnerProcessId;
+    ULONG ConsoleOwnerThreadId;
 } WND, *PWND;
 
 #define PWND_BOTTOM ((PWND)1)
@@ -1948,6 +1950,29 @@ typedef struct _CONSOLESETFOREGROUND
     HANDLE hProcess;
     BOOL bForeground;
 } CONSOLESETFOREGROUND, *PCONSOLESETFOREGROUND;
+
+typedef struct _CONSOLEWINDOWOWNER
+{
+    HWND hwnd;
+    ULONG ProcessId;
+    ULONG ThreadId;
+} CONSOLEWINDOWOWNER, *PCONSOLEWINDOWOWNER;
+
+typedef struct _CONSOLEENDTASK
+{
+    HANDLE ProcessId;
+    HWND hwnd;
+    ULONG ConsoleEventCode;
+    ULONG ConsoleFlags;
+} CONSOLEENDTASK, *PCONSOLEENDTASK;
+
+#define CPI_NEWPROCESSWINDOW 0x0001
+
+typedef struct _CONSOLE_PROCESS_INFO
+{
+    DWORD dwProcessID;
+    DWORD dwFlags;
+} CONSOLE_PROCESS_INFO, *PCONSOLE_PROCESS_INFO;
 
 NTSTATUS
 APIENTRY

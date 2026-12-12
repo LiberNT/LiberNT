@@ -5,6 +5,11 @@
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME bootloader.screen_log_entry COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/screen-log-entry-test.py --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
+    set_tests_properties(bootloader.screen_log_entry PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.rpi4_firmware_default COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/rpi4-firmware-default-test.py --root ${REACTOS_HOST_SOURCE_ROOT})
     add_test(NAME bootloader.gop_scan_line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-scanline-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(bootloader.gop_scan_line PROPERTIES TIMEOUT 60)
@@ -35,6 +40,15 @@ if(NOT CMAKE_HOST_WIN32)
     target_include_directories(bootloader_ntfs_hostile PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
     add_test(NAME bootloader.ntfs_hostile COMMAND bootloader_ntfs_hostile)
     set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
+    add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
+    target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
+    target_compile_options(bootloader_bios_disk_chs PRIVATE
+        -g -O1 -fshort-wchar -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_bios_disk_chs PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_bios_disk_chs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/biosenv)
+    add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
+    set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data

@@ -435,7 +435,7 @@ NTSTATUS
 WritePartitions(
     IN PDISKENTRY DiskEntry);
 
-BOOLEAN
+NTSTATUS
 WritePartitionsToDisk(
     IN PPARTLIST List);
 

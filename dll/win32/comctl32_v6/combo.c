@@ -856,6 +856,14 @@ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
     int button_part;
 #endif
 
+#ifdef __REACTOS__
+    if (CB_GETTYPE(lphc) == CBS_SIMPLE)
+    {
+        DrawThemeParentBackground(lphc->self, hdc, NULL);
+        COMBO_PrepareColors(lphc, hdc);
+    }
+#endif
+
     /* paint border */
     if (CB_GETTYPE(lphc) != CBS_SIMPLE)
         GetClientRect(lphc->self, &frame);

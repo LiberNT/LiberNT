@@ -84,6 +84,13 @@ INT_SUFFIX      [uUlL]{0,2}
 
 %%
 
+    /* A null character ends the source text, the including files included. */
+<*>\0                               {
+        yyget_extra(yyscanner)->end_of_input = true;
+        BEGIN(INITIAL);
+        yyterminate();
+    }
+
 <INITIAL,INCLUDE,LINE>"//"          {yy_push_state(CXX_COMMENT, yyscanner);}
 <INITIAL,INCLUDE,LINE>"/*"          {yy_push_state(C_COMMENT, yyscanner);}
 <CXX_COMMENT>\\{NEWLINE}            {}
@@ -460,6 +467,8 @@ int yylex(YYSTYPE *lval, YYLTYPE *lloc, yyscan_t scanner)
             if (preproc_get_top_buffer(ctx)->eof)
             {
                 preproc_pop_buffer(ctx);
+                while (ctx->end_of_input && ctx->file_count)
+                    preproc_pop_buffer(ctx);
                 if (!ctx->file_count)
                     return 0;
             }

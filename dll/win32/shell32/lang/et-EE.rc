@@ -965,6 +965,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Vaikimisi jaotusühik"
     IDS_COPY_OF "Koopia üksusest"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Ühtegi LiberNT'i programmi ei ole seadistatud seda tüüpi failide avamiseks."
 

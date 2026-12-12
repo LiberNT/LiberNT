@@ -68,12 +68,22 @@ SoftGpuVidPnEvaluateTransformPolicy(
 
 FORCEINLINE
 BOOLEAN
+SoftGpuVidPnRotationSupported(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    /* TODO: 90 and 270 degree rotation, whose source mode swaps the target size */
+    return Rotation == D3DKMDT_VPPR_IDENTITY ||
+           Rotation == D3DKMDT_VPPR_ROTATE180;
+}
+
+FORCEINLINE
+BOOLEAN
 SoftGpuVidPnActiveTransformSupported(
     _In_ D3DKMDT_VIDPN_PRESENT_PATH_SCALING Scaling,
     _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
 {
     return Scaling == D3DKMDT_VPPS_IDENTITY &&
-           Rotation == D3DKMDT_VPPR_IDENTITY;
+           SoftGpuVidPnRotationSupported(Rotation);
 }
 
 #endif /* _SOFTGPU_VIDPN_POLICY_CORE_H_ */

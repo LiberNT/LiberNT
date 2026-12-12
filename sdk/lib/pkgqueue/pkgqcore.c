@@ -1,0 +1,174 @@
+/*
+ * PROJECT:     LiberNT package queue
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Scheduler of the download queue and the install queue
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <windows.h>
+#include <assert.h>
+#include <libernt/pkgqueue.h>
+
+static BOOLEAN
+PkgqCoreInstallsLast(
+    _In_ const PKGQ_CORE *Core,
+    _In_ ULONG Index)
+{
+    return Core->Flags && (Core->Flags[Index] & PKGQ_ITEM_INSTALL_LAST);
+}
+
+VOID
+PkgqCoreInit(
+    _Out_ PPKGQ_CORE Core,
+    _In_ ULONG Count,
+    _In_reads_opt_(Count) const ULONG *Flags,
+    _Out_writes_(Count) PKGQ_STATE *States,
+    _Out_writes_(Count) PULONG ReadyStorage)
+{
+    ULONG Index;
+
+    assert(Core != NULL);
+    assert(Count == 0 || (States != NULL && ReadyStorage != NULL));
+
+    Core->Count = Count;
+    Core->NextDownload = 0;
+    Core->DownloadIndex = 0;
+    Core->ReadyCount = 0;
+    Core->Downloading = FALSE;
+    Core->Installing = FALSE;
+    Core->Cancelled = FALSE;
+    Core->Flags = Flags;
+    Core->States = States;
+    Core->Ready = ReadyStorage;
+    for (Index = 0; Index < Count; Index++)
+        States[Index] = PkgqQueued;
+}
+
+BOOLEAN
+PkgqCoreDownloadsEnded(
+    _In_ const PKGQ_CORE *Core)
+{
+    assert(Core->NextDownload <= Core->Count);
+    return !Core->Downloading && (Core->Cancelled || Core->NextDownload == Core->Count);
+}
+
+BOOLEAN
+PkgqCoreNextDownload(
+    _Inout_ PPKGQ_CORE Core,
+    _Out_ PULONG Index)
+{
+    assert(Core->NextDownload <= Core->Count);
+
+    if (Core->Cancelled || Core->Downloading || Core->NextDownload == Core->Count)
+        return FALSE;
+
+    assert(Core->States[Core->NextDownload] == PkgqQueued);
+    *Index = Core->NextDownload++;
+    Core->DownloadIndex = *Index;
+    Core->States[*Index] = PkgqDownloading;
+    Core->Downloading = TRUE;
+    return TRUE;
+}
+
+VOID
+PkgqCoreDownloadDone(
+    _Inout_ PPKGQ_CORE Core,
+    _In_ ULONG Index,
+    _In_ BOOLEAN Succeeded)
+{
+    assert(Core->Downloading);
+    assert(Index == Core->DownloadIndex);
+    assert(Core->States[Index] == PkgqDownloading);
+    assert(Core->ReadyCount < Core->Count);
+
+    Core->Downloading = FALSE;
+    if (!Succeeded)
+    {
+        Core->States[Index] = PkgqFailed;
+        return;
+    }
+    if (Core->Cancelled)
+    {
+        Core->States[Index] = PkgqCancelled;
+        return;
+    }
+    Core->States[Index] = PkgqDownloaded;
+    Core->Ready[Core->ReadyCount++] = Index;
+}
+
+BOOLEAN
+PkgqCoreNextInstall(
+    _Inout_ PPKGQ_CORE Core,
+    _Out_ PULONG Index)
+{
+    BOOLEAN DownloadsEnded = PkgqCoreDownloadsEnded(Core);
+    ULONG Slot;
+
+    if (Core->Cancelled || Core->Installing)
+        return FALSE;
+
+    for (Slot = 0; Slot < Core->ReadyCount; Slot++)
+    {
+        ULONG Candidate = Core->Ready[Slot];
+
+        assert(Candidate < Core->Count);
+        assert(Core->States[Candidate] == PkgqDownloaded);
+        if (PkgqCoreInstallsLast(Core, Candidate) && !DownloadsEnded)
+            continue;
+
+        for (; Slot + 1 < Core->ReadyCount; Slot++)
+            Core->Ready[Slot] = Core->Ready[Slot + 1];
+        Core->ReadyCount--;
+        *Index = Candidate;
+        Core->States[Candidate] = PkgqInstalling;
+        Core->Installing = TRUE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+VOID
+PkgqCoreInstallDone(
+    _Inout_ PPKGQ_CORE Core,
+    _In_ ULONG Index,
+    _In_ BOOLEAN Succeeded)
+{
+    assert(Core->Installing);
+    assert(Index < Core->Count);
+    assert(Core->States[Index] == PkgqInstalling);
+
+    Core->Installing = FALSE;
+    Core->States[Index] = Succeeded ? PkgqInstalled : PkgqFailed;
+}
+
+VOID
+PkgqCoreCancel(
+    _Inout_ PPKGQ_CORE Core)
+{
+    ULONG Index;
+
+    Core->Cancelled = TRUE;
+    for (Index = Core->NextDownload; Index < Core->Count; Index++)
+    {
+        assert(Core->States[Index] == PkgqQueued);
+        Core->States[Index] = PkgqCancelled;
+    }
+    Core->NextDownload = Core->Count;
+    for (Index = 0; Index < Core->ReadyCount; Index++)
+    {
+        assert(Core->States[Core->Ready[Index]] == PkgqDownloaded);
+        Core->States[Core->Ready[Index]] = PkgqCancelled;
+    }
+    Core->ReadyCount = 0;
+}
+
+BOOLEAN
+PkgqCoreFinished(
+    _In_ const PKGQ_CORE *Core)
+{
+    if (Core->Downloading || Core->Installing)
+        return FALSE;
+    if (Core->Cancelled)
+        return TRUE;
+    return Core->NextDownload == Core->Count && Core->ReadyCount == 0;
+}

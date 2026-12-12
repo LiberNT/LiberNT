@@ -7,6 +7,8 @@ extern void func_clear_view(void);
 extern void func_format_rules(void);
 extern void func_device_commit(void);
 extern void func_device_flags(void);
+extern void func_draw_cost(void);
+extern void func_enum_devices(void);
 extern void func_hal_render(void);
 extern void func_hal_resource(void);
 extern void func_hazards(void);
@@ -30,6 +32,7 @@ extern void func_texture_interop(void);
 extern void func_texture_rules(void);
 extern void func_uav_slots(void);
 extern void func_va_bits(void);
+extern void func_variant_heap(void);
 extern void func_video_decode(void);
 extern void func_video_process(void);
 extern void func_viewport_rules(void);
@@ -46,6 +49,8 @@ const struct test winetest_testlist[] =
     { "format_rules", func_format_rules },
     { "device_commit", func_device_commit },
     { "device_flags", func_device_flags },
+    { "draw_cost", func_draw_cost },
+    { "enum_devices", func_enum_devices },
     { "hal_render", func_hal_render },
     { "hal_resource", func_hal_resource },
     { "hazards", func_hazards },
@@ -69,6 +74,7 @@ const struct test winetest_testlist[] =
     { "texture_rules", func_texture_rules },
     { "uav_slots", func_uav_slots },
     { "va_bits", func_va_bits },
+    { "variant_heap", func_variant_heap },
     { "video_decode", func_video_decode },
     { "video_process", func_video_process },
     { "viewport_rules", func_viewport_rules },

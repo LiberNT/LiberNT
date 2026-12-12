@@ -166,8 +166,6 @@
 @ stdcall StartPagePrinter(long)
 @ stub UndoAlignKMPtr
 @ stdcall UndoAlignRpcPtr(ptr ptr long ptr)
-@ stub UnloadDriver
-@ stub UnloadDriverFile
 @ stub UpdateBufferSize
 @ stub UpdatePrinterRegAll
 @ stub UpdatePrinterRegUser

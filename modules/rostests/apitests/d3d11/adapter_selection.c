@@ -70,8 +70,13 @@ static BOOL HasHardwareRenderKmtAdapter(BOOL *HasDisplayOnly, LUID *DisplayOnlyL
                 UmdQuery.pPrivateDriverData = &Umd;
                 UmdQuery.PrivateDriverDataSize = sizeof(Umd);
                 UmdStatus = D3DKMTQueryAdapterInfo(&UmdQuery);
-                ok(UmdStatus < 0, "display-only adapter unexpectedly exposed DX11 UMD: status 0x%08lx (%ls)\n",
-                   (ULONG)UmdStatus, Umd.UmdFileName);
+                if (Type.SoftwareDevice)
+                {
+                    /* The software display adapter names the software render driver, as Windows names WARP. */
+                    ok(UmdStatus >= 0 && Umd.UmdFileName[0] != L'\0',
+                       "Basic Display named no DX11 UMD: status 0x%08lx\n", (ULONG)UmdStatus);
+                }
+                /* TODO: the DX11 UMD a third-party display-only adapter names (INFO_NEEDED) */
             }
         }
         Close.hAdapter = Info[i].hAdapter;

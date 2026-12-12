@@ -33,7 +33,7 @@ InitPDEVImpl(VOID)
 {
     ghsemPDEV = EngCreateSemaphore();
     if (!ghsemPDEV) return STATUS_INSUFFICIENT_RESOURCES;
-    return STATUS_SUCCESS;
+    return InitUMPDImpl();
 }
 
 VOID
@@ -123,6 +123,37 @@ PDEVOBJ_vDeletePDEV(
     ExFreePoolWithTag(ppdev, GDITAG_PDEV);
 }
 
+static
+VOID
+PDEVOBJ_vDisableDriver(
+    _Inout_ PPDEVOBJ ppdev)
+{
+    /* Do we have a surface? */
+    if (ppdev->pSurface)
+    {
+        /* Release the surface and let the driver free it */
+        SURFACE_ShareUnlockSurface(ppdev->pSurface);
+        ppdev->pSurface = NULL;
+        TRACE("DrvDisableSurface(dhpdev %p)\n", ppdev->dhpdev);
+        ppdev->pfn.DisableSurface(ppdev->dhpdev);
+    }
+
+    /* Do we have a palette? */
+    if (ppdev->ppalSurf)
+    {
+        PALETTE_ShareUnlockPalette(ppdev->ppalSurf);
+        ppdev->ppalSurf = NULL;
+    }
+
+    /* Check if the PDEV was enabled */
+    if (ppdev->dhpdev != NULL)
+    {
+        /* Disable the PDEV */
+        TRACE("DrvDisablePDEV(dhpdev %p)\n", ppdev->dhpdev);
+        ppdev->pfn.DisablePDEV(ppdev->dhpdev);
+    }
+}
+
 VOID
 NTAPI
 PDEVOBJ_vRelease(
@@ -138,29 +169,10 @@ PDEVOBJ_vRelease(
     /* Check if references are left */
     if (ppdev->cPdevRefs == 0)
     {
-        EngpReleasePointer(ppdev);
-
-        /* Do we have a surface? */
-        if (ppdev->pSurface)
+        if (!(ppdev->flFlags & PDEV_UMPD))
         {
-            /* Release the surface and let the driver free it */
-            SURFACE_ShareUnlockSurface(ppdev->pSurface);
-            TRACE("DrvDisableSurface(dhpdev %p)\n", ppdev->dhpdev);
-            ppdev->pfn.DisableSurface(ppdev->dhpdev);
-        }
-
-        /* Do we have a palette? */
-        if (ppdev->ppalSurf)
-        {
-            PALETTE_ShareUnlockPalette(ppdev->ppalSurf);
-        }
-
-        /* Check if the PDEV was enabled */
-        if (ppdev->dhpdev != NULL)
-        {
-            /* Disable the PDEV */
-            TRACE("DrvDisablePDEV(dhpdev %p)\n", ppdev->dhpdev);
-            ppdev->pfn.DisablePDEV(ppdev->dhpdev);
+            EngpReleasePointer(ppdev);
+            PDEVOBJ_vDisableDriver(ppdev);
         }
 
         /* Remove it from list */
@@ -181,6 +193,17 @@ PDEVOBJ_vRelease(
             }
             if (found)
                 ppdevCurrent->ppdevNext = ppdev->ppdevNext;
+        }
+
+        if (ppdev->flFlags & PDEV_UMPD)
+        {
+            /* The user-mode driver is called back without the PDEV list lock */
+            EngReleaseSemaphore(ghsemPDEV);
+            PDEVOBJ_vDisableDriver(ppdev);
+            UMPD_vDeleteContext(ppdev);
+            EngUnloadImage(ppdev->pldev);
+            PDEVOBJ_vDeletePDEV(ppdev);
+            return;
         }
 
         /* Unload display driver */
@@ -285,6 +308,109 @@ PDEVOBJ_vCompletePDEV(
     /* Call the drivers DrvCompletePDEV function */
     TRACE("DrvCompletePDEV(dhpdev %p hdev %p)\n", ppdev->dhpdev, ppdev);
     ppdev->pfn.CompletePDEV(ppdev->dhpdev, (HDEV)ppdev);
+}
+
+PPDEVOBJ
+NTAPI
+PDEVOBJ_pCreatePrinterPDEV(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_ PDEVMODEW pdm,
+    _In_opt_ PUNICODE_STRING pustrLogAddr,
+    _In_ HANDLE hSpool,
+    _In_ BOOL bSurface)
+{
+    PPDEVOBJ ppdev;
+    PLDEVOBJ pldev;
+    HSURF hsurf;
+    ULONG cjDevMode;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(pustrDevice);
+    ASSERT(pdm);
+    ASSERT(hSpool);
+
+    cjDevMode = (ULONG)pdm->dmSize + pdm->dmDriverExtra;
+    if (cjDevMode < FIELD_OFFSET(DEVMODEW, dmFields))
+        return NULL;
+
+    pldev = UMPD_pldevLoad();
+    if (!pldev)
+        return NULL;
+
+    ppdev = PDEVOBJ_AllocPDEV();
+    if (!ppdev)
+    {
+        EngUnloadImage(pldev);
+        return NULL;
+    }
+
+    ppdev->flFlags = PDEV_PRINTER | PDEV_UMPD;
+    ppdev->pldev = pldev;
+    ppdev->pfn = pldev->pfn;
+    ppdev->hSpooler = hSpool;
+    ppdev->Pointer.Exclude.right = -1;
+
+    ppdev->pdmwDev = ExAllocatePoolWithTag(PagedPool, max(cjDevMode, sizeof(DEVMODEW)), GDITAG_DEVMODE);
+    if (!ppdev->pdmwDev || !UMPD_bCreateContext(ppdev, hSpool, pustrDevice, pustrLogAddr))
+    {
+        EngUnloadImage(pldev);
+        PDEVOBJ_vDeletePDEV(ppdev);
+        return NULL;
+    }
+    RtlZeroMemory(ppdev->pdmwDev, max(cjDevMode, sizeof(DEVMODEW)));
+    RtlCopyMemory(ppdev->pdmwDev, pdm, cjDevMode);
+
+    if (!PDEVOBJ_bEnablePDEV(ppdev, ppdev->pdmwDev, NULL))
+    {
+        ERR("The user-mode printer driver did not enable its device\n");
+        UMPD_vDeleteContext(ppdev);
+        EngUnloadImage(pldev);
+        PDEVOBJ_vDeletePDEV(ppdev);
+        return NULL;
+    }
+
+    PDEVOBJ_vCompletePDEV(ppdev);
+
+    EngAcquireSemaphore(ghsemPDEV);
+    ppdev->ppdevNext = gppdevList;
+    gppdevList = ppdev;
+    EngReleaseSemaphore(ghsemPDEV);
+
+    if (bSurface)
+    {
+        hsurf = ppdev->pfn.EnableSurface(ppdev->dhpdev);
+        ppdev->pSurface = hsurf ? SURFACE_ShareLockSurface(hsurf) : NULL;
+        if (!ppdev->pSurface)
+        {
+            ERR("The user-mode printer driver did not enable its surface\n");
+            PDEVOBJ_vRelease(ppdev);
+            return NULL;
+        }
+    }
+
+    return ppdev;
+}
+
+BOOL
+NTAPI
+PDEVOBJ_bIsUserModePrinterDevice(
+    _In_ HDEV hdev)
+{
+    PPDEVOBJ ppdev;
+    BOOL bFound = FALSE;
+
+    EngAcquireSemaphoreShared(ghsemPDEV);
+    for (ppdev = gppdevList; ppdev; ppdev = ppdev->ppdevNext)
+    {
+        if (ppdev == (PPDEVOBJ)hdev)
+        {
+            bFound = (ppdev->flFlags & PDEV_UMPD) && UMPD_bIsCurrentProcessDevice(ppdev);
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemPDEV);
+
+    return bFound;
 }
 
 static

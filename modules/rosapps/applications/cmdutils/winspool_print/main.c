@@ -36,7 +36,7 @@ int wmain(int argc, WCHAR* argv[])
         goto Cleanup;
     }
 
-    if (!OpenPrinterW(L"Dummy Printer On LPT1", &hPrinter, NULL))
+    if (!OpenPrinterW(L"LiberNT Print to File", &hPrinter, NULL))
     {
         printf("OpenPrinterW failed, last error is %lu!\n", GetLastError());
         goto Cleanup;

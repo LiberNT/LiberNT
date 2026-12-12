@@ -14,8 +14,8 @@
 /* GLOBALS ********************************************************************/
 
 LIST_ENTRY IopDeviceInterfaceListHead;
+PDEVICE_NODE IopDeviceNodeAddingDrivers;
 KGUARDED_MUTEX IopDeviceInterfaceLock;
-KMUTEX IopInterfaceLinkedLock;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -385,8 +385,10 @@ IopIsDeviceStarting(
 {
     switch (DeviceNode->State)
     {
+        /* A node without drivers is starting only while its drivers are added; one that has none links at once */
         case DeviceNodeUninitialized:
         case DeviceNodeInitialized:
+            return ReadPointerAcquire((PVOID *)&IopDeviceNodeAddingDrivers) == DeviceNode;
         case DeviceNodeDriversAdded:
         case DeviceNodeResourcesAssigned:
         case DeviceNodeStartPending:
@@ -472,88 +474,6 @@ IopForgetDeviceInterfaces(
     }
 }
 
-static
-VOID
-IopSetInterfaceLinked(
-    _In_ PIOP_DEVICE_INTERFACE Interface,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-    _In_ BOOLEAN Linked)
-{
-    UNICODE_STRING LinkedName = RTL_CONSTANT_STRING(L"Linked");
-    UNICODE_STRING RegistryName;
-    UNICODE_STRING ControlName;
-    UNICODE_STRING Reference;
-    PDEVICE_NODE DeviceNode;
-    ULONG Value = Linked;
-    HANDLE InstanceKey;
-    HANDLE ControlKey;
-    HANDLE ClassKey;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    DeviceNode = IopGetDeviceNode(PhysicalDeviceObject);
-    if (DeviceNode == NULL) return;
-
-    Status = IopBuildInterfaceName(&DeviceNode->InstancePath,
-                                   &Interface->ClassGuid,
-                                   NULL,
-                                   TRUE,
-                                   &RegistryName);
-    if (!NT_SUCCESS(Status)) return;
-
-    Status = IopOpenInterfaceClassKey(&Interface->ClassGuid, FALSE, &ClassKey);
-    if (NT_SUCCESS(Status))
-    {
-        Status = IopOpenRegistryKeyEx(&InstanceKey, ClassKey, &RegistryName, KEY_READ);
-        ZwClose(ClassKey);
-    }
-    ExFreePoolWithTag(RegistryName.Buffer, TAG_IO_NAME);
-    if (!NT_SUCCESS(Status)) return;
-
-    IopReferenceFromLinkName(&Interface->SymbolicLinkName, &Reference);
-
-    Status = IopBuildReferenceKeyName(&Reference, L"\\Control", &ControlName);
-    if (NT_SUCCESS(Status))
-    {
-        Status = IopCreateRegistryKeyEx(&ControlKey,
-                                        InstanceKey,
-                                        &ControlName,
-                                        KEY_SET_VALUE,
-                                        REG_OPTION_VOLATILE,
-                                        NULL);
-        ExFreePoolWithTag(ControlName.Buffer, TAG_IO_NAME);
-    }
-    ZwClose(InstanceKey);
-    if (!NT_SUCCESS(Status)) return;
-
-    ZwSetValueKey(ControlKey, &LinkedName, 0, REG_DWORD, &Value, sizeof(Value));
-    ZwClose(ControlKey);
-}
-
-/* The registry is written outside the interface lock, where registry filters may call back into the PnP manager;
- * of changes written out of order, the one made last stays */
-VOID
-IopWriteInterfaceLinked(
-    _In_ PIOP_DEVICE_INTERFACE Interface,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-    _In_ BOOLEAN Linked,
-    _In_ ULONG Toggle)
-{
-    PAGED_CODE();
-    ASSERT(IopDeviceInterfaceLock.Owner != KeGetCurrentThread());
-
-    KeWaitForSingleObject(&IopInterfaceLinkedLock, Executive, KernelMode, FALSE, NULL);
-
-    if ((LONG)(Toggle - Interface->LinkedToggle) > 0)
-    {
-        IopSetInterfaceLinked(Interface, PhysicalDeviceObject, Linked);
-        Interface->LinkedToggle = Toggle;
-    }
-
-    KeReleaseMutex(&IopInterfaceLinkedLock, FALSE);
-}
-
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -571,7 +491,6 @@ IoRegisterDeviceInterface(
     UNICODE_STRING LinkName;
     UNICODE_STRING ValueName;
     PDEVICE_NODE DeviceNode;
-    ULONG Disposition = 0;
     NTSTATUS Status;
     HANDLE ClassKey;
     HANDLE InstanceKey;
@@ -653,7 +572,7 @@ IoRegisterDeviceInterface(
                                         &ValueName,
                                         KEY_ALL_ACCESS,
                                         REG_OPTION_NON_VOLATILE,
-                                        &Disposition);
+                                        NULL);
         ExFreePoolWithTag(ValueName.Buffer, TAG_IO_NAME);
     }
 
@@ -730,8 +649,7 @@ IoRegisterDeviceInterface(
     SymbolicLinkName->Length = LinkName.Length;
     SymbolicLinkName->MaximumLength = LinkName.Length + sizeof(WCHAR);
 
-    /* Registrations persist across boots: one the registry already holds is reported (IoRegisterDeviceInterface documentation) */
-    return (Disposition == REG_OPENED_EXISTING_KEY) ? STATUS_OBJECT_NAME_EXISTS : STATUS_SUCCESS;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -795,7 +713,6 @@ IopSetInterfaceState(
     PIOP_DEVICE_INTERFACE Interface;
     PDEVICE_OBJECT PhysicalDeviceObject;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Toggle;
 
     PAGED_CODE();
 
@@ -843,15 +760,10 @@ IopSetInterfaceState(
             KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
             return Status;
         }
-
-        /* Present interfaces are listed in the order they were enabled, as on Windows 11 */
-        RemoveEntryList(&Interface->ListEntry);
-        InsertTailList(&IopDeviceInterfaceListHead, &Interface->ListEntry);
     }
 
     Interface->Enabled = Enable;
     Interface->Unannounced++;
-    Toggle = ++Interface->Toggles;
     if (!Enable) IopDropInterfaceLink(Interface);
 
     PhysicalDeviceObject = Interface->PhysicalDeviceObject;
@@ -859,7 +771,6 @@ IopSetInterfaceState(
 
     KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
 
-    IopWriteInterfaceLinked(Interface, PhysicalDeviceObject, Enable, Toggle);
     IopAnnounceInterface(Interface);
 
     ObDereferenceObject(PhysicalDeviceObject);
@@ -1026,7 +937,7 @@ IoGetDeviceInterfaceAlias(
     if (NT_SUCCESS(Status) && IopFindInterface(&AliasName) == NULL)
     {
         ExFreePoolWithTag(AliasName.Buffer, TAG_IO_NAME);
-        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+        Status = STATUS_NOINTERFACE;
     }
 
     KeReleaseGuardedMutex(&IopDeviceInterfaceLock);

@@ -1893,7 +1893,10 @@ SoftGpuDdiQueryAdapterInfo(
         Desc = (DXGK_PAGE_TABLE_LEVEL_DESC *)pQueryAdapterInfo->pOutputData;
         RtlZeroMemory(Desc, sizeof(*Desc));
         Desc->PageTableIndexBitCount = SOFTGPU_GPUVA_INDEX_BITS;
-        Desc->PageTableSegmentId = SOFTGPU_SEGMENT_ID;
+        /* BasicRender's small local slab is for DMA allocations. Its CPU
+         * page-table walker can use system memory directly. Keep the display
+         * adapter's tables local so an adapter reset still exercises rebuild. */
+        Desc->PageTableSegmentId = Device->RenderOnly ? 0 : SOFTGPU_SEGMENT_ID;
         Desc->PagingProcessPageTableSegmentId = 0;
         Desc->PageTableSizeInBytes = (1u << SOFTGPU_GPUVA_INDEX_BITS) * (UINT)sizeof(DXGK_PTE);
         Desc->PageTableAlignmentInBytes = PAGE_SIZE;

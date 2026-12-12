@@ -164,6 +164,11 @@ struct d2d_effect
 HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
         ID2D1Effect **effect);
 void d2d_effect_init_properties(struct d2d_effect *effect, struct d2d_effect_properties *properties);
+struct d2d_effect *d2d_effect_from_image(ID2D1Image *image);
+HRESULT d2d_effect_image_get_bounds(struct d2d_device_context *context, ID2D1Image *image, D2D1_RECT_F *bounds);
+HRESULT d2d_effect_image_render(struct d2d_device_context *context, ID2D1Image *image, D2D1_RECT_F *region,
+        struct d2d_bitmap **bitmap);
+void d2d_effect_renderer_release(struct d2d_device_context *context);
 HRESULT d2d_effect_properties_add(struct d2d_effect_properties *props, const WCHAR *name,
         UINT32 index, D2D1_PROPERTY_TYPE type, const WCHAR *value);
 HRESULT d2d_effect_subproperties_add(struct d2d_effect_properties *props, const WCHAR *name,

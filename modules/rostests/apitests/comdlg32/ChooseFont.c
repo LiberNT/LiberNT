@@ -148,16 +148,16 @@ static void check_dialog(int line, LPCWSTR face, int points, BYTE charset)
     trace("%s: substitute '%s', face '%s', style '%s', size '%s', script '%s'\n", esc(face), esc(g_state.substitute),
           esc(g_state.face), esc(g_state.style), esc(g_state.size), esc(g_state.script));
     ok_(__FILE__, line)(g_state.face_sel == expect_index, "%s: face selection %Id, expected %Id\n",
-                        esc(face), g_state.face_sel, expect_index);
+                        esc(face), (ptrdiff_t)g_state.face_sel, (ptrdiff_t)expect_index);
     ok_(__FILE__, line)(!lstrcmpW(g_state.face, expect_face), "%s: face '%s', expected '%s'\n",
                         esc(face), esc(g_state.face), esc(expect_face));
-    ok_(__FILE__, line)(g_state.style_sel == 0, "%s: style selection %Id\n", esc(face), g_state.style_sel);
+    ok_(__FILE__, line)(g_state.style_sel == 0, "%s: style selection %Id\n", esc(face), (ptrdiff_t)g_state.style_sel);
     ok_(__FILE__, line)(g_state.style[0] != 0, "%s: style is empty\n", esc(face));
     ok_(__FILE__, line)(!lstrcmpW(g_state.size, expect_size), "%s: size '%s', expected '%s'\n",
                         esc(face), esc(g_state.size), esc(expect_size));
     if (expect_index == CB_ERR)
     {
-        ok_(__FILE__, line)(g_state.script_sel == CB_ERR, "%s: script selection %Id\n", esc(face), g_state.script_sel);
+        ok_(__FILE__, line)(g_state.script_sel == CB_ERR, "%s: script selection %Id\n", esc(face), (ptrdiff_t)g_state.script_sel);
         ok_(__FILE__, line)(!g_state.script[0], "%s: script '%s'\n", esc(face), esc(g_state.script));
     }
     else

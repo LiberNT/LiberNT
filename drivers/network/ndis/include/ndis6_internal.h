@@ -249,12 +249,13 @@ typedef struct _NDIS6_ADAPTER_EXT
 
     /* Interrupt registration. Wired in Phase 2:
      *   NdisMRegisterInterruptEx -> IoConnectInterrupt with Ndis6IsrWrapper.
-     *   InterruptHandler runs at DIRQL, queues InterruptDpc which then calls
+     *   InterruptHandler runs at DIRQL, queues one of InterruptDpcs which then calls
      *   the miniport's InterruptDpcHandler at DISPATCH_LEVEL. */
     PKINTERRUPT                     InterruptObject;
     KSPIN_LOCK                      IsrLock;
-    KDPC                            InterruptDpc;
-    KDPC                            QueuedInterruptDpcs[MAXIMUM_PROCESSORS];
+    PKDPC                           InterruptDpcs;
+    ULONG                           InterruptDpcMessages;
+    ULONG                           InterruptDpcProcessors;
     NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS IntChars;
     NDIS_HANDLE                     MiniportInterruptContext;
     /* High bit closes the gate; low bits count queued/running ISR-DPC work. */

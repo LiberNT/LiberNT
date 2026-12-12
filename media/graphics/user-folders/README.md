@@ -111,6 +111,13 @@ The Display adapters icon comes from MoreWaita by somepaulo
 `298968f878ce5f529321aecf586bf98061969e9b`, GNU General Public License
 version 3 (`morewaita/LICENSE`), copied unmodified into `morewaita/`.
 
+The Settings icon (systemsettings.exe) is the colour `Settings` icon of the
+Fluent UI System Icons by Microsoft
+(https://github.com/microsoft/fluentui-system-icons), commit
+`a3de63245b4fa49c30e20d9838593a105affe774`, MIT License (`fluentui/LICENSE`),
+copied unmodified into `fluentui/`. Each frame is rasterized from the design
+size nearest above it.
+
 The Computer icon comes from the Adwaita icon theme of the GNOME Project
 (https://gitlab.gnome.org/GNOME/adwaita-icon-theme), commit
 `82d305723107d2ab619c0a4e4ec3136558bb4fe7`, GNU LGPL v3 or CC BY-SA 3.0 US

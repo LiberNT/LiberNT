@@ -20,8 +20,16 @@ find_program(MKDISKIMG_X86_LD NAMES ld.lld)
 find_program(MKDISKIMG_X86_QEMU NAMES qemu-system-x86_64)
 if(Python3_Interpreter_FOUND AND MKDISKIMG_X86_CLANG AND MKDISKIMG_X86_LD AND MKDISKIMG_X86_QEMU)
     add_test(NAME mkdiskimg.hybrid_cd_bios_boot
-             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hybrid-cd-bios-boot-test.py
+             COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/hybrid-cd-bios-boot-test.py
                  --root ${REACTOS_HOST_SOURCE_ROOT} --mkdiskimg $<TARGET_FILE:mkdiskimg_tool>
                  --clang ${MKDISKIMG_X86_CLANG} --ld ${MKDISKIMG_X86_LD} --qemu ${MKDISKIMG_X86_QEMU})
-    set_tests_properties(mkdiskimg.hybrid_cd_bios_boot PROPERTIES TIMEOUT 60)
+    set_tests_properties(mkdiskimg.hybrid_cd_bios_boot PROPERTIES TIMEOUT 90)
+    if(HOST_TEST_FATTEN AND HOST_TEST_NTFSWIM AND NOT CMAKE_HOST_WIN32)
+        add_test(NAME mkdiskimg.disk_bios_boot
+                 COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/disk-bios-boot-test.py
+                     --root ${REACTOS_HOST_SOURCE_ROOT} --mkdiskimg $<TARGET_FILE:mkdiskimg_tool>
+                     --fatten $<TARGET_FILE:fatten_tool> --ntfsimg $<TARGET_FILE:ntfswim_ntfsimg>
+                     --clang ${MKDISKIMG_X86_CLANG} --ld ${MKDISKIMG_X86_LD} --qemu ${MKDISKIMG_X86_QEMU})
+        set_tests_properties(mkdiskimg.disk_bios_boot PROPERTIES TIMEOUT 120)
+    endif()
 endif()

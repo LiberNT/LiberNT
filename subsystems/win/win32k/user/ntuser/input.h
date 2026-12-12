@@ -113,6 +113,8 @@ typedef struct _RAWINPUT_HID_TARGET
     HANDLE hDevice;
     UNICODE_STRING Path;
     ULONG ReportLength;
+    USHORT UsagePage;
+    USHORT Usage;
 } RAWINPUT_HID_TARGET, *PRAWINPUT_HID_TARGET;
 
 VOID NTAPI RawInputProcessHidReport(HANDLE hDevice, const UCHAR *Report, ULONG Length);
@@ -141,7 +143,7 @@ typedef VOID (NTAPI *PINPUT_HOLD_ENDED)(PVOID Owner, PINPUT_HOLD_FILE File, PCUN
                                         PVOID Context);
 
 VOID NTAPI InputHoldInitialize(PINPUT_HOLD Hold, PKEVENT Wake);
-NTSTATUS NTAPI InputHoldOpen(PINPUT_HOLD_FILE File, PUNICODE_STRING Path, ACCESS_MASK DesiredAccess);
+NTSTATUS NTAPI InputHoldOpen(PINPUT_HOLD_FILE File, PUNICODE_STRING Path, ACCESS_MASK DesiredAccess, ULONG ShareAccess);
 NTSTATUS NTAPI InputHoldIoctl(PINPUT_HOLD_FILE File, ULONG IoControlCode, PVOID Buffer, ULONG Length);
 VOID NTAPI InputHoldFollow(PINPUT_HOLD Hold, PINPUT_HOLD_FILE File, PCUNICODE_STRING Path, PVOID Owner,
                            PDRIVER_OBJECT DriverObject);
@@ -185,6 +187,10 @@ VOID NTAPI TouchInputStop(VOID);
 ULONG NTAPI TouchInputPrepareWait(PVOID *WaitObjects, PULONG WaitCount);
 BOOLEAN NTAPI TouchInputSignaled(PVOID Object);
 BOOLEAN NTAPI TouchInputProcess(VOID);
+NTSTATUS NTAPI TouchInputQueryCollection(PCUNICODE_STRING Path, struct _HID_COLLECTION_INFORMATION *Information,
+                                         struct _HIDP_PREPARSED_DATA **PreparsedData, struct _HIDP_CAPS *Caps);
+BOOLEAN NTAPI TouchInputSetRawTarget(PCUNICODE_STRING Path, HANDLE hDevice);
+VOID NTAPI TouchInputClearRawTarget(HANDLE hDevice);
 struct _POINTER_TOUCH_SOURCE * NTAPI PointerCreateTouchSource(ULONG Capacity);
 VOID NTAPI PointerDestroyTouchSource(struct _POINTER_TOUCH_SOURCE *Source);
 VOID NTAPI PointerProcessTouchFrame(struct _POINTER_TOUCH_SOURCE *Source, const TOUCH_CONTACT *Contacts, ULONG Count);

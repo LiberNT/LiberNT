@@ -991,6 +991,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
      * old d3d11 textures: we just validated above that they have 0 references,
      * and therefore they are not actually holding a reference to the wined3d
      * swapchain, and will not do anything with it when they are destroyed. */
+    wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
     d3d11_swapchain_create_d3d11_textures(swapchain, swapchain->device, &wined3d_desc);
 #ifdef __REACTOS__
     if (SUCCEEDED(hr))

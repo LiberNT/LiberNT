@@ -451,13 +451,15 @@ NtQueryInformationThread(
             break;
 
         case ThreadPriorityBoost:
-            Value = Thread->Tcb.DisableBoost ? 0 : 1;
+            Value = Thread->Tcb.DisableBoost ? 1 : 0;
 
             Status = PspReturnThreadInformation(ThreadInformation,
                                                 ThreadInformationLength,
                                                 &Value,
                                                 sizeof(Value),
                                                 &Length);
+            ASSERT(Length == sizeof(ULONG));
+            ASSERT(!NT_SUCCESS(Status) || (ThreadInformationLength >= sizeof(ULONG)));
             break;
 
         case ThreadSuspendCount:

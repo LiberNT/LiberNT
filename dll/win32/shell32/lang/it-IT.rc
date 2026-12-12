@@ -958,6 +958,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Dimensione predefinita di allocazione"
     IDS_COPY_OF "Copia di"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Non c'è un programma configurato per aprire questo tipo di file."
 

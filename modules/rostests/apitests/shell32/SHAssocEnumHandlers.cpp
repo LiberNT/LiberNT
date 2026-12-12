@@ -95,6 +95,53 @@ static void dump_key(HKEY root, PCWSTR path, int depth)
     RegCloseKey(key);
 }
 
+static void test_open_with_progids(void)
+{
+    static const WCHAR ext[] = L".lntowprogid";
+    static const WCHAR progid[] = L"LiberNT.OpenWithProgIdTest";
+    WCHAR exe[MAX_PATH], command[MAX_PATH + 16], key[MAX_PATH];
+    IEnumAssocHandlers *handlers = NULL;
+    IAssocHandler *handler;
+    ULONG fetched;
+    BOOL found = FALSE, recommended = FALSE;
+    PCWSTR exe_name;
+    HRESULT hr;
+
+    GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
+    exe_name = wcsrchr(exe, L'\\') ? wcsrchr(exe, L'\\') + 1 : exe;
+    wsprintfW(command, L"\"%s\" \"%%1\"", exe);
+    wsprintfW(key, L"Software\\Classes\\%s\\shell\\open\\command", progid);
+    ok(RegSetKeyValueW(HKEY_CURRENT_USER, key, NULL, REG_SZ, command,
+                       (DWORD)((wcslen(command) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS, "cannot register the ProgID\n");
+    wsprintfW(key, L"Software\\Classes\\%s\\OpenWithProgids", ext);
+    ok(RegSetKeyValueW(HKEY_CURRENT_USER, key, progid, REG_NONE, NULL, 0) == ERROR_SUCCESS,
+       "cannot register the extension\n");
+
+    hr = SHAssocEnumHandlers(ext, ASSOC_FILTER_RECOMMENDED, &handlers);
+    ok(hr == S_OK, "hr 0x%lx\n", hr);
+    while (SUCCEEDED(hr) && handlers->Next(1, &handler, &fetched) == S_OK && fetched == 1)
+    {
+        PWSTR name = NULL;
+
+        if (SUCCEEDED(handler->GetName(&name)) && name && contains_nocase(name, exe_name))
+        {
+            found = TRUE;
+            recommended = handler->IsRecommended() == S_OK;
+        }
+        CoTaskMemFree(name);
+        handler->Release();
+    }
+    if (handlers)
+        handlers->Release();
+    ok(found, "the application of an OpenWithProgids entry is not listed\n");
+    ok(recommended, "the application of an OpenWithProgids entry is not recommended\n");
+
+    wsprintfW(key, L"Software\\Classes\\%s", ext);
+    RegDeleteTreeW(HKEY_CURRENT_USER, key);
+    wsprintfW(key, L"Software\\Classes\\%s", progid);
+    RegDeleteTreeW(HKEY_CURRENT_USER, key);
+}
+
 START_TEST(SHAssocEnumHandlers)
 {
     IEnumAssocHandlers *handlers;
@@ -135,6 +182,8 @@ START_TEST(SHAssocEnumHandlers)
     handlers = (IEnumAssocHandlers *)(ULONG_PTR)0xdeadbeef;
     hr = SHAssocEnumHandlers(NULL, ASSOC_FILTER_NONE, &handlers);
     ok(hr == E_OUTOFMEMORY, "NULL: hr 0x%lx\n", hr);
+
+    test_open_with_progids();
 
     dump_key(HKEY_CLASSES_ROOT, L"*\\OpenWithList", 1);
     dump_key(HKEY_CLASSES_ROOT, L"*\\OpenWithProgids", 0);

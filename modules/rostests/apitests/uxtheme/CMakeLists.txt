@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ButtonTheme.c
     CaptionGlyphs.c
     ClassList.c
     CloseThemeData.c
@@ -10,12 +11,14 @@ list(APPEND SOURCE
     MenuTheme.c
     NonClientBorder.c
     NonClientCaption.c
+    NonClientFrameEdge.c
     NonClientHitTest.c
     PanningFeedback.c
     PreferredAppMode.c
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
+    TabPageParts.c
     TextScaling.c
     ThemeChangeRedraw.c
     ThemeDpi.c

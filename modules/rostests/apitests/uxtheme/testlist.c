@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CloseThemeData(void);
@@ -15,15 +16,19 @@ extern void func_MenuTheme(void);
 extern void func_NonClientActivate(void);
 extern void func_NonClientBorder(void);
 extern void func_NonClientCaption(void);
+extern void func_ToolWindowCaption(void);
+extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
 extern void func_SettingsBorderPaint(void);
 extern void func_SettingsFrameSteady(void);
+extern void func_TaskManagerFrameOptIn(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
 extern void func_StatusBarTheme(void);
+extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
@@ -35,6 +40,7 @@ extern void func_ThemeSysSize(void);
 extern void func_PanningFeedback(void);
 const struct test winetest_testlist[] =
 {
+    { "ButtonTheme", func_ButtonTheme },
     { "CaptionGlyphs", func_CaptionGlyphs },
     { "ClassList", func_ClassList },
     { "CloseThemeData", func_CloseThemeData },
@@ -48,14 +54,18 @@ const struct test winetest_testlist[] =
     { "NonClientActivate", func_NonClientActivate },
     { "NonClientBorder", func_NonClientBorder },
     { "NonClientCaption", func_NonClientCaption },
+    { "ToolWindowCaption", func_ToolWindowCaption },
+    { "NonClientFrameEdge", func_NonClientFrameEdge },
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
     { "SettingsBorderPaint", func_SettingsBorderPaint },
     { "SettingsFrameSteady", func_SettingsFrameSteady },
+    { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },
     { "SetWindowTheme", func_SetWindowTheme },
     { "StatusBarTheme", func_StatusBarTheme },
+    { "TabPageParts", func_TabPageParts },
     { "TextScaling",    func_TextScaling },
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },

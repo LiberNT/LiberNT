@@ -6226,6 +6226,62 @@ IntIsIdentityMat2(
 }
 
 static VOID
+IntScanMonoInk(
+    _In_ const BYTE *Buffer,
+    _In_ INT Pitch,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _Inout_ LONG *px0,
+    _Inout_ LONG *px1,
+    _Inout_ LONG *py0,
+    _Inout_ LONG *py1)
+{
+    ULONG cBytes = (Width + 7) >> 3, y, iFirst, iLast;
+    BYTE jLastMask = (BYTE)(0xFF << ((8 - (Width & 7)) & 7));
+    const BYTE *Row;
+    BYTE jFirst, jLast;
+    LONG xFirst, xLast;
+
+    for (y = 0; y < Height; y++)
+    {
+        Row = Buffer + y * Pitch;
+        iFirst = 0;
+        while (iFirst < cBytes && !(iFirst == cBytes - 1 ? Row[iFirst] & jLastMask : Row[iFirst]))
+            iFirst++;
+        if (iFirst == cBytes)
+            continue;
+
+        iLast = cBytes - 1;
+        while (!(iLast == cBytes - 1 ? Row[iLast] & jLastMask : Row[iLast]))
+            iLast--;
+        ASSERT(iLast >= iFirst);
+
+        jFirst = iFirst == cBytes - 1 ? Row[iFirst] & jLastMask : Row[iFirst];
+        jLast = iLast == cBytes - 1 ? Row[iLast] & jLastMask : Row[iLast];
+        ASSERT(jFirst && jLast);
+
+        xFirst = iFirst * 8;
+        while (!(jFirst & 0x80))
+        {
+            jFirst <<= 1;
+            xFirst++;
+        }
+        xLast = iLast * 8 + 7;
+        while (!(jLast & 1))
+        {
+            jLast >>= 1;
+            xLast--;
+        }
+        ASSERT(xFirst <= xLast && (ULONG)xLast < Width);
+
+        if (xFirst < *px0) *px0 = xFirst;
+        if (xLast > *px1) *px1 = xLast;
+        if ((LONG)y < *py0) *py0 = y;
+        if ((LONG)y > *py1) *py1 = y;
+    }
+}
+
+static VOID
 IntGetMonoInkBox(
     _In_ FT_GlyphSlot Glyph,
     _In_opt_ const FT_Matrix *Transform,
@@ -6236,7 +6292,7 @@ IntGetMonoInkBox(
 {
     FT_Outline Outline;
     FT_Bitmap Bitmap;
-    ULONG Width, Height, Pitch, x, y;
+    ULONG Width, Height, Pitch;
     LONG x0 = MAXLONG, x1 = -1, y0 = MAXLONG, y1 = -1;
     PBYTE Buffer;
 
@@ -6245,19 +6301,8 @@ IntGetMonoInkBox(
         if (Glyph->bitmap.pixel_mode != FT_PIXEL_MODE_MONO)
             return;
 
-        for (y = 0; y < Glyph->bitmap.rows; y++)
-        {
-            for (x = 0; x < Glyph->bitmap.width; x++)
-            {
-                if (Glyph->bitmap.buffer[y * Glyph->bitmap.pitch + (x >> 3)] & (0x80 >> (x & 7)))
-                {
-                    if ((LONG)x < x0) x0 = x;
-                    if ((LONG)x > x1) x1 = x;
-                    if ((LONG)y < y0) y0 = y;
-                    if ((LONG)y > y1) y1 = y;
-                }
-            }
-        }
+        IntScanMonoInk(Glyph->bitmap.buffer, Glyph->bitmap.pitch, Glyph->bitmap.width, Glyph->bitmap.rows,
+                       &x0, &x1, &y0, &y1);
 
         if (x1 < 0)
             return;
@@ -6302,19 +6347,7 @@ IntGetMonoInkBox(
     FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &Outline, &Bitmap);
     FT_Outline_Done(g_FreeTypeLibrary, &Outline);
 
-    for (y = 0; y < Height; y++)
-    {
-        for (x = 0; x < Width; x++)
-        {
-            if (Buffer[y * Pitch + (x >> 3)] & (0x80 >> (x & 7)))
-            {
-                if ((LONG)x < x0) x0 = x;
-                if ((LONG)x > x1) x1 = x;
-                if ((LONG)y < y0) y0 = y;
-                if ((LONG)y > y1) y1 = y;
-            }
-        }
-    }
+    IntScanMonoInk(Buffer, (INT)Pitch, Width, Height, &x0, &x1, &y0, &y1);
     ExFreePoolWithTag(Buffer, GDITAG_TEXT);
 
     if (x1 < 0)

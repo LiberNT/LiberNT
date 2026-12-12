@@ -968,6 +968,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "預設配置大小"
     IDS_COPY_OF "複製"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "沒有為 LiberNT 設定關聯的程式以開啟這種類型的檔案。"
 

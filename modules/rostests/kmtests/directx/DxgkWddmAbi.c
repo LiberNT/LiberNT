@@ -118,13 +118,13 @@ TestAdapterStartRolePolicy(VOID)
 static VOID
 TestVsyncControlDdiSelection(VOID)
 {
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, TRUE, TRUE), DxgkVsyncControlInterrupt2);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, TRUE, TRUE, TRUE), DxgkVsyncControlInterrupt3);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, TRUE, TRUE), DxgkVsyncControlInterrupt2);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, FALSE, TRUE), DxgkVsyncControlInterrupt);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, FALSE, FALSE, TRUE), DxgkVsyncControlInterrupt);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, FALSE, FALSE), DxgkVsyncControlNone);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, FALSE, FALSE), DxgkVsyncControlNone);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, TRUE, TRUE), DxgkVsyncControlInterrupt3);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, TRUE), DxgkVsyncControlInterrupt2);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, TRUE), DxgkVsyncControlInterrupt3);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, FALSE, TRUE), DxgkVsyncControlInterrupt);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, FALSE, FALSE), DxgkVsyncControlNone);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, FALSE), DxgkVsyncControlInterrupt3);
+    ok_eq_ulong(DxgkAdapterStartVsyncControlSourceId(), (ULONG)D3DDDI_ID_ALL);
 }
 
 static VOID

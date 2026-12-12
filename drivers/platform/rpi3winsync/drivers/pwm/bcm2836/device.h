@@ -74,6 +74,14 @@ typedef struct _DEVICE_CONTEXT
     // Protects PWM configuration.
     WDFSPINLOCK                 pwmLock;
 
+#ifdef __REACTOS__
+    BOOLEAN                     bcm2711;
+    PVOID                       firmwareMailbox;
+    ULONG                       savedClockRate;
+    ULONG                       savedClockState;
+    BOOLEAN                     audioClockOwned;
+#endif
+
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetContext)
@@ -83,3 +91,11 @@ EVT_WDF_DEVICE_PREPARE_HARDWARE     PrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE     ReleaseHardware;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL  OnIoDeviceControl;
 EVT_WDF_DEVICE_CONTEXT_CLEANUP      OnDeviceContextCleanup;
+
+#ifdef __REACTOS__
+NTSTATUS RpiPwmValidateAudioConfig(PDEVICE_CONTEXT Context, PBCM_PWM_AUDIO_CONFIG Config, PULONG PacketSize);
+NTSTATUS Rpi4PwmFilterRequirements(WDFIORESREQLIST Requirements);
+NTSTATUS Rpi4PwmPrepare(PDEVICE_CONTEXT Context);
+NTSTATUS Rpi4PwmAudioClock(PDEVICE_CONTEXT Context, BOOLEAN Enable);
+NTSTATUS Rpi4PwmRelease(PDEVICE_CONTEXT Context);
+#endif

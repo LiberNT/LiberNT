@@ -118,6 +118,23 @@ static BOOL d3d12_tiled_format(DXGI_FORMAT format)
     }
 }
 
+static BOOL d3d12_srgb_format(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        case DXGI_FORMAT_BC1_UNORM_SRGB:
+        case DXGI_FORMAT_BC2_UNORM_SRGB:
+        case DXGI_FORMAT_BC3_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+        case DXGI_FORMAT_BC7_UNORM_SRGB:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL known, UINT support1,
         UINT support2, BOOL logic_op, BOOL tiled, UINT video)
 {
@@ -141,7 +158,8 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
     assert(!(video & ~d3d12_video_support));
     first &= ~(d3d12_video_support & ~video);
 
-    if (d3d12_format_is_typeless(format))
+    /* No sRGB format allows typed unordered access, whatever the driver reports for its storage format. */
+    if (d3d12_format_is_typeless(format) || d3d12_srgb_format(format))
         first &= ~D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
     if (d3d12_display_format(format) && (first & D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
         first |= D3D12_FORMAT_SUPPORT1_DISPLAY;

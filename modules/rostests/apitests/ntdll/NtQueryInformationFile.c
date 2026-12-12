@@ -147,7 +147,7 @@ static void TestProcessIdsUsingFile(PCSTR ExePath)
         Status = QueryProcessIds(hFile, Storage, Length, &IoStatusBlock);
         ok(Status == STATUS_INFO_LENGTH_MISMATCH, "Length %lu: Status = 0x%lx\n", Length, Status);
         ok(IoStatusBlock.Status == 0x1234, "Length %lu: IoStatus = 0x%lx\n", Length, IoStatusBlock.Status);
-        ok(IoStatusBlock.Information == 0x5678, "Length %lu: Information = %Iu\n", Length, IoStatusBlock.Information);
+        ok(IoStatusBlock.Information == 0x5678, "Length %lu: Information = %Iu\n", Length, (size_t)IoStatusBlock.Information);
     }
 
     Status = NtQueryInformationFile(hFile, &IoStatusBlock, (PUCHAR)Storage + 4, sizeof(Storage) - 4,
@@ -259,7 +259,7 @@ static void TestUnwritableBuffer(HANDLE hFile)
         Status = NtQueryInformationFile(hFile, &IoStatusBlock, ReadOnly, Classes[i].Length, Classes[i].Class);
         ok(Status == STATUS_ACCESS_VIOLATION, "class %d read-only: Status = %lx\n", Classes[i].Class, Status);
         ok(IoStatusBlock.Status == 0x12345678, "class %d read-only: IoStatusBlock.Status = %lx\n", Classes[i].Class, IoStatusBlock.Status);
-        ok(IoStatusBlock.Information == 0x87654321, "class %d read-only: Information = %Ix\n", Classes[i].Class, IoStatusBlock.Information);
+        ok(IoStatusBlock.Information == 0x87654321, "class %d read-only: Information = %Ix\n", Classes[i].Class, (size_t)IoStatusBlock.Information);
         ok(ReadOnly[0] == 0, "class %d read-only: buffer written\n", Classes[i].Class);
 
         IoStatusBlock.Status = 0x12345678;
@@ -267,7 +267,7 @@ static void TestUnwritableBuffer(HANDLE hFile)
         Status = NtQueryInformationFile(hFile, &IoStatusBlock, Reserved, Classes[i].Length, Classes[i].Class);
         ok(Status == STATUS_ACCESS_VIOLATION, "class %d reserved: Status = %lx\n", Classes[i].Class, Status);
         ok(IoStatusBlock.Status == 0x12345678, "class %d reserved: IoStatusBlock.Status = %lx\n", Classes[i].Class, IoStatusBlock.Status);
-        ok(IoStatusBlock.Information == 0x87654321, "class %d reserved: Information = %Ix\n", Classes[i].Class, IoStatusBlock.Information);
+        ok(IoStatusBlock.Information == 0x87654321, "class %d reserved: Information = %Ix\n", Classes[i].Class, (size_t)IoStatusBlock.Information);
     }
     VirtualFree(ReadOnly, 0, MEM_RELEASE);
     VirtualFree(Reserved, 0, MEM_RELEASE);
@@ -288,7 +288,7 @@ static void TestNumaNodeNoDevice(PCSTR Label, HANDLE hFile)
     Status = NtQueryInformationFile(hFile, &IoStatusBlock, Node, sizeof(Node), FileNumaNodeInformation);
     ok(Status == STATUS_NO_SUCH_DEVICE, "%s: Status = %lx\n", Label, Status);
     ok(IoStatusBlock.Status == 0x12345678, "%s: IoStatusBlock.Status = %lx\n", Label, IoStatusBlock.Status);
-    ok(IoStatusBlock.Information == 0x87654321, "%s: Information = %Ix\n", Label, IoStatusBlock.Information);
+    ok(IoStatusBlock.Information == 0x87654321, "%s: Information = %Ix\n", Label, (size_t)IoStatusBlock.Information);
     ok(Node[0] == 0xcccc && Node[1] == 0xcccc, "%s: buffer written %x %x\n", Label, Node[0], Node[1]);
     CloseHandle(hFile);
 }
@@ -305,7 +305,7 @@ static void TestNumaNode(HANDLE hFile)
     Status = NtQueryInformationFile(hFile, &IoStatusBlock, Node, sizeof(Node), FileNumaNodeInformation);
     ok(Status == STATUS_SUCCESS, "file: Status = %lx\n", Status);
     ok(IoStatusBlock.Status == STATUS_SUCCESS, "file: IoStatusBlock.Status = %lx\n", IoStatusBlock.Status);
-    ok(IoStatusBlock.Information == sizeof(FILE_NUMA_NODE_INFORMATION), "file: Information = %Ix\n", IoStatusBlock.Information);
+    ok(IoStatusBlock.Information == sizeof(FILE_NUMA_NODE_INFORMATION), "file: Information = %Ix\n", (size_t)IoStatusBlock.Information);
     ok(Node[1] == 0xcccc, "file: wrote past the node %x\n", Node[1]);
 
     IoStatusBlock.Status = 0x12345678;

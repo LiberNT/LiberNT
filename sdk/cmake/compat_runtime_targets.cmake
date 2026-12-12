@@ -59,6 +59,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_46
     d3dim
     d3dim700
+    d3dwine
     d3dx10_33
     d3dx10_34
     d3dx10_35
@@ -87,6 +88,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_43
     d3dcompiler_47
     d3dumdrt
+    d3dx9_36
     d3dx9_43
     d3dxof
     dciman32
@@ -399,6 +401,7 @@ set(COMPAT_RUNTIME_MODULES
     windows_storage
     windows_ui
     windowscodecs
+    winegstreamer
     winhttp
     wininet
     winlangdb

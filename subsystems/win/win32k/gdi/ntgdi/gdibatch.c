@@ -579,7 +579,6 @@ GdiFlushUserBatch(PDC dc, PGDIBATCHHDR pHdr, ULONG cjAvailable)
         if (pdcattr->ulDirty_ & DIRTY_BACKGROUND)
             DC_vUpdateBackgroundBrush(dc);
 
-        DPRINT1("GdiBCPolyPatBlt Testing\n");
         pRects = &pgDPB->pRect[0];
 
         for (i = 0; i < pgDPB->Count; i++)
@@ -591,6 +590,8 @@ GdiFlushUserBatch(PDC dc, PGDIBATCHHDR pHdr, ULONG cjAvailable)
             {
                 /* Initialize a brush object */
                 EBRUSHOBJ_vInitFromDC(&eboFill, pbrush, dc);
+                if (pRects->hBrush == StockObjects[DC_BRUSH])
+                    EBRUSHOBJ_vSetSolidRGBColor(&eboFill, dc->pdcattr->crBrushClr);
 
                 IntPatBlt(
                     dc,

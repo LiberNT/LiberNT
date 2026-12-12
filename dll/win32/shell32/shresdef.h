@@ -234,6 +234,7 @@
 #define IDS_PASTE                330
 #define IDS_DESCRIPTION          331
 #define IDS_COPY_OF              332
+#define IDS_COPY_NAME            355
 
 /* Strings for file operations */
 #define IDS_FILEOOP_COPYING      333

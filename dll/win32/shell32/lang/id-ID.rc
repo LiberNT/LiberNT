@@ -955,6 +955,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Ukuran alokasi asli"
     IDS_COPY_OF "Salinan"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "Tidak ada proram LiberNT yang diatur untuk membuka berkas tipe ini."
 

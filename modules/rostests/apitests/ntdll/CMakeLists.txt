@@ -66,6 +66,7 @@ list(APPEND SOURCE
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
+    ConDrvRelativeOpen.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
@@ -170,6 +171,8 @@ list(APPEND SOURCE
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
     NtQuerySystemInformation.c
+    NativeProcessorArchitecture.c
+    SystemMemoryStatistics.c
     NtQuerySystemMemoryInformation.c
     NtQueryValueKey.c
     NtQueryVolumeInformationFile.c
@@ -195,6 +198,7 @@ list(APPEND SOURCE
     NtWriteFileNonCached.c
     NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
+    PsAttributeProbe.c
     probelib.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
@@ -211,6 +215,7 @@ list(APPEND SOURCE
     RtlDebugInformation.c
     RtlDeleteAce.c
     RtlDetermineDosPathNameType.c
+    RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
     MemoryImageInformation.c
@@ -327,7 +332,8 @@ elseif(ARCH STREQUAL "amd64")
         amd64/x87Exception.S
     )
 elseif(ARCH STREQUAL "arm64")
-    list(APPEND SOURCE RtlVirtualUnwindEcContext.c)
+    list(APPEND SOURCE RtlRestoreContextArm64.c RtlVirtualUnwindEcContext.c)
+    add_asm_files(ntdll_apitest_asm arm64/RtlRestoreContext.S)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE InstructionCacheMigration.c)
 endif()
@@ -369,6 +375,9 @@ add_executable(emulation_apitest EXCLUDE_FROM_ALL
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_asm_files(emulation_apitest_asm ${ARCH}/NtContinue.S)
     target_sources(emulation_apitest PRIVATE NtContinue.c UserModeException.c ${emulation_apitest_asm})
+elseif(ARCH STREQUAL "arm64")
+    add_asm_files(emulation_apitest_asm arm64/RtlRestoreContext.S)
+    target_sources(emulation_apitest PRIVATE RtlRestoreContextArm64.c ${emulation_apitest_asm})
 endif()
 target_link_libraries(emulation_apitest wine ${PSEH_LIB})
 set_module_type(emulation_apitest win32cui)

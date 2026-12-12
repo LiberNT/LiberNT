@@ -236,7 +236,11 @@ set(_target_tool_triplet ${CMAKE_C_COMPILER_TARGET})
 # Writing a PDB makes lld leave the COFF symbol table out of the image; -debug:symtab keeps it, so symz still packs
 # the symbols of a build without DWARF into .symz and stamps the image checksum (the EFI applications have no
 # other checksum step, and the boot manager refuses an image whose checksum does not match).
-set(_pdb_name_flags "-Wl,--pdb= -Wl,-Xlink=/pdbaltpath:%_PDB% -Wl,-Xlink=-debug:symtab")
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(_pdb_name_flags "")
+else()
+    set(_pdb_name_flags "-Wl,--pdb= -Wl,-Xlink=/pdbaltpath:%_PDB% -Wl,-Xlink=-debug:symtab")
+endif()
 
 if(SEPARATE_DBG)
     # PDB style debug puts all dwarf debug info in a separate dbg file
@@ -343,7 +347,11 @@ function(set_entrypoint MODULE ENTRYPOINT)
 endfunction()
 
 function(set_subsystem MODULE SUBSYSTEM)
-    target_link_options(${MODULE} PRIVATE "-Wl,--subsystem,${SUBSYSTEM}:10.00")
+    set(_version 10.00)
+    if(ARGC GREATER 2 AND NOT "${ARGV2}" STREQUAL "")
+        set(_version ${ARGV2})
+    endif()
+    target_link_options(${MODULE} PRIVATE "-Wl,--subsystem,${SUBSYSTEM}:${_version}")
 endfunction()
 
 function(set_image_base MODULE IMAGE_BASE)

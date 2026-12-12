@@ -43,8 +43,6 @@ PspCatchCriticalBreak(
     _In_ PVOID Object,
     _In_ PCSTR ImageName)
 {
-    UNREFERENCED_PARAMETER(Object);
-
     if (!KdDebuggerEnabled || KdDebuggerNotPresent)
     {
         KeBugCheckEx(CRITICAL_PROCESS_DIED,
@@ -54,7 +52,7 @@ PspCatchCriticalBreak(
                      0);
     }
 
-    DbgPrint(Message, ImageName);
+    DbgPrint(Message, Object, ImageName);
     DbgBreakPoint();
 }
 
@@ -578,7 +576,8 @@ PspTerminateProcessThreads(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
     /* A process that never had a thread has no exit to report */
-    if (Process->ExitStatus == STATUS_PENDING && !IsListEmpty(&Process->ThreadListHead)) Process->ExitStatus = ExitStatus;
+    if (Process->ExitStatus == STATUS_PENDING && (!IsListEmpty(&Process->ThreadListHead) || Process->PicoCreated))
+        Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
     Process->ProcessExiting = TRUE;
     ExReleasePushLockExclusive(&Process->ProcessLock);

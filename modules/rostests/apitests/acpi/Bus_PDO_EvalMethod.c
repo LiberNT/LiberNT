@@ -82,6 +82,8 @@ typedef struct _EVAL_TEST_ENTRY
 #define DSM_TEST_FLAG_LARGE_SUB_PACKAGE_BUFFER     (1 << 1)
 #define DSM_TEST_FLAG_RAW_PAYLOAD_4                (1 << 2)
 #define DSM_TEST_FLAG_RAW_PAYLOAD_8                (1 << 3)
+#define DSM_TEST_FLAG_PACKAGE_EX_BUFFER            (1 << 4)
+#define DSM_TEST_FLAG_PACKAGE_EX_SHORT             (1 << 5)
 #define DSM_TEST_RAW_PAYLOAD                       0x80000001UL
 
     NTSTATUS Status;
@@ -697,7 +699,21 @@ AcpiEvaluateObject (
 
                 ok_eq_uint_ex(DrvpEvalTestEntry, Arg->Type, ACPI_TYPE_PACKAGE);
 
-                if (DrvpEvalTestEntry->Flags & DSM_TEST_FLAG_EMPTY_PACKAGE)
+                if (DrvpEvalTestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_BUFFER)
+                {
+                    /* The extended package reaches the method as a package of its arguments */
+                    ok_eq_uint_ex(DrvpEvalTestEntry, Arg->Package.Count, 1);
+                    ok_not_pointer_ex(DrvpEvalTestEntry, Arg->Package.Elements, NULL);
+                    if (Arg->Type != ACPI_TYPE_PACKAGE || Arg->Package.Count != 1 || !Arg->Package.Elements)
+                        return AE_AML_UNINITIALIZED_ARG;
+
+                    Arg = Arg->Package.Elements;
+                    ok_eq_uint_ex(DrvpEvalTestEntry, Arg->Type, ACPI_TYPE_BUFFER);
+                    ok_eq_uint_ex(DrvpEvalTestEntry, Arg->Buffer.Length, sizeof(ULONG));
+                    if (Arg->Type == ACPI_TYPE_BUFFER && Arg->Buffer.Length == sizeof(ULONG))
+                        ok_eq_hex_ex(DrvpEvalTestEntry, *(PULONG)Arg->Buffer.Pointer, 0UL);
+                }
+                else if (DrvpEvalTestEntry->Flags & DSM_TEST_FLAG_EMPTY_PACKAGE)
                 {
                     ok_eq_uint_ex(DrvpEvalTestEntry, Arg->Package.Count, 0);
                     ok_eq_pointer_ex(DrvpEvalTestEntry, Arg->Package.Elements, NULL);
@@ -925,6 +941,8 @@ static const EVAL_TEST_ENTRY DrvpDsmTests[] =
     { __LINE__, DSM_TEST_FLAG_LARGE_SUB_PACKAGE_BUFFER, STATUS_ACPI_INVALID_ARGTYPE },
     { __LINE__, DSM_TEST_FLAG_RAW_PAYLOAD_4, STATUS_SUCCESS },
     { __LINE__, DSM_TEST_FLAG_RAW_PAYLOAD_8, STATUS_SUCCESS },
+    { __LINE__, DSM_TEST_FLAG_PACKAGE_EX_BUFFER, STATUS_SUCCESS },
+    { __LINE__, DSM_TEST_FLAG_PACKAGE_EX_SHORT, STATUS_INVALID_PARAMETER },
 };
 
 /* FUNCTIONS ******************************************************************/
@@ -1448,10 +1466,15 @@ DrvEvaluateDsmObject(
         InputSize -= ACPI_METHOD_ARGUMENT_LENGTH(MY_DSM_PACKAGE_ENTRY_SIZE);
         InputSize += ACPI_METHOD_ARGUMENT_LENGTH(ACPI_METHOD_ARGUMENT_LENGTH(0));
     }
-    else if (TestEntry->Flags & (DSM_TEST_FLAG_RAW_PAYLOAD_4 | DSM_TEST_FLAG_RAW_PAYLOAD_8))
+    else if (TestEntry->Flags & (DSM_TEST_FLAG_RAW_PAYLOAD_4 | DSM_TEST_FLAG_RAW_PAYLOAD_8 | DSM_TEST_FLAG_PACKAGE_EX_SHORT))
     {
         InputSize -= ACPI_METHOD_ARGUMENT_LENGTH(MY_DSM_PACKAGE_ENTRY_SIZE);
-        InputSize += ACPI_METHOD_ARGUMENT_LENGTH((TestEntry->Flags & DSM_TEST_FLAG_RAW_PAYLOAD_4) ? 4 : 8);
+        InputSize += ACPI_METHOD_ARGUMENT_LENGTH((TestEntry->Flags & DSM_TEST_FLAG_RAW_PAYLOAD_8) ? 8 : 4);
+    }
+    else if (TestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_BUFFER)
+    {
+        InputSize -= ACPI_METHOD_ARGUMENT_LENGTH(MY_DSM_PACKAGE_ENTRY_SIZE);
+        InputSize += ACPI_METHOD_ARGUMENT_LENGTH(ACPI_METHOD_ARGUMENT_LENGTH(sizeof(ULONG)));
     }
 
     InputBuffer->MethodNameAsUlong = 'MSD_'; // _DSM
@@ -1484,6 +1507,23 @@ DrvEvaluateDsmObject(
     {
         /* The layout a display driver sends: raw bytes under the package type */
         Argument->DataLength = (TestEntry->Flags & DSM_TEST_FLAG_RAW_PAYLOAD_4) ? 4 : 8;
+        Argument->Argument = DSM_TEST_RAW_PAYLOAD;
+    }
+    else if (TestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_BUFFER)
+    {
+        /* One four-byte buffer argument: 02 00 04 00 00 00 00 00 */
+        Argument->Type = ACPI_METHOD_ARGUMENT_PACKAGE_EX;
+        Argument->DataLength = ACPI_METHOD_ARGUMENT_LENGTH(sizeof(ULONG));
+        PackageArgument = (PACPI_METHOD_ARGUMENT)Argument->Data;
+        PackageArgument->Type = ACPI_METHOD_ARGUMENT_BUFFER;
+        PackageArgument->DataLength = sizeof(ULONG);
+        PackageArgument->Argument = 0;
+    }
+    else if (TestEntry->Flags & DSM_TEST_FLAG_PACKAGE_EX_SHORT)
+    {
+        /* Four bytes cannot hold the header of a single argument */
+        Argument->Type = ACPI_METHOD_ARGUMENT_PACKAGE_EX;
+        Argument->DataLength = 4;
         Argument->Argument = DSM_TEST_RAW_PAYLOAD;
     }
     else

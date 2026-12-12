@@ -611,6 +611,15 @@ BaseProcessStartup(
     UNREACHABLE;
 }
 
+static
+VOID
+BasepRelocateParameterString(IN OUT PUNICODE_STRING String,
+                             IN ULONG_PTR Base)
+{
+    if (String->Buffer)
+        String->Buffer = (PWSTR)((ULONG_PTR)String->Buffer + Base);
+}
+
 BOOLEAN
 WINAPI
 BasePushProcessParameters(IN ULONG ParameterFlags,
@@ -894,6 +903,19 @@ BasePushProcessParameters(IN ULONG ParameterFlags,
                                  RTL_USER_PROCESS_PARAMETERS_PROFILE_SERVER : 0;
     ProcessParameters->Flags |= (Peb->ProcessParameters->Flags &
                                  RTL_USER_PROCESS_PARAMETERS_DISABLE_HEAP_CHECKS);
+
+    if (!(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED))
+    {
+        BasepRelocateParameterString(&ProcessParameters->CurrentDirectory.DosPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DllPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ImagePathName, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->CommandLine, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->WindowTitle, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DesktopInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ShellInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->RuntimeData, (ULONG_PTR)RemoteParameters);
+        ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_NORMALIZED;
+    }
 
     /* Write the Parameter Block */
     Status = NtWriteVirtualMemory(ProcessHandle,
@@ -2657,6 +2679,7 @@ typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
     COMPONENT_FILTER ComponentFilter;
     BOOL ComponentFilterPresent;
     HANDLE PseudoConsole;
+    HANDLE ConsoleReference;
 } BASE_CREATE_EXTENDED_ATTRIBUTES, *PBASE_CREATE_EXTENDED_ATTRIBUTES;
 
 static
@@ -2794,6 +2817,15 @@ BasepCaptureExtendedAttributes(
                 return FALSE;
             }
             Extended->PseudoConsole = ((PBASE_PSEUDO_CONSOLE)Attribute->Value)->Reference;
+        }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE)
+        {
+            if (Attribute->Size != sizeof(HANDLE))
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+            Extended->ConsoleReference = *(PHANDLE)Attribute->Value;
         }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_HANDLE_LIST)
         {
@@ -2946,6 +2978,8 @@ BasepCreateUserProcess(IN HANDLE UserToken,
 
     if (Extended->PseudoConsole)
         ProcessParameters->ConsoleHandle = Extended->PseudoConsole;
+    else if (Extended->ConsoleReference)
+        ProcessParameters->ConsoleHandle = Extended->ConsoleReference;
     else if (CreationFlags & CREATE_NEW_CONSOLE)
         ProcessParameters->ConsoleHandle = CONSOLE_HANDLE_ALLOC;
     else if (CreationFlags & DETACHED_PROCESS)
@@ -4879,6 +4913,7 @@ StartScan:
         || ExtendedAttributes.BnoIsolation
         || ExtendedAttributes.ComponentFilterPresent
         || ExtendedAttributes.PseudoConsole
+        || ExtendedAttributes.ConsoleReference
         || hUserToken
         || TokenHandle
        )

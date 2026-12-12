@@ -20,6 +20,7 @@ list(APPEND SOURCE
     CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
+    ConsoleControl.c
     ClipboardAccess.c
     ClipboardData.c
     DeleteItemMessage.c
@@ -38,6 +39,7 @@ list(APPEND SOURCE
     DisplayChangeMaximized.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    DisplayOrientation.c
     DisplayTopology.c
     ForegroundLastInput.c
     RemoteDisplayAdapter.c
@@ -90,6 +92,9 @@ list(APPEND SOURCE
     GetIconInfo.c
     GetKeyboardLayoutName.c
     GetKeyState.c
+    MouseLLNoMotion.c
+    GuiThreadConversion.c
+    KeyboardTypeAhead.c
     GetMessageTime.c
     GetPeekMessage.c
     GetPointerDevices.c
@@ -109,6 +114,7 @@ list(APPEND SOURCE
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
+    IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
     JobUiWindowAccess.c
@@ -125,6 +131,7 @@ list(APPEND SOURCE
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c

@@ -1966,6 +1966,8 @@ BOOL IntFindNonImeRelatedWndOfSameThread(PWND pwndParent, PWND pwndTarget)
     PWND pwnd, pwndOwner, pwndNode;
     PTHREADINFO ptiTarget = pwndTarget->head.pti;
 
+    ASSERT(pwndParent);
+
     // For all the children of pwndParent, ...
     for (pwnd = pwndParent->spwndChild; pwnd; pwnd = pwnd->spwndNext)
     {
@@ -2176,7 +2178,7 @@ IntImeCanDestroyDefIMEforChild(
         return FALSE;
     }
 
-    for (pwndNode = pwndTarget; pwndNode; pwndNode = pwndNode->spwndParent)
+    for (pwndNode = pwndTarget; pwndNode && pwndNode->spwndParent; pwndNode = pwndNode->spwndParent)
     {
         if (pwndNode == pwndNode->head.rpdesk->pDeskInfo->spwnd)
             break;

@@ -10,7 +10,7 @@
 #include "uefinetp.h"
 
 #define UDPLOG_MAX_ADAPTERS  4
-#define UDPLOG_TX_BUFFERS    2
+#define UDPLOG_TX_BUFFERS    16
 #define UDPLOG_FRAME_BYTES   2048
 #define UDPLOG_PAYLOAD       1024
 #define UDPLOG_QUEUE_BYTES   (64 * 1024)
@@ -27,17 +27,29 @@
 #define UDPLOG_SEND_ATTEMPTS 1000
 #define UDPLOG_RECYCLE_POLLS 10000
 
+#define UDPLOG_HANDOVER_GUID { 0x34FBF458, 0x65F2, 0x4491, { 0xA3, 0x8B, 0xEC, 0x26, 0xE5, 0x8C, 0xA7, 0x8C } }
+
+typedef struct _UDPLOG_HANDOVER
+{
+    UINT32 FirmwareState;
+} UDPLOG_HANDOVER, *PUDPLOG_HANDOVER;
+
 typedef struct _UDPLOG_ADAPTER
 {
+    EFI_HANDLE Handle;
     EFI_SIMPLE_NETWORK_PROTOCOL* Snp;
     UINT32 InitialState;
     UCHAR HardwareMac[UDPLOG_MAC_BYTES];
     UCHAR Mac[UDPLOG_MAC_BYTES];
     PUCHAR Frames;
     BOOLEAN Busy[UDPLOG_TX_BUFFERS];
+    BOOLEAN RecycleStalled;
+    BOOLEAN HandoverInstalled;
+    UDPLOG_HANDOVER Handover;
 } UDPLOG_ADAPTER, *PUDPLOG_ADAPTER;
 
 static EFI_GUID UdpLogSnpGuid = EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
+static EFI_GUID UdpLogHandoverGuid = UDPLOG_HANDOVER_GUID;
 static UDPLOG_ADAPTER UdpLogAdapters[UDPLOG_MAX_ADAPTERS];
 static ULONG UdpLogAdapterCount;
 static BOOLEAN UdpLogOpened;
@@ -120,11 +132,63 @@ UdpLogRecycle(
         }
 
         if (i < UDPLOG_TX_BUFFERS)
+        {
             Adapter->Busy[i] = FALSE;
+            Adapter->RecycleStalled = FALSE;
+        }
         /* FIXME: a recycled transmit buffer of the firmware MNP is dropped here, so MNP never reuses it */
         else if (UdpLogForeignRecycle)
             UdpLogForeignRecycle(Adapter->Snp, Done);
     }
+}
+
+static
+ULONG
+UdpLogBusyCount(
+    _In_ PUDPLOG_ADAPTER Adapter)
+{
+    ULONG i, Count = 0;
+
+    for (i = 0; i < UDPLOG_TX_BUFFERS; i++)
+        Count += Adapter->Busy[i] ? 1 : 0;
+
+    ASSERT(Count <= UDPLOG_TX_BUFFERS);
+    return Count;
+}
+
+static
+BOOLEAN
+UdpLogBuffersReady(
+    _In_ PUDPLOG_ADAPTER Adapter,
+    _In_ BOOLEAN All)
+{
+    ULONG Busy = UdpLogBusyCount(Adapter);
+
+    return All ? Busy == 0 : Busy < UDPLOG_TX_BUFFERS;
+}
+
+static
+BOOLEAN
+UdpLogAwaitBuffers(
+    _In_ PUDPLOG_ADAPTER Adapter,
+    _In_ BOOLEAN All)
+{
+    ULONG Poll;
+
+    UdpLogRecycle(Adapter);
+    for (Poll = 0; !UdpLogBuffersReady(Adapter, All) && !Adapter->RecycleStalled; Poll++)
+    {
+        if (Poll == UDPLOG_RECYCLE_POLLS)
+        {
+            Adapter->RecycleStalled = TRUE;
+            break;
+        }
+
+        GlobalSystemTable->BootServices->Stall(1);
+        UdpLogRecycle(Adapter);
+    }
+
+    return UdpLogBuffersReady(Adapter, All);
 }
 
 BOOLEAN
@@ -163,19 +227,15 @@ UdpLogSend(
     PUCHAR Frame, Ip, Udp;
     ULONG FrameLength, Attempt, i;
 
+    if (UdpLogBusyCount(Adapter) >= UDPLOG_TX_BUFFERS / 2)
+        UdpLogRecycle(Adapter);
+    if (!UdpLogBuffersReady(Adapter, FALSE) && !UdpLogAwaitBuffers(Adapter, FALSE))
+        return;
+
     for (i = 0; i < UDPLOG_TX_BUFFERS && Adapter->Busy[i]; i++)
     {
     }
-
-    if (i == UDPLOG_TX_BUFFERS)
-    {
-        UdpLogRecycle(Adapter);
-        for (i = 0; i < UDPLOG_TX_BUFFERS && Adapter->Busy[i]; i++)
-        {
-        }
-        if (i == UDPLOG_TX_BUFFERS)
-            return;
-    }
+    ASSERT(i < UDPLOG_TX_BUFFERS);
 
     Frame = Adapter->Frames + i * UDPLOG_FRAME_BYTES;
     Ip = Frame + UDPLOG_ETH_HEADER;
@@ -216,17 +276,7 @@ UdpLogSend(
     }
 
     if (EFI_ERROR(Status))
-    {
         Adapter->Busy[i] = FALSE;
-        return;
-    }
-
-    for (Attempt = 0; Attempt < UDPLOG_RECYCLE_POLLS && Adapter->Busy[i]; Attempt++)
-    {
-        UdpLogRecycle(Adapter);
-        if (Adapter->Busy[i])
-            GlobalSystemTable->BootServices->Stall(1);
-    }
 }
 
 static
@@ -274,6 +324,7 @@ UdpLogOpen(VOID)
 {
     EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
     EFI_SIMPLE_NETWORK_PROTOCOL* Snp;
+    PUDPLOG_HANDOVER Handover;
     PUDPLOG_ADAPTER Adapter;
     EFI_HANDLE* Handles;
     EFI_TPL OldTpl;
@@ -314,9 +365,12 @@ UdpLogOpen(VOID)
 
         Adapter = &UdpLogAdapters[UdpLogAdapterCount];
         RtlZeroMemory(Adapter, sizeof(*Adapter));
+        Adapter->Handle = Handles[i];
         Adapter->Snp = Snp;
         RtlCopyMemory(Adapter->HardwareMac, Snp->Mode->CurrentAddress.Addr, UDPLOG_MAC_BYTES);
         Adapter->InitialState = Snp->Mode->State;
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &UdpLogHandoverGuid, (VOID**)&Handover)) && Handover)
+            Adapter->InitialState = Handover->FirmwareState;
 
         if (Snp->Mode->State == EfiSimpleNetworkStopped)
             Snp->Start(Snp);
@@ -362,7 +416,8 @@ UdpLogClose(VOID)
     for (i = 0; i < UdpLogAdapterCount; i++)
     {
         Adapter = &UdpLogAdapters[i];
-        UdpLogRecycle(Adapter);
+        ASSERT(!Adapter->HandoverInstalled);
+        UdpLogAwaitBuffers(Adapter, TRUE);
 
         if (Adapter->InitialState != EfiSimpleNetworkInitialized)
             Adapter->Snp->Shutdown(Adapter->Snp);
@@ -380,6 +435,119 @@ UdpLogClose(VOID)
     UdpLogOpened = FALSE;
     UdpLogActive = FALSE;
     GlobalSystemTable->BootServices->RestoreTPL(OldTpl);
+}
+
+VOID
+UdpLogSuspend(VOID)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    PUDPLOG_HANDOVER Present;
+    PUDPLOG_ADAPTER Adapter;
+    EFI_HANDLE Handle;
+    EFI_TPL OldTpl;
+    ULONG i;
+
+    if (!UdpLogOpened || BootServicesExitedFlag || !UdpLogEnter(&OldTpl))
+        return;
+
+    UdpLogActive = TRUE;
+    UdpLogFlush(TRUE);
+    for (i = 0; i < UdpLogAdapterCount; i++)
+    {
+        Adapter = &UdpLogAdapters[i];
+        ASSERT(!Adapter->HandoverInstalled);
+        UdpLogAwaitBuffers(Adapter, TRUE);
+        if (Adapter->InitialState == EfiSimpleNetworkInitialized ||
+            !EFI_ERROR(BootServices->HandleProtocol(Adapter->Handle, &UdpLogHandoverGuid, (VOID**)&Present)))
+        {
+            continue;
+        }
+
+        Adapter->Handover.FirmwareState = Adapter->InitialState;
+        Handle = Adapter->Handle;
+        Adapter->HandoverInstalled = !EFI_ERROR(BootServices->InstallProtocolInterface(&Handle,
+                                                                                        &UdpLogHandoverGuid,
+                                                                                        EFI_NATIVE_INTERFACE,
+                                                                                        &Adapter->Handover));
+        ASSERT(!Adapter->HandoverInstalled || Handle == Adapter->Handle);
+        if (Adapter->HandoverInstalled)
+            continue;
+
+        Adapter->Snp->Shutdown(Adapter->Snp);
+        if (Adapter->InitialState == EfiSimpleNetworkStopped)
+            Adapter->Snp->Stop(Adapter->Snp);
+    }
+
+    UdpLogActive = FALSE;
+    BootServices->RestoreTPL(OldTpl);
+}
+
+VOID
+UdpLogResume(VOID)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_SIMPLE_NETWORK_PROTOCOL* Snp;
+    EFI_HANDLE Handles[UDPLOG_MAX_ADAPTERS];
+    UINT32 States[UDPLOG_MAX_ADAPTERS];
+    PUDPLOG_ADAPTER Adapter;
+    EFI_TPL OldTpl;
+    BOOLEAN Replaced = FALSE;
+    ULONG Count, i, j;
+
+    if (!UdpLogOpened || BootServicesExitedFlag || !UdpLogEnter(&OldTpl))
+        return;
+
+    for (i = 0; i < UdpLogAdapterCount; i++)
+    {
+        Adapter = &UdpLogAdapters[i];
+        if (Adapter->HandoverInstalled)
+        {
+            BootServices->UninstallProtocolInterface(Adapter->Handle, &UdpLogHandoverGuid, &Adapter->Handover);
+            Adapter->HandoverInstalled = FALSE;
+        }
+
+        if (EFI_ERROR(BootServices->HandleProtocol(Adapter->Handle, &UdpLogSnpGuid, (VOID**)&Snp)) || Snp != Adapter->Snp)
+        {
+            Replaced = TRUE;
+            continue;
+        }
+
+        /* The started loader drove the same adapter and may have collected the frames this log left in flight */
+        RtlZeroMemory(Adapter->Busy, sizeof(Adapter->Busy));
+        Adapter->RecycleStalled = FALSE;
+        if (Snp->Mode->State == EfiSimpleNetworkStopped)
+            Snp->Start(Snp);
+        if (Snp->Mode->State == EfiSimpleNetworkStarted)
+            Snp->Initialize(Snp, 0, 0);
+    }
+
+    if (Replaced)
+    {
+        Count = UdpLogAdapterCount;
+        for (i = 0; i < Count; i++)
+        {
+            Handles[i] = UdpLogAdapters[i].Handle;
+            States[i] = UdpLogAdapters[i].InitialState;
+            if (UdpLogBusyCount(&UdpLogAdapters[i]) == 0)
+                FwFreePages(UdpLogAdapters[i].Frames, UDPLOG_TX_BUFFERS * UDPLOG_FRAME_BYTES);
+        }
+        UdpLogAdapterCount = 0;
+        UdpLogOpened = FALSE;
+        BootServices->RestoreTPL(OldTpl);
+        UdpLogOpen();
+        for (i = 0; i < UdpLogAdapterCount; i++)
+        {
+            for (j = 0; j < Count && Handles[j] != UdpLogAdapters[i].Handle; j++)
+            {
+            }
+            if (j < Count)
+                UdpLogAdapters[i].InitialState = States[j];
+        }
+        return;
+    }
+
+    UdpLogFlush(FALSE);
+    BootServices->RestoreTPL(OldTpl);
 }
 
 VOID

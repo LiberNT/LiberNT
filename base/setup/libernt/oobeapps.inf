@@ -2,6 +2,7 @@
 Signature = "$Windows NT$"
 
 [Apps.amd64]
+FFmpeg.amd64
 ICU.amd64
 ICU.x86
 VCRedist.x64
@@ -9,6 +10,7 @@ VCRedist.x86
 Chrome.x64
 Firefox.x64
 Steam.x64
+GJI.x64
 
 [Apps.arm64]
 FFmpeg.arm64
@@ -19,6 +21,7 @@ VCRedist.x64
 VCRedist.x86
 Chrome.arm64
 Firefox.arm64
+GJI.x64
 
 [Apps.riscv64]
 
@@ -29,6 +32,7 @@ Chrome.x86
 Firefox.x86
 
 [VCRedist.x64]
+DetectVCRuntime = x64
 Name = "Microsoft Visual C++ Redistributable (x64)"
 Url = "https://aka.ms/vc14/vc_redist.x64.exe"
 File = "vc_redist.x64.exe"
@@ -36,8 +40,10 @@ Type = "exe"
 Space = 62
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64", "Installed"
 
 [VCRedist.x86]
+DetectVCRuntime = x86
 Name = "Microsoft Visual C++ Redistributable (x86)"
 Url = "https://aka.ms/vc14/vc_redist.x86.exe"
 File = "vc_redist.x86.exe"
@@ -45,6 +51,16 @@ Type = "exe"
 Space = 20
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86", "Installed"
+
+[FFmpeg.amd64]
+Name = "FFmpeg codecs for H.264 and AAC (x64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-amd64.msi"
+File = "libernt-ffmpeg-n8.1.3-1-amd64.msi"
+Type = "msi"
+Space = 6
+Sha256 = "c84ece4b981a502ee962672a0efa88f5f644ae74a5c92214d095ef84ab559f96"
+Detect = "%11%\avcodec-62.dll"
 
 [FFmpeg.arm64]
 Name = "FFmpeg codecs for H.264 and AAC (ARM64)"
@@ -83,6 +99,7 @@ Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
 
 [VCRedist.arm64]
+DetectVCRuntime = arm64
 Name = "Microsoft Visual C++ Redistributable (ARM64)"
 Url = "https://aka.ms/vc14/vc_redist.arm64.exe"
 File = "vc_redist.arm64.exe"
@@ -90,6 +107,7 @@ Type = "exe"
 Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64", "Installed"
 
 [Chrome.x64]
 Name = "Google Chrome"
@@ -160,3 +178,14 @@ Space = 10
 Arguments = "/S"
 Signer = "Valve Corp."
 Detect = "%16422%\Steam\steam.exe"
+
+[GJI.x64]
+Name = "Google Japanese Input"
+Url = "https://dl.google.com/tag/s/appguid%%3D%%7BDDCCD2A9-025E-4142-BCEB-F467B88CF830%%7D%%26appname%%3DGoogle%%2520Japanese%%2520Input%%26needsadmin%%3Dtrue%%26ap%%3Dexternal-stable-universal/japanese-ime/GoogleJapaneseInputSetup.exe"
+File = "GoogleJapaneseInputSetup.exe"
+Type = "exe"
+Space = 210
+Arguments = "/silent /install"
+Signer = "Google LLC"
+Detect = "%16426%\Google\Google Japanese Input\GoogleIMEJaConverter.exe"
+Languages = 0411

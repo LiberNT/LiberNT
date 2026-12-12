@@ -21,6 +21,8 @@ typedef struct _OOBE_APP
     BOOL Unattended;
     BOOL Selected;
     DWORD Result;
+    ULONG LanguageCount;
+    LANGID Languages[8];
 } OOBE_APP, *POOBE_APP;
 
 typedef struct _OOBE_PROGRESS
@@ -34,6 +36,12 @@ ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
     _In_ BOOL IncludePresent);
+
+VOID
+SelectOobeAppsForLanguage(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ LANGID LangId);
 
 BOOL
 GetSystemDriveSpace(
@@ -51,10 +59,15 @@ AppsPageProc(
 BOOL
 WaitForInternet(VOID);
 
+#define PM_COMPONENT_CHANGED (WM_APP + 4)
+
+/* Downloads the chosen components in list order and installs each one as soon as it is downloaded. */
 DWORD
-InstallOobeApp(
-    _Inout_ POOBE_APP App,
-    _In_ POOBE_PROGRESS Progress);
+InstallOobeApps(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ BOOL UnattendedOnly,
+    _In_opt_ HWND Notify);
 
 VOID
 OobeResultText(

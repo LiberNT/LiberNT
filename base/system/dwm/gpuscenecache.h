@@ -10,7 +10,6 @@ typedef struct _DWM_GPU_SCENE_SPACE
     LONG OriginX, OriginY, Width, Height;
     ULONG BlurRadius;
     RECT ShadowMargins;
-    BOOL SuppressBlurPolicy;
 } DWM_GPU_SCENE_SPACE;
 
 typedef struct _DWM_GPU_SCENE_CACHE
@@ -174,8 +173,7 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
                         BOOL Capture, RECT *Bounds)
 {
     ULONG Radius = 0;
-    BOOL NeedsCapture = DwmBackdropPlanNeedsLowerSceneCapture(Window, Space->SuppressBlurPolicy,
-                                                              Space->BlurRadius, &Radius);
+    BOOL NeedsCapture = DwmBackdropPlanNeedsLowerSceneCapture(Window, Space->BlurRadius, &Radius);
     DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
     LONGLONG Left, Top, Right, Bottom;
 
@@ -209,6 +207,24 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
         Bottom = max(Bottom, Client.Top + Client.Height + Margin);
     }
     return DwmGpuDamageBounds(Bounds, Space->Width, Space->Height, Left, Top, Right, Bottom);
+}
+
+static inline LONGLONG
+DwmGpuOccluderHiddenArea(const DWM_WIN *Windows, ULONG Index,
+                         const DWM_GPU_SCENE_SPACE *Space, const RECT *Visible)
+{
+    LONGLONG Hidden = 0;
+    ULONG Lower;
+
+    for (Lower = 0; Lower < Index; ++Lower)
+    {
+        RECT Bounds, Overlap;
+
+        if (DwmGpuSceneWindowBounds(&Windows[Lower], Space, FALSE, &Bounds) &&
+            IntersectRect(&Overlap, &Bounds, Visible))
+            Hidden += (LONGLONG)(Overlap.right - Overlap.left) * (Overlap.bottom - Overlap.top);
+    }
+    return Hidden;
 }
 
 static inline void

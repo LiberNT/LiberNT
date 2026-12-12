@@ -103,6 +103,8 @@ struct allocate_certificate_credentials_params
     BYTE *cert_blob;
     ULONG key_size;
     BYTE *key_blob;
+    ULONG_PTR ncrypt_key;
+    const CERT_CONTEXT *key_cert;
 };
 
 struct create_session_params

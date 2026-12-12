@@ -960,6 +960,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "डिफ़ॉल्ट ऐलॅकेशॅन साइज"
     IDS_COPY_OF "की कापी"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "इस प्रकार की फ़ाइल को खोलने के लिए कोई रिऐक्ट ओएस प्रोग्राम कॉन्फ़िगर नहीं किया गया है।"
 

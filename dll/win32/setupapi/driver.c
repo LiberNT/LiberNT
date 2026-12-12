@@ -2323,7 +2323,7 @@ SetupDiInstallDriverFiles(
             Files.Handler = SetupDefaultQueueCallbackW;
             Files.Context = Context;
         }
-        ret = SetupInstallFromInfSectionW(InstallParams.hwndParent,
+        ret = SETUPAPI_InstallFromInfSectionWithIncludes(InstallParams.hwndParent,
             SelectedDriver->InfFileDetails->hInf, SectionName,
             SPINST_FILES, NULL, SourceDirectory, SP_COPY_NEWER,
             InstallFilesCallback, &Files,
@@ -2333,7 +2333,7 @@ SetupDiInstallDriverFiles(
 
         /* Install files from .CoInstallers section */
         lstrcatW(SectionName, DotCoInstallers);
-        ret = SetupInstallFromInfSectionW(InstallParams.hwndParent,
+        ret = SETUPAPI_InstallFromInfSectionWithIncludes(InstallParams.hwndParent,
             SelectedDriver->InfFileDetails->hInf, SectionName,
             SPINST_FILES, NULL, SourceDirectory, SP_COPY_NEWER,
             InstallFilesCallback, &Files,

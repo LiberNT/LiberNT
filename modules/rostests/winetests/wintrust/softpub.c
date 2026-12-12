@@ -269,6 +269,71 @@ static void testInitialize(SAFE_PROVIDER_FUNCTIONS *funcs, GUID *actionID)
     }
 }
 
+#ifdef __REACTOS__
+static WCHAR unsigned_notepad_path[MAX_PATH];
+
+static BOOL strip_pe_signature(HANDLE file)
+{
+    IMAGE_DOS_HEADER dos;
+    IMAGE_FILE_HEADER header;
+    IMAGE_DATA_DIRECTORY dir;
+    DWORD signature, done, offset;
+    WORD magic;
+
+    if (!ReadFile(file, &dos, sizeof(dos), &done, NULL) || done != sizeof(dos))
+        return FALSE;
+    if (SetFilePointer(file, dos.e_lfanew, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER)
+        return FALSE;
+    if (!ReadFile(file, &signature, sizeof(signature), &done, NULL) || done != sizeof(signature) ||
+        !ReadFile(file, &header, sizeof(header), &done, NULL) || done != sizeof(header) ||
+        !ReadFile(file, &magic, sizeof(magic), &done, NULL) || done != sizeof(magic))
+        return FALSE;
+    offset = dos.e_lfanew + sizeof(signature) + sizeof(header) +
+             (magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC ? FIELD_OFFSET(IMAGE_OPTIONAL_HEADER64, DataDirectory) :
+                                                       FIELD_OFFSET(IMAGE_OPTIONAL_HEADER32, DataDirectory)) +
+             IMAGE_DIRECTORY_ENTRY_SECURITY * sizeof(IMAGE_DATA_DIRECTORY);
+    if (SetFilePointer(file, offset, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+        !ReadFile(file, &dir, sizeof(dir), &done, NULL) || done != sizeof(dir))
+        return FALSE;
+    if (!dir.VirtualAddress)
+        return TRUE;
+    if (SetFilePointer(file, dir.VirtualAddress, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+        !SetEndOfFile(file))
+        return FALSE;
+    memset(&dir, 0, sizeof(dir));
+    if (SetFilePointer(file, offset, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER)
+        return FALSE;
+    return WriteFile(file, &dir, sizeof(dir), &done, NULL) && done == sizeof(dir);
+}
+
+static BOOL create_unsigned_copy(const WCHAR *source)
+{
+    WCHAR temp_path[MAX_PATH];
+    HANDLE file;
+    BOOL ret;
+
+    if (!GetTempPathW(ARRAY_SIZE(temp_path), temp_path) ||
+        !GetTempFileNameW(temp_path, L"unp", 0, unsigned_notepad_path))
+        return FALSE;
+    if (!CopyFileW(source, unsigned_notepad_path, FALSE))
+    {
+        DeleteFileW(unsigned_notepad_path);
+        unsigned_notepad_path[0] = 0;
+        return FALSE;
+    }
+    file = CreateFileW(unsigned_notepad_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ret = file != INVALID_HANDLE_VALUE && strip_pe_signature(file);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    if (!ret)
+    {
+        DeleteFileW(unsigned_notepad_path);
+        unsigned_notepad_path[0] = 0;
+    }
+    return ret;
+}
+#endif
+
 static void getNotepadPath(WCHAR *notepadPathW, DWORD size)
 {
     static const CHAR notepad[] = "\\notepad.exe";
@@ -278,6 +343,14 @@ static void getNotepadPath(WCHAR *notepadPathW, DWORD size)
     GetWindowsDirectoryA(notepadPath, MAX_PATH);
     lstrcatA(notepadPath, notepad);
     MultiByteToWideChar(CP_ACP, 0, notepadPath, -1, notepadPathW, size);
+#ifdef __REACTOS__
+    /* The image may embed a signature in notepad.exe: use a copy without it. */
+    if (!unsigned_notepad_path[0])
+        ok(create_unsigned_copy(notepadPathW), "failed to create an unsigned copy of %s: %lu\n",
+           wine_dbgstr_w(notepadPathW), GetLastError());
+    if (unsigned_notepad_path[0])
+        lstrcpynW(notepadPathW, unsigned_notepad_path, size);
+#endif
 }
 
 /* Creates a test file and returns a handle to it.  The file's path is returned
@@ -2035,4 +2108,8 @@ START_TEST(softpub)
     test_multiple_signatures();
     test_no_ie4_chain_flag();
     test_pe_image_hash();
+#ifdef __REACTOS__
+    if (unsigned_notepad_path[0])
+        DeleteFileW(unsigned_notepad_path);
+#endif
 }
