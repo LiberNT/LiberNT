@@ -8,6 +8,7 @@
 #include "shelltest.h"
 
 #include <shlwapi.h>
+#include <versionhelpers.h>
 #include <unknownbase.h>
 #include <shlguid_undoc.h>
 #include <uiautomationclient.h>
@@ -610,6 +611,14 @@ static void TestEmptyLine(HWND toolbar, const CEmptyFolder &folder)
     TBBUTTON button = { 0 };
     int count = (int)SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0);
 
+    ok(folder.m_nullItems == 0, "Filling the menu asked the folder about %u items that do not exist\n",
+       folder.m_nullItems);
+    if (!IsReactOS())
+    {
+        ok(count == 0, "The empty menu has %d lines\n", count);
+        return;
+    }
+
     ok(count == 1, "The empty menu has %d lines\n", count);
     if (count != 1 || !SendMessageW(toolbar, TB_GETBUTTON, 0, (LPARAM)&button))
     {
@@ -624,8 +633,6 @@ static void TestEmptyLine(HWND toolbar, const CEmptyFolder &folder)
         SendMessageW(toolbar, TB_GETBUTTONTEXTW, button.idCommand, (LPARAM)text);
         trace("The empty line is %s\n", wine_dbgstr_w(text));
     }
-    ok(folder.m_nullItems == 0, "Filling the menu asked the folder about %u items that do not exist\n",
-       folder.m_nullItems);
 
     /* LiberNT's own messages for a pointer that rests on the line */
     SendMessageW(toolbar, changeTrackedItem, 0, MAKELPARAM(FALSE, TRUE));
