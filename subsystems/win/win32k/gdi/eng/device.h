@@ -90,8 +90,33 @@ EngpGetDisplayDriverParameters(
 
 /* Whether a graphics device is part of the desktop: its Attach.ToDesktop setting, or by default
  * only the primary device */
+VOID
+EngpSetPrimaryGraphicsDevice(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
 BOOL
 EngpIsDisplayAttached(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
+EngpDisplayLostMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
+EngpFirstDisplayJoins(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
+EngpIsSavedOffDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
+EngpIsKeptOffForSession(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+/* A display with a monitor and no saved arrangement extends the desktop, as Windows does for a new display */
+BOOL
+EngpIsNewDisplay(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
 /* Read acceleration level of a graphics card from registry

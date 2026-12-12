@@ -540,6 +540,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.uiSystemDpi = SpiLoadSystemDpi();
     if (gpsi)
         gpsi->dmLogPixels = (USHORT)gspv.uiSystemDpi;
+    UserLoadMonitorDpis();
 
     /* Load mouse settings */
     gspv.caiMouse.FirstThreshold = SpiLoadMouse(VAL_MOUSE1, 6);

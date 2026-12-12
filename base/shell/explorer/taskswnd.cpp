@@ -4725,6 +4725,25 @@ public:
         return Ret;
     }
 
+    BOOL IsMinimizeTargetFor(IN HWND hWnd)
+    {
+        HMONITOR hMonitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+        WCHAR szClass[32];
+        HWND hTray;
+
+        if (MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST) == hMonitor)
+            return TRUE;
+        if (!GetClassNameW(m_Tray->GetHWND(), szClass, _countof(szClass)) || wcscmp(szClass, L"Shell_TrayWnd") != 0)
+            return FALSE;
+        for (hTray = FindWindowExW(NULL, NULL, L"Shell_SecondaryTrayWnd", NULL); hTray != NULL;
+             hTray = FindWindowExW(NULL, hTray, L"Shell_SecondaryTrayWnd", NULL))
+        {
+            if (MonitorFromWindow(hTray, MONITOR_DEFAULTTONEAREST) == hMonitor)
+                return FALSE;
+        }
+        return TRUE;
+    }
+
     LRESULT OnKludgeItemRect(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         PTASK_ITEM TaskItem = FindTaskItem((HWND) wParam);
@@ -4734,6 +4753,8 @@ public:
             RECT rcItem = { 0 }, rcToolbar;
             INT iIndex = TaskItem->Index;
 
+            if (!IsMinimizeTargetFor((HWND)wParam))
+                return FALSE;
             if (iIndex < 0 && TaskItem->Group != NULL)
                 iIndex = TaskItem->Group->Index;
             if (iIndex < 0 || !m_TaskBar.GetItemRect(iIndex, &rcItem))

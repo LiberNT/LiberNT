@@ -236,7 +236,8 @@ GetSnapActivationPoint(PWND Wnd, POINT pt)
     RECT wa;
     if (!GetSnapSetting(bDockMoving))
         return HTNOWHERE;
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
+    if (!UserGetSnapWorkArea(pt, 0, &wa))
+        return HTNOWHERE;
 
     if (pt.x <= wa.left) return HTLEFT;
     if (pt.x >= wa.right-1) return HTRIGHT;
@@ -252,7 +253,8 @@ IsPointHoldingSnapEdge(UINT Edge, POINT pt)
     if (Edge == HTNOWHERE)
         return FALSE;
 
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
+    if (!UserGetSnapWorkArea(pt, SNAP_RELEASE_SLACK, &wa))
+        return FALSE;
 
     switch (Edge)
     {
@@ -289,7 +291,12 @@ co_IntCalculateSnapPosition(PWND Wnd, UINT Edge, OUT RECT *Pos)
 {
     POINT maxs, mint, maxt;
     UINT width, height;
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, Pos, 0); /* FIXME: MultiMon of PWND */
+    PMONITOR pMonitor = UserMonitorFromRect((PRECTL)&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+
+    if (pMonitor != NULL)
+        *Pos = pMonitor->rcWork;
+    else
+        UserSystemParametersInfo(SPI_GETWORKAREA, 0, Pos, 0);
 
     co_WinPosGetMinMaxInfo(Wnd, &maxs, NULL, &mint, &maxt);
     width = Pos->right - Pos->left;

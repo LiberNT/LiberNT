@@ -170,6 +170,41 @@ static VOID DxgkHotPlugWorkTestDisplayChangeNotice(VOID)
     ok_bool_true(DxgkHotPlugWorkCoreNotifiesDisplayChange(TRUE, FALSE, TRUE, FALSE, TRUE), "a new desktop size is a display change");
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(TRUE, FALSE, FALSE, TRUE, TRUE), "an adapter with no output left keeps its desktop mode without a notice");
     ok_bool_false(DxgkHotPlugWorkCoreNotifiesDisplayChange(FALSE, TRUE, TRUE, TRUE, TRUE), "nothing is announced without a committed VidPN");
+    ok_bool_true(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(TRUE, TRUE), "a monitor plugged back into a display taken off the desktop with its monitor is announced");
+    ok_bool_false(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(TRUE, FALSE), "a monitor whose path is committed is announced with the commit");
+    ok_bool_false(DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(FALSE, TRUE), "a display held off the desktop is not announced again without a new monitor");
+}
+
+static VOID DxgkHotPlugWorkTestMonitorDeparture(VOID)
+{
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, FALSE), "an announced monitor that is unplugged is announced as gone");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, TRUE), "a monitor still connected has not left");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(FALSE, FALSE), "a monitor never announced is not announced as gone");
+    ok_bool_true(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(FALSE, TRUE), "an adapter left with no output still tells its session");
+    ok_bool_true(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(TRUE, FALSE), "an adapter with a committed VidPN tells its session");
+    ok_bool_false(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(FALSE, FALSE), "an adapter without a desktop has nothing to tell");
+}
+
+static VOID DxgkHotPlugWorkTestSourceLeavesDesktop(VOID)
+{
+    ok_bool_true(DxgkHotPlugWorkCoreSetsSourceVisibility(TRUE, TRUE, TRUE), "a source leaving the desktop is hidden");
+    ok_bool_false(DxgkHotPlugWorkCoreSetsSourceVisibility(FALSE, TRUE, TRUE), "a source without a committed path shows nothing to hide");
+    ok_bool_false(DxgkHotPlugWorkCoreSetsSourceVisibility(TRUE, FALSE, TRUE), "a source the adapter does not have is not asked");
+    ok_bool_false(DxgkHotPlugWorkCoreSetsSourceVisibility(TRUE, TRUE, FALSE), "a miniport without the visibility DDI is not asked");
+}
+
+static VOID DxgkHotPlugWorkTestSourceOffDesktopLosesPath(VOID)
+{
+    ok_bool_false(DxgkHotPlugWorkCoreKeepsSourcePath(0, 1UL << 0), "the output of a source off the desktop is switched off");
+    ok_bool_false(DxgkHotPlugWorkCoreKeepsSourcePath(31, 1UL << 31), "the last source off the desktop loses its output too");
+    ok_bool_true(DxgkHotPlugWorkCoreKeepsSourcePath(1, 1UL << 0), "another source of the adapter keeps its output");
+    ok_bool_true(DxgkHotPlugWorkCoreKeepsSourcePath(0, 0), "a source on the desktop keeps its output");
+}
+
+static VOID DxgkHotPlugWorkTestMonitorOnDetachedDisplay(VOID)
+{
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(FALSE), "a monitor on a display the session never opened is announced to the desktop");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(TRUE), "a monitor on a desktop display is announced once, to its own session");
 }
 
 static VOID DxgkHotPlugWorkTestConnectorChangeBeforeStart(VOID)
@@ -184,8 +219,69 @@ static VOID DxgkHotPlugWorkTestConnectorChangeBeforeStart(VOID)
     ok_eq_long(Pending, 0L);
 }
 
+static VOID DxgkHotPlugWorkTestEmptyTopologyCommit(VOID)
+{
+    ok_bool_false(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(TRUE, TRUE), "the last output unplugged is committed without cofunctional modality");
+    ok_bool_true(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(TRUE, FALSE), "a topology with a path is made cofunctional");
+    ok_bool_false(DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(FALSE, FALSE), "an adapter that does not negotiate is not asked");
+    ok_bool_false(DxgkHotPlugWorkCoreCommitAsksSupport(TRUE, TRUE), "an empty topology is supported without asking the miniport");
+    ok_bool_true(DxgkHotPlugWorkCoreCommitAsksSupport(TRUE, FALSE), "a topology with a path is checked by the miniport");
+    ok_bool_false(DxgkHotPlugWorkCoreCommitAsksSupport(FALSE, FALSE), "an adapter that is not asked stays unasked");
+}
+
+static VOID DxgkHotPlugWorkTestDisplaysAdded(VOID)
+{
+    BOOLEAN Added = FALSE;
+
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(Added, FALSE, TRUE);
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(Added, FALSE, FALSE);
+    ok_bool_true(Added, "a source that failed to publish hid the one published before it");
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(FALSE, TRUE, TRUE);
+    ok_bool_false(Added, "a source published before counted as added");
+    Added = DxgkHotPlugWorkCoreDisplaysAdded(FALSE, FALSE, FALSE);
+    ok_bool_false(Added, "a source that failed to publish counted as added");
+}
+
+static ULONG DxgkHotPlugWorkTestEnumNext(_In_reads_(Count) const ULONG *Ids, _In_ ULONG Count, _In_ ULONG Cursor)
+{
+    ULONG Index, Best = MAXULONG;
+    BOOLEAN HaveBest = FALSE;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (DxgkTargetEnumCoreCloser(Ids[Index], Cursor, HaveBest, Best))
+        {
+            Best = Ids[Index];
+            HaveBest = TRUE;
+        }
+    }
+    return HaveBest ? Best : MAXULONG;
+}
+
+static VOID DxgkHotPlugWorkTestTargetEnumCursor(VOID)
+{
+    const ULONG Before[] = { 0x104, 0x101, 0x103 };
+    const ULONG Arrived[] = { 0x100, 0x104, 0x101, 0x103 };
+    const ULONG Left[] = { 0x104, 0x103 };
+    ULONG Id;
+
+    Id = DxgkHotPlugWorkTestEnumNext(Before, RTL_NUMBER_OF(Before), 0);
+    ok_eq_ulong(Id, 0x101UL);
+    Id = DxgkHotPlugWorkTestEnumNext(Arrived, RTL_NUMBER_OF(Arrived), Id + 1);
+    ok_eq_ulong(Id, 0x103UL);
+    Id = DxgkHotPlugWorkTestEnumNext(Left, RTL_NUMBER_OF(Left), Id + 1);
+    ok_eq_ulong(Id, 0x104UL);
+    Id = DxgkHotPlugWorkTestEnumNext(Left, RTL_NUMBER_OF(Left), Id + 1);
+    ok_eq_ulong(Id, MAXULONG);
+}
+
 START_TEST(DxgkHotPlugWork)
 {
+    DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
+    DxgkHotPlugWorkTestMonitorDeparture();
+    DxgkHotPlugWorkTestSourceLeavesDesktop();
+    DxgkHotPlugWorkTestSourceOffDesktopLosesPath();
+    DxgkHotPlugWorkTestEmptyTopologyCommit();
     DxgkHotPlugWorkTestCoalescing();
     DxgkHotPlugWorkTestDrainWithoutRebuild();
     DxgkHotPlugWorkTestRebuildAwaitsEnumeration();
@@ -200,4 +296,6 @@ START_TEST(DxgkHotPlugWork)
     DxgkHotPlugWorkTestSourcePrimary();
     DxgkHotPlugWorkTestDisplayChangeNotice();
     DxgkHotPlugWorkTestConnectorChangeBeforeStart();
+    DxgkHotPlugWorkTestTargetEnumCursor();
+    DxgkHotPlugWorkTestDisplaysAdded();
 }

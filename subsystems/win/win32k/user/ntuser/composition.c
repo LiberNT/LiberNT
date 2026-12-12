@@ -689,18 +689,14 @@ IntCompositionReleaseGpuOutputs(_In_ BOOL Force)
 static NTSTATUS
 IntCompositionQueryOutputSource(
     _In_ PWND Window,
+    _In_ PCWSTR Device,
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
     PMONITOR Monitor;
     PPDEVOBJ ppdev;
-    RECTL Rect;
 
-    Rect.left = Window->rcWindow.left;
-    Rect.top = Window->rcWindow.top;
-    Rect.right = Window->rcWindow.right;
-    Rect.bottom = Window->rcWindow.bottom;
-    Monitor = UserMonitorFromRect(&Rect, MONITOR_DEFAULTTOPRIMARY);
+    Monitor = UserMonitorFromDevice(Device, &Window->rcWindow);
     if (Monitor == NULL || Monitor->hDev == NULL)
         return STATUS_NOT_FOUND;
     ppdev = (PPDEVOBJ)Monitor->hDev;
@@ -741,7 +737,12 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
         return STATUS_INTEGER_OVERFLOW;
 
     RtlZeroMemory(&Owner, sizeof(Owner));
-    Status = IntCompositionQueryOutputSource(Window, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    Status = IntCompositionQueryOutputSource(Window, Request->Device, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+    ERR("DIAG claim output %lu hwnd %p rect %ld,%ld-%ld,%ld size %lux%lu -> 0x%08lx luid %lx src %lu\n",
+        (ULONG)Request->Output, (PVOID)(ULONG_PTR)Request->Window, Window->rcWindow.left, Window->rcWindow.top,
+        Window->rcWindow.right, Window->rcWindow.bottom, (ULONG)Request->Width, (ULONG)Request->Height, Status,
+        Owner.AdapterLuid.LowPart, Owner.VidPnSourceId);
     if (!NT_SUCCESS(Status))
         return Status;
     Owner.ProcessId = PsGetProcessId(g_DwmProcess);
@@ -752,7 +753,11 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
                  Owner.Window, Owner.Generation,
                  Request->Width, Request->Height, TRUE);
     if (!NT_SUCCESS(Status))
+    {
+        /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+        ERR("DIAG claim output %lu refused 0x%08lx\n", (ULONG)Request->Output, Status);
         return Status;
+    }
 
     Slot->Owner = Owner;
     InterlockedExchange(&Slot->X, Window->rcWindow.left);
@@ -3347,7 +3352,16 @@ IntCompositionIsGpuOutputPresent(_In_opt_ HWND Window,
             SourceRect->right != Width || SourceRect->bottom != Height ||
             DestinationRect->left != X || DestinationRect->top != Y ||
             DestinationRect->right - X != Width || DestinationRect->bottom - Y != Height)
+        {
+            /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+            static LONG DiagCount;
+            if (InterlockedIncrement(&DiagCount) <= 32)
+                ERR("DIAG output %lu mismatch: slot %ld,%ld %ldx%ld src %ld; present src %ld,%ld-%ld,%ld dst %ld,%ld-%ld,%ld\n",
+                    Index, X, Y, Width, Height, Source, SourceRect->left, SourceRect->top, SourceRect->right,
+                    SourceRect->bottom, DestinationRect->left, DestinationRect->top, DestinationRect->right,
+                    DestinationRect->bottom);
             return FALSE;
+        }
         if (VidPnSourceId != NULL)
             *VidPnSourceId = (ULONG)Source;
         return TRUE;
@@ -4861,6 +4875,7 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
     {
         return STATUS_ACCESS_DENIED;
     }
+    Request.Device[ARRAYSIZE(Request.Device) - 1] = UNICODE_NULL;
     if (Request.Output >= DWM_MAX_GPU_OUTPUTS)
         return STATUS_INVALID_PARAMETER;
     if (Request.Window == 0)

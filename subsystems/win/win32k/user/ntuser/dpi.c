@@ -839,3 +839,85 @@ UserDpiEndDrawing(_In_opt_ HDC hDC, _In_ INT Level)
     if (hDC != NULL && Level > 0)
         NtGdiRestoreDC(hDC, Level);
 }
+
+static PWND
+UserDpiTopLevel(_In_ PWND Wnd)
+{
+    while ((Wnd->style & WS_CHILD) && Wnd->spwndParent != NULL && !UserIsDesktopWindow(Wnd->spwndParent))
+        Wnd = Wnd->spwndParent;
+    return Wnd;
+}
+
+static UINT
+UserDpiForWindowRect(_In_ PWND Wnd)
+{
+    PMONITOR Monitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+
+    return Monitor != NULL ? Monitor->Dpi : UserGetSystemDpi();
+}
+
+VOID
+UserDpiInitWindow(_Inout_ PWND Wnd)
+{
+    Wnd->Dpi = UserDpiForWindowRect(Wnd);
+    ASSERT(Wnd->Dpi >= USER_SYSTEM_DPI_MIN && Wnd->Dpi <= USER_SYSTEM_DPI_MAX);
+}
+
+UINT
+UserDpiGetWindowDpi(_In_ PWND Wnd)
+{
+    Wnd = UserDpiTopLevel(Wnd);
+    ASSERT(Wnd->Dpi == 0 || (Wnd->Dpi >= USER_SYSTEM_DPI_MIN && Wnd->Dpi <= USER_SYSTEM_DPI_MAX));
+    return Wnd->Dpi != 0 ? Wnd->Dpi : UserGetSystemDpi();
+}
+
+VOID
+co_UserDpiFollowMonitor(_In_ PWND Wnd)
+{
+    RECT Suggested;
+    UINT OldDpi, NewDpi;
+
+    ASSERT_REFS_CO(Wnd);
+    if (Wnd->spwndParent == NULL || UserDpiTopLevel(Wnd) != Wnd ||
+        UserIsMessageWindow(Wnd->spwndParent) || Wnd->Dpi == 0)
+    {
+        return;
+    }
+    OldDpi = Wnd->Dpi;
+    NewDpi = UserDpiForWindowRect(Wnd);
+    if (NewDpi == OldDpi)
+        return;
+    Wnd->Dpi = NewDpi;
+    ASSERT(Wnd->Dpi == NewDpi);
+    if (NTUSER_DPI_CONTEXT_GET_AWARENESS(Wnd->DpiContext) != DPI_AWARENESS_PER_MONITOR_AWARE)
+        return;
+    Suggested.left = Wnd->rcWindow.left;
+    Suggested.top = Wnd->rcWindow.top;
+    Suggested.right = Suggested.left + UserDpiMulDiv(Wnd->rcWindow.right - Wnd->rcWindow.left, NewDpi, OldDpi);
+    Suggested.bottom = Suggested.top + UserDpiMulDiv(Wnd->rcWindow.bottom - Wnd->rcWindow.top, NewDpi, OldDpi);
+    /* TODO: WM_DPICHANGED_BEFOREPARENT and WM_DPICHANGED_AFTERPARENT for per-monitor v2 children */
+    co_IntSendMessage(UserHMGetHandle(Wnd), WM_DPICHANGED, MAKEWPARAM(NewDpi, NewDpi), (LPARAM)&Suggested);
+}
+
+VOID
+co_UserDpiMonitorChanged(VOID)
+{
+    PWND Desktop = UserGetDesktopWindow();
+    HWND *List;
+    PWND Wnd;
+    USER_REFERENCE_ENTRY Ref;
+    ULONG i;
+
+    if (Desktop == NULL || !(List = IntWinListChildren(Desktop)))
+        return;
+    for (i = 0; List[i]; i++)
+    {
+        Wnd = ValidateHwndNoErr(List[i]);
+        if (Wnd == NULL)
+            continue;
+        UserRefObjectCo(Wnd, &Ref);
+        co_UserDpiFollowMonitor(Wnd);
+        UserDerefObjectCo(Wnd);
+    }
+    ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}

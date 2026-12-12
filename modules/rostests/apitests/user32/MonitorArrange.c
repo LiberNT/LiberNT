@@ -1,0 +1,953 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A second display placed above, below or beside the main one, offset along their shared edge
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ */
+
+#include "precomp.h"
+#include <winreg.h>
+
+typedef struct _ARRANGE_SET
+{
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount;
+    UINT32 ModeCount;
+    UINT32 MainMode;
+    UINT32 SideMode;
+    WCHAR MainName[CCHDEVICENAME];
+    WCHAR SideName[CCHDEVICENAME];
+    LONG MainWidth;
+    LONG MainHeight;
+    LONG SideWidth;
+    LONG SideHeight;
+} ARRANGE_SET;
+
+static LONG (WINAPI *pGetDisplayConfigBufferSizes)(UINT32, UINT32 *, UINT32 *);
+static LONG (WINAPI *pQueryDisplayConfig)(UINT32, UINT32 *, DISPLAYCONFIG_PATH_INFO *, UINT32 *,
+                                          DISPLAYCONFIG_MODE_INFO *, DISPLAYCONFIG_TOPOLOGY_ID *);
+static LONG (WINAPI *pDisplayConfigGetDeviceInfo)(DISPLAYCONFIG_DEVICE_INFO_HEADER *);
+static LONG (WINAPI *pSetDisplayConfig)(UINT32, DISPLAYCONFIG_PATH_INFO *, UINT32, DISPLAYCONFIG_MODE_INFO *, UINT32);
+static DPI_AWARENESS_CONTEXT (WINAPI *pSetThreadDpiAwarenessContext)(DPI_AWARENESS_CONTEXT);
+static LONG DisplayChanges;
+
+static LRESULT CALLBACK
+CountDisplayChanges(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_DISPLAYCHANGE)
+        DisplayChanges++;
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static void
+PumpMessages(void)
+{
+    MSG Msg;
+
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+}
+
+static BOOL
+QueryPaths(UINT32 Flags, DISPLAYCONFIG_PATH_INFO **Paths, UINT32 *PathCount, DISPLAYCONFIG_MODE_INFO **Modes,
+           UINT32 *ModeCount)
+{
+    LONG Result;
+
+    *Paths = NULL;
+    *Modes = NULL;
+    Result = pGetDisplayConfigBufferSizes(Flags, PathCount, ModeCount);
+    ok(Result == ERROR_SUCCESS, "GetDisplayConfigBufferSizes(%#x) returned %ld\n", Flags, Result);
+    if (Result != ERROR_SUCCESS || *PathCount == 0 || *ModeCount == 0)
+        return FALSE;
+    *Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (*PathCount + 1) * sizeof(**Paths));
+    *Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (*ModeCount + 1) * sizeof(**Modes));
+    Result = (*Paths == NULL || *Modes == NULL) ? ERROR_NOT_ENOUGH_MEMORY :
+             pQueryDisplayConfig(Flags, PathCount, *Paths, ModeCount, *Modes, NULL);
+    ok(Result == ERROR_SUCCESS, "QueryDisplayConfig(%#x) returned %ld\n", Flags, Result);
+    if (Result == ERROR_SUCCESS)
+        return TRUE;
+    HeapFree(GetProcessHeap(), 0, *Paths);
+    HeapFree(GetProcessHeap(), 0, *Modes);
+    *Paths = NULL;
+    *Modes = NULL;
+    return FALSE;
+}
+
+static void
+FreePaths(DISPLAYCONFIG_PATH_INFO *Paths, DISPLAYCONFIG_MODE_INFO *Modes)
+{
+    HeapFree(GetProcessHeap(), 0, Paths);
+    HeapFree(GetProcessHeap(), 0, Modes);
+}
+
+static BOOL
+SameLuid(LUID A, LUID B)
+{
+    return A.LowPart == B.LowPart && A.HighPart == B.HighPart;
+}
+
+static BOOL
+SourceName(const DISPLAYCONFIG_PATH_INFO *Path, WCHAR *Name)
+{
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME Source;
+
+    ZeroMemory(&Source, sizeof(Source));
+    Source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+    Source.header.size = sizeof(Source);
+    Source.header.adapterId = Path->sourceInfo.adapterId;
+    Source.header.id = Path->sourceInfo.id;
+    if (pDisplayConfigGetDeviceInfo(&Source.header) != ERROR_SUCCESS)
+        return FALSE;
+    lstrcpynW(Name, Source.viewGdiDeviceName, CCHDEVICENAME);
+    return TRUE;
+}
+
+static DWORD
+DeviceState(PCWSTR Name)
+{
+    DISPLAY_DEVICEW Device;
+    DWORD Index;
+
+    for (Index = 0;; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            return 0;
+        if (!lstrcmpiW(Device.DeviceName, Name))
+            return Device.StateFlags;
+    }
+}
+
+static BOOL
+SameSource(const DISPLAYCONFIG_SOURCE_MODE *A, const DISPLAYCONFIG_SOURCE_MODE *B)
+{
+    return A->position.x == B->position.x && A->position.y == B->position.y && A->width == B->width &&
+           A->height == B->height;
+}
+
+static BOOL
+NamePath(ARRANGE_SET *Set, UINT32 Mode, WCHAR *Name)
+{
+    UINT32 Path;
+
+    for (Path = 0; Path < Set->PathCount; Path++)
+    {
+        if ((Set->Paths[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) && Set->Paths[Path].sourceInfo.modeInfoIdx == Mode)
+            return SourceName(&Set->Paths[Path], Name);
+    }
+    return FALSE;
+}
+
+static BOOL
+ExtendToFreeTarget(ARRANGE_SET *Set)
+{
+    DISPLAYCONFIG_PATH_INFO *All;
+    DISPLAYCONFIG_MODE_INFO *AllModes;
+    UINT32 AllCount, AllModeCount, Path, Other, Chosen = MAXUINT32;
+    DISPLAYCONFIG_MODE_INFO *Mode;
+    LONG Result;
+
+    if (!QueryPaths(QDC_ALL_PATHS, &All, &AllCount, &AllModes, &AllModeCount))
+        return FALSE;
+    for (Path = 0; Path < AllCount && Chosen == MAXUINT32; Path++)
+    {
+        BOOL Busy = (All[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) || !All[Path].targetInfo.targetAvailable;
+
+        for (Other = 0; Other < Set->PathCount && !Busy; Other++)
+        {
+            Busy = (SameLuid(Set->Paths[Other].sourceInfo.adapterId, All[Path].sourceInfo.adapterId) &&
+                    Set->Paths[Other].sourceInfo.id == All[Path].sourceInfo.id) ||
+                   (SameLuid(Set->Paths[Other].targetInfo.adapterId, All[Path].targetInfo.adapterId) &&
+                    Set->Paths[Other].targetInfo.id == All[Path].targetInfo.id);
+        }
+        if (!Busy)
+            Chosen = Path;
+    }
+    if (Chosen == MAXUINT32)
+    {
+        FreePaths(All, AllModes);
+        return FALSE;
+    }
+    Set->Paths[Set->PathCount] = All[Chosen];
+    Set->Paths[Set->PathCount].flags |= DISPLAYCONFIG_PATH_ACTIVE;
+    Set->Paths[Set->PathCount].sourceInfo.modeInfoIdx = Set->ModeCount;
+    Set->Paths[Set->PathCount].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    Mode = &Set->Modes[Set->ModeCount];
+    Mode->infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+    Mode->id = All[Chosen].sourceInfo.id;
+    Mode->adapterId = All[Chosen].sourceInfo.adapterId;
+    Mode->sourceMode.width = 1024;
+    Mode->sourceMode.height = 768;
+    Mode->sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+    Mode->sourceMode.position.x = (LONG)Set->Modes[Set->MainMode].sourceMode.width;
+    Mode->sourceMode.position.y = 0;
+    Set->SideMode = Set->ModeCount;
+    Set->PathCount++;
+    Set->ModeCount++;
+    FreePaths(All, AllModes);
+    Result = pSetDisplayConfig(Set->PathCount, Set->Paths, Set->ModeCount, Set->Modes,
+                               SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "extending the desktop to a second display returned %ld\n", Result);
+    return Result == ERROR_SUCCESS;
+}
+
+static BOOL
+BuildSet(ARRANGE_SET *Set)
+{
+    UINT32 Mode, Sources = 0;
+
+    ZeroMemory(Set, sizeof(*Set));
+    Set->MainMode = MAXUINT32;
+    Set->SideMode = MAXUINT32;
+    if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Set->Paths, &Set->PathCount, &Set->Modes, &Set->ModeCount))
+        return FALSE;
+    for (Mode = 0; Mode < Set->ModeCount; Mode++)
+    {
+        WCHAR Name[CCHDEVICENAME];
+
+        if (Set->Modes[Mode].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+            continue;
+        Sources++;
+        if (Set->MainMode == MAXUINT32 && NamePath(Set, Mode, Name) && (DeviceState(Name) & DISPLAY_DEVICE_PRIMARY_DEVICE))
+            Set->MainMode = Mode;
+        else if (Set->SideMode == MAXUINT32)
+            Set->SideMode = Mode;
+    }
+    if (Set->MainMode == MAXUINT32 || Sources > 2)
+    {
+        skip("%u displays on the desktop, the test arranges two\n", Sources);
+        return FALSE;
+    }
+    if (Set->SideMode != MAXUINT32 &&
+        SameSource(&Set->Modes[Set->SideMode].sourceMode, &Set->Modes[Set->MainMode].sourceMode))
+    {
+        LONG Result;
+
+        Set->Modes[Set->SideMode].sourceMode.position.x = (LONG)Set->Modes[Set->MainMode].sourceMode.width;
+        Result = pSetDisplayConfig(Set->PathCount, Set->Paths, Set->ModeCount, Set->Modes,
+                                   SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        ok(Result == ERROR_SUCCESS, "extending two duplicated displays returned %ld\n", Result);
+        if (Result != ERROR_SUCCESS)
+            return FALSE;
+    }
+    if (Set->SideMode == MAXUINT32 && !ExtendToFreeTarget(Set))
+    {
+        skip("no second display to arrange, or the displays are duplicated: choose Extend first\n");
+        return FALSE;
+    }
+    if (!NamePath(Set, Set->MainMode, Set->MainName) || !NamePath(Set, Set->SideMode, Set->SideName))
+    {
+        skip("the displays have no names\n");
+        return FALSE;
+    }
+    Set->MainWidth = (LONG)Set->Modes[Set->MainMode].sourceMode.width;
+    Set->MainHeight = (LONG)Set->Modes[Set->MainMode].sourceMode.height;
+    Set->SideWidth = (LONG)Set->Modes[Set->SideMode].sourceMode.width;
+    Set->SideHeight = (LONG)Set->Modes[Set->SideMode].sourceMode.height;
+    trace("main display %ls %ldx%ld, other display %ls %ldx%ld\n", Set->MainName, Set->MainWidth, Set->MainHeight,
+          Set->SideName, Set->SideWidth, Set->SideHeight);
+    return TRUE;
+}
+
+static HMONITOR
+TestPlaced(PCSTR Name, PCWSTR Device, const RECT *Expected, BOOL Primary)
+{
+    MONITORINFOEXW Info;
+    DEVMODEW Mode;
+    POINT Center;
+    HMONITOR Monitor;
+    DWORD State;
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    ok(EnumDisplaySettingsExW(Device, ENUM_CURRENT_SETTINGS, &Mode, 0), "%s: %ls has no current mode\n", Name, Device);
+    ok(Mode.dmPosition.x == Expected->left && Mode.dmPosition.y == Expected->top &&
+       (LONG)Mode.dmPelsWidth == Expected->right - Expected->left &&
+       (LONG)Mode.dmPelsHeight == Expected->bottom - Expected->top,
+       "%s: %ls is %lux%lu at (%ld,%ld), expected %s\n", Name, Device, Mode.dmPelsWidth, Mode.dmPelsHeight,
+       Mode.dmPosition.x, Mode.dmPosition.y, wine_dbgstr_rect(Expected));
+
+    Center.x = (Expected->left + Expected->right) / 2;
+    Center.y = (Expected->top + Expected->bottom) / 2;
+    Monitor = MonitorFromPoint(Center, MONITOR_DEFAULTTONULL);
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    ok(Monitor != NULL && GetMonitorInfoW(Monitor, (MONITORINFO *)&Info), "%s: no monitor at (%ld,%ld)\n", Name,
+       Center.x, Center.y);
+    ok(!lstrcmpiW(Info.szDevice, Device) && EqualRect(&Info.rcMonitor, Expected),
+       "%s: the monitor at (%ld,%ld) is %ls at %s, expected %ls at %s\n", Name, Center.x, Center.y, Info.szDevice,
+       wine_dbgstr_rect(&Info.rcMonitor), Device, wine_dbgstr_rect(Expected));
+    ok(Info.rcWork.left >= Info.rcMonitor.left && Info.rcWork.top >= Info.rcMonitor.top &&
+       Info.rcWork.right <= Info.rcMonitor.right && Info.rcWork.bottom <= Info.rcMonitor.bottom &&
+       Info.rcWork.right > Info.rcWork.left && Info.rcWork.bottom > Info.rcWork.top,
+       "%s: %ls has the work area %s on the monitor %s\n", Name, Device, wine_dbgstr_rect(&Info.rcWork),
+       wine_dbgstr_rect(&Info.rcMonitor));
+    ok(((Info.dwFlags & MONITORINFOF_PRIMARY) != 0) == Primary, "%s: the monitor of %ls has flags 0x%lx\n", Name, Device,
+       Info.dwFlags);
+    State = DeviceState(Device);
+    ok(((State & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0) == Primary, "%s: %ls has the state 0x%lx\n", Name, Device, State);
+    return Monitor;
+}
+
+static void
+TestCursorAt(PCSTR Name, LONG x, LONG y, HMONITOR Monitor)
+{
+    POINT Cursor = { -1, -1 }, Point = { x, y };
+
+    ok(SetCursorPos(x, y), "%s: SetCursorPos(%ld,%ld) failed with %lu\n", Name, x, y, GetLastError());
+    ok(GetCursorPos(&Cursor) && Cursor.x == x && Cursor.y == y, "%s: the pointer sent to (%ld,%ld) is at (%ld,%ld)\n",
+       Name, x, y, Cursor.x, Cursor.y);
+    ok(MonitorFromPoint(Point, MONITOR_DEFAULTTONULL) == Monitor, "%s: (%ld,%ld) is not on its display\n", Name, x, y);
+}
+
+static void
+TestCrossing(PCSTR Name, const RECT *Main, HMONITOR MainMonitor, const RECT *Side, HMONITOR SideMonitor)
+{
+    LONG Middle;
+
+    if (Side->right == Main->left || Side->left == Main->right)
+    {
+        Middle = (max(Main->top, Side->top) + min(Main->bottom, Side->bottom)) / 2;
+        TestCursorAt(Name, Side->right == Main->left ? Main->left : Main->right - 1, Middle, MainMonitor);
+        TestCursorAt(Name, Side->right == Main->left ? Side->right - 1 : Side->left, Middle, SideMonitor);
+        return;
+    }
+    ok(Side->bottom == Main->top || Side->top == Main->bottom, "%s: the displays %s and %s share no edge\n", Name,
+       wine_dbgstr_rect(Main), wine_dbgstr_rect(Side));
+    Middle = (max(Main->left, Side->left) + min(Main->right, Side->right)) / 2;
+    TestCursorAt(Name, Middle, Side->bottom == Main->top ? Main->top : Main->bottom - 1, MainMonitor);
+    TestCursorAt(Name, Middle, Side->bottom == Main->top ? Side->bottom - 1 : Side->top, SideMonitor);
+}
+
+static void
+TestEmptyCorner(PCSTR Name, const RECT *Virtual)
+{
+    POINT Corners[4], Before = { 0, 0 }, Cursor = { 0, 0 }, Expected;
+    MONITORINFO Info;
+    ULONG Index;
+
+    Corners[0].x = Virtual->left + 8;
+    Corners[0].y = Virtual->top + 8;
+    Corners[1].x = Virtual->right - 9;
+    Corners[1].y = Virtual->top + 8;
+    Corners[2].x = Virtual->left + 8;
+    Corners[2].y = Virtual->bottom - 9;
+    Corners[3].x = Virtual->right - 9;
+    Corners[3].y = Virtual->bottom - 9;
+    for (Index = 0; Index < ARRAYSIZE(Corners); Index++)
+    {
+        if (MonitorFromPoint(Corners[Index], MONITOR_DEFAULTTONULL) != NULL)
+            continue;
+        ZeroMemory(&Info, sizeof(Info));
+        Info.cbSize = sizeof(Info);
+        ok(GetCursorPos(&Before) && GetMonitorInfoW(MonitorFromPoint(Before, MONITOR_DEFAULTTONULL), &Info),
+           "%s: the pointer at (%ld,%ld) is on no display\n", Name, Before.x, Before.y);
+        Expected.x = min(max(Corners[Index].x, Info.rcMonitor.left), Info.rcMonitor.right - 1);
+        Expected.y = min(max(Corners[Index].y, Info.rcMonitor.top), Info.rcMonitor.bottom - 1);
+        SetCursorPos(Corners[Index].x, Corners[Index].y);
+        ok(GetCursorPos(&Cursor), "%s: GetCursorPos failed with %lu\n", Name, GetLastError());
+        ok(Cursor.x == Expected.x && Cursor.y == Expected.y,
+           "%s: the pointer sent from (%ld,%ld) to (%ld,%ld), on no display, is at (%ld,%ld), expected (%ld,%ld) on its display %s\n",
+           Name, Before.x, Before.y, Corners[Index].x, Corners[Index].y, Cursor.x, Cursor.y, Expected.x, Expected.y,
+           wine_dbgstr_rect(&Info.rcMonitor));
+        return;
+    }
+}
+
+static void
+TestClick(PCSTR Name, const RECT *Display)
+{
+    POINT Cursor = { -1, -1 };
+    HWND Window;
+    MSG Msg;
+    BOOL Received = FALSE;
+
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", NULL, WS_POPUP | WS_VISIBLE | SS_NOTIFY, Display->left + 100,
+                             Display->top + 100, 200, 200, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "%s: no window\n", Name);
+    if (Window == NULL)
+        return;
+    SetForegroundWindow(Window);
+    PumpMessages();
+    ok(SetCursorPos(Display->left + 150, Display->top + 160), "%s: SetCursorPos failed with %lu\n", Name, GetLastError());
+    ok(GetCursorPos(&Cursor) && WindowFromPoint(Cursor) == Window,
+       "%s: the pointer sent to (%ld,%ld) is at (%ld,%ld), off the window to click\n", Name, Display->left + 150,
+       Display->top + 160, Cursor.x, Cursor.y);
+    if (WindowFromPoint(Cursor) != Window)
+    {
+        DestroyWindow(Window);
+        PumpMessages();
+        return;
+    }
+    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    while (!Received && GetMessageW(&Msg, NULL, 0, 0))
+    {
+        if (Msg.hwnd == Window && Msg.message == WM_LBUTTONDOWN)
+        {
+            Received = TRUE;
+            ok((SHORT)LOWORD(Msg.lParam) == 50 && (SHORT)HIWORD(Msg.lParam) == 60,
+               "%s: a click at (%ld,%ld) reached the window at client (%d,%d), expected (50,60)\n", Name,
+               Display->left + 150, Display->top + 160, (SHORT)LOWORD(Msg.lParam), (SHORT)HIWORD(Msg.lParam));
+        }
+        DispatchMessageW(&Msg);
+    }
+    DestroyWindow(Window);
+    PumpMessages();
+}
+
+static void
+TestMaximize(PCSTR Name, const RECT *Display, HMONITOR Monitor)
+{
+    MONITORINFO Info;
+    RECT Window;
+    HWND Wnd;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    if (!GetMonitorInfoW(Monitor, &Info))
+        return;
+    Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, Display->left + 100, Display->top + 100, 300, 200,
+                          NULL, NULL, NULL, NULL);
+    ok(Wnd != NULL, "%s: CreateWindowEx failed with %lu\n", Name, GetLastError());
+    if (Wnd == NULL)
+        return;
+    ShowWindow(Wnd, SW_SHOWMAXIMIZED);
+    GetWindowRect(Wnd, &Window);
+    ok(MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL) == Monitor, "%s: the window maximized to %s, off its display %s\n",
+       Name, wine_dbgstr_rect(&Window), wine_dbgstr_rect(Display));
+    ok(Window.left <= Info.rcWork.left && Window.right >= Info.rcWork.right && Window.left > Info.rcWork.left - 20 &&
+       Window.right < Info.rcWork.right + 20 && Window.bottom >= Info.rcWork.bottom &&
+       Window.bottom < Info.rcWork.bottom + 20, "%s: maximized to %s, the work area is %s\n", Name,
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Info.rcWork));
+    DestroyWindow(Wnd);
+    PumpMessages();
+}
+
+static LONG
+ApplyCounted(ARRANGE_SET *Set)
+{
+    HWND Counter;
+    LONG Result;
+
+    Counter = CreateWindowExW(0, L"MonitorArrangeCounter", NULL, WS_POPUP, 0, 0, 1, 1, NULL, NULL,
+                              GetModuleHandleW(NULL), NULL);
+    ok(Counter != NULL, "no window to count display changes\n");
+    PumpMessages();
+    DisplayChanges = 0;
+    Result = pSetDisplayConfig(Set->PathCount, Set->Paths, Set->ModeCount, Set->Modes,
+                               SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    PumpMessages();
+    if (Counter != NULL)
+        DestroyWindow(Counter);
+    return Result;
+}
+
+static void
+TestArrangement(ARRANGE_SET *Set, PCSTR Name, LONG MainX, LONG MainY, LONG SideX, LONG SideY)
+{
+    RECT Main, Side, Virtual;
+    HMONITOR MainMonitor, SideMonitor;
+    LONG Result;
+
+    Set->Modes[Set->MainMode].sourceMode.position.x = MainX;
+    Set->Modes[Set->MainMode].sourceMode.position.y = MainY;
+    Set->Modes[Set->SideMode].sourceMode.position.x = SideX;
+    Set->Modes[Set->SideMode].sourceMode.position.y = SideY;
+    SetRect(&Main, MainX, MainY, MainX + Set->MainWidth, MainY + Set->MainHeight);
+    SetRect(&Side, SideX, SideY, SideX + Set->SideWidth, SideY + Set->SideHeight);
+
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "%s: SetDisplayConfig returned %ld\n", Name, Result);
+    if (Result != ERROR_SUCCESS)
+        return;
+    ok(DisplayChanges == 1, "%s: %ld WM_DISPLAYCHANGE for one SetDisplayConfig\n", Name, DisplayChanges);
+
+    MainMonitor = TestPlaced(Name, Set->MainName, &Main, MainX == 0 && MainY == 0);
+    SideMonitor = TestPlaced(Name, Set->SideName, &Side, SideX == 0 && SideY == 0);
+    UnionRect(&Virtual, &Main, &Side);
+    ok(GetSystemMetrics(SM_XVIRTUALSCREEN) == Virtual.left && GetSystemMetrics(SM_YVIRTUALSCREEN) == Virtual.top &&
+       GetSystemMetrics(SM_CXVIRTUALSCREEN) == Virtual.right - Virtual.left &&
+       GetSystemMetrics(SM_CYVIRTUALSCREEN) == Virtual.bottom - Virtual.top,
+       "%s: the virtual screen is %dx%d at (%d,%d), expected %s\n", Name, GetSystemMetrics(SM_CXVIRTUALSCREEN),
+       GetSystemMetrics(SM_CYVIRTUALSCREEN), GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+       wine_dbgstr_rect(&Virtual));
+    ok(GetSystemMetrics(SM_CMONITORS) == 2, "%s: %d monitors\n", Name, GetSystemMetrics(SM_CMONITORS));
+    if (MainMonitor == NULL || SideMonitor == NULL)
+        return;
+
+    TestCrossing(Name, &Main, MainMonitor, &Side, SideMonitor);
+    TestEmptyCorner(Name, &Virtual);
+    TestClick(Name, SideX == 0 && SideY == 0 ? &Main : &Side);
+    TestMaximize(Name, SideX == 0 && SideY == 0 ? &Main : &Side, SideX == 0 && SideY == 0 ? MainMonitor : SideMonitor);
+}
+
+static HWND
+CreateOnDisplay(const RECT *Display, LONG Offset, INT Show)
+{
+    HWND Wnd = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, Display->left + Offset, Display->top + Offset, 300, 200,
+                               NULL, NULL, NULL, NULL);
+
+    if (Wnd != NULL)
+        ShowWindow(Wnd, Show);
+    return Wnd;
+}
+
+static RECT
+RestoreRect(HWND Wnd)
+{
+    WINDOWPLACEMENT Placement;
+    RECT Empty = { 0 };
+
+    Placement.length = sizeof(Placement);
+    return GetWindowPlacement(Wnd, &Placement) ? Placement.rcNormalPosition : Empty;
+}
+
+static void
+TestWindowsFollow(ARRANGE_SET *Set)
+{
+    HWND Normal, Maximized, Minimized;
+    RECT Side, Moved, Window, Expected, MaximizedRestore, MinimizedRestore;
+    HMONITOR SideMonitor;
+    LONG Result;
+
+    Set->Modes[Set->MainMode].sourceMode.position.x = 0;
+    Set->Modes[Set->MainMode].sourceMode.position.y = 0;
+    Set->Modes[Set->SideMode].sourceMode.position.x = Set->MainWidth;
+    Set->Modes[Set->SideMode].sourceMode.position.y = 0;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "windows follow: placing the other display right of the main one returned %ld\n", Result);
+    if (Result != ERROR_SUCCESS)
+        return;
+    SetRect(&Side, Set->MainWidth, 0, Set->MainWidth + Set->SideWidth, Set->SideHeight);
+    SetRect(&Moved, 0, Set->MainHeight, Set->SideWidth, Set->MainHeight + Set->SideHeight);
+    Normal = CreateOnDisplay(&Side, 100, SW_SHOWNORMAL);
+    Maximized = CreateOnDisplay(&Side, 120, SW_SHOWMAXIMIZED);
+    Minimized = CreateOnDisplay(&Side, 140, SW_SHOWMINIMIZED);
+    ok(Normal != NULL && Maximized != NULL && Minimized != NULL, "windows follow: CreateWindowEx failed with %lu\n",
+       GetLastError());
+    if (Normal == NULL || Maximized == NULL || Minimized == NULL)
+        goto Cleanup;
+    PumpMessages();
+    GetWindowRect(Normal, &Expected);
+    OffsetRect(&Expected, Moved.left - Side.left, Moved.top - Side.top);
+    MaximizedRestore = RestoreRect(Maximized);
+    OffsetRect(&MaximizedRestore, Moved.left - Side.left, Moved.top - Side.top);
+    MinimizedRestore = RestoreRect(Minimized);
+    OffsetRect(&MinimizedRestore, Moved.left - Side.left, Moved.top - Side.top);
+
+    Set->Modes[Set->SideMode].sourceMode.position.x = Moved.left;
+    Set->Modes[Set->SideMode].sourceMode.position.y = Moved.top;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "windows follow: placing the other display below the main one returned %ld\n", Result);
+    if (Result != ERROR_SUCCESS)
+        goto Cleanup;
+    SideMonitor = MonitorFromRect(&Moved, MONITOR_DEFAULTTONULL);
+    ok(SideMonitor != NULL, "windows follow: no monitor at %s\n", wine_dbgstr_rect(&Moved));
+
+    GetWindowRect(Normal, &Window);
+    ok(EqualRect(&Window, &Expected), "windows follow: a window of the display that moved from %s to %s is at %s, expected %s\n",
+       wine_dbgstr_rect(&Side), wine_dbgstr_rect(&Moved), wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Expected));
+    GetWindowRect(Maximized, &Window);
+    ok(IsZoomed(Maximized) && MonitorFromWindow(Maximized, MONITOR_DEFAULTTONULL) == SideMonitor,
+       "windows follow: a maximized window of the display that moved to %s is at %s\n", wine_dbgstr_rect(&Moved),
+       wine_dbgstr_rect(&Window));
+    Window = RestoreRect(Maximized);
+    ok(EqualRect(&Window, &MaximizedRestore), "windows follow: the maximized window restores to %s, expected %s\n",
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&MaximizedRestore));
+    Window = RestoreRect(Minimized);
+    ok(IsIconic(Minimized) && EqualRect(&Window, &MinimizedRestore),
+       "windows follow: the minimized window restores to %s, expected %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&MinimizedRestore));
+    ShowWindow(Minimized, SW_RESTORE);
+    GetWindowRect(Minimized, &Window);
+    ok(MonitorFromWindow(Minimized, MONITOR_DEFAULTTONULL) == SideMonitor,
+       "windows follow: the minimized window restored to %s, off the display at %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&Moved));
+
+Cleanup:
+    if (Normal != NULL)
+        DestroyWindow(Normal);
+    if (Maximized != NULL)
+        DestroyWindow(Maximized);
+    if (Minimized != NULL)
+        DestroyWindow(Minimized);
+    PumpMessages();
+}
+
+static void
+TestClosedLayout(ARRANGE_SET *Set, PCSTR Name, LONG SideX, LONG SideY, LONG ClosedX, LONG ClosedY)
+{
+    RECT Main, Side;
+    LONG Result;
+
+    Set->Modes[Set->MainMode].sourceMode.position.x = 0;
+    Set->Modes[Set->MainMode].sourceMode.position.y = 0;
+    Set->Modes[Set->SideMode].sourceMode.position.x = SideX;
+    Set->Modes[Set->SideMode].sourceMode.position.y = SideY;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "%s: SetDisplayConfig with %ls at (%ld,%ld) returned %ld\n", Name, Set->SideName, SideX,
+       SideY, Result);
+    trace("%s: %ld WM_DISPLAYCHANGE\n", Name, DisplayChanges);
+    SetRect(&Main, 0, 0, Set->MainWidth, Set->MainHeight);
+    SetRect(&Side, ClosedX, ClosedY, ClosedX + Set->SideWidth, ClosedY + Set->SideHeight);
+    TestPlaced(Name, Set->MainName, &Main, TRUE);
+    TestPlaced(Name, Set->SideName, &Side, FALSE);
+}
+
+typedef struct _DESKTOP_STATE
+{
+    ULONG Count;
+    WCHAR Names[4][CCHDEVICENAME];
+    DWORD Flags[4];
+    POINTL Positions[4];
+} DESKTOP_STATE;
+
+static void
+TakeDesktopState(DESKTOP_STATE *State)
+{
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Mode;
+    DWORD Index;
+
+    ZeroMemory(State, sizeof(*State));
+    for (Index = 0; State->Count < ARRAYSIZE(State->Names); Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Mode);
+        lstrcpynW(State->Names[State->Count], Device.DeviceName, CCHDEVICENAME);
+        State->Flags[State->Count] = Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE);
+        State->Positions[State->Count] = Mode.dmPosition;
+        State->Count++;
+    }
+}
+
+static const PCWSTR StoredValueNames[] =
+{
+    L"Attach.ToDesktop", L"Attach.RelativeX", L"Attach.RelativeY", L"DefaultSettings.BitsPerPel",
+    L"DefaultSettings.XResolution", L"DefaultSettings.YResolution", L"DefaultSettings.Flags", L"DefaultSettings.VRefresh",
+    L"DefaultSettings.XPanning", L"DefaultSettings.YPanning", L"DefaultSettings.Orientation",
+    L"DefaultSettings.FixedOutput"
+};
+
+typedef struct _STORED_SETTINGS
+{
+    BOOL Known;
+    BOOL Present[ARRAYSIZE(StoredValueNames)];
+    DWORD Values[ARRAYSIZE(StoredValueNames)];
+} STORED_SETTINGS;
+
+static BOOL
+OpenStoredSettings(PCWSTR Name, REGSAM Access, HKEY *Key)
+{
+    static const WCHAR Machine[] = L"\\Registry\\Machine\\";
+    DISPLAY_DEVICEW Device;
+    DWORD Index;
+
+    for (Index = 0;; Index++)
+    {
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            return FALSE;
+        if (!lstrcmpiW(Device.DeviceName, Name))
+            break;
+    }
+    if (_wcsnicmp(Device.DeviceKey, Machine, ARRAYSIZE(Machine) - 1))
+        return FALSE;
+    return RegOpenKeyExW(HKEY_LOCAL_MACHINE, Device.DeviceKey + ARRAYSIZE(Machine) - 1, 0, Access, Key) == ERROR_SUCCESS;
+}
+
+static void
+SaveStoredSettings(PCWSTR Name, STORED_SETTINGS *Stored)
+{
+    DWORD Size, Type;
+    ULONG Index;
+    HKEY Key;
+
+    ZeroMemory(Stored, sizeof(*Stored));
+    if (!OpenStoredSettings(Name, KEY_QUERY_VALUE, &Key))
+        return;
+    for (Index = 0; Index < ARRAYSIZE(StoredValueNames); Index++)
+    {
+        Size = sizeof(Stored->Values[Index]);
+        Stored->Present[Index] = RegQueryValueExW(Key, StoredValueNames[Index], NULL, &Type, (BYTE *)&Stored->Values[Index],
+                                                  &Size) == ERROR_SUCCESS && Type == REG_DWORD;
+    }
+    RegCloseKey(Key);
+    Stored->Known = TRUE;
+}
+
+static void
+RestoreStoredSettings(PCWSTR Name, const STORED_SETTINGS *Stored)
+{
+    ULONG Index;
+    LONG Error;
+    HKEY Key;
+
+    if (!Stored->Known || !OpenStoredSettings(Name, KEY_SET_VALUE, &Key))
+    {
+        skip("the settings stored for %ls cannot be put back\n", Name);
+        return;
+    }
+    for (Index = 0; Index < ARRAYSIZE(StoredValueNames); Index++)
+    {
+        if (Stored->Present[Index])
+        {
+            Error = RegSetValueExW(Key, StoredValueNames[Index], 0, REG_DWORD, (const BYTE *)&Stored->Values[Index],
+                                   sizeof(Stored->Values[Index]));
+        }
+        else
+        {
+            Error = RegDeleteValueW(Key, StoredValueNames[Index]);
+            if (Error == ERROR_FILE_NOT_FOUND)
+                Error = ERROR_SUCCESS;
+        }
+        ok(Error == ERROR_SUCCESS, "putting back %ls of %ls failed with %ld\n", StoredValueNames[Index], Name, Error);
+    }
+    RegCloseKey(Key);
+}
+
+static void
+TestSideLeaves(ARRANGE_SET *Set)
+{
+    STORED_SETTINGS Stored;
+    DEVMODEW Detach, Back;
+    PCWSTR Leaving, Staying;
+    LONG Result;
+
+    Leaving = (DeviceState(Set->MainName) & DISPLAY_DEVICE_PRIMARY_DEVICE) ? Set->SideName : Set->MainName;
+    Staying = Leaving == Set->SideName ? Set->MainName : Set->SideName;
+    SaveStoredSettings(Leaving, &Stored);
+    ZeroMemory(&Back, sizeof(Back));
+    Back.dmSize = sizeof(Back);
+    ok(EnumDisplaySettingsW(Leaving, ENUM_CURRENT_SETTINGS, &Back), "%ls has no current mode\n", Leaving);
+
+    ZeroMemory(&Detach, sizeof(Detach));
+    Detach.dmSize = sizeof(Detach);
+    Detach.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    Result = ChangeDisplaySettingsExW(Leaving, &Detach, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "storing %ls off the desktop returned %ld\n", Leaving, Result);
+    Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    PumpMessages();
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "taking %ls off the desktop, beside the main display %ls, returned %ld\n", Leaving,
+       Staying, Result);
+    ok(!(DeviceState(Leaving) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP), "%ls stayed on the desktop: %#lx\n", Leaving,
+       DeviceState(Leaving));
+    ok((DeviceState(Staying) & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) ==
+       (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE),
+       "%ls is no longer the attached main display: %#lx\n", Staying, DeviceState(Staying));
+    ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors after %ls left\n", GetSystemMetrics(SM_CMONITORS), Leaving);
+
+    Back.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    Result = ChangeDisplaySettingsExW(Leaving, &Back, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "storing %ls back on the desktop returned %ld\n", Leaving, Result);
+    Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    PumpMessages();
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "bringing %ls back returned %ld\n", Leaving, Result);
+    RestoreStoredSettings(Leaving, &Stored);
+}
+
+static UINT32
+ActivePathOf(ARRANGE_SET *Set, UINT32 Mode)
+{
+    UINT32 Path;
+
+    for (Path = 0; Path < Set->PathCount; Path++)
+    {
+        if ((Set->Paths[Path].flags & DISPLAYCONFIG_PATH_ACTIVE) && Set->Paths[Path].sourceInfo.modeInfoIdx == Mode)
+            return Path;
+    }
+    return MAXUINT32;
+}
+
+static BOOL
+AtOrigin(PCWSTR Name)
+{
+    DEVMODEW Mode;
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    return (DeviceState(Name) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+           EnumDisplaySettingsW(Name, ENUM_CURRENT_SETTINGS, &Mode) && Mode.dmPosition.x == 0 && Mode.dmPosition.y == 0;
+}
+
+static LONG
+ApplyDuplicated(ARRANGE_SET *Set, UINT32 FirstMode, UINT32 SecondMode)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2];
+    UINT32 First = ActivePathOf(Set, FirstMode), Second = ActivePathOf(Set, SecondMode);
+    LONG Result;
+
+    if (First == MAXUINT32 || Second == MAXUINT32)
+        return ERROR_NOT_FOUND;
+    Paths[0] = Set->Paths[First];
+    Paths[1] = Set->Paths[Second];
+    Set->Modes[FirstMode].sourceMode.position.x = 0;
+    Set->Modes[FirstMode].sourceMode.position.y = 0;
+    Set->Modes[SecondMode].sourceMode.position.x = 0;
+    Set->Modes[SecondMode].sourceMode.position.y = 0;
+    Result = pSetDisplayConfig(ARRAYSIZE(Paths), Paths, Set->ModeCount, Set->Modes,
+                               SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    PumpMessages();
+    return Result;
+}
+
+static BOOL
+IsMainMonitor(HMONITOR Monitor, PCWSTR MainName, WCHAR *Name)
+{
+    MONITORINFOEXW Info;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Name[0] = 0;
+    if (!GetMonitorInfoW(Monitor, (MONITORINFO *)&Info))
+        return FALSE;
+    lstrcpynW(Name, Info.szDevice, CCHDEVICENAME);
+    return (Info.dwFlags & MONITORINFOF_PRIMARY) && !lstrcmpiW(Info.szDevice, MainName);
+}
+
+static void
+TestDuplicatedLookups(ARRANGE_SET *Set, PCWSTR MainName)
+{
+    WCHAR Name[CCHDEVICENAME];
+    RECT Shared, Corner;
+    POINT Center;
+    HWND Wnd;
+
+    SetRect(&Shared, 0, 0, Set->MainWidth, Set->MainHeight);
+    SetRect(&Corner, Set->MainWidth - 100, Set->MainHeight - 100, Set->MainWidth - 10, Set->MainHeight - 10);
+    Center.x = Set->MainWidth / 2;
+    Center.y = Set->MainHeight / 2;
+    ok(IsMainMonitor(MonitorFromRect(&Shared, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: the whole shared area is on %ls\n", MainName, Name);
+    ok(IsMainMonitor(MonitorFromRect(&Corner, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: a corner of the shared area is on %ls\n", MainName, Name);
+    ok(IsMainMonitor(MonitorFromPoint(Center, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: the center of the shared area is on %ls\n", MainName, Name);
+    Wnd = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, Set->MainWidth, Set->MainHeight, NULL, NULL, NULL, NULL);
+    ok(Wnd != NULL, "CreateWindowEx failed with %lu\n", GetLastError());
+    if (Wnd == NULL)
+        return;
+    ok(IsMainMonitor(MonitorFromWindow(Wnd, MONITOR_DEFAULTTONULL), MainName, Name),
+       "duplicated, %ls main: a window over the shared area is on %ls\n", MainName, Name);
+    DestroyWindow(Wnd);
+}
+
+static void
+TestDuplicatedMain(ARRANGE_SET *Set)
+{
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount;
+    LONG Result;
+
+    if (Set->PathCount != 2 || Set->MainWidth != Set->SideWidth || Set->MainHeight != Set->SideHeight)
+    {
+        skip("the two displays cannot show the same desktop\n");
+        return;
+    }
+    Result = ApplyDuplicated(Set, Set->MainMode, Set->SideMode);
+    if (Result != ERROR_SUCCESS || !AtOrigin(Set->MainName) || !AtOrigin(Set->SideName))
+    {
+        skip("no two displays at the origin: SetDisplayConfig returned %ld\n", Result);
+        return;
+    }
+    ok(DeviceState(Set->MainName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
+       "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->MainName);
+    TestDuplicatedLookups(Set, Set->MainName);
+
+    Result = ApplyDuplicated(Set, Set->SideMode, Set->MainMode);
+    ok(Result == ERROR_SUCCESS, "listing %ls first returned %ld\n", Set->SideName, Result);
+    ok(DeviceState(Set->SideName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
+       "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->SideName);
+    TestDuplicatedLookups(Set, Set->SideName);
+
+    if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+        return;
+    Result = pSetDisplayConfig(PathCount, Paths, ModeCount, Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    PumpMessages();
+    ok(Result == ERROR_SUCCESS, "applying the paths QueryDisplayConfig returned failed with %ld\n", Result);
+    ok(DeviceState(Set->SideName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
+       "applying the paths QueryDisplayConfig returned made %ls main instead of %ls\n", Set->MainName, Set->SideName);
+    FreePaths(Paths, Modes);
+}
+
+START_TEST(MonitorArrange)
+{
+    DESKTOP_STATE Before, After;
+    ULONG Index;
+    HMODULE User32 = GetModuleHandleW(L"user32.dll");
+    DISPLAYCONFIG_PATH_INFO *Original;
+    DISPLAYCONFIG_MODE_INFO *OriginalModes;
+    UINT32 OriginalCount, OriginalModeCount;
+    WNDCLASSW Class;
+    ARRANGE_SET Set;
+    POINT Saved;
+    LONG Result, Half;
+
+    pGetDisplayConfigBufferSizes = (void *)GetProcAddress(User32, "GetDisplayConfigBufferSizes");
+    pQueryDisplayConfig = (void *)GetProcAddress(User32, "QueryDisplayConfig");
+    pDisplayConfigGetDeviceInfo = (void *)GetProcAddress(User32, "DisplayConfigGetDeviceInfo");
+    pSetDisplayConfig = (void *)GetProcAddress(User32, "SetDisplayConfig");
+    pSetThreadDpiAwarenessContext = (void *)GetProcAddress(User32, "SetThreadDpiAwarenessContext");
+    if (pGetDisplayConfigBufferSizes == NULL || pQueryDisplayConfig == NULL || pDisplayConfigGetDeviceInfo == NULL ||
+        pSetDisplayConfig == NULL)
+    {
+        skip("no display configuration API\n");
+        return;
+    }
+    if (pSetThreadDpiAwarenessContext != NULL)
+        pSetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    ZeroMemory(&Class, sizeof(Class));
+    Class.lpfnWndProc = CountDisplayChanges;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"MonitorArrangeCounter";
+    ok(RegisterClassW(&Class) != 0, "RegisterClass failed with %lu\n", GetLastError());
+
+    if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Original, &OriginalCount, &OriginalModes, &OriginalModeCount))
+        return;
+    TakeDesktopState(&Before);
+    GetCursorPos(&Saved);
+    if (BuildSet(&Set))
+    {
+        Half = min(Set.MainHeight, Set.SideHeight) / 2;
+        TestArrangement(&Set, "above", 0, 0, 0, -Set.SideHeight);
+        TestArrangement(&Set, "below", 0, 0, 0, Set.MainHeight);
+        TestArrangement(&Set, "left and lower", 0, 0, -Set.SideWidth, Half);
+        TestArrangement(&Set, "right and higher", 0, 0, Set.MainWidth, -Half);
+        TestClosedLayout(&Set, "gap", Set.MainWidth + 64, 0, Set.MainWidth, 0);
+        TestClosedLayout(&Set, "overlap", Set.MainWidth / 2, 0, Set.MainWidth, 0);
+        TestWindowsFollow(&Set);
+        TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
+        TestSideLeaves(&Set);
+        TestDuplicatedMain(&Set);
+    }
+    FreePaths(Set.Paths, Set.Modes);
+
+    Result = pSetDisplayConfig(OriginalCount, Original, OriginalModeCount, OriginalModes,
+                               SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
+    FreePaths(Original, OriginalModes);
+    PumpMessages();
+    TakeDesktopState(&After);
+    ok(After.Count == Before.Count, "%lu displays on the desktop after the restore, %lu before\n", After.Count, Before.Count);
+    for (Index = 0; Index < min(Before.Count, After.Count); Index++)
+    {
+        ok(!lstrcmpiW(After.Names[Index], Before.Names[Index]) && After.Flags[Index] == Before.Flags[Index] &&
+           After.Positions[Index].x == Before.Positions[Index].x && After.Positions[Index].y == Before.Positions[Index].y,
+           "restored %ls flags %#lx at (%ld,%ld), it was %ls flags %#lx at (%ld,%ld)\n", After.Names[Index],
+           After.Flags[Index], After.Positions[Index].x, After.Positions[Index].y, Before.Names[Index], Before.Flags[Index],
+           Before.Positions[Index].x, Before.Positions[Index].y);
+    }
+    SetCursorPos(Saved.x, Saved.y);
+    PumpMessages();
+}

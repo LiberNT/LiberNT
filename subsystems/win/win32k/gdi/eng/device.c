@@ -10,6 +10,8 @@
 #include <win32k.h>
 #include <ntddvdeo.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include <libernt/dwmframe.h>
+#include "displayattach.h"
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
@@ -368,6 +370,15 @@ EngpGraphicsDeviceNotification(
         if (!bQueryRemove)
             pNotify->bRemoved = TRUE;
         UserQueueDisplayDetach();
+    }
+    else if (pGraphicsDevice && gpmdev &&
+             EngpRemovalDetachesDisplay(bQueryRemove, (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0,
+                                        gpmdev->cDev))
+    {
+        TRACE("Taking the removed graphics device %S off the desktop\n", szWinDeviceName);
+        pNotify->bRemoved = TRUE;
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
+        UserQueueDisplayConfigurationUpdate();
     }
     else if (pGraphicsDevice &&
         !(pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) &&
@@ -904,11 +915,31 @@ EngpGetDisplayDriverParameters(
     return Status;
 }
 
-BOOL
-EngpIsDisplayAttached(
+/* The display at the origin of the desktop is the primary display */
+VOID
+EngpSetPrimaryGraphicsDevice(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
-    DWORD dwAttached = (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? 1 : 0;
+    ASSERT(pGraphicsDevice != NULL);
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    if (gpPrimaryGraphicsDevice != pGraphicsDevice)
+    {
+        if (gpPrimaryGraphicsDevice != NULL)
+            gpPrimaryGraphicsDevice->StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+        pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+        gpPrimaryGraphicsDevice = pGraphicsDevice;
+    }
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+}
+
+static
+BOOL
+EngpQuerySavedDisplayAttach(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDWORD pdwAttached)
+{
+    DWORD dwAttached = MAXULONG;
     RTL_QUERY_REGISTRY_TABLE AttachTable[] =
     {
         { NULL, RTL_QUERY_REGISTRY_DIRECT, L"Attach.ToDesktop", &dwAttached, REG_NONE, NULL, 0 },
@@ -922,8 +953,152 @@ EngpIsDisplayAttached(
         RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)hKey, AttachTable, NULL, NULL);
         ZwClose(hKey);
     }
+    *pdwAttached = dwAttached;
+    return dwAttached != MAXULONG;
+}
+
+static
+BOOL
+EngpHasSavedDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DEVMODEW dm;
+
+    RtlZeroMemory(&dm, sizeof(dm));
+    return NT_SUCCESS(EngpGetDisplayDriverParameters(pGraphicsDevice, &dm)) && dm.dmPelsWidth != 0 && dm.dmPelsHeight != 0;
+}
+
+BOOL
+EngpIsNewDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+    ULONG ulFreeMonitor = 0;
+    ULONG cbReturned;
+    BOOL bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
+
+    if ((pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_MIRRORING_DRIVER)) ||
+        EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) ||
+        !EngpUnarrangedDisplay(bSaved, dwAttached, EngpHasSavedDisplayMode(pGraphicsDevice)) ||
+        EngpHasVgaDriver(pGraphicsDevice))
+    {
+        ERR("DIAG(multimon) %S not new: flags 0x%lx disconnected %d saved %d vga %d\n", pGraphicsDevice->szWinDeviceName,
+            pGraphicsDevice->StateFlags, EngpIsDisconnectedGraphicsDevice(pGraphicsDevice),
+            EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) ? (LONG)dwAttached : -1, EngpHasVgaDriver(pGraphicsDevice));
+        return FALSE;
+    }
+    if (ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)
+        return TRUE;
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              &ulFreeMonitor, sizeof(ulFreeMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(ulFreeMonitor) && ulFreeMonitor != 0;
+}
+
+static
+BOOL
+EngpHasNoMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor = 0;
+    ULONG cbReturned;
+
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice) ||
+        ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)
+    {
+        return FALSE;
+    }
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(ulMonitor) && ulMonitor == 0;
+}
+
+static
+BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    PGRAPHICS_DEVICE_NOTIFY pNotify;
+    PLIST_ENTRY pEntry;
+    BOOL bRemoved = FALSE;
+
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    for (pEntry = gGraphicsDeviceNotifyList.Flink; pEntry != &gGraphicsDeviceNotifyList; pEntry = pEntry->Flink)
+    {
+        pNotify = CONTAINING_RECORD(pEntry, GRAPHICS_DEVICE_NOTIFY, ListEntry);
+        if (pNotify->pGraphicsDevice == pGraphicsDevice)
+        {
+            bRemoved = pNotify->bRemoved;
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return bRemoved;
+}
+
+BOOL
+EngpDisplayLostMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor = 1;
+    ULONG cbReturned = 0;
+    BOOL bAnswered = FALSE;
+    BOOL bRemoved = EngpGraphicsDeviceRemoved(pGraphicsDevice);
+
+    /* The monitor device of an unplugged monitor can outlive the cable, so only the source's path is asked */
+    if (!bRemoved && !EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) && !EngpHasVgaDriver(pGraphicsDevice))
+    {
+        bAnswered = EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                                       &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
+                    cbReturned == sizeof(ulMonitor);
+    }
+    return EngpDisplayLeavesDesktop(bRemoved, bAnswered, ulMonitor);
+}
+
+BOOL
+EngpIsDisplayAttached(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
     /* The primary device always holds the desktop */
-    return dwAttached != 0 || (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        return TRUE;
+    if (EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached))
+        return EngpSavedDisplayJoinsDesktop(dwAttached, dwAttached != 0 && EngpHasNoMonitor(pGraphicsDevice));
+    return EngpIsNewDisplay(pGraphicsDevice);
+}
+
+BOOL
+EngpFirstDisplayJoins(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+    BOOL bSaved;
+
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
+    return EngpFirstDisplayJoinsDesktop(bSaved, dwAttached, EngpHasNoMonitor(pGraphicsDevice));
+}
+
+BOOL
+EngpIsKeptOffForSession(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    if (pGraphicsDevice->bLeftThisSession &&
+        !EngpSessionDetachHolds(TRUE, EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasNoMonitor(pGraphicsDevice)))
+    {
+        pGraphicsDevice->bLeftThisSession = FALSE;
+    }
+    return pGraphicsDevice->bLeftThisSession;
+}
+
+BOOL
+EngpIsSavedOffDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
+    return EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) && dwAttached == 0;
 }
 
 DWORD

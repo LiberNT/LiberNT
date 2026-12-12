@@ -145,6 +145,51 @@ FORCEINLINE ULONG DxgkHotPlugWorkCoreRetryDelayMs(_In_ ULONG RetryCount)
 
 /* A rebuild tells the session of a display change once per monitor connection, and otherwise only when the
  * committed paths or the desktop size changed; an adapter with no output left keeps its desktop mode silently. */
+/* An adapter whose display win32k never opened has no session to tell; the desktop's session finds the new monitor. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(
+    _In_ BOOLEAN DeliveredToAdapterSession)
+{
+    return !DeliveredToAdapterSession;
+}
+
+/* An unplugged monitor that was announced is announced again as gone, so the desktop can drop its display. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorDeparted(
+    _In_ BOOLEAN MonitorAnnounced,
+    _In_ BOOLEAN Connected)
+{
+    return MonitorAnnounced && !Connected;
+}
+
+/* A source that leaves the desktop stops showing its last frame; one without a committed path shows nothing already. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSetsSourceVisibility(
+    _In_ BOOLEAN VidPnCommitted,
+    _In_ BOOLEAN SourceInRange,
+    _In_ BOOLEAN MiniportSetsVisibility)
+{
+    return VidPnCommitted && SourceInRange && MiniportSetsVisibility;
+}
+
+/* A source off the desktop has no path, so its output is switched off as Windows does */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreKeepsSourcePath(_In_ ULONG SourceId, _In_ ULONG OffDesktopSources)
+{
+    return SourceId >= 32 || (OffDesktopSources & (1UL << SourceId)) == 0;
+}
+
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreSessionHearsMonitorEvent(
+    _In_ BOOLEAN VidPnCommitted,
+    _In_ BOOLEAN HeadlessDesktop)
+{
+    return VidPnCommitted || HeadlessDesktop;
+}
+
+/* A monitor arriving on a source held off the desktop lights nothing, so it is announced for the session to decide whether its display rejoins */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(
+    _In_ BOOLEAN MonitorArrived,
+    _In_ BOOLEAN PathHeldOff)
+{
+    return MonitorArrived && PathHeldOff;
+}
+
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(
     _In_ BOOLEAN VidPnCommitted,
     _In_ BOOLEAN MonitorArrived,
@@ -153,6 +198,34 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNotifiesDisplayChange(
     _In_ BOOLEAN SizeChanged)
 {
     return VidPnCommitted && (MonitorArrived || (DesktopSized && (PathsChanged || SizeChanged)));
+}
+
+/* An empty topology, the last output unplugged, has no path to make cofunctional; it is committed as it is. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(
+    _In_ BOOLEAN Negotiates,
+    _In_ BOOLEAN TopologyEmpty)
+{
+    return Negotiates && !TopologyEmpty;
+}
+
+/* An empty topology is supported on every adapter (WDK, DXGKDDI_ISSUPPORTEDVIDPN); the miniport is not asked. */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreCommitAsksSupport(
+    _In_ BOOLEAN Asks,
+    _In_ BOOLEAN TopologyEmpty)
+{
+    return Asks && !TopologyEmpty;
+}
+
+/* One source published by a pass tells the desktop, whatever the sources after it do */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreDisplaysAdded(_In_ BOOLEAN AddedSoFar, _In_ BOOLEAN WasPublished, _In_ BOOLEAN Published)
+{
+    return AddedSoFar || (!WasPublished && Published);
+}
+
+/* Outputs are listed by target id from a cursor, so outputs that come and go between calls never shift the others */
+FORCEINLINE BOOLEAN DxgkTargetEnumCoreCloser(_In_ ULONG TargetId, _In_ ULONG Cursor, _In_ BOOLEAN HaveBest, _In_ ULONG BestId)
+{
+    return TargetId >= Cursor && (!HaveBest || TargetId < BestId);
 }
 
 #endif /* _DXGK_HOTPLUG_WORK_CORE_H_ */

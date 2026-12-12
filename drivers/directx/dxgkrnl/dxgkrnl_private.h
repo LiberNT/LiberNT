@@ -1219,6 +1219,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
+    struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCache;
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -1370,6 +1371,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncPending;
     volatile LONG               ScanoutModeChangePending;
     volatile LONG               DeferredVisibleSourceMask;
+    volatile LONG               OffDesktopSourceMask;
     ULONG                       ScanoutModeChangeWidth[32];
     ULONG                       ScanoutModeChangeHeight[32];
     /* The ISR records the effective scan address independently of the
@@ -2388,6 +2390,10 @@ BOOLEAN
 DxgkpIsPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+/* Display devices of another adapter were published: win32k extends the desktop to the ones with a monitor */
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID);
+
 DXGK_POST_DISPLAY_ROLE
 DxgkpPostDisplayRole(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -2671,6 +2677,18 @@ DxgkAdvancedColorEscape(
 
 NTSTATUS
 DxgkTargetInfoEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkTargetEnumEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkSourceDeviceEscape(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_updates_bytes_(Size) PVOID Packet,
     _In_ ULONG Size);
@@ -4251,6 +4269,10 @@ DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+DxgkDisplayNotifyDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
 DxgkDisplayWin32kProcessCleanup(
     _In_ PEPROCESS Process);
 
@@ -4343,6 +4365,20 @@ DxgkVidPnSetVideoMode(
 VOID
 DxgkVidPnDestroyDisplayModeCache(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkVidPnKeepOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+VOID
+DxgkVidPnForgetOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
+DxgkVidPnListsOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
 NTSTATUS
 DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(

@@ -9,6 +9,7 @@
 #include <win32k.h>
 #define NDEBUG
 #include <debug.h>
+#include "multilayout.h"
 DBG_DEFAULT_CHANNEL(EngMDev);
 
 PMDEVOBJ gpmdev = NULL; /* FIXME: should be stored in gpDispInfo->pmdev */
@@ -65,6 +66,8 @@ MDEVOBJ_Create(
     PDEVMODEW localPdm;
     ULONG iDevNum = 0;
     ULONG dwAccelerationLevel = 0;
+    ULONG iPass = 0;
+    BOOL bNewDisplay = FALSE;
 
     TRACE("MDEVOBJ_Create('%wZ' '%dx%dx%d (%d Hz)')\n",
         pustrDeviceName,
@@ -94,11 +97,27 @@ MDEVOBJ_Create(
         if (!pGraphicsDevice)
         {
             TRACE("Done enumeration of graphic devices (DeviceName '%wZ' iDevNum %d)\n", pustrDeviceName, iDevNum);
-            break;
+            if (pustrDeviceName || ++iPass > (pmdev->cDev == 0 ? 2 : 1))
+                break;
+            iDevNum = 0;
+            continue;
         }
 
-        if (!pustrDeviceName && !EngpIsDisplayAttached(pGraphicsDevice))
-            continue;
+        if (!pustrDeviceName && iPass == 2)
+        {
+            if (!(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+                continue;
+            bNewDisplay = FALSE;
+        }
+        else if (!pustrDeviceName)
+        {
+            if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? !EngpFirstDisplayJoins(pGraphicsDevice)
+                                                                            : !EngpIsDisplayAttached(pGraphicsDevice))
+                continue;
+            bNewDisplay = EngpIsNewDisplay(pGraphicsDevice);
+            if (bNewDisplay != (iPass == 1))
+                continue;
+        }
 
         if (!pdm)
         {
@@ -113,6 +132,21 @@ MDEVOBJ_Create(
         /* Get or create a PDEV for these settings */
         if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm ? pdm : &dmDefault, &localPdm, !pdm))
         {
+            if (bNewDisplay)
+            {
+                DEVMODEW dmNew;
+                PDEVMODEW pdmNew;
+
+                RtlCopyMemory(&dmNew, localPdm, sizeof(dmNew));
+                dmNew.dmSize = sizeof(dmNew);
+                dmNew.dmDriverExtra = 0;
+                if (MDEVOBJ_bNewDisplayMode(pmdev, pGraphicsDevice, &dmNew) &&
+                    LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmNew, &pdmNew, FALSE))
+                {
+                    ExFreePoolWithTag(localPdm, GDITAG_DEVMODE);
+                    localPdm = pdmNew;
+                }
+            }
             ppdev = PDEVOBJ_Create(pGraphicsDevice, localPdm, dwAccelerationLevel, LDEV_DEVICE_DISPLAY);
             ExFreePoolWithTag(localPdm, GDITAG_DEVMODE);
         }
@@ -162,6 +196,62 @@ MDEVOBJ_Create(
 
     TRACE("Returning new MDEV %p with %d devices\n", pmdev, pmdev->cDev);
     return pmdev;
+}
+
+BOOL
+NTAPI
+MDEVOBJ_bNewDisplayMode(
+    _In_ PMDEVOBJ pmdev,
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Inout_ PDEVMODEW pdm)
+{
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    MULTI_LAYOUT_MODE Main, Listed, Best;
+    PDEVMODEW pdmListed;
+    POINTL ptl;
+    ULONG i, cDev, BestScore = 0;
+
+    ASSERT(pmdev != NULL);
+    ASSERT(pdm->dmSize == sizeof(DEVMODEW) && pdm->dmDriverExtra == 0);
+    RtlZeroMemory(&Main, sizeof(Main));
+    RtlZeroMemory(&Best, sizeof(Best));
+    cDev = min(pmdev->cDev, MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < cDev; i++)
+    {
+        MultiDisplayRect(pmdev->dev[i].ppdev, &arcl[i]);
+        if (arcl[i].left == 0 && arcl[i].top == 0)
+        {
+            Main.Width = arcl[i].right;
+            Main.Height = arcl[i].bottom;
+            Main.Frequency = pmdev->dev[i].ppdev->pdmwDev->dmDisplayFrequency;
+        }
+    }
+    Main.BitsPerPel = pdm->dmBitsPerPel;
+    for (i = 0; Main.Width != 0 && BestScore < MULTI_LAYOUT_BEST_CLONE && EngpBuildDetachedModeList(pGraphicsDevice, FALSE) &&
+                NT_SUCCESS(EngpCaptureListedMode(pGraphicsDevice, i, TRUE, 0, &pdmListed)); i++)
+    {
+        Listed.Width = (LONG)pdmListed->dmPelsWidth;
+        Listed.Height = (LONG)pdmListed->dmPelsHeight;
+        Listed.BitsPerPel = pdmListed->dmBitsPerPel;
+        Listed.Frequency = pdmListed->dmDisplayFrequency;
+        Listed.Interlaced = (pdmListed->dmFields & DM_DISPLAYFLAGS) && (pdmListed->dmDisplayFlags & DM_INTERLACED);
+        if (MultiLayoutBetterCloneMode(&Listed, &Main, &BestScore))
+            Best = Listed;
+        ExFreePoolWithTag(pdmListed, GDITAG_DEVMODE);
+    }
+    if (BestScore != 0)
+    {
+        ASSERT(Best.Width == Main.Width && Best.Height == Main.Height);
+        pdm->dmPelsWidth = (DWORD)Best.Width;
+        pdm->dmPelsHeight = (DWORD)Best.Height;
+        pdm->dmDisplayFrequency = Best.Frequency;
+        pdm->dmDisplayFlags = Best.Interlaced ? DM_INTERLACED : 0;
+        pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
+    }
+    (VOID)MultiLayoutPlaceNew(arcl, cDev, (LONG)pdm->dmPelsWidth, (LONG)pdm->dmPelsHeight, &ptl);
+    pdm->dmPosition = ptl;
+    pdm->dmFields |= DM_POSITION;
+    return (pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT);
 }
 
 VOID

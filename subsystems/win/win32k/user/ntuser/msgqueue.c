@@ -1690,8 +1690,8 @@ static void MsqSendParentNotify( PWND pwnd, WORD event, WORD idChild, POINT pt )
     PWND pwndDesktop = UserGetInputDesktopWindow();
 
     /* pt has to be in the client coordinates of the parent window */
-    pt.x += pwndDesktop->rcClient.left - pwnd->rcClient.left;
-    pt.y += pwndDesktop->rcClient.top - pwnd->rcClient.top;
+    pt.x -= pwnd->rcClient.left;
+    pt.y -= pwnd->rcClient.top;
 
     for (;;)
     {
@@ -1871,8 +1871,8 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
             /* FIXME: should differentiate popups and top-level menus */
             if (!(MessageQueue->MenuOwner))
             {
-                pt.x += pwndDesktop->rcClient.left - pwndMsg->rcClient.left;
-                pt.y += pwndDesktop->rcClient.top - pwndMsg->rcClient.top;
+                pt.x -= pwndMsg->rcClient.left;
+                pt.y -= pwndMsg->rcClient.top;
             }
         }
     }

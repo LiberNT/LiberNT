@@ -18,6 +18,7 @@
 #include <drivers/directx/umd_adapter.h>
 #include <wine/winedxgi.h>
 #include <dwmframe.h>
+#include <dwmoutput.h>
 #include <dwmoverlay.h>
 #include <dxgi_dcomp.h>
 #include <vkd3d_shader.h>
@@ -9572,23 +9573,6 @@ HRESULT NativeSwapChain::FillScanout(NativeTexture2D *source, NativeTexture2D *t
     return FAILED(hr) ? hr : device->operation_error;
 }
 
-/* A compositor output scans out on the source of the display holding its window. */
-static bool NativeWindowDisplay(HWND window, LUID *adapter_luid, D3DDDI_VIDEO_PRESENT_SOURCE_ID *source_id)
-{
-    MONITORINFOEXW monitor = {};
-    monitor.cbSize = sizeof(monitor);
-    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), reinterpret_cast<MONITORINFO *>(&monitor))) return false;
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
-    lstrcpynW(open.DeviceName, monitor.szDevice, ARRAYSIZE(open.DeviceName));
-    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
-    D3DKMT_CLOSEADAPTER close = {};
-    close.hAdapter = open.hAdapter;
-    D3DKMTCloseAdapter(&close);
-    *adapter_luid = open.AdapterLuid;
-    *source_id = open.VidPnSourceId;
-    return true;
-}
-
 HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, HWND window,
         const DXGI_SWAP_CHAIN_DESC1 *requested, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen,
         IDXGIOutput *output, IDXGISwapChain1 **out)
@@ -9619,12 +9603,17 @@ HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, 
         if (window) GetWindowRect(window, &swapchain->windowed_rect);
         swapchain->composition = !window;
         swapchain->primary = window && GetPropW(window, DWM_PROP_GPU_OUTPUT) != NULL;
-        if (swapchain->primary && NativeWindowDisplay(window, &swapchain->primary_adapter_luid, &swapchain->primary_source))
+        if (swapchain->primary && DwmGpuOutputDisplay(window, &swapchain->primary_adapter_luid, &swapchain->primary_source))
         {
             swapchain->cross_adapter_primary =
                     swapchain->primary_adapter_luid.LowPart != adapter_luid.LowPart
                     || swapchain->primary_adapter_luid.HighPart != adapter_luid.HighPart;
         }
+        /* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+        if (swapchain->primary)
+            ERR("DIAG primary swapchain hwnd %p source %u output luid %lx device luid %lx cross %u\n", window,
+                swapchain->primary_source, swapchain->primary_adapter_luid.LowPart, adapter_luid.LowPart,
+                swapchain->cross_adapter_primary);
         DXGI_SWAP_CHAIN_DESC1 desc = *requested;
         RECT client = {};
         hr = !window || GetClientRect(window, &client) ? S_OK : DXGI_ERROR_INVALID_CALL;

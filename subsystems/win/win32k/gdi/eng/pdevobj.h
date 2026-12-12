@@ -77,6 +77,7 @@ typedef struct _GRAPHICS_DEVICE
     PFILE_OBJECT     FileObject;
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
+    BOOLEAN          bLeftThisSession;
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 
 typedef struct _PDEVOBJ
@@ -281,8 +282,9 @@ BOOL
 NTAPI
 PDEVOBJ_bSwitchMultiDisplayMode(
     _Inout_ PMDEVOBJ pmdev,
-    _Inout_ PPDEVOBJ ppdevDisplay,
-    _In_ PDEVMODEW pdm);
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_reads_(cDisplays) PDEVMODEW *apdm);
 
 BOOL
 NTAPI

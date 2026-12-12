@@ -36,3 +36,49 @@ typedef struct _RXGK_TARGET_INFO_PACKET
 } RXGK_TARGET_INFO_PACKET;
 
 C_ASSERT(sizeof(RXGK_TARGET_INFO_PACKET) == 160);
+
+/*
+ * RXGK_ESCAPE_TARGET_ENUM lists the adapter's video outputs one by one,
+ * driven or not, so user mode can offer the monitors outside the desktop.
+ * Answered by dxgkrnl itself like RXGK_ESCAPE_TARGET_INFO. Each call returns
+ * the output with the lowest target id at or above Index; the next call
+ * passes that id plus one. No output left returns STATUS_NO_MORE_ENTRIES.
+ */
+#define RXGK_ESCAPE_TARGET_ENUM             0x52580003U
+
+#define RXGK_TARGET_ENUM_VERSION_1          1U
+
+typedef struct _RXGK_TARGET_ENUM_PACKET
+{
+    UINT32 Size;                    /* sizeof(RXGK_TARGET_ENUM_PACKET) */
+    UINT32 Version;                 /* RXGK_TARGET_ENUM_VERSION_1 */
+    UINT32 Index;                   /* in: the lowest target id to return, 0 for the first output */
+    UINT32 VidPnTargetId;           /* out */
+    UINT32 VidPnSourceId;           /* out: the source driving the target in the committed topology, or D3DDDI_ID_UNINITIALIZED */
+    UINT32 OutputTechnology;        /* out: D3DKMDT_VIDEO_OUTPUT_TECHNOLOGY of the target */
+    UINT32 ConnectorInstance;       /* out: DISPLAYCONFIG_TARGET_DEVICE_NAME.connectorInstance */
+    UINT32 Flags;                   /* out: RXGK_TARGET_INFO_* */
+    UINT8 Edid[128];                /* out */
+} RXGK_TARGET_ENUM_PACKET;
+
+C_ASSERT(sizeof(RXGK_TARGET_ENUM_PACKET) == 160);
+
+/*
+ * RXGK_ESCAPE_SOURCE_DEVICE names the \Device\VideoN display device of a
+ * video present source, so user mode can find the GDI display of a source
+ * that is not on the desktop. Answered by dxgkrnl itself; a source without a
+ * display device returns STATUS_NOT_FOUND.
+ */
+#define RXGK_ESCAPE_SOURCE_DEVICE           0x52580004U
+
+#define RXGK_SOURCE_DEVICE_VERSION_1        1U
+
+typedef struct _RXGK_SOURCE_DEVICE_PACKET
+{
+    UINT32 Size;                    /* sizeof(RXGK_SOURCE_DEVICE_PACKET) */
+    UINT32 Version;                 /* RXGK_SOURCE_DEVICE_VERSION_1 */
+    UINT32 VidPnSourceId;           /* in */
+    UINT32 DeviceNumber;            /* out: N of \Device\VideoN */
+} RXGK_SOURCE_DEVICE_PACKET;
+
+C_ASSERT(sizeof(RXGK_SOURCE_DEVICE_PACKET) == 16);

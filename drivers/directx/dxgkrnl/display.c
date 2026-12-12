@@ -697,7 +697,7 @@ DxgkpSessionMayUseAdapter(
 static
 NTSTATUS
 DxgkpUseAdapterInSession(
-    _Inout_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _Inout_ PULONG UseSessionId,
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PVIDEO_DEVICE_SESSION_STATUS SessionStatus)
 {
@@ -712,9 +712,9 @@ DxgkpUseAdapterInSession(
     if (!SessionStatus->bEnable)
     {
         KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
-        if (Bridge->UseSessionId == SessionId)
+        if (*UseSessionId == SessionId)
         {
-            Bridge->UseSessionId = MAXULONG;
+            *UseSessionId = MAXULONG;
             SessionStatus->bSuccess = TRUE;
         }
         KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
@@ -726,16 +726,16 @@ DxgkpUseAdapterInSession(
     May = DxgkpSessionMayUseAdapter(Adapter, SessionId, &ForNewSession);
 
     KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
-    if (May && ForNewSession && Bridge->UseSessionId != SessionId && DxgkpFindWin32kSession(SessionId) != NULL)
+    if (May && ForNewSession && *UseSessionId != SessionId && DxgkpFindWin32kSession(SessionId) != NULL)
         May = FALSE;
-    if (May && Bridge->UseSessionId != MAXULONG && Bridge->UseSessionId != SessionId)
+    if (May && *UseSessionId != MAXULONG && *UseSessionId != SessionId)
     {
-        Owner = DxgkpFindWin32kSession(Bridge->UseSessionId);
+        Owner = DxgkpFindWin32kSession(*UseSessionId);
         if (Owner != NULL && PsGetProcessExitStatus(Owner->Process) == STATUS_PENDING)
             May = FALSE;
     }
     if (May)
-        Bridge->UseSessionId = SessionId;
+        *UseSessionId = SessionId;
     SessionStatus->bSuccess = May;
     KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
     return STATUS_SUCCESS;
@@ -841,9 +841,10 @@ DxgkDisplayDetachWin32kSession(
     RtlZeroMemory(Attachment, sizeof(*Attachment));
 }
 
-static VOID
+static BOOLEAN
 DxgkpDisplayRefreshWin32k(
-    _In_ PDXGKP_DISPLAY_BRIDGE Bridge)
+    _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _In_ BOOLEAN DesktopMonitorEvent)
 {
     VIDEO_WIN32K_CALLBACKS_PARAMS Params;
     DXGK_WIN32K_ATTACHMENT Attachment;
@@ -862,15 +863,16 @@ DxgkpDisplayRefreshWin32k(
     Session = Callout != NULL ? DxgkpFindWin32kSession(Bridge->Win32kSessionId) : NULL;
     if (Session != NULL && Session->Generation == Bridge->Win32kGeneration)
     {
-        Params.PhysDisp = Bridge->Win32kPhysDisp;
+        Params.PhysDisp = DesktopMonitorEvent ? Bridge->Win32kPhysDisp : NULL;
         Found = DxgkpAttachWin32kSessionLocked(Session, &Attachment);
     }
     KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
     if (!Found)
-        return;
+        return FALSE;
     DxgkpEnterWin32kSession(&Attachment);
     Callout(&Params);
     DxgkDisplayDetachWin32kSession(&Attachment);
+    return TRUE;
 }
 
 VOID
@@ -878,15 +880,35 @@ DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGKP_DISPLAY_BRIDGE Bridge;
+    BOOLEAN Delivered = FALSE;
 
     PAGED_CODE();
 
-    if (Adapter == NULL || !Adapter->VidPnCommitted)
+    if (Adapter == NULL || !DxgkHotPlugWorkCoreSessionHearsMonitorEvent(Adapter->VidPnCommitted, Adapter->HeadlessDesktop))
         return;
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
+    if (Bridge != NULL)
+    {
+        Delivered = DxgkpDisplayRefreshWin32k(Bridge, TRUE);
+        ExReleaseRundownProtection(&Bridge->Rundown);
+    }
+    if (DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(Delivered))
+        DxgkNotifyDesktopDisplaysAdded();
+}
+
+VOID
+DxgkDisplayNotifyDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER DesktopAdapter)
+{
+    PDXGKP_DISPLAY_BRIDGE Bridge;
+
+    PAGED_CODE();
+    ASSERT(DesktopAdapter != NULL);
+
+    Bridge = DxgkpAcquireDisplayBridge(DesktopAdapter);
     if (Bridge == NULL)
         return;
-    DxgkpDisplayRefreshWin32k(Bridge);
+    DxgkpDisplayRefreshWin32k(Bridge, FALSE);
     ExReleaseRundownProtection(&Bridge->Rundown);
 }
 
@@ -1071,7 +1093,7 @@ DxgkDisplayDetachDesktop(
     Bridge->DetachOwner = Adapter;
     KeReleaseSpinLock(&Bridge->DetachLock, OldIrql);
 
-    DxgkpDisplayRefreshWin32k(Bridge);
+    DxgkpDisplayRefreshWin32k(Bridge, TRUE);
     Interval.QuadPart = -(100LL * 10000LL);
     for (Attempt = 0; Attempt < 100 && Status == STATUS_IO_TIMEOUT; Attempt++)
     {
@@ -1091,7 +1113,7 @@ DxgkDisplayDetachDesktop(
     {
         DXGKRNL_WARN("DISPLAY_BRIDGE: win32k did not leave the desktop of adapter %p\n", Adapter);
         DxgkpDisplayEndDetach(Bridge);
-        DxgkpDisplayRefreshWin32k(Bridge);
+        DxgkpDisplayRefreshWin32k(Bridge, TRUE);
     }
     ExReleaseRundownProtection(&Bridge->Rundown);
     return Status;
@@ -1116,7 +1138,7 @@ DxgkDisplayAbortDetach(
     if (Pending)
     {
         DxgkpDisplayEndDetach(Bridge);
-        DxgkpDisplayRefreshWin32k(Bridge);
+        DxgkpDisplayRefreshWin32k(Bridge, TRUE);
     }
     ExReleaseRundownProtection(&Bridge->Rundown);
 }
@@ -2467,6 +2489,53 @@ DxgkAdvancedColorEscape(
     return Status;
 }
 
+static
+VOID
+DxgkpDescribeTargetLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGK_CHILD_PDO_EXTENSION Target,
+    _Out_ UINT32 *OutputTechnology,
+    _Out_ UINT32 *ConnectorInstance,
+    _Inout_ UINT32 *Flags,
+    _Out_writes_bytes_(128) UINT8 *Edid)
+{
+    static const UCHAR EdidHeader[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+    D3DKMDT_VIDEO_OUTPUT_TECHNOLOGY Technology =
+        Target->Descriptor.ChildCapabilities.Type.VideoOutput.InterfaceTechnology;
+    PLIST_ENTRY Entry;
+    ULONG SameType = 0;
+    ULONG Instance = 0;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Target->Present && Target->Descriptor.ChildDeviceType == TypeVideoOutput);
+    C_ASSERT(RTL_FIELD_SIZE(DXGK_CHILD_PDO_EXTENSION, Edid) >= 128);
+
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (!Child->Present || Child->Joined || Child->Descriptor.ChildDeviceType != TypeVideoOutput ||
+            Child->Descriptor.ChildCapabilities.Type.VideoOutput.InterfaceTechnology != Technology)
+        {
+            continue;
+        }
+        SameType++;
+        if (Child == Target)
+            Instance = SameType;
+    }
+    ASSERT(Target->Joined || Instance != 0);
+    *OutputTechnology = (UINT32)Technology;
+    *ConnectorInstance = SameType > 1 ? Instance : 0;
+    if (Target->Connected)
+        *Flags |= RXGK_TARGET_INFO_CONNECTED;
+    if (Target->Connected && Target->EdidValid &&
+        RtlCompareMemory(Target->Edid, EdidHeader, sizeof(EdidHeader)) == sizeof(EdidHeader))
+    {
+        RtlCopyMemory(Edid, Target->Edid, 128);
+        *Flags |= RXGK_TARGET_INFO_EDID;
+    }
+}
+
 /*
  * DxgkTargetInfoEscape
  *
@@ -2481,15 +2550,12 @@ DxgkTargetInfoEscape(
     _Inout_updates_bytes_(Size) PVOID Buffer,
     _In_ ULONG Size)
 {
-    static const UCHAR EdidHeader[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
     RXGK_TARGET_INFO_PACKET *Packet = (RXGK_TARGET_INFO_PACKET *)Buffer;
     D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId = D3DDDI_ID_UNINITIALIZED;
     PDXGK_CHILD_PDO_EXTENSION Target = NULL;
     D3DKMDT_HVIDPN hVidPn;
     PDXGKP_VIDPN VidPn;
     PLIST_ENTRY Entry;
-    ULONG SameType = 0;
-    ULONG Instance = 0;
     KIRQL OldIrql;
     SIZE_T PathIndex;
 
@@ -2543,35 +2609,88 @@ DxgkTargetInfoEscape(
     }
     if (Target != NULL)
     {
-        D3DKMDT_VIDEO_OUTPUT_TECHNOLOGY Technology =
-            Target->Descriptor.ChildCapabilities.Type.VideoOutput.InterfaceTechnology;
-
-        for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
-        {
-            PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
-
-            if (!Child->Present || Child->Joined || Child->Descriptor.ChildDeviceType != TypeVideoOutput ||
-                Child->Descriptor.ChildCapabilities.Type.VideoOutput.InterfaceTechnology != Technology)
-            {
-                continue;
-            }
-            SameType++;
-            if (Child == Target)
-                Instance = SameType;
-        }
-        ASSERT(Target->Joined || Instance != 0);
-        Packet->OutputTechnology = (UINT32)Technology;
-        Packet->ConnectorInstance = SameType > 1 ? Instance : 0;
-        if (Target->Connected)
-            Packet->Flags |= RXGK_TARGET_INFO_CONNECTED;
-        if (Target->Connected && Target->EdidValid &&
-            RtlCompareMemory(Target->Edid, EdidHeader, sizeof(EdidHeader)) == sizeof(EdidHeader))
-        {
-            RtlCopyMemory(Packet->Edid, Target->Edid, sizeof(Packet->Edid));
-            Packet->Flags |= RXGK_TARGET_INFO_EDID;
-        }
+        DxgkpDescribeTargetLocked(Adapter, Target, &Packet->OutputTechnology, &Packet->ConnectorInstance,
+                                  &Packet->Flags, Packet->Edid);
     }
     KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkTargetEnumEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size)
+{
+    RXGK_TARGET_ENUM_PACKET *Packet = (RXGK_TARGET_ENUM_PACKET *)Buffer;
+    PDXGK_CHILD_PDO_EXTENSION Target = NULL;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId = D3DDDI_ID_UNINITIALIZED;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+    D3DKMDT_HVIDPN hVidPn;
+    PDXGKP_VIDPN VidPn;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    SIZE_T PathIndex;
+
+    PAGED_CODE();
+
+    if (Size != sizeof(*Packet) || Packet->Size != sizeof(*Packet) ||
+        Packet->Version != RXGK_TARGET_ENUM_VERSION_1)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Packet->VidPnTargetId = D3DDDI_ID_UNINITIALIZED;
+    Packet->VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Packet->OutputTechnology = (UINT32)D3DKMDT_VOT_OTHER;
+    Packet->ConnectorInstance = 0;
+    Packet->Flags = 0;
+    RtlZeroMemory(Packet->Edid, sizeof(Packet->Edid));
+
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (!Child->Present || Child->Joined || Child->Descriptor.ChildDeviceType != TypeVideoOutput)
+            continue;
+        if (DxgkTargetEnumCoreCloser(Child->Descriptor.ChildUid, Packet->Index, Target != NULL,
+                                     Target != NULL ? Target->Descriptor.ChildUid : 0))
+        {
+            Target = Child;
+        }
+    }
+    if (Target != NULL)
+    {
+        Packet->VidPnTargetId = Target->Descriptor.ChildUid;
+        DxgkpDescribeTargetLocked(Adapter, Target, &Packet->OutputTechnology, &Packet->ConnectorInstance,
+                                  &Packet->Flags, Packet->Edid);
+    }
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    if (Target == NULL)
+        return STATUS_NO_MORE_ENTRIES;
+    TargetId = Packet->VidPnTargetId;
+
+    (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
+    hVidPn = Adapter->VidPnCommitted ? (D3DKMDT_HVIDPN)Adapter->VidPn : NULL;
+    if (hVidPn != NULL && !DxgkVidPnReference(hVidPn))
+        hVidPn = NULL;
+    KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
+    if (hVidPn != NULL)
+    {
+        VidPn = (PDXGKP_VIDPN)hVidPn;
+        for (PathIndex = 0; PathIndex < VidPn->NumPaths; PathIndex++)
+        {
+            if (VidPn->Paths[PathIndex].VidPnTargetId == TargetId)
+            {
+                SourceId = VidPn->Paths[PathIndex].VidPnSourceId;
+                break;
+            }
+        }
+        DxgkVidPnDestroy(hVidPn);
+    }
+    ASSERT(SourceId == D3DDDI_ID_UNINITIALIZED || SourceId < Adapter->NumberOfVideoPresentSources);
+    Packet->VidPnSourceId = SourceId;
     return STATUS_SUCCESS;
 }
 
@@ -2842,10 +2961,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * they can proceed using the pre-seeded mode sets plus CommitVidPn /
      * PresentDisplayOnly.
      */
-    if (!ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        !FullMiniportNegotiatesModes &&
-        DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL)
+    if (DxgkHotPlugWorkCoreCommitAsksSupport(!ForceDodPresentOnlyPath &&
+                                                 !SkipDodVidPnNegotiation &&
+                                                 !FullMiniportNegotiatesModes &&
+                                                 DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL,
+                                             TopologyEmpty))
     {
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
@@ -2858,9 +2978,10 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * This lets the miniport prune the mode sets to only modes it supports,
      * and populate any empty source/target mode sets.
      */
-    if (!ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        DXGK_CB(Adapter, DxgkDdiEnumVidPnCofuncModality) != NULL)
+    if (DxgkHotPlugWorkCoreCommitEnumeratesCofuncModality(!ForceDodPresentOnlyPath &&
+                                                              !SkipDodVidPnNegotiation &&
+                                                              DXGK_CB(Adapter, DxgkDdiEnumVidPnCofuncModality) != NULL,
+                                                          TopologyEmpty))
     {
         DXGKARG_ENUMVIDPNCOFUNCMODALITY EnumArgs;
         RtlZeroMemory(&EnumArgs, sizeof(EnumArgs));
@@ -3543,10 +3664,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
      * This is the answer that decides the mode set; a driver that still says
      * no cannot be handed timings.
      */
-    if ((!VidPnAccepted || FullMiniportNegotiatesModes) &&
-        !ForceDodPresentOnlyPath &&
-        !SkipDodVidPnNegotiation &&
-        DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL)
+    if (DxgkHotPlugWorkCoreCommitAsksSupport((!VidPnAccepted || FullMiniportNegotiatesModes) &&
+                                                 !ForceDodPresentOnlyPath &&
+                                                 !SkipDodVidPnNegotiation &&
+                                                 DXGK_CB(Adapter, DxgkDdiIsSupportedVidPn) != NULL,
+                                             TopologyEmpty))
     {
         Status = DxgkpAskMiniportIsVidPnSupported(Adapter, VidPn, &VidPnAccepted);
         if (!NT_SUCCESS(Status))
@@ -3944,6 +4066,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                           VisArgs.VidPnSourceId);
             VisibilityStatus = DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility)(Adapter->MiniportDeviceContext, &VisArgs);
             DxgkReleaseKmdCall(Adapter);
+            DXGKRNL_WARN("DIAG(multimon) adapter %p commit makes source %u visible %u -> 0x%08lX\n", Adapter,
+                         VisArgs.VidPnSourceId, VisArgs.Visible, VisibilityStatus);
             if (!NT_SUCCESS(VisibilityStatus))
             {
                 /* CommitVidPn already made the topology functional.  Visibility
@@ -5134,6 +5258,135 @@ DxgkpPointerControl(
 #define DXGKP_MONITOR_STATE_ACTIVE      0x00000001UL
 #define DXGKP_MONITOR_STATE_ATTACHED    0x00000002UL
 
+static NTSTATUS
+DxgkpSetSourceOnDesktop(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ BOOLEAN OnDesktop)
+{
+    DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
+    NTSTATUS Status = STATUS_DELETE_PENDING;
+    LONG SourceBit, Before;
+    BOOLEAN Rebuild;
+
+    PAGED_CODE();
+    if (Adapter == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    if (VidPnSourceId < 32 && VidPnSourceId < Adapter->NumberOfVideoPresentSources)
+    {
+        SourceBit = (LONG)(1UL << VidPnSourceId);
+        Before = OnDesktop ? InterlockedAnd(&Adapter->OffDesktopSourceMask, ~SourceBit)
+                           : InterlockedOr(&Adapter->OffDesktopSourceMask, SourceBit);
+        Rebuild = OnDesktop ? (Before & SourceBit) != 0 : ((Before & SourceBit) == 0 && Adapter->VidPnCommitted);
+        if (Rebuild && Adapter->VidPn != NULL &&
+            (DXGK_CB(Adapter, DxgkDdiCommitVidPn) != NULL || DXGK_CB_FULL(Adapter, DxgkDdiSetTimingsFromVidPn) != NULL))
+        {
+            if (!OnDesktop)
+                DxgkVidPnKeepOffDesktopModes(Adapter, VidPnSourceId);
+            Status = DxgkVidPnRebuildForHotPlug(Adapter);
+            if (OnDesktop)
+                DxgkVidPnForgetOffDesktopModes(Adapter);
+            DXGKRNL_WARN("DIAG(multimon) adapter %p source %u on desktop %u: paths rebuilt -> 0x%08lX\n", Adapter,
+                         VidPnSourceId, OnDesktop, Status);
+            if (NT_SUCCESS(Status))
+                return Status;
+        }
+    }
+    if (!DxgkHotPlugWorkCoreSetsSourceVisibility(Adapter->VidPnCommitted,
+                                                 VidPnSourceId < Adapter->NumberOfVideoPresentSources && VidPnSourceId < 32,
+                                                 DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL))
+    {
+        DXGKRNL_WARN("DIAG(multimon) adapter %p source %u on desktop %u skipped: committed %u sources %lu ddi %u\n", Adapter,
+                     VidPnSourceId, OnDesktop, Adapter->VidPnCommitted, Adapter->NumberOfVideoPresentSources,
+                     DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL);
+        return STATUS_SUCCESS;
+    }
+    if (!OnDesktop)
+        InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
+    if (!DxgkBeginKmdTransaction(Adapter))
+        return STATUS_DELETE_PENDING;
+    if (DxgkAcquireKmdCall(Adapter))
+    {
+        RtlZeroMemory(&Visibility, sizeof(Visibility));
+        Visibility.VidPnSourceId = VidPnSourceId;
+        Visibility.Visible = OnDesktop;
+        Status = DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility)(Adapter->MiniportDeviceContext, &Visibility);
+        DxgkReleaseKmdCall(Adapter);
+    }
+    DxgkEndKmdTransaction(Adapter);
+    DXGKRNL_WARN("DIAG(multimon) adapter %p source %u on desktop %u -> 0x%08lX\n", Adapter, VidPnSourceId, OnDesktop, Status);
+    return Status;
+}
+
+static BOOLEAN
+DxgkpSourceHasMonitor(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    D3DDDI_VIDEO_PRESENT_TARGET_ID UsedTargets[DXGKP_MAX_PATHS];
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID UsedTargetSources[DXGKP_MAX_PATHS];
+    BOOLEAN UsedSources[DXGKP_MAX_SOURCES];
+    BOOLEAN Driven = FALSE;
+    D3DKMDT_HVIDPN hVidPn;
+    PDXGKP_VIDPN VidPn;
+    PLIST_ENTRY Entry;
+    ULONG UsedTargetCount = 0;
+    ULONG FreeTargets = 0;
+    ULONG Rank = 0;
+    ULONG Index;
+    KIRQL OldIrql;
+    SIZE_T PathIndex;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+
+    if (VidPnSourceId >= Adapter->NumberOfVideoPresentSources || VidPnSourceId >= DXGKP_MAX_SOURCES)
+        return FALSE;
+    RtlZeroMemory(UsedSources, sizeof(UsedSources));
+    (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
+    hVidPn = Adapter->VidPnCommitted ? (D3DKMDT_HVIDPN)Adapter->VidPn : NULL;
+    if (hVidPn != NULL && !DxgkVidPnReference(hVidPn))
+        hVidPn = NULL;
+    KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
+    if (hVidPn != NULL)
+    {
+        VidPn = (PDXGKP_VIDPN)hVidPn;
+        for (PathIndex = 0; PathIndex < VidPn->NumPaths && UsedTargetCount < RTL_NUMBER_OF(UsedTargets); PathIndex++)
+        {
+            if (VidPn->Paths[PathIndex].VidPnSourceId < DXGKP_MAX_SOURCES)
+                UsedSources[VidPn->Paths[PathIndex].VidPnSourceId] = TRUE;
+            UsedTargetSources[UsedTargetCount] = VidPn->Paths[PathIndex].VidPnSourceId;
+            UsedTargets[UsedTargetCount++] = VidPn->Paths[PathIndex].VidPnTargetId;
+        }
+        DxgkVidPnDestroy(hVidPn);
+    }
+    for (Index = 0; Index < VidPnSourceId; Index++)
+    {
+        if (!UsedSources[Index])
+            Rank++;
+    }
+
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (!Child->Present || Child->Joined || !Child->Connected ||
+            Child->Descriptor.ChildDeviceType != TypeVideoOutput)
+        {
+            continue;
+        }
+        for (Index = 0; Index < UsedTargetCount && UsedTargets[Index] != Child->Descriptor.ChildUid; Index++)
+            ;
+        if (Index == UsedTargetCount)
+            FreeTargets++;
+        else if (UsedTargetSources[Index] == VidPnSourceId)
+            Driven = TRUE;
+    }
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    return Driven || (!UsedSources[VidPnSourceId] && Rank < FreeTargets);
+}
+
 /*
  * The monitors on the targets the GDI display's source drives in the
  * committed topology, as a pool array ended by a NULL pdo; each pdo is
@@ -5299,12 +5552,30 @@ DxgkpDisplayDispatch(
             }
             else
             {
-                Status = DxgkpUseAdapterInSession(Bridge, Adapter, SessionStatus);
+                Status = DxgkpUseAdapterInSession(&Bridge->UseSessionId, Adapter, SessionStatus);
                 if (NT_SUCCESS(Status))
                     BytesReturned = sizeof(VIDEO_DEVICE_SESSION_STATUS);
             }
             break;
         }
+
+        case IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR:
+            if (Irp->RequestorMode != KernelMode)
+            {
+                Status = STATUS_ACCESS_DENIED;
+            }
+            else if (Irp->AssociatedIrp.SystemBuffer == NULL ||
+                     Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(ULONG))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+            }
+            else
+            {
+                *(PULONG)Irp->AssociatedIrp.SystemBuffer = Adapter != NULL && DxgkpSourceHasMonitor(Adapter, 0);
+                BytesReturned = sizeof(ULONG);
+                Status = STATUS_SUCCESS;
+            }
+            break;
 
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
         {
@@ -5450,6 +5721,16 @@ DxgkpDisplayDispatch(
             Status = DxgkVidPnSetVideoMode(Adapter, D3DDDI_ID_ALL, Mode->RequestedMode);
             break;
         }
+
+        case IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP:
+            if (Irp->RequestorMode != KernelMode)
+                Status = STATUS_ACCESS_DENIED;
+            else if (Irp->AssociatedIrp.SystemBuffer == NULL ||
+                     Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG))
+                Status = STATUS_BUFFER_TOO_SMALL;
+            else
+                Status = DxgkpSetSourceOnDesktop(Adapter, 0, *(PULONG)Irp->AssociatedIrp.SystemBuffer != 0);
+            break;
 
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
         {
@@ -6203,6 +6484,23 @@ DxgkpReadMaxObjectNumber(VOID)
     return MaxObj;
 }
 
+/* DEVICEMAP\VIDEO entries and MaxObjectNumber change together under this leaf mutex */
+static KMUTEX g_DeviceMapMutex;
+
+static NTSTATUS
+DxgkpRaiseMaxObjectNumber(
+    _In_ ULONG DeviceNumber)
+{
+    ULONG MaxObjectNumber;
+
+    PAGED_CODE();
+    ASSERT(KeReadStateMutex(&g_DeviceMapMutex) == 0);
+    MaxObjectNumber = DxgkDeviceMapCoreMaxAfterPublish(DxgkpReadMaxObjectNumber(), DeviceNumber);
+    ASSERT(MaxObjectNumber >= DeviceNumber);
+    return RtlWriteRegistryValue(RTL_REGISTRY_DEVICEMAP, L"VIDEO", L"MaxObjectNumber", REG_DWORD,
+                                 &MaxObjectNumber, sizeof(MaxObjectNumber));
+}
+
 /*
  * Remove the DEVICEMAP entry owned by a display device that is going away.
  * This mirrors videoprt's lifetime rules and, in particular, prevents the
@@ -6220,19 +6518,24 @@ DxgkpRemoveDeviceMapEntry(
     RtlStringCchPrintfW(DeviceValueName,
                         RTL_NUMBER_OF(DeviceValueName),
                         L"\\Device\\Video%lu", DeviceNumber);
+    (VOID)KeWaitForSingleObject(&g_DeviceMapMutex, Executive, KernelMode, FALSE, NULL);
     (VOID)RtlDeleteRegistryValue(RTL_REGISTRY_DEVICEMAP,
                                  L"VIDEO",
                                  DeviceValueName);
 
     ExistingMax = DxgkpReadMaxObjectNumber();
     if (ExistingMax != DeviceNumber)
+    {
+        KeReleaseMutex(&g_DeviceMapMutex, FALSE);
         return;
+    }
 
     if (DeviceNumber == 0)
     {
         (VOID)RtlDeleteRegistryValue(RTL_REGISTRY_DEVICEMAP,
                                      L"VIDEO",
                                      L"MaxObjectNumber");
+        KeReleaseMutex(&g_DeviceMapMutex, FALSE);
         return;
     }
 
@@ -6243,6 +6546,7 @@ DxgkpRemoveDeviceMapEntry(
                                 REG_DWORD,
                                 &NewMax,
                                 sizeof(NewMax));
+    KeReleaseMutex(&g_DeviceMapMutex, FALSE);
 }
 
 static
@@ -6285,6 +6589,8 @@ typedef struct _DXGKP_SOURCE_DISPLAY
     D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId;
     ULONG DeviceNumber;
     BOOLEAN Published;
+    /* The session drawing on the display, under g_DisplayWin32kProcessLock */
+    ULONG UseSessionId;
     /* Guards every field below; held across each request */
     KMUTEX Mutex;
     PDXGKRNL_ADAPTER Adapter;
@@ -6301,6 +6607,7 @@ DxgkDisplayInitializeGlobals(VOID)
 {
     KeInitializeSpinLock(&g_DisplayBridgeLock);
     KeInitializeMutex(&g_SourceDisplayTableMutex, 0);
+    KeInitializeMutex(&g_DeviceMapMutex, 0);
 }
 
 static PDXGKP_SOURCE_DISPLAY
@@ -6472,6 +6779,35 @@ DxgkpSourceDisplayControl(
             return STATUS_SUCCESS;
         }
 
+        case IOCTL_VIDEO_USE_DEVICE_IN_SESSION:
+            if (RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (Buffer == NULL || InputLength < sizeof(VIDEO_DEVICE_SESSION_STATUS) ||
+                OutputLength < sizeof(VIDEO_DEVICE_SESSION_STATUS))
+            {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            Status = DxgkpUseAdapterInSession(&Display->UseSessionId, Adapter, (PVIDEO_DEVICE_SESSION_STATUS)Buffer);
+            if (NT_SUCCESS(Status))
+                *BytesReturned = sizeof(VIDEO_DEVICE_SESSION_STATUS);
+            return Status;
+
+        case IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR:
+            if (RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (Buffer == NULL || OutputLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            *(PULONG)Buffer = DxgkpSourceHasMonitor(Adapter, Display->VidPnSourceId);
+            *BytesReturned = sizeof(ULONG);
+            return STATUS_SUCCESS;
+
+        case IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP:
+            if (RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (Buffer == NULL || InputLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            return DxgkpSetSourceOnDesktop(Adapter, Display->VidPnSourceId, *(PULONG)Buffer != 0);
+
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
             if (Buffer == NULL || OutputLength < sizeof(PVOID))
                 return STATUS_BUFFER_TOO_SMALL;
@@ -6490,7 +6826,8 @@ DxgkpSourceDisplayControl(
                 return STATUS_BUFFER_TOO_SMALL;
             NumModes->ModeInformationLength = sizeof(VIDEO_MODE_INFORMATION);
             *BytesReturned = sizeof(*NumModes);
-            if (Live && NT_SUCCESS(DxgkVidPnQueryVideoModes(Adapter, Display->VidPnSourceId, NULL, 0, &NumModes->NumModes, FALSE)))
+            if ((Live || DxgkVidPnListsOffDesktopModes(Adapter, Display->VidPnSourceId)) &&
+                NT_SUCCESS(DxgkVidPnQueryVideoModes(Adapter, Display->VidPnSourceId, NULL, 0, &NumModes->NumModes, FALSE)))
                 return STATUS_SUCCESS;
             /* TODO: the source modes of a further source on an adapter whose mode list belongs to another source */
             NumModes->NumModes = Live ? 1 : 0;
@@ -6501,6 +6838,18 @@ DxgkpSourceDisplayControl(
         case IOCTL_VIDEO_QUERY_CURRENT_MODE:
             if (Buffer == NULL || OutputLength < sizeof(VIDEO_MODE_INFORMATION))
                 return STATUS_BUFFER_TOO_SMALL;
+            if (!Live && IoControlCode == IOCTL_VIDEO_QUERY_AVAIL_MODES &&
+                DxgkVidPnListsOffDesktopModes(Adapter, Display->VidPnSourceId))
+            {
+                ULONG ModeCount;
+                NTSTATUS QueryStatus;
+
+                QueryStatus = DxgkVidPnQueryVideoModes(Adapter, Display->VidPnSourceId, (PVIDEO_MODE_INFORMATION)Buffer,
+                                                       OutputLength / sizeof(VIDEO_MODE_INFORMATION), &ModeCount, FALSE);
+                if (NT_SUCCESS(QueryStatus))
+                    *BytesReturned = ModeCount * sizeof(VIDEO_MODE_INFORMATION);
+                return QueryStatus == STATUS_BUFFER_TOO_SMALL || NT_SUCCESS(QueryStatus) ? QueryStatus : STATUS_SUCCESS;
+            }
             if (!Live)
                 return IoControlCode == IOCTL_VIDEO_QUERY_AVAIL_MODES ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
             if (IoControlCode == IOCTL_VIDEO_QUERY_AVAIL_MODES)
@@ -6708,6 +7057,7 @@ DxgkpSourceDisplayCreateDevice(
     Display->Signature = DXGKP_SOURCE_DISPLAY_SIGNATURE;
     Display->VidPnSourceId = VidPnSourceId;
     Display->DeviceNumber = DeviceNumber;
+    Display->UseSessionId = MAXULONG;
     KeInitializeMutex(&Display->Mutex, 0);
     (*DeviceObject)->Flags |= DO_BUFFERED_IO;
     (*DeviceObject)->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -6869,7 +7219,6 @@ DxgkpSourceDisplayPublish(
     WCHAR DeviceValueName[24];
     WCHAR Description[128] = { 0 };
     ULONG DescriptionLength;
-    ULONG MaxObjectNumber;
     ULONG Disposition;
     HANDLE hDriverKey;
     NTSTATUS Status;
@@ -6917,17 +7266,12 @@ DxgkpSourceDisplayPublish(
         RtlStringCchCopyW(VideoKey, RTL_NUMBER_OF(VideoKey), DriverKey);
     }
     RtlStringCchPrintfW(DeviceValueName, RTL_NUMBER_OF(DeviceValueName), L"\\Device\\Video%lu", DeviceNumber);
+    (VOID)KeWaitForSingleObject(&g_DeviceMapMutex, Executive, KernelMode, FALSE, NULL);
     Status = RtlWriteRegistryValue(RTL_REGISTRY_DEVICEMAP, L"VIDEO", DeviceValueName, REG_SZ,
                                    VideoKey, (ULONG)((wcslen(VideoKey) + 1) * sizeof(WCHAR)));
-    if (!NT_SUCCESS(Status))
-        return Status;
-    MaxObjectNumber = DxgkpReadMaxObjectNumber();
-    if (MaxObjectNumber == (ULONG)-1 || MaxObjectNumber < DeviceNumber)
-    {
-        MaxObjectNumber = DeviceNumber;
-        Status = RtlWriteRegistryValue(RTL_REGISTRY_DEVICEMAP, L"VIDEO", L"MaxObjectNumber", REG_DWORD,
-                                       &MaxObjectNumber, sizeof(MaxObjectNumber));
-    }
+    if (NT_SUCCESS(Status))
+        Status = DxgkpRaiseMaxObjectNumber(DeviceNumber);
+    KeReleaseMutex(&g_DeviceMapMutex, FALSE);
     return Status;
 }
 
@@ -7002,6 +7346,8 @@ DxgkpSourceDisplayRegisterAll(
     PDXGKP_SOURCE_DISPLAY Display;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
     BOOLEAN HostsDesktop;
+    BOOLEAN Added = FALSE;
+    BOOLEAN WasPublished;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -7029,14 +7375,18 @@ DxgkpSourceDisplayRegisterAll(
         (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
         ASSERT(Display->Adapter == Adapter);
         ASSERT(Display->VidPnSourceId == SourceId);
-        Status = Display->Published ? STATUS_SUCCESS : DxgkpSourceDisplayPublish(Adapter, SourceId, Display->DeviceNumber);
+        WasPublished = Display->Published;
+        Status = WasPublished ? STATUS_SUCCESS : DxgkpSourceDisplayPublish(Adapter, SourceId, Display->DeviceNumber);
         Display->Published = NT_SUCCESS(Status);
+        Added = DxgkHotPlugWorkCoreDisplaysAdded(Added, WasPublished, Display->Published);
         KeReleaseMutex(&Display->Mutex, FALSE);
         if (!NT_SUCCESS(Status))
             DXGKRNL_WARN("DxgkpSourceDisplayRegisterAll: adapter %p source %u \\Device\\Video%lu not published 0x%08lX\n",
                          Adapter, SourceId, Display->DeviceNumber, Status);
     }
     KeReleaseMutex(&g_SourceDisplayTableMutex, FALSE);
+    if (Added)
+        DxgkNotifyDesktopDisplaysAdded();
 }
 
 static VOID
@@ -7124,6 +7474,53 @@ DxgkDisplayResolveVideoDevice(
                 *SourceId = Display->VidPnSourceId;
                 Status = STATUS_SUCCESS;
             }
+        }
+        KeReleaseMutex(&Display->Mutex, FALSE);
+    }
+    KeReleaseMutex(&g_SourceDisplayTableMutex, FALSE);
+    return Status;
+}
+
+NTSTATUS
+DxgkSourceDeviceEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size)
+{
+    RXGK_SOURCE_DEVICE_PACKET *Source = (RXGK_SOURCE_DEVICE_PACKET *)Packet;
+    PDXGKP_SOURCE_DISPLAY Display;
+    PDXGKP_DISPLAY_BRIDGE Bridge;
+    NTSTATUS Status = STATUS_NOT_FOUND;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    if (Packet == NULL || Size < sizeof(*Source) || Source->Size < sizeof(*Source))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Source->Version != RXGK_SOURCE_DEVICE_VERSION_1 || Source->VidPnSourceId >= Adapter->NumberOfVideoPresentSources)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Source->VidPnSourceId == 0)
+    {
+        Bridge = DxgkpAcquireDisplayBridge(Adapter);
+        if (Bridge != NULL)
+        {
+            Source->DeviceNumber = Bridge->DeviceNumber;
+            ExReleaseRundownProtection(&Bridge->Rundown);
+            return STATUS_SUCCESS;
+        }
+    }
+    (VOID)KeWaitForSingleObject(&g_SourceDisplayTableMutex, Executive, KernelMode, FALSE, NULL);
+    for (Index = 0; Status == STATUS_NOT_FOUND && Index < RTL_NUMBER_OF(g_SourceDisplayDevices); Index++)
+    {
+        if (g_SourceDisplayDevices[Index] == NULL)
+            continue;
+        Display = (PDXGKP_SOURCE_DISPLAY)g_SourceDisplayDevices[Index]->DeviceExtension;
+        (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
+        if (Display->Published && Display->Adapter == Adapter && Display->VidPnSourceId == Source->VidPnSourceId)
+        {
+            Source->DeviceNumber = Display->DeviceNumber;
+            Status = STATUS_SUCCESS;
         }
         KeReleaseMutex(&Display->Mutex, FALSE);
     }
@@ -7291,7 +7688,6 @@ DxgkDisplayRegister(
     HANDLE          hVideoMap = NULL;
     HANDLE          hDriverKey = NULL;
     ULONG           DeviceNumber;
-    ULONG           ExistingMax;
     ULONG           Disposition;
     BOOLEAN         Adopted = FALSE;
     BOOLEAN         DeviceMapEntryWritten = FALSE;
@@ -7318,8 +7714,6 @@ DxgkDisplayRegister(
         DXGKRNL_TRACE("DxgkDisplayRegister: already registered for this adapter\n");
         return STATUS_SUCCESS;
     }
-
-    ExistingMax = DxgkpReadMaxObjectNumber();
 
     KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
     Bridge = g_DisplayParkedBridge;
@@ -7510,29 +7904,18 @@ DxgkDisplayRegister(
             DXGKRNL_WARN("DxgkDisplayRegister: adapter %p has no video key 0x%08lX\n", Adapter, Status);
             RtlStringCchCopyW(VideoKeyBuf, RTL_NUMBER_OF(VideoKeyBuf), DriverKeyBuf);
         }
+        (VOID)KeWaitForSingleObject(&g_DeviceMapMutex, Executive, KernelMode, FALSE, NULL);
         Status = DxgkpRegWriteString(hVideoMap,
                                      DeviceValueName,
                                      VideoKeyBuf);
+        if (NT_SUCCESS(Status))
+        {
+            DeviceMapEntryWritten = TRUE;
+            Status = DxgkpRaiseMaxObjectNumber(DeviceNumber);
+        }
+        KeReleaseMutex(&g_DeviceMapMutex, FALSE);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
-        DeviceMapEntryWritten = TRUE;
-
-        /*
-         * Update MaxObjectNumber.  It must cover ALL registered devices:
-         * both any pre-existing videoprt devices AND our new device.
-         */
-        {
-            ULONG NewMax = DeviceNumber;
-            if (ExistingMax != (ULONG)-1 && ExistingMax > NewMax)
-                NewMax = ExistingMax;
-            Status = DxgkpRegWriteDword(hVideoMap,
-                                        L"MaxObjectNumber",
-                                        NewMax);
-            if (!NT_SUCCESS(Status))
-                goto Cleanup;
-            DXGKRNL_TRACE("DxgkDisplayRegister: MaxObjectNumber set to %lu\n",
-                          NewMax);
-        }
 
         DXGKRNL_TRACE("DxgkDisplayRegister: DEVICEMAP\\VIDEO\\%ls -> %ls\n",
                       DeviceValueName, VideoKeyBuf);
@@ -7555,7 +7938,7 @@ Cleanup:
         DxgkpDisplayEndDetach(Bridge);
         if (ExAcquireRundownProtection(&Bridge->Rundown))
         {
-            DxgkpDisplayRefreshWin32k(Bridge);
+            DxgkpDisplayRefreshWin32k(Bridge, TRUE);
             ExReleaseRundownProtection(&Bridge->Rundown);
         }
     }

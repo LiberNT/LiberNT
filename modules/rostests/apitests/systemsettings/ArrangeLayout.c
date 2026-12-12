@@ -1,0 +1,199 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Where the display arrangement picture draws displays and where a dragged display lands
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ */
+
+#include <apitest.h>
+
+#define WIN32_NO_STATUS
+#include <windows.h>
+#include "../../../../base/applications/systemsettings/arrange.h"
+
+#define SNAP 60
+
+typedef struct _PLACE_CASE
+{
+    PCSTR Name;
+    ULONG Count;
+    RECTL Before[3];
+    ULONG Index;
+    POINTL Drop;
+    BOOL Placed;
+    RECTL After[3];
+} PLACE_CASE;
+
+static void
+SetRectl(RECTL *Rect, LONG Left, LONG Top, LONG Width, LONG Height)
+{
+    Rect->left = Left;
+    Rect->top = Top;
+    Rect->right = Left + Width;
+    Rect->bottom = Top + Height;
+}
+
+static void
+TestFit(void)
+{
+    RECTL Displays[3], Tiles[3];
+    ARRANGE_FIT Fit;
+    LONG Width[2], Height[2];
+    ULONG i;
+
+    SetRectl(&Displays[0], 0, 0, 3840, 2160);
+    SetRectl(&Displays[1], 3840, 0, 1920, 1080);
+    ArrangeFit(Displays, 2, 600, 300, 10, &Fit);
+    for (i = 0; i < 2; i++)
+    {
+        ArrangeToPicture(&Fit, &Displays[i], &Tiles[i]);
+        Width[i] = Tiles[i].right - Tiles[i].left;
+        Height[i] = Tiles[i].bottom - Tiles[i].top;
+    }
+    ok(abs(Width[0] - 2 * Width[1]) <= 1 && abs(Height[0] - 2 * Height[1]) <= 1,
+       "a 3840x2160 display is drawn %ldx%ld next to %ldx%ld for 1920x1080, expected twice the size\n", Width[0],
+       Height[0], Width[1], Height[1]);
+    ok(Tiles[0].left == 10 && Tiles[1].right == 590 && Tiles[0].right == Tiles[1].left,
+       "the tiles span %ld-%ld and %ld-%ld, expected 10 to 590 and touching\n", Tiles[0].left, Tiles[0].right,
+       Tiles[1].left, Tiles[1].right);
+    ok(Tiles[0].top + Tiles[0].bottom == 300 || Tiles[0].top + Tiles[0].bottom == 299 || Tiles[0].top + Tiles[0].bottom == 301,
+       "the tiles span %ld-%ld vertically, expected centred in 300\n", Tiles[0].top, Tiles[0].bottom);
+    ok(ArrangeToDesktop(&Fit, 12) == 119, "12 picture pixels are %ld desktop pixels, expected 119\n",
+       ArrangeToDesktop(&Fit, 12));
+    ok(ArrangeHitTest(&Fit, Displays, 2, -1, (Tiles[0].left + Tiles[0].right) / 2, (Tiles[0].top + Tiles[0].bottom) / 2) == 0,
+       "the middle of tile 1 is not display 1\n");
+    ok(ArrangeHitTest(&Fit, Displays, 2, -1, (Tiles[1].left + Tiles[1].right) / 2, (Tiles[1].top + Tiles[1].bottom) / 2) == 1,
+       "the middle of tile 2 is not display 2\n");
+    ok(ArrangeHitTest(&Fit, Displays, 2, 0, 5, 5) == -1, "the margin hits a display\n");
+    ok(ArrangeHitTest(&Fit, Displays, 2, 0, Tiles[1].left, Tiles[1].top + 1) == 1,
+       "the shared edge belongs to display %ld, expected the display right of it\n",
+       ArrangeHitTest(&Fit, Displays, 2, 0, Tiles[1].left, Tiles[1].top + 1));
+    ok(ArrangeHitTest(&Fit, Displays, 2, 1, Tiles[1].left, Tiles[1].bottom + 1) == -1,
+       "the empty corner below display 2 hits a display\n");
+
+    SetRectl(&Displays[0], 0, 0, 1080, 1920);
+    SetRectl(&Displays[1], 1080, 0, 1920, 1080);
+    ArrangeFit(Displays, 2, 300, 300, 0, &Fit);
+    ArrangeToPicture(&Fit, &Displays[0], &Tiles[0]);
+    ArrangeToPicture(&Fit, &Displays[1], &Tiles[1]);
+    ok(Tiles[0].right - Tiles[0].left == Tiles[1].bottom - Tiles[1].top &&
+       Tiles[0].bottom - Tiles[0].top == Tiles[1].right - Tiles[1].left,
+       "a portrait display is drawn %ldx%ld next to %ldx%ld for the same display in landscape\n",
+       Tiles[0].right - Tiles[0].left, Tiles[0].bottom - Tiles[0].top, Tiles[1].right - Tiles[1].left,
+       Tiles[1].bottom - Tiles[1].top);
+
+    SetRectl(&Displays[0], 0, 0, 1920, 1080);
+    SetRectl(&Displays[1], -1280, 280, 1280, 800);
+    SetRectl(&Displays[2], 0, -2160, 3840, 2160);
+    ArrangeFit(Displays, 3, 400, 250, 12, &Fit);
+    for (i = 0; i < 3; i++)
+    {
+        ArrangeToPicture(&Fit, &Displays[i], &Tiles[i]);
+        ok(Tiles[i].left >= 12 && Tiles[i].top >= 12 && Tiles[i].right <= 388 && Tiles[i].bottom <= 238,
+           "display %lu is drawn at (%ld,%ld)-(%ld,%ld), outside the 400x250 picture's margin\n", i + 1, Tiles[i].left,
+           Tiles[i].top, Tiles[i].right, Tiles[i].bottom);
+    }
+}
+
+static void
+TestPlace(void)
+{
+    static const PLACE_CASE Cases[] =
+    {
+        { "right, offset", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, { 2000, 300 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1920, 300, 3840, 1380 } } },
+        { "right, top lined up", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, { 2000, 40 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } } },
+        { "above, offset", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, { 500, -1200 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 500, -1080, 2420, 0 } } },
+        { "below, right edge lined up", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 800 } }, 1, { 700, 1150 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 640, 1080, 1920, 1880 } } },
+        { "left, bottom lined up", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 800 } }, 1, { -1400, 300 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { -1280, 280, 0, 1080 } } },
+        { "corner only", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, { 1950, 1100 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1920, 1020, 3840, 2100 } } },
+        { "dropped on the main display", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, { 500, 300 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 500, 1080, 2420, 2160 } } },
+        { "main display dragged right", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 0, { 3900, 0 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { -1920, 0, 0, 1080 } } },
+        { "middle of three moved above the first", 3,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 }, { 3840, 0, 5760, 1080 } }, 1, { 0, -1100 }, TRUE,
+          { { 0, 0, 1920, 1080 }, { 0, -1080, 1920, 0 }, { 1920, 0, 3840, 1080 } } },
+        { "duplicated display", 2, { { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 } }, 1, { 2000, 0 }, FALSE,
+          { { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 } } },
+    };
+    RECTL Displays[3];
+    ULONG Index, i;
+    BOOL Placed;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        const PLACE_CASE *Case = &Cases[Index];
+
+        memcpy(Displays, Case->Before, sizeof(Displays));
+        Placed = ArrangePlace(Displays, Case->Count, Case->Index, 0, Case->Drop.x, Case->Drop.y, SNAP);
+        ok(Placed == Case->Placed, "%s: ArrangePlace returned %d\n", Case->Name, Placed);
+        for (i = 0; i < Case->Count; i++)
+        {
+            ok(Displays[i].left == Case->After[i].left && Displays[i].top == Case->After[i].top &&
+               Displays[i].right == Case->After[i].right && Displays[i].bottom == Case->After[i].bottom,
+               "%s: display %lu is at (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", Case->Name, i + 1,
+               Displays[i].left, Displays[i].top, Displays[i].right, Displays[i].bottom, Case->After[i].left,
+               Case->After[i].top, Case->After[i].right, Case->After[i].bottom);
+        }
+        ok(MultiLayoutValid(Displays, Case->Count), "%s: the layout is not valid\n", Case->Name);
+    }
+}
+
+static void
+TestNudge(void)
+{
+    static const struct
+    {
+        PCSTR Name;
+        RECTL Before[2];
+        ULONG Index;
+        LONG StepX, StepY;
+        BOOL Moved;
+        RECTL After[2];
+    } Cases[] =
+    {
+        { "down along the edge", { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, 0, 1, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1920, 120, 3840, 1200 } } },
+        { "up along the edge", { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, 0, -1, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1920, -120, 3840, 960 } } },
+        { "down round the corner", { { 0, 0, 1920, 1080 }, { 1920, 1020, 3840, 2100 } }, 1, 0, 1, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1860, 1080, 3780, 2160 } } },
+        { "away from the main display", { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, 1, 0, FALSE,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } } },
+        { "main display down", { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 0, 0, 1, TRUE,
+          { { 0, 0, 1920, 1080 }, { 1920, -120, 3840, 960 } } },
+        { "both arrows", { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 1, 1, 1, FALSE,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } } },
+    };
+    RECTL Displays[2];
+    ULONG Index, i;
+    BOOL Moved;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        memcpy(Displays, Cases[Index].Before, sizeof(Displays));
+        Moved = ArrangeNudge(Displays, 2, Cases[Index].Index, 0, Cases[Index].StepX, Cases[Index].StepY, SNAP);
+        ok(Moved == Cases[Index].Moved, "%s: ArrangeNudge returned %d\n", Cases[Index].Name, Moved);
+        for (i = 0; i < 2; i++)
+        {
+            ok(Displays[i].left == Cases[Index].After[i].left && Displays[i].top == Cases[Index].After[i].top &&
+               Displays[i].right == Cases[Index].After[i].right && Displays[i].bottom == Cases[Index].After[i].bottom,
+               "%s: display %lu is at (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", Cases[Index].Name, i + 1,
+               Displays[i].left, Displays[i].top, Displays[i].right, Displays[i].bottom, Cases[Index].After[i].left,
+               Cases[Index].After[i].top, Cases[Index].After[i].right, Cases[Index].After[i].bottom);
+        }
+    }
+}
+
+START_TEST(ArrangeLayout)
+{
+    TestFit();
+    TestPlace();
+    TestNudge();
+}

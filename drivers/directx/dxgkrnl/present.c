@@ -6558,6 +6558,24 @@ DxgkpCheckPresentAdmission(
     return STATUS_SUCCESS;
 }
 
+/* DIAG(multimon): temporary, remove with the iGPU delete-pending present fix */
+static VOID
+DxgkpDiagQueueStop(
+    _In_ ULONG Line,
+    _In_ NTSTATUS Status,
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    static volatile LONG Count;
+
+    if (Status != STATUS_DELETE_PENDING || InterlockedIncrement(&Count) > 32)
+        return;
+    DXGKRNL_WARN("DIAG queue stop line %lu luid %lx state %d present-stopping %ld dma-stopping %ld dod %u\n",
+                 Line, Adapter->AdapterLuid.LowPart, (INT)Adapter->State,
+                 InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0),
+                 InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0),
+                 (UINT)Adapter->MiniportContext->IsDisplayOnlyDriver);
+}
+
 /* ========================================================================
  * DxgkpQueuePresent
  *
@@ -6616,12 +6634,14 @@ DxgkpQueuePresent(
 
     if (!DxgkpAcquirePresentQueues(Adapter))
     {
+        DxgkpDiagQueueStop(__LINE__, STATUS_DELETE_PENDING, Adapter); /* DIAG(multimon) */
         DxgkpReleasePresentEntry(Entry);
         return STATUS_DELETE_PENDING;
     }
 
     if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
     {
+        DxgkpDiagQueueStop(__LINE__, STATUS_DELETE_PENDING, Adapter); /* DIAG(multimon) */
         DxgkpReleasePresentQueues(Adapter);
         DxgkpReleasePresentEntry(Entry);
         return STATUS_DELETE_PENDING;
@@ -6696,6 +6716,7 @@ DxgkpQueuePresent(
         *OutPresentId = Entry->PresentId;
 
         Status = DxgkpExecuteDodPresent(Adapter, Entry);
+        DxgkpDiagQueueStop(__LINE__, Status, Adapter); /* DIAG(multimon) */
         Status = DxgkpCompleteRedirectedBltPresent(Entry, Status);
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         DxgkpReleasePresentEntry(Entry);
@@ -6879,6 +6900,7 @@ DxgkpQueuePresent(
     return STATUS_SUCCESS;
 
 RejectPresent:
+    DxgkpDiagQueueStop(__LINE__, Status, Adapter); /* DIAG(multimon) */
     DxgkDeviceWorkDestroy(DeviceWork);
     DxgkpReleasePresentEntry(Entry);
     DxgkpReleasePresentQueues(Adapter);

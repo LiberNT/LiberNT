@@ -20,6 +20,9 @@ extern void func_destroy_frames(void);
 extern void func_event_poll(void);
 extern void func_fallback_visibility(void);
 extern void func_gpu_prepare(void);
+extern void func_canvas(void);
+extern void func_gpu_layout(void);
+extern void func_gpu_output(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_motion_cost(void);
@@ -46,6 +49,9 @@ const struct test winetest_testlist[] =
     { "event_poll", func_event_poll },
     { "fallback_visibility", func_fallback_visibility },
     { "gpu_prepare", func_gpu_prepare },
+    { "canvas", func_canvas },
+    { "gpu_layout", func_gpu_layout },
+    { "gpu_output", func_gpu_output },
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },
     { "motion_cost", func_motion_cost },

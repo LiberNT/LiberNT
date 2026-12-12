@@ -2369,6 +2369,7 @@ DxgkpEnumAdapters2(
     _Inout_ D3DKMT_ENUMADAPTERS2 *pEnumAdapters2,
     _In_ KPROCESSOR_MODE EmbeddedBufferMode)
 {
+    NTSTATUS HandleStatus; /* DIAG(multimon) */
     PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
     D3DKMT_ADAPTERINFO Adapters[DXGKP_MAX_ADAPTERS];
     D3DKMT_ADAPTERINFO *UserAdapters;
@@ -2443,14 +2444,15 @@ DxgkpEnumAdapters2(
         if (Adapter->State != DxgkAdapterStateStarted)
             continue;
 
-        Adapters[Started].hAdapter = DxgkpCreateAdapterHandle(Adapter);
+        HandleStatus = DxgkCreateAdapterHandle(Adapter, PsGetCurrentProcess(), &Adapters[Started].hAdapter); /* DIAG(multimon) */
         if (Adapters[Started].hAdapter == 0)
         {
             DXGKRNL_WARN("DxgkEnumAdapters2: skipping adapter %p (LUID={%ld,%lu}): "
-                         "no process handle\n",
+                         "no process handle, 0x%08lX for %s\n",
                          Adapter,
                          Adapter->AdapterLuid.HighPart,
-                         Adapter->AdapterLuid.LowPart);
+                         Adapter->AdapterLuid.LowPart,
+                         HandleStatus, PsGetProcessImageFileName(PsGetCurrentProcess())); /* DIAG(multimon) */
             Skipped++;
             continue;
         }
@@ -6601,12 +6603,24 @@ DxgkpEscapeCaptured(
 
     /* The advanced colour state and the target of an output are dxgkrnl's
      * own; they never reach the miniport. */
-    if ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR ||
-        (UINT)pEscape->Type == RXGK_ESCAPE_TARGET_INFO)
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR)
     {
-        Status = ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR) ?
-            DxgkAdvancedColorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize) :
-            DxgkTargetInfoEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        Status = DxgkAdvancedColorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_INFO)
+    {
+        Status = DxgkTargetInfoEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_ENUM)
+    {
+        Status = DxgkTargetEnumEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_SOURCE_DEVICE)
+    {
+        Status = DxgkSourceDeviceEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
         goto Cleanup;
     }
 

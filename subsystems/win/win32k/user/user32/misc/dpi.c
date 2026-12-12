@@ -63,7 +63,13 @@ UINT WINAPI User32GetSystemDpi(VOID);
 DWORD_PTR APIENTRY
 NtUserCallHwnd(HWND hWnd, DWORD Routine);
 
+DWORD_PTR APIENTRY
+NtUserCallTwoParam(DWORD_PTR Param1, DWORD_PTR Param2, DWORD Routine);
+
 #define HWND_ROUTINE_ROS_ENABLENCDPISCALING 0x1010
+#define TWOPARAM_ROUTINE_ROS_GETMONITORDPI 0x1011
+#define TWOPARAM_ROUTINE_ROS_SETMONITORDPI 0x1012
+#define HWND_ROUTINE_ROS_GETWINDOWDPI 0x1013
 
 static volatile LONG DpiCacheContextSlot = TLS_OUT_OF_INDEXES;
 static volatile LONG DpiCacheGenerationSlot = TLS_OUT_OF_INDEXES;
@@ -489,6 +495,9 @@ GetDpiForWindow(
         return USER_DEFAULT_SCREEN_DPI;
     }
 
+    if (GetAwarenessFromDpiAwarenessContext(Context) == DPI_AWARENESS_PER_MONITOR_AWARE)
+        return (UINT)NtUserCallHwnd(hWnd, HWND_ROUTINE_ROS_GETWINDOWDPI);
+
     return GetRawSystemDpi();
 }
 
@@ -591,14 +600,31 @@ GetDpiForMonitorInternal(_In_ HMONITOR Monitor, _In_ UINT Type, _Out_ UINT *DpiX
         return FALSE;
     }
 
-    /*
-     * ReactOS currently has one logical DPI for the desktop. Raw and angular
-     * monitor DPI require EDID physical dimensions, which GOP does not expose.
-     */
-    Dpi = User32IsDpiVirtualThread() ? USER_DEFAULT_SCREEN_DPI : GetRawSystemDpi();
+    /* TODO: raw and angular DPI from the monitor's EDID size; they report the scaled DPI meanwhile */
+    switch (GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()))
+    {
+        case DPI_AWARENESS_UNAWARE:
+            Dpi = User32IsDpiVirtualThread() ? USER_DEFAULT_SCREEN_DPI : GetRawSystemDpi();
+            break;
+        case DPI_AWARENESS_PER_MONITOR_AWARE:
+            Dpi = (UINT)NtUserCallTwoParam((DWORD_PTR)Monitor, 0, TWOPARAM_ROUTINE_ROS_GETMONITORDPI);
+            if (Dpi == 0)
+                Dpi = GetRawSystemDpi();
+            break;
+        default:
+            Dpi = GetRawSystemDpi();
+            break;
+    }
     *DpiX = Dpi;
     *DpiY = Dpi;
     return TRUE;
+}
+
+BOOL
+WINAPI
+LiberSetDpiForMonitor(_In_ HMONITOR Monitor, _In_ UINT Dpi)
+{
+    return (BOOL)NtUserCallTwoParam((DWORD_PTR)Monitor, Dpi, TWOPARAM_ROUTINE_ROS_SETMONITORDPI);
 }
 
 static INT

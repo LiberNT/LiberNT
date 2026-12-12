@@ -38,6 +38,8 @@ typedef struct _MULTIDEV
     BOOL bAsyncMove;
 } MULTIDEV, *PMULTIDEV;
 
+static MDEVOBJ gmdevNoDisplays;
+
 static ULONG
 MultiBitsPerPixel(
     _In_ ULONG iBitmapFormat)
@@ -88,6 +90,7 @@ PPDEVOBJ
 MultiPrimaryDisplay(
     _In_ PMDEVOBJ pmdev)
 {
+    PPDEVOBJ ppdevOrigin = NULL;
     RECTL rcl;
     ULONG i;
 
@@ -95,10 +98,16 @@ MultiPrimaryDisplay(
     for (i = 0; i < pmdev->cDev; i++)
     {
         MultiDisplayRect(pmdev->dev[i].ppdev, &rcl);
-        if (rcl.left == 0 && rcl.top == 0)
+        if (rcl.left != 0 || rcl.top != 0)
+            continue;
+        /* Of displays duplicated at the origin, the main one stays main */
+        if (pmdev->dev[i].ppdev->pGraphicsDevice != NULL &&
+            (pmdev->dev[i].ppdev->pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
             return pmdev->dev[i].ppdev;
+        if (ppdevOrigin == NULL)
+            ppdevOrigin = pmdev->dev[i].ppdev;
     }
-    return pmdev->dev[0].ppdev;
+    return ppdevOrigin != NULL ? ppdevOrigin : pmdev->dev[0].ppdev;
 }
 
 DHPDEV
@@ -290,6 +299,19 @@ MultiEnableSurface(
     }
     pmultidev->hsurf = hsurf;
     return pmultidev->hsurf;
+}
+
+VOID
+NTAPI
+MultiDetachDisplays(
+    _In_ DHPDEV dhpdev)
+{
+    PMULTIDEV pmultidev = (PMULTIDEV)dhpdev;
+
+    ASSERT(pmultidev->pmdev->cDev > 1);
+    MultiReleaseDisplaySurfaces(pmultidev);
+    InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)MAXULONG);
+    pmultidev->pmdev = &gmdevNoDisplays;
 }
 
 VOID
@@ -903,6 +925,8 @@ MultiEscape(
         return MultiEscapeDisplays(pmultidev, iEsc, cjIn, pvIn, cjOut, pvOut);
 
     /* The compositor's other channels belong to the primary display's driver */
+    if (pmultidev->pmdev->cDev == 0)
+        return 0;
     ppdevPrimary = MultiPrimaryDisplay(pmultidev->pmdev);
     if (ppdevPrimary->DriverFunctions.Escape == NULL)
         return 0;

@@ -12,6 +12,7 @@ DBG_DEFAULT_CHANNEL(UserMonitor);
 
 #define NDEBUG
 #include <debug.h>
+#include "multiwork.h"
 
 /* GLOBALS *******************************************************************/
 
@@ -128,6 +129,93 @@ UserGetMonitorFromHDev(HDEV hDev)
     return pMonitor;
 }
 
+#define MONITOR_DPI_KEY L"Control Panel\\Desktop\\PerMonitorSettings"
+
+static BOOL
+IntGetMonitorDpiKey(
+    _In_ PMONITOR pMonitor,
+    _Out_writes_(cchKey) PWSTR pwszKey,
+    _In_ SIZE_T cchKey)
+{
+    PPDEVOBJ ppdev = (PPDEVOBJ)pMonitor->hDev;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    VIDEO_MONITOR_DEVICE MonitorDevice;
+    WCHAR awcHardwareId[64];
+    PCWSTR pwszDisplay, pwszModel = L"Default_Monitor";
+    ULONG cbHardwareId = 0;
+
+    if (ppdev == NULL || ppdev->pGraphicsDevice == NULL)
+        return FALSE;
+    pGraphicsDevice = ppdev->pGraphicsDevice;
+    pwszDisplay = pGraphicsDevice->szWinDeviceName;
+    if (wcsncmp(pwszDisplay, L"\\\\.\\", 4) == 0)
+        pwszDisplay += 4;
+    RtlZeroMemory(awcHardwareId, sizeof(awcHardwareId));
+    if (EngpReferenceMonitorDevice(pGraphicsDevice, 0, &MonitorDevice))
+    {
+        if (NT_SUCCESS(IoGetDeviceProperty(MonitorDevice.pdo, DevicePropertyHardwareID, sizeof(awcHardwareId) - sizeof(WCHAR),
+                                           awcHardwareId, &cbHardwareId)) &&
+            awcHardwareId[0] != UNICODE_NULL)
+        {
+            pwszModel = wcschr(awcHardwareId, L'\\') != NULL ? wcschr(awcHardwareId, L'\\') + 1 : awcHardwareId;
+        }
+        ObDereferenceObject(MonitorDevice.pdo);
+    }
+    /* TODO: tell identical monitors on one output apart by their EDID serial number */
+    return NT_SUCCESS(RtlStringCchPrintfW(pwszKey, cchKey, L"%ws_%ws", pwszModel, pwszDisplay));
+}
+
+static VOID
+IntLoadMonitorDpi(
+    _Inout_ PMONITOR pMonitor)
+{
+    WCHAR awcKey[160];
+    DWORD dwDpi;
+
+    pMonitor->Dpi = UserGetSystemDpi();
+    if (IntGetMonitorDpiKey(pMonitor, awcKey, RTL_NUMBER_OF(awcKey)) &&
+        RegReadUserSetting(MONITOR_DPI_KEY, awcKey, REG_DWORD, &dwDpi, sizeof(dwDpi)) &&
+        dwDpi >= USER_SYSTEM_DPI_MIN && dwDpi <= USER_SYSTEM_DPI_MAX)
+    {
+        pMonitor->Dpi = dwDpi;
+    }
+    ASSERT(pMonitor->Dpi >= USER_SYSTEM_DPI_MIN && pMonitor->Dpi <= USER_SYSTEM_DPI_MAX);
+}
+
+VOID
+NTAPI
+UserLoadMonitorDpis(VOID)
+{
+    PMONITOR pMonitor;
+
+    for (pMonitor = gMonitorList; pMonitor != NULL; pMonitor = pMonitor->pMonitorNext)
+        IntLoadMonitorDpi(pMonitor);
+}
+
+BOOL
+NTAPI
+UserSetMonitorDpi(
+    _Inout_ PMONITOR pMonitor,
+    _In_ UINT Dpi)
+{
+    WCHAR awcKey[160];
+    DWORD dwDpi = Dpi;
+
+    if (Dpi < USER_SYSTEM_DPI_MIN || Dpi > USER_SYSTEM_DPI_MAX)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IntGetMonitorDpiKey(pMonitor, awcKey, RTL_NUMBER_OF(awcKey)) ||
+        !RegWriteUserSetting(MONITOR_DPI_KEY, awcKey, REG_DWORD, &dwDpi, sizeof(dwDpi)))
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    pMonitor->Dpi = Dpi;
+    return TRUE;
+}
+
 /* UserAttachMonitor
  *
  * Creates a new MONITOR and appends it to the list of monitors.
@@ -175,6 +263,7 @@ UserAttachMonitor(IN HDEV hDev)
     }
 
     UserUpdateMonitorSize(hDev);
+    IntLoadMonitorDpi(pMonitor);
 
     return STATUS_SUCCESS;
 }
@@ -239,6 +328,23 @@ UserSetMonitorDevice(IN HDEV hDevOld, IN HDEV hDevNew)
         }
     }
     return STATUS_INVALID_PARAMETER;
+}
+
+VOID NTAPI
+UserSetPrimaryMonitor(IN HDEV hDev)
+{
+    PMONITOR pMonitor;
+    ULONG cPrimary = 0;
+
+    if (UserGetMonitorFromHDev(hDev) == NULL)
+        return;
+    for (pMonitor = gMonitorList; pMonitor != NULL; pMonitor = pMonitor->pMonitorNext)
+    {
+        pMonitor->IsPrimary = pMonitor->hDev == hDev;
+        if (pMonitor->IsPrimary)
+            cPrimary++;
+    }
+    ASSERT(cPrimary == 1);
 }
 
 /* UserUpdateMonitorSize
@@ -344,6 +450,62 @@ UserGetMonitorRects(
         cMonitors++;
     }
     return cMonitors;
+}
+
+UINT
+NTAPI
+UserGetMonitorWorkRects(
+    _Out_writes_(cMax) PRECT prcMonitor,
+    _Out_writes_(cMax) PRECT prcWork,
+    _In_ UINT cMax)
+{
+    PMONITOR pMonitor;
+    UINT cMonitors = 0;
+
+    for (pMonitor = gMonitorList; pMonitor != NULL && cMonitors < cMax; pMonitor = pMonitor->pMonitorNext)
+    {
+        prcMonitor[cMonitors] = pMonitor->rcMonitor;
+        prcWork[cMonitors] = pMonitor->rcWork;
+        cMonitors++;
+    }
+    return cMonitors;
+}
+
+BOOL
+NTAPI
+UserGetSnapWorkArea(
+    _In_ POINT pt,
+    _In_ LONG Slack,
+    _Out_ PRECT prcWork)
+{
+    RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+
+    return MultiWorkSnapArea(Monitors, Work, UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS), pt, Slack,
+                             prcWork);
+}
+
+PMONITOR
+NTAPI
+UserMonitorFromDevice(
+    _In_opt_ PCWSTR Device,
+    _In_ const RECT *prcWindow)
+{
+    PMONITOR Monitor, Monitors[MULTI_WORK_MAX_MONITORS];
+    RECT Rects[MULTI_WORK_MAX_MONITORS];
+    const WCHAR *Names[MULTI_WORK_MAX_MONITORS];
+    PPDEVOBJ ppdev;
+    ULONG Count = 0, Index;
+
+    for (Monitor = gMonitorList; Monitor != NULL && Count < MULTI_WORK_MAX_MONITORS; Monitor = Monitor->pMonitorNext)
+    {
+        ppdev = (PPDEVOBJ)Monitor->hDev;
+        Monitors[Count] = Monitor;
+        Rects[Count] = Monitor->rcMonitor;
+        Names[Count] = (ppdev != NULL && ppdev->pGraphicsDevice != NULL) ? ppdev->pGraphicsDevice->szWinDeviceName : NULL;
+        Count++;
+    }
+    Index = MultiWorkPickMonitor(Rects, Names, Count, prcWindow, Device);
+    return (Index < Count) ? Monitors[Index] : UserGetPrimaryMonitor();
 }
 
 /* IntGetMonitorsFromRect
@@ -481,6 +643,7 @@ IntGetMonitorFromRect(
     _In_ DWORD dwFlags)
 {
     ULONG cMonitors, LargestArea = 0, i;
+    BOOL bLargestPrimary = FALSE;
     PRECTL prcMonitorList = NULL;
     HMONITOR *phMonitorList = NULL;
     HMONITOR hMonitor = NULL;
@@ -519,15 +682,19 @@ IntGetMonitorFromRect(
     /* Get intersecting monitors again but now with rectangle list */
     cMonitors = IntGetMonitorsFromRect(pRect, phMonitorList, prcMonitorList, cMonitors, 0);
 
-    /* Find largest intersection */
+    /* Find largest intersection; displays duplicated over it leave it to the main one */
     for (i = 0; i < cMonitors; i++)
     {
         ULONG Area = (prcMonitorList[i].right - prcMonitorList[i].left) *
                      (prcMonitorList[i].bottom - prcMonitorList[i].top);
-        if (Area >= LargestArea)
+        PMONITOR pMonitor = UserGetMonitorObject(phMonitorList[i]);
+
+        ASSERT(pMonitor != NULL);
+        if (hMonitor == NULL || Area > LargestArea || (Area == LargestArea && !bLargestPrimary))
         {
             hMonitor = phMonitorList[i];
             LargestArea = Area;
+            bLargestPrimary = pMonitor != NULL && pMonitor->IsPrimary;
         }
     }
 
@@ -583,8 +750,7 @@ UserMonitorFromPoint(
     rc.top = pt.y;
     rc.bottom = (LONG)((ULONG)pt.y + 1);
 
-    /* Find intersecting monitor */
-    IntGetMonitorsFromRect(&rc, &hMonitor, NULL, 1, dwFlags);
+    hMonitor = IntGetMonitorFromRect(&rc, dwFlags);
 
     return UserGetMonitorObject(hMonitor);
 }
@@ -887,10 +1053,7 @@ NtUserMonitorFromPoint(
     rc.bottom = (LONG)((ULONG)pt.y + 1);
 
     UserEnterShared();
-
-    /* Find intersecting monitor */
-    IntGetMonitorsFromRect(&rc, &hMonitor, NULL, 1, dwFlags);
-
+    hMonitor = IntGetMonitorFromRect(&rc, dwFlags);
     UserLeave();
     return hMonitor;
 }

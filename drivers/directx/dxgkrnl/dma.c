@@ -17,6 +17,7 @@
 
 #include "dxgkrnl_private.h"
 #include "present.h"
+#include "present_contract_core.h"
 #include "vidmm.h"
 #include "vidpn.h"
 #include "vidsch.h"
@@ -1166,6 +1167,31 @@ DxgkpAdmitPresentOverlays(
     return Status;
 }
 
+/* DIAG(multimon): temporary, remove with the 3090 occluded-present fix */
+static VOID
+DxgkpDiagPresent(
+    _In_ ULONG Line,
+    _In_ NTSTATUS Status,
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const D3DKMT_PRESENT *Present,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry)
+{
+    static volatile LONG Count;
+    LONG Seen;
+
+    if (NT_SUCCESS(Status) || Status == STATUS_DEVICE_BUSY)
+        return;
+    Seen = InterlockedIncrement(&Count);
+    if (Seen > 48 && (Seen & 255) != 0)
+        return;
+    DXGKRNL_WARN("DIAG present #%ld line %lu status 0x%08lX luid %lx src %u req %u restrict %u flip %u blt %u "
+                 "hwnd %p dst %x gen %I64u headless %u committed %u\n",
+                 Seen, Line, Status, Adapter != NULL ? Adapter->AdapterLuid.LowPart : 0, Entry->VidPnSourceId,
+                 Present->VidPnSourceId, Present->Flags.RestrictVidPnSource, Present->Flags.Flip, Present->Flags.Blt,
+                 Present->hWindow, Present->hDestination, Entry->CompositorGeneration,
+                 Entry->SharedSurface.HeadlessDesktop, Entry->SharedSurface.VidPnCommitted);
+}
+
 static NTSTATUS
 DxgkpPresentCrossAdapterCompositor(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1383,6 +1409,7 @@ DxgkpPresent(
     if (pPresent->Flags.Flip && Entry.CompositorGeneration != 0 &&
         DxgkVidPnCompositorOccluded(Adapter, Device, Entry.VidPnSourceId))
     {
+        DxgkpDiagPresent(__LINE__, STATUS_GRAPHICS_PRESENT_OCCLUDED, Adapter, pPresent, &Entry);
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     }
@@ -1612,6 +1639,7 @@ DxgkpPresent(
             Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
             if (CrossHandled)
             {
+                DxgkpDiagPresent(__LINE__, Status, Adapter, pPresent, &Entry);
                 DxgkpReleasePresentEntry(&Entry);
                 return Status;
             }
@@ -1619,6 +1647,7 @@ DxgkpPresent(
         Status = DxgkQueryWindowPresentState(Entry.Window);
         if (!NT_SUCCESS(Status))
         {
+            DxgkpDiagPresent(__LINE__, Status, Adapter, pPresent, &Entry);
             DxgkpReleasePresentEntry(&Entry);
             return Status;
         }
@@ -1629,6 +1658,7 @@ DxgkpPresent(
             Status = DxgkpResolveWindowBltDestination(Adapter, Device, pPresent, &Entry, &WindowTarget);
             if (!NT_SUCCESS(Status))
             {
+                DxgkpDiagPresent(__LINE__, Status, Adapter, pPresent, &Entry);
                 DxgkpReleasePresentEntry(&Entry);
                 /* TODO: present into a window whose composition surface lives on another adapter */
                 if (Status == STATUS_DEVICE_NOT_READY || Status == STATUS_NOT_SUPPORTED ||
@@ -1744,6 +1774,7 @@ DxgkpPresent(
     }
     if (WindowTargetIssued && !Entry.RedirectedBltPresentAdmitted)
     {
+        DxgkpDiagPresent(__LINE__, STATUS_GRAPHICS_PRESENT_OCCLUDED, Adapter, pPresent, &Entry);
         DxgkCancelWindowBltTarget(Entry.Window, WindowTarget.UpdateId);
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
@@ -1778,9 +1809,27 @@ DxgkpPresent(
             Entry.Hdr10 = *Hdr10;
     }
 
+    if (DxgkPresentCoreFlipMayTargetOtherAdapter(Entry.Type == DxgkPresentTypeFlip, Entry.hDestination != 0, Entry.Window != 0) &&
+        InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 &&
+        InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE &&
+        (Context == NULL || InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0))
+    {
+        BOOLEAN CrossHandled = FALSE;
+
+        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
+        if (CrossHandled)
+        {
+            DxgkpDiagPresent(__LINE__, Status, Adapter, pPresent, &Entry);
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
+    }
+
     /* --- Submit to the present queue ----------------------------------- */
 
+    DxgkpDiagPresent(__LINE__, Entry.SharedSurface.HeadlessDesktop ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS, Adapter, pPresent, &Entry);
     Status = DxgkpQueuePresent(Adapter, &Entry, &PresentId);
+    DxgkpDiagPresent(__LINE__, Status, Adapter, pPresent, &Entry);
 
     if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
     {
