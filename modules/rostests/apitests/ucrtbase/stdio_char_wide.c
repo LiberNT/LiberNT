@@ -11,6 +11,7 @@
 #include <io.h>
 #include <stdio.h>
 #include <wchar.h>
+#include "stdio_char_testlib.h"
 
 typedef struct
 {
@@ -19,9 +20,9 @@ typedef struct
     int EndFlags;
 } WSTATE;
 
-static int CaptureWideOutput(const wchar_t *Chars, size_t Count, int UsePublic, WSTATE *State, unsigned char *Output, size_t Capacity)
+static int CaptureWideOutput(const wchar_t *Chars, size_t Count, int UsePublic, WSTATE *State, unsigned char *Output, size_t Capacity, int *FlushOk, int *RestoreOk)
 {
-    const char *Path = "ucrtbase-wchar-out.bin";
+    char Path[MAX_PATH];
     int Capture = -1;
     int Saved = -1;
     int ReadFd = -1;
@@ -29,37 +30,26 @@ static int CaptureWideOutput(const wchar_t *Chars, size_t Count, int UsePublic, 
     int Setup = 0;
     size_t Index;
 
-    _unlink(Path);
-    Capture = _open(Path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0666);
-    if (Capture >= 0 && fflush(stdout) == 0)
-    {
-        Saved = _dup(_fileno(stdout));
-        if (Saved >= 0 && _dup2(Capture, _fileno(stdout)) == 0)
-        {
-            _close(Capture);
-            Capture = -1;
-            Setup = 1;
-            for (Index = 0; Index < Count; ++Index)
-            {
-                errno = 7;
-                State->Results[Index] = UsePublic ? putwchar(Chars[Index]) : _fputwchar(Chars[Index]);
-                State->Errnos[Index] = errno;
-            }
-            fflush(stdout);
-            State->EndFlags = (feof(stdout) ? 1 : 0) | (ferror(stdout) ? 2 : 0);
-        }
-    }
-
-    if (Saved >= 0)
-    {
-        _dup2(Saved, _fileno(stdout));
-        _close(Saved);
-    }
-    clearerr(stdout);
-    if (Capture >= 0)
-        _close(Capture);
-
+    *FlushOk = 0;
+    *RestoreOk = 1;
+    if (!CreateStdioCharPath(Path, sizeof(Path), "wide-out"))
+        return -100;
+    Setup = BeginStdoutCapture(Path, _O_BINARY, &Capture, &Saved);
     if (Setup)
+    {
+        for (Index = 0; Index < Count; ++Index)
+        {
+            errno = 7;
+            State->Results[Index] = UsePublic ? putwchar(Chars[Index]) : _fputwchar(Chars[Index]);
+            State->Errnos[Index] = errno;
+        }
+        *FlushOk = fflush(stdout) == 0;
+        State->EndFlags = (feof(stdout) ? 1 : 0) | (ferror(stdout) ? 2 : 0);
+    }
+
+    *RestoreOk = EndStdioRedirect(stdout, &Capture, &Saved);
+
+    if (Setup && *FlushOk)
     {
         ReadFd = _open(Path, _O_RDONLY | _O_BINARY);
         if (ReadFd >= 0)
@@ -72,38 +62,26 @@ static int CaptureWideOutput(const wchar_t *Chars, size_t Count, int UsePublic, 
     return Setup ? ReadCount : -100;
 }
 
-static int FeedWideInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, int UsePublic, WSTATE *State)
+static int FeedWideInput(const unsigned char *Bytes, size_t ByteCount, size_t ReadCount, int UsePublic, WSTATE *State, int *RestoreOk)
 {
-    const char *Path = "ucrtbase-wchar-in.bin";
+    char Path[MAX_PATH];
     int Input = -1;
     int Saved = -1;
     int Setup = 0;
     size_t Index;
 
-    _unlink(Path);
-    Input = _open(Path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0666);
-    if (Input >= 0)
-    {
-        if (_write(Input, Bytes, (unsigned int)ByteCount) == (int)ByteCount)
-        {
-            _close(Input);
-            Input = _open(Path, _O_RDONLY | _O_BINARY);
-        }
-        else
-        {
-            _close(Input);
-            Input = -1;
-        }
-    }
+    *RestoreOk = 1;
+    if (!CreateStdioCharPath(Path, sizeof(Path), "wide-in"))
+        return 0;
+    Input = OpenStdioCharInput(Path, Bytes, ByteCount, _O_BINARY);
 
     if (Input >= 0)
     {
-        Saved = _dup(_fileno(stdin));
-        if (Saved >= 0 && _dup2(Input, _fileno(stdin)) == 0)
+        Setup = BeginStdinRedirect(Input, &Saved);
+        if (Setup)
         {
-            _close(Input);
-            Input = -1;
-            Setup = 1;
+            if (_close(Input) == 0)
+                Input = -1;
             for (Index = 0; Index < ReadCount; ++Index)
             {
                 errno = 7;
@@ -114,14 +92,7 @@ static int FeedWideInput(const unsigned char *Bytes, size_t ByteCount, size_t Re
         }
     }
 
-    if (Saved >= 0)
-    {
-        _dup2(Saved, _fileno(stdin));
-        _close(Saved);
-    }
-    clearerr(stdin);
-    if (Input >= 0)
-        _close(Input);
+    *RestoreOk = EndStdioRedirect(stdin, &Input, &Saved);
     _unlink(Path);
     return Setup;
 }
@@ -134,6 +105,8 @@ START_TEST(stdio_char_wide)
     static const wint_t ExpectedIn[] = { L'z', 0, 0x20ac, WEOF };
     WSTATE State;
     unsigned char Output[32] = { 1 };
+    int FlushOk = 0;
+    int RestoreOk = 1;
     int Count;
     unsigned int Index;
 
@@ -145,7 +118,7 @@ START_TEST(stdio_char_wide)
 
         memset(&State, 0, sizeof(State));
         memset(Output, 1, sizeof(Output));
-        Count = CaptureWideOutput(OutChars, ARRAYSIZE(OutChars), (int)Index, &State, Output, sizeof(Output));
+        Count = CaptureWideOutput(OutChars, ARRAYSIZE(OutChars), (int)Index, &State, Output, sizeof(Output), &FlushOk, &RestoreOk);
         ok(Count == sizeof(ExpectedOut), "%s output count %d expected %u\n", OutName, Count, (unsigned)sizeof(ExpectedOut));
         if (Count == sizeof(ExpectedOut))
             ok(memcmp(Output, ExpectedOut, sizeof(ExpectedOut)) == 0, "%s output bytes differ\n", OutName);
@@ -155,9 +128,13 @@ START_TEST(stdio_char_wide)
             ok(State.Errnos[Case] == 7, "%s output %u errno %d\n", OutName, Case, State.Errnos[Case]);
         }
         ok(State.EndFlags == 0, "%s output flags %d expected 0\n", OutName, State.EndFlags);
+        ok(FlushOk, "%s output flush failed\n", OutName);
+        ok(RestoreOk, "%s stdout restoration failed\n", OutName);
+        if (!RestoreOk)
+            return;
 
         memset(&State, 0, sizeof(State));
-        Count = FeedWideInput(InBytes, sizeof(InBytes), ARRAYSIZE(ExpectedIn), (int)Index, &State);
+        Count = FeedWideInput(InBytes, sizeof(InBytes), ARRAYSIZE(ExpectedIn), (int)Index, &State, &RestoreOk);
         ok(Count == 1, "%s input setup %d expected 1\n", InName, Count);
         for (Case = 0; Case < ARRAYSIZE(ExpectedIn); ++Case)
         {
@@ -165,5 +142,8 @@ START_TEST(stdio_char_wide)
             ok(State.Errnos[Case] == 7, "%s input %u errno %d\n", InName, Case, State.Errnos[Case]);
         }
         ok(State.EndFlags == 1, "%s input flags %d expected eof only\n", InName, State.EndFlags);
+        ok(RestoreOk, "%s stdin restoration failed\n", InName);
+        if (!RestoreOk)
+            return;
     }
 }
