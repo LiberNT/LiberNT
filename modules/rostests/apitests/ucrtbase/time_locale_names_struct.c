@@ -13,10 +13,26 @@
 #include <time.h>
 #include <wchar.h>
 
+static void FreeNames(void *NarrowNames, void *WideNames, void *SecondNames)
+{
+    int WideIsNarrow = WideNames == NarrowNames;
+    int SecondIsNarrow = SecondNames == NarrowNames;
+    int SecondIsWide = SecondNames == WideNames;
+
+    free(NarrowNames);
+    if (!WideIsNarrow)
+        free(WideNames);
+    if (!SecondIsNarrow && !SecondIsWide)
+        free(SecondNames);
+}
+
 START_TEST(time_locale_names_struct)
 {
     static const char ExpectedNarrow[] = "Sun|Sunday|Jan|January|PM|03:04:03";
     static const wchar_t ExpectedWide[] = L"Sun|Sunday|Jan|January|PM|03:04:03";
+    char IncomingLocale[128];
+    const char *CurrentLocale;
+    const char *Restore;
     struct tm When;
     void *NarrowNames;
     void *WideNames;
@@ -25,6 +41,19 @@ START_TEST(time_locale_names_struct)
     wchar_t Wide[128];
     size_t Result;
     int Error;
+
+    CurrentLocale = setlocale(LC_TIME, NULL);
+    ok(CurrentLocale != NULL, "incoming LC_TIME query failed\n");
+    if (!CurrentLocale)
+        return;
+    ok(strlen(CurrentLocale) < sizeof(IncomingLocale), "incoming LC_TIME is too long\n");
+    if (strlen(CurrentLocale) >= sizeof(IncomingLocale))
+        return;
+    strcpy(IncomingLocale, CurrentLocale);
+    Restore = setlocale(LC_TIME, "C");
+    ok(Restore != NULL, "C LC_TIME setup failed\n");
+    if (!Restore)
+        return;
 
     memset(&When, 0, sizeof(When));
     When.tm_year = 100;
@@ -52,25 +81,42 @@ START_TEST(time_locale_names_struct)
     Error = errno;
     ok(SecondNames != NULL, "_Gettnames second result is NULL\n");
     ok(Error == 7, "_Gettnames second errno %d expected 7\n", Error);
-    ok(SecondNames != NarrowNames, "_Gettnames repeated call returned the same allocation\n");
+    if (NarrowNames != NULL && SecondNames != NULL)
+        ok(SecondNames != NarrowNames, "_Gettnames repeated call returned the same allocation\n");
 
-    memset(Narrow, 0x55, sizeof(Narrow));
-    errno = 7;
-    Result = _Strftime(Narrow, sizeof(Narrow), "%a|%A|%b|%B|%p|%I:%M:%S", &When, NarrowNames);
-    Error = errno;
-    ok(Result == strlen(ExpectedNarrow), "_Strftime result %Iu expected %Iu\n", Result, strlen(ExpectedNarrow));
-    ok(strcmp(Narrow, ExpectedNarrow) == 0, "_Strftime string '%s' expected '%s'\n", Narrow, ExpectedNarrow);
-    ok(Error == 7, "_Strftime errno %d expected 7\n", Error);
+    if (NarrowNames != NULL)
+    {
+        memset(Narrow, 0x55, sizeof(Narrow));
+        errno = 7;
+        Result = _Strftime(Narrow, sizeof(Narrow), "%a|%A|%b|%B|%p|%I:%M:%S", &When, NarrowNames);
+        Error = errno;
+        ok(Result == strlen(ExpectedNarrow), "_Strftime result %Iu expected %Iu\n", Result, strlen(ExpectedNarrow));
+        if (Result < sizeof(Narrow))
+            ok(Narrow[Result] == '\0', "_Strftime terminator %d expected 0\n", Narrow[Result]);
+        else
+            ok(FALSE, "_Strftime result %Iu outside output buffer\n", Result);
+        if (Result == strlen(ExpectedNarrow) && Result < sizeof(Narrow) && Narrow[Result] == '\0')
+            ok(strcmp(Narrow, ExpectedNarrow) == 0, "_Strftime string '%s' expected '%s'\n", Narrow, ExpectedNarrow);
+        ok(Error == 7, "_Strftime errno %d expected 7\n", Error);
+    }
 
-    memset(Wide, 0x55, sizeof(Wide));
-    errno = 7;
-    Result = _Wcsftime(Wide, _countof(Wide), L"%a|%A|%b|%B|%p|%I:%M:%S", &When, WideNames);
-    Error = errno;
-    ok(Result == wcslen(ExpectedWide), "_Wcsftime result %Iu expected %Iu\n", Result, wcslen(ExpectedWide));
-    ok(wcscmp(Wide, ExpectedWide) == 0, "_Wcsftime string '%ls' expected '%ls'\n", Wide, ExpectedWide);
-    ok(Error == 7, "_Wcsftime errno %d expected 7\n", Error);
+    if (WideNames != NULL)
+    {
+        memset(Wide, 0x55, sizeof(Wide));
+        errno = 7;
+        Result = _Wcsftime(Wide, _countof(Wide), L"%a|%A|%b|%B|%p|%I:%M:%S", &When, WideNames);
+        Error = errno;
+        ok(Result == wcslen(ExpectedWide), "_Wcsftime result %Iu expected %Iu\n", Result, wcslen(ExpectedWide));
+        if (Result < _countof(Wide))
+            ok(Wide[Result] == L'\0', "_Wcsftime terminator %d expected 0\n", Wide[Result]);
+        else
+            ok(FALSE, "_Wcsftime result %Iu outside output buffer\n", Result);
+        if (Result == wcslen(ExpectedWide) && Result < _countof(Wide) && Wide[Result] == L'\0')
+            ok(wcscmp(Wide, ExpectedWide) == 0, "_Wcsftime string '%ls' expected '%ls'\n", Wide, ExpectedWide);
+        ok(Error == 7, "_Wcsftime errno %d expected 7\n", Error);
+    }
 
-    free(NarrowNames);
-    free(WideNames);
-    free(SecondNames);
+    FreeNames(NarrowNames, WideNames, SecondNames);
+    Restore = setlocale(LC_TIME, IncomingLocale);
+    ok(Restore != NULL, "incoming LC_TIME restore failed\n");
 }

@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 static void RunCase(wchar_t *(*Function)(void), const wchar_t *Expected, const char *Name)
@@ -16,6 +17,7 @@ static void RunCase(wchar_t *(*Function)(void), const wchar_t *Expected, const c
     wchar_t *First;
     wchar_t *Second;
     int Error;
+    int SameAllocation;
 
     errno = 7;
     First = Function();
@@ -33,11 +35,14 @@ static void RunCase(wchar_t *(*Function)(void), const wchar_t *Expected, const c
     if (Second != NULL)
     {
         ok(wcscmp(Second, Expected) == 0, "%s second string '%ls' expected '%ls'\n", Name, Second, Expected);
-        ok(Second != First, "%s repeated call returned the same allocation\n", Name);
+        if (First != NULL)
+            ok(Second != First, "%s repeated call returned the same allocation\n", Name);
     }
 
+    SameAllocation = Second == First;
     free(First);
-    free(Second);
+    if (!SameAllocation)
+        free(Second);
 }
 
 START_TEST(time_locale_names_wide)
@@ -46,7 +51,26 @@ START_TEST(time_locale_names_wide)
         L":Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday";
     static const wchar_t ExpectedMonths[] =
         L":Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August:Sep:September:Oct:October:Nov:November:Dec:December";
+    char IncomingLocale[128];
+    const char *CurrentLocale;
+    const char *Restore;
+
+    CurrentLocale = setlocale(LC_TIME, NULL);
+    ok(CurrentLocale != NULL, "incoming LC_TIME query failed\n");
+    if (!CurrentLocale)
+        return;
+    ok(strlen(CurrentLocale) < sizeof(IncomingLocale), "incoming LC_TIME is too long\n");
+    if (strlen(CurrentLocale) >= sizeof(IncomingLocale))
+        return;
+    strcpy(IncomingLocale, CurrentLocale);
+    Restore = setlocale(LC_TIME, "C");
+    ok(Restore != NULL, "C LC_TIME setup failed\n");
+    if (!Restore)
+        return;
 
     RunCase(_W_Getdays, ExpectedDays, "wide-days");
     RunCase(_W_Getmonths, ExpectedMonths, "wide-months");
+
+    Restore = setlocale(LC_TIME, IncomingLocale);
+    ok(Restore != NULL, "incoming LC_TIME restore failed\n");
 }
