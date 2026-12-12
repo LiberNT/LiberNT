@@ -81,9 +81,10 @@ static void CheckCreate(const char *Name, unsigned Size, int Mode, unsigned long
 
 START_TEST(lowio_pipe_create)
 {
+    _invalid_parameter_handler Previous;
     int Result;
 
-    _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    Previous = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
     InvalidParameters = 0;
     errno = 7;
     _doserrno = 5;
@@ -98,4 +99,5 @@ START_TEST(lowio_pipe_create)
     CheckCreate("binary-noinherit", 4096, _O_BINARY | _O_NOINHERIT, 0);
     CheckCreate("text-inherit", 1, _O_TEXT, HANDLE_FLAG_INHERIT);
     CheckCreate("size-zero", 0, _O_BINARY | _O_NOINHERIT, 0);
+    _set_thread_local_invalid_parameter_handler(Previous);
 }
