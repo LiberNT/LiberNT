@@ -21,6 +21,9 @@
 #define FS_WRITE_FAT   1015218368LL
 
 static unsigned FileSearchHandlerCalls;
+static char FileSearchRunDirectory[MAX_PATH];
+static char FileSearchOriginalDirectory[MAX_PATH];
+static int FileSearchInside;
 
 static void __cdecl
 FileSearchInvalidHandler(const wchar_t *Expression,
@@ -63,6 +66,57 @@ FileSearchWriteFile(const char *Path, const char *Data, size_t Length)
 }
 
 static int
+FileSearchEnter(void)
+{
+    int Attempt;
+
+    if (!_getcwd(FileSearchOriginalDirectory, sizeof(FileSearchOriginalDirectory)))
+        return 0;
+
+    for (Attempt = 0; Attempt < 100; ++Attempt)
+    {
+        int Length = snprintf(FileSearchRunDirectory, sizeof(FileSearchRunDirectory),
+                              "fsearch-run-%lu-%d", (unsigned long)GetCurrentProcessId(), Attempt);
+
+        if (Length < 0 || (size_t)Length >= sizeof(FileSearchRunDirectory))
+            return 0;
+        if (_mkdir(FileSearchRunDirectory) != 0)
+        {
+            if (errno == EEXIST)
+                continue;
+            return 0;
+        }
+        if (_chdir(FileSearchRunDirectory) == 0)
+        {
+            FileSearchInside = 1;
+            return 1;
+        }
+        _rmdir(FileSearchRunDirectory);
+        return 0;
+    }
+    return 0;
+}
+
+static void
+FileSearchLeave(void)
+{
+    if (!FileSearchInside)
+        return;
+
+    SetFileAttributesA("fsearch\\hidden.txt", FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA("fsearch\\read.txt", FILE_ATTRIBUTE_NORMAL);
+    remove("fsearch\\alpha.txt");
+    remove("fsearch\\beta.bin");
+    remove("fsearch\\hidden.txt");
+    remove("fsearch\\read.txt");
+    _rmdir("fsearch\\dirx");
+    _rmdir("fsearch");
+    _chdir(FileSearchOriginalDirectory);
+    _rmdir(FileSearchRunDirectory);
+    FileSearchInside = 0;
+}
+
+static int
 FileSearchSetup(void)
 {
     HANDLE Handle;
@@ -71,14 +125,12 @@ FileSearchSetup(void)
     FILETIME WriteTime;
     int Ok = 1;
 
-    SetFileAttributesA("fsearch\\hidden.txt", FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA("fsearch\\read.txt", FILE_ATTRIBUTE_NORMAL);
-    _mkdir("fsearch");
-    _mkdir("fsearch\\dirx");
-    remove("fsearch\\alpha.txt");
-    remove("fsearch\\beta.bin");
-    remove("fsearch\\hidden.txt");
-    remove("fsearch\\read.txt");
+    if (!FileSearchEnter())
+        return 0;
+    if (_mkdir("fsearch") != 0)
+        return 0;
+    if (_mkdir("fsearch\\dirx") != 0)
+        return 0;
     if (!FileSearchWriteFile("fsearch\\alpha.txt", "abc", 3)) Ok = 0;
     if (!FileSearchWriteFile("fsearch\\beta.bin", "", 0)) Ok = 0;
     if (!FileSearchWriteFile("fsearch\\hidden.txt", "h", 1)) Ok = 0;

@@ -210,10 +210,18 @@ START_TEST(filesearch_variants)
     struct _wfinddata32i64_t W32I64;
     struct _wfinddata64i32_t W64I32;
     struct _wfinddata64_t W64;
+    int SetupOk;
     _invalid_parameter_handler OldHandler;
 
     OldHandler = _set_thread_local_invalid_parameter_handler(FileSearchInvalidHandler);
-    ok(FileSearchSetup(), "variant fixture setup failed\n");
+    SetupOk = FileSearchSetup();
+    ok(SetupOk, "variant fixture setup failed\n");
+    if (!SetupOk)
+    {
+        FileSearchLeave();
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
+    }
 
     CHECK_FIRST_NARROW(_findfirst32, F32, "time32");
     CHECK_FIRST_NARROW(_findfirst32i64, F32I64, "time32-size64");
@@ -259,5 +267,6 @@ START_TEST(filesearch_variants)
     CHECK_ENUMERATION(_wfindfirst64, _wfindnext64, W64, "wide-time64-size64",
                       L"fsearch\\*", CopyWideName);
 
+    FileSearchLeave();
     _set_thread_local_invalid_parameter_handler(OldHandler);
 }
