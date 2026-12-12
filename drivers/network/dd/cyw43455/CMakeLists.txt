@@ -31,3 +31,7 @@ add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43430-sdio.txt DESTINATI
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43455-sdio.bin DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43455-sdio.clm_blob DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43455-sdio.txt DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+foreach(_cyw_notice LICENCE.broadcom_bcm43xx LICENCE.cypress WHENCE)
+    add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/${_cyw_notice}
+        DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+endforeach()
