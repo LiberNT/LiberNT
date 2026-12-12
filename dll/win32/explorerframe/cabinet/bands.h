@@ -8,16 +8,19 @@
 #pragma once
 
 #include <shellframe.h>
+#include "cabinetlayout.h"
 
 #define CABINET_MAX_CRUMBS 32
 
 typedef ShellFrame::BandPalette CabinetPalette;
 
-void CabinetGetPalette(CabinetPalette *palette);
+void CabinetGetPalette(CabinetPalette *palette, SHELL_DESKTOP_STYLE style);
+void CabinetGradient(HDC dc, const RECT &area, COLORREF from, COLORREF to, BOOL horizontal = FALSE);
+void CabinetDrawNavigationButton(HDC dc, const RECT &area, UINT state, BOOL vista);
 BOOL CabinetComposedFrame(VOID);
 HIMAGELIST CabinetGlyphImages(const LPCWSTR *names, UINT count, int size, COLORREF color);
 void CabinetFillRound(HDC dc, const RECT &rc, int radius, COLORREF color);
-LRESULT CabinetToolbarCustomDraw(NMTBCUSTOMDRAW *draw, COLORREF base);
+LRESULT CabinetToolbarCustomDraw(NMTBCUSTOMDRAW *draw, COLORREF base, SHELL_DESKTOP_STYLE style);
 
 class ICabinetBandHost : public ShellFrame::TabBandHost
 {
@@ -46,6 +49,7 @@ public:
     STDMETHODIMP ContextSensitiveHelp(BOOL enter) override;
 
     HWND Window() const { return m_hwnd; }
+    void SetStyle(SHELL_DESKTOP_STYLE style) { m_Style = style; }
 
 protected:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -53,6 +57,7 @@ protected:
     BOOL CreateBand(HWND parent, LPCWSTR className);
     int Scale(int value) const;
 
+    SHELL_DESKTOP_STYLE m_Style = DesktopDefault;
     LONG m_Refs;
     HWND m_hwnd;
     ICabinetBandHost *m_Host;
@@ -63,6 +68,7 @@ class CCabinetTabBand : public CCabinetBand
 public:
     BOOL Create(HWND parent, ICabinetBandHost *host, HFONT font);
     void SetTabs(const CabinetTabItem *tabs, int count, int active);
+    void SetOpaque(COLORREF background, COLORREF activeFill) { m_Band.SetOpaque(background, activeFill); }
     void SetShadeBottom(int bottom) { m_Band.SetShadeBottom(bottom); }
     HWND Window() const { return m_Band.Window(); }
     STDMETHODIMP GetWindow(HWND *window) override;

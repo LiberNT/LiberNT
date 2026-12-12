@@ -66,6 +66,23 @@ BEGIN
     IDS_CAB_PREVIEW_SELECT "Select a file to preview."
     IDS_CAB_TITLE "File Explorer"
     IDS_CAB_TITLE_FORMAT "%s - File Explorer"
+    IDS_CAB_ORGANIZE "Organize"
+    IDS_CAB_FILE "File"
+    IDS_CAB_HOME "Home"
+    IDS_CAB_SHARE "Share"
+    IDS_CAB_COPY_PATH "Copy path"
+    IDS_CAB_VIEWS "Views"
+    IDS_CAB_FAVLINKS "Favorite Links"
+    IDS_CAB_FOLDERS "Folders"
+    IDS_CAB_FAVORITES "Favorites"
+    IDS_CAB_LIBRARIES "Libraries"
+    IDS_CAB_RECENT "Recent Places"
+    IDS_CAB_NEW_FOLDER "New folder"
+    IDS_CAB_CLIPBOARD "Clipboard"
+    IDS_CAB_OPEN "Open"
+    IDS_CAB_SELECT "Select"
+    IDS_CAB_PRINT "Print"
+    IDS_CAB_RIBBON "Minimize the ribbon"
 END
 
 #pragma code_page(65001)

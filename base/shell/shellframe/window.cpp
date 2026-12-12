@@ -8,6 +8,7 @@
 #include "shellframe.h"
 #include <uxtheme.h>
 #include <libernt/dwmframe.h>
+#include <libernt/shellstyle.h>
 
 namespace ShellFrame
 {
@@ -116,12 +117,8 @@ FrameWindow::Glass(GlassTone tone) const
 COLORREF
 FrameWindow::GlassTint(BYTE opacity) const
 {
-    COLORREF base = m_Theme.Colors().Window;
-    COLORREF ink = Glass(GlassTone::Text);
-
-    return RGB((GetRValue(ink) * opacity + GetRValue(base) * (255 - opacity)) / 255,
-               (GetGValue(ink) * opacity + GetGValue(base) * (255 - opacity)) / 255,
-               (GetBValue(ink) * opacity + GetBValue(base) * (255 - opacity)) / 255);
+    return ShellFrameTint(m_BasicFrameColor, m_Theme.Colors().Window, Glass(GlassTone::Text),
+                          opacity, m_Theme.IsHighContrast());
 }
 
 HFONT

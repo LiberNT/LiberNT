@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AddressCommand.c
+    CabinetLayout.c
     ExplorerPin.c
     FolderNavigation.c
     SecondaryTaskbars.c

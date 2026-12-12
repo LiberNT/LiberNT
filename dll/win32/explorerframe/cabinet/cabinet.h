@@ -83,6 +83,15 @@ enum class CabinetCommand
     NewTab,
     ViewDetails,
     ViewLarge,
+    File,
+    Home,
+    Share,
+    ViewTab,
+    CopyPath,
+    ToggleRibbon,
+    NewFolder,
+    SelectAll,
+    Print,
     Count
 };
 
@@ -177,9 +186,19 @@ private:
     RECT MenuAnchor(CabinetCommand command);
     void LoadText(UINT id, LPWSTR buffer, int length);
     void CreateBands();
+    void BuildCommandBar();
+    void SelectRibbon(CabinetCommand page);
+    void PaintRibbonLabels(HDC dc, const CABINET_BANDS &bands, int width);
+    void DrawFooter(HDC dc, const RECT &footer);
     void CreateNavigationPane();
     void LoadNavigationRoots();
-    void ReloadNavigationRoots();
+    void ReloadNavigationRoots(BOOL force = FALSE);
+    void CreatePlaces();
+    void PositionPlaces(int width, int top);
+    void PaintPlace(UINT index, const DRAWITEMSTRUCT *draw);
+    void SelectPlace(UINT index, BOOL newTab);
+    static LRESULT CALLBACK PlaceProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                      UINT_PTR index, DWORD_PTR data);
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
@@ -204,6 +223,7 @@ private:
     void RestoreFocus();
     void CycleFocus();
     void SavePlacement();
+    void FitToMonitor(BOOL saved, WINDOWPLACEMENT *placement = NULL);
     void ExtendFrame();
     void RefreshGlyphs();
     void PaintBackground(HDC dc);
@@ -211,10 +231,20 @@ private:
     void UpdateViewToggles();
     int CaptionButtonsWidth();
     BOOL ClientCaption();
-    int TabStripHeight() const { return Scale(40); }
-    int AddressBottom() const { return TabStripHeight() + Scale(48); }
-    int CommandBottom() const { return AddressBottom() + Scale(55); }
+    CABINET_BANDS MeasureBands() const
+    {
+        return CabinetMeasureBands(m_Style, m_TabCount, m_RibbonExpanded, GetDpiForWindow(m_hwnd));
+    }
 
+    SHELL_DESKTOP_STYLE m_Style = DesktopDefault;
+    COLORREF m_AddressGlass = CLR_INVALID;
+    BOOL m_HasSelection = FALSE;
+    CabinetCommand m_RibbonPage = CabinetCommand::Home;
+    BOOL m_RibbonExpanded = FALSE;
+    HWND m_RibbonBar = NULL;
+    HWND m_ToggleRibbon = NULL;
+    HWND m_RefreshBar = NULL;
+    RECT m_Footer = {};
     HWND m_hwnd;
     CabinetTab m_Tabs[CABINET_MAX_TABS];
     int m_TabCount;
@@ -250,6 +280,17 @@ private:
     HFONT m_Font;
     HFONT m_TitleFont;
     HWND m_DetailsType;
+    struct CabinetPlace
+    {
+        HWND Button;
+        PIDLIST_ABSOLUTE Pidl;
+        HICON Icon;
+    };
+    CabinetPlace m_Places[CAB_PLACE_COUNT] = {};
+    CABINET_PLACES m_PlaceLayout = {};
+    BOOL m_FavoritesExpanded = TRUE;
+    BOOL m_FoldersExpanded = TRUE;
+    int m_HotPlace = -1;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
     IShellItem *m_NavigationRoots[8];
