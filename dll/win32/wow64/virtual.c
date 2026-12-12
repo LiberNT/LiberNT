@@ -870,7 +870,7 @@ NTSTATUS WINAPI wow64_NtUnmapViewOfSectionEx( UINT *args )
  */
 NTSTATUS WINAPI wow64_NtWow64AllocateVirtualMemory64( UINT *args )
 {
-    HANDLE process = get_handle( &args );
+    HANDLE process = ULongToHandle( get_ulong( &args ) );
     void **addr = get_ptr( &args );
     ULONG_PTR zero_bits = get_ulong64( &args );
     SIZE_T *size = get_ptr( &args );
@@ -886,7 +886,7 @@ NTSTATUS WINAPI wow64_NtWow64AllocateVirtualMemory64( UINT *args )
  */
 NTSTATUS WINAPI wow64_NtWow64ReadVirtualMemory64( UINT *args )
 {
-    HANDLE process = get_handle( &args );
+    HANDLE process = ULongToHandle( get_ulong( &args ) );
     void *addr = (void *)(ULONG_PTR)get_ulong64( &args );
     void *buffer = get_ptr( &args );
     SIZE_T size = get_ulong64( &args );
@@ -901,7 +901,7 @@ NTSTATUS WINAPI wow64_NtWow64ReadVirtualMemory64( UINT *args )
  */
 NTSTATUS WINAPI wow64_NtWow64WriteVirtualMemory64( UINT *args )
 {
-    HANDLE process = get_handle( &args );
+    HANDLE process = ULongToHandle( get_ulong( &args ) );
     void *addr = (void *)(ULONG_PTR)get_ulong64( &args );
     const void *buffer = get_ptr( &args );
     SIZE_T size = get_ulong64( &args );
