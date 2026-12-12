@@ -160,10 +160,17 @@ START_TEST(LoadAppInitDlls)
         skip("Unexpected executable path %S\n", ExePath);
         return;
     }
-    StringCchCopyW(Slash + 1, RTL_NUMBER_OF(DllPath) - (Slash + 1 - DllPath), APPINIT_TEST_DLL);
+    /* Only the folder is shortened: the loader names a module after the file name it was given */
+    Slash[1] = UNICODE_NULL;
     if (!GetShortPathNameW(DllPath, ShortPath, RTL_NUMBER_OF(ShortPath)))
     {
         skip("%S is missing (%lu)\n", DllPath, GetLastError());
+        return;
+    }
+    StringCchCatW(ShortPath, RTL_NUMBER_OF(ShortPath), APPINIT_TEST_DLL);
+    if (GetFileAttributesW(ShortPath) == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("%S is missing (%lu)\n", ShortPath, GetLastError());
         return;
     }
     ok(GetModuleHandleW(APPINIT_TEST_DLL) == NULL, "The test DLL is already loaded\n");
