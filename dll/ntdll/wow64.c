@@ -43,6 +43,28 @@ NtWow64IsProcessorFeaturePresent(ULONG feature)
 }
 #endif
 
+#if defined(_M_IX86) && defined(WOW64_I386_RUNTIME)
+/* The user-mode service stub is supplied by the WoW64 syscall table. */
+NTSTATUS WINAPI NtWow64CallFunction64(ULONG function, ULONG flags, ULONG input_size,
+                                      void *input, ULONG output_size, void *output, ULONG *retlen);
+#endif
+
+/* Windows 11 black-box reference: RtlWow64CallFunction64 is a thin wrapper that
+ * forwards every argument shape to NtWow64CallFunction64 unchanged; the pinned
+ * probes return identical statuses for both entry points. */
+NTSTATUS
+WINAPI
+RtlWow64CallFunction64(ULONG function, ULONG flags, ULONG input_size, void *input,
+                       ULONG output_size, void *output, ULONG *retlen)
+{
+#if defined(_M_IX86) && defined(WOW64_I386_RUNTIME)
+    return NtWow64CallFunction64(function, flags, input_size, input, output_size, output, retlen);
+#else
+    /* The user-mode services this forwards to only exist in the WoW64 runtime. */
+    return STATUS_NOT_IMPLEMENTED;
+#endif
+}
+
 static USHORT
 RtlpNativeMachine(VOID)
 {
