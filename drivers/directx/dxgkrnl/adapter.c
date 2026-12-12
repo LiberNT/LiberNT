@@ -1713,10 +1713,6 @@ DxgkpRecordTdrRecovery(
     InterlockedIncrement(&Adapter->TdrDetectedCount);
 }
 
-static VOID
-DxgkpRequestAdapterTimeoutRecovery(
-    _In_ PDXGKRNL_ADAPTER Adapter);
-
 static PDXGKRNL_DEVICE
 DxgkpReferenceTimedOutDevice(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1793,8 +1789,8 @@ DxgkpTdrWorker(
 
     if (ForcedReset)
     {
-        DXGKRNL_ERR("DxgkpTdrWorker: a timed operation the miniport left to the "
-                    "OS expired on adapter %p; resetting the adapter\n", Adapter);
+        DXGKRNL_ERR("DxgkpTdrWorker: an adapter reset was requested on "
+                    "adapter %p; resetting the adapter\n", Adapter);
     }
     DXGKRNL_ERR("DxgkpTdrWorker: GPU timeout — fence %lu stuck on adapter %p "
                 "irq=%ld queue=%ld dpc=%ld last-dma=%ld\n",
@@ -2144,7 +2140,7 @@ DxgkTdrDebugControl(
  * or bugcheck -- exactly as for a hung submission.  A pass already queued
  * picks the request up; one that finished first re-queues it.
  */
-static VOID
+VOID
 DxgkpRequestAdapterTimeoutRecovery(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
