@@ -49,6 +49,7 @@ START_TEST(locking_regions)
     int fd;
     int fd2;
     int dupfd;
+    int CloseResult;
     int UnlinkResult;
     int UnlinkError;
 
@@ -101,8 +102,11 @@ START_TEST(locking_regions)
     if (CheckLock(fd, 200, _LK_NBLCK, 5, 0, 7, "close base lock") != 0)
         goto cleanup;
     CheckLock(fd2, 200, _LK_NBLCK, 5, -1, EACCES, "close overlap before");
-    if (_close(fd) == 0)
-        fd = -1;
+    CloseResult = _close(fd);
+    ok(CloseResult == 0, "close base descriptor failed\n");
+    if (CloseResult != 0)
+        goto cleanup;
+    fd = -1;
     CheckLock(fd2, 200, _LK_NBLCK, 5, 0, 7, "close overlap after");
     CheckLock(fd2, 200, _LK_UNLCK, 5, 0, 7, "close cleanup unlock");
 
