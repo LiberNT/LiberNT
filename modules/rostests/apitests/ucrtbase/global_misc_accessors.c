@@ -54,14 +54,17 @@ START_TEST(global_misc_accessors)
     ok(__sys_errlist() == ErrList, "sys_errlist pointer unstable\n");
     Error = errno;
     ok(Error == 7, "error accessor errno %d\n", Error);
-    ok(*NErr == 43, "sys_nerr %d expected 43\n", *NErr);
+    ok(*NErr == 43, "sys_nerr %d expected 43 with index 43 as the trailing unknown-error entry\n", *NErr);
 
-    for (Index = 0; Index < ARRAYSIZE(Rows); ++Index)
+    if (*NErr == 43)
     {
-        ok(ErrList[Rows[Index].Index] != NULL, "error %d null\n", Rows[Index].Index);
-        if (ErrList[Rows[Index].Index])
-            ok(!strcmp(ErrList[Rows[Index].Index], Rows[Index].Text),
-               "error %d text %s expected %s\n", Rows[Index].Index, ErrList[Rows[Index].Index], Rows[Index].Text);
+        for (Index = 0; Index < ARRAYSIZE(Rows); ++Index)
+        {
+            ok(ErrList[Rows[Index].Index] != NULL, "error %d null\n", Rows[Index].Index);
+            if (ErrList[Rows[Index].Index])
+                ok(!strcmp(ErrList[Rows[Index].Index], Rows[Index].Text),
+                   "error %d text %s expected %s\n", Rows[Index].Index, ErrList[Rows[Index].Index], Rows[Index].Text);
+        }
     }
 
     errno = 7;
