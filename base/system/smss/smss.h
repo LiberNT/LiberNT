@@ -113,7 +113,8 @@ extern BOOLEAN SmpDebug;
 BOOLEAN
 NTAPI
 SmpCheckForCrashDump(
-    IN PUNICODE_STRING FileName
+    IN PUNICODE_STRING FileName,
+    OUT PBOOLEAN CanDiscard OPTIONAL
 );
 
 ULONGLONG

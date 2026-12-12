@@ -615,6 +615,119 @@ HANDLE WINAPI GetProcessHandleFromHwnd(HWND hwnd)
             PROCESS_VM_READ | PROCESS_VM_WRITE | SYNCHRONIZE, TRUE, proc_id);
 }
 
+#ifdef __REACTOS__
+static UINT load_accessibility_text(UINT id, const WCHAR **text)
+{
+    DWORD error = GetLastError();
+    UINT length = 0;
+
+    if (id != (UINT)-1)
+        length = LoadStringW(oleacc_handle, id, (WCHAR *)text, 0);
+    if (!length)
+    {
+        *text = L"";
+        SetLastError(error);
+    }
+    return length;
+}
+
+static UINT get_accessibility_text_w(UINT id, WCHAR *buffer, UINT capacity)
+{
+    const WCHAR *text;
+    UINT length = load_accessibility_text(id, &text);
+
+    if (!buffer)
+        return length;
+
+    if (!capacity)
+    {
+        memcpy(buffer, &text, sizeof(text));
+        return length;
+    }
+
+    length = min(length, capacity - 1);
+    memcpy(buffer, text, length * sizeof(*buffer));
+    buffer[length] = 0;
+    return length;
+}
+
+static UINT get_accessibility_text_a(UINT id, CHAR *buffer, UINT capacity)
+{
+    const WCHAR *text;
+    UINT length = load_accessibility_text(id, &text);
+    int bytes;
+
+    if (buffer && capacity)
+        buffer[0] = 0;
+
+    if (!length)
+        return 0;
+
+    if (buffer && !capacity)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+
+    bytes = WideCharToMultiByte(CP_ACP, 0, text, length, NULL, 0, NULL, NULL);
+    if (!buffer || !bytes)
+        return bytes;
+
+    if (capacity <= (UINT)bytes)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    bytes = WideCharToMultiByte(CP_ACP, 0, text, length, buffer, bytes, NULL, NULL);
+    buffer[bytes] = 0;
+    return bytes;
+}
+
+static UINT state_text_resource(DWORD state)
+{
+    UINT id = IDS_STATE_NORMAL;
+
+    if (state & ~(STATE_SYSTEM_VALID | STATE_SYSTEM_HASPOPUP))
+        return (UINT)-1;
+
+    while (state)
+    {
+        id++;
+        state >>= 1;
+    }
+    return id;
+}
+
+UINT WINAPI GetRoleTextW(DWORD role, LPWSTR lpRole, UINT rolemax)
+{
+    TRACE("%lu %p %u\n", role, lpRole, rolemax);
+
+    return get_accessibility_text_w(role, lpRole, rolemax);
+}
+
+UINT WINAPI GetRoleTextA(DWORD role, LPSTR lpRole, UINT rolemax)
+{
+    TRACE("%lu %p %u\n", role, lpRole, rolemax);
+
+    return get_accessibility_text_a(role, lpRole, rolemax);
+}
+
+UINT WINAPI GetStateTextW(DWORD state_bit, WCHAR *state_str, UINT state_str_len)
+{
+    TRACE("%lx %p %u\n", state_bit, state_str, state_str_len);
+
+    return get_accessibility_text_w(state_text_resource(state_bit), state_str, state_str_len);
+}
+
+UINT WINAPI GetStateTextA(DWORD state_bit, CHAR *state_str, UINT state_str_len)
+{
+    TRACE("%lx %p %u\n", state_bit, state_str, state_str_len);
+
+    return get_accessibility_text_a(state_text_resource(state_bit), state_str, state_str_len);
+}
+
+#else
 UINT WINAPI GetRoleTextW(DWORD role, LPWSTR lpRole, UINT rolemax)
 {
     INT ret;
@@ -744,6 +857,8 @@ UINT WINAPI GetStateTextA(DWORD state_bit, CHAR *state_str, UINT state_str_len)
         return LoadStringA(oleacc_handle, state_id, tmp, sizeof(tmp));
     }
 }
+
+#endif
 
 HRESULT WINAPI AccessibleChildren(IAccessible *container,
         LONG start, LONG count, VARIANT *children, LONG *children_cnt)

@@ -15,6 +15,5 @@ _fdsign(_In_ float _X)
 {
     union { float f; uint32_t ui32; } u = { _X };
 
-    // This is what Windows returns
-    return (u.ui32 >> 16) & 0x8000;
+    return (int)(u.ui32 >> 31);
 }
