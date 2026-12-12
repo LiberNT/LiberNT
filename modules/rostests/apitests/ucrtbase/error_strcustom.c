@@ -35,6 +35,7 @@ START_TEST(error_strcustom)
             char Expected[160];
             const char *Prefix = CustomErrorPrefixes[PrefixIndex];
             const char *Text;
+            int ErrorAfterCall;
             int Error = CustomErrorValues[ErrorIndex];
 
             if (Prefix == NULL || Prefix[0] == 0)
@@ -44,9 +45,10 @@ START_TEST(error_strcustom)
 
             errno = Error;
             Text = StrError(Prefix);
-            ok(Text != NULL && strcmp(Text, Expected) == 0 && errno == Error,
+            ErrorAfterCall = errno;
+            ok(Text != NULL && strcmp(Text, Expected) == 0 && ErrorAfterCall == Error,
                "_strerror errno %d prefix %u: expected <%s>/%d, got <%s>/%d\n",
-               Error, (unsigned)PrefixIndex, Expected, Error, Text ? Text : "(null)", errno);
+               Error, (unsigned)PrefixIndex, Expected, Error, Text ? Text : "(null)", ErrorAfterCall);
         }
     }
 }

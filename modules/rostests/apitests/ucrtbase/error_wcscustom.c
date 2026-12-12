@@ -35,6 +35,7 @@ START_TEST(error_wcscustom)
             wchar_t Expected[160];
             const wchar_t *Prefix = CustomErrorWidePrefixes[PrefixIndex];
             const wchar_t *Text;
+            int ErrorAfterCall;
             int Error = CustomErrorValues[ErrorIndex];
 
             Expected[0] = 0;
@@ -48,9 +49,10 @@ START_TEST(error_wcscustom)
 
             errno = Error;
             Text = WcsError(Prefix);
-            ok(Text != NULL && wcscmp(Text, Expected) == 0 && errno == Error,
+            ErrorAfterCall = errno;
+            ok(Text != NULL && wcscmp(Text, Expected) == 0 && ErrorAfterCall == Error,
                "__wcserror errno %d prefix %u: expected <%ls>/%d, got <%ls>/%d\n",
-               Error, (unsigned)PrefixIndex, Expected, Error, Text ? Text : L"(null)", errno);
+               Error, (unsigned)PrefixIndex, Expected, Error, Text ? Text : L"(null)", ErrorAfterCall);
         }
     }
 }

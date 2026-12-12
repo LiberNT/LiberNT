@@ -30,12 +30,14 @@ START_TEST(error_wcserror)
     for (Index = 0; Index < ARRAYSIZE(ErrorStringCases); ++Index)
     {
         const wchar_t *Text;
+        int ErrorAfterCall;
 
         errno = 7;
         Text = WcsError(ErrorStringCases[Index].Error);
-        ok(Text != NULL && wcscmp(Text, ErrorStringCases[Index].WideText) == 0 && errno == 7,
+        ErrorAfterCall = errno;
+        ok(Text != NULL && wcscmp(Text, ErrorStringCases[Index].WideText) == 0 && ErrorAfterCall == 7,
            "_wcserror(%d): expected <%ls>/7, got <%ls>/%d\n",
            ErrorStringCases[Index].Error, ErrorStringCases[Index].WideText,
-           Text ? Text : L"(null)", errno);
+           Text ? Text : L"(null)", ErrorAfterCall);
     }
 }

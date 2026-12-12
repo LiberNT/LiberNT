@@ -30,12 +30,14 @@ START_TEST(error_strerror)
     for (Index = 0; Index < ARRAYSIZE(ErrorStringCases); ++Index)
     {
         const char *Text;
+        int ErrorAfterCall;
 
         errno = 7;
         Text = StrError(ErrorStringCases[Index].Error);
-        ok(Text != NULL && strcmp(Text, ErrorStringCases[Index].Text) == 0 && errno == 7,
+        ErrorAfterCall = errno;
+        ok(Text != NULL && strcmp(Text, ErrorStringCases[Index].Text) == 0 && ErrorAfterCall == 7,
            "strerror(%d): expected <%s>/7, got <%s>/%d\n",
            ErrorStringCases[Index].Error, ErrorStringCases[Index].Text,
-           Text ? Text : "(null)", errno);
+           Text ? Text : "(null)", ErrorAfterCall);
     }
 }
