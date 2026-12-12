@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * SPDX-FileCopyrightText: 2026 Ahmed ARIF <arif193@gmail.com>
  */
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+#include <windns.h>
+#include <psapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +37,10 @@
 #define SMP_COPY_BYTES (8u * 1024u * 1024u)
 #define SMP_SECTION_BYTES (16u * 1024u * 1024u)
 #define SMP_REGION_BYTES (64u * 1024u)
+#define WS_SINGLE_PAGES 512
+#define WS_SPARSE_BYTES (256u * 1024u * 1024u)
+#define WS_SPARSE_STRIDE (4u * 1024u * 1024u)
+#define WS_INITIAL_ENTRIES 4096
 
 typedef enum
 {
@@ -92,6 +102,10 @@ struct _WORKER
     PUCHAR CopyTarget;
     PUCHAR Region;
     ULONGLONG Finish;
+    PUCHAR WsBuffer;
+    SIZE_T WsBytes;
+    PUCHAR AdapterBuffer;
+    ULONG AdapterBytes;
 };
 
 static LARGE_INTEGER Frequency;
@@ -110,6 +124,11 @@ static ULONG GenWriteMb = GENERAL_WRITE_MB;
 static ULONG GenAllocMb = GENERAL_ALLOC_MB;
 static BOOL Profile;
 static double LastOverlap;
+static PUCHAR WsPages[WS_SINGLE_PAGES];
+static PUCHAR WsSparse;
+static char SelfName[256];
+static const char *NetHost;
+static NET_LUID NetLuid;
 
 static ULONGLONG NowTicks(void)
 {
@@ -377,6 +396,92 @@ static ULONG NextRandom(WORKER *Worker)
 {
     Worker->Seed = Worker->Seed * 1664525u + 1013904223u;
     return Worker->Seed >> 8;
+}
+
+static BOOL MmWsLayoutOpen(void)
+{
+    SIZE_T Offset;
+    ULONG i;
+
+    for (i = 0; i < WS_SINGLE_PAGES; i++)
+    {
+        WsPages[i] = (PUCHAR)VirtualAlloc(NULL, PageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (WsPages[i] == NULL)
+            return FALSE;
+        WsPages[i][0] = (UCHAR)i;
+    }
+
+    WsSparse = (PUCHAR)VirtualAlloc(NULL, WS_SPARSE_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (WsSparse == NULL)
+        return FALSE;
+    for (Offset = 0; Offset < WS_SPARSE_BYTES; Offset += WS_SPARSE_STRIDE)
+        WsSparse[Offset] = 1;
+    return TRUE;
+}
+
+static void MmWsLayoutClose(void)
+{
+    ULONG i;
+
+    for (i = 0; i < WS_SINGLE_PAGES; i++)
+    {
+        if (WsPages[i] != NULL)
+            VirtualFree(WsPages[i], 0, MEM_RELEASE);
+        WsPages[i] = NULL;
+    }
+    if (WsSparse != NULL)
+        VirtualFree(WsSparse, 0, MEM_RELEASE);
+    WsSparse = NULL;
+}
+
+static BOOL MmWsGrow(WORKER *Worker)
+{
+    SIZE_T Entries = WS_INITIAL_ENTRIES;
+    SIZE_T Bytes;
+    PUCHAR Buffer;
+
+    if (Worker->WsBuffer != NULL)
+    {
+        Entries = (Worker->WsBytes - FIELD_OFFSET(PSAPI_WORKING_SET_INFORMATION, WorkingSetInfo)) /
+                  sizeof(PSAPI_WORKING_SET_BLOCK);
+        if (((PPSAPI_WORKING_SET_INFORMATION)Worker->WsBuffer)->NumberOfEntries > Entries)
+            Entries = ((PPSAPI_WORKING_SET_INFORMATION)Worker->WsBuffer)->NumberOfEntries;
+        Entries *= 2;
+        VirtualFree(Worker->WsBuffer, 0, MEM_RELEASE);
+    }
+
+    Bytes = FIELD_OFFSET(PSAPI_WORKING_SET_INFORMATION, WorkingSetInfo) + Entries * sizeof(PSAPI_WORKING_SET_BLOCK);
+    Buffer = (PUCHAR)VirtualAlloc(NULL, Bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    Worker->WsBuffer = Buffer;
+    Worker->WsBytes = Buffer != NULL ? Bytes : 0;
+    return Buffer != NULL;
+}
+
+static ULONGLONG MmWorkingSetQuery(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    if (Worker->WsBuffer == NULL && !MmWsGrow(Worker))
+    {
+        Fail(Worker);
+        return 0;
+    }
+
+    for (i = 0; i < Iterations; i++)
+    {
+        while (!QueryWorkingSet(GetCurrentProcess(), Worker->WsBuffer, (DWORD)Worker->WsBytes))
+        {
+            if (GetLastError() != ERROR_BAD_LENGTH || !MmWsGrow(Worker))
+            {
+                Fail(Worker);
+                return Ops;
+            }
+        }
+        Sink += (ULONG)((PPSAPI_WORKING_SET_INFORMATION)Worker->WsBuffer)->NumberOfEntries;
+        Ops++;
+    }
+    return Ops;
 }
 
 static BOOL GenWriteChunks(WORKER *Worker, HANDLE File, ULONG Megabytes)
@@ -2141,6 +2246,278 @@ static int RunSmpSuite(WORKER *Workers, const char *Only)
     return Result;
 }
 
+static ULONGLONG NetResolve(WORKER *Worker, ULONG Iterations, const char *Name)
+{
+    ADDRINFOA Hints;
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    ZeroMemory(&Hints, sizeof(Hints));
+    Hints.ai_family = AF_UNSPEC;
+    Hints.ai_socktype = SOCK_STREAM;
+    for (i = 0; i < Iterations; i++)
+    {
+        PADDRINFOA Result = NULL;
+        int Error = getaddrinfo(Name, NULL, &Hints, &Result);
+
+        if (Error != 0)
+        {
+            Worker->Status = (ULONG)Error;
+            break;
+        }
+        Sink += (ULONG)Result->ai_family;
+        freeaddrinfo(Result);
+        Ops++;
+    }
+    return Ops;
+}
+
+static ULONGLONG NetGetAddrInfoSelf(WORKER *Worker, ULONG Iterations)
+{
+    return NetResolve(Worker, Iterations, SelfName);
+}
+
+static ULONGLONG NetGetAddrInfoHost(WORKER *Worker, ULONG Iterations)
+{
+    return NetResolve(Worker, Iterations, NetHost);
+}
+
+static ULONGLONG NetDnsQuerySelf(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    for (i = 0; i < Iterations; i++)
+    {
+        PDNS_RECORD Records = NULL;
+        DNS_STATUS Status = DnsQuery_A(SelfName, DNS_TYPE_A, DNS_QUERY_STANDARD, NULL, &Records, NULL);
+
+        if (Status != 0)
+        {
+            Worker->Status = (ULONG)Status;
+            break;
+        }
+        Sink += Records != NULL ? Records->wType : 0;
+        DnsRecordListFree(Records, DnsFreeRecordList);
+        Ops++;
+    }
+    return Ops;
+}
+
+static BOOL NetGrowAdapters(WORKER *Worker, ULONG Bytes)
+{
+    if (Worker->AdapterBuffer != NULL)
+        VirtualFree(Worker->AdapterBuffer, 0, MEM_RELEASE);
+    Worker->AdapterBuffer = (PUCHAR)VirtualAlloc(NULL, Bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    Worker->AdapterBytes = Worker->AdapterBuffer != NULL ? Bytes : 0;
+    return Worker->AdapterBuffer != NULL;
+}
+
+static ULONGLONG NetAdaptersAddresses(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    for (i = 0; i < Iterations; i++)
+    {
+        ULONG Bytes = Worker->AdapterBytes;
+        ULONG Error;
+
+        while ((Error = GetAdaptersAddresses(AF_UNSPEC, 0, NULL, (PIP_ADAPTER_ADDRESSES)Worker->AdapterBuffer,
+                                             &Bytes)) == ERROR_BUFFER_OVERFLOW)
+        {
+            if (!NetGrowAdapters(Worker, Bytes * 2))
+            {
+                Fail(Worker);
+                return Ops;
+            }
+            Bytes = Worker->AdapterBytes;
+        }
+        if (Error != NO_ERROR)
+        {
+            Worker->Status = Error;
+            break;
+        }
+        Sink += Worker->AdapterBuffer[0];
+        Ops++;
+    }
+    return Ops;
+}
+
+static ULONGLONG NetUnicastTable(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    for (i = 0; i < Iterations; i++)
+    {
+        PMIB_UNICASTIPADDRESS_TABLE Table = NULL;
+        DWORD Error = GetUnicastIpAddressTable(AF_UNSPEC, &Table);
+
+        if (Error != NO_ERROR)
+        {
+            Worker->Status = Error;
+            break;
+        }
+        Sink += Table->NumEntries;
+        FreeMibTable(Table);
+        Ops++;
+    }
+    return Ops;
+}
+
+static ULONGLONG NetForwardTable(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    for (i = 0; i < Iterations; i++)
+    {
+        PMIB_IPFORWARD_TABLE2 Table = NULL;
+        DWORD Error = GetIpForwardTable2(AF_UNSPEC, &Table);
+
+        if (Error != NO_ERROR)
+        {
+            Worker->Status = Error;
+            break;
+        }
+        Sink += Table->NumEntries;
+        FreeMibTable(Table);
+        Ops++;
+    }
+    return Ops;
+}
+
+static ULONGLONG NetLuidToIndex(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    for (i = 0; i < Iterations; i++)
+    {
+        NET_IFINDEX Index = 0;
+        DWORD Error = ConvertInterfaceLuidToIndex(&NetLuid, &Index);
+
+        if (Error != NO_ERROR)
+        {
+            Worker->Status = Error;
+            break;
+        }
+        Sink += Index;
+        Ops++;
+    }
+    return Ops;
+}
+
+static ULONGLONG NetUdpBind(WORKER *Worker, ULONG Iterations)
+{
+    ULONGLONG Ops = 0;
+    ULONG i;
+
+    for (i = 0; i < Iterations; i++)
+    {
+        SOCKET Socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        SOCKADDR_IN Address;
+
+        if (Socket == INVALID_SOCKET)
+        {
+            Worker->Status = (ULONG)WSAGetLastError();
+            break;
+        }
+        ZeroMemory(&Address, sizeof(Address));
+        Address.sin_family = AF_INET;
+        Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(Socket, (SOCKADDR *)&Address, sizeof(Address)) == SOCKET_ERROR)
+        {
+            Worker->Status = (ULONG)WSAGetLastError();
+            closesocket(Socket);
+            break;
+        }
+        closesocket(Socket);
+        Ops++;
+    }
+    return Ops;
+}
+
+static const struct
+{
+    const char *Name;
+    UNIT Unit;
+    WORKFN Work;
+    ULONG Start;
+} NetTests[] =
+{
+    { "net_getaddrinfo_self", UNIT_OPS, NetGetAddrInfoSelf, 4 },
+    { "net_getaddrinfo_host", UNIT_OPS, NetGetAddrInfoHost, 4 },
+    { "net_dns_query_self", UNIT_OPS, NetDnsQuerySelf, 4 },
+    { "net_adapters_addresses", UNIT_OPS, NetAdaptersAddresses, 4 },
+    { "net_unicast_table", UNIT_OPS, NetUnicastTable, 16 },
+    { "net_forward_table", UNIT_OPS, NetForwardTable, 16 },
+    { "net_luid_to_index", UNIT_OPS, NetLuidToIndex, 64 },
+    { "net_udp_bind", UNIT_OPS, NetUdpBind, 64 },
+};
+
+static int RunNetSuite(WORKER *Workers, const char *Only)
+{
+    PMIB_IF_TABLE2 Interfaces = NULL;
+    WSADATA Data;
+    ULONG i;
+    int Error;
+
+    Error = WSAStartup(MAKEWORD(2, 2), &Data);
+    if (Error != 0)
+    {
+        printf("MMCC_ERROR net setup WSAStartup %d\n", Error);
+        return 1;
+    }
+    if (gethostname(SelfName, sizeof(SelfName)) == SOCKET_ERROR)
+    {
+        printf("MMCC_ERROR net setup gethostname %d\n", WSAGetLastError());
+        WSACleanup();
+        return 1;
+    }
+    Error = (int)GetIfTable2(&Interfaces);
+    if (Error != NO_ERROR || Interfaces->NumEntries == 0)
+    {
+        printf("MMCC_ERROR net setup GetIfTable2 %d\n", Error);
+        if (Interfaces != NULL)
+            FreeMibTable(Interfaces);
+        WSACleanup();
+        return 1;
+    }
+    NetLuid = Interfaces->Table[0].InterfaceLuid;
+    for (i = 0; i < Interfaces->NumEntries; i++)
+    {
+        if (Interfaces->Table[i].Type != IF_TYPE_SOFTWARE_LOOPBACK &&
+            Interfaces->Table[i].OperStatus == IfOperStatusUp)
+        {
+            NetLuid = Interfaces->Table[i].InterfaceLuid;
+            break;
+        }
+    }
+    FreeMibTable(Interfaces);
+    printf("MMCC_NET self=%s host=%s\n", SelfName, NetHost != NULL ? NetHost : "-");
+    fflush(stdout);
+
+    for (i = 0; i < sizeof(NetTests) / sizeof(NetTests[0]); i++)
+    {
+        if (NetTests[i].Work == NetGetAddrInfoHost && NetHost == NULL)
+            continue;
+        if (TestSelected(NetTests[i].Name, Only))
+            Measure(NetTests[i].Name, NetTests[i].Unit, Workers, NetTests[i].Work, NetTests[i].Start);
+    }
+
+    for (i = 0; i < ThreadCount; i++)
+    {
+        if (Workers[i].AdapterBuffer != NULL)
+            VirtualFree(Workers[i].AdapterBuffer, 0, MEM_RELEASE);
+        Workers[i].AdapterBuffer = NULL;
+        Workers[i].AdapterBytes = 0;
+    }
+    WSACleanup();
+    return 0;
+}
+
 static BOOL ResolveBenchDir(const char *Spec, char *Path)
 {
     char Root[4] = "A:\\";
@@ -2189,6 +2566,24 @@ static int RunClassicSuite(WORKER *Workers, const char *Only)
         Measure("mm_commit_decommit", UNIT_OPS, Workers, MmCommitDecommit, 64);
     if (Only == NULL || strcmp(Only, "mm") == 0)
         Measure("mm_reserve_release", UNIT_OPS, Workers, MmReserveRelease, 64);
+    if (Only == NULL || strcmp(Only, "mm") == 0)
+    {
+        if (!MmWsLayoutOpen())
+        {
+            printf("MMCC_ERROR ws setup %lu\n", GetLastError());
+            MmWsLayoutClose();
+            return 1;
+        }
+        Measure("mm_ws_query", UNIT_OPS, Workers, MmWorkingSetQuery, 4);
+        MmWsLayoutClose();
+        for (i = 0; i < ThreadCount; i++)
+        {
+            if (Workers[i].WsBuffer != NULL)
+                VirtualFree(Workers[i].WsBuffer, 0, MEM_RELEASE);
+            Workers[i].WsBuffer = NULL;
+            Workers[i].WsBytes = 0;
+        }
+    }
 
     for (i = 0; i < ThreadCount; i++)
     {
@@ -2244,12 +2639,14 @@ int main(int argc, char *argv[])
             Suite = argv[++Argument];
         else if (strcmp(argv[Argument], "-dir") == 0 && Argument + 1 < argc)
             Dir = argv[++Argument];
+        else if (strcmp(argv[Argument], "-host") == 0 && Argument + 1 < argc)
+            NetHost = argv[++Argument];
         else if (strcmp(argv[Argument], "-profile") == 0)
             Profile = TRUE;
         else
         {
             printf("usage: mmccbench [-t threads] [-f fileMB] [-a arenaMB] [-ms targetMs] [-only cc|mm|commit] "
-                   "[-suite general|storage|smp] [-dir path|label:NAME] [-profile]\n");
+                   "[-suite general|storage|smp|net] [-dir path|label:NAME] [-host name] [-profile]\n");
             return 1;
         }
     }
@@ -2260,7 +2657,8 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (Suite != NULL && strcmp(Suite, "general") != 0 && strcmp(Suite, "storage") != 0 && strcmp(Suite, "smp") != 0)
+    if (Suite != NULL && strcmp(Suite, "general") != 0 && strcmp(Suite, "storage") != 0 && strcmp(Suite, "smp") != 0 &&
+        strcmp(Suite, "net") != 0)
     {
         printf("MMCC_ERROR invalid suite %s\n", Suite);
         return 1;
@@ -2346,6 +2744,8 @@ int main(int argc, char *argv[])
         Result = RunStorageSuite(Workers, TempPath, Only);
     else if (strcmp(Suite, "smp") == 0)
         Result = RunSmpSuite(Workers, Only);
+    else if (strcmp(Suite, "net") == 0)
+        Result = RunNetSuite(Workers, Only);
     else
         Result = RunGeneralSuite(Workers, TempPath, Only);
 
