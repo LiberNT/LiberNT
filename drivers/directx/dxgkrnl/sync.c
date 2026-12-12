@@ -37,7 +37,9 @@ typedef struct _DXGKRNL_SYNC_PUBLISH_ADMISSION
     PDXGKRNL_DEVICE Device;
     PDXGK_SYNC_WAIT_CORE_REGISTRY Registry;
     PDXGKRNL_SYNC_OBJECT *Objects;
+    CONST UINT64 *FenceValues;
     ULONG ObjectCount;
+    BOOLEAN AllowFenceRewind;
     BOOLEAN PublicCpuSignal;
 } DXGKRNL_SYNC_PUBLISH_ADMISSION, *PDXGKRNL_SYNC_PUBLISH_ADMISSION;
 
@@ -2982,6 +2984,13 @@ DxgkpSyncPublishAdmission(
             return STATUS_INVALID_PARAMETER;
         if (Admission->PublicCpuSignal && InterlockedCompareExchange(&SyncObj->Destroying, 0, 0) != 0)
             return STATUS_DELETE_PENDING;
+        if (Admission->PublicCpuSignal && !Admission->AllowFenceRewind && Admission->FenceValues != NULL)
+        {
+            UINT64 ObservedPage = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)SyncObj->MonitoredValueKernelVa, 0, 0);
+
+            if (Admission->FenceValues[Index] < ObservedPage)
+                return STATUS_INVALID_PARAMETER;
+        }
     }
     return STATUS_SUCCESS;
 }
@@ -3011,7 +3020,9 @@ DxgkpSyncPublishDeviceBatch(
     Admission.Device = Device;
     Admission.Registry = Registry;
     Admission.Objects = Objects;
+    Admission.FenceValues = FenceValues;
     Admission.ObjectCount = ObjectCount;
+    Admission.AllowFenceRewind = AllowFenceRewind;
     Admission.PublicCpuSignal = PublicCpuSignal;
     Status = DxgkSyncWaitCorePublishBatch(Registry, Updates, ObjectCount, AllowFenceRewind, DxgkpSyncPublishAdmission, &Admission);
     if (NT_SUCCESS(Status))

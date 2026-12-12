@@ -192,7 +192,7 @@ DxgkSyncWaitCorePublishBatch(
     {
         for (Index = 0; Index < UpdateCount; ++Index)
         {
-            if (Updates[Index].NewValue <= (UINT64)*Updates[Index].FenceValue)
+            if (Updates[Index].NewValue <= (UINT64)InterlockedCompareExchange64(Updates[Index].FenceValue, 0, 0))
             {
                 KeReleaseSpinLock(&Registry->Lock, OldIrql);
                 return STATUS_INVALID_PARAMETER;
@@ -202,9 +202,43 @@ DxgkSyncWaitCorePublishBatch(
 
     for (Index = 0; Index < UpdateCount; ++Index)
     {
-        InterlockedExchange64(Updates[Index].FenceValue, (LONG64)Updates[Index].NewValue);
-        if (Updates[Index].PublishedValue != NULL)
-            InterlockedExchange64((volatile LONG64 *)Updates[Index].PublishedValue, (LONG64)Updates[Index].NewValue);
+        if (AllowFenceRewind)
+        {
+            InterlockedExchange64(Updates[Index].FenceValue, (LONG64)Updates[Index].NewValue);
+            if (Updates[Index].PublishedValue != NULL)
+                InterlockedExchange64((volatile LONG64 *)Updates[Index].PublishedValue, (LONG64)Updates[Index].NewValue);
+        }
+        else
+        {
+            UINT64 EffectiveValue = Updates[Index].NewValue;
+
+            if (Updates[Index].PublishedValue != NULL)
+            {
+                UINT64 PageNow = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)Updates[Index].PublishedValue, 0, 0);
+
+                /*
+                 * The GPU writes this page too: a retire path publishes a value
+                 * read earlier, so never store below the page, and pull
+                 * FenceValue up to PageNow so parked waiters complete.
+                 */
+                while (PageNow < Updates[Index].NewValue)
+                {
+                    UINT64 Observed = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)Updates[Index].PublishedValue,
+                                                                           (LONG64)Updates[Index].NewValue,
+                                                                           (LONG64)PageNow);
+
+                    if (Observed == PageNow)
+                    {
+                        PageNow = Updates[Index].NewValue;
+                        break;
+                    }
+                    PageNow = Observed;
+                }
+                if (PageNow > EffectiveValue)
+                    EffectiveValue = PageNow;
+            }
+            InterlockedExchange64(Updates[Index].FenceValue, (LONG64)EffectiveValue);
+        }
     }
     KeMemoryBarrier();
     DxgkpSyncWaitCollectSatisfiedLocked(Registry, &CompletionList);
