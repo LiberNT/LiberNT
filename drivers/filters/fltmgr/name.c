@@ -598,6 +598,75 @@ FltpInsertCachedName(
     FltpReleaseStaleNames(&Stale);
 }
 
+typedef struct _FLTP_NAME_PROVIDER_FRAME
+{
+    LIST_ENTRY Link;
+    PKTHREAD Thread;
+    PFILE_OBJECT FileObject;
+    PFLT_INSTANCE Provider;
+} FLTP_NAME_PROVIDER_FRAME, *PFLTP_NAME_PROVIDER_FRAME;
+
+static KSPIN_LOCK FltpNameProviderLock;
+static LIST_ENTRY FltpNameProviderFrames = { &FltpNameProviderFrames, &FltpNameProviderFrames };
+
+static
+VOID
+FltpPushNameProvider(
+    _Out_ PFLTP_NAME_PROVIDER_FRAME Frame,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PFLT_INSTANCE Provider)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    Frame->Thread = KeGetCurrentThread();
+    Frame->FileObject = FileObject;
+    Frame->Provider = Provider;
+    KeAcquireSpinLock(&FltpNameProviderLock, &OldIrql);
+    InsertTailList(&FltpNameProviderFrames, &Frame->Link);
+    KeReleaseSpinLock(&FltpNameProviderLock, OldIrql);
+}
+
+static
+VOID
+FltpPopNameProvider(
+    _Inout_ PFLTP_NAME_PROVIDER_FRAME Frame)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Frame->Thread == KeGetCurrentThread());
+
+    KeAcquireSpinLock(&FltpNameProviderLock, &OldIrql);
+    RemoveEntryList(&Frame->Link);
+    KeReleaseSpinLock(&FltpNameProviderLock, OldIrql);
+}
+
+static
+PFLT_INSTANCE
+FltpFindActiveNameProvider(
+    _In_ PFILE_OBJECT FileObject)
+{
+    PFLTP_NAME_PROVIDER_FRAME Frame;
+    PFLT_INSTANCE Provider = NULL;
+    PKTHREAD Thread = KeGetCurrentThread();
+    PLIST_ENTRY Link;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FltpNameProviderLock, &OldIrql);
+    for (Link = FltpNameProviderFrames.Blink; Link != &FltpNameProviderFrames; Link = Link->Blink)
+    {
+        Frame = CONTAINING_RECORD(Link, FLTP_NAME_PROVIDER_FRAME, Link);
+        if (Frame->Thread == Thread && Frame->FileObject == FileObject)
+        {
+            Provider = Frame->Provider;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&FltpNameProviderLock, OldIrql);
+    return Provider;
+}
+
 static
 PFLT_INSTANCE
 FltpFindNameProvider(
@@ -658,13 +727,19 @@ FltpGetName(
                                ? STATUS_FLT_NAME_CACHE_MISS
                                : STATUS_FLT_INVALID_NAME_REQUEST;
     PFLT_VOLUME Volume = Instance->Volume;
-    PFLT_INSTANCE Provider;
+    PFLT_INSTANCE Provider, Active;
+    FLTP_NAME_PROVIDER_FRAME Frame;
     FLT_NAME_CONTROL NameControl;
     BOOLEAN Unopened = FALSE, Cache = FALSE;
     UNICODE_STRING Path;
     NTSTATUS Status;
     LONG Generation;
 
+    Active = FltpFindActiveNameProvider(FileObject);
+    if (Active != NULL && Active->Volume == Volume && FltpCompareAltitude(&Active->Altitude, &Instance->Altitude) < 0)
+    {
+        Instance = Active;
+    }
     Provider = FltpFindNameProvider(Instance, (NameOptions & FLT_FILE_NAME_REQUEST_FROM_CURRENT_PROVIDER) != 0);
     if (Provider != NULL)
     {
@@ -675,12 +750,14 @@ FltpGetName(
         }
 
         RtlInitEmptyUnicodeString(&NameControl.Name, NULL, 0);
+        FltpPushNameProvider(&Frame, FileObject, Provider);
         Status = Provider->Filter->GenerateFileName(Provider,
                                                     FileObject,
                                                     CallbackData,
                                                     NameOptions & ~FLT_FILE_NAME_REQUEST_FROM_CURRENT_PROVIDER,
                                                     &Cache,
                                                     &NameControl);
+        FltpPopNameProvider(&Frame);
         ExReleaseRundownProtection(&Provider->Base.RundownRef);
         if (NT_SUCCESS(Status))
         {
