@@ -159,6 +159,17 @@ _CRTIMP extern  char * _wcmdln;
 
   typedef LONG NTSTATUS;
 
+#if defined(__clang__)
+# define TENTATIVE_DECL const __attribute__((common))
+# define TENTATIVE_DEF const
+#elif defined(__GNUC__)
+# define TENTATIVE_DECL __attribute__((common))
+# define TENTATIVE_DEF
+#else
+# define TENTATIVE_DECL extern const
+# define TENTATIVE_DEF const
+#endif
+
 #include <crtdbg.h>
 #include <errno.h>
 
