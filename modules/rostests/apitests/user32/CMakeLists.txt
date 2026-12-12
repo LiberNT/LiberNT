@@ -88,6 +88,7 @@ list(APPEND SOURCE
     SetWindowPlacementMaximized.c
     MdiCreateDelivery.c
     RetainedDCResize.c
+    ScreenDcShrink.c
     WindowRegionDC.c
     GetIconInfo.c
     GetKeyboardLayoutName.c
