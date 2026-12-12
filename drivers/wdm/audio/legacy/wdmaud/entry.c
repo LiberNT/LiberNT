@@ -376,6 +376,7 @@ WdmAudCleanup(
        {
            /* found an still open audio pin */
            ZwClose(pClient->hPins[Index].Handle);
+           ObDereferenceObject(pClient->hPins[Index].FileObject);
        }
     }
 
@@ -384,6 +385,7 @@ WdmAudCleanup(
         FreeItem(pClient->hPins);
 
     /* free client context struct */
+    ObDereferenceObject(pClient->Process);
     FreeItem(pClient);
 
     /* clear old client pointer */

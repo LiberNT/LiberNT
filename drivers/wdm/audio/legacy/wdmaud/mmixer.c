@@ -592,13 +592,12 @@ WdmAudControlOpenMixer(
 {
     HANDLE hMixer;
     PWDMAUD_HANDLE Handles;
-    //PWDMAUD_DEVICE_EXTENSION DeviceExtension;
+    PWDMAUD_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
+    KIRQL OldIrql;
     PKEVENT EventObject = NULL;
 
     DPRINT("WdmAudControlOpenMixer\n");
-
-    //DeviceExtension = (PWDMAUD_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
 
     if (DeviceInfo->u.hNotifyEvent)
     {
@@ -619,6 +618,7 @@ WdmAudControlOpenMixer(
     }
 
 
+    KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
     Handles = AllocateItem(NonPagedPool, sizeof(WDMAUD_HANDLE) * (ClientInfo->NumPins+1));
 
     if (Handles)
@@ -635,9 +635,11 @@ WdmAudControlOpenMixer(
         ClientInfo->hPins[ClientInfo->NumPins].DeviceIndex = DeviceInfo->DeviceIndex;
         ClientInfo->hPins[ClientInfo->NumPins].NotifyEvent = EventObject;
         ClientInfo->NumPins++;
+        KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
     }
     else
     {
+        KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
         ObDereferenceObject(EventObject);
         return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
     }
@@ -1108,17 +1110,30 @@ NTAPI
 WdmAudGetPosition(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_ PWDMAUD_DEVICE_INFO DeviceInfo)
+    _In_ PWDMAUD_DEVICE_INFO DeviceInfo,
+    _In_ PWDMAUD_CLIENT ClientInfo)
 {
-    MIXER_STATUS Status;
-    ULONG Position;
+    KSAUDIO_POSITION AudioPosition;
+    KSPROPERTY Property;
+    PFILE_OBJECT FileObject;
+    ULONG BytesReturned;
+    NTSTATUS Status;
+
+    FileObject = ReferencePin(DeviceObject, ClientInfo, DeviceInfo->hDevice, NULL);
+    if (!FileObject)
+        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
 
     /* Get position */
-    Status = MMixerGetWavePosition(&MixerContext, DeviceInfo->hDevice, &Position);
+    Property.Set = KSPROPSETID_Audio;
+    Property.Id = KSPROPERTY_AUDIO_POSITION;
+    Property.Flags = KSPROPERTY_TYPE_GET;
 
-    if (Status == MM_STATUS_SUCCESS)
-    {   
-        DeviceInfo->u.Position = (ULONGLONG)Position;
+    Status = KsSynchronousIoControlDevice(FileObject, KernelMode, IOCTL_KS_PROPERTY, &Property, sizeof(Property), &AudioPosition, sizeof(AudioPosition), &BytesReturned);
+    ObDereferenceObject(FileObject);
+
+    if (NT_SUCCESS(Status))
+    {
+        DeviceInfo->u.Position = (ULONG)AudioPosition.PlayOffset;
         return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
     }
     else
@@ -1162,7 +1177,7 @@ CreatePinCallback(
         return MM_STATUS_UNSUCCESSFUL;
 
     /* store the handle */
-    Status = InsertPinHandle(Context->ClientInfo, VirtualDeviceId, PinId, Context->DeviceType, *PinHandle);
+    Status = InsertPinHandle(Context->DeviceExtension, Context->ClientInfo, VirtualDeviceId, PinId, Context->DeviceType, *PinHandle);
     if (!NT_SUCCESS(Status))
     {
         /* failed to insert handle */
