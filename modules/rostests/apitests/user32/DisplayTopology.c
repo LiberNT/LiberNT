@@ -255,6 +255,159 @@ TestMove(
        Before.dmPelsWidth, Before.dmPelsHeight);
 }
 
+static ULONG
+CountAttached(VOID)
+{
+    DISPLAY_DEVICEW Device;
+    ULONG Index, Count = 0;
+
+    for (Index = 0; Index < MAX_TEST_DEVICES; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        Count += (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0;
+    }
+    return Count;
+}
+
+/* Both displays show the same part of the desktop */
+static BOOL
+AllDisplaysHaveSize(ULONG Width, ULONG Height)
+{
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Mode;
+    ULONG Index;
+
+    for (Index = 0; Index < MAX_TEST_DEVICES; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+            continue;
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if (!EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Mode) || Mode.dmPelsWidth != Width ||
+            Mode.dmPelsHeight != Height || Mode.dmPosition.x != 0 || Mode.dmPosition.y != 0)
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Going back to the stored settings keeps the duplicates only if no display has another size or place stored */
+static BOOL
+StoresOtherLayout(const DEVMODEW *Current)
+{
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Mode;
+    ULONG Index;
+
+    for (Index = 0; Index < MAX_TEST_DEVICES; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if ((Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+            EnumDisplaySettingsW(Device.DeviceName, ENUM_REGISTRY_SETTINGS, &Mode) && Mode.dmPelsWidth != 0 &&
+            (Mode.dmPelsWidth != Current->dmPelsWidth || Mode.dmPelsHeight != Current->dmPelsHeight ||
+             Mode.dmPosition.x != 0 || Mode.dmPosition.y != 0))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static VOID
+TestDuplicates(VOID)
+{
+    DEVMODEW Before, Mode;
+    LONG Result;
+
+    ZeroMemory(&Before, sizeof(Before));
+    Before.dmSize = sizeof(Before);
+    ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Before), "the main display has no current mode\n");
+    if (CountAttached() < 2 || !AllDisplaysHaveSize(Before.dmPelsWidth, Before.dmPelsHeight) ||
+        (Before.dmPelsWidth == 800 && Before.dmPelsHeight == 600))
+    {
+        skip("no duplicated displays\n");
+        return;
+    }
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    Mode.dmPelsWidth = 800;
+    Mode.dmPelsHeight = 600;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "800x600 returned %ld\n", Result);
+    ok(AllDisplaysHaveSize(800, 600), "the duplicated displays have different sizes after a mode change\n");
+    Mode.dmPelsWidth = Before.dmPelsWidth;
+    Mode.dmPelsHeight = Before.dmPelsHeight;
+    Result = ChangeDisplaySettingsExW(NULL, StoresOtherLayout(&Before) ? &Mode : NULL, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "going back returned %ld\n", Result);
+    ok(AllDisplaysHaveSize(Before.dmPelsWidth, Before.dmPelsHeight), "the duplicated displays have different sizes after going back\n");
+}
+
+static VOID
+TestStoredLayout(VOID)
+{
+    LONG Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "putting the stored displays back returned %ld\n", Result);
+    ok(CountAttached() >= 2, "%lu displays are back on the desktop\n", CountAttached());
+}
+
+static VOID
+TestSpanning(
+    _In_ PDISPLAY_DEVICEW Internal,
+    _In_ PDISPLAY_DEVICEW External)
+{
+    static const UINT32 Order[] = { SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_INTERNAL, SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND,
+                                    SDC_TOPOLOGY_EXTERNAL, SDC_TOPOLOGY_INTERNAL, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_CLONE,
+                                    SDC_TOPOLOGY_EXTERNAL, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_INTERNAL };
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Mode;
+    ULONG Index;
+    LONG Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Order); Index++)
+    {
+        const BOOL Both = Order[Index] == SDC_TOPOLOGY_EXTEND || Order[Index] == SDC_TOPOLOGY_CLONE;
+
+        ok(SetDisplayConfig(0, NULL, 0, NULL, SDC_VALIDATE | Order[Index]) == ERROR_SUCCESS, "step %lu: topology %#x is refused\n",
+           Index, Order[Index]);
+        Result = SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | Order[Index]);
+        ok(Result == ERROR_SUCCESS, "step %lu: topology %#x returned %ld\n", Index, Order[Index], Result);
+        if (Result != ERROR_SUCCESS)
+            continue;
+        ok(Both ? CountAttached() >= 2 : CountAttached() == 1, "step %lu: topology %#x left %lu displays on the desktop\n",
+           Index, Order[Index], CountAttached());
+        ok(FindDevice(NULL, TRUE, FALSE, &Device) &&
+           !lstrcmpiW(Device.DeviceName, Order[Index] == SDC_TOPOLOGY_EXTERNAL ? External->DeviceName : Internal->DeviceName),
+           "step %lu: topology %#x made %ls the main display\n", Index, Order[Index], Device.DeviceName);
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        ok(EnumDisplaySettingsW(NULL, 0, &Mode), "step %lu: the main display lists no modes\n", Index);
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Mode), "step %lu: the main display has no current mode\n", Index);
+        ok(GetSystemMetrics(SM_CXSCREEN) == (INT)Mode.dmPelsWidth && GetSystemMetrics(SM_CYSCREEN) == (INT)Mode.dmPelsHeight,
+           "step %lu: the screen is %dx%d, its mode %lux%lu\n", Index, GetSystemMetrics(SM_CXSCREEN),
+           GetSystemMetrics(SM_CYSCREEN), Mode.dmPelsWidth, Mode.dmPelsHeight);
+        ok((Order[Index] == SDC_TOPOLOGY_EXTEND) == (GetSystemMetrics(SM_CXVIRTUALSCREEN) > GetSystemMetrics(SM_CXSCREEN)),
+           "step %lu: topology %#x has a desktop %d wide on a screen %d wide\n", Index, Order[Index],
+           GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CXSCREEN));
+    }
+}
+
 START_TEST(DisplayTopology)
 {
     DISPLAY_DEVICEW Internal, External;
@@ -269,6 +422,7 @@ START_TEST(DisplayTopology)
     hWatch = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, Class.hInstance, NULL);
     ok(hWatch != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
 
+    TestDuplicates();
     if (CountDevices() == 1)
         TestOneDisplay();
     else
@@ -281,7 +435,11 @@ START_TEST(DisplayTopology)
         skip("No primary display device\n");
         goto done;
     }
-    if (!FindDevice(Internal.DeviceName, FALSE, TRUE, &External))
+    if (FindDevice(Internal.DeviceName, FALSE, TRUE, &External))
+    {
+        TestSpanning(&Internal, &External);
+    }
+    else
     {
         SwDevice = CreateRemoteDisplay(&External);
         if (!SwDevice)
@@ -293,6 +451,8 @@ START_TEST(DisplayTopology)
     trace("Internal %ls '%ls', external %ls '%ls'\n", Internal.DeviceName, Internal.DeviceString,
           External.DeviceName, External.DeviceString);
     TestMove(&Internal, &External, SwDevice);
+    if (!SwDevice)
+        TestStoredLayout();
 
 done:
     if (hWatch)

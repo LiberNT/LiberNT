@@ -166,6 +166,7 @@ list(APPEND SOURCE
     MinimizedPosition.c
     ModernUser32.c
     MonitorFromRect.c
+    MonitorMany.c
     MonitorSequence.c
     NestedActivation.c
     NestedWindowPos.c
