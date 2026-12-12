@@ -489,6 +489,165 @@ static void TestDesktopNetworkFind()
     DestroyMenu(menu);
 }
 
+class CEmptyList : public CUnknownBase<IEnumIDList>
+{
+protected:
+    const QITAB* GetQITab() override
+    {
+        static const QITAB tab[] = {{ &IID_IEnumIDList, OFFSETOFCLASS(IEnumIDList, CEmptyList) }, {0}};
+        return tab;
+    }
+
+public:
+    CEmptyList() : CUnknownBase(false, 1)
+    {
+    }
+
+    STDMETHOD(Next)(ULONG, PITEMID_CHILD *, ULONG *fetched) override
+    {
+        if (fetched)
+            *fetched = 0;
+        return S_FALSE;
+    }
+
+    STDMETHOD(Skip)(ULONG) override
+    {
+        return S_FALSE;
+    }
+
+    STDMETHOD(Reset)() override
+    {
+        return S_OK;
+    }
+
+    STDMETHOD(Clone)(IEnumIDList **) override
+    {
+        return E_NOTIMPL;
+    }
+};
+
+class CEmptyFolder : public CUnknownBase<IShellFolder>
+{
+protected:
+    const QITAB* GetQITab() override
+    {
+        static const QITAB tab[] = {{ &IID_IShellFolder, OFFSETOFCLASS(IShellFolder, CEmptyFolder) }, {0}};
+        return tab;
+    }
+
+public:
+    UINT m_nullItems = 0;
+    CEmptyList m_list;
+
+    CEmptyFolder() : CUnknownBase(false, 1)
+    {
+    }
+
+    HRESULT CountNullItems(UINT count, PCUITEMID_CHILD_ARRAY items)
+    {
+        for (UINT i = 0; i < count; i++)
+            m_nullItems += !items[i];
+        return E_INVALIDARG;
+    }
+
+    STDMETHOD(ParseDisplayName)(HWND, LPBC, LPWSTR, ULONG *, PIDLIST_RELATIVE *, ULONG *) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(EnumObjects)(HWND, SHCONTF, IEnumIDList **list) override
+    {
+        m_list.AddRef();
+        *list = &m_list;
+        return S_OK;
+    }
+
+    STDMETHOD(BindToObject)(PCUIDLIST_RELATIVE, LPBC, REFIID, void **) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(BindToStorage)(PCUIDLIST_RELATIVE, LPBC, REFIID, void **) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(CompareIDs)(LPARAM, PCUIDLIST_RELATIVE, PCUIDLIST_RELATIVE) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(CreateViewObject)(HWND, REFIID, void **) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(GetAttributesOf)(UINT count, PCUITEMID_CHILD_ARRAY items, SFGAOF *) override
+    {
+        return CountNullItems(count, items);
+    }
+
+    STDMETHOD(GetUIObjectOf)(HWND, UINT count, PCUITEMID_CHILD_ARRAY items, REFIID, UINT *, void **) override
+    {
+        return CountNullItems(count, items);
+    }
+
+    STDMETHOD(GetDisplayNameOf)(PCUITEMID_CHILD, SHGDNF, STRRET *) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(SetNameOf)(HWND, PCUITEMID_CHILD, LPCWSTR, SHGDNF, PITEMID_CHILD *) override
+    {
+        return E_NOTIMPL;
+    }
+};
+
+/* The "(Empty)" line of a menu without items stands for no item of the folder */
+START_TEST(MenuBandEmptyFolder)
+{
+    const UINT changeTrackedItem = WM_APP + 42, hotTrackTimer = 1;
+    HRESULT initialization = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HWND parent = CreateWindowExW(0, L"EDIT", NULL, WS_POPUP, 0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    CDummyWindow *site = new CDummyWindow(parent);
+    CEmptyFolder folder;
+    IShellMenu *menu = NULL;
+    IDockingWindow *window = NULL;
+    IObjectWithSite *withSite = NULL;
+    HWND toolbar = NULL;
+
+    site->AddRef();
+    ok(parent != NULL, "No parent window: %lu\n", GetLastError());
+    if (!CreateCShellMenu(&menu, &window, &withSite) || !menu || !window || !withSite)
+    {
+        skip("The menu band could not be created\n");
+        return;
+    }
+    ok_hr(menu->Initialize(NULL, 0, ANCESTORDEFAULT, SMINIT_TOPLEVEL | SMINIT_VERTICAL), S_OK);
+    ok_hr(menu->SetShellFolder(&folder, NULL, NULL, 0), S_OK);
+    ok_hr(withSite->SetSite(site), S_OK);
+    ok_hr(window->ShowDW(TRUE), S_FALSE);
+    ok_hr(window->GetWindow(&toolbar), S_OK);
+    ok(toolbar != NULL, "The menu has no window\n");
+    ok(SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0) == 1, "The empty menu has %d lines\n",
+       (int)SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0));
+
+    SendMessageW(toolbar, changeTrackedItem, 0, MAKELPARAM(FALSE, TRUE));
+    SendMessageW(toolbar, WM_TIMER, hotTrackTimer, 0);
+    ok(folder.m_nullItems == 0, "Resting on the empty line asked the folder about %u items that do not exist\n",
+       folder.m_nullItems);
+
+    window->CloseDW(0);
+    withSite->SetSite(NULL);
+    withSite->Release();
+    window->Release();
+    menu->Release();
+    site->Release();
+    DestroyWindow(parent);
+    if (SUCCEEDED(initialization))
+        CoUninitialize();
+}
+
 START_TEST(DesktopNetworkFind)
 {
     if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
