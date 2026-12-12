@@ -271,6 +271,14 @@ BasepProbeForDllManifest(
     OUT PVOID *ActCtx
 );
 
+NTSTATUS
+NTAPI
+BasepRegenerateActCtxWithLanguage(
+    IN HANDLE ActCtx,
+    IN LANGID LanguageId,
+    OUT PHANDLE NewActCtx
+);
+
 DECLSPEC_NORETURN
 VOID
 WINAPI

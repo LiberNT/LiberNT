@@ -16,7 +16,7 @@ typedef [range(0, MAX_BATCH_BUFF)] unsigned long RULONG;
 typedef struct _RPC_STRING {
     USHORT Length;
     USHORT MaximumLength;
-    [size_is(MaximumLength), length_is(Length)] LPSTR Buffer;
+    [size_is(MaximumLength)] LPSTR Buffer;
 } RPC_STRING, *PRPC_STRING;
 
 typedef [context_handle] PVOID IELF_HANDLE;

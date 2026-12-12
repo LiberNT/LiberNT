@@ -161,7 +161,8 @@
     ROS_SYSCALL_ENTRY( NtUpdateWnfStateData ) \
     ROS_SYSCALL_ENTRY( NtVdmControl ) \
     ROS_SYSCALL_ENTRY( NtWaitHighEventPair ) \
-    ROS_SYSCALL_ENTRY( NtWaitLowEventPair )
+    ROS_SYSCALL_ENTRY( NtWaitLowEventPair ) \
+    ROS_SYSCALL_ENTRY( NtWow64CallFunction64 )
 
 #define ROS_SYSCALL_ENTRY(name) extern NTSTATUS WINAPI wow64_ ## name( UINT *args );
 ALL_REACTOS_SYSCALLS

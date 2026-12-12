@@ -863,9 +863,9 @@ NTSTATUS NTAPI ChpeAutoLdrSetDllDirectory(PCUNICODE_STRING a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoLdrSetDllDirectory), __typeof__(&LdrSetDllDirectory)), "LdrSetDllDirectory bridge signature mismatch");
 
-void NTAPI ChpeAutoLdrSetDllManifestProber(PLDR_MANIFEST_PROBER_ROUTINE a0)
+void NTAPI ChpeAutoLdrSetDllManifestProber(PLDR_MANIFEST_PROBER_ROUTINE a0, PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE a1, PLDR_RELEASE_ACTCTX_ROUTINE a2)
 {
-    LdrSetDllManifestProber(a0);
+    LdrSetDllManifestProber(a0, a1, a2);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoLdrSetDllManifestProber), __typeof__(&LdrSetDllManifestProber)), "LdrSetDllManifestProber bridge signature mismatch");
 
