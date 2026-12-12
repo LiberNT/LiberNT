@@ -947,6 +947,190 @@ static ULONG evaluate_convert_to_single_result( ULONG64 integer_bits, ULONG *exc
     return result;
 }
 
+#define CMPSS_EVAL_CASE(value, instruction) \
+    case value: \
+        __asm__ __volatile__("movss %[left], %%xmm0\n\t" \
+                             "movss %[right], %%xmm1\n\t" \
+                             #instruction " %%xmm1, %%xmm0\n\t" \
+                             "movss %%xmm0, %[out]" \
+                             : [out] "=m" (result) \
+                             : [left] "m" (left_bits), [right] "m" (right_bits) \
+                             : "xmm0", "xmm1", "memory"); \
+        break
+
+static ULONG evaluate_cmp_single_lane( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits,
+                                       ULONG *exception_flags )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG evaluated_mxcsr = 0;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    switch (predicate & 7)
+    {
+    CMPSS_EVAL_CASE(0, cmpeqss);
+    CMPSS_EVAL_CASE(1, cmpltss);
+    CMPSS_EVAL_CASE(2, cmpless);
+    CMPSS_EVAL_CASE(3, cmpunordss);
+    CMPSS_EVAL_CASE(4, cmpneqss);
+    CMPSS_EVAL_CASE(5, cmpnltss);
+    CMPSS_EVAL_CASE(6, cmpnless);
+    default:
+    CMPSS_EVAL_CASE(7, cmpordss);
+    }
+    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = fpieee_status_flags(evaluated_mxcsr);
+    return (ULONG)result;
+}
+
+#undef CMPSS_EVAL_CASE
+
+#define CMPSD_EVAL_CASE(value, instruction) \
+    case value: \
+        __asm__ __volatile__("movsd %[left], %%xmm0\n\t" \
+                             "movsd %[right], %%xmm1\n\t" \
+                             #instruction " %%xmm1, %%xmm0\n\t" \
+                             "movsd %%xmm0, %[out]" \
+                             : [out] "=m" (result) \
+                             : [left] "m" (left_bits), [right] "m" (right_bits) \
+                             : "xmm0", "xmm1", "memory"); \
+        break
+
+static ULONG64 evaluate_cmp_double_lane( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits,
+                                         ULONG *exception_flags )
+{
+    ULONG64 result = 0;
+    ULONG saved_mxcsr;
+    ULONG masked_mxcsr;
+    ULONG evaluated_mxcsr = 0;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m" (saved_mxcsr) :: "memory");
+    masked_mxcsr = (saved_mxcsr | 0x1f80) & ~0x3f;
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (masked_mxcsr) : "memory");
+    switch (predicate & 7)
+    {
+    CMPSD_EVAL_CASE(0, cmpeqsd);
+    CMPSD_EVAL_CASE(1, cmpltsd);
+    CMPSD_EVAL_CASE(2, cmplesd);
+    CMPSD_EVAL_CASE(3, cmpunordsd);
+    CMPSD_EVAL_CASE(4, cmpneqsd);
+    CMPSD_EVAL_CASE(5, cmpnltsd);
+    CMPSD_EVAL_CASE(6, cmpnlesd);
+    default:
+    CMPSD_EVAL_CASE(7, cmpordsd);
+    }
+    __asm__ __volatile__("stmxcsr %0" : "=m" (evaluated_mxcsr) :: "memory");
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (saved_mxcsr) : "memory");
+    *exception_flags = fpieee_status_flags(evaluated_mxcsr);
+    return result;
+}
+
+#undef CMPSD_EVAL_CASE
+
+static void evaluate_cmp_packed_single_result( ULONG predicate, const unsigned char *left,
+                                               const unsigned char *right, unsigned char *result )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 4; lane++)
+    {
+        ULONG64 left_lane = 0;
+        ULONG64 right_lane = 0;
+        ULONG lane_flags = 0;
+        ULONG result_lane;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
+        memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
+        result_lane = evaluate_cmp_single_lane(predicate, left_lane, right_lane, &lane_flags);
+        memcpy(result + lane * sizeof(ULONG), &result_lane, sizeof(result_lane));
+    }
+}
+
+static void collect_cmp_packed_single_lane_flags( ULONG predicate, const unsigned char *left,
+                                                  const unsigned char *right, ULONG *lane_flags )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 4; lane++)
+    {
+        ULONG64 left_lane = 0;
+        ULONG64 right_lane = 0;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
+        memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
+        evaluate_cmp_single_lane(predicate, left_lane, right_lane, &lane_flags[lane]);
+    }
+}
+
+static ULONG select_cmp_packed_single_lane( ULONG predicate, const unsigned char *left,
+                                            const unsigned char *right, ULONG cause_flags )
+{
+    ULONG lane_flags[4];
+    ULONG lane;
+
+    collect_cmp_packed_single_lane_flags(predicate, left, right, lane_flags);
+    for (lane = 0; lane < 4; lane++)
+    {
+        if (lane_flags[lane] & cause_flags)
+            return lane;
+    }
+    return 0;
+}
+
+static void evaluate_cmp_packed_double_result( ULONG predicate, const unsigned char *left,
+                                               const unsigned char *right, unsigned char *result )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 2; lane++)
+    {
+        ULONG64 left_lane;
+        ULONG64 right_lane;
+        ULONG lane_flags = 0;
+        ULONG64 result_lane;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG64), sizeof(left_lane));
+        memcpy(&right_lane, right + lane * sizeof(ULONG64), sizeof(right_lane));
+        result_lane = evaluate_cmp_double_lane(predicate, left_lane, right_lane, &lane_flags);
+        memcpy(result + lane * sizeof(ULONG64), &result_lane, sizeof(result_lane));
+    }
+}
+
+static void collect_cmp_packed_double_lane_flags( ULONG predicate, const unsigned char *left,
+                                                  const unsigned char *right, ULONG *lane_flags )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < 2; lane++)
+    {
+        ULONG64 left_lane;
+        ULONG64 right_lane;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG64), sizeof(left_lane));
+        memcpy(&right_lane, right + lane * sizeof(ULONG64), sizeof(right_lane));
+        evaluate_cmp_double_lane(predicate, left_lane, right_lane, &lane_flags[lane]);
+    }
+}
+
+static ULONG select_cmp_packed_double_lane( ULONG predicate, const unsigned char *left,
+                                            const unsigned char *right, ULONG cause_flags )
+{
+    ULONG lane_flags[2];
+    ULONG lane;
+
+    collect_cmp_packed_double_lane_flags(predicate, left, right, lane_flags);
+    for (lane = 0; lane < 2; lane++)
+    {
+        if (lane_flags[lane] & cause_flags)
+            return lane;
+    }
+    return 0;
+}
+
 static ULONG evaluate_packed_single_lane( ULONG operation, ULONG64 left_bits, ULONG64 right_bits,
                                           ULONG *exception_flags )
 {
@@ -1778,11 +1962,15 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     }
     else if (opcode == 0xc2)
     {
-        if (have_66_prefix || (have_f2_prefix && have_f3_prefix) ||
-            (!have_f2_prefix && !have_f3_prefix))
+        if (have_f2_prefix && have_f3_prefix)
             return FALSE;
         *operation = _FpCodeCompare;
-        *single_float_operands = have_f3_prefix;
+        if (have_f2_prefix || have_f3_prefix)
+            *single_float_operands = have_f3_prefix;
+        else if (have_66_prefix)
+            *packed_double_operands = TRUE;
+        else
+            *packed_single_operands = TRUE;
     }
     else if (opcode == 0xe6)
     {
@@ -2043,7 +2231,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
     if (packed_double_operands && operation != _FpCodeConvert)
     {
-        packed_lane = select_packed_double_lane(operation, packed_operand1, packed_operand2,
+        packed_lane = operation == _FpCodeCompare ?
+                      select_cmp_packed_double_lane(compare_predicate, packed_operand1, packed_operand2,
+                                                    cause_flags) :
+                      select_packed_double_lane(operation, packed_operand1, packed_operand2,
                                                 cause_flags);
         memcpy(&operand1, packed_operand1 + packed_lane * sizeof(ULONG64), sizeof(operand1));
         memcpy(&operand2, packed_operand2 + packed_lane * sizeof(ULONG64), sizeof(operand2));
@@ -2053,7 +2244,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         ULONG lane_operand1;
         ULONG lane_operand2;
 
-        packed_lane = select_packed_single_lane(operation, packed_operand1, packed_operand2,
+        packed_lane = operation == _FpCodeCompare ?
+                      select_cmp_packed_single_lane(compare_predicate, packed_operand1, packed_operand2,
+                                                    cause_flags) :
+                      select_packed_single_lane(operation, packed_operand1, packed_operand2,
                                                 cause_flags);
         memcpy(&lane_operand1, packed_operand1 + packed_lane * sizeof(ULONG), sizeof(lane_operand1));
         memcpy(&lane_operand2, packed_operand2 + packed_lane * sizeof(ULONG), sizeof(lane_operand2));
@@ -2358,8 +2552,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         ULONG lane;
         unsigned char packed_result[16];
 
-        collect_packed_double_lane_flags(operation, packed_operand1, packed_operand2,
-                                         lane_exception_flags);
+        if (operation == _FpCodeCompare)
+            collect_cmp_packed_double_lane_flags(compare_predicate, packed_operand1, packed_operand2,
+                                                 lane_exception_flags);
+        else
+            collect_packed_double_lane_flags(operation, packed_operand1, packed_operand2,
+                                             lane_exception_flags);
         for (lane = 0; lane < 2; lane++)
         {
             if (lane_exception_flags[lane] & enable_flags)
@@ -2367,7 +2565,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         if (!lane_mask)
             lane_mask = 1U << packed_lane;
-        evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result);
+        if (operation == _FpCodeCompare)
+            evaluate_cmp_packed_double_result(compare_predicate, packed_operand1, packed_operand2,
+                                              packed_result);
+        else
+            evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
         for (lane = 0; lane < 2; lane++)
         {
@@ -2417,8 +2619,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         ULONG lane;
         unsigned char packed_result[16];
 
-        collect_packed_single_lane_flags(operation, packed_operand1, packed_operand2,
-                                         lane_exception_flags);
+        if (operation == _FpCodeCompare)
+            collect_cmp_packed_single_lane_flags(compare_predicate, packed_operand1, packed_operand2,
+                                                 lane_exception_flags);
+        else
+            collect_packed_single_lane_flags(operation, packed_operand1, packed_operand2,
+                                             lane_exception_flags);
         for (lane = 0; lane < 4; lane++)
         {
             if (lane_exception_flags[lane] & enable_flags)
@@ -2426,7 +2632,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         if (!lane_mask)
             lane_mask = 1U << packed_lane;
-        evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
+        if (operation == _FpCodeCompare)
+            evaluate_cmp_packed_single_result(compare_predicate, packed_operand1, packed_operand2,
+                                              packed_result);
+        else
+            evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
         for (lane = 0; lane < 4; lane++)
         {
