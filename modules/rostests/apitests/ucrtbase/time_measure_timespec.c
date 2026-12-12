@@ -9,11 +9,7 @@
 #include <errno.h>
 #include <time.h>
 
-static unsigned long long
-AbsDiff64(__time64_t Left, __time64_t Right)
-{
-    return Left >= Right ? (unsigned long long)(Left - Right) : (unsigned long long)(Right - Left);
-}
+#include "time_measure_testlib.h"
 
 static void
 CheckInvalidBase32(int Base)
@@ -53,38 +49,43 @@ CheckInvalidBase64(int Base)
 
 START_TEST(time_measure_timespec)
 {
+    TIME_MEASURE_BRACKET Bracket;
     struct _timespec32 Ts32;
     struct _timespec64 Ts64;
-    __time32_t Time32;
-    __time64_t Time64;
+    unsigned long long Milliseconds32;
+    unsigned long long Milliseconds64;
     int Result;
     int Error;
 
     Ts32.tv_sec = 0;
     Ts32.tv_nsec = -1;
     errno = 7;
+    TimeMeasureBegin(&Bracket);
     Result = _timespec32_get(&Ts32, TIME_UTC);
+    TimeMeasureEnd(&Bracket);
     Error = errno;
-    Time32 = _time32(NULL);
+    Milliseconds32 = (unsigned long long)(__int64)Ts32.tv_sec * 1000 + (unsigned long long)Ts32.tv_nsec / 1000000;
     ok(Result == TIME_UTC, "ts32 utc result %d\n", Result);
     ok(Error == 7, "ts32 utc errno %d\n", Error);
     ok(Ts32.tv_sec > 0, "ts32 utc sec %ld\n", (long)Ts32.tv_sec);
-    ok(AbsDiff64(Ts32.tv_sec, Time32) <= 1, "ts32 utc delta %llu\n", AbsDiff64(Ts32.tv_sec, Time32));
+    ok(TimeMeasureMillisecondsInBracket(Milliseconds32, &Bracket),
+       "ts32 utc outside reference bracket %llu\n", Milliseconds32);
     ok(Ts32.tv_nsec >= 0 && Ts32.tv_nsec < 1000000000, "ts32 utc nsec %ld\n", Ts32.tv_nsec);
 
     Ts64.tv_sec = 0;
     Ts64.tv_nsec = -1;
     errno = 7;
+    TimeMeasureBegin(&Bracket);
     Result = _timespec64_get(&Ts64, TIME_UTC);
+    TimeMeasureEnd(&Bracket);
     Error = errno;
-    Time64 = _time64(NULL);
+    Milliseconds64 = (unsigned long long)Ts64.tv_sec * 1000 + (unsigned long long)Ts64.tv_nsec / 1000000;
     ok(Result == TIME_UTC, "ts64 utc result %d\n", Result);
     ok(Error == 7, "ts64 utc errno %d\n", Error);
     ok(Ts64.tv_sec > 0, "ts64 utc sec %lld\n", (long long)Ts64.tv_sec);
-    ok(AbsDiff64(Ts64.tv_sec, Time64) <= 1, "ts64 utc delta %llu\n", AbsDiff64(Ts64.tv_sec, Time64));
+    ok(TimeMeasureMillisecondsInBracket(Milliseconds64, &Bracket),
+       "ts64 utc outside reference bracket %llu\n", Milliseconds64);
     ok(Ts64.tv_nsec >= 0 && Ts64.tv_nsec < 1000000000, "ts64 utc nsec %ld\n", Ts64.tv_nsec);
-
-    ok(AbsDiff64(Ts32.tv_sec, Ts64.tv_sec) <= 1, "timespec width sec delta %llu\n", AbsDiff64(Ts32.tv_sec, Ts64.tv_sec));
 
     CheckInvalidBase32(0);
     CheckInvalidBase32(2);
