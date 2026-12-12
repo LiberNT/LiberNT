@@ -202,6 +202,9 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    byteswap_ushort.c
+    byteswap_ulong.c
+    byteswap_uint64.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
