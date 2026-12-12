@@ -2,10 +2,11 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     DISABLE_GRAPHICS_API_FALLBACK turns the Vulkan bridge off and leaves the native backend alone
- * COPYRIGHT:   Copyright 2026 @AUTHOR_NAME@ <@AUTHOR_EMAIL@>
+ * COPYRIGHT:   Copyright 2026 RotiPoulet <roti.poulet.cuit@gmail.com>
  */
 
 #define COBJMACROS
+#include <initguid.h>
 #include "d3d12_apitest.h"
 
 static const WCHAR bridge_name[] = L"d3d12vk.dll";
