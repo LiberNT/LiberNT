@@ -70,6 +70,7 @@ extern void func_CopyContext(void);
 extern void func_CopyFile(void);
 extern void func_ZeroFillExtend(void);
 extern void func_OplockCreate(void);
+extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
@@ -383,6 +384,7 @@ const struct test winetest_testlist[] =
     { "CopyFile",                func_CopyFile },
     { "ZeroFillExtend",          func_ZeroFillExtend },
     { "OplockCreate",            func_OplockCreate },
+    { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
     { "CpuSetsApi",                  func_CpuSetsApi },

@@ -1175,6 +1175,9 @@ FsRtlpAcknowledgeBreak(
         return STATUS_INVALID_OPLOCK_PROTOCOL;
     }
 
+    if (!FromCacheRequest)
+        NewLevel &= Breaking->CacheLevel;
+
     if (FlagOn(NewLevel, ~Breaking->CacheLevel))
     {
         ExReleaseFastMutex(&State->Mutex);
@@ -1714,10 +1717,15 @@ FsRtlpLegacyExclusiveLoss(
 
     if (FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_FILTER))
     {
-        if (Stack->Parameters.Create.SecurityContext == NULL ||
-            !FlagOn(Stack->Parameters.Create.SecurityContext->DesiredAccess,
-                    ~(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | FILE_READ_DATA | FILE_READ_EA | FILE_EXECUTE |
-                      SYNCHRONIZE | READ_CONTROL)))
+        ACCESS_MASK Desired = 0;
+
+        if (Stack->Parameters.Create.SecurityContext != NULL)
+            Desired = Stack->Parameters.Create.SecurityContext->DesiredAccess;
+        if (!FlagOn(Desired, ~(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE)))
+            return 0;
+        if (FlagOn(Stack->Parameters.Create.ShareAccess, FILE_SHARE_READ) &&
+            !FlagOn(Desired, ~(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | FILE_READ_DATA | FILE_READ_EA |
+                               FILE_EXECUTE | SYNCHRONIZE | READ_CONTROL)))
         {
             return 0;
         }
