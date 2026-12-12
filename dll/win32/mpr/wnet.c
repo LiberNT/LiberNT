@@ -1331,7 +1331,6 @@ static DWORD _enumerateConnectedW(PWNetEnumerator enumerator, DWORD* user_count,
             ret = providerTable->table[index].enumResource(handles[index],
                                                            &count, buffer,
                                                            &size);
-            total_count += count;
             if (ret == WN_MORE_DATA)
                 break;
 
@@ -1364,6 +1363,7 @@ static DWORD _enumerateConnectedW(PWNetEnumerator enumerator, DWORD* user_count,
                     curr->lpProvider = end;
 
                     ++curr;
+                    ++total_count;
                 }
 
                 size = left;
@@ -1376,7 +1376,7 @@ static DWORD _enumerateConnectedW(PWNetEnumerator enumerator, DWORD* user_count,
         }
     }
 
-    if (total_count == 0)
+    if (total_count == 0 && ret != WN_MORE_DATA)
         ret = WN_NO_MORE_ENTRIES;
 
     *user_count = total_count;
@@ -2724,7 +2724,7 @@ DWORD WINAPI WNetClearConnections ( HWND owner )
 
         memset(resources, 0, size);
         ret = WNetEnumResourceW(connected, &count, resources, &size);
-        if (ret == WN_SUCCESS || ret == WN_MORE_DATA)
+        if ((ret == WN_SUCCESS || ret == WN_MORE_DATA) && count)
         {
             for (iter = resources; count; count--, iter++)
             {
