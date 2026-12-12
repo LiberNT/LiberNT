@@ -90,9 +90,9 @@ TestOpen(
     _In_ PCWSTR Path,
     _In_ ULONG Index)
 {
-    IO_STATUS_BLOCK Grant = { { 0 } }, Acknowledge = { { 0 } };
+    IO_STATUS_BLOCK Grant = { { 0 } }, Acknowledge = { { 0 } }, Cancel;
     HANDLE Holder, Opener, Event, AckEvent;
-    NTSTATUS Status;
+    NTSTATUS Status, AckStatus = STATUS_SUCCESS;
     BOOL Filter = Cases[Index].Request == FSCTL_REQUEST_FILTER_OPLOCK;
     BOOL Broken;
 
@@ -101,6 +101,8 @@ TestOpen(
     Event = CreateEventW(NULL, TRUE, FALSE, NULL);
     AckEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Event != NULL && AckEvent != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (Event == NULL || AckEvent == NULL)
+        goto Done;
     Status = OpenTestFile(Path, Cases[Index].HolderAccess, SHARE_ALL, FILE_OPEN, 0, &Holder);
     ok(Status == STATUS_SUCCESS, "opening the holder returned %#lx\n", Status);
     if (!NT_SUCCESS(Status))
@@ -124,10 +126,10 @@ TestOpen(
     {
         ok(Grant.Status == STATUS_SUCCESS && Grant.Information == FILE_OPLOCK_BROKEN_TO_NONE,
            "the holder got %#lx and level %Iu\n", Grant.Status, (size_t)Grant.Information);
-        Status = NtFsControlFile(Holder, AckEvent, NULL, NULL, &Acknowledge, FSCTL_OPLOCK_BREAK_ACKNOWLEDGE, NULL, 0,
-                                 NULL, 0);
-        trace("acknowledge %#lx\n", Status);
-        ok(Status == STATUS_SUCCESS, "the acknowledgement returned %#lx\n", Status);
+        AckStatus = NtFsControlFile(Holder, AckEvent, NULL, NULL, &Acknowledge, FSCTL_OPLOCK_BREAK_ACKNOWLEDGE, NULL, 0,
+                                    NULL, 0);
+        trace("acknowledge %#lx\n", AckStatus);
+        ok(AckStatus == STATUS_SUCCESS, "the acknowledgement returned %#lx\n", AckStatus);
     }
     if (Opener != NULL)
         NtClose(Opener);
@@ -140,10 +142,19 @@ TestOpen(
     ok(WaitForSingleObject(Event, 0) == WAIT_OBJECT_0, "the holder was not told about a write open\n");
     if (Opener != NULL)
         NtClose(Opener);
+
+    /* A request that is still queued writes to this stack frame when it completes */
+    if (AckStatus == STATUS_PENDING || WaitForSingleObject(Event, 0) != WAIT_OBJECT_0)
+        NtCancelIoFile(Holder, &Cancel);
+    WaitForSingleObject(Event, INFINITE);
+    if (AckStatus == STATUS_PENDING)
+        WaitForSingleObject(AckEvent, INFINITE);
     NtClose(Holder);
 Done:
-    CloseHandle(Event);
-    CloseHandle(AckEvent);
+    if (Event != NULL)
+        CloseHandle(Event);
+    if (AckEvent != NULL)
+        CloseHandle(AckEvent);
     winetest_pop_context();
 }
 
@@ -160,8 +171,12 @@ START_TEST(OplockFilter)
         skip("no temporary path\n");
         return;
     }
-    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%lsfilter%lu.bin", TempPath, GetCurrentProcessId());
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%lsfilter%lu.bin", TempPath, GetCurrentProcessId())))
+    {
+        skip("the temporary path %ls is too long\n", TempPath);
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "create failed with %lu\n", GetLastError());
     if (File == INVALID_HANDLE_VALUE)
         return;
