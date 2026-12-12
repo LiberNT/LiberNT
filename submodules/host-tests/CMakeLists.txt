@@ -20,6 +20,7 @@ option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
 option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FASTFAT_LIFETIME "Build the native FastFAT lifetime test" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
+option(HOST_TEST_IOMGR "Build native I/O manager tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
@@ -246,6 +247,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_FSRTL)
     add_subdirectory(fsrtl)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_IOMGR)
+    add_subdirectory(iomgr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTEXPAND)

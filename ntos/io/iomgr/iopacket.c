@@ -242,7 +242,7 @@ IoFreeIrp(
         return;
     }
 
-    if (Irp->AllocationFlags & IRP_LOOKASIDE_ALLOCATION)
+    if ((Irp->AllocationFlags & (IRP_ALLOCATED_FIXED_SIZE | IRP_QUOTA_CHARGED)) == IRP_ALLOCATED_FIXED_SIZE)
     {
         IopFreeIrpToLookaside(Irp);
         return;
