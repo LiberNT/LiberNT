@@ -2096,12 +2096,12 @@ static BOOL initialize_render_queue(struct reactos_stream *stream)
         return FALSE;
     }
 
-    if (stream->rt_enabled)
-        return TRUE;
-
     stream->render_wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!stream->render_wake_event)
         goto failed;
+
+    if (stream->rt_enabled)
+        return TRUE;
 
     for (i = 0; i < REACTOS_RENDER_PACKET_COUNT; ++i)
     {
@@ -4695,6 +4695,10 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
 {
     HANDLE wait_handles[2];
     DWORD wait, wait_ms = INFINITE;
+    DWORD producer_wait_ms = max(1ULL,
+        ((UINT64)stream->rt_period_frames * 1000 +
+         stream->device_format.Format.nSamplesPerSec - 1) /
+            stream->device_format.Format.nSamplesPerSec);
     DWORD packet_error;
     ULONG packet_number;
     BOOL period_ready;
@@ -4742,6 +4746,33 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
             else
                 stream->padding = 0;
 
+            wait = reactos_wavert_wait_for_render_data(
+                &stream->lock, stream->stop_event, stream->render_wake_event,
+                stream->event, &stream->render_ring_frames,
+                stream->rt_period_frames, producer_wait_ms,
+                query_performance_time_100ns);
+            if (wait == WAIT_OBJECT_0)
+            {
+                LeaveCriticalSection(&stream->lock);
+                break;
+            }
+            if (wait == WAIT_FAILED)
+            {
+                packet_error = GetLastError();
+                stream->render_error = packet_error;
+                LeaveCriticalSection(&stream->lock);
+                ERR("Waiting for WaveRT render data failed, error %lu.\n", packet_error);
+                if (stream->event)
+                    SetEvent(stream->event);
+                break;
+            }
+
+            if (!stream->started)
+            {
+                LeaveCriticalSection(&stream->lock);
+                break;
+            }
+
             period_ready = fill_wavert_period(stream,
                                               stream->rt_period_index);
             if (!period_ready)
@@ -4776,9 +4807,6 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
                 SetEvent(stream->event);
             break;
         }
-
-        if (stream->event)
-            SetEvent(stream->event);
     }
 }
 
