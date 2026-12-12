@@ -1417,10 +1417,6 @@ WSHNotify(
     IN  DWORD NotifyEvent)
 {
     PSOCKET_CONTEXT Context = HelperDllSocketContext;
-    NTSTATUS Status;
-    HANDLE TcpCC;
-    TDIEntityID *EntityIDs;
-    DWORD EntityCount, i;
     PQUEUED_REQUEST QueuedRequest, NextQueuedRequest;
 
     switch (NotifyEvent)
@@ -1444,33 +1440,13 @@ WSHNotify(
 
         case WSH_NOTIFY_BIND:
             DPRINT("WSHNotify: WSH_NOTIFY_BIND\n");
-            Status = openTcpFile(&TcpCC, 0);
-            if (Status != STATUS_SUCCESS)
-                return WSAEINVAL;
-
-            Status = tdiGetEntityIDSet(TcpCC,
-                                       &EntityIDs,
-                                       &EntityCount);
-
-            closeTcpFile(TcpCC);
-
-            if (Status != STATUS_SUCCESS)
-                return WSAEINVAL;
-
-            for (i = 0; i < EntityCount; i++)
-            {
-                if (EntityIDs[i].tei_entity == CO_TL_ENTITY ||
-                    EntityIDs[i].tei_entity == CL_TL_ENTITY ||
-                    EntityIDs[i].tei_entity == ER_ENTITY)
-                {
-                    Context->AddrFileInstance = EntityIDs[i].tei_instance;
-                    Context->AddrFileEntityType = EntityIDs[i].tei_entity;
-                }
-            }
-
-            DPRINT("Instance: %lx Type: %lx\n", Context->AddrFileInstance, Context->AddrFileEntityType);
-
-            tdiFreeThingSet(EntityIDs);
+            if (Context->SocketType == SOCK_STREAM)
+                Context->AddrFileEntityType = CO_TL_ENTITY;
+            else if (Context->SocketType == SOCK_RAW && Context->Protocol == IPPROTO_ICMP)
+                Context->AddrFileEntityType = ER_ENTITY;
+            else
+                Context->AddrFileEntityType = CL_TL_ENTITY;
+            Context->AddrFileInstance = TL_INSTANCE;
 
             Context->SocketState = SocketStateBound;
 
