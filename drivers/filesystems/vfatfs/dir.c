@@ -506,6 +506,8 @@ DoQuery(
     }
 #endif
     Buffer = VfatGetUserBuffer(IrpContext->Irp, FALSE);
+    if (Buffer == NULL && IrpContext->Irp->MdlAddress != NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     if (!ExAcquireResourceExclusiveLite(&IrpContext->DeviceExt->DirResource,
                                         BooleanFlagOn(IrpContext->Flags, IRPCONTEXT_CANWAIT)))
