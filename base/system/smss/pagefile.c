@@ -1136,6 +1136,7 @@ SmpRemoveUnconfiguredPagingFile(VOID)
     Buffer[STANDARD_DRIVE_LETTER_OFFSET] = Drive;
     RtlInitUnicodeString(&FileName, Buffer);
 
+    /* FIXME: stale paging files are not recorded in ExistingPageFiles; only the system drive's pagefile.sys is found, by its attributes */
     SmpCheckForCrashDump(&FileName, &CanDiscard);
     if (CanDiscard)
         SmpDeletePagingFile(&FileName, TRUE);

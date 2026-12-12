@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CursorObject.c
+    RoleStateText.c
     testlist.c)
 
 add_executable(oleacc_apitest ${SOURCE})
