@@ -2696,7 +2696,7 @@
 @ stdcall NtCommitComplete(ptr ptr)
 @ stdcall NtCommitEnlistment(ptr ptr)
 @ stdcall NtCommitTransaction(ptr long)
-@ stub -arch=win64 NtCompareSigningLevels
+@ stdcall -arch=win64 NtCompareSigningLevels(long long)
 @ stdcall NtCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long)
 @ stub -arch=win64 NtCreateCrossVmEvent
 @ stdcall NtCreateEnlistment(ptr long ptr ptr ptr long long ptr)
