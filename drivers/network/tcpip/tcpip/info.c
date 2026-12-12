@@ -441,6 +441,18 @@ static TDI_STATUS InfoTdiSetInformationExForEntity
 
     switch (ID->toi_class)
     {
+        case INFO_CLASS_IMPLEMENTATION:
+        {
+            PIPROUTE_ENTRY Route = Buffer;
+
+            if (ID->toi_type != INFO_TYPE_PROVIDER || ID->toi_entity.tei_entity != CL_NL_ENTITY ||
+                ID->toi_id != IP_MIB_ARPTABLE_ENTRY_ID)
+                return TDI_INVALID_REQUEST;
+            if (!Interface || !Route || BufferSize != sizeof(*Route) || Route->Index != Interface->Index)
+                return TDI_INVALID_PARAMETER;
+            return RouterSetRouteMetricV4(Interface, Route->Dest, Route->Mask, Route->Gw, Route->Metric1);
+        }
+
         case INFO_CLASS_PROTOCOL:
         {
             switch (ID->toi_type)

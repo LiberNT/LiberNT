@@ -9,11 +9,14 @@
 #include <apitest.h>
 #include <winsock2.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 
 static
 BOOL
-RouteExists(
-    _In_ const MIB_IPFORWARDROW *Route)
+FindRoute(
+    _In_ const MIB_IPFORWARDROW *Route,
+    _Out_opt_ DWORD *Metric,
+    _Out_opt_ MIB_IPFORWARDROW *DirectRow)
 {
     PMIB_IPFORWARDTABLE Table = NULL;
     ULONG Size = 0;
@@ -36,7 +39,12 @@ RouteExists(
             Found = Row->dwForwardDest == Route->dwForwardDest &&
                     Row->dwForwardMask == Route->dwForwardMask &&
                     Row->dwForwardIfIndex == Route->dwForwardIfIndex &&
-                    Row->dwForwardNextHop == Route->dwForwardNextHop;
+                    (DirectRow ? Row->dwForwardType == MIB_IPROUTE_TYPE_DIRECT :
+                                 Row->dwForwardNextHop == Route->dwForwardNextHop);
+            if (Found && DirectRow)
+                *DirectRow = *Row;
+            if (Found && Metric)
+                *Metric = Row->dwForwardMetric1;
         }
     }
     HeapFree(GetProcessHeap(), 0, Table);
@@ -76,14 +84,103 @@ TestMaskedRoutes(
 
     Error = DeleteIpForwardEntry(&Narrow);
     ok(Error == NO_ERROR, "Deleting the /25 route returned %lu\n", Error);
-    ok(!RouteExists(&Narrow), "The /25 route is still present\n");
-    ok(RouteExists(&Wide), "Deleting the /25 route removed the /24 route\n");
+    ok(!FindRoute(&Narrow, NULL, NULL), "The /25 route is still present\n");
+    ok(FindRoute(&Wide, NULL, NULL), "Deleting the /25 route removed the /24 route\n");
 
     Error = DeleteIpForwardEntry(&Wide);
     ok(Error == NO_ERROR, "Deleting the /24 route returned %lu\n", Error);
-    ok(!RouteExists(&Wide), "The /24 route is still present\n");
-    if (RouteExists(&Narrow))
+    ok(!FindRoute(&Wide, NULL, NULL), "The /24 route is still present\n");
+    if (FindRoute(&Narrow, NULL, NULL))
         DeleteIpForwardEntry(&Narrow);
+}
+
+static VOID TestRouteMetrics(MIB_IPFORWARDROW Route)
+{
+    MIB_IPINTERFACE_ROW Iface = {0};
+    MIB_IPFORWARD_ROW2 Row;
+    DWORD Metric = 0;
+    DWORD Error;
+
+    Iface.Family = AF_INET;
+    Iface.InterfaceIndex = Route.dwForwardIfIndex;
+    Error = GetIpInterfaceEntry(&Iface);
+    ok(Error == NO_ERROR, "Getting the interface metric returned %lu\n", Error);
+    if (Error) return;
+
+    Route.dwForwardMetric1 = Iface.Metric + 7;
+    Error = SetIpForwardEntry(&Route);
+    ok(Error == NO_ERROR, "Setting the combined metric returned %lu\n", Error);
+    ok(FindRoute(&Route, &Metric, NULL) && Metric == Route.dwForwardMetric1,
+       "Route metric is %lu, expected %lu\n", Metric, Route.dwForwardMetric1);
+
+    if (Iface.Metric)
+    {
+        Route.dwForwardMetric1 = Iface.Metric - 1;
+        Error = SetIpForwardEntry(&Route);
+        ok(Error == ERROR_BAD_ARGUMENTS, "Setting a metric below the interface cost returned %lu\n", Error);
+    }
+    Route.dwForwardMetric1 = MAXDWORD;
+    Error = SetIpForwardEntry(&Route);
+    ok(Error == ERROR_INVALID_PARAMETER, "Setting MAXDWORD as the combined metric returned %lu\n", Error);
+
+    InitializeIpForwardEntry(&Row);
+    Row.InterfaceIndex = Route.dwForwardIfIndex;
+    Row.DestinationPrefix.Prefix.Ipv4.sin_family = AF_INET;
+    Row.DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr = Route.dwForwardDest;
+    Row.DestinationPrefix.PrefixLength = 32;
+    Row.NextHop.Ipv4.sin_family = AF_INET;
+    Row.NextHop.Ipv4.sin_addr.s_addr = Route.dwForwardNextHop;
+    Error = GetIpForwardEntry2(&Row);
+    ok(Error == NO_ERROR && Row.Metric == 7, "Raw metric after legacy update is %lu, status %lu\n", Row.Metric, Error);
+    if (Error) return;
+
+    Row.Metric = 12;
+    Error = SetIpForwardEntry2(&Row);
+    ok(Error == NO_ERROR, "Setting a raw metric returned %lu\n", Error);
+    Row.Metric = MAXDWORD;
+    Error = SetIpForwardEntry2(&Row);
+    ok(Error == NO_ERROR, "Leaving the metric unchanged returned %lu\n", Error);
+    ok(FindRoute(&Route, &Metric, NULL) && Metric == Iface.Metric + 12,
+       "Combined metric after modern updates is %lu, expected %lu\n", Metric, Iface.Metric + 12);
+}
+
+static VOID TestDirectMetric(DWORD IfIndex)
+{
+    MIB_IPFORWARD_ROW2 Row;
+    MIB_IPFORWARDROW Key = {0}, Legacy;
+    DWORD Error;
+
+    InitializeIpForwardEntry(&Row);
+    Row.InterfaceIndex = IfIndex;
+    Row.DestinationPrefix.Prefix.Ipv4.sin_family = AF_INET;
+    Row.DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr = inet_addr("198.51.100.238");
+    Row.DestinationPrefix.PrefixLength = 32;
+    Row.NextHop.Ipv4.sin_family = AF_INET;
+    Row.Metric = 13;
+    Error = CreateIpForwardEntry2(&Row);
+    if (Error == ERROR_OBJECT_ALREADY_EXISTS)
+    {
+        skip("The direct host route already exists\n");
+        return;
+    }
+    ok(Error == NO_ERROR, "Creating the direct host route returned %lu\n", Error);
+    if (Error) return;
+
+    Key.dwForwardDest = Row.DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr;
+    Key.dwForwardMask = INADDR_NONE;
+    Key.dwForwardIfIndex = IfIndex;
+    if (FindRoute(&Key, NULL, &Legacy))
+    {
+        Legacy.dwForwardMetric1 += 6;
+        Error = SetIpForwardEntry(&Legacy);
+        ok(Error == NO_ERROR, "Updating the enumerated direct route returned %lu\n", Error);
+        Error = GetIpForwardEntry2(&Row);
+        ok(Error == NO_ERROR && Row.Metric == 19, "Direct route metric is %lu, status %lu\n", Row.Metric, Error);
+    }
+    else
+        ok(FALSE, "Direct host route missing from the legacy table\n");
+    Error = DeleteIpForwardEntry2(&Row);
+    ok(Error == NO_ERROR, "Deleting the direct host route returned %lu\n", Error);
 }
 
 START_TEST(DeleteIpForwardEntry)
@@ -116,13 +213,19 @@ START_TEST(DeleteIpForwardEntry)
     if (Error != NO_ERROR)
         return;
 
+    ok(FindRoute(&Route, NULL, NULL), "Cannot find the new host route\n");
+    TestRouteMetrics(Route);
+
     Error = DeleteIpForwardEntry(&Route);
     ok(Error == NO_ERROR, "Deleting the test route returned %lu\n", Error);
     if (Error == NO_ERROR)
     {
+        Error = SetIpForwardEntry(&Route);
+        ok(Error == ERROR_NOT_FOUND, "Setting the absent route returned %lu\n", Error);
         Error = DeleteIpForwardEntry(&Route);
         ok(Error == ERROR_NOT_FOUND, "Deleting the absent route returned %lu\n", Error);
     }
 
     TestMaskedRoutes(&Best);
+    TestDirectMetric(Best.dwForwardIfIndex);
 }

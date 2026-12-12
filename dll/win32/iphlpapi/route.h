@@ -23,6 +23,7 @@
 /* Create a route entry. */
 
 DWORD createIpForwardEntry( PMIB_IPFORWARDROW Route );
+DWORD setIpForwardMetric(PMIB_IPFORWARDROW Route);
 DWORD setIpForwardEntry( PMIB_IPFORWARDROW Route );
 DWORD deleteIpForwardEntry( PMIB_IPFORWARDROW Route );
 
