@@ -7,6 +7,7 @@ spec2def(schedsvc.dll schedsvc.spec ADD_IMPORTLIB)
 add_library(schedsvc MODULE
     atsvc.c
     schedsvc.c
+    schedule.c
     svc_main.c
     taskexec.c
     schedsvc.rc
