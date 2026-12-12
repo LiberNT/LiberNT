@@ -221,3 +221,41 @@ START_TEST(PatBlt)
 
     Test_FillRectDcBrush();
 }
+
+START_TEST(FillRectMemory)
+{
+    RECT Rect = { 0, 0, 12, 12 };
+    HDC Dc = CreateCompatibleDC(NULL);
+    HDC Other = CreateCompatibleDC(NULL);
+    HBRUSH Brush = CreateSolidBrush(RGB(0, 0, 255));
+    HBITMAP Bitmap = CreateBitmap(2, 2, 1, 1, NULL);
+    HGDIOBJ DefaultBitmap, DefaultBrush;
+
+    ok(Dc && Other && Brush && Bitmap, "Could not create memory DC fixture\n");
+    if (Dc && Other && Brush && Bitmap)
+    {
+        DefaultBitmap = GetCurrentObject(Dc, OBJ_BITMAP);
+        DefaultBrush = GetCurrentObject(Dc, OBJ_BRUSH);
+        GdiFlush();
+        ok(PatBlt(Other, 0, 0, 1, 1, PATCOPY), "Could not start a batch on the other DC\n");
+        ok(FillRect(Dc, &Rect, Brush), "Failed to fill on the default bitmap\n");
+        GdiFlush();
+        ok(GetCurrentObject(Dc, OBJ_BRUSH) == DefaultBrush, "FillRect replaced the selected brush\n");
+        ok(GetCurrentObject(Dc, OBJ_BITMAP) == DefaultBitmap, "FillRect replaced the default bitmap\n");
+        ok(SelectObject(Dc, Bitmap) == DefaultBitmap, "Could not select the test bitmap\n");
+        ok(FillRect(Dc, &Rect, GetStockObject(WHITE_BRUSH)), "Could not fill a selected bitmap\n");
+        ok(GetPixel(Dc, 1, 1) == RGB(255, 255, 255), "Missed the corner of the test bitmap\n");
+        ok(SelectObject(Dc, DefaultBitmap) == Bitmap, "Could not restore the default bitmap\n");
+        ok(FillRect(Dc, &Rect, Brush), "Could not fill after restoring the default bitmap\n");
+        GdiFlush();
+        ok(GetCurrentObject(Dc, OBJ_BRUSH) == DefaultBrush, "Lost the selected brush\n");
+    }
+    if (Other)
+        DeleteDC(Other);
+    if (Dc)
+        DeleteDC(Dc);
+    if (Brush)
+        DeleteObject(Brush);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+}

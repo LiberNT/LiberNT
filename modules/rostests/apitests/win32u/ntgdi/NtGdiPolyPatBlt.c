@@ -67,7 +67,6 @@ START_TEST(NtGdiPolyPatBlt)
         DeleteDC(hdc);
         return;
     }
-    OldBitmap = SelectObject(hdc, Bitmap);
     ZeroMemory(Bits, 8 * 8 * sizeof(ULONG));
 
     White = GetStockObject(WHITE_BRUSH);
@@ -83,6 +82,9 @@ START_TEST(NtGdiPolyPatBlt)
     Poly[1].nHeight = 8;
     Poly[1].hBrush = Red;
 
+    OldBitmap = GetCurrentObject(hdc, OBJ_BITMAP);
+    ok(NtGdiPolyPatBlt(hdc, PATCOPY, Poly, 1, 0), "Could not fill the default bitmap\n");
+    ok(SelectObject(hdc, Bitmap) == OldBitmap, "The default bitmap changed\n");
     ok(NtGdiPolyPatBlt(hdc, PATCOPY, Poly, RTL_NUMBER_OF(Poly), 0), "NtGdiPolyPatBlt failed\n");
     GdiFlush();
     ok_hex(Bits[0] & 0xFFFFFF, 0xFFFFFF);
@@ -90,7 +92,11 @@ START_TEST(NtGdiPolyPatBlt)
     ok_hex(Bits[4] & 0xFFFFFF, 0xFF0000);
     ok_hex(Bits[7 * 8 + 7] & 0xFFFFFF, 0xFF0000);
 
-    SelectObject(hdc, OldBitmap);
+    ok(SelectObject(hdc, OldBitmap) == Bitmap, "Failed to restore the default bitmap\n");
+    Poly[1].hBrush = White;
+    ok(NtGdiPolyPatBlt(hdc, PATCOPY, Poly, RTL_NUMBER_OF(Poly), 0), "Could not fill the restored bitmap\n");
+    ok(GetCurrentObject(hdc, OBJ_BITMAP) == OldBitmap, "Replaced the restored bitmap\n");
+    ok_hex(Bits[7 * 8 + 7] & 0xFFFFFF, 0xFF0000);
     DeleteObject(Red);
     DeleteObject(Bitmap);
     DeleteDC(hdc);
