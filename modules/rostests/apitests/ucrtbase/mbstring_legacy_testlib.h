@@ -1,0 +1,130 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Shared locale state helpers for legacy multibyte string tests
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
+#ifndef UCRTBASE_MBSTRING_LEGACY_TESTLIB_H
+#define UCRTBASE_MBSTRING_LEGACY_TESTLIB_H
+
+#include <apitest.h>
+#include <locale.h>
+#include <mbctype.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void __cdecl IgnoreMbstringInvalidParameter(const wchar_t *Expression,
+                                                   const wchar_t *Function,
+                                                   const wchar_t *File,
+                                                   unsigned int Line,
+                                                   uintptr_t Reserved)
+{
+    (void)Expression;
+    (void)Function;
+    (void)File;
+    (void)Line;
+    (void)Reserved;
+}
+
+typedef struct
+{
+    char *CTypeLocale;
+    char *CollateLocale;
+    int Mbcp;
+    _invalid_parameter_handler OldHandler;
+    int HandlerInstalled;
+} MBSTRING_LEGACY_STATE;
+
+static char *CopyMbstringLocaleSetting(int Category, const char *Name)
+{
+    const char *Value = setlocale(Category, NULL);
+    char *Copy;
+
+    ok(Value != NULL, "%s incoming locale query failed\n", Name);
+    if (!Value)
+        return NULL;
+    Copy = malloc(strlen(Value) + 1);
+    ok(Copy != NULL, "%s incoming locale allocation failed\n", Name);
+    if (Copy)
+        strcpy(Copy, Value);
+    return Copy;
+}
+
+static int EnterMbstringLegacyState(MBSTRING_LEGACY_STATE *State,
+                                    _invalid_parameter_handler Handler,
+                                    const char *Name)
+{
+    const char *SetResult;
+    int MbcpResult;
+
+    memset(State, 0, sizeof(*State));
+    State->Mbcp = _getmbcp();
+    State->CTypeLocale = CopyMbstringLocaleSetting(LC_CTYPE, Name);
+    State->CollateLocale = CopyMbstringLocaleSetting(LC_COLLATE, Name);
+    if (!State->CTypeLocale || !State->CollateLocale)
+        return 0;
+
+    SetResult = setlocale(LC_CTYPE, "C");
+    ok(SetResult != NULL, "%s C ctype setup failed\n", Name);
+    if (!SetResult)
+        return 0;
+    SetResult = setlocale(LC_COLLATE, "C");
+    ok(SetResult != NULL, "%s C collation setup failed\n", Name);
+    if (!SetResult)
+        return 0;
+
+    MbcpResult = _setmbcp(_MB_CP_SBCS);
+    ok(MbcpResult == 0 && _getmbcp() == 0,
+       "%s single-byte code page setup failed: %d/%d\n", Name, MbcpResult, _getmbcp());
+    if (MbcpResult != 0 || _getmbcp() != 0)
+        return 0;
+
+    State->OldHandler = _set_thread_local_invalid_parameter_handler(Handler ? Handler : IgnoreMbstringInvalidParameter);
+    State->HandlerInstalled = 1;
+    return 1;
+}
+
+static void LeaveMbstringLegacyState(MBSTRING_LEGACY_STATE *State, const char *Name)
+{
+    const char *CTypeResult = NULL;
+    const char *CollateResult = NULL;
+    int MbcpResult = -1;
+    int CurrentMbcp = -1;
+
+    if (State->HandlerInstalled)
+        _set_thread_local_invalid_parameter_handler(State->OldHandler);
+    if (State->CTypeLocale)
+        CTypeResult = setlocale(LC_CTYPE, State->CTypeLocale);
+    if (State->CollateLocale)
+        CollateResult = setlocale(LC_COLLATE, State->CollateLocale);
+    MbcpResult = _setmbcp(State->Mbcp);
+    CurrentMbcp = _getmbcp();
+
+    ok(CTypeResult != NULL, "%s ctype locale restore failed\n", Name);
+    ok(CollateResult != NULL, "%s collation locale restore failed\n", Name);
+    ok(MbcpResult == 0 && CurrentMbcp == State->Mbcp,
+       "%s code page restore failed: %d/%d expected %d\n",
+       Name, MbcpResult, CurrentMbcp, State->Mbcp);
+
+    free(State->CTypeLocale);
+    free(State->CollateLocale);
+    memset(State, 0, sizeof(*State));
+}
+
+static inline void CheckMbstringPointer(const char *Label,
+                                 const unsigned char *Base,
+                                 const unsigned char *Result,
+                                 int ExpectedOffset)
+{
+    int Match;
+
+    if (ExpectedOffset < 0)
+        Match = Result == NULL;
+    else
+        Match = Result == Base + ExpectedOffset;
+    ok(Match, "%s returned %p, expected offset %d\n",
+       Label, (const void *)Result, ExpectedOffset);
+}
+
+#endif

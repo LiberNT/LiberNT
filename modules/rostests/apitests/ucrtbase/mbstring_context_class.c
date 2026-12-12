@@ -10,6 +10,7 @@
 #include <locale.h>
 #include <mbctype.h>
 #include <mbstring.h>
+#include "mbstring_legacy_testlib.h"
 
 static unsigned InvalidParameters;
 
@@ -79,16 +80,32 @@ static void CheckPair(const CONTEXT_ROW *Row, _locale_t Locale, const char *Name
 
 START_TEST(mbstring_context_class)
 {
-    _locale_t CLocale = _create_locale(LC_CTYPE, "C");
-    _locale_t Japanese = _create_locale(LC_CTYPE, ".932");
+    MBSTRING_LEGACY_STATE State;
+    _locale_t CLocale = NULL;
+    _locale_t Japanese = NULL;
     unsigned int Index;
     int Result;
     int Error;
 
+    if (!EnterMbstringLegacyState(&State, CountInvalidParameter, "mbstring_context_class"))
+    {
+        LeaveMbstringLegacyState(&State, "mbstring_context_class");
+        return;
+    }
+
+    CLocale = _create_locale(LC_CTYPE, "C");
+    Japanese = _create_locale(LC_CTYPE, ".932");
     ok(CLocale != NULL, "C locale creation failed\n");
     ok(Japanese != NULL, "CP932 locale creation failed\n");
     if (!CLocale || !Japanese)
+    {
+        if (Japanese)
+            _free_locale(Japanese);
+        if (CLocale)
+            _free_locale(CLocale);
+        LeaveMbstringLegacyState(&State, "mbstring_context_class");
         return;
+    }
 
     for (Index = 0; Index < ARRAYSIZE(Rows); ++Index)
         CheckPair(&Rows[Index], Japanese, "cp932");
@@ -106,7 +123,6 @@ START_TEST(mbstring_context_class)
     ok(_ismbstrail(Mixed, Mixed + 1) == 0, "plain mixed trail in C locale\n");
     ok(errno == 7, "plain errno %d\n", errno);
 
-    _set_invalid_parameter_handler(CountInvalidParameter);
     errno = 7;
     Result = _ismbslead_l(NULL, Mixed, Japanese);
     Error = errno;
@@ -121,4 +137,5 @@ START_TEST(mbstring_context_class)
 
     _free_locale(Japanese);
     _free_locale(CLocale);
+    LeaveMbstringLegacyState(&State, "mbstring_context_class");
 }

@@ -12,6 +12,7 @@
 #include <mbctype.h>
 #include <mbstring.h>
 #include <string.h>
+#include "mbstring_legacy_testlib.h"
 
 static unsigned InvalidParameters;
 
@@ -178,14 +179,18 @@ static void CheckHira(unsigned int Input, int Expected)
 
 START_TEST(mbstring_plainjis)
 {
+    MBSTRING_LEGACY_STATE State;
     const char *LocaleName;
     int Original;
     int SetResult;
     int Current;
     size_t Index;
 
-    setlocale(LC_CTYPE, "C");
-    setlocale(LC_COLLATE, "C");
+    if (!EnterMbstringLegacyState(&State, CountInvalidParameter, "mbstring_plainjis"))
+    {
+        LeaveMbstringLegacyState(&State, "mbstring_plainjis");
+        return;
+    }
 
     CHECK_COLLATION(_mbsnbcoll(NULL, NULL, 0), 0);
     CHECK_COLLATION(_mbsnbicoll(NULL, NULL, 0), 0);
@@ -195,7 +200,6 @@ START_TEST(mbstring_plainjis)
     CHECK_COLLATION(_mbsnbicoll((const unsigned char *)"ABC", (const unsigned char *)"abc", 3), 0);
     CHECK_COLLATION(_mbsnbicoll((const unsigned char *)"ABC", (const unsigned char *)"abd", 3), -1);
 
-    _set_invalid_parameter_handler(CountInvalidParameter);
     CHECK_INVALID_COLLATION(_mbsnbcoll(NULL, (const unsigned char *)"a", 1));
     CHECK_INVALID_COLLATION(_mbsnbcoll((const unsigned char *)"a", NULL, 1));
     CHECK_INVALID_COLLATION(_mbsnbcoll((const unsigned char *)"a", (const unsigned char *)"a", (size_t)INT_MAX + 1));
@@ -224,6 +228,12 @@ START_TEST(mbstring_plainjis)
     ok(Original == 0 && SetResult == 0 && Current == 932,
        "Expected original/set/current MBCP 0/0/932, got %d/%d/%d\n",
        Original, SetResult, Current);
+    if (!LocaleName || strcmp(LocaleName, "Japanese_Japan.932") != 0 ||
+        Original != 0 || SetResult != 0 || Current != 932)
+    {
+        LeaveMbstringLegacyState(&State, "mbstring_plainjis");
+        return;
+    }
 
     for (Index = 0; Index < ARRAYSIZE(JisToJmsRows); ++Index)
         CheckConversion("_mbcjistojms", JisToJmsRows[Index].Input,
@@ -236,7 +246,5 @@ START_TEST(mbstring_plainjis)
     for (Index = 0; Index < ARRAYSIZE(HiraRows); ++Index)
         CheckHira(HiraRows[Index].Input, HiraRows[Index].Result);
 
-    _setmbcp(Original);
-    setlocale(LC_CTYPE, "C");
-    setlocale(LC_COLLATE, "C");
+    LeaveMbstringLegacyState(&State, "mbstring_plainjis");
 }

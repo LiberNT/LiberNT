@@ -10,6 +10,8 @@
 #include <locale.h>
 #include <mbctype.h>
 #include <mbstring.h>
+#include <stdio.h>
+#include "mbstring_legacy_testlib.h"
 
 static const unsigned char Mixed[] = "\x82\xa0" "A" "\x82\xa0" "B";
 static const unsigned char Dangling[] = "A" "\x82";
@@ -66,62 +68,75 @@ static const STR_ROW StrRows[] =
     { 8, 0 },
 };
 
-static int OffsetOf(const unsigned char *Base, const unsigned char *Pointer)
-{
-    return Pointer ? (int)(Pointer - Base) : -1;
-}
-
 START_TEST(mbstring_locale_search)
 {
-    _locale_t CLocale = _create_locale(LC_CTYPE, "C");
-    _locale_t Japanese = _create_locale(LC_CTYPE, ".932");
+    MBSTRING_LEGACY_STATE State;
+    _locale_t CLocale = NULL;
+    _locale_t Japanese = NULL;
     unsigned int Index;
     int Error;
 
+    if (!EnterMbstringLegacyState(&State, NULL, "mbstring_locale_search"))
+    {
+        LeaveMbstringLegacyState(&State, "mbstring_locale_search");
+        return;
+    }
+
+    CLocale = _create_locale(LC_CTYPE, "C");
+    Japanese = _create_locale(LC_CTYPE, ".932");
     ok(CLocale != NULL, "C locale creation failed\n");
     ok(Japanese != NULL, "CP932 locale creation failed\n");
     if (!CLocale || !Japanese)
+    {
+        if (Japanese)
+            _free_locale(Japanese);
+        if (CLocale)
+            _free_locale(CLocale);
+        LeaveMbstringLegacyState(&State, "mbstring_locale_search");
         return;
+    }
 
     for (Index = 0; Index < ARRAYSIZE(Cp932Rows); ++Index)
     {
         const unsigned char *First;
         const unsigned char *Last;
+        char Label[80];
 
         errno = 7;
         First = _mbschr_l(Mixed, Cp932Rows[Index].Char, Japanese);
         Error = errno;
-        ok(OffsetOf(Mixed, First) == Cp932Rows[Index].First,
-           "cp932 chr %x first %d expected %d\n", Cp932Rows[Index].Char, OffsetOf(Mixed, First), Cp932Rows[Index].First);
+        snprintf(Label, sizeof(Label), "cp932 chr %x first", Cp932Rows[Index].Char);
+        CheckMbstringPointer(Label, Mixed, First, Cp932Rows[Index].First);
         ok(Error == 7, "cp932 chr %x first errno %d\n", Cp932Rows[Index].Char, Error);
 
         errno = 7;
         Last = _mbsrchr_l(Mixed, Cp932Rows[Index].Char, Japanese);
         Error = errno;
-        ok(OffsetOf(Mixed, Last) == Cp932Rows[Index].Last,
-           "cp932 chr %x last %d expected %d\n", Cp932Rows[Index].Char, OffsetOf(Mixed, Last), Cp932Rows[Index].Last);
+        snprintf(Label, sizeof(Label), "cp932 chr %x last", Cp932Rows[Index].Char);
+        CheckMbstringPointer(Label, Mixed, Last, Cp932Rows[Index].Last);
         ok(Error == 7, "cp932 chr %x last errno %d\n", Cp932Rows[Index].Char, Error);
     }
 
     errno = 7;
-    ok(OffsetOf(Mixed, _mbschr_l(Mixed, 0xa0, CLocale)) == 1, "C trail-byte chr offset\n");
-    ok(OffsetOf(Mixed, _mbsrchr_l(Mixed, 0xa0, CLocale)) == 4, "C trail-byte rchr offset\n");
+    CheckMbstringPointer("C trail-byte chr", Mixed, _mbschr_l(Mixed, 0xa0, CLocale), 1);
+    CheckMbstringPointer("C trail-byte rchr", Mixed, _mbsrchr_l(Mixed, 0xa0, CLocale), 4);
     ok(errno == 7, "C chr errno %d\n", errno);
 
     for (Index = 0; Index < ARRAYSIZE(StrRows); ++Index)
     {
         const unsigned char *Found;
+        char Label[80];
 
         errno = 7;
         Found = _mbsstr_l(Mixed, Needles[StrRows[Index].Needle], Japanese);
         Error = errno;
-        ok(OffsetOf(Mixed, Found) == StrRows[Index].Offset,
-           "cp932 str row %u offset %d expected %d\n", Index, OffsetOf(Mixed, Found), StrRows[Index].Offset);
+        snprintf(Label, sizeof(Label), "cp932 str row %u", Index);
+        CheckMbstringPointer(Label, Mixed, Found, StrRows[Index].Offset);
         ok(Error == 7, "cp932 str row %u errno %d\n", Index, Error);
     }
 
     errno = 7;
-    ok(OffsetOf(Mixed, _mbsstr_l(Mixed, NeedleTrailOnly, CLocale)) == 1, "C trail-only substring offset\n");
+    CheckMbstringPointer("C trail-only substring", Mixed, _mbsstr_l(Mixed, NeedleTrailOnly, CLocale), 1);
     ok(errno == 7, "C substring errno %d\n", errno);
 
     errno = 7;
@@ -131,4 +146,5 @@ START_TEST(mbstring_locale_search)
 
     _free_locale(Japanese);
     _free_locale(CLocale);
+    LeaveMbstringLegacyState(&State, "mbstring_locale_search");
 }
