@@ -16,6 +16,8 @@ extern void func_QueryInterface(void);
 extern void func_ReleaseWindows(void);
 extern void func_VerticalBlank(void);
 
+extern void func_fallback_gate(void);
+
 const struct test winetest_testlist[] =
 {
     { "AvailableVidMem", func_AvailableVidMem },
@@ -33,5 +35,6 @@ const struct test winetest_testlist[] =
     { "ReleaseWindows", func_ReleaseWindows },
     { "VerticalBlank", func_VerticalBlank },
 
+    { "fallback_gate", func_fallback_gate },
     { 0, 0 }
 };
