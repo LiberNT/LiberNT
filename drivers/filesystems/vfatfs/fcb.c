@@ -925,7 +925,7 @@ vfatGetFCBForFile(
             *pFCB = FCB;
             *pParentFCB = NULL;
 
-            return (FCB != NULL) ? STATUS_SUCCESS : STATUS_OBJECT_PATH_NOT_FOUND;
+            return (FCB != NULL) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
         }
 
         /* Check for an existing FCB */

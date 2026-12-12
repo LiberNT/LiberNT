@@ -10,6 +10,7 @@ import tempfile
 
 PREFIX = r'''
 #include <assert.h>
+#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,7 +39,7 @@ PREFIX = r'''
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106)
 #define EXCEPTION_EXECUTE_HANDLER 1
-#define _SEH2_TRY if (1)
+#define _SEH2_TRY if (!setjmp(Handler))
 #define _SEH2_EXCEPT(x) else
 #define _SEH2_END
 #define _SEH2_YIELD(x) x
@@ -52,7 +53,7 @@ PREFIX = r'''
 #define FILE_ATTRIBUTE_DIRECTORY 0x10
 typedef void *PVOID, *HANDLE, VOID;
 typedef char CHAR, *PCHAR;
-typedef unsigned char UCHAR, *PUCHAR, BOOLEAN;
+typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
 typedef unsigned short USHORT, WCHAR, *PWSTR, *PWCHAR, USAGE, *PUSAGE;
 typedef unsigned int ULONG, *PULONG;
 typedef int NTSTATUS, LONG;
@@ -64,6 +65,7 @@ typedef struct { USHORT Length, MaximumLength; PCHAR Buffer; } OEM_STRING;
 typedef union { struct { ULONG LowPart; LONG HighPart; } u; LONGLONG QuadPart; } LARGE_INTEGER;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY;
 enum { NonPagedPool, PagedPool };
+static jmp_buf Handler;
 static int FailAt, Calls, Outstanding;
 static void *ExAllocatePoolWithTag(int Pool, size_t Size, ULONG Tag)
 {
@@ -104,7 +106,20 @@ VFAT = r'''
 #define FastIoIsNotPossible 0
 #define FCB_CACHE_INITIALIZED 1
 #define FILE_DIRECTORY_FILE 1
-typedef struct { UCHAR Filename[8], Ext[3]; UCHAR ShortName[12]; UCHAR Attrib; USHORT FirstCluster, FirstClusterHigh; ULONG FileSize; } FAT_DIR_ENTRY;
+#define VFAT_CASE_LOWER_BASE 8
+#define VFAT_CASE_LOWER_EXT 16
+#define LONGNAME_MAX_LENGTH 256
+#pragma pack(push, 1)
+typedef struct {
+    union { struct { UCHAR Filename[8], Ext[3]; }; UCHAR ShortName[11]; };
+    UCHAR Attrib, lCase, CreationTimeMs;
+    USHORT CreationTime, CreationDate, AccessDate, FirstClusterHigh, UpdateTime, UpdateDate, FirstCluster;
+    ULONG FileSize;
+} FAT_DIR_ENTRY, *PFAT_DIR_ENTRY;
+typedef struct { UCHAR id; WCHAR name0_4[5]; UCHAR attr, reserved, alias_checksum; WCHAR name5_10[6]; UCHAR start[2]; WCHAR name11_12[2]; } slot;
+#pragma pack(pop)
+_Static_assert(sizeof(FAT_DIR_ENTRY) == 32 && sizeof(slot) == 32, "directory entries are 32 bytes");
+typedef struct { int Unused; } GENERATE_NAME_CONTEXT;
 typedef struct { UCHAR FilenameLength, Attrib, Filename[42]; ULONG FirstCluster, FileSize; USHORT UpdateTime, UpdateDate, CreationTime, CreationDate, AccessTime, AccessDate; } FATX_DIR_ENTRY, *PFATX_DIR_ENTRY;
 typedef union { FAT_DIR_ENTRY Fat; FATX_DIR_ENTRY FatX; } DIR_ENTRY, *PDIR_ENTRY;
 typedef struct _FCB {
@@ -120,15 +135,22 @@ typedef struct _FCB {
 typedef struct { struct { ULONG rootDirectorySectors, BytesPerSector, FatType, RootCluster, BytesPerCluster; } FatInfo; PVFATFCB RootFcb; int DirResource; } DEVICE_EXTENSION, *PDEVICE_EXTENSION, VCB, *PVCB;
 typedef struct { ULONG Type; PVOID DeviceExtension; struct { USHORT VolumeLabelLength; WCHAR VolumeLabel[32]; } *Vpb; } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct { UNICODE_STRING LongNameU, ShortNameU; DIR_ENTRY DirEntry; ULONG StartIndex, DirIndex; PDEVICE_EXTENSION DeviceExt; } VFAT_DIRENTRY_CONTEXT, *PVFAT_DIRENTRY_CONTEXT;
-typedef struct { ULONG FirstCluster, FileSize; USHORT CreationDate, CreationTime; } VFAT_MOVE_CONTEXT, *PVFAT_MOVE_CONTEXT;
+typedef struct { ULONG FirstCluster, FileSize; USHORT CreationDate, CreationTime; BOOLEAN InPlace; } VFAT_MOVE_CONTEXT, *PVFAT_MOVE_CONTEXT;
 typedef struct { ULONG VolumeLabelLength; WCHAR VolumeLabel[1]; } FILE_FS_LABEL_INFORMATION, *PFILE_FS_LABEL_INFORMATION;
 static BOOLEAN FatX;
-static DIR_ENTRY Page[2];
-static int Released, Dirty, Pinned;
+static DIR_ENTRY Page[PAGE_SIZE / sizeof(DIR_ENTRY)], NewDirectory[PAGE_SIZE / sizeof(DIR_ENTRY)];
+static int Released, Dirty, Pinned, Pins, FailPin, Clusters;
+static ULONG FreeSlot;
 static BOOLEAN vfatVolumeIsFatX(PDEVICE_EXTENSION e) { return FatX; }
 static PVFATFCB vfatNewFCB(PDEVICE_EXTENSION e, PUNICODE_STRING n) { return ExAllocatePoolWithTag(NonPagedPool, sizeof(VFATFCB), TAG_FCB); }
-static NTSTATUS NextCluster(PDEVICE_EXTENSION e, ULONG f, PULONG c, BOOLEAN x) { *c = 0xffffffff; return STATUS_SUCCESS; }
-static NTSTATUS vfatFCBInitializeCacheFromVolume(PDEVICE_EXTENSION e, PVFATFCB f) { f->Flags |= FCB_CACHE_INITIALIZED; return STATUS_SUCCESS; }
+static NTSTATUS NextCluster(PDEVICE_EXTENSION e, ULONG f, PULONG c, BOOLEAN x) { *c = x ? 5 : 0xffffffff; Clusters += x; return STATUS_SUCCESS; }
+static NTSTATUS WriteCluster(PDEVICE_EXTENSION e, ULONG c, ULONG v) { assert(c == 5 && v == 0); Clusters--; return STATUS_SUCCESS; }
+static NTSTATUS FAT32UpdateFreeClustersCount(PDEVICE_EXTENSION e) { return STATUS_SUCCESS; }
+static NTSTATUS FindFile(PDEVICE_EXTENSION e, PVFATFCB p, PUNICODE_STRING n, PVFAT_DIRENTRY_CONTEXT c, BOOLEAN f) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+static BOOLEAN RtlIsNameLegalDOS8Dot3(PUNICODE_STRING s, OEM_STRING *o, PBOOLEAN b) { *b = FALSE; if (s->Length > 24) return FALSE; memcpy(o->Buffer, "SHORT.TXT", 9); o->Length = 9; return TRUE; }
+static void RtlGenerate8dot3Name(PUNICODE_STRING n, BOOLEAN a, GENERATE_NAME_CONTEXT *c, PUNICODE_STRING s) { memcpy(s->Buffer, L"SHORT.TXT", 18); s->Length = 18; }
+static NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING d, PUNICODE_STRING s, BOOLEAN a) { d->Length = s->Length; memcpy(d->Buffer, s->Buffer, s->Length); return STATUS_SUCCESS; }
+static NTSTATUS vfatFCBInitializeCacheFromVolume(PDEVICE_EXTENSION e, PVFATFCB f) { f->Flags |= FCB_CACHE_INITIALIZED; f->FileObject = NewDirectory; return STATUS_SUCCESS; }
 static void vfatAddFCBToTable(PDEVICE_EXTENSION e, PVFATFCB f) { f->RefCount++; }
 static PVFATFCB vfatGrabFCBFromTable(PDEVICE_EXTENSION e, PUNICODE_STRING n) { return NULL; }
 static void vfatGrabFCB(PDEVICE_EXTENSION e, PVFATFCB f) { f->RefCount++; }
@@ -147,11 +169,16 @@ static void RtlAppendUnicodeStringToString(PUNICODE_STRING a, PUNICODE_STRING b)
 static NTSTATUS RtlUnicodeStringToOemString(OEM_STRING *o, PUNICODE_STRING s, BOOLEAN a) { for (o->Length = 0; o->Length < s->Length / 2; o->Length++) o->Buffer[o->Length] = (CHAR)s->Buffer[o->Length]; return STATUS_SUCCESS; }
 static NTSTATUS RtlOemStringToUnicodeString(PUNICODE_STRING s, OEM_STRING *o, BOOLEAN a) { s->Length = 2; return STATUS_SUCCESS; }
 static void vfat8Dot3ToString(FAT_DIR_ENTRY *e, PUNICODE_STRING s) { s->Length = 2; }
-static void CcMapData(void *f, LARGE_INTEGER *o, ULONG n, ULONG w, PVOID *c, PVOID *b) { *c = *b = Page; Pinned++; }
+static void CcMapData(void *f, LARGE_INTEGER *o, ULONG n, ULONG w, PVOID *c, PVOID *b)
+{
+    if (++Pins == FailPin) longjmp(Handler, 1);
+    *c = *b = (PUCHAR)(f ? NewDirectory : Page) + o->u.LowPart;
+    Pinned++;
+}
 #define CcPinRead CcMapData
 static void CcSetDirtyPinnedData(PVOID c, PVOID l) { Dirty++; }
 static void CcUnpinData(PVOID c) { Pinned--; }
-static BOOLEAN vfatFindDirSpace(PDEVICE_EXTENSION e, PVFATFCB f, ULONG n, PULONG i) { *i = 0; return TRUE; }
+static BOOLEAN vfatFindDirSpace(PDEVICE_EXTENSION e, PVFATFCB f, ULONG n, PULONG i) { *i = FreeSlot; return TRUE; }
 static NTSTATUS VfatReadDisk(PDEVICE_OBJECT d, LARGE_INTEGER *o, ULONG n, PUCHAR b, BOOLEAN x) { return STATUS_SUCCESS; }
 static void ExAcquireResourceExclusiveLite(int *r, BOOLEAN w) { }
 static void ExReleaseResourceLite(int *r) { }
@@ -160,6 +187,41 @@ static void FsdSystemTimeToDosDateTime(PDEVICE_EXTENSION e, LARGE_INTEGER *t, US
 static NTSTATUS vfatUpdateFCB(PDEVICE_EXTENSION e, PVFATFCB f, PVFAT_DIRENTRY_CONTEXT c, PVFATFCB p) { return STATUS_SUCCESS; }
 static DEVICE_EXTENSION Volume;
 '''
+
+
+# Creates NAME twice: the first attempt fails and must leave nothing behind, the second one must work.
+FAT_CREATE = r'''
+    static const DIR_ENTRY Unused[PAGE_SIZE / sizeof(DIR_ENTRY)];
+    VFATFCB Directory = {.Flags = FCB_CACHE_INITIALIZED}, *File = NULL;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"a rather long file name.txt");
+    const PFAT_DIR_ENTRY Entries = (PFAT_DIR_ENTRY)Page;
+    const ULONG Last = %d + 3;
+    NTSTATUS Status;
+    int Good;
+
+    FreeSlot = %d;
+    FailPin = %d;
+    Volume.FatInfo.BytesPerCluster = 512;
+    Status = FATAddEntry(&Volume, &Name, &File, &Directory, %s, 0, NULL);
+    Good = Status == %s && !File && !Outstanding && !Dirty && !Pinned && !Clusters && !memcmp(Page, Unused, sizeof(Page));
+    Dirty = 0;
+    memset(Page, 0, sizeof(Page));
+    File = NULL;
+    Clusters = 0;
+    Status = FATAddEntry(&Volume, &Name, &File, &Directory, %s, 0, NULL);
+    Good = Good && Status == STATUS_SUCCESS && File && Dirty && !Pinned && Clusters == %d;
+    Good = Good && Entries[Last - 3].ShortName[0] == 0x43 && Entries[Last - 3].Attrib == 0xf && Entries[Last - 2].ShortName[0] == 2
+           && Entries[Last - 1].ShortName[0] == 1 && !memcmp(Entries[Last].ShortName, "SHORT   TXT", 11);
+    Good = Good && Entries[Last].FirstCluster == 5 * %d && ((PFAT_DIR_ENTRY)NewDirectory)[0].ShortName[0] == '.' * %d;
+    return Report(Good);
+'''
+
+
+def fat_create(slot, directory=0, pool=0, pin=0):
+    options = 'FILE_DIRECTORY_FILE' if directory else '0'
+    status = 'STATUS_UNSUCCESSFUL' if pin else 'STATUS_INSUFFICIENT_RESOURCES'
+    return vfat('dirwr.c', 'FATAddEntry', FAT_CREATE % (slot, slot, pin, options, status, options, directory,
+                                                        directory, directory), pool)
 
 
 def vfat(file, name, body, fail):
@@ -276,6 +338,12 @@ CASES = {
     NTSTATUS Status = vfatGetFCBForFile(&Volume, &Parent, &File, &Name);
     return Report(Status == STATUS_INSUFFICIENT_RESOURCES && !Parent && !File);
 ''', 1),
+    'vfat_open_root_path': vfat('fcb.c', 'vfatGetFCBForFile', r'''
+    PVFATFCB Parent = NULL, File = NULL;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\");
+    NTSTATUS Status = vfatGetFCBForFile(&Volume, &Parent, &File, &Name);
+    return Report(Status == STATUS_INSUFFICIENT_RESOURCES && !Parent && !File);
+''', 1),
     'vfat_directory_entry': vfat('fcb.c', 'vfatMakeFCBFromDirEntry', r'''
     VFATFCB Directory = {0}, *File = NULL;
     VFAT_DIRENTRY_CONTEXT Context = {0};
@@ -291,6 +359,11 @@ CASES = {
     Status = FATXAddEntry(&Volume, &Name, &File, &Directory, 0, 0, NULL);
     return Report(Good && Status == STATUS_SUCCESS && File && Dirty == 1 && !Pinned && Page[0].FatX.FilenameLength == 4);
 ''', 2),
+    'vfat_create_fat_entry': fat_create(0, pool=3),
+    'vfat_create_fat_entry_two_clusters': fat_create(14, pool=3),
+    'vfat_create_fat_entry_second_pin': fat_create(14, pin=2),
+    'vfat_create_fat_directory': fat_create(0, directory=1, pool=3),
+    'vfat_create_fat_directory_pin': fat_create(0, directory=1, pin=1),
     'vfat_read_label': vfat('fsctl.c', 'ReadVolumeLabel', r'''
     WCHAR Text[12];
     UNICODE_STRING Label = {0, sizeof(Text), Text};
