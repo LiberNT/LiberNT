@@ -16,6 +16,8 @@
 /* GLOBALS *******************************************************************/
 
 PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
+PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE LdrpCreateActCtxLanguageW;
+PLDR_RELEASE_ACTCTX_ROUTINE LdrpReleaseActCtxW;
 ULONG LdrpNormalSnap;
 
 #if defined(_M_ARM64)
