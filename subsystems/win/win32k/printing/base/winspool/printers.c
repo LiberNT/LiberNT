@@ -2715,6 +2715,22 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
+BOOL WINAPI
+OpenPrinter2W(LPCWSTR pPrinterName, LPHANDLE phPrinter, LPPRINTER_DEFAULTS pDefault, PPRINTER_OPTIONS pOptions)
+{
+    TRACE("OpenPrinter2W(%S, %p, %p, %p)\n", pPrinterName, phPrinter, pDefault, pOptions);
+
+    /*
+     * Windows 11 does not validate pOptions here: a wrong cbSize or unknown
+     * flag bits produce the exact same outcome as a valid structure
+     * (black-box measured). The cache-control flags only tune spooler-client
+     * caching and do not change how the printer is opened.
+     */
+    (void)pOptions;
+
+    return OpenPrinterW((LPWSTR)pPrinterName, phPrinter, pDefault);
+}
+
 //
 // Dead API.
 //
