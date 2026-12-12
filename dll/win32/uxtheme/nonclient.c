@@ -2095,6 +2095,7 @@ ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndPr
         static const INT Child[] = { 5, 3, 2, 4 };
         PTITLEBARINFOEX Info = (PTITLEBARINFOEX)lParam;
         LRESULT Result = DefWndProc(hWnd, Msg, wParam, lParam);
+        BOOL Mirrored = (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
         PWND_DATA pwndData;
         RECT rcWindow;
         INT i;
@@ -2108,11 +2109,15 @@ ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndPr
             ThemeCalculateCaptionButtonsPos(hWnd, NULL);
         for (i = CLOSEBUTTON; i <= HELPBUTTON; i++)
         {
-            if (IsRectEmpty(&Info->rgrect[Child[i - CLOSEBUTTON]]) ||
-                IsRectEmpty(&pwndData->rcCaptionButtons[i]))
+            RECT *Rect = &Info->rgrect[Child[i - CLOSEBUTTON]];
+
+            if (IsRectEmpty(Rect) || IsRectEmpty(&pwndData->rcCaptionButtons[i]))
                 continue;
-            Info->rgrect[Child[i - CLOSEBUTTON]] = pwndData->rcCaptionButtons[i];
-            OffsetRect(&Info->rgrect[Child[i - CLOSEBUTTON]], rcWindow.left, rcWindow.top);
+            *Rect = pwndData->rcCaptionButtons[i];
+            if (Mirrored)
+                SetRect(Rect, rcWindow.right - rcWindow.left - Rect->right, Rect->top,
+                        rcWindow.right - rcWindow.left - Rect->left, Rect->bottom);
+            OffsetRect(Rect, rcWindow.left, rcWindow.top);
         }
         return Result;
     }

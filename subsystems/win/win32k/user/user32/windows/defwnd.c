@@ -767,6 +767,17 @@ User32DefWindowProc(HWND hWnd,
                         Info->rgstate[4] = STATE_SYSTEM_INVISIBLE;
                     }
                     if (GetClassLongPtrW(hWnd, GCL_STYLE) & CS_NOCLOSE) Info->rgstate[5] = STATE_SYSTEM_UNAVAILABLE;
+                    if (ExStyle & WS_EX_LAYOUTRTL)
+                    {
+                        for (Index = 2; Index <= CCHILDREN_TITLEBAR; Index++)
+                        {
+                            ButtonRect = Info->rgrect[Index];
+                            if (!IsRectEmpty(&ButtonRect))
+                                SetRect(&Info->rgrect[Index], WindowRect.left + WindowRect.right - ButtonRect.right,
+                                        ButtonRect.top, WindowRect.left + WindowRect.right - ButtonRect.left,
+                                        ButtonRect.bottom);
+                        }
+                    }
                 }
                 else
                 {
