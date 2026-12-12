@@ -24,13 +24,14 @@ typedef struct _SAVED_VALUE
 } SAVED_VALUE, *PSAVED_VALUE;
 
 static
-VOID
+BOOL
 SaveValue(
     _In_ HKEY Key,
     _Inout_ PSAVED_VALUE Value)
 {
     Value->Size = sizeof(Value->Data);
     Value->Error = RegQueryValueExW(Key, Value->Name, NULL, &Value->Type, Value->Data, &Value->Size);
+    return Value->Error == ERROR_SUCCESS || Value->Error == ERROR_FILE_NOT_FOUND;
 }
 
 static
@@ -214,7 +215,14 @@ START_TEST(LoadAppInitDlls)
         return;
     }
     for (Index = 0; Index < RTL_NUMBER_OF(Saved); Index++)
-        SaveValue(Key, &Saved[Index]);
+    {
+        if (!SaveValue(Key, &Saved[Index]))
+        {
+            skip("%S cannot be saved, error %ld\n", Saved[Index].Name, Saved[Index].Error);
+            RegCloseKey(Key);
+            return;
+        }
+    }
 
     StringCchPrintfW(List, RTL_NUMBER_OF(List), L" ,%s", ShortPath);
     SetConfiguration(Key, 1, 0, List);
