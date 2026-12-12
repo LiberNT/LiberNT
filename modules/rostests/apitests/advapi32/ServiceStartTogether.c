@@ -411,9 +411,12 @@ WaitUntilRemoved(
         while (!Notified && (Now = GetTickCount64()) < Deadline)
             SleepEx((DWORD)(Deadline - Now), TRUE);
         Error = Notified ? Notify.dwNotificationStatus : WAIT_TIMEOUT;
+        /* The notification can also arrive during the calls above */
+        if (Error == ERROR_SUCCESS && GetTickCount64() >= Deadline)
+            Error = WAIT_TIMEOUT;
     }
     if (Manager)
-        CloseServiceHandle(Manager);
+        ok(CloseServiceHandle(Manager), "Closing the service manager failed: %lu\n", GetLastError());
     SleepEx(0, TRUE);
     return Error;
 }
