@@ -34,6 +34,10 @@ downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
   emulation load the same file.
 - `vulkan_lvp.dll` and `lvp_icd.json`: the Lavapipe Vulkan ICD, registered in
   the machine-wide Vulkan Drivers key for the in-tree `vulkan-1.dll`.
+- `softgpud3d.dll` and `softgpud3d12.dll`: the Direct3D 10/11 and Direct3D 12
+  user-mode drivers of the Microsoft Basic Render adapter, on LLVMpipe and
+  Lavapipe. The adapter's registration names them; without them, Direct3D
+  devices on Basic Render and WARP are refused.
 - The Mesa, LLVM and DirectX-Headers licenses under
   `reactos/3rdParty/mesa-llvmpipe`.
 
