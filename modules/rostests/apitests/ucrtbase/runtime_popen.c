@@ -8,9 +8,12 @@
 #include <apitest.h>
 #include <errno.h>
 #include <io.h>
+#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "runtime_system_testlib.h"
 
 static unsigned HandlerCalls;
 
@@ -40,6 +43,27 @@ static void ResetState(void)
     errno = 7;
     _set_doserrno(7);
     HandlerCalls = 0;
+}
+
+static void RunPopenReader(void)
+{
+    unsigned char Buffer[128];
+    unsigned char Prefix[3] = { 0 };
+    size_t Total = 0;
+    size_t Index;
+    int Count;
+
+    for (;;)
+    {
+        Count = _read(0, Buffer, sizeof(Buffer));
+        if (Count <= 0)
+            break;
+        for (Index = 0; Index < (size_t)Count && Total + Index < sizeof(Prefix); ++Index)
+            Prefix[Total + Index] = Buffer[Index];
+        Total += (size_t)Count;
+    }
+
+    _exit(Count == 0 && Total == 3 && memcmp(Prefix, "abc", 3) == 0 ? 7 : 8);
 }
 
 static void CloseAndCheck(FILE *Stream, int ExpectedStatus, const char *Label)
@@ -154,12 +178,43 @@ static void CheckExitStatus(void)
 
 static void CheckWriteMode(void)
 {
+    char ExePath[MAX_PATH];
+    char Command[MAX_PATH * 2];
+    DWORD Length;
+    const char *OriginalReader;
+    char *SavedReader = NULL;
     FILE *Stream;
     size_t Written;
     int Flush;
 
+    Length = GetModuleFileNameA(NULL, ExePath, ARRAYSIZE(ExePath));
+    if (Length == 0 || Length >= ARRAYSIZE(ExePath))
+    {
+        ok(0, "write mode: executable path length %lu\n", Length);
+        return;
+    }
+    snprintf(Command, sizeof(Command), "\"%s\" runtime_popen", ExePath);
+    OriginalReader = getenv("UCRTBASE_POPEN_READER");
+    if (OriginalReader)
+    {
+        SavedReader = malloc(strlen(OriginalReader) + 1);
+        if (SavedReader)
+            strcpy(SavedReader, OriginalReader);
+        if (!SavedReader)
+        {
+            ok(0, "write mode: failed to save the reader environment\n");
+            return;
+        }
+    }
+    _putenv_s("UCRTBASE_POPEN_READER", "1");
+
     ResetState();
-    Stream = _popen("exit 7", "wb");
+    Stream = _popen(Command, "wb");
+    if (SavedReader)
+        _putenv_s("UCRTBASE_POPEN_READER", SavedReader);
+    else
+        _putenv("UCRTBASE_POPEN_READER=");
+    free(SavedReader);
     ok(Stream != NULL,
        "write mode: expected a pipe stream\n");
     ok(errno == 7 && DosError() == 7 && HandlerCalls == 0,
@@ -179,13 +234,14 @@ static void CheckWriteMode(void)
     CloseAndCheck(Stream, 7, "write mode");
 }
 
-static void CheckCloseErrors(void)
+static void CheckCloseErrors(const char *WorkDir)
 {
     FILE *Stream;
     FILE *Regular;
     int First;
     int Second;
     int Result;
+    char RegularPath[MAX_PATH];
 
     ResetState();
     Stream = _popen("exit 0", "r");
@@ -218,7 +274,8 @@ static void CheckCloseErrors(void)
     ok(HandlerCalls == 1,
        "null close: expected one invalid-parameter event, got %u\n", HandlerCalls);
 
-    Regular = fopen("popen-regular.bin", "wb");
+    snprintf(RegularPath, sizeof(RegularPath), "%s\\popen-regular.bin", WorkDir);
+    Regular = fopen(RegularPath, "wb");
     ok(Regular != NULL,
        "regular close: expected a regular file stream\n");
     if (Regular)
@@ -234,28 +291,18 @@ static void CheckCloseErrors(void)
         ok(HandlerCalls == 0,
            "regular close: expected no invalid-parameter event, got %u\n", HandlerCalls);
         fclose(Regular);
-        _unlink("popen-regular.bin");
     }
+    _unlink(RegularPath);
 }
 
 static void RestoreComspec(const char *Saved)
 {
-    size_t Length;
-    char *Restore;
-
     if (!Saved)
     {
         _putenv("COMSPEC=");
         return;
     }
-
-    Length = strlen(Saved) + sizeof("COMSPEC=");
-    Restore = malloc(Length);
-    if (!Restore)
-        return;
-    strcpy(Restore, "COMSPEC=");
-    strcat(Restore, Saved);
-    _putenv(Restore);
+    _putenv_s("COMSPEC", Saved);
 }
 
 static void CheckMissingComspec(void)
@@ -291,7 +338,20 @@ static void CheckMissingComspec(void)
 
 START_TEST(runtime_popen)
 {
-    _set_invalid_parameter_handler(InvalidHandler);
+    _invalid_parameter_handler OldHandler;
+    char WorkDir[MAX_PATH];
+
+    if (getenv("UCRTBASE_POPEN_READER") != NULL)
+        RunPopenReader();
+
+    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+
+    if (!CreateRuntimeSystemWorkDir("popen", WorkDir, sizeof(WorkDir)))
+    {
+        ok(0, "failed to create a private popen directory, error %lu\n", GetLastError());
+        _set_invalid_parameter_handler(OldHandler);
+        return;
+    }
 
     CheckInvalidOpen("null command", NULL, "r");
     CheckInvalidOpen("null type", "exit 0", NULL);
@@ -311,6 +371,8 @@ START_TEST(runtime_popen)
     CheckTypeExit("text suffix", "rt");
     CheckTypeExit("extra suffix", "rbz");
     CheckTypeExit("spaced text suffix", " r t ");
-    CheckCloseErrors();
+    CheckCloseErrors(WorkDir);
     CheckMissingComspec();
+    RemoveDirectoryA(WorkDir);
+    _set_invalid_parameter_handler(OldHandler);
 }
