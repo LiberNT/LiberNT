@@ -44,6 +44,54 @@ ReadWithBalance(TEST_WORLD *World, PMI_PROCESS_MANAGER Manager, ULONG Cpu, ULONG
 
 static
 void
+ProcMinimalSharedData(void)
+{
+    static TEST_WORLD World;
+    static MI_PROCESS_MANAGER Manager;
+    static MI_PROCESS Normal;
+    static MI_PROCESS Minimal;
+    static MI_PROCESS Clone;
+    ULONG64 Value = 0x5A5A0001;
+    NTSTATUS Status;
+
+    WorldCreate(&World, 1024, 3, 1000000);
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 4096, 3)));
+    CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Normal)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, FALSE, &Minimal)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, FALSE, &Clone)));
+
+    WorldAttach(&World, 0, &Normal.Space);
+    WorldAttach(&World, 1, &Minimal.Space);
+    CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Manager.UserSharedSystemVa,
+                                         &Value, sizeof(Value), MachineWrite, FALSE)));
+    CHECK(UserRead64(&World, 0, MI_SHARED_USER_DATA_VA, &Status) == Value && NT_SUCCESS(Status));
+    CHECK(UserWrite64(&World, 0, MI_SHARED_USER_DATA_VA, 1) == STATUS_ACCESS_VIOLATION);
+    CHECK(MiVadFind(&Minimal.Space.VadRoot, MI_SHARED_USER_DATA_VA >> PAGE_SHIFT) == NULL);
+    UserRead64(&World, 1, MI_SHARED_USER_DATA_VA, &Status);
+    CHECK(Status == STATUS_ACCESS_VIOLATION);
+
+    MiCleanAddressSpace(&Clone.Space);
+    CHECK(NT_SUCCESS(MiCloneAddressSpace(&Minimal.Space, &Clone.Space)));
+    WorldAttach(&World, 2, &Clone.Space);
+    CHECK(MiVadFind(&Clone.Space.VadRoot, MI_SHARED_USER_DATA_VA >> PAGE_SHIFT) == NULL);
+    UserRead64(&World, 2, MI_SHARED_USER_DATA_VA, &Status);
+    CHECK(Status == STATUS_ACCESS_VIOLATION);
+
+    WorldAttach(&World, 2, NULL);
+    WorldAttach(&World, 1, NULL);
+    WorldAttach(&World, 0, NULL);
+    MiProcessDelete(&Manager, &Clone);
+    MiProcessDelete(&Manager, &Minimal);
+    MiProcessDelete(&Manager, &Normal);
+    MiProcessManagerUninitialize(&World.System, &Manager);
+    MiSystemPtesUninitialize(&World.System);
+    WorldExpectClean(&World, 1024);
+    WorldDestroy(&World);
+}
+
+static
+void
 ProcLifecycle(void)
 {
     static TEST_WORLD World;
@@ -70,7 +118,7 @@ ProcLifecycle(void)
 
     for (i = 0; i < 3; i++)
     {
-        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process[i])));
+        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process[i])));
         WorldAttach(&World, i, &Process[i].Space);
     }
     CHECK(Manager.ProcessCount == 3);
@@ -210,7 +258,7 @@ ProcBalanceAndCopy(void)
 
     for (p = 0; p < 3; p++)
     {
-        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process[p])));
+        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process[p])));
         WorldAttach(&World, p, &Process[p].Space);
     }
 
@@ -293,7 +341,7 @@ ProcBalanceClasses(void)
 
     for (p = 0; p < 4; p++)
     {
-        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process[p])));
+        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process[p])));
         WorldAttach(&World, p, &Process[p].Space);
         CHECK(MiProcessTrimClass(&Process[p]) == MiTrimClassNonInteractive);
     }
@@ -393,7 +441,7 @@ ProcAdoptedSharedPage(void)
     memcpy(MachineFrame(&World.Machine, Frame) + 0x14, &(ULONG64){0x7FFE7FFE}, sizeof(ULONG64));
 
     CHECK(NT_SUCCESS(MiProcessManagerInitializeEx(&World.System, &Manager, Frame, 0xFFFFF78000000000ULL)));
-    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process)));
     WorldAttach(&World, 0, &Process.Space);
     CHECK(UserRead64(&World, 0, MI_SHARED_USER_DATA_VA + 0x14, &Status) == 0x7FFE7FFE);
     memcpy(MachineFrame(&World.Machine, Frame) + 0x14, &(ULONG64){0x1234}, sizeof(ULONG64));
@@ -457,7 +505,7 @@ ProcCommitOwner(void)
     WorldCreate(&World, 512, 1, 1000000);
     CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 1024, 1)));
     CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
-    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process)));
     World.System.ChargeOwnerCommit = OwnerCharge;
     World.System.ReturnOwnerCommit = OwnerReturn;
     Process.Space.CommitOwner = &Budget;
@@ -772,10 +820,10 @@ ProcFragmentationRelief(void)
     WorldAttachPageFile(&World, 8192);
     CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 4096, 2)));
     CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
-    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process)));
     WorldAttach(&World, 0, &Process.Space);
 
-    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Critical)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Critical)));
     MiProcessSetCritical(&Critical, TRUE);
     CHECK(MiProcessTrimClass(&Critical) == MiTrimClassCritical);
     WorldAttach(&World, 1, &Critical.Space);
@@ -1003,6 +1051,7 @@ TestProcess(void)
     ProcCopyPhysical();
     ProcCopyLocalUnmap();
     ProcAdoptedSharedPage();
+    ProcMinimalSharedData();
     ProcLifecycle();
     ProcBalanceAndCopy();
     ProcCommitOwner();

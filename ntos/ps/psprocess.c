@@ -238,6 +238,8 @@ PspAllocateProcess(
         }
     }
 
+    Process->Minimal = (Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0;
+
     if (!MmCreateProcessAddressSpace(0, Process, DirectoryTableBase))
     {
         ObDereferenceObject(Process);
@@ -271,7 +273,6 @@ PspAllocateProcess(
     if ((Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0)
     {
         Process->PicoCreated = TRUE;
-        Process->Minimal = TRUE;
         if ((Flags & PSP_PROCESS_CREATE_PICO_CLONE) != 0) Clone = Parent;
     }
     else if (Section == NULL && Parent != NULL && Parent != PsInitialSystemProcess)

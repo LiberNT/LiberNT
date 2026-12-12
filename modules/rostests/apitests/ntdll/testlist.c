@@ -45,6 +45,7 @@ extern void func_DllLoadNotification(void);
 extern void func_DpcBehaviorRegistry(void);
 extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
+extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
@@ -92,6 +93,7 @@ extern void func_SyscallStub(void);
 extern void func_x87Exception(void);
 #endif
 #ifdef _M_ARM64
+extern void func_RtlRestoreContextArm64(void);
 extern void func_RtlVirtualUnwindEcContext(void);
 #endif
 #ifdef _M_RISCV64
@@ -160,9 +162,13 @@ extern void func_PipeMailslotSecurity(void);
 extern void func_NtQuerySystemEnvironmentValue(void);
 extern void func_NtQueryLicenseValue(void);
 extern void func_NtQuerySystemInformation(void);
+extern void func_NativeProcessorArchitecture(void);
+extern void func_FullPhysicalPages(void);
+extern void func_BasicMemoryPerformance(void);
 extern void func_NtQuerySystemMemoryInformation(void);
 extern void func_NtQueryValueKey(void);
 extern void func_NtQueryVolumeInformationFile(void);
+extern void func_FileFsFullSizeInformationEx(void);
 extern void func_VolumeDeviceOpen(void);
 extern void func_NtRaiseException(void);
 extern void func_NtReadFile(void);
@@ -373,6 +379,7 @@ const struct test winetest_testlist[] =
     { "DpcBehaviorRegistry",            func_DpcBehaviorRegistry },
     { "FileStatInformation",            func_FileStatInformation },
     { "arm64_chpe",                     func_arm64_chpe },
+    { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
     { "KnownDlls",                      func_KnownDlls },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrEnumResources",               func_LdrEnumResources },
@@ -419,6 +426,7 @@ const struct test winetest_testlist[] =
     { "x87Exception",                   func_x87Exception },
 #endif
 #ifdef _M_ARM64
+    { "RtlRestoreContextArm64",          func_RtlRestoreContextArm64 },
     { "RtlVirtualUnwindEcContext",      func_RtlVirtualUnwindEcContext },
 #endif
 #ifdef _M_RISCV64
@@ -486,9 +494,13 @@ const struct test winetest_testlist[] =
     { "NtQuerySystemEnvironmentValue",  func_NtQuerySystemEnvironmentValue },
     { "NtQueryLicenseValue",            func_NtQueryLicenseValue },
     { "NtQuerySystemInformation",       func_NtQuerySystemInformation },
+    { "NativeProcessorArchitecture",   func_NativeProcessorArchitecture },
+    { "FullPhysicalPages",              func_FullPhysicalPages },
+    { "BasicMemoryPerformance",         func_BasicMemoryPerformance },
     { "NtQuerySystemMemoryInformation", func_NtQuerySystemMemoryInformation },
     { "NtQueryValueKey",                func_NtQueryValueKey },
     { "NtQueryVolumeInformationFile",   func_NtQueryVolumeInformationFile },
+    { "FileFsFullSizeInformationEx",    func_FileFsFullSizeInformationEx },
     { "VolumeDeviceOpen",               func_VolumeDeviceOpen },
     { "NtRaiseException",               func_NtRaiseException },
     { "NtReadFile",                     func_NtReadFile },

@@ -141,8 +141,8 @@ profiles/
   amd64/{profiles.def,generic.cmake,lattepandamu.cmake}
   i386/{profiles.def,generic.cmake,pc98.cmake,xbox.cmake}
   arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
-  arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_nintendo_switch.cmake,
-         profile_macbook_m3.cmake}
+  arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_raspberry4.cmake,
+         profile_nintendo_switch.cmake,profile_macbook_m3.cmake}
 ```
 
 Each `<variant>.cmake` declares `LNTCONFIG_PROFILE_PACKAGES`, a list of CMake
@@ -163,7 +163,12 @@ boards' driver sets in one image: SD/SDIO, DWC2, SMSC95xx and RP1 Ethernet,
 CYW43xx Wi-Fi, display, OpenGL and audio, plus the pinned `rpi3winsync`
 Windows 10 BSP snapshot. Existing `rpi3` and `rpi5` selections migrate to this
 combined profile in both menuconfig and CMake. Hardware IDs retain each
-device's driver binding. `profile_nintendo_switch` builds the Tegra drivers and
+device's driver binding. `profile_raspberry4`, displayed as **Raspberry Pi 4**,
+builds the Pi 4 image: SD/SDIO, DWC2, GENET Ethernet, CYW43xx Wi-Fi and
+Bluetooth, the shared `rpi3winsync` platform drivers and the V3D 4.2 render
+driver. The Pi 4 firmware publishes its GPU under the Pi 3's ACPI ID, so the Pi
+3 and Pi 4 display drivers live in separate profiles. `profile_nintendo_switch`
+builds the Tegra drivers and
 the Switch SD card, and `profile_macbook_m3`, displayed as **MacBook (Apple
 M3)**, builds the Apple silicon drivers. The CYW43xx Wi-Fi driver serves both
 the Raspberry Pi and Apple silicon profiles. AMD64 additionally provides
