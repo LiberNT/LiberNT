@@ -1520,6 +1520,7 @@ static void horizontal_double_operands( ULONG lane, const unsigned char *left,
 
 static void evaluate_horizontal_packed_single_result( const unsigned char *left,
                                                       const unsigned char *right,
+                                                      ULONG operation,
                                                       unsigned char *result )
 {
     ULONG lane;
@@ -1532,14 +1533,14 @@ static void evaluate_horizontal_packed_single_result( const unsigned char *left,
         ULONG result_lane;
 
         horizontal_single_operands(lane, left, right, &operand1, &operand2);
-        result_lane = evaluate_packed_single_lane(_FpCodeAdd, operand1, operand2, &lane_flags);
+        result_lane = evaluate_packed_single_lane(operation, operand1, operand2, &lane_flags);
         memcpy(result + lane * sizeof(ULONG), &result_lane, sizeof(result_lane));
     }
 }
 
 static void collect_horizontal_packed_single_lane_flags( const unsigned char *left,
                                                          const unsigned char *right,
-                                                         ULONG *lane_flags )
+                                                         ULONG operation, ULONG *lane_flags )
 {
     ULONG lane;
 
@@ -1550,17 +1551,18 @@ static void collect_horizontal_packed_single_lane_flags( const unsigned char *le
 
         lane_flags[lane] = 0;
         horizontal_single_operands(lane, left, right, &operand1, &operand2);
-        evaluate_packed_single_lane(_FpCodeAdd, operand1, operand2, &lane_flags[lane]);
+        evaluate_packed_single_lane(operation, operand1, operand2, &lane_flags[lane]);
     }
 }
 
 static ULONG select_horizontal_packed_single_lane( const unsigned char *left,
-                                                   const unsigned char *right, ULONG cause_flags )
+                                                   const unsigned char *right, ULONG operation,
+                                                   ULONG cause_flags )
 {
     ULONG lane_flags[4];
     ULONG lane;
 
-    collect_horizontal_packed_single_lane_flags(left, right, lane_flags);
+    collect_horizontal_packed_single_lane_flags(left, right, operation, lane_flags);
     for (lane = 0; lane < 4; lane++)
     {
         if (lane_flags[lane] & cause_flags)
@@ -1571,6 +1573,7 @@ static ULONG select_horizontal_packed_single_lane( const unsigned char *left,
 
 static void evaluate_horizontal_packed_double_result( const unsigned char *left,
                                                       const unsigned char *right,
+                                                      ULONG operation,
                                                       unsigned char *result )
 {
     ULONG lane;
@@ -1583,14 +1586,14 @@ static void evaluate_horizontal_packed_double_result( const unsigned char *left,
         ULONG64 result_lane;
 
         horizontal_double_operands(lane, left, right, &operand1, &operand2);
-        result_lane = evaluate_packed_double_lane(_FpCodeAdd, operand1, operand2, &lane_flags);
+        result_lane = evaluate_packed_double_lane(operation, operand1, operand2, &lane_flags);
         memcpy(result + lane * sizeof(ULONG64), &result_lane, sizeof(result_lane));
     }
 }
 
 static void collect_horizontal_packed_double_lane_flags( const unsigned char *left,
                                                          const unsigned char *right,
-                                                         ULONG *lane_flags )
+                                                         ULONG operation, ULONG *lane_flags )
 {
     ULONG lane;
 
@@ -1601,17 +1604,18 @@ static void collect_horizontal_packed_double_lane_flags( const unsigned char *le
 
         lane_flags[lane] = 0;
         horizontal_double_operands(lane, left, right, &operand1, &operand2);
-        evaluate_packed_double_lane(_FpCodeAdd, operand1, operand2, &lane_flags[lane]);
+        evaluate_packed_double_lane(operation, operand1, operand2, &lane_flags[lane]);
     }
 }
 
 static ULONG select_horizontal_packed_double_lane( const unsigned char *left,
-                                                   const unsigned char *right, ULONG cause_flags )
+                                                   const unsigned char *right, ULONG operation,
+                                                   ULONG cause_flags )
 {
     ULONG lane_flags[2];
     ULONG lane;
 
-    collect_horizontal_packed_double_lane_flags(left, right, lane_flags);
+    collect_horizontal_packed_double_lane_flags(left, right, operation, lane_flags);
     for (lane = 0; lane < 2; lane++)
     {
         if (lane_flags[lane] & cause_flags)
@@ -2103,7 +2107,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length,
                                   ULONG *compare_predicate, BOOL *addsub_operands,
-                                  BOOL *horizontal_add_operands )
+                                  BOOL *horizontal_operands )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -2131,7 +2135,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *packed_single_operands = FALSE;
     *compare_predicate = ~0ul;
     *addsub_operands = FALSE;
-    *horizontal_add_operands = FALSE;
+    *horizontal_operands = FALSE;
     memset(packed_operand2, 0, 16);
     *source_memory = FALSE;
     for (;;)
@@ -2170,7 +2174,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     opcode = ip[pos + 1];
     if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
         opcode != 0x51 && opcode != 0x58 && opcode != 0xc2 &&
-        opcode != 0xd0 && opcode != 0x7c && opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
+        opcode != 0xd0 && opcode != 0x7c && opcode != 0x7d &&
+        opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
         opcode != 0x5e && opcode != 0x5f && opcode != 0xe6)
         return FALSE;
     if (opcode == 0x2a)
@@ -2193,7 +2198,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     }
     else if (!have_f2_prefix && opcode != 0x2e && opcode != 0x2f &&
              opcode != 0x51 && opcode != 0x58 && opcode != 0xc2 &&
-             opcode != 0xd0 && opcode != 0x7c && opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
+             opcode != 0xd0 && opcode != 0x7c && opcode != 0x7d &&
+             opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
              opcode != 0x5e && opcode != 0x5f && opcode != 0xe6)
         return FALSE;
     else if (opcode == 0x2e || opcode == 0x2f)
@@ -2258,7 +2264,19 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
             (have_f2_prefix && have_66_prefix))
             return FALSE;
         *operation = _FpCodeAdd;
-        *horizontal_add_operands = TRUE;
+        *horizontal_operands = TRUE;
+        if (have_f2_prefix)
+            *packed_single_operands = TRUE;
+        else
+            *packed_double_operands = TRUE;
+    }
+    else if (opcode == 0x7d)
+    {
+        if (have_f3_prefix || (!have_f2_prefix && !have_66_prefix) ||
+            (have_f2_prefix && have_66_prefix))
+            return FALSE;
+        *operation = _FpCodeSubtract;
+        *horizontal_operands = TRUE;
         if (have_f2_prefix)
             *packed_single_operands = TRUE;
         else
@@ -2475,7 +2493,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL compare_flags_operation;
     ULONG compare_predicate;
     BOOL addsub_operands;
-    BOOL horizontal_add_operands;
+    BOOL horizontal_operands;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
 
@@ -2490,7 +2508,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                               &packed_double_operands, &packed_single_operands,
                               packed_operand2, &source_memory, &prefix_length,
                               &compare_predicate, &addsub_operands,
-                              &horizontal_add_operands))
+                              &horizontal_operands))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
@@ -2511,8 +2529,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                     cause_flags) :
                       addsub_operands ?
                       select_addsub_packed_double_lane(packed_operand1, packed_operand2, cause_flags) :
-                      horizontal_add_operands ?
-                      select_horizontal_packed_double_lane(packed_operand1, packed_operand2, cause_flags) :
+                      horizontal_operands ?
+                      select_horizontal_packed_double_lane(packed_operand1, packed_operand2,
+                                                           operation, cause_flags) :
                       select_packed_double_lane(operation, packed_operand1, packed_operand2,
                                                 cause_flags);
         memcpy(&operand1, packed_operand1 + packed_lane * sizeof(ULONG64), sizeof(operand1));
@@ -2528,8 +2547,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                     cause_flags) :
                       addsub_operands ?
                       select_addsub_packed_single_lane(packed_operand1, packed_operand2, cause_flags) :
-                      horizontal_add_operands ?
-                      select_horizontal_packed_single_lane(packed_operand1, packed_operand2, cause_flags) :
+                      horizontal_operands ?
+                      select_horizontal_packed_single_lane(packed_operand1, packed_operand2,
+                                                           operation, cause_flags) :
                       select_packed_single_lane(operation, packed_operand1, packed_operand2,
                                                 cause_flags);
         memcpy(&lane_operand1, packed_operand1 + packed_lane * sizeof(ULONG), sizeof(lane_operand1));
@@ -2841,9 +2861,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (addsub_operands)
             collect_addsub_packed_double_lane_flags(packed_operand1, packed_operand2,
                                                     lane_exception_flags);
-        else if (horizontal_add_operands)
+        else if (horizontal_operands)
             collect_horizontal_packed_double_lane_flags(packed_operand1, packed_operand2,
-                                                        lane_exception_flags);
+                                                        operation, lane_exception_flags);
         else
             collect_packed_double_lane_flags(operation, packed_operand1, packed_operand2,
                                              lane_exception_flags);
@@ -2859,8 +2879,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                               packed_result);
         else if (addsub_operands)
             evaluate_addsub_packed_double_result(packed_operand1, packed_operand2, packed_result);
-        else if (horizontal_add_operands)
-            evaluate_horizontal_packed_double_result(packed_operand1, packed_operand2, packed_result);
+        else if (horizontal_operands)
+            evaluate_horizontal_packed_double_result(packed_operand1, packed_operand2,
+                                                     operation, packed_result);
         else
             evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
@@ -2873,7 +2894,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
             if (!(lane_mask & (1U << lane)))
                 continue;
-            if (horizontal_add_operands)
+            if (horizontal_operands)
                 horizontal_double_operands(lane, packed_operand1, packed_operand2,
                                            &lane_operand1, &lane_operand2);
             else
@@ -2934,9 +2955,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (addsub_operands)
             collect_addsub_packed_single_lane_flags(packed_operand1, packed_operand2,
                                                     lane_exception_flags);
-        else if (horizontal_add_operands)
+        else if (horizontal_operands)
             collect_horizontal_packed_single_lane_flags(packed_operand1, packed_operand2,
-                                                        lane_exception_flags);
+                                                        operation, lane_exception_flags);
         else
             collect_packed_single_lane_flags(operation, packed_operand1, packed_operand2,
                                              lane_exception_flags);
@@ -2952,8 +2973,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                               packed_result);
         else if (addsub_operands)
             evaluate_addsub_packed_single_result(packed_operand1, packed_operand2, packed_result);
-        else if (horizontal_add_operands)
-            evaluate_horizontal_packed_single_result(packed_operand1, packed_operand2, packed_result);
+        else if (horizontal_operands)
+            evaluate_horizontal_packed_single_result(packed_operand1, packed_operand2,
+                                                     operation, packed_result);
         else
             evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
         memset(&rec, 0, sizeof(rec));
@@ -2966,7 +2988,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
             if (!(lane_mask & (1U << lane)))
                 continue;
-            if (horizontal_add_operands)
+            if (horizontal_operands)
                 horizontal_single_operands(lane, packed_operand1, packed_operand2,
                                            &lane_operand1, &lane_operand2);
             else
