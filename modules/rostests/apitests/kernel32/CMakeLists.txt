@@ -73,6 +73,7 @@ list(APPEND SOURCE
     CopyFile.c
     ZeroFillExtend.c
     OplockCreate.c
+    OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
     CpuSetsApi.c
