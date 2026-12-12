@@ -278,7 +278,9 @@ TaskbarPin_IsPinnable(PCWSTR pszSource, CStringW *pTarget)
 
     WCHAR szKey[MAX_PATH];
     StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(Target));
-    if (SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
+    /* NoStartPage hides Explorer from Start, not from taskbar pinning. */
+    if (lstrcmpiW(PathFindFileNameW(Target), L"explorer.exe") != 0 &&
+        SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
         return FALSE;
 
     if (pTarget)
@@ -562,19 +564,184 @@ StampTaskbarPin(PCWSTR pszPath)
 }
 
 static HRESULT
-SaveTaskbarPinIcon(PCWSTR pszShortcut, HICON hIcon, CStringW &IconPath)
+WriteTaskbarPinIcon(PCWSTR pszPath, HICON hIcon)
 {
-    CStringW Path;
-    HRESULT hr = TaskbarPin_GetIconPath(pszShortcut, Path);
-    if (FAILED(hr))
-        return hr;
+    struct
+    {
+        BITMAPINFOHEADER Header;
+        RGBQUAD Colors[256];
+    } ColorInfo = {}, MaskInfo = {};
+    ICONINFO IconInfo = {};
+    BITMAP Bitmap;
+    HDC hDC = NULL;
+    PBYTE ColorBits = NULL, MaskBits = NULL, OutMask = NULL, FileData = NULL;
+    DWORD ColorSize, MaskStride, MaskSize, ImageSize, FileSize;
+    INT Width, Height, X, Y;
+    BOOL HasAlpha = FALSE;
+    HRESULT hr = E_FAIL;
 
+    if (!GetIconInfo(hIcon, &IconInfo))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (!IconInfo.hbmColor)
+    {
+        hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        goto done;
+    }
+    if (!GetObjectW(IconInfo.hbmColor, sizeof(Bitmap), &Bitmap))
+        goto done;
+
+    Width = Bitmap.bmWidth;
+    Height = Bitmap.bmHeight;
+    if (Width <= 0 || Height <= 0 || Width > 256 || Height > 256)
+    {
+        hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        goto done;
+    }
+
+    ColorSize = Width * Height * 4;
+    MaskStride = ((Width + 31) / 32) * 4;
+    MaskSize = MaskStride * Height;
+
+    ColorBits = (PBYTE)HeapAlloc(GetProcessHeap(), 0, ColorSize);
+    MaskBits = (PBYTE)HeapAlloc(GetProcessHeap(), 0, ColorSize);
+    OutMask = (PBYTE)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MaskSize);
+    if (!ColorBits || !MaskBits || !OutMask)
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+
+    hDC = CreateCompatibleDC(NULL);
+    if (!hDC)
+        goto done;
+
+    ColorInfo.Header.biSize = sizeof(BITMAPINFOHEADER);
+    ColorInfo.Header.biWidth = Width;
+    ColorInfo.Header.biHeight = Height;
+    ColorInfo.Header.biPlanes = 1;
+    ColorInfo.Header.biBitCount = 32;
+    ColorInfo.Header.biCompression = BI_RGB;
+    if (GetDIBits(hDC, IconInfo.hbmColor, 0, Height, ColorBits,
+                  (BITMAPINFO *)&ColorInfo, DIB_RGB_COLORS) != Height)
+        goto done;
+
+    MaskInfo.Header.biSize = sizeof(BITMAPINFOHEADER);
+    MaskInfo.Header.biWidth = Width;
+    MaskInfo.Header.biHeight = Height;
+    MaskInfo.Header.biPlanes = 1;
+    MaskInfo.Header.biBitCount = 32;
+    MaskInfo.Header.biCompression = BI_RGB;
+    if (GetDIBits(hDC, IconInfo.hbmMask, 0, Height, MaskBits,
+                  (BITMAPINFO *)&MaskInfo, DIB_RGB_COLORS) != Height)
+        goto done;
+
+    for (Y = 0; Y < Height; ++Y)
+    {
+        for (X = 0; X < Width; ++X)
+        {
+            if (ColorBits[(Y * Width + X) * 4 + 3])
+                HasAlpha = TRUE;
+        }
+    }
+
+    /* A 32 bpp icon without alpha keeps its transparency in the AND mask. */
+    for (Y = 0; Y < Height; ++Y)
+    {
+        for (X = 0; X < Width; ++X)
+        {
+            PBYTE Pixel = ColorBits + (Y * Width + X) * 4;
+            PBYTE MaskPixel = MaskBits + (Y * Width + X) * 4;
+            if (!HasAlpha)
+                Pixel[3] = (MaskPixel[0] | MaskPixel[1] | MaskPixel[2]) ? 0 : 0xFF;
+            if (Pixel[3] == 0)
+                OutMask[Y * MaskStride + X / 8] |= 0x80 >> (X % 8);
+        }
+    }
+
+    ImageSize = sizeof(BITMAPINFOHEADER) + ColorSize + MaskSize;
+    FileSize = 6 + 16 + ImageSize;
+    FileData = (PBYTE)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, FileSize);
+    if (!FileData)
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+
+    {
+        WORD Reserved = 0, Type = 1, Count = 1, Planes = 1, BitCount = 32;
+        DWORD BytesInRes = ImageSize, ImageOffset = 22;
+        BITMAPINFOHEADER Header = {};
+
+        CopyMemory(FileData + 0, &Reserved, sizeof(Reserved));
+        CopyMemory(FileData + 2, &Type, sizeof(Type));
+        CopyMemory(FileData + 4, &Count, sizeof(Count));
+        FileData[6] = Width == 256 ? 0 : (BYTE)Width;
+        FileData[7] = Height == 256 ? 0 : (BYTE)Height;
+        CopyMemory(FileData + 10, &Planes, sizeof(Planes));
+        CopyMemory(FileData + 12, &BitCount, sizeof(BitCount));
+        CopyMemory(FileData + 14, &BytesInRes, sizeof(BytesInRes));
+        CopyMemory(FileData + 18, &ImageOffset, sizeof(ImageOffset));
+
+        Header.biSize = sizeof(BITMAPINFOHEADER);
+        Header.biWidth = Width;
+        Header.biHeight = Height * 2;
+        Header.biPlanes = 1;
+        Header.biBitCount = 32;
+        Header.biCompression = BI_RGB;
+        Header.biSizeImage = ColorSize;
+        CopyMemory(FileData + 22, &Header, sizeof(Header));
+    }
+    CopyMemory(FileData + 22 + sizeof(BITMAPINFOHEADER), ColorBits, ColorSize);
+    CopyMemory(FileData + 22 + sizeof(BITMAPINFOHEADER) + ColorSize, OutMask, MaskSize);
+
+    {
+        HANDLE File = CreateFileW(pszPath, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        DWORD Written = 0;
+
+        if (File == INVALID_HANDLE_VALUE)
+        {
+            hr = HRESULT_FROM_WIN32(GetLastError());
+            goto done;
+        }
+        if (!WriteFile(File, FileData, FileSize, &Written, NULL))
+            hr = HRESULT_FROM_WIN32(GetLastError());
+        else if (Written != FileSize)
+            hr = STG_E_WRITEFAULT;
+        else
+            hr = S_OK;
+        CloseHandle(File);
+        if (FAILED(hr))
+            DeleteFileW(pszPath);
+    }
+
+done:
+    if (hDC)
+        DeleteDC(hDC);
+    if (IconInfo.hbmColor)
+        DeleteObject(IconInfo.hbmColor);
+    if (IconInfo.hbmMask)
+        DeleteObject(IconInfo.hbmMask);
+    if (ColorBits)
+        HeapFree(GetProcessHeap(), 0, ColorBits);
+    if (MaskBits)
+        HeapFree(GetProcessHeap(), 0, MaskBits);
+    if (OutMask)
+        HeapFree(GetProcessHeap(), 0, OutMask);
+    if (FileData)
+        HeapFree(GetProcessHeap(), 0, FileData);
+    return hr;
+}
+
+static HRESULT
+SaveTaskbarPinIconPicture(PCWSTR pszPath, HICON hIcon)
+{
     PICTDESC Description = {};
     Description.cbSizeofstruct = sizeof(Description);
     Description.picType = PICTYPE_ICON;
     Description.icon.hicon = hIcon;
     CComPtr<IPicture> Picture;
-    hr = OleCreatePictureIndirect(&Description, IID_IPicture, FALSE, (PVOID *)&Picture);
+    HRESULT hr = OleCreatePictureIndirect(&Description, IID_IPicture, FALSE, (PVOID *)&Picture);
     CComPtr<IStream> Stream;
     if (SUCCEEDED(hr))
         hr = CreateStreamOnHGlobal(NULL, TRUE, &Stream);
@@ -591,22 +758,38 @@ SaveTaskbarPinIcon(PCWSTR pszShortcut, HICON hIcon, CStringW &IconPath)
     PVOID Data = GlobalLock(Buffer);
     if (!Data)
         return E_OUTOFMEMORY;
-    HANDLE File = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE File = CreateFileW(pszPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (File == INVALID_HANDLE_VALUE)
         hr = HRESULT_FROM_WIN32(GetLastError());
     else
     {
-        IconPath = Path;
         DWORD Written = 0;
         if (!WriteFile(File, Data, cbIcon, &Written, NULL))
             hr = HRESULT_FROM_WIN32(GetLastError());
         else if (Written != (DWORD)cbIcon)
             hr = STG_E_WRITEFAULT;
         CloseHandle(File);
+        if (FAILED(hr))
+            DeleteFileW(pszPath);
     }
     GlobalUnlock(Buffer);
+    return hr;
+}
+
+static HRESULT
+SaveTaskbarPinIcon(PCWSTR pszShortcut, HICON hIcon, CStringW &IconPath)
+{
+    CStringW Path;
+    HRESULT hr = TaskbarPin_GetIconPath(pszShortcut, Path);
     if (FAILED(hr))
         return hr;
+
+    hr = WriteTaskbarPinIcon(Path, hIcon);
+    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        hr = SaveTaskbarPinIconPicture(Path, hIcon);
+    if (FAILED(hr))
+        return hr;
+    IconPath = Path;
 
     CComPtr<IShellLinkW> Link;
     hr = Link.CoCreateInstance(CLSID_ShellLink, IID_IShellLinkW, NULL, CLSCTX_INPROC_SERVER);
@@ -884,6 +1067,64 @@ TaskbarPin_CreateRelaunch(PCWSTR pszCommand, PCWSTR pszName, PCWSTR pszAppId, CS
     if (pShortcut)
         *pShortcut = Destination;
     return S_OK;
+}
+
+/* Seed Explorer once per user. Do not recreate the pin after user removal. */
+static BOOL CALLBACK
+CountDefaultTaskbarPins(PCWSTR, PCWSTR, PCWSTR, const FILETIME *, LPARAM lParam)
+{
+    ++*reinterpret_cast<ULONG *>(lParam);
+    return TRUE;
+}
+
+HRESULT
+TaskbarPin_InitializeDefaults()
+{
+    static const WCHAR Key[] = L"Software\\LiberNT\\Explorer\\Taskbar";
+    static const WCHAR Value[] = L"DefaultPinsInitialized";
+    DWORD State = 0, Type = 0, Size = sizeof(State);
+    if (SHGetValueW(HKEY_CURRENT_USER, Key, Value, &Type, &State, &Size) == ERROR_SUCCESS &&
+        Type == REG_DWORD && State != 0)
+        return S_OK;
+
+    if (TaskbarPin_IsDisabled())
+        return S_FALSE;
+
+    ULONG Count = 0;
+    HRESULT hr = TaskbarPin_Enum(CountDefaultTaskbarPins, (LPARAM)&Count);
+    if (FAILED(hr))
+        return hr;
+
+    /* Do not overwrite an existing taskbar layout. */
+    if (!Count)
+    {
+        WCHAR Path[MAX_PATH];
+        UINT Length = GetWindowsDirectoryW(Path, _countof(Path));
+        if (!Length || Length >= _countof(Path) || !PathAppendW(Path, L"explorer.exe"))
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+
+        SHFILEINFOW sfi = {};
+        if (SHGetFileInfoW(L"folder",
+                           FILE_ATTRIBUTE_DIRECTORY,
+                           &sfi,
+                           sizeof(sfi),
+                           SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | SHGFI_LARGEICON) &&
+                           sfi.hIcon)
+        {
+            hr = TaskbarPin_Create(Path, NULL, sfi.hIcon);
+            DestroyIcon(sfi.hIcon);
+        }
+        else
+        {
+            hr = TaskbarPin_Create(Path);
+        }
+        if (FAILED(hr))
+            return hr;
+    }
+
+    State = 1;
+    LONG Error = SHSetValueW(HKEY_CURRENT_USER, Key, Value, REG_DWORD, &State, sizeof(State));
+    return Error == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(Error);
 }
 
 #define TASKBAR_PIN_ORDER_KEY   L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband"
