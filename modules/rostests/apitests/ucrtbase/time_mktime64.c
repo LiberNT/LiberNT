@@ -13,6 +13,37 @@
 
 typedef struct
 {
+    char *Value;
+    int Exists;
+} TIMEZONE_STATE;
+
+static int SaveTimezone(TIMEZONE_STATE *State)
+{
+    const char *Value = getenv("TZ");
+
+    memset(State, 0, sizeof(*State));
+    if (!Value)
+        return 1;
+    State->Value = malloc(strlen(Value) + 1);
+    if (!State->Value)
+        return 0;
+    strcpy(State->Value, Value);
+    State->Exists = 1;
+    return 1;
+}
+
+static int RestoreTimezone(TIMEZONE_STATE *State)
+{
+    errno_t Result = _putenv_s("TZ", State->Exists ? State->Value : "");
+
+    free(State->Value);
+    memset(State, 0, sizeof(*State));
+    _tzset();
+    return Result == 0;
+}
+
+typedef struct
+{
     int Year;
     int Month;
     int Day;
@@ -76,9 +107,22 @@ START_TEST(time_mktime64)
         {70, 0, 1, 0, 0, 61, 0, 61, 70, 0, 1, 0, 1, 1, 4, 0, 0},
         {100, 1, 29, 12, 34, 56, 0, 951827696, 100, 1, 29, 12, 34, 56, 2, 59, 0},
     };
+    TIMEZONE_STATE Timezone;
     size_t Index;
+    int TimezoneSaved;
+    int TimezoneSet;
 
-    ok(_putenv("TZ=UTC0") == 0, "Could not set UTC timezone\n");
+    TimezoneSaved = SaveTimezone(&Timezone);
+    ok(TimezoneSaved, "Could not save incoming timezone\n");
+    if (!TimezoneSaved)
+        return;
+    TimezoneSet = _putenv("TZ=UTC0");
+    ok(TimezoneSet == 0, "Could not set UTC timezone\n");
+    if (TimezoneSet != 0)
+    {
+        RestoreTimezone(&Timezone);
+        return;
+    }
     _tzset();
     for (Index = 0; Index < _countof(Rows); ++Index)
         RunRow(&Rows[Index], "mktime64");
@@ -92,6 +136,9 @@ START_TEST(time_mktime64)
         Value.tm_year = 70;
         Value.tm_mon = 0;
         Value.tm_mday = 0;
+        Value.tm_hour = 0;
+        Value.tm_min = 0;
+        Value.tm_sec = 0;
         Value.tm_isdst = 0;
         errno = 7;
         Result = _mktime64(&Value);
@@ -101,4 +148,6 @@ START_TEST(time_mktime64)
         ok(Value.tm_year == 70 && Value.tm_mon == 0 && Value.tm_mday == 0,
            "pre-epoch input was modified\n");
     }
+
+    ok(RestoreTimezone(&Timezone), "Could not restore incoming timezone\n");
 }
