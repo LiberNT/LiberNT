@@ -17,6 +17,7 @@ extern void func_nullsoftdirectory(void);
 extern void func_options(void);
 extern void func_portable(void);
 extern void func_portablefiles(void);
+extern void func_portablepath(void);
 extern void func_upgrade(void);
 extern void func_upgradeall(void);
 extern void func_wix(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "options", func_options },
     { "portable", func_portable },
     { "portablefiles", func_portablefiles },
+    { "portablepath", func_portablepath },
     { "upgrade", func_upgrade },
     { "upgradeall", func_upgradeall },
     { "wix", func_wix },

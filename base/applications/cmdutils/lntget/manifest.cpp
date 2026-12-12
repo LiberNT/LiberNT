@@ -254,6 +254,13 @@ Status ApplyInstallerFields(const YamlNode &fields, InstallerEntry &installer)
             if (status && !text.empty() && !ParseBoolean(text, installer.downloadCommandProhibited))
                 status = Status::Fail(ERROR_BAD_FORMAT, "manifest field DownloadCommandProhibited is not a boolean");
         }
+        else if (key == "ArchiveBinariesDependOnPath")
+        {
+            std::string text;
+            status = ScalarField(value, key, text);
+            if (status && !text.empty() && !ParseBoolean(text, installer.archiveBinariesDependOnPath))
+                status = Status::Fail(ERROR_BAD_FORMAT, "manifest field ArchiveBinariesDependOnPath is not a boolean");
+        }
         if (!status) return status;
     }
     return Status::Ok();
@@ -729,6 +736,29 @@ Status RunManifestSelfTests()
                                "  ExpectedReturnCodes:\n  - InstallerReturnCode: -2147483649\n"
                                "    ReturnResponse: contactSupport\n", signedCodes))
         return Status::Fail(ERROR_ASSERTION_FAILURE, "out-of-range installer return code self-test failed");
+
+    static constexpr char PathBinariesFixture[] =
+        "PackageIdentifier: Example.PathBinaries\n"
+        "PackageVersion: 1.0\n"
+        "InstallerType: zip\n"
+        "NestedInstallerType: portable\n"
+        "ArchiveBinariesDependOnPath: true\n"
+        "Installers:\n"
+        "- Architecture: x64\n"
+        "  InstallerUrl: https://example.test/x64.zip\n"
+        "  InstallerSha256: 6666666666666666666666666666666666666666666666666666666666666666\n"
+        "- Architecture: arm64\n"
+        "  ArchiveBinariesDependOnPath: false\n"
+        "  InstallerUrl: https://example.test/arm64.zip\n"
+        "  InstallerSha256: 7777777777777777777777777777777777777777777777777777777777777777\n";
+    Manifest pathBinaries;
+    status = ParseInstallerManifest(PathBinariesFixture, pathBinaries);
+    if (!status || pathBinaries.installers.size() != 2 || !pathBinaries.installers[0].archiveBinariesDependOnPath ||
+        pathBinaries.installers[1].archiveBinariesDependOnPath || manifest.installers[0].archiveBinariesDependOnPath)
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "ArchiveBinariesDependOnPath parser self-test failed");
+    if (ParseInstallerManifest("PackageIdentifier: Example.Bad\nPackageVersion: 1.0\nInstallerType: zip\n"
+                               "ArchiveBinariesDependOnPath: maybe\n", pathBinaries))
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "invalid ArchiveBinariesDependOnPath self-test failed");
 
     static constexpr char NestedTailFixture[] =
         "PackageIdentifier: Example.NestedTail\n"

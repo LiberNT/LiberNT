@@ -959,3 +959,62 @@ START_TEST(installlock)
     }
     CloseHandle(Lock);
 }
+
+static BOOL
+UserPathEntry(PCWSTR Name, PWSTR Entry, DWORD EntrySize)
+{
+    static WCHAR Value[32767];
+    DWORD Size = sizeof(Value);
+    PWSTR Part, Next;
+    SIZE_T NameLength = wcslen(Name), Index;
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Environment", L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     NULL, Value, &Size) != ERROR_SUCCESS)
+        return FALSE;
+    for (Part = Value; Part; Part = Next)
+    {
+        Next = wcschr(Part, L';');
+        if (Next)
+            *Next++ = L'\0';
+        for (Index = 0; Part[Index]; Index++)
+        {
+            if (!_wcsnicmp(Part + Index, Name, NameLength))
+                return ExpandEnvironmentStringsW(Part, Entry, EntrySize) != 0;
+        }
+    }
+    return FALSE;
+}
+
+START_TEST(portablepath)
+{
+    static const WCHAR Id[] = L"MartinStorsjo.LLVM-MinGW.UCRT";
+    static const WCHAR DisplayName[] = L"LLVM MinGW";
+    WCHAR Arguments[512], Directory[MAX_PATH], Path[MAX_PATH];
+    DWORD ExitCode;
+
+    if (ArpHasDisplayName(DisplayName))
+    {
+        skip("%ls is already installed\n", Id);
+        return;
+    }
+    if (!SourceAvailable(Id))
+        return;
+    StringCchPrintfW(Arguments, _countof(Arguments),
+                     L"install --id %s -e --source winget --silent --accept-package-agreements --disable-interactivity", Id);
+    if (!RunTool(Arguments, &ExitCode))
+        return;
+    ok(ExitCode == 0, "install %ls returned 0x%08lx:\n%s\n", Id, ExitCode, Output);
+    ok(ArpHasDisplayName(DisplayName), "no installed application named %ls\n", DisplayName);
+    Directory[0] = L'\0';
+    ok(UserPathEntry(L"\\MartinStorsjo.LLVM-MinGW.UCRT_", Directory, _countof(Directory)),
+       "the user PATH has no directory of %ls\n", Id);
+    StringCchPrintfW(Path, _countof(Path), L"%s\\aarch64-w64-mingw32-clang.exe", Directory);
+    ok(GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES, "%ls is missing\n", Path);
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\aarch64-w64-mingw32-clang.exe", Path, _countof(Path));
+    ok(GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES, "%ls was created\n", Path);
+
+    UninstallPackage(Id);
+    ok(!ArpHasDisplayName(DisplayName), "%ls is still installed\n", Id);
+    ok(!UserPathEntry(L"\\MartinStorsjo.LLVM-MinGW.UCRT_", Directory, _countof(Directory)),
+       "the user PATH still has %ls\n", Directory);
+}
