@@ -8,6 +8,8 @@
 #include <apitest.h>
 #include <errno.h>
 #include <locale.h>
+#include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include "wstring_casecmp_inputs.h"
 
@@ -54,17 +56,45 @@ static void CheckRows(const char *Mode, const WCSNCMP_ROW *Rows, size_t Count)
     }
 }
 
+
+static char *SaveProcessLocale(void)
+{
+    const char *Current = setlocale(LC_ALL, NULL);
+    char *Copy;
+
+    if (!Current)
+        return NULL;
+    Copy = malloc(strlen(Current) + 1);
+    if (Copy)
+        strcpy(Copy, Current);
+    return Copy;
+}
+
+static int RestoreProcessLocale(const char *Saved)
+{
+    return setlocale(LC_ALL, Saved) != NULL;
+}
+
 START_TEST(wstring_ncasecmp)
 {
-    const char *LocaleName;
+    char *SavedLocale = SaveProcessLocale();
+    int CLocaleSet;
+    int Locale1254Set;
 
-    LocaleName = setlocale(LC_ALL, "C");
-    ok(LocaleName != NULL, "Could not select the C locale\n");
-    CheckRows("C", CRows, ARRAYSIZE(CRows));
+    ok(SavedLocale != NULL, "Could not save the original locale\n");
+    if (SavedLocale)
+    {
+        CLocaleSet = setlocale(LC_ALL, "C") != NULL;
+        ok(CLocaleSet, "Could not select the C locale\n");
+        if (CLocaleSet)
+            CheckRows("C", CRows, ARRAYSIZE(CRows));
 
-    LocaleName = setlocale(LC_ALL, ".1254");
-    ok(LocaleName != NULL, "Could not select the CP1254 locale\n");
-    CheckRows("locale1254", Locale1254Rows, ARRAYSIZE(Locale1254Rows));
+        Locale1254Set = setlocale(LC_ALL, ".1254") != NULL;
+        ok(Locale1254Set, "Could not select the CP1254 locale\n");
+        if (Locale1254Set)
+            CheckRows("locale1254", Locale1254Rows, ARRAYSIZE(Locale1254Rows));
 
-    setlocale(LC_ALL, "C");
+        ok(RestoreProcessLocale(SavedLocale), "Could not restore the original locale\n");
+        free(SavedLocale);
+    }
 }
