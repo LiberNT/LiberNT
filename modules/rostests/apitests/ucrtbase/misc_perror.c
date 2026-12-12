@@ -29,7 +29,17 @@ static int CapturePerror(const char *WorkDir, int Wide, int Error, const void *P
 
     *ErrnoAfter = -9999;
     memset(Output, 0, Capacity);
-    snprintf(Path, sizeof(Path), "%s\\misc-perror-capture-%d.tmp", WorkDir, ++Sequence);
+    {
+        char Name[64];
+        int Written = snprintf(Name, sizeof(Name), "misc-perror-capture-%d.tmp", ++Sequence);
+
+        if (Written < 0 || (size_t)Written >= sizeof(Name) ||
+            !JoinRuntimeSystemPath(Path, sizeof(Path), WorkDir, Name))
+        {
+            ok(0, "perror capture path is too long for the private directory\n");
+            return -1;
+        }
+    }
     DeleteFileA(Path);
 
     CaptureFd = _open(Path, _O_BINARY | _O_CREAT | _O_TRUNC | _O_WRONLY, _S_IREAD | _S_IWRITE);

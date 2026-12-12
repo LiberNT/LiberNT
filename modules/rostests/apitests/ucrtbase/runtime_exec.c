@@ -274,10 +274,20 @@ START_TEST(runtime_exec)
         ok(0, "failed to restore the current directory, error %lu\n", GetLastError());
     for (Index = 0; Index < 16; ++Index)
     {
-        snprintf(Path, sizeof(Path), "%s\\execprobe%u.tmp", WorkDir, Index);
-        DeleteFileA(Path);
-        snprintf(Path, sizeof(Path), "%s\\execprobe%u.done", WorkDir, Index);
-        DeleteFileA(Path);
+        char Name[64];
+        int Written = snprintf(Name, sizeof(Name), "execprobe%u.tmp", Index);
+
+        if (Written < 0 || (size_t)Written >= sizeof(Name) ||
+            !JoinRuntimeSystemPath(Path, sizeof(Path), WorkDir, Name))
+            ok(0, "exec output cleanup path is too long for the private directory\n");
+        else
+            DeleteFileA(Path);
+        Written = snprintf(Name, sizeof(Name), "execprobe%u.done", Index);
+        if (Written < 0 || (size_t)Written >= sizeof(Name) ||
+            !JoinRuntimeSystemPath(Path, sizeof(Path), WorkDir, Name))
+            ok(0, "exec completion cleanup path is too long for the private directory\n");
+        else
+            DeleteFileA(Path);
     }
     RemoveDirectoryA(WorkDir);
 }
