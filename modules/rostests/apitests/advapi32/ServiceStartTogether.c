@@ -380,23 +380,25 @@ DeletedCallback(
 
 /* The service manager removes a deleted service some time after it stopped, and tells when */
 static
-BOOL
+DWORD
 WaitUntilRemoved(
     ULONG Index)
 {
     static SERVICE_NOTIFYW Notify;
-    static BOOL Deleted;
+    static BOOL Notified;
     SC_HANDLE Manager, Service;
-    DWORD Error = ERROR_SUCCESS;
+    ULONGLONG Now, Deadline = GetTickCount64() + STOP_DEADLINE_MS;
+    DWORD Error;
 
     Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
-    while (Manager)
+    Error = Manager ? ERROR_SUCCESS : GetLastError();
+    while (Error == ERROR_SUCCESS)
     {
-        Deleted = FALSE;
+        Notified = FALSE;
         ZeroMemory(&Notify, sizeof(Notify));
         Notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
         Notify.pfnNotifyCallback = DeletedCallback;
-        Notify.pContext = &Deleted;
+        Notify.pContext = &Notified;
         Error = NotifyServiceStatusChangeW(Manager, SERVICE_NOTIFY_DELETED, &Notify);
         if (Error != ERROR_SUCCESS)
             break;
@@ -406,14 +408,14 @@ WaitUntilRemoved(
         if (!Service)
             break;
         CloseServiceHandle(Service);
-        while (!Deleted && SleepEx(STOP_DEADLINE_MS, TRUE) == WAIT_IO_COMPLETION);
-        if (!Deleted)
-            break;
+        while (!Notified && (Now = GetTickCount64()) < Deadline)
+            SleepEx((DWORD)(Deadline - Now), TRUE);
+        Error = Notified ? Notify.dwNotificationStatus : WAIT_TIMEOUT;
     }
     if (Manager)
         CloseServiceHandle(Manager);
     SleepEx(0, TRUE);
-    return Error == ERROR_SERVICE_DOES_NOT_EXIST;
+    return Error;
 }
 
 /* Waits until the service really stopped: the stop control returns while it may still be stopping */
@@ -425,6 +427,7 @@ RemoveTestService(
 {
     DWORD (WINAPI *WaitState)(SC_HANDLE, DWORD, DWORD, HANDLE);
     SERVICE_STATUS Status;
+    DWORD Error;
 
     WaitState = (PVOID)GetProcAddress(GetModuleHandleW(L"sechost.dll"), "WaitServiceState");
     ok(ControlService(Service, SERVICE_CONTROL_STOP, &Status) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE,
@@ -433,7 +436,8 @@ RemoveTestService(
        "%S did not stop: %lu\n", ServiceNames[Index], GetLastError());
     ok(DeleteService(Service), "DeleteService(%S) failed: %lu\n", ServiceNames[Index], GetLastError());
     CloseServiceHandle(Service);
-    ok(WaitUntilRemoved(Index), "%S is still registered\n", ServiceNames[Index]);
+    Error = WaitUntilRemoved(Index);
+    ok(Error == ERROR_SERVICE_DOES_NOT_EXIST, "Waiting for the removal of %S ended with %lu\n", ServiceNames[Index], Error);
 }
 
 static
