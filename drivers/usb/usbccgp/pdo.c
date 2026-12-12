@@ -982,7 +982,7 @@ USBCCGP_BuildConfigurationDescriptor(
     // first copy the configuration descriptor
     //
     RtlCopyMemory(Buffer, ConfigurationDescriptor, sizeof(USB_CONFIGURATION_DESCRIPTOR));
-    BufferPtr = (PUCHAR)((ULONG_PTR)Buffer + ConfigurationDescriptor->bLength);
+    BufferPtr = (PUCHAR)((ULONG_PTR)Buffer + sizeof(USB_CONFIGURATION_DESCRIPTOR));
 
     for (Index = 0; Index < PDODeviceExtension->FunctionDescriptor->NumberOfInterfaces; Index++)
     {
@@ -1060,6 +1060,7 @@ USBCCGP_BuildConfigurationDescriptor(
     // modify configuration descriptor
     //
     ConfigurationDescriptor = Buffer;
+    ConfigurationDescriptor->bLength = sizeof(USB_CONFIGURATION_DESCRIPTOR);
     ConfigurationDescriptor->wTotalLength = (USHORT)TotalSize;
     ConfigurationDescriptor->bNumInterfaces = PDODeviceExtension->FunctionDescriptor->NumberOfInterfaces;
 
