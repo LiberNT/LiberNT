@@ -77,6 +77,66 @@ PrintPixel(HWND hWnd, UINT Flags, INT x, INT y, COLORREF *Pixel, DWORD *Error)
     return Ret;
 }
 
+static void
+TestUpdateLayered(LPCWSTR ClassName)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -200, 1, 32, BI_RGB } };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    SIZE Size = { 200, 200 };
+    POINT Dest = { 100, 100 }, Source = { 0, 0 };
+    RECT Rect = { 0, 0, 200, 200 };
+    HWND hWnd;
+    HDC hdcMem, hdcWindow;
+    HBITMAP hbm;
+    HGDIOBJ hOld;
+    HBRUSH hBrush;
+    PULONG Bits = NULL;
+    COLORREF Pixel;
+    DWORD Error;
+    ULONG Index;
+    BOOL Ret;
+
+    FillColor = RGB(200, 0, 0);
+    hWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName, L"Layered", WS_POPUP,
+                           100, 100, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    hdcMem = CreateCompatibleDC(NULL);
+    hbm = CreateDIBSection(hdcMem, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    ok(hWnd != NULL && hdcMem != NULL && hbm != NULL, "Creating the layered window failed: %lu\n", GetLastError());
+    if (hWnd && hdcMem && hbm)
+    {
+        for (Index = 0; Index < 200 * 200; Index++)
+            Bits[Index] = 0xFF00C800;
+        hOld = SelectObject(hdcMem, hbm);
+        ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+        for (Index = 0; Index < 2; Index++)
+        {
+            Ret = UpdateLayeredWindow(hWnd, NULL, &Dest, &Size, hdcMem, &Source, 0, &Blend, ULW_ALPHA);
+            ok(Ret, "UpdateLayeredWindow failed: %lu\n", GetLastError());
+            PumpMessages();
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow of the layered window failed: %lu\n", Error);
+            ok(Pixel == RGB(0, 200, 0), "The layered window copied pixel 0x%06lx\n", Pixel);
+
+            hdcWindow = GetDC(hWnd);
+            hBrush = CreateSolidBrush(RGB(0, 0, 200));
+            FillRect(hdcWindow, &Rect, hBrush);
+            DeleteObject(hBrush);
+            ReleaseDC(hWnd, hdcWindow);
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow after drawing failed: %lu\n", Error);
+            ok(Pixel == RGB(0, 200, 0), "Drawing on the layered window changed its pixel to 0x%06lx\n", Pixel);
+        }
+        SelectObject(hdcMem, hOld);
+    }
+    if (hbm)
+        DeleteObject(hbm);
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    if (hWnd)
+        DestroyWindow(hWnd);
+    PumpMessages();
+}
+
 START_TEST(PrintWindowContent)
 {
     static const UINT ValidFlags[] = { 0, PW_CLIENTONLY, PW_RENDERFULLCONTENT, PW_CLIENTONLY | PW_RENDERFULLCONTENT };
@@ -149,6 +209,8 @@ START_TEST(PrintWindowContent)
     Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
     ok(Ret, "PrintWindow of the hidden window failed: %lu\n", Error);
     ok(Pixel == RGB(0, 0, 0), "The hidden window copied pixel 0x%06lx\n", Pixel);
+
+    TestUpdateLayered(wc.lpszClassName);
 
     Ret = PrintPixel(NULL, 0, 1, 1, &Pixel, &Error);
     ok(!Ret, "PrintWindow of NULL succeeded\n");
