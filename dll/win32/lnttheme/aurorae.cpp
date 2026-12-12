@@ -10,6 +10,7 @@
 #include <uxtheme.h>
 #include <vssym32.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace LntTheme
@@ -269,8 +270,8 @@ DrawButtonGlyph(AuroraeDecoration *Decoration, HDC Dc, const RECT &Rect, const R
 
     if (!Svg)
         return;
-    Id = Svg->FitElementWithin(WideToUtf8(Prefix) + "-glyph", min(MulDiv(16, Dpi, 96), (INT)(Rect.bottom - Rect.top)),
-                               Width, Height);
+    Id = Svg->FitElementWithin(WideToUtf8(Prefix) + "-glyph",
+                               (std::min)(MulDiv(16, Dpi, 96), (INT)(Rect.bottom - Rect.top)), Width, Height);
     if (Id.empty())
         return;
     Target.left = (Rect.left + Rect.right - Width) / 2;
