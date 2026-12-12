@@ -379,6 +379,7 @@ NtfsTranslateNotFoundStatus(
     _In_ PUNICODE_STRING Name)
 {
     UNICODE_STRING ParentName;
+    UNICODE_STRING TrimmedName;
     PNtfsFileRecord ParentFile = NULL;
     PWCHAR LeafName;
     USHORT ParentLength;
@@ -388,7 +389,18 @@ NtfsTranslateNotFoundStatus(
     USHORT Index;
     NTSTATUS Status;
 
-    if (!NtfsSplitParentName(Name, &ParentLength, &LeafName, &LeafLength))
+    /*
+     * Trailing separators only constrain the object type, they are not part
+     * of the name hierarchy: classify the path by its last real component,
+     * so that a missing intermediate directory reports as an object path
+     * failure rather than a missing leaf.
+     */
+    TrimmedName = *Name;
+    while (TrimmedName.Length > sizeof(WCHAR) &&
+           TrimmedName.Buffer[TrimmedName.Length / sizeof(WCHAR) - 1] == L'\\')
+        TrimmedName.Length -= sizeof(WCHAR);
+
+    if (!NtfsSplitParentName(&TrimmedName, &ParentLength, &LeafName, &LeafLength))
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     for (Index = 0; Index < LeafLength; Index++)
