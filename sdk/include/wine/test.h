@@ -108,6 +108,16 @@ extern LONG winetest_muted_traces;    /* number of silenced traces */
 extern LONG winetest_muted_skipped;   /* same as skipped but silent */
 extern LONG winetest_muted_todo_successes; /* same as todo_successes but silent */
 
+struct winetest_line_counter
+{
+    const char *file;
+    LONG line;
+    LONG count;
+};
+
+extern struct winetest_line_counter winetest_line_counters[4096];
+extern LONG winetest_line_counters_lock;
+
 /* The following data must be kept track of on a per-thread basis */
 struct winetest_thread_data
 {
@@ -309,18 +319,51 @@ static inline int broken( int condition )
 
 static LONG winetest_add_line( void )
 {
-    /* counts how many times a given line printed a message */
-    static LONG line_counters[16384];
-
+    /* counts how many times a given file:line printed a message */
     struct winetest_thread_data *data;
-    int index, count;
+    struct winetest_line_counter *entry;
+    const char *file, *p;
+    unsigned int hash, i;
+    int line;
+    LONG count = 0;
 
     if (winetest_debug > 1)
         return 0;
 
     data = winetest_get_thread_data();
-    index = data->current_line % ARRAY_SIZE(line_counters);
-    count = InterlockedIncrement(line_counters + index) - 1;
+    file = data->current_file ? data->current_file : "";
+    line = data->current_line;
+
+    hash = 2166136261u;
+    for (p = file; *p; p++)
+    {
+        hash ^= (unsigned char)*p;
+        hash *= 16777619u;
+    }
+    hash = hash * 31 + (unsigned int)line;
+
+    while (InterlockedCompareExchange(&winetest_line_counters_lock, 1, 0))
+        YieldProcessor();
+
+    for (i = 0; i < ARRAY_SIZE(winetest_line_counters); i++)
+    {
+        entry = &winetest_line_counters[(hash + i) % ARRAY_SIZE(winetest_line_counters)];
+        if (!entry->file)
+        {
+            entry->line = line;
+            entry->count = 1;
+            entry->file = file;
+            break;
+        }
+        if (entry->line == line && !strcmp(entry->file, file))
+        {
+            count = entry->count++;
+            break;
+        }
+    }
+
+    InterlockedExchange(&winetest_line_counters_lock, 0);
+
     if (count == winetest_mute_threshold)
     {
         winetest_print_lock();
@@ -710,6 +753,8 @@ LONG winetest_todo_failures = 0;   /* number of failures inside todo block */
 LONG winetest_muted_traces = 0;    /* number of silenced traces */
 LONG winetest_muted_skipped = 0;   /* same as skipped but silent */
 LONG winetest_muted_todo_successes = 0; /* same as todo_successes but silent */
+struct winetest_line_counter winetest_line_counters[4096];
+LONG winetest_line_counters_lock = 0;
 
 static DWORD tls_index;
 
