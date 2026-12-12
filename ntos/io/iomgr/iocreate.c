@@ -12,6 +12,44 @@
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+static const GUID IopDualOplockKeyType =
+    {0x41621a14, 0xb08b, 0x4df1, {0xb6, 0x76, 0xa0, 0x5f, 0xfd, 0xf0, 0x1b, 0xea}};
+
+static NTSTATUS
+IopAddDualOplockKeys(
+    _Inout_ PIO_DRIVER_CREATE_CONTEXT CreateContext,
+    _In_ const EXTENDED_CREATE_DUAL_OPLOCK_KEYS *Keys)
+{
+    static const GUID EmptyKey;
+    PECP_LIST List = CreateContext->ExtraCreateParameter;
+    PDUAL_OPLOCK_KEY_ECP_CONTEXT Context;
+    NTSTATUS Status;
+
+    Status = FsRtlAllocateExtraCreateParameter(&IopDualOplockKeyType, sizeof(*Context), 0,
+                                               NULL, TAG_IO, (PVOID *)&Context);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Context->ParentOplockKey = Keys->ParentOplockKey;
+    Context->TargetOplockKey = Keys->TargetOplockKey;
+    Context->ParentOplockKeySet = !IsEqualGUID(&Keys->ParentOplockKey, &EmptyKey);
+    Context->TargetOplockKeySet = !IsEqualGUID(&Keys->TargetOplockKey, &EmptyKey);
+
+    if (List == NULL)
+        Status = FsRtlAllocateExtraCreateParameterList(0, &List);
+    if (NT_SUCCESS(Status))
+        Status = FsRtlInsertExtraCreateParameter(List, Context);
+    if (!NT_SUCCESS(Status))
+    {
+        if (!CreateContext->ExtraCreateParameter && List)
+            FsRtlFreeExtraCreateParameterList(List);
+        FsRtlFreeExtraCreateParameter(Context);
+        return Status;
+    }
+
+    CreateContext->ExtraCreateParameter = List;
+    return STATUS_SUCCESS;
+}
+
 BOOLEAN
 IopCheckBackupRestorePrivilege(
     _In_ PACCESS_STATE AccessState,
@@ -125,6 +163,9 @@ IopCreateFile(
     DUMMY_FILE_OBJECT LocalFileObject;
     LARGE_INTEGER SafeAllocationSize;
     PVOID CapturedEaBuffer = NULL;
+    LONGLONG ExtendedCreateFlags = 0;
+    EXTENDED_CREATE_DUAL_OPLOCK_KEYS Keys;
+    BOOLEAN HasKeys = FALSE;
     OPEN_PACKET OpenPacket;
     ACCESS_STATE AccessState;
     AUX_ACCESS_DATA AuxData;
@@ -181,7 +222,7 @@ IopCreateFile(
             return STATUS_INVALID_PARAMETER;
         }
 
-        if (CreateOptions & ~FILE_VALID_OPTION_FLAGS)
+        if (CreateOptions & ~(FILE_VALID_OPTION_FLAGS | FILE_CONTAINS_EXTENDED_CREATE_INFORMATION))
         {
             return STATUS_INVALID_PARAMETER;
         }
@@ -229,6 +270,42 @@ IopCreateFile(
         }
     }
 
+    if (CreateOptions & FILE_CONTAINS_EXTENDED_CREATE_INFORMATION)
+    {
+        EXTENDED_CREATE_INFORMATION Extended = {0};
+        ULONG CaptureSize = FIELD_OFFSET(EXTENDED_CREATE_INFORMATION, DualOplockKeys);
+
+        if (EaBuffer == NULL || EaLength < CaptureSize)
+            return STATUS_INVALID_PARAMETER;
+        if (EaLength >= RTL_SIZEOF_THROUGH_FIELD(EXTENDED_CREATE_INFORMATION, DualOplockKeys))
+            CaptureSize = RTL_SIZEOF_THROUGH_FIELD(EXTENDED_CREATE_INFORMATION, DualOplockKeys);
+
+        _SEH2_TRY
+        {
+            if (AccessMode != KernelMode)
+                ProbeForRead(EaBuffer, CaptureSize, TYPE_ALIGNMENT(EXTENDED_CREATE_INFORMATION));
+            RtlCopyMemory(&Extended, EaBuffer, CaptureSize);
+            if (Extended.DualOplockKeys != NULL)
+            {
+                if (AccessMode != KernelMode)
+                    ProbeForRead(Extended.DualOplockKeys, sizeof(Keys), TYPE_ALIGNMENT(EXTENDED_CREATE_DUAL_OPLOCK_KEYS));
+                Keys = *Extended.DualOplockKeys;
+                HasKeys = TRUE;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+
+        ExtendedCreateFlags = Extended.ExtendedCreateFlags & (EX_CREATE_FLAG_FILE_SOURCE_OPEN_FOR_COPY |
+                                                              EX_CREATE_FLAG_FILE_DEST_OPEN_FOR_COPY);
+        EaBuffer = Extended.EaBuffer;
+        EaLength = Extended.EaLength;
+        CreateOptions &= ~FILE_CONTAINS_EXTENDED_CREATE_INFORMATION;
+    }
+
     Status = IopCaptureEaBuffer(EaBuffer,
                                 EaLength,
                                 AccessMode,
@@ -242,6 +319,7 @@ IopCreateFile(
     OpenPacket.OriginalAttributes = ObjectAttributes;
     OpenPacket.AllocationSize = SafeAllocationSize;
     OpenPacket.CreateOptions = CreateOptions;
+    OpenPacket.ExtendedCreateFlags = ExtendedCreateFlags;
     OpenPacket.FileAttributes = (USHORT)FileAttributes;
     OpenPacket.ShareAccess = (USHORT)ShareAccess;
     OpenPacket.EaBuffer = CapturedEaBuffer;
@@ -263,6 +341,16 @@ IopCreateFile(
         OpenPacket.DriverCreateContext = *DriverContext;
     }
 
+    if (HasKeys)
+    {
+        Status = IopAddDualOplockKeys(&OpenPacket.DriverCreateContext, &Keys);
+        if (!NT_SUCCESS(Status))
+        {
+            if (CapturedEaBuffer != NULL) ExFreePoolWithTag(CapturedEaBuffer, TAG_EA);
+            return Status;
+        }
+    }
+
     /* The name may resolve to a device or a file, and either way the open makes a file object, so the rights are mapped as a file's */
     Status = SeCreateAccessState(&AccessState,
                                  &AuxData,
@@ -279,6 +367,21 @@ IopCreateFile(
                                     &Handle);
 
         SeDeleteAccessState(&AccessState);
+    }
+
+    if (HasKeys)
+    {
+        PECP_LIST List = OpenPacket.DriverCreateContext.ExtraCreateParameter;
+        if (DriverContext && DriverContext->ExtraCreateParameter)
+        {
+            PVOID Context;
+            if (NT_SUCCESS(FsRtlRemoveExtraCreateParameter(List, &IopDualOplockKeyType, &Context, NULL)))
+                FsRtlFreeExtraCreateParameter(Context);
+        }
+        else
+        {
+            FsRtlFreeExtraCreateParameterList(List);
+        }
     }
 
     if (CapturedEaBuffer != NULL)
@@ -500,7 +603,7 @@ IoCreateFileEx(
                          EaLength,
                          CreateFileType,
                          InternalParameters,
-                         Options,
+                         Options | IO_NO_PARAMETER_CHECKING,
                          (DriverContext != NULL && DriverContext->DeviceObjectHint != NULL) ?
                              IOP_USE_TOP_LEVEL_DEVICE_HINT : 0,
                          DriverContext);

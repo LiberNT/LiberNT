@@ -327,7 +327,9 @@ MasterFileTable::CreateFile(
     _In_opt_ PCWSTR ShortName,
     _In_ ULONG ShortNameLength,
     _In_opt_ const UCHAR* SecurityDescriptor,
-    _In_ ULONG SecurityDescriptorLength)
+    _In_ ULONG SecurityDescriptorLength,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount)
 {
     PFileRecord Parent = NULL;
     PWCHAR Name;
@@ -359,7 +361,9 @@ MasterFileTable::CreateFile(
             ShortName,
             ShortNameLength,
             SecurityDescriptor,
-            SecurityDescriptorLength);
+            SecurityDescriptorLength,
+            Eas,
+            EaCount);
     }
     delete Parent;
     return Status;

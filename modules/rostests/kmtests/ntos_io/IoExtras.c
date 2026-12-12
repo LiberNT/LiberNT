@@ -149,6 +149,155 @@ CreateTestDevice(VOID)
     return NT_SUCCESS(Status) ? DeviceObject : NULL;
 }
 
+static VOID
+TestCopyIntentCallerEcp(_In_ POBJECT_ATTRIBUTES Attributes)
+{
+    static const GUID CallerType = {0xe23f58a0, 0x8dd8, 0x4add, {0x9a,0xdd,0x6c,0x0d,0x82,0x28,0xca,0x27}};
+    EXTENDED_CREATE_DUAL_OPLOCK_KEYS Keys = {0};
+    EXTENDED_CREATE_INFORMATION Info = {0};
+    IO_DRIVER_CREATE_CONTEXT Context;
+    IO_STATUS_BLOCK IoStatus;
+    PVOID CallerEcp, Found = NULL;
+    NTSTATUS Status;
+    HANDLE File;
+
+    IoInitializeDriverCreateContext(&Context);
+    Status = FsRtlAllocateExtraCreateParameterList(0, &Context.ExtraCreateParameter);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status)) return;
+    Status = FsRtlAllocateExtraCreateParameter(&CallerType, sizeof(ULONG), 0, NULL, 'tCmK', &CallerEcp);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = FsRtlInsertExtraCreateParameter(Context.ExtraCreateParameter, CallerEcp);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            Keys.TargetOplockKey.Data1 = 0x413ab527;
+            Info.DualOplockKeys = &Keys;
+            Status = IoCreateFileEx(&File, FILE_READ_DATA | SYNCHRONIZE, Attributes, &IoStatus, NULL,
+                                    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_OPEN,
+                                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT |
+                                    FILE_CONTAINS_EXTENDED_CREATE_INFORMATION, &Info, sizeof(Info),
+                                    CreateFileTypeNone, NULL, 0, &Context);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            if (NT_SUCCESS(Status)) ZwClose(File);
+            Status = FsRtlGetNextExtraCreateParameter(Context.ExtraCreateParameter, NULL, NULL, &Found, NULL);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            ok_eq_pointer(Found, CallerEcp);
+            if (Found == CallerEcp)
+            {
+                Status = FsRtlGetNextExtraCreateParameter(Context.ExtraCreateParameter, Found, NULL, NULL, NULL);
+                ok_eq_hex(Status, STATUS_NOT_FOUND);
+            }
+        }
+        else
+        {
+            FsRtlFreeExtraCreateParameter(CallerEcp);
+        }
+    }
+    FsRtlFreeExtraCreateParameterList(Context.ExtraCreateParameter);
+}
+
+static VOID
+TestCopyIntentKeyOpens(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\ntdll.dll");
+    OBJECT_ATTRIBUTES Attributes;
+    EXTENDED_CREATE_INFORMATION Info = {0};
+    EXTENDED_CREATE_DUAL_OPLOCK_KEYS Keys = {0};
+    IO_STATUS_BLOCK IoStatus;
+    HANDLE File;
+    NTSTATUS Status;
+    ULONG Flags, Variant;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    TestCopyIntentCallerEcp(&Attributes);
+    for (Variant = 0; Variant < 5; ++Variant)
+    {
+        Info.DualOplockKeys = Variant == 0 ? NULL : &Keys;
+        Keys.ParentOplockKey.Data1 = (Variant == 2 || Variant == 4) ? 0x7ac39a11 : 0;
+        Keys.TargetOplockKey.Data1 = (Variant == 3 || Variant == 4) ? 0x413ab527 : 0;
+        for (Flags = 0; Flags < 4; ++Flags)
+        {
+            Info.ExtendedCreateFlags = Flags;
+            Status = ZwCreateFile(&File, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &IoStatus,
+                                  NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                  FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE |
+                                  FILE_CONTAINS_EXTENDED_CREATE_INFORMATION, &Info, sizeof(Info));
+            ok(Status == STATUS_SUCCESS, "Dual oplock keys variant %lu, flags %lu: status %lx\n",
+               Variant, Flags, Status);
+            if (NT_SUCCESS(Status))
+                ZwClose(File);
+        }
+    }
+}
+
+START_TEST(IoCopyIntent)
+{
+    static const struct
+    {
+        ULONG Flags;
+        ULONG Length;
+        NTSTATUS Status;
+        BOOLEAN Source;
+        BOOLEAN Destination;
+    } Cases[] =
+    {
+        { 0, sizeof(EXTENDED_CREATE_INFORMATION), STATUS_SUCCESS, FALSE, FALSE },
+        { 0, FIELD_OFFSET(EXTENDED_CREATE_INFORMATION, DualOplockKeys) - 1, STATUS_INVALID_PARAMETER, FALSE, FALSE },
+        { EX_CREATE_FLAG_FILE_SOURCE_OPEN_FOR_COPY, FIELD_OFFSET(EXTENDED_CREATE_INFORMATION, DualOplockKeys), STATUS_SUCCESS, TRUE, FALSE },
+        { EX_CREATE_FLAG_FILE_DEST_OPEN_FOR_COPY, sizeof(EXTENDED_CREATE_INFORMATION) + 1, STATUS_SUCCESS, FALSE, TRUE },
+        { EX_CREATE_FLAG_FILE_SOURCE_OPEN_FOR_COPY | EX_CREATE_FLAG_FILE_DEST_OPEN_FOR_COPY, sizeof(EXTENDED_CREATE_INFORMATION), STATUS_SUCCESS, TRUE, FALSE },
+        { 0x80000000, sizeof(EXTENDED_CREATE_INFORMATION), STATUS_SUCCESS, FALSE, FALSE }
+    };
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\Temp\\KmtestIoCopyIntent.tmp");
+    static const UCHAR Ea[] = { 0, 0, 0, 0, 0, 4, 2, 0, 'T', 'E', 'S', 'T', 0, 'E', 'A' };
+    UCHAR ReturnedEa[64];
+    struct { EXTENDED_CREATE_INFORMATION Info; UCHAR Extra; } Extended = {0};
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT Object;
+    NTSTATUS Status;
+    HANDLE File;
+    ULONG Index;
+
+    TestCopyIntentKeyOpens();
+
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); ++Index)
+    {
+        Extended.Info.ExtendedCreateFlags = Cases[Index].Flags;
+        Extended.Info.EaBuffer = (PVOID)Ea;
+        Extended.Info.EaLength = sizeof(Ea);
+        Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE,
+                              &Attributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_CREATE,
+                              FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE | FILE_SYNCHRONOUS_IO_NONALERT |
+                              FILE_CONTAINS_EXTENDED_CREATE_INFORMATION, &Extended, Cases[Index].Length);
+        ok_eq_hex(Status, Cases[Index].Status);
+        if (!NT_SUCCESS(Status)) continue;
+
+        Status = ZwQueryEaFile(File, &IoStatus, ReturnedEa, sizeof(ReturnedEa), TRUE, NULL, 0, NULL, TRUE);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            ok_eq_ulongptr(IoStatus.Information, sizeof(Ea));
+            ok(IoStatus.Information == sizeof(Ea) && RtlEqualMemory(ReturnedEa, Ea, sizeof(Ea)),
+               "File EA differed for copy flags %lx\n", Cases[Index].Flags);
+        }
+
+        Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&Object, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            ok_eq_uint(IoCheckFileObjectOpenedAsCopySource(Object), Cases[Index].Source);
+            ok_eq_uint(IoCheckFileObjectOpenedAsCopyDestination(Object), Cases[Index].Destination);
+            ObDereferenceObject(Object);
+        }
+        ZwClose(File);
+    }
+}
+
 START_TEST(IoExtrasFile)
 {
     UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\ntdll.dll");

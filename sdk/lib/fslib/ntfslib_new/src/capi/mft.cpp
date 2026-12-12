@@ -223,6 +223,24 @@ NtfsMasterFileTableCreateFileEx(
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File)
 {
+    return NtfsMasterFileTableCreateFileExWithEas(
+        Mft, Query, QueryLength, IsDirectory, FileAttributes,
+        SecurityDescriptor, SecurityDescriptorLength, NULL, 0, File);
+}
+
+NTSTATUS
+NtfsMasterFileTableCreateFileExWithEas(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_reads_(QueryLength) PWCHAR Query,
+    _In_ ULONG QueryLength,
+    _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
+    _In_opt_ const UCHAR* SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorLength,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount,
+    _Out_ PNtfsFileRecord* File)
+{
     PWCHAR TerminatedQuery;
     NTSTATUS Status;
 
@@ -246,7 +264,9 @@ NtfsMasterFileTableCreateFileEx(
                 NULL,
                 0,
                 SecurityDescriptor,
-                SecurityDescriptorLength);
+                SecurityDescriptorLength,
+                Eas,
+                EaCount);
     delete[] TerminatedQuery;
     return Status;
 }
@@ -283,6 +303,29 @@ NtfsMasterFileTableCreateFileInDirectoryEx(
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File)
 {
+    return NtfsMasterFileTableCreateFileInDirectoryExWithEas(
+        Mft, Parent, Name, NameLength, IsDirectory, FileAttributes,
+                                                       NameKnownMissing, ShortName, ShortNameLength,
+        SecurityDescriptor, SecurityDescriptorLength, NULL, 0, File);
+}
+
+NTSTATUS
+NtfsMasterFileTableCreateFileInDirectoryExWithEas(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_ PNtfsFileRecord Parent,
+    _In_reads_(NameLength) PWCHAR Name,
+    _In_ ULONG NameLength,
+    _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
+    _In_ BOOLEAN NameKnownMissing,
+    _In_opt_ PCWSTR ShortName,
+    _In_ ULONG ShortNameLength,
+    _In_opt_ const UCHAR* SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorLength,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount,
+    _Out_ PNtfsFileRecord* File)
+{
     if (!Mft || !Parent || !File)
         return STATUS_INVALID_PARAMETER;
     *File = NULL;
@@ -298,7 +341,9 @@ NtfsMasterFileTableCreateFileInDirectoryEx(
             ShortName,
             ShortNameLength,
             SecurityDescriptor,
-            SecurityDescriptorLength);
+            SecurityDescriptorLength,
+            Eas,
+            EaCount);
 }
 
 NTSTATUS
