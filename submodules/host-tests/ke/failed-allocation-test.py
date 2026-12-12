@@ -10,7 +10,6 @@ import tempfile
 
 PREFIX = r'''
 #include <assert.h>
-#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,8 +38,8 @@ PREFIX = r'''
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106)
 #define EXCEPTION_EXECUTE_HANDLER 1
-#define _SEH2_TRY if (!setjmp(Handler))
-#define _SEH2_EXCEPT(x) else
+#define _SEH2_TRY Raised = 0; do
+#define _SEH2_EXCEPT(x) while (0); if (Raised)
 #define _SEH2_END
 #define _SEH2_YIELD(x) x
 #define _SEH2_GetExceptionCode() STATUS_UNSUCCESSFUL
@@ -65,8 +64,7 @@ typedef struct { USHORT Length, MaximumLength; PCHAR Buffer; } OEM_STRING;
 typedef union { struct { ULONG LowPart; LONG HighPart; } u; LONGLONG QuadPart; } LARGE_INTEGER;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY;
 enum { NonPagedPool, PagedPool };
-static jmp_buf Handler;
-static int FailAt, Calls, Outstanding;
+static int Raised, FailAt, Calls, Outstanding;
 static void *ExAllocatePoolWithTag(int Pool, size_t Size, ULONG Tag)
 {
     if (++Calls == FailAt) return NULL;
@@ -169,12 +167,15 @@ static void RtlAppendUnicodeStringToString(PUNICODE_STRING a, PUNICODE_STRING b)
 static NTSTATUS RtlUnicodeStringToOemString(OEM_STRING *o, PUNICODE_STRING s, BOOLEAN a) { for (o->Length = 0; o->Length < s->Length / 2; o->Length++) o->Buffer[o->Length] = (CHAR)s->Buffer[o->Length]; return STATUS_SUCCESS; }
 static NTSTATUS RtlOemStringToUnicodeString(PUNICODE_STRING s, OEM_STRING *o, BOOLEAN a) { s->Length = 2; return STATUS_SUCCESS; }
 static void vfat8Dot3ToString(FAT_DIR_ENTRY *e, PUNICODE_STRING s) { s->Length = 2; }
-static void CcMapData(void *f, LARGE_INTEGER *o, ULONG n, ULONG w, PVOID *c, PVOID *b)
+static int Pin(void *f, LARGE_INTEGER *o, ULONG n, ULONG w, PVOID *c, PVOID *b)
 {
-    if (++Pins == FailPin) longjmp(Handler, 1);
+    if (++Pins == FailPin) return 0;
     *c = *b = (PUCHAR)(f ? NewDirectory : Page) + o->u.LowPart;
     Pinned++;
+    return 1;
 }
+/* Leaves the _SEH2_TRY block: a longjmp would lose the locals set inside it in optimized builds */
+#define CcMapData(...) if (!Pin(__VA_ARGS__)) { Raised = 1; break; }
 #define CcPinRead CcMapData
 static void CcSetDirtyPinnedData(PVOID c, PVOID l) { Dirty++; }
 static void CcUnpinData(PVOID c) { Pinned--; }
@@ -395,9 +396,14 @@ with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
     path.write_text(PREFIX + CASES[options.case](
         lambda name: (options.root / name).read_text(errors='replace').replace('\r\n', '\n')))
-    subprocess.run([options.cc, '-std=gnu11', '-w', '-fshort-wchar', '-Werror=implicit-function-declaration',
-                    '-o', str(binary), str(path)], check=True)
-    result = subprocess.run([str(binary)]).returncode
-    if result < 0:
-        print(f'FAIL crashed with signal {-result}')
-    raise SystemExit(1 if result else 0)
+    failed = False
+    for level in ('-O0', '-O2'):
+        subprocess.run([options.cc, level, '-std=gnu11', '-w', '-fshort-wchar', '-Werror=implicit-function-declaration',
+                        '-o', str(binary), str(path)], check=True)
+        result = subprocess.run([str(binary)]).returncode
+        if result < 0:
+            print(f'FAIL crashed with signal {-result}')
+        if result:
+            print(f'FAIL at {level}')
+            failed = True
+    raise SystemExit(failed)
