@@ -24,3 +24,9 @@ iphlpapi_function_test(interface_snapshot dll/win32/iphlpapi/ifenum_reactos.c
                        "typedef struct _INTERFACE_SNAPSHOT" "InterfaceIndexTable *getInterfaceIndexTable(void) {")
 iphlpapi_function_test(interface_set dll/win32/iphlpapi/ifenum_reactos.c
                        "static NTSTATUS getInterfaceInfoSet(" "typedef struct _INTERFACE_SNAPSHOT")
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME iphlpapi.route_table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/route-table-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()

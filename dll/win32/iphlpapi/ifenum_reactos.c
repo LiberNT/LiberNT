@@ -626,30 +626,41 @@ DWORD getInterfaceIPAddrByIndex(DWORD index) {
 }
 
 DWORD getInterfaceIPAddrsByIndex(DWORD index, DWORD *addrs, DWORD *masks, DWORD count) {
-    TDIEntityID ent;
+    TDIEntityID *entities;
     IPAddrEntry *entries;
-    DWORD numEntries, total = 0, i;
+    DWORD numEntities, numEntries, total = 0, i, j;
+    BOOL found = FALSE;
     HANDLE tcpFile;
 
     if( !NT_SUCCESS(openTcpFile( &tcpFile, 0 )) )
         return 0;
 
-    if( NT_SUCCESS(getIpEntityForIfIndex( tcpFile, index, &ent )) &&
-        NT_SUCCESS(tdiGetIpAddrsForIpEntity( tcpFile, &ent, &entries, &numEntries )) ) {
-        for( i = 0; i < numEntries; i++ ) {
-            if( entries[i].iae_index != index ||
-                entries[i].iae_addr == INADDR_ANY ||
-                entries[i].iae_addr == INADDR_NONE )
+    if( !NT_SUCCESS(tdiGetEntityIDSet( tcpFile, &entities, &numEntities )) ) {
+        closeTcpFile( tcpFile );
+        return 0;
+    }
+
+    for( i = 0; i < numEntities && !found; i++ ) {
+        if( !isIpEntity( tcpFile, &entities[i] ) ||
+            !NT_SUCCESS(tdiGetIpAddrsForIpEntity( tcpFile, &entities[i], &entries, &numEntries )) )
+            continue;
+        for( j = 0; j < numEntries; j++ ) {
+            if( entries[j].iae_index != index )
+                continue;
+            found = TRUE;
+            if( entries[j].iae_addr == INADDR_ANY ||
+                entries[j].iae_addr == INADDR_NONE )
                 continue;
             if( total < count ) {
-                addrs[total] = entries[i].iae_addr;
-                masks[total] = entries[i].iae_mask;
+                addrs[total] = entries[j].iae_addr;
+                masks[total] = entries[j].iae_mask;
             }
             total++;
         }
         tdiFreeThingSet( entries );
     }
 
+    tdiFreeThingSet( entities );
     closeTcpFile( tcpFile );
 
     return total;
