@@ -7,6 +7,7 @@
 
 #include "settings.h"
 #include <libernt/dwmframe.h>
+#include <libernt/desktoppeek.h>
 
 static const struct
 {
@@ -110,6 +111,42 @@ DwmSettingsWrite(DWORD Effect, BOOL Enabled)
     return DwmSettingsWriteValue(DwmPreferences[Index].Name, !!Enabled);
 }
 
+static BOOL
+DwmDesktopPeekActive(HWND Button)
+{
+    DWORD ShellPid = 0, ButtonPid = 0;
+    HWND Desktop = GetShellWindow();
+    HWND Taskbar;
+    POINT Point;
+    WCHAR ClassName[48];
+
+    if (!Button || !Desktop || GetPropW(Button, DWM_PROP_PEEK_DESKTOP) != Desktop ||
+        !GetWindowThreadProcessId(Desktop, &ShellPid) ||
+        !GetWindowThreadProcessId(Button, &ButtonPid) || ShellPid != ButtonPid ||
+        !GetClassNameW(Button, ClassName, ARRAYSIZE(ClassName)) ||
+        lstrcmpW(ClassName, L"TrayShowDesktopButtonWClass") != 0)
+        return FALSE;
+    Taskbar = GetAncestor(Button, GA_ROOT);
+    return Taskbar && GetClassNameW(Taskbar, ClassName, ARRAYSIZE(ClassName)) &&
+           !lstrcmpW(ClassName, L"Shell_TrayWnd") && GetCursorPos(&Point) &&
+           DwmDesktopButtonContains(Button, Taskbar, Point);
+}
+
+BOOL
+DwmSettingsUpdatePeek(DWM_SETTINGS *Settings)
+{
+    BOOL Active = Settings->PeekButton && !Settings->Remote &&
+                  Settings->GpuActive && Settings->GpuActive() &&
+                  DwmDesktopPeekActive(Settings->PeekButton);
+
+    if (!Active)
+        Settings->PeekButton = NULL;
+    if (Settings->Peeking == Active)
+        return FALSE;
+    Settings->Peeking = Active;
+    return TRUE;
+}
+
 static LRESULT CALLBACK
 DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
@@ -122,6 +159,14 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         Settings = (DWM_SETTINGS *)((CREATESTRUCTW *)LParam)->lpCreateParams;
         SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)Settings);
         return TRUE;
+    }
+    if (Settings && Message == DWM_SETTINGS_PEEK)
+    {
+        HWND Button = (HWND)WParam;
+
+        if (Settings->PeekButton == Button || DwmDesktopPeekActive(Button))
+            Settings->PeekButton = Button;
+        return 0;
     }
     if (Settings && Message == WM_THEMECHANGED)
     {
@@ -181,6 +226,20 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
     DWORD Blur = DWM_EFFECT_BLUR;
     DWORD Effects = Settings->Effects;
 
+    if (Settings->Peeking && !Settings->Remote && (Window->ChromeFlags & DWM_CHROME_PEEK_ELIGIBLE))
+    {
+        ULONG Alpha = (Window->LayerFlags & DWM_LWA_ALPHA) ? min(Window->Alpha, 255u) : 255u;
+
+        Window->ChromeFlags = DWM_CHROME_PEEK | DWM_CHROME_HAS_BORDER;
+        Window->BorderColor = RGB(240,249,255);
+        Window->Alpha = (Alpha * 159 + 127) / 255;
+        Window->LayerFlags = (Window->LayerFlags & ~DWM_WINDOW_NC_SHADOW) | DWM_LWA_ALPHA;
+        Window->BlurFlags = DWM_BLUR_DISABLE_FILTER;
+        Window->BlurRectCount = 0;
+        Window->CaptionState = 0;
+        Window->BackdropType = DWM_BACKDROP_NONE;
+        return;
+    }
     if (Settings->Remote)
     {
         /* Keep the material region so extended frames receive the solid fallback. */

@@ -2965,6 +2965,8 @@ DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Origi
         Client = Import(Window, TRUE);
         DptEnd(&g_DwmPresentTrace, Trace, Client != NULL, 0);
     }
+    if (Window->ChromeFlags & DWM_CHROME_PEEK)
+        return TRUE;
     /* An occluding base layer draws whole. */
     if (State.OccluderBase && State.WindowIndex >= State.OccluderIndex)
         State.OccluderActive = FALSE;

@@ -63,6 +63,9 @@ START_TEST(StartButton)
 {
     HWND Tray, Start, Rebar;
     RECT TrayRect, StartRect, RebarRect;
+    WCHAR Theme[MAX_PATH];
+    LPCWSTR Name = L"";
+    BOOL Horizontal, Seven;
 
     Tray = FindWindowW(L"Shell_TrayWnd", NULL);
     if (!Tray)
@@ -72,6 +75,8 @@ START_TEST(StartButton)
     }
     Start = FindWindowExW(Tray, NULL, L"Button", NULL);
     Rebar = FindWindowExW(Tray, NULL, L"ReBarWindow32", NULL);
+    if (!Start)
+        Start = FindWindowExW(Tray, NULL, L"Start", NULL);
     ok(Start != NULL, "no Start button\n");
     ok(Rebar != NULL, "no task band\n");
     if (!Start || !Rebar)
@@ -83,13 +88,36 @@ START_TEST(StartButton)
     trace("theme %d: Start %ld,%ld-%ld,%ld task band %ld,%ld-%ld,%ld\n", IsThemeActive(), StartRect.left, StartRect.top,
           StartRect.right, StartRect.bottom, RebarRect.left, RebarRect.top, RebarRect.right, RebarRect.bottom);
 
-    ok(IsWindowVisible(Start), "the Start button is hidden\n");
+    if (!IsWindowVisible(Start))
+        ok(FindWindowExW(Tray, NULL, L"Windows.UI.Composition.DesktopWindowContentBridge", NULL) != NULL,
+           "the Start button is hidden\n");
+    if (SUCCEEDED(GetCurrentThemeName(Theme, ARRAYSIZE(Theme), NULL, 0, NULL, 0)))
+    {
+        Name = wcsrchr(Theme, L'\\');
+        Name = Name ? Name + 1 : Theme;
+    }
+    Horizontal = TrayRect.right - TrayRect.left > TrayRect.bottom - TrayRect.top;
+    Seven = !lstrcmpiW(Name, L"Win7.msstyles");
+    if (Seven)
+    {
+        HWND Notify = FindWindowExW(Tray, NULL, L"TrayNotifyWnd", NULL);
+        HWND ShowDesktop = Notify ? FindWindowExW(Notify, NULL, L"TrayShowDesktopButtonWClass", NULL) : NULL;
+        RECT Desk;
+        UINT Dpi = GetDpiForWindow(Tray);
+        LONG Extent = Horizontal ? StartRect.right - StartRect.left : StartRect.bottom - StartRect.top;
+        ok_eq_int(Extent, MulDiv(Horizontal ? 54 : 40, Dpi, 96));
+        BOOL HasDesktop = ShowDesktop && GetWindowRect(ShowDesktop, &Desk);
+        ok(HasDesktop, "missing Show Desktop strip\n");
+        if (HasDesktop && IsWindowVisible(ShowDesktop))
+            ok_eq_int(Horizontal ? Desk.right - Desk.left : Desk.bottom - Desk.top,
+                       MulDiv(15, Dpi, 96));
+    }
     ok(StartRect.right - StartRect.left >= GetSystemMetrics(SM_CXSMICON),
-       "Start button width %ld\n", StartRect.right - StartRect.left);
+           "Start button width %ld\n", StartRect.right - StartRect.left);
     ok(StartRect.bottom - StartRect.top >= GetSystemMetrics(SM_CYSMICON),
-       "Start button height %ld\n", StartRect.bottom - StartRect.top);
+           "Start button height %ld\n", StartRect.bottom - StartRect.top);
     ok(StartRect.left >= TrayRect.left && StartRect.right <= TrayRect.right, "Start button outside the taskbar\n");
-    if (TrayRect.right - TrayRect.left > TrayRect.bottom - TrayRect.top)
+    if (Horizontal)
         ok(RebarRect.left >= StartRect.right, "task band at %ld covers the Start button ending at %ld\n", RebarRect.left, StartRect.right);
     else
         ok(RebarRect.top >= StartRect.bottom, "task band at %ld covers the Start button ending at %ld\n", RebarRect.top, StartRect.bottom);

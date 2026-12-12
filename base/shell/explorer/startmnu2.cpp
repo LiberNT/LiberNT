@@ -39,6 +39,7 @@ enum SM2RCMD
 #endif
     SM2C_RUN,
     SM2C_RECENT, SM2C_NETWORK, SM2C_CONNECTIONS, SM2C_CONTROLPANEL, SM2C_DEFAULTS, SM2C_HELP,
+    SM2C_DEVICES,
     SM2C_GAP
 };
 
@@ -824,6 +825,7 @@ SM2ExecRightCmd(int nCmd)
 {
     switch (nCmd)
     {
+        case SM2C_DEVICES:      SM2OpenCsidlIdList(CSIDL_PRINTERS); break;
         case SM2C_RECENT:       SM2OpenCsidlFolder(CSIDL_RECENT); break;
         case SM2C_NETWORK:      SM2OpenCsidlIdList(CSIDL_NETWORK); break;
         case SM2C_CONNECTIONS:  SM2OpenCsidlIdList(CSIDL_CONNECTIONS); break;
@@ -881,6 +883,15 @@ static const SM2RIGHTDEF g_SM2GlassRightDefs[] =
     { IDS_SM2_NETWORK, SM2C_NETWORK }, { IDS_SM2_CONNECT, SM2C_CONNECTIONS }, { 0, SM2C_GAP },
     { IDS_SM2_PANEL, SM2C_CONTROLPANEL }, { IDS_SM2_DEFAULTS, SM2C_DEFAULTS },
     { IDS_SM2_HELP, SM2C_HELP }
+};
+
+static const SM2RIGHTDEF g_SM2SevenRightDefs[] =
+{
+    { IDS_SM2_DOCUMENTS, SM2C_DOCUMENTS }, { IDS_SM2_PICTURES, SM2C_PICTURES },
+    { IDS_SM2_MUSIC, SM2C_MUSIC }, { 0, SM2C_GAP },
+    { IDS_SM2_GAMES, SM2C_GAMES }, { IDS_SM2_COMPUTER, SM2C_COMPUTER }, { 0, SM2C_GAP },
+    { IDS_SM2_PANEL, SM2C_CONTROLPANEL }, { IDS_SM2_PRINTERS, SM2C_DEVICES },
+    { IDS_SM2_DEFAULTS, SM2C_DEFAULTS }, { IDS_SM2_HELP, SM2C_HELP }
 };
 
 struct SM2ROW
@@ -1288,6 +1299,7 @@ public:
     HFONT m_hFontUser;
     HICON m_hSearchIcon;
     HTHEME m_hLiquidTheme;
+    SHELL_DESKTOP_STYLE m_Style = DesktopDefault;
     HRGN m_MenuOutline;
     int m_iDpi;
 
@@ -1305,7 +1317,7 @@ public:
             DefaultClient &client = m_Clients[i];
             if (client.icon) DestroyIcon(client.icon);
             ZeroMemory(&client, sizeof(client));
-            if (!m_hLiquidTheme) continue;
+            if (m_Style != DesktopVista) continue;
 
             WCHAR id[MAX_PATH], key[MAX_PATH], command[MAX_PATH], expanded[MAX_PATH];
             DWORD cb = sizeof(id);
@@ -1409,6 +1421,7 @@ public:
     VOID RefreshLiquidMaterial()
     {
         BOOL hadGlass = m_hLiquidTheme != NULL;
+        m_Style = ShellDesktopStyle();
         m_UserPic.ResetPicture();
         if (m_hLiquidTheme)
             CloseThemeData(m_hLiquidTheme);
@@ -1435,6 +1448,17 @@ public:
         if (!m_hLiquidTheme && m_UserPic.IsWindow())
             m_UserPic.ShowWindow(SW_HIDE);
     }
+    const SM2RIGHTDEF *RightItems(UINT &count) const
+    {
+        if (m_Style == DesktopSeven)
+        {
+            count = _countof(g_SM2SevenRightDefs);
+            return g_SM2SevenRightDefs;
+        }
+        count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+        return m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
+    }
+
     int MenuW() const { return LeftW() + m_RightW; }
     int MenuH() const { return Sc(m_hLiquidTheme ? 506 : 488); }
     int LeftW() const { return Sc(m_hLiquidTheme ? 264 : 250); }
@@ -1444,7 +1468,8 @@ public:
     {
         if (!m_hLiquidTheme)
             return Sc(30);
-        return max(1, min(Sc(35), ((int)m_size.cy - Sc(84)) / 12));
+        int rows = m_Style == DesktopSeven ? 10 : 12;
+        return max(1, min(Sc(m_Style == DesktopSeven ? 38 : 35), ((int)m_size.cy - Sc(84)) / rows));
     }
 
     BOOL Init(ITrayWindow *pTray, HWND hwndTray)
@@ -1912,6 +1937,12 @@ public:
             SetRect(&m_rcShut, Sc(267), buttonY, Sc(321), buttonY + Sc(24));
             SetRect(&m_rcLock, m_rcShut.right, buttonY, Sc(374), m_rcShut.bottom);
             SetRect(&m_rcShutArrow, m_rcLock.right, buttonY, Sc(398), m_rcShut.bottom);
+            if (m_Style == DesktopSeven)
+            {
+                m_rcShut.right = min(w - Sc(34), m_rcShut.left + Sc(96));
+                SetRectEmpty(&m_rcLock);
+                SetRect(&m_rcShutArrow, m_rcShut.right, buttonY, m_rcShut.right + Sc(23), m_rcShut.bottom);
+            }
         }
         if (m_hwndEdit)
         {
@@ -2028,8 +2059,8 @@ public:
         int rx = m_rcUser.left;
         int rw = m_rcUser.right;
         int y = m_rcUser.bottom + (m_hLiquidTheme ? 0 : Sc(10));
-        const SM2RIGHTDEF *items = m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
-        UINT count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+        UINT count;
+        const SM2RIGHTDEF *items = RightItems(count);
         for (UINT i = 0; i < count && (!m_hLiquidTheme || y + RightRowH() < m_rcShut.top); i++)
         {
             if (items[i].nCmd == SM2C_GAP)
@@ -2050,7 +2081,7 @@ public:
         }
 
         AddRow(m_rcShut, SM2R_SHUTDOWN, NULL, 0);
-        if (m_hLiquidTheme)
+        if (m_Style == DesktopVista)
             AddRow(m_rcLock, SM2R_LOCK, NULL, 0);
         AddRow(m_rcShutArrow, SM2R_SHUTARROW, NULL, 0);
     }
@@ -2134,8 +2165,8 @@ public:
         int textW = 0;
         HDC hdc = GetDC();
         HGDIOBJ hFontOld = SelectObject(hdc, m_hFont);
-        const SM2RIGHTDEF *items = m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
-        UINT count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+        UINT count;
+        const SM2RIGHTDEF *items = RightItems(count);
         for (UINT i = 0; i < count; i++)
         {
             RECT rc = { 0, 0, 0, 0 };
@@ -2150,7 +2181,7 @@ public:
         SelectObject(hdc, hFontOld);
         ReleaseDC(hdc);
         if (m_hLiquidTheme)
-            return max(Sc(410), Sc(268) + Sc(8) * 2 + textW + Sc(4)) - LeftW();
+            return max(Sc(m_Style == DesktopSeven ? 420 : 410), Sc(268) + Sc(8) * 2 + textW + Sc(4)) - LeftW();
         return max(Sc(180), textW + Sc(14) * 2 + Sc(8) + Sc(4) + 1);
     }
 
@@ -2330,6 +2361,12 @@ public:
                 DrawThemeBackground(m_hLiquidTheme, hdc, part,
                                     m_iPressed == (int)i ? SPLS_PRESSED : alpha ? SPLS_HOT : SPLS_NORMAL,
                                     &rc, NULL);
+                if (m_Style == DesktopSeven && row.nType == SM2R_SHUTDOWN)
+                {
+                    SetTextColor(hdc, RGB(255, 255, 255));
+                    DrawTextW(hdc, SM2Str(IDS_SM2_SHUTDOWN), -1, &rc,
+                              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                }
                 continue;
             }
 
@@ -2355,8 +2392,8 @@ public:
                     else
                     {
                         UINT nLabel = 0;
-                        const SM2RIGHTDEF *items = m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
-                        UINT count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+                        UINT count;
+                        const SM2RIGHTDEF *items = RightItems(count);
                         for (UINT j = 0; j < count; j++)
                         {
                             if (items[j].nCmd == row.nData)
@@ -3324,7 +3361,7 @@ public:
                         SetBkMode(hdc, TRANSPARENT);
                         SetTextColor(hdc, SM2_CLR_CUE);
                         HGDIOBJ hOld = SelectObject(hdc, pThis->m_hFontCue);
-                        DrawTextW(hdc, SM2Str(pThis->m_hLiquidTheme ? IDS_SM2_STARTSEARCH : IDS_SM2_SEARCH), -1, &rc,
+                        DrawTextW(hdc, SM2Str(pThis->m_Style == DesktopVista ? IDS_SM2_STARTSEARCH : IDS_SM2_SEARCH), -1, &rc,
                                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
                         SelectObject(hdc, hOld);
                         ::ReleaseDC(hWnd, hdc);

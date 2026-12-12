@@ -221,7 +221,7 @@ class CTrayQuickSettingsButton :
     static VOID Paint(HWND hWnd, HDC hdc, const RECT *prc, PVOID pContext)
     {
         CTrayQuickSettingsButton *pThis = (CTrayQuickSettingsButton *)pContext;
-        INT iState = 0, cx = GetSystemMetrics(SM_CXSMICON);
+        INT iState = 0, cx = 18;
         RECT rcPill;
         HICON hIcon;
 
@@ -235,7 +235,10 @@ class CTrayQuickSettingsButton :
         ShellDrawTrayPill(hdc, &rcPill, iState);
         if (!pThis->m_bFrameStarted)
             return;
-        hIcon = ShellFrame::CreateGlyphIcon(L"toggle_multiple_20_regular", cx,
+        SHELL_DESKTOP_STYLE style = ShellDesktopStyle();
+        LPCWSTR glyph = style == DesktopSeven || style == DesktopMetro ?
+                        L"alert_20_regular" : L"toggle_multiple_20_regular";
+        hIcon = ShellFrame::CreateGlyphIcon(glyph, cx,
                                             ShellTaskbarIsLight() ? RGB(25, 25, 25) : RGB(255, 255, 255));
         if (!hIcon)
             return;
@@ -510,12 +513,18 @@ public:
         m_bChevron = (GetOverflowCount() != 0);
 
         m_ShowDesktopButton.m_bModern = TRUE;
+        m_ShowDesktopButton.m_Style = ShellDesktopStyle();
         trayShowDesktopSize.cx = g_TaskbarSettings.bShowDesktopButton ? m_ShowDesktopButton.WidthOrHeight() : 0;
         trayShowDesktopSize.cy = pSize->cy;
 
         pSize->cx = (m_bChevron ? TRAY_CHEVRON_WIDTH : 0) + trayNotifySize.cx +
-                    TRAY_QS_WIDTH + trayClockMinSize.cx + trayShowDesktopSize.cx;
+                    QuickSettingsWidth() + trayClockMinSize.cx + trayShowDesktopSize.cx;
         return TRUE;
+    }
+
+    INT QuickSettingsWidth() const
+    {
+        return m_ShowDesktopButton.m_Style == DesktopVista ? 0 : TRAY_QS_WIDTH;
     }
 
     VOID AlignModernControls(IN CONST RECT *prcClient)
@@ -524,11 +533,9 @@ public:
         INT cy = prcClient->bottom - prcClient->top;
         INT x = prcClient->right;
 
-        if (g_TaskbarSettings.bShowDesktopButton)
-        {
-            x -= trayShowDesktopSize.cx;
-            ::SetWindowPos(m_hwndShowDesktop, NULL, x, prcClient->top, trayShowDesktopSize.cx, cy, swpFlags);
-        }
+        x -= trayShowDesktopSize.cx;
+        ::SetWindowPos(m_hwndShowDesktop, NULL, x, prcClient->top, trayShowDesktopSize.cx, cy,
+                       swpFlags | (trayShowDesktopSize.cx ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
 
         if (!GetHideClock())
         {
@@ -536,8 +543,10 @@ public:
             ::SetWindowPos(m_hwndClock, NULL, x, prcClient->top, trayClockMinSize.cx, cy, swpFlags);
         }
 
-        x -= TRAY_QS_WIDTH;
-        ::SetWindowPos(m_QuickSettings, NULL, x, prcClient->top, TRAY_QS_WIDTH, cy, swpFlags | SWP_SHOWWINDOW);
+        INT quick = QuickSettingsWidth();
+        x -= quick;
+        ::SetWindowPos(m_QuickSettings, NULL, x, prcClient->top, quick, cy,
+                       swpFlags | (quick ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
 
         x -= trayNotifySize.cx;
         ::SetWindowPos(m_hwndPager, NULL, x, prcClient->top, trayNotifySize.cx, cy, swpFlags);
@@ -560,6 +569,8 @@ public:
 
         m_bChevron = FALSE;
         m_ShowDesktopButton.m_bModern = FALSE;
+        m_ShowDesktopButton.m_Style = DesktopDefault;
+        ::ShowWindow(m_hwndShowDesktop, g_TaskbarSettings.bShowDesktopButton ? SW_SHOWNA : SW_HIDE);
         if (m_Chevron.m_hWnd)
             m_Chevron.ShowWindow(SW_HIDE);
         if (m_QuickSettings.m_hWnd)

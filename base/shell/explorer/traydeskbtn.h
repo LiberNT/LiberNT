@@ -18,9 +18,12 @@ class CTrayShowDesktopButton :
     public CWindowImpl<CTrayShowDesktopButton, CWindow, CControlWinTraits>
 {
     LONG m_nClickedTime;
-    HTHEME m_hTheme;
-    HTHEME m_hFallbackTheme;
-    MARGINS m_ContentMargins;
+    HTHEME m_hTheme = NULL;
+    HTHEME m_hFallbackTheme = NULL;
+    MARGINS m_ContentMargins = {};
+    DWORD m_HoverStart = 0;
+    UINT m_HoverDelay = 0;
+    BOOL m_Peeking = FALSE;
     SIZE m_inset;
     HICON m_icon;
     SIZE m_szIcon;
@@ -34,6 +37,7 @@ public:
     BOOL m_bPressed;
     BOOL m_bHorizontal;
     BOOL m_bModern;
+    SHELL_DESKTOP_STYLE m_Style = DesktopDefault;
 
     DECLARE_WND_CLASS_EX(szTrayShowDesktopButton, CS_HREDRAW | CS_VREDRAW, COLOR_3DFACE)
 
@@ -42,6 +46,9 @@ public:
         MESSAGE_HANDLER(WM_NCLBUTTONDOWN, OnLButtonDown)
         MESSAGE_HANDLER(WM_LBUTTONUP, OnLButtonUp)
         MESSAGE_HANDLER(WM_NCLBUTTONUP, OnLButtonUp)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCancel)
+        MESSAGE_HANDLER(WM_CANCELMODE, OnCancel)
+        MESSAGE_HANDLER(WM_SHOWWINDOW, OnCancel)
         MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSettingChanged)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
@@ -70,6 +77,10 @@ private:
     LRESULT OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnWindowPosChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     VOID EnsureWindowTheme(BOOL setTheme);
+    VOID CloseThemes();
+    VOID SetPeek(BOOL Enable);
+    VOID EndHovering();
+    LRESULT OnCancel(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);

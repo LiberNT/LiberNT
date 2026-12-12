@@ -51,3 +51,15 @@ def surfaces():
                 ("c8c8c8", ("f5f5f5", "eeeeee")))])):
         yield name, bitmap(frames)
         yield name + "Vert", bitmap(frames, True)
+    rows = gradient(8, 40, ("374351", "35414d", "32404b", "333e4b", "313d49", "34414f"))
+    rows[0] = [bytes.fromhex("1a2026")] * 8
+    rows[1] = [bytes.fromhex("89919a")] * 8
+    yield "SevenBar", bitmap([rows])
+    yield "SevenBarVertical", bitmap([rows], True)
+    yield "SevenTask", bitmap([gradient(18, 38, stops, edge, line) for edge, line, stops in (
+        ("18202a", "97a2ab", ("747c87", "606c78", "444f5a", "53616c")),
+        ("355d85", "d6f5ff", ("96bbd5", "89adc9", "5f9cd4", "a4e9ff")),
+        ("294966", "638bae", ("507495", "6289ab", "4276a2", "76bff2")),
+        ("68829a", "94adc6", ("8cabc8", "7594b3")),
+        ("111922", "a6b0bd", ("4c5561", "3e4853", "303d48", "667887")),
+        ("2a526e", "d6f5ff", ("7699b7", "668eb2", "427eaf", "89dfff")))])

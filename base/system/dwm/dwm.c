@@ -947,6 +947,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         DwmSettingsUpdateRemote(&Settings);
+        if (DwmSettingsUpdatePeek(&Settings))
+            forceFull = TRUE;
         if (DwmFrameBeginCaptionTheme(Settings.Changed))
         {
             forceFull = TRUE;
@@ -1218,12 +1220,14 @@ DwmComposeLoop(HANDLE hStopEvent)
             !forceFull && !pointerChanged && screenRead == 0)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
+            DWORD RetryMs = hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE;
 
+            if (Settings.Peeking)
+                RetryMs = min(RetryMs, 100u);
             if (dcompBatchSeq != 0)
                 DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
-                                          hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,
-                                          QS_ALLINPUT) == WAIT_OBJECT_0)
+                                          RetryMs, QS_ALLINPUT) == WAIT_OBJECT_0)
                 break;
             continue;
         }
@@ -1458,7 +1462,9 @@ DwmComposeLoop(HANDLE hStopEvent)
                 {
                     const BYTE *gpix = NULL;
 
-                    if (DwmGpuComposeNeedsSurfacePixels(&wins[i]))
+                    BOOL Peek = (wins[i].ChromeFlags & DWM_CHROME_PEEK) != 0;
+
+                    if (!Peek && DwmGpuComposeNeedsSurfacePixels(&wins[i]))
                     {
                         gpix = DwmGetSurfaceView(&wins[i]);
                         if (gpix == NULL)
@@ -1469,6 +1475,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                         }
                     }
                     DwmGpuComposePrepareWindow(&wins[i], i);
+                    if (Peek)
+                    {
+                        gpuFrame = DwmGpuComposeWindow(&wins[i], NULL, g_originX, g_originY) &&
+                                   DwmGpuComposeWindowChrome(&wins[i], g_originX, g_originY);
+                        continue;
+                    }
                     if (wins[i].BlurRectBase > hdr->BlurRectCount ||
                         wins[i].BlurRectCount > hdr->BlurRectCount - wins[i].BlurRectBase)
                     {

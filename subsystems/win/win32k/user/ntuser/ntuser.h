@@ -67,6 +67,7 @@ extern ATOM AtomDwmCornerRadius;
 extern ATOM AtomDwmCornerPreference;
 extern ATOM AtomDwmThemedFrame;
 extern ATOM AtomDwmAeroGlass;
+extern ATOM AtomDwmExcludedFromPeek;
 extern ATOM AtomDwmNcRenderingPolicy;
 extern ATOM AtomDwmNcRtlLayout;
 extern ATOM AtomDwmBorderColor;

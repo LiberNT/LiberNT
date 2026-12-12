@@ -121,6 +121,7 @@ def update_style(style, size, variant):
     set_part("Basic::StartPanel.PlacesList", ImageFile="Vista\\BasicPlaces.bmp")
 
     basic = variant == "VistaBasic"
+    seven = variant == "Win7"
     set_part("Globals", EdgeDkShadowColor="105 105 105", EdgeFillColor="240 240 240",
              EdgeHighLightColor="255 255 255", EdgeLightColor="227 227 227", EdgeShadowColor="160 160 160")
     set_part("SysMetrics", WindowFrame="100 100 100", ActiveBorder="180 180 180", InactiveBorder="244 247 252",
@@ -175,6 +176,36 @@ def update_style(style, size, variant):
                 set_part(section.replace("Basic::", "StartMenu::"), **dict(style[section]))
         for role in ("NonClient", "NonClientLight", "Taskbar", "TaskbarLight", "StartMenu"):
             set_part(role + "::Liquid", Opacity="255", ColorizationOpacity="255")
+    if seven:
+        for prefix in ("Window.", "ContentLight::Window."):
+            for state in ("", "(Active)", "(Inactive)", "(Disabled)"):
+                set_part(prefix + "MaxCaption" + state, **dict(style[prefix + "Caption" + state]))
+            set_part(prefix + "MaxCaption", SizingMargins="0, 0, 3, 2", Transparent="False")
+        for role in ("NonClient", "NonClientLight"):
+            set_part(role + "::Liquid", Opacity="92", ColorizationOpacity="92", ColorizationColor="108 155 201")
+        for part in ("Start", "StartMiddle", "StartTop"):
+            set_part(part + "::Button.PushButton", MinSize="54, 40")
+        set_part("StartMenu::Liquid", Opacity="144", ColorizationOpacity="144", FillColor="44 45 46", ColorizationColor="44 45 46")
+        set_part(panel + "PlacesList", FillColor="44 45 46", BorderColor="78 100 124")
+        for prefix in ("StartMenu", "Basic"):
+            for state in ("", "(Hot)"):
+                picture(prefix + "::StartPanel.LogoffButtons" + state, "SevenTask", 6,
+                        "4, 4, 4, 4", MinSize="96, 24", TextColor="255 255 255")
+        for prefix in ("TaskBand", "TaskBandVert"):
+            for part in ("Button", "DropdownButton"):
+                picture(prefix + "::Toolbar." + part, "SevenTask", 6, "4, 4, 4, 4")
+        bar = "Seven"
+        color = "52 64 76"
+        alpha = "103"
+        for role in ("Taskbar", "TaskbarLight"):
+            set_part(role + "::Liquid", MinSize="0, 40", GlyphOnly="True", FillColor=color,
+                     ColorizationColor=color, Opacity=alpha, ColorizationOpacity=alpha)
+        for side in ("Bottom", "Top", "Left", "Right"):
+            vertical = side in ("Left", "Right")
+            picture("TaskBar.Background" + side, bar + ("BarVertical" if vertical else "Bar"),
+                    margins="1, 1, 0, 0" if vertical else "0, 0, 1, 1")
+        for role in ("TrayNotifyHoriz", "TrayNotifyVert"):
+            picture(role + "::TrayNotify.Background", bar + ("Bar" if role.endswith("Horiz") else "BarVertical"))
 
 
 def main():

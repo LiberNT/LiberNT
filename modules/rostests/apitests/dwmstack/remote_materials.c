@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <libernt/dwmframe.h>
+#include <libernt/desktoppeek.h>
 #include "../../../../base/system/dwm/settings.h"
 #include "../../../../base/system/dwm/backdrop.h"
 
@@ -92,6 +93,13 @@ static void TestThemeInvalidation(void)
     if (!Window)
         return;
     Settings.Changed = FALSE;
+    SendMessageW(Window, DWM_SETTINGS_PEEK, (WPARAM)Window, 0);
+    ok(!Settings.PeekButton && !DwmSettingsUpdatePeek(&Settings), "Accepted non-shell request\n");
+    Settings.PeekButton = Window;
+    Settings.Peeking = TRUE;
+    ok(DwmSettingsUpdatePeek(&Settings), "Missing cleanup damage\n");
+    ok(!Settings.Peeking && !Settings.PeekButton, "Stale Peek state\n");
+    ok(!DwmSettingsUpdatePeek(&Settings), "Repeated cleanup damage\n");
     SendMessageW(Window, DWM_SETTINGS_QUERY, 0, 0);
     ok(!Settings.Changed, "Query invalidated composition\n");
     SendMessageW(Window, WM_THEMECHANGED, 0, 0);
@@ -100,8 +108,72 @@ static void TestThemeInvalidation(void)
     DestroyWindow(Window);
 }
 
+static void TestDesktopPeek(void)
+{
+    DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, TestGpuActive, FALSE};
+    DWM_WIN Normal, Window;
+    ULONG i;
+    const ULONG Cases[] = { DWM_CHROME_HAS_CAPTION,
+                            DWM_CHROME_NO_REDIRECTION | DWM_CHROME_HAS_CAPTION,
+                            DWM_CHROME_MAXIMIZED | DWM_CHROME_THEMED };
+
+    InitWindow(&Normal, DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_REGION_NONCLIENT);
+    Normal.SurfaceId = 12;
+    Normal.DxGlobalShare = 101;
+    Normal.DxUpdateId = 9;
+    Normal.CaptionState = DWM_CAPTION_STATE_VALID;
+    Normal.BlurRectCount = 1;
+    Normal.LayerFlags |= DWM_WINDOW_AERO_GLASS;
+    Normal.BorderColor = DWM_COLOR_DEFAULT;
+    Normal.ChromeFlags = DWM_CHROME_PEEK_ELIGIBLE;
+    Window = Normal;
+    DwmSettingsApplyWindow(&Settings, &Window);
+    ok(!memcmp(&Normal, &Window, sizeof(Window)), "Peek applied when idle\n");
+    Settings.Peeking = TRUE;
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Window = Normal;
+        Window.ChromeFlags |= Cases[i];
+        DwmSettingsApplyWindow(&Settings, &Window);
+        ok_eq_int(Window.ChromeFlags, DWM_CHROME_HAS_BORDER | DWM_CHROME_PEEK);
+        ok_eq_int(Window.BorderColor, RGB(240,249,255));
+        ok_eq_int(Window.BackdropType, DWM_BACKDROP_NONE);
+        ok_eq_int(Window.BlurRectCount, 0);
+        ok_eq_int(Window.CaptionState, 0);
+        ok(Window.LayerFlags & DWM_LWA_ALPHA, "Opaque occluder\n");
+        ok(!(Window.LayerFlags & DWM_WINDOW_NC_SHADOW), "Shadow remained on screen\n");
+        ok(Window.Alpha > 0 && Window.Alpha < 255, "Missing translucent border\n");
+        ok(Window.DxGlobalShare == Normal.DxGlobalShare && Window.DxUpdateId == Normal.DxUpdateId &&
+           Window.SurfaceId == Normal.SurfaceId && Window.BaseUpdateId == Normal.BaseUpdateId,
+           "Peek changed publication IDs\n");
+    }
+
+    Window = Normal;
+    Window.LayerFlags |= DWM_LWA_ALPHA;
+    Window.Alpha = 0;
+    DwmSettingsApplyWindow(&Settings, &Window);
+    ok_eq_int(Window.Alpha, 0);
+    Window = Normal;
+    Window.LayerFlags |= DWM_LWA_ALPHA;
+    Window.Alpha = 111;
+    DwmSettingsApplyWindow(&Settings, &Window);
+    ok(Window.Alpha > 0 && Window.Alpha < 111, "Lost existing transition alpha\n");
+
+    Window = Normal;
+    Window.ChromeFlags = DWM_CHROME_HAS_CAPTION;
+    DwmSettingsApplyWindow(&Settings, &Window);
+    ok_eq_int(Window.ChromeFlags, DWM_CHROME_HAS_CAPTION);
+    ok_eq_int(Window.BackdropType, DWM_BACKDROP_TRANSIENT);
+    Settings.Remote = TRUE;
+    Window = Normal;
+    DwmSettingsApplyWindow(&Settings, &Window);
+    ok_eq_int(Window.ChromeFlags, Normal.ChromeFlags);
+    ok(!Settings.Changed, "Peek invalidated button textures\n");
+}
+
 START_TEST(remote_materials)
 {
+    TestDesktopPeek();
     TestThemeInvalidation();
     TestBackdrop(FALSE, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectMica);
     TestBackdrop(FALSE, DWM_BACKDROP_TABBED, DWM_BACKDROP_REGION_NONCLIENT, DwmBackdropEffectMicaAlt);

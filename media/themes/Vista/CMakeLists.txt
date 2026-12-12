@@ -6,10 +6,10 @@ foreach(image Caption MaxCaption Left Right Bottom Bar BarVertical Places Paper 
               BasicCaption BasicSmallCaption BasicMinCaption BasicMaxCaption BasicLeft BasicRight
               BasicPlaces BasicBottom BasicMin BasicMax BasicClose BasicSmallClose BasicRestore
               PushButton HeaderItem Min Max Restore Close SmallClose Task Quick Power Lock More User Search Program ProgramHot PlaceHot
-              Tab Progress ProgressVert Track TrackVert Thumb ThumbVert)
+              Tab Progress ProgressVert Track TrackVert Thumb ThumbVert SevenBar SevenBarVertical SevenTask)
     list(APPEND generated_art ${CMAKE_CURRENT_BINARY_DIR}/glass/${image}.bmp)
 endforeach()
-set(styles Vista VistaBasic)
+set(styles Vista VistaBasic Win7)
 foreach(size NormalNormal LargeFontsNormal ExtraLargeNormal)
     list(APPEND base_sizes ${base_style}/textfiles/${size}.INI)
     foreach(style IN LISTS styles)
@@ -37,5 +37,6 @@ endfunction()
 
 add_desktop_style(Vista vista "Vista Aero" "Glass frames, Quick Launch and a two-column Start menu" Aurora)
 add_desktop_style(VistaBasic vistabasic "Vista Basic" "Opaque blue frames and a compact taskbar" Aurora)
+add_desktop_style(Win7 win7 "Windows 7" "Glass frames and grouped taskbar icons" Daybreak)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/UPSTREAM-LICENSES.txt DESTINATION reactos/Resources/Themes/Vista FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/ARTWORK.txt DESTINATION reactos/Resources/Themes/Vista FOR all)

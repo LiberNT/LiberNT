@@ -311,6 +311,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_CORNER_RADIUS        L"ReactOS.Dwm.CornerRadius"
 #define DWM_PROP_WINDOW_CORNER_PREFERENCE L"ReactOS.Dwm.WindowCornerPreference"
 #define DWM_PROP_AERO_GLASS           L"LiberNT.Dwm.AeroGlass"
+#define DWM_PROP_EXCLUDED_FROM_PEEK   L"ReactOS.Dwm.ExcludedFromPeek"
 #define DWM_THEMED_FRAME_DEFAULT       1u
 #define DWM_THEMED_FRAME_SQUARE        2u
 #define DWM_PROP_THEMED_FRAME         L"ReactOS.Dwm.ThemedFrame"
@@ -375,6 +376,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_CHROME_MAXIMIZED      0x00000040u
 #define DWM_CHROME_THEMED         0x00000080u
 #define DWM_CHROME_KEEP_RESIZE_BORDERS 0x00000100u
+#define DWM_CHROME_PEEK_ELIGIBLE  0x00000200u
+#define DWM_CHROME_PEEK           0x00000400u
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u

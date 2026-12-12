@@ -343,6 +343,7 @@ class CStartButton
     BOOL m_bOrbIcon;
     BOOL m_bMaterial;
     BOOL m_bModernTaskbar;
+    SHELL_DESKTOP_STYLE m_DesktopStyle;
     BOOL m_bInitialized;
     COLORREF m_crMaterial;
 
@@ -364,6 +365,7 @@ public:
           m_bOrbIcon(FALSE),
           m_bMaterial(FALSE),
           m_bModernTaskbar(FALSE),
+          m_DesktopStyle(DesktopDefault),
           m_bInitialized(FALSE),
           m_crMaterial(0),
           m_OrbSize(0),
@@ -462,6 +464,7 @@ public:
     }
 
     BOOL HasThemedOrb() const { return m_OrbTheme != NULL; }
+    BOOL HasQuickLaunch() const { return m_DesktopStyle == DesktopVista && HasThemedOrb(); }
 
     BOOL IsModernTaskbar()
     {
@@ -562,6 +565,7 @@ public:
             m_OrbTheme = NULL;
         }
         m_bModernTaskbar = bModernTaskbar;
+        m_DesktopStyle = bModernTaskbar ? ShellDesktopStyle() : DesktopDefault;
         m_crMaterial = crMaterial;
 
         if (bRebuildImages)
@@ -606,7 +610,7 @@ public:
             szStartCaption[0] = UNICODE_NULL;
         SetWindowTextW(szStartCaption);
 
-        m_bMaterial = m_bModernTaskbar && m_bOrbIcon;
+        m_bMaterial = m_bModernTaskbar && (m_bOrbIcon || HasThemedOrb());
         UpdateSize();
         InvalidateRect(NULL, TRUE);
     }
@@ -2820,7 +2824,7 @@ ChangePos:
             return;
         if (m_GlassQuickLaunch && !::IsWindow(m_GlassQuickLaunch))
             m_GlassQuickLaunch = NULL;
-        BOOL show = m_StartButton.HasThemedOrb();
+        BOOL show = m_StartButton.HasQuickLaunch();
         if (show == (m_GlassQuickLaunch != NULL))
             return;
 
@@ -4489,7 +4493,6 @@ HandleTrayContextMenu:
     {
         if (m_pShowDesktopButton && m_pShowDesktopButton->m_bPressed) // Did you click the button?
         {
-            m_pShowDesktopButton->Click();
             m_pShowDesktopButton->OnLButtonUp(WM_LBUTTONUP, 0, 0, bHandled);
             bHandled = TRUE;
         }

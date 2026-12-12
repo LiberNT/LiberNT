@@ -486,6 +486,7 @@ IntCompositionIsFrameAtom(_In_ ATOM Atom)
 {
     return Atom != 0 &&
            (Atom == AtomDwmAeroGlass || Atom == AtomDwmFrameAlpha ||
+            Atom == AtomDwmExcludedFromPeek ||
             Atom == AtomDwmSheetOfGlass ||
             Atom == AtomDwmDarkMode ||
             Atom == AtomDwmSystemBackdropType ||
@@ -4300,6 +4301,14 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 IntCompositionFrameProperty(w, AtomDwmNcRtlLayout) != 0)
             {
                 Chrome |= DWM_CHROME_RTL_LAYOUT;
+            }
+            if (!(w->style & (WS_CHILD | WS_MINIMIZE)) &&
+                !(w->ExStyle & WS_EX_TOOLWINDOW) &&
+                ((w->style & WS_CAPTION) == WS_CAPTION || (w->style & WS_THICKFRAME) ||
+                 (w->ExStyle & WS_EX_APPWINDOW)) &&
+                IntCompositionFrameProperty(w, AtomDwmExcludedFromPeek) == 0)
+            {
+                Chrome |= DWM_CHROME_PEEK_ELIGIBLE;
             }
             if (HasCaption && g_DwmFrameWindows[count].ClientY > 0)
                 Chrome |= DWM_CHROME_HAS_CAPTION;

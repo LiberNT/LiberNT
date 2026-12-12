@@ -55,6 +55,7 @@ ATOM AtomDwmCornerRadius;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
 ATOM AtomDwmAeroGlass;
+ATOM AtomDwmExcludedFromPeek;
 ATOM AtomDwmNcRenderingPolicy;
 ATOM AtomDwmNcRtlLayout;
 ATOM AtomDwmBorderColor;
@@ -129,7 +130,7 @@ static const PCWSTR PrivatePropertyNames[] =
     L"ReactOS.Dwm.ForceIconicRepresentation",
     L"ReactOS.Dwm.HasIconicBitmap",
     L"ReactOS.Dwm.DisallowPeek",
-    L"ReactOS.Dwm.ExcludedFromPeek",
+    DWM_PROP_EXCLUDED_FROM_PEEK,
     L"ReactOS.Dwm.Cloak",
     L"ReactOS.Dwm.FreezeRepresentation",
     L"ReactOS.Dwm.PassiveUpdateMode",
@@ -252,6 +253,7 @@ InitUserAtoms(VOID)
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
     AtomDwmAeroGlass = IntAddUserPropertyAtom(DWM_PROP_AERO_GLASS);
+    AtomDwmExcludedFromPeek = IntAddUserPropertyAtom(DWM_PROP_EXCLUDED_FROM_PEEK);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
     AtomDwmNcRtlLayout = IntAddUserPropertyAtom(DWM_PROP_NC_RTL_LAYOUT);
     AtomDwmBorderColor = IntAddUserPropertyAtom(DWM_PROP_BORDER_COLOR);

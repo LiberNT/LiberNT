@@ -668,6 +668,7 @@ class CTaskSwitchWnd :
     PTASK_ITEM m_ActiveTaskItem;
     BOOL m_bMaterial;
     BOOL m_bGlyphOnly;
+    SHELL_DESKTOP_STYLE m_DesktopStyle;
     COLORREF m_crMaterial;
     INT m_cyTaskRow;
     INT m_HoverIndex;
@@ -714,6 +715,7 @@ public:
         m_ActiveTaskItem(NULL),
         m_bMaterial(FALSE),
         m_bGlyphOnly(TRUE),
+        m_DesktopStyle(DesktopDefault),
         m_crMaterial(0),
         m_cyTaskRow(0),
         m_HoverIndex(-1),
@@ -3103,7 +3105,8 @@ public:
                 uiMin = GetSystemMetrics(SM_CXSIZE) + (2 * GetSystemMetrics(SM_CXEDGE));
                 if (Horizontal)
                 {
-                    uiMax = m_IsGroupingEnabled ? (UINT)ShellScaleForDpi(62) : GetSystemMetrics(SM_CXMINIMIZED);
+                    uiMax = ShellTaskButtonLimit(m_DesktopStyle, m_IsGroupingEnabled, ShellScaleForDpi(96),
+                                                 GetSystemMetrics(SM_CXMINIMIZED));
 
                     /* Calculate the ideal width and make sure it's within the allowed range */
                     NewBtnSize = (rcClient.right - (uiBtnsPerLine * cxButtonSpacing)) / uiBtnsPerLine;
@@ -3213,6 +3216,7 @@ public:
         else
             m_Theme = NULL;
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow, &m_bGlyphOnly);
+        m_DesktopStyle = m_bMaterial ? ShellDesktopStyle() : DesktopDefault;
         m_HoverIndex = -1;
         TaskPreview_Hide();
 
@@ -3235,6 +3239,7 @@ public:
 
         SetWindowTheme(m_TaskBar.m_hWnd, m_Tray->IsHorizontal() ? L"TaskBand" : L"TaskBandVert", NULL);
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow, &m_bGlyphOnly);
+        m_DesktopStyle = m_bMaterial ? ShellDesktopStyle() : DesktopDefault;
 
         m_ImageList = ImageList_Create(GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON),
                                        GetSystemMetrics(UseSmallTaskIcons() ? SM_CYSMICON : SM_CYICON),
@@ -4165,6 +4170,36 @@ public:
         DeleteObject(hpenEdge);
     }
 
+    BOOL DrawGroupedButton(HDC dc, RECT face, INT layers, INT step, UINT flags)
+    {
+        if (m_DesktopStyle != DesktopSeven && m_DesktopStyle != DesktopMetro)
+            return FALSE;
+        BOOL hot = !!(flags & CDIS_HOT);
+        BOOL pressed = !!(flags & CDIS_SELECTED);
+        BOOL checked = !!(flags & CDIS_CHECKED);
+        BOOL flash = !!(flags & CDIS_MARKED);
+        HTHEME toolbar = GetWindowTheme(m_TaskBar);
+        int state = pressed ? TS_PRESSED : checked ? (hot ? TS_HOTCHECKED : TS_CHECKED) : hot ? TS_HOT : TS_NORMAL;
+        int pad = max(1, step / 6);
+        InflateRect(&face, -pad, -pad);
+        if (face.right <= face.left || face.bottom <= face.top)
+            return FALSE;
+        for (INT i = max(0, layers - 1); i >= 0; --i)
+        {
+            RECT layer = face;
+            OffsetRect(&layer, i * step, 0);
+            if (m_DesktopStyle == DesktopSeven && !flash && toolbar &&
+                SUCCEEDED(DrawThemeBackground(toolbar, dc, TP_BUTTON, state, &layer, NULL)))
+                continue;
+            INT lift = pressed ? -42 : checked ? (hot ? 46 : 36) : hot ? 28 : 12;
+            SetDCBrushColor(dc, flash ? RGB(249, 146, 44) : ShellLiftColor(m_crMaterial, lift - i * 10));
+            FillRect(dc, &layer, (HBRUSH)GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, ShellLiftColor(m_crMaterial, hot ? 66 : -31));
+            FrameRect(dc, &layer, (HBRUSH)GetStockObject(DC_BRUSH));
+        }
+        return TRUE;
+    }
+
     LRESULT DrawWin7TaskButtonWorker(IN OUT NMTBCUSTOMDRAW *nmtbcd, IN INT IconIndex, IN INT nLayers)
     {
         HDC hdc = nmtbcd->nmcd.hdc;
@@ -4183,7 +4218,8 @@ public:
         if (nLayers > 1)
             rcFace.right -= nStep * (nLayers - 1);
 
-        if (m_bMaterial && (nLayers > 0 || bHot || bPressed || bChecked))
+        if (m_bMaterial && (nLayers > 0 || bHot || bPressed || bChecked) &&
+            !DrawGroupedButton(hdc, rcFace, nLayers, nStep, uState))
         {
             BOOL bFlash = (uState & CDIS_MARKED) != 0;
             RECT rcWell = rcFace;
@@ -4321,6 +4357,8 @@ public:
         ImageList_GetIconSize(m_ImageList, &cx, &cy);
         int left = rc.left + ShellScaleForDpi(10) + (active ? 1 : 0);
         int saved = SaveDC(dc);
+        if (!saved)
+            return CDRF_DODEFAULT;
         IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
         if (info.iImage >= 0)
             ImageList_Draw(m_ImageList, info.iImage, dc, left,
@@ -4923,6 +4961,7 @@ public:
     {
         m_Tray = tray;
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow, &m_bGlyphOnly);
+        m_DesktopStyle = m_bMaterial ? ShellDesktopStyle() : DesktopDefault;
         m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
         Create(hWndParent, 0, szRunningApps, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_TABSTOP);
         if (!m_hWnd)

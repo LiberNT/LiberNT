@@ -10,6 +10,8 @@
 #include "precomp.h"
 #include <commoncontrols.h>
 #include <uxtheme.h>
+#include <libernt/desktoppeek.h>
+#include "../../system/dwm/settings.h"
 
 #define IDI_SHELL32_DESKTOP 35
 #define IDI_IMAGERES_DESKTOP 110
@@ -34,7 +36,7 @@ CTrayShowDesktopButton::CTrayShowDesktopButton() :
 INT CTrayShowDesktopButton::WidthOrHeight() const
 {
     if (m_bModern)
-        return ShellScaleForDpi(12);
+        return ShellScaleForDpi(ShellDesktopButtonWidth(m_Style));
 
     if (IsThemeActive() && !m_highContrastMode)
     {
@@ -128,49 +130,41 @@ VOID CTrayShowDesktopButton::Click()
 
 LRESULT CTrayShowDesktopButton::OnLButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
+    if (!m_bPressed)
+        return 0;
     m_bPressed = FALSE;
-    ReleaseCapture();
+    if (::GetCapture() == m_hWnd)
+        ReleaseCapture();
     Invalidate(TRUE);
 
     POINT pt;
-    ::GetCursorPos(&pt);
-    if (PtInButton(&pt))
+    if (::GetCursorPos(&pt) && PtInButton(&pt))
         Click(); // Left-click
     return 0;
 }
 
 LRESULT CTrayShowDesktopButton::OnLButtonDown(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
+    EndHovering();
     m_bPressed = TRUE;
     SetCapture();
+    m_bPressed = ::GetCapture() == m_hWnd;
     Invalidate(TRUE);
     return 0;
 }
 
 LRESULT CTrayShowDesktopButton::OnSettingChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
-    LRESULT ret = OnThemeChanged(uMsg, wParam, lParam, bHandled);
-    EnsureWindowTheme(TRUE);
-    return ret;
+    return OnThemeChanged(uMsg, wParam, lParam, bHandled);
 }
 
 LRESULT CTrayShowDesktopButton::OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
+    EndHovering();
     HIGHCONTRAST hcInfo;
     hcInfo.cbSize = sizeof(hcInfo);
     if (SystemParametersInfo(SPI_GETHIGHCONTRAST, sizeof(hcInfo), &hcInfo, FALSE))
         m_highContrastMode = (hcInfo.dwFlags & HCF_HIGHCONTRASTON);
-
-    if (m_hTheme)
-    {
-        ::CloseThemeData(m_hTheme);
-        m_hTheme = NULL;
-    }
-    if (m_hFallbackTheme)
-    {
-        ::CloseThemeData(m_hFallbackTheme);
-        m_hFallbackTheme = NULL;
-    }
 
     EnsureWindowTheme(FALSE);
 
@@ -184,11 +178,26 @@ LRESULT CTrayShowDesktopButton::OnWindowPosChanged(UINT uMsg, WPARAM wParam, LPA
     return 0;
 }
 
+VOID CTrayShowDesktopButton::CloseThemes()
+{
+    if (m_hTheme)
+    {
+        ::CloseThemeData(m_hTheme);
+        m_hTheme = NULL;
+    }
+    if (m_hFallbackTheme)
+    {
+        ::CloseThemeData(m_hFallbackTheme);
+        m_hFallbackTheme = NULL;
+    }
+}
+
 VOID CTrayShowDesktopButton::EnsureWindowTheme(BOOL setTheme)
 {
     if (setTheme)
         SetWindowTheme(m_hWnd, m_bHorizontal ? L"ShowDesktop" : L"VerticalShowDesktop", NULL);
 
+    CloseThemes();
     if (::IsWindow(m_hWndTaskbar))
     {
         m_hFallbackTheme = ::OpenThemeData(m_hWndTaskbar, L"Toolbar");
@@ -249,28 +258,68 @@ LRESULT CTrayShowDesktopButton::OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM l
 
 BOOL CTrayShowDesktopButton::PtInButton(LPPOINT ppt) const
 {
-    if (!ppt || !IsWindow())
-        return FALSE;
+    return ppt && IsWindow() && DwmDesktopButtonContains(m_hWnd, m_hWndTaskbar, *ppt);
+}
 
-    RECT rc;
-    GetWindowRect(&rc);
-    INT cxEdge = ::GetSystemMetrics(SM_CXEDGE), cyEdge = ::GetSystemMetrics(SM_CYEDGE);
-    ::InflateRect(&rc, max(cxEdge, 1), max(cyEdge, 1));
+VOID CTrayShowDesktopButton::SetPeek(BOOL Enable)
+{
+    if (Enable == m_Peeking)
+        return;
+    HWND dwm = ::FindWindowW(DWM_SETTINGS_CLASS, NULL);
+    if (Enable)
+    {
+        HWND desktop = GetShellWindow();
+        if (!dwm || !desktop || !::SetPropW(m_hWnd, DWM_PROP_PEEK_DESKTOP, desktop))
+            return;
+    }
+    else
+        ::RemovePropW(m_hWnd, DWM_PROP_PEEK_DESKTOP);
+    m_Peeking = Enable;
+    if (dwm && !::PostMessageW(dwm, DWM_SETTINGS_PEEK, (WPARAM)m_hWnd, 0) && Enable)
+    {
+        ::RemovePropW(m_hWnd, DWM_PROP_PEEK_DESKTOP);
+        m_Peeking = FALSE;
+    }
+}
 
-    return m_bHorizontal
-        ? (ppt->x > rc.left)
-        : (ppt->y > rc.top);
+VOID CTrayShowDesktopButton::EndHovering()
+{
+    SetPeek(FALSE);
+    if (!m_bHovering)
+        return;
+    m_bHovering = FALSE;
+    KillTimer(SHOW_DESKTOP_TIMER_ID);
+    Invalidate(TRUE);
+    if (m_hWndTaskbar)
+        ::PostMessage(m_hWndTaskbar, WM_NCPAINT, 0, 0);
+}
+
+LRESULT CTrayShowDesktopButton::OnCancel(UINT msg, WPARAM wp, LPARAM, BOOL &handled)
+{
+    if (msg != WM_SHOWWINDOW || !wp)
+    {
+        m_bPressed = FALSE;
+        EndHovering();
+        Invalidate(TRUE);
+    }
+    handled = FALSE;
+    return 0;
 }
 
 VOID CTrayShowDesktopButton::StartHovering()
 {
-    if (m_bHovering)
+    if (m_bHovering || m_bPressed || !IsWindowVisible())
         return;
 
+    m_HoverStart = GetTickCount();
+    m_HoverDelay = 400;
+    if (m_Style == DesktopSeven)
+        SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &m_HoverDelay, 0);
+    if (!SetTimer(SHOW_DESKTOP_TIMER_ID, m_Style == DesktopSeven ? 60 : SHOW_DESKTOP_TIMER_INTERVAL, NULL))
+        return;
     m_bHovering = TRUE;
     Invalidate(TRUE);
 
-    SetTimer(SHOW_DESKTOP_TIMER_ID, SHOW_DESKTOP_TIMER_INTERVAL, NULL);
 
     ::PostMessage(m_hWndTaskbar, WM_NCPAINT, 0, 0);
 }
@@ -287,32 +336,24 @@ LRESULT CTrayShowDesktopButton::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam,
         return 0;
 
     POINT pt;
-    ::GetCursorPos(&pt);
-    if (!PtInButton(&pt)) // The end of hovering?
-    {
-        m_bHovering = FALSE;
-        KillTimer(SHOW_DESKTOP_TIMER_ID);
-        Invalidate(TRUE);
-
-        ::PostMessage(m_hWndTaskbar, WM_NCPAINT, 0, 0);
-    }
+    if (!::GetCursorPos(&pt) || !PtInButton(&pt))
+        EndHovering();
+    else if (m_Style == DesktopSeven && !m_highContrastMode && !m_bPressed &&
+             GetTickCount() - m_HoverStart >= m_HoverDelay)
+        SetPeek(TRUE);
 
     return 0;
 }
 
 LRESULT CTrayShowDesktopButton::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
-    if (m_hTheme)
+    EndHovering();
+    CloseThemes();
+    if (m_icon)
     {
-        ::CloseThemeData(m_hTheme);
-        m_hTheme = NULL;
+        DestroyIcon(m_icon);
+        m_icon = NULL;
     }
-    if (m_hFallbackTheme)
-    {
-        ::CloseThemeData(m_hFallbackTheme);
-        m_hFallbackTheme = NULL;
-    }
-
     return 0;
 }
 
@@ -325,6 +366,34 @@ VOID CTrayShowDesktopButton::OnDraw(HDC hdc, LPRECT prc)
     if (m_bModern)
     {
         ::DrawThemeParentBackground(m_hWnd, hdc, prc);
+        if (m_Style == DesktopSeven)
+        {
+            RECT pane = *prc;
+            COLORREF material = RGB(96, 131, 166);
+            ShellGetTaskbarMaterial(&material);
+            HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+            SetDCBrushColor(hdc, ShellLiftColor(material, -61));
+            FrameRect(hdc, &pane, brush);
+            InflateRect(&pane, -1, -1);
+            SetDCBrushColor(hdc, ShellLiftColor(material, m_bHovering ? 116 : 73));
+            FrameRect(hdc, &pane, brush);
+            InflateRect(&pane, -1, -1);
+            SetDCBrushColor(hdc, ShellLiftColor(material, m_bPressed ? -16 : m_bHovering ? 58 : 26));
+            FillRect(hdc, &pane, brush);
+            pane.top = pane.top + (pane.bottom - pane.top) / 2;
+            SetDCBrushColor(hdc, ShellLiftColor(material, m_bPressed ? -29 : m_bHovering ? 36 : 5));
+            FillRect(hdc, &pane, brush);
+            return;
+        }
+        if (m_Style == DesktopMetro)
+        {
+            if (m_bHovering || m_bPressed)
+            {
+                SetDCBrushColor(hdc, m_bPressed ? RGB(48, 113, 163) : RGB(151, 208, 244));
+                FillRect(hdc, prc, (HBRUSH)GetStockObject(DC_BRUSH));
+            }
+            return;
+        }
         if (m_bHovering || m_bPressed)
         {
             INT x = prc->left + ShellScaleForDpi(6);

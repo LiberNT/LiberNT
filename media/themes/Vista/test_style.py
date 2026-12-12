@@ -67,16 +67,16 @@ class DesktopStyle(StylePackage):
         self.assertEqual(names, ["Normal Color"])
 
     def test_desktop(self):
-        names = {"vista": "Vista Aero", "vistabasic": "Vista Basic"}
+        names = {"vista": "Vista Aero", "vistabasic": "Vista Basic", "win7": "Windows 7"}
         key = style_key
-        glass = key == "vista"
+        glass = key in ("vista", "win7")
         buffer = ctypes.create_unicode_buffer(80)
         load = ctypes.WinDLL("user32").LoadStringW
         load.argtypes = [wintypes.HMODULE, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int]
         self.assertGreater(load(self.module, 5000, buffer, len(buffer)), 0)
         self.assertEqual(buffer.value, names[key])
         self.assertGreater(load(self.module, 5008, buffer, len(buffer)), 0)
-        self.assertEqual(buffer.value, "Aurora.png")
+        self.assertEqual(buffer.value, "Daybreak.png" if key == "win7" else "Aurora.png")
         for size in ("NORMALNORMAL", "LARGEFONTSNORMAL", "EXTRALARGENORMAL"):
             with self.subTest(size=size):
                 style = self.ini(size)
@@ -92,8 +92,27 @@ class DesktopStyle(StylePackage):
                     self.assertEqual(metrics.getint("SMCaptionBarHeight"), 17)
                 for role in ("Taskbar", "TaskbarLight"):
                     bar = style[role + "::Liquid"]
-                    self.assertEqual(bar["MinSize"], "0, 30")
-                    self.assertEqual(bar.getboolean("GlyphOnly"), False)
+                    self.assertEqual(bar["MinSize"], "0, 30" if key.startswith("vista") else "0, 40")
+                    self.assertEqual(bar.getboolean("GlyphOnly"), not key.startswith("vista"))
+                if key == "win7":
+                    liquid = style["StartMenu::Liquid"]
+                    with self.subTest(surface="places"):
+                        self.assertEqual(liquid["FillColor"], liquid["ColorizationColor"])
+                    with self.subTest(surface="bar"):
+                        bar = style["Taskbar::Liquid"]
+                        self.assertLess(bar.getint("Opacity"), 115)
+                        tint = tuple(map(int, bar["FillColor"].split()))
+                        self.assertEqual(bar["FillColor"], bar["ColorizationColor"])
+                        for vertical in (False, True):
+                            image = self.resource("VISTA_SEVENBAR" + ("VERTICAL" if vertical else "") + "_BMP", 2)
+                            offset, w, h = struct.unpack_from("<Iii", image)
+                            self.assertEqual((w, h), (40, 8) if vertical else (8, 40))
+                            stride = (3 * w + 3) & ~3
+                            for row in range(2, 40):
+                                x, y = (row, 3) if vertical else (3, row)
+                                start = offset + (h - y - 1) * stride + 3 * x
+                                rgb = image[start:start + 3][::-1]
+                                self.assertLessEqual(max(abs(c - k) for c, k in zip(rgb, tint)), 12)
                 for role in ("NonClient", "NonClientLight"):
                     material = style[role + "::Liquid"]
                     self.assertEqual(material.getint("Opacity") < 255, glass)
@@ -103,7 +122,7 @@ class DesktopStyle(StylePackage):
                     self.assertEqual(cap.getboolean("Composited"), glass)
                     self.assertEqual(cap["ContentAlignment"], "Left")
                     self.assertEqual(style[prefix + "Window.MaxCaption"].getboolean("Composited"),
-                                     False)
+                                     key == "win7")
                     if key == "vistabasic":
                         self.assertEqual(cap["ImageFile"], "Vista\\BasicCaption.bmp")
                     self.assertEqual(style[prefix+"Progress.Chunk"]["ImageFile"], "Vista\\Progress.bmp")

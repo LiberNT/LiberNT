@@ -256,4 +256,5 @@ BEGIN
     IDS_SM2_EMAIL "電子メール"
     IDS_SM2_INTERNET "インターネット"
     IDS_SM2_STARTSEARCH "検索の開始..."
+    IDS_SM2_PRINTERS "デバイスとプリンター"
 END

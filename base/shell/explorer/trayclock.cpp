@@ -72,6 +72,7 @@ class CTrayClockWnd :
     SIZE CurrentSize;
     BOOL m_bModern;
     BOOL m_bTimeOnly;
+    SHELL_DESKTOP_STYLE m_Style = DesktopDefault;
     BOOL m_bHot;
     BOOL m_bPressed;
     BOOL m_bTracking;
@@ -357,7 +358,7 @@ WORD CTrayClockWnd::GetMinimumSize(IN BOOL Horizontal, IN OUT PSIZE pSize)
     }
 
     if (m_bModern)
-        szMax.cx += 3 * TRAY_CLOCK_MODERN_PAD + TRAY_CLOCK_MODERN_BELL;
+        szMax.cx = ShellClockWidth(m_Style, szMax.cx, TRAY_CLOCK_MODERN_PAD, TRAY_CLOCK_MODERN_BELL);
     else
         szMax.cx += 2 * TRAY_CLOCK_WND_SPACING_X;
     szMax.cy += 2 * TRAY_CLOCK_WND_SPACING_Y;
@@ -703,16 +704,20 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
     ShellGetTrayPillRect(&rcClient, &rcPill);
     ShellDrawTrayPill(hdcMem, &rcPill, iState);
 
-    rcBell = rcPill;
-    rcBell.right = rcClient.right - TRAY_CLOCK_MODERN_PAD;
-    rcBell.left = rcBell.right - TRAY_CLOCK_MODERN_BELL;
-    ShellDrawTrayGlyph(hdcMem, &rcBell, TrayNotifications_GetUnread() ? IDI_FLU_BELLUNREAD : IDI_FLU_BELL);
+    xRight = rcClient.right - TRAY_CLOCK_MODERN_PAD;
+    if (m_Style == DesktopDefault)
+    {
+        rcBell = rcPill;
+        rcBell.right = xRight;
+        rcBell.left = rcBell.right - TRAY_CLOCK_MODERN_BELL;
+        ShellDrawTrayGlyph(hdcMem, &rcBell, TrayNotifications_GetUnread() ? IDI_FLU_BELLUNREAD : IDI_FLU_BELL);
+        xRight = rcBell.left - TRAY_CLOCK_MODERN_PAD;
+    }
 
     Lines[cLines++] = CLOCKWND_FORMAT_TIME;
     if (VisibleLines > 1)
         Lines[cLines++] = CLOCKWND_FORMAT_DATE;
 
-    xRight = rcBell.left - TRAY_CLOCK_MODERN_PAD;
     y = (rcClient.bottom - CurrentSize.cy) / 2;
     SetBkMode(hdcMem, TRANSPARENT);
     ::SetTextColor(hdcMem, textColor);
@@ -723,7 +728,9 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
 
         if (LineSizes[Line].cx == 0)
             continue;
-        TextOut(hdcMem, xRight - LineSizes[Line].cx, y, szLines[Line], wcslen(szLines[Line]));
+        int x = m_Style == DesktopDefault ? xRight - LineSizes[Line].cx :
+                (rcClient.right - LineSizes[Line].cx) / 2;
+        TextOut(hdcMem, x, y, szLines[Line], wcslen(szLines[Line]));
         y += LineSizes[Line].cy + GetLineSpacing();
     }
     SelectObject(hdcMem, hFontOld);
@@ -805,9 +812,11 @@ LRESULT CTrayClockWnd::OnGetMinimumSize(UINT uMsg, WPARAM wParam, LPARAM lParam,
     BOOL glyphOnly = TRUE;
     COLORREF material;
     BOOL timeOnly = bModern && ShellGetTaskbarMaterial(&material, NULL, &glyphOnly) && !glyphOnly;
+    SHELL_DESKTOP_STYLE style = bModern ? ShellDesktopStyle() : DesktopDefault;
     IsHorizontal = (wParam != 0);
-    if (bModern != m_bModern || timeOnly != m_bTimeOnly)
+    if (bModern != m_bModern || timeOnly != m_bTimeOnly || style != m_Style)
     {
+        m_Style = style;
         m_bModern = bModern;
         m_bTimeOnly = timeOnly;
         UpdateTooltip();
