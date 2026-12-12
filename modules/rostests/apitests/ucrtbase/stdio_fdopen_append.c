@@ -16,17 +16,20 @@
 
 #include "stdio_fdopen_testlib.h"
 
-static void SeedFile(const char *Path)
+static int SeedFile(const char *Path)
 {
     FILE *File = fopen(Path, "wb");
-    int CloseResult;
+    size_t Written = 0;
+    int CloseResult = -1;
+
     ok(File != NULL, "failed to seed %s\n", Path);
-    if (File)
-    {
-        ok(fwrite("abc", 1, 3, File) == 3, "failed to write seed data\n");
-        CloseResult = fclose(File);
-        ok(CloseResult == 0, "failed to close seed file\n");
-    }
+    if (!File)
+        return 0;
+    Written = fwrite("abc", 1, 3, File);
+    ok(Written == 3, "failed to write seed data\n");
+    CloseResult = fclose(File);
+    ok(CloseResult == 0, "failed to close seed file\n");
+    return Written == 3 && CloseResult == 0;
 }
 
 static void CheckFileBytes(const char *Path, const char *Expected)
@@ -62,7 +65,11 @@ static void CheckAppendWithoutFlag(const char *Label, int Wide)
         ok(0, "%s failed to reserve a unique fdopen fixture\n", Label);
         return;
     }
-    SeedFile(Path);
+    if (!SeedFile(Path))
+    {
+        RemoveFdopenFixture(Path);
+        return;
+    }
 
     errno = 0;
     Fd = _open(Path, _O_RDWR | _O_BINARY);
@@ -105,7 +112,8 @@ static void CheckAppendWithoutFlag(const char *Label, int Wide)
     CloseResult = fclose(Stream);
     ok(CloseResult == 0, "%s close failed\n", Label);
 
-    CheckFileBytes(Path, "dbc");
+    if (CloseResult == 0)
+        CheckFileBytes(Path, "dbc");
     RemoveFdopenFixture(Path);
 }
 

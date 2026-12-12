@@ -81,7 +81,8 @@ static void CheckTranslation(const char *Label, int OpenBinary, const char *Mode
     CloseResult = fclose(Stream);
     ok(CloseResult == 0, "%s close failed\n", Label);
 
-    CheckFileBytes(Path, Expected, ExpectedLength);
+    if (CloseResult == 0)
+        CheckFileBytes(Path, Expected, ExpectedLength);
     RemoveFdopenFixture(Path);
 }
 

@@ -121,8 +121,15 @@ START_TEST(stdio_fdopen)
 
     errno = 0;
     Stream = _fdopen(-1, "rb");
+    Result = errno;
     ok(Stream == NULL, "_fdopen accepted an invalid descriptor\n");
-    ok(errno == EBADF, "invalid descriptor errno was %d\n", errno);
+    if (Stream != NULL)
+    {
+        int CloseResult = fclose(Stream);
+
+        ok(CloseResult == 0, "invalid descriptor unexpected stream close failed\n");
+    }
+    ok(Result == EBADF, "invalid descriptor errno was %d\n", Result);
     ok(InvalidCalls == 2, "invalid descriptor handler count was %u\n", InvalidCalls);
 
     Fd = OpenTestFile(Path);
