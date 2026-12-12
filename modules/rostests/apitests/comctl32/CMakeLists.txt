@@ -40,6 +40,7 @@ list(APPEND SOURCE
     toolbar.c
     ToolbarExtras.c
     ToolbarLayout.c
+    ToolbarTheme.c
     tooltip.c)
 
 add_executable(comctl32_apitest

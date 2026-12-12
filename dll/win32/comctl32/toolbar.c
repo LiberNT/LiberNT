@@ -712,7 +712,17 @@ TOOLBAR_DrawString (const TOOLBAR_INFO *infoPtr, RECT *rcText, LPCWSTR lpText,
             else if (state & CDIS_HOT)
                 stateId = TS_HOT;
 
-            DrawThemeText(infoPtr->hTheme, hdc, TP_BUTTON, stateId, lpText, -1, TOOLBAR_GetButtonDTFlags(infoPtr, btnPtr), textFlags2, rcText);
+            if (dwItemCDFlag & TBCDRF_USECDCOLORS)
+            {
+                DTTOPTS opts = { sizeof(opts), DTT_TEXTCOLOR };
+                opts.crText = (state & CDIS_HOT) && (dwItemCDFlag & TBCDRF_HILITEHOTTRACK) ?
+                              tbcd->clrTextHighlight : tbcd->clrText;
+                DrawThemeTextEx(infoPtr->hTheme, hdc, TP_BUTTON, stateId, lpText, -1,
+                                TOOLBAR_GetButtonDTFlags(infoPtr, btnPtr), rcText, &opts);
+            }
+            else
+                DrawThemeText(infoPtr->hTheme, hdc, TP_BUTTON, stateId, lpText, -1,
+                              TOOLBAR_GetButtonDTFlags(infoPtr, btnPtr), textFlags2, rcText);
             SelectObject(hdc, hOldFont);
             return;
         }
@@ -1205,7 +1215,9 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc, 
         InflateRect(&rcText, -GetSystemMetrics(SM_CXEDGE), 0);
         if (dwStyle & TBSTYLE_LIST)
         {
-            rcText.left += infoPtr->nBitmapWidth + infoPtr->iListGap + 2;
+            rcText.left += 2;
+            if (btnPtr->iBitmap != I_IMAGENONE)
+                rcText.left += infoPtr->nBitmapWidth + infoPtr->iListGap;
         }
         else
         {
@@ -5888,7 +5900,7 @@ TOOLBAR_Create (HWND hwnd, const CREATESTRUCTW *lpcs)
     infoPtr->hFont = infoPtr->hDefaultFont = CreateFontIndirectW (&logFont);
 
 #if __WINE_COMCTL32_VERSION == 6
-    infoPtr->hTheme = OpenThemeDataForDpi (NULL, L"Toolbar", GetDpiForWindow (hwnd));
+    infoPtr->hTheme = OpenThemeDataForDpi (hwnd, L"Toolbar", GetDpiForWindow (hwnd));
 #endif
 
     TOOLBAR_CheckStyle (infoPtr);
@@ -7202,7 +7214,7 @@ static LRESULT theme_changed (TOOLBAR_INFO *infoPtr)
 {
 #if __WINE_COMCTL32_VERSION == 6
     CloseThemeData (infoPtr->hTheme);
-    infoPtr->hTheme = OpenThemeDataForDpi (NULL, L"Toolbar", GetDpiForWindow (infoPtr->hwndSelf));
+    infoPtr->hTheme = OpenThemeDataForDpi (infoPtr->hwndSelf, L"Toolbar", GetDpiForWindow (infoPtr->hwndSelf));
     InvalidateRect (infoPtr->hwndSelf, NULL, TRUE);
     return 0;
 #else

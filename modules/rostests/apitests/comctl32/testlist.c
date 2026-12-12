@@ -46,6 +46,7 @@ extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
 extern void func_ToolbarLayout(void);
+extern void func_ToolbarTheme(void);
 extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
@@ -95,6 +96,7 @@ const struct test winetest_testlist[] =
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },
     { "ToolbarLayout", func_ToolbarLayout },
+    { "ToolbarTheme", func_ToolbarTheme },
     { "tooltipv6", func_tooltipv6 },
     { 0, 0 }
 };
