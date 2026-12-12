@@ -28,6 +28,7 @@
 #include <commctrl.h>
 #include <oleacc.h>
 #include <servprov.h>
+#include "../comctl32/v6util.h"
 
 #define DEFINE_EXPECT(func) \
     static BOOL expect_ ## func = FALSE, called_ ## func = FALSE
@@ -2032,6 +2033,930 @@ static void test_WindowFromAccessibleObject(void)
     ok(Accessible_child.ref == 1, "Accessible.ref = %ld\n", Accessible_child.ref);
 }
 
+static void check_std_proxy_role(IAccessible *accessible, LONG expected)
+{
+    VARIANT self, role;
+    HRESULT hr;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    VariantInit(&role);
+    hr = IAccessible_get_accRole(accessible, self, &role);
+    ok(hr == S_OK && V_VT(&role) == VT_I4 && V_I4(&role) == expected,
+            "get_accRole returned %#lx, type %u, role %ld, expected %ld\n", hr, V_VT(&role), V_I4(&role), expected);
+    VariantClear(&role);
+}
+
+static void check_std_proxy_value(IAccessible *accessible, HRESULT expected_status, const WCHAR *expected)
+{
+    VARIANT self;
+    BSTR value = NULL;
+    HRESULT hr;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accValue(accessible, self, &value);
+    ok(hr == expected_status, "get_accValue returned %#lx, expected %#lx\n", hr, expected_status);
+    if (expected)
+        ok(value && !lstrcmpW(value, expected), "get_accValue returned %s\n", wine_dbgstr_w(value));
+    else
+        ok(!value, "get_accValue unexpectedly returned %p\n", value);
+    SysFreeString(value);
+}
+
+static void test_std_accessible_proxy(void)
+{
+    static const struct
+    {
+        const WCHAR *class_name;
+        LONG style;
+        LONG role;
+    }
+    cases[] =
+    {
+        { L"Button", BS_PUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON },
+        { L"Button", BS_AUTOCHECKBOX, ROLE_SYSTEM_CHECKBUTTON },
+        { L"Button", BS_AUTO3STATE, ROLE_SYSTEM_CHECKBUTTON },
+        { L"Button", BS_AUTORADIOBUTTON, ROLE_SYSTEM_RADIOBUTTON },
+        { L"Button", BS_GROUPBOX, ROLE_SYSTEM_GROUPING },
+        { L"Button", BS_SPLITBUTTON, ROLE_SYSTEM_SPLITBUTTON },
+        { L"Button", BS_COMMANDLINK, ROLE_SYSTEM_PUSHBUTTON },
+        { L"Static", SS_LEFT, ROLE_SYSTEM_STATICTEXT },
+        { L"Static", SS_SIMPLE, ROLE_SYSTEM_STATICTEXT },
+        { L"Static", SS_LEFTNOWORDWRAP, ROLE_SYSTEM_STATICTEXT },
+        { L"Static", SS_ICON, ROLE_SYSTEM_GRAPHIC },
+        { L"Static", SS_BITMAP, ROLE_SYSTEM_GRAPHIC },
+        { L"Static", SS_ETCHEDFRAME, ROLE_SYSTEM_GRAPHIC },
+    };
+    IAccessible *accessible, *sentinel = (void *)0xdeadbeef;
+    WNDCLASSW wc = { 0 };
+    HWND custom, edit;
+    HRESULT hr;
+    unsigned int i;
+
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"StdAccessibleProxyTest";
+    RegisterClassW(&wc);
+    custom = CreateWindowW(wc.lpszClassName, L"Proxy text", WS_POPUP | WS_VISIBLE,
+                           40, 40, 180, 50, NULL, NULL, wc.hInstance, NULL);
+    ok(custom != NULL, "Creating a custom control failed\n");
+    if (!custom)
+        goto done;
+
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyW(custom, L"Edit", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating the Unicode Edit proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+        check_std_proxy_value(accessible, S_OK, L"Proxy text");
+        IAccessible_Release(accessible);
+    }
+
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyA(custom, "eDiT", OBJID_WINDOW, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating the ANSI Edit proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+        check_std_proxy_value(accessible, S_OK, L"Proxy text");
+        IAccessible_Release(accessible);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        SetWindowLongW(custom, GWL_STYLE, WS_POPUP | WS_VISIBLE | cases[i].style);
+        accessible = NULL;
+        hr = CreateStdAccessibleProxyW(custom, cases[i].class_name, OBJID_CLIENT, &IID_IAccessible,
+                                       (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating proxy %u returned %#lx, %p\n", i, hr, accessible);
+        if (accessible)
+        {
+            check_std_proxy_role(accessible, cases[i].role);
+            check_std_proxy_value(accessible, S_FALSE, NULL);
+            IAccessible_Release(accessible);
+        }
+    }
+
+    SetWindowLongW(custom, GWL_STYLE, WS_POPUP | WS_VISIBLE | BS_CHECKBOX);
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyW(custom, L"Button", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating the style-change proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_CHECKBUTTON);
+        SetWindowLongW(custom, GWL_STYLE, WS_POPUP | WS_VISIBLE | BS_RADIOBUTTON);
+        check_std_proxy_role(accessible, ROLE_SYSTEM_RADIOBUTTON);
+        IAccessible_Release(accessible);
+    }
+
+    hr = CreateStdAccessibleProxyW(custom, L"Edit", OBJID_CLIENT, &IID_IAccessible, NULL);
+    ok(hr == E_INVALIDARG, "A null output returned %#lx\n", hr);
+    accessible = sentinel;
+    hr = CreateStdAccessibleProxyW(custom, NULL, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == E_INVALIDARG && accessible == sentinel, "A null class returned %#lx, %p\n", hr, accessible);
+    accessible = sentinel;
+    hr = CreateStdAccessibleProxyA(custom, "ProxyTestUnknown", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == E_FAIL && !accessible, "An unknown class returned %#lx, %p\n", hr, accessible);
+    accessible = sentinel;
+    hr = CreateStdAccessibleProxyW(custom, L"Edit", OBJID_CLIENT, &IID_IStream, (void **)&accessible);
+    ok(hr == E_NOINTERFACE && !accessible, "An unsupported interface returned %#lx, %p\n", hr, accessible);
+
+    accessible = NULL;
+    hr = CreateStdAccessibleProxyW(NULL, L"Edit", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible, "Creating an unbound Edit proxy returned %#lx, %p\n", hr, accessible);
+    if (accessible)
+    {
+        check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+        check_std_proxy_value(accessible, HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), NULL);
+        IAccessible_Release(accessible);
+    }
+
+    edit = CreateWindowW(L"Edit", L"Example", WS_POPUP | WS_VISIBLE | ES_PASSWORD, 40, 100, 180, 50,
+                         NULL, NULL, wc.hInstance, NULL);
+    ok(edit != NULL, "Creating the password-style Edit control failed\n");
+    if (edit)
+    {
+        accessible = NULL;
+        hr = CreateStdAccessibleObject(edit, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating the existing Edit object returned %#lx, %p\n", hr, accessible);
+        if (accessible)
+        {
+            check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+            check_std_proxy_value(accessible, E_ACCESSDENIED, NULL);
+            IAccessible_Release(accessible);
+        }
+        accessible = NULL;
+        hr = CreateStdAccessibleProxyW(edit, L"Edit", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating the password-style Edit proxy returned %#lx, %p\n", hr, accessible);
+        if (accessible)
+        {
+            check_std_proxy_role(accessible, ROLE_SYSTEM_TEXT);
+            check_std_proxy_value(accessible, E_ACCESSDENIED, NULL);
+            IAccessible_Release(accessible);
+        }
+        DestroyWindow(edit);
+    }
+    DestroyWindow(custom);
+
+done:
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
+static void check_control_state(IAccessible *accessible, LONG expected)
+{
+    VARIANT self, state;
+    HRESULT hr;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    VariantInit(&state);
+    hr = IAccessible_get_accState(accessible, self, &state);
+    ok(hr == S_OK && V_VT(&state) == VT_I4, "Getting the control state returned %#lx, type %u\n", hr, V_VT(&state));
+    if (V_VT(&state) == VT_I4)
+        ok((V_I4(&state) & ~(STATE_SYSTEM_FOCUSED | STATE_SYSTEM_HOTTRACKED)) == expected,
+                "Control state is %#lx, expected %#lx apart from focus and hot tracking\n", V_I4(&state), expected);
+    VariantClear(&state);
+}
+
+static void test_standard_control_states(void)
+{
+    static const struct
+    {
+        const WCHAR *class;
+        DWORD style;
+        LONG role;
+        LONG state;
+        LONG checked;
+        LONG mixed;
+        BOOL button;
+    } controls[] =
+    {
+        { L"Button", BS_PUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON, 0, 0, 0, TRUE },
+        { L"Button", BS_DEFPUSHBUTTON, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_DEFAULT, 0, 0, TRUE },
+        { L"Button", BS_CHECKBOX, ROLE_SYSTEM_CHECKBUTTON, 0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_CHECKED, TRUE },
+        { L"Button", BS_AUTO3STATE, ROLE_SYSTEM_CHECKBUTTON, 0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_MIXED, TRUE },
+        { L"Button", BS_AUTORADIOBUTTON, ROLE_SYSTEM_RADIOBUTTON, 0, STATE_SYSTEM_CHECKED, STATE_SYSTEM_CHECKED, TRUE },
+        { L"Button", BS_GROUPBOX, ROLE_SYSTEM_GROUPING, 0, 0, 0, TRUE },
+        { L"Button", BS_DEFSPLITBUTTON, ROLE_SYSTEM_SPLITBUTTON, STATE_SYSTEM_HASPOPUP, 0, 0, TRUE },
+        { L"Button", BS_DEFCOMMANDLINK, ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_DEFAULT, 0, 0, TRUE },
+        { L"Static", SS_LEFT, ROLE_SYSTEM_STATICTEXT, STATE_SYSTEM_READONLY, 0, 0, FALSE },
+        { L"Static", SS_BITMAP, ROLE_SYSTEM_GRAPHIC, STATE_SYSTEM_READONLY, 0, 0, FALSE }
+    };
+    unsigned int i, j;
+    HWND parent, hwnd;
+    IAccessible *accessible[3];
+    LONG state;
+    HRESULT hr;
+
+    parent = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"Accessible controls", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 100, 400, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(parent != NULL, "Creating the test window failed\n");
+    if (!parent)
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(controls); i++)
+    {
+        winetest_push_context("control %u", i);
+        hwnd = CreateWindowW(controls[i].class, L"Sample label", WS_CHILD | WS_VISIBLE | controls[i].style,
+                4, 4, 220, 48, parent, NULL, GetModuleHandleW(NULL), NULL);
+        ok(hwnd != NULL, "Creating the control window failed\n");
+        if (!hwnd)
+        {
+            winetest_pop_context();
+            continue;
+        }
+
+        memset(accessible, 0, sizeof(accessible));
+        hr = CreateStdAccessibleObject(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible[0]);
+        ok(hr == S_OK && accessible[0], "CreateStdAccessibleObject returned %#lx\n", hr);
+        hr = CreateStdAccessibleProxyW(hwnd, controls[i].class, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible[1]);
+        ok(hr == S_OK && accessible[1], "CreateStdAccessibleProxyW returned %#lx\n", hr);
+        hr = AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible[2]);
+        ok(hr == S_OK && accessible[2], "AccessibleObjectFromWindow returned %#lx\n", hr);
+
+        for (j = 0; j < ARRAY_SIZE(accessible); j++)
+        {
+            if (!accessible[j])
+                continue;
+
+            winetest_push_context("constructor %u", j);
+            check_std_proxy_role(accessible[j], controls[i].role);
+            state = controls[i].state;
+            if (controls[i].button)
+                state |= STATE_SYSTEM_FOCUSABLE;
+            check_control_state(accessible[j], state);
+
+            if (controls[i].button)
+            {
+                SendMessageW(hwnd, BM_SETCHECK, BST_CHECKED, 0);
+                check_control_state(accessible[j], state | controls[i].checked);
+                SendMessageW(hwnd, BM_SETCHECK, BST_INDETERMINATE, 0);
+                check_control_state(accessible[j], state | controls[i].mixed);
+                SendMessageW(hwnd, BM_SETCHECK, BST_UNCHECKED, 0);
+                SendMessageW(hwnd, BM_SETSTATE, TRUE, 0);
+                check_control_state(accessible[j], state | STATE_SYSTEM_PRESSED);
+                SendMessageW(hwnd, BM_SETSTATE, FALSE, 0);
+            }
+
+            EnableWindow(hwnd, FALSE);
+            check_control_state(accessible[j], state | (controls[i].button ? STATE_SYSTEM_UNAVAILABLE : 0));
+            EnableWindow(hwnd, TRUE);
+            ShowWindow(hwnd, SW_HIDE);
+            check_control_state(accessible[j], state | STATE_SYSTEM_INVISIBLE);
+            ShowWindow(hwnd, SW_SHOWNA);
+
+            IAccessible_Release(accessible[j]);
+            winetest_pop_context();
+        }
+
+        DestroyWindow(hwnd);
+        winetest_pop_context();
+    }
+    DestroyWindow(parent);
+}
+
+static HWND action_button;
+static unsigned int action_notifications;
+
+static LRESULT WINAPI action_parent_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_COMMAND && (HWND)lparam == action_button && HIWORD(wparam) == BN_CLICKED)
+        action_notifications++;
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static void test_button_default_actions(void)
+{
+    static const struct
+    {
+        DWORD style;
+        int check;
+        const WCHAR *action;
+        BOOL changes_check;
+        BOOL named;
+    } tests[] =
+    {
+        { BS_PUSHBUTTON, BST_UNCHECKED, L"Press", FALSE, FALSE },
+        { BS_DEFPUSHBUTTON, BST_UNCHECKED, L"Press", FALSE, TRUE },
+        { BS_AUTOCHECKBOX, BST_UNCHECKED, L"Check", TRUE, FALSE },
+        { BS_AUTOCHECKBOX, BST_CHECKED, L"Uncheck", TRUE, TRUE },
+        { BS_AUTO3STATE, BST_CHECKED, L"Toggle", TRUE, FALSE },
+        { BS_AUTO3STATE, BST_INDETERMINATE, L"Uncheck", TRUE, TRUE },
+        { BS_RADIOBUTTON, BST_CHECKED, L"Check", FALSE, FALSE },
+        { BS_DEFSPLITBUTTON, BST_UNCHECKED, L"Press", FALSE, TRUE },
+    };
+    IAccessible *accessible;
+    HWND parent;
+    WNDCLASSW wc = {0};
+    BSTR action;
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    unsigned int i, attempts;
+    VARIANT self;
+    MSG msg;
+    HRESULT hr;
+
+    wc.lpfnWndProc = action_parent_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"OleaccDefaultActionTest";
+    ok(RegisterClassW(&wc) != 0, "Registering the action test window class failed\n");
+    parent = CreateWindowW(wc.lpszClassName, L"Action controls", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 40, 400, 250, NULL, NULL, wc.hInstance, NULL);
+    ok(parent != NULL, "Creating the action test window failed\n");
+    if (!parent)
+        goto done;
+
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("default action %u", i);
+        action_button = CreateWindowW(L"Button", L"Example", WS_CHILD | WS_VISIBLE | tests[i].style,
+                4, 4, 180, 45, parent, NULL, wc.hInstance, NULL);
+        ok(action_button != NULL, "Creating the button failed\n");
+        if (action_button)
+        {
+            SendMessageW(action_button, BM_SETCHECK, tests[i].check, 0);
+            accessible = NULL;
+            if (tests[i].named)
+                hr = CreateStdAccessibleProxyW(action_button, L"Button", OBJID_CLIENT, &IID_IAccessible,
+                        (void **)&accessible);
+            else
+                hr = CreateStdAccessibleObject(action_button, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+            ok(hr == S_OK && accessible, "Creating the button accessible object returned %#lx\n", hr);
+            if (accessible)
+            {
+                action = NULL;
+                hr = IAccessible_get_accDefaultAction(accessible, self, &action);
+                ok(hr == S_OK && action && SysStringLen(action), "Getting the default action returned %#lx\n", hr);
+                if (action && english)
+                    ok(!lstrcmpW(action, tests[i].action), "Got action %S, expected %S\n", action, tests[i].action);
+                SysFreeString(action);
+
+                action_notifications = 0;
+                hr = IAccessible_accDoDefaultAction(accessible, self);
+                ok(hr == S_OK, "Invoking the default action returned %#lx\n", hr);
+                ok(!action_notifications, "The click was handled before the action returned\n");
+                for (attempts = 0; attempts < 100 && !action_notifications && SUCCEEDED(hr); attempts++)
+                {
+                    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                        DispatchMessageW(&msg);
+                    if (!action_notifications)
+                        Sleep(5);
+                }
+                ok(action_notifications == 1, "Got %u click notifications\n", action_notifications);
+                ok((SendMessageW(action_button, BM_GETCHECK, 0, 0) != tests[i].check) == tests[i].changes_check,
+                        "The check state changed unexpectedly\n");
+                if (tests[i].style == BS_PUSHBUTTON)
+                {
+                    EnableWindow(action_button, FALSE);
+                    action = (BSTR)0xdeadbeef;
+                    hr = IAccessible_get_accDefaultAction(accessible, self, &action);
+                    ok(hr == S_FALSE && !action, "Getting a disabled button's action returned %#lx, %p\n", hr, action);
+                }
+                IAccessible_Release(accessible);
+            }
+            DestroyWindow(action_button);
+            action_button = NULL;
+        }
+        winetest_pop_context();
+    }
+    DestroyWindow(parent);
+done:
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
+static void test_split_button_enum(IAccessible *accessible)
+{
+    IEnumVARIANT *enumerator = NULL, *clone = NULL;
+    VARIANT values[2];
+    ULONG fetched;
+    HRESULT hr;
+
+    hr = IAccessible_QueryInterface(accessible, &IID_IEnumVARIANT, (void **)&enumerator);
+    ok(hr == S_OK && enumerator, "Querying the enumerator returned %#lx\n", hr);
+    if (!enumerator)
+        return;
+
+    hr = IEnumVARIANT_Reset(enumerator);
+    ok(hr == S_OK, "Reset returned %#lx\n", hr);
+    hr = IEnumVARIANT_Clone(enumerator, &clone);
+    ok(hr == S_OK && clone, "Clone returned %#lx, %p\n", hr, clone);
+
+    VariantInit(&values[0]);
+    VariantInit(&values[1]);
+    fetched = 0;
+    hr = IEnumVARIANT_Next(enumerator, ARRAY_SIZE(values), values, &fetched);
+    ok(hr == S_OK && fetched == 1 && V_VT(&values[0]) == VT_I4 && V_I4(&values[0]) == 1,
+            "Fetching dropdown returned %#lx, count %lu, type %u\n", hr, fetched, V_VT(&values[0]));
+    VariantClear(&values[0]);
+    VariantClear(&values[1]);
+    fetched = 2;
+    hr = IEnumVARIANT_Next(enumerator, 1, values, &fetched);
+    ok(hr == S_FALSE && !fetched, "Fetching past dropdown returned %#lx, count %lu\n", hr, fetched);
+    VariantClear(&values[0]);
+
+    if (clone)
+    {
+        fetched = 0;
+        hr = IEnumVARIANT_Next(clone, 1, values, &fetched);
+        ok(hr == S_OK && fetched == 1 && V_VT(&values[0]) == VT_I4 && V_I4(&values[0]) == 1,
+                "Fetching from clone returned %#lx, count %lu\n", hr, fetched);
+        VariantClear(&values[0]);
+        IEnumVARIANT_Release(clone);
+    }
+
+    IEnumVARIANT_Reset(enumerator);
+    hr = IEnumVARIANT_Skip(enumerator, 1);
+    ok(hr == S_OK, "Skipping one returned %#lx\n", hr);
+    fetched = 2;
+    hr = IEnumVARIANT_Next(enumerator, 1, values, &fetched);
+    ok(hr == S_FALSE && !fetched, "Fetching after Skip returned %#lx, count %lu\n", hr, fetched);
+    VariantClear(&values[0]);
+    IEnumVARIANT_Reset(enumerator);
+    hr = IEnumVARIANT_Skip(enumerator, 2);
+    ok(hr == S_FALSE, "Skipping two returned %#lx\n", hr);
+
+    IEnumVARIANT_Release(enumerator);
+}
+
+static void test_split_button_metadata(IAccessible *accessible, HWND hwnd, VARIANT child)
+{
+    typedef HRESULT (WINAPI *string_getter)(IAccessible *, VARIANT, BSTR *);
+    const string_getter getters[] =
+    {
+        accessible->lpVtbl->get_accName,
+        accessible->lpVtbl->get_accValue,
+        accessible->lpVtbl->get_accDescription,
+        accessible->lpVtbl->get_accHelp,
+        accessible->lpVtbl->get_accKeyboardShortcut,
+    };
+    VARIANT value;
+    BUTTON_SPLITINFO info = {BCSIF_SIZE};
+    LONG left, top, width, height;
+    unsigned int i;
+    HRESULT hr;
+    BSTR text;
+
+    for (i = 0; i < ARRAY_SIZE(getters); i++)
+    {
+        text = NULL;
+        hr = getters[i](accessible, child, &text);
+        ok(hr == S_FALSE && !text, "Dropdown property %u returned %#lx, %p\n", i, hr, text);
+        SysFreeString(text);
+    }
+
+    for (i = NAVDIR_FIRSTCHILD; i <= NAVDIR_LASTCHILD; i++)
+    {
+        VariantInit(&value);
+        V_I4(&child) = 1;
+        hr = IAccessible_accNavigate(accessible, i, child, &value);
+        ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY,
+                "Navigating %u from the child returned %#lx, type %u\n", i, hr, V_VT(&value));
+        VariantClear(&value);
+        V_I4(&child) = CHILDID_SELF;
+        hr = IAccessible_accNavigate(accessible, i, child, &value);
+        ok(hr == S_FALSE && V_VT(&value) == VT_EMPTY,
+                "Navigating %u from the button returned %#lx, type %u\n", i, hr, V_VT(&value));
+        VariantClear(&value);
+    }
+
+    V_I4(&child) = 1;
+    if (!SendMessageW(hwnd, BCM_GETSPLITINFO, 0, (LPARAM)&info))
+    {
+        left = top = width = height = -1;
+        hr = IAccessible_accLocation(accessible, &left, &top, &width, &height, child);
+        ok(hr == E_FAIL && !left && !top && !width && !height,
+                "Getting unsupported bounds returned %#lx, %ld, %ld, %ld, %ld\n", hr, left, top, width, height);
+    }
+}
+
+static void test_split_button_children(void)
+{
+    static const DWORD styles[] = {BS_SPLITBUTTON, BS_DEFSPLITBUTTON, BS_PUSHBUTTON};
+    unsigned int i, named;
+    HWND button;
+
+    for (i = 0; i < ARRAY_SIZE(styles); i++)
+    {
+        BOOL split = styles[i] != BS_PUSHBUTTON;
+
+        button = CreateWindowW(L"Button", L"Split", WS_POPUP | styles[i],
+                20, 40, 180, 45, NULL, NULL, GetModuleHandleW(NULL), NULL);
+        ok(button != NULL, "Could not create button style %#lx\n", styles[i]);
+        if (!button)
+            continue;
+
+        for (named = 0; named < 2; named++)
+        {
+            IAccessible *accessible = NULL;
+            IDispatch *dispatch = NULL;
+            VARIANT child, children[2], value;
+            LONG count = -1;
+            HRESULT hr;
+
+            winetest_push_context("button style %#lx, named %u", styles[i], named);
+            if (named)
+                hr = CreateStdAccessibleProxyW(button, L"Button", OBJID_CLIENT, &IID_IAccessible,
+                        (void **)&accessible);
+            else
+                hr = CreateStdAccessibleObject(button, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+            ok(hr == S_OK && accessible, "Creating the accessible object returned %#lx\n", hr);
+            if (!accessible)
+            {
+                winetest_pop_context();
+                continue;
+            }
+
+            hr = IAccessible_get_accChildCount(accessible, &count);
+            ok(hr == S_OK && count == split, "Child count returned %#lx, %ld\n", hr, count);
+            V_VT(&child) = VT_I4;
+            V_I4(&child) = 1;
+            hr = IAccessible_get_accChild(accessible, child, &dispatch);
+            ok(hr == (split ? S_FALSE : E_INVALIDARG) && !dispatch, "Child object returned %#lx, %p\n", hr, dispatch);
+            if (dispatch)
+                IDispatch_Release(dispatch);
+
+            VariantInit(&value);
+            hr = IAccessible_get_accRole(accessible, child, &value);
+            if (split)
+                ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ROLE_SYSTEM_BUTTONDROPDOWN,
+                        "Dropdown role returned %#lx, type %u, value %#lx\n", hr, V_VT(&value), V_I4(&value));
+            else
+                ok(hr == E_INVALIDARG && V_VT(&value) == VT_EMPTY, "Push button child role returned %#lx, type %u\n",
+                        hr, V_VT(&value));
+            VariantClear(&value);
+
+            if (split)
+            {
+                hr = IAccessible_get_accState(accessible, child, &value);
+                ok(hr == S_OK && V_VT(&value) == VT_I4 && !(V_I4(&value) & ~STATE_SYSTEM_HOTTRACKED),
+                        "Dropdown state returned %#lx, type %u, value %#lx\n", hr, V_VT(&value), V_I4(&value));
+                VariantClear(&value);
+
+                hr = AccessibleChildren(accessible, 0, ARRAY_SIZE(children), children, &count);
+                ok(hr == S_FALSE && count == 1, "AccessibleChildren returned %#lx, %ld\n", hr, count);
+                ok(V_VT(&children[0]) == VT_I4 && V_I4(&children[0]) == 1 && V_VT(&children[1]) == VT_EMPTY,
+                        "Unexpected accessible children types %u, %u\n", V_VT(&children[0]), V_VT(&children[1]));
+                VariantClear(&children[0]);
+                VariantClear(&children[1]);
+
+                test_split_button_enum(accessible);
+                test_split_button_metadata(accessible, button, child);
+            }
+
+            IAccessible_Release(accessible);
+            winetest_pop_context();
+        }
+        DestroyWindow(button);
+    }
+}
+
+static unsigned int dropdown_notifications;
+
+static LRESULT WINAPI dropdown_parent_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_NOTIFY && ((NMHDR *)lparam)->code == BCN_DROPDOWN)
+        dropdown_notifications++;
+    if (msg == WM_COMMAND && HIWORD(wparam) == BN_CLICKED)
+        action_notifications++;
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static void test_split_dropdown_action(IAccessible *accessible, HWND parent, HWND button)
+{
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    unsigned int mode;
+    VARIANT child;
+    BSTR label;
+    HRESULT hr;
+    MSG msg;
+    BOOL reached_marker;
+
+    V_VT(&child) = VT_I4;
+    V_I4(&child) = 1;
+    for (mode = 0; mode < 3; mode++)
+    {
+        winetest_push_context("dropdown default action state %u", mode);
+        EnableWindow(button, mode != 1);
+        ShowWindow(button, mode == 2 ? SW_HIDE : SW_SHOWNA);
+
+        label = NULL;
+        hr = IAccessible_get_accDefaultAction(accessible, child, &label);
+        ok(hr == S_OK && label && SysStringLen(label), "Getting the dropdown action returned %#lx, %p\n", hr, label);
+        if (label && english)
+            ok(!lstrcmpW(label, L"Open"), "Unexpected dropdown action %S\n", label);
+        SysFreeString(label);
+
+        dropdown_notifications = action_notifications = 0;
+        hr = IAccessible_accDoDefaultAction(accessible, child);
+        ok(hr == S_OK, "Invoking the dropdown returned %#lx\n", hr);
+        ok(!dropdown_notifications && !action_notifications, "Dropdown notification arrived before the call returned\n");
+
+        reached_marker = FALSE;
+        ok(PostMessageW(parent, WM_APP, 0, 0), "Could not post the queue marker\n");
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            if (msg.hwnd == parent && msg.message == WM_APP)
+            {
+                reached_marker = TRUE;
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+        ok(reached_marker, "The queue marker was not dispatched\n");
+        ok(dropdown_notifications == 1 && !action_notifications, "Got %u dropdown and %u click notifications\n",
+                dropdown_notifications, action_notifications);
+        winetest_pop_context();
+    }
+    EnableWindow(button, TRUE);
+    ShowWindow(button, SW_SHOWNA);
+}
+
+static void test_split_button_bounds(void)
+{
+    static const UINT split_styles[] = {BCSS_STRETCH, BCSS_STRETCH | BCSS_ALIGNLEFT, BCSS_NOSPLIT};
+    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_STANDARD_CLASSES};
+    BOOL (WINAPI *init_controls)(const INITCOMMONCONTROLSEX *);
+    char original_dir[MAX_PATH], temp_dir[MAX_PATH];
+    HWND parent, button;
+    WNDCLASSW wc = {0};
+    HANDLE context;
+    ULONG_PTR cookie;
+    HMODULE library;
+    unsigned int i, named;
+    BOOL active;
+
+    if (!GetCurrentDirectoryA(ARRAY_SIZE(original_dir), original_dir) ||
+            !GetTempPathA(ARRAY_SIZE(temp_dir), temp_dir) || !SetCurrentDirectoryA(temp_dir))
+    {
+        skip("Could not select a writable directory for Common Controls activation\n");
+        return;
+    }
+
+    active = load_v6_module(&cookie, &context);
+    if (!active)
+    {
+        SetCurrentDirectoryA(original_dir);
+        return;
+    }
+    library = LoadLibraryW(L"comctl32.dll");
+    init_controls = library ? (void *)GetProcAddress(library, "InitCommonControlsEx") : NULL;
+    ok(init_controls && init_controls(&controls), "Could not initialize the standard controls\n");
+    wc.lpfnWndProc = dropdown_parent_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"OleaccSplitDropDown";
+    ok(RegisterClassW(&wc), "Could not register the dropdown parent class\n");
+    parent = CreateWindowW(wc.lpszClassName, L"Split control", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            20, 40, 300, 180, NULL, NULL, wc.hInstance, NULL);
+    ok(parent != NULL, "Creating the parent returned an error\n");
+    if (!parent)
+        goto done;
+    button = CreateWindowW(L"Button", L"Split", WS_CHILD | WS_VISIBLE | BS_SPLITBUTTON,
+            10, 15, 180, 45, parent, NULL, GetModuleHandleW(NULL), NULL);
+    ok(button != NULL, "Creating the split button returned an error\n");
+    if (!button)
+        goto destroy_parent;
+
+    for (named = 0; named < 2; named++)
+    {
+        IAccessible *accessible = NULL;
+        VARIANT child, hit;
+        RECT rect;
+        POINT origin = {0};
+        HRESULT hr;
+
+        if (named)
+            hr = CreateStdAccessibleProxyW(button, L"Button", OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        else
+            hr = CreateStdAccessibleObject(button, OBJID_CLIENT, &IID_IAccessible, (void **)&accessible);
+        ok(hr == S_OK && accessible, "Creating the accessible button returned %#lx\n", hr);
+        if (!accessible)
+            continue;
+        V_VT(&child) = VT_I4;
+        V_I4(&child) = 1;
+        GetClientRect(button, &rect);
+        ClientToScreen(button, &origin);
+
+        for (i = 0; i < ARRAY_SIZE(split_styles); i++)
+        {
+            BUTTON_SPLITINFO info = {BCSIF_SIZE | BCSIF_STYLE};
+            LONG left, top, width, height;
+
+            winetest_push_context("split style %#x, named %u", split_styles[i], named);
+            info.uSplitStyle = split_styles[i];
+            info.size.cx = 24 + i;
+            ok(SendMessageW(button, BCM_SETSPLITINFO, 0, (LPARAM)&info), "Setting split information failed\n");
+
+            hr = IAccessible_accLocation(accessible, &left, &top, &width, &height, child);
+            ok(hr == S_OK && width == info.size.cx && height == rect.bottom &&
+                    left == origin.x + rect.right - width && top == origin.y,
+                    "Dropdown bounds returned %#lx, %ld x %ld at (%ld,%ld)\n", hr, width, height,
+                    left - origin.x, top - origin.y);
+
+            VariantInit(&hit);
+            hr = IAccessible_accHitTest(accessible, origin.x + rect.right - 3, origin.y + 3, &hit);
+            ok(hr == S_OK && V_VT(&hit) == VT_I4 && V_I4(&hit) == 1,
+                    "Right-hand hit returned %#lx, type %u, ID %ld\n", hr, V_VT(&hit), V_I4(&hit));
+            VariantClear(&hit);
+            hr = IAccessible_accHitTest(accessible, origin.x + 3, origin.y + 3, &hit);
+            ok(hr == S_OK && V_VT(&hit) == VT_I4 && V_I4(&hit) == CHILDID_SELF,
+                    "Left-hand hit returned %#lx, type %u, ID %ld\n", hr, V_VT(&hit), V_I4(&hit));
+            VariantClear(&hit);
+            winetest_pop_context();
+        }
+        {
+            BUTTON_SPLITINFO info = {BCSIF_STYLE};
+
+            info.uSplitStyle = BCSS_STRETCH;
+            ok(SendMessageW(button, BCM_SETSPLITINFO, 0, (LPARAM)&info), "Resetting split style failed\n");
+            test_split_dropdown_action(accessible, parent, button);
+        }
+        IAccessible_Release(accessible);
+    }
+    DestroyWindow(button);
+
+destroy_parent:
+    DestroyWindow(parent);
+done:
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (library)
+        FreeLibrary(library);
+    unload_v6_module(cookie, context);
+    SetCurrentDirectoryA(original_dir);
+}
+
+static void check_accessible_caret_location(IAccessible *accessible, VARIANT self, HRESULT expected,
+                                           LONG left, LONG top, LONG width, LONG height)
+{
+    LONG x = -1, y = -1, cx = -1, cy = -1;
+    HRESULT hr;
+
+    hr = IAccessible_accLocation(accessible, &x, &y, &cx, &cy, self);
+    ok(hr == expected, "Got caret location result %#lx, expected %#lx.\n", hr, expected);
+    ok(x == left && y == top && cx == width && cy == height,
+       "Got caret location %ld,%ld %ldx%ld, expected %ld,%ld %ldx%ld.\n",
+       x, y, cx, cy, left, top, width, height);
+}
+
+static void check_accessible_caret_state(IAccessible *accessible, VARIANT self, HRESULT expected, LONG state)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    hr = IAccessible_get_accState(accessible, self, &value);
+    ok(hr == expected, "Got caret state result %#lx, expected %#lx.\n", hr, expected);
+    ok(V_VT(&value) == VT_I4 && V_I4(&value) == state,
+       "Got caret state variant type %u, value %#lx, expected %#lx.\n", V_VT(&value), V_I4(&value), state);
+    VariantClear(&value);
+}
+
+static void check_accessible_caret_hit(IAccessible *accessible, LONG x, LONG y, HRESULT expected)
+{
+    VARIANT value;
+    HRESULT hr;
+
+    VariantInit(&value);
+    hr = IAccessible_accHitTest(accessible, x, y, &value);
+    ok(hr == expected, "Got caret hit result %#lx at %ld,%ld, expected %#lx.\n", hr, x, y, expected);
+    if (expected == S_OK)
+        ok(V_VT(&value) == VT_I4 && V_I4(&value) == CHILDID_SELF,
+           "Got caret hit variant type %u, value %ld.\n", V_VT(&value), V_I4(&value));
+    else
+        ok(V_VT(&value) == VT_EMPTY, "Got caret miss variant type %u.\n", V_VT(&value));
+    VariantClear(&value);
+}
+
+static void test_standard_caret(void)
+{
+    IAccessible *accessible = NULL, *event_object = NULL, *parent = NULL;
+    IAccIdentity *identity = NULL;
+    IDispatch *parent_dispatch = NULL;
+    HWND other, owner = NULL;
+    VARIANT self, value;
+    HWND hwnd;
+    LONG count = -1;
+    BSTR name = NULL;
+    POINT origin = {0, 0};
+    HRESULT hr;
+    BOOL created;
+
+    hwnd = CreateWindowExW(0, L"Static", L"MSAA caret", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                          39, 57, 250, 160, NULL, NULL, NULL, NULL);
+    ok(hwnd != NULL, "Could not create caret test window, error %lu.\n", GetLastError());
+    if (!hwnd)
+        return;
+    SetFocus(hwnd);
+    ClientToScreen(hwnd, &origin);
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+
+    hr = CreateStdAccessibleObject(NULL, OBJID_CARET, &IID_IAccessible, (void **)&accessible);
+    ok(hr == E_FAIL && !accessible, "Creating a windowless caret returned %#lx, %p.\n", hr, accessible);
+    if (accessible)
+    {
+        IAccessible_Release(accessible);
+        accessible = NULL;
+    }
+
+    hr = CreateStdAccessibleObject(hwnd, OBJID_CARET, &IID_IAccessible, (void **)&accessible);
+    ok(hr == S_OK && accessible != NULL, "Creating standard caret returned %#lx, %p.\n", hr, accessible);
+    if (!accessible)
+        goto done;
+
+    VariantInit(&value);
+    hr = IAccessible_get_accRole(accessible, self, &value);
+    ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ROLE_SYSTEM_CARET,
+       "Got caret role result %#lx, type %u, value %ld.\n", hr, V_VT(&value), V_I4(&value));
+    VariantClear(&value);
+    hr = IAccessible_get_accName(accessible, self, &name);
+    ok(hr == S_OK && name && SysStringLen(name), "Got caret name result %#lx, %s.\n", hr, wine_dbgstr_w(name));
+    SysFreeString(name);
+    hr = IAccessible_get_accChildCount(accessible, &count);
+    ok(hr == S_OK && !count, "Got caret child count result %#lx, %ld.\n", hr, count);
+    hr = IAccessible_get_accParent(accessible, &parent_dispatch);
+    ok(hr == S_OK && parent_dispatch, "Got caret parent result %#lx, %p.\n", hr, parent_dispatch);
+    if (parent_dispatch)
+    {
+        hr = IDispatch_QueryInterface(parent_dispatch, &IID_IAccessible, (void **)&parent);
+        ok(hr == S_OK && parent, "Got caret parent's IAccessible result %#lx, %p.\n", hr, parent);
+        IDispatch_Release(parent_dispatch);
+    }
+    if (parent)
+    {
+        VariantInit(&value);
+        hr = IAccessible_get_accRole(parent, self, &value);
+        ok(hr == S_OK && V_VT(&value) == VT_I4 && V_I4(&value) == ROLE_SYSTEM_WINDOW,
+           "Got caret parent role result %#lx, type %u, value %ld.\n", hr, V_VT(&value), V_I4(&value));
+        VariantClear(&value);
+        IAccessible_Release(parent);
+    }
+    hr = WindowFromAccessibleObject(accessible, &owner);
+    ok(hr == S_OK && owner == hwnd, "Got caret owner result %#lx, %p, expected %p.\n", hr, owner, hwnd);
+    hr = IAccessible_QueryInterface(accessible, &IID_IAccIdentity, (void **)&identity);
+    ok(hr == S_OK && identity, "Got caret identity interface result %#lx, %p.\n", hr, identity);
+    if (identity)
+        IAccIdentity_Release(identity);
+    check_accessible_caret_state(accessible, self, S_FALSE, STATE_SYSTEM_INVISIBLE);
+    check_accessible_caret_location(accessible, self, S_FALSE, 0, 0, 0, 0);
+
+    created = CreateCaret(hwnd, NULL, 3, 13);
+    ok(created, "Creating caret failed, error %lu.\n", GetLastError());
+    if (!created)
+        goto done;
+    ok(SetCaretPos(11, 17) && ShowCaret(hwnd), "Could not show first caret position.\n");
+    check_accessible_caret_state(accessible, self, S_OK, 0);
+    check_accessible_caret_location(accessible, self, S_OK, origin.x + 11, origin.y + 17, 3, 13);
+    check_accessible_caret_hit(accessible, origin.x + 13, origin.y + 18, S_OK);
+    check_accessible_caret_hit(accessible, origin.x + 14, origin.y + 18, S_FALSE);
+
+    other = CreateWindowExW(0, L"Static", L"Another window", WS_OVERLAPPEDWINDOW,
+                            317, 57, 150, 160, NULL, NULL, NULL, NULL);
+    ok(other != NULL, "Could not create a second caret test window, error %lu.\n", GetLastError());
+    if (other)
+    {
+        hr = AccessibleObjectFromWindow(other, OBJID_CARET, &IID_IAccessible, (void **)&event_object);
+        ok(hr == S_OK && event_object, "Lookup of the second caret object returned %#lx, %p.\n", hr, event_object);
+        if (event_object)
+        {
+            check_accessible_caret_state(event_object, self, S_FALSE, STATE_SYSTEM_INVISIBLE);
+            check_accessible_caret_location(event_object, self, S_FALSE, 0, 0, 0, 0);
+            IAccessible_Release(event_object);
+            event_object = NULL;
+        }
+        DestroyWindow(other);
+    }
+
+    ok(HideCaret(hwnd) && SetCaretPos(21, 29), "Could not hide and move the caret.\n");
+    check_accessible_caret_state(accessible, self, S_OK, STATE_SYSTEM_INVISIBLE);
+    check_accessible_caret_location(accessible, self, S_OK, origin.x + 21, origin.y + 29, 3, 13);
+    check_accessible_caret_hit(accessible, origin.x + 22, origin.y + 30, S_OK);
+    ok(ShowCaret(hwnd), "Could not show moved caret.\n");
+
+    VariantInit(&value);
+    hr = AccessibleObjectFromEvent(hwnd, OBJID_CARET, CHILDID_SELF, &event_object, &value);
+    ok(hr == S_OK && event_object != NULL, "Caret event lookup returned %#lx, %p.\n", hr, event_object);
+    if (event_object)
+    {
+        ok(V_VT(&value) == VT_I4 && V_I4(&value) == CHILDID_SELF,
+           "Got caret event child type %u, value %ld.\n", V_VT(&value), V_I4(&value));
+        check_accessible_caret_location(event_object, self, S_OK, origin.x + 21, origin.y + 29, 3, 13);
+        IAccessible_Release(event_object);
+    }
+    VariantClear(&value);
+
+    ok(DestroyCaret(), "Destroying caret failed, error %lu.\n", GetLastError());
+    check_accessible_caret_state(accessible, self, S_FALSE, STATE_SYSTEM_INVISIBLE);
+    check_accessible_caret_location(accessible, self, S_FALSE, 0, 0, 0, 0);
+
+done:
+    if (accessible)
+        IAccessible_Release(accessible);
+    DestroyWindow(hwnd);
+}
+
 START_TEST(main)
 {
     int argc;
@@ -2073,6 +2998,12 @@ START_TEST(main)
     test_AccessibleObjectFromPoint();
     test_CreateStdAccessibleObject_classes();
     test_default_edit_accessible_object();
+    test_std_accessible_proxy();
+    test_standard_control_states();
+    test_button_default_actions();
+    test_split_button_children();
+    test_split_button_bounds();
+    test_standard_caret();
     test_WindowFromAccessibleObject();
 
     unregister_window_class();

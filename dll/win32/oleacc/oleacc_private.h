@@ -32,6 +32,7 @@ struct win_class_data {
 const struct win_class_data* find_class_data(HWND, const struct win_class_data*);
 
 HRESULT create_client_object(HWND, const IID*, void**);
+HRESULT create_client_proxy(HWND, const WCHAR*, const IID*, void**);
 HRESULT create_window_object(HWND, const IID*, void**);
 HRESULT get_accpropservices_factory(REFIID, void**);
 #ifdef __REACTOS__
@@ -40,6 +41,7 @@ HRESULT get_accpropservices_factory(REFIID, void**);
 HRESULT da_wrap_object(HWND, REFIID, void**);
 HRESULT acc_compose_hwnd_identity(HWND, LONG, DWORD, BYTE**, DWORD*);
 HRESULT create_cursor_object(const IID*, void**);
+HRESULT create_caret_object(HWND, const IID*, void**);
 HRESULT acc_load_string(UINT, BSTR*);
 #endif
 

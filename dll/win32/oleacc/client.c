@@ -20,6 +20,7 @@
 
 #include <assert.h>
 #include "oleacc_private.h"
+#include "resource.h"
 #include "commctrl.h"
 
 #include "wine/debug.h"
@@ -40,6 +41,7 @@ typedef struct {
 
     HWND hwnd;
     HWND enum_pos;
+    BOOL split_child_enumerated;
     INT role;
 
     const win_class_vtbl *vtbl;
@@ -52,7 +54,53 @@ struct win_class_vtbl {
     HRESULT (*get_kbd_shortcut)(Client*, VARIANT, BSTR*);
     HRESULT (*get_value)(Client*, VARIANT, BSTR*);
     HRESULT (*put_value)(Client*, VARIANT, BSTR);
+    INT (*get_role)(Client *);
+    HRESULT (*get_default_action)(Client *, BSTR *);
+    HRESULT (*do_default_action)(Client *);
 };
+
+#define SPLIT_BUTTON_DROPDOWN_ID 1
+
+static const win_class_vtbl button_proxy_vtbl;
+
+static HRESULT create_client_accessible(HWND, const win_class_vtbl *, const IID *, void **);
+
+static BOOL client_has_split_child(const Client *client)
+{
+    LONG style;
+
+    if (client->vtbl != &button_proxy_vtbl)
+        return FALSE;
+
+    style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    return style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON;
+}
+
+static BOOL client_is_split_child(const Client *client, const VARIANT *id)
+{
+    return V_VT(id) == VT_I4 && V_I4(id) == SPLIT_BUTTON_DROPDOWN_ID && client_has_split_child(client);
+}
+
+static BOOL client_get_split_info(const Client *client, BUTTON_SPLITINFO *info)
+{
+    DWORD process_id;
+
+    return GetWindowThreadProcessId(client->hwnd, &process_id) && process_id == GetCurrentProcessId() &&
+            SendMessageW(client->hwnd, BCM_GETSPLITINFO, 0, (LPARAM)info);
+}
+
+static BOOL client_get_split_child_rect(const Client *client, RECT *rect)
+{
+    BUTTON_SPLITINFO info = {BCSIF_SIZE};
+    HWND hwnd = client->hwnd;
+
+    if (!client_get_split_info(client, &info) || info.size.cx <= 0 || !GetClientRect(hwnd, rect))
+        return FALSE;
+
+    MapWindowPoints(hwnd, NULL, (POINT *)rect, 2);
+    rect->left = rect->right - min(info.size.cx, rect->right - rect->left);
+    return TRUE;
+}
 
 static HRESULT win_get_name(HWND hwnd, BSTR *name)
 {
@@ -205,6 +253,12 @@ static HRESULT WINAPI Client_get_accChildCount(IAccessible *iface, LONG *pcountC
 
     TRACE("(%p)->(%p)\n", This, pcountChildren);
 
+    if (client_has_split_child(This))
+    {
+        *pcountChildren = 1;
+        return S_OK;
+    }
+
     *pcountChildren = 0;
     for(cur = GetWindow(This->hwnd, GW_CHILD); cur; cur = GetWindow(cur, GW_HWNDNEXT))
         (*pcountChildren)++;
@@ -220,7 +274,7 @@ static HRESULT WINAPI Client_get_accChild(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varChildID), ppdispChild);
 
     *ppdispChild = NULL;
-    return E_INVALIDARG;
+    return client_is_split_child(This, &varChildID) ? S_FALSE : E_INVALIDARG;
 }
 
 static HRESULT WINAPI Client_get_accName(IAccessible *iface, VARIANT id, BSTR *name)
@@ -230,6 +284,8 @@ static HRESULT WINAPI Client_get_accName(IAccessible *iface, VARIANT id, BSTR *n
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), name);
 
     *name = NULL;
+    if (client_is_split_child(This, &id))
+        return S_FALSE;
     if(This->vtbl && This->vtbl->get_name)
         return This->vtbl->get_name(This, id, name);
 
@@ -246,6 +302,8 @@ static HRESULT WINAPI Client_get_accValue(IAccessible *iface, VARIANT id, BSTR *
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), value);
 
     *value = NULL;
+    if (client_is_split_child(This, &id))
+        return S_FALSE;
     if(This->vtbl && This->vtbl->get_value)
         return This->vtbl->get_value(This, id, value);
 
@@ -262,6 +320,8 @@ static HRESULT WINAPI Client_get_accDescription(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDescription);
 
     *pszDescription = NULL;
+    if (client_is_split_child(This, &varID))
+        return S_FALSE;
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
     return S_FALSE;
@@ -273,13 +333,20 @@ static HRESULT WINAPI Client_get_accRole(IAccessible *iface, VARIANT varID, VARI
 
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
 
+    if (client_is_split_child(This, &varID))
+    {
+        V_VT(pvarRole) = VT_I4;
+        V_I4(pvarRole) = ROLE_SYSTEM_BUTTONDROPDOWN;
+        return S_OK;
+    }
+
     if(convert_child_id(&varID) != CHILDID_SELF) {
         V_VT(pvarRole) = VT_EMPTY;
         return E_INVALIDARG;
     }
 
     V_VT(pvarRole) = VT_I4;
-    V_I4(pvarRole) = This->role;
+    V_I4(pvarRole) = This->vtbl && This->vtbl->get_role ? This->vtbl->get_role(This) : This->role;
     return S_OK;
 }
 
@@ -316,6 +383,13 @@ static HRESULT WINAPI Client_get_accState(IAccessible *iface, VARIANT id, VARIAN
 
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), state);
 
+    if (client_is_split_child(This, &id))
+    {
+        V_VT(state) = VT_I4;
+        V_I4(state) = 0;
+        return S_OK;
+    }
+
     if(This->vtbl && This->vtbl->get_state)
         return This->vtbl->get_state(This, id, state);
     return client_get_state(This, id, state);
@@ -328,6 +402,8 @@ static HRESULT WINAPI Client_get_accHelp(IAccessible *iface, VARIANT varID, BSTR
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszHelp);
 
     *pszHelp = NULL;
+    if (client_is_split_child(This, &varID))
+        return S_FALSE;
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
     return S_FALSE;
@@ -349,6 +425,8 @@ static HRESULT WINAPI Client_get_accKeyboardShortcut(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&id), shortcut);
 
     *shortcut = NULL;
+    if (client_is_split_child(This, &id))
+        return S_FALSE;
     if(This->vtbl && This->vtbl->get_kbd_shortcut)
         return This->vtbl->get_kbd_shortcut(This, id, shortcut);
 
@@ -406,8 +484,14 @@ static HRESULT WINAPI Client_get_accDefaultAction(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDefaultAction);
 
     *pszDefaultAction = NULL;
+#ifdef __REACTOS__
+    if (client_is_split_child(This, &varID))
+        return acc_load_string(IDS_ACTION_OPEN, pszDefaultAction);
+#endif
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
+    if (This->vtbl && This->vtbl->get_default_action)
+        return This->vtbl->get_default_action(This, pszDefaultAction);
     return S_FALSE;
 }
 
@@ -429,6 +513,16 @@ static HRESULT WINAPI Client_accLocation(IAccessible *iface, LONG *pxLeft,
             pcxWidth, pcyHeight, debugstr_variant(&varID));
 
     *pxLeft = *pyTop = *pcxWidth = *pcyHeight = 0;
+    if (client_is_split_child(This, &varID))
+    {
+        if (!client_get_split_child_rect(This, &rect))
+            return E_FAIL;
+        *pxLeft = rect.left;
+        *pyTop = rect.top;
+        *pcxWidth = rect.right - rect.left;
+        *pcyHeight = rect.bottom - rect.top;
+        return S_OK;
+    }
     if(convert_child_id(&varID) != CHILDID_SELF)
         return E_INVALIDARG;
 
@@ -453,6 +547,12 @@ static HRESULT WINAPI Client_accNavigate(IAccessible *iface,
         LONG navDir, VARIANT varStart, VARIANT *pvarEnd)
 {
     Client *This = impl_from_Client(iface);
+    if (client_has_split_child(This) && (navDir == NAVDIR_FIRSTCHILD || navDir == NAVDIR_LASTCHILD))
+    {
+        V_VT(pvarEnd) = VT_EMPTY;
+        return convert_child_id(&varStart) == CHILDID_SELF ? S_FALSE : E_INVALIDARG;
+    }
+
     FIXME("(%p)->(%ld %s %p)\n", This, navDir, debugstr_variant(&varStart), pvarEnd);
     return E_NOTIMPL;
 }
@@ -462,6 +562,7 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 {
     Client *This = impl_from_Client(iface);
     HWND child;
+    RECT rect;
     POINT pt;
 
     TRACE("(%p)->(%ld %ld %p)\n", This, xLeft, yTop, pvarID);
@@ -471,7 +572,14 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 
     pt.x = xLeft;
     pt.y = yTop;
-    if(!IsWindowVisible(This->hwnd) || !ScreenToClient(This->hwnd, &pt))
+    if(!IsWindowVisible(This->hwnd))
+        return S_OK;
+    if (client_has_split_child(This) && client_get_split_child_rect(This, &rect) && PtInRect(&rect, pt))
+    {
+        V_I4(pvarID) = SPLIT_BUTTON_DROPDOWN_ID;
+        return S_OK;
+    }
+    if(!ScreenToClient(This->hwnd, &pt))
         return S_OK;
 
     child = ChildWindowFromPointEx(This->hwnd, pt, CWP_SKIPINVISIBLE);
@@ -486,6 +594,27 @@ static HRESULT WINAPI Client_accHitTest(IAccessible *iface,
 static HRESULT WINAPI Client_accDoDefaultAction(IAccessible *iface, VARIANT varID)
 {
     Client *This = impl_from_Client(iface);
+
+#ifdef __REACTOS__
+    if (client_is_split_child(This, &varID))
+    {
+        BUTTON_SPLITINFO info = {BCSIF_STYLE};
+
+        if (!client_get_split_info(This, &info))
+            return E_FAIL;
+        if ((info.uSplitStyle & BCSS_NOSPLIT) || PostMessageW(This->hwnd, WM_KEYDOWN, VK_DOWN, 1))
+            return S_OK;
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+#endif
+    if (This->vtbl && This->vtbl->do_default_action)
+    {
+        TRACE("(%p)->(%s)\n", This, debugstr_variant(&varID));
+        if (convert_child_id(&varID) != CHILDID_SELF)
+            return E_NOINTERFACE;
+        return This->vtbl->do_default_action(This);
+    }
+
     FIXME("(%p)->(%s)\n", This, debugstr_variant(&varID));
     return E_NOTIMPL;
 }
@@ -629,6 +758,22 @@ static HRESULT WINAPI Client_EnumVARIANT_Next(IEnumVARIANT *iface,
         return S_OK;
     }
 
+    if (client_has_split_child(This))
+    {
+        if (pCeltFetched)
+            *pCeltFetched = 0;
+        if (This->split_child_enumerated)
+            return S_FALSE;
+        if (!rgVar)
+            return E_POINTER;
+        V_VT(rgVar) = VT_I4;
+        V_I4(rgVar) = SPLIT_BUTTON_DROPDOWN_ID;
+        This->split_child_enumerated = TRUE;
+        if (pCeltFetched)
+            *pCeltFetched = 1;
+        return S_OK;
+    }
+
     if(!This->enum_pos)
         next = GetWindow(This->hwnd, GW_CHILD);
     else
@@ -670,6 +815,16 @@ static HRESULT WINAPI Client_EnumVARIANT_Skip(IEnumVARIANT *iface, ULONG celt)
 
     TRACE("(%p)->(%lu)\n", This, celt);
 
+    if (client_has_split_child(This))
+    {
+        BOOL available = !This->split_child_enumerated;
+
+        if (!celt)
+            return S_OK;
+        This->split_child_enumerated = TRUE;
+        return available && celt == 1 ? S_OK : S_FALSE;
+    }
+
     while(celt) {
         if(!This->enum_pos)
             next = GetWindow(This->hwnd, GW_CHILD);
@@ -692,14 +847,27 @@ static HRESULT WINAPI Client_EnumVARIANT_Reset(IEnumVARIANT *iface)
     TRACE("(%p)\n", This);
 
     This->enum_pos = 0;
+    This->split_child_enumerated = FALSE;
     return S_OK;
 }
 
 static HRESULT WINAPI Client_EnumVARIANT_Clone(IEnumVARIANT *iface, IEnumVARIANT **ppEnum)
 {
     Client *This = impl_from_Client_EnumVARIANT(iface);
-    FIXME("(%p)->(%p)\n", This, ppEnum);
-    return E_NOTIMPL;
+    HRESULT hr;
+
+    TRACE("(%p)->(%p)\n", This, ppEnum);
+
+    if (!client_has_split_child(This))
+        return E_NOTIMPL;
+    if (!ppEnum)
+        return E_POINTER;
+
+    *ppEnum = NULL;
+    hr = create_client_accessible(This->hwnd, This->vtbl, &IID_IEnumVARIANT, (void **)ppEnum);
+    if (SUCCEEDED(hr))
+        impl_from_Client_EnumVARIANT(*ppEnum)->split_child_enumerated = This->split_child_enumerated;
+    return hr;
 }
 
 static const IEnumVARIANTVtbl ClientEnumVARIANTVtbl = {
@@ -843,6 +1011,9 @@ static HRESULT edit_get_value(Client *client, VARIANT id, BSTR *value_out)
     if(convert_child_id(&id) != CHILDID_SELF)
         return E_INVALIDARG;
 
+    if (!IsWindow(client->hwnd))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+
     if(GetWindowLongW(client->hwnd, GWL_STYLE) & ES_PASSWORD)
         return E_ACCESSDENIED;
 
@@ -875,11 +1046,169 @@ static const win_class_vtbl edit_vtbl = {
     edit_put_value,
 };
 
+static INT button_proxy_role(Client *client)
+{
+    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK)
+    {
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        return ROLE_SYSTEM_CHECKBUTTON;
+
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        return ROLE_SYSTEM_RADIOBUTTON;
+
+    case BS_GROUPBOX:
+        return ROLE_SYSTEM_GROUPING;
+
+    case BS_SPLITBUTTON:
+    case BS_DEFSPLITBUTTON:
+        return ROLE_SYSTEM_SPLITBUTTON;
+
+    default:
+        return ROLE_SYSTEM_PUSHBUTTON;
+    }
+}
+
+static INT static_proxy_role(Client *client)
+{
+    switch (GetWindowLongW(client->hwnd, GWL_STYLE) & SS_TYPEMASK)
+    {
+    case SS_LEFT:
+    case SS_CENTER:
+    case SS_RIGHT:
+    case SS_SIMPLE:
+    case SS_LEFTNOWORDWRAP:
+        return ROLE_SYSTEM_STATICTEXT;
+
+    default:
+        return ROLE_SYSTEM_GRAPHIC;
+    }
+}
+
+static HRESULT button_proxy_state(Client *client, VARIANT id, VARIANT *state)
+{
+    HRESULT hr = client_get_state(client, id, state);
+    LONG style;
+    LRESULT button_state;
+
+    if (FAILED(hr) || !IsWindow(client->hwnd))
+        return hr;
+
+    style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    button_state = SendMessageW(client->hwnd, BM_GETSTATE, 0, 0);
+    V_I4(state) |= STATE_SYSTEM_FOCUSABLE;
+    if (button_state & BST_PUSHED)
+        V_I4(state) |= STATE_SYSTEM_PRESSED;
+    if (button_state & BST_CHECKED)
+        V_I4(state) |= STATE_SYSTEM_CHECKED;
+    if (button_state & BST_INDETERMINATE)
+        V_I4(state) |= STATE_SYSTEM_MIXED;
+    if (style == BS_DEFPUSHBUTTON || style == BS_DEFCOMMANDLINK)
+        V_I4(state) |= STATE_SYSTEM_DEFAULT;
+    if (style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON)
+        V_I4(state) |= STATE_SYSTEM_HASPOPUP;
+    return S_OK;
+}
+
+static HRESULT static_proxy_state(Client *client, VARIANT id, VARIANT *state)
+{
+    HRESULT hr = client_get_state(client, id, state);
+
+    if (SUCCEEDED(hr) && IsWindow(client->hwnd))
+        V_I4(state) = STATE_SYSTEM_READONLY | (V_I4(state) & STATE_SYSTEM_INVISIBLE);
+    return hr;
+}
+
+#ifdef __REACTOS__
+static HRESULT button_get_default_action(Client *client, BSTR *action)
+{
+    LONG style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+    UINT resource = IDS_ACTION_PRESS;
+    LRESULT checked;
+
+    if (client->hwnd && !IsWindowEnabled(client->hwnd) && style != BS_SPLITBUTTON && style != BS_DEFSPLITBUTTON)
+        return S_FALSE;
+
+    switch (style)
+    {
+    case BS_GROUPBOX:
+        return DISP_E_MEMBERNOTFOUND;
+
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        resource = IDS_ACTION_CHECK;
+        break;
+
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+        checked = SendMessageW(client->hwnd, BM_GETCHECK, 0, 0);
+        resource = checked == BST_CHECKED ? IDS_ACTION_UNCHECK : IDS_ACTION_CHECK;
+        break;
+
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        checked = SendMessageW(client->hwnd, BM_GETCHECK, 0, 0);
+        if (checked == BST_CHECKED)
+            resource = IDS_ACTION_TOGGLE;
+        else if (checked == BST_INDETERMINATE)
+            resource = IDS_ACTION_UNCHECK;
+        else
+            resource = IDS_ACTION_CHECK;
+        break;
+    }
+
+    return acc_load_string(resource, action);
+}
+
+static HRESULT button_do_default_action(Client *client)
+{
+    LONG style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
+
+    if (!client->hwnd)
+        return S_OK;
+    if (style == BS_GROUPBOX)
+        return E_NOINTERFACE;
+    if (!IsWindowEnabled(client->hwnd))
+        return style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON ? S_OK : E_NOINTERFACE;
+
+    if (PostMessageW(client->hwnd, BM_CLICK, 0, 0))
+        return S_OK;
+    return HRESULT_FROM_WIN32(GetLastError());
+}
+
+static HRESULT static_do_default_action(Client *client)
+{
+    return E_NOINTERFACE;
+}
+#endif
+
+static const win_class_vtbl button_proxy_vtbl =
+{
+    .get_state = button_proxy_state,
+    .get_role = button_proxy_role,
+#ifdef __REACTOS__
+    .get_default_action = button_get_default_action,
+    .do_default_action = button_do_default_action,
+#endif
+};
+
+static const win_class_vtbl static_proxy_vtbl =
+{
+    .get_state = static_proxy_state,
+    .get_role = static_proxy_role,
+#ifdef __REACTOS__
+    .do_default_action = static_do_default_action,
+#endif
+};
+
 static const struct win_class_data classes[] = {
     {WC_LISTBOXW,           0x10000, TRUE},
     {L"#32768",             0x10001, TRUE}, /* menu */
-    {WC_BUTTONW,            0x10002, TRUE},
-    {WC_STATICW,            0x10003, TRUE},
+    {WC_BUTTONW,            0x10002, FALSE, &button_proxy_vtbl},
+    {WC_STATICW,            0x10003, FALSE, &static_proxy_vtbl},
     {WC_EDITW,              0x10004, FALSE, &edit_vtbl},
     {WC_COMBOBOXW,          0x10005, TRUE},
     {L"#32770",             0x10006, TRUE}, /* dialog */
@@ -947,20 +1276,14 @@ static const IAccIdentityVtbl ClientAccIdentityVtbl = {
 };
 
 #endif
-HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
+static HRESULT create_client_accessible(HWND hwnd, const win_class_vtbl *vtbl, const IID *iid, void **obj)
 {
-    const struct win_class_data *data;
     Client *client;
-    HRESULT hres = S_OK;
-
-    if(!IsWindow(hwnd))
-        return E_FAIL;
+    HRESULT hres;
 
     client = calloc(1, sizeof(Client));
-    if(!client)
+    if (!client)
         return E_OUTOFMEMORY;
-
-    data = find_class_data(hwnd, classes);
 
     client->IAccessible_iface.lpVtbl = &ClientVtbl;
     client->IOleWindow_iface.lpVtbl = &ClientOleWindowVtbl;
@@ -974,12 +1297,33 @@ HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
     client->enum_pos = 0;
     client->role = ROLE_SYSTEM_CLIENT;
 
-    if(data)
-        client->vtbl = data->vtbl;
+    client->vtbl = vtbl;
     if(client->vtbl && client->vtbl->init)
         client->vtbl->init(client);
 
     hres = IAccessible_QueryInterface(&client->IAccessible_iface, iid, obj);
     IAccessible_Release(&client->IAccessible_iface);
     return hres;
+}
+
+HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
+{
+    const struct win_class_data *data;
+
+    if (!IsWindow(hwnd))
+        return E_FAIL;
+
+    data = find_class_data(hwnd, classes);
+    return create_client_accessible(hwnd, data ? data->vtbl : NULL, iid, obj);
+}
+
+HRESULT create_client_proxy(HWND hwnd, const WCHAR *name, const IID *iid, void **obj)
+{
+    if (!wcsicmp(name, WC_EDITW))
+        return create_client_accessible(hwnd, &edit_vtbl, iid, obj);
+    if (!wcsicmp(name, WC_BUTTONW))
+        return create_client_accessible(hwnd, &button_proxy_vtbl, iid, obj);
+    if (!wcsicmp(name, WC_STATICW))
+        return create_client_accessible(hwnd, &static_proxy_vtbl, iid, obj);
+    return E_FAIL;
 }
