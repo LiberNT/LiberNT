@@ -575,6 +575,13 @@ ChpeShouldRedirectImport(
     PVOID ImportBase,
     PUNICODE_STRING ImportName);
 
+BOOLEAN
+NTAPI
+ChpeShouldRedirectForwarder(
+    PVOID ImportBase,
+    PUNICODE_STRING ImportName,
+    PCSTR ProcedureName);
+
 NTSTATUS
 NTAPI
 ChpeValidateImportThunk(

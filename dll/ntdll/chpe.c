@@ -2255,6 +2255,59 @@ ChpeShouldRedirectImport(PVOID ImportBase,
     return RtlEqualUnicodeString(&BaseName, &ChpeNtdllImportName, TRUE);
 }
 
+static
+BOOLEAN
+ChpepNativeNtdllExportsName(PCSTR Name)
+{
+    PIMAGE_EXPORT_DIRECTORY ExportDirectory;
+    PULONG Names;
+    ULONG ExportSize;
+    LONG Low, High, Middle, Result;
+
+    ExportDirectory = RtlImageDirectoryEntryToData(NtDllBase, TRUE, IMAGE_DIRECTORY_ENTRY_EXPORT, &ExportSize);
+    if (!ExportDirectory || ExportSize < sizeof(*ExportDirectory))
+        return FALSE;
+
+    Names = (PULONG)((PUCHAR)NtDllBase + ExportDirectory->AddressOfNames);
+    Low = 0;
+    High = (LONG)ExportDirectory->NumberOfNames - 1;
+    while (Low <= High)
+    {
+        Middle = Low + (High - Low) / 2;
+        Result = strcmp(Name, (PCSTR)NtDllBase + Names[Middle]);
+        if (!Result)
+            return TRUE;
+        if (Result < 0)
+            High = Middle - 1;
+        else
+            Low = Middle + 1;
+    }
+    return FALSE;
+}
+
+BOOLEAN
+NTAPI
+ChpeShouldRedirectForwarder(PVOID ImportBase,
+                            PUNICODE_STRING ImportName,
+                            PCSTR ProcedureName)
+{
+    UNICODE_STRING BaseName;
+
+    if (ChpeShouldRedirectImport(ImportBase, ImportName))
+        return TRUE;
+
+    if (!ImportName || !ImportName->Buffer || !ProcedureName || ProcedureName[0] == '#' ||
+        !ChpeIsChpeProcess() || !ChpepGetArm64EcMetadata(ImportBase))
+    {
+        return FALSE;
+    }
+
+    /* ARM64EC code binds to native NTDLL; only the EC-only exports live in the bridge. */
+    ChpepGetImportBaseName(ImportName, &BaseName);
+    return RtlEqualUnicodeString(&BaseName, &ChpeNtdllImportName, TRUE) &&
+           !ChpepNativeNtdllExportsName(ProcedureName);
+}
+
 NTSTATUS
 NTAPI
 ChpeValidateImportThunk(PVOID ImportBase,
