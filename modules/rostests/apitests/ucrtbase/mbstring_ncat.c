@@ -115,7 +115,13 @@ START_TEST(mbstring_ncat)
     ok(CLocale != NULL, "C locale creation failed\n");
     ok(Japanese != NULL, "CP932 locale creation failed\n");
     if (!CLocale || !Japanese)
+    {
+        if (Japanese)
+            _free_locale(Japanese);
+        if (CLocale)
+            _free_locale(CLocale);
         return;
+    }
 
     Ncat(60, 1, Japanese, Empty, 0, Abc, 0);
     Ncat(61, 1, Japanese, Ab, 2, Abc, 0);
