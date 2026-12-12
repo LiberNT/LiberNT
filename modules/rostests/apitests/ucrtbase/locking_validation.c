@@ -12,6 +12,7 @@
 #include <sys/locking.h>
 #include <sys/stat.h>
 #include <string.h>
+#include "locking_testlib.h"
 
 static unsigned int InvalidParameters;
 
@@ -27,7 +28,11 @@ LockAt(int fd, long Position, int Mode, long Bytes, int *Error)
 {
     int Result;
 
-    _lseek(fd, Position, SEEK_SET);
+    if (_lseek(fd, Position, SEEK_SET) != Position)
+    {
+        *Error = errno;
+        return -2;
+    }
     errno = 7;
     Result = _locking(fd, Mode, Bytes);
     *Error = errno;
@@ -38,6 +43,7 @@ START_TEST(locking_validation)
 {
     static const int UnknownModes[] = { -2, -1, 5, 8, 12345 };
     char Data[512];
+    char Path[64];
     int fd;
     int Result;
     int Error;
@@ -45,13 +51,10 @@ START_TEST(locking_validation)
     _invalid_parameter_handler OldHandler;
 
     memset(Data, 'x', sizeof(Data));
-    _unlink("locking_validation.tmp");
-    fd = _open("locking_validation.tmp", _O_CREAT | _O_RDWR | _O_TRUNC,
-               _S_IREAD | _S_IWRITE);
-    ok(fd >= 0, "_open failed with errno %d\n", errno);
+    fd = CreateLockingFile("validation", Data, sizeof(Data), Path, sizeof(Path));
+    ok(fd >= 0, "fixture creation failed with errno %d\n", errno);
     if (fd < 0)
         return;
-    ok(_write(fd, Data, sizeof(Data)) == (int)sizeof(Data), "_write failed\n");
 
     OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
 
@@ -74,12 +77,15 @@ START_TEST(locking_validation)
     Result = LockAt(fd, 0, _LK_NBLCK, 0, &Error);
     ok(Result == 0, "zero lock result %d expected 0\n", Result);
     ok(Error == 7, "zero lock errno %d expected 7\n", Error);
-    Result = LockAt(fd, 0, _LK_NBLCK, 1, &Error);
-    ok(Result == 0, "zero lock conflict result %d expected 0\n", Result);
-    ok(Error == 7, "zero lock conflict errno %d expected 7\n", Error);
-    Result = LockAt(fd, 0, _LK_UNLCK, 1, &Error);
-    ok(Result == 0, "zero lock conflict unlock result %d expected 0\n", Result);
-    ok(Error == 7, "zero lock conflict unlock errno %d expected 7\n", Error);
+    if (Result == 0)
+    {
+        Result = LockAt(fd, 0, _LK_NBLCK, 1, &Error);
+        ok(Result == 0, "zero lock conflict result %d expected 0\n", Result);
+        ok(Error == 7, "zero lock conflict errno %d expected 7\n", Error);
+        Result = LockAt(fd, 0, _LK_UNLCK, 1, &Error);
+        ok(Result == 0, "zero lock conflict unlock result %d expected 0\n", Result);
+        ok(Error == 7, "zero lock conflict unlock errno %d expected 7\n", Error);
+    }
 
     for (Index = 0; Index < ARRAYSIZE(UnknownModes); ++Index)
     {
@@ -88,12 +94,15 @@ START_TEST(locking_validation)
         Result = LockAt(fd, Position, UnknownModes[Index], 2, &Error);
         ok(Result == 0, "mode%d lock result %d expected 0\n", UnknownModes[Index], Result);
         ok(Error == 7, "mode%d lock errno %d expected 7\n", UnknownModes[Index], Error);
-        Result = LockAt(fd, Position, _LK_NBLCK, 2, &Error);
-        ok(Result == -1, "mode%d conflict result %d expected -1\n", UnknownModes[Index], Result);
-        ok(Error == EACCES, "mode%d conflict errno %d expected %d\n", UnknownModes[Index], Error, EACCES);
-        Result = LockAt(fd, Position, _LK_UNLCK, 2, &Error);
-        ok(Result == 0, "mode%d unlock result %d expected 0\n", UnknownModes[Index], Result);
-        ok(Error == 7, "mode%d unlock errno %d expected 7\n", UnknownModes[Index], Error);
+        if (Result == 0)
+        {
+            Result = LockAt(fd, Position, _LK_NBLCK, 2, &Error);
+            ok(Result == -1, "mode%d conflict result %d expected -1\n", UnknownModes[Index], Result);
+            ok(Error == EACCES, "mode%d conflict errno %d expected %d\n", UnknownModes[Index], Error, EACCES);
+            Result = LockAt(fd, Position, _LK_UNLCK, 2, &Error);
+            ok(Result == 0, "mode%d unlock result %d expected 0\n", UnknownModes[Index], Result);
+            ok(Error == 7, "mode%d unlock errno %d expected 7\n", UnknownModes[Index], Error);
+        }
     }
 
     Result = LockAt(fd, 300, _LK_UNLCK, 2, &Error);
@@ -101,6 +110,6 @@ START_TEST(locking_validation)
     ok(Error == EACCES, "unmatched unlock errno %d expected %d\n", Error, EACCES);
 
     _close(fd);
-    _unlink("locking_validation.tmp");
+    _unlink(Path);
     _set_thread_local_invalid_parameter_handler(OldHandler);
 }

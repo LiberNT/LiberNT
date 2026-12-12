@@ -12,13 +12,18 @@
 #include <sys/locking.h>
 #include <sys/stat.h>
 #include <string.h>
+#include "locking_testlib.h"
 
 static int
 LockAt(int fd, long Position, int Mode, long Bytes, int *Error)
 {
     int Result;
 
-    _lseek(fd, Position, SEEK_SET);
+    if (_lseek(fd, Position, SEEK_SET) != Position)
+    {
+        *Error = errno;
+        return -2;
+    }
     errno = 7;
     Result = _locking(fd, Mode, Bytes);
     *Error = errno;
@@ -30,23 +35,27 @@ START_TEST(locking_modes)
     static const int Modes[] = { -1, _LK_LOCK, _LK_NBLCK, _LK_RLCK, _LK_NBRLCK, 5 };
     static const int Errors[] = { EACCES, EDEADLOCK, EACCES, EDEADLOCK, EACCES, EACCES };
     char Data[64];
+    char Path[64];
     int fd;
     int Error;
     int Result;
     unsigned int Index;
 
     memset(Data, 'x', sizeof(Data));
-    _unlink("locking_modes.tmp");
-    fd = _open("locking_modes.tmp", _O_CREAT | _O_RDWR | _O_TRUNC,
-               _S_IREAD | _S_IWRITE);
-    ok(fd >= 0, "_open failed with errno %d\n", errno);
+    fd = CreateLockingFile("modes", Data, sizeof(Data), Path, sizeof(Path));
+    ok(fd >= 0, "fixture creation failed with errno %d\n", errno);
     if (fd < 0)
         return;
-    ok(_write(fd, Data, sizeof(Data)) == (int)sizeof(Data), "_write failed\n");
 
     Result = LockAt(fd, 0, _LK_NBLCK, 10, &Error);
     ok(Result == 0, "base lock result %d expected 0\n", Result);
     ok(Error == 7, "base lock errno %d expected 7\n", Error);
+    if (Result != 0)
+    {
+        _close(fd);
+        _unlink(Path);
+        return;
+    }
 
     for (Index = 0; Index < ARRAYSIZE(Modes); ++Index)
     {
@@ -60,5 +69,5 @@ START_TEST(locking_modes)
     ok(Error == 7, "base unlock errno %d expected 7\n", Error);
 
     _close(fd);
-    _unlink("locking_modes.tmp");
+    _unlink(Path);
 }
