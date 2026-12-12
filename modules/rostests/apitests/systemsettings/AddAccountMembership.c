@@ -58,6 +58,38 @@ FindDialog(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+static HWND AddButton, ErrorDialog;
+static BOOL PageRebuilt;
+
+static void CALLBACK
+SettingsEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[64];
+
+    if (Object != OBJID_WINDOW || Child != CHILDID_SELF)
+        return;
+    if (Event == EVENT_OBJECT_DESTROY && Window == AddButton)
+        PageRebuilt = TRUE;
+    else if (Event == EVENT_OBJECT_SHOW && GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"#32770"))
+        ErrorDialog = Window;
+}
+
+static void
+WaitForAddAccount(HANDLE Process)
+{
+    DWORD Start = GetTickCount(), Elapsed = 0;
+    MSG Message;
+
+    while (!PageRebuilt && !ErrorDialog && Elapsed < 60000)
+    {
+        if (MsgWaitForMultipleObjects(1, &Process, FALSE, 60000 - Elapsed, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+            break;
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        Elapsed = GetTickCount() - Start;
+    }
+}
+
 static void
 TypeText(HWND Dialog, int Id, PCWSTR Text)
 {
@@ -164,6 +196,7 @@ START_TEST(AddAccountMembership)
     DWORD Length;
     int i;
     BOOL Created = FALSE;
+    HWINEVENTHOOK Hook;
 
     UserName[0] = UNICODE_NULL;
 
@@ -233,14 +266,17 @@ START_TEST(AddAccountMembership)
     TypeText(Search.Dialog, 201, L"Test1234!");
     TypeText(Search.Dialog, 202, L"Test1234!");
     TypeText(Search.Dialog, 203, L"hint");
+    /* Settings replaces the page's buttons after it added the account and its group membership */
+    AddButton = Search.Button;
+    Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, NULL, SettingsEvent, Search.ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
     PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
                  (LPARAM)GetDlgItem(Search.Dialog, IDOK));
-
-    for (i = 0; i < 100 && IsWindow(Search.Dialog); i++)
-        Sleep(100);
+    WaitForAddAccount(Info.hProcess);
+    UnhookWinEvent(Hook);
+    ok(PageRebuilt, "Settings did not finish adding the account\n");
     ok(!IsWindow(Search.Dialog), "the Add account dialog did not close\n");
-    /* The page adds the account on its window's thread: this returns once that thread takes messages again */
-    SendMessageW(FindWindowW(L"LiberNTSettingsWindow", NULL), WM_NULL, 0, 0);
 
     Search.Dialog = NULL;
     EnumWindows(FindDialog, (LPARAM)&Search);
@@ -273,7 +309,10 @@ START_TEST(AddAccountMembership)
 
 done:
     if (UserName[0])
-        NetUserDel(NULL, UserName);
+    {
+        Status = NetUserDel(NULL, UserName);
+        ok(!Created || Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
+    }
     TerminateProcess(Info.hProcess, 0);
     WaitForSingleObject(Info.hProcess, 5000);
     CloseHandle(Info.hProcess);
