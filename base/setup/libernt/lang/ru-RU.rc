@@ -53,6 +53,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Клавиатура или ввод:", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "Клавиатура начинает работать в программе установки сразу после выбора, поэтому с ней можно ввести имя и пароль учетной записи.", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -296,6 +298,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Выбранным компонентам нужно около %lu МБ. На диске C: свободно %I64u МБ."
     IDS_OOBE_APPS_NOSPACE "Недостаточно свободного места для выбранных компонентов"
     IDS_OOBE_APPS_NOSPACE_TEXT "Им нужно около %lu МБ, а на диске C: свободно %I64u МБ. Снимите некоторые флажки, чтобы продолжить. Чтобы установить их позже, расширьте диск C: с помощью lntexpandstorage в командной строке, затем запустите %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */

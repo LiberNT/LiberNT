@@ -128,6 +128,8 @@ typedef struct _SETUPDATA
     ULONG LocaleCount;
     PSETUP_CHOICE Layouts;
     ULONG LayoutCount;
+    BOOL bOfferInputLanguage;
+    WCHAR InputLanguage[20];
 
     WCHAR ComputerName[MAX_COMPUTERNAME_LENGTH + 1];
     WCHAR UserName[UNLEN + 1];

@@ -11,8 +11,6 @@
 #define W32TIME_KEY L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters"
 #define SERVERS_KEY L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DateTime\\Servers"
 #define ZONES_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones"
-#define PRELOAD_KEY L"Keyboard Layout\\Preload"
-#define LAYOUTS_KEY L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts"
 
 typedef DWORD (WINAPI *PFN_W32TIMESYNCNOW)(LPCWSTR, UINT, UINT);
 extern "C" BOOL WINAPI EnumTimeFormatsEx(TIMEFMT_ENUMPROCEX lpTimeFmtEnumProcEx, LPCWSTR lpLocaleName,
@@ -292,94 +290,6 @@ AddFormatChoice(PageBuilder &page, UINT title, LCTYPE type, bool time, DWORD fla
                 [type, formats](int index) { SetFormat(type, formats[index]); });
 }
 
-static std::wstring
-LayoutName(const std::wstring &klid)
-{
-    WCHAR text[256];
-    std::wstring key = std::wstring(LAYOUTS_KEY) + L"\\" + klid;
-    HKEY handle;
-    DWORD size;
-    std::wstring name;
-
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.c_str(), 0, KEY_QUERY_VALUE, &handle) == ERROR_SUCCESS)
-    {
-        if (RegLoadMUIStringW(handle, L"Layout Display Name", text, sizeof(text), &size, 0, NULL) == ERROR_SUCCESS)
-            name = text;
-        RegCloseKey(handle);
-    }
-    if (name.empty())
-        name = ReadString(HKEY_LOCAL_MACHINE, key.c_str(), L"Layout Text");
-    return name.empty() ? klid : name;
-}
-
-static std::vector<std::wstring>
-PreloadList()
-{
-    std::vector<std::wstring> layouts;
-
-    for (int i = 1; i < 64; i++)
-    {
-        std::wstring klid = ReadString(HKEY_CURRENT_USER, PRELOAD_KEY, Printf(L"%d", i).c_str());
-        if (klid.empty())
-            break;
-        layouts.push_back(klid);
-    }
-    return layouts;
-}
-
-static void
-StorePreload(const std::vector<std::wstring> &layouts)
-{
-    HKEY key;
-
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, PRELOAD_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL) != ERROR_SUCCESS)
-        return;
-    for (int i = 1; i < 64; i++)
-        RegDeleteValueW(key, Printf(L"%d", i).c_str());
-    for (size_t i = 0; i < layouts.size(); i++)
-    {
-        std::wstring name = Printf(L"%u", (UINT)i + 1);
-        RegSetValueExW(key, name.c_str(), 0, REG_SZ, (const BYTE *)layouts[i].c_str(),
-                       (DWORD)((layouts[i].length() + 1) * sizeof(WCHAR)));
-    }
-    RegCloseKey(key);
-}
-
-static void
-AddKeyboard(HWND owner)
-{
-    std::vector<std::pair<std::wstring, std::wstring>> layouts;
-    std::vector<std::wstring> names, current = PreloadList();
-    HKEY key;
-    int chosen;
-
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LAYOUTS_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
-        return;
-    for (DWORD i = 0; ; i++)
-    {
-        WCHAR klid[KL_NAMELENGTH + 8];
-        DWORD length = _countof(klid);
-        if (RegEnumKeyExW(key, i, klid, &length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
-            break;
-        if (std::find(current.begin(), current.end(), std::wstring(klid)) == current.end())
-            layouts.push_back(std::make_pair(LayoutName(klid), std::wstring(klid)));
-    }
-    RegCloseKey(key);
-    std::sort(layouts.begin(), layouts.end());
-    for (size_t i = 0; i < layouts.size(); i++)
-        names.push_back(layouts[i].first);
-    chosen = PickFromMenu(owner, names, -1);
-    if (chosen < 0)
-        return;
-    if (!LoadKeyboardLayoutW(layouts[chosen].second.c_str(), KLF_NOTELLSHELL))
-    {
-        ShowError(owner, GetLastError());
-        return;
-    }
-    current.push_back(layouts[chosen].second);
-    StorePreload(current);
-}
-
 static std::vector<std::pair<std::wstring, GEOID>> *NationList;
 
 static BOOL CALLBACK
@@ -395,8 +305,6 @@ NationProc(GEOID id)
 void
 BuildLanguage(PageBuilder &page)
 {
-    SettingsHost *host = page.Host;
-    std::vector<std::wstring> layouts = page.Indexing ? std::vector<std::wstring>() : PreloadList();
     WCHAR uiName[LOCALE_NAME_MAX_LENGTH] = L"", display[256] = L"";
     std::vector<std::pair<std::wstring, GEOID>> nations;
     std::vector<std::wstring> nationNames;
@@ -408,6 +316,7 @@ BuildLanguage(PageBuilder &page)
         GetLocaleInfoEx(uiName, LOCALE_SLOCALIZEDDISPLAYNAME, display, _countof(display));
     page.Group(Str(IDS_LANGUAGE));
     page.Info(Str(IDS_DISPLAY_LANGUAGE), display, L"local_language_20_regular");
+    BuildInputLanguages(page);
 
     page.Group(Str(IDS_REGION));
     if (!page.Indexing)
@@ -460,35 +369,5 @@ BuildLanguage(PageBuilder &page)
         page.Info(Str(IDS_CURRENCY), money);
     }
 
-    page.Group(Str(IDS_KEYBOARDS));
-    page.Button(Str(IDS_ADD_KEYBOARD), Str(IDS_ADD_KEYBOARD_DESC), L"keyboard_20_regular", Str(IDS_ADD),
-                [host](int) { AddKeyboard(host->Window()); }).Keywords = Str(IDS_KEYBOARD_KEYWORDS);
-    for (size_t i = 0; i < layouts.size(); i++)
-    {
-        std::wstring klid = layouts[i];
-        SettingRow &row = page.Button(LayoutName(klid), Str(i == 0 ? IDS_DEFAULT_KEYBOARD : IDS_INSTALLED),
-                                      L"keyboard_20_regular", std::wstring(),
-                                      [host, klid, i](int action)
-                                      {
-                                          std::vector<std::wstring> current = PreloadList();
-                                          HKL layout = LoadKeyboardLayoutW(klid.c_str(), KLF_NOTELLSHELL);
-                                          current.erase(std::remove(current.begin(), current.end(), klid), current.end());
-                                          if (i > 0 && action == 0)
-                                          {
-                                              current.insert(current.begin(), klid);
-                                              if (layout)
-                                                  SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &layout,
-                                                                        SPIF_SENDCHANGE);
-                                          }
-                                          else if (layout && !UnloadKeyboardLayout(layout))
-                                          {
-                                              ShowError(host->Window(), GetLastError());
-                                          }
-                                          StorePreload(current);
-                                      });
-        if (i > 0)
-            row.Actions.push_back(Str(IDS_MAKE_DEFAULT));
-        if (layouts.size() > 1)
-            row.Actions.push_back(Str(IDS_REMOVE));
-    }
+
 }

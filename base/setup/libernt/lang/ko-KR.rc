@@ -60,6 +60,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "키보드 또는 입력기(&K):", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "선택한 키보드는 설치 프로그램에서 바로 적용되므로 계정 이름과 암호를 입력할 때 사용할 수 있습니다.", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -303,6 +305,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "선택한 구성 요소에는 약 %lu MB가 필요하며, C: 드라이브의 여유 공간은 %I64u MB입니다."
     IDS_OOBE_APPS_NOSPACE "선택한 구성 요소를 설치할 여유 공간 부족"
     IDS_OOBE_APPS_NOSPACE_TEXT "약 %lu MB가 필요하지만 C: 드라이브의 여유 공간은 %I64u MB입니다. 계속하려면 일부 항목의 선택을 해제하세요. 나중에 설치하려면 명령 프롬프트에서 lntexpandstorage로 C: 드라이브를 확장한 다음 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components를 실행하세요."
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */

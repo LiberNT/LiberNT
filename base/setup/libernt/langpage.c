@@ -138,6 +138,47 @@ SelectLayoutForLocale(
 }
 
 static VOID
+FillInputLanguageList(
+    _In_ HWND hwndDlg,
+    _In_ PSETUPDATA pSetupData)
+{
+    HWND hCombo = GetDlgItem(hwndDlg, IDC_INPUTLANGLIST);
+    WCHAR None[64];
+
+    if (!pSetupData->bOfferInputLanguage)
+    {
+        ShowWindow(GetDlgItem(hwndDlg, IDC_INPUTLANGLABEL), SW_HIDE);
+        ShowWindow(hCombo, SW_HIDE);
+        return;
+    }
+    FillChoiceList(hCombo, pSetupData->Locales, pSetupData->LocaleCount, pSetupData->InputLanguage);
+    if (!LoadStringW(pSetupData->hInstance, IDS_OOBE_NO_INPUTLANG, None, ARRAYSIZE(None)))
+        None[0] = UNICODE_NULL;
+    if (SendMessageW(hCombo, CB_INSERTSTRING, 0, (LPARAM)None) == 0)
+    {
+        SendMessageW(hCombo, CB_SETITEMDATA, 0, (LPARAM)pSetupData->LocaleCount);
+        if (!pSetupData->InputLanguage[0])
+            SendMessageW(hCombo, CB_SETCURSEL, 0, 0);
+    }
+}
+
+static VOID
+SaveInputLanguage(
+    _In_ HWND hwndDlg,
+    _Inout_ PSETUPDATA pSetupData,
+    _In_ PCWSTR DisplayLocaleId)
+{
+    const SETUP_CHOICE* Locale;
+
+    if (!pSetupData->bOfferInputLanguage)
+        return;
+    Locale = GetSelectedChoice(GetDlgItem(hwndDlg, IDC_INPUTLANGLIST), pSetupData->Locales, pSetupData->LocaleCount);
+    if (Locale && _wcsicmp(Locale->Id, DisplayLocaleId) == 0)
+        Locale = NULL;
+    StringCchCopyW(pSetupData->InputLanguage, ARRAYSIZE(pSetupData->InputLanguage), Locale ? Locale->Id : L"");
+}
+
+static VOID
 SwitchSetupLanguage(
     _In_ HWND hwndDlg,
     _In_ PSETUPDATA pSetupData)
@@ -155,6 +196,7 @@ SwitchSetupLanguage(
         return;
 
     Layout = GetSelectedChoice(GetDlgItem(hwndDlg, IDC_LAYOUTLIST), pSetupData->Layouts, pSetupData->LayoutCount);
+    SaveInputLanguage(hwndDlg, pSetupData, Locale->Id);
     ApplyLanguageChoice(pSetupData, Locale->Id, Layout ? Layout->Id : pSetupData->DefaultKBLayout);
     SetSetupLanguage(pSetupData->DefaultLanguage);
     SetupFrameReload(hwndDlg);
@@ -182,6 +224,7 @@ LanguagePageProc(
             FillChoiceList(GetDlgItem(hwndDlg, IDC_LAYOUTLIST),
                            pSetupData->Layouts, pSetupData->LayoutCount,
                            pSetupData->DefaultKBLayout);
+            FillInputLanguageList(hwndDlg, pSetupData);
             return FALSE;
 
         case WM_COMMAND:
@@ -234,6 +277,7 @@ LanguagePageProc(
                 return TRUE;
             }
 
+            SaveInputLanguage(hwndDlg, pSetupData, Locale ? Locale->Id : pSetupData->DefaultLanguage);
             ApplyLanguageChoice(pSetupData,
                                 Locale ? Locale->Id : pSetupData->DefaultLanguage,
                                 Layout ? Layout->Id : pSetupData->DefaultKBLayout);

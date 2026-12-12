@@ -53,6 +53,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Tastiera o metodo di input:", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "La tastiera funziona nell'installazione appena la scegli, così puoi usarla per digitare il nome e la password del tuo account.", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -296,6 +298,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "I componenti selezionati richiedono circa %lu MB. L'unità C: ha %I64u MB liberi."
     IDS_OOBE_APPS_NOSPACE "Spazio libero insufficiente per i componenti selezionati"
     IDS_OOBE_APPS_NOSPACE_TEXT "Richiedono circa %lu MB e l'unità C: ha %I64u MB liberi. Deseleziona alcune caselle per continuare. Per installarli più tardi, espandi l'unità C: con lntexpandstorage nel Prompt dei comandi, quindi esegui %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */

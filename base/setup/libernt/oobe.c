@@ -23,6 +23,12 @@
 #define OOBE_SKIPPED            1
 #define OOBE_DEFAULT_HIVE       L"LiberNT.FirstBoot.Default"
 #define OOBE_APPLY_TIMEOUT      5000
+#define OOBE_USER_PROFILE       L"Control Panel\\International\\User Profile"
+#define OOBE_PRELOAD            L"Keyboard Layout\\Preload"
+#define ILOT_CLEANINSTALL       0x00000040
+
+typedef BOOL (WINAPI *PFN_INSTALLLAYOUTORTIP)(LPCWSTR, DWORD);
+typedef UINT (WINAPI *PFN_ENUMENABLEDLAYOUTORTIP)(LPCWSTR, LPCWSTR, LPCWSTR, PVOID, UINT);
 #define PM_APPLY_DONE           (WM_APP + 3)
 
 NTSTATUS
@@ -317,6 +323,86 @@ WriteSystemLanguage(
 }
 
 static VOID
+InstallInputLanguage(
+    _In_ PFN_INSTALLLAYOUTORTIP Install,
+    _In_ PFN_ENUMENABLEDLAYOUTORTIP Enumerate,
+    _In_ LANGID LangId)
+{
+    WCHAR Keyboards[512];
+    UINT Before;
+
+    Before = Enumerate(NULL, NULL, NULL, NULL, 0);
+    if (GetLocaleInfoW(MAKELCID(LangId, SORT_DEFAULT), LOCALE_SKEYBOARDSTOINSTALL, Keyboards, ARRAYSIZE(Keyboards)) &&
+        Keyboards[0])
+    {
+        Install(Keyboards, 0);
+    }
+    if (Enumerate(NULL, NULL, NULL, NULL, 0) != Before)
+        return;
+    StringCchPrintfW(Keyboards, ARRAYSIZE(Keyboards), L"%04X:%08X", LangId, LangId);
+    Install(Keyboards, 0);
+}
+
+static BOOL
+InstallInputProfile(
+    _In_ LCID Lcid,
+    _In_ PCWSTR LayoutId,
+    _In_ PCWSTR InputLanguage)
+{
+    PFN_INSTALLLAYOUTORTIP Install;
+    PFN_ENUMENABLEDLAYOUTORTIP Enumerate;
+    WCHAR Entry[16];
+    HMODULE Input;
+    LANGID Extra = InputLanguage[0] ? LANGIDFROMLCID(wcstoul(InputLanguage, NULL, 16)) : 0;
+    BOOL Result = FALSE;
+
+    if (FAILED(StringCchPrintfW(Entry, ARRAYSIZE(Entry), L"%04X:%s", LANGIDFROMLCID(Lcid), LayoutId)))
+        return FALSE;
+    Input = LoadLibraryW(L"input.dll");
+    if (!Input)
+        return FALSE;
+    Install = (PFN_INSTALLLAYOUTORTIP)GetProcAddress(Input, "InstallLayoutOrTip");
+    Enumerate = (PFN_ENUMENABLEDLAYOUTORTIP)GetProcAddress(Input, "EnumEnabledLayoutOrTip");
+    if (Install && Enumerate)
+    {
+        Result = Install(Entry, ILOT_CLEANINSTALL);
+        if (Result && Extra && Extra != LANGIDFROMLCID(Lcid))
+            InstallInputLanguage(Install, Enumerate, Extra);
+    }
+    FreeLibrary(Input);
+    return Result;
+}
+
+static VOID
+CopyUserKey(
+    _In_ HKEY hUser,
+    _In_ PCWSTR SubKey)
+{
+    HKEY hSource, hTarget;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, SubKey, 0, KEY_READ, &hSource) != ERROR_SUCCESS)
+        return;
+    RegDeleteTreeW(hUser, SubKey);
+    if (RegCreateKeyExW(hUser, SubKey, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hTarget, NULL) == ERROR_SUCCESS)
+    {
+        RegCopyTreeW(hSource, NULL, hTarget);
+        RegCloseKey(hTarget);
+    }
+    RegCloseKey(hSource);
+}
+
+static VOID
+WriteUserInput(
+    _In_ HKEY hUser,
+    _In_ BOOL Installed)
+{
+    if (!Installed)
+        return;
+    CopyUserKey(hUser, OOBE_USER_PROFILE);
+    CopyUserKey(hUser, OOBE_PRELOAD);
+}
+
+static VOID
 ApplyRegion(
     _In_ PSETUPDATA pSetupData)
 {
@@ -325,13 +411,16 @@ ApplyRegion(
     LCID Lcid = wcstoul(pSetupData->DefaultLanguage, NULL, 16);
     HKEY hUser;
     LONG Error;
+    BOOL Installed;
 
     WriteSystemLanguage(Lcid);
     WriteUserRegion(HKEY_CURRENT_USER, Lcid, pSetupData->DefaultKBLayout);
+    Installed = InstallInputProfile(Lcid, pSetupData->DefaultKBLayout, pSetupData->InputLanguage);
 
-    if (RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, &hUser) == ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0, KEY_CREATE_SUB_KEY | KEY_SET_VALUE | DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &hUser) == ERROR_SUCCESS)
     {
         WriteUserRegion(hUser, Lcid, pSetupData->DefaultKBLayout);
+        WriteUserInput(hUser, Installed);
         RegCloseKey(hUser);
     }
 
@@ -353,6 +442,7 @@ ApplyRegion(
     if (RegOpenKeyExW(HKEY_USERS, OOBE_DEFAULT_HIVE, 0, KEY_CREATE_SUB_KEY | KEY_SET_VALUE | DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &hUser) == ERROR_SUCCESS)
     {
         WriteUserRegion(hUser, Lcid, pSetupData->DefaultKBLayout);
+        WriteUserInput(hUser, Installed);
         RegCloseKey(hUser);
     }
     RegUnLoadKeyW(HKEY_USERS, OOBE_DEFAULT_HIVE);
@@ -1175,6 +1265,7 @@ wWinMain(
     SetSetupLanguage(SetupData.DefaultLanguage);
     if (!GetKeyboardLayoutNameW(SetupData.DefaultKBLayout))
         StringCchCopyW(SetupData.DefaultKBLayout, ARRAYSIZE(SetupData.DefaultKBLayout), L"00000409");
+    SetupData.bOfferInputLanguage = TRUE;
     OobeInProgress = IsOobeInProgress();
     if (OobeInProgress || !GetComputerNameExW(ComputerNamePhysicalNetBIOS, SetupData.ComputerName, &cchName))
         GenerateComputerName(SetupData.ComputerName);

@@ -61,6 +61,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "鍵盤或者輸入法(&K):", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "一揀好鍵盤就會即刻喺安裝程式入面生效，方便你用嚟打帳戶名同密碼。", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -304,6 +306,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "揀咗嘅組件大約要 %lu MB，而 C: 磁碟機有 %I64u MB 空位。"
     IDS_OOBE_APPS_NOSPACE "唔夠空位裝你揀嘅組件"
     IDS_OOBE_APPS_NOSPACE_TEXT "呢啲組件大約要 %lu MB，但 C: 磁碟機得 %I64u MB 空位。請取消剔選部份組件先再繼續。想遲啲補裝嘅話，可以喺「命令提示字元」行 lntexpandstorage 加大 C: 磁碟機，再行 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components。"
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */
