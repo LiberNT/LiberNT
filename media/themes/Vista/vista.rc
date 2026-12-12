@@ -8,8 +8,15 @@
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 STRINGTABLE
 {
+#ifdef LIBERNT_METRO_STYLE
+    1000, "Standard"
+    1001, "Release Preview"
+    2000, "Flat window frames"
+    2001, "Translucent window frames"
+#else
     1000, "@title@"
     2000, "@title@"
+#endif
     3000, "Normal"
     3001, "Large Fonts"
     3002, "Extra Large Fonts"

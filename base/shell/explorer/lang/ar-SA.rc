@@ -254,5 +254,10 @@ BEGIN
     IDS_SM2_EMAIL "البريد الإلكتروني"
     IDS_SM2_INTERNET "الإنترنت"
     IDS_SM2_STARTSEARCH "بدء البحث..."
+    IDS_SM2_DESKTOP "سطح المكتب"
+    IDS_SM2_CALENDAR "التقويم"
+    IDS_SM2_APPS "التطبيقات"
+    IDS_SM2_FIND "البحث"
+    IDS_SM2_SHARED "ملفات مشتركة"
     IDS_SM2_PRINTERS "الأجهزة والطابعات"
 END

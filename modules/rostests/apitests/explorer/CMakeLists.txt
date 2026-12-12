@@ -6,6 +6,7 @@ list(APPEND SOURCE
     FolderNavigation.c
     SecondaryTaskbars.c
     StartButton.c
+    StartLayout.c
     StartSearchCommand.c
     TaskbarGrouping.c
     VolumeOsd.c

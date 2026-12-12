@@ -256,5 +256,10 @@ BEGIN
     IDS_SM2_EMAIL "電子メール"
     IDS_SM2_INTERNET "インターネット"
     IDS_SM2_STARTSEARCH "検索の開始..."
+    IDS_SM2_DESKTOP "デスクトップ"
+    IDS_SM2_CALENDAR "カレンダー"
+    IDS_SM2_APPS "アプリ"
+    IDS_SM2_FIND "検索"
+    IDS_SM2_SHARED "共有ファイル"
     IDS_SM2_PRINTERS "デバイスとプリンター"
 END

@@ -804,5 +804,9 @@
 #define IDS_VISUAL_STYLE               877
 #define IDS_VISUAL_STYLE_DESC          878
 #define IDS_STYLE_CLASSIC              879
+#define IDS_STYLE_VARIATION            880
+#define IDS_STYLE_VARIATION_DESC       881
+#define IDS_STYLE_METRICS              882
+#define IDS_STYLE_METRICS_DESC         883
 
 #define IDR_OPENH264_LICENSE           2001

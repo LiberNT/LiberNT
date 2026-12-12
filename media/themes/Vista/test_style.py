@@ -64,11 +64,130 @@ class DesktopStyle(StylePackage):
         entries = self.resource_list("FILERESNAMES")
         self.assertEqual(sizes, ["Normal Size", "Large Fonts", "Extra Large Fonts"])
         self.assertEqual(len(entries), len(sizes) * len(names))
-        self.assertEqual(names, ["Normal Color"])
+        if style_key != "win8":
+            self.assertEqual(names, ["Normal Color"])
+            return
+        self.assertEqual(names, ["Normal Color", "Release Preview"])
+        for i, size in enumerate(sizes):
+            with self.subTest(size=size):
+                normal = self.ini(entries[i][:-4])
+                preview = self.ini(entries[i + len(sizes)][:-4])
+                for role in ("NonClient", "NonClientLight"):
+                    self.assertEqual(normal[role + "::Liquid"].getint("Opacity"), 255)
+                    self.assertTrue(0 < preview[role + "::Liquid"].getint("Opacity") < 255)
+                for prefix in ("", "ContentLight::"):
+                    self.assertFalse(normal[prefix + "Window.Caption"].getboolean("Composited"))
+                    self.assertTrue(preview[prefix + "Window.Caption"].getboolean("Composited"))
+                    self.assertTrue(preview[prefix + "Window.MaxCaption"].getboolean("Composited"))
+                    self.assertEqual(preview[prefix + "Window.Caption"]["ContentAlignment"], "Center")
+                    for style in normal, preview:
+                        self.assertEqual(style[prefix + "Window.Caption(Inactive)"]["TextColor"], "40 40 40")
+                    self.assertGreater(preview[prefix + "Window.Caption"].getint("GlowIntensity"), 0)
+                    self.assertEqual(normal[prefix + "Window.Caption"].getint("GlowIntensity"), 0)
+                self.assertEqual(preview["SysMetrics"], normal["SysMetrics"])
+                self.assertEqual(preview["Metro::StartPanel.ProgList"], normal["Metro::StartPanel.ProgList"])
+                self.assertLess(preview["Taskbar::Liquid"].getint("Opacity"), normal["Taskbar::Liquid"].getint("Opacity"))
+
+    def test_caption_resources(self):
+        names = self.resource_list("FILERESNAMES")
+        for index, name in enumerate(names):
+            style = self.ini(name[:-4])
+            preview = index >= 3
+            if index % 3 == 0:
+                with self.subTest(name=name, part="metrics"):
+                    self.assertEqual(style["SysMetrics"].getint("CaptionBarHeight"), 22)
+                    self.assertEqual(style["SysMetrics"]["CaptionFont"], "Segoe UI, 11")
+            for prefix in ("Window.", "ContentLight::Window."):
+                for part in ("Caption", "MaxCaption", "SmallCaption", "MinCaption",
+                             "FrameLeft", "FrameRight", "FrameBottom",
+                             "SmallFrameLeft", "SmallFrameRight", "SmallFrameBottom"):
+                    with self.subTest(name=name, part=prefix + part):
+                        entry = style[prefix + part]
+                        self.assertEqual(entry["BgType"], "ImageFile")
+                        self.assertEqual(entry.getint("ImageCount"), 2)
+                        self.assertEqual(entry.getboolean("Composited"), preview)
+                        sheet = self.resource(entry["ImageFile"].upper().replace("\\", "_").replace(".", "_"), 2)
+                        offset, w, h = struct.unpack_from("<Iii", sheet)
+                        self.assertEqual(struct.unpack_from("<H", sheet, 14)[0], 24)
+                        stride = (3 * w + 3) & ~3
+                        def pixel(x, y):
+                            i = offset + (h - y - 1) * stride + 3 * x
+                            return sheet[i:i + 3][::-1].hex()
+                        mid = w // 2, h // 4
+                        self.assertNotEqual(pixel(*mid), pixel(mid[0], mid[1] + h // 2))
+                        if not preview:
+                            self.assertEqual(pixel(mid[0], mid[1] + h // 2), "ebebeb")
+                        if part == "Caption":
+                            self.assertNotEqual(pixel(*mid), pixel(mid[0], 0))
+                            self.assertNotEqual(pixel(*mid), pixel(mid[0], h // 2 - 1))
+                for part in ("Close", "SmallClose", "Min", "Max", "Restore", "Help"):
+                    with self.subTest(name=name, part=prefix + part):
+                        entry = style[prefix + part + "Button"]
+                        self.assertFalse(entry.getboolean("GlyphOnly", False))
+                        self.assertEqual(entry.getint("ImageCount"), 8)
+                        self.assertEqual(entry["ImageLayout"], "Vertical")
+                        close = part in ("Close", "SmallClose")
+                        self.assertEqual(entry["OffsetType"], "TopRight" if close else "LeftOfLastButton")
+                        sheet = self.resource(entry["ImageFile"].upper().replace("\\", "_").replace(".", "_"), 2)
+                        offset, w, h = struct.unpack_from("<Iii", sheet)
+                        self.assertEqual(struct.unpack_from("<H", sheet, 14)[0], 32)
+                        def rgba(state, x, y):
+                            i = offset + ((h - state * (h // 8) - 1 - y) * w + x) * 4
+                            return sheet[i:i + 3][::-1].hex() + sheet[i + 3:i + 4].hex()
+                        if preview and part != "Help":
+                            self.assertEqual(entry["GlyphType"], "None")
+                            self.assertEqual((w, h), (46 if close else 28 if part == "Min" else 26, 168))
+                            self.assertEqual(entry["Offset"], "51, 1" if close else "0, 0")
+                            self.assertNotEqual(rgba(0, 5, 10), rgba(4, 5, 10))
+                            self.assertNotEqual(rgba(0, 5, 10), rgba(0, 5, 19))
+                            self.assertLess(int(rgba(4, 5, 10)[6:], 16), 32)
+                            # Inactive faces are clear. The outlined symbol must still be legible.
+                            self.assertGreater(max(int(rgba(4, x, y)[6:], 16)
+                                                   for x in range(w // 2 - 5, w // 2 + 5)
+                                                   for y in range(4, 17)), 190)
+                            continue
+                        width = {"Close": 45, "SmallClose": 28, "Min": 28}.get(part, 26)
+                        self.assertEqual((w, h), (width, 160))
+                        self.assertEqual(entry["Offset"], f"{width + 7}, 1" if close else "0, 0")
+                        self.assertEqual(entry["GlyphType"], "ImageGlyph")
+                        self.assertEqual(entry["ImageSelectType"], "Dpi")
+                        self.assertEqual(entry["Valign"], "Bottom" if part == "Min" else "Center")
+                        for n in range(1, 5):
+                            image = entry["ImageFile" + str(n)]
+                            glyph = self.resource(image.upper().replace("\\", "_").replace(".", "_"), 2)
+                            offset_glyph, size, rows = struct.unpack_from("<Iii", glyph)
+                            self.assertEqual(rows, size * 8)
+                            self.assertEqual(struct.unpack_from("<H", glyph, 14)[0], 32)
+                            self.assertEqual(entry.getint("MinDpi" + str(n)), (96, 120, 144, 192)[n - 1])
+                            minimum = 16 if part in ("Restore", "Help") else 12
+                            self.assertEqual(size, max(minimum, (12, 16, 20, 24)[n - 1]))
+                            # DIB rows run bottom up. Check the visible ink in all eight states.
+                            ink = 255 if close else 40
+                            for state, shade in enumerate((ink, 255, 255, 146) * 2):
+                                start = offset_glyph + (7 - state) * 4 * size * size
+                                pixels = glyph[start:start + 4 * size * size]
+                                alpha = pixels[3::4]
+                                self.assertGreater(max(alpha), 160)
+                                self.assertEqual(min(alpha), 0)
+                                colors = {pixels[i:i + 3] for i in range(0, len(pixels), 4) if pixels[i + 3]}
+                                self.assertEqual(colors, {bytes([shade]) * 3})
+                                if n == 1 and state == 0:
+                                    x, y = zip(*[(i % size, i // size) for i, a in enumerate(alpha) if a])
+                                    bounds = (max(x) - min(x) + 1, max(y) - min(y) + 1)
+                                    expected = {"Min": (8, 2), "Max": (10, 8), "Help": (6, 12)}
+                                    self.assertEqual(bounds, expected.get(part, (10, 10)))
+                        self.assertEqual(rgba(0, 5, 5), "c75050ff" if close else "00000000")
+                        self.assertEqual(rgba(4, 5, 5), "bcbcbcff" if close else "00000000")
+                        self.assertEqual(rgba(3, 5, 5), rgba(7, 5, 5))
+                        for state in (1, 5):
+                            self.assertEqual(rgba(state, 5, 5), "e04343ff" if close else "3665b3ff")
+                            self.assertEqual(rgba(state + 1, 5, 5), "993d3dff" if close else "3d6099ff")
 
     def test_desktop(self):
-        names = {"vista": "Vista Aero", "vistabasic": "Vista Basic", "win7": "Windows 7"}
+        names = {"vista": "Vista Aero", "vistabasic": "Vista Basic", "win7": "Windows 7",
+                 "win8": "Windows 8"}
         key = style_key
+        metro = key == "win8"
         glass = key in ("vista", "win7")
         buffer = ctypes.create_unicode_buffer(80)
         load = ctypes.WinDLL("user32").LoadStringW
@@ -76,7 +195,7 @@ class DesktopStyle(StylePackage):
         self.assertGreater(load(self.module, 5000, buffer, len(buffer)), 0)
         self.assertEqual(buffer.value, names[key])
         self.assertGreater(load(self.module, 5008, buffer, len(buffer)), 0)
-        self.assertEqual(buffer.value, "Daybreak.png" if key == "win7" else "Aurora.png")
+        self.assertEqual(buffer.value, "Daisies.png" if metro else "Daybreak.png" if key == "win7" else "Aurora.png")
         for size in ("NORMALNORMAL", "LARGEFONTSNORMAL", "EXTRALARGENORMAL"):
             with self.subTest(size=size):
                 style = self.ini(size)
@@ -116,17 +235,23 @@ class DesktopStyle(StylePackage):
                 for role in ("NonClient", "NonClientLight"):
                     material = style[role + "::Liquid"]
                     self.assertEqual(material.getint("Opacity") < 255, glass)
-                    self.assertEqual(material.getint("RoundCornerWidth"), 12)
+                    self.assertEqual(material.getint("RoundCornerWidth"), 0 if metro else 12)
                 for prefix in ("", "ContentLight::"):
                     cap = style[prefix + "Window.Caption"]
                     self.assertEqual(cap.getboolean("Composited"), glass)
-                    self.assertEqual(cap["ContentAlignment"], "Left")
+                    self.assertEqual(cap["ContentAlignment"], "Center" if metro else "Left")
                     self.assertEqual(style[prefix + "Window.MaxCaption"].getboolean("Composited"),
                                      key == "win7")
                     if key == "vistabasic":
                         self.assertEqual(cap["ImageFile"], "Vista\\BasicCaption.bmp")
-                    self.assertEqual(style[prefix+"Progress.Chunk"]["ImageFile"], "Vista\\Progress.bmp")
-                    self.assertEqual(style[prefix+"Tab.TabItem"]["ImageFile"], "Vista\\Tab.bmp")
+                    if metro:
+                        self.assertEqual(cap["ImageFile"], "Vista\\MetroCaption.bmp")
+                        self.assertEqual(cap["FillColorHint"], style["NonClient::Liquid"]["FillColor"])
+                        self.assertEqual(style[prefix+"Button.Pushbutton"]["BgType"], "BorderFill")
+                        self.assertEqual(style["Metro::StartPanel.ProgList"]["MinSize"], "120, 120")
+                    else:
+                        self.assertEqual(style[prefix+"Progress.Chunk"]["ImageFile"], "Vista\\Progress.bmp")
+                        self.assertEqual(style[prefix+"Tab.TabItem"]["ImageFile"], "Vista\\Tab.bmp")
                 for name in style.sections():
                     part = style[name]
                     image = part.get("imagefile", "")
@@ -264,6 +389,10 @@ class VistaStyle(StylePackage):
 if __name__ == "__main__":
     package = Path(sys.argv.pop(1)).resolve()
     style_key = package.stem.lower()
+    if style_key == "windows8":  # Build output name before installation.
+        style_key = "win8"
     if style_key != "vista":
         del VistaStyle
+    if style_key != "win8":
+        del DesktopStyle.test_caption_resources
     unittest.main()

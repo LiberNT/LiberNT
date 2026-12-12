@@ -18,9 +18,11 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMen
 
 #define WM_APP_TRAYDESTROY    (WM_APP + 0x100)
 #define WM_APP_THEME_RELAYOUT (WM_APP + 0x101)
+#define WM_APP_START_SEARCH   (WM_APP + 0x102)
 
 #define TIMER_ID_AUTOHIDE 1
 #define TIMER_ID_MOUSETRACK 2
+#define TIMER_ID_METRO_EDGE 3
 #define MOUSETRACK_INTERVAL 100
 #define AUTOHIDE_DELAY_HIDE 2000
 #define AUTOHIDE_DELAY_SHOW 50
@@ -57,6 +59,8 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMen
 #define IDHK_SETTINGS 0x20b
 #define IDHK_ACCESSIBILITY 0x20c
 #define IDHK_SCREENSHOT 0x20d
+#define IDHK_CHARMS 0x20e
+#define IDHK_APPS 0x20f
 
 enum { NONE, TILED, CASCADED } g_Arrangement = NONE;
 
@@ -464,6 +468,7 @@ public:
     }
 
     BOOL HasThemedOrb() const { return m_OrbTheme != NULL; }
+    BOOL HasStartCorner() const { return m_DesktopStyle == DesktopMetro; }
     BOOL HasQuickLaunch() const { return m_DesktopStyle == DesktopVista && HasThemedOrb(); }
 
     BOOL IsModernTaskbar()
@@ -499,6 +504,11 @@ public:
         {
             Size.cx = ShellScaleForDpi(orbSize.x);
             Size.cy = ShellScaleForDpi(orbSize.y);
+        }
+        else if (HasStartCorner())
+        {
+            Size.cx = ShellScaleForDpi(7);
+            Size.cy = ShellScaleForDpi(40);
         }
         else if (m_bModernTaskbar)
             Size.cy = max(ShellScaleForDpi(40), 2 * GetSystemMetrics(SM_CYCAPTION));
@@ -610,7 +620,7 @@ public:
             szStartCaption[0] = UNICODE_NULL;
         SetWindowTextW(szStartCaption);
 
-        m_bMaterial = m_bModernTaskbar && (m_bOrbIcon || HasThemedOrb());
+        m_bMaterial = m_bModernTaskbar && (m_bOrbIcon || HasStartCorner() || HasThemedOrb());
         UpdateSize();
         InvalidateRect(NULL, TRUE);
     }
@@ -918,6 +928,15 @@ public:
         RECT rcBack = *prc;
 
         DrawThemeParentBackground(m_hWnd, hdc, &rcBack);
+        if (HasStartCorner())
+        {
+            if (m_bPressed || bHot || bOpen)
+            {
+                SetDCBrushColor(hdc, RGB(68, 34, 128));
+                FillRect(hdc, prc, (HBRUSH)GetStockObject(DC_BRUSH));
+            }
+            return;
+        }
         if (m_OrbTheme)
         {
             int partState = m_bPressed || bOpen ? PBS_PRESSED : bHot ? PBS_HOT : PBS_NORMAL;
@@ -1094,7 +1113,7 @@ class CSecondaryTrayWindow :
         Modern = m_StartButton.IsModernTaskbar();
         StartSize = m_StartButton.GetSize();
         StartSize.cy = rcClient.bottom;
-        if (Modern && !m_StartButton.HasThemedOrb())
+        if (Modern && !m_StartButton.HasThemedOrb() && !m_StartButton.HasStartCorner())
             StartSize.cx = MulDiv(StartSize.cy, 6, 5);
         StartSize.cx = min(StartSize.cx, rcClient.right);
         m_StartButton.SetWindowPos(NULL, 0, 0, StartSize.cx, StartSize.cy, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1355,6 +1374,8 @@ public:
     END_COM_MAP()
 };
 
+#include "charms.h"
+
 class CTrayWindow :
     public CComCoClass<CTrayWindow>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -1367,6 +1388,10 @@ class CTrayWindow :
 {
     CStartButton m_StartButton;
     HWND m_GlassQuickLaunch;
+    CMetroCharms m_Charms;
+    BOOL m_CharmsHotKey = FALSE, m_AppsHotKey = FALSE;
+    HMONITOR m_ArmedMonitor = NULL;
+    int m_CharmEdge = 2;
     CTrayShowDesktopButton* m_pShowDesktopButton;
     CComObject<CSecondaryTrayWindow> *m_SecondaryTrays[TRAY_MAX_SECONDARY];
     UINT m_SecondaryTrayCount;
@@ -1828,6 +1853,77 @@ public:
         }
     }
 
+    VOID FreeMetroShortcuts()
+    {
+        KillTimer(TIMER_ID_METRO_EDGE);
+        m_Charms.Reset();
+        if (m_CharmsHotKey)
+            UnregisterHotKey(m_hWnd, IDHK_CHARMS);
+        if (m_AppsHotKey)
+            UnregisterHotKey(m_hWnd, IDHK_APPS);
+        m_CharmsHotKey = m_AppsHotKey = FALSE;
+        m_ArmedMonitor = NULL;
+    }
+
+    VOID UpdateMetroShortcuts()
+    {
+        FreeMetroShortcuts();
+        if (!m_StartButton.HasStartCorner())
+            return;
+        if (!SHRestricted(REST_NOWINKEYS))
+        {
+            m_CharmsHotKey = RegisterHotKey(m_hWnd, IDHK_CHARMS, MOD_WIN, 'C');
+            m_AppsHotKey = RegisterHotKey(m_hWnd, IDHK_APPS, MOD_WIN, 'Q');
+        }
+        m_CharmEdge = max(2, ShellScaleForDpi(2));
+        SetTimer(TIMER_ID_METRO_EDGE, MOUSETRACK_INTERVAL, NULL);
+    }
+
+    VOID ShowCharms(BOOL keyboard)
+    {
+        if (!m_StartButton.HasStartCorner())
+            return;
+        POINT cursor;
+        if (!GetCursorPos(&cursor))
+            return;
+        if (m_Charms.Visible())
+        {
+            m_ArmedMonitor = NULL;
+            if (keyboard)
+                m_Charms.Close();
+            else
+                m_Charms.CheckPointer(cursor);
+            return;
+        }
+        HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONULL);
+        MONITORINFO info = {sizeof(info)};
+        if (!monitor || !GetMonitorInfoW(monitor, &info) ||
+            (!keyboard && ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000)))
+        {
+            m_ArmedMonitor = NULL;
+            return;
+        }
+        BOOL armed = monitor == m_ArmedMonitor;
+        if (!keyboard && !ShellArmCharms(&info.rcMonitor, cursor, m_CharmEdge, &armed))
+        {
+            m_ArmedMonitor = armed ? monitor : NULL;
+            return;
+        }
+        m_ArmedMonitor = NULL;
+        m_Charms.Open(m_hWnd, info.rcMonitor, keyboard);
+    }
+
+    LRESULT OnStartSearch(UINT, WPARAM, LPARAM, BOOL &)
+    {
+        if (!m_StartButton.HasStartCorner() || m_StartMenuPopup)
+            return 0;
+        m_Charms.Close();
+        if (!StartMenu2_IsVisible())
+            PopupStartMenu();
+        StartMenu2_Search();
+        return 0;
+    }
+
     LRESULT HandleHotKey(DWORD id)
     {
         switch (id)
@@ -1842,8 +1938,17 @@ public:
         case IDHK_EXPLORE:
             ShowFolder(CSIDL_DRIVES, TRUE);
             break;
+        case IDHK_CHARMS:
+            ShowCharms(TRUE);
+            break;
+        case IDHK_APPS:
+            PostMessage(WM_APP_START_SEARCH);
+            break;
         case IDHK_FIND:
-            SHFindFiles(NULL, NULL);
+            if (m_StartButton.HasStartCorner() && !m_StartMenuPopup)
+                PostMessage(WM_APP_START_SEARCH);
+            else
+                SHFindFiles(NULL, NULL);
             break;
         case IDHK_FIND_COMPUTER:
             SHFindComputer(NULL, NULL);
@@ -3037,10 +3142,15 @@ ChangePos:
             StartSize.cy = HIWORD(size) + (m_Theme ? GetSystemMetrics(SM_CYEDGE) : 0);
         }
 
+        if (m_StartButton.HasStartCorner() && !Horizontal)
+        {
+            StartSize.cx = rcClient.right;
+            StartSize.cy = ShellScaleForDpi(7);
+        }
         if (m_StartButton.IsModernTaskbar() && Horizontal)
         {
             StartSize.cy = rcClient.bottom;
-            if (!m_StartButton.HasThemedOrb())
+            if (!m_StartButton.HasThemedOrb() && !m_StartButton.HasStartCorner())
                 StartSize.cx = MulDiv(StartSize.cy, 6, 5);
         }
 
@@ -3708,6 +3818,7 @@ ChangePos:
 
         SetWindowTheme(m_Rebar, L"TaskBar", NULL);
         UpdateGlassQuickLaunch();
+        UpdateMetroShortcuts();
 
         UpdateFonts();
 
@@ -3846,6 +3957,7 @@ ChangePos:
 
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
+        FreeMetroShortcuts();
         DestroySecondaryTrays();
         TrayFlyouts_Destroy();
         StartMenu2_Destroy();
@@ -3897,6 +4009,7 @@ ChangePos:
         RedrawWindow(NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE);
 
         UpdateGlassQuickLaunch();
+        UpdateMetroShortcuts();
         /* Reflow after the frame and the task-band metrics have been updated. */
         ThemeLayoutPending = (m_Rebar && m_TaskSwitch && IsPosHorizontal());
         if (ThemeLayoutPending)
@@ -4762,6 +4875,9 @@ HandleTrayContextMenu:
     {
         switch (wParam)
         {
+            case TIMER_ID_METRO_EDGE:
+                ShowCharms(FALSE);
+                break;
             case TIMER_ID_MOUSETRACK:
                 ProcessMouseTracking();
                 break;
@@ -5014,6 +5130,7 @@ HandleTrayContextMenu:
         MESSAGE_HANDLER(WM_APP_TRAYDESTROY, OnAppTrayDestroy)
         MESSAGE_HANDLER(WM_APP_THEME_RELAYOUT, OnThemeRelayout)
         MESSAGE_HANDLER(WM_CLOSE, OnDoExitWindows)
+        MESSAGE_HANDLER(WM_APP_START_SEARCH, OnStartSearch)
         MESSAGE_HANDLER(WM_HOTKEY, OnHotkey)
         MESSAGE_HANDLER(WM_NCCALCSIZE, OnNcCalcSize)
         MESSAGE_HANDLER(WM_INITMENUPOPUP, OnInitMenuPopup)

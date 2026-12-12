@@ -68,10 +68,57 @@ CollectVisualStyle(void *, LPCWSTR path, LPCWSTR name, LPCWSTR, void *, void *da
 }
 
 static void
+ApplyVisualStyle(SettingsHost *host, LPCWSTR path, LPCWSTR color, LPCWSTR size)
+{
+    HTHEMEFILE theme = NULL;
+    HRESULT hr = S_OK;
+    if (*path)
+        hr = OpenThemeFile(path, color, size, &theme, 0);
+    if (SUCCEEDED(hr))
+        hr = ApplyTheme(theme, 0, host->Window());
+    if (theme)
+        CloseThemeFile(theme);
+    if (FAILED(hr))
+        ShowError(host->Window(), HRESULT_CODE(hr));
+}
+
+static void
+AddStyleOptions(PageBuilder &page, LPWSTR path, LPWSTR color, LPWSTR size, bool variation)
+{
+    std::vector<std::wstring> values, labels;
+    int selected = 0;
+    for (DWORD i = 0; ; ++i)
+    {
+        THEMENAMES entry = {};
+        HRESULT hr = variation ? EnumThemeColors(path, size, i, &entry) : EnumThemeSizes(path, color, i, &entry);
+        if (FAILED(hr) || !entry.szName[0])
+            break;
+        if (!lstrcmpiW(variation ? color : size, entry.szName))
+            selected = (int)i;
+        values.push_back(entry.szName);
+        labels.push_back(entry.szDisplayName);
+    }
+    if (values.size() < 2)
+        return;
+
+    std::wstring file = path, other = variation ? size : color;
+    page.Choice(Str(variation ? IDS_STYLE_VARIATION : IDS_STYLE_METRICS),
+                Str(variation ? IDS_STYLE_VARIATION_DESC : IDS_STYLE_METRICS_DESC),
+                variation ? L"color_20_regular" : L"text_font_20_regular", labels, selected,
+                [host = page.Host, values, file, other, variation](int index)
+    {
+        if (index < 0 || (size_t)index >= values.size())
+            return;
+        ApplyVisualStyle(host, file.c_str(), variation ? values[index].c_str() : other.c_str(),
+                         variation ? other.c_str() : values[index].c_str());
+    });
+}
+
+static void
 AddVisualStyle(PageBuilder &page)
 {
     VisualStyles styles;
-    WCHAR resources[MAX_PATH], current[MAX_PATH];
+    WCHAR resources[MAX_PATH], current[MAX_PATH] = {}, color[MAX_PATH] = {}, size[MAX_PATH] = {};
     int selected = 0;
     SettingsHost *host = page.Host;
     styles.names.push_back(Str(IDS_STYLE_CLASSIC));
@@ -81,7 +128,7 @@ AddVisualStyle(PageBuilder &page)
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_RESOURCES, NULL, SHGFP_TYPE_CURRENT, resources)) &&
             PathAppendW(resources, L"Themes"))
             EnumThemes(resources, CollectVisualStyle, &styles);
-        if (SUCCEEDED(GetCurrentThemeName(current, _countof(current), NULL, 0, NULL, 0)))
+        if (SUCCEEDED(GetCurrentThemeName(current, _countof(current), color, _countof(color), size, _countof(size))))
         {
             size_t i = 1;
             while (i < styles.paths.size() && lstrcmpiW(current, styles.paths[i].c_str()))
@@ -97,17 +144,13 @@ AddVisualStyle(PageBuilder &page)
     {
         if (index < 0 || (size_t)index >= paths.size())
             return;
-        HTHEMEFILE theme = NULL;
-        HRESULT hr = S_OK;
-        if (!paths[index].empty())
-            hr = OpenThemeFile(paths[index].c_str(), NULL, NULL, &theme, 0);
-        if (SUCCEEDED(hr))
-            hr = ApplyTheme(theme, 0, host->Window());
-        if (theme)
-            CloseThemeFile(theme);
-        if (FAILED(hr))
-            ShowError(host->Window(), HRESULT_CODE(hr));
+        ApplyVisualStyle(host, paths[index].c_str(), NULL, NULL);
     });
+    if (selected > 0)
+    {
+        AddStyleOptions(page, current, color, size, true);
+        AddStyleOptions(page, current, color, size, false);
+    }
 }
 
 void

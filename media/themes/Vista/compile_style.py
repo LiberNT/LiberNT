@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build the Aero and Basic desktop styles for each supported font size."""
+"""Build the Aero, Basic and Metro desktop styles for each supported font size."""
 import configparser
 import copy
 import io
@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 from controls import surfaces
+import metro as metro_art
 
 
 def update_style(style, size, variant):
@@ -122,6 +123,8 @@ def update_style(style, size, variant):
 
     basic = variant == "VistaBasic"
     seven = variant == "Win7"
+    metro = variant in ("Win8", "Win8Preview")
+    preview = variant == "Win8Preview"
     set_part("Globals", EdgeDkShadowColor="105 105 105", EdgeFillColor="240 240 240",
              EdgeHighLightColor="255 255 255", EdgeLightColor="227 227 227", EdgeShadowColor="160 160 160")
     set_part("SysMetrics", WindowFrame="100 100 100", ActiveBorder="180 180 180", InactiveBorder="244 247 252",
@@ -150,12 +153,13 @@ def update_style(style, size, variant):
             set_part(prefix + "ListView.ListItem(" + state + ")", BgType="BorderFill",
                      BorderSize="1", BorderColor=edge, FillColor=color, TextColor="0 0 0")
         for orientation in ("", "Vert"):
-            margins = "2, 2, 2, 2"
-            picture(prefix + "Progress.Bar" + orientation, "Track" + orientation, 1, margins)
-            for part in ("Chunk", "Fill"):
-                picture(prefix + "Progress." + part + orientation, "Progress" + orientation, 1, margins)
-            suffix = "Vert" if orientation else "Horz"
-            picture(prefix + "ScrollBar.ThumbBtn" + suffix, "Thumb" + orientation, 4, margins)
+            if not metro:
+                margins = "2, 2, 2, 2"
+                picture(prefix + "Progress.Bar" + orientation, "Track" + orientation, 1, margins)
+                for part in ("Chunk", "Fill"):
+                    picture(prefix + "Progress." + part + orientation, "Progress" + orientation, 1, margins)
+                suffix = "Vert" if orientation else "Horz"
+                picture(prefix + "ScrollBar.ThumbBtn" + suffix, "Thumb" + orientation, 4, margins)
             for state, color in (("Error", "218 42 39"), ("Paused", "255 185 0")):
                 set_part(prefix + "Progress.Fill" + orientation + "(" + state + ")",
                          BgType="BorderFill", BorderSize="0", FillColor=color)
@@ -163,7 +167,20 @@ def update_style(style, size, variant):
             for edge in ("", "BothEdge", "LeftEdge", "RightEdge"):
                 tab = prefix + "Tab." + stem + edge
                 set_part(tab, TextShadowType="None", TextColor="0 0 0")
-                picture(tab, "Tab", 5, "3, 3, 3, 3", Transparent="False")
+                if not metro:
+                    picture(tab, "Tab", 5, "3, 3, 3, 3", Transparent="False")
+        if metro:
+            for state, fill, border in (("", "225 225 225", "173 173 173"), ("(Normal)", "225 225 225", "173 173 173"),
+                                        ("(Hot)", "229 241 251", "0 120 215"), ("(Pressed)", "204 228 247", "0 84 153"),
+                                        ("(Defaulted)", "225 225 225", "0 120 215"), ("(Disabled)", "240 240 240", "191 191 191")):
+                set_part(prefix + "Button.Pushbutton" + state, BgType="BorderFill", FillColor=fill, BorderColor=border,
+                         BorderSize="2" if state == "(Defaulted)" else "1",
+                         TextColor="109 109 109" if state == "(Disabled)" else "0 0 0")
+            for part in ("Header.HeaderItem", "Progress.Bar", "Progress.BarVert"):
+                set_part(prefix + part, BgType="BorderFill", BorderSize="1", BorderColor="200 200 200",
+                         FillColor="250 250 250")
+            for part in ("Chunk", "Fill", "ChunkVert", "FillVert"):
+                set_part(prefix + "Progress." + part, BgType="BorderFill", BorderSize="0", FillColor="6 176 37")
 
     if basic:
         for section in style.sections():
@@ -194,9 +211,64 @@ def update_style(style, size, variant):
         for prefix in ("TaskBand", "TaskBandVert"):
             for part in ("Button", "DropdownButton"):
                 picture(prefix + "::Toolbar." + part, "SevenTask", 6, "4, 4, 4, 4")
-        bar = "Seven"
-        color = "52 64 76"
-        alpha = "103"
+    if metro:
+        surface = "Preview" if preview else "Metro"
+        tint = " ".join(map(str, bytes.fromhex(metro_art.FRAMES[surface][0][0])))
+        opacity = "120" if preview else "255"
+        if size == "NormalNormal":
+            set_part("SysMetrics", CaptionBarHeight="22", CaptionFont="Segoe UI, 11")
+        for role in ("NonClient", "NonClientLight"):
+            set_part(role + "::Liquid", FillColor=tint, FillColorHint=tint, ColorizationColor=tint,
+                     Opacity=opacity, ColorizationOpacity=opacity, RoundCornerWidth="0")
+        for prefix in ("Window.", "ContentLight::Window."):
+            for part in ("Caption", "MaxCaption", "SmallCaption", "MinCaption",
+                         "FrameLeft", "FrameRight", "FrameBottom",
+                         "SmallFrameLeft", "SmallFrameRight", "SmallFrameBottom"):
+                section = prefix + part
+                edge = "Caption" if part.endswith("Caption") else part.split("Frame")[1]
+                margins = {"Caption": "8, 8, 1, 1", "Bottom": "8, 8, 1, 1"}.get(edge, "1, 1, 0, 0")
+                for state in ("", "(Active)", "(Inactive)", "(Disabled)"):
+                    style.remove_section(section + state)
+                picture(section, surface + edge, 2, margins, FillColorHint=tint, ContentAlignment="Center",
+                        TextColor="40 40 40", RoundCornerWidth="0", Composited=str(preview),
+                        GlowIntensity="144" if preview else "0", Transparent="False")
+                if edge == "Caption":
+                    for state in ("Active", "Inactive", "Disabled"):
+                        set_part(section + "(" + state + ")", TextColor="40 40 40")
+            for button in ("Close", "SmallClose", "Min", "Restore", "Max", "Help"):
+                section = prefix + button + "Button"
+                style.remove_section(section)
+                close = button.endswith("Close")
+                if preview and button != "Help":
+                    name = "Close" if close else button
+                    set_part(section, BgType="ImageFile", ImageFile=f"Light\\{name}Button.bmp",
+                             ImageLayout="Vertical", ImageCount="8", SizingType="Stretch",
+                             SizingMargins="2, 2, 1, 2", Offset="51, 1" if close else "0, 0",
+                             GlyphType="None", ImageSelectType="None")
+                else:
+                    glyph = "Close" if close else button
+                    face = "Max" if button in ("Help", "Restore") else button
+                    offset = f"{metro_art.FACES[face] + 7}, 1" if close else "0, 0"
+                    picture(section, "Metro" + face, 8, Offset=offset, GlyphType="ImageGlyph",
+                            ImageSelectType="Dpi", Valign="Bottom" if button == "Min" else "Center",
+                            Halign="Center")
+                    for index, (dpi, pixels) in enumerate(((96, 12), (120, 16), (144, 20), (192, 24)), 1):
+                        pixels = max(pixels, metro_art.GLYPHS[glyph][2])
+                        set_part(section, **{f"MinDpi{index}": str(dpi),
+                                             f"ImageFile{index}": f"Vista\\Metro{glyph}{pixels}.bmp"})
+                set_part(section, Composited="False", ContentMargins="0, 0, 0, 0",
+                         OffsetType="TopRight" if close else "LeftOfLastButton")
+        for section in style.sections():
+            if section.startswith(("Basic::", "StartMenu::StartPanel.", "StartTop::", "StartMiddle::")):
+                style.remove_section(section)
+        set_part("Start::Button.PushButton", Composited="False")
+        set_part("StartMenu::Liquid", Composited="False")
+        set_part("Metro::StartPanel.ProgList", MinSize="120, 120", FillColor="24 0 82", TextColor="255 255 255")
+        set_part("Metro::StartPanel.PlacesList", FillColor="42 13 102", TextColor="255 255 255")
+    if seven or metro:
+        bar = "Seven" if seven else "Preview" if preview else "Metro"
+        color = "52 64 76" if seven else tint
+        alpha = "103" if seven else "168" if preview else "213"
         for role in ("Taskbar", "TaskbarLight"):
             set_part(role + "::Liquid", MinSize="0, 40", GlyphOnly="True", FillColor=color,
                      ColorizationColor=color, Opacity=alpha, ColorizationOpacity=alpha)
@@ -206,6 +278,7 @@ def update_style(style, size, variant):
                     margins="1, 1, 0, 0" if vertical else "0, 0, 1, 1")
         for role in ("TrayNotifyHoriz", "TrayNotifyVert"):
             picture(role + "::TrayNotify.Background", bar + ("Bar" if role.endswith("Horiz") else "BarVertical"))
+
 
 
 def main():
@@ -223,6 +296,12 @@ def main():
     for name, data in surfaces():
         (glass / (name + ".bmp")).write_bytes(data)
         definitions.append(f'VISTA_{name.upper()}_BMP BITMAP "glass/{name}.bmp"')
+    if "Win8" in variants or "Win8Preview" in variants:
+        definitions.append("#ifdef LIBERNT_METRO_STYLE")
+        for name, data in metro_art.surfaces():
+            (glass / (name + ".bmp")).write_bytes(data)
+            definitions.append(f'VISTA_{name.upper()}_BMP BITMAP "glass/{name}.bmp"')
+        definitions.append("#endif")
     (output / "vista-art.rcinc").write_text("\n".join(definitions) + "\n", encoding="ascii")
     for name in ("NormalNormal", "LargeFontsNormal", "ExtraLargeNormal"):
         original = configparser.RawConfigParser(strict=False)

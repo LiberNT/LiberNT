@@ -40,8 +40,53 @@ ShellTaskButtonLimit(SHELL_DESKTOP_STYLE Style, BOOL Grouped, INT Dpi, INT Defau
     return Grouped ? MulDiv(62, Dpi, 96) : DefaultWidth;
 }
 
+static inline RECT
+ShellCharmButton(INT Width, INT Height, INT Index)
+{
+    INT Edge = min(Width, Height / 5);
+    RECT Item = {0, (Height - Edge * 5) / 2 + Index * Edge, Width, 0};
+
+    Item.bottom = Item.top + Edge;
+    return Item;
+}
+
+static inline BOOL
+ShellInCharmCorner(const RECT *Monitor, POINT Cursor, INT Edge)
+{
+    return PtInRect(Monitor, Cursor) && Cursor.x >= Monitor->right - Edge &&
+           (Cursor.y < Monitor->top + Edge || Cursor.y >= Monitor->bottom - Edge);
+}
+
+static inline BOOL
+ShellArmCharms(const RECT *Monitor, POINT Cursor, INT Edge, BOOL *Armed)
+{
+    BOOL Active = *Armed;
+    *Armed = ShellInCharmCorner(Monitor, Cursor, Edge);
+    if (!Active || *Armed || !PtInRect(Monitor, Cursor) || Cursor.x < Monitor->right - 8 * Edge)
+        return FALSE;
+    if (Cursor.y < Monitor->top + 3 * Edge || Cursor.y >= Monitor->bottom - 3 * Edge)
+    {
+        *Armed = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
 static inline INT
 ShellClockWidth(SHELL_DESKTOP_STYLE Style, INT Text, INT Pad, INT Bell)
 {
     return Text + 2 * Pad + (Style == DesktopDefault ? Pad + Bell : 0);
+}
+
+static inline RECT
+ShellStartEditRect(RECT Search, INT Edge, INT Height, BOOL Visible)
+{
+    INT Left = Search.left + Edge / 4;
+    INT Top = (Search.top + Search.bottom - Height) / 2;
+    INT Width = max(1, Search.right - Search.left - MulDiv(42, Edge, 24));
+    RECT Field = { Left, Top, Left + Width, Top + Height };
+
+    if (!Visible)
+        OffsetRect(&Field, -Field.right - 1, 0);
+    return Field;
 }

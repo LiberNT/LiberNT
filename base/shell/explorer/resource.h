@@ -247,7 +247,12 @@
 #define IDS_SM2_STARTSEARCH                860
 #define IDS_SM2_EMAIL                      861
 #define IDS_SM2_INTERNET                   862
+#define IDS_SM2_DESKTOP                    863
+#define IDS_SM2_CALENDAR                   864
+#define IDS_SM2_APPS                       865
+#define IDS_SM2_FIND                       866
 #define IDS_SM2_PRINTERS                   867
+#define IDS_SM2_SHARED                     868
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

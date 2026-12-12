@@ -65,7 +65,7 @@ START_TEST(StartButton)
     RECT TrayRect, StartRect, RebarRect;
     WCHAR Theme[MAX_PATH];
     LPCWSTR Name = L"";
-    BOOL Horizontal, Seven;
+    BOOL Horizontal, Metro, Seven;
 
     Tray = FindWindowW(L"Shell_TrayWnd", NULL);
     if (!Tray)
@@ -97,24 +97,27 @@ START_TEST(StartButton)
         Name = Name ? Name + 1 : Theme;
     }
     Horizontal = TrayRect.right - TrayRect.left > TrayRect.bottom - TrayRect.top;
+    Metro = !lstrcmpiW(Name, L"Win8.msstyles");
     Seven = !lstrcmpiW(Name, L"Win7.msstyles");
-    if (Seven)
+    if (Metro || Seven)
     {
         HWND Notify = FindWindowExW(Tray, NULL, L"TrayNotifyWnd", NULL);
         HWND ShowDesktop = Notify ? FindWindowExW(Notify, NULL, L"TrayShowDesktopButtonWClass", NULL) : NULL;
         RECT Desk;
         UINT Dpi = GetDpiForWindow(Tray);
         LONG Extent = Horizontal ? StartRect.right - StartRect.left : StartRect.bottom - StartRect.top;
-        ok_eq_int(Extent, MulDiv(Horizontal ? 54 : 40, Dpi, 96));
+        ok_eq_int(Extent, MulDiv(Metro ? 7 : Horizontal ? 54 : 40, Dpi, 96));
         BOOL HasDesktop = ShowDesktop && GetWindowRect(ShowDesktop, &Desk);
         ok(HasDesktop, "missing Show Desktop strip\n");
         if (HasDesktop && IsWindowVisible(ShowDesktop))
             ok_eq_int(Horizontal ? Desk.right - Desk.left : Desk.bottom - Desk.top,
-                       MulDiv(15, Dpi, 96));
+                       MulDiv(Metro ? 7 : 15, Dpi, 96));
     }
-    ok(StartRect.right - StartRect.left >= GetSystemMetrics(SM_CXSMICON),
+    if (!Metro || !Horizontal)
+        ok(StartRect.right - StartRect.left >= GetSystemMetrics(SM_CXSMICON),
            "Start button width %ld\n", StartRect.right - StartRect.left);
-    ok(StartRect.bottom - StartRect.top >= GetSystemMetrics(SM_CYSMICON),
+    if (!Metro || Horizontal)
+        ok(StartRect.bottom - StartRect.top >= GetSystemMetrics(SM_CYSMICON),
            "Start button height %ld\n", StartRect.bottom - StartRect.top);
     ok(StartRect.left >= TrayRect.left && StartRect.right <= TrayRect.right, "Start button outside the taskbar\n");
     if (Horizontal)

@@ -254,5 +254,10 @@ BEGIN
     IDS_SM2_EMAIL "E-mail"
     IDS_SM2_INTERNET "Internet"
     IDS_SM2_STARTSEARCH "Start search..."
+    IDS_SM2_DESKTOP "Desktop"
+    IDS_SM2_CALENDAR "Calendar"
+    IDS_SM2_APPS "Apps"
+    IDS_SM2_FIND "Search"
+    IDS_SM2_SHARED "Shared files"
     IDS_SM2_PRINTERS "Devices and Printers"
 END

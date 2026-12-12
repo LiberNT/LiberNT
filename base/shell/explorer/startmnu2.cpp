@@ -21,6 +21,9 @@ enum SM2ROWTYPE
     SM2R_RIGHT,
     SM2R_SHUTDOWN,
     SM2R_LOCK,
+    SM2R_DESKTOP,
+    SM2R_DATE,
+    SM2R_FIND,
     SM2R_SHUTARROW
 };
 
@@ -255,12 +258,12 @@ struct SM2ITEM
     BOOL bExpanded;
     HICON hSmallIcon;
     HICON hLargeIcon;
-    BOOL bSmallTried;
+    BOOL bSmallTried, bLargeTried;
     BOOL bTargetTried;
     CAtlArray<SM2ITEM*> Children;
 
     SM2ITEM() : Created(0), Written(0), bFolder(FALSE), bExpanded(FALSE), hSmallIcon(NULL), hLargeIcon(NULL),
-                bSmallTried(FALSE), bTargetTried(FALSE) {}
+                bSmallTried(FALSE), bLargeTried(FALSE), bTargetTried(FALSE) {}
 
     ~SM2ITEM()
     {
@@ -274,7 +277,7 @@ struct SM2ITEM
         Children.SetCount(0);
         if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
         if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
-        bSmallTried = FALSE;
+        bSmallTried = bLargeTried = FALSE;
         bTargetTried = FALSE;
         szTargetPath.Empty();
         bExpanded = FALSE;
@@ -445,6 +448,7 @@ SM2AdoptCaches(const CAtlArray<SM2ITEM*> &Flat, const CAtlArray<SM2ITEM*> &Old)
         pItem->szTargetPath = pOld->szTargetPath;
         pItem->bTargetTried = pOld->bTargetTried;
         pItem->bSmallTried = pOld->bSmallTried;
+        pItem->bLargeTried = pOld->bLargeTried;
         pItem->hSmallIcon = pOld->hSmallIcon;
         pItem->hLargeIcon = pOld->hLargeIcon;
         pOld->hSmallIcon = NULL;
@@ -902,6 +906,8 @@ struct SM2ROW
     int nData;
 };
 
+#include "startscreen.h"
+
 typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN,
                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CStartMenu2Traits;
 typedef CWinTraits<WS_POPUP,
@@ -1300,6 +1306,7 @@ public:
     HICON m_hSearchIcon;
     HTHEME m_hLiquidTheme;
     SHELL_DESKTOP_STYLE m_Style = DesktopDefault;
+    CStartScreen m_Screen;
     HRGN m_MenuOutline;
     int m_iDpi;
 
@@ -1317,7 +1324,7 @@ public:
             DefaultClient &client = m_Clients[i];
             if (client.icon) DestroyIcon(client.icon);
             ZeroMemory(&client, sizeof(client));
-            if (m_Style != DesktopVista) continue;
+            if (m_Style != DesktopVista && m_Style != DesktopMetro) continue;
 
             WCHAR id[MAX_PATH], key[MAX_PATH], command[MAX_PATH], expanded[MAX_PATH];
             DWORD cb = sizeof(id);
@@ -1421,19 +1428,22 @@ public:
     VOID RefreshLiquidMaterial()
     {
         BOOL hadGlass = m_hLiquidTheme != NULL;
-        m_Style = ShellDesktopStyle();
+        BOOL wasMetro = m_Style == DesktopMetro;
+        m_Style = ShellDesktopStyle(&m_Screen.Background, &m_Screen.Panel);
+        if (wasMetro && m_Style != DesktopMetro)
+            m_Screen.Reset();
         m_UserPic.ResetPicture();
         if (m_hLiquidTheme)
             CloseThemeData(m_hLiquidTheme);
         m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu::StartPanel;StartMenu");
         BOOL composited = FALSE;
         if (m_hLiquidTheme &&
-            (FAILED(GetThemeBool(m_hLiquidTheme, SPP_PLACESLIST, 0, TMT_COMPOSITED, &composited)) || !composited))
+            (m_Style == DesktopMetro || FAILED(GetThemeBool(m_hLiquidTheme, SPP_PLACESLIST, 0, TMT_COMPOSITED, &composited)) || !composited))
         {
             CloseThemeData(m_hLiquidTheme);
             m_hLiquidTheme = NULL;
         }
-        if (hadGlass != (m_hLiquidTheme != NULL))
+        if (hadGlass != (m_hLiquidTheme != NULL) || wasMetro != (m_Style == DesktopMetro))
         {
             for (SIZE_T i = 0; i < m_Flat.GetCount(); ++i)
             {
@@ -1441,7 +1451,7 @@ public:
                 if (item->hLargeIcon) DestroyIcon(item->hLargeIcon);
                 if (item->hSmallIcon) DestroyIcon(item->hSmallIcon);
                 item->hLargeIcon = item->hSmallIcon = NULL;
-                item->bSmallTried = FALSE;
+                item->bSmallTried = item->bLargeTried = FALSE;
             }
         }
         SM2SelectPalette(m_hLiquidTheme);
@@ -1806,6 +1816,8 @@ public:
     {
         LoadDefaultClients();
         RebuildTree();
+        if (m_Style == DesktopMetro)
+            return;
         AddRecentlyAddedList();
         AddRecentlyAdded();
         AddRecentExecutables();
@@ -1904,6 +1916,25 @@ public:
     VOID Layout()
     {
         int w = m_size.cx, h = m_size.cy;
+
+        if (m_Style == DesktopMetro)
+        {
+            m_Screen.Layout(m_size);
+            BOOL search = m_nView == SM2V_SEARCH;
+            m_rcShutArrow = m_Screen.Profile;
+            int edge = m_Screen.Scale(24);
+            SetRect(&m_rcList, 0, m_Screen.Grid.Top, search ? m_Screen.SearchBox.left : w,
+                    h - m_Screen.Scale(16));
+            SetRect(&m_rcSearch, m_Screen.SearchBox.left + edge, m_Screen.Scale(86),
+                    w - edge, m_Screen.Scale(122));
+            if (search)
+                SetRect(&m_Screen.Find, m_rcSearch.right - m_Screen.Scale(32), m_rcSearch.top,
+                        m_rcSearch.right, m_rcSearch.bottom);
+            RECT field = ShellStartEditRect(m_rcSearch, edge, min(Sc(20), m_Screen.Scale(29)), search);
+            if (m_hwndEdit)
+                ::MoveWindow(m_hwndEdit, field.left, field.top, field.right - field.left, field.bottom - field.top, TRUE);
+            return;
+        }
 
         SetRect(&m_rcLeft, 1, 1, LeftW(), h - 1);
         SetRect(&m_rcRight, LeftW(), 1, w - 1, h - 1);
@@ -2007,6 +2038,217 @@ public:
         }
     }
 
+    VOID LoadTileIcons()
+    {
+        for (INT i = 0; i < m_Screen.Tiles; ++i)
+        {
+            SM2ROW &row = m_Rows[i];
+            SM2ITEM *item = row.pItem;
+            if (!item || item->bLargeTried || item->hLargeIcon ||
+                row.rc.left >= m_rcList.right || row.rc.right <= 0)
+                continue;
+            item->bLargeTried = TRUE;
+            item->hLargeIcon = SM2LoadShellIcon(item->szPath, TRUE, TRUE);
+        }
+    }
+
+    VOID PositionTiles(INT offset)
+    {
+        offset = max(0, min(m_Screen.Limit, offset));
+        for (INT i = 0; i < m_Screen.Tiles; ++i)
+            OffsetRect(&m_Rows[i].rc, m_nScroll - offset, 0);
+        m_nScroll = offset;
+        if (m_bScrollVis)
+            m_rcThumb = StartGridThumb(&m_rcScroll, offset, m_Screen.Limit, m_Screen.Scale(38));
+        LoadTileIcons();
+    }
+
+    VOID ScrollTiles(INT offset)
+    {
+        if (m_nScroll == max(0, min(m_Screen.Limit, offset)))
+            return;
+        ClearHotAnims();
+        PositionTiles(offset);
+        InvalidateRect(NULL, FALSE);
+    }
+
+    VOID LayoutStartScreen()
+    {
+        const START_GRID &grid = m_Screen.Grid;
+        BOOL searching = m_nView == SM2V_SEARCH;
+        INT cell = 0;
+        if (!searching)
+        {
+            AddRow(StartGridTile(&grid, 0, TRUE), SM2R_DESKTOP, NULL, 0);
+            AddRow(StartGridTile(&grid, 2, TRUE), SM2R_DATE, NULL, 0);
+            cell = 4;
+            for (const START_PLACE &place : StartPlaces)
+                AddRow(StartGridTile(&grid, cell++, FALSE), SM2R_RIGHT, NULL, place.Command);
+            for (INT i = 0; i < (INT)_countof(m_Clients); ++i)
+            {
+                if (m_Clients[i].executable[0])
+                    AddRow(StartGridTile(&grid, cell++, FALSE), SM2R_DEFAULTCLIENT, NULL, i);
+            }
+        }
+
+        const CAtlArray<SM2ITEM*> &items = searching ? m_Results : m_Flat;
+        for (SIZE_T i = 0; i < items.GetCount(); ++i)
+            AddRow(StartGridTile(&grid, cell++, FALSE), SM2R_RESULT, items[i], (int)i);
+        m_Screen.Tiles = (INT)m_Rows.GetCount();
+        m_Screen.Limit = 0;
+        for (INT i = 0; i < m_Screen.Tiles; ++i)
+            m_Screen.Limit = max(m_Screen.Limit, m_Rows[i].rc.right + grid.Left - m_rcList.right);
+        if (m_Screen.Limit)
+        {
+            m_bScrollVis = TRUE;
+            SetRect(&m_rcScroll, 0, m_size.cy - m_Screen.Scale(15), m_rcList.right, m_size.cy);
+        }
+
+        INT offset = m_nScroll;
+        m_nScroll = 0;
+        PositionTiles(offset);
+        if (!searching)
+            AddRow(m_rcShutArrow, SM2R_SHUTARROW, NULL, 0);
+        AddRow(m_Screen.Find, SM2R_FIND, NULL, 0);
+    }
+
+    VOID DrawStartScreen(HDC dc)
+    {
+        BOOL search = m_nView == SM2V_SEARCH;
+        INT current = m_iSel >= 0 ? m_iSel : m_iHot;
+        INT over = current >= m_Screen.Tiles && current < (INT)m_Rows.GetCount() ? m_Rows[current].nType : -1;
+        m_Screen.DrawBackground(dc, m_size, search, m_rcSearch, m_szUser, over == SM2R_SHUTARROW, over == SM2R_FIND);
+        int saved = SaveDC(dc);
+        IntersectClipRect(dc, 0, m_rcList.top - m_Screen.Grid.Gap, m_rcList.right, m_rcList.bottom);
+        if (!m_Screen.Tiles)
+            m_Screen.DrawEmpty(dc, m_rcList);
+        for (INT i = 0; i < m_Screen.Tiles; ++i)
+        {
+            const SM2ROW &row = m_Rows[i];
+            RECT visible = row.rc;
+            InflateRect(&visible, m_Screen.Scale(3), m_Screen.Scale(3));
+            if (!RectVisible(dc, &visible))
+                continue;
+            HICON icon = NULL;
+            LPCWSTR title = NULL;
+            UINT id = 0;
+            switch (row.nType)
+            {
+                case SM2R_DESKTOP:
+                    id = IDS_SM2_DESKTOP;
+                    break;
+                case SM2R_DATE:
+                    id = IDS_SM2_CALENDAR;
+                    break;
+                case SM2R_RIGHT:
+                    for (const START_PLACE &place : StartPlaces)
+                        if (place.Command == row.nData)
+                            id = place.Label;
+                    break;
+                case SM2R_DEFAULTCLIENT:
+                    title = m_Clients[row.nData].name;
+                    icon = m_Clients[row.nData].icon;
+                    break;
+                case SM2R_RESULT:
+                    title = row.pItem->szName;
+                    icon = row.pItem->hLargeIcon;
+                    break;
+            }
+            if (id)
+                m_Screen.DrawTile(dc, row, SM2Str(id), icon, i, m_iHot == i, m_iPressed == i, m_iSel == i);
+            else if (title)
+                m_Screen.DrawTile(dc, row, title, icon, row.nData, m_iHot == i, m_iPressed == i, m_iSel == i);
+        }
+        RestoreDC(dc, saved);
+        if (m_bScrollVis)
+            m_Screen.DrawScroll(dc, m_rcScroll, m_rcThumb, m_bDragScroll);
+    }
+
+    VOID OpenSearch()
+    {
+        if (m_Style != DesktopMetro || !IsMenuVisible())
+            return;
+        if (m_nView == SM2V_SEARCH)
+        {
+            ::SetFocus(m_hwndEdit);
+            ::SendMessageW(m_hwndEdit, EM_SETSEL, 0, -1);
+            return;
+        }
+        m_Results.SetCount(0);
+        for (SIZE_T n = 0; n < m_Flat.GetCount(); ++n)
+            m_Results.Add(m_Flat[n]);
+        ShowTiles(TRUE);
+    }
+
+    VOID ShowTiles(BOOL search)
+    {
+        ClearViewAnim();
+        ClearHotAnims();
+        m_nView = search ? SM2V_SEARCH : SM2V_MAIN;
+        m_nScroll = 0;
+        Layout();
+        LayoutRows();
+        InvalidateRect(NULL, FALSE);
+        ::SetFocus(m_hwndEdit);
+    }
+
+    VOID InvalidateTile(INT index)
+    {
+        if (index >= 0 && index < (INT)m_Rows.GetCount())
+        {
+            RECT rect = m_Rows[index].rc;
+            InflateRect(&rect, m_Screen.Scale(4), m_Screen.Scale(4));
+            InvalidateRect(&rect, FALSE);
+        }
+    }
+
+    VOID SelectTile(UINT key)
+    {
+        int count = (INT)m_Rows.GetCount();
+        if (!count)
+            return;
+        int from = m_iSel >= 0 ? m_iSel : m_iHot;
+        int next = from;
+        if (key == VK_TAB)
+        {
+            int dir = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
+            next = from < 0 ? (dir > 0 ? 0 : count - 1) : (from + dir + count) % count;
+        }
+        else if (key == VK_HOME || from < 0 || from >= count)
+            next = key == VK_END ? max(0, m_Screen.Tiles - 1) : 0;
+        else if (key == VK_END)
+            next = max(0, m_Screen.Tiles - 1);
+        else if (key == VK_PRIOR || key == VK_NEXT)
+        {
+            int page = StartGridPage(m_rcList.right, &m_Screen.Grid);
+            ScrollTiles(m_nScroll + (key == VK_NEXT ? page : -page));
+            return;
+        }
+        else
+        {
+            INT best = INT_MAX;
+            for (int i = 0; i < m_Screen.Tiles; ++i)
+            {
+                INT distance = StartGridDistance(&m_Rows[from].rc, &m_Rows[i].rc, key);
+                if (distance < best)
+                {
+                    best = distance;
+                    next = i;
+                }
+            }
+        }
+        if (next < m_Screen.Tiles)
+        {
+            int offset = StartGridScroll(m_nScroll, m_Screen.Limit, &m_Rows[next].rc,
+                                         m_rcList.right, m_Screen.Grid.Gap);
+            ScrollTiles(offset);
+        }
+        InvalidateTile(from);
+        m_iHot = -1;
+        m_iSel = next;
+        InvalidateTile(next);
+    }
+
     VOID LayoutRows()
     {
         m_Rows.SetCount(0);
@@ -2015,6 +2257,11 @@ public:
         SetRectEmpty(&m_rcScroll);
         SetRectEmpty(&m_rcThumb);
 
+        if (m_Style == DesktopMetro)
+        {
+            LayoutStartScreen();
+            return;
+        }
         switch (m_nView)
         {
             case SM2V_MAIN:
@@ -2503,6 +2750,11 @@ public:
 
     VOID DrawMenu(HDC hdc)
     {
+        if (m_Style == DesktopMetro)
+        {
+            DrawStartScreen(hdc);
+            return;
+        }
         ULONGLONG now = GetTickCount64();
         RECT rcAll = { 0, 0, m_size.cx, m_size.cy };
 
@@ -2646,12 +2898,16 @@ public:
         MONITORINFO mi = { sizeof(mi) };
         if (!GetMonitorInfoW(MonitorFromRect(prcBtn, MONITOR_DEFAULTTONEAREST), &mi))
             return E_FAIL;
+        BOOL metro = m_Style == DesktopMetro;
         int overhang = m_hLiquidTheme ? Sc(28) : 0;
-        m_RightW = MeasureRightW();
-        int w = MenuW();
-        int h = min(MenuH(), mi.rcWork.bottom - mi.rcWork.top - overhang);
+        m_RightW = metro ? 0 : MeasureRightW();
+        int w = metro ? mi.rcMonitor.right - mi.rcMonitor.left : MenuW();
+        int h = metro ? mi.rcMonitor.bottom - mi.rcMonitor.top :
+                        min(MenuH(), mi.rcWork.bottom - mi.rcWork.top - overhang);
         m_size.cx = w;
         m_size.cy = h;
+        if (metro)
+            m_Screen.Prepare(m_size, m_iDpi);
         INT diameter = 8;
         BOOL upperOnly = m_hLiquidTheme && SUCCEEDED(GetThemeInt(m_hLiquidTheme, SPP_PLACESLIST, 0,
                                                                   TMT_ROUNDCORNERWIDTH, &diameter));
@@ -2702,6 +2958,12 @@ public:
         if (x < mi.rcMonitor.left) x = mi.rcMonitor.left;
         if (y + h > mi.rcMonitor.bottom) y = mi.rcMonitor.bottom - h;
         if (y < mi.rcMonitor.top + overhang) y = mi.rcMonitor.top + overhang;
+        if (metro)
+        {
+            x = mi.rcMonitor.left;
+            y = mi.rcMonitor.top;
+            m_dxSlide = m_dySlide = 0;
+        }
 
         m_ptFinal.x = x;
         m_ptFinal.y = y;
@@ -2831,6 +3093,8 @@ public:
     {
         for (SIZE_T i = 0; i < m_Rows.GetCount(); i++)
         {
+            if (m_Style == DesktopMetro && i < (SIZE_T)m_Screen.Tiles && !PtInRect(&m_rcList, pt))
+                continue;
             int nType = m_Rows[i].nType;
             if (m_ViewAnim.bActive &&
                 (nType == SM2R_DEFAULTCLIENT || nType == SM2R_RECENT || nType == SM2R_TREE || nType == SM2R_RESULT ||
@@ -2846,6 +3110,15 @@ public:
     {
         if (i == m_iHot)
             return;
+        if (m_Style == DesktopMetro)
+        {
+            InvalidateTile(m_iSel);
+            InvalidateTile(m_iHot);
+            m_iHot = i;
+            m_iSel = -1;
+            InvalidateTile(i);
+            return;
+        }
 
         ULONGLONG now = GetTickCount64();
         if (m_iHot >= 0 && m_iHot < (int)m_Rows.GetCount())
@@ -2883,6 +3156,22 @@ public:
         SM2ROW row = m_Rows[i];
         switch (row.nType)
         {
+            case SM2R_DESKTOP:
+                Hide();
+                break;
+            case SM2R_DATE:
+                Hide();
+                ShellExecuteW(NULL, L"open", L"control.exe", L"timedate.cpl", NULL, SW_SHOWNORMAL);
+                break;
+            case SM2R_FIND:
+                if (m_nView == SM2V_SEARCH)
+                {
+                    if (m_Screen.Tiles)
+                        ActivateRow(0);
+                }
+                else
+                    OpenSearch();
+                break;
             case SM2R_DEFAULTCLIENT:
                 ShellExecuteW(NULL, L"open", m_Clients[row.nData].executable, m_Clients[row.nData].arguments, NULL, SW_SHOWNORMAL);
                 Hide();
@@ -3256,11 +3545,18 @@ public:
 
     VOID OnEditKey(UINT vk)
     {
+        if (m_Style == DesktopMetro && StartGridKey(vk, ::GetWindowTextLengthW(m_hwndEdit) != 0))
+        {
+            SelectTile(vk);
+            return;
+        }
         switch (vk)
         {
             case VK_ESCAPE:
                 if (::GetWindowTextLengthW(m_hwndEdit) > 0)
                     ::SetWindowTextW(m_hwndEdit, L"");
+                else if (m_Style == DesktopMetro && m_nView == SM2V_SEARCH)
+                    ShowTiles(FALSE);
                 else if (m_nView == SM2V_PROGRAMS)
                     SwitchView(SM2V_MAIN, 1);
                 else
@@ -3299,6 +3595,15 @@ public:
         WCHAR szText[256];
         ::GetWindowTextW(m_hwndEdit, szText, _countof(szText));
 
+        if (m_Style == DesktopMetro)
+        {
+            if (szText[0])
+                BuildResults(szText);
+            if (IsWindowVisible())
+                ShowTiles(szText[0] != 0);
+            return;
+        }
+
         if (!szText[0])
         {
             if (m_nView == SM2V_SEARCH)
@@ -3333,7 +3638,8 @@ public:
         switch (uMsg)
         {
             case WM_KEYDOWN:
-                if (wParam == VK_ESCAPE || wParam == VK_RETURN ||
+                if ((pThis->m_Style == DesktopMetro && StartGridKey((UINT)wParam, ::GetWindowTextLengthW(hWnd) != 0)) ||
+                    wParam == VK_ESCAPE || wParam == VK_RETURN ||
                     wParam == VK_UP || wParam == VK_DOWN ||
                     wParam == VK_APPS ||
                     (wParam == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000)))
@@ -3343,15 +3649,16 @@ public:
                 }
                 break;
             case WM_CHAR:
-                if (wParam == L'\r' || wParam == 27)
+                if (wParam == L'\r' || wParam == L'\t' || wParam == 27)
                     return 0;
                 break;
+            case WM_MOUSEHWHEEL:
             case WM_MOUSEWHEEL:
                 return ::SendMessageW(pThis->m_hWnd, uMsg, wParam, lParam);
             case WM_PAINT:
             {
                 LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                if (::GetWindowTextLengthW(hWnd) == 0)
+                if (pThis->m_Style != DesktopMetro && ::GetWindowTextLengthW(hWnd) == 0)
                 {
                     HDC hdc = ::GetDC(hWnd);
                     if (hdc)
@@ -3425,6 +3732,7 @@ public:
     {
         KillTimer(SM2_TIMER_ANIM);
         KillTimer(SM2_TIMER_WARM);
+        m_Screen.Reset();
         if (m_MenuOutline) DeleteObject(m_MenuOutline);
         m_MenuOutline = NULL;
         CloseFlyout();
@@ -3460,10 +3768,13 @@ public:
 
     LRESULT OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
+        if (IsWindowVisible())
+        {
+            Hide();
+            FinishHide();
+        }
         RefreshLiquidMaterial();
         ClearViewAnim();
-        if (IsWindowVisible())
-            PositionUserPic(m_ptFinal.x, m_ptFinal.y, 255);
         InvalidateRect(NULL, TRUE);
         return 0;
     }
@@ -3539,6 +3850,13 @@ public:
 
         if (m_bDragScroll)
         {
+            if (m_Style == DesktopMetro)
+            {
+                int width = m_rcScroll.right - m_rcScroll.left - (m_rcThumb.right - m_rcThumb.left);
+                if (width > 0)
+                    ScrollTiles(MulDiv(m_Screen.Limit, pt.x - m_nDragOff - m_rcScroll.left, width));
+                return 0;
+            }
             int trackH = (m_rcScroll.bottom - m_rcScroll.top) - (m_rcThumb.bottom - m_rcThumb.top);
             int areaH = m_rcList.bottom - m_rcList.top;
             if (m_nView == SM2V_SEARCH)
@@ -3578,13 +3896,19 @@ public:
         if (m_bScrollVis && PtInRect(&m_rcThumb, pt))
         {
             m_bDragScroll = TRUE;
-            m_nDragOff = pt.y - m_rcThumb.top;
+            m_nDragOff = m_Style == DesktopMetro ? pt.x - m_rcThumb.left : pt.y - m_rcThumb.top;
             SetCapture();
             InvalidateRect(NULL, FALSE);
             return 0;
         }
         if (m_bScrollVis && PtInRect(&m_rcScroll, pt))
         {
+            if (m_Style == DesktopMetro)
+            {
+                int page = StartGridPage(m_rcList.right, &m_Screen.Grid);
+                ScrollTiles(m_nScroll + (pt.x < m_rcThumb.left ? -page : page));
+                return 0;
+            }
             int areaH = m_rcList.bottom - m_rcList.top;
             if (m_nView == SM2V_SEARCH)
                 areaH = (m_rcSearch.top - Sc(8)) - m_rcList.top;
@@ -3593,6 +3917,11 @@ public:
         }
 
         m_iPressed = HitTest(pt);
+        if (m_iPressed >= 0)
+        {
+            SetCapture();
+            InvalidateRect(&m_Rows[m_iPressed].rc, FALSE);
+        }
         return 0;
     }
 
@@ -3609,14 +3938,46 @@ public:
         }
 
         int i = HitTest(pt);
-        if (i >= 0 && i == m_iPressed)
-            ActivateRow(i);
+        int pressed = m_iPressed;
         m_iPressed = -1;
+        if (::GetCapture() == m_hWnd)
+            ReleaseCapture();
+        if (pressed >= 0 && pressed < (int)m_Rows.GetCount())
+            InvalidateRect(&m_Rows[pressed].rc, FALSE);
+        if (i >= 0 && i == pressed)
+            ActivateRow(i);
+        return 0;
+    }
+
+    LRESULT OnCaptureChanged(UINT, WPARAM, LPARAM, BOOL &)
+    {
+        if (m_bDragScroll || m_iPressed >= 0)
+        {
+            m_bDragScroll = FALSE;
+            m_iPressed = -1;
+            InvalidateRect(NULL, FALSE);
+        }
         return 0;
     }
 
     LRESULT OnMouseWheel(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
+        if (m_Style == DesktopMetro)
+        {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            int step = m_Screen.Grid.Edge + m_Screen.Grid.Gap;
+            ScrollTiles(m_nScroll + MulDiv(delta, uMsg == WM_MOUSEHWHEEL ? step : -step, WHEEL_DELTA));
+            POINT cursor;
+            GetCursorPos(&cursor);
+            ScreenToClient(&cursor);
+            UpdateHot(HitTest(cursor));
+            return 0;
+        }
+        if (uMsg == WM_MOUSEHWHEEL)
+        {
+            bHandled = FALSE;
+            return 0;
+        }
         if (m_nView == SM2V_PROGRAMS || m_nView == SM2V_SEARCH)
         {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
@@ -3713,6 +4074,12 @@ public:
     LRESULT OnCtlColorEdit(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         HDC hdc = (HDC)wParam;
+        if (m_Style == DesktopMetro)
+        {
+            SetTextColor(hdc, RGB(0,0,0));
+            SetBkColor(hdc, RGB(255,255,255));
+            return (LRESULT)GetStockObject(WHITE_BRUSH);
+        }
         if (!g_SM2EditBrush)
             SM2SelectPalette(m_hLiquidTheme);
         SetTextColor(hdc, SM2_CLR_LEFT_TEXT);
@@ -3774,6 +4141,8 @@ public:
         MESSAGE_HANDLER(WM_MOUSELEAVE, OnMouseLeave)
         MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLButtonDown)
         MESSAGE_HANDLER(WM_LBUTTONUP, OnLButtonUp)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
+        MESSAGE_HANDLER(WM_MOUSEHWHEEL, OnMouseWheel)
         MESSAGE_HANDLER(WM_MOUSEWHEEL, OnMouseWheel)
         MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
         MESSAGE_HANDLER(WM_INITMENUPOPUP, OnContextMenuMessage)
@@ -3821,6 +4190,12 @@ HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition)
     if (!g_pStartMenu2)
         return E_FAIL;
     return g_pStartMenu2->Popup(prcStartBtn, uPosition);
+}
+
+VOID StartMenu2_Search(VOID)
+{
+    if (g_pStartMenu2)
+        g_pStartMenu2->OpenSearch();
 }
 
 VOID StartMenu2_Hide(VOID)
