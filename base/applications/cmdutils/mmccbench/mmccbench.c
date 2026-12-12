@@ -116,6 +116,7 @@ static ULONG ThreadCount = 1;
 static ULONG PageSize = 4096;
 static RESULT Results[16];
 static ULONG ResultCount;
+static ULONG FailedRows;
 static volatile ULONG Sink;
 static char SelfPath[MAX_PATH];
 static ULONG GenFileMb = GENERAL_FILE_MB;
@@ -126,6 +127,7 @@ static BOOL Profile;
 static double LastOverlap;
 static PUCHAR WsPages[WS_SINGLE_PAGES];
 static PUCHAR WsSparse;
+static DWORD WsLayoutStatus;
 static char SelfName[256];
 static const char *NetHost;
 static NET_LUID NetLuid;
@@ -398,7 +400,7 @@ static ULONG NextRandom(WORKER *Worker)
     return Worker->Seed >> 8;
 }
 
-static BOOL MmWsLayoutOpen(void)
+static DWORD MmWsLayoutOpen(void)
 {
     SIZE_T Offset;
     ULONG i;
@@ -407,16 +409,16 @@ static BOOL MmWsLayoutOpen(void)
     {
         WsPages[i] = (PUCHAR)VirtualAlloc(NULL, PageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (WsPages[i] == NULL)
-            return FALSE;
+            return GetLastError() ? GetLastError() : ERROR_GEN_FAILURE;
         WsPages[i][0] = (UCHAR)i;
     }
 
     WsSparse = (PUCHAR)VirtualAlloc(NULL, WS_SPARSE_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (WsSparse == NULL)
-        return FALSE;
+        return GetLastError() ? GetLastError() : ERROR_GEN_FAILURE;
     for (Offset = 0; Offset < WS_SPARSE_BYTES; Offset += WS_SPARSE_STRIDE)
         WsSparse[Offset] = 1;
-    return TRUE;
+    return NO_ERROR;
 }
 
 static void MmWsLayoutClose(void)
@@ -462,6 +464,11 @@ static ULONGLONG MmWorkingSetQuery(WORKER *Worker, ULONG Iterations)
     ULONGLONG Ops = 0;
     ULONG i;
 
+    if (WsLayoutStatus != NO_ERROR)
+    {
+        Worker->Status = WsLayoutStatus;
+        return 0;
+    }
     if (Worker->WsBuffer == NULL && !MmWsGrow(Worker))
     {
         Fail(Worker);
@@ -850,6 +857,7 @@ static ULONG RunPass(WORKER *Workers, WORKFN Work, ULONG Iterations, ULONGLONG *
         Workers[i].Work = Work;
         Workers[i].Iterations = Iterations;
         Workers[i].Done = 0;
+        Workers[i].Status = 0;
         Workers[i].Start = Start;
         Workers[i].Thread = CreateThread(NULL, 0, WorkerMain, &Workers[i], 0, NULL);
         if (Workers[i].Thread == NULL)
@@ -956,6 +964,8 @@ static void Measure(const char *Name, UNIT Unit, WORKER *Workers, WORKFN Work, U
     }
     ReportRow(&Results[ResultCount]);
     fflush(stdout);
+    if (Results[ResultCount].Status != 0 || Results[ResultCount].Trials == 0)
+        FailedRows++;
     ResultCount++;
 }
 
@@ -2568,12 +2578,7 @@ static int RunClassicSuite(WORKER *Workers, const char *Only)
         Measure("mm_reserve_release", UNIT_OPS, Workers, MmReserveRelease, 64);
     if (Only == NULL || strcmp(Only, "mm") == 0)
     {
-        if (!MmWsLayoutOpen())
-        {
-            printf("MMCC_ERROR ws setup %lu\n", GetLastError());
-            MmWsLayoutClose();
-            return 1;
-        }
+        WsLayoutStatus = MmWsLayoutOpen();
         Measure("mm_ws_query", UNIT_OPS, Workers, MmWorkingSetQuery, 4);
         MmWsLayoutClose();
         for (i = 0; i < ThreadCount; i++)
@@ -2748,6 +2753,8 @@ int main(int argc, char *argv[])
         Result = RunNetSuite(Workers, Only);
     else
         Result = RunGeneralSuite(Workers, TempPath, Only);
+    if (Result == 0 && FailedRows != 0)
+        Result = 1;
 
     for (i = 0; i < ThreadCount; i++)
     {
