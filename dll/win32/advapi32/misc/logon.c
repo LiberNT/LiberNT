@@ -544,42 +544,59 @@ Quit:
  * to be changed by setting up a new security descriptor.
  *
  * @param[in] ProcessSecurity
- * A pointer to a security descriptor that is for the process.
+ * A pointer to a security descriptor that is for the process,
+ * or NULL to keep the one it was created with.
  *
  * @param[in] ThreadSecurity
- * A pointer to a security descriptor that is for the thread.
+ * A pointer to a security descriptor that is for the thread,
+ * or NULL to keep the one it was created with.
  *
  * @return
- * Return TRUE if new security information has been set, FALSE
- * otherwise.
+ * Returns STATUS_SUCCESS if new security information has been set,
+ * a failure status otherwise.
  */
 static
-BOOL
+NTSTATUS
 InsertProcessSecurityCommon(
     _In_ HANDLE ProcessHandle,
     _In_ HANDLE ThreadHandle,
-    _In_ PSECURITY_DESCRIPTOR ProcessSecurity,
-    _In_ PSECURITY_DESCRIPTOR ThreadSecurity)
+    _In_opt_ PSECURITY_DESCRIPTOR ProcessSecurity,
+    _In_opt_ PSECURITY_DESCRIPTOR ThreadSecurity)
 {
-    /* Set new security data for the process */
-    if (!SetKernelObjectSecurity(ProcessHandle,
-                                 DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
-                                 ProcessSecurity))
+    SECURITY_INFORMATION Information = DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION |
+                                       GROUP_SECURITY_INFORMATION;
+    HANDLE NullToken = NULL;
+    BOOLEAN PrivilegeSet;
+    NTSTATUS Status;
+
+    /* Only a holder of the restore privilege can make another account the owner, others keep the objects */
+    Status = RtlImpersonateSelf(SecurityImpersonation);
+    if (!NT_SUCCESS(Status))
     {
-        ERR("InsertProcessSecurityCommon(): Failed to set security for process (error %lu)\n", GetLastError());
-        return FALSE;
+        ERR("RtlImpersonateSelf(SecurityImpersonation) failed, Status 0x%08lx\n", Status);
+        return Status;
+    }
+    if (!NT_SUCCESS(RtlAdjustPrivilege(SE_RESTORE_PRIVILEGE, TRUE, TRUE, &PrivilegeSet)))
+        Information &= ~OWNER_SECURITY_INFORMATION;
+
+    /* Set new security data for the process */
+    if (ProcessSecurity != NULL)
+    {
+        Status = NtSetSecurityObject(ProcessHandle, Information, ProcessSecurity);
+        if (!NT_SUCCESS(Status))
+            ERR("InsertProcessSecurityCommon(): Failed to set security for process (Status 0x%08lx)\n", Status);
     }
 
     /* Set new security data for the thread */
-    if (!SetKernelObjectSecurity(ThreadHandle,
-                                 DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
-                                 ThreadSecurity))
+    if (NT_SUCCESS(Status) && ThreadSecurity != NULL)
     {
-        ERR("InsertProcessSecurityCommon(): Failed to set security for thread (error %lu)\n", GetLastError());
-        return FALSE;
+        Status = NtSetSecurityObject(ThreadHandle, Information, ThreadSecurity);
+        if (!NT_SUCCESS(Status))
+            ERR("InsertProcessSecurityCommon(): Failed to set security for thread (Status 0x%08lx)\n", Status);
     }
 
-    return TRUE;
+    NtSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &NullToken, sizeof(NullToken));
+    return Status;
 }
 
 
@@ -984,10 +1001,9 @@ CreateProcessAsUserCommon(
          * it is time that we set up new security information for both
          * the process and its thread as well, that is, these securable
          * objects will grant a security descriptor. The security descriptors
-         * provided by the caller take precedence so we should use theirs
-         * if possible in this case. Otherwise both the process and thread
-         * will receive the default security descriptor that we have created
-         * ourselves.
+         * provided by the caller take precedence, and the objects were created
+         * with them. Otherwise both the process and thread will receive the
+         * default security descriptor that we have created ourselves.
          *
          * BEAR IN MIND!!! AT THE MOMENT when these securable objects get new
          * security information, the process (and the thread) can't be opened
@@ -998,7 +1014,7 @@ CreateProcessAsUserCommon(
          */
         if (lpProcessAttributes && lpProcessAttributes->lpSecurityDescriptor)
         {
-            ProcessSd = lpProcessAttributes->lpSecurityDescriptor;
+            ProcessSd = NULL;
         }
         else
         {
@@ -1007,7 +1023,7 @@ CreateProcessAsUserCommon(
 
         if (lpThreadAttributes && lpThreadAttributes->lpSecurityDescriptor)
         {
-            ThreadSd = lpThreadAttributes->lpSecurityDescriptor;
+            ThreadSd = NULL;
         }
         else
         {
@@ -1015,10 +1031,11 @@ CreateProcessAsUserCommon(
         }
 
         /* Set new security info to the process and thread now */
-        if (!InsertProcessSecurityCommon(lpProcessInformation->hProcess,
-                                         lpProcessInformation->hThread,
-                                         ProcessSd,
-                                         ThreadSd))
+        Status = InsertProcessSecurityCommon(lpProcessInformation->hProcess,
+                                             lpProcessInformation->hThread,
+                                             ProcessSd,
+                                             ThreadSd);
+        if (!NT_SUCCESS(Status))
         {
             ERR("Failed to set new security information for process and thread\n");
             Success = FALSE;
