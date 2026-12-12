@@ -626,9 +626,11 @@ static const WCHAR *mmdevice_id(const void *entry)
     return ((const WINMM_MMDevice *)entry)->dev_id;
 }
 
-static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
+static HRESULT update_mapping(WINMM_MMDevice ***map, const UINT *published,
         const WCHAR *default_id)
 {
+    UINT count = ReadAcquire((const LONG *)published);
+
     if(!default_id)
         return S_OK;
 #ifdef __REACTOS__
@@ -752,9 +754,9 @@ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
     EnterCriticalSection(&g_devthread_lock);
 
     if(flow == eRender)
-        update_mapping(&g_out_map, g_outmmdevices_count, device_id);
+        update_mapping(&g_out_map, &g_outmmdevices_count, device_id);
     else
-        update_mapping(&g_in_map, g_inmmdevices_count, device_id);
+        update_mapping(&g_in_map, &g_inmmdevices_count, device_id);
 
     for(i = 0; i < MAX_DEVICES && g_out_mapper_devices[i]; ++i)
         reroute_mapper_device(g_out_mapper_devices[i], TRUE);
@@ -815,18 +817,17 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
     if(FAILED(hr))
         in_count = 0;
 
-    EnterCriticalSection(&g_devthread_lock);
+    /* The count publishes the map: the starter of this thread can hold g_devthread_lock and wait for us */
     g_out_mmdevices = out_mmdevices;
     g_out_map = out_map;
     g_out_voicecom_id = out_voicecom_id;
-    g_outmmdevices_count = out_count;
+    InterlockedExchange((LONG *)&g_outmmdevices_count, out_count);
     if(SUCCEEDED(hr)){
         g_in_mmdevices = in_mmdevices;
         g_in_map = in_map;
         g_in_voicecom_id = in_voicecom_id;
-        g_inmmdevices_count = in_count;
+        InterlockedExchange((LONG *)&g_inmmdevices_count, in_count);
     }
-    LeaveCriticalSection(&g_devthread_lock);
 
 exit:
     if(FAILED(hr) && g_devenum){
