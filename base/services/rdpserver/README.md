@@ -80,7 +80,13 @@ expired or either file is missing.
 
 ## Configuration
 
-`rdpserver.ini` only holds the optional file transfer root. The in-tree file
+Set `allow_concurrent_users=1` under `[server]` in the installed `rdpserver.ini`
+and restart the LiberNT RDP Server service to allow different users to keep
+separate sessions active at the same time, including one at the console.
+The default is `0`. A second connection by the same user still takes over
+that user's session.
+
+The optional file transfer root is also configured in `rdpserver.ini`. The in-tree file
 leaves it out; to set it, keep a private directory outside the source tree
 with an `rdpserver.ini` and point the build at it with
 `-DRDPSERVER_CONFIG_DIR=/path/to/private/rdpserver`:
