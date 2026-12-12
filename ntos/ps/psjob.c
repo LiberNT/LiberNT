@@ -162,7 +162,6 @@ PspAddRunningJobTimes(
     {
         Process = CONTAINING_RECORD(Entry, EPROCESS, JobLinks);
 
-        /* FIXME: a process that is leaving while this runs is missed until its job takes its account */
         if ((Process->Flags2 & PSP_JOB_ACCOUNTING_FOLDED) != 0) continue;
 
         KernelTime->QuadPart += (LONGLONG)Process->Pcb.KernelTime * KeMaximumIncrement;
@@ -470,23 +469,25 @@ PspTerminateJobObject(
 
     UNREFERENCED_PARAMETER(AccessMode);
 
-    /* FIXME: Terminating is written here and cleared below but never read, so concurrent NtTerminateJobObject calls are not serialised by it */
     KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
+
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
+    ASSERT(!Job->Terminating);
     Job->Terminating = TRUE;
     ExReleaseResourceLite(&Job->JobLock);
-    KeLeaveCriticalRegion();
 
     Terminate.ExitStatus = ExitStatus;
     Terminate.EndCaller = FALSE;
-    PspEnumerateProcessesInJob(Job, PspTerminateJobMember, &Terminate);
+    PspEnumerateJobTree(Job, PspTerminateJobMember, &Terminate);
 
     KeSetEvent(&Job->Event, IO_NO_INCREMENT, FALSE);
 
-    KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
     Job->Terminating = FALSE;
     ExReleaseResourceLite(&Job->JobLock);
+
+    ExReleaseResourceLite(&PspJobListLock);
     KeLeaveCriticalRegion();
 
     /* The caller's process goes too: its other threads now, the caller once it is back out of the call */
@@ -524,6 +525,7 @@ PspAssignProcessToJob(
         return STATUS_PROCESS_IS_TERMINATING;
 
     KeEnterCriticalRegion();
+    MmLockProcessCommit(Process);
     ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
 
     Current = Process->Job;
@@ -531,6 +533,7 @@ PspAssignProcessToJob(
     if (Current != NULL && PspIsJobWithin(Current, Job))
     {
         ExReleaseResourceLite(&PspJobListLock);
+        MmUnlockProcessCommit(Process);
         KeLeaveCriticalRegion();
         ExReleaseRundownProtection(&Process->RundownProtect);
         return STATUS_SUCCESS;
@@ -597,12 +600,12 @@ PspAssignProcessToJob(
         ObReferenceObject(Job);
 
         ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-        Process->Job = Job;
+        ASSERT(!Job->Terminating);
+        InterlockedExchangePointer((PVOID *)&Process->Job, Job);
         InsertTailList(&Job->ProcessListHead, &Process->JobLinks);
         Status = PspAddProcessToJobLimits(Process, Job);
         ExReleaseResourceLite(&Job->JobLock);
 
-        /* FIXME: a commit another thread charges while a running process joins can be missed or counted twice */
         Committed = MmQueryProcessCommitCharge(Process);
 
         for (Joined = Job; Joined != Current; Joined = Joined->ParentJob)
@@ -626,6 +629,7 @@ PspAssignProcessToJob(
     }
 
     ExReleaseResourceLite(&PspJobListLock);
+    MmUnlockProcessCommit(Process);
     KeLeaveCriticalRegion();
 
     ExReleaseRundownProtection(&Process->RundownProtect);
@@ -712,14 +716,17 @@ PspExitProcessFromJob(
 
     if (Process->Job == NULL) return;
 
-    if ((InterlockedOr((PLONG)&Process->Flags2, PSP_JOB_ACCOUNTING_FOLDED) &
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
+
+    if (Process->Job == NULL ||
+        (InterlockedOr((PLONG)&Process->Flags2, PSP_JOB_ACCOUNTING_FOLDED) &
          PSP_JOB_ACCOUNTING_FOLDED) != 0)
     {
+        ExReleaseResourceLite(&PspJobListLock);
+        KeLeaveCriticalRegion();
         return;
     }
-
-    KeEnterCriticalRegion();
-    ExAcquireResourceSharedLite(&PspJobListLock, TRUE);
 
     for (Job = Process->Job; Job != NULL; Job = Job->ParentJob)
     {
@@ -912,14 +919,57 @@ PsGetProcessCommonJob(
     _In_ PEPROCESS FirstProcess,
     _In_ PEPROCESS SecondProcess)
 {
-    PEJOB First = FirstProcess->Job;
-    PEJOB Second = SecondProcess->Job;
+    PEJOB First;
+    PEJOB Second;
+    PEJOB FirstRoot;
+    PEJOB SecondRoot;
+    PEJOB Common = NULL;
 
-    if (First == NULL || Second == NULL) return NULL;
-    if (First == Second) return First;
+    PAGED_CODE();
 
-    /* TODO: walk the two chains of ancestors and return where they meet */
-    return NULL;
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&PspJobListLock, TRUE);
+
+    First = FirstProcess->Job;
+    Second = SecondProcess->Job;
+
+    if (First != NULL && Second != NULL)
+    {
+        if (First == Second)
+        {
+            Common = First;
+        }
+        else
+        {
+            FirstRoot = (First->RootJob != NULL) ? First->RootJob : First;
+            SecondRoot = (Second->RootJob != NULL) ? Second->RootJob : Second;
+            if (FirstRoot == SecondRoot)
+            {
+                while (First->NestingDepth > Second->NestingDepth)
+                {
+                    ASSERT(First->ParentJob != NULL);
+                    First = First->ParentJob;
+                }
+                while (Second->NestingDepth > First->NestingDepth)
+                {
+                    ASSERT(Second->ParentJob != NULL);
+                    Second = Second->ParentJob;
+                }
+                while (First != Second)
+                {
+                    ASSERT(First->ParentJob != NULL && Second->ParentJob != NULL);
+                    First = First->ParentJob;
+                    Second = Second->ParentJob;
+                }
+                Common = First;
+            }
+        }
+    }
+
+    ExReleaseResourceLite(&PspJobListLock);
+    KeLeaveCriticalRegion();
+
+    return Common;
 }
 
 PVOID
