@@ -97,7 +97,9 @@ IKsDevice_fnInitializeObjectBag(
     InitializeListHead(&Bag->ObjectList);
 
     /* insert bag into device list */
+    KeWaitForSingleObject(&This->BagMutex, Executive, KernelMode, FALSE, NULL);
     InsertTailList(&This->ObjectBags, &Bag->Entry);
+    KeReleaseMutex(&This->BagMutex, FALSE);
 
     return STATUS_SUCCESS;
 }
