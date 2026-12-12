@@ -2598,10 +2598,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if ((result_flags & 1) &&
                 (((result_flags >> 1) & 15) == _FpFormatFp64 ||
                  ((operation == _FpCodeFmin || operation == _FpCodeFmax) &&
-                  ((result_flags >> 1) & 15) == _FpFormatFp32)))
+                  ((result_flags >> 1) & 15) == _FpFormatFp32) ||
+                 (operation == _FpCodeCompare &&
+                  ((result_flags >> 1) & 15) == _FpFormatCompare)))
             {
-                ULONG copy_size = ((result_flags >> 1) & 15) == _FpFormatFp32 ?
-                                  sizeof(ULONG) : sizeof(ULONG64);
+                ULONG copy_size = ((result_flags >> 1) & 15) == _FpFormatFp64 ?
+                                  sizeof(ULONG64) : sizeof(ULONG);
 
                 memcpy(packed_result + lane * sizeof(ULONG64), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        copy_size);
@@ -2667,7 +2669,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if ((result_flags & 1) &&
                 (((result_flags >> 1) & 15) == _FpFormatFp32 ||
                  ((operation == _FpCodeFmin || operation == _FpCodeFmax) &&
-                  ((result_flags >> 1) & 15) == _FpFormatFp64)))
+                  ((result_flags >> 1) & 15) == _FpFormatFp64) ||
+                 (operation == _FpCodeCompare &&
+                  ((result_flags >> 1) & 15) == _FpFormatCompare)))
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
         }
@@ -2929,7 +2933,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if ((result_flags & 1) &&
                 (((result_flags >> 1) & 15) == _FpFormatFp32 ||
                  ((operation == _FpCodeFmin || operation == _FpCodeFmax) &&
-                  ((result_flags >> 1) & 15) == _FpFormatFp64)))
+                  ((result_flags >> 1) & 15) == _FpFormatFp64) ||
+                 (operation == _FpCodeCompare &&
+                  ((result_flags >> 1) & 15) == _FpFormatCompare)))
             {
                 ULONG continued_result;
 
@@ -2937,6 +2943,16 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                        sizeof(continued_result));
             }
+        }
+        else if (!compare_flags_operation && (result_flags & 1) &&
+                 operation == _FpCodeCompare &&
+                 ((result_flags >> 1) & 15) == _FpFormatCompare)
+        {
+            ULONG continued_result;
+
+            memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
+            memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
+                   sizeof(continued_result));
         }
         else if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32 &&
                  (operation == _FpCodeFmin || operation == _FpCodeFmax))
