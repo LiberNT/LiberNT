@@ -85,6 +85,7 @@ extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
 extern void func_ServicePowerSetting(void);
+extern void func_ServiceStartTogether(void);
 extern void func_StartServiceCtrlDispatcher(void);
 extern void func_TokenBnoIsolation(void);
 extern void func_TokenLinkedToken(void);
@@ -186,6 +187,7 @@ const struct test winetest_testlist[] =
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
     { "ServicePowerSetting", func_ServicePowerSetting },
+    { "ServiceStartTogether", func_ServiceStartTogether },
     { "StartServiceCtrlDispatcher", func_StartServiceCtrlDispatcher },
     { "TokenBnoIsolation", func_TokenBnoIsolation },
     { "TokenLinkedToken", func_TokenLinkedToken },
