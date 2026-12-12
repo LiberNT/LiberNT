@@ -837,6 +837,210 @@ TestFilterEnum(VOID)
        Total, FoundStream, FoundProxy);
 }
 
+#define FOUND_FLOW   0x1
+#define FOUND_STREAM 0x2
+#define FOUND_PROXY  0x4
+
+static
+VOID
+CheckCallout(
+    _In_ const FWPM_CALLOUT0 *Entry,
+    _In_ const GUID *LayerKey,
+    _In_ UINT32 Id)
+{
+    ok(IsEqualGUID(&Entry->applicableLayer, LayerKey), "callout %lu: wrong layer\n", Entry->calloutId);
+    ok(Entry->calloutId == Id, "callout id %lu, expected %lu\n", Entry->calloutId, Id);
+    ok(Entry->flags & FWPM_CALLOUT_FLAG_REGISTERED, "callout %lu: flags %08lx\n", Entry->calloutId, Entry->flags);
+    ok(Entry->providerKey == NULL, "callout %lu: provider %p\n", Entry->calloutId, Entry->providerKey);
+    ok(Entry->displayData.name != NULL && wcscmp(Entry->displayData.name, L"LiberNT WFP stream test callout") == 0,
+       "callout %lu: name %S\n", Entry->calloutId, Entry->displayData.name);
+}
+
+static
+ULONG
+EnumCallouts(
+    _In_opt_ const FWPM_CALLOUT_ENUM_TEMPLATE0 *Template,
+    _In_ UINT32 Requested,
+    _Out_ PULONG Found)
+{
+    HANDLE EnumHandle = NULL;
+    FWPM_CALLOUT0 **Entries;
+    FWPM_CALLOUT0 *Entry;
+    UINT32 Returned, Index;
+    ULONG Total = 0;
+    NTSTATUS Status;
+
+    *Found = 0;
+    Status = FwpmCalloutCreateEnumHandle0(EngineHandle, Template, &EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return 0;
+    }
+    ok(EnumHandle != NULL, "No enum handle\n");
+
+    do
+    {
+        Entries = NULL;
+        Returned = MAXULONG;
+        Status = FwpmCalloutEnum0(EngineHandle, EnumHandle, Requested, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        ok(Returned <= Requested, "Returned %lu of %lu\n", Returned, Requested);
+        ok(Returned == 0 || Entries != NULL, "No entries for %lu callouts\n", Returned);
+        for (Index = 0; Index < Returned && Entries != NULL; Index++)
+        {
+            Entry = Entries[Index];
+            if (IsEqualGUID(&Entry->calloutKey, &TEST_FLOW_CALLOUT))
+            {
+                *Found |= FOUND_FLOW;
+                CheckCallout(Entry, &FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4, FlowCalloutId);
+            }
+            else if (IsEqualGUID(&Entry->calloutKey, &TEST_STREAM_CALLOUT))
+            {
+                *Found |= FOUND_STREAM;
+                CheckCallout(Entry, &FWPM_LAYER_STREAM_V4, StreamCalloutId);
+            }
+            else if (IsEqualGUID(&Entry->calloutKey, &TEST_PROXY_CALLOUT))
+            {
+                *Found |= FOUND_PROXY;
+                CheckCallout(Entry, &FWPM_LAYER_STREAM_V4, ProxyCalloutId);
+            }
+        }
+        Total += Returned;
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+            ok(Entries == NULL, "Entries not cleared\n");
+        }
+    } while (Returned == Requested && Total < 4096);
+
+    Status = FwpmCalloutDestroyEnumHandle0(EngineHandle, EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Total;
+}
+
+static
+VOID
+TestCalloutEnum(VOID)
+{
+    FWPM_CALLOUT_ENUM_TEMPLATE0 Template;
+    ULONG Total, Found;
+
+    RtlZeroMemory(&Template, sizeof(Template));
+    Template.layerKey = FWPM_LAYER_STREAM_V4;
+    Total = EnumCallouts(&Template, 1, &Found);
+    ok(Total >= 2 && Found == (FOUND_STREAM | FOUND_PROXY), "layer template: %lu callouts, found %lx\n", Total, Found);
+
+    Template.layerKey = FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4;
+    Total = EnumCallouts(&Template, 8, &Found);
+    ok(Total >= 1 && Found == FOUND_FLOW, "flow layer template: %lu callouts, found %lx\n", Total, Found);
+
+    RtlZeroMemory(&Template.layerKey, sizeof(Template.layerKey));
+    Total = EnumCallouts(&Template, 8, &Found);
+    ok(Total >= 3 && Found == (FOUND_FLOW | FOUND_STREAM | FOUND_PROXY), "null layer template: %lu callouts, found %lx\n",
+       Total, Found);
+
+    Template.providerKey = (GUID *)&TEST_SUBLAYER;
+    Total = EnumCallouts(&Template, 8, &Found);
+    ok(Found == 0, "provider template: %lu callouts, found %lx\n", Total, Found);
+
+    Total = EnumCallouts(NULL, 64, &Found);
+    ok(Total >= 3 && Found == (FOUND_FLOW | FOUND_STREAM | FOUND_PROXY), "no template: %lu callouts, found %lx\n",
+       Total, Found);
+}
+
+static
+ULONG
+EnumSubLayers(
+    _In_opt_ const FWPM_SUBLAYER_ENUM_TEMPLATE0 *Template,
+    _In_ UINT32 Requested,
+    _Out_ PULONG Found)
+{
+    HANDLE EnumHandle = NULL;
+    FWPM_SUBLAYER0 **Entries;
+    FWPM_SUBLAYER0 *Entry;
+    UINT32 Returned, Index;
+    ULONG Total = 0;
+    NTSTATUS Status;
+
+    *Found = 0;
+    Status = FwpmSubLayerCreateEnumHandle0(EngineHandle, Template, &EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return 0;
+    }
+    ok(EnumHandle != NULL, "No enum handle\n");
+
+    do
+    {
+        Entries = NULL;
+        Returned = MAXULONG;
+        Status = FwpmSubLayerEnum0(EngineHandle, EnumHandle, Requested, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        ok(Returned <= Requested, "Returned %lu of %lu\n", Returned, Requested);
+        ok(Returned == 0 || Entries != NULL, "No entries for %lu sublayers\n", Returned);
+        for (Index = 0; Index < Returned && Entries != NULL; Index++)
+        {
+            Entry = Entries[Index];
+            if (IsEqualGUID(&Entry->subLayerKey, &TEST_SUBLAYER))
+            {
+                *Found |= FOUND_STREAM;
+                ok(Entry->weight == 0x100, "sublayer weight %x\n", Entry->weight);
+                ok(Entry->displayData.name != NULL &&
+                   wcscmp(Entry->displayData.name, L"LiberNT WFP stream test sublayer") == 0,
+                   "sublayer name %S\n", Entry->displayData.name);
+                ok(Entry->providerKey == NULL, "sublayer provider %p\n", Entry->providerKey);
+            }
+            else if (IsEqualGUID(&Entry->subLayerKey, &TEST_PROXY_SUBLAYER))
+            {
+                *Found |= FOUND_PROXY;
+                ok(Entry->weight == 0x200, "proxy sublayer weight %x\n", Entry->weight);
+                ok(Entry->displayData.name != NULL &&
+                   wcscmp(Entry->displayData.name, L"LiberNT WFP stream proxy test sublayer") == 0,
+                   "proxy sublayer name %S\n", Entry->displayData.name);
+            }
+        }
+        Total += Returned;
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+            ok(Entries == NULL, "Entries not cleared\n");
+        }
+    } while (Returned == Requested && Total < 4096);
+
+    Status = FwpmSubLayerDestroyEnumHandle0(EngineHandle, EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Total;
+}
+
+static
+VOID
+TestSubLayerEnum(VOID)
+{
+    FWPM_SUBLAYER_ENUM_TEMPLATE0 Template;
+    ULONG Total, Found;
+
+    Total = EnumSubLayers(NULL, 1, &Found);
+    ok(Total >= 2 && Found == (FOUND_STREAM | FOUND_PROXY), "no template: %lu sublayers, found %lx\n", Total, Found);
+
+    RtlZeroMemory(&Template, sizeof(Template));
+    Total = EnumSubLayers(&Template, 64, &Found);
+    ok(Total >= 2 && Found == (FOUND_STREAM | FOUND_PROXY), "empty template: %lu sublayers, found %lx\n", Total, Found);
+
+    Template.providerKey = (GUID *)&TEST_SUBLAYER;
+    Total = EnumSubLayers(&Template, 64, &Found);
+    ok(Found == 0, "provider template: %lu sublayers, found %lx\n", Total, Found);
+}
+
 static
 VOID
 TestSetup(
@@ -917,6 +1121,8 @@ TestSetup(
     TestRedirectHandle();
     TestExportsAreCode();
     TestFilterEnum();
+    TestCalloutEnum();
+    TestSubLayerEnum();
 }
 
 static
