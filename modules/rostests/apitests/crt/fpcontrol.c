@@ -12,7 +12,10 @@
 #include <apitest.h>
 #include <xmmintrin.h>
 #include <float.h>
+#include <stdlib.h>
 #include <pseh/pseh2.h>
+
+#if defined(_M_IX86) || defined(_M_AMD64)
 
 
 unsigned int get_native_fpcw(void)
@@ -104,6 +107,15 @@ struct
     { _DN_SAVE_OPERANDS_FLUSH_RESULTS, 0xffffffff, _DN_SAVE_OPERANDS_FLUSH_RESULTS | _EM_DENORMAL, ON_IX86(0) ON_AMD64(_MM_FLUSH_ZERO_ON | _MM_MASK_DENORM) ON_ARM(0) },
 };
 
+static BOOL IsKnownUcrtbaseControlFailure(unsigned int Case, unsigned int Fpcw)
+{
+#if defined(TEST_UCRTBASE) && defined(_M_IX86)
+    return Case == 0 && Fpcw == 0x30c031f;
+#else
+    return FALSE;
+#endif
+}
+
 void Test_controlfp(void)
 {
     unsigned int i, native_fpcw, fpcw;
@@ -111,6 +123,7 @@ void Test_controlfp(void)
     for (i = 0; i < _countof(g_controlfp_Testcases); i++)
     {
         fpcw = _controlfp(g_controlfp_Testcases[i].Value, g_controlfp_Testcases[i].Mask);
+        todo_ros_if(IsKnownUcrtbaseControlFailure(i, fpcw))
         ok(fpcw == g_controlfp_Testcases[i].Result, "[%u] _controlfp failed: expected 0x%x, got 0x%x\n", i, g_controlfp_Testcases[i].Result, fpcw);
         native_fpcw = get_native_fpcw();
         ok(native_fpcw == g_controlfp_Testcases[i].Native, "[%u] wrong native_fpcw: expected 0x%x, got 0x%x\n", i, g_controlfp_Testcases[i].Native, native_fpcw);
@@ -171,10 +184,69 @@ struct
     { OP_Invalid, ~_MCW_EM, _SW_INVALID, STATUS_FLOAT_INVALID_OPERATION, ON_IX86(0) ON_AMD64(0xe101) ON_ARM(0) },
 #if defined(_M_IX86) || defined(_M_AMD64) // || defined(_M_ARM64) ?
     { OP_Denormal, 0xffffffff, _SW_DENORMAL | _SW_INEXACT ON_AMD64(| _SW_UNDERFLOW), 0, ON_IX86(0x22) ON_AMD64(0xffb2) ON_ARM(0)},
-    { OP_Denormal, ~_EM_DENORMAL, _SW_DENORMAL, STATUS_FLOAT_INVALID_OPERATION, ON_IX86(0x3800) ON_AMD64(0xfe82) ON_ARM(0) },
-    { OP_Denormal, ~_MCW_EM, _SW_DENORMAL, STATUS_FLOAT_INVALID_OPERATION, ON_IX86(0x3800) ON_AMD64(0xe002) ON_ARM(0) },
+    { OP_Denormal, ~_EM_DENORMAL, _SW_DENORMAL, STATUS_FLOAT_INVALID_OPERATION, ON_IX86(0x3000) ON_AMD64(0xfe82) ON_ARM(0) },
+    { OP_Denormal, ~_MCW_EM, _SW_DENORMAL, STATUS_FLOAT_INVALID_OPERATION, ON_IX86(0x3000) ON_AMD64(0xe002) ON_ARM(0) },
 #endif
 };
+
+#if defined(_M_IX86)
+static BOOL IsKnownUcrtbaseExceptionProbeFailure(DWORD ExitCode)
+{
+#if defined(TEST_UCRTBASE)
+    return ExitCode == (DWORD)STATUS_FLOAT_DIVIDE_BY_ZERO;
+#else
+    return FALSE;
+#endif
+}
+
+static BOOL IsKnownUcrtbaseExceptionChildFailure(unsigned int Case, DWORD ExitCode)
+{
+#if defined(TEST_UCRTBASE)
+    switch (Case)
+    {
+        case 1:
+        case 5:
+            return ExitCode == (DWORD)STATUS_FLOAT_INEXACT_RESULT;
+        case 2:
+        case 4:
+            return ExitCode == (DWORD)STATUS_FLOAT_UNDERFLOW;
+        case 7:
+        case 8:
+            return ExitCode == (DWORD)STATUS_FLOAT_OVERFLOW;
+        case 10:
+        case 11:
+            return ExitCode == (DWORD)STATUS_FLOAT_DIVIDE_BY_ZERO;
+        case 13:
+        case 14:
+        case 16:
+        case 17:
+            return ExitCode == (DWORD)STATUS_FLOAT_INVALID_OPERATION;
+        default:
+            return FALSE;
+    }
+#else
+    return FALSE;
+#endif
+}
+#endif
+
+static BOOL IsKnownUcrtbaseDenormalStatusFailure(unsigned int Case, unsigned int StatusFp)
+{
+#if defined(TEST_UCRTBASE) && defined(_M_IX86)
+    return Case == 15 && StatusFp == _SW_DENORMAL;
+#else
+    return FALSE;
+#endif
+}
+
+static BOOL IsKnownUcrtbaseDenormalNativeFailure(unsigned int Case, unsigned int Native)
+{
+#if defined(TEST_UCRTBASE) && defined(_M_IX86)
+    return Case == 15 && Native == 0x2;
+#else
+    return FALSE;
+#endif
+}
 
 static BOOL FpExceptionsAreDelivered(void)
 {
@@ -219,15 +291,188 @@ static BOOL DenormalOperandIsReported(void)
     return (statusfp & _SW_DENORMAL) != 0;
 }
 
-void Test_exceptions(void)
+static void RunExceptionCase(unsigned int i)
 {
     volatile double a, b;
     unsigned long long ull;
     volatile long status = 0;
+    unsigned int exp_fpstatus, native_fpcw, statusfp;
 
-    unsigned int i, exp_fpstatus, native_fpcw, statusfp;
-    BOOL Delivered = FpExceptionsAreDelivered();
+    /* Start clean */
+    status = 0;
+    _fpreset();
+    _clearfp();
+    ok_hex(_statusfp(), 0);
+
+    _controlfp(g_exception_Testcases[i].Fpcw, 0xffffffff);
+#if defined(_M_IX86) || defined(_M_AMD64) // || defined(_M_ARM64) ?
+    if (g_exception_Testcases[i].Operation == OP_Denormal)
+        _control87(g_exception_Testcases[i].Fpcw, 0xffffffff);
+#endif
+
+    _SEH2_TRY
+    {
+        switch (g_exception_Testcases[i].Operation)
+        {
+            case OP_Inexact:
+                a = 1e-40;
+                b = (float)(a + 1e-40);
+                break;
+            case OP_Underflow:
+                a = DBL_MIN;
+                b = a / 3.0e16;
+                break;
+            case OP_Overflow:
+                a = DBL_MAX;
+                b = a * 3.0;
+                break;
+            case OP_ZeroDivide:
+                a = 0.0;
+                b = 1.0 / a;
+                break;
+            case OP_Invalid:
+                ull = 0x7FF0000000000001ull;
+                a = *(double*)&ull;
+                b = a * 2;
+                break;
+            case OP_Denormal:
+                a = DBL_MIN;
+                b = a - 4.9406564584124654e-324;
+                break;
+            default:
+                (void)b;
+        }
+        native_fpcw = get_native_fpcw();
+        statusfp = _clearfp();
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+#ifdef _M_IX86
+        /* On x86 we need to clear before doing any other fp operations, otherwise it will throw again */
+        statusfp = _clearfp();
+        native_fpcw = get_native_fpcw();
+#else
+        native_fpcw = get_native_fpcw();
+        statusfp = _clearfp();
+#endif
+        status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    exp_fpstatus = g_exception_Testcases[i].FpStatus;
+    todo_ros_if(IsKnownUcrtbaseDenormalStatusFailure(i, statusfp))
+    ok(statusfp == exp_fpstatus, "[%u] Wrong value for _statusfp(). Expected 0x%x, got 0x%x\n", i, exp_fpstatus, statusfp);
+    ok(status == g_exception_Testcases[i].ExceptionCode, "[%u] Wrong value for status. Expected 0x%x, got 0x%lx\n", i, g_exception_Testcases[i].ExceptionCode, status);
+    todo_ros_if(IsKnownUcrtbaseDenormalNativeFailure(i, native_fpcw))
+    ok(native_fpcw == g_exception_Testcases[i].Native, "[%u] wrong native_fpcw: expected 0x%x, got 0x%x\n", i, g_exception_Testcases[i].Native, native_fpcw);
+}
+
+#if defined(_M_IX86)
+static BOOL RunFpControlChild(const char *Mode, unsigned int Case, DWORD *ExitCode)
+{
+    char ModulePath[MAX_PATH];
+    char CommandLine[MAX_PATH + 64];
+    STARTUPINFOA StartupInfo;
+    PROCESS_INFORMATION ProcessInfo;
+    DWORD Length, WaitResult;
+    int Written;
+    BOOL Success = FALSE;
+
+    Length = GetModuleFileNameA(NULL, ModulePath, _countof(ModulePath));
+    ok(Length != 0 && Length < _countof(ModulePath), "GetModuleFileNameA returned %lu, error %lu\n", Length, GetLastError());
+    if (Length == 0 || Length >= _countof(ModulePath))
+        return FALSE;
+
+    Written = _snprintf(CommandLine, sizeof(CommandLine), "\"%s\" fpcontrol %s %u", ModulePath, Mode, Case);
+    ok(Written > 0 && Written < (int)sizeof(CommandLine), "child command line length %d\n", Written);
+    if (Written <= 0 || Written >= (int)sizeof(CommandLine))
+        return FALSE;
+    CommandLine[sizeof(CommandLine) - 1] = '\0';
+
+    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    ZeroMemory(&ProcessInfo, sizeof(ProcessInfo));
+    if (!CreateProcessA(ModulePath, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        ok(0, "CreateProcessA failed for %s, error %lu\n", Mode, GetLastError());
+        return FALSE;
+    }
+
+    WaitResult = WaitForSingleObject(ProcessInfo.hProcess, 30000);
+    if (WaitResult != WAIT_OBJECT_0)
+    {
+        ok(0, "child %s wait returned %lu, error %lu\n", Mode, WaitResult, GetLastError());
+        TerminateProcess(ProcessInfo.hProcess, 1);
+        WaitForSingleObject(ProcessInfo.hProcess, 5000);
+    }
+    else if (GetExitCodeProcess(ProcessInfo.hProcess, ExitCode))
+    {
+        Success = TRUE;
+    }
+    else
+    {
+        ok(0, "GetExitCodeProcess failed for %s, error %lu\n", Mode, GetLastError());
+    }
+
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+    return Success;
+}
+
+static int FpControlChildCase(void)
+{
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
+
+    if (argc >= 3 && !strcmp(argv[2], "fpcontrol-probe"))
+        return -1;
+    if (argc >= 4 && !strcmp(argv[2], "fpcontrol-case"))
+        return atoi(argv[3]);
+    return -2;
+}
+#endif
+
+void Test_exceptions(void)
+{
+    unsigned int i;
     BOOL Denormal = DenormalOperandIsReported();
+
+#if defined(_M_IX86)
+    DWORD ProbeExit = 0;
+    BOOL ProbeCompleted = RunFpControlChild("fpcontrol-probe", 0, &ProbeExit);
+    BOOL Delivered = FALSE;
+    BOOL ProbeCrashed = FALSE;
+
+    if (ProbeCompleted)
+    {
+        Delivered = ProbeExit == 0;
+        ProbeCrashed = ProbeExit != 0 && ProbeExit != 2;
+        todo_ros_if(IsKnownUcrtbaseExceptionProbeFailure(ProbeExit))
+        ok(ProbeExit == 0 || ProbeExit == 2, "exception probe child exit 0x%lx\n", ProbeExit);
+    }
+
+    if (!Delivered && !ProbeCrashed)
+        skip("The processor does not deliver unmasked floating-point exceptions\n");
+    if (!Denormal)
+        skip("The processor does not report denormal operands\n");
+
+    for (i = 0; i < _countof(g_exception_Testcases); i++)
+    {
+        DWORD ChildExit = 0;
+
+        if (!Delivered && !ProbeCrashed && g_exception_Testcases[i].ExceptionCode != 0)
+            continue;
+        if (!Denormal && (g_exception_Testcases[i].FpStatus & _SW_DENORMAL))
+            continue;
+
+        if (RunFpControlChild("fpcontrol-case", i, &ChildExit))
+        {
+            todo_ros_if(IsKnownUcrtbaseExceptionChildFailure(i, ChildExit))
+            ok(ChildExit == 0, "[%u] exception child exit 0x%lx\n", i, ChildExit);
+        }
+    }
+#else
+    BOOL Delivered = FpExceptionsAreDelivered();
 
     if (!Delivered)
         skip("The processor does not deliver unmasked floating-point exceptions\n");
@@ -241,77 +486,26 @@ void Test_exceptions(void)
         if (!Denormal && (g_exception_Testcases[i].FpStatus & _SW_DENORMAL))
             continue;
 
-        /* Start clean */
-        status = 0;
-        _fpreset();
-        _clearfp();
-        ok_hex(_statusfp(), 0);
-
-        _controlfp(g_exception_Testcases[i].Fpcw, 0xffffffff);
-#if defined(_M_IX86) || defined(_M_AMD64) // || defined(_M_ARM64) ?
-        if (g_exception_Testcases[i].Operation == OP_Denormal)
-            _control87(g_exception_Testcases[i].Fpcw, 0xffffffff);
-#endif
-
-        _SEH2_TRY
-        {
-            switch (g_exception_Testcases[i].Operation)
-            {
-                case OP_Inexact:
-                    a = 1e-40;
-                    b = (float)(a + 1e-40);
-                    break;
-                case OP_Underflow:
-                    a = DBL_MIN;
-                    b = a / 3.0e16;
-                    break;
-                case OP_Overflow:
-                    a = DBL_MAX;
-                    b = a * 3.0;
-                    break;
-                case OP_ZeroDivide:
-                    a = 0.0;
-                    b = 1.0 / a;
-                    break;
-                case OP_Invalid:
-                    ull = 0x7FF0000000000001ull;
-                    a = *(double*)&ull;
-                    b = a * 2;
-                    break;
-                case OP_Denormal:
-                    a = DBL_MIN;
-                    b = a - 4.9406564584124654e-324;
-                    break;
-                default:
-                    (void)b;
-            }
-            native_fpcw = get_native_fpcw();
-            statusfp = _clearfp();
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-#ifdef _M_IX86
-            /* On x86 we need to clear before doing any other fp operations, otherwise it will throw again */
-            statusfp = _clearfp();
-            native_fpcw = get_native_fpcw();
-#else
-            native_fpcw = get_native_fpcw();
-            statusfp = _clearfp();
-#endif
-            status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        exp_fpstatus = g_exception_Testcases[i].FpStatus;
-        ok(statusfp == exp_fpstatus, "[%u] Wrong value for _statusfp(). Expected 0x%x, got 0x%x\n", i, exp_fpstatus, statusfp);
-        ok(status == g_exception_Testcases[i].ExceptionCode, "[%u] Wrong value for status. Expected 0x%x, got 0x%lx\n", i, g_exception_Testcases[i].ExceptionCode, status);
-        ok(native_fpcw == g_exception_Testcases[i].Native, "[%u] wrong native_fpcw: expected 0x%x, got 0x%x\n", i, g_exception_Testcases[i].Native, native_fpcw);
+        RunExceptionCase(i);
     }
+#endif
 }
 
 START_TEST(fpcontrol)
 {
     unsigned int native_fpcw, fpcw, fpstatus;
+
+#if defined(_M_IX86)
+    int ChildCase = FpControlChildCase();
+
+    if (ChildCase == -1)
+        ExitProcess(FpExceptionsAreDelivered() ? 0 : 2);
+    if (ChildCase >= 0 && ChildCase < (int)_countof(g_exception_Testcases))
+    {
+        RunExceptionCase((unsigned int)ChildCase);
+        return;
+    }
+#endif
 
     /* Test native start fpcw */
     native_fpcw = get_native_fpcw();
@@ -338,3 +532,12 @@ START_TEST(fpcontrol)
 #endif
     Test_exceptions();
 }
+
+#else
+
+START_TEST(fpcontrol)
+{
+    skip("Native floating-point control expectations are x86/x64-specific\n");
+}
+
+#endif

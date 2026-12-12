@@ -175,6 +175,9 @@ list(APPEND SOURCE
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
+    ../crt/fpcontrol.c
+    fpcontrol_set.c
+    fpcontrol_reset.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
