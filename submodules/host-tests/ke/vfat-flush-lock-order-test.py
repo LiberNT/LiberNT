@@ -1,5 +1,5 @@
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Check that a FAT volume flush takes the directory lock before the FAT lock, as opening a file does
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
@@ -114,10 +114,12 @@ static void Mount(void)
 
 static void Result(const char *Path)
 {
-    int i, Held = Volume.DirResource.Held + Volume.FatResource.Held;
-    for (i = 0; i < 4; i++) Held += Fcbs[i].MainResource.Held;
+    int i, Files = TRUE;
+    for (i = 0; i < 4; i++) Files &= Fcbs[i].MainResource.Held == 0;
     Check(Reversed == 0, Path, "the directory lock is never taken while only the FAT lock is held");
-    Check(Held == 0, Path, "every lock is released");
+    Check(Volume.DirResource.Held == 0, Path, "the directory lock is released as often as it is taken");
+    Check(Volume.FatResource.Held == 0, Path, "the FAT lock is released as often as it is taken");
+    Check(Files, Path, "the lock of every file is released as often as it is taken");
     Check(Flushed == 5 && Updated == 2, Path, "every file and the FAT are flushed");
 }
 
