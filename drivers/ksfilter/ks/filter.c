@@ -135,10 +135,8 @@ IKsProcessingObject_fnRelease(
 {
     IKsFilterImpl * This = (IKsFilterImpl*)CONTAINING_RECORD(iface, IKsFilterImpl, lpVtblKsProcessingObject);
 
-    InterlockedDecrement(&This->ref);
-
     /* Return new reference count */
-    return This->ref;
+    return InterlockedDecrement(&This->ref);
 }
 
 VOID
@@ -325,10 +323,8 @@ IKsControl_fnRelease(
 {
     IKsFilterImpl * This = (IKsFilterImpl*)CONTAINING_RECORD(iface, IKsFilterImpl, lpVtblKsControl);
 
-    InterlockedDecrement(&This->ref);
-
     /* Return new reference count */
-    return This->ref;
+    return InterlockedDecrement(&This->ref);
 }
 
 NTSTATUS
@@ -453,16 +449,17 @@ IKsFilter_fnRelease(
     IKsFilter * iface)
 {
     IKsFilterImpl * This = (IKsFilterImpl*)CONTAINING_RECORD(iface, IKsFilterImpl, Header.OuterUnknown);
+    LONG Count;
 
-    InterlockedDecrement(&This->ref);
+    Count = InterlockedDecrement(&This->ref);
 
-    if (This->ref == 0)
+    if (Count == 0)
     {
         FreeItem(This);
         return 0;
     }
     /* Return new reference count */
-    return This->ref;
+    return Count;
 
 }
 

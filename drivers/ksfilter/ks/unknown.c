@@ -70,10 +70,8 @@ INonDelegatedUnknown_fnRelease(
 {
     CBaseUnknownImpl * This = (CBaseUnknownImpl*)CONTAINING_RECORD(iface, CBaseUnknownImpl, lpVtbl);
 
-    InterlockedDecrement(&This->m_RefCount);
-
     /* Return new reference count */
-    return This->m_RefCount;
+    return InterlockedDecrement(&This->m_RefCount);
 }
 
 static INonDelegatedUnknownVtbl vt_INonDelegatedUnknownVtbl =

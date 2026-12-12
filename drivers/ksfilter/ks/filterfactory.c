@@ -129,10 +129,11 @@ IKsFilterFactory_fnRelease(
     IKsFilterFactory * iface)
 {
     IKsFilterFactoryImpl * This = (IKsFilterFactoryImpl*)CONTAINING_RECORD(iface, IKsFilterFactoryImpl, Header.OuterUnknown);
+    LONG Count;
 
-    InterlockedDecrement(&This->ref);
+    Count = InterlockedDecrement(&This->ref);
 
-    if (This->ref == 0)
+    if (Count == 0)
     {
         if (!IsListEmpty(&This->SymbolicLinkList))
         {
@@ -151,7 +152,7 @@ IKsFilterFactory_fnRelease(
         return 0;
     }
     /* Return new reference count */
-    return This->ref;
+    return Count;
 }
 
 KSFILTERFACTORY*

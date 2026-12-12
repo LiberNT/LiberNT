@@ -8,11 +8,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(reactos_host_tests LANGUAGES C)
 include(CTest)
+get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+
 if(BUILD_TESTING)
     add_subdirectory(audio)
 endif()
 
-get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
