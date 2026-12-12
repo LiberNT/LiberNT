@@ -265,6 +265,11 @@ NtfsReadFile(
     _In_ PCSTR Path,
     _Out_ PULONG Size);
 
+BOOLEAN
+NtfsPathExists(
+    _In_ PNTFS_VOLUME_INFO Volume,
+    _In_ PCSTR Path);
+
 PNTFS_FILE_HANDLE
 NtfsOpenFile(
     _In_ PNTFS_VOLUME_INFO Volume,
