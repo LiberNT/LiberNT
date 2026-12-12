@@ -78,4 +78,26 @@ DxgkPresentVBlankSynthesizedPeriod(
     _In_ ULONG RefreshNumerator,
     _In_ ULONG RefreshDenominator);
 
+typedef enum _DXGK_CROSS_PRESENT_ACTION
+{
+    DxgkCrossPresentCopy,
+    DxgkCrossPresentCopyThenWait,
+    DxgkCrossPresentQueue
+} DXGK_CROSS_PRESENT_ACTION;
+
+/* One frame may wait for its v-blank: the presenter draws the next one into the buffer of the frame before it. */
+#define DXGK_CROSS_PRESENT_QUEUE_LIMIT 1
+
+DXGK_CROSS_PRESENT_ACTION
+DxgkPresentCrossAdapterAction(
+    _In_ ULONG FlipInterval,
+    _In_ BOOLEAN VBlankDelivered);
+
+/* A queued present runs at the first v-blank that ends the interval of the present before it. */
+BOOLEAN
+DxgkPresentIntervalElapsed(
+    _In_ LONG64 VBlankCount,
+    _In_ LONG64 LastPresentVBlank,
+    _In_ ULONG FlipInterval);
+
 #endif /* _DXGK_PRESENT_QUEUE_CORE_H_ */
