@@ -20,7 +20,13 @@
 #define AV_MODULE_PRESENT 10
 #define AV_MODULE_ABSENT  11
 #define AV_OVERFLOW_SURVIVED 30
+#define AV_HPA_BIT_SET 40
+#define AV_HPA_BIT_MISSING 41
+#define AV_UNEXPECTED_STOP_DISPATCH 42
+#define AV_FLG_HEAP_PAGE_ALLOCS 0x02000000
 #define AV_TIMEOUT_RESULT ((DWORD)0xDEAD0001)
+
+ULONG NTAPI RtlGetNtGlobalFlags(VOID);
 
 static void
 AvChildOverflow(void)
@@ -61,6 +67,28 @@ static void
 AvChildModule(void)
 {
     ExitProcess(GetModuleHandleW(L"verifier.dll") ? AV_MODULE_PRESENT : AV_MODULE_ABSENT);
+}
+
+static void
+AvChildGlobalFlags(void)
+{
+    ExitProcess((RtlGetNtGlobalFlags() & AV_FLG_HEAP_PAGE_ALLOCS) ? AV_HPA_BIT_SET : AV_HPA_BIT_MISSING);
+}
+
+static LONG CALLBACK
+AvVerifierStopVeh(EXCEPTION_POINTERS *ExceptionInfo)
+{
+    if (ExceptionInfo->ExceptionRecord->ExceptionCode == STATUS_VERIFIER_STOP)
+        TerminateProcess(GetCurrentProcess(), AV_UNEXPECTED_STOP_DISPATCH);
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void
+AvChildStopDispatch(void)
+{
+    AddVectoredExceptionHandler(1, AvVerifierStopVeh);
+    AvChildOverflow();
 }
 
 static BOOL
@@ -185,6 +213,10 @@ START_TEST(ApplicationVerifier)
             AvChildClean();
         if (!strcmp(Argv[2], "module"))
             AvChildModule();
+        if (!strcmp(Argv[2], "globalflags"))
+            AvChildGlobalFlags();
+        if (!strcmp(Argv[2], "stopdispatch"))
+            AvChildStopDispatch();
     }
 
     if (!GetModuleFileNameW(NULL, ImagePath, ARRAYSIZE(ImagePath)))
@@ -199,8 +231,10 @@ START_TEST(ApplicationVerifier)
 
     /* FLG_APPLICATION_VERIFIER: engine present, normal verifier heap reports corruption. */
     AvExpectCase(ImagePath, L"module", TRUE, 0x100, NULL, AV_MODULE_PRESENT, "av-module");
+    AvExpectCase(ImagePath, L"globalflags", TRUE, 0x100, NULL, AV_HPA_BIT_SET, "av-globalflags");
     AvExpectCase(ImagePath, L"clean", TRUE, 0x100, NULL, 0, "av-clean");
     AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, NULL, STATUS_VERIFIER_STOP, "av-overflow");
+    AvExpectCase(ImagePath, L"stopdispatch", TRUE, 0x100, NULL, STATUS_VERIFIER_STOP, "av-stop-no-exception-dispatch");
 
     /* VerifierFlags=1 requests full page heap even without the global page-heap bit. */
     AvExpectCase(ImagePath, L"overflow", TRUE, 0x100, &One, STATUS_ACCESS_VIOLATION, "av-full-pageheap-overflow");
