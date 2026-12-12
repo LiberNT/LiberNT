@@ -97,6 +97,7 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/disk.c
     lib/entries.c
     lib/exfat.c
+    lib/f2fs.c
     lib/fs.c
     lib/gpt.c
     lib/libsupp.c

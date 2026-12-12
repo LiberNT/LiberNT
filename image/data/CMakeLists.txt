@@ -4,6 +4,30 @@
 add_cd_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif DESTINATION reactos NO_CAB NAME_ON_CD txtsetup.sif FOR bootcd)
 add_cd_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif DESTINATION ${ARCH} NAME_ON_CD txtsetup.sif FOR preinstall)
 
+# f2fsnt work: the F2FS file-system driver and the fmifs-shaped provider the
+# wizard loads are built out of tree (f2fsnt, nt-shim/usit).  The service is
+# registered boot-start in hivesys.inf ("system32\drivers\f2fs.sys"), so the
+# binaries have to ride in the installed-image tree of the medium, the same way
+# a driver built in-tree would (see drivers/filesystems/ntfs).
+set(F2FSNT_F2FS_SYS "" CACHE FILEPATH
+    "f2fs.sys from f2fsnt/target/<triple>/release (empty: do not carry it)")
+set(F2FSNT_USIT_DLL "" CACHE FILEPATH
+    "usit.dll from the nt-shim build (empty: do not carry it)")
+
+if(F2FSNT_F2FS_SYS)
+    if(NOT EXISTS "${F2FSNT_F2FS_SYS}")
+        message(FATAL_ERROR "F2FSNT_F2FS_SYS does not exist: ${F2FSNT_F2FS_SYS}")
+    endif()
+    add_cd_file(FILE "${F2FSNT_F2FS_SYS}" DESTINATION reactos/system32/drivers NAME_ON_CD f2fs.sys FOR bootcd)
+endif()
+
+if(F2FSNT_USIT_DLL)
+    if(NOT EXISTS "${F2FSNT_USIT_DLL}")
+        message(FATAL_ERROR "F2FSNT_USIT_DLL does not exist: ${F2FSNT_USIT_DLL}")
+    endif()
+    add_cd_file(FILE "${F2FSNT_USIT_DLL}" DESTINATION reactos/system32 NAME_ON_CD usit.dll FOR bootcd)
+endif()
+
 add_custom_target(converted_caroots_inf DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/caroots.inf)
 utf16le_convert(${CMAKE_CURRENT_SOURCE_DIR}/caroots.inf ${CMAKE_CURRENT_BINARY_DIR}/caroots.inf)
 add_cd_file(TARGET converted_caroots_inf FILE ${CMAKE_CURRENT_BINARY_DIR}/caroots.inf DESTINATION reactos NO_CAB FOR bootcd)
@@ -264,4 +288,3 @@ add_livecd_shortcut("Spider Solitaire"
 add_livecd_shortcut("WineMine"
     "shell:system\\winmine.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_games}")
-

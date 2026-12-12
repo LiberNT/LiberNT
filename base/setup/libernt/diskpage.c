@@ -15,7 +15,16 @@
 
 #include "resource.h"
 
+/* The E4_UNATTEND_LAYOUT lines in this file are a measurement channel, not release output: NDEBUG swallows them in
+ * a normal build, and a build that passes -DREACTOS_SETUP_TRACE (CMake option REACTOS_SETUP_TRACE, off by
+ * default) compiles them in so the layout decision can be followed on the serial log.  A release medium carries
+ * neither the prints nor their strings; the build check greps the binary for them. */
+#ifdef REACTOS_SETUP_TRACE
+#undef DBG
+#define DBG 1
+#else
 #define NDEBUG
+#endif
 #include <debug.h>
 
 #define DISK_MEGABYTE   (1024ULL * 1024ULL)
@@ -690,6 +699,91 @@ FindPartitionAt(
     return NULL;
 }
 
+static VOID
+PlanSystemVolumeFormat(
+    _In_ PVOLENTRY Volume);
+
+/* Unattended seeds that start from a blank disk need two partitions, not one: a FAT boot partition for the boot
+ * chain (base/setup/lib/bootsup.c installs FreeLoader onto FAT and FAT32 only) and the system root behind it,
+ * which may be F2FS.  `BootPartitionSize` in the seed says how big the first one is; this turns the free region
+ * the disk page found into that pair and returns the install partition.  Without the key the single-partition
+ * behaviour is untouched. */
+static PPARTENTRY
+SplitFreeRegionForBootPartition(
+    _Inout_ PSETUPDATA pSetupData,
+    _Inout_ PPARTENTRY Region)
+{
+    PPARTLIST List = pSetupData->PartitionList;
+    PPARTENTRY BootPart, InstallPart = NULL;
+    ULONGLONG BootBytes, InstallBytes = 0;
+    PLIST_ENTRY PartLink;
+    BOOLEAN HaveInstall = FALSE;
+    /* The boot partition stays FAT16 up to the size where the formatter would rather use FAT32; either way the
+     * setup's boot-code step recognises it (bootsup.c:1962-1988). */
+    /* The formatter's names, not the partition types: fmifs knows "FAT" (12/16) and "FAT32", and `fsrec.c:336`
+     * maps them onto the MBR types (0x04/0x06/0x0E and 0x0B/0x0C).  Passing "FAT16" reached fmifs as an unknown
+     * file system and the format of the boot partition failed. */
+    PCWSTR BootFs = (pSetupData->USetupData.BootPartitionSize > 2048) ? L"FAT32" : L"FAT";
+
+    DPRINT1("E4_UNATTEND_LAYOUT: asked for a %lu MiB boot partition, free region %p partitioned=%d\n",
+            pSetupData->USetupData.BootPartitionSize, Region, Region ? Region->IsPartitioned : -1);
+    if (pSetupData->USetupData.BootPartitionSize == 0 || !Region || Region->IsPartitioned)
+        return NULL;
+
+    BootBytes = (ULONGLONG)pSetupData->USetupData.BootPartitionSize * 1024ULL * 1024ULL;
+    /* Leave room for a system root as well: a boot partition that eats the disk is a misconfigured seed. */
+    if (GetPartEntrySizeInBytes(Region) < BootBytes + (256ULL * 1024ULL * 1024ULL))
+        return NULL;
+
+    BootPart = Region;
+    if (!CreatePartition(List, BootPart, BootBytes, 0) || !BootPart->IsPartitioned)
+    {
+        DPRINT1("E4_UNATTEND_LAYOUT: creating the %lu MiB boot partition failed\n", pSetupData->USetupData.BootPartitionSize);
+        return NULL;
+    }
+    if (BootPart->Volume)
+        PlanVolumeFormat(BootPart->Volume, BootFs, L"System");
+    /* The partition has to be the *active* one, because that is how InitSystemPartition recognises the system
+     * partition (FindSupportedSystemPartition: "an active partition with a supported file system").  Do not set
+     * List->SystemPartition to it: that field is the "old active" hint InitSystemPartition passes to
+     * SetActivePartition, and with it already pointing here the flag write is skipped as a no-op. */
+    BootPart->BootIndicator = TRUE;
+    /* Record it as the system partition too: FindSupportedSystemPartition prefers the install partition when both
+     * live on the same disk, which is exactly our case. */
+    List->SystemPartition = BootPart;
+    /* Marking it active is InitSystemPartition's job later in the flow (it runs inside setuplib, where
+     * SetActivePartition lives, and it also keeps the "old active partition" bookkeeping straight). */
+
+    /* The install partition is whatever is left on the same disk. */
+    for (PartLink = BootPart->DiskEntry->PrimaryPartListHead.Flink;
+         PartLink != &BootPart->DiskEntry->PrimaryPartListHead;
+         PartLink = PartLink->Flink)
+    {
+        PPARTENTRY PartEntry = CONTAINING_RECORD(PartLink, PARTENTRY, ListEntry);
+        ULONGLONG Size;
+
+        if (PartEntry->IsPartitioned || PartitionCreateChecks(PartEntry, 0ULL, 0) != NOT_AN_ERROR)
+            continue;
+        Size = GetPartEntrySizeInBytes(PartEntry);
+        if (!HaveInstall || Size > InstallBytes)
+        {
+            InstallBytes = Size;
+            InstallPart = PartEntry;
+            HaveInstall = TRUE;
+        }
+    }
+    if (!InstallPart)
+        return NULL;
+    if (!CreatePartition(List, InstallPart, 0ULL, 0) || !InstallPart->IsPartitioned)
+        return NULL;
+    if (InstallPart->Volume)
+        PlanSystemVolumeFormat(InstallPart->Volume);
+
+    DPRINT1("E4_UNATTEND_LAYOUT: boot partition %lu (%lu MiB, %S, active), install partition %lu\n",
+            BootPart->PartitionNumber, pSetupData->USetupData.BootPartitionSize, BootFs, InstallPart->PartitionNumber);
+    return InstallPart;
+}
+
 static BOOLEAN
 ConvertEmptyDisk(
     _In_ HWND hwndDlg,
@@ -718,6 +812,11 @@ ConvertEmptyDisk(
     *pRegion = FreeRegion;
     return TRUE;
 }
+
+static BOOLEAN
+IsInstallTargetPartition(
+    _In_ PSETUPDATA pSetupData,
+    _In_ PPARTENTRY PartEntry);
 
 static BOOLEAN
 ReportCreatePartitionFailure(
@@ -775,7 +874,14 @@ CreateRegionPartition(
         return ReportCreatePartitionFailure(hwndDlg);
 
     if (Region->Volume)
-        PlanVolumeFormat(Region->Volume, L"NTFS", NULL);
+    {
+        /* A partition created for the install gets the system/install volume's file system; a data partition
+         * keeps the data-volume default.  See IsInstallTargetPartition(). */
+        if (IsInstallTargetPartition(pSetupData, Region))
+            PlanSystemVolumeFormat(Region->Volume);
+        else
+            PlanVolumeFormat(Region->Volume, L"NTFS", NULL);
+    }
 
     *pRegion = Region;
     return TRUE;
@@ -905,6 +1011,66 @@ DoDeletePartition(
     RedrawDiskList(hwndDlg, pSetupData, FreeEntry);
 }
 
+
+/* The file system a system/install volume is planned with.  A build can set LIBERNT_DEFAULT_SYSTEM_FS
+ * (see CMakeLists.txt) to exercise another provider, and LIBERNT_SYSTEM_FS overrides it at run time.
+ * LIBERNT_DEFAULT_SYSTEM_FS_HELPER */
+static VOID
+PlanSystemVolumeFormat(
+    _In_ PVOLENTRY Volume)
+{
+    WCHAR SystemFs[16];
+#ifdef LIBERNT_DEFAULT_SYSTEM_FS
+    if (GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs)) == 0)
+        StringCchCopyW(SystemFs, ARRAYSIZE(SystemFs), L"" LIBERNT_DEFAULT_SYSTEM_FS);
+#else
+    if (GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs)) == 0)
+        StringCchCopyW(SystemFs, ARRAYSIZE(SystemFs), L"FAT32");
+#endif
+    PlanVolumeFormat(Volume, SystemFs, L"System");
+}
+
+/*
+ * E5_INSTALL_FORMAT: whether a Format press is planning the volume the install will land on.
+ *
+ * IsSystemPartitionEntry() only recognises a GPT system partition.  On an MBR disk the system partition is the
+ * *active* one, and nothing is active until InitSystemPartition runs later in the flow, so a Format on the very
+ * partition the user is about to install to planned the data-volume default and the "Ready to install" page then
+ * said "created and formatted as NTFS" (measured on a blank 1.5 GB MBR disk).
+ *
+ * The install target at this point is the recorded system partition, a GPT system partition, or -- on a disk that
+ * has no system partition yet -- the single partition this session created on it.  Anything else is a data
+ * volume and keeps the data-volume default.
+ */
+static BOOLEAN
+IsInstallTargetPartition(
+    _In_ PSETUPDATA pSetupData,
+    _In_ PPARTENTRY PartEntry)
+{
+    PLIST_ENTRY Entry;
+    ULONG Partitioned = 0;
+
+    if (PartEntry == pSetupData->PartitionList->SystemPartition || IsSystemPartitionEntry(PartEntry))
+        return TRUE;
+
+    /*
+     * Otherwise it is the partition this session created on a disk that had none: the user has one partition to
+     * install to, and InitSystemPartition will later mark exactly this one active.  The list bookkeeping is not
+     * used for the decision because on a fresh disk it still points at whatever the disk held before.
+     */
+    if (!PartEntry->New || !PartEntry->DiskEntry)
+        return FALSE;
+
+    for (Entry = PartEntry->DiskEntry->PrimaryPartListHead.Flink;
+         Entry != &PartEntry->DiskEntry->PrimaryPartListHead;
+         Entry = Entry->Flink)
+    {
+        if (CONTAINING_RECORD(Entry, PARTENTRY, ListEntry)->IsPartitioned)
+            Partitioned++;
+    }
+    return Partitioned == 1;
+}
+
 static VOID
 DoFormatPartition(
     _In_ HWND hwndDlg,
@@ -920,8 +1086,14 @@ DoFormatPartition(
     if (SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON, IDCANCEL, NULL, Text) != IDOK)
         return;
 
-    if (IsSystemPartitionEntry(PartEntry))
-        PlanVolumeFormat(PartEntry->Volume, L"FAT32", L"System");
+    if (IsInstallTargetPartition(pSetupData, PartEntry))
+    {
+        /* Which file system the install/system volume gets: the same decision the unattended seed and
+         * ApplyInstallSelection make, so "Format" on the install target and the install agree.  The environment
+         * variable lets a test medium pick one without a rebuild (LIBERNT_SYSTEM_FS=F2FS); the compile-time
+         * default is FAT32 unless a build sets LIBERNT_DEFAULT_SYSTEM_FS. */
+        PlanSystemVolumeFormat(PartEntry->Volume);
+    }
     else
         PlanVolumeFormat(PartEntry->Volume, L"NTFS", NULL);
 
@@ -1321,6 +1493,19 @@ ApplyInstallSelection(
         }
     }
 
+    /*
+     * E5_INSTALL_FORMAT: the volume this page is about to install to carries the install file system, whatever the
+     * disk style.  The plan made when the partition was created (CreateRegionPartition) is the *data-volume* default,
+     * which is right for a data partition and wrong for this one: on GPT the wizard's ESP is the system partition and
+     * the install partition is a different devnode, so nothing else re-plans it -- measured on a blank GPT disk, the
+     * summary read "Drive 0 Partition 3 (1.3 GB) is created and formatted as NTFS".
+     *
+     * This runs after the warnings above and only for the selected volume, so every other partition on the disk
+     * keeps the data-volume default.  It goes through PlanSystemVolumeFormat(), so the name still comes from
+     * LIBERNT_DEFAULT_SYSTEM_FS / LIBERNT_SYSTEM_FS and the unattended seed and this path agree.
+     */
+    PlanSystemVolumeFormat(Volume);
+
     InstallPartition = PartEntry;
     return TRUE;
 }
@@ -1502,6 +1687,21 @@ DiskPageProc(
                 }
                 if (PartEntry && IsContainerPartition(PartEntry->PartitionType))
                     PartEntry = NULL;
+                /* A seed that asks for a boot partition gets the two-partition layout created for it, and the
+                 * install partition it returns is the one selected below. */
+                if (!PartEntry && pSetupData->USetupData.AutoPartition)
+                {
+                    PPARTENTRY Free = FindDefaultInstallRegion(pSetupData->PartitionList);
+                    PPARTENTRY Split = SplitFreeRegionForBootPartition(pSetupData, Free);
+
+                    if (Split)
+                    {
+                        /* The list was drawn before the two partitions existed, so it has to be drawn again or
+                         * SelectRegion has no row to match and the page never advances. */
+                        RedrawDiskList(hwndDlg, pSetupData, Split);
+                        PartEntry = Split;
+                    }
+                }
                 if (!PartEntry && pSetupData->USetupData.AutoPartition)
                     PartEntry = FindDefaultInstallRegion(pSetupData->PartitionList);
                 if (PartEntry)

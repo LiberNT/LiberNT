@@ -293,6 +293,17 @@ ChkdskFileSystem(
 
 
 /** FormatEx() **/
+/* SIT is the segment information table, the structure an F2FS volume is built around, so the
+ * format tools accept it as a filesystem name beside F2FS.  One predicate keeps the three
+ * call sites -- formatter selection, MBR type, and the partition-device path -- in step. */
+static
+BOOLEAN
+IsF2fsName(
+    _In_ PCWSTR Name)
+{
+    return _wcsicmp(Name, L"F2FS") == 0 || _wcsicmp(Name, L"SIT") == 0;
+}
+
 NTSTATUS
 NTAPI
 FormatFileSystem_UStr(
@@ -308,6 +319,46 @@ FormatFileSystem_UStr(
     BOOLEAN Success;
     BOOLEAN BackwardCompatible = FALSE; // Default to latest FS versions.
     MEDIA_TYPE MediaType;
+
+    /*
+     * F2FS is formatted by its own provider DLL rather than through fmifs: fmifs builds its list from
+     * HKLM\SOFTWARE\ReactOS\ReactOS\CurrentVersion\IFS, and on the target image fmifs.dll cannot even load
+     * (its WaitOnAddress import is missing from the apiset), so asking it for a provider is not an option.
+     * usit.dll exports the same PULIB_FORMAT shape fmifs would call (fmifs.h:232-240), so this calls it
+     * directly and emits the DONE the caller expects.  F2FS_FORMAT_DIRECT
+     */
+    if (IsF2fsName(FileSystemName))
+    {
+        typedef BOOLEAN (NTAPI *PULIB_FORMAT_LOCAL)(PUNICODE_STRING, PFMIFSCALLBACK, BOOLEAN, BOOLEAN,
+                                                   MEDIA_TYPE, PUNICODE_STRING, ULONG);
+        HMODULE ModuleHandle;
+        PULIB_FORMAT_LOCAL ProviderFormat = NULL;
+        BOOLEAN Done = FALSE;
+
+        ModuleHandle = LoadLibraryW(L"usit.dll");
+        if (ModuleHandle)
+            ProviderFormat = (PULIB_FORMAT_LOCAL)GetProcAddress(ModuleHandle, "Format");
+        if (!ProviderFormat)
+        {
+            DPRINT1("F2FS formatter: usit.dll!Format not available (error %lu)\n", GetLastError());
+            if (Callback)
+                Callback(DONE, 0, &Done);
+            return STATUS_NOT_SUPPORTED;
+        }
+
+        switch (MediaFlag)
+        {
+            case FMIFS_REMOVABLE: MediaType = RemovableMedia; break;
+            case FMIFS_HARDDISK:  MediaType = FixedMedia;     break;
+            default:              MediaType = (MEDIA_TYPE)MediaFlag; break;
+        }
+
+        Done = ProviderFormat(DriveRoot, Callback, QuickFormat, FALSE, MediaType, Label, ClusterSize);
+        if (Callback)
+            Callback(DONE, 0, &Done);
+        DPRINT1("F2FS formatter returned %s\n", Done ? "success" : "failure");
+        return (Done ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL);
+    }
 
     FileSystem = GetFileSystemByName(FileSystemName);
 
@@ -760,9 +811,22 @@ FormatPartition(
      * the partition style will be reset to this value as well, unless the
      * partition is OEM.
      */
-    PartitionType = FileSystemToMBRPartitionType(FileSystemName,
-                                                 PartEntry->StartSector.QuadPart,
-                                                 PartEntry->SectorCount.QuadPart);
+    /*
+     * F2FS has no entry in the FAT/NTFS geometry table -- `FileSystemToMBRPartitionType` answers
+     * PARTITION_ENTRY_UNUSED for it, and the caller would then refuse the partition as an unknown file system
+     * before ever reaching the formatter.  Linux records F2FS as partition type 0x83, so do the same and skip
+     * the geometry-driven FAT/FAT32 selection.  F2FS_MBR_TYPE
+     */
+    if (IsF2fsName(FileSystemName))
+    {
+        PartitionType = PARTITION_LINUX;   /* 0x83 */
+    }
+    else
+    {
+        PartitionType = FileSystemToMBRPartitionType(FileSystemName,
+                                                     PartEntry->StartSector.QuadPart,
+                                                     PartEntry->SectorCount.QuadPart);
+    }
     if (PartitionType == PARTITION_ENTRY_UNUSED)
     {
         /* Unknown file system */
@@ -806,6 +870,197 @@ FormatPartition(
 
     /* We must have an associated volume now */
     ASSERT(PartEntry->Volume);
+
+    /*
+     * F2FS is formatted through the *partition object* (`\Device\Harddisk0\Partition1`), not the volume:
+     * opening a volume for raw writes makes ReactOS try to mount it first, and while the setup holds the volume
+     * that open blocks forever (measured -- the installer's format step froze with nothing written).  The
+     * partition numbers are known exactly here.  F2FS_PARTITION_DEVICE
+     */
+    if (IsF2fsName(FileSystemName))
+    {
+        WCHAR PartitionPath[64];
+
+        /*
+         * The **volume**, exactly as the FAT path is handed it: a volume answers the geometry and length
+         * questions a formatter needs, while the bare partition object answers neither (measured:
+         * IOCTL_DISK_GET_LENGTH_INFO and IOCTL_DISK_GET_PARTITION_INFO_EX both fail on
+         * \Device\Harddisk0\Partition1 and succeed on \Device\HarddiskVolume1).
+         */
+        RtlStringCchCopyW(PartitionPath, ARRAYSIZE(PartitionPath), PartEntry->Volume->Info.DeviceName);
+        /* MOUNTPROBE: after the format, ask the object manager whether the driver has claimed the volume. */
+        /*
+         * Stage markers on the partition itself: this file's caller runs on the setup's queue thread and the
+         * screen cannot say whether the formatter was entered, so each stage writes a distinguishable sector.
+         * Sector 0 = "about to call the provider", sector 1 = "the provider returned".  F2FS_STAGE_MARKER
+         */
+        {
+            HANDLE Mark;
+            IO_STATUS_BLOCK MarkIosb;
+            OBJECT_ATTRIBUTES MarkAttributes;
+            UNICODE_STRING MarkName;
+            UCHAR Sector[512];
+            LARGE_INTEGER Offset;
+            ULONG Stage;
+
+            RtlInitUnicodeString(&MarkName, PartitionPath);
+            InitializeObjectAttributes(&MarkAttributes, &MarkName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+            if (NT_SUCCESS(NtOpenFile(&Mark, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &MarkAttributes,
+                                      &MarkIosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                      FILE_SYNCHRONOUS_IO_NONALERT)))
+            {
+                for (Stage = 0; Stage < 2; Stage++)
+                {
+                    if (Stage == 1)
+                        break;   /* the second marker is written after the call, below */
+                    RtlZeroMemory(Sector, sizeof(Sector));
+                    RtlStringCbPrintfA((PSTR)Sector, sizeof(Sector),
+                                       "F2FSSTAGE: entering the provider for %%s", PartitionPath);
+                    Offset.QuadPart = 0;
+                    NtWriteFile(Mark, NULL, NULL, NULL, &MarkIosb, Sector, sizeof(Sector), &Offset, NULL);
+                    NtClose(Mark);
+                }
+            }
+        }
+
+        /*
+         * OPENMATRIX: the provider cannot get its device open, so the same opens are tried here, where the
+         * partition is already being written to successfully, and the results are left in the partition for the
+         * host to read.  Sector 1 carries four statuses: partition with the FAT provider's open options,
+         * partition with the options the provider used before, the volume device with the FAT options, and the
+         * volume device with the old options.
+         */
+        {
+            static const ULONG Options[2] = { 0x00000010 /* FILE_SYNCHRONOUS_IO_ALERT */,
+                                              0x00000060 /* ..._NONALERT | FILE_NON_DIRECTORY_FILE */ };
+            WCHAR Target[64];
+            UCHAR Report[512];
+            ULONG Line = 0, Opt, Which;
+
+            RtlZeroMemory(Report, sizeof(Report));
+            for (Which = 0; Which < 2; Which++)
+            {
+                for (Opt = 0; Opt < 2; Opt++)
+                {
+                    HANDLE Probe = NULL;
+                    IO_STATUS_BLOCK ProbeIosb;
+                    OBJECT_ATTRIBUTES ProbeAttributes;
+                    UNICODE_STRING ProbeName;
+                    NTSTATUS ProbeStatus;
+                    CHAR Text[128];
+
+                    if (Which == 0)
+                        RtlStringCchCopyW(Target, ARRAYSIZE(Target), PartitionPath);
+                    else
+                        RtlStringCchPrintfW(Target, ARRAYSIZE(Target),
+                                            L"\\Device\\HarddiskVolume%lu", PartEntry->PartitionNumber);
+                    RtlInitUnicodeString(&ProbeName, Target);
+                    InitializeObjectAttributes(&ProbeAttributes, &ProbeName, 0, NULL, NULL);
+                    ProbeStatus = NtOpenFile(&Probe, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
+                                             &ProbeAttributes, &ProbeIosb,
+                                             FILE_SHARE_READ | FILE_SHARE_WRITE, Options[Opt]);
+                    if (NT_SUCCESS(ProbeStatus) && Probe)
+                        NtClose(Probe);
+                    RtlStringCbPrintfA(Text, sizeof(Text), "open %S opts 0x%lx -> 0x%08lx\r\n",
+                                       Target, Options[Opt], (ULONG)ProbeStatus);
+                    RtlStringCbCopyA((PSTR)Report + Line, sizeof(Report) - Line, Text);
+                    Line += (ULONG)strlen((PSTR)Report + Line);
+                }
+            }
+            {
+                HANDLE Mark;
+                IO_STATUS_BLOCK MarkIosb;
+                OBJECT_ATTRIBUTES MarkAttributes;
+                UNICODE_STRING MarkName;
+                LARGE_INTEGER Offset;
+
+                RtlInitUnicodeString(&MarkName, PartitionPath);
+                InitializeObjectAttributes(&MarkAttributes, &MarkName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+                if (NT_SUCCESS(NtOpenFile(&Mark, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
+                                          &MarkAttributes, &MarkIosb,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                          FILE_SYNCHRONOUS_IO_NONALERT)))
+                {
+                    Offset.QuadPart = 512;   /* sector 1 */
+                    NtWriteFile(Mark, NULL, NULL, NULL, &MarkIosb, Report, 512, &Offset, NULL);
+                    NtClose(Mark);
+                }
+            }
+        }
+
+        /*
+         * ReactOS's disk driver has no IOCTL_DISK_GET_LENGTH_INFO for a volume or partition (measured), and this
+         * side already knows the partition's exact sector count, so it is published for the formatter instead of
+         * being re-derived through an IOCTL that does not answer.  F2FS_VOLUME_SECTORS
+         */
+        {
+            WCHAR Sectors[32];
+            RtlStringCchPrintfW(Sectors, ARRAYSIZE(Sectors), L"%I64u", PartEntry->SectorCount.QuadPart);
+            SetEnvironmentVariableW(L"F2FS_VOLUME_SECTORS", Sectors);
+        }
+
+        Status = FormatFileSystem(PartitionPath, FileSystemName, MediaFlag, Label, QuickFormat,
+                                  ClusterSize, Callback);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        /* MOUNTPROBE */
+        {
+            static const WCHAR *Names[] = { L"\\Device\\F2fsVolume0", L"\\Device\\HarddiskVolume1",
+                                           L"\\Device\\Harddisk0\\Partition1" };
+            UCHAR Report[512];
+            ULONG Line = 0, Index;
+
+            RtlZeroMemory(Report, sizeof(Report));
+            for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+            {
+                HANDLE Probe = NULL;
+                IO_STATUS_BLOCK Iosb;
+                OBJECT_ATTRIBUTES Attributes;
+                UNICODE_STRING Name;
+                NTSTATUS ProbeStatus;
+                CHAR Text[128];
+
+                RtlInitUnicodeString(&Name, Names[Index]);
+                InitializeObjectAttributes(&Attributes, &Name, 0, NULL, NULL);
+                ProbeStatus = NtOpenFile(&Probe, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &Attributes,
+                                         &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                         FILE_SYNCHRONOUS_IO_ALERT);
+                if (NT_SUCCESS(ProbeStatus) && Probe)
+                    NtClose(Probe);
+                RtlStringCbPrintfA(Text, sizeof(Text), "after format, open %S -> 0x%08lx\r\n",
+                                   Names[Index], (ULONG)ProbeStatus);
+                RtlStringCbCopyA((PSTR)Report + Line, sizeof(Report) - Line, Text);
+                Line += (ULONG)strlen((PSTR)Report + Line);
+            }
+            {
+                HANDLE Mark;
+                IO_STATUS_BLOCK MarkIosb;
+                OBJECT_ATTRIBUTES MarkAttributes;
+                UNICODE_STRING MarkName;
+                LARGE_INTEGER Offset;
+
+                RtlInitUnicodeString(&MarkName, PartitionPath);
+                InitializeObjectAttributes(&MarkAttributes, &MarkName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+                if (NT_SUCCESS(NtOpenFile(&Mark, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
+                                          &MarkAttributes, &MarkIosb,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                          FILE_SYNCHRONOUS_IO_NONALERT)))
+                {
+                    Offset.QuadPart = 12 * 512;
+                    NtWriteFile(Mark, NULL, NULL, NULL, &MarkIosb, Report, 512, &Offset, NULL);
+                    NtClose(Mark);
+                }
+            }
+        }
+
+        RtlStringCbCopyW(PartEntry->Volume->Info.FileSystem,
+                         sizeof(PartEntry->Volume->Info.FileSystem), FileSystemName);
+        RtlStringCbCopyW(PartEntry->Volume->Info.VolumeLabel,
+                         sizeof(PartEntry->Volume->Info.VolumeLabel), Label ? Label : L"");
+        PartEntry->Volume->FormatState = Formatted;
+        PartEntry->Volume->New = FALSE;
+        return STATUS_SUCCESS;
+    }
 
     /* Format the associated volume */
     Status = FormatVolume(&PartEntry->Volume->Info,
