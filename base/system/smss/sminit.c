@@ -2807,6 +2807,32 @@ SmpInit(IN PUNICODE_STRING InitialCommand,
                                  NULL);
     ASSERT(NT_SUCCESS(Status));
 
+    /* Create the pending-rename mutant that synchronizes rename operations */
+    {
+        UNICODE_STRING MutantName;
+        HANDLE MutantHandle;
+
+        RtlInitUnicodeString(&MutantName, L"\\PendingRenameMutex");
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   &MutantName,
+                                   OBJ_PERMANENT,
+                                   NULL,
+                                   NULL);
+        Status2 = NtCreateMutant(&MutantHandle,
+                                 MUTANT_ALL_ACCESS,
+                                 &ObjectAttributes,
+                                 FALSE);
+        if (NT_SUCCESS(Status2))
+        {
+            NtClose(MutantHandle);
+        }
+        else
+        {
+            DPRINT1("SMSS: Unable to create %wZ mutant - Status == %lx\n",
+                    &MutantName, Status2);
+        }
+    }
+
     /* Create the write event that autochk can set after running */
     RtlInitUnicodeString(&EventName, L"\\Device\\VolumesSafeForWriteAccess");
     InitializeObjectAttributes(&ObjectAttributes,
