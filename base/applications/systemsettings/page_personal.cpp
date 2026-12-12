@@ -59,6 +59,11 @@ typedef HRESULT(WINAPI *PFN_LNT_APPLY_GLOBAL)(PCWSTR);
 typedef HRESULT(WINAPI *PFN_LNT_CLEAR)(VOID);
 typedef HRESULT(WINAPI *PFN_LNT_SET_PART)(LNT_THEME_KIND, PCWSTR);
 typedef HRESULT(WINAPI *PFN_LNT_SHELL_COLORS)(PLNT_SHELL_COLORS);
+typedef HRESULT(WINAPI *PFN_LNT_GET_OPTION)(LNT_THEME_OPTION, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_SET_OPTION)(LNT_THEME_OPTION, ULONG);
+typedef HRESULT(WINAPI *PFN_LNT_CLEAR_OPTION)(LNT_THEME_OPTION);
+typedef HRESULT(WINAPI *PFN_LNT_RESET_OPTIONS)(VOID);
+typedef HRESULT(WINAPI *PFN_LNT_MODE_THEME)(BOOL, PWSTR, UINT);
 
 typedef std::vector<std::pair<std::wstring, std::wstring>> ThemeList;
 
@@ -109,6 +114,126 @@ SchemeOwnsAccent()
     LNT_SHELL_COLORS Colors = {};
 
     return !pShell || pShell(&Colors) != S_OK || !Colors.AccentFromSystem;
+}
+
+static std::wstring
+FormatOption(UINT Format, ULONG Value)
+{
+    WCHAR Text[64];
+
+    StringCchPrintfW(Text, _countof(Text), Str(Format).c_str(), Value);
+    return Text;
+}
+
+static void
+AddThemeOption(PageBuilder &page, UINT Title, UINT Detail, LPCWSTR Icon, LNT_THEME_OPTION Option,
+               std::vector<std::pair<ULONG, std::wstring>> Choices)
+{
+    PFN_LNT_GET_OPTION pGet =
+        ThemeEngine() ? (PFN_LNT_GET_OPTION)GetProcAddress(ThemeEngine(), "LntThemeGetOption") : NULL;
+    std::vector<std::wstring> Options(1, Str(IDS_FOLLOW_THEME));
+    std::vector<ULONG> Values;
+    ULONG Current = 0;
+    int Selected = 0;
+    bool Set = !page.Indexing && pGet && pGet(Option, &Current) == S_OK;
+
+    for (const auto &Choice : Choices)
+    {
+        if (Set && Choice.first == Current)
+            Selected = (int)Options.size();
+        Values.push_back(Choice.first);
+        Options.push_back(Choice.second);
+    }
+    if (Set && !Selected)
+    {
+        Selected = (int)Options.size();
+        Values.push_back(Current);
+        Options.push_back(std::to_wstring(Current));
+    }
+    SettingRow &Row = page.Choice(Str(Title), Detail ? Str(Detail) : std::wstring(), Icon, Options, Selected,
+                                  [Option, Values](int index)
+                                  {
+                                      PFN_LNT_SET_OPTION pSet =
+                                          (PFN_LNT_SET_OPTION)GetProcAddress(ThemeEngine(), "LntThemeSetOption");
+                                      PFN_LNT_CLEAR_OPTION pClear =
+                                          (PFN_LNT_CLEAR_OPTION)GetProcAddress(ThemeEngine(), "LntThemeClearOption");
+
+                                      if (index == 0 && pClear)
+                                          pClear(Option);
+                                      else if (index > 0 && index <= (int)Values.size() && pSet)
+                                          pSet(Option, Values[index - 1]);
+                                  });
+    Row.Enabled = page.Indexing || pGet != NULL;
+    Row.Keywords = Str(IDS_OPT_OPTION_KEYWORDS);
+}
+
+static void
+AddThemeLookOptions(PageBuilder &page)
+{
+    std::vector<std::pair<ULONG, std::wstring>> Levels;
+
+    AddThemeOption(page, IDS_OPT_SURFACE_TINT, IDS_OPT_SURFACE_TINT_DESC, L"color_20_regular", LntOptionSurfaceTint,
+                   { { LntSurfaceTintOff, Str(IDS_OPT_TINT_OFF) },
+                     { LntSurfaceTintSoft, Str(IDS_OPT_TINT_SOFT) },
+                     { LntSurfaceTintStrong, Str(IDS_OPT_TINT_STRONG) } });
+    for (ULONG Level = 0; Level <= LNT_BLUR_STRENGTH_MAX; Level += 25)
+        Levels.push_back({ Level, FormatOption(IDS_OPT_PERCENT, Level) });
+    AddThemeOption(page, IDS_OPT_BLUR_STRENGTH, IDS_OPT_BLUR_STRENGTH_DESC, L"window_apps_20_regular",
+                   LntOptionBlurStrength, Levels);
+    AddThemeOption(page, IDS_OPT_ANIMATION, IDS_OPT_ANIMATION_DESC, L"top_speed_20_regular", LntOptionAnimationDuration,
+                   { { 50, Str(IDS_OPT_ANIMATION_FAST) },
+                     { 100, Str(IDS_OPT_ANIMATION_NORMAL) },
+                     { 200, Str(IDS_OPT_ANIMATION_SLOW) } });
+}
+
+static void
+AddThemeReset(PageBuilder &page)
+{
+    page.Button(Str(IDS_OPT_RESET_THEME), Str(IDS_OPT_RESET_THEME_DESC), L"arrow_reset_20_regular",
+                Str(IDS_OPT_RESET_ACTION),
+                [](int)
+                {
+                    PFN_LNT_RESET_OPTIONS pReset =
+                        ThemeEngine() ? (PFN_LNT_RESET_OPTIONS)GetProcAddress(ThemeEngine(), "LntThemeResetOptions")
+                                      : NULL;
+
+                    if (pReset)
+                        pReset();
+                }).Keywords = Str(IDS_OPT_OPTION_KEYWORDS);
+}
+
+static void
+AddTaskbarLayout(PageBuilder &page)
+{
+    static const ULONG Heights[] = { 48, 52, 56, 60, 66, 72, 80, 88, 96 };
+    std::vector<std::pair<ULONG, std::wstring>> Sizes, Columns, Rows;
+
+    page.Group(Str(IDS_OPT_LAYOUT_GROUP));
+    AddThemeOption(page, IDS_OPT_PANEL_ALIGN, IDS_OPT_PANEL_ALIGN_DESC, L"arrow_move_20_regular",
+                   LntOptionPanelAlignment,
+                   { { LntPanelAlignLeft, Str(IDS_OPT_SIDE_LEFT) },
+                     { LntPanelAlignCenter, Str(IDS_OPT_SIDE_CENTER) },
+                     { LntPanelAlignRight, Str(IDS_OPT_SIDE_RIGHT) } });
+    AddThemeOption(page, IDS_OPT_PANEL_SHAPE, IDS_OPT_PANEL_SHAPE_DESC, L"arrow_autofit_width_20_regular",
+                   LntOptionPanelLength,
+                   { { LntPanelLengthFill, Str(IDS_OPT_SHAPE_FULL) }, { LntPanelLengthFit, Str(IDS_OPT_SHAPE_FLOATING) } });
+    for (ULONG Height : Heights)
+        Sizes.push_back({ Height, FormatOption(IDS_OPT_PIXELS, Height) });
+    AddThemeOption(page, IDS_OPT_PANEL_HEIGHT, 0, L"resize_20_regular", LntOptionPanelHeight, Sizes);
+    AddThemeOption(page, IDS_OPT_TRAY_PLACE, IDS_OPT_TRAY_PLACE_DESC, L"panel_bottom_20_regular",
+                   LntOptionTrayPlacement,
+                   { { LntTrayJoined, Str(IDS_OPT_TRAY_JOINED) },
+                     { LntTrayRightCorner, Str(IDS_OPT_TRAY_RIGHT) },
+                     { LntTrayLeftCorner, Str(IDS_OPT_TRAY_LEFT) } });
+    AddThemeReset(page);
+
+    page.Group(Str(IDS_OPT_START_GROUP));
+    for (ULONG Count = LNT_START_COLUMNS_MIN; Count <= LNT_START_COLUMNS_MAX; Count++)
+        Columns.push_back({ Count, std::to_wstring(Count) });
+    for (ULONG Count = LNT_START_ROWS_MIN; Count <= LNT_START_ROWS_MAX; Count++)
+        Rows.push_back({ Count, std::to_wstring(Count) });
+    AddThemeOption(page, IDS_OPT_START_COLUMNS, 0, L"column_triple_20_regular", LntOptionStartColumns, Columns);
+    AddThemeOption(page, IDS_OPT_START_ROWS, 0, L"grid_20_regular", LntOptionStartRows, Rows);
 }
 
 static void
@@ -166,6 +291,29 @@ AddThemeChoice(PageBuilder &page, const ThemeList &Themes)
     }
     page.Choice(Str(IDS_THEME), Str(IDS_THEME_DESC), L"paint_brush_20_regular", Options, Selected,
                 [Ids](int index) { ApplyThemeChoice(index, Ids); }).Keywords = Str(IDS_THEME_KEYWORDS);
+}
+
+static void
+AddThemeMode(PageBuilder &page, const std::vector<std::wstring> &Names)
+{
+    PFN_LNT_MODE_THEME pMode =
+        ThemeEngine() ? (PFN_LNT_MODE_THEME)GetProcAddress(ThemeEngine(), "LntThemeGetModeTheme") : NULL;
+    WCHAR Light[MAX_PATH], Dark[MAX_PATH];
+
+    if (!pMode || pMode(FALSE, Light, _countof(Light)) != S_OK || pMode(TRUE, Dark, _countof(Dark)) != S_OK)
+        return;
+    std::vector<std::wstring> Ids = { Light, Dark };
+
+    page.Choice(Str(IDS_THEME_MODE), std::wstring(), L"dark_theme_20_regular", Names,
+                !lstrcmpiW(ThemeSelection(LNT_THEME_VALUE_GLOBAL).c_str(), Dark) ? 1 : 0,
+                [Ids](int index)
+                {
+                    PFN_LNT_APPLY_GLOBAL pApply =
+                        (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme");
+
+                    if (pApply && index >= 0 && index < (int)Ids.size())
+                        pApply(Ids[index].c_str());
+                }).Keywords = Str(IDS_MODE_KEYWORDS);
 }
 
 static void
@@ -243,6 +391,10 @@ BuildPersonalization(PageBuilder &page)
         mode.Enabled = !schemed;
         mode.Keywords = Str(IDS_MODE_KEYWORDS);
     }
+    else if (themed)
+    {
+        AddThemeMode(page, modes);
+    }
 
     page.Group(Str(IDS_COLOR));
     {
@@ -250,6 +402,10 @@ BuildPersonalization(PageBuilder &page)
 
         AddAccentChoice(page, themed && !accentSchemed, accentSchemed);
     }
+
+    page.Group(Str(IDS_OPT_LOOK_GROUP));
+    AddThemeLookOptions(page);
+    AddThemeReset(page);
 
     page.Group(Str(IDS_PAGE_BACKGROUND));
     {
@@ -999,6 +1155,8 @@ BuildTaskbar(PageBuilder &page)
 
     bar.hWnd = FindWindowW(L"Shell_TrayWnd", NULL);
     state = page.Indexing ? 0 : SHAppBarMessage(ABM_GETSTATE, &bar);
+    AddTaskbarLayout(page);
+
     page.Group(Str(IDS_TASKBAR_BEHAVIORS));
     page.Toggle(Str(IDS_AUTOHIDE), Str(IDS_AUTOHIDE_DESC), L"panel_bottom_20_regular", (state & ABS_AUTOHIDE) != 0,
                 [state](int on)

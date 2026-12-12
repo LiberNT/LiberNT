@@ -750,8 +750,10 @@ TestBreadcrumb(VOID)
         ClientToScreen(Settings.Window, &Inside);
         SetCursorPos(Inside.x, Inside.y);
     }
-    SendMessageW(Crumbs.Tile[0], WM_MOUSEMOVE, 0, MAKELPARAM(DIP(4), DIP(4)));
-    RedrawWindow(Crumbs.Tile[0], NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    do
+    {
+        RedrawWindow(Crumbs.Tile[0], NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    } while (IsWindow(Crumbs.Tile[0]) && RowPixel(Crumbs.Tile[0], DIP(4), Height / 2) == Before);
     Dc = GetDC(Crumbs.Tile[0]);
     ok(Before == Settings.Page && GetPixel(Dc, DIP(4), Height / 2) != Settings.Page && GetPixel(Dc, 0, 0) == Settings.Page,
        "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover\n");
@@ -769,6 +771,7 @@ TestBreadcrumb(VOID)
         ROWS Rows;
         INT Display;
 
+        MeasureSettings(&Settings);
         ListRows(&Settings, &Rows);
         Display = FindRow(&Rows, L"Display");
         ok(Display >= 0, "The System page lists no Display row\n");
@@ -1186,6 +1189,31 @@ Done:
     CloseSettings(&Settings);
 }
 
+/* The theme rows at the top of the Taskbar page can push the rows under test out of the window */
+static VOID
+ShowControl(HWND Window, HWND Control)
+{
+    HWND Bar = NULL;
+    RECT Client, Box = { 0 }, Last;
+
+    while ((Bar = FindWindowExW(Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
+        ;
+    if (!Bar)
+        return;
+    GetClientRect(Window, &Client);
+    do
+    {
+        Last = Box;
+        GetWindowRect(Control, &Box);
+        MapWindowPoints(NULL, Window, (POINT *)&Box, 2);
+        if (Box.bottom + (Box.bottom - Box.top) * 2 <= Client.bottom || EqualRect(&Box, &Last))
+            break;
+        SendMessageW(Window, WM_VSCROLL, SB_LINEDOWN, (LPARAM)Bar);
+        UpdateWindow(Window);
+    } while (TRUE);
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
 static VOID
 TestWrappedDetail(VOID)
 {
@@ -1207,6 +1235,7 @@ TestWrappedDetail(VOID)
     ok(Switch != NULL, "The Taskbar page has no Start menu switch\n");
     if (!Switch)
         goto Done;
+    ShowControl(Settings.Window, Switch);
     GetWindowRect(Switch, &Box);
     MapWindowPoints(NULL, Settings.Window, (POINT *)&Box, 2);
     Lines = WrappedLines(Detail, Dpi, Box.left - DIP(16) - (Settings.Left + DIP(52)));
