@@ -354,6 +354,59 @@ TestRandomAtDispatch(VOID)
     ok(RtlCompareMemory(Buffer, Filler, sizeof(Buffer)) == sizeof(Buffer), "BCryptGenRandom at DISPATCH_LEVEL wrote the buffer\n");
 }
 
+static VOID
+TestDispatchProvider(VOID)
+{
+    BCRYPT_ALG_HANDLE Algorithm = NULL, Paged = NULL;
+    UCHAR Buffer[32], Filler[32];
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    Status = BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_RNG_ALGORITHM, NULL, BCRYPT_PROV_DISPATCH);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    RtlFillMemory(Buffer, sizeof(Buffer), 0xCC);
+    RtlFillMemory(Filler, sizeof(Filler), 0xCC);
+    Status = BCryptGenRandom(Algorithm, Buffer, sizeof(Buffer), 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(RtlCompareMemory(Buffer, Filler, sizeof(Buffer)) != sizeof(Buffer), "BCryptGenRandom left the buffer untouched\n");
+
+    RtlFillMemory(Buffer, sizeof(Buffer), 0xCC);
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Status = BCryptGenRandom(Algorithm, Buffer, sizeof(Buffer), 0);
+    KeLowerIrql(OldIrql);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(RtlCompareMemory(Buffer, Filler, sizeof(Buffer)) != sizeof(Buffer), "BCryptGenRandom at DISPATCH_LEVEL left the buffer untouched\n");
+
+    Status = BCryptOpenAlgorithmProvider(&Paged, BCRYPT_RNG_ALGORITHM, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        RtlFillMemory(Buffer, sizeof(Buffer), 0xCC);
+        KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+        Status = BCryptGenRandom(Paged, Buffer, sizeof(Buffer), 0);
+        KeLowerIrql(OldIrql);
+        ok_eq_hex(Status, STATUS_INVALID_HANDLE);
+        ok(RtlCompareMemory(Buffer, Filler, sizeof(Buffer)) == sizeof(Buffer), "BCryptGenRandom at DISPATCH_LEVEL wrote the buffer\n");
+        Status = BCryptCloseAlgorithmProvider(Paged, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+
+    Status = BCryptCloseAlgorithmProvider(Algorithm, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Algorithm = NULL;
+    Status = BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_SHA256_ALGORITHM, NULL, BCRYPT_PROV_DISPATCH);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = BCryptCloseAlgorithmProvider(Algorithm, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+}
+
 int __cdecl SystemPrng(PUCHAR RandomData, SIZE_T RandomDataLength);
 
 static VOID
@@ -398,6 +451,7 @@ START_TEST(KsecBcrypt)
     TestKdf(Sp800108Algorithm, TRUE);
     TestRandom();
     TestRandomAtDispatch();
+    TestDispatchProvider();
     TestSystemPrng();
 
     if (ResultBuffer->Failures == FailuresBefore)
