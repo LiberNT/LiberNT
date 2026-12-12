@@ -222,7 +222,13 @@ START_TEST(mbstring_count)
     ok(CLocale != NULL, "C locale is null\n");
     ok(Japanese != NULL, "Japanese locale is null\n");
     if (!CLocale || !Japanese)
+    {
+        if (Japanese)
+            _free_locale(Japanese);
+        if (CLocale)
+            _free_locale(CLocale);
         return;
+    }
     for (i = 0; i < (int)(sizeof(Rows) / sizeof(Rows[0])); ++i)
     {
         const unsigned char *String;
