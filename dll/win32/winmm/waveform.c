@@ -34,7 +34,9 @@
 #include "winternl.h"
 
 #include "winemm.h"
+#ifdef __REACTOS__
 #include "devmap.h"
+#endif
 #include "resource.h"
 
 #include "ole2.h"
@@ -164,6 +166,7 @@ static CRITICAL_SECTION_DEBUG g_devthread_lock_debug =
 };
 static CRITICAL_SECTION g_devthread_lock = { &g_devthread_lock_debug, -1, 0, 0, 0, 0 };
 
+#ifdef __REACTOS__
 /* Taken inside g_devthread_lock, and alone by WINMM_InitMMDevices */
 static CRITICAL_SECTION g_map_lock;
 static CRITICAL_SECTION_DEBUG g_map_lock_debug =
@@ -175,6 +178,7 @@ static CRITICAL_SECTION_DEBUG g_map_lock_debug =
 static CRITICAL_SECTION g_map_lock = { &g_map_lock_debug, -1, 0, 0, 0, 0 };
 static BOOL g_maps_published;
 static WCHAR *g_out_startup_default, *g_in_startup_default;
+#endif
 
 static LONG g_devthread_token;
 static HANDLE g_devices_thread;
@@ -279,10 +283,12 @@ void WINMM_DeleteWaveform(void)
     free(g_device_handles);
     free(g_handle_devices);
 
+#ifdef __REACTOS__
     free(g_out_startup_default);
     free(g_in_startup_default);
 
     DeleteCriticalSection(&g_map_lock);
+#endif
     DeleteCriticalSection(&g_devthread_lock);
 }
 
@@ -638,6 +644,7 @@ static HRESULT WINAPI notif_OnDeviceRemoved(IMMNotificationClient *iface,
     return S_OK;
 }
 
+#ifdef __REACTOS__
 static const WCHAR *mmdevice_id(const void *entry)
 {
     return ((const WINMM_MMDevice *)entry)->dev_id;
@@ -651,11 +658,9 @@ static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
 
     if(!default_id)
         return S_OK;
-#ifdef __REACTOS__
     /* TODO: enumerate endpoints that appear after initialization; the device list stays as first enumerated */
     if(!count)
         return S_FALSE;
-#endif
 
     voicecom = *voicecom_id < count ? (*map)[*voicecom_id] : NULL;
     if(WINMM_DevMapSetDefault((void **)*map, count, default_id, mmdevice_id)){
@@ -693,6 +698,38 @@ static void change_default_device(EDataFlow flow, const WCHAR *default_id)
 
     LeaveCriticalSection(&g_map_lock);
 }
+#else
+static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
+        const WCHAR *default_id)
+{
+    WINMM_MMDevice *prev;
+    UINT i;
+
+    if(!default_id)
+        return S_OK;
+
+    prev = (*map)[0];
+    for(i = 0; i < count; ++i){
+        WINMM_MMDevice *tmp;
+
+        if(!wcscmp((*map)[i]->dev_id, default_id)){
+            (*map)[0] = (*map)[i];
+            (*map)[i] = prev;
+
+            return S_OK;
+        }
+
+        tmp = (*map)[i];
+        (*map)[i] = prev;
+        prev = tmp;
+    }
+
+    WARN("Couldn't find new default device! Rearranged map for no reason.\n");
+    (*map)[0] = prev;
+
+    return S_FALSE;
+}
+#endif
 
 static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 {
@@ -800,7 +837,14 @@ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
 
     EnterCriticalSection(&g_devthread_lock);
 
+#ifdef __REACTOS__
     change_default_device(flow, device_id);
+#else
+    if(flow == eRender)
+        update_mapping(&g_out_map, g_outmmdevices_count, device_id);
+    else
+        update_mapping(&g_in_map, g_inmmdevices_count, device_id);
+#endif
 
     for(i = 0; i < MAX_DEVICES && g_out_mapper_devices[i]; ++i)
         reroute_mapper_device(g_out_mapper_devices[i], TRUE);
@@ -833,21 +877,44 @@ static IMMNotificationClientVtbl g_notif_vtbl = {
 
 static IMMNotificationClient g_notif = { &g_notif_vtbl };
 
+#ifdef __REACTOS__
+static void free_unpublished_devices(WINMM_MMDevice *devices, WINMM_MMDevice **map, UINT count)
+{
+    UINT i;
+
+    for(i = 0; i < count; ++i){
+        if(!map[i])
+            continue;
+        CoTaskMemFree(map[i]->dev_id);
+        if(map[i]->lock.DebugInfo){
+            map[i]->lock.DebugInfo->Spare[0] = 0;
+            DeleteCriticalSection(&map[i]->lock);
+        }
+    }
+    free(map);
+    free(devices);
+}
+#endif
+
 static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **context)
 {
+#ifdef __REACTOS__
     WINMM_MMDevice *out_mmdevices = NULL, *in_mmdevices = NULL;
     WINMM_MMDevice **out_map = NULL, **in_map = NULL;
     UINT out_count = 0, in_count = 0, out_voicecom_id = -1, in_voicecom_id = -1;
+#endif
     HRESULT hr, init_hr;
 
     init_hr = CoInitialize(NULL);
 
+#ifdef __REACTOS__
     EnterCriticalSection(&g_map_lock);
     g_maps_published = FALSE;
     free(g_out_startup_default);
     free(g_in_startup_default);
     g_out_startup_default = g_in_startup_default = NULL;
     LeaveCriticalSection(&g_map_lock);
+#endif
 
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL,
             CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator, (void**)&g_devenum);
@@ -858,6 +925,7 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
     if(FAILED(hr))
         goto exit;
 
+#ifdef __REACTOS__
     hr = WINMM_EnumDevices(&out_mmdevices, &out_map, &out_count, &out_voicecom_id,
             eRender, g_devenum);
     if(FAILED(hr))
@@ -865,8 +933,10 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
 
     hr = WINMM_EnumDevices(&in_mmdevices, &in_map, &in_count, &in_voicecom_id,
             eCapture, g_devenum);
-    if(FAILED(hr))
-        in_count = 0;
+    if(FAILED(hr)){
+        free_unpublished_devices(out_mmdevices, out_map, out_count);
+        goto exit;
+    }
 
     /* Not g_devthread_lock: the starter of this thread can hold it and wait for us */
     EnterCriticalSection(&g_map_lock);
@@ -875,15 +945,29 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
     g_out_voicecom_id = out_voicecom_id;
     g_outmmdevices_count = out_count;
     update_mapping(&g_out_map, g_outmmdevices_count, &g_out_voicecom_id, g_out_startup_default);
-    if(SUCCEEDED(hr)){
-        g_in_mmdevices = in_mmdevices;
-        g_in_map = in_map;
-        g_in_voicecom_id = in_voicecom_id;
-        g_inmmdevices_count = in_count;
-        update_mapping(&g_in_map, g_inmmdevices_count, &g_in_voicecom_id, g_in_startup_default);
-    }
+    g_in_mmdevices = in_mmdevices;
+    g_in_map = in_map;
+    g_in_voicecom_id = in_voicecom_id;
+    g_inmmdevices_count = in_count;
+    update_mapping(&g_in_map, g_inmmdevices_count, &g_in_voicecom_id, g_in_startup_default);
     g_maps_published = TRUE;
     LeaveCriticalSection(&g_map_lock);
+#else
+    hr = WINMM_EnumDevices(&g_out_mmdevices, &g_out_map, &g_outmmdevices_count, &g_out_voicecom_id,
+            eRender, g_devenum);
+    if(FAILED(hr)){
+        g_outmmdevices_count = 0;
+        g_inmmdevices_count = 0;
+        goto exit;
+    }
+
+    hr = WINMM_EnumDevices(&g_in_mmdevices, &g_in_map, &g_inmmdevices_count, &g_in_voicecom_id,
+            eCapture, g_devenum);
+    if(FAILED(hr)){
+        g_inmmdevices_count = 0;
+        goto exit;
+    }
+#endif
 
 exit:
     if(FAILED(hr) && g_devenum){
