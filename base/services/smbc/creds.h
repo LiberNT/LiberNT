@@ -28,6 +28,12 @@
 /* a refused logon is not retried for 15 minutes (plan A5.3: the quarantine) */
 #define SMBC_CRED_QUARANTINE_100NS (15ULL * 60ULL * 10000000ULL)
 
+/* the logon keeps at least this much of a CONNECT's budget whatever the prompt took: the redirector's
+ * command budget (SMB2_RDR_COMMAND_BUDGET_MS in drivers/filesystems/mrxsmb/mrxsmb.h, checked in creds.c) */
+#define SMBC_CRED_LOGON_RESERVE_MS 30000
+/* a prompt shorter than this is not worth launching beside the reserve */
+#define SMBC_CRED_PROMPT_MIN_MS     1000
+
 typedef struct _SMBC_CRED_RECORD {
     char Server[SMBC_CRED_MAX_SERVER + 1];
     char User[SMBC_CRED_MAX_USER + 1];
@@ -49,6 +55,9 @@ int SmbcCredDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_RECORD *R
 size_t SmbcCredKeyName(const char *Server, char *Name, size_t Size);
 /* 1 while the record is quarantined at Now (a FILETIME) */
 int SmbcCredQuarantined(const SMBC_CRED_RECORD *Record, unsigned long long Now);
+/* the prompt's share of a connect whose budget is BudgetMs of which ElapsedMs are gone: what is left less
+ * the logon's reserve, half of what is left when the reserve cannot be kept */
+unsigned long SmbcCredPromptWait(unsigned long BudgetMs, unsigned long ElapsedMs);
 
 /* ---- the prompt helper's answer, as it travels over the pipe ---------------------------------- */
 

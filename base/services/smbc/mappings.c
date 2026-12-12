@@ -19,6 +19,7 @@
 #include "mapping_control.h"
 #include "mapping_record.h"
 #include "mapping_record_codec.h"
+#include "servers.h" /* SmbcSharesControl: the channel's SHARES command */
 
 #include <lmcons.h>
 #include <lmuse.h>
@@ -530,6 +531,13 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
         return FALSE;
     IsMap = _wcsicmp(Fields[0], SMBC_CTL_CMD_MAP) == 0;
     IsUnmap = _wcsicmp(Fields[0], SMBC_CTL_CMD_UNMAP) == 0;
+    if (Count == 2 && _wcsicmp(Fields[0], L"SHARES") == 0)
+    {
+        /* the server's shares as the caller's session knows the server (smbc_console.c), not
+         * under the mapping lock: the enumeration takes seconds */
+        ReplyChars = SmbcSharesControl(Fields[1], Reply, ARRAYSIZE(Reply));
+        goto finish;
+    }
     if (!IsMap && !IsUnmap && _wcsicmp(Fields[0], SMBC_CTL_CMD_GET) != 0 &&
         _wcsicmp(Fields[0], SMBC_CTL_CMD_LIST) != 0)
         return FALSE;   /* anything else is the channel's echo */
@@ -561,6 +569,7 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
     }
     MappingUnlock();
 
+finish:
     ReplyBytes = ReplyChars * sizeof(WCHAR);
     if (ReplyChars == 0 || ReplyBytes > Upcall->DataCapacity)
     {

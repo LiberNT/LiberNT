@@ -24,8 +24,8 @@
 
 #define SMB2_RDR_PROTOCOL_VERSION     1
 
-/* the driver's wait (plan A5.6): connect + command + slack, in milliseconds */
-#define SMB2_RDR_CONNECT_BUDGET_MS    10000
+/* the driver's wait (plan A5.6): connect + command + slack, in milliseconds; the connect share is the prompt's (creds.c SmbcCredPromptWait) */
+#define SMB2_RDR_CONNECT_BUDGET_MS    60000
 #define SMB2_RDR_COMMAND_BUDGET_MS    30000
 #define SMB2_RDR_SLACK_MS              5000
 #define SMB2_RDR_BUDGET_MS \
@@ -239,6 +239,7 @@ typedef struct _SMB2_UPCALL_ENTRY {
     ULONG DataOffset;       /* where the data section starts in Buffer */
     ULONG DataCapacity;     /* bytes at DataOffset a completion may fill */
     ULONG DataLength;       /* in: initial data; out: what the completion copied */
+    PVOID Owner;            /* the request's owner (a cancel from the driver's side finds the entry by it) */
 } SMB2_UPCALL_ENTRY, *PSMB2_UPCALL_ENTRY;
 
 typedef struct _SMB2_CHANNEL {
@@ -310,6 +311,7 @@ typedef struct _SMB2_UPCALL_REQUEST {
     ULONG DataLength;
     ULONG DataCapacity;           /* bytes the completion may copy back */
     ULONG TimeoutMs;              /* 0 = SMB2_RDR_BUDGET_MS */
+    PVOID Owner;                  /* the request's owner, kept on the entry for a cancel (NULL = none) */
 } SMB2_UPCALL_REQUEST, *PSMB2_UPCALL_REQUEST;
 
 #define MrxsmbGetSrvCall(SrvCall, pSrv) PSMB2_SRVCALL pSrv = (PSMB2_SRVCALL)((SrvCall)->Context)
@@ -326,6 +328,7 @@ NTSTATUS Smb2GetLogonId(PLUID LogonId);NTSTATUS NTAPI MrxsmbDeviceControl(PRX_CO
 VOID Smb2ChannelEngineGone(PSMB2_CHANNEL Channel);
 NTSTATUS Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
                            PVOID Output, ULONG OutputSize, PULONG OutputLength);
+ULONG Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner);
 
 /* ops.c */
 NTSTATUS MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG BufferChars);

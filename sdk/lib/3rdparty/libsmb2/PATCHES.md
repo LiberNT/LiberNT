@@ -120,7 +120,7 @@ HAVE_LINGER NEED_GETLOGIN_R NEED_GETPID NEED_RANDOM NEED_SRANDOM`
 | `WIN32` | `lib/socket.c` switches the socket to non-blocking with `ioctlsocket` only under `WIN32`. The tree's command line ends in `-UWIN32`, so it is passed as a target option, after that |
 | `HAVE_TIME_H`, `HAVE_FCNTL_H` | upstream gets them from `configure`; without them `<time.h>` is never included and `O_CREAT`, `O_EXCL`, `O_TRUNC` are undeclared |
 | `HAVE_STDLIB_H`, `HAVE_STRING_H` | also from `configure`. `lib/alloc.c` and `lib/init.c` include `<stdlib.h>` only under it, and on arm64 nothing else declares `calloc`, `free`, `strtol` and `getenv` there |
-| `-Wno-error=incompatible-function-pointer-types` | the tree compiles with `-Werror`; `lib/smb2-share-enum.c` passes a callback with another arity. No other warning is silenced: the library builds with the tree's `-Wall -Werror` |
+| `-Wno-error=incompatible-function-pointer-types` (Clang), `-Wno-error=incompatible-pointer-types` (GCC) | the tree compiles with `-Werror`; `lib/smb2-share-enum.c` passes a callback with another arity. No other warning is silenced: the library builds with the tree's `-Wall -Werror` |
 | `_U_=` (MSVC) | MSVC has no `__attribute__`; same as upstream |
 
 The DLL imports `bcrypt`, `ws2_32`, `msvcrt` and `kernel32`. It needs no feed and no

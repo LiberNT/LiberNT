@@ -24,16 +24,28 @@ typedef struct _NOTIFY
     WCHAR Name[64];
 } NOTIFY, *PNOTIFY;
 
-/* Issues one asynchronous notification for a file name change in the directory */
+/* Issues one asynchronous notification for a file name change in the directory: the call answers at
+ * once, FALSE with ERROR_IO_PENDING (reported here as TRUE); anything else is a failure with its error */
 static
 BOOL
 IssueNotify(
     _Inout_ PNOTIFY Notify)
 {
+    HANDLE Event = Notify->Overlapped.hEvent;
+    BOOL Result;
+    DWORD Error;
+
     ZeroMemory(&Notify->Overlapped, sizeof(Notify->Overlapped));
+    Notify->Overlapped.hEvent = Event;
     ZeroMemory(Notify->Buffer, sizeof(Notify->Buffer));
-    return ReadDirectoryChangesW(Notify->Directory, Notify->Buffer, sizeof(Notify->Buffer), FALSE,
-                                 FILE_NOTIFY_CHANGE_FILE_NAME, NULL, &Notify->Overlapped, NULL);
+    Result = ReadDirectoryChangesW(Notify->Directory, Notify->Buffer, sizeof(Notify->Buffer), FALSE,
+                                   FILE_NOTIFY_CHANGE_FILE_NAME, NULL, &Notify->Overlapped, NULL);
+    Error = GetLastError();
+    if (!Result && Error == ERROR_IO_PENDING)
+        return TRUE;
+    if (!Result)
+        SetLastError(Error);
+    return Result;
 }
 
 /* Waits for the pending notification and returns its action, or 0 on failure */
@@ -75,7 +87,7 @@ WaitNotify(
 
 START_TEST(UncReadDirectoryChangesW)
 {
-    WCHAR Root[MAX_PATH], Path[MAX_PATH], Name[64];
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Sub[MAX_PATH], Name[64];
     NOTIFY Notify;
     HANDLE File;
     DWORD Action, Error;
@@ -116,6 +128,15 @@ START_TEST(UncReadDirectoryChangesW)
         ok(Error == ERROR_OPERATION_ABORTED, "GetOverlappedResult of the cancelled notification returned error %lu, expected ERROR_OPERATION_ABORTED(995)\n", Error);
     }
 
+    /* A server may answer a notification with the changes made since the directory handle was
+     * opened (the writable probe's file, here): one notification drains them before the lanes */
+    ResetEvent(Notify.Overlapped.hEvent);
+    IssueNotify(&Notify);
+    if (WaitForSingleObject(Notify.Overlapped.hEvent, 5000) == WAIT_OBJECT_0)
+    {
+        DWORD Bytes = 0;
+        GetOverlappedResult(Notify.Directory, &Notify.Overlapped, &Bytes, FALSE);
+    }
     if (!UncShareIsWritable(Root))
     {
         skip("The share is read-only for this account\n");
@@ -148,9 +169,13 @@ START_TEST(UncReadDirectoryChangesW)
     ok(Action == FILE_ACTION_REMOVED, "the notification action is %lu, expected FILE_ACTION_REMOVED(2)\n", Action);
     ok(_wcsicmp(Notify.Name, Name) == 0, "the notification names \"%ls\", expected \"%ls\"\n", Notify.Name, Name);
 
-    /* lane A: a change in a subdirectory is not reported when the subtree is not watched */
+    /* lane A: a change in a subdirectory is not reported when the subtree is not watched (the
+     * subdirectory is a scratch one: the share need not have a "sub") */
+    ok(UncScratchPath(Sub, _countof(Sub), L"sub"), "build a scratch subdirectory name\n");
+    ok(CreateDirectoryW(Sub, NULL), "CreateDirectoryW(scratch subdirectory) failed: %lu\n", GetLastError());
     ok(UncScratchPath(Path, _countof(Path), L"notify"), "build a scratch name\n");
-    StringCchPrintfW(Path, _countof(Path), L"%s\\sub\\%s", Root, wcsrchr(Path, L'\\') + 1);
+    wcscpy(Name, wcsrchr(Path, L'\\') + 1);
+    StringCchPrintfW(Path, _countof(Path), L"%s\\%s", Sub, Name);
     ResetEvent(Notify.Overlapped.hEvent);
     Result = IssueNotify(&Notify);
     ok(Result != FALSE, "ReadDirectoryChangesW failed: %lu\n", GetLastError());
@@ -161,6 +186,7 @@ START_TEST(UncReadDirectoryChangesW)
     Error = WaitForSingleObject(Notify.Overlapped.hEvent, 1500);
     ok(Error == WAIT_TIMEOUT, "a change in a subdirectory was reported although the subtree is not watched: %lu\n", Error);
     DeleteFileW(Path);
+    RemoveDirectoryW(Sub);
     CancelIo(Notify.Directory);
     WaitForSingleObject(Notify.Overlapped.hEvent, 10000);
 

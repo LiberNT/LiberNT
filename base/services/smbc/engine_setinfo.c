@@ -277,7 +277,30 @@ SmbcNotifyCallback(struct smb2_context *Ctx, int Status, void *CommandData, void
     }
     Ncb->Core.Done = 1;
     if (Ncb->Abandoned)
+    {
+        SmbcLog("smbc: NOTIFY: an abandoned watch's callback landed (status %d, %lu bytes)\n", Status, Ncb->Returned);
         free(Ncb);   /* the wait is over: nobody reads this */
+    }
+}
+
+/* the context ticked once, under the lock (the caller holds it): what is queued goes to the socket
+ * now, and a reply already waiting is serviced as any other tick would */
+static VOID
+SmbcNotifyFlush(PSMBC_SESSION Session)
+{
+    const t_socket *Sockets;
+    WSAPOLLFD PollFd;
+    size_t Count = 0;
+    int Fallback = -1;
+
+    Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
+    if (Count == 0)
+        return;
+    PollFd.fd = Sockets[0];
+    PollFd.events = (short)smb2_which_events(Session->Ctx);
+    PollFd.revents = 0;
+    if (WSAPoll(&PollFd, 1, 0) != SOCKET_ERROR)
+        smb2_service_fd(Session->Ctx, PollFd.fd, PollFd.revents);
 }
 
 /* the server's FILE_NOTIFY_INFORMATION list lands in the driver's output buffer */
@@ -292,6 +315,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     PSMBC_NOTIFY_CB Ncb;
     NTSTATUS Status;
     int LibStatus;
+    uint64_t MessageId = 0;
 
     *Returned = 0;
     if (Open == NULL || Session == NULL)
@@ -312,7 +336,15 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     {
         Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcNotifyCallback, Ncb);
         if (Pdu != NULL)
+        {
             smb2_queue_pdu(Session->Ctx, Pdu);
+            MessageId = smb2_get_pdu_message_id(Session->Ctx, Pdu);   /* assigned at the queue */
+            /* on the wire before the session's next upcall: the server must hold the watch before a
+             * create in the watched directory, issued in the same millisecond, reaches it */
+            SmbcNotifyFlush(Session);
+            SmbcLog("smbc: NOTIFY handle %I64u filter %lu: watch %I64u on the wire\n", Upcall->Handle,
+                    Params->CompletionFilter, MessageId);
+        }
     }
     else
         Pdu = NULL;
@@ -329,13 +361,23 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     EnterCriticalSection(&Session->Lock);
     if (LibStatus == WSAETIMEDOUT && !Ncb->Core.Done)
     {
-        /* nothing changed in time: the caller is told to enumerate again. The command stays with the
-         * library until its own timeout ends it; its memory stays valid until then and its late answer
-         * has no buffer to land in (the upcall's buffer is gone), so no completion writes into a dead
-         * frame */
+        /* nothing changed in time: the caller is told to enumerate again. The command is cancelled on
+         * the wire, so the server drops the watch and a later change answers the next notify instead of
+         * landing in this one; the cancelled command's callback frees the block (the upcall's buffer is
+         * gone, so nothing writes into a dead frame) */
         Ncb->Abandoned = 1;
         Ncb->Buffer = NULL;
         Ncb->Capacity = 0;
+        Pdu = smb2_cmd_cancel_async(Session->Ctx, MessageId, NULL, NULL);
+        if (Pdu != NULL)
+        {
+            smb2_queue_pdu(Session->Ctx, Pdu);
+            SmbcNotifyFlush(Session);
+            SmbcLog("smbc: NOTIFY handle %I64u: watch %I64u cancelled\n", Upcall->Handle, MessageId);
+        }
+        else
+            SmbcLog("smbc: NOTIFY handle %I64u: the cancel was refused: %s\n", Upcall->Handle,
+                    smb2_get_error(Session->Ctx));
         LeaveCriticalSection(&Session->Lock);
         SmbcLog("smbc: NOTIFY handle %I64u filter %lu: no change in %lu ms, enumerate again\n",
                 Upcall->Handle, Params->CompletionFilter, (ULONG)SMBC_NOTIFY_WAIT_MS);
@@ -407,6 +449,7 @@ SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCH
         const SMB2_NOTIFY_PARAMS *Notify = (const SMB2_NOTIFY_PARAMS *)Params;
 
         Status = SmbcEngineNotify(Upcall, Notify, Buffer, Capacity, Information);
+        *DataLength = *Information;   /* the completion carries the notify bytes, not just their count */
         _snprintf(Text, TextSize - 1, "notify handle %I64u filter %lu", Upcall->Handle, Notify->CompletionFilter);
         break;
     }
