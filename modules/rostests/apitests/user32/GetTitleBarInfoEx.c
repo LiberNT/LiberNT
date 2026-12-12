@@ -164,6 +164,53 @@ TestCrossProcessTitleBarInfo(void)
     CloseHandle(ProcessInfo.hProcess);
 }
 
+/* A mirrored window shows the buttons of a plain one the other way around, where a click has to find them */
+static void
+TestMirroredButtons(BOOL Themed)
+{
+    static const struct
+    {
+        UINT Index;
+        LRESULT Hit;
+        PCSTR Name;
+    } Buttons[] = { { 2, HTMINBUTTON, "minimize" }, { 3, HTMAXBUTTON, "maximize" }, { 5, HTCLOSE, "close" } };
+    HRESULT (WINAPI *pSetWindowTheme)(HWND, PCWSTR, PCWSTR) =
+        (PVOID)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), "SetWindowTheme");
+    TEST_TITLEBARINFOEX Info[2];
+    RECT Frame;
+    HWND hwnd;
+    UINT i;
+
+    for (i = 0; i < _countof(Info); i++)
+    {
+        hwnd = CreateWindowExW(i ? WS_EX_LAYOUTRTL : 0, L"Static", NULL, WS_OVERLAPPEDWINDOW, 100, 100, 400, 200,
+                               NULL, NULL, NULL, NULL);
+        ok(hwnd != NULL, "The window could not be created, error %lu\n", GetLastError());
+        if (!Themed && pSetWindowTheme)
+            pSetWindowTheme(hwnd, L"", L"");
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        GetWindowRect(hwnd, &Frame);
+        ZeroMemory(&Info[i], sizeof(Info[i]));
+        Info[i].cbSize = sizeof(Info[i]);
+        ok(SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info[i]) != 0, "WM_GETTITLEBARINFOEX failed\n");
+        for (UINT Button = 0; i && Button < _countof(Buttons); Button++)
+        {
+            const RECT *Plain = &Info[0].rgrect[Buttons[Button].Index], *Mirrored = &Info[1].rgrect[Buttons[Button].Index];
+            LONG Middle = (Mirrored->left + Mirrored->right) / 2, Row = (Mirrored->top + Mirrored->bottom) / 2;
+            LRESULT Hit = DefWindowProcW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(Middle, Row));
+
+            ok(Mirrored->left == Frame.left + Frame.right - Plain->right &&
+               Mirrored->right == Frame.left + Frame.right - Plain->left,
+               "The %s button of a %s window spans %ld to %ld, mirrored %ld to %ld\n", Buttons[Button].Name,
+               Themed ? "themed" : "plain", Plain->left, Plain->right, Mirrored->left, Mirrored->right);
+            ok(Hit == Buttons[Button].Hit, "The middle of the mirrored %s button of a %s window hits %ld\n",
+               Buttons[Button].Name, Themed ? "themed" : "plain", (LONG)Hit);
+        }
+        DestroyWindow(hwnd);
+    }
+}
+
 START_TEST(GetTitleBarInfoEx)
 {
     char **Arguments;
@@ -177,4 +224,6 @@ START_TEST(GetTitleBarInfoEx)
     }
 
     TestCrossProcessTitleBarInfo();
+    TestMirroredButtons(TRUE);
+    TestMirroredButtons(FALSE);
 }
