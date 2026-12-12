@@ -1880,6 +1880,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Print","SchedulerThreadPriority",0x000100
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments",,0x00000010
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Monitors",,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Monitors\Internet Printing Port","Driver",,"ippmon.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Monitors\Local Port","Driver",,"localmon.dll"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Providers",,0x00000010
