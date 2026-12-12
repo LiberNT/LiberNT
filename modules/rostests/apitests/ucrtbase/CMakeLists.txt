@@ -202,6 +202,10 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    error_strerror.c
+    error_strcustom.c
+    error_wcserror.c
+    error_wcscustom.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
