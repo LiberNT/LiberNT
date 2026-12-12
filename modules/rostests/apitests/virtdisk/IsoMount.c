@@ -1235,6 +1235,10 @@ START_TEST(IsoMount)
     SetLastError(0xdeadbeef);
     Error = DeleteFileW(IsoPath) ? ERROR_SUCCESS : GetLastError();
     ok(Error == ERROR_SHARING_VIOLATION, "delete %ls with an unowned permanent attachment: error %lu\n", IsoPath, Error);
+    ProbeNewHandle("kept", VIRTUAL_DISK_ACCESS_READ, NULL, KeptPath, ERROR_SUCCESS, ERROR_SUCCESS);
+    ok(WaitDevice(KeptPath, FALSE), "%ls is still present at the end\n", KeptPath);
+    TestAllAttached(0);
+    ok(DeleteFileW(IsoPath), "delete %ls: error %lu\n", IsoPath, GetLastError());
     DeleteFileW(OddPath);
     DeleteFileW(NoIdPath);
     DeleteFileW(ShortPath);
