@@ -54,17 +54,21 @@ RunBench(PCWSTR Arguments, HANDLE Job, PSTR Output, DWORD OutputSize)
         ok(0, "AssignProcessToJobObject failed, error %lu\n", GetLastError());
         TerminateProcess(Process.hProcess, MAXDWORD);
     }
+    else if (ResumeThread(Process.hThread) == (DWORD)-1)
+    {
+        ok(0, "ResumeThread failed, error %lu\n", GetLastError());
+        TerminateProcess(Process.hProcess, MAXDWORD);
+    }
     else
     {
-        ResumeThread(Process.hThread);
+        WaitForSingleObject(Process.hProcess, INFINITE);
+        GetExitCodeProcess(Process.hProcess, &Result);
+        Start.QuadPart = 0;
+        if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) && ReadFile(File, Output, OutputSize - 1, &Length, NULL))
+            Output[Length] = 0;
     }
-    WaitForSingleObject(Process.hProcess, INFINITE);
-    GetExitCodeProcess(Process.hProcess, &Result);
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
-    Start.QuadPart = 0;
-    if (SetFilePointerEx(File, Start, NULL, FILE_BEGIN) && ReadFile(File, Output, OutputSize - 1, &Length, NULL))
-        Output[Length] = 0;
     CloseHandle(File);
     return Result;
 }
@@ -125,8 +129,12 @@ START_TEST(wsfixture)
         return;
     Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     Limits.ProcessMemoryLimit = 128 * 1024 * 1024;
-    ok(SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)),
-       "SetInformationJobObject failed, error %lu\n", GetLastError());
+    if (!SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)))
+    {
+        ok(0, "SetInformationJobObject failed, error %lu\n", GetLastError());
+        CloseHandle(Job);
+        return;
+    }
 
     Result = RunBench(L"-only mm -ms 1", Job, Report, sizeof(Report));
     ok(Result == 1, "A failed working set fixture returned %lu\n", Result);
