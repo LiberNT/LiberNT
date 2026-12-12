@@ -656,7 +656,7 @@ static BOOLEAN KdpBootLogBuildDirectory(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock
 {
     CHAR RootPath[sizeof(KdpBootLogDirectory)];
     PCHAR BootPath;
-    SIZE_T Length;
+    size_t Length;
 
     KdpBootLogDirectory[0] = ANSI_NULL;
     BootPath = LoaderBlock->NtBootPathName;
