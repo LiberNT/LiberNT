@@ -64,6 +64,7 @@ extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
+extern void func_LdrSetDllManifestProber(void);
 extern void func_load_notifications(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
@@ -206,6 +207,7 @@ extern void func_NtWnfState(void);
 extern void func_NtWriteFile(void);
 extern void func_NtWriteFileNonCached(void);
 extern void func_NtWriteVirtualMemory(void);
+extern void func_NtWow64Services64(void);
 extern void func_NtdllDefWindowProc(void);
 extern void func_RtlAllocateHeap(void);
 extern void func_RtlCreateTagHeap(void);
@@ -417,6 +419,7 @@ const struct test winetest_testlist[] =
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
+    { "LdrSetDllManifestProber",          func_LdrSetDllManifestProber },
     { "load_notifications",             func_load_notifications },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
@@ -560,6 +563,7 @@ const struct test winetest_testlist[] =
     { "NtWriteFile",                    func_NtWriteFile },
     { "NtWriteFileNonCached",           func_NtWriteFileNonCached },
     { "NtWriteVirtualMemory",           func_NtWriteVirtualMemory },
+    { "NtWow64Services64",              func_NtWow64Services64 },
     { "NtdllDefWindowProc",             func_NtdllDefWindowProc },
     { "RtlAllocateHeap",                func_RtlAllocateHeap },
     { "RtlCreateTagHeap", func_RtlCreateTagHeap },
