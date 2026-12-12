@@ -31,6 +31,7 @@ enum uia_prop_type {
     PROP_TYPE_ELEM_PROP,
     PROP_TYPE_SPECIAL,
     PROP_TYPE_PATTERN_PROP,
+    PROP_TYPE_PATTERN_AVAILABILITY,
 };
 
 /*
@@ -114,7 +115,11 @@ static inline struct uia_provider *impl_from_IWineUiaProvider(IWineUiaProvider *
 
 struct uia_event_args
 {
-    struct UiaEventArgs simple_args;
+    union
+    {
+        struct UiaEventArgs simple_args;
+        struct UiaTextEditTextChangedEventArgs text_edit_args;
+    };
     LONG ref;
 };
 
@@ -149,6 +154,7 @@ struct uia_event
             struct UiaCacheRequest cache_req;
             HRESULT (*event_callback)(struct uia_event *, struct uia_event_args *, SAFEARRAY *, BSTR);
             void *callback_data;
+            void (*callback_data_release)(void *);
 
             struct rb_tree win_event_hwnd_map;
             BOOL event_thread_started;
@@ -176,6 +182,11 @@ static inline void variant_init_i4(VARIANT *v, int val)
 {
     V_VT(v) = VT_I4;
     V_I4(v) = val;
+}
+
+static inline BOOL uia_is_pattern_property_error(HRESULT hr)
+{
+    return hr == UIA_E_INVALIDOPERATION || hr == UIA_E_ELEMENTNOTAVAILABLE;
 }
 
 static inline void get_variant_for_node(HUIANODE node, VARIANT *v)
@@ -256,7 +267,7 @@ HRESULT uia_event_add_serverside_event_adviser(IWineUiaEvent *serverside_event, 
 HRESULT uia_event_advise_node(struct uia_event *event, HUIANODE node);
 HRESULT uia_add_clientside_event(HUIANODE huianode, EVENTID event_id, enum TreeScope scope, PROPERTYID *prop_ids,
         int prop_ids_count, struct UiaCacheRequest *cache_req, SAFEARRAY *rt_id, UiaWineEventCallback *cback,
-        void *cback_data, HUIAEVENT *huiaevent);
+        void *cback_data, void (*release)(void *), HUIAEVENT *huiaevent);
 HRESULT uia_event_invoke(HUIANODE node, HUIANODE nav_start_node, struct uia_event_args *args,
         struct uia_event *event);
 HRESULT uia_event_check_node_within_event_scope(struct uia_event *event, HUIANODE node, SAFEARRAY *rt_id,
@@ -266,7 +277,51 @@ HRESULT uia_event_check_node_within_event_scope(struct uia_event *event, HUIANOD
 const struct uia_prop_info *uia_prop_info_from_id(PROPERTYID prop_id);
 const struct uia_event_info *uia_event_info_from_id(EVENTID event_id);
 const struct uia_pattern_info *uia_pattern_info_from_id(PATTERNID pattern_id);
+#ifdef __REACTOS__
+HRESULT uia_get_supported_patterns(IWineUiaNode *node, ULONGLONG *patterns);
+HRESULT uia_create_poll_result(ULONGLONG patterns, BOOL properties, SAFEARRAY **ids, SAFEARRAY **names);
+const WCHAR *uia_property_programmatic_name(PROPERTYID id);
+const WCHAR *uia_pattern_programmatic_name(PATTERNID id);
+#endif
 const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID control_type_id);
+
+HRESULT uia_node_from_focus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct);
+HRESULT uia_get_updated_cache(HUIANODE node, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
+        struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct);
+HRESULT uia_navigate(HUIANODE node, enum NavigateDirection dir, struct UiaCondition *nav_condition,
+        struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct);
+HRESULT uia_find(HUIANODE node, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+        SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs);
+HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache);
+IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
+IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
+#ifdef __REACTOS__
+HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out);
+HRESULT uia_get_text_range_provider(SAFEARRAY *ranges, LONG index, VARTYPE type, ITextRangeProvider **out);
+HRESULT uia_text_pattern_range_from_child(ITextProvider *provider, HUIANODE child, HUIATEXTRANGE *out);
+#endif
+HRESULT uia_get_window_property(IWindowProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_selection_get_bool(ISelectionProvider *provider, PROPERTYID id, BOOL *out);
+HRESULT uia_get_selection2_property(ISelectionProvider2 *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out);
+HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE *out);
+HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out);
+HRESULT uia_get_spreadsheet_item_property(ISpreadsheetItemProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_get_annotation_property(IAnnotationProvider *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out);
+HRESULT uia_item_container_find_item(IItemContainerProvider *provider, HUIANODE start_after, PROPERTYID id,
+        VARIANT value, HUIANODE *out);
+HRESULT uia_get_multiple_view_property(IMultipleViewProvider *provider, PROPERTYID id, VARIANT *out);
+HRESULT uia_get_table_headers(IUnknown *provider, PROPERTYID id, SAFEARRAY **headers);
+static inline HRESULT uia_grid_get_count(IGridProvider *provider, BOOL rows, int *out)
+{
+    return rows ? IGridProvider_get_RowCount(provider, out) : IGridProvider_get_ColumnCount(provider, out);
+}
+HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, HWND host, BOOL is_root, IUnknown **out);
 
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
@@ -276,6 +331,7 @@ HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
 void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
+HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider);
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
 #ifdef __REACTOS__
@@ -289,6 +345,7 @@ HRESULT unregister_interface_in_git(DWORD git_cookie);
 HRESULT get_interface_in_git(REFIID riid, DWORD git_cookie, IUnknown **ret_iface);
 HRESULT write_runtime_id_base(SAFEARRAY *sa, HWND hwnd);
 void uia_cache_request_destroy(struct UiaCacheRequest *cache_req);
+HRESULT uia_node_from_provider_array_element(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node);
 HRESULT uia_cache_request_clone(struct UiaCacheRequest *dst, struct UiaCacheRequest *src);
 HRESULT get_safearray_dim_bounds(SAFEARRAY *sa, UINT dim, LONG *lbound, LONG *elems);
 HRESULT get_safearray_bounds(SAFEARRAY *sa, LONG *lbound, LONG *elems);

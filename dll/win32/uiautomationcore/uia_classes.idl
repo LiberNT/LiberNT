@@ -96,6 +96,11 @@ library UIA_wine_private
         HRESULT respond_to_win_event([in]DWORD win_event, [in]ULONG hwnd, [in]LONG obj_id, [in]LONG child_id,
                                     [in]IProxyProviderWinEventSink *sink);
         HRESULT create_node_from_prov([in]long flags, [out, retval]VARIANT *ret_val);
+#ifdef __REACTOS__
+        HRESULT get_supported_patterns([out, retval]ULONGLONG *patterns);
+#endif
+        HRESULT get_pattern_provider([in]long pattern_id, [out, retval]IUnknown **out_provider);
+        HRESULT get_raw_provider([out, retval]IRawElementProviderSimple **out_provider);
     }
 
     [
@@ -111,5 +116,7 @@ library UIA_wine_private
         HRESULT disconnect();
         HRESULT get_hwnd([out, retval]ULONG *out_hwnd);
         HRESULT attach_event([in]long proc_id, [in]long event_cookie, [out, retval]IWineUiaEvent **ret_event);
+        HRESULT get_pattern_provider([in]long pattern_id, [out, retval]IUnknown **out_provider);
+        HRESULT get_raw_provider([out, retval]IRawElementProviderSimple **out_provider);
     }
 }

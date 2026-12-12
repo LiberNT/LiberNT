@@ -218,6 +218,7 @@ DEFINE_GUID(Selection2_FirstSelectedItem_Property_GUID,        0xcc24ea67,0x369c
 DEFINE_GUID(Selection2_LastSelectedItem_Property_GUID,         0xcf7bda90,0x2d83,0x49f8,0x86,0x0c,0x9c,0xe3,0x94,0xcf,0x89,0xb4);
 DEFINE_GUID(Selection2_CurrentSelectedItem_Property_GUID,      0x34257c26,0x83b5,0x41a6,0x93,0x9c,0xae,0x84,0x1c,0x13,0x62,0x36);
 DEFINE_GUID(Selection2_ItemCount_Property_GUID,                0xbb49eb9f,0x456d,0x4048,0xb5,0x91,0x9c,0x20,0x26,0xb8,0x46,0x36);
+DEFINE_GUID(Selection_Pattern2_GUID,                            0xfba25cab,0xab98,0x49f7,0xa7,0xdc,0xfe,0x53,0x9d,0xc1,0x5b,0xe7);
 DEFINE_GUID(HeadingLevel_Property_GUID,                        0x29084272,0xaaaf,0x4a30,0x87,0x96,0x3c,0x12,0xf6,0x2b,0x6b,0xbb);
 DEFINE_GUID(IsDialog_Property_GUID,                            0x9d0dfb9b,0x8436,0x4501,0xbb,0xbb,0xe5,0x34,0xa4,0xfb,0x3b,0x3f);
 
@@ -520,7 +521,73 @@ typedef void WINAPI UiaEventCallback(struct UiaEventArgs *pArgs,SAFEARRAY *pRequ
 HRESULT WINAPI UiaGetReservedMixedAttributeValue(IUnknown **value);
 HRESULT WINAPI UiaGetReservedNotSupportedValue(IUnknown **value);
 int WINAPI UiaLookupId(enum AutomationIdentifierType type, const GUID *guid);
+HRESULT WINAPI UiaGetPatternProvider(HUIANODE node, PATTERNID id, HUIAPATTERNOBJECT *out);
+HRESULT WINAPI UiaHPatternObjectFromVariant(VARIANT *value, HUIAPATTERNOBJECT *out);
 BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT hobj);
+HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockPosition position);
+HRESULT WINAPI ValuePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value);
+HRESULT WINAPI ScrollPattern_Scroll(HUIAPATTERNOBJECT pattern, enum ScrollAmount horizontal,
+        enum ScrollAmount vertical);
+HRESULT WINAPI ScrollPattern_SetScrollPercent(HUIAPATTERNOBJECT pattern, double horizontal, double vertical);
+HRESULT WINAPI SelectionItemPattern_Select(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI SelectionItemPattern_AddToSelection(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI SynchronizedInputPattern_StartListening(HUIAPATTERNOBJECT pattern,
+        enum SynchronizedInputType input_type);
+HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI TextPattern_GetSelection(HUIAPATTERNOBJECT pattern, SAFEARRAY **out);
+HRESULT WINAPI TextPattern_GetVisibleRanges(HUIAPATTERNOBJECT pattern, SAFEARRAY **out);
+HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE child, HUIATEXTRANGE *out);
+HRESULT WINAPI UiaHTextRangeFromVariant(VARIANT *value, HUIATEXTRANGE *out);
+HRESULT WINAPI TextPattern_get_SupportedTextSelection(HUIAPATTERNOBJECT pattern,
+        enum SupportedTextSelection *out);
+HRESULT WINAPI TextPattern_get_DocumentRange(HUIAPATTERNOBJECT pattern, HUIATEXTRANGE *out);
+HRESULT WINAPI TextPattern_RangeFromPoint(HUIAPATTERNOBJECT pattern, struct UiaPoint point, HUIATEXTRANGE *out);
+HRESULT WINAPI TextRange_Clone(HUIATEXTRANGE handle, HUIATEXTRANGE *out);
+HRESULT WINAPI TextRange_GetText(HUIATEXTRANGE handle, int max_length, BSTR *out);
+HRESULT WINAPI TextRange_Compare(HUIATEXTRANGE handle, HUIATEXTRANGE other_handle, BOOL *out);
+HRESULT WINAPI TextRange_CompareEndpoints(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint, int *out);
+HRESULT WINAPI TextRange_ExpandToEnclosingUnit(HUIATEXTRANGE handle, enum TextUnit unit);
+HRESULT WINAPI TextRange_Move(HUIATEXTRANGE handle, enum TextUnit unit, int count, int *out);
+HRESULT WINAPI TextRange_MoveEndpointByUnit(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        enum TextUnit unit, int count, int *out);
+HRESULT WINAPI TextRange_MoveEndpointByRange(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint);
+HRESULT WINAPI TextRange_FindAttribute(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT value,
+        BOOL backward, HUIATEXTRANGE *out);
+HRESULT WINAPI TextRange_FindText(HUIATEXTRANGE handle, BSTR text, BOOL backward, BOOL ignore_case, HUIATEXTRANGE *out);
+HRESULT WINAPI TextRange_GetAttributeValue(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT *out);
+HRESULT WINAPI TextRange_GetBoundingRectangles(HUIATEXTRANGE handle, SAFEARRAY **out);
+HRESULT WINAPI TextRange_GetEnclosingElement(HUIATEXTRANGE handle, HUIANODE *out);
+HRESULT WINAPI TextRange_Select(HUIATEXTRANGE handle);
+HRESULT WINAPI TextRange_AddToSelection(HUIATEXTRANGE handle);
+HRESULT WINAPI TextRange_RemoveFromSelection(HUIATEXTRANGE handle);
+HRESULT WINAPI TextRange_ScrollIntoView(HUIATEXTRANGE handle, BOOL align_top);
+HRESULT WINAPI TextRange_GetChildren(HUIATEXTRANGE handle, SAFEARRAY **out);
+HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y);
+HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height);
+HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees);
+HRESULT WINAPI WindowPattern_Close(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI WindowPattern_SetWindowVisualState(HUIAPATTERNOBJECT pattern, enum WindowVisualState state);
+HRESULT WINAPI WindowPattern_WaitForInputIdle(HUIAPATTERNOBJECT pattern, int milliseconds, BOOL *out);
+HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI MultipleViewPattern_GetViewName(HUIAPATTERNOBJECT pattern, int view_id, BSTR *out);
+HRESULT WINAPI MultipleViewPattern_SetCurrentView(HUIAPATTERNOBJECT pattern, int view_id);
+HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value);
+HRESULT WINAPI GridPattern_GetItem(HUIAPATTERNOBJECT pattern, int row, int column, HUIANODE *out);
+HRESULT WINAPI ItemContainerPattern_FindItemByProperty(HUIAPATTERNOBJECT pattern, HUIANODE start_after,
+        PROPERTYID id, VARIANT value, HUIANODE *out);
+HRESULT WINAPI ScrollItemPattern_ScrollIntoView(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI VirtualizedItemPattern_Realize(HUIAPATTERNOBJECT pattern);
+HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern);
+struct IAccessible;
+HRESULT WINAPI LegacyIAccessiblePattern_GetIAccessible(HUIAPATTERNOBJECT pattern, struct IAccessible **out);
+HRESULT WINAPI LegacyIAccessiblePattern_Select(HUIAPATTERNOBJECT pattern, LONG flags);
+HRESULT WINAPI LegacyIAccessiblePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value);
 HRESULT WINAPI UiaRaiseAsyncContentLoadedEvent(IRawElementProviderSimple *provider,
         enum AsyncContentLoadedState async_content_loaded_state, double percent_complete);
 HRESULT WINAPI UiaRaiseAutomationEvent(IRawElementProviderSimple *provider, EVENTID id);

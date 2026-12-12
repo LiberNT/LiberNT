@@ -17,6 +17,7 @@
  */
 
 #include "uia_private.h"
+#include "resource.h"
 
 #include "wine/debug.h"
 
@@ -76,63 +77,84 @@ static void clear_uia_node_ptr_safearray(SAFEARRAY *sa, LONG elems)
     }
 }
 
-static void create_uia_node_safearray(VARIANT *in, VARIANT *out)
+static HRESULT uia_get_provider_array_element(SAFEARRAY *array, LONG index, VARTYPE type, VARIANT *element)
 {
-    LONG i, idx, lbound, elems;
-    HUIANODE node;
-    SAFEARRAY *sa;
-#ifdef __REACTOS__
-    HRESULT hr = S_OK;
-#else
     HRESULT hr;
-#endif
 
-    if (FAILED(get_safearray_bounds(V_ARRAY(in), &lbound, &elems)))
-        return;
-
-    if (!(sa = SafeArrayCreateVector(VT_UINT_PTR, 0, elems)))
-        return;
-
-    for (i = 0; i < elems; i++)
+    VariantInit(element);
+    if (type == VT_VARIANT)
     {
-        IRawElementProviderSimple *elprov;
-        IUnknown *unk;
+        hr = SafeArrayGetElement(array, &index, element);
+        if (SUCCEEDED(hr) && V_VT(element) != VT_UNKNOWN && V_VT(element) != VT_DISPATCH)
+            return E_INVALIDARG;
+        return hr;
+    }
 
-        idx = lbound + i;
-        hr = SafeArrayGetElement(V_ARRAY(in), &idx, &unk);
-        if (FAILED(hr))
-            break;
+    V_VT(element) = type;
+    V_UNKNOWN(element) = NULL;
+    return SafeArrayGetElement(array, &index, &V_UNKNOWN(element));
+}
 
-        hr = IUnknown_QueryInterface(unk, &IID_IRawElementProviderSimple, (void **)&elprov);
-        IUnknown_Release(unk);
-        if (FAILED(hr))
-            break;
+HRESULT uia_node_from_provider_array_element(SAFEARRAY *selection, LONG index, VARTYPE type, HUIANODE *node)
+{
+    IRawElementProviderSimple *raw;
+    IUnknown *value;
+    VARIANT element;
+    HRESULT hr;
 
-        hr = UiaNodeFromProvider(elprov, &node);
-#ifdef __REACTOS__
-        IRawElementProviderSimple_Release(elprov);
-        if (FAILED(hr))
-            break;
-#else
-        if (FAILED(hr))
-            break;
+    hr = uia_get_provider_array_element(selection, index, type, &element);
+    if (SUCCEEDED(hr))
+    {
+        value = V_UNKNOWN(&element);
+        hr = value ? IUnknown_QueryInterface(value, &IID_IRawElementProviderSimple, (void **)&raw) : E_INVALIDARG;
+        if (SUCCEEDED(hr))
+        {
+            hr = UiaNodeFromProvider(raw, node);
+            IRawElementProviderSimple_Release(raw);
+        }
+    }
+    VariantClear(&element);
+    return hr;
+}
 
-        IRawElementProviderSimple_Release(elprov);
-#endif
-        hr = SafeArrayPutElement(sa, &i, &node);
+static void create_uia_node_safearray(SAFEARRAY *selection, VARIANT *out)
+{
+    LONG i, lower, count;
+    HUIANODE node;
+    SAFEARRAY *array;
+    VARTYPE type;
+    HRESULT hr = S_OK;
+
+    if (FAILED(SafeArrayGetVartype(selection, &type)) ||
+            (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT) ||
+            FAILED(get_safearray_bounds(selection, &lower, &count)))
+        return;
+
+    if (!(array = SafeArrayCreateVector(VT_UINT_PTR, 0, count)))
+        return;
+
+    for (i = 0; i < count; i++)
+    {
+        hr = uia_node_from_provider_array_element(selection, lower + i, type, &node);
         if (FAILED(hr))
             break;
+        hr = SafeArrayPutElement(array, &i, &node);
+        if (FAILED(hr))
+        {
+            UiaNodeRelease(node);
+            break;
+        }
     }
 
     if (FAILED(hr))
     {
-        clear_uia_node_ptr_safearray(sa, elems);
-        SafeArrayDestroy(sa);
+        clear_uia_node_ptr_safearray(array, i);
+        SafeArrayDestroy(array);
         return;
     }
 
     V_VT(out) = VT_UINT_PTR | VT_ARRAY;
-    V_ARRAY(out) = sa;
+    V_ARRAY(out) = array;
 }
 
 /* Convert a VT_UINT_PTR SAFEARRAY to VT_UNKNOWN. */
@@ -398,6 +420,34 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
     return hr;
 }
 
+#ifdef __REACTOS__
+HRESULT uia_get_supported_patterns(IWineUiaNode *node, ULONGLONG *patterns)
+{
+    IWineUiaProvider *provider;
+    ULONGLONG supported;
+    HRESULT hr;
+    int i;
+
+    *patterns = 0;
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        hr = IWineUiaNode_get_provider(node, i, &provider);
+        if (hr == E_INVALIDARG)
+            break;
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_get_supported_patterns(provider, &supported);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr))
+            return hr;
+
+        *patterns |= supported;
+    }
+    return S_OK;
+}
+#endif
+
 static HRESULT attach_event_to_node_provider(IWineUiaNode *node, int idx, HUIAEVENT huiaevent)
 {
     IWineUiaProvider *prov;
@@ -502,21 +552,8 @@ static ULONG WINAPI uia_node_Release(IWineUiaNode *iface)
     return ref;
 }
 
-static HRESULT WINAPI uia_node_get_provider(IWineUiaNode *iface, int idx, IWineUiaProvider **out_prov)
+static HRESULT uia_node_get_provider_of_type(struct uia_node *node, int prov_type, IWineUiaProvider **out_prov)
 {
-    struct uia_node *node = impl_from_IWineUiaNode(iface);
-    int prov_type;
-
-    TRACE("(%p, %d, %p)\n", iface, idx, out_prov);
-
-    *out_prov = NULL;
-    if (node->disconnected)
-        return UIA_E_ELEMENTNOTAVAILABLE;
-
-    if (idx >= node->prov_count)
-        return E_INVALIDARG;
-
-    prov_type = get_node_provider_type_at_idx(node, idx);
     if (node->git_cookie[prov_type])
     {
         IWineUiaProvider *prov;
@@ -535,6 +572,40 @@ static HRESULT WINAPI uia_node_get_provider(IWineUiaNode *iface, int idx, IWineU
     }
 
     return S_OK;
+}
+
+static HRESULT WINAPI uia_node_get_provider(IWineUiaNode *iface, int idx, IWineUiaProvider **out_prov)
+{
+    struct uia_node *node = impl_from_IWineUiaNode(iface);
+
+    TRACE("(%p, %d, %p)\n", iface, idx, out_prov);
+
+    *out_prov = NULL;
+    if (node->disconnected)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (idx >= node->prov_count)
+        return E_INVALIDARG;
+
+    return uia_node_get_provider_of_type(node, get_node_provider_type_at_idx(node, idx), out_prov);
+}
+
+static HRESULT WINAPI uia_node_get_raw_provider(IWineUiaNode *iface, IRawElementProviderSimple **out)
+{
+    struct uia_node *node = impl_from_IWineUiaNode(iface);
+    IWineUiaProvider *provider;
+    HRESULT hr;
+
+    *out = NULL;
+    if (node->disconnected || !node->prov[node->creator_prov_type])
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    hr = uia_node_get_provider_of_type(node, node->creator_prov_type, &provider);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IWineUiaProvider_get_raw_provider(provider, out);
+    IWineUiaProvider_Release(provider);
+    return hr;
 }
 
 static HRESULT WINAPI uia_node_get_prop_val(IWineUiaNode *iface, const GUID *prop_guid,
@@ -645,6 +716,32 @@ static HRESULT WINAPI uia_node_attach_event(IWineUiaNode *iface, LONG proc_id, L
     return hr;
 }
 
+static HRESULT WINAPI uia_node_get_pattern_provider(IWineUiaNode *iface, LONG pattern_id, IUnknown **out)
+{
+    struct uia_node *node = impl_from_IWineUiaNode(iface);
+    IWineUiaProvider *provider;
+    HRESULT hr;
+    int i;
+
+    *out = NULL;
+    if (node->disconnected)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    for (i = 0; i < node->prov_count; i++)
+    {
+        hr = IWineUiaNode_get_provider(iface, i, &provider);
+        if (FAILED(hr))
+            return hr;
+
+        hr = IWineUiaProvider_get_pattern_provider(provider, pattern_id, out);
+        IWineUiaProvider_Release(provider);
+        if (FAILED(hr) || *out)
+            return hr;
+    }
+
+    return S_OK;
+}
+
 static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_QueryInterface,
     uia_node_AddRef,
@@ -654,6 +751,8 @@ static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_disconnect,
     uia_node_get_hwnd,
     uia_node_attach_event,
+    uia_node_get_pattern_provider,
+    uia_node_get_raw_provider,
 };
 
 static struct uia_node *unsafe_impl_from_IWineUiaNode(IWineUiaNode *iface)
@@ -1644,7 +1743,7 @@ static HRESULT uia_provider_get_elem_prop_val(struct uia_provider *prov,
             WARN("Invalid vt %d for UIAutomationType_ElementArray\n", V_VT(&v));
             goto exit;
         }
-        create_uia_node_safearray(&v, ret_val);
+        create_uia_node_safearray(V_ARRAY(&v), ret_val);
         if (V_VT(ret_val) == (VT_UINT_PTR | VT_ARRAY))
             VariantClear(&v);
         break;
@@ -1809,85 +1908,785 @@ static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
     return S_OK;
 }
 
-static void uia_provider_query_fragment_root(struct uia_provider *prov)
+static HWND get_legacy_provider_host(IRawElementProviderSimple *provider, BOOL *is_root)
 {
+    IRawElementProviderFragment *fragment = NULL, *parent = NULL;
     IRawElementProviderFragmentRoot *root = NULL;
-    IRawElementProviderFragment *elfrag = NULL;
+    IRawElementProviderSimple *root_provider = NULL;
+    HWND hwnd;
     HRESULT hr;
 
-    hr = IRawElementProviderSimple_QueryInterface(prov->elprov, &IID_IRawElementProviderFragment, (void **)&elfrag);
-    if (FAILED(hr) || !elfrag)
-        return;
+    *is_root = FALSE;
+    hr = IRawElementProviderSimple_QueryInterface(provider, &IID_IRawElementProviderFragment, (void **)&fragment);
+    if (FAILED(hr) || !fragment)
+        return NULL;
 
-    /* TODO: build the MSAA legacy accessible fallback from the fragment root. */
-    hr = IRawElementProviderFragment_get_FragmentRoot(elfrag, &root);
-    if (SUCCEEDED(hr) && root)
-        IRawElementProviderFragmentRoot_Release(root);
-    IRawElementProviderFragment_Release(elfrag);
+    hwnd = get_hwnd_from_provider(provider);
+    if (IsWindow(hwnd))
+    {
+        *is_root = TRUE;
+        goto done;
+    }
+
+    hwnd = NULL;
+    hr = IRawElementProviderFragment_Navigate(fragment, NavigateDirection_Parent, &parent);
+    if (FAILED(hr) || !parent)
+        goto done;
+
+    IRawElementProviderFragment_Release(parent);
+    hr = IRawElementProviderFragment_get_FragmentRoot(fragment, &root);
+    if (FAILED(hr) || !root)
+        goto done;
+
+    hr = IRawElementProviderFragmentRoot_QueryInterface(root, &IID_IRawElementProviderSimple, (void **)&root_provider);
+    IRawElementProviderFragmentRoot_Release(root);
+    if (SUCCEEDED(hr) && root_provider)
+    {
+        hwnd = get_hwnd_from_provider(root_provider);
+        IRawElementProviderSimple_Release(root_provider);
+    }
+
+done:
+    IRawElementProviderFragment_Release(fragment);
+    return IsWindow(hwnd) ? hwnd : NULL;
+}
+
+static HRESULT get_provider_pattern(struct uia_provider *prov, PATTERNID pattern_id, IUnknown **out)
+{
+    BOOL is_root;
+    HWND hwnd;
+
+    *out = uia_query_provider_pattern(prov->elprov, pattern_id);
+    if (*out || pattern_id != UIA_LegacyIAccessiblePatternId)
+        return S_OK;
+
+    hwnd = get_legacy_provider_host(prov->elprov, &is_root);
+    if (!hwnd)
+        return S_OK;
+
+    *out = uia_query_provider_pattern(prov->elprov, pattern_id);
+    if (*out)
+        return S_OK;
+    return create_hosted_legacy_provider(prov->elprov, hwnd, is_root, out);
+}
+
+static HRESULT WINAPI uia_provider_get_pattern_provider(IWineUiaProvider *iface, LONG pattern_id, IUnknown **out)
+{
+    return get_provider_pattern(impl_from_IWineUiaProvider(iface), pattern_id, out);
+}
+
+static void get_legacy_pattern_prop_val(ILegacyIAccessibleProvider *pattern, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_string)(ILegacyIAccessibleProvider *, BSTR *);
+    SAFEARRAY *selection = NULL;
+    BSTR string = NULL;
+    DWORD number;
+    int child_id;
+
+    switch (id)
+    {
+    case UIA_LegacyIAccessibleChildIdPropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_get_ChildId(pattern, &child_id)))
+            variant_init_i4(out, child_id);
+        return;
+    case UIA_LegacyIAccessibleRolePropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_get_Role(pattern, &number)))
+            variant_init_i4(out, number);
+        return;
+    case UIA_LegacyIAccessibleStatePropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_get_State(pattern, &number)))
+            variant_init_i4(out, number);
+        return;
+    case UIA_LegacyIAccessibleSelectionPropertyId:
+        if (SUCCEEDED(ILegacyIAccessibleProvider_GetSelection(pattern, &selection)) && selection)
+            create_uia_node_safearray(selection, out);
+        SafeArrayDestroy(selection);
+        return;
+    case UIA_LegacyIAccessibleNamePropertyId:
+        get_string = pattern->lpVtbl->get_Name;
+        break;
+    case UIA_LegacyIAccessibleValuePropertyId:
+        get_string = pattern->lpVtbl->get_Value;
+        break;
+    case UIA_LegacyIAccessibleDescriptionPropertyId:
+        get_string = pattern->lpVtbl->get_Description;
+        break;
+    case UIA_LegacyIAccessibleHelpPropertyId:
+        get_string = pattern->lpVtbl->get_Help;
+        break;
+    case UIA_LegacyIAccessibleKeyboardShortcutPropertyId:
+        get_string = pattern->lpVtbl->get_KeyboardShortcut;
+        break;
+    case UIA_LegacyIAccessibleDefaultActionPropertyId:
+        get_string = pattern->lpVtbl->get_DefaultAction;
+        break;
+    default:
+        return;
+    }
+
+    if (SUCCEEDED(get_string(pattern, &string)))
+    {
+        V_VT(out) = VT_BSTR;
+        V_BSTR(out) = string;
+    }
+    else
+        SysFreeString(string);
+}
+
+HRESULT uia_get_range_value_property(IRangeValueProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_value)(IRangeValueProvider *, double *);
+    BOOL read_only = TRUE;
+    double value = 0.0;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_RangeValueIsReadOnlyPropertyId:
+        hr = IRangeValueProvider_get_IsReadOnly(provider, &read_only);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, read_only);
+        return hr;
+    case UIA_RangeValueValuePropertyId:
+        get_value = provider->lpVtbl->get_Value;
+        break;
+    case UIA_RangeValueMaximumPropertyId:
+        get_value = provider->lpVtbl->get_Maximum;
+        break;
+    case UIA_RangeValueMinimumPropertyId:
+        get_value = provider->lpVtbl->get_Minimum;
+        break;
+    case UIA_RangeValueLargeChangePropertyId:
+        get_value = provider->lpVtbl->get_LargeChange;
+        break;
+    case UIA_RangeValueSmallChangePropertyId:
+        get_value = provider->lpVtbl->get_SmallChange;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = get_value(provider, &value);
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_R8;
+        V_R8(out) = value;
+    }
+    return hr;
+}
+
+HRESULT uia_get_grid_item_property(IGridItemProvider *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out)
+{
+    HRESULT (WINAPI *getter)(IGridItemProvider *, int *);
+    int number = 0;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_GridItemContainingGridPropertyId:
+    {
+        IRawElementProviderSimple *grid = NULL;
+
+        hr = IGridItemProvider_get_ContainingGrid(provider, &grid);
+        if (SUCCEEDED(hr) && grid)
+            return get_variant_for_elprov_node(grid, nested, refuse_hwnd_providers, out);
+        if (grid)
+            IRawElementProviderSimple_Release(grid);
+        return hr;
+    }
+    case UIA_GridItemRowPropertyId:
+        getter = provider->lpVtbl->get_Row;
+        break;
+    case UIA_GridItemColumnPropertyId:
+        getter = provider->lpVtbl->get_Column;
+        break;
+    case UIA_GridItemRowSpanPropertyId:
+        getter = provider->lpVtbl->get_RowSpan;
+        break;
+    case UIA_GridItemColumnSpanPropertyId:
+        getter = provider->lpVtbl->get_ColumnSpan;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = getter(provider, &number);
+    if (SUCCEEDED(hr))
+        variant_init_i4(out, number);
+    return hr;
+}
+
+HRESULT uia_get_table_headers(IUnknown *provider, PROPERTYID id, SAFEARRAY **headers)
+{
+    switch (id)
+    {
+    case UIA_TableRowHeadersPropertyId:
+        return ITableProvider_GetRowHeaders((ITableProvider *)provider, headers);
+    case UIA_TableColumnHeadersPropertyId:
+        return ITableProvider_GetColumnHeaders((ITableProvider *)provider, headers);
+    case UIA_TableItemRowHeaderItemsPropertyId:
+        return ITableItemProvider_GetRowHeaderItems((ITableItemProvider *)provider, headers);
+    case UIA_TableItemColumnHeaderItemsPropertyId:
+        return ITableItemProvider_GetColumnHeaderItems((ITableItemProvider *)provider, headers);
+    default:
+        return E_INVALIDARG;
+    }
+}
+
+HRESULT uia_get_annotation_property(IAnnotationProvider *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out)
+{
+    HRESULT (WINAPI *getter)(IAnnotationProvider *, BSTR *);
+    BSTR text = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_AnnotationAnnotationTypeIdPropertyId:
+    {
+        int type = AnnotationType_Unknown;
+
+        hr = IAnnotationProvider_get_AnnotationTypeId(provider, &type);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, type);
+        return hr;
+    }
+    case UIA_AnnotationTargetPropertyId:
+    {
+        IRawElementProviderSimple *target = NULL;
+
+        hr = IAnnotationProvider_get_Target(provider, &target);
+        if (SUCCEEDED(hr) && target)
+            return get_variant_for_elprov_node(target, nested, refuse_hwnd_providers, out);
+        if (target)
+            IRawElementProviderSimple_Release(target);
+        return hr;
+    }
+    case UIA_AnnotationAnnotationTypeNamePropertyId:
+        getter = provider->lpVtbl->get_AnnotationTypeName;
+        break;
+    case UIA_AnnotationAuthorPropertyId:
+        getter = provider->lpVtbl->get_Author;
+        break;
+    case UIA_AnnotationDateTimePropertyId:
+        getter = provider->lpVtbl->get_DateTime;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = getter(provider, &text);
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_BSTR;
+        V_BSTR(out) = text;
+    }
+    else
+        SysFreeString(text);
+    return hr;
+}
+
+static HRESULT uia_get_standard_style_name(IStylesProvider *provider, BSTR *out)
+{
+    const WCHAR *name = L"";
+    HMODULE module;
+    int style_id = 0, length = 0;
+    HRESULT hr;
+
+    hr = IStylesProvider_get_StyleId(provider, &style_id);
+    if (uia_is_pattern_property_error(hr))
+        return hr;
+
+    if (SUCCEEDED(hr) && style_id >= 70001 && style_id <= 70016)
+    {
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                (const WCHAR *)&huia_module, &module))
+            return HRESULT_FROM_WIN32(GetLastError());
+        length = LoadStringW(module, IDS_UIA_STYLE_HEADING_1 + style_id - 70001, (WCHAR *)&name, 0);
+    }
+    *out = SysAllocStringLen(name, length);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+
+HRESULT uia_get_styles_property(IStylesProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    HRESULT (WINAPI *get_int)(IStylesProvider *, int *) = NULL;
+    HRESULT (WINAPI *get_string)(IStylesProvider *, BSTR *) = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_StylesStyleIdPropertyId:
+        get_int = provider->lpVtbl->get_StyleId;
+        break;
+    case UIA_StylesFillColorPropertyId:
+        get_int = provider->lpVtbl->get_FillColor;
+        break;
+    case UIA_StylesFillPatternColorPropertyId:
+        get_int = provider->lpVtbl->get_FillPatternColor;
+        break;
+    case UIA_StylesStyleNamePropertyId:
+        get_string = provider->lpVtbl->get_StyleName;
+        break;
+    case UIA_StylesFillPatternStylePropertyId:
+        get_string = provider->lpVtbl->get_FillPatternStyle;
+        break;
+    case UIA_StylesShapePropertyId:
+        get_string = provider->lpVtbl->get_Shape;
+        break;
+    case UIA_StylesExtendedPropertiesPropertyId:
+        get_string = provider->lpVtbl->get_ExtendedProperties;
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (get_int)
+    {
+        int value = 0;
+
+        hr = get_int(provider, &value);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, value);
+    }
+    else
+    {
+        BSTR value = NULL;
+
+        hr = get_string(provider, &value);
+        if (SUCCEEDED(hr) && !value && id == UIA_StylesStyleNamePropertyId)
+            hr = uia_get_standard_style_name(provider, &value);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = value;
+        }
+        else
+            SysFreeString(value);
+    }
+    return hr;
+}
+
+HRESULT uia_get_spreadsheet_item_property(ISpreadsheetItemProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *array = NULL;
+    BSTR formula = NULL;
+    VARTYPE type;
+    HRESULT hr;
+
+    if (id == UIA_SpreadsheetItemFormulaPropertyId)
+    {
+        hr = ISpreadsheetItemProvider_get_Formula(provider, &formula);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = formula;
+        }
+        else
+            SysFreeString(formula);
+        return hr;
+    }
+
+    if (id == UIA_SpreadsheetItemAnnotationObjectsPropertyId)
+    {
+        hr = ISpreadsheetItemProvider_GetAnnotationObjects(provider, &array);
+        if (SUCCEEDED(hr))
+        {
+            if (array)
+                create_uia_node_safearray(array, out);
+            else if ((V_ARRAY(out) = SafeArrayCreateVector(VT_UINT_PTR, 0, 0)))
+                V_VT(out) = VT_UINT_PTR | VT_ARRAY;
+        }
+        SafeArrayDestroy(array);
+        return hr;
+    }
+
+    if (id != UIA_SpreadsheetItemAnnotationTypesPropertyId)
+        return E_INVALIDARG;
+
+    hr = ISpreadsheetItemProvider_GetAnnotationTypes(provider, &array);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(array);
+        return hr;
+    }
+    if (array)
+    {
+        if (FAILED(SafeArrayGetVartype(array, &type)) || type != VT_I4 || SafeArrayGetDim(array) != 1)
+        {
+            SafeArrayDestroy(array);
+            return E_INVALIDARG;
+        }
+    }
+    else if (!(array = SafeArrayCreateVector(VT_I4, 0, 0)))
+        return E_OUTOFMEMORY;
+
+    V_VT(out) = VT_I4 | VT_ARRAY;
+    V_ARRAY(out) = array;
+    return S_OK;
+}
+
+static HRESULT uia_get_dragdrop_property(IUnknown *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *array = NULL;
+    BSTR text = NULL;
+    BOOL grabbed = FALSE;
+    VARTYPE type;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_DragIsGrabbedPropertyId:
+        hr = IDragProvider_get_IsGrabbed((IDragProvider *)provider, &grabbed);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, grabbed);
+        return hr;
+    case UIA_DragGrabbedItemsPropertyId:
+        hr = IDragProvider_GetGrabbedItems((IDragProvider *)provider, &array);
+        if (SUCCEEDED(hr))
+        {
+            if (array)
+                create_uia_node_safearray(array, out);
+            else if ((V_ARRAY(out) = SafeArrayCreateVector(VT_UINT_PTR, 0, 0)))
+                V_VT(out) = VT_UINT_PTR | VT_ARRAY;
+        }
+        SafeArrayDestroy(array);
+        return hr;
+    case UIA_DragDropEffectPropertyId:
+        hr = IDragProvider_get_DropEffect((IDragProvider *)provider, &text);
+        break;
+    case UIA_DropTargetDropTargetEffectPropertyId:
+        hr = IDropTargetProvider_get_DropTargetEffect((IDropTargetProvider *)provider, &text);
+        break;
+    case UIA_DragDropEffectsPropertyId:
+        hr = IDragProvider_get_DropEffects((IDragProvider *)provider, &array);
+        break;
+    case UIA_DropTargetDropTargetEffectsPropertyId:
+        hr = IDropTargetProvider_get_DropTargetEffects((IDropTargetProvider *)provider, &array);
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (id == UIA_DragDropEffectPropertyId || id == UIA_DropTargetDropTargetEffectPropertyId)
+    {
+        if (SUCCEEDED(hr))
+        {
+            V_VT(out) = VT_BSTR;
+            V_BSTR(out) = text;
+        }
+        else
+            SysFreeString(text);
+        return hr;
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        if (!array)
+        {
+            if (!(array = SafeArrayCreateVector(VT_BSTR, 0, 0)))
+                return E_OUTOFMEMORY;
+        }
+        else if (FAILED(SafeArrayGetVartype(array, &type)) || type != VT_BSTR || SafeArrayGetDim(array) != 1)
+            hr = E_INVALIDARG;
+    }
+    if (SUCCEEDED(hr))
+    {
+        V_VT(out) = VT_BSTR | VT_ARRAY;
+        V_ARRAY(out) = array;
+    }
+    else
+        SafeArrayDestroy(array);
+    return hr;
+}
+
+HRESULT uia_selection_get_bool(ISelectionProvider *provider, PROPERTYID id, BOOL *out)
+{
+    return id == UIA_SelectionCanSelectMultiplePropertyId ? ISelectionProvider_get_CanSelectMultiple(provider, out) :
+            ISelectionProvider_get_IsSelectionRequired(provider, out);
+}
+
+static HRESULT get_selection_pattern_prop_val(ISelectionProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *selection = NULL;
+    BOOL flag = FALSE;
+    HRESULT hr;
+
+    if (id != UIA_SelectionSelectionPropertyId)
+    {
+        hr = uia_selection_get_bool(provider, id, &flag);
+        if (SUCCEEDED(hr))
+            variant_init_bool(out, flag);
+        return hr;
+    }
+
+    hr = ISelectionProvider_GetSelection(provider, &selection);
+    if (SUCCEEDED(hr) && selection)
+        create_uia_node_safearray(selection, out);
+    SafeArrayDestroy(selection);
+    return hr;
+}
+
+HRESULT uia_get_selection2_property(ISelectionProvider2 *provider, PROPERTYID id, BOOL nested,
+        BOOL refuse_hwnd_providers, VARIANT *out)
+{
+    HRESULT (WINAPI *getter)(ISelectionProvider2 *, IRawElementProviderSimple **);
+    IRawElementProviderSimple *item = NULL;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_Selection2FirstSelectedItemPropertyId:
+        getter = provider->lpVtbl->get_FirstSelectedItem;
+        break;
+    case UIA_Selection2LastSelectedItemPropertyId:
+        getter = provider->lpVtbl->get_LastSelectedItem;
+        break;
+    case UIA_Selection2CurrentSelectedItemPropertyId:
+        getter = provider->lpVtbl->get_CurrentSelectedItem;
+        break;
+    case UIA_Selection2ItemCountPropertyId:
+    {
+        int count = 0;
+
+        hr = ISelectionProvider2_get_ItemCount(provider, &count);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, count);
+        return hr;
+    }
+    default:
+        return E_INVALIDARG;
+    }
+
+    hr = getter(provider, &item);
+    if (SUCCEEDED(hr) && item)
+        return get_variant_for_elprov_node(item, nested, refuse_hwnd_providers, out);
+    if (item)
+        IRawElementProviderSimple_Release(item);
+    return hr;
+}
+
+static HRESULT get_table_pattern_prop_val(IUnknown *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *headers = NULL;
+    enum RowOrColumnMajor major = RowOrColumnMajor_Indeterminate;
+    HRESULT hr;
+
+    if (id == UIA_TableRowOrColumnMajorPropertyId)
+    {
+        hr = ITableProvider_get_RowOrColumnMajor((ITableProvider *)provider, &major);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, major);
+        return hr;
+    }
+
+    hr = uia_get_table_headers(provider, id, &headers);
+    if (SUCCEEDED(hr))
+    {
+        if (headers)
+            create_uia_node_safearray(headers, out);
+        else
+        {
+            V_ARRAY(out) = SafeArrayCreateVector(VT_UINT_PTR, 0, 0);
+            if (V_ARRAY(out))
+                V_VT(out) = VT_UINT_PTR | VT_ARRAY;
+        }
+    }
+    SafeArrayDestroy(headers);
+    return hr;
+}
+
+HRESULT uia_get_multiple_view_property(IMultipleViewProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    SAFEARRAY *views = NULL;
+    VARTYPE type;
+    int view = 0;
+    HRESULT hr;
+
+    if (id == UIA_MultipleViewCurrentViewPropertyId)
+    {
+        hr = IMultipleViewProvider_get_CurrentView(provider, &view);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, view);
+        return hr;
+    }
+
+    hr = IMultipleViewProvider_GetSupportedViews(provider, &views);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(views);
+        return hr;
+    }
+
+    if (views)
+    {
+        if (FAILED(SafeArrayGetVartype(views, &type)) || type != VT_I4)
+        {
+            SafeArrayDestroy(views);
+            return E_INVALIDARG;
+        }
+    }
+    else if (!(views = SafeArrayCreateVector(VT_I4, 0, 0)))
+        return E_OUTOFMEMORY;
+
+    V_VT(out) = VT_I4 | VT_ARRAY;
+    V_ARRAY(out) = views;
+    return S_OK;
+}
+
+HRESULT uia_get_transform_property(ITransformProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    BOOL capability = FALSE;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_TransformCanMovePropertyId:
+        hr = ITransformProvider_get_CanMove(provider, &capability);
+        break;
+    case UIA_TransformCanResizePropertyId:
+        hr = ITransformProvider_get_CanResize(provider, &capability);
+        break;
+    case UIA_TransformCanRotatePropertyId:
+        hr = ITransformProvider_get_CanRotate(provider, &capability);
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (SUCCEEDED(hr))
+        variant_init_bool(out, capability);
+    return hr;
+}
+
+HRESULT uia_get_window_property(IWindowProvider *provider, PROPERTYID id, VARIANT *out)
+{
+    enum WindowInteractionState interaction = WindowInteractionState_Running;
+    enum WindowVisualState visual = WindowVisualState_Normal;
+    BOOL capability = FALSE;
+    HRESULT hr;
+
+    switch (id)
+    {
+    case UIA_WindowCanMaximizePropertyId:
+        hr = IWindowProvider_get_CanMaximize(provider, &capability);
+        break;
+    case UIA_WindowCanMinimizePropertyId:
+        hr = IWindowProvider_get_CanMinimize(provider, &capability);
+        break;
+    case UIA_WindowIsModalPropertyId:
+        hr = IWindowProvider_get_IsModal(provider, &capability);
+        break;
+    case UIA_WindowIsTopmostPropertyId:
+        hr = IWindowProvider_get_IsTopmost(provider, &capability);
+        break;
+    case UIA_WindowWindowVisualStatePropertyId:
+        hr = IWindowProvider_get_WindowVisualState(provider, &visual);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, visual);
+        return hr;
+    case UIA_WindowWindowInteractionStatePropertyId:
+        hr = IWindowProvider_get_WindowInteractionState(provider, &interaction);
+        if (SUCCEEDED(hr))
+            variant_init_i4(out, interaction);
+        return hr;
+    default:
+        return E_INVALIDARG;
+    }
+
+    if (SUCCEEDED(hr))
+        variant_init_bool(out, capability);
+    return hr;
 }
 
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
-    const struct uia_pattern_info *pattern_info = uia_pattern_info_from_id(prop_info->pattern_id);
-    IUnknown *unk, *pattern_prov;
+    IUnknown *pattern_prov;
     HRESULT hr;
 
-    unk = pattern_prov = NULL;
-    hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, prop_info->pattern_id, &unk);
-    if (FAILED(hr) || !unk)
-    {
-        if (prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
-            uia_provider_query_fragment_root(prov);
-        return S_OK;
-    }
-
-    hr = IUnknown_QueryInterface(unk, pattern_info->pattern_iid, (void **)&pattern_prov);
-    IUnknown_Release(unk);
+    hr = get_provider_pattern(prov, prop_info->pattern_id, &pattern_prov);
     if (FAILED(hr) || !pattern_prov)
+        return hr;
+
+    if (prop_info->prop_type == PROP_TYPE_PATTERN_AVAILABILITY)
     {
-        WARN("Failed to get pattern interface from object\n");
+        variant_init_bool(ret_val, TRUE);
+        IUnknown_Release(pattern_prov);
         return S_OK;
     }
 
-    switch (prop_info->prop_id)
+    if (prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
+        get_legacy_pattern_prop_val((ILegacyIAccessibleProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->prop_id == UIA_ToggleToggleStatePropertyId)
     {
-    case UIA_ValueIsReadOnlyPropertyId:
-    {
-        BOOL val;
+        enum ToggleState state;
 
-        hr = IValueProvider_get_IsReadOnly((IValueProvider *)pattern_prov, &val);
-        if (SUCCEEDED(hr))
-            variant_init_bool(ret_val, val);
-        break;
+        if (SUCCEEDED(IToggleProvider_get_ToggleState((IToggleProvider *)pattern_prov, &state)))
+            variant_init_i4(ret_val, state);
     }
-
-    case UIA_LegacyIAccessibleChildIdPropertyId:
+    else if (prop_info->prop_id == UIA_DockDockPositionPropertyId)
     {
-        int val;
+        enum DockPosition position = DockPosition_None;
 
-        hr = ILegacyIAccessibleProvider_get_ChildId((ILegacyIAccessibleProvider *)pattern_prov, &val);
+        hr = IDockProvider_get_DockPosition((IDockProvider *)pattern_prov, &position);
         if (SUCCEEDED(hr))
-            variant_init_i4(ret_val, val);
-        break;
+            variant_init_i4(ret_val, position);
     }
-
-    case UIA_LegacyIAccessibleRolePropertyId:
+    else if (prop_info->prop_id == UIA_ExpandCollapseExpandCollapseStatePropertyId)
     {
-        DWORD val;
+        enum ExpandCollapseState state;
 
-        hr = ILegacyIAccessibleProvider_get_Role((ILegacyIAccessibleProvider *)pattern_prov, &val);
+        hr = IExpandCollapseProvider_get_ExpandCollapseState((IExpandCollapseProvider *)pattern_prov, &state);
         if (SUCCEEDED(hr))
-            variant_init_i4(ret_val, val);
-        break;
+            variant_init_i4(ret_val, state);
     }
+    else if (prop_info->pattern_id == UIA_WindowPatternId)
+        hr = uia_get_window_property((IWindowProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_TransformPatternId)
+        hr = uia_get_transform_property((ITransformProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_RangeValuePatternId)
+        hr = uia_get_range_value_property((IRangeValueProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_GridPatternId)
+    {
+        int count = 0;
 
-    default:
-        break;
+        hr = uia_grid_get_count((IGridProvider *)pattern_prov, prop_info->prop_id == UIA_GridRowCountPropertyId, &count);
+        if (SUCCEEDED(hr))
+            variant_init_i4(ret_val, count);
+    }
+    else if (prop_info->pattern_id == UIA_GridItemPatternId)
+        hr = uia_get_grid_item_property((IGridItemProvider *)pattern_prov, prop_info->prop_id,
+                prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_SpreadsheetItemPatternId)
+        hr = uia_get_spreadsheet_item_property((ISpreadsheetItemProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_DragPatternId || prop_info->pattern_id == UIA_DropTargetPatternId)
+        hr = uia_get_dragdrop_property(pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_StylesPatternId)
+        hr = uia_get_styles_property((IStylesProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_AnnotationPatternId)
+        hr = uia_get_annotation_property((IAnnotationProvider *)pattern_prov, prop_info->prop_id,
+                prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_TablePatternId || prop_info->pattern_id == UIA_TableItemPatternId)
+        hr = get_table_pattern_prop_val(pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_SelectionPatternId)
+        hr = get_selection_pattern_prop_val((ISelectionProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->pattern_id == UIA_SelectionPattern2Id)
+        hr = uia_get_selection2_property((ISelectionProvider2 *)pattern_prov, prop_info->prop_id,
+                prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
+    else if (prop_info->pattern_id == UIA_MultipleViewPatternId)
+        hr = uia_get_multiple_view_property((IMultipleViewProvider *)pattern_prov, prop_info->prop_id, ret_val);
+    else if (prop_info->prop_id == UIA_ValueIsReadOnlyPropertyId)
+    {
+        BOOL read_only;
+
+        if (SUCCEEDED(IValueProvider_get_IsReadOnly((IValueProvider *)pattern_prov, &read_only)))
+            variant_init_bool(ret_val, read_only);
     }
 
     IUnknown_Release(pattern_prov);
-    return S_OK;
+    return uia_is_pattern_property_error(hr) ? hr : S_OK;
 }
 
 static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,
@@ -1907,6 +2706,7 @@ static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,
         return uia_provider_get_special_prop_val(prov, prop_info, ret_val);
 
     case PROP_TYPE_PATTERN_PROP:
+    case PROP_TYPE_PATTERN_AVAILABILITY:
         return uia_provider_get_pattern_prop_val(prov, prop_info, ret_val);
 
     default:
@@ -2170,6 +2970,36 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
     return get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_provider_get_supported_patterns(IWineUiaProvider *iface, ULONGLONG *patterns)
+{
+    struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
+    PATTERNID id;
+
+    *patterns = 0;
+    for (id = UIA_InvokePatternId; uia_pattern_programmatic_name(id); id++)
+    {
+        IUnknown *pattern = NULL;
+        HRESULT hr = IRawElementProviderSimple_GetPatternProvider(provider->elprov, id, &pattern);
+
+        if (pattern)
+        {
+            if (SUCCEEDED(hr))
+                *patterns |= (ULONGLONG)1 << (id - UIA_InvokePatternId);
+            IUnknown_Release(pattern);
+        }
+    }
+    return S_OK;
+}
+#endif
+
+static HRESULT WINAPI uia_provider_get_raw_provider(IWineUiaProvider *iface, IRawElementProviderSimple **out)
+{
+    *out = impl_from_IWineUiaProvider(iface)->elprov;
+    IRawElementProviderSimple_AddRef(*out);
+    return S_OK;
+}
+
 static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_QueryInterface,
     uia_provider_AddRef,
@@ -2182,6 +3012,11 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_provider_get_supported_patterns,
+#endif
+    uia_provider_get_pattern_provider,
+    uia_provider_get_raw_provider,
 };
 
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov,
@@ -2701,6 +3536,31 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT WINAPI uia_nested_node_provider_get_supported_patterns(IWineUiaProvider *iface, ULONGLONG *patterns)
+{
+    struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return uia_get_supported_patterns(provider->nested_node, patterns);
+}
+#endif
+
+static HRESULT WINAPI uia_nested_node_provider_get_pattern_provider(IWineUiaProvider *iface, LONG pattern_id,
+        IUnknown **out)
+{
+    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return IWineUiaNode_get_pattern_provider(prov->nested_node, pattern_id, out);
+}
+
+static HRESULT WINAPI uia_nested_node_provider_get_raw_provider(IWineUiaProvider *iface,
+        IRawElementProviderSimple **out)
+{
+    struct uia_nested_node_provider *prov = impl_from_nested_node_IWineUiaProvider(iface);
+
+    return IWineUiaNode_get_raw_provider(prov->nested_node, out);
+}
+
 static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_QueryInterface,
     uia_nested_node_provider_AddRef,
@@ -2713,6 +3573,11 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
+#ifdef __REACTOS__
+    uia_nested_node_provider_get_supported_patterns,
+#endif
+    uia_nested_node_provider_get_pattern_provider,
+    uia_nested_node_provider_get_raw_provider,
 };
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface)
@@ -2895,18 +3760,13 @@ static HRESULT uia_get_provider_from_hwnd(struct uia_node *node)
     if (!uia_start_client_thread())
         return E_FAIL;
 
-    SetLastError(NOERROR);
     args.lr = SendMessageW(node->hwnd, WM_GETOBJECT, 0, UiaRootObjectId);
-    if (GetLastError() == ERROR_INVALID_WINDOW_HANDLE)
-    {
-        uia_stop_client_thread();
-        return UIA_E_ELEMENTNOTAVAILABLE;
-    }
-
     if (!args.lr)
     {
+        BOOL window_exists = IsWindow(node->hwnd);
+
         uia_stop_client_thread();
-        return S_FALSE;
+        return window_exists ? S_FALSE : UIA_E_ELEMENTNOTAVAILABLE;
     }
 
     args.unwrap = GetCurrentThreadId() == GetWindowThreadProcessId(node->hwnd, NULL);
@@ -3056,7 +3916,7 @@ static HRESULT get_focused_uia_node(HUIANODE in_node, HUIANODE *out_node)
 /***********************************************************************
  *          UiaNodeFromFocus (uiautomationcore.@)
  */
-HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
+HRESULT uia_node_from_focus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     HUIANODE node, node2;
     HRESULT hr;
@@ -3086,7 +3946,7 @@ HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **o
         node = node2;
     }
 
-    hr = UiaGetUpdatedCache(node, cache_req, NormalizeState_View, NULL, out_req, tree_struct);
+    hr = uia_get_updated_cache(node, cache_req, NormalizeState_View, NULL, out_req, tree_struct);
     if (FAILED(hr))
         WARN("UiaGetUpdatedCache failed with hr %#lx\n", hr);
 exit:
@@ -3127,6 +3987,46 @@ static HRESULT get_prop_val_from_node(struct uia_node *node,
 
     return hr;
 }
+
+#ifdef __REACTOS__
+static HRESULT get_localized_control_type(struct uia_node *node, VARIANT *out_val)
+{
+    const struct uia_prop_info *control_type = uia_prop_info_from_id(UIA_ControlTypePropertyId);
+    const WCHAR *label;
+    HRESULT hr;
+    VARIANT type;
+    int i, length;
+    HMODULE module;
+
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (const WCHAR *)&huia_module, &module))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    for (i = 0; i < node->prov_count; i++)
+    {
+        hr = get_prop_val_from_node_provider(&node->IWineUiaNode_iface, control_type, i, &type);
+        if (FAILED(hr))
+            return hr;
+
+        if (V_VT(&type) != VT_I4 || !uia_control_type_info_from_id(V_I4(&type)))
+        {
+            VariantClear(&type);
+            continue;
+        }
+
+        length = LoadStringW(module, V_I4(&type), (WCHAR *)&label, 0);
+        if (!length)
+            continue;
+
+        V_BSTR(out_val) = SysAllocStringLen(label, length);
+        if (!V_BSTR(out_val))
+            return E_OUTOFMEMORY;
+        V_VT(out_val) = VT_BSTR;
+        break;
+    }
+    return S_OK;
+}
+#endif
 
 /***********************************************************************
  *          UiaGetPropertyValue (uiautomationcore.@)
@@ -3182,6 +4082,14 @@ HRESULT WINAPI UiaGetPropertyValue(HUIANODE huianode, PROPERTYID prop_id, VARIAN
     }
 
     hr = get_prop_val_from_node(node, prop_info, &v);
+#ifdef __REACTOS__
+    if (SUCCEEDED(hr) && V_VT(&v) == VT_EMPTY && prop_id == UIA_LocalizedControlTypePropertyId)
+    {
+        hr = get_localized_control_type(node, &v);
+        if (FAILED(hr))
+            return hr;
+    }
+#endif
     if (SUCCEEDED(hr) && V_VT(&v) != VT_EMPTY)
     {
         /*
@@ -3369,20 +4277,10 @@ static SAFEARRAY WINAPI *default_uia_provider_callback(HWND hwnd, enum ProviderT
     switch (prov_type)
     {
     case ProviderType_Proxy:
-    {
-        IAccessible *acc;
-
-        hr = AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)&acc);
-        if (FAILED(hr) || !acc)
-            break;
-
-        hr = create_msaa_provider(acc, CHILDID_SELF, hwnd, TRUE, TRUE, &elprov);
+        hr = create_default_msaa_provider(hwnd, &elprov);
         if (FAILED(hr))
             WARN("Failed to create MSAA proxy provider with hr %#lx\n", hr);
-
-        IAccessible_Release(acc);
         break;
-    }
 
     case ProviderType_NonClientArea:
 #ifdef __REACTOS__
@@ -3610,9 +4508,16 @@ static HRESULT uia_get_providers_for_hwnd(struct uia_node *node)
 
     if (!node->prov[PROV_TYPE_NONCLIENT])
     {
-        hr = uia_get_clientside_provider(node, ProviderType_NonClientArea, PROV_TYPE_NONCLIENT);
-        if (FAILED(hr))
-            return hr;
+        int options = 0;
+
+        if (node->prov[PROV_TYPE_MAIN])
+            IWineUiaProvider_get_prov_opts(node->prov[PROV_TYPE_MAIN], &options);
+        if (!(options & ProviderOptions_RefuseNonClientSupport))
+        {
+            hr = uia_get_clientside_provider(node, ProviderType_NonClientArea, PROV_TYPE_NONCLIENT);
+            if (FAILED(hr))
+                return hr;
+        }
     }
 
     if (!node->prov[PROV_TYPE_HWND])
@@ -3858,7 +4763,7 @@ static HRESULT uia_get_children_cache(HUIANODE huianode, struct UiaCacheRequest 
     {
         BSTR elem_struct = NULL;
 
-        hr = UiaGetUpdatedCache(nodes.nodes[i], &elem_req, NormalizeState_None, NULL, &reqs[i], &elem_struct);
+        hr = uia_get_updated_cache(nodes.nodes[i], &elem_req, NormalizeState_None, NULL, &reqs[i], &elem_struct);
         if (SUCCEEDED(hr))
             hr = bstrcat_realloc(&str, elem_struct);
         SysFreeString(elem_struct);
@@ -3900,7 +4805,7 @@ static HRESULT uia_get_element_and_children_cache(HUIANODE huianode, struct UiaC
     assert(cache_req->Scope == (TreeScope_Element | TreeScope_Children));
 
     req.Scope = TreeScope_Element;
-    hr = UiaGetUpdatedCache(huianode, &req, NormalizeState_None, NULL, &reqs[0], &elem_struct);
+    hr = uia_get_updated_cache(huianode, &req, NormalizeState_None, NULL, &reqs[0], &elem_struct);
     if (FAILED(hr))
         goto exit;
 
@@ -3946,10 +4851,104 @@ exit:
 }
 #endif
 
+struct uia_pattern_object
+{
+    IUnknown IUnknown_iface;
+    LONG ref;
+    PATTERNID id;
+    IUnknown *provider;
+};
+
+static struct uia_pattern_object *impl_from_pattern_object(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_pattern_object, IUnknown_iface);
+}
+
+static HRESULT WINAPI uia_pattern_object_QueryInterface(IUnknown *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_pattern_object_AddRef(IUnknown *iface)
+{
+    struct uia_pattern_object *object = impl_from_pattern_object(iface);
+
+    return InterlockedIncrement(&object->ref);
+}
+
+static ULONG WINAPI uia_pattern_object_Release(IUnknown *iface)
+{
+    struct uia_pattern_object *object = impl_from_pattern_object(iface);
+    ULONG ref = InterlockedDecrement(&object->ref);
+
+    if (!ref)
+    {
+        IUnknown_Release(object->provider);
+        free(object);
+    }
+    return ref;
+}
+
+static const IUnknownVtbl uia_pattern_object_vtbl =
+{
+    uia_pattern_object_QueryInterface,
+    uia_pattern_object_AddRef,
+    uia_pattern_object_Release,
+};
+
+static struct uia_pattern_object *uia_pattern_object_from_handle(HUIAPATTERNOBJECT handle)
+{
+    IUnknown *object = (IUnknown *)handle;
+
+    return object && object->lpVtbl == &uia_pattern_object_vtbl ? impl_from_pattern_object(object) : NULL;
+}
+
+IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id)
+{
+    struct uia_pattern_object *object = uia_pattern_object_from_handle(handle);
+
+    return object && object->id == id ? object->provider : NULL;
+}
+
+static HRESULT uia_create_pattern_object(HUIANODE node, PATTERNID id, IUnknown **out)
+{
+    struct uia_pattern_object *object;
+    IUnknown *provider = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = IWineUiaNode_get_pattern_provider((IWineUiaNode *)node, id, &provider);
+    if (FAILED(hr) || !provider)
+    {
+        if (provider)
+            IUnknown_Release(provider);
+        return hr;
+    }
+
+    if (!(object = calloc(1, sizeof(*object))))
+    {
+        IUnknown_Release(provider);
+        return E_OUTOFMEMORY;
+    }
+
+    object->IUnknown_iface.lpVtbl = &uia_pattern_object_vtbl;
+    object->ref = 1;
+    object->id = id;
+    object->provider = provider;
+    *out = (IUnknown *)object;
+    return S_OK;
+}
+
 /***********************************************************************
  *          UiaGetUpdatedCache (uiautomationcore.@)
  */
-HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
+HRESULT uia_get_updated_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
         struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
@@ -3957,6 +4956,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     SAFEARRAYBOUND sabound[2];
     HUIANODE ret_node;
     SAFEARRAY *sa;
+    BOOL has_pattern = FALSE;
     LONG idx[2];
     HRESULT hr;
     VARIANT v;
@@ -3981,17 +4981,18 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
         return E_NOTIMPL;
     }
 
-    if (cache_req->cPatterns && cache_req->pPatterns)
-        FIXME("Pattern caching currently unimplemented\n");
+    if (cache_req->cProperties < 0 || cache_req->cPatterns < 0 ||
+            cache_req->cProperties > INT_MAX - 1 - cache_req->cPatterns ||
+            (cache_req->cProperties && !cache_req->pProperties) ||
+            (cache_req->cPatterns && !cache_req->pPatterns))
+        return E_INVALIDARG;
 
-    if (cache_req->cProperties && cache_req->pProperties)
-    {
-        for (i = 0; i < cache_req->cProperties; i++)
-        {
-            if (!uia_prop_info_from_id(cache_req->pProperties[i]))
-                return E_INVALIDARG;
-        }
-    }
+    for (i = 0; i < cache_req->cProperties; i++)
+        if (!uia_prop_info_from_id(cache_req->pProperties[i]))
+            return E_INVALIDARG;
+    for (i = 0; i < cache_req->cPatterns; i++)
+        if (!uia_pattern_info_from_id(cache_req->pPatterns[i]))
+            return E_INVALIDARG;
 
     switch (normalize_state)
     {
@@ -4019,7 +5020,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     if (!ret_node)
     {
         *tree_struct = SysAllocString(L"");
-        return S_OK;
+        return *tree_struct ? S_OK : E_OUTOFMEMORY;
     }
 
 #ifdef __REACTOS__
@@ -4039,7 +5040,7 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
 #endif
 
     sabound[0].cElements = 1;
-    sabound[1].cElements = 1 + cache_req->cProperties;
+    sabound[1].cElements = 1 + cache_req->cProperties + cache_req->cPatterns;
     sabound[0].lLbound = sabound[1].lLbound = 0;
     if (!(sa = SafeArrayCreate(VT_VARIANT, 2, sabound)))
     {
@@ -4048,21 +5049,17 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
         goto exit;
     }
 
-    get_variant_for_node(ret_node, &v);
-    idx[0] = idx[1] = 0;
-
-    hr = SafeArrayPutElement(sa, idx, &v);
-    if (FAILED(hr))
-        goto exit;
-
     idx[0] = 0;
-    VariantClear(&v);
     for (i = 0; i < cache_req->cProperties; i++)
     {
+        VariantInit(&v);
         hr = UiaGetPropertyValue(ret_node, cache_req->pProperties[i], &v);
         /* Don't fail on unimplemented properties. */
         if (FAILED(hr) && hr != E_NOTIMPL)
+        {
+            VariantClear(&v);
             goto exit;
+        }
 
         idx[1] = 1 + i;
         hr = SafeArrayPutElement(sa, idx, &v);
@@ -4071,23 +5068,1125 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
             goto exit;
     }
 
-    *out_req = sa;
-    *tree_struct = SysAllocString(L"P)");
-
-exit:
-    if (FAILED(hr))
+    for (i = 0; i < cache_req->cPatterns; i++)
     {
-        SafeArrayDestroy(sa);
-        UiaNodeRelease(ret_node);
+        IUnknown *provider = NULL;
+
+        hr = uia_create_pattern_object(ret_node, cache_req->pPatterns[i], &provider);
+        if (SUCCEEDED(hr) && provider)
+        {
+            has_pattern = TRUE;
+            idx[1] = 1 + cache_req->cProperties + i;
+            V_VT(&v) = VT_UNKNOWN;
+            V_UNKNOWN(&v) = provider;
+            hr = SafeArrayPutElement(sa, idx, &v);
+        }
+        if (provider)
+            IUnknown_Release(provider);
+        if (FAILED(hr))
+            goto exit;
     }
 
+    if (cache_req->automationElementMode == AutomationElementMode_Full || has_pattern)
+    {
+        idx[1] = 0;
+        V_VT(&v) = VT_UNKNOWN;
+        V_UNKNOWN(&v) = (IUnknown *)ret_node;
+        hr = SafeArrayPutElement(sa, idx, &v);
+        if (FAILED(hr))
+            goto exit;
+    }
+
+    if (!(*tree_struct = SysAllocString(L"P)")))
+    {
+        hr = E_OUTOFMEMORY;
+        goto exit;
+    }
+    *out_req = sa;
+    sa = NULL;
+    hr = S_OK;
+
+exit:
+    SafeArrayDestroy(sa);
+    UiaNodeRelease(ret_node);
     return hr;
+}
+
+static void uia_cache_export_handle(VARIANT *value)
+{
+    UINT_PTR handle;
+
+    if (V_VT(value) != VT_UNKNOWN)
+        return;
+
+    handle = (UINT_PTR)V_UNKNOWN(value);
+    if (sizeof(handle) == sizeof(LONGLONG))
+    {
+        V_VT(value) = VT_I8;
+        V_I8(value) = handle;
+    }
+    else
+    {
+        V_VT(value) = VT_I4;
+        V_I4(value) = handle;
+    }
+}
+
+HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache)
+{
+    VARIANT *values;
+    LONG lower, rows, row;
+    HRESULT hr;
+    int i;
+
+    if (!cache)
+        return S_OK;
+    hr = get_safearray_dim_bounds(cache, 1, &lower, &rows);
+    if (FAILED(hr))
+        return hr;
+    hr = SafeArrayAccessData(cache, (void **)&values);
+    if (FAILED(hr))
+        return hr;
+
+    for (row = 0; row < rows; row++)
+        uia_cache_export_handle(&values[row]);
+    for (i = 0; i < request->cPatterns; i++)
+    {
+        VARIANT *column = values + (1 + request->cProperties + i) * (SIZE_T)rows;
+
+        for (row = 0; row < rows; row++)
+            uia_cache_export_handle(&column[row]);
+    }
+    SafeArrayUnaccessData(cache);
+    return S_OK;
+}
+
+static HRESULT uia_export_cache(const struct UiaCacheRequest *request, SAFEARRAY **cache, BSTR *tree)
+{
+    HRESULT hr = uia_cache_export_handles(request, *cache);
+
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(*cache);
+        SysFreeString(*tree);
+        *cache = NULL;
+        *tree = NULL;
+    }
+    return hr;
+}
+
+HRESULT WINAPI UiaGetUpdatedCache(HUIANODE node, struct UiaCacheRequest *cache_req, enum NormalizeState normalize_state,
+        struct UiaCondition *normalize_cond, SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    HRESULT hr = uia_get_updated_cache(node, cache_req, normalize_state, normalize_cond, out_req, tree_struct);
+
+    if (SUCCEEDED(hr))
+        hr = uia_export_cache(cache_req, out_req, tree_struct);
+    return hr;
+}
+
+HRESULT WINAPI UiaNodeFromFocus(struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    HRESULT hr = uia_node_from_focus(cache_req, out_req, tree_struct);
+
+    if (SUCCEEDED(hr))
+        hr = uia_export_cache(cache_req, out_req, tree_struct);
+    return hr;
+}
+
+BOOL WINAPI UiaPatternRelease(HUIAPATTERNOBJECT pattern)
+{
+    struct uia_pattern_object *object = uia_pattern_object_from_handle(pattern);
+
+    if (!object)
+        return FALSE;
+
+    IUnknown_Release(&object->IUnknown_iface);
+    return TRUE;
+}
+
+HRESULT WINAPI UiaGetPatternProvider(HUIANODE node, PATTERNID id, HUIAPATTERNOBJECT *out)
+{
+    IUnknown *object;
+    HRESULT hr;
+
+    TRACE("(%p, %d, %p)\n", node, id, out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!node || !uia_pattern_info_from_id(id))
+        return E_INVALIDARG;
+
+    hr = uia_create_pattern_object(node, id, &object);
+    *out = (HUIAPATTERNOBJECT)object;
+    return hr;
+}
+
+HRESULT WINAPI UiaHPatternObjectFromVariant(VARIANT *value, HUIAPATTERNOBJECT *out)
+{
+    const VARTYPE expected_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+
+    TRACE("(%p, %p)\n", value, out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!value || V_VT(value) != expected_type)
+        return E_INVALIDARG;
+
+    *out = (HUIAPATTERNOBJECT)(UINT_PTR)(expected_type == VT_I8 ? V_I8(value) : (UINT32)V_I4(value));
+    return S_OK;
+}
+
+HRESULT WINAPI InvokePattern_Invoke(HUIAPATTERNOBJECT pattern)
+{
+    IInvokeProvider *provider = (IInvokeProvider *)uia_pattern_object_provider(pattern, UIA_InvokePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IInvokeProvider_Invoke(provider);
+}
+
+HRESULT WINAPI TogglePattern_Toggle(HUIAPATTERNOBJECT pattern)
+{
+    IToggleProvider *provider = (IToggleProvider *)uia_pattern_object_provider(pattern, UIA_TogglePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IToggleProvider_Toggle(provider);
+}
+
+HRESULT WINAPI DockPattern_SetDockPosition(HUIAPATTERNOBJECT pattern, enum DockPosition position)
+{
+    IDockProvider *provider = (IDockProvider *)uia_pattern_object_provider(pattern, UIA_DockPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IDockProvider_SetDockPosition(provider, position);
+}
+
+HRESULT WINAPI ValuePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value)
+{
+    IValueProvider *provider = (IValueProvider *)uia_pattern_object_provider(pattern, UIA_ValuePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IValueProvider_SetValue(provider, value);
+}
+
+HRESULT WINAPI ScrollPattern_Scroll(HUIAPATTERNOBJECT pattern, enum ScrollAmount horizontal,
+        enum ScrollAmount vertical)
+{
+    IScrollProvider *provider = (IScrollProvider *)uia_pattern_object_provider(pattern, UIA_ScrollPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IScrollProvider_Scroll(provider, horizontal, vertical);
+}
+
+HRESULT WINAPI ScrollPattern_SetScrollPercent(HUIAPATTERNOBJECT pattern, double horizontal, double vertical)
+{
+    IScrollProvider *provider = (IScrollProvider *)uia_pattern_object_provider(pattern, UIA_ScrollPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IScrollProvider_SetScrollPercent(provider, horizontal, vertical);
+}
+
+HRESULT WINAPI SelectionItemPattern_Select(HUIAPATTERNOBJECT pattern)
+{
+    ISelectionItemProvider *provider = (ISelectionItemProvider *)uia_pattern_object_provider(pattern,
+            UIA_SelectionItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISelectionItemProvider_Select(provider);
+}
+
+HRESULT WINAPI SelectionItemPattern_AddToSelection(HUIAPATTERNOBJECT pattern)
+{
+    ISelectionItemProvider *provider = (ISelectionItemProvider *)uia_pattern_object_provider(pattern,
+            UIA_SelectionItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISelectionItemProvider_AddToSelection(provider);
+}
+
+HRESULT WINAPI SelectionItemPattern_RemoveFromSelection(HUIAPATTERNOBJECT pattern)
+{
+    ISelectionItemProvider *provider = (ISelectionItemProvider *)uia_pattern_object_provider(pattern,
+            UIA_SelectionItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISelectionItemProvider_RemoveFromSelection(provider);
+}
+
+HRESULT WINAPI SynchronizedInputPattern_StartListening(HUIAPATTERNOBJECT pattern,
+        enum SynchronizedInputType input_type)
+{
+    ISynchronizedInputProvider *provider = (ISynchronizedInputProvider *)uia_pattern_object_provider(pattern,
+            UIA_SynchronizedInputPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISynchronizedInputProvider_StartListening(provider, input_type);
+}
+
+HRESULT WINAPI SynchronizedInputPattern_Cancel(HUIAPATTERNOBJECT pattern)
+{
+    ISynchronizedInputProvider *provider = (ISynchronizedInputProvider *)uia_pattern_object_provider(pattern,
+            UIA_SynchronizedInputPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ISynchronizedInputProvider_Cancel(provider);
+}
+
+struct uia_text_range
+{
+    IUnknown IUnknown_iface;
+    LONG ref;
+    ITextRangeProvider *provider;
+};
+
+static struct uia_text_range *impl_from_text_range(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, struct uia_text_range, IUnknown_iface);
+}
+
+static HRESULT WINAPI uia_text_range_QueryInterface(IUnknown *iface, REFIID riid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *out = iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI uia_text_range_AddRef(IUnknown *iface)
+{
+    struct uia_text_range *range = impl_from_text_range(iface);
+
+    return InterlockedIncrement(&range->ref);
+}
+
+static ULONG WINAPI uia_text_range_Release(IUnknown *iface)
+{
+    struct uia_text_range *range = impl_from_text_range(iface);
+    ULONG ref = InterlockedDecrement(&range->ref);
+
+    if (!ref)
+    {
+        ITextRangeProvider_Release(range->provider);
+        free(range);
+    }
+    return ref;
+}
+
+static const IUnknownVtbl uia_text_range_vtbl =
+{
+    uia_text_range_QueryInterface,
+    uia_text_range_AddRef,
+    uia_text_range_Release,
+};
+
+static struct uia_text_range *uia_text_range_from_handle(HUIATEXTRANGE handle)
+{
+    IUnknown *object = (IUnknown *)handle;
+
+    return object && object->lpVtbl == &uia_text_range_vtbl ? impl_from_text_range(object) : NULL;
+}
+
+#ifndef __REACTOS__
+static
+#endif
+HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range;
+
+    if (FAILED(hr) || !provider)
+    {
+        if (provider)
+            ITextRangeProvider_Release(provider);
+        return hr;
+    }
+    if (!(range = calloc(1, sizeof(*range))))
+    {
+        ITextRangeProvider_Release(provider);
+        return E_OUTOFMEMORY;
+    }
+    range->IUnknown_iface.lpVtbl = &uia_text_range_vtbl;
+    range->ref = 1;
+    range->provider = provider;
+    *out = (HUIATEXTRANGE)range;
+    return hr;
+}
+
+HRESULT WINAPI TextPattern_get_SupportedTextSelection(HUIAPATTERNOBJECT pattern,
+        enum SupportedTextSelection *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+
+    enum SupportedTextSelection selection = SupportedTextSelection_None;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = SupportedTextSelection_None;
+    if (!provider)
+        return E_INVALIDARG;
+    hr = ITextProvider_get_SupportedTextSelection(provider, &selection);
+    if (SUCCEEDED(hr))
+        *out = selection;
+    return hr;
+}
+
+HRESULT WINAPI TextPattern_get_DocumentRange(HUIAPATTERNOBJECT pattern, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    hr = ITextProvider_get_DocumentRange(provider, &range);
+    return uia_export_text_range(hr, range, out);
+}
+
+HRESULT WINAPI TextPattern_RangeFromPoint(HUIAPATTERNOBJECT pattern, struct UiaPoint point, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    hr = ITextProvider_RangeFromPoint(provider, point, &range);
+    return uia_export_text_range(hr, range, out);
+}
+
+HRESULT WINAPI TextRange_Clone(HUIATEXTRANGE handle, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    ITextRangeProvider *copy = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+    hr = ITextRangeProvider_Clone(range->provider, &copy);
+    return uia_export_text_range(hr, copy, out);
+}
+
+HRESULT WINAPI TextRange_GetText(HUIATEXTRANGE handle, int max_length, BSTR *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+    return ITextRangeProvider_GetText(range->provider, max_length, out);
+}
+
+BOOL WINAPI UiaTextRangeRelease(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    if (!range)
+        return FALSE;
+    IUnknown_Release(&range->IUnknown_iface);
+    return TRUE;
+}
+
+HRESULT WINAPI UiaHTextRangeFromVariant(VARIANT *value, HUIATEXTRANGE *out)
+{
+    const VARTYPE type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!value || V_VT(value) != type)
+        return E_INVALIDARG;
+
+    *out = (HUIATEXTRANGE)(UINT_PTR)(type == VT_I8 ? V_I8(value) : (UINT32)V_I4(value));
+    return S_OK;
+}
+
+#ifndef __REACTOS__
+static
+#endif
+HRESULT uia_get_text_range_provider(SAFEARRAY *ranges, LONG index, VARTYPE type, ITextRangeProvider **out)
+{
+    VARIANT element;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = uia_get_provider_array_element(ranges, index, type, &element);
+    if (SUCCEEDED(hr))
+        hr = V_UNKNOWN(&element) ? IUnknown_QueryInterface(V_UNKNOWN(&element),
+                &IID_ITextRangeProvider, (void **)out) : E_INVALIDARG;
+    VariantClear(&element);
+    return hr;
+}
+
+static HRESULT uia_export_text_range_array(SAFEARRAY *ranges, SAFEARRAY **out)
+{
+    const VARTYPE handle_type = sizeof(void *) == 8 ? VT_I8 : VT_I4;
+    LONG i, lower, count;
+    ITextRangeProvider *provider;
+    HUIATEXTRANGE handle;
+    VARIANT *values;
+    SAFEARRAY *result;
+    VARTYPE type;
+    HRESULT hr;
+
+    if (FAILED(SafeArrayGetVartype(ranges, &type)) ||
+            (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT) ||
+            FAILED(get_safearray_bounds(ranges, &lower, &count)))
+        return E_INVALIDARG;
+
+    if (!(result = SafeArrayCreateVector(VT_VARIANT, 0, count)))
+        return E_OUTOFMEMORY;
+    hr = SafeArrayAccessData(result, (void **)&values);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(result);
+        return hr;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        handle = NULL;
+        hr = uia_get_text_range_provider(ranges, lower + i, type, &provider);
+        hr = uia_export_text_range(hr, provider, &handle);
+        if (FAILED(hr))
+            break;
+
+        V_VT(&values[i]) = handle_type;
+        if (handle_type == VT_I8)
+            V_I8(&values[i]) = (INT_PTR)handle;
+        else
+            V_I4(&values[i]) = (LONG_PTR)handle;
+    }
+
+    if (FAILED(hr))
+    {
+        while (i--)
+        {
+            UiaHTextRangeFromVariant(&values[i], &handle);
+            UiaTextRangeRelease(handle);
+        }
+    }
+    SafeArrayUnaccessData(result);
+    if (FAILED(hr))
+        SafeArrayDestroy(result);
+    else
+        *out = result;
+    return hr;
+}
+
+static HRESULT uia_text_pattern_get_ranges(HUIAPATTERNOBJECT pattern, BOOL visible, SAFEARRAY **out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+    SAFEARRAY *ranges = NULL;
+    HRESULT hr, converted;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+
+    hr = visible ? ITextProvider_GetVisibleRanges(provider, &ranges) : ITextProvider_GetSelection(provider, &ranges);
+    if (ranges)
+    {
+        if (SUCCEEDED(hr) && FAILED(converted = uia_export_text_range_array(ranges, out)))
+            hr = converted;
+        SafeArrayDestroy(ranges);
+    }
+    return hr;
+}
+
+HRESULT WINAPI TextPattern_GetSelection(HUIAPATTERNOBJECT pattern, SAFEARRAY **out)
+{
+    return uia_text_pattern_get_ranges(pattern, FALSE, out);
+}
+
+HRESULT WINAPI TextPattern_GetVisibleRanges(HUIAPATTERNOBJECT pattern, SAFEARRAY **out)
+{
+    return uia_text_pattern_get_ranges(pattern, TRUE, out);
+}
+
+#ifndef __REACTOS__
+static
+#endif
+HRESULT uia_text_pattern_range_from_child(ITextProvider *provider, HUIANODE child, HUIATEXTRANGE *out)
+{
+    IRawElementProviderSimple *raw = NULL;
+    ITextRangeProvider *range = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider || !child || !unsafe_impl_from_IWineUiaNode((IWineUiaNode *)child))
+        return E_INVALIDARG;
+
+    hr = IWineUiaNode_get_raw_provider((IWineUiaNode *)child, &raw);
+    if (FAILED(hr))
+        return hr;
+    if (!raw)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    hr = ITextProvider_RangeFromChild(provider, raw, &range);
+    IRawElementProviderSimple_Release(raw);
+    return uia_export_text_range(hr, range, out);
+}
+
+HRESULT WINAPI TextPattern_RangeFromChild(HUIAPATTERNOBJECT pattern, HUIANODE child, HUIATEXTRANGE *out)
+{
+    ITextProvider *provider = (ITextProvider *)uia_pattern_object_provider(pattern, UIA_TextPatternId);
+
+    return uia_text_pattern_range_from_child(provider, child, out);
+}
+
+HRESULT WINAPI TextRange_Compare(HUIATEXTRANGE handle, HUIATEXTRANGE other_handle, BOOL *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    struct uia_text_range *other = uia_text_range_from_handle(other_handle);
+    BOOL same = FALSE;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = FALSE;
+    if (!range || !other)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_Compare(range->provider, other->provider, &same);
+    if (SUCCEEDED(hr))
+        *out = same;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_CompareEndpoints(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint, int *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    struct uia_text_range *other = uia_text_range_from_handle(other_handle);
+    int distance = 0;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = 0;
+    if (!range || !other)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_CompareEndpoints(range->provider, endpoint, other->provider, other_endpoint, &distance);
+    if (SUCCEEDED(hr))
+        *out = distance;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_ExpandToEnclosingUnit(HUIATEXTRANGE handle, enum TextUnit unit)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    if (!range)
+        return E_INVALIDARG;
+    return ITextRangeProvider_ExpandToEnclosingUnit(range->provider, unit);
+}
+
+HRESULT WINAPI TextRange_Move(HUIATEXTRANGE handle, enum TextUnit unit, int count, int *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    int moved = 0;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = 0;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_Move(range->provider, unit, count, &moved);
+    if (SUCCEEDED(hr))
+        *out = moved;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_MoveEndpointByUnit(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        enum TextUnit unit, int count, int *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    int moved = 0;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = 0;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_MoveEndpointByUnit(range->provider, endpoint, unit, count, &moved);
+    if (SUCCEEDED(hr))
+        *out = moved;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_MoveEndpointByRange(HUIATEXTRANGE handle, enum TextPatternRangeEndpoint endpoint,
+        HUIATEXTRANGE other_handle, enum TextPatternRangeEndpoint other_endpoint)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    struct uia_text_range *other = uia_text_range_from_handle(other_handle);
+
+    if (!range || !other)
+        return E_INVALIDARG;
+    return ITextRangeProvider_MoveEndpointByRange(range->provider, endpoint, other->provider, other_endpoint);
+}
+
+HRESULT WINAPI TextRange_FindAttribute(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT value,
+        BOOL backward, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    ITextRangeProvider *match = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_FindAttribute(range->provider, id, value, backward, &match);
+    return uia_export_text_range(hr, match, out);
+}
+
+HRESULT WINAPI TextRange_FindText(HUIATEXTRANGE handle, BSTR text, BOOL backward,
+        BOOL ignore_case, HUIATEXTRANGE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    ITextRangeProvider *match = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_FindText(range->provider, text, backward, ignore_case, &match);
+    return uia_export_text_range(hr, match, out);
+}
+
+HRESULT WINAPI TextRange_GetAttributeValue(HUIATEXTRANGE handle, TEXTATTRIBUTEID id, VARIANT *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    VARIANT value;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    VariantInit(out);
+    if (!range)
+        return E_INVALIDARG;
+
+    VariantInit(&value);
+    hr = ITextRangeProvider_GetAttributeValue(range->provider, id, &value);
+    if (SUCCEEDED(hr) && V_VT(&value) != VT_EMPTY)
+    {
+        *out = value;
+        return hr;
+    }
+
+    VariantClear(&value);
+    hr = UiaGetReservedNotSupportedValue(&V_UNKNOWN(out));
+    if (SUCCEEDED(hr))
+        V_VT(out) = VT_UNKNOWN;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_GetBoundingRectangles(HUIATEXTRANGE handle, SAFEARRAY **out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    SAFEARRAY *rectangles = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_GetBoundingRectangles(range->provider, &rectangles);
+    if (SUCCEEDED(hr))
+        *out = rectangles;
+    else
+        SafeArrayDestroy(rectangles);
+    return hr;
+}
+
+HRESULT WINAPI TextRange_GetEnclosingElement(HUIATEXTRANGE handle, HUIANODE *out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    IRawElementProviderSimple *provider = NULL;
+    HRESULT hr;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_GetEnclosingElement(range->provider, &provider);
+    if (provider)
+    {
+        if (SUCCEEDED(hr))
+            hr = UiaNodeFromProvider(provider, out);
+        IRawElementProviderSimple_Release(provider);
+    }
+    return hr;
+}
+
+HRESULT WINAPI TextRange_Select(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_Select(range->provider) : E_INVALIDARG;
+}
+
+HRESULT WINAPI TextRange_AddToSelection(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_AddToSelection(range->provider) : E_INVALIDARG;
+}
+
+HRESULT WINAPI TextRange_RemoveFromSelection(HUIATEXTRANGE handle)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_RemoveFromSelection(range->provider) : E_INVALIDARG;
+}
+
+HRESULT WINAPI TextRange_ScrollIntoView(HUIATEXTRANGE handle, BOOL align_top)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+
+    return range ? ITextRangeProvider_ScrollIntoView(range->provider, align_top) : E_INVALIDARG;
+}
+
+static HRESULT uia_export_text_children(SAFEARRAY *children, SAFEARRAY **out)
+{
+    LONG i, lower, count;
+    SAFEARRAY *nodes;
+    VARTYPE type;
+    HRESULT hr = S_OK;
+
+    if (FAILED(SafeArrayGetVartype(children, &type)) ||
+            (type != VT_UNKNOWN && type != VT_DISPATCH && type != VT_VARIANT) ||
+            FAILED(get_safearray_bounds(children, &lower, &count)))
+        return E_INVALIDARG;
+    if (!(nodes = SafeArrayCreateVector(VT_UNKNOWN, 0, count)))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < count; i++)
+    {
+        HUIANODE node = NULL;
+
+        hr = uia_node_from_provider_array_element(children, lower + i, type, &node);
+        if (SUCCEEDED(hr))
+        {
+            hr = SafeArrayPutElement(nodes, &i, node);
+            if (node)
+                UiaNodeRelease(node);
+        }
+        if (FAILED(hr))
+            break;
+    }
+
+    if (FAILED(hr))
+        SafeArrayDestroy(nodes);
+    else
+        *out = nodes;
+    return hr;
+}
+
+HRESULT WINAPI TextRange_GetChildren(HUIATEXTRANGE handle, SAFEARRAY **out)
+{
+    struct uia_text_range *range = uia_text_range_from_handle(handle);
+    SAFEARRAY *children = NULL;
+    HRESULT hr, converted;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!range)
+        return E_INVALIDARG;
+
+    hr = ITextRangeProvider_GetChildren(range->provider, &children);
+    if (children)
+    {
+        if (SUCCEEDED(hr) && FAILED(converted = uia_export_text_children(children, out)))
+            hr = converted;
+        SafeArrayDestroy(children);
+    }
+    return hr;
+}
+
+HRESULT WINAPI TransformPattern_Move(HUIAPATTERNOBJECT pattern, double x, double y)
+{
+    ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ITransformProvider_Move(provider, x, y);
+}
+
+HRESULT WINAPI TransformPattern_Resize(HUIAPATTERNOBJECT pattern, double width, double height)
+{
+    ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ITransformProvider_Resize(provider, width, height);
+}
+
+HRESULT WINAPI TransformPattern_Rotate(HUIAPATTERNOBJECT pattern, double degrees)
+{
+    ITransformProvider *provider = (ITransformProvider *)uia_pattern_object_provider(pattern, UIA_TransformPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ITransformProvider_Rotate(provider, degrees);
+}
+
+HRESULT WINAPI WindowPattern_Close(HUIAPATTERNOBJECT pattern)
+{
+    IWindowProvider *provider = (IWindowProvider *)uia_pattern_object_provider(pattern, UIA_WindowPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IWindowProvider_Close(provider);
+}
+
+HRESULT WINAPI WindowPattern_SetWindowVisualState(HUIAPATTERNOBJECT pattern, enum WindowVisualState state)
+{
+    IWindowProvider *provider = (IWindowProvider *)uia_pattern_object_provider(pattern, UIA_WindowPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IWindowProvider_SetVisualState(provider, state);
+}
+
+HRESULT WINAPI WindowPattern_WaitForInputIdle(HUIAPATTERNOBJECT pattern, int milliseconds, BOOL *out)
+{
+    IWindowProvider *provider = (IWindowProvider *)uia_pattern_object_provider(pattern, UIA_WindowPatternId);
+
+    if (!provider || !out)
+        return E_INVALIDARG;
+    *out = FALSE;
+    return IWindowProvider_WaitForInputIdle(provider, milliseconds, out);
+}
+
+HRESULT WINAPI ExpandCollapsePattern_Expand(HUIAPATTERNOBJECT pattern)
+{
+    IExpandCollapseProvider *provider = (IExpandCollapseProvider *)uia_pattern_object_provider(pattern,
+            UIA_ExpandCollapsePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IExpandCollapseProvider_Expand(provider);
+}
+
+HRESULT WINAPI ExpandCollapsePattern_Collapse(HUIAPATTERNOBJECT pattern)
+{
+    IExpandCollapseProvider *provider = (IExpandCollapseProvider *)uia_pattern_object_provider(pattern,
+            UIA_ExpandCollapsePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IExpandCollapseProvider_Collapse(provider);
+}
+
+HRESULT WINAPI MultipleViewPattern_GetViewName(HUIAPATTERNOBJECT pattern, int view_id, BSTR *out)
+{
+    IMultipleViewProvider *provider = (IMultipleViewProvider *)uia_pattern_object_provider(pattern,
+            UIA_MultipleViewPatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return IMultipleViewProvider_GetViewName(provider, view_id, out);
+}
+
+HRESULT WINAPI MultipleViewPattern_SetCurrentView(HUIAPATTERNOBJECT pattern, int view_id)
+{
+    IMultipleViewProvider *provider = (IMultipleViewProvider *)uia_pattern_object_provider(pattern,
+            UIA_MultipleViewPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IMultipleViewProvider_SetCurrentView(provider, view_id);
+}
+
+HRESULT WINAPI RangeValuePattern_SetValue(HUIAPATTERNOBJECT pattern, double value)
+{
+    IRangeValueProvider *provider = (IRangeValueProvider *)uia_pattern_object_provider(pattern, UIA_RangeValuePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IRangeValueProvider_SetValue(provider, value);
+}
+
+HRESULT uia_grid_get_item(IGridProvider *provider, int row, int column, HUIANODE *out)
+{
+    IRawElementProviderSimple *item = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    hr = IGridProvider_GetItem(provider, row, column, &item);
+    if (SUCCEEDED(hr) && item)
+        hr = UiaNodeFromProvider(item, out);
+    if (item)
+        IRawElementProviderSimple_Release(item);
+    return hr;
+}
+
+HRESULT uia_item_container_find_item(IItemContainerProvider *provider, HUIANODE start_after, PROPERTYID id,
+        VARIANT value, HUIANODE *out)
+{
+    IRawElementProviderSimple *start = NULL, *found = NULL;
+    HRESULT hr;
+
+    *out = NULL;
+    if (start_after)
+    {
+        if (!unsafe_impl_from_IWineUiaNode((IWineUiaNode *)start_after))
+            return E_INVALIDARG;
+        hr = IWineUiaNode_get_raw_provider((IWineUiaNode *)start_after, &start);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    hr = IItemContainerProvider_FindItemByProperty(provider, start, id, value, &found);
+    if (start)
+        IRawElementProviderSimple_Release(start);
+    if (SUCCEEDED(hr))
+        hr = found ? UiaNodeFromProvider(found, out) : S_OK;
+    if (found)
+        IRawElementProviderSimple_Release(found);
+    return hr;
+}
+
+HRESULT WINAPI ItemContainerPattern_FindItemByProperty(HUIAPATTERNOBJECT pattern, HUIANODE start_after,
+        PROPERTYID id, VARIANT value, HUIANODE *out)
+{
+    IItemContainerProvider *provider = (IItemContainerProvider *)uia_pattern_object_provider(pattern,
+            UIA_ItemContainerPatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return uia_item_container_find_item(provider, start_after, id, value, out);
+}
+
+HRESULT WINAPI GridPattern_GetItem(HUIAPATTERNOBJECT pattern, int row, int column, HUIANODE *out)
+{
+    IGridProvider *provider = (IGridProvider *)uia_pattern_object_provider(pattern, UIA_GridPatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return uia_grid_get_item(provider, row, column, out);
+}
+
+HRESULT WINAPI ScrollItemPattern_ScrollIntoView(HUIAPATTERNOBJECT pattern)
+{
+    IScrollItemProvider *provider = (IScrollItemProvider *)uia_pattern_object_provider(pattern, UIA_ScrollItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IScrollItemProvider_ScrollIntoView(provider);
+}
+
+HRESULT WINAPI VirtualizedItemPattern_Realize(HUIAPATTERNOBJECT pattern)
+{
+    IVirtualizedItemProvider *provider = (IVirtualizedItemProvider *)uia_pattern_object_provider(pattern, UIA_VirtualizedItemPatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return IVirtualizedItemProvider_Realize(provider);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_DoDefaultAction(HUIAPATTERNOBJECT pattern)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_DoDefaultAction(provider);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_GetIAccessible(HUIAPATTERNOBJECT pattern, IAccessible **out)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_GetIAccessible(provider, out);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_Select(HUIAPATTERNOBJECT pattern, LONG flags)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_Select(provider, flags);
+}
+
+HRESULT WINAPI LegacyIAccessiblePattern_SetValue(HUIAPATTERNOBJECT pattern, LPCWSTR value)
+{
+    ILegacyIAccessibleProvider *provider = (ILegacyIAccessibleProvider *)uia_pattern_object_provider(pattern,
+            UIA_LegacyIAccessiblePatternId);
+
+    if (!provider)
+        return E_INVALIDARG;
+    return ILegacyIAccessibleProvider_SetValue(provider, value);
 }
 
 /***********************************************************************
  *          UiaNavigate (uiautomationcore.@)
  */
-HRESULT WINAPI UiaNavigate(HUIANODE huianode, enum NavigateDirection dir, struct UiaCondition *nav_condition,
+HRESULT uia_navigate(HUIANODE huianode, enum NavigateDirection dir, struct UiaCondition *nav_condition,
         struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
 {
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
@@ -4106,12 +6205,22 @@ HRESULT WINAPI UiaNavigate(HUIANODE huianode, enum NavigateDirection dir, struct
     hr = conditional_navigate_uia_node(node, dir, nav_condition, &node2);
     if (SUCCEEDED(hr) && node2)
     {
-        hr = UiaGetUpdatedCache(node2, cache_req, NormalizeState_None, NULL, out_req, tree_struct);
+        hr = uia_get_updated_cache(node2, cache_req, NormalizeState_None, NULL, out_req, tree_struct);
         if (FAILED(hr))
             WARN("UiaGetUpdatedCache failed with hr %#lx\n", hr);
         UiaNodeRelease(node2);
     }
 
+    return hr;
+}
+
+HRESULT WINAPI UiaNavigate(HUIANODE node, enum NavigateDirection dir, struct UiaCondition *nav_condition,
+        struct UiaCacheRequest *cache_req, SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    HRESULT hr = uia_navigate(node, dir, nav_condition, cache_req, out_req, tree_struct);
+
+    if (SUCCEEDED(hr))
+        hr = uia_export_cache(cache_req, out_req, tree_struct);
     return hr;
 }
 
@@ -4148,9 +6257,7 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
                 idx[0] = x + cur_offset;
                 idx[1] = y;
                 hr = SafeArrayPutElement(out_req, idx, &v);
-#ifdef __REACTOS__
                 VariantClear(&v);
-#endif
                 if (FAILED(hr))
                     return hr;
             }
@@ -4207,7 +6314,7 @@ static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int colum
 /***********************************************************************
  *          UiaFind (uiautomationcore.@)
  */
-HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+HRESULT uia_find(HUIANODE huianode, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
         SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
 {
     struct UiaPropertyCondition prop_cond = { ConditionType_Property, UIA_RuntimeIdPropertyId };
@@ -4281,7 +6388,7 @@ HRESULT WINAPI UiaFind(HUIANODE huianode, struct UiaFindParams *find_params, str
      */
     for (i = cur_offset = 0; i < nodes.node_count; i++)
     {
-        hr = UiaGetUpdatedCache(nodes.nodes[i], cache_req, NormalizeState_None, NULL, &tmp_reqs[i], &tree_struct);
+        hr = uia_get_updated_cache(nodes.nodes[i], cache_req, NormalizeState_None, NULL, &tmp_reqs[i], &tree_struct);
         if (FAILED(hr))
             goto exit;
 
@@ -4349,6 +6456,25 @@ exit:
         SafeArrayDestroy(req);
     }
 
+    return hr;
+}
+
+HRESULT WINAPI UiaFind(HUIANODE node, struct UiaFindParams *find_params, struct UiaCacheRequest *cache_req,
+        SAFEARRAY **out_req, SAFEARRAY **out_offsets, SAFEARRAY **out_tree_structs)
+{
+    HRESULT hr = uia_find(node, find_params, cache_req, out_req, out_offsets, out_tree_structs);
+
+    if (SUCCEEDED(hr))
+    {
+        hr = uia_cache_export_handles(cache_req, *out_req);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(*out_req);
+            SafeArrayDestroy(*out_offsets);
+            SafeArrayDestroy(*out_tree_structs);
+            *out_req = *out_offsets = *out_tree_structs = NULL;
+        }
+    }
     return hr;
 }
 
